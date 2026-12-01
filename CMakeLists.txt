@@ -659,6 +659,15 @@ if(BUILD_CALIBRATION)
 endif()
 
 ####################
+##  VERSION TEST  ##
+####################
+
+# Version parsing and comparison used by the update check (header-only phon/utils/version.hpp).
+add_executable(test_version EXCLUDE_FROM_ALL tools/test_version.cpp)
+set_target_properties(test_version PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+add_test(NAME version COMMAND test_version)
+
+####################
 ##  QUERY TEST    ##
 ####################
 

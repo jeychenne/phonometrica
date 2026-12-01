@@ -91,6 +91,7 @@
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/zip.hpp>
 #include <phon/utils/helpers.hpp>
+#include <phon/utils/version.hpp>
 #include <phon/file.hpp>
 
 namespace phonometrica {
@@ -503,11 +504,14 @@ void MainWindow::checkForUpdates(bool silent)
 			return;
 		}
 
-		QString latest = doc.object().value(QStringLiteral("tag_name")).toString();
+		QString latest = doc.object().value(QStringLiteral("tag_name")).toString().trimmed();
 		if (latest.startsWith('v') || latest.startsWith('V'))
 			latest.remove(0, 1);
 
-		if (latest.isEmpty()) {
+		// Compare version numbers rather than strings. A tag that is not a plain version number is never
+		// reported as an update.
+		auto published = utils::parse_version(latest.toStdString());
+		if (!published) {
 			if (!silent)
 				QMessageBox::warning(this, tr("Check for Updates"), tr("Could not determine the latest version."));
 			return;
@@ -515,12 +519,7 @@ void MainWindow::checkForUpdates(bool silent)
 
 		QString current = QString::fromStdString(utils::get_version());
 
-		auto parseVer = [](const QString &v) -> std::tuple<int,int,int> {
-			auto p = v.split('.');
-			return { p.value(0).toInt(), p.value(1).toInt(), p.value(2).toInt() };
-		};
-
-		if (parseVer(latest) > parseVer(current)) {
+		if (*published > utils::current_version()) {
 			QMessageBox msgBox(this);
 			msgBox.setWindowTitle(tr("Check for Updates"));
 			msgBox.setIcon(QMessageBox::Information);
