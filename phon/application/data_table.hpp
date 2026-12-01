@@ -64,6 +64,12 @@ public:
 
 	virtual void to_csv(const String &path, const String &sep);
 
+	/// Series that row `i` (0-based) belongs to, for tables whose rows come in
+	/// series: a long-layout concordance returns the 0-based index of the match
+	/// the measurement point belongs to. -1 (the default) when the table has no
+	/// such structure. Used as the default AR(1) series of a GAM.
+	virtual intptr_t row_series(intptr_t i) const { (void) i; return -1; }
+
 	/// Find the 0-based column index whose header matches `name` (case-sensitive).
 	/// Returns -1 if not found.
 	intptr_t find_column(const String &name) const;

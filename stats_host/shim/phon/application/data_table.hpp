@@ -55,6 +55,10 @@ public:
 
 	const String &path() const { return m_path; }
 
+	// Real-API parity: headless tables have no row series (only long-layout
+	// concordances do), so AR(1) GAMs default to one series.
+	intptr_t row_series(intptr_t) const { return -1; }
+
 	// Lazy-load parity with the real Document API: data is already in memory.
 	void open() {}
 

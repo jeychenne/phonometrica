@@ -109,6 +109,8 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 	emit(iso, "Formula: %s\n", m.formula.data());
 	emit(iso, "Estimation: %s\n", m.estimation_label());
 	emit(iso, "Observations: %ld\n", (long)m.nobs);
+	if (m.has_ar())
+		emit(iso, "AR(1) residuals: %s\n", m.ar_summary().c_str());
 
 	// Experimental notice: smooth terms are not yet at production parity.
 	// Printed once per summary so users inspecting GAM output are aware

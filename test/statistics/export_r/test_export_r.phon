@@ -30,6 +30,9 @@
 #     by-factor smooth, bs=re smooths (intercepts, and slopes whose
 #     variance is shrunk to zero, so their λ is not identified), and
 #     non-syntactic names, which mgcv cannot read at all.
+#   - Gaussian GAMs with AR(1) residuals (mgcv::bam with rho and
+#     AR.start): series from an id column, a start column, none (ρ
+#     estimated), and rows re-sorted by a time column.
 #
 # Negative cases are checked here directly: r_export_blocker() must
 # refuse Bayesian fits and non-hierarchical formulas, and export_r()
@@ -216,6 +219,20 @@ try
 catch e
     record_fail("gam_odd_names: export_r() raised: " & e.message)
 end
+
+# ── GAMs with AR(1) residuals (mgcv::bam) ────────────────────────────
+# Dataset and models from test/statistics/frequentist/test_gam_ar.phon: the
+# series given by a series id column (REML), by a logical start column (GCV),
+# and not at all (one series, ρ estimated; mgcv's logLik then needs the
+# correction the script applies). Last, a time column that reverses the order
+# within each series (neg_time = −time), so the rows Phonometrica fits are not
+# in data order and the script must sort them the same way.
+var gar = load(data_path("gam_ar.csv"))
+add_column(gar, get_column(gar, "time") * -1, "neg_time")
+export_case("gam_ar_series_reml", fit("y ~ vowel + s(time, by=vowel, k=10) + s(speaker, bs=re)", gar, "gaussian", {"rho": 0.6, "series": "series", "fit_method": "REML"}), gar, {})
+export_case("gam_ar_start_gcv", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": 0.6, "ar_start": "start"}), gar, {})
+export_case("gam_ar_one_series_auto", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": "auto"}), gar, {})
+export_case("gam_ar_time_sorted", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": 0.6, "series": "series", "time": "neg_time", "fit_method": "REML"}), gar, {})
 
 # ── Several models in one export ─────────────────────────────────────
 # One analysis, one folder, one script. The models are fitted on different

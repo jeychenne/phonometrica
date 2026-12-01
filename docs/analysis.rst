@@ -242,6 +242,89 @@ Binomial GAMs on near-saturated data (small n, with *k* × the number of smooths
 n) can be fragile. If the intercept comes back at an extreme value, with predicted
 probabilities collapsed to 0 or 1, reduce *k* or the number of smooth terms.
 
+Autocorrelated residuals: AR(1)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Measurements taken along a trajectory — formants or f0 every few milliseconds in a vowel —
+are not independent: a residual above the curve at one point is usually followed by another
+above the curve at the next. A GAM that ignores this treats each point as new information,
+so its standard errors are too small and its smooth-term *p*-values far too optimistic
+(Wieling 2018; Sóskuthy 2021). The usual remedy, as in ``mgcv``'s ``bam()``, is to let the
+residuals within each trajectory follow a first-order autoregressive process, AR(1):
+
+.. math::
+
+   e_t = \rho \, e_{t-1} + \varepsilon_t, \qquad \varepsilon_t \sim N(0, \sigma^2 (1 - \rho^2)),
+
+where ρ is the correlation between consecutive residuals in the same series. Each
+trajectory is a **series**; the process restarts at the first row of every series.
+
+The fit is ``mgcv``'s: within each series, the first row is kept and every later row of the
+response and of the design matrix becomes :math:`(z_t - \rho z_{t-1}) / \sqrt{1 - \rho^2}`.
+The penalized regression (GCV or REML) then runs on these transformed data, whose residuals
+are independent. The log-likelihood, and the REML score, include the log-determinant of the
+transform, :math:`(n - \text{number of series}) \cdot (-\tfrac12 \log(1 - \rho^2))`.
+Fitted values, predictions, EMMs and effects plots are on the original scale. The model keeps
+both the raw residuals and the **normalized residuals** (the residuals passed through the same
+transform: ``mgcv``'s ``std.rsd``, ``itsadug``'s ``resid_gam()``), which should show no
+autocorrelation if ρ is right.
+
+**Setting it up.** In the **Fitting options** popup (|settings|), **AR(1) residuals** offers
+*None*, *Fixed rho* (enter ρ, between −1 and 1) and *Estimate rho*. Then say where the series
+are:
+
+- **Series column**: a column that identifies each trajectory (a token or match id). A new
+  series starts wherever its value changes from one row to the next, in data order.
+  Check **Column marks series starts** if the column is instead a logical one, TRUE on the
+  first row of each series (``mgcv``'s ``AR.start``).
+- **Time column** (optional, with a series column): sort the rows by series, in order of
+  first appearance, and by this column within each series before fitting. Without it, the
+  rows are taken in data order, as ``mgcv`` does, so they must already be sorted.
+- With no series column, a concordance in long format (for instance a formant query measured
+  **Every (ms)**) uses **one series per match**, which is what you want for trajectories:
+  ``mgcv`` needs ``AR.start`` built by hand for this. For other data, all the rows then form
+  a single series.
+
+In a script, pass the same choices to ``fit()``:
+
+.. code:: phon
+
+   var m1 = fit("F1 ~ vowel + s(time, by=vowel) + s(speaker, bs=re)", conc, "gaussian",
+                {"rho": 0.6, "series": "token", "time": "time", "fit_method": "REML"})
+   var m2 = fit("F1 ~ vowel + s(time, by=vowel)", data, "gaussian",
+                {"rho": 0.6, "ar_start": "start"})
+   var m3 = fit("F1 ~ vowel + s(time, by=vowel)", conc, "gaussian", {"rho": "auto"})
+   print(m3.rho)                    # ρ used (here estimated)
+   var r = m3.normalized_residuals  # residuals with the AR(1) correction
+
+``"series"`` and ``"ar_start"`` are alternatives; ``"time"`` requires ``"series"``. The model's
+``rho`` field gives ρ (0 without AR(1)), ``ar_series`` the number of series and
+``smoothing_score`` the criterion at the optimum (``mgcv``'s ``gcv.ubre``).
+
+**Choosing ρ.** ``mgcv`` takes ρ from the user. A common choice is the lag-1 autocorrelation of
+the residuals of the same model fitted without AR(1): select the **Residual ACF** plot in the
+Diagnostics tab and read the value at lag 1. Refit with that ρ and check the plot again — it
+now shows the normalized residuals, whose autocorrelation should be close to zero. Phonometrica
+can also choose ρ itself (*Estimate rho*, or ``{"rho": "auto"}``): it takes the ρ that
+maximizes the restricted likelihood (REML) of the GAM, re-selecting the smoothing parameters
+at each ρ, and then fits the model at that ρ with the criterion you chose. This profile
+estimate is not part of ``mgcv``; the fitted ρ appears in the summary, as the line
+``AR(1) residuals: rho = …``.
+
+**Scope.** AR(1) residuals are available for frequentist Gaussian GAMs (models with at least
+one ``s()`` term). Non-Gaussian families are refused (``mgcv`` also ignores ρ for them), and
+so are Bayesian fits, whose WAIC and LOO would need the conditional likelihood of each point.
+Models without smooth terms are not covered either.
+
+Validated against ``mgcv::bam(..., rho, AR.start, discrete = FALSE)`` with GCV and REML, on
+formant-like trajectories (``test/statistics/frequentist/test_gam_ar.phon``): coefficients and
+scale agree to about :math:`10^{-6}`, log-likelihoods to :math:`2 \times 10^{-5}`, standard
+errors, EDF and smooth-term statistics to :math:`5 \times 10^{-4}`. Two differences in
+``mgcv``'s reporting are known: ``bam()``'s REML score omits a constant per smooth (which
+changes neither the fit nor the choice of ρ), and when there is no ``AR.start``, its
+``logLik()`` counts the log-determinant over *n* rows rather than *n* − 1, which makes it
+higher than Phonometrica's by :math:`-\tfrac12 \log(1 - \rho^2)`.
+
 Comparison with mgcv
 ^^^^^^^^^^^^^^^^^^^^
 
@@ -752,6 +835,11 @@ menu lets you choose between four plot types:
 - **Scaled Residuals vs Fitted**: uses simulation-based scaled residuals (see below), which
   should be uniformly distributed between 0 and 1 regardless of the model family.
 - **Scaled Residuals Q-Q**: a Q-Q plot of the scaled residuals against the uniform distribution.
+- **Residual ACF** (frequentist GAMs): the autocorrelation function of the residuals in the
+  order they were fitted, at lags 0 to 10 log\ :sub:`10`\ (*n*), with the ±1.96/√\ *n* bounds
+  expected for white noise. For a model with AR(1) residuals it shows the normalized
+  residuals, which should stay within the bounds; for a model without, a large value at
+  lag 1 suggests refitting with AR(1) residuals (see `Autocorrelated residuals: AR(1)`_).
 
 When a Bayesian model is selected, two additional plot types — *Posterior Predictive Check*
 and *Posterior Densities* — appear in the drop-down. Both are described in
@@ -1276,6 +1364,13 @@ Phonometrica did: ``method = "GCV.Cp"`` (GCV for Gaussian models, UBRE for Poiss
 binomial) by default, and ``method = "REML"`` for a model fitted with REML and always for the
 negative binomial, beta and Student-t families, whose extra parameter both programs estimate
 jointly with the smoothing parameters.
+
+Gaussian GAMs with AR(1) residuals are fitted with ``mgcv::bam(..., rho, AR.start,
+discrete = FALSE)``, which gives the same fit as ``gam()`` on the transformed data, with
+Phonometrica's ρ (also when Phonometrica estimated it). The series columns are exported with
+the model; the script sorts the rows by series and time when the model was fitted that way,
+rebuilds ``AR.start`` from the series column (or, for one series per concordance match, from
+the rows where each match starts), and checks that it finds the same number of series.
 
 Models that cannot be exported are left out, and the export dialog lists them, with the
 reason, before anything is written; so do ``fit.R`` and the README. (If none of the models

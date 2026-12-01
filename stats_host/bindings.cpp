@@ -158,6 +158,34 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 				                         val.data()),
 				          0);
 		}
+		else if (key == "rho")
+		{
+			// AR(1) residuals (Gaussian GAMs): a number in (-1, 1), or "auto"
+			// to choose it by profile REML.
+			Variant v = tab.get(k);
+			if (v.is<String>())
+			{
+				String val = v.to<String>();
+				if (val.to_lower() != "auto")
+					iso.raise(String::format("[Value error] fit() options: \"rho\" must be a number "
+					                         "between -1 and 1, or \"auto\" (got \"%s\")", val.data()), 0);
+				opts.ar.estimate = true;
+			}
+			else
+			{
+				double rho = v.to<double>();
+				if (!(std::abs(rho) < 1.0))
+					iso.raise(String::format("[Value error] fit() options: \"rho\" must lie strictly "
+					                         "between -1 and 1 (got %g)", rho), 0);
+				opts.ar.rho = rho;
+			}
+		}
+		else if (key == "ar_start")
+			opts.ar.start = tab.get(k).to<String>();
+		else if (key == "series")
+			opts.ar.series = tab.get(k).to<String>();
+		else if (key == "time")
+			opts.ar.time = tab.get(k).to<String>();
 		else if (key == "reference_levels" && reference_levels)
 		{
 			*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
@@ -165,7 +193,8 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 		else
 		{
 			iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
-			                         "Supported keys: \"fit_method\", \"reference_levels\".",
+			                         "Supported keys: \"fit_method\", \"reference_levels\", \"rho\", "
+		                         "\"ar_start\", \"series\", \"time\".",
 			                         key.data()),
 			          0);
 		}
@@ -545,6 +574,15 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("fit_method", [](const Model &m) {
 		return String(m.method == stats::Method::REML ? "REML" : "ML");
 	});
+	// AR(1) residuals (Gaussian GAMs): rho (0 without AR), the number of
+	// series, the normalized residuals (mgcv's std.rsd), and the smoothing
+	// criterion at the optimum (mgcv's gcv.ubre).
+	rt.add_field<Model>("rho", [](const Model &m) { return m.has_ar() ? m.ar.rho : 0.0; });
+	rt.add_field<Model>("ar_series", [](const Model &m) { return intptr_t(m.has_ar() ? m.ar_starts.size() : 0); });
+	rt.add_field<Model>("normalized_residuals", [](const Model &m) {
+		return to_numarray(m.has_ar() ? m.ar_residuals : m.residuals);
+	});
+	rt.add_field<Model>("smoothing_score", [](const Model &m) { return m.smoothing_score; });
 	rt.add_field<Model>("log_marginal", [](const Model &m) { return m.log_marginal; });
 	rt.add_field<Model>("waic", [](const Model &m) { return m.waic; });
 	rt.add_field<Model>("p_waic", [](const Model &m) { return m.p_waic; });

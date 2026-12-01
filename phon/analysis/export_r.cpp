@@ -36,6 +36,10 @@
  *   smooths         GAMs go to mgcv::gam() with the basis spelled out (s(x) is "cr" here, "tp" in mgcv) and the       *
  *                   same criterion (GCV.Cp, or REML). mgcv cannot read non-syntactic names in such a formula, so the  *
  *                   script aliases them. Compared per smooth: EDF and log10(sp), keyed by mgcv's label.               *
+ *   AR(1)           Gaussian GAMs with AR(1) residuals go to mgcv::bam(rho, AR.start, discrete = FALSE). The series   *
+ *                   columns are exported with the model; the script sorts by series and time if Phonometrica did,    *
+ *                   rebuilds AR.start, and uses Phonometrica's rho (estimated or not). The fit itself reimplements   *
+ *                   bam()'s AR(1) model (mgcv, by Simon N. Wood, GPL-2+): see penalized_lm() in regression.cpp.      *
  *                                                                                                                     *
  * Coefficients are joined on a canonical R-side key: the R coefficient name without backticks, with the components of *
  * an interaction sorted bytewise (R orders interaction components by first appearance in the formula, which need not  *
@@ -440,6 +444,7 @@ struct VarDesc
 	bool grouping = false;             // a (component of a) random-effects grouping factor
 	bool response = false;
 	bool offset = false;
+	bool ar = false;                   // an AR(1) series column (start, series id or time)
 };
 
 intptr_t find_column(const DataTable &data, const std::string &name)
@@ -662,6 +667,11 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 		for (auto &g : split_group(rt.group, rt.is_synthetic_group))
 			add_var(plan.vars, data, g).grouping = true;
 	if (f.has_offset()) add_var(plan.vars, data, str(f.offset)).offset = true;
+	// AR(1) series columns: part of the model's complete cases in Phonometrica,
+	// and needed in R to rebuild AR.start.
+	if (model.has_ar())
+		for (auto *c : {&model.ar.start, &model.ar.series, &model.ar.time})
+			if (!c->empty()) add_var(plan.vars, data, str(*c)).ar = true;
 
 	for (auto &v : plan.vars)
 	{
@@ -862,8 +872,9 @@ std::string method_label(const Model &m)
 {
 	if (m.has_smooth_terms())
 	{
-		if (gam_reml(m)) return "REML";
-		return m.family == "gaussian" ? "GCV" : "UBRE";
+		std::string crit = gam_reml(m) ? "REML" : m.family == "gaussian" ? "GCV" : "UBRE";
+		if (m.has_ar()) crit += ", AR(1) rho = " + fmt_num(m.ar.rho);
+		return crit;
 	}
 	return m.method == Method::REML ? "REML" : "ML";
 }
@@ -1232,14 +1243,14 @@ std::string rule(const std::string &title)
 	return line + "\n";
 }
 
-std::string engine_name(Engine e)
+std::string engine_name(const Model &m, Engine e)
 {
 	switch (e)
 	{
 		case Engine::Lm: return "lm()";
 		case Engine::Glm: return "glm()";
 		case Engine::GlmmTMB: return "glmmTMB()";
-		case Engine::Gam: return "mgcv::gam()";
+		case Engine::Gam: return m.has_ar() ? "mgcv::bam()" : "mgcv::gam()";
 	}
 	return "";
 }
@@ -1370,9 +1381,77 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		else if (!reml)
 			out += std::string("# method = \"GCV.Cp\" is GCV for a Gaussian model and UBRE (Mallows' Cp) for a\n") +
 			       "# family with a known scale, as in Phonometrica.\n";
-		out += mod + " <- gam(" + r_formula + ",\n";
+		// AR(1) residuals: mgcv::bam(rho, AR.start), on rows in Phonometrica's order.
+		std::string ar_args, ll_fix;
+		if (m.has_ar())
+		{
+			const std::string start = ".ar_start" + idx;
+			out += "# AR(1) residuals: mgcv::bam() with rho and AR.start (discrete = FALSE: the same\n";
+			out += "# fit as gam() on the AR-transformed data). Within each series, the residuals\n";
+			out += "# follow an AR(1) process with coefficient rho.\n";
+			if (m.ar.estimate)
+				out += "# rho was estimated by Phonometrica (profile REML); mgcv takes it as given.\n";
+			if (!m.ar.time.empty())
+			{
+				out += "# Phonometrica sorted the rows by series (in order of first appearance) and time.\n";
+				out += df + " <- " + df + "[order(match(" + col_ref(df, str(m.ar.series)) + ", unique(" +
+				       col_ref(df, str(m.ar.series)) + ")), " + col_ref(df, str(m.ar.time)) + "), ]\n";
+			}
+			if (!m.ar.start.empty())
+			{
+				const std::string c = col_ref(df, str(m.ar.start));
+				out += "# AR.start: TRUE on the first row of each series, read as Phonometrica does.\n";
+				out += start + " <- if (is.numeric(" + c + ")) " + c + " != 0 else\n";
+				out += "    tolower(as.character(" + c + ")) %in% c(\"true\", \"t\", \"yes\")\n";
+			}
+			else if (!m.ar.series.empty())
+			{
+				const std::string c = col_ref(df, str(m.ar.series));
+				out += "# AR.start: TRUE wherever the series id changes.\n";
+				out += start + " <- c(TRUE, as.character(" + c + ")[-1] != as.character(" + c + ")[-nrow(" + df +
+				       ")])\n";
+			}
+			else if (m.ar.table_series)
+			{
+				// One series per concordance match: the matches are not a column of
+				// data.csv, so write where each series starts (rows are in data order).
+				std::vector<std::string> pos;
+				for (auto i : m.ar_starts) pos.push_back(fmt_int(i + 1));
+				out += "# AR.start: one series per concordance match, starting at these rows.\n";
+				std::string head = start + " <- seq_len(nrow(" + df + ")) %in% c(";
+				out += head;
+				size_t col = head.size();
+				for (size_t i = 0; i < pos.size(); i++)
+				{
+					if (i) { out += ","; col++; }
+					if (col + pos[i].size() + 1 > 100) { out += "\n    "; col = 4; }
+					else if (i) { out += " "; col++; }
+					out += pos[i];
+					col += pos[i].size();
+				}
+				out += ")\n";
+			}
+			if (!m.ar.start.empty() || !m.ar.series.empty() || m.ar.table_series)
+			{
+				out += start + "[1] <- TRUE\n";
+				out += "stopifnot(sum(" + start + ") == " + fmt_int((intptr_t) std::max<size_t>(1, m.ar_starts.size())) +
+				       ")   # number of series\n";
+				ar_args = ", rho = " + fmt_num(m.ar.rho) + ", AR.start = " + start;
+			}
+			else
+			{
+				out += "# No series column: all the rows form one series, in data order.\n";
+				out += "# Without AR.start, mgcv's logLik() counts the log-determinant of the AR(1)\n";
+				out += "# transform over n rows instead of n - 1 (the first row is not transformed);\n";
+				out += "# the comparison removes that extra -log(1 - rho^2)/2.\n";
+				ar_args = ", rho = " + fmt_num(m.ar.rho);
+				ll_fix = " - log(1/sqrt(1 - " + fmt_num(m.ar.rho) + "^2))";
+			}
+			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "discrete = FALSE";
+		}
+		out += mod + " <- " + (m.has_ar() ? "bam(" : "gam(") + r_formula + ",\n";
 		out += std::string(mod.size() + 8, ' ') + "data = " + df + ", family = " + plan.fam->mgcv +
-		       ", method = " + (reml ? "\"REML\"" : "\"GCV.Cp\"") + ")\n";
+		       ", method = " + (reml ? "\"REML\"" : "\"GCV.Cp\"") + ar_args + ")\n";
 		out += sum + " <- summary(" + mod + ")\n";
 		out += "print(" + sum + ")\n";
 		out += "print(logLik(" + mod + "))\n";
@@ -1383,8 +1462,12 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		else if (m.family == "beta") disp_e = "c(phi = " + mod + "$family$getTheta(TRUE))";
 		else if (m.family == "student")
 			disp_e = "setNames(" + mod + "$family$getTheta(TRUE)[c(2, 1)], c(\"sigma\", \"nu\"))";
-		fit_e = "c(nobs = length(" + mod + "$y), loglik = as.numeric(logLik(" + mod + "))";
-		if (!reml) fit_e += ", aic = AIC(" + mod + "), bic = BIC(" + mod + ")";
+		fit_e = "c(nobs = length(" + mod + "$y), loglik = as.numeric(logLik(" + mod + "))" + ll_fix;
+		if (!reml)
+		{
+			std::string ic_fix = ll_fix.empty() ? "" : " + 2 * log(1/sqrt(1 - " + fmt_num(m.ar.rho) + "^2))";
+			fit_e += ", aic = AIC(" + mod + ")" + ic_fix + ", bic = BIC(" + mod + ")" + ic_fix;
+		}
 		fit_e += ")";
 		smooth_e = ".smooths(" + mod + ")";
 	}
@@ -1466,7 +1549,7 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 	for (size_t k = 0; k < ex.plans.size(); k++)
 		out += "#   " + (ex.labels[k] == "Model " + ex.ids[k].substr(1) ? ex.labels[k] : ex.ids[k].substr(1) + ". " + ex.labels[k]) +
 		       ": " + str(ex.plans[k].model->formula) + " [" +
-		       str(ex.plans[k].model->family) + ", " + engine_name(ex.plans[k].engine) + "]\n";
+		       str(ex.plans[k].model->family) + ", " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "]\n";
 	if (!ex.skipped.empty())
 	{
 		out += "#\n# Not exported:\n";
@@ -1717,7 +1800,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "  " + ex.ids[k].substr(1) + ". " + ex.labels[k] + "\n";
 		out += "     " + str(m.formula) + "\n";
 		out += "     " + str(m.family) + " (" + ex.plans[k].fam->link + "), " + method_label(m) + ", n = " +
-		       fmt_int(m.nobs) + ", fitted in R with " + engine_name(ex.plans[k].engine) + "\n";
+		       fmt_int(m.nobs) + ", fitted in R with " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "\n";
 	}
 	if (!ex.skipped.empty())
 	{
@@ -1783,6 +1866,10 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "the family's extra parameters. Phonometrica writes a smooth's coefficients\n";
 		out += "differently (\"s(duration):a.1\" where mgcv writes \"s(duration):vowela.1\"); they\n";
 		out += "are not compared one by one, since the EDF and smoothing parameter summarize them.\n";
+		out += "Gaussian GAMs with AR(1) residuals are fitted with mgcv::bam(..., rho, AR.start,\n";
+		out += "discrete = FALSE), with Phonometrica's rho and the same series: AR.start is\n";
+		out += "rebuilt from the series column, after sorting by series and time if the model\n";
+		out += "was fitted that way.\n";
 		out += "AIC and BIC are compared for GCV/UBRE fits only: for a REML fit, mgcv counts\n";
 		out += "edf2, an EDF corrected for smoothing-parameter uncertainty, which Phonometrica\n";
 		out += "does not compute.\n\n";

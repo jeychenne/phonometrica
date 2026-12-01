@@ -123,13 +123,19 @@ struct SmoothColumnRange
 //! \param S total penalty matrix (p × p, sum of all smooth penalties, zero-padded).
 //! \param n_parametric number of leading parametric (unpenalized) columns in X.
 //! \param smooth_ranges column ranges for each smooth term (for EDF/F-test computation).
+//! \param ar_rho AR(1) coefficient of the residuals (0: independent errors), as
+//!        mgcv's bam(rho = ...).
+//! \param ar_starts 0-based rows where a new AR(1) series starts (row 0 always
+//!        does), as mgcv's AR.start.
 //! \return a fitted Model with per-smooth EDF and test statistics in smooth_terms.
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const Array<double> &S, intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges = {},
                    FittingCallback progress = nullptr,
                    const Array<double> &offset = Array<double>(),
-                   bool reml = false);
+                   bool reml = false,
+                   double ar_rho = 0,
+                   const std::vector<intptr_t> &ar_starts = {});
 
 
 //! Fits a penalized GLM (non-Gaussian GAM) via penalized IWLS, with one

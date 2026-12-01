@@ -529,6 +529,10 @@ protected:
 public:
 	// In long mode, map display row i (0-based) to match index and point index.
 	intptr_t match_for_row(intptr_t i) const;  // 0-based match index
+
+	/// In long layout, rows are the points of each match's trajectory: a
+	/// match is a series (see DataTable::row_series).
+	intptr_t row_series(intptr_t i) const override { return is_long_layout() ? match_for_row(i) : -1; }
 	intptr_t point_for_row(intptr_t i) const;  // 0-based point index
 
 	/// First display row (0-based) of match `mi` in long layout (== mi in wide layout).

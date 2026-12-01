@@ -31,6 +31,8 @@
 #define PHONOMETRICA_MODEL_HPP
 
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -84,6 +86,34 @@ struct GridSummary
 	std::vector<double> beta;         // n_points × n_beta (row-major): β̂_k
 	std::vector<double> vcov_diag;    // n_points × n_beta: diag(Σ_k) [for PPC independent draws]
 	std::vector<double> theta;        // n_points × n_theta: θ_k values
+};
+
+
+// AR(1) residual autocorrelation for Gaussian GAMs, as mgcv's
+// bam(..., rho = ρ, AR.start = ...). The method is mgcv's (Simon N. Wood,
+// R package mgcv, GPL-2 or later): see penalized_lm() in regression.cpp. Within each series (rows in data order,
+// a new series starting at each AR.start), the first row is kept and every
+// later row z_t of y, X and the offset becomes (z_t − ρ z_{t−1}) / √(1 − ρ²).
+// The series are given by at most one of `start` (a logical column, mgcv's
+// AR.start) or `series` (an id column: a new series at each change of id);
+// with neither, the whole data set is one series. `time`, valid only with
+// `series`, sorts the rows by series (in order of first appearance) and
+// time before fitting; otherwise data order is used, as in mgcv. With
+// neither, a table whose rows come in series (a long-layout concordance, one
+// series per match: DataTable::row_series) supplies them; otherwise the whole
+// data set is one series.
+struct ArSpec
+{
+	double rho = 0;          // AR(1) coefficient, in (−1, 1)
+	bool estimate = false;   // choose ρ by profiling the REML score
+	String start;            // logical column marking the first row of each series
+	String series;           // series id column
+	String time;             // time column (sort key within series)
+	// Set by fit(): with neither `start` nor `series`, the table's own
+	// series were used (one per match of a long-layout concordance).
+	bool table_series = false;
+
+	bool active() const { return rho != 0 || estimate; }
 };
 
 
@@ -333,6 +363,68 @@ struct Model
 	// of the GCV search; preserved across save/load via the .phon-analysis
 	// serializer.
 	Array<double> smooth_log_lambda;
+
+	// Smoothing-parameter selection criterion at the optimum: mgcv's
+	// m$gcv.ubre (the GCV score, or the negative REML log-likelihood, which
+	// includes the AR(1) log-determinant). NaN for non-GAM models; not
+	// serialised.
+	double smoothing_score = std::numeric_limits<double>::quiet_NaN();
+
+	// ---- AR(1) residuals (Gaussian GAMs) ----
+	// `ar.rho` is the value used for the fit (estimated if ar.estimate).
+	// `ar_starts` lists the 0-based observation indices (in fitting order)
+	// where a series starts; `ar_residuals` are the "normalized" residuals,
+	// the raw residuals passed through the AR(1) transform (mgcv's std.rsd,
+	// itsadug's resid_gam), which should show no autocorrelation if ρ is
+	// right. Fitted values and `residuals` stay on the original scale.
+	ArSpec ar;
+	std::vector<intptr_t> ar_starts;
+	Array<double> ar_residuals;
+
+	bool has_ar() const { return ar.active(); }
+
+	// One-line description of the AR(1) residual model for summaries, e.g.
+	// "rho = 0.6000 (fixed), 60 series (series column: token, sorted by time)".
+	std::string ar_summary() const
+	{
+		if (!has_ar()) return std::string();
+		auto str = [](const String &s) { return std::string(s.data(), (size_t) s.size()); };
+		char buf[64];
+		std::snprintf(buf, sizeof buf, "rho = %.4f", ar.rho);
+		std::string out = buf;
+		out += ar.estimate ? " (estimated by profile REML), " : " (fixed), ";
+		size_t ns = ar_starts.empty() ? 1 : ar_starts.size();
+		out += std::to_string(ns) + " series";
+		if (!ar.start.empty())
+			out += " (start column: " + str(ar.start) + ")";
+		else if (!ar.series.empty())
+		{
+			out += " (series column: " + str(ar.series);
+			if (!ar.time.empty()) out += ", sorted by " + str(ar.time);
+			out += ")";
+		}
+		else if (ar.table_series)
+			out += " (one per concordance match)";
+		else
+			out += " (data order)";
+		return out;
+	}
+
+	// Recompute ar_residuals from residuals, ar.rho and ar_starts.
+	// Reimplements mgcv's AR.resid() (Simon N. Wood, mgcv, GPL-2 or later),
+	// which bam() stores as std.rsd.
+	void compute_ar_residuals()
+	{
+		ar_residuals = Array<double>();
+		if (!has_ar() || residuals.size() != nobs || nobs == 0) return;
+		std::vector<char> st(nobs, 0);
+		st[0] = 1;
+		for (auto i : ar_starts) if (i >= 0 && i < nobs) st[i] = 1;
+		double ld = 1.0 / std::sqrt(1.0 - ar.rho * ar.rho);
+		ar_residuals = Array<double>(nobs, 0.0);
+		for (intptr_t i = 0; i < nobs; i++)
+			ar_residuals[i] = st[i] ? residuals[i] : (residuals[i] - ar.rho * residuals[i - 1]) * ld;
+	}
 
 	// ---- Design matrices (stored for predict/diagnostics) ----
 	// X: fixed-effects design matrix (nobs × nfixed), stored as 2D Array

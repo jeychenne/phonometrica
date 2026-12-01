@@ -1729,11 +1729,15 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
                    FittingCallback progress,
                    const Array<double> &offset,
-                   bool reml)
+                   bool reml,
+                   double ar_rho,
+                   const std::vector<intptr_t> &ar_starts)
 {
 	using namespace Eigen;
 
 	validate_inputs(y, X);
+	if (!(std::abs(ar_rho) < 1.0))
+		throw error("The AR(1) coefficient rho must lie strictly between -1 and 1 (got %)", ar_rho);
 
 	intptr_t n = y.size();
 	intptr_t p = X.ncol();
@@ -1751,8 +1755,48 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		ym_work -= off;
 	}
 
-	MatrixXd XtX = Xm.transpose() * Xm;
-	VectorXd Xty = Xm.transpose() * ym_work;
+	// ── AR(1) residuals (mgcv's bam(rho, AR.start)) ─────────────
+	//
+	// Acknowledgement: this is a C++ reimplementation of the AR(1) model of
+	// mgcv's bam(), by Simon N. Wood (R package mgcv, GPL-2 or later;
+	// https://CRAN.R-project.org/package=mgcv), read in mgcv 1.9-3: the row
+	// weights of bam.fit() (leading diagonal ld = 1/√(1 − ρ²), sub-diagonal
+	// −ρ·ld, reset to 1 and 0 at each AR.start, applied with rwMatrix()) and
+	// the log-determinant correction bam() makes to its REML score and AIC.
+	//
+	// With e ~ AR(1), Cov(e) = σ² C, and the transform L with L'L = C⁻¹
+	// keeps the first row of each series and maps every later row to
+	// (z_t − ρ z_{t−1}) / √(1 − ρ²): L e is then i.i.d. N(0, σ²). The whole
+	// penalized fit runs on (L y, L X); the offset was already absorbed into
+	// y. The Jacobian of the transform, log|L| = (n − n_series) log(ld),
+	// ld = 1/√(1 − ρ²), is added to the log-likelihood and subtracted from
+	// the REML score (mgcv's bam does the same to m$gcv.ubre and the AIC).
+	// Xw, yw are the working (transformed) design and response; without AR
+	// they are X and y − offset.
+	const bool has_ar = ar_rho != 0.0;
+	std::vector<char> ar_start(n, 0);
+	double ar_logdet = 0;
+	MatrixXd Xw = Xm;
+	VectorXd yw = ym_work;
+	if (has_ar)
+	{
+		ar_start[0] = 1;
+		for (auto i : ar_starts) if (i >= 0 && i < n) ar_start[i] = 1;
+		intptr_t n_series = 0;
+		for (char c : ar_start) n_series += c;
+		const double ld = 1.0 / std::sqrt(1.0 - ar_rho * ar_rho);
+		// Bottom-up, so that row i − 1 is still untransformed when row i is.
+		for (intptr_t i = n - 1; i > 0; i--)
+		{
+			if (ar_start[i]) continue;
+			Xw.row(i) = (Xw.row(i) - ar_rho * Xw.row(i - 1)) * ld;
+			yw[i] = (yw[i] - ar_rho * yw[i - 1]) * ld;
+		}
+		ar_logdet = (double) (n - n_series) * std::log(ld);
+	}
+
+	MatrixXd XtX = Xw.transpose() * Xw;
+	VectorXd Xty = Xw.transpose() * yw;
 
 	// ── Extract per-smooth penalty sub-matrices from S ───────────
 
@@ -1801,7 +1845,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		MatrixXd M = XtX + Sl;
 		LDLT<MatrixXd> ldlt(M);
 		VectorXd b = ldlt.solve(Xty);
-		double rss = (ym_work - Xm * b).squaredNorm();
+		double rss = (yw - Xw * b).squaredNorm();
 		if (!reml)
 		{
 			double edf = ldlt.solve(XtX).trace();
@@ -1812,7 +1856,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		if (!(phi > 0) || n_minus_Mp <= 0) return 1e30;
 		double ldM = log_det_spd(M);
 		if (!std::isfinite(ldM)) return 1e30;
-		return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * log_pdet_S(dets, ll);
+		return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * log_pdet_S(dets, ll)
+		       - ar_logdet;
 	};
 
 	auto fixed_ll = read_diag_fixed_log_lambda();
@@ -1942,8 +1987,11 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	MatrixXd M = XtX + S_final;
 	LLT<MatrixXd> llt(M);
 	VectorXd beta_vec = llt.solve(Xty);
-	VectorXd resid = ym_work - Xm * beta_vec;
-	double rss = resid.squaredNorm();
+	// RSS of the working (AR-transformed) model, which the scale, the
+	// log-likelihood and the criterion use; raw_rss is on the original scale.
+	double rss = (yw - Xw * beta_vec).squaredNorm();
+	double raw_rss = (ym_work - Xm * beta_vec).squaredNorm();
+	double final_score = score(log_lambda);
 
 	// EDF and influence matrix: A = (X'X + S_final)⁻¹ X'X
 	MatrixXd Minv_XtX = llt.solve(XtX);
@@ -1969,6 +2017,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	model.link = "identity";
 	store_matrices(model, y, X);
 	if (!offset.empty()) model.offset = offset;
+	model.smoothing_score = final_score;
+	if (has_ar)
+	{
+		model.ar.rho = ar_rho;
+		for (intptr_t i = 0; i < n; i++)
+			if (ar_start[i]) model.ar_starts.push_back(i);
+	}
 
 	// Store full variance-covariance matrix
 	store_vcov(model, Vb);
@@ -2030,20 +2085,23 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	// Log-likelihood uses the ML scale estimate (RSS/n), not the unbiased estimate
 	// (RSS/(n-edf)) which is used for standard errors. This matches mgcv's convention.
+	// With AR(1) residuals, RSS is that of the transformed model and the
+	// log-determinant of the transform is added (as bam's AIC).
 	double sigma2_ml = rss / (double)n;
 	if (sigma2_ml <= 0) sigma2_ml = 1e-10;
-	model.loglik = -0.5 * n * (std::log(2.0 * M_PI) + std::log(sigma2_ml) + 1.0);
+	model.loglik = -0.5 * n * (std::log(2.0 * M_PI) + std::log(sigma2_ml) + 1.0) + ar_logdet;
 	// The estimated scale σ² counts as one more parameter, as in mgcv's
 	// logLik.gam (df = sum(edf) + 1 for the Gaussian family) and in lm().
 	model.aic = -2.0 * model.loglik + 2.0 * (edf_total + 1.0);
 	model.bic = -2.0 * model.loglik + std::log((double)n) * (edf_total + 1.0);
-	model.deviance = rss;
+	// Deviance and R² on the original scale (mgcv's m$deviance, r.sq).
+	model.deviance = raw_rss;
 
 	double ss_total = (ym.array() - ym.mean()).square().sum();
-	model.r2 = (ss_total > 0) ? 1.0 - rss / ss_total : 0.0;
+	model.r2 = (ss_total > 0) ? 1.0 - raw_rss / ss_total : 0.0;
 	double adj_denom = (double)n - edf_total;
 	model.adj_r2 = (adj_denom > 0 && ss_total > 0)
-		? 1.0 - (rss / adj_denom) / (ss_total / ((double)n - 1.0))
+		? 1.0 - (raw_rss / adj_denom) / (ss_total / ((double)n - 1.0))
 		: 0.0;
 
 	model.converged = true;

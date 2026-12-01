@@ -2966,27 +2966,31 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		// per-curve palette colours so the user can distinguish coefficients.
 		// When highlights coexist with backgrounds (PPC), just use blue so
 		// the focal "y" curve reads as the salient one.
-		QColor color = bg_idx.empty()
+		QColor color = curve.color.isValid() ? curve.color
+		             : bg_idx.empty()
 		             ? GROUP_PALETTE[(int)hi % NUM_PALETTE_COLORS]
 		             : QColor(20, 50, 110);
 
 		// Translucent fill under the curve.
-		QPainterPath path;
-		path.moveTo(dataToX(curve.x[0]), dataToY(0));
-		for (size_t i = 0; i < curve.x.size(); i++)
-			path.lineTo(dataToX(curve.x[i]), dataToY(curve.y[i]));
-		path.lineTo(dataToX(curve.x.back()), dataToY(0));
-		path.closeSubpath();
+		if (curve.fill)
+		{
+			QPainterPath path;
+			path.moveTo(dataToX(curve.x[0]), dataToY(0));
+			for (size_t i = 0; i < curve.x.size(); i++)
+				path.lineTo(dataToX(curve.x[i]), dataToY(curve.y[i]));
+			path.lineTo(dataToX(curve.x.back()), dataToY(0));
+			path.closeSubpath();
 
-		QColor fill_color = color;
-		fill_color.setAlpha(bg_idx.empty() ? 30 : 22);
-		p.setPen(Qt::NoPen);
-		p.setBrush(fill_color);
-		p.drawPath(path);
+			QColor fill_color = color;
+			fill_color.setAlpha(bg_idx.empty() ? 30 : 22);
+			p.setPen(Qt::NoPen);
+			p.setBrush(fill_color);
+			p.drawPath(path);
+		}
 
 		// Curve outline.
 		p.setBrush(Qt::NoBrush);
-		p.setPen(QPen(color, 2.0, Qt::SolidLine));
+		p.setPen(QPen(color, curve.dashed ? 1.2 : 2.0, curve.dashed ? Qt::DashLine : Qt::SolidLine));
 		for (size_t i = 1; i < curve.x.size(); i++)
 			p.drawLine(QPointF(dataToX(curve.x[i-1]), dataToY(curve.y[i-1])),
 			           QPointF(dataToX(curve.x[i]),   dataToY(curve.y[i])));
@@ -2999,7 +3003,12 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	// observed-curve highlights (named individually) and a single "y_rep"
 	// row representing the entire replicate overlay.
 	bool show_legend_bg = !bg_idx.empty();
-	int legend_entries = (int)hl_idx.size() + (show_legend_bg ? 1 : 0);
+	// Highlight curves with an empty name stay out of the legend; their
+	// colour index is kept so that the legend matches the drawing.
+	int named_hl = 0;
+	for (int c : hl_idx)
+		if (!m_line_curves[(size_t)c].name.isEmpty()) named_hl++;
+	int legend_entries = named_hl + (show_legend_bg ? 1 : 0);
 
 	if (legend_entries >= 2)
 	{
@@ -3034,13 +3043,16 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		int row = 0;
 		for (size_t hi = 0; hi < hl_idx.size(); hi++)
 		{
-			QColor color = bg_idx.empty()
+			auto &curve = m_line_curves[(size_t)hl_idx[hi]];
+			if (curve.name.isEmpty()) continue;
+			QColor color = curve.color.isValid() ? curve.color
+			             : bg_idx.empty()
 			             ? GROUP_PALETTE[(int)hi % NUM_PALETTE_COLORS]
 			             : QColor(20, 50, 110);
 			int ey = ly + padding + row * line_h;
 			int cy = ey + line_h / 2;
 
-			p.setPen(QPen(color, 2.0));
+			p.setPen(QPen(color, curve.dashed ? 1.2 : 2.0, curve.dashed ? Qt::DashLine : Qt::SolidLine));
 			p.drawLine(lx + padding, cy, lx + padding + line_w, cy);
 			p.setPen(AXIS_COLOR);
 			p.drawText(lx + padding + line_w + spacing,

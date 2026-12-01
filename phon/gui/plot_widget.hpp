@@ -174,11 +174,17 @@ public:
 	/// posterior-predictive overlays where many replicate curves should sit
 	/// behind a single bold observed curve).  Highlight curves draw on top
 	/// at full weight in distinct palette colours and appear in the legend.
+	/// Highlight curves can opt out of the translucent fill (`fill`), be
+	/// dashed, take a fixed colour (otherwise the palette's), and be left out
+	/// of the legend by leaving `name` empty.
 	struct LineCurve {
 		QString name;
 		std::vector<double> x;
 		std::vector<double> y;
 		bool highlight = true;
+		bool fill = true;
+		bool dashed = false;
+		QColor color;
 	};
 	void setLinePlotData(std::vector<LineCurve> curves,
 	                     const QString &x_label, const QString &y_label,

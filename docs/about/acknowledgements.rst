@@ -12,6 +12,7 @@ Phonometrica uses (parts of) the following open source libraries, sometimes with
 * FIR filter class, by Mike Perkins (BSD-3-Clause), see `cardinalpeak.com <https://www.cardinalpeak.com/blog/a-c-class-to-implement-low-pass-high-pass-and-band-pass-filters>`_
 * LBFGS++, by Yixuan Qiu, based on work by Naoaki Okazaki (MIT), see `lbfgspp.statr.me <https://lbfgspp.statr.me/>`_
 * Lucide icons, by Lucide icons and contributors (ISC License), see `lucide.dev <https://lucide.dev/>`_
+* mgcv, by Simon N. Wood (GPL-2+), see `CRAN.R-project.org/package=mgcv <https://CRAN.R-project.org/package=mgcv>`_. Phonometrica's generalized additive models are a C++ reimplementation of parts of mgcv: the cubic regression spline basis, its identifiability constraint and penalty scaling (``smoothCon``, ``scale.penalty``), random-effect smooths, smoothing-parameter selection by GCV/UBRE and REML, the smooth-term significance tests of ``summary.gam`` (``testStat``, ``reTest``, ``psum.chisq``; Wood 2013a, 2013b), and the AR(1) residual model of ``bam()`` (the transform of ``bam.fit`` and ``AR.resid``, and the log-determinant correction of the REML score and AIC). No mgcv code is included; the results are validated against mgcv.
 * PCRE2, by Philip Hazel (BSD), see `github.com/PCRE2Project/pcre2 <https://github.com/PCRE2Project/pcre2>`_
 * pocketfft, by Martin Reinecke (BSD-3-Clause), see `gitlab.mpcdf.mpg.de/mtr/pocketfft <https://gitlab.mpcdf.mpg.de/mtr/pocketfft>`_
 * pugixml, by Arseny Kapoulkine (MIT), see `pugixml.org <https://pugixml.org>`_
@@ -37,6 +38,8 @@ assistance of Claude Opus 4.6 (Anthropic), based on published statistical litera
 implementations. All AI-assisted logic was manually audited, refactored, and validated against reference R
 packages (glmmTMB, mgcv, emmeans, MuMIn, DHARMa, loo, brms) to ensure mathematical accuracy and
 implementation integrity.
+
+The Residual ACF diagnostic plot uses the definition and defaults of R's ``acf()`` (R Core Team, GPL-2+, see `r-project.org <https://www.r-project.org>`_). The "normalized residuals" of AR(1) GAMs follow the terminology of the itsadug package, by Jacolien van Rij, Martijn Wieling, R. Harald Baayen and Hedderik van Rijn (GPL-2+), see `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_; no itsadug code is used.
 
 We are also grateful to JetBrains for providing us with a non-commercial license of their `C++ editor <https://www.jetbrains.com/clion/>`_.
 

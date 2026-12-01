@@ -126,6 +126,9 @@ struct FitOptions
 	// for all other paths, REML is silently coerced to ML with a
 	// fit_warning. Default is ML.
 	Method method = Method::ML;
+
+	// AR(1) residuals, for Gaussian GAMs only (mgcv's bam(rho, AR.start)).
+	ArSpec ar;
 };
 
 // Internal helper: per-start initialization overrides supplied by the

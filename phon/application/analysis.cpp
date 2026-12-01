@@ -121,9 +121,12 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 	if (bayesian) {
 		model = stats::fit(*m_source, formula, family, existing.priors,
 		                    m_reference_levels, std::move(progress), max_iter);
-	} else if (existing.method == stats::Method::REML) {
+	} else if (existing.method == stats::Method::REML || existing.has_ar()) {
+		// AR(1) residuals: refit with the same series specification, and
+		// re-estimate ρ if it was estimated.
 		stats::FitOptions opts;
-		opts.method = stats::Method::REML;
+		opts.method = existing.method;
+		opts.ar = existing.ar;
 		model = stats::fit(*m_source, formula, family, opts,
 		                    m_reference_levels, std::move(progress), max_iter);
 	} else {
@@ -613,6 +616,25 @@ void Analysis::write()
 		add_data_node(mn, "Converged", m.converged ? "true" : "false");
 		if (!m.optimizer.empty())
 			add_data_node(mn, "Optimizer", m.optimizer);
+		// Frequentist estimation method (REML for GAMs and LMMs), so that a
+		// reloaded model refits the way it was fitted.
+		if (m.method == stats::Method::REML)
+			add_data_node(mn, "FitMethod", "REML");
+
+		// AR(1) residuals (Gaussian GAMs): ρ, how it was chosen, the series
+		// specification (for refit and Export to R) and the series starts
+		// (for the normalized residuals, recomputed on load).
+		if (m.has_ar())
+		{
+			auto ar_node = mn.append_child("AR1");
+			add_data_node(ar_node, "Rho", format_scalar(m.ar.rho));
+			add_data_node(ar_node, "Estimated", m.ar.estimate ? "true" : "false");
+			if (!m.ar.start.empty()) add_data_node(ar_node, "StartColumn", m.ar.start);
+			if (!m.ar.series.empty()) add_data_node(ar_node, "SeriesColumn", m.ar.series);
+			if (!m.ar.time.empty()) add_data_node(ar_node, "TimeColumn", m.ar.time);
+			if (m.ar.table_series) add_data_node(ar_node, "TableSeries", "true");
+			add_data_node(ar_node, "Starts", intptrs_to_string(m.ar_starts));
+		}
 
 		if (!m.response_levels.empty()) {
 			add_data_node(mn, "ResponseLevels", strings_to_csv(m.response_levels));
@@ -893,6 +915,25 @@ void Analysis::load()
 					else if (name == "Niter")    m.niter = (int)String(text).to_int();
 					else if (name == "Converged") m.converged = (str(text) == str("true"));
 					else if (name == "Optimizer") m.optimizer = String(text);
+					else if (name == "FitMethod")
+					{
+						if (str(text) == str("REML")) m.method = stats::Method::REML;
+					}
+					else if (name == "AR1")
+					{
+						for (auto af = field.first_child(); af; af = af.next_sibling())
+						{
+							auto afn = str(af.name());
+							auto aft = af.text().get();
+							if (afn == "Rho")               m.ar.rho = parse_double_safe(aft);
+							else if (afn == "Estimated")    m.ar.estimate = (str(aft) == str("true"));
+							else if (afn == "StartColumn")  m.ar.start = aft;
+							else if (afn == "SeriesColumn") m.ar.series = aft;
+							else if (afn == "TimeColumn")   m.ar.time = aft;
+							else if (afn == "TableSeries")  m.ar.table_series = (str(aft) == str("true"));
+							else if (afn == "Starts")       m.ar_starts = parse_intptrs(aft);
+						}
+					}
 					else if (name == "ResponseLevels") m.response_levels = parse_csv_strings(text);
 					else if (name == "RandomEffects")
 					{
@@ -1147,6 +1188,9 @@ void Analysis::load()
 					}
 				}
 
+				// Normalized residuals are not stored: rebuild them from the
+				// residuals, ρ and the series starts.
+				m.compute_ar_residuals();
 				m_models.push_back(std::move(m));
 			}
 		}

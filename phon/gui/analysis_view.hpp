@@ -183,6 +183,7 @@ private:
 
 	void plotResidualsVsFitted(const stats::Model &m);
 	void plotQQ(const stats::Model &m);
+	void plotResidualACF(const stats::Model &m);  // GAMs: ACF of (normalized) residuals
 	void plotScaledResidualsVsFitted(const stats::Model &m);
 	void plotScaledResidualQQ(const stats::Model &m);
 	void plotPosteriorDensities(const stats::Model &m);
@@ -233,6 +234,8 @@ private:
 	void updatePriorDefaultsLabel();
 	void updatePriorResidualVisibility();
 	void updatePriorPcAlphaVisibility();
+	void updateArVisibility();       // enable the AR(1) rows for GAMs (formula has s())
+	void refreshArColumns();         // fill the AR(1) series/time combos with the source columns
 	void updateMethodVisibility();   // enable ML/REML row for Gaussian LMMs (formula has (|)) and GAMs (formula has s())
 
 	// ── Detachable-plot helper ───────────────────────────────────────
@@ -302,6 +305,13 @@ private:
 	QComboBox *m_default_est_combo = nullptr;
 	QComboBox *m_method_combo = nullptr;          // ML / REML (Gaussian LMMs only)
 	QLabel *m_method_label = nullptr;             // its form-row label, hidden when N/A
+	// AR(1) residuals for Gaussian GAMs (mgcv's bam(rho, AR.start)).
+	QComboBox *m_ar_mode_combo = nullptr;         // none / fixed rho / estimated rho
+	QDoubleSpinBox *m_ar_rho_spin = nullptr;      // rho when fixed
+	QComboBox *m_ar_series_combo = nullptr;       // series column ("" = one series)
+	QCheckBox *m_ar_start_check = nullptr;        // series column is a logical AR.start column
+	QComboBox *m_ar_time_combo = nullptr;         // time column ("" = data order)
+	std::vector<QWidget *> m_ar_widgets;          // the rows above and their labels
 
 	// Prior customization panel (visible only when Bayesian is selected)
 	QToolButton *m_prior_toggle = nullptr;

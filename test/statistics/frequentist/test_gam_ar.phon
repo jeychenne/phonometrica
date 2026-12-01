@@ -1,0 +1,136 @@
+# =====================================================================
+# test_gam_ar.phon — validates Gaussian GAMs with AR(1) residuals against
+# reference_gam_ar.json (produced by gen_reference_gam_ar.R using
+# mgcv::bam(..., rho, AR.start, discrete = FALSE)).
+# Dataset: test/data/gam_ar.csv — 60 formant-like trajectories (6 speakers
+# × 2 vowels × 5 repetitions, 21 points each) with AR(1) noise, ρ = 0.6.
+#
+# Measured agreement (01/12/2026): coefficients and scale 1e-6, log-likelihood
+# 2e-5 (see A6), SEs, EDF and F ≤ 5e-4 (the worst being the near-linear
+# smooth of A1/A3), p-values 1e-3 relative, log10(λ) 7e-4, REML score 1e-4.
+#
+# Compared: log-likelihood (which includes the log-determinant of the AR
+# transform), AIC (GCV fits), scale, parametric coefficients and SEs, EDF,
+# log10(λ), smooth-term tests, the REML score (m$gcv.ubre, REML fits), and
+# the normalized residuals (mgcv's std.rsd: their first values and lag-1
+# autocorrelation). Series are given in each of the three ways
+# Phonometrica accepts: a logical start column (mgcv's AR.start), a series
+# id column (optionally with a time column), or none (one series, data
+# order). Then the profile estimate of ρ ("rho": "auto") against an
+# optimize() of bam's REML score over ρ, and the refusals (non-Gaussian
+# family, no smooth term, |ρ| ≥ 1, conflicting series options).
+#
+# Run from test/statistics/frequentist/:
+#   PHON_MODULE_PATH=../lib phon_stats test_gam_ar.phon
+# =====================================================================
+
+import stat_assert
+
+var DATA = ""
+var REF  = ""
+try
+    DATA = resolve_data_path("gam_ar.csv")
+    REF  = resolve_sibling("reference_gam_ar.json")
+catch err
+    DATA = "../../data/gam_ar.csv"
+    REF  = "reference_gam_ar.json"
+end
+
+var refs_root = load_reference(REF)
+var refs      = refs_root["models"]
+var d         = load(DATA)
+
+# Lag-1 autocorrelation, as R's acf(x)$acf[2].
+function acf1(x as Object)
+    var n = len(x)
+    var m = 0.0
+    for i = 1 to n do
+        m = m + x[i]
+    end
+    m = m / n
+    var num = 0.0
+    var den = 0.0
+    for i = 1 to n do
+        den = den + (x[i] - m) * (x[i] - m)
+        if i < n then
+            num = num + (x[i] - m) * (x[i + 1] - m)
+        end
+    end
+    return num / den
+end
+
+function fit_and_check_ar(tag as String, formula as String, data as Object, options as Object, reference as Object, rtol_fit as Number, rtol_coef as Number, rtol_edf as Number)
+    var model = null
+    try
+        model = fit(formula, data, "gaussian", options)
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+        return
+    end
+    check_gam(tag, model, reference, rtol_fit, rtol_coef, rtol_edf)
+    check(tag & " rho", model.rho, reference["rho"], 0.0, 1e-12)
+    var fit_ref = reference["fit"]
+    if reference["method"] == "REML" then
+        check(tag & " REML score", model.smoothing_score, fit_ref["score"], rtol_fit, 0.001)
+    end
+    var r = model.normalized_residuals
+    var head = fit_ref["std_rsd_head"]
+    for i = 1 to len(head) do
+        check(tag & " normalized residual[" & i & "]", r[i], head[i], 0.001, 0.01)
+    end
+    check(tag & " ACF(1) of normalized residuals", acf1(r), fit_ref["std_rsd_acf1"], 0.0, 0.002)
+end
+
+# A fit that must be refused with an error.
+function expect_refusal(tag as String, formula as String, data as Object, family as String, options as Object)
+    try
+        var model = fit(formula, data, family, options)
+        record_fail(tag & ": expected an error, but the fit succeeded")
+    catch err
+        record_pass()
+    end
+end
+
+
+start_section("GAM with AR(1) residuals")
+
+# fit_and_check_ar(tag, formula, data, options, ref, rtol_fit, rtol_coef, rtol_edf)
+
+# GCV, series from the logical start column (mgcv's AR.start).
+fit_and_check_ar("A1", "y ~ s(time, bs=cr, k=10)", d, {"rho": 0.6, "ar_start": "start"}, refs["A1"], 0.0001, 0.001, 0.002)
+# GCV, by-factor smooth, series from the id column (a new series at each change).
+fit_and_check_ar("A2", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.6, "series": "series"}, refs["A2"], 0.0001, 0.001, 0.002)
+# REML.
+fit_and_check_ar("A3", "y ~ s(time, bs=cr, k=10)", d, {"rho": 0.6, "ar_start": "start", "fit_method": "REML"}, refs["A3"], 0.0001, 0.001, 0.002)
+# REML, by-factor smooth and random intercepts; series id plus time column
+# (the rows are already in series/time order, so sorting changes nothing).
+fit_and_check_ar("A4", "y ~ vowel + s(time, by=vowel, bs=cr, k=10) + s(speaker, bs=re)", d, {"rho": 0.6, "series": "series", "time": "time", "fit_method": "REML"}, refs["A4"], 0.0001, 0.001, 0.002)
+# Negative ρ.
+fit_and_check_ar("A5", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": -0.2, "ar_start": "start", "fit_method": "REML"}, refs["A5"], 0.0001, 0.001, 0.002)
+# No series given: the whole data set is one series, in data order. mgcv's
+# logLik then counts n transformed rows in the log-determinant instead of
+# n − 1 (its AIC uses sum(AR.start), which is 0 without AR.start; its REML
+# score uses 1). Phonometrica uses n − 1 throughout, so its log-likelihood
+# is higher by −½ log(1 − ρ²) = 0.087, 1.6e-5 relative.
+fit_and_check_ar("A6", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.4}, refs["A6"], 0.0001, 0.001, 0.002)
+
+# Profile estimate of ρ (Phonometrica only; mgcv takes ρ from the user):
+# against optimize() of bam's REML score over ρ.
+var prof = refs_root["rho_profile"]
+try
+    var m = fit(prof["formula"], d, "gaussian", {"rho": "auto", "series": "series", "fit_method": "REML"})
+    check("rho profile: rho_hat", m.rho, prof["rho_hat"], 0.0, 0.001)
+    check("rho profile: REML score", m.smoothing_score, prof["score"], 0.0, 0.001)
+catch err
+    record_fail("rho profile: fit() threw exception: " & err.message)
+end
+
+# Refusals.
+expect_refusal("non-Gaussian family", "y ~ s(time, bs=cr, k=10)", d, "poisson", {"rho": 0.6})
+expect_refusal("no smooth term", "y ~ vowel", d, "gaussian", {"rho": 0.6})
+expect_refusal("rho >= 1", "y ~ s(time, bs=cr, k=10)", d, "gaussian", {"rho": 1.0})
+expect_refusal("ar_start and series", "y ~ s(time, bs=cr, k=10)", d, "gaussian", {"rho": 0.6, "ar_start": "start", "series": "series"})
+expect_refusal("time without series", "y ~ s(time, bs=cr, k=10)", d, "gaussian", {"rho": 0.6, "time": "time"})
+expect_refusal("unknown series column", "y ~ s(time, bs=cr, k=10)", d, "gaussian", {"rho": 0.6, "series": "no_such_column"})
+
+end_section()

@@ -1,0 +1,173 @@
+{
+  "models": {
+    "A1": {
+      "formula": "y ~ s(time, bs=cr, k=10)",
+      "method": "GCV.Cp",
+      "rho": 0.6,
+      "ar_start": true,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -7453.36127,
+        "scale": 111.061971,
+        "aic": 14914.4773,
+        "std_rsd_head": [178.218397, 80.307291, 144.724639, 127.388129, 94.970815],
+        "std_rsd_acf1": 0.92121
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [577.379877],
+        "se": [5.909227]
+      },
+      "smooths": {
+        "names": ["s(time)"],
+        "edf": [1.87739],
+        "F": [6.20145],
+        "p": [0.0010422],
+        "log10_sp": [4.1368]
+      }
+    },
+    "A2": {
+      "formula": "y ~ vowel + s(time, by=vowel, bs=cr, k=10)",
+      "method": "GCV.Cp",
+      "rho": 0.6,
+      "ar_start": true,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -5344.20176,
+        "scale": 20.901196,
+        "aic": 10714.4661,
+        "std_rsd_head": [2.876083, -23.597153, 34.831484, 12.207221, -24.640837],
+        "std_rsd_acf1": 0.121369
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli"],
+        "estimate": [783.450306, -410.710924],
+        "se": [1.585405, 2.243181]
+      },
+      "smooths": {
+        "names": ["s(time):vowela", "s(time):voweli"],
+        "edf": [4.48177, 5.54951],
+        "F": [159.99426, 178.86228],
+        "p": [0, 0],
+        "log10_sp": [2.4676, 2.1]
+      }
+    },
+    "A3": {
+      "formula": "y ~ s(time, bs=cr, k=10)",
+      "method": "REML",
+      "rho": 0.6,
+      "ar_start": true,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -7453.35023,
+        "scale": 111.061487,
+        "score": 7447.95279,
+        "std_rsd_head": [178.256022, 80.321177, 144.735923, 127.395944, 94.974189],
+        "std_rsd_acf1": 0.92121
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [577.388539],
+        "se": [5.909721]
+      },
+      "smooths": {
+        "names": ["s(time)"],
+        "edf": [1.88844],
+        "F": [6.16798],
+        "p": [0.0010558],
+        "log10_sp": [4.1274]
+      }
+    },
+    "A4": {
+      "formula": "y ~ vowel + s(time, by=vowel, bs=cr, k=10) + s(speaker, bs=re)",
+      "method": "REML",
+      "rho": 0.6,
+      "ar_start": true,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -5267.17963,
+        "scale": 19.731753,
+        "score": 5293.8893,
+        "std_rsd_head": [5.938287, -22.896537, 35.331136, 12.662151, -24.251095],
+        "std_rsd_acf1": 0.018679
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli"],
+        "estimate": [783.673515, -410.93339],
+        "se": [5.914717, 2.120363]
+      },
+      "smooths": {
+        "names": ["s(time):vowela", "s(time):voweli", "s(speaker)"],
+        "edf": [6.92684, 7.09727, 4.8401],
+        "F": [128.83496, 168.67994, 30.28529],
+        "p": [0, 0, 0],
+        "log10_sp": [1.6328, 1.5694, 0.2972]
+      }
+    },
+    "A5": {
+      "formula": "y ~ vowel + s(time, by=vowel, bs=cr, k=10)",
+      "method": "REML",
+      "rho": -0.2,
+      "ar_start": true,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -5960.73559,
+        "scale": 28.137895,
+        "score": 5976.7853,
+        "std_rsd_head": [3.777207, -15.948529, 15.168724, 24.661475, -3.672122],
+        "std_rsd_acf1": 0.784446
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli"],
+        "estimate": [783.724619, -411.023665],
+        "se": [0.923617, 1.306219]
+      },
+      "smooths": {
+        "names": ["s(time):vowela", "s(time):voweli"],
+        "edf": [6.20022, 6.51614],
+        "F": [218.31367, 383.07374],
+        "p": [0, 0],
+        "log10_sp": [1.9544, 1.8292]
+      }
+    },
+    "A6": {
+      "formula": "y ~ vowel + s(time, by=vowel, bs=cr, k=10)",
+      "method": "GCV.Cp",
+      "rho": 0.4,
+      "ar_start": false,
+      "fit": {
+        "nobs": 1260,
+        "loglik": -5455.20566,
+        "scale": 20.134694,
+        "aic": 10935.8783,
+        "std_rsd_head": [3.549512, -19.697756, 26.824337, 14.537508, -17.138633],
+        "std_rsd_acf1": 0.359953
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli"],
+        "estimate": [783.549799, -410.620294],
+        "se": [1.214815, 1.703904]
+      },
+      "smooths": {
+        "names": ["s(time):vowela", "s(time):voweli"],
+        "edf": [4.37072, 5.36276],
+        "F": [203.64941, 308.16148],
+        "p": [0, 0],
+        "log10_sp": [2.4717, 2.0969]
+      }
+    }
+  },
+  "rho_profile": {
+    "formula": "y ~ vowel + s(time, by=vowel, bs=cr, k=10) + s(speaker, bs=re)",
+    "method": "REML",
+    "rho_hat": 0.63502,
+    "score": 5292.6451
+  },
+  "meta": {
+    "engine": "mgcv::bam",
+    "version": "1.9.3",
+    "R_version": "R version 4.5.0 (2025-04-11)",
+    "dataset": "gam_ar.csv",
+    "generated": "2026-12-01 04:48:28 EST"
+  }
+}

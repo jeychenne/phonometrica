@@ -747,6 +747,58 @@ GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
 
 
 // =====================================================================
+// AR(1) coefficient by profile REML
+// =====================================================================
+//
+// mgcv takes ρ from the user. As an option, Phonometrica picks the ρ that
+// minimises the REML score of the Gaussian GAM, which includes the
+// log-determinant of the AR(1) transform: the restricted likelihood is then
+// profiled over ρ, with λ re-selected at each ρ. The score is always REML
+// (a GCV score is not comparable across ρ); the final model is refitted at
+// ρ̂ with the requested criterion. Search: a grid over [−0.9, 0.95], then
+// golden-section refinement around the best grid point. This estimate is
+// Phonometrica's own (it is not taken from mgcv or itsadug); the REML score
+// it minimises is mgcv's, with bam()'s AR(1) correction (see penalized_lm()).
+static double profile_ar_rho(const Array<double> &y, const Array<double> &X, const Array<double> &S,
+                             intptr_t n_parametric, const std::vector<SmoothColumnRange> &ranges,
+                             const Array<double> &off, const std::vector<intptr_t> &ar_starts,
+                             FittingCallback progress)
+{
+	constexpr double rho_min = -0.99, rho_max = 0.99;
+	int step = 0;
+	const int total = 45;
+	auto score = [&](double r) {
+		double v = penalized_lm(y, X, S, n_parametric, ranges, nullptr, off, true, r, ar_starts).smoothing_score;
+		if (progress) progress(std::min(++step, total), total);
+		return std::isfinite(v) ? v : 1e300;
+	};
+
+	double best_r = 0, best = std::numeric_limits<double>::max();
+	std::vector<double> grid;
+	for (int g = -9; g <= 9; g++) grid.push_back(0.1 * g);
+	grid.push_back(0.95);
+	for (double r : grid)
+	{
+		double v = score(r);
+		if (v < best) { best = v; best_r = r; }
+	}
+
+	double a = std::max(rho_min, best_r - 0.1), b = std::min(rho_max, best_r + 0.1);
+	const double gr = 0.5 * (std::sqrt(5.0) - 1.0);
+	double c = b - gr * (b - a), d = a + gr * (b - a);
+	double fc = score(c), fd = score(d);
+	while (b - a > 1e-5)
+	{
+		if (fc < fd) { b = d; d = c; fd = fc; c = b - gr * (b - a); fc = score(c); }
+		else         { a = c; c = d; fc = fd; d = a + gr * (b - a); fd = score(d); }
+	}
+	double r_hat = 0.5 * (a + b);
+	if (std::min(fc, fd) > best) r_hat = best_r;
+	return r_hat;
+}
+
+
+// =====================================================================
 // Public fit() entry point
 // =====================================================================
 
@@ -930,12 +982,110 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		}
 	}
 
+	// ── AR(1) residuals: validation and series columns ──────────────
+
+	const ArSpec *ar = (opts && opts->ar.active()) ? &opts->ar : nullptr;
+	intptr_t ar_start_col = -1, ar_series_col = -1, ar_time_col = -1;
+	if (ar)
+	{
+		if (priors) {
+			throw error("AR(1) residuals are not available for Bayesian models: "
+			            "fit the model with frequentist estimation instead");
+		}
+		if (family != "gaussian") {
+			throw error("AR(1) residuals are only available for the Gaussian family (got '%'). "
+			            "mgcv's bam() also ignores rho for non-Gaussian models", family);
+		}
+		if (!formula.has_smooth_terms()) {
+			throw error("AR(1) residuals are only available for GAMs (formulas with at least one s() term)");
+		}
+		if (!ar->estimate && !(std::abs(ar->rho) < 1.0)) {
+			throw error("The AR(1) coefficient rho must lie strictly between -1 and 1 (got %)", ar->rho);
+		}
+		if (!ar->start.empty() && !ar->series.empty()) {
+			throw error("AR(1) series: give either a start column (\"ar_start\") or a series column "
+			            "(\"series\"), not both");
+		}
+		if (!ar->time.empty() && ar->series.empty()) {
+			throw error("AR(1) series: a time column (\"time\") requires a series column (\"series\")");
+		}
+		auto add_col = [&](const String &name, const char *what) -> intptr_t {
+			if (name.empty()) return -1;
+			intptr_t col = find_column(data, name);
+			if (col < 0) throw error("AR(1) % column '%' not found in data", what, name);
+			if (std::find(all_col_indices.begin(), all_col_indices.end(), col) == all_col_indices.end())
+				all_col_indices.push_back(col);
+			return col;
+		};
+		ar_start_col = add_col(ar->start, "start");
+		ar_series_col = add_col(ar->series, "series");
+		ar_time_col = add_col(ar->time, "time");
+	}
+
 	// ── Complete cases ───────────────────────────────────────────────
 
 	auto rows = find_complete_rows(data, all_col_indices);
 
 	if (rows.empty()) {
 		throw error("No complete observations (all rows have missing values)");
+	}
+
+	// With a time column, fit the rows sorted by series (in order of first
+	// appearance) and by time within each series. Otherwise data order is
+	// used, as in mgcv, where AR.start refers to the rows as they are.
+	if (ar_time_col >= 0)
+	{
+		std::map<std::string, intptr_t> series_rank;
+		std::vector<std::pair<intptr_t, double>> keys(data.row_count(), {0, 0.0});
+		for (intptr_t r : rows)
+		{
+			String id = data.get_cell(r, ar_series_col);
+			auto it = series_rank.emplace(std::string(id.data(), id.size()), (intptr_t) series_rank.size()).first;
+			bool ok = false;
+			double t = data.get_cell(r, ar_time_col).to_float(&ok);
+			if (!ok || !std::isfinite(t)) {
+				throw error("AR(1) time column '%' must be numeric (row %)", ar->time, r + 1);
+			}
+			keys[r] = {it->second, t};
+		}
+		std::stable_sort(rows.begin(), rows.end(), [&](intptr_t a, intptr_t b) { return keys[a] < keys[b]; });
+	}
+
+	// First row of each AR(1) series, as 0-based indices into `rows`. With no
+	// series column, a table whose rows come in series (a long-layout
+	// concordance: one series per match) supplies them.
+	const bool use_table_series = ar && ar_start_col < 0 && ar_series_col < 0
+	                              && !rows.empty() && data.row_series(rows[0]) >= 0;
+	std::vector<intptr_t> ar_starts;
+	if (ar)
+	{
+		ar_starts.push_back(0);
+		for (size_t i = 1; i < rows.size(); i++)
+		{
+			bool st = false;
+			if (ar_start_col >= 0)
+			{
+				String cell = data.get_cell(rows[i], ar_start_col).to_lower();
+				bool ok = false;
+				double v = cell.to_float(&ok);
+				if (ok) st = (v != 0);
+				else if (cell == "true" || cell == "t" || cell == "yes") st = true;
+				else if (cell == "false" || cell == "f" || cell == "no") st = false;
+				else {
+					throw error("AR(1) start column '%' must be logical (TRUE/FALSE or 1/0); "
+					            "found '%' at row %", ar->start, data.get_cell(rows[i], ar_start_col), rows[i] + 1);
+				}
+			}
+			else if (ar_series_col >= 0)
+			{
+				st = data.get_cell(rows[i], ar_series_col) != data.get_cell(rows[i - 1], ar_series_col);
+			}
+			else if (use_table_series)
+			{
+				st = data.row_series(rows[i]) != data.row_series(rows[i - 1]);
+			}
+			if (st) ar_starts.push_back((intptr_t) i);
+		}
 	}
 
 	// ── Build design matrix ──────────────────────────────────────────
@@ -1270,7 +1420,18 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		bool reml = opts && opts->method == Method::REML;
 		if (family == "gaussian")
 		{
-			model = penalized_lm(dm.y, dm.X, S_aug, n_parametric, ranges, progress, off, reml);
+			double rho = ar ? ar->rho : 0.0;
+			if (ar && ar->estimate)
+				rho = profile_ar_rho(dm.y, dm.X, S_aug, n_parametric, ranges, off, ar_starts, progress);
+			model = penalized_lm(dm.y, dm.X, S_aug, n_parametric, ranges, progress, off, reml, rho, ar_starts);
+			if (ar)
+			{
+				model.ar = *ar;
+				model.ar.rho = rho;
+				model.ar.table_series = use_table_series;
+				model.ar_starts = ar_starts;
+				model.compute_ar_residuals();
+			}
 		}
 		else
 		{
