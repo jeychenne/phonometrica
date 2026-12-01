@@ -362,57 +362,6 @@ void AnalysisView::setupUi()
 	// No currentIndexChanged connect: the choice is read directly from
 	// the combo at fit time (see onFit) and is not persisted.
 
-	// ── AR(1) residuals (Gaussian GAMs) ─────────────────────────
-	//
-	// mgcv's bam(..., rho, AR.start): within each series the residuals
-	// follow an AR(1) process with coefficient ρ. Series are rows in data
-	// order, a new one starting at each change of the series column (or
-	// where a logical start column is TRUE), optionally sorted by a time
-	// column first. Like the method, the choice is per fit and not
-	// persisted; refits read it from the model. Enabled only for formulas
-	// with s() terms; the engine refuses non-Gaussian families and onFit
-	// refuses Bayesian estimation, with an explanation.
-	m_ar_mode_combo = new QComboBox;
-	m_ar_mode_combo->addItem(tr("None"), QStringLiteral("none"));
-	m_ar_mode_combo->addItem(tr("Fixed rho"), QStringLiteral("fixed"));
-	m_ar_mode_combo->addItem(tr("Estimate rho (profile REML)"), QStringLiteral("auto"));
-	m_ar_mode_combo->setToolTip(tr("AR(1) autocorrelation of the residuals within each series (Gaussian GAMs only),\n"
-	                                "as mgcv's bam(..., rho, AR.start). Use it for time series such as formant or f0\n"
-	                                "trajectories: without it, smooth-term p-values are anti-conservative.\n"
-	                                "\"Estimate\" picks the rho that maximizes the restricted likelihood."));
-	m_ar_rho_spin = new QDoubleSpinBox;
-	m_ar_rho_spin->setRange(-0.99, 0.99);
-	m_ar_rho_spin->setDecimals(3);
-	m_ar_rho_spin->setSingleStep(0.05);
-	m_ar_rho_spin->setValue(0.5);
-	m_ar_rho_spin->setToolTip(tr("AR(1) coefficient rho, strictly between -1 and 1. A common starting value is\n"
-	                              "the lag-1 autocorrelation of the residuals of the model fitted without AR(1)\n"
-	                              "(see the Residual ACF plot in the Diagnostics tab)."));
-	m_ar_series_combo = new QComboBox;
-	m_ar_series_combo->setToolTip(tr("Column identifying the series (e.g. a token id): a new series starts at each change\n"
-	                                  "of value, in data order. With no column, each match of a concordance in long format\n"
-	                                  "is a series (one trajectory per match); for other data, all the rows form one series."));
-	m_ar_start_check = new QCheckBox(tr("Column marks series starts (TRUE/FALSE)"));
-	m_ar_start_check->setToolTip(tr("Read the series column as mgcv's AR.start: TRUE (or 1) on the first row of each series."));
-	m_ar_time_combo = new QComboBox;
-	m_ar_time_combo->setToolTip(tr("Optional: sort the rows by series and by this column before fitting.\n"
-	                                "Without it, the data order is used, as in mgcv."));
-	auto *ar_mode_label = new QLabel(tr("AR(1) residuals:"));
-	auto *ar_rho_label = new QLabel(tr("Rho:"));
-	auto *ar_series_label = new QLabel(tr("Series column:"));
-	auto *ar_time_label = new QLabel(tr("Time column:"));
-	options_form->addRow(ar_mode_label, m_ar_mode_combo);
-	options_form->addRow(ar_rho_label, m_ar_rho_spin);
-	options_form->addRow(ar_series_label, m_ar_series_combo);
-	options_form->addRow(QString(), m_ar_start_check);
-	options_form->addRow(ar_time_label, m_ar_time_combo);
-	m_ar_widgets = { ar_mode_label, m_ar_mode_combo, ar_rho_label, m_ar_rho_spin, ar_series_label,
-	                 m_ar_series_combo, m_ar_start_check, ar_time_label, m_ar_time_combo };
-	connect(m_ar_mode_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateArVisibility(); });
-	connect(m_ar_start_check, &QCheckBox::toggled, this, [this](bool) { updateArVisibility(); });
-	connect(m_ar_series_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateArVisibility(); });
-	connect(options_menu, &QMenu::aboutToShow, this, [this]() { refreshArColumns(); updateArVisibility(); });
-
 	options_action->setDefaultWidget(options_widget);
 	options_menu->addAction(options_action);
 	m_options_button->setMenu(options_menu);
@@ -607,6 +556,99 @@ void AnalysisView::setupUi()
 
 	main_layout->addWidget(m_prior_panel);
 
+	// ── AR(1) residuals panel (collapsible, Gaussian GAMs only) ──
+	//
+	// mgcv's bam(..., rho, AR.start): within each series the residuals follow
+	// an AR(1) process with coefficient ρ. Series are rows in data order, a
+	// new one starting at each change of the series column (or where a
+	// logical start column is TRUE), optionally sorted by a time column first;
+	// with no column, the matches of a long-format concordance. Like the
+	// Priors panel, it describes the model to fit, so it sits under the
+	// formula and appears only when it applies: a formula with an s() term,
+	// the Gaussian family and frequentist estimation (see arApplicable). The
+	// values are used for each new fit and are not persisted; refits read
+	// them from the model.
+	auto *ar_header = new QHBoxLayout;
+	ar_header->setSpacing(4);
+	m_ar_toggle = new QToolButton;
+	m_ar_toggle->setArrowType(Qt::RightArrow);
+	m_ar_toggle->setCheckable(true);
+	m_ar_toggle->setChecked(false);
+	m_ar_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_ar_toggle->setText(tr("AR(1) residuals"));
+	m_ar_toggle->setToolTip(tr("Show or hide the autocorrelation settings of the residuals (time series such as\n"
+	                            "formant or f0 trajectories)"));
+	m_ar_toggle->setStyleSheet(QStringLiteral("QToolButton { border: none; }"));
+	ar_header->addWidget(m_ar_toggle);
+	m_ar_summary_label = new QLabel;
+	m_ar_summary_label->setStyleSheet(QStringLiteral("color: gray; font-style: italic;"));
+	ar_header->addWidget(m_ar_summary_label, 1);
+	m_ar_header = new QWidget;
+	m_ar_header->setLayout(ar_header);
+	m_ar_header->setVisible(false);
+	main_layout->addWidget(m_ar_header);
+
+	m_ar_panel = new QWidget;
+	m_ar_panel->setVisible(false);
+	auto *ar_grid = new QGridLayout(m_ar_panel);
+	ar_grid->setContentsMargins(24, 0, 0, 4);
+	ar_grid->setHorizontalSpacing(6);
+	ar_grid->setVerticalSpacing(4);
+
+	m_ar_mode_combo = new QComboBox;
+	m_ar_mode_combo->addItem(tr("None"), QStringLiteral("none"));
+	m_ar_mode_combo->addItem(tr("Fixed rho"), QStringLiteral("fixed"));
+	m_ar_mode_combo->addItem(tr("Estimate rho (profile REML)"), QStringLiteral("auto"));
+	m_ar_mode_combo->setToolTip(tr("AR(1) autocorrelation of the residuals within each series, as mgcv's\n"
+	                                "bam(..., rho, AR.start). Use it for time series such as formant or f0\n"
+	                                "trajectories: without it, smooth-term p-values are anti-conservative.\n"
+	                                "\"Estimate\" picks the rho that maximizes the restricted likelihood."));
+	m_ar_rho_spin = new QDoubleSpinBox;
+	m_ar_rho_spin->setRange(-0.99, 0.99);
+	m_ar_rho_spin->setDecimals(3);
+	m_ar_rho_spin->setSingleStep(0.05);
+	m_ar_rho_spin->setValue(0.5);
+	m_ar_rho_spin->setToolTip(tr("AR(1) coefficient rho, strictly between -1 and 1. A common starting value is\n"
+	                              "the lag-1 autocorrelation of the residuals of the model fitted without AR(1)\n"
+	                              "(see the Residual ACF plot in the Diagnostics tab)."));
+	m_ar_series_combo = new QComboBox;
+	m_ar_series_combo->setToolTip(tr("Column identifying the series (e.g. a token id): a new series starts at each change\n"
+	                                  "of value, in data order. With no column, each match of a concordance in long format\n"
+	                                  "is a series (one trajectory per match); for other data, all the rows form one series."));
+	m_ar_start_check = new QCheckBox(tr("Column marks series starts (TRUE/FALSE)"));
+	m_ar_start_check->setToolTip(tr("Read the series column as mgcv's AR.start: TRUE (or 1) on the first row of each series."));
+	m_ar_time_combo = new QComboBox;
+	m_ar_time_combo->setToolTip(tr("Optional: sort the rows by series and by this column before fitting.\n"
+	                                "Without it, the data order is used, as in mgcv."));
+
+	auto right_label = [](const QString &text) {
+		auto *l = new QLabel(text);
+		l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		return l;
+	};
+	ar_grid->addWidget(right_label(tr("Residuals:")), 0, 0);
+	ar_grid->addWidget(m_ar_mode_combo, 0, 1);
+	ar_grid->addWidget(right_label(tr("Rho:")), 0, 2);
+	ar_grid->addWidget(m_ar_rho_spin, 0, 3);
+	ar_grid->addWidget(right_label(tr("Series column:")), 1, 0);
+	ar_grid->addWidget(m_ar_series_combo, 1, 1);
+	ar_grid->addWidget(m_ar_start_check, 1, 2, 1, 2);
+	ar_grid->addWidget(right_label(tr("Time column:")), 2, 0);
+	ar_grid->addWidget(m_ar_time_combo, 2, 1);
+	ar_grid->setColumnStretch(4, 1);
+	main_layout->addWidget(m_ar_panel);
+
+	connect(m_ar_toggle, &QToolButton::toggled, this, [this](bool checked) {
+		m_ar_toggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
+		if (checked) refreshArColumns();
+		m_ar_panel->setVisible(checked);
+	});
+	connect(m_ar_mode_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateArVisibility(); });
+	connect(m_ar_rho_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double) { updateArVisibility(); });
+	connect(m_ar_start_check, &QCheckBox::toggled, this, [this](bool) { updateArVisibility(); });
+	connect(m_ar_series_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateArVisibility(); });
+	connect(m_ar_time_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateArVisibility(); });
+
 	// Prior panel connections
 	connect(m_prior_toggle, &QToolButton::toggled, this, [this](bool checked) {
 		m_prior_toggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
@@ -620,6 +662,7 @@ void AnalysisView::setupUi()
 			m_prior_panel->setVisible(false);
 		}
 		updatePriorDefaultsLabel();
+		updateArVisibility();
 	});
 	connect(m_family_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 		updatePriorResidualVisibility();
@@ -1692,16 +1735,10 @@ void AnalysisView::onFit()
 			opts_ptr = &fit_opts;
 		}
 
-		// AR(1) residuals (Gaussian GAMs). The engine refuses non-Gaussian
-		// families with an explanation; Bayesian fits take no FitOptions,
-		// so they are refused here.
-		if (m_ar_mode_combo && m_ar_mode_combo->isEnabled()
-		    && m_ar_mode_combo->currentData().toString() != QStringLiteral("none"))
+		// AR(1) residuals, from the AR(1) panel, which is shown only for
+		// frequentist Gaussian GAMs.
+		if (arApplicable() && m_ar_mode_combo->currentData().toString() != QStringLiteral("none"))
 		{
-			if (bayesian)
-				throw std::runtime_error("AR(1) residuals are not available for Bayesian models: choose "
-				                         "frequentist estimation, or set AR(1) residuals to None in the "
-				                         "fitting options");
 			auto &ar = fit_opts.ar;
 			if (m_ar_mode_combo->currentData().toString() == QStringLiteral("auto"))
 				ar.estimate = true;
@@ -10059,28 +10096,67 @@ void AnalysisView::updateMethodVisibility()
 	}
 }
 
-// AR(1) rows: enabled for formulas with an s() term (same heuristic as
-// updateMethodVisibility); within them, ρ only for a fixed ρ, the series rows
-// only when AR(1) is on, and the time column only for a series id column.
+// The AR(1) panel applies to frequentist Gaussian GAMs: a formula with an
+// s() term (same heuristic as updateMethodVisibility), the Gaussian family
+// and frequentist estimation. Elsewhere its header is hidden, as the Priors
+// header is for frequentist fits, and nothing is passed to the engine.
+bool AnalysisView::arApplicable() const
+{
+	if (!m_ar_mode_combo) return false;
+	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])s\s*\()"));
+	return smooth_re.match(m_formula_edit->text()).hasMatch()
+	    && m_family_combo->currentData().toString() == QStringLiteral("gaussian")
+	    && m_estimation_combo->currentData().toString() != QStringLiteral("bayesian");
+}
+
+// Show or hide the panel, enable its controls (ρ only for a fixed ρ, the
+// series rows only when AR(1) is on, the time column only for a series id
+// column) and write the one-line summary beside the header.
 void AnalysisView::updateArVisibility()
 {
-	if (!m_ar_mode_combo) return;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])s\s*\()"));
-	bool has_smooth = smooth_re.match(m_formula_edit->text()).hasMatch();
-	for (auto *w : m_ar_widgets) w->setEnabled(has_smooth);
-	if (!has_smooth)
+	if (!m_ar_header) return;
+	bool applicable = arApplicable();
+	m_ar_header->setVisible(applicable);
+	if (!applicable)
 	{
-		QString reason = tr("AR(1) residuals apply to Gaussian GAMs: add a smooth term, e.g. s(time).");
-		m_ar_mode_combo->setToolTip(reason);
+		m_ar_toggle->setChecked(false);
+		m_ar_panel->setVisible(false);
 		return;
 	}
 	QString mode = m_ar_mode_combo->currentData().toString();
 	bool on = (mode != QStringLiteral("none"));
-	bool has_series = !m_ar_series_combo->currentData().toString().isEmpty();
+	QString series = m_ar_series_combo->currentData().toString();
+	bool has_series = !series.isEmpty();
+	bool start_col = has_series && m_ar_start_check->isChecked();
+	QString time = m_ar_time_combo->currentData().toString();
 	m_ar_rho_spin->setEnabled(mode == QStringLiteral("fixed"));
 	m_ar_series_combo->setEnabled(on);
 	m_ar_start_check->setEnabled(on && has_series);
-	m_ar_time_combo->setEnabled(on && has_series && !m_ar_start_check->isChecked());
+	m_ar_time_combo->setEnabled(on && has_series && !start_col);
+
+	QString summary;
+	if (!on)
+		summary = tr("none (independent residuals)");
+	else
+	{
+		summary = (mode == QStringLiteral("fixed"))
+			? tr("rho = %1").arg(m_ar_rho_spin->value(), 0, 'f', 3)
+			: tr("rho estimated (profile REML)");
+		if (start_col)
+			summary += tr(", series starts: %1").arg(series);
+		else if (has_series)
+		{
+			summary += tr(", series: %1").arg(series);
+			if (!time.isEmpty()) summary += tr(", sorted by %1").arg(time);
+		}
+		else
+		{
+			bool by_match = m_analysis->has_source() && m_analysis->source()->row_count() > 0
+			                && m_analysis->source()->row_series(0) >= 0;
+			summary += by_match ? tr(", one series per match") : tr(", one series (data order)");
+		}
+	}
+	m_ar_summary_label->setText(summary);
 }
 
 // Fill the series and time combos with the source table's columns, keeping
@@ -10102,7 +10178,7 @@ void AnalysisView::refreshArColumns()
 		int idx = combo->findData(current);
 		combo->setCurrentIndex(idx >= 0 ? idx : 0);
 	};
-	fill(m_ar_series_combo, tr("(none: matches, or one series)"));
+	fill(m_ar_series_combo, tr("(none)"));
 	fill(m_ar_time_combo, tr("(data order)"));
 }
 

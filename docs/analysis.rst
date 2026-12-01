@@ -269,9 +269,12 @@ both the raw residuals and the **normalized residuals** (the residuals passed th
 transform: ``mgcv``'s ``std.rsd``, ``itsadug``'s ``resid_gam()``), which should show no
 autocorrelation if ρ is right.
 
-**Setting it up.** In the **Fitting options** popup (|settings|), **AR(1) residuals** offers
-*None*, *Fixed rho* (enter ρ, between −1 and 1) and *Estimate rho*. Then say where the series
-are:
+**Setting it up.** When the formula has a smooth term, the family is Gaussian and the
+estimation frequentist, an **AR(1) residuals** header appears under the formula bar, like the
+**Priors** header of Bayesian fits. Beside it, a short summary shows the current setting (for
+instance *rho = 0.600, series: token*). Click the header to show the settings. **Residuals**
+offers *None*, *Fixed rho* (enter ρ, between −1 and 1, in **Rho**) and *Estimate rho*. Then say
+where the series are:
 
 - **Series column**: a column that identifies each trajectory (a token or match id). A new
   series starts wherever its value changes from one row to the next, in data order.
@@ -280,7 +283,7 @@ are:
 - **Time column** (optional, with a series column): sort the rows by series, in order of
   first appearance, and by this column within each series before fitting. Without it, the
   rows are taken in data order, as ``mgcv`` does, so they must already be sorted.
-- With no series column, a concordance in long format (for instance a formant query measured
+- With no series column (*(none)*), a concordance in long format (for instance a formant query measured
   **Every (ms)**) uses **one series per match**, which is what you want for trajectories:
   ``mgcv`` needs ``AR.start`` built by hand for this. For other data, all the rows then form
   a single series.
