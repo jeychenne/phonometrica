@@ -72,6 +72,8 @@ Constraint::Relation Constraint::name_to_relation(std::string_view name)
 		return Relation::LeftAlignment;
 	if (name == "right-alignment")
 		return Relation::RightAlignment;
+	if (name == "overlap" || name == "overlaps")
+		return Relation::Overlap;
 	if (name == "precedes" || name == "precedence")
 		return Relation::Precedence;
 	if (name == "follows" || name == "subsequence")
@@ -96,6 +98,8 @@ const char *Constraint::relation_to_name(Relation rel)
 			return "left-alignment";
 		case Relation::RightAlignment:
 			return "right-alignment";
+		case Relation::Overlap:
+			return "overlap";
 		case Relation::Precedence:
 			return "precedes";
 		case Relation::Subsequence:

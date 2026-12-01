@@ -47,6 +47,7 @@ struct Constraint final
 		Alignment,
 		LeftAlignment,
 		RightAlignment,
+		Overlap,        // must stay before Precedence: see is_hierarchical()
 		Precedence,
 		Subsequence,
 		None

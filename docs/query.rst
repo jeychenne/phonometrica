@@ -131,6 +131,20 @@ with either boundary). This is useful when you want to exclude cases where the i
 entire outer event.
 
 
+Overlap
+^^^^^^^
+
+Two events on different layers **overlap** if they share a stretch of time of non-zero length: each one
+starts before the other ends. Unlike dominance, either event may extend beyond the other on one or both
+sides, so overlap includes dominance and alignment as special cases. Events that merely touch (one ends
+exactly where the other starts) do not overlap. An instant overlaps an interval if it falls strictly
+inside it; two instants never overlap.
+
+*Example*: to find the syllables that are in contact with a laughter annotation, even if the laughter
+starts or ends in the middle of a syllable, search for the laughter label on one layer and choose
+``overlaps with`` for the syllable layer.
+
+
 Precedence (precedes)
 ^^^^^^^^^^^^^^^^^^^^^
 

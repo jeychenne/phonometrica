@@ -1032,7 +1032,7 @@ Query::find_matches(const Handle<Annotation> &annot, const Constraint &constrain
 	}
 	// Case 3. Second or later constraint: filter existing matches against the new constraint.
 	{
-		// Hierarchical relations (dominance, alignment) require different layers.
+		// Hierarchical relations (dominance, alignment, overlap) require different layers.
 		// Precedence and subsequence operate on the same layer and skip this check.
 		if (Constraint::is_hierarchical(op))
 		{
@@ -1047,19 +1047,36 @@ Query::find_matches(const Handle<Annotation> &annot, const Constraint &constrain
 		{
 			case Op::Dominance:
 			case Op::StrictDominance:
+			case Op::Overlap:
 			{
 				for (auto &match : matches)
 				{
 					auto start = match->last_target().start_time;
 					auto end = match->last_target().end_time;
-					auto events = annot->get_slice(layer_index, start, end);
+					// get_slice() is built for display: it returns every event that touches the span,
+					// including one that ends exactly at `start` and ones that cross either edge, so
+					// each relation must filter it. Its right edge is exclusive (start < end), which
+					// would drop an instant lying exactly on `end`, so we widen it by one ulp.
+					auto events = annot->get_slice(layer_index, start, std::nextafter(end, HUGE_VAL));
 
-					// Collect all matching targets from the dominated slice.
+					// Collect all matching targets from the slice.
 					std::vector<std::unique_ptr<QueryMatch::Target>> hit_targets;
 					for (auto &event : events)
 					{
-						if (op == Op::StrictDominance && (event.start <= start || event.end >= end))
+						bool related;
+						switch (op)
 						{
+							case Op::Dominance:
+								related = start <= event.start && event.end <= end;
+								break;
+							case Op::StrictDominance:
+								related = start < event.start && event.end < end;
+								break;
+							default: // Overlap: the two events share a stretch of time of non-zero length.
+								related = event.start < end && start < event.end;
+								break;
+						}
+						if (!related) {
 							continue;
 						}
 						intptr_t pos = 0;

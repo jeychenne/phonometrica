@@ -25,6 +25,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <any>
 #include <cmath>
 #include <cstdint>
@@ -192,6 +193,86 @@ static Constraint make_constraint(const char *target, bool case_sensitive = fals
 	return c;
 }
 
+// A TextGrid laid out to probe the hierarchical relations around a single word W = [1.0, 2.0].
+// Interval tiers partition time, so the candidate events that would collide are spread over two
+// segment tiers; a point tier adds instants on and inside W's boundaries.
+//
+//   seg1:  p1 [0.8, 1.0] touches W's start   p2 [1.0, 1.3] inside, shares start
+//          p3 [1.3, 1.8] strictly inside     p4 [1.8, 2.1] crosses W's end
+//   seg2:  p0 [0.8, 1.2] crosses W's start   p5 [2.0, 2.2] touches W's end
+//          p6 [1.2, 2.0] inside, shares end
+//   pts:   t1 @ 1.0 (on W's start)   t2 @ 1.5 (inside)   t3 @ 2.0 (on W's end)   t4 @ 2.5 (outside)
+static void write_relation_textgrid(const String &path)
+{
+	struct Interval { double start, end; const char *text; };
+	auto tier = [](FILE *f, int n, const char *name, const std::vector<Interval> &intervals) {
+		std::fprintf(f, "    item [%d]:\n        class = \"IntervalTier\"\n        name = \"%s\"\n", n, name);
+		std::fprintf(f, "        xmin = 0\n        xmax = 3\n        intervals: size = %d\n", (int) intervals.size());
+		for (size_t i = 0; i < intervals.size(); i++) {
+			std::fprintf(f, "        intervals [%d]:\n            xmin = %.17g\n            xmax = %.17g\n"
+			                "            text = \"%s\"\n",
+			             (int) i + 1, intervals[i].start, intervals[i].end, intervals[i].text);
+		}
+	};
+
+	FILE *f = std::fopen(path.data(), "w");
+	if (!f) {
+		std::fprintf(stderr, "cannot write %s\n", path.data());
+		std::exit(1);
+	}
+	std::fprintf(f, "File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\n");
+	std::fprintf(f, "xmin = 0\nxmax = 3\ntiers? <exists>\nsize = 4\nitem []:\n");
+	tier(f, 1, "word", {{0, 1, "x"}, {1, 2, "W"}, {2, 3, "y"}});
+	tier(f, 2, "seg1", {{0, 0.8, ""}, {0.8, 1.0, "p1"}, {1.0, 1.3, "p2"}, {1.3, 1.8, "p3"}, {1.8, 2.1, "p4"}, {2.1, 3, ""}});
+	tier(f, 3, "seg2", {{0, 0.8, ""}, {0.8, 1.2, "p0"}, {1.2, 2.0, "p6"}, {2.0, 2.2, "p5"}, {2.2, 3, ""}});
+	std::fprintf(f, "    item [4]:\n        class = \"TextTier\"\n        name = \"pts\"\n");
+	std::fprintf(f, "        xmin = 0\n        xmax = 3\n        points: size = 4\n");
+	const double times[] = {1.0, 1.5, 2.0, 2.5};
+	for (int i = 0; i < 4; i++) {
+		std::fprintf(f, "        points [%d]:\n            number = %.17g\n            mark = \"t%d\"\n",
+		             i + 1, times[i], i + 1);
+	}
+	std::fclose(f);
+}
+
+// Run "W <relation> <any labelled event on seg1/seg2/pts>" and return the labels of the second
+// target, sorted, as a space-separated string.
+static std::string related_labels(const String &path, Constraint::Relation relation)
+{
+	Constraint word;
+	word.op = Constraint::Operator::Equals;
+	word.relation = Constraint::Relation::None;
+	word.layer_index = 1;
+	word.target = "W";
+
+	Constraint other;
+	other.op = Constraint::Operator::Matches;
+	other.relation = relation;
+	other.layer_index = -1;
+	other.layer_pattern = "^(seg|pts)";
+	other.target = "^[pt][0-9]$";
+
+	Array<Handle<Annotation>> annotations;
+	annotations.append(Handle<Annotation>::make(nullptr, path));
+	auto query = Handle<Query>::make(nullptr, String());
+	query->add_constraint(word, false);
+	query->add_constraint(other, false);
+	query->set_selection(annotations);
+	auto conc = query->execute();
+
+	std::vector<std::string> labels;
+	for (intptr_t i = 0; i < conc->match_count(); i++) {
+		labels.push_back(conc->get_match(i).get_value(2).data());
+	}
+	std::sort(labels.begin(), labels.end());
+	std::string s;
+	for (auto &label : labels) {
+		if (!s.empty()) s += ' ';
+		s += label;
+	}
+	return s;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
@@ -290,6 +371,27 @@ int main(int argc, char **argv)
 
 		// Two matches, and they keep the order the annotations were given in.
 		check(conc->row_count() == 2, "text query finds both occurrences of \"cat\"");
+	}
+
+	// ── Hierarchical relations: dominance, strict dominance, overlap ─────────────────
+
+	{
+		String path = filesystem::join(dir, "relations.TextGrid");
+		write_relation_textgrid(path);
+
+		auto expect = [&](Constraint::Relation rel, const char *name, const std::string &expected) {
+			auto got = related_labels(path, rel);
+			check(got == expected, std::string(name) + " matches {" + expected + "}");
+			if (got != expected) {
+				std::printf("   got: {%s}\n", got.c_str());
+			}
+		};
+		// Containment, boundaries included: nothing that only touches W or crosses its edges.
+		expect(Constraint::Relation::Dominance, "dominance", "p2 p3 p6 t1 t2 t3");
+		// Containment with no shared boundary.
+		expect(Constraint::Relation::StrictDominance, "strict dominance", "p3 t2");
+		// A shared stretch of non-zero length: crossing an edge counts, touching it does not.
+		expect(Constraint::Relation::Overlap, "overlap", "p0 p2 p3 p4 p6 t2");
 	}
 
 	// ── Formant query ────────────────────────────────────────────────────────────────

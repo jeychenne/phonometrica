@@ -45,6 +45,7 @@ void ConstraintWidget::setupUi()
 	m_relation_combo = new QComboBox;
 	m_relation_combo->addItem(tr("dominates"), static_cast<int>(Constraint::Relation::Dominance));
 	m_relation_combo->addItem(tr("strictly dominates"), static_cast<int>(Constraint::Relation::StrictDominance));
+	m_relation_combo->addItem(tr("overlaps with"), static_cast<int>(Constraint::Relation::Overlap));
 	m_relation_combo->addItem(tr("is aligned with"), static_cast<int>(Constraint::Relation::Alignment));
 	m_relation_combo->addItem(tr("is left aligned with"), static_cast<int>(Constraint::Relation::LeftAlignment));
 	m_relation_combo->addItem(tr("is right aligned with"), static_cast<int>(Constraint::Relation::RightAlignment));
