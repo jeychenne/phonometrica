@@ -38,7 +38,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <phon/application/conc/pitch_query.hpp>
-#include <phon/gui/conc/constraint_widget.hpp>
+#include <phon/gui/conc/constraint_list_widget.hpp>
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/hashmap.hpp>
 
@@ -65,8 +65,6 @@ private slots:
 	void onExecute();
 	void onSave();
 	void onSaveAs();
-	void onAddConstraint();
-	void onRemoveConstraint();
 
 private:
 
@@ -104,10 +102,7 @@ private:
 	QLineEdit *m_desc_edit = nullptr;
 
 	// Search constraints
-	QVBoxLayout *m_constraint_layout = nullptr;
-	Array<ConstraintWidget*> m_constraints;
-	QPushButton *m_add_btn = nullptr;
-	QPushButton *m_remove_btn = nullptr;
+	ConstraintListWidget *m_constraints = nullptr;
 
 	// Context
 	QRadioButton *m_ctx_none = nullptr;

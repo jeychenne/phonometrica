@@ -38,7 +38,7 @@
 #include <QLabel>
 #include <QVBoxLayout>
 #include <phon/application/conc/voice_quality_query.hpp>
-#include <phon/gui/conc/constraint_widget.hpp>
+#include <phon/gui/conc/constraint_list_widget.hpp>
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/hashmap.hpp>
 
@@ -61,8 +61,6 @@ private slots:
 	void onExecute();
 	void onSave();
 	void onSaveAs();
-	void onAddConstraint();
-	void onRemoveConstraint();
 	void onSelectAll();
 	void onSelectDefault();
 
@@ -95,10 +93,7 @@ private:
 	QComboBox *m_desc_op_combo = nullptr;
 	QLineEdit *m_desc_edit = nullptr;
 
-	QVBoxLayout *m_constraint_layout = nullptr;
-	Array<ConstraintWidget*> m_constraints;
-	QPushButton *m_add_btn = nullptr;
-	QPushButton *m_remove_btn = nullptr;
+	ConstraintListWidget *m_constraints = nullptr;
 
 	QRadioButton *m_ctx_none = nullptr;
 	QRadioButton *m_ctx_labels = nullptr;

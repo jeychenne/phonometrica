@@ -55,8 +55,7 @@ QueryEditor::QueryEditor(Handle<Query> query, QWidget *parent) :
 	}
 
 	// Default cursor to the search field, not the query name.
-	if (!m_constraints.empty())
-		m_constraints.first()->focusSearch();
+	m_constraints->focusFirst();
 }
 
 void QueryEditor::setupUi()
@@ -118,34 +117,13 @@ QWidget *QueryEditor::createSearchPanel()
 	auto *group = new QGroupBox(tr("Search constraints"));
 	auto *outer = new QVBoxLayout(group);
 
-	m_constraint_layout = new QVBoxLayout;
-	m_constraint_layout->setSpacing(2);
-
-	// First constraint (always present, no relation)
-	auto *first = new ConstraintWidget(1, group);
-	m_constraints.append(first);
-	m_constraint_layout->addWidget(first);
-	connect(first, &ConstraintWidget::searchRequested, this, &QueryEditor::onExecute);
-	connect(first, &ConstraintWidget::modified, this, [this]() {
+	m_constraints = new ConstraintListWidget(group);
+	connect(m_constraints, &ConstraintListWidget::searchRequested, this, &QueryEditor::onExecute);
+	connect(m_constraints, &ConstraintListWidget::modified, this, [this]() {
 		if (m_save_btn) m_save_btn->setEnabled(true);
 		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
 	});
-
-	outer->addLayout(m_constraint_layout);
-
-	// Add/remove buttons
-	auto *btn_layout = new QHBoxLayout;
-	btn_layout->addStretch();
-	m_add_btn = new QPushButton(QIcon(":/icons/circle-plus.svg"), QString());
-	m_add_btn->setFixedSize(28, 28);
-	m_add_btn->setToolTip(tr("Add constraint"));
-	m_remove_btn = new QPushButton(QIcon(":/icons/circle-minus.svg"), QString());
-	m_remove_btn->setFixedSize(28, 28);
-	m_remove_btn->setToolTip(tr("Remove last constraint"));
-	m_remove_btn->setEnabled(false);
-	btn_layout->addWidget(m_add_btn);
-	btn_layout->addWidget(m_remove_btn);
-	outer->addLayout(btn_layout);
+	outer->addWidget(m_constraints);
 
 	// Reference constraint (used for context extraction and acoustic measurements)
 	auto *ref_layout = new QHBoxLayout;
@@ -173,9 +151,7 @@ QWidget *QueryEditor::createSearchPanel()
 	});
 
 	outer->addLayout(ref_layout);
-
-	connect(m_add_btn, &QPushButton::clicked, this, &QueryEditor::onAddConstraint);
-	connect(m_remove_btn, &QPushButton::clicked, this, &QueryEditor::onRemoveConstraint);
+	m_constraints->setReferenceSelector(m_ref_constraint);
 
 	return group;
 }
@@ -428,22 +404,15 @@ void QueryEditor::parseQuery()
 	}
 
 	// Constraints
-	for (auto *cw : m_constraints) {
-		m_query->add_constraint(cw->parseConstraint(), false);
-	}
+	for (auto &c : m_constraints->parseConstraints()) m_query->add_constraint(std::move(c), false);
 }
 
 bool QueryEditor::validateQuery()
 {
-	for (auto *cw : m_constraints)
+	if (m_constraints->hasEmptyTarget())
 	{
-		auto c = cw->parseConstraint();
-		if (c.target.empty())
-		{
-			QMessageBox::warning(this, tr("Invalid query"),
-				tr("Cannot run query with an empty search field."));
-			return false;
-		}
+		QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
+		return false;
 	}
 	return true;
 }
@@ -512,45 +481,6 @@ void QueryEditor::onSaveAs()
 	}
 }
 
-void QueryEditor::onAddConstraint()
-{
-	int idx = (int) m_constraints.size() + 1;
-	auto *cw = new ConstraintWidget(idx, this);
-	cw->setRelationVisible(true);
-	m_constraint_layout->addWidget(cw);
-	m_constraints.append(cw);
-	m_remove_btn->setEnabled(true);
-	m_ref_constraint->setRange(1, idx);
-	m_ref_constraint->setEnabled(true);
-
-	// Show alignment spacer on the first constraint now that there are siblings.
-	m_constraints.first()->setRelationPlaceholder(true);
-
-	connect(cw, &ConstraintWidget::searchRequested, this, &QueryEditor::onExecute);
-	connect(cw, &ConstraintWidget::modified, this, [this]() {
-		if (m_save_btn) m_save_btn->setEnabled(true);
-		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
-	});
-}
-
-void QueryEditor::onRemoveConstraint()
-{
-	if (m_constraints.size() <= 1) return;
-
-	auto *cw = m_constraints.take_last();
-	m_constraint_layout->removeWidget(cw);
-	delete cw;
-
-	m_remove_btn->setEnabled(m_constraints.size() > 1);
-	m_ref_constraint->setRange(1, (int) m_constraints.size());
-	m_ref_constraint->setEnabled(m_constraints.size() > 1);
-
-	// Hide alignment spacer when back to a single constraint.
-	if (m_constraints.size() == 1) {
-		m_constraints.first()->setRelationPlaceholder(false);
-	}
-}
-
 void QueryEditor::loadQuery()
 {
 	// Name
@@ -613,14 +543,8 @@ void QueryEditor::loadQuery()
 		}
 	}
 
-	// Constraints (add extras beyond the first)
-	intptr_t count = m_query->constraint_count();
-	for (intptr_t i = 2; i <= count; i++) {
-		onAddConstraint();
-	}
-	for (intptr_t i = 0; i < count; i++) {
-		m_constraints[i]->loadConstraint(m_query->get_constraint(i));
-	}
+	// Constraints
+	m_constraints->loadConstraints(*m_query);
 
 	// Reference constraint (always restore, independent of context type)
 	m_ref_constraint->setValue(m_query->reference_constraint());

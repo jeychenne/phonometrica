@@ -464,6 +464,8 @@ if(WITH_GUI)
         icons/voice.svg
         icons/chevrons-up-down.svg
         icons/chevrons-down-up.svg
+        icons/grip-vertical.svg
+        icons/ellipsis-vertical.svg
     )
 
     qt6_add_resources(${PROJECT_NAME} "std" FILES

@@ -20,9 +20,54 @@
  ***********************************************************************************************************************/
 
 #include <QHBoxLayout>
+#include <QApplication>
+#include <QMouseEvent>
+#include <QMenu>
+#include <QShortcut>
 #include <phon/gui/conc/constraint_widget.hpp>
 
 namespace phonometrica {
+
+ConstraintDragHandle::ConstraintDragHandle(QWidget *parent) :
+	QLabel(parent)
+{
+	setPixmap(QIcon(QStringLiteral(":/icons/grip-vertical.svg")).pixmap(16, 16));
+	setFixedWidth(16);
+	setCursor(Qt::OpenHandCursor);
+	setToolTip(tr("Drag to reorder"));
+}
+
+void ConstraintDragHandle::mousePressEvent(QMouseEvent *event)
+{
+	if (event->button() == Qt::LeftButton)
+	{
+		m_pressed = true;
+		m_press_pos = event->position().toPoint();
+		setCursor(Qt::ClosedHandCursor);
+		event->accept();
+		return;
+	}
+	QLabel::mousePressEvent(event);
+}
+
+void ConstraintDragHandle::mouseMoveEvent(QMouseEvent *event)
+{
+	if (m_pressed && (event->position().toPoint() - m_press_pos).manhattanLength() >= QApplication::startDragDistance())
+	{
+		m_pressed = false;
+		setCursor(Qt::OpenHandCursor);
+		emit dragStarted(); // runs a modal QDrag loop
+		return;
+	}
+	QLabel::mouseMoveEvent(event);
+}
+
+void ConstraintDragHandle::mouseReleaseEvent(QMouseEvent *event)
+{
+	m_pressed = false;
+	setCursor(Qt::OpenHandCursor);
+	QLabel::mouseReleaseEvent(event);
+}
 
 ConstraintWidget::ConstraintWidget(int index, QWidget *parent) :
 	QWidget(parent), m_index(index)
@@ -55,6 +100,10 @@ void ConstraintWidget::setupUi()
 	m_relation_combo->setVisible(false);
 	m_relation_combo->setFixedWidth(130);
 
+	// Drag handle (only shown when there are several constraints).
+	m_handle = new ConstraintDragHandle;
+	m_handle->setVisible(false);
+
 	// Index label.
 	m_index_label = new QLabel(QStringLiteral("#%1").arg(m_index));
 	m_index_label->setFixedWidth(24);
@@ -82,6 +131,58 @@ void ConstraintWidget::setupUi()
 	m_case_checkbox = new QCheckBox(tr("Aa"));
 	m_case_checkbox->setToolTip(tr("Case sensitive"));
 
+	// Row menu: insertion, duplication, reordering and removal.
+	auto *menu = new QMenu(this);
+	auto *insert_above = menu->addAction(tr("Insert constraint above"));
+	auto *insert_below = menu->addAction(tr("Insert constraint below"));
+	insert_below->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Insert));
+	auto *duplicate = menu->addAction(tr("Duplicate constraint"));
+	menu->addSeparator();
+	m_move_up_action = menu->addAction(tr("Move up"));
+	m_move_up_action->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
+	m_move_down_action = menu->addAction(tr("Move down"));
+	m_move_down_action->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
+	menu->addSeparator();
+	m_remove_action = menu->addAction(QIcon(QStringLiteral(":/icons/trash-2.svg")), tr("Remove constraint"));
+	m_remove_action->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Delete));
+	m_move_up_action->setEnabled(false);
+	m_move_down_action->setEnabled(false);
+	m_remove_action->setEnabled(false);
+
+	// The shortcuts above are only displayed in the menu; the actual shortcuts are scoped to the row so that they
+	// act on the row that has keyboard focus.
+	for (auto *action : {insert_below, m_move_up_action, m_move_down_action, m_remove_action}) {
+		action->setShortcutVisibleInContextMenu(true);
+	}
+	auto add_shortcut = [this](QKeySequence key, QAction *action) {
+		auto *sc = new QShortcut(key, this);
+		sc->setContext(Qt::WidgetWithChildrenShortcut);
+		connect(sc, &QShortcut::activated, this, [action]() {
+			if (action->isEnabled()) action->trigger();
+		});
+	};
+	add_shortcut(QKeySequence(Qt::ALT | Qt::Key_Insert), insert_below);
+	add_shortcut(QKeySequence(Qt::ALT | Qt::Key_Up), m_move_up_action);
+	add_shortcut(QKeySequence(Qt::ALT | Qt::Key_Down), m_move_down_action);
+	add_shortcut(QKeySequence(Qt::ALT | Qt::Key_Delete), m_remove_action);
+
+	m_menu_button = new QToolButton;
+	m_menu_button->setIcon(QIcon(QStringLiteral(":/icons/ellipsis-vertical.svg")));
+	m_menu_button->setToolTip(tr("Insert, duplicate, move or remove this constraint"));
+	m_menu_button->setPopupMode(QToolButton::InstantPopup);
+	m_menu_button->setAutoRaise(true);
+	m_menu_button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; }"));
+	m_menu_button->setMenu(menu);
+
+	connect(insert_above, &QAction::triggered, this, &ConstraintWidget::insertAboveRequested);
+	connect(insert_below, &QAction::triggered, this, &ConstraintWidget::insertBelowRequested);
+	connect(duplicate, &QAction::triggered, this, &ConstraintWidget::duplicateRequested);
+	connect(m_move_up_action, &QAction::triggered, this, &ConstraintWidget::moveUpRequested);
+	connect(m_move_down_action, &QAction::triggered, this, &ConstraintWidget::moveDownRequested);
+	connect(m_remove_action, &QAction::triggered, this, &ConstraintWidget::removeRequested);
+	connect(m_handle, &ConstraintDragHandle::dragStarted, this, &ConstraintWidget::dragStarted);
+
+	layout->addWidget(m_handle);
 	layout->addWidget(m_spacer);
 	layout->addWidget(m_relation_combo);
 	layout->addWidget(m_index_label);
@@ -89,6 +190,7 @@ void ConstraintWidget::setupUi()
 	layout->addWidget(m_operator_combo);
 	layout->addWidget(m_search_edit, 1); // stretch
 	layout->addWidget(m_case_checkbox);
+	layout->addWidget(m_menu_button);
 
 	// Forward modification signals.
 	connect(m_layer_edit, &QLineEdit::textChanged, this, &ConstraintWidget::modified);
@@ -136,7 +238,7 @@ Constraint ConstraintWidget::parseConstraint() const
 	c.target = String(m_search_edit->text().toUtf8().constData());
 
 	// Relation (only meaningful for constraints after the first)
-	if (m_relation_combo->isVisible())
+	if (!m_first)
 	{
 		c.relation = static_cast<Constraint::Relation>(m_relation_combo->currentData().toInt());
 	}
@@ -194,14 +296,35 @@ void ConstraintWidget::loadConstraint(const Constraint &c)
 	}
 }
 
-void ConstraintWidget::setRelationVisible(bool visible)
+void ConstraintWidget::setPosition(bool first, bool has_siblings)
 {
-	m_relation_combo->setVisible(visible);
+	// The relation combo keeps its value while hidden, so a constraint that moves back to a non-initial position
+	// recovers the relation it had.
+	m_first = first;
+	m_relation_combo->setVisible(!first);
+	m_spacer->setVisible(first && has_siblings);
+	m_handle->setVisible(has_siblings);
 }
 
-void ConstraintWidget::setRelationPlaceholder(bool visible)
+void ConstraintWidget::setIndex(int index)
 {
-	m_spacer->setVisible(visible);
+	m_index = index;
+	m_index_label->setText(QStringLiteral("#%1").arg(index));
+	if (index > 1) {
+		m_relation_combo->setToolTip(tr("Temporal relation between constraint #%1 and this one").arg(index - 1));
+	}
+}
+
+void ConstraintWidget::setActionsEnabled(bool can_move_up, bool can_move_down, bool can_remove)
+{
+	m_move_up_action->setEnabled(can_move_up);
+	m_move_down_action->setEnabled(can_move_down);
+	m_remove_action->setEnabled(can_remove);
+}
+
+QList<QWidget*> ConstraintWidget::focusChain() const
+{
+	return { m_relation_combo, m_layer_edit, m_operator_combo, m_search_edit, m_case_checkbox, m_menu_button };
 }
 
 void ConstraintWidget::focusSearch()

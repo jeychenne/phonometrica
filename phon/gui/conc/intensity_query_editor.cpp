@@ -48,7 +48,7 @@ IntensityQueryEditor::IntensityQueryEditor(Handle<IntensityQuery> query, QWidget
 	setMinimumSize(900, 600);
 	setupUi();
 	if (!m_query->empty()) loadQuery();
-	if (!m_constraints.empty()) m_constraints.first()->focusSearch();
+	m_constraints->focusFirst();
 }
 
 void IntensityQueryEditor::setupUi()
@@ -103,29 +103,13 @@ QWidget *IntensityQueryEditor::createSearchPanel()
 {
 	auto *group = new QGroupBox(tr("Search constraints"));
 	auto *outer = new QVBoxLayout(group);
-	m_constraint_layout = new QVBoxLayout;
-	m_constraint_layout->setSpacing(2);
-	auto *first = new ConstraintWidget(1, group);
-	m_constraints.append(first);
-	m_constraint_layout->addWidget(first);
-	connect(first, &ConstraintWidget::searchRequested, this, &IntensityQueryEditor::onExecute);
-	connect(first, &ConstraintWidget::modified, this, [this]() {
+	m_constraints = new ConstraintListWidget(group);
+	connect(m_constraints, &ConstraintListWidget::searchRequested, this, &IntensityQueryEditor::onExecute);
+	connect(m_constraints, &ConstraintListWidget::modified, this, [this]() {
 		if (m_save_btn) m_save_btn->setEnabled(true);
 		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
 	});
-	outer->addLayout(m_constraint_layout);
-	auto *btn_layout = new QHBoxLayout;
-	btn_layout->addStretch();
-	m_add_btn = new QPushButton(QIcon(":/icons/circle-plus.svg"), QString());
-	m_add_btn->setFixedSize(28, 28);
-	m_add_btn->setToolTip(tr("Add constraint"));
-	m_remove_btn = new QPushButton(QIcon(":/icons/circle-minus.svg"), QString());
-	m_remove_btn->setFixedSize(28, 28);
-	m_remove_btn->setToolTip(tr("Remove last constraint"));
-	m_remove_btn->setEnabled(false);
-	btn_layout->addWidget(m_add_btn);
-	btn_layout->addWidget(m_remove_btn);
-	outer->addLayout(btn_layout);
+	outer->addWidget(m_constraints);
 
 	// Reference constraint (used for context extraction and acoustic measurements)
 	auto *ref_layout = new QHBoxLayout;
@@ -152,9 +136,8 @@ QWidget *IntensityQueryEditor::createSearchPanel()
 	});
 
 	outer->addLayout(ref_layout);
+	m_constraints->setReferenceSelector(m_ref_constraint);
 
-	connect(m_add_btn, &QPushButton::clicked, this, &IntensityQueryEditor::onAddConstraint);
-	connect(m_remove_btn, &QPushButton::clicked, this, &IntensityQueryEditor::onRemoveConstraint);
 	return group;
 }
 
@@ -408,7 +391,7 @@ void IntensityQueryEditor::parseQuery()
 	else if (m_ctx_event->isChecked()) {
 		m_query->set_context(Query::Context::WithinEvent);
 	}
-	for (auto *cw : m_constraints) m_query->add_constraint(cw->parseConstraint(), false);
+	for (auto &c : m_constraints->parseConstraints()) m_query->add_constraint(std::move(c), false);
 
 	// Measurement location
 	if (m_midpoint_radio->isChecked()) {
@@ -446,11 +429,10 @@ void IntensityQueryEditor::parseQuery()
 
 bool IntensityQueryEditor::validateQuery()
 {
-	for (auto *cw : m_constraints) {
-		if (cw->parseConstraint().target.empty()) {
-			QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
-			return false;
-		}
+	if (m_constraints->hasEmptyTarget())
+	{
+		QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
+		return false;
 	}
 	return true;
 }
@@ -500,39 +482,6 @@ void IntensityQueryEditor::onSaveAs()
 	} catch (std::exception &e) { QMessageBox::warning(this, tr("Save error"), QString::fromUtf8(e.what())); }
 }
 
-void IntensityQueryEditor::onAddConstraint()
-{
-	int idx = (int)m_constraints.size() + 1;
-	auto *cw = new ConstraintWidget(idx, this);
-	cw->setRelationVisible(true);
-	m_constraint_layout->addWidget(cw);
-	m_constraints.append(cw);
-	m_remove_btn->setEnabled(true);
-	m_ref_constraint->setRange(1, idx);
-
-	m_constraints.first()->setRelationPlaceholder(true);
-
-	connect(cw, &ConstraintWidget::searchRequested, this, &IntensityQueryEditor::onExecute);
-	connect(cw, &ConstraintWidget::modified, this, [this]() {
-		if (m_save_btn) m_save_btn->setEnabled(true);
-		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
-	});
-}
-
-void IntensityQueryEditor::onRemoveConstraint()
-{
-	if (m_constraints.size() <= 1) return;
-	auto *cw = m_constraints.take_last();
-	m_constraint_layout->removeWidget(cw);
-	delete cw;
-	m_remove_btn->setEnabled(m_constraints.size() > 1);
-	m_ref_constraint->setRange(1, (int)m_constraints.size());
-
-	if (m_constraints.size() == 1) {
-		m_constraints.first()->setRelationPlaceholder(false);
-	}
-}
-
 void IntensityQueryEditor::loadQuery()
 {
 	auto label = m_query->label();
@@ -555,9 +504,8 @@ void IntensityQueryEditor::loadQuery()
 			if (String(m_file_list->item(i)->data(Qt::UserRole).toString().toUtf8().constData()) == file->path())
 				{ m_file_list->item(i)->setCheckState(Qt::Checked); break; }
 
-	intptr_t count = m_query->constraint_count();
-	for (intptr_t i = 2; i <= count; i++) onAddConstraint();
-	for (intptr_t i = 0; i < count; i++) m_constraints[i]->loadConstraint(m_query->get_constraint(i));
+	// Constraints
+	m_constraints->loadConstraints(*m_query);
 
 	// Reference constraint (always restore)
 	m_ref_constraint->setValue(m_query->reference_constraint());
