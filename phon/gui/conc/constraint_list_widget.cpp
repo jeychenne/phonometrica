@@ -51,11 +51,18 @@ ConstraintListWidget::ConstraintListWidget(QWidget *parent) :
 	m_add_btn = new QPushButton(QIcon(QStringLiteral(":/icons/circle-plus.svg")), QString());
 	m_add_btn->setFixedSize(28, 28);
 	m_add_btn->setToolTip(tr("Add constraint at the end"));
+	m_remove_btn = new QPushButton(QIcon(QStringLiteral(":/icons/circle-minus.svg")), QString());
+	m_remove_btn->setFixedSize(28, 28);
+	m_remove_btn->setToolTip(tr("Remove last constraint"));
 	btn_layout->addWidget(m_add_btn);
+	btn_layout->addWidget(m_remove_btn);
 	outer->addLayout(btn_layout);
 
 	connect(m_add_btn, &QPushButton::clicked, this, [this]() {
 		insertRow(count())->focusSearch();
+	});
+	connect(m_remove_btn, &QPushButton::clicked, this, [this]() {
+		removeRow(count() - 1);
 	});
 
 	// Line showing where a dragged row will be dropped.
@@ -234,11 +241,13 @@ void ConstraintListWidget::refresh()
 		row->setPosition(i == 0, n > 1);
 		row->setActionsEnabled(i > 0, i < n - 1, n > 1);
 	}
+	m_remove_btn->setEnabled(n > 1);
 
 	// Widgets get their tab order from their creation order: rebuild it so that it follows the display order.
 	QList<QWidget*> chain;
 	for (auto *row : m_rows) chain.append(row->focusChain());
 	chain.append(m_add_btn);
+	chain.append(m_remove_btn);
 	for (int i = 1; i < chain.size(); i++) {
 		QWidget::setTabOrder(chain[i - 1], chain[i]);
 	}

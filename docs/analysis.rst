@@ -242,6 +242,8 @@ Binomial GAMs on near-saturated data (small n, with *k* × the number of smooths
 n) can be fragile. If the intercept comes back at an extreme value, with predicted
 probabilities collapsed to 0 or 1, reduce *k* or the number of smooth terms.
 
+.. _ar1-residuals:
+
 Autocorrelated residuals: AR(1)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

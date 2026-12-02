@@ -1,13 +1,29 @@
 phonometrica (0.9.12) unstable; urgency=medium
 
+  * Gaussian GAMs can model AR(1) residuals, as mgcv's bam(), with rho
+    fixed or estimated and series taken from a column, a series-start
+    column or the matches of a long-format concordance; new Residual ACF
+    plot, and Export to R writes bam()
+  * search constraints can be inserted, duplicated, moved and removed
+    anywhere in a complex query (row menu, drag and drop, keyboard)
+  * new "overlaps with" relation in complex queries
   * concordances can import columns from a CSV file, matching the file's
     lines with the rows by ID, by line order, or by looking up a key such
     as a word in a lexicon; the separator, the columns to import and the
     handling of missing values can be chosen
+  * annotation labels and the IPA panel use a font suited to phonetic
+    transcriptions
   * fixed filter rules that could move to the wrong column when undoing
     the addition of a column to a concordance
+  * fixed the dominance relation, which matched events that only touched
+    or crossed the dominating event and missed points on its right edge
+  * fixed the target used to view, play, bookmark or open a match in a
+    complex query's concordance; it now defaults to the reference
+    constraint
+  * the file manager keeps its expanded folders when the project is saved
+  * development versions are notified when their release is published
 
- -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Tue, 24 Nov 2026 12:00:00 +0000
+ -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Wed, 02 Dec 2026 12:00:00 +0000
 
 phonometrica (0.9.11) unstable; urgency=medium
 

@@ -1,16 +1,33 @@
 Release notes
 -------------
 
-0.9.12 (24/11/2026)
+0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~
+
+**Generalized additive models (GAMs)**
+
+- Gaussian GAMs can now model **autocorrelated residuals** (AR(1)), as R's ``mgcv::bam()`` does, which is needed for trajectories such as formants or f0 measured every few milliseconds. ρ can be fixed or estimated by Phonometrica. Each trajectory is a series: series are identified by a column, by a column marking the first row of each series, or, in a long-format concordance, by the matches themselves. The settings are in the new **AR(1) residuals** panel under the formula bar, or in the ``rho``, ``series``, ``ar_start`` and ``time`` options of ``fit()``. A new **Residual ACF** plot in the Diagnostics tab helps choose ρ and check the fit, and **Export to R** writes the corresponding ``bam()`` call. See :ref:`ar1-residuals`.
+
+**Queries**
+
+- Search constraints can now be **inserted, duplicated, moved and removed** anywhere in a complex query, from the ``⋮`` menu of each constraint, by dragging its handle, or with the keyboard (``Alt+Up``/``Alt+Down``, ``Alt+Insert``, ``Alt+Delete``). Relations and the reference constraint follow the constraints they belong to. See :ref:`complex-queries`.
+- New **overlaps with** relation, which matches events that share a stretch of time, even if either one extends beyond the other.
 
 **Concordances**
 
 - The new **Import columns** button adds columns from a CSV file to a concordance (see :ref:`import-columns`). The file's lines can be matched with the concordance's rows in three ways: **by ID**, through a column of unique identifiers present in both; **by line**, in order; or **by key lookup**, where each row looks up a value such as its word in the file, so that properties from a lexicon (frequency, neighborhood density, etc.) can be added to every occurrence of each word. The dialog previews the file, guesses its separator, lets you choose and rename the columns to import, and tells you how many rows were matched before importing. Missing values can be left empty, set to ``nan`` or to a value of your choice, or reported as an error.
 
+**Annotation views**
+
+- Annotation labels and the IPA panel now use a font suited to phonetic transcriptions (Charis SIL, Doulos SIL or Gentium when installed), so that combining diacritics such as the nasal tilde are displayed correctly.
+
 **Fixes**
 
 - Undoing the addition of a column to a concordance (e.g. a metric column or a recoded column) could move filter rules to the wrong column.
+- The **dominates** relation also matched events that only touched the dominating event or extended beyond its boundaries, and missed points lying exactly on its right boundary.
+- In the concordance of a complex query, choosing any target but the first one to view, play or bookmark a match, or to open it in Praat, used the previous target instead. The concordance now also starts on the query's reference constraint rather than on the first target.
+- Saving a project no longer resets the folders expanded or collapsed in the file manager, and clearing the file manager's search filter restores the previous view.
+- Development versions are now notified when the release they lead up to is published.
 
 0.9.11 (23/11/2026)
 ~~~~~~~~~~~~~~~~~~~

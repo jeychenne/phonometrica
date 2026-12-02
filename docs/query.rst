@@ -26,17 +26,17 @@ to restrict your query, or leave all files unchecked to search in all annotation
 The Search box
 ~~~~~~~~~~~~~~
 
-The ``Search`` box allows you to enter a text pattern or a regular expression to search for.
-Next to the search field, a spin box lets you select the **layer** you want to search in. The default choice
-is ``Any layer``, which means that Phonometrica will search in all layers of the selected files. You can
-restrict the search to a particular layer by selecting its index. Alternatively, you can specify a **layer
-name pattern** using a regular expression. If you specify a layer name pattern, Phonometrica will ignore the
-layer index and search instead in any layer whose name matches the pattern.
+The ``Search constraints`` box allows you to enter the text to search for. Each row is a **search constraint**.
 
-By default, the text in the search field is interpreted as a regular expression. If you prefer plain text
-matching, you can select ``plain text`` instead of ``regular expression`` in the selector below the ``+``
-and ``-`` buttons. Whether you use plain text or a regular expression, the search is case-insensitive by
-default. To perform a case-sensitive search, check the ``case sensitive`` box.
+Before the search field, the ``Layer`` field lets you choose the **layer** you want to search in. If it is
+left empty (or set to ``0``), Phonometrica will search in all layers of the selected files. You can restrict
+the search to a particular layer by typing its index. Alternatively, you can type a **layer name pattern**
+(a regular expression): Phonometrica will then search in any layer whose name matches the pattern.
+
+The selector next to the layer field sets how the search text is matched against the labels: ``equals``
+(the whole label must be identical to the text), ``contains`` (the default: the text appears anywhere in the
+label) or ``matches`` (the text is a regular expression). The search is case-insensitive by default. To
+perform a case-sensitive search, check the ``Aa`` box.
 
 Concordances from a simple query follow the **KWIC** (Key Word In Context) model, which means that a match
 is extracted along with its left and right context. The length of the context window can be adjusted in the
@@ -79,12 +79,23 @@ that is aligned with a particular part-of-speech tag on another layer. This is c
 Building a complex query
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-Below the main search field, two buttons (``+`` and ``-``) allow you to add and remove search constraints.
-Any query with more than one constraint is a complex query.
+Below the search constraints, two buttons (``+`` and ``-``) add a constraint at the end of the list and remove
+the last one. Any query with more than one constraint is a complex query.
 
-When you add one or more constraints, each constraint (except the last) is followed by a selector that
-specifies the **relation** between the current constraint and the next one. Phonometrica supports the
-following relations:
+Each constraint except the first starts with a selector that specifies the **relation** between the previous
+constraint and this one. Constraints are numbered (``#1``, ``#2``...) in the order in which they are applied:
+each constraint filters the matches of the previous one.
+
+To edit a complex query, use the ``⋮`` menu at the end of each constraint: it can **insert** a new constraint
+above or below, **duplicate** the constraint, **move** it up or down, or **remove** it. You can also drag a
+constraint by its handle (``⠿``, on the left) to a new position, or use the keyboard in the constraint that
+has the focus: ``Alt+Up`` and ``Alt+Down`` move it, ``Alt+Insert`` inserts a new constraint below it and
+``Alt+Delete`` removes it. A constraint keeps its relation when it is moved, and the **reference
+constraint**, which selects the constraint used for context extraction and acoustic measurements, follows the
+constraint it designates. Note that moving or inserting a constraint
+changes the constraint that the next one relates to.
+
+Phonometrica supports the following relations:
 
 
 Alignment

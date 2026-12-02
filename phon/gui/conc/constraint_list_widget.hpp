@@ -104,6 +104,7 @@ private:
 	QList<ConstraintWidget*> m_rows;
 	QVBoxLayout *m_rows_layout;
 	QPushButton *m_add_btn;
+	QPushButton *m_remove_btn;
 	QSpinBox *m_ref_spin = nullptr;
 	QFrame *m_drop_indicator;
 	ConstraintWidget *m_dragged_row = nullptr;
