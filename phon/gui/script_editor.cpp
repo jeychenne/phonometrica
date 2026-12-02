@@ -205,12 +205,14 @@ void ScriptEditor::runBackgroundParse()
 
 	auto utf8 = text().toUtf8();
 	String source(utf8.constData(), intptr_t(utf8.size()));
-	m_last_index = index_script(*m_runtime, source);
+	ScriptIndex index = index_script(source);
 
-	// (1) Rebuild the autocompletion table. On parse failure the symbol list
-	// is empty, so user-declared names temporarily disappear from the popup
-	// until the script parses again — preferable to showing stale names from
-	// a previous successful parse.
+	// (1) Rebuild the autocompletion table. A script is usually invalid for a
+	// moment while it is being typed (e.g. after "print(x"), so on a syntax
+	// error we keep the symbols of the last successful parse: otherwise the
+	// user's own names would vanish from the popup exactly when they are needed.
+	if (!index.has_error)
+		m_last_index = index;
 	m_apis->clear();
 	populate_builtins(m_apis);
 	for (auto &name : m_last_index.distinct_names()) {
@@ -234,15 +236,15 @@ void ScriptEditor::runBackgroundParse()
 
 	// (2) Paint or clear the live-error squiggle. The toggle gates only the
 	// painting; the parse runs either way (autocompletion needs it).
-	if (m_error_checking_active && m_last_index.has_error && m_last_index.error_line > 0) {
+	if (m_error_checking_active && index.has_error && index.error_line > 0) {
 		// Cache the error range and message so the hover tooltip in
 		// event(QHelpEvent::ToolTip) can recognise positions inside it
 		// without re-parsing.
-		m_error_line    = m_last_index.error_line;
-		m_error_column  = m_last_index.error_column;
-		m_error_length  = m_last_index.error_length;
-		m_error_message = QString::fromUtf8(m_last_index.error_message.data(),
-		                                    int(m_last_index.error_message.size()));
+		m_error_line    = index.error_line;
+		m_error_column  = index.error_column;
+		m_error_length  = index.error_length;
+		m_error_message = QString::fromUtf8(index.error_message.data(),
+		                                    int(index.error_message.size()));
 
 		if (m_error_column >= 0 && m_error_length > 0) {
 			showError(m_error_line, m_error_column, m_error_length);
