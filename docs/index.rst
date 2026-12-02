@@ -31,7 +31,7 @@ acoustic analysis, and statistical modeling into a single workflow. The main fea
    * **Interaction with Praat**: Phonometrica can read and write TextGrid files and open files directly in Praat from the file manager and concordance views.
 
 Phonometrica runs on all major platforms (Windows, macOS and GNU/Linux) and is freely available under the terms of the
-GNU General Public License (version 3). The latest version can be downloaded from http://www.phonometrica-ling.org.
+GNU General Public License (version 3). The latest version can be downloaded from https://www.phonometrica-ling.org.
 The source code is available at https://github.com/jeychenne/phonometrica.
 If you have questions, problems, or would like to report a bug, please contact us at julien.eychenne@usherbrooke.ca.
 

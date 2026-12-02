@@ -46,9 +46,10 @@ you need:
 - A C++20-compliant compiler (GCC 11+, Clang 14+, or MSVC 2022+)
 - CMake 3.20 or later
 - Qt 6.5 or later on Windows and Linux; Qt 6.11 or later on macOS (required for current Xcode SDKs).
-  The Widgets, Svg, and PrintSupport modules are needed.
+  The Widgets, Svg, PrintSupport, and Network modules are needed.
 - QScintilla built against your Qt 6 installation
 - Boost.Math headers (header-only; install via your system package manager or Boost release)
+- libsndfile
 
 All other dependencies (Eigen, PCRE2, pocketfft, CppAD, LBFGSpp, etc.) are bundled
 in the source tree. See the ``BUILD.md`` file in the repository for detailed instructions.

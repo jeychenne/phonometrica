@@ -403,16 +403,6 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 	if (m.has_ar())
 		rt.printf("AR(1) residuals: %s\n", m.ar_summary().c_str());
 
-	// Experimental notice: smooth terms are not yet at production parity.
-	// Printed once per summary so users inspecting GAM output are aware
-	// that EDF and effective penalty values may differ from mgcv.
-	if (m.smooth_terms.size() > 0) {
-		rt.printf("\nNote: GAM support (s() smooth terms) is experimental in this release.\n"
-		          "      Fitted curves and inference are qualitatively reliable, but smooth\n"
-		          "      EDF and lambda values may differ numerically from reference\n"
-		          "      implementations such as R's mgcv\n");
-	}
-
 	if (m.is_bayesian())
 	{
 		auto prior_str = stats::format_prior_summary(m.priors, m.family);
@@ -1004,11 +994,6 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Local helpers ───────────────────────────────────────────────────
 
-	auto note_gam = [](Isolate &iso, const Model &model) {
-		if (model.smooth_terms.size() > 0)
-			iso.write_output("Note: GAM support (s() smooth terms) is experimental in this release.\n");
-	};
-
 	auto key = [](const char *k) { return Variant::make(String(k)); };
 
 	// Format a p-value for display.
@@ -1128,29 +1113,27 @@ void DataTable::initialize(Runtime &rt)
 	};
 
 	// fit(formula, data) — Gaussian.
-	rt.add_function("fit", [note_gam](Isolate &iso, const String &formula, DataTable &data) -> Handle<Model> {
+	rt.add_function("fit", [](Isolate &iso, const String &formula, DataTable &data) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian");
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});
 	// fit(formula, data, family).
 	rt.add_function("fit",
-	                [note_gam](Isolate &iso, const String &formula, DataTable &data, const String &family) -> Handle<Model> {
+	                [](Isolate &iso, const String &formula, DataTable &data, const String &family) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), family);
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});
 	// fit(formula, data, options) — Gaussian + options.
 	rt.add_function("fit",
-	                [note_gam, parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
+	                [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
 	                                              const Table &options) -> Handle<Model> {
 		std::map<String, String> refs;
 		auto opts = parse_fit_options(iso, options, &refs);
@@ -1158,13 +1141,12 @@ void DataTable::initialize(Runtime &rt)
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian", opts, refs);
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});
 	// fit(formula, data, family, options).
 	rt.add_function("fit",
-	                [note_gam, parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
+	                [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
 	                                              const String &family, const Table &options) -> Handle<Model> {
 		std::map<String, String> refs;
 		auto opts = parse_fit_options(iso, options, &refs);
@@ -1172,31 +1154,28 @@ void DataTable::initialize(Runtime &rt)
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), family, opts, refs);
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});
 	// fit(formula, data, prior) — Bayesian, Gaussian.
 	rt.add_function("fit",
-	                [note_gam](Isolate &iso, const String &formula, DataTable &data,
+	                [](Isolate &iso, const String &formula, DataTable &data,
 	                           const stats::PriorSpec &priors) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian", priors);
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});
 	// fit(formula, data, family, prior) — Bayesian.
 	rt.add_function("fit",
-	                [note_gam](Isolate &iso, const String &formula, DataTable &data, const String &family,
+	                [](Isolate &iso, const String &formula, DataTable &data, const String &family,
 	                           const stats::PriorSpec &priors) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
 			auto model = stats::fit(data, stats::Formula::parse(formula), family, priors);
 			model.compute_pseudo_r2();
-			note_gam(iso, model);
 			return Handle<Model>::make(std::move(model));
 		});
 	});

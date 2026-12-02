@@ -112,16 +112,6 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 	if (m.has_ar())
 		emit(iso, "AR(1) residuals: %s\n", m.ar_summary().c_str());
 
-	// Experimental notice: smooth terms are not yet at production parity.
-	// Printed once per summary so users inspecting GAM output are aware
-	// that EDF and effective penalty values may differ from mgcv.
-	if (m.smooth_terms.size() > 0) {
-		emit(iso, "\nNote: GAM support (s() smooth terms) is experimental in this release.\n"
-		          "      Fitted curves and inference are qualitatively reliable, but smooth\n"
-		          "      EDF and lambda values may differ numerically from reference\n"
-		          "      implementations such as R's mgcv\n");
-	}
-
 	if (m.is_bayesian())
 	{
 		auto prior_str = stats::format_prior_summary(m.priors, m.family);
