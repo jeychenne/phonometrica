@@ -87,13 +87,6 @@ intptr_t script_index(Isolate &iso, intptr_t i, intptr_t n, const char *what)
 	return idx;
 }
 
-// GAM notice printed by every fit overload (parity with the old callbacks).
-void note_gam(Isolate &iso, const stats::Model &model)
-{
-	if (model.smooth_terms.size() > 0)
-		iso.write_output("Note: GAM support (s() smooth terms) is experimental in this release.\n");
-}
-
 // Parse a {variable: reference_level} table (fit() option "reference_levels").
 std::map<String, String> parse_reference_levels(Isolate &iso, const Variant &v, const char *where)
 {
@@ -333,7 +326,6 @@ void register_fit(Runtime &rt)
 		    {
 			    auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian");
 			    model.compute_pseudo_r2();
-			    note_gam(iso, model);
 			    return Handle<stats::Model>::make(std::move(model));
 		    }
 		    catch (std::exception &e)
@@ -350,7 +342,6 @@ void register_fit(Runtime &rt)
 		                {
 			                auto model = stats::fit(data, stats::Formula::parse(formula), family);
 			                model.compute_pseudo_r2();
-			                note_gam(iso, model);
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
 		                catch (std::exception &e)
@@ -370,7 +361,6 @@ void register_fit(Runtime &rt)
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), "gaussian", opts, refs);
 			                model.compute_pseudo_r2();
-			                note_gam(iso, model);
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
 		                catch (std::exception &e)
@@ -390,7 +380,6 @@ void register_fit(Runtime &rt)
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), family, opts, refs);
 			                model.compute_pseudo_r2();
-			                note_gam(iso, model);
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
 		                catch (std::exception &e)
@@ -408,7 +397,6 @@ void register_fit(Runtime &rt)
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), "gaussian", priors);
 			                model.compute_pseudo_r2();
-			                note_gam(iso, model);
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
 		                catch (std::exception &e)
@@ -426,7 +414,6 @@ void register_fit(Runtime &rt)
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), family, priors);
 			                model.compute_pseudo_r2();
-			                note_gam(iso, model);
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
 		                catch (std::exception &e)

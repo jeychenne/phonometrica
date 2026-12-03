@@ -11,21 +11,21 @@ Phonometrica provides an integrated environment for managing, annotating, queryi
 - **Annotation**: create and edit multi-layer annotations based on annotation graphs; seamless import/export of Praat TextGrids.
 - **Queries**: search for text patterns across annotation layers using simple or complex multi-constraint queries (alignment, dominance, precedence, and more); extract formant, pitch, and intensity measurements.
 - **Concordance and dataset views**: browse, filter, recode, transform, and merge query results; toggle wide/long formats; perform set operations.
-- **Statistical modeling**: fit linear, logistic, Poisson, negative binomial, beta and robust Student *t* regression models with fixed and random effects (LMM/GLMM); post-hoc testing (estimated marginal means); model comparison with LRT and information criteria; diagnostic plots and exploratory visualizations. The frequentist models are validated continuously against reference implementations in R, and any analysis's frequentist models can be exported as a ready-to-run R script that compares both sets of estimates. Generalized additive models are offered as a preview, and Bayesian estimation is approximate by construction; please report any discrepancy.
+- **Statistical modeling**: fit linear, logistic, Poisson, negative binomial, beta and robust Student *t* regression models with fixed and random effects (LMM/GLMM); post-hoc testing (estimated marginal means); model comparison with LRT and information criteria; diagnostic plots and exploratory visualizations. The frequentist models are validated continuously against reference implementations in R, and any analysis's frequentist models can be exported as a ready-to-run R script that compares both sets of estimates. Generalized additive models (GAMs), including AR(1) residuals for trajectory data, are validated against R's mgcv and can be exported to R as well. Bayesian estimation uses fast deterministic approximations (Laplace/INLA) rather than MCMC sampling; please report any discrepancy.
 - **Scripting**: extend Phonometrica with a built-in scripting language and JSON-based plugins.
 - **Cross-platform**: runs on Windows, macOS, and Linux.
 
 ## Download
 
-Pre-built binaries are available from the [releases page](https://github.com/jeychenne/phonometrica/releases) and from the [project website](http://www.phonometrica-ling.org).
+Pre-built binaries are available from the [releases page](https://github.com/jeychenne/phonometrica/releases) and from the [project website](https://www.phonometrica-ling.org).
 
 ## Building from source
 
 Phonometrica is written in C++ (C++20) and uses Qt 6 for its graphical interface. You need:
 
-- A C++20-compliant compiler (GCC 10+, Clang 13+, or MSVC 2019+)
-- CMake 3.21 or later
-- Qt 6.2 or later (Widgets, Svg, PrintSupport modules)
+- A C++20-compliant compiler (GCC 11+, Clang 14+, or MSVC 2022+)
+- CMake 3.20 or later
+- Qt 6.5 or later on Windows and Linux; Qt 6.11 or later on macOS (Widgets, Svg, PrintSupport and Network modules)
 - QScintilla for Qt 6
 - [Boost](https://www.boost.org/) (for Boost.Math)
 - [libsndfile](https://libsndfile.github.io/libsndfile/)
@@ -42,7 +42,7 @@ cmake --build .
 
 ## Documentation
 
-The documentation is available online at [phonometrica-ling.org](http://www.phonometrica-ling.org) and is also accessible from within the application via the Help buttons.
+The documentation is available online at [phonometrica-ling.org](https://www.phonometrica-ling.org) and is also accessible from within the application via the Help buttons.
 
 ## How to cite
 
@@ -56,4 +56,4 @@ Phonometrica is free software distributed under the terms of the [GNU General Pu
 
 ## Contact
 
-For questions, bug reports, or feature requests: jeychenne@gmail.com
+For questions, bug reports, or feature requests: julien.eychenne@usherbrooke.ca

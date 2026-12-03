@@ -684,4 +684,10 @@ if(WITH_APPLICATION)
     add_executable(test_column_import tools/test_column_import.cpp)
     target_link_libraries(test_column_import PRIVATE phon-app phon_engine)
     add_test(NAME column_import COMMAND test_column_import)
+
+    # Headless test of the script editor's symbol index (see tools/test_script_index.cpp). The indexer only needs
+    # the engine's parser, so its source is compiled in directly rather than linking the whole GUI library.
+    add_executable(test_script_index tools/test_script_index.cpp phon/gui/script_index.cpp)
+    target_link_libraries(test_script_index PRIVATE phon-app phon_engine)
+    add_test(NAME script_index COMMAND test_script_index)
 endif()

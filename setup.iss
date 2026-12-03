@@ -1,7 +1,7 @@
 #define MyAppName          "Phonometrica"
 #define MyAppVersion       "0.9.12"
 #define MyAppPublisher     "Julien Eychenne & Léa Courdès-Murphy"
-#define MyAppURL           "http://www.phonometrica-ling.org"
+#define MyAppURL           "https://www.phonometrica-ling.org"
 #define MyAppExeName       "phonometrica.exe"
 #define SourceRoot         "C:\Users\Julien\CLionProjects\phonometrica"
 #define BuildDir           "C:\Devel\phon-deploy"

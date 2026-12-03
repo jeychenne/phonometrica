@@ -16,9 +16,8 @@
  * Created: 21/07/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: symbol index for the script editor (autocompletion, call tips, go-to-definition, live error squiggles).    *
- * This is the app-owned successor of the old engine's phon/runtime/compiler/script_index.hpp: the data model is       *
- * unchanged, but `index_script` is currently a stub — the old implementation walked the OLD engine's AST. TODO(A4/A5):*
- * re-implement indexing on the NEW engine's front end (compile/ast) so editor completions and squiggles come back.    *
+ * The index is built from the engine's parser (phon/engine/compile): no code is lowered or run, so indexing is cheap  *
+ * and has no side effects. Only syntax errors are reported; errors found later (lowering, run time) are not.          *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -30,8 +29,6 @@
 #include <phon/hashmap.hpp>
 
 namespace phonometrica {
-
-class Runtime;
 
 enum class SymbolKind
 {
@@ -106,14 +103,9 @@ private:
 	Array<ScriptSymbol> m_symbols;
 };
 
-// Parse `source` and build a symbol index. STUB since the A1 engine swap: always
-// returns an empty, error-free index, so the editor keeps builtin completions but
-// loses script-local symbols and live squiggles. TODO(A4/A5): rebuild on the new
-// engine's front end.
-inline ScriptIndex index_script(Runtime &, const String &) noexcept
-{
-	return ScriptIndex();
-}
+// Parse `source` and build a symbol index. Never throws: on a syntax error the index has no
+// symbols, and `has_error` is set with the error's position and message.
+ScriptIndex index_script(const String &source) noexcept;
 
 } // namespace phonometrica
 
