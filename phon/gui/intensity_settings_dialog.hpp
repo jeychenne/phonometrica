@@ -65,6 +65,7 @@ private:
 
 	QLineEdit *m_min_edit;
 	QLineEdit *m_max_edit;
+	QLineEdit *m_pitch_edit;
 	QLineEdit *m_step_edit;
 
 	QPushButton *m_ok_btn;
@@ -73,7 +74,8 @@ private:
 	struct {
 		int    min_db;
 		int    max_db;
-		double time_step;   // seconds
+		double min_pitch;   // Hz
+		double time_step;   // seconds; 0 = automatic
 		bool   applied_any;
 	} m_snapshot;
 };

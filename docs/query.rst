@@ -348,14 +348,18 @@ Like formant queries, pitch can be measured at the midpoint, at n points, or eve
 to **ERB rate** via the Scales menu.
 
 
+.. _intensity-queries:
+
 Intensity queries
 ~~~~~~~~~~~~~~~~~
 
-To run an intensity query, click on ``Analysis > Measure intensity...``. The intensity query editor adds
-settings for:
-
-- **Minimum intensity** and **Maximum intensity**: the expected intensity range.
-- **Time step**: the temporal resolution of the intensity contour.
+To run an intensity query, click on ``Analysis > Measure intensity...``. Intensity is computed as in Praat's
+``To Intensity...``. The query editor adds a **Minimum pitch** setting, which sets the analysis window (6.4 /
+*minimum pitch* seconds): lower values give smoother values, but should not exceed the lowest pitch of the voices you
+measure. A new query starts from the minimum pitch of the intensity settings (75 Hz by default), so that its values
+match the intensity track shown in sound and annotation views. To compare with Praat's ``To Intensity...`` command,
+whose default is 100 Hz, set the same value in both. The setting is saved with the query; queries saved by
+Phonometrica 0.9.11 or earlier use 75 Hz.
 
 Intensity can be measured at the midpoint, at n points, or every n milliseconds (see :ref:`measurement-points`).
 

@@ -33,6 +33,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/application/sound.hpp>
 
 namespace phonometrica {
 
@@ -46,6 +47,8 @@ IntensityQueryEditor::IntensityQueryEditor(Handle<IntensityQuery> query, QWidget
 {
 	setWindowTitle(tr("Measure intensity..."));
 	setMinimumSize(900, 600);
+	// A new query measures with the window of the intensity track, so that its values match what the user sees.
+	if (m_query->empty()) m_query->set_min_pitch(Sound::default_intensity_min_pitch());
 	setupUi();
 	if (!m_query->empty()) loadQuery();
 	m_constraints->focusFirst();
@@ -220,6 +223,22 @@ QWidget *IntensityQueryEditor::createIntensitySettingsPanel()
 		m_average_check->setEnabled(on && m_npoint_radio->isChecked());
 	});
 
+	// ── Row: analysis ────────────────────────────────────────────────────
+	auto *analysis_row = new QHBoxLayout;
+	auto *pitch_label = new QLabel(tr("Minimum pitch (Hz):"));
+	analysis_row->addWidget(pitch_label);
+	m_min_pitch_edit = new QLineEdit(QString::number(m_query->min_pitch(), 'g'));
+	m_min_pitch_edit->setFixedWidth(60);
+	const QString pitch_help = tr("Sets the analysis window, which lasts 6.4 / minimum pitch, as in Praat's To "
+	                              "Intensity (100 Hz by default there; 75 Hz in Praat's sound editor). Lower values "
+	                              "give smoother values; the pitch of the voice should not go below it. New queries "
+	                              "start from the intensity settings.");
+	pitch_label->setToolTip(pitch_help);
+	m_min_pitch_edit->setToolTip(pitch_help);
+	analysis_row->addWidget(m_min_pitch_edit);
+	analysis_row->addStretch();
+	outer->addLayout(analysis_row);
+
 	// ── Row: output options ──────────────────────────────────────────────
 	auto *opt_row = new QHBoxLayout;
 	m_time_check = new QCheckBox(tr("Add measurement time"));
@@ -393,6 +412,11 @@ void IntensityQueryEditor::parseQuery()
 	}
 	for (auto &c : m_constraints->parseConstraints()) m_query->add_constraint(std::move(c), false);
 
+	bool pitch_ok;
+	double min_pitch = m_min_pitch_edit->text().toDouble(&pitch_ok);
+	if (!pitch_ok || min_pitch <= 0) throw std::runtime_error("Invalid minimum pitch (must be a positive number of Hz)");
+	m_query->set_min_pitch(min_pitch);
+
 	// Measurement location
 	if (m_midpoint_radio->isChecked()) {
 		m_query->set_method(IntensityQuery::Method::Midpoint);
@@ -540,6 +564,7 @@ void IntensityQueryEditor::loadQuery()
 	}
 
 	m_time_check->setChecked(m_query->output_time());
+	m_min_pitch_edit->setText(QString::number(m_query->min_pitch(), 'g'));
 }
 
 } // namespace phonometrica

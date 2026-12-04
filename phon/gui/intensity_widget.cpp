@@ -75,6 +75,7 @@ void IntensityWidget::readSettings()
 	m_min_dB = Settings::get_number(category, "minimum_intensity");
 	m_max_dB = Settings::get_number(category, "maximum_intensity");
 	m_time_step = Settings::get_number(category, "time_step");
+	m_min_pitch = Sound::default_intensity_min_pitch();
 
 	m_cache_valid = false;
 }
@@ -130,33 +131,30 @@ double IntensityWidget::yToIntensity(int y) const
 //  Intensity computation
 // ─────────────────────────────────────────────────
 
-std::vector<double> IntensityWidget::computeIntensity()
+double IntensityWidget::effectiveTimeStep() const
+{
+	return (m_time_step > 0) ? m_time_step : speech::default_intensity_time_step(m_min_pitch);
+}
+
+Sound::IntensityContour IntensityWidget::computeIntensity()
 {
 	auto window_duration = m_model->windowDuration();
+	auto time_step = effectiveTimeStep();
 
 	// At least 2 measurements per window.
-	if (window_duration <= 2 * m_time_step)
+	if (window_duration <= 2 * time_step)
 	{
 		return {}; // too zoomed in
 	}
 
 	// At most 2 measurements per pixel.
-	if (window_duration / m_time_step > width() * 2)
+	if (window_duration / time_step > width() * 2)
 	{
 		return {}; // too zoomed out
 	}
 
-	bool start_at_zero = true;
-	auto result = m_sound->get_intensity(m_channel, m_model->windowStart(),
-		m_model->windowEnd(), m_time_step, start_at_zero);
-
-	// Convert from phonometrica::Array to std::vector.
-	std::vector<double> vec(result.size());
-	for (intptr_t i = 0; i < result.size(); i++) {
-		vec[i] = result[i];
-	}
-
-	return vec;
+	return m_sound->get_intensity_contour(m_channel, m_model->windowStart(), m_model->windowEnd(),
+	                                      m_min_pitch, time_step);
 }
 
 
@@ -183,14 +181,14 @@ void IntensityWidget::rebuildCache()
 
 	try
 	{
-		auto intensity = computeIntensity();
+		auto contour = computeIntensity();
 
-		if (intensity.empty())
+		if (contour.values.empty())
 		{
 			// Show a message instead.
 			auto window_duration = m_model->windowDuration();
 			QString msg;
-			if (window_duration <= 2 * m_time_step)
+			if (window_duration <= 2 * effectiveTimeStep())
 				msg = tr("Zoom out to see intensity");
 			else
 				msg = tr("Zoom in to see intensity");
@@ -206,24 +204,13 @@ void IntensityWidget::rebuildCache()
 			painter.setPen(QPen(INTENSITY_COLOR, 2));
 			QPainterPath path;
 
-			bool start_at_zero = true;
-			double t = start_at_zero ? m_model->windowStart()
-			                         : (m_model->windowStart() + m_time_step / 2);
-
-			bool first = true;
-			for (auto dB : intensity)
+			// Each value is drawn at the centre of its frame. Frames lie on a grid anchored at time 0, so
+			// they stay put when the view scrolls.
+			for (size_t k = 0; k < contour.values.size(); k++)
 			{
-				double x = timeToX(t);
-				double y = intensityToY(dB);
-
-				if (first) {
-					path.moveTo(x, y);
-					first = false;
-				}
-				else {
-					path.lineTo(x, y);
-				}
-				t += m_time_step;
+				double t = contour.first_time + double(k) * contour.time_step;
+				QPointF pt(timeToX(t), intensityToY(contour.values[k]));
+				if (k == 0) path.moveTo(pt); else path.lineTo(pt);
 			}
 
 			painter.drawPath(path);

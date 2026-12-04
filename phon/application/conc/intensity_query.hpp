@@ -64,6 +64,10 @@ public:
 	const Array<double> &measurement_points() const { return m_points; }
 	void set_measurement_points(Array<double> pts) { m_points = std::move(pts); }
 
+	// Minimum pitch (Hz) of the intensity analysis, which sets its window (6.4 / min_pitch), as in Praat.
+	double min_pitch() const { return m_min_pitch; }
+	void set_min_pitch(double f) { m_min_pitch = f; }
+
 	// Distance between measurement points in seconds, used when method == Step.
 	double measurement_step() const { return m_step; }
 	void set_measurement_step(double s) { m_step = s; }
@@ -113,6 +117,9 @@ private:
 	Method m_method = Method::Midpoint;
 	Array<double> m_points;
 	double m_step = 0.005;         // seconds, used when method == Step
+	// Hz. Queries saved before 0.9.12 have none and get 75 Hz, the default of the intensity settings; new queries
+	// start from the user's intensity settings (see IntensityQueryEditor).
+	double m_min_pitch = 75;
 
 	bool m_series = true;
 	bool m_average = false;

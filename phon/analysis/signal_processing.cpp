@@ -163,49 +163,68 @@ Array<double> create_window(intptr_t N, intptr_t fftlen, WindowType type)
     return result;
 }
 
-double get_intensity(std::span<double> frame, std::span<double> window)
+const std::vector<double> &get_intensity_window(int samplerate, double min_pitch)
 {
-	assert(frame.size() == window.size());
-	constexpr double Iref = 4.0e-10;
-	double power = 0.0;
-
-	for (intptr_t i = 0; i < (intptr_t)frame.size(); i++)
-	{
-		auto value = frame[i] * window[i];
-		power += value * value;
+	struct Cache { int samplerate = 0; double min_pitch = 0; std::vector<double> window; };
+	thread_local Cache cache;
+	if (cache.samplerate == samplerate && cache.min_pitch == min_pitch && !cache.window.empty()) {
+		return cache.window;
 	}
-	auto avg_power = power / window.size();
-	auto dB = 10 * log10(avg_power / Iref);
 
-	return std::isfinite(dB) ? dB : 0.0;
+	// Same construction as Praat: half = 3.2 / min_pitch, h = floor(half * fs) samples on each side,
+	// w(i) = I0(beta * sqrt(1 - x^2)) with x = i / (half * fs).
+	const double half_duration = 3.2 / min_pitch;
+	const auto h = (intptr_t) std::floor(half_duration * samplerate);
+	const double beta = 2 * M_PI * M_PI + 0.5;
+	std::vector<double> window(2 * h + 1);
+	for (intptr_t i = -h; i <= h; i++)
+	{
+		double x = double(i) / samplerate / half_duration;
+		double root = 1.0 - x * x;
+		window[i + h] = (root <= 0.0) ? 0.0 : zeroethOrderBessel(beta * std::sqrt(root));
+	}
+
+	cache.samplerate = samplerate;
+	cache.min_pitch = min_pitch;
+	cache.window = std::move(window);
+
+	return cache.window;
 }
 
-Array<double>
-get_intensity(std::span<double> input, int samplerate, intptr_t window_size, double time_step, WindowType type)
+double get_intensity(std::span<const double> samples, intptr_t centre, std::span<const double> window, bool subtract_mean)
 {
-    auto window = create_window(window_size, window_size, type);
-    std::span<double> win = window;
-    auto frame_shift = int(time_step * samplerate);
-    auto n = int(ceil(double(input.size() - frame_shift) / double(window_size - frame_shift)));
-    auto data = input.begin();
-    auto limit = input.end();
-    assert(frame_shift < window_size);
-    Array<double> output;
-    output.reserve(n);
+	const auto h = intptr_t(window.size() / 2);
+	const auto n = intptr_t(samples.size());
+	const intptr_t first = std::max<intptr_t>(centre - h, 0);
+	const intptr_t last = std::min<intptr_t>(centre + h, n - 1);
+	if (last < first) {
+		return 0.0;
+	}
 
-    while (data < limit)
-    {
-        auto frames_left = limit - data;
-        if (frames_left < window_size) {
-            break;
-        }
-        std::span<double> d(data, window_size);
-        auto dB = get_intensity(d, win);
-        output.push_back(dB);
-        data += frame_shift;
-    }
+	double mean = 0.0;
+	if (subtract_mean)
+	{
+		for (intptr_t i = first; i <= last; i++) mean += samples[i];
+		mean /= double(last - first + 1);
+	}
 
-    return output;
+	double sum_xw = 0.0, sum_w = 0.0;
+	for (intptr_t i = first; i <= last; i++)
+	{
+		double x = samples[i] - mean;
+		double w = window[i - centre + h];
+		sum_xw += x * x * w;
+		sum_w += w;
+	}
+	if (sum_w <= 0.0) {
+		return 0.0;
+	}
+
+	constexpr double Iref = 4.0e-10;
+	double power = sum_xw / sum_w;
+	double dB = 10 * std::log10(power / Iref);
+
+	return std::isfinite(dB) ? dB : 0.0;
 }
 
 // Credits: https://stackoverflow.com/a/12399290

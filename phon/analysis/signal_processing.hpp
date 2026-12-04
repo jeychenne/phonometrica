@@ -87,10 +87,23 @@ private:
 
 Array<double> create_window(intptr_t N, intptr_t fftlen, WindowType type);
 
-// Get intensity for a frame.
-double get_intensity(std::span<double> frame, std::span<double> window);
+// Intensity analysis, following Praat's Sound: To Intensity.
+//
+// The window is a Kaiser window (beta = 2 pi^2 + 0.5, close to a Gaussian) whose physical duration is 6.4 / min_pitch,
+// which gives an effective duration of 3.2 / min_pitch: periodicity at or above min_pitch is smoothed out of the
+// contour. Its length is odd (2h + 1 samples, centred on sample h). The window is cached per thread, since point
+// measurements in a concordance request the same one many times.
+const std::vector<double> &get_intensity_window(int samplerate, double min_pitch);
 
-Array<double> get_intensity(std::span<double> input, int samplerate, intptr_t window_size, double time_step, WindowType type = WindowType::Hamming);
+// Default time step of an intensity contour: a quarter of the effective window duration, as in Praat.
+inline double default_intensity_time_step(double min_pitch) { return 0.8 / min_pitch; }
+
+// Intensity (dB, 10 log10(power / 4e-10), i.e. relative to the auditory threshold of 2e-5 Pa) of the frame centred on
+// samples[centre]. The power is the window-weighted mean of the squared signal: sum(x^2 w) / sum(w), the window being
+// applied once (to the power, not to the signal). With subtract_mean, the mean of the frame is removed first, so that
+// a DC offset does not count as sound. The window is clipped to the available samples. Returns 0 for digital silence.
+double get_intensity(std::span<const double> samples, intptr_t centre, std::span<const double> window,
+                     bool subtract_mean = true);
 
 
 // Calculate LPC coefficients from a speech frame.

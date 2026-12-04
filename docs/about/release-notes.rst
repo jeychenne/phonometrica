@@ -22,6 +22,10 @@ Release notes
 - Boxplots can mark the **mean** of each box with a red diamond (**Means** option).
 - Columns that contain only 0s and 1s are now accepted as categorical variables by the plot types that need one: the X of a bar chart, a boxplot or a proportion plot, and both variables of a heatmap. **Auto** still treats them as numeric.
 
+**Intensity**
+
+- Improved intensity tracking: intensity is now computed as in Praat's ``To Intensity...``, and gives the same values to within 0.01 dB.
+
 **Queries**
 
 - Search constraints can now be **inserted, duplicated, moved and removed** anywhere in a complex query, from the ``⋮`` menu of each constraint, by dragging its handle, or with the keyboard (``Alt+Up``/``Alt+Down``, ``Alt+Insert``, ``Alt+Delete``). Relations and the reference constraint follow the constraints they belong to. See :ref:`complex-queries`.
@@ -45,6 +49,7 @@ Release notes
 
 **Fixes**
 
+- The intensity track was drawn 16 ms too early when the view started at the beginning of the file, and drifted with time in files sampled at 22.05 kHz or 11.025 kHz (about 23 ms over 10 s), because the step between measurements was rounded to a whole number of samples.
 - Adding a term from the variable list of an analysis to a formula ending in ``+`` (e.g. ``y ~ vowel +``) produced ``+ +``.
 - Undoing the addition of a column to a concordance (e.g. a metric column or a recoded column) could move filter rules to the wrong column.
 - The **dominates** relation also matched events that only touched the dominating event or extended beyond its boundaries, and missed points lying exactly on its right boundary.

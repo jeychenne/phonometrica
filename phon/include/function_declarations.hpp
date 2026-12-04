@@ -642,10 +642,12 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_voice_report(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns a Table with voice-quality measurements. Options keys (any subset, named-argument syntax supported): \"f0_min\", \"f0_max\".\001"
 	}},
 	{ "get_intensity",  {
-		"get_intensity(sound as Sound, channel as Integer, time as Number)\nReturns the intensity (dB) at the given time."
+		"get_intensity(sound as Sound, channel as Integer, time as Number)\nReturns the intensity (dB) at the given time, computed as in Praat with the minimum pitch of the intensity settings.\002",
+		"get_intensity(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns the intensity (dB) at the given time. Options keys (named-argument syntax supported): \"min_pitch\" (Hz; the window lasts 6.4 / min_pitch). It defaults to the intensity settings.\001"
 	}},
 	{ "get_mean_intensity",  {
-		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean intensity (dB) between `t1` and `t2`."
+		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean intensity (dB) between `t1` and `t2`, averaged in energy as in Praat, with the minimum pitch of the intensity settings.\002",
+		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns the mean intensity (dB) between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"min_pitch\" (Hz), \"time_step\" (s; 0 = 0.8 / min_pitch). Unspecified keys fall back to the intensity settings.\001"
 	}},
 	{ "extract_sound_slice",  {
 		"extract_sound_slice(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`."

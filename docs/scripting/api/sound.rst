@@ -122,17 +122,36 @@ Examples::
 Acoustic measurement
 --------------------
 
-.. function:: get_intensity(sound as Sound, channel as Integer, time as Number)
+.. function:: get_intensity(sound as Sound, channel as Integer, time as Number [, options as Table])
 
+Returns the intensity (in dB) at the given time on the specified channel. Intensity is computed as in Praat's
+``To Intensity...``, with a window of 6.4 / *min_pitch* seconds centred on ``time``. Near the edges of the file, the
+part of the window that falls inside the file is used.
 
-Returns the intensity (in dB) at the given time on the specified channel.
+When the ``options`` table is omitted, the minimum pitch comes from your intensity settings (75 Hz by default).
+Supported key (unknown keys raise an error):
+
+* ``min_pitch`` (number): minimum pitch in Hz, which sets the window. Praat's ``To Intensity...`` uses 100 Hz by
+  default.
+
+Example::
+
+   var snd = get_sounds()[1]
+   var dB = get_intensity(snd, 1, 0.5, min_pitch = 100)
 
 
 ------------
 
-.. function:: get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number)
+.. function:: get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
 
-Returns the mean intensity (in dB) between ``t1`` and ``t2`` on the specified channel.
+Returns the mean intensity (in dB) between ``t1`` and ``t2`` on the specified channel. As with Praat's default
+averaging method ("energy"), the mean is taken over the power of the frames whose centre lies between ``t1`` and
+``t2``, not over their dB values, so loud stretches weigh more than an average of decibels would give them.
+
+Supported keys (keys you do not supply fall back to your intensity settings):
+
+* ``min_pitch`` (number): minimum pitch in Hz, which sets the window.
+* ``time_step`` (number): time between frames, in seconds; 0 (the default) means 0.8 / *min_pitch*.
 
 
 ------------

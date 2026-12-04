@@ -113,11 +113,30 @@ public:
 	                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
 	                      double time_step = 0.01, bool use_gaussian = false);
 
-	double get_intensity(int channel, double time);
+	// Intensity follows Praat's Sound: To Intensity (see speech::get_intensity). min_pitch sets the window: 6.4 /
+	// min_pitch long, with an effective duration of 3.2 / min_pitch. Lower values give smoother contours. The window
+	// is clipped at the edges of the file.
 
-	double get_mean_intensity(int channel, double t1, double t2, double time_step = 0.01);
+	// Intensity (dB) of the frame centred on `time`.
+	double get_intensity(int channel, double time, double min_pitch);
 
-	Array<double> get_intensity(int channel, double from, double to, double time_step, bool &start_at_zero);
+	// Mean intensity (dB) over [t1, t2], averaged in energy as Praat's default does: frames are taken every
+	// time_step seconds (0 = 0.8 / min_pitch) on a grid anchored at time 0, and the mean is taken over their power,
+	// not their dB values. If no frame falls in [t1, t2], returns the intensity at the midpoint.
+	double get_mean_intensity(int channel, double t1, double t2, double min_pitch, double time_step = 0);
+
+	// Intensity contour covering [from, to]. Frames are centred on multiples of the time step (0 = 0.8 / min_pitch),
+	// starting at time 0, so that scrolling does not move them, and frame k is at first_time + k * time_step.
+	struct IntensityContour
+	{
+		double first_time = 0;
+		double time_step = 0;
+		std::vector<double> values;
+	};
+	IntensityContour get_intensity_contour(int channel, double from, double to, double min_pitch, double time_step = 0);
+
+	// The minimum pitch of the intensity settings (75 Hz by default, as in Praat's sound editor).
+	static double default_intensity_min_pitch();
 
 	Array<double> get_formants(int channel, double time, int nformant, double nyquist_frequency, double window_size, int lpc_order);
 
@@ -168,16 +187,6 @@ public:
 	// of opposite sign (zero counts as positive) and its time is interpolated linearly between them, as in Praat.
 	double nearest_zero_crossing(int channel, double time) const;
 
-	constexpr double get_intensity_window_duration() const
-	{
-		// Praat's settings: use 3.2 pitch periods
-		constexpr double min_pitch = 100;
-		constexpr double effective_duration = 3.2 / min_pitch;
-
-		return effective_duration;
-	}
-
-	int get_intensity_window_size() const;
 
 
     std::span<const float> channel_view(int n) const;

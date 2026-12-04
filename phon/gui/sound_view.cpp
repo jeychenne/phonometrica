@@ -1684,7 +1684,7 @@ void SoundView::onGetIntensity()
 
 		for (int ch : m_visible_channels)
 		{
-			double dB = m_sound->get_intensity(ch, t);
+			double dB = m_sound->get_intensity(ch, t, Sound::default_intensity_min_pitch());
 			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
 
 			if (m_sound->is_mono())
@@ -1722,7 +1722,7 @@ void SoundView::onGetMeanIntensity()
 
 		for (int ch : m_visible_channels)
 		{
-			double dB = m_sound->get_mean_intensity(ch, t1, t2);
+			double dB = m_sound->get_mean_intensity(ch, t1, t2, Sound::default_intensity_min_pitch());
 			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
 
 			if (m_sound->is_mono())

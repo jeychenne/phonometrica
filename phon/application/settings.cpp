@@ -23,6 +23,7 @@
  ***********************************************************************************************************************/
 
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <phon/application/constants.hpp>
 #include <phon/application/settings.hpp>
@@ -572,6 +573,9 @@ void Settings::post_initialize()
 	if (!contains("intensity")) {
 		reset_intensity();
 	}
+	else {
+		migrate_intensity();
+	}
 
 	// sound_plots gained "formants", "pitch" and "intensity" sub-keys in
 	// 0.8; probe a late-added key so that pre-0.8 tables are refreshed
@@ -844,12 +848,44 @@ void Settings::reset_spectrogram()
 	Settings::set_value("spectrogram", Variant::make(table));
 }
 
+void Settings::migrate_intensity()
+{
+	// 0.9.12 replaced the intensity algorithm with Praat's and added "minimum_pitch". The time step became automatic
+	// (0 = 0.8 / minimum pitch), which suits the new window. Settings files written by earlier versions lack
+	// "minimum_pitch": add it, and move a time step left at the old default of 10 ms to automatic, since nobody
+	// chose it. A time step the user did set is kept. Missing or unreadable keys get their default one by one, so that
+	// a customised intensity range survives.
+	auto has_number = [](const char *key) {
+		try {
+			auto value = Settings::get_number("intensity", key);
+			return std::isfinite(value);
+		}
+		catch (...) {
+			return false;
+		}
+	};
+
+	if (!has_number("minimum_intensity")) Settings::set_value("intensity", "minimum_intensity", Variant::make<int64_t>(50));
+	if (!has_number("maximum_intensity")) Settings::set_value("intensity", "maximum_intensity", Variant::make<int64_t>(100));
+
+	bool upgrading = !has_number("minimum_pitch");
+	if (upgrading || Settings::get_number("intensity", "minimum_pitch") <= 0) {
+		Settings::set_value("intensity", "minimum_pitch", Variant::make(75.0));
+	}
+
+	if (!has_number("time_step") || Settings::get_number("intensity", "time_step") < 0
+	    || (upgrading && std::abs(Settings::get_number("intensity", "time_step") - 0.01) < 1e-9)) {
+		Settings::set_value("intensity", "time_step", Variant::make(0.0));
+	}
+}
+
 void Settings::reset_intensity()
 {
 	Table table;
 	table.set(str_key("minimum_intensity"), Variant::make<int64_t>(50));
 	table.set(str_key("maximum_intensity"), Variant::make<int64_t>(100));
-	table.set(str_key("time_step"), Variant::make(0.01));
+	table.set(str_key("minimum_pitch"), Variant::make(75.0));
+	table.set(str_key("time_step"), Variant::make(0.0));   // 0 = automatic (0.8 / minimum pitch)
 
 	Settings::set_value("intensity", Variant::make(table));
 }

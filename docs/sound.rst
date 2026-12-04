@@ -113,7 +113,18 @@ The intensity track is a two-dimensional representation of the sound which shows
 
 * ``minimum intensity``: the lowest intensity value expected to be found in the sound.
 * ``maximum intensity``: the highest intensity value expected to be found in the sound.
-* ``time step``: this determines the number of points used to estimate intensity in the current window.
+* ``minimum pitch`` (default 75 Hz): sets the length of the analysis window, as in Praat. The window lasts
+  6.4 / *minimum pitch* seconds (85 ms at 75 Hz) and averages the signal over about half that time. Lower values give a
+  smoother contour; they should not exceed the lowest pitch of the voice, otherwise the contour shows the individual
+  glottal pulses.
+* ``time step``: the time between two measurements. Leave it empty for an automatic step of 0.8 / *minimum pitch*
+  (about 11 ms at 75 Hz).
+
+Intensity is computed as in Praat's ``To Intensity...`` command, so values can be compared with Praat's: the mean of
+the signal is subtracted in each window, and the squared signal is averaged with a Kaiser window. The minimum pitch also applies to the
+``Get intensity`` and ``Get mean intensity`` commands and to the scripting functions :func:`get_intensity` and
+:func:`get_mean_intensity`, so that measurements match the track you see. New intensity queries start from it too, but
+each query keeps its own value (see :ref:`intensity-queries`).
 
 You can show or hide the intensity track using the ``Show intensity`` command in the intensity menu.
 

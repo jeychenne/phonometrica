@@ -327,11 +327,6 @@ void Sound::convert(const String &path, int sample_rate, Sound::Format fmt)
 	convert_sound(*this, path, fmt, sample_rate);
 }
 
-int Sound::get_intensity_window_size() const
-{
-	return int(std::ceil(get_intensity_window_duration() * m_handle.samplerate()));
-}
-
 Array<double>
 Sound::get_formants(int channel, const Array<double> &times, int nformant, double nyquist_frequency, double window_size,
                     int lpc_order)
@@ -583,60 +578,114 @@ double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1
 	return total / n;
 }
 
-double Sound::get_intensity(int channel, double time)
+// Intensity of `count` frames centred at first_time + k * time_step. The samples they need are read in one block,
+// clipped to the file; frames near the edges use the part of the window that falls inside the file, as Praat does.
+static std::vector<double> intensity_frames(const Sound &sound, int channel, double first_time, intptr_t count,
+                                            double time_step, double min_pitch)
+{
+	std::vector<double> values;
+	if (count <= 0) return values;
+
+	const int fs = sound.sample_rate();
+	const auto &window = speech::get_intensity_window(fs, min_pitch);
+	const auto h = intptr_t(window.size() / 2);
+	const intptr_t nframes = sound.channel_size();
+	// 1-based index of the centre sample of frame k (sample 1 is at time 0). Each centre is computed from its own
+	// time rather than by adding a rounded step, so frames do not drift.
+	auto centre_of = [&](intptr_t k) {
+		return (intptr_t) std::llround((first_time + double(k) * time_step) * fs) + 1;
+	};
+
+	const intptr_t first = std::max<intptr_t>(centre_of(0) - h, 1);
+	const intptr_t last = std::min<intptr_t>(centre_of(count - 1) + h, nframes);
+	if (last < first) return values;
+	auto samples = sound.get_channel(channel, first, last);
+	std::span<const double> data(samples.raw_data(), size_t(samples.size()));
+
+	values.reserve(size_t(count));
+	for (intptr_t k = 0; k < count; k++) {
+		values.push_back(speech::get_intensity(data, centre_of(k) - first, window));
+	}
+
+	return values;
+}
+
+double Sound::default_intensity_min_pitch()
+{
+	try {
+		auto value = Settings::get_number("intensity", "minimum_pitch");
+		if (value > 0) return value;
+	}
+	catch (...) { }
+
+	return 75.0;
+}
+
+double Sound::get_intensity(int channel, double time, double min_pitch)
 {
 	open();
-	int window_size = get_intensity_window_size();
-	auto first_sample = time_to_frame(time) - (window_size / 2);
-	auto last_sample = first_sample + window_size - 1;
-
-	if (first_sample < 1) {
-		throw error("File '%': time point % is too close to the beginning of the file", path(), time);
+	if (time < 0 || time > duration()) {
+		throw error("File '%': time point % is outside the file", path(), time);
 	}
-	if (last_sample > channel_size()) {
-		throw error("File '%': time point % is too close to the end of the file", path(), time);
+	if (min_pitch <= 0) {
+		throw error("Invalid minimum pitch for intensity: % Hz", min_pitch);
 	}
-
-	auto frame = get_channel(channel, first_sample, last_sample);
-	auto win = speech::create_window(window_size, window_size, speech::WindowType::Hamming);
-
-	return speech::get_intensity(frame, win);
+	auto values = intensity_frames(*this, channel, time, 1, 0.0, min_pitch);
+	if (values.empty()) {
+		throw error("File '%': cannot measure intensity at time %", path(), time);
+	}
+	return values.front();
 }
 
-double Sound::get_mean_intensity(int channel, double t1, double t2, double time_step)
+double Sound::get_mean_intensity(int channel, double t1, double t2, double min_pitch, double time_step)
 {
-	bool unused = false;
-	auto db = get_intensity(channel, t1, t2, time_step, unused);
+	open();
+	if (min_pitch <= 0) {
+		throw error("Invalid minimum pitch for intensity: % Hz", min_pitch);
+	}
+	if (time_step <= 0) {
+		time_step = speech::default_intensity_time_step(min_pitch);
+	}
 
-	return stats::mean(db);
+	auto k0 = (intptr_t) std::ceil(t1 / time_step);
+	auto k1 = (intptr_t) std::floor(t2 / time_step);
+	if (k1 < k0) {
+		return get_intensity(channel, (t1 + t2) / 2, min_pitch);
+	}
+
+	// Average the power, not the dB values, as Praat's "Get mean" does by default ("energy").
+	auto values = intensity_frames(*this, channel, double(k0) * time_step, k1 - k0 + 1, time_step, min_pitch);
+	if (values.empty()) {
+		return get_intensity(channel, (t1 + t2) / 2, min_pitch);
+	}
+	double energy = 0.0;
+	for (double dB : values) energy += std::pow(10.0, dB / 10.0);
+
+	return 10.0 * std::log10(energy / double(values.size()));
 }
 
-Array<double> Sound::get_intensity(int channel, double from, double to, double time_step, bool &start_at_zero)
+Sound::IntensityContour Sound::get_intensity_contour(int channel, double from, double to, double min_pitch,
+                                                     double time_step)
 {
-	auto window_duration = get_intensity_window_duration();
-	auto half_window = window_duration / 2;
-
-	// Try to take a measurement point at the start point of the window.
-	start_at_zero = (from - half_window >= 0);
-	if (start_at_zero) {
-		from -= half_window;
+	open();
+	if (min_pitch <= 0) {
+		throw error("Invalid minimum pitch for intensity: % Hz", min_pitch);
 	}
-	// If possible, take enough samples after the end of the time window so that we can make a measurement
-	// at (or past) the last time point. (In the latter case, drawing will be clipped at the end of window.)
-	auto t = from;
-	while (t < to) {
-		t += time_step;
-	}
-	if (t + window_duration <= this->duration()) {
-		to = t + window_duration;
+	if (time_step <= 0) {
+		time_step = speech::default_intensity_time_step(min_pitch);
 	}
 
-	auto start_pos = time_to_frame(from);
-	auto end_pos = time_to_frame(to);
-	auto input = get_channel(channel, start_pos, end_pos);
-	int window_size = get_intensity_window_size();
+	// Take one frame on each side beyond [from, to], so that the drawn line reaches the edges of the view.
+	auto last_frame = (intptr_t) std::floor(duration() / time_step);
+	auto k0 = std::max<intptr_t>((intptr_t) std::floor(from / time_step), 0);
+	auto k1 = std::min<intptr_t>((intptr_t) std::ceil(to / time_step), last_frame);
 
-	return speech::get_intensity(input, sample_rate(), window_size, time_step);
+	IntensityContour contour;
+	contour.first_time = double(k0) * time_step;
+	contour.time_step = time_step;
+	contour.values = intensity_frames(*this, channel, contour.first_time, k1 - k0 + 1, time_step, min_pitch);
+
+	return contour;
 }
 
 speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2,
@@ -913,23 +962,71 @@ void Sound::initialize(Runtime &rt)
 
 	// ── Intensity ───────────────────────────────────────────────────────
 
-	rt.add_function("get_intensity", [](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
-		return guarded(iso, [&] {
-			sound.open();
-			if (time < 0 || time > sound.duration()) {
-				throw error("File '%': invalid time %", sound.path(), time);
+	// Options of get_intensity / get_mean_intensity: "min_pitch" (Hz) and, for the mean, "time_step" (s, 0 = 0.8 /
+	// min_pitch). Missing keys fall back to the intensity settings.
+	auto parse_intensity_options = [option_key](Isolate &iso, const Table &tab, bool allow_time_step,
+	                                            double &min_pitch, double &time_step) {
+		const char *what = allow_time_step ? "get_mean_intensity" : "get_intensity";
+		min_pitch = Sound::default_intensity_min_pitch();
+		time_step = 0;
+		List keys = tab.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			const String key = option_key(iso, k, what);
+			Variant v = tab.get(k);
+			if (key == "min_pitch") { min_pitch = v.to<double>(); }
+			else if (allow_time_step && key == "time_step") { time_step = v.to<double>(); }
+			else {
+				iso.raise(String::format("[Value error] %s options: unknown key \"%s\". Supported keys: %s.", what,
+				                         key.data(), allow_time_step ? "\"min_pitch\", \"time_step\"" : "\"min_pitch\""), 0);
 			}
-			return sound.get_intensity((int) channel, time);
+		}
+	};
+	auto check_time = [](Sound &sound, double time) {
+		sound.open();
+		if (time < 0 || time > sound.duration()) {
+			throw error("File '%': invalid time %", sound.path(), time);
+		}
+	};
+	auto check_window = [](Sound &sound, double t1, double t2) {
+		sound.open();
+		if (t1 < 0 || t1 > t2 || t2 > sound.duration()) {
+			throw error("File '%': invalid time window [%, %]", sound.path(), t1, t2);
+		}
+	};
+
+	rt.add_function("get_intensity", [check_time](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
+		return guarded(iso, [&] {
+			check_time(sound, time);
+			return sound.get_intensity((int) channel, time, Sound::default_intensity_min_pitch());
+		});
+	});
+	rt.add_function("get_intensity",
+	                [check_time, parse_intensity_options](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                      const Table &options) -> double {
+		double min_pitch, time_step;
+		parse_intensity_options(iso, options, false, min_pitch, time_step);
+		return guarded(iso, [&] {
+			check_time(sound, time);
+			return sound.get_intensity((int) channel, time, min_pitch);
 		});
 	});
 	rt.add_function("get_mean_intensity",
-	                [](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> double {
+	                [check_window](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> double {
 		return guarded(iso, [&] {
-			sound.open();
-			if (t1 < 0 || t1 > t2 || t2 > sound.duration()) {
-				throw error("File '%': invalid time window [%, %]", sound.path(), t1, t2);
-			}
-			return sound.get_mean_intensity((int) channel, t1, t2);
+			check_window(sound, t1, t2);
+			return sound.get_mean_intensity((int) channel, t1, t2, Sound::default_intensity_min_pitch());
+		});
+	});
+	rt.add_function("get_mean_intensity",
+	                [check_window, parse_intensity_options](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                        double t2, const Table &options) -> double {
+		double min_pitch, time_step;
+		parse_intensity_options(iso, options, true, min_pitch, time_step);
+		return guarded(iso, [&] {
+			check_window(sound, t1, t2);
+			return sound.get_mean_intensity((int) channel, t1, t2, min_pitch, time_step);
 		});
 	});
 

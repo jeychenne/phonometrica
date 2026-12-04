@@ -32,7 +32,8 @@ namespace phonometrica {
 namespace {
 constexpr int    DEFAULT_MIN_DB    = 50;
 constexpr int    DEFAULT_MAX_DB    = 100;
-constexpr double DEFAULT_TIME_STEP = 0.01;
+constexpr double DEFAULT_MIN_PITCH = 75;
+constexpr double DEFAULT_TIME_STEP = 0;   // automatic
 } // namespace
 
 IntensitySettingsDialog::IntensitySettingsDialog(QWidget *parent) :
@@ -52,8 +53,19 @@ IntensitySettingsDialog::IntensitySettingsDialog(QWidget *parent) :
 	m_max_edit = new QLineEdit;
 	main_layout->addWidget(m_max_edit);
 
+	auto *pitch_label = new QLabel(tr("Minimum pitch (Hz):"));
+	main_layout->addWidget(pitch_label);
+	m_pitch_edit = new QLineEdit;
+	const QString pitch_help = tr("Sets the analysis window, which lasts 6.4 / minimum pitch, as in Praat. Lower "
+	                              "values give a smoother contour; the pitch of the voice should not go below it.");
+	pitch_label->setToolTip(pitch_help);
+	m_pitch_edit->setToolTip(pitch_help);
+	main_layout->addWidget(m_pitch_edit);
+
 	main_layout->addWidget(new QLabel(tr("Time step (s):")));
 	m_step_edit = new QLineEdit;
+	m_step_edit->setPlaceholderText(tr("automatic (0.8 / minimum pitch)"));
+	m_step_edit->setToolTip(tr("Leave empty (or 0) for an automatic time step of 0.8 / minimum pitch"));
 	main_layout->addWidget(m_step_edit);
 
 	// ── Buttons ──────────────────────────────────────
@@ -145,10 +157,26 @@ bool IntensitySettingsDialog::validateAndCommit()
 		return false;
 	}
 
-	// ── Time step ────────────────────────────────────
-	String text_step(m_step_edit->text().toUtf8().constData());
-	auto step = text_step.to_float(&ok);
-	if (!ok || step <= 0.0)
+	// ── Minimum pitch ────────────────────────────────
+	String text_pitch(m_pitch_edit->text().toUtf8().constData());
+	auto min_pitch = text_pitch.to_float(&ok);
+	if (!ok || min_pitch <= 0.0)
+	{
+		QMessageBox::critical(this, tr("Invalid setting"), tr("Invalid minimum pitch"));
+		m_pitch_edit->setFocus();
+		m_pitch_edit->selectAll();
+		return false;
+	}
+
+	// ── Time step (empty or 0 = automatic) ───────────
+	auto step_text = m_step_edit->text().trimmed();
+	double step = 0.0;
+	ok = true;
+	if (!step_text.isEmpty()) {
+		String text_step(step_text.toUtf8().constData());
+		step = text_step.to_float(&ok);
+	}
+	if (!ok || step < 0.0)
 	{
 		QMessageBox::critical(this, tr("Invalid setting"), tr("Invalid time step"));
 		m_step_edit->setFocus();
@@ -158,6 +186,7 @@ bool IntensitySettingsDialog::validateAndCommit()
 
 	Settings::set_value(category, "minimum_intensity", min_db);
 	Settings::set_value(category, "maximum_intensity", max_db);
+	Settings::set_value(category, "minimum_pitch", min_pitch);
 	Settings::set_value(category, "time_step", step);
 
 	return true;
@@ -173,15 +202,18 @@ void IntensitySettingsDialog::displayCurrentValues()
 	auto max_db = (int) Settings::get_number(category, "maximum_intensity");
 	m_max_edit->setText(QString::number(max_db));
 
+	m_pitch_edit->setText(QString::number(Settings::get_number(category, "minimum_pitch"), 'g'));
+
 	auto step = Settings::get_number(category, "time_step");
-	m_step_edit->setText(QString::number(step, 'g'));
+	m_step_edit->setText(step > 0 ? QString::number(step, 'g') : QString());
 }
 
 void IntensitySettingsDialog::displayDefaultValues()
 {
 	m_min_edit->setText(QString::number(DEFAULT_MIN_DB));
 	m_max_edit->setText(QString::number(DEFAULT_MAX_DB));
-	m_step_edit->setText(QString::number(DEFAULT_TIME_STEP, 'g'));
+	m_pitch_edit->setText(QString::number(DEFAULT_MIN_PITCH, 'g'));
+	m_step_edit->setText(DEFAULT_TIME_STEP > 0 ? QString::number(DEFAULT_TIME_STEP, 'g') : QString());
 }
 
 void IntensitySettingsDialog::snapshotSettings()
@@ -189,6 +221,7 @@ void IntensitySettingsDialog::snapshotSettings()
 	String category("intensity");
 	m_snapshot.min_db      = (int) Settings::get_number(category, "minimum_intensity");
 	m_snapshot.max_db      = (int) Settings::get_number(category, "maximum_intensity");
+	m_snapshot.min_pitch   = Settings::get_number(category, "minimum_pitch");
 	m_snapshot.time_step   = Settings::get_number(category, "time_step");
 	m_snapshot.applied_any = false;
 }
@@ -200,6 +233,7 @@ bool IntensitySettingsDialog::restoreSnapshot()
 	String category("intensity");
 	Settings::set_value(category, "minimum_intensity", intptr_t(m_snapshot.min_db));
 	Settings::set_value(category, "maximum_intensity", intptr_t(m_snapshot.max_db));
+	Settings::set_value(category, "minimum_pitch",     m_snapshot.min_pitch);
 	Settings::set_value(category, "time_step",         m_snapshot.time_step);
 	return true;
 }

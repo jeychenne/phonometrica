@@ -92,6 +92,7 @@ void IntensityQuery::clear()
 	Query::clear();
 	m_points.clear();
 	m_step = 0.005;
+	m_min_pitch = 75;
 	m_method = Method::Midpoint;
 	m_series = true;
 	m_average = false;
@@ -170,6 +171,7 @@ void IntensityQuery::measure_match(QueryMatch &match) const
 	}
 	double t1 = target->start_time;
 	double t2 = target->end_time;
+	const double min_pitch = m_min_pitch;
 
 	if (m_method == Method::Step)
 	{
@@ -184,7 +186,7 @@ void IntensityQuery::measure_match(QueryMatch &match) const
 		{
 			double t = t0 + double(k) * m_step;
 			try {
-				meas.push_back(sound->get_intensity(channel(), t));
+				meas.push_back(sound->get_intensity(channel(), t, min_pitch));
 			}
 			catch (...) {
 				meas.push_back(std::nan(""));
@@ -203,7 +205,7 @@ void IntensityQuery::measure_match(QueryMatch &match) const
 	{
 		double t = (t1 + t2) / 2.0;
 		try {
-			match.measurements[idx++] = sound->get_intensity(channel(), t);
+			match.measurements[idx++] = sound->get_intensity(channel(), t, min_pitch);
 		}
 		catch (...) {
 			match.measurements[idx++] = std::nan("");
@@ -219,7 +221,7 @@ void IntensityQuery::measure_match(QueryMatch &match) const
 		{
 			double t = t1 + (p / 100.0) * duration;
 			try {
-				point_data.append(sound->get_intensity(channel(), t));
+				point_data.append(sound->get_intensity(channel(), t, min_pitch));
 			}
 			catch (...) {
 				point_data.append(std::nan(""));
@@ -277,6 +279,7 @@ Handle<Query> IntensityQuery::copy() const
 	c->m_method = m_method;
 	c->m_points = m_points;
 	c->m_step = m_step;
+	c->m_min_pitch = m_min_pitch;
 	c->m_series = m_series;
 	c->m_average = m_average;
 	c->m_initial_layout = m_initial_layout;
@@ -346,6 +349,11 @@ void IntensityQuery::load()
 				{
 					m_step = child.text().as_double(0.005);
 					if (m_step <= 0) m_step = 0.005;
+				}
+				else if (child.name() == str("MinPitch"))
+				{
+					m_min_pitch = child.text().as_double(75);
+					if (!(m_min_pitch > 0)) m_min_pitch = 75;
 				}
 				else if (child.name() == str("Points"))
 				{
@@ -440,6 +448,7 @@ void IntensityQuery::write()
 		if (m_method == Method::NPoint) method_name = "npoint";
 		else if (m_method == Method::Step) method_name = "step";
 		add_data_node(is_node, "Method", method_name);
+		add_data_node(is_node, "MinPitch", String::format("%.6g", m_min_pitch));
 		if (m_method == Method::Step) {
 			add_data_node(is_node, "Step", String::format("%.6g", m_step));
 		}

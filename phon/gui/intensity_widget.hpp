@@ -86,7 +86,10 @@ private:
 	void rebuildCache();
 
 	// Compute intensity values for the current viewport.
-	std::vector<double> computeIntensity();
+	// Contour of the visible window; empty values when the view is too short or too long to draw it.
+	Sound::IntensityContour computeIntensity();
+	// Time step actually used: the setting, or 0.8 / minimum pitch when it is 0 (automatic).
+	double effectiveTimeStep() const;
 
 	// Map between time/intensity and pixel coordinates.
 	double timeToX(double t) const;
@@ -108,7 +111,8 @@ private:
 	// Intensity settings.
 	double m_min_dB = 50;
 	double m_max_dB = 100;
-	double m_time_step = 0.01;
+	double m_min_pitch = 75;   // Hz; sets the analysis window (6.4 / min pitch)
+	double m_time_step = 0;    // s; 0 = automatic (0.8 / min pitch)
 
 	// Dragging state for selection.
 	bool m_dragging = false;

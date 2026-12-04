@@ -132,6 +132,9 @@ public:
 
     static void reset_intensity();
 
+    // Brings an intensity table written by an earlier version up to date (see settings.cpp).
+    static void migrate_intensity();
+
     static void reset_autohints();
 
     static void reset_script_debug();

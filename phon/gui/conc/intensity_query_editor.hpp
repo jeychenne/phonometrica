@@ -94,6 +94,7 @@ private:
 	QLineEdit *m_npoint_edit = nullptr;
 	QRadioButton *m_step_radio = nullptr;
 	QLineEdit *m_step_edit = nullptr;   // step in milliseconds
+	QLineEdit *m_min_pitch_edit = nullptr;
 
 	QRadioButton *m_wide_radio = nullptr;
 	QRadioButton *m_long_radio = nullptr;

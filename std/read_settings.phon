@@ -87,7 +87,8 @@ phon.settings = {
 	"intensity": {
 		"minimum_intensity": 50,
 		"maximum_intensity": 100,
-		"time_step": 0.01
+		"minimum_pitch": 75.0,
+		"time_step": 0.0
 	},
 
 	"spectrogram": {
