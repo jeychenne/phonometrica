@@ -104,7 +104,13 @@ Basic syntax:
 
 - ``y ~ s(x)``: penalized regression spline of the numeric variable *x* (default: 10 knots, cubic regression spline basis)
 - ``y ~ s(x, k=15)``: spline with 15 knots (increase *k* if you expect a highly wiggly pattern)
-- ``y ~ s(x, by=group)``: a separate smooth for each level of the factor *group*
+- ``y ~ group + s(x, by=group)``: a separate smooth for each level of the factor *group*. Each
+  level's smooth is centred (it describes the shape of the curve, not its height), so the
+  factor should also be in the formula as a fixed effect, which gives each level its own mean;
+  adding a by-variable smooth from the variable list's **Add as smooth** menu adds the factor
+  for you when it is missing.
+- ``y ~ te(x, z)``: a smooth surface of two (or more) numeric variables (see `Tensor product smooths`_)
+- ``y ~ s(x) + s(z) + ti(x, z)``: the same surface split into main effects and their interaction
 
 Basis types
 ^^^^^^^^^^^
@@ -216,10 +222,65 @@ You can also cross grouping factors:
    can prevent the model from capturing genuine patterns. A useful rule of thumb: if the EDF
    reported in the summary is close to *k* − 1, consider increasing *k*.
 
+Tensor product smooths
+^^^^^^^^^^^^^^^^^^^^^^
+
+A ``te()`` term models a smooth function of several numeric variables at once, such as an
+interaction between time and duration in a formant trajectory, or between F1 and F2. It is
+the tensor product of one cubic regression spline per variable (its *margins*), as
+``mgcv``'s ``te(..., bs = "cr")``:
+
+.. code:: text
+
+   F2 ~ vowel + te(time, duration)
+   F2 ~ vowel + te(time, duration, k=c(8, 5))
+   F2 ~ vowel + te(time, duration, by=vowel)
+
+Each margin has its own basis dimension: ``k=6`` sets it for every margin and ``k=c(8, 5)``
+one per margin (default: 5 per margin, as in ``mgcv``). The term then has
+*k*\ :sub:`1` × *k*\ :sub:`2` − 1 coefficients, so dimensions grow quickly: keep *k* small,
+especially with three or more variables. ``by=`` works as for ``s()``.
+
+The term has one smoothing parameter per margin, each penalizing wiggliness along its own
+variable. This makes ``te()`` insensitive to the units of the variables: time in seconds
+and duration in milliseconds need no rescaling. In the limit of heavy smoothing, the surface
+reduces to products of straight lines in each variable (the penalty null space has
+dimension 2 per margin, so 4 for two variables). Smoothing parameters are reported margin by
+margin (``smooth_log_lambda`` then has more entries than there are smooths).
+
+A ``te()`` term includes the main effects of its variables, so a formula cannot also contain
+``s(x)`` (or another ``te()``) for one of them: the two terms would overlap, and Phonometrica
+reports an error. (``mgcv`` instead removes the overlap automatically.)
+
+You can also build these terms from the variable list: right-click a numeric variable, open
+**Add as smooth**, and choose **Tensor product te(…) with**, **Main effects and interaction
+s() + ti() with**, or **Interaction only ti(…) with**, then the second variable. Each has a
+**with by variable** submenu for one term per level of a factor; with main effects, every term
+gets the same by-variable, as in ``vowel + s(time, by=vowel) + s(duration, by=vowel) +
+ti(time, duration, by=vowel)`` (the factor itself is added too if missing, as for ``s()``). Terms the new one would overlap with (for example ``s(time)``
+when adding ``te(time, duration)``) are removed from the formula.
+
+**Interactions only** (``ti()``). To ask whether two variables *interact* — whether the effect
+of time differs with duration, rather than whether either matters — use ``ti()``, as in
+``mgcv``. A ``ti()`` term is a tensor product whose margins are each centred before the product,
+so it excludes the main effects (and, with three or more variables, the lower-order
+interactions). Combine it with ``s()`` terms for the main effects:
+
+.. code:: text
+
+   F2 ~ vowel + s(time) + s(duration) + ti(time, duration)
+   y ~ s(x1) + s(x2) + s(x3) + ti(x1, x2) + ti(x1, x3) + ti(x2, x3) + ti(x1, x2, x3)
+
+The summary then tests the interaction on its own row. ``ti()`` takes the same arguments as
+``te()`` (default *k* = 5 per margin); with *k*\ :sub:`i` per margin it has
+Π (*k*\ :sub:`i` − 1) coefficients. A ``ti()`` may share variables with ``s()`` terms and with
+other ``ti()`` terms, but not be contained in a ``te()`` of the same variables.
+
 Smoothing parameters
 ^^^^^^^^^^^^^^^^^^^^
 
-Each smooth has its own smoothing parameter λ, which sets how wiggly its curve can be. By
+Each smooth has its own smoothing parameter λ (one per margin for ``te()``), which sets how
+wiggly its curve can be. By
 default, λ is selected by GCV (Gaussian models) or UBRE (Poisson and binomial models), as with
 ``mgcv``'s default ``method = "GCV.Cp"``. Choose **REML** in the **Method** option of the
 fitting options, or pass ``{"fit_method": "REML"}`` to ``fit()``, to select it by restricted
@@ -812,6 +873,17 @@ the range of the data.
   choosing ``speaker`` in **Random** draws one curve per speaker, including each speaker's
   random intercept and slope. Unlike for mixed models, these per-speaker intervals include
   the uncertainty of the random effects, as in mgcv.
+- **Tensor product smooths.** For a model with ``te(time, duration)`` or
+  ``ti(time, duration)``, the tab opens on a *surface*: ``time`` on the horizontal axis,
+  ``duration`` on the vertical axis (the **Second axis** option), and the prediction as a
+  colour map with contour lines and a colour bar. Small dots mark the observed data, so you
+  can see where the surface rests on data and where it extrapolates. With **By**, there is
+  one panel per level, all on the same colour scale. Set **Second axis** to ``(None)`` to go
+  back to curves, or pick any other numeric predictor to see a surface for it, whether or
+  not the model has a tensor term (for an additive model, the surface is then simply the sum
+  of the two effects, with no interaction).
+  A surface shows the population-level prediction only, without its interval;
+  **Show colour bar** replaces **Show legend**.
 
 When the tab is unavailable
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

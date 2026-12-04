@@ -102,7 +102,15 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam,
           const Array<double> &offset = Array<double>());
 
 
-//! A range of columns belonging to one smooth term in the augmented design matrix.
+//! A range of columns belonging to one smooth term in the augmented design matrix,
+//! with the penalties acting on them.
+//!
+//! Each penalty is col_count × col_count (already rescaled, see
+//! SmoothBasis::S_scale) and gets its own smoothing parameter λ. The
+//! one-dimensional bases have a single penalty; a tensor product smooth has
+//! one per margin, all on the same columns. Penalties of different ranges
+//! never overlap, so the total penalty S_λ = Σ λ_m S_m is block diagonal
+//! over the ranges.
 struct SmoothColumnRange
 {
 	intptr_t col_start;   // 0-based starting column in X
@@ -111,25 +119,25 @@ struct SmoothColumnRange
 	String by;            // by-variable name (empty for plain smooth/intercept)
 	String basis;         // basis type ("cr")
 	intptr_t k;           // original basis dimension
+	std::vector<Array<double>> penalties; // col_count × col_count each, one λ each
 };
 
 
 //! Fits a penalized linear regression model (Gaussian GAM) via penalized OLS
-//! with one smoothing parameter per smooth selected by GCV (mgcv's default
+//! with one smoothing parameter per penalty selected by GCV (mgcv's default
 //! method = "GCV.Cp") or, if reml is set, by REML (method = "REML").
 //!
 //! \param y response vector (n observations).
 //! \param X augmented design matrix (n × p, parametric + smooth basis columns).
-//! \param S total penalty matrix (p × p, sum of all smooth penalties, zero-padded).
 //! \param n_parametric number of leading parametric (unpenalized) columns in X.
-//! \param smooth_ranges column ranges for each smooth term (for EDF/F-test computation).
+//! \param smooth_ranges column ranges and penalties of each smooth term.
 //! \param ar_rho AR(1) coefficient of the residuals (0: independent errors), as
 //!        mgcv's bam(rho = ...).
 //! \param ar_starts 0-based rows where a new AR(1) series starts (row 0 always
 //!        does), as mgcv's AR.start.
 //! \return a fitted Model with per-smooth EDF and test statistics in smooth_terms.
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
-                   const Array<double> &S, intptr_t n_parametric,
+                   intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges = {},
                    FittingCallback progress = nullptr,
                    const Array<double> &offset = Array<double>(),
@@ -139,7 +147,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 
 //! Fits a penalized GLM (non-Gaussian GAM) via penalized IWLS, with one
-//! smoothing parameter per smooth selected by outer iteration as in mgcv's
+//! smoothing parameter per penalty selected by outer iteration as in mgcv's
 //! method = "GCV.Cp" (UBRE, for Poisson and binomial) or, if reml is set,
 //! by REML (Laplace approximate marginal likelihood). Negative binomial,
 //! beta and Student t always use REML, as mgcv does for its extended
@@ -148,14 +156,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 //!
 //! \param y response vector.
 //! \param X augmented design matrix (parametric + smooth basis columns).
-//! \param S total penalty matrix (p × p).
 //! \param fam GLM family.
 //! \param n_parametric number of leading parametric columns.
-//! \param smooth_ranges column ranges for each smooth term.
+//! \param smooth_ranges column ranges and penalties of each smooth term.
 //! \param max_iter maximum number of PIRLS iterations.
 //! \return a fitted Model.
 Model penalized_glm(const Array<double> &y, const Array<double> &X,
-                    const Array<double> &S, const Family &fam,
+                    const Family &fam,
                     intptr_t n_parametric,
                     const std::vector<SmoothColumnRange> &smooth_ranges = {},
                     FittingCallback progress = nullptr,

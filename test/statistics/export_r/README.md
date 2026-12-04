@@ -43,6 +43,9 @@ Cases that are there on purpose, because nothing else would catch them:
   identified (a straight line, a zero variance), which the script must report
   as `flat` rather than `CHECK`; `gam_odd_names` has non-syntactic names, which
   mgcv cannot read at all, so the script must alias every one of them.
+  `gam_te` and `gam_te_by_factor` have tensor product smooths, with one
+  smoothing parameter per margin (keyed `te(duration,age)#sp2` for the second);
+  `gam_ti` a tensor product interaction `ti()` with s() main effects.
 - `multi_model_rows_and_skip`: several models in one export, fitted on
   different rows (a column missing in some rows), with a factor level that
   only occurs in rows one model does not use (so its block must drop it), and

@@ -30,6 +30,7 @@
 #ifndef PHONOMETRICA_FORMULA_HPP
 #define PHONOMETRICA_FORMULA_HPP
 
+#include <algorithm>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
 
@@ -76,24 +77,44 @@ struct FixedTerm
 };
 
 
-// A smooth term: s(variable) or s(variable, k=15) or s(variable, by=factor)
-// Represents a penalized regression spline of a numeric covariate.
+// A smooth term: s(variable) or s(variable, k=15) or s(variable, by=factor),
+// or a tensor product smooth te(x, z) of cubic regression spline margins, or
+// its pure interaction ti(x, z) (main effects excluded).
+// Represents a penalized regression spline of a numeric covariate (or, for
+// te(), of several).
 // When 'by' is non-empty, a separate smooth is fitted for each level of the factor.
 struct SmoothTerm
 {
-	String variable;           // covariate name, e.g. "duration"
+	String variable;           // covariate name, e.g. "duration"; for te(), the
+	                           // margins joined with ',' ("duration,age"), a label
 	String by;                 // by-variable (factor), e.g. "speaker" (empty if none)
-	String basis = "cr";       // basis type: "cr" (cubic regression spline, default)
-	intptr_t k = 10;           // basis dimension (number of knots, default 10)
+	String basis = "cr";       // "cr" (cubic regression spline, default), "re"
+	                           // (random effect), "te" (tensor product of "cr" margins)
+	                           // or "ti" (tensor product interaction, centred margins)
+	intptr_t k = 10;           // basis dimension (number of knots, default 10); unused for te()
+	Array<String> margins;     // te(): margin covariates, in formula order (empty for s())
+	Array<intptr_t> margin_k;  // te(): basis dimension of each margin (default 5, as mgcv)
 
 	bool operator==(const SmoothTerm &other) const
 	{
-		return variable == other.variable && by == other.by && basis == other.basis && k == other.k;
+		return variable == other.variable && by == other.by && basis == other.basis && k == other.k
+		       && std::equal(margins.begin(), margins.end(), other.margins.begin(), other.margins.end())
+		       && std::equal(margin_k.begin(), margin_k.end(), other.margin_k.begin(), other.margin_k.end());
 	}
 
 	bool has_by() const { return !by.empty(); }
 
-	// String representation: "s(duration)" or "s(duration, k=15)" or "s(duration, by=speaker)"
+	bool is_tensor() const { return basis == "te" || basis == "ti"; }
+
+	// Opening of the term: "s(", "te(" or "ti(".
+	String head() const { return is_tensor() ? basis + "(" : String("s("); }
+
+	// The covariates the smooth is a function of: the margins of a te(), the
+	// variable of an s().
+	Array<String> covariates() const;
+
+	// String representation: "s(duration)" or "s(duration, k=15)" or "s(duration, by=speaker)",
+	// "te(duration, age)" or "te(duration, age, k=c(5, 6))"
 	String to_string() const;
 
 	// The equivalent mgcv term. The basis is always spelled out, because a bare
@@ -102,6 +123,8 @@ struct SmoothTerm
 	//   s(duration, by=vowel)    → s(duration, by = vowel, bs = "cr", k = 10)
 	//   s(speaker, bs=re)        → s(speaker, bs = "re")
 	//   s(speaker, by=x, bs=re)  → s(speaker, by = x, bs = "re")
+	//   te(duration, age)        → te(duration, age, bs = "cr", k = c(5, 5))
+	//   ti(duration, age)        → ti(duration, age, bs = "cr", k = c(5, 5))
 	// With these, mgcv builds the same basis, constraint and penalty (scaled
 	// the same way), so the coefficients are directly comparable.
 	String to_r_string() const;
@@ -163,6 +186,9 @@ struct Formula
 	//   - 1  or  + 0  removes the intercept
 	//   s(x)                      smooth of x (default k=10, bs="cr")
 	//   s(x, k=15)                smooth of x with 15 knots
+	//   te(x, z)                  tensor product smooth of x and z (k=5 per margin)
+	//   te(x, z, k=c(5, 8))       ... with a basis dimension per margin
+	//   ti(x, z)                  interaction of x and z only (with s(x) + s(z))
 	//   (1 | group)               random intercept
 	//   (1 + slope | group)       random intercept + slope
 	//   (0 + slope | group)       random slope only (no intercept)

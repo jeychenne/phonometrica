@@ -330,6 +330,71 @@ static ConstraintResult absorb_constraint(const Matrix<double> &B_raw,
 }
 
 
+// Row-wise Kronecker product of the margins' bases (each n × k_i): row r of
+// the result is B_1[r, :] ⊗ ... ⊗ B_d[r, :], the last margin's index varying
+// fastest (mgcv's tensor.prod.model.matrix).
+static Matrix<double> row_kronecker(const std::vector<Matrix<double>> &B)
+{
+	intptr_t n = B.front().rows();
+	Matrix<double> T = B.front();
+	for (size_t m = 1; m < B.size(); m++)
+	{
+		intptr_t ka = T.cols(), kb = B[m].cols();
+		Matrix<double> U(n, ka * kb);
+		for (intptr_t a = 0; a < ka; a++) {
+			for (intptr_t b = 0; b < kb; b++) {
+				U.col(a * kb + b) = T.col(a).cwiseProduct(B[m].col(b));
+			}
+		}
+		T = std::move(U);
+	}
+	return T;
+}
+
+
+// Absorption matrix Z (k × (k−1)) of the sum-to-zero constraint 1'B Z = 0,
+// computed as in absorb_constraint.
+static Matrix<double> constraint_null_space(const Matrix<double> &B_raw)
+{
+	intptr_t k = B_raw.cols();
+	ColVector<double> c = B_raw.colwise().sum().transpose();
+	Eigen::HouseholderQR<ColVector<double>> qr(c);
+	Matrix<double> Q_full = qr.householderQ();
+	return Q_full.rightCols(k - 1);
+}
+
+
+// mgcv's scale.penalty factor ‖B_raw‖∞² / ‖S‖₁ (see build_cr_basis), 1 if
+// either norm is zero.
+static double penalty_scale(const Matrix<double> &B_raw, const Matrix<double> &S)
+{
+	double max_row_sum = B_raw.rows() > 0 ? B_raw.cwiseAbs().rowwise().sum().maxCoeff() : 0.0;
+	double max_col_sum = S.cols() > 0 ? S.cwiseAbs().colwise().sum().maxCoeff() : 0.0;
+	return (max_col_sum > 0.0 && max_row_sum > 0.0) ? max_row_sum * max_row_sum / max_col_sum : 1.0;
+}
+
+
+static Array<double> to_array(const Matrix<double> &M)
+{
+	Array<double> A(M.rows(), M.cols(), 0.0);
+	for (intptr_t j = 0; j < M.cols(); j++) {
+		for (intptr_t i = 0; i < M.rows(); i++) {
+			A(i, j) = M(i, j);
+		}
+	}
+	return A;
+}
+
+
+// Unconstrained "cr" basis of one margin evaluated at x (n × k).
+static Matrix<double> evaluate_margin(const SmoothBasis &mg, const std::vector<double> &x)
+{
+	std::vector<double> knots_vec((size_t) mg.k);
+	for (intptr_t i = 0; i < mg.k; i++) knots_vec[(size_t) i] = mg.knots[i];
+	Eigen::Map<const Matrix<double>> F(mg.F_deriv2.data(), mg.k, mg.k);
+	return evaluate_cr_basis(x, knots_vec, F);
+}
+
 } // anonymous namespace
 
 
@@ -388,9 +453,7 @@ SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k)
 
 	SmoothBasis sb;
 	sb.type = "cr";
-	if (max_col_sum > 0.0 && max_row_sum > 0.0) {
-		sb.S_scale = max_row_sum * max_row_sum / max_col_sum;
-	}
+	sb.S_scale.push_back((max_col_sum > 0.0 && max_row_sum > 0.0) ? max_row_sum * max_row_sum / max_col_sum : 1.0);
 	sb.k = k;
 	sb.k_eff = k - 1;
 	sb.penalty_rank = k - 2;
@@ -410,13 +473,14 @@ SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k)
 		}
 	}
 
-	// Copy S (k_eff × k_eff) into 2D Array.
-	sb.S = Array<double>(sb.k_eff, sb.k_eff, 0.0);
+	// Copy S (k_eff × k_eff) into 2D Array: the single penalty of a "cr" basis.
+	Array<double> S(sb.k_eff, sb.k_eff, 0.0);
 	for (intptr_t j = 0; j < sb.k_eff; j++) {
 		for (intptr_t i = 0; i < sb.k_eff; i++) {
-			sb.S(i, j) = absorbed.S(i, j);
+			S(i, j) = absorbed.S(i, j);
 		}
 	}
+	sb.S.push_back(std::move(S));
 
 	// Store F_deriv2 (k × k) for prediction.
 	sb.F_deriv2 = Array<double>(k, k, 0.0);
@@ -454,6 +518,10 @@ Array<double> SmoothBasis::predict(const std::vector<double> &x_new) const
 		return Array<double>(n_new, k_eff, 0.0);
 	}
 
+	if (is_tensor()) {
+		throw error("Tensor product smooth takes % covariates (got 1)", (intptr_t) margins.size());
+	}
+
 	intptr_t n_new = (intptr_t)x_new.size();
 
 	// Recover knots as std::vector.
@@ -481,6 +549,177 @@ Array<double> SmoothBasis::predict(const std::vector<double> &x_new) const
 	}
 
 	return result;
+}
+
+
+// =====================================================================
+// Public: build_te_basis
+// =====================================================================
+
+// te() and ti() differ only in where the sum-to-zero constraint goes: on
+// the tensor product (te), or on each margin before the product (ti).
+static SmoothBasis build_tensor_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k,
+                                      bool interaction)
+{
+	using namespace Eigen;
+
+	const char *fn = interaction ? "ti()" : "te()";
+	intptr_t d = (intptr_t) x.size();
+	if (d < 2 || (intptr_t) k.size() != d) {
+		throw error("A tensor product smooth % needs at least two margins, with one basis dimension each", fn);
+	}
+	intptr_t n = (intptr_t) x[0].size();
+	if (n == 0) {
+		throw error("Cannot build smooth basis from empty data");
+	}
+
+	SmoothBasis sb;
+	sb.type = interaction ? "ti" : "te";
+	std::vector<Matrix<double>> B(d), S_marg(d);
+	intptr_t K = 1, K_eff = 1;
+	for (intptr_t i = 0; i < d; i++)
+	{
+		if (k[i] < 3) {
+			throw error("Cubic regression spline margin requires k >= 3 (got %)", k[i]);
+		}
+		if ((intptr_t) x[i].size() != n) {
+			throw error("The margins of a tensor product smooth must have the same number of observations");
+		}
+		auto knots_vec = place_knots_at_quantiles(x[i], k[i]);
+		auto cm = build_cr_matrices(knots_vec);
+		B[i] = evaluate_cr_basis(x[i], knots_vec, cm.F);
+		S_marg[i] = cm.S;
+
+		SmoothBasis mg;
+		mg.type = "cr";
+		mg.k = k[i];
+		mg.k_eff = k[i];
+		mg.penalty_rank = k[i] - 2;
+		mg.null_dim = 2;
+		mg.knots = Array<double>(k[i], 0.0);
+		for (intptr_t j = 0; j < k[i]; j++) mg.knots[j] = knots_vec[j];
+		mg.F_deriv2 = to_array(cm.F);
+
+		if (interaction)
+		{
+			// mgcv's ti(): each margin goes through smoothCon(absorb.cons =
+			// TRUE), so it is centred over the data before the product. (Its
+			// scale.penalty factor there is irrelevant: the tensor penalties
+			// are rescaled again below.)
+			Matrix<double> Zi = constraint_null_space(B[i]);
+			B[i] = B[i] * Zi;
+			S_marg[i] = Zi.transpose() * S_marg[i] * Zi;
+			mg.k_eff = k[i] - 1;
+			mg.null_dim = 1;
+			mg.Z_absorb = to_array(Zi);
+		}
+		sb.margins.push_back(std::move(mg));
+		K *= k[i];
+		K_eff *= B[i].cols();
+	}
+
+	// Tensor basis and penalties. mgcv first divides each marginal penalty
+	// by its largest eigenvalue; that is undone by scale.penalty below, which
+	// rescales each penalty independently, so it is omitted here.
+	Matrix<double> X_raw = row_kronecker(B);
+	sb.k = K;
+	sb.null_dim = 1;
+	for (auto &mg : sb.margins) sb.null_dim *= mg.null_dim;   // products of the margins' null spaces
+	Matrix<double> Z;
+	if (interaction)
+	{
+		// The centred margins already make the term identifiable: no
+		// constraint on the product (mgcv sets C to a 0-row matrix).
+		sb.k_eff = K_eff;
+		sb.penalty_rank = K_eff - sb.null_dim;
+	}
+	else
+	{
+		Z = constraint_null_space(X_raw);
+		sb.k_eff = K - 1;
+		sb.penalty_rank = K - sb.null_dim;
+	}
+
+	for (intptr_t i = 0; i < d; i++)
+	{
+		Matrix<double> S = Matrix<double>::Ones(1, 1);
+		for (intptr_t j = 0; j < d; j++)
+		{
+			intptr_t kj = S_marg[j].rows();
+			Matrix<double> F = (i == j) ? S_marg[j] : Matrix<double>(Matrix<double>::Identity(kj, kj));
+			Matrix<double> P(S.rows() * F.rows(), S.cols() * F.cols());
+			for (intptr_t a = 0; a < S.rows(); a++) {
+				for (intptr_t b = 0; b < S.cols(); b++) {
+					P.block(a * F.rows(), b * F.cols(), F.rows(), F.cols()) = S(a, b) * F;
+				}
+			}
+			S = std::move(P);
+		}
+		S = 0.5 * (S + S.transpose()).eval();
+		sb.S_scale.push_back(penalty_scale(X_raw, S));
+		sb.S.push_back(interaction ? to_array(S) : to_array(Z.transpose() * S * Z));
+	}
+
+	if (interaction)
+	{
+		sb.B = to_array(X_raw);
+	}
+	else
+	{
+		sb.B = to_array(X_raw * Z);
+		sb.Z_absorb = to_array(Z);
+	}
+	return sb;
+}
+
+
+SmoothBasis build_te_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k)
+{
+	return build_tensor_basis(x, k, false);
+}
+
+
+SmoothBasis build_ti_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k)
+{
+	return build_tensor_basis(x, k, true);
+}
+
+
+Array<double> SmoothBasis::predict(const std::vector<std::vector<double>> &x_new) const
+{
+	using namespace Eigen;
+
+	if (!is_tensor())
+	{
+		if (x_new.size() != 1) {
+			throw error("Smooth basis '%' takes one covariate (got %)", type, (intptr_t) x_new.size());
+		}
+		return predict(x_new[0]);
+	}
+	if (x_new.size() != margins.size()) {
+		throw error("Tensor product smooth takes % covariates (got %)", (intptr_t) margins.size(), (intptr_t) x_new.size());
+	}
+	// Each margin's raw basis, centred with its own constraint for ti(); then
+	// the row-wise product, constrained as a whole for te() (mgcv's
+	// Predict.matrix.tensor.smooth, then PredictMat).
+	std::vector<Matrix<double>> B(margins.size());
+	for (size_t i = 0; i < margins.size(); i++)
+	{
+		if (x_new[i].size() != x_new[0].size()) {
+			throw error("Tensor product smooth: covariates of different lengths");
+		}
+		B[i] = evaluate_margin(margins[i], x_new[i]);
+		auto &mg = margins[i];
+		if (mg.Z_absorb.size() > 0)
+		{
+			Map<const Matrix<double>> Zi(mg.Z_absorb.data(), mg.k, mg.k_eff);
+			B[i] = B[i] * Zi;
+		}
+	}
+	Matrix<double> T = row_kronecker(B);
+	if (Z_absorb.size() == 0) return to_array(T);
+	Map<const Matrix<double>> Z(Z_absorb.data(), k, k_eff);
+	return to_array(T * Z);
 }
 
 
@@ -521,10 +760,12 @@ SmoothBasis build_re_basis(const Array<String> &levels,
 		sb.B(i, indices[i]) = has_slope ? slope_values[i] : 1.0;
 	}
 
-	sb.S = Array<double>(J, J, 0.0);
+	Array<double> S(J, J, 0.0);
 	for (intptr_t j = 0; j < J; j++) {
-		sb.S(j, j) = 1.0;
+		S(j, j) = 1.0;
 	}
+	sb.S.push_back(std::move(S));
+	sb.S_scale.push_back(1.0);
 
 	// Knots, F_deriv2, Z_absorb: not applicable for re basis (left empty).
 

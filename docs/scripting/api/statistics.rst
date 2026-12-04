@@ -812,7 +812,8 @@ Array of approximate *p*-values, one per smooth term.
 
 .. attribute:: smooth_log_lambda
 
-Array of log smoothing parameters, one per smooth term.
+Array of log10 smoothing parameters, one per smooth term, except that a tensor product
+smooth ``te()`` or ``ti()`` has one per margin (in the order of its variables).
 
 
 .. _prior-specification:

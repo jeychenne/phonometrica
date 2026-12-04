@@ -194,6 +194,11 @@ export_case("gam_student", fit("y_t ~ s(duration, k=8)", gam_ext, "student"), ga
 # the criterion is flat for level u on this dataset (see test_gam.phon, M4),
 # so the by-factor case uses REML.
 export_case("gam_by_factor", fit("y_gauss ~ vowel + s(duration, by=vowel, k=8)", gam, "gaussian", reml), gam, {})
+# Tensor product smooths te(): one λ per margin (fit.R compares the second as
+# "te(duration,age)#sp2"), and by-factor te() with one tensor smooth per level.
+export_case("gam_te", fit("y_gauss ~ vowel + te(duration, age, k=c(6, 4))", gam, "gaussian", reml), gam, {})
+export_case("gam_te_by_factor", fit("y_count ~ vowel + te(duration, age, by=vowel, k=4)", gam, "poisson"), gam, {})
+export_case("gam_ti", fit("y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duration, age)", gam, "gaussian", reml), gam, {})
 # Random-effect smooths: intercepts alongside a spline, and uncorrelated slopes
 # (numeric by-variable) whose variance both programs shrink to ~0.
 export_case("gam_re", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam), gam, {})

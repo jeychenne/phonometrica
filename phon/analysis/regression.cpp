@@ -53,9 +53,9 @@ namespace phonometrica::stats {
 // When set, this env-var overrides the GCV smoothing-parameter search in
 // penalized_lm and penalized_glm. Value is a comma-separated list of
 // log10(λ) values. penalized_lm expects exactly K values (one per
-// penalty block); penalized_glm uses only the first value (it carries a
-// single global λ). On parse failure or count mismatch, a warning is
-// printed to stderr and the override is ignored.
+// penalty); penalized_glm accepts K values or a single one applied to all
+// penalties. On parse failure or count mismatch, a warning is printed to
+// stderr and the override is ignored.
 //
 // Same gating discipline as PHON_DIAG_LAPLACE: read once at fitter entry,
 // no perf cost when unset.
@@ -1147,48 +1147,322 @@ static void nelder_mead(const std::function<double(const Eigen::VectorXd &)> &f,
 	}
 }
 
-// Rank and log pseudo-determinant of each penalty block S_j (λ_j = 1).
+// The smoothing penalties of a GAM, flattened over the smooth ranges.
 //
-// Every smooth (or by-factor level) penalizes its own columns only, so
-// S_λ = Σ_j λ_j S_j is block diagonal and
-//   log|S_λ|₊ = Σ_j ( r_j log λ_j + log|S_j|₊ ),
-// which the REML criterion needs at every candidate λ. Computing r_j and
-// log|S_j|₊ once avoids an eigendecomposition per evaluation.
-struct PenaltyBlockDet
-{
-	intptr_t rank = 0;
-	double logdet = 0;   // log|S_j|₊ (product of the positive eigenvalues)
-};
+// Penalty m acts on the columns of one smooth range and has its own
+// smoothing parameter λ_m: log10(λ_m) is ll[m], ordered by range, then by
+// the range's own order of penalties. Penalties of different ranges do not
+// overlap, so S_λ = Σ_m λ_m S_m is block diagonal over the ranges and
+//   log|S_λ|₊ = Σ_r log|S_λ,r|₊,
+// which the REML criterion needs at every candidate λ.
+//
+// For a range with a single penalty (every one-dimensional smooth),
+//   log|λ S|₊ = rank(S) log λ + log|S|₊,
+// with the rank and log|S|₊ computed once, which avoids an
+// eigendecomposition per evaluation. A range with several penalties (a
+// tensor product smooth) has no such shortcut: its block Σ_m λ_m S_m is
+// formed at each evaluation and its log determinant taken on the range
+// space of Σ_m S_m. That space does not depend on λ: the penalties are
+// positive semi-definite, so the null space of any positive combination is
+// the intersection of their null spaces. Projecting on it once fixes the
+// rank, so no eigenvalue threshold is needed at evaluation time.
+//
+// The λ_m of one block can differ by many orders of magnitude (one margin
+// of a te() or ti() close to its null space, λ ~ 1e12, another wiggly).
+// Summing λ_m S_m and taking eigenvalues then loses the small ones to
+// rounding in the large ones, and the REML search exploits the error. So
+// the determinant is computed as in Wood (2011, JRSS-B 73(1), Appendix B):
+// see stable_log_det.
 
-static std::vector<PenaltyBlockDet>
-penalty_block_dets(const Eigen::MatrixXd &S, const std::vector<SmoothColumnRange> &smooth_ranges)
+// log|Σ_m λ_m S_m| for symmetric positive semi-definite S_m (q × q) whose
+// sum is positive definite, robust to λ_m of very different magnitudes
+// (Wood 2011, JRSS-B 73(1), Appendix B). Repeatedly: split the terms into
+// dominant ones (λ_m ‖S_m‖ within a factor 1e-7 of the largest) and the
+// rest; on the range space of the dominant terms, take the log determinant
+// of the whole sum (well conditioned there, the rest being relatively
+// tiny); then continue on their null space with the remaining terms only,
+// which the dominant ones do not touch. The terms dropped by the split
+// (the Schur complement correction) are of relative order 1e-7 at most.
+static double stable_log_det(std::vector<Eigen::MatrixXd> S, std::vector<double> lam)
 {
-	std::vector<PenaltyBlockDet> out;
-	for (auto &sr : smooth_ranges)
+	using namespace Eigen;
+	const double dominance = 1e-7, rank_tol = 1e-10;
+	double total = 0;
+	while (!S.empty() && S[0].rows() > 0)
 	{
-		Eigen::MatrixXd Sj = S.block(sr.col_start, sr.col_start, sr.col_count, sr.col_count);
-		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Sj, Eigen::EigenvaluesOnly);
-		auto ev = es.eigenvalues();
-		double tol = std::max(ev.maxCoeff(), 0.0) * 1e-10;
-		PenaltyBlockDet d;
-		for (intptr_t i = 0; i < ev.size(); i++)
+		intptr_t q = S[0].rows();
+		std::vector<double> norm(S.size()), omega(S.size());
+		double omega_max = 0;
+		for (size_t k = 0; k < S.size(); k++)
 		{
-			if (ev[i] > tol) { d.rank++; d.logdet += std::log(ev[i]); }
+			norm[k] = S[k].norm();
+			omega[k] = lam[k] * norm[k];
+			omega_max = std::max(omega_max, omega[k]);
 		}
-		out.push_back(d);
+		if (!(omega_max > 0)) return -std::numeric_limits<double>::infinity();
+		std::vector<size_t> dom, rest;
+		for (size_t k = 0; k < S.size(); k++) (omega[k] >= dominance * omega_max ? dom : rest).push_back(k);
+
+		MatrixXd A = MatrixXd::Zero(q, q);
+		for (size_t k = 0; k < S.size(); k++) A += lam[k] * S[k];
+		if (rest.empty())
+		{
+			SelfAdjointEigenSolver<MatrixXd> es(A, EigenvaluesOnly);
+			for (intptr_t i = 0; i < q; i++)
+			{
+				if (!(es.eigenvalues()[i] > 0)) return -std::numeric_limits<double>::infinity();
+				total += std::log(es.eigenvalues()[i]);
+			}
+			return total;
+		}
+
+		// Range space of the dominant terms, from their scale-free sum.
+		MatrixXd D = MatrixXd::Zero(q, q);
+		for (auto k : dom) if (norm[k] > 0) D += S[k] / norm[k];
+		SelfAdjointEigenSolver<MatrixXd> ed(D);
+		auto ev = ed.eigenvalues();
+		double tol = std::max(ev.maxCoeff(), 0.0) * rank_tol;
+		std::vector<intptr_t> rng, nul;
+		for (intptr_t i = 0; i < q; i++) (ev[i] > tol ? rng : nul).push_back(i);
+		MatrixXd Ur(q, rng.size()), Un(q, nul.size());
+		for (size_t j = 0; j < rng.size(); j++) Ur.col(j) = ed.eigenvectors().col(rng[j]);
+		for (size_t j = 0; j < nul.size(); j++) Un.col(j) = ed.eigenvectors().col(nul[j]);
+
+		MatrixXd Ar = Ur.transpose() * A * Ur;
+		Ar = 0.5 * (Ar + Ar.transpose()).eval();
+		SelfAdjointEigenSolver<MatrixXd> er(Ar, EigenvaluesOnly);
+		for (intptr_t i = 0; i < er.eigenvalues().size(); i++)
+		{
+			if (!(er.eigenvalues()[i] > 0)) return -std::numeric_limits<double>::infinity();
+			total += std::log(er.eigenvalues()[i]);
+		}
+		if (nul.empty()) return total;
+
+		std::vector<MatrixXd> S_next;
+		std::vector<double> lam_next;
+		for (auto k : rest)
+		{
+			MatrixXd Sn = Un.transpose() * S[k] * Un;
+			S_next.push_back(0.5 * (Sn + Sn.transpose()));
+			lam_next.push_back(lam[k]);
+		}
+		S = std::move(S_next);
+		lam = std::move(lam_next);
 	}
-	return out;
+	// Null space left with no penalty: the sum was not positive definite.
+	return S.empty() ? -std::numeric_limits<double>::infinity() : total;
 }
 
-// log|S_λ|₊ for log10(λ) values ll (see penalty_block_dets).
-static double log_pdet_S(const std::vector<PenaltyBlockDet> &dets, const std::vector<double> &ll)
+struct PenaltySet
+{
+	struct Penalty
+	{
+		intptr_t col_start = 0, col_count = 0;
+		Eigen::MatrixXd S;    // col_count × col_count
+		Eigen::MatrixXd Sr;   // U' S U on the block's range space (several penalties only)
+		Eigen::MatrixXd E;    // rank(S) × col_count square root: E'E = S
+	};
+	struct Block
+	{
+		intptr_t first = 0, count = 0; // its penalties: [first, first + count)
+		intptr_t rank = 0;
+		double logdet = 0;    // log|S|₊ (single penalty only)
+	};
+	std::vector<Penalty> penalties;
+	std::vector<Block> blocks;
+	intptr_t rank = 0;        // rank of S_λ (the same for any positive λ)
+
+	intptr_t size() const { return (intptr_t) penalties.size(); }
+
+	// S_λ (p × p) for log10(λ) values ll.
+	Eigen::MatrixXd build(const std::vector<double> &ll, intptr_t p) const
+	{
+		Eigen::MatrixXd Sl = Eigen::MatrixXd::Zero(p, p);
+		for (size_t m = 0; m < penalties.size(); m++)
+		{
+			auto &pm = penalties[m];
+			Sl.block(pm.col_start, pm.col_start, pm.col_count, pm.col_count) += std::pow(10.0, ll[m]) * pm.S;
+		}
+		return Sl;
+	}
+
+	// log|S_λ|₊ for log10(λ) values ll.
+	double log_pdet(const std::vector<double> &ll) const
+	{
+		double v = 0;
+		for (auto &b : blocks)
+		{
+			if (b.count == 1)
+			{
+				v += (double) b.rank * ll[b.first] * M_LN10 + b.logdet;
+				continue;
+			}
+			if (b.rank == 0) continue;
+			std::vector<Eigen::MatrixXd> Sr;
+			std::vector<double> lam;
+			for (intptr_t m = b.first; m < b.first + b.count; m++)
+			{
+				Sr.push_back(penalties[m].Sr);
+				lam.push_back(std::pow(10.0, ll[m]));
+			}
+			double ld = stable_log_det(std::move(Sr), std::move(lam));
+			if (!std::isfinite(ld)) return -std::numeric_limits<double>::infinity();
+			v += ld;
+		}
+		return v;
+	}
+};
+
+static PenaltySet make_penalty_set(const std::vector<SmoothColumnRange> &smooth_ranges, intptr_t p)
+{
+	using namespace Eigen;
+	PenaltySet ps;
+	for (auto &sr : smooth_ranges)
+	{
+		if (sr.col_start < 0 || sr.col_count < 0 || sr.col_start + sr.col_count > p)
+			throw error("Smooth term columns [%, %) out of range for a design matrix with % columns",
+			            sr.col_start, sr.col_start + sr.col_count, p);
+		PenaltySet::Block b;
+		b.first = ps.size();
+		b.count = (intptr_t) sr.penalties.size();
+		MatrixXd S_sum = MatrixXd::Zero(sr.col_count, sr.col_count);
+		for (auto &S : sr.penalties)
+		{
+			if (S.nrow() != sr.col_count || S.ncol() != sr.col_count)
+				throw error("Penalty matrix of smooth term '%' is % × %, expected % × %",
+				            sr.variable, S.nrow(), S.ncol(), sr.col_count, sr.col_count);
+			PenaltySet::Penalty pm;
+			pm.col_start = sr.col_start;
+			pm.col_count = sr.col_count;
+			pm.S = Map<const MatrixXd>(S.data(), sr.col_count, sr.col_count);
+			S_sum += pm.S;
+			{
+				// Square root E (E'E = S) from the positive eigenvalues.
+				SelfAdjointEigenSolver<MatrixXd> ep(0.5 * (pm.S + pm.S.transpose()));
+				auto ev = ep.eigenvalues();
+				double tol = (ev.size() > 0) ? std::max(ev.maxCoeff(), 0.0) * 1e-10 : 0.0;
+				std::vector<intptr_t> pos;
+				for (intptr_t i = 0; i < ev.size(); i++) if (ev[i] > tol) pos.push_back(i);
+				pm.E.resize((intptr_t) pos.size(), sr.col_count);
+				for (size_t j = 0; j < pos.size(); j++)
+					pm.E.row((intptr_t) j) = std::sqrt(ev[pos[j]]) * ep.eigenvectors().col(pos[j]).transpose();
+			}
+			ps.penalties.push_back(std::move(pm));
+		}
+
+		// Rank (and, for a single penalty, log|S|₊) at λ = 1.
+		SelfAdjointEigenSolver<MatrixXd> es(S_sum, b.count == 1 ? EigenvaluesOnly : ComputeEigenvectors);
+		auto ev = es.eigenvalues();
+		double tol = (ev.size() > 0) ? std::max(ev.maxCoeff(), 0.0) * 1e-10 : 0.0;
+		std::vector<intptr_t> pos;
+		for (intptr_t i = 0; i < ev.size(); i++)
+		{
+			if (ev[i] > tol)
+			{
+				pos.push_back(i);
+				b.logdet += std::log(ev[i]);
+			}
+		}
+		b.rank = (intptr_t) pos.size();
+		if (b.count > 1)
+		{
+			b.logdet = 0;   // not used: computed at each λ
+			MatrixXd U(sr.col_count, b.rank);
+			for (intptr_t j = 0; j < b.rank; j++) U.col(j) = es.eigenvectors().col(pos[j]);
+			for (intptr_t m = b.first; m < b.first + b.count; m++)
+			{
+				auto &pm = ps.penalties[m];
+				pm.Sr = U.transpose() * pm.S * U;
+				pm.Sr = 0.5 * (pm.Sr + pm.Sr.transpose()).eval();
+			}
+		}
+		ps.rank += b.rank;
+		ps.blocks.push_back(b);
+	}
+	return ps;
+}
+
+// ── Stable penalized least squares (mgcv-style QR) ─────────────────
+//
+// The penalized least-squares problems of GAM fitting,
+//   min_β ‖√w ∘ (z − Xβ)‖² + β'S_λβ,
+// are solved through QR factorisations rather than the normal equations
+// (X'WX + S_λ)β = X'Wz, as mgcv does. With a λ near 1e12 (a smooth close to
+// its penalty null space) X'WX + S_λ has a condition number near 1e12, and
+// forming and solving it loses about six digits; the smoothing-parameter
+// search then settles in rounding noise. Instead, √W X = Q R once, and
+//   [R; √λ_1 E_1; √λ_2 E_2; ...] = Q̃ R̃,   E_m'E_m = S_m,
+// so that R̃'R̃ = X'WX + S_λ without forming the sum (each penalty keeps its
+// own square root, however large or small its λ). Then
+//   β̂ = R̃⁻¹ (Q̃'[f; 0])_{1..p},  f = (Q'√w ∘ z)_{1..p},
+//   log|X'WX + S_λ| = 2 Σ log|R̃_ii|,
+//   (X'WX + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ,  tr((X'WX + S_λ)⁻¹ X'WX) = ‖R R̃⁻¹‖²_F,
+//   ‖√w ∘ (z − Xβ̂)‖² + β̂'S_λβ̂ = r0 + ‖(Q̃'[f; 0])_{p+1..}‖²,
+// where r0 = ‖√w ∘ z‖² − ‖f‖² is the part of the response outside the
+// column space of √W X.
+
+// QR of √W X (sw = √w, or empty for unit weights): R (min(n, p) × p, upper
+// triangular), and for a response z, f = (Q' sw ∘ z)_{1..min(n,p)} and r0.
+static void weighted_qr(const Eigen::MatrixXd &X, const Eigen::VectorXd &sw, const Eigen::VectorXd *z,
+                        Eigen::MatrixXd &R, Eigen::VectorXd *f = nullptr, double *r0 = nullptr)
+{
+	using namespace Eigen;
+	const intptr_t n = X.rows(), p = X.cols(), m0 = std::min(n, p);
+	HouseholderQR<MatrixXd> qr(sw.size() > 0 ? MatrixXd(sw.asDiagonal() * X) : X);
+	R = qr.matrixQR().topRows(m0).triangularView<Upper>();
+	if (z && f)
+	{
+		VectorXd qtz = qr.householderQ().adjoint() * (sw.size() > 0 ? VectorXd(sw.cwiseProduct(*z)) : *z);
+		*f = qtz.head(m0);
+		if (r0) *r0 = qtz.tail(n - m0).squaredNorm();
+	}
+}
+
+// QR of [R; √λ_1 E_1; ...] for log10(λ) values ll; with f, also
+// t = Q̃'[f; 0] (else t is left empty). Returns false if there are fewer
+// rows than coefficients (no factorisation is then made).
+static bool stacked_qr(const Eigen::MatrixXd &R, const PenaltySet &pen, const std::vector<double> &ll,
+                       Eigen::HouseholderQR<Eigen::MatrixXd> &qr, const Eigen::VectorXd *f = nullptr,
+                       Eigen::VectorXd *t = nullptr)
+{
+	using namespace Eigen;
+	const intptr_t m0 = R.rows(), p = R.cols();
+	intptr_t rows = m0;
+	for (auto &pm : pen.penalties) rows += pm.E.rows();
+	if (rows < p) return false;
+	MatrixXd B = MatrixXd::Zero(rows, p);
+	B.topRows(m0) = R;
+	intptr_t r = m0;
+	for (size_t m = 0; m < pen.penalties.size(); m++)
+	{
+		auto &pm = pen.penalties[m];
+		B.block(r, pm.col_start, pm.E.rows(), pm.col_count) = std::sqrt(std::pow(10.0, ll[m])) * pm.E;
+		r += pm.E.rows();
+	}
+	qr.compute(B);
+	if (f && t)
+	{
+		VectorXd rhs = VectorXd::Zero(rows);
+		rhs.head(m0) = *f;
+		*t = qr.householderQ().adjoint() * rhs;
+	}
+	return true;
+}
+
+// 2 Σ log|R̃_ii| = log|X'WX + S_λ| from a stacked_qr factor, or +∞ if a
+// diagonal entry is zero (singular).
+static double stacked_log_det(const Eigen::HouseholderQR<Eigen::MatrixXd> &qr, intptr_t p)
 {
 	double v = 0;
-	for (size_t j = 0; j < dets.size(); j++) {
-		v += (double) dets[j].rank * ll[j] * M_LN10 + dets[j].logdet;
+	for (intptr_t i = 0; i < p; i++)
+	{
+		double d = std::abs(qr.matrixQR()(i, i));
+		if (!(d > 0)) return std::numeric_limits<double>::infinity();
+		v += 2.0 * std::log(d);
 	}
 	return v;
 }
+
 
 // Log-determinant of a symmetric positive definite matrix, or +∞ if the
 // Cholesky factorization fails (not positive definite).
@@ -1632,6 +1906,7 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 		sm.k = sr.k;
 		sm.col_start = sr.col_start;
 		sm.col_count = sr.col_count;
+		sm.n_penalties = (intptr_t) sr.penalties.size();
 
 		// edf = Σ diag(F); edf1 = Σ (2F − F²)_jj, the alternative EDF that
 		// sets the rank of the test (mgcv's edf1).
@@ -1725,7 +2000,7 @@ gcv_score(const Matrix<double> &XtX, const ColVector<double> &Xty,
 
 
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
-                   const Array<double> &S, intptr_t n_parametric,
+                   intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
                    FittingCallback progress,
                    const Array<double> &offset,
@@ -1741,11 +2016,11 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	intptr_t n = y.size();
 	intptr_t p = X.ncol();
-	intptr_t K = (intptr_t)smooth_ranges.size(); // number of penalty blocks
+	const PenaltySet pen = make_penalty_set(smooth_ranges, p);
+	intptr_t K = pen.size(); // number of penalties (smoothing parameters)
 
 	Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
 	Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
-	Map<Matrix<double>> Sm(const_cast<double *>(S.data()), p, p);
 
 	// For Gaussian with identity link, absorb offset into the response:
 	// y_work = y - offset, then solve (X'X + λS)β = X'y_work.
@@ -1798,21 +2073,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	MatrixXd XtX = Xw.transpose() * Xw;
 	VectorXd Xty = Xw.transpose() * yw;
 
-	// ── Extract per-smooth penalty sub-matrices from S ───────────
-
-	// Each S_j is p×p with nonzero entries only in the block for smooth j.
-	std::vector<MatrixXd> S_blocks(K, MatrixXd::Zero(p, p));
-	for (intptr_t j = 0; j < K; j++)
-	{
-		auto &sr = smooth_ranges[j];
-		for (intptr_t r = 0; r < sr.col_count; r++) {
-			for (intptr_t c = 0; c < sr.col_count; c++) {
-				S_blocks[j](sr.col_start + r, sr.col_start + c) = Sm(sr.col_start + r, sr.col_start + c);
-			}
-		}
-	}
-
-	// ── Per-smooth λ optimization ────────────────────────────────
+	// ── Per-penalty λ optimization ───────────────────────────────
 	//
 	// Criterion, as mgcv's gam():
 	//   GCV (method = "GCV.Cp", the default):
@@ -1829,34 +2090,67 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	std::vector<double> log_lambda(K, 0.0); // log10(λ_j), initialized to 0.0 (λ=1)
 
-	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd {
-		MatrixXd Sl = MatrixXd::Zero(p, p);
-		for (intptr_t j = 0; j < K; j++) Sl += std::pow(10.0, ll[j]) * S_blocks[j];
-		return Sl;
+	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd { return pen.build(ll, p); };
+
+	const double n_minus_Mp = (double) n - (double) (p - pen.rank);
+
+	// The criterion is evaluated through QR factorisations rather than the
+	// normal equations, as mgcv does: with λ near 1e12 (a smooth close to
+	// its penalty null space), X'X + S_λ has a condition number near 1e12
+	// and solving it loses ~6 digits of RSS + β'S_λβ, enough for the search
+	// to settle in rounding noise. Here Xw = Q R once, and at each λ
+	//   [R; √λ_1 E_1; √λ_2 E_2; ...] = Q̃ R̃,   E_m'E_m = S_m,
+	// so that R̃'R̃ = X'X + S_λ without forming the sum (each penalty keeps
+	// its own root, however large or small its λ). Then
+	//   log|X'X + S_λ| = 2 Σ log|R̃_ii|,
+	//   RSS + β̂'S_λβ̂ = ‖y − Q f‖² + ‖tail of Q̃'[f; 0]‖²,   f = Q'y,
+	//   β̂ = R̃⁻¹ (Q̃'[f; 0])_{1..p},  τ = tr((X'X + S_λ)⁻¹ X'X) = ‖R R̃⁻¹‖²_F.
+	// (See weighted_qr and stacked_qr.)
+	const intptr_t m0 = std::min(n, p);
+	MatrixXd R0;
+	VectorXd f0;
+	double r0 = 0;
+	weighted_qr(Xw, VectorXd(), &yw, R0, &f0, &r0);
+	intptr_t extra_rows = 0;
+	for (auto &pm : pen.penalties) extra_rows += pm.E.rows();
+
+	// QR of [R; √λ_1 E_1; ...] and Q̃'[f; 0] at log10(λ) values ll.
+	const intptr_t qr_rows = m0 + extra_rows;
+	auto factor = [&](const std::vector<double> &ll, VectorXd &z) -> HouseholderQR<MatrixXd> {
+		HouseholderQR<MatrixXd> qr;
+		stacked_qr(R0, pen, ll, qr, &f0, &z);
+		return qr;
 	};
 
-	auto dets = penalty_block_dets(Sm, smooth_ranges);
-	intptr_t rank_S = 0;
-	for (auto &dj : dets) rank_S += dj.rank;
-	const double n_minus_Mp = (double) n - (double) (p - rank_S);
-
 	auto score = [&](const std::vector<double> &ll) -> double {
-		MatrixXd Sl = build_S(ll);
-		MatrixXd M = XtX + Sl;
-		LDLT<MatrixXd> ldlt(M);
-		VectorXd b = ldlt.solve(Xty);
-		double rss = (yw - Xw * b).squaredNorm();
+		const intptr_t rows = qr_rows;
+		if (rows < p) return 1e30;
+		VectorXd z;
+		HouseholderQR<MatrixXd> qr = factor(ll, z);
+		auto Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
 		if (!reml)
 		{
-			double edf = ldlt.solve(XtX).trace();
+			VectorXd b = Rt.solve(z.head(p));
+			double rss = r0 + (f0 - R0 * b).squaredNorm();
+			// τ = ‖R R̃⁻¹‖²_F = ‖R̃⁻ᵀ R'‖²_F.
+			MatrixXd T = Rt.transpose().solve(R0.transpose());
+			double edf = T.squaredNorm();
 			double denom = (double) n - edf;
 			return (denom > 0.5) ? (double) n * rss / (denom * denom) : 1e30;
 		}
-		double phi = (rss + b.dot(Sl * b)) / n_minus_Mp;
+		double rss_pen = r0 + z.tail(rows - p).squaredNorm();
+		double phi = rss_pen / n_minus_Mp;
 		if (!(phi > 0) || n_minus_Mp <= 0) return 1e30;
-		double ldM = log_det_spd(M);
-		if (!std::isfinite(ldM)) return 1e30;
-		return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * log_pdet_S(dets, ll)
+		double ldM = 0;
+		for (intptr_t i = 0; i < p; i++)
+		{
+			double d = std::abs(qr.matrixQR()(i, i));
+			if (!(d > 0)) return 1e30;
+			ldM += 2.0 * std::log(d);
+		}
+		double ldS = pen.log_pdet(ll);
+		if (!std::isfinite(ldS)) return 1e30;
+		return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS
 		       - ar_logdet;
 	};
 
@@ -1979,14 +2273,16 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	// ── Final fit at converged λ values ──────────────────────────
 
-	MatrixXd S_final = MatrixXd::Zero(p, p);
-	for (intptr_t j = 0; j < K; j++) {
-		S_final += std::pow(10.0, log_lambda[j]) * S_blocks[j];
-	}
-
-	MatrixXd M = XtX + S_final;
-	LLT<MatrixXd> llt(M);
-	VectorXd beta_vec = llt.solve(Xty);
+	// From the same QR factor as the criterion: R̃'R̃ = X'X + S_λ, so
+	// β̂ = R̃⁻¹ z, (X'X + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ, without solving the normal
+	// equations (ill-conditioned when a λ is very large, see `score`).
+	MatrixXd S_final = build_S(log_lambda);
+	if (qr_rows < p) throw error("Penalized regression: fewer observations and penalty rows than coefficients");
+	VectorXd z_final;
+	HouseholderQR<MatrixXd> qr_final = factor(log_lambda, z_final);
+	MatrixXd Rt_final = qr_final.matrixQR().topRows(p).triangularView<Upper>();
+	MatrixXd Rt_inv = Rt_final.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+	VectorXd beta_vec = Rt_inv * z_final.head(p);
 	// RSS of the working (AR-transformed) model, which the scale, the
 	// log-likelihood and the criterion use; raw_rss is on the original scale.
 	double rss = (yw - Xw * beta_vec).squaredNorm();
@@ -1994,7 +2290,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	double final_score = score(log_lambda);
 
 	// EDF and influence matrix: A = (X'X + S_final)⁻¹ X'X
-	MatrixXd Minv_XtX = llt.solve(XtX);
+	MatrixXd Minv = Rt_inv * Rt_inv.transpose();
+	MatrixXd Minv_XtX = Minv * XtX;
 	double edf_total = Minv_XtX.trace();
 
 	// Bayesian posterior covariance: Vp = σ² (X'X + S)⁻¹
@@ -2007,7 +2304,6 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	double sigma2 = reml ? (rss + beta_vec.dot(S_final * beta_vec)) / n_minus_Mp
 	                     : rss / ((double)n - edf_total);
 	if (sigma2 <= 0) sigma2 = 1e-10;
-	MatrixXd Minv = llt.solve(MatrixXd::Identity(p, p));
 	MatrixXd Vb = sigma2 * Minv;
 
 	// ── Build Model ──────────────────────────────────────────────
@@ -2055,7 +2351,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	model.smooth_terms = smooth_term_tests(smooth_ranges, beta_vec, Vb, XtX, S_final, Minv_XtX,
 	                                       sigma2, true, (double)n - edf_total);
 
-	// Surface the GCV-selected log10(λ) per penalty block on the model so
+	// Surface the selected log10(λ) per penalty on the model so
 	// callers (and the diagnostic env-var override) can introspect what the
 	// inner loop converged to.
 	model.smooth_log_lambda = Array<double>((intptr_t) log_lambda.size(), 0.0);
@@ -2193,7 +2489,7 @@ static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen:
 
 
 Model penalized_glm(const Array<double> &y, const Array<double> &X,
-                    const Array<double> &S, const Family &fam,
+                    const Family &fam,
                     intptr_t n_parametric,
                     const std::vector<SmoothColumnRange> &smooth_ranges,
                     FittingCallback progress,
@@ -2210,7 +2506,6 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
 	Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
-	Map<Matrix<double>> Sm(const_cast<double *>(S.data()), p, p);
 
 	bool has_off = !offset.empty();
 	Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
@@ -2269,28 +2564,12 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		return e;
 	};
 
-	// ── Per-smooth penalty blocks ────────────────────────────────
+	// ── Penalties (one smoothing parameter each) ─────────────────
 
-	intptr_t K = (intptr_t) smooth_ranges.size();
-	std::vector<MatrixXd> S_blocks(K, MatrixXd::Zero(p, p));
-	for (intptr_t j = 0; j < K; j++)
-	{
-		auto &sr = smooth_ranges[j];
-		for (intptr_t r = 0; r < sr.col_count; r++) {
-			for (intptr_t c = 0; c < sr.col_count; c++) {
-				S_blocks[j](sr.col_start + r, sr.col_start + c) = Sm(sr.col_start + r, sr.col_start + c);
-			}
-		}
-	}
-	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd {
-		MatrixXd Sl = MatrixXd::Zero(p, p);
-		for (intptr_t j = 0; j < K; j++) Sl += std::pow(10.0, ll[j]) * S_blocks[j];
-		return Sl;
-	};
-	auto dets = penalty_block_dets(Sm, smooth_ranges);
-	intptr_t rank_S = 0;
-	for (auto &dj : dets) rank_S += dj.rank;
-	const double M_p = (double) (p - rank_S);
+	const PenaltySet pen = make_penalty_set(smooth_ranges, p);
+	intptr_t K = pen.size();
+	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd { return pen.build(ll, p); };
+	const double M_p = (double) (p - pen.rank);
 
 	// ── Selection criterion ──────────────────────────────────────
 	//
@@ -2386,10 +2665,15 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		{
 			eta_derivs(F, ym, f.mu, dv);
 			z = f.eta + (dv.d1.array() / dv.w_iter.array()).matrix();
-			MatrixXd XtWX = Xm.transpose() * dv.w_iter.asDiagonal() * Xm;
-			VectorXd XtWz = Xm.transpose() * (dv.w_iter.array() * z.array()).matrix();
-			LDLT<MatrixXd> ldlt(XtWX + Sl);
-			VectorXd beta_new = ldlt.solve(XtWz);
+			// β = argmin ‖√w ∘ (z − Xβ)‖² + β'S_λβ, by QR (see stacked_qr):
+			// the P-IRLS weights are positive.
+			VectorXd sw = dv.w_iter.cwiseMax(0.0).cwiseSqrt();
+			MatrixXd Rw;
+			VectorXd fw, tw;
+			weighted_qr(Xm, sw, &z, Rw, &fw);
+			HouseholderQR<MatrixXd> qr;
+			if (!stacked_qr(Rw, pen, ll_lambda, qr, &fw, &tw)) return f;
+			VectorXd beta_new = qr.matrixQR().topRows(p).triangularView<Upper>().solve(tw.head(p));
 
 			// Step halving (as in mgcv's gam.fit3): back off towards the
 			// previous β while the penalized deviance is non-finite or rises.
@@ -2434,17 +2718,52 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		eta_derivs(F, ym, f.mu, dv);
 		if (reml)
 		{
-			MatrixXd H = Xm.transpose() * dv.w_obs.asDiagonal() * Xm + Sl;
-			double ldH = log_det_spd(H);
+			// log|X'W_obs X + S_λ| without forming it (see stacked_qr). The
+			// observed weights can be negative for non-canonical links
+			// (negative binomial, beta, Student t), so split W_obs = W₊ − W₋:
+			// with X'W₊X + S_λ = R̃'R̃ from the stacked QR,
+			//   log|X'W_obs X + S_λ| = 2 Σ log|R̃_ii| + log|I − C C'|,
+			//   C = R̃⁻ᵀ X'√W₋  (p × number of negative weights),
+			// and I − CC' is well conditioned whenever the Hessian is positive
+			// definite (else its factorisation fails: not a maximum).
+			double ldH = std::numeric_limits<double>::infinity();
+			{
+				VectorXd wp = dv.w_obs.cwiseMax(0.0);
+				MatrixXd Ro;
+				weighted_qr(Xm, VectorXd(wp.cwiseSqrt()), nullptr, Ro);
+				HouseholderQR<MatrixXd> qr;
+				if (stacked_qr(Ro, pen, ll_lambda, qr))
+				{
+					ldH = stacked_log_det(qr, p);
+					std::vector<intptr_t> neg;
+					for (intptr_t i = 0; i < n; i++) if (dv.w_obs[i] < 0) neg.push_back(i);
+					if (std::isfinite(ldH) && !neg.empty())
+					{
+						MatrixXd Xn((intptr_t) neg.size(), p);
+						for (size_t k = 0; k < neg.size(); k++)
+							Xn.row((intptr_t) k) = std::sqrt(-dv.w_obs[neg[k]]) * Xm.row(neg[k]);
+						MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
+						MatrixXd C = Rt.triangularView<Upper>().transpose().solve(Xn.transpose());
+						MatrixXd G = MatrixXd::Identity(p, p) - C * C.transpose();
+						ldH += log_det_spd(0.5 * (G + G.transpose()));
+					}
+				}
+			}
 			if (!std::isfinite(ldH)) return f;   // not a maximum: score stays +inf
+			double ldS = pen.log_pdet(ll_lambda);
+			if (!std::isfinite(ldS)) return f;
 			f.score = -f.ll + 0.5 * f.beta.dot(Sl * f.beta) + 0.5 * ldH
-			          - 0.5 * log_pdet_S(dets, ll_lambda) - 0.5 * M_p * std::log(2.0 * M_PI);
+			          - 0.5 * ldS - 0.5 * M_p * std::log(2.0 * M_PI);
 		}
 		else
 		{
-			MatrixXd XtWX = Xm.transpose() * dv.w_iter.asDiagonal() * Xm;
-			LDLT<MatrixXd> ldlt(XtWX + Sl);
-			double tau = ldlt.solve(XtWX).trace();
+			// τ = tr((X'WX + S_λ)⁻¹ X'WX) = ‖R R̃⁻¹‖²_F (see stacked_qr).
+			MatrixXd Rw;
+			weighted_qr(Xm, VectorXd(dv.w_iter.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+			HouseholderQR<MatrixXd> qr;
+			if (!stacked_qr(Rw, pen, ll_lambda, qr)) return f;
+			MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
+			double tau = Rt.triangularView<Upper>().transpose().solve(Rw.transpose()).squaredNorm();
 			f.score = -2.0 * f.ll / (double) n + 2.0 * tau / (double) n - 1.0;
 		}
 		return f;
@@ -2454,7 +2773,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	std::vector<double> log_lambda(K, 0.0);
 
-	// Diagnostic override: one value per penalty block, or a single value
+	// Diagnostic override: one value per penalty, or a single value
 	// applied to all of them. The extra parameters are still estimated.
 	auto fixed_ll_glm = read_diag_fixed_log_lambda();
 	bool lambda_fixed = false;
@@ -2630,10 +2949,26 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	EtaDerivs dv;
 	eta_derivs(fam_cur, ym, mu, dv);
 	MatrixXd XtWX = Xm.transpose() * dv.w_exp.asDiagonal() * Xm;
-	MatrixXd M = XtWX + S_lambda;
-	LDLT<MatrixXd> ldlt(M);
-	MatrixXd Minv = ldlt.solve(MatrixXd::Identity(p, p));
-	MatrixXd Minv_XtWX = ldlt.solve(XtWX);
+	// (X'WX + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ from the QR factor (see stacked_qr), not by
+	// solving the normal equations, which are ill-conditioned when a λ is
+	// very large.
+	MatrixXd Minv;
+	{
+		MatrixXd Rw;
+		weighted_qr(Xm, VectorXd(dv.w_exp.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+		HouseholderQR<MatrixXd> qr;
+		if (stacked_qr(Rw, pen, log_lambda, qr))
+		{
+			MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
+			MatrixXd Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+			Minv = Rt_inv * Rt_inv.transpose();
+		}
+		else
+		{
+			Minv = (XtWX + S_lambda).ldlt().solve(MatrixXd::Identity(p, p));
+		}
+	}
+	MatrixXd Minv_XtWX = Minv * XtWX;
 	double edf_total = Minv_XtWX.trace();
 
 	// Bayesian posterior covariance: Vp = (X'WX + S_λ)⁻¹
@@ -2709,8 +3044,15 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	model.converged = converged;
 	model.method = reml ? Method::REML : Method::ML;
 	model.smooth_terms = std::move(smooth_results);
+	// REML criterion at the optimum (the negative Laplace REML
+	// log-likelihood, with the extra parameters at their estimates), as
+	// mgcv's m$gcv.ubre. Not reported for UBRE: Phonometrica's uses −2ℓ in
+	// place of the deviance, so it differs from mgcv's by a constant (the
+	// saturated log-likelihood), which does not move the minimum but would
+	// make the value misleading to compare.
+	if (reml) model.smoothing_score = final_fit.score;
 
-	// One log10(λ) per penalty block, in smooth_ranges order (as penalized_lm).
+	// One log10(λ) per penalty, in smooth_ranges order (as penalized_lm).
 	model.smooth_log_lambda = Array<double>(K, 0.0);
 	for (intptr_t j = 0; j < K; j++) {
 		model.smooth_log_lambda[j] = log_lambda[j];

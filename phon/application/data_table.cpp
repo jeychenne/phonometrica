@@ -564,7 +564,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		// mgcv-style labels: s(x), s(x, bs=re), s(group):slope for
 		// random slopes s(group, by=x, bs=re).
 		auto build_label = [](const auto &sm) -> String {
-			String label("s(");
+			String label(sm.label_head());
 			label.append(sm.variable);
 			if (sm.basis == "re") {
 				if (!sm.by.empty()) {
@@ -2342,7 +2342,7 @@ void DataTable::initialize(Runtime &rt)
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
 			auto &sm = m.smooth_terms[i];
-			String label("s(");
+			String label(sm.label_head());
 			label.append(sm.variable);
 			if (!sm.by.empty()) { label.append(Substring("):")); label.append(sm.by); }
 			else                  label.append(Substring(")"));

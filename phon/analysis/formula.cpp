@@ -269,8 +269,63 @@ static void append_term_array(String &result,
 // SmoothTerm
 // =====================================================================
 
+Array<String> SmoothTerm::covariates() const
+{
+	if (is_tensor()) return margins;
+	Array<String> v;
+	v.append(variable);
+	return v;
+}
+
+// The k of a te() term: "k=6" when every margin has the same dimension,
+// "k=c(5, 8)" otherwise.
+static String tensor_k_string(const Array<intptr_t> &ks, const char *eq)
+{
+	bool same = true;
+	for (intptr_t i = 1; i < ks.size(); i++) same = same && ks[i] == ks[0];
+	String result("k");
+	result.append(eq);
+	if (same && ks.size() > 0)
+	{
+		result.append(std::to_string(ks[0]));
+		return result;
+	}
+	result.append("c(");
+	for (intptr_t i = 0; i < ks.size(); i++)
+	{
+		if (i > 0) result.append(", ");
+		result.append(std::to_string(ks[i]));
+	}
+	result.append(")");
+	return result;
+}
+
 String SmoothTerm::to_string() const
 {
+	if (is_tensor())
+	{
+		String result(head());
+		for (intptr_t i = 0; i < margins.size(); i++)
+		{
+			if (i > 0) result.append(", ");
+			result.append(quote_name(margins[i]));
+		}
+		if (!by.empty())
+		{
+			result.append(", by=");
+			result.append(quote_name(by));
+		}
+		bool all_default = true;
+		for (intptr_t i = 0; i < margin_k.size(); i++) all_default = all_default && margin_k[i] == 5;
+		if (!all_default)
+		{
+			result.append(", ");
+			result.append(tensor_k_string(margin_k, "="));
+		}
+		result.append(")");
+		return result;
+	}
+
 	String result("s(");
 	result.append(quote_name(variable));
 	if (!by.empty())
@@ -294,6 +349,29 @@ String SmoothTerm::to_string() const
 
 String SmoothTerm::to_r_string() const
 {
+	if (is_tensor())
+	{
+		String result(head());
+		for (intptr_t i = 0; i < margins.size(); i++)
+		{
+			if (i > 0) result.append(", ");
+			result.append(r_quote_name(margins[i]));
+		}
+		if (!by.empty())
+		{
+			result.append(", by = ");
+			result.append(r_quote_name(by));
+		}
+		result.append(", bs = \"cr\", k = c(");
+		for (intptr_t i = 0; i < margin_k.size(); i++)
+		{
+			if (i > 0) result.append(", ");
+			result.append(std::to_string(margin_k[i]));
+		}
+		result.append("))");
+		return result;
+	}
+
 	String result("s(");
 	result.append(r_quote_name(variable));
 	if (!by.empty())
@@ -461,7 +539,10 @@ Array<String> Formula::all_variables() const
 
 	for (intptr_t i = 0; i < smooth.size(); i++)
 	{
-		add_unique(smooth[i].variable);
+		auto cov = smooth[i].covariates();
+		for (intptr_t j = 0; j < cov.size(); j++) {
+			add_unique(cov[j]);
+		}
 		if (!smooth[i].by.empty()) {
 			add_unique(smooth[i].by);
 		}
@@ -899,10 +980,10 @@ private:
 		String first = m_current.text;
 		advance();
 
-		// Detect smooth term: s(...)
-		if (first == "s" && m_current.type == TokenType::LParen)
+		// Detect smooth term: s(...) or te(...)
+		if ((first == "s" || first == "te" || first == "ti") && m_current.type == TokenType::LParen)
 		{
-			parse_smooth_term(f);
+			parse_smooth_term(f, first);
 			return;
 		}
 
@@ -920,7 +1001,9 @@ private:
 	}
 
 	// smooth_term := 's' '(' name [',' option]* ')'
-	// option := 'k' '=' number | 'by' '=' name | 'bs' '=' name
+	//               | 'te' '(' name (',' name)+ [',' option]* ')'
+	// option := 'k' '=' number | 'k' '=' 'c' '(' number (',' number)* ')'
+	//         | 'by' '=' name | 'bs' '=' name
 	//
 	// Examples:
 	//   s(duration)                → SmoothTerm{"duration", "", "cr", 10}
@@ -928,52 +1011,133 @@ private:
 	//   s(duration, by=speaker)    → SmoothTerm{"duration", "speaker", "cr", 10}
 	//   s(speaker, bs=re)          → SmoothTerm{"speaker", "", "re", 10}
 	//   s(duration, by=speaker, k=15)
+	//   te(duration, age)          → margins {duration, age}, k = 5 each
+	//   te(duration, age, k=c(5, 8), by=vowel)
 	//
-	// Precondition: "s" has been consumed as a Name, current token is LParen.
-	void parse_smooth_term(Formula &f)
+	// ti(...) takes the same arguments as te(...).
+	//
+	// For te() and ti(), k=N sets every margin's dimension and k=c(...) one
+	// per margin; bs may only be cr (the margins' basis, as mgcv's
+	// te(bs = "cr")).
+	//
+	// Precondition: "s", "te" or "ti" (`name`) has been consumed as a Name,
+	// current token is LParen.
+	void parse_smooth_term(Formula &f, const String &name)
 	{
-		expect(TokenType::LParen, "Expected '(' after 's'");
+		const bool tensor = name != "s";
+		String fn_s = name + "()";
+		const char *fn = fn_s.data();
+		auto msg = [&](const char *text) -> String {
+			// "inside s()" → "inside te()" etc.
+			std::string m(text);
+			auto pos = m.find("s()");
+			if (pos != std::string::npos) m.replace(pos, 3, std::string(fn_s.data(), fn_s.size()));
+			return String(m.c_str());
+		};
+		String m_lparen = "Expected '(' after '" + name + "'";
+		expect(TokenType::LParen, m_lparen.data());
 		advance();
 
 		// Variable name
-		expect(TokenType::Name, "Expected variable name inside s()");
+		String m_var = msg("Expected variable name inside s()");
+		expect(TokenType::Name, m_var.data());
 		SmoothTerm st;
-		st.variable = m_current.text;
+		Array<String> vars;
+		vars.append(m_current.text);
 		advance();
+		Array<intptr_t> ks;
+		bool seen_option = false;
 
-		// Optional arguments: , k=N , by=name , bs=type
+		auto read_k = [&](const String &text, double value) -> intptr_t {
+			intptr_t k = (intptr_t) value;
+			if ((double) k != value) {
+				throw error("Expected an integer basis dimension k inside %, got %", fn, text);
+			}
+			if (k < 3) {
+				throw error("Smooth term basis dimension k must be at least 3 (got %)", k);
+			}
+			return k;
+		};
+
+		// Further margins (te()/ti() only) and options: , k=N , by=name , bs=type
 		while (m_current.type == TokenType::Comma)
 		{
 			advance(); // skip comma
 
-			expect(TokenType::Name, "Expected option name (e.g. 'k', 'by', 'bs') inside s()");
+			{
+				String m_opt = tensor ? msg("Expected a variable or an option name (e.g. 'k', 'by') inside s()")
+				                      : msg("Expected option name (e.g. 'k', 'by', 'bs') inside s()");
+				expect(TokenType::Name, m_opt.data());
+			}
 			String option = m_current.text;
 			advance();
 
-			expect(TokenType::Equals, "Expected '=' after option name inside s()");
+			if (m_current.type != TokenType::Equals)
+			{
+				if (!tensor) {
+					throw error("s() takes a single variable (got '%' after '%'): use te(%, %) for a tensor "
+					            "product smooth", option, vars[0], vars[0], option);
+				}
+				if (seen_option) {
+					throw error("Variable '%' after an option inside %: put the variables first", option, fn_s);
+				}
+				vars.append(option);
+				continue;
+			}
+			seen_option = true;
 			advance();
 
 			if (option == "k")
 			{
-				expect(TokenType::Number, "Expected integer value for k= inside s()");
-				st.k = m_current.value;
-				if (st.k < 3) {
-					throw error("Smooth term basis dimension k must be at least 3 (got %)", st.k);
+				ks.clear();
+				if (tensor && m_current.type == TokenType::Name && m_current.text == "c")
+				{
+					advance();
+					expect(TokenType::LParen, "Expected '(' after 'c' in k=c(...)");
+					advance();
+					while (true)
+					{
+						expect(TokenType::Number, "Expected integer values in k=c(...)");
+						ks.append(read_k(m_current.text, m_current.value));
+						advance();
+						if (m_current.type != TokenType::Comma) break;
+						advance();
+					}
+					expect(TokenType::RParen, "Expected ')' to close k=c(...)");
+					advance();
 				}
-				advance();
+				else
+				{
+					String m_k = msg("Expected integer value for k= inside s()");
+					expect(TokenType::Number, m_k.data());
+					ks.append(read_k(m_current.text, m_current.value));
+					advance();
+				}
 			}
 			else if (option == "by")
 			{
-				expect(TokenType::Name, "Expected variable name for by= inside s()");
+				String m_by = msg("Expected variable name for by= inside s()");
+				expect(TokenType::Name, m_by.data());
 				st.by = m_current.text;
 				advance();
 			}
 			else if (option == "bs")
 			{
-				expect(TokenType::Name, "Expected basis type for bs= inside s()");
-				st.basis = m_current.text;
-				if (st.basis != "cr" && st.basis != "re") {
-					throw error("Unknown basis type '%' (supported: cr, re)", st.basis);
+				String m_bs = msg("Expected basis type for bs= inside s()");
+				expect(TokenType::Name, m_bs.data());
+				String bs = m_current.text;
+				if (tensor)
+				{
+					if (bs != "cr") {
+						throw error("Unknown margin basis '%' for % (supported: cr)", bs, fn_s);
+					}
+				}
+				else
+				{
+					if (bs != "cr" && bs != "re") {
+						throw error("Unknown basis type '%' (supported: cr, re)", bs);
+					}
+					st.basis = bs;
 				}
 				advance();
 			}
@@ -984,8 +1148,45 @@ private:
 		}
 
 		// Closing paren
-		expect(TokenType::RParen, "Expected ')' to close s()");
+		String m_close = msg("Expected ')' to close s()");
+		expect(TokenType::RParen, m_close.data());
 		advance();
+
+		if (tensor)
+		{
+			if (vars.size() < 2) {
+				throw error("% needs at least two variables (got '%'): use s(%) for a smooth of one "
+				            "variable", fn_s, vars[0], vars[0]);
+			}
+			for (intptr_t i = 0; i < vars.size(); i++) {
+				for (intptr_t j = 0; j < i; j++) {
+					if (vars[i] == vars[j]) {
+						throw error("Variable '%' appears twice in %", vars[i], fn_s);
+					}
+				}
+			}
+			if (ks.empty()) ks.append(5);
+			if (ks.size() == 1) {
+				while (ks.size() < vars.size()) ks.append(ks[0]);
+			}
+			if (ks.size() != vars.size()) {
+				throw error("% has % variables but k=c(...) gives % values", fn_s, vars.size(), ks.size());
+			}
+			st.basis = name;
+			st.margins = vars;
+			st.margin_k = ks;
+			st.variable = vars[0];
+			for (intptr_t i = 1; i < vars.size(); i++)
+			{
+				st.variable.append(",");
+				st.variable.append(vars[i]);
+			}
+		}
+		else
+		{
+			st.variable = vars[0];
+			if (!ks.empty()) st.k = ks[0];
+		}
 
 		// Check for duplicate smooth on the same variable+by+basis combination.
 		for (intptr_t i = 0; i < f.smooth.size(); i++)

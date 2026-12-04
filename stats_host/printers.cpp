@@ -273,7 +273,7 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 		// mgcv-style labels: s(x), s(x, bs=re), s(group):slope for
 		// random slopes s(group, by=x, bs=re).
 		auto build_label = [](const auto &sm) -> String {
-			String label("s(");
+			String label(sm.label_head());
 			label.append(sm.variable);
 			if (sm.basis == "re") {
 				if (!sm.by.empty()) {

@@ -160,7 +160,24 @@ private:
 	// Formula building helpers
 	void setResponse(const QString &name);
 	void addPredictor(const QString &name);
+	// With a factor `by`, the factor is also added as a fixed effect if the
+	// formula lacks it (see formulaHasMainEffect): by-factor smooths are
+	// centred, so the level means must come from the parametric term.
 	void addSmoothTerm(const QString &name, int k = 10, const QString &by = QString());
+	// Whether the formula has `name` as a fixed main effect (a whole-word
+	// search of the right-hand side when it does not parse yet).
+	bool formulaHasMainEffect(const QString &name);
+	// Append a term to the formula's right-hand side as text: "~ term" if
+	// the formula is empty, "lhs ~ term" if it has no '~', the term in place
+	// of an empty or intercept-only ("1") right-hand side, else " + term".
+	// A trailing '+' of an incomplete formula ("y ~ a +") is dropped first.
+	void appendFormulaTerm(const QString &term);
+	// Add a tensor product term of x and z: kind "te" (te(x, z)), or "ti"
+	// (ti(x, z), with s(x) + s(z) if with_main_effects). With a by-variable,
+	// every added term carries it. Terms the new one would overlap with are
+	// removed first (the fitter refuses them).
+	void addTensorTerm(const QString &x, const QString &z, const QString &kind,
+	                   bool with_main_effects, const QString &by = QString());
 	void addRandomIntercept(const QString &name);
 	void addNestedGroupingFactor(const QString &inner, const QString &outer);
 	void addInteraction(const QString &name, const QString &other, bool withMainEffects);
@@ -199,6 +216,10 @@ private:
 
 	// Effects tab plumbing.
 	void populateEffectsFocalCombo();
+	// Rebuild the Second axis list (numeric predictors other than the focal),
+	// keeping the current choice; if the focal moved onto the second axis's
+	// variable, the two axes swap.
+	void refreshEffectsSecondAxis();
 	void updateEffectsPlot();
 	void updateEdaPlot();
 	void updateEdaSummary();
@@ -372,6 +393,8 @@ private:
 	// effects group to condition on, with a checkable list of levels.
 	QComboBox *m_effects_focal_combo = nullptr;
 	QComboBox *m_effects_by_combo = nullptr;
+	QComboBox *m_effects_y_combo = nullptr;   // second numeric predictor: surface plot
+	QString m_effects_prev_focal;             // focal before the last change (axis swap)
 	QComboBox *m_effects_re_combo = nullptr;
 	CheckableComboBox *m_effects_re_levels = nullptr;
 	QCheckBox *m_effects_show_ci_check = nullptr;

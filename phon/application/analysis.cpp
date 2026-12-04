@@ -708,6 +708,18 @@ void Analysis::write()
 						add_data_node(sn, "BasisZAbsorb", doubles_to_string(bd.Z_absorb));
 					if (bd.levels.size() > 0)
 						add_data_node(sn, "BasisLevels", strings_to_csv(bd.levels));
+					// te(), ti(): the cr basis of each margin, in order, with
+					// its own centring constraint for ti() (k × (k − 1)).
+					for (auto &mg : bd.margins)
+					{
+						auto mn_node = sn.append_child("BasisMargin");
+						add_data_node(mn_node, "Variable", mg.variable);
+						add_data_node(mn_node, "K", String::convert(mg.k));
+						add_data_node(mn_node, "Knots", doubles_to_string(mg.knots));
+						add_data_node(mn_node, "FDeriv2", doubles_to_string(mg.F_deriv2));
+						if (mg.Z_absorb.size() > 0)
+							add_data_node(mn_node, "ZAbsorb", doubles_to_string(mg.Z_absorb));
+					}
 				}
 			}
 		}
@@ -1000,6 +1012,7 @@ void Analysis::load()
 							Array<double> flat_fderiv2;
 							Array<double> flat_zabsorb;
 							Array<String> bd_levels;
+							std::vector<stats::SmoothBasis> bd_margins;
 							String bd_type;
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
@@ -1029,6 +1042,40 @@ void Analysis::load()
 								else if (sfn == "BasisFDeriv2")     flat_fderiv2 = parse_doubles(sft);
 								else if (sfn == "BasisZAbsorb")     flat_zabsorb = parse_doubles(sft);
 								else if (sfn == "BasisLevels")      bd_levels = parse_csv_strings(sft);
+								else if (sfn == "BasisMargin")
+								{
+									// One margin of a te() or ti() term: a cr basis,
+									// centred for ti() (ZAbsorb, k × (k − 1)).
+									stats::SmoothBasis mg;
+									mg.type = "cr";
+									Array<double> knots, fderiv2, zabsorb;
+									for (auto mf = sf.first_child(); mf; mf = mf.next_sibling())
+									{
+										auto mfn = str(mf.name());
+										auto mft = mf.text().get();
+										if (mfn == "Variable")     mg.variable = mft;
+										else if (mfn == "K")       mg.k = String(mft).to_int();
+										else if (mfn == "Knots")   knots = parse_doubles(mft);
+										else if (mfn == "FDeriv2") fderiv2 = parse_doubles(mft);
+										else if (mfn == "ZAbsorb") zabsorb = parse_doubles(mft);
+									}
+									mg.k_eff = mg.k;
+									if (mg.k > 1 && zabsorb.size() == mg.k * (mg.k - 1))
+									{
+										mg.k_eff = mg.k - 1;
+										mg.Z_absorb = Array<double>(mg.k, mg.k_eff, 0.0);
+										for (intptr_t kk = 0; kk < zabsorb.size(); kk++)
+											mg.Z_absorb.data()[kk] = zabsorb[kk];
+									}
+									if (mg.k > 0 && knots.size() == mg.k && fderiv2.size() == mg.k * mg.k)
+									{
+										mg.knots = knots;
+										mg.F_deriv2 = Array<double>(mg.k, mg.k, 0.0);
+										for (intptr_t kk = 0; kk < fderiv2.size(); kk++)
+											mg.F_deriv2.data()[kk] = fderiv2[kk];
+									}
+									bd_margins.push_back(std::move(mg));
+								}
 							}
 
 							// Reconstruct basis_data if a BasisType was present.
@@ -1068,7 +1115,14 @@ void Analysis::load()
 
 								// Levels: re-basis only.
 								bd.levels = bd_levels;
+
+								// Margins: te() and ti() only (sm.k is then Π k_i,
+								// the row count of a te()'s Z_absorb; a ti() has
+								// none).
+								bd.margins = std::move(bd_margins);
 							}
+							if (sm.is_tensor())
+								sm.n_penalties = std::max<intptr_t>(1, (intptr_t) sm.basis_data.margins.size());
 
 							m.smooth_terms.append(std::move(sm));
 						}

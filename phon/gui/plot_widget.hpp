@@ -251,6 +251,31 @@ public:
 	                        bool show_ci = true,
 	                        bool show_legend = true);
 
+	/// Surface plot: a prediction over a grid of two numeric predictors, drawn
+	/// as a filled colour map (viridis) with contour lines and a colour bar.
+	/// Used for the effects of tensor product smooths te(x, z), and more
+	/// generally for any pair of numeric predictors.
+	///
+	/// x (nx values) and y (ny values) are the grid coordinates, increasing.
+	/// Each panel holds z[j * nx + i], the value at (x[i], y[j]); NaN cells
+	/// are left blank. Several panels (one per level of a by-factor) are laid
+	/// out in a grid and share the colour scale and contour levels, so they
+	/// are directly comparable. data_x / data_y, if given (one vector per
+	/// panel, or a single vector for all), are observed points drawn as small
+	/// dots, showing where the surface is supported by data.
+	struct SurfacePanel {
+		QString label;
+		std::vector<double> z;
+		std::vector<double> data_x;
+		std::vector<double> data_y;
+	};
+	void setSurfaceData(std::vector<double> x, std::vector<double> y,
+	                    std::vector<SurfacePanel> panels,
+	                    const QString &x_label, const QString &y_label,
+	                    const QString &z_label, const QString &title,
+	                    const QString &caption = QString(),
+	                    bool show_colorbar = true);
+
 	/// Set (or clear) an OLS regression line to overlay on scatter plots.
 	/// The line is y = intercept + slope * x, and r2 is displayed as an annotation.
 	void setRegressionLine(double intercept, double slope, double r2);
@@ -533,7 +558,7 @@ protected:
 
 private:
 
-	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, PpcDiscrete, Facet };
+	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, Surface, PpcDiscrete, Facet };
 
 	void renderPlot(QPainter &p, int w, int h);
 	void renderScatter(QPainter &p, int left, int top, int pw, int ph,
@@ -546,6 +571,7 @@ private:
 	void renderLinePlot(QPainter &p, int left, int top, int pw, int ph);
 	void renderPpcDiscrete(QPainter &p, int left, int top, int pw, int ph);
 	void renderEffectsPlot(QPainter &p, int left, int top, int pw, int ph);
+	void renderSurface(QPainter &p, int left, int top, int pw, int ph);
 	void renderFacetGrid(QPainter &p, int left, int top, int pw, int ph);
 	void renderTitle(QPainter &p, int left, int pw, int top);
 	void renderLegend(QPainter &p, int left, int top, int pw, int ph);
@@ -677,6 +703,15 @@ private:
 	QString m_eff_caption;
 	bool m_eff_show_ci = true;   // when false, ribbons / error bars are suppressed
 	bool m_eff_show_legend = true; // suppressed automatically when many curves
+
+	// Surface plot data (Mode::Surface): grid coordinates, one z field per
+	// panel, the colour-bar title and whether to draw the colour bar. The
+	// caption is shared with the effects plot (m_eff_caption).
+	std::vector<double> m_surf_x;
+	std::vector<double> m_surf_y;
+	std::vector<SurfacePanel> m_surf_panels;
+	QString m_surf_z_label;
+	bool m_surf_show_colorbar = true;
 
 	// ── Faceted plot state ──
 	//

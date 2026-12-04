@@ -978,6 +978,17 @@ void AnalysisView::setupUi()
 	effects_top->addWidget(m_effects_focal_combo);
 
 	effects_top->addSpacing(8);
+	effects_top->addWidget(new QLabel(tr("Second axis:")));
+	m_effects_y_combo = new QComboBox;
+	m_effects_y_combo->setToolTip(
+		tr("Optional second numeric predictor. When set, the plot shows the "
+		   "prediction over both predictors as a colour map with contour "
+		   "lines (one panel per level of the By factor), as for a tensor "
+		   "product smooth te(x, z)."));
+	m_effects_y_combo->setMinimumWidth(110);
+	effects_top->addWidget(m_effects_y_combo);
+
+	effects_top->addSpacing(8);
 	effects_top->addWidget(new QLabel(tr("By:")));
 	m_effects_by_combo = new QComboBox;
 	m_effects_by_combo->setToolTip(
@@ -1551,8 +1562,14 @@ void AnalysisView::setupUi()
 
 	connect(m_effects_focal_combo,
 	        QOverload<int>::of(&QComboBox::currentIndexChanged),
-	        this, &AnalysisView::onEffectsFocalChanged);
+	        this, [this](int) {
+		        refreshEffectsSecondAxis();
+		        onEffectsFocalChanged();
+	        });
 	connect(m_effects_by_combo,
+	        QOverload<int>::of(&QComboBox::currentIndexChanged),
+	        this, &AnalysisView::onEffectsFocalChanged);
+	connect(m_effects_y_combo,
 	        QOverload<int>::of(&QComboBox::currentIndexChanged),
 	        this, &AnalysisView::onEffectsFocalChanged);
 	// Random-group combobox: when the user switches groups, repopulate the
@@ -2828,6 +2845,78 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 				placeholder->setEnabled(false);
 			}
 		}
+
+		// Tensor product smooths of this column and another numeric one:
+		// te(x, z) (the whole surface), s(x) + s(z) + ti(x, z) (main effects
+		// and their interaction as separate terms), or ti(x, z) alone. Each
+		// action carries kind / other variable / by-variable / main effects
+		// as properties, read back below.
+		smooth_menu->addSeparator();
+		auto *te_menu = smooth_menu->addMenu(tr("Tensor product te(%1, \u2026) with").arg(name));
+		auto *ti_main_menu = smooth_menu->addMenu(tr("Main effects and interaction s() + ti() with"));
+		auto *ti_menu = smooth_menu->addMenu(tr("Interaction only ti(%1, \u2026) with").arg(name));
+		std::vector<QString> numeric_others, categorical;
+		if (dt)
+		{
+			for (intptr_t j = 0; j < dt->column_count(); j++)
+			{
+				auto col_name = dt->get_header(j);
+				if (col_name == name_s) continue;
+				if (parsed && col_name == parsed->response) continue;   // never a predictor
+				auto col_q = QString::fromUtf8(col_name.data(), (int) col_name.size());
+				(isColumnNumeric(col_name) ? numeric_others : categorical).push_back(col_q);
+			}
+		}
+		auto tensor_action = [](QMenu *m, const QString &text, const QString &kind, const QString &other,
+		                        bool main_effects, const QString &by) {
+			auto *a = m->addAction(text);
+			a->setProperty("tensor_kind", kind);
+			a->setProperty("tensor_other", other);
+			a->setProperty("tensor_main", main_effects);
+			a->setProperty("tensor_by", by);
+			return a;
+		};
+		for (auto &z : numeric_others)
+		{
+			tensor_action(te_menu, QStringLiteral("te(%1, %2)").arg(name, z), QStringLiteral("te"), z, false, QString());
+			tensor_action(ti_main_menu, QStringLiteral("s(%1) + s(%2) + ti(%1, %2)").arg(name, z),
+			              QStringLiteral("ti"), z, true, QString());
+			tensor_action(ti_menu, QStringLiteral("ti(%1, %2)").arg(name, z), QStringLiteral("ti"), z, false, QString());
+		}
+		if (numeric_others.empty())
+		{
+			for (auto *m : { te_menu, ti_main_menu, ti_menu })
+				m->addAction(tr("(no other numeric variables)"))->setEnabled(false);
+		}
+		else
+		{
+			// By-factor versions: a "with by variable" submenu in each, with
+			// one submenu per other numeric variable z listing the factors f.
+			// The main-effects version gives each main effect the same
+			// by-variable: s(x, by=f) + s(z, by=f) + ti(x, z, by=f).
+			auto add_by_menu = [&](QMenu *parent, const QString &kind, bool main_effects) {
+				parent->addSeparator();
+				auto *by_menu = parent->addMenu(tr("with by variable"));
+				if (categorical.empty()) {
+					by_menu->addAction(tr("(no categorical variables)"))->setEnabled(false);
+					return;
+				}
+				for (auto &z : numeric_others)
+				{
+					auto *zm = by_menu->addMenu(z);
+					for (auto &f : categorical)
+					{
+						QString text = main_effects
+							? QStringLiteral("s(%1, by=%3) + s(%2, by=%3) + ti(%1, %2, by=%3)").arg(name, z, f)
+							: QStringLiteral("%4(%1, %2, by=%3)").arg(name, z, f, kind);
+						tensor_action(zm, text, kind, z, main_effects, f);
+					}
+				}
+			};
+			add_by_menu(te_menu, QStringLiteral("te"), false);
+			add_by_menu(ti_main_menu, QStringLiteral("ti"), true);
+			add_by_menu(ti_menu, QStringLiteral("ti"), false);
+		}
 	}
 
 	menu.addSeparator();
@@ -3020,6 +3109,12 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 	else if (action_text == tr("Add as predictor")) {
 		addPredictor(name);
 	}
+	else if (chosen->property("tensor_kind").isValid()) {
+		addTensorTerm(name, chosen->property("tensor_other").toString(),
+		              chosen->property("tensor_kind").toString(),
+		              chosen->property("tensor_main").toBool(),
+		              chosen->property("tensor_by").toString());
+	}
 	else if (smooth_by_menu && chosen->parent() == smooth_by_menu) {
 		QString by_var = chosen->data().toString();
 		addSmoothTerm(name, 10, by_var);
@@ -3049,44 +3144,14 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 		// Insert s(name, bs=re) — penalized random intercept for GAM.
 		QString quoted = quoteIfNeeded(name);
 		QString term = QStringLiteral("s(") + quoted + QStringLiteral(", bs=re)");
-		QString text = m_formula_edit->text().trimmed();
-		if (text.isEmpty()) {
-			m_formula_edit->setText(QStringLiteral("~ ") + term);
-		} else if (!text.contains('~')) {
-			m_formula_edit->setText(text + QStringLiteral(" ~ ") + term);
-		} else {
-			QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-			if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-				QString lhs = text.left(text.indexOf('~') + 1);
-				m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
-			} else {
-				m_formula_edit->setText(text + QStringLiteral(" + ") + term);
-			}
-		}
-		m_formula_edit->setFocus();
-		m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+		appendFormulaTerm(term);
 	}
 	else if (re_slope_menu && chosen->parent() == re_slope_menu) {
 		// Insert s(name, by=slope_var, bs=re) — penalized random slope for GAM.
 		QString quoted = quoteIfNeeded(name);
 		QString by_var = quoteIfNeeded(chosen->data().toString());
 		QString term = QStringLiteral("s(") + quoted + QStringLiteral(", by=") + by_var + QStringLiteral(", bs=re)");
-		QString text = m_formula_edit->text().trimmed();
-		if (text.isEmpty()) {
-			m_formula_edit->setText(QStringLiteral("~ ") + term);
-		} else if (!text.contains('~')) {
-			m_formula_edit->setText(text + QStringLiteral(" ~ ") + term);
-		} else {
-			QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-			if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-				QString lhs = text.left(text.indexOf('~') + 1);
-				m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
-			} else {
-				m_formula_edit->setText(text + QStringLiteral(" + ") + term);
-			}
-		}
-		m_formula_edit->setFocus();
-		m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+		appendFormulaTerm(term);
 	}
 	else if (chosen->parent() == interaction_menu) {
 		addInteraction(name, chosen->text(), true);
@@ -3115,6 +3180,7 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 			QString rhs = text.mid(text.indexOf('~') + 1);
 			rhs.replace(offset_re, QStringLiteral(" "));
 			rhs = rhs.trimmed();
+			while (rhs.endsWith('+')) rhs = rhs.left(rhs.size() - 1).trimmed();   // incomplete "y ~ a +"
 			QString lhs = text.left(text.indexOf('~') + 1);
 			if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
 				m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
@@ -3158,24 +3224,44 @@ void AnalysisView::setResponse(const QString &name)
 void AnalysisView::addPredictor(const QString &name)
 {
 	QString quoted = quoteIfNeeded(name);
-	QString text = m_formula_edit->text().trimmed();
-	if (text.isEmpty()) {
+	if (m_formula_edit->text().trimmed().isEmpty()) {
 		// No formula yet: set as response with explicit intercept.
 		m_formula_edit->setText(quoted + QStringLiteral(" ~ 1"));
-	} else if (!text.contains('~')) {
-		m_formula_edit->setText(text + QStringLiteral(" ~ ") + quoted);
-	} else {
-		QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-		if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-			// Replace intercept-only placeholder with the predictor.
-			QString lhs = text.left(text.indexOf('~') + 1);
-			m_formula_edit->setText(lhs + QStringLiteral(" ") + quoted);
-		} else {
-			m_formula_edit->setText(text + QStringLiteral(" + ") + quoted);
-		}
+		m_formula_edit->setFocus();
+		m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+		return;
 	}
-	m_formula_edit->setFocus();
-	m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+	appendFormulaTerm(quoted);
+}
+
+bool AnalysisView::formulaHasMainEffect(const QString &name)
+{
+	if (auto parsed = tryParseFormula())
+	{
+		String name_s(name.toUtf8().constData());
+		for (intptr_t i = 0; i < parsed->fixed.size(); i++)
+		{
+			auto &ft = parsed->fixed[i];
+			if (ft.variables.size() == 1 && ft.variables[0] == name_s) return true;
+		}
+		return false;
+	}
+	// Incomplete formula: look for the (quoted) name as a whole word on the
+	// right-hand side, outside function calls such as s(...).
+	QString text = m_formula_edit->text();
+	int tilde = text.indexOf('~');
+	QString rhs = tilde >= 0 ? text.mid(tilde + 1) : QString();
+	QString depth0;
+	int depth = 0;
+	for (QChar c : rhs)
+	{
+		if (c == '(') depth++;
+		else if (c == ')') depth--;
+		else if (depth == 0) depth0 += c;
+	}
+	QRegularExpression word(QStringLiteral("(^|[^A-Za-z0-9_.'])%1($|[^A-Za-z0-9_.'])")
+	                            .arg(QRegularExpression::escape(quoteIfNeeded(name))));
+	return word.match(depth0).hasMatch();
 }
 
 void AnalysisView::addSmoothTerm(const QString &name, int k, const QString &by)
@@ -3189,8 +3275,19 @@ void AnalysisView::addSmoothTerm(const QString &name, int k, const QString &by)
 		term += QStringLiteral(", k=%1").arg(k);
 	}
 	term += QStringLiteral(")");
+	// A by-factor smooth is centred: the factor's main effect carries the
+	// level means, so add it if the formula lacks it.
+	if (!by.isEmpty() && !formulaHasMainEffect(by)) {
+		term = quoteIfNeeded(by) + QStringLiteral(" + ") + term;
+	}
 
+	appendFormulaTerm(term);
+}
+
+void AnalysisView::appendFormulaTerm(const QString &term)
+{
 	QString text = m_formula_edit->text().trimmed();
+	while (text.endsWith('+')) text = text.left(text.size() - 1).trimmed();   // incomplete "y ~ a +"
 	if (text.isEmpty()) {
 		m_formula_edit->setText(QStringLiteral("~ ") + term);
 	} else if (!text.contains('~')) {
@@ -3208,33 +3305,120 @@ void AnalysisView::addSmoothTerm(const QString &name, int k, const QString &by)
 	m_formula_edit->setCursorPosition(m_formula_edit->text().length());
 }
 
+void AnalysisView::addTensorTerm(const QString &x, const QString &z, const QString &kind,
+                                 bool with_main_effects, const QString &by)
+{
+	auto parsed = tryParseFormula();
+	if (!parsed)
+	{
+		// Not a complete formula yet: append the terms as text.
+		QString qx = quoteIfNeeded(x), qz = quoteIfNeeded(z);
+		QString term = kind + QStringLiteral("(") + qx + QStringLiteral(", ") + qz;
+		if (!by.isEmpty()) term += QStringLiteral(", by=") + quoteIfNeeded(by);
+		term += QStringLiteral(")");
+		if (with_main_effects)
+		{
+			QString by_arg = by.isEmpty() ? QString() : QStringLiteral(", by=") + quoteIfNeeded(by);
+			term = QStringLiteral("s(%1%3) + s(%2%3) + ").arg(qx, qz, by_arg) + term;
+		}
+		if (!by.isEmpty() && !formulaHasMainEffect(by))
+			term = quoteIfNeeded(by) + QStringLiteral(" + ") + term;   // level means (see addSmoothTerm)
+		appendFormulaTerm(term);
+		return;
+	}
+
+	String xs(x.toUtf8().constData()), zs(z.toUtf8().constData()), bys(by.toUtf8().constData());
+	auto has = [](const Array<String> &vars, const String &v) {
+		for (intptr_t i = 0; i < vars.size(); i++) if (vars[i] == v) return true;
+		return false;
+	};
+
+	// Remove the terms the new one would overlap with (the fitter refuses
+	// them, see fitting.cpp): a te() contains the main effects of x and z
+	// and their interaction, so any other spline smooth of x or z, and any
+	// ti() of x and/or z only, goes; a ti() with s(x) + s(z) cannot sit next
+	// to a te() of x or z, and a ti() alone not inside a te() of both.
+	for (intptr_t i = parsed->smooth.size() - 1; i >= 0; i--)
+	{
+		auto &st = parsed->smooth[i];
+		if (st.basis == "re") continue;
+		auto cov = st.covariates();
+		bool touches = has(cov, xs) || has(cov, zs);
+		bool drop = false;
+		if (kind == QStringLiteral("te"))
+		{
+			if (st.basis == "ti") {
+				bool inside = true;
+				for (intptr_t v = 0; v < cov.size(); v++) inside = inside && (cov[v] == xs || cov[v] == zs);
+				drop = inside;
+			} else {
+				drop = touches;
+			}
+		}
+		else if (st.basis == "te")
+		{
+			drop = with_main_effects ? touches : (has(cov, xs) && has(cov, zs));
+		}
+		if (drop) parsed->smooth.remove_at(i);
+	}
+
+	auto add_smooth = [&](stats::SmoothTerm st) {
+		for (intptr_t i = 0; i < parsed->smooth.size(); i++)
+			if (parsed->smooth[i] == st) return;   // already there
+		parsed->smooth.append(std::move(st));
+	};
+	if (with_main_effects)
+	{
+		for (auto &v : { xs, zs })
+		{
+			bool present = false;
+			for (intptr_t i = 0; i < parsed->smooth.size(); i++)
+			{
+				auto &st = parsed->smooth[i];
+				if (!st.is_tensor() && st.basis != "re" && st.variable == v && st.by == bys) present = true;
+			}
+			if (!present)
+			{
+				// Same by-variable as the interaction: a by-factor ti() goes
+				// with by-factor main effects.
+				stats::SmoothTerm s;
+				s.variable = v;
+				s.by = bys;
+				add_smooth(std::move(s));
+			}
+		}
+	}
+
+	// By-factor smooths are centred: the factor's main effect carries the
+	// level means, so add it if the formula lacks it.
+	if (!bys.empty())
+	{
+		bool has_main = false;
+		for (intptr_t i = 0; i < parsed->fixed.size(); i++)
+			if (parsed->fixed[i].variables.size() == 1 && parsed->fixed[i].variables[0] == bys) has_main = true;
+		if (!has_main) parsed->fixed.append(stats::FixedTerm(bys));
+	}
+
+	stats::SmoothTerm t;
+	t.basis = String(kind.toUtf8().constData());
+	t.margins.append(xs);
+	t.margins.append(zs);
+	t.margin_k.append(5);
+	t.margin_k.append(5);
+	t.variable = xs;
+	t.variable.append(",");
+	t.variable.append(zs);
+	t.by = bys;
+	add_smooth(std::move(t));
+
+	applyFormula(*parsed);
+}
+
 void AnalysisView::addRandomIntercept(const QString &name)
 {
 	QString quoted = quoteIfNeeded(name);
 	QString term = QStringLiteral("(1 | ") + quoted + QStringLiteral(")");
-	QString text = m_formula_edit->text().trimmed();
-
-	if (text.isEmpty() || !text.contains('~'))
-	{
-		// Not a valid formula yet — append the term and let the user fill in the rest.
-		if (text.isEmpty())
-			m_formula_edit->setText(QStringLiteral("~ ") + term);
-		else
-			m_formula_edit->setText(text + QStringLiteral(" ~ ") + term);
-	}
-	else
-	{
-		QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-		if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-			QString lhs = text.left(text.indexOf('~') + 1);
-			m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
-		} else {
-			m_formula_edit->setText(text + QStringLiteral(" + ") + term);
-		}
-	}
-
-	m_formula_edit->setFocus();
-	m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+	appendFormulaTerm(term);
 }
 
 // Append a nested random-effects term: (1 | outer:inner). This is
@@ -3255,32 +3439,7 @@ void AnalysisView::addNestedGroupingFactor(const QString &inner, const QString &
 	QString inner_q = quoteIfNeeded(inner);
 	QString outer_q = quoteIfNeeded(outer);
 	QString term = QStringLiteral("(1 | ") + outer_q + QStringLiteral(":") + inner_q + QStringLiteral(")");
-	QString text = m_formula_edit->text().trimmed();
-
-	if (text.isEmpty() || !text.contains('~'))
-	{
-		// The outer term was supposedly present in `parsed`, so the
-		// formula must already contain a '~'. This branch is defensive
-		// only — fall through to the same append behaviour as the
-		// random-intercept helper.
-		if (text.isEmpty())
-			m_formula_edit->setText(QStringLiteral("~ ") + term);
-		else
-			m_formula_edit->setText(text + QStringLiteral(" ~ ") + term);
-	}
-	else
-	{
-		QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-		if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-			QString lhs = text.left(text.indexOf('~') + 1);
-			m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
-		} else {
-			m_formula_edit->setText(text + QStringLiteral(" + ") + term);
-		}
-	}
-
-	m_formula_edit->setFocus();
-	m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+	appendFormulaTerm(term);
 }
 
 void AnalysisView::addInteraction(const QString &name, const QString &other, bool withMainEffects)
@@ -3292,16 +3451,7 @@ void AnalysisView::addInteraction(const QString &name, const QString &other, boo
 		auto parsed = tryParseFormula();
 		if (!parsed) {
 			// No valid formula yet — just write "name * other".
-			QString text = m_formula_edit->text().trimmed();
-			QString term = quoteIfNeeded(name) + QStringLiteral(" * ") + quoteIfNeeded(other);
-			if (text.isEmpty() || !text.contains('~'))
-				m_formula_edit->setText(text.isEmpty() ? (QStringLiteral("~ ") + term) : (text + QStringLiteral(" ~ ") + term));
-			else {
-				QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-				m_formula_edit->setText(rhs.isEmpty() ? (text + QStringLiteral(" ") + term) : (text + QStringLiteral(" + ") + term));
-			}
-			m_formula_edit->setFocus();
-			m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+			appendFormulaTerm(quoteIfNeeded(name) + QStringLiteral(" * ") + quoteIfNeeded(other));
 			return;
 		}
 
@@ -3358,28 +3508,7 @@ void AnalysisView::addInteraction(const QString &name, const QString &other, boo
 		QString quoted_name = quoteIfNeeded(name);
 		QString quoted_other = quoteIfNeeded(other);
 		QString term = quoted_name + QStringLiteral(":") + quoted_other;
-		QString text = m_formula_edit->text().trimmed();
-
-		if (text.isEmpty() || !text.contains('~'))
-		{
-			if (text.isEmpty())
-				m_formula_edit->setText(QStringLiteral("~ ") + term);
-			else
-				m_formula_edit->setText(text + QStringLiteral(" ~ ") + term);
-		}
-		else
-		{
-			QString rhs = text.mid(text.indexOf('~') + 1).trimmed();
-			if (rhs.isEmpty() || rhs == QStringLiteral("1")) {
-				QString lhs = text.left(text.indexOf('~') + 1);
-				m_formula_edit->setText(lhs + QStringLiteral(" ") + term);
-			} else {
-				m_formula_edit->setText(text + QStringLiteral(" + ") + term);
-			}
-		}
-
-		m_formula_edit->setFocus();
-		m_formula_edit->setCursorPosition(m_formula_edit->text().length());
+		appendFormulaTerm(term);
 	}
 }
 
@@ -3490,7 +3619,11 @@ void AnalysisView::removeFromFormula(const QString &name)
 	// Remove smooth terms referencing this variable (as main covariate or by-variable).
 	for (intptr_t i = parsed->smooth.size() - 1; i >= 0; i--)
 	{
-		if (parsed->smooth[i].variable == name_s) {
+		auto cov = parsed->smooth[i].covariates();
+		bool mentions = false;
+		for (intptr_t v = 0; v < cov.size(); v++) mentions = mentions || cov[v] == name_s;
+		if (mentions) {
+			// s(x), or a te()/ti() with x among its variables.
 			parsed->smooth.remove_at(i);
 		}
 		else if (parsed->smooth[i].by == name_s) {
@@ -7807,7 +7940,7 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 					label = QStringLiteral("s(%1, bs=re)").arg(var_q);
 				}
 			} else {
-				label = QStringLiteral("s(%1)").arg(var_q);
+				label = QString::fromLatin1(sm.label_head()) + var_q + QStringLiteral(")");
 			}
 			label.replace('_', QStringLiteral("\\_"));
 
@@ -8030,13 +8163,17 @@ static Array<String> by_smooth_levels(const stats::Model &m, const String &f)
 	return levels;
 }
 
-// The by-factor of the first by-factor smooth of covariate x, or empty.
+// The by-factor of the first by-factor smooth of covariate x (or with x
+// among its te() margins), or empty.
 static String by_factor_of(const stats::Model &m, const String &x)
 {
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		if (key.is_by_factor() && key.variable == x) return key.by;
+		if (!key.is_by_factor()) continue;
+		auto cov = key.covariates();
+		for (intptr_t c = 0; c < cov.size(); c++)
+			if (cov[c] == x) return key.by;
 	}
 	return String();
 }
@@ -8067,19 +8204,23 @@ void AnalysisView::populateEffectsFocalCombo()
 {
 	m_effects_focal_combo->blockSignals(true);
 	m_effects_by_combo->blockSignals(true);
+	m_effects_y_combo->blockSignals(true);
 	m_effects_re_combo->blockSignals(true);
 	m_effects_re_levels->blockSignals(true);
 	m_effects_focal_combo->clear();
 	m_effects_by_combo->clear();
+	m_effects_y_combo->clear();
 	m_effects_re_combo->clear();
 	m_effects_re_levels->setItems(QStringList());
 	m_effects_re_levels->setEnabled(false);
 	m_effects_by_combo->addItem(tr("(None)"));
+	m_effects_y_combo->addItem(tr("(None)"));
 	m_effects_re_combo->addItem(tr("(None)"));
 
 	if (m_current_model < 0 || m_current_model >= m_analysis->model_count()) {
 		m_effects_focal_combo->blockSignals(false);
 		m_effects_by_combo->blockSignals(false);
+		m_effects_y_combo->blockSignals(false);
 		m_effects_re_combo->blockSignals(false);
 		m_effects_re_levels->blockSignals(false);
 		return;
@@ -8106,19 +8247,26 @@ void AnalysisView::populateEffectsFocalCombo()
 	// factor, offered under Random instead).
 	QString first_smooth_x;
 	QString first_smooth_by;
+	// A tensor product smooth te(x, z) contributes each of its margins.
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		const String &x = key.random_effect ? key.by : key.variable;
-		if (x.empty()) continue;
-		auto qname = QString::fromUtf8(x.data(), (int) x.size());
-		if (!key.random_effect && first_smooth_x.isEmpty()) {
-			first_smooth_x = qname;
-			if (key.is_by_factor())
-				first_smooth_by = QString::fromUtf8(key.by.data(), (int) key.by.size());
-		}
-		if (m_effects_focal_combo->findText(qname) < 0) {
-			m_effects_focal_combo->addItem(qname);
+		Array<String> xs;
+		if (key.random_effect) xs.append(key.by);
+		else xs = key.covariates();
+		for (intptr_t c = 0; c < xs.size(); c++)
+		{
+			const String &x = xs[c];
+			if (x.empty()) continue;
+			auto qname = QString::fromUtf8(x.data(), (int) x.size());
+			if (!key.random_effect && first_smooth_x.isEmpty()) {
+				first_smooth_x = qname;
+				if (key.is_by_factor())
+					first_smooth_by = QString::fromUtf8(key.by.data(), (int) key.by.size());
+			}
+			if (m_effects_focal_combo->findText(qname) < 0) {
+				m_effects_focal_combo->addItem(qname);
+			}
 		}
 	}
 
@@ -8143,9 +8291,38 @@ void AnalysisView::populateEffectsFocalCombo()
 			m_effects_by_combo->addItem(qname);
 	}
 
+	// Second axis (surface plot): every numeric predictor, fixed or smooth.
+	for (intptr_t i = 0; i < m_effects_focal_combo->count(); i++)
+	{
+		QString qname = m_effects_focal_combo->itemText((int) i);
+		String name(qname.toUtf8().constData());
+		bool numeric = true;
+		for (intptr_t k = 0; k < m.variable_info.size(); k++)
+			if (m.variable_info[k].name == name) { numeric = m.variable_info[k].numeric; break; }
+		if (numeric) m_effects_y_combo->addItem(qname);
+	}
+
 	// For a GAM, open on the first smooth: its covariate as focal and, for a
-	// by-factor smooth, one curve per level of the factor.
-	if (!first_smooth_x.isEmpty())
+	// by-factor smooth, one curve per level of the factor. If the model has
+	// a tensor product smooth te() or ti(), open on its surface instead: the
+	// first two margins of the first one, as focal and second axis.
+	bool opened_surface = false;
+	for (intptr_t i = 0; i < m.smooth_terms.size() && !opened_surface; i++)
+	{
+		auto key = stats::smooth_term_key(m.smooth_terms[i]);
+		if (key.random_effect || key.margins.size() < 2) continue;
+		QString qx = QString::fromUtf8(key.margins[0].data(), (int) key.margins[0].size());
+		QString qy = QString::fromUtf8(key.margins[1].data(), (int) key.margins[1].size());
+		int ix = m_effects_focal_combo->findText(qx), iy = m_effects_y_combo->findText(qy);
+		if (ix < 0 || iy < 0) continue;
+		m_effects_focal_combo->setCurrentIndex(ix);
+		m_effects_y_combo->setCurrentIndex(iy);
+		if (key.is_by_factor())
+			m_effects_by_combo->setCurrentIndex(m_effects_by_combo->findText(
+				QString::fromUtf8(key.by.data(), (int) key.by.size())));
+		opened_surface = true;
+	}
+	if (!opened_surface && !first_smooth_x.isEmpty())
 	{
 		m_effects_focal_combo->setCurrentIndex(m_effects_focal_combo->findText(first_smooth_x));
 		if (!first_smooth_by.isEmpty())
@@ -8174,8 +8351,46 @@ void AnalysisView::populateEffectsFocalCombo()
 
 	m_effects_focal_combo->blockSignals(false);
 	m_effects_by_combo->blockSignals(false);
+	m_effects_y_combo->blockSignals(false);
 	m_effects_re_combo->blockSignals(false);
 	m_effects_re_levels->blockSignals(false);
+
+	// The list above holds every numeric predictor, so that the defaults
+	// could be picked by name; now leave out the focal.
+	m_effects_prev_focal = m_effects_focal_combo->currentText();
+	refreshEffectsSecondAxis();
+}
+
+
+void AnalysisView::refreshEffectsSecondAxis()
+{
+	QString focal = m_effects_focal_combo->currentText();
+	bool had_choice = m_effects_y_combo->currentIndex() > 0;
+	QString keep = had_choice ? m_effects_y_combo->currentText() : QString();
+	// The focal moved onto the second axis's variable: swap the axes.
+	if (had_choice && keep == focal) keep = m_effects_prev_focal;
+
+	m_effects_y_combo->blockSignals(true);
+	m_effects_y_combo->clear();
+	m_effects_y_combo->addItem(tr("(None)"));
+	if (m_current_model >= 0 && m_current_model < m_analysis->model_count())
+	{
+		auto &m = m_analysis->model(m_current_model);
+		for (int i = 0; i < m_effects_focal_combo->count(); i++)
+		{
+			QString qname = m_effects_focal_combo->itemText(i);
+			if (qname == focal) continue;
+			String name(qname.toUtf8().constData());
+			bool numeric = true;
+			for (intptr_t k = 0; k < m.variable_info.size(); k++)
+				if (m.variable_info[k].name == name) { numeric = m.variable_info[k].numeric; break; }
+			if (numeric) m_effects_y_combo->addItem(qname);
+		}
+	}
+	int idx = keep.isEmpty() ? 0 : m_effects_y_combo->findText(keep);
+	m_effects_y_combo->setCurrentIndex(idx < 0 ? 0 : idx);
+	m_effects_y_combo->blockSignals(false);
+	m_effects_prev_focal = focal;
 }
 
 
@@ -8341,13 +8556,19 @@ void AnalysisView::updateEffectsPlot()
 	}
 	// Smooth covariates: x of s(x) and s(x, by=f) (whose SmoothResult names
 	// are "x:level"), and the numeric slope z of s(g, by=z, bs=re).
+	// Every margin of a tensor product smooth te(x, z) too.
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++) {
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		const String &x = key.random_effect ? key.by : key.variable;
-		if (x.empty()) continue;
-		bool already = false;
-		for (auto &n : all_numeric) if (n == x) { already = true; break; }
-		if (!already) all_numeric.push_back(x);
+		Array<String> xs;
+		if (key.random_effect) xs.append(key.by);
+		else xs = key.covariates();
+		for (intptr_t c = 0; c < xs.size(); c++) {
+			const String &x = xs[c];
+			if (x.empty()) continue;
+			bool already = false;
+			for (auto &n : all_numeric) if (n == x) { already = true; break; }
+			if (!already) all_numeric.push_back(x);
+		}
 	}
 
 	auto src_stats = compute_source_stats(*src, all_numeric);
@@ -8430,6 +8651,172 @@ void AnalysisView::updateEffectsPlot()
 		for (auto &q : sel) {
 			re_selected_levels.append(String(q.toUtf8().constData()));
 		}
+	}
+
+	// ── Surface: a second numeric predictor on the y axis ───────────
+	// The prediction over a grid of (focal, second) values, as a colour map
+	// with contour lines: one panel per by-level, shared colour scale. Other
+	// predictors are held fixed as for the curves.
+	String surf_name;
+	if (m_effects_y_combo->currentIndex() > 0)
+	{
+		String cand(m_effects_y_combo->currentText().toUtf8().constData());
+		if (cand != focal_name) surf_name = cand;
+	}
+	const bool surface = !surf_name.empty() && focal_is_numeric;
+	m_effects_show_ci_check->setEnabled(!surface);
+	m_effects_show_legend_check->setText(surface ? tr("Show colour bar") : tr("Show legend"));
+	if (surface)
+	{
+		QString surf_qname = m_effects_y_combo->currentText();
+		if (re_active) {
+			show_message(tr(
+				"Surface plots show population-level predictions only. "
+				"Set Random back to (None) to draw the surface of %1 and %2.")
+				.arg(focal_qname, surf_qname));
+			return;
+		}
+
+		const intptr_t ns = 50;   // grid points per axis
+		std::vector<double> gx((size_t) ns), gy((size_t) ns);
+		for (int axis = 0; axis < 2; axis++)
+		{
+			const String &name = axis == 0 ? focal_name : surf_name;
+			std::string key(name.data(), name.size());
+			auto lo_it = src_stats.numeric_lo.find(key);
+			auto hi_it = src_stats.numeric_hi.find(key);
+			if (lo_it == src_stats.numeric_lo.end() || hi_it == src_stats.numeric_hi.end()
+			    || hi_it->second <= lo_it->second) {
+				show_message(tr("Cannot determine the range of '%1' from the source data.")
+					.arg(QString::fromUtf8(name.data(), (int) name.size())));
+				return;
+			}
+			auto &g = axis == 0 ? gx : gy;
+			double lo = lo_it->second, step = (hi_it->second - lo) / (double) (ns - 1);
+			for (intptr_t i = 0; i < ns; i++) g[(size_t) i] = lo + step * (double) i;
+		}
+
+		intptr_t n_panels = has_by ? (intptr_t) by_levels.size() : 1;
+		intptr_t block = ns * ns, n_rows_s = block * n_panels;
+		auto sgrid = Dataset::create_empty(n_rows_s);
+		{
+			// Row b * ns² + j * ns + i holds (gx[i], gy[j]) for panel b.
+			std::vector<double> cx((size_t) n_rows_s), cy((size_t) n_rows_s);
+			for (intptr_t b = 0; b < n_panels; b++)
+				for (intptr_t j = 0; j < ns; j++)
+					for (intptr_t i = 0; i < ns; i++)
+					{
+						cx[(size_t) (b * block + j * ns + i)] = gx[(size_t) i];
+						cy[(size_t) (b * block + j * ns + i)] = gy[(size_t) j];
+					}
+			sgrid->add_numeric_column(focal_name, cx);
+			sgrid->add_numeric_column(surf_name, cy);
+		}
+		if (has_by)
+		{
+			std::vector<String> cb((size_t) n_rows_s);
+			for (intptr_t b = 0; b < n_panels; b++)
+				for (intptr_t r = 0; r < block; r++) cb[(size_t) (b * block + r)] = by_levels[b];
+			sgrid->add_text_column(by_name, cb);
+		}
+		for (auto &name : all_numeric)
+		{
+			if (name == focal_name || name == surf_name) continue;
+			auto mit = src_stats.numeric_mean.find(std::string(name.data(), name.size()));
+			if (mit == src_stats.numeric_mean.end()) {
+				show_message(tr("Could not compute mean for '%1' (no numeric values in source).")
+					.arg(QString::fromUtf8(name.data(), (int) name.size())));
+				return;
+			}
+			sgrid->add_numeric_column(name, std::vector<double>((size_t) n_rows_s, mit->second));
+		}
+		for (intptr_t i = 0; i < m.variable_info.size(); i++)
+		{
+			auto &vi = m.variable_info[i];
+			if (vi.numeric || (has_by && vi.name == by_name)) continue;
+			if (vi.levels.empty()) {
+				show_message(tr("Categorical predictor '%1' has no recorded levels.")
+					.arg(QString::fromUtf8(vi.name.data(), (int) vi.name.size())));
+				return;
+			}
+			sgrid->add_text_column(vi.name, std::vector<String>((size_t) n_rows_s, vi.levels[0]));
+		}
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+		{
+			auto key = stats::smooth_term_key(m.smooth_terms[i]);
+			if (!key.is_by_factor() || (has_by && key.by == by_name)) continue;
+			if (sgrid->find_column(key.by) >= 0) continue;
+			sgrid->add_text_column(key.by, std::vector<String>((size_t) n_rows_s, by_smooth_levels(m, key.by)[0]));
+		}
+		sgrid->mark_loaded();
+
+		stats::PredictOptions sopts;
+		sopts.scale = "response";
+		sopts.bare = true;
+		sopts.re_smooths = "none";
+		auto spr = stats::predict_at(m, *sgrid, sopts);
+		if (!spr.ok) {
+			show_message(QString::fromUtf8(spr.error.data(), (int) spr.error.size()));
+			return;
+		}
+
+		// Observed (focal, second) pairs, per by-level, from the source data.
+		auto find_src_col = [&](const String &name) -> intptr_t {
+			for (intptr_t j = 0; j < src->column_count(); j++)
+				if (src->get_header(j) == name) return j;
+			return -1;
+		};
+		intptr_t col_x = find_src_col(focal_name), col_y = find_src_col(surf_name);
+		intptr_t col_by = has_by ? find_src_col(by_name) : -1;
+
+		std::vector<PlotWidget::SurfacePanel> panels((size_t) n_panels);
+		for (intptr_t b = 0; b < n_panels; b++)
+		{
+			auto &pn = panels[(size_t) b];
+			if (has_by) pn.label = QString::fromUtf8(by_levels[b].data(), (int) by_levels[b].size());
+			pn.z.resize((size_t) block);
+			for (intptr_t r = 0; r < block; r++) pn.z[(size_t) r] = spr.fit.data()[b * block + r];
+		}
+		if (col_x >= 0 && col_y >= 0)
+		{
+			for (intptr_t r = 0; r < src->row_count(); r++)
+			{
+				double vx, vy;
+				if (!parse_cell_double(src->get_cell(r, col_x), vx) || !parse_cell_double(src->get_cell(r, col_y), vy))
+					continue;
+				intptr_t b = 0;
+				if (has_by)
+				{
+					if (col_by < 0) break;
+					String lv = src->get_cell(r, col_by);
+					b = -1;
+					for (intptr_t k = 0; k < n_panels; k++) if (by_levels[k] == lv) { b = k; break; }
+					if (b < 0) continue;
+				}
+				panels[(size_t) b].data_x.push_back(vx);
+				panels[(size_t) b].data_y.push_back(vy);
+			}
+		}
+
+		QString z_label = tr("Predicted ") + QString::fromUtf8(
+			m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
+		QString stitle = has_by
+			? tr("Effect of %1 and %2 by %3").arg(focal_qname, surf_qname,
+			      QString::fromUtf8(by_name.data(), (int) by_name.size()))
+			: tr("Effect of %1 and %2").arg(focal_qname, surf_qname);
+		bool sbayes = m.is_bayesian();
+		bool smixed = m.has_random_effects() || has_re_smooths(m);
+		QString scaption = sbayes
+			? tr("Posterior mean")
+			: (smixed ? tr("Population-level prediction (random effects = 0)") : tr("Predicted mean"));
+		scaption += tr("; contour lines and colour on the same scale; dots: observed data; "
+		               "other categoricals at reference level, numerics at mean");
+
+		m_effects_plot->setSurfaceData(std::move(gx), std::move(gy), std::move(panels),
+		                               focal_qname, surf_qname, z_label, stitle, scaption,
+		                               m_effects_show_legend_check->isChecked());
+		show_plot();
+		return;
 	}
 
 	// ── Build the reference grid ────────────────────────────────────
@@ -9036,7 +9423,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	{
 		// Build labels first so we can both size the column and reuse them.
 		auto build_label = [](const auto &sm) -> String {
-			String label("s(");
+			String label(sm.label_head());
 			label.append(sm.variable);
 			if (sm.basis == "re") {
 				if (!sm.by.empty()) {
@@ -9997,7 +10384,7 @@ void AnalysisView::updatePriorResidualVisibility()
 // Enable the ML/REML row where the choice means something:
 //   - Gaussian linear mixed models (family == "gaussian" and a random-effects
 //     term): ML vs REML for the variance components;
-//   - GAMs (formula with an s() term), any family: how the smoothing
+//   - GAMs (formula with an s(), te() or ti() term), any family: how the smoothing
 //     parameters are selected, GCV/UBRE (the first item, mgcv's default
 //     method = "GCV.Cp") or REML. The items are relabelled accordingly.
 //     Negative binomial, beta and Student t GAMs always use REML, so the
@@ -10007,14 +10394,14 @@ void AnalysisView::updatePriorResidualVisibility()
 // it's *disabled* when not applicable, with a tooltip explaining why, so the
 // absence isn't mistaken for "feature not implemented".
 //
-// The detection of "(|)" and "s(" is heuristic — a substring search won't
+// The detection of "(|)" and "s(" / "te(" / "ti(" is heuristic — a substring search won't
 // catch malformed formulas, but Formula::parse would catch those at fit
 // time. The intent here is just to grey out the option in configurations
 // where it can't possibly be honoured.
 void AnalysisView::updateMethodVisibility()
 {
 	if (!m_method_combo || !m_method_label) return;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])s\s*\()"));
+	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
 	const QString formula = m_formula_edit->text();
 	QString family_data = m_family_combo->currentData().toString();
 	bool is_gaussian = (family_data == QStringLiteral("gaussian"));
@@ -10091,7 +10478,7 @@ void AnalysisView::updateMethodVisibility()
 bool AnalysisView::arApplicable() const
 {
 	if (!m_ar_mode_combo) return false;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])s\s*\()"));
+	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
 	return smooth_re.match(m_formula_edit->text()).hasMatch()
 	    && m_family_combo->currentData().toString() == QStringLiteral("gaussian")
 	    && m_estimation_combo->currentData().toString() != QStringLiteral("bayesian");

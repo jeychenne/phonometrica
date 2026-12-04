@@ -593,18 +593,30 @@ void compute_names(Plan &plan)
 	}
 	// mgcv labels a smooth "s(x)", "s(x):g<level>" for a level of a by-factor and
 	// "s(g):x" for a numeric by-variable (a random slope with bs = "re").
+	// A tensor product smooth is "te(x,z)" (or "ti(x,z)") in mgcv, its
+	// margins joined by ',' without spaces, as Phonometrica's
+	// SmoothResult::variable.
 	for (auto &st : f.smooth)
 	{
-		const VarDesc *x = plan.var(str(st.variable));
-		std::string p = "s(" + x->name + ")", r = "s(" + x->rname + ")";
+		std::string xname, xrname;
+		auto cov = st.covariates();
+		for (intptr_t c = 0; c < cov.size(); c++)
+		{
+			const VarDesc *x = plan.var(str(cov[c]));
+			if (c > 0) { xname += ","; xrname += ","; }
+			xname += x->name;
+			xrname += x->rname;
+		}
+		std::string head = str(st.head());
+		std::string p = head + xname + ")", r = head + xrname + ")";
 		const VarDesc *by = st.has_by() ? plan.var(str(st.by)) : nullptr;
 		if (!by)
-			plan.smooths.push_back({p, r, x->name});
+			plan.smooths.push_back({p, r, xname});
 		else if (by->numeric)
-			plan.smooths.push_back({p + ":" + by->name, r + ":" + by->rname, x->name});
+			plan.smooths.push_back({p + ":" + by->name, r + ":" + by->rname, xname});
 		else
 			for (auto &lv : by->levels)
-				plan.smooths.push_back({p + ":" + by->name + "[" + lv + "]", r + ":" + by->rname + lv, x->name + ":" + lv});
+				plan.smooths.push_back({p + ":" + by->name + "[" + lv + "]", r + ":" + by->rname + lv, xname + ":" + lv});
 	}
 	for (intptr_t k = 0; k < f.random.size(); k++)
 	{
@@ -660,7 +672,7 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 			for (auto &v : t.variables) add_predictor(v);
 	for (auto &st : f.smooth)
 	{
-		add_predictor(st.variable);
+		for (auto &v : st.covariates()) add_predictor(v);
 		if (st.has_by()) add_predictor(st.by);
 	}
 	for (auto &rt : f.random)
@@ -776,7 +788,10 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 	for (size_t i = 0; names_ok && i < plan.fixed.size(); i++)
 		names_ok = plan.fixed[i].phon == str(model.coef_names[i]);
 	for (intptr_t i = static_cast<intptr_t>(plan.fixed.size()); names_ok && i < model.coef_names.size(); i++)
-		names_ok = str(model.coef_names[i]).compare(0, 2, "s(") == 0;
+	{
+		std::string cn = str(model.coef_names[i]);
+		names_ok = cn.compare(0, 2, "s(") == 0 || cn.compare(0, 3, "te(") == 0 || cn.compare(0, 3, "ti(") == 0;
+	}
 	if (!names_ok)
 		fail(std::string("The fixed-effect coefficients of this model do not match its formula and data.") +
 		     stale_data_hint);
@@ -795,7 +810,7 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 	}
 
 	bool smooths_ok = static_cast<intptr_t>(plan.smooths.size()) == model.smooth_terms.size() &&
-	                  model.smooth_log_lambda.size() == model.smooth_terms.size();
+	                  model.smooth_log_lambda.size() == model.smooth_lambda_count();
 	for (size_t i = 0; smooths_ok && i < plan.smooths.size(); i++)
 		smooths_ok = plan.smooths[i].phon_variable == str(model.smooth_terms[i].variable);
 	if (!smooths_ok)
@@ -997,7 +1012,10 @@ void apply_aliases(Export &ex)
 			rename_one(plan.r_formula.response);
 			for (auto &st : plan.r_formula.smooth)
 			{
-				rename_one(st.variable);
+				if (st.is_tensor())
+					for (auto &name : st.margins) rename_one(name);
+				else
+					rename_one(st.variable);
 				if (st.has_by()) rename_one(st.by);
 			}
 			if (plan.r_formula.has_offset()) rename_one(plan.r_formula.offset);
@@ -1146,11 +1164,18 @@ std::vector<EstRow> make_estimates(const Plan &plan)
 			rows.push_back({"varcomp", term, key, "sd", std::sqrt(grp.variance[t])});
 		}
 	}
+	// One log10(λ) per penalty: a te() term has one per margin, keyed
+	// "<label>#sp2", "#sp3", ... after the first (as .smooths() in fit.R).
 	for (size_t i = 0; i < plan.smooths.size(); i++)
 	{
 		const auto &sm = plan.smooths[i];
 		rows.push_back({"smooth", sm.phon, sm.r, "edf", m.smooth_terms[i].edf});
-		rows.push_back({"smooth", sm.phon, sm.r, "log10_sp", m.smooth_log_lambda[i]});
+		intptr_t off = m.smooth_lambda_offset((intptr_t) i);
+		for (intptr_t j = 0; j < m.smooth_terms[i].n_penalties; j++)
+		{
+			std::string suffix = j == 0 ? "" : "#sp" + std::to_string(j + 1);
+			rows.push_back({"smooth", sm.phon + suffix, sm.r + suffix, "log10_sp", m.smooth_log_lambda[off + j]});
+		}
 	}
 	if (m.family == "gaussian")
 		rows.push_back({"dispersion", "sd(residual)", "dispersion", "sigma", m.rse});
@@ -1671,12 +1696,16 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 			out += "# space dimension: a straight line for bs = \"cr\", a zero variance for bs = \"re\"),\n";
 			out += "# or the smoothing parameter is above 1e8. Any large value then gives the same fit,\n";
 			out += "# so the smoothing parameter is not identified and is not compared.\n";
+			out += "# A smooth with several smoothing parameters (te(), one per margin) has one row per\n";
+			out += "# parameter after the first, keyed \"<label>#sp2\", \"#sp3\", ..., with no EDF.\n";
 			out += ".smooths <- function(m) {\n";
-			out += "    lab <- vapply(m$smooth, function(s) s$label, \"\")\n";
-			out += "    edf <- vapply(m$smooth, function(s) sum(m$edf[s$first.para:s$last.para]), 0)\n";
-			out += "    sp <- vapply(m$smooth, function(s) log10(m$sp[[s$first.sp]]), 0)\n";
-			out += "    nsd <- vapply(m$smooth, function(s) as.numeric(s$null.space.dim), 0)\n";
-			out += "    data.frame(key = lab, edf = edf, log10_sp = sp, flat = edf - nsd < 0.01 | sp > 8)\n";
+			out += "    do.call(rbind, lapply(m$smooth, function(s) {\n";
+			out += "        sp <- log10(m$sp[s$first.sp:s$last.sp])\n";
+			out += "        edf <- sum(m$edf[s$first.para:s$last.para])\n";
+			out += "        key <- c(s$label, if (length(sp) > 1) paste0(s$label, \"#sp\", 2:length(sp)))\n";
+			out += "        flat <- edf - as.numeric(s$null.space.dim) < 0.01 | sp > 8\n";
+			out += "        data.frame(key = key, edf = c(edf, rep(NA, length(sp) - 1)), log10_sp = sp, flat = flat)\n";
+			out += "    }))\n";
 			out += "}\n\n";
 			out += "# A GAM fit has converged if both the coefficients (inner iteration) and the\n";
 			out += "# smoothing parameters (outer Newton iteration, or magic() for a Gaussian GCV fit) have.\n";
@@ -1937,7 +1966,7 @@ String r_export_blocker(const Model &model)
 		return "The smooth terms of this model do not match its formula. Refit it to export it to R.";
 	if (f.has_smooth_terms() && f.has_random_effects())
 		return "Models with both smooth terms and (1 | group) random effects cannot be exported to R.";
-	if (model.has_smooth_terms() && model.smooth_log_lambda.size() != model.smooth_terms.size())
+	if (model.has_smooth_terms() && model.smooth_log_lambda.size() != model.smooth_lambda_count())
 		return "This model was saved by an older version of Phonometrica that did not record its smoothing "
 		       "parameters. Refit it to export it to R.";
 

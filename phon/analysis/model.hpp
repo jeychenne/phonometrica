@@ -343,6 +343,12 @@ struct Model
 		double p_value = 1;    // approximate p-value
 		intptr_t col_start = 0; // 0-based starting column in X for this smooth's basis
 		intptr_t col_count = 0; // number of basis columns
+		intptr_t n_penalties = 1; // smoothing parameters (one per margin for te() and ti())
+
+		bool is_tensor() const { return basis == "te" || basis == "ti"; }
+
+		// Opening of the term's label: "te(" or "ti(" for a tensor product smooth, "s(" otherwise.
+		const char *label_head() const { return basis == "te" ? "te(" : basis == "ti" ? "ti(" : "s("; }
 
 		// Persisted basis state for prediction at new x-values.
 		// Populated by fit() and round-tripped through .phon-analysis. The
@@ -356,17 +362,33 @@ struct Model
 	};
 	Array<SmoothResult> smooth_terms;
 
-	// log10(λ) per penalty block, in the same order as the GCV inner loop
-	// (i.e. the order in which smooth_ranges were assembled — one entry per
-	// s() term, or one per by-level for by-factor smooths).  Empty for
+	// log10(λ) per penalty, in the same order as the GCV inner loop (i.e.
+	// the order in which smooth_ranges were assembled — one entry per s()
+	// term, or one per by-level for by-factor smooths, and within each,
+	// one per penalty: SmoothResult::n_penalties, one per margin for a
+	// te() term). The entries of smooth_terms[i] start at the sum of the
+	// n_penalties of the smooths before it (see smooth_lambda_offset). Empty for
 	// non-GAM models.  Populated by penalized_lm / penalized_glm at the end
 	// of the GCV search; preserved across save/load via the .phon-analysis
 	// serializer.
 	Array<double> smooth_log_lambda;
 
+	// Index in smooth_log_lambda of the first smoothing parameter of
+	// smooth_terms[i].
+	intptr_t smooth_lambda_offset(intptr_t i) const
+	{
+		intptr_t off = 0;
+		for (intptr_t j = 0; j < i && j < smooth_terms.size(); j++) off += smooth_terms[j].n_penalties;
+		return off;
+	}
+
+	// Total number of smoothing parameters (the expected size of smooth_log_lambda).
+	intptr_t smooth_lambda_count() const { return smooth_lambda_offset(smooth_terms.size()); }
+
 	// Smoothing-parameter selection criterion at the optimum: mgcv's
 	// m$gcv.ubre (the GCV score, or the negative REML log-likelihood, which
-	// includes the AR(1) log-determinant). NaN for non-GAM models; not
+	// includes the AR(1) log-determinant). NaN for non-GAM models and for
+	// UBRE fits (Poisson and binomial without REML; see penalized_glm); not
 	// serialised.
 	double smoothing_score = std::numeric_limits<double>::quiet_NaN();
 

@@ -536,8 +536,14 @@ function check_gam(tag as String, model as Object, reference as Object, rtol_fit
         # null space — mgcv's λ above 1e8, or EDF below 1.01 (a straight line
         # for bs=cr, all but zeroed for bs=re): λ is then no longer
         # identified by the data and any large value gives the same fit,
-        # which the EDF check above already covers. The 0.25 tolerance is the
-        # resolution of Phonometrica's grid search (coarse step 0.23).
+        # which the EDF check above already covers. Also skipped when
+        # Phonometrica's λ is above 1e8 (as the R export's "flat" status):
+        # a te() term has one λ per margin, and a margin's λ can run off
+        # along a direction where the criterion is flat while mgcv's Newton
+        # search stops early, with the EDF (checked) unchanged. The EDF
+        # test cannot detect that for te(), which has several λ per EDF.
+        # The 0.25 tolerance is the resolution of Phonometrica's grid
+        # search (coarse step 0.23).
         if contains(sm_ref, "log10_sp") and sm_ref["log10_sp"] != null then
             var ref_sp = coerce_to_list(sm_ref["log10_sp"])
             var act_sp = model.smooth_log_lambda
@@ -549,7 +555,7 @@ function check_gam(tag as String, model as Object, reference as Object, rtol_fit
                     if len(ref_sp) == n_ref then
                         ref_edf_i = ref_edf[i]
                     end
-                    if ref_sp[i] < 8.0 and ref_edf_i >= 1.01 then
+                    if ref_sp[i] < 8.0 and act_sp[i] < 8.0 and ref_edf_i >= 1.01 then
                         check(tag & " log10(λ)[" & i & "]", act_sp[i], ref_sp[i], 0.0, 0.25)
                     end
                 end

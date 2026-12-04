@@ -102,12 +102,24 @@ struct PredictResult
 // numeric random-slope covariate.
 struct SmoothTermKey
 {
-	String variable;            // covariate (x), or grouping factor (g) for "re"
+	String variable;            // covariate (x), or grouping factor (g) for "re";
+	                            // for te(), the margins joined with ',' ("x,z")
+	Array<String> margins;      // te(): the margin covariates; empty otherwise
 	String by;                  // by-variable name, empty if none
 	String level;               // by-factor level of this slice, empty otherwise
 	bool random_effect = false; // bs="re"
 
 	bool is_by_factor() const { return !by.empty() && !random_effect; }
+
+	// The numeric covariates of a spline smooth: the margins of a te(), the
+	// variable of an s(). (Not meaningful for random-effect smooths.)
+	Array<String> covariates() const
+	{
+		if (!margins.empty()) return margins;
+		Array<String> v;
+		v.append(variable);
+		return v;
+	}
 };
 
 SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);

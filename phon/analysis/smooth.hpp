@@ -54,8 +54,10 @@ namespace phonometrica::stats {
 // A constructed spline basis with its penalty matrix.
 //
 // After construction, the basis matrix B (n × k_eff) is ready to be appended to a fixed-effects
-// design matrix X. The penalty matrix S (k_eff × k_eff) is the wiggliness penalty to be used
-// in the penalized objective: -ℓ(β) + λ · β_s' S β_s.
+// design matrix X. The penalty matrices S[m] (k_eff × k_eff each) are the wiggliness penalties
+// to be used in the penalized objective: -ℓ(β) + Σ_m λ_m · β_s' S[m] β_s, each with its own
+// smoothing parameter. The one-dimensional bases ("cr", "re") have a single penalty; tensor
+// product smooths have one per margin, all acting on the same coefficients.
 //
 // The identifiability constraint (sum-to-zero over the fitting data) has already been absorbed,
 // so k_eff = k − 1 for "cr" (one degree of freedom lost to the constraint).
@@ -72,18 +74,19 @@ struct SmoothBasis
 	intptr_t null_dim;     // dimension of penalty null space (2 for "cr": intercept + slope)
 
 	Array<double> B;       // n × k_eff basis matrix (identifiability constraint absorbed)
-	Array<double> S;       // k_eff × k_eff penalty matrix (absorbed, NOT yet rescaled)
+	std::vector<Array<double>> S; // k_eff × k_eff penalty matrices (absorbed, NOT yet rescaled)
 	Array<double> knots;   // k knot positions
 
-	// Penalty rescaling factor, mgcv's scale.penalty = TRUE (smoothCon):
-	//   S_scale = ‖B_raw‖∞² / ‖S_raw‖₁
+	// Penalty rescaling factors, one per penalty in S: mgcv's
+	// scale.penalty = TRUE (smoothCon), which rescales each penalty S[m] by
+	//   S_scale[m] = ‖B_raw‖∞² / ‖S_raw[m]‖₁
 	// i.e. (max absolute row sum of the unconstrained basis over the fitting
 	// data)² over the max absolute column sum of the unconstrained penalty.
-	// The fitter multiplies S by this factor so that λ is on mgcv's scale and
-	// log10(λ) can be compared with log10(m$sp) directly. By-factor smooths
-	// share the factor of the full-data basis, as in mgcv. 1 for "re" bases,
-	// which mgcv does not rescale.
-	double S_scale = 1.0;
+	// The fitter multiplies S[m] by this factor so that λ is on mgcv's scale
+	// and log10(λ) can be compared with log10(m$sp) directly. By-factor
+	// smooths share the factors of the full-data basis, as in mgcv. 1 for
+	// "re" bases, which mgcv does not rescale.
+	std::vector<double> S_scale;
 
 	// Internal: k × k matrix F mapping knot values to second derivatives at knots.
 	// F[0,:] = F[k-1,:] = 0 (natural boundary conditions).
@@ -104,9 +107,27 @@ struct SmoothBasis
 	// Empty for non-"re" bases.
 	Array<String> levels;
 
+	// Margins of a tensor product smooth (type "te" or "ti"), in formula
+	// order: each is a "cr" basis carrying only what evaluation needs
+	// (variable, k, knots, F_deriv2, and for ti() its own constraint
+	// Z_absorb, k_i × (k_i − 1)). For te(), the tensor basis has k = Π k_i
+	// columns before the constraint, and Z_absorb (k × k_eff) applies the
+	// sum-to-zero constraint to the margins' row-wise Kronecker product. For
+	// ti(), the margins are centred instead and the product is not
+	// constrained (Z_absorb empty, k_eff = Π (k_i − 1)). Empty for
+	// one-dimensional bases.
+	std::vector<SmoothBasis> margins;
+
+	bool is_tensor() const { return type == "te" || type == "ti"; }
+
 	// Evaluate the constrained basis at new x-values (for prediction and plotting).
-	// Returns an n_new × k_eff matrix.
+	// Returns an n_new × k_eff matrix. One-dimensional bases only.
 	Array<double> predict(const std::vector<double> &x_new) const;
+
+	// Evaluate the constrained basis at new points given one vector of
+	// values per covariate (one for "cr", one per margin for "te", all of the
+	// same length n_new). Returns an n_new × k_eff matrix.
+	Array<double> predict(const std::vector<std::vector<double>> &x_new) const;
 };
 
 
@@ -123,6 +144,40 @@ struct SmoothBasis
 // \param k       basis dimension = number of knots (default 10, minimum 3)
 // \return a fully constructed SmoothBasis
 SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k = 10);
+
+
+// Construct a tensor product smooth ("te") of cubic regression spline
+// margins, as mgcv's te(x1, ..., xd, bs = "cr", k = c(k1, ..., kd))
+// (smooth.construct.tensor.smooth.spec, then smoothCon; Wood 2006,
+// Biometrics 62(4), and Wood 2017 §5.6.2).
+//
+// Each margin i is an unconstrained "cr" basis B_i (n × k_i) with penalty
+// S_i, knots at quantiles of x_i. ("cr" margins keep their own
+// parameterisation: mgcv marks them noterp, so te()'s np reparameterisation
+// does not apply.) The tensor basis is the row-wise Kronecker product
+//   X[r, :] = B_1[r, :] ⊗ ... ⊗ B_d[r, :]   (k = Π k_i columns),
+// with the last margin's index varying fastest, and there is one penalty
+// per margin,
+//   S̃_i = I_{k_1} ⊗ ... ⊗ S_i ⊗ ... ⊗ I_{k_d},
+// each with its own smoothing parameter: wiggliness along x_i, measured
+// at every value of the other covariates. The sum-to-zero constraint is
+// absorbed into X and every S̃_i as for "cr", and each penalty gets its own
+// mgcv scale.penalty factor (S_scale[i]).
+//
+// \param x  one vector of covariate values per margin (all of length n)
+// \param k  basis dimension per margin (each ≥ 3)
+SmoothBasis build_te_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k);
+
+
+// Construct a tensor product interaction ("ti"), as mgcv's
+// ti(x1, ..., xd, bs = "cr", k = c(k1, ..., kd)): as te(), except that
+// each margin is centred (sum-to-zero over the data, absorbed) before the
+// product and the product itself is not constrained. The term then
+// excludes the main effects of its variables (and, for three or more, the
+// lower-order interactions), so s(x) + s(z) + ti(x, z) decomposes a
+// surface into main effects and interaction, each with its own smoothing
+// parameters. k_eff = Π (k_i − 1).
+SmoothBasis build_ti_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k);
 
 
 // Construct a P-spline basis (Eilers & Marx 1996).

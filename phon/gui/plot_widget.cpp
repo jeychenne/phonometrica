@@ -24,6 +24,7 @@
 #include <map>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QImage>
 #include <QPainterPath>
 #include <QPrinter>
 #include <QSvgGenerator>
@@ -498,6 +499,11 @@ void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
 	m_eff_curves.clear();
 	m_eff_level_labels.clear();
 	m_eff_caption.clear();
+	m_surf_x.clear();
+	m_surf_y.clear();
+	m_surf_panels.clear();
+	m_surf_z_label.clear();
+	m_surf_show_colorbar = true;
 	m_ppc_points.clear();
 	m_density_curves.clear();
 	m_show_regression = false;
@@ -750,6 +756,29 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	m_ppc_points.clear();
 	m_show_regression = false;
 	m_show_density = false;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setSurfaceData(std::vector<double> x, std::vector<double> y,
+                                std::vector<SurfacePanel> panels,
+                                const QString &x_label, const QString &y_label,
+                                const QString &z_label, const QString &title,
+                                const QString &caption,
+                                bool show_colorbar)
+{
+	// Wipe the other modes' state first (as setEffectsPlotData does).
+	clear();
+	m_mode = Mode::Surface;
+	m_surf_x = std::move(x);
+	m_surf_y = std::move(y);
+	m_surf_panels = std::move(panels);
+	m_surf_z_label = z_label;
+	m_surf_show_colorbar = show_colorbar;
+	m_eff_caption = caption;
+	m_x_label = x_label;
+	m_y_label = y_label;
+	m_title = title;
 	m_cache_valid = false;
 	update();
 }
@@ -1324,6 +1353,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	case Mode::LinePlot:       renderLinePlot(p, left, top, pw, ph); break;
 	case Mode::PpcDiscrete:    renderPpcDiscrete(p, left, top, pw, ph); break;
 	case Mode::EffectsPlot:    renderEffectsPlot(p, left, top, pw, ph); break;
+	case Mode::Surface:        renderSurface(p, left, top, pw, ph); break;
 	case Mode::Facet:          renderFacetGrid(p, left, top, pw, ph); break;
 	default: break;
 	}
@@ -4163,6 +4193,317 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		p.drawText(QPointF(lx + swatch_w + 3, ly + swatch_h - 1),   bot_lbl);
 		break;
 	}
+	}
+}
+
+
+// ── Surface plot ─────────────────────────────────────────────────────
+
+namespace {
+
+// Viridis (matplotlib's perceptually uniform sequential map), piecewise
+// linear through nine anchors; t in [0, 1].
+QColor viridis(double t)
+{
+	static const int anchors[9][3] = {
+		{68, 1, 84}, {71, 44, 122}, {59, 81, 139}, {44, 113, 142}, {33, 144, 141},
+		{39, 173, 129}, {92, 200, 99}, {170, 220, 50}, {253, 231, 37}
+	};
+	if (!(t >= 0)) t = 0;
+	if (t > 1) t = 1;
+	double pos = t * 8.0;
+	int i = std::min(7, (int) std::floor(pos));
+	double f = pos - i;
+	auto mix = [&](int c) { return (int) std::lround(anchors[i][c] + f * (anchors[i + 1][c] - anchors[i][c])); };
+	return QColor(mix(0), mix(1), mix(2));
+}
+
+// Contour segments of the field z (nx × ny, z[j * nx + i] at (x[i], y[j]))
+// at `level`, by marching squares, appended to `out` in data coordinates.
+// A cell with a NaN corner is skipped; saddle cells are resolved with the
+// cell-centre average.
+void contour_segments(const std::vector<double> &x, const std::vector<double> &y,
+                      const std::vector<double> &z, double level,
+                      std::vector<QLineF> &out)
+{
+	size_t nx = x.size(), ny = y.size();
+	auto Z = [&](size_t i, size_t j) { return z[j * nx + i]; };
+	auto interp = [&](double xa, double ya, double za, double xb, double yb, double zb) {
+		double t = (level - za) / (zb - za);
+		return QPointF(xa + t * (xb - xa), ya + t * (yb - ya));
+	};
+	for (size_t j = 0; j + 1 < ny; j++)
+	{
+		for (size_t i = 0; i + 1 < nx; i++)
+		{
+			// Corners counter-clockwise: 0 (i, j), 1 (i+1, j), 2 (i+1, j+1), 3 (i, j+1).
+			double c[4] = { Z(i, j), Z(i + 1, j), Z(i + 1, j + 1), Z(i, j + 1) };
+			double cx[4] = { x[i], x[i + 1], x[i + 1], x[i] };
+			double cy[4] = { y[j], y[j], y[j + 1], y[j + 1] };
+			if (std::isnan(c[0]) || std::isnan(c[1]) || std::isnan(c[2]) || std::isnan(c[3])) continue;
+			int code = 0;
+			for (int k = 0; k < 4; k++) if (c[k] > level) code |= (1 << k);
+			if (code == 0 || code == 15) continue;
+			// Crossing points on the four edges (edge k joins corner k and k+1).
+			QPointF e[4];
+			bool has[4] = { false, false, false, false };
+			for (int k = 0; k < 4; k++)
+			{
+				int a = k, b = (k + 1) % 4;
+				if ((c[a] > level) != (c[b] > level)) {
+					e[k] = interp(cx[a], cy[a], c[a], cx[b], cy[b], c[b]);
+					has[k] = true;
+				}
+			}
+			std::vector<int> edges;
+			for (int k = 0; k < 4; k++) if (has[k]) edges.push_back(k);
+			if (edges.size() == 2)
+			{
+				out.emplace_back(e[edges[0]], e[edges[1]]);
+			}
+			else if (edges.size() == 4)
+			{
+				// Saddle: pair the edges according to the centre value.
+				double centre = 0.25 * (c[0] + c[1] + c[2] + c[3]);
+				bool centre_high = centre > level;
+				bool c0_high = c[0] > level;
+				if (centre_high == c0_high) {
+					out.emplace_back(e[0], e[1]);
+					out.emplace_back(e[2], e[3]);
+				} else {
+					out.emplace_back(e[3], e[0]);
+					out.emplace_back(e[1], e[2]);
+				}
+			}
+		}
+	}
+}
+
+} // anonymous namespace
+
+
+void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
+{
+	const size_t nx = m_surf_x.size(), ny = m_surf_y.size();
+	if (nx < 2 || ny < 2 || m_surf_panels.empty()) return;
+
+	// ── Shared colour scale and contour levels ──────────────────────
+	double zlo = 1e300, zhi = -1e300;
+	for (auto &panel : m_surf_panels)
+	{
+		for (double v : panel.z)
+		{
+			if (std::isnan(v)) continue;
+			zlo = std::min(zlo, v);
+			zhi = std::max(zhi, v);
+		}
+	}
+	if (zlo > zhi) return;   // all NaN
+	if (zhi <= zlo) { zlo -= 0.5; zhi += 0.5; }
+	double zrange = zhi - zlo;
+	double ztick = nice_tick(zrange);
+	if (zrange / ztick < 6) ztick /= 2;   // ~6–12 contour levels
+	std::vector<double> levels;
+	for (double v = std::ceil(zlo / ztick) * ztick; v < zhi; v += ztick)
+	{
+		if (std::abs(v) < ztick * 1e-9) v = 0;
+		if (v > zlo) levels.push_back(v);
+	}
+
+	QFont font;
+	font.setPixelSize(11);
+	p.setFont(font);
+	QFontMetrics fm(font);
+
+	// ── Colour bar geometry (right of the panels) ───────────────────
+	int bar_w = 14;
+	int colorbar_space = 0;
+	int tick_label_w = 0;
+	if (m_surf_show_colorbar)
+	{
+		for (double v : levels) tick_label_w = std::max(tick_label_w, fm.horizontalAdvance(QString::number(v, 'g', 4)));
+		colorbar_space = 12 + bar_w + 4 + tick_label_w + 6 + fm.height();
+	}
+	int area_w = pw - colorbar_space;
+	if (area_w < 60) area_w = pw;   // too narrow: give up the colour bar
+	bool draw_colorbar = m_surf_show_colorbar && area_w < pw;
+
+	// ── Caption and title ───────────────────────────────────────────
+	renderTitle(p, left, pw, top);
+	int caption_h = 0;
+	if (!m_eff_caption.isEmpty())
+	{
+		QFont capFont;
+		capFont.setPixelSize(10);
+		capFont.setItalic(true);
+		p.setFont(capFont);
+		p.setPen(QColor(110, 110, 110));
+		QFontMetrics cfm(capFont);
+		int cw = cfm.horizontalAdvance(m_eff_caption);
+		p.drawText(left + (area_w - cw) / 2, top + cfm.ascent() + 2, m_eff_caption);
+		caption_h = cfm.height() + 6;
+		p.setFont(font);
+	}
+
+	// ── Panel grid ──────────────────────────────────────────────────
+	int npanels = (int) m_surf_panels.size();
+	int ncols, nrows;
+	facet_layout(npanels, ncols, nrows, 0);
+	bool labelled = npanels > 1;
+	int label_h = labelled ? fm.height() + 2 : 0;
+	int gap_x = (ncols > 1) ? 52 : 0;            // room for the next panel's y tick labels
+	int gap_y = (nrows > 1) ? fm.height() + 14 : 0;  // room for this panel's x tick labels
+	int grid_top = top + caption_h;
+	int grid_h = (top + ph) - grid_top;
+	int cell_w = (area_w - (ncols - 1) * gap_x) / ncols;
+	int cell_h = (grid_h - (nrows - 1) * gap_y) / nrows - label_h;
+	if (cell_w < 20 || cell_h < 20) return;
+
+	const double xlo = m_surf_x.front(), xhi = m_surf_x.back();
+	const double ylo = m_surf_y.front(), yhi = m_surf_y.back();
+	const double xrange = (xhi > xlo) ? xhi - xlo : 1.0;
+	const double yrange = (yhi > ylo) ? yhi - ylo : 1.0;
+	const double xtick = nice_tick(xrange), ytick = nice_tick(yrange);
+
+	for (int k = 0; k < npanels; k++)
+	{
+		auto &panel = m_surf_panels[(size_t) k];
+		int col = k % ncols, row = k / ncols;
+		int cl = left + col * (cell_w + gap_x);
+		int ct = grid_top + row * (cell_h + label_h + gap_y) + label_h;
+		int cr = cl + cell_w, cb = ct + cell_h;
+		auto toX = [&](double v) { return cl + (v - xlo) / xrange * cell_w; };
+		auto toY = [&](double v) { return cb - (v - ylo) / yrange * cell_h; };
+
+		if (labelled)
+		{
+			QFont lf = font;
+			lf.setBold(true);
+			p.setFont(lf);
+			p.setPen(AXIS_COLOR);
+			QFontMetrics lfm(lf);
+			int lw = lfm.horizontalAdvance(panel.label);
+			p.drawText(cl + (cell_w - lw) / 2, ct - 4, panel.label);
+			p.setFont(font);
+		}
+
+		// Filled colour map: one pixel per grid point, drawn smoothly
+		// interpolated over a rectangle extended by half a grid step on each
+		// side, so that pixel centres fall on the grid points.
+		if (panel.z.size() == nx * ny)
+		{
+			QImage img((int) nx, (int) ny, QImage::Format_ARGB32);
+			for (size_t j = 0; j < ny; j++)
+			{
+				for (size_t i = 0; i < nx; i++)
+				{
+					double v = panel.z[j * nx + i];
+					QColor c = std::isnan(v) ? QColor(0, 0, 0, 0) : viridis((v - zlo) / (zhi - zlo));
+					img.setPixelColor((int) i, (int) (ny - 1 - j), c);
+				}
+			}
+			double hx = 0.5 * cell_w / (double) (nx - 1), hy = 0.5 * cell_h / (double) (ny - 1);
+			p.save();
+			p.setClipRect(cl, ct, cell_w, cell_h);
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.drawImage(QRectF(cl - hx, ct - hy, cell_w + 2 * hx, cell_h + 2 * hy), img);
+
+			// Contour lines.
+			p.setPen(QPen(QColor(20, 20, 20, 120), 0.9));
+			for (double level : levels)
+			{
+				std::vector<QLineF> segs;
+				contour_segments(m_surf_x, m_surf_y, panel.z, level, segs);
+				for (auto &sgm : segs)
+					p.drawLine(QPointF(toX(sgm.x1()), toY(sgm.y1())), QPointF(toX(sgm.x2()), toY(sgm.y2())));
+			}
+
+			// Observed data: small dots, where the surface is backed by data.
+			size_t nd = std::min(panel.data_x.size(), panel.data_y.size());
+			if (nd > 0)
+			{
+				double r = nd > 2000 ? 1.0 : 1.6;
+				p.setPen(Qt::NoPen);
+				p.setBrush(QColor(255, 255, 255, nd > 2000 ? 110 : 150));
+				for (size_t d = 0; d < nd; d++)
+				{
+					if (std::isnan(panel.data_x[d]) || std::isnan(panel.data_y[d])) continue;
+					p.drawEllipse(QPointF(toX(panel.data_x[d]), toY(panel.data_y[d])), r, r);
+				}
+				p.setBrush(Qt::NoBrush);
+			}
+			p.restore();
+		}
+
+		// Frame and ticks.
+		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setBrush(Qt::NoBrush);
+		p.drawRect(cl, ct, cell_w, cell_h);
+		for (double v = std::ceil(xlo / xtick) * xtick; v <= xhi + xtick * 1e-9; v += xtick)
+		{
+			double x = toX(v);
+			if (x < cl - 1 || x > cr + 1) continue;
+			p.drawLine(QPointF(x, cb), QPointF(x, cb + 4));
+			QString label = QString::number(std::abs(v) < xtick * 1e-9 ? 0.0 : v, 'g', 4);
+			int lw = fm.horizontalAdvance(label);
+			p.drawText(int(x) - lw / 2, cb + 4 + fm.ascent() + 2, label);
+		}
+		for (double v = std::ceil(ylo / ytick) * ytick; v <= yhi + ytick * 1e-9; v += ytick)
+		{
+			double y = toY(v);
+			if (y < ct - 1 || y > cb + 1) continue;
+			p.drawLine(QPointF(cl - 4, y), QPointF(cl, y));
+			QString label = QString::number(std::abs(v) < ytick * 1e-9 ? 0.0 : v, 'g', 4);
+			int lw = fm.horizontalAdvance(label);
+			p.drawText(cl - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		}
+	}
+
+	// ── Axis titles (shared) ────────────────────────────────────────
+	p.setPen(AXIS_COLOR);
+	{
+		int tw = fm.horizontalAdvance(m_x_label);
+		p.drawText(left + (area_w - tw) / 2, top + ph + MARGIN_BOTTOM - 4, m_x_label);
+	}
+	{
+		p.save(); p.translate(14, grid_top + grid_h / 2); p.rotate(-90);
+		int tw = fm.horizontalAdvance(m_y_label);
+		p.drawText(-tw / 2, 0, m_y_label);
+		p.restore();
+	}
+
+	// ── Colour bar ──────────────────────────────────────────────────
+	if (draw_colorbar)
+	{
+		int bx = left + area_w + 12;
+		int bt = grid_top + label_h, bb = top + ph;
+		int bh = bb - bt;
+		if (bh > 20)
+		{
+			QImage bar(1, 256, QImage::Format_ARGB32);
+			for (int i = 0; i < 256; i++) bar.setPixelColor(0, 255 - i, viridis(i / 255.0));
+			p.save();
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.drawImage(QRectF(bx, bt, bar_w, bh), bar);
+			p.restore();
+			p.setPen(QPen(AXIS_COLOR, 1));
+			p.setBrush(Qt::NoBrush);
+			p.drawRect(bx, bt, bar_w, bh);
+			// Ticks at the contour levels (every other one if crowded).
+			int step = (levels.size() > 1 && bh / (int) levels.size() < fm.height()) ? 2 : 1;
+			for (size_t i = 0; i < levels.size(); i += (size_t) step)
+			{
+				double y = bb - (levels[i] - zlo) / (zhi - zlo) * bh;
+				p.drawLine(QPointF(bx + bar_w, y), QPointF(bx + bar_w + 3, y));
+				p.drawText(bx + bar_w + 5, int(y) + fm.ascent() / 2 - 1, QString::number(levels[i], 'g', 4));
+			}
+			p.save();
+			p.translate(bx + bar_w + 5 + tick_label_w + 6 + fm.ascent(), bt + bh / 2);
+			p.rotate(-90);
+			int tw = fm.horizontalAdvance(m_surf_z_label);
+			p.drawText(-tw / 2, 0, m_surf_z_label);
+			p.restore();
+		}
 	}
 }
 

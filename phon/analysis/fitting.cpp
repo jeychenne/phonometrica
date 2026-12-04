@@ -759,7 +759,7 @@ GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
 // golden-section refinement around the best grid point. This estimate is
 // Phonometrica's own (it is not taken from mgcv or itsadug); the REML score
 // it minimises is mgcv's, with bam()'s AR(1) correction (see penalized_lm()).
-static double profile_ar_rho(const Array<double> &y, const Array<double> &X, const Array<double> &S,
+static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
                              intptr_t n_parametric, const std::vector<SmoothColumnRange> &ranges,
                              const Array<double> &off, const std::vector<intptr_t> &ar_starts,
                              FittingCallback progress)
@@ -768,7 +768,7 @@ static double profile_ar_rho(const Array<double> &y, const Array<double> &X, con
 	int step = 0;
 	const int total = 45;
 	auto score = [&](double r) {
-		double v = penalized_lm(y, X, S, n_parametric, ranges, nullptr, off, true, r, ar_starts).smoothing_score;
+		double v = penalized_lm(y, X, n_parametric, ranges, nullptr, off, true, r, ar_starts).smoothing_score;
 		if (progress) progress(std::min(++step, total), total);
 		return std::isfinite(v) ? v : 1e300;
 	};
@@ -931,20 +931,25 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		}
 	}
 
-	// Smooth term variables
+	// Smooth term variables (every margin of a te() term)
 	for (intptr_t i = 0; i < formula.smooth.size(); i++)
 	{
-		intptr_t scol = find_column(data, formula.smooth[i].variable);
-		if (scol < 0) {
-			throw error("Smooth variable '%' not found in data", formula.smooth[i].variable);
-		}
+		auto cov = formula.smooth[i].covariates();
 		bool found = false;
-		for (intptr_t c : all_col_indices)
+		for (intptr_t v = 0; v < cov.size(); v++)
 		{
-			if (c == scol) { found = true; break; }
-		}
-		if (!found) {
-			all_col_indices.push_back(scol);
+			intptr_t scol = find_column(data, cov[v]);
+			if (scol < 0) {
+				throw error("Smooth variable '%' not found in data", cov[v]);
+			}
+			found = false;
+			for (intptr_t c : all_col_indices)
+			{
+				if (c == scol) { found = true; break; }
+			}
+			if (!found) {
+				all_col_indices.push_back(scol);
+			}
 		}
 
 		// Also collect the by-variable if present.
@@ -1141,10 +1146,51 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 
 	if (formula.has_smooth_terms())
 	{
+		// A te() term contains the main effect of each of its variables (and
+		// every interaction among them), so another spline smooth of one of
+		// them would duplicate part of it and make the fit singular: an s()
+		// or te() sharing a variable, or a ti() all of whose variables are in
+		// the te(). (A ti() has no main effects, so s(x) + s(z) + ti(x, z) is
+		// fine, and so is ti(x, w) alongside te(x, z).) mgcv removes such
+		// overlaps (gam.side); Phonometrica does not, so refuse them.
+		auto contains = [](const Array<String> &vars, const String &v) {
+			for (intptr_t i = 0; i < vars.size(); i++) if (vars[i] == v) return true;
+			return false;
+		};
+		for (intptr_t i = 0; i < formula.smooth.size(); i++)
+		{
+			for (intptr_t j = 0; j < formula.smooth.size(); j++)
+			{
+				if (i == j) continue;
+				auto &a = formula.smooth[i], &b = formula.smooth[j];
+				if (a.basis != "te" || b.basis == "re" || (b.basis == "te" && j < i)) continue;
+				auto ca = a.covariates(), cb = b.covariates();
+				if (b.basis == "ti")
+				{
+					bool inside = true;
+					for (intptr_t v = 0; v < cb.size(); v++) inside = inside && contains(ca, cb[v]);
+					if (inside) {
+						throw error("Smooth terms % and % overlap: % already includes the interaction of its "
+						            "variables. Use % alone, or s() main effects with % instead",
+						            a.to_string(), b.to_string(), a.to_string(), a.to_string(), b.to_string());
+					}
+					continue;
+				}
+				for (intptr_t v = 0; v < cb.size(); v++) {
+					if (contains(ca, cb[v])) {
+						throw error("Smooth terms % and % both contain '%'. A te() term already includes the "
+						            "main effect of each of its variables: remove the other smooth of '%', or "
+						            "use ti() for the interaction",
+						            a.to_string(), b.to_string(), cb[v], cb[v]);
+					}
+				}
+			}
+		}
+
 		for (intptr_t si = 0; si < formula.smooth.size(); si++)
 		{
 			auto &st = formula.smooth[si];
-			intptr_t scol = find_column(data, st.variable);
+			intptr_t scol = st.is_tensor() ? -1 : find_column(data, st.variable);
 
 			if (st.basis == "re")
 			{
@@ -1200,23 +1246,48 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			}
 			else
 			{
-				// ── Spline basis (cr) ────────────────────────────────
-				// Find column and extract numeric values for complete rows.
-				if (!is_numeric_column(data, scol, rows)) {
-					throw error("Smooth variable '%' must be numeric", st.variable);
+				// ── Spline basis (cr), or tensor product of cr margins (te) ──
+				// Find the column(s) and extract numeric values for complete
+				// rows, then build the basis (shared knots for all levels).
+				SmoothBasis basis;
+				if (st.is_tensor())
+				{
+					std::vector<std::vector<double>> x_vals;
+					std::vector<intptr_t> ks;
+					for (intptr_t m = 0; m < st.margins.size(); m++)
+					{
+						intptr_t mcol = find_column(data, st.margins[m]);
+						if (mcol < 0) {
+							throw error("Smooth variable '%' not found in data", st.margins[m]);
+						}
+						if (!is_numeric_column(data, mcol, rows)) {
+							throw error("Smooth variable '%' must be numeric", st.margins[m]);
+						}
+						x_vals.push_back(extract_numeric(data, mcol, rows));
+						ks.push_back(st.margin_k[m]);
+					}
+					basis = (st.basis == "ti") ? build_ti_basis(x_vals, ks) : build_te_basis(x_vals, ks);
+					basis.variable = st.variable;
+					for (intptr_t m = 0; m < st.margins.size(); m++) {
+						basis.margins[(size_t) m].variable = st.margins[m];
+					}
 				}
-				auto x_vals = extract_numeric(data, scol, rows);
-
-				// Build the spline basis (shared knots for all levels).
-				auto basis = build_cr_basis(x_vals, st.k);
+				else
+				{
+					if (!is_numeric_column(data, scol, rows)) {
+						throw error("Smooth variable '%' must be numeric", st.variable);
+					}
+					auto x_vals = extract_numeric(data, scol, rows);
+					basis = build_cr_basis(x_vals, st.k);
+				}
 
 				if (st.has_by())
 				{
 					// Factor by-variable: create one masked slice per level.
 					intptr_t bcol = find_column(data, st.by);
 					if (is_numeric_column(data, bcol, rows)) {
-						throw error("By-variable '%' in s(%,by=%) must be categorical (got numeric)",
-						            st.by, st.variable, st.by);
+						throw error("By-variable '%' in % must be categorical (got numeric)",
+						            st.by, st.to_string());
 					}
 					auto levels = extract_levels(data, bcol, rows,
 					                              lookup_reference(st.by, reference_levels));
@@ -1274,21 +1345,27 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 
 		// ── scale.penalty (mgcv default scale.penalty=TRUE) ──────────
 		//
-		// Multiply each slice's S by the factor build_cr_basis computed the
-		// way mgcv's smoothCon() does: ‖B_raw‖∞² / ‖S_raw‖₁, on the raw
-		// full-data basis. log10(λ) is then on the same scale as mgcv's
-		// log10(m$sp). By-factor slices are copies of one basis and so share
-		// the factor, as in mgcv (the scale is fixed before the by-split).
-		// Random-effect smooths (bs="re") keep S_scale = 1: mgcv does not
-		// rescale them either (S.scale is 1 for "re" terms).
+		// Multiply each penalty S[m] of each slice by the factor the basis
+		// constructor computed the way mgcv's smoothCon() does:
+		// ‖B_raw‖∞² / ‖S_raw[m]‖₁, on the raw full-data basis. log10(λ) is
+		// then on the same scale as mgcv's log10(m$sp). By-factor slices are
+		// copies of one basis and so share the factors, as in mgcv (the scale
+		// is fixed before the by-split). Random-effect smooths (bs="re") keep
+		// S_scale = 1: mgcv does not rescale them either (S.scale is 1 for
+		// "re" terms).
 		for (auto &sl : smooth_slices)
 		{
 			auto &sb = sl.basis;
-			if (sb.type == "re" || sb.S_scale == 1.0) continue;
-			intptr_t Sn = sb.S.nrow();
-			for (intptr_t i = 0; i < Sn; i++) {
-				for (intptr_t j = 0; j < Sn; j++) {
-					sb.S(i, j) *= sb.S_scale;
+			if (sb.type == "re") continue;
+			for (size_t m = 0; m < sb.S.size(); m++)
+			{
+				double scale = (m < sb.S_scale.size()) ? sb.S_scale[m] : 1.0;
+				if (scale == 1.0) continue;
+				auto &Sm = sb.S[m];
+				for (intptr_t i = 0; i < Sm.nrow(); i++) {
+					for (intptr_t j = 0; j < Sm.ncol(); j++) {
+						Sm(i, j) *= scale;
+					}
 				}
 			}
 		}
@@ -1319,18 +1396,6 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			}
 		}
 
-		// Build augmented penalty: S_total (p_total × p_total).
-		Array<double> S_aug(p_total, p_total, 0.0);
-
-		for (auto &sl : smooth_slices)
-		{
-			for (intptr_t r = 0; r < sl.col_count; r++) {
-				for (intptr_t c = 0; c < sl.col_count; c++) {
-					S_aug(sl.col_start + r, sl.col_start + c) = sl.basis.S(r, c);
-				}
-			}
-		}
-
 		// Update coefficient names.
 		Array<String> aug_names;
 		for (intptr_t j = 0; j < dm.coef_names.size(); j++) {
@@ -1341,7 +1406,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			auto &st = formula.smooth[sl.smooth_index];
 			for (intptr_t j = 0; j < sl.col_count; j++)
 			{
-				String name("s(");
+				String name(st.head());
 				name.append(st.variable);
 				name.append(")");
 				if (!sl.level.empty()) {
@@ -1381,19 +1446,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	if (formula.has_smooth_terms())
 	{
 		// ── GAM path: penalized regression with GCV ──────────────
-		// Build the combined penalty from smooth_slices (already in S_aug above).
-		intptr_t p_total = dm.ncol;
-		Array<double> S_aug(p_total, p_total, 0.0);
-		for (auto &sl : smooth_slices)
-		{
-			for (intptr_t r = 0; r < sl.col_count; r++) {
-				for (intptr_t c = 0; c < sl.col_count; c++) {
-					S_aug(sl.col_start + r, sl.col_start + c) = sl.basis.S(r, c);
-				}
-			}
-		}
-
-		// Build smooth column range descriptors.
+		// Build smooth column range descriptors, with their (rescaled) penalties.
 		std::vector<SmoothColumnRange> ranges;
 		for (auto &sl : smooth_slices)
 		{
@@ -1409,7 +1462,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				scr.variable.append(sl.level);
 			}
 			scr.basis = st.basis;
-			scr.k = st.k;
+			scr.k = st.is_tensor() ? sl.basis.k : st.k;   // te(), ti(): Π k_i
+			scr.penalties = sl.basis.S;
 			ranges.push_back(std::move(scr));
 		}
 
@@ -1422,8 +1476,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		{
 			double rho = ar ? ar->rho : 0.0;
 			if (ar && ar->estimate)
-				rho = profile_ar_rho(dm.y, dm.X, S_aug, n_parametric, ranges, off, ar_starts, progress);
-			model = penalized_lm(dm.y, dm.X, S_aug, n_parametric, ranges, progress, off, reml, rho, ar_starts);
+				rho = profile_ar_rho(dm.y, dm.X, n_parametric, ranges, off, ar_starts, progress);
+			model = penalized_lm(dm.y, dm.X, n_parametric, ranges, progress, off, reml, rho, ar_starts);
 			if (ar)
 			{
 				model.ar = *ar;
@@ -1436,7 +1490,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		else
 		{
 			auto fam = Family::from_name(family);
-			model = penalized_glm(dm.y, dm.X, S_aug, fam, n_parametric, ranges, progress, max_iter, off, reml);
+			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, reml);
 		}
 
 		// Persist per-smooth basis state on the returned model so predict()
@@ -1453,7 +1507,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			{
 				SmoothBasis &sb = smooth_slices[i].basis;
 				sb.B = Array<double>();   // training-only, drop for storage
-				sb.S = Array<double>();   // penalty, not needed at predict
+				sb.S.clear();             // penalties, not needed at predict
 				model.smooth_terms[i].basis_data = std::move(sb);
 			}
 		}

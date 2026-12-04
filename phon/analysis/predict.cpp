@@ -459,7 +459,9 @@ static bool parse_numeric_cell(const String &cell, double &value, String &row_er
 // an older save) or if a new-data cell can't be used.
 //
 // Three kinds of blocks, mirroring fitting.cpp and mgcv's Predict.matrix:
-//   - plain smooth s(x): the constrained cr basis evaluated at x.
+//   - plain smooth s(x): the constrained cr basis evaluated at x; for a
+//     tensor product smooth te(x, z), the constrained tensor basis evaluated
+//     at the row's (x, z).
 //   - by-factor slice of s(x, by=f): the same full-data basis (shared
 //     constraint, as in mgcv) evaluated at x when the row's f equals the
 //     slice level, zeros otherwise. A value of f matching none of the
@@ -569,14 +571,20 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 			}
 		}
 
-		intptr_t xcol;
-		if (!column_of(key.variable, xcol)) return false;
-		double xv = 0;
-		if (!parse_numeric_cell(newdata.get_cell(row, xcol), xv, row_error, "smooth predictor"))
-			return false;
+		// The covariate values of this row: x for s(x), one per margin for te().
+		auto cov = key.covariates();
+		std::vector<std::vector<double>> x_new;
+		for (intptr_t c = 0; c < cov.size(); c++)
+		{
+			intptr_t xcol;
+			if (!column_of(cov[c], xcol)) return false;
+			double xv = 0;
+			if (!parse_numeric_cell(newdata.get_cell(row, xcol), xv, row_error, "smooth predictor"))
+				return false;
+			x_new.push_back({ xv });
+		}
 
-		// Evaluate the basis at this single x.
-		std::vector<double> x_new = { xv };
+		// Evaluate the basis at this single point.
 		Array<double> B_row = bd.predict(x_new);   // shape 1 × k_eff
 		// k_eff should equal sm.col_count.
 		intptr_t k_eff = sm.col_count;
@@ -855,6 +863,20 @@ SmoothTermKey smooth_term_key(const Model::SmoothResult &sm)
 			key.level = String(sm.variable.data() + pos + 1, (intptr_t) sm.variable.size() - pos - 1);
 		}
 	}
+	if (sm.is_tensor())
+	{
+		// fitting.cpp labels a te() term with its margins joined by ','.
+		intptr_t start = 0, n = key.variable.size();
+		const char *p = key.variable.data();
+		for (intptr_t i = 0; i <= n; i++)
+		{
+			if (i == n || p[i] == ',')
+			{
+				key.margins.append(String(p + start, i - start));
+				start = i + 1;
+			}
+		}
+	}
 	return key;
 }
 
@@ -1060,12 +1082,15 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		if (st.basis == "re" && (opts.re_smooths == "none"
 		    || (opts.re_smooths != "all" && opts.re_smooths != st.variable)))
 			continue; // excluded: its columns are not needed
-		if (require_col(formula.smooth[i].variable) < 0) {
-			out.error = String::format(
-				"predict(): newdata is missing required column '%s' (smooth)",
-				std::string(formula.smooth[i].variable.data(),
-				            formula.smooth[i].variable.size()).c_str());
-			return out;
+		auto cov = st.covariates();
+		for (intptr_t c = 0; c < cov.size(); c++)
+		{
+			if (require_col(cov[c]) < 0) {
+				out.error = String::format(
+					"predict(): newdata is missing required column '%s' (smooth)",
+					std::string(cov[c].data(), cov[c].size()).c_str());
+				return out;
+			}
 		}
 		auto &by = formula.smooth[i].by;
 		if (!by.empty() && require_col(by) < 0) {
