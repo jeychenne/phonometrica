@@ -28,7 +28,10 @@
 #include <QSettings>
 #include <QMessageBox>
 #include <QFileInfo>
+#include <QGroupBox>
+#include <QToolButton>
 #include <phon/gui/transcribe_dialog.hpp>
+#include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 
 namespace phonometrica {
@@ -92,6 +95,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	m_browse_button = new QPushButton(tr("Browse..."), this);
 	model_row->addWidget(m_model_edit);
 	model_row->addWidget(m_browse_button);
+	model_row->addWidget(makeHelpButton(tr("Help on choosing a model"), QStringLiteral("speech#transcribe-audio")));
 	form->addRow(tr("Model:"), model_row);
 	connect(m_browse_button, &QPushButton::clicked, this, &TranscribeDialog::onBrowseModel);
 
@@ -120,6 +124,41 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	form->addRow(tr("Layer name:"), m_layer_edit);
 
 	layout->addLayout(form);
+
+	// --- Pause detection (settings shared with the Find silences dialog) ---
+	m_pauses_group = new QGroupBox(tr("Detect pauses"), this);
+	m_pauses_group->setCheckable(true);
+	m_pauses_group->setToolTip(
+		tr("Find the stretches of speech between pauses. With the speech detection (Silero) method, "
+		   "only those are passed to whisper, which reduces text invented during pauses."));
+	auto *pauses_layout = new QVBoxLayout(m_pauses_group);
+
+	m_split_at_pauses_check = new QCheckBox(tr("Split transcription at pauses"), m_pauses_group);
+	m_split_at_pauses_check->setToolTip(
+		tr("Give the transcription one interval per stretch of speech between two pauses (one "
+		   "word per interval for a word list). When unchecked, intervals follow whisper's own "
+		   "segments, which often run over several pauses."));
+	auto *split_row = new QHBoxLayout;
+	split_row->addWidget(m_split_at_pauses_check);
+	split_row->addStretch(1);
+	split_row->addWidget(makeHelpButton(tr("Help on transcription and pauses"), QStringLiteral("speech#transcribe-pauses")));
+	pauses_layout->addLayout(split_row);
+
+	auto *pause_layer_row = new QHBoxLayout;
+	m_pause_layer_check = new QCheckBox(tr("Add a speech/silence layer named"), m_pauses_group);
+	m_pause_layer_check->setToolTip(
+		tr("Add a second layer marking the stretches of speech and the pauses, labelled with the "
+		   "speech and silence labels below."));
+	m_pause_layer_edit = new QLineEdit(m_pauses_group);
+	pause_layer_row->addWidget(m_pause_layer_check);
+	pause_layer_row->addWidget(m_pause_layer_edit, 1);
+	pauses_layout->addLayout(pause_layer_row);
+	connect(m_pause_layer_check, &QCheckBox::toggled, m_pause_layer_edit, &QLineEdit::setEnabled);
+
+	m_detection = new PauseDetectionWidget(m_pauses_group);
+	pauses_layout->addWidget(m_detection);
+
+	layout->addWidget(m_pauses_group);
 
 	// --- Info line ---
 	auto *info = new QLabel(tr("The selected audio will be transcribed to an interval layer in a new annotation.\n"
@@ -150,6 +189,16 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 				tr("The selected model file does not exist:\n%1").arg(m_model_edit->text()));
 			return;
 		}
+		if (m_pauses_group->isChecked() && !m_detection->validate(this))
+			return;
+		if (m_pauses_group->isChecked() && m_pause_layer_check->isChecked() &&
+		    m_pause_layer_edit->text().trimmed() == m_layer_edit->text().trimmed())
+		{
+			QMessageBox::warning(this, tr("Transcribe"),
+				tr("The transcription layer and the speech/silence layer must have different names."));
+			return;
+		}
+		saveSettings();
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -164,6 +213,27 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto saved_lang = settings.value("transcribe/language", "auto").toString();
 	int idx = m_language_combo->findData(saved_lang);
 	m_language_combo->setCurrentIndex(idx >= 0 ? idx : 0);
+
+	// "transcribe/vad" was the setting's name when only Silero was available.
+	m_pauses_group->setChecked(settings.value("transcribe/detect_pauses",
+	                                          settings.value("transcribe/vad", false)).toBool());
+	m_split_at_pauses_check->setChecked(settings.value("transcribe/split_at_pauses", true).toBool());
+	m_pause_layer_check->setChecked(settings.value("transcribe/pause_layer",
+	                                               settings.value("transcribe/vad_speech_layer", true)).toBool());
+	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
+	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
+}
+
+QToolButton *TranscribeDialog::makeHelpButton(const QString &tooltip, const QString &page)
+{
+	auto *button = new QToolButton(this);
+	button->setIcon(QIcon(":/icons/circle-help.svg"));
+	button->setToolTip(tooltip);
+	button->setAutoRaise(true);
+	connect(button, &QToolButton::clicked, this, [this, page]() {
+		HelpBrowser::showPage(page, this);
+	});
+	return button;
 }
 
 void TranscribeDialog::onBrowseModel()
@@ -185,6 +255,18 @@ Handle<Sound> TranscribeDialog::sound() const
 	return m_sounds[idx];
 }
 
+void TranscribeDialog::saveSettings() const
+{
+	QSettings settings;
+	settings.setValue("transcribe/model_path",       m_model_edit->text());
+	settings.setValue("transcribe/language",         m_language_combo->currentData().toString());
+	settings.setValue("transcribe/detect_pauses",    m_pauses_group->isChecked());
+	settings.setValue("transcribe/split_at_pauses",  m_split_at_pauses_check->isChecked());
+	settings.setValue("transcribe/pause_layer",      m_pause_layer_check->isChecked());
+	settings.setValue("transcribe/pause_layer_name", m_pause_layer_edit->text());
+	m_detection->save();
+}
+
 Transcriber::Options TranscribeDialog::options() const
 {
 	Transcriber::Options opts;
@@ -199,10 +281,14 @@ Transcriber::Options TranscribeDialog::options() const
 	if (label.isEmpty()) label = QStringLiteral("transcription");
 	opts.layer_label = String(label.toUtf8().constData());
 
-	// Persist the choices for next time.
-	QSettings settings;
-	settings.setValue("transcribe/model_path", model_path);
-	settings.setValue("transcribe/language",   lang);
+	opts.detect_pauses   = m_pauses_group->isChecked();
+	opts.pauses          = m_detection->options();
+	opts.split_at_pauses = m_split_at_pauses_check->isChecked();
+	opts.pause_layer     = m_pause_layer_check->isChecked();
+
+	auto pause_label = m_pause_layer_edit->text().trimmed();
+	if (pause_label.isEmpty()) pause_label = QStringLiteral("pauses");
+	opts.pause_layer_label = String(pause_label.toUtf8().constData());
 
 	return opts;
 }

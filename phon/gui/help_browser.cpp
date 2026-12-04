@@ -21,6 +21,8 @@
 
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QObject>
@@ -84,18 +86,27 @@ void HelpBrowser::showPage(const QString &anchor, QWidget *parent)
 	// Accept either "sound" or "sound.html" from callers — normalise so we never
 	// produce something like "sound.html.html". An empty anchor means the index
 	// landing page.
+	// "page#section": split off the section.
+	QString page_name = anchor;
+	QString fragment;
+	if (auto hash = anchor.indexOf(QLatin1Char('#')); hash >= 0)
+	{
+		page_name = anchor.left(hash);
+		fragment = anchor.mid(hash + 1);
+	}
+
 	QString page;
-	if (anchor.isEmpty())
+	if (page_name.isEmpty())
 	{
 		page = QStringLiteral("index.html");
 	}
-	else if (anchor.endsWith(QLatin1String(".html"), Qt::CaseInsensitive))
+	else if (page_name.endsWith(QLatin1String(".html"), Qt::CaseInsensitive))
 	{
-		page = anchor;
+		page = page_name;
 	}
 	else
 	{
-		page = anchor + QStringLiteral(".html");
+		page = page_name + QStringLiteral(".html");
 	}
 
 	QString fullPath = root + QLatin1Char('/') + page;
@@ -118,7 +129,29 @@ void HelpBrowser::showPage(const QString &anchor, QWidget *parent)
 		}
 	}
 
-	const QUrl url = QUrl::fromLocalFile(fi.canonicalFilePath());
+	QUrl url = QUrl::fromLocalFile(fi.canonicalFilePath());
+
+	// Desktop launchers (xdg-open, Windows' ShellExecute) often drop the "#section" part of a
+	// file:// URL. Open a small page that redirects to the section instead.
+	if (!fragment.isEmpty() && fullPath.endsWith(page))
+	{
+		url.setFragment(fragment);
+		const QString target = url.toString(QUrl::FullyEncoded).toHtmlEscaped();
+		const QString redirect = QDir::temp().filePath(QStringLiteral("phonometrica-help.html"));
+
+		QFile file(redirect);
+		if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		{
+			file.write(QStringLiteral(
+				"<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+				"<meta http-equiv=\"refresh\" content=\"0; url=%1\">"
+				"<script>window.location.replace(\"%1\");</script></head>"
+				"<body><a href=\"%1\">%1</a></body></html>").arg(target).toUtf8());
+			file.close();
+			url = QUrl::fromLocalFile(redirect);
+		}
+	}
+
 	if (!QDesktopServices::openUrl(url))
 	{
 		QMessageBox::warning(parent, QObject::tr("Help"),

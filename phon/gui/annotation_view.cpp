@@ -22,6 +22,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QInputDialog>
+#include <QFileInfo>
 #include <phon/gui/file_dialog.hpp>
 #include <QVBoxLayout>
 #include <QShortcut>
@@ -29,6 +30,7 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/new_layer_dialog.hpp>
+#include <phon/gui/fill_layer_dialog.hpp>
 #include <phon/gui/layer_visibility_dialog.hpp>
 #include <phon/gui/bookmark_editor.hpp>
 #include <phon/application/bookmark.hpp>
@@ -75,10 +77,27 @@ bool AnnotationView::save()
 	if (!m_annot->content_modified())
 		return true;
 
-	if (!m_annot->has_path())
+	// An annotation created in memory (e.g. by "Find silences" or "Transcribe audio") has no
+	// path yet: ask for one, and add the annotation to the project once it is saved.
+	const bool firstSave = !m_annot->has_path();
+
+	if (firstSave)
 	{
+		// Suggest the name and folder of the sound the annotation is bound to.
+		QString suggested, directory;
+		if (m_annot->has_sound())
+		{
+			auto &sound_path = m_annot->sound()->path();
+			QFileInfo sound_info(QString::fromUtf8(sound_path.data(), int(sound_path.size())));
+			suggested = sound_info.completeBaseName();
+			if (!suggested.isEmpty())
+				suggested.append(".phon-annot");
+			if (sound_info.absoluteDir().exists())
+				directory = sound_info.absolutePath();
+		}
+
 		auto path = getSaveFileName(this, tr("Save annotation..."),
-			tr("Annotation (*.phon-annot)"));
+			tr("Annotation (*.phon-annot)"), suggested, directory);
 		if (path.isEmpty())
 			return false;
 		if (!path.endsWith(".phon-annot"))
@@ -87,6 +106,23 @@ bool AnnotationView::save()
 	}
 
 	m_annot->save();
+
+	if (firstSave)
+	{
+		auto *project = Project::get();
+		const auto &path = m_annot->path();
+
+		// If the user saved over a file that is already in the project, keep the existing
+		// entry rather than registering a second document for the same path.
+		if (project->files().find(path) == project->files().end())
+		{
+			project->corpus()->append(handle_cast<Element>(m_annot), true);
+			project->register_file(path, handle_cast<Document>(m_annot));
+			project->modify();
+			emit addedToProject();
+		}
+	}
+
 	emit titleChanged(label());
 	return true;
 }
@@ -141,6 +177,8 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Duplicate selected layer"), this, &AnnotationView::onDuplicateLayer);
 	layer_menu->addAction(tr("Rename selected layer"), this, &AnnotationView::onRenameLayer);
 	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
+	layer_menu->addSeparator();
+	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
 
 	auto *layer_action = new QAction(QIcon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
@@ -479,6 +517,66 @@ void AnnotationView::onRenameLayer()
 			current, String(name.toUtf8().constData()));
 		submit(std::move(cmd));
 	}
+}
+
+void AnnotationView::onFillLayer()
+{
+	int index = focusedLayerIndex();
+	if (index < 0)
+	{
+		// With a single interval layer there is no ambiguity.
+		if (m_annot->layer_count() == 1)
+			index = 0;
+		else
+		{
+			QMessageBox::warning(this, tr("Fill intervals from text"),
+				tr("Click on the layer you want to fill first."));
+			return;
+		}
+	}
+
+	showFillLayerDialog(index);
+}
+
+void AnnotationView::showFillLayerDialog(intptr_t layer_index, const QString &text_file)
+{
+	const auto &layer = m_annot->mutable_layer(layer_index);
+	if (layer.has_instants)
+	{
+		QMessageBox::warning(this, tr("Fill intervals from text"),
+			tr("Layer \"%1\" contains instants, not intervals.")
+				.arg(QString::fromUtf8(layer.label.data(), int(layer.label.size()))));
+		return;
+	}
+
+	FillLayerDialog dlg(this, layer, text_file, [this, layer_index](double start, double end) {
+		openSelection(layer_index, start, end);
+	});
+
+	if (dlg.exec() == QDialog::Accepted)
+		fillLayer(layer_index, dlg.eventIndices(), dlg.texts());
+}
+
+void AnnotationView::fillLayer(intptr_t layer_index, const Array<intptr_t> &event_indices, const Array<String> &texts)
+{
+	if (event_indices.empty())
+		return;
+
+	const auto &layer = m_annot->mutable_layer(layer_index);
+	Array<String> old_texts;
+	for (auto i : event_indices)
+		old_texts.append(layer.events[i].text);
+
+	submit(std::make_unique<FillLayerCommand>(this, layer_index, event_indices, std::move(old_texts), texts));
+}
+
+void AnnotationView::doSetEventTexts(intptr_t layer_index, const Array<intptr_t> &event_indices, const Array<String> &texts)
+{
+	for (intptr_t k = 0; k < event_indices.size() && k < texts.size(); k++)
+		m_annot->set_event_text(layer_index, event_indices[k], texts[k]);
+
+	refreshLayer(layer_index);
+	onLayerModified();
 }
 
 void AnnotationView::onClearLayer()

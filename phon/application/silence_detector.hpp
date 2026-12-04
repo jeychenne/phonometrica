@@ -50,7 +50,7 @@ public:
 		// Minimum duration of a silent region (seconds). Silences shorter than this
 		// are absorbed back into surrounding speech. Acts as hangover to avoid splitting
 		// on plosive closures and short intra-word gaps.
-		double min_silence_duration = 0.7;
+		double min_silence_duration = 0.2;
 
 		// Minimum duration of a speech region (seconds). Isolated speech runs shorter
 		// than this are treated as noise (clicks, taps) and discarded.

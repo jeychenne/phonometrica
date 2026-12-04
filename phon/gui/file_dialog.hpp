@@ -113,12 +113,14 @@ inline QStringList getOpenFileNames(QWidget *parent,
 // defaultName – optional filename suggestion (leaf name only), e.g. "untitled.phon"
 //               Combined with lastDirectory() so the dialog opens in the right
 //               folder and pre-fills the filename.
+// directory   – optional folder to open the dialog in, instead of lastDirectory()
 inline QString getSaveFileName(QWidget *parent,
                                const QString &caption,
                                const QString &filter = QString(),
-                               const QString &defaultName = QString())
+                               const QString &defaultName = QString(),
+                               const QString &directory = QString())
 {
-    QString dir = lastDirectory();
+    QString dir = directory.isEmpty() ? lastDirectory() : directory;
     QString startPath;
     if (!defaultName.isEmpty())
         startPath = dir.isEmpty() ? defaultName : dir + QLatin1Char('/') + defaultName;

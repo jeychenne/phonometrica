@@ -48,6 +48,10 @@ void TranscriptionWorker::run()
 				return !m_cancel.load(std::memory_order_relaxed);
 			});
 
+		m_stats = transcriber.last_stats();
+		m_has_pause_layer = transcriber.has_pause_layer();
+		if (m_has_pause_layer)
+			m_pause_layer = transcriber.pause_layer();
 		m_succeeded = true;
 	}
 	catch (std::exception &e)

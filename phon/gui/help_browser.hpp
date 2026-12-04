@@ -43,6 +43,8 @@ public:
 	// Open the help page identified by `anchor` in the user's default browser.
 	// `anchor` is a Sphinx page name relative to the doc root, without extension.
 	// Examples: "sound", "scripting/index", "intro/install".
+	// A section of a page can be given after '#', e.g. "speech#fill-intervals" (the id of a
+	// Sphinx label or section title).
 	// An empty anchor opens the top-level index page.
 	// `parent` is used only as the parent of the warning dialog shown when the
 	// documentation cannot be located on disk.

@@ -28,8 +28,11 @@
 #include <QLineEdit>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QGroupBox>
+#include <QToolButton>
 #include <phon/application/sound.hpp>
 #include <phon/application/transcriber.hpp>
+#include <phon/gui/pause_detection_widget.hpp>
 
 namespace phonometrica {
 
@@ -60,6 +63,18 @@ private:
 	QPushButton *m_browse_button;
 	QComboBox *m_language_combo;
 	QLineEdit *m_layer_edit;
+
+	// Pause detection.
+	QGroupBox *m_pauses_group;
+	QCheckBox *m_split_at_pauses_check;
+	QCheckBox *m_pause_layer_check;
+	QLineEdit *m_pause_layer_edit;
+	PauseDetectionWidget *m_detection;
+
+	void saveSettings() const;
+
+	// A "?" button opening the given section of the documentation.
+	QToolButton *makeHelpButton(const QString &tooltip, const QString &page);
 
 	Array<Handle<Sound>> m_sounds;
 };

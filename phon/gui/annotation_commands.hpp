@@ -24,6 +24,7 @@
 
 #include <phon/gui/command.hpp>
 #include <phon/string.hpp>
+#include <phon/array.hpp>
 
 namespace phonometrica {
 
@@ -228,6 +229,36 @@ private:
 	intptr_t m_layer_index;
 	String m_old_name;
 	String m_new_name;
+};
+
+
+// ─────────────────────────────────────────────────
+//  FillLayerCommand
+// ─────────────────────────────────────────────────
+
+// Set the text of many events of a layer at once (e.g. "Fill intervals from text"), as a
+// single undoable step.
+class FillLayerCommand : public Command
+{
+public:
+
+	FillLayerCommand(AnnotationView *view, intptr_t layer_index, Array<intptr_t> event_indices,
+	                 Array<String> old_texts, Array<String> new_texts) :
+		m_view(view), m_layer_index(layer_index), m_event_indices(std::move(event_indices)),
+		m_old_texts(std::move(old_texts)), m_new_texts(std::move(new_texts)) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return "Fill intervals"; }
+
+private:
+
+	AnnotationView *m_view;
+	intptr_t m_layer_index;
+	Array<intptr_t> m_event_indices; // 0-based
+	Array<String> m_old_texts;
+	Array<String> m_new_texts;
 };
 
 

@@ -604,6 +604,36 @@ if(WITH_GUI)
         message(STATUS "Documentation will be built and bundled (using ${SPHINX_DESC})")
     endif()
 
+    # ---------------------------------------------------------------------------------
+    # Silero VAD model for the Transcribe dialog's optional "skip silences" mode.
+    # Deployed like the docs: next to the binary (build tree / Windows, picked up by
+    # Inno Setup), into Contents/Resources on macOS, and <prefix>/share on Linux.
+    # TranscribeDialog::findVadModel() searches the same places.
+    # ---------------------------------------------------------------------------------
+    if(WITH_WHISPER)
+        set(PHON_VAD_MODEL_FILE "ggml-silero-v6.2.0.bin")
+        set(PHON_VAD_MODEL_SRC "${CMAKE_SOURCE_DIR}/phon/third_party/whisper/models/${PHON_VAD_MODEL_FILE}")
+
+        if(APPLE)
+            set(VAD_DEPLOY_DIR "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/models")
+        else()
+            set(VAD_DEPLOY_DIR "$<TARGET_FILE_DIR:${PROJECT_NAME}>/models")
+        endif()
+
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${VAD_DEPLOY_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PHON_VAD_MODEL_SRC}" "${VAD_DEPLOY_DIR}/"
+            COMMENT "Copying VAD model alongside the binary..."
+            VERBATIM
+        )
+
+        if(UNIX AND NOT APPLE)
+            include(GNUInstallDirs)
+            install(FILES "${PHON_VAD_MODEL_SRC}"
+                    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/phonometrica/models")
+        endif()
+    endif()
+
 endif()
 
 if(WIN32)

@@ -26,7 +26,13 @@
 #include <QDialogButtonBox>
 #include <QSettings>
 #include <QMessageBox>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QToolButton>
+#include <QFileInfo>
 #include <phon/gui/find_silences_dialog.hpp>
+#include <phon/gui/file_dialog.hpp>
+#include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 
 namespace phonometrica {
@@ -57,73 +63,40 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 
 	layout->addLayout(top_form);
 
-	// --- Detection parameters ---
-	auto *params_group = new QGroupBox(tr("Detection parameters"), this);
-	auto *params_form = new QFormLayout(params_group);
+	// --- Detection settings (shared with the Transcribe dialog) ---
+	auto *detection_group = new QGroupBox(tr("Pause detection"), this);
+	auto *detection_layout = new QVBoxLayout(detection_group);
+	m_detection = new PauseDetectionWidget(detection_group);
+	detection_layout->addWidget(m_detection);
+	layout->addWidget(detection_group);
 
-	m_silence_threshold_spin = new QDoubleSpinBox(params_group);
-	m_silence_threshold_spin->setRange(-60.0, 0.0);
-	m_silence_threshold_spin->setDecimals(1);
-	m_silence_threshold_spin->setSingleStep(1.0);
-	m_silence_threshold_spin->setSuffix(tr(" dB"));
-	m_silence_threshold_spin->setValue(-25.0);
-	m_silence_threshold_spin->setToolTip(
-		tr("Level below the peak short-term power at or below which a frame is considered silent. "
-		   "Lower (more negative) values are more lenient — more audio counts as speech."));
-	params_form->addRow(tr("Silence threshold:"), m_silence_threshold_spin);
+	// --- Optional text to fill the speech intervals with ---
+	auto *fill_group = new QGroupBox(tr("Fill speech intervals (optional)"), this);
+	auto *fill_layout = new QVBoxLayout(fill_group);
+	auto *fill_row = new QHBoxLayout;
+	m_fill_edit = new QLineEdit(fill_group);
+	m_fill_edit->setPlaceholderText(tr("Text file with one word or sentence per line"));
+	m_fill_edit->setClearButtonEnabled(true);
+	auto *fill_browse = new QPushButton(tr("Browse..."), fill_group);
+	auto *fill_help = new QToolButton(fill_group);
+	fill_help->setIcon(QIcon(":/icons/circle-help.svg"));
+	fill_help->setToolTip(tr("Each line of the file goes into the next speech interval. Click for help."));
+	fill_help->setAutoRaise(true);
+	fill_row->addWidget(m_fill_edit);
+	fill_row->addWidget(fill_browse);
+	fill_row->addWidget(fill_help);
+	fill_layout->addLayout(fill_row);
+	layout->addWidget(fill_group);
 
-	m_min_silence_spin = new QDoubleSpinBox(params_group);
-	m_min_silence_spin->setRange(0.05, 5.0);
-	m_min_silence_spin->setDecimals(2);
-	m_min_silence_spin->setSingleStep(0.05);
-	m_min_silence_spin->setSuffix(tr(" s"));
-	m_min_silence_spin->setValue(0.70);
-	m_min_silence_spin->setToolTip(
-		tr("Shortest silent stretch that splits the audio into separate regions. "
-		   "Silences shorter than this are absorbed into surrounding speech — this prevents "
-		   "splits on plosive closures and short intra-word gaps."));
-	params_form->addRow(tr("Min. silence duration:"), m_min_silence_spin);
+	connect(fill_help, &QToolButton::clicked, this, [this]() {
+		HelpBrowser::showPage(QStringLiteral("speech#fill-intervals"), this);
+	});
 
-	m_min_speech_spin = new QDoubleSpinBox(params_group);
-	m_min_speech_spin->setRange(0.05, 2.0);
-	m_min_speech_spin->setDecimals(2);
-	m_min_speech_spin->setSingleStep(0.05);
-	m_min_speech_spin->setSuffix(tr(" s"));
-	m_min_speech_spin->setValue(0.10);
-	m_min_speech_spin->setToolTip(
-		tr("Shortest isolated speech region to keep. Shorter runs are discarded as noise "
-		   "(clicks, coughs, taps)."));
-	params_form->addRow(tr("Min. speech duration:"), m_min_speech_spin);
-
-	m_padding_spin = new QDoubleSpinBox(params_group);
-	m_padding_spin->setRange(0.0, 1.0);
-	m_padding_spin->setDecimals(2);
-	m_padding_spin->setSingleStep(0.05);
-	m_padding_spin->setSuffix(tr(" s"));
-	m_padding_spin->setValue(0.10);
-	m_padding_spin->setToolTip(
-		tr("Extra audio kept on each side of every detected speech region, so that plosive "
-		   "bursts and offsets aren't clipped."));
-	params_form->addRow(tr("Padding:"), m_padding_spin);
-
-	layout->addWidget(params_group);
-
-	// --- Labels ---
-	auto *labels_group = new QGroupBox(tr("Interval labels"), this);
-	auto *labels_form = new QFormLayout(labels_group);
-
-	m_silence_label_edit = new QLineEdit(labels_group);
-	m_silence_label_edit->setPlaceholderText(tr("(leave empty for no label)"));
-	m_silence_label_edit->setToolTip(tr("Text to put in silent intervals."));
-	labels_form->addRow(tr("Silence label:"), m_silence_label_edit);
-
-	m_speech_label_edit = new QLineEdit(labels_group);
-	m_speech_label_edit->setPlaceholderText(tr("(leave empty for no label)"));
-	m_speech_label_edit->setToolTip(tr("Text to put in speech intervals. Leave empty "
-	                                   "when you plan to fill in each interval by hand."));
-	labels_form->addRow(tr("Speech label:"), m_speech_label_edit);
-
-	layout->addWidget(labels_group);
+	connect(fill_browse, &QPushButton::clicked, this, [this]() {
+		auto path = getOpenFileName(this, tr("Select text file"), tr("Text files (*.txt);;All files (*)"));
+		if (!path.isEmpty())
+			m_fill_edit->setText(path);
+	});
 
 	// --- Info ---
 	auto *info = new QLabel(
@@ -150,6 +123,20 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 				tr("Please provide a layer name."));
 			return;
 		}
+		if (!m_detection->validate(this))
+			return;
+		if (!fillTextFile().isEmpty() && !QFileInfo::exists(fillTextFile()))
+		{
+			QMessageBox::warning(this, tr("Find silences"),
+				tr("The text file does not exist:\n%1").arg(fillTextFile()));
+			return;
+		}
+
+		// Persist for next time.
+		QSettings settings;
+		settings.setValue("find_silences/layer_name", m_layer_edit->text());
+		m_detection->save();
+
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -157,17 +144,9 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 
 	// Restore previous choices from QSettings.
 	QSettings settings;
-
 	auto saved_layer = settings.value("find_silences/layer_name").toString();
 	if (!saved_layer.isEmpty())
 		m_layer_edit->setText(saved_layer);
-
-	m_silence_threshold_spin->setValue(settings.value("find_silences/silence_threshold_db", -25.0).toDouble());
-	m_min_silence_spin->setValue      (settings.value("find_silences/min_silence_duration",  0.70).toDouble());
-	m_min_speech_spin->setValue       (settings.value("find_silences/min_speech_duration",   0.10).toDouble());
-	m_padding_spin->setValue          (settings.value("find_silences/speech_padding",        0.10).toDouble());
-	m_silence_label_edit->setText     (settings.value("find_silences/silence_label",         QString()).toString());
-	m_speech_label_edit->setText      (settings.value("find_silences/speech_label",          QString()).toString());
 }
 
 Handle<Sound> FindSilencesDialog::sound() const
@@ -178,41 +157,20 @@ Handle<Sound> FindSilencesDialog::sound() const
 	return m_sounds[idx];
 }
 
-SilenceDetector::Options FindSilencesDialog::options() const
+SpeechDetector::Options FindSilencesDialog::options() const
 {
-	SilenceDetector::Options opts;
-	opts.silence_threshold_db = m_silence_threshold_spin->value();
-	opts.min_silence_duration = m_min_silence_spin->value();
-	opts.min_speech_duration  = m_min_speech_spin->value();
-	opts.speech_padding       = m_padding_spin->value();
+	return m_detection->options();
+}
 
-	// Persist for next time.
-	QSettings settings;
-	settings.setValue("find_silences/layer_name",            m_layer_edit->text());
-	settings.setValue("find_silences/silence_threshold_db",  opts.silence_threshold_db);
-	settings.setValue("find_silences/min_silence_duration",  opts.min_silence_duration);
-	settings.setValue("find_silences/min_speech_duration",   opts.min_speech_duration);
-	settings.setValue("find_silences/speech_padding",        opts.speech_padding);
-	settings.setValue("find_silences/silence_label",         m_silence_label_edit->text());
-	settings.setValue("find_silences/speech_label",          m_speech_label_edit->text());
-
-	return opts;
+QString FindSilencesDialog::fillTextFile() const
+{
+	return m_fill_edit->text().trimmed();
 }
 
 QString FindSilencesDialog::layerName() const
 {
 	auto t = m_layer_edit->text().trimmed();
 	return t.isEmpty() ? QStringLiteral("silences") : t;
-}
-
-QString FindSilencesDialog::silenceLabel() const
-{
-	return m_silence_label_edit->text();
-}
-
-QString FindSilencesDialog::speechLabel() const
-{
-	return m_speech_label_edit->text();
 }
 
 } // namespace phonometrica

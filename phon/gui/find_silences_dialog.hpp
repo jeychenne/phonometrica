@@ -15,9 +15,8 @@
  *                                                                                                                     *
  * Created: 19/04/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Dialog for the Speech > Find silences... action. Configures the SilenceDetector (sound, threshold,         *
- * duration limits, padding) and the output annotation layer (layer name, silence label, speech label). All choices   *
- * are persisted via QSettings under the "find_silences/" prefix.                                                      *
+ * Purpose: Dialog for the Speech > Find silences... action: sound, layer name, and the shared pause detection         *
+ * settings (PauseDetectionWidget).                                                                                    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -27,9 +26,9 @@
 #include <QDialog>
 #include <QComboBox>
 #include <QLineEdit>
-#include <QDoubleSpinBox>
 #include <phon/application/sound.hpp>
-#include <phon/application/silence_detector.hpp>
+#include <phon/application/speech_detector.hpp>
+#include <phon/gui/pause_detection_widget.hpp>
 
 namespace phonometrica {
 
@@ -44,29 +43,23 @@ public:
 	// The sound selected by the user (valid after exec() returns Accepted).
 	Handle<Sound> sound() const;
 
-	// The configured detector options (valid after exec() returns Accepted).
-	SilenceDetector::Options options() const;
+	// The configured detection options, including labels (valid after exec() returns Accepted).
+	SpeechDetector::Options options() const;
 
 	// The name to give the new annotation layer.
 	QString layerName() const;
 
-	// The text to put in silence and speech intervals respectively. Either may be
-	// empty; empty is the natural default for a word-list fill-in workflow.
-	QString silenceLabel() const;
-	QString speechLabel() const;
+	// Text file whose lines should fill the speech intervals, or an empty string.
+	QString fillTextFile() const;
 
 private:
 
 	// Populated from the current project; index maps into m_sounds.
 	QComboBox *m_sound_combo;
 
-	QLineEdit      *m_layer_edit;
-	QDoubleSpinBox *m_silence_threshold_spin;
-	QDoubleSpinBox *m_min_silence_spin;
-	QDoubleSpinBox *m_min_speech_spin;
-	QDoubleSpinBox *m_padding_spin;
-	QLineEdit      *m_silence_label_edit;
-	QLineEdit      *m_speech_label_edit;
+	QLineEdit *m_layer_edit;
+	QLineEdit *m_fill_edit;
+	PauseDetectionWidget *m_detection;
 
 	Array<Handle<Sound>> m_sounds;
 };

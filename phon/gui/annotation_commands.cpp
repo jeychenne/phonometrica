@@ -161,4 +161,19 @@ void RenameLayerCommand::undo()
 }
 
 
+// ─────────────────────────────────────────────────
+//  FillLayerCommand
+// ─────────────────────────────────────────────────
+
+bool FillLayerCommand::execute()
+{
+	m_view->doSetEventTexts(m_layer_index, m_event_indices, m_new_texts);
+	return true;
+}
+
+void FillLayerCommand::undo()
+{
+	m_view->doSetEventTexts(m_layer_index, m_event_indices, m_old_texts);
+}
+
 } // namespace phonometrica

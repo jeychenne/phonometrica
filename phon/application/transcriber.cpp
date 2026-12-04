@@ -24,6 +24,8 @@
 #if PHON_WITH_WHISPER
 
 #include <algorithm>
+#include <cctype>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <whisper.h>
@@ -110,6 +112,142 @@ static bool on_encoder_abort(struct whisper_context *, struct whisper_state *, v
 	return !state->cancelled;                 // continue unless cancelled
 }
 
+
+// Interval layers produced here tile the whole sound: every stretch not covered by an
+// interval is filled with an empty one. append_tiled() adds [start, end] after the last
+// interval, clamping it to the previous end and to the sound duration and skipping it if
+// nothing is left; finish_tiled() closes the layer up to the end of the sound.
+static void append_tiled(Layer &layer, double &previous_end, double start, double end,
+                         double duration, const String &text)
+{
+	if (end > duration)       end = duration;
+	if (start < previous_end) start = previous_end;
+	if (end <= start)
+		return; // degenerate interval; skip rather than corrupt the layer invariants
+
+	if (start > previous_end)
+		layer.add_interval(previous_end, start, String());
+
+	layer.add_interval(start, end, text);
+	previous_end = end;
+}
+
+static void finish_tiled(Layer &layer, double previous_end, double duration)
+{
+	if (previous_end < duration)
+		layer.add_interval(previous_end, duration, String());
+}
+
+
+// Transcription layer with one interval per whisper segment. Segment times are mapped back
+// to the original timeline by whisper when VAD is on. Timestamps are in units of 10 ms.
+static Layer layer_from_segments(whisper_context *ctx, double duration, const String &label)
+{
+	Layer layer(label, false);
+	double previous_end = 0.0;
+	const int n_seg = whisper_full_n_segments(ctx);
+
+	for (int i = 0; i < n_seg; i++)
+	{
+		const char *txt = whisper_full_get_segment_text(ctx, i);
+		String text(txt ? txt : "");
+		// Whisper prepends a leading space to most segments; trim it.
+		text.rtrim();
+		text.ltrim();
+
+		append_tiled(layer, previous_end, whisper_full_get_segment_t0(ctx, i) / 100.0,
+		             whisper_full_get_segment_t1(ctx, i) / 100.0, duration, text);
+	}
+	finish_tiled(layer, previous_end, duration);
+
+	return layer;
+}
+
+// Text of each speech region: each word is placed in the region containing the midpoint of
+// its timestamps (or the nearest one), and a region's text is the words placed in it.
+// Whisper's word timestamps are rough (typically off by a few hundred ms), but pause
+// boundaries are precise, so snapping words to speech regions gives far better boundaries
+// than whisper's own segments, which often span many pauses. Regions in which no word lands
+// get an empty text. `regions` must be sorted and non-overlapping.
+static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vector<SpeechDetector::Region> &regions)
+{
+	struct Word { double start, end; String text; };
+	Array<Word> words;
+
+	// Group tokens into words: a token whose text starts with a space starts a new word.
+	// Token times are mapped back to the original timeline by whisper (10 ms units).
+	const whisper_token eot = whisper_token_eot(ctx);
+	const int n_seg = whisper_full_n_segments(ctx);
+
+	for (int i = 0; i < n_seg; i++)
+	{
+		const int n_tok = whisper_full_n_tokens(ctx, i);
+		for (int j = 0; j < n_tok; j++)
+		{
+			if (whisper_full_get_token_id(ctx, i, j) >= eot)
+				continue; // special token (timestamps, end of text, ...)
+
+			const char *txt = whisper_full_get_token_text(ctx, i, j);
+			if (!txt || !*txt) continue;
+
+			double t0 = whisper_full_get_token_t0(ctx, i, j) / 100.0;
+			double t1 = whisper_full_get_token_t1(ctx, i, j) / 100.0;
+
+			// Punctuation-only tokens (e.g. " ?" in French, which whisper writes with a leading
+			// space) belong to the previous word, and their times are not reliable.
+			bool punctuation = true;
+			for (const char *c = txt; *c; c++)
+			{
+				auto u = static_cast<unsigned char>(*c);
+				if (u >= 0x80 || std::isalnum(u)) { punctuation = false; break; }
+			}
+
+			if (punctuation && !words.empty())
+			{
+				words.last().text.append(txt);
+			}
+			else if (txt[0] == ' ' || words.empty())
+			{
+				words.append(Word{ t0, t1, String(txt) });
+			}
+			else
+			{
+				auto &w = words.last();
+				w.end = std::max(w.end, t1);
+				w.text.append(txt);
+			}
+		}
+	}
+
+	Array<String> texts(intptr_t(regions.size()), String());
+	if (regions.empty())
+		return texts;
+
+	for (auto &w : words)
+	{
+		w.text.rtrim();
+		w.text.ltrim();
+		if (w.text.empty()) continue;
+
+		const double mid = (w.start + w.end) / 2;
+		size_t best = 0;
+		double best_dist = std::numeric_limits<double>::max();
+
+		for (size_t k = 0; k < regions.size(); k++)
+		{
+			const auto &r = regions[k];
+			double dist = (mid < r.start) ? r.start - mid : (mid > r.end ? mid - r.end : 0.0);
+			if (dist < best_dist) { best_dist = dist; best = k; }
+			if (dist == 0.0 || r.start > mid) break; // regions are sorted
+		}
+
+		auto &t = texts[intptr_t(best)];
+		if (!t.empty()) t.append(" ");
+		t.append(w.text);
+	}
+
+	return texts;
+}
 
 Transcriber::Transcriber() = default;
 
@@ -241,6 +379,32 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		wparams.language = "auto";
 	}
 
+	m_stats = Stats();
+	m_pause_layer = Layer();
+	m_has_pause_layer = false;
+
+	const auto &pauses = opts.pauses;
+	const bool use_silero = opts.detect_pauses && pauses.method == SpeechDetector::Method::Silero;
+
+	if (use_silero)
+	{
+		if (pauses.vad_model_path.empty())
+			throw error("Pause detection is enabled but no voice activity detection model was provided");
+
+		// whisper holds a pointer to this string; `opts` outlives the call.
+		wparams.vad            = true;
+		wparams.vad_model_path = pauses.vad_model_path.data();
+		wparams.vad_params     = whisper_vad_default_params();
+		wparams.vad_params.threshold               = pauses.vad_threshold;
+		wparams.vad_params.min_speech_duration_ms  = pauses.vad_min_speech_ms;
+		wparams.vad_params.min_silence_duration_ms = pauses.vad_min_silence_ms;
+		wparams.vad_params.speech_pad_ms           = pauses.vad_padding_ms;
+	}
+
+	// Word times are needed to place each word in the speech region it was said in.
+	if (opts.detect_pauses && opts.split_at_pauses)
+		wparams.token_timestamps = true;
+
 	ProgressState pstate{ progress ? &progress : nullptr, false };
 	wparams.progress_callback           = on_progress;
 	wparams.progress_callback_user_data = &pstate;
@@ -258,35 +422,48 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	if (rc != 0)
 		throw error("Whisper failed during inference (code %)", intptr_t(rc));
 
-	// Build the output layer from segments.
-	Layer layer(opts.layer_label, false);
-	const int n_seg = whisper_full_n_segments(ctx);
 	const double duration = sound.duration();
 
-	for (int i = 0; i < n_seg; i++)
+	if (!opts.detect_pauses)
+		return layer_from_segments(ctx, duration, opts.layer_label);
+
+	// Speech regions: with Silero, those whisper's own VAD pass found (on the original
+	// timeline, in units of 10 ms); with the intensity method, a separate analysis.
+	std::vector<SpeechDetector::Region> regions;
+	if (use_silero)
 	{
-		// whisper timestamps are in units of 10 ms.
-		int64_t t0 = whisper_full_get_segment_t0(ctx, i);
-		int64_t t1 = whisper_full_get_segment_t1(ctx, i);
-		double start = double(t0) / 100.0;
-		double end   = double(t1) / 100.0;
-
-		// Guard against rounding past the actual sound duration.
-		if (end > duration) end = duration;
-		if (start < 0.0)    start = 0.0;
-		if (end <= start)
+		const int n_vad = whisper_full_n_vad_segments(ctx);
+		for (int i = 0; i < n_vad; i++)
 		{
-			// Degenerate segment; skip rather than corrupt the layer invariants.
-			continue;
+			regions.push_back({ whisper_full_get_vad_segment_t0(ctx, i) / 100.0,
+			                    whisper_full_get_vad_segment_t1(ctx, i) / 100.0 });
 		}
+		regions = SpeechDetector::normalize(std::move(regions), duration);
+	}
+	else
+	{
+		regions = SpeechDetector::find_speech_regions(sound, pauses);
+	}
 
-		const char *txt = whisper_full_get_segment_text(ctx, i);
-		String text(txt ? txt : "");
-		// Whisper prepends a leading space to most segments; trim it.
-		text.rtrim();
-		text.ltrim();
+	m_stats.speech_regions  = int(regions.size());
+	m_stats.speech_duration = SpeechDetector::total_duration(regions);
 
-		layer.add_interval(start, end, text);
+	Layer layer;
+	if (opts.split_at_pauses)
+	{
+		auto texts = split_words_at_pauses(ctx, regions);
+		layer = SpeechDetector::make_layer(regions, duration, opts.layer_label, String(), pauses.silence_label, &texts);
+	}
+	else
+	{
+		layer = layer_from_segments(ctx, duration, opts.layer_label);
+	}
+
+	if (opts.pause_layer)
+	{
+		m_pause_layer = SpeechDetector::make_layer(regions, duration, opts.pause_layer_label,
+		                                           pauses.speech_label, pauses.silence_label);
+		m_has_pause_layer = true;
 	}
 
 	return layer;

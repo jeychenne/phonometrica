@@ -50,6 +50,9 @@ public:
 	// Accessors — valid only after the worker's owning thread has finished (wait()).
 	bool succeeded() const { return m_succeeded; }
 	const Layer &result() const { return m_layer; }
+	const Transcriber::Stats &stats() const { return m_stats; }
+	bool hasPauseLayer() const { return m_has_pause_layer; }
+	const Layer &pauseLayer() const { return m_pause_layer; }
 	const QString &errorMessage() const { return m_error; }
 
 public slots:
@@ -83,6 +86,9 @@ private:
 
 	// Results (written only from run(), read only after join).
 	Layer   m_layer;
+	Transcriber::Stats m_stats;
+	Layer   m_pause_layer;
+	bool    m_has_pause_layer = false;
 	QString m_error;
 	bool    m_succeeded = false;
 };

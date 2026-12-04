@@ -87,7 +87,9 @@
 #include <phon/application/constants.hpp>
 #include <phon/application/praat.hpp>
 #include <phon/application/transcriber.hpp>
-#include <phon/application/silence_detector.hpp>
+#include <phon/application/speech_detector.hpp>
+#include <phon/application/layer_fill.hpp>
+#include <phon/gui/pause_detection_widget.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/zip.hpp>
 #include <phon/utils/helpers.hpp>
@@ -1871,22 +1873,19 @@ void MainWindow::onFindSilences()
 	if (!sound)
 		return;
 
-	auto det_opts     = dlg.options();
-	auto layer_name   = dlg.layerName();
-	auto silence_text = dlg.silenceLabel();
-	auto speech_text  = dlg.speechLabel();
+	auto det_opts   = dlg.options();
+	auto layer_name = dlg.layerName();
 
-	// Silence detection runs on the native-rate audio. The dominant cost is loading
-	// the audio buffer (first access) rather than the energy pass itself, so on large
-	// files most of the wait happens inside SilenceDetector::find_speech_regions. We
-	// show a wait cursor and report the outcome via the status bar.
-	std::vector<SilenceDetector::Region> regions;
+	// Detection runs synchronously. With the intensity method the dominant cost is loading
+	// the audio; Silero takes about a second per 5 minutes of audio. We show a wait cursor
+	// and report the outcome via the status bar.
+	std::vector<SpeechDetector::Region> regions;
 	QString error_msg;
 
 	QApplication::setOverrideCursor(Qt::WaitCursor);
 	try
 	{
-		regions = SilenceDetector::find_speech_regions(*sound, det_opts);
+		regions = SpeechDetector::find_speech_regions(*sound, det_opts);
 	}
 	catch (std::exception &e)
 	{
@@ -1901,67 +1900,84 @@ void MainWindow::onFindSilences()
 		return;
 	}
 
-	// Build the output annotation with one interval layer. We fill the timeline with
-	// alternating silence/speech intervals (Praat's "To TextGrid (silences)" model):
-	// a leading silence (if the first speech region doesn't start at 0), then each
-	// speech region, separated by silence intervals, then a trailing silence (if the
-	// last speech region doesn't end at the sound's duration). When no speech is
-	// detected, the whole timeline becomes a single silence interval.
+	// One interval layer covering the whole sound, with alternating silence/speech
+	// intervals (Praat's "To TextGrid (silences)" model). When no speech is detected, the
+	// whole timeline becomes a single silence interval.
+	const double duration = sound->duration();
+	auto layer = SpeechDetector::make_layer(regions, duration, String(layer_name.toUtf8().constData()),
+	                                        det_opts.speech_label, det_opts.silence_label);
 
 	auto annot = Handle<Annotation>::make();
 	annot->set_sound(sound);
-	auto layer_label_str = String(layer_name.toUtf8().constData());
-	annot->create_empty_layer(0, layer_label_str, false);
-
-	const auto silence_str = String(silence_text.toUtf8().constData());
-	const auto speech_str  = String(speech_text.toUtf8().constData());
-	const double duration  = sound->duration();
-
-	auto add_silence = [&](double start, double end) {
-		if (end > start)
-			annot->add_interval(0, start, end, silence_str);
-	};
-	auto add_speech = [&](double start, double end) {
-		if (end > start)
-			annot->add_interval(0, start, end, speech_str);
-	};
-
-	if (regions.empty())
-	{
-		add_silence(0.0, duration);
-	}
-	else
-	{
-		// Leading silence, if any.
-		if (regions.front().start > 0.0)
-			add_silence(0.0, regions.front().start);
-
-		// Speech regions and the silences between them.
-		for (size_t i = 0; i < regions.size(); i++)
-		{
-			const auto &r = regions[i];
-			add_speech(r.start, r.end);
-
-			if (i + 1 < regions.size())
-			{
-				const auto &next = regions[i + 1];
-				if (next.start > r.end)
-					add_silence(r.end, next.start);
-			}
-		}
-
-		// Trailing silence, if any.
-		if (regions.back().end < duration)
-			add_silence(regions.back().end, duration);
-	}
+	annot->create_empty_layer(0, layer.label, false);
+	for (const auto &ev : layer.events)
+		annot->add_interval(0, ev.start, ev.end, ev.text);
 
 	auto *view = createAnnotationView(annot);
 	if (view)
 		addViewTab(view);
 
-	const int n_speech = int(regions.size());
 	statusBar()->showMessage(
-		tr("Silence detection complete: %1 speech region(s)").arg(n_speech), 5000);
+		tr("Silence detection complete: %1 speech region(s)").arg(int(regions.size())), 5000);
+
+	// Optionally fill the speech intervals with the lines of a text file. The fill goes
+	// through the editor, so it can be undone. On a count mismatch, nothing is filled: the
+	// user reviews the alignment in the fill dialog (which shows where the lines stop fitting)
+	// and can fix boundaries before filling.
+	auto fill_file = dlg.fillTextFile();
+	if (view && !fill_file.isEmpty())
+	{
+		QSettings settings;
+		settings.setValue("fill_layer/text_file", fill_file);
+
+		Array<String> lines;
+		try
+		{
+			lines = layer_fill::read_lines(String(fill_file.toUtf8().constData()),
+			                               settings.value("fill_layer/skip_empty", true).toBool());
+		}
+		catch (std::exception &e)
+		{
+			QMessageBox::warning(this, tr("Find silences"),
+				tr("Could not read the text file:\n%1").arg(e.what()));
+			return;
+		}
+
+		// Speech intervals are the ones starting where a detected region starts.
+		Array<intptr_t> speech_indices;
+		size_t k = 0;
+		for (intptr_t i = 0; i < layer.events.size() && k < regions.size(); i++)
+		{
+			if (layer.events[i].start == regions[k].start)
+			{
+				speech_indices.append(i);
+				k++;
+			}
+		}
+
+		if (speech_indices.size() == lines.size())
+		{
+			view->fillLayer(0, speech_indices, lines);
+			statusBar()->showMessage(
+				tr("Silence detection complete: %1 speech interval(s) filled").arg(int(lines.size())), 5000);
+		}
+		else
+		{
+			auto answer = QMessageBox::question(this, tr("Find silences"),
+				tr("Found %1 speech interval(s), but the text file has %2 line(s), so the layer was not "
+				   "filled. Some intervals were probably missed or wrongly detected.\n\n"
+				   "Review the alignment now? You can also fix boundaries in the editor first, then use "
+				   "Manage layers > Fill intervals from text.")
+					.arg(int(speech_indices.size())).arg(int(lines.size())),
+				QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+
+			if (answer == QMessageBox::Yes)
+				view->showFillLayerDialog(0, fill_file);
+		}
+	}
+
+	PauseDetectionWidget::warnIfLittleSpeech(this, tr("Find silences"), det_opts.method,
+	                                         SpeechDetector::total_duration(regions), duration);
 }
 
 void MainWindow::onTranscribe()
@@ -2034,10 +2050,22 @@ void MainWindow::onTranscribe()
 		annot->set_sound(sound);
 		annot->create_empty_layer(0, opts.layer_label, false);
 
+		// When splitting at pauses, silent intervals carry the silence label.
+		const String silence_label = (opts.detect_pauses && opts.split_at_pauses) ? opts.pauses.silence_label : String();
+		int n_segments = 0;
 		for (intptr_t i = 0; i < layer.count(); i++)
 		{
 			const auto &ev = layer.events[i];
 			annot->add_interval(0, ev.start, ev.end, ev.text);
+			if (!ev.text.empty() && ev.text != silence_label) n_segments++;
+		}
+
+		if (worker.hasPauseLayer())
+		{
+			const Layer &pauses = worker.pauseLayer();
+			annot->create_empty_layer(1, pauses.label, false);
+			for (const auto &ev : pauses.events)
+				annot->add_interval(1, ev.start, ev.end, ev.text);
 		}
 
 		auto *view = createAnnotationView(annot);
@@ -2045,7 +2073,14 @@ void MainWindow::onTranscribe()
 			addViewTab(view);
 
 		statusBar()->showMessage(
-			tr("Transcription complete: %1 segment(s)").arg((int) layer.count()), 5000);
+			tr("Transcription complete: %1 segment(s)").arg(n_segments), 5000);
+
+		// Silero can miss most of the speech on some recordings (e.g. heavily denoised ones).
+		if (opts.detect_pauses)
+		{
+			PauseDetectionWidget::warnIfLittleSpeech(this, tr("Transcribe"), opts.pauses.method,
+			                                         worker.stats().speech_duration, sound->duration());
+		}
 	}
 	else
 	{

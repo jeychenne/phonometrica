@@ -27,6 +27,7 @@
 #include <phon/string.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
+#include <phon/application/speech_detector.hpp>
 
 namespace phonometrica {
 
@@ -47,6 +48,36 @@ public:
 
 		// Label assigned to the output layer.
 		String layer_label = "transcription";
+
+		// Pause detection. With the Silero method, only the speech regions are passed to whisper
+		// (timestamps are mapped back to the original audio), which reduces text hallucinated in
+		// pauses. With the intensity method, whisper transcribes the whole sound and the regions
+		// are only used to split the transcription and build the pause layer.
+		bool detect_pauses = false;
+		SpeechDetector::Options pauses;
+
+		// With pause detection, give the transcription layer one interval per speech region (the
+		// words said between two pauses) instead of one per whisper segment, which can span many
+		// pauses. Each word is placed in the region its timestamps fall in, and silent intervals
+		// get pauses.silence_label.
+		bool split_at_pauses = true;
+
+		// With pause detection, also produce a speech/silence layer (see pause_layer()), labelled
+		// with pauses.speech_label and pauses.silence_label.
+		bool pause_layer = false;
+
+		// Label assigned to the speech/silence layer.
+		String pause_layer_label = "pauses";
+	};
+
+	// Information about the last call to transcribe().
+	struct Stats
+	{
+		// Number of speech regions found by pause detection (0 if it was off).
+		int speech_regions = 0;
+
+		// Total duration of the speech regions, in seconds.
+		double speech_duration = 0.0;
 	};
 
 	// Progress feedback. Return false from the callback to request cancellation.
@@ -68,15 +99,32 @@ public:
 	Transcriber(const Transcriber &) = delete;
 	Transcriber &operator=(const Transcriber &) = delete;
 
-	// Transcribe `sound` and return a single interval Layer. One event per whisper segment.
+	// Transcribe `sound` and return a single interval Layer: one event per whisper segment, or
+	// one per speech region with Options::split_at_pauses. Stretches of the sound not covered
+	// by any segment (leading/trailing audio, pauses) are filled with empty intervals (or
+	// silence-labelled ones when splitting at pauses) so the layer spans the whole sound.
 	// Throws on model load failure or inference failure. The sound is loaded (via open())
 	// if not already in memory — hence the non-const reference.
 	Layer transcribe(Sound &sound, const Options &opts, ProgressCallback progress = {});
 
+	// Statistics for the last transcribe() call.
+	const Stats &last_stats() const { return m_stats; }
+
+	// Speech/silence layer from the last transcribe() call, spanning the whole sound like the
+	// transcription layer. Only filled when Options::detect_pauses and Options::pause_layer
+	// were both set; check has_pause_layer() first.
+	bool has_pause_layer() const { return m_has_pause_layer; }
+	const Layer &pause_layer() const { return m_pause_layer; }
+
+	// Produce a 16 kHz mono float buffer from an arbitrary Sound (downmix + resample), as
+	// whisper and the Silero speech detector expect. The sound is loaded if needed.
+	static Array<float> prepare_samples(Sound &sound);
+
 private:
 
-	// Produce a 16 kHz mono float buffer from an arbitrary Sound (downmix + resample).
-	Array<float> prepare_samples(Sound &sound);
+	Stats m_stats;
+	Layer m_pause_layer;
+	bool m_has_pause_layer = false;
 
 	// Opaque pointer to the whisper context; void* to keep whisper.h out of our header.
 	void *m_ctx = nullptr;

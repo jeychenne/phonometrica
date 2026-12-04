@@ -23,6 +23,14 @@ Files: phon/third_party/pugixml/*
 Copyright: Arseny Kapoulkine
 License: MIT
 
+Files: phon/third_party/whisper/*
+Copyright: The ggml authors
+License: MIT
+
+Files: phon/third_party/whisper/models/ggml-silero-*.bin
+Copyright: Silero Team
+License: MIT
+
 Files: phon/third_party/sqlite/*
 Copyright: Public domain
 License: public-domain

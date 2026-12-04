@@ -60,6 +60,13 @@ public:
 	// Open the view focused on a specific event.
 	void openSelection(intptr_t layer, double from, double to);
 
+	// Fill events of a layer with texts (0-based indices), as one undoable step.
+	void fillLayer(intptr_t layer_index, const Array<intptr_t> &event_indices, const Array<String> &texts);
+
+	// Open the "Fill intervals from text" dialog for the given layer (0-based), optionally
+	// with a text file already selected.
+	void showFillLayerDialog(intptr_t layer_index, const QString &text_file = QString());
+
 	// Public layer management methods used by undo/redo commands.
 	// These do the actual widget creation/destruction and annotation mutation.
 	bool addLayer(intptr_t index, const String &name, bool has_instants);
@@ -77,6 +84,7 @@ public:
 	void doRestoreTextsAroundAnchor(intptr_t layer_index, double time,
 	                                const String &left_text, const String &right_text);
 	void doSetLayerLabel(intptr_t layer_index, const String &name);
+	void doSetEventTexts(intptr_t layer_index, const Array<intptr_t> &event_indices, const Array<String> &texts);
 
 protected:
 
@@ -98,6 +106,7 @@ private slots:
 	void onDuplicateLayer();
 	void onRenameLayer();
 	void onClearLayer();
+	void onFillLayer();
 	void onShowHideLayers();
 
 	// Anchor mode toggles.

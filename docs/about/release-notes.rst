@@ -21,6 +21,14 @@ Release notes
 
 - Annotation labels and the IPA panel now use a font suited to phonetic transcriptions (Charis SIL, Doulos SIL or Gentium when installed), so that combining diacritics such as the nasal tilde are displayed correctly.
 
+**Speech**
+
+- **Find silences** can now use a neural speech detector (Silero VAD, shipped with Phonometrica), which is the new default and usually needs no tuning. The intensity method is still available for heavily processed recordings, and its default minimum pause is now 0.20 s. Both dialogs share the same settings, including the speech and silence labels. See :ref:`pause-detection`.
+- New **Fill intervals from text** command (``Manage layers`` menu of the annotation editor), which fills a layer with the lines of a text file and previews the alignment before filling. Find silences can also fill the speech intervals directly. See :ref:`fill-intervals`.
+- **Transcribe audio** can detect pauses: silences are skipped, the transcription can be split at pauses (one word per interval for a word list), and a speech/silence layer can be added. See :ref:`transcribe-pauses`.
+- Transcription uses whisper.cpp 1.9.6, which is about 1.5 times faster.
+- Help buttons in these dialogs open the relevant section of the documentation.
+
 **Fixes**
 
 - Undoing the addition of a column to a concordance (e.g. a metric column or a recoded column) could move filter rules to the wrong column.
@@ -28,6 +36,8 @@ Release notes
 - In the concordance of a complex query, choosing any target but the first one to view, play or bookmark a match, or to open it in Praat, used the previous target instead. The concordance now also starts on the query's reference constraint rather than on the first target.
 - Saving a project no longer resets the folders expanded or collapsed in the file manager, and clearing the file manager's search filter restores the previous view.
 - Development versions are now notified when the release they lead up to is published.
+- Annotations created by Find silences or Transcribe audio were not added to the project when saved. The save dialog now also suggests the sound's name and folder.
+- Transcription layers now cover the whole sound, without gaps between intervals.
 
 0.9.11 (23/11/2026)
 ~~~~~~~~~~~~~~~~~~~
