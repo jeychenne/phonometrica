@@ -268,10 +268,12 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
                                  const QString &x_label, const QString &y_label,
                                  const QString &title,
                                  std::vector<intptr_t> source_rows,
-                                 std::vector<QString> style_groups)
+                                 std::vector<QString> style_groups,
+                                 bool show_mean)
 {
 	m_mode = Mode::BoxPlot;
 	m_boxes = computeBoxStats(groups, values, source_rows, style_groups);
+	m_show_means = show_mean;
 
 	// Discover unique secondary levels in first-seen order — this drives the
 	// legend and the color palette indices. Empty when no style_groups were
@@ -1024,6 +1026,9 @@ std::vector<PlotWidget::BoxStats> PlotWidget::computeBoxStats(
 		bs.primary_label = ck.primary;
 		bs.secondary_label = ck.secondary;
 		bs.secondary_index = has_secondary ? secondary_idx[ck.secondary] : -1;
+		double sum = 0;
+		for (double v : vals) sum += v;
+		bs.mean = sum / vals.size();
 		bs.median = quantile_sorted(vals, 0.5);
 		bs.q1 = quantile_sorted(vals, 0.25);
 		bs.q3 = quantile_sorted(vals, 0.75);
@@ -2145,7 +2150,11 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		int nmembers = (int)members.size();
 		// Within a cluster, reserve 70% of the cluster width for the sub-boxes
 		// (15% padding on each side). Sub-boxes are evenly spaced.
-		double inner_w = cluster_width * 0.70;
+		// A lone cluster (single-variable boxplot) spans the whole plot, so
+		// give each of its boxes at most a quarter of the width instead of
+		// letting one box fill half the frame.
+		double inner_frac = (nclusters == 1) ? std::min(0.70, 0.25 * nmembers) : 0.70;
+		double inner_w = cluster_width * inner_frac;
 		double inner_left = left + cluster_width * c + (cluster_width - inner_w) * 0.5;
 		// Each sub-slot is inner_w / nmembers wide; the actual box occupies
 		// 75% of the slot. For nmembers==1 (ungrouped path) the box width
@@ -2208,6 +2217,20 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 					ht.source_row = b.outlier_rows[kk];
 					m_hit_targets.push_back(ht);
 				}
+			}
+
+			// Mean: red diamond with a white outline so it stays visible
+			// over the median line and coloured fills.
+			if (m_show_means)
+			{
+				double my = dataToY(b.mean);
+				double r = std::clamp(box_width * 0.12, 4.0, 7.0);
+				QPolygonF diamond;
+				diamond << QPointF(cx, my - r) << QPointF(cx + r, my)
+				        << QPointF(cx, my + r) << QPointF(cx - r, my);
+				p.setPen(QPen(Qt::white, 1.0));
+				p.setBrush(QColor(220, 20, 20));
+				p.drawPolygon(diamond);
 			}
 		}
 

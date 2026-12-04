@@ -116,11 +116,14 @@ public:
 	/// dodged box per unique value of style_groups[i], colored by the
 	/// secondary level. Used by EDA when both an X categorical and a
 	/// within-X group factor are selected (e.g. F1 ~ task | gender).
+	///
+	/// show_mean marks each box's mean with a red diamond.
 	void setBoxPlotData(std::vector<QString> groups, std::vector<double> values,
 	                    const QString &x_label, const QString &y_label,
 	                    const QString &title,
 	                    std::vector<intptr_t> source_rows = {},
-	                    std::vector<QString> style_groups = {});
+	                    std::vector<QString> style_groups = {},
+	                    bool show_mean = false);
 
 	/// Histogram: a single array of numeric values. nbins=0 means auto (Sturges' rule).
 	void setHistogramData(std::vector<double> values,
@@ -351,6 +354,7 @@ public:
 		// secondary grouping is active (box uses default BOX_FILL).
 		int secondary_index = -1;
 
+		double mean = 0;
 		double median = 0;
 		double q1 = 0;
 		double q3 = 0;
@@ -491,6 +495,9 @@ public:
 	/// each cell's bins have group_counts populated) drives the per-grid
 	/// legend.  box_secondary_labels / bar_group_labels / color_labels /
 	/// style_labels play the analogous role for the other inner modes.
+	///
+	/// show_means marks group means in grouped scatter panels and box means
+	/// (red diamonds) in box-plot panels.
 	void setFacetedData(std::vector<FacetCell> cells,
 	                    FacetInnerMode inner_mode,
 	                    const QString &x_label, const QString &y_label,

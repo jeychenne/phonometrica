@@ -1051,13 +1051,19 @@ Variables
 Variable slots adapt to the active plot type:
 
 - **X** and **Y**: the primary axes. Required by all plot types except those that take
-  only X (Histogram, Bar chart).
+  only X (Histogram, Bar chart). **Boxplot** also takes a single numeric variable, in X or
+  in Y, and then draws one box of its values; otherwise it needs a categorical X and a
+  numeric Y.
+- A numeric column that contains only 0s and 1s is accepted as a categorical variable by the
+  plot types that need one (the X of a bar chart, a boxplot or a proportion plot, and both
+  variables of a heatmap). **Auto** treats it as numeric.
 - **Group**: split the data within each panel into colored subseries. Works for every
   plot type:
 
   - In **Histogram**, groups appear as overlaid translucent fills with their own legend.
   - In **Bar chart**, groups appear as side-by-side (dodged) sub-bars.
-  - In **Boxplot**, groups appear as side-by-side boxes clustered by primary X level.
+  - In **Boxplot**, groups appear as side-by-side boxes clustered by primary X level (or
+    side by side in the middle of the plot for a single variable).
   - In **Scatter** / **Formant chart**, groups encode color (and, with Style, marker shape).
 
 - **Facet**: split the plot into one panel per level of a categorical variable (small
@@ -1086,6 +1092,10 @@ Histogram:
   curve(s).
 - **Smoothing**: bandwidth adjustment factor for the density curve (1.00 = Silverman's
   rule of thumb).
+
+Boxplot:
+
+- **Means**: mark the mean of each box with a red diamond.
 
 Scatter and Formant chart:
 

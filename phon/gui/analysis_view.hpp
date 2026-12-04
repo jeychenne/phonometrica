@@ -420,6 +420,18 @@ private:
 		Heatmap,
 		Proportion
 	};
+	EdaPlotType currentEdaPlotType() const;
+	// The variable combos as the EDA plot and summary read them. A boxplot of a single variable can be requested
+	// through either X or Y; when only Y is set, it is read as X, so the plot and summary only handle "X alone".
+	// edaYCombo() returns nullptr in that case.
+	QComboBox *edaXCombo() const;
+	QComboBox *edaYCombo() const;
+	// True if every non-missing value of the column is 0 or 1.
+	bool isColumnBinary(const String &col_name) const;
+	// Whether X and Y are numeric as the given plot type uses them: a numeric column holding only 0s and 1s is read
+	// as categorical in the slots where the plot type needs a categorical variable.
+	void edaNumericTypes(EdaPlotType ptype, const String &x_name, bool has_y, const String &y_name,
+	                     bool &x_numeric, bool &y_numeric) const;
 	QLabel *m_eda_plot_type_label = nullptr;
 	QComboBox *m_eda_plot_type_combo = nullptr;
 	EdaPlotType m_last_eda_plot_type = EdaPlotType::Auto;

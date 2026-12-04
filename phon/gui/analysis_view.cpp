@@ -4559,9 +4559,14 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_regline_check, false);
 		guard(m_eda_density_check, false);
 		break;
+	case EdaPlotType::BoxPlot:
+		// The mean diamond is opt-in.
+		guard(m_eda_mean_check, false);
+		guard(m_eda_density_check, false);
+		guard(m_eda_regline_check, false);
+		break;
 	case EdaPlotType::Histogram:
 	case EdaPlotType::BarChart:
-	case EdaPlotType::BoxPlot:
 		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		break;
@@ -5156,6 +5161,74 @@ bool AnalysisView::isColumnNumeric(const String &col_name) const
 	return checked > 0;
 }
 
+bool AnalysisView::isColumnBinary(const String &col_name) const
+{
+	QString qname = QString::fromUtf8(col_name.data(), (int)col_name.size());
+	if (isVirtualEdaColumn(qname) || !m_analysis->has_source()) return false;
+	auto *dt = m_analysis->data();
+	intptr_t nc = dt->column_count();
+	intptr_t col = -1;
+	for (intptr_t j = 0; j < nc; j++) {
+		if (dt->get_header(j) == col_name) { col = j; break; }
+	}
+	if (col < 0) return false;
+
+	// Unlike isColumnNumeric, scan every row: a single 2 makes the column a count, not a binary factor.
+	intptr_t nr = dt->row_count();
+	bool any = false;
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		auto val = dt->get_cell(r, col);
+		if (val.empty() || val == "nan" || val == "NaN" || val == "NA") continue;
+		bool ok;
+		double d = val.to_float(&ok);
+		if (!ok || (d != 0.0 && d != 1.0)) return false;
+		any = true;
+	}
+	return any;
+}
+
+AnalysisView::EdaPlotType AnalysisView::currentEdaPlotType() const
+{
+	auto data = m_eda_plot_type_combo->currentData();
+	return data.isValid() ? static_cast<EdaPlotType>(data.toInt()) : EdaPlotType::Auto;
+}
+
+QComboBox *AnalysisView::edaXCombo() const
+{
+	if (currentEdaPlotType() == EdaPlotType::BoxPlot && m_eda_x_combo->currentIndex() <= 0
+	    && m_eda_y_combo->currentIndex() > 0)
+		return m_eda_y_combo;
+	return m_eda_x_combo;
+}
+
+QComboBox *AnalysisView::edaYCombo() const
+{
+	return (edaXCombo() == m_eda_y_combo) ? nullptr : m_eda_y_combo;
+}
+
+void AnalysisView::edaNumericTypes(EdaPlotType ptype, const String &x_name, bool has_y, const String &y_name,
+                                   bool &x_numeric, bool &y_numeric) const
+{
+	x_numeric = isColumnNumeric(x_name);
+	y_numeric = has_y && isColumnNumeric(y_name);
+
+	// Slots in which the plot type needs a categorical variable. Auto keeps reading 0/1 columns as numeric: it
+	// infers the plot from the variable types, so a binary X with a numeric Y stays a scatter plot. A boxplot of
+	// X alone plots X's values, so X is only categorical there when Y is set.
+	bool x_cat_slot = false, y_cat_slot = false;
+	switch (ptype)
+	{
+	case EdaPlotType::BarChart:   x_cat_slot = !has_y; break;
+	case EdaPlotType::BoxPlot:    x_cat_slot = has_y; break;
+	case EdaPlotType::Proportion: x_cat_slot = has_y; break;
+	case EdaPlotType::Heatmap:    x_cat_slot = has_y; y_cat_slot = has_y; break;
+	default: break;
+	}
+	if (x_numeric && x_cat_slot && isColumnBinary(x_name)) x_numeric = false;
+	if (y_numeric && y_cat_slot && isColumnBinary(y_name)) y_numeric = false;
+}
+
 // =====================================================================
 // EDA virtual model columns
 // =====================================================================
@@ -5308,8 +5381,11 @@ void AnalysisView::updateEdaPlot()
 		m_eda_hint_label->setVisible(false);
 	};
 
-	// Early-out: no source, or X = (None).
-	if (!m_analysis->has_source() || m_eda_x_combo->currentIndex() <= 0) {
+	// Early-out: no source, or X = (None). A single-variable boxplot may be
+	// set through Y alone, in which case edaXCombo() returns the Y combo.
+	QComboBox *x_combo = edaXCombo();
+	QComboBox *y_combo = edaYCombo();
+	if (!m_analysis->has_source() || x_combo->currentIndex() <= 0) {
 		m_eda_plot->clear();
 		hideAllControls();
 		return;
@@ -5320,7 +5396,7 @@ void AnalysisView::updateEdaPlot()
 	intptr_t nr = dt->row_count();
 
 	// ── Resolve X column ───────────────────────────────────────────
-	auto x_name_q = m_eda_x_combo->currentText();
+	auto x_name_q = x_combo->currentText();
 	auto x_name = String(x_name_q.toUtf8().constData());
 	intptr_t x_col = -1;
 	for (intptr_t j = 0; j < nc; j++) {
@@ -5340,14 +5416,14 @@ void AnalysisView::updateEdaPlot()
 	};
 
 	// ── Resolve Y column (optional) ─────────────────────────────────
-	bool has_y = (m_eda_y_combo->currentIndex() > 0);
+	bool has_y = y_combo && y_combo->currentIndex() > 0;
 	QString y_name_q;
 	String y_name;
 	intptr_t y_col = -1;
 	Array<String> y_virtual_cells;
 	bool y_virtual = false;
 	if (has_y) {
-		y_name_q = m_eda_y_combo->currentText();
+		y_name_q = y_combo->currentText();
 		y_name = String(y_name_q.toUtf8().constData());
 		for (intptr_t j = 0; j < nc; j++) {
 			if (dt->get_header(j) == y_name) { y_col = j; break; }
@@ -5373,13 +5449,13 @@ void AnalysisView::updateEdaPlot()
 	// diagnostic under the plot instead of silently getting an empty
 	// canvas. Variable combos stay populated so they can fix it without
 	// losing context.
-	auto ptype_data = m_eda_plot_type_combo->currentData();
-	EdaPlotType ptype = ptype_data.isValid()
-		? static_cast<EdaPlotType>(ptype_data.toInt())
-		: EdaPlotType::Auto;
+	EdaPlotType ptype = currentEdaPlotType();
 
-	bool x_numeric = isColumnNumeric(x_name);
-	bool y_numeric = has_y && isColumnNumeric(y_name);
+	bool x_numeric, y_numeric;
+	edaNumericTypes(ptype, x_name, has_y, y_name, x_numeric, y_numeric);
+	// Boxplot of a single numeric variable (X alone, or Y alone read as X):
+	// one box of X's values, with no categorical axis.
+	bool box_single = false;
 	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KUnsupported };
 	Kind kind = KUnsupported;
 	QString hint;
@@ -5426,7 +5502,10 @@ void AnalysisView::updateEdaPlot()
 			break;
 		case EdaPlotType::BoxPlot:
 			kind = KBoxPlot;
-			if (!has_y) hint = tr("%1 needs both X (categorical) and Y (numeric).").arg(type_label);
+			if (!has_y) {
+				if (x_numeric) box_single = true;
+				else hint = tr("%1 needs a single numeric variable, or a categorical X and a numeric Y.").arg(type_label);
+			}
 			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
 			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
 			break;
@@ -5523,7 +5602,10 @@ void AnalysisView::updateEdaPlot()
 	// For FormantChart we want Mean and Ellipse exposed even with no Group
 	// — a global formant centroid + CI is meaningful, and applyEdaPlotType
 	// Defaults turned them on so the user must be able to see/toggle them.
-	m_eda_mean_check->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
+	m_eda_mean_check->setVisible(kind == KBoxPlot || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
+	m_eda_mean_check->setToolTip(kind == KBoxPlot
+		? tr("Mark the mean of each box with a red diamond")
+		: tr("Show the mean of each group"));
 	m_eda_ellipse_check->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
 	m_eda_ellipse_spin->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
 	// Formant checkbox is hidden when the plot type is explicitly
@@ -6117,13 +6199,15 @@ void AnalysisView::updateEdaPlot()
 				std::vector<double> vals;
 				std::vector<intptr_t> rows;
 				for (intptr_t r : fp.second) {
-					auto vx = xc(r);
-					auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
+					// Single-variable boxplot: X holds the values and every
+					// row falls in one box labelled with X's name.
+					auto vx = box_single ? String() : xc(r);
+					auto vy = box_single ? xc(r) : yc(r);
+					if ((!box_single && vx.empty()) || vy.empty()) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
 					bool ok; double dy = vy.to_float(&ok);
 					if (!ok || !std::isfinite(dy)) continue;
-					groups.push_back(QString::fromUtf8(vx.data(), (int)vx.size()));
+					groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
 					vals.push_back(dy);
 					rows.push_back(r);
 					if (g_col >= 0) {
@@ -6254,11 +6338,11 @@ void AnalysisView::updateEdaPlot()
 		}
 
 		// Build axis labels and title.
-		QString axis_x_label = x_name_q;
-		QString axis_y_label = (kind == KBoxPlot || kind == KScatter)
-			? y_name_q : tr("Count");
+		QString axis_x_label = box_single ? QString() : x_name_q;
+		QString axis_y_label = box_single ? x_name_q
+			: (kind == KBoxPlot || kind == KScatter) ? y_name_q : tr("Count");
 		QString global_title;
-		if (kind == KScatter || kind == KBoxPlot)
+		if ((kind == KScatter || kind == KBoxPlot) && !box_single)
 			global_title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
 		else
 			global_title = x_name_q;
@@ -6457,13 +6541,15 @@ void AnalysisView::updateEdaPlot()
 		rows.reserve(nr);
 		if (g_col >= 0) style_groups.reserve(nr);
 		for (intptr_t r = 0; r < nr; r++) {
-			auto vx = xc(r);
-			auto vy = yc(r);
-			if (vx.empty() || vy.empty()) continue;
+			// Single-variable boxplot: X holds the values and every row
+			// falls in one box labelled with X's name.
+			auto vx = box_single ? String() : xc(r);
+			auto vy = box_single ? xc(r) : yc(r);
+			if ((!box_single && vx.empty()) || vy.empty()) continue;
 			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
 			bool ok; double dy = vy.to_float(&ok);
 			if (!ok || !std::isfinite(dy)) continue;
-			groups.push_back(QString::fromUtf8(vx.data(), (int)vx.size()));
+			groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
 			vals.push_back(dy);
 			rows.push_back(r);
 			if (g_col >= 0) {
@@ -6472,11 +6558,13 @@ void AnalysisView::updateEdaPlot()
 			}
 		}
 		if (vals.empty()) { m_eda_plot->clear(); return; }
-		QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
+		QString title = box_single ? x_name_q : y_name_q + QStringLiteral(" ~ ") + x_name_q;
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
 		m_eda_plot->setBoxPlotData(std::move(groups), std::move(vals),
-		                            x_name_q, y_name_q, title,
-		                            std::move(rows), std::move(style_groups));
+		                            box_single ? QString() : x_name_q,
+		                            box_single ? x_name_q : y_name_q, title,
+		                            std::move(rows), std::move(style_groups),
+		                            m_eda_mean_check->isChecked());
 	}
 	else if (kind == KHeatmap)
 	{
@@ -7069,8 +7157,11 @@ void AnalysisView::updateEdaSummary()
 	m_eda_summary->setRowCount(0);
 	m_eda_summary->setColumnCount(0);
 
-	// X is the primary variable; Y is optional.
-	if (!m_analysis->has_source() || m_eda_x_combo->currentIndex() <= 0)
+	// X is the primary variable; Y is optional. A single-variable boxplot set
+	// through Y alone reads Y as X (see edaXCombo).
+	QComboBox *x_combo = edaXCombo();
+	QComboBox *y_combo = edaYCombo();
+	if (!m_analysis->has_source() || x_combo->currentIndex() <= 0)
 		return;
 
 	auto *dt = m_analysis->data();
@@ -7090,7 +7181,7 @@ void AnalysisView::updateEdaSummary()
 	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
 
 	// ── X and Y (either may be a virtual column) ──
-	auto x_name_q = m_eda_x_combo->currentText();
+	auto x_name_q = x_combo->currentText();
 	auto x_name = String(x_name_q.toUtf8().constData());
 	intptr_t x_col = find_col(x_name_q);
 	Array<String> x_virtual_cells;
@@ -7108,17 +7199,16 @@ void AnalysisView::updateEdaSummary()
 		return x_virtual ? x_virtual_cells[r] : dt->get_cell(r, x_col);
 	};
 
-	bool has_y = (m_eda_y_combo->currentIndex() > 0);
-	bool x_numeric = isColumnNumeric(x_name);
+	bool has_y = y_combo && y_combo->currentIndex() > 0;
 	QString y_name_q;
+	String y_name;
 	intptr_t y_col = -1;
 	Array<String> y_virtual_cells;
 	bool y_virtual = false;
-	bool y_numeric = false;
 	if (has_y)
 	{
-		y_name_q = m_eda_y_combo->currentText();
-		auto y_name = String(y_name_q.toUtf8().constData());
+		y_name_q = y_combo->currentText();
+		y_name = String(y_name_q.toUtf8().constData());
 		y_col = find_col(y_name_q);
 		if (y_col < 0)
 		{
@@ -7129,8 +7219,10 @@ void AnalysisView::updateEdaSummary()
 			}
 			if (!y_virtual) return;
 		}
-		y_numeric = isColumnNumeric(y_name);
 	}
+	EdaPlotType ptype = currentEdaPlotType();
+	bool x_numeric, y_numeric;
+	edaNumericTypes(ptype, x_name, has_y, y_name, x_numeric, y_numeric);
 	auto yc = [&](intptr_t r) -> String {
 		return y_virtual ? y_virtual_cells[r] : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
 	};
@@ -7150,10 +7242,7 @@ void AnalysisView::updateEdaSummary()
 	else if (x_numeric && y_numeric) {
 		mode = Mode::Scatter;
 	}
-	else if (!x_numeric && y_numeric)
-	{
-		auto ptype_data = m_eda_plot_type_combo->currentData();
-		EdaPlotType ptype = ptype_data.isValid() ? static_cast<EdaPlotType>(ptype_data.toInt()) : EdaPlotType::Auto;
+	else if (!x_numeric && y_numeric) {
 		mode = (ptype == EdaPlotType::Proportion) ? Mode::Proportion : Mode::BoxPlot;
 	}
 	else if (!x_numeric && !y_numeric) {

@@ -16,6 +16,12 @@ Release notes
 - GAMs now select their smoothness more accurately when a smooth is close to a straight line, by solving the model as mgcv does rather than through equations that lose precision in this case. Results only change for such smooths: their smoothing parameter can move along the range where it no longer matters (EDF ≈ 1), and in models with several smooths the selection can land on a slightly better optimum.
 - In scripts, ``smooth_log_lambda`` lists one smoothing parameter per variable of a ``te()`` or ``ti()`` term, and ``smoothing_score`` now also reports the REML criterion of non-Gaussian GAMs.
 
+**Exploratory data analysis**
+
+- The **Boxplot** plot type can now show a single numeric variable, such as a duration, without a categorical X: select the variable in X or in Y and leave the other one empty. **Group** splits the box into side-by-side boxes and **Facet** into panels, and the summary table gives the variable's statistics.
+- Boxplots can mark the **mean** of each box with a red diamond (**Means** option).
+- Columns that contain only 0s and 1s are now accepted as categorical variables by the plot types that need one: the X of a bar chart, a boxplot or a proportion plot, and both variables of a heatmap. **Auto** still treats them as numeric.
+
 **Queries**
 
 - Search constraints can now be **inserted, duplicated, moved and removed** anywhere in a complex query, from the ``⋮`` menu of each constraint, by dragging its handle, or with the keyboard (``Alt+Up``/``Alt+Down``, ``Alt+Insert``, ``Alt+Delete``). Relations and the reference constraint follow the constraints they belong to. See :ref:`complex-queries`.
