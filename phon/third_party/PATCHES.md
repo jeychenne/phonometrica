@@ -8,6 +8,10 @@ the patches are still needed; if so, reapply them.
 
 ### `ggml/src/ggml-cpu/ggml-cpu.cpp` — MSVC `RegQueryValueExA` vs UNICODE
 
+> **Status: no longer applied (since the v1.9.6 upgrade).** Upstream now passes plain
+> narrow literals (`"ProcessorNameString"`) to `RegQueryValueExA`, which compiles with
+> or without `UNICODE`. Kept here for reference in case it regresses.
+
 **Symptom (MSVC, `-DUNICODE -D_UNICODE`):**
 
 ```

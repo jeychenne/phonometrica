@@ -251,7 +251,7 @@ if(WITH_APPLICATION)
     # ---- whisper.cpp (optional, for transcription) ----
 
     if(WITH_WHISPER)
-        # Vendored at phon/third_party/whisper (whisper.cpp v1.7.4, CPU backend only).
+        # Vendored at phon/third_party/whisper (whisper.cpp v1.9.6, CPU backend only).
         # Builds four static libs: ggml-base, ggml-cpu, ggml, whisper.
         add_subdirectory(phon/third_party/whisper EXCLUDE_FROM_ALL)
 

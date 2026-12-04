@@ -1,20 +1,24 @@
 # ======================================================================================
-# Vendored whisper.cpp (v1.7.4) for Phonometrica — CPU-only, no network deps.
+# Vendored whisper.cpp (v1.9.6, ggml 1.0.0) for Phonometrica — CPU-only, no network deps.
 #
 # This file builds the minimum subset needed for speech-to-text inference:
-#   * ggml-base : core tensor ops (ggml, ggml-alloc, ggml-backend, ggml-opt, ...)
-#   * ggml-cpu  : CPU backend (includes aarch64 + quantization kernels)
+#   * ggml-base : core tensor ops (ggml, ggml-alloc, ggml-backend, ggml-opt, gguf, ...)
+#   * ggml-cpu  : CPU backend (generic + x86 / ARM SIMD kernels, repack, AMX, tiled)
 #   * ggml      : backend registry (statically links ggml-cpu via GGML_USE_CPU)
 #   * whisper   : whisper.cpp itself, links to ggml
 #
-# Only the CPU backend is included. Metal/CUDA/Vulkan/OpenCL/BLAS/SYCL/RPC/Kompute are
+# Only the CPU backend is included. Metal/CUDA/Vulkan/OpenCL/BLAS/SYCL/RPC/... are
 # intentionally omitted — re-enabling any of them means pulling additional source files
-# and adjusting this file.
+# and adjusting this file. OpenMP and llamafile sgemm (both optional upstream) are off:
+# ggml falls back to its own thread pool and to its built-in matmul kernels.
 #
-# Upstream source: https://github.com/ggerganov/whisper.cpp  (tag v1.7.4, MIT License)
+# Upstream source: https://github.com/ggml-org/whisper.cpp  (tag v1.9.6, MIT License)
 # ======================================================================================
 
 set(WHISPER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+
+set(PHON_WHISPER_VERSION "1.9.6")
+set(PHON_GGML_VERSION    "1.0.0")
 
 # POSIX visibility macros. Upstream applies these at ggml/src directory scope via
 # add_compile_definitions, so every source file in every target (ggml-base, ggml-cpu,
@@ -31,17 +35,59 @@ endif()
 if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "iOS|tvOS|DragonFly")
     add_compile_definitions(_DARWIN_C_SOURCE)
 endif()
+if(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
+    add_compile_definitions(__BSD_VISIBLE)
+endif()
+if(WIN32)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+endif()
+
+# Target CPU family, mirroring upstream's ggml_get_system_arch(). Only x86 and ARM get
+# their SIMD kernel sources; anything else uses ggml's generic fallbacks.
+if(MSVC)
+    string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" _phon_gen_platform)
+else()
+    set(_phon_gen_platform "")
+endif()
+if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR _phon_gen_platform STREQUAL "arm64" OR
+   (NOT CMAKE_OSX_ARCHITECTURES AND NOT _phon_gen_platform AND
+    CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm.*|ARM64)$"))
+    set(PHON_GGML_ARCH "ARM")
+elseif(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
+       _phon_gen_platform MATCHES "^(x86_64|i686|amd64|x64|win32)$" OR
+       (NOT CMAKE_OSX_ARCHITECTURES AND NOT _phon_gen_platform AND
+        CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|i686|AMD64|amd64)$"))
+    set(PHON_GGML_ARCH "x86")
+else()
+    set(PHON_GGML_ARCH "generic")
+endif()
+
+# MSVC: upstream silences a handful of noisy conversion warnings and compiles as UTF-8.
+set(PHON_GGML_MSVC_OPTIONS
+    /wd4005 /wd4244 /wd4267 /wd4305 /wd4566 /wd4996 /wd4702
+    "$<$<COMPILE_LANGUAGE:C>:/utf-8>"
+    "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>"
+)
 
 # ---- ggml-base -----------------------------------------------------------------------
-# Core library: tensor ops, allocator, backend abstraction, quantization, optimizer.
+# Core library: tensor ops, allocator, backend abstraction, quantization, optimizer, gguf.
+
+# ggml.c includes a generated "ggml-version.h".
+set(GGML_VERSION      "${PHON_GGML_VERSION}")
+set(GGML_BUILD_COMMIT "whisper.cpp-v${PHON_WHISPER_VERSION}")
+configure_file(${WHISPER_ROOT}/ggml/src/ggml-version.h.in
+               ${CMAKE_CURRENT_BINARY_DIR}/ggml-version.h @ONLY)
 
 add_library(ggml-base STATIC
     ${WHISPER_ROOT}/ggml/src/ggml.c
+    ${WHISPER_ROOT}/ggml/src/ggml.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-alloc.c
     ${WHISPER_ROOT}/ggml/src/ggml-backend.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-backend-meta.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-opt.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-threading.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-quants.c
+    ${WHISPER_ROOT}/ggml/src/gguf.cpp
 )
 
 set_property(TARGET ggml-base PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -50,7 +96,13 @@ target_compile_features(ggml-base PRIVATE c_std_11 cxx_std_17)
 target_include_directories(ggml-base
     PUBLIC  ${WHISPER_ROOT}/ggml/include
     PRIVATE ${WHISPER_ROOT}/ggml/src
+            ${CMAKE_CURRENT_BINARY_DIR}
 )
+
+if(WIN32)
+    # Workaround for MSVC STL's constexpr mutex constructor (see upstream CMakeLists).
+    target_compile_definitions(ggml-base PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+endif()
 
 # pthreads + libm.
 find_package(Threads REQUIRED)
@@ -64,16 +116,35 @@ endif()
 # CPU backend. The AMX subdir is always compiled but internally gated on __AMX_*__ macros,
 # so it's effectively empty on non-Sapphire-Rapids machines.
 
-add_library(ggml-cpu STATIC
+set(PHON_GGML_CPU_SOURCES
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu.c
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu.cpp
-    ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu-aarch64.cpp
-    ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu-hbm.cpp
-    ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu-quants.c
-    ${WHISPER_ROOT}/ggml/src/ggml-cpu/ggml-cpu-traits.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/repack.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/hbm.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/quants.c
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/traits.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/amx/amx.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/amx/mmq.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/tiled/tiled.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/binary-ops.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/unary-ops.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/vec.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/ops.cpp
 )
+if(PHON_GGML_ARCH STREQUAL "ARM")
+    list(APPEND PHON_GGML_CPU_SOURCES
+        ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/arm/quants.c
+        ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/arm/repack.cpp
+    )
+elseif(PHON_GGML_ARCH STREQUAL "x86")
+    list(APPEND PHON_GGML_CPU_SOURCES
+        ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/x86/quants.c
+        ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/x86/repack.cpp
+    )
+endif()
+
+add_library(ggml-cpu STATIC ${PHON_GGML_CPU_SOURCES})
 
 set_property(TARGET ggml-cpu PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_compile_features(ggml-cpu PRIVATE c_std_11 cxx_std_17)
@@ -84,8 +155,8 @@ target_include_directories(ggml-cpu
             ${WHISPER_ROOT}/ggml/src/ggml-cpu
 )
 
-# Runtime weight conversion for Q4_0 (improves ARM perf; upstream default).
-target_compile_definitions(ggml-cpu PRIVATE GGML_USE_CPU_AARCH64)
+# Runtime weight repacking of Q4_0/Q8_0 etc. into SIMD-friendly layouts (upstream default).
+target_compile_definitions(ggml-cpu PRIVATE GGML_USE_CPU_REPACK)
 
 target_link_libraries(ggml-cpu PRIVATE ggml-base)
 
@@ -96,7 +167,7 @@ if(NOT MSVC)
     include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag(-mcpu=native HAS_MCPU_NATIVE)
     check_cxx_compiler_flag(-march=native HAS_MARCH_NATIVE)
-    if(HAS_MCPU_NATIVE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm.*|ARM64)$")
+    if(HAS_MCPU_NATIVE AND PHON_GGML_ARCH STREQUAL "ARM")
         target_compile_options(ggml-cpu PRIVATE -mcpu=native)
     elseif(HAS_MARCH_NATIVE)
         target_compile_options(ggml-cpu PRIVATE -march=native)
@@ -118,6 +189,7 @@ endif()
 # ---- ggml (backend registry) ---------------------------------------------------------
 
 add_library(ggml STATIC
+    ${WHISPER_ROOT}/ggml/src/ggml-backend-dl.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-backend-reg.cpp
 )
 
@@ -134,7 +206,7 @@ target_compile_definitions(ggml PUBLIC GGML_USE_CPU)
 
 target_link_libraries(ggml PUBLIC ggml-base ggml-cpu)
 
-# ggml-backend-reg uses dlopen/dlclose when loading dynamic backends — but we have none,
+# ggml-backend-dl uses dlopen/dlclose when loading dynamic backends — but we have none,
 # so we still need libdl on Linux for the symbols to resolve.
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(ggml PRIVATE dl)
@@ -144,14 +216,27 @@ endif()
 
 add_library(whisper STATIC
     ${WHISPER_ROOT}/src/whisper.cpp
+    # Apple Neural Engine glue: compiled unconditionally upstream, a no-op except on
+    # Apple Silicon (where it only dlopen()s an optional runtime).
+    ${WHISPER_ROOT}/src/aneforge/whisper-aneforge.cpp
 )
 
 set_property(TARGET whisper PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_compile_features(whisper PUBLIC cxx_std_11)
+target_compile_features(whisper PRIVATE cxx_std_17)
 
 target_include_directories(whisper
     PUBLIC  ${WHISPER_ROOT}/include
-    PRIVATE ${WHISPER_ROOT}/ggml/include
+    PRIVATE ${WHISPER_ROOT}/src
+            ${WHISPER_ROOT}/ggml/include
 )
 
+target_compile_definitions(whisper PRIVATE WHISPER_VERSION="${PHON_WHISPER_VERSION}")
+
 target_link_libraries(whisper PUBLIC ggml)
+
+if(MSVC)
+    foreach(_t ggml-base ggml-cpu ggml whisper)
+        target_compile_options(${_t} PRIVATE ${PHON_GGML_MSVC_OPTIONS})
+    endforeach()
+endif()
