@@ -7,6 +7,14 @@ Release notes
 **Generalized additive models (GAMs)**
 
 - Gaussian GAMs can now model **autocorrelated residuals** (AR(1)), as R's ``mgcv::bam()`` does, which is needed for trajectories such as formants or f0 measured every few milliseconds. ρ can be fixed or estimated by Phonometrica. Each trajectory is a series: series are identified by a column, by a column marking the first row of each series, or, in a long-format concordance, by the matches themselves. The settings are in the new **AR(1) residuals** panel under the formula bar, or in the ``rho``, ``series``, ``ar_start`` and ``time`` options of ``fit()``. A new **Residual ACF** plot in the Diagnostics tab helps choose ρ and check the fit, and **Export to R** writes the corresponding ``bam()`` call. See :ref:`ar1-residuals`.
+- New **tensor product smooths** ``te(x, z)``, which model a smooth function of two or more numeric variables at once, such as an interaction between time and duration in a formant trajectory. They are the same as R's ``mgcv::te(..., bs = "cr")``, with one smoothing parameter per variable, so that variables measured in different units need no rescaling. ``k`` can be set for all variables (``k=6``) or for each one (``k=c(8, 5)``; 5 by default), and ``by=`` gives one surface per level of a factor. See :ref:`tensor-smooths`.
+- New **tensor product interactions** ``ti(x, z)``, which leave out the main effects of their variables, as mgcv's ``ti()``. With ``s(x) + s(z) + ti(x, z)``, the main effects and the interaction are separate terms with their own tests in the summary, so you can ask whether the two variables interact. Three-way decompositions (``ti(x, y, z)`` alongside the two-way terms) work too.
+- ``te()`` and ``ti()`` terms work everywhere smooth terms do: predictions, Bayesian GAMs, saved analyses and **Export to R**. A formula that repeats part of a ``te()`` term, such as ``s(x) + te(x, z)``, is now refused with an explanation, since the two terms would overlap.
+- The **Effects** tab can now show a **surface**: choose a second numeric predictor in the new **Second axis** option to see the prediction over both variables as a colour map with contour lines, with the observed data as dots so that you can see where the surface extrapolates. With **By**, there is one panel per level, all on the same colour scale. Models with a ``te()`` or ``ti()`` term open on their surface. See :ref:`effects-gam`.
+- In the variable list, **Add as smooth** now also offers ``te()`` and ``ti()`` terms with a second variable, each with an optional by-variable. Terms that the new one would overlap with are removed from the formula.
+- **By-factor smooths** added from the variable list now also add the factor itself as a fixed effect when the formula lacks it. By-factor smooths are centred, so the factor is needed to give each level its own mean.
+- GAMs now select their smoothness more accurately when a smooth is close to a straight line, by solving the model as mgcv does rather than through equations that lose precision in this case. Results only change for such smooths: their smoothing parameter can move along the range where it no longer matters (EDF ≈ 1), and in models with several smooths the selection can land on a slightly better optimum.
+- In scripts, ``smooth_log_lambda`` lists one smoothing parameter per variable of a ``te()`` or ``ti()`` term, and ``smoothing_score`` now also reports the REML criterion of non-Gaussian GAMs.
 
 **Queries**
 
@@ -31,6 +39,7 @@ Release notes
 
 **Fixes**
 
+- Adding a term from the variable list of an analysis to a formula ending in ``+`` (e.g. ``y ~ vowel +``) produced ``+ +``.
 - Undoing the addition of a column to a concordance (e.g. a metric column or a recoded column) could move filter rules to the wrong column.
 - The **dominates** relation also matched events that only touched the dominating event or extended beyond its boundaries, and missed points lying exactly on its right boundary.
 - In the concordance of a complex query, choosing any target but the first one to view, play or bookmark a match, or to open it in Praat, used the previous target instead. The concordance now also starts on the query's reference constraint rather than on the first target.

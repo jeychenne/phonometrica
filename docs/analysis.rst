@@ -222,6 +222,8 @@ You can also cross grouping factors:
    can prevent the model from capturing genuine patterns. A useful rule of thumb: if the EDF
    reported in the summary is close to *k* − 1, consider increasing *k*.
 
+.. _tensor-smooths:
+
 Tensor product smooths
 ^^^^^^^^^^^^^^^^^^^^^^
 
@@ -856,6 +858,8 @@ Exporting
 Click **Export...** to save the current plot as a PNG image, a PDF document, or an SVG
 vector graphic. PDF and SVG produce sharp output suitable for publication; PNG is convenient
 for slides and web pages.
+
+.. _effects-gam:
 
 Generalized additive models
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
