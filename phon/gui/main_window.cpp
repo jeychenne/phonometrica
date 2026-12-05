@@ -2999,6 +2999,8 @@ ViewPanel *MainWindow::addViewTab(View *view)
 void MainWindow::openScript(const Handle<Script> &script)
 {
 	auto *view = new ScriptView(m_runtime, m_console, script);
+	// A progress dialog the script opened must not outlive the run (a stopped script never closes it).
+	connect(view, &ScriptView::scriptFinished, this, [this]() { m_script_progress.reset(); });
 	addViewTab(view);
 }
 

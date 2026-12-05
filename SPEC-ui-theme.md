@@ -430,6 +430,15 @@ whatever the UI theme, with an option to export in the current theme.
 next to the tokens. The QScintilla background, caret line, selection and margins use `Surface`,
 `Raised`, `AccentSoft` and `AlternateBase`/`PlaceholderText`.
 
+The toolbar's Run button is the small accent circle of the concordance view's Play button. While a script runs it
+becomes a Stop button (filled square); Escape also stops the script. The script still runs on the GUI
+thread, but the interpreter calls a yield hook (`Runtime::set_yield_hook`) about every 50 ms at loop iterations: the
+window repaints, `print` output appears as it comes, and Stop calls `Runtime::request_interrupt()`, which ends the
+run with an `[Interrupt]` error ("Script stopped at line N." in the Output panel). Variables set before the stop
+keep their values. While the script runs, other input to the main window and its docks is ignored and the window
+cannot be closed; dialogs opened by the script work as usual, and a script's progress dialog is closed when the run
+ends. Long native calls (a model fit) do not yield: the window waits until they return.
+
 ## 8. Spacing and shape
 
 - 4 px grid; common steps 4, 8, 12, 16, 24, 32.

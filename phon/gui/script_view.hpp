@@ -63,6 +63,17 @@ public:
 
 	Handle<Script> script() const { return m_script; }
 
+	// True while this view's script runs.
+	bool isRunning() const { return m_running; }
+
+	// Ask the running script to stop (at its next loop iteration).
+	void stop();
+
+signals:
+
+	// A run ended (normally, with an error or stopped).
+	void scriptFinished();
+
 protected:
 
 	bool eventFilter(QObject *obj, QEvent *event) override;
@@ -85,6 +96,8 @@ private:
 
 	void setupUi();
 
+	void setRunning(bool running);
+
 	Runtime &m_runtime;
 	Console *m_console;
 	Handle<Script> m_script;
@@ -94,6 +107,8 @@ private:
 	QToolBar *m_toolbar = nullptr;
 
 	QAction *m_save_action = nullptr;
+	QAction *m_run_action = nullptr;
+	bool m_running = false;
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
 };

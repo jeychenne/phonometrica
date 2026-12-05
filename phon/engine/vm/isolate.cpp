@@ -9,6 +9,7 @@
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/table.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <utility>
 
@@ -332,8 +333,38 @@ std::vector<ErrorFrame> extract_error_frames(Value err)
 	return out;
 }
 
+// Safepoints between two clock reads of the yield hook: reading the clock at every loop
+// back-edge would cost more than the loop body of a tight loop.
+static constexpr int YIELD_STRIDE = 1024;
+
+static int64_t monotonic_ns()
+{
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void Isolate::set_yield_hook(std::function<void()> hook, int interval_ms)
+{
+	m_yield_hook = std::move(hook);
+	m_yield_interval_ns = int64_t(interval_ms) * 1000000;
+	m_last_yield_ns = monotonic_ns();
+	m_yield_countdown = YIELD_STRIDE;
+}
+
 void Isolate::safepoint(int line)
 {
+	// Give the host a chance to run (it may request an interrupt, honoured just below).
+	if (PHON_UNLIKELY(m_yield_hook) && --m_yield_countdown <= 0)
+	{
+		m_yield_countdown = YIELD_STRIDE;
+		int64_t now = monotonic_ns();
+		if (now - m_last_yield_ns >= m_yield_interval_ns)
+		{
+			m_yield_hook();
+			m_last_yield_ns = monotonic_ns();
+		}
+	}
+
 	uint32_t poll = m_poll.load(std::memory_order_relaxed);
 	if (PHON_UNLIKELY(poll & POLL_INTERRUPT))
 	{

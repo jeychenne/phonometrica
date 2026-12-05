@@ -149,6 +149,13 @@ public:
 	// run is in progress by the time the next run clears it.
 	void request_interrupt() noexcept;
 
+	// Call `hook` every `interval_ms` milliseconds or so while a script runs on this
+	// session (at loop back-edges), so the GUI can process its events during a long run
+	// and offer a stop button. A null hook removes it. The hook must not run scripts on
+	// this session nor throw. Native functions do not yield: a long native call keeps
+	// the host waiting until it returns.
+	void set_yield_hook(std::function<void()> hook, int interval_ms = 50);
+
 	// --- calling script functions from C++ (design §11; roadmap E1) --------------
 
 	// Call a script-callable value `fn` with `nargs` positional arguments and return

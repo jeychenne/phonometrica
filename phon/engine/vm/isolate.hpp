@@ -254,6 +254,13 @@ public:
 	// previous run does not abort the next one.
 	void clear_interrupt() noexcept { m_poll.store(0, std::memory_order_relaxed); }
 
+	// Host yield hook: called from safepoints at most every `interval_ms` milliseconds
+	// while a script runs, so an embedder can keep its user interface alive (process
+	// events, let the user press a stop button that calls request_interrupt()). A null
+	// hook disables it. The hook runs on the script's thread, in the middle of the run:
+	// it must not run scripts on this Isolate nor throw.
+	void set_yield_hook(std::function<void()> hook, int interval_ms);
+
 	// --- errors ---
 
 	[[noreturn]] void raise(String message, int line);
@@ -281,6 +288,10 @@ private:
 	std::unique_ptr<Value[]> m_stack;
 	intptr_t m_stack_cap = 0;
 	std::atomic<uint32_t> m_poll{0};
+	std::function<void()> m_yield_hook;
+	int64_t m_yield_interval_ns = 0;
+	int64_t m_last_yield_ns = 0;
+	int m_yield_countdown = 0;
 	CycleCollector m_collector;
 	UpvalueCell *m_open = nullptr; // head of the open-upvalue list
 	FlatHashMap<uint64_t, int> m_ic_base;

@@ -861,13 +861,19 @@ Value run(Isolate &iso)
 		case Opcode::JMP:
 		{
 			int32_t off = op_sbx(ins);
-			ip += off;
 			// Loop back-edges are safepoints (architecture §8.2/§9.4): honour a pending
 			// interrupt and service the cycle collector so a long-running loop that
 			// produces garbage cycles reclaims them mid-run. All live values sit in
-			// counted registers, so raising here unwinds cleanly.
+			// counted registers, so raising here unwinds cleanly. The line is read before
+			// the jump: afterwards `ip` points before the loop, at the previous statement.
 			if (off < 0)
-				iso.safepoint(cur_line());
+			{
+				int line = cur_line();
+				ip += off;
+				iso.safepoint(line);
+			}
+			else
+				ip += off;
 			break;
 		}
 		case Opcode::JMPF:
@@ -934,10 +940,12 @@ Value run(Isolate &iso)
 			{
 				reg_move(base, a, next);        // internal index
 				reg_copy(base, a + 3, next);    // user-visible loop variable
-				ip += op_sbx(ins);
 				// Counted-loop back-edge is a safepoint too, so a long `for` is both
-				// interruptible and cycle-collected mid-run (architecture §9.4).
-				iso.safepoint(cur_line());
+				// interruptible and cycle-collected mid-run (architecture §9.4). Line read
+				// before the jump, as for JMP.
+				int line = cur_line();
+				ip += op_sbx(ins);
+				iso.safepoint(line);
 			}
 			break;
 		}

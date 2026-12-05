@@ -29,6 +29,9 @@
 #include <QKeyEvent>
 #include <QShortcut>
 #include <QApplication>
+#include <QToolButton>
+#include <QDialog>
+#include <QPointer>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/search_bar.hpp>
@@ -77,7 +80,7 @@ void ScriptView::setupUi()
 	// ── Toolbar ────────────────────────────────────
 
 	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(24, 24));
+	m_toolbar->setIconSize(QSize(18, 18));
 	m_toolbar->setMovable(false);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"),
@@ -87,9 +90,22 @@ void ScriptView::setupUi()
 
 	m_toolbar->addSeparator();
 
-	auto *run_action = m_toolbar->addAction(Theme::icon(":/icons/play.svg"),
-		tr("Execute script or selection (" CTRL_KEY RETURN_KEY ")"));
-	connect(run_action, &QAction::triggered, this, &ScriptView::execute);
+	// Run: the small accent circle of the concordance view's Play button. While the script runs it becomes a Stop
+	// button (see setRunning).
+	m_run_action = m_toolbar->addAction(QString());
+	if (auto *run_button = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_run_action)))
+	{
+		run_button->setObjectName(QStringLiteral("playButtonSmall"));
+		run_button->setFixedSize(30, 30);
+		run_button->setIconSize(QSize(14, 14));
+	}
+	connect(m_run_action, &QAction::triggered, this, [this]() {
+		if (m_running)
+			stop();
+		else
+			execute();
+	});
+	setRunning(false);
 
 	m_hint_action = m_toolbar->addAction(Theme::icon(":/icons/info.svg"),
 		tr("Activate auto-completion and call tips"));
@@ -225,6 +241,95 @@ bool ScriptView::save()
 //  Execute
 // ─────────────────────────────────────────────────
 
+// While a script runs: let the Stop button and the windows of the script's own dialogs receive input, stop the script
+// on Escape, and ignore every other input to the application's windows (see ScriptView::execute).
+class ScriptRunFilter final : public QObject
+{
+public:
+
+	ScriptRunFilter(ScriptView *view, QToolButton *stop_button) : m_view(view), m_stop_button(stop_button) { }
+
+	bool yielding = false;
+
+protected:
+
+	bool eventFilter(QObject *obj, QEvent *event) override
+	{
+		switch (event->type())
+		{
+			case QEvent::MouseButtonPress:
+			case QEvent::MouseButtonRelease:
+			case QEvent::MouseButtonDblClick:
+			case QEvent::KeyPress:
+			case QEvent::KeyRelease:
+			case QEvent::ShortcutOverride:
+			case QEvent::Shortcut:
+			case QEvent::ContextMenu:
+			case QEvent::Drop:
+			case QEvent::DragEnter:
+			case QEvent::DragMove:
+			case QEvent::TouchBegin:
+			case QEvent::TouchUpdate:
+			case QEvent::TouchEnd:
+			case QEvent::TabletPress:
+			case QEvent::TabletRelease:
+			case QEvent::Close:
+				break;
+			default:
+				return false;
+		}
+
+		// Escape is a shortcut of the window: Qt turns the key press into a ShortcutOverride for the focus widget, then
+		// a Shortcut for the action. Shortcuts of the window's actions (Ctrl+Q, Ctrl+K...) go to QAction objects.
+		bool escape = false;
+		if (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)
+			escape = static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape;
+		else if (event->type() == QEvent::Shortcut)
+			escape = static_cast<QShortcutEvent *>(event)->key() == QKeySequence(Qt::Key_Escape);
+
+		if (!obj->isWidgetType())
+		{
+			if (event->type() != QEvent::Shortcut)
+				return false;
+			if (escape)
+				m_view->stop();
+			return true;
+		}
+
+		auto *widget = static_cast<QWidget *>(obj);
+		if (widget == m_stop_button)
+			return false;
+
+		// Only the user closes windows; other widgets get Close when code closes them.
+		if (event->type() == QEvent::Close && !widget->isWindow())
+			return false;
+
+		// Dialogs and message boxes the script opened.
+		auto *window = widget->window();
+		if (qobject_cast<QDialog *>(window))
+			return false;
+
+		if (escape)
+		{
+			m_view->stop();
+			// Claim the key so that no shortcut runs: the key press then arrives here and is dropped.
+			if (event->type() == QEvent::ShortcutOverride)
+				event->accept();
+		}
+
+		// A Close on a window (the main window's close button) is refused rather than dropped.
+		if (event->type() == QEvent::Close)
+			event->ignore();
+
+		return true;
+	}
+
+private:
+
+	ScriptView *m_view;
+	QPointer<QToolButton> m_stop_button;
+};
+
 void ScriptView::execute()
 {
 	QString code;
@@ -233,22 +338,50 @@ void ScriptView::execute()
 	else
 		code = m_editor->text();
 
-	// Show a busy cursor while the script runs. Script execution is synchronous
-	// on the main thread (the GUI blocks until `do_string` returns), so this is
-	// the main visual cue that something is happening — especially useful for
-	// long operations such as fitting a model. RAII ensures the cursor is
-	// restored even if an exception escapes the try blocks below.
-	struct WaitCursorGuard
+	// A second Run while a script is running (from code: the run blocks user input) stops it instead.
+	if (m_running)
 	{
-		WaitCursorGuard()
+		stop();
+		return;
+	}
+
+	// The script runs on the GUI thread, but the interpreter yields to Qt every 50 ms or so (at loop iterations): the
+	// window repaints, output appears as it is printed, and the Run button, now a Stop button, stays clickable. Any
+	// other input to the main window and its docks is ignored until the run ends, so the user cannot close a document,
+	// edit the project or start another script while this one uses them; dialogs opened by the script still work.
+	// Native calls (a model fit, for instance) do not yield: the window waits until they return. RAII restores
+	// everything, whatever way the run ends.
+	struct RunGuard
+	{
+		ScriptView *view;
+		Runtime &rt;
+		ScriptRunFilter filter;
+
+		RunGuard(ScriptView *v, Runtime &r, QToolButton *stop_button) : view(v), rt(r), filter(v, stop_button)
 		{
-			QApplication::setOverrideCursor(Qt::WaitCursor);
-			// Repaint pending events once so the cursor actually shows before
-			// we enter the (blocking) runtime call.
-			QApplication::processEvents();
+			view->setRunning(true);
+			QApplication::setOverrideCursor(Qt::BusyCursor);
+			qApp->installEventFilter(&filter);
+			rt.set_yield_hook([this]() {
+				if (filter.yielding)
+					return;
+				filter.yielding = true;
+				QApplication::processEvents(QEventLoop::AllEvents, 30);
+				filter.yielding = false;
+			}, 50);
+			// Show the Stop button and the cursor before the run starts.
+			QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 		}
-		~WaitCursorGuard() { QApplication::restoreOverrideCursor(); }
-	} wait_guard;
+
+		~RunGuard()
+		{
+			rt.set_yield_hook(nullptr);
+			qApp->removeEventFilter(&filter);
+			QApplication::restoreOverrideCursor();
+			view->setRunning(false);
+			emit view->scriptFinished();
+		}
+	} run_guard(this, m_runtime, qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_run_action)));
 
 	// Redirect `print` output and the scripting `clear()` target to the
 	// OutputPanel while running a script. Console output (typed
@@ -299,6 +432,14 @@ void ScriptView::execute()
 	}
 	catch (RuntimeError &e)
 	{
+		// Stopped by the user: not an error. Say where it stopped, next to the script's output.
+		if (QString::fromUtf8(e.what()).startsWith(QStringLiteral("[Interrupt]")))
+		{
+			if (auto *panel = OutputPanel::instance())
+				panel->appendText(tr("Script stopped at line %1.\n").arg(e.line));
+			return;
+		}
+
 		// Pick the deepest frame whose file matches this editor's buffer for
 		// the in-editor highlight. Without this, e.line_no() (== innermost
 		// throw line) gets blindly applied here even when the throw actually
@@ -360,8 +501,34 @@ void ScriptView::execute()
 		}
 	}
 
-	// `restore` and `wait_guard` destructors put the callbacks and cursor back
-	// in place, in reverse declaration order (cursor last).
+	// `restore` and `run_guard` destructors put the output callbacks, the yield hook, the event filter, the cursor
+	// and the Run button back in place.
+}
+
+
+void ScriptView::stop()
+{
+	if (m_running)
+		m_runtime.request_interrupt();
+}
+
+void ScriptView::setRunning(bool running)
+{
+	m_running = running;
+	if (running)
+	{
+		m_run_action->setIcon(Theme::icon(QStringLiteral(":/icons/stop-filled.svg"), ThemeRole::OnAccent));
+		m_run_action->setText(tr("Stop script"));
+		m_run_action->setToolTip(tr("Stop script (Esc)"));
+		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/square.svg"))));
+	}
+	else
+	{
+		m_run_action->setIcon(Theme::icon(QStringLiteral(":/icons/play-filled.svg"), ThemeRole::OnAccent));
+		m_run_action->setText(tr("Run script"));
+		m_run_action->setToolTip(tr("Run script or selection (" CTRL_KEY RETURN_KEY ")"));
+		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/play.svg"))));
+	}
 }
 
 

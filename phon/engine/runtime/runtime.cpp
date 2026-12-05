@@ -700,6 +700,11 @@ void Runtime::remove_import_path(const String &dir)
 
 void Runtime::request_interrupt() noexcept { m_state->isolate.request_interrupt(); }
 
+void Runtime::set_yield_hook(std::function<void()> hook, int interval_ms)
+{
+	m_state->isolate.set_yield_hook(std::move(hook), interval_ms);
+}
+
 void Runtime::collect_garbage() { m_state->isolate.collector().collect(); }
 
 intptr_t Runtime::gc_candidate_count() const

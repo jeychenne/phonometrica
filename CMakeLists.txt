@@ -482,6 +482,7 @@ if(WITH_GUI)
         icons/sliders-horizontal.svg
         icons/ellipsis.svg
         icons/play-filled.svg
+        icons/stop-filled.svg
         icons/zoom-selection.svg
         icons/zoom-all.svg
         icons/external-link.svg
