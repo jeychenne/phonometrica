@@ -363,7 +363,7 @@ void CommandPalette::collectFiles()
 
 	auto iconFor = [](Element *elem) -> QString {
 		if (dynamic_cast<Sound *>(elem)) return QStringLiteral(":/icons/waveform.svg");
-		if (dynamic_cast<Annotation *>(elem)) return QStringLiteral(":/icons/file-text.svg");
+		if (dynamic_cast<Annotation *>(elem)) return QStringLiteral(":/icons/annotation.svg");
 		if (dynamic_cast<Script *>(elem)) return QStringLiteral(":/icons/file-terminal.svg");
 		if (dynamic_cast<Dataset *>(elem)) return QStringLiteral(":/icons/file-spreadsheet.svg");
 		if (dynamic_cast<Analysis *>(elem)) return QStringLiteral(":/icons/statistics.svg");

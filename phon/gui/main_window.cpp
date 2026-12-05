@@ -615,6 +615,11 @@ void MainWindow::createDockWidgets()
 		openNote(note);
 		statusBar()->showMessage(tr("New note"), 2000);
 	});
+	connect(m_file_manager, &FileManager::scriptRequested, this, [this](Directory *dir) {
+		auto script = Handle<Script>::make(dir);
+		openScript(script);
+		statusBar()->showMessage(tr("New script"), 2000);
+	});
 	connect(m_file_manager, &FileManager::analysisRequested, this, [this](DataTable *dt) {
 		openAnalysis(Handle<DataTable>(dt));
 	});
@@ -1837,7 +1842,10 @@ void MainWindow::refreshTabIcons()
 			return qobject_cast<StartView *>(page) ? QString() : QStringLiteral(":/icons/file-text.svg");
 		auto views = panel->views();
 		QObject *view = views.empty() ? nullptr : views.front();
-		if (qobject_cast<AnnotationView *>(view) || qobject_cast<SoundView *>(view))
+		// An annotation view (a waveform over a tier) is told apart from a plain sound view.
+		if (qobject_cast<AnnotationView *>(view))
+			return QStringLiteral(":/icons/annotation.svg");
+		if (qobject_cast<SoundView *>(view))
 			return QStringLiteral(":/icons/waveform.svg");
 		if (qobject_cast<ScriptView *>(view))
 			return QStringLiteral(":/icons/file-terminal.svg");

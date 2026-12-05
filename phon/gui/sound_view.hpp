@@ -132,6 +132,9 @@ protected:
 
 	void keyPressEvent(QKeyEvent *event) override;
 
+	// Ctrl+wheel anywhere in the view (lanes, rulers, axis labels, overview) zooms in or out (see the constructor).
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
 	// Accessor for subclasses (AnnotationView registers layer widgets here).
 	YAxisWidget *yAxis() const { return m_y_axis; }
 

@@ -418,6 +418,7 @@ if(WITH_GUI)
         icons/ear.svg
         icons/pitch.svg
         icons/waveform.svg
+        icons/annotation.svg
         icons/select-window.svg
         icons/clipboard-copy.svg
         icons/eraser.svg

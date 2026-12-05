@@ -992,7 +992,20 @@ void FileManager::buildRootContextMenu(QMenu &menu, const QModelIndex &sourceInd
 			addFilesToDirectory(sourceIndex);
 		});
 	}
-	else if (isCorpus || isScripts || isData || isAnalyses || isQueries)
+	else if (isScripts)
+	{
+		menu.addAction(tr("New script"), [this, sourceIndex]() {
+			// Emit a signal so MainWindow can create a new ScriptView.
+			auto *dir = dynamic_cast<Directory *>(m_model->elementFromIndex(sourceIndex));
+			if (dir)
+				emit scriptRequested(dir);
+		});
+
+		menu.addAction(tr("Add files..."), [this, sourceIndex]() {
+			addFilesToDirectory(sourceIndex);
+		});
+	}
+	else if (isCorpus || isData || isAnalyses || isQueries)
 	{
 		menu.addAction(tr("Add files..."), [this, sourceIndex]() {
 			addFilesToDirectory(sourceIndex);

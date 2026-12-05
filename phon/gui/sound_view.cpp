@@ -25,6 +25,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QKeyEvent>
+#include <QWheelEvent>
+#include <QGuiApplication>
 #include <cmath>
 #include <limits>
 #include <QMessageBox>
@@ -94,9 +96,80 @@ SoundView::SoundView(const Handle<Sound> &sound, DeferInit, QWidget *parent) :
 	// initialize() will be called by the subclass.
 }
 
+namespace {
+
+// Whether the key that zooms with the wheel is held. Ctrl normally shows in the event's modifiers, but some keyboard
+// layouts give the physical Right Ctrl key another role: the Canadian Multilingual layout (ca(multix)), for instance,
+// makes it the "level 5" shift key, which the system then never reports as Ctrl. That key is tracked here from its own
+// key events. (On macOS, Qt reports Cmd as Ctrl: Cmd+wheel zooms.)
+class ZoomKeyTracker final : public QObject
+{
+public:
+
+	static ZoomKeyTracker &instance()
+	{
+		static auto *tracker = new ZoomKeyTracker(qApp);
+		return *tracker;
+	}
+
+	bool held() const { return m_right_ctrl_down; }
+
+protected:
+
+	bool eventFilter(QObject *, QEvent *event) override
+	{
+		switch (event->type())
+		{
+			case QEvent::KeyPress:
+			case QEvent::KeyRelease:
+			{
+				auto *key = static_cast<QKeyEvent *>(event);
+				if (isRightCtrl(key))
+					m_right_ctrl_down = (event->type() == QEvent::KeyPress);
+				break;
+			}
+			case QEvent::ApplicationStateChange:
+				// The release is missed when the window loses the keyboard while the key is down.
+				if (QGuiApplication::applicationState() != Qt::ApplicationActive)
+					m_right_ctrl_down = false;
+				break;
+			default:
+				break;
+		}
+		return false;
+	}
+
+private:
+
+	explicit ZoomKeyTracker(QObject *parent) : QObject(parent) { qApp->installEventFilter(this); }
+
+	static bool isRightCtrl(const QKeyEvent *key)
+	{
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+		// XKB: the key's keysym when the layout turned it into the level-5 shift, or the key itself (evdev code 97,
+		// reported as XKB keycode 97 + 8), whatever symbol the layout gives it.
+		constexpr quint32 XK_ISO_Level5_Shift = 0xfe11;
+		constexpr quint32 RIGHT_CTRL_KEYCODE = 105;
+		return key->nativeVirtualKey() == XK_ISO_Level5_Shift || key->nativeScanCode() == RIGHT_CTRL_KEYCODE;
+#else
+		Q_UNUSED(key);
+		return false;
+#endif
+	}
+
+	bool m_right_ctrl_down = false;
+};
+
+} // namespace
+
 void SoundView::initialize()
 {
 	setupUi();
+
+	// Ctrl+wheel zooms wherever the pointer is in the view. The plots handle the plain wheel (panning) themselves, but
+	// zooming is caught here first, before any child, so that it behaves the same over every part of the view.
+	qApp->installEventFilter(this);
+	ZoomKeyTracker::instance();
 
 	// Read visibility preferences from settings.
 	try {
@@ -172,6 +245,41 @@ void SoundView::initialize()
 SoundView::~SoundView()
 {
 	stopPlayback();
+}
+
+bool SoundView::eventFilter(QObject *watched, QEvent *event)
+{
+	if (event->type() != QEvent::Wheel || !isVisible())
+		return false;
+	auto *widget = qobject_cast<QWidget *>(watched);
+	if (!widget || (widget != this && !isAncestorOf(widget)))
+		return false;
+
+	// Either Ctrl key (Cmd on macOS). The platform is asked as well as the event, in case the event's modifiers miss
+	// it, and the Right Ctrl key is also tracked on its own (see ZoomKeyTracker).
+	auto *wheel = static_cast<QWheelEvent *>(event);
+	bool ctrl = (wheel->modifiers() & Qt::ControlModifier) ||
+	            (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier) ||
+	            ZoomKeyTracker::instance().held();
+	int delta = wheel->angleDelta().y();
+	if (!ctrl || delta == 0)
+		return false;
+
+	// Zoom around the time under the pointer when it is over the plots' time span, else around the window's middle
+	// (e.g. over the overview, whose x axis is the whole file).
+	double t = (m_model->windowStart() + m_model->windowEnd()) / 2;
+	bool over_overview = m_wavebar && (widget == m_wavebar || m_wavebar->isAncestorOf(widget));
+	if (m_time_axis && !over_overview)
+	{
+		double x = m_time_axis->mapFromGlobal(wheel->globalPosition()).x();
+		if (x >= 0 && x <= m_time_axis->width() && m_time_axis->width() > 0)
+			t = m_model->windowStart() + x / m_time_axis->width() * m_model->windowDuration();
+	}
+
+	// Scrolling down zooms in, scrolling up zooms out. One notch of a wheel (120) zooms by a factor of about 1.4; the
+	// small steps of smooth-scrolling wheels and touchpads zoom in proportion.
+	m_model->zoomAround(t, std::pow(2.0, delta / 240.0));
+	return true;
 }
 
 void SoundView::setupUi()

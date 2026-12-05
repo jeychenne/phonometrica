@@ -109,7 +109,7 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 
 	auto *open_btn = makeActionButton(QStringLiteral(":/icons/database.svg"),    tr("Open Project..."),    container);
 	auto *add_btn  = makeActionButton(QStringLiteral(":/icons/circle-plus.svg"), tr("Add Files..."),       container);
-	auto *annot_btn  = makeActionButton(QStringLiteral(":/icons/waveform.svg"),  tr("New Annotation..."),  container);
+	auto *annot_btn  = makeActionButton(QStringLiteral(":/icons/annotation.svg"), tr("New Annotation..."),  container);
 	auto *analyze_btn = makeActionButton(QStringLiteral(":/icons/statistics.svg"), tr("Analyze Data..."),  container);
 	auto *help_btn   = makeActionButton(QStringLiteral(":/icons/circle-help.svg"), tr("Documentation"),    container);
 

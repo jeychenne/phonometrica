@@ -522,7 +522,7 @@ QIcon ProjectModel::iconForElement(Element *elem) const
     	return Theme::icon(":/icons/waveform.svg");
 
     if (dynamic_cast<Annotation *>(elem))
-    	return Theme::icon(":/icons/file-text.svg");
+    	return Theme::icon(":/icons/annotation.svg");
 
     if (dynamic_cast<Script *>(elem))
         return Theme::icon(":/icons/file-terminal.svg");

@@ -50,6 +50,10 @@ public:
 
 	void zoomIn(double center = -1);
 	void zoomOut(double center = -1);
+
+	// Scale the window's duration by `factor` (< 1 zooms in), keeping time `t` at the same place on screen. The window
+	// keeps its new duration near the start and end of the file (it is shifted rather than cut).
+	void zoomAround(double t, double factor);
 	void zoomToSelection();
 	void viewAll();
 

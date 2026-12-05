@@ -476,23 +476,12 @@ void WaveformWidget::wheelEvent(QWheelEvent *event)
 		return;
 	}
 
-	if (event->modifiers() & Qt::ControlModifier)
-	{
-		// Ctrl+wheel: zoom toward the cursor's time position.
-		double t = xToTime(event->position().x());
-		if (delta > 0)
-			m_model->zoomIn(t);
-		else
-			m_model->zoomOut(t);
-	}
+	// Plain wheel: pan horizontally (left/right in time). Ctrl+wheel zooms: the view handles it before this widget
+	// (SoundView::eventFilter).
+	if (delta > 0)
+		m_model->moveBackward();
 	else
-	{
-		// Plain wheel: pan horizontally (left/right in time).
-		if (delta > 0)
-			m_model->moveBackward();
-		else
-			m_model->moveForward();
-	}
+		m_model->moveForward();
 	event->accept();
 }
 

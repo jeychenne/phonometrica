@@ -72,6 +72,17 @@ void TimeModel::zoomOut(double center)
 	setViewport(center - half, center + half);
 }
 
+void TimeModel::zoomAround(double t, double factor)
+{
+	if (m_duration <= MIN_WINDOW || windowDuration() <= 0)
+		return;
+	double duration = std::clamp(windowDuration() * factor, MIN_WINDOW, m_duration);
+	t = std::clamp(t, m_win_start, m_win_end);
+	double start = t - (t - m_win_start) * (duration / windowDuration());
+	start = std::clamp(start, 0.0, m_duration - duration);
+	setViewport(start, start + duration);
+}
+
 void TimeModel::zoomToSelection()
 {
 	if (!hasSpanSelection())
