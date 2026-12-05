@@ -79,6 +79,11 @@ int PhonStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidg
 void PhonStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
                               const QWidget *widget) const
 {
+	// Fusion's tab bar "base" is a dark line and a light line along the tab bar's edge; under the menu bar's border it
+	// read as a double separator. The tabs' own styling (the selected tab on the view's surface) is enough.
+	if (element == PE_FrameTabBarBase)
+		return;
+
 	if (element == PE_FrameFocusRect)
 	{
 		// Item views show the current item through their selection colour: no dotted rectangle there.
