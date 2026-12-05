@@ -172,6 +172,21 @@ QWidget *PreferencesDialog::createGeneralPage()
 	est_row->addStretch();
 	layout->addLayout(est_row);
 
+	// How the Summary and Comparison tabs of new analysis views show results.
+	auto *results_row = new QHBoxLayout;
+	results_row->addWidget(new QLabel(tr("Show model results as:")));
+	m_results_combo = new QComboBox;
+	m_results_combo->addItem(tr("Report (tables and plots)"), false);
+	m_results_combo->addItem(tr("R-style text"), true);
+	m_results_combo->setToolTip(tr("How the Summary and Comparison tabs show results when an analysis is opened. "
+	                               "Each analysis view can still switch between the two."));
+	bool text_summary = false;
+	try { text_summary = Settings::get_boolean("analysis", "text_summary"); } catch (...) { }
+	m_results_combo->setCurrentIndex(text_summary ? 1 : 0);
+	results_row->addWidget(m_results_combo);
+	results_row->addStretch();
+	layout->addLayout(results_row);
+
 	layout->addStretch();
 
 	return page;
@@ -401,6 +416,7 @@ void PreferencesDialog::accept()
 	// Statistics
 	Settings::set_value("statistics", "estimation",
 	                     String(m_estimation_combo->currentData().toString().toUtf8().constData()));
+	Settings::set_value("analysis", "text_summary", m_results_combo->currentData().toBool());
 
 	// Measurement — default query context
 	if (m_ctx_none->isChecked())
@@ -464,6 +480,7 @@ void PreferencesDialog::reset()
 
 	// Statistics
 	m_estimation_combo->setCurrentIndex(0);  // Frequentist
+	m_results_combo->setCurrentIndex(0);     // Report
 
 	// Measurement
 	m_ctx_kwic->setChecked(true);

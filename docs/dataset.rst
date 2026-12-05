@@ -22,6 +22,10 @@ will automatically detect column types (numeric vs. text). The column names in t
 file with two columns of the same name cannot be opened until the header is fixed. A type suffix does not count as
 part of the name, so ``x.num`` and ``x.text`` both name a column ``x``.
 
+A column's :ref:`unit <units>` can be written in the header after its name, in square brackets: ``F1 [Hz]`` is a
+column named ``F1`` whose unit is ``Hz`` (``F1::Hz`` is also accepted). Units are shown in the column headers and used
+by the analysis view; they are written back in the same form when the dataset is saved or exported.
+
 You can also create a dataset from a concordance view by exporting it to CSV and reimporting, or by using
 the scripting engine.
 
@@ -37,7 +41,7 @@ Toolbar
 The toolbar at the top of the dataset view provides the following actions:
 
 - |save| **Save**: save the dataset to disk.
-- |csv| **Export to CSV**: export the dataset as a tab-separated text file.
+- |csv| **Export to CSV**: export the dataset as a text file. Column units are written in the headers (``F1 [Hz]``).
 - |delrow| **Delete rows**: remove the selected row(s) from the dataset.
 - |delcol| **Delete columns**: remove the selected column(s) from the dataset.
 
@@ -78,6 +82,7 @@ Right-click on a column header to access column-level operations:
 
 - **Sort ascending** / **Sort descending**: sort the dataset by this column.
 - **Rename**: give the column a new name.
+- **Set unit...**: give the column a :ref:`unit <units>` (Hz, ms, syll/s...), or remove it.
 - **Recode...** (text columns): create a new column with remapped category labels.
 - **Transform...** (numeric columns): create a new column by applying a mathematical formula (see :ref:`transform`).
 - **Duplicate**: create a copy of the column. A dialog asks for the name of the copy (``<name> (copy)`` by

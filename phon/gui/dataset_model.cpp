@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/dataset_model.hpp>
 
 namespace phonometrica {
@@ -93,6 +94,13 @@ QVariant DatasetModel::headerData(int section, Qt::Orientation orientation, int 
 	{
 		auto text = m_ds->get_header(section);
 		return QString::fromUtf8(text.data(), (int) text.size());
+	}
+	if (orientation == Qt::Horizontal && section < columnCount() && (role == UnitHeaderView::UnitRole || role == Qt::ToolTipRole))
+	{
+		auto unit = m_ds->get_unit(section);
+		QString qunit = QString::fromUtf8(unit.data(), (int) unit.size());
+		if (role == UnitHeaderView::UnitRole) return qunit;
+		return qunit.isEmpty() ? QVariant() : QVariant(tr("Unit: %1").arg(qunit));
 	}
 
 	if (orientation == Qt::Vertical && role == Qt::DisplayRole)
@@ -180,6 +188,13 @@ void DatasetModel::refreshAll()
 {
 	beginResetModel();
 	endResetModel();
+}
+
+void DatasetModel::setUnit(int section, const QString &unit)
+{
+	m_ds->set_unit(section, String(unit.toUtf8().constData()));
+	Document::file_modified();
+	emit headerDataChanged(Qt::Horizontal, section, section);
 }
 
 } // namespace phonometrica

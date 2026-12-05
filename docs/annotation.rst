@@ -16,7 +16,7 @@ one of these formats in your current project, you can open it by double-clicking
 
 Note that to be able to view (or edit) an annotation, it must first be bound to a sound file. To do this, you can either select the annotation and the
 sound you want to bind in the file manager, right-click on any of them, and choose ``Bind annotation to sound file``, or you can click on the annotation
-in the file manager and click on the ``Bind...`` button in the information panel. Note that although you can have several annotations bound to the same
+in the file manager and click on the ``Bind...`` button in the **File** tab of the :ref:`inspector <inspector>`. Note that although you can have several annotations bound to the same
 sound file, each annotation can be bound to one sound file at most.
 
 

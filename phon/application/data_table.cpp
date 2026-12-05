@@ -229,7 +229,61 @@ void DataTable::clear_filter_rules()
 }
 
 
-void DataTable::to_csv(const String &path, const String &sep)
+String DataTable::header_with_unit(intptr_t j) const
+{
+	String header = get_header(j);
+	String unit = get_unit(j);
+	// Default names that already end with their unit ("Duration (ms)", "Intensity(dB)", "F1 [ERB]") are left as
+	// they are.
+	std::string h(header.data(), (size_t) header.size()), u(unit.data(), (size_t) unit.size());
+	auto ends_with = [&](const std::string &tail) { return h.size() >= tail.size() && h.compare(h.size() - tail.size(), tail.size(), tail) == 0; };
+	if (!unit.empty() && !ends_with("(" + u + ")") && !ends_with("[" + u + "]"))
+	{
+		header.append(" [");
+		header.append(unit);
+		header.append("]");
+	}
+	return header;
+}
+
+std::pair<String, String> DataTable::split_unit(const String &header)
+{
+	std::string h(header.data(), (size_t) header.size());
+	auto trim = [](std::string s) {
+		auto first = s.find_first_not_of(" \t");
+		if (first == std::string::npos) return std::string();
+		auto last = s.find_last_not_of(" \t");
+		return s.substr(first, last - first + 1);
+	};
+
+	// "F1 [Hz]": a bracket at the end, after a space, with no other bracket inside.
+	std::string t = trim(h);
+	if (!t.empty() && t.back() == ']')
+	{
+		auto open = t.rfind(" [");
+		if (open != std::string::npos)
+		{
+			std::string name = trim(t.substr(0, open));
+			std::string unit = trim(t.substr(open + 2, t.size() - open - 3));
+			if (!name.empty() && !unit.empty() && unit.find_first_of("[]") == std::string::npos)
+				return {String(name.c_str()), String(unit.c_str())};
+		}
+	}
+
+	// "F1::Hz"
+	auto sep = t.rfind("::");
+	if (sep != std::string::npos && sep > 0)
+	{
+		std::string name = trim(t.substr(0, sep));
+		std::string unit = trim(t.substr(sep + 2));
+		if (!name.empty() && !unit.empty())
+			return {String(name.c_str()), String(unit.c_str())};
+	}
+
+	return {header, String()};
+}
+
+void DataTable::to_csv(const String &path, const String &sep, bool units)
 {
 	File file(path, File::Write);
 	auto nrow = this->row_count();
@@ -237,7 +291,7 @@ void DataTable::to_csv(const String &path, const String &sep)
 
 	for (intptr_t j = 0; j < ncol; j++)
 	{
-		file.write(get_header(j));
+		file.write(units ? header_with_unit(j) : get_header(j));
 		if (j == ncol - 1) file.write('\n');
 		else file.write(sep);
 	}
@@ -1854,6 +1908,37 @@ void DataTable::initialize(Runtime &rt)
 			table.open();
 			j = dim_index_from_script(j, table.column_count());
 			return table.get_header(j);
+		});
+	});
+
+	// Units: by column number or name. An empty unit removes it.
+	auto column_of = [](DataTable &table, const String &name) {
+		intptr_t j = table.find_column(name);
+		if (j < 0) throw error("No column named \"%\"", name);
+		return j;
+	};
+	rt.add_function("get_unit", [](Isolate &iso, DataTable &table, intptr_t j) -> String {
+		return guarded(iso, [&] {
+			table.open();
+			return table.get_unit(dim_index_from_script(j, table.column_count()));
+		});
+	});
+	rt.add_function("get_unit", [column_of](Isolate &iso, DataTable &table, const String &name) -> String {
+		return guarded(iso, [&] {
+			table.open();
+			return table.get_unit(column_of(table, name));
+		});
+	});
+	rt.add_function("set_unit", [](Isolate &iso, DataTable &table, intptr_t j, const String &unit) {
+		guarded(iso, [&] {
+			table.open();
+			table.set_unit(dim_index_from_script(j, table.column_count()), unit);
+		});
+	});
+	rt.add_function("set_unit", [column_of](Isolate &iso, DataTable &table, const String &name, const String &unit) {
+		guarded(iso, [&] {
+			table.open();
+			table.set_unit(column_of(table, name), unit);
 		});
 	});
 

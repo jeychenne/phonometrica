@@ -1,6 +1,97 @@
 Release notes
 -------------
 
+1.0 (unreleased)
+~~~~~~~~~~~~~~~~
+
+**A new interface**
+
+- Phonometrica has a new, modern interface, with a **dark** and a **light** theme. By default it follows your system's
+  setting; you can choose a theme, an accent colour and the colour map of spectrograms in **Preferences > Appearance**.
+  The interface uses the Inter font, and the console, the Output panel and the script editor share one code font
+  (JetBrains Mono, at the size of the interface text), which can be changed in the preferences.
+- The main window has been redesigned: document tabs with an icon for each kind of file, panels with compact title
+  bars, buttons in the menu bar to show or hide the project panel, the Tools panel and the inspector, and a button to
+  record a sound. Every view has the same toolbar layout and height. Phonometrica also has a new icon.
+- New **command palette** (``Ctrl+K``, or the search field in the menu bar): type a few letters to find and run any
+  command of the menus or of the current view, or to open a file of the project. See :ref:`command-palette`.
+- New **inspector** panel, on the right, with three tabs. **Selection** shows the selected event of an annotation,
+  whose label can be edited there, and live measurements (pitch, formants, intensity) of the selection or at the
+  cursor. **File** shows the information and properties of a file. **Signal** holds the settings of the spectrogram,
+  pitch, formant and intensity analyses, which apply as you change them; they replace the separate settings dialogs
+  (**Display > Signal settings...** in sound and annotation views opens this tab). See :ref:`inspector`.
+- The project panel shows the **properties** of the file you are working on in a card at its bottom; clicking a file in
+  the project tree shows that file's properties instead, until you return to the view. Clicking the card opens the
+  inspector to edit them.
+- When you add a property, its type is now Text by default and the cursor is placed in the Category field; pressing
+  Enter moves to the Value field, and Enter again adds the property.
+- Right-clicking the **Scripts** folder of the project offers **New script**, as the Notes folder offers New note.
+- The buttons of the Output panel (copy, save, clear) are now in the bar of the Tools panel, next to its tabs.
+- The keyboard focus is shown with an accent outline when you move with the keyboard, but no longer after a mouse click.
+
+**Sound and annotation views**
+
+- New toolbar: a round **Play** button, a time readout (cursor or selection, and the visible window), zoom buttons,
+  a **Select / Anchor / Erase** switch for annotations, and **Display** and **Measure** menus. An overview of the whole
+  file is shown at the top of the view.
+- Much faster display. Pitch, intensity and formants are computed in the background, so that the interface never
+  waits for them: scrolling, zooming and resizing stay smooth, and the curves appear as soon as they are ready. The
+  waveform, spectrogram and annotation layers are drawn much faster, especially on high-resolution screens.
+- Formant tracks alternate two shades of red (F1, F3, F5 and F2, F4), as in Praat, so that a track that jumps to the
+  next formant is easy to spot.
+- ``Ctrl`` + mouse wheel zooms in (scrolling down) and out (scrolling up) around the time under the pointer, anywhere
+  in the view, and smoothly with touchpads and smooth-scrolling wheels. Both Ctrl keys work, even with keyboard layouts
+  that give the right Ctrl key another role (such as the Canadian multilingual layout); on macOS, use Cmd.
+- A middle click in an annotation layer zooms to the selection.
+- Fixed: with shared anchors, undoing the move of a boundary only moved back the boundary of the layer you dragged, and
+  left the boundaries of the other layers at their new position. Adding and removing shared anchors are now undone on
+  all layers too, and undoing a removal restores the labels. Moving a shared point in a point layer no longer moves
+  the previous point.
+
+**Statistical analysis**
+
+- The **Summary** tab now shows a **report** by default: headline numbers (R², typical error, AIC, log-likelihood;
+  LOO-IC and WAIC for Bayesian models), a table of fixed effects with readable term names (``vowel  i vs a``), 95%
+  intervals, an **effect plot** of the estimates on a common axis, and *p*-values (or the probability of direction) as
+  coloured chips; then smooth terms, random effects (with the share of the variance due to each grouping factor), and
+  the priors of Bayesian models. The classic **R-style text** is one click away, and **Preferences > General > Show
+  model results as** lets you choose which one new analyses show. See :ref:`analysis-view`.
+- Model comparisons have their own **Comparison** tab. The report opens with a verdict (a preferred model when AIC and
+  BIC agree and the difference is clear, otherwise no clear winner), shows what each model adds to the previous one,
+  gives Akaike weights, and presents the likelihood ratio tests as steps from a simpler to a more complex model.
+  Bayesian comparisons rank models by LOO-IC and only name a winner beyond two standard errors.
+- Models that predict different responses can no longer be compared without a warning: their likelihoods and
+  information criteria are not comparable. This applies to the R-style text and to scripts as well.
+- Summaries and comparisons can be copied or saved as text, as a LaTeX table, or as an image.
+- The analysis view has been redesigned: a toolbar (Save, Export to R, Help), a model builder with the formula and the
+  fitting choices, a Columns panel that shows the type, unit or number of levels of each column, model cards that show
+  what each model adds, and result tabs in the style of the Tools panel. The **EDA** tab is now called **Explore**.
+- *p*-values close to .05 are shown with enough digits not to be rounded to the other side of the threshold (``.04997``
+  rather than ``.050``).
+- Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
+
+**Column units**
+
+- Columns of datasets and concordances can now have a **unit** (Hz, ms, syll/s...), shown after their name in the
+  column header. A unit is a label: values are never converted. See :ref:`units`.
+- The measurement columns of acoustic concordances get their units automatically (formants and pitch in Hz, intensity
+  in dB, durations in ms or s, semitones, ERB, Bark...). Right-click a column header and choose **Set unit...** to give
+  any column a unit.
+- In CSV files, units are written after the column name, in square brackets: ``F1 [Hz]`` (``F1::Hz`` is also read).
+  Datasets read and write them, concordances can be exported with them, and **Import columns** reads them.
+- A column created by **Transform** gets a derived unit (``log(ms)``, ``Bark``, ``s`` for ``x/1000`` on ms...) and
+  remembers how it was computed.
+- Statistical analyses use units: the summary shows the response's unit, reads numeric effects "per syll/s", and plots
+  have units on their axes. In the **Effects** tab, transformed variables can be shown back on their **original
+  scale**, e.g. durations in ms for a model of log durations.
+- New script functions ``get_unit`` and ``set_unit``.
+
+**Script editor**
+
+- Long-running scripts can be stopped with the new **Stop** button (the Run button turns into it while a script runs)
+  or with ``Escape``. While a script runs, the window keeps refreshing and ``print`` output appears as it comes.
+- The text of a script no longer touches the toolbar, and the bytecode viewer uses the code font.
+
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~
 

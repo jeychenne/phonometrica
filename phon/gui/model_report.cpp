@@ -174,6 +174,14 @@ struct TermLabel
 	bool intercept = false;
 };
 
+QString variableUnit(const stats::Model &m, const QString &variable)
+{
+	for (intptr_t i = 0; i < m.variable_info.size(); i++)
+		if (m.variable_info[i].numeric && qs(m.variable_info[i].name) == variable)
+			return qs(m.variable_info[i].unit.unit);
+	return {};
+}
+
 TermLabel termLabel(const stats::Model &m, const QString &name)
 {
 	TermLabel t;
@@ -229,6 +237,11 @@ TermLabel termLabel(const stats::Model &m, const QString &name)
 		{
 			QString ref = referenceLevel(m, names.first());
 			t.sub = ref.isEmpty() ? levels.first() : tr("%1 vs %2").arg(levels.first(), ref);
+		}
+		else
+		{
+			QString unit = variableUnit(m, names.first());
+			if (!unit.isEmpty()) t.sub = tr("per %1").arg(unit);
 		}
 		return t;
 	}
@@ -352,6 +365,9 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 	std::vector<ReportBlockPtr> blocks;
 	const bool bayes = m.is_bayesian() && !m.posterior_mean.empty();
 	const QString scale = scaleText(m);
+	// The response's unit applies to the estimates only on the identity link.
+	const QString response_unit = qs(m.response_unit.unit);
+	const QString estimate_unit = (m.link == "identity") ? response_unit : QString();
 
 	// ── Heading ──
 	QString status;
@@ -369,6 +385,15 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 	blocks.push_back(std::make_unique<TitleBlock>(label, modelKind(m), qs(m.formula), status, status_tone));
 
 	std::vector<ChipsBlock::Chip> chips;
+	{
+		QString resp_text = response(m);
+		if (!response_unit.isEmpty()) resp_text += QStringLiteral(" (%1)").arg(response_unit);
+		QString tip;
+		if (m.response_unit.transformed())
+			tip = tr("Computed from %1 (%2) with %3").arg(qs(m.response_unit.source), qs(m.response_unit.source_unit),
+			                                                 qs(m.response_unit.expression));
+		chips.push_back({tr("Response"), resp_text, tip});
+	}
 	chips.push_back({tr("Outcome"), outcomeText(m), tr("Family %1, %2 link").arg(qs(m.family), qs(m.link))});
 	if (m.response_levels.size() == 2)
 		chips.push_back({tr("Predicts"), qs(m.response_levels[1]),
@@ -415,11 +440,12 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		                 tr("R²: the share of the variance of %1 explained by the model.").arg(resp), m.r2, accent});
 	}
 	if (m.is_gaussian() && m.rse > 0)
-		tiles.push_back({tr("Typical error"), num(m.rse, decimalsFor(m.rse)), QString(), tr("residual standard deviation"),
+		tiles.push_back({tr("Typical error"), num(m.rse, decimalsFor(m.rse)), response_unit, tr("residual standard deviation"),
 		                 tr("Residual standard deviation, in the units of %1.").arg(resp)});
 	if (m.is_student())
 	{
-		tiles.push_back({tr("Scale"), num(m.sigma, decimalsFor(m.sigma)), QStringLiteral("σ"), tr("of the Student t residuals"), {}});
+		tiles.push_back({tr("Scale"), num(m.sigma, decimalsFor(m.sigma)), response_unit.isEmpty() ? QStringLiteral("σ") : response_unit,
+		                 tr("σ of the Student t residuals"), {}});
 		tiles.push_back({tr("Tail heaviness"), num(m.nu, 1), QStringLiteral("ν"), tr("lower: heavier tails"),
 		                 tr("Degrees of freedom of the Student t distribution: the lower, the more weight extreme values lose.")});
 	}
@@ -519,6 +545,13 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			e.text = num(est[i], dec);
 			e.tone = tone;
 			e.tip = QString::number(est[i], 'g', 10);
+			{
+				QString pred_unit = (!label_.intercept && label_.sub.startsWith(tr("per %1").arg(QString()))) ? variableUnit(m, label_.main) : QString();
+				if (!pred_unit.isEmpty() && !estimate_unit.isEmpty())
+					e.tip = tr("%1 changes by %2 %3 per 1 %4 of %5").arg(response(m), num(est[i], dec), estimate_unit, pred_unit, label_.main);
+				else if (!estimate_unit.isEmpty())
+					e.tip = QStringLiteral("%1 %2").arg(QString::number(est[i], 'g', 10), estimate_unit);
+			}
 			row.push_back(e);
 			TableBlock::Cell ci;
 			ci.text = num(lo[i], dec) + QStringLiteral(" – ") + num(hi[i], dec);
@@ -574,11 +607,13 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		axis_lo -= span * 0.06;
 		axis_hi += span * 0.06;
 		auto table = std::make_unique<TableBlock>(std::move(cols), std::move(rows));
-		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi));
+		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi), estimate_unit);
 
 		QStringList caption;
 		if (!scale.isEmpty())
 			caption << tr("Estimates on the %1").arg(scale);
+		else if (!estimate_unit.isEmpty())
+			caption << tr("Effects on %1, in %2").arg(response(m), estimate_unit);
 		QStringList refs;
 		for (intptr_t i = 0; i < m.variable_info.size(); i++)
 		{
@@ -679,12 +714,12 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 				{
 					item.share = var / total;
 					item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
-					item.note = tr("of the variance · SD %1").arg(num(sd, sd_dec));
+					item.note = tr("of the variance · SD %1").arg(num(sd, sd_dec)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
 				}
 				else
 				{
 					item.value = num(sd, sd_dec);
-					item.note = tr("standard deviation");
+					item.note = estimate_unit.isEmpty() ? tr("standard deviation") : tr("standard deviation, in %1").arg(estimate_unit);
 				}
 				items.push_back(item);
 
@@ -714,12 +749,12 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			{
 				item.share = m.rse * m.rse / total;
 				item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
-				item.note = tr("of the variance · SD %1").arg(num(m.rse, sd_dec));
+				item.note = tr("of the variance · SD %1").arg(num(m.rse, sd_dec)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
 			}
 			else
 			{
 				item.value = num(m.rse, sd_dec);
-				item.note = tr("standard deviation");
+				item.note = estimate_unit.isEmpty() ? tr("standard deviation") : tr("standard deviation, in %1").arg(estimate_unit);
 			}
 			items.push_back(item);
 		}

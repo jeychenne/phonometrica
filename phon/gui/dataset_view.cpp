@@ -37,6 +37,7 @@
 #include <QClipboard>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/dataset_view.hpp>
+#include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/dataset_commands.hpp>
 #include <phon/gui/recode_dialog.hpp>
 #include <phon/gui/transform_dialog.hpp>
@@ -203,6 +204,7 @@ void DatasetView::setupUi()
 
 	// ── Table ──────────────────────────────────────────
 	m_table = new QTableView;
+	m_table->setHorizontalHeader(new UnitHeaderView(m_table));  // names with their units
 	m_table->setModel(m_proxy);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
 	m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -275,6 +277,16 @@ void DatasetView::setupUi()
 		menu.addSeparator();
 		menu.addAction(Theme::icon(":/icons/tag.svg"), tr("Rename column..."), this, [this, section]() {
 			onRenameColumn(section);
+		});
+		menu.addAction(Theme::icon(":/icons/ruler.svg"), tr("Set unit..."), this, [this, section, col_name]() {
+			auto current = m_ds->get_unit(section);
+			QString unit;
+			if (askUnit(this, col_name, QString::fromUtf8(current.data(), (int) current.size()), unit))
+			{
+				m_model->setUnit(section, unit);
+				m_table->resizeColumnToContents(section);
+				emit titleChanged(label());
+			}
 		});
 
 		if (m_ds->column_count() > 1)
@@ -1356,6 +1368,25 @@ void DatasetView::onTransformColumn(int section)
 		}
 
 		m_ds->add_numeric_column(String(new_col_name.toUtf8().constData()), result);
+
+		// The new column's unit follows from the source's ("log(ms)" for log(x) on "ms"), and its origin lets results
+		// be shown back on the original scale.
+		{
+			String new_name(new_col_name.toUtf8().constData());
+			intptr_t new_j = m_ds->find_column(new_name);
+			if (new_j >= 0)
+			{
+				std::string expression = dlg.formula().toStdString();
+				String source_unit = m_ds->get_unit(col);
+				auto unit = FormulaEngine::transformed_unit(expression, std::string(source_unit.data(), (size_t) source_unit.size()));
+				m_ds->set_unit(new_j, String(unit.c_str()));
+				ColumnOrigin origin;
+				origin.source = m_ds->get_header(col);
+				origin.expression = String(expression.c_str());
+				origin.source_unit = source_unit;
+				m_ds->set_origin(new_j, origin);
+			}
+		}
 		m_model->refreshAll();
 		m_table->resizeColumnsToContents();
 		setupFilterBar();

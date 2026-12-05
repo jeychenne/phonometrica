@@ -9,9 +9,11 @@ The main window is divided into several areas:
 
 - The **file manager** (left panel) displays the hierarchical structure of the project. It contains
   folders for your corpus files, queries, data tables, analyses, scripts, research notes, and bookmarks.
-- The **information panel** (right panel) displays and lets you edit metadata about the file(s) currently
-  selected in the file manager. When multiple files are selected, the information panel shows a batch editing
-  view where you can add, edit, or remove properties for all selected files at once.
+- The **inspector** (right panel) shows details about what you are working on: the selected event and live
+  measurements in sound and annotation views (**Selection** tab), the information and metadata of a file, including
+  a batch editing view when several files are selected (**File** tab), and the settings of the acoustic analyses
+  (**Signal** tab). See :ref:`inspector`.
+- At the bottom of the file manager, a card shows the **properties** of the file you are working on.
 - The **tools panel** (bottom) contains three tabs:
 
   - **Console**: an interactive command line for Phonometrica's scripting engine.
@@ -32,8 +34,11 @@ The main window is divided into several areas:
   Below the quick-action buttons, a **Recent projects** list shows the projects you have opened
   recently (up to 10). Click on a project name to reopen it. The full path is shown as a tooltip.
 
-All panels can be shown or hidden via the **Window** menu. You can also resize and rearrange them by
-dragging their borders.
+All panels can be shown or hidden with the buttons on the right of the menu bar or via the **Window** menu. You can
+also resize and rearrange them by dragging their borders.
+
+The search field in the menu bar opens the **command palette** (``Ctrl+K``), which finds any command or file of the
+project from a few letters of its name. See :ref:`command-palette`.
 
 
 Typical workflow
@@ -75,6 +80,8 @@ option in the context menu, or semi-automatically using the
 engine.
 
 
+.. _properties:
+
 Properties
 ~~~~~~~~~~
 
@@ -91,10 +98,10 @@ tagged with an arbitrary number of properties: the key represents a
 Boolean, textual or numeric. Typical examples of properties would be
 *Speaker* (where each unique speaker identifier represents a distinct
 value, for example *11ajp1*) and *Gender* (with the values *Male* and
-*Female*). Properties can be managed via the information panel when a
+*Female*). Properties can be managed in the **File** tab of the :ref:`inspector <inspector>` when a
 file is selected.
 
-When multiple files are selected in the file manager, the information panel displays a **batch
+When multiple files are selected in the file manager, the File tab displays a **batch
 editing** view. This shows a union table of all properties across the selected files, with columns
 for the property category, type (Boolean, text, or numeric), value, and a coverage count indicating
 how many of the selected files have each property. If a property has different values across the
@@ -107,6 +114,8 @@ In addition to properties, each file can be annotated with a
 information, and which is also exposed to the search engine to filter
 files.
 
+
+.. _import-metadata:
 
 Import metadata
 ~~~~~~~~~~~~~~~

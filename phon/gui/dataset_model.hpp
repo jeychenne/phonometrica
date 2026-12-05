@@ -47,6 +47,9 @@ public:
 
 	bool setHeaderData(int section, Qt::Orientation orientation, const QVariant &value, int role = Qt::EditRole) override;
 
+	// Set the unit of column `section` (empty removes it) and update the header.
+	void setUnit(int section, const QString &unit);
+
 	Qt::ItemFlags flags(const QModelIndex &index) const override;
 
 	// Remove a row and notify the view.

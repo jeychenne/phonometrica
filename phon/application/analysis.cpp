@@ -636,6 +636,14 @@ void Analysis::write()
 			add_data_node(ar_node, "Starts", intptrs_to_string(m.ar_starts));
 		}
 
+		if (!m.response_unit.unit.empty())
+			add_data_node(mn, "ResponseUnit", m.response_unit.unit);
+		if (m.response_unit.transformed())
+		{
+			add_data_node(mn, "ResponseOriginSource", m.response_unit.source);
+			add_data_node(mn, "ResponseOriginExpression", m.response_unit.expression);
+			add_data_node(mn, "ResponseOriginUnit", m.response_unit.source_unit);
+		}
 		if (!m.response_levels.empty()) {
 			add_data_node(mn, "ResponseLevels", strings_to_csv(m.response_levels));
 		}
@@ -747,6 +755,13 @@ void Analysis::write()
 				auto vn = vi_node.append_child("Var");
 				add_data_node(vn, "Name", vi.name);
 				add_data_node(vn, "Numeric", vi.numeric ? "true" : "false");
+				if (!vi.unit.unit.empty()) add_data_node(vn, "Unit", vi.unit.unit);
+				if (vi.unit.transformed())
+				{
+					add_data_node(vn, "OriginSource", vi.unit.source);
+					add_data_node(vn, "OriginExpression", vi.unit.expression);
+					add_data_node(vn, "OriginUnit", vi.unit.source_unit);
+				}
 				if (!vi.numeric && !vi.levels.empty()) {
 					add_data_node(vn, "Levels", strings_to_csv(vi.levels));
 				}
@@ -947,6 +962,10 @@ void Analysis::load()
 						}
 					}
 					else if (name == "ResponseLevels") m.response_levels = parse_csv_strings(text);
+					else if (name == "ResponseUnit") m.response_unit.unit = text;
+					else if (name == "ResponseOriginSource") m.response_unit.source = text;
+					else if (name == "ResponseOriginExpression") m.response_unit.expression = text;
+					else if (name == "ResponseOriginUnit") m.response_unit.source_unit = text;
 					else if (name == "RandomEffects")
 					{
 						for (auto gn = field.first_child(); gn; gn = gn.next_sibling())
@@ -1166,6 +1185,10 @@ void Analysis::load()
 								if (vfn == "Name")         vi.name = vft;
 								else if (vfn == "Numeric")  vi.numeric = (str(vft) == str("true"));
 								else if (vfn == "Levels")   vi.levels = parse_csv_strings(vft);
+								else if (vfn == "Unit")     vi.unit.unit = vft;
+								else if (vfn == "OriginSource") vi.unit.source = vft;
+								else if (vfn == "OriginExpression") vi.unit.expression = vft;
+								else if (vfn == "OriginUnit") vi.unit.source_unit = vft;
 							}
 
 							m.variable_info.append(std::move(vi));

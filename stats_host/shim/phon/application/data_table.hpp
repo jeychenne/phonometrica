@@ -35,6 +35,16 @@
 
 namespace phonometrica {
 
+// Real-API parity (see the application's DataTable): how a column was computed by a transformation.
+struct ColumnOrigin
+{
+	String source;
+	String expression;
+	String source_unit;
+
+	bool empty() const { return expression.empty(); }
+};
+
 class DataTable
 {
 public:
@@ -54,6 +64,10 @@ public:
 	String get_cell(intptr_t i, intptr_t j) const { return m_rows.at(i).at(j); }
 
 	const String &path() const { return m_path; }
+
+	// Real-API parity: headless tables have no units or column origins.
+	String get_unit(intptr_t) const { return String(); }
+	ColumnOrigin get_origin(intptr_t) const { return ColumnOrigin(); }
 
 	// Real-API parity: headless tables have no row series (only long-layout
 	// concordances do), so AR(1) GAMs default to one series.

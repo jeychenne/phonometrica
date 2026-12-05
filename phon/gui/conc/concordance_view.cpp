@@ -44,7 +44,10 @@
 #include <phon/gui/file_dialog.hpp>
 #include <QFileInfo>
 #include <algorithm>
+#include <QCheckBox>
+#include <QComboBox>
 #include <phon/gui/conc/concordance_view.hpp>
+#include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/conc/concordance_commands.hpp>
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/conc/import_columns_dialog.hpp>
@@ -83,12 +86,12 @@ namespace phonometrica {
 // so both interactions produce the same "this is the active column" cue.
 namespace {
 
-class ConcHeaderView : public QHeaderView
+class ConcHeaderView : public UnitHeaderView
 {
 public:
 
 	explicit ConcHeaderView(QWidget *parent = nullptr) :
-		QHeaderView(Qt::Horizontal, parent) {}
+		UnitHeaderView(parent) {}
 
 	void setCurrentColumn(int col)
 	{
@@ -107,7 +110,7 @@ protected:
 	// pass on top of whatever Qt produced.
 	void paintEvent(QPaintEvent *e) override
 	{
-		QHeaderView::paintEvent(e);
+		UnitHeaderView::paintEvent(e);
 
 		if (m_current_col < 0 || m_current_col >= count()) return;
 
@@ -708,6 +711,29 @@ void ConcordanceView::setupUi()
 		menu.addAction(tr("Rename column..."), this, [this, section]() {
 			onHeaderDoubleClick(section);
 		});
+		menu.addAction(Theme::icon(":/icons/ruler.svg"), tr("Set unit..."), this, [this, section, col_name]() {
+			auto current = m_conc->get_unit(section);
+			QString unit;
+			if (askUnit(this, col_name, QString::fromUtf8(current.data(), (int) current.size()), unit))
+			{
+				m_model->setUnit(section, unit);
+				m_table->resizeColumnToContents(section);
+				emit titleChanged(label());
+			}
+		});
+		{
+			auto current = m_conc->get_unit(section), standard = m_conc->default_unit(section);
+			if (current != standard)
+			{
+				QString text = standard.empty() ? tr("Remove unit")
+				                                : tr("Reset unit to \"%1\"").arg(QString::fromUtf8(standard.data(), (int) standard.size()));
+				menu.addAction(text, this, [this, section, standard]() {
+					m_model->setUnit(section, QString::fromUtf8(standard.data(), (int) standard.size()));
+					m_table->resizeColumnToContents(section);
+					emit titleChanged(label());
+				});
+			}
+		}
 
 		// ── Delete (aux columns only) ──────────────────
 		intptr_t aux_idx = m_conc->resolve_aux_column(col);
@@ -1313,18 +1339,35 @@ void ConcordanceView::onExportCsv()
 	if (current < 0 || current >= labels.size())
 		current = 0;
 
-	bool ok = false;
-	auto choice = QInputDialog::getItem(this, tr("Export to CSV"),
-		tr("Field separator:"), labels, current, false, &ok);
-	if (!ok) return;
+	// Units are written in the headers ("F1 [Hz]") unless the user prefers bare names; the choice is remembered.
+	bool units = true;
+	try { units = Settings::get_boolean("concordance", "csv_units"); } catch (...) { }
 
-	int index = labels.indexOf(choice);
+	QDialog dialog(this);
+	dialog.setWindowTitle(tr("Export to CSV"));
+	auto *form = new QFormLayout(&dialog);
+	auto *sep_combo = new QComboBox;
+	sep_combo->addItems(labels);
+	sep_combo->setCurrentIndex(current);
+	form->addRow(tr("Field separator:"), sep_combo);
+	auto *units_check = new QCheckBox(tr("Include units in column headers, e.g. \"F1 [Hz]\""));
+	units_check->setChecked(units);
+	form->addRow(units_check);
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	form->addRow(buttons);
+	if (dialog.exec() != QDialog::Accepted) return;
+
+	int index = sep_combo->currentIndex();
 	if (index < 0) index = 0;
 	Settings::set_value("concordance", "csv_separator", (int64_t) index);
+	units = units_check->isChecked();
+	Settings::set_value("concordance", "csv_units", units);
 
 	try
 	{
-		m_conc->to_csv(String(path.toUtf8().constData()), separators[index]);
+		m_conc->to_csv(String(path.toUtf8().constData()), separators[index], units);
 		QMessageBox::information(this, tr("Export"), tr("Concordance exported successfully."));
 	}
 	catch (std::exception &e)
@@ -1883,6 +1926,25 @@ void ConcordanceView::onTransformColumn(int section)
 		}
 
 		m_conc->add_numeric_column(String(new_col_name.toUtf8().constData()), result);
+
+		// The new column's unit follows from the source's ("log(ms)" for log(x) on "ms"), and its origin lets results
+		// be shown back on the original scale.
+		{
+			String new_name(new_col_name.toUtf8().constData());
+			intptr_t new_j = m_conc->find_column(new_name);
+			if (new_j >= 0)
+			{
+				std::string expression = dlg.formula().toStdString();
+				String source_unit = m_conc->get_unit(col);
+				auto unit = FormulaEngine::transformed_unit(expression, std::string(source_unit.data(), (size_t) source_unit.size()));
+				m_conc->set_unit(new_j, String(unit.c_str()));
+				ColumnOrigin origin;
+				origin.source = m_conc->get_header(col);
+				origin.expression = String(expression.c_str());
+				origin.source_unit = source_unit;
+				m_conc->set_origin(new_j, origin);
+			}
+		}
 		m_model->refreshAll();
 		m_table->resizeColumnsToContents();
 		updateColumnVisibility();

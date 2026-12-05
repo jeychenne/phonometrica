@@ -117,6 +117,19 @@ struct ArSpec
 };
 
 
+// Unit of a variable of a model, read from the data when the model is fitted (DataTable::get_unit), and the origin of a
+// transformed variable (DataTable::get_origin), so that results can be shown back on the original scale.
+struct UnitInfo
+{
+	String unit;          // e.g. "Hz", "log(ms)"; empty if none
+	String source;        // transformed variables: the column it was computed from, e.g. "Duration"
+	String expression;    // transformed variables: the formula in x, e.g. "log(x)"
+	String source_unit;   // transformed variables: the unit of the source, e.g. "ms"
+
+	bool transformed() const { return !expression.empty(); }
+};
+
+
 // Unified model: covers linear models, GLMs, and (eventually) GLMMs.
 // For fixed-effects-only models, the random_effects array is empty.
 struct Model
@@ -129,6 +142,7 @@ struct Model
 	intptr_t nobs = 0;  // number of observations
 	intptr_t nfixed = 0; // number of fixed-effects parameters (including intercept)
 	Array<String> response_levels; // for binary text response: [reference(0), success(1)] (empty if numeric)
+	UnitInfo response_unit;        // unit (and origin) of the response
 	Estimation estimation = Estimation::Frequentist;
 	Method method = Method::ML;   // frequentist estimation method (ML default; REML for Gaussian LMM only)
 	PriorSpec priors;   // prior specification (only meaningful when estimation == Bayesian)
@@ -180,6 +194,7 @@ struct Model
 		String name;               // column name in the data, e.g. "vowel"
 		bool numeric = true;       // true for continuous, false for categorical
 		Array<String> levels;      // categorical only: all levels, reference first; empty for numeric
+		UnitInfo unit;             // numeric only: unit and origin
 	};
 	Array<VariableInfo> variable_info;
 

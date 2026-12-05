@@ -5,9 +5,10 @@ Statistical analysis
 
 Phonometrica provides a dedicated environment for fitting and comparing statistical models.
 To open an analysis, create one from a concordance or dataset using the **Analyze** command,
-or open an existing ``.phon-analysis`` file. The analysis view is divided into three areas:
-a **top bar** for entering formulas, a **left panel** with column and model lists, and a
-**right panel** with tabs for results, post-hoc tests, diagnostics, and exploratory plots.
+or open an existing ``.phon-analysis`` file. The analysis view is divided into four areas:
+a **toolbar** for the analysis as a whole, a **model builder** for entering formulas, a **left panel** with column and
+model lists, and a **right panel** with tabs for results, model comparisons, post-hoc tests, diagnostics, effects and
+exploratory plots.
 
 .. admonition:: Validation and cross-checking
    :class: important
@@ -37,7 +38,7 @@ a **top bar** for entering formulas, a **left panel** with column and model list
      on one of them, or on a close call, it is worth confirming with ``brms``.
 
    For frequentist models, GAMs included, checking a result in R takes one click: **Export to
-   R…** in the Models panel (see `Exporting an analysis to R`_) writes the data and a
+   R…** in the toolbar (see `Exporting an analysis to R`_) writes the data and a
    ready-to-run script that refits every model and prints both sets of estimates side by
    side. Optimizers and convergence criteria differ between implementations, so expect
    agreement to several digits rather than to machine precision. Please report any
@@ -51,10 +52,24 @@ Claude Opus 4.6 (as of April 2026) to 5.5 (as of November 2026), following the s
 implementations in R, and are continuously validated against Phonometrica's test suite.
 
 
-Top bar
+Toolbar
 -------
 
-The top bar contains the following elements:
+The toolbar at the top of the view applies to the whole analysis:
+
+- |save| **Save analysis**: save the analysis (``Ctrl+S``).
+- **Export to R…**: write the data and an R script that refits all the models in R. See
+  `Exporting an analysis to R`_ below.
+- **Help** (|help|): opens this documentation page.
+
+The commands that concern one result (copying or saving a summary or a comparison) are in the bar of the corresponding
+tab, and those that concern one model are in the menu of the Models panel.
+
+
+Model builder
+-------------
+
+The model builder, under the toolbar, contains the following elements:
 
 - **Formula**: an editable text field where you enter your model formula using R-style syntax
   (e.g. ``F1 ~ vowel + context``). Press Enter or click **Fit** to fit the model.
@@ -67,7 +82,7 @@ The top bar contains the following elements:
   to see the corresponding statistical family and link function.
 - **Fit**: fits the model described by the current formula and outcome type. The fitted model is
   added to the model list.
-- **Estimation**: choose between **Frequentist** (maximum likelihood with Wald-based *p*-values,
+- **Estimation**: a switch between **Frequentist** (maximum likelihood with Wald-based *p*-values,
   the default) and **Bayesian** (approximate Bayesian inference with weakly informative priors,
   reporting posterior means, credible intervals, and probability of direction). See
   `Bayesian estimation`_ below.
@@ -75,7 +90,6 @@ The top bar contains the following elements:
   estimation type, maximum number of optimizer iterations, and (for Gaussian linear mixed
   models) the choice between **ML** and **REML**. See `Frequentist estimation method (ML/REML)`_
   below.
-- **Help** (|help|): opens this documentation page.
 
 
 Formula syntax
@@ -449,7 +463,8 @@ To combine smooth terms with grouping structure, use ``s(group, bs=re)`` (see ab
 Columns panel
 -------------
 
-The left panel lists all the columns available in the source data.
+The left panel lists all the columns available in the source data. Each column shows its type (**#** for numeric
+columns, **Aa** for categorical ones) and, on the right, its :ref:`unit <units>` or its number of levels.
 
 - **Double-click** a column to add it as a fixed-effects predictor.
 - **Right-click** a column to open a context menu with the following options:
@@ -489,16 +504,14 @@ A small check mark appears next to columns that are currently used in the formul
 Models panel
 ------------
 
-Below the columns panel, the **Models** list shows all fitted models. Clicking a model displays
-its summary, diagnostics, and EDA plots. You can select multiple models using Ctrl+click or
-Shift+click.
+Below the columns panel, the **Models** list shows all fitted models, as cards: the model's name, the terms it adds
+to the previous model, its formula, and a summary line (family, estimation method, AIC). Clicking a model displays its
+summary, diagnostics and effects. You can select multiple models using Ctrl+click or Shift+click.
 
-- **Delete**: remove the selected model from the analysis.
-- **Compare**: run pairwise likelihood ratio tests on the selected models (or all models if
-  fewer than two are selected). See `Model comparison`_ below.
-- **Add to data…**: append fitted values or residuals of the selected model to the source data.
-- **Export to R…**: write the data and an R script that refits all the models in R. See
-  `Exporting an analysis to R`_ below.
+- **Compare…**: compare the selected models (or all models if fewer than two are selected). See `Model comparison`_
+  below.
+- **⋯**: a menu with **Rename…**, **Delete** and **Add to data…** (append fitted values or residuals of the selected
+  model to the source data).
 
 Right-clicking a model gives further commands: **Refit**, **Rename…**, **Add to data…** and
 **Delete**.
@@ -507,29 +520,50 @@ Right-clicking a model gives further commands: **Refit**, **Rename…**, **Add t
 Summary tab
 -----------
 
-The Summary tab displays detailed results for the selected model:
+The Summary tab displays detailed results for the selected model. It can show them in two ways, with the switch on the
+right of the tab's bar:
 
-- **Coefficient table**: estimated coefficients, standard errors, test statistics (*t*-values
-  for Gaussian models, *z*-values for GLMs), and *p*-values with significance codes.
-- **Goodness of fit**: AIC, BIC, and log-likelihood.
-- **Gaussian models**: residual standard error, R², and adjusted R².
-- **Smooth terms** (GAM): a separate table showing effective degrees of freedom (EDF),
-  reference degrees of freedom, test statistic (*F* for Gaussian models, χ² for the other
-  families), and approximate *p*-value for each smooth, computed as in mgcv's ``summary.gam``
-  (Wood 2013a for splines, Wood 2013b for ``bs=re`` terms).
-- **Random effects** (mixed models): variance and standard deviation for each random term,
-  plus the covariance structure (correlations between random slopes).
-- **Pseudo R²** (mixed models): Nakagawa & Schielzeth (2013) marginal and conditional R².
-  The marginal R² measures the proportion of variance explained by fixed effects alone;
-  the conditional R² measures the proportion explained by both fixed and random effects.
-  Computed for all families (Gaussian, Binomial, Poisson, Negative binomial, Student *t*)
-  using the appropriate distribution-specific variance.
+- **Report** (the default): a formatted summary. At the top, the model's name and kind (linear model, linear mixed
+  model...), its formula, whether it converged, and the main facts: response (with its :ref:`unit <units>`), outcome,
+  estimation method, number of observations and of levels of each grouping factor. Then:
 
-The toolbar above the summary provides:
+  - **Headline numbers**: R² (marginal and conditional for mixed models), the typical error (residual standard
+    deviation), AIC with BIC, and the log-likelihood; for Bayesian models, LOO-IC, WAIC and the log marginal likelihood.
+  - **Fixed effects**: a table with readable term names (``vowel  i vs a`` rather than ``vowel[i]``, with the
+    reference levels given once in the caption), the estimate, its 95% interval, an **effect plot** that shows each
+    estimate and its interval on a common axis (the vertical line is zero, i.e. no effect), the standard error, the
+    test statistic, and the *p*-value as a colored chip (highlighted when *p* < .05). Non-significant effects are shown
+    in gray. Hover over a value for more detail.
+  - **Smooth terms**, **random effects** (for random intercepts, the share of the variance due to each grouping
+    factor and to the residual), and, for Bayesian models, **hyperparameters** and **priors**.
+  - A warning banner when the fit did not converge or is not well identified.
 
-- **Copy to clipboard**: copy the summary text.
-- **Save as text**: save the summary to a plain text file.
-- **Save as LaTeX table**: export the coefficient table in LaTeX format.
+- **R-style text**: the classic plain-text summary, similar to R's ``summary()``:
+
+  - **Coefficient table**: estimated coefficients, standard errors, test statistics (*t*-values
+    for Gaussian models, *z*-values for GLMs), and *p*-values with significance codes.
+  - **Goodness of fit**: AIC, BIC, and log-likelihood.
+  - **Gaussian models**: residual standard error, R², and adjusted R².
+  - **Smooth terms** (GAM): a separate table showing effective degrees of freedom (EDF),
+    reference degrees of freedom, test statistic (*F* for Gaussian models, χ² for the other
+    families), and approximate *p*-value for each smooth, computed as in mgcv's ``summary.gam``
+    (Wood 2013a for splines, Wood 2013b for ``bs=re`` terms).
+  - **Random effects** (mixed models): variance and standard deviation for each random term,
+    plus the covariance structure (correlations between random slopes).
+  - **Pseudo R²** (mixed models): Nakagawa & Schielzeth (2013) marginal and conditional R².
+    The marginal R² measures the proportion of variance explained by fixed effects alone;
+    the conditional R² measures the proportion explained by both fixed and random effects.
+    Computed for all families (Gaussian, Binomial, Poisson, Negative binomial, Student *t*)
+    using the appropriate distribution-specific variance.
+
+Both show the same numbers. The choice applies to the Summary and Comparison tabs of the view; to open new analyses
+with the R-style text, change **Show model results as** in the :ref:`preferences <preferences>` (General tab,
+Statistics).
+
+The bar of the tab also provides:
+
+- **Copy**: copy the summary as text, or the report as an image.
+- **Save as**: save the summary as text, as a LaTeX table (the coefficient table), or the report as a PNG image.
 - **Show random effects**: (enabled only for mixed-effects models) when checked, the summary
   includes a table of conditional modes (BLUPs) for each grouping factor. Each row shows one
   level of the grouping variable (e.g. one speaker) and the estimated deviation from the
@@ -653,8 +687,19 @@ inverse link function.
 Model comparison
 ----------------
 
-Click **Compare** with two or more models selected (or with fewer than two selected to compare
-all models). The comparison output has two parts:
+Click **Compare…** with two or more models selected (or with fewer than two selected to compare
+all models). The comparison is shown in the **Comparison** tab. Like the Summary tab, it shows either a report or
+R-style text, and its bar has **Copy** and **Save as** menus.
+
+The report opens with a verdict. A model is named **preferred** when it has the lowest AIC and the lowest BIC and the
+next model is more than 2 AIC units away; otherwise the report says that there is no clear winner, or that AIC and BIC
+disagree (AIC tends to favor richer models, BIC simpler ones). Cards show each model's formula with the terms it adds
+highlighted, a table gives the information criteria with ΔAIC, Akaike weights (the probability that each model is the
+best of those compared) and ΔBIC, and the likelihood ratio tests are listed as steps from a simpler to a more complex
+model ("M1 → M2, + context, χ²(2) = 84.4, p < .001: improves the fit"). Models that predict different responses
+cannot be compared: Phonometrica warns about it and gives no verdict.
+
+The R-style text has two parts:
 
 **Information criteria table**
 
@@ -730,6 +775,16 @@ For a **categorical predictor**, the plot shows one point per level with a verti
 bar at each. For a **numeric predictor** (or a smooth), it shows a curve with a translucent
 band around it. The curve is evaluated at 100 evenly-spaced values across the observed
 range of the predictor.
+
+Units and transformed variables
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The axes show the :ref:`units <units>` of the variables ("Predicted F1 (Hz)", "Rate (syll/s)"). When the response or
+the plotted predictor was transformed, for instance log durations computed with the Transform dialog, a **Scale of
+transformed variables** switch appears under the controls: **Model** shows the variables as in the model (``log(ms)``),
+and **Original** converts the predictions, their intervals and the values of the predictor back to the original
+variable (Duration, in ms). Back-transformed predictions of a log-transformed response are geometric means, close to
+medians rather than to arithmetic means; the caption says so. See :ref:`units`.
 
 What "the others held fixed" means
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -926,7 +981,7 @@ When a Bayesian model is selected, two additional plot types — *Posterior Pred
 and *Posterior Densities* — appear in the drop-down. Both are described in
 `Diagnostics tab (Bayesian mode)`_ below.
 
-As in the EDA tab, the points in the four residual / Q-Q plots are linked to the source
+As in the Explore tab, the points in the four residual / Q-Q plots are linked to the source
 dataset or concordance the model was fitted on. **Left-clicking** a residual or quantile
 point opens the source data table and selects the corresponding observation, which is
 useful for identifying which rows produce unusually large residuals or sit at the extremes
@@ -1017,10 +1072,11 @@ three formal tests:
 The **Export** button saves the current diagnostic plot to a file (PNG, PDF, or SVG).
 
 
-EDA tab
--------
+Explore tab
+-----------
 
-The Exploratory Data Analysis tab lets you visualize your data before fitting a model. It is
+The **Explore** tab (exploratory data analysis, formerly *EDA*) lets you visualize your data before fitting a model.
+Axes show the :ref:`units <units>` of the variables. It is
 organized around four roles you can fill: a **plot type**, the **variables** that map to it,
 the **overlay options** that customize what's drawn, and a **Customize dialog** for cosmetic
 adjustments.
@@ -1028,7 +1084,7 @@ adjustments.
 Choosing a plot type
 ~~~~~~~~~~~~~~~~~~~~
 
-The **Plot type** combo at the top of the EDA controls selects what kind of chart to build:
+The **Plot type** combo at the top of the Explore controls selects what kind of chart to build:
 
 - **Auto** (default) infers the chart from the variables you select. The original inference
   rules apply: Numeric × Numeric → scatter, Numeric × (none) → histogram, Categorical × Numeric
@@ -1115,7 +1171,7 @@ centroids and confidence ellipses would help.
 Customize dialog
 ~~~~~~~~~~~~~~~~
 
-The gear button in the EDA toolbar opens a Customize dialog that overrides cosmetic and
+The gear button in the Explore toolbar opens a Customize dialog that overrides cosmetic and
 layout aspects of the current plot:
 
 - **Title**: replace the auto-generated title (e.g. *"F2 by gender"*).
@@ -1149,14 +1205,14 @@ scatter plot). The **Missing** column counts the rows that do not appear in the 
 histogram, it is given for each panel and group (rows without a value for X); for the other
 plots, it is a single total shown on the first row.
 
-The EDA plot can be **detached** into a resizable floating window using the maximize button
+The Explore plot can be **detached** into a resizable floating window using the maximize button
 in the toolbar. It can be exported to PNG, PDF, or SVG via the **Save as...** menu.
 
 
 Navigating from a plotted point to its source row
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Each plotted observation in the EDA tab is linked back to the row of the source dataset or
+Each plotted observation in the Explore tab is linked back to the row of the source dataset or
 concordance it was drawn from. Hovering over a clickable point changes the cursor to a hand,
 and **left-clicking** the point opens the source data table — switching to its tab if it is
 already open, or creating a new tab otherwise — and selects, scrolls to, and highlights the
@@ -1394,7 +1450,7 @@ Exporting an analysis to R
 --------------------------
 
 The models of an analysis can be exported to R all at once: click **Export to R…** in the
-Models panel. Phonometrica writes a folder, by default next to the ``.phon-analysis`` file,
+toolbar. Phonometrica writes a folder, by default next to the ``.phon-analysis`` file,
 containing:
 
 ``data.csv``
@@ -1569,7 +1625,7 @@ maximum-likelihood estimation. In Bayesian mode, the model reports posterior sum
 *p*-values, and uses WAIC for model comparison instead of AIC/BIC.
 
 To switch to Bayesian estimation, select **Bayesian** in the **Estimation** dropdown in the
-top bar before clicking **Fit**. The model label in the Models panel will be marked with
+model builder before clicking **Fit**. The model label in the Models panel will be marked with
 **(B)** to distinguish Bayesian from frequentist fits.
 
 
@@ -2086,7 +2142,7 @@ Tips
   For Bayesian fits, the **Posterior Predictive Check** plot is a quick eye-ball test
   of whether the response family captures the shape of your data — useful before
   trusting the coefficient table.
-- For vowel formant plots, set **Plot type = Formant chart** in the EDA tab. This reverses
+- For vowel formant plots, set **Plot type = Formant chart** in the Explore tab. This reverses
   both axes (F1 × F2 convention) and renames the X / Y slots to F2 / F1 as a reminder. The
   legacy *Formant* checkbox is still available when the plot type is plain Scatter, for the
   occasional case where you want a formant-style scatter with custom overlays.
@@ -2136,7 +2192,7 @@ by multiple speakers, along with metadata columns for *vowel*, *gender*, and *sp
    the lower table shows all pairwise contrasts with Holm-adjusted *p*-values.
 
 7. **Compare models**: fit a second model without *gender* (``F1 ~ vowel + (1|speaker)``), then
-   select both models in the Models panel and click **Compare** to run a likelihood ratio test.
+   select both models in the Models panel and click **Compare…** to run a likelihood ratio test.
 
 This same workflow applies to other response types: select **Binary** for a logistic model
 of categorical outcomes, **Overdispersed count** for count data with extra variability (e.g.
@@ -2204,6 +2260,10 @@ References
 - Wood, S.N. (2017). *Generalized Additive Models: An Introduction with R* (2nd ed.).
   CRC Press.
 
+
+.. |save| image:: ../icons/save.svg
+    :height: 16px
+    :width: 16px
 
 .. |help| image:: ../icons/circle-help.svg
     :height: 16px

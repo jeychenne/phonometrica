@@ -23,16 +23,55 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QApplication>
+#include <QMenu>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <phon/file.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/conc/import_columns_dialog.hpp>
+#include <phon/gui/unit_header_view.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
 static constexpr int PREVIEW_ROWS = 5;
+
+// Item data of the column list: the unit of the new column (from the file's header, "F1 [Hz]", or set by the user).
+static constexpr int UnitRole = Qt::UserRole + 1;
+
+namespace {
+
+// The new column's name, then its unit in a dimmer colour.
+class ColumnUnitDelegate : public QStyledItemDelegate
+{
+public:
+
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+	{
+		QStyledItemDelegate::paint(painter, option, index);
+		QString unit = index.data(UnitRole).toString();
+		if (unit.isEmpty()) return;
+		QStyleOptionViewItem opt(option);
+		initStyleOption(&opt, index);
+		const QWidget *widget = opt.widget;
+		QRect text = (widget ? widget->style() : QApplication::style())->subElementRect(QStyle::SE_ItemViewItemText, &opt, widget);
+		int x = text.left() + opt.fontMetrics.horizontalAdvance(opt.text) + 8;
+		if (x >= text.right()) return;
+		painter->save();
+		painter->setPen(Theme::color(ThemeRole::Text3));
+		painter->drawText(QRect(x, text.top(), text.right() - x, text.height()), Qt::AlignLeft | Qt::AlignVCenter,
+		                  opt.fontMetrics.elidedText(unit, Qt::ElideRight, text.right() - x));
+		painter->restore();
+	}
+};
+
+} // namespace
 
 // Data of the "Other" separator item: the separator is then read from the line edit.
 static const QString OTHER_SEPARATOR = QStringLiteral("other");
@@ -155,11 +194,24 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 	auto *col_layout = new QVBoxLayout(col_box);
 	m_column_list = new QListWidget;
 	m_column_list->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+	m_column_list->setItemDelegate(new ColumnUnitDelegate(m_column_list));
+	m_column_list->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_column_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+		auto *item = m_column_list->itemAt(pos);
+		if (!item) return;
+		QMenu menu(this);
+		menu.addAction(tr("Set unit..."), this, [this, item]() {
+			QString unit;
+			if (askUnit(this, item->text(), item->data(UnitRole).toString(), unit))
+				item->setData(UnitRole, unit);
+		});
+		menu.exec(m_column_list->viewport()->mapToGlobal(pos));
+	});
 	m_column_list->setMinimumHeight(120);
 	col_layout->addWidget(m_column_list, 1);
 
 	auto *col_buttons = new QHBoxLayout;
-	auto *hint = new QLabel(tr("Double-click a name to rename the new column."));
+	auto *hint = new QLabel(tr("Double-click a name to rename the new column; right-click to set its unit."));
 	hint->setEnabled(false);
 	col_buttons->addWidget(hint, 1);
 	auto *all_btn = new QPushButton(tr("Select all"));
@@ -368,13 +420,16 @@ void ImportColumnsDialog::populateFromCsv()
 	for (intptr_t j = 0; j < m_csv.column_count(); j++)
 	{
 		auto header = toQString(m_csv.headers[j]);
-		auto name = uniqueColumnName(header, taken);
+		// A unit in the header ("F1 [Hz]", "F1::Hz") becomes the new column's unit.
+		auto [base, unit] = DataTable::split_unit(m_csv.headers[j]);
+		auto name = uniqueColumnName(toQString(base), taken);
 		taken << name;
 
 		auto *item = new QListWidgetItem(name, m_column_list);
 		item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsEditable);
 		item->setCheckState(j == csv_key ? Qt::Unchecked : Qt::Checked);
 		item->setData(Qt::UserRole, (int) j);
+		item->setData(UnitRole, toQString(unit));
 		item->setToolTip(tr("Column \"%1\" of the file").arg(header));
 	}
 }
@@ -464,6 +519,7 @@ ColumnImportOptions ImportColumnsDialog::options() const
 		auto *item = m_column_list->item(i);
 		if (item->checkState() != Qt::Checked) continue;
 		opts.columns.append({ String(item->text().trimmed()), (intptr_t) item->data(Qt::UserRole).toInt() });
+		opts.units.append(String(item->data(UnitRole).toString().trimmed().toUtf8().constData()));
 	}
 
 	opts.missing = MissingValuePolicy(m_missing_combo->currentData().toInt());

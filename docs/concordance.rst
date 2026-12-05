@@ -20,7 +20,9 @@ Toolbar
 The toolbar at the top of the concordance view provides the following actions:
 
 - |save| **Save**: save the concordance to disk.
-- |csv| **Export to CSV**: export the concordance as a tab-separated text file (CSV) for use in spreadsheet software or R.
+- |csv| **Export to CSV**: export the concordance as a text file (CSV) for use in spreadsheet software or R. The export
+  dialog lets you choose the field separator and whether to include column :ref:`units <units>` in the headers
+  (``F1 [Hz]``, checked by default).
 - |play| **Play** / |stop| **Stop**: play (or stop) the sound corresponding to the selected match. If the annotation is bound to a sound file, double-clicking on a row also plays the match.
 - |view| **View in annotation**: open the annotation at the location of the selected match. Depending on the *Display settings* (see below), the annotation opens in a new tab or in a split view beside the concordance.
 - |bookmark| **Bookmark**: bookmark the selected match for later reference. A dialog opens where you can set the bookmark's title (pre-filled with the match value) and add free-form notes. The title appears as the bookmark's label in the file manager; hovering over the bookmark in the tree shows the match, surrounding context, and any notes. Bookmarks are accessible from the project tree under the **Bookmarks** folder.
@@ -86,6 +88,10 @@ A value is *missing* when a row has no matching line in the file, or when the fi
 missing-value marker (``NA``, ``nan``). You can leave missing cells empty, insert ``nan``, insert a value of your choice,
 or report an error, in which case nothing is imported. Before you import, the dialog tells you how many rows found a
 line in the file and how many values are missing.
+
+If a column name in the file ends with a :ref:`unit <units>` (``F1 [Hz]`` or ``F1::Hz``), the new column is named
+``F1`` and gets the unit ``Hz``, which is shown after its name in the list. Right-click a name to set or change its
+unit before importing.
 
 A column whose values are all numbers (or missing) is imported as a numeric column; any other column is imported as
 text. Note that a custom value for missing cells that is not a number (e.g. ``unknown``) makes the column a text column.
@@ -192,7 +198,7 @@ The concordance table supports the following interactions:
 - **Double-click** on a row to play the match (if a sound file is bound).
 - **Double-click** on a base cell (match text or auxiliary column) to edit it in place. Edits are added to the undo/redo stack and can be reverted with ``Ctrl+Z``.
 - **Right-click** on a row to open a context menu with *Play match*, *View in annotation*, *Open in Praat* (if configured), *Bookmark*, *Edit event text*, and *Delete row(s)*.
-- **Right-click on a column header** to access column-level operations: *Sort ascending*, *Sort descending*, *Rename column*, *Recode* (for text columns), and *Transform* (for numeric columns).
+- **Right-click on a column header** to access column-level operations: *Sort ascending*, *Sort descending*, *Rename column*, *Set unit*, *Recode* (for text columns), and *Transform* (for numeric columns).
 
 Sorting
 ~~~~~~~
@@ -215,6 +221,14 @@ the current name of a column, the original name of a renamed column, or the name
 appears in the other layout (wide or long) of an acoustic concordance. For instance, a coding protocol with a field
 called ``Left context`` cannot be applied to a concordance that shows the left context; rename the field in the
 protocol first.
+
+Units
+~~~~~
+
+Columns can have a :ref:`unit <units>`, shown after their name in the header. The measurement columns of acoustic
+concordances get theirs automatically (F1 in Hz, intensity in dB, durations in ms or s...). Right-click a header and
+choose **Set unit...** to give a column a unit or change it, and **Reset unit** to go back to the unit of an acoustic
+measurement.
 
 Recoding columns
 ~~~~~~~~~~~~~~~~

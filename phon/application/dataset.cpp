@@ -40,7 +40,7 @@ Dataset::Dataset(Directory *parent, String path) :
 }
 
 Dataset::Dataset(const Dataset &other) :
-		DataTable(other.parent(), String()), m_labels(other.m_labels)
+		DataTable(other.parent(), String()), m_labels(other.m_labels), m_units(other.m_units), m_origins(other.m_origins)
 {
 	for (auto &col : other.m_columns) {
 		m_columns.append(std::unique_ptr<Column>(col->clone()));
@@ -74,6 +74,7 @@ void Dataset::load()
 	// Clear existing data so load() is idempotent on reload.
 	m_columns.clear();
 	m_labels.clear();
+	m_units.clear();
 	nrow = 0;
 	ncol = 0;
 
@@ -103,7 +104,7 @@ void Dataset::set_separator(String sep)
 
 bool Dataset::needs_metadata_node() const
 {
-	return m_separator != "\t" || DataTable::needs_metadata_node();
+	return m_separator != "\t" || !m_origins.empty() || DataTable::needs_metadata_node();
 }
 
 void Dataset::metadata_to_xml(xml_node meta_node)
@@ -118,6 +119,20 @@ void Dataset::metadata_to_xml(xml_node meta_node)
 		                   (m_separator == ";")  ? "semicolon" : "tab";
 		sep_node.text().set(name);
 	}
+
+	// Origins of transformed columns (the units themselves are in the CSV header).
+	if (!m_origins.empty())
+	{
+		auto origins_node = meta_node.append_child("ColumnOrigins");
+		for (auto &[column, origin] : m_origins)
+		{
+			auto node = origins_node.append_child("Origin");
+			node.append_attribute("column").set_value(column.data());
+			node.append_attribute("source").set_value(origin.source.data());
+			node.append_attribute("expression").set_value(origin.expression.data());
+			node.append_attribute("unit").set_value(origin.source_unit.data());
+		}
+	}
 }
 
 void Dataset::metadata_from_xml(xml_node meta_node)
@@ -128,7 +143,20 @@ void Dataset::metadata_from_xml(xml_node meta_node)
 
 	for (auto node = meta_node.first_child(); node; node = node.next_sibling())
 	{
-		if (node.name() == sep_tag)
+		if (node.name() == std::string_view("ColumnOrigins"))
+		{
+			m_origins.clear();
+			for (auto child = node.first_child(); child; child = child.next_sibling())
+			{
+				ColumnOrigin origin;
+				origin.source = String(child.attribute("source").value());
+				origin.expression = String(child.attribute("expression").value());
+				origin.source_unit = String(child.attribute("unit").value());
+				String column(child.attribute("column").value());
+				if (!column.empty() && !origin.empty()) m_origins[column] = origin;
+			}
+		}
+		else if (node.name() == sep_tag)
 		{
 			std::string_view val = node.text().get();
 			if (val == "comma")          m_separator = ",";
@@ -145,8 +173,12 @@ void Dataset::read_from_csv(std::string_view sep)
     if (raw_data.empty()) return;
 
     // Parse header.
-    for (auto &label : raw_data.take_first())
+    Array<String> headers = raw_data.take_first();
+    std::vector<String> units;
+    for (auto &header : headers)
     {
+        // A unit may follow the name ("F1 [Hz]", "F1::Hz"), before or after a type suffix ("F1 [Hz].num").
+        auto [label, unit] = split_unit(header);
         if (label.ends_with(".num"))
         {
             label.remove_last(".num");
@@ -162,8 +194,32 @@ void Dataset::read_from_csv(std::string_view sep)
             if (label.ends_with(".text")) label.remove_last(".text");
             m_columns.append(std::make_unique<TColumn<String>>());
         }
+        if (unit.empty())
+            std::tie(label, unit) = split_unit(label);
         m_labels.append(std::move(label));
+        units.push_back(std::move(unit));
     }
+
+    // A unit that makes a name clash with an earlier column's is part of the name: in an exported concordance,
+    // "F1 [Hz]" is F1 in Hz and a later "F1 [ERB]" is the column of that name.
+    for (intptr_t j = 0; j < m_labels.size(); j++)
+    {
+        if (units[j].empty()) continue;
+        for (intptr_t k = 0; k < j; k++)
+        {
+            if (m_labels[k] == m_labels[j])
+            {
+                String name = headers[j];
+                for (const char *suffix : {".num", ".bool", ".text"})
+                    if (name.ends_with(suffix)) { name.remove_last(suffix); break; }
+                m_labels[j] = name;
+                units[j] = String();
+                break;
+            }
+        }
+    }
+    for (intptr_t j = 0; j < m_labels.size(); j++)
+        if (!units[j].empty()) m_units[m_labels[j]] = units[j];
 
     // Two columns with the same name would be ambiguous (in scripts, filters, merges and models). Note that "x.num"
     // and "x.text" both name a column "x".
@@ -266,6 +322,41 @@ void Dataset::read_from_csv(std::string_view sep)
             m_columns[j] = std::move(bool_col);
         }
     }
+}
+
+String Dataset::get_unit(intptr_t j) const
+{
+	if (j < 0 || j >= m_labels.size()) return String();
+	auto it = m_units.find(m_labels[j]);
+	return it == m_units.end() ? String() : it->second;
+}
+
+void Dataset::set_unit(intptr_t j, const String &unit)
+{
+	if (j < 0 || j >= m_labels.size()) return;
+	if (get_unit(j) == unit) return;
+	if (unit.empty())
+		m_units.erase(m_labels[j]);
+	else
+		m_units[m_labels[j]] = unit;
+	m_content_modified = true;
+}
+
+ColumnOrigin Dataset::get_origin(intptr_t j) const
+{
+	if (j < 0 || j >= m_labels.size()) return ColumnOrigin();
+	auto it = m_origins.find(m_labels[j]);
+	return it == m_origins.end() ? ColumnOrigin() : it->second;
+}
+
+void Dataset::set_origin(intptr_t j, const ColumnOrigin &origin)
+{
+	if (j < 0 || j >= m_labels.size()) return;
+	if (origin.empty())
+		m_origins.erase(m_labels[j]);
+	else
+		m_origins[m_labels[j]] = origin;
+	m_content_modified = true;
 }
 
 String Dataset::get_header(intptr_t j) const
@@ -436,6 +527,8 @@ void Dataset::remove_row(intptr_t i)
 void Dataset::remove_column(intptr_t j)
 {
     assert(j >= 0 && j < ncol);
+    m_units.erase(m_labels[j]);
+    m_origins.erase(m_labels[j]);
     m_labels.remove_at(j);
     m_columns.remove_at(j);
     ncol--;
@@ -461,6 +554,11 @@ void Dataset::duplicate_column(intptr_t src, intptr_t dest, const String &name)
     check_new_column_names({ name }, "Cannot duplicate column");
 
     auto cloned = std::unique_ptr<Column>(m_columns[src]->clone());
+
+    auto unit = get_unit(src);
+    if (!unit.empty()) m_units[name] = unit;
+    auto origin = get_origin(src);
+    if (!origin.empty()) m_origins[name] = origin;
 
     // Inserting at dest == ncol appends at the end.
     m_labels.insert(dest, name);
@@ -556,6 +654,10 @@ Dataset::SavedColumn Dataset::extract_column(intptr_t j)
 	assert(j >= 0 && j < ncol);
 	SavedColumn sc;
 	sc.label = m_labels[j];
+	sc.unit = get_unit(j);
+	sc.origin = get_origin(j);
+	m_units.erase(m_labels[j]);
+	m_origins.erase(m_labels[j]);
 	sc.data = std::move(m_columns[j]);
 	m_labels.remove_at(j);
 	m_columns.remove_at(j);
@@ -568,6 +670,8 @@ void Dataset::insert_column(intptr_t j, SavedColumn col)
 	assert(j >= 0 && j <= ncol);
 
 	// Inserting at j == ncol appends at the end.
+	if (!col.unit.empty()) m_units[col.label] = col.unit;
+	if (!col.origin.empty()) m_origins[col.label] = col.origin;
 	m_labels.insert(j, std::move(col.label));
 	m_columns.insert(j, std::move(col.data));
 	ncol++;
@@ -667,6 +771,8 @@ Handle<Dataset> Dataset::intersect(const Dataset &other, const String &label) co
 	// Create an empty result with the same column structure.
 	auto result = Handle<Dataset>::make(nullptr);
 	result->m_labels = m_labels;
+	result->m_units = m_units;
+	result->m_origins = m_origins;
 	result->ncol = ncol;
 	result->m_loaded = true;
 	result->m_content_modified = true;
@@ -706,6 +812,8 @@ Handle<Dataset> Dataset::complement(const Dataset &other, const String &label) c
 	// Create an empty result with the same column structure.
 	auto result = Handle<Dataset>::make(nullptr);
 	result->m_labels = m_labels;
+	result->m_units = m_units;
+	result->m_origins = m_origins;
 	result->ncol = ncol;
 	result->m_loaded = true;
 	result->m_content_modified = true;
@@ -782,6 +890,8 @@ Handle<Dataset> Dataset::merge(const DataTable &other, const String &label,
 		for (intptr_t i = 0; i < nrow; i++) {
 			new_col->set(i, other.get_cell(i, b_col));
 		}
+		auto unit = other.get_unit(b_col);
+		if (!unit.empty()) result->m_units[hdr] = unit;
 		result->m_labels.append(hdr);
 		result->m_columns.append(std::move(new_col));
 		result->ncol++;
@@ -798,6 +908,8 @@ Handle<Dataset> Dataset::subset(const std::vector<int> &rows_0based, const Strin
 	// Create an empty result with the same column structure.
 	auto result = Handle<Dataset>::make(nullptr);
 	result->m_labels = m_labels;
+	result->m_units = m_units;
+	result->m_origins = m_origins;
 	result->ncol = ncol;
 	result->m_loaded = true;
 	result->m_content_modified = true;
@@ -833,7 +945,13 @@ void Dataset::set_header(intptr_t j, const String &name)
 	if (has_column_named(name, j)) {
 		throw error("Cannot rename column \"%\": there is already a column named \"%\"", m_labels[j], name);
 	}
+	auto unit = get_unit(j);
+	auto origin = get_origin(j);
+	m_units.erase(m_labels[j]);
+	m_origins.erase(m_labels[j]);
 	m_labels[j] = name;
+	if (!unit.empty()) m_units[name] = unit;
+	if (!origin.empty()) m_origins[name] = origin;
 	m_content_modified = true;
 }
 

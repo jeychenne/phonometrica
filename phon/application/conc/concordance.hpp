@@ -70,6 +70,8 @@ public:
 		Array<double> num_data;    // used for Numeric and measurement types
 		Array<String> text_data;   // used for Text type
 		double semitone_ref = 100; // semitone reference Hz (PitchHz only)
+		String unit;               // unit of a Text or Numeric column (measurement types have default units)
+		ColumnOrigin origin;       // how the column was computed, if by a transformation
 	};
 
 	/// Snapshot of everything tied to a single match row, captured by remove_match()
@@ -353,6 +355,22 @@ public:
 	// Users can rename any column header. The system remembers the default header
 	// name internally and uses it for identification.
 
+	// ── Units ──────────────────────────────────────────────────────────
+	// Measurement columns get their unit from the query (F1 → Hz, Duration (ms) → ms...): see default_unit(). The user
+	// can replace it; the replacement is kept by default header, like aliases, so that it survives renaming and
+	// display changes. Added and imported columns carry their own unit.
+
+	String get_unit(intptr_t j) const override;
+
+	void set_unit(intptr_t j, const String &unit) override;
+
+	ColumnOrigin get_origin(intptr_t j) const override;
+
+	void set_origin(intptr_t j, const ColumnOrigin &origin) override;
+
+	/// Unit that column j (0-based) has unless the user changed it: from the query for measurement columns.
+	String default_unit(intptr_t j) const;
+
 	/// Set a display alias for the column whose default header is `default_header`.
 	void set_header_alias(const String &default_header, const String &alias);
 
@@ -361,6 +379,8 @@ public:
 
 	/// Get the alias map (for serialization / UI).
 	const std::map<String, String> &header_aliases() const { return m_header_aliases; }
+
+	const std::map<String, String> &unit_overrides() const { return m_unit_overrides; }
 
 	// ── Other ────────────────────────────────────────────────────────────
 
@@ -566,6 +586,12 @@ protected:
 	/// Return the display header for the k-th display sub-column (0-based) of aux column c (0-based).
 	String aux_display_header(intptr_t c, intptr_t k) const;
 
+	/// Default unit of the k-th display sub-column of aux column c.
+	String aux_default_unit(intptr_t c, intptr_t k) const;
+
+	/// Unit of a measurement column from its default header and the query's metadata.
+	String measurement_unit(const String &header) const;
+
 	/// Return the display value for the k-th display sub-column (0-based) of aux column c, at row mi (0-based).
 	String aux_display_value(intptr_t c, intptr_t mi, intptr_t k) const;
 
@@ -655,7 +681,12 @@ protected:
 
 	// ── Column aliases ───────────────────────────────────────────────────
 
-	std::map<String, String> m_header_aliases;   // default_header → user display name
+	std::map<String, String> m_header_aliases;
+
+
+	// Units chosen by the user, by default header (an empty unit removes the default one).
+
+	std::map<String, String> m_unit_overrides;   // default_header → user display name
 
 	// ── Auxiliary columns from horizontal merge ──────────────────────────
 

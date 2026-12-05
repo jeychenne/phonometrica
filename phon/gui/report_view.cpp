@@ -612,11 +612,12 @@ TableBlock::TableBlock(std::vector<Column> columns, std::vector<Row> rows) :
 
 }
 
-void TableBlock::setAxis(double lo, double hi, std::vector<double> ticks)
+void TableBlock::setAxis(double lo, double hi, std::vector<double> ticks, QString label)
 {
 	m_lo = lo;
 	m_hi = hi > lo ? hi : lo + 1;
 	m_ticks = std::move(ticks);
+	m_axis_label = std::move(label);
 }
 
 bool TableBlock::hasForest() const
@@ -818,6 +819,13 @@ void TableBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 				QString label = tickLabel(v);
 				int w = tfm2.horizontalAdvance(label);
 				p.drawText(QRectF(x - w / 2.0 - 2, y + 6, w + 4, AXIS_ROW), Qt::AlignCenter, label);
+			}
+			if (!m_axis_label.isEmpty())
+			{
+				// The unit, in the next column's space if there is one (ticks may reach the forest column's edge).
+				int lx = full.right() + 6;
+				p.setFont(s.tiny);
+				p.drawText(QRect(lx, y + 6, std::max(40, rect.right() - lx), AXIS_ROW), Qt::AlignLeft | Qt::AlignVCenter, m_axis_label);
 			}
 		}
 	}

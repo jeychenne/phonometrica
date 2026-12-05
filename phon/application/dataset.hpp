@@ -23,6 +23,7 @@
 #define PHONOMETRICA_DATASET_HPP
 
 #include <vector>
+#include <map>
 #include <phon/application/data_table.hpp>
 
 namespace phonometrica {
@@ -59,6 +60,14 @@ public:
 	intptr_t row_count() const override { return nrow; }
 
 	intptr_t column_count() const override { return ncol; }
+
+	String get_unit(intptr_t j) const override;
+
+	void set_unit(intptr_t j, const String &unit) override;
+
+	ColumnOrigin get_origin(intptr_t j) const override;
+
+	void set_origin(intptr_t j, const ColumnOrigin &origin) override;
 
 	bool empty() const override { return nrow == 0; }
 
@@ -211,6 +220,8 @@ public:
 	{
 		String label;
 		AutoColumn data;
+		String unit;
+		ColumnOrigin origin;
 	};
 
 	/// Remove row i (0-based) and return its data for undo.
@@ -259,6 +270,12 @@ private:
 	void append_row_from(const Dataset &source, intptr_t i);
 
 	Array<String> m_labels;
+
+	// Units of the columns, by column name (columns without a unit are absent).
+	std::map<String, String> m_units;
+
+	// Origins of transformed columns, by column name. A CSV file cannot hold them: they are kept in the project.
+	std::map<String, ColumnOrigin> m_origins;
 
 	Array<AutoColumn> m_columns;
 

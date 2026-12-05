@@ -224,8 +224,9 @@ public:
 
 	TableBlock(std::vector<Column> columns, std::vector<Row> rows);
 
-	// Common axis of the Forest column, with its ticks (shown under the table). A line is drawn at zero.
-	void setAxis(double lo, double hi, std::vector<double> ticks);
+	// Common axis of the Forest column, with its ticks (shown under the table) and an optional unit label at its right
+	// end. A line is drawn at zero.
+	void setAxis(double lo, double hi, std::vector<double> ticks, QString label = QString());
 
 	int height(int width, const ReportStyle &s) const override;
 	void paint(QPainter &p, const QRect &rect, const ReportStyle &s) const override;
@@ -241,6 +242,7 @@ private:
 	std::vector<Row> m_rows;
 	double m_lo = 0, m_hi = 1;
 	std::vector<double> m_ticks;
+	QString m_axis_label;
 };
 
 // Shares of a whole as one segmented bar, with a legend.

@@ -431,8 +431,9 @@ ColumnImportPlan import_columns(Concordance &conc, const CsvTable &csv, const Co
 	const intptr_t nmatch = conc.match_count();
 	Array<Concordance::AuxColumn> columns;
 
-	for (auto &col : opts.columns)
+	for (intptr_t ci = 0; ci < opts.columns.size(); ci++)
 	{
+		auto &col = opts.columns[ci];
 		std::vector<String> cells;
 		cells.reserve(size_t(nmatch));
 
@@ -463,6 +464,7 @@ ColumnImportPlan import_columns(Concordance &conc, const CsvTable &csv, const Co
 
 		Concordance::AuxColumn aux;
 		aux.header = col.first;
+		if (ci < opts.units.size()) aux.unit = opts.units[ci];
 
 		if (any_value && numeric)
 		{

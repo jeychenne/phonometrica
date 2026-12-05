@@ -356,6 +356,207 @@ double FormulaEngine::eval(const Node *n, double x)
 	}
 }
 
+// ── Inverse ────────────────────────────────────────────────
+
+int FormulaEngine::count_vars(const Node *n)
+{
+	if (!n) return 0;
+	if (n->kind == Node::Kind::Var) return 1;
+	return count_vars(n->left.get()) + count_vars(n->right.get());
+}
+
+bool FormulaEngine::invertible(const Node *n)
+{
+	switch (n->kind)
+	{
+	case Node::Kind::Var:
+		return true;
+	case Node::Kind::Num:
+		return false;
+	case Node::Kind::Neg:
+		return invertible(n->left.get());
+	case Node::Kind::BinOp:
+	{
+		int l = count_vars(n->left.get()), r = count_vars(n->right.get());
+		if (l + r != 1) return false;
+		return invertible(l ? n->left.get() : n->right.get());
+	}
+	case Node::Kind::Call:
+	{
+		int l = count_vars(n->left.get()), r = count_vars(n->right.get());
+		if (l + r != 1) return false;
+		switch (n->func)
+		{
+		case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
+			return false;
+		case Func::St:
+			return l == 1 && invertible(n->left.get());
+		default:
+			return invertible(l ? n->left.get() : n->right.get());
+		}
+	}
+	}
+	return false;
+}
+
+double FormulaEngine::invert(const Node *n, double y)
+{
+	// Undo the outermost operation, then recurse into the side that holds x.
+	switch (n->kind)
+	{
+	case Node::Kind::Var:
+		return y;
+	case Node::Kind::Num:
+		return NAN_VAL;
+	case Node::Kind::Neg:
+		return invert(n->left.get(), -y);
+	case Node::Kind::BinOp:
+	{
+		const bool var_left = count_vars(n->left.get()) == 1;
+		const Node *v = var_left ? n->left.get() : n->right.get();
+		const double c = eval(var_left ? n->right.get() : n->left.get(), 0.0);
+		double target = NAN_VAL;
+		switch (n->op)
+		{
+		case '+': target = y - c; break;
+		case '-': target = var_left ? y + c : c - y; break;
+		case '*': target = (c == 0.0) ? NAN_VAL : y / c; break;
+		case '/': target = var_left ? y * c : ((y == 0.0) ? NAN_VAL : c / y); break;
+		case '^':
+			if (var_left) target = (c == 0.0) ? NAN_VAL : std::pow(y, 1.0 / c);
+			else target = (c > 0 && c != 1.0 && y > 0) ? std::log(y) / std::log(c) : NAN_VAL;
+			break;
+		default: break;
+		}
+		return std::isnan(target) ? NAN_VAL : invert(v, target);
+	}
+	case Node::Kind::Call:
+	{
+		const bool var_left = count_vars(n->left.get()) == 1;
+		const double b = (n->right && var_left) ? eval(n->right.get(), 0.0) : 0.0;
+		double a = NAN_VAL;
+		switch (n->func)
+		{
+		case Func::Log:   a = std::exp(y); break;
+		case Func::Log10: a = std::pow(10.0, y); break;
+		case Func::Log2:  a = std::pow(2.0, y); break;
+		case Func::Sqrt:  a = (y >= 0) ? y * y : NAN_VAL; break;
+		case Func::Exp:   a = (y > 0) ? std::log(y) : NAN_VAL; break;
+		case Func::Bark:
+		{
+			double d = 26.81 / (y + 0.53) - 1.0;
+			a = (d > 0) ? 1960.0 / d : NAN_VAL;
+			break;
+		}
+		case Func::Erb:   a = (std::pow(10.0, y / 21.4) - 1.0) / 0.00437; break;
+		case Func::Mel:   a = 700.0 * (std::pow(10.0, y / 2595.0) - 1.0); break;
+		case Func::St:    a = b * std::pow(2.0, y / 12.0); break;
+		case Func::Pow:
+			if (var_left) a = (b == 0.0) ? NAN_VAL : std::pow(y, 1.0 / b);
+			else
+			{
+				double base = eval(n->left.get(), 0.0);
+				return (base > 0 && base != 1.0 && y > 0) ? invert(n->right.get(), std::log(y) / std::log(base)) : NAN_VAL;
+			}
+			break;
+		default:
+			return NAN_VAL;
+		}
+		return std::isnan(a) ? NAN_VAL : invert(n->left.get(), a);
+	}
+	}
+	return NAN_VAL;
+}
+
+bool FormulaEngine::invertible() const
+{
+	return m_root && invertible(m_root.get());
+}
+
+double FormulaEngine::inverse(double y) const
+{
+	if (!invertible()) return NAN_VAL;
+	return invert(m_root.get(), y);
+}
+
+std::string FormulaEngine::transformed_unit(const std::string &formula, const std::string &unit)
+{
+	FormulaEngine engine;
+	try { engine.parse(formula); } catch (...) { return unit; }
+	const Node *root = engine.m_root.get();
+	auto is_x = [](const Node *n) { return n && n->kind == Node::Kind::Var; };
+	auto is_num = [](const Node *n) { return n && n->kind == Node::Kind::Num; };
+
+	// f(x)
+	if (root->kind == Node::Kind::Call && is_x(root->left.get()))
+	{
+		switch (root->func)
+		{
+		case Func::Bark: return "Bark";
+		case Func::Erb:  return "ERB";
+		case Func::Mel:  return "mel";
+		case Func::St:   return "st";
+		case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
+			return unit;
+		case Func::Pow:
+			if (is_num(root->right.get()) && !unit.empty())
+			{
+				double k = root->right->num;
+				if (k == 2) return unit + "²";
+				if (k == 3) return unit + "³";
+			}
+			break;
+		case Func::Log:   return unit.empty() ? std::string() : "log(" + unit + ")";
+		case Func::Log10: return unit.empty() ? std::string() : "log10(" + unit + ")";
+		case Func::Log2:  return unit.empty() ? std::string() : "log2(" + unit + ")";
+		case Func::Sqrt:  return unit.empty() ? std::string() : "sqrt(" + unit + ")";
+		case Func::Exp:   return unit.empty() ? std::string() : "exp(" + unit + ")";
+		}
+	}
+	if (unit.empty()) return std::string();
+
+	// x op c: shifts keep the unit; known scale changes convert it.
+	if (root->kind == Node::Kind::BinOp && is_x(root->left.get()) && is_num(root->right.get()))
+	{
+		const double c = root->right->num;
+		switch (root->op)
+		{
+		case '+': case '-':
+			return unit;
+		case '/':
+			if (c == 1000 && unit == "ms") return "s";
+			if (c == 1000 && unit == "Hz") return "kHz";
+			if (c == 1000 && unit == "s") return "ks";
+			break;
+		case '*':
+			if (c == 1000 && unit == "s") return "ms";
+			if (c == 1000 && unit == "kHz") return "Hz";
+			if (c == 0.001 && unit == "ms") return "s";
+			if (c == 0.001 && unit == "Hz") return "kHz";
+			break;
+		case '^':
+			if (c == 2) return unit + "²";
+			if (c == 3) return unit + "³";
+			break;
+		default: break;
+		}
+	}
+
+	// Anything else: the formula, with the unit in place of x (in parentheses if it has operators, like "syll/s").
+	const bool wrap = unit.find_first_of(" +-*/^()") != std::string::npos;
+	std::string result;
+	for (size_t i = 0; i < formula.size(); i++)
+	{
+		char ch = formula[i];
+		bool standalone = ch == 'x'
+		        && (i == 0 || !(std::isalnum((unsigned char) formula[i - 1]) || formula[i - 1] == '_'))
+		        && (i + 1 >= formula.size() || !(std::isalnum((unsigned char) formula[i + 1]) || formula[i + 1] == '_'));
+		if (standalone) result += wrap ? "(" + unit + ")" : unit;
+		else result += ch;
+	}
+	return result;
+}
+
 // ── Public interface ───────────────────────────────────────
 
 void FormulaEngine::parse(const std::string &formula)

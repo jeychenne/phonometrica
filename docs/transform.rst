@@ -138,6 +138,16 @@ Here are some common transformations:
      - Round to the nearest integer
 
 
+Unit of the new column
+----------------------
+
+If the original column has a :ref:`unit <units>`, the new column gets a unit derived from it: ``log(x)`` on a duration
+in ms gives ``log(ms)``, ``bark(x)`` gives ``Bark``, ``x / 1000`` on ms gives ``s``, and so on. Phonometrica also
+remembers how the column was computed, so that the predictions of a statistical model can be shown back on the original
+scale (for example in ms rather than in ``log(ms)``) in the Effects tab of the analysis view. See :ref:`units` for the
+details and for the transformations that can be undone.
+
+
 References
 ----------
 

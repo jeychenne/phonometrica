@@ -1592,6 +1592,23 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	model.response_levels = std::move(dm.response_levels);
 	model.variable_info = std::move(dm.variable_info);
 
+	// Units of the response and of the numeric predictors, as they are in the data now.
+	auto unit_of = [&data](const String &name) {
+		UnitInfo info;
+		intptr_t col = find_column(data, name);
+		if (col < 0) return info;
+		info.unit = data.get_unit(col);
+		auto origin = data.get_origin(col);
+		info.source = origin.source;
+		info.expression = origin.expression;
+		info.source_unit = origin.source_unit;
+		return info;
+	};
+	model.response_unit = unit_of(formula.response);
+	for (intptr_t i = 0; i < model.variable_info.size(); i++)
+		if (model.variable_info[i].numeric)
+			model.variable_info[i].unit = unit_of(model.variable_info[i].name);
+
 	// Precompute column means of the design matrix for EMMs (so they survive save/load).
 	{
 		intptr_t p = model.nfixed;

@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <QColor>
+#include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/conc/concordance_model.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -156,6 +157,13 @@ QVariant ConcordanceModel::headerData(int section, Qt::Orientation orientation, 
 			auto text = m_conc->get_header(section);
 			return QString::fromUtf8(text.data(), (int) text.size());
 		}
+		if (role == UnitHeaderView::UnitRole || role == Qt::ToolTipRole)
+		{
+			auto unit = m_conc->get_unit(section);
+			QString qunit = QString::fromUtf8(unit.data(), (int) unit.size());
+			if (role == UnitHeaderView::UnitRole) return qunit;
+			return qunit.isEmpty() ? QVariant() : QVariant(tr("Unit: %1").arg(qunit));
+		}
 		if (role == Qt::EditRole)
 		{
 			// Return the default (non-aliased) header for editing
@@ -266,6 +274,13 @@ void ConcordanceModel::refreshAll()
 {
 	beginResetModel();
 	endResetModel();
+}
+
+void ConcordanceModel::setUnit(int section, const QString &unit)
+{
+	m_conc->set_unit(section, String(unit.toUtf8().constData()));
+	Document::file_modified();
+	emit headerDataChanged(Qt::Horizontal, section, section);
 }
 
 } // namespace phonometrica

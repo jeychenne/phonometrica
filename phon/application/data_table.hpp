@@ -42,6 +42,18 @@ struct FilterRuleData
 };
 
 
+/// How a column was computed from another one by a transformation (the Transform dialog): its source column, the
+/// formula in x ("log(x)") and the unit of the source. It lets results be shown back on the original scale.
+struct ColumnOrigin
+{
+	String source;
+	String expression;
+	String source_unit;
+
+	bool empty() const { return expression.empty(); }
+};
+
+
 class DataTable : public Document
 {
 public:
@@ -62,7 +74,32 @@ public:
 
 	virtual bool empty() const = 0;
 
-	virtual void to_csv(const String &path, const String &sep);
+	// ── Units ────────────────────────────────────────────────────────
+	// A column may have a unit: a free label such as "Hz", "ms" or "log(ms)". It is not part of the column's name
+	// (formulas, filters and scripts use the name alone) and values are never converted: it only says how to read
+	// them. In CSV files, the unit follows the name in the header: "F1 [Hz]" (written so; "F1::Hz" is read too).
+
+	/// Unit of column j (0-based), or an empty string.
+	virtual String get_unit(intptr_t j) const { (void) j; return String(); }
+
+	/// Set the unit of column j (0-based); empty removes it. Tables that cannot store units ignore it.
+	virtual void set_unit(intptr_t j, const String &unit) { (void) j; (void) unit; }
+
+	/// Origin of column j (0-based) if it was computed by a transformation; empty otherwise.
+	virtual ColumnOrigin get_origin(intptr_t j) const { (void) j; return ColumnOrigin(); }
+
+	/// Record the origin of column j (0-based). Tables that cannot store it ignore it.
+	virtual void set_origin(intptr_t j, const ColumnOrigin &origin) { (void) j; (void) origin; }
+
+	/// The header of column j as written in a CSV file: the name followed by " [unit]" if the column has a unit.
+	String header_with_unit(intptr_t j) const;
+
+	/// Split a header read from a file into a name and a unit: "F1 [Hz]" and "F1::Hz" give ("F1", "Hz"). The unit is
+	/// empty if the header has none (a bracket counts only at the end of the header, after a space).
+	static std::pair<String, String> split_unit(const String &header);
+
+	/// Write the table as CSV. With `units`, headers carry their units ("F1 [Hz]").
+	virtual void to_csv(const String &path, const String &sep, bool units = true);
 
 	/// Series that row `i` (0-based) belongs to, for tables whose rows come in
 	/// series: a long-layout concordance returns the 0-based index of the match

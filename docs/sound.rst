@@ -31,10 +31,11 @@ Waveform
 The waveform displays a two-dimensional representation of the sound, with time on the *x* axis 
 and amplitude on the *y* axis. The waveform is always present and cannot be hidden. 
 
-The ``Waveform settings...`` command (available from the waveform menu |waveform| in the toolbar) allows you to alter the range of amplitudes used to display the waveform.
-By default, Phonometrica uses **local magnitude**, which is the largest magnitude in the current window. As a result, the magnitude will change every time the
-window changes. If you prefer to use a fixed magnitude instead, you can either choose **global magnitude**, which will use the largest magnitude in the whole 
-sound file, or **fixed magnitude** to set a custom magnitude. Note that the largest possible magnitude is 1.
+The **Display > Waveform scaling** submenu in the toolbar lets you choose the range of amplitudes used to display the
+waveform. By default, Phonometrica uses **local scaling**, based on the largest magnitude in the current window. As a
+result, the scale changes every time the window changes. If you prefer a scale that stays the same, choose **global
+scaling**, based on the largest magnitude in the whole sound file, or **fixed** scaling, from -1 to +1 (the largest
+possible magnitude).
 
 
 Spectrogram
@@ -42,8 +43,8 @@ Spectrogram
 
 A spectrogram offers a three-dimensional representation of the signal, with time on the *x* axis, frequency on the
 *y* axis and intensity as shades of grey (the darker it is, the higher the intensity is). The appearance of the
-spectrogram can be adjusted by changing the following settings, using the ``Spectrogram settings...`` command
-available from the spectrogram menu |spectrogram| in the toolbar:
+spectrogram can be adjusted by changing the following settings, in the **Spectrogram** section of the **Signal** tab of
+the :ref:`inspector <inspector>` (**Display > Signal settings...** in the toolbar opens it). Changes apply right away:
 
 * ``spectrogram type``: the type of spectrogram is determined by the duration of the analysis window.
   A **wide-band spectrogram** is obtained with a short analysis window (5 ms by default): this type of spectrogram has good
@@ -67,8 +68,8 @@ Formant tracks
 
 Formant tracks are overlaid over the spectrogram, so the spectrogram must be visible to be able to display formants. By default,
 Phonometrica shows the first 4 formants (F1, F2, F3, F4), if they are defined. Phonometrica's formant tracking algorithm is based
-on Linear Predictive Coding (LPC). The ``Formant settings...`` command (available from the formants menu |formants| in the
-toolbar) allows you to adjust the formant tracking algorithm's parameters:
+on Linear Predictive Coding (LPC). The **Formants** section of the inspector's **Signal** tab (see :ref:`inspector`)
+allows you to adjust the formant tracking algorithm's parameters:
 
 * ``number of formants``: the maximum number of formants to extract and display over the spectrogram.
 * ``maximum frequency``: the highest frequency below which formants are expected to be found. For
@@ -88,7 +89,7 @@ Harvest, RAPT, REAPER and SWIPE come from the Speech Signal Processing Toolkit (
 The Praat algorithm is what Phonometrica also uses internally for voice quality analysis (see :ref:`voice-report`), so F0 and jitter/shimmer measurements
 on the same interval are always derived from a single, consistent set of voicing decisions.
 
-The ``Pitch settings...`` command (available from the pitch menu |pitch| in the toolbar) allows you to choose the algorithm and adjust its parameters:
+The **Pitch** section of the inspector's **Signal** tab (see :ref:`inspector`) allows you to choose the algorithm and adjust its parameters:
 
 * ``method``: the pitch tracking algorithm to use (Praat, Harvest, RAPT, REAPER, or SWIPE).
 * ``minimum pitch``: the lowest pitch value expected to be found in the sound.
@@ -108,8 +109,8 @@ You can show or hide the pitch track using the ``Show pitch`` command in the pit
 Intensity track
 ~~~~~~~~~~~~~~~
 
-The intensity track is a two-dimensional representation of the sound which shows how intensity (measured in decibels) changes over time. The ``Intensity settings...`` command
-(available from the intensity menu |intensity| in the toolbar) allows you to adjust intensity settings:
+The intensity track is a two-dimensional representation of the sound which shows how intensity (measured in decibels) changes over time. The **Intensity**
+section of the inspector's **Signal** tab (see :ref:`inspector`) allows you to adjust intensity settings:
 
 * ``minimum intensity``: the lowest intensity value expected to be found in the sound.
 * ``maximum intensity``: the highest intensity value expected to be found in the sound.

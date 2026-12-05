@@ -460,7 +460,8 @@ whatever the UI theme, with an option to export in the current theme.
 
 **Summary and comparison reports** (`report_view.cpp`, `model_report.cpp`). The Summary and Comparison tabs show a
 painted report by default, and the R-style text one click away: a `Report | R-style text` switch in their toolbars,
-shared by both tabs and remembered (`analysis.text_summary`). Copy, Save as text and LaTeX still use the text.
+shared by both tabs of a view; new views open on the choice set in Preferences (General > Statistics, "Show model
+results as", `analysis.text_summary`). Copy, Save as text and LaTeX still use the text.
 - *Summary*: title (model label, kind of model, formula, convergence chip), chips (outcome, estimation, observations,
   levels of each grouping factor, AR(1)), an amber banner for convergence, identifiability or prior warnings, tiles
   (R² / marginal and conditional R², typical error, σ and ν, θ, φ, AIC with BIC, log-likelihood; LOO-IC, WAIC and log
@@ -501,6 +502,35 @@ run with an `[Interrupt]` error ("Script stopped at line N." in the Output panel
 keep their values. While the script runs, other input to the main window and its docks is ignored and the window
 cannot be closed; dialogs opened by the script work as usual, and a script's progress dialog is closed when the run
 ends. Long native calls (a model fit) do not yield: the window waits until they return.
+
+### 7.13 Column units
+
+A column may have a unit: a free label (`Hz`, `ms`, `log(ms)`), separate from its name (formulas, filters and scripts
+use the name alone). Values are never converted.
+
+- *Storage* (`DataTable::get_unit/set_unit`): datasets keep units in the CSV header, `F1 [Hz]` (written so; `F1::Hz` is
+  read too; a bracket counts only at the end, after a space; a unit whose name would clash with an earlier column's
+  stays part of the name). Concordances derive the units of measurement columns from the query
+  (`Concordance::default_unit`: F, B, Max freq, F0 and pitch range → Hz; F0(st) → st; E/F0(ERB) → ERB; z → Bark;
+  Intensity → dB; COG, Spread → Hz; voice-quality units from their headers; Duration → ms or s; Time, Start, End → s);
+  the user's units are kept by default header (`ColumnUnits` in the file), and added or imported columns carry their
+  own. Default names that already end with their unit ("Duration (ms)", "Intensity(dB)") are not repeated.
+- *Interface*: headers show the unit after the name in `Text3` (`UnitHeaderView`); "Set unit…" (and "Reset unit" for
+  concordance measurements) in the header menu; the column import reads units from the file's header and shows them
+  dimmed after each name (right-click to change); concordance CSV export writes `F1 [Hz]` headers (checkbox, on by
+  default, remembered).
+- *Transformations*: a column made by the Transform dialog records its origin (`ColumnOrigin`: source column, formula,
+  source unit; in the concordance file, or in the project for datasets) and gets a derived unit
+  (`FormulaEngine::transformed_unit`: log(ms), Bark, s for x/1000 on ms, ms² …). `FormulaEngine::inverse` undoes
+  formulas where x appears once (log, exp, sqrt, powers, bark, erb, mel, st, linear); abs, round, floor and ceil cannot
+  be undone.
+- *Analysis*: fitting copies the units and origins of the response and numeric predictors into the model
+  (`Model::response_unit`, `VariableInfo::unit`), saved with it. The summary shows the response's unit (chip, typical
+  error, "Effects on F1, in Hz", forest axis, random-effect SDs; identity link only) and "per syll/s" for numeric
+  predictors; the R-style text adds `Response: F1 (Hz)`; the Columns list shows units; Effects and Explore axes read
+  "F1 (Hz)". The Effects tab has a "Scale of transformed variables: Model | Original" switch, on its own line, when the
+  response or the focal predictor can be back-transformed (from its origin, or a unit of the form `log(ms)`): predictions,
+  intervals and x values are mapped back, and a log response is captioned "geometric means".
 
 ## 8. Spacing and shape
 

@@ -338,6 +338,8 @@ public:
 	void setTitle(const QString &title);
 	void setXLabel(const QString &label);
 	void setYLabel(const QString &label);
+	const QString &xLabel() const { return m_x_label; }
+	const QString &yLabel() const { return m_y_label; }
 
 	/// Box-plot summary statistics for one cluster (or one (cluster, secondary)
 	/// pair in the dodged case). Populated by computeBoxStats.

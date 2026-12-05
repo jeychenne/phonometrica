@@ -50,6 +50,18 @@ public:
 	/// Returns NaN for domain errors (e.g. log of a negative number).
 	double evaluate(double x) const;
 
+	/// True if the formula can be undone: x appears once, and only through invertible operations (log, exp, sqrt,
+	/// powers, bark, erb, mel, st, + − × ÷), not through abs, round, floor or ceil.
+	bool invertible() const;
+
+	/// The value of x for which evaluate(x) would give `y`: the back-transformation (NaN if there is none).
+	double inverse(double y) const;
+
+	/// Unit of the values computed by `formula` from values whose unit is `unit`: "log(ms)" for log(x) on "ms", "Bark"
+	/// for bark(x), "s" for x/1000 on "ms", "ms²" for x^2... Empty if `unit` is empty and the formula gives no unit of
+	/// its own.
+	static std::string transformed_unit(const std::string &formula, const std::string &unit);
+
 	/// Validate a formula without keeping the result.
 	/// Returns an empty string on success, or an error message on failure.
 	static std::string validate(const std::string &formula);
@@ -92,6 +104,9 @@ private:
 	static NodePtr pPrimary(Lex &L);
 
 	static double eval(const Node *n, double x);
+	static int count_vars(const Node *n);
+	static bool invertible(const Node *n);
+	static double invert(const Node *n, double y);
 	static Func lookupFunc(const std::string &name);
 
 	NodePtr m_root;

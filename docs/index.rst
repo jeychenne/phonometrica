@@ -74,6 +74,8 @@ Topics
    intro/install
    intro/start
    intro/preferences
+   inspector
+   command_palette
    sound
    annotation
    speech
@@ -83,6 +85,7 @@ Topics
    vowel_normalization
    analysis
    transform
+   units
    notes
    intro/praat
    intro/shortcuts

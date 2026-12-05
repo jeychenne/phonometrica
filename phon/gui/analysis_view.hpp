@@ -433,6 +433,9 @@ private:
 	CheckableComboBox *m_effects_re_levels = nullptr;
 	QCheckBox *m_effects_show_ci_check = nullptr;
 	QCheckBox *m_effects_show_legend_check = nullptr;
+	// Model scale or original scale (back-transformed), shown when the response or the focal predictor is transformed.
+	QWidget *m_effects_scale_box = nullptr;
+	SegmentedControl *m_effects_scale = nullptr;
 	PlotWidget *m_effects_plot = nullptr;
 	QLabel *m_effects_message = nullptr;
 

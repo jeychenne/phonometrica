@@ -65,6 +65,7 @@ private:
 
 	// Statistics
 	QComboBox *m_estimation_combo = nullptr;
+	QComboBox *m_results_combo = nullptr;   // model results shown as a report or as R-style text
 
 	// Measurement — display
 	QSpinBox *m_hz_decimals = nullptr;

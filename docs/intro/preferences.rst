@@ -44,6 +44,10 @@ The General tab contains the following options:
   and **Bayesian** (approximate Bayesian inference with weakly informative priors). This controls
   which estimation method is pre-selected in the analysis view's **Estimation** dropdown when you
   open a new analysis. You can always switch between the two methods in the analysis view itself.
+- **Show model results as**: choose whether the Summary and Comparison tabs of the analysis view show a **Report**
+  (formatted tables, intervals and plots, the default) or **R-style text** (the classic plain-text summary, similar
+  to R's ``summary()``). This applies to analyses opened from then on; each analysis view can still switch between the
+  two (see :ref:`analysis-view`).
 
 
 Measurement
@@ -79,6 +83,7 @@ Appearance
 The Appearance tab lets you configure the font used in scripts, the console, and other
 fixed-width text areas.
 
-- **Monospaced (fixed-width) font**: select a monospaced font from those available on your system
-  and set its size (default: platform-dependent, typically 12 pt). The font change takes effect
-  when script views are next opened or reloaded.
+- **Code font (console, output, scripts)**: select a monospaced font from those available on your system
+  and set its size. By default, Phonometrica uses its bundled JetBrains Mono font at the size of the interface text.
+  The font is used by the console, the Output panel, the script editor and the bytecode viewer. A change takes effect
+  in script views opened from then on, and in the console and Output panel after a restart.

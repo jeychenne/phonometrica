@@ -84,6 +84,7 @@ Concordance::Concordance(const Concordance &other) :
 	m_has_per_match_pitch_range = other.m_has_per_match_pitch_range;
 	m_per_match_pitch_range_available = other.m_per_match_pitch_range_available;
 	m_header_aliases = other.m_header_aliases;
+	m_unit_overrides = other.m_unit_overrides;
 
 	m_is_pitch = other.m_is_pitch;
 	m_has_semitones = other.m_has_semitones;
@@ -690,6 +691,148 @@ void Concordance::set_header_alias(const String &default_header, const String &a
 void Concordance::clear_header_alias(const String &default_header)
 {
 	m_header_aliases.erase(default_header);
+	m_content_modified = true;
+}
+
+// ── Units ────────────────────────────────────────────────────────────────────
+
+String Concordance::measurement_unit(const String &header) const
+{
+	std::string h(header.data(), (size_t) header.size());
+	auto starts = [&](const char *p) { return h.rfind(p, 0) == 0; };
+	// The content of the first parentheses, e.g. "%" in "Voicing(%)".
+	auto in_parens = [&]() -> std::string {
+		auto open = h.find('(');
+		auto close = h.find(')', open);
+		return (open == std::string::npos || close == std::string::npos) ? std::string() : h.substr(open + 1, close - open - 1);
+	};
+
+	if (h == "Time (normalized)" || h == "Step" || h == "LPC order") return String();
+	if (starts("Time")) return "s";
+	if (h == "Max freq" || h == "Min pitch" || h == "Max pitch") return "Hz";
+
+	if (m_is_pitch)
+	{
+		if (starts("F0(st)")) return "st";
+		if (starts("F0(ERB)")) return "ERB";
+		if (starts("F0")) return "Hz";
+		return String();
+	}
+	if (m_is_intensity)
+		return starts("Intensity") ? String("dB") : String();
+	if (m_is_spectral_moments)
+		return (starts("COG") || starts("Spread")) ? String("Hz") : String();
+	if (m_is_voice_quality)
+	{
+		auto unit = in_parens();
+		return unit.empty() ? String() : String(unit.c_str());
+	}
+	if (m_nformant > 0)
+	{
+		if (starts("E(B") || (h.size() > 1 && h[0] == 'E' && std::isdigit((unsigned char) h[1]))) return "ERB";
+		if (starts("z(B") || (h.size() > 1 && h[0] == 'z' && std::isdigit((unsigned char) h[1]))) return "Bark";
+		if (h.size() > 1 && (h[0] == 'F' || h[0] == 'B') && std::isdigit((unsigned char) h[1])) return "Hz";
+	}
+	return String();
+}
+
+String Concordance::aux_default_unit(intptr_t c, intptr_t k) const
+{
+	auto &col = m_aux_columns[c];
+	switch (col.type)
+	{
+		case AuxColumnType::PitchHz:
+			if (k == 0) return "Hz";
+			return (m_aux_pitch_st && k == 1) ? String("st") : String("ERB");
+		case AuxColumnType::FormantHz:
+		case AuxColumnType::BandwidthHz:
+			if (k == 0) return "Hz";
+			return (m_aux_formant_erb && k == 1) ? String("ERB") : String("Bark");
+		case AuxColumnType::IntensityDb:
+			return "dB";
+		default:
+			return col.unit;
+	}
+}
+
+String Concordance::default_unit(intptr_t j) const
+{
+	// The same walk as get_default_header().
+	if (j < 0 || j >= column_count()) return String();
+	const intptr_t col = j;
+	if (j == 2 || j == 3) return "s";  // Start time, End time
+	if (j < FILE_INFO_COLUMN_COUNT) return String();
+	j -= FILE_INFO_COLUMN_COUNT;
+	if (has_context()) j--;
+	if (j < m_target_count) return String();
+	j -= m_target_count;
+	if (has_context())
+	{
+		if (j == 0) return String();
+		j--;
+	}
+	if (m_has_duration)
+	{
+		if (j < m_target_count) return m_duration_in_ms ? "ms" : "s";
+		j -= m_target_count;
+	}
+	auto eff = effective_extra_count();
+	if (eff > 0)
+	{
+		if (j < eff)
+			return measurement_unit(get_default_header(col));
+		j -= eff;
+	}
+	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
+	{
+		int dw = aux_col_display_width(c);
+		if (j < dw) return aux_default_unit(c, j);
+		j -= dw;
+	}
+	return String();
+}
+
+String Concordance::get_unit(intptr_t j) const
+{
+	auto it = m_unit_overrides.find(get_default_header(j));
+	if (it != m_unit_overrides.end())
+		return it->second;
+	return default_unit(j);
+}
+
+ColumnOrigin Concordance::get_origin(intptr_t j) const
+{
+	intptr_t c = resolve_aux_column(j);
+	return c >= 0 ? m_aux_columns[c].origin : ColumnOrigin();
+}
+
+void Concordance::set_origin(intptr_t j, const ColumnOrigin &origin)
+{
+	intptr_t c = resolve_aux_column(j);
+	if (c < 0) return;
+	m_aux_columns[c].origin = origin;
+	m_content_modified = true;
+}
+
+void Concordance::set_unit(intptr_t j, const String &unit)
+{
+	if (j < 0 || j >= column_count() || get_unit(j) == unit) return;
+
+	// Plain added and imported columns keep their unit themselves.
+	intptr_t c = resolve_aux_column(j);
+	if (c >= 0 && (m_aux_columns[c].type == AuxColumnType::Text || m_aux_columns[c].type == AuxColumnType::Numeric))
+	{
+		m_aux_columns[c].unit = unit;
+		m_unit_overrides.erase(get_default_header(j));
+	}
+	else
+	{
+		auto key = get_default_header(j);
+		if (unit == default_unit(j))
+			m_unit_overrides.erase(key);
+		else
+			m_unit_overrides[key] = unit;
+	}
 	m_content_modified = true;
 }
 
@@ -1614,6 +1757,7 @@ void Concordance::load()
 	m_measurement_points.clear();
 	m_base_headers.clear();
 	m_header_aliases.clear();
+	m_unit_overrides.clear();
 	m_aux_columns.clear();
 	m_nformant = 0;
 	m_has_bandwidth = false;
@@ -1835,6 +1979,15 @@ void Concordance::load()
 				}
 			}
 		}
+		else if (node.name() == str("ColumnUnits"))
+		{
+			for (auto child = node.first_child(); child; child = child.next_sibling())
+			{
+				auto key_attr = child.attribute("key");
+				if (child.name() == str("Unit") && key_attr)
+					m_unit_overrides[String(key_attr.value())] = String(child.text().get());
+			}
+		}
 		else if (node.name() == str("AuxColumns"))
 		{
 			m_aux_pitch_st = node.attribute("pitch_st").as_bool(false);
@@ -1850,6 +2003,10 @@ void Concordance::load()
 
 				AuxColumn col;
 				col.header = String(hdr_attr.value());
+				col.unit = String(col_node.attribute("unit").value());
+				col.origin.expression = String(col_node.attribute("origin").value());
+				col.origin.source = String(col_node.attribute("origin_source").value());
+				col.origin.source_unit = String(col_node.attribute("origin_unit").value());
 
 				auto type_attr = col_node.attribute("type");
 				std::string_view type_str = type_attr ? type_attr.value() : "text";
@@ -2403,6 +2560,18 @@ void Concordance::write()
 		}
 	}
 
+	// ── Units chosen by the user ──────────────────────────────────────────
+	if (!m_unit_overrides.empty())
+	{
+		auto units_node = root.append_child("ColumnUnits");
+		for (auto &[key, val] : m_unit_overrides)
+		{
+			auto unit_node = units_node.append_child("Unit");
+			unit_node.append_attribute("key").set_value(key.data());
+			unit_node.append_child(node_pcdata).set_value(val.data());
+		}
+	}
+
 	// ── Auxiliary columns from merge ──────────────────────────────────────
 	if (!m_aux_columns.empty())
 	{
@@ -2417,6 +2586,14 @@ void Concordance::write()
 			auto &col = m_aux_columns[c];
 			auto col_node = aux_node.append_child("Column");
 			col_node.append_attribute("header").set_value(col.header.data());
+			if (!col.unit.empty())
+				col_node.append_attribute("unit").set_value(col.unit.data());
+			if (!col.origin.empty())
+			{
+				col_node.append_attribute("origin").set_value(col.origin.expression.data());
+				col_node.append_attribute("origin_source").set_value(col.origin.source.data());
+				col_node.append_attribute("origin_unit").set_value(col.origin.source_unit.data());
+			}
 
 			const char *type_str = "text";
 			switch (col.type) {
@@ -2885,6 +3062,9 @@ Handle<Concordance> Concordance::unite(const Concordance &other, const String &l
 	for (auto &[key, val] : m_header_aliases) {
 		conc->set_header_alias(key, val);
 	}
+	for (auto &[key, val] : m_unit_overrides) {
+		conc->m_unit_overrides[key] = val;
+	}
 	for (auto &[key, val] : other.m_header_aliases) {
 		if (m_header_aliases.find(key) == m_header_aliases.end()) {
 			conc->set_header_alias(key, val);
@@ -2902,6 +3082,8 @@ Handle<Concordance> Concordance::unite(const Concordance &other, const String &l
 		dst.header = src_a.header;
 		dst.type = src_a.type;
 		dst.semitone_ref = src_a.semitone_ref;
+		dst.unit = src_a.unit;
+		dst.origin = src_a.origin;
 
 		intptr_t n = (intptr_t)origins.size();
 		if (src_a.type == AuxColumnType::Text) {
@@ -2965,6 +3147,9 @@ Handle<Concordance> Concordance::intersect(const Concordance &other, const Strin
 	for (auto &[key, val] : m_header_aliases) {
 		conc->set_header_alias(key, val);
 	}
+	for (auto &[key, val] : m_unit_overrides) {
+		conc->m_unit_overrides[key] = val;
+	}
 
 	// Subset aux columns by src_rows (same pattern as Concordance::subset).
 	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
@@ -2974,6 +3159,8 @@ Handle<Concordance> Concordance::intersect(const Concordance &other, const Strin
 		dst.header = src.header;
 		dst.type = src.type;
 		dst.semitone_ref = src.semitone_ref;
+		dst.unit = src.unit;
+		dst.origin = src.origin;
 
 		intptr_t n = (intptr_t)src_rows.size();
 		if (src.type == AuxColumnType::Text) {
@@ -3033,6 +3220,9 @@ Handle<Concordance> Concordance::complement(const Concordance &other, const Stri
 	for (auto &[key, val] : m_header_aliases) {
 		conc->set_header_alias(key, val);
 	}
+	for (auto &[key, val] : m_unit_overrides) {
+		conc->m_unit_overrides[key] = val;
+	}
 
 	// Subset aux columns by src_rows (same pattern as Concordance::subset).
 	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
@@ -3042,6 +3232,8 @@ Handle<Concordance> Concordance::complement(const Concordance &other, const Stri
 		dst.header = src.header;
 		dst.type = src.type;
 		dst.semitone_ref = src.semitone_ref;
+		dst.unit = src.unit;
+		dst.origin = src.origin;
 
 		intptr_t n = (intptr_t)src_rows.size();
 		if (src.type == AuxColumnType::Text) {
@@ -3093,6 +3285,9 @@ Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, con
 	for (auto &[key, val] : m_header_aliases) {
 		conc->set_header_alias(key, val);
 	}
+	for (auto &[key, val] : m_unit_overrides) {
+		conc->m_unit_overrides[key] = val;
+	}
 
 	// Subset aux columns.
 	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
@@ -3102,6 +3297,8 @@ Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, con
 		dst.header = src.header;
 		dst.type = src.type;
 		dst.semitone_ref = src.semitone_ref;
+		dst.unit = src.unit;
+		dst.origin = src.origin;
 
 		intptr_t n = (intptr_t)rows_0based.size();
 

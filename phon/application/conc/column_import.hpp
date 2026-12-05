@@ -84,6 +84,9 @@ struct ColumnImportOptions
 	// Columns to import: (name of the new column, 0-based column in the file).
 	Array<std::pair<String, intptr_t>> columns;
 
+	// Unit of each new column (same order as `columns`; missing or empty: none).
+	Array<String> units;
+
 	MissingValuePolicy missing = MissingValuePolicy::Empty;
 	String custom_value;  // used with MissingValuePolicy::Custom
 };

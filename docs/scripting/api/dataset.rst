@@ -1,3 +1,5 @@
+.. _scripting-dataset:
+
 Datasets and concordances
 =========================
 
@@ -62,6 +64,30 @@ converted to the appropriate type (numeric, boolean, or text) based on the colum
 .. function:: get_header(table as DataTable, col as Integer)
 
 Returns the header (column name) of column ``col`` (1-based).
+
+------------
+
+.. function:: get_unit(table as DataTable, col as Integer)
+.. function:: get_unit(table as DataTable, name as String)
+
+Returns the :ref:`unit <units>` of a column, given by its number (1-based) or its name, as a string (for instance
+``"Hz"`` or ``"log(ms)"``). Returns an empty string if the column has no unit. Raises an error if the table has no
+column of that name.
+
+------------
+
+.. function:: set_unit(table as DataTable, col as Integer, unit as String)
+.. function:: set_unit(table as DataTable, name as String, unit as String)
+
+Sets the :ref:`unit <units>` of a column, given by its number (1-based) or its name. An empty string removes the unit.
+The unit is only a label: the values are not converted. It is saved with the dataset (in its CSV header, e.g.
+``F1 [Hz]``) or the concordance.
+
+Example::
+
+   var ds = get_dataset("/path/to/vowels.csv")
+   set_unit(ds, "F1", "Hz")
+   print(get_unit(ds, "F1"))   # Hz
 
 ------------
 

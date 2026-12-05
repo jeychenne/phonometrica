@@ -70,11 +70,13 @@
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <QStackedWidget>
+#include <QScopeGuard>
 #include <unordered_set>
 #include <functional>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/back_transform.hpp>
 #include <phon/gui/report_view.hpp>
 #include <phon/gui/theme/segmented_control.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
@@ -89,6 +91,12 @@
 #include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
+
+// "Name (unit)", or the name alone when there is no unit.
+static QString withUnit(const QString &name, const QString &unit)
+{
+	return unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
+}
 
 // =====================================================================
 // Delegate that draws a small check mark on the right side of list items.
@@ -1370,6 +1378,22 @@ void AnalysisView::setupUi()
 		   "consume too much of the plot."));
 	effects_top->addWidget(m_effects_show_legend_check);
 
+	// Scale of transformed variables: as in the model (log(ms)) or back on the original scale (ms).
+	m_effects_scale_box = new QWidget;
+	{
+		auto *box = new QHBoxLayout(m_effects_scale_box);
+		box->setContentsMargins(0, 0, 0, 0);
+		box->setSpacing(6);
+		box->addWidget(new QLabel(tr("Scale of transformed variables:")));
+		m_effects_scale = new SegmentedControl;
+		m_effects_scale->addSegment(QIcon(), tr("Model"), tr("Show transformed variables as in the model, e.g. log(ms)"));
+		m_effects_scale->addSegment(QIcon(), tr("Original"), tr("Undo the transformations: show the original variables, e.g. in ms"));
+		m_effects_scale->setMinimumWidth(m_effects_scale->sizeHint().width());
+		box->addWidget(m_effects_scale);
+	}
+	m_effects_scale_box->setVisible(false);
+	connect(m_effects_scale, &SegmentedControl::currentIndexChanged, this, [this](int) { updateEffectsPlot(); });
+
 	effects_top->addStretch();
 
 	// Save... popup menu and Detach action — same idiom as the
@@ -1394,6 +1418,13 @@ void AnalysisView::setupUi()
 	effects_top->addWidget(effects_detach_btn);
 
 	effects_layout->addLayout(effects_top);
+	// On its own line (the controls above already fill the width), only when a variable is transformed.
+	{
+		auto *scale_row = new QHBoxLayout;
+		scale_row->addWidget(m_effects_scale_box);
+		scale_row->addStretch();
+		effects_layout->addLayout(scale_row);
+	}
 
 	m_effects_plot = new PlotWidget;
 	effects_layout->addWidget(m_effects_plot, 1);
@@ -1970,7 +2001,9 @@ void AnalysisView::populateColumns()
 				else if (!numeric)
 					break;
 			}
-			QString detail = numeric ? tr("numeric")
+			String unit = data->get_unit(i);
+			QString detail = (numeric && !unit.empty()) ? QString::fromUtf8(unit.data(), (int) unit.size())
+			                 : numeric ? tr("numeric")
 			                         : levels.size() >= 1000 ? tr("1000+ levels") : tr("%n levels", nullptr, int(levels.size()));
 			auto *item = m_column_list->item(m_column_list->count() - 1);
 			item->setData(ColumnNumericRole, numeric);
@@ -3159,7 +3192,7 @@ void AnalysisView::setTextMode(bool text)
 	m_comparison_stack->setCurrentIndex(text ? 1 : 0);
 	m_summary_mode->setCurrentIndex(text ? 1 : 0);
 	m_comparison_mode->setCurrentIndex(text ? 1 : 0);
-	Settings::set_value("analysis", "text_summary", text);
+	// The default for new views is a preference (General > Statistics); switching here applies to this view only.
 }
 
 
@@ -5784,6 +5817,23 @@ void AnalysisView::refreshEdaVirtualColumns()
 
 void AnalysisView::updateEdaPlot()
 {
+	// Whatever the plot, an axis named after a column with a unit shows it: "F1 (Hz)". Labels set by the user are
+	// left as they are.
+	auto unit_labels = qScopeGuard([this]() {
+		const DataTable *data = m_analysis ? m_analysis->data() : nullptr;
+		if (!data) return;
+		auto labelled = [data](const QString &label) {
+			intptr_t j = data->find_column(String(label.toUtf8().constData()));
+			if (j < 0) return label;
+			String unit = data->get_unit(j);
+			return unit.empty() ? label : withUnit(label, QString::fromUtf8(unit.data(), (int) unit.size()));
+		};
+		if (m_eda_customization.x_label.isEmpty() && !m_eda_plot->xLabel().isEmpty())
+			m_eda_plot->setXLabel(labelled(m_eda_plot->xLabel()));
+		if (m_eda_customization.y_label.isEmpty() && !m_eda_plot->yLabel().isEmpty())
+			m_eda_plot->setYLabel(labelled(m_eda_plot->yLabel()));
+	});
+
 	auto hideAllControls = [&]() {
 		m_bins_label->setVisible(false);
 		m_bins_spin->setVisible(false);
@@ -9319,8 +9369,29 @@ void AnalysisView::updateEffectsPlot()
 			}
 		}
 
-		QString z_label = tr("Predicted ") + QString::fromUtf8(
-			m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
+		// Units, and the original scale of transformed variables when asked.
+		const QString resp_name = QString::fromUtf8(m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
+		auto unit_of = [&m](const String &name) -> const stats::UnitInfo * {
+			for (intptr_t i = 0; i < m.variable_info.size(); i++)
+				if (m.variable_info[i].numeric && m.variable_info[i].name == name) return &m.variable_info[i].unit;
+			return nullptr;
+		};
+		auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
+		const stats::UnitInfo none;
+		const stats::UnitInfo &ux = unit_of(focal_name) ? *unit_of(focal_name) : none;
+		const stats::UnitInfo &uy = unit_of(surf_name) ? *unit_of(surf_name) : none;
+		auto bt_x = backTransformFor(ux, focal_qname), bt_y = backTransformFor(uy, surf_qname);
+		auto bt_z = backTransformFor(m.response_unit, resp_name);
+		m_effects_scale_box->setVisible(bt_x || bt_y || bt_z);
+		const bool original = m_effects_scale_box->isVisible() && m_effects_scale->currentIndex() == 1;
+		QString x_label = withUnit(focal_qname, qstr(ux.unit)), y_label2 = withUnit(surf_qname, qstr(uy.unit));
+		QString z_label = tr("Predicted ") + withUnit(resp_name, qstr(m.response_unit.unit));
+		if (original)
+		{
+			if (bt_x) { for (auto &v : gx) v = bt_x(v); for (auto &pn : panels) for (auto &v : pn.data_x) v = bt_x(v); x_label = withUnit(bt_x.name, bt_x.unit); }
+			if (bt_y) { for (auto &v : gy) v = bt_y(v); for (auto &pn : panels) for (auto &v : pn.data_y) v = bt_y(v); y_label2 = withUnit(bt_y.name, bt_y.unit); }
+			if (bt_z) { for (auto &pn : panels) for (auto &v : pn.z) v = bt_z(v); z_label = tr("Predicted ") + withUnit(bt_z.name, bt_z.unit); }
+		}
 		QString stitle = has_by
 			? tr("Effect of %1 and %2 by %3").arg(focal_qname, surf_qname,
 			      QString::fromUtf8(by_name.data(), (int) by_name.size()))
@@ -9333,8 +9404,11 @@ void AnalysisView::updateEffectsPlot()
 		scaption += tr("; contour lines and colour on the same scale; dots: observed data; "
 		               "other categoricals at reference level, numerics at mean");
 
+		if (original && bt_z)
+			scaption += bt_z.isLog() ? tr("; back-transformed from %1: geometric means").arg(qstr(m.response_unit.unit))
+			                         : tr("; back-transformed from %1").arg(qstr(m.response_unit.unit));
 		m_effects_plot->setSurfaceData(std::move(gx), std::move(gy), std::move(panels),
-		                               focal_qname, surf_qname, z_label, stitle, scaption,
+		                               x_label, y_label2, z_label, stitle, scaption,
 		                               m_effects_show_legend_check->isChecked());
 		show_plot();
 		return;
@@ -9526,9 +9600,36 @@ void AnalysisView::updateEffectsPlot()
 		curves.push_back(std::move(cv));
 	}
 
+	// ── Units, and the original scale of transformed variables ─────
+	const QString resp_name = QString::fromUtf8(m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
+	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
+	stats::UnitInfo focal_unit;
+	if (focal_is_numeric)
+		for (intptr_t i = 0; i < m.variable_info.size(); i++)
+			if (m.variable_info[i].numeric && m.variable_info[i].name == focal_name) focal_unit = m.variable_info[i].unit;
+	auto bt_x = focal_is_numeric ? backTransformFor(focal_unit, focal_qname) : BackTransform();
+	auto bt_y = backTransformFor(m.response_unit, resp_name);
+	m_effects_scale_box->setVisible(bt_x || bt_y);
+	const bool original = m_effects_scale_box->isVisible() && m_effects_scale->currentIndex() == 1;
+	QString x_label = focal_is_numeric ? withUnit(focal_qname, qstr(focal_unit.unit)) : focal_qname;
+	QString y_label = tr("Predicted ") + withUnit(resp_name, qstr(m.response_unit.unit));
+	if (original)
+	{
+		for (auto &cv : curves)
+		{
+			if (bt_x) for (auto &v : cv.x) v = bt_x(v);
+			if (bt_y)
+			{
+				for (auto &v : cv.fit) v = bt_y(v);
+				for (auto &v : cv.ci_lower) v = bt_y(v);
+				for (auto &v : cv.ci_upper) v = bt_y(v);
+			}
+		}
+		if (bt_x) x_label = withUnit(bt_x.name, bt_x.unit);
+		if (bt_y) y_label = tr("Predicted ") + withUnit(bt_y.name, bt_y.unit);
+	}
+
 	// ── Feed PlotWidget ─────────────────────────────────────────────
-	QString y_label = tr("Predicted ") + QString::fromUtf8(
-		m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
 
 	QString title;
 	if (re_active) {
@@ -9587,12 +9688,16 @@ void AnalysisView::updateEffectsPlot()
 		}
 	}
 
+	if (original && bt_y)
+		caption += bt_y.isLog() ? tr("; back-transformed from %1: geometric means").arg(qstr(m.response_unit.unit))
+		                        : tr("; back-transformed from %1").arg(qstr(m.response_unit.unit));
+
 	bool show_ci = m_effects_show_ci_check->isChecked();
 	bool show_legend = m_effects_show_legend_check->isChecked();
 
 	m_effects_plot->setEffectsPlotData(
 		std::move(curves),
-		focal_qname, y_label, title, caption,
+		x_label, y_label, title, caption,
 		std::move(level_labels), show_ci, show_legend);
 
 	show_plot();
@@ -9818,6 +9923,11 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	}
 	text += QStringLiteral("Formula: %1\n")
 		.arg(QString::fromUtf8(m.formula.data(), (int)m.formula.size()));
+	if (!m.response_unit.unit.empty())
+	{
+		auto response = QString::fromUtf8(m.formula.data(), (int)m.formula.size()).section('~', 0, 0).trimmed();
+		text += QStringLiteral("Response: %1 (%2)\n").arg(response, QString::fromUtf8(m.response_unit.unit.data(), (int)m.response_unit.unit.size()));
+	}
 	text += QStringLiteral("Estimation: %1\n").arg(QString::fromUtf8(m.estimation_label()));
 	text += QStringLiteral("Observations: %1\n").arg(m.nobs);
 	if (m.has_ar())
