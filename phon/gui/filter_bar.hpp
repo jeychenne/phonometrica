@@ -33,11 +33,13 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QToolButton>
-#include <QRadioButton>
+#include <QLabel>
 #include <phon/gui/data_filter.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
 
 namespace phonometrica {
+
+class SegmentedControl;
 
 // Callback to test whether a column is numeric.
 // Signature: bool(int column_0based) → true if numeric.
@@ -66,7 +68,7 @@ public:
 	// Add a new empty filter rule strip.
 	void appendStrip();
 
-	// Set the logic radio buttons without emitting logicChanged.
+	// Set the "Match all / Match any" switch without emitting logicChanged.
 	// Does NOT push the value back to the proxy; callers that want
 	// the proxy updated should call m_proxy->setLogic() themselves.
 	void setLogic(FilterLogic logic);
@@ -77,7 +79,7 @@ signals:
 
 	void ruleCountChanged(int count);
 
-	// Emitted when the user toggles AND/OR via the radio buttons.
+	// Emitted when the user switches between matching all and any of the rules.
 	// Not emitted by setLogic() (which is for view-driven restoration).
 	void logicChanged(FilterLogic logic);
 
@@ -91,6 +93,7 @@ private:
 	struct RuleStrip
 	{
 		QWidget *container = nullptr;
+		QLabel *prefix = nullptr;                 // "Where", then "and" / "or" (the rules read as a sentence)
 		QComboBox *column_combo = nullptr;
 		QComboBox *op_combo = nullptr;
 		QLineEdit *value_edit = nullptr;
@@ -107,13 +110,17 @@ private:
 	FilterOp opFromIndex(int index, bool numeric) const;
 	int opToIndex(FilterOp op, bool numeric) const;
 	void updateStripValueWidget(RuleStrip &strip);
-	void onLogicRadioToggled();
+	void onLogicChanged(int index);
+
+	// The words before the rules, the logic switch (with two rules or more) and the hint shown without rules.
+	void updateDecorations();
 
 	DataFilterProxyModel *m_proxy;
 	QVBoxLayout *m_strips_layout = nullptr;
 	QPushButton *m_add_button = nullptr;
-	QRadioButton *m_and_radio = nullptr;
-	QRadioButton *m_or_radio = nullptr;
+	QLabel *m_empty = nullptr;
+	QWidget *m_logic_box = nullptr;
+	SegmentedControl *m_logic = nullptr;
 	QPushButton *m_bool_column_button = nullptr;
 	QVector<RuleStrip> m_strips;
 

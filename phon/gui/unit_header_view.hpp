@@ -36,6 +36,10 @@ public:
 	// Header data role that gives a column's unit (a QString, empty if none).
 	static constexpr int UnitRole = Qt::UserRole + 40;
 
+	// Header data role that gives a column's type (an int: a ColumnKind, see data_table_display.hpp), shown as a badge
+	// before its name.
+	static constexpr int KindRole = Qt::UserRole + 41;
+
 	explicit UnitHeaderView(QWidget *parent = nullptr);
 
 	// True if `name` already ends with its unit, as in "Duration (ms)" or "F1 [ERB]": the unit is then not repeated.

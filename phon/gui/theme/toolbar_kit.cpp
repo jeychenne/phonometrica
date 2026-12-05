@@ -105,13 +105,4 @@ void ToolbarKit::styleChip(QLabel *label)
 	label->setFont(SignalPainter::monoFont(11.5));
 }
 
-void ToolbarKit::addChip(QToolBar *toolbar, QLabel *label, QAction *before)
-{
-	styleChip(label);
-	if (before)
-		toolbar->insertWidget(before, label);
-	else
-		toolbar->addWidget(label);
-}
-
 } // namespace phonometrica

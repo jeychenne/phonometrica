@@ -32,6 +32,11 @@
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <QPainter>
+#include <QPaintEvent>
+#include <QLabel>
+#include <QScreen>
+#include <QScrollBar>
+#include <algorithm>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/script_index.hpp>
 #include <phon/include/autocompletion_list.hpp>
@@ -64,6 +69,23 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	// Restart the debounce on every text change.
 	connect(this, &QsciScintilla::textChanged, this,
 	        [this]() { m_parse_timer->start(); });
+
+	// The mark of a failed run goes away when its line is edited.
+	connect(this, &QsciScintilla::textChanged, this, [this]() {
+		int line, index;
+		getCursorPosition(&line, &index);
+		if (line == runErrorLine())
+			clearRunError();
+	});
+
+	// The current line's number is highlighted; the margin grows with the number of digits.
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this]() { updateGutter(); });
+
+	// The call tip follows the caret: its current argument changes, and it goes away outside the call.
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this]() { updateCallTip(false); });
+	connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() { updateCallTip(false); });
+	connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this]() { updateCallTip(false); });
+	connect(this, &QsciScintilla::linesChanged, this, [this]() { updateGutterWidth(); });
 }
 
 void ScriptEditor::setRuntime(Runtime *rt)
@@ -111,13 +133,23 @@ void ScriptEditor::setupEditor()
 	// We handle indentation ourselves in keyPressEvent.
 	setAutoIndent(false);
 
-	// Line numbers.
-	setMarginType(0, NumberMargin);
-	setMarginWidth(0, QStringLiteral("00000"));
+	// The gutter. Scintilla's number margin cannot highlight a line's number, so margin 0 is a plain coloured margin
+	// and paintEvent() draws the numbers. Margin 1 is the line between the gutter and the text. Neither shows markers:
+	// the mark of a failed run (RUN_ERROR_MARKER) is drawn as the line's background, which Scintilla only does for
+	// markers that no margin displays.
 	setMarginsFont(editorFont);
-
-	// Hide the default symbol margin (margin 1).
-	setMarginWidth(1, 0);
+	SendScintilla(SCI_SETMARGINTYPEN, (unsigned long) NUMBER_MARGIN, (long) SC_MARGIN_COLOUR);
+	SendScintilla(SCI_SETMARGINTYPEN, (unsigned long) SEPARATOR_MARGIN, (long) SC_MARGIN_COLOUR);
+	for (int margin = 0; margin < 5; margin++)
+	{
+		SendScintilla(SCI_SETMARGINMASKN, (unsigned long) margin, (long) 0);
+		SendScintilla(SCI_SETMARGINCURSORN, (unsigned long) margin, (long) SC_CURSORARROW);
+	}
+	setMarginWidth(SEPARATOR_MARGIN, 1);
+	setMarginWidth(2, 0);
+	SendScintilla(SCI_SETMARGINLEFT, (unsigned long) 0, (long) TEXT_PADDING);
+	SendScintilla(SCI_MARKERDEFINE, (unsigned long) RUN_ERROR_MARKER, (long) SC_MARK_BACKGROUND);
+	updateGutterWidth();
 
 	// Some room between the toolbar and the first line. Scintilla has no top padding: the text area (the viewport) is
 	// moved down instead, and event() paints the strip above it like the gutter and the page.
@@ -125,6 +157,10 @@ void ScriptEditor::setupEditor()
 
 	// Error indicator (squiggly red underline, same as the wx version).
 	SendScintilla(SCI_INDICSETSTYLE, (unsigned long)ERROR_INDICATOR, (unsigned long)INDIC_SQUIGGLE);
+
+	// A horizontal scroll bar only when a line is wider than the editor.
+	SendScintilla(SCI_SETSCROLLWIDTH, (unsigned long) 1);
+	SendScintilla(SCI_SETSCROLLWIDTHTRACKING, (unsigned long) 1);
 
 	// Caret line and brace matching (colours in applyTheme()).
 	setCaretLineVisible(true);
@@ -145,13 +181,28 @@ void ScriptEditor::applyTheme()
 	setPaper(surface);
 	setColor(text);
 
-	// Line-number gutter.
+	// Gutter (the numbers are drawn by paintEvent).
 	setMarginsBackgroundColor(Theme::color(ThemeRole::Chrome));
 	setMarginsForegroundColor(Theme::color(ThemeRole::Text3));
+	SendScintilla(SCI_SETMARGINBACKN, (unsigned long) NUMBER_MARGIN, Theme::color(ThemeRole::Chrome));
+	SendScintilla(SCI_SETMARGINBACKN, (unsigned long) SEPARATOR_MARGIN, Theme::color(ThemeRole::Border));
+
+	// The line where a run failed: the error colour, faint, over the page.
+	{
+		QColor error = Theme::color(ThemeRole::Error);
+		const double t = Theme::isDark() ? 0.20 : 0.12;
+		QColor tint(int(surface.red() * (1 - t) + error.red() * t),
+		            int(surface.green() * (1 - t) + error.green() * t),
+		            int(surface.blue() * (1 - t) + error.blue() * t));
+		SendScintilla(SCI_MARKERSETBACK, (unsigned long) RUN_ERROR_MARKER, tint);
+	}
 
 	// Caret and current line.
 	setCaretForegroundColor(Theme::color(ThemeRole::Accent));
-	setCaretLineBackgroundColor(Theme::color(ThemeRole::Raised));
+	// The current line: a faint veil of the text colour, translucent so that the mark of a failed run (a line
+	// background) shows through it.
+	SendScintilla(SCI_SETCARETLINEBACK, Theme::color(ThemeRole::Text));
+	SendScintilla(SCI_SETCARETLINEBACKALPHA, (unsigned long) (Theme::isDark() ? 14 : 10));
 
 	// Selection: the accent blended into the background, so syntax colours stay readable on top of it.
 	QColor accent = Theme::color(ThemeRole::Accent);
@@ -410,6 +461,121 @@ void ScriptEditor::clearErrors()
 }
 
 
+void ScriptEditor::markRunError(int lineNumber, const QString &message)
+{
+	clearRunError();
+	if (lineNumber <= 0 || lineNumber > lines())
+		return;
+
+	SendScintilla(SCI_MARKERADD, (unsigned long) (lineNumber - 1), (long) RUN_ERROR_MARKER);
+	m_run_error_message = message;
+	goToLine(lineNumber);
+	updateGutter();
+}
+
+void ScriptEditor::clearRunError()
+{
+	if (runErrorLine() < 0)
+		return;
+
+	SendScintilla(SCI_MARKERDELETEALL, (unsigned long) RUN_ERROR_MARKER);
+	m_run_error_message.clear();
+	updateGutter();
+}
+
+int ScriptEditor::runErrorLine() const
+{
+	return (int) SendScintilla(SCI_MARKERNEXT, (unsigned long) 0, (long) (1 << RUN_ERROR_MARKER));
+}
+
+void ScriptEditor::goToLine(int lineNumber)
+{
+	int line = std::clamp(lineNumber - 1, 0, std::max(0, lines() - 1));
+	setCursorPosition(line, 0);
+	ensureLineVisible(line);
+	setFocus();
+}
+
+
+// ─────────────────────────────────────────────────
+//  Gutter
+// ─────────────────────────────────────────────────
+
+void ScriptEditor::updateGutterWidth()
+{
+	int digits = std::max(3, (int) QString::number(std::max(1, lines())).size());
+	QFontMetrics metrics(codeFont());
+	int width = 2 * GUTTER_PADDING + digits * metrics.horizontalAdvance(QLatin1Char('0'));
+	if (marginWidth(NUMBER_MARGIN) != width)
+		setMarginWidth(NUMBER_MARGIN, width);
+}
+
+void ScriptEditor::updateGutter()
+{
+	viewport()->update(QRect(0, 0, marginWidth(NUMBER_MARGIN), viewport()->height()));
+}
+
+void ScriptEditor::paintEvent(QPaintEvent *e)
+{
+	QsciScintilla::paintEvent(e);
+
+	const int width = marginWidth(NUMBER_MARGIN);
+	if (width <= 0 || !e->rect().intersects(QRect(0, 0, width, viewport()->height())))
+		return;
+
+	// The numbers: quiet, the current line's in the secondary text colour, and the line of a failed run's in the error
+	// colour, with a bar on the left.
+	QPainter painter(viewport());
+	QFont font = codeFont();
+	QFont bold = font;
+	bold.setBold(true);
+	QFontMetrics metrics(font);
+
+	int caret_line, caret_index;
+	getCursorPosition(&caret_line, &caret_index);
+	const int error_line = runErrorLine();
+	const int line_count = lines();
+	const int first = (int) SendScintilla(SCI_GETFIRSTVISIBLELINE);
+	const int visible = (int) SendScintilla(SCI_LINESONSCREEN) + 2;
+	const QColor quiet = Theme::color(ThemeRole::Text3);
+	const QColor current = Theme::color(ThemeRole::Text2);
+	const QColor error = Theme::color(ThemeRole::Error);
+
+	int previous = -1;
+	for (int v = first; v < first + visible; v++)
+	{
+		int line = (int) SendScintilla(SCI_DOCLINEFROMVISIBLE, (unsigned long) v);
+		if (line >= line_count)
+			break;
+		if (line == previous) // a wrapped line: one number
+			continue;
+		previous = line;
+
+		long pos = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) line);
+		int top = (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, pos);
+		int height = (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) line);
+		if (top > viewport()->height())
+			break;
+
+		if (line == error_line)
+		{
+			painter.fillRect(QRect(0, top, 3, height), error);
+			painter.setPen(error);
+			painter.setFont(bold);
+		}
+		else
+		{
+			painter.setPen(line == caret_line ? current : quiet);
+			painter.setFont(font);
+		}
+		int baseline = top + (height - metrics.height()) / 2 + metrics.ascent();
+		QString number = QString::number(line + 1);
+		int x = width - GUTTER_PADDING - painter.fontMetrics().horizontalAdvance(number);
+		painter.drawText(x, baseline, number);
+	}
+}
+
+
 // ─────────────────────────────────────────────────
 //  Selection helpers
 // ─────────────────────────────────────────────────
@@ -476,6 +642,7 @@ void ScriptEditor::activateHints(bool value)
 		setCallTipsStyle(CallTipsNone);
 		SendScintilla(SCI_AUTOCCANCEL);
 		SendScintilla(SCI_CALLTIPCANCEL);
+		hideCallTip();
 	}
 }
 
@@ -529,13 +696,14 @@ bool ScriptEditor::event(QEvent *e)
 		bool result = QsciScintilla::event(e);
 		QRect area = viewport()->geometry();
 		QRect strip(area.left(), area.top() - TOP_PADDING, area.width(), TOP_PADDING);
-		int gutter = 0;
-		for (int margin = 0; margin < 5; margin++)
-			gutter += (int) SendScintilla(SCI_GETMARGINWIDTHN, (unsigned long) margin);
+		int numbers = marginWidth(NUMBER_MARGIN);
+		int separator = marginWidth(SEPARATOR_MARGIN);
 		QPainter painter(this);
 		painter.fillRect(strip, paper());
-		painter.fillRect(QRect(strip.left(), strip.top(), std::min(gutter, strip.width()), strip.height()),
+		painter.fillRect(QRect(strip.left(), strip.top(), std::min(numbers, strip.width()), strip.height()),
 		                 Theme::color(ThemeRole::Chrome));
+		painter.fillRect(QRect(strip.left() + numbers, strip.top(), separator, strip.height()),
+		                 Theme::color(ThemeRole::Border));
 		return result;
 	}
 
@@ -581,6 +749,27 @@ bool ScriptEditor::event(QEvent *e)
 		}
 		QToolTip::hideText();
 		// Fall through to let QScintilla provide its own tooltips if any.
+	}
+
+	// The message of a failed run, over its line (the number or the text).
+	if (e->type() == QEvent::ToolTip && !m_run_error_message.isEmpty())
+	{
+		auto *he = static_cast<QHelpEvent *>(e);
+		QPoint pt = viewport()->mapFrom(this, he->pos());
+		long doc_pos = SendScintilla(SCI_POSITIONFROMPOINT, (unsigned long) std::max(0, pt.x()), (long) pt.y());
+		int line_height = (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0);
+		long line = doc_pos >= 0 ? SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) doc_pos) : -1;
+		if (line >= 0 && line == runErrorLine())
+		{
+			// POSITIONFROMPOINT gives the nearest position: check that the mouse is on the line itself.
+			int top = (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0,
+			                              SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) line));
+			if (pt.y() >= top && pt.y() < top + line_height)
+			{
+				QToolTip::showText(he->globalPos(), m_run_error_message, this);
+				return true;
+			}
+		}
 	}
 
 	return QsciScintilla::event(e);
@@ -690,8 +879,194 @@ void ScriptEditor::goToDefinition(const QString &word)
 	setFocus();
 }
 
+// ─────────────────────────────────────────────────
+//  Call tips
+// ─────────────────────────────────────────────────
+
+void ScriptEditor::callTip()
+{
+	updateCallTip(true);
+}
+
+void ScriptEditor::hideCallTip()
+{
+	if (m_call_tip)
+		m_call_tip->hide();
+}
+
+void ScriptEditor::updateCallTip(bool show)
+{
+	if (!show && !(m_call_tip && m_call_tip->isVisible()))
+		return;
+	if (!m_hints_active || !m_apis || !isVisible())
+	{
+		hideCallTip();
+		return;
+	}
+
+	// Walk back from the caret to the '(' of the call it is in, counting the commas of that call (the argument the
+	// caret is in). Nested calls and brackets are skipped; an unmatched '[' or '{' means the caret is in a list or a
+	// table, not directly in a call. The walk stops after a few lines' worth of text.
+	long pos = SendScintilla(SCI_GETCURRENTPOS);
+	long limit = std::max(0L, pos - 2000);
+	int commas = 0;
+	bool found = false;
+	while (pos > limit)
+	{
+		char ch = (char) SendScintilla(SCI_GETCHARAT, (unsigned long) --pos);
+		if (ch == ',')
+			commas++;
+		else if (ch == ')' || ch == ']' || ch == '}')
+		{
+			int depth = 1;
+			while (pos > limit && depth > 0)
+			{
+				char c = (char) SendScintilla(SCI_GETCHARAT, (unsigned long) --pos);
+				if (c == ')' || c == ']' || c == '}')
+					depth++;
+				else if (c == '(' || c == '[' || c == '{')
+					depth--;
+			}
+		}
+		else if (ch == '(')
+		{
+			found = true;
+			break;
+		}
+		else if (ch == '[' || ch == '{')
+			break;
+	}
+
+	QStringList entries;
+	int context_start = -1;
+	if (found)
+	{
+		int last_word_start;
+		QStringList context = apiContext((int) pos, context_start, last_word_start);
+		if (!context.isEmpty())
+		{
+			// The last word (the function's name) is complete, not partial.
+			context << QString();
+			QList<int> shifts;
+			entries = m_apis->callTips(context, commas, CallTipsNoContext, shifts);
+		}
+	}
+	if (entries.isEmpty())
+	{
+		hideCallTip();
+		return;
+	}
+
+	// One signature per line, the current argument of each in the accent colour.
+	const QString accent = Theme::color(ThemeRole::AccentInk).name();
+	QStringList rows;
+	for (const auto &entry : entries)
+	{
+		int open = entry.indexOf(QLatin1Char('('));
+		int start = -1, end = -1;
+		if (open >= 0)
+		{
+			// The bounds of argument number `commas` (0-based): after the matching comma, up to the next comma or
+			// the closing parenthesis.
+			int arg = 0;
+			int depth = 0;
+			start = open + 1;
+			for (int i = open + 1; i < entry.size(); i++)
+			{
+				QChar c = entry[i];
+				if (c == QLatin1Char('(') || c == QLatin1Char('[') || c == QLatin1Char('{'))
+					depth++;
+				else if ((c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('}')) && depth > 0)
+					depth--;
+				else if (depth == 0 && (c == QLatin1Char(',') || c == QLatin1Char(')')))
+				{
+					if (arg == commas)
+					{
+						end = i;
+						break;
+					}
+					if (c == QLatin1Char(')'))
+						break;
+					arg++;
+					start = i + 1;
+				}
+			}
+			// Skip the space after the comma.
+			while (end > start && entry[start].isSpace())
+				start++;
+		}
+
+		if (start >= 0 && end > start)
+		{
+			rows << entry.left(start).toHtmlEscaped()
+			        + QStringLiteral("<span style=\"color:%1; font-weight:600;\">").arg(accent)
+			        + entry.mid(start, end - start).toHtmlEscaped() + QStringLiteral("</span>")
+			        + entry.mid(end).toHtmlEscaped();
+		}
+		else
+		{
+			rows << entry.toHtmlEscaped();
+		}
+	}
+
+	if (!m_call_tip)
+	{
+		m_call_tip = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint);
+		m_call_tip->setObjectName(QStringLiteral("callTip"));
+		m_call_tip->setTextFormat(Qt::RichText);
+		m_call_tip->setAttribute(Qt::WA_ShowWithoutActivating);
+	}
+	m_call_tip->setFont(codeFont());
+	m_call_tip->setText(QStringLiteral("<span style=\"white-space:pre;\">") + rows.join(QStringLiteral("<br>"))
+	                    + QStringLiteral("</span>"));
+	m_call_tip->adjustSize();
+
+	// Under the line of the call, aligned with the function's name; above it if there is no room below.
+	long anchor = context_start >= 0 ? context_start : pos;
+	int x = (int) SendScintilla(SCI_POINTXFROMPOSITION, (unsigned long) 0, anchor);
+	int top = (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, SendScintilla(SCI_GETCURRENTPOS));
+	int height = (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0);
+	if (top < 0 || top > viewport()->height())
+	{
+		hideCallTip();
+		return;
+	}
+	QPoint below = viewport()->mapToGlobal(QPoint(x - 8, top + height + 3));
+	QPoint above = viewport()->mapToGlobal(QPoint(x - 8, top - 3 - m_call_tip->height()));
+	QPoint where = below;
+	if (auto *screen = this->screen())
+	{
+		QRect area = screen->availableGeometry();
+		if (below.y() + m_call_tip->height() > area.bottom() && above.y() >= area.top())
+			where = above;
+		where.setX(std::clamp(where.x(), area.left(), std::max(area.left(), area.right() - m_call_tip->width())));
+	}
+	m_call_tip->move(where);
+	m_call_tip->show();
+}
+
+void ScriptEditor::focusOutEvent(QFocusEvent *e)
+{
+	hideCallTip();
+	QsciScintilla::focusOutEvent(e);
+}
+
+void ScriptEditor::hideEvent(QHideEvent *e)
+{
+	hideCallTip();
+	QsciScintilla::hideEvent(e);
+}
+
 void ScriptEditor::keyPressEvent(QKeyEvent *e)
 {
+	// Escape closes the call tip first.
+	if (e->key() == Qt::Key_Escape && m_call_tip && m_call_tip->isVisible())
+	{
+		hideCallTip();
+		e->accept();
+		return;
+	}
+
 	if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
 	{
 		// If the autocompletion popup is visible, let Scintilla accept the selection.

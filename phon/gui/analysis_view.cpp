@@ -76,6 +76,7 @@
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/back_transform.hpp>
 #include <phon/gui/report_view.hpp>
 #include <phon/gui/theme/segmented_control.hpp>
@@ -142,14 +143,9 @@ public:
 		// Type glyph.
 		if (index.data(ColumnDetailRole).isValid())
 		{
+			// The same badge as in the headers of the dataset and concordance views.
 			const bool numeric = index.data(ColumnNumericRole).toBool();
-			QRectF glyph(x, rect.center().y() - 8.5, 24, 17);
-			painter->setPen(Qt::NoPen);
-			painter->setBrush(Theme::color(ThemeRole::Raised2));
-			painter->drawRoundedRect(glyph, 4, 4);
-			painter->setFont(SignalPainter::monoFont(10.5));
-			painter->setPen(Theme::color(numeric ? ThemeRole::Pitch : ThemeRole::AccentInk));
-			painter->drawText(glyph, Qt::AlignCenter, numeric ? QStringLiteral("#") : QStringLiteral("Aa"));
+			paintTypeBadge(painter, QRectF(x, rect.center().y() - 8.5, 24, 17), numeric);
 			x += 32;
 		}
 

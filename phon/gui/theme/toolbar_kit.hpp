@@ -59,10 +59,7 @@ struct ToolbarKit
 	// Show an action as the toolbar's main command: accent background, icon and label.
 	static QToolButton *addPrimary(QToolBar *toolbar, QAction *action, const QString &icon, QAction *before = nullptr);
 
-	// Turn a label into a rounded "chip" (e.g. "148 of 412 rows") and insert it before `before` (or at the end).
-	static void addChip(QToolBar *toolbar, QLabel *label, QAction *before = nullptr);
-
-	// Give a label the look of a chip, to place it in a layout (the concordance view's strip).
+	// Give a label the look of a rounded "chip" (e.g. "148 of 412 rows"), as in the strip above a data table.
 	static void styleChip(QLabel *label);
 };
 

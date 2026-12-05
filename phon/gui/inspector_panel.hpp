@@ -41,6 +41,8 @@ class View;
 class SoundView;
 class AnnotationView;
 class SegmentedControl;
+class ColumnSummary;
+class MatchPanel;
 
 class InspectorPanel final : public QWidget
 {
@@ -101,6 +103,8 @@ private:
 
 	void copyValues();
 
+	// The view of the current tab, and the sound view or data table among the views the inspector knows.
+	QPointer<View> m_view;
 	QPointer<SoundView> m_sound_view;
 
 	QPointer<AnnotationView> m_annot_view;
@@ -111,7 +115,10 @@ private:
 
 	QStackedWidget *m_pages = nullptr;
 
-	// Selection tab.
+	// Selection tab: the selection of a sound or annotation view, or the summary of a data table's current column.
+	QStackedWidget *m_selection_stack = nullptr;
+	ColumnSummary *m_column_summary = nullptr;
+	MatchPanel *m_match_panel = nullptr;     // above the column summary, for a concordance
 	QLabel *m_empty = nullptr;
 	QWidget *m_selection = nullptr;
 	QLabel *m_glyph = nullptr;

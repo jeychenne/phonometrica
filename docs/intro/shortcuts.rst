@@ -149,7 +149,7 @@ Script editor
    * - ``Ctrl+H``
      - Open the Replace bar
 
-Indent, unindent, comment, and uncomment are available from the script editor's toolbar.
+Indent, unindent, comment out and uncomment are in the **Edit** menu of the script view's toolbar.
 
 
 Note editor

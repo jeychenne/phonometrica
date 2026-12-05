@@ -24,6 +24,7 @@
 #define PHONOMETRICA_CONCORDANCE_MODEL_HPP
 
 #include <QAbstractTableModel>
+#include <phon/gui/data_table_display.hpp>
 #include <QFont>
 #include <phon/application/conc/concordance.hpp>
 
@@ -36,6 +37,13 @@ class ConcordanceModel final : public QAbstractTableModel
 public:
 
 	explicit ConcordanceModel(Handle<Concordance> conc, QObject *parent = nullptr);
+
+	// The match a row belongs to, in long layout (an int; -1 in wide layout, where each row is a match).
+	static constexpr int MatchRole = Qt::UserRole + 50;
+
+	// Whether a cell is the same on every row of its match in long layout (file, times, context...): everything but
+	// the measurements and their times (a bool). The view shows such cells on the first row of each match only.
+	static constexpr int MatchLevelRole = Qt::UserRole + 51;
 
 	int rowCount(const QModelIndex &parent = QModelIndex()) const override;
 
@@ -83,7 +91,11 @@ signals:
 private:
 
 	Handle<Concordance> m_conc;
+
+	// How the cells are shown (numbers rounded for display, column types); learnt lazily, forgotten on changes.
+	mutable ColumnDisplay m_display;
 	QFont m_bold_font;
+	QFont m_match_font;
 };
 
 } // namespace phonometrica

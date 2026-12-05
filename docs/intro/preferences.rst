@@ -34,7 +34,8 @@ General
 **Scripts**
 
 - **Activate syntax hints in script views by default**: when checked, the script editor shows
-  auto-completion hints and function tooltips as you type. Enabled by default.
+  auto-completion hints and function tooltips as you type. Enabled by default. Each script view can switch them on
+  and off in its **View** menu.
 - **Run "debug" statements in scripts**: when unchecked, the ``debug`` statements of all scripts are skipped. This
   applies to scripts compiled after the change. Enabled by default.
 

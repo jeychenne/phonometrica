@@ -959,7 +959,8 @@ When a script fails, running it from a terminal can help pinpoint the problem::
     phonometrica -r my_script.phon
 
 Compile-time errors point at the offending line; runtime errors print the full call-stack trace. The same trace appears in the console
-inside Phonometrica, and the script editor highlights the failing line.
+inside Phonometrica, where you can click its lines to go to them, and the script editor marks the failing line (see
+:ref:`script-editor`).
 
 
 The ``debug`` statement

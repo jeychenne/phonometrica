@@ -48,6 +48,10 @@
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/formant_settings_dialog.hpp>
 #include <phon/gui/inspector_panel.hpp>
+#include <phon/gui/column_summary.hpp>
+#include <phon/gui/conc/match_panel.hpp>
+#include <phon/gui/conc/concordance_view.hpp>
+#include <QTableView>
 #include <phon/gui/intensity_settings_dialog.hpp>
 #include <phon/gui/pitch_settings_dialog.hpp>
 #include <phon/gui/sound_view.hpp>
@@ -229,7 +233,7 @@ InspectorPanel::InspectorPanel(QWidget *file_page, QWidget *parent) :
 
 	// Focus moving into the view (a click in a plot or a layer) counts as working in it again.
 	connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
-		if (now && m_sound_view && m_sound_view->isAncestorOf(now))
+		if (now && m_view && m_view->isAncestorOf(now))
 			onViewActivity();
 	});
 
@@ -384,7 +388,27 @@ QWidget *InspectorPanel::createSelectionPage()
 	layout->addStretch();
 
 	scroll->setWidget(page);
-	return scroll;
+
+	// For a dataset or a concordance, the summary of the current column takes the place of the selection.
+	auto *summary_scroll = new QScrollArea(this);
+	summary_scroll->setWidgetResizable(true);
+	summary_scroll->setFrameShape(QFrame::NoFrame);
+	summary_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	// In a concordance, the match of the current row comes first.
+	auto *summary_page = new QWidget(summary_scroll);
+	auto *summary_layout = new QVBoxLayout(summary_page);
+	summary_layout->setContentsMargins(0, 0, 0, 0);
+	summary_layout->setSpacing(6);
+	m_match_panel = new MatchPanel(summary_page);
+	summary_layout->addWidget(m_match_panel);
+	m_column_summary = new ColumnSummary(summary_page);
+	summary_layout->addWidget(m_column_summary, 1);
+	summary_scroll->setWidget(summary_page);
+
+	m_selection_stack = new QStackedWidget(this);
+	m_selection_stack->addWidget(scroll);
+	m_selection_stack->addWidget(summary_scroll);
+	return m_selection_stack;
 }
 
 QWidget *InspectorPanel::createSignalPage()
@@ -488,7 +512,8 @@ void InspectorPanel::showFileForSelection()
 
 void InspectorPanel::onViewActivity()
 {
-	if (!m_auto_file || !m_sound_view)
+	// Only views with something to show in the Selection tab: sound and annotation views, data tables.
+	if (!m_auto_file || !m_view || (!m_sound_view && !m_view->dataTableView()))
 		return;
 	m_auto_file = false;
 	showPage(SelectionPage);
@@ -501,14 +526,32 @@ void InspectorPanel::setView(View *view)
 		disconnect(c);
 	m_view_connections.clear();
 
+	m_view = view;
 	m_sound_view = qobject_cast<SoundView *>(view);
 	m_annot_view = qobject_cast<AnnotationView *>(view);
+	QTableView *table = view ? view->dataTableView() : nullptr;
 
 	bool has_signal = !m_sound_view.isNull();
-	m_tabs->setSegmentEnabled(SelectionPage, has_signal);
+	bool has_selection = has_signal || table;
+	m_tabs->setSegmentEnabled(SelectionPage, has_selection);
 	m_tabs->setSegmentEnabled(SignalPage, has_signal);
 
-	if (has_signal)
+	// A data table: the Selection tab summarizes its current column.
+	m_selection_stack->setCurrentIndex(table ? 1 : 0);
+	m_column_summary->setTable(table);
+	m_match_panel->setView(qobject_cast<ConcordanceView *>(view));
+
+	if (table)
+	{
+		// Back to Selection if File was only shown for another document or for a picked file.
+		if (m_pages->currentIndex() == FilePage && (property("forcedFile").toBool() || m_auto_file))
+			showPage(SelectionPage);
+		if (m_pages->currentIndex() == SignalPage)
+			showPage(SelectionPage);
+		setProperty("forcedFile", false);
+		m_auto_file = false;
+	}
+	else if (has_signal)
 	{
 		auto *model = m_sound_view->timeModel();
 		auto refresh = [this]() { refreshSelection(); };

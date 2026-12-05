@@ -30,6 +30,7 @@
 #include <QLabel>
 #include <QSpinBox>
 #include <phon/gui/view.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/conc/concordance_model.hpp>
 #include <phon/gui/data_filter.hpp>
 #include <phon/gui/filter_bar.hpp>
@@ -61,6 +62,8 @@ public:
 	void escape() override;
 	QString helpAnchor() const override { return QStringLiteral("concordance"); }
 
+	QTableView *dataTableView() const override { return m_table; }
+
 	// Filters mouse-move events on the table's viewport to switch the cursor to
 	// IBeam over editable cells. This is our "you can type here" affordance —
 	// discovered on hover without adding any visual clutter at rest.
@@ -88,11 +91,41 @@ public:
 	// Out-of-range row indices are silently ignored (returns false).
 	bool selectSourceRow(int source_row);
 
+	// The match of the current row, for the inspector.
+	struct MatchSummary
+	{
+		int match = -1;                  // 0-based
+		int match_count = 0;
+		int point = -1;                  // long layout: 0-based point of the row; -1 otherwise
+		int point_count = 0;
+		int active_target = 1;           // 1-based
+		QStringList targets;             // value of each target
+		QString file, file_path;
+		intptr_t layer = 0;              // layer of the active target
+		double start = 0, end = 0;       // times of the active target
+		QString left_context, right_context;
+		bool has_sound = false;
+		// The measurements of the row: column name, unit and value as shown.
+		struct Value { QString name, unit, text; };
+		QList<Value> values;
+	};
+
+	// Summary of the match of the current row; false if there is none.
+	bool currentMatch(MatchSummary &summary) const;
+
+	// Act on the match of the current row (the inspector's buttons).
+	void playCurrentMatch();
+	void viewCurrentMatch();
+	void bookmarkCurrentMatch();
+
 	// Filter adjustment after column structural changes (0-based column indices).
 	void adjustFiltersAfterColumnRemove(int col);
 	void adjustFiltersAfterColumnInsert(int col);
 
 signals:
+
+	// The current row moved to another match or point, or its values changed.
+	void currentMatchChanged();
 
 	void openAnnotation(const Handle<Annotation> &annot, intptr_t layer, double start, double end, bool split);
 	void requestAnalysis(Handle<DataTable> source);
@@ -177,10 +210,21 @@ private:
 	void updateCountLabel();
 	void updateColumnVisibility();
 	void setupFilterBar();
+	// Size the columns to their contents, without letting one column take the whole width.
+	void fitColumns();
+	static constexpr int MAX_COLUMN_WIDTH = 320;
+	static constexpr int MAX_CONTEXT_WIDTH = 300;
+
 	void stopPlayer();
 	void playMatch(int row);
 	void viewMatch(int row);
 	int selectedRow() const;
+
+	// Bookmark the match of a source row (asks for a title and notes).
+	void bookmarkRow(int src);
+
+	// Source row of the current cell, or -1.
+	int currentSourceRow() const;
 	QList<int> selectedRows() const;
 	int mapToSourceRow(int proxyRow) const;
 
@@ -209,6 +253,7 @@ private:
 	QAction *m_filter_action = nullptr;
 	QAction *m_clear_filter_action = nullptr;
 	QAction *m_subset_action = nullptr;
+	FilterActions m_filter_actions;
 
 	// Native scales menu actions
 	QAction *m_erb_action = nullptr;

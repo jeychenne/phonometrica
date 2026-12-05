@@ -23,13 +23,51 @@
 #include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/conc/concordance_model.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/font_helpers.hpp>
 
 namespace phonometrica {
 
 ConcordanceModel::ConcordanceModel(Handle<Concordance> conc, QObject *parent) :
-	QAbstractTableModel(parent), m_conc(std::move(conc))
+	QAbstractTableModel(parent), m_conc(std::move(conc)),
+	m_display([this](intptr_t col) {
+		ColumnDisplay::Hint hint;
+		// Measurements, times and durations are already written with the precision of the query (and of the Hz
+		// decimals preference): shown as they are.
+		if (m_conc->is_measurement_column(col) || m_conc->is_time(col) || m_conc->is_measurement_time_column(col) ||
+		    m_conc->is_duration_column(col) || m_conc->is_layer(col))
+		{
+			hint.kind = ColumnKind::Numeric;
+			hint.shorten = false;
+		}
+		else if (m_conc->is_target(col) || m_conc->is_left_context(col) || m_conc->is_right_context(col) ||
+		         m_conc->is_file_info_column(col))
+		{
+			hint.kind = ColumnKind::Text;
+			hint.shorten = false;
+		}
+		// Other columns (imported, computed, properties): numeric if all their values are numbers.
+		return hint;
+	})
 {
+	// The text of the matches (targets and contexts) in the font of the annotations, which covers the IPA; the
+	// other columns in the interface font.
+	m_match_font = ipaFont();
+	// Phonetic fonts (Charis...) have a small x-height: a little larger, they read like the interface text.
+	if (m_match_font.pointSizeF() > 0)
+		m_match_font.setPointSizeF(m_match_font.pointSizeF() * 1.1);
+	m_bold_font = m_match_font;
 	m_bold_font.setBold(true);
+
+	// What was learnt about the columns no longer holds once the data or the columns change.
+	auto forget = [this]() { m_display.reset(); };
+	connect(this, &QAbstractItemModel::dataChanged, this, forget);
+	connect(this, &QAbstractItemModel::modelReset, this, forget);
+	connect(this, &QAbstractItemModel::rowsInserted, this, forget);
+	connect(this, &QAbstractItemModel::rowsRemoved, this, forget);
+	connect(this, &QAbstractItemModel::columnsInserted, this, forget);
+	connect(this, &QAbstractItemModel::columnsRemoved, this, forget);
+	connect(this, &QAbstractItemModel::layoutChanged, this, forget);
+	connect(this, &QAbstractItemModel::headerDataChanged, this, forget);
 }
 
 int ConcordanceModel::rowCount(const QModelIndex &) const
@@ -55,25 +93,48 @@ QVariant ConcordanceModel::data(const QModelIndex &index, int role) const
 	switch (role)
 	{
 		case Qt::DisplayRole:
-		case Qt::EditRole:
 		{
 			auto text = m_conc->get_cell(row, col);
+			return m_display.display(*m_conc, col, QString::fromUtf8(text.data(), (int) text.size()));
+		}
+		case Qt::EditRole:
+		{
+			// The stored value, in full: for editing, and for filtering, sorting and copying.
+			auto text = m_conc->get_cell(row, col);
 			return QString::fromUtf8(text.data(), (int) text.size());
+		}
+		case Qt::ToolTipRole:
+		{
+			// The full value of a number shown rounded, and the full text of a context (the column may cut it).
+			auto text = m_conc->get_cell(row, col);
+			QString raw = QString::fromUtf8(text.data(), (int) text.size());
+			if ((m_conc->is_left_context(col) || m_conc->is_right_context(col)) && !raw.isEmpty())
+				return raw;
+			return m_display.display(*m_conc, col, raw) != raw ? QVariant(raw) : QVariant();
 		}
 		case Qt::TextAlignmentRole:
 		{
 			if (m_conc->is_layer(col) || m_conc->is_target(col))
 				return QVariant(Qt::AlignCenter);
-			if (m_conc->is_time(col) || m_conc->is_left_context(col))
+			// Numbers on the right, so that they line up (as in datasets).
+			if (m_conc->is_time(col) || m_conc->is_left_context(col) || m_display.kind(*m_conc, col) == ColumnKind::Numeric)
 				return QVariant(Qt::AlignRight | Qt::AlignVCenter);
 			return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
 		}
 		case Qt::FontRole:
 		{
-			if (m_conc->highlight_targets() && m_conc->is_target(col))
-				return m_bold_font;
+			if (m_conc->is_target(col))
+				return m_conc->highlight_targets() ? m_bold_font : m_match_font;
+			if (m_conc->is_left_context(col) || m_conc->is_right_context(col))
+				return m_match_font;
+			if (m_display.kind(*m_conc, col) == ColumnKind::Numeric)
+				return ColumnDisplay::numberFont();
 			return {};
 		}
+		case MatchRole:
+			return m_conc->is_long_layout() ? int(m_conc->match_for_row(row)) : -1;
+		case MatchLevelRole:
+			return !m_conc->is_measurement_column(col) && !m_conc->is_measurement_time_column(col);
 		case Qt::ForegroundRole:
 		{
 			if (m_conc->highlight_targets() && m_conc->is_target(col))
@@ -157,6 +218,10 @@ QVariant ConcordanceModel::headerData(int section, Qt::Orientation orientation, 
 			auto text = m_conc->get_header(section);
 			return QString::fromUtf8(text.data(), (int) text.size());
 		}
+		if (role == UnitHeaderView::KindRole)
+			return int(m_display.kind(*m_conc, section));
+		if (role == ColumnOriginRole)
+			return originText(m_conc->get_origin(section));
 		if (role == UnitHeaderView::UnitRole || role == Qt::ToolTipRole)
 		{
 			auto unit = m_conc->get_unit(section);

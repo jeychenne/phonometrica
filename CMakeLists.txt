@@ -413,8 +413,7 @@ if(WITH_GUI)
         icons/binary.svg
         icons/arrow-left-to-line.svg
         icons/arrow-right-to-line.svg
-        icons/toggle-left.svg
-        icons/toggle-right.svg
+        icons/hash.svg
         icons/ear.svg
         icons/pitch.svg
         icons/waveform.svg

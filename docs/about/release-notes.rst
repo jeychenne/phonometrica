@@ -91,6 +91,16 @@ Release notes
 - Long-running scripts can be stopped with the new **Stop** button (the Run button turns into it while a script runs)
   or with ``Escape``. While a script runs, the window keeps refreshing and ``print`` output appears as it comes.
 - The text of a script no longer touches the toolbar, and the bytecode viewer uses the code font.
+- **Run** is now the main button of the toolbar, on the right. Indentation and comments are in a new **Edit** menu;
+  auto-completion, syntax-error highlighting and the bytecode viewer in a new **View** menu.
+- A status bar under the editor shows the cursor's line and column, and how the last run ended (*Finished in 0.42 s*,
+  *Error at line 15*...); click it to go to the line of the error.
+- When a run fails, the line of the error is marked in the margin and tinted, with the error message as its tooltip.
+  The lines of the call-stack trace in the console are links to their line in the script.
+- Quieter line numbers, with the current line's number highlighted, and more space between the numbers and the text.
+- Call tips (the parameters of the function you call) and the auto-completion list now look like the other tooltips of
+  the theme. The parameter you are typing is highlighted, and the highlight follows the cursor from one argument to the
+  next.
 
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~

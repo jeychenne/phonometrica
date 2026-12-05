@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QAction>
 #include <phon/gui/view.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/dataset_model.hpp>
 #include <phon/gui/data_filter.hpp>
 #include <phon/gui/filter_bar.hpp>
@@ -53,6 +54,8 @@ public:
 	bool save() override;
 	void discardChanges() override;
 	QString helpAnchor() const override { return QStringLiteral("dataset"); }
+
+	QTableView *dataTableView() const override { return m_table; }
 
 	// Public helpers for undo/redo commands.
 	DatasetModel *dsModel() const { return m_model; }
@@ -128,6 +131,7 @@ private:
 	QAction *m_filter_action = nullptr;
 	QAction *m_clear_filter_action = nullptr;
 	QAction *m_subset_action = nullptr;
+	FilterActions m_filter_actions;
 
 	Handle<Dataset> m_ds;
 };

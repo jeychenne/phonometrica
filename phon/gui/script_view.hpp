@@ -24,6 +24,8 @@
 
 #include <QToolBar>
 #include <QAction>
+#include <QElapsedTimer>
+#include <QLabel>
 #include <phon/runtime.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/application/script.hpp>
@@ -69,6 +71,13 @@ public:
 	// Ask the running script to stop (at its next loop iteration).
 	void stop();
 
+	// What the frames of this view's code are attributed to in error traces: the script's path, or for a script
+	// that was never saved, a key unique to this view (see Console::locationActivated).
+	QString runKey() const;
+
+	// Move the caret to a line (1-based) and focus the editor.
+	void goToLine(int line);
+
 signals:
 
 	// A run ended (normally, with an error or stopped).
@@ -98,6 +107,19 @@ private:
 
 	void setRunning(bool running);
 
+	// How this script is named in the rows of an error trace.
+	QString traceName() const;
+
+	// The status strip under the editor: the caret's line and column (and the size of the selection), and how the
+	// last run ended.
+	void updateCursorStatus();
+
+	enum class RunStatus { Running, Finished, Stopped, Failed, SyntaxFailed };
+
+	// `line` (1-based) makes the status a link to that line of the script; for a failed run, -1 says the error is in
+	// another file and 0 that its place is unknown. `details` goes in the tooltip.
+	void setRunStatus(RunStatus status, int line = 0, const QString &details = QString());
+
 	Runtime &m_runtime;
 	Console *m_console;
 	Handle<Script> m_script;
@@ -111,6 +133,11 @@ private:
 	bool m_running = false;
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
+
+	QLabel *m_position_label = nullptr;
+	QLabel *m_run_label = nullptr;
+	int m_run_status_line = 0;
+	QElapsedTimer m_run_timer;
 };
 
 } // namespace phonometrica

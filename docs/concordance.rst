@@ -24,8 +24,10 @@ The toolbar at the top of the concordance view provides the following actions:
   dialog lets you choose the field separator and whether to include column :ref:`units <units>` in the headers
   (``F1 [Hz]``, checked by default).
 - |play| **Play** / |stop| **Stop**: play (or stop) the sound corresponding to the selected match. If the annotation is bound to a sound file, double-clicking on a row also plays the match.
-- |view| **View in annotation**: open the annotation at the location of the selected match. Depending on the *Display settings* (see below), the annotation opens in a new tab or in a split view beside the concordance.
-- |bookmark| **Bookmark**: bookmark the selected match for later reference. A dialog opens where you can set the bookmark's title (pre-filled with the match value) and add free-form notes. The title appears as the bookmark's label in the file manager; hovering over the bookmark in the tree shows the match, surrounding context, and any notes. Bookmarks are accessible from the project tree under the **Bookmarks** folder.
+- **Match** menu, after **Play** and **Stop**: the commands that act on the selected match.
+
+  - |view| **Open in annotation**: open the annotation at the location of the selected match. Depending on the *Display settings* (see below), the annotation opens in a new tab or in a split view beside the concordance.
+  - |bookmark| **Bookmark**: bookmark the selected match for later reference. A dialog opens where you can set the bookmark's title (pre-filled with the match value) and add free-form notes. The title appears as the bookmark's label in the file manager; hovering over the bookmark in the tree shows the match, surrounding context, and any notes. Bookmarks are accessible from the project tree under the **Bookmarks** folder.
 - |edit| **Edit**: edit the text of the event where the match was found in the original annotation.
 - |delete| **Delete rows**: remove the selected row(s) from the concordance.
 - **Open in Praat**: if Praat is configured (see :ref:`praat-integration`), open the sound file and
@@ -101,17 +103,24 @@ Filtering
 ~~~~~~~~~
 
 The |filter| **Filter** button shows or hides the **filter bar** below the toolbar. The filter bar lets you define
-one or more filter rules to restrict which rows are displayed. Each rule consists of a column, an operator, and a value.
-The available operators depend on the column type:
+one or more filter rules to restrict which rows are displayed. Each rule consists of a column, an operator, and a value,
+and the rules read like a sentence: *Where* [column] [operator] [value], *and* … Click **Add rule** to add one, and the
+cross at the end of a rule to remove it. The available operators depend on the column type:
 
 - For text columns: *equals*, *not equals*, *contains*, *does not contain*, *matches regex*, and *is one of* (select from the unique values in the column).
 - For numeric columns: *=*, *≠*, *<*, *≤*, *>*, *≥*.
 
-Multiple filter rules are combined with AND logic: a row must satisfy all rules to be displayed.
-When a filter is active, the count label at the top of the table shows both the number of visible rows and the total
-number of rows. The |clearfilter| **Clear filters** button removes all filter rules.
+With two rules or more, **Show rows that match** chooses how they combine: **all rules** (the default: a row must
+satisfy every rule to be displayed) or **any rule** (a row is displayed if it satisfies at least one of them). The word
+before each rule follows the choice (*and* or *or*).
 
-The |subset| **Subset** button creates a new concordance containing only the currently visible (filtered) rows. This is
+**Add as a column**, on the right of the filter bar, adds a column of 0s and 1s that marks the rows that match the
+current filter, for instance to use it as a predictor in an analysis.
+When a filter is active, the count label at the top of the table shows both the number of visible rows and the total
+number of rows (``148 of 2,164 matches``). The |clearfilter| **Clear** button, shown once there are filter rules,
+removes them all.
+
+The |subset| **Subset** button (also shown once there are filter rules) creates a new concordance containing only the currently visible (filtered) rows. This is
 useful for extracting a subset of your data based on specific criteria.
 
 Metric columns
@@ -174,8 +183,10 @@ The |display| **Display settings** menu controls which column groups are visible
   often more convenient for statistical analysis). This option is only available for queries measured at n points.
   Queries measured at a fixed step (*Every (ms)*) are always in long format, since their matches have different
   numbers of points (see :ref:`measurement-points`). In long format, **Delete row(s)** removes the whole match that
-  the selected rows belong to.
-- **Open matches in split view**: when checked, clicking *View in annotation* opens the annotation beside the
+  the selected rows belong to. The values that are the same for every point of a match (file, times, context,
+  targets...) are shown on its first row only, and a line separates the matches; they are still there for
+  filtering, sorting and export.
+- **Open matches in split view**: when checked, clicking *Open in annotation* opens the annotation beside the
   concordance; otherwise it opens in a new tab.
 - **Highlight targets**: show the target column(s) in bold red to make them easier to identify.
 
@@ -192,6 +203,20 @@ It lets you toggle the display of values in alternative perceptual scales:
 
 Table features
 --------------
+
+Each column header shows the column's type, **#** for a numeric column or **Aa** for a text column, before its name
+and its unit. Numbers are aligned on the right. The text of the matches (targets and contexts) is in the font of the
+annotations, which covers the IPA; the targets are in bold when *Highlight targets* is on. The left context is
+aligned on the right and cut off on its left, so that the words next to the target stay visible; hover over a
+context to read it in full, or widen its column. Measurements and times are shown as the query wrote them (with the
+precision set in the :ref:`preferences <preferences>`); in other columns, such as imported ones, numbers written with
+many decimals are shown rounded, and the full value appears when you hover over them (editing, filtering, sorting and
+copying use the full value).
+
+The Selection tab of the :ref:`inspector <inspector>` shows the match of the current row (its target in context, its
+file and times, its measurements, with buttons to play it, open it in its annotation and bookmark it), then a summary
+of the column of the current cell: statistics and a histogram for a numeric column, the frequency of each level for a
+text column.
 
 The concordance table supports the following interactions:
 

@@ -29,6 +29,7 @@
 #include <QApplication>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <utility>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/console.hpp>
 #include <phon/runtime.hpp>
@@ -53,6 +54,8 @@ Console::Console(Runtime &rt, QWidget *parent) :
 	});
 	setUndoRedoEnabled(false);
 	setFont(consoleFont());
+	// For the hand cursor over the links of error traces (see mouseMoveEvent).
+	viewport()->setMouseTracking(true);
 
 	// Redirect runtime output to the console (new-engine output hooks, roadmap E3).
 	{
@@ -244,9 +247,12 @@ void Console::keyPressEvent(QKeyEvent *e)
 	QPlainTextEdit::keyPressEvent(e);
 }
 
+static const QString location_scheme = QStringLiteral("phon-line:");
+
 void Console::mousePressEvent(QMouseEvent *e)
 {
 	m_mouse_down = true;
+	m_pressed_link = e->button() == Qt::LeftButton ? anchorAt(e->pos()) : QString();
 	QPlainTextEdit::mousePressEvent(e);
 }
 
@@ -254,7 +260,29 @@ void Console::mouseReleaseEvent(QMouseEvent *e)
 {
 	QPlainTextEdit::mouseReleaseEvent(e);
 	m_mouse_down = false;
+
+	QString link = std::exchange(m_pressed_link, QString());
+	bool clicked = e->button() == Qt::LeftButton && !link.isEmpty() && anchorAt(e->pos()) == link
+	               && !textCursor().hasSelection();
 	keepCursorInInput();
+
+	// "phon-line:<line>:<file>" (see showTrace).
+	if (clicked && link.startsWith(location_scheme))
+	{
+		auto rest = link.mid(location_scheme.size());
+		int colon = rest.indexOf(QLatin1Char(':'));
+		bool ok = false;
+		int line = rest.left(colon).toInt(&ok);
+		if (ok && colon > 0)
+			emit locationActivated(rest.mid(colon + 1), line);
+	}
+}
+
+void Console::mouseMoveEvent(QMouseEvent *e)
+{
+	// The hand over the links of a trace (the viewport tracks the mouse, see the constructor).
+	viewport()->setCursor(anchorAt(e->pos()).isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+	QPlainTextEdit::mouseMoveEvent(e);
 }
 
 void Console::insertFromMimeData(const QMimeData *source)
@@ -409,7 +437,7 @@ void Console::showError(const QString &msg)
 	showInToolsPanel(this);
 }
 
-void Console::showTrace(const std::vector<TraceEntry> &trace)
+void Console::showTrace(const std::vector<TraceEntry> &trace, const QString &buffer_key, const QString &buffer_label)
 {
 	if (trace.empty()) return;
 
@@ -429,24 +457,31 @@ void Console::showTrace(const std::vector<TraceEntry> &trace)
 		// in a fixed-width console get unreadable fast with absolute paths.
 		// "<inline>" is the marker for chunks evaluated via do_string with no
 		// associated file (typed in the console, or an unsaved editor buffer).
+		QString path = QString::fromStdString(entry.file);
 		QString file = entry.file.empty()
-			? QStringLiteral("<inline>")
-			: QFileInfo(QString::fromStdString(entry.file)).fileName();
+			? (buffer_label.isEmpty() ? QStringLiteral("<inline>") : buffer_label)
+			: QFileInfo(path).fileName();
+		QString target = entry.file.empty() ? buffer_key : path;
 
-		// `Routine::name()` returns "" for the top-level chunk; mirror what
-		// `Function::name()` does for user-facing display and surface it as
-		// "<chunk>". The runtime already substitutes this string when building
-		// the trace, so the empty-check here is defence in depth.
-		QString function = entry.routine.empty()
-			? QStringLiteral("<chunk>")
-			: QString::fromStdString(entry.routine);
+		// The runtime names the top-level code "<module>"; an entry without a routine is a bare place in the
+		// source (the line of a syntax error).
+		QString function = QString::fromStdString(entry.routine);
 
-		QString row = QStringLiteral("  at %1:%2 in %3")
-		                  .arg(file)
-		                  .arg(qlonglong(entry.line))
-		                  .arg(function);
+		// A place in the source with no routine (a syntax error) has no " in ...".
+		QString row = QStringLiteral("  at %1:%2").arg(file).arg(qlonglong(entry.line));
+		if (!entry.routine.empty())
+			row += QStringLiteral(" in %1").arg(function);
 
-		cursor.insertText(row, traceFmt);
+		// The row links to its line, underlined so that it reads as a link.
+		QTextCharFormat row_fmt = traceFmt;
+		if (!target.isEmpty() && entry.line > 0)
+		{
+			row_fmt.setAnchor(true);
+			row_fmt.setAnchorHref(location_scheme + QString::number(entry.line) + QLatin1Char(':') + target);
+			row_fmt.setFontUnderline(true);
+		}
+		cursor.insertText(QStringLiteral("  "), traceFmt);
+		cursor.insertText(row.mid(2), row_fmt);
 		// Newline in default format so a subsequent addPrompt() / appendOutput
 		// inherits a clean cursor state. Mirrors the pattern in showError().
 		cursor.insertText("\n", QTextCharFormat());

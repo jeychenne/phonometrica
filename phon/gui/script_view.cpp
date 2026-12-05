@@ -27,11 +27,19 @@
 #include <QUrl>
 #include <QTimer>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QTime>
 #include <QShortcut>
 #include <QApplication>
 #include <QToolButton>
 #include <QDialog>
 #include <QPointer>
+#include <QMenu>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLocale>
+#include <QRegularExpression>
+#include <QFileInfo>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/search_bar.hpp>
@@ -47,6 +55,7 @@
 #include <phon/error.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
 
@@ -67,6 +76,9 @@ ScriptView::ScriptView(Runtime &rt, Console *console, const Handle<Script> &scri
 
 		auto content = File::read_all(script->path());
 		m_editor->setText(QString::fromUtf8(content.data(), (int) content.size()));
+		// Start at the top of the script.
+		m_editor->setCursorPosition(0, 0);
+		updateCursorStatus();
 	}
 
 	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::onModification);
@@ -90,15 +102,57 @@ void ScriptView::setupUi()
 
 	ToolbarKit::addGap(m_toolbar);
 
-	// Run: the small accent circle of the concordance view's Play button. While the script runs it becomes a Stop
-	// button (see setRunning).
-	m_run_action = m_toolbar->addAction(QString());
-	if (auto *run_button = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_run_action)))
-	{
-		run_button->setObjectName(QStringLiteral("playButtonSmall"));
-		run_button->setFixedSize(30, 30);
-		run_button->setIconSize(QSize(14, 14));
-	}
+	// -- Edit menu: indentation and comments of the current line or the selected lines --
+	auto *edit_menu = new QMenu(this);
+	edit_menu->setToolTipsVisible(true);
+	auto *indent_action = edit_menu->addAction(Theme::icon(":/icons/arrow-right-to-line.svg"), tr("Indent"));
+	indent_action->setToolTip(tr("Indent the current line or the selected lines"));
+	connect(indent_action, &QAction::triggered, this, &ScriptView::onIndentSelection);
+	auto *unindent_action = edit_menu->addAction(Theme::icon(":/icons/arrow-left-to-line.svg"), tr("Unindent"));
+	unindent_action->setToolTip(tr("Unindent the current line or the selected lines"));
+	connect(unindent_action, &QAction::triggered, this, &ScriptView::onUnindentSelection);
+	edit_menu->addSeparator();
+	auto *comment_action = edit_menu->addAction(Theme::icon(":/icons/hash.svg"), tr("Comment out"));
+	comment_action->setToolTip(tr("Turn the current line or the selected lines into comments"));
+	connect(comment_action, &QAction::triggered, this, &ScriptView::onCommentSelection);
+	auto *uncomment_action = edit_menu->addAction(Theme::icon(":/icons/eraser.svg"), tr("Uncomment"));
+	uncomment_action->setToolTip(tr("Remove the comment sign of the current line or the selected lines"));
+	connect(uncomment_action, &QAction::triggered, this, &ScriptView::onUncommentSelection);
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
+	                          tr("Indent or comment out lines"), edit_menu);
+
+	// -- View menu: help while typing, and the compiled code --
+	auto *view_menu = new QMenu(this);
+	view_menu->setToolTipsVisible(true);
+	m_hint_action = view_menu->addAction(tr("Auto-completion and call tips"));
+	m_hint_action->setToolTip(tr("Suggest names as you type, and show the parameters of the function you call"));
+	m_hint_action->setCheckable(true);
+	bool autohints = false;
+	try { autohints = Settings::get_boolean("autohints"); } catch (...) { }
+	m_hint_action->setChecked(autohints);
+	connect(m_hint_action, &QAction::toggled, this, &ScriptView::onToggleHints);
+
+	m_error_action = view_menu->addAction(tr("Highlight syntax errors"));
+	m_error_action->setToolTip(tr("Underline syntax errors as you type"));
+	m_error_action->setCheckable(true);
+	bool error_checking = true;
+	try { error_checking = Settings::get_boolean("error_checking"); } catch (...) { }
+	m_error_action->setChecked(error_checking);
+	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
+
+	view_menu->addSeparator();
+	auto *bytecode_action = view_menu->addAction(Theme::icon(":/icons/binary.svg"), tr("View bytecode..."));
+	bytecode_action->setToolTip(tr("Show the instructions the script compiles to"));
+	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("View"),
+	                          tr("Editor options and bytecode"), view_menu);
+
+	// ── Right: Run, Help ──────────────────────────────
+	ToolbarKit::addSpacer(m_toolbar);
+
+	// Run, the view's main command. While the script runs it becomes a Stop button (see setRunning).
+	m_run_action = new QAction(this);
+	ToolbarKit::addPrimary(m_toolbar, m_run_action, QStringLiteral(":/icons/play-filled.svg"));
 	connect(m_run_action, &QAction::triggered, this, [this]() {
 		if (m_running)
 			stop();
@@ -106,49 +160,6 @@ void ScriptView::setupUi()
 			execute();
 	});
 	setRunning(false);
-
-	m_hint_action = m_toolbar->addAction(Theme::icon(":/icons/info.svg"),
-		tr("Activate auto-completion and call tips"));
-	m_hint_action->setCheckable(true);
-	bool autohints = false;
-	try { autohints = Settings::get_boolean("autohints"); } catch (...) { }
-	m_hint_action->setChecked(autohints);
-	connect(m_hint_action, &QAction::toggled, this, &ScriptView::onToggleHints);
-
-	m_error_action = m_toolbar->addAction(Theme::icon(":/icons/circle-x.svg"),
-		tr("Highlight syntax errors as you type"));
-	m_error_action->setCheckable(true);
-	bool error_checking = true;
-	try { error_checking = Settings::get_boolean("error_checking"); } catch (...) { }
-	m_error_action->setChecked(error_checking);
-	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
-
-	auto *bytecode_action = m_toolbar->addAction(Theme::icon(":/icons/binary.svg"),
-		tr("View bytecode"));
-	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
-
-	ToolbarKit::addGap(m_toolbar);
-
-	auto *indent_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-right-to-line.svg"),
-		tr("Indent line or selection"));
-	connect(indent_action, &QAction::triggered, this, &ScriptView::onIndentSelection);
-
-	auto *unindent_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-left-to-line.svg"),
-		tr("Unindent line or selection"));
-	connect(unindent_action, &QAction::triggered, this, &ScriptView::onUnindentSelection);
-
-	auto *comment_action = m_toolbar->addAction(Theme::icon(":/icons/toggle-left.svg"),
-		tr("Comment line or selection"));
-	connect(comment_action, &QAction::triggered, this, &ScriptView::onCommentSelection);
-
-	auto *uncomment_action = m_toolbar->addAction(Theme::icon(":/icons/toggle-right.svg"),
-		tr("Uncomment line or selection"));
-	connect(uncomment_action, &QAction::triggered, this, &ScriptView::onUncommentSelection);
-
-	// ── Right-aligned help button ─────────────────────
-	auto *spacer = new QWidget(this);
-	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	m_toolbar->addWidget(spacer);
 
 	auto *help_action = m_toolbar->addAction(Theme::icon(":/icons/circle-help.svg"),
 		tr("Help"));
@@ -174,6 +185,28 @@ void ScriptView::setupUi()
 	connect(m_searchbar, &SearchBar::findRequested, this, &ScriptView::onFind);
 	connect(m_searchbar, &SearchBar::replaceRequested, this, &ScriptView::onReplace);
 	connect(m_searchbar, &SearchBar::replaceAllRequested, this, &ScriptView::onReplaceAll);
+
+	// ── Status strip ───────────────────────────────
+
+	auto *status = new QWidget(this);
+	status->setObjectName(QStringLiteral("scriptStatus"));
+	status->setAttribute(Qt::WA_StyledBackground);
+	auto *status_layout = new QHBoxLayout(status);
+	status_layout->setContentsMargins(12, 4, 12, 4);
+	status_layout->setSpacing(12);
+	m_position_label = new QLabel(status);
+	m_position_label->setFont(SignalPainter::monoFont(11.5));
+	Theme::setTone(m_position_label, TextTone::Hint);
+	m_run_label = new QLabel(status);
+	m_run_label->installEventFilter(this);
+	status_layout->addWidget(m_position_label);
+	status_layout->addStretch();
+	status_layout->addWidget(m_run_label);
+	layout->addWidget(status);
+
+	connect(m_editor, &QsciScintilla::cursorPositionChanged, this, &ScriptView::updateCursorStatus);
+	connect(m_editor, &QsciScintilla::selectionChanged, this, &ScriptView::updateCursorStatus);
+	updateCursorStatus();
 
 	// Intercept keyboard shortcuts before QScintilla swallows them.
 	m_editor->installEventFilter(this);
@@ -345,6 +378,10 @@ void ScriptView::execute()
 		return;
 	}
 
+	m_editor->clearRunError();
+	setRunStatus(RunStatus::Running);
+	m_run_timer.start();
+
 	// The script runs on the GUI thread, but the interpreter yields to Qt every 50 ms or so (at loop iterations): the
 	// window repaints, output appears as it is printed, and the Run button, now a Stop button, stays clickable. Any
 	// other input to the main window and its docks is ignored until the run ends, so the user cannot close a document,
@@ -429,70 +466,97 @@ void ScriptView::execute()
 		// to it, and error frames carry it. Empty path (unsaved buffer)
 		// behaves like plain do_string.
 		m_runtime.do_string(String(bytes.constData(), bytes.size()), chunk_path);
+		setRunStatus(RunStatus::Finished);
 	}
 	catch (RuntimeError &e)
 	{
-		// Stopped by the user: not an error. Say where it stopped, next to the script's output.
-		if (QString::fromUtf8(e.what()).startsWith(QStringLiteral("[Interrupt]")))
-		{
-			if (auto *panel = OutputPanel::instance())
-				panel->appendText(tr("Script stopped at line %1.\n").arg(e.line));
-			return;
-		}
-
-		// Pick the deepest frame whose file matches this editor's buffer for
-		// the in-editor highlight. Without this, e.line_no() (== innermost
-		// throw line) gets blindly applied here even when the throw actually
-		// happened in an imported module — highlighting a random line in the
-		// open file. Walking the trace innermost-out lets us land on the
-		// deepest line that's actually visible to the user; if no frame is
-		// in this buffer, we skip the highlight entirely.
-		//
-		// The buffer runs through do_string, which has no chunk path (A4
-		// leftover: get_script_path for saved buffers), so frames belonging
-		// to THIS buffer come back with file == "". Frames from imported
-		// modules carry their real path. Hence: an empty-file frame is the
-		// buffer; a frame matching the saved path is also the buffer (ready
-		// for when the chunk path flows through).
+		// Pick the deepest frame whose file is this editor's buffer: the line to show in the editor. Frames of the
+		// buffer carry its saved path, or no file at all for an unsaved script; frames of imported modules carry
+		// their own path. If no frame is in this buffer, the error is in another file: the console's trace says
+		// where, and nothing is marked here rather than a random line of this script.
 		std::vector<TraceEntry> trace;
 		trace.reserve(e.frames.size());
 		for (const auto &fr : e.frames) {
 			trace.push_back({fr.file, fr.line, fr.function});
 		}
 		std::string this_file(chunk_path.data(), size_t(chunk_path.size()));
-		int highlight_line = 0;
+		int line = 0;
 		for (const auto &entry : trace)
 		{
 			if (entry.file.empty() || entry.file == this_file)
 			{
-				highlight_line = int(entry.line);
+				line = int(entry.line);
 				break;
 			}
 		}
+		// Pre-trace fallback: nothing better to go on than the recorded line.
+		if (line == 0 && trace.empty())
+			line = int(e.line);
 
-		if (highlight_line > 0) {
-			m_editor->showError(highlight_line);
+		// Stopped by the user: not an error. Say where it stopped, next to the script's output.
+		if (QString::fromUtf8(e.what()).startsWith(QStringLiteral("[Interrupt]")))
+		{
+			if (auto *panel = OutputPanel::instance())
+				panel->appendText(tr("Script stopped at line %1.\n").arg(e.line));
+			setRunStatus(RunStatus::Stopped, line);
+			return;
 		}
-		else if (trace.empty()) {
-			// Pre-trace fallback: nothing better to go on than the recorded
-			// line. Will be wrong for cross-file throws but matches the
-			// historical behaviour.
-			m_editor->showError(int(e.line));
-		}
-		// else: error is in some other file; the console trace below tells
-		// the user where to look — better silence than misleading highlight.
+
+		QString message = QString::fromUtf8(e.what());
+		if (line > 0)
+			m_editor->markRunError(line, message);
+		// No line in this script: the error is in another file (an imported module).
+		setRunStatus(RunStatus::Failed, line > 0 ? line : -1, message);
 
 		if (m_console)
 		{
+			QString name = traceName();
 			m_console->appendNewLine();
 			m_console->showError(QString("Error at line %1").arg(e.line));
-			m_console->showError(e.what());
-			m_console->showTrace(trace);
+			m_console->showError(message);
+			m_console->showTrace(trace, runKey(), name);
+			m_console->addPrompt();
+		}
+	}
+	catch (SyntaxError &e)
+	{
+		// The script (or a module it imports) does not compile. The message starts with the file it is in:
+		// [Syntax error] File "<name>" at line <n>, then the line with a caret under the error, then what is wrong.
+		QString message = QString::fromUtf8(e.what());
+		static const QRegularExpression header(QStringLiteral("^\\[Syntax error\\] File \"(.*)\" at line \\d+"));
+		auto match = header.match(message);
+		QString source = match.hasMatch() ? match.captured(1) : QString();
+		QString this_path = QString::fromUtf8(chunk_path.data(), (int) chunk_path.size());
+		// An unsaved script has no path: its source name is not a file.
+		bool here = source == this_path || (this_path.isEmpty() && !QFileInfo(source).isFile());
+		int line = here ? int(e.line) : 0;
+
+		// What is wrong, without the header and the caret lines: the last line of the message.
+		QString reason = message.section(QLatin1Char('\n'), -1).trimmed();
+		if (line > 0)
+		{
+			m_editor->markRunError(line, reason);
+			// Underline the token, as the live error check does.
+			m_editor->showError(line, int(e.column), int(e.length));
+		}
+		setRunStatus(RunStatus::SyntaxFailed, line > 0 ? line : -1, reason);
+
+		if (m_console)
+		{
+			// The file and line as a link, like a frame of a run-time error's trace.
+			std::vector<TraceEntry> where;
+			if (!source.isEmpty() && e.line > 0)
+				where.push_back({here ? std::string() : source.toStdString(), e.line, std::string()});
+			QString name = traceName();
+			m_console->appendNewLine();
+			m_console->showError(message);
+			m_console->showTrace(where, runKey(), name);
 			m_console->addPrompt();
 		}
 	}
 	catch (std::exception &e)
 	{
+		setRunStatus(RunStatus::Failed, 0, QString::fromUtf8(e.what()));
 		if (m_console)
 		{
 			m_console->appendNewLine();
@@ -512,6 +576,111 @@ void ScriptView::stop()
 		m_runtime.request_interrupt();
 }
 
+QString ScriptView::runKey() const
+{
+	if (m_script->has_path())
+		return QString::fromUtf8(m_script->path().data(), (int) m_script->path().size());
+	return QStringLiteral("untitled:%1").arg(quintptr(this));
+}
+
+QString ScriptView::traceName() const
+{
+	// The file's name, as in the trace rows of other files; an unsaved script's label.
+	if (m_script->has_path())
+		return QFileInfo(runKey()).fileName();
+	auto label = m_script->label();
+	return QString::fromUtf8(label.data(), (int) label.size());
+}
+
+void ScriptView::goToLine(int line)
+{
+	m_editor->goToLine(line);
+}
+
+void ScriptView::updateCursorStatus()
+{
+	int line, index;
+	m_editor->getCursorPosition(&line, &index);
+	// The column as displayed, tabs expanded.
+	long pos = m_editor->positionFromLineIndex(line, index);
+	int column = (int) m_editor->SendScintilla(QsciScintilla::SCI_GETCOLUMN, (unsigned long) pos) + 1;
+	QString text = tr("Ln %1, Col %2").arg(line + 1).arg(column);
+
+	if (m_editor->hasSelectedText())
+	{
+		int line_from, index_from, line_to, index_to;
+		m_editor->getSelection(&line_from, &index_from, &line_to, &index_to);
+		int count = (int) m_editor->selectedText().size();
+		text += QStringLiteral("  \u00B7  ");
+		if (line_to > line_from)
+			text += tr("%n lines", nullptr, line_to - line_from + 1) + QStringLiteral(", ");
+		text += tr("%n selected", nullptr, count);
+	}
+	m_position_label->setText(text);
+}
+
+static QString formatDuration(qint64 ms)
+{
+	QLocale locale;
+	if (ms < 1000)
+		return QCoreApplication::translate("ScriptView", "%1 ms").arg(ms);
+	double seconds = ms / 1000.0;
+	if (seconds < 60)
+		return QCoreApplication::translate("ScriptView", "%1 s").arg(locale.toString(seconds, 'f', seconds < 10 ? 2 : 1));
+	qint64 s = ms / 1000;
+	return QCoreApplication::translate("ScriptView", "%1 min %2 s").arg(s / 60).arg(s % 60);
+}
+
+void ScriptView::setRunStatus(RunStatus status, int line, const QString &details)
+{
+	QString text;
+	TextTone tone = TextTone::Hint;
+	switch (status)
+	{
+		case RunStatus::Running:
+			text = tr("Running\u2026");
+			break;
+		case RunStatus::Finished:
+			text = tr("Finished in %1").arg(formatDuration(m_run_timer.elapsed()));
+			tone = TextTone::Success;
+			break;
+		case RunStatus::Stopped:
+			text = line > 0 ? tr("Stopped at line %1").arg(line) : tr("Stopped");
+			tone = TextTone::Warning;
+			break;
+		case RunStatus::Failed:
+			if (line > 0)
+				text = tr("Error at line %1").arg(line);
+			else
+				text = line < 0 ? tr("Error in another file") : tr("Error");
+			tone = TextTone::Error;
+			break;
+		case RunStatus::SyntaxFailed:
+			if (line > 0)
+				text = tr("Syntax error at line %1").arg(line);
+			else
+				text = tr("Syntax error in another file");
+			tone = TextTone::Error;
+			break;
+	}
+
+	line = std::max(line, 0);
+	m_run_status_line = line;
+	m_run_label->setText(text);
+	Theme::setTone(m_run_label, tone);
+
+	QString tip = details;
+	if (status != RunStatus::Running)
+	{
+		QString when = tr("Ran at %1").arg(QLocale().toString(QTime::currentTime(), QLocale::ShortFormat));
+		tip = tip.isEmpty() ? when : tip + QStringLiteral("\n\n") + when;
+	}
+	if (line > 0)
+		tip += QStringLiteral("\n") + tr("Click to go to line %1.").arg(line);
+	m_run_label->setToolTip(tip);
+	m_run_label->setCursor(line > 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+
 void ScriptView::setRunning(bool running)
 {
 	m_running = running;
@@ -519,6 +688,7 @@ void ScriptView::setRunning(bool running)
 	{
 		m_run_action->setIcon(Theme::icon(QStringLiteral(":/icons/stop-filled.svg"), ThemeRole::OnAccent));
 		m_run_action->setText(tr("Stop script"));
+		m_run_action->setIconText(tr("Stop"));
 		m_run_action->setToolTip(tr("Stop script (Esc)"));
 		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/square.svg"))));
 	}
@@ -526,6 +696,7 @@ void ScriptView::setRunning(bool running)
 	{
 		m_run_action->setIcon(Theme::icon(QStringLiteral(":/icons/play-filled.svg"), ThemeRole::OnAccent));
 		m_run_action->setText(tr("Run script"));
+		m_run_action->setIconText(tr("Run"));
 		m_run_action->setToolTip(tr("Run script or selection (" CTRL_KEY RETURN_KEY ")"));
 		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/play.svg"))));
 	}
@@ -645,6 +816,16 @@ void ScriptView::onViewBytecode()
 
 bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 {
+	// The run status is a link to the line where the run failed or stopped.
+	if (obj == m_run_label && event->type() == QEvent::MouseButtonRelease && m_run_status_line > 0)
+	{
+		if (static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+		{
+			m_editor->goToLine(m_run_status_line);
+			return true;
+		}
+	}
+
 	if (obj == m_editor)
 	{
 		if (event->type() == QEvent::ShortcutOverride)

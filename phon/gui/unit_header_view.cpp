@@ -24,6 +24,7 @@
 #include <QStyleOptionHeader>
 #include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/data_table_display.hpp>
 
 namespace phonometrica {
 
@@ -45,16 +46,20 @@ bool UnitHeaderView::nameShowsUnit(const QString &name, const QString &unit)
 void UnitHeaderView::paintSection(QPainter *painter, const QRect &rect, int logicalIndex) const
 {
 	QString unit = model() ? model()->headerData(logicalIndex, orientation(), UnitRole).toString() : QString();
+	int kind = model() ? model()->headerData(logicalIndex, orientation(), KindRole).toInt() : 0;
+	const bool badge = kind == int(ColumnKind::Numeric) || kind == int(ColumnKind::Text);
 	QStyleOptionHeader opt;
 	initStyleOptionForIndex(&opt, logicalIndex);
 	const QString name = opt.text;
-	if (unit.isEmpty() || nameShowsUnit(name, unit))
+	const bool with_unit = !unit.isEmpty() && !nameShowsUnit(name, unit);
+	if (!badge && !with_unit)
 	{
 		QHeaderView::paintSection(painter, rect, logicalIndex);
 		return;
 	}
 
-	// The section without its label (background, borders, sort arrow), then the name and the unit as one group.
+	// The section without its label (background, borders, sort arrow), then the badge, the name and the unit as one
+	// group.
 	opt.rect = rect;
 	opt.text.clear();
 	painter->save();
@@ -67,25 +72,38 @@ void UnitHeaderView::paintSection(QPainter *painter, const QRect &rect, int logi
 	name_font.setWeight(QFont::DemiBold);
 	QFont unit_font = font();
 	QFontMetrics nfm(name_font), ufm(unit_font);
-	int unit_w = ufm.horizontalAdvance(unit);
+	const int badge_w = badge ? TYPE_BADGE_WIDTH + TYPE_BADGE_GAP : 0;
+	int unit_w = with_unit ? ufm.horizontalAdvance(unit) : 0;
 	int name_w = nfm.horizontalAdvance(name);
 	QString shown_name = name;
-	bool show_unit = true;
-	if (name_w + UNIT_GAP + unit_w > label.width())
+	bool show_unit = with_unit;
+	bool show_badge = badge;
+	auto groupWidth = [&]() { return (show_badge ? badge_w : 0) + name_w + (show_unit ? UNIT_GAP + unit_w : 0); };
+	if (groupWidth() > label.width())
 	{
-		// Elide the name first, down to a few characters; then drop the unit.
-		int room = label.width() - UNIT_GAP - unit_w;
-		if (room >= nfm.horizontalAdvance(QStringLiteral("Mm…")))
-			shown_name = nfm.elidedText(name, Qt::ElideRight, room);
-		else
+		// Drop the unit, then the badge, before eliding the name down to a few characters.
+		int room = label.width() - (show_badge ? badge_w : 0) - (show_unit ? UNIT_GAP + unit_w : 0);
+		if (room < nfm.horizontalAdvance(QStringLiteral("Mm…")) && show_unit)
 		{
 			show_unit = false;
-			shown_name = nfm.elidedText(name, Qt::ElideRight, label.width());
+			room = label.width() - (show_badge ? badge_w : 0);
 		}
+		if (room < nfm.horizontalAdvance(QStringLiteral("Mm…")) && show_badge)
+		{
+			show_badge = false;
+			room = label.width();
+		}
+		shown_name = nfm.elidedText(name, Qt::ElideRight, room);
 		name_w = nfm.horizontalAdvance(shown_name);
 	}
-	int total = name_w + (show_unit ? UNIT_GAP + unit_w : 0);
-	int x = label.left() + std::max(0, (label.width() - total) / 2);
+	int x = label.left() + std::max(0, (label.width() - groupWidth()) / 2);
+
+	if (show_badge)
+	{
+		QRectF tile(x, label.center().y() - 8, TYPE_BADGE_WIDTH, 16);
+		paintTypeBadge(painter, tile, kind == int(ColumnKind::Numeric));
+		x += badge_w;
+	}
 
 	painter->save();
 	const bool selected = opt.state & QStyle::State_On;
@@ -106,8 +124,11 @@ QSize UnitHeaderView::sectionSizeFromContents(int logicalIndex) const
 	QSize size = QHeaderView::sectionSizeFromContents(logicalIndex);
 	QString unit = model() ? model()->headerData(logicalIndex, orientation(), UnitRole).toString() : QString();
 	QString name = model() ? model()->headerData(logicalIndex, orientation(), Qt::DisplayRole).toString() : QString();
+	int kind = model() ? model()->headerData(logicalIndex, orientation(), KindRole).toInt() : 0;
 	if (!unit.isEmpty() && !nameShowsUnit(name, unit))
 		size.rwidth() += UNIT_GAP + QFontMetrics(font()).horizontalAdvance(unit);
+	if (kind == int(ColumnKind::Numeric) || kind == int(ColumnKind::Text))
+		size.rwidth() += TYPE_BADGE_WIDTH + TYPE_BADGE_GAP;
 	return size;
 }
 

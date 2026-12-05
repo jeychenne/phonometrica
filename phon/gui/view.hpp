@@ -27,6 +27,8 @@
 #include <phon/string.hpp>
 #include <phon/gui/command.hpp>
 
+class QTableView;
+
 namespace phonometrica {
 
 class Document;
@@ -72,6 +74,10 @@ public:
 
 	// Show the find & replace bar.
 	virtual void replace() {}
+
+	// The table of a view that shows a data table (dataset, concordance): the inspector summarizes its current
+	// column. Null for other views.
+	virtual QTableView *dataTableView() const { return nullptr; }
 
 	// Whether this view supports find (and find & replace).
 	virtual bool supportsFind() const { return false; }

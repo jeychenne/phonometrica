@@ -233,8 +233,9 @@ bool DataFilterProxyModel::evaluateRules(int sourceRow) const
 
 bool DataFilterProxyModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
 {
-	auto left_data = sourceModel()->data(left, Qt::DisplayRole).toString();
-	auto right_data = sourceModel()->data(right, Qt::DisplayRole).toString();
+	// The stored values (EditRole), not the displayed ones, which may be rounded.
+	auto left_data = sourceModel()->data(left, Qt::EditRole).toString();
+	auto right_data = sourceModel()->data(right, Qt::EditRole).toString();
 
 	// Try numeric comparison first.
 	bool left_ok, right_ok;
@@ -260,7 +261,8 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 		return true;
 
 	auto idx = sourceModel()->index(sourceRow, rule.column);
-	auto cell = sourceModel()->data(idx, Qt::DisplayRole).toString();
+	// The stored value (EditRole), not the displayed one, which may be rounded.
+	auto cell = sourceModel()->data(idx, Qt::EditRole).toString();
 
 	switch (rule.op)
 	{

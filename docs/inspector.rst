@@ -7,7 +7,8 @@ The **inspector** is the panel on the right of the main window. It shows details
 lets you edit them, in three tabs:
 
 - **Selection**: the event or the portion of the signal selected in a sound or annotation view, with live
-  measurements.
+  measurements; in a concordance, the match of the current row; in a dataset or a concordance, a summary of the
+  current column.
 - **File**: the information and the properties (metadata) of a file.
 - **Signal**: the settings of the spectrogram, pitch, formant and intensity analyses.
 
@@ -26,12 +27,14 @@ Which tab is shown
 The inspector follows the current tab of the main window:
 
 - In a **sound or annotation view**, it shows the **Selection** tab, and the **Signal** tab is available.
-- In any **other view** (a concordance, a dataset, a script...), it shows the **File** tab, with the information about
-  that view's file. The Signal tab is then unavailable, since it only concerns sound views.
+- In a **dataset or a concordance**, it shows the **Selection** tab, with a summary of the current column (see
+  `Column summary`_). The Signal tab is unavailable, since it only concerns sound views.
+- In any **other view** (a script, a note, an analysis...), it shows the **File** tab, with the information about
+  that view's file.
 
 You can switch tabs at any time with the buttons at the top of the panel. When you **click a file in the project
-tree**, the inspector shows its information in the File tab; as soon as you work in the current sound or annotation
-view again (by selecting something in it), it goes back to the Selection tab.
+tree**, the inspector shows its information in the File tab; as soon as you work in the current sound, annotation,
+dataset or concordance view again (by selecting something in it), it goes back to the Selection tab.
 
 
 Selection
@@ -68,6 +71,44 @@ the tab shows the time selection or the cursor position instead.
 A value that cannot be measured (for instance the pitch of a voiceless stretch) is shown as a dash. **Copy values**
 copies the times and the measurements to the clipboard, as two tab-separated lines (a header and the values), ready to
 be pasted into a spreadsheet.
+
+
+
+Match
+-----
+
+In a concordance view, when a row is selected, the Selection tab first shows its **match**:
+
+- its number (*Match 12 of 1,047*), and in long layout which point of the match the row is (*point 3 of 5*);
+- the active target (see *Active target* in the concordance view), large, with the file (the full path in its
+  tooltip), the times of the target and its layer;
+- the match in its context, with the target highlighted, when the concordance has context;
+- the other targets of a query with several targets;
+- the **measurements** of the row (for an acoustic query), with their units, and the durations;
+- **Play** (if the annotation is bound to a sound), **Open** (open the match in its annotation) and the bookmark button,
+  which act on this match.
+
+The panel follows the current row and the active target. The column summary (below) comes after it.
+
+
+Column summary
+--------------
+
+In a dataset or a concordance view, the Selection tab summarizes the column of the current cell: click a cell to see
+its column. The summary follows the current cell, the edits and the filter, and is computed over the rows shown (when
+a filter hides rows, they are left out).
+
+- At the top: the column's type (**#** numeric, **Aa** text), its name and its :ref:`unit <units>`. For a column
+  created with the Transform dialog, the formula it was computed with (e.g. ``= log(Duration)``).
+- **Values** and **Missing**: the number of values, and of empty or missing cells (``NA``…).
+- For a numeric column: the **mean**, the **standard deviation**, the **minimum**, the **median** and the
+  **maximum**, and a histogram of the **distribution** with the smallest and largest values under it.
+- For a text column: its number of **levels**, and the most frequent ones with a bar, their count and their share of
+  the values. Up to eight levels are listed; the others are summed up below.
+
+When **several rows are selected**, a card below the summary describes the selected rows: their mean, standard
+deviation and sum for a numeric column, and their number of values and levels and the most frequent level for a text
+column.
 
 
 File

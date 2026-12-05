@@ -658,6 +658,41 @@ QScrollArea#queryColumn, QWidget#queryColumnContent {
 QWidget#queryFooter {
 	border-top: 1px solid ${Border};
 }
+/* Filter bar of the data tables: on the panel colour, a line under it. */
+QWidget#filterBar {
+	background: ${Chrome};
+	border-bottom: 1px solid ${Border};
+}
+/* Status strip under the script editor: the caret's position on the left, how the last run ended on the right. */
+QWidget#scriptStatus {
+	background: ${Chrome};
+	border-top: 1px solid ${Border};
+}
+/* Data tables (dataset and concordance views): lines between rows only, row numbers in the secondary colour. */
+QTableView#dataTable::item {
+	border: none;
+	border-bottom: 1px solid ${Border};
+	padding: 0 6px;
+}
+QTableView#dataTable::item:selected {
+	background: ${AccentSoft};
+	color: ${Text};
+}
+QTableView#dataTable QHeaderView::section:vertical {
+	background: ${Chrome};
+	color: ${Text3};
+	font-weight: normal;
+	border: none;
+	border-right: 1px solid ${Border};
+	border-bottom: 1px solid ${Border};
+	padding: 0 8px;
+}
+QTableView#dataTable QTableCornerButton::section {
+	background: ${Chrome};
+	border: none;
+	border-right: 1px solid ${Border};
+	border-bottom: 1px solid ${Border};
+}
 /* Analysis view, left panel: the columns and the model cards on the panel's own background. */
 QListWidget#analysisList {
 	background: transparent;
@@ -886,6 +921,28 @@ QToolTip {
 	border: 1px solid ${BorderStrong};
 	padding: 4px 8px;
 }
+/* The script editor's call tip (function signatures) and auto-completion list look like tooltips. */
+QLabel#callTip {
+	background: ${Raised2};
+	color: ${Text};
+	border: 1px solid ${BorderStrong};
+	padding: 4px 8px;
+}
+QsciSciListBox {
+	background: ${Raised2};
+	color: ${Text};
+	border: 1px solid ${BorderStrong};
+	padding: 3px;
+	outline: none;
+}
+QsciSciListBox::item {
+	padding: 2px 8px;
+	border-radius: 4px;
+}
+QsciSciListBox::item:selected {
+	background: ${AccentSoft};
+	color: ${Text};
+}
 
 /* ---- Variants selected by dynamic properties ------------------------------------------------------------------- */
 
@@ -1094,10 +1151,6 @@ QLabel#countChip {
 	border: 1px solid ${Border};
 	border-radius: 12px;
 	padding: 2px 10px;
-}
-/* In a toolbar (dataset view), keep some space before the next button. */
-QToolBar QLabel#countChip {
-	margin-right: 6px;
 }
 
 /* Small round Play button (concordance view). No margin: it would shrink the painted box below twice the radius,

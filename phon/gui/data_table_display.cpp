@@ -1,0 +1,229 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 05/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ **********************************************************************************************************************/
+
+#include <cmath>
+#include <QAction>
+#include <QApplication>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLocale>
+#include <QPainter>
+#include <QRegularExpression>
+#include <QTableView>
+#include <QToolBar>
+#include <phon/application/data_table.hpp>
+#include <phon/gui/data_table_display.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
+
+namespace phonometrica {
+
+namespace {
+
+// Number of decimals written in `text` ("38.1150677889" → 10), or -1 if it is not a plain decimal number (e.g.
+// "1e-05", "NA", "abc").
+int writtenDecimals(const QString &text)
+{
+	int n = text.size();
+	int i = 0;
+	if (i < n && (text[i] == QLatin1Char('-') || text[i] == QLatin1Char('+'))) i++;
+	int digits = 0;
+	while (i < n && text[i].isDigit()) { i++; digits++; }
+	int decimals = 0;
+	if (i < n && text[i] == QLatin1Char('.'))
+	{
+		i++;
+		while (i < n && text[i].isDigit()) { i++; decimals++; }
+	}
+	if (i != n || digits + decimals == 0) return -1;
+	return decimals;
+}
+
+} // namespace
+
+ColumnDisplay::ColumnDisplay(HintFunction hint) :
+		m_hint(std::move(hint))
+{
+
+}
+
+void ColumnDisplay::reset()
+{
+	m_columns.clear();
+}
+
+const ColumnDisplay::Column &ColumnDisplay::column(const DataTable &table, intptr_t j)
+{
+	if (j >= intptr_t(m_columns.size()))
+		m_columns.resize(size_t(table.column_count()));
+	Column &c = m_columns[size_t(j)];
+	if (c.known) return c;
+	c.known = true;
+
+	Hint hint = m_hint ? m_hint(j) : Hint();
+	c.kind = hint.kind;
+	if (c.kind == ColumnKind::Text || (c.kind != ColumnKind::Unknown && !hint.shorten))
+		return c;
+
+	// One pass over the column: is it numeric, how large are its values, and are some written with long decimals?
+	const intptr_t nrow = table.row_count();
+	bool numeric = true, any = false, long_decimals = false;
+	double maxabs = 0;
+	for (intptr_t i = 0; i < nrow; i++)
+	{
+		auto cell = table.get_cell(i, j);
+		std::string_view view(cell.data(), cell.size());
+		if (view.empty() || DataTable::is_missing_value_token(view)) continue;
+		double v = DataTable::parse_numeric_cell(view);
+		if (!std::isfinite(v))
+		{
+			numeric = false;
+			break;
+		}
+		any = true;
+		maxabs = std::max(maxabs, std::abs(v));
+		if (!long_decimals)
+		{
+			int d = writtenDecimals(QString::fromUtf8(cell.data(), int(cell.size())));
+			if (d > 4) long_decimals = true;
+		}
+	}
+	if (c.kind == ColumnKind::Unknown)
+		c.kind = (numeric && any) ? ColumnKind::Numeric : ColumnKind::Text;
+	if (c.kind != ColumnKind::Numeric || !hint.shorten || !numeric || !long_decimals)
+		return c;
+
+	// Two to four decimals depending on the magnitude: 1234.57, 38.12, 6.596, 0.6596.
+	int magnitude = maxabs > 0 ? int(std::floor(std::log10(maxabs))) : 0;
+	c.decimals = std::clamp(3 - magnitude, 2, 4);
+	return c;
+}
+
+ColumnKind ColumnDisplay::kind(const DataTable &table, intptr_t j)
+{
+	if (j < 0 || j >= table.column_count()) return ColumnKind::Unknown;
+	return column(table, j).kind;
+}
+
+QString ColumnDisplay::display(const DataTable &table, intptr_t j, const QString &raw)
+{
+	if (j < 0 || j >= table.column_count()) return raw;
+	const Column &c = column(table, j);
+	if (c.decimals < 0) return raw;
+	int written = writtenDecimals(raw);
+	if (written <= c.decimals) return raw;   // not a plain number, or already short enough
+	bool ok = false;
+	double v = raw.toDouble(&ok);
+	if (!ok) return raw;
+	return QString::number(v, 'f', c.decimals);
+}
+
+QFont ColumnDisplay::numberFont()
+{
+	QFont font = QApplication::font();
+	// Tabular figures: every digit has the same width.
+	font.setFeature(QFont::Tag("tnum"), 1);
+	return font;
+}
+
+QString originText(const ColumnOrigin &origin)
+{
+	if (origin.empty()) return {};
+	QString expression = QString::fromUtf8(origin.expression.data(), int(origin.expression.size()));
+	QString source = QString::fromUtf8(origin.source.data(), int(origin.source.size()));
+	if (source.isEmpty()) return expression;
+	// x as a whole word (not the x of "exp").
+	static const QRegularExpression x(QStringLiteral("\\bx\\b"));
+	return expression.replace(x, source);
+}
+
+void paintTypeBadge(QPainter *painter, const QRectF &rect, bool numeric)
+{
+	painter->save();
+	painter->setRenderHint(QPainter::Antialiasing);
+	painter->setPen(Qt::NoPen);
+	painter->setBrush(Theme::color(ThemeRole::Raised2));
+	painter->drawRoundedRect(rect, 4, 4);
+	painter->setFont(SignalPainter::monoFont(10));
+	painter->setPen(Theme::color(numeric ? ThemeRole::Pitch : ThemeRole::AccentInk));
+	painter->drawText(rect, Qt::AlignCenter, numeric ? QStringLiteral("#") : QStringLiteral("Aa"));
+	painter->restore();
+}
+
+void setupDataTableView(QTableView *table)
+{
+	table->setObjectName(QStringLiteral("dataTable"));
+	table->setShowGrid(false);
+	table->setAlternatingRowColors(false);
+	table->setWordWrap(false);
+	table->verticalHeader()->setDefaultSectionSize(28);
+	table->verticalHeader()->setDefaultAlignment(Qt::AlignRight | Qt::AlignVCenter);
+}
+
+QHBoxLayout *makeCountStrip(QLabel *&count)
+{
+	auto *strip = new QHBoxLayout;
+	strip->setContentsMargins(2, 2, 2, 8);
+	strip->setSpacing(6);
+	count = new QLabel;
+	ToolbarKit::styleChip(count);
+	// The height of the controls beside it (as in the toolbar): shorter, the chip would lose its rounded ends.
+	count->setFixedHeight(28);
+	strip->addWidget(count);
+	strip->addStretch();
+	return strip;
+}
+
+QString countText(qint64 n, const QString &one, const QString &many)
+{
+	return QStringLiteral("%1 %2").arg(QLocale().toString(n), n == 1 ? one : many);
+}
+
+void FilterActions::add(QToolBar *toolbar, QObject *owner, const QString &subset_tooltip)
+{
+	toggle = new QAction(Theme::icon(QStringLiteral(":/icons/filter.svg")), QObject::tr("Filter"), owner);
+	toggle->setToolTip(QObject::tr("Show/hide the filter bar"));
+	toggle->setCheckable(true);
+	ToolbarKit::addTextToggle(toolbar, toggle);
+
+	clear = new QAction(Theme::icon(QStringLiteral(":/icons/filter-x.svg")), QObject::tr("Clear"), owner);
+	clear->setToolTip(QObject::tr("Remove all filter rules"));
+	ToolbarKit::addTextToggle(toolbar, clear);
+
+	subset = new QAction(Theme::icon(QStringLiteral(":/icons/scissors.svg")), QObject::tr("Subset"), owner);
+	subset->setToolTip(subset_tooltip);
+	ToolbarKit::addTextToggle(toolbar, subset);
+
+	update(false, false);
+}
+
+void FilterActions::update(bool has_rules, bool filtered)
+{
+	// Hidden rather than disabled: they only make sense once a filter is set.
+	clear->setVisible(has_rules);
+	clear->setEnabled(has_rules);
+	subset->setVisible(has_rules);
+	subset->setEnabled(filtered);
+}
+
+} // namespace phonometrica

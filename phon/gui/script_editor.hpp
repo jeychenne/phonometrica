@@ -28,6 +28,7 @@
 #include <phon/gui/script_index.hpp>
 
 class QTimer;
+class QLabel;
 class QsciAPIs;
 class QMouseEvent;
 class QContextMenuEvent;
@@ -61,6 +62,16 @@ public:
 	// Clear all error highlights.
 	void clearErrors();
 
+	// Mark the line (1-based) where a run failed and move the caret to it: its number is drawn in the error colour
+	// and the line is tinted. The mark follows the line as the text is edited, and `message` is its tooltip. It stays
+	// until clearRunError() (at the next run) or until the line is edited.
+	void markRunError(int lineNumber, const QString &message);
+
+	void clearRunError();
+
+	// Move the caret to the start of a line (1-based), scroll to it and focus the editor.
+	void goToLine(int lineNumber);
+
 	// Get the pair of (first, last) selected line numbers (0-based).
 	std::pair<int,int> selectedLines() const;
 
@@ -89,6 +100,10 @@ public:
 	// nothing. Used by the Ctrl+click handler and the context-menu action.
 	void goToDefinition(const QString &word);
 
+	// Show the signatures of the function whose call the caret is in. QScintilla calls this when '(' is typed. It
+	// replaces Scintilla's call tip, whose bevelled box cannot be styled, with a themed popup (see updateCallTip).
+	void callTip() override;
+
 signals:
 
 	void contentModified();
@@ -96,7 +111,10 @@ signals:
 protected:
 
 	bool event(QEvent *e) override;
+	void paintEvent(QPaintEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
+	void hideEvent(QHideEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
 
@@ -111,6 +129,32 @@ private:
 
 	// Space above the first line, in pixels.
 	static constexpr int TOP_PADDING = 6;
+
+	// The gutter: the line numbers (margin 0, painted by paintEvent, with GUTTER_PADDING on both sides), a one-pixel
+	// line (margin 1), then TEXT_PADDING before the text.
+	static constexpr int NUMBER_MARGIN = 0;
+	static constexpr int SEPARATOR_MARGIN = 1;
+	static constexpr int GUTTER_PADDING = 10;
+	static constexpr int TEXT_PADDING = 8;
+
+	// Width of the line numbers' margin for the current number of lines.
+	void updateGutterWidth();
+
+	// Line (0-based) marked by markRunError(), or -1.
+	int runErrorLine() const;
+
+	// Repaint the line numbers (the current line's number is highlighted).
+	void updateGutter();
+
+	// Fill and place the call tip for the call the caret is in, its current argument highlighted. With `show` false,
+	// only a call tip already shown is updated (as the caret moves or the text changes); it is hidden when the caret
+	// is no longer in a call that has one.
+	void updateCallTip(bool show);
+
+	void hideCallTip();
+
+	// The call tip: a label in a tooltip window, styled like tooltips (QLabel#callTip).
+	QLabel *m_call_tip = nullptr;
 
 	void setupEditor();
 
@@ -166,10 +210,14 @@ private:
 	int     m_error_length = 0;
 	QString m_error_message;
 
+	// Message of the line marked by markRunError().
+	QString m_run_error_message;
+
 	bool m_hints_active = false;
 	bool m_error_checking_active = true;
 
 	static constexpr int ERROR_INDICATOR = 8;
+	static constexpr int RUN_ERROR_MARKER = 1;
 	static constexpr int TAB_WIDTH = 4;
 	static constexpr int PARSE_DEBOUNCE_MS = 1000;
 };

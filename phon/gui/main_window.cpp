@@ -668,6 +668,41 @@ void MainWindow::createDockWidgets()
 	m_tools_stack = tools_stack;
 	m_console = new Console(m_runtime, tools_stack);
 	m_output = new OutputPanel(tools_stack);
+
+	// A line of an error trace was clicked: show it in its script, opening the script if needed.
+	connect(m_console, &Console::locationActivated, this, [this](const QString &file, int line) {
+		auto findView = [this, &file]() -> std::pair<int, ScriptView *> {
+			QFileInfo info(file);
+			for (int i = 0; i < m_viewer->count(); i++)
+			{
+				auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+				if (!panel)
+					continue;
+				for (auto *v : panel->views())
+				{
+					auto *sv = qobject_cast<ScriptView *>(v);
+					if (!sv)
+						continue;
+					QString key = sv->runKey();
+					if (key == file || (info.exists() && QFileInfo(key) == info))
+						return {i, sv};
+				}
+			}
+			return {-1, nullptr};
+		};
+
+		auto [index, view] = findView();
+		if (!view && QFileInfo::exists(file))
+		{
+			openDocument(file);
+			std::tie(index, view) = findView();
+		}
+		if (view)
+		{
+			m_viewer->setCurrentIndex(index);
+			view->goToLine(line);
+		}
+	});
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);

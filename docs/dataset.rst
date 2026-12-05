@@ -31,6 +31,16 @@ the scripting engine.
 
 To open a dataset, double-click on it in the file manager or right-click and choose ``View file``.
 
+In the table, each column header shows the column's type, **#** for a numeric column or **Aa** for a text column,
+before its name and its unit. Numbers written with many decimals (as in a file exported from R) are shown rounded, with
+two to four decimals depending on their size (``38.1150677889`` is shown as ``38.12``). The value itself is not
+changed: hover over a rounded number to see it in full; editing, filtering, sorting, copying and saving always use the
+full value. The chip above the table gives the number of rows and columns, and when a filter hides rows, how many
+are shown (``148 of 1,409 rows``).
+
+The Selection tab of the :ref:`inspector <inspector>` summarizes the column of the current cell: statistics and a
+histogram for a numeric column, the frequency of each level for a text column.
+
 
 Structure of the dataset view
 -----------------------------
@@ -51,8 +61,8 @@ Filtering
 The dataset view provides the same filtering capabilities as the concordance view:
 
 - |filter| **Filter**: show or hide the filter bar.
-- |clearfilter| **Clear filters**: remove all filter rules.
-- |subset| **Subset**: create a new dataset from the visible (filtered) rows.
+- |clearfilter| **Clear**: remove all filter rules (shown once there are filter rules).
+- |subset| **Subset**: create a new dataset from the visible (filtered) rows (shown once there are filter rules).
 - |sigma| **Metric column**: compute a distance metric (z-score, modified z-score, etc.) on a numeric column for outlier detection.
 - |normvowel| **Normalize vowels**: apply vowel normalization to formant columns (see :ref:`vowel-normalization`).
 

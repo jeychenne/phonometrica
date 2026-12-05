@@ -24,6 +24,7 @@
 
 #include <QAbstractTableModel>
 #include <phon/application/dataset.hpp>
+#include <phon/gui/data_table_display.hpp>
 
 namespace phonometrica {
 
@@ -78,6 +79,9 @@ public:
 private:
 
 	Handle<Dataset> m_ds;
+
+	// How the cells are shown (numbers rounded for display, column types); learnt lazily, forgotten on changes.
+	mutable ColumnDisplay m_display;
 };
 
 } // namespace phonometrica

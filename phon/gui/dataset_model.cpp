@@ -25,8 +25,24 @@
 namespace phonometrica {
 
 DatasetModel::DatasetModel(Handle<Dataset> ds, QObject *parent) :
-	QAbstractTableModel(parent), m_ds(std::move(ds))
+	QAbstractTableModel(parent), m_ds(std::move(ds)),
+	m_display([this](intptr_t col) {
+		// The dataset knows its column types: numbers may be shortened, text is shown as it is.
+		ColumnDisplay::Hint hint;
+		hint.kind = m_ds->is_numeric(col) ? ColumnKind::Numeric : ColumnKind::Text;
+		return hint;
+	})
 {
+	// What was learnt about the columns no longer holds once the data or the columns change.
+	auto forget = [this]() { m_display.reset(); };
+	connect(this, &QAbstractItemModel::dataChanged, this, forget);
+	connect(this, &QAbstractItemModel::modelReset, this, forget);
+	connect(this, &QAbstractItemModel::rowsInserted, this, forget);
+	connect(this, &QAbstractItemModel::rowsRemoved, this, forget);
+	connect(this, &QAbstractItemModel::columnsInserted, this, forget);
+	connect(this, &QAbstractItemModel::columnsRemoved, this, forget);
+	connect(this, &QAbstractItemModel::layoutChanged, this, forget);
+	connect(this, &QAbstractItemModel::headerDataChanged, this, forget);
 }
 
 int DatasetModel::rowCount(const QModelIndex &) const
@@ -49,10 +65,28 @@ QVariant DatasetModel::data(const QModelIndex &index, int role) const
 	switch (role)
 	{
 		case Qt::DisplayRole:
-		case Qt::EditRole:
 		{
 			auto text = m_ds->get_cell(row, col);
+			return m_display.display(*m_ds, col, QString::fromUtf8(text.data(), (int) text.size()));
+		}
+		case Qt::EditRole:
+		{
+			// The stored value, in full: for editing, and for filtering, sorting and copying.
+			auto text = m_ds->get_cell(row, col);
 			return QString::fromUtf8(text.data(), (int) text.size());
+		}
+		case Qt::ToolTipRole:
+		{
+			// The full value of a number shown rounded.
+			auto text = m_ds->get_cell(row, col);
+			QString raw = QString::fromUtf8(text.data(), (int) text.size());
+			return m_display.display(*m_ds, col, raw) != raw ? QVariant(raw) : QVariant();
+		}
+		case Qt::FontRole:
+		{
+			if (m_ds->is_numeric(col))
+				return ColumnDisplay::numberFont();
+			return {};
 		}
 		case Qt::TextAlignmentRole:
 		{
@@ -95,6 +129,10 @@ QVariant DatasetModel::headerData(int section, Qt::Orientation orientation, int 
 		auto text = m_ds->get_header(section);
 		return QString::fromUtf8(text.data(), (int) text.size());
 	}
+	if (orientation == Qt::Horizontal && section < columnCount() && role == UnitHeaderView::KindRole)
+		return int(m_display.kind(*m_ds, section));
+	if (orientation == Qt::Horizontal && section < columnCount() && role == ColumnOriginRole)
+		return originText(m_ds->get_origin(section));
 	if (orientation == Qt::Horizontal && section < columnCount() && (role == UnitHeaderView::UnitRole || role == Qt::ToolTipRole))
 	{
 		auto unit = m_ds->get_unit(section);

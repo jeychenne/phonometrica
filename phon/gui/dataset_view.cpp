@@ -36,8 +36,10 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <phon/gui/file_dialog.hpp>
+#include <QLocale>
 #include <phon/gui/dataset_view.hpp>
 #include <phon/gui/unit_header_view.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/dataset_commands.hpp>
 #include <phon/gui/recode_dialog.hpp>
 #include <phon/gui/transform_dialog.hpp>
@@ -74,7 +76,8 @@ void DatasetView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
-	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· count  Analyze  ?
+	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· Analyze  ?   (the row count is in the strip
+	//   under the toolbar)
 	// -- File operations (Save always first) --
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
 	save_action->setToolTip(tr("Save dataset (Ctrl+S)"));
@@ -85,18 +88,11 @@ void DatasetView::setupUi()
 	ToolbarKit::addGap(m_toolbar);
 
 	// -- Filter / Subset --
-	m_filter_action = new QAction(Theme::icon(":/icons/filter.svg"), tr("Filter"), this);
-	m_filter_action->setToolTip(tr("Show/hide the filter bar"));
-	m_filter_action->setCheckable(true);
-	ToolbarKit::addTextToggle(m_toolbar, m_filter_action);
-
-	m_clear_filter_action = m_toolbar->addAction(Theme::icon(":/icons/filter-x.svg"), tr("Clear filters"));
-	m_clear_filter_action->setToolTip(tr("Remove all filter rules"));
-	m_clear_filter_action->setEnabled(false);
-
-	m_subset_action = m_toolbar->addAction(Theme::icon(":/icons/scissors.svg"), tr("Subset"));
-	m_subset_action->setToolTip(tr("Create a new dataset from the visible (filtered) rows"));
-	m_subset_action->setEnabled(false);
+	// Filter, then Clear and Subset (shown once there are filter rules): the same in the dataset and concordance views.
+	m_filter_actions.add(m_toolbar, this, tr("Create a new dataset from the visible (filtered) rows"));
+	m_filter_action = m_filter_actions.toggle;
+	m_clear_filter_action = m_filter_actions.clear;
+	m_subset_action = m_filter_actions.subset;
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -198,9 +194,8 @@ void DatasetView::setupUi()
 		m_filter_action->setChecked(true);
 	}
 
-	// ── Row count: a chip in the toolbar, before Analyze ──
-	m_count_label = new QLabel;
-	ToolbarKit::addChip(m_toolbar, m_count_label, analyze_action);
+	// ── Strip under the toolbar (and the filter bar): the row count, as in the concordance view ──
+	layout->addLayout(makeCountStrip(m_count_label));
 
 	// ── Table ──────────────────────────────────────────
 	m_table = new QTableView;
@@ -209,8 +204,7 @@ void DatasetView::setupUi()
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
 	m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-	m_table->setAlternatingRowColors(true);
-	m_table->verticalHeader()->setDefaultSectionSize(28);
+	setupDataTableView(m_table);  // lines between rows only, rows of 28 px, quiet row numbers
 	m_table->horizontalHeader()->setStretchLastSection(false);
 	m_table->setContextMenuPolicy(Qt::CustomContextMenu);
 	m_table->setSortingEnabled(false);
@@ -344,9 +338,8 @@ void DatasetView::setupUi()
 	connect(m_proxy, &DataFilterProxyModel::filterChanged, this, [this]() {
 		updateCountLabel();
 		bool has_rules = m_proxy->ruleCount() > 0;
-		m_clear_filter_action->setEnabled(has_rules);
 		bool is_filtered = has_rules && m_proxy->visibleRowCount() < m_model->rowCount();
-		m_subset_action->setEnabled(is_filtered);
+		m_filter_actions.update(has_rules, is_filtered);
 
 		// Sync filter rules to the document for project serialization.
 		Array<FilterRuleData> saved;
@@ -1602,10 +1595,9 @@ void DatasetView::onContextMenu(const QPoint &pos)
 
 	QMenu menu(this);
 
-	// Copy the cell's display value to the clipboard. Uses the display role
-	// so what's copied matches what the user sees.
+	// Copy the cell's value to the clipboard, in full (numbers may be shown rounded).
 	menu.addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [index]() {
-		auto text = index.data(Qt::DisplayRole).toString();
+		auto text = index.data(Qt::EditRole).toString();
 		QGuiApplication::clipboard()->setText(text);
 	});
 	menu.addSeparator();
@@ -1628,13 +1620,12 @@ void DatasetView::updateCountLabel()
 	auto ncols = m_ds->column_count();
 	auto visible = m_proxy->visibleRowCount();
 
-	if (visible < (int) total) {
-		m_count_label->setText(tr("Showing %1 of %2 row(s), %3 column(s)")
-			.arg(visible).arg((int) total).arg((int) ncols));
-	}
-	else {
-		m_count_label->setText(tr("%1 row(s), %2 column(s)").arg((int) total).arg((int) ncols));
-	}
+	QString columns = countText(ncols, tr("column"), tr("columns"));
+	if (visible < (int) total)
+		m_count_label->setText(tr("%1 of %2 · %3").arg(QLocale().toString(visible),
+		                                               countText(total, tr("row"), tr("rows")), columns));
+	else
+		m_count_label->setText(tr("%1 · %2").arg(countText(total, tr("row"), tr("rows")), columns));
 }
 
 int DatasetView::selectedRow() const

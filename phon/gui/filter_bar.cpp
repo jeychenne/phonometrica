@@ -21,9 +21,8 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QButtonGroup>
-#include <QFrame>
 #include <phon/gui/filter_bar.hpp>
+#include <phon/gui/theme/segmented_control.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -31,61 +30,78 @@ namespace phonometrica {
 FilterBar::FilterBar(DataFilterProxyModel *proxy, QWidget *parent) :
 	QWidget(parent), m_proxy(proxy)
 {
+	setObjectName(QStringLiteral("filterBar"));
+	setAttribute(Qt::WA_StyledBackground, true);
 	auto *layout = new QVBoxLayout(this);
-	layout->setContentsMargins(4, 4, 4, 4);
-	layout->setSpacing(3);
+	layout->setContentsMargins(12, 8, 12, 8);
+	layout->setSpacing(6);
+
+	// Shown while there are no rules.
+	m_empty = new QLabel(tr("No filter rules yet: add one to show only the rows that match it."));
+	m_empty->setWordWrap(true);
+	Theme::setTone(m_empty, TextTone::Hint);
+	layout->addWidget(m_empty);
 
 	m_strips_layout = new QVBoxLayout;
-	m_strips_layout->setSpacing(3);
+	m_strips_layout->setSpacing(6);
 	layout->addLayout(m_strips_layout);
 
-	// ── Bottom action row: Add rule | AND/OR | Add boolean column ──
+	// ── Bottom row: Add rule, then (with two rules or more) how they combine; Add boolean column on the right ──
 	auto *action_row = new QHBoxLayout;
 	action_row->setSpacing(8);
 
-	m_add_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")),
-	                               tr("Add filter rule"));
+	m_add_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/plus.svg")), tr("Add rule"));
+	m_add_button->setProperty("textToggle", true);
 	m_add_button->setFlat(true);
 	m_add_button->setCursor(Qt::PointingHandCursor);
 	action_row->addWidget(m_add_button);
 
-	// AND/OR radio buttons controlling how rules combine.
-	auto *logic_group = new QButtonGroup(this);
-	m_and_radio = new QRadioButton(tr("AND"));
-	m_or_radio  = new QRadioButton(tr("OR"));
-	m_and_radio->setToolTip(tr("A row passes if every rule matches"));
-	m_or_radio->setToolTip(tr("A row passes if any rule matches"));
-	m_and_radio->setChecked(true);  // default
-	logic_group->addButton(m_and_radio);
-	logic_group->addButton(m_or_radio);
-	action_row->addWidget(m_and_radio);
-	action_row->addWidget(m_or_radio);
-
-	// Visual separator between logic radios and the boolean-column button.
-	auto *sep = new QFrame;
-	sep->setFrameShape(QFrame::VLine);
-	sep->setFrameShadow(QFrame::Sunken);
-	action_row->addWidget(sep);
-
-	// "Add boolean column" button: generates a 0/1 column reflecting filter matches.
-	m_bool_column_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")),
-	                                       tr("Add boolean column"));
-	m_bool_column_button->setFlat(true);
-	m_bool_column_button->setCursor(Qt::PointingHandCursor);
-	m_bool_column_button->setToolTip(tr("Add a 0/1 column marking rows that match the current filter"));
-	action_row->addWidget(m_bool_column_button);
+	m_logic_box = new QWidget;
+	auto *logic_layout = new QHBoxLayout(m_logic_box);
+	logic_layout->setContentsMargins(8, 0, 0, 0);
+	logic_layout->setSpacing(6);
+	auto *logic_label = new QLabel(tr("Show rows that match"));
+	Theme::setTone(logic_label, TextTone::Hint);
+	logic_layout->addWidget(logic_label);
+	m_logic = new SegmentedControl;
+	m_logic->addSegment(QIcon(), tr("all rules"), tr("A row is shown if every rule matches"));
+	m_logic->addSegment(QIcon(), tr("any rule"), tr("A row is shown if at least one rule matches"));
+	m_logic->setCurrentIndex(0);
+	logic_layout->addWidget(m_logic);
+	action_row->addWidget(m_logic_box);
 
 	action_row->addStretch();
+
+	// "Add boolean column": a 0/1 column marking the rows the filter shows.
+	m_bool_column_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/import-columns.svg")),
+	                                       tr("Add as a column"));
+	m_bool_column_button->setFlat(true);
+	m_bool_column_button->setCursor(Qt::PointingHandCursor);
+	m_bool_column_button->setToolTip(tr("Add a 0/1 column marking the rows that match the current filter"));
+	action_row->addWidget(m_bool_column_button);
+
 	layout->addLayout(action_row);
 
 	// ── Connections ────────────────────────────────────
 	connect(m_add_button, &QPushButton::clicked, this, &FilterBar::appendStrip);
-
-	connect(m_and_radio, &QRadioButton::toggled, this, &FilterBar::onLogicRadioToggled);
-	connect(m_or_radio,  &QRadioButton::toggled, this, &FilterBar::onLogicRadioToggled);
-
+	connect(m_logic, &SegmentedControl::currentIndexChanged, this, &FilterBar::onLogicChanged);
 	connect(m_bool_column_button, &QPushButton::clicked,
 	        this, &FilterBar::addBooleanColumnRequested);
+
+	updateDecorations();
+}
+
+void FilterBar::updateDecorations()
+{
+	const bool any = logic() == FilterLogic::Or;
+	for (int i = 0; i < m_strips.size(); i++)
+	{
+		if (auto *prefix = m_strips[i].prefix)
+			prefix->setText(i == 0 ? tr("Where") : (any ? tr("or") : tr("and")));
+	}
+	m_logic_box->setVisible(m_strips.size() >= 2);
+	m_empty->setVisible(m_strips.isEmpty());
+	m_bool_column_button->setEnabled(!m_strips.isEmpty());
 }
 
 void FilterBar::setColumns(const QStringList &headers, ColumnTypeCallback isNumeric,
@@ -173,8 +189,9 @@ void FilterBar::rebuild()
 		});
 	}
 
-	// Sync radios to the proxy's logic (without emitting logicChanged).
+	// Sync the switch to the proxy's logic (without emitting logicChanged).
 	setLogic(m_proxy->logic());
+	updateDecorations();
 }
 
 FilterBar::RuleStrip FilterBar::createStrip(int ruleIndex)
@@ -185,7 +202,14 @@ FilterBar::RuleStrip FilterBar::createStrip(int ruleIndex)
 	strip.container = new QWidget;
 	auto *row = new QHBoxLayout(strip.container);
 	row->setContentsMargins(0, 0, 0, 0);
-	row->setSpacing(4);
+	row->setSpacing(6);
+
+	// "Where", "and", "or": set by updateDecorations().
+	strip.prefix = new QLabel;
+	Theme::setTone(strip.prefix, TextTone::Hint);
+	strip.prefix->setFixedWidth(QFontMetrics(strip.prefix->font()).horizontalAdvance(tr("Where")) + 8);
+	strip.prefix->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	row->addWidget(strip.prefix);
 
 	// Column selector.
 	strip.column_combo = new QComboBox;
@@ -215,7 +239,7 @@ FilterBar::RuleStrip FilterBar::createStrip(int ruleIndex)
 
 	// Remove button.
 	strip.remove_button = new QToolButton;
-	strip.remove_button->setIcon(Theme::icon(QStringLiteral(":/icons/circle-x.svg")));
+	strip.remove_button->setIcon(Theme::icon(QStringLiteral(":/icons/x.svg")));
 	strip.remove_button->setToolTip(tr("Remove this filter rule"));
 	strip.remove_button->setAutoRaise(true);
 	row->addWidget(strip.remove_button);
@@ -260,6 +284,7 @@ void FilterBar::appendStrip()
 		removeStrip(idx);
 	});
 
+	updateDecorations();
 	emit ruleCountChanged(m_strips.size());
 }
 
@@ -450,33 +475,21 @@ int FilterBar::opToIndex(FilterOp op, bool numeric) const
 
 void FilterBar::setLogic(FilterLogic logic)
 {
-	// Set the radios without emitting logicChanged (this is for view-
-	// driven restoration after loading the document).
-	m_and_radio->blockSignals(true);
-	m_or_radio->blockSignals(true);
-	if (logic == FilterLogic::Or) {
-		m_or_radio->setChecked(true);
-	}
-	else {
-		m_and_radio->setChecked(true);
-	}
-	m_and_radio->blockSignals(false);
-	m_or_radio->blockSignals(false);
+	// Set the switch without emitting logicChanged (this is for view-driven restoration after loading the document).
+	m_logic->blockSignals(true);
+	m_logic->setCurrentIndex(logic == FilterLogic::Or ? 1 : 0);
+	m_logic->blockSignals(false);
+	updateDecorations();
 }
 
 FilterLogic FilterBar::logic() const
 {
-	return m_or_radio->isChecked() ? FilterLogic::Or : FilterLogic::And;
+	return m_logic->currentIndex() == 1 ? FilterLogic::Or : FilterLogic::And;
 }
 
-void FilterBar::onLogicRadioToggled()
+void FilterBar::onLogicChanged(int)
 {
-	// QButtonGroup fires toggled() for both the newly-unchecked and the
-	// newly-checked radio; only act on the one that ended up checked to
-	// avoid double emission.
-	auto *sender_radio = qobject_cast<QRadioButton*>(sender());
-	if (!sender_radio || !sender_radio->isChecked()) return;
-
+	updateDecorations();
 	emit logicChanged(logic());
 }
 

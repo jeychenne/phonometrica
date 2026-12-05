@@ -449,6 +449,36 @@ Header (60 px logo, 26 px title, version as hint), then two columns of `settings
 projects** (up to 8: name, folder shortened to `~`, "Not found" in the warning tone; a cross on the right, shown on hover, removes an entry; empty state with a hint). A tip
 about Ctrl+K below. The page sits in a frameless scroll area so that it never narrows the side panels.
 
+### 7.10c Data tables (`data_table_display.cpp`, shared by the dataset and concordance views)
+
+- `ColumnDisplay` (one per model): learns each column's kind (numeric / text; from the dataset's types, from the
+  concordance's column roles, else by scanning) and shortens long decimals for display only (2–4 decimals by
+  magnitude). EditRole keeps the stored text, used for editing, filtering, sorting and copying; the tooltip shows the
+  full value. Concordance measurements, times and durations are left as the query formatted them.
+- `UnitHeaderView::KindRole` → a **#** / **Aa** badge before the name (`paintTypeBadge`, also used by the analysis
+  view's Columns panel); numeric cells use tabular figures and are right-aligned.
+- `setupDataTableView()`: no grid, a line under each row, quiet row numbers (`QTableView#dataTable`).
+- `countText()` ("1,409 rows · 18 columns", "148 of 2,164 matches") and `FilterActions` (Filter toggle; Clear and
+  Subset shown only once there are filter rules).
+
+- `FilterBar` (shared): `filterBar` panel (Chrome, a rule under it). Rules read as a sentence ("Where", then "and" /
+  "or" in the hint tone), an × to remove each; bottom row: Add rule, "Show rows that match [all rules | any rule]"
+  (a `SegmentedControl`, shown with two rules or more), "Add as a column" on the right; a hint without rules.
+- Concordance view: the strip under the toolbar (match count, active target) has 8 px under it. The table is in the
+  interface font; targets and contexts in `ipaFont()` (10% larger; targets bold when highlighted). `ConcordanceDelegate`
+  cuts the left context on its left and, in long layout (`MatchRole`, `MatchLevelRole`), blanks the match-level cells
+  repeated from the row above and draws a `BorderStrong` line above each match's first row. `fitColumns()` caps
+  columns at 320 px (contexts 300 px). Toolbar: Save Export | Play Stop Match▾ (Open in annotation, Bookmark) | …
+- Inspector, Selection tab, for a concordance: `MatchPanel` (`conc/match_panel.cpp`) above the column summary, fed by
+  `ConcordanceView::currentMatch()` and refreshed on `currentMatchChanged()`: "Match n of N · point p of P", the
+  active target (glyph box when ≤ 3 characters), file (elided), times and layer, the context with the target in
+  `AccentInk`, other targets, the row's measurements and durations, and Play / Open / bookmark buttons.
+- Inspector, Selection tab, for a view whose `View::dataTableView()` is not null (dataset, concordance):
+  `ColumnSummary` (`column_summary.cpp`) summarizes the current column over the rows shown, reading only the table
+  view's model (EditRole values; header roles for name, unit, `KindRole` and `ColumnOriginRole`): type badge, name,
+  unit, formula of a computed column; Values / Missing cards; statistics and a histogram (numeric) or level bars
+  (text, up to 8); a card for the selected rows when there are several. Refreshed 120 ms after a change.
+
 ### 7.11 Plots and analysis views (`plot_widget.cpp`, `analysis_view.cpp`)
 
 The plot background follows `Surface`, axes `BorderStrong`, grid `Grid`, text `Text2`/`Text3`. Categorical
@@ -539,12 +569,44 @@ more than 8 columns. Columns used in the formula: semibold name and an `AccentIn
 ### 7.12 Script editor and syntax highlighting
 
 `phon_lexer.cpp` gets one colour set per theme (keywords, strings, numbers, comments, functions) defined
-next to the tokens. The QScintilla background, caret line, selection and margins use `Surface`,
-`Raised`, `AccentSoft` and `AlternateBase`/`PlaceholderText`. The text starts 6 px below the toolbar (viewport margin;
-the strip above the first line is painted like the gutter and the page).
+next to the tokens. The QScintilla background is `Surface` and the selection the accent blended into it. The current
+line is a translucent veil of `Text` (alpha 10 light, 14 dark), so that the mark of a failed run shows through it. The
+text starts 6 px below the toolbar (viewport margin; the strip above the first line is painted like the gutter and the
+page).
 
-The toolbar's Run button is the small accent circle of the concordance view's Play button. While a script runs it
-becomes a Stop button (filled square); Escape also stops the script. The script still runs on the GUI
+**Gutter.** Margin 0 is a plain `Chrome` margin (`SC_MARGIN_COLOUR`) whose numbers `ScriptEditor::paintEvent` draws
+over Scintilla's paint: `Text3`, the current line's `Text2`, a failed run's line `Error` and bold with a 3 px `Error`
+bar on its left. Scintilla's number margin cannot style one number. 10 px of padding on both sides of the numbers (at
+least 3 digits wide), then margin 1, a 1 px `Border` line, then 8 px (`SCI_SETMARGINLEFT`) before the text. No margin
+shows markers: the failed-run marker is `SC_MARK_BACKGROUND` (12 % `Error` over `Surface` light, 20 % dark), which
+Scintilla only draws for markers no margin displays. It follows the line through edits, has the error message as
+tooltip, and is cleared by the next run or an edit of the line. The horizontal scroll bar only shows when a line is
+wider than the editor (scroll-width tracking).
+
+**Toolbar.** Save; **Edit ▾** (Indent, Unindent, Comment out, Uncomment); **View ▾** (Auto-completion and call tips,
+Highlight syntax errors: checkable; View bytecode...); spacer; **Run** as the primary button (`addPrimary`; action
+text "Run script", icon text "Run"); Help.
+
+**Status strip** (`scriptStatus`: `Chrome`, top `Border`) at the bottom, under the search bar: "Ln 12, Col 8" (mono
+11.5, hint; tabs expanded; "· 3 lines, 42 selected" with a selection) on the left; on the right how the last run ended:
+"Running…" (hint), "Finished in 0.42 s" (success), "Stopped at line 12" (warning), "Error at line 15" / "Error in
+another file", "Syntax error at line 3" / "Syntax error in another file" (error). A `SyntaxError` names its source in
+its message (`File "<name>" at line <n>`): when that is this script, its line is marked and the token underlined; the
+console gets an "at <file>:<line>" link row. The tooltip holds the message and the time of the run; with a line, the label is a link to it.
+
+**Call tips and completion list.** Scintilla's call tip (a bevelled box that cannot be styled) is replaced:
+`ScriptEditor::callTip()` (virtual; QScintilla calls it when '(' is typed) finds the call the caret is in, asks the
+`QsciAPIs` for its signatures and shows them in `QLabel#callTip` (a `Qt::ToolTip` window, code font, styled like
+`QToolTip`), one per line, the current argument in `AccentInk`. It follows the caret (argument, position) and hides
+outside the call, on Escape, on focus loss and when hints are turned off. The completion list (`QsciSciListBox`) gets
+the same box, items with 2 px 8 px padding and an `AccentSoft` rounded selection.
+
+**Console traces.** Each "at file:line in function" row is an anchor (`phon-line:<line>:<file>`, underlined); clicking
+it emits `Console::locationActivated`, and the main window shows the line in the script view of that file (opening it
+if needed). Frames of an unsaved script carry `ScriptView::runKey()` ("untitled:<id>") and its name instead of
+`<inline>`; code typed in the console is not linked.
+
+While a script runs, Run becomes a Stop button (filled square); Escape also stops the script. The script still runs on the GUI
 thread, but the interpreter calls a yield hook (`Runtime::set_yield_hook`) about every 50 ms at loop iterations: the
 window repaints, `print` output appears as it comes, and Stop calls `Runtime::request_interrupt()`, which ends the
 run with an `[Interrupt]` error ("Script stopped at line N." in the Output panel). Variables set before the stop

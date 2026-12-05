@@ -46,8 +46,13 @@
 #include <algorithm>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLocale>
+#include <QStyledItemDelegate>
+#include <QPainter>
+#include <functional>
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/unit_header_view.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/conc/concordance_commands.hpp>
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/conc/import_columns_dialog.hpp>
@@ -85,6 +90,63 @@ namespace phonometrica {
 //   • Click header c      → selectWholeColumn sets current to (0, c) → same
 // so both interactions produce the same "this is the active column" cue.
 namespace {
+
+// How the cells of a concordance are drawn: a left context is cut off on its left, so that the words next to the
+// target stay visible; in long layout, the cells that are the same on every row of a match (file, times, context...)
+// are shown on its first row only, and a stronger line separates the matches.
+class ConcordanceDelegate : public QStyledItemDelegate
+{
+public:
+
+	ConcordanceDelegate(std::function<bool(int)> left_context, QObject *parent) :
+		QStyledItemDelegate(parent), m_left_context(std::move(left_context)) {}
+
+protected:
+
+	void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+	{
+		QStyledItemDelegate::initStyleOption(option, index);
+		if (m_left_context && m_left_context(index.column()))
+			option->textElideMode = Qt::ElideLeft;
+		if (repeatsAbove(index))
+			option->text.clear();
+	}
+
+	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+	{
+		QStyledItemDelegate::paint(painter, option, index);
+		if (startsMatch(index))
+		{
+			painter->save();
+			painter->setPen(QPen(Theme::color(ThemeRole::BorderStrong), 1));
+			painter->drawLine(QPointF(option.rect.left(), option.rect.top() + 0.5),
+			                  QPointF(option.rect.right() + 1, option.rect.top() + 0.5));
+			painter->restore();
+		}
+	}
+
+private:
+
+	// The row above (in the order shown) belongs to the same match, and the cell is the same for the whole match.
+	static bool repeatsAbove(const QModelIndex &index)
+	{
+		int match = index.data(ConcordanceModel::MatchRole).toInt();
+		if (match < 0 || index.row() == 0 || !index.data(ConcordanceModel::MatchLevelRole).toBool())
+			return false;
+		return index.sibling(index.row() - 1, index.column()).data(ConcordanceModel::MatchRole).toInt() == match;
+	}
+
+	// First row of a match (other than the first row of the table), in long layout.
+	static bool startsMatch(const QModelIndex &index)
+	{
+		int match = index.data(ConcordanceModel::MatchRole).toInt();
+		if (match < 0 || index.row() == 0)
+			return false;
+		return index.sibling(index.row() - 1, index.column()).data(ConcordanceModel::MatchRole).toInt() != match;
+	}
+
+	std::function<bool(int)> m_left_context;
+};
 
 class ConcHeaderView : public UnitHeaderView
 {
@@ -198,13 +260,15 @@ void ConcordanceView::setupUi()
 	auto *stop_action = m_toolbar->addAction(Theme::icon(":/icons/square.svg"), tr("Stop"));
 	stop_action->setToolTip(tr("Stop playback (Esc)"));
 
-	// -- Navigation --
-	auto *view_action = m_toolbar->addAction(Theme::icon(":/icons/external-link.svg"), tr("Open in annotation"));
+	// -- The selected match: open it in its annotation, bookmark it (a menu, after the transport) --
+	auto *match_menu = new QMenu(this);
+	match_menu->setToolTipsVisible(true);
+	auto *view_action = match_menu->addAction(Theme::icon(":/icons/external-link.svg"), tr("Open in annotation"));
 	view_action->setToolTip(tr("Open match in annotation (Ctrl+Return)"));
-
-	// -- Editing --
-	auto *bookmark_action = m_toolbar->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
+	auto *bookmark_action = match_menu->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
 	bookmark_action->setToolTip(tr("Bookmark selected match"));
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/file-search-corner.svg"), tr("Match"),
+	                          tr("Open the selected match in its annotation, or bookmark it"), match_menu);
 
 	auto *del_action = edit_menu->addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete selected rows"));
 	del_action->setToolTip(tr("Delete selected row(s)"));
@@ -249,18 +313,11 @@ void ConcordanceView::setupUi()
 	ToolbarKit::addGap(m_toolbar);
 
 	// -- Filter / Subset --
-	m_filter_action = new QAction(Theme::icon(":/icons/filter.svg"), tr("Filter"), this);
-	m_filter_action->setToolTip(tr("Show/hide the filter bar"));
-	m_filter_action->setCheckable(true);
-	ToolbarKit::addTextToggle(m_toolbar, m_filter_action);
-
-	m_clear_filter_action = m_toolbar->addAction(Theme::icon(":/icons/filter-x.svg"), tr("Clear filters"));
-	m_clear_filter_action->setToolTip(tr("Remove all filter rules"));
-	m_clear_filter_action->setEnabled(false);
-
-	m_subset_action = m_toolbar->addAction(Theme::icon(":/icons/scissors.svg"), tr("Subset"));
-	m_subset_action->setToolTip(tr("Create a new concordance from the visible (filtered) rows"));
-	m_subset_action->setEnabled(false);
+	// Filter, then Clear and Subset (shown once there are filter rules): the same in the dataset and concordance views.
+	m_filter_actions.add(m_toolbar, this, tr("Create a new concordance from the visible (filtered) rows"));
+	m_filter_action = m_filter_actions.toggle;
+	m_clear_filter_action = m_filter_actions.clear;
+	m_subset_action = m_filter_actions.subset;
 
 	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
@@ -475,7 +532,7 @@ void ConcordanceView::setupUi()
 	if (auto *project = Project::get()) {
 		m_project_update_conn = project->notify_update.connect([this]() {
 			m_model->refreshAll();
-			m_table->resizeColumnsToContents();
+			fitColumns();
 		});
 	}
 
@@ -524,13 +581,12 @@ void ConcordanceView::setupUi()
 	}
 
 	// ── Strip under the toolbar: match count (a chip) on the left, active target on the right ──
-	auto *info_row = new QHBoxLayout;
-	m_count_label = new QLabel;
-	ToolbarKit::styleChip(m_count_label);
-	info_row->addWidget(m_count_label);
-	info_row->addStretch();
+	// The same strip as in the dataset view, with the active target on its right.
+	auto *info_row = makeCountStrip(m_count_label);
 
-	info_row->addWidget(new QLabel(tr("Active target:")));
+	auto *target_label = new QLabel(tr("Active target"));
+	Theme::setTone(target_label, TextTone::Hint);
+	info_row->addWidget(target_label);
 	m_target_spin = new QSpinBox;
 	m_target_spin->setRange(1, m_conc->target_count());
 	m_target_spin->setEnabled(m_conc->target_count() > 1);
@@ -554,8 +610,7 @@ void ConcordanceView::setupUi()
 	// Allow double-click editing on editable cells (measurement columns).
 	// The model's flags() method controls which cells are actually editable.
 	m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-	m_table->setAlternatingRowColors(true);
-	m_table->verticalHeader()->setDefaultSectionSize(28);
+	setupDataTableView(m_table);  // lines between rows only, rows of 28 px, quiet row numbers
 
 	// Install our column-aware header so the current-focus column is highlighted.
 	// Must happen before any per-header configuration below.
@@ -588,13 +643,21 @@ void ConcordanceView::setupUi()
 		[hdr](const QModelIndex &current, const QModelIndex &) {
 			hdr->setCurrentColumn(current.isValid() ? current.column() : -1);
 		});
+	// The inspector's match panel follows the current row, the values and the active target.
+	connect(m_table->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
+		[this](const QModelIndex &, const QModelIndex &) { emit currentMatchChanged(); });
+	connect(m_model, &QAbstractItemModel::dataChanged, this, &ConcordanceView::currentMatchChanged);
+	connect(m_model, &QAbstractItemModel::modelReset, this, &ConcordanceView::currentMatchChanged);
+	connect(m_model, &QAbstractItemModel::layoutChanged, this, &ConcordanceView::currentMatchChanged);
+	connect(m_target_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, &ConcordanceView::currentMatchChanged);
 	connect(m_table, &QAbstractItemView::clicked, this,
 		[hdr](const QModelIndex &index) {
 			hdr->setCurrentColumn(index.isValid() ? index.column() : -1);
 		});
 
-	// Monospace font for the table body.
-	m_table->setFont(defaultMonoFont());
+	// The table is in the interface font; the model gives the text of the matches (targets and contexts) the font of
+	// the annotations.
+	m_table->setItemDelegate(new ConcordanceDelegate([this](int col) { return m_conc->is_left_context(col); }, m_table));
 
 	// Hover-tracking for the editable-cell cursor hint. With mouse tracking on,
 	// MouseMove events reach the viewport even when no button is held down; the
@@ -612,7 +675,7 @@ void ConcordanceView::setupUi()
 	// and e.g. the Down-arrow empty-state shortcut doesn't see any events.
 	setFocusProxy(m_table);
 
-	m_table->resizeColumnsToContents();
+	fitColumns();
 
 	layout->addWidget(m_table, 1);
 
@@ -757,7 +820,7 @@ void ConcordanceView::setupUi()
 
 				m_conc->remove_aux_column(aux_idx);
 				m_model->refreshAll();
-				m_table->resizeColumnsToContents();
+				fitColumns();
 				updateColumnVisibility();
 				setupFilterBar();
 				updateCountLabel();
@@ -827,7 +890,7 @@ void ConcordanceView::setupUi()
 				// Refresh the view so the newly-appended aux columns become visible. Mirrors the
 				// refresh sequence used after remove_aux_column above.
 				m_model->refreshAll();
-				m_table->resizeColumnsToContents();
+				fitColumns();
 				updateColumnVisibility();
 				setupFilterBar();
 				updateCountLabel();
@@ -863,7 +926,7 @@ void ConcordanceView::setupUi()
 				if (dlg.exec() == QDialog::Accepted) {
 					// Apply was clicked and succeeded inside the dialog; refresh the view.
 					m_model->refreshAll();
-					m_table->resizeColumnsToContents();
+					fitColumns();
 					updateColumnVisibility();
 					setupFilterBar();
 					updateCountLabel();
@@ -890,9 +953,8 @@ void ConcordanceView::setupUi()
 	connect(m_proxy, &DataFilterProxyModel::filterChanged, this, [this]() {
 		updateCountLabel();
 		bool has_rules = m_proxy->ruleCount() > 0;
-		m_clear_filter_action->setEnabled(has_rules);
 		bool is_filtered = has_rules && m_proxy->visibleRowCount() < m_model->rowCount();
-		m_subset_action->setEnabled(is_filtered);
+		m_filter_actions.update(has_rules, is_filtered);
 
 		// Sync filter rules to the document for project serialization.
 		Array<FilterRuleData> saved;
@@ -1057,11 +1119,16 @@ void ConcordanceView::onBookmark()
 {
 	int row = selectedRow();
 	if (row < 0) return;
+	bookmarkRow(mapToSourceRow(row));
+}
 
-	int src = mapToSourceRow(row);
+void ConcordanceView::bookmarkRow(int src)
+{
+	if (src < 0 || src >= (int) m_conc->row_count()) return;
 	auto &match = m_conc->get_match(src);
 	int target = m_target_spin->value(); // QueryMatch target indices are 1-based
-	auto context = m_conc->get_context(src);
+	// Contexts are stored per match: in long layout, a row is one point of a match.
+	auto context = m_conc->get_context(m_conc->is_long_layout() ? m_conc->match_for_row(src) : src);
 
 	// Default title is the match value; the user can edit it in the dialog.
 	String match_value = match.get_value(target);
@@ -1702,7 +1769,7 @@ void ConcordanceView::onToggleLayout(bool long_format)
 	m_model->refreshAll();
 	updateCountLabel();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 }
 
 
@@ -1711,7 +1778,7 @@ void ConcordanceView::onToggleMeasurementTime(bool checked)
 	m_conc->set_has_time(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1722,7 +1789,7 @@ void ConcordanceView::onToggleErb(bool checked)
 	m_conc->set_has_erb(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1731,7 +1798,7 @@ void ConcordanceView::onToggleBark(bool checked)
 	m_conc->set_has_bark(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1747,7 +1814,7 @@ void ConcordanceView::onToggleParamValues(bool checked)
 	}
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1758,7 +1825,7 @@ void ConcordanceView::onTogglePitchSemitones(bool checked)
 	m_conc->set_has_semitones(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1767,7 +1834,7 @@ void ConcordanceView::onTogglePitchErb(bool checked)
 	m_conc->set_has_pitch_erb(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1778,7 +1845,7 @@ void ConcordanceView::onToggleAuxPitchSemitones(bool checked)
 	m_conc->set_aux_pitch_semitones(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1787,7 +1854,7 @@ void ConcordanceView::onToggleAuxPitchErb(bool checked)
 	m_conc->set_aux_pitch_erb(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1796,7 +1863,7 @@ void ConcordanceView::onToggleAuxFormantErb(bool checked)
 	m_conc->set_aux_formant_erb(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1805,7 +1872,7 @@ void ConcordanceView::onToggleAuxFormantBark(bool checked)
 	m_conc->set_aux_formant_bark(checked);
 	m_model->refreshAll();
 	updateColumnVisibility();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	emit titleChanged(label());
 }
 
@@ -1855,7 +1922,7 @@ void ConcordanceView::onRecodeColumn(int section)
 
 		m_conc->add_text_column(String(new_col_name.toUtf8().constData()), new_values);
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -1946,7 +2013,7 @@ void ConcordanceView::onTransformColumn(int section)
 			}
 		}
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -2005,7 +2072,7 @@ void ConcordanceView::onConvertToText(int section)
 
 		m_conc->add_text_column(String(new_col_name.toUtf8().constData()), result);
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -2130,11 +2197,11 @@ void ConcordanceView::onContextMenu(const QPoint &pos)
 
 	QMenu menu(this);
 
-	// Copy the cell's display value to the clipboard. Uses the display role
-	// so what's copied matches what the user sees (e.g. native-scale F1/F2
-	// rather than the stored Hz when ERB/Bark is toggled on).
+	// Copy the cell's value to the clipboard, in full (numbers may be shown rounded). The edit role gives the cell as
+	// the concordance writes it, so the copy matches the scale on screen (e.g. native-scale F1/F2 rather than the
+	// stored Hz when ERB/Bark is toggled on).
 	menu.addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [this, index]() {
-		auto text = index.data(Qt::DisplayRole).toString();
+		auto text = index.data(Qt::EditRole).toString();
 		QGuiApplication::clipboard()->setText(text);
 	});
 	menu.addSeparator();
@@ -2190,41 +2257,44 @@ void ConcordanceView::updateCountLabel()
 {
 	auto total = m_conc->row_count();
 	auto visible = m_proxy->visibleRowCount();
+	auto rows = [this](qint64 n) { return countText(n, tr("row"), tr("rows")); };
+	auto matches = [this](qint64 n) { return countText(n, tr("match"), tr("matches")); };
+	// "148 of 1,409 rows" when a filter hides some.
+	auto shown = [&](const QString &all) {
+		return visible < (int) total ? tr("%1 of %2").arg(QLocale().toString(visible), all) : all;
+	};
 
 	if (m_conc->is_long_layout() && m_conc->is_step_series())
 	{
-		auto nmatches = (int) m_conc->match_count();
+		auto nmatches = (qint64) m_conc->match_count();
 		auto step_ms = m_conc->measurement_step() * 1000.0;
-		if (visible < (int) total) {
-			m_count_label->setText(tr("Showing %1 of %2 row(s) (%3 match(es), one point every %4 ms)")
-				.arg(visible).arg((int) total).arg(nmatches).arg(step_ms));
-		}
-		else {
-			m_count_label->setText(tr("%1 match(es), one point every %2 ms = %3 row(s)")
-				.arg(nmatches).arg(step_ms).arg((int) total));
-		}
+		m_count_label->setText(tr("%1 · %2, one point every %3 ms")
+			.arg(shown(rows(total)), matches(nmatches)).arg(step_ms));
 	}
 	else if (m_conc->layout() == Concordance::Layout::Long && m_conc->has_measurement_data())
 	{
-		auto npoints = (int) m_conc->measurement_points().size();
-		auto nmatches = total / npoints;
-		if (visible < (int) total) {
-			m_count_label->setText(tr("Showing %1 of %2 row(s) (%3 match(es) \u00d7 %4 point(s))")
-				.arg(visible).arg((int) total).arg((int) nmatches).arg(npoints));
-		}
-		else {
-			m_count_label->setText(tr("%1 match(es) \u00d7 %2 point(s) = %3 row(s)")
-				.arg((int) nmatches).arg(npoints).arg((int) total));
-		}
+		auto npoints = (qint64) m_conc->measurement_points().size();
+		auto nmatches = npoints > 0 ? total / npoints : total;
+		m_count_label->setText(tr("%1 · %2 × %3")
+			.arg(shown(rows(total)), matches(nmatches), countText(npoints, tr("point"), tr("points"))));
 	}
 	else
 	{
-		if (visible < (int) total) {
-			m_count_label->setText(tr("Showing %1 of %2 match(es)").arg(visible).arg((int) total));
-		}
-		else {
-			m_count_label->setText(tr("%1 match(es)").arg((int) total));
-		}
+		m_count_label->setText(shown(matches(total)));
+	}
+}
+
+void ConcordanceView::fitColumns()
+{
+	m_table->resizeColumnsToContents();
+	// No column takes more than its share at first (the user can still widen it): contexts are narrower, so that the
+	// target between them stays in view.
+	for (int col = 0; col < m_table->model()->columnCount(); col++)
+	{
+		bool context = m_conc->is_left_context(col) || m_conc->is_right_context(col);
+		int limit = context ? MAX_CONTEXT_WIDTH : MAX_COLUMN_WIDTH;
+		if (m_table->columnWidth(col) > limit)
+			m_table->setColumnWidth(col, limit);
 	}
 }
 
@@ -2275,6 +2345,82 @@ void ConcordanceView::viewMatch(int row)
 	auto end = match.get_end_time(target);
 
 	emit openAnnotation(match.annotation(), layer, start, end, m_open_in_split);
+}
+
+int ConcordanceView::currentSourceRow() const
+{
+	auto index = m_table->currentIndex();
+	return index.isValid() ? mapToSourceRow(index.row()) : -1;
+}
+
+bool ConcordanceView::currentMatch(MatchSummary &summary) const
+{
+	int src = currentSourceRow();
+	if (src < 0 || src >= (int) m_conc->row_count())
+		return false;
+
+	auto &match = m_conc->get_match(src);
+	const bool long_layout = m_conc->is_long_layout();
+	summary = MatchSummary();
+	summary.match = long_layout ? int(m_conc->match_for_row(src)) : src;
+	summary.match_count = int(m_conc->match_count());
+	if (long_layout)
+	{
+		int first = int(m_conc->first_row_for_match(summary.match));
+		summary.point = src - first;
+		int next = summary.match + 1 < summary.match_count ? int(m_conc->first_row_for_match(summary.match + 1))
+		                                                    : int(m_conc->row_count());
+		summary.point_count = next - first;
+	}
+
+	auto qs = [](const String &s) { return QString::fromUtf8(s.data(), int(s.size())); };
+	const int ntargets = int(m_conc->target_count());
+	summary.active_target = std::clamp(m_target_spin->value(), 1, std::max(1, ntargets));
+	for (int t = 1; t <= ntargets; t++)
+		summary.targets << qs(match.get_value(t));
+	summary.layer = match.get_layer(summary.active_target);
+	summary.start = match.get_start_time(summary.active_target);
+	summary.end = match.get_end_time(summary.active_target);
+
+	auto &annot = match.annotation();
+	summary.file = qs(annot->browser_label());
+	summary.file_path = qs(annot->path());
+	summary.has_sound = annot->has_sound();
+	auto context = m_conc->get_context(summary.match);
+	summary.left_context = qs(context.first).trimmed();
+	summary.right_context = qs(context.second).trimmed();
+
+	// The measurements of this row (as shown in the table: a point's values in long layout), and durations.
+	for (int col = 0; col < m_model->columnCount(); col++)
+	{
+		if (m_table->isColumnHidden(col))
+			continue;
+		if (!m_conc->is_measurement_column(col) && !m_conc->is_duration_column(col))
+			continue;
+		MatchSummary::Value value;
+		value.name = m_model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString();
+		value.unit = m_model->headerData(col, Qt::Horizontal, UnitHeaderView::UnitRole).toString();
+		value.text = m_model->data(m_model->index(src, col), Qt::DisplayRole).toString();
+		summary.values << value;
+	}
+	return true;
+}
+
+void ConcordanceView::playCurrentMatch()
+{
+	int src = currentSourceRow();
+	if (src >= 0) playMatch(src);
+}
+
+void ConcordanceView::viewCurrentMatch()
+{
+	int src = currentSourceRow();
+	if (src >= 0) viewMatch(src);
+}
+
+void ConcordanceView::bookmarkCurrentMatch()
+{
+	bookmarkRow(currentSourceRow());
 }
 
 int ConcordanceView::selectedRow() const
@@ -2518,7 +2664,7 @@ void ConcordanceView::onAddMetricColumn()
 		// Add as a new auxiliary column.
 		m_conc->add_numeric_column(String(col_name.toUtf8().constData()), result);
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -2640,7 +2786,7 @@ void ConcordanceView::onAddBooleanColumn()
 	{
 		m_conc->add_numeric_column(String(col_name.toUtf8().constData()), flags);
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -2810,7 +2956,7 @@ void ConcordanceView::onNormalizeVowels()
 		}
 
 		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
+		fitColumns();
 		updateColumnVisibility();
 		setupFilterBar();
 		updateCountLabel();
@@ -2875,7 +3021,7 @@ void ConcordanceView::syncPropertyColumns()
 void ConcordanceView::refreshAfterStructuralChange()
 {
 	m_model->refreshAll();
-	m_table->resizeColumnsToContents();
+	fitColumns();
 	updateColumnVisibility();
 	setupFilterBar();
 	updateCountLabel();

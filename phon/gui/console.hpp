@@ -58,7 +58,12 @@ public:
 	// Entries are displayed innermost-first (the throw site is the topmost
 	// line of the trace block); empty traces produce no output. Intended to be
 	// called between `showError(e.what())` and `addPrompt()`.
-	void showTrace(const std::vector<TraceEntry> &trace);
+	//
+	// Each row is a link to its line (see locationActivated). Frames of an in-memory chunk (empty file) are only linked
+	// when `buffer_key` is given: a script view passes the key of its unsaved text, and `buffer_label` (its name) is
+	// shown instead of "<inline>". Code typed in the console has no key, and its rows are plain text.
+	void showTrace(const std::vector<TraceEntry> &trace, const QString &buffer_key = {},
+	               const QString &buffer_label = {});
 
 	// Display a new prompt at the current position.
 	void addPrompt();
@@ -80,12 +85,17 @@ signals:
 	// Emitted after code is executed (so the UI can refresh if needed).
 	void codeExecuted();
 
+	// A line of a trace was clicked: `file` is a script's path, or the key of an unsaved script view (see showTrace);
+	// `line` is 1-based.
+	void locationActivated(const QString &file, int line);
+
 protected:
 
 	void keyPressEvent(QKeyEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
+	void mouseMoveEvent(QMouseEvent *e) override;
 
 	// Pasted or dropped text always goes into the input, after the prompt.
 	void insertFromMimeData(const QMimeData *source) override;
@@ -109,6 +119,10 @@ private:
 	void keepCursorInInput();
 
 	bool m_mouse_down = false;
+
+	// The trace link under the mouse when the button was pressed: a click (press and release on the same link, with
+	// no text selected) activates it.
+	QString m_pressed_link;
 
 	// Append text at the end (used by the print callback).
 	void appendOutput(const QString &text);
