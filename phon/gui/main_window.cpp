@@ -797,7 +797,7 @@ void MainWindow::showCommandPalette()
 void MainWindow::createPanelToggles()
 {
 	// Right end of the menu bar: command palette field, record button and three buttons that show or hide the side
-	// panels (SPEC-ui-theme.md, §7.1).
+	// panels.
 	// With a native menu bar (macOS) corner widgets are not shown; the Window menu has the same entries.
 	auto *corner = new QWidget(this);
 	auto *layout = new QHBoxLayout(corner);

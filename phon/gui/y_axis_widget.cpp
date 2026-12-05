@@ -34,7 +34,7 @@
 
 namespace phonometrica {
 
-// Width of the gutter on the left of the signal views (SPEC-ui-theme.md, §7.5).
+// Width of the gutter on the left of the signal views.
 static constexpr int Y_AXIS_WIDTH = 132;
 static constexpr int PAD = 8;
 

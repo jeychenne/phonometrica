@@ -16,8 +16,8 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: named colour tokens for the dark and light themes. Every colour used by the user interface is looked up    *
- * here through a ThemeRole; no widget, stylesheet or painter should use a colour literal. See SPEC-ui-theme.md,       *
- * section 3.                                                                                                          *
+ * here through a ThemeRole; no widget, stylesheet or painter should use a colour literal. See README.md in this       *
+ * folder, section 3.                                                                                                  *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

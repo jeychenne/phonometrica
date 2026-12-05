@@ -15,9 +15,9 @@
  *                                                                                                                     *
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: building blocks shared by the views' toolbars: labelled menu buttons (Edit, Display...), text toggles        *
- * (Filter), the primary button (Analyze), the count chip and gaps. Their look comes from the stylesheet. See SPEC-ui- *
- * theme.md, section 7.4.                                                                                              *
+ * Purpose: building blocks shared by the views' toolbars: labelled menu buttons (Edit, Display...), text toggles      *
+ * (Filter), the primary button (Analyze), the count chip and gaps. Their look comes from the stylesheet. See          *
+ * README.md in this folder, section 7.                                                                                *
  *                                                                                                                     *
  **********************************************************************************************************************/
 
@@ -36,7 +36,7 @@ namespace phonometrica {
 
 struct ToolbarKit
 {
-	// Height of every view's toolbar (SPEC-ui-theme.md, §8).
+	// Height of every view's toolbar (README.md in this folder, section 8).
 	static constexpr int ViewToolbarHeight = 52;
 
 	// Common setup of a view's main toolbar: fixed height, icon size, not movable. Groups of buttons are separated

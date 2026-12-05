@@ -16,7 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: segmented control: a row of mutually exclusive buttons in a rounded track, used for modes such as the      *
- * annotation edit tool (Select / Anchor / Erase). See SPEC-ui-theme.md, section 7.4.                                  *
+ * annotation edit tool (Select / Anchor / Erase).                                                                     *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

@@ -25,7 +25,7 @@ namespace phonometrica {
 
 namespace {
 
-// ${Name} is replaced by the token's colour, ${assets} by the icon directory. Sizes follow SPEC-ui-theme.md, §6 and §8.
+// ${Name} is replaced by the token's colour, ${assets} by the icon directory. Sizes follow README.md in this folder, section 8.
 //
 // Never put min-width/min-height (or max-*) on a widget selector here: Qt applies them with setMinimumSize() when the
 // widget is polished, which overrides setFixedSize() in the code and lets layouts squash fixed-size widgets (this hid

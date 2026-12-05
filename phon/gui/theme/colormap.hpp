@@ -16,7 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: colour maps for spectrograms, as 256-entry lookup tables indexed by normalised level (0 = floor of the     *
- * dynamic range, 255 = maximum). See SPEC-ui-theme.md, section 3.4.                                                   *
+ * dynamic range, 255 = maximum).                                                                                      *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

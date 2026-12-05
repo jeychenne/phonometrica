@@ -16,8 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: title bar for dock widgets: the dock's name in small capitals, optional extra widgets (buttons, tabs) and  *
- * a button that hides the panel. Dragging and double-clicking still move or float the dock. See SPEC-ui-theme.md,     *
- * section 7.                                                                                                          *
+ * a button that hides the panel. Dragging and double-clicking still move or float the dock.                           *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

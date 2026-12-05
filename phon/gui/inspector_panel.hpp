@@ -16,8 +16,8 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: the inspector, in the right dock. Three tabs: Selection (the selected event or time span of a sound or     *
- * annotation view, its label, live measurements), File (the former information panel) and Signal (spectrogram,        *
- * pitch, formant and intensity settings, applied live). See SPEC-ui-theme.md, section 10.1.                           *
+ * annotation view, its label, live measurements), File (the former information panel) and Signal (spectrogram, pitch, *
+ * formant and intensity settings, applied live).                                                                      *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

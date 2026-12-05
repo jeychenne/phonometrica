@@ -17,7 +17,7 @@
  *                                                                                                                     *
  * Purpose: A scrolling, painted report made of blocks (heading, chips, tiles, tables with forest plots, bars...), in  *
  *          the interface's theme. Used by the analysis view to present model summaries and comparisons in a more      *
- *          readable form than R-style text (SPEC-ui-theme.md, §7.11).                                                 *
+ *          readable form than R-style text.                                                                           *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that GUI code takes its colours from the theme (SPEC-ui-theme.md, sections 9 and 12).
+"""Check that GUI code takes its colours from the theme (phon/gui/theme/README.md, section 9).
 
 Fails when:
   * setStyleSheet() is called outside phon/gui/theme/ (variants go in the generated stylesheet instead);

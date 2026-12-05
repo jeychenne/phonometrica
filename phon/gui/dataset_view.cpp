@@ -75,7 +75,7 @@ void DatasetView::setupUi()
 	m_toolbar = new QToolBar;
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
-	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
+	// Layout (like the sound and annotation views; see phon/gui/theme/README.md, section 7):
 	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· Analyze  ?   (the row count is in the strip
 	//   under the toolbar)
 	// -- File operations (Save always first) --

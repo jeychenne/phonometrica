@@ -16,7 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: colours of statistical plots (PlotWidget). The light palette is the one exported figures use; the dark one *
- * is used on screen in the dark theme. See SPEC-ui-theme.md, section 7.11.                                            *
+ * is used on screen in the dark theme.                                                                                *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

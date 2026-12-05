@@ -399,7 +399,7 @@ void SoundView::setupUi()
 
 void SoundView::createToolBar()
 {
-	// Layout (SPEC-ui-theme.md, §7.4):
+	// Layout:
 	//   transport | time readout | navigation and zoom | [edit tools] ··· Display ▾  Measure ▾ | [annotation] | ⋯  ?
 	m_toolbar = new QToolBar(this);
 	ToolbarKit::setupViewToolbar(m_toolbar);

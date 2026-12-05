@@ -16,7 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: application theme (dark or light). Applies the style, palette, stylesheet and fonts, and gives every       *
- * widget access to the colour tokens. See SPEC-ui-theme.md.                                                           *
+ * widget access to the colour tokens. See README.md in this folder for the design rules.                              *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

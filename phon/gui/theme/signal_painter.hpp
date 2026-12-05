@@ -16,8 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: drawing shared by the signal views (waveform, spectrogram, pitch, intensity): background, time selection,  *
- * cursor, mouse-tracking line with its time label, playhead and messages, all in theme colours. See SPEC-ui-theme.md, *
- * section 7.5.                                                                                                        *
+ * cursor, mouse-tracking line with its time label, playhead and messages, all in theme colours.                       *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

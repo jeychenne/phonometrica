@@ -757,7 +757,7 @@ if(WITH_APPLICATION)
     target_link_libraries(test_script_index PRIVATE phon-app phon_engine)
     add_test(NAME script_index COMMAND test_script_index)
 
-    # GUI code must take its colours from the theme (SPEC-ui-theme.md, §12): no local stylesheets, no new colour
+    # GUI code must take its colours from the theme (phon/gui/theme/README.md, section 9): no local stylesheets, no new colour
     # literals outside phon/gui/theme/.
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

@@ -16,8 +16,7 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: command palette (Ctrl+K, Cmd+K on macOS): a search field over every command of the menu bar and of the     *
- * current view, and over the project's files. Fuzzy matching; Enter runs the selected command or opens the file. See  *
- * SPEC-ui-theme.md, section 10.2.                                                                                     *
+ * current view, and over the project's files. Fuzzy matching; Enter runs the selected command or opens the file.      *
  *                                                                                                                     *
  **********************************************************************************************************************/
 
