@@ -80,6 +80,7 @@ TransformDialog::TransformDialog(const QString &column_name, const QVector<doubl
 		"(<i>st(x)</i> uses ref=100 Hz; <i>st(x, ref)</i> for custom)"
 		"</small>"));
 	help->setWordWrap(true);
+	Theme::setTone(help, TextTone::Hint);
 	layout->addWidget(help);
 
 	// ── Error label ────────────────────────────────────

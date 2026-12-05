@@ -45,9 +45,11 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 
 	auto *layout = new QVBoxLayout(this);
 
-	layout->addWidget(new QLabel(
-		tr("Pick the base annotation. Its sound binding, description and format "
-		   "are inherited. Layers from the other annotations are appended."), this));
+	// The intro wraps to the dialog's width: on a single line, it would be cut off.
+	auto *intro = new QLabel(tr("Pick the base annotation. Its sound binding, description and format "
+		   "are inherited. Layers from the other annotations are appended."), this);
+	intro->setWordWrap(true);
+	layout->addWidget(intro);
 
 	// Base picker. One radio button per candidate, in a scroll area in case
 	// the user multi-selected many files.
@@ -80,6 +82,7 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidget(base_group);
 	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
 	scroll->setMaximumHeight(200);
 	layout->addWidget(scroll);
 

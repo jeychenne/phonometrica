@@ -15,9 +15,9 @@
  *                                                                                                                     *
  * Created: 25/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Information panel displayed as a right dock widget. Shows contextual metadata about the file(s) currently  *
- *          selected in the file manager: properties, description, type-specific details, and editing controls.        *
- *          Supports both single-file and multi-file selection for batch property editing.                             *
+ * Purpose: The File tab of the inspector. Shows the file(s) selected in the project or the current view: details      *
+ *          (duration of a sound, sound file of an annotation), properties and description, and edits them. Several    *
+ *          files can be selected to edit their properties at once.                                                    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -27,16 +27,21 @@
 #include <QWidget>
 #include <QStackedWidget>
 #include <QTableWidget>
-#include <QTextEdit>
+#include <QPlainTextEdit>
 #include <QComboBox>
-#include <QCheckBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QToolButton>
+#include <QTimer>
 #include <phon/application/vfs.hpp>
+
+class QGridLayout;
+class QVBoxLayout;
 
 namespace phonometrica {
 
 class Project;
+class ElidedLabel;
 
 class InfoPanel : public QWidget
 {
@@ -58,108 +63,103 @@ public slots:
 	void onImportMetadata();
 	void onExportMetadata();
 
+protected:
+
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
 private slots:
 
 	void onAddProperty();
+	void onEditProperty();
 	void onRemoveProperty();
 	void onTypeChanged(int index);
 	void onCategoryChanged();
 	void onValidateProperty();
-	void onClearPropertyEditor();
-	void onSaveDescription();
+	void onCancelProperty();
 	void onBindSound();
-	void onPropertySelected();
-	void onOverwriteDescriptionToggled(bool checked);
 
 private:
 
 	void setupUi();
-	QWidget *createEmptyPage();
-	QWidget *createSingleFilePage();
-	QWidget *createMultiFilePage();
+	QWidget *createFilePage();
 
-	void showEmptyPage();
-	void showSingleFilePage(Document *doc);
-	void showMultiFilePage();
-
+	// Fill the page for the selected files.
+	void refresh();
+	void refreshHeading();
+	void refreshDetails();
 	void refreshProperties();
-	void refreshMultiProperties();
-	void updateCategoryCombo();
+	void refreshDescription();
+
+	// Fit the properties table to its rows (the page scrolls, not the table) and its columns to the panel's width.
+	void fitTable();
+
+	// Show the property editor, empty or filled with the property of `row`; hide it.
+	void openEditor(int row);
+	void closeEditor();
+
 	void updateValueCombo();
-	void enablePropertyEditing(bool enabled);
 
 	// Enter in the property editor: from the category to the value, then validate.
-	void setupEnterKeys(QComboBox *category_combo, QComboBox *value_combo);
+	void setupEnterKeys();
 
-	// Select Text in a property type combo box (the default type of a new property).
-	void selectDefaultType(QComboBox *type_combo);
+	// Save the description being typed into the selected file(s).
+	void commitDescription();
 
-	// Helpers for the dynamic info area (single-file page).
-	void clearInfoArea();
-	void addHeading(const QString &text);
-	void addValue(const QString &text, const QString &tooltip = QString());
+	bool isMulti() const { return m_selected_docs.size() > 1; }
 
 	Project *m_project;
 
 	QStackedWidget *m_stack = nullptr;
-
-	// Page indices.
 	int m_empty_page_index = -1;
-	int m_single_page_index = -1;
-	int m_multi_page_index = -1;
+	int m_file_page_index = -1;
 
 	// Currently selected documents.
 	QList<Document*> m_selected_docs;
 
-	// ── Single file page widgets ─────────────────
+	// Heading.
+	QLabel *m_glyph = nullptr;
+	QString m_glyph_icon;
+	ElidedLabel *m_title = nullptr;
+	QLabel *m_subtitle = nullptr;
 
-	// Dynamic info area: cleared and rebuilt for each file.
-	QVBoxLayout *m_info_layout = nullptr;
+	// Details of a sound: duration, sample rate, channels.
+	QWidget *m_sound_cards = nullptr;
+	QLabel *m_duration = nullptr;
+	QLabel *m_rate = nullptr;
+	QLabel *m_channels = nullptr;
+	QLabel *m_status = nullptr;
 
-	QLabel *m_sound_label = nullptr;
+	// Sound file of an annotation.
+	QWidget *m_binding = nullptr;
+	QLabel *m_binding_icon = nullptr;
+	ElidedLabel *m_sound_label = nullptr;
 	QPushButton *m_bind_button = nullptr;
 
+	// Properties.
+	QLabel *m_prop_count = nullptr;
+	QToolButton *m_add_prop_btn = nullptr;
+	QToolButton *m_remove_prop_btn = nullptr;
 	QTableWidget *m_prop_table = nullptr;
-	QPushButton *m_add_prop_btn = nullptr;
-	QPushButton *m_remove_prop_btn = nullptr;
+	QLabel *m_no_props = nullptr;
 
-	// Property editor (shared between single and multi pages via reparenting — see setupUi).
+	// Property editor: a card shown below the properties to add or edit one.
+	QWidget *m_editor = nullptr;
+	QLabel *m_editor_title = nullptr;
+	QLabel *m_editor_hint = nullptr;
 	QComboBox *m_type_combo = nullptr;
 	QComboBox *m_category_combo = nullptr;
 	QComboBox *m_value_combo = nullptr;
 	QPushButton *m_validate_btn = nullptr;
-	QPushButton *m_clear_btn = nullptr;
+	QPushButton *m_cancel_btn = nullptr;
+	// Category of the property being edited (empty when adding one).
+	QString m_edited_category;
 
-	QTextEdit *m_description_edit = nullptr;
-	QPushButton *m_save_desc_btn = nullptr;
-
-	QPushButton *m_import_btn = nullptr;
-	QPushButton *m_export_btn = nullptr;
-
-	// ── Multi-file page widgets ──────────────────
-
-	QLabel *m_multi_header = nullptr;
-
-	QTableWidget *m_multi_prop_table = nullptr;
-	QPushButton *m_multi_add_prop_btn = nullptr;
-	QPushButton *m_multi_remove_prop_btn = nullptr;
-
-	// Property editor for multi-file page.
-	QComboBox *m_multi_type_combo = nullptr;
-	QComboBox *m_multi_category_combo = nullptr;
-	QComboBox *m_multi_value_combo = nullptr;
-	QPushButton *m_multi_validate_btn = nullptr;
-	QPushButton *m_multi_clear_btn = nullptr;
-
-	QCheckBox *m_overwrite_desc_check = nullptr;
-	QTextEdit *m_multi_description_edit = nullptr;
-	QPushButton *m_multi_save_desc_btn = nullptr;
-
-	QPushButton *m_multi_import_btn = nullptr;
-	QPushButton *m_multi_export_btn = nullptr;
-
-	// True if the user clicked "Add property" and hasn't validated yet.
-	bool m_has_unsaved_property = false;
+	// Description, saved as it is typed.
+	QPlainTextEdit *m_description_edit = nullptr;
+	QTimer *m_description_timer = nullptr;
+	bool m_description_dirty = false;
+	// The description as it is in the file(s), to tell a real edit from a mere change of the field.
+	QString m_description_original;
 };
 
 } // namespace phonometrica

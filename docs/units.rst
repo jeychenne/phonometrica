@@ -147,7 +147,7 @@ data at that time. They are saved with the analysis.
 - The axes of the **Effects** and **Explore** plots show units: "Predicted F1 (Hz)", "Rate (syll/s)".
 
 **Back to the original scale.** When the response or the plotted predictor of an **Effects** plot is a transformed
-variable that can be undone, a **Scale of transformed variables** switch appears under the plot's controls:
+variable that can be undone, a **Scale** switch appears at the right of the plot's controls:
 
 - **Model** shows the variables as they are in the model, for instance ``log(ms)``.
 - **Original** undoes the transformations: predictions and their intervals are converted back to the original variable

@@ -428,9 +428,26 @@ channels, duration) · stretch · view range and cursor time in mono.
 
 ### 7.10 Dialogs
 
-No layout change in this project. They inherit the palette and QSS. Each local `setStyleSheet` is removed
+They inherit the palette and QSS. Group boxes everywhere (dialogs, script dialogs, the settings embedded in the
+inspector) are drawn by `PhonStyle` as a section: a small-capital heading (trailing colon dropped; with its check box
+if checkable) above a `Surface` card with a `Border` line and 10 px radius. The stylesheet has no `QGroupBox` rule,
+and `PhonStyle` paints group boxes through an event filter, because the stylesheet engine otherwise draws them itself.
+Exception: the query editors (text, formant, pitch, intensity, spectral moments,
+voice quality, protocol) share `conc/query_editor_kit` — sections as cards (`QuerySection`: small-capital heading
+above a `Surface` card) instead of group boxes, two frameless columns that open as wide as their content needs and can be
+narrowed with the splitter down to 160 px (they then scroll horizontally), the query name header, a footer with a rule and a primary Search button, and the File properties
+section with one filter per row. The dialog is sized from its content (no fixed minimum size). The Preferences dialog uses the same cards
+(`settingsCard`): pages listed on the left (`prefsNav`: General, Measurement, Statistics, Appearance), each page a
+scrolling column of sections with hints under the options, and a footer with a rule and a primary OK button. Each local `setStyleSheet` is removed
 as in §9. Primary buttons get `primary=true`. Section titles that use `<b>…</b>` labels get the
 `sectionLabel` property instead.
+
+### 7.10b Start page (`start_view.cpp`)
+
+Header (60 px logo, 26 px title, version as hint), then two columns of `settingsCard` cards, stacked below 720 px:
+**Start** (rows with an `AccentSoft` icon tile, title, one-line description and native shortcut) and **Recent
+projects** (up to 8: name, folder shortened to `~`, "Not found" in the warning tone; a cross on the right, shown on hover, removes an entry; empty state with a hint). A tip
+about Ctrl+K below. The page sits in a frameless scroll area so that it never narrows the side panels.
 
 ### 7.11 Plots and analysis views (`plot_widget.cpp`, `analysis_view.cpp`)
 
@@ -486,6 +503,38 @@ results as", `analysis.text_summary`). Copy, Save as text and LaTeX still use th
   ΔLOO-IC ± SE, call a winner only beyond two standard errors, and show the Pareto k check per model.
 - Models that predict different responses cannot be compared: the comparison engine warns about it, and the report then
   shows no verdict, no "Best" and no differences.
+
+**Post-hoc tab.** A toolbar (Copy ▾: text, LaTeX, image; Save as ▾: the same as files), then the choices as a
+`posthocControls` strip that reads as a sentence ("Compare [factor] within [by] slopes of [trend] … Adjustment, Level"),
+then a `ReportView` built by `buildPostHocReport()`: heading (emmeans spec, "n of N pairs differ"), tiles (levels,
+pairs, significant, adjustment), an *Estimated marginal means* card (forest axis of the intervals) and a *Pairwise
+contrasts* card (unadjusted intervals around zero, p or pd chips). With a "within" factor, the groups read as blocks.
+The former tables stay, hidden, as the source of the text and LaTeX exports.
+
+**Diagnostics tab.** One toolbar: the Plot menu (and the posterior-densities predictor picker) on the left, Save as ▾
+(PNG, PDF, SVG) and Detach on the right. Under the plot (`diagnosticTests`, a rule above), the scaled-residual tests
+as three cards (Uniformity, Dispersion, Outliers): statistic and p in mono, and a verdict in the success or warning
+tone; posterior predictive notes and "not available" messages as a single hint line instead.
+
+**Effects tab.** Toolbar: "Show" Intervals and Legend (Colour bar for a surface) on the left, Save as ▾ and Detach on
+the right. Strip (`resultControls`): "Effect of [predictor] and [second axis] by [factor] · per [random group]
+[levels]", and the Model / Original scale switch at its right when a variable is transformed. The toolbar and strip
+form one header widget, so that the plot stays at index 1 of the tab's layout for detach/reattach.
+
+**Explore tab.** Toolbar: Refresh and Customize… on the left, Save as ▾ (plot as PNG, PDF, SVG; summary as CSV) and
+Detach on the right. The choices (plot type and variables, then the current type's options) move above the plot, in
+a `resultControls` scroll area whose height follows its visible rows (`fitEdaControls()`). Labels in the hint tone,
+without colons (X / Y become F2 / F1 for a formant chart). The summary has a small-capital heading with compact Copy
+and Save as CSV buttons.
+
+**Model builder.** The Priors (Bayesian) and AR(1) residuals (Gaussian GAMs) panels open from disclosure headings
+(`disclosure` property: small capitals, chevron right/down, as the inspector's sections) and are `settingsCard` cards,
+with labels in the hint tone and without colons (fixed-effect prior written "Normal · mean · SD"). The fitting options
+popup has a "Fitting options" heading and hint-toned labels (Default estimation, Maximum iterations, Method).
+
+**Columns and Models panels.** Headings with a count beside them (hint tone). A "Filter columns" field when there are
+more than 8 columns. Columns used in the formula: semibold name and an `AccentInk` check mark. Both lists
+(`analysisList`) are transparent on the panel. Before the first fit, a hint replaces the model cards.
 
 ### 7.12 Script editor and syntax highlighting
 
@@ -571,7 +620,7 @@ The right dock becomes the **Inspector** (it replaces the Information dock) with
   - **Measurements**, updated live: mean pitch, F1–F3 and mean intensity over the selection (or at the cursor),
     each with its series colour, and a *Copy values* button. They are computed after a short pause following a
     selection change (debounce) and skipped for selections longer than a few seconds ("select a shorter span").
-- **File**: the former Information panel (properties, description, sound binding). Other document types only
+- **File**: the former Information panel, rebuilt in the Selection tab's style (same margins; heading with a kind glyph, name and type; Duration / Sample rate / Channels cards for a sound; a sound-file card with Bind... for an annotation; properties as a headerless list on a `Raised` card, with + and trash buttons by the heading; an editor card shown only to add or edit (double-click) a property; description saved as typed; project metadata Import/Export at the bottom). Single and multiple selections share one page. Other document types only
   show this tab. It shows the current tab's document; picking a file in the project tree shows that file instead
   and switches to this tab. If that switch hid the Selection tab of a sound or annotation view, the inspector goes
   back to Selection (and to the view's document) as soon as the user works in the view again: a selection, an

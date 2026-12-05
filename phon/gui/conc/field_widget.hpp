@@ -15,8 +15,8 @@
  *                                                                                                                     *
  * Created: 28/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Widget representing one field in a coding protocol. Each field is a QGroupBox containing a "select all"    *
- *          checkbox and individual value checkboxes. The widget assembles a regex pattern from checked values.         *
+ * Purpose: Widget representing one field in a coding protocol: a heading, an "All values" check box and one check     *
+ *          box per value. The widget assembles a regex pattern from checked values.                                   *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -25,7 +25,6 @@
 
 #include <QWidget>
 #include <QCheckBox>
-#include <QGroupBox>
 #include <phon/application/protocol.hpp>
 
 namespace phonometrica {

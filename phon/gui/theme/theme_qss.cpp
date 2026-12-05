@@ -627,7 +627,7 @@ QLabel#inspectorGlyph {
 	border-radius: 10px;
 	color: ${AccentInk};
 }
-QPlainTextEdit#inspectorLabel {
+QPlainTextEdit#inspectorLabel, QPlainTextEdit#inspectorText {
 	background: ${Lane};
 	color: ${Text};
 	border: 1px solid ${BorderStrong};
@@ -636,8 +636,94 @@ QPlainTextEdit#inspectorLabel {
 	selection-background-color: ${Accent};
 	selection-color: ${OnAccent};
 }
-QPlainTextEdit#inspectorLabel:focus {
+QPlainTextEdit#inspectorLabel:focus, QPlainTextEdit#inspectorText:focus {
 	border-color: ${AccentLine};
+}
+/* Query editors: sections as cards on the dialog's background, columns without frames, a rule above the buttons. */
+QWidget#queryCard, QWidget#settingsCard {
+	background: ${Surface};
+	border: 1px solid ${Border};
+	border-radius: 10px;
+}
+/* Their check lists draw their own border, with padding: at fractional scale factors (e.g. 1.7) the list's viewport
+   can otherwise cover the top line of the frame that the style draws. */
+QListWidget#queryList {
+	border: 1px solid ${BorderStrong};
+	border-radius: 6px;
+	padding: 2px;
+}
+QScrollArea#queryColumn, QWidget#queryColumnContent {
+	background: transparent;
+}
+QWidget#queryFooter {
+	border-top: 1px solid ${Border};
+}
+/* Analysis view, left panel: the columns and the model cards on the panel's own background. */
+QListWidget#analysisList {
+	background: transparent;
+}
+/* Analysis view, model builder: headings that open a panel (Priors, AR(1) residuals), with a chevron. */
+QToolButton[disclosure="true"] {
+	color: ${Text2};
+	background: transparent;
+	border: none;
+	padding: 4px 6px 4px 2px;
+}
+QToolButton[disclosure="true"]:hover, QToolButton[disclosure="true"]:checked {
+	color: ${Text};
+	background: transparent;
+}
+/* Analysis view: a tab's choices, as a strip under its toolbar (Post-hoc, Diagnostics), and the residual tests under
+   the diagnostic plot. */
+QWidget#resultControls {
+	background: ${Chrome};
+	border: none;
+	border-bottom: 1px solid ${Border};
+}
+QWidget#resultControlsContent {
+	background: ${Chrome};
+}
+QWidget#diagnosticTests {
+	border-top: 1px solid ${Border};
+}
+/* Preferences: pages listed on the left, settings in cards, a rule above the buttons. */
+QListWidget#prefsNav {
+	background: ${Chrome};
+	border: none;
+	border-right: 1px solid ${Border};
+	padding: 12px 8px;
+}
+QListWidget#prefsNav::item {
+	padding: 0 8px;
+	border-radius: 6px;
+	color: ${Text2};
+}
+QListWidget#prefsNav::item:hover {
+	background: ${Raised};
+	color: ${Text};
+}
+QListWidget#prefsNav::item:selected {
+	background: ${Raised2};
+	color: ${Text};
+}
+QScrollArea#prefsPage, QWidget#prefsPageContent {
+	background: transparent;
+}
+QWidget#prefsFooter {
+	border-top: 1px solid ${Border};
+}
+/* Properties in the inspector's File tab: a list on a raised card, without grid or header. */
+QTableWidget#inspectorTable {
+	background: ${Raised};
+	border: none;
+	border-radius: 7px;
+	padding: 2px 0;
+	selection-background-color: ${AccentSoft};
+	selection-color: ${Text};
+}
+QTableWidget#inspectorTable::item {
+	padding: 0 8px;
+	border: none;
 }
 QToolButton[sectionHeader="true"] {
 	color: ${Text2};
@@ -774,20 +860,7 @@ QSlider::handle:disabled {
 
 /* ---- Group boxes, progress bars, status bar, tooltips ---------------------------------------------------------- */
 
-QGroupBox {
-	border: 1px solid ${Border};
-	border-radius: 8px;
-	margin-top: 16px;
-	padding-top: 8px;
-}
-QGroupBox::title {
-	subcontrol-origin: margin;
-	subcontrol-position: top left;
-	left: 10px;
-	padding: 0 4px;
-	color: ${Text2};
-	font-weight: 600;
-}
+/* Group boxes: drawn by PhonStyle as a heading above a card (no rule here, or the stylesheet would draw them). */
 QProgressBar {
 	background: ${Raised};
 	color: ${Text};
@@ -880,29 +953,27 @@ QTextEdit#inlineLabelEditor {
 	padding: 4px;
 }
 
-/* Start page: quick actions and recent projects. */
-QPushButton[startAction="true"] {
+/* Start page: rows of actions and recent projects, in cards; the actions' icons on an accent tile. */
+QPushButton[startRow="true"] {
 	text-align: left;
-	padding: 4px 12px;
+	padding: 0;
 	border: none;
-	border-radius: 6px;
+	border-radius: 8px;
 	background: transparent;
-	color: ${Text};
 }
-QPushButton[startAction="true"]:hover {
+QPushButton[startRow="true"]:hover {
 	background: ${Raised};
 }
-QPushButton[startRecent="true"] {
-	text-align: left;
-	padding: 2px 8px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: ${AccentInk};
+QPushButton[startRow="true"]:pressed {
+	background: ${Raised2};
 }
-QPushButton[startRecent="true"]:hover {
-	background: ${Raised};
-	text-decoration: underline;
+QScrollArea#startScroll, QWidget#startPage {
+	background: transparent;
+}
+QLabel#startIcon {
+	background: ${AccentSoft};
+	border: 1px solid ${AccentLine};
+	border-radius: 8px;
 }
 
 /* IPA panel: symbol keys and the shaded cells of impossible articulations. */

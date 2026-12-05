@@ -75,21 +75,29 @@ File
 
 The File tab shows the information about a file, and lets you edit its metadata. It shows:
 
-- the file's name, and for a sound its duration, sampling rate and number of channels;
-- for an annotation, the sound file it is bound to, with a **Bind...** button to bind it to another sound file;
-- its **properties**, in a table: see :ref:`properties <properties>` for what properties are and how they are used;
-- its **description**, a free text, saved with **Save description**.
+- the file's **name** and its kind (*Annotation · TEXTGRID*); hover over the name to see the full path;
+- for a sound, its **duration**, **sample rate** and **channels**;
+- for an annotation, the **sound file** it is bound to, with a **Bind...** button to bind it to another sound file;
+- its **properties**: see :ref:`properties <properties>` for what properties are and how they are used;
+- its **description**, a free text, which is saved as you type.
 
-To add a property, click the **+** button under the table: the type is set to *Text*, and the cursor is placed in the
-**Category** field. Type the category, press ``Enter`` to move to the **Value** field, type the value, and press
-``Enter`` again (or click **Validate**). To remove a property, select it and click the **−** button.
+To add a property, click the **+** button next to the *Properties* heading. A card opens below the list: the type
+is set to *Text*, and the cursor is placed in the **Category** field. Type the category, press ``Enter`` to move to
+the **Value** field, type the value, and press ``Enter`` again (or click **Add**). ``Escape`` or **Cancel** closes the
+card without adding anything.
 
-When several files are selected in the project tree, the tab edits them all at once: the table shows the properties
-of the selected files, and for each one how many of the files have it (*Coverage*) and whether their values agree.
-Properties that you add or remove apply to all the selected files.
+To change a property, double-click it (or select it and press ``Enter``): the card opens with its type, category and
+value, ready to change the value; click **Save** to apply. To remove a property, select it and click the trash button
+next to the heading (or press ``Delete``).
 
-**Import metadata...** and **Export metadata...** read and write the properties of many files at once from and to a
-CSV file (see :ref:`import-metadata`).
+When several files are selected in the project tree, the tab edits them all at once. The heading says how many files
+are selected and what they are (*2 annotations · 1 sound*), and the list shows the properties of all the selected
+files, with how many of the files have each one (*2/3*). A property whose values differ between the files reads
+*mixed*. Properties that you add, change or remove apply to all the selected files. If the files have different
+descriptions, the description field is empty, and typing in it replaces all of them.
+
+At the bottom of the tab, **Import...** and **Export...** (under *Project metadata*) read and write the properties of
+all the files of the project from and to a CSV file (see :ref:`import-metadata`).
 
 .. tip::
 

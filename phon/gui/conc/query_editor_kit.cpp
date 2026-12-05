@@ -1,0 +1,222 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 05/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ **********************************************************************************************************************/
+
+#include <QDialog>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <phon/gui/conc/query_editor_kit.hpp>
+#include <phon/gui/conc/property_widget.hpp>
+#include <phon/application/property.hpp>
+#include <phon/gui/help_browser.hpp>
+#include <phon/gui/theme/theme.hpp>
+
+namespace phonometrica {
+
+QuerySection::QuerySection(const QString &title, QWidget *parent) :
+		QWidget(parent)
+{
+	auto *layout = new QVBoxLayout(this);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(6);
+
+	auto *heading = new QLabel(title, this);
+	Theme::makeSectionLabel(heading);
+	heading->setContentsMargins(2, 0, 0, 0);
+	layout->addWidget(heading);
+
+	m_body = new QWidget(this);
+	m_body->setObjectName(QStringLiteral("queryCard"));
+	m_body->setAttribute(Qt::WA_StyledBackground, true);
+	layout->addWidget(m_body);
+}
+
+namespace query_kit {
+
+QVBoxLayout *setupDialog(QDialog *dialog, QLineEdit *name_edit, const QString &help_page)
+{
+	auto *main_layout = new QVBoxLayout(dialog);
+	main_layout->setContentsMargins(16, 14, 16, 14);
+	main_layout->setSpacing(14);
+
+	auto *header = new QHBoxLayout;
+	header->setSpacing(10);
+	auto *label = fieldLabel(QObject::tr("Query name"), dialog);
+	header->addWidget(label);
+	header->addWidget(name_edit, 1);
+
+	auto *help_btn = new QToolButton(dialog);
+	help_btn->setIcon(Theme::icon(QStringLiteral(":/icons/circle-help.svg")));
+	help_btn->setToolTip(QObject::tr("Help"));
+	help_btn->setAutoRaise(true);
+	QObject::connect(help_btn, &QToolButton::clicked, dialog, [dialog, help_page]() {
+		HelpBrowser::showPage(help_page, dialog);
+	});
+	header->addWidget(help_btn);
+	main_layout->addLayout(header);
+
+	return main_layout;
+}
+
+static QScrollArea *makeColumn(const QList<QWidget *> &sections)
+{
+	auto *scroll = new QScrollArea;
+	scroll->setObjectName(QStringLiteral("queryColumn"));
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+
+	auto *content = new QWidget;
+	content->setObjectName(QStringLiteral("queryColumnContent"));
+	auto *layout = new QVBoxLayout(content);
+	// Room on the right for the vertical scroll bar, so that it does not cover the cards.
+	layout->setContentsMargins(0, 0, 10, 0);
+	layout->setSpacing(16);
+	for (auto *section : sections)
+		layout->addWidget(section);
+	layout->addStretch();
+	scroll->setWidget(content);
+	// The column can be made narrower than its sections with the splitter: it then scrolls horizontally too.
+	scroll->setMinimumWidth(MIN_COLUMN_WIDTH);
+	return scroll;
+}
+
+// The width a column needs to show its sections without scrolling horizontally.
+static int columnWidth(QScrollArea *column)
+{
+	return column->widget()->minimumSizeHint().width() + column->verticalScrollBar()->sizeHint().width();
+}
+
+QWidget *makeColumns(const QList<QWidget *> &left, const QList<QWidget *> &right)
+{
+	auto *splitter = new QSplitter(Qt::Horizontal);
+	splitter->setObjectName(QStringLiteral("queryColumns"));
+	splitter->setChildrenCollapsible(false);
+	splitter->setHandleWidth(12);
+	auto *left_column = makeColumn(left);
+	auto *right_column = makeColumn(right);
+	splitter->addWidget(left_column);
+	splitter->addWidget(right_column);
+	splitter->setStretchFactor(0, 3);
+	splitter->setStretchFactor(1, 2);
+	// The width each column needs to show its sections in full, used to size the dialog when it opens.
+	splitter->setProperty("leftWidth", columnWidth(left_column));
+	splitter->setProperty("rightWidth", columnWidth(right_column));
+	return splitter;
+}
+
+QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&cancel, QPushButton *&search)
+{
+	auto *footer = new QWidget;
+	footer->setObjectName(QStringLiteral("queryFooter"));
+	footer->setAttribute(Qt::WA_StyledBackground, true);
+	auto *layout = new QHBoxLayout(footer);
+	layout->setContentsMargins(0, 12, 0, 0);
+	layout->setSpacing(8);
+
+	save = new QPushButton(QObject::tr("Save"), footer);
+	save_as = new QPushButton(QObject::tr("Save as..."), footer);
+	cancel = new QPushButton(QObject::tr("Cancel"), footer);
+	search = new QPushButton(QObject::tr("Search"), footer);
+	search->setProperty("primary", true);
+	search->setDefault(true);
+
+	layout->addWidget(save);
+	layout->addWidget(save_as);
+	layout->addStretch();
+	layout->addWidget(cancel);
+	layout->addWidget(search);
+	return footer;
+}
+
+void fitDialog(QDialog *dialog)
+{
+	// Wide enough for both columns to show their sections in full (the width they need, not the one they would like:
+	// their search fields stretch to any width), each column getting at least that width.
+	int width = 1000;
+	auto *splitter = dialog->findChild<QSplitter *>(QStringLiteral("queryColumns"));
+	int left = 0, right = 0;
+	if (splitter)
+	{
+		left = splitter->property("leftWidth").toInt();
+		right = splitter->property("rightWidth").toInt();
+		auto margins = dialog->layout()->contentsMargins();
+		width = std::max(width, left + right + splitter->handleWidth() + margins.left() + margins.right());
+	}
+	dialog->resize(width, std::max(dialog->minimumSizeHint().height(), 700));
+	if (splitter && left > 0 && right > 0)
+	{
+		// Give the right column what it needs, the left one the rest.
+		int total = width - dialog->layout()->contentsMargins().left() - dialog->layout()->contentsMargins().right()
+		            - splitter->handleWidth();
+		splitter->setSizes({std::max(left, total - right), right});
+	}
+}
+
+QWidget *makePropertiesSection(Array<PropertyWidget *> &properties, QObject *context, std::function<void()> modified)
+{
+	auto *section = new QuerySection(QObject::tr("File properties"));
+	auto *layout = new QVBoxLayout(section->body());
+	layout->setSpacing(12);
+
+	auto categories = Property::get_categories();
+	if (categories.empty())
+	{
+		auto *label = new QLabel(QObject::tr("The current project doesn't have any properties."), section->body());
+		label->setWordWrap(true);
+		Theme::setTone(label, TextTone::Hint, true);
+		layout->addWidget(label);
+		return section;
+	}
+
+	for (auto &category : categories)
+	{
+		const std::type_info *type;
+		if (Property::is_boolean(category))
+			type = &typeid(bool);
+		else if (Property::is_numeric(category))
+			type = &typeid(double);
+		else
+			type = &typeid(String);
+
+		auto *pw = new PropertyWidget(category, *type, section->body());
+		properties.append(pw);
+		layout->addWidget(pw);
+		QObject::connect(pw, &PropertyWidget::modified, context, modified);
+	}
+	return section;
+}
+
+QLabel *fieldLabel(const QString &text, QWidget *parent)
+{
+	auto *label = new QLabel(text, parent);
+	Theme::setTone(label, TextTone::Hint);
+	return label;
+}
+
+} // namespace query_kit
+
+} // namespace phonometrica

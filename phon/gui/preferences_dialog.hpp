@@ -23,6 +23,8 @@
 #define PHONOMETRICA_PREFERENCES_DIALOG_HPP
 
 #include <QDialog>
+#include <QListWidget>
+#include <QStackedWidget>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFontComboBox>
@@ -47,10 +49,15 @@ private:
 
 	QWidget *createGeneralPage();
 	QWidget *createMeasurementPage();
+	QWidget *createStatisticsPage();
 	QWidget *createAppearancePage();
 
 	void accept() override;
 	void reset();
+
+	// Navigation between the pages.
+	QListWidget *m_nav = nullptr;
+	QStackedWidget *m_pages = nullptr;
 
 	// General
 	QCheckBox *m_autoload = nullptr;

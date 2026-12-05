@@ -19,18 +19,16 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <QGroupBox>
-#include <QScrollArea>
 #include <QGridLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <phon/gui/file_dialog.hpp>
-#include <QSplitter>
 #include <phon/gui/conc/query_progress_dialog.hpp>
 #include <QToolButton>
 #include <QCheckBox>
 #include <QStringList>
 #include <phon/gui/conc/protocol_query_editor.hpp>
+#include <phon/gui/conc/query_editor_kit.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -48,64 +46,18 @@ ProtocolQueryEditor::ProtocolQueryEditor(AutoProtocol protocol, QWidget *parent)
 {
 	auto name = m_protocol->name();
 	setWindowTitle(QString::fromUtf8(name.data(), (int) name.size()));
-	setMinimumSize(800, 600);
 	setupUi();
+	query_kit::fitDialog(this);
 }
 
 void ProtocolQueryEditor::setupUi()
 {
-	auto *main_layout = new QVBoxLayout(this);
-
-	// Name
-	auto *header = new QHBoxLayout;
-	header->addWidget(new QLabel(tr("Query name:")));
 	m_name_edit = new QLineEdit;
 	m_name_edit->setPlaceholderText(tr("Query %1").arg(++s_query_id));
-	header->addWidget(m_name_edit, 1);
+	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("concordance"));
 
-	auto *help_btn = new QToolButton;
-	help_btn->setIcon(Theme::icon(":/icons/circle-help.svg"));
-	help_btn->setToolTip(tr("Help"));
-	help_btn->setAutoRaise(true);
-	connect(help_btn, &QToolButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("concordance"), this);
-	});
-	header->addWidget(help_btn);
-
-	main_layout->addLayout(header);
-
-	// Central area: splitter with search panel on the left, file selector + properties on the right
-	auto *splitter = new QSplitter(Qt::Horizontal);
-
-	// Left: search (protocol fields) + context
-	auto *left_scroll = new QScrollArea;
-	left_scroll->setWidgetResizable(true);
-	auto *left_widget = new QWidget;
-	auto *left_layout = new QVBoxLayout(left_widget);
-	left_layout->setContentsMargins(0, 0, 0, 0);
-	left_layout->addWidget(createSearchPanel());
-	left_layout->addWidget(createContextPanel());
-	left_layout->addStretch();
-	left_scroll->setWidget(left_widget);
-	splitter->addWidget(left_scroll);
-
-	// Right: file selector + description filter + properties (scrollable)
-	auto *right_scroll = new QScrollArea;
-	right_scroll->setWidgetResizable(true);
-	auto *right_widget = new QWidget;
-	auto *right_layout = new QVBoxLayout(right_widget);
-	right_layout->setContentsMargins(0, 0, 0, 0);
-	right_layout->addWidget(createFileSelector());
-	right_layout->addWidget(createMetadataPanel());
-	right_layout->addStretch();
-	right_scroll->setWidget(right_widget);
-	splitter->addWidget(right_scroll);
-
-	splitter->setStretchFactor(0, 3);
-	splitter->setStretchFactor(1, 2);
-	main_layout->addWidget(splitter, 1);
-
-	// Buttons
+	// Search and measurement settings on the left, the files to search on the right.
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -118,8 +70,8 @@ QWidget *ProtocolQueryEditor::createSearchPanel()
 {
 	auto protocol_name = m_protocol->name();
 	auto title = QString::fromUtf8(protocol_name.data(), (int) protocol_name.size());
-	auto *group = new QGroupBox(title);
-	auto *grid = new QGridLayout(group);
+	auto *group = new QuerySection(title);
+	auto *grid = new QGridLayout(group->body());
 	grid->setContentsMargins(6, 10, 6, 6);
 	grid->setSpacing(4);
 
@@ -172,8 +124,8 @@ QWidget *ProtocolQueryEditor::createSearchPanel()
 
 QWidget *ProtocolQueryEditor::createContextPanel()
 {
-	auto *group = new QGroupBox(tr("Context"));
-	auto *layout = new QHBoxLayout(group);
+	auto *group = new QuerySection(tr("Context"));
+	auto *layout = new QHBoxLayout(group->body());
 
 	auto *ref_label = new QLabel(tr("Reference constraint:"));
 	m_ref_constraint = new QSpinBox;
@@ -225,12 +177,12 @@ QWidget *ProtocolQueryEditor::createContextPanel()
 
 QWidget *ProtocolQueryEditor::createFileSelector()
 {
-	auto *group = new QGroupBox(tr("Annotations"));
-	auto *layout = new QVBoxLayout(group);
+	auto *group = new QuerySection(tr("Annotations"));
+	auto *layout = new QVBoxLayout(group->body());
 
 	// Description filter row
+	layout->addWidget(query_kit::fieldLabel(tr("Description")));
 	auto *desc_row = new QHBoxLayout;
-	desc_row->addWidget(new QLabel(tr("Description")));
 	m_desc_op_combo = new QComboBox;
 	m_desc_op_combo->addItem(tr("is exactly"));
 	m_desc_op_combo->addItem(tr("is not"));
@@ -239,7 +191,8 @@ QWidget *ProtocolQueryEditor::createFileSelector()
 	m_desc_op_combo->addItem(tr("matches"));
 	m_desc_op_combo->addItem(tr("doesn't match"));
 	m_desc_op_combo->setCurrentIndex(2);
-	m_desc_op_combo->setFixedWidth(120);
+	m_desc_op_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	m_desc_op_combo->setMinimumContentsLength(9);
 	desc_row->addWidget(m_desc_op_combo);
 	m_desc_edit = new QLineEdit;
 	m_desc_edit->setPlaceholderText(tr("Filter by description..."));
@@ -248,6 +201,7 @@ QWidget *ProtocolQueryEditor::createFileSelector()
 
 	// File list with checkboxes
 	m_file_list = new QListWidget;
+	m_file_list->setObjectName(QStringLiteral("queryList"));
 	m_file_list->setMaximumHeight(180);
 	m_file_list->setToolTip(tr("Check specific files, or leave all unchecked to search all files"));
 
@@ -263,6 +217,8 @@ QWidget *ProtocolQueryEditor::createFileSelector()
 		m_file_list->addItem(item);
 	}
 
+	layout->addSpacing(4);
+	layout->addWidget(query_kit::fieldLabel(tr("Files (leave all unchecked to search them all)")));
 	layout->addWidget(m_file_list);
 
 	return group;
@@ -275,47 +231,10 @@ QWidget *ProtocolQueryEditor::createFileSelector()
 
 QWidget *ProtocolQueryEditor::createMetadataPanel()
 {
-	auto *group = new QGroupBox(tr("File properties"));
-	auto categories = Property::get_categories();
-
-	if (categories.empty())
-	{
-		auto *layout = new QVBoxLayout(group);
-		auto *label = new QLabel(tr("The current project doesn't have any properties."));
-		Theme::setTone(label, TextTone::Hint, true);
-		layout->addWidget(label);
-		return group;
-	}
-
-	auto *grid = new QGridLayout(group);
-	int col = 0, row = 0;
-	const int cols_per_row = 4;
-
-	for (auto &category : categories)
-	{
-		const std::type_info *type;
-		if (Property::is_boolean(category))
-			type = &typeid(bool);
-		else if (Property::is_numeric(category))
-			type = &typeid(double);
-		else
-			type = &typeid(String);
-
-		auto *pw = new PropertyWidget(category, *type, group);
-		m_properties.append(pw);
-		grid->addWidget(pw, row, col);
-		connect(pw, &PropertyWidget::modified, this, [this]() {
-			if (m_save_btn) m_save_btn->setEnabled(true);
-			if (m_save_as_btn) m_save_as_btn->setEnabled(true);
-		});
-
-		if (++col >= cols_per_row) {
-			col = 0;
-			++row;
-		}
-	}
-
-	return group;
+	return query_kit::makePropertiesSection(m_properties, this, [this]() {
+		if (m_save_btn) m_save_btn->setEnabled(true);
+		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
+	});
 }
 
 
@@ -325,23 +244,8 @@ QWidget *ProtocolQueryEditor::createMetadataPanel()
 
 QWidget *ProtocolQueryEditor::createButtonPanel()
 {
-	auto *widget = new QWidget;
-	auto *layout = new QHBoxLayout(widget);
-	layout->setContentsMargins(0, 4, 0, 0);
-
-	m_save_btn = new QPushButton(tr("Save"));
-	m_save_as_btn = new QPushButton(tr("Save as..."));
-
-	auto *cancel_btn = new QPushButton(tr("Cancel"));
-	auto *ok_btn = new QPushButton(tr("Search"));
-	ok_btn->setDefault(true);
-
-	layout->addWidget(m_save_btn);
-	layout->addWidget(m_save_as_btn);
-	layout->addStretch();
-	layout->addWidget(cancel_btn);
-	layout->addWidget(ok_btn);
-
+	QPushButton *cancel_btn, *ok_btn;
+	auto *widget = query_kit::makeFooter(m_save_btn, m_save_as_btn, cancel_btn, ok_btn);
 	connect(ok_btn, &QPushButton::clicked, this, &ProtocolQueryEditor::onExecute);
 	connect(cancel_btn, &QPushButton::clicked, this, &QDialog::reject);
 	connect(m_save_btn, &QPushButton::clicked, this, &ProtocolQueryEditor::onSave);

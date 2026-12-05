@@ -463,8 +463,10 @@ To combine smooth terms with grouping structure, use ``s(group, bs=re)`` (see ab
 Columns panel
 -------------
 
-The left panel lists all the columns available in the source data. Each column shows its type (**#** for numeric
-columns, **Aa** for categorical ones) and, on the right, its :ref:`unit <units>` or its number of levels.
+The left panel lists all the columns available in the source data; their number is shown beside the heading. Each
+column shows its type (**#** for numeric columns, **Aa** for categorical ones) and, on the right, its
+:ref:`unit <units>` or its number of levels. When the data has more than eight columns, a **Filter columns** field
+above the list shows only the columns whose name contains what you type.
 
 - **Double-click** a column to add it as a fixed-effects predictor.
 - **Right-click** a column to open a context menu with the following options:
@@ -498,13 +500,14 @@ columns, **Aa** for categorical ones) and, on the right, its :ref:`unit <units>`
   - *Set reference level...*: (categorical columns only) choose which level is used as the
     reference for treatment contrasts. By default, the alphabetically first level is used.
 
-A small check mark appears next to columns that are currently used in the formula.
+The columns that are currently used in the formula have their name in bold and a check mark on the right.
 
 
 Models panel
 ------------
 
-Below the columns panel, the **Models** list shows all fitted models, as cards: the model's name, the terms it adds
+Below the columns panel, the **Models** list shows all fitted models (their number is shown beside the heading), as
+cards: the model's name, the terms it adds
 to the previous model, its formula, and a summary line (family, estimation method, AIC). Clicking a model displays its
 summary, diagnostics and effects. You can select multiple models using Ctrl+click or Shift+click.
 
@@ -557,8 +560,8 @@ right of the tab's bar:
     using the appropriate distribution-specific variance.
 
 Both show the same numbers. The choice applies to the Summary and Comparison tabs of the view; to open new analyses
-with the R-style text, change **Show model results as** in the :ref:`preferences <preferences>` (General tab,
-Statistics).
+with the R-style text, change **Show model results as** in the :ref:`preferences <preferences>` (Statistics
+page).
 
 The bar of the tab also provides:
 
@@ -590,11 +593,17 @@ The Post-hoc tab provides estimated marginal means (EMMs) and pairwise contrasts
 categorical factors in the selected model. This is the standard approach for post-hoc
 analysis in linear and generalized linear models.
 
-The toolbar at the top of the tab contains the following controls:
+The bar at the top of the tab has **Copy** and **Save as** menus: copy the results as tab-separated text (to paste
+into a spreadsheet), as LaTeX tables, or as an image of the report; save them as a text file, a LaTeX file, or a PNG
+image.
 
-- **Factor**: select the categorical variable for which to compute EMMs or trends.
-- **Trend**: select a numeric variable to estimate its slope at each level of the factor
-  (emtrends mode). Leave as "(None)" for standard estimated marginal means.
+Below it, the choices read like a sentence:
+
+- **Compare**: the categorical variable whose levels are compared.
+- **within**: a second factor, to compare the levels of the first one separately at each level of this one (e.g. the
+  vowels within each gender). Leave as "(None)" to average over the other factors.
+- **slopes of**: a numeric variable, to compare its slope at each level of the factor (emtrends mode, see below).
+  Leave as "(None)" for estimated marginal means.
 - **Adjustment**: the method used to correct *p*-values for multiple comparisons:
 
   - *Holm* (default): Holm's step-down procedure. Uniformly more powerful than Bonferroni
@@ -602,7 +611,11 @@ The toolbar at the top of the tab contains the following controls:
   - *Bonferroni*: multiply each *p*-value by the number of tests.
   - *None*: no adjustment (raw *p*-values).
 
-- **Confidence**: the confidence level for intervals (default: 0.95).
+- **Level**: the confidence level of the intervals (default: 0.95).
+
+The results are shown as a report. Its heading names the comparison (e.g. *Comparisons of vowel*, with the model),
+the corresponding ``emmeans`` specification, and how many pairs differ. Tiles below it give the number of levels, the
+number of pairs, how many of them are significant, and the adjustment.
 
 Estimated marginal means
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -612,27 +625,27 @@ factors in the model are balanced (equal weight across their levels), and numeri
 are held at their observed means. This ensures that the estimated means are not biased by
 unequal sample sizes or covariate imbalances.
 
-The upper table displays:
+The **Estimated marginal means** card lists, for each level of the factor (and of the **within** factor, if any):
 
-- **Level**: each level of the selected factor.
-- **EMM**: the estimated marginal mean on the response scale.
-- **SE**: the standard error.
-- **Lower CI** / **Upper CI**: confidence interval bounds.
+- the **mean**: the estimated marginal mean on the response scale, with its unit if the response has one;
+- its **confidence interval**, as numbers and as a bar on a common axis, so that the levels can be compared at a
+  glance;
+- its **standard error**.
 
-For models with a non-identity link function (e.g. logistic or Poisson regression), two
-additional columns show the link-scale EMM and SE. The response-scale CIs are obtained by
+For models with a non-identity link function (e.g. logistic or Poisson regression), the means are on the response
+scale; hover over a mean to see its value on the link scale. The response-scale CIs are obtained by
 back-transforming the link-scale CI endpoints through the inverse link function, which
 produces asymmetric but more accurate intervals than the delta method.
 
 Emtrends mode
 ~~~~~~~~~~~~~
 
-When a numeric variable is selected in the **Trend** dropdown, the tab switches to
+When a numeric variable is selected in **slopes of**, the tab switches to
 *emtrends* mode. Instead of estimated marginal means, it computes the slope (trend) of
 the selected continuous variable at each level of the factor.
 
 This is useful for testing whether a continuous effect differs across groups. For example,
-with the model ``F2 ~ frequency * group``, selecting Factor = "group" and Trend = "frequency"
+with the model ``F2 ~ frequency * group``, comparing "group" with slopes of "frequency"
 will estimate the slope of frequency for each group. The pairwise contrasts then test
 whether these slopes differ significantly.
 
@@ -644,17 +657,19 @@ link, they represent the change in the linear predictor per unit of the trend va
 Pairwise contrasts
 ~~~~~~~~~~~~~~~~~~
 
-The lower table shows all pairwise differences between levels, with columns for:
+The **Pairwise contrasts** card shows all pairwise differences between levels, with:
 
-- **Contrast**: the pair being compared (e.g. "a - i").
-- **Estimate**: the difference between the two EMMs (or trends) on the link scale.
+- **Contrast**: the pair being compared (e.g. "a − i").
+- **Difference**: the difference between the two EMMs (or trends) on the link scale.
+- a bar showing the difference and its (unadjusted) interval on a common axis; the vertical line is zero, i.e. no
+  difference.
 - **SE**: the standard error of the contrast, accounting for the covariance between EMMs.
-- **t value** or **z value**: the Wald test statistic (t for Gaussian fixed-effects
-  models, z for GLMs and mixed models).
-- **p value**: the *p*-value after adjustment for multiple comparisons.
+- **t** or **z**: the Wald test statistic (t for Gaussian fixed-effects models, z for GLMs and mixed models).
+- **p**: the *p*-value after adjustment for multiple comparisons.
 
-Significant contrasts (*p* < 0.05) are highlighted in bold. Significance codes
-(\*\*\* < 0.001, \*\* < 0.01, \* < 0.05, . < 0.1) appear in the rightmost column.
+Significant contrasts (*p* < .05) are shown in bold, with a filled mark and their *p*-value highlighted. The text
+and LaTeX exports keep the full precision and add the usual significance codes
+(\*\*\* < 0.001, \*\* < 0.01, \* < 0.05, . < 0.1).
 
 Mathematical background
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -763,10 +778,15 @@ values, how does the response change as predictor X varies?"*
 To see an effects plot, click the **Effects** tab on the right side of the analysis view
 after fitting a model.
 
+The tab's bar has the display options on the left (the **Intervals** and **Legend** check boxes), and on the right
+**Save as** (the plot as a PNG image, a PDF or an SVG file) and **Detach** (the plot in a resizable window). Below it,
+the choices read like a sentence: **Effect of** [predictor] **and** [second axis] **by** [factor] **per** [random
+group] [levels]. They are described in the sections below.
+
 Choosing a predictor
 ~~~~~~~~~~~~~~~~~~~~
 
-The **Predictor** drop-down at the top of the tab lists all the predictors in the model:
+The **Effect of** drop-down lists all the predictors in the model:
 categorical predictors (such as ``vowel`` or ``gender``), numeric predictors (such as
 ``duration`` or ``age``), and any smooth covariates (terms entered as ``s(...)``). Pick one
 and the plot updates immediately.
@@ -800,17 +820,17 @@ model. A small italic caption under the plot title spells out what that choice i
 These choices are deterministic from the model and the data: if you re-fit on the same data
 and click the same predictor, you get the same plot.
 
-Comparing levels of another factor: the **By** option
+Comparing levels of another factor: the **by** option
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The **By** drop-down (next to **Predictor**) lets you split the plot by the levels of a
+The **by** drop-down lets you split the plot by the levels of a
 second categorical predictor. Instead of holding that predictor fixed, you get one curve
 per level, drawn in different colours.
 
 This is the most useful way to **visualize an interaction**. For a model like
 ``F2 ~ Position * Sexe``:
 
-- Pick ``Position`` as the **Predictor** and ``Sexe`` as **By**.
+- Show the effect of ``Position`` by ``Sexe``.
 - The plot shows two lines — one for each level of ``Sexe`` — across the levels of
   ``Position``.
 - If the lines are *parallel* (same slope), there is essentially no interaction between
@@ -818,7 +838,7 @@ This is the most useful way to **visualize an interaction**. For a model like
 - If the lines *diverge or cross*, there is an interaction: how ``Position`` affects ``F2``
   depends on which sex you look at.
 
-The **By** option is useful even when the model is purely additive (no ``*`` or ``:`` in the
+The **by** option is useful even when the model is purely additive (no ``*`` or ``:`` in the
 formula): it produces parallel curves, which is itself an informative sanity check.
 
 How to read the error band
@@ -849,7 +869,7 @@ expects on average across the population sampled, and is the right summary for a
 like *"How does F1 vary with vowel, in general?"*.
 
 It is *not* the predicted value for any specific speaker. To see per-speaker predictions,
-use the **Random** and **Levels** controls described below.
+use the **per** control and its levels, described below.
 
 The caption under the plot title says *"Population-level (random effects = 0)"* whenever
 the population-level prediction is shown.
@@ -857,27 +877,27 @@ the population-level prediction is shown.
 Conditional prediction: per-group curves
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The **Random** drop-down lets you switch from population-level prediction to a
+The **per** drop-down lets you switch from population-level prediction to a
 **conditional prediction**, where each curve corresponds to a specific level of a
 random-effects grouping factor (for example, one curve per speaker). This is the right
 mode for answering questions like *"How much do speakers differ from each other?"* or
 *"Does the effect of position go in the same direction for every speaker?"*.
 
-To use it: pick a grouping factor from the **Random** drop-down (e.g. ``speaker``). The
-**Levels** checklist next to it then shows every level of that factor — every speaker, in
+To use it: pick a grouping factor from the **per** drop-down (e.g. ``speaker``). The
+levels checklist next to it then shows every level of that factor — every speaker, in
 the running example. By default all levels are checked. Uncheck individual levels to
 declutter the plot, for example to compare half a dozen specific speakers in detail.
 
-When **Random** is set to a grouping factor:
+When **per** is set to a grouping factor:
 
-- The **By** drop-down is disabled. Stratifying the plot by a fixed-effect category and
+- The **by** drop-down is disabled. Stratifying the plot by a fixed-effect category and
   by random-effect levels at the same time produces a 2D grid of curves that doesn't fit
   on a single set of axes — that's a planned future feature ("subplots per level"), not a
   v1.0 capability.
-- The **Show CI** checkbox is unchecked by default, because overlapping confidence ribbons
+- **Intervals** is unchecked by default, because overlapping confidence ribbons
   for many speakers quickly become visually unreadable. Re-check it when you want to see
   each curve's uncertainty (typically with a small number of selected levels).
-- The **Show legend** checkbox is checked by default when the group has eight or fewer
+- **Legend** is checked by default when the group has eight or fewer
   selected levels, and unchecked when there are more (a long legend would consume too much
   of the plot). You can override either default.
 
@@ -923,26 +943,26 @@ For a GAM, the tab opens on the covariate of the first smooth term, drawn as a c
 the range of the data.
 
 - **By-factor smooths.** For a model like ``F2 ~ vowel + s(time, by=vowel)``, there is one
-  curve per vowel: picking ``time`` as the **Predictor** selects ``vowel`` as **By**
+  curve per vowel: showing the effect of ``time`` selects ``vowel`` for **by**
   automatically, since each vowel has a trajectory of its own and a single curve would only
   show the reference vowel's.
 - **Random-effect smooths.** Terms like ``s(speaker, bs=re)`` and
   ``s(speaker, by=time, bs=re)`` behave like ``(1|speaker)`` and ``(0+time|speaker)``
   above: the default plot is the population-level prediction (random effects = 0), and
-  choosing ``speaker`` in **Random** draws one curve per speaker, including each speaker's
+  choosing ``speaker`` in **per** draws one curve per speaker, including each speaker's
   random intercept and slope. Unlike for mixed models, these per-speaker intervals include
   the uncertainty of the random effects, as in mgcv.
 - **Tensor product smooths.** For a model with ``te(time, duration)`` or
   ``ti(time, duration)``, the tab opens on a *surface*: ``time`` on the horizontal axis,
-  ``duration`` on the vertical axis (the **Second axis** option), and the prediction as a
+  ``duration`` on the vertical axis (the **and** option), and the prediction as a
   colour map with contour lines and a colour bar. Small dots mark the observed data, so you
-  can see where the surface rests on data and where it extrapolates. With **By**, there is
-  one panel per level, all on the same colour scale. Set **Second axis** to ``(None)`` to go
+  can see where the surface rests on data and where it extrapolates. With **by**, there is
+  one panel per level, all on the same colour scale. Set **and** to ``(None)`` to go
   back to curves, or pick any other numeric predictor to see a surface for it, whether or
   not the model has a tensor term (for an additive model, the surface is then simply the sum
   of the two effects, with no interaction).
   A surface shows the population-level prediction only, without its interval;
-  **Show colour bar** replaces **Show legend**.
+  **Colour bar** replaces **Legend**.
 
 When the tab is unavailable
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -961,8 +981,9 @@ dataset, and so on).
 Diagnostics tab
 ---------------
 
-The Diagnostics tab helps you check whether the model's assumptions are met. A drop-down
-menu lets you choose between four plot types:
+The Diagnostics tab helps you check whether the model's assumptions are met. Its bar has the **Plot** menu on the
+left, and on the right **Save as** (the plot as a PNG image, a PDF or an SVG file) and **Detach** (the plot in a
+resizable window). The **Plot** menu lets you choose between four plot types:
 
 - **Residuals vs Fitted**: plots raw residuals against fitted values. Look for random scatter
   around zero; patterns (e.g. a funnel shape) suggest violated assumptions.
@@ -1023,17 +1044,18 @@ Phonometrica computes scaled residuals using a procedure inspired by the DHARMa 
    of Dunn & Smyth (1996). This ensures that the residuals are continuous and uniformly
    distributed even for discrete data.
 
-When a scaled residual plot is shown, a **Residual tests** panel appears below the plot with
-three formal tests:
+When a scaled residual plot is shown, three cards below the plot give the results of three formal tests: each
+shows the test's statistic, its *p*-value, and a short verdict, marked in green when the test finds nothing wrong
+and in amber when it is significant (*p* < .05). Hover over a card for a reminder of what the test checks.
 
-- **Kolmogorov–Smirnov test**: tests whether the scaled residuals follow a uniform
+- **Uniformity** (Kolmogorov–Smirnov test): tests whether the scaled residuals follow a uniform
   distribution. A significant result (small *p*-value) suggests that the model does not
   adequately describe the data.
-- **Dispersion test**: compares the observed variance of the residuals to the theoretical
+- **Dispersion**: compares the observed variance of the residuals to the theoretical
   variance of a uniform distribution (1/12). Values greater than 1 suggest overdispersion
   (more variability than the model predicts), while values less than 1 suggest
   underdispersion.
-- **Outlier test**: counts how many residuals fall in the extreme tails (below 1/1001 or
+- **Outliers**: counts how many residuals fall in the extreme tails (below 1/1001 or
   above 1000/1001 for 1000 simulations). Under a correct model, the expected number of outliers
   is approximately :math:`n \cdot 2/1001`, where :math:`n` is the number of observations. A
   significant excess of outliers may indicate influential observations or model misfit.
@@ -1081,10 +1103,16 @@ organized around four roles you can fill: a **plot type**, the **variables** tha
 the **overlay options** that customize what's drawn, and a **Customize dialog** for cosmetic
 adjustments.
 
+The tab's bar has **Refresh** (read the data again, after editing it in its table) and **Customize…** on the left, and
+**Save as** (the plot as a PNG image, a PDF or an SVG file, or the summary as a CSV file) and **Detach** on the right.
+Below it, a strip holds the choices: the plot type and the variables on the first row, the options of the current
+plot type (bins, overlays, ellipses…) on a second row when it has any. When the tab is too narrow for all of them,
+the strip scrolls horizontally.
+
 Choosing a plot type
 ~~~~~~~~~~~~~~~~~~~~
 
-The **Plot type** combo at the top of the Explore controls selects what kind of chart to build:
+The **Plot** menu, first in the strip of choices, selects what kind of chart to build:
 
 - **Auto** (default) infers the chart from the variables you select. The original inference
   rules apply: Numeric × Numeric → scatter, Numeric × (none) → histogram, Categorical × Numeric
@@ -1094,7 +1122,7 @@ The **Plot type** combo at the top of the Explore controls selects what kind of 
   below the plot — for instance, *"Histogram needs a numeric X; "survey" is categorical."* —
   and the variable combos stay populated so you can fix the selection without losing context.
 - **Formant chart** is a Scatter with axes reversed by convention (high values at the
-  bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2:** and **F1:**
+  bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2** and **F1**
   as a reminder, and the redundant Formant checkbox is hidden.
 
 Switching the plot type clears every variable slot (X, Y, Group, Facet, Pool, Style, Label)
@@ -1171,7 +1199,7 @@ centroids and confidence ellipses would help.
 Customize dialog
 ~~~~~~~~~~~~~~~~
 
-The gear button in the Explore toolbar opens a Customize dialog that overrides cosmetic and
+The **Customize…** button in the Explore toolbar opens a dialog that overrides cosmetic and
 layout aspects of the current plot:
 
 - **Title**: replace the auto-generated title (e.g. *"F2 by gender"*).
@@ -1191,7 +1219,7 @@ on plot type change, since the auto-generated labels would no longer match the n
 Summary table
 ~~~~~~~~~~~~~
 
-Below the plot, a summary table shows descriptive statistics for the plotted variables: count,
+Below the plot, the **Summary** table shows descriptive statistics for the plotted variables: count,
 mean, standard deviation, minimum and maximum, plus the quartiles (Q1, median, Q3) for box plots
 and histograms. The quartiles are computed as for the boxes of the plot, by linear interpolation
 between the two nearest values (type 7 in R).
@@ -1205,8 +1233,10 @@ scatter plot). The **Missing** column counts the rows that do not appear in the 
 histogram, it is given for each panel and group (rows without a value for X); for the other
 plots, it is a single total shown on the first row.
 
-The Explore plot can be **detached** into a resizable floating window using the maximize button
-in the toolbar. It can be exported to PNG, PDF, or SVG via the **Save as...** menu.
+The **Copy** and **Save as CSV…** buttons above the table copy it as tab-separated values or save it to a file.
+
+The Explore plot can be **detached** into a resizable floating window with **Detach** in the toolbar. It can be
+exported to PNG, PDF, or SVG via the **Save as** menu.
 
 
 Navigating from a plotted point to its source row
@@ -1675,18 +1705,18 @@ minimal influence on the posterior when the data are informative, but they preve
 optimizer from wandering into implausible regions of the parameter space when the data are
 sparse.
 
-**Customizing priors.** When you select Bayesian estimation, a collapsible **Priors** panel
-appears below the top bar. Each prior has an **Auto** checkbox (checked by default). Uncheck
-it to enter custom values:
+**Customizing priors.** When you select Bayesian estimation, a **Priors** heading appears below the top bar; click
+it to open the panel of priors (and again to close it). Each prior has an **Auto** checkbox (checked by default).
+Uncheck it to enter custom values:
 
 - *Fixed effects*: set the mean and standard deviation of the Normal prior applied to all
   slope coefficients. The intercept automatically receives a prior centered on the
   response mean.
 - *Variance components*: choose among PC (penalized complexity), Half-Cauchy, or
   Half-Normal priors for the random-effect standard deviations, and set the scale parameter.
-- *Residual*: same choices as variance components, for the residual SD (Gaussian only).
+- *Residual SD*: same choices as variance components, for the residual SD (Gaussian only).
 
-When **Auto** is checked, the italic text next to the Priors header shows the computed scale
+When **Auto** is checked, the italic text next to the Priors heading shows the computed scale
 value after fitting.
 
 **Choosing a prior family.** Each of the three prior families puts its mode at zero and lives
@@ -1940,8 +1970,9 @@ Post-hoc tab (Bayesian mode)
 When a Bayesian model is selected, the Post-hoc tab reports estimated marginal means and
 pairwise contrasts using posterior-based inference:
 
-- **CrI** (credible intervals) replace confidence intervals in the EMM table.
-- **pd** (probability of direction) replaces adjusted *p*-values in the contrast table.
+- **CrI** (credible intervals) replace confidence intervals in the marginal means.
+- **pd** (probability of direction) replaces adjusted *p*-values in the contrasts; a contrast counts as credible
+  when its pd is at least 97.5%.
   For each pairwise contrast,
   :math:`\mathrm{pd} = \Phi\!\bigl(|\hat{\delta}/\mathrm{SE}|\bigr)`, where :math:`\hat{\delta}`
   is the posterior mean of the contrast and SE is its posterior standard deviation.
@@ -1956,7 +1987,7 @@ Diagnostics tab (Bayesian mode)
 The four plot types described in the main `Diagnostics tab`_ section work the same
 way for Bayesian models — the simulation-based scaled residuals, KS test, dispersion
 test, and outlier test all use the same DHARMa-style procedure regardless of how the
-model was fit. The residual tests panel reports frequentist *p*-values from the
+model was fit. The residual tests below the plot report frequentist *p*-values from the
 simulation reference distribution; their interpretation is the same as in the
 frequentist case.
 
@@ -2142,7 +2173,7 @@ Tips
   For Bayesian fits, the **Posterior Predictive Check** plot is a quick eye-ball test
   of whether the response family captures the shape of your data — useful before
   trusting the coefficient table.
-- For vowel formant plots, set **Plot type = Formant chart** in the Explore tab. This reverses
+- For vowel formant plots, choose **Formant chart** as the **Plot** in the Explore tab. This reverses
   both axes (F1 × F2 convention) and renames the X / Y slots to F2 / F1 as a reminder. The
   legacy *Formant* checkbox is still available when the plot type is plain Scatter, for the
   occasional case where you want a formant-style scatter with custom overlays.
@@ -2154,7 +2185,7 @@ Tips
 - After fitting a model with a categorical predictor, switch to the **Post-hoc** tab to
   see which levels differ from each other. The Holm adjustment (default) controls the
   family-wise error rate while being more powerful than Bonferroni.
-- For interaction models (e.g. ``F2 ~ frequency * group``), use the **Trend** dropdown in
+- For interaction models (e.g. ``F2 ~ frequency * group``), use **slopes of** in
   the Post-hoc tab to test whether the slope of a continuous variable differs across groups.
 - For mixed-effects models, check **Show random effects** in the Summary toolbar to inspect
   the conditional modes (BLUPs) for each speaker, item, or other grouping factor. Large
@@ -2187,9 +2218,9 @@ by multiple speakers, along with metadata columns for *vowel*, *gender*, and *sp
    The points should be scattered uniformly between 0 and 1 with no pattern. Check the residual
    tests below the plot: all three should be non-significant if the model is well-specified.
 
-6. **Post-hoc comparisons**: switch to the **Post-hoc** tab, select *vowel* as the Factor, and
-   click to compute EMMs. The upper table shows the estimated marginal mean of F1 for each vowel;
-   the lower table shows all pairwise contrasts with Holm-adjusted *p*-values.
+6. **Post-hoc comparisons**: switch to the **Post-hoc** tab and compare *vowel*. The first card shows the
+   estimated marginal mean of F1 for each vowel; the second shows all pairwise contrasts with Holm-adjusted
+   *p*-values.
 
 7. **Compare models**: fit a second model without *gender* (``F1 ~ vowel + (1|speaker)``), then
    select both models in the Models panel and click **Compare…** to run a likelihood ratio test.

@@ -54,6 +54,7 @@
 #include <phon/analysis/emmeans.hpp>
 
 class QStackedWidget;
+class QScrollArea;
 
 namespace phonometrica {
 
@@ -179,6 +180,9 @@ private:
 	void updateDiagnosticPlot();
 	void updateFitEnabled();
 	bool eventFilter(QObject *obj, QEvent *event) override;
+
+	// Height of the Explore tab's strip of choices: its visible rows, and the horizontal scroll bar if needed.
+	void fitEdaControls();
 
 	// Formula building helpers
 	void setResponse(const QString &name);
@@ -414,8 +418,15 @@ private:
 	// when the model's predictor set actually changes.
 	QStringList m_posterior_last_predictors;
 	PlotWidget *m_plot = nullptr;
-	QGroupBox *m_test_results_group = nullptr;
-	QTextEdit *m_test_results_text = nullptr;
+	// Under the diagnostic plot: the residual tests as cards, or a note (posterior predictive checks, errors).
+	QWidget *m_test_results_group = nullptr;
+	QWidget *m_test_cards = nullptr;
+	QLabel *m_test_message = nullptr;
+	struct TestCard { QLabel *value = nullptr, *p = nullptr, *verdict = nullptr; QWidget *card = nullptr; };
+	TestCard m_test_uniformity, m_test_dispersion, m_test_outliers;
+
+	// Show a note under the plot instead of the test cards.
+	void showDiagnosticNote(const QString &text, bool warning = false);
 
 	// Effects tab — model-implied effect of a focal predictor with CI ribbon
 	// (numeric focal) or points + error bars (categorical focal). Phase 2
@@ -519,6 +530,14 @@ private:
 	// them to "F2:" / "F1:" for Formant chart and back to "X:" / "Y:" for
 	// every other type.
 	QLabel *m_eda_x_slot_label = nullptr;
+	QScrollArea *m_eda_controls_scroll = nullptr;
+
+	// Left panel: the counts beside the Columns and Models headings, the columns' filter, and the hint shown
+	// before the first model is fitted.
+	QLabel *m_column_count = nullptr;
+	QLabel *m_model_count = nullptr;
+	QLineEdit *m_column_filter = nullptr;
+	QLabel *m_no_models = nullptr;
 	QLabel *m_eda_y_slot_label = nullptr;
 	QLabel *m_bins_label = nullptr;
 	QSpinBox *m_bins_spin = nullptr;
@@ -564,6 +583,11 @@ private:
 	QDoubleSpinBox *m_posthoc_conf_spin = nullptr;
 	QTableWidget *m_posthoc_emm_table = nullptr;
 	QTableWidget *m_posthoc_contrast_table = nullptr;
+	ReportView *m_posthoc_report = nullptr;
+
+	// The post-hoc results as tab-separated text and as LaTeX tables (empty if there are none).
+	QString postHocText() const;
+	QString postHocLatex() const;
 };
 
 } // namespace phonometrica

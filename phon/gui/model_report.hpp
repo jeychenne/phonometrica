@@ -30,6 +30,7 @@
 #include <phon/gui/report_view.hpp>
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/emmeans.hpp>
 
 namespace phonometrica {
 
@@ -55,6 +56,27 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<const stats::Model *> &models,
                                                           const QStringList &labels,
                                                           const stats::BayesianCompareResult &result);
+
+// Post-hoc comparisons: the estimated marginal means (or slopes) of a factor's levels and their pairwise contrasts,
+// once, or for each level of a conditioning ("by") factor.
+struct PostHocGroup
+{
+	QString by_level;                 // empty without a "by" factor
+	stats::EMMResult emm;
+	stats::ContrastResult contrasts;
+};
+
+struct PostHocSpec
+{
+	QString factor;                   // the factor whose levels are compared
+	QString by;                       // conditioning factor, or empty
+	QString trend;                    // numeric variable whose slopes are compared (emtrends), or empty
+	QString adjustment;               // "holm", "bonferroni" or "none"
+	double conf_level = 0.95;
+};
+
+std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QString &label, const PostHocSpec &spec,
+                                               const std::vector<PostHocGroup> &groups);
 
 } // namespace phonometrica
 

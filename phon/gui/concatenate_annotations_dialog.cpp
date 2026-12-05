@@ -41,10 +41,11 @@ ConcatenateAnnotationsDialog::ConcatenateAnnotationsDialog(QWidget *parent,
 
 	auto *layout = new QVBoxLayout(this);
 
-	layout->addWidget(new QLabel(
-		tr("Drag rows to set the concatenation order. The first annotation's "
-		   "layer labels, format, properties, and description are inherited."),
-		this));
+	// The intro wraps to the dialog's width: on a single line, it would be cut off.
+	auto *intro = new QLabel(tr("Drag rows to set the concatenation order. The first annotation's "
+		   "layer labels, format, properties, and description are inherited."), this);
+	intro->setWordWrap(true);
+	layout->addWidget(intro);
 
 	// --- Ordered list -----------------------------------------------------
 	m_order_list = new QListWidget(this);

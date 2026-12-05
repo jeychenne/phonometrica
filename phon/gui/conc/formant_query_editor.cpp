@@ -19,9 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <QGroupBox>
 #include <QButtonGroup>
-#include <QScrollArea>
 #include <QGridLayout>
 #include <QLabel>
 #include <cmath>
@@ -31,10 +29,10 @@
 #include <QHeaderView>
 #include <QSignalBlocker>
 #include <phon/gui/file_dialog.hpp>
-#include <QSplitter>
 #include <phon/gui/conc/query_progress_dialog.hpp>
 #include <QToolButton>
 #include <phon/gui/conc/formant_query_editor.hpp>
+#include <phon/gui/conc/query_editor_kit.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/property.hpp>
@@ -54,8 +52,8 @@ FormantQueryEditor::FormantQueryEditor(Handle<FormantQuery> query, QWidget *pare
 	QDialog(parent), m_query(std::move(query))
 {
 	setWindowTitle(tr("Measure formants..."));
-	setMinimumSize(900, 650);
 	setupUi();
+	query_kit::fitDialog(this);
 
 	if (!m_query->empty()) {
 		loadQuery();
@@ -67,59 +65,12 @@ FormantQueryEditor::FormantQueryEditor(Handle<FormantQuery> query, QWidget *pare
 
 void FormantQueryEditor::setupUi()
 {
-	auto *main_layout = new QVBoxLayout(this);
-
-	// Name
-	auto *header = new QHBoxLayout;
-	header->addWidget(new QLabel(tr("Query name:")));
 	m_name_edit = new QLineEdit;
 	m_name_edit->setPlaceholderText(tr("Query %1").arg(++s_query_id));
-	header->addWidget(m_name_edit, 1);
+	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("concordance"));
 
-	auto *help_btn = new QToolButton;
-	help_btn->setIcon(Theme::icon(":/icons/circle-help.svg"));
-	help_btn->setToolTip(tr("Help"));
-	help_btn->setAutoRaise(true);
-	connect(help_btn, &QToolButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("concordance"), this);
-	});
-	header->addWidget(help_btn);
-
-	main_layout->addLayout(header);
-
-	// Central area: splitter with search+formant on the left, files+properties on the right
-	auto *splitter = new QSplitter(Qt::Horizontal);
-
-	// Left: search constraints + formant settings + context
-	auto *left_scroll = new QScrollArea;
-	left_scroll->setWidgetResizable(true);
-	auto *left_widget = new QWidget;
-	auto *left_layout = new QVBoxLayout(left_widget);
-	left_layout->setContentsMargins(0, 0, 0, 0);
-	left_layout->addWidget(createSearchPanel());
-	left_layout->addWidget(createFormantSettingsPanel());
-	left_layout->addWidget(createContextPanel());
-	left_layout->addStretch();
-	left_scroll->setWidget(left_widget);
-	splitter->addWidget(left_scroll);
-
-	// Right: file selector + description filter + properties
-	auto *right_scroll = new QScrollArea;
-	right_scroll->setWidgetResizable(true);
-	auto *right_widget = new QWidget;
-	auto *right_layout = new QVBoxLayout(right_widget);
-	right_layout->setContentsMargins(0, 0, 0, 0);
-	right_layout->addWidget(createFileSelector());
-	right_layout->addWidget(createMetadataPanel());
-	right_layout->addStretch();
-	right_scroll->setWidget(right_widget);
-	splitter->addWidget(right_scroll);
-
-	splitter->setStretchFactor(0, 3);
-	splitter->setStretchFactor(1, 2);
-	main_layout->addWidget(splitter, 1);
-
-	// Buttons
+	// Search and measurement settings on the left, the files to search on the right.
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createFormantSettingsPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -127,8 +78,8 @@ void FormantQueryEditor::setupUi()
 
 QWidget *FormantQueryEditor::createSearchPanel()
 {
-	auto *group = new QGroupBox(tr("Search constraints"));
-	auto *outer = new QVBoxLayout(group);
+	auto *group = new QuerySection(tr("Search constraints"));
+	auto *outer = new QVBoxLayout(group->body());
 
 	m_constraints = new ConstraintListWidget(group);
 	connect(m_constraints, &ConstraintListWidget::searchRequested, this, &FormantQueryEditor::onExecute);
@@ -172,8 +123,8 @@ QWidget *FormantQueryEditor::createSearchPanel()
 
 QWidget *FormantQueryEditor::createFormantSettingsPanel()
 {
-	auto *group = new QGroupBox(tr("Formant analysis"));
-	auto *outer = new QVBoxLayout(group);
+	auto *group = new QuerySection(tr("Formant analysis"));
+	auto *outer = new QVBoxLayout(group->body());
 
 	// ── Row 1: shared parameters ─────────────────────────────────────────
 	auto *shared_row = new QHBoxLayout;
@@ -278,9 +229,11 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	// Fast Track settings: speaker presets for the range (Barreda's recommendations by speaker height), number of
 	// analyses, smoothness of the model, and which values to report.
 	m_ft_row = new QWidget;
-	auto *ft_layout = new QHBoxLayout(m_ft_row);
+	// Two rows (range and values, then steps and coefficients), so that the panel is not wider than the others.
+	auto *ft_layout = new QGridLayout(m_ft_row);
 	ft_layout->setContentsMargins(0, 0, 0, 0);
-	ft_layout->addWidget(new QLabel(tr("Range:")));
+	ft_layout->setHorizontalSpacing(8);
+	ft_layout->addWidget(new QLabel(tr("Range:")), 0, 0);
 	m_ft_preset_combo = new QComboBox;
 	struct Preset { const char *label; int low, high; };
 	static const Preset presets[] = {
@@ -293,31 +246,28 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	m_ft_preset_combo->setToolTip(tr("Fills in the range of maximum frequencies. Barreda recommends 4500–6500 Hz "
 	                                 "for speakers taller than 5'8\" (173 cm), 5000–7000 Hz between 5'0\" and 5'8\", "
 	                                 "and 5500–7500 Hz below 5'0\" (152 cm)."));
-	ft_layout->addWidget(m_ft_preset_combo);
-	ft_layout->addSpacing(8);
-	ft_layout->addWidget(new QLabel(tr("Steps:")));
+	ft_layout->addWidget(m_ft_preset_combo, 0, 1);
+	ft_layout->addWidget(new QLabel(tr("Steps:")), 1, 0);
 	m_ft_steps_spin = new QSpinBox;
 	m_ft_steps_spin->setRange(2, 100);
 	m_ft_steps_spin->setValue(20);
 	m_ft_steps_spin->setToolTip(tr("Number of maximum frequencies analysed, evenly spaced over the range"));
-	ft_layout->addWidget(m_ft_steps_spin);
-	ft_layout->addSpacing(8);
-	ft_layout->addWidget(new QLabel(tr("Coefficients:")));
+	ft_layout->addWidget(m_ft_steps_spin, 1, 1, Qt::AlignLeft);
+	ft_layout->addWidget(new QLabel(tr("Coefficients:")), 1, 2);
 	m_ft_coeffs_spin = new QSpinBox;
 	m_ft_coeffs_spin->setRange(1, 15);
 	m_ft_coeffs_spin->setValue(5);
 	m_ft_coeffs_spin->setToolTip(tr("Number of cosine terms in the smooth model of each formant track "
 	                                "(more terms follow faster movements)"));
-	ft_layout->addWidget(m_ft_coeffs_spin);
-	ft_layout->addSpacing(8);
-	ft_layout->addWidget(new QLabel(tr("Values:")));
+	ft_layout->addWidget(m_ft_coeffs_spin, 1, 3, Qt::AlignLeft);
+	ft_layout->addWidget(new QLabel(tr("Values:")), 0, 2);
 	m_ft_values_combo = new QComboBox;
 	m_ft_values_combo->addItem(tr("Smooth tracks"));
 	m_ft_values_combo->addItem(tr("Raw LPC values"));
 	m_ft_values_combo->setToolTip(tr("Smooth tracks: formants read from the fitted curves, as in Fast Track. "
 	                                 "Raw LPC values: formants measured with the selected maximum frequency."));
-	ft_layout->addWidget(m_ft_values_combo);
-	ft_layout->addStretch();
+	ft_layout->addWidget(m_ft_values_combo, 0, 3);
+	ft_layout->setColumnStretch(4, 1);
 	auto_layout->addWidget(m_ft_row);
 
 	// Choosing a preset fills in the range; editing the range by hand selects the matching preset, or Custom.
@@ -412,6 +362,15 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 
 	m_method_stack->addWidget(auto_page);
 	outer->addWidget(m_method_stack);
+	// The stack takes the height of its current page only, not that of the taller semi-parametric page.
+	auto fitStack = [this](int current) {
+		for (int i = 0; i < m_method_stack->count(); i++)
+			m_method_stack->widget(i)->setSizePolicy(QSizePolicy::Preferred,
+			                                         i == current ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+		m_method_stack->updateGeometry();
+	};
+	connect(m_method_stack, &QStackedWidget::currentChanged, this, fitStack);
+	fitStack(m_method_stack->currentIndex());
 
 	connect(m_manual_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
@@ -899,8 +858,8 @@ void FormantQueryEditor::updateOverrideStatus()
 
 QWidget *FormantQueryEditor::createContextPanel()
 {
-	auto *group = new QGroupBox(tr("Context"));
-	auto *layout = new QHBoxLayout(group);
+	auto *group = new QuerySection(tr("Context"));
+	auto *layout = new QHBoxLayout(group->body());
 
 	m_ctx_none = new QRadioButton(tr("No context"));
 	m_ctx_labels = new QRadioButton(tr("Surrounding labels"));
@@ -958,12 +917,12 @@ QWidget *FormantQueryEditor::createContextPanel()
 
 QWidget *FormantQueryEditor::createFileSelector()
 {
-	auto *group = new QGroupBox(tr("Annotations"));
-	auto *layout = new QVBoxLayout(group);
+	auto *group = new QuerySection(tr("Annotations"));
+	auto *layout = new QVBoxLayout(group->body());
 
 	// Description filter
+	layout->addWidget(query_kit::fieldLabel(tr("Description")));
 	auto *desc_row = new QHBoxLayout;
-	desc_row->addWidget(new QLabel(tr("Description")));
 	m_desc_op_combo = new QComboBox;
 	m_desc_op_combo->addItem(tr("is exactly"));
 	m_desc_op_combo->addItem(tr("is not"));
@@ -972,7 +931,8 @@ QWidget *FormantQueryEditor::createFileSelector()
 	m_desc_op_combo->addItem(tr("matches"));
 	m_desc_op_combo->addItem(tr("doesn't match"));
 	m_desc_op_combo->setCurrentIndex(2);
-	m_desc_op_combo->setFixedWidth(120);
+	m_desc_op_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	m_desc_op_combo->setMinimumContentsLength(9);
 	desc_row->addWidget(m_desc_op_combo);
 	m_desc_edit = new QLineEdit;
 	m_desc_edit->setPlaceholderText(tr("Filter by description..."));
@@ -981,6 +941,7 @@ QWidget *FormantQueryEditor::createFileSelector()
 
 	// File list
 	m_file_list = new QListWidget;
+	m_file_list->setObjectName(QStringLiteral("queryList"));
 	m_file_list->setMaximumHeight(180);
 	m_file_list->setToolTip(tr("Check specific files, or leave all unchecked to search all files"));
 
@@ -996,6 +957,8 @@ QWidget *FormantQueryEditor::createFileSelector()
 		m_file_list->addItem(item);
 	}
 
+	layout->addSpacing(4);
+	layout->addWidget(query_kit::fieldLabel(tr("Files (leave all unchecked to search them all)")));
 	layout->addWidget(m_file_list);
 
 	return group;
@@ -1005,70 +968,18 @@ QWidget *FormantQueryEditor::createFileSelector()
 
 QWidget *FormantQueryEditor::createMetadataPanel()
 {
-	auto *group = new QGroupBox(tr("File properties"));
-	auto categories = Property::get_categories();
-
-	if (categories.empty())
-	{
-		auto *layout = new QVBoxLayout(group);
-		auto *label = new QLabel(tr("The current project doesn't have any properties."));
-		Theme::setTone(label, TextTone::Hint, true);
-		layout->addWidget(label);
-		return group;
-	}
-
-	auto *grid = new QGridLayout(group);
-	int col = 0, row = 0;
-	const int cols_per_row = 4;
-
-	for (auto &category : categories)
-	{
-		const std::type_info *type;
-		if (Property::is_boolean(category))
-			type = &typeid(bool);
-		else if (Property::is_numeric(category))
-			type = &typeid(double);
-		else
-			type = &typeid(String);
-
-		auto *pw = new PropertyWidget(category, *type, group);
-		m_properties.append(pw);
-		grid->addWidget(pw, row, col);
-		connect(pw, &PropertyWidget::modified, this, [this]() {
-			if (m_save_btn) m_save_btn->setEnabled(true);
-			if (m_save_as_btn) m_save_as_btn->setEnabled(true);
-		});
-
-		if (++col >= cols_per_row) {
-			col = 0;
-			++row;
-		}
-	}
-
-	return group;
+	return query_kit::makePropertiesSection(m_properties, this, [this]() {
+		if (m_save_btn) m_save_btn->setEnabled(true);
+		if (m_save_as_btn) m_save_as_btn->setEnabled(true);
+	});
 }
 
 // ── Buttons ──────────────────────────────────────────────────────────────────
 
 QWidget *FormantQueryEditor::createButtonPanel()
 {
-	auto *widget = new QWidget;
-	auto *layout = new QHBoxLayout(widget);
-	layout->setContentsMargins(0, 4, 0, 0);
-
-	m_save_btn = new QPushButton(tr("Save"));
-	m_save_as_btn = new QPushButton(tr("Save as..."));
-
-	auto *cancel_btn = new QPushButton(tr("Cancel"));
-	auto *ok_btn = new QPushButton(tr("Search"));
-	ok_btn->setDefault(true);
-
-	layout->addWidget(m_save_btn);
-	layout->addWidget(m_save_as_btn);
-	layout->addStretch();
-	layout->addWidget(cancel_btn);
-	layout->addWidget(ok_btn);
-
+	QPushButton *cancel_btn, *ok_btn;
+	auto *widget = query_kit::makeFooter(m_save_btn, m_save_as_btn, cancel_btn, ok_btn);
 	connect(ok_btn, &QPushButton::clicked, this, &FormantQueryEditor::onExecute);
 	connect(cancel_btn, &QPushButton::clicked, this, &QDialog::reject);
 	connect(m_save_btn, &QPushButton::clicked, this, &FormantQueryEditor::onSave);

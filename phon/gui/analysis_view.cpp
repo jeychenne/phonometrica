@@ -175,10 +175,15 @@ public:
 			painter->drawText(QRect(right - detail_w, rect.top(), detail_w, rect.height()), Qt::AlignVCenter | Qt::AlignRight, detail);
 			right -= detail_w + 12;
 		}
-		painter->setFont(option.font);
+		// Columns used in the formula stand out: their name in semibold (and the check mark above).
+		QFont name_font = option.font;
+		if (index.data(ColumnInFormulaRole).toBool())
+			name_font.setWeight(QFont::DemiBold);
+		QFontMetrics nfm(name_font);
+		painter->setFont(name_font);
 		painter->setPen(Theme::color(ThemeRole::Text));
 		painter->drawText(QRect(x, rect.top(), right - x, rect.height()), Qt::AlignVCenter | Qt::AlignLeft,
-		                  fm.elidedText(name, Qt::ElideRight, right - x));
+		                  nfm.elidedText(name, Qt::ElideRight, right - x));
 		painter->restore();
 	}
 
@@ -265,7 +270,7 @@ AnalysisView::AnalysisView(Handle<Analysis> analysis, QWidget *parent) :
 	m_analysis(std::move(analysis))
 {
 	m_analysis->open();
-	m_check_icon = Theme::icon(QStringLiteral(":/icons/check.svg"));
+	m_check_icon = Theme::icon(QStringLiteral(":/icons/check.svg"), ThemeRole::AccentInk);
 	setupUi();
 	populateColumns();
 	populateModelList();
@@ -549,7 +554,7 @@ void AnalysisView::setupUi()
 	// ── Fitting options popup ────────────────────────────────────
 	m_options_button = new QToolButton;
 	m_options_button->setIcon(Theme::icon(QStringLiteral(":/icons/settings.svg")));
-	m_options_button->setFixedSize(24, 24);
+	m_options_button->setFixedSize(30, 30);
 	m_options_button->setIconSize(QSize(16, 16));
 	m_options_button->setToolTip(tr("Fitting options"));
 	m_options_button->setAutoRaise(true);
@@ -558,8 +563,24 @@ void AnalysisView::setupUi()
 	auto *options_menu = new QMenu(m_options_button);
 	auto *options_action = new QWidgetAction(options_menu);
 	auto *options_widget = new QWidget;
-	auto *options_form = new QFormLayout(options_widget);
-	options_form->setContentsMargins(8, 8, 8, 8);
+	auto *options_outer = new QVBoxLayout(options_widget);
+	options_outer->setContentsMargins(14, 12, 14, 14);
+	options_outer->setSpacing(10);
+	auto *options_title = new QLabel(tr("Fitting options"));
+	Theme::makeSectionLabel(options_title);
+	options_outer->addWidget(options_title);
+	auto *options_form = new QFormLayout;
+	options_form->setContentsMargins(0, 0, 0, 0);
+	options_form->setHorizontalSpacing(14);
+	options_form->setVerticalSpacing(8);
+	options_form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	options_outer->addLayout(options_form);
+	// Labels of the options, in the secondary text colour.
+	auto optionLabel = [](const QString &text) {
+		auto *label = new QLabel(text);
+		Theme::setTone(label, TextTone::Hint);
+		return label;
+	};
 
 	m_default_est_combo = new QComboBox;
 	m_default_est_combo->addItem(tr("Frequentist"), QStringLiteral("frequentist"));
@@ -572,7 +593,8 @@ void AnalysisView::setupUi()
 		} catch (...) {}
 		m_default_est_combo->setCurrentIndex(idx);
 	}
-	options_form->addRow(tr("Default estimation:"), m_default_est_combo);
+	m_default_est_combo->setToolTip(tr("Estimation selected when an analysis is opened (also in the Preferences)"));
+	options_form->addRow(optionLabel(tr("Default estimation")), m_default_est_combo);
 
 	m_max_iter_spin = new QSpinBox;
 	m_max_iter_spin->setRange(10, 10000);
@@ -583,7 +605,7 @@ void AnalysisView::setupUi()
 	}
 	m_max_iter_spin->setToolTip(tr("Maximum number of optimizer iterations for iterative models\n"
 	                                "(GLMs, mixed models, GAMs). Has no effect on OLS."));
-	options_form->addRow(tr("Max iterations:"), m_max_iter_spin);
+	options_form->addRow(optionLabel(tr("Maximum iterations")), m_max_iter_spin);
 
 	// ── Estimation method (ML / REML) for Gaussian LMMs ─────────
 	//
@@ -622,7 +644,9 @@ void AnalysisView::setupUi()
 	// Index 0 (ML) is implicitly current after the first addItem; no
 	// explicit setCurrentIndex needed, and no Settings load — see
 	// rationale above.
-	m_method_label = new QLabel(tr("Method:"));
+	m_method_label = optionLabel(tr("Method"));
+	m_method_label->setToolTip(tr("Estimation method of Gaussian linear mixed models, and smoothing parameter "
+	                              "selection of GAMs"));
 	options_form->addRow(m_method_label, m_method_combo);
 
 	// No currentIndexChanged connect: the choice is read directly from
@@ -652,12 +676,25 @@ void AnalysisView::setupUi()
 	auto *prior_header = new QHBoxLayout;
 	prior_header->setSpacing(4);
 
-	m_prior_toggle = new QToolButton;
-	m_prior_toggle->setArrowType(Qt::RightArrow);
-	m_prior_toggle->setCheckable(true);
-	m_prior_toggle->setChecked(false);
-	m_prior_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	m_prior_toggle->setText(tr("Priors"));
+	// A heading that opens and closes the panel below it, with a chevron (as the sections of the inspector).
+	auto makeDisclosure = [](const QString &text) {
+		auto *button = new QToolButton;
+		button->setProperty("disclosure", true);
+		button->setCheckable(true);
+		button->setChecked(false);
+		button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		button->setIcon(Theme::icon(QStringLiteral(":/icons/chevron-right.svg")));
+		button->setIconSize(QSize(12, 12));
+		button->setText(text);
+		button->setFont(SignalPainter::labelFont());
+		button->setCursor(Qt::PointingHandCursor);
+		QObject::connect(button, &QToolButton::toggled, button, [button](bool open) {
+			button->setIcon(Theme::icon(open ? QStringLiteral(":/icons/chevron-down.svg")
+			                                 : QStringLiteral(":/icons/chevron-right.svg")));
+		});
+		return button;
+	};
+	m_prior_toggle = makeDisclosure(tr("Priors"));
 	m_prior_toggle->setToolTip(tr("Show or hide prior customization"));
 	prior_header->addWidget(m_prior_toggle);
 
@@ -671,16 +708,24 @@ void AnalysisView::setupUi()
 	builder_layout->addWidget(prior_header_widget);
 
 	m_prior_panel = new QWidget;
+	m_prior_panel->setObjectName(QStringLiteral("settingsCard"));
+	m_prior_panel->setAttribute(Qt::WA_StyledBackground, true);
 	m_prior_panel->setVisible(false);
 	auto *prior_grid = new QGridLayout(m_prior_panel);
-	prior_grid->setContentsMargins(24, 0, 0, 4);
-	prior_grid->setHorizontalSpacing(6);
-	prior_grid->setVerticalSpacing(4);
+	prior_grid->setContentsMargins(14, 10, 14, 10);
+	prior_grid->setHorizontalSpacing(10);
+	prior_grid->setVerticalSpacing(8);
+	// Row names and the names of the parameters, in the secondary text colour.
+	auto hint = [](const QString &text, bool right = false) {
+		auto *label = new QLabel(text);
+		Theme::setTone(label, TextTone::Hint);
+		if (right) label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		return label;
+	};
 
 	// ── Row 0: Fixed effects ──
 	int row = 0;
-	auto *fixed_label = new QLabel(tr("Fixed effects:"));
-	fixed_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	auto *fixed_label = hint(tr("Fixed effects"));
 	prior_grid->addWidget(fixed_label, row, 0);
 
 	m_prior_fixed_auto = new QCheckBox(tr("Auto"));
@@ -693,30 +738,31 @@ void AnalysisView::setupUi()
 	auto *fixed_detail = new QWidget;
 	auto *fixed_hl = new QHBoxLayout(fixed_detail);
 	fixed_hl->setContentsMargins(0, 0, 0, 0);
-	fixed_hl->setSpacing(4);
-	fixed_hl->addWidget(new QLabel(tr("N(")));
+	fixed_hl->setSpacing(6);
+	fixed_hl->addWidget(new QLabel(tr("Normal")));
+	fixed_hl->addSpacing(4);
+	fixed_hl->addWidget(hint(tr("mean")));
 	m_prior_fixed_mean = new QDoubleSpinBox;
 	m_prior_fixed_mean->setRange(-1e6, 1e6);
 	m_prior_fixed_mean->setValue(0.0);
 	m_prior_fixed_mean->setDecimals(2);
 	m_prior_fixed_mean->setToolTip(tr("Prior mean for fixed-effect coefficients"));
 	fixed_hl->addWidget(m_prior_fixed_mean);
-	fixed_hl->addWidget(new QLabel(tr(",")));
+	fixed_hl->addSpacing(4);
+	fixed_hl->addWidget(hint(tr("SD")));
 	m_prior_fixed_sd = new QDoubleSpinBox;
 	m_prior_fixed_sd->setRange(0.01, 1e6);
 	m_prior_fixed_sd->setValue(10.0);
 	m_prior_fixed_sd->setDecimals(2);
 	m_prior_fixed_sd->setToolTip(tr("Prior standard deviation for fixed-effect coefficients"));
 	fixed_hl->addWidget(m_prior_fixed_sd);
-	fixed_hl->addWidget(new QLabel(tr(")")));
 	fixed_hl->addStretch();
 	fixed_detail->setEnabled(false); // auto is on by default
 	prior_grid->addWidget(fixed_detail, row, 2);
 
 	// ── Row 1: Variance components ──
 	row = 1;
-	auto *var_label = new QLabel(tr("Variance components:"));
-	var_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	auto *var_label = hint(tr("Variance components"));
 	prior_grid->addWidget(var_label, row, 0);
 
 	m_prior_variance_auto = new QCheckBox(tr("Auto"));
@@ -728,21 +774,22 @@ void AnalysisView::setupUi()
 	auto *var_detail = new QWidget;
 	auto *var_hl = new QHBoxLayout(var_detail);
 	var_hl->setContentsMargins(0, 0, 0, 0);
-	var_hl->setSpacing(4);
+	var_hl->setSpacing(6);
 	m_prior_variance_type = new QComboBox;
 	m_prior_variance_type->addItem(tr("PC"), QStringLiteral("pc"));
 	m_prior_variance_type->addItem(tr("Half-Cauchy"), QStringLiteral("halfcauchy"));
 	m_prior_variance_type->addItem(tr("Half-Normal"), QStringLiteral("halfnormal"));
 	m_prior_variance_type->setToolTip(tr("Prior family for random-effect standard deviations"));
 	var_hl->addWidget(m_prior_variance_type);
-	var_hl->addWidget(new QLabel(tr("scale:")));
+	var_hl->addSpacing(4);
+	var_hl->addWidget(hint(tr("scale")));
 	m_prior_variance_scale = new QDoubleSpinBox;
 	m_prior_variance_scale->setRange(0.01, 1e6);
 	m_prior_variance_scale->setValue(1.0);
 	m_prior_variance_scale->setDecimals(2);
 	m_prior_variance_scale->setToolTip(tr("Scale parameter (u for PC prior, scale for Half-Cauchy/Half-Normal)"));
 	var_hl->addWidget(m_prior_variance_scale);
-	m_prior_variance_alpha_label = new QLabel(tr("\u03b1:"));
+	m_prior_variance_alpha_label = hint(tr("\u03b1"));
 	var_hl->addWidget(m_prior_variance_alpha_label);
 	m_prior_variance_alpha = new QDoubleSpinBox;
 	m_prior_variance_alpha->setRange(0.001, 0.5);
@@ -759,8 +806,7 @@ void AnalysisView::setupUi()
 
 	// ── Row 2: Residual SD (Gaussian only) ──
 	row = 2;
-	auto *res_label = new QLabel(tr("Residual SD:"));
-	res_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	auto *res_label = hint(tr("Residual SD"));
 	prior_grid->addWidget(res_label, row, 0);
 
 	m_prior_residual_auto = new QCheckBox(tr("Auto"));
@@ -772,21 +818,22 @@ void AnalysisView::setupUi()
 	auto *res_detail = new QWidget;
 	auto *res_hl = new QHBoxLayout(res_detail);
 	res_hl->setContentsMargins(0, 0, 0, 0);
-	res_hl->setSpacing(4);
+	res_hl->setSpacing(6);
 	m_prior_residual_type = new QComboBox;
 	m_prior_residual_type->addItem(tr("PC"), QStringLiteral("pc"));
 	m_prior_residual_type->addItem(tr("Half-Cauchy"), QStringLiteral("halfcauchy"));
 	m_prior_residual_type->addItem(tr("Half-Normal"), QStringLiteral("halfnormal"));
 	m_prior_residual_type->setToolTip(tr("Prior family for the residual standard deviation"));
 	res_hl->addWidget(m_prior_residual_type);
-	res_hl->addWidget(new QLabel(tr("scale:")));
+	res_hl->addSpacing(4);
+	res_hl->addWidget(hint(tr("scale")));
 	m_prior_residual_scale = new QDoubleSpinBox;
 	m_prior_residual_scale->setRange(0.01, 1e6);
 	m_prior_residual_scale->setValue(1.0);
 	m_prior_residual_scale->setDecimals(2);
 	m_prior_residual_scale->setToolTip(tr("Scale parameter for the residual SD prior"));
 	res_hl->addWidget(m_prior_residual_scale);
-	m_prior_residual_alpha_label = new QLabel(tr("\u03b1:"));
+	m_prior_residual_alpha_label = hint(tr("\u03b1"));
 	res_hl->addWidget(m_prior_residual_alpha_label);
 	m_prior_residual_alpha = new QDoubleSpinBox;
 	m_prior_residual_alpha->setRange(0.001, 0.5);
@@ -808,7 +855,7 @@ void AnalysisView::setupUi()
 	row = 3;
 	m_prior_reset_button = new QPushButton(tr("Reset to defaults"));
 	m_prior_reset_button->setToolTip(tr("Restore all priors to their default weakly informative values"));
-	prior_grid->addWidget(m_prior_reset_button, row, 0, 1, 2);
+	prior_grid->addWidget(m_prior_reset_button, row, 0, 1, 2, Qt::AlignLeft);
 
 	// Column stretch: let column 2 (details) expand.
 	prior_grid->setColumnStretch(2, 1);
@@ -829,12 +876,7 @@ void AnalysisView::setupUi()
 	// them from the model.
 	auto *ar_header = new QHBoxLayout;
 	ar_header->setSpacing(4);
-	m_ar_toggle = new QToolButton;
-	m_ar_toggle->setArrowType(Qt::RightArrow);
-	m_ar_toggle->setCheckable(true);
-	m_ar_toggle->setChecked(false);
-	m_ar_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	m_ar_toggle->setText(tr("AR(1) residuals"));
+	m_ar_toggle = makeDisclosure(tr("AR(1) residuals"));
 	m_ar_toggle->setToolTip(tr("Show or hide the autocorrelation settings of the residuals (time series such as\n"
 	                            "formant or f0 trajectories)"));
 	ar_header->addWidget(m_ar_toggle);
@@ -847,11 +889,13 @@ void AnalysisView::setupUi()
 	builder_layout->addWidget(m_ar_header);
 
 	m_ar_panel = new QWidget;
+	m_ar_panel->setObjectName(QStringLiteral("settingsCard"));
+	m_ar_panel->setAttribute(Qt::WA_StyledBackground, true);
 	m_ar_panel->setVisible(false);
 	auto *ar_grid = new QGridLayout(m_ar_panel);
-	ar_grid->setContentsMargins(24, 0, 0, 4);
-	ar_grid->setHorizontalSpacing(6);
-	ar_grid->setVerticalSpacing(4);
+	ar_grid->setContentsMargins(14, 10, 14, 10);
+	ar_grid->setHorizontalSpacing(10);
+	ar_grid->setVerticalSpacing(8);
 
 	m_ar_mode_combo = new QComboBox;
 	m_ar_mode_combo->addItem(tr("None"), QStringLiteral("none"));
@@ -881,23 +925,22 @@ void AnalysisView::setupUi()
 
 	auto right_label = [](const QString &text) {
 		auto *l = new QLabel(text);
-		l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		Theme::setTone(l, TextTone::Hint);
 		return l;
 	};
-	ar_grid->addWidget(right_label(tr("Residuals:")), 0, 0);
+	ar_grid->addWidget(right_label(tr("Residuals")), 0, 0);
 	ar_grid->addWidget(m_ar_mode_combo, 0, 1);
-	ar_grid->addWidget(right_label(tr("Rho:")), 0, 2);
+	ar_grid->addWidget(right_label(tr("Rho")), 0, 2);
 	ar_grid->addWidget(m_ar_rho_spin, 0, 3);
-	ar_grid->addWidget(right_label(tr("Series column:")), 1, 0);
+	ar_grid->addWidget(right_label(tr("Series column")), 1, 0);
 	ar_grid->addWidget(m_ar_series_combo, 1, 1);
 	ar_grid->addWidget(m_ar_start_check, 1, 2, 1, 2);
-	ar_grid->addWidget(right_label(tr("Time column:")), 2, 0);
+	ar_grid->addWidget(right_label(tr("Time column")), 2, 0);
 	ar_grid->addWidget(m_ar_time_combo, 2, 1);
 	ar_grid->setColumnStretch(4, 1);
 	builder_layout->addWidget(m_ar_panel);
 
 	connect(m_ar_toggle, &QToolButton::toggled, this, [this](bool checked) {
-		m_ar_toggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
 		if (checked) refreshArColumns();
 		m_ar_panel->setVisible(checked);
 	});
@@ -909,7 +952,6 @@ void AnalysisView::setupUi()
 
 	// Prior panel connections
 	connect(m_prior_toggle, &QToolButton::toggled, this, [this](bool checked) {
-		m_prior_toggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
 		m_prior_panel->setVisible(checked);
 	});
 	connect(m_estimation_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, prior_header_widget](int idx) {
@@ -971,40 +1013,86 @@ void AnalysisView::setupUi()
 	left_layout->setContentsMargins(0, 0, 0, 0);
 	left_layout->setSpacing(4);
 
-	// A section of the left panel: a small-capital heading, a hint on its right, then the content.
-	auto section = [](const QString &title) {
+	// A section of the left panel: a small-capital heading with a count beside it, then the content.
+	auto section = [](const QString &title, QLabel *&count) {
 		auto *box = new QWidget;
 		auto *layout = new QVBoxLayout(box);
 		layout->setContentsMargins(0, 0, 0, 0);
 		layout->setSpacing(4);
 		auto *header = new QHBoxLayout;
 		header->setContentsMargins(8, 6, 8, 2);
+		header->setSpacing(6);
 		auto *label = new QLabel(title);
 		Theme::makeSectionLabel(label);
 		header->addWidget(label);
+		count = new QLabel;
+		Theme::setTone(count, TextTone::Hint);
+		header->addWidget(count);
 		header->addStretch();
 		layout->addLayout(header);
 		return std::make_pair(box, layout);
 	};
 
-	auto [col_group, col_layout] = section(tr("Columns"));
+	auto [col_group, col_layout] = section(tr("Columns"), m_column_count);
+	// Filter, for data with many columns (shown by populateColumns()).
+	m_column_filter = new QLineEdit;
+	m_column_filter->setPlaceholderText(tr("Filter columns"));
+	m_column_filter->setClearButtonEnabled(true);
+	m_column_filter->addAction(Theme::icon(QStringLiteral(":/icons/filter.svg")), QLineEdit::LeadingPosition);
+	m_column_filter->setVisible(false);
+	{
+		auto *filter_row = new QHBoxLayout;
+		filter_row->setContentsMargins(6, 0, 6, 2);
+		filter_row->addWidget(m_column_filter);
+		col_layout->addLayout(filter_row);
+	}
+	connect(m_column_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
+		for (int i = 0; i < m_column_list->count(); i++)
+		{
+			auto *item = m_column_list->item(i);
+			item->setHidden(!text.isEmpty() && !item->text().contains(text, Qt::CaseInsensitive));
+		}
+	});
 	m_column_list = new QListWidget;
 	m_column_list->setToolTip(tr("Double-click to add to formula; right-click for options"));
 	m_column_list->setContextMenuPolicy(Qt::CustomContextMenu);
 	m_column_list->setItemDelegate(new ColumnCheckDelegate(m_check_icon, m_column_list));
 	m_column_list->setFrameShape(QFrame::NoFrame);
+	m_column_list->setObjectName(QStringLiteral("analysisList"));
 	col_layout->addWidget(m_column_list);
 	left_layout->addWidget(col_group, 1);
 
-	auto [model_group, model_layout] = section(tr("Models"));
+	auto [model_group, model_layout] = section(tr("Models"), m_model_count);
 	m_model_list = new QListWidget;
+	m_model_list->setObjectName(QStringLiteral("analysisList"));
 	m_model_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_model_list->setFrameShape(QFrame::NoFrame);
 	m_model_list->setMouseTracking(true);
 	m_model_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_model_list->setItemDelegate(new ModelCardDelegate([this](int row) { return modelCardInfo(row); }, m_model_list));
 	m_model_list->setToolTip(tr("Select two or more models, then click Compare for pairwise tests"));
-	model_layout->addWidget(m_model_list);
+	model_layout->addWidget(m_model_list, 1);
+
+	// Shown instead of the cards before the first fit (it then takes their room, its text at the top).
+	m_no_models = new QLabel(tr("No models yet. Write a formula above and click Fit."));
+	m_no_models->setWordWrap(true);
+	m_no_models->setContentsMargins(10, 4, 10, 4);
+	m_no_models->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+	m_no_models->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+	Theme::setTone(m_no_models, TextTone::Hint);
+	model_layout->addWidget(m_no_models, 1);
+	auto updateModelCount = [this]() {
+		int n = m_model_list->count();
+		m_model_count->setText(n > 0 ? QString::number(n) : QString());
+		m_no_models->setVisible(n == 0);
+		m_model_list->setVisible(n > 0);
+	};
+	// The count label is the context: created before the list, it is also destroyed first, so these connections are
+	// gone when the list resets its model while being destroyed (with the view).
+	connect(m_model_list->model(), &QAbstractItemModel::rowsInserted, m_model_count, updateModelCount);
+	connect(m_model_list->model(), &QAbstractItemModel::rowsRemoved, m_model_count, updateModelCount);
+	connect(m_model_list->model(), &QAbstractItemModel::modelReset, m_model_count, updateModelCount);
+	updateModelCount();
 
 	// Under the cards: Compare, and the other model commands in a "⋯" menu.
 	auto *model_buttons = new QHBoxLayout;
@@ -1134,92 +1222,151 @@ void AnalysisView::setupUi()
 			updateSummaryReport(m_analysis->model(m_current_model));
 		if (!m_comparison_indices.empty())
 			compareModels(m_comparison_indices, false);
+		if (m_posthoc_report)
+			updatePostHoc();
 	});
 	try { setTextMode(Settings::get_boolean("analysis", "text_summary")); } catch (...) { setTextMode(false); }
 
-	// Post-hoc tab
+	// Post-hoc tab: Copy ▾ and Save as ▾, the choices as a strip under them, and the results as a report.
 	auto *posthoc_widget = new QWidget;
 	auto *posthoc_layout = new QVBoxLayout(posthoc_widget);
-	posthoc_layout->setContentsMargins(4, 4, 4, 4);
-	posthoc_layout->setSpacing(4);
+	posthoc_layout->setContentsMargins(0, 0, 0, 0);
+	posthoc_layout->setSpacing(0);
 
-	auto *posthoc_top = new QHBoxLayout;
-	posthoc_top->addWidget(new QLabel(tr("Factor:")));
+	auto *posthoc_toolbar = new QToolBar;
+	posthoc_toolbar->setIconSize(QSize(16, 16));
+	posthoc_toolbar->setMovable(false);
+	{
+		auto *copy_menu = new QMenu(this);
+		auto *copy_text = copy_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text (tab-separated)"));
+		auto *copy_latex = copy_menu->addAction(Theme::icon(QStringLiteral(":/icons/tex.svg")), tr("As LaTeX tables"));
+		auto *copy_image = copy_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image"));
+		connect(copy_text, &QAction::triggered, this, &AnalysisView::onExportPostHoc);
+		connect(copy_latex, &QAction::triggered, this, &AnalysisView::onExportPostHocLatex);
+		connect(copy_image, &QAction::triggered, this, [this]() {
+			QImage image = m_posthoc_report->render(m_posthoc_report->viewport()->width(), devicePixelRatioF());
+			if (!image.isNull()) QApplication::clipboard()->setImage(image);
+		});
+		ToolbarKit::addMenuButton(posthoc_toolbar, QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
+		                          tr("Copy the post-hoc results"), copy_menu);
+
+		auto *save_menu = new QMenu(this);
+		auto *save_text = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text…"));
+		auto *save_latex = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/tex.svg")), tr("As LaTeX tables…"));
+		auto *save_image = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image (PNG)…"));
+		auto save = [this](const QString &title, const QString &filter, const QString &name, const QString &content) {
+			if (content.isEmpty()) return;
+			QString path = getSaveFileName(this, title, filter, name);
+			if (path.isEmpty()) return;
+			QFile file(path);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Text))
+				file.write(content.toUtf8());
+		};
+		connect(save_text, &QAction::triggered, this, [this, save]() {
+			save(tr("Save post-hoc results"), tr("Text file (*.txt)"), QStringLiteral("posthoc.txt"), postHocText());
+		});
+		connect(save_latex, &QAction::triggered, this, [this, save]() {
+			save(tr("Save post-hoc results as LaTeX"), tr("LaTeX file (*.tex)"), QStringLiteral("posthoc.tex"), postHocLatex());
+		});
+		connect(save_image, &QAction::triggered, this, [this]() {
+			if (m_posthoc_emm_table->rowCount() == 0) return;
+			QString path = getSaveFileName(this, tr("Save post-hoc results as image"), tr("PNG image (*.png)"),
+			                               QStringLiteral("posthoc.png"));
+			if (path.isEmpty()) return;
+			m_posthoc_report->render(m_posthoc_report->viewport()->width(), 2.0).save(path, "PNG");
+		});
+		ToolbarKit::addMenuButton(posthoc_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
+		                          tr("Save the post-hoc results to a file"), save_menu);
+
+		for (auto *menu : {copy_menu, save_menu})
+		{
+			connect(menu, &QMenu::aboutToShow, this, [this, menu]() {
+				bool available = m_posthoc_emm_table->rowCount() > 0;
+				for (auto *action : menu->actions()) action->setEnabled(available);
+			});
+		}
+	}
+	posthoc_layout->addWidget(posthoc_toolbar);
+
+	// The choices, as a strip that reads like a sentence: compare <factor> within <by>, ...
+	auto *posthoc_controls = new QWidget;
+	posthoc_controls->setObjectName(QStringLiteral("resultControls"));
+	posthoc_controls->setAttribute(Qt::WA_StyledBackground, true);
+	auto *posthoc_top = new QHBoxLayout(posthoc_controls);
+	posthoc_top->setContentsMargins(12, 8, 12, 8);
+	posthoc_top->setSpacing(6);
+	auto addControl = [posthoc_top](const QString &label, QWidget *control, bool gap = true) {
+		if (gap) posthoc_top->addSpacing(10);
+		auto *text = new QLabel(label);
+		Theme::setTone(text, TextTone::Hint);
+		text->setBuddy(control);
+		posthoc_top->addWidget(text);
+		posthoc_top->addWidget(control);
+	};
+
 	m_posthoc_factor_combo = new QComboBox;
-	m_posthoc_factor_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	posthoc_top->addWidget(m_posthoc_factor_combo);
-	posthoc_top->addSpacing(12);
-	posthoc_top->addWidget(new QLabel(tr("By:")));
+	m_posthoc_factor_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	m_posthoc_factor_combo->setToolTip(tr("The factor whose levels are compared"));
+	addControl(tr("Compare"), m_posthoc_factor_combo, false);
 	m_posthoc_by_combo = new QComboBox;
-	m_posthoc_by_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_posthoc_by_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_posthoc_by_combo->setToolTip(tr("Condition pairwise contrasts on each level of this factor.\n"
 	                                  "Leave as \"(None)\" to marginalize over all other factors."));
-	posthoc_top->addWidget(m_posthoc_by_combo);
-	posthoc_top->addSpacing(12);
-	posthoc_top->addWidget(new QLabel(tr("Trend:")));
+	addControl(tr("within"), m_posthoc_by_combo);
 	m_posthoc_trend_combo = new QComboBox;
-	m_posthoc_trend_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_posthoc_trend_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_posthoc_trend_combo->setToolTip(tr("Select a numeric variable to estimate its slope at each level of the factor (emtrends).\n"
 	                                     "Leave as \"(None)\" for estimated marginal means."));
-	posthoc_top->addWidget(m_posthoc_trend_combo);
-	posthoc_top->addSpacing(12);
-	posthoc_top->addWidget(new QLabel(tr("Adjustment:")));
+	addControl(tr("slopes of"), m_posthoc_trend_combo);
+	posthoc_top->addStretch();
 	m_posthoc_adj_combo = new QComboBox;
 	m_posthoc_adj_combo->addItem(tr("Holm"), QStringLiteral("holm"));
 	m_posthoc_adj_combo->addItem(tr("Bonferroni"), QStringLiteral("bonferroni"));
 	m_posthoc_adj_combo->addItem(tr("None"), QStringLiteral("none"));
-	posthoc_top->addWidget(m_posthoc_adj_combo);
-	posthoc_top->addSpacing(12);
-	posthoc_top->addWidget(new QLabel(tr("Confidence:")));
+	m_posthoc_adj_combo->setToolTip(tr("Adjustment of the p values for multiple comparisons"));
+	addControl(tr("Adjustment"), m_posthoc_adj_combo, false);
 	m_posthoc_conf_spin = new QDoubleSpinBox;
 	m_posthoc_conf_spin->setRange(0.80, 0.99);
 	m_posthoc_conf_spin->setSingleStep(0.01);
 	m_posthoc_conf_spin->setDecimals(2);
 	m_posthoc_conf_spin->setValue(0.95);
-	m_posthoc_conf_spin->setSuffix(QStringLiteral(" "));
-	posthoc_top->addWidget(m_posthoc_conf_spin);
-	posthoc_top->addStretch();
-	auto *posthoc_copy_button = new QPushButton(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy"));
-	posthoc_copy_button->setToolTip(tr("Copy post-hoc results to clipboard"));
-	posthoc_top->addWidget(posthoc_copy_button);
-	auto *posthoc_latex_button = new QPushButton(Theme::icon(":/icons/tex.svg"), tr("LaTeX"));
-	posthoc_latex_button->setToolTip(tr("Copy post-hoc results as LaTeX tables to clipboard"));
-	posthoc_top->addWidget(posthoc_latex_button);
-	posthoc_layout->addLayout(posthoc_top);
+	m_posthoc_conf_spin->setToolTip(tr("Level of the confidence (or credible) intervals"));
+	addControl(tr("Level"), m_posthoc_conf_spin);
+	posthoc_layout->addWidget(posthoc_controls);
 
-	auto *emm_group = new QGroupBox(tr("Estimated Marginal Means"));
-	auto *emm_glayout = new QVBoxLayout(emm_group);
-	emm_glayout->setContentsMargins(4, 4, 4, 4);
-	m_posthoc_emm_table = new QTableWidget;
-	m_posthoc_emm_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_posthoc_emm_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_posthoc_emm_table->setAlternatingRowColors(true);
-	m_posthoc_emm_table->verticalHeader()->setVisible(false);
-	emm_glayout->addWidget(m_posthoc_emm_table);
-	posthoc_layout->addWidget(emm_group, 1);
+	m_posthoc_report = new ReportView;
+	m_posthoc_report->setPlaceholder(tr("Fit a model with a categorical factor to compare its levels."));
+	posthoc_layout->addWidget(m_posthoc_report, 1);
 
-	auto *contrast_group = new QGroupBox(tr("Pairwise Contrasts"));
-	auto *contrast_glayout = new QVBoxLayout(contrast_group);
-	contrast_glayout->setContentsMargins(4, 4, 4, 4);
-	m_posthoc_contrast_table = new QTableWidget;
-	m_posthoc_contrast_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_posthoc_contrast_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_posthoc_contrast_table->setAlternatingRowColors(true);
-	m_posthoc_contrast_table->verticalHeader()->setVisible(false);
-	contrast_glayout->addWidget(m_posthoc_contrast_table);
-	posthoc_layout->addWidget(contrast_group, 1);
+	// The tables hold the results for Copy and Save as (text and LaTeX); the report shows them.
+	m_posthoc_emm_table = new QTableWidget(posthoc_widget);
+	m_posthoc_emm_table->hide();
+	m_posthoc_contrast_table = new QTableWidget(posthoc_widget);
+	m_posthoc_contrast_table->hide();
 
 	m_right_tabs->addTab(posthoc_widget, tr("Post-hoc"));
 	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Estimated marginal means and pairwise contrasts for categorical factors"));
 
+	// Diagnostics tab: Save as ▾ and Detach, the choice of plot as a strip, the plot, and the residual tests under it.
 	auto *diag_widget = new QWidget;
 	auto *diag_layout = new QVBoxLayout(diag_widget);
-	diag_layout->setContentsMargins(4, 4, 4, 4);
-	diag_layout->setSpacing(4);
+	diag_layout->setContentsMargins(0, 0, 0, 0);
+	diag_layout->setSpacing(0);
 
-	auto *diag_top = new QHBoxLayout;
-	diag_top->addWidget(new QLabel(tr("Plot:")));
+	auto *diag_toolbar = new QToolBar;
+	diag_toolbar->setIconSize(QSize(16, 16));
+	diag_toolbar->setMovable(false);
+
+	// The choice of plot, on the left.
+	auto *diag_controls = new QWidget;
+	auto *diag_top = new QHBoxLayout(diag_controls);
+	diag_top->setContentsMargins(4, 0, 0, 0);
+	diag_top->setSpacing(6);
+	auto *plot_label = new QLabel(tr("Plot"));
+	Theme::setTone(plot_label, TextTone::Hint);
+	diag_top->addWidget(plot_label);
 	m_plot_type_combo = new QComboBox;
+	m_plot_type_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_plot_type_combo->addItem(tr("Residuals vs Fitted"));
 	m_plot_type_combo->addItem(tr("Normal Q-Q"));
 	m_plot_type_combo->addItem(tr("Scaled Residuals vs Fitted"));
@@ -1227,12 +1374,15 @@ void AnalysisView::setupUi()
 	// "Posterior Predictive Check" and "Posterior Densities" are appended
 	// dynamically in updateDiagnosticPlot() when a Bayesian model is selected,
 	// so the entries only appear when they can do something useful.
+	plot_label->setBuddy(m_plot_type_combo);
 	diag_top->addWidget(m_plot_type_combo);
 
 	// Predictor selector for the posterior-densities plot. Hidden unless that
 	// plot is active on a Bayesian model.
-	m_posterior_predictors_label = new QLabel(tr("Predictors:"));
+	m_posterior_predictors_label = new QLabel(tr("Predictors"));
+	Theme::setTone(m_posterior_predictors_label, TextTone::Hint);
 	m_posterior_predictors_label->setVisible(false);
+	diag_top->addSpacing(10);
 	diag_top->addWidget(m_posterior_predictors_label);
 	m_posterior_predictors_combo = new CheckableComboBox;
 	m_posterior_predictors_combo->setToolTip(
@@ -1240,47 +1390,84 @@ void AnalysisView::setupUi()
 	m_posterior_predictors_combo->setMinimumWidth(160);
 	m_posterior_predictors_combo->setVisible(false);
 	diag_top->addWidget(m_posterior_predictors_combo);
+	diag_toolbar->addWidget(diag_controls);
+	ToolbarKit::addSpacer(diag_toolbar);
 
-	diag_top->addStretch();
-
-	// Save... popup menu (PNG / PDF / SVG) and Detach action, mirroring
-	// the EDA toolbar idiom but rendered as inline QToolButtons in the
-	// existing controls row (the Diagnostics panel doesn't have enough
-	// other controls to justify a separate toolbar row).
+	// Save as ▾ and Detach, on the right.
 	auto *diag_save_menu = new QMenu(this);
-	diag_save_menu->addAction(tr("Save as PNG..."), this, &AnalysisView::onExportDiagPNG);
-	diag_save_menu->addAction(tr("Save as PDF..."), this, &AnalysisView::onExportDiagPDF);
-	diag_save_menu->addAction(tr("Save as SVG..."), this, &AnalysisView::onExportDiagSVG);
-	auto *diag_save_btn = new QToolButton;
-	diag_save_btn->setIcon(Theme::icon(":/icons/save.svg"));
-	diag_save_btn->setToolTip(tr("Save the plot as PNG, PDF, or SVG"));
-	diag_save_btn->setMenu(diag_save_menu);
-	diag_save_btn->setPopupMode(QToolButton::InstantPopup);
-	diag_top->addWidget(diag_save_btn);
+	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportDiagPNG);
+	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportDiagPDF);
+	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportDiagSVG);
+	ToolbarKit::addMenuButton(diag_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
+	                          tr("Save the plot as PNG, PDF, or SVG"), diag_save_menu);
+	auto *diag_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
+	diag_detach_action->setToolTip(tr("Open the plot in a resizable window"));
+	ToolbarKit::addTextToggle(diag_toolbar, diag_detach_action);
 
-	auto *diag_detach_btn = new QToolButton;
-	diag_detach_btn->setIcon(Theme::icon(":/icons/maximize.svg"));
-	diag_detach_btn->setToolTip(tr("Open the plot in a resizable window"));
-	auto *diag_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"),
-	                                        tr("Detach plot"), this);
-	diag_detach_btn->setDefaultAction(diag_detach_action);
-	diag_top->addWidget(diag_detach_btn);
-
-	diag_layout->addLayout(diag_top);
+	// The plot must stay at index 1 of the layout (detach/reattach logic below).
+	diag_layout->addWidget(diag_toolbar);
 
 	m_plot = new PlotWidget;
 	diag_layout->addWidget(m_plot, 1);
 
-	// Test results panel (shown only for scaled residual plots)
-	m_test_results_group = new QGroupBox(tr("Residual tests"));
-	auto *test_layout = new QVBoxLayout(m_test_results_group);
-	test_layout->setContentsMargins(6, 6, 6, 6);
-	test_layout->setSpacing(2);
-	m_test_results_text = new QTextEdit;
-	m_test_results_text->setReadOnly(true);
-	m_test_results_text->setFrameShape(QFrame::NoFrame);
-	m_test_results_text->setMaximumHeight(60);
-	test_layout->addWidget(m_test_results_text);
+	// Under the plot: the residual tests (scaled residual plots), or a note.
+	m_test_results_group = new QWidget;
+	m_test_results_group->setObjectName(QStringLiteral("diagnosticTests"));
+	m_test_results_group->setAttribute(Qt::WA_StyledBackground, true);
+	auto *tests_layout = new QVBoxLayout(m_test_results_group);
+	tests_layout->setContentsMargins(12, 10, 12, 12);
+	tests_layout->setSpacing(6);
+
+	m_test_message = new QLabel;
+	m_test_message->setWordWrap(true);
+	m_test_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	tests_layout->addWidget(m_test_message);
+
+	m_test_cards = new QWidget;
+	auto *cards_layout = new QHBoxLayout(m_test_cards);
+	cards_layout->setContentsMargins(0, 0, 0, 0);
+	cards_layout->setSpacing(8);
+	auto makeTestCard = [&](const QString &title, const QString &tip) {
+		TestCard tc;
+		tc.card = new QWidget;
+		tc.card->setObjectName(QStringLiteral("inspectorCard"));
+		tc.card->setAttribute(Qt::WA_StyledBackground, true);
+		tc.card->setToolTip(tip);
+		auto *layout = new QVBoxLayout(tc.card);
+		layout->setContentsMargins(12, 8, 12, 9);
+		layout->setSpacing(2);
+		auto *heading = new QLabel(title);
+		Theme::makeSectionLabel(heading);
+		layout->addWidget(heading);
+		auto *values = new QHBoxLayout;
+		values->setSpacing(10);
+		tc.value = new QLabel;
+		tc.value->setFont(SignalPainter::monoFont(13));
+		tc.value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		values->addWidget(tc.value);
+		tc.p = new QLabel;
+		tc.p->setFont(SignalPainter::monoFont(13));
+		tc.p->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		Theme::setTone(tc.p, TextTone::Hint);
+		values->addWidget(tc.p);
+		values->addStretch();
+		layout->addLayout(values);
+		tc.verdict = new QLabel;
+		tc.verdict->setWordWrap(true);
+		layout->addWidget(tc.verdict);
+		cards_layout->addWidget(tc.card, 1);
+		return tc;
+	};
+	m_test_uniformity = makeTestCard(tr("Uniformity"),
+		tr("Kolmogorov–Smirnov test: are the scaled residuals uniformly distributed between 0 and 1, "
+		   "as they should be if the model is correct?"));
+	m_test_dispersion = makeTestCard(tr("Dispersion"),
+		tr("Is the spread of the residuals the one the model expects? A ratio above 1 indicates overdispersion, "
+		   "below 1 underdispersion."));
+	m_test_outliers = makeTestCard(tr("Outliers"),
+		tr("Observations outside the range of all the simulated values, compared with how many are expected "
+		   "by chance."));
+	tests_layout->addWidget(m_test_cards);
 	m_test_results_group->setVisible(false);
 	diag_layout->addWidget(m_test_results_group);
 
@@ -1303,56 +1490,103 @@ void AnalysisView::setupUi()
 	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Residual plots to check model assumptions"));
 
 	// ── Effects tab ──────────────────────────────────────────────
+	// A toolbar (display toggles, Save as ▾, Detach), the choices as a strip that reads like a sentence, the plot.
 	auto *effects_widget = new QWidget;
 	auto *effects_layout = new QVBoxLayout(effects_widget);
-	effects_layout->setContentsMargins(4, 4, 4, 4);
-	effects_layout->setSpacing(4);
+	effects_layout->setContentsMargins(0, 0, 0, 0);
+	effects_layout->setSpacing(0);
 
-	auto *effects_top = new QHBoxLayout;
-	effects_top->addWidget(new QLabel(tr("Predictor:")));
+	auto *effects_toolbar = new QToolBar;
+	effects_toolbar->setIconSize(QSize(16, 16));
+	effects_toolbar->setMovable(false);
+
+	m_effects_show_ci_check = new QCheckBox(tr("Intervals"));
+	m_effects_show_ci_check->setChecked(true);
+	m_effects_show_ci_check->setToolTip(
+		tr("Show the confidence (or credible) interval bands. Useful to hide with many "
+		   "random-effects levels, where overlapping ribbons get visually noisy."));
+	m_effects_show_legend_check = new QCheckBox(tr("Legend"));
+	m_effects_show_legend_check->setChecked(true);
+	m_effects_show_legend_check->setToolTip(
+		tr("Show the legend that names each curve. Off by default when "
+		   "more than eight curves are drawn — the legend would otherwise "
+		   "consume too much of the plot."));
+	{
+		auto *toggles = new QWidget;
+		auto *toggles_layout = new QHBoxLayout(toggles);
+		toggles_layout->setContentsMargins(4, 0, 0, 0);
+		toggles_layout->setSpacing(14);
+		auto *show = new QLabel(tr("Show"));
+		Theme::setTone(show, TextTone::Hint);
+		toggles_layout->addWidget(show);
+		toggles_layout->addWidget(m_effects_show_ci_check);
+		toggles_layout->addWidget(m_effects_show_legend_check);
+		effects_toolbar->addWidget(toggles);
+	}
+	ToolbarKit::addSpacer(effects_toolbar);
+
+	auto *effects_save_menu = new QMenu(this);
+	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportEffectsPNG);
+	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportEffectsPDF);
+	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportEffectsSVG);
+	ToolbarKit::addMenuButton(effects_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
+	                          tr("Save the plot as PNG, PDF, or SVG"), effects_save_menu);
+	auto *effects_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
+	effects_detach_action->setToolTip(tr("Open the plot in a resizable window"));
+	ToolbarKit::addTextToggle(effects_toolbar, effects_detach_action);
+
+	// The choices: "Effect of <predictor> and <second axis> by <factor> · per <random group> <levels>", and on the
+	// right, when a variable is transformed, the scale on which to show it.
+	auto *effects_controls = new QWidget;
+	effects_controls->setObjectName(QStringLiteral("resultControls"));
+	effects_controls->setAttribute(Qt::WA_StyledBackground, true);
+	auto *effects_top = new QHBoxLayout(effects_controls);
+	effects_top->setContentsMargins(12, 8, 12, 8);
+	effects_top->setSpacing(6);
+	auto addEffectsControl = [effects_top](const QString &label, QWidget *control, int gap) {
+		if (gap > 0) effects_top->addSpacing(gap);
+		auto *text = new QLabel(label);
+		Theme::setTone(text, TextTone::Hint);
+		text->setBuddy(control);
+		effects_top->addWidget(text);
+		effects_top->addWidget(control);
+	};
+
 	m_effects_focal_combo = new QComboBox;
 	m_effects_focal_combo->setToolTip(
 		tr("Predictor to vary on the x-axis. Other predictors are held fixed."));
-	m_effects_focal_combo->setMinimumWidth(140);
-	effects_top->addWidget(m_effects_focal_combo);
+	m_effects_focal_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	addEffectsControl(tr("Effect of"), m_effects_focal_combo, 0);
 
-	effects_top->addSpacing(8);
-	effects_top->addWidget(new QLabel(tr("Second axis:")));
 	m_effects_y_combo = new QComboBox;
 	m_effects_y_combo->setToolTip(
 		tr("Optional second numeric predictor. When set, the plot shows the "
 		   "prediction over both predictors as a colour map with contour "
 		   "lines (one panel per level of the By factor), as for a tensor "
 		   "product smooth te(x, z)."));
-	m_effects_y_combo->setMinimumWidth(110);
-	effects_top->addWidget(m_effects_y_combo);
+	m_effects_y_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	addEffectsControl(tr("and"), m_effects_y_combo, 4);
 
-	effects_top->addSpacing(8);
-	effects_top->addWidget(new QLabel(tr("By:")));
 	m_effects_by_combo = new QComboBox;
 	m_effects_by_combo->setToolTip(
 		tr("Optional categorical predictor to stratify the curves. "
 		   "One curve per level of this predictor."));
-	m_effects_by_combo->setMinimumWidth(120);
-	effects_top->addWidget(m_effects_by_combo);
+	m_effects_by_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	addEffectsControl(tr("by"), m_effects_by_combo, 4);
 
-	// Conditional prediction controls. The Random combobox lists the model's
+	// Conditional prediction controls. The random-effects combobox lists the model's
 	// random-effects groups (only populated for mixed-effects models; remains
 	// "(None)" otherwise). Selecting a group switches the plot to one curve
 	// per group level, using the saved BLUPs (Z·u contribution per row), and
 	// disables the By dropdown — these two faceting modes don't compose.
-	effects_top->addSpacing(8);
-	effects_top->addWidget(new QLabel(tr("Random:")));
 	m_effects_re_combo = new QComboBox;
 	m_effects_re_combo->setToolTip(
 		tr("Optional random-effects group to condition on. "
 		   "Selecting a group shows one curve per level of that group, "
 		   "using the saved BLUPs."));
-	m_effects_re_combo->setMinimumWidth(110);
-	effects_top->addWidget(m_effects_re_combo);
+	m_effects_re_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	addEffectsControl(tr("per"), m_effects_re_combo, 14);
 
-	effects_top->addSpacing(4);
-	effects_top->addWidget(new QLabel(tr("Levels:")));
 	m_effects_re_levels = new CheckableComboBox;
 	m_effects_re_levels->setToolTip(
 		tr("Levels of the random-effects group to draw. All levels are "
@@ -1360,31 +1594,19 @@ void AnalysisView::setupUi()
 	m_effects_re_levels->setMinimumWidth(110);
 	m_effects_re_levels->setEnabled(false);
 	effects_top->addWidget(m_effects_re_levels);
+	effects_top->addStretch();
 
-	effects_top->addSpacing(8);
-	m_effects_show_ci_check = new QCheckBox(tr("Show CI"));
-	m_effects_show_ci_check->setChecked(true);
-	m_effects_show_ci_check->setToolTip(
-		tr("Toggle the confidence/credible-interval band. Useful with many "
-		   "random-effects levels, where overlapping ribbons get visually "
-		   "noisy."));
-	effects_top->addWidget(m_effects_show_ci_check);
-
-	m_effects_show_legend_check = new QCheckBox(tr("Show legend"));
-	m_effects_show_legend_check->setChecked(true);
-	m_effects_show_legend_check->setToolTip(
-		tr("Toggle the legend that names each curve. Off by default when "
-		   "more than eight curves are drawn — the legend would otherwise "
-		   "consume too much of the plot."));
-	effects_top->addWidget(m_effects_show_legend_check);
-
-	// Scale of transformed variables: as in the model (log(ms)) or back on the original scale (ms).
+	// Scale of transformed variables: as in the model (log(ms)) or back on the original scale (ms). Only shown when a
+	// variable is transformed.
 	m_effects_scale_box = new QWidget;
 	{
 		auto *box = new QHBoxLayout(m_effects_scale_box);
 		box->setContentsMargins(0, 0, 0, 0);
 		box->setSpacing(6);
-		box->addWidget(new QLabel(tr("Scale of transformed variables:")));
+		auto *label = new QLabel(tr("Scale"));
+		Theme::setTone(label, TextTone::Hint);
+		label->setToolTip(tr("Scale of transformed variables"));
+		box->addWidget(label);
 		m_effects_scale = new SegmentedControl;
 		m_effects_scale->addSegment(QIcon(), tr("Model"), tr("Show transformed variables as in the model, e.g. log(ms)"));
 		m_effects_scale->addSegment(QIcon(), tr("Original"), tr("Undo the transformations: show the original variables, e.g. in ms"));
@@ -1393,38 +1615,16 @@ void AnalysisView::setupUi()
 	}
 	m_effects_scale_box->setVisible(false);
 	connect(m_effects_scale, &SegmentedControl::currentIndexChanged, this, [this](int) { updateEffectsPlot(); });
+	effects_top->addWidget(m_effects_scale_box);
 
-	effects_top->addStretch();
-
-	// Save... popup menu and Detach action — same idiom as the
-	// Diagnostics panel above.
-	auto *effects_save_menu = new QMenu(this);
-	effects_save_menu->addAction(tr("Save as PNG..."), this, &AnalysisView::onExportEffectsPNG);
-	effects_save_menu->addAction(tr("Save as PDF..."), this, &AnalysisView::onExportEffectsPDF);
-	effects_save_menu->addAction(tr("Save as SVG..."), this, &AnalysisView::onExportEffectsSVG);
-	auto *effects_save_btn = new QToolButton;
-	effects_save_btn->setIcon(Theme::icon(":/icons/save.svg"));
-	effects_save_btn->setToolTip(tr("Save the plot as PNG, PDF, or SVG"));
-	effects_save_btn->setMenu(effects_save_menu);
-	effects_save_btn->setPopupMode(QToolButton::InstantPopup);
-	effects_top->addWidget(effects_save_btn);
-
-	auto *effects_detach_btn = new QToolButton;
-	effects_detach_btn->setIcon(Theme::icon(":/icons/maximize.svg"));
-	effects_detach_btn->setToolTip(tr("Open the plot in a resizable window"));
-	auto *effects_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"),
-	                                           tr("Detach plot"), this);
-	effects_detach_btn->setDefaultAction(effects_detach_action);
-	effects_top->addWidget(effects_detach_btn);
-
-	effects_layout->addLayout(effects_top);
-	// On its own line (the controls above already fill the width), only when a variable is transformed.
-	{
-		auto *scale_row = new QHBoxLayout;
-		scale_row->addWidget(m_effects_scale_box);
-		scale_row->addStretch();
-		effects_layout->addLayout(scale_row);
-	}
+	// The toolbar and the strip form one header, so that the plot stays at index 1 of the layout (detach/reattach).
+	auto *effects_header = new QWidget;
+	auto *effects_header_layout = new QVBoxLayout(effects_header);
+	effects_header_layout->setContentsMargins(0, 0, 0, 0);
+	effects_header_layout->setSpacing(0);
+	effects_header_layout->addWidget(effects_toolbar);
+	effects_header_layout->addWidget(effects_controls);
+	effects_layout->addWidget(effects_header);
 
 	m_effects_plot = new PlotWidget;
 	effects_layout->addWidget(m_effects_plot, 1);
@@ -1465,63 +1665,52 @@ void AnalysisView::setupUi()
 		"Mixed-effects models: population-level prediction (random effects "
 		"set to zero). Bayesian models: posterior mean and credible interval."));
 
-	// EDA tab
+	// Explore tab: a toolbar (Refresh, Customize, Save as ▾, Detach), the choices as a strip, then the plot and the
+	// summary of the data, one above the other.
 	auto *eda_widget = new QWidget;
 	auto *eda_layout = new QVBoxLayout(eda_widget);
-	eda_layout->setContentsMargins(4, 4, 4, 4);
-	eda_layout->setSpacing(4);
+	eda_layout->setContentsMargins(0, 0, 0, 0);
+	eda_layout->setSpacing(0);
 
-	// ── EDA toolbar (export actions, matching SpectrumView) ──
 	auto *eda_toolbar = new QToolBar;
 	eda_toolbar->setIconSize(QSize(16, 16));
 	eda_toolbar->setMovable(false);
-	eda_toolbar->setContentsMargins(2, 0, 2, 0);
 
 	// Refresh action: re-runs updateEdaPlot(), which re-reads cells from the
 	// underlying DataTable. Useful workflow: click an outlier point, jump to
 	// its row in the dataset view, edit the value, return here, hit refresh.
-	auto *eda_refresh_action = new QAction(Theme::icon(":/icons/refresh-cw.svg"),
-	                                        tr("Refresh plot"), this);
+	auto *eda_refresh_action = new QAction(Theme::icon(":/icons/refresh-cw.svg"), tr("Refresh"), this);
 	eda_refresh_action->setToolTip(tr("Re-read the current data from the table "
 	                                    "and redraw the plot. Use this after "
 	                                    "editing values in the source dataset."));
 	eda_refresh_action->setShortcut(QKeySequence::Refresh);
-	eda_toolbar->addAction(eda_refresh_action);
+	ToolbarKit::addTextToggle(eda_toolbar, eda_refresh_action);
 	connect(eda_refresh_action, &QAction::triggered, this, &AnalysisView::onRefreshEdaPlot);
-
-	auto *eda_save_menu = new QMenu(this);
-	eda_save_menu->addAction(tr("Save as PNG..."), this, &AnalysisView::onExportEdaPNG);
-	eda_save_menu->addAction(tr("Save as PDF..."), this, &AnalysisView::onExportEdaPDF);
-	eda_save_menu->addAction(tr("Save as SVG..."), this, &AnalysisView::onExportEdaSVG);
-	eda_save_menu->addSeparator();
-	eda_save_menu->addAction(tr("Save summary as CSV..."), this, &AnalysisView::onSaveEdaSummary);
-
-	auto *eda_save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), this);
-	eda_save_action->setMenu(eda_save_menu);
-	eda_toolbar->addAction(eda_save_action);
-	if (auto *btn = qobject_cast<QToolButton *>(eda_toolbar->widgetForAction(eda_save_action)))
-		btn->setPopupMode(QToolButton::InstantPopup);
-
-	//eda_toolbar->addSeparator();
 
 	// Customize action: opens a dialog where the user can override title,
 	// axis labels, axis ranges, and facet panel-per-row count. The state
 	// lives in m_eda_customization and is consulted by updateEdaPlot when
 	// finalizing each render. Reset whenever the plot type changes.
-	auto *eda_customize_action = new QAction(Theme::icon(":/icons/settings.svg"),
-	                                          tr("Customize plot..."), this);
+	auto *eda_customize_action = new QAction(Theme::icon(":/icons/sliders-horizontal.svg"), tr("Customize…"), this);
 	eda_customize_action->setToolTip(tr("Override title, axis labels, axis ranges, "
 	                                     "and facet layout for the current plot"));
-	eda_toolbar->addAction(eda_customize_action);
+	ToolbarKit::addTextToggle(eda_toolbar, eda_customize_action);
 	connect(eda_customize_action, &QAction::triggered, this, &AnalysisView::onCustomizeEda);
 
-	QWidget* spacer = new QWidget();
-	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	eda_toolbar->addWidget(spacer);
+	ToolbarKit::addSpacer(eda_toolbar);
 
-	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach plot"), this);
+	auto *eda_save_menu = new QMenu(this);
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("Plot as PNG image…"), this, &AnalysisView::onExportEdaPNG);
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("Plot as PDF…"), this, &AnalysisView::onExportEdaPDF);
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("Plot as SVG…"), this, &AnalysisView::onExportEdaSVG);
+	eda_save_menu->addSeparator();
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary as CSV…"), this, &AnalysisView::onSaveEdaSummary);
+	ToolbarKit::addMenuButton(eda_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
+	                          tr("Save the plot as PNG, PDF, or SVG, or the summary as CSV"), eda_save_menu);
+
+	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	eda_detach_action->setToolTip(tr("Open the plot in a resizable window"));
-	eda_toolbar->addAction(eda_detach_action);
+	ToolbarKit::addTextToggle(eda_toolbar, eda_detach_action);
 
 	eda_layout->addWidget(eda_toolbar);
 
@@ -1536,7 +1725,7 @@ void AnalysisView::setupUi()
 	// data-driven inference behavior; the other entries constrain the plot
 	// to a specific kind, allowing plots that pure inference can't reach
 	// (Formant chart, plus future Violin / Density / Ridgeline / etc.).
-	m_eda_plot_type_label = new QLabel(tr("Plot type:"));
+	m_eda_plot_type_label = new QLabel(tr("Plot"));
 	eda_vars->addWidget(m_eda_plot_type_label);
 	m_eda_plot_type_combo = new QComboBox;
 	m_eda_plot_type_combo->addItem(tr("Auto"),          (int)EdaPlotType::Auto);
@@ -1551,17 +1740,21 @@ void AnalysisView::setupUi()
 	                                      "based on the variables you select."));
 	eda_vars->addWidget(m_eda_plot_type_combo);
 
-	eda_vars->addWidget(new QLabel(tr("X:")));
+	m_eda_x_slot_label = new QLabel(tr("X"));
+	eda_vars->addSpacing(6);
+	eda_vars->addWidget(m_eda_x_slot_label);
 	m_eda_x_combo = new QComboBox;
 	m_eda_x_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_x_combo);
-	eda_vars->addWidget(new QLabel(tr("Y:")));
+	m_eda_y_slot_label = new QLabel(tr("Y"));
+	eda_vars->addSpacing(6);
+	eda_vars->addWidget(m_eda_y_slot_label);
 	m_eda_y_combo = new QComboBox;
 	m_eda_y_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_y_combo);
 
 	// ── Grouped scatter / formant chart controls ──
-	m_eda_group_label = new QLabel(tr("Group:"));
+	m_eda_group_label = new QLabel(tr("Group"));
 	m_eda_group_label->setVisible(false);
 	eda_vars->addWidget(m_eda_group_label);
 	m_eda_group_combo = new QComboBox;
@@ -1569,7 +1762,7 @@ void AnalysisView::setupUi()
 	m_eda_group_combo->setToolTip(tr("Color points by a categorical variable"));
 	m_eda_group_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_group_combo);
-	m_eda_pool_label = new QLabel(tr("Pool by:"));
+	m_eda_pool_label = new QLabel(tr("Pool by"));
 	m_eda_pool_label->setVisible(false);
 	eda_vars->addWidget(m_eda_pool_label);
 	m_eda_pool_combo = new QComboBox;
@@ -1580,7 +1773,7 @@ void AnalysisView::setupUi()
 	                                "one point per speaker per vowel)."));
 	m_eda_pool_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_pool_combo);
-	m_eda_style_label = new QLabel(tr("Style:"));
+	m_eda_style_label = new QLabel(tr("Style"));
 	m_eda_style_label->setVisible(false);
 	eda_vars->addWidget(m_eda_style_label);
 	m_eda_style_combo = new QComboBox;
@@ -1589,7 +1782,7 @@ void AnalysisView::setupUi()
 	                                 "(e.g. condition). Color still encodes the Group variable."));
 	m_eda_style_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_style_combo);
-	m_eda_label_label = new QLabel(tr("Label:"));
+	m_eda_label_label = new QLabel(tr("Label"));
 	m_eda_label_label->setVisible(false);
 	eda_vars->addWidget(m_eda_label_label);
 	m_eda_label_combo = new QComboBox;
@@ -1597,7 +1790,7 @@ void AnalysisView::setupUi()
 	m_eda_label_combo->setToolTip(tr("Render the value of a variable as text at each data point"));
 	m_eda_label_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_label_combo);
-	m_eda_facet_label = new QLabel(tr("Facet:"));
+	m_eda_facet_label = new QLabel(tr("Facet"));
 	m_eda_facet_label->setVisible(false);
 	eda_vars->addWidget(m_eda_facet_label);
 	m_eda_facet_combo = new QComboBox;
@@ -1626,11 +1819,16 @@ void AnalysisView::setupUi()
 		c->setMinimumContentsLength(14);
 	}
 
+	// The labels of the choices, in the secondary text colour (as in the other tabs' strips).
+	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_group_label,
+	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_facet_label})
+		Theme::setTone(label, TextTone::Hint);
+
 	// Row 2: secondary options (bins, checkboxes, smoothing)
 	auto *eda_options = new QHBoxLayout;
-	eda_options->setContentsMargins(0, 5, 0, 5);
+	eda_options->setContentsMargins(0, 0, 0, 0);
 	eda_options->setSpacing(6);
-	m_bins_label = new QLabel(tr("Bins:"));
+	m_bins_label = new QLabel(tr("Bins"));
 	eda_options->addWidget(m_bins_label);
 	m_bins_spin = new QSpinBox;
 	m_bins_spin->setRange(0, 200);
@@ -1648,7 +1846,7 @@ void AnalysisView::setupUi()
 	m_eda_density_check->setToolTip(tr("Overlay a kernel density estimate on the histogram"));
 	m_eda_density_check->setVisible(false);
 	eda_options->addWidget(m_eda_density_check);
-	m_eda_bw_label = new QLabel(tr("Smoothing:"));
+	m_eda_bw_label = new QLabel(tr("Smoothing"));
 	m_eda_bw_label->setVisible(false);
 	eda_options->addWidget(m_eda_bw_label);
 	m_eda_bw_slider = new QSlider(Qt::Horizontal);
@@ -1687,14 +1885,17 @@ void AnalysisView::setupUi()
 	m_eda_formant_check->setVisible(false);
 	eda_options->addWidget(m_eda_formant_check);
 	eda_options->addStretch();
+	Theme::setTone(m_bins_label, TextTone::Hint);
+	Theme::setTone(m_eda_bw_label, TextTone::Hint);
 
 	auto *eda_controls_layout = new QVBoxLayout;
-	eda_controls_layout->setContentsMargins(0, 0, 0, 0);
-	eda_controls_layout->setSpacing(2);
+	eda_controls_layout->setContentsMargins(12, 8, 12, 8);
+	eda_controls_layout->setSpacing(6);
 	eda_controls_layout->addLayout(eda_vars);
 	eda_controls_layout->addLayout(eda_options);
 
 	auto *eda_controls_widget = new QWidget;
+	eda_controls_widget->setObjectName(QStringLiteral("resultControlsContent"));
 	eda_controls_widget->setLayout(eda_controls_layout);
 
 	// Host the controls in a QScrollArea so the toolbar's combined minimum
@@ -1707,20 +1908,19 @@ void AnalysisView::setupUi()
 	// to the controls' natural height (plus a scrollbar allowance) so the
 	// strip never steals vertical space from the plot.
 	auto *eda_scroll = new QScrollArea;
+	eda_scroll->setObjectName(QStringLiteral("resultControls"));
 	eda_scroll->setWidget(eda_controls_widget);
 	eda_scroll->setWidgetResizable(true);
 	eda_scroll->setFrameShape(QFrame::NoFrame);
 	eda_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	eda_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 	eda_scroll->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-	{
-		// Reserve room for the horizontal scrollbar only on platforms where
-		// it actually consumes layout space. macOS uses transient overlay
-		// scrollbars, so no allowance is needed there.
-		bool transient = eda_scroll->style()->styleHint(QStyle::SH_ScrollBar_Transient);
-		int sb = transient ? 0 : eda_scroll->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-		eda_scroll->setFixedHeight(eda_controls_widget->sizeHint().height() + sb);
-	}
+	// The strip is as tall as its visible rows (the second one depends on the plot type), plus room for the
+	// horizontal scroll bar when it is shown: see fitEdaControls(), called whenever the controls change.
+	m_eda_controls_scroll = eda_scroll;
+	eda_controls_widget->installEventFilter(this);
+	eda_scroll->installEventFilter(this);
+	fitEdaControls();
 
 	// ── Summary table ──
 	// The button strip mirrors the post-hoc tab pattern: a top row with
@@ -1731,18 +1931,28 @@ void AnalysisView::setupUi()
 	eda_summary_layout->setContentsMargins(0, 0, 0, 0);
 	eda_summary_layout->setSpacing(4);
 
+	// Heading in small capitals, with compact Copy and Save buttons on its right.
 	auto *eda_summary_top = new QHBoxLayout;
-	eda_summary_top->setContentsMargins(2, 2, 2, 0);
-	eda_summary_top->addWidget(new QLabel(tr("<b>Summary</b>")));
+	eda_summary_top->setContentsMargins(12, 8, 8, 2);
+	eda_summary_top->setSpacing(4);
+	auto *eda_summary_title = new QLabel(tr("Summary"));
+	Theme::makeSectionLabel(eda_summary_title);
+	eda_summary_top->addWidget(eda_summary_title);
 	eda_summary_top->addStretch();
-	auto *eda_summary_copy_button = new QPushButton(Theme::icon(":/icons/clipboard-copy.svg"),
-	                                                 tr("Copy"));
-	eda_summary_copy_button->setToolTip(tr("Copy the summary table to the clipboard "
-	                                        "as tab-separated values"));
+	auto makeSummaryButton = [](const QString &icon, const QString &text, const QString &tip) {
+		auto *button = new QToolButton;
+		button->setIcon(Theme::icon(icon));
+		button->setText(text);
+		button->setToolTip(tip);
+		button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		button->setAutoRaise(true);
+		return button;
+	};
+	auto *eda_summary_copy_button = makeSummaryButton(QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
+	                                                   tr("Copy the summary table to the clipboard as tab-separated values"));
 	eda_summary_top->addWidget(eda_summary_copy_button);
-	auto *eda_summary_save_button = new QPushButton(Theme::icon(":/icons/save.svg"),
-	                                                 tr("Save as CSV..."));
-	eda_summary_save_button->setToolTip(tr("Save the summary table to a CSV file"));
+	auto *eda_summary_save_button = makeSummaryButton(QStringLiteral(":/icons/save.svg"), tr("Save as CSV…"),
+	                                                   tr("Save the summary table to a CSV file"));
 	eda_summary_top->addWidget(eda_summary_save_button);
 	eda_summary_layout->addLayout(eda_summary_top);
 
@@ -1758,9 +1968,9 @@ void AnalysisView::setupUi()
 	m_eda_summary->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_eda_summary, &QWidget::customContextMenuRequested,
 	        this, &AnalysisView::onEdaSummaryContextMenu);
-	connect(eda_summary_copy_button, &QPushButton::clicked,
+	connect(eda_summary_copy_button, &QToolButton::clicked,
 	        this, &AnalysisView::onCopyEdaSummary);
-	connect(eda_summary_save_button, &QPushButton::clicked,
+	connect(eda_summary_save_button, &QToolButton::clicked,
 	        this, &AnalysisView::onSaveEdaSummary);
 	eda_summary_layout->addWidget(m_eda_summary, 1);
 
@@ -1781,16 +1991,17 @@ void AnalysisView::setupUi()
 	m_eda_hint_label->setWordWrap(true);
 	eda_top_layout->addWidget(m_eda_hint_label);
 
-	eda_top_layout->addWidget(eda_scroll);
+	// The choices sit above the plot, under the toolbar, as in the other tabs.
+	eda_layout->addWidget(eda_scroll);
 
 	// Wire the EDA DetachablePlot. The plot lives at index 0 of
-	// eda_top_layout (above the hint label and the controls scroll area);
-	// on reattach we re-insert at that same index.
+	// eda_top_layout (above the hint label); on reattach we re-insert at
+	// that same index.
 	m_eda_detach.plot          = m_eda_plot;
 	m_eda_detach.home_layout   = eda_top_layout;
 	m_eda_detach.home_index    = 0;
 	m_eda_detach.home_stretch  = 1;
-	m_eda_detach.window_title  = tr("EDA plot");
+	m_eda_detach.window_title  = tr("Explore plot");
 	m_eda_detach.detach_action = eda_detach_action;
 	m_eda_detach.placeholder_text = tr(
 	    "Plot detached — close the floating window or click Reattach to return it here.");
@@ -1919,8 +2130,6 @@ void AnalysisView::setupUi()
 	connect(m_posthoc_trend_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onPostHocChanged);
 	connect(m_posthoc_adj_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onPostHocChanged);
 	connect(m_posthoc_conf_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnalysisView::onPostHocChanged);
-	connect(posthoc_copy_button, &QPushButton::clicked, this, &AnalysisView::onExportPostHoc);
-	connect(posthoc_latex_button, &QPushButton::clicked, this, &AnalysisView::onExportPostHocLatex);
 
 	connect(m_effects_focal_combo,
 	        QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -2017,6 +2226,12 @@ void AnalysisView::populateColumns()
 		m_eda_label_combo->addItem(qname);
 		m_eda_facet_combo->addItem(qname);
 	}
+
+	// The count beside the heading, and the filter when there are many columns.
+	m_column_count->setText(m_column_list->count() > 0 ? QString::number(m_column_list->count()) : QString());
+	m_column_filter->setVisible(m_column_list->count() > 8);
+	if (!m_column_filter->text().isEmpty())
+		emit m_column_filter->textChanged(m_column_filter->text());
 
 	updateColumnMarkers();
 }
@@ -2655,6 +2870,7 @@ void AnalysisView::onDeleteModel()
 		m_posthoc_contrast_table->clear();
 		m_posthoc_contrast_table->setRowCount(0);
 		m_posthoc_contrast_table->setColumnCount(0);
+		m_posthoc_report->setBlocks({});
 		// Effects panel goes through its standard "no model" path, which
 		// auto-reattaches a detached float window if one is up.
 		updateEffectsPlot();
@@ -4175,7 +4391,12 @@ void AnalysisView::updateColumnMarkers()
 
 	for (int i = 0; i < m_column_list->count(); i++) {
 		auto *item = m_column_list->item(i);
-		item->setData(ColumnInFormulaRole, used.contains(item->text()));
+		bool in_formula = used.contains(item->text());
+		item->setData(ColumnInFormulaRole, in_formula);
+		// What the check mark means (the list's own tooltip says how to use it).
+		item->setToolTip(in_formula ? tr("Used in the formula") + QLatin1Char('\n') +
+		                              tr("Double-click to add to formula; right-click for options")
+		                            : QString());
 	}
 }
 
@@ -4787,9 +5008,7 @@ void AnalysisView::plotPosteriorPredictiveCheck(const stats::Model &m)
 		QString message = m_ppc_error.isEmpty()
 			? tr("Posterior predictive checks are not available for this model.")
 			: m_ppc_error;
-		m_test_results_text->setPlainText(message);
-		m_test_results_group->setTitle(tr("Posterior predictive checks"));
-		m_test_results_group->setVisible(true);
+		showDiagnosticNote(message, true);
 		return;
 	}
 
@@ -4867,49 +5086,66 @@ void AnalysisView::plotPosteriorPredictiveCheck(const stats::Model &m)
 		             "Intervals span the 5\u201395% posterior predictive range.")
 			.arg(ppc->n_replicates);
 	}
-	m_test_results_text->setPlainText(caption);
-	m_test_results_group->setTitle(tr("Posterior predictive checks"));
-	m_test_results_group->setVisible(true);
+	showDiagnosticNote(caption);
 }
 
 
 void AnalysisView::updateTestResults(const stats::ScaledResidualResult &sr)
 {
-	auto format_p = [](double p) -> QString {
-		return (p < 0.001) ? QStringLiteral("< 0.001") : QString::number(p, 'f', 4);
+	static const QLocale english(QLocale::English);
+	auto number = [](double v, int decimals) {
+		QString s = english.toString(v, 'f', decimals);
+		if (s.startsWith(QLatin1Char('-'))) s.replace(0, 1, QChar(0x2212));
+		return s;
+	};
+	// APA style: "p < .001", "p = .042".
+	auto p_text = [](double p) {
+		if (!std::isfinite(p)) return QStringLiteral("p = —");
+		if (p < 0.001) return QStringLiteral("p < .001");
+		QString s = QString::number(p, 'f', 3);
+		if (s.startsWith(QLatin1String("0."))) s.remove(0, 1);
+		return QStringLiteral("p = ") + s;
+	};
+	auto setVerdict = [](TestCard &tc, bool ok, const QString &text) {
+		tc.verdict->setText((ok ? QStringLiteral("✓ ") : QStringLiteral("! ")) + text);
+		Theme::setTone(tc.verdict, ok ? TextTone::Success : TextTone::Warning);
 	};
 
-	QString text;
+	m_test_uniformity.value->setText(QStringLiteral("D = ") + number(sr.ks_statistic, 3));
+	m_test_uniformity.p->setText(p_text(sr.ks_pvalue));
+	bool uniform = !(sr.ks_pvalue < 0.05);
+	setVerdict(m_test_uniformity, uniform, uniform ? tr("No evidence of misfit") : tr("The residuals are not uniform"));
 
-	text += QStringLiteral("Kolmogorov\u2013Smirnov test for uniformity (H\u2080: residuals ~ U(0,1)):  D = %1,  p = %2\n")
-		.arg(sr.ks_statistic, 0, 'f', 4)
-		.arg(format_p(sr.ks_pvalue));
+	m_test_dispersion.value->setText(tr("ratio = %1").arg(number(sr.dispersion_ratio, 2)));
+	m_test_dispersion.p->setText(p_text(sr.dispersion_pvalue));
+	bool dispersion_ok = !(sr.dispersion_pvalue < 0.05);
+	setVerdict(m_test_dispersion, dispersion_ok,
+	           dispersion_ok ? tr("As expected by the model")
+	           : sr.dispersion_ratio > 1.0 ? tr("Overdispersion") : tr("Underdispersion"));
 
-	text += QStringLiteral("Dispersion test:  ratio = %1,  p = %2")
-		.arg(sr.dispersion_ratio, 0, 'f', 4)
-		.arg(format_p(sr.dispersion_pvalue));
+	m_test_outliers.value->setText(sr.n_outliers == 1 ? tr("1 outlier") : tr("%1 outliers").arg(sr.n_outliers));
+	m_test_outliers.p->setText(p_text(sr.outlier_pvalue));
+	bool outliers_ok = !(sr.outlier_pvalue < 0.05);
+	setVerdict(m_test_outliers, outliers_ok, outliers_ok ? tr("No more than expected by chance") : tr("More than expected"));
 
-	if (sr.dispersion_pvalue < 0.05)
-	{
-		if (sr.dispersion_ratio > 1.0)
-			text += QStringLiteral("  (potential overdispersion)");
-		else if (sr.dispersion_ratio < 1.0)
-			text += QStringLiteral("  (potential underdispersion)");
-	}
+	m_test_message->setVisible(false);
+	m_test_cards->setVisible(true);
+	m_test_results_group->setVisible(true);
+}
 
-	text += QStringLiteral("\nOutlier test:  %1 outlier(s) detected,  p = %2")
-		.arg(sr.n_outliers)
-		.arg(format_p(sr.outlier_pvalue));
-
-	m_test_results_text->setPlainText(text);
-	m_test_results_group->setTitle(tr("Residual tests"));
+void AnalysisView::showDiagnosticNote(const QString &text, bool warning)
+{
+	m_test_message->setText(text);
+	Theme::setTone(m_test_message, warning ? TextTone::Warning : TextTone::Hint);
+	m_test_message->setVisible(true);
+	m_test_cards->setVisible(false);
 	m_test_results_group->setVisible(true);
 }
 
 void AnalysisView::clearTestResults()
 {
 	m_test_results_group->setVisible(false);
-	m_test_results_text->clear();
+	m_test_message->clear();
 }
 
 void AnalysisView::showResidualUnavailable()
@@ -4923,9 +5159,7 @@ void AnalysisView::showResidualUnavailable()
 		? tr("Residual diagnostics are not available for this model.")
 		: m_scaled_residuals_error;
 
-	m_test_results_text->setPlainText(message);
-	m_test_results_group->setTitle(tr("Residual diagnostics"));
-	m_test_results_group->setVisible(true);
+	showDiagnosticNote(message, true);
 }
 
 
@@ -4996,11 +5230,11 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	// leaving Formant chart so the labels don't get stuck.
 	if (m_eda_x_slot_label) {
 		m_eda_x_slot_label->setText(type == EdaPlotType::FormantChart
-		                            ? tr("F2:") : tr("X:"));
+		                            ? tr("F2") : tr("X"));
 	}
 	if (m_eda_y_slot_label) {
 		m_eda_y_slot_label->setText(type == EdaPlotType::FormantChart
-		                            ? tr("F1:") : tr("Y:"));
+		                            ? tr("F1") : tr("Y"));
 	}
 
 	switch (type)
@@ -5574,8 +5808,31 @@ void AnalysisView::onReattachDiagPlot()   { reattachPlot(m_diag_detach); }
 void AnalysisView::onDetachEffectsPlot()  { detachPlot(m_effects_detach); }
 void AnalysisView::onReattachEffectsPlot(){ reattachPlot(m_effects_detach); }
 
+void AnalysisView::fitEdaControls()
+{
+	if (!m_eda_controls_scroll || !m_eda_controls_scroll->widget())
+		return;
+	QWidget *content = m_eda_controls_scroll->widget();
+	int height = content->sizeHint().height();
+	// Room for the horizontal scroll bar only when it is needed, and on platforms where it takes layout space (macOS
+	// uses transient overlay scroll bars).
+	bool transient = m_eda_controls_scroll->style()->styleHint(QStyle::SH_ScrollBar_Transient);
+	if (!transient && content->minimumSizeHint().width() > m_eda_controls_scroll->width())
+		height += m_eda_controls_scroll->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+	if (m_eda_controls_scroll->height() != height)
+		m_eda_controls_scroll->setFixedHeight(height);
+}
+
 bool AnalysisView::eventFilter(QObject *obj, QEvent *event)
 {
+	if (m_eda_controls_scroll && (obj == m_eda_controls_scroll->widget() || obj == m_eda_controls_scroll)
+	    && (event->type() == QEvent::LayoutRequest || event->type() == QEvent::Resize))
+	{
+		// Queued: the layout has not settled yet when these events arrive.
+		QMetaObject::invokeMethod(this, &AnalysisView::fitEdaControls, Qt::QueuedConnection);
+		return false;
+	}
+
 	// When any of the floating plot windows is closed, reattach the
 	// matching plot — closing the window is treated as an implicit
 	// Reattach.
@@ -9236,7 +9493,7 @@ void AnalysisView::updateEffectsPlot()
 	}
 	const bool surface = !surf_name.empty() && focal_is_numeric;
 	m_effects_show_ci_check->setEnabled(!surface);
-	m_effects_show_legend_check->setText(surface ? tr("Show colour bar") : tr("Show legend"));
+	m_effects_show_legend_check->setText(surface ? tr("Colour bar") : tr("Legend"));
 	if (surface)
 	{
 		QString surf_qname = m_effects_y_combo->currentText();
@@ -10429,6 +10686,9 @@ static QString formatPdSignificance(double pd)
 
 void AnalysisView::populatePostHocFactors()
 {
+	// Nothing from the previously selected model stays on screen.
+	m_posthoc_report->setPlaceholder(tr("Fit a model with a categorical factor to compare its levels."));
+	m_posthoc_report->setBlocks({});
 	m_posthoc_factor_combo->blockSignals(true);
 	m_posthoc_by_combo->blockSignals(true);
 	m_posthoc_trend_combo->blockSignals(true);
@@ -10478,6 +10738,8 @@ void AnalysisView::populatePostHocFactors()
 		updatePostHoc();
 	}
 	else {
+		m_posthoc_report->setPlaceholder(tr("This model has no categorical factor whose levels could be compared."));
+		m_posthoc_report->setBlocks({});
 		m_posthoc_emm_table->clear();
 		m_posthoc_emm_table->setRowCount(0);
 		m_posthoc_emm_table->setColumnCount(0);
@@ -10496,6 +10758,8 @@ void AnalysisView::onPostHocChanged()
 
 void AnalysisView::updatePostHoc()
 {
+	m_posthoc_report->setPlaceholder(tr("Fit a model with a categorical factor to compare its levels."));
+	m_posthoc_report->setBlocks({});
 	m_posthoc_emm_table->clear();
 	m_posthoc_emm_table->setRowCount(0);
 	m_posthoc_emm_table->setColumnCount(0);
@@ -10512,6 +10776,9 @@ void AnalysisView::updatePostHoc()
 
 	if (!model.has_vcov() || !model.has_variable_info())
 		return;
+
+	std::vector<PostHocGroup> groups;
+	PostHocSpec spec;
 
 	QString factor_qstr = m_posthoc_factor_combo->currentText();
 	String factor(factor_qstr.toUtf8().constData());
@@ -10728,6 +10995,7 @@ void AnalysisView::updatePostHoc()
 				                                      (int)by_result.by_levels[b].size());
 
 				appendResults(emm, con, emm_row, con_row, by_label);
+				groups.push_back({by_label, emm, con});
 				emm_row += (int)emm.levels.size();
 				con_row += (int)con.label.size();
 			}
@@ -10762,25 +11030,38 @@ void AnalysisView::updatePostHoc()
 			m_posthoc_contrast_table->setRowCount((int)npairs);
 
 			appendResults(emm, contrasts, 0, 0, QString());
+			groups.push_back({QString(), emm, contrasts});
 		}
 
 		m_posthoc_emm_table->resizeColumnsToContents();
 		m_posthoc_contrast_table->resizeColumnsToContents();
+
+		spec.factor = factor_qstr;
+		spec.by = by_mode ? by_qstr : QString();
+		spec.trend = trend_mode ? trend_var_qstr : QString();
+		spec.adjustment = QString::fromUtf8(adjustment.data(), (int) adjustment.size());
+		spec.conf_level = conf_level;
+		m_posthoc_report->setBlocks(buildPostHocReport(model, modelDisplayLabel(m_current_model), spec, groups));
 	}
 	catch (std::exception &e)
 	{
-		m_posthoc_emm_table->setColumnCount(1);
-		m_posthoc_emm_table->setRowCount(1);
-		m_posthoc_emm_table->setHorizontalHeaderLabels({tr("Error")});
-		m_posthoc_emm_table->setItem(0, 0, new QTableWidgetItem(QString::fromUtf8(e.what())));
-		m_posthoc_emm_table->resizeColumnsToContents();
+		m_posthoc_emm_table->clear();
+		m_posthoc_emm_table->setRowCount(0);
+		m_posthoc_emm_table->setColumnCount(0);
+		m_posthoc_contrast_table->clear();
+		m_posthoc_contrast_table->setRowCount(0);
+		m_posthoc_contrast_table->setColumnCount(0);
+		std::vector<ReportBlockPtr> blocks;
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("The comparisons could not be computed"),
+		                                               QString::fromUtf8(e.what())));
+		m_posthoc_report->setBlocks(std::move(blocks));
 	}
 }
 
 
-void AnalysisView::onExportPostHoc()
+QString AnalysisView::postHocText() const
 {
-	if (m_posthoc_emm_table->rowCount() == 0) return;
+	if (m_posthoc_emm_table->rowCount() == 0) return {};
 
 	QString text;
 
@@ -10819,6 +11100,14 @@ void AnalysisView::onExportPostHoc()
 		}
 	}
 
+	return text;
+}
+
+
+void AnalysisView::onExportPostHoc()
+{
+	QString text = postHocText();
+	if (text.isEmpty()) return;
 	QApplication::clipboard()->setText(text);
 
 	auto *main_win = qobject_cast<QMainWindow *>(window());
@@ -10881,9 +11170,9 @@ static QString tableToLatex(QTableWidget *table, const QString &caption)
 }
 
 
-void AnalysisView::onExportPostHocLatex()
+QString AnalysisView::postHocLatex() const
 {
-	if (m_posthoc_emm_table->rowCount() == 0) return;
+	if (m_posthoc_emm_table->rowCount() == 0) return {};
 
 	QString text;
 	text += tableToLatex(m_posthoc_emm_table, tr("Estimated Marginal Means"));
@@ -10892,6 +11181,14 @@ void AnalysisView::onExportPostHocLatex()
 		text += QStringLiteral("\n");
 		text += tableToLatex(m_posthoc_contrast_table, tr("Pairwise Contrasts"));
 	}
+	return text;
+}
+
+
+void AnalysisView::onExportPostHocLatex()
+{
+	QString text = postHocLatex();
+	if (text.isEmpty()) return;
 
 	QApplication::clipboard()->setText(text);
 

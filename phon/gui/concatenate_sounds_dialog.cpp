@@ -41,10 +41,11 @@ ConcatenateSoundsDialog::ConcatenateSoundsDialog(QWidget *parent,
 
 	auto *layout = new QVBoxLayout(this);
 
-	layout->addWidget(new QLabel(
-		tr("Drag rows to set the concatenation order. All sources must share "
-		   "the same sample rate and channel count."),
-		this));
+	// The intro wraps to the dialog's width: on a single line, it would be cut off.
+	auto *intro = new QLabel(tr("Drag rows to set the concatenation order. All sources must share "
+		   "the same sample rate and channel count."), this);
+	intro->setWordWrap(true);
+	layout->addWidget(intro);
 
 	// --- Compatibility warning -------------------------------------------
 	m_warning_label = new QLabel(this);

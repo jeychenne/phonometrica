@@ -23,16 +23,19 @@ The main window is divided into several areas:
     text field. Click on a symbol to insert it at the cursor in the currently focused text widget.
 
 - The **viewer** (center) is the main working area. It displays views as tabs, similar to web pages in a
-  modern browser. The default **start view** provides quick-access buttons for common operations:
+  modern browser. The **Start** tab, shown when Phonometrica opens, has two columns. **Start** lists common
+  operations, each with a short description (and its keyboard shortcut, if it has one):
 
-  - **Open Project...**: open an existing project file.
-  - **Add Files...**: import sound files, annotations, or data files into the current project.
-  - **New Annotation...**: create a new annotation from a sound file already in the project.
-  - **Analyze Data...**: open a CSV file or concordance for statistical analysis.
+  - **Open project...**: open an existing project file.
+  - **Add files...**: import sound files, annotations, or data files into the current project.
+  - **New annotation...**: create a new annotation from a sound file already in the project.
+  - **Analyze data...**: open a CSV file or concordance for statistical analysis.
   - **Documentation**: open the built-in help.
 
-  Below the quick-action buttons, a **Recent projects** list shows the projects you have opened
-  recently (up to 10). Click on a project name to reopen it. The full path is shown as a tooltip.
+  **Recent projects** lists the projects you have opened recently (up to 8), with the folder each one is in. Click
+  on a project to reopen it; the full path is shown as a tooltip. A project that can no longer be found is marked
+  as such. To remove a project from the list (the project itself is not deleted), hover over it and click the cross
+  on its right; ``File > Recent projects > Clear recent projects`` empties the list. When the window is narrow, the two columns are shown one below the other.
 
 All panels can be shown or hidden with the buttons on the right of the menu bar or via the **Window** menu. You can
 also resize and rearrange them by dragging their borders.
@@ -101,13 +104,11 @@ value, for example *11ajp1*) and *Gender* (with the values *Male* and
 *Female*). Properties can be managed in the **File** tab of the :ref:`inspector <inspector>` when a
 file is selected.
 
-When multiple files are selected in the file manager, the File tab displays a **batch
-editing** view. This shows a union table of all properties across the selected files, with columns
-for the property category, type (Boolean, text, or numeric), value, and a coverage count indicating
-how many of the selected files have each property. If a property has different values across the
-selected files, the value column shows *(mixed)*. You can add, edit, or remove properties for all
-selected files at once. If the selected files have different descriptions, a checkbox lets you
-choose whether to overwrite them all with a new common description.
+When multiple files are selected in the file manager, the File tab edits them all at once. It lists the properties
+of all the selected files, and for each one how many of the files have it (e.g. *2/3*). If a property has different
+values across the selected files, its value reads *mixed*. You can add, edit, or remove properties for all selected
+files at once. If the selected files have different descriptions, the description field is empty, and typing in it
+replaces all of them.
 
 In addition to properties, each file can be annotated with a
 **description**, a free-form string which can be used to store any kind of

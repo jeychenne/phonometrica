@@ -29,6 +29,9 @@
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QTabBar>
+#include <QEvent>
+#include <QGroupBox>
+#include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/theme_style.hpp>
 
@@ -127,9 +130,185 @@ void PhonStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opti
 	QProxyStyle::drawPrimitive(element, option, painter, widget);
 }
 
+namespace {
+
+// Geometry of a group box drawn as a section.
+constexpr int GROUP_TITLE_GAP = 6;       // between the heading and the card
+constexpr int GROUP_PADDING_X = 12;      // inside the card
+constexpr int GROUP_PADDING_Y = 10;
+constexpr int GROUP_INDICATOR = 14;      // check box of a checkable group box
+constexpr int GROUP_INDICATOR_GAP = 6;
+constexpr qreal GROUP_RADIUS = 10;
+
+int groupTitleHeight(const QStyleOptionGroupBox *box)
+{
+	if (box->text.isEmpty() && !(box->subControls & QStyle::SC_GroupBoxCheckBox))
+		return 0;
+	return std::max(QFontMetrics(SignalPainter::labelFont()).height(), GROUP_INDICATOR) + 2;
+}
+
+} // namespace
+
+QRect PhonStyle::subControlRect(ComplexControl control, const QStyleOptionComplex *option, SubControl sub,
+                                const QWidget *widget) const
+{
+	auto *box = qstyleoption_cast<const QStyleOptionGroupBox *>(option);
+	if (control != CC_GroupBox || !box)
+		return QProxyStyle::subControlRect(control, option, sub, widget);
+
+	const QRect rect = box->rect;
+	const int title_h = groupTitleHeight(box);
+	const bool checkable = box->subControls & SC_GroupBoxCheckBox;
+	const bool flat = box->features & QStyleOptionFrame::Flat;
+	const int frame_top = title_h > 0 ? title_h + GROUP_TITLE_GAP : 0;
+
+	switch (sub)
+	{
+		case SC_GroupBoxCheckBox:
+			if (!checkable)
+				return {};
+			return {rect.left() + 2, rect.top() + (title_h - GROUP_INDICATOR) / 2, GROUP_INDICATOR, GROUP_INDICATOR};
+		case SC_GroupBoxLabel:
+		{
+			int x = rect.left() + 2 + (checkable ? GROUP_INDICATOR + GROUP_INDICATOR_GAP : 0);
+			int w = QFontMetrics(SignalPainter::labelFont()).horizontalAdvance(box->text) + 4;
+			return QRect(x, rect.top(), std::min(w, rect.right() - x), title_h);
+		}
+		case SC_GroupBoxFrame:
+			return rect.adjusted(0, frame_top, 0, 0);
+		case SC_GroupBoxContents:
+			if (flat)
+				return rect.adjusted(0, frame_top, 0, 0);
+			return rect.adjusted(GROUP_PADDING_X, frame_top + GROUP_PADDING_Y, -GROUP_PADDING_X, -GROUP_PADDING_Y);
+		default:
+			return QProxyStyle::subControlRect(control, option, sub, widget);
+	}
+}
+
+QStyle::SubControl PhonStyle::hitTestComplexControl(ComplexControl control, const QStyleOptionComplex *option,
+                                                    const QPoint &pos, const QWidget *widget) const
+{
+	if (control == CC_GroupBox)
+	{
+		// The check box of a checkable group box, and its title, toggle it.
+		for (auto sub : {SC_GroupBoxCheckBox, SC_GroupBoxLabel, SC_GroupBoxContents, SC_GroupBoxFrame})
+		{
+			if ((option->subControls & sub) || sub == SC_GroupBoxFrame)
+			{
+				QRect r = subControlRect(control, option, sub, widget);
+				if (r.isValid() && r.contains(pos))
+					return sub;
+			}
+		}
+		return SC_None;
+	}
+	return QProxyStyle::hitTestComplexControl(control, option, pos, widget);
+}
+
+void PhonStyle::drawComplexControl(ComplexControl control, const QStyleOptionComplex *option, QPainter *painter,
+                                   const QWidget *widget) const
+{
+	auto *box = qstyleoption_cast<const QStyleOptionGroupBox *>(option);
+	if (control != CC_GroupBox || !box)
+	{
+		QProxyStyle::drawComplexControl(control, option, painter, widget);
+		return;
+	}
+
+	painter->save();
+	painter->setRenderHint(QPainter::Antialiasing);
+	const bool enabled = box->state & State_Enabled;
+
+	// The card.
+	if (!(box->features & QStyleOptionFrame::Flat))
+	{
+		QRectF frame = QRectF(subControlRect(control, option, SC_GroupBoxFrame, widget)).adjusted(0.5, 0.5, -0.5, -0.5);
+		painter->setPen(QPen(Theme::color(ThemeRole::Border), 1));
+		painter->setBrush(Theme::color(ThemeRole::Surface));
+		painter->drawRoundedRect(frame, GROUP_RADIUS, GROUP_RADIUS);
+	}
+
+	// The heading.
+	if (!box->text.isEmpty())
+	{
+		QRect label = subControlRect(control, option, SC_GroupBoxLabel, widget);
+		painter->setFont(SignalPainter::labelFont());
+		painter->setPen(Theme::color(enabled ? ThemeRole::Text2 : ThemeRole::Text3));
+		// A trailing colon ("Spectrogram type:") reads oddly in a heading.
+		QString text = box->text;
+		if (text.endsWith(QLatin1Char(':')))
+			text.chop(1);
+		painter->drawText(label, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextHideMnemonic, text);
+	}
+
+	// The check box of a checkable group box, drawn like the other check boxes.
+	if (box->subControls & SC_GroupBoxCheckBox)
+	{
+		QStyleOptionButton check;
+		check.QStyleOption::operator=(*box);
+		check.rect = subControlRect(control, option, SC_GroupBoxCheckBox, widget);
+		check.state = box->state & (State_Enabled | State_On | State_Off | State_NoChange | State_MouseOver | State_Sunken);
+		if (!(check.state & (State_On | State_NoChange)))
+			check.state |= State_Off;
+		proxy()->drawPrimitive(PE_IndicatorCheckBox, &check, painter, widget);
+		if ((box->state & State_HasFocus) && (box->state & State_KeyboardFocusChange))
+		{
+			QStyleOptionFocusRect focus;
+			focus.QStyleOption::operator=(*box);
+			focus.rect = subControlRect(control, option, SC_GroupBoxLabel, widget);
+			proxy()->drawPrimitive(PE_FrameFocusRect, &focus, painter, widget);
+		}
+	}
+	painter->restore();
+}
+
+bool PhonStyle::eventFilter(QObject *watched, QEvent *event)
+{
+	if (event->type() == QEvent::Paint)
+	{
+		if (auto *box = qobject_cast<QGroupBox *>(watched))
+		{
+			QStyleOptionGroupBox opt;
+			opt.initFrom(box);
+			opt.text = box->title();
+			opt.lineWidth = 1;
+			opt.midLineWidth = 0;
+			opt.textAlignment = box->alignment();
+			opt.subControls = SC_GroupBoxFrame;
+			if (!opt.text.isEmpty())
+				opt.subControls |= SC_GroupBoxLabel;
+			if (box->isCheckable())
+			{
+				opt.subControls |= SC_GroupBoxCheckBox;
+				opt.state |= box->isChecked() ? State_On : State_Off;
+			}
+			if (box->isFlat())
+				opt.features |= QStyleOptionFrame::Flat;
+			QPainter painter(box);
+			drawComplexControl(CC_GroupBox, &opt, &painter, box);
+			return true;
+		}
+	}
+	return QProxyStyle::eventFilter(watched, event);
+}
+
+void PhonStyle::unpolish(QWidget *widget)
+{
+	if (qobject_cast<QGroupBox *>(widget))
+		widget->removeEventFilter(this);
+	QProxyStyle::unpolish(widget);
+}
+
 void PhonStyle::polish(QWidget *widget)
 {
 	QProxyStyle::polish(widget);
+
+	if (qobject_cast<QGroupBox *>(widget))
+	{
+		widget->removeEventFilter(this);
+		widget->installEventFilter(this);
+		return;
+	}
 
 	auto *button = qobject_cast<QPushButton *>(widget);
 	if (!button)

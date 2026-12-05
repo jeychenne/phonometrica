@@ -35,21 +35,21 @@ FieldWidget::FieldWidget(const SearchField &field, QWidget *parent) :
 	auto *outer = new QVBoxLayout(this);
 	outer->setContentsMargins(0, 0, 0, 0);
 
-	auto name = QString::fromUtf8(field.name.data(), (int) field.name.size());
-	auto *group = new QGroupBox(name);
-	auto *layout = new QVBoxLayout(group);
+	outer->setSpacing(4);
 
-	// "Select all" header
-	auto *header_layout = new QHBoxLayout;
-	header_layout->setContentsMargins(0, 0, 0, 0);
-	auto *all_box = new QCheckBox;
-	header_layout->addWidget(all_box);
-	header_layout->addSpacing(6);
-	auto *all_label = new QLabel(QStringLiteral("<b>All values</b>"));
-	header_layout->addWidget(all_label);
-	header_layout->addStretch();
-	layout->addLayout(header_layout);
-	layout->addSpacing(4);
+	auto name = QString::fromUtf8(field.name.data(), (int) field.name.size());
+	auto *heading = new QLabel(name, this);
+	QFont font = heading->font();
+	font.setWeight(QFont::DemiBold);
+	heading->setFont(font);
+	outer->addWidget(heading);
+
+	// "All values", then the values, indented below it.
+	auto *all_box = new QCheckBox(tr("All values"), this);
+	outer->addWidget(all_box);
+	auto *layout = new QVBoxLayout;
+	layout->setContentsMargins(20, 0, 0, 0);
+	layout->setSpacing(4);
 
 	connect(all_box, &QCheckBox::toggled, this, &FieldWidget::onToggleAll);
 
@@ -67,8 +67,8 @@ FieldWidget::FieldWidget(const SearchField &field, QWidget *parent) :
 		m_values.append(entry);
 	}
 
-	layout->addStretch();
-	outer->addWidget(group);
+	outer->addLayout(layout);
+	outer->addStretch();
 }
 
 void FieldWidget::onToggleAll(bool checked)

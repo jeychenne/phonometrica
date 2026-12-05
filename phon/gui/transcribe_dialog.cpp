@@ -223,6 +223,10 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	                                               settings.value("transcribe/vad_speech_layer", true)).toBool());
 	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
 	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
+
+	// Open at the preferred size: shown at its minimum height (which word-wrapped text makes Qt pick), the rows of the
+	// pause settings are squeezed.
+	resize(sizeHint());
 }
 
 QToolButton *TranscribeDialog::makeHelpButton(const QString &tooltip, const QString &page)

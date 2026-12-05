@@ -19,7 +19,10 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <QTabWidget>
+#include <algorithm>
+#include <QScrollArea>
+#include <QListWidget>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -37,56 +40,205 @@
 
 namespace phonometrica {
 
+namespace {
+
+// The page shown when the dialog was last closed, during this session.
+int s_last_page = 0;
+
+// A page of settings: scrolls vertically, sections one below the other.
+QScrollArea *makePage(QVBoxLayout *&layout)
+{
+	auto *scroll = new QScrollArea;
+	scroll->setObjectName(QStringLiteral("prefsPage"));
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	auto *content = new QWidget;
+	content->setObjectName(QStringLiteral("prefsPageContent"));
+	layout = new QVBoxLayout(content);
+	layout->setContentsMargins(20, 16, 20, 16);
+	layout->setSpacing(6);
+	scroll->setWidget(content);
+	return scroll;
+}
+
+// A section: a heading in small capitals above a card. Returns the card's layout.
+QVBoxLayout *addSection(QVBoxLayout *page, const QString &title)
+{
+	if (page->count() > 0)
+		page->addSpacing(14);
+	auto *heading = new QLabel(title);
+	Theme::makeSectionLabel(heading);
+	heading->setContentsMargins(2, 0, 0, 0);
+	page->addWidget(heading);
+
+	auto *card = new QWidget;
+	card->setObjectName(QStringLiteral("settingsCard"));
+	card->setAttribute(Qt::WA_StyledBackground, true);
+	auto *layout = new QVBoxLayout(card);
+	layout->setContentsMargins(14, 12, 14, 12);
+	layout->setSpacing(10);
+	page->addWidget(card);
+	return layout;
+}
+
+// A short explanation under a setting, in the secondary text colour.
+QLabel *makeHint(const QString &text, int indent = 0)
+{
+	auto *hint = new QLabel(text);
+	hint->setWordWrap(true);
+	hint->setContentsMargins(indent, 0, 0, 0);
+	Theme::setTone(hint, TextTone::Hint);
+	return hint;
+}
+
+// A check box, with an optional hint below its text.
+void addCheck(QVBoxLayout *card, QCheckBox *box, const QString &hint = QString())
+{
+	if (hint.isEmpty())
+	{
+		card->addWidget(box);
+		return;
+	}
+	auto *block = new QVBoxLayout;
+	block->setSpacing(2);
+	block->addWidget(box);
+	// Aligned with the check box's text.
+	block->addWidget(makeHint(hint, 22));
+	card->addLayout(block);
+}
+
+// A setting with its name on the left and its control on the right, and an optional hint below the name.
+void addField(QVBoxLayout *card, const QString &name, QWidget *field, const QString &hint = QString())
+{
+	auto *row = new QHBoxLayout;
+	row->setSpacing(16);
+	auto *text = new QVBoxLayout;
+	text->setSpacing(2);
+	auto *label = new QLabel(name);
+	label->setBuddy(field);
+	text->addWidget(label);
+	if (!hint.isEmpty())
+		text->addWidget(makeHint(hint));
+	row->addLayout(text, 1);
+	row->addWidget(field, 0, Qt::AlignRight | Qt::AlignVCenter);
+	card->addLayout(row);
+}
+
+// A setting whose control is too wide to share a line with its name: the name above, the control below.
+void addWideField(QVBoxLayout *card, const QString &name, QLayout *field, const QString &hint = QString())
+{
+	auto *block = new QVBoxLayout;
+	block->setSpacing(5);
+	block->addWidget(new QLabel(name));
+	block->addLayout(field);
+	if (!hint.isEmpty())
+		block->addWidget(makeHint(hint));
+	card->addLayout(block);
+}
+
+} // namespace
+
 PreferencesDialog::PreferencesDialog(QWidget *parent) :
 	QDialog(parent)
 {
 	setWindowTitle(tr("Preferences"));
-	setMinimumWidth(500);
 
 	auto *layout = new QVBoxLayout(this);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(0);
 
-	auto *tabs = new QTabWidget;
-	tabs->addTab(createGeneralPage(), tr("General"));
-	tabs->addTab(createMeasurementPage(), tr("Measurement"));
-	tabs->addTab(createAppearancePage(), tr("Appearance"));
-	layout->addWidget(tabs);
+	// Pages, chosen in a list on the left.
+	auto *body = new QHBoxLayout;
+	body->setContentsMargins(0, 0, 0, 0);
+	body->setSpacing(0);
 
-	// Buttons
-	auto *btn_layout = new QHBoxLayout;
+	m_nav = new QListWidget;
+	m_nav->setObjectName(QStringLiteral("prefsNav"));
+	m_nav->setFrameShape(QFrame::NoFrame);
+	m_nav->setIconSize(QSize(16, 16));
+	m_nav->setFixedWidth(176);
+	m_nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	body->addWidget(m_nav);
+
+	m_pages = new QStackedWidget;
+	body->addWidget(m_pages, 1);
+	layout->addLayout(body, 1);
+
+	auto addPage = [this](const QString &icon, const QString &name, QWidget *page) {
+		auto *item = new QListWidgetItem(Theme::icon(icon), name, m_nav);
+		item->setSizeHint(QSize(0, 34));
+		m_pages->addWidget(page);
+	};
+	addPage(QStringLiteral(":/icons/settings.svg"), tr("General"), createGeneralPage());
+	addPage(QStringLiteral(":/icons/ruler.svg"), tr("Measurement"), createMeasurementPage());
+	addPage(QStringLiteral(":/icons/statistics.svg"), tr("Statistics"), createStatisticsPage());
+	addPage(QStringLiteral(":/icons/display.svg"), tr("Appearance"), createAppearancePage());
+	connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+	m_nav->setCurrentRow(std::clamp(s_last_page, 0, m_pages->count() - 1));
+	connect(this, &QDialog::finished, this, [this]() { s_last_page = m_nav->currentRow(); });
+
+	// Buttons, below a rule.
+	auto *footer = new QWidget;
+	footer->setObjectName(QStringLiteral("prefsFooter"));
+	footer->setAttribute(Qt::WA_StyledBackground, true);
+	auto *btn_layout = new QHBoxLayout(footer);
+	btn_layout->setContentsMargins(16, 12, 16, 12);
+	btn_layout->setSpacing(8);
 	auto *reset_btn = new QPushButton(tr("Reset to defaults"));
+	reset_btn->setToolTip(tr("Set every option, on all the pages, back to its default value"));
 	auto *cancel_btn = new QPushButton(tr("Cancel"));
 	auto *ok_btn = new QPushButton(tr("OK"));
+	ok_btn->setProperty("primary", true);
 	ok_btn->setDefault(true);
 
 	btn_layout->addWidget(reset_btn);
 	btn_layout->addStretch();
 	btn_layout->addWidget(cancel_btn);
 	btn_layout->addWidget(ok_btn);
-	layout->addLayout(btn_layout);
+	layout->addWidget(footer);
 
 	connect(ok_btn, &QPushButton::clicked, this, &PreferencesDialog::accept);
 	connect(cancel_btn, &QPushButton::clicked, this, &QDialog::reject);
 	connect(reset_btn, &QPushButton::clicked, this, &PreferencesDialog::reset);
+
+	// Tall enough for the longest page (General) without scrolling.
+	resize(780, 680);
 }
 
 QWidget *PreferencesDialog::createGeneralPage()
 {
-	auto *page = new QWidget;
-	auto *layout = new QVBoxLayout(page);
+	QVBoxLayout *page;
+	auto *scroll = makePage(page);
+
+	// ── Startup ───────────────────────────────────────────────────────────
+	auto *card = addSection(page, tr("Startup"));
 
 	m_autoload = new QCheckBox(tr("Load most recent project on startup"));
 	m_autoload->setChecked(Settings::get_boolean("autoload"));
+	addCheck(card, m_autoload);
 
 	m_restore_views = new QCheckBox(tr("Restore open views on startup"));
 	m_restore_views->setChecked(Settings::get_boolean("restore_views"));
 	m_restore_views->setEnabled(m_autoload->isChecked());
 	connect(m_autoload, &QCheckBox::toggled, m_restore_views, &QCheckBox::setEnabled);
+	addCheck(card, m_restore_views, tr("Reopens the views that were open when you quit. Needs the option above."));
 
+	m_check_for_updates = new QCheckBox(tr("Check for updates automatically on startup"));
+	m_check_for_updates->setChecked(Settings::get_boolean("check_for_updates"));
+	addCheck(card, m_check_for_updates);
+
+	// ── Project ───────────────────────────────────────────────────────────
+	card = addSection(page, tr("Project"));
 	m_autosave = new QCheckBox(tr("Automatically save project on exit"));
 	m_autosave->setChecked(Settings::get_boolean("autosave"));
+	addCheck(card, m_autosave, tr("Saves the project and the modified files without asking when you quit."));
 
+	// ── Scripts ───────────────────────────────────────────────────────────
+	card = addSection(page, tr("Scripts"));
 	m_autohints = new QCheckBox(tr("Activate syntax hints in script views by default"));
 	m_autohints->setChecked(Settings::get_boolean("autohints"));
+	addCheck(card, m_autohints);
 
 	m_script_debug = new QCheckBox(tr("Run \"debug\" statements in scripts"));
 	m_script_debug->setChecked(Settings::get_boolean("script_debug"));
@@ -98,31 +250,16 @@ QWidget *PreferencesDialog::createGeneralPage()
 	                              "A script can also switch its own debug code off with "
 	                              "\"option debug = false\"; unchecking this overrides "
 	                              "every script."));
+	addCheck(card, m_script_debug, tr("Applies to scripts compiled after the change."));
 
-	m_discard_empty = new QCheckBox(tr("Discard empty queries"));
-	m_discard_empty->setChecked(Settings::get_boolean("concordance", "discard_empty"));
-
+	// ── Speech recognition ────────────────────────────────────────────────
+	card = addSection(page, tr("Speech recognition"));
 	m_whisper_log = new QCheckBox(tr("Show whisper transcription logs in output panel"));
 	m_whisper_log->setChecked(Settings::get_boolean("whisper_log"));
-
-	m_check_for_updates = new QCheckBox(tr("Check for updates automatically on startup"));
-	m_check_for_updates->setChecked(Settings::get_boolean("check_for_updates"));
-
-	layout->addWidget(m_autoload);
-	layout->addWidget(m_restore_views);
-	layout->addWidget(m_autosave);
-	layout->addWidget(m_autohints);
-	layout->addWidget(m_script_debug);
-	layout->addWidget(m_discard_empty);
-	layout->addWidget(m_whisper_log);
-	layout->addWidget(m_check_for_updates);
+	addCheck(card, m_whisper_log);
 
 	// ── Praat path ────────────────────────────────────────────────────────
-	layout->addSpacing(12);
-	layout->addWidget(new QLabel(tr("<b>Praat integration</b>")));
-
-	auto *praat_row = new QHBoxLayout;
-	praat_row->addWidget(new QLabel(tr("Path to Praat:")));
+	card = addSection(page, tr("Praat integration"));
 
 	m_praat_path = new QLineEdit;
 	m_praat_path->setPlaceholderText(tr("(not configured)"));
@@ -144,61 +281,24 @@ QWidget *PreferencesDialog::createGeneralPage()
 			m_praat_path->setText(path);
 	});
 
+	auto *praat_row = new QHBoxLayout;
+	praat_row->setSpacing(8);
 	praat_row->addWidget(m_praat_path, 1);
 	praat_row->addWidget(browse_btn);
-	layout->addLayout(praat_row);
+	addWideField(card, tr("Path to Praat"), praat_row, tr("Used by \"Open in Praat\"."));
 
-	// ── Statistics ────────────────────────────────────────────────────────
-	layout->addSpacing(12);
-	layout->addWidget(new QLabel(tr("<b>Statistics</b>")));
-
-	auto *est_row = new QHBoxLayout;
-	est_row->addWidget(new QLabel(tr("Default estimation method:")));
-
-	m_estimation_combo = new QComboBox;
-	m_estimation_combo->addItem(tr("Frequentist"), QStringLiteral("frequentist"));
-	m_estimation_combo->addItem(tr("Bayesian"), QStringLiteral("bayesian"));
-
-	QString current;
-	try {
-		auto s = Settings::get_string("statistics", "estimation");
-		current = QString::fromUtf8(s.data(), (int)s.size());
-	} catch (...) {
-		current = QStringLiteral("frequentist");
-	}
-	m_estimation_combo->setCurrentIndex(current == QStringLiteral("bayesian") ? 1 : 0);
-
-	est_row->addWidget(m_estimation_combo);
-	est_row->addStretch();
-	layout->addLayout(est_row);
-
-	// How the Summary and Comparison tabs of new analysis views show results.
-	auto *results_row = new QHBoxLayout;
-	results_row->addWidget(new QLabel(tr("Show model results as:")));
-	m_results_combo = new QComboBox;
-	m_results_combo->addItem(tr("Report (tables and plots)"), false);
-	m_results_combo->addItem(tr("R-style text"), true);
-	m_results_combo->setToolTip(tr("How the Summary and Comparison tabs show results when an analysis is opened. "
-	                               "Each analysis view can still switch between the two."));
-	bool text_summary = false;
-	try { text_summary = Settings::get_boolean("analysis", "text_summary"); } catch (...) { }
-	m_results_combo->setCurrentIndex(text_summary ? 1 : 0);
-	results_row->addWidget(m_results_combo);
-	results_row->addStretch();
-	layout->addLayout(results_row);
-
-	layout->addStretch();
-
-	return page;
+	page->addStretch();
+	return scroll;
 }
 
 QWidget *PreferencesDialog::createMeasurementPage()
 {
-	auto *page = new QWidget;
-	auto *layout = new QVBoxLayout(page);
+	QVBoxLayout *page;
+	auto *scroll = makePage(page);
 
 	// ── Default query context ────────────────────────────────────────────
-	layout->addWidget(new QLabel(tr("<b>Default query context</b>")));
+	auto *card = addSection(page, tr("Queries"));
+	card->addWidget(new QLabel(tr("Default context of the matches")));
 
 	m_ctx_none = new QRadioButton(tr("No context"));
 	m_ctx_labels = new QRadioButton(tr("Surrounding labels"));
@@ -235,21 +335,25 @@ QWidget *PreferencesDialog::createMeasurementPage()
 		if (on) m_ctx_length->setEnabled(true);
 	});
 
-	layout->addWidget(m_ctx_none);
-	layout->addWidget(m_ctx_labels);
-
+	auto *choices = new QVBoxLayout;
+	choices->setContentsMargins(0, 0, 0, 0);
+	choices->setSpacing(6);
+	choices->addWidget(m_ctx_none);
+	choices->addWidget(m_ctx_labels);
 	auto *kwic_row = new QHBoxLayout;
 	kwic_row->addWidget(m_ctx_kwic);
 	kwic_row->addWidget(m_ctx_length);
 	kwic_row->addStretch();
-	layout->addLayout(kwic_row);
+	choices->addLayout(kwic_row);
+	card->addLayout(choices);
+	card->addWidget(makeHint(tr("Each query editor can still choose another context.")));
+
+	m_discard_empty = new QCheckBox(tr("Discard empty queries"));
+	m_discard_empty->setChecked(Settings::get_boolean("concordance", "discard_empty"));
+	addCheck(card, m_discard_empty, tr("A query that finds nothing does not create an empty concordance."));
 
 	// ── Display ──────────────────────────────────────────────────────────
-	layout->addSpacing(12);
-	layout->addWidget(new QLabel(tr("<b>Display</b>")));
-
-	auto *prec_row = new QHBoxLayout;
-	prec_row->addWidget(new QLabel(tr("Decimal places for Hz values:")));
+	card = addSection(page, tr("Display"));
 	m_hz_decimals = new QSpinBox;
 	m_hz_decimals->setRange(0, 6);
 	m_hz_decimals->setToolTip(tr("Number of decimal places for frequency values (formants, pitch, bandwidth).\n"
@@ -260,33 +364,65 @@ QWidget *PreferencesDialog::createMeasurementPage()
 	} catch (...) {
 		m_hz_decimals->setValue(0);
 	}
-	prec_row->addWidget(m_hz_decimals);
-	prec_row->addStretch();
-	layout->addLayout(prec_row);
+	addField(card, tr("Decimal places for Hz values"), m_hz_decimals,
+	         tr("Formants, pitch and bandwidths. ERB and Bark values get two more."));
 
-	layout->addStretch();
+	page->addStretch();
+	return scroll;
+}
 
-	return page;
+QWidget *PreferencesDialog::createStatisticsPage()
+{
+	QVBoxLayout *page;
+	auto *scroll = makePage(page);
+	auto *card = addSection(page, tr("New analyses"));
+
+	m_estimation_combo = new QComboBox;
+	m_estimation_combo->addItem(tr("Frequentist"), QStringLiteral("frequentist"));
+	m_estimation_combo->addItem(tr("Bayesian"), QStringLiteral("bayesian"));
+
+	QString current;
+	try {
+		auto s = Settings::get_string("statistics", "estimation");
+		current = QString::fromUtf8(s.data(), (int)s.size());
+	} catch (...) {
+		current = QStringLiteral("frequentist");
+	}
+	m_estimation_combo->setCurrentIndex(current == QStringLiteral("bayesian") ? 1 : 0);
+	addField(card, tr("Default estimation method"), m_estimation_combo,
+	         tr("Pre-selected when you open a new analysis."));
+
+	// How the Summary and Comparison tabs of new analysis views show results.
+	m_results_combo = new QComboBox;
+	m_results_combo->addItem(tr("Report (tables and plots)"), false);
+	m_results_combo->addItem(tr("R-style text"), true);
+	m_results_combo->setToolTip(tr("How the Summary and Comparison tabs show results when an analysis is opened. "
+	                               "Each analysis view can still switch between the two."));
+	bool text_summary = false;
+	try { text_summary = Settings::get_boolean("analysis", "text_summary"); } catch (...) { }
+	m_results_combo->setCurrentIndex(text_summary ? 1 : 0);
+	addField(card, tr("Show model results as"), m_results_combo,
+	         tr("Each analysis view can still switch between the two."));
+
+	page->addStretch();
+	return scroll;
 }
 
 QWidget *PreferencesDialog::createAppearancePage()
 {
-	auto *page = new QWidget;
-	auto *layout = new QVBoxLayout(page);
+	QVBoxLayout *page;
+	auto *scroll = makePage(page);
 
-	auto *theme_layout = new QHBoxLayout;
-	theme_layout->addWidget(new QLabel(tr("Theme:")));
+	// ── Colours ───────────────────────────────────────────────────────────
+	auto *card = addSection(page, tr("Colours"));
+
 	m_theme_combo = new QComboBox;
 	m_theme_combo->addItem(tr("Follow system"), Theme::modeToString(ThemeMode::System));
 	m_theme_combo->addItem(tr("Light"), Theme::modeToString(ThemeMode::Light));
 	m_theme_combo->addItem(tr("Dark"), Theme::modeToString(ThemeMode::Dark));
 	m_theme_combo->setCurrentIndex(m_theme_combo->findData(Theme::modeToString(Theme::instance().mode())));
-	theme_layout->addWidget(m_theme_combo);
-	theme_layout->addStretch();
-	layout->addLayout(theme_layout);
+	addField(card, tr("Theme"), m_theme_combo);
 
-	auto *accent_layout = new QHBoxLayout;
-	accent_layout->addWidget(new QLabel(tr("Accent colour:")));
 	m_accent_combo = new QComboBox;
 	m_accent_combo->setToolTip(tr("Colour of selections, the play button and other highlights"));
 	fillAccentCombo(Theme::instance().accentSetting());
@@ -300,12 +436,8 @@ QWidget *PreferencesDialog::createAppearancePage()
 		// Show the chosen colour as its own entry and select it.
 		fillAccentCombo(m_custom_accent.isEmpty() ? Theme::instance().accentSetting() : m_custom_accent);
 	});
-	accent_layout->addWidget(m_accent_combo);
-	accent_layout->addStretch();
-	layout->addLayout(accent_layout);
+	addField(card, tr("Accent colour"), m_accent_combo, tr("Selections, the play button and other highlights."));
 
-	auto *colormap_layout = new QHBoxLayout;
-	colormap_layout->addWidget(new QLabel(tr("Spectrogram colours:")));
 	m_colormap_combo = new QComboBox;
 	m_colormap_combo->addItem(tr("Automatic (follows the theme)"), QStringLiteral("auto"));
 	m_colormap_combo->addItem(tr("Ice"), QStringLiteral("ice"));
@@ -313,35 +445,37 @@ QWidget *PreferencesDialog::createAppearancePage()
 	m_colormap_combo->addItem(tr("Magma"), QStringLiteral("magma"));
 	int cm_index = m_colormap_combo->findData(Theme::instance().spectrogramColormapSetting());
 	m_colormap_combo->setCurrentIndex(cm_index < 0 ? 0 : cm_index);
-	colormap_layout->addWidget(m_colormap_combo);
-	colormap_layout->addStretch();
-	layout->addLayout(colormap_layout);
+	addField(card, tr("Spectrogram colours"), m_colormap_combo);
 
-	auto *font_layout = new QHBoxLayout;
-	font_layout->addWidget(new QLabel(tr("Code font (console, output, scripts):")));
+	// ── Code font ─────────────────────────────────────────────────────────
+	card = addSection(page, tr("Code font"));
 
 	m_font_combo = new QFontComboBox;
 	m_font_combo->setFontFilters(QFontComboBox::MonospacedFonts);
 
 	m_font_size = new QSpinBox;
 	m_font_size->setRange(6, 36);
+	m_font_size->setSuffix(tr(" pt"));
 
 	// The code font (console, output, script editor). Its size is in points; the default follows the interface.
 	auto code_font = codeFont();
 	m_font_combo->setCurrentFont(code_font);
 	m_font_size->setValue(qRound(code_font.pointSizeF()));
 
-	font_layout->addWidget(m_font_combo, 1);
-	font_layout->addWidget(m_font_size);
-	layout->addLayout(font_layout);
+	auto *font_row = new QHBoxLayout;
+	font_row->setSpacing(8);
+	font_row->addWidget(m_font_combo, 1);
+	font_row->addWidget(m_font_size);
+	addWideField(card, tr("Font of the console, the Output panel and scripts"), font_row,
+	             tr("Script views opened from then on use the new font; the console and the Output panel use it after a "
+	                "restart."));
 
 	// Capture the initial state so accept() can detect actual changes.
 	m_initial_font_name = m_font_combo->currentFont().family();
 	m_initial_font_size = m_font_size->value();
 
-	layout->addStretch();
-
-	return page;
+	page->addStretch();
+	return scroll;
 }
 
 void PreferencesDialog::fillAccentCombo(const QString &current)
@@ -476,6 +610,7 @@ void PreferencesDialog::reset()
 	m_script_debug->setChecked(true);
 	m_discard_empty->setChecked(true);
 	m_check_for_updates->setChecked(true);
+	m_whisper_log->setChecked(false);
 	m_praat_path->clear();
 
 	// Statistics

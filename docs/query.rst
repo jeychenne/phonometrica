@@ -17,16 +17,19 @@ To run a new text query, click on ``Analysis > Find in annotations...`` or use
 the shortcut ``Ctrl+Shift+F``. This opens the query editor, which lets you search
 through all the annotations in your corpus.
 
-The Files box
-~~~~~~~~~~~~~
+The editor has two columns. On the left, you say what to search for (and, for acoustic queries, how to measure
+it); on the right, you choose which files to search in. Each column scrolls on its own.
 
-The ``Files`` box allows you to select which annotation files to search in. You can select files individually
-to restrict your query, or leave all files unchecked to search in all annotation files.
+Files
+~~~~~
 
-The Search box
-~~~~~~~~~~~~~~
+The ``Annotations`` section, at the top of the right column, lists the annotation files of the project. You can
+check files individually to restrict your query, or leave all files unchecked to search in all annotation files.
 
-The ``Search constraints`` box allows you to enter the text to search for. Each row is a **search constraint**.
+Search constraints
+~~~~~~~~~~~~~~~~~~
+
+The ``Search constraints`` section allows you to enter the text to search for. Each row is a **search constraint**.
 
 Before the search field, the ``Layer`` field lets you choose the **layer** you want to search in. If it is
 left empty (or set to ``0``), Phonometrica will search in all layers of the selected files. You can restrict
@@ -47,15 +50,16 @@ events using a separator (one space by default, configurable in the ``Separator`
 Metadata filters
 ~~~~~~~~~~~~~~~~
 
-If your project has properties, a set of filter controls appears below the search area. Each property
-category is displayed as a group of checkboxes. The search engine filters files based on the conditions
-you specify:
+If your project has properties, the ``File properties`` section of the right column has a filter for each
+property category, one below the other: a list of checkboxes for a text property, a comparison for a numeric
+property, and a choice of *true* or *false* for a Boolean property. The search engine filters files based on the
+conditions you specify:
 
 - **Within** a category, Phonometrica uses the Boolean **OR** operator: a file matches if it has any of the checked labels.
 - **Across** categories, Phonometrica uses the Boolean **AND** operator: a file must match all categories.
 
-An additional field at the bottom allows you to filter files based on their **description** (including or
-excluding files that contain a specific string).
+The ``Description`` filter, at the top of the ``Annotations`` section, filters files based on their
+**description** (including or excluding files that contain a specific string, or match a pattern).
 
 
 Saving and editing queries

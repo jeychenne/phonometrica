@@ -19,27 +19,192 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <QVBoxLayout>
-#include <QHBoxLayout>
+#include <QEvent>
+#include <QFileInfo>
 #include <QFormLayout>
-#include <QGroupBox>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
-#include <phon/gui/file_dialog.hpp>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QVBoxLayout>
+#include <map>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/info_panel.hpp>
 #include <phon/gui/csv_dialog.hpp>
 #include <phon/application/project.hpp>
-#include <phon/application/annotation.hpp>
-#include <phon/application/sound.hpp>
+#include <phon/application/analysis.hpp>
+#include <phon/application/bookmark.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
+
+// A one-line label that elides its text to fit its width; the full text is in the tooltip.
+class ElidedLabel : public QLabel
+{
+public:
+
+	explicit ElidedLabel(QWidget *parent = nullptr, Qt::TextElideMode mode = Qt::ElideMiddle) :
+			QLabel(parent), m_mode(mode)
+	{
+		setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	}
+
+	void setFullText(const QString &text, const QString &tooltip = QString())
+	{
+		m_text = text;
+		setToolTip(tooltip.isEmpty() ? text : tooltip);
+		elide();
+	}
+
+	QSize minimumSizeHint() const override
+	{
+		return {16, QLabel::minimumSizeHint().height()};
+	}
+
+protected:
+
+	void resizeEvent(QResizeEvent *event) override
+	{
+		QLabel::resizeEvent(event);
+		elide();
+	}
+
+	void changeEvent(QEvent *event) override
+	{
+		QLabel::changeEvent(event);
+		if (event->type() == QEvent::FontChange)
+			elide();
+	}
+
+private:
+
+	void elide()
+	{
+		QLabel::setText(fontMetrics().elidedText(m_text, m_mode, std::max(width(), 16)));
+	}
+
+	QString m_text;
+	Qt::TextElideMode m_mode;
+};
+
+namespace {
+
+// Height of a row of the properties table.
+constexpr int ROW_HEIGHT = 28;
+
+QString fromString(const String &s)
+{
+	return QString::fromUtf8(s.data(), (int) s.size());
+}
+
+// Small titled box holding one value, as in the Selection tab.
+QWidget *makeCard(const QString &title, QLabel *value)
+{
+	auto *card = new QWidget;
+	card->setObjectName(QStringLiteral("inspectorCard"));
+	card->setAttribute(Qt::WA_StyledBackground, true);
+	auto *layout = new QVBoxLayout(card);
+	layout->setContentsMargins(10, 6, 10, 7);
+	layout->setSpacing(2);
+
+	auto *label = new QLabel(title, card);
+	QFont small = SignalPainter::labelFont();
+	small.setPixelSize(10);
+	label->setFont(small);
+	Theme::setTone(label, TextTone::Hint);
+	layout->addWidget(label);
+
+	value->setParent(card);
+	value->setFont(SignalPainter::monoFont(12.5));
+	value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	layout->addWidget(value);
+	return card;
+}
+
+// A heading in small capitals, with room for buttons on its right.
+QHBoxLayout *makeSectionRow(const QString &title, QWidget *parent)
+{
+	auto *row = new QHBoxLayout;
+	row->setContentsMargins(0, 0, 0, 0);
+	row->setSpacing(2);
+	auto *label = new QLabel(title, parent);
+	Theme::makeSectionLabel(label);
+	// Spare height goes to the page's stretch, not to headings.
+	label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+	row->addWidget(label);
+	return row;
+}
+
+QToolButton *makeIconButton(const QString &icon, const QString &tip, QWidget *parent)
+{
+	auto *button = new QToolButton(parent);
+	button->setIcon(Theme::icon(icon));
+	button->setToolTip(tip);
+	button->setAutoRaise(true);
+	return button;
+}
+
+// The icon and the name of a kind of file, in the singular and the plural.
+struct FileKind
+{
+	QString icon;
+	QString singular;
+	QString plural;
+};
+
+FileKind fileKind(Document *doc)
+{
+	if (dynamic_cast<Sound *>(doc))
+		return {QStringLiteral(":/icons/waveform.svg"), InfoPanel::tr("Sound"), InfoPanel::tr("sounds")};
+	if (dynamic_cast<Annotation *>(doc))
+		return {QStringLiteral(":/icons/annotation.svg"), InfoPanel::tr("Annotation"), InfoPanel::tr("annotations")};
+	if (dynamic_cast<Script *>(doc))
+		return {QStringLiteral(":/icons/file-terminal.svg"), InfoPanel::tr("Script"), InfoPanel::tr("scripts")};
+	if (dynamic_cast<Note *>(doc))
+		return {QStringLiteral(":/icons/file-text.svg"), InfoPanel::tr("Note"), InfoPanel::tr("notes")};
+	if (dynamic_cast<Bookmark *>(doc))
+		return {QStringLiteral(":/icons/file-bookmarked.svg"), InfoPanel::tr("Bookmark"), InfoPanel::tr("bookmarks")};
+	if (dynamic_cast<Concordance *>(doc))
+		return {QStringLiteral(":/icons/concordance.svg"), InfoPanel::tr("Concordance"), InfoPanel::tr("concordances")};
+	if (dynamic_cast<Dataset *>(doc))
+		return {QStringLiteral(":/icons/file-spreadsheet.svg"), InfoPanel::tr("Dataset"), InfoPanel::tr("datasets")};
+	if (dynamic_cast<Analysis *>(doc))
+		return {QStringLiteral(":/icons/statistics.svg"), InfoPanel::tr("Analysis"), InfoPanel::tr("analyses")};
+	if (dynamic_cast<Query *>(doc))
+		return {QStringLiteral(":/icons/file-search-corner.svg"), InfoPanel::tr("Query"), InfoPanel::tr("queries")};
+	return {QStringLiteral(":/icons/file-text.svg"), InfoPanel::tr("File"), InfoPanel::tr("files")};
+}
+
+int typeIndex(const Property &prop)
+{
+	if (prop.type() == typeid(double)) return 1;
+	if (prop.type() == typeid(bool)) return 2;
+	return 0;
+}
+
+} // namespace
 
 InfoPanel::InfoPanel(Project *project, QWidget *parent) :
 	QWidget(parent), m_project(project)
 {
 	setupUi();
-	showEmptyPage();
+	onSelectionChanged({});
+
+	// Icons drawn into labels and the colours of the table's items are set when the page is filled.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		if (!m_selected_docs.isEmpty())
+		{
+			refreshHeading();
+			refreshDetails();
+			refreshProperties();
+		}
+	});
 }
 
 
@@ -55,737 +220,717 @@ void InfoPanel::setupUi()
 	m_stack = new QStackedWidget(this);
 	layout->addWidget(m_stack);
 
-	m_empty_page_index = m_stack->addWidget(createEmptyPage());
-	m_single_page_index = m_stack->addWidget(createSingleFilePage());
-	m_multi_page_index = m_stack->addWidget(createMultiFilePage());
+	auto *empty = new QLabel(tr("Select a file in the project to see its properties."));
+	empty->setAlignment(Qt::AlignCenter);
+	empty->setWordWrap(true);
+	empty->setContentsMargins(14, 14, 14, 14);
+	Theme::setTone(empty, TextTone::Hint);
+	m_empty_page_index = m_stack->addWidget(empty);
+	m_file_page_index = m_stack->addWidget(createFilePage());
+
+	m_description_timer = new QTimer(this);
+	m_description_timer->setSingleShot(true);
+	m_description_timer->setInterval(400);
+	connect(m_description_timer, &QTimer::timeout, this, &InfoPanel::commitDescription);
 }
 
-QWidget *InfoPanel::createEmptyPage()
+QWidget *InfoPanel::createFilePage()
 {
-	auto *page = new QWidget;
+	auto *scroll = new QScrollArea(this);
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+	auto *page = new QWidget(scroll);
 	auto *layout = new QVBoxLayout(page);
-	layout->setAlignment(Qt::AlignCenter);
-	auto *label = new QLabel(tr("Select a file to view its properties."));
-	label->setAlignment(Qt::AlignCenter);
-	label->setWordWrap(true);
-	layout->addWidget(label);
-	return page;
-}
+	layout->setContentsMargins(14, 6, 14, 14);
+	layout->setSpacing(12);
 
-QWidget *InfoPanel::createSingleFilePage()
-{
-	auto *page = new QWidget;
-	auto *scroll_layout = new QVBoxLayout(page);
-	scroll_layout->setContentsMargins(8, 8, 8, 8);
-	scroll_layout->setSpacing(6);
+	// ── Heading: the kind of file, its name and type ──
+	auto *heading = new QHBoxLayout;
+	heading->setSpacing(12);
+	m_glyph = new QLabel(page);
+	m_glyph->setObjectName(QStringLiteral("inspectorGlyph"));
+	m_glyph->setFixedSize(44, 44);
+	m_glyph->setAlignment(Qt::AlignCenter);
+	heading->addWidget(m_glyph);
 
-	// ── Dynamic file info area ───────────────────
-	// Cleared and rebuilt each time a file is selected, matching the wx version's
-	// "bold heading + value below" pattern.
+	auto *titles = new QVBoxLayout;
+	titles->setSpacing(2);
+	m_title = new ElidedLabel(page);
+	QFont title_font = font();
+	title_font.setWeight(QFont::DemiBold);
+	m_title->setFont(title_font);
+	m_subtitle = new QLabel(page);
+	m_subtitle->setWordWrap(true);
+	Theme::setTone(m_subtitle, TextTone::Hint);
+	titles->addWidget(m_title);
+	titles->addWidget(m_subtitle);
+	heading->addLayout(titles, 1);
+	heading->setAlignment(titles, Qt::AlignVCenter);
+	layout->addLayout(heading);
 
-	m_info_layout = new QVBoxLayout;
-	m_info_layout->setSpacing(2);
-	scroll_layout->addLayout(m_info_layout);
+	// ── Sound: duration, sample rate, channels ──
+	m_sound_cards = new QWidget(page);
+	auto *cards = new QGridLayout(m_sound_cards);
+	cards->setContentsMargins(0, 0, 0, 0);
+	cards->setSpacing(8);
+	m_duration = new QLabel;
+	m_rate = new QLabel;
+	m_channels = new QLabel;
+	cards->addWidget(makeCard(tr("Duration"), m_duration), 0, 0);
+	cards->addWidget(makeCard(tr("Sample rate"), m_rate), 0, 1);
+	cards->addWidget(makeCard(tr("Channels"), m_channels), 0, 2);
+	layout->addWidget(m_sound_cards);
 
-	// Sound binding row (for annotations, hidden otherwise).
-	auto *sound_row = new QHBoxLayout;
-	m_sound_label = new QLabel;
-	m_sound_label->setWordWrap(true);
+	m_status = new QLabel(page);
+	m_status->setWordWrap(true);
+	Theme::setTone(m_status, TextTone::Error);
+	layout->addWidget(m_status);
+
+	// ── Annotation: its sound file ──
+	m_binding = new QWidget(page);
+	auto *binding = new QVBoxLayout(m_binding);
+	binding->setContentsMargins(0, 0, 0, 0);
+	binding->setSpacing(5);
+	binding->addLayout(makeSectionRow(tr("Sound file"), m_binding));
+	auto *sound_card = new QWidget(m_binding);
+	sound_card->setObjectName(QStringLiteral("inspectorCard"));
+	sound_card->setAttribute(Qt::WA_StyledBackground, true);
+	auto *sound_row = new QHBoxLayout(sound_card);
+	sound_row->setContentsMargins(10, 5, 5, 5);
+	sound_row->setSpacing(8);
+	m_binding_icon = new QLabel(sound_card);
+	m_binding_icon->setFixedSize(16, 16);
+	sound_row->addWidget(m_binding_icon);
+	m_sound_label = new ElidedLabel(sound_card);
 	sound_row->addWidget(m_sound_label, 1);
-	m_bind_button = new QPushButton(tr("Bind..."));
-	m_bind_button->setToolTip(tr("Bind annotation to a sound file"));
+	m_bind_button = new QPushButton(tr("Bind..."), sound_card);
+	m_bind_button->setToolTip(tr("Bind the annotation to another sound file"));
 	sound_row->addWidget(m_bind_button);
-	scroll_layout->addLayout(sound_row);
+	binding->addWidget(sound_card);
 	connect(m_bind_button, &QPushButton::clicked, this, &InfoPanel::onBindSound);
+	layout->addWidget(m_binding);
 
-	// ── Properties table ─────────────────────────
-	auto prop_label = new QLabel(tr("Properties:"));
-	Theme::makeSectionLabel(prop_label);
-	scroll_layout->addWidget(prop_label);
+	// ── Properties ──
+	auto *props = new QVBoxLayout;
+	props->setSpacing(5);
+	auto *props_row = makeSectionRow(tr("Properties"), page);
+	m_prop_count = new QLabel(page);
+	Theme::setTone(m_prop_count, TextTone::Hint);
+	props_row->addSpacing(4);
+	props_row->addWidget(m_prop_count);
+	props_row->addStretch();
+	m_add_prop_btn = makeIconButton(QStringLiteral(":/icons/plus.svg"), tr("Add a property"), page);
+	m_remove_prop_btn = makeIconButton(QStringLiteral(":/icons/trash-2.svg"), tr("Remove the selected property"), page);
+	m_remove_prop_btn->setEnabled(false);
+	props_row->addWidget(m_add_prop_btn);
+	props_row->addWidget(m_remove_prop_btn);
+	props->addLayout(props_row);
+	connect(m_add_prop_btn, &QToolButton::clicked, this, &InfoPanel::onAddProperty);
+	connect(m_remove_prop_btn, &QToolButton::clicked, this, &InfoPanel::onRemoveProperty);
 
 	m_prop_table = new QTableWidget(0, 3, page);
-	m_prop_table->setHorizontalHeaderLabels({tr("Type"), tr("Category"), tr("Value")});
-	m_prop_table->horizontalHeader()->setStretchLastSection(true);
+	m_prop_table->setObjectName(QStringLiteral("inspectorTable"));
+	m_prop_table->horizontalHeader()->hide();
+	m_prop_table->verticalHeader()->hide();
+	m_prop_table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+	m_prop_table->verticalHeader()->setDefaultSectionSize(ROW_HEIGHT);
+	m_prop_table->setShowGrid(false);
+	m_prop_table->setFrameShape(QFrame::NoFrame);
+	m_prop_table->setWordWrap(false);
+	m_prop_table->setTextElideMode(Qt::ElideRight);
 	m_prop_table->setSelectionBehavior(QAbstractItemView::SelectRows);
 	m_prop_table->setSelectionMode(QAbstractItemView::SingleSelection);
 	m_prop_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_prop_table->setMinimumHeight(120);
-	m_prop_table->verticalHeader()->hide();
-	scroll_layout->addWidget(m_prop_table);
-	connect(m_prop_table, &QTableWidget::itemSelectionChanged, this, &InfoPanel::onPropertySelected);
+	m_prop_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_prop_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_prop_table->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+	m_prop_table->setToolTip(tr("Double-click a property to edit it"));
+	m_prop_table->installEventFilter(this);
+	props->addWidget(m_prop_table);
+	connect(m_prop_table, &QTableWidget::itemSelectionChanged, this, [this]() {
+		m_remove_prop_btn->setEnabled(!m_prop_table->selectedItems().isEmpty());
+	});
+	connect(m_prop_table, &QTableWidget::cellDoubleClicked, this, &InfoPanel::onEditProperty);
 
-	// +/- buttons.
-	auto *btn_row = new QHBoxLayout;
-	m_add_prop_btn = new QPushButton(Theme::icon(":/icons/circle-plus.svg"), QString());
-	m_add_prop_btn->setFixedWidth(32);
-	m_add_prop_btn->setToolTip(tr("Add property"));
-	m_remove_prop_btn = new QPushButton(Theme::icon(":/icons/circle-minus.svg"), QString());
-	m_remove_prop_btn->setFixedWidth(32);
-	m_remove_prop_btn->setToolTip(tr("Remove property"));
-	m_remove_prop_btn->setEnabled(false);
-	btn_row->addWidget(m_add_prop_btn);
-	btn_row->addWidget(m_remove_prop_btn);
-	btn_row->addStretch();
-	scroll_layout->addLayout(btn_row);
-	connect(m_add_prop_btn, &QPushButton::clicked, this, &InfoPanel::onAddProperty);
-	connect(m_remove_prop_btn, &QPushButton::clicked, this, &InfoPanel::onRemoveProperty);
+	m_no_props = new QLabel(tr("No properties yet. Click + to add one."), page);
+	m_no_props->setWordWrap(true);
+	Theme::setTone(m_no_props, TextTone::Hint);
+	props->addWidget(m_no_props);
 
-	// ── Property editor ──────────────────────────
+	// ── Property editor ──
+	m_editor = new QWidget(page);
+	m_editor->setObjectName(QStringLiteral("inspectorCard"));
+	m_editor->setAttribute(Qt::WA_StyledBackground, true);
+	auto *editor = new QVBoxLayout(m_editor);
+	editor->setContentsMargins(12, 10, 12, 12);
+	editor->setSpacing(8);
+	m_editor_title = new QLabel(m_editor);
+	m_editor_title->setFont(title_font);
+	editor->addWidget(m_editor_title);
+	m_editor_hint = new QLabel(m_editor);
+	m_editor_hint->setWordWrap(true);
+	Theme::setTone(m_editor_hint, TextTone::Hint);
+	editor->addWidget(m_editor_hint);
 
-	auto *editor_group = new QGroupBox(tr("Edit property"), page);
-	auto *editor_layout = new QFormLayout(editor_group);
-
-	m_type_combo = new QComboBox;
+	auto *form = new QFormLayout;
+	form->setContentsMargins(0, 0, 0, 0);
+	form->setHorizontalSpacing(10);
+	form->setVerticalSpacing(6);
+	form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+	form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	auto addField = [&](const QString &name, QComboBox *combo) {
+		combo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+		combo->setMinimumContentsLength(4);
+		auto *label = new QLabel(name, m_editor);
+		Theme::setTone(label, TextTone::Hint);
+		form->addRow(label, combo);
+	};
+	m_type_combo = new QComboBox(m_editor);
 	m_type_combo->addItems({tr("Text"), tr("Number"), tr("Boolean")});
-	m_type_combo->setCurrentIndex(-1);
-	m_type_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->addRow(tr("Type:"), m_type_combo);
+	addField(tr("Type"), m_type_combo);
 	connect(m_type_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &InfoPanel::onTypeChanged);
-
-	m_category_combo = new QComboBox;
+	m_category_combo = new QComboBox(m_editor);
 	m_category_combo->setEditable(true);
-	m_category_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->addRow(tr("Category:"), m_category_combo);
+	m_category_combo->lineEdit()->setPlaceholderText(tr("e.g. Speaker"));
+	addField(tr("Category"), m_category_combo);
 	connect(m_category_combo, &QComboBox::currentTextChanged, this, &InfoPanel::onCategoryChanged);
-
-	m_value_combo = new QComboBox;
+	m_value_combo = new QComboBox(m_editor);
 	m_value_combo->setEditable(true);
-	m_value_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-	editor_layout->addRow(tr("Value:"), m_value_combo);
+	addField(tr("Value"), m_value_combo);
+	editor->addLayout(form);
 
-	auto *val_btn_row = new QHBoxLayout;
-	m_validate_btn = new QPushButton(tr("Validate"));
-	m_clear_btn = new QPushButton(tr("Clear"));
-	val_btn_row->addWidget(m_validate_btn);
-	val_btn_row->addWidget(m_clear_btn);
-	val_btn_row->addStretch();
-	editor_layout->addRow(val_btn_row);
+	auto *buttons = new QHBoxLayout;
+	buttons->setSpacing(6);
+	buttons->addStretch();
+	m_cancel_btn = new QPushButton(tr("Cancel"), m_editor);
+	m_validate_btn = new QPushButton(m_editor);
+	m_validate_btn->setProperty("primary", true);
+	buttons->addWidget(m_cancel_btn);
+	buttons->addWidget(m_validate_btn);
+	editor->addLayout(buttons);
 	connect(m_validate_btn, &QPushButton::clicked, this, &InfoPanel::onValidateProperty);
-	connect(m_clear_btn, &QPushButton::clicked, this, &InfoPanel::onClearPropertyEditor);
-	setupEnterKeys(m_category_combo, m_value_combo);
+	connect(m_cancel_btn, &QPushButton::clicked, this, &InfoPanel::onCancelProperty);
+	auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_editor);
+	escape->setContext(Qt::WidgetWithChildrenShortcut);
+	connect(escape, &QShortcut::activated, this, &InfoPanel::onCancelProperty);
+	setupEnterKeys();
+	m_editor->hide();
+	props->addWidget(m_editor);
+	layout->addLayout(props);
 
-	scroll_layout->addWidget(editor_group);
-	enablePropertyEditing(false);
-
-	// ── Description ──────────────────────────────
-	auto desc_label = new QLabel(tr("Description:"));
-	Theme::makeSectionLabel(desc_label);
-	scroll_layout->addWidget(desc_label);
-	m_description_edit = new QTextEdit;
-	m_description_edit->setMaximumHeight(100);
-	scroll_layout->addWidget(m_description_edit);
-
-	m_save_desc_btn = new QPushButton(tr("Save description"));
-	m_save_desc_btn->setEnabled(false);
-	scroll_layout->addWidget(m_save_desc_btn);
-	connect(m_save_desc_btn, &QPushButton::clicked, this, &InfoPanel::onSaveDescription);
-	connect(m_description_edit, &QTextEdit::textChanged, [this]() {
-		m_save_desc_btn->setEnabled(true);
+	// ── Description ──
+	auto *desc = new QVBoxLayout;
+	desc->setSpacing(5);
+	desc->addLayout(makeSectionRow(tr("Description"), page));
+	m_description_edit = new QPlainTextEdit(page);
+	m_description_edit->setObjectName(QStringLiteral("inspectorText"));
+	m_description_edit->setTabChangesFocus(true);
+	m_description_edit->setFixedHeight(84);
+	m_description_edit->setToolTip(tr("Saved as you type"));
+	m_description_edit->installEventFilter(this);
+	desc->addWidget(m_description_edit);
+	// textChanged is also emitted without any edit (e.g. when the field restyles itself as it gains focus): only a
+	// text that differs from the file's description counts.
+	connect(m_description_edit, &QPlainTextEdit::textChanged, this, [this]() {
+		m_description_dirty = m_description_edit->toPlainText() != m_description_original;
+		if (m_description_dirty)
+			m_description_timer->start();
+		else
+			m_description_timer->stop();
 	});
-
-	// ── Import/Export ────────────────────────────
-
-	auto *meta_btn_row = new QHBoxLayout;
-	m_import_btn = new QPushButton(tr("Import metadata..."));
-	m_export_btn = new QPushButton(tr("Export metadata..."));
-	meta_btn_row->addWidget(m_import_btn);
-	meta_btn_row->addWidget(m_export_btn);
-	scroll_layout->addLayout(meta_btn_row);
-	connect(m_import_btn, &QPushButton::clicked, this, &InfoPanel::onImportMetadata);
-	connect(m_export_btn, &QPushButton::clicked, this, &InfoPanel::onExportMetadata);
-
-	scroll_layout->addStretch();
-
-	return page;
-}
-
-QWidget *InfoPanel::createMultiFilePage()
-{
-	auto *page = new QWidget;
-	auto *layout = new QVBoxLayout(page);
-	layout->setContentsMargins(8, 8, 8, 8);
-	layout->setSpacing(6);
-
-	QFont bold;
-	bold.setBold(true);
-
-	// ── Header ───────────────────────────────────
-	m_multi_header = new QLabel;
-	m_multi_header->setFont(bold);
-	m_multi_header->setWordWrap(true);
-	layout->addWidget(m_multi_header);
-
-	// ── Properties table ─────────────────────────
-	auto *prop_label = new QLabel(tr("Properties:"));
-	Theme::makeSectionLabel(prop_label);
-	layout->addWidget(prop_label);
-
-	m_multi_prop_table = new QTableWidget(0, 4, page);
-	m_multi_prop_table->setHorizontalHeaderLabels({tr("Type"), tr("Category"), tr("Value"), tr("Coverage")});
-	m_multi_prop_table->horizontalHeader()->setStretchLastSection(true);
-	m_multi_prop_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_multi_prop_table->setSelectionMode(QAbstractItemView::SingleSelection);
-	m_multi_prop_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	m_multi_prop_table->setMinimumHeight(120);
-	m_multi_prop_table->verticalHeader()->hide();
-	layout->addWidget(m_multi_prop_table);
-
-	auto *btn_row = new QHBoxLayout;
-	m_multi_add_prop_btn = new QPushButton(Theme::icon(":/icons/circle-plus.svg"), QString());
-	m_multi_add_prop_btn->setFixedWidth(32);
-	m_multi_add_prop_btn->setToolTip(tr("Add property to all selected files"));
-	m_multi_remove_prop_btn = new QPushButton(Theme::icon(":/icons/circle-minus.svg"), QString());
-	m_multi_remove_prop_btn->setFixedWidth(32);
-	m_multi_remove_prop_btn->setToolTip(tr("Remove property from all selected files"));
-	m_multi_remove_prop_btn->setEnabled(false);
-	btn_row->addWidget(m_multi_add_prop_btn);
-	btn_row->addWidget(m_multi_remove_prop_btn);
-	btn_row->addStretch();
-	layout->addLayout(btn_row);
-	connect(m_multi_add_prop_btn, &QPushButton::clicked, this, &InfoPanel::onAddProperty);
-	connect(m_multi_remove_prop_btn, &QPushButton::clicked, this, &InfoPanel::onRemoveProperty);
-	connect(m_multi_prop_table, &QTableWidget::itemSelectionChanged, this, [this]() {
-		m_multi_remove_prop_btn->setEnabled(m_multi_prop_table->currentRow() >= 0);
-	});
-
-	// ── Property editor ──────────────────────────
-	auto *editor_group = new QGroupBox(tr("Edit property"), page);
-	auto *editor_layout = new QFormLayout(editor_group);
-
-	m_multi_type_combo = new QComboBox;
-	m_multi_type_combo->addItems({tr("Text"), tr("Number"), tr("Boolean")});
-	m_multi_type_combo->setCurrentIndex(-1);
-	m_multi_type_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->addRow(tr("Type:"), m_multi_type_combo);
-	connect(m_multi_type_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &InfoPanel::onTypeChanged);
-
-	m_multi_category_combo = new QComboBox;
-	m_multi_category_combo->setEditable(true);
-	m_multi_category_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->addRow(tr("Category:"), m_multi_category_combo);
-	connect(m_multi_category_combo, &QComboBox::currentTextChanged, this, &InfoPanel::onCategoryChanged);
-
-	m_multi_value_combo = new QComboBox;
-	m_multi_value_combo->setEditable(true);
-	m_multi_value_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	editor_layout->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-	editor_layout->addRow(tr("Value:"), m_multi_value_combo);
-
-	auto *val_btn_row = new QHBoxLayout;
-	m_multi_validate_btn = new QPushButton(tr("Validate"));
-	m_multi_clear_btn = new QPushButton(tr("Clear"));
-	val_btn_row->addWidget(m_multi_validate_btn);
-	val_btn_row->addWidget(m_multi_clear_btn);
-	val_btn_row->addStretch();
-	editor_layout->addRow(val_btn_row);
-	connect(m_multi_validate_btn, &QPushButton::clicked, this, &InfoPanel::onValidateProperty);
-	connect(m_multi_clear_btn, &QPushButton::clicked, this, &InfoPanel::onClearPropertyEditor);
-	setupEnterKeys(m_multi_category_combo, m_multi_value_combo);
-
-	layout->addWidget(editor_group);
-
-	// ── Description ──────────────────────────────
-	auto *desc_label = new QLabel(tr("Description:"));
-	Theme::makeSectionLabel(desc_label);
-	layout->addWidget(desc_label);
-
-	m_overwrite_desc_check = new QCheckBox(tr("Overwrite all descriptions"));
-	m_overwrite_desc_check->setVisible(false);
-	layout->addWidget(m_overwrite_desc_check);
-	connect(m_overwrite_desc_check, &QCheckBox::toggled, this, &InfoPanel::onOverwriteDescriptionToggled);
-
-	m_multi_description_edit = new QTextEdit;
-	m_multi_description_edit->setMaximumHeight(100);
-	layout->addWidget(m_multi_description_edit);
-
-	m_multi_save_desc_btn = new QPushButton(tr("Save description"));
-	m_multi_save_desc_btn->setEnabled(false);
-	layout->addWidget(m_multi_save_desc_btn);
-	connect(m_multi_save_desc_btn, &QPushButton::clicked, this, &InfoPanel::onSaveDescription);
-	connect(m_multi_description_edit, &QTextEdit::textChanged, [this]() {
-		m_multi_save_desc_btn->setEnabled(true);
-	});
-
-	// ── Import/Export ────────────────────────────
-	auto *meta_btn_row = new QHBoxLayout;
-	m_multi_import_btn = new QPushButton(tr("Import metadata..."));
-	m_multi_export_btn = new QPushButton(tr("Export metadata..."));
-	meta_btn_row->addWidget(m_multi_import_btn);
-	meta_btn_row->addWidget(m_multi_export_btn);
-	layout->addLayout(meta_btn_row);
-	connect(m_multi_import_btn, &QPushButton::clicked, this, &InfoPanel::onImportMetadata);
-	connect(m_multi_export_btn, &QPushButton::clicked, this, &InfoPanel::onExportMetadata);
+	layout->addLayout(desc);
 
 	layout->addStretch();
 
-	return page;
+	// ── Metadata of the whole project ──
+	auto *meta = new QVBoxLayout;
+	meta->setSpacing(5);
+	meta->addLayout(makeSectionRow(tr("Project metadata"), page));
+	auto *meta_hint = new QLabel(tr("Read or write the properties of all the files from a CSV file."), page);
+	meta_hint->setWordWrap(true);
+	Theme::setTone(meta_hint, TextTone::Hint);
+	meta->addWidget(meta_hint);
+	auto *meta_row = new QHBoxLayout;
+	meta_row->setSpacing(6);
+	auto *import_btn = new QPushButton(tr("Import..."), page);
+	import_btn->setToolTip(tr("Import metadata from a CSV file"));
+	auto *export_btn = new QPushButton(tr("Export..."), page);
+	export_btn->setToolTip(tr("Export the metadata of all the files to a CSV file"));
+	meta_row->addWidget(import_btn);
+	meta_row->addWidget(export_btn);
+	meta_row->addStretch();
+	meta->addLayout(meta_row);
+	connect(import_btn, &QPushButton::clicked, this, &InfoPanel::onImportMetadata);
+	connect(export_btn, &QPushButton::clicked, this, &InfoPanel::onExportMetadata);
+	layout->addLayout(meta);
+
+	scroll->setWidget(page);
+	return scroll;
 }
 
 
 // ─────────────────────────────────────────────────
-//  Page switching
+//  Filling the page
 // ─────────────────────────────────────────────────
 
 void InfoPanel::onSelectionChanged(QList<Document*> docs)
 {
+	commitDescription();
+	closeEditor();
 	m_selected_docs = docs;
 
-	if (docs.size() == 1)
-		showSingleFilePage(docs.first());
-	else if (docs.size() > 1)
-		showMultiFilePage();
-	else
-		showEmptyPage();
-}
-
-void InfoPanel::showEmptyPage()
-{
-	m_selected_docs.clear();
-	m_stack->setCurrentIndex(m_empty_page_index);
-}
-
-void InfoPanel::showSingleFilePage(Document *doc)
-{
-	m_has_unsaved_property = false;
-	m_remove_prop_btn->setEnabled(false);
-	enablePropertyEditing(false);
-
-	// Rebuild the dynamic info area.
-	clearInfoArea();
-
-	addHeading(tr("File name:"));
-	addValue(doc->browser_label(), doc->path());
-
-	bool show_sound_row = false;
-
-	if (auto *snd = dynamic_cast<Sound *>(doc))
+	if (docs.isEmpty())
 	{
-		// Opening reads the audio file, which can fail if it is missing or
-		// corrupt (e.g. a cloud-synced file that is not available locally).
-		// Report it in the panel rather than letting the exception escape the
-		// selection handler and terminate the application.
+		m_stack->setCurrentIndex(m_empty_page_index);
+		return;
+	}
+	refresh();
+	m_stack->setCurrentIndex(m_file_page_index);
+}
+
+void InfoPanel::refresh()
+{
+	refreshHeading();
+	refreshDetails();
+	refreshProperties();
+	refreshDescription();
+}
+
+void InfoPanel::refreshHeading()
+{
+	QString icon;
+	if (isMulti())
+	{
+		// "3 files selected", then what they are: "2 annotations · 1 sound".
+		std::map<QString, std::pair<int, FileKind>> kinds;
+		for (auto *doc : m_selected_docs)
+		{
+			auto kind = fileKind(doc);
+			auto &entry = kinds[kind.plural];
+			entry.first++;
+			entry.second = kind;
+		}
+		QStringList parts;
+		for (auto &[plural, entry] : kinds)
+			parts.append(QStringLiteral("%1 %2").arg(entry.first).arg(entry.first == 1 ? entry.second.singular.toLower() : plural));
+		icon = kinds.size() == 1 ? kinds.begin()->second.second.icon : QStringLiteral(":/icons/layers.svg");
+		m_title->setFullText(tr("%1 files selected").arg(m_selected_docs.size()));
+		m_subtitle->setText(parts.join(QStringLiteral(" · ")));
+	}
+	else
+	{
+		auto *doc = m_selected_docs.first();
+		auto kind = fileKind(doc);
+		icon = kind.icon;
+		QString path = doc->has_path() ? fromString(doc->path()) : QString();
+		m_title->setFullText(fromString(doc->browser_label()), path);
+		QString subtitle = kind.singular;
+		if (!path.isEmpty())
+		{
+			QString suffix = QFileInfo(path).suffix();
+			if (!suffix.isEmpty())
+				subtitle = QStringLiteral("%1 · %2").arg(subtitle, suffix.toUpper());
+		}
+		m_subtitle->setText(subtitle);
+	}
+	m_glyph_icon = icon;
+	m_glyph->setPixmap(Theme::icon(icon).pixmap(QSize(22, 22), devicePixelRatioF(), QIcon::Active));
+}
+
+void InfoPanel::refreshDetails()
+{
+	Document *doc = isMulti() ? nullptr : m_selected_docs.first();
+	auto *sound = dynamic_cast<Sound *>(doc);
+	auto *annot = dynamic_cast<Annotation *>(doc);
+
+	m_sound_cards->setVisible(false);
+	m_status->setVisible(false);
+	if (sound)
+	{
+		// Opening reads the audio file, which can fail if it is missing or corrupt (e.g. a cloud-synced file that
+		// is not available locally): say so rather than letting the exception escape.
 		try
 		{
-			snd->open();
-			addHeading(tr("Duration:"));
-			addValue(tr("%1 seconds").arg(snd->duration(), 0, 'f', 4));
-			addHeading(tr("Sample rate:"));
-			addValue(tr("%1 Hz").arg(snd->sample_rate()));
-			addHeading(tr("Number of channels:"));
-			addValue(QString::number(snd->nchannel()));
+			sound->open();
+			m_duration->setText(tr("%1 s").arg(sound->duration(), 0, 'f', 2));
+			m_duration->setToolTip(tr("%1 seconds").arg(sound->duration(), 0, 'f', 4));
+			m_rate->setText(tr("%1 Hz").arg(sound->sample_rate()));
+			int n = int(sound->nchannel());
+			m_channels->setText(n == 1 ? tr("mono") : n == 2 ? tr("stereo") : QString::number(n));
+			m_sound_cards->setVisible(true);
 		}
 		catch (std::exception &e)
 		{
-			addHeading(tr("Status:"));
-			addValue(tr("File unavailable"), QString::fromUtf8(e.what()));
-		}
-	}
-	else if (auto *annot = dynamic_cast<Annotation *>(doc))
-	{
-		show_sound_row = true;
-		if (annot->has_sound())
-			m_sound_label->setText(annot->sound()->browser_label());
-		else
-			m_sound_label->setText(tr("None"));
-		addHeading(tr("Sound file:"));
-	}
-
-	m_sound_label->setVisible(show_sound_row);
-	m_bind_button->setVisible(show_sound_row);
-
-	// Properties.
-	refreshProperties();
-
-	// Description.
-	m_description_edit->blockSignals(true);
-	m_description_edit->setPlainText(doc->description());
-	m_description_edit->blockSignals(false);
-	m_save_desc_btn->setEnabled(false);
-
-	m_stack->setCurrentIndex(m_single_page_index);
-}
-
-void InfoPanel::showMultiFilePage()
-{
-	m_has_unsaved_property = false;
-	m_multi_remove_prop_btn->setEnabled(false);
-
-	m_multi_header->setText(tr("%1 files selected").arg(m_selected_docs.size()));
-
-	// Properties.
-	refreshMultiProperties();
-
-	// Reset the multi editor.
-	m_multi_type_combo->setCurrentIndex(-1);
-	m_multi_category_combo->clear();
-	m_multi_value_combo->clear();
-
-	// Description: check if all files have the same description.
-	bool uniform = true;
-	QString first_desc;
-	if (!m_selected_docs.isEmpty())
-	{
-		first_desc = m_selected_docs.first()->description();
-		for (int i = 1; i < m_selected_docs.size(); i++)
-		{
-			if (QString(m_selected_docs[i]->description()) != first_desc)
-			{
-				uniform = false;
-				break;
-			}
+			m_status->setText(tr("The sound file is unavailable."));
+			m_status->setToolTip(QString::fromUtf8(e.what()));
+			m_status->setVisible(true);
 		}
 	}
 
-	m_multi_description_edit->blockSignals(true);
-	m_overwrite_desc_check->blockSignals(true);
-
-	if (uniform)
+	m_binding->setVisible(annot != nullptr);
+	if (annot)
 	{
-		// All descriptions are the same (including all empty): enable editing directly.
-		m_overwrite_desc_check->setVisible(false);
-		m_overwrite_desc_check->setChecked(false);
-		m_multi_description_edit->setEnabled(true);
-		m_multi_description_edit->setPlainText(first_desc);
-	}
-	else
-	{
-		// Descriptions differ: disable editing, show the overwrite checkbox.
-		m_overwrite_desc_check->setVisible(true);
-		m_overwrite_desc_check->setChecked(false);
-		m_multi_description_edit->setEnabled(false);
-		m_multi_description_edit->setPlainText(QString());
-	}
-
-	m_overwrite_desc_check->blockSignals(false);
-	m_multi_description_edit->blockSignals(false);
-	m_multi_save_desc_btn->setEnabled(false);
-
-	m_stack->setCurrentIndex(m_multi_page_index);
-}
-
-
-// ─────────────────────────────────────────────────
-//  Dynamic info area helpers (single-file page)
-// ─────────────────────────────────────────────────
-
-void InfoPanel::clearInfoArea()
-{
-	QLayoutItem *item;
-	while ((item = m_info_layout->takeAt(0)) != nullptr)
-	{
-		if (item->widget())
-			delete item->widget();
-		delete item;
+		bool bound = annot->has_sound();
+		m_sound_label->setFullText(bound ? fromString(annot->sound()->browser_label()) : tr("None"),
+		                           bound ? fromString(annot->sound()->path()) : tr("The annotation is not bound to a sound file"));
+		Theme::setTone(m_sound_label, bound ? TextTone::Normal : TextTone::Hint);
+		m_binding_icon->setPixmap(Theme::icon(QStringLiteral(":/icons/waveform.svg")).pixmap(QSize(16, 16), devicePixelRatioF()));
 	}
 }
-
-void InfoPanel::addHeading(const QString &text)
-{
-	auto *label = new QLabel(text);
-	Theme::makeSectionLabel(label);
-	m_info_layout->addSpacing(8);
-	m_info_layout->addWidget(label);
-}
-
-void InfoPanel::addValue(const QString &text, const QString &tooltip)
-{
-	auto *label = new QLabel(text);
-	label->setWordWrap(true);
-	label->setContentsMargins(2, 0, 0, 0);
-	if (!tooltip.isEmpty())
-		label->setToolTip(tooltip);
-	m_info_layout->addWidget(label);
-}
-
-
-// ─────────────────────────────────────────────────
-//  Properties — single file
-// ─────────────────────────────────────────────────
 
 void InfoPanel::refreshProperties()
 {
-	m_prop_table->setRowCount(0);
+	const bool multi = isMulti();
+	const int total = int(m_selected_docs.size());
 
-	if (m_selected_docs.size() != 1)
-		return;
-
-	auto *doc = m_selected_docs.first();
-	for (auto &prop : doc->properties())
+	// One row per category: its type and value, and with several files how many have it and whether they agree.
+	struct Row
 	{
-		int row = m_prop_table->rowCount();
-		m_prop_table->insertRow(row);
-		m_prop_table->setItem(row, 0, new QTableWidgetItem(prop.type_name()));
-		m_prop_table->setItem(row, 1, new QTableWidgetItem(prop.category()));
-		m_prop_table->setItem(row, 2, new QTableWidgetItem(prop.value()));
-	}
-}
-
-
-// ─────────────────────────────────────────────────
-//  Properties — multi file
-// ─────────────────────────────────────────────────
-
-void InfoPanel::refreshMultiProperties()
-{
-	m_multi_prop_table->setRowCount(0);
-
-	if (m_selected_docs.isEmpty())
-		return;
-
-	int total = m_selected_docs.size();
-
-	// Collect the union of all categories across all selected files.
-	// For each category: track count, type name, and whether the value is uniform.
-	struct CategoryInfo {
-		QString type_name;
+		QString type;
 		QString value;
 		int count = 0;
 		bool uniform = true;
 	};
-	// Use an ordered map so rows appear in a stable order.
-	std::map<QString, CategoryInfo> categories;
-
+	std::map<QString, Row> rows;
 	for (auto *doc : m_selected_docs)
 	{
 		for (auto &prop : doc->properties())
 		{
-			QString cat = prop.category();
-			auto it = categories.find(cat);
-			if (it == categories.end())
+			QString category = fromString(prop.category());
+			QString value = fromString(prop.value());
+			auto it = rows.find(category);
+			if (it == rows.end())
 			{
-				CategoryInfo ci;
-				ci.type_name = prop.type_name();
-				ci.value = prop.value();
-				ci.count = 1;
-				categories[cat] = ci;
+				rows[category] = {fromString(prop.type_name()), value, 1, true};
 			}
 			else
 			{
 				it->second.count++;
-				if (it->second.value != QString(prop.value()))
+				if (it->second.value != value)
 					it->second.uniform = false;
 			}
 		}
 	}
 
-	for (auto &[cat, ci] : categories)
+	QSignalBlocker blocker(m_prop_table);
+	m_prop_table->clearContents();
+	m_prop_table->setRowCount(0);
+	m_prop_table->setColumnCount(multi ? 3 : 2);
+	const QColor key_colour = Theme::color(ThemeRole::Text2);
+	const QColor hint_colour = Theme::color(ThemeRole::Text3);
+	int row = 0;
+	for (auto &[category, info] : rows)
 	{
-		int row = m_multi_prop_table->rowCount();
-		m_multi_prop_table->insertRow(row);
-		m_multi_prop_table->setItem(row, 0, new QTableWidgetItem(ci.type_name));
-		m_multi_prop_table->setItem(row, 1, new QTableWidgetItem(cat));
+		m_prop_table->insertRow(row);
+		QString tip = tr("%1: %2 (%3)").arg(category, info.uniform ? info.value : tr("mixed values"), info.type);
+		if (multi)
+			tip += QLatin1Char('\n') + tr("%1 of the %2 selected files").arg(info.count).arg(total);
 
-		QString val_text = ci.uniform ? ci.value : tr("(mixed)");
-		auto *val_item = new QTableWidgetItem(val_text);
-		if (!ci.uniform)
+		auto *cat_item = new QTableWidgetItem(category);
+		cat_item->setForeground(key_colour);
+		cat_item->setToolTip(tip);
+		m_prop_table->setItem(row, 0, cat_item);
+
+		auto *val_item = new QTableWidgetItem(info.uniform ? info.value : tr("mixed"));
+		val_item->setToolTip(tip);
+		if (!info.uniform)
 		{
 			QFont italic = val_item->font();
 			italic.setItalic(true);
 			val_item->setFont(italic);
-			val_item->setForeground(Theme::color(ThemeRole::Text3));
+			val_item->setForeground(hint_colour);
 		}
-		m_multi_prop_table->setItem(row, 2, val_item);
+		m_prop_table->setItem(row, 1, val_item);
 
-		m_multi_prop_table->setItem(row, 3,
-			new QTableWidgetItem(QStringLiteral("%1/%2").arg(ci.count).arg(total)));
+		if (multi)
+		{
+			auto *count_item = new QTableWidgetItem(QStringLiteral("%1/%2").arg(info.count).arg(total));
+			count_item->setForeground(hint_colour);
+			count_item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+			count_item->setToolTip(tip);
+			m_prop_table->setItem(row, 2, count_item);
+		}
+		row++;
 	}
+
+	m_prop_count->setText(row > 0 ? QString::number(row) : QString());
+	m_prop_table->setVisible(row > 0);
+	m_no_props->setVisible(row == 0 && !m_editor->isVisible());
+	m_no_props->setText(multi ? tr("None of the selected files has properties. Click + to add one to all of them.")
+	                          : tr("No properties yet. Click + to add one."));
+	m_add_prop_btn->setToolTip(multi ? tr("Add a property to all the selected files") : tr("Add a property"));
+	m_remove_prop_btn->setToolTip(multi ? tr("Remove the selected property from all the selected files")
+	                                    : tr("Remove the selected property"));
+	m_remove_prop_btn->setEnabled(false);
+	fitTable();
 }
 
-
-// ─────────────────────────────────────────────────
-//  Property selection and add/remove
-// ─────────────────────────────────────────────────
-
-void InfoPanel::onPropertySelected()
+void InfoPanel::fitTable()
 {
-	if (m_has_unsaved_property)
+	const int rows = m_prop_table->rowCount();
+	m_prop_table->setFixedHeight(rows * ROW_HEIGHT + 2 * m_prop_table->frameWidth() + 4);
+
+	// The category takes what it needs up to 45% of the width, the count what it needs, the value the rest.
+	const int width = m_prop_table->viewport()->width();
+	if (width <= 0)
+		return;
+	const QFontMetrics fm(m_prop_table->font());
+	// The item's padding (8 px each side in the stylesheet) and the style's own text margins.
+	const int pad = 32;
+	int cat_w = 0;
+	int count_w = 0;
+	for (int i = 0; i < rows; i++)
 	{
-		auto reply = QMessageBox::question(this, tr("Discard unsaved property?"),
-			tr("You have an unsaved property. Discard it?"));
-		if (reply != QMessageBox::Yes)
-			return;
-		// Remove the last row (the unsaved one).
-		m_prop_table->removeRow(m_prop_table->rowCount() - 1);
-		m_has_unsaved_property = false;
+		if (auto *item = m_prop_table->item(i, 0))
+			cat_w = std::max(cat_w, fm.horizontalAdvance(item->text()) + pad);
+		if (m_prop_table->columnCount() > 2)
+		{
+			if (auto *item = m_prop_table->item(i, 2))
+				count_w = std::max(count_w, fm.horizontalAdvance(item->text()) + pad);
+		}
 	}
-	m_remove_prop_btn->setEnabled(m_prop_table->currentRow() >= 0);
-}
-
-void InfoPanel::onAddProperty()
-{
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-
-	if (multi)
+	cat_w = std::min(cat_w, int(width * 0.45));
+	m_prop_table->setColumnWidth(0, cat_w);
+	if (m_prop_table->columnCount() > 2)
 	{
-		// In multi mode, just enable the editor — no placeholder row needed.
-		m_multi_type_combo->setEnabled(true);
-		m_multi_category_combo->setEnabled(true);
-		m_multi_value_combo->setEnabled(true);
-		m_multi_validate_btn->setEnabled(true);
-		m_multi_clear_btn->setEnabled(true);
-		selectDefaultType(m_multi_type_combo);
-		// Most new properties are text: the user starts with the category.
-		m_multi_category_combo->setFocus();
+		m_prop_table->setColumnWidth(2, count_w);
+		m_prop_table->setColumnWidth(1, std::max(20, width - cat_w - count_w));
 	}
 	else
 	{
-		enablePropertyEditing(true);
-		selectDefaultType(m_type_combo);
-		// Most new properties are text: the user starts with the category.
-		m_category_combo->setFocus();
-
-		int row = m_prop_table->rowCount();
-		m_prop_table->insertRow(row);
-		auto *type_item = new QTableWidgetItem(tr("undefined"));
-		auto *cat_item = new QTableWidgetItem(tr("undefined"));
-		auto *val_item = new QTableWidgetItem(tr("undefined"));
-		QFont italic = type_item->font();
-		italic.setItalic(true);
-		type_item->setFont(italic);
-		type_item->setForeground(Theme::color(ThemeRole::Error));
-		cat_item->setFont(italic);
-		cat_item->setForeground(Theme::color(ThemeRole::Error));
-		val_item->setFont(italic);
-		val_item->setForeground(Theme::color(ThemeRole::Error));
-		m_prop_table->setItem(row, 0, type_item);
-		m_prop_table->setItem(row, 1, cat_item);
-		m_prop_table->setItem(row, 2, val_item);
-		m_prop_table->selectRow(row);
-		m_has_unsaved_property = true;
-		m_remove_prop_btn->setEnabled(true);
+		m_prop_table->setColumnWidth(1, std::max(20, width - cat_w));
 	}
+}
+
+void InfoPanel::refreshDescription()
+{
+	QSignalBlocker blocker(m_description_edit);
+	m_description_dirty = false;
+
+	QString first = fromString(m_selected_docs.first()->description());
+	bool uniform = true;
+	for (auto *doc : m_selected_docs)
+	{
+		if (fromString(doc->description()) != first)
+		{
+			uniform = false;
+			break;
+		}
+	}
+	// When the files' descriptions differ, nothing is shown, and typing replaces all of them.
+	m_description_edit->setPlainText(uniform ? first : QString());
+	// What the field holds, not the raw description: it normalises line breaks (\r\n), which is not an edit.
+	m_description_original = m_description_edit->toPlainText();
+	if (!uniform)
+		m_description_edit->setPlaceholderText(tr("The files have different descriptions. Type here to replace them all."));
+	else if (isMulti())
+		m_description_edit->setPlaceholderText(tr("Describe the selected files..."));
+	else
+		m_description_edit->setPlaceholderText(tr("Describe the file..."));
+}
+
+void InfoPanel::commitDescription()
+{
+	m_description_timer->stop();
+	if (!m_description_dirty)
+		return;
+	m_description_dirty = false;
+	QString text = m_description_edit->toPlainText();
+	if (text == m_description_original)
+		return;
+	m_description_original = text;
+	String desc(text.toUtf8().constData());
+	for (auto *doc : m_selected_docs)
+		doc->set_description(desc);
+}
+
+bool InfoPanel::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_description_edit && event->type() == QEvent::FocusOut)
+	{
+		commitDescription();
+	}
+	else if (watched == m_prop_table)
+	{
+		if (event->type() == QEvent::Resize)
+		{
+			fitTable();
+		}
+		else if (event->type() == QEvent::KeyPress)
+		{
+			auto key = static_cast<QKeyEvent *>(event)->key();
+			if ((key == Qt::Key_Delete || key == Qt::Key_Backspace) && m_remove_prop_btn->isEnabled())
+			{
+				onRemoveProperty();
+				return true;
+			}
+			if ((key == Qt::Key_Return || key == Qt::Key_Enter) && m_prop_table->currentRow() >= 0)
+			{
+				onEditProperty();
+				return true;
+			}
+		}
+	}
+	return QWidget::eventFilter(watched, event);
+}
+
+
+// ─────────────────────────────────────────────────
+//  Adding, editing and removing properties
+// ─────────────────────────────────────────────────
+
+void InfoPanel::onAddProperty()
+{
+	openEditor(-1);
+}
+
+void InfoPanel::onEditProperty()
+{
+	int row = m_prop_table->currentRow();
+	if (row >= 0)
+		openEditor(row);
+}
+
+void InfoPanel::openEditor(int row)
+{
+	const bool multi = isMulti();
+	QString category, value;
+	int type = 0;
+	if (row >= 0)
+	{
+		category = m_prop_table->item(row, 0)->text();
+		// The property itself, from the first file that has it (its value, unless the files disagree).
+		String cat(category.toUtf8().constData());
+		bool mixed = m_prop_table->item(row, 1)->font().italic();
+		auto find = [&]() {
+			for (auto *doc : m_selected_docs)
+			{
+				for (auto &prop : doc->properties())
+				{
+					if (prop.category() == cat)
+					{
+						type = typeIndex(prop);
+						if (!mixed) value = fromString(prop.value());
+						return;
+					}
+				}
+			}
+		};
+		find();
+	}
+	m_edited_category = category;
+
+	m_editor_title->setText(row >= 0 ? tr("Edit property") : tr("New property"));
+	m_editor_hint->setText(tr("Applies to the %1 selected files.").arg(m_selected_docs.size()));
+	m_editor_hint->setVisible(multi);
+	m_validate_btn->setText(row >= 0 ? tr("Save") : tr("Add"));
+
+	// A new property is text unless the user picks another type: onTypeChanged() lists the categories of that
+	// type (a combo already showing it would not call it), but none is chosen.
+	if (m_type_combo->currentIndex() == type)
+		onTypeChanged(type);
+	else
+		m_type_combo->setCurrentIndex(type);
+	if (category.isEmpty())
+	{
+		m_category_combo->setCurrentIndex(-1);
+		m_category_combo->clearEditText();
+	}
+	else
+	{
+		m_category_combo->setCurrentText(category);
+	}
+	if (value.isEmpty())
+	{
+		m_value_combo->setCurrentIndex(-1);
+		m_value_combo->clearEditText();
+	}
+	else
+	{
+		m_value_combo->setCurrentText(value);
+	}
+
+	m_no_props->hide();
+	m_editor->show();
+	// Most new properties are text: the user starts with the category. An edited property usually changes value.
+	if (row >= 0)
+	{
+		m_value_combo->setFocus();
+		m_value_combo->lineEdit()->selectAll();
+	}
+	else
+	{
+		m_category_combo->setFocus();
+	}
+}
+
+void InfoPanel::closeEditor()
+{
+	m_editor->hide();
+	m_edited_category.clear();
+	m_no_props->setVisible(m_prop_table->rowCount() == 0 && !m_selected_docs.isEmpty());
+}
+
+void InfoPanel::onCancelProperty()
+{
+	closeEditor();
+	m_prop_table->setFocus();
 }
 
 void InfoPanel::onRemoveProperty()
 {
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-
-	if (multi)
-	{
-		int row = m_multi_prop_table->currentRow();
-		if (row < 0) return;
-
-		auto *cat_item = m_multi_prop_table->item(row, 1);
-		if (!cat_item) return;
-		String category(cat_item->text().toUtf8().constData());
-
-		// Remove from all selected files.
-		for (auto *doc : m_selected_docs)
-			doc->remove_property(category);
-
-		refreshMultiProperties();
-		emit propertiesChanged();
-		m_multi_remove_prop_btn->setEnabled(false);
-	}
-	else
-	{
-		int row = m_prop_table->currentRow();
-		if (row < 0) return;
-
-		// If it's the unsaved row, just remove it.
-		if (m_has_unsaved_property && row == m_prop_table->rowCount() - 1)
-		{
-			m_prop_table->removeRow(row);
-			m_has_unsaved_property = false;
-			enablePropertyEditing(false);
-			m_remove_prop_btn->setEnabled(false);
-			return;
-		}
-
-		// Remove from the document.
-		auto *cat_item = m_prop_table->item(row, 1);
-		if (cat_item && m_selected_docs.size() == 1)
-		{
-			String category(cat_item->text().toUtf8().constData());
-			m_selected_docs.first()->remove_property(category);
-			emit propertiesChanged();
-		}
-		m_prop_table->removeRow(row);
-		m_remove_prop_btn->setEnabled(false);
-		enablePropertyEditing(false);
-		m_has_unsaved_property = false;
-	}
+	int row = m_prop_table->currentRow();
+	if (row < 0)
+		return;
+	auto *item = m_prop_table->item(row, 0);
+	if (!item)
+		return;
+	String category(item->text().toUtf8().constData());
+	for (auto *doc : m_selected_docs)
+		doc->remove_property(category);
+	if (m_edited_category == item->text())
+		closeEditor();
+	refreshProperties();
+	emit propertiesChanged();
 }
 
-void InfoPanel::setupEnterKeys(QComboBox *category_combo, QComboBox *value_combo)
+void InfoPanel::setupEnterKeys()
 {
 	// Typed text is only used for the property: Enter must not add it to the combo boxes' lists.
-	category_combo->setInsertPolicy(QComboBox::NoInsert);
-	value_combo->setInsertPolicy(QComboBox::NoInsert);
+	m_category_combo->setInsertPolicy(QComboBox::NoInsert);
+	m_value_combo->setInsertPolicy(QComboBox::NoInsert);
 
-	// Enter moves from the category to the value, and validates in the value (like the Validate button).
-	connect(category_combo->lineEdit(), &QLineEdit::returnPressed, value_combo, [value_combo]() {
-		value_combo->setFocus();
-		value_combo->lineEdit()->selectAll();
+	// Enter moves from the category to the value, and validates in the value (like the Add button).
+	connect(m_category_combo->lineEdit(), &QLineEdit::returnPressed, m_value_combo, [this]() {
+		m_value_combo->setFocus();
+		m_value_combo->lineEdit()->selectAll();
 	});
-	connect(value_combo->lineEdit(), &QLineEdit::returnPressed, this, &InfoPanel::onValidateProperty);
+	connect(m_value_combo->lineEdit(), &QLineEdit::returnPressed, this, &InfoPanel::onValidateProperty);
 }
-
-void InfoPanel::selectDefaultType(QComboBox *type_combo)
-{
-	// A new property is text unless the user picks another type. onTypeChanged() lists the text categories (a combo
-	// already showing Text would not trigger it), but none is chosen: the category and the value start empty.
-	if (type_combo->currentIndex() == 0)
-		onTypeChanged(0);
-	else
-		type_combo->setCurrentIndex(0);
-
-	bool multi = (type_combo == m_multi_type_combo);
-	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
-	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
-	cat_combo->setCurrentIndex(-1);
-	cat_combo->clearEditText();
-	val_combo->setCurrentIndex(-1);
-	val_combo->clearEditText();
-}
-
-void InfoPanel::enablePropertyEditing(bool enabled)
-{
-	m_type_combo->setEnabled(enabled);
-	m_category_combo->setEnabled(enabled);
-	m_value_combo->setEnabled(enabled);
-	m_validate_btn->setEnabled(enabled);
-	m_clear_btn->setEnabled(enabled);
-
-	if (!enabled)
-	{
-		m_type_combo->setCurrentIndex(-1);
-		m_category_combo->clear();
-		m_value_combo->clear();
-	}
-}
-
-
-// ─────────────────────────────────────────────────
-//  Property editor — type/category/value combos
-// ─────────────────────────────────────────────────
 
 void InfoPanel::onTypeChanged(int index)
 {
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
-	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
-
-	cat_combo->clear();
-	val_combo->clear();
+	m_category_combo->clear();
+	m_value_combo->clear();
 
 	if (index == 0) // Text
 	{
 		for (auto &cat : Property::get_categories_by_type(typeid(String)))
-			cat_combo->addItem(cat);
+			m_category_combo->addItem(cat);
 	}
 	else if (index == 1) // Number
 	{
 		for (auto &cat : Property::get_categories_by_type(typeid(double)))
-			cat_combo->addItem(cat);
+			m_category_combo->addItem(cat);
 	}
 	else if (index == 2) // Boolean
 	{
 		for (auto &cat : Property::get_categories_by_type(typeid(bool)))
-			cat_combo->addItem(cat);
-		val_combo->addItem("true");
-		val_combo->addItem("false");
+			m_category_combo->addItem(cat);
+		m_value_combo->addItem("true");
+		m_value_combo->addItem("false");
 	}
 }
 
@@ -796,34 +941,28 @@ void InfoPanel::onCategoryChanged()
 
 void InfoPanel::updateValueCombo()
 {
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-	auto *type_combo = multi ? m_multi_type_combo : m_type_combo;
-	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
-	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
+	QString typed = m_value_combo->currentText();
+	m_value_combo->clear();
 
-	val_combo->clear();
-
-	if (type_combo->currentIndex() == 0) // Text
+	if (m_type_combo->currentIndex() == 0) // Text
 	{
-		String category(cat_combo->currentText().toUtf8().constData());
+		String category(m_category_combo->currentText().toUtf8().constData());
 		for (auto &val : Property::get_values(category))
-			val_combo->addItem(val);
+			m_value_combo->addItem(val);
 	}
-	else if (type_combo->currentIndex() == 2) // Boolean
+	else if (m_type_combo->currentIndex() == 2) // Boolean
 	{
-		val_combo->addItem("true");
-		val_combo->addItem("false");
+		m_value_combo->addItem("true");
+		m_value_combo->addItem("false");
 	}
+	// Changing the category must not lose a value the user has already typed.
+	m_value_combo->setCurrentIndex(-1);
+	m_value_combo->setEditText(typed);
 }
 
 void InfoPanel::onValidateProperty()
 {
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-	auto *type_combo = multi ? m_multi_type_combo : m_type_combo;
-	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
-	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
-
-	int type_index = type_combo->currentIndex();
+	int type_index = m_type_combo->currentIndex();
 	if (type_index < 0)
 	{
 		QMessageBox::warning(this, tr("Invalid property"), tr("You must first select a type."));
@@ -835,35 +974,42 @@ void InfoPanel::onValidateProperty()
 	else if (type_index == 1) type_str = "Number";
 	else type_str = "Boolean";
 
-	String category(cat_combo->currentText().toUtf8().constData());
-	String value(val_combo->currentText().toUtf8().constData());
+	String category(m_category_combo->currentText().trimmed().toUtf8().constData());
+	String value(m_value_combo->currentText().trimmed().toUtf8().constData());
 
 	if (category.empty())
 	{
-		QMessageBox::warning(this, tr("Invalid property"), tr("Category cannot be empty."));
+		QMessageBox::warning(this, tr("Invalid property"), tr("The category cannot be empty."));
+		m_category_combo->setFocus();
 		return;
 	}
 
 	try
 	{
 		auto prop = Property::parse(type_str, category, value);
-
-		if (multi)
+		// Renaming the category of an edited property replaces it.
+		String old_category(m_edited_category.toUtf8().constData());
+		for (auto *doc : m_selected_docs)
 		{
-			// Apply to all selected files.
-			for (auto *doc : m_selected_docs)
-				doc->add_property(prop);
-			refreshMultiProperties();
+			if (!old_category.empty() && old_category != category)
+				doc->remove_property(old_category);
+			doc->add_property(prop);
 		}
-		else
-		{
-			if (m_selected_docs.size() == 1)
-				m_selected_docs.first()->add_property(prop);
-			m_has_unsaved_property = false;
-			enablePropertyEditing(false);
-			refreshProperties();
-		}
+		closeEditor();
+		refreshProperties();
 		emit propertiesChanged();
+
+		// Select the property that was just added or changed.
+		QString name = fromString(category);
+		for (int row = 0; row < m_prop_table->rowCount(); row++)
+		{
+			if (m_prop_table->item(row, 0)->text() == name)
+			{
+				m_prop_table->selectRow(row);
+				break;
+			}
+		}
+		m_prop_table->setFocus();
 	}
 	catch (std::exception &e)
 	{
@@ -871,57 +1017,9 @@ void InfoPanel::onValidateProperty()
 	}
 }
 
-void InfoPanel::onClearPropertyEditor()
-{
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
-	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
-
-	cat_combo->setCurrentText(QString());
-	val_combo->setCurrentText(QString());
-}
-
 
 // ─────────────────────────────────────────────────
-//  Description
-// ─────────────────────────────────────────────────
-
-void InfoPanel::onSaveDescription()
-{
-	bool multi = (m_stack->currentIndex() == m_multi_page_index);
-
-	if (multi)
-	{
-		String desc(m_multi_description_edit->toPlainText().toUtf8().constData());
-		for (auto *doc : m_selected_docs)
-			doc->set_description(desc);
-		m_multi_save_desc_btn->setEnabled(false);
-	}
-	else
-	{
-		if (m_selected_docs.size() != 1)
-			return;
-		String desc(m_description_edit->toPlainText().toUtf8().constData());
-		m_selected_docs.first()->set_description(std::move(desc));
-		m_save_desc_btn->setEnabled(false);
-	}
-}
-
-void InfoPanel::onOverwriteDescriptionToggled(bool checked)
-{
-	m_multi_description_edit->setEnabled(checked);
-	if (checked)
-	{
-		m_multi_description_edit->blockSignals(true);
-		m_multi_description_edit->clear();
-		m_multi_description_edit->blockSignals(false);
-		m_multi_description_edit->setFocus();
-	}
-}
-
-
-// ─────────────────────────────────────────────────
-//  Bind sound (single-file page only)
+//  Bind sound (one annotation)
 // ─────────────────────────────────────────────────
 
 void InfoPanel::onBindSound()
@@ -948,7 +1046,7 @@ void InfoPanel::onBindSound()
 		if (sound)
 		{
 			annot->set_sound(sound);
-			m_sound_label->setText(sound->browser_label());
+			refreshDetails();
 		}
 		else
 		{
@@ -984,12 +1082,9 @@ void InfoPanel::onImportMetadata()
 		try
 		{
 			m_project->import_metadata(path, sep);
-
-			// Refresh whichever page is active.
-			if (m_selected_docs.size() == 1)
-				showSingleFilePage(m_selected_docs.first());
-			else if (m_selected_docs.size() > 1)
-				showMultiFilePage();
+			if (!m_selected_docs.isEmpty())
+				refresh();
+			emit propertiesChanged();
 		}
 		catch (std::exception &e)
 		{
@@ -1000,6 +1095,7 @@ void InfoPanel::onImportMetadata()
 
 void InfoPanel::onExportMetadata()
 {
+	commitDescription();
 	CsvDialog dlg(tr("Export metadata..."), false, this);
 
 	if (dlg.exec() == QDialog::Accepted)

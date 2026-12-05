@@ -25,6 +25,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <phon/gui/convert_to_text_dialog.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -53,6 +54,7 @@ ConvertToTextDialog::ConvertToTextDialog(const QString &column_name, const QStri
 		"is <i>Subject %</i>, the result will be <i>Subject 308</i>."
 		"</small>"));
 	help->setWordWrap(true);
+	Theme::setTone(help, TextTone::Hint);
 	layout->addWidget(help);
 
 	// ── Column name ────────────────────────────────────

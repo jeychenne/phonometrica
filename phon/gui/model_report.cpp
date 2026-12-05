@@ -24,6 +24,7 @@
 #include <set>
 #include <QCoreApplication>
 #include <QLocale>
+#include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/prior.hpp>
@@ -1228,6 +1229,327 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<ChipsBlock>(std::move(pareto)));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children)));
+	}
+
+	return blocks;
+}
+
+
+// ── Post-hoc comparisons ─────────────────────────────────────────────────────────────────────────────────────────────
+
+std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QString &label, const PostHocSpec &spec,
+                                               const std::vector<PostHocGroup> &groups)
+{
+	std::vector<ReportBlockPtr> blocks;
+	using Col = TableBlock::Column;
+	using K = TableBlock::Kind;
+	const Qt::Alignment right = Qt::AlignRight;
+
+	const bool bayes = m.is_bayesian();
+	const bool trend = !spec.trend.isEmpty();
+	const bool by = !spec.by.isEmpty();
+	const bool identity = (m.link == "identity");
+	const QString scale = scaleText(m);
+	const QString response_unit = qs(m.response_unit.unit);
+	const int conf = qRound(spec.conf_level * 100);
+	const QString interval = bayes ? tr("%1% CrI").arg(conf) : tr("%1% CI").arg(conf);
+
+	// Significance of a contrast: p < .05, or pd ≥ 97.5% (the Bayesian counterpart of a two-sided p of .05).
+	auto significant = [](const stats::ContrastResult &c, intptr_t i) {
+		double v = i < c.p_value.size() ? c.p_value[i] : std::nan("");
+		return c.is_bayesian ? v >= 0.975 : v < 0.05;
+	};
+
+	intptr_t nlevels = 0, npairs = 0, nsig = 0;
+	for (auto &g : groups)
+	{
+		nlevels = std::max(nlevels, g.emm.levels.size());
+		npairs += g.contrasts.label.size();
+		for (intptr_t i = 0; i < g.contrasts.label.size(); i++)
+			if (significant(g.contrasts, i)) nsig++;
+	}
+
+	// ── Heading ──
+	{
+		QString title = trend ? tr("Slopes of %1 by %2").arg(spec.trend, spec.factor) : tr("Comparisons of %1").arg(spec.factor);
+		QString mono = trend ? QStringLiteral("emtrends(~ %1%2, var = %3)").arg(spec.factor, by ? QStringLiteral(" | ") + spec.by : QString(), spec.trend)
+		                     : QStringLiteral("emmeans(~ %1%2)").arg(spec.factor, by ? QStringLiteral(" | ") + spec.by : QString());
+		mono += QStringLiteral(" · pairwise");
+		QString status = npairs == 0 ? QString()
+		                 : nsig == 0 ? tr("No pair differs")
+		                 : tr("%1 of %2 pairs differ").arg(nsig).arg(npairs);
+		blocks.push_back(std::make_unique<TitleBlock>(title, label, mono, status,
+		                                              nsig > 0 ? ReportTone::Good : ReportTone::Neutral));
+	}
+
+	if (groups.empty())
+		return blocks;
+
+	// ── Headline tiles ──
+	{
+		std::vector<TilesBlock::Tile> tiles;
+		TilesBlock::Tile levels;
+		levels.label = tr("Levels");
+		levels.value = integer(nlevels);
+		levels.note = by ? tr("for each level of %1").arg(spec.by) : spec.factor;
+		tiles.push_back(levels);
+
+		TilesBlock::Tile pairs;
+		pairs.label = tr("Pairs");
+		pairs.value = integer(npairs);
+		pairs.note = by ? tr("in %1 groups").arg(groups.size()) : tr("pairwise contrasts");
+		tiles.push_back(pairs);
+
+		TilesBlock::Tile sig;
+		sig.label = bayes ? tr("Credible") : tr("Significant");
+		sig.value = integer(nsig);
+		sig.note = bayes ? tr("pd ≥ 97.5%") : tr("p < .05");
+		sig.bar = npairs > 0 ? double(nsig) / double(npairs) : 0;
+		sig.tip = bayes ? tr("Contrasts whose probability of direction is at least 97.5%")
+		                : tr("Contrasts whose adjusted p value is below .05");
+		tiles.push_back(sig);
+
+		TilesBlock::Tile adj;
+		adj.label = tr("Adjustment");
+		if (bayes)
+		{
+			adj.value = tr("None");
+			adj.note = tr("pd is not adjusted");
+		}
+		else
+		{
+			adj.value = spec.adjustment == QLatin1String("holm") ? tr("Holm")
+			            : spec.adjustment == QLatin1String("bonferroni") ? tr("Bonferroni") : tr("None");
+			adj.note = spec.adjustment == QLatin1String("none") ? tr("p values not adjusted") : tr("for multiple comparisons");
+		}
+		tiles.push_back(adj);
+		blocks.push_back(std::make_unique<TilesBlock>(std::move(tiles)));
+	}
+
+	// The "by" column shows each group's level on its first row only, so that groups read as blocks.
+	auto byCell = [](const QString &level, bool first) {
+		TableBlock::Cell c;
+		c.text = first ? level : QString();
+		c.tone = ReportTone::Strong;
+		return c;
+	};
+
+	// ── Marginal means (or slopes) ──
+	{
+		double maxabs = 0, lo_all = 0, hi_all = 0;
+		bool any = false;
+		for (auto &g : groups)
+		{
+			for (intptr_t i = 0; i < g.emm.emmean.size(); i++)
+			{
+				if (std::isfinite(g.emm.emmean[i])) maxabs = std::max(maxabs, std::abs(g.emm.emmean[i]));
+				double lo = g.emm.lower_ci[i], hi = g.emm.upper_ci[i];
+				if (!std::isfinite(lo) || !std::isfinite(hi)) continue;
+				lo_all = any ? std::min(lo_all, lo) : lo;
+				hi_all = any ? std::max(hi_all, hi) : hi;
+				any = true;
+			}
+		}
+		const int dec = decimalsFor(maxabs);
+
+		std::vector<Col> cols;
+		if (by) cols.push_back({spec.by, 1.4, K::Text});
+		cols.push_back({spec.factor, 1.6, K::Text});
+		cols.push_back({trend ? tr("Slope") : tr("Mean"), 1.2, K::Number, right,
+		                trend ? tr("Estimated slope of %1").arg(spec.trend) : tr("Estimated marginal mean")});
+		cols.push_back({interval, 2.0, K::Number, right, bayes ? tr("Credible interval") : tr("Confidence interval")});
+		cols.push_back({QString(), 3.0, K::Forest, Qt::AlignHCenter, tr("Estimates and intervals on a common axis")});
+		cols.push_back({bayes ? tr("SD") : tr("SE"), 1.0, K::Number, right,
+		                bayes ? tr("Posterior standard deviation") : tr("Standard error")});
+
+		std::vector<TableBlock::Row> rows;
+		for (auto &g : groups)
+		{
+			for (intptr_t i = 0; i < g.emm.levels.size(); i++)
+			{
+				TableBlock::Row row;
+				if (by) row.push_back(byCell(g.by_level, i == 0));
+				TableBlock::Cell level;
+				level.text = qs(g.emm.levels[i]);
+				row.push_back(level);
+				TableBlock::Cell est;
+				est.text = num(g.emm.emmean[i], dec);
+				est.tip = QString::number(g.emm.emmean[i], 'g', 10);
+				if (!identity && !trend && i < g.emm.emmean_link.size())
+					est.tip += QLatin1Char('\n') + tr("%1 on the %2").arg(num(g.emm.emmean_link[i], 4), scale);
+				row.push_back(est);
+				TableBlock::Cell ci;
+				ci.text = num(g.emm.lower_ci[i], dec) + QStringLiteral(" – ") + num(g.emm.upper_ci[i], dec);
+				ci.tone = ReportTone::Dim;
+				row.push_back(ci);
+				TableBlock::Cell forest;
+				if (std::isfinite(g.emm.lower_ci[i]) && std::isfinite(g.emm.upper_ci[i]))
+				{
+					forest.has_mark = true;
+					forest.estimate = g.emm.emmean[i];
+					forest.lower = g.emm.lower_ci[i];
+					forest.upper = g.emm.upper_ci[i];
+					forest.filled = true;
+				}
+				row.push_back(forest);
+				TableBlock::Cell se;
+				se.text = num(g.emm.se[i], dec);
+				se.tone = ReportTone::Dim;
+				row.push_back(se);
+				rows.push_back(std::move(row));
+			}
+		}
+
+		double span = hi_all - lo_all;
+		if (!(span > 0)) span = std::max(1.0, std::abs(hi_all));
+		double axis_lo = lo_all - span * 0.08, axis_hi = hi_all + span * 0.08;
+		auto table = std::make_unique<TableBlock>(std::move(cols), std::move(rows));
+		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi), (trend || !identity) ? QString() : response_unit);
+
+		QStringList caption;
+		if (trend)
+			caption << tr("Change in %1 per unit of %2, at each level of %3").arg(response(m), spec.trend, spec.factor);
+		else if (!response_unit.isEmpty())
+			caption << tr("Predicted %1, in %2").arg(response(m), response_unit);
+		else
+			caption << tr("Predicted %1").arg(response(m));
+		if (!identity && !trend)
+			caption << tr("on the response scale");
+		caption << tr("averaged over the other factors");
+		caption << (bayes ? tr("%1% credible intervals").arg(conf) : tr("%1% confidence intervals").arg(conf));
+
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::move(table));
+		blocks.push_back(std::make_unique<CardBlock>(trend ? tr("Slopes") : tr("Estimated marginal means"),
+		                                             caption.join(QStringLiteral(" · ")), std::move(children)));
+	}
+
+	// ── Pairwise contrasts ──
+	if (npairs > 0)
+	{
+		const auto &first = groups.front().contrasts;
+		const bool t_dist = std::isfinite(first.df) && first.df > 0;
+		// Unadjusted intervals of the differences, for the plot: estimate ± critical value × SE.
+		double crit = 0;
+		{
+			double alpha = 1 - spec.conf_level;
+			if (t_dist)
+				crit = boost::math::quantile(boost::math::students_t(first.df), 1 - alpha / 2);
+			else
+				crit = boost::math::quantile(boost::math::normal(), 1 - alpha / 2);
+		}
+
+		double maxabs = 0, lo_all = 0, hi_all = 0;
+		for (auto &g : groups)
+		{
+			for (intptr_t i = 0; i < g.contrasts.estimate.size(); i++)
+			{
+				double e = g.contrasts.estimate[i], se = g.contrasts.se[i];
+				if (!std::isfinite(e) || !std::isfinite(se)) continue;
+				maxabs = std::max(maxabs, std::abs(e));
+				lo_all = std::min(lo_all, e - crit * se);
+				hi_all = std::max(hi_all, e + crit * se);
+			}
+		}
+		const int dec = decimalsFor(maxabs);
+
+		std::vector<Col> cols;
+		if (by) cols.push_back({spec.by, 1.4, K::Text});
+		cols.push_back({tr("Contrast"), 2.0, K::Text});
+		cols.push_back({tr("Difference"), 1.2, K::Number, right, tr("Estimated difference between the two levels")});
+		cols.push_back({QString(), 3.0, K::Forest, Qt::AlignHCenter,
+		                tr("Differences and unadjusted %1% intervals; the vertical line is zero (no difference)").arg(conf)});
+		cols.push_back({bayes ? tr("SD") : tr("SE"), 1.0, K::Number, right,
+		                bayes ? tr("Posterior standard deviation") : tr("Standard error")});
+		if (!bayes)
+			cols.push_back({t_dist ? QStringLiteral("t") : QStringLiteral("z"), 1.0, K::Number, right, tr("Test statistic")});
+		cols.push_back({bayes ? QStringLiteral("pd") : QStringLiteral("p"), 1.1, K::Chip, right,
+		                bayes ? tr("Probability of direction: the posterior probability that the difference has the sign "
+		                           "of its estimate. 97.5% corresponds to a two-sided p of .05.")
+		                      : tr("p value of the test that the two levels do not differ")});
+
+		std::vector<TableBlock::Row> rows;
+		for (auto &g : groups)
+		{
+			auto &c = g.contrasts;
+			for (intptr_t i = 0; i < c.label.size(); i++)
+			{
+				const bool sig = significant(c, i);
+				const ReportTone sec = sig ? ReportTone::Normal : ReportTone::Dim;
+				TableBlock::Row row;
+				if (by) row.push_back(byCell(g.by_level, i == 0));
+				TableBlock::Cell name;
+				// "a - i" reads better with a real minus sign and thin spaces.
+				name.text = qs(c.label[i]).replace(QStringLiteral(" - "), QStringLiteral(" − "));
+				name.tone = sig ? ReportTone::Strong : ReportTone::Normal;
+				row.push_back(name);
+				TableBlock::Cell est;
+				est.text = num(c.estimate[i], dec);
+				est.tone = sig ? ReportTone::Strong : ReportTone::Dim;
+				est.tip = QString::number(c.estimate[i], 'g', 10);
+				row.push_back(est);
+				TableBlock::Cell forest;
+				if (std::isfinite(c.estimate[i]) && std::isfinite(c.se[i]))
+				{
+					forest.has_mark = true;
+					forest.estimate = c.estimate[i];
+					forest.lower = c.estimate[i] - crit * c.se[i];
+					forest.upper = c.estimate[i] + crit * c.se[i];
+					forest.filled = sig;
+				}
+				row.push_back(forest);
+				TableBlock::Cell se;
+				se.text = num(c.se[i], dec);
+				se.tone = sec;
+				row.push_back(se);
+				if (!bayes)
+				{
+					TableBlock::Cell st;
+					st.text = i < c.stat.size() ? num(c.stat[i], 2) : QString();
+					st.tone = sec;
+					row.push_back(st);
+				}
+				TableBlock::Cell pc;
+				double v = i < c.p_value.size() ? c.p_value[i] : std::nan("");
+				pc.text = bayes ? pdText(v) : pText(v);
+				pc.tip = (bayes ? QStringLiteral("pd = ") : QStringLiteral("p = ")) + QString::number(v, 'g', 4);
+				pc.tone = sig ? ReportTone::Accent : ReportTone::Neutral;
+				row.push_back(pc);
+				rows.push_back(std::move(row));
+			}
+		}
+
+		lo_all = std::min(lo_all, 0.0);
+		hi_all = std::max(hi_all, 0.0);
+		double span = hi_all - lo_all;
+		if (!(span > 0)) span = 1;
+		double axis_lo = lo_all - span * 0.06, axis_hi = hi_all + span * 0.06;
+		auto table = std::make_unique<TableBlock>(std::move(cols), std::move(rows));
+		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi), (identity && !trend) ? response_unit : QString());
+
+		QStringList caption;
+		if (trend)
+			caption << tr("Differences between slopes");
+		else if (!identity)
+			caption << tr("Differences on the %1").arg(scale);
+		else if (!response_unit.isEmpty())
+			caption << tr("Differences in %1, in %2").arg(response(m), response_unit);
+		else
+			caption << tr("Differences in %1").arg(response(m));
+		if (bayes)
+			caption << tr("pd: probability of direction");
+		else if (spec.adjustment == QLatin1String("holm"))
+			caption << tr("p values adjusted with Holm's method");
+		else if (spec.adjustment == QLatin1String("bonferroni"))
+			caption << tr("p values adjusted with Bonferroni's method");
+		else
+			caption << tr("p values not adjusted for multiple comparisons");
+		caption << tr("unadjusted %1% intervals").arg(conf);
+
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::move(table));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Pairwise contrasts"), caption.join(QStringLiteral(" · ")),
+		                                             std::move(children)));
 	}
 
 	return blocks;

@@ -29,9 +29,18 @@
 namespace phonometrica {
 
 PropertyWidget::PropertyWidget(const String &category, const std::type_info &type, QWidget *parent) :
-	QGroupBox(QString::fromUtf8(category.data(), (int) category.size()), parent),
+	QWidget(parent),
 	m_category(category), m_type(type)
 {
+	m_layout = new QVBoxLayout(this);
+	m_layout->setContentsMargins(0, 0, 0, 0);
+	m_layout->setSpacing(4);
+	auto *name = new QLabel(QString::fromUtf8(category.data(), (int) category.size()), this);
+	QFont font = name->font();
+	font.setWeight(QFont::DemiBold);
+	name->setFont(font);
+	m_layout->addWidget(name);
+
 	if (type == typeid(String))
 		setupTextUi();
 	else if (type == typeid(double))
@@ -42,8 +51,9 @@ PropertyWidget::PropertyWidget(const String &category, const std::type_info &typ
 
 void PropertyWidget::setupTextUi()
 {
-	auto *layout = new QVBoxLayout(this);
+	auto *layout = m_layout;
 	m_checklist = new QListWidget;
+	m_checklist->setObjectName(QStringLiteral("queryList"));
 	m_checklist->setMaximumHeight(120);
 
 	// Populate with known values for this category.
@@ -61,27 +71,15 @@ void PropertyWidget::setupTextUi()
 
 	layout->addWidget(m_checklist);
 
-	// Grow the list so the longest value is shown in full instead of being
-	// elided. The property grid lives in a horizontally scrollable area, so a
-	// wide property adds a scrollbar rather than squeezing its neighbours. The
-	// width is capped so a pathologically long value cannot stretch the editor
-	// without bound; such values stay fully readable through the tooltip.
-	if (m_checklist->count() > 0)
-	{
-		int content = m_checklist->sizeHintForColumn(0);
-		int chrome = 2 * m_checklist->frameWidth()
-		           + m_checklist->style()->pixelMetric(QStyle::PM_ScrollBarExtent)
-		           + m_checklist->style()->pixelMetric(QStyle::PM_IndicatorWidth)
-		           + 12;
-		m_checklist->setMinimumWidth(std::min(content + chrome, 400));
-	}
+	// The list follows the width of the editor's column: values too long to fit are shown in full in their tooltip.
+	m_checklist->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
 	connect(m_checklist, &QListWidget::itemChanged, this, &PropertyWidget::modified);
 }
 
 void PropertyWidget::setupNumericUi()
 {
-	auto *layout = new QVBoxLayout(this);
+	auto *layout = m_layout;
 	auto *row = new QHBoxLayout;
 
 	m_numeric_op = new QComboBox;
@@ -123,7 +121,7 @@ void PropertyWidget::setupNumericUi()
 
 void PropertyWidget::setupBooleanUi()
 {
-	auto *layout = new QVBoxLayout(this);
+	auto *layout = m_layout;
 	m_bool_combo = new QComboBox;
 	m_bool_combo->addItem(tr("(any)"));
 	m_bool_combo->addItem(tr("true"));

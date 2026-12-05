@@ -23,7 +23,7 @@
 #ifndef PHONOMETRICA_PROPERTY_WIDGET_HPP
 #define PHONOMETRICA_PROPERTY_WIDGET_HPP
 
-#include <QGroupBox>
+#include <QWidget>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QListWidget>
@@ -32,7 +32,7 @@
 
 namespace phonometrica {
 
-class PropertyWidget final : public QGroupBox
+class PropertyWidget final : public QWidget
 {
 	Q_OBJECT
 
@@ -64,6 +64,9 @@ private:
 	void setupTextUi();
 	void setupNumericUi();
 	void setupBooleanUi();
+
+	// The category's name, then the control set up by one of the functions above.
+	class QVBoxLayout *m_layout = nullptr;
 
 	String m_category;
 	const std::type_info &m_type;

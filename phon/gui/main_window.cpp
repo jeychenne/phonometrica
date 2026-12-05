@@ -586,6 +586,7 @@ void MainWindow::createCentralWidget()
 	connect(start_view, &StartView::documentationRequested,  this, [this]() {
 		HelpBrowser::showPage({}, this);
 	});
+	connect(start_view, &StartView::recentProjectsChanged,   this, &MainWindow::rebuildRecentMenu);
 	connect(start_view, &StartView::recentProjectRequested,  this, [this](const String &path) {
 		try
 		{
@@ -970,6 +971,11 @@ void MainWindow::rebuildRecentMenu()
 
 	if (m_open_recent_action)
 		m_open_recent_action->setEnabled(!m_recent_menu->isEmpty());
+
+	// The Start page lists them too. Queued: this can run while one of its rows handles a click, and refreshing the
+	// list deletes the rows.
+	if (auto *start = findChild<StartView *>())
+		QMetaObject::invokeMethod(start, &StartView::refreshRecentProjects, Qt::QueuedConnection);
 }
 
 
