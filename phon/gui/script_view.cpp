@@ -46,6 +46,7 @@
 #include <phon/utils/file_system.hpp>
 #include <phon/error.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -80,15 +81,14 @@ void ScriptView::setupUi()
 	// ── Toolbar ────────────────────────────────────
 
 	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(18, 18));
-	m_toolbar->setMovable(false);
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"),
 		tr("Save script (" CTRL_KEY "S)"));
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, [this]() { save(); });
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// Run: the small accent circle of the concordance view's Play button. While the script runs it becomes a Stop
 	// button (see setRunning).
@@ -127,7 +127,7 @@ void ScriptView::setupUi()
 		tr("View bytecode"));
 	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	auto *indent_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-right-to-line.svg"),
 		tr("Indent line or selection"));
@@ -628,7 +628,7 @@ void ScriptView::onViewBytecode()
 		auto *view = new QPlainTextEdit(&dlg);
 		view->setReadOnly(true);
 		view->setPlainText(text);
-		view->setFont(defaultMonoFont());
+		view->setFont(codeFont());
 		layout->addWidget(view);
 		dlg.exec();
 	}

@@ -217,12 +217,15 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 		if (sg->showFormants() && y + sfm.height() + 4 < r.bottom() - tfm.height())
 		{
 			int fy = y + 4;
+			// Two dots: odd and even formants are drawn in two shades.
 			painter.setPen(Qt::NoPen);
 			painter.setBrush(Theme::color(ThemeRole::Formant));
 			painter.drawEllipse(QRectF(PAD, fy + (sfm.height() - 7) / 2.0, 7, 7));
+			painter.setBrush(Theme::color(ThemeRole::FormantAlt));
+			painter.drawEllipse(QRectF(PAD + 9, fy + (sfm.height() - 7) / 2.0, 7, 7));
 			painter.setFont(small_font);
 			painter.setPen(Theme::color(ThemeRole::Text2));
-			painter.drawText(PAD + 13, fy + sfm.ascent(), tr("Formants"));
+			painter.drawText(PAD + 22, fy + sfm.ascent(), tr("Formants"));
 		}
 		drawTick(r, 0.0, top);
 		drawTick(r, 1.0, QStringLiteral("0"));

@@ -31,6 +31,7 @@
 #include <Qsci/qsciapis.h>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/phon_lexer.hpp>
+#include <QPainter>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/script_index.hpp>
 #include <phon/include/autocompletion_list.hpp>
@@ -87,7 +88,7 @@ void ScriptEditor::setupEditor()
 	m_lexer = new PhonLexer(this);
 
 	// Set the editor font on the lexer so all styles inherit it.
-	auto editorFont = defaultMonoFont();
+	auto editorFont = codeFont();
 
 	m_lexer->setDefaultFont(editorFont);
 	setLexer(m_lexer);
@@ -117,6 +118,10 @@ void ScriptEditor::setupEditor()
 
 	// Hide the default symbol margin (margin 1).
 	setMarginWidth(1, 0);
+
+	// Some room between the toolbar and the first line. Scintilla has no top padding: the text area (the viewport) is
+	// moved down instead, and event() paints the strip above it like the gutter and the page.
+	setViewportMargins(0, TOP_PADDING, 0, 0);
 
 	// Error indicator (squiggly red underline, same as the wx version).
 	SendScintilla(SCI_INDICSETSTYLE, (unsigned long)ERROR_INDICATOR, (unsigned long)INDIC_SQUIGGLE);
@@ -518,10 +523,27 @@ bool ScriptEditor::event(QEvent *e)
 	// whether (and what) to show. We show the cached parse-error message
 	// only when the mouse is inside the squiggle range — outside it we
 	// suppress the tooltip so QScintilla's defaults still apply.
+	if (e->type() == QEvent::Paint)
+	{
+		// The strip above the viewport (see TOP_PADDING): the gutter's colour over the margins, the paper elsewhere.
+		bool result = QsciScintilla::event(e);
+		QRect area = viewport()->geometry();
+		QRect strip(area.left(), area.top() - TOP_PADDING, area.width(), TOP_PADDING);
+		int gutter = 0;
+		for (int margin = 0; margin < 5; margin++)
+			gutter += (int) SendScintilla(SCI_GETMARGINWIDTHN, (unsigned long) margin);
+		QPainter painter(this);
+		painter.fillRect(strip, paper());
+		painter.fillRect(QRect(strip.left(), strip.top(), std::min(gutter, strip.width()), strip.height()),
+		                 Theme::color(ThemeRole::Chrome));
+		return result;
+	}
+
 	if (e->type() == QEvent::ToolTip && m_error_line > 0 && !m_error_message.isEmpty())
 	{
 		auto *he = static_cast<QHelpEvent *>(e);
-		QPoint pt = he->pos();
+		// Scintilla positions are relative to the viewport, which sits below the top padding.
+		QPoint pt = viewport()->mapFrom(this, he->pos());
 		long doc_pos = SendScintilla(SCI_POSITIONFROMPOINT,
 		                             (unsigned long)pt.x(),
 		                             (unsigned long)pt.y());

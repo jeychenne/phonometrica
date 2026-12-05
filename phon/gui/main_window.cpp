@@ -676,6 +676,12 @@ void MainWindow::createDockWidgets()
 	auto *tools_bar = new DockTitleBar(m_console_dock, false);
 	tools_bar->addWidget(tools_tabs);
 	tools_bar->addStretch();
+	// The current page's own buttons (only the Output panel has some) sit in the strip, right of the tabs.
+	auto *output_tools = m_output->headerTools();
+	tools_bar->addWidget(output_tools);
+	auto update_page_tools = [=](int) { output_tools->setVisible(tools_stack->currentWidget() == m_output); };
+	connect(tools_stack, &QStackedWidget::currentChanged, output_tools, update_page_tools);
+	update_page_tools(0);
 	m_console_dock->setTitleBarWidget(tools_bar);
 
 	m_console_dock->setWidget(tools_stack);

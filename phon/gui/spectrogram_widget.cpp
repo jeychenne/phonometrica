@@ -853,8 +853,11 @@ void SpectrogramWidget::composeDisplay()
 		return;
 
 	const double dpr = m_display.devicePixelRatio();
-	std::vector<QPointF> centres;
-	centres.reserve(m_formant_freqs.size());
+	// Odd and even formants in two shades (F1, F3... and F2, F4...), so that a track which jumps to a neighbouring
+	// formant is easy to spot.
+	std::vector<QPointF> centres[2];
+	centres[0].reserve(m_formant_freqs.size() / 2 + 1);
+	centres[1].reserve(m_formant_freqs.size() / 2 + 1);
 
 	for (intptr_t i = 0; i < m_formant_count; i++)
 	{
@@ -866,11 +869,12 @@ void SpectrogramWidget::composeDisplay()
 			if (std::isnan(f)) continue;
 			if (f > m_max_freq) continue; // outside visible range
 
-			centres.emplace_back(x, hertzToY(f) * dpr);
+			centres[j % 2].emplace_back(x, hertzToY(f) * dpr);
 		}
 	}
 
-	SignalPainter::stampDots(m_display, centres, 1.75 * dpr, Theme::color(ThemeRole::Formant).rgba());
+	SignalPainter::stampDots(m_display, centres[0], 1.75 * dpr, Theme::color(ThemeRole::Formant).rgba());
+	SignalPainter::stampDots(m_display, centres[1], 1.75 * dpr, Theme::color(ThemeRole::FormantAlt).rgba());
 }
 
 

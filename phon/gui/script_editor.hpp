@@ -109,6 +109,9 @@ private slots:
 
 private:
 
+	// Space above the first line, in pixels.
+	static constexpr int TOP_PADDING = 6;
+
 	void setupEditor();
 
 	// Margin, caret, selection, brace and indicator colours from the active theme.

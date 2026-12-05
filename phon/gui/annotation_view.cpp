@@ -736,6 +736,9 @@ void AnnotationView::onToggleAnchorSharing(bool checked)
 
 void AnnotationView::onAnchorAdded(intptr_t layer_index, double time)
 {
+	// Nothing left from an earlier change (each one is recorded right after it is propagated).
+	m_shared_changes.clear();
+
 	bool instants = false;
 	for (auto *w : m_layers)
 	{
@@ -749,12 +752,20 @@ void AnnotationView::onAnchorAdded(intptr_t layer_index, double time)
 	for (auto *w : m_layers)
 	{
 		if (w->layerIndex() != layer_index && w->isVisible() && w->hasInstants() == instants)
+		{
+			bool existed = hasAnchorAt(w->layerIndex(), time);
 			w->createAnchor(time, true);
+			if (!existed && hasAnchorAt(w->layerIndex(), time))
+				m_shared_changes.push_back(std::make_unique<AddAnchorCommand>(this, w->layerIndex(), time));
+		}
 	}
 }
 
 void AnnotationView::onAnchorRemoved(intptr_t layer_index, double time)
 {
+	// Nothing left from an earlier change (each one is recorded right after it is propagated).
+	m_shared_changes.clear();
+
 	bool instants = false;
 	for (auto *w : m_layers)
 	{
@@ -767,13 +778,36 @@ void AnnotationView::onAnchorRemoved(intptr_t layer_index, double time)
 
 	for (auto *w : m_layers)
 	{
-		if (w->layerIndex() != layer_index && w->isVisible() && w->hasInstants() == instants)
-			w->removeAnchor(time, true);
+		// Only an anchor at exactly the same time is shared (removeAnchor() would otherwise take the nearest one).
+		if (w->layerIndex() == layer_index || !w->isVisible() || w->hasInstants() != instants ||
+		    !hasAnchorAt(w->layerIndex(), time))
+			continue;
+
+		// Keep the texts of the event(s) that the removal merges or deletes, for undo.
+		String left_text, right_text;
+		auto &layer = m_annot->layers()[w->layerIndex()];
+		for (intptr_t i = 0; i < layer.count(); i++)
+		{
+			if (instants ? layer.events[i].start == time : layer.events[i].end == time)
+			{
+				left_text = layer.events[i].text;
+				if (!instants && i < layer.count() - 1)
+					right_text = layer.events[i + 1].text;
+				break;
+			}
+		}
+
+		if (w->removeAnchor(time, true))
+			m_shared_changes.push_back(std::make_unique<RemoveAnchorCommand>(this, w->layerIndex(), time, instants,
+			                                                                 std::move(left_text), std::move(right_text)));
 	}
 }
 
 void AnnotationView::onAnchorMoved(intptr_t layer_index, double from, double to)
 {
+	// Nothing left from an earlier change (each one is recorded right after it is propagated).
+	m_shared_changes.clear();
+
 	bool instants = false;
 	for (auto *w : m_layers)
 	{
@@ -786,8 +820,9 @@ void AnnotationView::onAnchorMoved(intptr_t layer_index, double from, double to)
 
 	for (auto *w : m_layers)
 	{
-		if (w->layerIndex() != layer_index && w->isVisible() && w->hasInstants() == instants)
-			w->moveAnchor(from, to);
+		if (w->layerIndex() != layer_index && w->isVisible() && w->hasInstants() == instants &&
+		    w->moveAnchor(from, to))
+			m_shared_changes.push_back(std::make_unique<MoveAnchorCommand>(this, w->layerIndex(), from, to));
 	}
 }
 
@@ -1457,22 +1492,47 @@ void AnnotationView::doSetLayerLabel(intptr_t layer_index, const String &name)
 
 void AnnotationView::onAnchorCreationDone(intptr_t layer_index, double time)
 {
-	auto cmd = std::make_unique<AddAnchorCommand>(this, layer_index, time);
-	record(std::move(cmd));
+	recordWithSharedChanges(std::make_unique<AddAnchorCommand>(this, layer_index, time));
 }
 
 void AnnotationView::onAnchorRemovalDone(intptr_t layer_index, double time,
                                           bool is_instant, String left_text, String right_text)
 {
-	auto cmd = std::make_unique<RemoveAnchorCommand>(this, layer_index, time,
-		is_instant, std::move(left_text), std::move(right_text));
-	record(std::move(cmd));
+	recordWithSharedChanges(std::make_unique<RemoveAnchorCommand>(this, layer_index, time,
+		is_instant, std::move(left_text), std::move(right_text)));
 }
 
 void AnnotationView::onAnchorMoveDone(intptr_t layer_index, double from, double to)
 {
-	auto cmd = std::make_unique<MoveAnchorCommand>(this, layer_index, from, to);
-	record(std::move(cmd));
+	recordWithSharedChanges(std::make_unique<MoveAnchorCommand>(this, layer_index, from, to));
+}
+
+void AnnotationView::recordWithSharedChanges(AutoCommand cmd)
+{
+	if (m_shared_changes.empty())
+	{
+		record(std::move(cmd));
+		return;
+	}
+
+	// The layer's own change first, then the other layers' (undone in reverse order).
+	std::vector<AutoCommand> commands;
+	commands.push_back(std::move(cmd));
+	for (auto &change : m_shared_changes)
+		commands.push_back(std::move(change));
+	m_shared_changes.clear();
+	record(std::make_unique<CompositeCommand>(std::move(commands)));
+}
+
+bool AnnotationView::hasAnchorAt(intptr_t layer_index, double time) const
+{
+	auto &layer = m_annot->layers()[layer_index];
+	for (intptr_t i = 0; i < layer.count(); i++)
+	{
+		if (layer.events[i].start == time || layer.events[i].end == time)
+			return true;
+	}
+	return false;
 }
 
 void AnnotationView::onEventTextEdited(intptr_t layer_index, intptr_t event_index,

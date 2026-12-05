@@ -197,6 +197,12 @@ private:
 	void populateSearchBarLayers();
 	void seedSearchCursor();
 
+	// True if the layer has an anchor (an event boundary or an instant) exactly at `time`.
+	bool hasAnchorAt(intptr_t layer_index, double time) const;
+
+	// Record `cmd` for undo, together with the changes that anchor sharing just made on other layers (one step).
+	void recordWithSharedChanges(AutoCommand cmd);
+
 	Handle<Annotation> m_annot;
 
 	// Layer widgets in display order (0-based indexing matches annotation layers).
@@ -224,6 +230,10 @@ private:
 	// Both are 0-based. -1 means "start from the beginning".
 	intptr_t m_search_layer = -1;
 	intptr_t m_search_event = -1;
+
+	// Undo commands for the changes that anchor sharing propagated to other layers (onAnchorAdded, onAnchorRemoved,
+	// onAnchorMoved). The layer that made the change records its own command right after, and the two are grouped.
+	std::vector<AutoCommand> m_shared_changes;
 };
 
 } // namespace phonometrica

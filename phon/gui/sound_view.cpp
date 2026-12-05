@@ -56,6 +56,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/analysis/voice_quality.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 
 // Filled glyphs: they sit on the round accent Play button.
@@ -293,8 +294,7 @@ void SoundView::createToolBar()
 	// Layout (SPEC-ui-theme.md, §7.4):
 	//   transport | time readout | navigation and zoom | [edit tools] ··· Display ▾  Measure ▾ | [annotation] | ⋯  ?
 	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(18, 18));
-	m_toolbar->setMovable(false);
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	auto addGap = [this](int width) {
 		auto *gap = new QWidget(m_toolbar);

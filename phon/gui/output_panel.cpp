@@ -20,6 +20,8 @@
  ***********************************************************************************************************************/
 
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QToolButton>
 #include <QApplication>
 #include <QClipboard>
 #include <QStackedWidget>
@@ -45,21 +47,24 @@ OutputPanel::OutputPanel(QWidget *parent) :
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(0);
 
-	// Toolbar with Clear and Copy All buttons.
-	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(16, 16));
-	m_toolbar->setMovable(false);
-
-	auto *copy_action = m_toolbar->addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy all"));
-	connect(copy_action, &QAction::triggered, this, &OutputPanel::onCopyAll);
-
-	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save to file..."));
-	connect(save_action, &QAction::triggered, this, &OutputPanel::onSaveToFile);
-
-	auto *clear_action = m_toolbar->addAction(Theme::icon(":/icons/eraser.svg"), tr("Clear"));
-	connect(clear_action, &QAction::triggered, this, &OutputPanel::clear);
-
-	layout->addWidget(m_toolbar);
+	// Copy, save and clear buttons. They are shown in the Tools panel's tab strip (see headerTools()), not here.
+	m_header_tools = new QWidget;
+	auto *tools_layout = new QHBoxLayout(m_header_tools);
+	tools_layout->setContentsMargins(0, 0, 8, 0);  // a little room before the panel's close button
+	tools_layout->setSpacing(2);
+	auto add_tool = [&](const char *icon, const QString &tip, auto slot) {
+		auto *button = new QToolButton(m_header_tools);
+		button->setIcon(Theme::icon(QString::fromLatin1(icon)));
+		button->setIconSize(QSize(14, 14));
+		button->setAutoRaise(true);
+		button->setFocusPolicy(Qt::NoFocus);
+		button->setToolTip(tip);
+		connect(button, &QToolButton::clicked, this, slot);
+		tools_layout->addWidget(button);
+	};
+	add_tool(":/icons/clipboard-copy.svg", tr("Copy all"), &OutputPanel::onCopyAll);
+	add_tool(":/icons/save.svg", tr("Save to file..."), &OutputPanel::onSaveToFile);
+	add_tool(":/icons/eraser.svg", tr("Clear"), &OutputPanel::clear);
 
 	// Read-only text area.
 	m_text = new QPlainTextEdit(this);

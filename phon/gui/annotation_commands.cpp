@@ -64,6 +64,24 @@ void RemoveLayerCommand::undo()
 
 
 // ─────────────────────────────────────────────────
+//  CompositeCommand
+// ─────────────────────────────────────────────────
+
+bool CompositeCommand::execute()
+{
+	for (auto &cmd : m_commands)
+		cmd->execute();
+	return true;
+}
+
+void CompositeCommand::undo()
+{
+	for (auto it = m_commands.rbegin(); it != m_commands.rend(); ++it)
+		(*it)->undo();
+}
+
+
+// ─────────────────────────────────────────────────
 //  AddAnchorCommand
 // ─────────────────────────────────────────────────
 

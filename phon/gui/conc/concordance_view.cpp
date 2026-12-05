@@ -144,12 +144,16 @@ ConcordanceView::~ConcordanceView()
 
 void ConcordanceView::setupUi()
 {
-	auto *layout = new QVBoxLayout(this);
+	// The toolbar spans the whole width, like in the other views; the rest has a small margin.
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(0);
+	auto *layout = new QVBoxLayout;
 	layout->setContentsMargins(6, 6, 6, 6);
 
 	// ── Toolbar ────────────────────────────────────────
 	m_toolbar = new QToolBar;
-	m_toolbar->setIconSize(QSize(18, 18));
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
 	//   Save Export | Play Stop Open Bookmark | Filter Clear Subset | Edit▾ Transform▾ Combine▾ Display▾ ··· count Analyze ?
@@ -455,7 +459,8 @@ void ConcordanceView::setupUi()
 		HelpBrowser::showPage(helpAnchor(), this);
 	});
 
-	layout->addWidget(m_toolbar);
+	outer->addWidget(m_toolbar);
+	outer->addLayout(layout, 1);
 
 	// ── Filter bar (hidden by default) ────────────────
 	m_model = new ConcordanceModel(m_conc, this);

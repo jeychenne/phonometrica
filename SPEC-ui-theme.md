@@ -53,7 +53,7 @@ enum class Role {
     // accent
     Accent, OnAccent, AccentInk, AccentSoft, AccentLine, SelectionFill,
     // signal views
-    Grid, Boundary, Playhead, Wave, Pitch, OnPitch, Formant, Intensity, Ok, Warning, Error,
+    Grid, Boundary, Playhead, Wave, Pitch, OnPitch, Formant, FormantAlt, Intensity, Ok, Warning, Error,
     // overlays and tiers
     HudBackground, Clip, ClipBorder,
     Count
@@ -142,7 +142,8 @@ Alpha values are written as `rgba()`. In code, store them as `QColor` with alpha
 | `Wave` | `#A9B4C2` | `#3B4350` | waveform fill |
 | `Pitch` | `#5AB0FF` | `#1F6FD1` | pitch curve, point-tier markers |
 | `OnPitch` | `#06192B` | `#FFFFFF` | text on pitch-coloured chips |
-| `Formant` | `#FF8A5C` | `#E0532F` | formant dots |
+| `Formant` | `#FF8A5C` | `#E0532F` | formant dots: F1, F3, F5 |
+| `FormantAlt` | `#FF5C8A` | `#D81B60` | formant dots: F2, F4 (alternating shades show a track that jumps to its neighbour) |
 | `Intensity` | `#5FD38D` | `#1E8449` | intensity curve (green) |
 | `Ok` | `#4ADE80` | `#16A34A` | status "ready", success |
 | `Warning` | `#FACC15` | `#A16207` | warnings in output panel |
@@ -345,6 +346,9 @@ active segment `Raised2`, `Text`, light shadow; idle `Text2`. Built on `QButtonG
   left and the active-target spin box on the right. The count chip (`Raised`, 1 px `Border`, fully rounded, mono
   text) is the same in the dataset toolbar.
 - Save is the first button of every view's toolbar (annotation, dataset, concordance, script).
+- Every view's toolbar (sound, annotation, dataset, concordance, script, note, spectrum, detached plots) is set up by
+  `ToolbarKit::setupViewToolbar`: 52 px high, 18 px icons, not movable, spanning the view's full width. Groups are
+  separated by gaps (`ToolbarKit::addGap`), never by separator lines.
 
 ### 7.5 Signal views
 
@@ -365,7 +369,7 @@ the defaults for a 1000 px-high window.
 |---|---|
 | Ruler (`TimeAxisWidget`) | `Chrome`; ticks 6 px `BorderStrong`; labels `tick` mono in `Text2`, 4 px right of the tick; selection band `AccentSoft` with `AccentLine` edges; playhead as a 10×7 px downward triangle in `Playhead`. |
 | Waveform | min/max envelope as a filled path in `Wave` (anti-aliased), zero line `Grid`. Per-channel and average views keep their structure. |
-| Spectrogram | raster through the colour map (§3.4); formant dots 3.5 px round in `Formant`. No settings overlay on the view: the analysis settings belong in the inspector (§10.1). |
+| Spectrogram | raster through the colour map (§3.4); formant dots 3.5 px round, odd formants in `Formant` and even ones in `FormantAlt`. No settings overlay on the view: the analysis settings belong in the inspector (§10.1). |
 | Pitch | grid lines `Grid` at labelled ticks; curve 2.25 px `Pitch`, round joins; only voiced frames, broken between segments. |
 | Intensity | curve 1.75 px `Intensity`, `Grid` line at the labelled tick. |
 | All signal lanes | time selection: `SelectionFill` with 1 px `AccentLine` edges; playhead 1.5 px `Playhead`; tier boundaries of the selected tier extended as 1 px `Boundary` lines. |
@@ -397,7 +401,10 @@ the plots is removed.
 ### 7.7 Tools dock (bottom: Console, Output, IPA)
 
 Tabs become a compact tab row (26 px pills, `Raised2` when active, icons `square-terminal`, list, IPA).
-Console and Output use the bundled mono font at 11.5–12 px. In Output, timestamps are `Text3` and the
+The Output panel's buttons (copy all, save, clear) sit at the right of that row while Output is the current tab; the
+panel has no toolbar of its own. Console, Output, the script editor and the bytecode viewer share one code font
+(`codeFont()`): the bundled JetBrains Mono NL at the interface's size, unless the user picks another one in
+Preferences > Appearance (stored as `code_font`, only once changed). In Output, timestamps are `Text3` and the
 message type uses the series colour (formants → `Formant`, pitch → `Pitch`, script → `Text2`,
 errors → `Error`).
 
@@ -429,7 +436,8 @@ whatever the UI theme, with an option to export in the current theme.
 
 `phon_lexer.cpp` gets one colour set per theme (keywords, strings, numbers, comments, functions) defined
 next to the tokens. The QScintilla background, caret line, selection and margins use `Surface`,
-`Raised`, `AccentSoft` and `AlternateBase`/`PlaceholderText`.
+`Raised`, `AccentSoft` and `AlternateBase`/`PlaceholderText`. The text starts 6 px below the toolbar (viewport margin;
+the strip above the first line is painted like the gutter and the page).
 
 The toolbar's Run button is the small accent circle of the concordance view's Play button. While a script runs it
 becomes a Stop button (filled square); Escape also stops the script. The script still runs on the GUI

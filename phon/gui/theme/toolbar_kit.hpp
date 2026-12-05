@@ -36,6 +36,13 @@ namespace phonometrica {
 
 struct ToolbarKit
 {
+	// Height of every view's toolbar (SPEC-ui-theme.md, §8).
+	static constexpr int ViewToolbarHeight = 52;
+
+	// Common setup of a view's main toolbar: fixed height, icon size, not movable. Groups of buttons are separated
+	// with addGap(), not with separators.
+	static void setupViewToolbar(QToolBar *toolbar);
+
 	// Fixed space between two groups of buttons.
 	static void addGap(QToolBar *toolbar, int width = 10);
 

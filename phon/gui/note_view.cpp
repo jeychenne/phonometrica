@@ -28,6 +28,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -67,13 +68,13 @@ void NoteView::setupUi()
 	// ── Toolbar ──
 
 	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(18, 18));
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save"));
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, &NoteView::save);
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// Heading combo box.
 	m_heading_combo = new QComboBox;
@@ -85,7 +86,7 @@ void NoteView::setupUi()
 	connect(m_heading_combo, QOverload<int>::of(&QComboBox::activated), this, &NoteView::onHeadingChanged);
 	m_toolbar->addWidget(m_heading_combo);
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	m_bold_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/bold.svg")), tr("Bold"));
 	m_bold_action->setShortcut(QKeySequence::Bold);
@@ -102,7 +103,7 @@ void NoteView::setupUi()
 	m_underline_action->setCheckable(true);
 	connect(m_underline_action, &QAction::triggered, this, &NoteView::onUnderline);
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	auto *bullet_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Bullet list"));
 	connect(bullet_action, &QAction::triggered, this, &NoteView::onBulletList);

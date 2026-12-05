@@ -303,7 +303,7 @@ QWidget *PreferencesDialog::createAppearancePage()
 	layout->addLayout(colormap_layout);
 
 	auto *font_layout = new QHBoxLayout;
-	font_layout->addWidget(new QLabel(tr("Monospaced (fixed-width) font:")));
+	font_layout->addWidget(new QLabel(tr("Code font (console, output, scripts):")));
 
 	m_font_combo = new QFontComboBox;
 	m_font_combo->setFontFilters(QFontComboBox::MonospacedFonts);
@@ -311,18 +311,10 @@ QWidget *PreferencesDialog::createAppearancePage()
 	m_font_size = new QSpinBox;
 	m_font_size->setRange(6, 36);
 
-	try
-	{
-		auto name = Settings::get_string("font", "name");
-		auto size = (int) Settings::get_number("font", "size");
-		m_font_combo->setCurrentFont(QFont(QString::fromUtf8(name.data(), (int) name.size())));
-		m_font_size->setValue(size);
-	}
-	catch (...)
-	{
-		m_font_combo->setCurrentFont(defaultMonoFont());
-		m_font_size->setValue(12);
-	}
+	// The code font (console, output, script editor). Its size is in points; the default follows the interface.
+	auto code_font = codeFont();
+	m_font_combo->setCurrentFont(code_font);
+	m_font_size->setValue(qRound(code_font.pointSizeF()));
 
 	font_layout->addWidget(m_font_combo, 1);
 	font_layout->addWidget(m_font_size);
@@ -438,18 +430,21 @@ void PreferencesDialog::accept()
 	Settings::set_value("appearance", "spectrogram_colormap", String(colormap_value.toUtf8().constData()));
 	Theme::instance().setSpectrogramColormap(colormap_value);
 
-	// Appearance — update the font table
+	// Appearance: the code font is only stored once the user changes it, so that it otherwise follows the default (the
+	// bundled font at the interface's size). Going back to the default clears the preference.
 	auto font_name = m_font_combo->currentFont().family();
 	auto font_size = m_font_size->value();
 
-	Settings::set_value("font", "name", String(font_name.toUtf8().constData()));
-	Settings::set_value("font", "size", (intptr_t) font_size);
-
-	// Only show the message if the user actually changed the font in the UI.
 	if (font_name != m_initial_font_name || font_size != m_initial_font_size)
 	{
+		auto default_font = defaultCodeFont();
+		bool is_default = (font_name == default_font.family() && font_size == qRound(default_font.pointSizeF()));
+		Settings::set_value("code_font", "name", is_default ? String() : String(font_name.toUtf8().constData()));
+		Settings::set_value("code_font", "size", (intptr_t) (is_default ? 0 : font_size));
+
 		QMessageBox::information(this, tr("Font changed"),
-			tr("The font change will take effect when script views are reloaded."));
+			tr("The new font will be used in script views opened from now on, and in the console and output panels "
+			   "after a restart."));
 	}
 
 	QDialog::accept();
@@ -480,9 +475,9 @@ void PreferencesDialog::reset()
 	m_colormap_combo->setCurrentIndex(0);
 	m_custom_accent.clear();
 	fillAccentCombo(QStringLiteral("auto"));
-	auto font = defaultMonoFont();
+	auto font = defaultCodeFont();
 	m_font_combo->setCurrentFont(font);
-	m_font_size->setValue(font.pointSize());
+	m_font_size->setValue(qRound(font.pointSizeF()));
 }
 
 } // namespace phonometrica

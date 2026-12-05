@@ -68,6 +68,7 @@ ThemeTokens makeDark()
 	set(ThemeRole::Pitch, QColor("#5AB0FF"));
 	set(ThemeRole::OnPitch, QColor("#06192B"));
 	set(ThemeRole::Formant, QColor("#FF8A5C"));
+	set(ThemeRole::FormantAlt, QColor("#FF5C8A"));
 	set(ThemeRole::Intensity, QColor("#5FD38D"));
 
 	set(ThemeRole::Ok, QColor("#4ADE80"));
@@ -121,6 +122,7 @@ ThemeTokens makeLight()
 	set(ThemeRole::Pitch, QColor("#1F6FD1"));
 	set(ThemeRole::OnPitch, QColor("#FFFFFF"));
 	set(ThemeRole::Formant, QColor("#E0532F"));
+	set(ThemeRole::FormantAlt, QColor("#D81B60"));
 	set(ThemeRole::Intensity, QColor("#1E8449"));
 
 	set(ThemeRole::Ok, QColor("#15803D"));  // dark enough for success text on white
@@ -238,7 +240,8 @@ const char *themeRoleName(ThemeRole role)
 		"App", "Chrome", "Surface", "Lane", "Raised", "Raised2", "Border", "BorderStrong",
 		"Text", "Text2", "Text3",
 		"Accent", "OnAccent", "AccentInk", "AccentSoft", "AccentLine", "SelectionFill",
-		"Grid", "Boundary", "Playhead", "Wave", "Overview", "Pitch", "OnPitch", "Formant", "Intensity",
+		"Grid", "Boundary", "Playhead", "Wave", "Overview", "Pitch", "OnPitch", "Formant", "FormantAlt",
+		"Intensity",
 		"Ok", "Warning", "Error",
 		"Anchor", "HudBackground", "Clip", "ClipBorder",
 		"SyntaxKeyword", "SyntaxType", "SyntaxString", "SyntaxNumber", "SyntaxComment"

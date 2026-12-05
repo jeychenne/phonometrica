@@ -79,6 +79,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -5008,8 +5009,7 @@ void AnalysisView::detachPlot(DetachablePlot &dp)
 
 	// Toolbar: Save... popup menu + Reattach action.
 	auto *toolbar = new QToolBar;
-	toolbar->setIconSize(QSize(20, 20));
-	toolbar->setMovable(false);
+	ToolbarKit::setupViewToolbar(toolbar);
 
 	auto *save_menu = new QMenu(dp.float_window);
 	if (dp.save_png)
@@ -5025,7 +5025,7 @@ void AnalysisView::detachPlot(DetachablePlot &dp)
 	if (auto *btn = qobject_cast<QToolButton *>(toolbar->widgetForAction(save_action)))
 		btn->setPopupMode(QToolButton::InstantPopup);
 
-	toolbar->addSeparator();
+	ToolbarKit::addGap(toolbar);
 	auto *reattach_action = toolbar->addAction(Theme::icon(":/icons/minimize.svg"), tr("Reattach"));
 	reattach_action->setToolTip(tr("Return the plot to the analysis tab"));
 	// Dispatch through the matching slot so eventFilter and explicit

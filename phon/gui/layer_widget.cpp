@@ -295,7 +295,13 @@ bool LayerWidget::moveAnchor(double from, double to)
 		auto &ev = layer.events[i];
 		if (ev.start == from || ev.end == from)
 		{
-			if (ev.start == from && from != 0)
+			if (hasInstants())
+			{
+				// An instant moves on its own: its neighbours are separate events.
+				ev.start = to;
+				ev.end = to;
+			}
+			else if (ev.start == from && from != 0)
 			{
 				ev.start = to;
 				if (i > 0)

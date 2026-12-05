@@ -34,6 +34,7 @@
 #include <QPrinter>
 #include <phon/gui/spectrum_view.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -79,8 +80,7 @@ SpectrumView::SpectrumView(const Handle<Spectrum> &spectrum, SpectrumDisplayMode
 
 	// ── Toolbar ────────────────────────────────
 	m_toolbar = new QToolBar(this);
-	m_toolbar->setIconSize(QSize(20, 20));
-	m_toolbar->setMovable(false);
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	auto *save_menu = new QMenu(this);
 	save_menu->addAction(tr("Save as PNG..."), this, &SpectrumView::onSavePNG);

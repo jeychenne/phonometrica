@@ -30,6 +30,13 @@
 
 namespace phonometrica {
 
+void ToolbarKit::setupViewToolbar(QToolBar *toolbar)
+{
+	toolbar->setIconSize(QSize(18, 18));
+	toolbar->setMovable(false);
+	toolbar->setFixedHeight(ViewToolbarHeight);
+}
+
 void ToolbarKit::addGap(QToolBar *toolbar, int width)
 {
 	auto *gap = new QWidget(toolbar);

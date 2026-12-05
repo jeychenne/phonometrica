@@ -369,7 +369,7 @@ QWidget *InspectorPanel::createSelectionPage()
 	};
 	m_pitch = addRow(0, tr("Pitch"), ThemeRole::Pitch);
 	for (int i = 0; i < 3; i++)
-		m_formants.append(addRow(1 + i, QStringLiteral("F%1").arg(i + 1), ThemeRole::Formant));
+		m_formants.append(addRow(1 + i, QStringLiteral("F%1").arg(i + 1), i % 2 ? ThemeRole::FormantAlt : ThemeRole::Formant));
 	m_intensity = addRow(4, tr("Intensity"), ThemeRole::Intensity);
 	grid->setColumnStretch(0, 1);
 	mlayout->addLayout(grid);

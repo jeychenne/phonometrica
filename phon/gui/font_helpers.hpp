@@ -45,9 +45,16 @@ QFont monoFont(const QString &preferredFamily, int pointSize = -1);
 // application font's size is used.
 QFont ipaFont(qreal pointSize = -1);
 
-// Monospaced font for the console and output panels: the bundled JetBrains Mono NL at the interface's size, so that
-// logs match the rest of the window (the script editor keeps the font chosen in the preferences).
-QFont consoleFont();
+// The code font: the monospaced font of the console, the output panel, the script editor and the bytecode viewer. By
+// default it is the bundled JetBrains Mono NL at the interface's size; the font chosen in the preferences (Appearance),
+// stored under "code_font", overrides it.
+QFont codeFont();
+
+// The code font without the user's preference.
+QFont defaultCodeFont();
+
+// The same as codeFont() (the console and output panels).
+inline QFont consoleFont() { return codeFont(); }
 
 } // namespace phonometrica
 

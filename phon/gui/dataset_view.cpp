@@ -61,17 +61,19 @@ DatasetView::DatasetView(Handle<Dataset> ds, QWidget *parent) :
 
 void DatasetView::setupUi()
 {
-	auto *layout = new QVBoxLayout(this);
+	// The toolbar spans the whole width, like in the other views; the rest has a small margin.
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(0);
+	auto *layout = new QVBoxLayout;
 	layout->setContentsMargins(6, 6, 6, 6);
 
 	// ── Toolbar ────────────────────────────────────────
 	m_toolbar = new QToolBar;
-	m_toolbar->setIconSize(QSize(20, 20));
+	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
 	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· count  Analyze  ?
-	m_toolbar->setIconSize(QSize(18, 18));
-
 	// -- File operations (Save always first) --
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
 	save_action->setToolTip(tr("Save dataset (Ctrl+S)"));
@@ -145,7 +147,8 @@ void DatasetView::setupUi()
 		HelpBrowser::showPage(helpAnchor(), this);
 	});
 
-	layout->addWidget(m_toolbar);
+	outer->addWidget(m_toolbar);
+	outer->addLayout(layout, 1);
 
 	// ── Filter bar (hidden by default) ────────────────
 	m_model = new DatasetModel(m_ds, this);

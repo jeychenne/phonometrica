@@ -26,7 +26,6 @@
 
 #include <QWidget>
 #include <QPlainTextEdit>
-#include <QToolBar>
 
 namespace phonometrica {
 
@@ -51,13 +50,17 @@ public:
 	// Clear all output.
 	void clear();
 
+	// The panel's buttons (copy, save, clear), for the Tools panel's tab strip, which shows them while the Output page
+	// is current. The panel has no toolbar of its own.
+	QWidget *headerTools() const { return m_header_tools; }
+
 private:
 
 	void onCopyAll();
 	void onSaveToFile();
 
 	QPlainTextEdit *m_text;
-	QToolBar *m_toolbar;
+	QWidget *m_header_tools;
 
 	static OutputPanel *s_instance;
 };

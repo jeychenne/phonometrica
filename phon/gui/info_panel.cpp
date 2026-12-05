@@ -622,11 +622,13 @@ void InfoPanel::onAddProperty()
 		m_multi_value_combo->setEnabled(true);
 		m_multi_validate_btn->setEnabled(true);
 		m_multi_clear_btn->setEnabled(true);
+		selectDefaultType(m_multi_type_combo);
 		m_multi_type_combo->setFocus();
 	}
 	else
 	{
 		enablePropertyEditing(true);
+		selectDefaultType(m_type_combo);
 
 		int row = m_prop_table->rowCount();
 		m_prop_table->insertRow(row);
@@ -697,6 +699,24 @@ void InfoPanel::onRemoveProperty()
 		enablePropertyEditing(false);
 		m_has_unsaved_property = false;
 	}
+}
+
+void InfoPanel::selectDefaultType(QComboBox *type_combo)
+{
+	// A new property is text unless the user picks another type. onTypeChanged() lists the text categories (a combo
+	// already showing Text would not trigger it), but none is chosen: the category and the value start empty.
+	if (type_combo->currentIndex() == 0)
+		onTypeChanged(0);
+	else
+		type_combo->setCurrentIndex(0);
+
+	bool multi = (type_combo == m_multi_type_combo);
+	auto *cat_combo = multi ? m_multi_category_combo : m_category_combo;
+	auto *val_combo = multi ? m_multi_value_combo : m_value_combo;
+	cat_combo->setCurrentIndex(-1);
+	cat_combo->clearEditText();
+	val_combo->setCurrentIndex(-1);
+	val_combo->clearEditText();
 }
 
 void InfoPanel::enablePropertyEditing(bool enabled)

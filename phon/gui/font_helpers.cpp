@@ -127,19 +127,36 @@ QFont ipaFont(qreal pointSize)
 	return font;
 }
 
-QFont consoleFont()
+QFont defaultCodeFont()
 {
 	static const QString family = QStringLiteral("JetBrains Mono NL");
-	if (!QFontDatabase::hasFamily(family))
-		return defaultMonoFont();
-
-	QFont font(family);
+	QFont font = QFontDatabase::hasFamily(family) ? QFont(family) : defaultMonoFont();
 	font.setStyleHint(QFont::Monospace);
 	QFont ui = QApplication::font();
 	if (ui.pointSizeF() > 0)
 		font.setPointSizeF(ui.pointSizeF());
 	else
 		font.setPixelSize(ui.pixelSize());
+	return font;
+}
+
+QFont codeFont()
+{
+	QFont font = defaultCodeFont();
+	try
+	{
+		auto name = Settings::get_string("code_font", "name");
+		auto family = QString::fromUtf8(name.data(), (int) name.size());
+		if (QFontDatabase::hasFamily(family))
+			font.setFamily(family);
+		auto size = Settings::get_number("code_font", "size");
+		if (size > 0)
+			font.setPointSizeF(size);
+	}
+	catch (...)
+	{
+		// No preference: the default.
+	}
 	return font;
 }
 

@@ -83,6 +83,9 @@ private:
 	void updateValueCombo();
 	void enablePropertyEditing(bool enabled);
 
+	// Select Text in a property type combo box (the default type of a new property).
+	void selectDefaultType(QComboBox *type_combo);
+
 	// Helpers for the dynamic info area (single-file page).
 	void clearInfoArea();
 	void addHeading(const QString &text);

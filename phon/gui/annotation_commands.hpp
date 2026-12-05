@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_ANNOTATION_COMMANDS_HPP
 #define PHONOMETRICA_ANNOTATION_COMMANDS_HPP
 
+#include <vector>
 #include <phon/gui/command.hpp>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
@@ -29,6 +30,28 @@
 namespace phonometrica {
 
 class AnnotationView;
+
+// ─────────────────────────────────────────────────
+//  CompositeCommand
+// ─────────────────────────────────────────────────
+// Several commands undone and redone as one step: an anchor added, removed or moved on one layer together with the
+// same change on the layers that share it. The commands are undone in reverse order.
+
+class CompositeCommand : public Command
+{
+public:
+
+	explicit CompositeCommand(std::vector<AutoCommand> commands) : m_commands(std::move(commands)) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return m_commands.empty() ? String() : m_commands.front()->description(); }
+
+private:
+
+	std::vector<AutoCommand> m_commands;
+};
 
 // ─────────────────────────────────────────────────
 //  AddLayerCommand
