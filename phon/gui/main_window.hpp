@@ -274,6 +274,9 @@ private:
 	// Close one tab by index, prompting to save if modified. Returns false if cancelled.
 	bool closeTab(int index);
 
+	// Remove a tab and destroy its page (the view panel and its views), without prompting.
+	void destroyTab(int index);
+
 	// Close all views and clear project-specific state (for project switch/close).
 	// Returns false if user cancelled.
 	bool clearForProjectSwitch();

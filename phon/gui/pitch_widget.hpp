@@ -25,9 +25,7 @@
 
 #include <vector>
 #include <QWidget>
-#include <QPixmap>
-#include <QElapsedTimer>
-#include <QTimer>
+#include <QImage>
 #include <phon/application/sound.hpp>
 #include <phon/analysis/signal_processing.hpp>
 #include <phon/gui/time_model.hpp>
@@ -42,6 +40,8 @@ public:
 
 	// channel: 1..nchannel for a specific channel, 0 for average of all channels.
 	PitchWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent = nullptr);
+
+	~PitchWidget() override;
 
 	// 0 = average of all channels, otherwise the 1-based channel number.
 	int channel() const { return m_channel; }
@@ -83,15 +83,29 @@ private slots:
 	void onPlaybackChanged(double time);
 	void onPlaybackCleared();
 
-	// Called when the debounce timer fires after a viewport change.
-	void onDebounceFired();
-
 private:
 
-	void rebuildCache();
+	// Whether the visible window is of a size at which the pitch can be shown.
+	enum class Range { Ok, TooShort, TooLong };
+	Range viewRange() const;
 
-	// Compute pitch values for the current viewport.
-	std::vector<double> computePitch();
+	// The pitch over a viewport, as computed on a worker thread (or the reason why it could not be).
+	struct Contour
+	{
+		bool valid = false;
+		double start = -1, end = -1;  // viewport it was computed for
+		quint64 generation = 0;        // settings it was computed with (see m_settings_generation)
+		double first_time = 0;         // time of values[0]
+		double time_step = 0;
+		std::vector<double> values;
+		QString error;
+	};
+
+	// Ask for the contour of the current view, unless we have it or it is already on its way.
+	void requestContour();
+
+	// Draw m_contour into m_cache.
+	void rebuildCache();
 
 	// Map between time/pitch and pixel coordinates.
 	double timeToX(double t) const;
@@ -103,20 +117,23 @@ private:
 	Handle<Sound> m_sound;
 	int m_channel; // 0 = average, 1..N = specific channel
 
-	// Cached pixmap of the pitch curve (no overlays).
-	QPixmap m_cache;
+	// The last contour that was computed; it may be for a previous viewport while the next one is on its way.
+	Contour m_contour;
+
+	// Runs the computation off the GUI thread.
+	class BackgroundTask *m_task = nullptr;
+
+	// Bumped whenever the settings change: results from an earlier generation are discarded.
+	quint64 m_settings_generation = 0;
+
+	// The latest request handed to m_task.
+	double m_requested_start = -1;
+	double m_requested_end = -1;
+	quint64 m_requested_generation = 0;
+
+	// m_contour drawn for the current viewport, in device pixels (no overlays).
+	QImage m_cache;
 	bool m_cache_valid = false;
-
-	// Viewport the cache was drawn for, and whether it holds a curve (rather than a message).
-	double m_cache_start = -1;
-	double m_cache_end = -1;
-	bool m_cache_has_curve = false;
-	bool cacheMatchesViewport() const;
-	// Time since the cache was last rebuilt (see onViewportChanged).
-	QElapsedTimer m_since_compute;
-
-	// Debounce timer: coalesces rapid viewport changes.
-	QTimer *m_debounce_timer = nullptr;
 
 	// Pitch settings.
 	double m_min_pitch = 70;

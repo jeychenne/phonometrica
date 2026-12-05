@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <QApplication>
 #include <QFontMetricsF>
 #include <QImage>
@@ -214,10 +215,13 @@ void SignalPainter::stampDots(QImage &image, std::span<const QPointF> centres, d
 
 	for (const QPointF &c : centres)
 	{
+		// Dots that cannot touch the image (this also rejects positions that are not numbers, or too large for the
+		// conversions below).
+		if (!(c.x() >= -half - 1 && c.x() < w + half + 1 && c.y() >= -half - 1 && c.y() < h + half + 1))
+			continue;
+
 		// The pixel whose centre is nearest to the dot's centre.
 		const int cx = int(std::floor(c.x())), cy = int(std::floor(c.y()));
-		if (cx < -half || cy < -half || cx >= w + half || cy >= h + half)
-			continue;
 		const int y0 = std::max(0, cy - half), y1 = std::min(h - 1, cy + half);
 		const int x0 = std::max(0, cx - half), x1 = std::min(w - 1, cx + half);
 		for (int y = y0; y <= y1; y++)
@@ -235,24 +239,258 @@ void SignalPainter::stampDots(QImage &image, std::span<const QPointF> centres, d
 }
 
 
+void SignalPainter::drawRoundedBox(QImage &image, const QRectF &box, double radius, QRgb fill, QRgb border,
+                                   double border_width)
+{
+	if (image.isNull() || !hasDirectFormat(image) || !(box.width() > 0) || !(box.height() > 0) || !(radius >= 0))
+		return;
+
+	// Sizes far beyond anything a screen shows are capped, so that all the pixel arithmetic below stays in range.
+	border_width = (border_width > 0) ? std::min(border_width, 256.0) : 0.0;
+	// The corner radius is limited by the box as given, before any of what follows.
+	radius = std::min({radius, 4096.0, box.width() / 2, box.height() / 2});
+
+	// Nothing to do for a box that does not come within reach of the image.
+	const double touch = border_width / 2 + 1;
+	if (box.right() < -touch || box.left() > image.width() + touch || box.bottom() < -touch
+	    || box.top() > image.height() + touch)
+	{
+		return;
+	}
+
+	// A side that lies well outside the image might as well lie just outside it: zoomed in on a long interval, its
+	// ends are millions of pixels away, where single-precision arithmetic on pixel coordinates would fall apart.
+	// The margin keeps the corners of such a side out of the image, and leaves the box large enough for its radius.
+	const double margin = 2 * radius + border_width + 8;
+	const QRectF rect(QPointF(std::max(box.left(), -margin), std::max(box.top(), -margin)),
+	                  QPointF(std::min(box.right(), image.width() + margin), std::min(box.bottom(), image.height() + margin)));
+	if (!(rect.width() > 0) || !(rect.height() > 0))
+		return;
+
+	const unsigned fill_opacity = splitAlpha(fill);
+	unsigned border_opacity = splitAlpha(border);
+	if (!(border_width > 0))
+		border_opacity = 0;
+
+	const float half_w = float(rect.width() / 2), half_h = float(rect.height() / 2);
+	const float cx = float(rect.center().x()), cy = float(rect.center().y());
+	const float r = std::min({float(radius), half_w, half_h});
+	const float hb = float(border_width / 2);
+
+	const int w = image.width(), h = image.height();
+	const double reach = hb + 1.0;
+	const int x0 = int(std::clamp(std::floor(rect.left() - reach), 0.0, double(w)));
+	const int x1 = int(std::clamp(std::ceil(rect.right() + reach), 0.0, double(w)));
+	const int y0 = int(std::clamp(std::floor(rect.top() - reach), 0.0, double(h)));
+	const int y1 = int(std::clamp(std::ceil(rect.bottom() + reach), 0.0, double(h)));
+	if (x0 >= x1 || y0 >= y1)
+		return;
+
+	// Coverage (0..256) of the fill and of the border, from the signed distance to the outline (negative inside).
+	auto fill_cover = [](float sd) { return unsigned(std::clamp(0.5f - sd, 0.0f, 1.0f) * 256.0f + 0.5f); };
+	auto border_cover = [hb](float sd) {
+		return unsigned(std::clamp(0.5f - (std::abs(sd) - hb), 0.0f, 1.0f) * 256.0f + 0.5f);
+	};
+	// Blend the fill, then the border, with coverages that already include the colours' own opacity.
+	auto blend = [&](QRgb &px, unsigned fa, unsigned ba) {
+		if (fa >= 256)
+			px = fill;
+		else if (fa)
+			px = mixPixel(px, fill, fa);
+		if (ba >= 256)
+			px = border;
+		else if (ba)
+			px = mixPixel(px, border, ba);
+	};
+	auto blend_span = [&](QRgb *from, QRgb *to, unsigned fa, unsigned ba) {
+		if (fa >= 256 && ba == 0)
+			std::fill(from, to, fill);
+		else if (fa || ba)
+			for (QRgb *px = from; px < to; px++)
+				blend(*px, fa, ba);
+	};
+
+	// Most of a box is plain fill, and only a few pixels need arithmetic:
+	//   - on rows away from the corners ("straight" rows), a few columns at each side, whose coverage only depends
+	//     on the column: it is computed once, below;
+	//   - on rows that cross the corners, the pixels the arcs pass through;
+	//   - on rows along the top and bottom edges, every pixel, but with one coverage for the whole row between the
+	//     corners.
+	const float away = hb + 1.0f; // beyond this distance from the outline, a pixel is all fill or untouched
+	const float straight_limit = half_h - std::max(r, away);
+
+	constexpr int MAX_EDGE = 48;
+	const int left_end = std::clamp(int(std::ceil(rect.left() + away + 0.5)), x0, x1);     // side columns: [x0, left_end)
+	const int right_start = std::clamp(int(std::floor(rect.right() - away - 0.5)), left_end, x1); // and [right_start, x1)
+	const bool use_tables = (left_end - x0 <= MAX_EDGE) && (x1 - right_start <= MAX_EDGE);
+	unsigned left_fill[MAX_EDGE], left_border[MAX_EDGE], right_fill[MAX_EDGE], right_border[MAX_EDGE];
+	if (use_tables)
+	{
+		for (int x = x0; x < left_end; x++)
+		{
+			const float sd = std::abs(float(x) + 0.5f - cx) - half_w;
+			left_fill[x - x0] = fill_cover(sd) * fill_opacity / 256;
+			left_border[x - x0] = border_cover(sd) * border_opacity / 256;
+		}
+		for (int x = right_start; x < x1; x++)
+		{
+			const float sd = std::abs(float(x) + 0.5f - cx) - half_w;
+			right_fill[x - right_start] = fill_cover(sd) * fill_opacity / 256;
+			right_border[x - right_start] = border_cover(sd) * border_opacity / 256;
+		}
+	}
+
+	// On the other rows: between mid0 and mid1 coverage only depends on the row.
+	const double side = std::max(double(r), double(away)) + 1.0;
+	const int mid0 = std::clamp(int(std::ceil(rect.left() + side)), x0, x1);
+	const int mid1 = std::clamp(int(std::floor(rect.right() - side)), mid0, x1);
+	const float corner_left = float(rect.left()) + r, corner_right = float(rect.right()) - r; // centres of the arcs
+	const float inner = r - away, outer = r + away;
+
+	const auto bpl = image.bytesPerLine();
+	uchar *bits = image.bits();
+
+	for (int y = y0; y < y1; y++)
+	{
+		auto *line = reinterpret_cast<QRgb *>(bits + qsizetype(y) * bpl);
+		const float py = float(y) + 0.5f;
+		const float ady = std::abs(py - cy);
+
+		if (use_tables && ady <= straight_limit)
+		{
+			for (int x = x0; x < left_end; x++)
+				blend(line[x], left_fill[x - x0], left_border[x - x0]);
+			blend_span(line + left_end, line + right_start, fill_opacity, 0);
+			for (int x = right_start; x < x1; x++)
+				blend(line[x], right_fill[x - right_start], right_border[x - right_start]);
+			continue;
+		}
+
+		const float qy = ady - (half_h - r);
+
+		// Columns to look at, and those in between where coverage only depends on the row.
+		int lo = x0, hi = x1, m0 = mid0, m1 = mid1;
+		if (qy > 0)
+		{
+			// The row crosses the corners. Outside the outer arc there is nothing to draw...
+			const float reach_out = std::sqrt(std::max(outer * outer - qy * qy, 0.0f));
+			lo = std::clamp(int(std::floor(corner_left - reach_out)) - 1, x0, x1);
+			hi = std::clamp(int(std::ceil(corner_right + reach_out)) + 1, lo, x1);
+			// ... and inside the inner arc, plain fill, as between the corners on such a row.
+			if (inner > qy)
+			{
+				const float reach_in = std::sqrt(inner * inner - qy * qy);
+				const int a0 = int(std::ceil(corner_left - reach_in)) + 1;
+				const int a1 = int(std::floor(corner_right + reach_in)) - 1;
+				if (a1 > a0)
+				{
+					// Both spans are centred on the box, so one contains the other (unless there is none between
+					// the corners, in a box no wider than its corners).
+					const bool has_middle = m1 > m0;
+					m0 = has_middle ? std::min(m0, a0) : a0;
+					m1 = has_middle ? std::max(m1, a1) : a1;
+				}
+			}
+		}
+		m0 = std::clamp(m0, lo, hi);
+		m1 = std::clamp(m1, m0, hi);
+
+		// Near a side: distance to the rounded outline.
+		auto near_side = [&](int x) {
+			const float qx = std::abs(float(x) + 0.5f - cx) - (half_w - r);
+			const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
+			const float sd = std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - r;
+			blend(line[x], fill_cover(sd) * fill_opacity / 256, border_cover(sd) * border_opacity / 256);
+		};
+
+		for (int x = lo; x < m0; x++)
+			near_side(x);
+
+		if (m1 > m0)
+		{
+			// In between: distance to the top or bottom edge.
+			const float sd = ady - half_h;
+			blend_span(line + m0, line + m1, fill_cover(sd) * fill_opacity / 256, border_cover(sd) * border_opacity / 256);
+		}
+
+		for (int x = m1; x < hi; x++)
+			near_side(x);
+	}
+}
+
+void SignalPainter::drawVerticalLine(QImage &image, double x, double y1, double y2, double width, QRgb colour)
+{
+	if (image.isNull() || !hasDirectFormat(image) || !(width > 0) || !std::isfinite(x) || !std::isfinite(y1)
+	    || !std::isfinite(y2))
+	{
+		return;
+	}
+	if (y2 < y1)
+		std::swap(y1, y2);
+
+	const unsigned opacity = splitAlpha(colour);
+	const int w = image.width(), h = image.height();
+	const double left = x - width / 2, right = x + width / 2;
+	const int xa = int(std::clamp(std::floor(left), 0.0, double(w)));
+	const int xb = int(std::clamp(std::ceil(right), 0.0, double(w)));
+	const int ya = int(std::clamp(std::floor(y1), 0.0, double(h)));
+	const int yb = int(std::clamp(std::ceil(y2), 0.0, double(h)));
+	if (xa >= xb || ya >= yb)
+		return;
+
+	// How much of each column the line covers.
+	constexpr int MAX_COLUMNS = 64;
+	const int ncol = std::min(xb - xa, MAX_COLUMNS);
+	unsigned column[MAX_COLUMNS];
+	for (int i = 0; i < ncol; i++)
+	{
+		double cover = std::min(right, double(xa + i + 1)) - std::max(left, double(xa + i));
+		column[i] = unsigned(std::clamp(cover, 0.0, 1.0) * 256.0 + 0.5) * opacity / 256;
+	}
+
+	const auto bpl = image.bytesPerLine();
+	uchar *bits = image.bits();
+
+	for (int y = ya; y < yb; y++)
+	{
+		auto *line = reinterpret_cast<QRgb *>(bits + qsizetype(y) * bpl) + xa;
+		const double cover = std::min(y2, double(y + 1)) - std::max(y1, double(y));
+		const unsigned row = unsigned(std::clamp(cover, 0.0, 1.0) * 256.0 + 0.5);
+		for (int i = 0; i < ncol; i++)
+		{
+			const unsigned a = column[i] * row / 256;
+			if (a >= 256)
+				line[i] = colour;
+			else if (a)
+				line[i] = mixPixel(line[i], colour, a);
+		}
+	}
+}
+
+
 // ─────────────────────────────────────────────────
 //  Trace rasterizer
 // ─────────────────────────────────────────────────
 
-// Range, in each sub-column, of the signal seen as straight lines joining its samples. `get(k)` is sample k.
+// Range, in each sub-column, of the signal seen as straight lines joining its samples. `get(k)` is sample k. A sample
+// that is not a number breaks the line: sub-columns in which there is no line are left empty (lo > hi).
 template<class Get>
 static void reduceTrace(Get get, intptr_t total, double first_pos, double per_bucket, std::vector<float> &lo,
                         std::vector<float> &hi, int pad)
 {
 	const intptr_t last = total - 1;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+
+	// Value of the line at a position, or NaN where there is no line (outside the signal, or next to a break).
 	auto at = [&](double pos) -> float {
-		if (pos <= 0)
-			return get(0);
-		if (pos >= double(last))
-			return get(last);
+		if (pos < 0 || pos > double(last))
+			return nan;
 		auto k = intptr_t(pos);
 		float a = get(k);
-		return a + (get(k + 1) - a) * float(pos - double(k));
+		float frac = float(pos - double(k));
+		if (frac == 0 || k == last)
+			return a;
+		return a + (get(k + 1) - a) * frac;
 	};
 
 	const intptr_t n = intptr_t(lo.size());
@@ -263,10 +501,12 @@ static void reduceTrace(Get get, intptr_t total, double first_pos, double per_bu
 	{
 		const double b = first_pos + double(j + 1 - pad) * per_bucket;
 		const float fb = at(b);
-		float mn = std::min(fa, fb), mx = std::max(fa, fb);
+		float mn = std::numeric_limits<float>::infinity(), mx = -std::numeric_limits<float>::infinity();
+		if (fa == fa) { mn = fa; mx = fa; }
+		if (fb == fb) { mn = std::min(mn, fb); mx = std::max(mx, fb); }
 
 		// Samples strictly inside the sub-column: the extrema of a piecewise-linear signal are at its samples or at
-		// the edges of the interval.
+		// the edges of the interval. (Comparisons with NaN are false, so such samples are skipped.)
 		intptr_t k0 = std::max<intptr_t>(intptr_t(std::floor(a)) + 1, 0);
 		intptr_t k1 = std::min<intptr_t>(intptr_t(std::ceil(b)) - 1, last);
 		for (intptr_t k = k0; k <= k1; k++)
@@ -317,34 +557,55 @@ void TraceRaster::reduce(std::span<const std::span<const float>> channels, doubl
 
 	float peak = 0;
 	for (size_t j = PAD; j < n - PAD; j++)
-		peak = std::max(peak, std::max(std::abs(m_lo[j]), std::abs(m_hi[j])));
+	{
+		if (m_lo[j] <= m_hi[j] && std::isfinite(m_lo[j]) && std::isfinite(m_hi[j]))
+			peak = std::max(peak, std::max(std::abs(m_lo[j]), std::abs(m_hi[j])));
+	}
 	m_peak = peak;
 	m_width = width;
 }
 
 void TraceRaster::draw(QImage &image, double magnitude, double pen_width, QRgb colour) const
 {
-	if (m_width <= 0 || image.isNull() || !hasDirectFormat(image) || !(magnitude > 0))
+	if (!(magnitude > 0) || image.isNull())
 		return;
+	const double centre = image.height() / 2.0;
+	draw(image, centre, -centre / magnitude, pen_width, colour);
+}
+
+void TraceRaster::draw(QImage &image, double y_at_zero, double pixels_per_unit, double pen_width, QRgb colour) const
+{
+	if (m_width <= 0 || image.isNull() || !hasDirectFormat(image) || !std::isfinite(y_at_zero)
+	    || !std::isfinite(pixels_per_unit))
+	{
+		return;
+	}
 
 	const int w = std::min(m_width, image.width());
 	const int h = image.height();
 	if (w <= 0 || h <= 0)
 		return;
 
-	// Vertical position (device pixels, downwards) of each sub-column's range.
+	// Vertical position (device pixels, downwards) of each sub-column's range. Empty sub-columns are put where they
+	// cannot win any of the comparisons below.
 	const size_t n = m_lo.size();
-	const float centre = float(h) / 2.0f;
-	const float scale = float(centre / magnitude);
-	const float limit = float(h) + 64.0f; // keeps values sane with a fixed scale and a clipping signal
+	const float origin = float(y_at_zero);
+	const float scale = float(pixels_per_unit);
+	const float limit = float(h) + 64.0f; // keeps values sane when the signal leaves the image
+	const float nowhere = 4 * limit;
 	std::vector<float> top(n), bottom(n);
 	for (size_t j = 0; j < n; j++)
 	{
-		// A sound file may hold values that are not numbers: draw those on the zero line.
-		const float hi = std::isfinite(m_hi[j]) ? m_hi[j] : 0.0f;
-		const float lo = std::isfinite(m_lo[j]) ? m_lo[j] : 0.0f;
-		top[j] = std::clamp(centre - hi * scale, -limit, limit);
-		bottom[j] = std::clamp(centre - lo * scale, -limit, limit);
+		if (!(m_lo[j] <= m_hi[j]))
+		{
+			top[j] = nowhere;
+			bottom[j] = -nowhere;
+			continue;
+		}
+		const float y1 = std::clamp(origin + m_lo[j] * scale, -limit, limit);
+		const float y2 = std::clamp(origin + m_hi[j] * scale, -limit, limit);
+		top[j] = std::min(y1, y2);
+		bottom[j] = std::max(y1, y2);
 	}
 
 	// A round pen: at a horizontal distance of d sub-columns it reaches reach[|d|] pixels up and down. The pen spans

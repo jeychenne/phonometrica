@@ -29,6 +29,7 @@
 #include <vector>
 #include <QFont>
 #include <QPointF>
+#include <QRectF>
 #include <QRgb>
 #include <QString>
 
@@ -63,6 +64,18 @@ struct SignalPainter
 	// image, at positions given in device pixels. Much cheaper than one QPainter::drawEllipse() per dot when there
 	// are thousands of them (formant tracks).
 	static void stampDots(QImage &image, std::span<const QPointF> centres, double radius, QRgb colour);
+
+	// A filled rounded rectangle with a border straddling its outline, as QPainter::drawRoundedRect() draws it with
+	// a brush and a pen, but straight into an RGB32 or premultiplied ARGB32 image. Everything is in device pixels.
+	// Antialiased, at any sub-pixel position. On a HiDPI screen QPainter builds and rasterizes a path for each of
+	// these, which is what made annotation layers slow to draw; this costs little more than filling the rectangle.
+	// The corner radius is limited to half the smaller side. A border width of 0 draws no border.
+	static void drawRoundedBox(QImage &image, const QRectF &rect, double radius, QRgb fill, QRgb border,
+	                           double border_width);
+
+	// A vertical line of the given width centred on x, from y1 to y2 (device pixels), with exact coverage on its
+	// sides and at its ends (i.e. what QPainter draws for an antialiased line with flat caps).
+	static void drawVerticalLine(QImage &image, double x, double y1, double y2, double width, QRgb colour);
 };
 
 
@@ -84,6 +97,8 @@ public:
 	// Reduce the signal for an image `width` device pixels wide. `channels` are whole channels of equal size, averaged
 	// when there are several. `first_pos` is the (fractional, 0-based) sample position at the left edge of the image
 	// and `samples_per_pixel` the number of samples spanned by one device pixel; samples are joined by straight lines.
+	// A sample that is not a number (NaN) breaks the line, which is how a contour with gaps is drawn (e.g. pitch,
+	// which only exists where speech is voiced); a sample between two breaks is drawn as a dot.
 	void reduce(std::span<const std::span<const float>> channels, double first_pos, double samples_per_pixel, int width);
 
 	// Largest absolute value of the signal across the image (after reduce()).
@@ -92,6 +107,10 @@ public:
 	// Draw the trace into `image` (RGB32 or premultiplied ARGB32, at least as wide as the reduced width): the value
 	// `magnitude` maps to the top row, -magnitude to the bottom row. `pen_width` is in device pixels.
 	void draw(QImage &image, double magnitude, double pen_width, QRgb colour) const;
+
+	// Same, with any linear scale: the value v is drawn at row y_at_zero + v * pixels_per_unit (device pixels,
+	// downwards, so pixels_per_unit is negative for an axis that grows upwards).
+	void draw(QImage &image, double y_at_zero, double pixels_per_unit, double pen_width, QRgb colour) const;
 
 private:
 

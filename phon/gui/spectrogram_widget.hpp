@@ -44,6 +44,8 @@ public:
 	// channel: 1..nchannel for a specific channel, 0 for average of all channels.
 	SpectrogramWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent = nullptr);
 
+	~SpectrogramWidget() override;
+
 	// 0 = average of all channels, otherwise the 1-based channel number.
 	int channel() const { return m_channel; }
 
@@ -116,10 +118,9 @@ private:
 	                            double min_dB, double max_dB, int dynamic_range,
 	                            int target_w, int target_h);
 
-	// Formant tracks for the current viewport: bring the cached frames up to date (estimating only those that are
-	// not cached yet), and draw them over the spectrogram into m_display.
+	// Formant tracks for the current viewport: bring the cached frames up to date (estimating, on a worker thread,
+	// only those that are not cached yet), and draw them over the spectrogram into m_display.
 	void updateFormants();
-	std::vector<float> computeFormantFrames(intptr_t k0, intptr_t k1);
 	void clearFormants();
 	void composeDisplay();
 	double hertzToY(double hz) const;
@@ -184,7 +185,11 @@ private:
 	intptr_t m_formant_first = 0;
 	intptr_t m_formant_count = 0;
 	double m_formant_step = 0;
-	bool m_formants_valid = false; // the tracks cover the current viewport
+	bool m_formants_valid = false; // the tracks cover the current viewport: nothing to estimate
+
+	// Estimates missing frames off the GUI thread. Bumping the generation voids the analysis in progress.
+	class BackgroundTask *m_formant_task = nullptr;
+	quint64 m_formant_generation = 0;
 
 	// The spectrogram with the formant tracks drawn on it (only used while formants are shown).
 	QImage m_display;

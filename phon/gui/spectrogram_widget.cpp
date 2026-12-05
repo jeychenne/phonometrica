@@ -27,7 +27,9 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <phon/third_party/pocketfft-cpp/pocketfft_hdronly.h>
+#include <memory>
 #include <phon/gui/spectrogram_widget.hpp>
+#include <phon/gui/background_task.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -66,12 +68,21 @@ SpectrogramWidget::SpectrogramWidget(TimeModel *model, const Handle<Sound> &soun
 	connect(m_model, &TimeModel::playbackTimeChanged, this, &SpectrogramWidget::onPlaybackChanged);
 	connect(m_model, &TimeModel::playbackCleared, this, &SpectrogramWidget::onPlaybackCleared);
 
+	// Formant tracks are estimated on a worker thread: see updateFormants().
+	m_formant_task = new BackgroundTask(this);
+
 	// Debounce timer: coalesces rapid viewport changes (zoom, scroll, arrow keys)
 	// so the expensive spectrogram FFT computation runs only once after a quiet period.
 	m_debounce_timer = new QTimer(this);
 	m_debounce_timer->setSingleShot(true);
 	m_debounce_timer->setInterval(120); // ms
 	connect(m_debounce_timer, &QTimer::timeout, this, &SpectrogramWidget::onDebounceFired);
+}
+
+SpectrogramWidget::~SpectrogramWidget()
+{
+	// The worker reads the sound, which this widget keeps alive: do not let go of it while it is still at work.
+	m_formant_task->wait();
 }
 
 void SpectrogramWidget::readSettings()
@@ -612,37 +623,53 @@ void SpectrogramWidget::clearFormants()
 	m_formant_first = 0;
 	m_formant_count = 0;
 	m_formant_step = 0;
+	m_formant_generation++; // an analysis in progress was for frames we no longer want
 	m_display_dirty = true;
 }
 
-std::vector<float> SpectrogramWidget::computeFormantFrames(intptr_t k0, intptr_t k1)
+namespace {
+
+// What a formant analysis needs, copied for the worker thread (which must not read the widget).
+struct FormantParams
+{
+	Sound *sound = nullptr;
+	int channel = 0;
+	int nformant = 0;
+	double max_freq = 0;
+	double window_length = 0;
+	int lpc_order = 0;
+	double step = 0;
+};
+
+// Formant frequencies of frames k0 to k1 of the time grid (frame k is at k * step): nformant values per frame, NaN
+// where there is none. Runs on a worker thread.
+std::vector<float> computeFormantFrames(const FormantParams &p, intptr_t k0, intptr_t k1)
 {
 	const float nan = std::numeric_limits<float>::quiet_NaN();
-	std::vector<float> result(size_t(k1 - k0 + 1) * size_t(m_nformant), nan);
+	std::vector<float> result(size_t(k1 - k0 + 1) * size_t(p.nformant), nan);
 
 	std::vector<double> times;
 	times.reserve(size_t(k1 - k0 + 1));
 	for (intptr_t k = k0; k <= k1; k++)
-		times.push_back(double(k) * m_formant_step);
+		times.push_back(double(k) * p.step);
 
 	auto store = [&](size_t i, const std::vector<std::pair<double, double>> &frame) {
-		for (size_t j = 0; j < frame.size() && j < size_t(m_nformant); j++)
+		for (size_t j = 0; j < frame.size() && j < size_t(p.nformant); j++)
 		{
 			double f = frame[j].first;
 			if (std::isfinite(f))
-				result[i * size_t(m_nformant) + j] = float(f);
+				result[i * size_t(p.nformant) + j] = float(f);
 		}
 	};
 
 	// What one frame reads from the sound (analysis window plus the resampler's margins).
-	const double frame_span = 2 * m_formant_window_length + 0.02;
+	const double frame_span = 2 * p.window_length + 0.02;
 
-	if (m_formant_step <= 2 * frame_span)
+	if (p.step <= 2 * frame_span)
 	{
 		// Frames overlap or nearly so: one call for the whole run, so that the signal between the first and the last
 		// frame is resampled once rather than once per frame.
-		auto frames = m_sound->get_formant_frames(m_channel, times, m_formant_max_freq, m_formant_window_length,
-		                                          m_lpc_order);
+		auto frames = p.sound->get_formant_frames(p.channel, times, p.max_freq, p.window_length, p.lpc_order);
 		for (size_t i = 0; i < frames.size(); i++)
 			store(i, frames[i]);
 	}
@@ -653,8 +680,7 @@ std::vector<float> SpectrogramWidget::computeFormantFrames(intptr_t k0, intptr_t
 		for (size_t i = 0; i < times.size(); i++)
 		{
 			one[0] = times[i];
-			auto frames = m_sound->get_formant_frames(m_channel, one, m_formant_max_freq, m_formant_window_length,
-			                                          m_lpc_order);
+			auto frames = p.sound->get_formant_frames(p.channel, one, p.max_freq, p.window_length, p.lpc_order);
 			if (!frames.empty())
 				store(i, frames[0]);
 		}
@@ -663,16 +689,16 @@ std::vector<float> SpectrogramWidget::computeFormantFrames(intptr_t k0, intptr_t
 	return result;
 }
 
+} // anonymous namespace
+
 void SpectrogramWidget::updateFormants()
 {
-	// Whatever happens below, do not try again until the viewport, the size or the settings change.
-	m_formants_valid = true;
-
 	const double window_duration = m_model->windowDuration();
 	const int w = width();
 	if (w <= 0 || m_nformant <= 0 || !(m_formant_time_step > 0))
 	{
 		clearFormants();
+		m_formants_valid = true;
 		return;
 	}
 
@@ -683,22 +709,23 @@ void SpectrogramWidget::updateFormants()
 	while (step < window_duration / w)
 		step *= 2;
 
-	// At least 2 measurements per window.
-	if (window_duration <= 2 * step)
-	{
-		clearFormants();
-		return;
-	}
-
 	// Frames in the window whose analysis window lies inside the file.
 	const double half_window = m_formant_window_length; // the Gaussian window spans twice the nominal length
 	auto k0 = intptr_t(std::ceil(std::max(m_model->windowStart(), half_window) / step));
 	auto k1 = intptr_t(std::floor(std::min(m_model->windowEnd(), m_sound->duration() - half_window) / step));
-	if (k1 < k0)
+
+	// At least 2 measurements per window.
+	if (window_duration <= 2 * step || k1 < k0)
 	{
 		clearFormants();
+		m_formants_valid = true;
 		return;
 	}
+
+	// Frames are estimated on a worker thread, one analysis at a time. While one is in progress the cache is left
+	// alone: it is updated when the analysis returns, and we come back here to see what the view needs by then.
+	if (m_formant_task->busy())
+		return;
 
 	if (step != m_formant_step)
 	{
@@ -706,44 +733,113 @@ void SpectrogramWidget::updateFormants()
 		m_formant_step = step;
 	}
 
-	try
+	// Only keep the frames still in view.
+	const size_t nf = size_t(m_nformant);
+	if (m_formant_count > 0)
 	{
 		const intptr_t c0 = m_formant_first, c1 = m_formant_first + m_formant_count - 1;
-		const size_t nf = size_t(m_nformant);
+		const intptr_t keep0 = std::max(k0, c0), keep1 = std::min(k1, c1);
+		if (keep1 < keep0)
+		{
+			m_formant_freqs.clear();
+			m_formant_count = 0;
+		}
+		else if (keep0 != c0 || keep1 != c1)
+		{
+			m_formant_freqs.erase(m_formant_freqs.begin() + (keep1 - c0 + 1) * intptr_t(nf), m_formant_freqs.end());
+			m_formant_freqs.erase(m_formant_freqs.begin(), m_formant_freqs.begin() + (keep0 - c0) * intptr_t(nf));
+			m_formant_first = keep0;
+			m_formant_count = keep1 - keep0 + 1;
+		}
+	}
 
-		if (m_formant_count == 0 || k1 < c0 || k0 > c1)
-		{
-			// Nothing to keep.
-			m_formant_freqs = computeFormantFrames(k0, k1);
-		}
-		else if (k0 != c0 || k1 != c1)
-		{
-			// Keep the frames still in view and only estimate those that scrolled in.
-			std::vector<float> freqs;
-			freqs.reserve(size_t(k1 - k0 + 1) * nf);
-			if (k0 < c0)
-			{
-				auto left = computeFormantFrames(k0, c0 - 1);
-				freqs.insert(freqs.end(), left.begin(), left.end());
-			}
-			const intptr_t keep0 = std::max(k0, c0), keep1 = std::min(k1, c1);
-			freqs.insert(freqs.end(), m_formant_freqs.begin() + (keep0 - c0) * intptr_t(nf),
-			             m_formant_freqs.begin() + (keep1 - c0 + 1) * intptr_t(nf));
-			if (k1 > c1)
-			{
-				auto right = computeFormantFrames(c1 + 1, k1);
-				freqs.insert(freqs.end(), right.begin(), right.end());
-			}
-			m_formant_freqs = std::move(freqs);
-		}
-		m_formant_first = k0;
-		m_formant_count = k1 - k0 + 1;
-		m_display_dirty = true;
-	}
-	catch (...)
+	// What is missing: the frames that scrolled in on either side, or all of them.
+	struct Job
 	{
-		clearFormants();
+		FormantParams params;
+		quint64 generation = 0;
+		intptr_t left0 = 0, left1 = -1;   // frames to estimate before the cached ones (none if left1 < left0)
+		intptr_t right0 = 0, right1 = -1; // and after them
+		std::vector<float> left, right;
+	};
+	auto job = std::make_shared<Job>();
+
+	if (m_formant_count == 0)
+	{
+		m_formant_first = k0;
+		job->right0 = k0;
+		job->right1 = k1;
 	}
+	else
+	{
+		const intptr_t c0 = m_formant_first, c1 = m_formant_first + m_formant_count - 1;
+		if (k0 < c0)
+		{
+			job->left0 = k0;
+			job->left1 = c0 - 1;
+		}
+		if (k1 > c1)
+		{
+			job->right0 = c1 + 1;
+			job->right1 = k1;
+		}
+	}
+
+	if (job->left1 < job->left0 && job->right1 < job->right0)
+	{
+		// The cache covers the view.
+		m_formants_valid = true;
+		return;
+	}
+
+	job->generation = m_formant_generation;
+	job->params.sound = m_sound.get(); // only read, and kept alive by this widget (see the destructor)
+	job->params.channel = m_channel;
+	job->params.nformant = m_nformant;
+	job->params.max_freq = m_formant_max_freq;
+	job->params.window_length = m_formant_window_length;
+	job->params.lpc_order = m_lpc_order;
+	job->params.step = step;
+
+	m_formant_task->run([job]() {
+		// A run that cannot be analysed stays empty (no formants) rather than being asked for again and again.
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		auto estimate = [&](intptr_t k0, intptr_t k1, std::vector<float> &out) {
+			if (k1 < k0)
+				return;
+			try
+			{
+				out = computeFormantFrames(job->params, k0, k1);
+			}
+			catch (...)
+			{
+				out.assign(size_t(k1 - k0 + 1) * size_t(job->params.nformant), nan);
+			}
+		};
+		estimate(job->left0, job->left1, job->left);
+		estimate(job->right0, job->right1, job->right);
+	}, [this, job]() {
+		// Back on the GUI thread. The cache is as we left it, unless it was cleared in the meantime (other settings,
+		// another step): the frames are then of no use.
+		if (job->generation == m_formant_generation)
+		{
+			if (!job->left.empty())
+			{
+				m_formant_freqs.insert(m_formant_freqs.begin(), job->left.begin(), job->left.end());
+				m_formant_first = job->left0;
+				m_formant_count += job->left1 - job->left0 + 1;
+			}
+			if (!job->right.empty())
+			{
+				m_formant_freqs.insert(m_formant_freqs.end(), job->right.begin(), job->right.end());
+				m_formant_count += job->right1 - job->right0 + 1;
+			}
+			m_display_dirty = true;
+		}
+		// Show them, and see whether the view has moved on in the meantime.
+		m_formants_valid = false;
+		update();
+	});
 }
 
 void SpectrogramWidget::composeDisplay()
@@ -967,8 +1063,8 @@ void SpectrogramWidget::onDebounceFired()
 {
 	// Once the view has settled, replace an image patched by incremental pans with a clean one (this fixes the
 	// normalization seams between strips). An image that already comes from a full computation of the current
-	// viewport is left alone: computing it again would only freeze the interface a second time. Formants are always
-	// up to date with the viewport (see paintEvent), so they need nothing here.
+	// viewport is left alone: computing it again would only freeze the interface a second time. Formants follow
+	// the viewport on their own (see updateFormants), so they need nothing here.
 	if (m_cache_valid && m_cache_clean)
 		return;
 	m_cache_valid = false;

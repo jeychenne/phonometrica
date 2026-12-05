@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 #include <QPainter>
 #include <QMouseEvent>
@@ -31,6 +32,7 @@
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
 
@@ -879,25 +881,68 @@ void LayerWidget::focusNextEvent()
 //  Painting
 // ─────────────────────────────────────────────────
 
-void LayerWidget::paintEvent(QPaintEvent *)
+quint64 LayerWidget::staticSignature() const
 {
-	QPainter painter(this);
-	painter.setRenderHint(QPainter::Antialiasing);
-	int w = width();
-	int h = height();
+	// A hash of everything renderStatic() reads. Comparing it on each paint is much cheaper than drawing, and it
+	// means that no code path which changes the layer has to remember to invalidate the cached image.
+	quint64 hash = 0xcbf29ce484222325ULL;
+	auto mix = [&hash](quint64 v) { hash = (hash ^ v) * 0x100000001b3ULL; hash ^= hash >> 29; };
+	auto mix_time = [&mix](double t) { quint64 bits; std::memcpy(&bits, &t, sizeof bits); mix(bits); };
+
+	mix_time(m_model->windowStart());
+	mix_time(m_model->windowEnd());
+	mix_time(m_dragged_anchor_time);
+	mix_time(m_dropped_anchor_time);
+	mix_time(m_hidden_anchor_time);
+	mix(quint64(m_focused));
+	mix(quint64(m_focused ? m_selected_event : -1));
+
+	for (auto role : {ThemeRole::Surface, ThemeRole::Accent, ThemeRole::Clip, ThemeRole::ClipBorder, ThemeRole::AccentSoft,
+	                  ThemeRole::AccentLine, ThemeRole::Anchor, ThemeRole::Text, ThemeRole::AccentInk, ThemeRole::Ok})
+	{
+		mix(Theme::color(role).rgba());
+	}
+
+	for (auto *ev : m_event_cache)
+	{
+		mix_time(ev->start);
+		mix_time(ev->end);
+		mix(quint64(ev->text.size()));
+		mix(qHashBits(ev->text.data(), size_t(ev->text.size())));
+	}
+
+	return hash;
+}
+
+void LayerWidget::renderStatic()
+{
+	// The part of the layer that only changes with the view or with the annotation: background, intervals, anchors
+	// and labels. It is drawn here once, into an image, and paintEvent() only adds what moves on top of it (the
+	// selection's candidate anchor, the playback position, anchors being placed or dragged from another layer).
+	// Dragging a selection across the view, which repaints every layer at each step, then costs a blit per layer.
+	//
+	// Intervals and anchors are written straight into the image: on a HiDPI screen QPainter builds and rasterizes a
+	// path for each rounded box and each line, which took most of the time spent drawing a layer.
+	const double dpr = devicePixelRatioF();
+	m_static = QImage(size() * dpr, QImage::Format_RGB32);
+	m_static.setDevicePixelRatio(dpr);
+	m_static_font = font();
+	if (m_static.isNull())
+		return;
+
+	const int w = width();
+	const int h = height();
+	const double image_height = m_static.height();
 
 	// Background: the focused layer gets a faint accent tint.
-	painter.fillRect(rect(), Theme::color(ThemeRole::Surface));
+	m_static.fill(Theme::color(ThemeRole::Surface));
 	if (m_focused)
 	{
 		QColor tint = Theme::color(ThemeRole::Accent);
 		tint.setAlphaF(0.04f);
-		painter.fillRect(rect(), tint);
+		QPainter painter(&m_static);
+		painter.fillRect(QRect(0, 0, w, h), tint);
 	}
-
-	// Refresh event cache if needed.
-	if (needsCacheRefresh())
-		updateEventCache();
 
 	const Event *selected = nullptr;
 	if (m_focused && m_selected_event >= 0 && m_selected_event < (int)m_event_cache.size())
@@ -907,6 +952,11 @@ void LayerWidget::paintEvent(QPaintEvent *)
 	// Rounded boxes between their anchors; empty intervals get none unless selected.
 
 	const double inset = std::min(6.0, h / 6.0);
+	const QRgb clip_fill = Theme::color(ThemeRole::Clip).rgba();
+	const QRgb clip_border = Theme::color(ThemeRole::ClipBorder).rgba();
+	const QRgb selected_fill = Theme::color(ThemeRole::AccentSoft).rgba();
+	const QRgb selected_border = Theme::color(ThemeRole::AccentLine).rgba();
+
 	for (auto *ev : m_event_cache)
 	{
 		if (!ev->is_interval())
@@ -921,45 +971,101 @@ void LayerWidget::paintEvent(QPaintEvent *)
 		if (clip.width() < 1)
 			continue;
 
-		painter.setPen(QPen(Theme::color(is_selected ? ThemeRole::AccentLine : ThemeRole::ClipBorder), 1));
-		painter.setBrush(Theme::color(is_selected ? ThemeRole::AccentSoft : ThemeRole::Clip));
-		painter.drawRoundedRect(clip.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+		// A border of one logical pixel, centred on the outline.
+		QRectF box = clip.adjusted(0.5, 0.5, -0.5, -0.5);
+		SignalPainter::drawRoundedBox(m_static, QRectF(box.x() * dpr, box.y() * dpr, box.width() * dpr, box.height() * dpr),
+		                              5 * dpr, is_selected ? selected_fill : clip_fill,
+		                              is_selected ? selected_border : clip_border, 1 * dpr);
 	}
-	painter.setBrush(Qt::NoBrush);
 
-	// ── Anchors and labels ──────────────────────
+	// ── Anchors ─────────────────────────────────
+	// Interval anchors span the layer; instants are drawn as two ticks, leaving room for the label between them.
 
-	const QPen interval_pen(Theme::color(ThemeRole::Anchor), 1.5);
-	const QPen instant_pen(Theme::color(ThemeRole::Anchor), 2);
+	const QRgb anchor_colour = Theme::color(ThemeRole::Anchor).rgba();
+	const int third = h / 3;
+
+	auto drawStaticAnchor = [&](double x, bool is_instant, double width, QRgb colour) {
+		// Lines have square caps: they extend by half their width, which only shows at the inner ends of the ticks.
+		const double cap = width / 2;
+		if (is_instant)
+		{
+			SignalPainter::drawVerticalLine(m_static, x, -cap, third * dpr + cap, width, colour);
+			SignalPainter::drawVerticalLine(m_static, x, 2 * third * dpr - cap, image_height + cap, width, colour);
+		}
+		else
+		{
+			SignalPainter::drawVerticalLine(m_static, x, -cap, image_height + cap, width, colour);
+		}
+	};
+
+	double last_column = -1e300; // device pixel column of the last anchor drawn, to draw one line per column at most
+	bool last_was_instant = false;
+
+	auto anchor = [&](double time, bool is_instant) {
+		// If this anchor is being dragged, draw the drop target instead.
+		if (m_dropped_anchor_time >= 0 && m_dragged_anchor_time == time)
+		{
+			SignalPainter::drawVerticalLine(m_static, timeToX(m_dropped_anchor_time) * dpr, 0, image_height, 3 * dpr,
+			                                Theme::color(ThemeRole::Ok).rgba());
+			return;
+		}
+
+		// Don't draw hidden anchors (being edited on another shared layer).
+		if (time == m_hidden_anchor_time)
+			return;
+
+		// Zoomed out, a layer can have several anchors per pixel: one line per pixel column is all that can show,
+		// and drawing thousands of them is what made a whole file slow to display.
+		const double x = timeToX(time) * dpr;
+		const double column = std::floor(x);
+		if (column == last_column && is_instant == last_was_instant)
+			return;
+		last_column = column;
+		last_was_instant = is_instant;
+
+		drawStaticAnchor(x, is_instant, (is_instant ? 2 : 1.5) * dpr, anchor_colour);
+	};
+
+	double last_time = -1.0;
+
+	for (auto *ev : m_event_cache)
+	{
+		if (ev->start != last_time)
+		{
+			anchor(ev->start, ev->is_instant());
+			if (ev->is_interval())
+				anchor(ev->end, false);
+			last_time = ev->is_instant() ? ev->start : ev->end;
+		}
+		else
+		{
+			anchor(ev->end, false);
+			last_time = ev->end;
+		}
+	}
+
+	// ── Selected instant ────────────────────────
+
+	if (selected && selected->is_instant())
+		drawStaticAnchor(timeToX(selected->start) * dpr, true, 3 * dpr, Theme::color(ThemeRole::AccentLine).rgba());
+
+	// ── Labels ──────────────────────────────────
+
+	QPainter painter(&m_static);
+	painter.setRenderHint(QPainter::Antialiasing);
 	const QColor text_colour = Theme::color(ThemeRole::Text);
 	const QColor selected_text_colour = Theme::color(ThemeRole::AccentInk);
 	const QFont base_font = font();
 	QFont selected_font = base_font;
 	selected_font.setWeight(QFont::DemiBold);
-	double last_time = -1.0;
+	painter.setFont(base_font);
+	painter.setPen(text_colour);
 
 	for (auto *ev : m_event_cache)
 	{
-		painter.setPen(ev->is_instant() ? instant_pen : interval_pen);
+		if (ev->text.empty())
+			continue;
 
-		if (ev->start != last_time)
-		{
-			drawAnchor(painter, ev->start, ev->is_instant());
-			if (ev->is_interval())
-				drawAnchor(painter, ev->end, false);
-			last_time = ev->is_instant() ? ev->start : ev->end;
-		}
-		else
-		{
-			drawAnchor(painter, ev->end, false);
-			last_time = ev->end;
-		}
-
-		// Event text.
-		bool is_selected = (ev == selected);
-		painter.setPen(is_selected ? selected_text_colour : text_colour);
-		painter.setFont(is_selected ? selected_font : base_font);
-		QString label = ev->text;
 		QRectF textRect;
 
 		if (ev->is_instant())
@@ -974,20 +1080,49 @@ void LayerWidget::paintEvent(QPaintEvent *)
 			textRect = QRectF(x1 + 4, 0, x2 - x1 - 8, h);
 		}
 
+		// Laying out a label is the costly part of drawing it: skip those that have no room to show at all.
+		if (!(textRect.width() > 0))
+			continue;
+
+		bool is_selected = (ev == selected);
+		if (is_selected)
+		{
+			painter.setPen(selected_text_colour);
+			painter.setFont(selected_font);
+		}
+
+		QString label = ev->text;
 		painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignHCenter | Qt::TextWordWrap, label);
+
+		if (is_selected)
+		{
+			painter.setPen(text_colour);
+			painter.setFont(base_font);
+		}
 	}
-	painter.setFont(base_font);
+}
 
-	// ── Selected instant ────────────────────────
+void LayerWidget::paintEvent(QPaintEvent *)
+{
+	// Refresh event cache if needed.
+	if (needsCacheRefresh())
+		updateEventCache();
 
-	if (selected && selected->is_instant())
+	// Redraw the static part only if something it shows has changed (see renderStatic).
+	const double dpr = devicePixelRatioF();
+	const quint64 signature = staticSignature();
+	if (m_static.isNull() || signature != m_static_signature || m_static.devicePixelRatio() != dpr
+	    || m_static.size() != size() * dpr || m_static_font != font())
 	{
-		painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), 3));
-		auto x = timeToX(selected->start);
-		int third = h / 3;
-		painter.drawLine(QPointF(x, 0), QPointF(x, third));
-		painter.drawLine(QPointF(x, third * 2), QPointF(x, h));
+		renderStatic();
+		m_static_signature = signature;
 	}
+
+	QPainter painter(this);
+	painter.drawImage(0, 0, m_static);
+	painter.setRenderHint(QPainter::Antialiasing);
+	int w = width();
+	int h = height();
 
 	// ── Selected anchor (about to be deleted) ───
 

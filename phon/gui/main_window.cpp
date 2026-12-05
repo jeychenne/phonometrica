@@ -1306,7 +1306,7 @@ void MainWindow::onCloseAllViews()
 		auto *w = m_viewer->widget(idx);
 		if (handled.contains(w))
 		{
-			m_viewer->removeTab(idx);
+			destroyTab(idx);
 			updateWindowTitle();
 			m_file_manager->refresh();
 		}
@@ -1342,10 +1342,24 @@ bool MainWindow::closeTab(int index)
 		}
 	}
 
-	m_viewer->removeTab(index);
+	destroyTab(index);
 	updateWindowTitle();
 	m_file_manager->refresh();
 	return true;
+}
+
+void MainWindow::destroyTab(int index)
+{
+	// QTabWidget::removeTab() only takes the page out of the tab widget: left at that, a closed view would stay
+	// alive, hidden, until the application exits, along with everything it holds (cached images, analyses, its
+	// handles on the documents it shows).
+	QWidget *page = m_viewer->widget(index);
+	m_viewer->removeTab(index);
+
+	// Deleted once control is back in the event loop rather than on the spot: the request to close a tab may come
+	// from the view itself (a script closing its own tab, for instance), which must not be destroyed under its feet.
+	if (page)
+		page->deleteLater();
 }
 
 bool MainWindow::clearForProjectSwitch()
@@ -1361,7 +1375,7 @@ bool MainWindow::clearForProjectSwitch()
 		if (!panel)
 			continue; // keep non-ViewPanel tabs (Welcome)
 
-		m_viewer->removeTab(i);
+		destroyTab(i);
 	}
 
 	// Clear project-specific state.
@@ -3610,7 +3624,7 @@ void MainWindow::setShellFunctions()
 	rt.add_function("__phon_close_current_view", [this]() {
 		int idx = m_viewer->currentIndex();
 		if (idx >= 0) {
-			m_viewer->removeTab(idx);
+			destroyTab(idx);
 		}
 	});
 

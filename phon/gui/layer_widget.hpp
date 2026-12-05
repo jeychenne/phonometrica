@@ -25,6 +25,8 @@
 #define PHONOMETRICA_LAYER_WIDGET_HPP
 
 #include <vector>
+#include <QFont>
+#include <QImage>
 #include <QWidget>
 #include <phon/application/annotation.hpp>
 #include <phon/gui/time_model.hpp>
@@ -274,6 +276,17 @@ private:
 	bool m_adding_anchor = false;
 	bool m_removing_anchor = false;
 	bool m_sharing_anchors = false;
+
+	// ── Painting cache ───────────────────────────────
+
+	// Background, intervals, anchors and labels, in device pixels: everything that only changes with the view or
+	// the annotation. Redrawn when staticSignature() no longer matches the one it was drawn for.
+	QImage m_static;
+	quint64 m_static_signature = 0;
+	QFont m_static_font;
+
+	quint64 staticSignature() const;
+	void renderStatic();
 
 	// ── Inline editor ────────────────────────────────
 

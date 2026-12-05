@@ -22,10 +22,14 @@
 #include <cmath>
 #include <algorithm>
 #include <QPainter>
-#include <QPainterPath>
 #include <QMouseEvent>
 #include <QWheelEvent>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <span>
 #include <phon/gui/intensity_widget.hpp>
+#include <phon/gui/background_task.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -63,12 +67,14 @@ IntensityWidget::IntensityWidget(TimeModel *model, const Handle<Sound> &sound, i
 	connect(m_model, &TimeModel::playbackTimeChanged, this, &IntensityWidget::onPlaybackChanged);
 	connect(m_model, &TimeModel::playbackCleared, this, &IntensityWidget::onPlaybackCleared);
 
-	// Debounce timer: coalesces rapid viewport changes so the expensive
-	// intensity computation runs only once after a quiet period.
-	m_debounce_timer = new QTimer(this);
-	m_debounce_timer->setSingleShot(true);
-	m_debounce_timer->setInterval(120); // ms
-	connect(m_debounce_timer, &QTimer::timeout, this, &IntensityWidget::onDebounceFired);
+	// The intensity is computed on a worker thread: see requestContour().
+	m_task = new BackgroundTask(this);
+}
+
+IntensityWidget::~IntensityWidget()
+{
+	// The worker reads the sound, which this widget keeps alive: do not let go of it while it is still at work.
+	m_task->wait();
 }
 
 void IntensityWidget::readSettings()
@@ -79,6 +85,9 @@ void IntensityWidget::readSettings()
 	m_time_step = Settings::get_number(category, "time_step");
 	m_min_pitch = Sound::default_intensity_min_pitch();
 
+	// What was computed (or is being computed) with the previous settings is void.
+	m_settings_generation++;
+	m_contour = Contour();
 	m_cache_valid = false;
 }
 
@@ -138,25 +147,93 @@ double IntensityWidget::effectiveTimeStep() const
 	return (m_time_step > 0) ? m_time_step : speech::default_intensity_time_step(m_min_pitch);
 }
 
-Sound::IntensityContour IntensityWidget::computeIntensity()
+IntensityWidget::Range IntensityWidget::viewRange() const
 {
 	auto window_duration = m_model->windowDuration();
 	auto time_step = effectiveTimeStep();
 
 	// At least 2 measurements per window.
 	if (window_duration <= 2 * time_step)
-	{
-		return {}; // too zoomed in
-	}
+		return Range::TooShort;
 
 	// At most 2 measurements per pixel.
 	if (window_duration / time_step > width() * 2)
-	{
-		return {}; // too zoomed out
-	}
+		return Range::TooLong;
 
-	return m_sound->get_intensity_contour(m_channel, m_model->windowStart(), m_model->windowEnd(),
-	                                      m_min_pitch, time_step);
+	return Range::Ok;
+}
+
+void IntensityWidget::requestContour()
+{
+	if (width() <= 0 || viewRange() != Range::Ok)
+		return;
+
+	const double start = m_model->windowStart();
+	const double end = m_model->windowEnd();
+
+	// Nothing to do if we have the contour of this view, or have already asked for it.
+	if (m_contour.valid && m_contour.generation == m_settings_generation && m_contour.start == start
+	    && m_contour.end == end)
+	{
+		return;
+	}
+	if (m_task->busy() && m_requested_generation == m_settings_generation && m_requested_start == start
+	    && m_requested_end == end)
+	{
+		return;
+	}
+	m_requested_start = start;
+	m_requested_end = end;
+	m_requested_generation = m_settings_generation;
+
+	// Everything the worker needs, by value: it must not read the widget, which keeps changing on the GUI thread.
+	// The sound itself is only read, and its samples do not change while a view shows it.
+	struct Job
+	{
+		Sound *sound;
+		int channel;
+		double from, to, min_pitch, time_step;
+		Contour result;
+	};
+	auto job = std::make_shared<Job>();
+	job->sound = m_sound.get();
+	job->channel = m_channel;
+	job->from = start;
+	job->to = end;
+	job->min_pitch = m_min_pitch;
+	job->time_step = effectiveTimeStep();
+	job->result.start = start;
+	job->result.end = end;
+	job->result.generation = m_settings_generation;
+
+	m_task->run([job]() {
+		try
+		{
+			auto contour = job->sound->get_intensity_contour(job->channel, job->from, job->to, job->min_pitch,
+			                                                 job->time_step);
+			job->result.first_time = contour.first_time;
+			job->result.time_step = contour.time_step;
+			job->result.values.assign(contour.values.begin(), contour.values.end());
+		}
+		catch (std::exception &e)
+		{
+			job->result.error = QString::fromUtf8(e.what());
+		}
+		catch (...)
+		{
+			job->result.error = QStringLiteral("?");
+		}
+	}, [this, job]() {
+		// Back on the GUI thread. A result computed with settings that have changed since is of no use.
+		if (job->result.generation == m_settings_generation)
+		{
+			m_contour = std::move(job->result);
+			m_contour.valid = true;
+			m_cache_valid = false;
+		}
+		// Repainting shows the result, and asks for the next one if the view has moved in the meantime.
+		update();
+	});
 }
 
 
@@ -166,68 +243,56 @@ Sound::IntensityContour IntensityWidget::computeIntensity()
 
 void IntensityWidget::rebuildCache()
 {
-	int w = width();
-	int h = height();
-
-	// What the cache is about to show: the debounce timer and paintEvent() compare it with the model.
-	m_cache_start = m_model->windowStart();
-	m_cache_end = m_model->windowEnd();
-	m_cache_has_curve = false;
-
-	m_cache = QPixmap(size() * devicePixelRatioF());
-	m_cache.setDevicePixelRatio(devicePixelRatioF());
+	// The contour we have, drawn for the current viewport. It may have been computed for another one, while that of
+	// this view is on its way: it is then drawn where it now belongs, and the rest of the view stays empty until the
+	// new contour arrives. Drawing needs no analysis and is cheap, so that scrolling, zooming, resizing or changing
+	// the theme never waits for anything.
+	const double dpr = devicePixelRatioF();
+	m_cache = QImage(size() * dpr, QImage::Format_RGB32);
+	m_cache.setDevicePixelRatio(dpr);
+	m_cache_valid = true;
+	if (m_cache.isNull())
+		return;
 	m_cache.fill(Theme::color(ThemeRole::Lane));
 
-	if (w <= 0 || h <= 0) {
-		m_cache_valid = true;
+	if (!m_contour.valid)
+		return;
+
+	if (!m_contour.error.isEmpty())
+	{
+		// A failure is only reported on the view it is about.
+		if (m_contour.start == m_model->windowStart() && m_contour.end == m_model->windowEnd())
+		{
+			QPainter painter(&m_cache);
+			SignalPainter::drawMessage(painter, width(), height(), m_contour.error);
+		}
 		return;
 	}
 
-	QPainter painter(&m_cache);
-	painter.setRenderHint(QPainter::Antialiasing);
+	if (m_contour.values.empty() || !(m_contour.time_step > 0) || !(m_model->windowDuration() > 0))
+		return;
 
-	try
+	// Each value is drawn at the centre of its frame. Frames lie on a grid anchored at time 0, so
+	// they stay put when the view scrolls.
+	std::vector<float> samples(m_contour.values.size());
+	for (size_t i = 0; i < samples.size(); i++)
 	{
-		auto contour = computeIntensity();
-
-		if (contour.values.empty())
-		{
-			// Show a message instead.
-			auto window_duration = m_model->windowDuration();
-			QString msg;
-			if (window_duration <= 2 * effectiveTimeStep())
-				msg = tr("Zoom out to see intensity");
-			else
-				msg = tr("Zoom in to see intensity");
-
-			SignalPainter::drawMessage(painter, w, h, msg);
-		}
-		else
-		{
-			painter.setPen(QPen(Theme::color(ThemeRole::Intensity), 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-			QPainterPath path;
-
-			// Each value is drawn at the centre of its frame. Frames lie on a grid anchored at time 0, so
-			// they stay put when the view scrolls.
-			for (size_t k = 0; k < contour.values.size(); k++)
-			{
-				double t = contour.first_time + double(k) * contour.time_step;
-				QPointF pt(timeToX(t), intensityToY(contour.values[k]));
-				if (k == 0) path.moveTo(pt); else path.lineTo(pt);
-			}
-
-			painter.drawPath(path);
-			m_cache_has_curve = true;
-		}
-	}
-	catch (std::exception &e)
-	{
-		QString msg = QString::fromUtf8(e.what());
-		SignalPainter::drawMessage(painter, w, h, msg);
+		double v = m_contour.values[i];
+		samples[i] = std::isfinite(v) ? float(v) : std::numeric_limits<float>::quiet_NaN();
 	}
 
-	m_cache_valid = true;
-	m_since_compute.start();
+	// Value k of the contour is at time first_time + k * time_step.
+	std::span<const float> channel(samples);
+	const double first_pos = (m_model->windowStart() - m_contour.first_time) / m_contour.time_step;
+	const double per_pixel = m_model->windowDuration() / m_contour.time_step / m_cache.width();
+	TraceRaster raster;
+	raster.reduce(std::span<const std::span<const float>>(&channel, 1), first_pos, per_pixel, m_cache.width());
+
+	// Same scale as intensityToY(), in device pixels.
+	const double height_px = m_cache.height();
+	const double per_unit = -height_px / (m_max_dB - m_min_dB);
+	const double y_at_zero = height_px - m_min_dB * per_unit;
+	raster.draw(m_cache, y_at_zero, per_unit, 1.75 * dpr, Theme::color(ThemeRole::Intensity).rgba());
 }
 
 
@@ -237,33 +302,25 @@ void IntensityWidget::rebuildCache()
 
 void IntensityWidget::paintEvent(QPaintEvent *)
 {
-	if (!m_cache_valid)
-		rebuildCache();
+	// Make sure the contour of this view is on its way. This only hands work to another thread.
+	requestContour();
 
 	QPainter p(this);
-
-	// Draw the cached intensity curve.
-	if (!m_cache.isNull())
-	{
-		if (m_cache_has_curve && !cacheMatchesViewport())
-		{
-			// The view is moving and the curve is only recomputed once it settles (see onViewportChanged): until
-			// then, show the curve we have where it now belongs instead of leaving it behind.
-			double x1 = timeToX(m_cache_start);
-			double x2 = timeToX(m_cache_end);
-			p.fillRect(rect(), Theme::color(ThemeRole::Lane));
-			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-			p.drawPixmap(QRectF(x1, 0, x2 - x1, height()), m_cache, QRectF(m_cache.rect()));
-			p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-		}
-		else
-		{
-			p.drawPixmap(0, 0, m_cache);
-		}
-	}
-
 	int w = width();
 	int h = height();
+
+	const Range range = viewRange();
+	if (range != Range::Ok)
+	{
+		p.fillRect(rect(), Theme::color(ThemeRole::Lane));
+		SignalPainter::drawMessage(p, w, h, range == Range::TooShort ? tr("Zoom out to see intensity") : tr("Zoom in to see intensity"));
+	}
+	else
+	{
+		if (!m_cache_valid || m_cache.devicePixelRatio() != devicePixelRatioF())
+			rebuildCache();
+		p.drawImage(0, 0, m_cache);
+	}
 
 	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
 }
@@ -391,30 +448,8 @@ void IntensityWidget::onViewportChanged(double, double)
 	if (isHidden())
 		return;
 
-	// Leading-edge throttle: recompute immediately on the first change
-	// (e.g. single button click), coalesce subsequent rapid changes.
-	// A change that comes right after a computation is not a first change, even if the timer has already fired:
-	// when computing takes about as long as the timer, each step of a drag would otherwise look like a first one
-	// and be computed in full. Such a change waits for the view to settle; the curve we have follows it meanwhile.
-	const bool just_computed = m_since_compute.isValid() && m_since_compute.elapsed() < m_debounce_timer->interval();
-	if (!m_debounce_timer->isActive() && !just_computed)
-		m_cache_valid = false;
-
-	m_debounce_timer->start();
-	update();
-}
-
-bool IntensityWidget::cacheMatchesViewport() const
-{
-	return m_cache_start == m_model->windowStart() && m_cache_end == m_model->windowEnd();
-}
-
-void IntensityWidget::onDebounceFired()
-{
-	// The view has settled. If the curve was already computed for this viewport (a single step: the leading edge
-	// did the work), computing it again would only freeze the interface a second time.
-	if (m_cache_valid && cacheMatchesViewport())
-		return;
+	// paintEvent() asks for the contour of the new view and, until it is ready, shows the previous one where it
+	// now belongs.
 	m_cache_valid = false;
 	update();
 }
