@@ -54,6 +54,9 @@ struct ToolbarKit
 
 	// Turn a label into a rounded "chip" (e.g. "148 of 412 rows") and insert it before `before` (or at the end).
 	static void addChip(QToolBar *toolbar, QLabel *label, QAction *before = nullptr);
+
+	// Give a label the look of a chip, to place it in a layout (the concordance view's strip).
+	static void styleChip(QLabel *label);
 };
 
 } // namespace phonometrica

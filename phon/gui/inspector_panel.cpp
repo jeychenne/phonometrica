@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -418,25 +419,30 @@ QWidget *InspectorPanel::createSignalPage()
 	auto *spectrogram = new SpectrogramSettingsDialog(page);
 	embedSettingsDialog(spectrogram, this);
 	connect(spectrogram, &SpectrogramSettingsDialog::settingsApplied, this, applied);
-	layout->addWidget(makeSection(tr("Spectrogram"), spectrogram, true));
+	m_signal_sections.append(makeSection(tr("Spectrogram"), spectrogram, true));
+	layout->addWidget(m_signal_sections.last());
 
 	auto *pitch = new PitchSettingsDialog(page);
 	embedSettingsDialog(pitch, this);
 	connect(pitch, &PitchSettingsDialog::settingsApplied, this, applied);
-	layout->addWidget(makeSection(tr("Pitch"), pitch, false));
+	m_signal_sections.append(makeSection(tr("Pitch"), pitch, false));
+	layout->addWidget(m_signal_sections.last());
 
 	auto *formants = new FormantSettingsDialog(page);
 	embedSettingsDialog(formants, this);
 	connect(formants, &FormantSettingsDialog::settingsApplied, this, applied);
-	layout->addWidget(makeSection(tr("Formants"), formants, false));
+	m_signal_sections.append(makeSection(tr("Formants"), formants, false));
+	layout->addWidget(m_signal_sections.last());
 
 	auto *intensity = new IntensitySettingsDialog(page);
 	embedSettingsDialog(intensity, this);
 	connect(intensity, &IntensitySettingsDialog::settingsApplied, this, applied);
-	layout->addWidget(makeSection(tr("Intensity"), intensity, false));
+	m_signal_sections.append(makeSection(tr("Intensity"), intensity, false));
+	layout->addWidget(m_signal_sections.last());
 
 	layout->addStretch();
 	scroll->setWidget(page);
+	m_signal_scroll = scroll;
 	return scroll;
 }
 
@@ -452,6 +458,23 @@ void InspectorPanel::showPage(int page)
 	}
 	m_pages->setCurrentIndex(page);
 	m_tabs->setCurrentIndex(page);
+}
+
+void InspectorPanel::showSignalSettings(int section)
+{
+	m_auto_file = false;
+	showPage(SignalPage);
+	if (section < 0 || section >= m_signal_sections.size())
+		return;
+
+	// Open the section (its header is a checkable button) and bring it into view once the layout has settled.
+	auto *target = m_signal_sections[section];
+	if (auto *header = target->findChild<QToolButton *>(QString(), Qt::FindDirectChildrenOnly))
+		header->setChecked(true);
+	QTimer::singleShot(0, this, [this, target]() {
+		if (m_signal_scroll)
+			m_signal_scroll->verticalScrollBar()->setValue(target->y());
+	});
 }
 
 void InspectorPanel::showFileForSelection()

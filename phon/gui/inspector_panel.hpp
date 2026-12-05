@@ -31,6 +31,7 @@ class QLabel;
 class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
+class QScrollArea;
 class QTimer;
 class QVBoxLayout;
 
@@ -55,6 +56,12 @@ public:
 
 	// Show a tab: 0 = Selection, 1 = File, 2 = Signal.
 	void showPage(int page);
+
+	// Sections of the Signal tab.
+	enum SignalSection { AllSignalSettings = -1, SpectrogramSection = 0, PitchSection, FormantSection, IntensitySection };
+
+	// Show the Signal tab; with a section, open it and scroll to it.
+	void showSignalSettings(int section);
 
 	// A file was picked elsewhere (project tree): show the File tab. If this hides the Selection tab of a sound or
 	// annotation view, the inspector goes back to it as soon as the user works in that view again.
@@ -128,6 +135,10 @@ private:
 	bool m_has_event = false;
 
 	bool m_signal_built = false;
+
+	// Signal tab: its scroll area and its sections, in SignalSection order.
+	QScrollArea *m_signal_scroll = nullptr;
+	QList<QWidget *> m_signal_sections;
 
 	// The File tab was shown because a file was picked in the project tree, not by the user's choice of tab.
 	bool m_auto_file = false;

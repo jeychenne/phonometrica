@@ -39,18 +39,15 @@
 #include <QDialogButtonBox>
 #include <QApplication>
 #include <phon/gui/sound_view.hpp>
+#include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/spectrum_view.hpp>
 #include <phon/application/spectral_moments.hpp>
 #include <phon/gui/time_axis_widget.hpp>
 #include <phon/gui/y_axis_widget.hpp>
 #include <phon/gui/waveform_widget.hpp>
 #include <phon/gui/spectrogram_widget.hpp>
-#include <phon/gui/spectrogram_settings_dialog.hpp>
 #include <phon/gui/intensity_widget.hpp>
-#include <phon/gui/intensity_settings_dialog.hpp>
 #include <phon/gui/pitch_widget.hpp>
-#include <phon/gui/pitch_settings_dialog.hpp>
-#include <phon/gui/formant_settings_dialog.hpp>
 #include <phon/gui/output_panel.hpp>
 #include <phon/gui/wave_bar.hpp>
 #include <phon/gui/time_readout.hpp>
@@ -467,17 +464,24 @@ void SoundView::createToolBar()
 
 	views_menu->addSeparator();
 
-	auto *spectrogram_settings_action = views_menu->addAction(tr("Spectrogram settings..."));
-	connect(spectrogram_settings_action, &QAction::triggered, this, &SoundView::onSpectrogramSettings);
+	// The analysis settings live in the inspector's Signal tab. The menu entry shows it; the palette also finds one
+	// command per section.
+	auto *signal_settings_action = views_menu->addAction(Theme::icon(QStringLiteral(":/icons/sliders-horizontal.svg")),
+	                                                     tr("Signal settings..."));
+	signal_settings_action->setToolTip(tr("Show the spectrogram, pitch, formant and intensity settings in the inspector"));
+	connect(signal_settings_action, &QAction::triggered, this, [this]() {
+		emit signalSettingsRequested(InspectorPanel::AllSignalSettings);
+	});
 
-	auto *formant_settings_action = views_menu->addAction(tr("Formant settings..."));
-	connect(formant_settings_action, &QAction::triggered, this, &SoundView::onFormantSettings);
-
-	auto *pitch_settings_action = views_menu->addAction(tr("Pitch settings..."));
-	connect(pitch_settings_action, &QAction::triggered, this, &SoundView::onPitchSettings);
-
-	auto *intensity_settings_action = views_menu->addAction(tr("Intensity settings..."));
-	connect(intensity_settings_action, &QAction::triggered, this, &SoundView::onIntensitySettings);
+	auto addSectionCommand = [this](const QString &text, int section) {
+		auto *action = new QAction(text, this);
+		connect(action, &QAction::triggered, this, [this, section]() { emit signalSettingsRequested(section); });
+		addAction(action);
+	};
+	addSectionCommand(tr("Spectrogram settings"), InspectorPanel::SpectrogramSection);
+	addSectionCommand(tr("Pitch settings"), InspectorPanel::PitchSection);
+	addSectionCommand(tr("Formant settings"), InspectorPanel::FormantSection);
+	addSectionCommand(tr("Intensity settings"), InspectorPanel::IntensitySection);
 
 	addMenuButton(QStringLiteral(":/icons/display.svg"), tr("Display"),
 	              tr("Choose what to show and how"), views_menu);
@@ -972,29 +976,6 @@ void SoundView::onToggleSpectrogram(bool checked)
 	updatePlotVisibility();
 }
 
-void SoundView::onSpectrogramSettings()
-{
-	if (m_spectrogram_settings_dialog) {
-		m_spectrogram_settings_dialog->show();
-		m_spectrogram_settings_dialog->raise();
-		m_spectrogram_settings_dialog->activateWindow();
-		return;
-	}
-
-	auto *dlg = new SpectrogramSettingsDialog(this);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-
-	connect(dlg, &SpectrogramSettingsDialog::settingsApplied, this, [this]() {
-		for (auto *sg : m_spectrograms) {
-			sg->readSettings();
-			sg->update();
-		}
-	});
-
-	m_spectrogram_settings_dialog = dlg;
-	dlg->show();
-}
-
 void SoundView::onViewSpectralSlice(SpectrumDisplayMode mode)
 {
 	using namespace speech;
@@ -1122,29 +1103,6 @@ void SoundView::onToggleIntensity(bool checked)
 	m_show_intensity = checked;
 	Settings::set_value("sound_plots", "intensity", checked);
 	updatePlotVisibility();
-}
-
-void SoundView::onIntensitySettings()
-{
-	if (m_intensity_settings_dialog) {
-		m_intensity_settings_dialog->show();
-		m_intensity_settings_dialog->raise();
-		m_intensity_settings_dialog->activateWindow();
-		return;
-	}
-
-	auto *dlg = new IntensitySettingsDialog(this);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-
-	connect(dlg, &IntensitySettingsDialog::settingsApplied, this, [this]() {
-		for (auto *iw : m_intensities) {
-			iw->readSettings();
-			iw->update();
-		}
-	});
-
-	m_intensity_settings_dialog = dlg;
-	dlg->show();
 }
 
 void SoundView::onToggleFormants(bool checked)
@@ -1298,65 +1256,11 @@ void SoundView::onVoiceReport()
 		output->appendResult(heading, body);
 }
 
-void SoundView::onFormantSettings()
-{
-	// If a dialog is already open, raise it instead of creating a second one.
-	// This matches the expected UX for a persistent tool palette: one panel
-	// per SoundView, reused across multiple "Formant settings..." invocations.
-	if (m_formant_settings_dialog) {
-		m_formant_settings_dialog->show();
-		m_formant_settings_dialog->raise();
-		m_formant_settings_dialog->activateWindow();
-		return;
-	}
-
-	auto *dlg = new FormantSettingsDialog(this);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-
-	// Each Apply click refreshes the spectrograms. The dialog stays open so
-	// the user can tweak values, observe the effect, and tweak again — the
-	// whole point of the non-modal design. readFormantSettings() re-reads
-	// Settings into the widget's cached members and invalidates the formant
-	// cache; update() triggers the repaint.
-	connect(dlg, &FormantSettingsDialog::settingsApplied, this, [this]() {
-		for (auto *sg : m_spectrograms) {
-			sg->readFormantSettings();
-			sg->update();
-		}
-	});
-
-	m_formant_settings_dialog = dlg;
-	dlg->show();
-}
-
 void SoundView::onTogglePitch(bool checked)
 {
 	m_show_pitch = checked;
 	Settings::set_value("sound_plots", "pitch", checked);
 	updatePlotVisibility();
-}
-
-void SoundView::onPitchSettings()
-{
-	if (m_pitch_settings_dialog) {
-		m_pitch_settings_dialog->show();
-		m_pitch_settings_dialog->raise();
-		m_pitch_settings_dialog->activateWindow();
-		return;
-	}
-
-	auto *dlg = new PitchSettingsDialog(this);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-
-	connect(dlg, &PitchSettingsDialog::settingsApplied, this, [this]() {
-		for (auto *pw : m_pitches) {
-			pw->readSettings();
-			pw->update();
-		}
-	});
-
-	m_pitch_settings_dialog = dlg;
-	dlg->show();
 }
 
 void SoundView::onGoToTime()

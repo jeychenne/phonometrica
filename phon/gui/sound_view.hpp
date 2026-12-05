@@ -50,10 +50,6 @@ class SpectrogramWidget;
 class PitchWidget;
 class IntensityWidget;
 class WaveBar;
-class FormantSettingsDialog;
-class SpectrogramSettingsDialog;
-class PitchSettingsDialog;
-class IntensitySettingsDialog;
 
 class SoundView : public View
 {
@@ -93,6 +89,12 @@ public:
 	void applyAnalysisSettings();
 	TimeModel *timeModel() const { return m_model; }
 	const std::vector<int> &visibleChannels() const { return m_visible_channels; }
+
+signals:
+
+	// The user asked for the analysis settings: show the inspector's Signal tab, at `section` (an
+	// InspectorPanel::SignalSection).
+	void signalSettingsRequested(int section);
 
 protected:
 
@@ -153,15 +155,11 @@ private slots:
 	void onToggleMouseTracking(bool checked);
 	void onToggleWaveform(bool checked);
 	void onToggleSpectrogram(bool checked);
-	void onSpectrogramSettings();
 	void onViewSpectralSlice(SpectrumDisplayMode mode);
 	void onViewSpectralMoments();
 	void onToggleIntensity(bool checked);
-	void onIntensitySettings();
 	void onToggleFormants(bool checked);
-	void onFormantSettings();
 	void onTogglePitch(bool checked);
-	void onPitchSettings();
 	void onToggleGlottalPulses(bool checked);
 	void onVoiceReport();
 	void onSelectWindow();
@@ -282,10 +280,6 @@ private:
 	// auto-null when closed (all four are created with WA_DeleteOnClose).
 	// Re-opening while a dialog is visible raises the existing one instead
 	// of creating a second.
-	QPointer<FormantSettingsDialog>     m_formant_settings_dialog;
-	QPointer<SpectrogramSettingsDialog> m_spectrogram_settings_dialog;
-	QPointer<PitchSettingsDialog>       m_pitch_settings_dialog;
-	QPointer<IntensitySettingsDialog>   m_intensity_settings_dialog;
 };
 
 } // namespace phonometrica

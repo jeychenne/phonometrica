@@ -971,8 +971,12 @@ QToolButton[primary="true"]:disabled {
 QLabel#countChip {
 	background: ${Raised};
 	color: ${Text2};
+	border: 1px solid ${Border};
 	border-radius: 12px;
-	padding: 3px 10px;
+	padding: 2px 10px;
+}
+/* In a toolbar (dataset view), keep some space before the next button. */
+QToolBar QLabel#countChip {
 	margin-right: 6px;
 }
 

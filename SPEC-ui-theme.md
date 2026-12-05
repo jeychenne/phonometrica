@@ -341,8 +341,9 @@ active segment `Raised2`, `Text`, light shadow; idle `Text2`. Built on `QButtonG
   count chip · **Analyze** (primary) · Help.
 - Concordance: Save · Export | small round Play · Stop · Open in annotation · Bookmark | Filter · Clear · Subset |
   Edit ▾ (delete rows, edit match text, rename) · Transform ▾ · Combine ▾ (+ import columns) · **Display ▾** (display
-  settings, with Scales as a submenu) ··· count chip · Analyze · Help. The active-target spin box stays under the
-  toolbar.
+  settings, with Scales as a submenu) ··· Analyze · Help. Under the toolbar, a strip holds the count chip on the
+  left and the active-target spin box on the right. The count chip (`Raised`, 1 px `Border`, fully rounded, mono
+  text) is the same in the dataset toolbar.
 - Save is the first button of every view's toolbar (annotation, dataset, concordance, script).
 
 ### 7.5 Signal views
@@ -486,7 +487,9 @@ The right dock becomes the **Inspector** (it replaces the Information dock) with
 - **Signal** (sound and annotation views): the spectrogram, pitch, formant and intensity settings as collapsible
   sections, applied live to every open view. The existing settings dialogs are hosted in the panel (no window, no
   OK/Cancel/Apply; their Apply runs after each change), so validation and saving stay in one place. The page is built
-  the first time it is shown. The dialogs stay available from the Display menu.
+  the first time it is shown. The view's Display menu no longer opens the dialogs in their own windows: its *Signal
+  settings...* entry shows the inspector (if hidden) on this tab, and the command palette also offers *Spectrogram /
+  Pitch / Formant / Intensity settings*, which open the matching section and scroll to it.
 
 Decided not to do (for now): *Add to dataset* (to revisit: a per-session measurement table) and the F1×F2 vowel
 chart (reference values depend on the language, and formants are also measured in consonants).
@@ -494,7 +497,9 @@ chart (reference values depend on the language, and formants are also measured i
 ### 10.2 Command palette
 
 `Ctrl+K` (`Cmd+K` on macOS), *Window › Command palette...* or the search button at the right of the menu bar opens a
-palette over the window (`CommandPalette`, `phon/gui/command_palette.*`):
+palette over the window (`CommandPalette`, `phon/gui/command_palette.*`). It drops down from the search field,
+aligned with its right edge and kept inside the window; without the field (native menu bar on macOS) it is centred
+near the top:
 
 - **What it searches**: the current view's commands first (toolbar buttons, the entries of its menus such as
   Display, Measure, Edit, and its shortcut-only commands), then every entry of the menu bar (by menu path), then the

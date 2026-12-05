@@ -266,12 +266,26 @@ void CommandPalette::popup(View *view)
 
 void CommandPalette::place()
 {
-	int w = std::min(640, m_window->width() - 80);
+	int w = std::min(640, m_window->width() - 16);
 	int rows = std::clamp(m_list->count(), 1, VISIBLE_ROWS);
 	m_list->setFixedHeight(ROW_HEIGHT * rows + 4);
 	int h = 8 + m_input->sizeHint().height() + 6 + ROW_HEIGHT * rows + 4 + 8;
-	int top = m_window->menuBar()->height() + 48;
-	setGeometry((m_window->width() - w) / 2, top, w, std::min(h, m_window->height() - top - 20));
+
+	// Under the search field of the menu bar, aligned with its right edge (kept inside the window). Without the field
+	// (native menu bar on macOS), centred near the top.
+	auto *field = m_window->findChild<QWidget *>(QStringLiteral("paletteButton"));
+	if (field && field->isVisible())
+	{
+		QRect r(field->mapTo(m_window, QPoint(0, 0)), field->size());
+		int top = r.bottom() + 5;
+		int left = std::clamp(r.right() - w, 8, std::max(8, m_window->width() - w - 8));
+		setGeometry(left, top, w, std::min(h, m_window->height() - top - 20));
+	}
+	else
+	{
+		int top = m_window->menuBar()->height() + 48;
+		setGeometry((m_window->width() - w) / 2, top, w, std::min(h, m_window->height() - top - 20));
+	}
 }
 
 void CommandPalette::addAction(QAction *action, const QString &context, std::vector<QAction *> &seen)

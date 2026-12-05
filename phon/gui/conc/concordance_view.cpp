@@ -515,10 +515,11 @@ void ConcordanceView::setupUi()
 		m_filter_action->setChecked(true);
 	}
 
-	// ── Count label + active target spinner ────────────
+	// ── Strip under the toolbar: match count (a chip) on the left, active target on the right ──
 	auto *info_row = new QHBoxLayout;
 	m_count_label = new QLabel;
-	ToolbarKit::addChip(m_toolbar, m_count_label, analyze_action);
+	ToolbarKit::styleChip(m_count_label);
+	info_row->addWidget(m_count_label);
 	info_row->addStretch();
 
 	info_row->addWidget(new QLabel(tr("Active target:")));

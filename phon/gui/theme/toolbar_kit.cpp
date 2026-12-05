@@ -92,10 +92,15 @@ QToolButton *ToolbarKit::addPrimary(QToolBar *toolbar, QAction *action, const QS
 	return button;
 }
 
-void ToolbarKit::addChip(QToolBar *toolbar, QLabel *label, QAction *before)
+void ToolbarKit::styleChip(QLabel *label)
 {
 	label->setObjectName(QStringLiteral("countChip"));
 	label->setFont(SignalPainter::monoFont(11.5));
+}
+
+void ToolbarKit::addChip(QToolBar *toolbar, QLabel *label, QAction *before)
+{
+	styleChip(label);
 	if (before)
 		toolbar->insertWidget(before, label);
 	else
