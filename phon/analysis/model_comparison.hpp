@@ -71,6 +71,9 @@ struct AnovaResult
 	// Each entry is a human-readable sentence.
 	std::vector<String> warnings;
 
+	// False when the models predict different responses: nothing about them can then be compared.
+	bool same_response = true;
+
 	bool has_warnings() const { return !warnings.empty(); }
 };
 
@@ -146,6 +149,7 @@ struct BayesianCompareResult
 	std::vector<String> warnings;
 	bool has_bayes_factors = false; // true if all models have log_marginal
 	bool has_loo = false;           // true if all models have LOO-IC
+	bool same_response = true;      // false when the models predict different responses
 
 	bool has_warnings() const { return !warnings.empty(); }
 };

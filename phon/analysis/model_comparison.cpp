@@ -140,6 +140,47 @@ bool formulas_nested(const Formula &small, const Formula &large)
 // ANOVA comparison
 // =====================================================================
 
+// The response of a model's formula (the text before '~' if the formula cannot be parsed).
+static String model_response(const Model &m)
+{
+	try
+	{
+		return Formula::parse(m.formula).response;
+	}
+	catch (...)
+	{
+		std::string f(m.formula.data(), (size_t) m.formula.size());
+		auto tilde = f.find('~');
+		std::string lhs = tilde == std::string::npos ? f : f.substr(0, tilde);
+		lhs.erase(lhs.find_last_not_of(" \t") + 1);
+		lhs.erase(0, lhs.find_first_not_of(" \t"));
+		return String(lhs.c_str());
+	}
+}
+
+// Warn (and return false) when the models do not all predict the same response.
+static bool check_same_response(const std::vector<const Model *> &models, std::vector<String> &warnings)
+{
+	auto first = model_response(*models[0]);
+	std::string list = std::string(first.data(), (size_t) first.size());
+	bool same = true;
+	for (size_t i = 1; i < models.size(); i++)
+	{
+		auto r = model_response(*models[i]);
+		if (r != first)
+		{
+			if (same || list.find(std::string(r.data(), (size_t) r.size())) == std::string::npos)
+				list += ", " + std::string(r.data(), (size_t) r.size());
+			same = false;
+		}
+	}
+	if (!same)
+		warnings.push_back(String(("The models predict different responses (" + list + "). Their likelihoods, "
+		                           "information criteria and tests are not comparable: compare only models of the same response.").c_str()));
+	return same;
+}
+
+
 AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels)
 {
@@ -224,6 +265,8 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	// ── Pre-flight checks ────────────────────────────────────────────
 
 	const auto *first = models[order[0]];
+
+	result.same_response = check_same_response(models, result.warnings);
 
 	// Same number of observations?
 	for (size_t i = 1; i < order.size(); i++)
@@ -385,6 +428,8 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	// ── Pre-flight checks ────────────────────────────────────────────
 
 	const auto *first = models[0];
+
+	result.same_response = check_same_response(models, result.warnings);
 
 	// Same number of observations?
 	for (size_t i = 1; i < models.size(); i++)

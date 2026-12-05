@@ -1,0 +1,1201 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 05/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ **********************************************************************************************************************/
+
+#include <algorithm>
+#include <numeric>
+#include <set>
+#include <QCoreApplication>
+#include <QLocale>
+#include <boost/math/distributions/students_t.hpp>
+#include <phon/analysis/formula.hpp>
+#include <phon/analysis/prior.hpp>
+#include <phon/gui/model_report.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
+#include <phon/gui/theme/theme.hpp>
+
+namespace phonometrica {
+
+namespace {
+
+QString tr(const char *text)
+{
+	return QCoreApplication::translate("ModelReport", text);
+}
+
+QString qs(const String &s)
+{
+	return QString::fromUtf8(s.data(), int(s.size()));
+}
+
+// A real minus sign for negative numbers.
+QString withMinus(QString s)
+{
+	if (s.startsWith(QLatin1Char('-')))
+		s.replace(0, 1, QChar(0x2212));
+	return s;
+}
+
+QString num(double v, int decimals)
+{
+	if (!std::isfinite(v))
+		return QStringLiteral("—");
+	static const QLocale english(QLocale::English);
+	return withMinus(english.toString(v, 'f', decimals));
+}
+
+QString integer(intptr_t v)
+{
+	static const QLocale english(QLocale::English);
+	return english.toString(qlonglong(v));
+}
+
+// Decimals for numbers whose largest magnitude is `maxabs`: 712.4, 25.31, 0.512.
+int decimalsFor(double maxabs)
+{
+	if (!(maxabs > 0) || !std::isfinite(maxabs))
+		return 2;
+	int d = 2 - int(std::floor(std::log10(maxabs)));
+	return std::clamp(d, 1, 4);
+}
+
+// p-values in the APA style: "< .001", ".042", ".515".
+QString pText(double p)
+{
+	if (!std::isfinite(p)) return QStringLiteral("—");
+	if (p < 0.001) return QStringLiteral("< .001");
+	// Three decimals, or more when rounding would put p on the other side of .05 (.04997 is not ".050").
+	QString s;
+	for (int d = 3; d <= 6; d++)
+	{
+		s = QString::number(p, 'f', d);
+		if ((p < 0.05) == (s.toDouble() < 0.05)) break;
+	}
+	if (s.startsWith(QLatin1String("0."))) s.remove(0, 1);
+	return s;
+}
+
+// "p < .001" or "p = .515".
+QString pPhrase(double p)
+{
+	QString t = pText(p);
+	return t.startsWith(QLatin1Char('<')) ? QStringLiteral("p ") + t : QStringLiteral("p = ") + t;
+}
+
+QString pdText(double pd)
+{
+	if (!std::isfinite(pd)) return QStringLiteral("—");
+	if (pd >= 0.9995) return QStringLiteral("> 99.9%");
+	return QString::number(pd * 100, 'f', 1) + QLatin1Char('%');
+}
+
+QString response(const stats::Model &m)
+{
+	QString f = qs(m.formula);
+	int i = f.indexOf(QLatin1Char('~'));
+	return i > 0 ? f.left(i).trimmed() : QString();
+}
+
+QString modelKind(const stats::Model &m)
+{
+	const bool mixed = m.has_random_effects();
+	if (m.has_smooth_terms())
+		return mixed ? tr("Generalized additive mixed model") : tr("Generalized additive model");
+	if (m.is_gaussian())
+		return mixed ? tr("Linear mixed model") : tr("Linear model");
+	if (m.is_student())
+		return mixed ? tr("Robust linear mixed model") : tr("Robust linear model");
+	return mixed ? tr("Generalized linear mixed model") : tr("Generalized linear model");
+}
+
+QString outcomeText(const stats::Model &m)
+{
+	if (m.is_gaussian()) return tr("continuous (Gaussian)");
+	if (m.is_student()) return tr("continuous, robust (Student t)");
+	if (m.family == "binomial") return tr("binary (binomial)");
+	if (m.family == "poisson") return tr("count (Poisson)");
+	if (m.is_negbin()) return tr("count (negative binomial)");
+	if (m.is_beta()) return tr("proportion (beta)");
+	return qs(m.family);
+}
+
+QString estimationText(const stats::Model &m)
+{
+	if (m.is_bayesian()) return tr("Bayesian (approximate)");
+	QString label = QString::fromUtf8(m.estimation_label());
+	const QString prefix = QStringLiteral("Frequentist (");
+	if (label.startsWith(prefix) && label.endsWith(QLatin1Char(')')))
+		label = label.mid(prefix.size(), label.size() - prefix.size() - 1);
+	return label;
+}
+
+// The scale of the estimates when the link is not the identity, e.g. "log-odds scale".
+QString scaleText(const stats::Model &m)
+{
+	if (m.link == "identity") return {};
+	if (m.link == "logit") return tr("log-odds scale");
+	if (m.link == "log") return tr("log scale");
+	if (m.link == "probit") return tr("probit scale");
+	return tr("%1 scale").arg(qs(m.link));
+}
+
+QString referenceLevel(const stats::Model &m, const QString &variable)
+{
+	for (intptr_t i = 0; i < m.variable_info.size(); i++)
+	{
+		auto &vi = m.variable_info[i];
+		if (!vi.numeric && !vi.levels.empty() && qs(vi.name) == variable)
+			return qs(vi.levels[0]);
+	}
+	return {};
+}
+
+// "vowel" + "i vs a" for "vowel[i]"; "vowel × context" + "i, coronal" for an interaction.
+struct TermLabel
+{
+	QString main, sub;
+	bool intercept = false;
+};
+
+TermLabel termLabel(const stats::Model &m, const QString &name)
+{
+	TermLabel t;
+	if (name == QLatin1String("Intercept") || name == QLatin1String("(Intercept)"))
+	{
+		t.intercept = true;
+		t.main = tr("Intercept");
+		QStringList refs;
+		for (intptr_t i = 0; i < m.variable_info.size(); i++)
+		{
+			auto &vi = m.variable_info[i];
+			if (!vi.numeric && !vi.levels.empty())
+				refs << qs(vi.name) + QLatin1Char(' ') + qs(vi.levels[0]);
+		}
+		if (!refs.isEmpty())
+			t.sub = tr("at %1").arg(refs.join(QStringLiteral(", ")));
+		return t;
+	}
+
+	// Split on ':' outside brackets (levels may contain colons).
+	QStringList parts;
+	int depth = 0, start = 0;
+	for (int i = 0; i < name.size(); i++)
+	{
+		QChar c = name[i];
+		if (c == QLatin1Char('[') || c == QLatin1Char('(')) depth++;
+		else if (c == QLatin1Char(']') || c == QLatin1Char(')')) depth--;
+		else if (c == QLatin1Char(':') && depth == 0)
+		{
+			parts << name.mid(start, i - start);
+			start = i + 1;
+		}
+	}
+	parts << name.mid(start);
+
+	QStringList names, levels;
+	for (auto &part : parts)
+	{
+		int b = part.indexOf(QLatin1Char('['));
+		if (b > 0 && part.endsWith(QLatin1Char(']')))
+		{
+			names << part.left(b);
+			levels << part.mid(b + 1, part.size() - b - 2);
+		}
+		else
+			names << part;
+	}
+
+	if (parts.size() == 1)
+	{
+		t.main = names.first();
+		if (!levels.isEmpty())
+		{
+			QString ref = referenceLevel(m, names.first());
+			t.sub = ref.isEmpty() ? levels.first() : tr("%1 vs %2").arg(levels.first(), ref);
+		}
+		return t;
+	}
+	t.main = names.join(QStringLiteral(" × "));
+	t.sub = levels.join(QStringLiteral(", "));
+	return t;
+}
+
+// Round tick step: 1, 2 or 5 × 10^k.
+double niceStep(double raw)
+{
+	if (!(raw > 0)) return 1;
+	double e = std::floor(std::log10(raw));
+	double f = raw / std::pow(10, e);
+	double nf = f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10;
+	return nf * std::pow(10, e);
+}
+
+std::vector<double> niceTicks(double lo, double hi)
+{
+	std::vector<double> ticks;
+	double step = niceStep((hi - lo) / 4);
+	for (double v = std::ceil(lo / step) * step; v <= hi + step * 1e-6; v += step)
+		ticks.push_back(std::abs(v) < step * 1e-9 ? 0.0 : v);
+	return ticks;
+}
+
+QColor groupColor(int i)
+{
+	return plotPalette(Theme::isDark()).groups[size_t(i) % 10];
+}
+
+// ── Formulas ───────────────────────────────────────────────────────────────────
+
+struct SplitFormula
+{
+	QString lhs;
+	QStringList terms;
+};
+
+SplitFormula splitFormula(const QString &formula)
+{
+	SplitFormula f;
+	int tilde = formula.indexOf(QLatin1Char('~'));
+	f.lhs = tilde > 0 ? formula.left(tilde).trimmed() : QString();
+	QString rhs = tilde >= 0 ? formula.mid(tilde + 1) : formula;
+	int depth = 0, start = 0;
+	for (int i = 0; i <= rhs.size(); i++)
+	{
+		if (i < rhs.size())
+		{
+			QChar c = rhs[i];
+			if (c == QLatin1Char('(') || c == QLatin1Char('[')) { depth++; continue; }
+			if (c == QLatin1Char(')') || c == QLatin1Char(']')) { depth--; continue; }
+			if (c != QLatin1Char('+') || depth != 0) continue;
+		}
+		QString term = rhs.mid(start, i - start).simplified();
+		if (!term.isEmpty()) f.terms << term;
+		start = i + 1;
+	}
+	return f;
+}
+
+QString normalized(QString term)
+{
+	term.remove(QLatin1Char(' '));
+	return term;
+}
+
+// Terms of `formula` that `reference` does not have.
+QStringList addedTerms(const QString &formula, const QString &reference)
+{
+	auto f = splitFormula(formula), r = splitFormula(reference);
+	std::set<QString> ref;
+	for (auto &t : r.terms) ref.insert(normalized(t));
+	QStringList added;
+	for (auto &t : f.terms)
+		if (!ref.count(normalized(t))) added << t;
+	return added;
+}
+
+// The formula as pieces, the terms not in `reference` highlighted (none if `reference` is empty).
+std::vector<std::pair<QString, bool>> formulaPieces(const QString &formula, const QString &reference)
+{
+	auto f = splitFormula(formula);
+	std::set<QString> ref;
+	if (!reference.isEmpty())
+		for (auto &t : splitFormula(reference).terms) ref.insert(normalized(t));
+	std::vector<std::pair<QString, bool>> pieces;
+	pieces.emplace_back(f.lhs + QStringLiteral(" ~ "), false);
+	for (int i = 0; i < f.terms.size(); i++)
+	{
+		QString sep = i > 0 ? QStringLiteral("+ ") : QString();
+		bool added = !reference.isEmpty() && !ref.count(normalized(f.terms[i]));
+		if (added)
+			pieces.emplace_back(sep + f.terms[i], true);
+		else
+			pieces.emplace_back(sep + f.terms[i] + QLatin1Char(' '), false);
+	}
+	return pieces;
+}
+
+} // namespace
+
+
+QString formulaDifference(const QString &formula, const QString &reference)
+{
+	if (splitFormula(formula).lhs != splitFormula(reference).lhs)
+		return {};
+	QStringList added = addedTerms(formula, reference);
+	return added.isEmpty() ? QString() : QStringLiteral("+ ") + added.join(QStringLiteral(" + "));
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+//  Model summary
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QString &label, const ModelReportOptions &options)
+{
+	std::vector<ReportBlockPtr> blocks;
+	const bool bayes = m.is_bayesian() && !m.posterior_mean.empty();
+	const QString scale = scaleText(m);
+
+	// ── Heading ──
+	QString status;
+	ReportTone status_tone = ReportTone::Good;
+	if (m.niter > 0)
+	{
+		if (m.converged)
+			status = m.niter == 1 ? tr("Converged · 1 iteration") : tr("Converged · %1 iterations").arg(m.niter);
+		else
+		{
+			status = tr("Did not converge");
+			status_tone = ReportTone::Warning;
+		}
+	}
+	blocks.push_back(std::make_unique<TitleBlock>(label, modelKind(m), qs(m.formula), status, status_tone));
+
+	std::vector<ChipsBlock::Chip> chips;
+	chips.push_back({tr("Outcome"), outcomeText(m), tr("Family %1, %2 link").arg(qs(m.family), qs(m.link))});
+	if (m.response_levels.size() == 2)
+		chips.push_back({tr("Predicts"), qs(m.response_levels[1]),
+		                 tr("The model predicts the probability of \"%1\" (rather than \"%2\").")
+		                         .arg(qs(m.response_levels[1]), qs(m.response_levels[0]))});
+	chips.push_back({tr("Estimation"), estimationText(m), QString::fromUtf8(m.estimation_label())});
+	chips.push_back({tr("Observations"), integer(m.nobs), {}});
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+		chips.push_back({qs(m.random_effects[g].group_name), integer(m.random_effects[g].nlevels), tr("Number of levels")});
+	if (m.has_ar())
+		chips.push_back({tr("AR(1)"), QStringLiteral("ρ = ") + num(m.ar.rho, 3), QString::fromStdString(m.ar_summary())});
+	blocks.push_back(std::make_unique<ChipsBlock>(std::move(chips)));
+
+	// ── Warnings ──
+	QStringList warnings;
+	if (m.niter > 0 && !m.converged)
+		warnings << tr("The optimizer stopped after %1 iterations without converging: the estimates may be unreliable.").arg(m.niter);
+	if (!m.well_identified && !m.fit_warning.empty())
+		warnings << qs(m.fit_warning);
+	if (!m.prior_warning.empty())
+		warnings << qs(m.prior_warning);
+	if (!warnings.isEmpty())
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("Interpret with caution"), warnings.join(QStringLiteral("\n\n"))));
+
+	// ── Headline numbers ──
+	std::vector<TilesBlock::Tile> tiles;
+	const QString resp = response(m);
+	const QColor accent = Theme::color(ThemeRole::Accent), pitch = Theme::color(ThemeRole::Pitch);
+	if (m.has_random_effects())
+	{
+		if (std::isfinite(options.r2_marginal))
+			tiles.push_back({tr("Explained by fixed effects"), num(options.r2_marginal, 2), tr("R² marginal"), tr("Nakagawa"),
+			                 tr("Marginal R² (Nakagawa): the share of the variance explained by the fixed effects alone."),
+			                 options.r2_marginal, accent});
+		if (std::isfinite(options.r2_conditional))
+			tiles.push_back({tr("Explained by the whole model"), num(options.r2_conditional, 2), tr("R² conditional"),
+			                 tr("fixed and random effects"),
+			                 tr("Conditional R² (Nakagawa): the share of the variance explained by the fixed and random effects together."),
+			                 options.r2_conditional, pitch});
+	}
+	else if (m.is_gaussian())
+	{
+		tiles.push_back({tr("Variance explained"), num(m.r2, 2), QStringLiteral("R²"), tr("adjusted R² %1").arg(num(m.adj_r2, 2)),
+		                 tr("R²: the share of the variance of %1 explained by the model.").arg(resp), m.r2, accent});
+	}
+	if (m.is_gaussian() && m.rse > 0)
+		tiles.push_back({tr("Typical error"), num(m.rse, decimalsFor(m.rse)), QString(), tr("residual standard deviation"),
+		                 tr("Residual standard deviation, in the units of %1.").arg(resp)});
+	if (m.is_student())
+	{
+		tiles.push_back({tr("Scale"), num(m.sigma, decimalsFor(m.sigma)), QStringLiteral("σ"), tr("of the Student t residuals"), {}});
+		tiles.push_back({tr("Tail heaviness"), num(m.nu, 1), QStringLiteral("ν"), tr("lower: heavier tails"),
+		                 tr("Degrees of freedom of the Student t distribution: the lower, the more weight extreme values lose.")});
+	}
+	if (m.is_negbin())
+		tiles.push_back({tr("Overdispersion"), num(m.theta, 3), QStringLiteral("θ"), tr("smaller: more overdispersed"), {}});
+	if (m.is_beta())
+		tiles.push_back({tr("Precision"), num(m.phi, 2), QStringLiteral("φ"), tr("larger: less variable"), {}});
+	if (bayes)
+	{
+		if (std::isfinite(m.loo_ic))
+			tiles.push_back({tr("LOO-IC"), num(m.loo_ic, 1), QString(), tr("p_LOO %1").arg(num(m.p_loo, 1)),
+			                 tr("Leave-one-out information criterion (PSIS-LOO): lower predicts better.")});
+		if (std::isfinite(m.waic))
+			tiles.push_back({tr("WAIC"), num(m.waic, 1), QString(), tr("p_WAIC %1").arg(num(m.p_waic, 1)),
+			                 tr("Widely applicable information criterion: lower predicts better.")});
+		if (std::isfinite(m.log_marginal))
+			tiles.push_back({tr("Log marginal likelihood"), num(m.log_marginal, 1), QString(), tr("for Bayes factors"), {}});
+	}
+	else
+	{
+		tiles.push_back({QStringLiteral("AIC"), num(m.aic, 1), QString(), QStringLiteral("BIC ") + num(m.bic, 1),
+		                 tr("Akaike information criterion: lower is better when comparing models fitted to the same data.")});
+		tiles.push_back({tr("Log-likelihood"), num(m.loglik, 1), QString(), tr("%1 parameters").arg(m.nparams()), {}});
+	}
+	blocks.push_back(std::make_unique<TilesBlock>(std::move(tiles)));
+
+	// ── Fixed effects ──
+	const intptr_t nf = std::min<intptr_t>(m.nfixed, m.coef_names.size());
+	if (nf > 0)
+	{
+		std::vector<double> est(nf), lo(nf), hi(nf), err(nf);
+		std::vector<bool> sig(nf);
+		double crit = 1.959963985;
+		bool t_dist = !bayes && (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty()));
+		if (t_dist && !m.has_random_effects() && m.df_residual > 0)
+		{
+			boost::math::students_t_distribution<double> dist(double(m.df_residual));
+			crit = boost::math::quantile(dist, 0.975);
+		}
+		double maxabs = 0;
+		for (intptr_t i = 0; i < nf; i++)
+		{
+			if (bayes)
+			{
+				est[i] = i < m.posterior_median.size() ? m.posterior_median[i] : m.posterior_mean[i];
+				err[i] = i < m.posterior_sd.size() ? m.posterior_sd[i] : m.se[i];
+				lo[i] = i < m.ci_lower.size() ? m.ci_lower[i] : est[i];
+				hi[i] = i < m.ci_upper.size() ? m.ci_upper[i] : est[i];
+				sig[i] = i < m.pd.size() && m.pd[i] >= 0.975;
+			}
+			else
+			{
+				est[i] = m.beta[i];
+				err[i] = m.se[i];
+				lo[i] = est[i] - crit * err[i];
+				hi[i] = est[i] + crit * err[i];
+				sig[i] = i < m.p.size() && m.p[i] < 0.05;
+			}
+			if (std::isfinite(est[i])) maxabs = std::max(maxabs, std::abs(est[i]));
+		}
+		const int dec = decimalsFor(maxabs);
+
+		using Col = TableBlock::Column;
+		using K = TableBlock::Kind;
+		const Qt::Alignment right = Qt::AlignRight;
+		std::vector<Col> cols;
+		cols.push_back({tr("Term"), 3.0, K::Text});
+		cols.push_back({bayes ? tr("Median") : tr("Estimate"), 1.2, K::Number, right,
+		                bayes ? tr("Posterior median") : tr("Estimated coefficient")});
+		cols.push_back({bayes ? tr("95% CrI") : tr("95% CI"), 2.0, K::Number, right,
+		                bayes ? tr("95% credible interval") : tr("95% confidence interval")});
+		cols.push_back({tr("Effect"), 3.0, K::Forest, Qt::AlignHCenter,
+		                tr("Estimates and intervals on a common axis; the vertical line is zero (no effect).")});
+		cols.push_back({bayes ? tr("SD") : tr("SE"), 1.0, K::Number, right, bayes ? tr("Posterior standard deviation") : tr("Standard error")});
+		if (!bayes)
+			cols.push_back({t_dist ? QStringLiteral("t") : QStringLiteral("z"), 1.0, K::Number, right, tr("Test statistic")});
+		cols.push_back({bayes ? QStringLiteral("pd") : QStringLiteral("p"), 1.1, K::Chip, right,
+		                bayes ? tr("Probability of direction: the posterior probability that the effect has the sign of its median. "
+		                           "97.5% corresponds to a two-sided p of .05.")
+		                      : tr("p-value of the test that the coefficient is zero")});
+
+		std::vector<TableBlock::Row> rows;
+		double axis_lo = 0, axis_hi = 0;
+		bool any_effect = false;
+		for (intptr_t i = 0; i < nf; i++)
+		{
+			auto label_ = termLabel(m, qs(m.coef_names[i]));
+			const ReportTone tone = sig[i] ? ReportTone::Strong : ReportTone::Dim;
+			const ReportTone sec = sig[i] ? ReportTone::Normal : ReportTone::Dim;
+			TableBlock::Row row;
+			TableBlock::Cell term;
+			term.text = label_.main;
+			term.sub = label_.sub;
+			term.tip = qs(m.coef_names[i]);
+			row.push_back(term);
+			TableBlock::Cell e;
+			e.text = num(est[i], dec);
+			e.tone = tone;
+			e.tip = QString::number(est[i], 'g', 10);
+			row.push_back(e);
+			TableBlock::Cell ci;
+			ci.text = num(lo[i], dec) + QStringLiteral(" – ") + num(hi[i], dec);
+			ci.tone = sec;
+			row.push_back(ci);
+			TableBlock::Cell forest;
+			if (label_.intercept)
+				forest.text = tr("baseline");
+			else if (std::isfinite(lo[i]) && std::isfinite(hi[i]))
+			{
+				forest.has_mark = true;
+				forest.estimate = est[i];
+				forest.lower = lo[i];
+				forest.upper = hi[i];
+				forest.filled = sig[i];
+				axis_lo = any_effect ? std::min(axis_lo, lo[i]) : std::min(0.0, lo[i]);
+				axis_hi = any_effect ? std::max(axis_hi, hi[i]) : std::max(0.0, hi[i]);
+				any_effect = true;
+			}
+			row.push_back(forest);
+			TableBlock::Cell se;
+			se.text = num(err[i], dec);
+			se.tone = sec;
+			row.push_back(se);
+			if (!bayes)
+			{
+				TableBlock::Cell st;
+				st.text = i < m.stat.size() ? num(m.stat[i], 2) : QString();
+				st.tone = sec;
+				row.push_back(st);
+			}
+			TableBlock::Cell pc;
+			if (bayes)
+			{
+				double pd = i < m.pd.size() ? m.pd[i] : std::nan("");
+				pc.text = pdText(pd);
+				pc.tip = QStringLiteral("pd = ") + QString::number(pd, 'f', 5);
+			}
+			else
+			{
+				double p = i < m.p.size() ? m.p[i] : std::nan("");
+				pc.text = pText(p);
+				pc.tip = QStringLiteral("p = ") + QString::number(p, 'g', 4);
+			}
+			pc.tone = sig[i] ? ReportTone::Accent : ReportTone::Neutral;
+			row.push_back(pc);
+			rows.push_back(std::move(row));
+		}
+		axis_lo = std::min(axis_lo, 0.0);
+		axis_hi = std::max(axis_hi, 0.0);
+		double span = axis_hi - axis_lo;
+		if (!(span > 0)) span = 1;
+		axis_lo -= span * 0.06;
+		axis_hi += span * 0.06;
+		auto table = std::make_unique<TableBlock>(std::move(cols), std::move(rows));
+		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi));
+
+		QStringList caption;
+		if (!scale.isEmpty())
+			caption << tr("Estimates on the %1").arg(scale);
+		QStringList refs;
+		for (intptr_t i = 0; i < m.variable_info.size(); i++)
+		{
+			auto &vi = m.variable_info[i];
+			if (!vi.numeric && !vi.levels.empty())
+				refs << qs(vi.name) + QLatin1Char(' ') + qs(vi.levels[0]);
+		}
+		if (!refs.isEmpty())
+			caption << tr("reference levels: %1").arg(refs.join(QStringLiteral(", ")));
+		caption << (bayes ? tr("95% credible intervals") : tr("95% confidence intervals"));
+		QString cap = caption.join(QStringLiteral(" · "));
+		if (!cap.isEmpty()) cap[0] = cap[0].toUpper();
+
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::move(table));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Fixed effects"), cap, std::move(children)));
+	}
+
+	// ── Smooth terms ──
+	if (m.has_smooth_terms())
+	{
+		using Col = TableBlock::Column;
+		using K = TableBlock::Kind;
+		std::vector<Col> cols = {
+			{tr("Term"), 3.0, K::Text},
+			{QStringLiteral("edf"), 1.0, K::Number, Qt::AlignRight,
+			 tr("Effective degrees of freedom: 1 is a straight line, higher values a more wiggly curve.")},
+			{tr("Ref. df"), 1.0, K::Number, Qt::AlignRight},
+			{m.is_gaussian() ? QStringLiteral("F") : QStringLiteral("χ²"), 1.0, K::Number, Qt::AlignRight},
+			{QStringLiteral("p"), 1.0, K::Chip, Qt::AlignRight}
+		};
+		std::vector<TableBlock::Row> rows;
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+		{
+			auto &sm = m.smooth_terms[i];
+			QString name = QString::fromLatin1(sm.label_head()) + qs(sm.variable);
+			if (sm.basis == "re")
+				name += sm.by.empty() ? QStringLiteral(", bs=re)") : QStringLiteral("):") + qs(sm.by);
+			else
+				name += QLatin1Char(')');
+			QString sub = (sm.basis != "re" && !sm.by.empty()) ? tr("by %1").arg(qs(sm.by)) : QString();
+			const bool s_sig = sm.p_value < 0.05;
+			const ReportTone sec = s_sig ? ReportTone::Normal : ReportTone::Dim;
+			TableBlock::Row row(5);
+			row[0].text = name;
+			row[0].sub = sub;
+			row[1].text = num(sm.edf, 2);
+			row[1].tone = s_sig ? ReportTone::Strong : ReportTone::Dim;
+			row[2].text = num(sm.ref_df, 2);
+			row[2].tone = sec;
+			row[3].text = num(sm.F_stat, 2);
+			row[3].tone = sec;
+			row[4].text = pText(sm.p_value);
+			row[4].tone = s_sig ? ReportTone::Accent : ReportTone::Neutral;
+			row[4].tip = QStringLiteral("p = ") + QString::number(sm.p_value, 'g', 4);
+			rows.push_back(std::move(row));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Smooth terms"), tr("Approximate significance of the smooth terms"), std::move(children)));
+	}
+
+	// ── Random effects ──
+	if (m.has_random_effects())
+	{
+		bool intercepts_only = true;
+		for (intptr_t g = 0; g < m.random_effects.size(); g++)
+			if (m.random_effects[g].term_names.size() > 1) intercepts_only = false;
+		const bool shares = intercepts_only && m.is_gaussian();
+		double total = m.is_gaussian() ? m.rse * m.rse : 0;
+		for (intptr_t g = 0; g < m.random_effects.size(); g++)
+			for (intptr_t t = 0; t < m.random_effects[g].variance.size(); t++)
+				total += std::max(0.0, m.random_effects[g].variance[t]);
+
+		double maxsd = m.is_gaussian() ? m.rse : 0;
+		for (intptr_t g = 0; g < m.random_effects.size(); g++)
+			for (intptr_t t = 0; t < m.random_effects[g].variance.size(); t++)
+				maxsd = std::max(maxsd, std::sqrt(std::max(0.0, m.random_effects[g].variance[t])));
+		const int sd_dec = decimalsFor(maxsd);
+
+		std::vector<ShareBlock::Item> items;
+		QStringList correlations;
+		int colour = 0;
+		for (intptr_t g = 0; g < m.random_effects.size(); g++)
+		{
+			auto &re = m.random_effects[g];
+			const QString group = qs(re.group_name);
+			for (intptr_t t = 0; t < re.term_names.size(); t++)
+			{
+				double var = t < re.variance.size() ? std::max(0.0, re.variance[t]) : 0.0;
+				double sd = std::sqrt(var);
+				ShareBlock::Item item;
+				QString term = qs(re.term_names[t]);
+				item.name = re.term_names.size() > 1 ? group + QStringLiteral(" · ") + (term == QLatin1String("Intercept") ? tr("intercept") : term) : group;
+				item.detail = t == 0 ? tr("%1 levels").arg(integer(re.nlevels)) : QString();
+				item.color = groupColor(colour++);
+				if (shares && total > 0)
+				{
+					item.share = var / total;
+					item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
+					item.note = tr("of the variance · SD %1").arg(num(sd, sd_dec));
+				}
+				else
+				{
+					item.value = num(sd, sd_dec);
+					item.note = tr("standard deviation");
+				}
+				items.push_back(item);
+
+				// Correlations with the previous terms of the group (random slopes).
+				for (intptr_t s = 0; s < t && !re.cov_chol.empty(); s++)
+				{
+					auto chol = [&](intptr_t r0, intptr_t c0) {
+						intptr_t idx = r0 * (r0 + 1) / 2 + c0;
+						return idx < re.cov_chol.size() ? re.cov_chol[idx] : 0.0;
+					};
+					double cov = 0;
+					for (intptr_t k = 0; k <= s; k++) cov += chol(s, k) * chol(t, k);
+					double var_s = s < re.variance.size() ? re.variance[s] : 0.0;
+					double denom = std::sqrt(std::max(var_s, 1e-30) * std::max(var, 1e-30));
+					correlations << tr("%1: correlation of %2 and %3 = %4")
+					                    .arg(group, qs(re.term_names[s]), term, num(cov / denom, 2));
+				}
+			}
+		}
+		if (m.is_gaussian())
+		{
+			ShareBlock::Item item;
+			item.name = tr("Residual");
+			item.detail = tr("within groups");
+			item.color = Theme::color(ThemeRole::Raised2);
+			if (shares && total > 0)
+			{
+				item.share = m.rse * m.rse / total;
+				item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
+				item.note = tr("of the variance · SD %1").arg(num(m.rse, sd_dec));
+			}
+			else
+			{
+				item.value = num(m.rse, sd_dec);
+				item.note = tr("standard deviation");
+			}
+			items.push_back(item);
+		}
+
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<ShareBlock>(std::move(items), shares));
+		if (!correlations.isEmpty())
+			children.push_back(std::make_unique<MonoTextBlock>(correlations.join(QLatin1Char('\n'))));
+
+		// Per-level values (conditional modes), on request.
+		if (options.show_levels)
+		{
+			for (intptr_t g = 0; g < m.random_effects.size(); g++)
+			{
+				auto &re = m.random_effects[g];
+				intptr_t q = re.term_names.size();
+				if (re.conditional_modes.empty() || q == 0) continue;
+				std::vector<TableBlock::Column> cols;
+				cols.push_back({qs(re.group_name), 2.0, TableBlock::Kind::Text});
+				for (intptr_t t = 0; t < q; t++)
+					cols.push_back({qs(re.term_names[t]), 1.0, TableBlock::Kind::Number, Qt::AlignRight});
+				double maxmode = 0;
+				for (intptr_t k = 0; k < re.conditional_modes.size(); k++)
+					maxmode = std::max(maxmode, std::abs(re.conditional_modes[k]));
+				const int dec = decimalsFor(maxmode);
+				std::vector<TableBlock::Row> rows;
+				const intptr_t shown = std::min<intptr_t>(re.nlevels, 1000);
+				for (intptr_t j = 0; j < shown; j++)
+				{
+					TableBlock::Row row;
+					TableBlock::Cell name;
+					name.text = j < re.level_names.size() ? qs(re.level_names[j]) : QString::number(j + 1);
+					row.push_back(name);
+					for (intptr_t t = 0; t < q; t++)
+					{
+						intptr_t idx = j * q + t;
+						TableBlock::Cell c;
+						c.text = idx < re.conditional_modes.size() ? num(re.conditional_modes[idx], dec) : QString();
+						row.push_back(c);
+					}
+					rows.push_back(std::move(row));
+				}
+				children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+			}
+		}
+
+		QString caption = shares ? tr("Where the variation comes from, once the fixed effects are accounted for")
+		                         : (scale.isEmpty() ? tr("Standard deviations of the random effects")
+		                                            : tr("Standard deviations of the random effects, on the %1").arg(scale));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Random effects"), caption, std::move(children)));
+	}
+
+	// ── Bayesian extras ──
+	if (bayes && !m.hyper_names.empty())
+	{
+		using K = TableBlock::Kind;
+		std::vector<TableBlock::Column> cols = {
+			{tr("Parameter"), 3.0, K::Text}, {tr("Mean"), 1.0, K::Number, Qt::AlignRight},
+			{tr("SD"), 1.0, K::Number, Qt::AlignRight}, {tr("95% CrI"), 2.0, K::Number, Qt::AlignRight}
+		};
+		double maxabs = 0;
+		for (intptr_t i = 0; i < m.hyper_posterior_mean.size(); i++)
+			maxabs = std::max(maxabs, std::abs(m.hyper_posterior_mean[i]));
+		const int dec = decimalsFor(maxabs);
+		std::vector<TableBlock::Row> rows;
+		for (intptr_t i = 0; i < m.hyper_names.size(); i++)
+		{
+			auto at = [&](const Array<double> &a) { return i < a.size() ? a[i] : std::nan(""); };
+			TableBlock::Row row(4);
+			row[0].text = qs(m.hyper_names[i]);
+			row[1].text = num(at(m.hyper_posterior_mean), dec);
+			row[1].tone = ReportTone::Strong;
+			row[2].text = num(at(m.hyper_posterior_sd), dec);
+			row[3].text = num(at(m.hyper_ci_lower), dec) + QStringLiteral(" – ") + num(at(m.hyper_ci_upper), dec);
+			rows.push_back(std::move(row));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Hyperparameters"), tr("Posterior summaries of the variance components and dispersion"),
+		                                             std::move(children)));
+	}
+	if (m.is_bayesian())
+	{
+		auto priors = QString::fromStdString(stats::format_prior_summary(m.priors, m.family)).trimmed();
+		if (!priors.isEmpty())
+		{
+			std::vector<ReportBlockPtr> children;
+			children.push_back(std::make_unique<MonoTextBlock>(priors));
+			blocks.push_back(std::make_unique<CardBlock>(tr("Priors"), QString(), std::move(children)));
+		}
+	}
+
+	return blocks;
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+//  Frequentist comparison
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+namespace {
+
+// Title and chips shared by both comparisons.
+void addComparisonHeading(std::vector<ReportBlockPtr> &blocks, const std::vector<const stats::Model *> &models,
+                          const std::vector<String> &warnings)
+{
+	bool same_n = true;
+	for (auto *m : models)
+		if (m->nobs != models.front()->nobs) same_n = false;
+	QString subtitle = same_n ? tr("%1 observations").arg(integer(models.front()->nobs)) : tr("different numbers of observations");
+	blocks.push_back(std::make_unique<TitleBlock>(tr("Comparing %1 models").arg(models.size()), subtitle, QString()));
+	if (!warnings.empty())
+	{
+		QStringList text;
+		for (auto &w : warnings) text << qs(w);
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("Check before interpreting"),
+		                                               text.join(QStringLiteral("\n\n"))));
+	}
+}
+
+std::unique_ptr<ModelCardsBlock> modelCards(const std::vector<int> &order_by_size, const std::vector<const stats::Model *> &models,
+                                            const QStringList &labels, int best, const std::vector<intptr_t> &npar)
+{
+	std::vector<ModelCardsBlock::Card> cards;
+	QString previous;
+	for (int i : order_by_size)
+	{
+		ModelCardsBlock::Card card;
+		card.name = labels[i];
+		card.meta = npar[i] == 1 ? tr("1 parameter") : tr("%1 parameters").arg(npar[i]);
+		QString formula = qs(models[i]->formula);
+		card.formula = formulaPieces(formula, previous);
+		card.best = (i == best);
+		previous = formula;
+		cards.push_back(std::move(card));
+	}
+	return std::make_unique<ModelCardsBlock>(std::move(cards));
+}
+
+// Criteria side by side, without differences or verdict (the models are not comparable).
+ReportBlockPtr plainCriteria(const std::vector<int> &order, const QStringList &labels, const std::vector<intptr_t> &npar,
+                             const std::vector<std::pair<QString, std::vector<double>>> &columns)
+{
+	using K = TableBlock::Kind;
+	std::vector<TableBlock::Column> cols = {{tr("Model"), 1.2, K::Text}, {tr("Parameters"), 1.1, K::Number, Qt::AlignRight}};
+	for (auto &c : columns)
+		cols.push_back({c.first, 1.4, K::Number, Qt::AlignRight});
+	std::vector<TableBlock::Row> rows;
+	for (int i : order)
+	{
+		TableBlock::Row row(cols.size());
+		row[0].text = labels[i];
+		row[0].tone = ReportTone::Strong;
+		row[1].text = QString::number(npar[i]);
+		for (size_t c = 0; c < columns.size(); c++)
+			row[c + 2].text = num(columns[c].second[i], 1);
+		rows.push_back(std::move(row));
+	}
+	std::vector<ReportBlockPtr> children;
+	children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+	return std::make_unique<CardBlock>(tr("Information criteria"), tr("Not comparable across these models"), std::move(children));
+}
+
+} // namespace
+
+std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats::Model *> &models, const QStringList &labels,
+                                                  const stats::AnovaResult &result)
+{
+	std::vector<ReportBlockPtr> blocks;
+	const int n = int(result.rows.size());
+	if (n < 2) return blocks;
+	addComparisonHeading(blocks, models, result.warnings);
+
+	// Per model (original index): criteria.
+	std::vector<double> aic(models.size()), bic(models.size()), ll(models.size());
+	std::vector<intptr_t> npar(models.size());
+	std::vector<int> by_size;
+	for (auto &row : result.rows)
+	{
+		aic[row.original_index] = row.aic;
+		bic[row.original_index] = row.bic;
+		ll[row.original_index] = row.loglik;
+		npar[row.original_index] = row.npar;
+		by_size.push_back(row.original_index);
+	}
+	std::vector<int> by_aic = by_size;
+	std::stable_sort(by_aic.begin(), by_aic.end(), [&](int a, int b) { return aic[a] < aic[b]; });
+	const int best = by_aic[0], second = by_aic[1];
+	const int best_bic = *std::min_element(by_size.begin(), by_size.end(), [&](int a, int b) { return bic[a] < bic[b]; });
+	double wsum = 0;
+	std::vector<double> weight(models.size());
+	for (int i : by_size) wsum += (weight[i] = std::exp(-(aic[i] - aic[best]) / 2));
+	for (int i : by_size) weight[i] /= wsum;
+	const double d2 = aic[second] - aic[best];
+	auto pct = [](double w) { return w >= 0.995 ? QStringLiteral("over 99%") : QString::number(std::round(w * 100)) + QLatin1Char('%'); };
+
+	if (!result.same_response)
+	{
+		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
+		blocks.push_back(plainCriteria(by_size, labels, npar, {{tr("logLik"), ll}, {QStringLiteral("AIC"), aic}, {QStringLiteral("BIC"), bic}}));
+		return blocks;
+	}
+
+	// ── Verdict ──
+	if (d2 < 2)
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("No clear winner between %1 and %2").arg(labels[best], labels[second]),
+		        tr("Their AIC values differ by less than 2 (ΔAIC = %1), so the data do not clearly favour either. "
+		           "Prefer the simpler one unless the extra terms matter for your question.").arg(num(d2, 1))));
+	else if (best_bic != best)
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("AIC prefers %1, BIC prefers %2").arg(labels[best], labels[best_bic]),
+		        tr("AIC tends to favour richer models and BIC simpler ones, especially with many observations. "
+		           "%1 carries %2 of the Akaike weight.").arg(labels[best], pct(weight[best]))));
+	else
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Good, tr("%1 is the preferred model").arg(labels[best]),
+		        tr("It has the lowest AIC and BIC and carries %1 of the Akaike weight.").arg(pct(weight[best]))));
+
+	blocks.push_back(modelCards(by_size, models, labels, best, npar));
+
+	// ── Information criteria ──
+	{
+		using K = TableBlock::Kind;
+		std::vector<TableBlock::Column> cols = {
+			{tr("Model"), 1.2, K::Text},
+			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight},
+			{tr("logLik"), 1.4, K::Number, Qt::AlignRight},
+			{QStringLiteral("AIC"), 1.4, K::Number, Qt::AlignRight, tr("Akaike information criterion: lower is better")},
+			{QStringLiteral("ΔAIC"), 2.4, K::Bar, Qt::AlignLeft, tr("Distance from the best model; above 2, the difference is usually considered meaningful")},
+			{tr("Weight"), 1.9, K::Bar, Qt::AlignLeft, tr("Akaike weight: the probability that the model is the best of those compared")},
+			{QStringLiteral("BIC"), 1.4, K::Number, Qt::AlignRight, tr("Bayesian information criterion: penalizes extra parameters more than AIC")},
+			{QStringLiteral("ΔBIC"), 1.0, K::Number, Qt::AlignRight}
+		};
+		double maxd = 0;
+		for (int i : by_aic) maxd = std::max(maxd, aic[i] - aic[best]);
+		const double bic_best = bic[best_bic];
+		const QColor accent = Theme::color(ThemeRole::Accent), ok = Theme::color(ThemeRole::Ok);
+		std::vector<TableBlock::Row> rows;
+		for (int i : by_aic)
+		{
+			const bool is_best = i == best;
+			TableBlock::Row row(8);
+			row[0].text = labels[i];
+			row[0].tone = ReportTone::Strong;
+			row[1].text = QString::number(npar[i]);
+			row[2].text = num(ll[i], 1);
+			row[3].text = num(aic[i], 1);
+			row[3].tone = is_best ? ReportTone::Strong : ReportTone::Normal;
+			if (is_best)
+			{
+				row[4].sub = tr("best");
+				row[4].tone = ReportTone::Good;
+			}
+			else
+			{
+				row[4].bar = maxd > 0 ? (aic[i] - aic[best]) / maxd : 0;
+				row[4].bar_color = accent;
+				row[4].text = num(aic[i] - aic[best], 1);
+			}
+			row[5].bar = weight[i];
+			row[5].bar_color = ok;
+			row[5].text = weight[i] < 0.005 ? QStringLiteral("< .01") : weight[i] >= 0.995 ? QStringLiteral("> .99") : num(weight[i], 2);
+			row[5].tone = is_best ? ReportTone::Good : ReportTone::Normal;
+			row[6].text = num(bic[i], 1);
+			row[6].tone = i == best_bic ? ReportTone::Strong : ReportTone::Normal;
+			row[7].text = num(bic[i] - bic_best, 1);
+			rows.push_back(std::move(row));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Information criteria"),
+		        tr("Lower is better · the weight is the probability that the model is the best of those compared"), std::move(children)));
+	}
+
+	// ── Likelihood-ratio tests ──
+	if (!result.pairs.empty())
+	{
+		std::vector<StepsBlock::Step> steps;
+		for (auto &pair : result.pairs)
+		{
+			int a = result.rows[pair.index_a].original_index, b = result.rows[pair.index_b].original_index;
+			StepsBlock::Step st;
+			st.from = labels[a];
+			st.to = labels[b];
+			QStringList added = addedTerms(qs(models[b]->formula), qs(models[a]->formula));
+			st.added = added.isEmpty() ? tr("other terms") : QStringLiteral("+ ") + added.join(QStringLiteral(" + "));
+
+			bool nested = true;
+			try
+			{
+				auto fa = stats::Formula::parse(models[a]->formula);
+				auto fb = stats::Formula::parse(models[b]->formula);
+				nested = stats::formulas_nested(fa, fb);
+			}
+			catch (...)
+			{
+			}
+
+			if (pair.df_diff <= 0 || !std::isfinite(pair.chisq))
+			{
+				st.stat = tr("same number of parameters");
+				st.verdict = tr("Compare with AIC");
+				st.tone = ReportTone::Neutral;
+			}
+			else
+			{
+				st.stat = QStringLiteral("χ²(%1) = %2,  %3").arg(pair.df_diff).arg(num(pair.chisq, 1), pPhrase(pair.p_value));
+				st.tip = tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3")
+				                 .arg(QString::number(pair.chisq, 'f', 4)).arg(pair.df_diff).arg(QString::number(pair.p_value, 'g', 4));
+				if (!nested)
+				{
+					st.verdict = tr("Not nested: use AIC");
+					st.tone = ReportTone::Warning;
+				}
+				else if (pair.p_value < 0.05)
+				{
+					st.verdict = tr("Improves the fit");
+					st.tone = ReportTone::Good;
+				}
+				else
+				{
+					st.verdict = tr("No significant improvement");
+					st.tone = ReportTone::Neutral;
+				}
+			}
+			steps.push_back(std::move(st));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<StepsBlock>(std::move(steps)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("What each addition brings"),
+		        tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"), std::move(children)));
+	}
+
+	return blocks;
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+//  Bayesian comparison
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<const stats::Model *> &models,
+                                                          const QStringList &labels,
+                                                          const stats::BayesianCompareResult &result)
+{
+	std::vector<ReportBlockPtr> blocks;
+	const int n = int(result.rows.size());
+	if (n < 2) return blocks;
+	addComparisonHeading(blocks, models, result.warnings);
+
+	const bool use_loo = result.has_loo;
+	const QString ic_name = use_loo ? QStringLiteral("LOO-IC") : QStringLiteral("WAIC");
+	std::vector<double> ic(models.size()), waic(models.size()), loo(models.size()), lml(models.size());
+	std::vector<intptr_t> npar(models.size());
+	std::vector<int> order;
+	for (auto &row : result.rows)
+	{
+		int i = row.original_index;
+		waic[i] = row.waic;
+		loo[i] = row.loo_ic;
+		ic[i] = use_loo ? row.loo_ic : row.waic;
+		lml[i] = row.log_marginal;
+		npar[i] = row.npar;
+		order.push_back(i);
+	}
+	std::vector<int> by_size = order;
+	std::stable_sort(by_size.begin(), by_size.end(), [&](int a, int b) { return npar[a] < npar[b]; });
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return ic[a] < ic[b]; });
+	const int best = order[0];
+
+	if (!result.same_response)
+	{
+		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
+		blocks.push_back(plainCriteria(by_size, labels, npar, {{QStringLiteral("LOO-IC"), loo}, {QStringLiteral("WAIC"), waic}}));
+		return blocks;
+	}
+
+	// Difference from the best model and its standard error, from the pairwise comparisons.
+	std::vector<double> delta(models.size(), 0), se(models.size(), std::nan(""));
+	for (auto &pair : result.pairs)
+	{
+		int a = result.rows[pair.index_a].original_index, b = result.rows[pair.index_b].original_index;
+		double d = use_loo ? pair.delta_loo : pair.delta_waic;  // IC_a − IC_b
+		double s = use_loo ? pair.se_loo_diff : pair.se_diff;
+		if (a == best) { delta[b] = -d; se[b] = s; }
+		else if (b == best) { delta[a] = d; se[a] = s; }
+	}
+	for (int i : order) if (i != best && !(delta[i] > 0)) delta[i] = ic[i] - ic[best];
+
+	// ── Verdict ──
+	const int second = order[1];
+	const bool clear = std::isfinite(se[second]) ? delta[second] > 2 * se[second] : delta[second] > 4;
+	QString diff = std::isfinite(se[second]) ? QStringLiteral("Δ%1 = %2 ± %3").arg(ic_name, num(delta[second], 1), num(se[second], 1))
+	                                          : QStringLiteral("Δ%1 = %2").arg(ic_name, num(delta[second], 1));
+	if (clear)
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Good, tr("%1 predicts best").arg(labels[best]),
+		        tr("It has the lowest %1. The next model, %2, is worse by more than two standard errors (%3).")
+		                .arg(ic_name, labels[second], diff)));
+	else
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("No clear winner between %1 and %2").arg(labels[best], labels[second]),
+		        tr("The difference in %1 is within two standard errors (%2), so the data do not clearly favour either.")
+		                .arg(ic_name, diff)));
+
+	blocks.push_back(modelCards(by_size, models, labels, best, npar));
+
+	// ── Criteria ──
+	{
+		using K = TableBlock::Kind;
+		std::vector<TableBlock::Column> cols = {
+			{tr("Model"), 1.2, K::Text},
+			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight},
+			{QStringLiteral("Δ") + ic_name, 2.4, K::Bar, Qt::AlignLeft, tr("Distance from the best model")},
+			{QStringLiteral("SE"), 1.0, K::Number, Qt::AlignRight, tr("Standard error of the difference")},
+			{QStringLiteral("LOO-IC"), 1.4, K::Number, Qt::AlignRight, tr("Leave-one-out information criterion (PSIS-LOO)")},
+			{QStringLiteral("WAIC"), 1.4, K::Number, Qt::AlignRight, tr("Widely applicable information criterion")}
+		};
+		if (result.has_bayes_factors)
+			cols.push_back({tr("log BF"), 1.2, K::Number, Qt::AlignRight, tr("Log Bayes factor of the best model against this one")});
+		double maxd = 0;
+		for (int i : order) maxd = std::max(maxd, delta[i]);
+		const QColor accent = Theme::color(ThemeRole::Accent);
+		std::vector<TableBlock::Row> rows;
+		for (int i : order)
+		{
+			TableBlock::Row row(cols.size());
+			row[0].text = labels[i];
+			row[0].tone = ReportTone::Strong;
+			row[1].text = QString::number(npar[i]);
+			if (i == best)
+			{
+				row[2].sub = tr("best");
+				row[2].tone = ReportTone::Good;
+			}
+			else
+			{
+				row[2].bar = maxd > 0 ? delta[i] / maxd : 0;
+				row[2].bar_color = accent;
+				row[2].text = num(delta[i], 1);
+				row[3].text = num(se[i], 1);
+			}
+			row[4].text = num(loo[i], 1);
+			row[4].tone = use_loo && i == best ? ReportTone::Strong : ReportTone::Normal;
+			row[5].text = num(waic[i], 1);
+			row[5].tone = !use_loo && i == best ? ReportTone::Strong : ReportTone::Normal;
+			if (result.has_bayes_factors)
+				row[6].text = i == best ? QString() : num(lml[best] - lml[i], 1);
+			rows.push_back(std::move(row));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Predictive accuracy"),
+		        tr("Lower is better · differences within two standard errors are not meaningful"), std::move(children)));
+	}
+
+	// ── Pareto k ──
+	std::vector<ChipsBlock::Chip> pareto;
+	for (int i : by_size)
+	{
+		auto &k = models[i]->pareto_k;
+		if (k.empty()) continue;
+		int ok = 0, bad = 0;
+		for (intptr_t j = 0; j < k.size(); j++)
+		{
+			if (k[j] >= 0.7) bad++;
+			else if (k[j] >= 0.5) ok++;
+		}
+		QString value = bad > 0 ? tr("%1 observations with k > 0.7").arg(bad)
+		                        : ok > 0 ? tr("reliable (%1 with k 0.5–0.7)").arg(ok) : tr("all k < 0.5");
+		pareto.push_back({labels[i], value, tr("Pareto k diagnostic of PSIS-LOO: above 0.7, LOO-IC may be unreliable (consider WAIC).")});
+	}
+	if (!pareto.empty())
+	{
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<ChipsBlock>(std::move(pareto)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children)));
+	}
+
+	return blocks;
+}
+
+} // namespace phonometrica

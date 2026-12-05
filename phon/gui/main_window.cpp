@@ -2609,7 +2609,7 @@ void MainWindow::onAnalyzeData()
 
 	auto analysis = Handle<Analysis>::make(nullptr, std::move(dt));
 	auto *view = new AnalysisView(std::move(analysis));
-	view->setActiveTab(0); // Summary
+	view->setActiveTab(AnalysisView::Page::Summary);
 	addViewTab(view);
 	statusBar()->showMessage(tr("Analyze data"), 2000);
 }
@@ -2662,7 +2662,7 @@ void MainWindow::onVisualizeData()
 
 	auto analysis = Handle<Analysis>::make(nullptr, std::move(dt));
 	auto *view = new AnalysisView(std::move(analysis));
-	view->setActiveTab(3); // EDA
+	view->setActiveTab(AnalysisView::Page::Exploration);
 	addViewTab(view);
 	statusBar()->showMessage(tr("Visualize data"), 2000);
 }

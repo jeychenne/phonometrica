@@ -91,9 +91,14 @@ void PhonStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opti
 		if (qobject_cast<const QAbstractItemView *>(widget) || qobject_cast<const QTabBar *>(widget))
 			return;
 
+		// Only when the focus came from the keyboard (like CSS's :focus-visible): a click gives focus too, and a ring
+		// then would only be noise.
+		if (!(option->state & State_KeyboardFocusChange))
+			return;
+
 		// Elsewhere keyboard focus must stay visible: a thin accent ring. The style asks for it around the text
 		// (option->rect), where it would cover the label: buttons get it along their outer edge instead, check boxes
-		// and radio buttons a little outside their text.
+		// and radio buttons a little outside their text, but inside the widget, whose painting is clipped to it.
 		QRectF rect(option->rect);
 		qreal radius = 5;
 		bool is_check = qobject_cast<const QCheckBox *>(widget) || qobject_cast<const QRadioButton *>(widget);
@@ -105,6 +110,8 @@ void PhonStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opti
 		else
 		{
 			rect.adjust(-2, -1, 2, 1);
+			if (widget)
+				rect = rect.intersected(QRectF(widget->rect()).adjusted(0.75, 0.75, -0.75, -0.75));
 		}
 
 		painter->save();

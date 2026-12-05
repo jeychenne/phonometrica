@@ -529,6 +529,55 @@ QTabWidget#viewer QToolBar {
 	background: ${Surface};
 }
 
+/* The analysis view's result tabs: pills, like the Tools panel's (after the viewer's rules, which would otherwise win). */
+QTabWidget#resultTabs::tab-bar {
+	left: 10px;
+}
+QTabWidget#resultTabs > QTabBar::tab {
+	background: transparent;
+	color: ${Text2};
+	border: none;
+	border-radius: 6px;
+	padding: 4px 12px;
+	margin: 8px 2px 8px 0;
+	min-height: 18px;
+	font-weight: 500;
+}
+QTabWidget#resultTabs > QTabBar::tab:selected {
+	background: ${Raised2};
+	color: ${Text};
+}
+QTabWidget#resultTabs > QTabBar::tab:hover:!selected {
+	background: ${Raised};
+	color: ${Text};
+}
+QTabWidget#resultTabs::pane {
+	border: none;
+	border-top: 1px solid ${Border};
+	top: 0;
+}
+
+/* A tool button drawn like a push button, beside one (e.g. the "⋯" menu next to Compare). */
+QToolButton[framed="true"] {
+	background: ${Raised};
+	border: 1px solid ${Border};
+	border-radius: 7px;
+	padding: 5px 7px;
+}
+QToolButton[framed="true"]:hover {
+	background: ${Raised2};
+}
+QToolButton[framed="true"]::menu-indicator {
+	image: none;
+	width: 0;
+}
+
+/* The analysis view's model builder: a strip on the chrome colour above the results. */
+QWidget#modelBuilder {
+	background: ${Chrome};
+	border-bottom: 1px solid ${Border};
+}
+
 /* ---- Dock title bars and the Tools panel tabs ------------------------------------------------------------------- */
 
 QWidget#dockTitleBar {

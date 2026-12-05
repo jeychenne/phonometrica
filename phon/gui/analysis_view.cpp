@@ -69,7 +69,14 @@
 #include <QStyle>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
+#include <QStackedWidget>
+#include <unordered_set>
+#include <functional>
+#include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/model_report.hpp>
+#include <phon/gui/report_view.hpp>
+#include <phon/gui/theme/segmented_control.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -85,9 +92,15 @@ namespace phonometrica {
 
 // =====================================================================
 // Delegate that draws a small check mark on the right side of list items.
-// The check mark is shown when Qt::UserRole + 1 data is true.
 // =====================================================================
 
+// Item data of the Columns list.
+constexpr int ColumnInFormulaRole = Qt::UserRole + 1;   // bool: the column is used in the formula
+constexpr int ColumnNumericRole = Qt::UserRole + 2;     // bool: numeric column
+constexpr int ColumnDetailRole = Qt::UserRole + 3;      // QString: "numeric", "12 levels"
+
+// A column: its type ("#" numeric, "Aa" categorical), its name, a detail (number of levels) and a check mark when it
+// is in the formula.
 class ColumnCheckDelegate : public QStyledItemDelegate
 {
 public:
@@ -95,25 +108,148 @@ public:
 	explicit ColumnCheckDelegate(const QIcon &icon, QObject *parent = nullptr)
 		: QStyledItemDelegate(parent), m_icon(icon) { }
 
+	QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+	{
+		QSize size = QStyledItemDelegate::sizeHint(option, index);
+		size.setHeight(std::max(size.height(), 28));
+		return size;
+	}
+
 	void paint(QPainter *painter, const QStyleOptionViewItem &option,
 	           const QModelIndex &index) const override
 	{
-		QStyledItemDelegate::paint(painter, option, index);
+		// Selection and hover backgrounds from the style, without the text.
+		QStyleOptionViewItem opt(option);
+		initStyleOption(&opt, index);
+		const QString name = opt.text;
+		opt.text.clear();
+		const QWidget *widget = opt.widget;
+		(widget ? widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
 
-		if (!index.data(Qt::UserRole + 1).toBool()) return;
+		painter->save();
+		painter->setRenderHint(QPainter::Antialiasing);
+		const QRect rect = option.rect;
+		int x = rect.left() + 6;
 
-		int size = 14;
-		int margin = 4;
-		QRect rect = option.rect;
-		QRect icon_rect(rect.right() - size - margin,
-		                rect.top() + (rect.height() - size) / 2,
-		                size, size);
-		m_icon.paint(painter, icon_rect);
+		// Type glyph.
+		if (index.data(ColumnDetailRole).isValid())
+		{
+			const bool numeric = index.data(ColumnNumericRole).toBool();
+			QRectF glyph(x, rect.center().y() - 8.5, 24, 17);
+			painter->setPen(Qt::NoPen);
+			painter->setBrush(Theme::color(ThemeRole::Raised2));
+			painter->drawRoundedRect(glyph, 4, 4);
+			painter->setFont(SignalPainter::monoFont(10.5));
+			painter->setPen(Theme::color(numeric ? ThemeRole::Pitch : ThemeRole::AccentInk));
+			painter->drawText(glyph, Qt::AlignCenter, numeric ? QStringLiteral("#") : QStringLiteral("Aa"));
+			x += 32;
+		}
+
+		// Check mark at the right when the column is in the formula, then the detail before it.
+		int right = rect.right() - 6;
+		if (index.data(ColumnInFormulaRole).toBool())
+		{
+			const int size = 14;
+			m_icon.paint(painter, QRect(right - size, rect.top() + (rect.height() - size) / 2, size, size));
+			right -= size + 8;
+		}
+		QString detail = index.data(ColumnDetailRole).toString();
+		QFont small = option.font;
+		small.setPixelSize(11);
+		QFontMetrics sfm(small);
+		int detail_w = detail.isEmpty() ? 0 : sfm.horizontalAdvance(detail);
+		QFontMetrics fm(option.font);
+		int name_w = fm.horizontalAdvance(name);
+		if (detail_w > 0 && x + name_w + 12 + detail_w <= right)
+		{
+			painter->setFont(small);
+			painter->setPen(Theme::color(ThemeRole::Text3));
+			painter->drawText(QRect(right - detail_w, rect.top(), detail_w, rect.height()), Qt::AlignVCenter | Qt::AlignRight, detail);
+			right -= detail_w + 12;
+		}
+		painter->setFont(option.font);
+		painter->setPen(Theme::color(ThemeRole::Text));
+		painter->drawText(QRect(x, rect.top(), right - x, rect.height()), Qt::AlignVCenter | Qt::AlignLeft,
+		                  fm.elidedText(name, Qt::ElideRight, right - x));
+		painter->restore();
 	}
 
 private:
 
 	QIcon m_icon;
+};
+
+// A model as a card: name, the terms it adds to the previous model, its formula and a summary line.
+struct ModelCardInfo
+{
+	QString name, added, formula, meta;
+};
+
+class ModelCardDelegate : public QStyledItemDelegate
+{
+public:
+
+	ModelCardDelegate(std::function<ModelCardInfo(int)> info, QObject *parent) :
+		QStyledItemDelegate(parent), m_info(std::move(info)) { }
+
+	QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+	{
+		return {120, 74};  // the card takes the list's width; its texts are elided
+	}
+
+	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+	{
+		ModelCardInfo info = m_info(index.row());
+		painter->save();
+		painter->setRenderHint(QPainter::Antialiasing);
+		const bool selected = option.state & QStyle::State_Selected;
+		const bool hover = option.state & QStyle::State_MouseOver;
+		QRectF card = QRectF(option.rect).adjusted(4.5, 3.5, -4.5, -3.5);
+		painter->setPen(QPen(Theme::color(selected ? ThemeRole::BorderStrong : ThemeRole::Border), 1));
+		if (selected || hover)
+			painter->setBrush(Theme::color(selected ? ThemeRole::Raised2 : ThemeRole::Raised));
+		else
+			painter->setBrush(Qt::NoBrush);
+		painter->drawRoundedRect(card, 8, 8);
+
+		const int x = int(card.left()) + 10, w = int(card.width()) - 20;
+		int y = int(card.top()) + 8;
+		QFont bold = option.font;
+		bold.setWeight(QFont::DemiBold);
+		QFontMetrics bfm(bold);
+		painter->setFont(bold);
+		painter->setPen(Theme::color(ThemeRole::Text));
+		QString name = bfm.elidedText(info.name, Qt::ElideRight, w);
+		painter->drawText(QRect(x, y, w, bfm.height()), Qt::AlignLeft | Qt::AlignVCenter, name);
+		if (!info.added.isEmpty())
+		{
+			int ax = x + bfm.horizontalAdvance(name) + 8;
+			QFont mono = SignalPainter::monoFont(11);
+			QFontMetrics mfm(mono);
+			painter->setFont(mono);
+			painter->setPen(Theme::color(ThemeRole::AccentInk));
+			painter->drawText(QRect(ax, y, x + w - ax, bfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+			                  mfm.elidedText(info.added, Qt::ElideRight, x + w - ax));
+		}
+		y += bfm.height() + 3;
+		QFont mono = SignalPainter::monoFont(11);
+		QFontMetrics mfm(mono);
+		painter->setFont(mono);
+		painter->setPen(Theme::color(ThemeRole::Text2));
+		painter->drawText(QRect(x, y, w, mfm.height()), Qt::AlignLeft | Qt::AlignVCenter, mfm.elidedText(info.formula, Qt::ElideRight, w));
+		y += mfm.height() + 3;
+		QFont small = option.font;
+		small.setPixelSize(11);
+		QFontMetrics sfm(small);
+		painter->setFont(small);
+		painter->setPen(Theme::color(ThemeRole::Text3));
+		painter->drawText(QRect(x, y, w, sfm.height()), Qt::AlignLeft | Qt::AlignVCenter, sfm.elidedText(info.meta, Qt::ElideRight, w));
+		painter->restore();
+	}
+
+private:
+
+	std::function<ModelCardInfo(int)> m_info;
 };
 
 AnalysisView::AnalysisView(Handle<Analysis> analysis, QWidget *parent) :
@@ -163,10 +299,15 @@ bool AnalysisView::isModified() const
 	return m_analysis->modified();
 }
 
-void AnalysisView::setActiveTab(int index)
+void AnalysisView::setActiveTab(Page page)
 {
-	if (m_right_tabs && index >= 0 && index < m_right_tabs->count())
-		m_right_tabs->setCurrentIndex(index);
+	if (!m_right_tabs) return;
+	switch (page)
+	{
+		case Page::Summary: m_right_tabs->setCurrentWidget(m_summary_tab); break;
+		case Page::Comparison: m_right_tabs->setCurrentWidget(m_comparison_tab); break;
+		case Page::Exploration: m_right_tabs->setCurrentWidget(m_eda_tab); break;
+	}
 }
 
 bool AnalysisView::save()
@@ -224,22 +365,127 @@ void AnalysisView::discardChanges()
 void AnalysisView::setupUi()
 {
 	auto *main_layout = new QVBoxLayout(this);
-	main_layout->setContentsMargins(4, 4, 4, 4);
-	main_layout->setSpacing(4);
+	main_layout->setContentsMargins(0, 0, 0, 0);
+	main_layout->setSpacing(0);
 
-	// ── Top bar ─────────────────────────────────────────────────────
+	// ── Model builder ───────────────────────────────────────────────
+	// A strip on the chrome colour above the results (QWidget#modelBuilder): the formula and the fitting choices, each
+	// with a small caption above it, then the priors and AR(1) panels when they apply.
+
+	// The view's toolbar (like every view's) holds what concerns the whole analysis: save it, export it to R, help.
+	// What concerns a result is next to it (Copy and Save as in the Summary and Comparison tabs), and what concerns a
+	// model is in the "⋯" menu of the Models list.
+	auto *view_toolbar = new QToolBar;
+	ToolbarKit::setupViewToolbar(view_toolbar);
+	auto *save_action = view_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save analysis"));
+	save_action->setToolTip(tr("Save analysis (Ctrl+S)"));
+	connect(save_action, &QAction::triggered, this, [this]() { save(); });
+	ToolbarKit::addGap(view_toolbar);
+	m_export_r_action = new QAction(Theme::icon(QStringLiteral(":/icons/external-link.svg")), tr("Export to R…"), this);
+	m_export_r_action->setEnabled(false);
+	ToolbarKit::addTextToggle(view_toolbar, m_export_r_action);
+	ToolbarKit::addSpacer(view_toolbar);
+	auto *help_action = view_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), tr("Help"));
+	help_action->setToolTip(tr("Open documentation for the Analysis view"));
+	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(QStringLiteral("analysis"), this); });
+	main_layout->addWidget(view_toolbar);
+
+	m_add_to_data_action = new QAction(Theme::icon(QStringLiteral(":/icons/import-columns.svg")), tr("Add to data…"), this);
+	m_add_to_data_action->setToolTip(tr("Append fitted values, residuals, or scaled residuals from the selected model "
+	                                    "as new columns on the source data"));
+	m_add_to_data_action->setEnabled(false);
+
+	// Copy ▾ and Save as ▾ for a result: the summary of the selected model, or the comparison.
+	auto add_output_menus = [this](QToolBar *bar, bool summary) {
+		auto report = [this, summary]() { return summary ? m_summary_report : m_comparison_report; };
+		auto text = [this, summary]() { return summary ? m_summary->toPlainText() : m_comparison_text->toPlainText(); };
+
+		auto *copy_menu = new QMenu(this);
+		auto *copy_text = copy_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text"));
+		auto *copy_image = copy_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image"));
+		connect(copy_text, &QAction::triggered, this, [text]() {
+			QString t = text();
+			if (!t.isEmpty()) QApplication::clipboard()->setText(t);
+		});
+		connect(copy_image, &QAction::triggered, this, [this, report]() {
+			auto *r = report();
+			QImage image = r->render(r->viewport()->width(), devicePixelRatioF());
+			if (!image.isNull()) QApplication::clipboard()->setImage(image);
+		});
+		ToolbarKit::addMenuButton(bar, QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
+		                          summary ? tr("Copy the summary of the selected model") : tr("Copy the comparison"), copy_menu);
+
+		auto *save_menu = new QMenu(this);
+		auto *save_text = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text…"));
+		QAction *save_latex = summary ? save_menu->addAction(Theme::icon(QStringLiteral(":/icons/tex.svg")), tr("As LaTeX table…")) : nullptr;
+		auto *save_image = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image (PNG)…"));
+		if (summary)
+		{
+			connect(save_text, &QAction::triggered, this, &AnalysisView::onSaveSummaryText);
+			connect(save_latex, &QAction::triggered, this, &AnalysisView::onSaveSummaryLatex);
+		}
+		else
+		{
+			connect(save_text, &QAction::triggered, this, [this, text]() {
+				QString t = text();
+				if (t.isEmpty()) return;
+				QString path = getSaveFileName(this, tr("Save comparison"), tr("Text file (*.txt)"));
+				if (path.isEmpty()) return;
+				QFile file(path);
+				if (file.open(QIODevice::WriteOnly | QIODevice::Text))
+					file.write(t.toUtf8());
+			});
+		}
+		connect(save_image, &QAction::triggered, this, [this, report, summary]() {
+			QString path = getSaveFileName(this, summary ? tr("Save summary as image") : tr("Save comparison as image"),
+			                               tr("PNG image (*.png)"), summary ? QStringLiteral("summary.png") : QStringLiteral("comparison.png"));
+			if (path.isEmpty()) return;
+			auto *r = report();
+			r->render(r->viewport()->width(), 2.0).save(path, "PNG");
+		});
+		ToolbarKit::addMenuButton(bar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
+		                          summary ? tr("Save the summary of the selected model to a file") : tr("Save the comparison to a file"),
+		                          save_menu);
+
+		for (auto *menu : {copy_menu, save_menu})
+		{
+			connect(menu, &QMenu::aboutToShow, this, [menu, text]() {
+				bool available = !text().isEmpty();
+				for (auto *action : menu->actions()) action->setEnabled(available);
+			});
+		}
+	};
+
+	auto *builder = new QWidget;
+	builder->setObjectName(QStringLiteral("modelBuilder"));
+	builder->setAttribute(Qt::WA_StyledBackground, true);
+	auto *builder_layout = new QVBoxLayout(builder);
+	builder_layout->setContentsMargins(16, 12, 16, 12);
+	builder_layout->setSpacing(8);
+	main_layout->addWidget(builder);
 
 	auto *top_bar = new QHBoxLayout;
-	top_bar->setSpacing(6);
+	top_bar->setSpacing(12);
 
-	top_bar->addWidget(new QLabel(tr("Formula:")));
+	// A field with its caption above it.
+	auto captioned = [](const QString &caption, QWidget *field) {
+		auto *box = new QWidget;
+		auto *layout = new QVBoxLayout(box);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(5);
+		auto *label = new QLabel(caption);
+		Theme::makeSectionLabel(label);
+		label->setBuddy(field);
+		layout->addWidget(label);
+		layout->addWidget(field);
+		return box;
+	};
 
 	m_formula_edit = new QLineEdit;
 	m_formula_edit->setPlaceholderText(tr("e.g. F1 ~ vowel + context"));
 	m_formula_edit->setClearButtonEnabled(true);
-	top_bar->addWidget(m_formula_edit, 1);
-
-	top_bar->addWidget(new QLabel(tr("Outcome:")));
+	m_formula_edit->setFont(SignalPainter::monoFont(13));
+	top_bar->addWidget(captioned(tr("Formula"), m_formula_edit), 1);
 
 	m_family_combo = new QComboBox;
 	m_family_combo->addItem(tr("Continuous"), QStringLiteral("gaussian"));
@@ -255,9 +501,7 @@ void AnalysisView::setupUi()
 	m_family_combo->setItemData(4, tr("Negative binomial family, log link — for count data with extra variability"), Qt::ToolTipRole);
 	m_family_combo->setItemData(5, tr("Beta family, logit link — for proportions strictly between 0 and 1"), Qt::ToolTipRole);
 	m_family_combo->setCurrentIndex(0);
-	top_bar->addWidget(m_family_combo);
-
-	top_bar->addWidget(new QLabel(tr("Estimation:")));
+	top_bar->addWidget(captioned(tr("Outcome"), m_family_combo));
 
 	m_estimation_combo = new QComboBox;
 	m_estimation_combo->addItem(tr("Frequentist"), QStringLiteral("frequentist"));
@@ -276,11 +520,23 @@ void AnalysisView::setupUi()
 	} catch (...) {}
 	m_estimation_combo->setCurrentIndex(est_idx);
 
-	top_bar->addWidget(m_estimation_combo);
+	// Shown as a segmented control; the (hidden) combo box keeps the state the rest of the view reads and sets.
+	auto *estimation = new SegmentedControl;
+	estimation->addSegment(QIcon(), tr("Frequentist"), m_estimation_combo->itemData(0, Qt::ToolTipRole).toString());
+	estimation->addSegment(QIcon(), tr("Bayesian"), m_estimation_combo->itemData(1, Qt::ToolTipRole).toString());
+	estimation->setCurrentIndex(est_idx);
+	connect(estimation, &SegmentedControl::currentIndexChanged, m_estimation_combo, &QComboBox::setCurrentIndex);
+	connect(m_estimation_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), estimation,
+	        [estimation](int index) { estimation->setCurrentIndex(index); });
+	m_estimation_combo->setVisible(false);
+	auto *estimation_box = captioned(tr("Estimation"), estimation);
+	estimation_box->layout()->addWidget(m_estimation_combo);
+	top_bar->addWidget(estimation_box);
 
-	m_fit_button = new QPushButton(tr("Fit"));
+	m_fit_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/play-filled.svg"), ThemeRole::OnAccent), tr("Fit"));
 	m_fit_button->setDefault(true);
-	top_bar->addWidget(m_fit_button);
+	m_fit_button->setToolTip(tr("Fit the model of the formula"));
+	top_bar->addWidget(m_fit_button, 0, Qt::AlignBottom);
 
 	// ── Fitting options popup ────────────────────────────────────
 	m_options_button = new QToolButton;
@@ -378,16 +634,10 @@ void AnalysisView::setupUi()
 		Settings::set_value("statistics", "max_iterations", intptr_t(val));
 	});
 
-	top_bar->addWidget(m_options_button);
+	top_bar->addWidget(m_options_button, 0, Qt::AlignBottom);
 
-	auto *help_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), QString());
-	help_button->setFlat(true);
-	help_button->setFixedSize(24, 24);
-	help_button->setIconSize(QSize(16, 16));
-	help_button->setToolTip(tr("Open documentation for the Analysis view"));
-	top_bar->addWidget(help_button);
 
-	main_layout->addLayout(top_bar);
+	builder_layout->addLayout(top_bar);
 
 	// ── Bayesian prior panel (collapsible, hidden by default) ───
 
@@ -410,7 +660,7 @@ void AnalysisView::setupUi()
 	auto *prior_header_widget = new QWidget;
 	prior_header_widget->setLayout(prior_header);
 	prior_header_widget->setVisible(false);
-	main_layout->addWidget(prior_header_widget);
+	builder_layout->addWidget(prior_header_widget);
 
 	m_prior_panel = new QWidget;
 	m_prior_panel->setVisible(false);
@@ -555,7 +805,7 @@ void AnalysisView::setupUi()
 	// Column stretch: let column 2 (details) expand.
 	prior_grid->setColumnStretch(2, 1);
 
-	main_layout->addWidget(m_prior_panel);
+	builder_layout->addWidget(m_prior_panel);
 
 	// ── AR(1) residuals panel (collapsible, Gaussian GAMs only) ──
 	//
@@ -586,7 +836,7 @@ void AnalysisView::setupUi()
 	m_ar_header = new QWidget;
 	m_ar_header->setLayout(ar_header);
 	m_ar_header->setVisible(false);
-	main_layout->addWidget(m_ar_header);
+	builder_layout->addWidget(m_ar_header);
 
 	m_ar_panel = new QWidget;
 	m_ar_panel->setVisible(false);
@@ -636,7 +886,7 @@ void AnalysisView::setupUi()
 	ar_grid->addWidget(right_label(tr("Time column:")), 2, 0);
 	ar_grid->addWidget(m_ar_time_combo, 2, 1);
 	ar_grid->setColumnStretch(4, 1);
-	main_layout->addWidget(m_ar_panel);
+	builder_layout->addWidget(m_ar_panel);
 
 	connect(m_ar_toggle, &QToolButton::toggled, this, [this](bool checked) {
 		m_ar_toggle->setArrowType(checked ? Qt::DownArrow : Qt::RightArrow);
@@ -713,48 +963,72 @@ void AnalysisView::setupUi()
 	left_layout->setContentsMargins(0, 0, 0, 0);
 	left_layout->setSpacing(4);
 
-	auto *col_group = new QGroupBox(tr("Columns"));
-	auto *col_layout = new QVBoxLayout(col_group);
-	col_layout->setContentsMargins(4, 4, 4, 4);
+	// A section of the left panel: a small-capital heading, a hint on its right, then the content.
+	auto section = [](const QString &title) {
+		auto *box = new QWidget;
+		auto *layout = new QVBoxLayout(box);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(4);
+		auto *header = new QHBoxLayout;
+		header->setContentsMargins(8, 6, 8, 2);
+		auto *label = new QLabel(title);
+		Theme::makeSectionLabel(label);
+		header->addWidget(label);
+		header->addStretch();
+		layout->addLayout(header);
+		return std::make_pair(box, layout);
+	};
+
+	auto [col_group, col_layout] = section(tr("Columns"));
 	m_column_list = new QListWidget;
 	m_column_list->setToolTip(tr("Double-click to add to formula; right-click for options"));
 	m_column_list->setContextMenuPolicy(Qt::CustomContextMenu);
 	m_column_list->setItemDelegate(new ColumnCheckDelegate(m_check_icon, m_column_list));
+	m_column_list->setFrameShape(QFrame::NoFrame);
 	col_layout->addWidget(m_column_list);
 	left_layout->addWidget(col_group, 1);
 
-	auto *model_group = new QGroupBox(tr("Models"));
-	auto *model_layout = new QVBoxLayout(model_group);
-	model_layout->setContentsMargins(4, 4, 4, 4);
+	auto [model_group, model_layout] = section(tr("Models"));
 	m_model_list = new QListWidget;
 	m_model_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+	m_model_list->setFrameShape(QFrame::NoFrame);
+	m_model_list->setMouseTracking(true);
+	m_model_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_model_list->setItemDelegate(new ModelCardDelegate([this](int row) { return modelCardInfo(row); }, m_model_list));
 	m_model_list->setToolTip(tr("Select two or more models, then click Compare for pairwise tests"));
 	model_layout->addWidget(m_model_list);
 
+	// Under the cards: Compare, and the other model commands in a "⋯" menu.
 	auto *model_buttons = new QHBoxLayout;
-	m_delete_button = new QPushButton(tr("Delete"));
-	m_delete_button->setEnabled(false);
-	model_buttons->addWidget(m_delete_button);
-	m_compare_button = new QPushButton(tr("Compare"));
+	model_buttons->setContentsMargins(6, 4, 6, 8);
+	model_buttons->setSpacing(6);
+	m_compare_button = new QPushButton(tr("Compare…"));
+	m_compare_button->setToolTip(tr("Compare the selected models (all of them when fewer than two are selected)"));
 	m_compare_button->setEnabled(false);
-	model_buttons->addWidget(m_compare_button);
+	model_buttons->addWidget(m_compare_button, 1);
+	m_delete_action = new QAction(tr("Delete"), this);
+	m_delete_action->setEnabled(false);
+	auto *rename_action = new QAction(tr("Rename…"), this);
+	connect(rename_action, &QAction::triggered, this, [this]() {
+		if (auto *item = m_model_list->currentItem())
+			onRenameModel(item);
+	});
+	auto *more_menu = new QMenu(this);
+	more_menu->addAction(rename_action);
+	more_menu->addAction(m_delete_action);
+	more_menu->addSeparator();
+	more_menu->addAction(m_add_to_data_action);
+	connect(more_menu, &QMenu::aboutToShow, this, [this, rename_action]() {
+		rename_action->setEnabled(m_model_list->currentItem() != nullptr);
+	});
+	auto *more = new QToolButton;
+	more->setIcon(Theme::icon(QStringLiteral(":/icons/ellipsis.svg")));
+	more->setToolTip(tr("Rename, delete, add the model's values to the data"));
+	more->setPopupMode(QToolButton::InstantPopup);
+	more->setMenu(more_menu);
+	more->setProperty("framed", true);
+	model_buttons->addWidget(more);
 	model_layout->addLayout(model_buttons);
-
-	// "Add to data…" gets its own full-width row: sharing the row with
-	// Delete/Compare in a panel capped at 280px squeezes it below the width
-	// its label needs, and macOS elides the text rather than letting the
-	// button grow.
-	m_add_to_data_button = new QPushButton(tr("Add to data…"));
-	m_add_to_data_button->setToolTip(tr("Append fitted values, residuals, or scaled "
-	                                     "residuals from the selected model as new "
-	                                     "columns on the source data"));
-	m_add_to_data_button->setEnabled(false);
-	model_layout->addWidget(m_add_to_data_button);
-
-	// Export to R: all the analysis's models at once (see onExportToR).
-	m_export_r_button = new QPushButton(tr("Export to R…"));
-	m_export_r_button->setEnabled(false);
-	model_layout->addWidget(m_export_r_button);
 
 	// Enable right-click on the model list for Rename / Add to data / Delete.
 	m_model_list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -766,6 +1040,8 @@ void AnalysisView::setupUi()
 
 	// Right panel (tabbed)
 	m_right_tabs = new QTabWidget;
+	m_right_tabs->setObjectName(QStringLiteral("resultTabs"));
+	m_right_tabs->setDocumentMode(true);
 
 	// Summary tab: toolbar + text
 	auto *summary_widget = new QWidget;
@@ -777,26 +1053,81 @@ void AnalysisView::setupUi()
 	summary_toolbar->setIconSize(QSize(16, 16));
 	summary_toolbar->setMovable(false);
 
-	auto *copy_action = summary_toolbar->addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy to clipboard"));
-	auto *save_txt_action = summary_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save as text..."));
-	auto *save_latex_action = summary_toolbar->addAction(Theme::icon(":/icons/tex.svg"), tr("Save as LaTeX table..."));
-
-	summary_toolbar->addSeparator();
+	add_output_menus(summary_toolbar, true);
+	ToolbarKit::addGap(summary_toolbar, 12);
 	m_blup_check = new QCheckBox(tr("Show random effects"));
 	m_blup_check->setToolTip(tr("Show conditional modes (BLUPs) for each level of each grouping factor"));
 	m_blup_check->setEnabled(false);
 	summary_toolbar->addWidget(m_blup_check);
 
+	// Report or R-style text: the same choice for the Summary and Comparison tabs.
+	auto add_mode_switch = [this](QToolBar *toolbar) {
+		auto *spacer = new QWidget;
+		spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+		toolbar->addWidget(spacer);
+		auto *mode = new SegmentedControl;
+		mode->addSegment(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("Report"),
+		                 tr("Show the results as a report: tables, intervals and plots"));
+		mode->addSegment(Theme::icon(QStringLiteral(":/icons/square-terminal.svg")), tr("R-style text"),
+		                 tr("Show the results as plain text, like R's summary()"));
+		connect(mode, &SegmentedControl::currentIndexChanged, this, [this](int index) { setTextMode(index == 1); });
+		toolbar->addWidget(mode);
+		return mode;
+	};
+	m_summary_mode = add_mode_switch(summary_toolbar);
 	summary_layout->addWidget(summary_toolbar);
 
+	m_summary_stack = new QStackedWidget;
+	m_summary_report = new ReportView;
+	m_summary_report->setPlaceholder(tr("Fit a model to see results here."));
+	m_summary_stack->addWidget(m_summary_report);
 	m_summary = new QPlainTextEdit;
 	m_summary->setReadOnly(true);
-	m_summary->setFont(defaultMonoFont());
+	m_summary->setFont(codeFont());
 	m_summary->setPlaceholderText(tr("Fit a model to see results here."));
-	summary_layout->addWidget(m_summary, 1);
+	m_summary_stack->addWidget(m_summary);
+	summary_layout->addWidget(m_summary_stack, 1);
 
+	m_summary_tab = summary_widget;
 	m_right_tabs->addTab(summary_widget, tr("Summary"));
-	m_right_tabs->setTabToolTip(0, tr("Coefficient table and goodness-of-fit statistics for the selected model"));
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Coefficient table and goodness-of-fit statistics for the selected model"));
+
+	// Comparison tab: the last comparison of models (Compare button), as a report or as text.
+	{
+		auto *widget = new QWidget;
+		auto *layout = new QVBoxLayout(widget);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(0);
+		auto *toolbar = new QToolBar;
+		toolbar->setIconSize(QSize(16, 16));
+		toolbar->setMovable(false);
+		add_output_menus(toolbar, false);
+		m_comparison_mode = add_mode_switch(toolbar);
+		layout->addWidget(toolbar);
+
+		m_comparison_stack = new QStackedWidget;
+		m_comparison_report = new ReportView;
+		m_comparison_stack->addWidget(m_comparison_report);
+		m_comparison_text = new QPlainTextEdit;
+		m_comparison_text->setReadOnly(true);
+		m_comparison_text->setFont(codeFont());
+		m_comparison_stack->addWidget(m_comparison_text);
+		layout->addWidget(m_comparison_stack, 1);
+
+		m_comparison_tab = widget;
+		m_right_tabs->addTab(widget, tr("Comparison"));
+		m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Information criteria and tests comparing the selected models"));
+		clearComparison();
+	}
+
+	// Reports bake in the theme's colours: build them again when it changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		if (m_current_model >= 0 && m_current_model < m_analysis->model_count())
+			updateSummaryReport(m_analysis->model(m_current_model));
+		if (!m_comparison_indices.empty())
+			compareModels(m_comparison_indices, false);
+	});
+	try { setTextMode(Settings::get_boolean("analysis", "text_summary")); } catch (...) { setTextMode(false); }
 
 	// Post-hoc tab
 	auto *posthoc_widget = new QWidget;
@@ -871,7 +1202,7 @@ void AnalysisView::setupUi()
 	posthoc_layout->addWidget(contrast_group, 1);
 
 	m_right_tabs->addTab(posthoc_widget, tr("Post-hoc"));
-	m_right_tabs->setTabToolTip(1, tr("Estimated marginal means and pairwise contrasts for categorical factors"));
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Estimated marginal means and pairwise contrasts for categorical factors"));
 
 	auto *diag_widget = new QWidget;
 	auto *diag_layout = new QVBoxLayout(diag_widget);
@@ -961,7 +1292,7 @@ void AnalysisView::setupUi()
 	m_diag_detach.save_svg = [this]() { onExportDiagSVG(); };
 
 	m_right_tabs->addTab(diag_widget, tr("Diagnostics"));
-	m_right_tabs->setTabToolTip(2, tr("Residual plots to check model assumptions"));
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Residual plots to check model assumptions"));
 
 	// ── Effects tab ──────────────────────────────────────────────
 	auto *effects_widget = new QWidget;
@@ -1096,7 +1427,7 @@ void AnalysisView::setupUi()
 	m_effects_detach.save_svg = [this]() { onExportEffectsSVG(); };
 
 	m_right_tabs->addTab(effects_widget, tr("Effects"));
-	m_right_tabs->setTabToolTip(3, tr(
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr(
 		"Model-implied effect of a focal predictor with confidence or "
 		"credible intervals. Other categorical predictors held at their "
 		"reference level; other numeric predictors at their observed mean. "
@@ -1443,20 +1774,22 @@ void AnalysisView::setupUi()
 	eda_splitter->setStretchFactor(1, 1);
 	eda_layout->addWidget(eda_splitter, 1);
 
-	m_right_tabs->addTab(eda_widget, tr("EDA"));
-	m_right_tabs->setTabToolTip(3, tr("Exploratory Data Analysis: visualize variables before fitting a model"));
+	m_eda_tab = eda_widget;
+	m_right_tabs->addTab(eda_widget, tr("Explore"));
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Explore the data: visualize variables before fitting a model"));
 
 	splitter->addWidget(m_right_tabs);
 	splitter->setStretchFactor(0, 0);
 	splitter->setStretchFactor(1, 1);
-	main_layout->addWidget(splitter, 1);
+	auto *content = new QWidget;
+	auto *content_layout = new QVBoxLayout(content);
+	content_layout->setContentsMargins(6, 6, 6, 6);
+	content_layout->addWidget(splitter);
+	main_layout->addWidget(content, 1);
 
 	// ── Connections ─────────────────────────────────────────────────
 
 	connect(m_fit_button, &QPushButton::clicked, this, &AnalysisView::onFit);
-	connect(help_button, &QPushButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("analysis"), this);
-	});
 	connect(m_formula_edit, &QLineEdit::returnPressed, this, &AnalysisView::onFit);
 	connect(m_model_list, &QListWidget::currentRowChanged, this, &AnalysisView::onModelSelected);
 	connect(m_model_list, &QListWidget::itemSelectionChanged, this, [this]() {
@@ -1471,10 +1804,10 @@ void AnalysisView::setupUi()
 			displayModel(row);
 		}
 	});
-	connect(m_delete_button, &QPushButton::clicked, this, &AnalysisView::onDeleteModel);
+	connect(m_delete_action, &QAction::triggered, this, &AnalysisView::onDeleteModel);
 	connect(m_compare_button, &QPushButton::clicked, this, &AnalysisView::onCompareModels);
-	connect(m_add_to_data_button, &QPushButton::clicked, this, &AnalysisView::onAddToData);
-	connect(m_export_r_button, &QPushButton::clicked, this, &AnalysisView::onExportToR);
+	connect(m_add_to_data_action, &QAction::triggered, this, &AnalysisView::onAddToData);
+	connect(m_export_r_action, &QAction::triggered, this, &AnalysisView::onExportToR);
 	connect(m_model_list, &QListWidget::customContextMenuRequested,
 	        this, &AnalysisView::onModelListContextMenu);
 	connect(m_model_list, &QListWidget::itemDoubleClicked, this, &AnalysisView::onRenameModel);
@@ -1483,13 +1816,11 @@ void AnalysisView::setupUi()
 	connect(m_plot_type_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onPlotTypeChanged);
 	connect(m_posterior_predictors_combo, &CheckableComboBox::checkedItemsChanged,
 	        this, [this](const QStringList &) { updateDiagnosticPlot(); });
-	connect(copy_action, &QAction::triggered, this, &AnalysisView::onCopySummary);
-	connect(save_txt_action, &QAction::triggered, this, &AnalysisView::onSaveSummaryText);
-	connect(save_latex_action, &QAction::triggered, this, &AnalysisView::onSaveSummaryLatex);
 	connect(m_blup_check, &QCheckBox::toggled, this, [this](bool) {
 		if (m_current_model >= 0 && m_current_model < m_analysis->model_count()) {
 			auto &m = m_analysis->model(m_current_model);
 			m_summary->setPlainText(formatSummary(m));
+			updateSummaryReport(m);
 		}
 	});
 	connect(m_eda_y_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
@@ -1617,9 +1948,34 @@ void AnalysisView::populateColumns()
 	if (!m_analysis->has_source()) return;
 
 	auto names = m_analysis->column_names();
+	const DataTable *data = m_analysis->data();
 	for (intptr_t i = 0; i < names.size(); i++) {
 		auto qname = QString::fromUtf8(names[i].data(), (int)names[i].size());
 		m_column_list->addItem(qname);
+		if (data && i < data->column_count())
+		{
+			// Type and number of levels, for the Columns list: numeric if every non-empty cell is a number.
+			bool numeric = true;
+			std::unordered_set<std::string> levels;
+			const intptr_t nrow = data->row_count();
+			for (intptr_t r = 0; r < nrow; r++)
+			{
+				String cell = data->get_cell(r, i);
+				std::string_view view(cell.data(), (size_t) cell.size());
+				if (DataTable::is_missing_value_token(view)) continue;
+				if (numeric && std::isnan(DataTable::parse_numeric_cell(view)))
+					numeric = false;
+				if (levels.size() < 1000)
+					levels.insert(std::string(cell.data(), (size_t) cell.size()));
+				else if (!numeric)
+					break;
+			}
+			QString detail = numeric ? tr("numeric")
+			                         : levels.size() >= 1000 ? tr("1000+ levels") : tr("%n levels", nullptr, int(levels.size()));
+			auto *item = m_column_list->item(m_column_list->count() - 1);
+			item->setData(ColumnNumericRole, numeric);
+			item->setData(ColumnDetailRole, detail);
+		}
 		m_eda_x_combo->addItem(qname);
 		m_eda_y_combo->addItem(qname);
 		m_eda_group_combo->addItem(qname);
@@ -1640,6 +1996,43 @@ QString AnalysisView::modelDisplayLabel(int index) const
 	return QStringLiteral("Model %1").arg(index + 1);
 }
 
+ModelCardInfo AnalysisView::modelCardInfo(int index) const
+{
+	ModelCardInfo info;
+	if (index < 0 || index >= m_analysis->model_count())
+		return info;
+	auto &m = m_analysis->model(index);
+	info.name = modelDisplayLabel(index);
+	info.formula = QString::fromUtf8(m.formula.data(), (int) m.formula.size());
+	if (index > 0)
+	{
+		auto &previous = m_analysis->model(index - 1);
+		info.added = formulaDifference(info.formula, QString::fromUtf8(previous.formula.data(), (int) previous.formula.size()));
+	}
+	QString family;
+	if (m.is_gaussian()) family = tr("Gaussian");
+	else if (m.is_student()) family = tr("Student t");
+	else if (m.is_negbin()) family = tr("Negative binomial");
+	else if (m.is_beta()) family = tr("Beta");
+	else if (m.family == "binomial") family = tr("Binomial");
+	else if (m.family == "poisson") family = tr("Poisson");
+	else family = QString::fromUtf8(m.family.data(), (int) m.family.size());
+	QStringList meta{family};
+	if (m.is_bayesian())
+	{
+		meta << tr("Bayesian");
+		if (!std::isnan(m.loo_ic)) meta << QStringLiteral("LOO-IC %1").arg(m.loo_ic, 0, 'f', 1);
+		else if (!std::isnan(m.waic)) meta << QStringLiteral("WAIC %1").arg(m.waic, 0, 'f', 1);
+	}
+	else
+	{
+		meta << (m.method == stats::Method::REML ? QStringLiteral("REML") : QStringLiteral("ML"));
+		meta << QStringLiteral("AIC %1").arg(m.aic, 0, 'f', 1);
+	}
+	info.meta = meta.join(QStringLiteral(" · "));
+	return info;
+}
+
 QString AnalysisView::modelListText(int index) const
 {
 	auto &m = m_analysis->model(index);
@@ -1656,7 +2049,7 @@ void AnalysisView::populateModelList()
 	m_model_list->clear();
 	for (int i = 0; i < m_analysis->model_count(); i++)
 		m_model_list->addItem(modelListText(i));
-	m_delete_button->setEnabled(m_analysis->model_count() > 0);
+	m_delete_action->setEnabled(m_analysis->model_count() > 0);
 	m_compare_button->setEnabled(m_analysis->model_count() >= 2);
 	updateExportRButton();
 	updateAddToDataButton();
@@ -1790,11 +2183,11 @@ void AnalysisView::onFit()
 		m_model_list->clearSelection();
 		m_model_list->setCurrentRow(m_model_list->count() - 1);
 
-		m_delete_button->setEnabled(true);
+		m_delete_action->setEnabled(true);
 		m_compare_button->setEnabled(m_analysis->model_count() >= 2);
 		updateExportRButton();
 
-		m_right_tabs->setCurrentIndex(0); // switch to Summary tab
+		m_right_tabs->setCurrentWidget(m_summary_tab);
 		emit titleChanged(label());
 	}
 	catch (std::exception &e)
@@ -1908,24 +2301,24 @@ QStringList AnalysisView::exportRSkipped(int *n_exportable) const
 
 void AnalysisView::updateExportRButton()
 {
-	if (!m_export_r_button) return;
+	if (!m_export_r_action) return;
 	int n_ok = 0;
 	QStringList skipped = exportRSkipped(&n_ok);
 	if (m_analysis->model_count() == 0) {
-		m_export_r_button->setEnabled(false);
-		m_export_r_button->setToolTip(tr("Fit a model to export the analysis to R"));
+		m_export_r_action->setEnabled(false);
+		m_export_r_action->setToolTip(tr("Fit a model to export the analysis to R"));
 	}
 	else if (!m_analysis->has_source()) {
-		m_export_r_button->setEnabled(false);
-		m_export_r_button->setToolTip(tr("The source data of this analysis is not available"));
+		m_export_r_action->setEnabled(false);
+		m_export_r_action->setToolTip(tr("The source data of this analysis is not available"));
 	}
 	else if (n_ok == 0) {
-		m_export_r_button->setEnabled(false);
-		m_export_r_button->setToolTip(tr("None of the models can be exported to R:\n") + skipped.join('\n'));
+		m_export_r_action->setEnabled(false);
+		m_export_r_action->setToolTip(tr("None of the models can be exported to R:\n") + skipped.join('\n'));
 	}
 	else {
-		m_export_r_button->setEnabled(true);
-		m_export_r_button->setToolTip(tr("Write the data and an R script that fits every frequentist model "
+		m_export_r_action->setEnabled(true);
+		m_export_r_action->setToolTip(tr("Write the data and an R script that fits every frequentist model "
 		                                 "and compares the estimates with Phonometrica's"));
 	}
 }
@@ -2164,6 +2557,7 @@ void AnalysisView::displayModel(int index)
 	auto &m = m_analysis->model(index);
 	m_blup_check->setEnabled(m.has_random_effects());
 	m_summary->setPlainText(formatSummary(m));
+	updateSummaryReport(m);
 	updateDiagnosticPlot();
 	populatePostHocFactors();
 	populateEffectsFocalCombo();
@@ -2198,9 +2592,10 @@ void AnalysisView::onDeleteModel()
 	for (int i = 0; i < m_model_list->count(); i++)
 		m_model_list->item(i)->setText(modelListText(i));
 
-	m_delete_button->setEnabled(m_analysis->model_count() > 0);
+	m_delete_action->setEnabled(m_analysis->model_count() > 0);
 	m_compare_button->setEnabled(m_analysis->model_count() >= 2);
 	updateExportRButton();
+	clearComparison();
 	m_scaled_residuals.reset();
 	m_scaled_residuals_model = -1;
 	m_ppc.reset();
@@ -2214,6 +2609,7 @@ void AnalysisView::onDeleteModel()
 	else {
 		m_current_model = -1;
 		m_summary->clear();
+		m_summary_report->setPlaceholder(tr("Fit a model to see results here."));
 		m_plot->clear();
 		clearTestResults();
 		m_blup_check->setEnabled(false);
@@ -2279,6 +2675,13 @@ void AnalysisView::onCompareModels()
 	}
 
 	if ((int)indices.size() < 2) return;
+	compareModels(indices, true);
+}
+
+void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
+{
+	for (int i : indices)
+		if (i < 0 || i >= m_analysis->model_count()) return;
 
 	// ── Guard: check that all models share the same estimation method ──
 
@@ -2293,6 +2696,7 @@ void AnalysisView::onCompareModels()
 
 	if (has_freq && has_bayes)
 	{
+		if (show)
 		QMessageBox::warning(this, tr("Compare models"),
 			tr("The selected models mix frequentist and Bayesian estimation. "
 			   "These use different criteria and cannot be directly compared.\n\n"
@@ -2584,8 +2988,14 @@ void AnalysisView::onCompareModels()
 				text += QStringLiteral("- ") + QString::fromUtf8(w.data(), (int)w.size()) + QStringLiteral("\n");
 		}
 
-		m_summary->setPlainText(text);
-		m_right_tabs->setCurrentIndex(0);
+		QStringList labels;
+		for (int idx : indices)
+			labels << modelDisplayLabel(idx);
+		m_comparison_report->setBlocks(buildBayesianComparisonReport(models, labels, result));
+		m_comparison_text->setPlainText(text);
+		m_comparison_indices = indices;
+		if (show)
+			m_right_tabs->setCurrentWidget(m_comparison_tab);
 		return;
 	}
 
@@ -2725,8 +3135,31 @@ void AnalysisView::onCompareModels()
 		}
 	}
 
-	m_summary->setPlainText(text);
-	m_right_tabs->setCurrentIndex(0);
+	QStringList labels;
+	for (int idx : indices)
+		labels << modelDisplayLabel(idx);
+	m_comparison_report->setBlocks(buildComparisonReport(models, labels, result));
+	m_comparison_text->setPlainText(text);
+	m_comparison_indices = indices;
+	if (show)
+		m_right_tabs->setCurrentWidget(m_comparison_tab);
+}
+
+void AnalysisView::clearComparison()
+{
+	m_comparison_indices.clear();
+	m_comparison_text->clear();
+	m_comparison_report->setPlaceholder(tr("Select two or more models in the Models list and click Compare "
+	                                       "(with fewer selected, all the models are compared)."));
+}
+
+void AnalysisView::setTextMode(bool text)
+{
+	m_summary_stack->setCurrentIndex(text ? 1 : 0);
+	m_comparison_stack->setCurrentIndex(text ? 1 : 0);
+	m_summary_mode->setCurrentIndex(text ? 1 : 0);
+	m_comparison_mode->setCurrentIndex(text ? 1 : 0);
+	Settings::set_value("analysis", "text_summary", text);
 }
 
 
@@ -3709,7 +4142,7 @@ void AnalysisView::updateColumnMarkers()
 
 	for (int i = 0; i < m_column_list->count(); i++) {
 		auto *item = m_column_list->item(i);
-		item->setData(Qt::UserRole + 1, used.contains(item->text()));
+		item->setData(ColumnInFormulaRole, used.contains(item->text()));
 	}
 }
 
@@ -9337,6 +9770,23 @@ static std::optional<NakagawaR2> compute_nakagawa_r2(const stats::Model &m)
 	return result;
 }
 
+void AnalysisView::updateSummaryReport(const stats::Model &m)
+{
+	ModelReportOptions options;
+	options.r2_marginal = m.r2_marginal;
+	options.r2_conditional = m.r2_conditional;
+	if (m.has_random_effects() && std::isnan(options.r2_marginal) && !m.X.empty() && !m.beta.empty())
+	{
+		if (auto r2 = compute_nakagawa_r2(m))
+		{
+			options.r2_marginal = r2->marginal;
+			options.r2_conditional = r2->conditional;
+		}
+	}
+	options.show_levels = m_blup_check->isChecked();
+	m_summary_report->setBlocks(buildModelReport(m, modelDisplayLabel(m_current_model), options));
+}
+
 QString AnalysisView::formatSummary(const stats::Model &m) const
 {
 	QString text;
@@ -10673,7 +11123,7 @@ void AnalysisView::updateAddToDataButton()
 		auto &m = m_analysis->model(m_current_model);
 		can_add = m.has_source_rows() && !m.fitted.empty();
 	}
-	m_add_to_data_button->setEnabled(can_add);
+	m_add_to_data_action->setEnabled(can_add);
 }
 
 void AnalysisView::onAddToData()
@@ -10813,7 +11263,7 @@ void AnalysisView::onModelListContextMenu(const QPoint &pos)
 	menu.addSeparator();
 	QAction *rename_act = menu.addAction(tr("Rename…"));
 	QAction *add_act = menu.addAction(tr("Add to data…"));
-	add_act->setEnabled(m_add_to_data_button->isEnabled());
+	add_act->setEnabled(m_add_to_data_action->isEnabled());
 	menu.addSeparator();
 	QAction *delete_act = menu.addAction(tr("Delete"));
 

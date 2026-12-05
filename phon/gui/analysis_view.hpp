@@ -53,7 +53,13 @@
 #include <phon/analysis/posterior_predictive.hpp>
 #include <phon/analysis/emmeans.hpp>
 
+class QStackedWidget;
+
 namespace phonometrica {
+
+class ReportView;
+class SegmentedControl;
+struct ModelCardInfo;
 
 class AnalysisView final : public View
 {
@@ -64,8 +70,10 @@ public:
 	// Open a new analysis from a data source (no path yet).
 	explicit AnalysisView(Handle<Analysis> analysis, QWidget *parent = nullptr);
 
-	// Switch the right-panel tab widget (0=Summary, 1=Post-hoc, 2=Diagnostics, 3=EDA).
-	void setActiveTab(int index);
+	// Pages of the right panel that other parts of the application open.
+	enum class Page { Summary, Comparison, Exploration };
+
+	void setActiveTab(Page page);
 
 	QString label() const override;
 	String path() const override;
@@ -136,6 +144,18 @@ private:
 	void populateModelList();
 	void displayModel(int index);
 	QString formatSummary(const stats::Model &m) const;
+
+	// The report (painted) version of the summary of `m`.
+	void updateSummaryReport(const stats::Model &m);
+
+	// Compare the models at `indices` (2 or more): report and text in the Comparison tab, shown if `show`.
+	void compareModels(const std::vector<int> &indices, bool show);
+
+	// Forget the comparison (its models changed).
+	void clearComparison();
+
+	// Show the reports or the R-style text in the Summary and Comparison tabs.
+	void setTextMode(bool text);
 	QString formatLatex(const stats::Model &m) const;
 
 	// Tab title without the " *" modified marker. Used both by label() (for
@@ -147,6 +167,9 @@ private:
 
 	// Returns the user label if set, otherwise "Model N" (1-based).
 	QString modelDisplayLabel(int index) const;
+
+	// What the card of a model shows in the Models list.
+	ModelCardInfo modelCardInfo(int index) const;
 	// Models that cannot be exported to R, as "label: reason" lines.
 	QStringList exportRSkipped(int *n_exportable = nullptr) const;
 	// Enable/disable the Models panel's Export to R button.
@@ -361,15 +384,26 @@ private:
 	// Left panel
 	QListWidget *m_column_list = nullptr;
 	QListWidget *m_model_list = nullptr;
-	QPushButton *m_delete_button = nullptr;
+	QAction *m_delete_action = nullptr;
 	QPushButton *m_compare_button = nullptr;
-	QPushButton *m_add_to_data_button = nullptr;
+	QAction *m_add_to_data_action = nullptr;
 
 	// Right panel (tabbed)
 	QTabWidget *m_right_tabs = nullptr;
+	QWidget *m_summary_tab = nullptr;
+	QWidget *m_comparison_tab = nullptr;
+	QWidget *m_eda_tab = nullptr;
 	QPlainTextEdit *m_summary = nullptr;
+	QStackedWidget *m_summary_stack = nullptr;
+	ReportView *m_summary_report = nullptr;
+	SegmentedControl *m_summary_mode = nullptr;
+	QStackedWidget *m_comparison_stack = nullptr;
+	ReportView *m_comparison_report = nullptr;
+	QPlainTextEdit *m_comparison_text = nullptr;
+	SegmentedControl *m_comparison_mode = nullptr;
+	std::vector<int> m_comparison_indices;  // models of the comparison shown (empty: none)
 	QCheckBox *m_blup_check = nullptr;
-	QPushButton *m_export_r_button = nullptr;  // Models panel: export the analysis to R
+	QAction *m_export_r_action = nullptr;  // export the analysis to R (Export menu, Models ⋯ menu)
 
 	// Diagnostics tab
 	QComboBox *m_plot_type_combo = nullptr;

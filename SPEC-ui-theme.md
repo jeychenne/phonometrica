@@ -287,7 +287,7 @@ which sets the `tone` and `italic` properties and re-polishes the widget. Other 
 
 `PhonStyle` handles what QSS cannot do well: `PM_ToolBarIconSize` 16, `PM_SmallIconSize` 16,
 `PM_ScrollBarExtent` 10, `PM_SplitterWidth` 1, no `PE_FrameFocusRect` in item views, and a 2 px
-`AccentLine` focus ring for `PE_FrameFocusRect` on buttons and inputs (keyboard focus must stay visible).
+`AccentLine` focus ring for `PE_FrameFocusRect` on buttons and inputs (keyboard focus must stay visible), drawn only when focus came from the keyboard (`State_KeyboardFocusChange`, like CSS :focus-visible) and kept inside the widget.
 
 ## 7. Components
 
@@ -439,6 +439,52 @@ series colours need their own palette that works on both backgrounds. Proposal: 
 validated for both themes, kept in `theme_tokens.cpp` as `seriesColor(int i)`. This replaces the 26
 hard-coded colours in `plot_widget.cpp`. Exported figures (PDF/SVG/PNG) keep a light background by default,
 whatever the UI theme, with an option to export in the current theme.
+
+**Analysis view layout** (mockup: "Analysis view" artboards).
+- Commands sit with what they act on, each in one place only:
+  - *Toolbar* (`ToolbarKit::setupViewToolbar`, like every view), for the whole analysis: Save · Export to R… ··· Help.
+  - *Summary* and *Comparison* tab bars, for the result shown: Copy ▾ (as text, as an image of the report) · Save as ▾
+    (as text, as a LaTeX table for the summary, as an image), then "Show random effects" (summary) and the Report |
+    R-style text switch on the right.
+  - *Models* "⋯" menu, for the selected model: Rename, Delete, Add to data….
+- *Model builder*: a strip on `Chrome` (`QWidget#modelBuilder`, bottom `Border`) with captioned fields (small-capital
+  captions): Formula (mono), Outcome, Estimation as a `SegmentedControl` (Frequentist | Bayesian, mirroring the hidden
+  combo box the rest of the view uses), Fit (primary, play icon), fitting options and help. The Priors and AR(1)
+  panels open under it when they apply.
+- *Left panel*: "Columns" and "Models" sections with small-capital headings (no group boxes). Each column shows its
+  type ("#" numeric in `Pitch`, "Aa" categorical in `AccentInk`), its number of levels and a check mark when it is in
+  the formula. Each model is a card (`ModelCardDelegate`): name, the terms it adds to the previous model (`AccentInk`,
+  mono), the formula, and family · method · AIC (or LOO-IC/WAIC). Under the cards: Compare… and the "⋯" menu.
+- *Results tabs* (`QTabWidget#resultTabs`): pills like the Tools panel's tabs. Summary, Comparison, Post-hoc,
+  Diagnostics, Effects, Explore (formerly EDA). Pages are opened by name (`AnalysisView::Page`), not by index. 
+
+**Summary and comparison reports** (`report_view.cpp`, `model_report.cpp`). The Summary and Comparison tabs show a
+painted report by default, and the R-style text one click away: a `Report | R-style text` switch in their toolbars,
+shared by both tabs and remembered (`analysis.text_summary`). Copy, Save as text and LaTeX still use the text.
+- *Summary*: title (model label, kind of model, formula, convergence chip), chips (outcome, estimation, observations,
+  levels of each grouping factor, AR(1)), an amber banner for convergence, identifiability or prior warnings, tiles
+  (R² / marginal and conditional R², typical error, σ and ν, θ, φ, AIC with BIC, log-likelihood; LOO-IC, WAIC and log
+  marginal likelihood for Bayesian models), then cards:
+  - Fixed effects: readable terms ("vowel i vs a", "vowel × context i, coronal", "Intercept at …"), estimate, 95%
+    interval (Wald, t-based for linear models; credible for Bayesian ones), a forest plot on a common axis with a line at
+    zero (intercept shown as the baseline, not plotted), SE (or posterior SD), t or z, and p as a chip (`AccentSoft` when
+    p < .05, grey otherwise; APA style, "< .001", with extra digits when rounding would cross .05). Bayesian models show
+    the posterior median, the credible interval and pd (probability of direction, highlighted from 97.5%). The caption
+    gives the scale (log-odds, log) and the reference levels.
+  - Smooth terms (GAMs): edf, Ref. df, F or χ², p chip.
+  - Random effects: for Gaussian models with random intercepts only, the share of the variance of each grouping factor
+    and of the residual as a segmented bar and a legend (share, SD); otherwise the standard deviations, and the
+    correlations of random slopes. "Show random effects" adds a table of per-level values for each group.
+  - Hyperparameters and priors (Bayesian).
+- *Comparison*: title (number of models, observations), an amber banner with the comparison's warnings, then a verdict:
+  green "M is the preferred model" when one model has the lowest AIC and BIC and the next is more than 2 AIC units
+  away; neutral "No clear winner between A and B" (ΔAIC < 2) or "AIC prefers A, BIC prefers B" otherwise. Model cards
+  highlight the terms each model adds; the information criteria table has ΔAIC bars, Akaike weights and BIC/ΔBIC; the
+  likelihood-ratio tests are listed as steps ("M1 → M2 + context  χ²(2) = 84.4, p < .001  Improves the fit"), with
+  "Not nested: use AIC" when the models are not nested. Bayesian comparisons rank by LOO-IC (else WAIC), give
+  ΔLOO-IC ± SE, call a winner only beyond two standard errors, and show the Pareto k check per model.
+- Models that predict different responses cannot be compared: the comparison engine warns about it, and the report then
+  shows no verdict, no "Best" and no differences.
 
 ### 7.12 Script editor and syntax highlighting
 
