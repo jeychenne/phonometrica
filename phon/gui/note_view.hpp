@@ -24,13 +24,15 @@
 #define PHONOMETRICA_NOTE_VIEW_HPP
 
 #include <QToolBar>
-#include <QTextEdit>
 #include <QComboBox>
 #include <QAction>
 #include <phon/gui/view.hpp>
 #include <phon/application/note.hpp>
 
 namespace phonometrica {
+
+class NoteEditor;
+class SearchBar;
 
 class NoteView : public View
 {
@@ -50,11 +52,12 @@ public:
 	void discardChanges() override;
 	void find() override;
 	void replace() override;
-	bool supportsFind() const override { return false; }
+	bool supportsFind() const override { return true; }
+	void escape() override;
 	void undo() override;
 	void redo() override;
 
-	QString helpAnchor() const override { return {}; }
+	QString helpAnchor() const override { return QStringLiteral("notes"); }
 
 	Handle<Note> note() const { return m_note; }
 
@@ -64,9 +67,12 @@ private slots:
 	void onBold();
 	void onItalic();
 	void onUnderline();
-	void onBulletList();
-	void onNumberedList();
+	void onStrikethrough();
+	void onLink();
 	void onHeadingChanged(int index);
+	void onFind();
+	void onReplace();
+	void onReplaceAll();
 	void onCurrentCharFormatChanged(const QTextCharFormat &format);
 	void onCursorPositionChanged();
 
@@ -75,9 +81,20 @@ private:
 	void setupUi();
 	void updateFormatActions();
 
+	// Find the next match of the search bar's text after the cursor (wrapping around) and select it. `quiet` leaves
+	// out the "not found" message.
+	bool findNext(bool quiet = false);
+
+	// The next match of the search bar's text from `from`, or a null cursor.
+	QTextCursor search(const QTextCursor &from) const;
+
+	// The replacement of a match (with \1... for the groups of a regular expression).
+	QString replacementFor(const QString &match) const;
+
 	Handle<Note> m_note;
 
-	QTextEdit *m_editor = nullptr;
+	NoteEditor *m_editor = nullptr;
+	SearchBar *m_searchbar = nullptr;
 	QToolBar *m_toolbar = nullptr;
 	QComboBox *m_heading_combo = nullptr;
 
@@ -85,6 +102,11 @@ private:
 	QAction *m_bold_action = nullptr;
 	QAction *m_italic_action = nullptr;
 	QAction *m_underline_action = nullptr;
+	QAction *m_strike_action = nullptr;
+	QAction *m_code_action = nullptr;
+	QAction *m_bullet_action = nullptr;
+	QAction *m_numbered_action = nullptr;
+	QAction *m_checklist_action = nullptr;
 
 	bool m_updating_heading = false;
 };

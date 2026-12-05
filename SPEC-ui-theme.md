@@ -614,6 +614,25 @@ keep their values. While the script runs, other input to the main window and its
 cannot be closed; dialogs opened by the script work as usual, and a script's progress dialog is closed when the run
 ends. Long native calls (a model fit) do not yield: the window waits until they return.
 
+### 7.12b Research notes
+
+`NoteEditor` (`note_editor.cpp`, a `QTextEdit#noteEditor` on `Surface`, no frame) lays a note out as a page: a column
+720 px wide, starting 20 px from the left of the view (plus a 28 px document margin, so the text starts 48 px in), the
+free space of a wider view on its right; these are viewport margins (clicks in them are passed on to the text at the
+nearest point). Text 14 px in the interface font; bold is SemiBold (Inter is bundled up to
+SemiBold). Block spacing: paragraphs 6 px above, 4 below, line height 145 %; list items 0/4; headings +3/+2/+1
+size steps (`FontSizeAdjustment`, as Qt reads `<h1>`–`<h3>`), 22/18/14 px above, 8/6/4 below, line height 115 %.
+
+Notes follow the theme: on load and on paste, character formats keep only bold, italic, underline, strikethrough,
+vertical alignment, capitals, links and inline code; families, sizes, spacing and colours are dropped. Inline code is
+a fixed-pitch (or monospaced-family) format, shown in the code font. Links are underlined in `AccentInk` (recoloured
+on a theme change, which does not mark the note modified). `saveHtml()` removes the font family and size Qt writes on
+`<body>`.
+
+Toolbar: Save; paragraph style combo; Bold, Italic, Underline, Strikethrough, Code (checkable, reflecting the cursor);
+Bulleted, Numbered, Checklist (checkable); Link..., Clear formatting; spacer; Help. Find/replace uses the shared
+`SearchBar` under the editor.
+
 ### 7.13 Column units
 
 A column may have a unit: a free label (`Hz`, `ms`, `log(ms)`), separate from its name (formulas, filters and scripts

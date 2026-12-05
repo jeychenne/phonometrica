@@ -28,23 +28,57 @@ and choosing ``Add files...``.
 Editing a note
 --------------
 
-The note editor is a rich-text editor with a formatting toolbar at the top. The following formatting options
-are available:
+The note is shown as a page: a column of text of a comfortable width, on the left of the view. The text uses the font
+and the colours of the interface, in the light and the dark theme alike. The toolbar formats the text:
+
+**Paragraph style**
+
+- The drop-down menu switches the current paragraph (or the selected paragraphs) between normal text and three heading
+  levels (Heading 1, Heading 2, Heading 3). Pressing ``Enter`` at the end of a heading starts a paragraph of normal
+  text.
 
 **Text style**
 
-- **Bold** (``Ctrl+B``): toggle bold on the current selection or at the cursor.
-- **Italic** (``Ctrl+I``): toggle italic on the current selection or at the cursor.
-- **Underline** (``Ctrl+U``): toggle underline on the current selection or at the cursor.
+The buttons are highlighted when the text at the cursor has the style. They apply to the selection, or to what you
+type next.
 
-**Block style**
+- **Bold** (``Ctrl+B``), **Italic** (``Ctrl+I``), **Underline** (``Ctrl+U``) and **Strikethrough**
+  (``Ctrl+Shift+X``).
+- **Code** (``Ctrl+E``): shows the text in the code font, for instance the name of a script, a column or a layer.
 
-- **Heading level**: use the drop-down menu in the toolbar to switch between normal text and three heading
-  levels (Heading 1, Heading 2, Heading 3).
-- **Bullet list**: insert or remove an unordered (bulleted) list.
-- **Numbered list**: insert or remove an ordered (numbered) list.
+**Lists**
+
+- **Bulleted list** (``Ctrl+Shift+8``), **Numbered list** (``Ctrl+Shift+7``) and **Checklist** (``Ctrl+Shift+9``)
+  turn the current paragraph (or the selected paragraphs) into a list, or back into normal text if they already are
+  in a list of that kind. In a list of another kind, the whole list changes kind.
+- In a checklist, click the box of an item to tick it or untick it. New items are not ticked.
+
+**Links**
+
+- **Link** turns the selected text into a link: type the address (for instance a web page, or a file on your
+  computer). Without a selection, the address is inserted as the text of the link. On a link, the same button changes
+  its address; leave the address empty to remove the link.
+- Hover over a link to see its address, and hold ``Ctrl`` (``Cmd`` on macOS) and click it to open it.
+
+**Clear formatting** (``Ctrl+\``) removes the text styles of the selection (bold, italic, code...), but keeps its
+links.
+
+When you paste text copied from another application (a web page, a word processor...), its structure is kept
+(headings, lists, bold, italic, links...), but not its font, its size and its colours: the pasted text looks like the
+rest of the note.
 
 All formatting is preserved when the note is saved and reopened.
+
+
+Finding text
+------------
+
+Press ``Ctrl+F`` to search the note, or ``Ctrl+H`` to search and replace. The search bar is the same as in script and
+annotation views: type the text and press ``Enter`` (or click **Find**) to select the next match, from the cursor; the
+search goes on from the top when it reaches the end. Check **Case** for a case-sensitive search and **Regex** to search
+with a regular expression (in the replacement, ``\1``, ``\2``... insert the groups of the match). **Replace** replaces
+the selected match and selects the next one; **Replace all** replaces every match in the note (one ``Ctrl+Z`` undoes
+them all). ``Escape`` closes the search bar.
 
 
 Saving a note
@@ -55,7 +89,8 @@ an asterisk (``*``) when the note has unsaved changes. When you close a modified
 whether you want to save or discard your changes.
 
 Notes are stored as HTML files on disk. They can be opened in any web browser or text editor outside of
-Phonometrica if needed.
+Phonometrica if needed. The font of the text is not stored in the file, so that a note always uses the font of the
+interface. (Notes saved by earlier versions stored the font they were written in: it is ignored.)
 
 
 Organizing notes

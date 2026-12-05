@@ -86,6 +86,19 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Research notes**
+
+- Notes are laid out as a page: a column of text of a comfortable width, with larger text, more space between lines and paragraphs,
+  and clearer headings.
+- Notes follow the theme: their font, its size and the text colour are no longer stored in the file (the font stored
+  by earlier versions is ignored), and pasted text keeps its structure but not its font, size and colours, so that
+  text pasted from a web page is readable in the dark theme.
+- New formats: **strikethrough**, inline **code**, **checklists** (click a box to tick it) and **links** (Ctrl+click
+  to open them), and **Clear formatting**. The list buttons show whether the cursor is in a list. Pressing ``Enter``
+  after a heading starts a paragraph of normal text.
+- **Find and replace** (``Ctrl+F``, ``Ctrl+H``), with the same search bar as script and annotation views.
+- A **Help** button opens the page on notes.
+
 **Script editor**
 
 - Long-running scripts can be stopped with the new **Stop** button (the Run button turns into it while a script runs)

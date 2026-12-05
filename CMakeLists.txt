@@ -414,6 +414,10 @@ if(WITH_GUI)
         icons/arrow-left-to-line.svg
         icons/arrow-right-to-line.svg
         icons/hash.svg
+        icons/strikethrough.svg
+        icons/code.svg
+        icons/list-checks.svg
+        icons/remove-formatting.svg
         icons/ear.svg
         icons/pitch.svg
         icons/waveform.svg

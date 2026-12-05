@@ -663,6 +663,12 @@ QWidget#filterBar {
 	background: ${Chrome};
 	border-bottom: 1px solid ${Border};
 }
+/* Research notes: the page, on the view's surface (also the side margins around the column of text). */
+QTextEdit#noteEditor {
+	background: ${Surface};
+	color: ${Text};
+	border: none;
+}
 /* Status strip under the script editor: the caret's position on the left, how the last run ended on the right. */
 QWidget#scriptStatus {
 	background: ${Chrome};

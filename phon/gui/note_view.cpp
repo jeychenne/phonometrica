@@ -19,12 +19,22 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <QVBoxLayout>
 #include <QTimer>
+#include <QDesktopServices>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QUrl>
 #include <phon/gui/file_dialog.hpp>
 #include <QTextList>
 #include <QTextBlock>
 #include <phon/gui/note_view.hpp>
+#include <phon/gui/note_editor.hpp>
+#include <phon/gui/search_bar.hpp>
+#include <phon/gui/help_browser.hpp>
+#include <phon/application/macros.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -38,25 +48,41 @@ NoteView::NoteView(const Handle<Note> &note, QWidget *parent) :
 {
 	setupUi();
 
-	// Load existing content.
+	// Load existing content (a new note is an empty page, laid out the same way).
+	QString html;
 	if (m_note->has_path())
 	{
 		m_note->open();
 		auto &content = m_note->content();
-		auto html = QString::fromUtf8(content.data(), (int) content.size());
-		m_editor->setHtml(html);
-		m_editor->moveCursor(QTextCursor::Start);
+		html = QString::fromUtf8(content.data(), (int) content.size());
 	}
+	m_editor->loadHtml(html);
 
 	connect(m_editor->document(), &QTextDocument::contentsChanged, this, &NoteView::onModification);
 	connect(m_editor, &QTextEdit::currentCharFormatChanged, this, &NoteView::onCurrentCharFormatChanged);
 	connect(m_editor, &QTextEdit::cursorPositionChanged, this, &NoteView::onCursorPositionChanged);
+	connect(m_editor, &NoteEditor::linkActivated, this, [](const QString &url) {
+		QDesktopServices::openUrl(QUrl::fromUserInput(url));
+	});
+	connect(&Theme::instance(), &Theme::themeChanged, m_editor, &NoteEditor::recolorLinks);
 
-	// The document starts clean after loading.
-	m_editor->document()->setModified(false);
 	m_save_action->setEnabled(false);
+	onCursorPositionChanged();
 
 	QTimer::singleShot(0, m_editor, [this]() { m_editor->setFocus(); });
+}
+
+// A checkable toolbar action with a shortcut, shown in its tooltip.
+static QAction *addFormatAction(QToolBar *toolbar, const QString &icon, const QString &text, const QKeySequence &keys)
+{
+	auto *action = toolbar->addAction(Theme::icon(icon), text);
+	action->setCheckable(true);
+	if (!keys.isEmpty())
+	{
+		action->setShortcut(keys);
+		action->setToolTip(QStringLiteral("%1 (%2)").arg(text, keys.toString(QKeySequence::NativeText)));
+	}
+	return action;
 }
 
 void NoteView::setupUi()
@@ -71,54 +97,98 @@ void NoteView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save"));
+	m_save_action->setToolTip(tr("Save note (" CTRL_KEY "S)"));
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, &NoteView::save);
 
 	ToolbarKit::addGap(m_toolbar);
 
-	// Heading combo box.
+	// Block style.
 	m_heading_combo = new QComboBox;
 	m_heading_combo->addItem(tr("Normal text"));    // index 0
 	m_heading_combo->addItem(tr("Heading 1"));      // index 1
 	m_heading_combo->addItem(tr("Heading 2"));      // index 2
 	m_heading_combo->addItem(tr("Heading 3"));      // index 3
+	m_heading_combo->setToolTip(tr("Style of the paragraph"));
 	m_heading_combo->setMinimumWidth(120);
 	connect(m_heading_combo, QOverload<int>::of(&QComboBox::activated), this, &NoteView::onHeadingChanged);
 	m_toolbar->addWidget(m_heading_combo);
 
 	ToolbarKit::addGap(m_toolbar);
 
-	m_bold_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/bold.svg")), tr("Bold"));
-	m_bold_action->setShortcut(QKeySequence::Bold);
-	m_bold_action->setCheckable(true);
+	// Character style.
+	m_bold_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/bold.svg"), tr("Bold"), QKeySequence::Bold);
 	connect(m_bold_action, &QAction::triggered, this, &NoteView::onBold);
-
-	m_italic_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/italic.svg")), tr("Italic"));
-	m_italic_action->setShortcut(QKeySequence::Italic);
-	m_italic_action->setCheckable(true);
+	m_italic_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/italic.svg"), tr("Italic"), QKeySequence::Italic);
 	connect(m_italic_action, &QAction::triggered, this, &NoteView::onItalic);
-
-	m_underline_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/underline.svg")), tr("Underline"));
-	m_underline_action->setShortcut(QKeySequence::Underline);
-	m_underline_action->setCheckable(true);
+	m_underline_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/underline.svg"), tr("Underline"),
+	                                     QKeySequence::Underline);
 	connect(m_underline_action, &QAction::triggered, this, &NoteView::onUnderline);
+	m_strike_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/strikethrough.svg"), tr("Strikethrough"),
+	                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X));
+	connect(m_strike_action, &QAction::triggered, this, &NoteView::onStrikethrough);
+	m_code_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/code.svg"), tr("Code"),
+	                                QKeySequence(Qt::CTRL | Qt::Key_E));
+	m_code_action->setToolTip(tr("Code: show the text in the code font (%1)")
+	                          .arg(m_code_action->shortcut().toString(QKeySequence::NativeText)));
+	connect(m_code_action, &QAction::triggered, this, [this]() { m_editor->toggleCode(); updateFormatActions(); });
 
 	ToolbarKit::addGap(m_toolbar);
 
-	auto *bullet_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Bullet list"));
-	connect(bullet_action, &QAction::triggered, this, &NoteView::onBulletList);
+	// Lists.
+	m_bullet_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list.svg"), tr("Bulleted list"),
+	                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_8));
+	connect(m_bullet_action, &QAction::triggered, this, [this]() {
+		m_editor->toggleList(NoteEditor::ListKind::Bullet);
+		updateFormatActions();
+	});
+	m_numbered_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list-ordered.svg"), tr("Numbered list"),
+	                                    QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_7));
+	connect(m_numbered_action, &QAction::triggered, this, [this]() {
+		m_editor->toggleList(NoteEditor::ListKind::Numbered);
+		updateFormatActions();
+	});
+	m_checklist_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list-checks.svg"), tr("Checklist"),
+	                                     QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_9));
+	m_checklist_action->setToolTip(tr("Checklist: click a box to tick it (%1)")
+	                               .arg(m_checklist_action->shortcut().toString(QKeySequence::NativeText)));
+	connect(m_checklist_action, &QAction::triggered, this, [this]() {
+		m_editor->toggleList(NoteEditor::ListKind::Checklist);
+		updateFormatActions();
+	});
 
-	auto *numbered_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/list-ordered.svg")), tr("Numbered list"));
-	connect(numbered_action, &QAction::triggered, this, &NoteView::onNumberedList);
+	ToolbarKit::addGap(m_toolbar);
+
+	// Link and clear formatting.
+	auto *link_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/link.svg")), tr("Link..."));
+	link_action->setToolTip(tr("Add, change or remove a link"));
+	connect(link_action, &QAction::triggered, this, &NoteView::onLink);
+
+	auto *clear_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/remove-formatting.svg")),
+	                                          tr("Clear formatting"));
+	clear_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+	clear_action->setToolTip(tr("Clear formatting (%1)").arg(clear_action->shortcut().toString(QKeySequence::NativeText)));
+	connect(clear_action, &QAction::triggered, this, [this]() { m_editor->clearFormatting(); updateFormatActions(); });
+
+	// ── Right: Help ──
+	ToolbarKit::addSpacer(m_toolbar);
+	auto *help_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), tr("Help"));
+	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(helpAnchor(), this); });
 
 	layout->addWidget(m_toolbar);
 
 	// ── Editor ──
 
-	m_editor = new QTextEdit(this);
-	m_editor->setAcceptRichText(true);
-	m_editor->setTabChangesFocus(false);
-	layout->addWidget(m_editor);
+	m_editor = new NoteEditor(this);
+	layout->addWidget(m_editor, 1);
+
+	// ── Search bar (the same as in script and annotation views) ──
+
+	m_searchbar = new SearchBar(this);
+	layout->addWidget(m_searchbar);
+	connect(m_searchbar, &SearchBar::findRequested, this, &NoteView::onFind);
+	connect(m_searchbar, &SearchBar::replaceRequested, this, &NoteView::onReplace);
+	connect(m_searchbar, &SearchBar::replaceAllRequested, this, &NoteView::onReplaceAll);
 }
 
 // ─────────────────────────────────────────────────
@@ -165,7 +235,7 @@ bool NoteView::save()
 		m_note->set_path(String(bytes.constData(), bytes.size()), false);
 	}
 
-	auto html = m_editor->toHtml().toUtf8();
+	auto html = m_editor->saveHtml().toUtf8();
 	m_note->set_content(String(html.constData(), html.size()), true);
 	m_note->save();
 
@@ -193,12 +263,18 @@ void NoteView::discardChanges()
 
 void NoteView::find()
 {
-	// No find bar for now.
+	m_searchbar->setSearch();
 }
 
 void NoteView::replace()
 {
-	// No replace bar for now.
+	m_searchbar->setSearchAndReplace();
+}
+
+void NoteView::escape()
+{
+	m_searchbar->hide();
+	m_editor->setFocus();
 }
 
 void NoteView::undo()
@@ -218,7 +294,10 @@ void NoteView::redo()
 void NoteView::onModification()
 {
 	// Only mark the note as modified when the document truly has unsaved content.
-	// This avoids spurious modifications (e.g. from setModified(false) during save).
+	// This avoids spurious modifications (e.g. from setModified(false) during save, or the colour of the links
+	// changing with the theme).
+	if (m_editor->isRestyling())
+		return;
 	if (m_editor->document()->isModified() && !m_note->modified())
 	{
 		m_note->set_pending_modifications();
@@ -229,100 +308,55 @@ void NoteView::onModification()
 
 void NoteView::onBold()
 {
-	auto fmt = m_editor->currentCharFormat();
-	fmt.setFontWeight(m_bold_action->isChecked() ? QFont::Bold : QFont::Normal);
+	QTextCharFormat fmt;
+	fmt.setFontWeight(m_bold_action->isChecked() ? NoteEditor::boldWeight() : QFont::Normal);
 	m_editor->mergeCurrentCharFormat(fmt);
 }
 
 void NoteView::onItalic()
 {
-	auto fmt = m_editor->currentCharFormat();
+	QTextCharFormat fmt;
 	fmt.setFontItalic(m_italic_action->isChecked());
 	m_editor->mergeCurrentCharFormat(fmt);
 }
 
 void NoteView::onUnderline()
 {
-	auto fmt = m_editor->currentCharFormat();
+	QTextCharFormat fmt;
 	fmt.setFontUnderline(m_underline_action->isChecked());
 	m_editor->mergeCurrentCharFormat(fmt);
 }
 
-void NoteView::onBulletList()
+void NoteView::onStrikethrough()
 {
-	auto cursor = m_editor->textCursor();
-	auto *list = cursor.currentList();
-
-	if (list && list->format().style() == QTextListFormat::ListDisc)
-	{
-		// Remove the list.
-		QTextBlockFormat bfmt;
-		bfmt.setObjectIndex(-1);
-		cursor.mergeBlockFormat(bfmt);
-		list->remove(cursor.block());
-	}
-	else
-	{
-		QTextListFormat fmt;
-		fmt.setStyle(QTextListFormat::ListDisc);
-		cursor.createList(fmt);
-	}
+	QTextCharFormat fmt;
+	fmt.setFontStrikeOut(m_strike_action->isChecked());
+	m_editor->mergeCurrentCharFormat(fmt);
 }
 
-void NoteView::onNumberedList()
+void NoteView::onLink()
 {
-	auto cursor = m_editor->textCursor();
-	auto *list = cursor.currentList();
-
-	if (list && list->format().style() == QTextListFormat::ListDecimal)
-	{
-		QTextBlockFormat bfmt;
-		bfmt.setObjectIndex(-1);
-		cursor.mergeBlockFormat(bfmt);
-		list->remove(cursor.block());
-	}
-	else
-	{
-		QTextListFormat fmt;
-		fmt.setStyle(QTextListFormat::ListDecimal);
-		cursor.createList(fmt);
-	}
+	QString current = m_editor->currentLink();
+	bool ok = false;
+	QString url = QInputDialog::getText(this, current.isEmpty() ? tr("Add link") : tr("Edit link"),
+		tr("Address (leave empty to remove the link):"), QLineEdit::Normal,
+		current.isEmpty() ? QStringLiteral("https://") : current, &ok).trimmed();
+	if (!ok || url == QStringLiteral("https://"))
+		return;
+	m_editor->setLink(url);
+	m_editor->setFocus();
 }
 
 void NoteView::onHeadingChanged(int index)
 {
 	if (m_updating_heading)
 		return;
-
-	auto cursor = m_editor->textCursor();
-	QTextBlockFormat bfmt = cursor.blockFormat();
-	QTextCharFormat cfmt;
-
-	if (index == 0)
-	{
-		// Normal text.
-		bfmt.setHeadingLevel(0);
-		cfmt.setFontWeight(QFont::Normal);
-		cfmt.setProperty(QTextFormat::FontSizeAdjustment, 0);
-	}
-	else
-	{
-		bfmt.setHeadingLevel(index);
-		cfmt.setFontWeight(QFont::Bold);
-		// H1 = +2, H2 = +1, H3 = 0
-		cfmt.setProperty(QTextFormat::FontSizeAdjustment, 3 - index);
-	}
-
-	cursor.beginEditBlock();
-	cursor.mergeBlockFormat(bfmt);
-
-	// Apply character format to entire block.
-	cursor.select(QTextCursor::BlockUnderCursor);
-	cursor.mergeCharFormat(cfmt);
-	cursor.endEditBlock();
+	m_editor->setHeading(index);
+	m_editor->setFocus();
+	updateFormatActions();
 }
 
-void NoteView::onCurrentCharFormatChanged(const QTextCharFormat &format)
+void NoteView::onCurrentCharFormatChanged(const QTextCharFormat &)
 {
 	updateFormatActions();
 }
@@ -333,19 +367,142 @@ void NoteView::onCursorPositionChanged()
 
 	// Update heading combo to reflect the current block's heading level.
 	m_updating_heading = true;
-	auto cursor = m_editor->textCursor();
-	int level = cursor.blockFormat().headingLevel();
-	if (level >= 0 && level <= 3)
-		m_heading_combo->setCurrentIndex(level);
+	int level = m_editor->textCursor().blockFormat().headingLevel();
+	m_heading_combo->setCurrentIndex(std::clamp(level, 0, 3));
 	m_updating_heading = false;
 }
 
 void NoteView::updateFormatActions()
 {
 	auto fmt = m_editor->currentCharFormat();
-	m_bold_action->setChecked(fmt.fontWeight() >= QFont::Bold);
+	m_bold_action->setChecked(fmt.fontWeight() >= NoteEditor::boldWeight());
 	m_italic_action->setChecked(fmt.fontItalic());
-	m_underline_action->setChecked(fmt.fontUnderline());
+	m_underline_action->setChecked(fmt.fontUnderline() && !fmt.isAnchor());
+	m_strike_action->setChecked(fmt.fontStrikeOut());
+	m_code_action->setChecked(m_editor->isCode());
+
+	auto list = m_editor->currentListKind();
+	m_bullet_action->setChecked(list == NoteEditor::ListKind::Bullet);
+	m_numbered_action->setChecked(list == NoteEditor::ListKind::Numbered);
+	m_checklist_action->setChecked(list == NoteEditor::ListKind::Checklist);
+}
+
+
+// ─────────────────────────────────────────────────
+//  Find / Replace
+// ─────────────────────────────────────────────────
+
+QTextCursor NoteView::search(const QTextCursor &from) const
+{
+	QString needle = m_searchbar->searchText();
+	auto *doc = m_editor->document();
+	if (m_searchbar->usesRegex())
+	{
+		QRegularExpression re(needle, m_searchbar->isCaseSensitive() ? QRegularExpression::NoPatternOption
+		                                                              : QRegularExpression::CaseInsensitiveOption);
+		if (!re.isValid())
+			return {};
+		QTextCursor found = doc->find(re, from);
+		// An empty match (e.g. "x*") would never move on.
+		return (found.isNull() || found.selectedText().isEmpty()) ? QTextCursor() : found;
+	}
+	QTextDocument::FindFlags flags;
+	if (m_searchbar->isCaseSensitive())
+		flags |= QTextDocument::FindCaseSensitively;
+	return doc->find(needle, from, flags);
+}
+
+QString NoteView::replacementFor(const QString &match) const
+{
+	QString replacement = m_searchbar->replacementText();
+	if (!m_searchbar->usesRegex())
+		return replacement;
+
+	QRegularExpression re(QRegularExpression::anchoredPattern(m_searchbar->searchText()),
+	                      m_searchbar->isCaseSensitive() ? QRegularExpression::NoPatternOption
+	                                                     : QRegularExpression::CaseInsensitiveOption);
+	auto m = re.match(match);
+	if (!m.hasMatch())
+		return replacement;
+	static const QRegularExpression group(QStringLiteral("\\\\(\\d)"));
+	QString result;
+	int last = 0;
+	auto it = group.globalMatch(replacement);
+	while (it.hasNext())
+	{
+		auto g = it.next();
+		result += replacement.mid(last, g.capturedStart() - last);
+		result += m.captured(g.captured(1).toInt());
+		last = g.capturedEnd();
+	}
+	return result + replacement.mid(last);
+}
+
+bool NoteView::findNext(bool quiet)
+{
+	if (m_searchbar->searchText().isEmpty())
+		return false;
+
+	QTextCursor found = search(m_editor->textCursor());
+	if (found.isNull())
+		found = search(QTextCursor(m_editor->document())); // from the top
+	if (found.isNull())
+	{
+		if (!quiet)
+			QMessageBox::information(this, tr("Find"), tr("Text not found!"));
+		return false;
+	}
+	m_editor->setTextCursor(found);
+	m_editor->ensureCursorVisible();
+	return true;
+}
+
+void NoteView::onFind()
+{
+	findNext();
+}
+
+void NoteView::onReplace()
+{
+	if (m_searchbar->searchText().isEmpty())
+		return;
+
+	// The current match (the selection, if it is one) is replaced, then the next one is selected.
+	QTextCursor cursor = m_editor->textCursor();
+	if (cursor.hasSelection())
+	{
+		QTextCursor check(m_editor->document());
+		check.setPosition(cursor.selectionStart());
+		QTextCursor match = search(check);
+		if (!match.isNull() && match.selectionStart() == cursor.selectionStart()
+		    && match.selectionEnd() == cursor.selectionEnd())
+		{
+			cursor.insertText(replacementFor(match.selectedText()));
+			m_editor->setTextCursor(cursor);
+		}
+	}
+	findNext();
+}
+
+void NoteView::onReplaceAll()
+{
+	if (m_searchbar->searchText().isEmpty())
+		return;
+
+	int count = 0;
+	QTextCursor edit(m_editor->document());
+	edit.beginEditBlock();
+	QTextCursor from(m_editor->document());
+	for (QTextCursor found = search(from); !found.isNull(); found = search(from))
+	{
+		found.insertText(replacementFor(found.selectedText()));
+		from = found;
+		count++;
+	}
+	edit.endEditBlock();
+
+	if (count == 0)
+		QMessageBox::information(this, tr("Replace"), tr("Text not found!"));
 }
 
 } // namespace phonometrica

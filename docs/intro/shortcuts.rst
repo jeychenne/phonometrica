@@ -167,6 +167,22 @@ Note editor
      - Italic
    * - ``Ctrl+U``
      - Underline
+   * - ``Ctrl+Shift+X``
+     - Strikethrough
+   * - ``Ctrl+E``
+     - Code (the code font)
+   * - ``Ctrl+Shift+8``
+     - Bulleted list
+   * - ``Ctrl+Shift+7``
+     - Numbered list
+   * - ``Ctrl+Shift+9``
+     - Checklist
+   * - ``Ctrl+\``
+     - Clear formatting
+   * - ``Ctrl+F``
+     - Open the Find bar
+   * - ``Ctrl+H``
+     - Open the Replace bar
    * - ``Ctrl+S``
      - Save the note
 
