@@ -20,7 +20,6 @@
  ***********************************************************************************************************************/
 
 #include <QPainter>
-#include <QPainterPath>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QTimer>
@@ -65,6 +64,9 @@ WaveformWidget::WaveformWidget(TimeModel *model, const Handle<Sound> &sound, int
 	m_pulse_debounce_timer->setInterval(120);
 	connect(m_pulse_debounce_timer, &QTimer::timeout, this, [this]() {
 		if (!m_show_pulses) return;
+		// Already computed for this viewport (a single step): do not compute them a second time.
+		if (m_pulses_valid && m_pulses_start == m_model->windowStart() && m_pulses_end == m_model->windowEnd())
+			return;
 		m_pulses_valid = false;
 		update();
 	});
@@ -174,210 +176,80 @@ double WaveformWidget::yToAmplitude(int y) const
 
 void WaveformWidget::rebuildCache()
 {
-	drawWaveformToPixmap();
+	drawWaveformToImage();
 	m_cache_valid = true;
 }
 
-void WaveformWidget::drawWaveformToPixmap()
+void WaveformWidget::drawWaveformToImage()
 {
-	m_cache = QPixmap(size() * devicePixelRatioF());
-	m_cache.setDevicePixelRatio(devicePixelRatioF());
+	const double dpr = devicePixelRatioF();
+	m_cache = QImage(size() * dpr, QImage::Format_RGB32);
+	m_cache.setDevicePixelRatio(dpr);
 	m_cache.fill(Theme::color(ThemeRole::Lane));
-
-	QPainter p(&m_cache);
-	p.setRenderHint(QPainter::Antialiasing, true);
-	int w = width();
-	int h = height();
-
-	// Zero-crossing line.
-	p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
-	p.drawLine(0, h / 2, w, h / 2);
-
-	auto wave = computeWaveform();
-	if (wave.empty())
+	if (m_cache.isNull())
 		return;
 
-	const QColor wave_color = Theme::color(ThemeRole::Wave);
-	QPen wavePen(wave_color, 1);
-	p.setPen(wavePen);
+	const int w = width();
+	const int h = height();
 
-	QPainterPath path;
-
-	if (wave.size() == (size_t)w * 2)
+	// Zero-crossing line.
 	{
-		// Min/max pairs: draw vertical lines per pixel.
-		path.moveTo(0.0, wave[0]);
-		path.lineTo(0.0, wave[1]);
-
-		for (size_t i = 2; i < wave.size(); i += 2)
-		{
-			double x = double(i) / 2.0;
-			path.lineTo(x, wave[i]);
-			path.lineTo(x, wave[i + 1]);
-		}
-	}
-	else
-	{
-		// Fewer samples than pixels: draw each sample.
-		double offset = double(w) / wave.size();
-		path.moveTo(0.0, wave[0]);
-
-		for (size_t i = 1; i < wave.size(); ++i)
-		{
-			double x = double(i) * offset;
-			path.lineTo(x, wave[i]);
-		}
-
-		// Draw dots for individual samples when very zoomed in.
-		if (wave.size() < (size_t)w / 4)
-		{
-			p.setBrush(wave_color);
-			for (size_t i = 0; i < wave.size(); ++i)
-			{
-				double x = double(i) * offset;
-				p.drawEllipse(QPointF(x, wave[i]), 1.5, 1.5);
-			}
-		}
+		QPainter p(&m_cache);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
+		p.drawLine(0, h / 2, w, h / 2);
 	}
 
-	p.drawPath(path);
-}
+	const double sample_rate = double(m_sound->sample_rate());
+	const double sample_count = m_model->windowDuration() * sample_rate; // samples across the widget
+	if (w <= 0 || sample_count < 1)
+		return;
 
-std::vector<double> WaveformWidget::computeWaveform()
-{
-	auto first_sample = m_sound->time_to_frame(m_model->windowStart());
-	auto last_sample = m_sound->time_to_frame(m_model->windowEnd());
-
-	if (last_sample - first_sample < 1)
-		return {};
-
-	int w = width();
-	int nchannel = m_sound->nchannel();
-
+	// The channel(s) to draw: one of them, or all of them averaged.
+	std::vector<std::span<const float>> channels;
 	if (m_channel == 0)
 	{
-		// Average across channels. Get a span for each channel and average per frame.
-		std::vector<std::span<const float>> channels;
-		for (int c = 1; c <= nchannel; c++)
-			channels.push_back(m_sound->channel_view(c, first_sample, last_sample));
-
-		auto sample_count = (intptr_t)channels[0].size();
-
-		// Update magnitude for local scaling mode.
-		if (m_scaling == Scaling::Local)
-		{
-			double peak = 0;
-			for (intptr_t x = 0; x < sample_count; x++)
-			{
-				double s = 0;
-				for (int c = 0; c < nchannel; c++)
-					s += channels[c][x];
-				s /= nchannel;
-				double a = std::abs(s);
-				if (a > peak) peak = a;
-			}
-			m_magnitude = (peak > 0) ? peak : 1.0;
-		}
-
-		if (sample_count >= w * 2)
-		{
-			std::vector<double> wave(w * 2);
-			double offset = double(sample_count) / w;
-
-			for (int i = 0; i < w; i++)
-			{
-				auto x1 = intptr_t(floor(i * offset));
-				auto x2 = intptr_t(ceil((i + 1) * offset));
-				if (x2 > sample_count) x2 = sample_count;
-
-				// First frame averaged.
-				double s = 0;
-				for (int c = 0; c < nchannel; c++)
-					s += channels[c][x1];
-				s /= nchannel;
-
-				double maximum = s, minimum = s;
-
-				for (auto x = x1 + 1; x < x2; x++)
-				{
-					double sample = 0;
-					for (int c = 0; c < nchannel; c++)
-						sample += channels[c][x];
-					sample /= nchannel;
-
-					if (sample < minimum) minimum = sample;
-					else if (sample > maximum) maximum = sample;
-				}
-
-				wave[i * 2] = sampleToY(maximum);
-				wave[i * 2 + 1] = sampleToY(minimum);
-			}
-			return wave;
-		}
-		else
-		{
-			std::vector<double> wave(sample_count);
-			for (intptr_t x = 0; x < sample_count; x++)
-			{
-				double s = 0;
-				for (int c = 0; c < nchannel; c++)
-					s += channels[c][x];
-				s /= nchannel;
-				wave[x] = sampleToY(s);
-			}
-			return wave;
-		}
+		for (int c = 1; c <= m_sound->nchannel(); c++)
+			channels.push_back(m_sound->channel_view(c));
 	}
 	else
 	{
-		// Specific channel — use channel_view for zero-copy access.
-		auto data = m_sound->channel_view(m_channel, first_sample, last_sample);
-		auto sample_count = (intptr_t)data.size();
+		channels.push_back(m_sound->channel_view(m_channel));
+	}
+	if (channels.empty() || channels[0].empty())
+		return;
 
-		// Update magnitude for local scaling mode.
-		if (m_scaling == Scaling::Local)
+	// Sample k (0-based) is at time k / sample_rate, so the trace lines up exactly with the time axis.
+	const double first_pos = m_model->windowStart() * sample_rate;
+	TraceRaster raster;
+	raster.reduce(channels, first_pos, sample_count / m_cache.width(), m_cache.width());
+
+	// Local scaling fits the visible window.
+	if (m_scaling == Scaling::Local)
+		m_magnitude = (raster.peak() > 0) ? raster.peak() : 1.0;
+
+	const QColor wave_color = Theme::color(ThemeRole::Wave);
+	raster.draw(m_cache, m_magnitude, dpr, wave_color.rgba()); // a pen of one logical pixel
+
+	// Draw dots for individual samples when very zoomed in.
+	if (sample_count < w / 4.0)
+	{
+		QPainter p(&m_cache);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setPen(QPen(wave_color, 1));
+		p.setBrush(wave_color);
+
+		const intptr_t total = intptr_t(channels[0].size());
+		auto k0 = std::max<intptr_t>(intptr_t(std::ceil(first_pos)), 0);
+		auto k1 = std::min<intptr_t>(intptr_t(std::floor(first_pos + sample_count)), total - 1);
+		for (intptr_t k = k0; k <= k1; k++)
 		{
-			double peak = 0;
-			for (intptr_t x = 0; x < sample_count; x++)
-			{
-				double a = std::abs(double(data[x]));
-				if (a > peak) peak = a;
-			}
-			m_magnitude = (peak > 0) ? peak : 1.0;
-		}
-
-		if (sample_count >= w * 2)
-		{
-			std::vector<double> wave(w * 2);
-			double offset = double(sample_count) / w;
-
-			for (int i = 0; i < w; i++)
-			{
-				auto x1 = intptr_t(floor(i * offset));
-				auto x2 = intptr_t(ceil((i + 1) * offset));
-				if (x2 > sample_count) x2 = sample_count;
-
-				double maximum = data[x1];
-				double minimum = maximum;
-
-				for (auto x = x1 + 1; x < x2; x++)
-				{
-					double s = data[x];
-					if (s < minimum) minimum = s;
-					else if (s > maximum) maximum = s;
-				}
-
-				wave[i * 2] = sampleToY(maximum);
-				wave[i * 2 + 1] = sampleToY(minimum);
-			}
-			return wave;
-		}
-		else
-		{
-			std::vector<double> wave(sample_count);
-			for (intptr_t i = 0; i < sample_count; i++)
-				wave[i] = sampleToY(data[i]);
-			return wave;
+			double sample = 0;
+			for (auto &ch : channels)
+				sample += ch[size_t(k)];
+			sample /= double(channels.size());
+			double x = (double(k) - first_pos) / sample_count * w;
+			p.drawEllipse(QPointF(x, sampleToY(sample)), 1.5, 1.5);
 		}
 	}
 }
@@ -400,6 +272,8 @@ void WaveformWidget::computeGlottalPulses()
 
 	double t0 = m_model->windowStart();
 	double t1 = m_model->windowEnd();
+	m_pulses_start = t0;
+	m_pulses_end = t1;
 	double dur = t1 - t0;
 	if (dur <= 0.0 || dur > PULSE_MAX_WINDOW_S) return;
 
@@ -491,13 +365,14 @@ void WaveformWidget::drawGlottalPulses(QPainter &p)
 
 void WaveformWidget::paintEvent(QPaintEvent *)
 {
-	if (!m_cache_valid)
+	// The cache is in device pixels: it also depends on the screen the widget is on.
+	if (!m_cache_valid || m_cache.devicePixelRatio() != devicePixelRatioF())
 		rebuildCache();
 
 	QPainter p(this);
 
 	// Draw the cached waveform.
-	p.drawPixmap(0, 0, m_cache);
+	p.drawImage(0, 0, m_cache);
 
 	// Glottal-pulse overlay (between the wave and the cursor/selection overlays
 	// so pulses are visible but the selection / cursor / playback still draw
@@ -505,7 +380,10 @@ void WaveformWidget::paintEvent(QPaintEvent *)
 	if (m_show_pulses)
 	{
 		if (!m_pulses_valid)
+		{
 			computeGlottalPulses();
+			m_since_pulses.start();
+		}
 		drawGlottalPulses(p);
 	}
 
@@ -641,7 +519,10 @@ void WaveformWidget::onViewportChanged(double, double)
 	// last change so the final position is correct.
 	if (m_show_pulses)
 	{
-		if (!m_pulse_debounce_timer->isActive())
+		// As in PitchWidget: a change right after a computation waits for the view to settle.
+		const bool just_computed = m_since_pulses.isValid()
+		                           && m_since_pulses.elapsed() < m_pulse_debounce_timer->interval();
+		if (!m_pulse_debounce_timer->isActive() && !just_computed)
 			m_pulses_valid = false;
 		m_pulse_debounce_timer->start();
 	}

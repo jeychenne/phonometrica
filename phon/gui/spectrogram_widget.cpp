@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <algorithm>
 #include <QPainter>
 #include <QMouseEvent>
@@ -120,6 +121,7 @@ void SpectrogramWidget::readFormantSettings()
 	m_formant_max_freq = Settings::get_number(category, "max_frequency");
 	m_formant_time_step = Settings::get_number(category, "time_step");
 
+	clearFormants(); // frames estimated with other settings cannot be kept
 	m_formants_valid = false;
 }
 
@@ -127,6 +129,9 @@ void SpectrogramWidget::setShowFormants(bool show)
 {
 	m_show_formants = show;
 	m_formants_valid = false;
+	m_display_dirty = true;
+	if (!show)
+		m_display = QImage();
 	update();
 }
 
@@ -534,10 +539,13 @@ bool SpectrogramWidget::tryIncrementalPan()
 		memcpy(dst + strip_phys_x, src, strip_phys_w * sizeof(QRgb));
 	}
 
-	// Update cached viewport.
+	// Update cached viewport. The strip was normalized with the levels of the previous image: the cache is usable
+	// but no longer what a full computation would give.
 	m_cache_start = new_start;
 	m_cache_end = new_end;
 	m_cache_valid = true;
+	m_cache_clean = false;
+	m_display_dirty = true;
 
 	return true;
 }
@@ -549,6 +557,10 @@ void SpectrogramWidget::rebuildCache()
 	const int lh = height();             // logical pixel height
 	const int pw = int(lw * dpr);        // physical pixel width
 	const int ph = int(lh * dpr);        // physical pixel height
+
+	// A full rebuild is normalized as a whole, and the composed image must follow.
+	m_cache_clean = true;
+	m_display_dirty = true;
 
 	if (pw <= 0 || ph <= 0) {
 		m_cache = QImage();
@@ -594,100 +606,175 @@ void SpectrogramWidget::rebuildCache()
 //  Formant estimation
 // ─────────────────────────────────────────────────
 
-void SpectrogramWidget::rebuildFormantCache()
+void SpectrogramWidget::clearFormants()
 {
-	m_formant_times.clear();
 	m_formant_freqs.clear();
+	m_formant_first = 0;
+	m_formant_count = 0;
+	m_formant_step = 0;
+	m_display_dirty = true;
+}
 
-	auto window_duration = m_model->windowDuration();
-	int w = width();
-	if (w <= 0)
+std::vector<float> SpectrogramWidget::computeFormantFrames(intptr_t k0, intptr_t k1)
+{
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	std::vector<float> result(size_t(k1 - k0 + 1) * size_t(m_nformant), nan);
+
+	std::vector<double> times;
+	times.reserve(size_t(k1 - k0 + 1));
+	for (intptr_t k = k0; k <= k1; k++)
+		times.push_back(double(k) * m_formant_step);
+
+	auto store = [&](size_t i, const std::vector<std::pair<double, double>> &frame) {
+		for (size_t j = 0; j < frame.size() && j < size_t(m_nformant); j++)
+		{
+			double f = frame[j].first;
+			if (std::isfinite(f))
+				result[i * size_t(m_nformant) + j] = float(f);
+		}
+	};
+
+	// What one frame reads from the sound (analysis window plus the resampler's margins).
+	const double frame_span = 2 * m_formant_window_length + 0.02;
+
+	if (m_formant_step <= 2 * frame_span)
+	{
+		// Frames overlap or nearly so: one call for the whole run, so that the signal between the first and the last
+		// frame is resampled once rather than once per frame.
+		auto frames = m_sound->get_formant_frames(m_channel, times, m_formant_max_freq, m_formant_window_length,
+		                                          m_lpc_order);
+		for (size_t i = 0; i < frames.size(); i++)
+			store(i, frames[i]);
+	}
+	else
+	{
+		// Zoomed out, frames are far apart: resampling everything between them would cost more than it saves.
+		std::vector<double> one(1);
+		for (size_t i = 0; i < times.size(); i++)
+		{
+			one[0] = times[i];
+			auto frames = m_sound->get_formant_frames(m_channel, one, m_formant_max_freq, m_formant_window_length,
+			                                          m_lpc_order);
+			if (!frames.empty())
+				store(i, frames[0]);
+		}
+	}
+
+	return result;
+}
+
+void SpectrogramWidget::updateFormants()
+{
+	// Whatever happens below, do not try again until the viewport, the size or the settings change.
+	m_formants_valid = true;
+
+	const double window_duration = m_model->windowDuration();
+	const int w = width();
+	if (w <= 0 || m_nformant <= 0 || !(m_formant_time_step > 0))
+	{
+		clearFormants();
 		return;
+	}
 
-	// Use the configured time step, but if the window is large relative to the
-	// widget width, increase the step so we compute at most 1 estimate per pixel.
-	// Formant computation is expensive; this keeps wide views responsive while
-	// preserving full resolution when zoomed in.
+	// Frames lie on a grid anchored at time 0, so that they stay put (and can be kept) when the view scrolls. The
+	// step is the configured one, doubled until there is at most one frame per pixel: estimating formants is
+	// expensive, and doubling (rather than following the window's duration) keeps the grid stable while zooming.
 	double step = m_formant_time_step;
-	double max_step = window_duration / w; // 1 estimate per pixel
-	if (step < max_step)
-		step = max_step;
+	while (step < window_duration / w)
+		step *= 2;
 
 	// At least 2 measurements per window.
 	if (window_duration <= 2 * step)
+	{
+		clearFormants();
 		return;
+	}
+
+	// Frames in the window whose analysis window lies inside the file.
+	const double half_window = m_formant_window_length; // the Gaussian window spans twice the nominal length
+	auto k0 = intptr_t(std::ceil(std::max(m_model->windowStart(), half_window) / step));
+	auto k1 = intptr_t(std::floor(std::min(m_model->windowEnd(), m_sound->duration() - half_window) / step));
+	if (k1 < k0)
+	{
+		clearFormants();
+		return;
+	}
+
+	if (step != m_formant_step)
+	{
+		clearFormants();
+		m_formant_step = step;
+	}
 
 	try
 	{
-		auto npoint = int(ceil((window_duration - step) / step));
-		if (npoint <= 0) return;
+		const intptr_t c0 = m_formant_first, c1 = m_formant_first + m_formant_count - 1;
+		const size_t nf = size_t(m_nformant);
 
-		// Mark valid only once we're committed to computing. If we returned
-		// early above (e.g. widget too narrow), the cache stays invalid so
-		// that a future resize will trigger a fresh attempt.
-		m_formants_valid = true;
-
-		double t = m_model->windowStart();
-
-		for (int i = 0; i < npoint; i++)
+		if (m_formant_count == 0 || k1 < c0 || k0 > c1)
 		{
-			t += step;
-			m_formant_times.push_back(t);
-
-			std::vector<double> point_freqs(m_nformant, std::nan(""));
-
-			try
-			{
-				auto result = m_sound->get_formants(m_channel, t, m_nformant,
-					m_formant_max_freq, m_formant_window_length, m_lpc_order);
-
-				for (int j = 0; j < m_nformant; j++)
-				{
-					double f = result(j, 0); // row = formant, col 0 = frequency
-					if (std::isfinite(f) && f > 50 && f < m_formant_max_freq - 50)
-						point_freqs[j] = f;
-				}
-			}
-			catch (...)
-			{
-				// Edge effect — leave NaN.
-			}
-
-			m_formant_freqs.push_back(std::move(point_freqs));
+			// Nothing to keep.
+			m_formant_freqs = computeFormantFrames(k0, k1);
 		}
+		else if (k0 != c0 || k1 != c1)
+		{
+			// Keep the frames still in view and only estimate those that scrolled in.
+			std::vector<float> freqs;
+			freqs.reserve(size_t(k1 - k0 + 1) * nf);
+			if (k0 < c0)
+			{
+				auto left = computeFormantFrames(k0, c0 - 1);
+				freqs.insert(freqs.end(), left.begin(), left.end());
+			}
+			const intptr_t keep0 = std::max(k0, c0), keep1 = std::min(k1, c1);
+			freqs.insert(freqs.end(), m_formant_freqs.begin() + (keep0 - c0) * intptr_t(nf),
+			             m_formant_freqs.begin() + (keep1 - c0 + 1) * intptr_t(nf));
+			if (k1 > c1)
+			{
+				auto right = computeFormantFrames(c1 + 1, k1);
+				freqs.insert(freqs.end(), right.begin(), right.end());
+			}
+			m_formant_freqs = std::move(freqs);
+		}
+		m_formant_first = k0;
+		m_formant_count = k1 - k0 + 1;
+		m_display_dirty = true;
 	}
 	catch (...)
 	{
-		m_formant_times.clear();
-		m_formant_freqs.clear();
+		clearFormants();
 	}
 }
 
-void SpectrogramWidget::drawFormants(QPainter &p)
+void SpectrogramWidget::composeDisplay()
 {
-	if (m_formant_times.empty())
+	// The spectrogram with the formant tracks on top, composed once per change rather than on every paint: a paint
+	// (e.g. while the selection is dragged) is then a single blit, however many dots there are.
+	m_display = m_cache.copy();
+	m_display.setDevicePixelRatio(m_cache.devicePixelRatio());
+	m_display_dirty = false;
+	if (m_display.isNull() || m_formant_count == 0)
 		return;
 
-	p.setRenderHint(QPainter::Antialiasing);
-	p.setPen(Qt::NoPen);
-	p.setBrush(Theme::color(ThemeRole::Formant));
+	const double dpr = m_display.devicePixelRatio();
+	std::vector<QPointF> centres;
+	centres.reserve(m_formant_freqs.size());
 
-	const double radius = 1.75;
-
-	for (size_t i = 0; i < m_formant_times.size(); i++)
+	for (intptr_t i = 0; i < m_formant_count; i++)
 	{
-		double x = timeToX(m_formant_times[i]);
+		double x = timeToX(double(m_formant_first + i) * m_formant_step) * dpr;
 
 		for (int j = 0; j < m_nformant; j++)
 		{
-			double f = m_formant_freqs[i][j];
+			double f = m_formant_freqs[size_t(i) * size_t(m_nformant) + size_t(j)];
 			if (std::isnan(f)) continue;
 			if (f > m_max_freq) continue; // outside visible range
 
-			double y = hertzToY(f);
-			p.drawEllipse(QPointF(x, y), radius, radius);
+			centres.emplace_back(x, hertzToY(f) * dpr);
 		}
 	}
+
+	SignalPainter::stampDots(m_display, centres, 1.75 * dpr, Theme::color(ThemeRole::Formant).rgba());
 }
 
 
@@ -702,18 +789,20 @@ void SpectrogramWidget::paintEvent(QPaintEvent *)
 
 	QPainter p(this);
 
-	// Draw the cached spectrogram image.
-	// Because m_cache has its devicePixelRatio set, Qt handles the
+	// Draw the cached spectrogram image, with the formant tracks if they are shown.
+	// Because the image has its devicePixelRatio set, Qt handles the
 	// physical-to-logical mapping automatically.
-	if (!m_cache.isNull())
-		p.drawImage(0, 0, m_cache);
-
-	// Draw formant overlay.
-	if (m_show_formants)
+	if (m_show_formants && !m_cache.isNull())
 	{
 		if (!m_formants_valid)
-			rebuildFormantCache();
-		drawFormants(p);
+			updateFormants();
+		if (m_display_dirty)
+			composeDisplay();
+		p.drawImage(0, 0, m_display);
+	}
+	else if (!m_cache.isNull())
+	{
+		p.drawImage(0, 0, m_cache);
 	}
 
 	int w = width();
@@ -860,7 +949,7 @@ void SpectrogramWidget::onViewportChanged(double, double)
 	if (tryIncrementalPan())
 	{
 		// Success — cache is updated. Start the debounce timer for a clean
-		// full recompute (to fix normalization seams) and formant rebuild.
+		// full recompute (to fix normalization seams).
 		m_debounce_timer->start();
 		update();
 		return;
@@ -876,10 +965,13 @@ void SpectrogramWidget::onViewportChanged(double, double)
 
 void SpectrogramWidget::onDebounceFired()
 {
-	// Force a clean full recompute regardless of whether incremental pan was used.
-	// This ensures pixel-perfect normalization and rebuilds formants.
+	// Once the view has settled, replace an image patched by incremental pans with a clean one (this fixes the
+	// normalization seams between strips). An image that already comes from a full computation of the current
+	// viewport is left alone: computing it again would only freeze the interface a second time. Formants are always
+	// up to date with the viewport (see paintEvent), so they need nothing here.
+	if (m_cache_valid && m_cache_clean)
+		return;
 	m_cache_valid = false;
-	m_formants_valid = false;
 	update();
 }
 

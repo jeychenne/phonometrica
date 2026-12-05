@@ -31,6 +31,7 @@
 #include <QStringList>
 #include <QFileInfo>
 #include <QApplication>
+#include <QIcon>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/preferences_dialog.hpp>
@@ -168,6 +169,25 @@ static void finalize(Runtime &)
 #endif
 }
 
+#if defined(PHON_GUI) && !PHON_MACOS
+// Window icon: pixel-aligned PNGs where pixels are scarce (16-32 px), the SVG
+// master rendered above that. QIcon picks the closest size for the requested
+// size times the device pixel ratio. Regenerate the assets with
+// tools/make_app_icon.py.
+static QIcon app_window_icon()
+{
+	QIcon icon;
+	for (int n : {16, 24, 32})
+		icon.addFile(QStringLiteral(":/icons/phonometrica-%1.png").arg(n), QSize(n, n));
+
+	QIcon master(QStringLiteral(":/icons/phonometrica.svg"));
+	for (int n : {48, 64, 128, 256})
+		icon.addPixmap(master.pixmap(QSize(n, n), 1.0));
+
+	return icon;
+}
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef PHON_GUI
@@ -279,7 +299,7 @@ int main(int argc, char **argv)
 	QGuiApplication::setDesktopFileName("Phonometrica");
 
 #if !PHON_MACOS
-	app.setWindowIcon(QIcon(":/icons/phonometrica.svg"));
+	app.setWindowIcon(app_window_icon());
 #endif
 
 	// Collect any file paths from argv. argv_is_script_invocation() returned

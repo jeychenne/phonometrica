@@ -424,6 +424,9 @@ if(WITH_GUI)
         icons/anchor.svg
         icons/link.svg
         icons/phonometrica.svg
+        icons/phonometrica-16.png
+        icons/phonometrica-24.png
+        icons/phonometrica-32.png
         icons/circle-help.svg
         icons/circle-minus.svg
         icons/circle-plus.svg

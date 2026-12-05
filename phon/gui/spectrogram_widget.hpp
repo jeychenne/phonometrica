@@ -116,9 +116,12 @@ private:
 	                            double min_dB, double max_dB, int dynamic_range,
 	                            int target_w, int target_h);
 
-	// Formant estimation for the current viewport.
-	void rebuildFormantCache();
-	void drawFormants(QPainter &p);
+	// Formant tracks for the current viewport: bring the cached frames up to date (estimating only those that are
+	// not cached yet), and draw them over the spectrogram into m_display.
+	void updateFormants();
+	std::vector<float> computeFormantFrames(intptr_t k0, intptr_t k1);
+	void clearFormants();
+	void composeDisplay();
 	double hertzToY(double hz) const;
 
 	// Map between time/frequency and pixel coordinates.
@@ -133,6 +136,9 @@ private:
 	// Cached image of the spectrogram (no overlays).
 	QImage m_cache;
 	bool m_cache_valid = false;
+	// True when the image comes from one full computation of its viewport, false once incremental pans have
+	// patched strips into it.
+	bool m_cache_clean = false;
 
 	// Viewport and dimensions that the current cache represents.
 	// Used to detect pan operations for incremental updates.
@@ -172,10 +178,17 @@ private:
 	double m_formant_time_step = 0.01;
 	int m_lpc_order = 10;
 
-	// Cached formant data: m_formant_freqs[i][j] = frequency of formant j at time i.
-	std::vector<double> m_formant_times;
-	std::vector<std::vector<double>> m_formant_freqs;
-	bool m_formants_valid = false;
+	// Cached formant tracks, on a time grid anchored at 0: frame i is at time (m_formant_first + i) * m_formant_step
+	// and holds m_nformant frequencies (NaN where there is none), stored one frame after the other.
+	std::vector<float> m_formant_freqs;
+	intptr_t m_formant_first = 0;
+	intptr_t m_formant_count = 0;
+	double m_formant_step = 0;
+	bool m_formants_valid = false; // the tracks cover the current viewport
+
+	// The spectrogram with the formant tracks drawn on it (only used while formants are shown).
+	QImage m_display;
+	bool m_display_dirty = true;
 
 	// Dragging state for selection.
 	bool m_dragging = false;

@@ -25,7 +25,8 @@
 
 #include <vector>
 #include <QWidget>
-#include <QPixmap>
+#include <QElapsedTimer>
+#include <QImage>
 #include <phon/application/sound.hpp>
 #include <phon/gui/time_model.hpp>
 
@@ -103,12 +104,11 @@ private slots:
 private:
 
 	void rebuildCache();
-	std::vector<double> computeWaveform();
 	double sampleToY(double sample) const;
 	double yToAmplitude(int y) const;
 	double timeToX(double t) const;
 	double xToTime(double x) const;
-	void drawWaveformToPixmap();
+	void drawWaveformToImage();
 
 	// Glottal-pulse cache.
 	void computeGlottalPulses();
@@ -118,8 +118,8 @@ private:
 	Handle<Sound> m_sound;
 	int m_channel; // 0 = average, 1..N = specific channel
 
-	// Cached pixmap of just the waveform (no selection/cursor overlays).
-	QPixmap m_cache;
+	// Cached image of just the waveform (no selection/cursor overlays), in device pixels.
+	QImage m_cache;
 	bool m_cache_valid = false;
 
 	double m_magnitude = 1.0;
@@ -137,6 +137,9 @@ private:
 	bool m_show_pulses = false;
 	bool m_pulses_valid = false;
 	std::vector<double> m_pulses;       // absolute times, seconds
+	double m_pulses_start = -1;         // viewport the pulses were computed for
+	double m_pulses_end = -1;
+	QElapsedTimer m_since_pulses;       // time since they were last computed
 	double m_pulse_f0_min   = 75.0;
 	double m_pulse_f0_max   = 600.0;
 

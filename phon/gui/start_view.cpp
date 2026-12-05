@@ -79,8 +79,9 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 
 	// ── App icon ───────────────────────────────────────────────────
 	auto *icon_label = new QLabel(container);
-	QPixmap icon(":/icons/phonometrica.svg");
-	icon_label->setPixmap(icon.scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+	// Render the SVG at the label's device pixel ratio so the logo stays sharp on HiDPI.
+	icon_label->setPixmap(QIcon(QStringLiteral(":/icons/phonometrica.svg"))
+			.pixmap(QSize(72, 72), icon_label->devicePixelRatioF()));
 	icon_label->setAlignment(Qt::AlignCenter);
 	layout->addWidget(icon_label);
 

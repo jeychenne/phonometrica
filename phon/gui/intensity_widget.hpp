@@ -26,6 +26,7 @@
 #include <vector>
 #include <QWidget>
 #include <QPixmap>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <phon/application/sound.hpp>
 #include <phon/gui/time_model.hpp>
@@ -107,6 +108,14 @@ private:
 	// Cached pixmap of the intensity curve (no overlays).
 	QPixmap m_cache;
 	bool m_cache_valid = false;
+
+	// Viewport the cache was drawn for, and whether it holds a curve (rather than a message).
+	double m_cache_start = -1;
+	double m_cache_end = -1;
+	bool m_cache_has_curve = false;
+	bool cacheMatchesViewport() const;
+	// Time since the cache was last rebuilt (see onViewportChanged).
+	QElapsedTimer m_since_compute;
 
 	// Debounce timer: coalesces rapid viewport changes.
 	QTimer *m_debounce_timer = nullptr;

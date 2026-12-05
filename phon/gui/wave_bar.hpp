@@ -24,6 +24,7 @@
 #define PHONOMETRICA_WAVE_BAR_HPP
 
 #include <vector>
+#include <QImage>
 #include <QWidget>
 #include <phon/application/sound.hpp>
 #include <phon/gui/time_model.hpp>
@@ -68,16 +69,15 @@ private slots:
 private:
 
 	void rebuildCache();
-	double sampleToY(double s) const;
 	double timeToX(double t) const;
 	double xToTime(double x) const;
 
 	TimeModel *m_model;
 	Handle<Sound> m_sound;
 
-	// Waveform cache: min/max pairs per pixel, recomputed on resize.
-	std::vector<double> m_cache;
-	int m_cached_width = -1;
+	// Background and waveform of the whole file, in device pixels; redrawn when the size, the screen's resolution or
+	// the theme changes. Painting only adds the viewport box on top.
+	QImage m_cache;
 
 	// Peak absolute amplitude across all channels (computed once).
 	double m_magnitude = 0.0;

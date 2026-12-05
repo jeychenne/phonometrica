@@ -25,9 +25,14 @@
 #define PHONOMETRICA_SIGNAL_PAINTER_HPP
 
 #include <functional>
+#include <span>
+#include <vector>
 #include <QFont>
+#include <QPointF>
+#include <QRgb>
 #include <QString>
 
+class QImage;
 class QPainter;
 
 namespace phonometrica {
@@ -53,6 +58,49 @@ struct SignalPainter
 
 	// Font for lane names in the Y axis: small, semibold, upper case.
 	static QFont labelFont();
+
+	// Stamps antialiased filled dots of the given radius (in device pixels) into an RGB32 or premultiplied ARGB32
+	// image, at positions given in device pixels. Much cheaper than one QPainter::drawEllipse() per dot when there
+	// are thousands of them (formant tracks).
+	static void stampDots(QImage &image, std::span<const QPointF> centres, double radius, QRgb colour);
+};
+
+
+// Draws the trace of a sampled signal (waveform) straight into an image.
+//
+// QPainter's antialiased stroker is unusable for this: on a HiDPI screen a pen is wider than one device pixel, the
+// fast thin-line path no longer applies, and stroking a dense trace takes seconds. Here the signal is first reduced
+// to its range in each sub-column of the image (SUB sub-columns per device pixel); the trace is then that range
+// thickened by a round pen, with exact coverage vertically and SUB samples horizontally. The cost is linear in the
+// number of samples plus the number of pixels inked, whatever the zoom: the same code draws a whole file as a solid
+// band and a few samples as a smooth line.
+class TraceRaster
+{
+public:
+
+	// Sub-columns per device pixel (horizontal antialiasing levels).
+	static constexpr int SUB = 4;
+
+	// Reduce the signal for an image `width` device pixels wide. `channels` are whole channels of equal size, averaged
+	// when there are several. `first_pos` is the (fractional, 0-based) sample position at the left edge of the image
+	// and `samples_per_pixel` the number of samples spanned by one device pixel; samples are joined by straight lines.
+	void reduce(std::span<const std::span<const float>> channels, double first_pos, double samples_per_pixel, int width);
+
+	// Largest absolute value of the signal across the image (after reduce()).
+	double peak() const { return m_peak; }
+
+	// Draw the trace into `image` (RGB32 or premultiplied ARGB32, at least as wide as the reduced width): the value
+	// `magnitude` maps to the top row, -magnitude to the bottom row. `pen_width` is in device pixels.
+	void draw(QImage &image, double magnitude, double pen_width, QRgb colour) const;
+
+private:
+
+	// Sub-columns kept on each side of the image, so that the pen can reach across its edges.
+	static constexpr int PAD = 16;
+
+	std::vector<float> m_lo, m_hi; // range of the signal in each sub-column, padding included
+	int m_width = 0;
+	double m_peak = 0;
 };
 
 } // namespace phonometrica

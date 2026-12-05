@@ -169,6 +169,11 @@ void IntensityWidget::rebuildCache()
 	int w = width();
 	int h = height();
 
+	// What the cache is about to show: the debounce timer and paintEvent() compare it with the model.
+	m_cache_start = m_model->windowStart();
+	m_cache_end = m_model->windowEnd();
+	m_cache_has_curve = false;
+
 	m_cache = QPixmap(size() * devicePixelRatioF());
 	m_cache.setDevicePixelRatio(devicePixelRatioF());
 	m_cache.fill(Theme::color(ThemeRole::Lane));
@@ -212,6 +217,7 @@ void IntensityWidget::rebuildCache()
 			}
 
 			painter.drawPath(path);
+			m_cache_has_curve = true;
 		}
 	}
 	catch (std::exception &e)
@@ -221,6 +227,7 @@ void IntensityWidget::rebuildCache()
 	}
 
 	m_cache_valid = true;
+	m_since_compute.start();
 }
 
 
@@ -237,7 +244,23 @@ void IntensityWidget::paintEvent(QPaintEvent *)
 
 	// Draw the cached intensity curve.
 	if (!m_cache.isNull())
-		p.drawPixmap(0, 0, m_cache);
+	{
+		if (m_cache_has_curve && !cacheMatchesViewport())
+		{
+			// The view is moving and the curve is only recomputed once it settles (see onViewportChanged): until
+			// then, show the curve we have where it now belongs instead of leaving it behind.
+			double x1 = timeToX(m_cache_start);
+			double x2 = timeToX(m_cache_end);
+			p.fillRect(rect(), Theme::color(ThemeRole::Lane));
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.drawPixmap(QRectF(x1, 0, x2 - x1, height()), m_cache, QRectF(m_cache.rect()));
+			p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+		}
+		else
+		{
+			p.drawPixmap(0, 0, m_cache);
+		}
+	}
 
 	int w = width();
 	int h = height();
@@ -370,15 +393,28 @@ void IntensityWidget::onViewportChanged(double, double)
 
 	// Leading-edge throttle: recompute immediately on the first change
 	// (e.g. single button click), coalesce subsequent rapid changes.
-	if (!m_debounce_timer->isActive())
+	// A change that comes right after a computation is not a first change, even if the timer has already fired:
+	// when computing takes about as long as the timer, each step of a drag would otherwise look like a first one
+	// and be computed in full. Such a change waits for the view to settle; the curve we have follows it meanwhile.
+	const bool just_computed = m_since_compute.isValid() && m_since_compute.elapsed() < m_debounce_timer->interval();
+	if (!m_debounce_timer->isActive() && !just_computed)
 		m_cache_valid = false;
 
 	m_debounce_timer->start();
 	update();
 }
 
+bool IntensityWidget::cacheMatchesViewport() const
+{
+	return m_cache_start == m_model->windowStart() && m_cache_end == m_model->windowEnd();
+}
+
 void IntensityWidget::onDebounceFired()
 {
+	// The view has settled. If the curve was already computed for this viewport (a single step: the leading edge
+	// did the work), computing it again would only freeze the interface a second time.
+	if (m_cache_valid && cacheMatchesViewport())
+		return;
 	m_cache_valid = false;
 	update();
 }

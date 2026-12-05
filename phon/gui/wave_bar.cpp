@@ -20,13 +20,13 @@
  ***********************************************************************************************************************/
 
 #include <QPainter>
-#include <QPainterPath>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <cmath>
 #include <algorithm>
 #include <phon/gui/wave_bar.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
 
@@ -55,6 +55,12 @@ WaveBar::WaveBar(TimeModel *model, const Handle<Sound> &sound, QWidget *parent) 
 		m_magnitude = 1.0; // Avoid division by zero for silent files.
 
 	connect(m_model, &TimeModel::viewportChanged, this, &WaveBar::onViewportChanged);
+
+	// The cached waveform uses theme colours: redraw it when the theme changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_cache = QImage();
+		update();
+	});
 }
 
 
@@ -72,12 +78,6 @@ double WaveBar::xToTime(double x) const
 	return x * m_sound->duration() / width();
 }
 
-double WaveBar::sampleToY(double s) const
-{
-	double H = height() / 2.0;
-	return H - s * H / m_magnitude;
-}
-
 
 // ─────────────────────────────────────────────────
 //  Cache
@@ -85,67 +85,39 @@ double WaveBar::sampleToY(double s) const
 
 void WaveBar::rebuildCache()
 {
-	int w = width();
-	if (w <= 0) return;
+	// Everything that does not depend on the viewport: background, zero line and the whole file's waveform. The
+	// waveform only changes with the widget's size, the screen's resolution or the theme, so that moving or
+	// resizing the viewport box only costs a blit.
+	const double dpr = devicePixelRatioF();
+	m_cache = QImage(size() * dpr, QImage::Format_RGB32);
+	m_cache.setDevicePixelRatio(dpr);
+	if (m_cache.isNull())
+		return;
+	m_cache.fill(Theme::color(ThemeRole::Lane));
 
-	auto nframes = m_sound->channel_size();
-	int nchannel = m_sound->nchannel();
+	const int w = width();
+	const int h = height();
 
-	// Get a span for each channel to average them.
+	// Zero line.
+	{
+		QPainter p(&m_cache);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
+		p.drawLine(0, h / 2, w, h / 2);
+	}
+
+	// All channels, averaged.
 	std::vector<std::span<const float>> channels;
-	for (int c = 1; c <= nchannel; c++)
+	for (int c = 1; c <= m_sound->nchannel(); c++)
 		channels.push_back(m_sound->channel_view(c));
 
-	if (nframes >= w * 2)
+	auto nframes = m_sound->channel_size();
+	if (nframes > 0 && !channels.empty())
 	{
-		// Min/max decimation: two values per pixel.
-		m_cache.resize(w * 2);
-		double offset = double(nframes) / w;
-
-		for (int i = 0; i < w; i++)
-		{
-			auto x1 = intptr_t(floor(i * offset));
-			auto x2 = intptr_t(ceil((i + 1) * offset));
-			if (x2 > nframes) x2 = nframes;
-
-			// First frame, averaged across channels.
-			double s = 0;
-			for (int c = 0; c < nchannel; c++)
-				s += channels[c][x1];
-			s /= nchannel;
-
-			double maximum = s, minimum = s;
-
-			for (auto x = x1 + 1; x < x2; x++)
-			{
-				double sample = 0;
-				for (int c = 0; c < nchannel; c++)
-					sample += channels[c][x];
-				sample /= nchannel;
-
-				if (sample < minimum) minimum = sample;
-				else if (sample > maximum) maximum = sample;
-			}
-
-			m_cache[i * 2] = sampleToY(maximum);
-			m_cache[i * 2 + 1] = sampleToY(minimum);
-		}
+		TraceRaster raster;
+		raster.reduce(channels, 0.0, double(nframes) / m_cache.width(), m_cache.width());
+		raster.draw(m_cache, m_magnitude, dpr, Theme::color(ThemeRole::Overview).rgba());
 	}
-	else
-	{
-		// Fewer frames than pixels: plot every sample (averaged).
-		m_cache.resize(nframes);
-		for (intptr_t x = 0; x < nframes; x++)
-		{
-			double s = 0;
-			for (int c = 0; c < nchannel; c++)
-				s += channels[c][x];
-			s /= nchannel;
-			m_cache[x] = sampleToY(s);
-		}
-	}
-
-	m_cached_width = w;
 }
 
 
@@ -155,49 +127,18 @@ void WaveBar::rebuildCache()
 
 void WaveBar::paintEvent(QPaintEvent *)
 {
-	if (m_cached_width != width())
+	if (m_cache.isNull() || m_cache.devicePixelRatio() != devicePixelRatioF()
+	    || m_cache.size() != size() * devicePixelRatioF())
+	{
 		rebuildCache();
+	}
 
 	QPainter p(this);
+	p.drawImage(0, 0, m_cache);
 	p.setRenderHint(QPainter::Antialiasing, true);
-	p.fillRect(rect(), Theme::color(ThemeRole::Lane));
 
 	int w = width();
 	int h = height();
-
-	// Zero line.
-	p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
-	p.drawLine(0, h / 2, w, h / 2);
-
-	// Draw the whole file's waveform.
-	p.setPen(QPen(Theme::color(ThemeRole::Overview), 1));
-	QPainterPath path;
-
-	if (m_cache.size() == (size_t)w * 2)
-	{
-		path.moveTo(0.0, m_cache[0]);
-		path.lineTo(0.0, m_cache[1]);
-
-		for (size_t i = 2; i < m_cache.size(); i += 2)
-		{
-			double x = double(i) / 2.0;
-			path.lineTo(x, m_cache[i]);
-			path.lineTo(x, m_cache[i + 1]);
-		}
-	}
-	else if (!m_cache.empty())
-	{
-		double offset = double(w) / m_cache.size();
-		path.moveTo(0.0, m_cache[0]);
-
-		for (size_t i = 1; i < m_cache.size(); ++i)
-		{
-			double x = double(i) * offset;
-			path.lineTo(x, m_cache[i]);
-		}
-	}
-
-	p.drawPath(path);
 
 	// Draw viewport rectangle: use pending selection during new-selection drag,
 	// model viewport otherwise (slide/resize update the model in real time).
@@ -225,7 +166,7 @@ void WaveBar::paintEvent(QPaintEvent *)
 
 void WaveBar::resizeEvent(QResizeEvent *)
 {
-	m_cached_width = -1; // Force recompute.
+	m_cache = QImage(); // Force recompute.
 	// Re-emit pixel coordinates for listeners of the viewport highlight.
 	emit viewportPixelsChanged(timeToX(m_model->windowStart()), timeToX(m_model->windowEnd()));
 }
