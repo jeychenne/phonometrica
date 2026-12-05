@@ -306,7 +306,15 @@ which sets the `tone` and `italic` properties and re-polishes the widget. Other 
 - Filter field: 28 px, filter icon, placeholder "Filter files".
 - Tree: rows 27 px, 14 px indent per level, chevron icons, folder/file icons coloured `Text3`; the open
   document's icon uses `Accent`. Counts right-aligned in `tick` mono.
-- Optional metadata card at the bottom: chips (`Raised2`, radius full) for the selected file's properties.
+- Properties card at the bottom (`PropertiesCard`, `properties_card.cpp`): the properties of one file. Like the
+  inspector, it shows the file picked in the project tree (one file; several: hidden), and the current view's file
+  again once the user works in the viewer (a click or the keyboard focus there, or another tab). So the view's
+  properties stay in sight while annotating, inspector open on another tab or hidden. A `Raised` card (1 px `Border`,
+  radius 8, 10 px margin), a `label` heading "PROPERTIES" (not "metadata", which also covers the description), then
+  one chip per property (`Raised2`, fully rounded): the category in `Text3`, the value in `Text`. At most three rows of
+  chips; the rest is summed up in a "+N more" chip, and the tooltip lists every property. Read only: a click opens the
+  inspector's File tab on that file to edit them. Hidden when there is no project file to show (start page, unsaved
+  document) or the file has no properties.
 
 ### 7.3 Document tabs (viewer `QTabWidget`)
 

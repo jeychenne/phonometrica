@@ -46,6 +46,11 @@ public:
 
 	explicit InfoPanel(Project *project, QWidget *parent = nullptr);
 
+signals:
+
+	// Properties were added to or removed from the selected file(s).
+	void propertiesChanged();
+
 public slots:
 
 	// Called when the file manager selection changes.
@@ -82,6 +87,9 @@ private:
 	void updateCategoryCombo();
 	void updateValueCombo();
 	void enablePropertyEditing(bool enabled);
+
+	// Enter in the property editor: from the category to the value, then validate.
+	void setupEnterKeys(QComboBox *category_combo, QComboBox *value_combo);
 
 	// Select Text in a property type combo box (the default type of a new property).
 	void selectDefaultType(QComboBox *type_combo);

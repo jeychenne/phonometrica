@@ -55,6 +55,7 @@
 #include <QDropEvent>
 #include <QFileOpenEvent>
 #include <QFileInfo>
+#include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/gui/start_view.hpp>
@@ -137,11 +138,15 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 			updateWindowTitle();
 			m_file_manager->refresh();
 			updateSaveActions();
+			refreshPropertiesCard();
 		});
 		project->notify_closed.connect([this]() {
 			updateWindowTitle();
 			updateSaveActions();
+			showViewProperties();
 		});
+		// Imported metadata may change the shown file's properties.
+		project->metadata_updated.connect([this]() { refreshPropertiesCard(); });
 		project->notify_error.connect([this](const String &msg) {
 			// In smoke mode a modal box would hang the run forever:
 			// QApplication::quit() cannot break a nested dialog event loop,
@@ -711,6 +716,28 @@ void MainWindow::createDockWidgets()
 	m_info_dock->setWidget(m_inspector);
 	addDockWidget(Qt::RightDockWidgetArea, m_info_dock);
 	m_info_dock->setTitleBarWidget(new DockTitleBar(m_info_dock));
+
+	// The project panel's Properties card, like the inspector, shows the file picked in the project tree, and the current
+	// view's file again once the user works in the view (see eventFilter). Clicking it edits the properties in the File
+	// tab, and edits made there show in the card.
+	connect(m_file_manager->propertiesCard(), &PropertiesCard::activated, this, [this]() {
+		if (auto doc = m_file_manager->propertiesCard()->document())
+			m_info_panel->onSelectionChanged({doc.get()});
+		m_info_dock->show();
+		m_info_dock->raise();
+		m_inspector->showFileForSelection();
+	});
+	connect(m_info_panel, &InfoPanel::propertiesChanged, this, &MainWindow::refreshPropertiesCard);
+	connect(m_file_manager, &FileManager::selectionChanged, this, [this](QList<Document *> docs) {
+		if (docs.isEmpty())
+		{
+			showViewProperties();
+			return;
+		}
+		// One file: its properties; several: none (the File tab lists what they share).
+		m_card_shows_tree_pick = true;
+		m_file_manager->propertiesCard()->setDocument(docs.size() == 1 ? Handle<Document>(docs.first()) : Handle<Document>());
+	});
 
 	// Wire file manager selection to info panel.
 	connect(m_file_manager, &FileManager::selectionChanged, m_info_panel, &InfoPanel::onSelectionChanged);
@@ -1541,6 +1568,15 @@ void MainWindow::dropEvent(QDropEvent *event)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+	// Working in the viewer again (a click, or the keyboard focus coming back) after picking a file in the project tree:
+	// the Properties card shows the current view's file again, as the inspector does.
+	if (m_card_shows_tree_pick && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::FocusIn))
+	{
+		auto *widget = qobject_cast<QWidget *>(watched);
+		if (widget && m_viewer && m_viewer->isAncestorOf(widget))
+			showViewProperties();
+	}
+
 	if (event->type() == QEvent::FileOpen)
 	{
 		// macOS-only in practice. Fired on Dock-icon drop, "Open With ->
@@ -1810,8 +1846,36 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 		m_inspector->setView(currentView());
 
 	showCurrentDocumentInfo();
+	showViewProperties();
 	// Hover values and the like belong to the previous view.
 	statusBar()->clearMessage();
+}
+
+void MainWindow::refreshPropertiesCard()
+{
+	if (m_file_manager)
+		m_file_manager->propertiesCard()->refresh();
+}
+
+void MainWindow::showViewProperties()
+{
+	auto *card = m_file_manager ? m_file_manager->propertiesCard() : nullptr;
+	if (!card)
+		return;
+	m_card_shows_tree_pick = false;
+
+	// The file of the current view; none for the start page or a document that is not in the project yet.
+	Handle<Document> doc;
+	if (auto *view = currentView())
+	{
+		auto path = view->path();
+		if (!path.empty())
+		{
+			try { doc = Project::get()->get(path); }
+			catch (std::exception &) { }
+		}
+	}
+	card->setDocument(doc);
 }
 
 void MainWindow::showCurrentDocumentInfo()

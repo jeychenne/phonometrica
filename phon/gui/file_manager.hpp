@@ -41,6 +41,7 @@ class Directory;
 class Document;
 class DataTable;
 class TimeStamp;
+class PropertiesCard;
 
 
 // A proxy model that filters the project tree using the VFS's quick_search mechanism.
@@ -103,6 +104,9 @@ public:
 
 	// Access the underlying model for external use.
 	ProjectModel *model() const { return m_model; }
+
+	// The properties of the current view's file, at the bottom of the panel.
+	PropertiesCard *propertiesCard() const { return m_properties_card; }
 
 signals:
 
@@ -171,6 +175,7 @@ private:
 	ProjectFilterModel *m_proxy;
 	QTreeView *m_tree;
 	QLineEdit *m_search;
+	PropertiesCard *m_properties_card = nullptr;
 
 	// Temporarily stores expanded elements during a model reset.
 	std::unordered_set<Element *> m_expanded_save;

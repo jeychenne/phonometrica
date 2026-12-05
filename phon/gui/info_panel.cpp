@@ -163,6 +163,7 @@ QWidget *InfoPanel::createSingleFilePage()
 	editor_layout->addRow(val_btn_row);
 	connect(m_validate_btn, &QPushButton::clicked, this, &InfoPanel::onValidateProperty);
 	connect(m_clear_btn, &QPushButton::clicked, this, &InfoPanel::onClearPropertyEditor);
+	setupEnterKeys(m_category_combo, m_value_combo);
 
 	scroll_layout->addWidget(editor_group);
 	enablePropertyEditing(false);
@@ -280,6 +281,7 @@ QWidget *InfoPanel::createMultiFilePage()
 	editor_layout->addRow(val_btn_row);
 	connect(m_multi_validate_btn, &QPushButton::clicked, this, &InfoPanel::onValidateProperty);
 	connect(m_multi_clear_btn, &QPushButton::clicked, this, &InfoPanel::onClearPropertyEditor);
+	setupEnterKeys(m_multi_category_combo, m_multi_value_combo);
 
 	layout->addWidget(editor_group);
 
@@ -623,12 +625,15 @@ void InfoPanel::onAddProperty()
 		m_multi_validate_btn->setEnabled(true);
 		m_multi_clear_btn->setEnabled(true);
 		selectDefaultType(m_multi_type_combo);
-		m_multi_type_combo->setFocus();
+		// Most new properties are text: the user starts with the category.
+		m_multi_category_combo->setFocus();
 	}
 	else
 	{
 		enablePropertyEditing(true);
 		selectDefaultType(m_type_combo);
+		// Most new properties are text: the user starts with the category.
+		m_category_combo->setFocus();
 
 		int row = m_prop_table->rowCount();
 		m_prop_table->insertRow(row);
@@ -670,6 +675,7 @@ void InfoPanel::onRemoveProperty()
 			doc->remove_property(category);
 
 		refreshMultiProperties();
+		emit propertiesChanged();
 		m_multi_remove_prop_btn->setEnabled(false);
 	}
 	else
@@ -693,12 +699,27 @@ void InfoPanel::onRemoveProperty()
 		{
 			String category(cat_item->text().toUtf8().constData());
 			m_selected_docs.first()->remove_property(category);
+			emit propertiesChanged();
 		}
 		m_prop_table->removeRow(row);
 		m_remove_prop_btn->setEnabled(false);
 		enablePropertyEditing(false);
 		m_has_unsaved_property = false;
 	}
+}
+
+void InfoPanel::setupEnterKeys(QComboBox *category_combo, QComboBox *value_combo)
+{
+	// Typed text is only used for the property: Enter must not add it to the combo boxes' lists.
+	category_combo->setInsertPolicy(QComboBox::NoInsert);
+	value_combo->setInsertPolicy(QComboBox::NoInsert);
+
+	// Enter moves from the category to the value, and validates in the value (like the Validate button).
+	connect(category_combo->lineEdit(), &QLineEdit::returnPressed, value_combo, [value_combo]() {
+		value_combo->setFocus();
+		value_combo->lineEdit()->selectAll();
+	});
+	connect(value_combo->lineEdit(), &QLineEdit::returnPressed, this, &InfoPanel::onValidateProperty);
 }
 
 void InfoPanel::selectDefaultType(QComboBox *type_combo)
@@ -842,6 +863,7 @@ void InfoPanel::onValidateProperty()
 			enablePropertyEditing(false);
 			refreshProperties();
 		}
+		emit propertiesChanged();
 	}
 	catch (std::exception &e)
 	{

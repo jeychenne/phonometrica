@@ -32,6 +32,7 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QStyledItemDelegate>
+#include <phon/gui/properties_card.hpp>
 #include <phon/gui/file_manager.hpp>
 #include <phon/gui/project_model.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
@@ -395,6 +396,9 @@ void FileManager::setupUi()
 	// Selection changes
 	connect(m_tree->selectionModel(), &QItemSelectionModel::selectionChanged,
 	        this, [this]() { onSelectionChanged(); });
+	// Clicking the file that is already selected picks it again (the inspector and the Properties card show it, after
+	// they went back to the current view).
+	connect(m_tree, &QTreeView::clicked, this, [this]() { onSelectionChanged(); });
 
     // Filter field, above the tree.
     m_search = new QLineEdit(this);
@@ -411,7 +415,11 @@ void FileManager::setupUi()
 	// Directories show how many documents they contain, right-aligned.
 	m_tree->setItemDelegate(new CountDelegate(m_tree));
 
-	layout->addWidget(m_tree);
+	layout->addWidget(m_tree, 1);
+
+	// Under the tree: the properties of the file open in the current view (MainWindow sets the file).
+	m_properties_card = new PropertiesCard(this);
+	layout->addWidget(m_properties_card);
 
 	m_tree->viewport()->installEventFilter(this);
 

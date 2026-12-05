@@ -204,6 +204,12 @@ private:
 	// Show the current view's document in the inspector's File tab.
 	void showCurrentDocumentInfo();
 
+	// Show the current view's file in the project panel's Properties card.
+	void showViewProperties();
+
+	// Read the Properties card's file again (its properties were edited).
+	void refreshPropertiesCard();
+
 	// Icon of each document tab (by type of view), in the accent colour on the current tab.
 	void refreshTabIcons();
 
@@ -317,6 +323,9 @@ private:
 
 	// Project file manager
 	FileManager *m_file_manager = nullptr;
+
+	// The Properties card shows a file picked in the project tree rather than the current view's file.
+	bool m_card_shows_tree_pick = false;
 
 	// Information panel (right dock)
 	InfoPanel *m_info_panel = nullptr;
