@@ -27,6 +27,7 @@
 #include <phon/gui/note_view.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -68,7 +69,7 @@ void NoteView::setupUi()
 	m_toolbar = new QToolBar(this);
 	m_toolbar->setIconSize(QSize(18, 18));
 
-	m_save_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/save.svg")), tr("Save"));
+	m_save_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save"));
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, &NoteView::save);
 
@@ -86,27 +87,27 @@ void NoteView::setupUi()
 
 	m_toolbar->addSeparator();
 
-	m_bold_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/bold.svg")), tr("Bold"));
+	m_bold_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/bold.svg")), tr("Bold"));
 	m_bold_action->setShortcut(QKeySequence::Bold);
 	m_bold_action->setCheckable(true);
 	connect(m_bold_action, &QAction::triggered, this, &NoteView::onBold);
 
-	m_italic_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/italic.svg")), tr("Italic"));
+	m_italic_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/italic.svg")), tr("Italic"));
 	m_italic_action->setShortcut(QKeySequence::Italic);
 	m_italic_action->setCheckable(true);
 	connect(m_italic_action, &QAction::triggered, this, &NoteView::onItalic);
 
-	m_underline_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/underline.svg")), tr("Underline"));
+	m_underline_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/underline.svg")), tr("Underline"));
 	m_underline_action->setShortcut(QKeySequence::Underline);
 	m_underline_action->setCheckable(true);
 	connect(m_underline_action, &QAction::triggered, this, &NoteView::onUnderline);
 
 	m_toolbar->addSeparator();
 
-	auto *bullet_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/list.svg")), tr("Bullet list"));
+	auto *bullet_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Bullet list"));
 	connect(bullet_action, &QAction::triggered, this, &NoteView::onBulletList);
 
-	auto *numbered_action = m_toolbar->addAction(QIcon(QStringLiteral(":/icons/list-ordered.svg")), tr("Numbered list"));
+	auto *numbered_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/list-ordered.svg")), tr("Numbered list"));
 	connect(numbered_action, &QAction::triggered, this, &NoteView::onNumberedList);
 
 	layout->addWidget(m_toolbar);

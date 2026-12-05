@@ -36,6 +36,9 @@ public:
 	explicit PhonLexer(QObject *parent = nullptr);
 
 	const char *keywords(int set) const override;
+
+	// Set the text, background and syntax colours from the active theme.
+	void applyTheme();
 };
 
 } // namespace phonometrica

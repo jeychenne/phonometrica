@@ -13,58 +13,24 @@
  * You should have received a copy of the GNU General Public License along with this program. If not, see              *
  * <http://www.gnu.org/licenses/>.                                                                                     *
  *                                                                                                                     *
- * Created: 22/03/2026                                                                                                 *
+ * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: see header.                                                                                                *
+ * Purpose: generates the application stylesheet from the colour tokens. This is the only stylesheet the application   *
+ * should use; widgets that need a variant set an object name or a dynamic property that it styles.                    *
  *                                                                                                                     *
- ***********************************************************************************************************************/
+ **********************************************************************************************************************/
 
-#include <QPainter>
-#include <QPainterPath>
-#include <phon/gui/sound_zoom.hpp>
+#ifndef PHONOMETRICA_THEME_QSS_HPP
+#define PHONOMETRICA_THEME_QSS_HPP
+
+#include <QString>
+#include <phon/gui/theme/theme_tokens.hpp>
 
 namespace phonometrica {
 
-static const QColor ZOOM_COLOR(0, 0, 204, 60);
-
-SoundZoom::SoundZoom(QWidget *parent) : QWidget(parent)
-{
-	setFixedHeight(40);
-	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-}
-
-void SoundZoom::setSelection(double x1, double x2)
-{
-	m_sel_x1 = x1;
-	m_sel_x2 = x2;
-	update();
-}
-
-void SoundZoom::setLeftOffset(int offset)
-{
-	m_left_offset = offset;
-	update();
-}
-
-void SoundZoom::paintEvent(QPaintEvent *)
-{
-	if (m_sel_x1 < 0)
-		return;
-
-	QPainter p(this);
-	p.setRenderHint(QPainter::Antialiasing, true);
-
-	int w = width();
-	int h = height();
-
-	QPainterPath path;
-	path.moveTo(m_left_offset, 0);
-	path.lineTo(m_sel_x1, h);
-	path.lineTo(m_sel_x2, h);
-	path.lineTo(w, 0);
-	path.closeSubpath();
-
-	p.fillPath(path, ZOOM_COLOR);
-}
+// `asset_dir` is the directory holding the theme's small stylesheet icons (arrows, check marks, close buttons).
+QString generateStyleSheet(const ThemeTokens &tokens, const QString &asset_dir);
 
 } // namespace phonometrica
+
+#endif // PHONOMETRICA_THEME_QSS_HPP

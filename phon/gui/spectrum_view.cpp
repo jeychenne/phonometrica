@@ -33,6 +33,7 @@
 #include <QSvgGenerator>
 #include <QPrinter>
 #include <phon/gui/spectrum_view.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -86,7 +87,7 @@ SpectrumView::SpectrumView(const Handle<Spectrum> &spectrum, SpectrumDisplayMode
 	save_menu->addAction(tr("Save as PDF..."), this, &SpectrumView::onSavePDF);
 	save_menu->addAction(tr("Save as SVG..."), this, &SpectrumView::onSaveSVG);
 
-	auto *save_action = new QAction(QIcon(":/icons/save.svg"), tr("Save as..."), this);
+	auto *save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), this);
 	save_action->setMenu(save_menu);
 	m_toolbar->addAction(save_action);
 	if (auto *btn = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(save_action)))
@@ -102,7 +103,7 @@ SpectrumView::SpectrumView(const Handle<Spectrum> &spectrum, SpectrumDisplayMode
 	m_status->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 	m_status->setIndent(8);
 	m_status->setFixedHeight(22);
-	m_status->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base); color: palette(text); font-size: 11px; }"));
+	m_status->setObjectName(QStringLiteral("infoStrip"));
 	layout->addWidget(m_status);
 
 	// Show bandwidth information initially.

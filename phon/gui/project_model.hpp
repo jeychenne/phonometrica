@@ -43,6 +43,9 @@ class ProjectModel : public QAbstractItemModel
 
 public:
 
+	// Number of documents a directory contains, including those in its subdirectories (shown in the tree).
+	static constexpr int CountRole = Qt::UserRole + 50;
+
 	static constexpr int ROOT_COUNT = 7;
 
 	explicit ProjectModel(Project *project, QObject *parent = nullptr);

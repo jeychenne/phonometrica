@@ -26,17 +26,15 @@
 #include <cmath>
 #include <algorithm>
 #include <phon/gui/wave_bar.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
-static const QColor WAVEBAR_SEL_COLOR(0, 0, 204, 60);
-static const QColor WAVEBAR_WAVE_COLOR(0, 0, 0);
-static const QColor WAVEBAR_ZERO_COLOR(0, 0, 255);
 
 WaveBar::WaveBar(TimeModel *model, const Handle<Sound> &sound, QWidget *parent) :
 	QWidget(parent), m_model(model), m_sound(sound)
 {
-	setFixedHeight(50);
+	setFixedHeight(44);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	setMouseTracking(true);
 
@@ -162,17 +160,17 @@ void WaveBar::paintEvent(QPaintEvent *)
 
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing, true);
-	p.fillRect(rect(), Qt::white);
+	p.fillRect(rect(), Theme::color(ThemeRole::Lane));
 
 	int w = width();
 	int h = height();
 
-	// Zero-crossing line.
-	p.setPen(QPen(WAVEBAR_ZERO_COLOR, 1, Qt::DotLine));
+	// Zero line.
+	p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
 	p.drawLine(0, h / 2, w, h / 2);
 
-	// Draw waveform.
-	p.setPen(QPen(WAVEBAR_WAVE_COLOR, 1));
+	// Draw the whole file's waveform.
+	p.setPen(QPen(Theme::color(ThemeRole::Overview), 1));
 	QPainterPath path;
 
 	if (m_cache.size() == (size_t)w * 2)
@@ -214,13 +212,21 @@ void WaveBar::paintEvent(QPaintEvent *)
 		x1 = timeToX(m_model->windowStart());
 		x2 = timeToX(m_model->windowEnd());
 	}
-	p.fillRect(QRectF(x1, 0, x2 - x1, h), WAVEBAR_SEL_COLOR);
+	// Visible part of the file: accent box.
+	QRectF box(x1, 3, std::max(x2 - x1, 2.0), h - 7);
+	p.setPen(QPen(Theme::color(ThemeRole::AccentLine), 1.5));
+	p.setBrush(Theme::color(ThemeRole::AccentSoft));
+	p.drawRoundedRect(box.adjusted(0.75, 0.75, -0.75, -0.75), 4, 4);
+
+	// Bottom edge, separating the overview from the time axis below.
+	p.setPen(QPen(Theme::color(ThemeRole::Border), 1));
+	p.drawLine(QPointF(0, h - 0.5), QPointF(w, h - 0.5));
 }
 
 void WaveBar::resizeEvent(QResizeEvent *)
 {
 	m_cached_width = -1; // Force recompute.
-	// Re-emit pixel coordinates so the SoundZoom widget updates its trapezoid.
+	// Re-emit pixel coordinates for listeners of the viewport highlight.
 	emit viewportPixelsChanged(timeToX(m_model->windowStart()), timeToX(m_model->windowEnd()));
 }
 

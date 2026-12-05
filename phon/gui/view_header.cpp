@@ -21,6 +21,7 @@
 
 #include <QHBoxLayout>
 #include <phon/gui/view_header.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -34,12 +35,11 @@ ViewHeader::ViewHeader(View *view, QWidget *parent) :
 	layout->setSpacing(4);
 
 	m_label = new QLabel;
-	m_label->setStyleSheet(QStringLiteral(
-		"font-size: 11px; font-weight: bold; color: palette(text);"));
+	m_label->setObjectName(QStringLiteral("viewHeaderLabel"));
 	layout->addWidget(m_label, 1);
 
 	m_detach_btn = new QToolButton;
-	m_detach_btn->setIcon(QIcon(QStringLiteral(":/icons/maximize.svg")));
+	m_detach_btn->setIcon(Theme::icon(QStringLiteral(":/icons/maximize.svg")));
 	m_detach_btn->setIconSize(QSize(14, 14));
 	m_detach_btn->setAutoRaise(true);
 	m_detach_btn->setFixedSize(20, 20);
@@ -47,16 +47,16 @@ ViewHeader::ViewHeader(View *view, QWidget *parent) :
 	layout->addWidget(m_detach_btn);
 
 	m_close_btn = new QToolButton;
-	m_close_btn->setIcon(QIcon(QStringLiteral(":/icons/circle-x.svg")));
+	m_close_btn->setIcon(Theme::icon(QStringLiteral(":/icons/circle-x.svg")));
 	m_close_btn->setIconSize(QSize(14, 14));
 	m_close_btn->setAutoRaise(true);
 	m_close_btn->setFixedSize(20, 20);
 	m_close_btn->setToolTip(tr("Close view"));
 	layout->addWidget(m_close_btn);
 
-	// Subtle bottom border to separate the header from the view.
-	setStyleSheet(QStringLiteral(
-		"ViewHeader { border-bottom: 1px solid palette(mid); }"));
+	// Subtle bottom border to separate the header from the view (styled by the theme).
+	setObjectName(QStringLiteral("viewHeader"));
+	setAttribute(Qt::WA_StyledBackground, true);
 
 	updateLabel();
 

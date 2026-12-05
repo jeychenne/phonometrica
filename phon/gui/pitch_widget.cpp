@@ -27,18 +27,20 @@
 #include <QWheelEvent>
 #include <phon/gui/pitch_widget.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
-
-// Overlay colours — same as WaveformWidget / SpectrogramWidget / IntensityWidget.
-static const QColor SELECTION_COLOR(209, 116, 23, 50);
-static const QColor POINT_SEL_COLOR(199, 179, 0);
-static const QColor PLAYBACK_COLOR(255, 0, 0);
-static const QColor PITCH_COLOR(0, 0, 255); // blue curve (same as wx version)
 
 PitchWidget::PitchWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent) :
 	QWidget(parent), m_model(model), m_sound(sound), m_channel(channel)
 {
+	// Cached drawings use theme colours: redraw them when the theme changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_cache_valid = false;
+		update();
+	});
+
 	setMinimumHeight(40);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -217,7 +219,7 @@ void PitchWidget::rebuildCache()
 
 	m_cache = QPixmap(size() * devicePixelRatioF());
 	m_cache.setDevicePixelRatio(devicePixelRatioF());
-	m_cache.fill(Qt::white);
+	m_cache.fill(Theme::color(ThemeRole::Lane));
 
 	if (w <= 0 || h <= 0) {
 		m_cache_valid = true;
@@ -241,15 +243,11 @@ void PitchWidget::rebuildCache()
 			else
 				msg = tr("Zoom in to see pitch");
 
-			painter.setPen(Qt::black);
-			QFontMetrics fm = painter.fontMetrics();
-			int tx = (w - fm.horizontalAdvance(msg)) / 2;
-			int ty = (h + fm.ascent()) / 2;
-			painter.drawText(tx, ty, msg);
+			SignalPainter::drawMessage(painter, w, h, msg);
 		}
 		else
 		{
-			painter.setPen(QPen(PITCH_COLOR, 2));
+			painter.setPen(QPen(Theme::color(ThemeRole::Pitch), 2.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 			QPainterPath path;
 
 			double t = m_model->windowStart();
@@ -283,11 +281,7 @@ void PitchWidget::rebuildCache()
 	catch (std::exception &e)
 	{
 		QString msg = QString::fromUtf8(e.what());
-		painter.setPen(Qt::black);
-		QFontMetrics fm = painter.fontMetrics();
-		int tx = (w - fm.horizontalAdvance(msg)) / 2;
-		int ty = (h + fm.ascent()) / 2;
-		painter.drawText(tx, ty, msg);
+		SignalPainter::drawMessage(painter, w, h, msg);
 	}
 
 	m_cache_valid = true;
@@ -312,74 +306,7 @@ void PitchWidget::paintEvent(QPaintEvent *)
 	int w = width();
 	int h = height();
 
-	// Draw span selection overlay.
-	if (m_model->hasSpanSelection())
-	{
-		double x1 = timeToX(m_model->selectionStart());
-		double x2 = timeToX(m_model->selectionEnd());
-
-		if (x2 > 0 && x1 < w)
-		{
-			x1 = std::max(x1, 0.0);
-			x2 = std::min(x2, (double)w);
-			p.fillRect(QRectF(x1, 0, x2 - x1, h), SELECTION_COLOR);
-		}
-	}
-
-	// Draw point selection (cursor line).
-	if (m_model->hasPointSelection())
-	{
-		double x = timeToX(m_model->selectionStart());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(POINT_SEL_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
-
-	// Draw mouse tracking cursor.
-	if (m_model->hasCursor())
-	{
-		double x = timeToX(m_model->cursorTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(Qt::gray, 1, Qt::DashLine));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-
-			// Draw the cursor time label on the top-most visible plot.
-			if (m_is_top)
-			{
-				QString time = QString::number(m_model->cursorTime(), 'f', 4);
-				QFont font = p.font();
-				font.setPointSizeF(font.pointSizeF() * 0.9);
-				p.setFont(font);
-				QFontMetrics fm(font);
-				int tw = fm.horizontalAdvance(time);
-				int th = fm.height();
-				int pad = 2;
-
-				int lx = int(x) + 4;
-				if (lx + tw + pad > w)
-					lx = int(x) - tw - 4;
-				int ly = pad;
-
-				p.fillRect(lx - pad, ly, tw + 2 * pad, th + pad, QColor(255, 255, 255, 180));
-				p.setPen(Qt::darkGray);
-				p.drawText(lx, ly + fm.ascent(), time);
-			}
-		}
-	}
-
-	// Draw playback tick.
-	if (m_model->isPlaying())
-	{
-		double x = timeToX(m_model->playbackTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(PLAYBACK_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
 }
 
 void PitchWidget::resizeEvent(QResizeEvent *)

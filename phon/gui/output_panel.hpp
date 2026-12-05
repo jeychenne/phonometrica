@@ -62,6 +62,9 @@ private:
 	static OutputPanel *s_instance;
 };
 
+// Bring `page` (the Console or Output panel) to the front of the Tools panel it belongs to.
+void showInToolsPanel(QWidget *page);
+
 } // namespace phonometrica
 
 #endif // PHONOMETRICA_OUTPUT_PANEL_HPP

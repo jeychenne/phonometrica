@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <cmath>
 #include <QMenu>
 #include <QMessageBox>
 #include <QInputDialog>
@@ -38,6 +39,8 @@
 #include <phon/application/settings.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/regex.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/segmented_control.hpp>
 
 namespace phonometrica {
 
@@ -160,14 +163,68 @@ void AnnotationView::escape()
 //  SoundView hooks
 // ─────────────────────────────────────────────────
 
+void AnnotationView::addEditTools(QToolBar *toolbar)
+{
+	auto *gap = new QWidget(toolbar);
+	gap->setFixedWidth(10);
+	toolbar->addWidget(gap);
+
+	// The anchor modes are kept as checkable actions (the rest of the view and the layers react to them); the
+	// segmented control is their visible face. Select = neither mode.
+	m_add_anchor_action = new QAction(Theme::icon(":/icons/anchor.svg"), tr("Add anchors"), this);
+	m_add_anchor_action->setCheckable(true);
+	connect(m_add_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleAddAnchor);
+
+	m_remove_anchor_action = new QAction(Theme::icon(":/icons/eraser.svg"), tr("Remove anchors"), this);
+	m_remove_anchor_action->setCheckable(true);
+	connect(m_remove_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleRemoveAnchor);
+
+	m_edit_tool = new SegmentedControl(toolbar);
+	m_edit_tool->addSegment(Theme::icon(":/icons/mouse-pointer.svg"), tr("Select"),
+	                        tr("Select and edit events"));
+	m_edit_tool->addSegment(Theme::icon(":/icons/anchor.svg"), tr("Anchor"),
+	                        tr("Click in a layer to add an anchor"));
+	m_edit_tool->addSegment(Theme::icon(":/icons/eraser.svg"), tr("Erase"),
+	                        tr("Click on an anchor to remove it"));
+	toolbar->addWidget(m_edit_tool);
+
+	connect(m_edit_tool, &SegmentedControl::currentIndexChanged, this, [this](int index) {
+		m_add_anchor_action->setChecked(index == 1);
+		m_remove_anchor_action->setChecked(index == 2);
+	});
+
+	// Modes can also change from elsewhere (e.g. one mode switching the other off): keep the control in sync.
+	auto sync = [this]() {
+		int index = m_add_anchor_action->isChecked() ? 1 : (m_remove_anchor_action->isChecked() ? 2 : 0);
+		m_edit_tool->setCurrentIndex(index);
+	};
+	connect(m_add_anchor_action, &QAction::toggled, this, sync);
+	connect(m_remove_anchor_action, &QAction::toggled, this, sync);
+
+	// Anchor sharing toggle (checked = unshared, shown as a broken link).
+	m_link_action = toolbar->addAction(Theme::icon(":/icons/unlink.svg"), tr("Share/unshare anchors"));
+	m_link_action->setCheckable(true);
+	m_link_action->setChecked(true);
+	connect(m_link_action, &QAction::toggled, this, &AnnotationView::onToggleAnchorSharing);
+}
+
+void AnnotationView::addLeadingActions(QToolBar *toolbar)
+{
+	// Save comes first in every view's toolbar (annotation, dataset, concordance, script).
+	auto *save_action = toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save annotation"));
+	connect(save_action, &QAction::triggered, this, &AnnotationView::onSaveAnnotation);
+
+	auto *gap = new QWidget(toolbar);
+	gap->setFixedWidth(8);
+	toolbar->addWidget(gap);
+}
+
 void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 {
-	toolbar->addSeparator();
+	auto *gap = new QWidget(toolbar);
+	gap->setFixedWidth(8);
+	toolbar->addWidget(gap);
 
-	// Save button.
-	auto *save_action = toolbar->addAction(QIcon(":/icons/save.svg"), tr("Save annotation"));
-	connect(save_action, &QAction::triggered, this, &AnnotationView::onSaveAnnotation);
-	toolbar->addSeparator();
 
 	// Layer management menu.
 	auto *layer_menu = new QMenu(this);
@@ -180,41 +237,21 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
 
-	auto *layer_action = new QAction(QIcon(":/icons/layers.svg"), tr("Manage layers"), this);
+	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
 	toolbar->addAction(layer_action);
 	if (auto *lb = qobject_cast<QToolButton *>(toolbar->widgetForAction(layer_action)))
 		lb->setPopupMode(QToolButton::InstantPopup);
 
-	// Anchor sharing toggle (off by default to avoid surprising new users).
-	m_link_action = toolbar->addAction(QIcon(":/icons/unlink.svg"), tr("Share/unshare anchors"));
-	m_link_action->setCheckable(true);
-	m_link_action->setChecked(true);
-	connect(m_link_action, &QAction::toggled, this, &AnnotationView::onToggleAnchorSharing);
-
-	// Add anchor.
-	m_add_anchor_action = toolbar->addAction(QIcon(":/icons/anchor.svg"), tr("Add anchors"));
-	m_add_anchor_action->setCheckable(true);
-	connect(m_add_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleAddAnchor);
-
-	// Remove anchor.
-	m_remove_anchor_action = toolbar->addAction(QIcon(":/icons/eraser.svg"), tr("Remove anchors"));
-	m_remove_anchor_action->setCheckable(true);
-	connect(m_remove_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleRemoveAnchor);
-
-	toolbar->addSeparator();
-
 	// Bookmark the current event selection. Uses the same icon as the
 	// concordance view bookmark button for consistency. The Ctrl+B shortcut
 	// is scoped to this view (rather than global) so it doesn't fire in
 	// other views; the status tip is shown in the toolbar tooltip.
-	m_bookmark_action = toolbar->addAction(QIcon(":/icons/book-marked.svg"), tr("Bookmark"));
+	m_bookmark_action = toolbar->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
 	m_bookmark_action->setToolTip(tr("Bookmark the selected event (Ctrl+B)"));
 	m_bookmark_action->setShortcut(QKeySequence(tr("Ctrl+B")));
 	m_bookmark_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 	connect(m_bookmark_action, &QAction::triggered, this, &AnnotationView::onCreateBookmark);
-
-	toolbar->addSeparator();
 }
 
 void AnnotationView::addAnnotationLayers(QLayout *layout)
@@ -342,6 +379,7 @@ void AnnotationView::onLayerGotFocus(intptr_t layer_index)
 		if (layer->layerIndex() != layer_index)
 			layer->setFocused(false);
 	}
+	emit eventSelectionChanged();
 }
 
 void AnnotationView::onFocusEvent(intptr_t target_layer, double time, bool forward)
@@ -683,9 +721,9 @@ void AnnotationView::onToggleAnchorSharing(bool checked)
 {
 	// checked == true means "unshared" (broken link icon).
 	if (checked)
-		m_link_action->setIcon(QIcon(":/icons/unlink.svg"));
+		m_link_action->setIcon(Theme::icon(":/icons/unlink.svg"));
 	else
-		m_link_action->setIcon(QIcon(":/icons/link.svg"));
+		m_link_action->setIcon(Theme::icon(":/icons/link.svg"));
 
 	for (auto *layer : m_layers)
 		layer->setAnchorSharing(!checked);
@@ -850,6 +888,7 @@ void AnnotationView::clearGhostAnchors()
 void AnnotationView::onEventSelected(double start, double end)
 {
 	timeModel()->setSelection(start, end);
+	emit eventSelectionChanged();
 
 	// Show layer/event info in the status bar.
 	for (auto *w : m_layers)
@@ -863,6 +902,59 @@ void AnnotationView::onEventSelected(double start, double end)
 			break;
 		}
 	}
+}
+
+bool AnnotationView::selectedEvent(SelectedEvent &event) const
+{
+	auto *model = const_cast<AnnotationView *>(this)->timeModel();
+	if (!model->hasSelection())
+		return false;
+
+	intptr_t layer = -1;
+	for (auto *w : m_layers)
+	{
+		if (w && w->isFocused())
+		{
+			layer = w->layerIndex();
+			break;
+		}
+	}
+	if (layer < 0)
+		return false;
+
+	double t1 = model->selectionStart();
+	double t2 = model->selectionEnd();
+	intptr_t index = m_annot->get_event_at_time(layer, (t1 + t2) / 2);
+	if (index < 0)
+		return false;
+
+	// Only an event whose span is the selection counts as selected (not any event under an arbitrary span).
+	auto &ev = m_annot->get_event(layer, index);
+	constexpr double eps = 1e-9;
+	if (std::abs(ev.start - t1) > eps || std::abs(ev.end - t2) > eps)
+		return false;
+
+	auto label = m_annot->get_layer_label(layer);
+	event.layer = layer;
+	event.index = index;
+	event.count = m_annot->layers()[layer].count();
+	event.start = ev.start;
+	event.end = ev.end;
+	event.instant = ev.is_instant();
+	event.text = QString::fromUtf8(ev.text.data(), static_cast<qsizetype>(ev.text.size()));
+	event.layer_name = QString::fromUtf8(label.data(), static_cast<qsizetype>(label.size()));
+	return true;
+}
+
+void AnnotationView::setSelectedEventText(const QString &text)
+{
+	SelectedEvent event;
+	if (!selectedEvent(event) || event.text == text)
+		return;
+
+	auto old_text = m_annot->get_event(event.layer, event.index).text;
+	submit(std::make_unique<EditEventTextCommand>(this, event.layer, event.index, std::move(old_text),
+	                                              String(text.toUtf8().constData())));
 }
 
 void AnnotationView::openSelection(intptr_t layer, double from, double to)
@@ -1312,6 +1404,7 @@ void AnnotationView::doSetEventText(intptr_t layer_index, intptr_t event_index, 
 	m_annot->set_event_text(layer_index, event_index, text);
 	refreshLayer(layer_index);
 	onLayerModified();
+	emit eventSelectionChanged();
 }
 
 void AnnotationView::doSetEventText(intptr_t layer_index, double time, const String &text)

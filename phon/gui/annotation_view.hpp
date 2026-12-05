@@ -33,6 +33,8 @@
 
 namespace phonometrica {
 
+class SegmentedControl;
+
 class AnnotationView final : public SoundView
 {
 	Q_OBJECT
@@ -59,6 +61,32 @@ public:
 
 	// Open the view focused on a specific event.
 	void openSelection(intptr_t layer, double from, double to);
+
+	// The event selected in the focused layer (used by the inspector).
+	struct SelectedEvent
+	{
+		intptr_t layer = -1;     // 0-based
+		intptr_t index = -1;     // 0-based index in the layer
+		intptr_t count = 0;      // number of events in the layer
+		double start = 0;
+		double end = 0;
+		bool instant = false;
+		QString text;
+		QString layer_name;
+	};
+
+	// Fill `event` and return true when an event of the focused layer is selected (its span is the selection).
+	bool selectedEvent(SelectedEvent &event) const;
+
+	// Change the text of the selected event, as an undoable edit.
+	void setSelectedEventText(const QString &text);
+
+signals:
+
+	// Emitted when the selected event changes or its text is edited.
+	void eventSelectionChanged();
+
+public:
 
 	// Fill events of a layer with texts (0-based indices), as one undoable step.
 	void fillLayer(intptr_t layer_index, const Array<intptr_t> &event_indices, const Array<String> &texts);
@@ -91,6 +119,10 @@ protected:
 	// SoundView hooks.
 	void addAnnotationLayers(QLayout *layout) override;
 	void addAnnotationToolbar(QToolBar *toolbar) override;
+
+	void addEditTools(QToolBar *toolbar) override;
+
+	void addLeadingActions(QToolBar *toolbar) override;
 	void addDisplayMenuEntries(QMenu *menu) override;
 	void onAnchorRequested(double time) override;
 
@@ -181,6 +213,9 @@ private:
 	QAction *m_add_anchor_action = nullptr;
 	QAction *m_remove_anchor_action = nullptr;
 	QAction *m_bookmark_action = nullptr;
+
+	// Select / Anchor / Erase: drives m_add_anchor_action and m_remove_anchor_action.
+	SegmentedControl *m_edit_tool = nullptr;
 
 	// Find/replace bar.
 	SearchBar *m_searchbar = nullptr;

@@ -44,7 +44,13 @@
 class QDragEnterEvent;
 class QDropEvent;
 
+class QLabel;
+class QStackedWidget;
+
 namespace phonometrica {
+
+class InspectorPanel;
+class CommandPalette;
 
 class Runtime;
 class Project;
@@ -84,6 +90,10 @@ public:
 	// before postInitialize() ensures the cold-start paths run before the
 	// "autoload most recent project" logic, which itself is now deferred.
 	void setPendingArgvPaths(const QStringList &paths);
+
+	// Open the view of a file that is already in the project (used by the screenshot hook in main()). For an
+	// annotation, a 0-based layer and a time span select and show that part of it.
+	void openDocument(const QString &path, intptr_t layer = -1, double from = 0, double to = 0);
 
 	// Access to installed plugins, needed by dialogs that enumerate protocols (e.g. the
 	// protocol builder's "Load" menu). Phonometrica is a single-MainWindow application, so the
@@ -186,6 +196,20 @@ private:
 	void createMenus();
 	void createDockWidgets();
 	void createCentralWidget();
+	void createPanelToggles();
+
+	// Show the command palette (Ctrl+K).
+	void showCommandPalette();
+
+	// Show the current view's document in the inspector's File tab.
+	void showCurrentDocumentInfo();
+
+	// Icon of each document tab (by type of view), in the accent colour on the current tab.
+	void refreshTabIcons();
+
+	// File details of the current view in the status bar (e.g. sample rate and duration of a sound).
+	void updateStatusDetails();
+
 	void createStatusBar();
 
 	QMenu *createFileMenu();
@@ -311,6 +335,14 @@ private:
 
 	// Progress bar in the status bar (for loading sounds, etc.)
 	QProgressBar *m_progress_bar = nullptr;
+
+	QLabel *m_status_details = nullptr;
+
+	InspectorPanel *m_inspector = nullptr;
+
+	CommandPalette *m_palette = nullptr;
+
+	QStackedWidget *m_tools_stack = nullptr;
 
 	// Progress dialog created by scripting functions (create_progress_dialog).
 	std::unique_ptr<QProgressDialog> m_script_progress;

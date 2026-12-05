@@ -530,6 +530,10 @@ void Settings::post_initialize()
 		// self-healing.
 		reset_mono_font();
 	}
+	if (!contains("appearance")) {
+		// Theme preferences, added with the redesigned interface.
+		reset_appearance();
+	}
 
 	// --- Signal analysis tables ------------------------------------------
 	if (!contains("waveform")) {
@@ -641,6 +645,7 @@ void Settings::reset()
 	reset_geometry();
 	reset_recent_projects();
 	reset_mono_font();
+	reset_appearance();
 	reset_autohints();
 	reset_script_debug();
 	reset_autoload();
@@ -673,18 +678,30 @@ void Settings::reset_waveform()
 
 void Settings::reset_mono_font()
 {
+	// JetBrains Mono NL is bundled with the application (see fonts/README.md), so it exists on every platform.
+	// Users who chose another font keep it: this only runs for new or reset settings.
 	Table table;
+	table.set(str_key("name"), Variant::make(String("JetBrains Mono NL")));
 #if PHON_MACOS
-	table.set(str_key("name"), Variant::make(String("Monaco")));
 	table.set(str_key("size"), Variant::make<int64_t>(13));
 #elif PHON_WINDOWS
-	table.set(str_key("name"), Variant::make(String("Consolas")));
 	table.set(str_key("size"), Variant::make<int64_t>(10));
 #else
-	table.set(str_key("name"), Variant::make(String("Monospace")));
 	table.set(str_key("size"), Variant::make<int64_t>(12));
 #endif
 	Settings::set_value("font", Variant::make(table));
+}
+
+void Settings::reset_appearance()
+{
+	Table table;
+	// "system" follows the operating system's light/dark setting; "light" and "dark" force a theme.
+	table.set(str_key("theme"), Variant::make(String("system")));
+	// Spectrogram colour map: "auto" picks the theme's default (ice in dark, grey in light).
+	table.set(str_key("spectrogram_colormap"), Variant::make(String("auto")));
+	// Accent colour: "auto" (system accent on macOS, amber elsewhere), a preset name or "#rrggbb".
+	table.set(str_key("accent"), Variant::make(String("auto")));
+	Settings::set_value("appearance", Variant::make(table));
 }
 
 void Settings::reset_autohints()

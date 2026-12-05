@@ -31,6 +31,7 @@
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -84,7 +85,7 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 
 	// Duration warning (hidden when compatible).
 	m_warning_label = new QLabel(this);
-	m_warning_label->setStyleSheet("QLabel { color: #b00; }");
+	Theme::setTone(m_warning_label, TextTone::Error);
 	m_warning_label->setWordWrap(true);
 	m_warning_label->hide();
 	layout->addWidget(m_warning_label);
@@ -92,7 +93,7 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 	// Informational label showing currently chosen base's duration (helps
 	// the user understand which value others must match).
 	m_duration_label = new QLabel(this);
-	m_duration_label->setStyleSheet("QLabel { color: #555; }");
+	Theme::setTone(m_duration_label, TextTone::Hint);
 	layout->addWidget(m_duration_label);
 
 	// Output configuration.

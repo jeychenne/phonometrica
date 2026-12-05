@@ -25,6 +25,7 @@
 #include <QDialogButtonBox>
 #include <QMessageBox>
 #include <phon/gui/vowel_normalization_dialog.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -111,7 +112,7 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 
 	m_preview_edit = new QLineEdit;
 	m_preview_edit->setReadOnly(true);
-	m_preview_edit->setStyleSheet(QStringLiteral("color: gray;"));
+	Theme::setTone(m_preview_edit, TextTone::Hint);
 	out_form->addRow(tr("Output columns:"), m_preview_edit);
 
 	layout->addLayout(out_form);

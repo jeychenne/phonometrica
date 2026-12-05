@@ -50,7 +50,6 @@ class SpectrogramWidget;
 class PitchWidget;
 class IntensityWidget;
 class WaveBar;
-class SoundZoom;
 class FormantSettingsDialog;
 class SpectrogramSettingsDialog;
 class PitchSettingsDialog;
@@ -71,6 +70,27 @@ public:
 	QString helpAnchor() const override { return QStringLiteral("sound"); }
 
 	Handle<Sound> sound() const { return m_sound; }
+
+	// One-line description of the sound, e.g. "maison_01.wav · 16 kHz · mono · 12.40 s".
+	QString soundSummary() const;
+
+	// Pitch, formants and intensity on the first visible channel (used by the inspector): at t1 when t1 == t2 (a
+	// point), else means over [t1, t2], a span shorter than 30 ms being widened to 30 ms around its centre. Values
+	// that cannot be measured are NaN.
+	struct Measurement
+	{
+		double t1 = 0;
+		double t2 = 0;
+		bool point = false;
+		int channel = 1;
+		double pitch;
+		double intensity;
+		std::vector<double> formants;
+	};
+	Measurement measure(double t1, double t2) const;
+
+	// Re-read the analysis settings in every plot and redraw (after the inspector changed them).
+	void applyAnalysisSettings();
 	TimeModel *timeModel() const { return m_model; }
 	const std::vector<int> &visibleChannels() const { return m_visible_channels; }
 
@@ -91,6 +111,19 @@ protected:
 
 	// Subclass hook: AnnotationView will add annotation-specific toolbar actions here.
 	virtual void addAnnotationToolbar(QToolBar *toolbar) {}
+
+	// Hook to add actions at the very start of the toolbar (the annotation view's Save button: Save is always first).
+	virtual void addLeadingActions(QToolBar *toolbar) { Q_UNUSED(toolbar); }
+
+	// Hook to add edit tools (e.g. the annotation edit mode) after the zoom buttons.
+	virtual void addEditTools(QToolBar *toolbar) { Q_UNUSED(toolbar); }
+
+	// Show or hide the text of labelled toolbar buttons (segments, Display, Measure) so the toolbar fits the width.
+	void updateToolbarDensity();
+
+	void resizeEvent(QResizeEvent *event) override;
+
+	void showEvent(QShowEvent *event) override;
 
 	// Subclass hook: AnnotationView adds layer visibility entries to the Display menu.
 	virtual void addDisplayMenuEntries(QMenu *menu) { Q_UNUSED(menu); }
@@ -177,11 +210,9 @@ private:
 	QToolBar *m_toolbar = nullptr;
 	TimeAxisWidget *m_time_axis = nullptr;
 	YAxisWidget *m_y_axis = nullptr;
-	QLabel *m_status_label = nullptr;
 	class QScrollArea *m_scroll_area = nullptr;
 
 	WaveBar *m_wavebar = nullptr;
-	SoundZoom *m_zoom = nullptr;
 
 	// Channel 0 = average, channels 1..N = individual.
 	std::vector<WaveformWidget *> m_waveforms;

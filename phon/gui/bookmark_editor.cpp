@@ -24,6 +24,7 @@
 #include <QFrame>
 #include <QPushButton>
 #include <phon/gui/bookmark_editor.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -48,8 +49,8 @@ BookmarkEditor::BookmarkEditor(const QString &default_title,
 		m_context_label = new QLabel(context_info);
 		m_context_label->setWordWrap(true);
 		m_context_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-		m_context_label->setStyleSheet(QStringLiteral(
-			"QLabel { color: palette(mid); padding: 4px 0px; }"));
+		Theme::setTone(m_context_label, TextTone::Hint);
+		m_context_label->setContentsMargins(0, 4, 0, 4);
 		main->addWidget(m_context_label);
 
 		auto *sep = new QFrame;
@@ -80,7 +81,7 @@ BookmarkEditor::BookmarkEditor(const QString &default_title,
 	// Shown (in red) if the user presses OK with an empty title.
 	// Hidden by default and while the field has content.
 	m_warning_label = new QLabel;
-	m_warning_label->setStyleSheet(QStringLiteral("QLabel { color: #c0392b; }"));
+	Theme::setTone(m_warning_label, TextTone::Error);
 	m_warning_label->hide();
 	main->addWidget(m_warning_label);
 

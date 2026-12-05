@@ -31,6 +31,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/sound.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -99,9 +100,7 @@ QWidget *InfoPanel::createSingleFilePage()
 
 	// ── Properties table ─────────────────────────
 	auto prop_label = new QLabel(tr("Properties:"));
-	QFont font = prop_label->font();
-	font.setBold(true);
-	prop_label->setFont(font);
+	Theme::makeSectionLabel(prop_label);
 	scroll_layout->addWidget(prop_label);
 
 	m_prop_table = new QTableWidget(0, 3, page);
@@ -117,10 +116,10 @@ QWidget *InfoPanel::createSingleFilePage()
 
 	// +/- buttons.
 	auto *btn_row = new QHBoxLayout;
-	m_add_prop_btn = new QPushButton(QIcon(":/icons/circle-plus.svg"), QString());
+	m_add_prop_btn = new QPushButton(Theme::icon(":/icons/circle-plus.svg"), QString());
 	m_add_prop_btn->setFixedWidth(32);
 	m_add_prop_btn->setToolTip(tr("Add property"));
-	m_remove_prop_btn = new QPushButton(QIcon(":/icons/circle-minus.svg"), QString());
+	m_remove_prop_btn = new QPushButton(Theme::icon(":/icons/circle-minus.svg"), QString());
 	m_remove_prop_btn->setFixedWidth(32);
 	m_remove_prop_btn->setToolTip(tr("Remove property"));
 	m_remove_prop_btn->setEnabled(false);
@@ -170,7 +169,7 @@ QWidget *InfoPanel::createSingleFilePage()
 
 	// ── Description ──────────────────────────────
 	auto desc_label = new QLabel(tr("Description:"));
-	desc_label->setFont(font);
+	Theme::makeSectionLabel(desc_label);
 	scroll_layout->addWidget(desc_label);
 	m_description_edit = new QTextEdit;
 	m_description_edit->setMaximumHeight(100);
@@ -218,7 +217,7 @@ QWidget *InfoPanel::createMultiFilePage()
 
 	// ── Properties table ─────────────────────────
 	auto *prop_label = new QLabel(tr("Properties:"));
-	prop_label->setFont(bold);
+	Theme::makeSectionLabel(prop_label);
 	layout->addWidget(prop_label);
 
 	m_multi_prop_table = new QTableWidget(0, 4, page);
@@ -232,10 +231,10 @@ QWidget *InfoPanel::createMultiFilePage()
 	layout->addWidget(m_multi_prop_table);
 
 	auto *btn_row = new QHBoxLayout;
-	m_multi_add_prop_btn = new QPushButton(QIcon(":/icons/circle-plus.svg"), QString());
+	m_multi_add_prop_btn = new QPushButton(Theme::icon(":/icons/circle-plus.svg"), QString());
 	m_multi_add_prop_btn->setFixedWidth(32);
 	m_multi_add_prop_btn->setToolTip(tr("Add property to all selected files"));
-	m_multi_remove_prop_btn = new QPushButton(QIcon(":/icons/circle-minus.svg"), QString());
+	m_multi_remove_prop_btn = new QPushButton(Theme::icon(":/icons/circle-minus.svg"), QString());
 	m_multi_remove_prop_btn->setFixedWidth(32);
 	m_multi_remove_prop_btn->setToolTip(tr("Remove property from all selected files"));
 	m_multi_remove_prop_btn->setEnabled(false);
@@ -286,7 +285,7 @@ QWidget *InfoPanel::createMultiFilePage()
 
 	// ── Description ──────────────────────────────
 	auto *desc_label = new QLabel(tr("Description:"));
-	desc_label->setFont(bold);
+	Theme::makeSectionLabel(desc_label);
 	layout->addWidget(desc_label);
 
 	m_overwrite_desc_check = new QCheckBox(tr("Overwrite all descriptions"));
@@ -482,10 +481,8 @@ void InfoPanel::clearInfoArea()
 void InfoPanel::addHeading(const QString &text)
 {
 	auto *label = new QLabel(text);
-	QFont font = label->font();
-	font.setBold(true);
-	label->setFont(font);
-	m_info_layout->addSpacing(6);
+	Theme::makeSectionLabel(label);
+	m_info_layout->addSpacing(8);
 	m_info_layout->addWidget(label);
 }
 
@@ -584,7 +581,7 @@ void InfoPanel::refreshMultiProperties()
 			QFont italic = val_item->font();
 			italic.setItalic(true);
 			val_item->setFont(italic);
-			val_item->setForeground(Qt::darkGray);
+			val_item->setForeground(Theme::color(ThemeRole::Text3));
 		}
 		m_multi_prop_table->setItem(row, 2, val_item);
 
@@ -639,11 +636,11 @@ void InfoPanel::onAddProperty()
 		QFont italic = type_item->font();
 		italic.setItalic(true);
 		type_item->setFont(italic);
-		type_item->setForeground(Qt::red);
+		type_item->setForeground(Theme::color(ThemeRole::Error));
 		cat_item->setFont(italic);
-		cat_item->setForeground(Qt::red);
+		cat_item->setForeground(Theme::color(ThemeRole::Error));
 		val_item->setFont(italic);
-		val_item->setForeground(Qt::red);
+		val_item->setForeground(Theme::color(ThemeRole::Error));
 		m_prop_table->setItem(row, 0, type_item);
 		m_prop_table->setItem(row, 1, cat_item);
 		m_prop_table->setItem(row, 2, val_item);

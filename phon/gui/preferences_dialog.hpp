@@ -76,6 +76,12 @@ private:
 	QSpinBox *m_ctx_length = nullptr;
 
 	// Appearance
+	QComboBox *m_theme_combo = nullptr;
+	QComboBox *m_colormap_combo = nullptr;
+	QComboBox *m_accent_combo = nullptr;
+	QString m_custom_accent;   // "#rrggbb" picked with "Custom..." (kept while the dialog is open)
+
+	void fillAccentCombo(const QString &current);
 	QFontComboBox *m_font_combo = nullptr;
 	QSpinBox *m_font_size = nullptr;
 

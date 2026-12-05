@@ -466,7 +466,35 @@ if(WITH_GUI)
         icons/chevrons-down-up.svg
         icons/grip-vertical.svg
         icons/ellipsis-vertical.svg
+        icons/repeat.svg
+        icons/mic.svg
+        icons/panel-left.svg
+        icons/panel-bottom.svg
+        icons/panel-right.svg
+        icons/keyboard.svg
+        icons/folder.svg
+        icons/folder-open.svg
+        icons/chevron-right.svg
+        icons/chevron-down.svg
+        icons/x.svg
+        icons/plus.svg
+        icons/mouse-pointer.svg
+        icons/sliders-horizontal.svg
+        icons/ellipsis.svg
+        icons/play-filled.svg
+        icons/zoom-selection.svg
+        icons/zoom-all.svg
+        icons/external-link.svg
+        icons/pause-filled.svg
     )
+
+    # Fonts bundled with the interface theme (Inter, JetBrains Mono, Noto Sans; SIL Open Font License).
+    # They are registered at startup by Theme::initialize(); the theme falls back to platform fonts when none are
+    # bundled.
+    file(GLOB PHON_FONT_FILES RELATIVE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/fonts/*.ttf ${CMAKE_SOURCE_DIR}/fonts/*.otf)
+    if(PHON_FONT_FILES)
+        qt6_add_resources(${PROJECT_NAME} "fonts" FILES ${PHON_FONT_FILES})
+    endif()
 
     qt6_add_resources(${PROJECT_NAME} "std" FILES
         std/signal.phon
@@ -720,4 +748,12 @@ if(WITH_APPLICATION)
     add_executable(test_script_index tools/test_script_index.cpp phon/gui/script_index.cpp)
     target_link_libraries(test_script_index PRIVATE phon-app phon_engine)
     add_test(NAME script_index COMMAND test_script_index)
+
+    # GUI code must take its colours from the theme (SPEC-ui-theme.md, §12): no local stylesheets, no new colour
+    # literals outside phon/gui/theme/.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ui_colours COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_ui_colours.py
+                 ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
 endif()

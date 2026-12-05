@@ -30,6 +30,7 @@
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -129,14 +130,14 @@ ExtractSliceDialog::ExtractSliceDialog(QWidget *parent, Annotation *annot, Sound
 	if (m_duration > 0) {
 		auto *hint = new QLabel(
 			tr("Source duration: %1 s").arg(m_duration, 0, 'f', 3), time_group);
-		hint->setStyleSheet("QLabel { color: #555; }");
+		Theme::setTone(hint, TextTone::Hint);
 		time_form->addRow(hint);
 	}
 	else {
 		auto *hint = new QLabel(
 			tr("Source duration: 0 — nothing to extract. Cancel and add events "
 			   "(or bind a sound) before retrying."), time_group);
-		hint->setStyleSheet("QLabel { color: #b00; }");
+		Theme::setTone(hint, TextTone::Error);
 		hint->setWordWrap(true);
 		time_form->addRow(hint);
 	}

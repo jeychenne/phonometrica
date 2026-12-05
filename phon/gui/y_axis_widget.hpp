@@ -49,6 +49,9 @@ public:
 	void addIntensity(IntensityWidget *iw);
 	void addLayer(LayerWidget *lw);
 
+	// The ruler next to which the gutter shows the duration of the visible window.
+	void setTimeAxis(QWidget *axis) { m_time_axis = axis; }
+
 protected:
 
 	void paintEvent(QPaintEvent *event) override;
@@ -62,6 +65,7 @@ private:
 	std::vector<PitchWidget *> m_pitches;
 	std::vector<IntensityWidget *> m_intensities;
 	std::vector<LayerWidget *> m_layers;
+	QWidget *m_time_axis = nullptr;
 };
 
 } // namespace phonometrica

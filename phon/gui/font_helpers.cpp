@@ -28,18 +28,18 @@
 namespace phonometrica {
 
 // Return a monospace QFont that exists on the current platform.
-// Tries the user's saved preference first, then platform defaults.
+// Tries the user's saved preference first, then the bundled JetBrains Mono NL, then platform defaults.
 QFont defaultMonoFont(int pointSize)
 {
 #if defined(Q_OS_MACOS)
     const int platformSize = 13;
-    const QStringList candidates = { "Menlo", "Monaco", "Courier New" };
+    const QStringList candidates = { "JetBrains Mono NL", "Menlo", "Monaco", "Courier New" };
 #elif defined(Q_OS_WIN)
     const int platformSize = 10;
-    const QStringList candidates = { "Consolas", "Courier New" };
+    const QStringList candidates = { "JetBrains Mono NL", "Consolas", "Courier New" };
 #else
     const int platformSize = 12;
-    const QStringList candidates = { "Monospace", "DejaVu Sans Mono",
+    const QStringList candidates = { "JetBrains Mono NL", "Monospace", "DejaVu Sans Mono",
                                      "Liberation Mono", "Courier New" };
 #endif
 
@@ -124,6 +124,22 @@ QFont ipaFont(qreal pointSize)
 	if (pointSize > 0)
 		font.setPointSizeF(pointSize);
 
+	return font;
+}
+
+QFont consoleFont()
+{
+	static const QString family = QStringLiteral("JetBrains Mono NL");
+	if (!QFontDatabase::hasFamily(family))
+		return defaultMonoFont();
+
+	QFont font(family);
+	font.setStyleHint(QFont::Monospace);
+	QFont ui = QApplication::font();
+	if (ui.pointSizeF() > 0)
+		font.setPointSizeF(ui.pointSizeF());
+	else
+		font.setPixelSize(ui.pixelSize());
 	return font;
 }
 

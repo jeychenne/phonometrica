@@ -29,36 +29,34 @@
 #include <QPrinter>
 #include <QSvgGenerator>
 #include <phon/gui/plot_widget.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
 // ── Colors and layout ───────────────────────────────────────────────
 
-static const QColor POINT_COLOR(0, 80, 180, 160);
-static const QColor BOX_FILL(180, 210, 240, 180);
-static const QColor BOX_BORDER(0, 80, 180);
-static const QColor BAR_FILL(100, 160, 220, 200);
-static const QColor BAR_BORDER(40, 80, 140);
-static const QColor REFLINE_COLOR(200, 60, 60);
-static const QColor REGLINE_COLOR(220, 80, 40);
-static const QColor DENSITY_COLOR(180, 50, 160);
-static const QColor GRID_COLOR(220, 220, 220);
-static const QColor AXIS_COLOR(60, 60, 60);
-static const QColor BG_COLOR(255, 255, 255);
+// Colours come from the PlotPalette in use: the theme's on screen, always the light one for exported figures
+// (see PaletteScope in rebuildCache() and the save* functions).
+static const PlotPalette *s_palette = nullptr;
 
-// Categorical color palette (10 distinguishable colors, D3 Category10).
-static const QColor GROUP_PALETTE[] = {
-	QColor(31, 119, 180),    // blue
-	QColor(255, 127, 14),    // orange
-	QColor(44, 160, 44),     // green
-	QColor(214, 39, 40),     // red
-	QColor(148, 103, 189),   // purple
-	QColor(140, 86, 75),     // brown
-	QColor(227, 119, 194),   // pink
-	QColor(127, 127, 127),   // gray
-	QColor(188, 189, 34),    // olive
-	QColor(23, 190, 207),    // cyan
+static const PlotPalette &pal()
+{
+	return s_palette ? *s_palette : plotPalette(false);
+}
+
+namespace {
+
+// Selects the palette for the duration of one rendering.
+struct PaletteScope
+{
+	const PlotPalette *saved;
+	explicit PaletteScope(const PlotPalette &p) : saved(s_palette) { s_palette = &p; }
+	~PaletteScope() { s_palette = saved; }
 };
+
+} // namespace
+
 static constexpr int NUM_PALETTE_COLORS = 10;
 
 // Pen styles for the style dimension (condition).
@@ -114,6 +112,12 @@ static void axis_range(const std::vector<double> &vals, double &lo, double &hi)
 
 PlotWidget::PlotWidget(QWidget *parent) : QWidget(parent)
 {
+	// The plot is cached with the theme's colours: redraw it when the theme changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_cache_valid = false;
+		update();
+	});
+
 	setMinimumSize(200, 150);
 	// Enable hover tracking so we can change the cursor when over a clickable
 	// point even before the user presses a button.
@@ -277,7 +281,7 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 
 	// Discover unique secondary levels in first-seen order — this drives the
 	// legend and the color palette indices. Empty when no style_groups were
-	// supplied (the renderer falls back to the single-color BOX_FILL path).
+	// supplied (the renderer falls back to the single-color pal().box_fill path).
 	m_box_secondary_labels.clear();
 	if (!style_groups.empty())
 	{
@@ -1345,7 +1349,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	int top    = MARGIN_TOP;
 
 	p.setRenderHint(QPainter::Antialiasing);
-	p.fillRect(0, 0, w, h, BG_COLOR);
+	p.fillRect(0, 0, w, h, pal().background);
 
 	switch (m_mode)
 	{
@@ -1409,7 +1413,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	};
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -1423,14 +1427,14 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	double xtick = nice_tick(xrange);
 	double x0 = std::ceil(xlo / xtick) * xtick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x > left + 1 && x < right - 1)
 			p.drawLine(QPointF(x, top), QPointF(x, bottom));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
@@ -1458,14 +1462,14 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		}
 	}
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v : y_tick_values) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v : y_tick_values) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -1485,20 +1489,20 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	if (m_ref_line == RefLine::HorizontalAtZero)
 	{
 		double y = dataToY(0);
-		p.setPen(QPen(REFLINE_COLOR, 1.5, Qt::DashLine));
+		p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
 		p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 	else if (m_ref_line == RefLine::HorizontalAtHalf)
 	{
 		double y = dataToY(0.5);
-		p.setPen(QPen(REFLINE_COLOR, 1.5, Qt::DashLine));
+		p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
 		p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 	else if (m_ref_line == RefLine::Diagonal)
 	{
 		double lo = std::max(xlo, ylo);
 		double hi = std::min(xhi, yhi);
-		p.setPen(QPen(REFLINE_COLOR, 1.5, Qt::DashLine));
+		p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
 		p.drawLine(QPointF(dataToX(lo), dataToY(lo)), QPointF(dataToX(hi), dataToY(hi)));
 	}
 
@@ -1508,7 +1512,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		// Compute line endpoints at the x-axis limits
 		double y_at_xlo = m_reg_intercept + m_reg_slope * xlo;
 		double y_at_xhi = m_reg_intercept + m_reg_slope * xhi;
-		p.setPen(QPen(REGLINE_COLOR, 1.8));
+		p.setPen(QPen(pal().regline, 1.8));
 		p.drawLine(QPointF(dataToX(xlo), dataToY(y_at_xlo)),
 		           QPointF(dataToX(xhi), dataToY(y_at_xhi)));
 
@@ -1517,7 +1521,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		ann_font.setPixelSize(11);
 		ann_font.setItalic(true);
 		p.setFont(ann_font);
-		p.setPen(REGLINE_COLOR);
+		p.setPen(pal().regline);
 		QString r2_text = QStringLiteral("R\u00B2 = %1").arg(m_reg_r2, 0, 'f', 4);
 		QFontMetrics afm(ann_font);
 		int tw = afm.horizontalAdvance(r2_text);
@@ -1542,7 +1546,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		label_font.setBold(true);
 		p.setFont(label_font);
 		QFontMetrics lfm(label_font);
-		p.setPen(POINT_COLOR);
+		p.setPen(pal().point);
 		p.setBrush(Qt::NoBrush);
 		for (size_t i = 0; i < n; i++) {
 			double x = dataToX(m_x[i]);
@@ -1562,7 +1566,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	else
 	{
 		p.setPen(Qt::NoPen);
-		p.setBrush(POINT_COLOR);
+		p.setBrush(pal().point);
 		for (size_t i = 0; i < n; i++) {
 			double x = dataToX(m_x[i]);
 			double y = dataToY(m_y[i]);
@@ -1642,7 +1646,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	};
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -1656,14 +1660,14 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	double xtick = nice_tick(xrange);
 	double x0 = std::ceil(xlo / xtick) * xtick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x > left + 1 && x < right - 1)
 			p.drawLine(QPointF(x, top), QPointF(x, bottom));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
@@ -1679,14 +1683,14 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	double ytick = nice_tick(yrange);
 	double y0 = std::ceil(ylo / ytick) * ytick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -1715,7 +1719,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			auto &gd = m_group_data[g];
 			if (!gd.ellipse_valid) continue;
 
-			QColor ec = GROUP_PALETTE[gd.color_index % NUM_PALETTE_COLORS];
+			QColor ec = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
 			Qt::PenStyle ps = styled ? STYLE_PENS[gd.style_index % NUM_STYLE_PENS] : Qt::SolidLine;
 			int alpha = styled ? FILL_ALPHAS[gd.style_index % NUM_STYLE_PENS] : 30;
 
@@ -1756,7 +1760,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	for (int g = 0; g < ngroups; g++)
 	{
 		auto &gd = m_group_data[g];
-		QColor pc = GROUP_PALETTE[gd.color_index % NUM_PALETTE_COLORS];
+		QColor pc = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
 		pc.setAlpha(180);
 
 		size_t gn = std::min(gd.x.size(), gd.y.size());
@@ -1841,7 +1845,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			double y0 = gd.reg_intercept + gd.reg_slope * xmin;
 			double y1 = gd.reg_intercept + gd.reg_slope * xmax;
 
-			QColor lc = GROUP_PALETTE[gd.color_index % NUM_PALETTE_COLORS].darker(110);
+			QColor lc = pal().groups[gd.color_index % NUM_PALETTE_COLORS].darker(110);
 			Qt::PenStyle ps = styled ? STYLE_PENS[gd.style_index % NUM_STYLE_PENS] : Qt::SolidLine;
 			p.setPen(QPen(lc, 2.0, ps));
 			p.drawLine(QPointF(dataToX(xmin), dataToY(y0)),
@@ -1855,7 +1859,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		for (int g = 0; g < ngroups; g++)
 		{
 			auto &gd = m_group_data[g];
-			QColor mc = GROUP_PALETTE[gd.color_index % NUM_PALETTE_COLORS];
+			QColor mc = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
 
 			double px = dataToX(gd.mean_x);
 			double py = dataToY(gd.mean_y);
@@ -1880,7 +1884,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 				// White halo for readability.
 				QPainterPath text_path;
 				text_path.addText(px - tw / 2.0, py + mfm.ascent() / 2.0, mean_font, display_label);
-				p.setPen(QPen(Qt::white, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				p.setPen(QPen(pal().background, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 				p.setBrush(Qt::NoBrush);
 				p.drawPath(text_path);
 
@@ -1954,13 +1958,13 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		int ly = top + 8;
 
 		QColor bg(255, 255, 255, 210);
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
 		for (int g = 0; g < ngroups; g++)
 		{
-			QColor c = GROUP_PALETTE[g % NUM_PALETTE_COLORS];
+			QColor c = pal().groups[g % NUM_PALETTE_COLORS];
 			int ey = ly + padding + g * line_h;
 
 			p.setPen(Qt::NoPen);
@@ -1968,7 +1972,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 			p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
 			              swatch / 2.0, swatch / 2.0);
 
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_group_data[g].label);
@@ -2001,14 +2005,14 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		int ly = top + 8;
 
 		QColor bg(255, 255, 255, 210);
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
 		// Color entries.
 		for (int i = 0; i < ncolors; i++)
 		{
-			QColor c = GROUP_PALETTE[i % NUM_PALETTE_COLORS];
+			QColor c = pal().groups[i % NUM_PALETTE_COLORS];
 			int ey = ly + padding + i * line_h;
 
 			p.setPen(Qt::NoPen);
@@ -2016,7 +2020,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 			p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
 			              swatch / 2.0, swatch / 2.0);
 
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_color_labels[i]);
@@ -2024,7 +2028,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 
 		// Separator line.
 		int sep_y = ly + padding + ncolors * line_h + sep_h / 2;
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
 
 		// Style entries (line-style sample + marker + label).
@@ -2034,17 +2038,17 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 			int cy = ey + line_h / 2;
 
 			// Draw a short line segment with the appropriate pen style.
-			p.setPen(QPen(AXIS_COLOR, 1.5, STYLE_PENS[i % NUM_STYLE_PENS]));
+			p.setPen(QPen(pal().axis, 1.5, STYLE_PENS[i % NUM_STYLE_PENS]));
 			p.setBrush(Qt::NoBrush);
 			p.drawLine(lx + padding, cy, lx + padding + line_sample_w, cy);
 
 			// Draw a small marker in the middle of the line segment.
 			p.setPen(Qt::NoPen);
-			p.setBrush(AXIS_COLOR);
+			p.setBrush(pal().axis);
 			drawMarker(p, lx + padding + line_sample_w / 2.0, cy, 3.0, i);
 
 			// Label
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + line_sample_w + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_style_labels[i]);
@@ -2100,7 +2104,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -2113,14 +2117,14 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	double ytick = nice_tick(yrange);
 	double y0 = std::ceil(ylo / ytick) * ytick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(left + pw, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -2173,13 +2177,13 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 			double ywlo = dataToY(b.whisker_lo);
 			double ywhi = dataToY(b.whisker_hi);
 
-			// Pick colors: single-color path uses BOX_FILL/BOX_BORDER; dodged
+			// Pick colors: single-color path uses pal().box_fill/pal().box_border; dodged
 			// path uses the secondary-index palette slot with a translucent fill.
-			QColor fill = BOX_FILL;
-			QColor border = BOX_BORDER;
+			QColor fill = pal().box_fill;
+			QColor border = pal().box_border;
 			if (has_secondary && b.secondary_index >= 0)
 			{
-				QColor c0 = GROUP_PALETTE[b.secondary_index % NUM_PALETTE_COLORS];
+				QColor c0 = pal().groups[b.secondary_index % NUM_PALETTE_COLORS];
 				fill = c0;
 				fill.setAlpha(110);
 				border = c0;
@@ -2195,15 +2199,15 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 			p.drawLine(QPointF(cx - box_width / 2, ymed), QPointF(cx + box_width / 2, ymed));
 
 			// Whiskers
-			p.setPen(QPen(AXIS_COLOR, 1));
+			p.setPen(QPen(pal().axis, 1));
 			p.drawLine(QPointF(cx, yq3), QPointF(cx, ywhi));    // top whisker
 			p.drawLine(QPointF(cx, yq1), QPointF(cx, ywlo));    // bottom whisker
 			double cap = box_width * 0.3;
 			p.drawLine(QPointF(cx - cap, ywhi), QPointF(cx + cap, ywhi));
 			p.drawLine(QPointF(cx - cap, ywlo), QPointF(cx + cap, ywlo));
 
-			// Outliers (use secondary color when present, POINT_COLOR otherwise)
-			QColor outlier_color = (has_secondary && b.secondary_index >= 0) ? border : POINT_COLOR;
+			// Outliers (use secondary color when present, pal().point otherwise)
+			QColor outlier_color = (has_secondary && b.secondary_index >= 0) ? border : pal().point;
 			p.setPen(Qt::NoPen);
 			p.setBrush(outlier_color);
 			bool track_hits = m_collect_hits && !b.outlier_rows.empty();
@@ -2228,8 +2232,8 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 				QPolygonF diamond;
 				diamond << QPointF(cx, my - r) << QPointF(cx + r, my)
 				        << QPointF(cx, my + r) << QPointF(cx - r, my);
-				p.setPen(QPen(Qt::white, 1.0));
-				p.setBrush(QColor(220, 20, 20));
+				p.setPen(QPen(pal().background, 1.0));
+				p.setBrush(pal().mean_marker);
 				p.drawPolygon(diamond);
 			}
 		}
@@ -2237,7 +2241,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		// Cluster label (below x-axis) — one label per primary, centered on
 		// the cluster.
 		p.setClipping(false);
-		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setPen(QPen(pal().axis, 1));
 		double cx_cluster = left + cluster_width * (c + 0.5);
 		const QString &cluster_lbl = cluster_order[c];
 		int lw = fm.horizontalAdvance(cluster_lbl);
@@ -2268,12 +2272,12 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = GROUP_PALETTE[i % NUM_PALETTE_COLORS];
+			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
 			int ey = ly + padding + i * line_h;
 			p.setPen(Qt::NoPen);
 			p.setBrush(c0);
 			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_box_secondary_labels[i]);
@@ -2340,7 +2344,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	auto dataToY = [&](double v) -> double { return bottom - (v / yhi) * ph; };
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -2353,14 +2357,14 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	double xtick = nice_tick(xrange);
 	double x0 = std::ceil(xlo / xtick) * xtick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x > left + 1 && x < left + pw - 1)
 			p.drawLine(QPointF(x, top), QPointF(x, bottom));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > left + pw + 2) continue;
@@ -2373,14 +2377,14 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 
 	// Y ticks (integer counts)
 	double ytick_val = nice_tick(yhi);
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = ytick_val; v <= yhi; v += ytick_val) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(left + pw, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = 0; v <= yhi; v += ytick_val) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -2408,8 +2412,8 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 			double y1 = dataToY(m_bins[i].count);
 			double y2 = dataToY(0);
 
-			p.setPen(QPen(BAR_BORDER, 1));
-			p.setBrush(BAR_FILL);
+			p.setPen(QPen(pal().bar_border, 1));
+			p.setBrush(pal().bar_fill);
 			p.drawRect(QRectF(x1, y1, x2 - x1, y2 - y1));
 		}
 	}
@@ -2434,7 +2438,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 					? m_bins[i].group_counts[g] : 0;
 				if (cnt <= 0) continue;
 				double y1 = dataToY(cnt);
-				QColor c0 = GROUP_PALETTE[g % NUM_PALETTE_COLORS];
+				QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
 				QColor fill = c0; fill.setAlpha(100);
 				p.setPen(QPen(c0, 1));
 				p.setBrush(fill);
@@ -2445,7 +2449,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 
 	// Density curve overlay(s). One curve for single-series histograms;
 	// one per group when the histogram is a grouped overlay. Per-group
-	// curves use GROUP_PALETTE[color_index] to match the matching bar fill
+	// curves use pal().groups[color_index] to match the matching bar fill
 	// (slight darkening keeps the line readable against the translucent
 	// bar fill).
 	if (m_show_density)
@@ -2463,8 +2467,8 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 				else          { path.lineTo(px, py); }
 			}
 			QColor pen_color = (c.color_index >= 0)
-				? GROUP_PALETTE[c.color_index % NUM_PALETTE_COLORS].darker(115)
-				: DENSITY_COLOR;
+				? pal().groups[c.color_index % NUM_PALETTE_COLORS].darker(115)
+				: pal().density;
 			p.setPen(QPen(pen_color, 2.0));
 			p.setBrush(Qt::NoBrush);
 			p.drawPath(path);
@@ -2494,13 +2498,13 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = GROUP_PALETTE[i % NUM_PALETTE_COLORS];
+			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
 			QColor fill = c0; fill.setAlpha(100);
 			int ey = ly + padding + i * line_h;
 			p.setPen(QPen(c0, 1));
 			p.setBrush(fill);
 			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_hist_group_labels[i]);
@@ -2537,7 +2541,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	auto dataToY = [&](double v) -> double { return bottom - (v / yhi) * ph; };
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -2549,14 +2553,14 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	// Y ticks
 	double ytick_val = nice_tick(yhi);
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = ytick_val; v <= yhi; v += ytick_val) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(left + pw, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = 0; v <= yhi; v += ytick_val) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -2590,8 +2594,8 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 			double y1 = dataToY(m_bar_counts[i]);
 			double y2 = dataToY(0);
 
-			p.setPen(QPen(BAR_BORDER, 1));
-			p.setBrush(BAR_FILL);
+			p.setPen(QPen(pal().bar_border, 1));
+			p.setBrush(pal().bar_fill);
 			p.drawRect(QRectF(x, y1, bar_width, y2 - y1));
 		}
 	}
@@ -2616,7 +2620,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 				double x = inner_left + slot_w * g + (slot_w - sub_bar_w) * 0.5;
 				double y1 = dataToY(cnt);
 				double y2 = dataToY(0);
-				QColor c0 = GROUP_PALETTE[g % NUM_PALETTE_COLORS];
+				QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
 				p.setPen(QPen(c0.darker(120), 1));
 				p.setBrush(c0);
 				p.drawRect(QRectF(x, y1, sub_bar_w, y2 - y1));
@@ -2626,7 +2630,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	p.setClipping(false);
 
 	// Category labels below x-axis
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (int i = 0; i < nbars; i++)
 	{
 		double cx = left + bar_area * (i + 0.5);
@@ -2654,12 +2658,12 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < ng; i++)
 		{
-			QColor c0 = GROUP_PALETTE[i % NUM_PALETTE_COLORS];
+			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
 			int ey = ly + padding + i * line_h;
 			p.setPen(QPen(c0.darker(120), 1));
 			p.setBrush(c0);
 			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           m_bar_group_labels[i]);
@@ -2727,15 +2731,16 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 	// Single-hue gradient: lerp from white toward GRADIENT_END, intensity
 	// proportional to count / max_count. We base on D3 blue so cell colour
 	// reads as "more / less"; cell labels carry the absolute number.
-	const QColor GRADIENT_END(31, 119, 180); // GROUP_PALETTE[0]
+	const QColor GRADIENT_START = pal().background;
+	const QColor GRADIENT_END = pal().groups[0];
 	auto cell_color = [&](int count) -> QColor {
-		if (count <= 0 && !m_heatmap_show_zero) return QColor(255, 255, 255);
+		if (count <= 0 && !m_heatmap_show_zero) return GRADIENT_START;
 		double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
 		// Floor so the smallest non-zero cell is still visible.
 		if (count > 0) t = 0.10 + 0.90 * t;
-		int r = (int)std::lround(255 + (GRADIENT_END.red()   - 255) * t);
-		int g = (int)std::lround(255 + (GRADIENT_END.green() - 255) * t);
-		int b = (int)std::lround(255 + (GRADIENT_END.blue()  - 255) * t);
+		int r = (int)std::lround(GRADIENT_START.red()   + (GRADIENT_END.red()   - GRADIENT_START.red())   * t);
+		int g = (int)std::lround(GRADIENT_START.green() + (GRADIENT_END.green() - GRADIENT_START.green()) * t);
+		int b = (int)std::lround(GRADIENT_START.blue()  + (GRADIENT_END.blue()  - GRADIENT_START.blue())  * t);
 		return QColor(r, g, b);
 	};
 
@@ -2749,7 +2754,7 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 			            grid_top + r * rh,
 			            cw, rh);
 			int count = m_heatmap_counts[r][c];
-			p.setPen(QPen(GRID_COLOR, 1));
+			p.setPen(QPen(pal().grid, 1));
 			p.setBrush(cell_color(count));
 			p.drawRect(rect);
 
@@ -2757,7 +2762,7 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 			{
 				// Pick label colour for contrast against the cell fill.
 				double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
-				QColor text_color = (t > 0.55) ? QColor(255, 255, 255) : AXIS_COLOR;
+				QColor text_color = (t > 0.55) ? pal().heat_text_high : pal().axis;
 				p.setPen(text_color);
 				QString text = QString::number(count);
 				int tw = fm.horizontalAdvance(text);
@@ -2773,12 +2778,12 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 	p.setRenderHint(QPainter::Antialiasing, true);
 
 	// Frame around the grid.
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(grid_left, grid_top, grid_w, grid_h);
 
 	// Y labels (row labels): right-aligned just to the left of the grid.
-	p.setPen(AXIS_COLOR);
+	p.setPen(pal().axis);
 	for (int r = 0; r < nrows; r++)
 	{
 		QString lbl = m_heatmap_y_labels[r];
@@ -2862,7 +2867,7 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 				p.setPen(cell_color(count));
 				p.drawLine(lx, ly + i, lx + swatch_w, ly + i);
 			}
-			p.setPen(QPen(AXIS_COLOR, 1));
+			p.setPen(QPen(pal().axis, 1));
 			p.setBrush(Qt::NoBrush);
 			p.drawRect(lx, ly, swatch_w, swatch_h);
 
@@ -2912,7 +2917,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -2926,14 +2931,14 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	double xtick = nice_tick(xrange);
 	double x0 = std::ceil(xlo / xtick) * xtick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x > left + 1 && x < right - 1)
 			p.drawLine(QPointF(x, top), QPointF(x, bottom));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
@@ -2948,14 +2953,14 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	double ytick = nice_tick(yrange);
 	double y0 = std::ceil(ylo / ytick) * ytick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -2992,7 +2997,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	// a soft band that the bold observed curve sits on top of.
 	if (!bg_idx.empty())
 	{
-		QColor bg_color = GROUP_PALETTE[0];   // blue
+		QColor bg_color = pal().groups[0];   // blue
 		bg_color.setAlpha(70);
 		QPen bg_pen(bg_color, 1.0, Qt::SolidLine);
 		p.setPen(bg_pen);
@@ -3021,8 +3026,8 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		// the focal "y" curve reads as the salient one.
 		QColor color = curve.color.isValid() ? curve.color
 		             : bg_idx.empty()
-		             ? GROUP_PALETTE[(int)hi % NUM_PALETTE_COLORS]
-		             : QColor(20, 50, 110);
+		             ? pal().groups[(int)hi % NUM_PALETTE_COLORS]
+		             : pal().emphasis;
 
 		// Translucent fill under the curve.
 		if (curve.fill)
@@ -3089,7 +3094,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		int ly = top + 8;
 
 		QColor bg(255, 255, 255, 210);
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
@@ -3100,14 +3105,14 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 			if (curve.name.isEmpty()) continue;
 			QColor color = curve.color.isValid() ? curve.color
 			             : bg_idx.empty()
-			             ? GROUP_PALETTE[(int)hi % NUM_PALETTE_COLORS]
-			             : QColor(20, 50, 110);
+			             ? pal().groups[(int)hi % NUM_PALETTE_COLORS]
+			             : pal().emphasis;
 			int ey = ly + padding + row * line_h;
 			int cy = ey + line_h / 2;
 
 			p.setPen(QPen(color, curve.dashed ? 1.2 : 2.0, curve.dashed ? Qt::DashLine : Qt::SolidLine));
 			p.drawLine(lx + padding, cy, lx + padding + line_w, cy);
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + line_w + spacing,
 			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 			           m_line_curves[(size_t)hl_idx[hi]].name);
@@ -3115,13 +3120,13 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		}
 		if (show_legend_bg)
 		{
-			QColor bg_color = GROUP_PALETTE[0];
+			QColor bg_color = pal().groups[0];
 			bg_color.setAlpha(120);
 			int ey = ly + padding + row * line_h;
 			int cy = ey + line_h / 2;
 			p.setPen(QPen(bg_color, 2.0));
 			p.drawLine(lx + padding, cy, lx + padding + line_w, cy);
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + line_w + spacing,
 			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 			           rep_label);
@@ -3174,7 +3179,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
 
 	// Frame
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -3184,7 +3189,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	QFontMetrics fm(font);
 
 	// X ticks: integer ticks for rootograms, supplied positions for bars.
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	if (m_ppc_integer_ticks)
 	{
 		// Sparse tick spacing for crowded rootograms (every k-th integer).
@@ -3222,14 +3227,14 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	double ytick = nice_tick(yrange);
 	double y0 = std::ceil(ylo / ytick) * ytick;
 
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -3261,8 +3266,8 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		double y_top = dataToY(pt.obs);
 		QRectF bar_rect(bw_left, y_top, bw_right - bw_left, y_zero - y_top);
 
-		p.setPen(QPen(BAR_BORDER, 1));
-		p.setBrush(BAR_FILL);
+		p.setPen(QPen(pal().bar_border, 1));
+		p.setBrush(pal().bar_fill);
 		p.drawRect(bar_rect);
 		(void)cx; // kept for symmetry with marker pass below
 	}
@@ -3270,7 +3275,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	// ── Draw posterior-predictive intervals ─────────────────────────
 	// I-bar at each x: vertical line from exp_lo to exp_hi with short
 	// horizontal caps, plus a filled circle marker at exp_mean.
-	QColor exp_color(180, 50, 70);          // darker red, distinct from BAR_BORDER
+	QColor exp_color(180, 50, 70);          // darker red, distinct from pal().bar_border
 	QColor exp_marker = exp_color;
 	double cap_half_w_px = 4.0;
 	double marker_radius = 3.0;
@@ -3337,17 +3342,17 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		int ly = top + 8;
 
 		QColor bg(255, 255, 255, 210);
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
 		// Bar swatch row
 		int ey = ly + padding;
 		QRectF swatch(lx + padding, ey + line_h / 2 - 4, line_w, 8);
-		p.setPen(QPen(BAR_BORDER, 1));
-		p.setBrush(BAR_FILL);
+		p.setPen(QPen(pal().bar_border, 1));
+		p.setBrush(pal().bar_fill);
 		p.drawRect(swatch);
-		p.setPen(AXIS_COLOR);
+		p.setPen(pal().axis);
 		p.drawText(lx + padding + line_w + spacing,
 		           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 		           obs_label);
@@ -3365,7 +3370,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		p.setPen(QPen(exp_color, 1.0));
 		p.setBrush(exp_marker);
 		p.drawEllipse(QPointF(xm, cy), 3.0, 3.0);
-		p.setPen(AXIS_COLOR);
+		p.setPen(pal().axis);
 		p.drawText(lx + padding + line_w + spacing,
 		           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 		           rep_label);
@@ -3376,7 +3381,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 // ── Effects plot rendering ──────────────────────────────────────────
 //
 // One or more curves (numeric focal: lines + ribbons; categorical focal:
-// connected markers + error bars), each colored from GROUP_PALETTE in
+// connected markers + error bars), each colored from the categorical palette in
 // curve order. NaN entries in fit/ci are skipped — they correspond to
 // rows of the reference grid that predict() refused (unseen levels,
 // missing predictors). Multi-curve plots get a top-right legend keyed
@@ -3459,7 +3464,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
 
 	// ── Frame ───────────────────────────────────────────────────────
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
@@ -3474,7 +3479,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		// Tick + label per focal level (one entry per integer position).
 		for (size_t i = 0; i < m_eff_level_labels.size(); i++) {
 			double x = dataToX((double) i);
-			p.setPen(QPen(AXIS_COLOR, 1));
+			p.setPen(QPen(pal().axis, 1));
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 			const QString &lbl = m_eff_level_labels[i];
 			int lw = fm.horizontalAdvance(lbl);
@@ -3485,13 +3490,13 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	{
 		double xtick = nice_tick(xrange);
 		double x0 = std::ceil(xlo / xtick) * xtick;
-		p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+		p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 		for (double v = x0; v <= xhi; v += xtick) {
 			double x = dataToX(v);
 			if (x > left + 1 && x < right - 1)
 				p.drawLine(QPointF(x, top), QPointF(x, bottom));
 		}
-		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setPen(QPen(pal().axis, 1));
 		for (double v = x0; v <= xhi; v += xtick) {
 			double x = dataToX(v);
 			if (x < left - 2 || x > right + 2) continue;
@@ -3509,13 +3514,13 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	// ── Y axis ──────────────────────────────────────────────────────
 	double ytick = nice_tick(yrange);
 	double y0 = std::ceil(ylo / ytick) * ytick;
-	p.setPen(QPen(GRID_COLOR, 1, Qt::DotLine));
+	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -3540,7 +3545,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		capFont.setPixelSize(10);
 		capFont.setItalic(true);
 		p.setFont(capFont);
-		p.setPen(QColor(110, 110, 110));
+		p.setPen(pal().muted);
 		QFontMetrics cfm(capFont);
 		int cw = cfm.horizontalAdvance(m_eff_caption);
 		p.drawText(left + (pw - cw) / 2, top + cfm.ascent() + 2, m_eff_caption);
@@ -3568,7 +3573,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = GROUP_PALETTE[c % NUM_PALETTE_COLORS];
+			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 
 			// Connector line: through (x, fit), skipping NaN entries.
 			if (draw_connectors)
@@ -3619,7 +3624,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			for (int c = 0; c < ncurves; c++)
 			{
 				auto &cv = m_eff_curves[(size_t) c];
-				QColor color = GROUP_PALETTE[c % NUM_PALETTE_COLORS];
+				QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 				QColor ribbon_color = color;
 				ribbon_color.setAlpha(ribbon_alpha);
 
@@ -3657,7 +3662,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = GROUP_PALETTE[c % NUM_PALETTE_COLORS];
+			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 
 			std::vector<bool> ok(cv.x.size());
 			for (size_t i = 0; i < cv.x.size(); i++) {
@@ -3721,13 +3726,13 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		if (!m_eff_caption.isEmpty()) ly += 14;
 
 		QColor bg(255, 255, 255, 220);
-		p.setPen(QPen(GRID_COLOR, 1));
+		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
 		for (int c = 0; c < ncurves; c++)
 		{
-			QColor color = GROUP_PALETTE[c % NUM_PALETTE_COLORS];
+			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 			int ey = ly + padding + c * line_h;
 			// Short coloured line as the swatch (matches "line + ribbon"
 			// rendering for numeric, "connected markers" for categorical).
@@ -3736,7 +3741,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			p.setPen(QPen(color, 2.0));
 			p.drawLine(QPointF(sx, sy), QPointF(sx + swatch, sy));
 
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(sx + swatch + spacing,
 			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 			           m_eff_curves[(size_t) c].label);
@@ -3849,7 +3854,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	{
 		QFont tf; tf.setPixelSize(13); tf.setBold(true);
 		p.setFont(tf);
-		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setPen(QPen(pal().axis, 1));
 		QFontMetrics tfm(tf);
 		int tw = tfm.horizontalAdvance(m_title);
 		// Center over the panel grid (which excludes the legend strip), not
@@ -3860,7 +3865,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	// Shared X-axis label, drawn at the bottom of the grid area.
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	if (!m_x_label.isEmpty())
 	{
 		int tw = fm.horizontalAdvance(m_x_label);
@@ -4140,7 +4145,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = GROUP_PALETTE[i % NUM_PALETTE_COLORS];
+			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
 			int ey = ly + padding + i * line_h;
 			if (filled_rect) {
 				QColor fill = c0; fill.setAlpha(110);
@@ -4151,7 +4156,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 				p.setBrush(c0);
 			}
 			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           labels[i]);
@@ -4185,14 +4190,15 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		// reading is identical across panels.
 		if (!heatmap_legend) break;
 		int max_count = m_facet_heatmap_max_count;
-		const QColor GRADIENT_END(31, 119, 180); // GROUP_PALETTE[0]
+		const QColor GRADIENT_START = pal().background;
+		const QColor GRADIENT_END = pal().groups[0];
 		auto cell_color = [&](int count) -> QColor {
-			if (count <= 0) return QColor(255, 255, 255);
+			if (count <= 0) return GRADIENT_START;
 			double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
 			if (count > 0) t = 0.10 + 0.90 * t;
-			int r = (int)std::lround(255 + (GRADIENT_END.red()   - 255) * t);
-			int g = (int)std::lround(255 + (GRADIENT_END.green() - 255) * t);
-			int b = (int)std::lround(255 + (GRADIENT_END.blue()  - 255) * t);
+			int r = (int)std::lround(GRADIENT_START.red()   + (GRADIENT_END.red()   - GRADIENT_START.red())   * t);
+			int g = (int)std::lround(GRADIENT_START.green() + (GRADIENT_END.green() - GRADIENT_START.green()) * t);
+			int b = (int)std::lround(GRADIENT_START.blue()  + (GRADIENT_END.blue()  - GRADIENT_START.blue())  * t);
 			return QColor(r, g, b);
 		};
 		int swatch_w = 14;
@@ -4206,12 +4212,12 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			p.setPen(cell_color(count));
 			p.drawLine(lx, ly + i, lx + swatch_w, ly + i);
 		}
-		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setPen(QPen(pal().axis, 1));
 		p.setBrush(Qt::NoBrush);
 		p.drawRect(lx, ly, swatch_w, swatch_h);
 		QString top_lbl = QString::number(max_count);
 		QString bot_lbl = QStringLiteral("0");
-		p.setPen(AXIS_COLOR);
+		p.setPen(pal().axis);
 		p.drawText(QPointF(lx + swatch_w + 3, ly + fm.ascent()),    top_lbl);
 		p.drawText(QPointF(lx + swatch_w + 3, ly + swatch_h - 1),   bot_lbl);
 		break;
@@ -4360,7 +4366,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 		capFont.setPixelSize(10);
 		capFont.setItalic(true);
 		p.setFont(capFont);
-		p.setPen(QColor(110, 110, 110));
+		p.setPen(pal().muted);
 		QFontMetrics cfm(capFont);
 		int cw = cfm.horizontalAdvance(m_eff_caption);
 		p.drawText(left + (area_w - cw) / 2, top + cfm.ascent() + 2, m_eff_caption);
@@ -4403,7 +4409,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			QFont lf = font;
 			lf.setBold(true);
 			p.setFont(lf);
-			p.setPen(AXIS_COLOR);
+			p.setPen(pal().axis);
 			QFontMetrics lfm(lf);
 			int lw = lfm.horizontalAdvance(panel.label);
 			p.drawText(cl + (cell_w - lw) / 2, ct - 4, panel.label);
@@ -4421,7 +4427,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 				for (size_t i = 0; i < nx; i++)
 				{
 					double v = panel.z[j * nx + i];
-					QColor c = std::isnan(v) ? QColor(0, 0, 0, 0) : viridis((v - zlo) / (zhi - zlo));
+					QColor c = std::isnan(v) ? QColor::fromRgba(0) : viridis((v - zlo) / (zhi - zlo));
 					img.setPixelColor((int) i, (int) (ny - 1 - j), c);
 				}
 			}
@@ -4432,7 +4438,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			p.drawImage(QRectF(cl - hx, ct - hy, cell_w + 2 * hx, cell_h + 2 * hy), img);
 
 			// Contour lines.
-			p.setPen(QPen(QColor(20, 20, 20, 120), 0.9));
+			p.setPen(QPen(pal().contour, 0.9));
 			for (double level : levels)
 			{
 				std::vector<QLineF> segs;
@@ -4447,7 +4453,11 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			{
 				double r = nd > 2000 ? 1.0 : 1.6;
 				p.setPen(Qt::NoPen);
-				p.setBrush(QColor(255, 255, 255, nd > 2000 ? 110 : 150));
+				{
+					QColor dot = pal().data_dot;
+					dot.setAlpha(nd > 2000 ? 110 : 150);
+					p.setBrush(dot);
+				}
 				for (size_t d = 0; d < nd; d++)
 				{
 					if (std::isnan(panel.data_x[d]) || std::isnan(panel.data_y[d])) continue;
@@ -4459,7 +4469,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 		}
 
 		// Frame and ticks.
-		p.setPen(QPen(AXIS_COLOR, 1));
+		p.setPen(QPen(pal().axis, 1));
 		p.setBrush(Qt::NoBrush);
 		p.drawRect(cl, ct, cell_w, cell_h);
 		for (double v = std::ceil(xlo / xtick) * xtick; v <= xhi + xtick * 1e-9; v += xtick)
@@ -4483,7 +4493,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	// ── Axis titles (shared) ────────────────────────────────────────
-	p.setPen(AXIS_COLOR);
+	p.setPen(pal().axis);
 	{
 		int tw = fm.horizontalAdvance(m_x_label);
 		p.drawText(left + (area_w - tw) / 2, top + ph + MARGIN_BOTTOM - 4, m_x_label);
@@ -4509,7 +4519,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 			p.drawImage(QRectF(bx, bt, bar_w, bh), bar);
 			p.restore();
-			p.setPen(QPen(AXIS_COLOR, 1));
+			p.setPen(QPen(pal().axis, 1));
 			p.setBrush(Qt::NoBrush);
 			p.drawRect(bx, bt, bar_w, bh);
 			// Ticks at the contour levels (every other one if crowded).
@@ -4542,7 +4552,7 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	titleFont.setPixelSize(m_facet_render_active ? 11 : 13);
 	titleFont.setBold(true);
 	p.setFont(titleFont);
-	p.setPen(QPen(AXIS_COLOR, 1));
+	p.setPen(QPen(pal().axis, 1));
 	QFontMetrics tfm(titleFont);
 	int tw = tfm.horizontalAdvance(title);
 	p.drawText(left + (pw - tw) / 2, top - 4, title);
@@ -4570,9 +4580,10 @@ void PlotWidget::rebuildCache()
 	m_hit_targets.clear();
 	m_collect_hits = true;
 
+	PaletteScope palette(plotPalette(Theme::isDark()));
 	QPainter painter(&m_cache);
 	if (m_mode == Mode::Empty) {
-		m_cache.fill(BG_COLOR);
+		m_cache.fill(pal().background);
 	} else {
 		renderPlot(painter, w, h);
 	}
@@ -4668,13 +4679,16 @@ void PlotWidget::leaveEvent(QEvent *event)
 
 void PlotWidget::savePNG(const QString &path)
 {
+	// Exported figures keep a white background whatever the interface theme.
+	PaletteScope palette(plotPalette(false));
+
 	const int scale = 2;
 	int w = width();
 	int h = height();
 
 	QPixmap pixmap(QSize(w, h) * scale);
 	pixmap.setDevicePixelRatio(scale);
-	pixmap.fill(BG_COLOR);
+	pixmap.fill(pal().background);
 	QPainter painter(&pixmap);
 	renderPlot(painter, w, h);
 	painter.end();
@@ -4683,6 +4697,9 @@ void PlotWidget::savePNG(const QString &path)
 
 void PlotWidget::savePDF(const QString &path)
 {
+	// Exported figures keep a white background whatever the interface theme.
+	PaletteScope palette(plotPalette(false));
+
 	int w = width();
 	int h = height();
 
@@ -4705,6 +4722,9 @@ void PlotWidget::savePDF(const QString &path)
 
 void PlotWidget::saveSVG(const QString &path)
 {
+	// Exported figures keep a white background whatever the interface theme.
+	PaletteScope palette(plotPalette(false));
+
 	int w = width();
 	int h = height();
 

@@ -42,7 +42,7 @@ public:
 	// the waveform widgets' global magnitude.
 	double globalMagnitude() const { return m_magnitude; }
 
-	// Pixel x coordinates of the current viewport highlight (for SoundZoom).
+	// Pixel x coordinates of the current viewport highlight.
 	double viewportLeftX() const;
 	double viewportRightX() const;
 

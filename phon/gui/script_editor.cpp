@@ -35,6 +35,7 @@
 #include <phon/gui/script_index.hpp>
 #include <phon/include/autocompletion_list.hpp>
 #include <phon/include/function_declarations.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -112,18 +113,6 @@ void ScriptEditor::setupEditor()
 	// Line numbers.
 	setMarginType(0, NumberMargin);
 	setMarginWidth(0, QStringLiteral("00000"));
-#if defined(Q_OS_WIN)
-	// On Windows, QPalette::AlternateBase can resolve to black (or very
-	// nearly so) under the native Windows style, which turns the gutter
-	// into a solid dark strip and makes the line numbers invisible against
-	// the dark-grey QPalette::PlaceholderText foreground. Use explicit
-	// light-theme colours so the gutter is always readable.
-	setMarginsBackgroundColor(QColor(0xF4, 0xF4, 0xF4));
-	setMarginsForegroundColor(QColor(0x80, 0x80, 0x80));
-#else
-	setMarginsBackgroundColor(QApplication::palette().color(QPalette::AlternateBase));
-	setMarginsForegroundColor(QApplication::palette().color(QPalette::PlaceholderText));
-#endif
 	setMarginsFont(editorFont);
 
 	// Hide the default symbol margin (margin 1).
@@ -131,20 +120,56 @@ void ScriptEditor::setupEditor()
 
 	// Error indicator (squiggly red underline, same as the wx version).
 	SendScintilla(SCI_INDICSETSTYLE, (unsigned long)ERROR_INDICATOR, (unsigned long)INDIC_SQUIGGLE);
-	SendScintilla(SCI_INDICSETFORE, (unsigned long)ERROR_INDICATOR, QColor(Qt::red));
 
-	// Caret and selection.
+	// Caret line and brace matching (colours in applyTheme()).
 	setCaretLineVisible(true);
-#if defined(Q_OS_WIN)
-	// See comment on margin colours above — same palette-role problem here.
-	auto caretBg = QColor(0xF4, 0xF4, 0xF4);
-#else
-	auto caretBg = QApplication::palette().color(QPalette::AlternateBase);
-#endif
-	setCaretLineBackgroundColor(caretBg);
-
-	// Brace matching.
 	setBraceMatching(SloppyBraceMatch);
+
+	applyTheme();
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_lexer->applyTheme();
+		applyTheme();
+	});
+}
+
+void ScriptEditor::applyTheme()
+{
+	const QColor surface = Theme::color(ThemeRole::Surface);
+	const QColor text = Theme::color(ThemeRole::Text);
+
+	setPaper(surface);
+	setColor(text);
+
+	// Line-number gutter.
+	setMarginsBackgroundColor(Theme::color(ThemeRole::Chrome));
+	setMarginsForegroundColor(Theme::color(ThemeRole::Text3));
+
+	// Caret and current line.
+	setCaretForegroundColor(Theme::color(ThemeRole::Accent));
+	setCaretLineBackgroundColor(Theme::color(ThemeRole::Raised));
+
+	// Selection: the accent blended into the background, so syntax colours stay readable on top of it.
+	QColor accent = Theme::color(ThemeRole::Accent);
+	const double a = Theme::isDark() ? 0.28 : 0.30;
+	QColor selection(int(surface.red() * (1 - a) + accent.red() * a),
+	                 int(surface.green() * (1 - a) + accent.green() * a),
+	                 int(surface.blue() * (1 - a) + accent.blue() * a));
+	setSelectionBackgroundColor(selection);
+	resetSelectionForegroundColor();
+
+	// Braces.
+	setMatchedBraceBackgroundColor(Theme::color(ThemeRole::Raised2));
+	setMatchedBraceForegroundColor(Theme::color(ThemeRole::AccentInk));
+	setUnmatchedBraceBackgroundColor(surface);
+	setUnmatchedBraceForegroundColor(Theme::color(ThemeRole::Error));
+
+	// Call tips.
+	setCallTipsBackgroundColor(Theme::color(ThemeRole::Raised2));
+	setCallTipsForegroundColor(text);
+	setCallTipsHighlightColor(Theme::color(ThemeRole::AccentInk));
+
+	// Error indicator (squiggly underline).
+	SendScintilla(SCI_INDICSETFORE, (unsigned long)ERROR_INDICATOR, Theme::color(ThemeRole::Error));
 }
 
 // Populate the QsciAPIs table with the built-in identifiers. Used both at

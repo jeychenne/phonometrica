@@ -34,6 +34,7 @@
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -79,7 +80,7 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 	m_fill_edit->setClearButtonEnabled(true);
 	auto *fill_browse = new QPushButton(tr("Browse..."), fill_group);
 	auto *fill_help = new QToolButton(fill_group);
-	fill_help->setIcon(QIcon(":/icons/circle-help.svg"));
+	fill_help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	fill_help->setToolTip(tr("Each line of the file goes into the next speech interval. Click for help."));
 	fill_help->setAutoRaise(true);
 	fill_row->addWidget(m_fill_edit);
@@ -105,7 +106,7 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 		   "filling in labels or running transcription."),
 		this);
 	info->setWordWrap(true);
-	info->setStyleSheet("color: gray;");
+	Theme::setTone(info, TextTone::Hint);
 	layout->addWidget(info);
 
 	// --- Buttons ---

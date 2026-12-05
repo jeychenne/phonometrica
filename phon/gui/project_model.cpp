@@ -19,6 +19,8 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <QFont>
+#include <functional>
 #include <QApplication>
 #include <QStyle>
 #include <QIODevice>
@@ -28,6 +30,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bookmark.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -125,6 +128,35 @@ QVariant ProjectModel::data(const QModelIndex &index, int role) const
 	}
 	case Qt::DecorationRole:
 		return iconForElement(elem);
+
+	case Qt::FontRole:
+		// Top-level folders (Corpus, Queries, Scripts...) head the tree.
+		if (isRootDirectory(index))
+		{
+			QFont font;
+			font.setWeight(QFont::DemiBold);
+			return font;
+		}
+		return {};
+
+	case CountRole:
+	{
+		auto *dir = dynamic_cast<Directory *>(elem);
+		if (!dir)
+			return {};
+		std::function<int(const Directory *)> count = [&count](const Directory *d) {
+			int n = 0;
+			for (auto &child : *d)
+			{
+				if (auto *sub = dynamic_cast<const Directory *>(child.get()))
+					n += count(sub);
+				else
+					n++;
+			}
+			return n;
+		};
+		return count(dir);
+	}
 
 	case Qt::ToolTipRole:
 	{
@@ -472,50 +504,48 @@ Directory *ProjectModel::rootAt(int row) const
 
 QIcon ProjectModel::iconForElement(Element *elem) const
 {
-    static QFileIconProvider iconProvider;
-
     // Root directories get their own icons.
     if (auto *dir = dynamic_cast<Directory *>(elem))
     {
-        if (dir == rootAt(0)) return QIcon(":/icons/database.svg");
-        if (dir == rootAt(1)) return QIcon(":/icons/search.svg");
-        if (dir == rootAt(2)) return QIcon(":/icons/sheet.svg");
-        if (dir == rootAt(3)) return QIcon(":/icons/statistics.svg");
-        if (dir == rootAt(4)) return QIcon(":/icons/square-terminal.svg");
-        if (dir == rootAt(5)) return QIcon(":/icons/notebook-pen.svg");
-        if (dir == rootAt(6)) return QIcon(":/icons/book-marked.svg");
+        if (dir == rootAt(0)) return Theme::icon(":/icons/database.svg");
+        if (dir == rootAt(1)) return Theme::icon(":/icons/search.svg");
+        if (dir == rootAt(2)) return Theme::icon(":/icons/sheet.svg");
+        if (dir == rootAt(3)) return Theme::icon(":/icons/statistics.svg");
+        if (dir == rootAt(4)) return Theme::icon(":/icons/square-terminal.svg");
+        if (dir == rootAt(5)) return Theme::icon(":/icons/notebook-pen.svg");
+        if (dir == rootAt(6)) return Theme::icon(":/icons/book-marked.svg");
 
-        return iconProvider.icon(QFileIconProvider::Folder);
+        return Theme::icon(":/icons/folder.svg");
     }
 
     if (dynamic_cast<Sound *>(elem))
-    	return QIcon(":/icons/file-volume.svg");
+    	return Theme::icon(":/icons/waveform.svg");
 
     if (dynamic_cast<Annotation *>(elem))
-    	return QIcon(":/icons/file-text.svg");
+    	return Theme::icon(":/icons/file-text.svg");
 
     if (dynamic_cast<Script *>(elem))
-        return QIcon(":/icons/file-terminal.svg");
+        return Theme::icon(":/icons/file-terminal.svg");
 
     if (dynamic_cast<Note *>(elem))
-        return QIcon(":/icons/file-text.svg");
+        return Theme::icon(":/icons/file-text.svg");
 
     if (dynamic_cast<Bookmark *>(elem))
-        return QIcon(":/icons/file-bookmarked.svg");
+        return Theme::icon(":/icons/file-bookmarked.svg");
 
     if (dynamic_cast<Dataset *>(elem))
-        return QIcon(":/icons/file-spreadsheet.svg");
+        return Theme::icon(":/icons/file-spreadsheet.svg");
 
     if (dynamic_cast<Analysis *>(elem))
-        return QIcon(":/icons/statistics.svg");
+        return Theme::icon(":/icons/statistics.svg");
 
     if (dynamic_cast<Query *>(elem))
-        return QIcon(":/icons/file-search-corner.svg");
+        return Theme::icon(":/icons/file-search-corner.svg");
 
     if (dynamic_cast<Concordance *>(elem))
-        return QIcon(":/icons/concordance.svg");
+        return Theme::icon(":/icons/concordance.svg");
 
-	return iconProvider.icon(QFileInfo("/dummy/file.txt"));
+	return Theme::icon(":/icons/file-text.svg");
 }
 
 

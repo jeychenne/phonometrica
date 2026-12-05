@@ -45,6 +45,10 @@ QFont monoFont(const QString &preferredFamily, int pointSize = -1);
 // application font's size is used.
 QFont ipaFont(qreal pointSize = -1);
 
+// Monospaced font for the console and output panels: the bundled JetBrains Mono NL at the interface's size, so that
+// logs match the rest of the window (the script editor keeps the font chosen in the preferences).
+QFont consoleFont();
+
 } // namespace phonometrica
 
 #endif // PHONOMETRICA_FONT_HELPERS_HPP

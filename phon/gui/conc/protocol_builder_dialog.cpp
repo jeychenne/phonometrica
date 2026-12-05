@@ -40,6 +40,7 @@
 #include <phon/runtime.hpp>
 #include <phon/file.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -235,7 +236,7 @@ void ProtocolBuilderDialog::setupUi()
 
 	m_preview_status = new QLabel;
 	m_preview_status->setWordWrap(true);
-	m_preview_status->setStyleSheet(QStringLiteral("color: #aa0000;"));
+	Theme::setTone(m_preview_status, TextTone::Error);
 	right_layout->addWidget(m_preview_status);
 	splitter->addWidget(right);
 
@@ -511,12 +512,12 @@ void ProtocolBuilderDialog::doPreview()
 	commitSelectedField();
 
 	m_preview_status->clear();
-	m_preview_status->setStyleSheet(QString());
+	Theme::setTone(m_preview_status, TextTone::Normal);
 	m_preview_table->setRowCount(0);
 	m_preview_table->setColumnCount(0);
 
 	if (m_field_data.empty()) {
-		m_preview_status->setStyleSheet(QStringLiteral("color: #666;"));
+		Theme::setTone(m_preview_status, TextTone::Hint);
 		m_preview_status->setText(tr("Add at least one field to see a preview."));
 		return;
 	}
@@ -530,7 +531,7 @@ void ProtocolBuilderDialog::doPreview()
 	}
 
 	if (samples.empty()) {
-		m_preview_status->setStyleSheet(QStringLiteral("color: #666;"));
+		Theme::setTone(m_preview_status, TextTone::Hint);
 		m_preview_status->setText(tr("Add sample input to see a preview."));
 		return;
 	}
@@ -544,7 +545,7 @@ void ProtocolBuilderDialog::doPreview()
 		protocol = std::make_shared<Protocol>(m_runtime, source, Protocol::FromString{});
 	}
 	catch (std::exception &e) {
-		m_preview_status->setStyleSheet(QStringLiteral("color: #aa0000;"));
+		Theme::setTone(m_preview_status, TextTone::Error);
 		m_preview_status->setText(tr("Protocol error: %1").arg(QString::fromUtf8(e.what())));
 		return;
 	}
@@ -556,7 +557,7 @@ void ProtocolBuilderDialog::doPreview()
 		result = apply_protocol(samples, *protocol, /*translate=*/true);
 	}
 	catch (std::exception &e) {
-		m_preview_status->setStyleSheet(QStringLiteral("color: #aa0000;"));
+		Theme::setTone(m_preview_status, TextTone::Error);
 		m_preview_status->setText(tr("Apply error: %1").arg(QString::fromUtf8(e.what())));
 		return;
 	}
@@ -604,9 +605,9 @@ void ProtocolBuilderDialog::doPreview()
 		const bool untranslated = !failed && (untranslated_set.count(i) > 0);
 		QString glyph;
 		QColor colour;
-		if (failed)             { glyph = QString::fromUtf8("✗"); colour = QColor(0xaa, 0x00, 0x00); }
-		else if (untranslated)  { glyph = QString::fromUtf8("⚠"); colour = QColor(0xaa, 0x66, 0x00); }
-		else                    { glyph = QString::fromUtf8("✓"); colour = QColor(0x00, 0x80, 0x00); }
+		if (failed)             { glyph = QString::fromUtf8("✗"); colour = Theme::color(ThemeRole::Error); }
+		else if (untranslated)  { glyph = QString::fromUtf8("⚠"); colour = Theme::color(ThemeRole::Warning); }
+		else                    { glyph = QString::fromUtf8("✓"); colour = Theme::color(ThemeRole::Ok); }
 		auto *mark = new QTableWidgetItem(glyph);
 		mark->setForeground(colour);
 		m_preview_table->setItem((int) i, n_fields + 1, mark);
@@ -624,7 +625,7 @@ void ProtocolBuilderDialog::doPreview()
 			.arg((qlonglong) result.untranslated_rows.size());
 	}
 	if (!status_lines.isEmpty()) {
-		m_preview_status->setStyleSheet(QStringLiteral("color: #aa6600;"));
+		Theme::setTone(m_preview_status, TextTone::Warning);
 		m_preview_status->setText(status_lines.join(QStringLiteral("\n")));
 	}
 }

@@ -29,6 +29,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/engine/core/variant.hpp>
 #include <phon/utils/helpers.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -39,22 +40,12 @@ namespace phonometrica {
 // Create a flat action button with an icon and text, fixed height.
 static QPushButton *makeActionButton(const QString &iconPath, const QString &text, QWidget *parent)
 {
-	auto *btn = new QPushButton(QIcon(iconPath), text, parent);
+	auto *btn = new QPushButton(Theme::icon(iconPath), text, parent);
 	btn->setFlat(true);
 	btn->setCursor(Qt::PointingHandCursor);
 	btn->setIconSize(QSize(20, 20));
 	btn->setFixedHeight(38);
-	btn->setStyleSheet(QStringLiteral(
-		"QPushButton {"
-		"  text-align: left;"
-		"  padding: 4px 12px;"
-		"  border-radius: 6px;"
-		"  font-size: 13px;"
-		"}"
-		"QPushButton:hover {"
-		"  background: palette(midlight);"
-		"}"
-	));
+	btn->setProperty("startAction", true);
 	return btn;
 }
 
@@ -65,19 +56,7 @@ static QPushButton *makeRecentEntry(const QString &displayText, QWidget *parent)
 	btn->setFlat(true);
 	btn->setCursor(Qt::PointingHandCursor);
 	btn->setFixedHeight(28);
-	btn->setStyleSheet(QStringLiteral(
-		"QPushButton {"
-		"  text-align: left;"
-		"  padding: 2px 8px;"
-		"  border-radius: 4px;"
-		"  color: palette(link);"
-		"  font-size: 12px;"
-		"}"
-		"QPushButton:hover {"
-		"  background: palette(midlight);"
-		"  text-decoration: underline;"
-		"}"
-	));
+	btn->setProperty("startRecent", true);
 	return btn;
 }
 

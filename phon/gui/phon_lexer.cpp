@@ -21,23 +21,41 @@
 
 #include <QFont>
 #include <phon/gui/phon_lexer.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
 PhonLexer::PhonLexer(QObject *parent) :
 	QsciLexerPython(parent)
 {
-	// Colors matching the wx version exactly.
-	setColor(QColor(153, 0, 76), Keyword);              // keywords: bold magenta
-	setColor(QColor(51, 0, 102), HighlightedIdentifier); // type names: bold purple
-	setColor(QColor(0, 102, 0), DoubleQuotedString);     // strings: green
-	setColor(QColor(0, 102, 0), SingleQuotedString);
-	setColor(QColor(0, 0, 102), Number);                 // numbers: blue
-	setColor(QColor(96, 96, 96), Comment);               // comments: gray
+	applyTheme();
 
 	// Note: fonts are set by ScriptEditor::setupEditor() after the lexer is
 	// attached, because the editor font must be applied to ALL styles and
 	// the lexer's built-in per-style fonts would otherwise override it.
+}
+
+void PhonLexer::applyTheme()
+{
+	// Every style first gets the plain text colour on the editor background; then the highlighted ones.
+	const QColor text = Theme::color(ThemeRole::Text);
+	const QColor paper = Theme::color(ThemeRole::Surface);
+	setDefaultColor(text);
+	setDefaultPaper(paper);
+	for (int style = 0; style < 128; style++)
+	{
+		setColor(text, style);
+		setPaper(paper, style);
+	}
+
+	setColor(Theme::color(ThemeRole::SyntaxKeyword), Keyword);
+	setColor(Theme::color(ThemeRole::SyntaxType), HighlightedIdentifier);
+	setColor(Theme::color(ThemeRole::SyntaxString), DoubleQuotedString);
+	setColor(Theme::color(ThemeRole::SyntaxString), SingleQuotedString);
+	setColor(Theme::color(ThemeRole::SyntaxString), UnclosedString);
+	setColor(Theme::color(ThemeRole::SyntaxNumber), Number);
+	setColor(Theme::color(ThemeRole::SyntaxComment), Comment);
+	setColor(Theme::color(ThemeRole::SyntaxComment), CommentBlock);
 }
 
 const char *PhonLexer::keywords(int set) const

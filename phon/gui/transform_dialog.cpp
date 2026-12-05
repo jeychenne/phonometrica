@@ -27,6 +27,7 @@
 #include <phon/gui/transform_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/analysis/formula_engine.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -83,7 +84,12 @@ TransformDialog::TransformDialog(const QString &column_name, const QVector<doubl
 
 	// ── Error label ────────────────────────────────────
 	m_error_label = new QLabel;
-	m_error_label->setStyleSheet("QLabel { color: #cc3333; font-weight: bold; }");
+	Theme::setTone(m_error_label, TextTone::Error);
+	{
+		QFont bold = m_error_label->font();
+		bold.setBold(true);
+		m_error_label->setFont(bold);
+	}
 	m_error_label->hide();
 	layout->addWidget(m_error_label);
 

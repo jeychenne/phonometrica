@@ -47,6 +47,8 @@
 #include <phon/analysis/formula_engine.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 #include <phon/application/vowel_normalizer.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -66,69 +68,78 @@ void DatasetView::setupUi()
 	m_toolbar = new QToolBar;
 	m_toolbar->setIconSize(QSize(20, 20));
 
-	// -- File operations --
-	auto *save_action = m_toolbar->addAction(QIcon(":/icons/save.svg"), tr("Save dataset"));
+	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
+	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· count  Analyze  ?
+	m_toolbar->setIconSize(QSize(18, 18));
+
+	// -- File operations (Save always first) --
+	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
 	save_action->setToolTip(tr("Save dataset (Ctrl+S)"));
 
-	auto *csv_action = m_toolbar->addAction(QIcon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
+	auto *csv_action = m_toolbar->addAction(Theme::icon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
 	csv_action->setToolTip(tr("Export dataset to CSV..."));
 
-	m_toolbar->addSeparator();
-
-	// -- Editing --
-	auto *del_row_action = m_toolbar->addAction(QIcon(":/icons/grid-2x2-x.svg"), tr("Delete row(s)"));
-	del_row_action->setToolTip(tr("Delete selected row(s)"));
-
-	auto *del_col_action = m_toolbar->addAction(QIcon(":/icons/circle-minus.svg"), tr("Delete column(s)"));
-	del_col_action->setToolTip(tr("Delete selected column(s)"));
-
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// -- Filter / Subset --
-	m_filter_action = m_toolbar->addAction(QIcon(":/icons/filter.svg"), tr("Filter"));
+	m_filter_action = new QAction(Theme::icon(":/icons/filter.svg"), tr("Filter"), this);
 	m_filter_action->setToolTip(tr("Show/hide the filter bar"));
 	m_filter_action->setCheckable(true);
+	ToolbarKit::addTextToggle(m_toolbar, m_filter_action);
 
-	m_clear_filter_action = m_toolbar->addAction(QIcon(":/icons/filter-x.svg"), tr("Clear filters"));
+	m_clear_filter_action = m_toolbar->addAction(Theme::icon(":/icons/filter-x.svg"), tr("Clear filters"));
 	m_clear_filter_action->setToolTip(tr("Remove all filter rules"));
 	m_clear_filter_action->setEnabled(false);
 
-	m_subset_action = m_toolbar->addAction(QIcon(":/icons/scissors.svg"), tr("Subset"));
+	m_subset_action = m_toolbar->addAction(Theme::icon(":/icons/scissors.svg"), tr("Subset"));
 	m_subset_action->setToolTip(tr("Create a new dataset from the visible (filtered) rows"));
 	m_subset_action->setEnabled(false);
 
-	auto *metric_action = m_toolbar->addAction(QIcon(":/icons/sigma.svg"), tr("Metric column"));
+	ToolbarKit::addGap(m_toolbar);
+
+	// -- Edit menu --
+	auto *edit_menu = new QMenu(this);
+	edit_menu->setToolTipsVisible(true);
+	auto *del_row_action = edit_menu->addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete selected rows"));
+	del_row_action->setToolTip(tr("Delete selected row(s)"));
+	auto *del_col_action = edit_menu->addAction(Theme::icon(":/icons/circle-minus.svg"), tr("Delete selected columns"));
+	del_col_action->setToolTip(tr("Delete selected column(s)"));
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
+	                          tr("Delete rows or columns"), edit_menu);
+
+	// -- Transform menu --
+	auto *transform_menu = new QMenu(this);
+	transform_menu->setToolTipsVisible(true);
+	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
-
-	auto *norm_action = m_toolbar->addAction(QIcon(":/icons/vowel-space.svg"), tr("Normalize vowels"));
+	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/sigma.svg"), tr("Transform"),
+	                          tr("Add computed columns"), transform_menu);
 
-	m_toolbar->addSeparator();
-
-	// -- Set operations --
-	auto *union_action = m_toolbar->addAction(QIcon(":/icons/set-union.svg"), tr("Union"));
+	// -- Combine menu (set operations) --
+	auto *combine_menu = new QMenu(this);
+	combine_menu->setToolTipsVisible(true);
+	auto *union_action = combine_menu->addAction(Theme::icon(":/icons/set-union.svg"), tr("Union..."));
 	union_action->setToolTip(tr("Unite with another dataset (A \u222a B)"));
-
-	auto *intersect_action = m_toolbar->addAction(QIcon(":/icons/set-intersection.svg"), tr("Intersect"));
+	auto *intersect_action = combine_menu->addAction(Theme::icon(":/icons/set-intersection.svg"), tr("Intersection..."));
 	intersect_action->setToolTip(tr("Intersect with another dataset (A \u2229 B)"));
-
-	auto *compl_action = m_toolbar->addAction(QIcon(":/icons/set-complement.svg"), tr("Complement"));
+	auto *compl_action = combine_menu->addAction(Theme::icon(":/icons/set-complement.svg"), tr("Complement..."));
 	compl_action->setToolTip(tr("Get complement (A \u2216 B)"));
-
-	auto *merge_action = m_toolbar->addAction(QIcon(":/icons/layers.svg"), tr("Merge"));
+	combine_menu->addSeparator();
+	auto *merge_action = combine_menu->addAction(Theme::icon(":/icons/merge-tables.svg"), tr("Merge columns from a table..."));
 	merge_action->setToolTip(tr("Horizontal merge: add columns from another table"));
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/set-union.svg"), tr("Combine"),
+	                          tr("Combine with another dataset"), combine_menu);
 
-	m_toolbar->addSeparator();
+	// ── Right: row count, Analyze, Help ──────────────
+	ToolbarKit::addSpacer(m_toolbar);
 
-	auto *analyze_action = m_toolbar->addAction(QIcon(":/icons/statistics.svg"), tr("Analyze"));
+	auto *analyze_action = new QAction(tr("Analyze"), this);
 	analyze_action->setToolTip(tr("Open analysis view for this dataset"));
+	ToolbarKit::addPrimary(m_toolbar, analyze_action, QStringLiteral(":/icons/statistics.svg"));
 
-	// ── Right-aligned help button ─────────────────────
-	auto *spacer = new QWidget(this);
-	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	m_toolbar->addWidget(spacer);
-
-	auto *help_action = m_toolbar->addAction(QIcon(":/icons/circle-help.svg"),
+	auto *help_action = m_toolbar->addAction(Theme::icon(":/icons/circle-help.svg"),
 		tr("Help"));
 	connect(help_action, &QAction::triggered, this, [this]() {
 		HelpBrowser::showPage(helpAnchor(), this);
@@ -183,14 +194,9 @@ void DatasetView::setupUi()
 		m_filter_action->setChecked(true);
 	}
 
-	// ── Count label ────────────────────────────────────
-	auto *info_row = new QHBoxLayout;
+	// ── Row count: a chip in the toolbar, before Analyze ──
 	m_count_label = new QLabel;
-	m_count_label->setStyleSheet("font-weight: bold;");
-	info_row->addWidget(m_count_label);
-	info_row->addStretch();
-
-	layout->addLayout(info_row);
+	ToolbarKit::addChip(m_toolbar, m_count_label, analyze_action);
 
 	// ── Table ──────────────────────────────────────────
 	m_table = new QTableView;
@@ -264,13 +270,13 @@ void DatasetView::setupUi()
 
 		// ── Rename ─────────────────────────────────────
 		menu.addSeparator();
-		menu.addAction(QIcon(":/icons/tag.svg"), tr("Rename column..."), this, [this, section]() {
+		menu.addAction(Theme::icon(":/icons/tag.svg"), tr("Rename column..."), this, [this, section]() {
 			onRenameColumn(section);
 		});
 
 		if (m_ds->column_count() > 1)
 		{
-			menu.addAction(QIcon(":/icons/circle-minus.svg"), tr("Delete column \"%1\"").arg(col_name), this, [this, section]() {
+			menu.addAction(Theme::icon(":/icons/circle-minus.svg"), tr("Delete column \"%1\"").arg(col_name), this, [this, section]() {
 				auto name = m_proxy->headerData(section, Qt::Horizontal).toString();
 				auto answer = QMessageBox::question(this, tr("Delete column"),
 					tr("Delete column \"%1\"?").arg(name),
@@ -1564,16 +1570,16 @@ void DatasetView::onContextMenu(const QPoint &pos)
 
 	// Copy the cell's display value to the clipboard. Uses the display role
 	// so what's copied matches what the user sees.
-	menu.addAction(QIcon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [index]() {
+	menu.addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [index]() {
 		auto text = index.data(Qt::DisplayRole).toString();
 		QGuiApplication::clipboard()->setText(text);
 	});
 	menu.addSeparator();
 
-	menu.addAction(QIcon(":/icons/list-x.svg"), tr("Delete row(s)"), this, &DatasetView::onDeleteRows);
-	menu.addAction(QIcon(":/icons/grid-2x2-x.svg"), tr("Delete column(s)"), this, &DatasetView::onDeleteColumns);
+	menu.addAction(Theme::icon(":/icons/list-x.svg"), tr("Delete row(s)"), this, &DatasetView::onDeleteRows);
+	menu.addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete column(s)"), this, &DatasetView::onDeleteColumns);
 	menu.addSeparator();
-	menu.addAction(QIcon(":/icons/pencil-line.svg"), tr("Edit cell"), this, [this, index]() {
+	menu.addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit cell"), this, [this, index]() {
 		m_table->edit(index);
 	});
 

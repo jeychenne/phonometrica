@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <phon/gui/add_model_values_dialog.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -71,14 +72,14 @@ AddModelValuesDialog::AddModelValuesDialog(const QString &model_label,
 	m_fitted_check = new QCheckBox(tr("Fitted values"));
 	m_fitted_check->setChecked(true);
 	m_fitted_preview = new QLabel;
-	m_fitted_preview->setStyleSheet(QStringLiteral("color: palette(mid);"));
+	Theme::setTone(m_fitted_preview, TextTone::Hint);
 	grid->addWidget(m_fitted_check, 0, 0);
 	grid->addWidget(m_fitted_preview, 0, 1);
 
 	m_resid_check = new QCheckBox(tr("Residuals"));
 	m_resid_check->setChecked(true);
 	m_resid_preview = new QLabel;
-	m_resid_preview->setStyleSheet(QStringLiteral("color: palette(mid);"));
+	Theme::setTone(m_resid_preview, TextTone::Hint);
 	grid->addWidget(m_resid_check, 1, 0);
 	grid->addWidget(m_resid_preview, 1, 1);
 
@@ -89,7 +90,7 @@ AddModelValuesDialog::AddModelValuesDialog(const QString &model_label,
 		m_scaled_check->setToolTip(tr("Scaled residuals could not be computed for this model."));
 	}
 	m_scaled_preview = new QLabel;
-	m_scaled_preview->setStyleSheet(QStringLiteral("color: palette(mid);"));
+	Theme::setTone(m_scaled_preview, TextTone::Hint);
 	grid->addWidget(m_scaled_check, 2, 0);
 	grid->addWidget(m_scaled_preview, 2, 1);
 
@@ -97,7 +98,7 @@ AddModelValuesDialog::AddModelValuesDialog(const QString &model_label,
 
 	m_error_label = new QLabel;
 	m_error_label->setWordWrap(true);
-	m_error_label->setStyleSheet(QStringLiteral("color: #A32D2D;")); // c-red 600
+	Theme::setTone(m_error_label, TextTone::Error);
 	m_error_label->setVisible(false);
 	layout->addWidget(m_error_label);
 

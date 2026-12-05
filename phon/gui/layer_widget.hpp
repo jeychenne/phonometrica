@@ -42,6 +42,10 @@ public:
 	// 0-based layer index within the annotation.
 	intptr_t layerIndex() const { return m_layer_index; }
 
+	// Name of the layer and number of events in it (shown in the Y axis).
+	QString layerName() const;
+	intptr_t eventCount() const;
+
 	bool hasInstants() const;
 	bool hasIntervals() const { return !hasInstants(); }
 

@@ -35,6 +35,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/protocol_apply.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -63,7 +64,7 @@ void ProtocolQueryEditor::setupUi()
 	header->addWidget(m_name_edit, 1);
 
 	auto *help_btn = new QToolButton;
-	help_btn->setIcon(QIcon(":/icons/circle-help.svg"));
+	help_btn->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help_btn->setToolTip(tr("Help"));
 	help_btn->setAutoRaise(true);
 	connect(help_btn, &QToolButton::clicked, this, [this]() {
@@ -281,7 +282,7 @@ QWidget *ProtocolQueryEditor::createMetadataPanel()
 	{
 		auto *layout = new QVBoxLayout(group);
 		auto *label = new QLabel(tr("The current project doesn't have any properties."));
-		label->setStyleSheet("color: palette(disabled-text); font-style: italic;");
+		Theme::setTone(label, TextTone::Hint, true);
 		layout->addWidget(label);
 		return group;
 	}

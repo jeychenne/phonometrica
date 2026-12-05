@@ -31,6 +31,7 @@
 #include <phon/gui/fill_layer_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/theme/theme.hpp>
 #include <QToolButton>
 
 namespace phonometrica {
@@ -61,7 +62,7 @@ FillLayerDialog::FillLayerDialog(QWidget *parent, const Layer &layer, const QStr
 		this);
 	intro->setWordWrap(true);
 	auto *help = new QToolButton(this);
-	help->setIcon(QIcon(":/icons/circle-help.svg"));
+	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help->setToolTip(tr("Help"));
 	help->setAutoRaise(true);
 	connect(help, &QToolButton::clicked, this, [this]() {
@@ -278,7 +279,7 @@ void FillLayerDialog::updatePreview()
 	}
 
 	m_count_label->setText(msg);
-	m_count_label->setStyleSheet(ok || n_targets == 0 || n_lines == 0 ? QString() : QStringLiteral("color: #b35900;"));
+	Theme::setTone(m_count_label, ok || n_targets == 0 || n_lines == 0 ? TextTone::Normal : TextTone::Warning);
 
 	const bool can_fill = m_read_error.isEmpty() && n_targets > 0 && n_lines > 0;
 	m_fill_button->setEnabled(can_fill);

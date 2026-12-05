@@ -42,6 +42,9 @@ public:
 	// channel: 1..nchannel for a specific channel, 0 for average of all channels.
 	PitchWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent = nullptr);
 
+	// 0 = average of all channels, otherwise the 1-based channel number.
+	int channel() const { return m_channel; }
+
 	void setMouseTracking(bool enabled);
 
 	// When true, this widget draws the cursor time label.

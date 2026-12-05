@@ -33,6 +33,7 @@
 #include <phon/gui/transcribe_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -164,7 +165,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *info = new QLabel(tr("The selected audio will be transcribed to an interval layer in a new annotation.\n"
 	                           "Transcription runs locally; no data is sent over the network."), this);
 	info->setWordWrap(true);
-	info->setStyleSheet("color: gray;");
+	Theme::setTone(info, TextTone::Hint);
 	layout->addWidget(info);
 
 	// --- Buttons ---
@@ -227,7 +228,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 QToolButton *TranscribeDialog::makeHelpButton(const QString &tooltip, const QString &page)
 {
 	auto *button = new QToolButton(this);
-	button->setIcon(QIcon(":/icons/circle-help.svg"));
+	button->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	button->setToolTip(tooltip);
 	button->setAutoRaise(true);
 	connect(button, &QToolButton::clicked, this, [this, page]() {

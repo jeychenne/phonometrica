@@ -27,20 +27,32 @@
 #include <QScrollBar>
 #include <QTabWidget>
 #include <QApplication>
+#include <QMimeData>
+#include <QMouseEvent>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/console.hpp>
 #include <phon/runtime.hpp>
 #include <phon/engine/vm/interpreter.hpp> // stringify()
 #include <phon/file.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/output_panel.hpp>
 
 namespace phonometrica {
 
 Console::Console(Runtime &rt, QWidget *parent) :
-	QPlainTextEdit(parent), m_runtime(rt), m_prompt(">> ")
+	QPlainTextEdit(parent), m_runtime(rt), m_prompt(QString::fromUtf8("\u00BB "))
 {
+	setObjectName(QStringLiteral("console"));
 	setFrameShape(QFrame::NoFrame);
+
+	// Keyboard moves (Ctrl+Home, Page Up...) must not leave the input; mouse clicks are handled on release, so that
+	// dragging can still select earlier output.
+	connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this]() {
+		if (!m_mouse_down)
+			keepCursorInInput();
+	});
 	setUndoRedoEnabled(false);
-	setFont(defaultMonoFont());
+	setFont(consoleFont());
 
 	// Redirect runtime output to the console (new-engine output hooks, roadmap E3).
 	{
@@ -130,6 +142,24 @@ void Console::keyPressEvent(QKeyEvent *e)
 	int start = inputStart();
 	int cursorPos = textCursor().position();
 
+	// Copying (e.g. earlier output selected with the mouse) and select-all do not edit anything.
+	if (e->matches(QKeySequence::Copy) || e->matches(QKeySequence::SelectAll))
+	{
+		QPlainTextEdit::keyPressEvent(e);
+		return;
+	}
+
+	// Typing or deleting over a selection that reaches before the prompt would edit the prompt or earlier output:
+	// drop the selection and go to the end of the input instead.
+	bool edits = !e->text().isEmpty() || key == Qt::Key_Backspace || key == Qt::Key_Delete;
+	if (edits && textCursor().hasSelection() && textCursor().selectionStart() < start)
+	{
+		goToEnd();
+		cursorPos = textCursor().position();
+		if (key == Qt::Key_Backspace || key == Qt::Key_Delete)
+			return;
+	}
+
 	// --- History navigation ---
 
 	if (key == Qt::Key_Up)
@@ -212,6 +242,48 @@ void Console::keyPressEvent(QKeyEvent *e)
 	}
 
 	QPlainTextEdit::keyPressEvent(e);
+}
+
+void Console::mousePressEvent(QMouseEvent *e)
+{
+	m_mouse_down = true;
+	QPlainTextEdit::mousePressEvent(e);
+}
+
+void Console::mouseReleaseEvent(QMouseEvent *e)
+{
+	QPlainTextEdit::mouseReleaseEvent(e);
+	m_mouse_down = false;
+	keepCursorInInput();
+}
+
+void Console::insertFromMimeData(const QMimeData *source)
+{
+	auto cursor = textCursor();
+	if (cursor.selectionStart() < inputStart())
+	{
+		cursor.movePosition(QTextCursor::End);
+		setTextCursor(cursor);
+	}
+	QPlainTextEdit::insertFromMimeData(source);
+}
+
+void Console::keepCursorInInput()
+{
+	// Only while waiting for input, i.e. when the last line is a prompt (not while a script is writing output).
+	if (!document()->lastBlock().text().startsWith(m_prompt))
+		return;
+
+	auto cursor = textCursor();
+	if (cursor.hasSelection() || cursor.position() >= inputStart())
+		return;
+
+	// Back to the end of the input, without scrolling away from what the user is reading.
+	auto *sb = verticalScrollBar();
+	int scroll = sb->value();
+	cursor.movePosition(QTextCursor::End);
+	setTextCursor(cursor);
+	sb->setValue(scroll);
 }
 
 void Console::contextMenuEvent(QContextMenuEvent *e)
@@ -324,7 +396,7 @@ void Console::showError(const QString &msg)
 	cursor.movePosition(QTextCursor::End);
 
 	QTextCharFormat errorFmt;
-	errorFmt.setForeground(QColor(220, 50, 50));
+	errorFmt.setForeground(Theme::color(ThemeRole::Error));
 	cursor.insertText(msg, errorFmt);
 
 	// Reset to default format.
@@ -334,17 +406,7 @@ void Console::showError(const QString &msg)
 	goToEnd();
 
 	// Auto-switch to the Console tab so the user doesn't miss the error.
-	QWidget *ancestor = parentWidget();
-	while (ancestor)
-	{
-		auto *tabs = qobject_cast<QTabWidget *>(ancestor);
-		if (tabs)
-		{
-			tabs->setCurrentWidget(this);
-			break;
-		}
-		ancestor = ancestor->parentWidget();
-	}
+	showInToolsPanel(this);
 }
 
 void Console::showTrace(const std::vector<TraceEntry> &trace)
@@ -357,7 +419,9 @@ void Console::showTrace(const std::vector<TraceEntry> &trace)
 	// Muted red so the trace reads as subordinate to the error message above
 	// without disappearing into the default text colour.
 	QTextCharFormat traceFmt;
-	traceFmt.setForeground(QColor(180, 100, 100));
+	QColor trace_colour = Theme::color(ThemeRole::Error);
+	trace_colour.setAlphaF(0.7f);
+	traceFmt.setForeground(trace_colour);
 
 	for (const auto &entry : trace)
 	{
@@ -403,9 +467,20 @@ void Console::addPrompt()
 	if (!lastLine.isEmpty() && document()->characterCount() > 1)
 		cursor.insertText("\n");
 
-	cursor.insertText(m_prompt);
+	insertPrompt(cursor);
 	setTextCursor(cursor);
 	goToEnd();
+}
+
+void Console::insertPrompt(QTextCursor &cursor)
+{
+	// The prompt in the accent colour; what the user types after it in the normal text colour.
+	QTextCharFormat prompt_fmt;
+	prompt_fmt.setForeground(Theme::color(ThemeRole::AccentInk));
+	prompt_fmt.setFontWeight(QFont::DemiBold);
+	cursor.insertText(m_prompt, prompt_fmt);
+	cursor.setCharFormat(QTextCharFormat());
+	setCurrentCharFormat(QTextCharFormat());
 }
 
 void Console::appendOutput(const QString &text)
@@ -454,7 +529,9 @@ void Console::replaceCurrentLine(const QString &text)
 	cursor.movePosition(QTextCursor::End);
 	cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::MoveAnchor);
 	cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-	cursor.insertText(m_prompt + text);
+	cursor.removeSelectedText();
+	insertPrompt(cursor);
+	cursor.insertText(text, QTextCharFormat());
 	setTextCursor(cursor);
 	goToEnd();
 }

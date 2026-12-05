@@ -78,6 +78,7 @@
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -119,7 +120,7 @@ AnalysisView::AnalysisView(Handle<Analysis> analysis, QWidget *parent) :
 	m_analysis(std::move(analysis))
 {
 	m_analysis->open();
-	m_check_icon = QIcon(QStringLiteral(":/icons/check.svg"));
+	m_check_icon = Theme::icon(QStringLiteral(":/icons/check.svg"));
 	setupUi();
 	populateColumns();
 	populateModelList();
@@ -282,7 +283,7 @@ void AnalysisView::setupUi()
 
 	// ── Fitting options popup ────────────────────────────────────
 	m_options_button = new QToolButton;
-	m_options_button->setIcon(QIcon(QStringLiteral(":/icons/settings.svg")));
+	m_options_button->setIcon(Theme::icon(QStringLiteral(":/icons/settings.svg")));
 	m_options_button->setFixedSize(24, 24);
 	m_options_button->setIconSize(QSize(16, 16));
 	m_options_button->setToolTip(tr("Fitting options"));
@@ -378,7 +379,7 @@ void AnalysisView::setupUi()
 
 	top_bar->addWidget(m_options_button);
 
-	auto *help_button = new QPushButton(QIcon(QStringLiteral(":/icons/circle-help.svg")), QString());
+	auto *help_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), QString());
 	help_button->setFlat(true);
 	help_button->setFixedSize(24, 24);
 	help_button->setIconSize(QSize(16, 16));
@@ -399,11 +400,10 @@ void AnalysisView::setupUi()
 	m_prior_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 	m_prior_toggle->setText(tr("Priors"));
 	m_prior_toggle->setToolTip(tr("Show or hide prior customization"));
-	m_prior_toggle->setStyleSheet(QStringLiteral("QToolButton { border: none; }"));
 	prior_header->addWidget(m_prior_toggle);
 
 	m_prior_defaults_label = new QLabel;
-	m_prior_defaults_label->setStyleSheet(QStringLiteral("color: gray; font-style: italic;"));
+	Theme::setTone(m_prior_defaults_label, TextTone::Hint, true);
 	prior_header->addWidget(m_prior_defaults_label, 1);
 
 	auto *prior_header_widget = new QWidget;
@@ -578,10 +578,9 @@ void AnalysisView::setupUi()
 	m_ar_toggle->setText(tr("AR(1) residuals"));
 	m_ar_toggle->setToolTip(tr("Show or hide the autocorrelation settings of the residuals (time series such as\n"
 	                            "formant or f0 trajectories)"));
-	m_ar_toggle->setStyleSheet(QStringLiteral("QToolButton { border: none; }"));
 	ar_header->addWidget(m_ar_toggle);
 	m_ar_summary_label = new QLabel;
-	m_ar_summary_label->setStyleSheet(QStringLiteral("color: gray; font-style: italic;"));
+	Theme::setTone(m_ar_summary_label, TextTone::Hint, true);
 	ar_header->addWidget(m_ar_summary_label, 1);
 	m_ar_header = new QWidget;
 	m_ar_header->setLayout(ar_header);
@@ -777,9 +776,9 @@ void AnalysisView::setupUi()
 	summary_toolbar->setIconSize(QSize(16, 16));
 	summary_toolbar->setMovable(false);
 
-	auto *copy_action = summary_toolbar->addAction(QIcon(":/icons/clipboard-copy.svg"), tr("Copy to clipboard"));
-	auto *save_txt_action = summary_toolbar->addAction(QIcon(":/icons/save.svg"), tr("Save as text..."));
-	auto *save_latex_action = summary_toolbar->addAction(QIcon(":/icons/tex.svg"), tr("Save as LaTeX table..."));
+	auto *copy_action = summary_toolbar->addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy to clipboard"));
+	auto *save_txt_action = summary_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save as text..."));
+	auto *save_latex_action = summary_toolbar->addAction(Theme::icon(":/icons/tex.svg"), tr("Save as LaTeX table..."));
 
 	summary_toolbar->addSeparator();
 	m_blup_check = new QCheckBox(tr("Show random effects"));
@@ -840,10 +839,10 @@ void AnalysisView::setupUi()
 	m_posthoc_conf_spin->setSuffix(QStringLiteral(" "));
 	posthoc_top->addWidget(m_posthoc_conf_spin);
 	posthoc_top->addStretch();
-	auto *posthoc_copy_button = new QPushButton(QIcon(":/icons/clipboard-copy.svg"), tr("Copy"));
+	auto *posthoc_copy_button = new QPushButton(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy"));
 	posthoc_copy_button->setToolTip(tr("Copy post-hoc results to clipboard"));
 	posthoc_top->addWidget(posthoc_copy_button);
-	auto *posthoc_latex_button = new QPushButton(QIcon(":/icons/tex.svg"), tr("LaTeX"));
+	auto *posthoc_latex_button = new QPushButton(Theme::icon(":/icons/tex.svg"), tr("LaTeX"));
 	posthoc_latex_button->setToolTip(tr("Copy post-hoc results as LaTeX tables to clipboard"));
 	posthoc_top->addWidget(posthoc_latex_button);
 	posthoc_layout->addLayout(posthoc_top);
@@ -913,16 +912,16 @@ void AnalysisView::setupUi()
 	diag_save_menu->addAction(tr("Save as PDF..."), this, &AnalysisView::onExportDiagPDF);
 	diag_save_menu->addAction(tr("Save as SVG..."), this, &AnalysisView::onExportDiagSVG);
 	auto *diag_save_btn = new QToolButton;
-	diag_save_btn->setIcon(QIcon(":/icons/save.svg"));
+	diag_save_btn->setIcon(Theme::icon(":/icons/save.svg"));
 	diag_save_btn->setToolTip(tr("Save the plot as PNG, PDF, or SVG"));
 	diag_save_btn->setMenu(diag_save_menu);
 	diag_save_btn->setPopupMode(QToolButton::InstantPopup);
 	diag_top->addWidget(diag_save_btn);
 
 	auto *diag_detach_btn = new QToolButton;
-	diag_detach_btn->setIcon(QIcon(":/icons/maximize.svg"));
+	diag_detach_btn->setIcon(Theme::icon(":/icons/maximize.svg"));
 	diag_detach_btn->setToolTip(tr("Open the plot in a resizable window"));
-	auto *diag_detach_action = new QAction(QIcon(":/icons/maximize.svg"),
+	auto *diag_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"),
 	                                        tr("Detach plot"), this);
 	diag_detach_btn->setDefaultAction(diag_detach_action);
 	diag_top->addWidget(diag_detach_btn);
@@ -1048,16 +1047,16 @@ void AnalysisView::setupUi()
 	effects_save_menu->addAction(tr("Save as PDF..."), this, &AnalysisView::onExportEffectsPDF);
 	effects_save_menu->addAction(tr("Save as SVG..."), this, &AnalysisView::onExportEffectsSVG);
 	auto *effects_save_btn = new QToolButton;
-	effects_save_btn->setIcon(QIcon(":/icons/save.svg"));
+	effects_save_btn->setIcon(Theme::icon(":/icons/save.svg"));
 	effects_save_btn->setToolTip(tr("Save the plot as PNG, PDF, or SVG"));
 	effects_save_btn->setMenu(effects_save_menu);
 	effects_save_btn->setPopupMode(QToolButton::InstantPopup);
 	effects_top->addWidget(effects_save_btn);
 
 	auto *effects_detach_btn = new QToolButton;
-	effects_detach_btn->setIcon(QIcon(":/icons/maximize.svg"));
+	effects_detach_btn->setIcon(Theme::icon(":/icons/maximize.svg"));
 	effects_detach_btn->setToolTip(tr("Open the plot in a resizable window"));
-	auto *effects_detach_action = new QAction(QIcon(":/icons/maximize.svg"),
+	auto *effects_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"),
 	                                           tr("Detach plot"), this);
 	effects_detach_btn->setDefaultAction(effects_detach_action);
 	effects_top->addWidget(effects_detach_btn);
@@ -1072,8 +1071,8 @@ void AnalysisView::setupUi()
 	m_effects_message = new QLabel;
 	m_effects_message->setWordWrap(true);
 	m_effects_message->setAlignment(Qt::AlignCenter);
-	m_effects_message->setStyleSheet(QStringLiteral(
-		"QLabel { color: #555; padding: 12px; font-style: italic; }"));
+	Theme::setTone(m_effects_message, TextTone::Hint, true);
+	m_effects_message->setMargin(12);
 	m_effects_message->setVisible(false);
 	effects_layout->addWidget(m_effects_message);
 
@@ -1114,12 +1113,11 @@ void AnalysisView::setupUi()
 	eda_toolbar->setIconSize(QSize(16, 16));
 	eda_toolbar->setMovable(false);
 	eda_toolbar->setContentsMargins(2, 0, 2, 0);
-	eda_toolbar->setStyleSheet(QStringLiteral("QToolBar { spacing: 2px; }"));
 
 	// Refresh action: re-runs updateEdaPlot(), which re-reads cells from the
 	// underlying DataTable. Useful workflow: click an outlier point, jump to
 	// its row in the dataset view, edit the value, return here, hit refresh.
-	auto *eda_refresh_action = new QAction(QIcon(":/icons/refresh-cw.svg"),
+	auto *eda_refresh_action = new QAction(Theme::icon(":/icons/refresh-cw.svg"),
 	                                        tr("Refresh plot"), this);
 	eda_refresh_action->setToolTip(tr("Re-read the current data from the table "
 	                                    "and redraw the plot. Use this after "
@@ -1135,7 +1133,7 @@ void AnalysisView::setupUi()
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(tr("Save summary as CSV..."), this, &AnalysisView::onSaveEdaSummary);
 
-	auto *eda_save_action = new QAction(QIcon(":/icons/save.svg"), tr("Save as..."), this);
+	auto *eda_save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), this);
 	eda_save_action->setMenu(eda_save_menu);
 	eda_toolbar->addAction(eda_save_action);
 	if (auto *btn = qobject_cast<QToolButton *>(eda_toolbar->widgetForAction(eda_save_action)))
@@ -1147,7 +1145,7 @@ void AnalysisView::setupUi()
 	// axis labels, axis ranges, and facet panel-per-row count. The state
 	// lives in m_eda_customization and is consulted by updateEdaPlot when
 	// finalizing each render. Reset whenever the plot type changes.
-	auto *eda_customize_action = new QAction(QIcon(":/icons/settings.svg"),
+	auto *eda_customize_action = new QAction(Theme::icon(":/icons/settings.svg"),
 	                                          tr("Customize plot..."), this);
 	eda_customize_action->setToolTip(tr("Override title, axis labels, axis ranges, "
 	                                     "and facet layout for the current plot"));
@@ -1158,7 +1156,7 @@ void AnalysisView::setupUi()
 	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 	eda_toolbar->addWidget(spacer);
 
-	auto *eda_detach_action = new QAction(QIcon(":/icons/maximize.svg"), tr("Detach plot"), this);
+	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach plot"), this);
 	eda_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	eda_toolbar->addAction(eda_detach_action);
 
@@ -1374,12 +1372,12 @@ void AnalysisView::setupUi()
 	eda_summary_top->setContentsMargins(2, 2, 2, 0);
 	eda_summary_top->addWidget(new QLabel(tr("<b>Summary</b>")));
 	eda_summary_top->addStretch();
-	auto *eda_summary_copy_button = new QPushButton(QIcon(":/icons/clipboard-copy.svg"),
+	auto *eda_summary_copy_button = new QPushButton(Theme::icon(":/icons/clipboard-copy.svg"),
 	                                                 tr("Copy"));
 	eda_summary_copy_button->setToolTip(tr("Copy the summary table to the clipboard "
 	                                        "as tab-separated values"));
 	eda_summary_top->addWidget(eda_summary_copy_button);
-	auto *eda_summary_save_button = new QPushButton(QIcon(":/icons/save.svg"),
+	auto *eda_summary_save_button = new QPushButton(Theme::icon(":/icons/save.svg"),
 	                                                 tr("Save as CSV..."));
 	eda_summary_save_button->setToolTip(tr("Save the summary table to a CSV file"));
 	eda_summary_top->addWidget(eda_summary_save_button);
@@ -1414,7 +1412,8 @@ void AnalysisView::setupUi()
 	// selection doesn't fit the requested plot type. Italic gray so it reads
 	// as advisory text rather than chrome; hidden when validation passes.
 	m_eda_hint_label = new QLabel;
-	m_eda_hint_label->setStyleSheet("color: #888; font-style: italic; padding: 2px 8px;");
+	Theme::setTone(m_eda_hint_label, TextTone::Hint, true);
+	m_eda_hint_label->setContentsMargins(8, 2, 8, 2);
 	m_eda_hint_label->setVisible(false);
 	m_eda_hint_label->setWordWrap(true);
 	eda_top_layout->addWidget(m_eda_hint_label);
@@ -3907,7 +3906,7 @@ void AnalysisView::plotResidualACF(const stats::Model &m)
 	{
 		c->fill = false;
 		c->dashed = true;
-		c->color = QColor(200, 60, 60);
+		c->color = Theme::color(ThemeRole::Error);
 	}
 
 	QString title = m.has_ar()
@@ -5020,14 +5019,14 @@ void AnalysisView::detachPlot(DetachablePlot &dp)
 	if (dp.save_svg)
 		save_menu->addAction(tr("Save as SVG..."), this, [&dp]() { if (dp.save_svg) dp.save_svg(); });
 
-	auto *save_action = new QAction(QIcon(":/icons/save.svg"), tr("Save as..."), dp.float_window);
+	auto *save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), dp.float_window);
 	save_action->setMenu(save_menu);
 	toolbar->addAction(save_action);
 	if (auto *btn = qobject_cast<QToolButton *>(toolbar->widgetForAction(save_action)))
 		btn->setPopupMode(QToolButton::InstantPopup);
 
 	toolbar->addSeparator();
-	auto *reattach_action = toolbar->addAction(QIcon(":/icons/minimize.svg"), tr("Reattach"));
+	auto *reattach_action = toolbar->addAction(Theme::icon(":/icons/minimize.svg"), tr("Reattach"));
 	reattach_action->setToolTip(tr("Return the plot to the analysis tab"));
 	// Dispatch through the matching slot so eventFilter and explicit
 	// reattach clicks share one code path.

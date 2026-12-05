@@ -27,6 +27,7 @@
 #include <QLabel>
 #include <QKeyEvent>
 #include <phon/gui/search_bar.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -43,8 +44,10 @@ void SearchBar::setupUi()
 	layout->setContentsMargins(4, 2, 4, 2);
 
 	// Close button
-	m_close_btn = new QPushButton(QStringLiteral("×"), this);
-	m_close_btn->setFixedSize(22, 22);
+	m_close_btn = new QPushButton(this);
+	m_close_btn->setIcon(Theme::icon(QStringLiteral(":/icons/x.svg")));
+	m_close_btn->setIconSize(QSize(14, 14));
+	m_close_btn->setFixedSize(24, 24);
 	m_close_btn->setFlat(true);
 	m_close_btn->setToolTip(tr("Close (Escape)"));
 	layout->addWidget(m_close_btn);

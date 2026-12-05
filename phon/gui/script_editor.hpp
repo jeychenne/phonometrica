@@ -110,6 +110,9 @@ private slots:
 private:
 
 	void setupEditor();
+
+	// Margin, caret, selection, brace and indicator colours from the active theme.
+	void applyTheme();
 	void setupApis();
 	void handleSmartIndent();
 

@@ -122,6 +122,8 @@ public:
 
     static void reset_mono_font();
 
+    static void reset_appearance();
+
     static void reset_waveform();
 
     static void reset_pitch_tracking();

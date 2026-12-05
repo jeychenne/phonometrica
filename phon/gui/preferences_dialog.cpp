@@ -25,8 +25,13 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QMessageBox>
+#include <QSignalBlocker>
+#include <QPixmap>
+#include <QPainter>
+#include <QColorDialog>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/preferences_dialog.hpp>
+#include <phon/gui/theme/theme.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/application/settings.hpp>
 
@@ -254,6 +259,49 @@ QWidget *PreferencesDialog::createAppearancePage()
 	auto *page = new QWidget;
 	auto *layout = new QVBoxLayout(page);
 
+	auto *theme_layout = new QHBoxLayout;
+	theme_layout->addWidget(new QLabel(tr("Theme:")));
+	m_theme_combo = new QComboBox;
+	m_theme_combo->addItem(tr("Follow system"), Theme::modeToString(ThemeMode::System));
+	m_theme_combo->addItem(tr("Light"), Theme::modeToString(ThemeMode::Light));
+	m_theme_combo->addItem(tr("Dark"), Theme::modeToString(ThemeMode::Dark));
+	m_theme_combo->setCurrentIndex(m_theme_combo->findData(Theme::modeToString(Theme::instance().mode())));
+	theme_layout->addWidget(m_theme_combo);
+	theme_layout->addStretch();
+	layout->addLayout(theme_layout);
+
+	auto *accent_layout = new QHBoxLayout;
+	accent_layout->addWidget(new QLabel(tr("Accent colour:")));
+	m_accent_combo = new QComboBox;
+	m_accent_combo->setToolTip(tr("Colour of selections, the play button and other highlights"));
+	fillAccentCombo(Theme::instance().accentSetting());
+	connect(m_accent_combo, &QComboBox::activated, this, [this](int index) {
+		if (m_accent_combo->itemData(index).toString() != QLatin1String("custom"))
+			return;
+		QColor initial(m_custom_accent.isEmpty() ? QStringLiteral("#F59E0B") : m_custom_accent);
+		QColor c = QColorDialog::getColor(initial, this, tr("Accent colour"));
+		if (c.isValid())
+			m_custom_accent = c.name();
+		// Show the chosen colour as its own entry and select it.
+		fillAccentCombo(m_custom_accent.isEmpty() ? Theme::instance().accentSetting() : m_custom_accent);
+	});
+	accent_layout->addWidget(m_accent_combo);
+	accent_layout->addStretch();
+	layout->addLayout(accent_layout);
+
+	auto *colormap_layout = new QHBoxLayout;
+	colormap_layout->addWidget(new QLabel(tr("Spectrogram colours:")));
+	m_colormap_combo = new QComboBox;
+	m_colormap_combo->addItem(tr("Automatic (follows the theme)"), QStringLiteral("auto"));
+	m_colormap_combo->addItem(tr("Ice"), QStringLiteral("ice"));
+	m_colormap_combo->addItem(tr("Grey"), QStringLiteral("grey"));
+	m_colormap_combo->addItem(tr("Magma"), QStringLiteral("magma"));
+	int cm_index = m_colormap_combo->findData(Theme::instance().spectrogramColormapSetting());
+	m_colormap_combo->setCurrentIndex(cm_index < 0 ? 0 : cm_index);
+	colormap_layout->addWidget(m_colormap_combo);
+	colormap_layout->addStretch();
+	layout->addLayout(colormap_layout);
+
 	auto *font_layout = new QHBoxLayout;
 	font_layout->addWidget(new QLabel(tr("Monospaced (fixed-width) font:")));
 
@@ -287,6 +335,48 @@ QWidget *PreferencesDialog::createAppearancePage()
 	layout->addStretch();
 
 	return page;
+}
+
+void PreferencesDialog::fillAccentCombo(const QString &current)
+{
+	// Each entry shows a swatch of its colour.
+	auto swatch = [](const QColor &c) {
+		QPixmap pm(14, 14);
+		pm.fill(Qt::transparent);
+		QPainter p(&pm);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setPen(Qt::NoPen);
+		p.setBrush(c);
+		p.drawEllipse(QRectF(1, 1, 12, 12));
+		return QIcon(pm);
+	};
+
+	QSignalBlocker blocker(m_accent_combo);
+	m_accent_combo->clear();
+
+	QColor automatic = accentPreset(QStringLiteral("amber"));
+#if PHON_MACOS
+	if (Theme::instance().systemAccent().isValid())
+		automatic = Theme::instance().systemAccent();
+	m_accent_combo->addItem(swatch(automatic), tr("Automatic (system accent)"), QStringLiteral("auto"));
+#else
+	m_accent_combo->addItem(swatch(automatic), tr("Automatic (amber)"), QStringLiteral("auto"));
+#endif
+	const std::pair<const char *, QString> presets[] = {
+		{"amber", tr("Amber")}, {"blue", tr("Blue")}, {"teal", tr("Teal")}, {"violet", tr("Violet")}, {"rose", tr("Rose")}
+	};
+	for (auto &[key, label] : presets)
+		m_accent_combo->addItem(swatch(accentPreset(QString::fromLatin1(key))), label, QString::fromLatin1(key));
+
+	if (current.startsWith(QLatin1Char('#')))
+	{
+		m_custom_accent = current;
+		m_accent_combo->addItem(swatch(QColor(current)), tr("Custom (%1)").arg(current.toUpper()), current);
+	}
+	m_accent_combo->addItem(tr("Custom..."), QStringLiteral("custom"));
+
+	int index = m_accent_combo->findData(current);
+	m_accent_combo->setCurrentIndex(index < 0 ? 0 : index);
 }
 
 void PreferencesDialog::accept()
@@ -332,6 +422,22 @@ void PreferencesDialog::accept()
 	// Measurement — display
 	Settings::set_value("display", "hz_decimals", intptr_t(m_hz_decimals->value()));
 
+	// Appearance — theme, applied right away
+	auto theme_value = m_theme_combo->currentData().toString();
+	Settings::set_value("appearance", "theme", String(theme_value.toUtf8().constData()));
+	Theme::instance().setMode(Theme::modeFromString(theme_value));
+
+	auto accent_value = m_accent_combo->currentData().toString();
+	if (accent_value != QLatin1String("custom"))
+	{
+		Settings::set_value("appearance", "accent", String(accent_value.toUtf8().constData()));
+		Theme::instance().setAccent(accent_value);
+	}
+
+	auto colormap_value = m_colormap_combo->currentData().toString();
+	Settings::set_value("appearance", "spectrogram_colormap", String(colormap_value.toUtf8().constData()));
+	Theme::instance().setSpectrogramColormap(colormap_value);
+
 	// Appearance — update the font table
 	auto font_name = m_font_combo->currentFont().family();
 	auto font_size = m_font_size->value();
@@ -370,6 +476,10 @@ void PreferencesDialog::reset()
 	m_hz_decimals->setValue(0);
 
 	// Appearance — platform defaults
+	m_theme_combo->setCurrentIndex(m_theme_combo->findData(Theme::modeToString(ThemeMode::System)));
+	m_colormap_combo->setCurrentIndex(0);
+	m_custom_accent.clear();
+	fillAccentCombo(QStringLiteral("auto"));
 	auto font = defaultMonoFont();
 	m_font_combo->setCurrentFont(font);
 	m_font_size->setValue(font.pointSize());

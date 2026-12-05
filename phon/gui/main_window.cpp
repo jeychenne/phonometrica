@@ -24,6 +24,10 @@
 #include <cstdlib>
 #include <vector>
 #include <QApplication>
+#include <QHBoxLayout>
+#include <QToolButton>
+#include <QTabBar>
+#include <QStackedWidget>
 #include <QMenuBar>
 #include <QStatusBar>
 #include <phon/gui/file_dialog.hpp>
@@ -63,6 +67,9 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/dataset_view.hpp>
 #include <phon/gui/info_panel.hpp>
+#include <phon/gui/inspector_panel.hpp>
+#include <phon/gui/command_palette.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/user_dialog.hpp>
 #include <phon/gui/preferences_dialog.hpp>
@@ -95,6 +102,8 @@
 #include <phon/utils/helpers.hpp>
 #include <phon/utils/version.hpp>
 #include <phon/file.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/dock_title_bar.hpp>
 
 namespace phonometrica {
 
@@ -118,6 +127,7 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 	createCentralWidget();
 	createDockWidgets();
 	createMenus();
+	createPanelToggles();
 	createStatusBar();
 
 	auto *project = Project::get();
@@ -389,6 +399,14 @@ QMenu *MainWindow::createWindowMenu()
 {
 	auto *menu = new QMenu(tr("&Window"), this);
 
+	// Command palette: search every command and file (also reachable from the button in the menu bar).
+	auto *palette_action = menu->addAction(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Command palette..."));
+	palette_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+	palette_action->setShortcutContext(Qt::ApplicationShortcut);
+	palette_action->setProperty("noPalette", true);
+	connect(palette_action, &QAction::triggered, this, &MainWindow::showCommandPalette);
+	menu->addSeparator();
+
 	// Use a custom action for the project dock so the menu always says
 	// "File manager" instead of inheriting the dock title (which shows
 	// the project name).
@@ -542,6 +560,7 @@ void MainWindow::checkForUpdates(bool silent)
 void MainWindow::createCentralWidget()
 {
 	m_viewer = new QTabWidget(this);
+	m_viewer->setObjectName(QStringLiteral("viewer"));
 	m_viewer->setTabsClosable(true);
 	m_viewer->setMovable(true);
 	m_viewer->setDocumentMode(true);
@@ -622,46 +641,163 @@ void MainWindow::createDockWidgets()
 
 	m_project_dock->setWidget(m_file_manager);
 	addDockWidget(Qt::LeftDockWidgetArea, m_project_dock);
+	{
+		auto *bar = new DockTitleBar(m_project_dock);
+		bar->addWidget(m_file_manager->headerButtons());
+		m_project_dock->setTitleBarWidget(bar);
+	}
 
 	// Console & Output dock (bottom)
 	m_console_dock = new QDockWidget(tr("Tools"), this);
 	m_console_dock->setObjectName(QStringLiteral("ToolsDock"));
 	m_console_dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
 
-	auto *bottom_tabs = new QTabWidget(m_console_dock);
-	m_console = new Console(m_runtime, bottom_tabs);
-	m_output = new OutputPanel(bottom_tabs);
-	m_ipa_panel = new IpaPanel(bottom_tabs);
-	bottom_tabs->addTab(m_console, tr("Console"));
-	bottom_tabs->addTab(m_output, tr("Output"));
-	bottom_tabs->addTab(m_ipa_panel, tr("IPA"));
+	// The panels are stacked under a row of pill tabs that doubles as the dock's title bar.
+	auto *tools_stack = new QStackedWidget(m_console_dock);
+	m_tools_stack = tools_stack;
+	m_console = new Console(m_runtime, tools_stack);
+	m_output = new OutputPanel(tools_stack);
+	m_ipa_panel = new IpaPanel(tools_stack);
+	tools_stack->addWidget(m_console);
+	tools_stack->addWidget(m_output);
+	tools_stack->addWidget(m_ipa_panel);
 
-	m_console_dock->setWidget(bottom_tabs);
+	auto *tools_tabs = new QTabBar;
+	tools_tabs->setObjectName(QStringLiteral("toolsTabBar"));
+	tools_tabs->setDrawBase(false);
+	tools_tabs->setExpanding(false);
+	tools_tabs->setIconSize(QSize(14, 14));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/square-terminal.svg")), tr("Console"));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Output"));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), tr("IPA"));
+	connect(tools_tabs, &QTabBar::currentChanged, tools_stack, &QStackedWidget::setCurrentIndex);
+	connect(tools_stack, &QStackedWidget::currentChanged, tools_tabs, &QTabBar::setCurrentIndex);
+
+	auto *tools_bar = new DockTitleBar(m_console_dock, false);
+	tools_bar->addWidget(tools_tabs);
+	tools_bar->addStretch();
+	m_console_dock->setTitleBarWidget(tools_bar);
+
+	m_console_dock->setWidget(tools_stack);
 	addDockWidget(Qt::BottomDockWidgetArea, m_console_dock);
 	// Constrain the tools panel to a reasonable initial height.
 	resizeDocks({m_console_dock}, {150}, Qt::Vertical);
 
 	// Information panel dock (right)
-	m_info_dock = new QDockWidget(tr("Information"), this);
+	m_info_dock = new QDockWidget(tr("Inspector"), this);
 	m_info_dock->setObjectName(QStringLiteral("InfoDock"));
 	m_info_dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
 
 	m_info_panel = new InfoPanel(Project::get(), m_info_dock);
-	m_info_dock->setWidget(m_info_panel);
+	// The information panel becomes the File tab of the inspector.
+	m_inspector = new InspectorPanel(m_info_panel, m_info_dock);
+	connect(m_inspector, &InspectorPanel::returnedToView, this, &MainWindow::showCurrentDocumentInfo);
+	connect(m_inspector, &InspectorPanel::ipaKeyboardRequested, this, [this]() {
+		m_console_dock->show();
+		m_console_dock->raise();
+		m_tools_stack->setCurrentWidget(m_ipa_panel);
+	});
+	m_info_dock->setWidget(m_inspector);
 	addDockWidget(Qt::RightDockWidgetArea, m_info_dock);
-
-	// Harmonize the dock title bar height with the viewer's tab bar.
-#if PHON_MACOS
-	auto dock_style = QStringLiteral(
-		"QDockWidget { font-size: 13px; }"
-		"QDockWidget::title { padding: 4px 6px; }");
-	m_project_dock->setStyleSheet(dock_style);
-	m_console_dock->setStyleSheet(dock_style);
-	m_info_dock->setStyleSheet(dock_style);
-#endif
+	m_info_dock->setTitleBarWidget(new DockTitleBar(m_info_dock));
 
 	// Wire file manager selection to info panel.
 	connect(m_file_manager, &FileManager::selectionChanged, m_info_panel, &InfoPanel::onSelectionChanged);
+	// Picking a file in the project tree shows its properties in the inspector's File tab.
+	connect(m_file_manager, &FileManager::selectionChanged, this, [this](QList<Document *> docs) {
+		if (!docs.isEmpty() && m_inspector)
+			m_inspector->showFileForSelection();
+	});
+}
+
+void MainWindow::showCommandPalette()
+{
+	if (!m_palette)
+	{
+		m_palette = new CommandPalette(this);
+		connect(m_palette, &CommandPalette::documentRequested, this, &MainWindow::onDocumentRequested);
+	}
+	m_palette->popup(currentView());
+}
+
+void MainWindow::createPanelToggles()
+{
+	// Right end of the menu bar: command palette field, record button and three buttons that show or hide the side
+	// panels (SPEC-ui-theme.md, §7.1).
+	// With a native menu bar (macOS) corner widgets are not shown; the Window menu has the same entries.
+	auto *corner = new QWidget(this);
+	auto *layout = new QHBoxLayout(corner);
+	layout->setContentsMargins(0, 0, 6, 0);
+	layout->setSpacing(2);
+
+	// Search field look-alike that opens the command palette.
+	auto *search = new QPushButton(corner);
+	search->setObjectName(QStringLiteral("paletteButton"));
+	search->setFocusPolicy(Qt::NoFocus);
+	search->setCursor(Qt::PointingHandCursor);
+	search->setToolTip(tr("Search commands and files (%1)")
+	                   .arg(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText)));
+	{
+		auto *row = new QHBoxLayout(search);
+		row->setContentsMargins(8, 0, 6, 0);
+		row->setSpacing(6);
+		auto *icon = new QLabel(search);
+		icon->setPixmap(Theme::icon(QStringLiteral(":/icons/search.svg")).pixmap(QSize(13, 13), devicePixelRatioF()));
+		auto *text = new QLabel(tr("Search commands and files"), search);
+		Theme::setTone(text, TextTone::Hint);
+		auto *key = new QLabel(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText), search);
+		key->setObjectName(QStringLiteral("kbd"));
+		key->setFont(SignalPainter::monoFont(10.5));
+		row->addWidget(icon);
+		row->addWidget(text);
+		row->addStretch();
+		row->addWidget(key);
+		// The labels let clicks through to the button.
+		for (auto *label : {icon, text, key})
+			label->setAttribute(Qt::WA_TransparentForMouseEvents);
+	}
+	search->setFixedSize(280, 26);
+	connect(search, &QPushButton::clicked, this, &MainWindow::showCommandPalette);
+	layout->addWidget(search);
+	layout->addSpacing(10);
+
+	// Record a sound (same as File > Record sound...).
+	{
+		auto *button = new QToolButton(corner);
+		button->setIcon(Theme::icon(QStringLiteral(":/icons/mic.svg")));
+		button->setToolTip(tr("Record sound"));
+		button->setIconSize(QSize(16, 16));
+		button->setAutoRaise(true);
+		button->setFocusPolicy(Qt::NoFocus);
+		button->setProperty("panelToggle", true);
+		connect(button, &QToolButton::clicked, this, &MainWindow::onRecordSound);
+		layout->addWidget(button);
+		layout->addSpacing(6);
+	}
+
+	auto addToggle = [this, corner, layout](QDockWidget *dock, const QString &icon, const QString &tip) {
+		auto *action = new QAction(Theme::icon(icon), tip, corner);
+		action->setCheckable(true);
+		action->setChecked(!dock->isHidden());
+		connect(action, &QAction::toggled, dock, &QDockWidget::setVisible);
+		connect(dock, &QDockWidget::visibilityChanged, action, [action, dock](bool) {
+			// visibilityChanged is also emitted when a tabbed dock is merely covered: use the real state.
+			action->setChecked(!dock->isHidden());
+		});
+
+		auto *button = new QToolButton(corner);
+		button->setDefaultAction(action);
+		button->setIconSize(QSize(16, 16));
+		button->setAutoRaise(true);
+		button->setProperty("panelToggle", true);
+		layout->addWidget(button);
+	};
+
+	addToggle(m_project_dock, QStringLiteral(":/icons/panel-left.svg"), tr("Show or hide the project panel"));
+	addToggle(m_console_dock, QStringLiteral(":/icons/panel-bottom.svg"), tr("Show or hide the tools panel"));
+	addToggle(m_info_dock, QStringLiteral(":/icons/panel-right.svg"), tr("Show or hide the information panel"));
+
+	menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
 }
 
 void MainWindow::createStatusBar()
@@ -672,6 +808,10 @@ void MainWindow::createStatusBar()
 	m_progress_bar->setTextVisible(false);
 	m_progress_bar->setVisible(false);
 	statusBar()->addPermanentWidget(m_progress_bar);
+
+	m_status_details = new QLabel(this);
+	Theme::setTone(m_status_details, TextTone::Hint);
+	statusBar()->addPermanentWidget(m_status_details);
 	statusBar()->showMessage(tr("Ready"));
 }
 
@@ -1639,6 +1779,88 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 {
 	updateUndoRedoState();
 	updateFindReplaceState();
+	refreshTabIcons();
+	updateStatusDetails();
+	if (m_inspector)
+		m_inspector->setView(currentView());
+
+	showCurrentDocumentInfo();
+	// Hover values and the like belong to the previous view.
+	statusBar()->clearMessage();
+}
+
+void MainWindow::showCurrentDocumentInfo()
+{
+	// The File tab of the inspector shows the document of the current tab.
+	auto *view = currentView();
+	if (!view)
+		return;
+	auto path = view->path();
+	if (path.empty())
+		return;
+	try
+	{
+		if (auto doc = Project::get()->get(path))
+			m_info_panel->onSelectionChanged({doc.get()});
+	}
+	catch (std::exception &)
+	{
+		// Not a project file (e.g. a new, unsaved document): leave the panel as it is.
+	}
+}
+
+void MainWindow::refreshTabIcons()
+{
+	auto iconPath = [](QWidget *page) -> QString {
+		auto *panel = qobject_cast<ViewPanel *>(page);
+		if (!panel)
+			return qobject_cast<StartView *>(page) ? QString() : QStringLiteral(":/icons/file-text.svg");
+		auto views = panel->views();
+		QObject *view = views.empty() ? nullptr : views.front();
+		if (qobject_cast<AnnotationView *>(view) || qobject_cast<SoundView *>(view))
+			return QStringLiteral(":/icons/waveform.svg");
+		if (qobject_cast<ScriptView *>(view))
+			return QStringLiteral(":/icons/file-terminal.svg");
+		if (qobject_cast<DatasetView *>(view))
+			return QStringLiteral(":/icons/sheet.svg");
+		if (qobject_cast<ConcordanceView *>(view))
+			return QStringLiteral(":/icons/concordance.svg");
+		if (qobject_cast<AnalysisView *>(view))
+			return QStringLiteral(":/icons/statistics.svg");
+		if (qobject_cast<NoteView *>(view))
+			return QStringLiteral(":/icons/notebook-pen.svg");
+		return QStringLiteral(":/icons/file-text.svg");
+	};
+
+	const int current = m_viewer->currentIndex();
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		QString path = iconPath(m_viewer->widget(i));
+		if (path.isEmpty())
+			m_viewer->setTabIcon(i, QIcon());
+		else
+			m_viewer->setTabIcon(i, i == current ? Theme::icon(path, ThemeRole::Accent) : Theme::icon(path));
+	}
+}
+
+void MainWindow::updateStatusDetails()
+{
+	if (!m_status_details)
+		return;
+
+	QString text;
+	if (auto *panel = currentPanel())
+	{
+		for (auto *v : panel->views())
+		{
+			if (auto *sv = qobject_cast<SoundView *>(v))
+			{
+				text = sv->soundSummary();
+				break;
+			}
+		}
+	}
+	m_status_details->setText(text);
 }
 
 void MainWindow::updateUndoRedoState()
@@ -2358,6 +2580,50 @@ void MainWindow::onVisualizeData()
 //  Opening documents
 // ---------------------------------------------------------
 
+void MainWindow::openDocument(const QString &path, intptr_t layer, double from, double to)
+{
+	try
+	{
+		auto native = String(QFileInfo(path).absoluteFilePath().toUtf8().constData());
+		Handle<Document> doc;
+		try
+		{
+			doc = Project::get()->get(native);
+		}
+		catch (std::exception &)
+		{
+		}
+		if (!doc)
+		{
+			// Not in the project yet (e.g. a script, which the command line would run rather than open): add it.
+			openPaths({path});
+			doc = Project::get()->get(native);
+		}
+		if (!doc)
+			return;
+		onDocumentRequested(doc.get());
+
+		if (layer >= 0)
+		{
+			if (auto *panel = currentPanel())
+			{
+				for (auto *v : panel->views())
+				{
+					if (auto *av = qobject_cast<AnnotationView *>(v))
+					{
+						av->openSelection(layer, from, to);
+						break;
+					}
+				}
+			}
+		}
+	}
+	catch (std::exception &)
+	{
+		// Not in the project: nothing to open.
+	}
+}
+
 void MainWindow::onDocumentRequested(Document *doc)
 {
 	if (!doc)
@@ -2662,6 +2928,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 	int tabIndex = m_viewer->addTab(placeholder, qlabel);
 	m_viewer->setCurrentIndex(tabIndex);
+	refreshTabIcons();
 
 	statusBar()->showMessage(tr("Opened: %1").arg(qlabel), 2000);
 
@@ -2724,6 +2991,7 @@ ViewPanel *MainWindow::addViewTab(View *view)
 
 	int tabIndex = m_viewer->addTab(panel, panel->label());
 	m_viewer->setCurrentIndex(tabIndex);
+	refreshTabIcons();
 
 	return panel;
 }

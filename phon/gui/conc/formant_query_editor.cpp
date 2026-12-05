@@ -39,6 +39,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -76,7 +77,7 @@ void FormantQueryEditor::setupUi()
 	header->addWidget(m_name_edit, 1);
 
 	auto *help_btn = new QToolButton;
-	help_btn->setIcon(QIcon(":/icons/circle-help.svg"));
+	help_btn->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help_btn->setToolTip(tr("Help"));
 	help_btn->setAutoRaise(true);
 	connect(help_btn, &QToolButton::clicked, this, [this]() {
@@ -588,7 +589,7 @@ QWidget *FormantQueryEditor::buildOverrideSection()
 
 	// Defaults hint
 	m_override_defaults_lbl = new QLabel;
-	m_override_defaults_lbl->setStyleSheet("color: gray;");
+	Theme::setTone(m_override_defaults_lbl, TextTone::Hint);
 	body->addWidget(m_override_defaults_lbl);
 
 	// Table
@@ -841,7 +842,7 @@ void FormantQueryEditor::updateOverrideStatus()
 		m_override_status_lbl->setText(tr(
 			"No values available for this property. Add values to the property "
 			"via the Properties panel, then return here."));
-		m_override_status_lbl->setStyleSheet("color: gray; font-style: italic;");
+		Theme::setTone(m_override_status_lbl, TextTone::Hint, true);
 		return;
 	}
 
@@ -879,18 +880,18 @@ void FormantQueryEditor::updateOverrideStatus()
 	if (overridden == 0) {
 		m_override_status_lbl->setText(tr(
 			"⚠ No values overridden — all matches will use the %1.").arg(def_text));
-		m_override_status_lbl->setStyleSheet("color: rgb(180, 100, 40);");
+		Theme::setTone(m_override_status_lbl, TextTone::Warning);
 	}
 	else if (uncovered == 0) {
 		m_override_status_lbl->setText(tr(
 			"✓ All %n value(s) overridden.", nullptr, row_count));
-		m_override_status_lbl->setStyleSheet("color: rgb(40, 130, 60);");
+		Theme::setTone(m_override_status_lbl, TextTone::Success);
 	}
 	else {
 		m_override_status_lbl->setText(tr(
 			"Overriding %1 of %2 values; the remaining %3 will use the %4.")
 			.arg(overridden).arg(row_count).arg(uncovered).arg(def_text));
-		m_override_status_lbl->setStyleSheet("color: gray;");
+		Theme::setTone(m_override_status_lbl, TextTone::Hint);
 	}
 }
 
@@ -1011,7 +1012,7 @@ QWidget *FormantQueryEditor::createMetadataPanel()
 	{
 		auto *layout = new QVBoxLayout(group);
 		auto *label = new QLabel(tr("The current project doesn't have any properties."));
-		label->setStyleSheet("color: palette(disabled-text); font-style: italic;");
+		Theme::setTone(label, TextTone::Hint, true);
 		layout->addWidget(label);
 		return group;
 	}

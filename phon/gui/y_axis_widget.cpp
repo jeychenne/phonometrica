@@ -19,6 +19,8 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
+#include <QApplication>
 #include <QPainter>
 #include <QMouseEvent>
 #include <phon/gui/y_axis_widget.hpp>
@@ -27,11 +29,14 @@
 #include <phon/gui/pitch_widget.hpp>
 #include <phon/gui/intensity_widget.hpp>
 #include <phon/gui/layer_widget.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
-static constexpr int Y_AXIS_WIDTH = 60;
-static constexpr int LABEL_PADDING = 2;
+// Width of the gutter on the left of the signal views (SPEC-ui-theme.md, §7.5).
+static constexpr int Y_AXIS_WIDTH = 132;
+static constexpr int PAD = 8;
 
 YAxisWidget::YAxisWidget(TimeModel *model, QWidget *parent) :
 	QWidget(parent), m_model(model)
@@ -40,6 +45,9 @@ YAxisWidget::YAxisWidget(TimeModel *model, QWidget *parent) :
 	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
 
 	connect(m_model, &TimeModel::viewportChanged, this, qOverload<>(&QWidget::update));
+	// The focused layer is highlighted; focus usually changes with the selection.
+	connect(m_model, &TimeModel::selectionChanged, this, qOverload<>(&QWidget::update));
+	connect(m_model, &TimeModel::selectionCleared, this, qOverload<>(&QWidget::update));
 }
 
 void YAxisWidget::addWaveform(WaveformWidget *wf)
@@ -70,144 +78,226 @@ void YAxisWidget::addLayer(LayerWidget *lw)
 void YAxisWidget::paintEvent(QPaintEvent *)
 {
 	QPainter painter(this);
+	painter.setRenderHint(QPainter::Antialiasing);
 	painter.setRenderHint(QPainter::TextAntialiasing);
-	QFontMetrics fm = painter.fontMetrics();
-	int w = width();
+	const int w = width();
+
+	painter.fillRect(rect(), Theme::color(ThemeRole::Chrome));
+
+	const QFont label_font = SignalPainter::labelFont();
+	const QFont tick_font = SignalPainter::monoFont(10);
+	QFont small_font = QApplication::font();
+	small_font.setPixelSize(11);
+	QFont name_font = QApplication::font();
+	name_font.setPixelSize(12);
+	name_font.setWeight(QFont::DemiBold);
+	const QFontMetrics lfm(label_font), tfm(tick_font), sfm(small_font), nfm(name_font);
+
+	// Lanes are siblings of the axis: map their position through global coordinates.
+	auto laneRect = [this](const QWidget *lane) {
+		QPoint top_left = mapFromGlobal(lane->mapToGlobal(QPoint(0, 0)));
+		return QRect(0, top_left.y(), width(), lane->height());
+	};
+
+	// Separator under a lane, aligned with the 1 px separator widgets between the plots.
+	auto drawSeparator = [&](int y) {
+		painter.setPen(QPen(Theme::color(ThemeRole::Border), 1));
+		painter.drawLine(QPointF(0, y + 0.5), QPointF(w, y + 0.5));
+	};
+
+	// Lane name (upper case, with a swatch of the series colour) in the top-left corner. Room is left on the right
+	// for the tick values.
+	auto drawName = [&](const QRect &r, const QString &name, const QColor &swatch, const QString &top_tick) -> int {
+		if (r.height() < lfm.height() * 2)
+			return r.top();
+		int y = r.top() + PAD;
+		int x = PAD;
+		if (swatch.isValid())
+		{
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(swatch);
+			painter.drawRoundedRect(QRectF(x, y + (lfm.height() - 8) / 2.0, 8, 8), 2, 2);
+			x += 14;
+		}
+		painter.setFont(label_font);
+		painter.setPen(Theme::color(ThemeRole::Text2));
+		// Leave room for the top tick value, drawn on the same line at the right.
+		int room = w - x - PAD - tfm.horizontalAdvance(top_tick) - 6;
+		QString text = lfm.elidedText(name, Qt::ElideRight, room);
+		painter.drawText(x, y + lfm.ascent(), text);
+		return y + lfm.height();
+	};
+
+	// A tick value, right-aligned, vertically centred on `frac` of the lane height (kept inside the lane).
+	auto drawTick = [&](const QRect &r, double frac, const QString &text) {
+		painter.setFont(tick_font);
+		painter.setPen(Theme::color(ThemeRole::Text3));
+		int th = tfm.height();
+		int y = r.top() + int(frac * r.height()) - th / 2;
+		y = std::clamp(y, r.top() + 2, r.bottom() - th - 1);
+		int tw = tfm.horizontalAdvance(text);
+		painter.drawText(w - PAD - tw, y + tfm.ascent(), text);
+	};
+
+	// Unit in the bottom-left corner.
+	auto drawUnit = [&](const QRect &r, const QString &unit) {
+		if (r.height() < lfm.height() * 3)
+			return;
+		painter.setFont(tick_font);
+		painter.setPen(Theme::color(ThemeRole::Text3));
+		painter.drawText(PAD, r.bottom() - 4 - tfm.descent(), unit);
+	};
+
+	// The channel is only named when several lanes of the same kind are visible (e.g. a stereo file).
+	auto visibleCount = [](const auto &lanes) {
+		int n = 0;
+		for (auto *lane : lanes)
+			n += lane->isVisible() ? 1 : 0;
+		return n;
+	};
+	auto channelName = [this](const QString &base, int channel, int visible) {
+		if (visible <= 1)
+			return base;
+		return channel == 0 ? tr("%1 · avg").arg(base) : tr("%1 · ch. %2").arg(base).arg(channel);
+	};
+	const int n_waves = visibleCount(m_waveforms);
+	const int n_spectrograms = visibleCount(m_spectrograms);
+	const int n_pitches = visibleCount(m_pitches);
+	const int n_intensities = visibleCount(m_intensities);
+
+	// Frequencies of 1000 Hz and more are shown in kHz to keep the gutter narrow ("5k", "5.5k").
+	auto hertz = [](double f) {
+		if (f >= 1000)
+			return QString::number(f / 1000.0, 'g', 3) + QLatin1Char('k');
+		return QString::number(int(f));
+	};
+
+	// Next to the ruler: the duration of the visible window.
+	if (m_time_axis && m_time_axis->isVisible())
+	{
+		QRect r = laneRect(m_time_axis);
+		drawSeparator(r.bottom());
+		double dur = m_model->windowDuration();
+		int decimals = dur < 10 ? 3 : (dur < 100 ? 2 : 1);
+		painter.setFont(tick_font);
+		painter.setPen(Theme::color(ThemeRole::Text3));
+		QString text = tr("window %1 s").arg(dur, 0, 'f', decimals);
+		painter.drawText(QRect(PAD, r.top(), w - 2 * PAD, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
+		                 tfm.elidedText(text, Qt::ElideRight, w - 2 * PAD));
+	}
 
 	for (auto *wf : m_waveforms)
 	{
 		if (!wf->isVisible())
 			continue;
-
-		// Map the waveform's top-left corner into our coordinate system.
-		// The Y axis and waveforms are siblings, so we go through global coordinates.
-		QPoint top_left = mapFromGlobal(wf->mapToGlobal(QPoint(0, 0)));
-		int y_offset = top_left.y();
-		int wf_height = wf->height();
-
-		if (wf_height < fm.height() * 3)
-			continue; // too small to draw labels
+		QRect r = laneRect(wf);
+		drawSeparator(r.bottom() + 1);
+		if (r.height() < tfm.height() * 3)
+			continue;
 
 		double mag = wf->magnitude();
-
-		// Top label: +magnitude
 		QString top = QString("+%1").arg(mag, 0, 'f', 1);
-		int tw = fm.horizontalAdvance(top);
-		int x = w - tw - LABEL_PADDING;
-		painter.drawText(x, y_offset + fm.ascent(), top);
-
-		// Centre label: 0
-		QString centre("0");
-		tw = fm.horizontalAdvance(centre);
-		x = w - tw - LABEL_PADDING;
-		int y_mid = y_offset + (wf_height - fm.height()) / 2;
-		painter.drawText(x, y_mid + fm.ascent(), centre);
-
-		// Bottom label: -magnitude
-		QString bottom = QString("-%1").arg(mag, 0, 'f', 1);
-		tw = fm.horizontalAdvance(bottom);
-		x = w - tw - LABEL_PADDING;
-		int y_bot = y_offset + wf_height - fm.height();
-		painter.drawText(x, y_bot + fm.ascent(), bottom);
+		drawName(r, channelName(tr("Wave"), wf->channel(), n_waves), Theme::color(ThemeRole::Wave), top);
+		drawTick(r, 0.0, top);
+		drawTick(r, 0.5, QStringLiteral("0"));
+		drawTick(r, 1.0, QString::fromUtf8("\u2212%1").arg(mag, 0, 'f', 1));
 	}
 
 	for (auto *sg : m_spectrograms)
 	{
 		if (!sg->isVisible())
 			continue;
-
-		QPoint top_left = mapFromGlobal(sg->mapToGlobal(QPoint(0, 0)));
-		int y_offset = top_left.y();
-		int sg_height = sg->height();
-
-		if (sg_height < fm.height() * 2)
+		QRect r = laneRect(sg);
+		drawSeparator(r.bottom() + 1);
+		if (r.height() < tfm.height() * 2)
 			continue;
 
-		// Top label: max frequency.
-		QString top = QString("%1 Hz").arg(int(sg->maxFrequency()));
-		int tw = fm.horizontalAdvance(top);
-		int x = w - tw - LABEL_PADDING;
-		painter.drawText(x, y_offset + fm.ascent(), top);
-
-		// Bottom label: 0 Hz.
-		QString bottom("0 Hz");
-		tw = fm.horizontalAdvance(bottom);
-		x = w - tw - LABEL_PADDING;
-		int y_bot = y_offset + sg_height - fm.height();
-		painter.drawText(x, y_bot + fm.ascent(), bottom);
+		QString top = hertz(sg->maxFrequency());
+		int y = drawName(r, channelName(tr("Spectrogram"), sg->channel(), n_spectrograms), QColor(), top);
+		if (sg->showFormants() && y + sfm.height() + 4 < r.bottom() - tfm.height())
+		{
+			int fy = y + 4;
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(Theme::color(ThemeRole::Formant));
+			painter.drawEllipse(QRectF(PAD, fy + (sfm.height() - 7) / 2.0, 7, 7));
+			painter.setFont(small_font);
+			painter.setPen(Theme::color(ThemeRole::Text2));
+			painter.drawText(PAD + 13, fy + sfm.ascent(), tr("Formants"));
+		}
+		drawTick(r, 0.0, top);
+		drawTick(r, 1.0, QStringLiteral("0"));
+		drawUnit(r, tr("Hz"));
 	}
 
 	for (auto *pw : m_pitches)
 	{
 		if (!pw->isVisible())
 			continue;
-
-		QPoint top_left = mapFromGlobal(pw->mapToGlobal(QPoint(0, 0)));
-		int y_offset = top_left.y();
-		int pw_height = pw->height();
-
-		if (pw_height < fm.height() * 2)
+		QRect r = laneRect(pw);
+		drawSeparator(r.bottom() + 1);
+		if (r.height() < tfm.height() * 2)
 			continue;
 
-		// Top label: max pitch.
-		QString top = QString("%1 Hz").arg(int(pw->maxPitch()));
-		int tw = fm.horizontalAdvance(top);
-		int x = w - tw - LABEL_PADDING;
-		painter.drawText(x, y_offset + fm.ascent(), top);
-
-		// Bottom label: min pitch.
-		QString bottom = QString("%1 Hz").arg(int(pw->minPitch()));
-		tw = fm.horizontalAdvance(bottom);
-		x = w - tw - LABEL_PADDING;
-		int y_bot = y_offset + pw_height - fm.height();
-		painter.drawText(x, y_bot + fm.ascent(), bottom);
+		QString top = QString::number(int(pw->maxPitch()));
+		drawName(r, channelName(tr("Pitch"), pw->channel(), n_pitches), Theme::color(ThemeRole::Pitch), top);
+		drawTick(r, 0.0, top);
+		drawTick(r, 1.0, QString::number(int(pw->minPitch())));
+		drawUnit(r, tr("Hz"));
 	}
 
 	for (auto *iw : m_intensities)
 	{
 		if (!iw->isVisible())
 			continue;
-
-		QPoint top_left = mapFromGlobal(iw->mapToGlobal(QPoint(0, 0)));
-		int y_offset = top_left.y();
-		int iw_height = iw->height();
-
-		if (iw_height < fm.height() * 2)
+		QRect r = laneRect(iw);
+		drawSeparator(r.bottom() + 1);
+		if (r.height() < tfm.height() * 2)
 			continue;
 
-		// Top label: max intensity.
-		QString top = QString("%1 dB").arg(int(iw->maxIntensity()));
-		int tw = fm.horizontalAdvance(top);
-		int x = w - tw - LABEL_PADDING;
-		painter.drawText(x, y_offset + fm.ascent(), top);
-
-		// Bottom label: min intensity.
-		QString bottom = QString("%1 dB").arg(int(iw->minIntensity()));
-		tw = fm.horizontalAdvance(bottom);
-		x = w - tw - LABEL_PADDING;
-		int y_bot = y_offset + iw_height - fm.height();
-		painter.drawText(x, y_bot + fm.ascent(), bottom);
+		QString top = QString::number(int(iw->maxIntensity()));
+		drawName(r, channelName(tr("Intensity"), iw->channel(), n_intensities), Theme::color(ThemeRole::Intensity), top);
+		drawTick(r, 0.0, top);
+		drawTick(r, 1.0, QString::number(int(iw->minIntensity())));
+		drawUnit(r, tr("dB"));
 	}
 
 	for (auto *lw : m_layers)
 	{
 		if (!lw->isVisible())
 			continue;
+		QRect r = laneRect(lw);
 
-		QPoint top_left = mapFromGlobal(lw->mapToGlobal(QPoint(0, 0)));
-		int y_offset = top_left.y();
-		int lw_height = lw->height();
+		if (lw->isFocused())
+			painter.fillRect(r, Theme::color(ThemeRole::AccentSoft));
+		drawSeparator(r.bottom());
 
-		if (lw_height < fm.height())
+		if (r.height() < nfm.height())
 			continue;
 
-		// Draw the layer label, centered vertically, right-aligned.
-		auto label = QString::number(lw->layerIndex() + 1);
-		int tw = fm.horizontalAdvance(label);
-		int x = w - tw - LABEL_PADDING;
-		int y_mid = y_offset + (lw_height - fm.height()) / 2;
-		painter.drawText(x, y_mid + fm.ascent(), label);
+		QString name = lw->layerName();
+		if (name.isEmpty())
+			name = tr("Layer %1").arg(lw->layerIndex() + 1);
+		QString meta = (lw->hasInstants() ? tr("points · %1") : tr("intervals · %1")).arg(lw->eventCount());
+
+		bool two_lines = r.height() >= nfm.height() + sfm.height() + 4;
+		int block = two_lines ? nfm.height() + sfm.height() : nfm.height();
+		int y = r.top() + (r.height() - block) / 2;
+
+		painter.setFont(name_font);
+		painter.setPen(Theme::color(ThemeRole::Text));
+		painter.drawText(PAD, y + nfm.ascent(), nfm.elidedText(name, Qt::ElideRight, w - 2 * PAD));
+
+		if (two_lines)
+		{
+			painter.setFont(small_font);
+			painter.setPen(Theme::color(ThemeRole::Text3));
+			painter.drawText(PAD, y + nfm.height() + sfm.ascent(), sfm.elidedText(meta, Qt::ElideRight, w - 2 * PAD));
+		}
 	}
+
+	// Right edge.
+	painter.setPen(QPen(Theme::color(ThemeRole::Border), 1));
+	painter.drawLine(QPointF(w - 0.5, 0), QPointF(w - 0.5, height()));
 }
 
 void YAxisWidget::mousePressEvent(QMouseEvent *)

@@ -29,6 +29,7 @@
 #include <QDropEvent>
 #include <phon/application/conc/query.hpp>
 #include <phon/gui/conc/constraint_list_widget.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -47,11 +48,13 @@ ConstraintListWidget::ConstraintListWidget(QWidget *parent) :
 	outer->addLayout(m_rows_layout);
 
 	auto *btn_layout = new QHBoxLayout;
+	// Room below the buttons so they are not pressed against the "Reference constraint" row.
+	btn_layout->setContentsMargins(0, 2, 0, 6);
 	btn_layout->addStretch();
-	m_add_btn = new QPushButton(QIcon(QStringLiteral(":/icons/circle-plus.svg")), QString());
+	m_add_btn = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")), QString());
 	m_add_btn->setFixedSize(28, 28);
 	m_add_btn->setToolTip(tr("Add constraint at the end"));
-	m_remove_btn = new QPushButton(QIcon(QStringLiteral(":/icons/circle-minus.svg")), QString());
+	m_remove_btn = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-minus.svg")), QString());
 	m_remove_btn->setFixedSize(28, 28);
 	m_remove_btn->setToolTip(tr("Remove last constraint"));
 	btn_layout->addWidget(m_add_btn);

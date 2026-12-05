@@ -27,6 +27,7 @@
 #include <phon/gui/file_dialog.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -47,7 +48,7 @@ ConcatenateSoundsDialog::ConcatenateSoundsDialog(QWidget *parent,
 
 	// --- Compatibility warning -------------------------------------------
 	m_warning_label = new QLabel(this);
-	m_warning_label->setStyleSheet("QLabel { color: #b00; }");
+	Theme::setTone(m_warning_label, TextTone::Error);
 	m_warning_label->setWordWrap(true);
 	m_warning_label->hide();
 	layout->addWidget(m_warning_label);

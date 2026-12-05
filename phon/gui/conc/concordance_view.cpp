@@ -65,6 +65,8 @@
 #include <phon/application/protocol_apply.hpp>
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/analysis/formula_engine.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
 
@@ -115,10 +117,9 @@ protected:
 
 		QPainter painter(viewport());
 		QRect r(pos, 0, size, viewport()->height());
-		// Translucent fill + solid underline. Explicit RGBA rather than a
-		// palette role — palette resolution is unreliable on Windows native.
-		painter.fillRect(r, QColor(70, 130, 200, 90));
-		painter.setPen(QPen(QColor(40, 100, 180), 2));
+		// Translucent accent fill + solid accent underline.
+		painter.fillRect(r, Theme::color(ThemeRole::AccentSoft));
+		painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), 2));
 		painter.drawLine(r.bottomLeft(), r.bottomRight());
 	}
 
@@ -148,62 +149,74 @@ void ConcordanceView::setupUi()
 
 	// ── Toolbar ────────────────────────────────────────
 	m_toolbar = new QToolBar;
-	m_toolbar->setIconSize(QSize(20, 20));
+	m_toolbar->setIconSize(QSize(18, 18));
+
+	// Layout (SPEC-ui-theme.md, §7.4, like the sound and annotation views):
+	//   Save Export | Play Stop Open Bookmark | Filter Clear Subset | Edit▾ Transform▾ Combine▾ Display▾ ··· count Analyze ?
+	auto *edit_menu = new QMenu(this);
+	edit_menu->setToolTipsVisible(true);
+	auto *transform_menu = new QMenu(this);
+	transform_menu->setToolTipsVisible(true);
+	auto *combine_menu = new QMenu(this);
+	combine_menu->setToolTipsVisible(true);
 
 	// -- File operations --
-	auto *save_action = m_toolbar->addAction(QIcon(":/icons/save.svg"), tr("Save concordance"));
+	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save concordance"));
 	save_action->setToolTip(tr("Save concordance (Ctrl+S)"));
 
-	auto *csv_action = m_toolbar->addAction(QIcon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
+	auto *csv_action = m_toolbar->addAction(Theme::icon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
 	csv_action->setToolTip(tr("Export concordance to CSV..."));
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// -- Playback --
 	// Space is dispatched locally (no MainWindow-level claim on it); Esc and
 	// Ctrl+Return are claimed globally by MainWindow and reach us via escape()
 	// and execute() overrides, so we don't bind them here (would be "ambiguous
 	// shortcut overload"). Tooltips still advertise all three to the user.
-	auto *play_action = m_toolbar->addAction(QIcon(":/icons/play.svg"), tr("Play"));
+	auto *play_action = m_toolbar->addAction(Theme::icon(":/icons/play-filled.svg", ThemeRole::OnAccent), tr("Play"));
+	if (auto *play_button = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(play_action)))
+	{
+		// A small accent circle, like the larger Play button of sound views.
+		play_button->setObjectName(QStringLiteral("playButtonSmall"));
+		play_button->setFixedSize(30, 30);
+		play_button->setIconSize(QSize(14, 14));
+	}
 	play_action->setToolTip(tr("Play selected match (Space)"));
+	play_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(":/icons/play.svg")));
 	play_action->setShortcut(QKeySequence(Qt::Key_Space));
 	play_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 	addAction(play_action);
 
-	auto *stop_action = m_toolbar->addAction(QIcon(":/icons/square.svg"), tr("Stop"));
+	auto *stop_action = m_toolbar->addAction(Theme::icon(":/icons/square.svg"), tr("Stop"));
 	stop_action->setToolTip(tr("Stop playback (Esc)"));
 
 	// -- Navigation --
-	auto *view_action = m_toolbar->addAction(QIcon(":/icons/scan-eye.svg"), tr("View"));
+	auto *view_action = m_toolbar->addAction(Theme::icon(":/icons/external-link.svg"), tr("Open in annotation"));
 	view_action->setToolTip(tr("Open match in annotation (Ctrl+Return)"));
 
-	m_toolbar->addSeparator();
-
 	// -- Editing --
-	auto *bookmark_action = m_toolbar->addAction(QIcon(":/icons/book-marked.svg"), tr("Bookmark"));
+	auto *bookmark_action = m_toolbar->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
 	bookmark_action->setToolTip(tr("Bookmark selected match"));
 
-	m_toolbar->addSeparator();
-
-	auto *del_action = m_toolbar->addAction(QIcon(":/icons/grid-2x2-x.svg"), tr("Delete"));
+	auto *del_action = edit_menu->addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete selected rows"));
 	del_action->setToolTip(tr("Delete selected row(s)"));
 
-	auto *edit_action = m_toolbar->addAction(QIcon(":/icons/pencil-line.svg"), tr("Edit match text"));
+	auto *edit_action = edit_menu->addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit match text..."));
 	edit_action->setToolTip(tr("Edit selected match text (concordance only)"));
 
-	m_toolbar->addSeparator();
-
 	// -- Set operations --
-	auto *union_action = m_toolbar->addAction(QIcon(":/icons/set-union.svg"), tr("Union"));
+	auto *union_action = combine_menu->addAction(Theme::icon(":/icons/set-union.svg"), tr("Union..."));
 	union_action->setToolTip(tr("Unite with another concordance (A \u222a B)"));
 
-	auto *intersect_action = m_toolbar->addAction(QIcon(":/icons/set-intersection.svg"), tr("Intersect"));
+	auto *intersect_action = combine_menu->addAction(Theme::icon(":/icons/set-intersection.svg"), tr("Intersection..."));
 	intersect_action->setToolTip(tr("Intersect with another concordance (A \u2229 B)"));
 
-	auto *compl_action = m_toolbar->addAction(QIcon(":/icons/set-complement.svg"), tr("Complement"));
+	auto *compl_action = combine_menu->addAction(Theme::icon(":/icons/set-complement.svg"), tr("Complement..."));
 	compl_action->setToolTip(tr("Get complement (A \u2216 B)"));
 
-	auto *merge_action = m_toolbar->addAction(QIcon(":/icons/merge-tables.svg"), tr("Merge"));
+	combine_menu->addSeparator();
+	auto *merge_action = combine_menu->addAction(Theme::icon(":/icons/merge-tables.svg"), tr("Merge columns from a table..."));
 	merge_action->setToolTip(tr("Horizontal merge: add columns from another table"));
 
 	// -- Import columns from a CSV file: one entry per way of matching the file's lines to the rows --
@@ -217,40 +230,38 @@ void ConcordanceView::setupUi()
 	import_lookup_action->setToolTip(tr("Look up each row's key (e.g. a word) in the file and copy its properties "
 	                                    "(frequency, neighborhood density...)"));
 
-	auto *import_action = new QAction(QIcon(":/icons/import-columns.svg"), tr("Import columns"), this);
+	auto *import_action = new QAction(Theme::icon(":/icons/import-columns.svg"), tr("Import columns"), this);
 	import_action->setToolTip(tr("Add columns from a CSV file"));
 	import_action->setMenu(import_menu);
-	m_toolbar->addAction(import_action);
-	if (auto *ib = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(import_action)))
-		ib->setPopupMode(QToolButton::InstantPopup);
+	combine_menu->addAction(import_action);
 
-	m_toolbar->addSeparator();
-
-	auto *rename_action = m_toolbar->addAction(QIcon(":/icons/tag.svg"), tr("Rename"));
+	edit_menu->addSeparator();
+	auto *rename_action = edit_menu->addAction(Theme::icon(":/icons/tag.svg"), tr("Rename concordance..."));
 	rename_action->setToolTip(tr("Rename concordance..."));
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// -- Filter / Subset --
-	m_filter_action = m_toolbar->addAction(QIcon(":/icons/filter.svg"), tr("Filter"));
+	m_filter_action = new QAction(Theme::icon(":/icons/filter.svg"), tr("Filter"), this);
 	m_filter_action->setToolTip(tr("Show/hide the filter bar"));
 	m_filter_action->setCheckable(true);
+	ToolbarKit::addTextToggle(m_toolbar, m_filter_action);
 
-	m_clear_filter_action = m_toolbar->addAction(QIcon(":/icons/filter-x.svg"), tr("Clear filters"));
+	m_clear_filter_action = m_toolbar->addAction(Theme::icon(":/icons/filter-x.svg"), tr("Clear filters"));
 	m_clear_filter_action->setToolTip(tr("Remove all filter rules"));
 	m_clear_filter_action->setEnabled(false);
 
-	m_subset_action = m_toolbar->addAction(QIcon(":/icons/scissors.svg"), tr("Subset"));
+	m_subset_action = m_toolbar->addAction(Theme::icon(":/icons/scissors.svg"), tr("Subset"));
 	m_subset_action->setToolTip(tr("Create a new concordance from the visible (filtered) rows"));
 	m_subset_action->setEnabled(false);
 
-	auto *metric_action = m_toolbar->addAction(QIcon(":/icons/sigma.svg"), tr("Metric column"));
+	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
 
-	auto *norm_action = m_toolbar->addAction(QIcon(":/icons/vowel-space.svg"), tr("Normalize vowels"));
+	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
 
-	m_toolbar->addSeparator();
+	ToolbarKit::addGap(m_toolbar);
 
 	// -- Display menu (show/hide column groups) --
 	auto *display_menu = new QMenu(this);
@@ -333,11 +344,15 @@ void ConcordanceView::setupUi()
 	highlight_action->setChecked(m_conc->highlight_targets());
 	highlight_action->setToolTip(tr("Show target columns in bold red"));
 
-	auto *display_action = new QAction(QIcon(":/icons/display.svg"), tr("Display settings"), this);
-	display_action->setMenu(display_menu);
-	m_toolbar->addAction(display_action);
-	if (auto *db = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(display_action)))
-		db->setPopupMode(QToolButton::InstantPopup);
+	// -- Menus: Edit, Transform, Combine, Display (display settings; scales are added to it below) --
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
+	                          tr("Delete rows, edit match text, rename"), edit_menu);
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/sigma.svg"), tr("Transform"),
+	                          tr("Add computed columns"), transform_menu);
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/set-union.svg"), tr("Combine"),
+	                          tr("Combine with another concordance or table"), combine_menu);
+	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("Display"),
+	                          tr("Choose which columns to show and how"), display_menu);
 
 	// -- Scales menu — shows relevant sections based on native + merged measurement types --
 	bool need_scales = (m_conc->nformant() > 0) || m_conc->is_pitch()
@@ -421,24 +436,20 @@ void ConcordanceView::setupUi()
 			connect(m_aux_formant_bark_action, &QAction::toggled, this, &ConcordanceView::onToggleAuxFormantBark);
 		}
 
-		auto *scales_action = new QAction(QIcon(":/icons/ruler.svg"), tr("Scales"), this);
+		auto *scales_action = new QAction(Theme::icon(":/icons/ruler.svg"), tr("Scales"), this);
 		scales_action->setMenu(scales_menu);
-		m_toolbar->addAction(scales_action);
-		if (auto *sb = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(scales_action)))
-			sb->setPopupMode(QToolButton::InstantPopup);
+		display_menu->addSeparator();
+		display_menu->addAction(scales_action);
 	}
 
-	m_toolbar->addSeparator();
+	// ── Right: match count (added below), Analyze, Help ──
+	ToolbarKit::addSpacer(m_toolbar);
 
-	auto *analyze_action = m_toolbar->addAction(QIcon(":/icons/statistics.svg"), tr("Analyze"));
+	auto *analyze_action = new QAction(tr("Analyze"), this);
 	analyze_action->setToolTip(tr("Open analysis view for this concordance"));
+	ToolbarKit::addPrimary(m_toolbar, analyze_action, QStringLiteral(":/icons/statistics.svg"));
 
-	// ── Right-aligned help button ─────────────────────
-	auto *spacer = new QWidget(this);
-	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-	m_toolbar->addWidget(spacer);
-
-	auto *help_action = m_toolbar->addAction(QIcon(":/icons/circle-help.svg"),
+	auto *help_action = m_toolbar->addAction(Theme::icon(":/icons/circle-help.svg"),
 		tr("Help"));
 	connect(help_action, &QAction::triggered, this, [this]() {
 		HelpBrowser::showPage(helpAnchor(), this);
@@ -507,8 +518,7 @@ void ConcordanceView::setupUi()
 	// ── Count label + active target spinner ────────────
 	auto *info_row = new QHBoxLayout;
 	m_count_label = new QLabel;
-	m_count_label->setStyleSheet("font-weight: bold;");
-	info_row->addWidget(m_count_label);
+	ToolbarKit::addChip(m_toolbar, m_count_label, analyze_action);
 	info_row->addStretch();
 
 	info_row->addWidget(new QLabel(tr("Active target:")));
@@ -705,7 +715,7 @@ void ConcordanceView::setupUi()
 			auto base_name_str = m_conc->get_default_header(first_col);
 			auto base_name = QString::fromUtf8(base_name_str.data(), (int) base_name_str.size());
 
-			menu.addAction(QIcon(":/icons/circle-minus.svg"), tr("Delete column \"%1\"").arg(base_name),
+			menu.addAction(Theme::icon(":/icons/circle-minus.svg"), tr("Delete column \"%1\"").arg(base_name),
 				this, [this, aux_idx, base_name]()
 			{
 				auto answer = QMessageBox::question(this, tr("Delete column"),
@@ -2055,16 +2065,16 @@ void ConcordanceView::onContextMenu(const QPoint &pos)
 	// Copy the cell's display value to the clipboard. Uses the display role
 	// so what's copied matches what the user sees (e.g. native-scale F1/F2
 	// rather than the stored Hz when ERB/Bark is toggled on).
-	menu.addAction(QIcon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [this, index]() {
+	menu.addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy value"), this, [this, index]() {
 		auto text = index.data(Qt::DisplayRole).toString();
 		QGuiApplication::clipboard()->setText(text);
 	});
 	menu.addSeparator();
 
-	menu.addAction(QIcon(":/icons/file-search-corner.svg"), tr("View in annotation"), this, &ConcordanceView::onViewMatch);
+	menu.addAction(Theme::icon(":/icons/file-search-corner.svg"), tr("View in annotation"), this, &ConcordanceView::onViewMatch);
 
 	if (match.annotation()->has_sound())
-		menu.addAction(QIcon(":/icons/play.svg"), tr("Play match"), this, &ConcordanceView::onPlay);
+		menu.addAction(Theme::icon(":/icons/play.svg"), tr("Play match"), this, &ConcordanceView::onPlay);
 
 	if (praat::available() && match.annotation()->is_textgrid())
 	{
@@ -2092,16 +2102,16 @@ void ConcordanceView::onContextMenu(const QPoint &pos)
 	intptr_t col = source_idx.column();
 	if (m_conc->is_editable_cell(col))
 	{
-		menu.addAction(QIcon(":/icons/pencil-line.svg"), tr("Edit cell"), this, [this, index]() {
+		menu.addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit cell"), this, [this, index]() {
 			m_table->edit(index);
 		});
 	}
 
-	menu.addAction(QIcon(":/icons/pencil-line.svg"), tr("Edit match text"), this, &ConcordanceView::onEditMatchText);
-	menu.addAction(QIcon(":/icons/pencil-line.svg"), tr("Edit annotation event"), this, &ConcordanceView::onEditEvent);
-	menu.addAction(QIcon(":/icons/grid-2x2-x.svg"), tr("Remove match"), this, &ConcordanceView::onDeleteRows);
+	menu.addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit match text"), this, &ConcordanceView::onEditMatchText);
+	menu.addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit annotation event"), this, &ConcordanceView::onEditEvent);
+	menu.addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Remove match"), this, &ConcordanceView::onDeleteRows);
 	menu.addSeparator();
-	menu.addAction(QIcon(":/icons/book-marked.svg"), tr("Bookmark match"), this, &ConcordanceView::onBookmark);
+	menu.addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark match"), this, &ConcordanceView::onBookmark);
 
 	menu.exec(m_table->viewport()->mapToGlobal(pos));
 }

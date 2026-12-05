@@ -364,9 +364,18 @@ bool IpaPanel::isEditor(QWidget *w)
 //  Button factory
 // ─────────────────────────────────────────────────
 
+// Every key (and every shaded cell of the consonant chart) has the same size, wide enough for a dotted circle carrying
+// a diacritic, so that all tabs line up and no symbol is clipped.
+static const QSize kKeySize(34, 30);
+
+// Dotted circle used as a base to display combining marks.
+static const QString kDottedCircle = QString::fromUtf8("\xe2\x97\x8c");  // ◌ U+25CC
+
 QPushButton *IpaPanel::makeButton(const QString &symbol, const QString &tooltip)
 {
-	return makeButton(symbol, symbol, tooltip);
+	// A combining mark on its own is invisible or drawn over the previous glyph: show it on a dotted circle.
+	bool combining = !symbol.isEmpty() && symbol.at(0).isMark();
+	return makeButton(combining ? kDottedCircle + symbol : symbol, symbol, tooltip);
 }
 
 QPushButton *IpaPanel::makeButton(const QString &display, const QString &insert, const QString &tooltip)
@@ -374,15 +383,12 @@ QPushButton *IpaPanel::makeButton(const QString &display, const QString &insert,
 	auto *btn = new QPushButton(display, this);
 	btn->setFocusPolicy(Qt::NoFocus);
 	btn->setToolTip(tooltip);
-	btn->setFixedSize(32, 28);
+	btn->setFixedSize(kKeySize);
 
 	// A font that renders IPA well (Charis/Doulos SIL if available).
 	btn->setFont(ipaFont(13));
 
-	btn->setStyleSheet(QStringLiteral(
-		"QPushButton { border: 1px solid palette(mid); border-radius: 2px; padding: 0; }"
-		"QPushButton:hover { background: palette(highlight); color: palette(highlighted-text); }"
-	));
+	btn->setProperty("ipaKey", true);
 
 	connect(btn, &QPushButton::clicked, this, [this, insert]() {
 		insertSymbol(insert);
@@ -444,8 +450,8 @@ QWidget *IpaPanel::createConsonantsTab()
 			if (cell.voiceless == kImpossible)
 			{
 				auto *shade = new QWidget(page);
-				shade->setFixedSize(32, 28);
-				shade->setStyleSheet(QStringLiteral("background: palette(mid);"));
+				shade->setFixedSize(kKeySize);
+				shade->setProperty("ipaShade", true);
 				grid->addWidget(shade, gridRow, col_vl);
 			}
 			else if (cell.voiceless)
@@ -457,8 +463,8 @@ QWidget *IpaPanel::createConsonantsTab()
 			if (cell.voiced == kImpossible)
 			{
 				auto *shade = new QWidget(page);
-				shade->setFixedSize(32, 28);
-				shade->setStyleSheet(QStringLiteral("background: palette(mid);"));
+				shade->setFixedSize(kKeySize);
+				shade->setProperty("ipaShade", true);
 				grid->addWidget(shade, gridRow, col_vd);
 			}
 			else if (cell.voiced)
@@ -611,9 +617,6 @@ QWidget *IpaPanel::createDiacriticsTab()
 	grid->setSpacing(2);
 	grid->setContentsMargins(4, 4, 4, 4);
 
-	// Dotted circle used as a base for combining diacritics.
-	static const QString kDottedCircle = QString::fromUtf8("\xe2\x97\x8c");  // ◌ U+25CC
-
 	int row = 0;
 	grid->addWidget(sectionLabel(tr("Diacritics"), page), row, 0, 1, -1);
 	row++;
@@ -626,8 +629,6 @@ QWidget *IpaPanel::createDiacriticsTab()
 		auto insert = QString::fromUtf8(d.symbol);
 		auto display = d.combining ? (kDottedCircle + insert) : insert;
 		auto *btn = makeButton(display, insert, tr(d.tip));
-		if (d.combining)
-			btn->setFixedSize(38, 28); // slightly wider for ◌+diacritic
 		grid->addWidget(btn, row, col);
 		if (++col >= kMaxCols)
 		{
@@ -661,7 +662,6 @@ QWidget *IpaPanel::createSupraTab()
 	grid->setSpacing(2);
 	grid->setContentsMargins(4, 4, 4, 4);
 
-	static const QString kDottedCircle = QString::fromUtf8("\xe2\x97\x8c");  // ◌
 	static constexpr int kMaxCols = 12;
 
 	int row = 0;
@@ -679,8 +679,6 @@ QWidget *IpaPanel::createSupraTab()
 		auto insert = QString::fromUtf8(t.symbol);
 		auto display = t.combining ? (kDottedCircle + insert) : insert;
 		auto *btn = makeButton(display, insert, tr(t.tip));
-		if (t.combining)
-			btn->setFixedSize(38, 28);
 		grid->addWidget(btn, row, col);
 		if (++col >= kMaxCols)
 		{

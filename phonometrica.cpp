@@ -32,6 +32,18 @@
 #include <QFileInfo>
 #include <QApplication>
 #include <phon/gui/main_window.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/preferences_dialog.hpp>
+#include <phon/gui/ipa_panel.hpp>
+#include <phon/gui/inspector_panel.hpp>
+#include <phon/gui/script_view.hpp>
+#include <phon/gui/conc/voice_quality_query_editor.hpp>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QStackedWidget>
+#include <QTreeView>
+#include <QLineEdit>
+#include <QAction>
 #include <phon/application/settings.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
@@ -266,19 +278,6 @@ int main(int argc, char **argv)
 	QApplication::setOrganizationName("Phonometrica");
 	QGuiApplication::setDesktopFileName("Phonometrica");
 
-#if PHON_WINDOWS
-	app.setStyleSheet(
-		"QMainWindow::separator { "
-		"    background: palette(mid); "
-		"    width: 1px; "
-		"    height: 1px; "
-		"}"
-		"QMainWindow::separator:hover { "
-		"    background: palette(highlight); "
-		"}"
-	);
-#endif
-
 #if !PHON_MACOS
 	app.setWindowIcon(QIcon(":/icons/phonometrica.svg"));
 #endif
@@ -307,6 +306,9 @@ int main(int argc, char **argv)
 	// directory rather than a crash before the window exists.
 	initialize(runtime, String((argc > 0 && argv[0]) ? argv[0] : ""));
 
+	// Style, palette, stylesheet and fonts. Needs the settings (read above) and must run before any widget exists.
+	Theme::instance().initialize(app);
+
 	int result;
 	{
 		// Scoped so the window (whose views hold engine handles and reference
@@ -330,6 +332,148 @@ int main(int argc, char **argv)
 		if (const char *smoke = std::getenv("PHON_GUI_SMOKE"))
 		{
 			int seconds = std::max(1, atoi(smoke));
+			// PHON_GUI_SIZE=<width>x<height> resizes the window first, to check layouts at a given size.
+			if (const char *size = std::getenv("PHON_GUI_SIZE"))
+			{
+				auto parts = QString::fromLocal8Bit(size).split(QLatin1Char('x'));
+				if (parts.size() == 2)
+					window.resize(parts[0].toInt(), parts[1].toInt());
+			}
+			// PHON_GUI_OPEN=<file> opens the view of a file given on the command line (e.g. an annotation), so
+			// that the screenshot shows it.
+			if (const char *open = std::getenv("PHON_GUI_OPEN"))
+			{
+				QString path = QString::fromLocal8Bit(open);
+				// PHON_GUI_SELECT=<layer>,<start>,<end> (0-based layer, seconds) then selects an event and zooms on it.
+				intptr_t layer = -1;
+				double from = 0, to = 0;
+				if (const char *sel = std::getenv("PHON_GUI_SELECT"))
+				{
+					auto parts = QString::fromLocal8Bit(sel).split(QLatin1Char(','));
+					if (parts.size() == 3)
+					{
+						layer = parts[0].toLongLong();
+						from = parts[1].toDouble();
+						to = parts[2].toDouble();
+					}
+				}
+				QTimer::singleShot(1500, &window, [&window, path, layer, from, to]() {
+					window.openDocument(path, layer, from, to);
+				});
+			}
+			// PHON_GUI_TREE_SELECT=1 selects the first file of the project tree (to check how selection looks).
+			if (std::getenv("PHON_GUI_TREE_SELECT"))
+			{
+				QTimer::singleShot(3000, &window, [&window]() {
+					if (auto *tree = window.findChild<QTreeView *>(QStringLiteral("projectTree")))
+					{
+						auto root = tree->model()->index(0, 0);
+						tree->expand(root);
+						auto first = tree->model()->index(0, 0, root);
+						if (first.isValid())
+						{
+							tree->setFocus();
+							tree->setCurrentIndex(first);
+						}
+					}
+				});
+			}
+			// PHON_GUI_RUN_SCRIPT=1 presses the Run button of the script view opened with PHON_GUI_OPEN (its print()
+			// output goes to the Output panel).
+			if (std::getenv("PHON_GUI_RUN_SCRIPT"))
+			{
+				QTimer::singleShot(2500, &window, [&window]() {
+					if (auto *view = window.findChild<ScriptView *>())
+						view->execute();
+				});
+			}
+			// PHON_GUI_PALETTE=<text> opens the command palette and types <text> into it.
+			if (const char *query = std::getenv("PHON_GUI_PALETTE"))
+			{
+				QString text = QString::fromLocal8Bit(query);
+				QTimer::singleShot(seconds * 1000 - 1200, &window, [&window, text]() {
+					for (auto *action : window.findChildren<QAction *>())
+					{
+						if (action->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_K))
+						{
+							action->trigger();
+							break;
+						}
+					}
+					if (auto *input = window.findChild<QLineEdit *>(QStringLiteral("paletteInput")))
+						input->setText(text);
+				});
+			}
+			// PHON_GUI_INSPECTOR=<0|1|2> shows the Selection, File or Signal tab of the inspector.
+			if (const char *tab = std::getenv("PHON_GUI_INSPECTOR"))
+			{
+				int page = atoi(tab);
+				QTimer::singleShot(2500, &window, [&window, page]() {
+					if (auto *inspector = window.findChild<InspectorPanel *>())
+						inspector->showPage(page);
+				});
+			}
+			// PHON_GUI_SCREENSHOT=<file.png> saves the main window just before quitting, to check the
+			// look of a theme unattended (combine with PHON_THEME=dark|light).
+			if (const char *shot = std::getenv("PHON_GUI_SCREENSHOT"))
+			{
+				QString path = QString::fromLocal8Bit(shot);
+				QTimer::singleShot(seconds * 1000 - 300, &window, [&window, path]() {
+					window.grab().save(path);
+				});
+			}
+			// PHON_GUI_SCREENSHOT_IPA=<prefix> saves each tab of the IPA panel as <prefix>-<n>.png, at the size the
+			// Tools dock gives it.
+			if (const char *shot = std::getenv("PHON_GUI_SCREENSHOT_IPA"))
+			{
+				QString prefix = QString::fromLocal8Bit(shot);
+				QTimer::singleShot(seconds * 1000 - 900, &window, [&window, prefix]() {
+					auto *panel = window.findChild<IpaPanel *>();
+					auto *tabs = panel ? panel->findChild<QTabWidget *>() : nullptr;
+					if (!tabs)
+						return;
+					// The panel is a page of the Tools dock's stacked widget.
+					if (auto *stack = qobject_cast<QStackedWidget *>(panel->parentWidget()))
+						stack->setCurrentWidget(panel);
+					for (int i = 0; i < tabs->count(); i++)
+					{
+						tabs->setCurrentIndex(i);
+						QCoreApplication::processEvents();
+						panel->grab().save(QStringLiteral("%1-%2.png").arg(prefix).arg(i));
+					}
+				});
+			}
+			// PHON_GUI_SCREENSHOT_QUERY=<file.png> saves the voice-quality query editor (constraint list, buttons,
+			// tables), with keyboard focus on its "Select all" button so that the focus ring shows.
+			if (const char *shot = std::getenv("PHON_GUI_SCREENSHOT_QUERY"))
+			{
+				QString path = QString::fromLocal8Bit(shot);
+				QTimer::singleShot(seconds * 1000 - 1500, &window, [&window, path]() {
+					auto *dlg = new VoiceQualityQueryEditor(&window);
+					dlg->setAttribute(Qt::WA_DeleteOnClose);
+					dlg->show();
+					QTimer::singleShot(300, dlg, [dlg, path]() {
+						for (auto *btn : dlg->findChildren<::QPushButton *>())
+						{
+							if (btn->text() == QObject::tr("Select all"))
+								btn->setFocus(Qt::TabFocusReason);
+						}
+						QTimer::singleShot(200, dlg, [dlg, path]() { dlg->grab().save(path); });
+					});
+				});
+			}
+			// PHON_GUI_SCREENSHOT_PREFS=<file.png> does the same for the Preferences dialog, which shows most of the
+			// standard controls (combo boxes, spin boxes, check boxes, tabs, buttons).
+			if (const char *shot = std::getenv("PHON_GUI_SCREENSHOT_PREFS"))
+			{
+				QString path = QString::fromLocal8Bit(shot);
+				QTimer::singleShot(seconds * 1000 - 600, &window, [&window, path]() {
+					auto *dlg = new PreferencesDialog(&window);
+					dlg->setAttribute(Qt::WA_DeleteOnClose);
+					dlg->show();
+					QTimer::singleShot(200, dlg, [dlg, path]() { dlg->grab().save(path); });
+				});
+			}
 			QTimer::singleShot(seconds * 1000, &app, &QApplication::quit);
 		}
 

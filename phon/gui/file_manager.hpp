@@ -77,6 +77,9 @@ class FileManager : public QWidget
 
 public:
 
+	// The expand/collapse buttons, for the dock's title bar. Taking them removes them from the panel's own header row.
+	QWidget *headerButtons() const { return m_header_buttons; }
+
 	explicit FileManager(Project *project, QWidget *parent = nullptr);
 
 	// Full refresh of the tree. The user's expanded/collapsed folders are preserved, except
@@ -175,6 +178,7 @@ private:
 	// Whether the next refresh should apply the default expansion (set when a project is closed,
 	// i.e. before a project is opened or created).
 	bool m_default_expansion = true;
+	QWidget *m_header_buttons = nullptr;
 };
 
 } // namespace phonometrica

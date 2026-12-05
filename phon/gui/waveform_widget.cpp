@@ -28,20 +28,20 @@
 #include <algorithm>
 #include <phon/gui/waveform_widget.hpp>
 #include <phon/analysis/voice_quality.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
-
-// Colours matching the wx version.
-static const QColor ZERO_LINE_COLOR(0, 0, 255);           // blue dotted
-static const QColor WAVEFORM_COLOR(0, 0, 0);              // black
-static const QColor SELECTION_COLOR(209, 116, 23, 50);    // semi-transparent orange
-static const QColor POINT_SEL_COLOR(199, 179, 0);         // gold cursor
-static const QColor PLAYBACK_COLOR(255, 0, 0);            // red tick
-static const QColor PULSE_COLOR(0, 0, 200, 140);          // semi-transparent blue, Praat-like
 
 WaveformWidget::WaveformWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent) :
 	QWidget(parent), m_model(model), m_sound(sound), m_channel(channel)
 {
+	// Cached drawings use theme colours: redraw them when the theme changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_cache_valid = false;
+		update();
+	});
+
 	setMinimumHeight(60);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -182,7 +182,7 @@ void WaveformWidget::drawWaveformToPixmap()
 {
 	m_cache = QPixmap(size() * devicePixelRatioF());
 	m_cache.setDevicePixelRatio(devicePixelRatioF());
-	m_cache.fill(Qt::white);
+	m_cache.fill(Theme::color(ThemeRole::Lane));
 
 	QPainter p(&m_cache);
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -190,15 +190,15 @@ void WaveformWidget::drawWaveformToPixmap()
 	int h = height();
 
 	// Zero-crossing line.
-	QPen zeroPen(ZERO_LINE_COLOR, 1, Qt::DotLine);
-	p.setPen(zeroPen);
+	p.setPen(QPen(Theme::color(ThemeRole::Grid), 1));
 	p.drawLine(0, h / 2, w, h / 2);
 
 	auto wave = computeWaveform();
 	if (wave.empty())
 		return;
 
-	QPen wavePen(WAVEFORM_COLOR, 1);
+	const QColor wave_color = Theme::color(ThemeRole::Wave);
+	QPen wavePen(wave_color, 1);
 	p.setPen(wavePen);
 
 	QPainterPath path;
@@ -231,7 +231,7 @@ void WaveformWidget::drawWaveformToPixmap()
 		// Draw dots for individual samples when very zoomed in.
 		if (wave.size() < (size_t)w / 4)
 		{
-			p.setBrush(WAVEFORM_COLOR);
+			p.setBrush(wave_color);
 			for (size_t i = 0; i < wave.size(); ++i)
 			{
 				double x = double(i) * offset;
@@ -466,7 +466,9 @@ void WaveformWidget::drawGlottalPulses(QPainter &p)
 	int h = height();
 	int w = width();
 
-	p.setPen(QPen(PULSE_COLOR, 1));
+	QColor pulse_color = Theme::color(ThemeRole::Pitch);
+	pulse_color.setAlphaF(0.55f);
+	p.setPen(QPen(pulse_color, 1));
 	p.setRenderHint(QPainter::Antialiasing, false); // crisp 1-px verticals
 
 	// Pulses are sorted by construction (REAPER yields chronological times).
@@ -510,76 +512,7 @@ void WaveformWidget::paintEvent(QPaintEvent *)
 	int w = width();
 	int h = height();
 
-	// Draw span selection overlay.
-	if (m_model->hasSpanSelection())
-	{
-		double x1 = timeToX(m_model->selectionStart());
-		double x2 = timeToX(m_model->selectionEnd());
-
-		// Only draw if overlapping with viewport.
-		if (x2 > 0 && x1 < w)
-		{
-			x1 = std::max(x1, 0.0);
-			x2 = std::min(x2, (double)w);
-			p.fillRect(QRectF(x1, 0, x2 - x1, h), SELECTION_COLOR);
-		}
-	}
-
-	// Draw point selection (cursor line).
-	if (m_model->hasPointSelection())
-	{
-		double x = timeToX(m_model->selectionStart());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(POINT_SEL_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
-
-	// Draw mouse tracking cursor.
-	if (m_model->hasCursor())
-	{
-		double x = timeToX(m_model->cursorTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(Qt::gray, 1, Qt::DashLine));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-
-			// Draw the cursor time label on the top-most visible plot.
-			if (m_is_top)
-			{
-				QString time = QString::number(m_model->cursorTime(), 'f', 4);
-				QFont font = p.font();
-				font.setPointSizeF(font.pointSizeF() * 0.9);
-				p.setFont(font);
-				QFontMetrics fm(font);
-				int tw = fm.horizontalAdvance(time);
-				int th = fm.height();
-				int pad = 2;
-
-				// Place label to the right of the cursor; flip to the left near the edge.
-				int lx = int(x) + 4;
-				if (lx + tw + pad > w)
-					lx = int(x) - tw - 4;
-				int ly = pad;
-
-				p.fillRect(lx - pad, ly, tw + 2 * pad, th + pad, QColor(255, 255, 255, 180));
-				p.setPen(Qt::darkGray);
-				p.drawText(lx, ly + fm.ascent(), time);
-			}
-		}
-	}
-
-	// Draw playback tick.
-	if (m_model->isPlaying())
-	{
-		double x = timeToX(m_model->playbackTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(PLAYBACK_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
 }
 
 void WaveformWidget::resizeEvent(QResizeEvent *)

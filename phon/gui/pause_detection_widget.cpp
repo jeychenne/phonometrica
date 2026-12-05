@@ -31,6 +31,7 @@
 #include <QToolButton>
 #include <phon/gui/pause_detection_widget.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -108,7 +109,7 @@ PauseDetectionWidget::PauseDetectionWidget(QWidget *parent) :
 	m_method_combo->setItemData(m_method_combo->count() - 1, intensity_help, Qt::ToolTipRole);
 
 	auto *method_help = new QToolButton(this);
-	method_help->setIcon(QIcon(":/icons/circle-help.svg"));
+	method_help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	method_help->setToolTip(tr("Help on pause detection"));
 	method_help->setAutoRaise(true);
 	connect(method_help, &QToolButton::clicked, this, [this]() {

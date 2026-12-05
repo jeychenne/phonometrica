@@ -29,6 +29,9 @@
 #include <QClipboard>
 #include <QToolButton>
 #include <QHBoxLayout>
+#include <QLineEdit>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <phon/gui/file_manager.hpp>
 #include <phon/gui/project_model.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
@@ -47,6 +50,8 @@
 #include <phon/application/script.hpp>
 #include <phon/application/praat.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
 
@@ -281,6 +286,47 @@ FileManager::FileManager(Project *project, QWidget *parent) :
 	});
 }
 
+namespace {
+
+// Paints the item as usual, then the number of documents of a directory at the right edge.
+class CountDelegate final : public QStyledItemDelegate
+{
+public:
+
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+	void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+	{
+		// Selection and hover are drawn here, as a rounded box around the item only: the stylesheet would also paint
+		// them over the indentation on the left (see QTreeView#projectTree in theme_qss.cpp).
+		if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver))
+		{
+			painter->save();
+			painter->setRenderHint(QPainter::Antialiasing);
+			painter->setPen(Qt::NoPen);
+			painter->setBrush(Theme::color((option.state & QStyle::State_Selected) ? ThemeRole::Raised2
+			                                                                        : ThemeRole::Raised));
+			painter->drawRoundedRect(QRectF(option.rect).adjusted(0, 1, -2, -1), 5, 5);
+			painter->restore();
+		}
+
+		QStyledItemDelegate::paint(painter, option, index);
+
+		QVariant count = index.data(ProjectModel::CountRole);
+		if (!count.isValid())
+			return;
+
+		painter->save();
+		painter->setFont(SignalPainter::monoFont(11));
+		painter->setPen(Theme::color(ThemeRole::Text3));
+		painter->drawText(option.rect.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter,
+		                  QString::number(count.toInt()));
+		painter->restore();
+	}
+};
+
+} // namespace
+
 void FileManager::setupUi()
 {
 	auto *layout = new QVBoxLayout(this);
@@ -290,13 +336,14 @@ void FileManager::setupUi()
 	// Toolbar row: always-visible expand/collapse actions for the whole tree.
 	// These mirror the per-folder "Expand all" / "Collapse all" context-menu
 	// entries but are discoverable without right-clicking.
-	auto *toolbar = new QHBoxLayout;
+	m_header_buttons = new QWidget(this);
+	auto *toolbar = new QHBoxLayout(m_header_buttons);
 	toolbar->setContentsMargins(4, 2, 4, 2);
 	toolbar->setSpacing(2);
 
 	auto make_tool_button = [this](const QString &icon, const QString &tip) {
 		auto *btn = new QToolButton(this);
-		btn->setIcon(QIcon(icon));
+		btn->setIcon(Theme::icon(icon));
 		btn->setToolTip(tip);
 		btn->setAutoRaise(true);
 		btn->setFocusPolicy(Qt::NoFocus);
@@ -311,7 +358,7 @@ void FileManager::setupUi()
 	toolbar->addStretch();
 	toolbar->addWidget(expand_btn);
 	toolbar->addWidget(collapse_btn);
-	layout->addLayout(toolbar);
+	layout->addWidget(m_header_buttons);
 
 	// Tree view
 	m_tree = new QTreeView(this);
@@ -321,7 +368,8 @@ void FileManager::setupUi()
 	m_tree->setHeaderHidden(true);
 	m_tree->setRootIsDecorated(true);
 	m_tree->setAnimated(true);
-	m_tree->setIndentation(16);
+	m_tree->setIndentation(14);
+	m_tree->setObjectName(QStringLiteral("projectTree"));
 	m_tree->setUniformRowHeights(true);
 	m_tree->setExpandsOnDoubleClick(false); // we handle double-click ourselves
 	m_tree->setFrameShape(QFrame::NoFrame);
@@ -348,19 +396,22 @@ void FileManager::setupUi()
 	connect(m_tree->selectionModel(), &QItemSelectionModel::selectionChanged,
 	        this, [this]() { onSelectionChanged(); });
 
-	layout->addWidget(m_tree);
-
-    // Search bar
+    // Filter field, above the tree.
     m_search = new QLineEdit(this);
-    m_search->setPlaceholderText(tr("Filter..."));
+    m_search->setObjectName(QStringLiteral("treeFilter"));
+    m_search->setPlaceholderText(tr("Filter files"));
     m_search->setClearButtonEnabled(true);
-	m_search->addAction(QIcon(":/icons/search.svg"), QLineEdit::LeadingPosition);
-#if PHON_MACOS
-	// Match the height of a native NSSearchField.
-	m_search->setMinimumHeight(32);
-#endif
+	m_search->addAction(Theme::icon(":/icons/filter.svg"), QLineEdit::LeadingPosition);
     connect(m_search, &QLineEdit::textChanged, this, &FileManager::onFilterTextChanged);
-    layout->addWidget(m_search);
+	auto *filter_row = new QHBoxLayout;
+	filter_row->setContentsMargins(10, 10, 10, 6);
+	filter_row->addWidget(m_search);
+	layout->addLayout(filter_row);
+
+	// Directories show how many documents they contain, right-aligned.
+	m_tree->setItemDelegate(new CountDelegate(m_tree));
+
+	layout->addWidget(m_tree);
 
 	m_tree->viewport()->installEventFilter(this);
 

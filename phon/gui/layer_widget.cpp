@@ -30,22 +30,9 @@
 #include <QMessageBox>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/font_helpers.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
-
-// ─────────────────────────────────────────────────
-//  Colours
-// ─────────────────────────────────────────────────
-
-static const QColor ANCHOR_COLOR = QColor(Qt::blue).darker(130);
-static const QColor SELECTED_EVENT_COLOR(255, 165, 0, 120);  // semi-transparent orange
-static const QColor FOCUSED_BG(255, 255, 0, 20);             // very light yellow
-static const QColor MOVING_ANCHOR_COLOR(Qt::green);
-static const QColor GHOST_ANCHOR_COLOR("orange");
-static const QColor TEMP_ANCHOR_COLOR(Qt::red);
-static const QColor CANDIDATE_ANCHOR_COLOR(0, 0, 204, 140);  // translucent blue
-static const QColor SELECTED_ANCHOR_COLOR(255, 0, 0);        // red highlight for anchor to be deleted
-static const QColor SEPARATOR_COLOR(192, 192, 192);
 
 // Lazily-built eraser cursor for remove-anchor mode.
 static const QCursor &eraserCursor()
@@ -108,6 +95,17 @@ LayerWidget::LayerWidget(TimeModel *model, const Handle<Annotation> &annot, intp
 // ─────────────────────────────────────────────────
 //  Public interface
 // ─────────────────────────────────────────────────
+
+QString LayerWidget::layerName() const
+{
+	auto label = m_annot->get_layer_label(m_layer_index);
+	return QString::fromUtf8(label.data(), static_cast<qsizetype>(label.size()));
+}
+
+intptr_t LayerWidget::eventCount() const
+{
+	return m_annot->layers()[m_layer_index].count();
+}
 
 bool LayerWidget::hasInstants() const
 {
@@ -604,10 +602,7 @@ void LayerWidget::beginEditing(int event_index)
 		f.setPointSizeF(f.pointSizeF() * 1.1);
 		m_inline_edit->setFont(f);
 
-		m_inline_edit->setStyleSheet(
-			QStringLiteral("QTextEdit { background: palette(base); "
-			               "border: 2px solid palette(highlight); border-radius: 3px; "
-			               "padding: 4px; }"));
+		m_inline_edit->setObjectName(QStringLiteral("inlineLabelEditor"));
 	}
 
 	// Compute geometry: overlay the event area, extending upward if needed.
@@ -887,29 +882,65 @@ void LayerWidget::focusNextEvent()
 void LayerWidget::paintEvent(QPaintEvent *)
 {
 	QPainter painter(this);
+	painter.setRenderHint(QPainter::Antialiasing);
 	int w = width();
 	int h = height();
 
-	// Background.
+	// Background: the focused layer gets a faint accent tint.
+	painter.fillRect(rect(), Theme::color(ThemeRole::Surface));
 	if (m_focused)
-		painter.fillRect(rect(), FOCUSED_BG);
-	else
-		painter.fillRect(rect(), Qt::white);
+	{
+		QColor tint = Theme::color(ThemeRole::Accent);
+		tint.setAlphaF(0.04f);
+		painter.fillRect(rect(), tint);
+	}
 
 	// Refresh event cache if needed.
 	if (needsCacheRefresh())
 		updateEventCache();
 
-	// ── Draw events ──────────────────────────────
+	const Event *selected = nullptr;
+	if (m_focused && m_selected_event >= 0 && m_selected_event < (int)m_event_cache.size())
+		selected = m_event_cache[m_selected_event];
 
-	QPen anchorPen(ANCHOR_COLOR, 3);
-	QPen textPen(Qt::black);
+	// ── Intervals as clips ──────────────────────
+	// Rounded boxes between their anchors; empty intervals get none unless selected.
+
+	const double inset = std::min(6.0, h / 6.0);
+	for (auto *ev : m_event_cache)
+	{
+		if (!ev->is_interval())
+			continue;
+		bool is_selected = (ev == selected);
+		if (ev->text.empty() && !is_selected)
+			continue;
+
+		double x1 = timeToX(ev->start);
+		double x2 = timeToX(ev->end);
+		QRectF clip(x1 + 1.5, inset, x2 - x1 - 3, h - 2 * inset);
+		if (clip.width() < 1)
+			continue;
+
+		painter.setPen(QPen(Theme::color(is_selected ? ThemeRole::AccentLine : ThemeRole::ClipBorder), 1));
+		painter.setBrush(Theme::color(is_selected ? ThemeRole::AccentSoft : ThemeRole::Clip));
+		painter.drawRoundedRect(clip.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+	}
+	painter.setBrush(Qt::NoBrush);
+
+	// ── Anchors and labels ──────────────────────
+
+	const QPen interval_pen(Theme::color(ThemeRole::Anchor), 1.5);
+	const QPen instant_pen(Theme::color(ThemeRole::Anchor), 2);
+	const QColor text_colour = Theme::color(ThemeRole::Text);
+	const QColor selected_text_colour = Theme::color(ThemeRole::AccentInk);
+	const QFont base_font = font();
+	QFont selected_font = base_font;
+	selected_font.setWeight(QFont::DemiBold);
 	double last_time = -1.0;
 
 	for (auto *ev : m_event_cache)
 	{
-		// Draw anchors.
-		painter.setPen(anchorPen);
+		painter.setPen(ev->is_instant() ? instant_pen : interval_pen);
 
 		if (ev->start != last_time)
 		{
@@ -924,8 +955,10 @@ void LayerWidget::paintEvent(QPaintEvent *)
 			last_time = ev->end;
 		}
 
-		// Draw event text.
-		painter.setPen(textPen);
+		// Event text.
+		bool is_selected = (ev == selected);
+		painter.setPen(is_selected ? selected_text_colour : text_colour);
+		painter.setFont(is_selected ? selected_font : base_font);
 		QString label = ev->text;
 		QRectF textRect;
 
@@ -938,69 +971,55 @@ void LayerWidget::paintEvent(QPaintEvent *)
 		{
 			auto x1 = (std::max)(0.0, timeToX(ev->start));
 			auto x2 = (std::min)(timeToX(ev->end), double(w));
-			textRect = QRectF(x1 + 2, 0, x2 - x1 - 2, h);
+			textRect = QRectF(x1 + 4, 0, x2 - x1 - 8, h);
 		}
 
 		painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignHCenter | Qt::TextWordWrap, label);
 	}
+	painter.setFont(base_font);
 
-	// ── Draw selected event highlight ────────────
+	// ── Selected instant ────────────────────────
 
-	if (m_focused && m_selected_event >= 0 && m_selected_event < (int)m_event_cache.size())
+	if (selected && selected->is_instant())
 	{
-		auto *ev = m_event_cache[m_selected_event];
-
-		if (ev->is_instant())
-		{
-			QPen selPen(SELECTED_EVENT_COLOR, 2);
-			painter.setPen(selPen);
-			auto x = timeToX(ev->start);
-			int third = h / 3;
-			painter.drawLine(QPointF(x, 0), QPointF(x, third));
-			painter.drawLine(QPointF(x, third * 2), QPointF(x, h));
-		}
-		else
-		{
-			auto x1 = timeToX(ev->start);
-			auto x2 = timeToX(ev->end);
-			painter.fillRect(QRectF(x1, 0, x2 - x1, h), SELECTED_EVENT_COLOR);
-		}
+		painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), 3));
+		auto x = timeToX(selected->start);
+		int third = h / 3;
+		painter.drawLine(QPointF(x, 0), QPointF(x, third));
+		painter.drawLine(QPointF(x, third * 2), QPointF(x, h));
 	}
 
-	// ── Draw selected anchor highlight ──────────
+	// ── Selected anchor (about to be deleted) ───
 
 	if (m_focused && m_selected_anchor_time >= 0)
 	{
-		QPen selAnchorPen(SELECTED_ANCHOR_COLOR, 3);
-		painter.setPen(selAnchorPen);
+		painter.setPen(QPen(Theme::color(ThemeRole::Error), 3));
 		double x = timeToX(m_selected_anchor_time);
 		painter.drawLine(QPointF(x, 0), QPointF(x, h));
 	}
 
-	// ── Draw moving anchor (from another layer) ──
+	// ── Moving anchor (from another layer) ──────
 
 	if (m_moving_anchor_time >= 0)
 	{
 		int lineWidth = (m_sharing_anchors && m_hidden_anchor_time >= 0) ? 3 : 1;
-		QPen movPen(MOVING_ANCHOR_COLOR, lineWidth, Qt::DotLine);
-		painter.setPen(movPen);
+		painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), lineWidth, Qt::DotLine));
 		auto x = timeToX(m_moving_anchor_time);
 		painter.drawLine(QPointF(x, 0), QPointF(x, h));
 	}
 
-	// ── Draw ghost anchor ────────────────────────
-	// In add-anchor mode: orange dashed line (you can click to place an anchor here in sync).
-	// In normal mode: blue dashed line (shows where another layer has an anchor; you could add one here).
+	// ── Ghost anchor ────────────────────────────
+	// In add-anchor mode: accent dotted line (click to place an anchor here, in sync with another layer).
+	// Otherwise: muted dotted line showing where another layer has an anchor.
 
 	if (m_ghost_anchor_time >= 0)
 	{
-		QColor ghostColor = m_adding_anchor ? GHOST_ANCHOR_COLOR : CANDIDATE_ANCHOR_COLOR;
-		QPen ghostPen(ghostColor, 1, Qt::DotLine);
-		painter.setPen(ghostPen);
+		QColor ghost = Theme::color(m_adding_anchor ? ThemeRole::Accent : ThemeRole::Text3);
+		painter.setPen(QPen(ghost, 1, Qt::DotLine));
 		drawAnchor(painter, m_ghost_anchor_time, hasInstants());
 	}
 
-	// ── Draw temporary anchor under cursor ───────
+	// ── Temporary anchor under the cursor ───────
 
 	if (m_adding_anchor && m_edit_anchor_time >= 0)
 	{
@@ -1013,43 +1032,41 @@ void LayerWidget::paintEvent(QPaintEvent *)
 		else
 		{
 			setCursor(Qt::ArrowCursor);
-			QPen tempPen(TEMP_ANCHOR_COLOR, 3);
-			painter.setPen(tempPen);
+			painter.setPen(QPen(Theme::color(ThemeRole::Accent), 3));
 			drawAnchor(painter, m_edit_anchor_time, hasInstants());
 		}
 	}
 
-	// ── Draw anchor candidate from point selection ──
-	// When the user clicks a time point in a sound widget, show a dashed
-	// candidate line on all layers unless an anchor already exists there.
+	// ── Anchor candidate from a point selection ─
+	// When the user clicks a time point in a sound view, show a dashed candidate line on all layers unless an
+	// anchor already exists there.
 
 	double candidate = candidateAnchorTime();
 	if (candidate >= 0)
 	{
-		QPen candidatePen(CANDIDATE_ANCHOR_COLOR, 1, Qt::DashLine);
-		painter.setPen(candidatePen);
+		painter.setPen(QPen(Theme::color(ThemeRole::Text3), 1, Qt::DashLine));
 		double x = timeToX(candidate);
 		painter.drawLine(QPointF(x, 0), QPointF(x, h));
 	}
 
-	// ── Draw playback tick ───────────────────────
+	// ── Playback position ───────────────────────
 
 	if (m_model->isPlaying())
 	{
 		double x = timeToX(m_model->playbackTime());
 		if (x >= 0 && x <= w)
 		{
-			painter.setPen(QPen(Qt::red, 1));
+			painter.setPen(QPen(Theme::color(ThemeRole::Playhead), 1.5));
 			painter.drawLine(QPointF(x, 0), QPointF(x, h));
 		}
 	}
 
-	// ── Draw separator between layers ────────────
+	// ── Separator between layers ────────────────
 
 	if (m_layer_index < m_annot->size() - 1)
 	{
-		QPen sepPen(SEPARATOR_COLOR, 1);
-		painter.setPen(sepPen);
+		painter.setRenderHint(QPainter::Antialiasing, false);
+		painter.setPen(QPen(Theme::color(ThemeRole::Border), 1));
 		painter.drawLine(0, h - 1, w, h - 1);
 	}
 }
@@ -1062,7 +1079,7 @@ void LayerWidget::drawAnchor(QPainter &painter, double time, bool is_instant)
 	if (m_dropped_anchor_time >= 0 && m_dragged_anchor_time == time)
 	{
 		auto x = timeToX(m_dropped_anchor_time);
-		QPen dropPen(Qt::green, 3);
+		QPen dropPen(Theme::color(ThemeRole::Ok), 3);
 		painter.setPen(dropPen);
 		painter.drawLine(QPointF(x, 0), QPointF(x, h));
 		return;
@@ -1096,6 +1113,13 @@ void LayerWidget::mousePressEvent(QMouseEvent *e)
 	// Commit any active inline editor before handling the click.
 	if (m_editing_event >= 0)
 		commitEdit();
+
+	// Middle click (wheel): zoom to the selection, as in the signal plots. It does not select or edit anything.
+	if (e->button() == Qt::MiddleButton)
+	{
+		m_model->zoomToSelection();
+		return;
+	}
 
 	auto t = timeAtCursor(e);
 
@@ -1159,6 +1183,10 @@ void LayerWidget::mousePressEvent(QMouseEvent *e)
 
 void LayerWidget::mouseReleaseEvent(QMouseEvent *e)
 {
+	// The middle button only zooms (see mousePressEvent).
+	if (e->button() == Qt::MiddleButton)
+		return;
+
 	// Remember whether we were mid-drag so we can clear the shared tracking
 	// cursor only in that case (otherwise a plain click on an anchor would
 	// wipe out a cursor set by hovering over a sound widget).
@@ -1350,6 +1378,14 @@ void LayerWidget::mouseMoveEvent(QMouseEvent *e)
 
 void LayerWidget::mouseDoubleClickEvent(QMouseEvent *e)
 {
+	// Only a left double click edits a label (two quick middle clicks just zoom twice).
+	if (e->button() != Qt::LeftButton)
+	{
+		if (e->button() == Qt::MiddleButton)
+			m_model->zoomToSelection();
+		return;
+	}
+
 	auto t = timeAtCursor(e);
 	if (needsCacheRefresh())
 		updateEventCache();

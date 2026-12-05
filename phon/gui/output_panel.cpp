@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 #include <QApplication>
 #include <QClipboard>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <phon/gui/file_dialog.hpp>
 #include <QFile>
@@ -29,6 +30,7 @@
 #include <QMessageBox>
 #include <phon/gui/output_panel.hpp>
 #include <phon/gui/font_helpers.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -48,24 +50,25 @@ OutputPanel::OutputPanel(QWidget *parent) :
 	m_toolbar->setIconSize(QSize(16, 16));
 	m_toolbar->setMovable(false);
 
-	auto *copy_action = m_toolbar->addAction(QIcon(":/icons/clipboard-copy.svg"), tr("Copy all"));
+	auto *copy_action = m_toolbar->addAction(Theme::icon(":/icons/clipboard-copy.svg"), tr("Copy all"));
 	connect(copy_action, &QAction::triggered, this, &OutputPanel::onCopyAll);
 
-	auto *save_action = m_toolbar->addAction(QIcon(":/icons/save.svg"), tr("Save to file..."));
+	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save to file..."));
 	connect(save_action, &QAction::triggered, this, &OutputPanel::onSaveToFile);
 
-	auto *clear_action = m_toolbar->addAction(QIcon(":/icons/eraser.svg"), tr("Clear"));
+	auto *clear_action = m_toolbar->addAction(Theme::icon(":/icons/eraser.svg"), tr("Clear"));
 	connect(clear_action, &QAction::triggered, this, &OutputPanel::clear);
 
 	layout->addWidget(m_toolbar);
 
 	// Read-only text area.
 	m_text = new QPlainTextEdit(this);
+	m_text->setObjectName(QStringLiteral("outputText"));
 	m_text->setReadOnly(true);
 	m_text->setUndoRedoEnabled(false);
 
 	// Use a monospace font for aligned columns.
-	m_text->setFont(defaultMonoFont());
+	m_text->setFont(consoleFont());
 
 	layout->addWidget(m_text);
 }
@@ -87,17 +90,7 @@ void OutputPanel::appendResult(const QString &heading, const QString &body)
 	m_text->ensureCursorVisible();
 
 	// Auto-switch to the Output tab.
-	QWidget *ancestor = parentWidget();
-	while (ancestor)
-	{
-		auto *tabs = qobject_cast<QTabWidget *>(ancestor);
-		if (tabs)
-		{
-			tabs->setCurrentWidget(this);
-			break;
-		}
-		ancestor = ancestor->parentWidget();
-	}
+	showInToolsPanel(this);
 }
 
 void OutputPanel::appendText(const QString &text)
@@ -112,17 +105,7 @@ void OutputPanel::appendText(const QString &text)
 	m_text->ensureCursorVisible();
 
 	// Auto-switch to the Output tab.
-	QWidget *ancestor = parentWidget();
-	while (ancestor)
-	{
-		auto *tabs = qobject_cast<QTabWidget *>(ancestor);
-		if (tabs)
-		{
-			tabs->setCurrentWidget(this);
-			break;
-		}
-		ancestor = ancestor->parentWidget();
-	}
+	showInToolsPanel(this);
 }
 
 void OutputPanel::clear()
@@ -154,6 +137,25 @@ void OutputPanel::onSaveToFile()
 
 	QTextStream out(&file);
 	out << m_text->toPlainText();
+}
+
+void showInToolsPanel(QWidget *page)
+{
+	// The page sits in a QStackedWidget (the Tools dock, whose pill tabs follow the stack) or, in older layouts, in a
+	// QTabWidget: make it the current page of the first one found above it.
+	QWidget *child = page;
+	for (QWidget *ancestor = page->parentWidget(); ancestor; child = ancestor, ancestor = ancestor->parentWidget())
+	{
+		if (auto *stack = qobject_cast<QStackedWidget *>(ancestor))
+		{
+			// A QTabWidget also holds its pages in a QStackedWidget: switch through the tab widget then.
+			if (auto *tabs = qobject_cast<QTabWidget *>(stack->parentWidget()))
+				tabs->setCurrentWidget(child);
+			else
+				stack->setCurrentWidget(child);
+			return;
+		}
+	}
 }
 
 } // namespace phonometrica

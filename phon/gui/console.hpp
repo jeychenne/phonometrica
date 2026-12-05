@@ -16,7 +16,7 @@
  * Created: 22/03/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: interactive scripting console (REPL). The console redirects Runtime::print to display output inline.       *
- * The user types code after a ">> " prompt. Enter executes, Up/Down navigate history.                                 *
+ * The user types code after a "» " prompt. Enter executes, Up/Down navigate history.                                 *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -84,6 +84,11 @@ protected:
 
 	void keyPressEvent(QKeyEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
+	void mouseReleaseEvent(QMouseEvent *e) override;
+
+	// Pasted or dropped text always goes into the input, after the prompt.
+	void insertFromMimeData(const QMimeData *source) override;
 
 private:
 
@@ -99,6 +104,12 @@ private:
 	// Returns the character position where user input starts on the last line.
 	int inputStart() const;
 
+	// Keep the cursor after the prompt (it may not sit in earlier output). A selection is left alone, so earlier
+	// output can still be selected and copied. The view does not scroll.
+	void keepCursorInInput();
+
+	bool m_mouse_down = false;
+
 	// Append text at the end (used by the print callback).
 	void appendOutput(const QString &text);
 
@@ -106,6 +117,8 @@ private:
 
 	std::deque<QString> m_history;
 	size_t m_history_pos = 0;
+
+	void insertPrompt(QTextCursor &cursor);
 
 	QString m_prompt;
 

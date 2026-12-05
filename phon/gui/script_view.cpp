@@ -42,6 +42,7 @@
 #include <phon/file.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/error.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -79,18 +80,18 @@ void ScriptView::setupUi()
 	m_toolbar->setIconSize(QSize(24, 24));
 	m_toolbar->setMovable(false);
 
-	m_save_action = m_toolbar->addAction(QIcon(":/icons/save.svg"),
+	m_save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"),
 		tr("Save script (" CTRL_KEY "S)"));
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, [this]() { save(); });
 
 	m_toolbar->addSeparator();
 
-	auto *run_action = m_toolbar->addAction(QIcon(":/icons/play.svg"),
+	auto *run_action = m_toolbar->addAction(Theme::icon(":/icons/play.svg"),
 		tr("Execute script or selection (" CTRL_KEY RETURN_KEY ")"));
 	connect(run_action, &QAction::triggered, this, &ScriptView::execute);
 
-	m_hint_action = m_toolbar->addAction(QIcon(":/icons/info.svg"),
+	m_hint_action = m_toolbar->addAction(Theme::icon(":/icons/info.svg"),
 		tr("Activate auto-completion and call tips"));
 	m_hint_action->setCheckable(true);
 	bool autohints = false;
@@ -98,7 +99,7 @@ void ScriptView::setupUi()
 	m_hint_action->setChecked(autohints);
 	connect(m_hint_action, &QAction::toggled, this, &ScriptView::onToggleHints);
 
-	m_error_action = m_toolbar->addAction(QIcon(":/icons/circle-x.svg"),
+	m_error_action = m_toolbar->addAction(Theme::icon(":/icons/circle-x.svg"),
 		tr("Highlight syntax errors as you type"));
 	m_error_action->setCheckable(true);
 	bool error_checking = true;
@@ -106,25 +107,25 @@ void ScriptView::setupUi()
 	m_error_action->setChecked(error_checking);
 	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
 
-	auto *bytecode_action = m_toolbar->addAction(QIcon(":/icons/binary.svg"),
+	auto *bytecode_action = m_toolbar->addAction(Theme::icon(":/icons/binary.svg"),
 		tr("View bytecode"));
 	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
 
 	m_toolbar->addSeparator();
 
-	auto *indent_action = m_toolbar->addAction(QIcon(":/icons/arrow-right-to-line.svg"),
+	auto *indent_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-right-to-line.svg"),
 		tr("Indent line or selection"));
 	connect(indent_action, &QAction::triggered, this, &ScriptView::onIndentSelection);
 
-	auto *unindent_action = m_toolbar->addAction(QIcon(":/icons/arrow-left-to-line.svg"),
+	auto *unindent_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-left-to-line.svg"),
 		tr("Unindent line or selection"));
 	connect(unindent_action, &QAction::triggered, this, &ScriptView::onUnindentSelection);
 
-	auto *comment_action = m_toolbar->addAction(QIcon(":/icons/toggle-left.svg"),
+	auto *comment_action = m_toolbar->addAction(Theme::icon(":/icons/toggle-left.svg"),
 		tr("Comment line or selection"));
 	connect(comment_action, &QAction::triggered, this, &ScriptView::onCommentSelection);
 
-	auto *uncomment_action = m_toolbar->addAction(QIcon(":/icons/toggle-right.svg"),
+	auto *uncomment_action = m_toolbar->addAction(Theme::icon(":/icons/toggle-right.svg"),
 		tr("Uncomment line or selection"));
 	connect(uncomment_action, &QAction::triggered, this, &ScriptView::onUncommentSelection);
 
@@ -133,7 +134,7 @@ void ScriptView::setupUi()
 	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 	m_toolbar->addWidget(spacer);
 
-	auto *help_action = m_toolbar->addAction(QIcon(":/icons/circle-help.svg"),
+	auto *help_action = m_toolbar->addAction(Theme::icon(":/icons/circle-help.svg"),
 		tr("Help"));
 	connect(help_action, &QAction::triggered, this, [this]() {
 		HelpBrowser::showPage(helpAnchor(), this);

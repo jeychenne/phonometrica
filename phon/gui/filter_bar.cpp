@@ -24,6 +24,7 @@
 #include <QButtonGroup>
 #include <QFrame>
 #include <phon/gui/filter_bar.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -42,7 +43,7 @@ FilterBar::FilterBar(DataFilterProxyModel *proxy, QWidget *parent) :
 	auto *action_row = new QHBoxLayout;
 	action_row->setSpacing(8);
 
-	m_add_button = new QPushButton(QIcon(QStringLiteral(":/icons/circle-plus.svg")),
+	m_add_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")),
 	                               tr("Add filter rule"));
 	m_add_button->setFlat(true);
 	m_add_button->setCursor(Qt::PointingHandCursor);
@@ -67,7 +68,7 @@ FilterBar::FilterBar(DataFilterProxyModel *proxy, QWidget *parent) :
 	action_row->addWidget(sep);
 
 	// "Add boolean column" button: generates a 0/1 column reflecting filter matches.
-	m_bool_column_button = new QPushButton(QIcon(QStringLiteral(":/icons/circle-plus.svg")),
+	m_bool_column_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")),
 	                                       tr("Add boolean column"));
 	m_bool_column_button->setFlat(true);
 	m_bool_column_button->setCursor(Qt::PointingHandCursor);
@@ -214,7 +215,7 @@ FilterBar::RuleStrip FilterBar::createStrip(int ruleIndex)
 
 	// Remove button.
 	strip.remove_button = new QToolButton;
-	strip.remove_button->setIcon(QIcon(QStringLiteral(":/icons/circle-x.svg")));
+	strip.remove_button->setIcon(Theme::icon(QStringLiteral(":/icons/circle-x.svg")));
 	strip.remove_button->setToolTip(tr("Remove this filter rule"));
 	strip.remove_button->setAutoRaise(true);
 	row->addWidget(strip.remove_button);

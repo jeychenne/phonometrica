@@ -28,17 +28,20 @@
 #include <phon/third_party/pocketfft-cpp/pocketfft_hdronly.h>
 #include <phon/gui/spectrogram_widget.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/theme/theme.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 
 namespace phonometrica {
-
-// Overlay colours — same as WaveformWidget.
-static const QColor SELECTION_COLOR(209, 116, 23, 50);
-static const QColor POINT_SEL_COLOR(199, 179, 0);
-static const QColor PLAYBACK_COLOR(255, 0, 0);
 
 SpectrogramWidget::SpectrogramWidget(TimeModel *model, const Handle<Sound> &sound, int channel, QWidget *parent) :
 	QWidget(parent), m_model(model), m_sound(sound), m_channel(channel)
 {
+	// Cached drawings use theme colours: redraw them when the theme changes.
+	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() {
+		m_cache_valid = false;
+		update();
+	});
+
 	setMinimumHeight(60);
 	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -383,16 +386,17 @@ QImage SpectrogramWidget::rasterToImage(const Matrix<double> &raster,
 	if (rw <= 0 || rh <= 0 || min_dB >= max_dB)
 	{
 		QImage img(target_w, target_h, QImage::Format_RGB32);
-		img.fill(Qt::white);
+		img.fill(Theme::color(ThemeRole::Lane));
 		return img;
 	}
 
 	min_dB = (std::max)(min_dB, max_dB - dynamic_range);
 	double inv_range = 255.0 / (max_dB - min_dB);
+	const auto &colours = colormapTable(Theme::spectrogramColormap());
 
 	// Build a small image at raster resolution (1:1 mapping, no upscale loop).
 	QImage small(rw, rh, QImage::Format_RGB32);
-	small.fill(Qt::white);
+	small.fill(colours[0]);
 
 	for (int img_y = 0; img_y < rh; img_y++)
 	{
@@ -404,11 +408,11 @@ QImage SpectrogramWidget::rasterToImage(const Matrix<double> &raster,
 			double value = (std::max)(raster(img_x, freq_j), min_dB);
 			if (std::isnan(value)) value = min_dB;
 
-			int g = 255 - int((value - min_dB) * inv_range + 0.5);
-			if (g < 0) g = 0;
-			if (g > 255) g = 255;
+			int level = int((value - min_dB) * inv_range + 0.5);
+			if (level < 0) level = 0;
+			if (level > 255) level = 255;
 
-			scanline[img_x] = qRgb(g, g, g);
+			scanline[img_x] = colours[level];
 		}
 	}
 
@@ -457,7 +461,7 @@ bool SpectrogramWidget::tryIncrementalPan()
 	// Shift the existing image: copy the reusable portion.
 	QImage shifted(pw, ph, QImage::Format_RGB32);
 	shifted.setDevicePixelRatio(dpr);
-	shifted.fill(Qt::white);
+	shifted.fill(colormapTable(Theme::spectrogramColormap())[0]);
 
 	if (phys_shift > 0)
 	{
@@ -565,7 +569,7 @@ void SpectrogramWidget::rebuildCache()
 	if (raster.rows() == 0 || raster.cols() == 0) {
 		m_cache = QImage(pw, ph, QImage::Format_RGB32);
 		m_cache.setDevicePixelRatio(dpr);
-		m_cache.fill(Qt::white);
+		m_cache.fill(Theme::color(ThemeRole::Lane));
 		m_cache_valid = true;
 		return;
 	}
@@ -666,9 +670,9 @@ void SpectrogramWidget::drawFormants(QPainter &p)
 
 	p.setRenderHint(QPainter::Antialiasing);
 	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(255, 0, 0)); // red dots
+	p.setBrush(Theme::color(ThemeRole::Formant));
 
-	const double radius = 1.5;
+	const double radius = 1.75;
 
 	for (size_t i = 0; i < m_formant_times.size(); i++)
 	{
@@ -715,74 +719,7 @@ void SpectrogramWidget::paintEvent(QPaintEvent *)
 	int w = width();
 	int h = height();
 
-	// Draw span selection overlay.
-	if (m_model->hasSpanSelection())
-	{
-		double x1 = timeToX(m_model->selectionStart());
-		double x2 = timeToX(m_model->selectionEnd());
-
-		if (x2 > 0 && x1 < w)
-		{
-			x1 = std::max(x1, 0.0);
-			x2 = std::min(x2, (double)w);
-			p.fillRect(QRectF(x1, 0, x2 - x1, h), SELECTION_COLOR);
-		}
-	}
-
-	// Draw point selection (cursor line).
-	if (m_model->hasPointSelection())
-	{
-		double x = timeToX(m_model->selectionStart());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(POINT_SEL_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
-
-	// Draw mouse tracking cursor.
-	if (m_model->hasCursor())
-	{
-		double x = timeToX(m_model->cursorTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(Qt::gray, 1, Qt::DashLine));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-
-			// Draw the cursor time label on the top-most visible plot.
-			if (m_is_top)
-			{
-				QString time = QString::number(m_model->cursorTime(), 'f', 4);
-				QFont font = p.font();
-				font.setPointSizeF(font.pointSizeF() * 0.9);
-				p.setFont(font);
-				QFontMetrics fm(font);
-				int tw = fm.horizontalAdvance(time);
-				int th = fm.height();
-				int pad = 2;
-
-				int lx = int(x) + 4;
-				if (lx + tw + pad > w)
-					lx = int(x) - tw - 4;
-				int ly = pad;
-
-				p.fillRect(lx - pad, ly, tw + 2 * pad, th + pad, QColor(255, 255, 255, 180));
-				p.setPen(Qt::darkGray);
-				p.drawText(lx, ly + fm.ascent(), time);
-			}
-		}
-	}
-
-	// Draw playback tick.
-	if (m_model->isPlaying())
-	{
-		double x = timeToX(m_model->playbackTime());
-		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(PLAYBACK_COLOR, 1));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
-	}
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
 }
 
 void SpectrogramWidget::resizeEvent(QResizeEvent *)

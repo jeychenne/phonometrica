@@ -25,13 +25,14 @@
 #include <QMenu>
 #include <QShortcut>
 #include <phon/gui/conc/constraint_widget.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
 ConstraintDragHandle::ConstraintDragHandle(QWidget *parent) :
 	QLabel(parent)
 {
-	setPixmap(QIcon(QStringLiteral(":/icons/grip-vertical.svg")).pixmap(16, 16));
+	setPixmap(Theme::icon(QStringLiteral(":/icons/grip-vertical.svg")).pixmap(16, 16));
 	setFixedWidth(16);
 	setCursor(Qt::OpenHandCursor);
 	setToolTip(tr("Drag to reorder"));
@@ -143,7 +144,7 @@ void ConstraintWidget::setupUi()
 	m_move_down_action = menu->addAction(tr("Move down"));
 	m_move_down_action->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Down));
 	menu->addSeparator();
-	m_remove_action = menu->addAction(QIcon(QStringLiteral(":/icons/trash-2.svg")), tr("Remove constraint"));
+	m_remove_action = menu->addAction(Theme::icon(QStringLiteral(":/icons/trash-2.svg")), tr("Remove constraint"));
 	m_remove_action->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Delete));
 	m_move_up_action->setEnabled(false);
 	m_move_down_action->setEnabled(false);
@@ -167,11 +168,11 @@ void ConstraintWidget::setupUi()
 	add_shortcut(QKeySequence(Qt::ALT | Qt::Key_Delete), m_remove_action);
 
 	m_menu_button = new QToolButton;
-	m_menu_button->setIcon(QIcon(QStringLiteral(":/icons/ellipsis-vertical.svg")));
+	m_menu_button->setIcon(Theme::icon(QStringLiteral(":/icons/ellipsis-vertical.svg")));
 	m_menu_button->setToolTip(tr("Insert, duplicate, move or remove this constraint"));
 	m_menu_button->setPopupMode(QToolButton::InstantPopup);
 	m_menu_button->setAutoRaise(true);
-	m_menu_button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; }"));
+	m_menu_button->setProperty("noMenuIndicator", true);
 	m_menu_button->setMenu(menu);
 
 	connect(insert_above, &QAction::triggered, this, &ConstraintWidget::insertAboveRequested);
