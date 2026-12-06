@@ -33,8 +33,11 @@
 #include <boost/math/quadrature/gauss_kronrod.hpp>
 #include <boost/math/special_functions/digamma.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
+#include <boost/math/distributions/normal.hpp>
 #include <phon/analysis/regression.hpp>
 #include <phon/analysis/statistics.hpp>
+#include <phon/analysis/waic.hpp>
+#include <phon/analysis/psis.hpp>
 #include <phon/utils/matrix.hpp>
 #include <cctype>
 #include <cstdio>
@@ -42,6 +45,7 @@
 #include <functional>
 #include <numeric>
 #include <optional>
+#include <random>
 #include <string>
 
 namespace phonometrica::stats {
@@ -1418,36 +1422,21 @@ static void weighted_qr(const Eigen::MatrixXd &X, const Eigen::VectorXd &sw, con
 	}
 }
 
+struct PriorRows;
+
 // QR of [R; √λ_1 E_1; ...] for log10(λ) values ll; with f, also
 // t = Q̃'[f; 0] (else t is left empty). Returns false if there are fewer
 // rows than coefficients (no factorisation is then made).
+//
+// With `prior` (Bayesian fits), the Gaussian priors of the parametric
+// coefficients are appended as one more row each, prior_scale · e_j / s_j
+// with response prior_scale · μ_j / s_j, so that R̃'R̃ also carries the prior
+// precision and the solution is the posterior mode. prior_scale is the
+// residual standard deviation for the Gaussian family, whose least-squares
+// problem is in units of σ² (the prior is not), and 1 otherwise.
 static bool stacked_qr(const Eigen::MatrixXd &R, const PenaltySet &pen, const std::vector<double> &ll,
                        Eigen::HouseholderQR<Eigen::MatrixXd> &qr, const Eigen::VectorXd *f = nullptr,
-                       Eigen::VectorXd *t = nullptr)
-{
-	using namespace Eigen;
-	const intptr_t m0 = R.rows(), p = R.cols();
-	intptr_t rows = m0;
-	for (auto &pm : pen.penalties) rows += pm.E.rows();
-	if (rows < p) return false;
-	MatrixXd B = MatrixXd::Zero(rows, p);
-	B.topRows(m0) = R;
-	intptr_t r = m0;
-	for (size_t m = 0; m < pen.penalties.size(); m++)
-	{
-		auto &pm = pen.penalties[m];
-		B.block(r, pm.col_start, pm.E.rows(), pm.col_count) = std::sqrt(std::pow(10.0, ll[m])) * pm.E;
-		r += pm.E.rows();
-	}
-	qr.compute(B);
-	if (f && t)
-	{
-		VectorXd rhs = VectorXd::Zero(rows);
-		rhs.head(m0) = *f;
-		*t = qr.householderQ().adjoint() * rhs;
-	}
-	return true;
-}
+                       Eigen::VectorXd *t = nullptr, const PriorRows *prior = nullptr, double prior_scale = 1.0);
 
 // 2 Σ log|R̃_ii| = log|X'WX + S_λ| from a stacked_qr factor, or +∞ if a
 // diagonal entry is zero (singular).
@@ -1953,6 +1942,820 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 }
 
 
+// =====================================================================
+// Bayesian GAMs: integration over the smoothing parameters
+// =====================================================================
+//
+// A penalized smooth is a Gaussian prior on its coefficients: block r of β
+// has the (improper) prior N(0, (Σ_m λ_m S_m)⁻), times 1/σ² for the
+// Gaussian family. The smoothing parameters λ, the residual standard
+// deviation and the extra parameters of the negative binomial, beta and
+// Student t families are the hyperparameters of the model, and the REML
+// criterion is, up to its sign, the log marginal likelihood of the data
+// given them (Wood 2011; 2017, §6.2.6). A frequentist fit maximises it and
+// conditions on the result. A Bayesian fit gives the hyperparameters priors
+// and integrates over their posterior, as the mixed-model engine does for
+// variance components (Rue, Martino & Chopin 2009): the mode, a set of
+// hyperparameter values around it, and the mixture of the conditional
+// posteriors of β at those values (see hyper_integrate for the rule).
+//
+// Parameterisation. Each penalty m is handled through the standard
+// deviation of its smooth,
+//   τ_m = c_m σ / √λ_m   (Gaussian),   τ_m = c_m / √λ_m   (other families),
+// where c_m is a reference standard deviation (penalty_reference_sd): the
+// typical marginal standard deviation, over the data, of a function drawn
+// from N(0, S_m⁻). So τ_m is on the scale of the linear predictor: it is
+// roughly the standard deviation of the penalized ("wiggly") part of the
+// smooth, whatever the basis, its dimension or the scaling of S_m, and a
+// prior on it means the same thing for every smooth (Sørbye & Rue 2014, the
+// scaling INLA applies to intrinsic models). τ → 0 is the penalty null
+// space: a straight line for a cubic regression spline. For a random-effect
+// basis c_m = 1 and τ_m is the standard deviation of the random effect.
+// The prior on τ_m is PriorSpec::variance_components, as for the variance
+// components of a mixed model; by default a penalised complexity prior,
+// which shrinks towards the null space.
+//
+// The working coordinates are φ = (log τ_1, ..., log τ_K, log of each other
+// hyperparameter), with the Jacobian of the log in each prior.
+
+// Gaussian priors N(μ_j, s_j²) on the parametric coefficients, as extra rows
+// of the penalized least-squares problem: the prior adds
+// ((β_j − μ_j) / s_j)² to −2 log posterior, which is the squared residual of
+// a pseudo-observation μ_j / s_j with design row e_j / s_j (see stacked_qr).
+// Smooth coefficients get none: their prior is the smoothing penalty.
+struct PriorRows
+{
+	std::vector<intptr_t> col;   // coefficient index
+	std::vector<double> w;       // 1 / s_j
+	std::vector<double> mean;    // μ_j
+	double log_sd_sum = 0;       // Σ log s_j
+
+	intptr_t size() const { return (intptr_t) col.size(); }
+
+	// Σ ((β_j − μ_j) / s_j)²
+	double quad(const Eigen::VectorXd &beta) const
+	{
+		double q = 0;
+		for (size_t r = 0; r < col.size(); r++)
+		{
+			double z = (beta[col[r]] - mean[r]) * w[r];
+			q += z * z;
+		}
+		return q;
+	}
+};
+
+static PriorRows make_prior_rows(const PriorSpec &priors, const Array<String> *coef_names, intptr_t n_parametric)
+{
+	PriorRows pr;
+	for (intptr_t j = 0; j < n_parametric; j++)
+	{
+		const NormalPrior &np = (coef_names && j < coef_names->size()) ? priors.prior_for((*coef_names)[j])
+		                                                              : priors.fixed_effects;
+		if (!(np.sd > 0) || !std::isfinite(np.sd) || !std::isfinite(np.mean)) continue;   // flat
+		pr.col.push_back(j);
+		pr.w.push_back(1.0 / np.sd);
+		pr.mean.push_back(np.mean);
+		pr.log_sd_sum += std::log(np.sd);
+	}
+	return pr;
+}
+
+static bool stacked_qr(const Eigen::MatrixXd &R, const PenaltySet &pen, const std::vector<double> &ll,
+                       Eigen::HouseholderQR<Eigen::MatrixXd> &qr, const Eigen::VectorXd *f,
+                       Eigen::VectorXd *t, const PriorRows *prior, double prior_scale)
+{
+	using namespace Eigen;
+	const intptr_t m0 = R.rows(), p = R.cols();
+	const intptr_t n_prior = prior ? prior->size() : 0;
+	intptr_t rows = m0 + n_prior;
+	for (auto &pm : pen.penalties) rows += pm.E.rows();
+	if (rows < p) return false;
+	MatrixXd B = MatrixXd::Zero(rows, p);
+	B.topRows(m0) = R;
+	intptr_t r = m0;
+	for (size_t m = 0; m < pen.penalties.size(); m++)
+	{
+		auto &pm = pen.penalties[m];
+		B.block(r, pm.col_start, pm.E.rows(), pm.col_count) = std::sqrt(std::pow(10.0, ll[m])) * pm.E;
+		r += pm.E.rows();
+	}
+	for (intptr_t i = 0; i < n_prior; i++)
+		B(r + i, prior->col[(size_t) i]) = prior_scale * prior->w[(size_t) i];
+	qr.compute(B);
+	if (f && t)
+	{
+		VectorXd rhs = VectorXd::Zero(rows);
+		rhs.head(m0) = *f;
+		for (intptr_t i = 0; i < n_prior; i++)
+			rhs[r + i] = prior_scale * prior->w[(size_t) i] * prior->mean[(size_t) i];
+		*t = qr.householderQ().adjoint() * rhs;
+	}
+	return true;
+}
+
+// Reference standard deviation c_m of each penalty (Sørbye & Rue 2014): for
+// f = B β with β ~ N(0, S_m⁻) on the range space of S_m, the geometric mean
+// over the observations of the marginal variances b_i' S_m⁻ b_i is c_m².
+// Observations the smooth does not touch (the other levels of a by-factor
+// smooth) are left out. 1 for a random-effect basis, whose smoothing
+// parameter already is a variance ratio.
+static std::vector<double> penalty_reference_sd(const Eigen::Ref<const Eigen::MatrixXd> &X, const PenaltySet &pen,
+                                                const std::vector<SmoothColumnRange> &ranges)
+{
+	using namespace Eigen;
+	std::vector<double> c((size_t) pen.size(), 1.0);
+	for (size_t r = 0; r < pen.blocks.size() && r < ranges.size(); r++)
+	{
+		if (ranges[r].basis == "re") continue;
+		auto &b = pen.blocks[r];
+		for (intptr_t m = b.first; m < b.first + b.count; m++)
+		{
+			auto &pm = pen.penalties[m];
+			SelfAdjointEigenSolver<MatrixXd> es(0.5 * (pm.S + pm.S.transpose()));
+			auto ev = es.eigenvalues();
+			double tol = (ev.size() > 0) ? std::max(ev.maxCoeff(), 0.0) * 1e-10 : 0.0;
+			std::vector<intptr_t> pos;
+			for (intptr_t i = 0; i < ev.size(); i++) if (ev[i] > tol) pos.push_back(i);
+			if (pos.empty()) continue;
+			MatrixXd U((intptr_t) pm.col_count, (intptr_t) pos.size());
+			for (size_t j = 0; j < pos.size(); j++) U.col((intptr_t) j) = es.eigenvectors().col(pos[j]) / std::sqrt(ev[pos[j]]);
+			VectorXd v = (X.middleCols(pm.col_start, pm.col_count) * U).rowwise().squaredNorm();
+			double vmax = v.maxCoeff();
+			if (!(vmax > 0)) continue;
+			double sum = 0;
+			intptr_t count = 0;
+			for (intptr_t i = 0; i < v.size(); i++)
+			{
+				if (v[i] > 1e-12 * vmax) { sum += std::log(v[i]); count++; }
+			}
+			if (count > 0) c[(size_t) m] = std::exp(0.5 * sum / (double) count);
+		}
+	}
+	return c;
+}
+
+// One reported hyperparameter: coordinate k of φ is its logarithm. lower and
+// upper are the bounds of its support (they only matter for Student's ν).
+struct HyperCoord
+{
+	String name;
+	double lower = 0.0;
+	double upper = std::numeric_limits<double>::infinity();
+};
+
+// Names of the smooth standard deviations, one per penalty, in penalty order:
+//   sd(s(x))              a spline smooth (sd(s(x:a)) for level a of a by-factor)
+//   sd(te(x*z))[x]        the margin x of a tensor product smooth
+//   sd(Intercept|g)       s(g, bs=re), named as the same term of a mixed model
+//   sd(x|g)               s(g, by=x, bs=re)
+// No name contains a comma: saved analyses store the names of the
+// hyperparameters as one comma-separated list.
+static std::vector<HyperCoord> smooth_sd_coords(const std::vector<SmoothColumnRange> &ranges)
+{
+	std::vector<HyperCoord> out;
+	for (auto &sr : ranges)
+	{
+		auto text = [](const String &s) { return std::string(s.data(), s.size()); };
+		const bool tensor = sr.basis == "te" || sr.basis == "ti";
+		for (size_t m = 0; m < sr.penalties.size(); m++)
+		{
+			std::string name;
+			if (sr.basis == "re")
+			{
+				name = "sd(" + (sr.by.empty() ? std::string("Intercept") : text(sr.by)) + "|" + text(sr.variable) + ")";
+			}
+			else
+			{
+				name = std::string("sd(") + (tensor ? text(sr.basis) : std::string("s")) + "(" + text(sr.variable) + "))";
+				if (sr.penalties.size() > 1)
+					name += "[" + (m < sr.margins.size() ? text(sr.margins[m]) : std::to_string(m + 1)) + "]";
+			}
+			for (auto &ch : name) if (ch == ',') ch = tensor ? '*' : ';';
+			HyperCoord hc;
+			hc.name = String(name);
+			out.push_back(std::move(hc));
+		}
+	}
+	return out;
+}
+
+// The conditional posterior of the coefficients at one value of the
+// hyperparameters, with the (unnormalised) negative log posterior density of
+// that value.
+struct HyperPoint
+{
+	double nlp = std::numeric_limits<double>::infinity();   // −log p(φ | y) + constant
+	Eigen::VectorXd beta;       // conditional posterior mode
+	Eigen::VectorXd shift;      // skewness correction to the conditional mean (empty: none)
+	Eigen::MatrixXd vcov;       // conditional posterior covariance
+	double disp[2] = {0, 0};    // dispersion of the pointwise likelihood: σ; θ; φ; (σ, ν)
+
+	bool valid(intptr_t p) const
+	{
+		if (!std::isfinite(nlp) || beta.size() != p || vcov.rows() != p || !beta.allFinite()) return false;
+		for (intptr_t j = 0; j < p; j++)
+			if (!std::isfinite(vcov(j, j)) || vcov(j, j) < 0) return false;
+		return true;
+	}
+
+	Eigen::VectorXd mean() const { return shift.size() == beta.size() ? Eigen::VectorXd(beta + shift) : beta; }
+};
+
+// Evaluates one value of φ; without `fit`, only nlp is filled.
+using HyperEval = std::function<HyperPoint(const Eigen::VectorXd &phi, bool fit)>;
+
+// Log prior density of the coefficients β given the hyperparameters φ, up to
+// a constant that does not depend on β: the smoothing penalties and the
+// priors of the parametric coefficients. Used to correct the draws WAIC and
+// LOO are computed from (see hyper_integrate); empty for the Gaussian family,
+// whose conditional posterior is exactly Gaussian.
+using HyperBetaPrior = std::function<double(const Eigen::VectorXd &phi, const Eigen::VectorXd &beta)>;
+
+// The posterior mode of the hyperparameters and the Gaussian approximation
+// around it: Σ = H⁻¹ for the Hessian H of the negative log posterior, and
+// T = V Λ^{-1/2} (H = V Λ V'), which maps standardised coordinates z to φ.
+struct HyperMode
+{
+	Eigen::VectorXd phi;
+	double nlp = std::numeric_limits<double>::infinity();
+	Eigen::VectorXd eigenvalues;
+	Eigen::MatrixXd T, Sigma;
+};
+
+// Above this many hyperparameters only the diagonal of the Hessian is
+// computed (2d + 1 evaluations rather than 2d² + 1).
+static constexpr intptr_t HYPER_FULL_HESSIAN_MAX = 10;
+
+// The log of a hyperparameter is not allowed a Laplace standard deviation
+// above 5: beyond that a direction is flat as far as the data and the prior
+// can tell, and the standardised coordinates would span absurd values.
+static constexpr double HYPER_MIN_CURVATURE = 1.0 / 25.0;
+
+// Mode of the hyperparameter posterior from a starting point (the REML
+// estimate, which is usually close): Newton steps on finite-difference
+// derivatives, no longer than 2 in any coordinate (a factor e² on the
+// hyperparameter), until the step is a small fraction of a posterior
+// standard deviation. If they stall, or end where a curvature had to be
+// clamped (a kink where a smoothing parameter is clamped; a plateau, such as
+// Student's ν at its upper bound, where the REML estimate sits when the data
+// are Gaussian), a Nelder–Mead pass, which needs no derivatives, then Newton
+// again. The last Hessian is the one of the Gaussian approximation.
+static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorXd &)> &f, const Eigen::VectorXd &start,
+                                 double h)
+{
+	using namespace Eigen;
+	const intptr_t d = start.size();
+	HyperMode mode;
+	mode.phi = start;
+	mode.nlp = f(start);
+	if (!std::isfinite(mode.nlp))
+		throw error("Bayesian GAM: the posterior density of the hyperparameters is not finite at the REML estimate");
+
+	const bool full = d <= HYPER_FULL_HESSIAN_MAX;
+	MatrixXd H = MatrixXd::Zero(d, d);
+	VectorXd g = VectorXd::Zero(d);
+	bool clamped = false;
+	auto derivatives = [&]() {
+		const VectorXd x = mode.phi;
+		H.setZero();
+		for (intptr_t j = 0; j < d; j++)
+		{
+			VectorXd xp = x, xm = x;
+			xp[j] += h;
+			xm[j] -= h;
+			double fp = f(xp), fm = f(xm);
+			g[j] = (fp - fm) / (2.0 * h);
+			H(j, j) = (fp - 2.0 * mode.nlp + fm) / (h * h);
+		}
+		if (!full) return;
+		for (intptr_t j = 0; j < d; j++)
+		{
+			for (intptr_t k = j + 1; k < d; k++)
+			{
+				VectorXd xpp = x, xpm = x, xmp = x, xmm = x;
+				xpp[j] += h; xpp[k] += h;
+				xpm[j] += h; xpm[k] -= h;
+				xmp[j] -= h; xmp[k] += h;
+				xmm[j] -= h; xmm[k] -= h;
+				H(j, k) = H(k, j) = (f(xpp) - f(xpm) - f(xmp) + f(xmm)) / (4.0 * h * h);
+			}
+		}
+	};
+	// Gaussian approximation at the current point; false if H is unusable.
+	auto decompose = [&]() -> bool {
+		if (!H.allFinite() || !g.allFinite()) return false;
+		SelfAdjointEigenSolver<MatrixXd> es(H);
+		clamped = es.eigenvalues().minCoeff() < HYPER_MIN_CURVATURE;
+		mode.eigenvalues = es.eigenvalues().cwiseMax(HYPER_MIN_CURVATURE);
+		mode.T = es.eigenvectors() * mode.eigenvalues.cwiseSqrt().cwiseInverse().asDiagonal();
+		mode.Sigma = mode.T * mode.T.transpose();
+		return true;
+	};
+	// True once the Newton step is negligible at a point of positive
+	// curvature; derivatives and the Gaussian approximation are then those
+	// of the final point.
+	auto newton = [&]() -> bool {
+		for (int it = 0; it < 12; it++)
+		{
+			derivatives();
+			if (!decompose()) return false;
+			VectorXd step = -(mode.Sigma * g);
+			// Length of the step in posterior standard deviations.
+			if (std::sqrt(std::max(0.0, -g.dot(step))) < 0.02) return !clamped;
+			double longest = step.cwiseAbs().maxCoeff();
+			if (longest > 2.0) step *= 2.0 / longest;
+			bool moved = false;
+			for (int half = 0; half < 8 && !moved; half++, step *= 0.5)
+			{
+				VectorXd x = mode.phi + step;
+				double v = f(x);
+				if (std::isfinite(v) && v < mode.nlp)
+				{
+					mode.phi = x;
+					mode.nlp = v;
+					moved = true;
+				}
+			}
+			if (!moved) return false;
+		}
+		return false;
+	};
+
+	if (!newton())
+	{
+		auto record = [&](const VectorXd &x) -> double {
+			double v = f(x);
+			if (!std::isfinite(v)) return 1e30;
+			if (v < mode.nlp) { mode.nlp = v; mode.phi = x; }
+			return v;
+		};
+		const VectorXd x0 = mode.phi;
+		nelder_mead(record, x0, mode.nlp, 0.25, 1e-3, 1e-9, 60 * (int) d);
+		if (!newton())
+		{
+			// Keep the best point found, with the approximation around it.
+			derivatives();
+			if (!decompose())
+				throw error("Bayesian GAM: the posterior density of the hyperparameters is not finite around its mode");
+		}
+	}
+	return mode;
+}
+
+// One-dimensional density tabulated on a uniform grid, piecewise linear
+// between the nodes: the proposal of one axis in hyper_integrate.
+struct AxisDensity
+{
+	double z0 = 0, step = 1;
+	std::vector<double> pdf, cdf;   // normalised: cdf.back() == 1
+
+	// Tabulates exp(logdens(z)), where logdens(0) = 0 is the maximum, in steps
+	// of `step` on each side of 0 until the log density has dropped by `drop`
+	// (or |z| reaches zmax, or it stops being finite). False if nothing usable
+	// was found on either side.
+	bool tabulate(const std::function<double(double)> &logdens, double step_, double drop, double zmax)
+	{
+		step = step_;
+		std::vector<double> left, right;
+		for (int side = 0; side < 2; side++)
+		{
+			auto &v = side ? right : left;
+			for (double z = step; z <= zmax + 1e-9; z += step)
+			{
+				double lp = logdens(side ? z : -z);
+				if (!std::isfinite(lp)) break;
+				v.push_back(std::exp(std::min(lp, 50.0)));
+				if (lp < -drop) break;
+			}
+		}
+		if (left.empty() || right.empty()) return false;
+		pdf.assign(left.rbegin(), left.rend());
+		pdf.push_back(1.0);
+		pdf.insert(pdf.end(), right.begin(), right.end());
+		z0 = -step * (double) left.size();
+		cdf.assign(pdf.size(), 0.0);
+		for (size_t i = 1; i < pdf.size(); i++) cdf[i] = cdf[i - 1] + 0.5 * step * (pdf[i - 1] + pdf[i]);
+		const double total = cdf.back();
+		if (!(total > 0) || !std::isfinite(total)) return false;
+		for (auto &v : pdf) v /= total;
+		for (auto &v : cdf) v /= total;
+		return true;
+	}
+
+	// Inverse CDF: within a cell the density is linear, so the CDF is quadratic.
+	double quantile(double u) const
+	{
+		size_t i = (size_t) (std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin());
+		i = std::clamp<size_t>(i, 1, cdf.size() - 1) - 1;
+		const double a = pdf[i], b = pdf[i + 1], target = (u - cdf[i]) / step;
+		// a t + (b − a) t²/2 = target, t in [0, 1]
+		double t;
+		if (std::abs(b - a) < 1e-12 * (a + b))
+			t = (a > 0) ? target / a : 0.5;
+		else
+			t = (-a + std::sqrt(std::max(0.0, a * a + 2.0 * (b - a) * target))) / (b - a);
+		return z0 + step * ((double) i + std::clamp(t, 0.0, 1.0));
+	}
+
+	double density(double z) const
+	{
+		double x = (z - z0) / step;
+		if (x < 0 || x > (double) (pdf.size() - 1)) return 0.0;
+		size_t i = std::min((size_t) x, pdf.size() - 2);
+		double t = x - (double) i;
+		return pdf[i] + t * (pdf[i + 1] - pdf[i]);
+	}
+};
+
+// Number of hyperparameter values the conditional posteriors are mixed
+// over, for d hyperparameters.
+static intptr_t hyper_sample_size(intptr_t d)
+{
+	return std::min<intptr_t>(128 + 64 * d, 512);
+}
+
+// Quantile q of a weighted sample (values sorted, weights summing to 1),
+// each value standing at the middle of its own weight and the logarithm of
+// the quantile interpolated linearly in between.
+static double weighted_log_quantile(const std::vector<std::pair<double, double>> &sorted, double q)
+{
+	if (sorted.empty()) return 0.0;
+	double acc = 0, prev_mid = 0;
+	for (size_t i = 0; i < sorted.size(); i++)
+	{
+		double mid = acc + 0.5 * sorted[i].second;
+		if (mid >= q)
+		{
+			if (i == 0) return sorted[0].first;
+			double t = (mid > prev_mid) ? (q - prev_mid) / (mid - prev_mid) : 1.0;
+			return std::exp(std::log(sorted[i - 1].first) + t * (std::log(sorted[i].first) - std::log(sorted[i - 1].first)));
+		}
+		acc += sorted[i].second;
+		prev_mid = mid;
+	}
+	return sorted.back().first;
+}
+
+// Integrates the conditional posteriors of the coefficients over the
+// hyperparameter posterior and writes the Bayesian results to the model
+// (already built at the mode): the mixture posterior of β, the marginal
+// posterior of each hyperparameter, the Laplace log marginal likelihood,
+// WAIC and LOO.
+//
+// The integration rule. The mixed-model engine integrates over its variance
+// parameters with a central composite design: the mode and a few points at
+// three standard deviations from it. That is enough for fixed effects, which
+// hardly depend on the variance parameters, but not here, where β includes
+// the smooth coefficients: the conditional variance of a smooth that is
+// close to its null space grows as τ², by orders of magnitude over the
+// posterior of τ, whose logarithm is skewed with an exponential tail towards
+// zero. Against Stan, the design left the posterior SD of such coefficients
+// 5 to 40% too small (test/statistics/bayesian/test_gam.phon).
+//
+// So the conditional posteriors are mixed over N values of φ, drawn by
+// importance sampling from a proposal shaped on the posterior itself:
+//   1. In the standardised coordinates z of the Gaussian approximation
+//      (φ = φ* + T z), the log posterior is tabulated along each axis, as far
+//      as it stays within 10 of its maximum: d one-dimensional densities q_j.
+//   2. The proposal is their product, q(z) = Π_j q_j(z_j): exact if the
+//      posterior factorises along the axes, and with the right skewness and
+//      tails along each of them in any case.
+//   3. N points are drawn from q as a Latin hypercube (each q_j is cut into N
+//      slices of equal probability, used once each), which integrates the
+//      part of any integrand that is additive over the axes without sampling
+//      error. Point i gets the weight w_i ∝ p(φ_i | y) / q(z_i).
+// The rule is deterministic: the hypercube uses a fixed seed and its own
+// shuffle, so the results do not depend on the standard library.
+//
+// The same weighted sample gives the marginal posterior of each
+// hyperparameter. (The mixed-model engine integrates along one axis at a
+// time, the others following their conditional means: write_slice_hyper.
+// Here that was the less accurate of the two wherever the posterior is not
+// close to Gaussian, e.g. between the two margins of a tensor product.)
+//
+// X, y: design and response on their original scale; offset may be empty.
+static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode &mode,
+                            const std::vector<HyperCoord> &coords, intptr_t n_parametric,
+                            const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::Ref<const Eigen::VectorXd> &y,
+                            const Array<double> &offset, const PriorSpec &priors,
+                            const HyperBetaPrior &beta_prior = nullptr)
+{
+	using namespace Eigen;
+	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
+	const intptr_t N = hyper_sample_size(d);
+
+	// ── Proposal: one tabulated density per axis ─────────────────
+	std::vector<AxisDensity> axes((size_t) d);
+	for (intptr_t j = 0; j < d; j++)
+	{
+		auto logdens = [&](double z) { return mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp; };
+		if (!axes[j].tabulate(logdens, 0.25, 10.0, 15.0))
+		{
+			// Unusable slice: fall back on the Gaussian approximation.
+			axes[j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
+		}
+	}
+
+	// ── Latin hypercube sample ───────────────────────────────────
+	std::vector<VectorXd> zs((size_t) N, VectorXd::Zero(d));
+	{
+		std::mt19937 rng(20261206u);
+		std::vector<intptr_t> perm((size_t) N);
+		for (intptr_t j = 0; j < d; j++)
+		{
+			std::iota(perm.begin(), perm.end(), 0);
+			for (intptr_t i = N - 1; i > 0; i--) std::swap(perm[i], perm[(intptr_t) (rng() % (uint32_t) (i + 1))]);
+			for (intptr_t i = 0; i < N; i++) zs[i][j] = axes[j].quantile(((double) perm[i] + 0.5) / (double) N);
+		}
+	}
+
+	std::vector<HyperPoint> pts((size_t) N);
+	std::vector<VectorXd> phis((size_t) N);
+	std::vector<double> log_w((size_t) N, -std::numeric_limits<double>::infinity());
+	double max_log_w = -std::numeric_limits<double>::infinity();
+	for (intptr_t k = 0; k < N; k++)
+	{
+		phis[k] = mode.phi + mode.T * zs[k];
+		pts[k] = eval(phis[k], true);
+		double q = 1.0;
+		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(zs[k][j]);
+		if (!pts[k].valid(p) || !(q > 0)) continue;
+		log_w[k] = -(pts[k].nlp - mode.nlp) - std::log(q);
+		max_log_w = std::max(max_log_w, log_w[k]);
+	}
+	if (!std::isfinite(max_log_w))
+		throw error("Bayesian GAM: the model could not be evaluated around the posterior mode of its hyperparameters");
+
+	std::vector<double> w((size_t) N, 0.0);
+	double sum_w = 0;
+	for (intptr_t k = 0; k < N; k++)
+	{
+		if (std::isfinite(log_w[k])) w[k] = std::exp(log_w[k] - max_log_w);
+		sum_w += w[k];
+	}
+	for (auto &v : w) v /= sum_w;
+
+	// ── Mixture posterior of β ───────────────────────────────────
+	//   E[β] = Σ_k w_k β_k,   Var[β] = Σ_k w_k [Σ_k + (β_k − E[β])(β_k − E[β])']
+	std::vector<VectorXd> means((size_t) N);
+	VectorXd mix_mean = VectorXd::Zero(p);
+	for (intptr_t k = 0; k < N; k++)
+	{
+		if (w[k] <= 0) continue;
+		means[k] = pts[k].mean();
+		mix_mean += w[k] * means[k];
+	}
+	MatrixXd mix_var = MatrixXd::Zero(p, p);
+	for (intptr_t k = 0; k < N; k++)
+	{
+		if (w[k] <= 0) continue;
+		VectorXd diff = means[k] - mix_mean;
+		mix_var += w[k] * (pts[k].vcov + diff * diff.transpose());
+	}
+
+	boost::math::normal_distribution<double> normal;
+
+	auto mix_cdf = [&](intptr_t j, double x) -> double {
+		double cdf = 0;
+		for (intptr_t k = 0; k < N; k++)
+		{
+			if (w[k] <= 0) continue;
+			double sd_k = std::sqrt(std::max(pts[k].vcov(j, j), 1e-20));
+			cdf += w[k] * boost::math::cdf(normal, (x - means[k][j]) / sd_k);
+		}
+		return cdf;
+	};
+	auto mix_quantile = [&](intptr_t j, double q) -> double {
+		double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
+		double lo = mix_mean[j] - 10.0 * sd_j, hi = mix_mean[j] + 10.0 * sd_j;
+		for (int it = 0; it < 60; it++)
+		{
+			double mid = 0.5 * (lo + hi);
+			(mix_cdf(j, mid) < q ? lo : hi) = mid;
+		}
+		return 0.5 * (lo + hi);
+	};
+
+	// The summary arrays cover the parametric coefficients, as their
+	// consumers expect; beta, se and vcov cover all of them. On entry
+	// model.beta is the conditional mode at the mode of the hyperparameters.
+	const intptr_t p_par = std::min(n_parametric, p);
+	model.posterior_mean = Array<double>(p_par, 0.0);
+	model.posterior_mode = Array<double>(p_par, 0.0);
+	model.posterior_median = Array<double>(p_par, 0.0);
+	model.posterior_sd = Array<double>(p_par, 0.0);
+	model.ci_lower = Array<double>(p_par, 0.0);
+	model.ci_upper = Array<double>(p_par, 0.0);
+	model.pd = Array<double>(p_par, 0.0);
+	for (intptr_t j = 0; j < p_par; j++)
+	{
+		model.posterior_mode[j] = model.beta[j];
+		model.posterior_mean[j] = mix_mean[j];
+		model.posterior_sd[j] = std::sqrt(std::max(mix_var(j, j), 0.0));
+		model.ci_lower[j] = mix_quantile(j, 0.025);
+		model.ci_upper[j] = mix_quantile(j, 0.975);
+		model.posterior_median[j] = mix_quantile(j, 0.5);
+		double p_positive = 1.0 - mix_cdf(j, 0.0);
+		model.pd[j] = std::clamp((mix_mean[j] >= 0) ? p_positive : 1.0 - p_positive, 0.0, 1.0);
+	}
+	for (intptr_t j = 0; j < p; j++)
+	{
+		model.beta[j] = mix_mean[j];
+		model.se[j] = std::sqrt(std::max(mix_var(j, j), 0.0));
+		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
+		// p-values are not meaningful in a Bayesian context.
+		model.p[j] = std::numeric_limits<double>::quiet_NaN();
+	}
+	store_vcov(model, mix_var);
+
+	// ── Marginal posterior of each hyperparameter ────────────────
+	//
+	// From the weighted sample: mean and SD of the hyperparameter itself
+	// (not of its logarithm), and an equal-tailed 95% interval.
+	double sum_w2 = 0;
+	for (double v : w) sum_w2 += v * v;
+	const double ess = 1.0 / sum_w2;
+	model.hyper_names = Array<String>(d, String());
+	model.hyper_posterior_mean = Array<double>(d, 0.0);
+	model.hyper_posterior_sd = Array<double>(d, 0.0);
+	model.hyper_ci_lower = Array<double>(d, 0.0);
+	model.hyper_ci_upper = Array<double>(d, 0.0);
+	for (intptr_t c = 0; c < d; c++)
+	{
+		const HyperCoord &hc = coords[(size_t) c];
+		std::vector<std::pair<double, double>> xs;
+		double m1 = 0, m2 = 0;
+		for (intptr_t k = 0; k < N; k++)
+		{
+			if (w[k] <= 0) continue;
+			double v = std::clamp(std::exp(phis[k][c]), hc.lower, hc.upper);
+			xs.emplace_back(v, w[k]);
+			m1 += w[k] * v;
+			m2 += w[k] * v * v;
+		}
+		std::sort(xs.begin(), xs.end());
+		model.hyper_names[c] = hc.name;
+		model.hyper_posterior_mean[c] = m1;
+		model.hyper_posterior_sd[c] = std::sqrt(std::max(m2 - m1 * m1, 0.0));
+		model.hyper_ci_lower[c] = weighted_log_quantile(xs, 0.025);
+		model.hyper_ci_upper[c] = weighted_log_quantile(xs, 0.975);
+	}
+
+	// A few dominant weights mean the proposal missed the shape of the
+	// posterior (a strongly curved ridge, for instance): say so.
+	if (ess < 0.15 * (double) N)
+	{
+		String warn = String::format(
+			"The posterior of the hyperparameters was hard to integrate (effective sample size %.0f of %ld): "
+			"credible intervals are less accurate than usual.", ess, (long) N);
+		if (!model.fit_warning.empty())
+		{
+			String both = model.fit_warning;
+			both.append(String("\n"));
+			both.append(warn);
+			warn = both;
+		}
+		model.fit_warning = warn;
+	}
+
+	// ── Diagnostic dump (set the environment variable PHON_DIAG_HYPER=1) ──
+	{
+		static const bool diag_on = []() {
+			const char *e = std::getenv("PHON_DIAG_HYPER");
+			return e && e[0] && e[0] != '0';
+		}();
+		if (diag_on)
+		{
+			std::fprintf(stderr, "\n=== PHON_DIAG_HYPER: d=%ld N=%ld effective sample size=%.1f ===\n",
+			             (long) d, (long) N, ess);
+			std::fprintf(stderr, "curvatures (eigenvalues of H, clamped):");
+			for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.4g", mode.eigenvalues[j]);
+			std::fprintf(stderr, "\naxis ranges in z:");
+			for (intptr_t j = 0; j < d; j++)
+				std::fprintf(stderr, " [%.2f, %.2f]", axes[j].z0, axes[j].z0 + axes[j].step * (double) (axes[j].pdf.size() - 1));
+			std::fprintf(stderr, "\n%-34s %10s %10s | %10s %10s %10s %10s\n", "hyperparameter", "mode", "Laplace sd",
+			             "mean", "sd", "2.5%", "97.5%");
+			for (intptr_t c = 0; c < d; c++)
+			{
+				std::fprintf(stderr, "%-34s %10.4f %10.4f | %10.4f %10.4f %10.4f %10.4f\n",
+				             std::string(coords[(size_t) c].name.data(), coords[(size_t) c].name.size()).c_str(),
+				             std::exp(mode.phi[c]), std::sqrt(mode.Sigma(c, c)),
+				             model.hyper_posterior_mean[c], model.hyper_posterior_sd[c], model.hyper_ci_lower[c],
+				             model.hyper_ci_upper[c]);
+			}
+			std::fprintf(stderr, "=== end PHON_DIAG_HYPER ===\n\n");
+		}
+	}
+
+	// ── Laplace log marginal likelihood ──────────────────────────
+	//   log p(y) ≈ −f(φ*) + (d/2) log 2π − ½ log|H|
+	model.log_marginal = -mode.nlp + 0.5 * (double) d * std::log(2.0 * M_PI)
+	                     - 0.5 * mode.eigenvalues.array().log().sum();
+
+	// ── WAIC and LOO ─────────────────────────────────────────────
+	//
+	// S draws from the mixture: each component gets its share of the draws
+	// (largest remainders), with its own dispersion, so that the
+	// hyperparameter uncertainty reaches the pointwise likelihoods.
+	//
+	// Outside the Gaussian family the components are Gaussian approximations
+	// of conditional posteriors that are not Gaussian, and the pointwise
+	// log-likelihoods are sensitive to their tails: on a small binomial
+	// sample, components with little smoothing put draws where the fit
+	// separates the data, which inflates p_WAIC (22 against Stan's 13 on the
+	// 83 observations of the kyphosis data). So each component draws four
+	// candidates per draw it is owed and resamples them with importance
+	// weights target / proposal (sampling-importance-resampling, with a
+	// systematic resampler), where the target is the conditional posterior
+	// itself, likelihood × prior of β, which the candidates' log-likelihoods
+	// give for free.
+	{
+		constexpr int S = 1000;
+		constexpr unsigned int SEED = 12345;
+		constexpr int OVERSAMPLING = 4;
+		std::vector<int> share((size_t) N, 0);
+		{
+			std::vector<std::pair<double, intptr_t>> rem;
+			int given = 0;
+			for (intptr_t k = 0; k < N; k++)
+			{
+				double exact = w[k] * S;
+				share[k] = (int) std::floor(exact);
+				given += share[k];
+				rem.emplace_back(exact - share[k], k);
+			}
+			std::sort(rem.begin(), rem.end(), [](auto &a, auto &b) { return a.first > b.first; });
+			for (size_t i = 0; given < S && i < rem.size(); i++, given++) share[rem[i].second]++;
+		}
+
+		Family fam = Family::from_name(model.family);
+		const bool has_off = !offset.empty();
+		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
+		const bool resample = (bool) beta_prior;
+		std::vector<double> loglik_matrix((size_t) n * S);
+		std::mt19937 rng(SEED);
+		std::normal_distribution<double> std_normal(0.0, 1.0);
+		bool ok = true;
+		int s = 0;
+		for (intptr_t k = 0; k < N && ok; k++)
+		{
+			if (share[k] == 0) continue;
+			LLT<MatrixXd> chol(pts[k].vcov);
+			if (chol.info() != Eigen::Success) { ok = false; break; }
+			const int M = resample ? OVERSAMPLING * share[k] : share[k];
+			MatrixXd cand_ll(n, M);          // pointwise log-likelihoods of the candidates
+			VectorXd log_ratio = VectorXd::Zero(M);
+			for (int c = 0; c < M; c++)
+			{
+				VectorXd zd(p);
+				for (intptr_t j = 0; j < p; j++) zd[j] = std_normal(rng);
+				VectorXd beta_c = means[k] + chol.matrixL() * zd;
+				VectorXd eta = X * beta_c;
+				if (has_off) eta += off;
+				VectorXd mu = fam.linkinv(eta);
+				for (intptr_t i = 0; i < n; i++)
+					cand_ll(i, c) = pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
+				// log target − log proposal: the proposal is N(mean_k, Σ_k), of
+				// log density −½‖z‖² + constant.
+				if (resample) log_ratio[c] = cand_ll.col(c).sum() + beta_prior(phis[k], beta_c) + 0.5 * zd.squaredNorm();
+			}
+			std::vector<int> pick((size_t) share[k]);
+			if (resample)
+			{
+				VectorXd wc = (log_ratio.array() - log_ratio.maxCoeff()).exp();
+				if (!wc.allFinite() || !(wc.sum() > 0)) wc.setOnes();
+				wc /= wc.sum();
+				// Systematic resampling: share[k] evenly spaced positions on the cumulative weights.
+				double acc = wc[0];
+				int c = 0;
+				for (int r = 0; r < share[k]; r++)
+				{
+					double u = ((double) r + 0.5) / (double) share[k];
+					while (acc < u && c < M - 1) acc += wc[++c];
+					pick[(size_t) r] = c;
+				}
+			}
+			else
+			{
+				std::iota(pick.begin(), pick.end(), 0);
+			}
+			for (int r = 0; r < share[k]; r++, s++)
+				for (intptr_t i = 0; i < n; i++)
+					loglik_matrix[(size_t) i * S + s] = cand_ll(i, pick[(size_t) r]);
+		}
+		if (ok && s == S)
+		{
+			compute_waic_from_loglik(model, loglik_matrix, n, S);
+			compute_loo_from_loglik(model, loglik_matrix, n, S);
+		}
+	}
+
+	model.estimation = Estimation::Bayesian;
+	model.priors = priors;
+}
+
+
 // Evaluate GCV score for a given smoothing parameter λ.
 // Returns {gcv_score, edf, rss} for the penalized OLS:
 //   β̂(λ) = (X'X + λS)⁻¹ X'y
@@ -2006,13 +2809,24 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const Array<double> &offset,
                    bool reml,
                    double ar_rho,
-                   const std::vector<intptr_t> &ar_starts)
+                   const std::vector<intptr_t> &ar_starts,
+                   const PriorSpec *priors,
+                   const Array<String> *coef_names)
 {
 	using namespace Eigen;
 
 	validate_inputs(y, X);
 	if (!(std::abs(ar_rho) < 1.0))
 		throw error("The AR(1) coefficient rho must lie strictly between -1 and 1 (got %)", ar_rho);
+
+	// A Bayesian fit starts from the REML estimate of the smoothing
+	// parameters: REML is their marginal likelihood (see "Bayesian GAMs").
+	const bool bayes = priors != nullptr;
+	if (bayes)
+	{
+		if (ar_rho != 0.0) throw error("AR(1) residuals are not available for Bayesian models");
+		reml = true;
+	}
 
 	intptr_t n = y.size();
 	intptr_t p = X.ncol();
@@ -2271,15 +3085,100 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	} // end if (!gcv_overridden)
 
+	// ── Bayesian fit: posterior mode of the hyperparameters ──────
+	//
+	// The hyperparameters are the standard deviation τ_m = c_m σ / √λ_m of
+	// each penalty's smooth and the residual standard deviation σ, with
+	// coordinates φ = (log τ_1, ..., log τ_K, log σ) (see "Bayesian GAMs").
+	// With σ a hyperparameter in its own right (not profiled out) and the
+	// priors N(μ_j, s_j²) of the parametric coefficients as P extra rows of
+	// the least-squares problem (stacked_qr), the marginal likelihood of
+	// the data is exact:
+	//   −log p(y | λ, σ) = ½(n − M) log 2π + (n − p + r) log σ + D/(2σ²)
+	//                      + ½ log|H| − ½ log|S_λ|₊ + Σ_j log s_j
+	//   D = min_β ‖y − Xβ‖² + β'S_λβ + σ² Σ_j ((β_j − μ_j)/s_j)²
+	//   H = X'X + S_λ + σ² diag(1/s_j²),  r = rank(S_λ),  M = p − r − P
+	// (the REML criterion above is this expression at s_j = ∞, minimised
+	// over σ), and β | y, λ, σ ~ N(β̂, σ² H⁻¹) with β̂ the minimiser.
+	PriorRows prior_rows;
+	std::vector<double> ref_sd;
+	HyperEval hyper_eval;
+	HyperMode hyper_mode;
+	double sigma_mode = 0;
+	if (bayes)
+	{
+		prior_rows = make_prior_rows(*priors, coef_names, n_parametric);
+		ref_sd = penalty_reference_sd(Xm, pen, smooth_ranges);
+		const double M0 = (double) (p - pen.rank - prior_rows.size());
+
+		hyper_eval = [&, M0](const VectorXd &phi, bool fit) -> HyperPoint {
+			HyperPoint pt;
+			const double log_sigma = phi[K], sigma = std::exp(log_sigma);
+			if (!(sigma > 0) || !std::isfinite(sigma)) return pt;
+			std::vector<double> ll(K);
+			for (intptr_t m = 0; m < K; m++)
+				ll[m] = std::clamp(2.0 * (std::log(ref_sd[m]) + log_sigma - phi[m]) / M_LN10,
+				                   LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+			HouseholderQR<MatrixXd> qr;
+			VectorXd t;
+			if (!stacked_qr(R0, pen, ll, qr, &f0, &t, &prior_rows, sigma)) return pt;
+			double ldH = stacked_log_det(qr, p);
+			double ldS = pen.log_pdet(ll);
+			if (!std::isfinite(ldH) || !std::isfinite(ldS)) return pt;
+			double D = r0 + t.tail(t.size() - p).squaredNorm();
+			double nll = 0.5 * ((double) n - M0) * std::log(2.0 * M_PI)
+			             + (double) (n - p + pen.rank) * log_sigma + 0.5 * D / (sigma * sigma)
+			             + 0.5 * ldH - 0.5 * ldS + prior_rows.log_sd_sum;
+			// Priors, on the log scale of each hyperparameter (hence the Jacobians).
+			double lp = priors->residual.log_density(sigma) + log_sigma;
+			for (intptr_t m = 0; m < K; m++)
+				lp += priors->variance_components.log_density(std::exp(phi[m])) + phi[m];
+			pt.nlp = nll - lp;
+			if (fit && std::isfinite(pt.nlp))
+			{
+				MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
+				MatrixXd Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+				pt.beta = Rt_inv * t.head(p);
+				pt.vcov = (sigma * sigma) * (Rt_inv * Rt_inv.transpose());
+				pt.disp[0] = sigma;
+			}
+			return pt;
+		};
+
+		// Start from the REML estimate (σ̂² = D/(n − M_p) at the selected λ).
+		VectorXd start(K + 1);
+		{
+			VectorXd z;
+			factor(log_lambda, z);
+			double sigma2 = (n_minus_Mp > 0) ? (r0 + z.tail(qr_rows - p).squaredNorm()) / n_minus_Mp : 0.0;
+			if (!(sigma2 > 0)) sigma2 = 1e-10;
+			start[K] = 0.5 * std::log(sigma2);
+			for (intptr_t m = 0; m < K; m++)
+				start[m] = std::log(ref_sd[m]) + start[K] - 0.5 * M_LN10 * log_lambda[m];
+		}
+		hyper_mode = hyper_find_mode([&](const VectorXd &phi) { return hyper_eval(phi, false).nlp; }, start, 0.02);
+		sigma_mode = std::exp(hyper_mode.phi[K]);
+		for (intptr_t m = 0; m < K; m++)
+			log_lambda[m] = std::clamp(2.0 * (std::log(ref_sd[m]) + hyper_mode.phi[K] - hyper_mode.phi[m]) / M_LN10,
+			                           LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+	}
+
 	// ── Final fit at converged λ values ──────────────────────────
 
 	// From the same QR factor as the criterion: R̃'R̃ = X'X + S_λ, so
 	// β̂ = R̃⁻¹ z, (X'X + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ, without solving the normal
 	// equations (ill-conditioned when a λ is very large, see `score`).
+	// A Bayesian fit is reported at the posterior mode of its
+	// hyperparameters, with the priors of the parametric coefficients in the
+	// factor; the integration over the hyperparameters comes last.
 	MatrixXd S_final = build_S(log_lambda);
 	if (qr_rows < p) throw error("Penalized regression: fewer observations and penalty rows than coefficients");
 	VectorXd z_final;
-	HouseholderQR<MatrixXd> qr_final = factor(log_lambda, z_final);
+	HouseholderQR<MatrixXd> qr_final;
+	if (bayes)
+		stacked_qr(R0, pen, log_lambda, qr_final, &f0, &z_final, &prior_rows, sigma_mode);
+	else
+		qr_final = factor(log_lambda, z_final);
 	MatrixXd Rt_final = qr_final.matrixQR().topRows(p).triangularView<Upper>();
 	MatrixXd Rt_inv = Rt_final.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
 	VectorXd beta_vec = Rt_inv * z_final.head(p);
@@ -2287,7 +3186,9 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// log-likelihood and the criterion use; raw_rss is on the original scale.
 	double rss = (yw - Xw * beta_vec).squaredNorm();
 	double raw_rss = (ym_work - Xm * beta_vec).squaredNorm();
-	double final_score = score(log_lambda);
+	// Not reported for a Bayesian fit, whose λ does not minimise it: the
+	// matching quantity there is the log marginal likelihood.
+	double final_score = bayes ? std::numeric_limits<double>::quiet_NaN() : score(log_lambda);
 
 	// EDF and influence matrix: A = (X'X + S_final)⁻¹ X'X
 	MatrixXd Minv = Rt_inv * Rt_inv.transpose();
@@ -2303,6 +3204,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// (RSS + β̂'S_λβ̂)/(n − M_p), as mgcv's sig2 for method = "REML".
 	double sigma2 = reml ? (rss + beta_vec.dot(S_final * beta_vec)) / n_minus_Mp
 	                     : rss / ((double)n - edf_total);
+	if (bayes) sigma2 = sigma_mode * sigma_mode;
 	if (sigma2 <= 0) sigma2 = 1e-10;
 	MatrixXd Vb = sigma2 * Minv;
 
@@ -2404,6 +3306,16 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	model.niter = 0;
 	model.method = reml ? Method::REML : Method::ML;
 
+	// ── Bayesian fit: integration over the hyperparameters ───────
+	if (bayes)
+	{
+		std::vector<HyperCoord> coords = smooth_sd_coords(smooth_ranges);
+		HyperCoord residual;
+		residual.name = "sd(residual)";
+		coords.push_back(residual);
+		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors);
+	}
+
 	return model;
 }
 
@@ -2495,7 +3407,9 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     FittingCallback progress,
                     int max_iter,
                     const Array<double> &offset,
-                    bool reml_requested)
+                    bool reml_requested,
+                    const PriorSpec *priors,
+                    const Array<String> *coef_names)
 {
 	using namespace Eigen;
 
@@ -2591,7 +3505,16 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	// families (log θ; log φ; log σ and log ν) are REML coordinates too and
 	// are estimated jointly with λ, as mgcv does.
 	const bool extended = fam.name == "negbin" || fam.name == "beta" || fam.name == "student";
-	const bool reml = reml_requested || extended;
+	// A Bayesian fit starts from the REML estimate of the smoothing
+	// parameters, with the priors of the parametric coefficients in the
+	// penalized likelihood from the start (see "Bayesian GAMs").
+	const bool bayes = priors != nullptr;
+	PriorRows prior_rows;
+	if (bayes) prior_rows = make_prior_rows(*priors, coef_names, n_parametric);
+	const PriorRows *pr = bayes ? &prior_rows : nullptr;
+	// Dimension of the space with a flat prior.
+	const double M_flat = M_p - (double) prior_rows.size();
+	const bool reml = reml_requested || extended || bayes;
 	if (!reml && fam.name != "poisson" && fam.name != "binomial")
 		throw error("Smoothing-parameter selection is not defined for the '%' family", fam.name);
 
@@ -2635,18 +3558,22 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	// ── P-IRLS at fixed λ (and θ) ────────────────────────────────
 
-	const double pirls_tol = extended ? 1e-11 : 1e-7;
-	const int pirls_max_iter = extended ? std::max(max_iter, 200) : max_iter;
+	// A Bayesian fit differentiates the criterion numerically, so it needs
+	// it as accurately as the extended families do.
+	const double pirls_tol = (extended || bayes) ? 1e-11 : 1e-7;
+	const int pirls_max_iter = (extended || bayes) ? std::max(max_iter, 200) : max_iter;
 
 	struct PirlsFit
 	{
 		VectorXd beta, eta, mu;
+		MatrixXd cov;   // (X'W_obs X + S_λ + prior precision)⁻¹, on request (want_cov)
 		double ll = -std::numeric_limits<double>::infinity();
 		double score = std::numeric_limits<double>::infinity();
 		bool converged = false;
 		int iter = 0;
 	};
 
+	bool want_cov = false;
 	auto pirls = [&](const Family &F, const std::vector<double> &ll_lambda, const VectorXd &eta0,
 	                 const VectorXd &mu0, const VectorXd &beta0, bool have_beta0) -> PirlsFit
 	{
@@ -2672,7 +3599,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			VectorXd fw, tw;
 			weighted_qr(Xm, sw, &z, Rw, &fw);
 			HouseholderQR<MatrixXd> qr;
-			if (!stacked_qr(Rw, pen, ll_lambda, qr, &fw, &tw)) return f;
+			if (!stacked_qr(Rw, pen, ll_lambda, qr, &fw, &tw, pr)) return f;
 			VectorXd beta_new = qr.matrixQR().topRows(p).triangularView<Upper>().solve(tw.head(p));
 
 			// Step halving (as in mgcv's gam.fit3): back off towards the
@@ -2684,7 +3611,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 				eta_new = Xm * beta_new;
 				mu_new = F.linkinv(full_eta(eta_new));
 				dev_new = -2.0 * F.loglik(ym, mu_new);
-				pdev_new = dev_new + beta_new.dot(Sl * beta_new);
+				pdev_new = dev_new + beta_new.dot(Sl * beta_new) + (pr ? pr->quad(beta_new) : 0.0);
 				bool bad = !std::isfinite(pdev_new) ||
 				           (have_beta && pdev_new > pdev_prev + 1e-7 * (0.1 + std::abs(pdev_prev)));
 				if (!bad || !have_beta) break;
@@ -2732,28 +3659,46 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 				MatrixXd Ro;
 				weighted_qr(Xm, VectorXd(wp.cwiseSqrt()), nullptr, Ro);
 				HouseholderQR<MatrixXd> qr;
-				if (stacked_qr(Ro, pen, ll_lambda, qr))
+				if (stacked_qr(Ro, pen, ll_lambda, qr, nullptr, nullptr, pr))
 				{
 					ldH = stacked_log_det(qr, p);
 					std::vector<intptr_t> neg;
 					for (intptr_t i = 0; i < n; i++) if (dv.w_obs[i] < 0) neg.push_back(i);
+					MatrixXd Rt, G;
+					if (std::isfinite(ldH) && (want_cov || !neg.empty()))
+						Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
 					if (std::isfinite(ldH) && !neg.empty())
 					{
 						MatrixXd Xn((intptr_t) neg.size(), p);
 						for (size_t k = 0; k < neg.size(); k++)
 							Xn.row((intptr_t) k) = std::sqrt(-dv.w_obs[neg[k]]) * Xm.row(neg[k]);
-						MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
 						MatrixXd C = Rt.triangularView<Upper>().transpose().solve(Xn.transpose());
-						MatrixXd G = MatrixXd::Identity(p, p) - C * C.transpose();
-						ldH += log_det_spd(0.5 * (G + G.transpose()));
+						G = MatrixXd::Identity(p, p) - C * C.transpose();
+						G = 0.5 * (G + G.transpose()).eval();
+						ldH += log_det_spd(G);
+					}
+					if (want_cov && std::isfinite(ldH))
+					{
+						// H⁻¹ = R̃⁻¹R̃⁻ᵀ, or R̃⁻¹ (I − CC')⁻¹ R̃⁻ᵀ with negative weights.
+						MatrixXd Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+						if (neg.empty())
+							f.cov = Rt_inv * Rt_inv.transpose();
+						else
+							f.cov = Rt_inv * G.llt().solve(MatrixXd(Rt_inv.transpose()));
 					}
 				}
 			}
 			if (!std::isfinite(ldH)) return f;   // not a maximum: score stays +inf
 			double ldS = pen.log_pdet(ll_lambda);
 			if (!std::isfinite(ldS)) return f;
+			// With priors N(μ_j, s_j²) on the parametric coefficients (a
+			// Bayesian fit), the same Laplace approximation of the marginal
+			// likelihood has their precision in H (through stacked_qr) and
+			//   + ½ Σ_j ((β̂_j − μ_j)/s_j)² + Σ_j log s_j,
+			// and the flat-prior dimension M_p loses one per prior.
 			f.score = -f.ll + 0.5 * f.beta.dot(Sl * f.beta) + 0.5 * ldH
-			          - 0.5 * ldS - 0.5 * M_p * std::log(2.0 * M_PI);
+			          - 0.5 * ldS - 0.5 * M_flat * std::log(2.0 * M_PI);
+			if (pr) f.score += 0.5 * pr->quad(f.beta) + pr->log_sd_sum;
 		}
 		else
 		{
@@ -2924,6 +3869,98 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	if (progress) progress(total_steps, total_steps);
 
+	// ── Bayesian fit: posterior mode of the hyperparameters ──────
+	//
+	// The hyperparameters are the standard deviation τ_m = c_m / √λ_m of
+	// each penalty's smooth and the family's extra parameters, with
+	// coordinates φ = (log τ_1, ..., log τ_K, log θ...) (see "Bayesian
+	// GAMs"). Their negative log posterior is the REML criterion above (the
+	// Laplace approximation of −log p(y | λ, θ), here with the priors of the
+	// parametric coefficients) minus their log priors, and
+	// β | y, λ, θ ≈ N(β̂, H⁻¹), with H the observed information plus the
+	// prior precisions, and a skewness correction to the mean.
+	std::vector<double> ref_sd;
+	HyperEval hyper_eval;
+	HyperMode hyper_mode;
+	PirlsFit anchor;   // the fit every evaluation is warm-started from
+	if (bayes)
+	{
+		if (!have_best)
+			throw error("Bayesian GAM: the penalized fit failed for every smoothing parameter tried");
+		ref_sd = penalty_reference_sd(Xm, pen, smooth_ranges);
+		anchor = best;
+
+		hyper_eval = [&](const VectorXd &phi, bool fit) -> HyperPoint {
+			HyperPoint pt;
+			std::vector<double> ll(K), lt(n_theta);
+			double lp = 0;
+			for (intptr_t m = 0; m < K; m++)
+			{
+				ll[m] = std::clamp(2.0 * (std::log(ref_sd[m]) - phi[m]) / M_LN10, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+				lp += priors->variance_components.log_density(std::exp(phi[m])) + phi[m];
+			}
+			for (intptr_t j = 0; j < n_theta; j++) lt[j] = phi[K + j];
+			Family F = make_family(lt);
+			// Priors of the extra parameters, with the Jacobian of the log.
+			// Student t: σ takes the residual prior, as in the mixed-model
+			// engine, and ν is clamped to its support as there.
+			if (fam.name == "negbin") lp += priors->negbin_theta.log_density(F.theta) + lt[0];
+			if (fam.name == "beta") lp += priors->beta_phi.log_density(F.phi) + lt[0];
+			if (fam.name == "student")
+			{
+				lp += priors->residual.log_density(F.sigma) + lt[0];
+				lp += log_density(priors->student_nu, F.nu) + std::log(F.nu);
+			}
+			if (!std::isfinite(lp)) return pt;
+
+			want_cov = fit;
+			PirlsFit f = pirls(F, ll, anchor.eta, anchor.mu, anchor.beta, true);
+			want_cov = false;
+			if (!std::isfinite(f.score)) return pt;
+			pt.nlp = f.score - lp;
+			if (fit)
+			{
+				pt.beta = f.beta;
+				pt.vcov = f.cov;
+				if (fam.name == "negbin") pt.disp[0] = F.theta;
+				if (fam.name == "beta") pt.disp[0] = F.phi;
+				if (fam.name == "student") { pt.disp[0] = F.sigma; pt.disp[1] = F.nu; }
+				// Simplified Laplace correction (Rue, Martino & Chopin 2009,
+				// §3.2.2; Tierney & Kadane 1986), as bayesian_adjust applies
+				// to a GLM: the conditional posterior is skewed, and to
+				// first order its mean is the mode plus
+				//   δ = ½ Σ_i ℓ'''(η̂_i) (Σ x_i) (x_i'Σ x_i).
+				if (F.loglik_d3 && pt.vcov.rows() == p)
+				{
+					VectorXd ell3 = F.loglik_d3(ym, f.mu, full_eta(f.eta));
+					MatrixXd A = Xm * pt.vcov;
+					VectorXd var_eta = A.cwiseProduct(Xm).rowwise().sum();
+					VectorXd delta = A.transpose() * (0.5 * ell3.cwiseProduct(var_eta));
+					if (delta.allFinite()) pt.shift = delta;
+				}
+			}
+			return pt;
+		};
+
+		VectorXd start(K + n_theta);
+		for (intptr_t m = 0; m < K; m++) start[m] = std::log(ref_sd[m]) - 0.5 * M_LN10 * log_lambda[m];
+		for (intptr_t j = 0; j < n_theta; j++) start[K + j] = log_theta[j];
+		// The REML search leaves log ν free beyond its bounds, where nothing
+		// changes any more: start inside them.
+		if (fam.name == "student") start[K + 1] = std::clamp(start[K + 1], std::log(NU_MIN), std::log(NU_MAX));
+		hyper_mode = hyper_find_mode([&](const VectorXd &phi) { return hyper_eval(phi, false).nlp; }, start, 0.02);
+
+		// The model is reported at the mode.
+		for (intptr_t m = 0; m < K; m++)
+			log_lambda[m] = std::clamp(2.0 * (std::log(ref_sd[m]) - hyper_mode.phi[m]) / M_LN10,
+			                           LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+		for (intptr_t j = 0; j < n_theta; j++) log_theta[j] = hyper_mode.phi[K + j];
+		fam_cur = make_family(log_theta);
+		best = pirls(fam_cur, log_lambda, anchor.eta, anchor.mu, anchor.beta, true);
+		have_best = std::isfinite(best.score);
+		if (have_best) anchor = best;
+	}
+
 	// Final fit at the selected λ (and θ), warm-started from the best
 	// candidate, so the reported β, μ, convergence flag and iteration count
 	// are those of a complete P-IRLS run at exactly these values.
@@ -2957,7 +3994,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		MatrixXd Rw;
 		weighted_qr(Xm, VectorXd(dv.w_exp.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
 		HouseholderQR<MatrixXd> qr;
-		if (stacked_qr(Rw, pen, log_lambda, qr))
+		if (stacked_qr(Rw, pen, log_lambda, qr, nullptr, nullptr, pr))
 		{
 			MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
 			MatrixXd Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
@@ -2965,7 +4002,10 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		}
 		else
 		{
-			Minv = (XtWX + S_lambda).ldlt().solve(MatrixXd::Identity(p, p));
+			MatrixXd M = XtWX + S_lambda;
+			for (intptr_t i = 0; i < prior_rows.size(); i++)
+				M(prior_rows.col[(size_t) i], prior_rows.col[(size_t) i]) += prior_rows.w[(size_t) i] * prior_rows.w[(size_t) i];
+			Minv = M.ldlt().solve(MatrixXd::Identity(p, p));
 		}
 	}
 	MatrixXd Minv_XtWX = Minv * XtWX;
@@ -3050,12 +4090,49 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	// place of the deviance, so it differs from mgcv's by a constant (the
 	// saturated log-likelihood), which does not move the minimum but would
 	// make the value misleading to compare.
-	if (reml) model.smoothing_score = final_fit.score;
+	// Nor for a Bayesian fit, whose λ does not minimise it (see penalized_lm).
+	if (reml && !bayes) model.smoothing_score = final_fit.score;
 
 	// One log10(λ) per penalty, in smooth_ranges order (as penalized_lm).
 	model.smooth_log_lambda = Array<double>(K, 0.0);
 	for (intptr_t j = 0; j < K; j++) {
 		model.smooth_log_lambda[j] = log_lambda[j];
+	}
+
+	// ── Bayesian fit: integration over the hyperparameters ───────
+	if (bayes)
+	{
+		std::vector<HyperCoord> coords = smooth_sd_coords(smooth_ranges);
+		auto add = [&](const char *name, double lower, double upper) {
+			HyperCoord hc;
+			hc.name = name;
+			hc.lower = lower;
+			hc.upper = upper;
+			coords.push_back(hc);
+		};
+		const double inf = std::numeric_limits<double>::infinity();
+		// Named as the mixed-model engine names them.
+		if (fam.name == "negbin") add("theta(NB)", 1e-10, inf);
+		if (fam.name == "beta") add("phi(beta)", 1e-10, inf);
+		if (fam.name == "student") { add("sigma(student)", 1e-10, inf); add("nu(student)", NU_MIN, NU_MAX); }
+
+		// log p(β | φ) + constant = −½ β'S_λβ − ½ Σ_j ((β_j − μ_j)/s_j)², with
+		// S_λ kept for as long as φ stays the same (it is asked for one
+		// component at a time).
+		VectorXd cached_phi;
+		MatrixXd cached_S;
+		HyperBetaPrior beta_prior = [&](const VectorXd &phi, const VectorXd &b) -> double {
+			if (cached_phi.size() != phi.size() || cached_phi != phi)
+			{
+				std::vector<double> ll(K);
+				for (intptr_t m = 0; m < K; m++)
+					ll[m] = std::clamp(2.0 * (std::log(ref_sd[m]) - phi[m]) / M_LN10, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+				cached_S = build_S(ll);
+				cached_phi = phi;
+			}
+			return -0.5 * b.dot(cached_S * b) - 0.5 * prior_rows.quad(b);
+		};
+		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, beta_prior);
 	}
 
 	return model;

@@ -302,8 +302,9 @@ default, λ is selected by GCV (Gaussian models) or UBRE (Poisson and binomial m
 fitting options, or pass ``{"fit_method": "REML"}`` to ``fit()``, to select it by restricted
 maximum likelihood instead, as with ``method = "REML"``. Negative binomial, beta and Student
 *t* GAMs always use REML, which also estimates their extra parameter (θ, φ, or σ and ν)
-together with the smoothing parameters, as ``mgcv`` does. Bayesian GAMs use REML too: under
-the Bayesian reading of the smoothing penalty, it is the empirical-Bayes choice of λ.
+together with the smoothing parameters, as ``mgcv`` does. Bayesian GAMs do not select λ:
+they give each smooth a prior on how wiggly it is and average over the result (see
+`Smooth terms in Bayesian models`_).
 
 For each smooth, the summary reports its effective degrees of freedom (EDF) and the
 significance test of ``mgcv``'s ``summary.gam``: Wood's (2013a) test for splines and Wood's
@@ -1419,7 +1420,9 @@ attached to the model.
 
 GAMs are the exception: for a model with smooth terms, REML selects the smoothing parameters
 instead of GCV/UBRE, whatever the family (see `Smoothing parameters`_).
-Negative binomial, beta and Student *t* GAMs, and Bayesian GAMs, always use it.
+Negative binomial, beta and Student *t* GAMs always use it. Bayesian GAMs start from the
+REML fit and then integrate over the smoothing parameters
+(see `Smooth terms in Bayesian models`_).
 
 To switch a fit to REML, open the **Fitting options** popup (|settings|) next to the
 **Fit** button and select **REML** in the **Method** dropdown. The dropdown is enabled when
@@ -1691,7 +1694,8 @@ measurement scale (Hz, bark, semitones, milliseconds, etc.):
 - **Fixed effects (slopes)**: :math:`\mathcal{N}(0, s)`, where
   :math:`s = \max\!\bigl(2.5,\; 2.5 \cdot \mathrm{sd}(y_{\text{link}})\bigr)`.
 - **Intercept**: :math:`\mathcal{N}(\overline{y}_{\text{link}}, s)`, centered on the response mean.
-- **Variance components** (random-effect SDs): Penalized complexity prior
+- **Variance components** (random-effect SDs, and the standard deviation of each smooth term
+  of a GAM): Penalized complexity prior
   :math:`\mathrm{PC}(s, 0.05)`, meaning :math:`P(\sigma > s) = 0.05` (Simpson et al., 2017).
 - **Residual SD** (Gaussian family): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
@@ -1714,6 +1718,7 @@ Uncheck it to enter custom values:
   response mean.
 - *Variance components*: choose among PC (penalized complexity), Half-Cauchy, or
   Half-Normal priors for the random-effect standard deviations, and set the scale parameter.
+  The same prior applies to the standard deviation of each smooth term of a GAM.
 - *Residual SD*: same choices as variance components, for the residual SD (Gaussian only).
 
 When **Auto** is checked, the italic text next to the Priors heading shows the computed scale
@@ -1895,6 +1900,65 @@ This follows the INLA strategy:
 This grid integration provides full marginal posteriors for both the fixed effects and the
 hyperparameters (variance component SDs, dispersion parameters, residual SD), capturing
 uncertainty from the hyperparameters that a simple plug-in estimate at the mode would miss.
+GAMs are integrated over their hyperparameters in the same spirit, with a finer rule (see
+`Smooth terms in Bayesian models`_).
+
+
+.. _bayesian-smooths:
+
+Smooth terms in Bayesian models
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In a frequentist GAM, the smoothing parameter of each smooth is selected (by GCV, UBRE or
+REML) and then treated as known. A Bayesian GAM treats it as one more unknown: each smooth
+has a **standard deviation**, with a prior, and the results are averaged over its posterior,
+as they are over the variance components of a mixed model. Credible intervals
+of the coefficients, the bands around the curves in the **Effects** tab and the predictions
+therefore include the uncertainty about how wiggly each smooth is, which a fit at fixed
+smoothing parameters leaves out. The residual SD and the dispersion parameters (θ, φ, or σ
+and ν) are integrated over in the same way.
+
+The averaging is numerical. Starting from the REML fit, Phonometrica finds the posterior mode
+of the hyperparameters, measures the shape of their posterior along each direction around it,
+and combines the fits obtained at a few hundred hyperparameter values drawn from that shape
+(importance sampling on a Latin hypercube; the values are always the same, so a model fitted
+twice gives the same results). The smooth coefficients depend much more on the
+hyperparameters than fixed effects do, which is why this takes more values than the grid of a
+mixed model. Compared with Stan sampling exactly the same model, posterior means agree to
+within a tenth of a posterior standard deviation and posterior standard deviations to within
+5%, for Gaussian, binomial, Poisson, negative binomial and Student *t* models.
+
+.. note::
+
+   For non-Gaussian models, each of these fits is summarized by a Gaussian approximation,
+   which is at its weakest on **small binary samples**. With a few dozen binary observations
+   per smooth, the posterior standard deviations of some smooth coefficients (and so the
+   width of the bands around the curve) can be up to a quarter too small; the hyperparameters,
+   the parametric coefficients, WAIC and LOO are much less affected.
+
+The standard deviation of a smooth is reported with the hyperparameters, as ``sd(s(x))``
+(one row per level for a by-factor smooth, e.g. ``sd(s(x:a))``, and one per variable for a
+tensor product smooth, e.g. ``sd(te(x*z))[x]``). It measures the part of the smooth that its
+penalty controls, on the scale of the linear predictor: roughly, how far the curve departs
+from a straight line, in the units of the response for a Gaussian model. A value close to
+zero means a straight line; this is the model the default (penalized complexity) prior
+shrinks towards. For a random-effect smooth ``s(g, bs=re)``, the row is the standard deviation
+of the random effect, named as in a mixed model (``sd(Intercept|g)``).
+
+The prior is the one set for **variance components** (see `Priors`_). Internally, the
+standard deviation is the smoothing parameter λ under another name: it equals
+*c*·σ/√λ for a Gaussian model and *c*/√λ otherwise, where the constant *c* (Sørbye & Rue,
+2014) puts every smooth on the same scale, whatever its basis and number of knots, so that
+one prior means the same thing for all of them.
+
+.. note::
+
+   The smooth-terms table of a Bayesian GAM (EDF and test) describes the fit at the posterior
+   mode of the hyperparameters, on the logarithmic scale on which they are integrated. On that
+   scale a smooth is never exactly a straight line, so a term whose EDF is 1 in a frequentist
+   fit typically shows an EDF around 2 here, with a credible interval for its standard
+   deviation that reaches down to almost zero. Read the interval, not the EDF, to judge
+   whether a smooth is needed.
 
 
 Summary tab (Bayesian mode)
@@ -1953,7 +2017,8 @@ For mixed-effects models, the random-effects table reports posterior means and 9
 intervals for each variance component SD (e.g. sd(Intercept|speaker), sd(residual)),
 obtained from the grid integration. For families with dispersion parameters, the table also
 includes the posterior of :math:`\theta_{\text{NB}}`, :math:`\varphi_{\text{beta}}`, or
-:math:`\sigma` and :math:`\nu` for Student *t*.
+:math:`\sigma` and :math:`\nu` for Student *t*. For GAMs, it has one row for the standard
+deviation of each smooth (see `Smooth terms in Bayesian models`_).
 
 .. note::
 
@@ -2277,6 +2342,8 @@ References
 - Simpson, D., Rue, H., Riebler, A., Martins, T.G. & Sørbye, S.H. (2017). Penalising model
   component complexity: a principled, practical approach to constructing priors. *Statistical
   Science*, 32(1), 1–28.
+- Sørbye, S.H. & Rue, H. (2014). Scaling intrinsic Gaussian Markov random field priors in
+  spatial modelling. *Spatial Statistics*, 8, 39–51.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using

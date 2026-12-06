@@ -1034,7 +1034,10 @@ to 1.0 (certainty). It is the Bayesian counterpart to a two-sided *p*-value.
 
 .. attribute:: hyper_names
 
-List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"sd(residual)"``).
+List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"sd(residual)"``). A
+Bayesian GAM has one for the standard deviation of each smooth: ``"sd(s(x))"``,
+``"sd(s(x:a))"`` for level ``a`` of a by-factor smooth, ``"sd(te(x*z))[x]"`` for each
+variable of a tensor product smooth, and ``"sd(Intercept|g)"`` for ``s(g, bs=re)``.
 
 .. attribute:: hyper_posterior_mean
 

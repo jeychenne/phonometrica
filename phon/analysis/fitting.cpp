@@ -1464,6 +1464,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			scr.basis = st.basis;
 			scr.k = st.is_tensor() ? sl.basis.k : st.k;   // te(), ti(): Π k_i
 			scr.penalties = sl.basis.S;
+			for (intptr_t m = 0; m < st.margins.size(); m++) scr.margins.push_back(st.margins[m]);
 			ranges.push_back(std::move(scr));
 		}
 
@@ -1477,7 +1478,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			double rho = ar ? ar->rho : 0.0;
 			if (ar && ar->estimate)
 				rho = profile_ar_rho(dm.y, dm.X, n_parametric, ranges, off, ar_starts, progress);
-			model = penalized_lm(dm.y, dm.X, n_parametric, ranges, progress, off, reml, rho, ar_starts);
+			model = penalized_lm(dm.y, dm.X, n_parametric, ranges, progress, off, reml, rho, ar_starts,
+			                     priors, &dm.coef_names);
 			if (ar)
 			{
 				model.ar = *ar;
@@ -1490,7 +1492,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		else
 		{
 			auto fam = Family::from_name(family);
-			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, reml);
+			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, reml,
+			                      priors, &dm.coef_names);
 		}
 
 		// Persist per-smooth basis state on the returned model so predict()
@@ -2133,31 +2136,36 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 	bool uses_laplace = formula.has_random_effects()
 	                 || family == "negbin" || family == "beta" || family == "student";
 
-	// GAMs: smoothing parameters by REML. Under the Bayesian reading of the
-	// smoothing penalty (an improper Gaussian prior on the basis
-	// coefficients, with precision λS), REML is the empirical-Bayes choice
-	// of λ — the marginal likelihood of the data given λ (Wood 2011; 2017,
-	// §6.10) — and so the one that matches a Bayesian fit; GCV/UBRE, the
-	// frequentist default, target prediction error instead.
+	// GAMs: the smoothing penalty is an improper Gaussian prior on the basis
+	// coefficients, with precision λS, and REML is the marginal likelihood
+	// of the data given λ (Wood 2011; 2017, §6.10); GCV/UBRE, the
+	// frequentist default, target prediction error instead. The fitters
+	// take the priors, start from the REML estimate and integrate over the
+	// smoothing parameters themselves (see "Bayesian GAMs" in
+	// regression.cpp), so the model comes back with its posterior filled.
+	const bool is_gam = formula.has_smooth_terms();
 	FitOptions gam_opts;
 	gam_opts.method = Method::REML;
-	const FitOptions *opts = formula.has_smooth_terms() ? &gam_opts : nullptr;
+	const FitOptions *opts = is_gam ? &gam_opts : nullptr;
 
 	Model model = fit_impl(data, formula, family, reference_levels, progress,
-	                         uses_laplace ? &scaled_priors : nullptr, max_iter, opts);
+	                         (uses_laplace || is_gam) ? &scaled_priors : nullptr, max_iter, opts);
 
-	if (uses_laplace)
+	// If the fitter already populated the posterior fields (mixed models and
+	// GAMs, which integrate over their hyperparameters), there is nothing to
+	// add.
+	if (model.posterior_mean.empty())
 	{
-		// If INLA grid integration already populated the posterior fields
-		// (Gaussian LMMs and non-Gaussian GLMMs with random effects),
-		// skip. Otherwise, extract summaries from the mode.
-		if (model.posterior_mean.empty())
+		if (uses_laplace)
+		{
+			// Extract summaries from the mode.
 			bayesian_summaries(model, scaled_priors);
-	}
-	else
-	{
-		// Fixed-effects LM/GLM: post-hoc adjustment (exact for Gaussian, approximate for GLM).
-		bayesian_adjust(model, scaled_priors);
+		}
+		else
+		{
+			// Fixed-effects LM/GLM: post-hoc adjustment (exact for Gaussian, approximate for GLM).
+			bayesian_adjust(model, scaled_priors);
+		}
 	}
 
 	// Post-fit diagnostic: flag suspected prior-scale mismatch for identity-link fits.

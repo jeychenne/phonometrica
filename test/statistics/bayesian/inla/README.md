@@ -51,6 +51,9 @@ Four chapters, four test files — the suite is now complete:
   parameterization gap vs mgcv that's deferred to a post-v1.0 basis
   rewrite. Tightening this slice is deferred to that point; until
   then it serves as a regression net against crashes and gross drift.
+  The like-for-like validation of Bayesian GAMs (same basis, penalties
+  and priors, sampled by Stan) is `../test_gam.phon`, with its reference
+  generator `../gen_reference_gam.R`.
   Kyphosis binomial GAM (M_K) is deferred — surfaced a real Phon-side
   issue: Phon converges to a degenerate intercept ≈ −14.5 (predicted
   probability ≈ 5e-7 everywhere) on n=83 with k=10×3=30 smooth-basis

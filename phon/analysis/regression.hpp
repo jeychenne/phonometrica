@@ -120,6 +120,7 @@ struct SmoothColumnRange
 	String basis;         // basis type ("cr")
 	intptr_t k;           // original basis dimension
 	std::vector<Array<double>> penalties; // col_count × col_count each, one λ each
+	std::vector<String> margins; // te(), ti(): margin covariates, in penalty order (labels only)
 };
 
 
@@ -135,6 +136,14 @@ struct SmoothColumnRange
 //!        mgcv's bam(rho = ...).
 //! \param ar_starts 0-based rows where a new AR(1) series starts (row 0 always
 //!        does), as mgcv's AR.start.
+//! \param priors if given, the fit is Bayesian: the smoothing parameters and the
+//!        residual standard deviation get priors and are integrated over rather
+//!        than fixed at their REML estimates (see "Bayesian GAMs" in
+//!        regression.cpp), the parametric coefficients get their Gaussian priors,
+//!        and the model's posterior fields are filled. Not available with AR(1)
+//!        residuals.
+//! \param coef_names names of the parametric coefficients (the leading columns
+//!        of X), to look up per-coefficient priors.
 //! \return a fitted Model with per-smooth EDF and test statistics in smooth_terms.
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    intptr_t n_parametric,
@@ -143,7 +152,9 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const Array<double> &offset = Array<double>(),
                    bool reml = false,
                    double ar_rho = 0,
-                   const std::vector<intptr_t> &ar_starts = {});
+                   const std::vector<intptr_t> &ar_starts = {},
+                   const PriorSpec *priors = nullptr,
+                   const Array<String> *coef_names = nullptr);
 
 
 //! Fits a penalized GLM (non-Gaussian GAM) via penalized IWLS, with one
@@ -160,6 +171,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 //! \param n_parametric number of leading parametric columns.
 //! \param smooth_ranges column ranges and penalties of each smooth term.
 //! \param max_iter maximum number of PIRLS iterations.
+//! \param priors if given, the fit is Bayesian, as for penalized_lm: the
+//!        smoothing parameters and the family's extra parameters are
+//!        integrated over, starting from the REML fit.
+//! \param coef_names names of the parametric coefficients, for their priors.
 //! \return a fitted Model.
 Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     const Family &fam,
@@ -168,7 +183,9 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     FittingCallback progress = nullptr,
                     int max_iter = 50,
                     const Array<double> &offset = Array<double>(),
-                    bool reml = false);
+                    bool reml = false,
+                    const PriorSpec *priors = nullptr,
+                    const Array<String> *coef_names = nullptr);
 
 } // namespace phonometrica::stats
 
