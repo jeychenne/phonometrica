@@ -137,7 +137,7 @@ Supported key (unknown keys raise an error):
 Example::
 
    var snd = get_sounds()[1]
-   var dB = get_intensity(snd, 1, 0.5, { "min_pitch": 100 })
+   var dB = get_intensity(snd, 1, 0.5, min_pitch = 100)
 
 
 ------------
@@ -162,7 +162,9 @@ Returns the F0 value (in Hz) at the given time on the specified channel, or ``un
 sound is unvoiced at that time. When the ``options`` table is omitted, all tracker settings come
 from your current pitch-tracking preferences.
 
-The ``options`` table is written as a literal, e.g. ``{ "min_pitch": 80, "max_pitch": 400 }``.
+The ``options`` table can be written as a literal (``{ "min_pitch": 80, "max_pitch": 400 }``) or
+built up with the :ref:`named-argument syntax <named_arguments>`
+(``min_pitch = 80, max_pitch = 400`` as trailing arguments). Both forms are exactly equivalent.
 Validation is strict: any unknown key raises an error rather than being silently ignored, so a
 typo like ``"min_picth"`` does not leave you wondering why your override had no effect. Keys you
 do not supply fall back to your global pitch-tracking settings.
@@ -186,8 +188,11 @@ Example::
    # Defaults from settings.
    var f0 = get_pitch(snd, 1, 0.5)
 
-   # Override the search range:
-   var f0b = get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
+   # Override the search range. Named-argument form:
+   var f0b = get_pitch(snd, 1, 0.5, min_pitch = 80, max_pitch = 400)
+
+   # Same call, table-literal form:
+   var f0c = get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
 
 
 ------------
@@ -198,8 +203,9 @@ Returns the mean F0 value (in Hz) between ``t1`` and ``t2`` on the specified cha
 the voiced frames in that interval. When the ``options`` table is omitted, all tracker settings
 come from your current pitch-tracking preferences.
 
-``options`` behaves exactly as for :func:`get_pitch`: a Table literal, with the same strict validation.
-All keys listed for ``get_pitch`` are accepted, plus:
+``options`` behaves exactly as for :func:`get_pitch`, with the same strict validation and the same
+two equivalent call forms (table literal or :ref:`named arguments <named_arguments>`). All keys
+listed for ``get_pitch`` are accepted, plus:
 
 * ``time_step`` (number): frame step in seconds for the underlying pitch tracker.
 
@@ -207,7 +213,7 @@ Example::
 
    var snd = get_sounds()[1]
 
-   var m = get_mean_pitch(snd, 1, 0.5, 1.2, { "min_pitch": 80, "max_pitch": 400 })
+   var m = get_mean_pitch(snd, 1, 0.5, 1.2, min_pitch = 80, max_pitch = 400)
 
 
 ------------
@@ -220,8 +226,10 @@ contains the formants' bandwidths: F1's bandwidth is at index (1, 2), F2's bandw
 etc.
 
 When the ``options`` table is omitted, all analysis parameters come from your current formant
-settings. As for :func:`get_pitch`, ``options`` is a Table literal, e.g.
-``{ "nformant": 5, "lpc_order": 12 }``. Unknown keys raise an error.
+settings. As for :func:`get_pitch`, ``options`` can be written as a literal
+(``{ "nformant": 5, "lpc_order": 12 }``) or with the
+:ref:`named-argument syntax <named_arguments>`
+(``nformant = 5, lpc_order = 12``). Unknown keys raise an error.
 
 Supported keys:
 
@@ -239,7 +247,7 @@ Example::
    var f = get_formants(snd, 1, 0.5)
 
    # Female-voice band, 5 formants:
-   var f2 = get_formants(snd, 1, 0.5, { "nformant": 5, "nyquist": 5500, "lpc_order": 12 })
+   var f2 = get_formants(snd, 1, 0.5, nformant = 5, nyquist = 5500, lpc_order = 12)
 
 
 ------------
@@ -251,7 +259,8 @@ time interval ``[t1, t2)`` on the specified channel, and returns the result as a
 mean across channels is analysed (the "average" view).
 
 When the ``options`` table is omitted, F0 search bounds default to 75 Hz and 600 Hz, matching Praat's voice-report defaults.
-``options`` is a Table literal, e.g. ``{ "f0_min": 100, "f0_max": 500 }``. Unknown keys raise an error.
+``options`` can be written as a literal (``{ "f0_min": 100, "f0_max": 500 }``) or with the
+:ref:`named-argument syntax <named_arguments>` (``f0_min = 100, f0_max = 500``). Unknown keys raise an error.
 
 Supported keys:
 
@@ -316,8 +325,10 @@ your current settings, as in the sound views.
 
 Without options, the figure shows the waveform and the spectrogram of channel 1 over the whole file and, for an
 annotation, all its layers, with their boundaries drawn across the signal panels. The style does not depend on what
-was last chosen in the dialog: a script makes the same figure on every machine. ``options`` is a Table literal, such as
-``{ "t1": 1.2, "t2": 2.4, "formants": true }``. Unknown keys and invalid values raise an error, and nothing is written.
+was last chosen in the dialog: a script makes the same figure on every machine. As for :func:`get_pitch`, ``options`` can
+be written as a literal (``{ "t1": 1.2, "t2": 2.4, "formants": true }``) or with the
+:ref:`named-argument syntax <named_arguments>` (``t1 = 1.2, t2 = 2.4, formants = true``). Unknown keys and invalid
+values raise an error, and nothing is written.
 
 Content:
 
@@ -357,7 +368,7 @@ Example::
    var annot = get_annotations()[1]
 
    # Waveform, spectrogram with formants, and the first two tiers, for a journal column.
-   export_figure(annot, "/home/me/figures/fig1.pdf", { "t1": 12.4, "t2": 13.1, "tiers": [1, 2], "formants": true, "width": 8.5, "height": 7 })
+   export_figure(annot, "/home/me/figures/fig1.pdf", t1 = 12.4, t2 = 13.1, tiers = [1, 2], formants = true, width = 8.5, height = 7)
 
    # Every annotation of the project as a PNG with a pitch panel, named after the annotation file.
    for a in get_annotations() do

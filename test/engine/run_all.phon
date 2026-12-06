@@ -48,6 +48,7 @@ import test_debug_off
 import test_class_ref
 import test_base_migration
 import test_fixed_gaps
+import test_native_keywords
 
 print("")
 print("######################################################################")

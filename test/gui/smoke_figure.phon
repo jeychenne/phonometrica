@@ -79,6 +79,15 @@ try
     export_figure(sound, base & "/range.png", { "t1": 0.2, "t2": 0.6, "formants": true })
     failures = failures + check(f, exists(base & "/range.png"), "time range written")
 
+    # Named arguments are collected into the options Table, here and in the analysis natives.
+    export_figure(sound, base & "/named.png", t1 = 0.2, t2 = 0.6, panels = ["waveform", "pitch"], pitch_scale = "log")
+    failures = failures + check(f, exists(base & "/named.png"), "named arguments accepted by export_figure")
+    var formants = get_formants(sound, 1, 0.5, nformant = 3, nyquist = 4000)
+    failures = failures + check(f, nrow(formants) == 3, "named arguments accepted by get_formants")
+    var f0 = get_pitch(sound, 1, 0.5, min_pitch = 80, max_pitch = 400)
+    var f0t = get_pitch(sound, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
+    failures = failures + check(f, f0 == f0t, "named and Table options give the same pitch")
+
     # Invalid options raise errors instead of writing anything.
     failures = failures + check(f, raises(base & "/bad.doc", {}), "unknown file type raises")
     failures = failures + check(f, raises(base & "/bad.pdf", { "colour_map": 1 }), "unknown option raises")

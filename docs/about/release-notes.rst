@@ -115,6 +115,21 @@ Release notes
   the theme. The parameter you are typing is highlighted, and the highlight follows the cursor from one argument to the
   next.
 
+**Publication figures**
+
+- New **Export figure...** command in sound and annotation views (``Ctrl+Shift+E``) to make figures for articles and
+  slides: waveform, spectrogram, pitch and intensity panels with labelled axes, annotation tiers whose boundaries can be
+  drawn across the signal, formant tracks, a pitch contour over the spectrogram with its own axis, glottal pulses, and
+  linear, logarithmic or semitone pitch scales. Figures are drawn at the size you choose, in greyscale or colour, with
+  a live preview, and saved as PDF, SVG, PNG or TIFF files or copied to the clipboard. See :ref:`figure-export`.
+- New ``export_figure()`` script function to make the same figures from scripts, for instance for a whole corpus.
+
+**Scripting**
+
+- Named arguments to built-in functions work again, as in 0.9: they are collected into a ``Table`` passed as the
+  function's last argument, so ``get_pitch(snd, 1, 0.5, min_pitch = 80)`` is the same as
+  ``get_pitch(snd, 1, 0.5, { "min_pitch": 80 })``. Since the new scripting engine of 0.9.8, such calls raised an error.
+
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~
 

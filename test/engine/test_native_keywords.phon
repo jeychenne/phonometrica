@@ -1,0 +1,65 @@
+# =====================================================================
+# test_native_keywords.phon
+# =====================================================================
+# Named arguments to built-in functions (natives). Natives have no
+# keyword-only options: the `key = value` pairs of a call are collected
+# into one trailing Table argument, and the call is dispatched with it
+# (the Phonometrica 0.9 behaviour), e.g.
+# get_pitch(snd, 1, 0.5, min_pitch = 80) reaches the overload that
+# takes an options Table. Script functions keep binding named arguments
+# to their optional parameters.
+# =====================================================================
+
+print("==== named arguments to natives ====")
+
+# --- A native whose only argument is a Table --------------------------
+var k = keys(alpha = 1, beta = "two")
+assert(len(k) == 2, "keys() gets a Table of the two named arguments")
+assert(contains(k, "alpha") and contains(k, "beta"), "the Table is keyed by the argument names")
+var v = values(gamma = 42)
+assert(len(v) == 1 and v[1] == 42, "the Table holds the argument values")
+assert(not is_empty(x = 1), "is_empty() gets a non-empty Table")
+
+# --- Values are any expression, evaluated at the call -----------------
+var n = 3
+var w = values(total = n * 2 + 1)
+assert(w[1] == 7, "named argument values are evaluated")
+var nested = values(inner = [1, 2, 3])
+assert(len(nested[1]) == 3, "a List passed by name arrives intact")
+
+# --- A native without an options overload rejects named arguments -----
+var caught = false
+try
+    var x = len("abc", unit = 1)
+catch e
+    caught = true
+    assert(contains(e.message, "does not accept keyword options"), "the error names the problem")
+end
+assert(caught, "named arguments to a native with no Table overload raise an error")
+
+# --- Script functions still bind named arguments to their options -----
+function show(text as String, prefix as String = ">>", upper as Boolean = false)
+    if upper then
+        return prefix & to_upper(text)
+    end
+    return prefix & text
+end
+assert(show("hi") == ">>hi", "options keep their defaults")
+assert(show("hi", prefix = "=", upper = true) == "=HI", "named arguments fill the options of a script function")
+
+caught = false
+try
+    var y = show("hi", bogus = 1)
+catch e
+    caught = true
+    assert(contains(e.message, "no such option"), "an unknown option is still reported as such")
+end
+assert(caught, "unknown option to a script function raises an error")
+
+# --- A script function that takes a Table gets the named arguments ----
+function settings(options as Table)
+    return options["size"]
+end
+assert(settings(size = 12) == 12, "named arguments become the Table of a script function without options")
+
+print("named arguments to natives: OK")

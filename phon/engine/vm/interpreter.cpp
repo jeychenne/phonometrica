@@ -356,6 +356,30 @@ Value run(Isolate &iso);
 Value vm_call(Isolate &iso, Value callee, Value *args, int argc);
 String stringify_dispatch(Isolate &iso, Value v);
 
+// Natives have no keyword-only options: a call that passes keyword arguments to one hands them over as a single
+// trailing Table (name → value), as Phonometrica 0.9 did, e.g. `get_pitch(snd, 1, 0.5, min_pitch = 80)` calls the
+// method that takes an options Table. The `nnamed` (Symbol, value) pairs staged at argv[npos..npos + 2*nnamed) are
+// replaced by that Table at argv[npos] (which owns it) and the other pair slots are nulled. Returns the new number of
+// positional arguments.
+static int pack_keyword_table(Value *argv, int npos, int nnamed)
+{
+	Table t;
+	for (int j = 0; j < nnamed; ++j)
+	{
+		Value key = argv[npos + 2 * j];      // a Symbol immediate
+		Value val = argv[npos + 2 * j + 1];  // carries the caller's +1
+		String name(symbol_name(key.as_symbol()));
+		t.set(Variant(name.to_value()), Variant(val)); // the Table retains the key and the value
+		release_value(val);
+		argv[npos + 2 * j] = Value::make_null();
+		argv[npos + 2 * j + 1] = Value::make_null();
+	}
+	Value tv = t.to_value();
+	retain_value(tv); // the slot owns the Table; `t` releases its handle on scope exit
+	argv[npos] = tv;
+	return npos + 1;
+}
+
 // Adapt the arguments already staged in a callee's register window to the closure's
 // parameter layout, then null its non-parameter locals. Shared by the inline `invoke`
 // path and the re-entrant `vm_call`. Layout of the staged window: `npos` positional
@@ -504,19 +528,9 @@ Value run(Isolate &iso)
 		if (is_native(callee))
 		{
 			auto *nf = reinterpret_cast<NativeCell *>(callee.as_cell());
+			// Keyword arguments reach a native as one trailing options Table.
 			if (nnamed != 0)
-			{
-				// A native generic takes no keyword options in M6: drop the staged pairs
-				// and report it (rather than silently ignoring them).
-				for (int i = 0; i < 2 * nnamed; ++i)
-				{
-					release_value(base[a + 1 + nargs + i]);
-					base[a + 1 + nargs + i] = Value::make_null();
-				}
-				iso.raise(String("[Argument error] '") + String(symbol_name(nf->name)).view() +
-				              "' does not accept keyword options",
-				          cur_line());
-			}
+				nargs = pack_keyword_table(&base[a + 1], nargs, nnamed);
 			if (nargs < nf->min_arity || (nf->max_arity >= 0 && nargs > nf->max_arity))
 				iso.raise(String("[Argument error] '") + String(symbol_name(nf->name)).view() +
 				              "' called with the wrong number of arguments",
@@ -1149,6 +1163,26 @@ Value run(Isolate &iso)
 				ic.generic = g;
 			}
 			void *callable = nullptr;
+			if (PHON_UNLIKELY(nnamed != 0))
+			{
+				// Keyword arguments bind to the options of a script function. Otherwise (a native, or no method
+				// for the positional arguments alone) they become one trailing options Table, and the call is
+				// dispatched with it — e.g. get_pitch(snd, 1, 0.5, min_pitch = 80) reaches the overload that takes
+				// an options Table. Neither path uses the inline cache.
+				Method *m = resolve(g, argv, nargs);
+				if (!m || !is_closure(Value::make_cell(reinterpret_cast<Cell *>(m->code))))
+				{
+					nargs = pack_keyword_table(argv, nargs, nnamed);
+					nnamed = 0;
+					m = resolve(g, argv, nargs);
+					if (!m)
+						iso.raise(String("[Argument error] '") + String(symbol_name(sym)).view() +
+						              "' does not accept keyword options",
+						          cur_line());
+				}
+				invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
+				break;
+			}
 			// The inline cache keys on argument classes read directly; a reference
 			// argument dispatches on its referent, so those calls take the full-resolve
 			// path (which derefs).

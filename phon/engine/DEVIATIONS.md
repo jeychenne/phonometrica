@@ -902,8 +902,13 @@ convention, and the List/String runtime were extended to execute them.
 4. **Options are keyword-only and do not dispatch.** A method's dispatch signature is its
    fixed params plus (if present) the vararg element type; options are excluded. So an option
    can never be filled positionally — `box(3, 2)` where `h` is an option is "no applicable
-   method", not `h = 2`. An unknown keyword at a call is an `[Argument error]`. Natives take
-   no keyword options in M6 (a keyword to a native is a clear error, not silently dropped).
+   method", not `h = 2`. An unknown keyword at a call is an `[Argument error]`. Natives have no
+   keyword options: since 1.0, keyword arguments to a native are collected into one trailing
+   options `Table` (name → value), restoring the old engine's sugar — `CALLG` resolves the
+   positional arguments first, keeps the keyword binding when that reaches a script function,
+   and otherwise packs the Table (`pack_keyword_table`, `vm/interpreter.cpp`) and dispatches
+   again with it; a native reached directly (`CALL`) gets the Table too. When no method takes
+   the Table, the error is "does not accept keyword options".
 
 5. **Variadic dispatch (design §6).** `Method`/`Proto` gained `is_vararg`; the vararg element
    type is the last signature entry. Applicability: `argc ≥ fixed` and every trailing argument

@@ -343,11 +343,17 @@ Named arguments interact cleanly with :ref:`function overloading <function-overl
 dispatch. Only the positional arguments of a call are used to select the overload; the named arguments are then matched against the
 selected overload's optional parameters. As a result, no ambiguity can ever arise between a positional argument and an option.
 
-.. note::
+Built-in functions have no optional parameters of this kind. When you pass named arguments to one, they are collected into
+a ``Table`` (each name becomes a key) that is passed as the function's last argument. Built-in functions that take
+optional settings, such as :func:`get_pitch`, :func:`get_formants` or :func:`export_figure`, take them as such a
+``Table``, so the two calls below are equivalent:
 
-   Named arguments apply to functions written in Phonometrica's language. Built-in functions that take optional settings,
-   such as :func:`get_pitch`, :func:`get_formants` or :func:`export_figure`, take them as a ``Table`` literal in their last
-   argument instead: ``get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })``.
+.. code:: phon
+
+    var f0 = get_pitch(snd, 1, 0.5, min_pitch = 80, max_pitch = 400)
+    var f0 = get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
+
+The same applies to a function of your own that takes a ``Table`` as its last parameter and has no optional parameters.
 
 
 
