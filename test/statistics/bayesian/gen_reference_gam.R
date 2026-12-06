@@ -20,7 +20,8 @@
 #   smooth block     ~ N(0, (sum_m (c_m / tau_m)^2 S_m)^-)   improper on
 #                                             the penalty null space
 #   tau_m            ~ Exponential(rate)      PC(scale, 0.05), the default
-#                                             variance-component prior
+#                                             variance-component prior;
+#                                             PC(2.5, 0.05) for binomial
 #   sigma (gaussian, student) ~ Exponential(rate);  theta ~ Gamma(1, 0.01);
 #   nu ~ Gamma(2, 0.1) on [2, 1000]
 #
@@ -177,7 +178,9 @@ gam_reference <- function(id, formula_str, mgcv_formula, data, family) {
     n <- nrow(X); p <- ncol(X); P <- G$nsdf
     link <- compute_link_stats(y, family)
     scale <- max(2.5, 2.5 * link$sd)
-    rate <- -log(0.05) / scale
+    # Smooth SDs: PC(scale, 0.05), except PC(2.5, 0.05) for a binomial GAM
+    # (scale_default_priors in fitting.cpp explains why).
+    rate <- -log(0.05) / (if (family == "binomial") 2.5 else scale)
 
     Zr <- matrix(0, n, 0); Z0 <- matrix(0, n, 0); pen <- integer(0)
     Xt <- matrix(0, n, 0); St <- list(); pen_t <- integer(0); Ut <- matrix(0, 0, 0); Q <- 0
@@ -321,7 +324,7 @@ out <- list(engine = "stan", generated_at = format(Sys.time(), "%Y-%m-%d %H:%M:%
             R_version = R.version.string, rstan_version = as.character(packageVersion("rstan")),
             mgcv_version = as.character(packageVersion("mgcv")),
             sampling = list(chains = .PHON_BAYES_CHAINS, iter = .ITER, warmup = .WARMUP, seed = .PHON_BAYES_SEED),
-            prior_spec = "Phonometrica auto-scaled defaults; PC(scale, 0.05) on every smooth SD",
+            prior_spec = "Phonometrica auto-scaled defaults; PC(scale, 0.05) on every smooth SD, PC(2.5, 0.05) for binomial",
             models = models)
 writeLines(toJSON(out, auto_unbox = TRUE, digits = NA, pretty = TRUE), json_path)
 cat("\nWrote reference_gam.json\n")

@@ -1697,6 +1697,8 @@ measurement scale (Hz, bark, semitones, milliseconds, etc.):
 - **Variance components** (random-effect SDs, and the standard deviation of each smooth term
   of a GAM): Penalized complexity prior
   :math:`\mathrm{PC}(s, 0.05)`, meaning :math:`P(\sigma > s) = 0.05` (Simpson et al., 2017).
+  For the smooths of a **binomial GAM**, the prior is :math:`\mathrm{PC}(2.5, 0.05)` whatever the
+  data (see the note below).
 - **Residual SD** (Gaussian family): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
   and beta :math:`\varphi`.
@@ -1708,6 +1710,20 @@ logit for binomial/beta, log for Poisson/NB). The priors are broad enough that t
 minimal influence on the posterior when the data are informative, but they prevent the
 optimizer from wandering into implausible regions of the parameter space when the data are
 sparse.
+
+.. note::
+
+   **Binomial GAMs.** A binary response has no scale of its own: on the logit scale, zeros and
+   ones are replaced by ±6.9 to compute :math:`\mathrm{sd}(y_{\text{link}})`, which makes
+   :math:`s` about 14 when a fifth of the responses are ones. As a prior on the standard
+   deviation of a smooth, :math:`\mathrm{PC}(14, 0.05)` constrains almost nothing (a smooth
+   with a standard deviation of 14 on the logit scale takes probabilities from one in a
+   million to near certainty), and a small binary sample cannot make up for it, because a
+   wiggly curve that separates zeros from ones keeps improving the likelihood. The smooths of a
+   binomial GAM therefore get :math:`\mathrm{PC}(2.5, 0.05)`, the smallest scale used above,
+   which still lets a smooth move a probability from 8% to 92% within one standard deviation
+   on either side. Uncheck **Auto** under *Variance components* to set another value. The priors
+   of the fixed effects, and those of binomial mixed models, are unchanged.
 
 **Customizing priors.** When you select Bayesian estimation, a **Priors** heading appears below the top bar; click
 it to open the panel of priors (and again to close it). Each prior has an **Auto** checkbox (checked by default).
@@ -1931,10 +1947,13 @@ within a tenth of a posterior standard deviation and posterior standard deviatio
 .. note::
 
    For non-Gaussian models, each of these fits is summarized by a Gaussian approximation,
-   which is at its weakest on **small binary samples**. With a few dozen binary observations
-   per smooth, the posterior standard deviations of some smooth coefficients (and so the
-   width of the bands around the curve) can be up to a quarter too small; the hyperparameters,
-   the parametric coefficients, WAIC and LOO are much less affected.
+   which is at its weakest on **small binary samples** (a few dozen binary observations per
+   smooth). Phonometrica corrects for this by importance sampling: it draws coefficient
+   values from the approximation and reweights them by the exact posterior. With plenty of
+   data the correction is negligible and costs little; on a small sample it takes up to a
+   second and matters. On a test case with 83 binary observations and three smooths, it
+   changes posterior standard deviations by up to 19%, after which they are within 5% of
+   Stan's, and WAIC and LOO within half a unit. The same draws are used for WAIC and LOO.
 
 The standard deviation of a smooth is reported with the hyperparameters, as ``sd(s(x))``
 (one row per level for a by-factor smooth, e.g. ``sd(s(x:a))``, and one per variable for a

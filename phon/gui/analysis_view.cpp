@@ -764,7 +764,8 @@ void AnalysisView::setupUi()
 	m_prior_variance_auto = new QCheckBox(tr("Auto"));
 	m_prior_variance_auto->setChecked(true);
 	m_prior_variance_auto->setToolTip(tr("When checked, the scale parameter is set from the data at fit time:\n"
-	                                      "PC(u = max(2.5, 2.5 \u00d7 sd(y)), \u03b1 = 0.05)."));
+	                                      "PC(u = max(2.5, 2.5 \u00d7 sd(y)), \u03b1 = 0.05).\n"
+	                                      "For the smooths of a binomial GAM: PC(u = 2.5, \u03b1 = 0.05)."));
 	prior_grid->addWidget(m_prior_variance_auto, row, 1);
 
 	auto *var_detail = new QWidget;

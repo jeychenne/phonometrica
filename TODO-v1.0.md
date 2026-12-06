@@ -1,7 +1,5 @@
 # Remaining work before v1.0
 
-Status as of 0.9.12 (2026-12-02). Already done: the stale "experimental" GAM notices were removed,
-and README/docs were aligned (build requirements, https links, contact address).
 
 ## Must fix before release
 
@@ -11,18 +9,9 @@ and README/docs were aligned (build requirements, https links, contact address).
   SmartScreen warnings. Once this is done, mention it (or the workaround, if it is not done) in
   `docs/intro/install.rst`.
 
-- [x] **Restore script-editor intelligence.**
-  Done on 2026-12-02: `index_script` (`phon/gui/script_index.cpp`) is rebuilt on the engine's parser and
-  covered by the `script_index` ctest. Still to do: try completions, call tips, go-to-definition and the
-  error underline by hand in the script editor.
-
-- [ ] **Decide and document what 1.0 keeps stable.**
-  The scripting language changed incompatibly in 0.9.6 and 0.9.8. Write down what is frozen from 1.0
-  on: the project file format, the scripting API, the plugin format.
-
 - [ ] **Read the project file's version.**
   Projects store a `ProgramVersion` node, but it is never read (`phon/application/project.cpp:370`).
-  Read it and warn when a project was saved by a newer version of Phonometrica.
+  Read it and warn when a project was saved by a newer version of Phonometrica. 
 
 - [ ] **Check click-to-source for plot points.**
   Unconfirmed lead from 2026-11-24: clicking a boxplot outlier seemed to select the row *above* the

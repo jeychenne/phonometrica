@@ -104,38 +104,25 @@ function gam_tolerance()
     return t
 end
 
-# M_K is the hard case: 83 binary observations for three smooths, under a
-# prior that hardly constrains them. Hyperparameters, intercept, WAIC and LOO
-# agree with the reference about as well as for the other models (it is the
-# model that needs the resampling of the WAIC draws, see hyper_integrate:
-# without it p_WAIC is 22, against 13 in the reference).
-#
-# KNOWN GAP, not hidden by these tolerances but stated by them: the
-# posterior SD of some smooth coefficients is too small, by 18% and 27% for
-# the worst two (of 27), and one posterior mean is off by a quarter of an
-# SD. Wherever the smoothing is light, the posterior of the coefficients
-# given the hyperparameters is far from Gaussian on so few binary
-# observations (the fit can nearly separate them), and each component of
-# the mixture is a Gaussian (Laplace) approximation of it, with only its
-# mean corrected for skewness. The other families and sample sizes above
-# stay within 5%. Tighten beta_sd_rel if the components are ever corrected.
+# M_K is the hard case: 83 binary observations for three smooths. Wherever
+# the smoothing is light, the posterior of the coefficients given the
+# hyperparameters is far from Gaussian on so few binary observations (the
+# fit can nearly separate them), and each component of the mixture is a
+# Gaussian (Laplace) approximation of it. Two things keep it in line with
+# the reference:
+#   * the default prior of a binomial GAM's smooths, PC(2.5, 0.05) rather
+#     than the data-scaled PC(14, 0.05), under which the smooths' SDs had
+#     posterior means up to 4.3 and intervals up to 16 on the logit scale
+#     (scale_default_priors in fitting.cpp);
+#   * the importance-sampling correction of the components
+#     (hyper_integrate), which changes posterior SDs by up to 19% here.
+# With both, M_K meets the tolerances of the other models, but for the
+# upper bound of one smooth's SD (2.06 against 2.20, 6% off), hence the one
+# wider tolerance. For the record, under the old prior: SDs 9% off on
+# average and 27% at worst without the correction, 4% and 10% with it.
 function gam_tolerance_small_sample()
-    var t = {}
-    t["hyper_mean_sd"] = 0.20
-    t["hyper_sd_rel"] = 0.20
-    t["hyper_ci_sd"] = 0.20
-    t["hyper_ci_rel"] = 0.15
-    t["beta_mean_sd"] = 0.30
-    t["beta_sd_rel"] = 0.30
-    return t
-end
-
-# bayes_check_fit compares the interval bounds of the hyperparameters with a
-# floor of one unit on the reference SD; on M_K the upper bound of one
-# smooth's SD (5.2, reference SD 1.4) is 0.6 away.
-function fit_tolerance_small_sample()
-    var t = default_tolerance()
-    t["hyper_ci_rel"] = 0.50
+    var t = gam_tolerance()
+    t["hyper_ci_rel"] = 0.10
     return t
 end
 
@@ -151,5 +138,5 @@ gam_case("M_BIN", "y_bin ~ vowel + s(duration, k=8)", d_gt, "binomial", gam_tole
 gam_case("M_POIS", "y_count ~ vowel + s(duration, k=8) + s(speaker, bs=re)", d_gt, "poisson", gam_tolerance(), default_tolerance())
 gam_case("M_NB", "y_nb ~ vowel + s(duration, k=8)", d_gt, "negbin", gam_tolerance(), default_tolerance())
 gam_case("M_T", "y_gauss ~ vowel + s(duration, k=8)", d_gt, "student", gam_tolerance(), default_tolerance())
-gam_case("M_K", "Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", d_k, "binomial", gam_tolerance_small_sample(), fit_tolerance_small_sample())
+gam_case("M_K", "Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", d_k, "binomial", gam_tolerance_small_sample(), default_tolerance())
 end_section()

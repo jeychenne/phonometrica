@@ -2167,9 +2167,9 @@ using HyperEval = std::function<HyperPoint(const Eigen::VectorXd &phi, bool fit)
 
 // Log prior density of the coefficients β given the hyperparameters φ, up to
 // a constant that does not depend on β: the smoothing penalties and the
-// priors of the parametric coefficients. Used to correct the draws WAIC and
-// LOO are computed from (see hyper_integrate); empty for the Gaussian family,
-// whose conditional posterior is exactly Gaussian.
+// priors of the parametric coefficients. Used to correct the Gaussian
+// approximation of each conditional posterior (see hyper_integrate); empty
+// for the Gaussian family, whose conditional posterior is exactly Gaussian.
 using HyperBetaPrior = std::function<double(const Eigen::VectorXd &phi, const Eigen::VectorXd &beta)>;
 
 // The posterior mode of the hyperparameters and the Gaussian approximation
@@ -2368,6 +2368,35 @@ struct AxisDensity
 	}
 };
 
+// Standard normal deviates from the Mersenne Twister by the polar method.
+// Unlike std::normal_distribution, whose algorithm is left to the standard
+// library, the sequence is the same on every platform, so results that
+// depend on it are too.
+struct NormalStream
+{
+	std::mt19937 rng;
+	bool has_spare = false;
+	double spare = 0;
+
+	explicit NormalStream(unsigned int seed) : rng(seed) {}
+
+	double operator()()
+	{
+		if (has_spare) { has_spare = false; return spare; }
+		double u, v, r2;
+		do
+		{
+			u = 2.0 * (((double) rng() + 0.5) / 4294967296.0) - 1.0;
+			v = 2.0 * (((double) rng() + 0.5) / 4294967296.0) - 1.0;
+			r2 = u * u + v * v;
+		} while (r2 >= 1.0 || r2 == 0.0);
+		double f = std::sqrt(-2.0 * std::log(r2) / r2);
+		spare = v * f;
+		has_spare = true;
+		return u * f;
+	}
+};
+
 // Number of hyperparameter values the conditional posteriors are mixed
 // over, for d hyperparameters.
 static intptr_t hyper_sample_size(intptr_t d)
@@ -2514,21 +2543,203 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		mix_var += w[k] * (pts[k].vcov + diff * diff.transpose());
 	}
 
+	// ── Correction of the components (non-Gaussian families) ─────
+	//
+	// Outside the Gaussian family each component N(m_k, Σ_k) is a Laplace
+	// approximation of p(β | φ_k, y), and its weight rests on the Laplace
+	// approximation of p(y | φ_k). Both are excellent with enough data and
+	// poor on a small binary sample, where the posterior of the coefficients
+	// is skewed and heavy-tailed wherever the smoothing is light: against
+	// Stan, on 83 binary observations and three smooths (kyphosis, under the
+	// data-scaled prior PC(14, 0.05) binomial GAMs then had on their smooths),
+	// posterior SDs were off by 9% on average and 27% at worst (too small),
+	// and WAIC by 19.
+	//
+	// The mixture is therefore used as the proposal of an importance sampler
+	// on (φ, β) jointly, whose target is the posterior itself. T candidates
+	// are drawn, component k getting a number M_k in proportion to its
+	// weight (at least one pair), as antithetic pairs m_k ± L_k z. A
+	// candidate has the weight
+	//   W ∝ (w_k / M_k) · r,   r = exp(L(β) − L(β̂_k) + ½‖z‖²),
+	// where L = log-likelihood + log prior of β given φ_k, and β̂_k is the
+	// mode: r is the ratio of the true joint density to the one the mixture
+	// assumes (the determinants cancel), 1 everywhere if the conditional
+	// posterior is Gaussian. Weights are truncated at their mean times √T
+	// (Ionides 2008), which bounds their variance at the cost of a small bias.
+	//
+	// The moments of β are then corrected by control variates: the analytic
+	// moment of the mixture, plus the difference between the same moment
+	// taken over the candidates with weights W and with the weights
+	// U = w_k / M_k they have under the mixture. The two share their
+	// candidates, so the difference is far less noisy than either, and it
+	// vanishes with the non-Gaussianity: a model with plenty of data is left
+	// as it was. The marginal posteriors of the hyperparameters are corrected
+	// too, each component's weight becoming the total weight of its
+	// candidates. The candidates also provide the draws for WAIC and LOO.
+	//
+	// How many candidates. A first pass of about 4000 measures the effective
+	// sample size of the weights. If it is at least half of T the posterior
+	// is close to the mixture and the pass is enough. Otherwise the weights
+	// are heavy-tailed (r grows where the curvature of the likelihood decays
+	// away from the mode) and the estimates converge slowly, so a second pass
+	// replaces the first with as many candidates as about a second of
+	// computing allows, up to 256 000: many on a small sample, where they
+	// are both needed and cheap. On the kyphosis data (103 000 candidates)
+	// the errors against Stan came down to 4% on average and 10% at worst
+	// for the SDs, and to less than 1 for WAIC; under the prior binomial
+	// GAMs have now, PC(2.5, 0.05), the SDs are within 5% (see
+	// test/statistics/bayesian/test_gam.phon, M_K). A proposal with heavier
+	// tails (multivariate t) and radii stratified over the candidates were
+	// tried and did no better.
+	VectorXd post_mean = mix_mean;
+	MatrixXd post_var = mix_var;
+	MatrixXd cand_beta;                  // T × p
+	std::vector<intptr_t> cand_comp;     // component of each candidate
+	VectorXd cand_w;                     // normalised importance weights W
+	VectorXd cand_base;                  // normalised weights U under the mixture
+	double cand_ess = 0;
+	if (beta_prior)
+	{
+		Family fam = Family::from_name(model.family);
+		const bool has_off = !offset.empty();
+		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
+		auto log_joint = [&](intptr_t k, const VectorXd &b) -> double {
+			VectorXd eta = X * b;
+			if (has_off) eta += off;
+			VectorXd mu = fam.linkinv(eta);
+			double ll = 0;
+			for (intptr_t i = 0; i < n; i++) ll += pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
+			return ll + beta_prior(phis[k], b);
+		};
+
+		// Draws about `budget` candidates; false if a component could not be
+		// factorised or evaluated.
+		auto draw = [&](double budget) -> bool {
+			std::vector<intptr_t> M((size_t) N, 0);
+			intptr_t T = 0;
+			for (intptr_t k = 0; k < N; k++)
+			{
+				if (w[k] <= 0) continue;
+				M[k] = 2 * std::max<intptr_t>(1, (intptr_t) std::llround(0.5 * budget * w[k]));
+				T += M[k];
+			}
+			cand_beta.resize(T, p);
+			cand_comp.assign((size_t) T, 0);
+			cand_base.resize(T);
+			VectorXd log_W(T);
+			NormalStream normal_draw(20261207u);
+			intptr_t t = 0;
+			for (intptr_t k = 0; k < N; k++)
+			{
+				if (M[k] == 0) continue;
+				LLT<MatrixXd> chol(pts[k].vcov);
+				double at_mode = log_joint(k, pts[k].beta);
+				if (chol.info() != Eigen::Success || !std::isfinite(at_mode)) return false;
+				VectorXd zd(p);
+				for (intptr_t c = 0; c < M[k]; c++, t++)
+				{
+					if (c % 2 == 0)
+						for (intptr_t j = 0; j < p; j++) zd[j] = normal_draw();
+					else
+						zd = -zd;
+					VectorXd b = means[k] + chol.matrixL() * zd;
+					double lj = log_joint(k, b);
+					cand_beta.row(t) = b.transpose();
+					cand_comp[(size_t) t] = k;
+					cand_base[t] = w[k] / (double) M[k];
+					// The proposal N(m_k, Σ_k) has log density −½‖z‖² + constant.
+					log_W[t] = std::isfinite(lj) ? std::log(cand_base[t]) + lj - at_mode + 0.5 * zd.squaredNorm()
+					                             : -std::numeric_limits<double>::infinity();
+				}
+			}
+			if (T == 0 || !std::isfinite(log_W.maxCoeff())) return false;
+			cand_w = (log_W.array() - log_W.maxCoeff()).exp();
+			cand_w /= cand_w.sum();
+			cand_w = cand_w.cwiseMin(std::sqrt((double) T) / (double) T);
+			cand_w /= cand_w.sum();
+			cand_base /= cand_base.sum();
+			cand_ess = 1.0 / cand_w.squaredNorm();
+			return true;
+		};
+
+		constexpr double FIRST_PASS = 4000.0, LARGEST_PASS = 256000.0;
+		bool ok = draw(FIRST_PASS);
+		if (ok && cand_ess < 0.5 * (double) cand_w.size())
+		{
+			// Cost of a candidate, in units of about a nanosecond: X β, n
+			// likelihood terms, and the p × p products. Also keep the
+			// candidates under 240 MB.
+			double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
+			double budget = std::min({1e9 / cost, LARGEST_PASS, 3e7 / (double) p});
+			if (budget > 1.5 * FIRST_PASS) ok = draw(budget);
+		}
+		if (ok)
+		{
+			VectorXd mean_W = cand_beta.transpose() * cand_w;
+			VectorXd mean_U = cand_beta.transpose() * cand_base;
+			MatrixXd cW = cand_beta.rowwise() - mean_W.transpose();
+			MatrixXd cU = cand_beta.rowwise() - mean_U.transpose();
+			MatrixXd var_W = cW.transpose() * cand_w.asDiagonal() * cW;
+			MatrixXd var_U = cU.transpose() * cand_base.asDiagonal() * cU;
+			post_mean = mix_mean + (mean_W - mean_U);
+			MatrixXd corrected = mix_var + (var_W - var_U);
+			corrected = 0.5 * (corrected + corrected.transpose()).eval();
+			if (LLT<MatrixXd>(corrected).info() == Eigen::Success)
+			{
+				post_var = corrected;
+			}
+			else
+			{
+				// The difference of two estimates need not be positive
+				// definite: correct the standard deviations and keep the
+				// correlations of the mixture.
+				VectorXd scale(p);
+				for (intptr_t j = 0; j < p; j++)
+				{
+					double v = mix_var(j, j) + var_W(j, j) - var_U(j, j);
+					scale[j] = (mix_var(j, j) > 0 && v > 0) ? std::clamp(std::sqrt(v / mix_var(j, j)), 0.5, 3.0) : 1.0;
+				}
+				post_var = scale.asDiagonal() * mix_var * scale.asDiagonal();
+			}
+		}
+		else
+		{
+			// No correction, and the WAIC draws come from the mixture.
+			cand_beta.resize(0, 0);
+			cand_w.resize(0);
+		}
+	}
+
+	// Weights of the components for the hyperparameters: corrected ones if
+	// there are candidates.
+	std::vector<double> w_hyper = w;
+	if (cand_w.size() > 0)
+	{
+		std::fill(w_hyper.begin(), w_hyper.end(), 0.0);
+		for (intptr_t t = 0; t < cand_w.size(); t++) w_hyper[(size_t) cand_comp[(size_t) t]] += cand_w[t];
+	}
+
 	boost::math::normal_distribution<double> normal;
 
+	// CDF and quantiles of a coefficient: those of the mixture, moved and
+	// rescaled to the corrected mean and standard deviation.
+	auto stretch = [&](intptr_t j) -> double {
+		return (mix_var(j, j) > 0 && post_var(j, j) > 0) ? std::sqrt(post_var(j, j) / mix_var(j, j)) : 1.0;
+	};
 	auto mix_cdf = [&](intptr_t j, double x) -> double {
+		double xm = mix_mean[j] + (x - post_mean[j]) / stretch(j);
 		double cdf = 0;
 		for (intptr_t k = 0; k < N; k++)
 		{
 			if (w[k] <= 0) continue;
 			double sd_k = std::sqrt(std::max(pts[k].vcov(j, j), 1e-20));
-			cdf += w[k] * boost::math::cdf(normal, (x - means[k][j]) / sd_k);
+			cdf += w[k] * boost::math::cdf(normal, (xm - means[k][j]) / sd_k);
 		}
 		return cdf;
 	};
 	auto mix_quantile = [&](intptr_t j, double q) -> double {
-		double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
-		double lo = mix_mean[j] - 10.0 * sd_j, hi = mix_mean[j] + 10.0 * sd_j;
+		double sd_j = std::sqrt(std::max(post_var(j, j), 1e-20));
+		double lo = post_mean[j] - 10.0 * sd_j, hi = post_mean[j] + 10.0 * sd_j;
 		for (int it = 0; it < 60; it++)
 		{
 			double mid = 0.5 * (lo + hi);
@@ -2551,23 +2762,23 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	for (intptr_t j = 0; j < p_par; j++)
 	{
 		model.posterior_mode[j] = model.beta[j];
-		model.posterior_mean[j] = mix_mean[j];
-		model.posterior_sd[j] = std::sqrt(std::max(mix_var(j, j), 0.0));
+		model.posterior_mean[j] = post_mean[j];
+		model.posterior_sd[j] = std::sqrt(std::max(post_var(j, j), 0.0));
 		model.ci_lower[j] = mix_quantile(j, 0.025);
 		model.ci_upper[j] = mix_quantile(j, 0.975);
 		model.posterior_median[j] = mix_quantile(j, 0.5);
 		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp((mix_mean[j] >= 0) ? p_positive : 1.0 - p_positive, 0.0, 1.0);
+		model.pd[j] = std::clamp((post_mean[j] >= 0) ? p_positive : 1.0 - p_positive, 0.0, 1.0);
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{
-		model.beta[j] = mix_mean[j];
-		model.se[j] = std::sqrt(std::max(mix_var(j, j), 0.0));
+		model.beta[j] = post_mean[j];
+		model.se[j] = std::sqrt(std::max(post_var(j, j), 0.0));
 		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
 		// p-values are not meaningful in a Bayesian context.
 		model.p[j] = std::numeric_limits<double>::quiet_NaN();
 	}
-	store_vcov(model, mix_var);
+	store_vcov(model, post_var);
 
 	// ── Marginal posterior of each hyperparameter ────────────────
 	//
@@ -2588,11 +2799,11 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		double m1 = 0, m2 = 0;
 		for (intptr_t k = 0; k < N; k++)
 		{
-			if (w[k] <= 0) continue;
+			if (w_hyper[k] <= 0) continue;
 			double v = std::clamp(std::exp(phis[k][c]), hc.lower, hc.upper);
-			xs.emplace_back(v, w[k]);
-			m1 += w[k] * v;
-			m2 += w[k] * v * v;
+			xs.emplace_back(v, w_hyper[k]);
+			m1 += w_hyper[k] * v;
+			m2 += w_hyper[k] * v * v;
 		}
 		std::sort(xs.begin(), xs.end());
 		model.hyper_names[c] = hc.name;
@@ -2644,6 +2855,14 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				             model.hyper_posterior_mean[c], model.hyper_posterior_sd[c], model.hyper_ci_lower[c],
 				             model.hyper_ci_upper[c]);
 			}
+			if (cand_w.size() > 0)
+			{
+				double worst = 0;
+				for (intptr_t j = 0; j < p; j++)
+					if (mix_var(j, j) > 0) worst = std::max(worst, std::abs(std::sqrt(post_var(j, j) / mix_var(j, j)) - 1.0));
+				std::fprintf(stderr, "correction of the components: %ld candidates, effective sample size %.1f, "
+				             "largest change of a posterior SD %.1f%%\n", (long) cand_w.size(), cand_ess, 100.0 * worst);
+			}
 			std::fprintf(stderr, "=== end PHON_DIAG_HYPER ===\n\n");
 		}
 	}
@@ -2655,94 +2874,71 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 
 	// ── WAIC and LOO ─────────────────────────────────────────────
 	//
-	// S draws from the mixture: each component gets its share of the draws
-	// (largest remainders), with its own dispersion, so that the
-	// hyperparameter uncertainty reaches the pointwise likelihoods.
-	//
-	// Outside the Gaussian family the components are Gaussian approximations
-	// of conditional posteriors that are not Gaussian, and the pointwise
-	// log-likelihoods are sensitive to their tails: on a small binomial
-	// sample, components with little smoothing put draws where the fit
-	// separates the data, which inflates p_WAIC (22 against Stan's 13 on the
-	// 83 observations of the kyphosis data). So each component draws four
-	// candidates per draw it is owed and resamples them with importance
-	// weights target / proposal (sampling-importance-resampling, with a
-	// systematic resampler), where the target is the conditional posterior
-	// itself, likelihood × prior of β, which the candidates' log-likelihoods
-	// give for free.
+	// From S draws of the posterior, each with the dispersion of its
+	// component, so that the hyperparameter uncertainty reaches the pointwise
+	// likelihoods. Gaussian family: each component gets its share of the
+	// draws (largest remainders). Other families: the draws are resampled
+	// from the weighted candidates above (systematic resampling), i.e. from
+	// the posterior itself rather than from its Gaussian approximations,
+	// whose tails matter here: on the kyphosis data, components with little
+	// smoothing put draws where the fit separates the data, and p_WAIC came
+	// out at 22 against Stan's 13.
 	{
 		constexpr int S = 1000;
-		constexpr unsigned int SEED = 12345;
-		constexpr int OVERSAMPLING = 4;
-		std::vector<int> share((size_t) N, 0);
-		{
-			std::vector<std::pair<double, intptr_t>> rem;
-			int given = 0;
-			for (intptr_t k = 0; k < N; k++)
-			{
-				double exact = w[k] * S;
-				share[k] = (int) std::floor(exact);
-				given += share[k];
-				rem.emplace_back(exact - share[k], k);
-			}
-			std::sort(rem.begin(), rem.end(), [](auto &a, auto &b) { return a.first > b.first; });
-			for (size_t i = 0; given < S && i < rem.size(); i++, given++) share[rem[i].second]++;
-		}
-
 		Family fam = Family::from_name(model.family);
 		const bool has_off = !offset.empty();
 		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
-		const bool resample = (bool) beta_prior;
 		std::vector<double> loglik_matrix((size_t) n * S);
-		std::mt19937 rng(SEED);
-		std::normal_distribution<double> std_normal(0.0, 1.0);
+		auto pointwise = [&](int s, intptr_t k, const VectorXd &b) {
+			VectorXd eta = X * b;
+			if (has_off) eta += off;
+			VectorXd mu = fam.linkinv(eta);
+			for (intptr_t i = 0; i < n; i++)
+				loglik_matrix[(size_t) i * S + s] = pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
+		};
 		bool ok = true;
 		int s = 0;
-		for (intptr_t k = 0; k < N && ok; k++)
+		if (cand_w.size() > 0)
 		{
-			if (share[k] == 0) continue;
-			LLT<MatrixXd> chol(pts[k].vcov);
-			if (chol.info() != Eigen::Success) { ok = false; break; }
-			const int M = resample ? OVERSAMPLING * share[k] : share[k];
-			MatrixXd cand_ll(n, M);          // pointwise log-likelihoods of the candidates
-			VectorXd log_ratio = VectorXd::Zero(M);
-			for (int c = 0; c < M; c++)
+			const intptr_t T = cand_w.size();
+			double acc = cand_w[0];
+			intptr_t c = 0;
+			for (; s < S; s++)
 			{
-				VectorXd zd(p);
-				for (intptr_t j = 0; j < p; j++) zd[j] = std_normal(rng);
-				VectorXd beta_c = means[k] + chol.matrixL() * zd;
-				VectorXd eta = X * beta_c;
-				if (has_off) eta += off;
-				VectorXd mu = fam.linkinv(eta);
-				for (intptr_t i = 0; i < n; i++)
-					cand_ll(i, c) = pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
-				// log target − log proposal: the proposal is N(mean_k, Σ_k), of
-				// log density −½‖z‖² + constant.
-				if (resample) log_ratio[c] = cand_ll.col(c).sum() + beta_prior(phis[k], beta_c) + 0.5 * zd.squaredNorm();
+				double u = ((double) s + 0.5) / (double) S;
+				while (acc < u && c < T - 1) acc += cand_w[++c];
+				pointwise(s, cand_comp[(size_t) c], cand_beta.row(c).transpose());
 			}
-			std::vector<int> pick((size_t) share[k]);
-			if (resample)
+		}
+		else
+		{
+			std::vector<int> share((size_t) N, 0);
 			{
-				VectorXd wc = (log_ratio.array() - log_ratio.maxCoeff()).exp();
-				if (!wc.allFinite() || !(wc.sum() > 0)) wc.setOnes();
-				wc /= wc.sum();
-				// Systematic resampling: share[k] evenly spaced positions on the cumulative weights.
-				double acc = wc[0];
-				int c = 0;
-				for (int r = 0; r < share[k]; r++)
+				std::vector<std::pair<double, intptr_t>> rem;
+				int given = 0;
+				for (intptr_t k = 0; k < N; k++)
 				{
-					double u = ((double) r + 0.5) / (double) share[k];
-					while (acc < u && c < M - 1) acc += wc[++c];
-					pick[(size_t) r] = c;
+					double exact = w[k] * S;
+					share[k] = (int) std::floor(exact);
+					given += share[k];
+					rem.emplace_back(exact - share[k], k);
+				}
+				std::sort(rem.begin(), rem.end(), [](auto &a, auto &b) { return a.first > b.first; });
+				for (size_t i = 0; given < S && i < rem.size(); i++, given++) share[rem[i].second]++;
+			}
+			NormalStream normal_draw(12345u);
+			for (intptr_t k = 0; k < N && ok; k++)
+			{
+				if (share[k] == 0) continue;
+				LLT<MatrixXd> chol(pts[k].vcov);
+				if (chol.info() != Eigen::Success) { ok = false; break; }
+				for (int r = 0; r < share[k]; r++, s++)
+				{
+					VectorXd zd(p);
+					for (intptr_t j = 0; j < p; j++) zd[j] = normal_draw();
+					pointwise(s, k, means[k] + chol.matrixL() * zd);
 				}
 			}
-			else
-			{
-				std::iota(pick.begin(), pick.end(), 0);
-			}
-			for (int r = 0; r < share[k]; r++, s++)
-				for (intptr_t i = 0; i < n; i++)
-					loglik_matrix[(size_t) i * S + s] = cand_ll(i, pick[(size_t) r]);
 		}
 		if (ok && s == S)
 		{

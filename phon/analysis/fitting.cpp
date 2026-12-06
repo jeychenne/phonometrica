@@ -1661,6 +1661,21 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 //
 // The 2.5× multiplier produces priors that are genuinely weakly
 // informative at any measurement scale (Hz, bark, semitones, etc.).
+//
+// Exception: binomial GAMs, whose variance components (the standard
+// deviation of each smooth, see "Bayesian GAMs" in regression.cpp) get
+// PC(2.5, 0.05). A binary response has no scale of its own: its "link
+// scale" is the logit of 0 and 1 clamped to 0.001 and 0.999, ±6.9, whose
+// SD is about 5.5 at 20% of ones, so the data-scaled prior would be
+// PC(14, 0.05). On the logit scale that hardly constrains anything (a
+// smooth with an SD of 14 takes probabilities from one in a million to
+// certainty), and unlike a Gaussian response a small binary sample cannot
+// make up for it: the likelihood keeps rising as a wiggly fit separates
+// the data. On the 83 observations of the kyphosis data the smooths' SDs
+// had posterior means of 2.4, 1.5 and 4.3, with intervals reaching 16.
+// 2.5 is the floor of the scale above and brms's own choice for models
+// with a logit link: P(SD > 2.5) = 0.05 still allows a smooth to move a
+// probability from 8% to 92% within one SD on either side.
 
 static void scale_default_priors(PriorSpec &priors,
                                   const DataTable &data,
@@ -1735,8 +1750,9 @@ static void scale_default_priors(PriorSpec &priors,
 
 	if (priors.variance_auto)
 	{
+		const bool binomial_gam = family == "binomial" && formula.has_smooth_terms();
 		priors.variance_components.type = VariancePriorType::PC;
-		priors.variance_components.param1 = scale;   // u
+		priors.variance_components.param1 = binomial_gam ? 2.5 : scale;   // u
 		priors.variance_components.param2 = 0.05;    // alpha
 	}
 
