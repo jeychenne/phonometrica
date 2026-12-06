@@ -74,6 +74,7 @@ private:
 
 class Annotation;
 class Directory;
+class MissingFile;
 
 class FileManager : public QWidget
 {
@@ -140,6 +141,9 @@ signals:
 	// ELAN files (.eaf) were chosen in "Add files...": they are imported (converted), not added as they are. `dir`
 	// is the folder they were added to.
 	void elanImportRequested(const QStringList &paths, Directory *dir);
+
+	// A missing file was double-clicked, or "Locate..." was chosen in its context menu.
+	void locateMissingRequested(MissingFile *file);
 
 protected:
 

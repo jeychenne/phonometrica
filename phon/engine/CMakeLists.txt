@@ -210,3 +210,8 @@ add_test(NAME unit COMMAND phon_unit_tests)
 # nonzero on any script error). These also run under the ASan/TSan build configs.
 add_test(NAME example_workers COMMAND phon_repl --workers)
 add_test(NAME example_file COMMAND phon_repl ${CMAKE_CURRENT_SOURCE_DIR}/examples/demo.phon)
+
+# In the application's build, this directory is excluded from a plain build: a first test (build_test_binaries, in the
+# top-level CMakeLists.txt) builds these programs so that ctest never runs a stale copy. On its own, the fixture is
+# simply absent and the tests run as they are.
+set_tests_properties(unit example_workers example_file PROPERTIES FIXTURES_REQUIRED phon_test_binaries)

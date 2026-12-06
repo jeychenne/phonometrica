@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <phon/regex.hpp>
 #include <phon/runtime.hpp>
+#include <set>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/property.hpp>
@@ -227,6 +228,8 @@ void Project::load()
 		notify_update();
 		stop_activity();
         emit_signal(project_loaded);
+		if (!missing_files().empty())
+			missing_files_found();
 	}
 	catch (std::exception &e)
 	{
@@ -282,6 +285,10 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 			}
 			String path(path_node.text().get());
 			interpolate(path, m_directory);
+
+			// Not found: kept as a missing file, to be located later.
+			if (add_missing_file(node, folder, path))
+				continue;
 
 			try
 			{
@@ -356,6 +363,17 @@ void Project::parse_metadata(xml_node root)
 		{
 			parse_bookmarks(node, m_bookmarks.get());
 		}
+		else if (node.name() == std::string_view("Relinked"))
+		{
+			for (auto file = node.child("File"); file; file = file.next_sibling("File"))
+			{
+				String from = file.attribute("from").as_string(), to = file.attribute("to").as_string();
+				interpolate(from, m_directory);
+				interpolate(to, m_directory);
+				if (!from.empty() && !to.empty())
+					m_relinked[from] = to;
+			}
+		}
 		else if (node.name() == uuid_tag)
 		{
 			// Restore the project's UUID.
@@ -407,6 +425,10 @@ void Project::parse_scripts(xml_node root, Directory *folder)
 				path = node.text().get();
 			}
 			interpolate(path, m_directory);
+
+			// Not found: kept as a missing file, to be located later.
+			if (add_missing_file(node, folder, path))
+				continue;
 
 			try
 			{
@@ -470,6 +492,10 @@ void Project::parse_queries(xml_node root, Directory *folder)
 				path = node.text().get();
 			}
 			interpolate(path, m_directory);
+
+			// Not found: kept as a missing file, to be located later.
+			if (add_missing_file(node, folder, path))
+				continue;
 
 			try
 			{
@@ -596,6 +622,10 @@ void Project::parse_data(xml_node root, Directory *folder)
 			}
 			interpolate(path, m_directory);
 
+			// Not found: kept as a missing file, to be located later.
+			if (add_missing_file(node, folder, path))
+				continue;
+
 			try
 			{
 				if (cls == str("Dataset"))
@@ -660,6 +690,10 @@ void Project::parse_notes(xml_node root, Directory *folder)
 				path = node.text().get();
 			}
 			interpolate(path, m_directory);
+
+			// Not found: kept as a missing file, to be located later.
+			if (add_missing_file(node, folder, path))
+				continue;
 
 			try
 			{
@@ -805,6 +839,21 @@ void Project::write_metadata(xml_node root)
 
 	m_changelog.to_xml(root);
 	m_changelog.reset_modifications();
+
+	// Files that were moved and found again: other files (concordances, analyses) may refer to their old path.
+	if (!m_relinked.empty())
+	{
+		auto relinked = root.append_child("Relinked");
+		for (auto &move : m_relinked)
+		{
+			String from = move.first, to = move.second;
+			compress(from, m_directory);
+			compress(to, m_directory);
+			auto file = relinked.append_child("File");
+			file.append_attribute("from").set_value(from.data());
+			file.append_attribute("to").set_value(to.data());
+		}
+	}
 }
 
 void Project::write_bookmarks(xml_node root)
@@ -1230,6 +1279,14 @@ void Project::bind_annotations()
 	// annotations previously produced one modal warning per annotation).
 	std::vector<String> unresolved;
 
+	// Sounds that are missing: their annotations wait for them (see relink) and are not reported.
+	std::set<String> missing;
+	if (!m_accumulator.empty())
+	{
+		for (auto &file : missing_files())
+			missing.insert(file->path());
+	}
+
 	for (auto &pair : m_accumulator)
 	{
 		auto annot = pair.first;
@@ -1247,6 +1304,15 @@ void Project::bind_annotations()
 			auto snd = handle_cast<Sound>(it->second);
 			// This method is only called when a project is loading, so we don't mutate the annotation
 			annot->set_sound(snd, false);
+		}
+		else if (auto snd = find_sound(sound_path))
+		{
+			// The sound was missing and was found elsewhere: the annotation now refers to its new path.
+			annot->set_sound(snd, true);
+		}
+		else if (missing.count(sound_path))
+		{
+			m_waiting_bindings.emplace_back(Handle<Annotation>(annot), sound_path);
 		}
 		else
 		{
@@ -1276,6 +1342,158 @@ void Project::bind_annotations()
 		}
 
 		notify_error(msg);
+	}
+}
+
+bool Project::add_missing_file(xml_node node, Directory *folder, const String &path)
+{
+	if (path.empty() || filesystem::exists(path))
+		return false;
+
+	String kind = node.attribute("class").as_string();
+	if (kind.empty() && folder && folder->toplevel() == m_notes.get())
+		kind = "Note";
+	folder->append(Handle<MissingFile>::make(folder, std::move(kind), path, node), false);
+	return true;
+}
+
+Array<Handle<MissingFile>> Project::missing_files() const
+{
+	Array<Handle<MissingFile>> result;
+	std::function<void(const Directory &)> collect = [&](const Directory &dir) {
+		for (auto &child : dir)
+		{
+			if (auto *sub = dynamic_cast<const Directory *>(child.get()))
+				collect(*sub);
+			else if (child->is<MissingFile>())
+				result.append(handle_cast<MissingFile>(child));
+		}
+	};
+	for (auto *root : { m_corpus.get(), m_queries.get(), m_scripts.get(), m_data.get(), m_analyses.get(), m_notes.get() })
+		collect(*root);
+	return result;
+}
+
+Handle<Sound> Project::find_sound(const String &path) const
+{
+	auto doc = const_cast<Project *>(this)->get(path);
+	return doc ? handle_cast<Sound>(doc) : Handle<Sound>();
+}
+
+void Project::bind_waiting_annotations()
+{
+	for (auto it = m_waiting_bindings.begin(); it != m_waiting_bindings.end();)
+	{
+		if (auto snd = find_sound(it->second))
+		{
+			it->first->set_sound(snd, true);
+			it = m_waiting_bindings.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+intptr_t Project::relink(const std::function<String(const String &)> &locate)
+{
+	intptr_t found = 0;
+
+	for (auto &missing : missing_files())
+	{
+		String new_path = locate(missing->path());
+		if (new_path.empty() || !filesystem::is_file(new_path))
+			continue;
+		new_path = filesystem::nativize(new_path);
+
+		auto *folder = missing->parent();
+		if (!folder)
+			continue;
+		intptr_t position = 0;
+		while (position < folder->size() && folder->get(position).get() != missing.get())
+			position++;
+		auto placeholder = handle_cast<Element>(missing);
+		folder->remove(placeholder, false);
+
+		// Located twice, or added to the project since: the placeholder is no longer needed.
+		if (m_files.find(new_path) != m_files.end())
+		{
+			m_relinked[missing->path()] = new_path;
+			found++;
+			continue;
+		}
+
+		// The project file's entry, with the new path (stored relative to the project when it is inside it), and for
+		// an annotation, its sound's path moved too if that sound is missing.
+		xml_document doc;
+		auto root = doc.append_child("Relink");
+		auto entry = root.append_copy(missing->entry());
+		String stored = new_path;
+		compress(stored, m_directory);
+		entry.child("Path").text().set(stored.data());
+		if (auto sound = entry.child("Metadata").child("Sound"))
+		{
+			String sound_path = sound.text().get();
+			interpolate(sound_path, m_directory);
+			if (!sound_path.empty() && m_files.find(sound_path) == m_files.end())
+			{
+				String moved = locate(sound_path);
+				if (!moved.empty() && filesystem::is_file(moved))
+				{
+					moved = filesystem::nativize(moved);
+					compress(moved, m_directory);
+					sound.text().set(moved.data());
+				}
+			}
+		}
+
+		// Read it as when the project is loaded, then put it in the placeholder's place.
+		intptr_t before = folder->size();
+		auto top = folder->toplevel();
+		if (top == m_corpus.get())
+			parse_corpus(root, folder);
+		else if (top == m_scripts.get())
+			parse_scripts(root, folder);
+		else if (top == m_queries.get())
+			parse_queries(root, folder);
+		else if (top == m_data.get() || top == m_analyses.get())
+			parse_data(root, folder);
+		else if (top == m_notes.get())
+			parse_notes(root, folder);
+
+		if (folder->size() > before)
+		{
+			Handle<Element> element = folder->get(folder->size() - 1);
+			folder->remove(element, false);
+			folder->insert(std::min(position, folder->size()), element);
+			m_relinked[missing->path()] = new_path;
+			found++;
+		}
+		else
+		{
+			// It could not be read (reported by the parser): the placeholder stays.
+			folder->insert(std::min(position, folder->size()), placeholder);
+		}
+	}
+
+	if (found > 0)
+	{
+		bind_annotations();
+		bind_waiting_annotations();
+		m_modified = true;
+		notify_update();
+	}
+	return found;
+}
+
+void Project::remove_missing_file(const Handle<MissingFile> &file)
+{
+	if (auto *folder = file->parent())
+	{
+		folder->remove(handle_cast<Element>(file), false);
+		m_modified = true;
+		notify_update();
 	}
 }
 
@@ -1483,6 +1701,8 @@ void Project::clear()
     m_files.clear();
     m_modified = false;
     m_accumulator.clear();
+    m_waiting_bindings.clear();
+    m_relinked.clear();
     Property::clear_all();
 }
 
@@ -1509,6 +1729,20 @@ Handle<Document> Project::get(const String &path)
     if (it != m_files.end()) {
 	    return it->second;
     }
+
+	// A file that was moved and found again (see relink): concordances and analyses may still refer to its old path.
+	// A file may have moved more than once.
+	String current = path;
+	for (int step = 0; step < 16; step++)
+	{
+		auto moved = m_relinked.find(current);
+		if (moved == m_relinked.end())
+			break;
+		current = moved->second;
+		it = m_files.find(current);
+		if (it != m_files.end())
+			return it->second;
+	}
 
     return Handle<Document>(nullptr);
 }
@@ -1866,6 +2100,7 @@ void Project::preinitialize(Runtime &rt)
 	Class *object = rt.get_class("Object");
 	Class *elem_type = rt.add_class<Element>("Element", object);
 	rt.add_class<Directory>("Directory", elem_type);
+	rt.add_class<MissingFile>("MissingFile", elem_type);
 	Class *doc_type = rt.add_class<Document>("Document", elem_type);
 	rt.add_class<Annotation>("Annotation", doc_type);
 	rt.add_class<Sound>("Sound", doc_type);

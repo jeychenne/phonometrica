@@ -129,12 +129,24 @@ QVariant ProjectModel::data(const QModelIndex &index, int role) const
 	case Qt::DecorationRole:
 		return iconForElement(elem);
 
+	case Qt::ForegroundRole:
+		// A missing file is greyed out.
+		if (dynamic_cast<MissingFile *>(elem))
+			return Theme::color(ThemeRole::Text3);
+		return {};
+
 	case Qt::FontRole:
 		// Top-level folders (Corpus, Queries, Scripts...) head the tree.
 		if (isRootDirectory(index))
 		{
 			QFont font;
 			font.setWeight(QFont::DemiBold);
+			return font;
+		}
+		if (dynamic_cast<MissingFile *>(elem))
+		{
+			QFont font;
+			font.setItalic(true);
 			return font;
 		}
 		return {};
@@ -169,6 +181,11 @@ QVariant ProjectModel::data(const QModelIndex &index, int role) const
 			if (!tip.empty())
 				return QString::fromUtf8(tip.data(), (int) tip.size());
 			// Fall through to default handling if there is no tooltip text.
+		}
+		if (auto *missing = dynamic_cast<MissingFile *>(elem))
+		{
+			auto &path = missing->path();
+			return tr("Not found: %1\nDouble-click to locate it.").arg(QString::fromUtf8(path.data(), (int) path.size()));
 		}
 		auto *doc = dynamic_cast<Document *>(elem);
 		if (doc && doc->has_path())
@@ -517,6 +534,9 @@ QIcon ProjectModel::iconForElement(Element *elem) const
 
         return Theme::icon(":/icons/folder.svg");
     }
+
+    if (dynamic_cast<MissingFile *>(elem))
+    	return Theme::icon(":/icons/unlink.svg", ThemeRole::Warning);
 
     if (dynamic_cast<Sound *>(elem))
     	return Theme::icon(":/icons/waveform.svg");

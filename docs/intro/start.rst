@@ -116,6 +116,37 @@ engine.
 
 .. _properties:
 
+.. _missing-files:
+
+Missing files
+~~~~~~~~~~~~~
+
+A project refers to its files where they are on your disk. The files inside the project's folder are stored relative to
+it, so a project whose folder you move or copy elsewhere, with its files, keeps working. If a file is moved or renamed
+outside the project (or is on a drive that is not connected, or the project is opened on another computer), Phonometrica
+cannot find it when it opens the project.
+
+Such files stay in the project: they are shown in grey in the project panel, with a broken link icon, in the folder
+where they were, and their properties and description are kept. When you open the project, Phonometrica says how many
+files were not found and offers to locate them. You can also choose ``File > Locate missing files...``, or double-click a
+missing file.
+
+The **Locate missing files** dialog lists the files that were not found, with the folder where they were. To find them:
+
+- **Locate file...**: show where one of the files is now. The other files that were in the same folder (or in its
+  subfolders) are found at once: if your corpus folder was moved or renamed as a whole, locating one file is enough.
+  This also works if the file was renamed.
+- **Search a folder...**: choose a folder; Phonometrica looks for the missing files in it and in its subfolders, by
+  name. If several files have the same name, it chooses the one whose folders match the old path best, and leaves the
+  file missing if it cannot tell.
+- **Remove from project**: remove files that you deleted on purpose. Only the project's entries for them are removed.
+
+Files that are found again keep their place in the project, their properties and their description, and annotations are
+bound again to their sound file. Concordances and analyses that refer to the old location of a file still find it.
+Save the project to keep the new locations. Until you locate them, missing files are kept in the project when you save
+it, so that you can find them later (for instance once the drive is connected again).
+
+
 Properties
 ~~~~~~~~~~
 

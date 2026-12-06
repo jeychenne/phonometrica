@@ -59,6 +59,7 @@ class Project;
 class FileManager;
 class Document;
 class Directory;
+class MissingFile;
 class Annotation;
 class View;
 class ViewPanel;
@@ -167,6 +168,12 @@ private slots:
 	// File menu (import/export)
 	void onImportMetadata();
 	void onImportElan();
+
+	// The files of the project that were not found: the "Locate missing files" dialog, with `selected` selected.
+	void showMissingFiles(MissingFile *selected = nullptr);
+
+	// After a project is opened with missing files: say so once, and offer to locate them.
+	void offerLocateMissing();
 	void onExportElan();
 	void onExportMetadata();
 	void onExportAnnotations();

@@ -86,6 +86,13 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Missing files**
+
+- Files that cannot be found when a project is opened (moved, renamed, on a drive that is not connected) are no longer
+  dropped from the project, with one warning per file: they are kept, in grey, with their properties, and a single
+  message offers to locate them. ``File > Locate missing files...`` finds them again: locate one file and the files moved
+  with it are found too, or search a folder for them by name. See :ref:`missing-files`.
+
 **ELAN files**
 
 - Annotations can be imported from and exported to ELAN (``.eaf``) files: ``File > Import > Import ELAN files

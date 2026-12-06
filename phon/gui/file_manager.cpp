@@ -651,6 +651,13 @@ void FileManager::onDoubleClicked(const QModelIndex &proxyIndex)
 		return;
 	}
 
+	// A missing file: look for it.
+	if (auto *missing = dynamic_cast<MissingFile *>(elem))
+	{
+		emit locateMissingRequested(missing);
+		return;
+	}
+
 	// Open bookmarks (navigate to the bookmarked location).
 	auto *ts = dynamic_cast<TimeStamp *>(elem);
 	if (ts)
@@ -677,6 +684,20 @@ void FileManager::onContextMenu(const QPoint &pos)
 	else if (dynamic_cast<Bookmark *>(elem))
 	{
 		buildBookmarkContextMenu(menu, sourceIndex);
+	}
+	else if (auto *missing = dynamic_cast<MissingFile *>(elem))
+	{
+		menu.addAction(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Locate..."), [this, missing]() {
+			emit locateMissingRequested(missing);
+		});
+		menu.addAction(Theme::icon(QStringLiteral(":/icons/trash-2.svg")), tr("Remove from project"), [this, missing]() {
+			auto name = missing->label();
+			auto answer = QMessageBox::question(this, tr("Remove from project"),
+				tr("Remove \"%1\" from the project? Only the project's entry for it is removed.")
+					.arg(QString::fromUtf8(name.data(), (int) name.size())));
+			if (answer == QMessageBox::Yes)
+				m_project->remove_missing_file(Handle<MissingFile>(missing));
+		});
 	}
 	else if (dynamic_cast<Directory *>(elem))
 	{

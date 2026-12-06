@@ -26,6 +26,7 @@
 #ifndef PHONOMETRICA_VFS_HPP
 #define PHONOMETRICA_VFS_HPP
 
+#include <memory>
 #include <vector>
 #include <phon/engine/core/handle.hpp>
 #include <phon/engine/core/handle_cast.hpp>
@@ -237,6 +238,42 @@ protected:
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// A file of the project that was not found when the project was opened (moved, renamed, or on a drive that is not
+// connected). It keeps the file's place in the project with the project file's entry for it, metadata included, until
+// the file is found again (Project::relink) or removed from the project. Saving the project writes the entry back as
+// it was, so a missing file is never dropped from the project.
+class MissingFile final : public Element
+{
+public:
+
+	MissingFile(Directory *parent, String kind, String path, xml_node entry);
+
+	String class_name() const override { return "MissingFile"; }
+
+	// The file's name.
+	String label() const override;
+
+	// Where the file was expected (an absolute path).
+	const String &path() const { return m_path; }
+
+	// The class of the document ("Annotation", "Sound", "Script"...).
+	const String &kind() const { return m_kind; }
+
+	// The project file's entry for the file (a <Document> node).
+	xml_node entry() const;
+
+	void to_xml(xml_node root) override;
+
+	bool quick_search(const String &text) const override;
+
+private:
+
+	String m_kind;
+	String m_path;
+	std::shared_ptr<xml_document> m_entry;
+};
+
 
 class Document : public Element
 {

@@ -22,6 +22,8 @@
 #ifndef PHONOMETRICA_PROJECT_HPP
 #define PHONOMETRICA_PROJECT_HPP
 
+#include <functional>
+#include <map>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/script.hpp>
@@ -147,6 +149,19 @@ public:
 	// Defer annotation-to-sound binding until the entire corpus is loaded.
 	void defer_annotation_binding(Annotation *annot, const String &sound_path);
 
+	// Files of the project that were not found when it was opened (see MissingFile), in the order of the project tree.
+	Array<Handle<MissingFile>> missing_files() const;
+
+	// Look for the missing files again. `locate` returns where a missing file (given its expected path) is now, or an
+	// empty string. Each file found is read again from its entry in the project file, with its new path, in place of
+	// its placeholder: properties, description and folder are kept, and an annotation's sound is looked up with
+	// `locate` too if it was missing. Annotations whose sound is found are bound to it. Returns the number of files
+	// found.
+	intptr_t relink(const std::function<String(const String &)> &locate);
+
+	// Remove a missing file from the project (the project then needs to be saved).
+	void remove_missing_file(const Handle<MissingFile> &file);
+
     static void updated();
 
     bool is_root(const Directory *folder) const;
@@ -205,6 +220,9 @@ public:
 	// Inform the UI that an error occurred.
 	Signal<const String &> notify_error;
 
+	// Emitted at the end of loading a project when some of its files were not found (see missing_files()).
+	Signal<> missing_files_found;
+
 	Signal<> initialized;
 
 private:
@@ -234,6 +252,16 @@ private:
 	void add_folder(String path, const Handle<Directory> &parent, bool importing);
 
 	void bind_annotations();
+
+	// A missing file met while loading (its file does not exist): a placeholder takes its place in `folder`. Returns
+	// false if the file exists.
+	bool add_missing_file(xml_node node, Directory *folder, const String &path);
+
+	// The sound registered under `path`, or under the path it was found at if it was missing; null if there is none.
+	Handle<Sound> find_sound(const String &path) const;
+
+	// Bind the annotations waiting for a sound that was missing to it, once it is found.
+	void bind_waiting_annotations();
 
 	void create_uuid();
 
@@ -304,6 +332,12 @@ private:
 	// so binding can't happen at that time. Instead, annotations are stored into this accumulator
 	// and binding happens once the project is loaded.
 	std::vector<std::pair<Annotation*,String>> m_accumulator;
+
+	// Annotations bound to a sound that is missing (by its path): they are bound to it when it is found again.
+	std::vector<std::pair<Handle<Annotation>, String>> m_waiting_bindings;
+
+	// Where the missing files that were found are now (old path to new path).
+	std::map<String, String> m_relinked;
 
 	Handle<Directory> m_corpus;
 

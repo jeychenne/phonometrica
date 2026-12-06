@@ -66,6 +66,7 @@
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/recovery_manager.hpp>
 #include <phon/application/elan.hpp>
+#include <phon/gui/missing_files_dialog.hpp>
 #include <phon/gui/note_view.hpp>
 #include <QDir>
 #include <QGridLayout>
@@ -147,6 +148,10 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 			m_file_manager->refresh();
 			updateSaveActions();
 			refreshPropertiesCard();
+		});
+		// Files not found when a project is opened: offered once the project is shown.
+		project->missing_files_found.connect([this]() {
+			QTimer::singleShot(0, this, &MainWindow::offerLocateMissing);
 		});
 		project->notify_closed.connect([this]() {
 			updateWindowTitle();
@@ -273,6 +278,11 @@ QMenu *MainWindow::createFileMenu()
 	menu->addAction(tr("Preferences..."), this, &MainWindow::onEditPreferences);
 	menu->addSeparator();
 
+	auto *locate_action = menu->addAction(tr("Locate missing files..."), this, [this]() { showMissingFiles(); });
+	connect(menu, &QMenu::aboutToShow, locate_action, [locate_action]() {
+		locate_action->setEnabled(!Project::get()->missing_files().empty());
+	});
+	menu->addSeparator();
 	auto *import_menu = menu->addMenu(tr("Import"));
 	import_menu->addAction(tr("Import ELAN files (.eaf)..."), this, &MainWindow::onImportElan);
 	import_menu->addAction(tr("Import metadata from CSV file..."), this, &MainWindow::onImportMetadata);
@@ -657,6 +667,7 @@ void MainWindow::createDockWidgets()
 	});
 
 	connect(m_file_manager, &FileManager::elanImportRequested, this, &MainWindow::importElanFiles);
+	connect(m_file_manager, &FileManager::locateMissingRequested, this, &MainWindow::showMissingFiles);
 	connect(m_file_manager, &FileManager::scriptRunRequested, this, [this](const QString &path) {
 		m_console->runScript(path);
 	});
@@ -1280,6 +1291,45 @@ void MainWindow::onSaveProjectAs()
 	{
 		QMessageBox::warning(this, tr("Error"),
 			tr("Could not save project: %1").arg(e.what()));
+	}
+}
+
+void MainWindow::offerLocateMissing()
+{
+	auto count = Project::get()->missing_files().size();
+	if (count == 0)
+		return;
+
+	if (std::getenv("PHON_GUI_SMOKE"))
+	{
+		std::fprintf(stderr, "[project] %ld missing file(s)\n", (long) count);
+		return;
+	}
+
+	QMessageBox box(this);
+	box.setIcon(QMessageBox::Warning);
+	box.setWindowTitle(tr("Missing files"));
+	box.setText(tr("%n file(s) of this project were not found.", nullptr, int(count)));
+	box.setInformativeText(tr("They may have been moved or renamed, or be on a drive that is not connected. They are "
+	                          "kept in the project, in grey, until you locate them."));
+	auto *locate = box.addButton(tr("Locate..."), QMessageBox::AcceptRole);
+	box.addButton(tr("Not now"), QMessageBox::RejectRole);
+	box.setDefaultButton(locate);
+	box.exec();
+	if (box.clickedButton() == locate)
+		showMissingFiles();
+}
+
+void MainWindow::showMissingFiles(MissingFile *selected)
+{
+	MissingFilesDialog dialog(this, selected);
+	dialog.exec();
+	if (dialog.foundCount() > 0)
+	{
+		m_file_manager->refresh();
+		updateWindowTitle();
+		statusBar()->showMessage(tr("Found %n file(s): save the project to keep their new location", nullptr,
+		                            int(dialog.foundCount())), 6000);
 	}
 }
 

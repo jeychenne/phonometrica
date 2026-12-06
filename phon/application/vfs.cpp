@@ -332,6 +332,32 @@ void Document::set_path(String path, bool mutate)
 	m_metadata_modified |= mutate;
 }
 
+MissingFile::MissingFile(Directory *parent, String kind, String path, xml_node entry) :
+	Element(parent), m_kind(std::move(kind)), m_path(std::move(path)), m_entry(std::make_shared<xml_document>())
+{
+	m_entry->append_copy(entry);
+}
+
+String MissingFile::label() const
+{
+	return filesystem::base_name(m_path);
+}
+
+xml_node MissingFile::entry() const
+{
+	return m_entry->first_child();
+}
+
+void MissingFile::to_xml(xml_node root)
+{
+	root.append_copy(entry());
+}
+
+bool MissingFile::quick_search(const String &text) const
+{
+	return label().icontains(text);
+}
+
 void Document::write_recovery_copy(const String &path)
 {
 	open();

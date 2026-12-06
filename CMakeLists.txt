@@ -736,6 +736,16 @@ add_executable(test_version EXCLUDE_FROM_ALL tools/test_version.cpp)
 set_target_properties(test_version PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 add_test(NAME version COMMAND test_version)
 
+# Some test programs are excluded from a plain build to keep it fast: this one, and the engine's (phon_unit_tests,
+# phon_repl, in phon/engine EXCLUDE_FROM_ALL). ctest does not build anything, so it would run whatever copy of them
+# is there, however old. This first test brings them up to date; the tests that run them require it (fixture
+# phon_test_binaries; see also phon/engine/CMakeLists.txt).
+add_test(NAME build_test_binaries
+         COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
+                 --target test_version phon_unit_tests phon_repl)
+set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
+set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
+
 ####################
 ##  QUERY TEST    ##
 ####################
@@ -756,6 +766,11 @@ if(WITH_APPLICATION)
     add_executable(test_elan tools/test_elan.cpp)
     target_link_libraries(test_elan PRIVATE phon-app phon_engine)
     add_test(NAME elan COMMAND test_elan)
+
+    # Headless test of the relinking of missing files (see tools/test_relink.cpp).
+    add_executable(test_relink tools/test_relink.cpp)
+    target_link_libraries(test_relink PRIVATE phon-app phon_engine)
+    add_test(NAME relink COMMAND test_relink)
 
     # Headless test of the script editor's symbol index (see tools/test_script_index.cpp). The indexer only needs
     # the engine's parser, so its source is compiled in directly rather than linking the whole GUI library.
