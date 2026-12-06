@@ -30,6 +30,8 @@
 #include <QWidget>
 #include <QPixmap>
 #include <QPolygonF>
+#include <functional>
+#include <phon/gui/eda_loess.hpp>
 
 namespace phonometrica {
 
@@ -125,6 +127,20 @@ public:
 	                    std::vector<intptr_t> source_rows = {},
 	                    std::vector<QString> style_groups = {},
 	                    bool show_mean = false);
+
+	/// LOESS smoother over scatter plots, kept until changed: one curve for
+	/// the points, or one per group, in the group's colour, over the range of
+	/// its x values, with its 95% confidence band (see eda_loess.hpp). span is
+	/// the fraction of the points in each local fit. The fits are computed
+	/// when first drawn and kept with the data.
+	void setLoess(bool on, double span);
+
+	/// Overlays of box plots, kept until changed: every value as a point,
+	/// jittered sideways (each point with a source row is a click target;
+	/// outliers are then not drawn twice), and a violin (kernel density of
+	/// the values, trimmed to their range, every violin of the same area)
+	/// behind a narrower box.
+	void setBoxOverlays(bool points, bool violins);
 
 	/// Histogram: a single array of numeric values. nbins=0 means auto (Sturges' rule).
 	void setHistogramData(std::vector<double> values,
@@ -414,6 +430,11 @@ public:
 		// Per-outlier source row, aligned 1:1 with `outliers`. Populated
 		// only when computeBoxStats was given source_rows; empty otherwise.
 		std::vector<intptr_t> outlier_rows;
+		// Every value of the box, sorted, with its source row (INVALID_ROW
+		// when unknown): drawn as jittered points and as a violin when these
+		// are on (see setBoxOverlays).
+		std::vector<double> values;
+		std::vector<intptr_t> rows;
 	};
 
 	/// Histogram bin descriptor. Populated by computeBins.
@@ -467,6 +488,10 @@ public:
 		// When no style dimension is active, both default to the sequential group index.
 		int color_index = 0;
 		int style_index = 0;
+
+		// LOESS fit of y on x (see setLoess), computed when first drawn.
+		eda::LoessCurve loess;
+		bool loess_done = false;
 	};
 
 	/// Inner plot type within a faceted grid. One of these is set by the
@@ -506,6 +531,9 @@ public:
 		double reg_intercept = 0;
 		double reg_slope = 0;
 		double reg_r2 = 0;
+		// LOESS fit of the ungrouped scatter (see setLoess), computed when first drawn.
+		eda::LoessCurve loess;
+		bool loess_done = false;
 
 		// BarChart (single-series or grouped). For grouped, bar_grouped_counts
 		// is populated; the legend labels live at the grid level
@@ -695,6 +723,8 @@ private:
 	// Grouped scatter data
 	std::vector<GroupData> m_group_data;
 	bool m_show_means = false;
+	bool m_box_points = false;
+	bool m_box_violins = false;
 	bool m_show_ellipses = false;
 	bool m_show_group_regression = false; // per-group OLS lines
 	bool m_use_labels = false; // true when per-point text labels are active
@@ -897,6 +927,16 @@ private:
 	void setHoverTrack(int index, const QPoint &global_pos);
 
 	bool m_eff_smooth = false;
+
+	bool m_loess_on = false;
+	double m_loess_span = 0.75;
+	eda::LoessCurve m_loess_single;   // fit of m_x / m_y (single scatter)
+	bool m_loess_single_done = false;
+	// The fit of xs/ys, computed into `curve` unless `done`.
+	const eda::LoessCurve &loessOf(const std::vector<double> &xs, const std::vector<double> &ys,
+	                               eda::LoessCurve &curve, bool &done) const;
+	void drawLoess(QPainter &p, const eda::LoessCurve &curve, QColor color,
+	               const std::function<double(double)> &toX, const std::function<double(double)> &toY) const;
 };
 
 } // namespace phonometrica

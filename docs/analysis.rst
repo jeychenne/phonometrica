@@ -1224,11 +1224,29 @@ Means:
 Boxplot:
 
 - **Means**: mark the mean of each box with a red diamond.
+- **Points**: draw every value as a point, spread sideways at random (the same way each
+  time) so that they do not overlap; they are fainter when there are many. Outliers are
+  among them. Every point can be clicked to open its source row (see below).
+- **Violins**: draw the distribution of each box as a violin, a kernel density of its
+  values (Gaussian, with Silverman's bandwidth, as R's ``bw.nrd0``) mirrored on both sides
+  and trimmed to the range of the values, with a narrower box inside. Each violin is as
+  wide as its slot where its density is highest, so that the shapes compare; the number of
+  values is in the summary table and, with Points, in the points, which then stay within
+  the violin's outline.
 
 Scatter and Formant chart:
 
 - **Regression line** *(Scatter)*: overlay an OLS regression line. Hidden for Formant
   charts where a global regression isn't meaningful.
+- **LOESS** *(Scatter)*: overlay a LOESS smoother, for relations that are not straight
+  lines (F2 by age, f0 by position in the utterance…): a local quadratic regression with
+  tricube weights, as R's ``loess`` and ggplot2's ``geom_smooth()``, drawn with its 95%
+  confidence band. With Group, each group gets its own curve, over the range of its own
+  values; with Pool by, the curve follows the pooled points. **Span** is the fraction of the
+  points in each local fit (0.75 by default, as in R): smaller values follow the data more
+  closely, larger values smooth more. The fit and its standard errors are those of
+  ``loess(y ~ x, span = s, degree = 2, surface = "direct", statistics = "exact")``.
+  Hidden for Formant charts.
 - **Means**: show the mean of each group as a marker.
 - **Ellipses**: draw confidence ellipses around each group with an adjustable confidence
   level (default 68% ≈ 1σ for plain Scatter; 95% for Formant chart).
@@ -1343,8 +1361,8 @@ Which points are clickable depends on the plot type:
 - **Trajectory**: a track is clickable anywhere along its line, and opens the row of its
   measured point nearest to the click. This makes it easy to find the token behind a stray
   track (for instance, a pitch or formant tracking error). The mean track is not clickable.
-- **Box plot**: only the outlier dots are clickable. The box body itself summarises many
-  observations and has no single source row.
+- **Box plot**: the outlier dots are clickable, and with **Points**, every point. The box
+  body itself summarises many observations and has no single source row.
 - **Histogram** and **bar chart**: not clickable. Each bin or bar aggregates many rows.
 - **Pooled grouped scatter** (when a *Pool by* variable is set): not clickable. Each plotted
   point is the mean of *N* source rows, so there is no single observation to highlight.

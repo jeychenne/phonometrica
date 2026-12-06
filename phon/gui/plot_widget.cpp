@@ -178,6 +178,7 @@ void PlotWidget::setData(std::vector<double> x, std::vector<double> y,
                           std::vector<QString> point_labels,
                           std::vector<intptr_t> source_rows)
 {
+	m_loess_single_done = false;
 	m_mode = Mode::Scatter;
 	m_x = std::move(x);
 	m_y = std::move(y);
@@ -225,6 +226,7 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -304,6 +306,7 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_bins.clear();
 	m_hist_group_labels.clear();
@@ -311,6 +314,75 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 	m_group_data.clear();
 	m_color_labels.clear();
 	m_style_labels.clear();
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setLoess(bool on, double span)
+{
+	if (m_loess_on == on && m_loess_span == span) return;
+	bool refit = (m_loess_span != span);
+	m_loess_on = on;
+	m_loess_span = span;
+	if (refit)
+	{
+		// A new span: every fit is computed again when drawn.
+		m_loess_single_done = false;
+		for (auto &gd : m_group_data) gd.loess_done = false;
+		for (auto &cell : m_facet_cells)
+		{
+			cell.loess_done = false;
+			for (auto &gd : cell.group_data) gd.loess_done = false;
+		}
+	}
+	m_cache_valid = false;
+	update();
+}
+
+const eda::LoessCurve &PlotWidget::loessOf(const std::vector<double> &xs, const std::vector<double> &ys,
+                                           eda::LoessCurve &curve, bool &done) const
+{
+	if (!done)
+	{
+		eda::LoessOptions opt;
+		opt.span = m_loess_span;
+		curve = eda::loess(xs, ys, opt);
+		done = true;
+	}
+	return curve;
+}
+
+void PlotWidget::drawLoess(QPainter &p, const eda::LoessCurve &curve, QColor color,
+                           const std::function<double(double)> &toX, const std::function<double(double)> &toY) const
+{
+	if (!curve.valid || curve.x.size() < 2) return;
+	QPolygonF band, line;
+	for (size_t i = 0; i < curve.x.size(); i++)
+	{
+		band << QPointF(toX(curve.x[i]), toY(curve.upper[i]));
+		line << QPointF(toX(curve.x[i]), toY(curve.fit[i]));
+	}
+	for (size_t i = curve.x.size(); i-- > 0; )
+		band << QPointF(toX(curve.x[i]), toY(curve.lower[i]));
+	QColor fill = color;
+	fill.setAlpha(55);
+	p.setPen(Qt::NoPen);
+	p.setBrush(fill);
+	p.drawPolygon(band);
+	QColor halo = pal().background;
+	halo.setAlpha(200);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(halo, 4.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+	p.drawPolyline(line);
+	p.setPen(QPen(color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+	p.drawPolyline(line);
+}
+
+void PlotWidget::setBoxOverlays(bool points, bool violins)
+{
+	if (m_box_points == points && m_box_violins == violins) return;
+	m_box_points = points;
+	m_box_violins = violins;
 	m_cache_valid = false;
 	update();
 }
@@ -325,6 +397,7 @@ void PlotWidget::setHistogramData(std::vector<double> values,
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -392,6 +465,7 @@ void PlotWidget::setHistogramData(std::vector<double> values, std::vector<QStrin
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -422,6 +496,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels, std::vector<int> c
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -466,6 +541,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels,
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -532,6 +608,7 @@ void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
 	// around is harmless (render dispatch goes by m_mode) but the clear()
 	// pattern other setters follow makes detach/save paths predictable.
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -577,6 +654,7 @@ void PlotWidget::setLinePlotData(std::vector<LineCurve> curves,
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -612,6 +690,7 @@ void PlotWidget::setPpcDiscreteData(std::vector<PpcBarPoint> points,
 	m_y_label = y_label;
 	m_title = title;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -801,6 +880,7 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	// switch from (e.g.) GroupedScatter to EffectsPlot doesn't show stale
 	// ellipses or legend entries.
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -891,6 +971,7 @@ void PlotWidget::setFacetedData(std::vector<FacetCell> cells,
 	// Wipe per-type buffers; renderFacetGrid will swap cell data into them
 	// during the inner pass.
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -943,6 +1024,7 @@ void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
 	m_x.clear();
+	m_loess_single_done = false;
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -1137,6 +1219,11 @@ std::vector<PlotWidget::BoxStats> PlotWidget::computeBoxStats(
 				bs.outlier_rows.push_back(pair.second);
 			}
 		}
+
+		// All the values, for the points and violin overlays.
+		bs.values = std::move(vals);
+		bs.rows.reserve(pairs.size());
+		for (auto &pair : pairs) bs.rows.push_back(pair.second);
 
 		result.push_back(std::move(bs));
 	}
@@ -1649,6 +1736,9 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 			}
 		}
 	}
+	// LOESS smoother, over the points.
+	if (m_loess_on)
+		drawLoess(p, loessOf(m_x, m_y, m_loess_single, m_loess_single_done), pal().regline, dataToX, dataToY);
 	p.setClipping(false);
 }
 
@@ -1919,6 +2009,17 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			p.setPen(QPen(lc, 2.0, ps));
 			p.drawLine(QPointF(dataToX(xmin), dataToY(y0)),
 			           QPointF(dataToX(xmax), dataToY(y1)));
+		}
+	}
+
+	// LOESS smoothers, one per group, over the points and under the mean markers.
+	if (m_loess_on)
+	{
+		for (int g = 0; g < ngroups; g++)
+		{
+			auto &gd = m_group_data[g];
+			QColor lc = pal().groups[gd.color_index % NUM_PALETTE_COLORS].darker(110);
+			drawLoess(p, loessOf(gd.x, gd.y, gd.loess, gd.loess_done), lc, dataToX, dataToY);
 		}
 	}
 
@@ -2216,11 +2317,8 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	p.setClipRect(left, top, pw, ph);
 
 	double cluster_width = (double)pw / nclusters;
-
-	for (int c = 0; c < nclusters; c++)
-	{
-		auto &members = cluster_members[cluster_order[c]];
-		int nmembers = (int)members.size();
+	// Geometry of the slot of each box: its centre and width.
+	auto slot_geometry = [&](int c, int k, int nmembers, double &cx, double &slot_w) {
 		// Within a cluster, reserve 70% of the cluster width for the sub-boxes
 		// (15% padding on each side). Sub-boxes are evenly spaced.
 		// A lone cluster (single-variable boxplot) spans the whole plot, so
@@ -2229,16 +2327,89 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		double inner_frac = (nclusters == 1) ? std::min(0.70, 0.25 * nmembers) : 0.70;
 		double inner_w = cluster_width * inner_frac;
 		double inner_left = left + cluster_width * c + (cluster_width - inner_w) * 0.5;
-		// Each sub-slot is inner_w / nmembers wide; the actual box occupies
-		// 75% of the slot. For nmembers==1 (ungrouped path) the box width
-		// reduces to ~52% of cluster_width, matching the previous look.
-		double slot_w = inner_w / nmembers;
-		double box_width = slot_w * 0.75;
+		slot_w = inner_w / nmembers;
+		cx = inner_left + slot_w * (k + 0.5);
+	};
+
+	// ── Violins: Gaussian kernel density of each box's values (bandwidth by Silverman's rule, as R's bw.nrd0),
+	// trimmed to the range of the values. Each violin fills its slot where its density is highest (scale = "width"
+	// in ggplot2), so that their shapes compare; the number of values shows in the points and the summary. ──
+	struct Violin { std::vector<double> y, d; double scale = 0; };   // scale: pixels of half-width per unit of density
+	std::vector<Violin> violins(m_boxes.size());
+	if (m_box_violins)
+	{
+		const int K = 100;
+		for (int c = 0; c < nclusters; c++)
+		{
+			auto &members = cluster_members[cluster_order[c]];
+			for (int k = 0; k < (int)members.size(); k++)
+			{
+				const auto &v = m_boxes[members[k]].values;
+				size_t n = v.size();
+				if (n < 2 || v.back() <= v.front()) continue;
+				double mean = 0;
+				for (double x : v) mean += x;
+				mean /= n;
+				double ss = 0;
+				for (double x : v) ss += (x - mean) * (x - mean);
+				double sd = std::sqrt(ss / (n - 1));
+				double iqr = quantile_sorted(v, 0.75) - quantile_sorted(v, 0.25);
+				double spread = (iqr > 0) ? std::min(sd, iqr / 1.34) : sd;
+				if (spread <= 0) continue;
+				double h = 0.9 * spread * std::pow(double(n), -0.2);
+				auto &vl = violins[members[k]];
+				double dmax = 0;
+				for (int i = 0; i < K; i++)
+				{
+					double y = v.front() + (v.back() - v.front()) * i / (K - 1);
+					double sum = 0;
+					for (double x : v)
+					{
+						double u = (y - x) / h;
+						sum += std::exp(-0.5 * u * u);
+					}
+					double d = sum / (n * h * std::sqrt(2 * M_PI));
+					vl.y.push_back(y);
+					vl.d.push_back(d);
+					dmax = std::max(dmax, d);
+				}
+				double cx, slot_w;
+				slot_geometry(c, k, (int)members.size(), cx, slot_w);
+				if (dmax > 0) vl.scale = slot_w * 0.45 / dmax;
+			}
+		}
+	}
+	// Half-width of a violin at value y (linear interpolation of its density), 0 outside its range.
+	auto violin_half_width = [](const Violin &vl, double y) {
+		if (vl.y.size() < 2 || y < vl.y.front() || y > vl.y.back()) return 0.0;
+		double t = (y - vl.y.front()) / (vl.y.back() - vl.y.front()) * double(vl.y.size() - 1);
+		size_t i = std::min(size_t(t), vl.y.size() - 2);
+		double f = t - double(i);
+		return (vl.d[i] * (1 - f) + vl.d[i + 1] * f) * vl.scale;
+	};
+
+	// Deterministic jitter in [-1, 1] (SplitMix64), so that the points do not move when the plot is redrawn.
+	auto jitter = [](uint64_t key) {
+		uint64_t z = key + 0x9E3779B97F4A7C15ULL;
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+		z ^= z >> 31;
+		return double(z >> 11) / double(1ULL << 53) * 2.0 - 1.0;
+	};
+
+	for (int c = 0; c < nclusters; c++)
+	{
+		auto &members = cluster_members[cluster_order[c]];
+		int nmembers = (int)members.size();
 
 		for (int k = 0; k < nmembers; k++)
 		{
-			auto &b = m_boxes[members[k]];
-			double cx = inner_left + slot_w * (k + 0.5);
+			int bi = members[k];
+			auto &b = m_boxes[bi];
+			double cx, slot_w;
+			slot_geometry(c, k, nmembers, cx, slot_w);
+			// The box takes 75% of its slot; inside a violin, it narrows to leave the violin visible.
+			double box_width = m_box_violins ? slot_w * 0.18 : slot_w * 0.75;
 
 			double ymed = dataToY(b.median);
 			double yq1  = dataToY(b.q1);
@@ -2258,39 +2429,89 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 				border = c0;
 			}
 
+			// Violin, behind the box.
+			const auto &vl = violins[bi];
+			bool has_violin = m_box_violins && vl.scale > 0 && !vl.y.empty();
+			if (has_violin)
+			{
+				QPolygonF shape;
+				for (size_t i = 0; i < vl.y.size(); i++)
+					shape << QPointF(cx + vl.d[i] * vl.scale, dataToY(vl.y[i]));
+				for (size_t i = vl.y.size(); i-- > 0; )
+					shape << QPointF(cx - vl.d[i] * vl.scale, dataToY(vl.y[i]));
+				QColor vfill = fill;
+				vfill.setAlpha(has_secondary ? 70 : 110);
+				p.setPen(QPen(border, 1.2));
+				p.setBrush(vfill);
+				p.drawPolygon(shape);
+			}
+
 			// Box (Q1 to Q3)
 			p.setPen(QPen(border, 1.5));
-			p.setBrush(fill);
+			p.setBrush(m_box_violins ? pal().background : fill);
 			p.drawRect(QRectF(cx - box_width / 2, yq3, box_width, yq1 - yq3));
-
-			// Median
-			p.setPen(QPen(border, 2));
-			p.drawLine(QPointF(cx - box_width / 2, ymed), QPointF(cx + box_width / 2, ymed));
 
 			// Whiskers
 			p.setPen(QPen(pal().axis, 1));
 			p.drawLine(QPointF(cx, yq3), QPointF(cx, ywhi));    // top whisker
 			p.drawLine(QPointF(cx, yq1), QPointF(cx, ywlo));    // bottom whisker
-			double cap = box_width * 0.3;
-			p.drawLine(QPointF(cx - cap, ywhi), QPointF(cx + cap, ywhi));
-			p.drawLine(QPointF(cx - cap, ywlo), QPointF(cx + cap, ywlo));
+			double cap = m_box_violins ? 0 : box_width * 0.3;
+			if (cap > 0)
+			{
+				p.drawLine(QPointF(cx - cap, ywhi), QPointF(cx + cap, ywhi));
+				p.drawLine(QPointF(cx - cap, ywlo), QPointF(cx + cap, ywlo));
+			}
 
-			// Outliers (use secondary color when present, pal().point otherwise)
-			QColor outlier_color = (has_secondary && b.secondary_index >= 0) ? border : pal().point;
-			p.setPen(Qt::NoPen);
-			p.setBrush(outlier_color);
-			bool track_hits = m_collect_hits && !b.outlier_rows.empty();
-			for (size_t kk = 0; kk < b.outliers.size(); kk++) {
-				double oy = dataToY(b.outliers[kk]);
-				p.drawEllipse(QPointF(cx, oy), POINT_RADIUS, POINT_RADIUS);
-				if (track_hits && kk < b.outlier_rows.size()
-				    && b.outlier_rows[kk] != INVALID_ROW) {
-					HitTarget ht;
-					ht.pos = QPointF(cx, oy);
-					ht.source_row = b.outlier_rows[kk];
-					m_hit_targets.push_back(ht);
+			QColor point_color = (has_secondary && b.secondary_index >= 0) ? border : pal().point;
+			if (m_box_points)
+			{
+				// Every value, jittered sideways (within the violin's outline when there is one): fainter when there are
+				// many. Each one with a source row is a click target. Outliers are among them, so they are not drawn
+				// again.
+				size_t n = b.values.size();
+				QColor pc = point_color;
+				pc.setAlpha(n <= 50 ? 200 : n <= 300 ? 140 : n <= 2000 ? 90 : 50);
+				p.setPen(Qt::NoPen);
+				p.setBrush(pc);
+				double half = slot_w * 0.30;
+				bool track_hits = m_collect_hits && b.rows.size() == n;
+				const double r = 2.3;
+				for (size_t i = 0; i < n; i++)
+				{
+					uint64_t key = (uint64_t(bi) << 32) ^ uint64_t(i);
+					double h = has_violin ? std::min(half, 0.85 * violin_half_width(vl, b.values[i])) : half;
+					QPointF pt(cx + jitter(key) * h, dataToY(b.values[i]));
+					p.drawEllipse(pt, r, r);
+					if (track_hits && b.rows[i] != INVALID_ROW) {
+						HitTarget ht;
+						ht.pos = pt;
+						ht.source_row = b.rows[i];
+						m_hit_targets.push_back(ht);
+					}
 				}
 			}
+			else
+			{
+				// Outliers (use secondary color when present, pal().point otherwise)
+				p.setPen(Qt::NoPen);
+				p.setBrush(point_color);
+				bool track_hits = m_collect_hits && !b.outlier_rows.empty();
+				for (size_t kk = 0; kk < b.outliers.size(); kk++) {
+					double oy = dataToY(b.outliers[kk]);
+					p.drawEllipse(QPointF(cx, oy), POINT_RADIUS, POINT_RADIUS);
+					if (track_hits && kk < b.outlier_rows.size()
+					    && b.outlier_rows[kk] != INVALID_ROW) {
+						HitTarget ht;
+						ht.pos = QPointF(cx, oy);
+						ht.source_row = b.outlier_rows[kk];
+						m_hit_targets.push_back(ht);
+					}
+				}
+			}
+
+			// Median, over the points.
+			p.setPen(QPen(border, 2));
+			p.drawLine(QPointF(cx - box_width / 2, ymed), QPointF(cx + box_width / 2, ymed));
 
 			// Mean: red diamond with a white outline so it stays visible
 			// over the median line and coloured fills.
@@ -4405,6 +4626,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_y, cell.y);
 			std::swap(m_point_labels, cell.point_labels);
 			std::swap(m_source_rows, cell.source_rows);
+			std::swap(m_loess_single, cell.loess);
+			std::swap(m_loess_single_done, cell.loess_done);
 			m_reverse_x = saved_reverse_x;
 			m_reverse_y = saved_reverse_y;
 			m_show_regression = cell.show_regression;
@@ -4413,6 +4636,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			m_reg_r2 = cell.reg_r2;
 			m_use_labels = !m_point_labels.empty();
 			renderScatter(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph, 0, 0, 0, 0);
+			std::swap(m_loess_single_done, cell.loess_done);
+			std::swap(m_loess_single, cell.loess);
 			std::swap(m_source_rows, cell.source_rows);
 			std::swap(m_point_labels, cell.point_labels);
 			std::swap(m_y, cell.y);

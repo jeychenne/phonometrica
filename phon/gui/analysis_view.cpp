@@ -1904,12 +1904,39 @@ void AnalysisView::setupUi()
 	                                  "(Student t), the mean ± 1 standard error, or the mean ± 1 standard deviation"));
 	m_eda_errbar_combo->setVisible(false);
 	eda_options->addWidget(m_eda_errbar_combo);
+	m_eda_points_check = new QCheckBox(tr("Points"));
+	m_eda_points_check->setToolTip(tr("Draw every value as a point, spread sideways so that they do not overlap. "
+	                                  "Click a point to open its source."));
+	m_eda_points_check->setVisible(false);
+	eda_options->addWidget(m_eda_points_check);
+	m_eda_violin_check = new QCheckBox(tr("Violins"));
+	m_eda_violin_check->setToolTip(tr("Draw the distribution of each box as a violin (kernel density, over the range "
+	                                  "of the values), with a narrower box inside"));
+	m_eda_violin_check->setVisible(false);
+	eda_options->addWidget(m_eda_violin_check);
 	m_eda_regline_check = new QCheckBox(tr("Regression line"));
 	m_eda_regline_check->setToolTip(tr("Overlay an OLS regression line on the scatter plot. "
 	                                    "With grouping, draws one line per group, clipped to "
 	                                    "each group's own x-range."));
 	m_eda_regline_check->setVisible(false);
 	eda_options->addWidget(m_eda_regline_check);
+	m_eda_loess_check = new QCheckBox(tr("LOESS"));
+	m_eda_loess_check->setToolTip(tr("Overlay a LOESS smoother (local quadratic regression, as R's loess) with its 95% "
+	                                 "confidence band: one curve per group, over the range of the group's values"));
+	m_eda_loess_check->setVisible(false);
+	eda_options->addWidget(m_eda_loess_check);
+	m_eda_span_label = new QLabel(tr("Span"));
+	m_eda_span_label->setVisible(false);
+	eda_options->addWidget(m_eda_span_label);
+	m_eda_span_spin = new QDoubleSpinBox;
+	m_eda_span_spin->setRange(0.10, 1.00);
+	m_eda_span_spin->setSingleStep(0.05);
+	m_eda_span_spin->setDecimals(2);
+	m_eda_span_spin->setValue(0.75);
+	m_eda_span_spin->setToolTip(tr("Fraction of the points in each local fit (R's default: 0.75). Smaller values follow "
+	                               "the data more closely; larger values give a smoother curve."));
+	m_eda_span_spin->setVisible(false);
+	eda_options->addWidget(m_eda_span_spin);
 	m_eda_density_check = new QCheckBox(tr("Density curve"));
 	m_eda_density_check->setToolTip(tr("Overlay a kernel density estimate on the histogram"));
 	m_eda_density_check->setVisible(false);
@@ -1957,6 +1984,7 @@ void AnalysisView::setupUi()
 	Theme::setTone(m_eda_bw_label, TextTone::Hint);
 	Theme::setTone(m_eda_align_label, TextTone::Hint);
 	Theme::setTone(m_eda_centre_label, TextTone::Hint);
+	Theme::setTone(m_eda_span_label, TextTone::Hint);
 	Theme::setTone(m_eda_bar_layout_label, TextTone::Hint);
 	Theme::setTone(m_eda_errbar_label, TextTone::Hint);
 
@@ -2166,6 +2194,10 @@ void AnalysisView::setupUi()
 	connect(m_eda_centre_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_bar_layout_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_errbar_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_points_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_loess_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_span_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_violin_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	// Plot type uses its own slot so we can apply per-type defaults (Mean /
 	// Ellipse / Density / Regline) once at the moment of change, before
 	// triggering the redraw. onEdaChanged is invoked at the end of that slot.
@@ -5339,6 +5371,7 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		break;
 	case EdaPlotType::Scatter:
 		// Fresh scatter: all overlays off so the user opts in.
+		guard(m_eda_loess_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
@@ -6410,6 +6443,11 @@ void AnalysisView::updateEdaPlot()
 		m_eda_bar_layout_combo->setVisible(false);
 		m_eda_errbar_label->setVisible(false);
 		m_eda_errbar_combo->setVisible(false);
+		m_eda_points_check->setVisible(false);
+		m_eda_violin_check->setVisible(false);
+		m_eda_loess_check->setVisible(false);
+		m_eda_span_label->setVisible(false);
+		m_eda_span_spin->setVisible(false);
 		// Plot-type combo stays visible — user can keep picking. The hint
 		// label is cleared here because we have no useful diagnostic to
 		// show when X itself isn't selected.
@@ -6678,6 +6716,21 @@ void AnalysisView::updateEdaPlot()
 		m_eda_errbar_combo->setVisible(error_bars);
 		auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
 		m_eda_plot->setBarLayout(count_layout ? layout : PlotWidget::BarLayout::Dodge);
+	}
+	{
+		bool box = (kind == KBoxPlot);
+		m_eda_points_check->setVisible(box);
+		m_eda_violin_check->setVisible(box);
+		m_eda_plot->setBoxOverlays(box && m_eda_points_check->isChecked(), box && m_eda_violin_check->isChecked());
+	}
+	{
+		// LOESS on scatter plots, as for the regression line (not on formant charts, where y is not a function of x).
+		bool loess_ok = (kind == KScatter && !is_formant_chart);
+		bool loess_on = loess_ok && m_eda_loess_check->isChecked();
+		m_eda_loess_check->setVisible(loess_ok);
+		m_eda_span_label->setVisible(loess_on);
+		m_eda_span_spin->setVisible(loess_on);
+		m_eda_plot->setLoess(loess_on, m_eda_span_spin->value());
 	}
 	bool density_eligible = (kind == KHistogram);
 	m_eda_density_check->setVisible(density_eligible);

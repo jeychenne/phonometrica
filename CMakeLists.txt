@@ -795,6 +795,12 @@ if(WITH_APPLICATION)
     set_target_properties(test_eda_bars PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME eda_bars COMMAND test_eda_bars)
 
+    # Headless test of the LOESS smoother of the Explore tab's scatter plots, against R (see tools/test_eda_loess.cpp).
+    add_executable(test_eda_loess tools/test_eda_loess.cpp phon/gui/eda_loess.cpp)
+    target_include_directories(test_eda_loess PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(test_eda_loess PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME eda_loess COMMAND test_eda_loess)
+
     # GUI code must take its colours from the theme (phon/gui/theme/README.md, section 9): no local stylesheets, no new colour
     # literals outside phon/gui/theme/.
     find_package(Python3 COMPONENTS Interpreter)

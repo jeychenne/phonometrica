@@ -616,6 +616,13 @@ private:
 	QComboBox *m_eda_bar_layout_combo = nullptr;
 	QLabel *m_eda_errbar_label = nullptr;
 	QComboBox *m_eda_errbar_combo = nullptr;
+	// Boxplot: every value as a jittered point, and a violin behind each box.
+	QCheckBox *m_eda_points_check = nullptr;
+	QCheckBox *m_eda_violin_check = nullptr;
+	// Scatter: a LOESS smoother per group, and its span.
+	QCheckBox *m_eda_loess_check = nullptr;
+	QLabel *m_eda_span_label = nullptr;
+	QDoubleSpinBox *m_eda_span_spin = nullptr;
 	PlotWidget *m_eda_plot = nullptr;
 	QLabel *m_eda_hint_label = nullptr;   // empty-state hint shown under the plot
 	QTableWidget *m_eda_summary = nullptr;
