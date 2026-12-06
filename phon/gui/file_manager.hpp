@@ -72,6 +72,9 @@ private:
 };
 
 
+class Annotation;
+class Directory;
+
 class FileManager : public QWidget
 {
 	Q_OBJECT
@@ -108,6 +111,9 @@ public:
 	// The properties of the current view's file, at the bottom of the panel.
 	PropertiesCard *propertiesCard() const { return m_properties_card; }
 
+	// Export an annotation to an ELAN file, asking where to save it (with the sound it is bound to as media).
+	static void exportToElan(QWidget *parent, Annotation *annot);
+
 signals:
 
 	// Emitted when the user requests to open a document (double-click or context menu).
@@ -130,6 +136,10 @@ signals:
 
 	// Emitted when the user requests to run a script from the context menu.
 	void scriptRunRequested(const QString &path);
+
+	// ELAN files (.eaf) were chosen in "Add files...": they are imported (converted), not added as they are. `dir`
+	// is the folder they were added to.
+	void elanImportRequested(const QStringList &paths, Directory *dir);
 
 protected:
 

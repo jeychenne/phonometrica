@@ -146,8 +146,8 @@ In addition to its own native annotation format (``.phon-annot`` extension), Pho
 which is produced by the `Praat <http://www.praat.org>`_ program. Phonometrica can read TextGrid files encoded in UTF-8 or UTF-16 and can write them
 (currently, in UTF-8 only).
 
-To convert a native Phonometrica annotation to a TextGrid, right-click on it in the file manager and choose ``Save as Praat TextGrid...``. Likewise,
-to convert a TextGrid to a Phonometrica annotation, right-click on it and choose ``Save as Phonometrica annotation...``. Both commands will give you
+To convert a native Phonometrica annotation to a TextGrid, right-click on it in the file manager and choose ``Export to Praat TextGrid...``. Likewise,
+to convert a TextGrid to a Phonometrica annotation, right-click on it and choose ``Export to Phonometrica annotation...``. Both commands will give you
 the opportunity to import the converted file into the current project. When converting, Phonometrica
 copies the file's properties, description, and sound file binding to the new file, so you do not lose
 any metadata in the process.
@@ -156,6 +156,44 @@ TextGrid files can be visualized and edited like native annotations, but please 
 *not* be stored in the TextGrid file itself. Instead, they will be stored inside the project file alongside the annotation.
 
 You can also export annotations to plain text using ``File > Export > Export annotation(s) to plain text...``.
+
+
+.. _elan-files:
+
+ELAN files
+~~~~~~~~~~
+
+Phonometrica can import and export annotations in the format of `ELAN <https://archive.mpi.nl/tla/elan>`__
+(``.eaf`` files, EAF version 2.x and 3.0).
+
+**Importing.** Choose ``File > Import > Import ELAN files (.eaf)...`` and select one or more files. You can also drop
+``.eaf`` files on the main window, or choose them in ``Add files...`` in the corpus. Each ELAN file is converted to a
+Phonometrica annotation, saved next to it with the same name (``interview.eaf`` gives ``interview.phon-annot``), and added
+to the project. The ELAN file itself is not modified. If an annotation with that name already exists, Phonometrica
+asks whether to replace it, keep both (the new one gets a numbered name) or skip the file. When you import a single file,
+it is opened.
+
+The conversion works as follows:
+
+- Each ELAN tier becomes an interval layer with the same name. Each annotation becomes an interval, and the gaps
+  between annotations become empty intervals, so that the layer covers the whole recording.
+- Annotations that have no time of their own in ELAN are given the times ELAN shows for them: the annotations of a
+  *time subdivision* whose boundaries are not aligned are spread evenly over their parent annotation, a *symbolic
+  association* takes the times of its parent, and the annotations of a *symbolic subdivision* share their parent's time
+  equally, in order. Phonometrica tells you how many annotations were placed in this way.
+- The sound is found from the file's media descriptor: its relative path, its absolute path, or a file with the same name
+  next to the ``.eaf`` file (if you moved the media with the annotation). It is added to the project if needed, and the
+  annotation is bound to it. Video files are ignored.
+- What has no equivalent in Phonometrica is not kept: the hierarchy of the tiers (each layer is independent, but the
+  times are preserved, so queries can still use the relations between layers), linguistic types, participants and
+  annotators, controlled vocabularies, comments.
+
+**Exporting.** Right-click an annotation in the project and choose ``Export to ELAN...``, or open it and choose ``File >
+Export > Export annotation to ELAN...``. Each layer becomes an independent tier, and the sound the annotation is bound to
+becomes the file's media. Empty intervals are left out, since ELAN tiers do not need to cover the whole recording. ELAN
+has no point tiers: each instant becomes a short annotation (40 ms, or less if the next instant is closer) of a dedicated
+type, ``phonometrica-instants``, which Phonometrica reads back as instants. Times are rounded to the millisecond, the
+precision of ELAN files.
 
 
 Bookmarking events

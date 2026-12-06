@@ -86,6 +86,13 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**ELAN files**
+
+- Annotations can be imported from and exported to ELAN (``.eaf``) files: ``File > Import > Import ELAN files
+  (.eaf)...`` (or drop the files on the window) and ``Export to ELAN...`` in the project's context menu. Tiers become
+  layers, annotations without times of their own are placed as ELAN shows them, and the sound is found from the media
+  descriptor. See :ref:`elan-files`.
+
 **Crash recovery**
 
 - Phonometrica keeps a copy of the unsaved changes to annotations, scripts and notes, updated every minute. If it

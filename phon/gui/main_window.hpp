@@ -58,6 +58,7 @@ class Runtime;
 class Project;
 class FileManager;
 class Document;
+class Directory;
 class Annotation;
 class View;
 class ViewPanel;
@@ -86,6 +87,11 @@ public:
 	// call from drag-drop handlers, the macOS file-open event filter, or
 	// (indirectly, via setPendingArgvPaths) from cold-start argv.
 	void openPaths(const QStringList &paths);
+
+	// Import ELAN files: each .eaf file is converted to a Phonometrica annotation saved next to it (same name, with
+	// the .phon-annot extension), bound to the sound its media descriptor names, and added to the project (to `dir`
+	// if given, otherwise to the corpus). The ELAN files are not modified.
+	void importElanFiles(const QStringList &paths, Directory *dir = nullptr);
 
 	// Stash file paths from the command line so they get processed once the
 	// event loop is running. Schedules a queued openPaths() call. Posting this
@@ -160,6 +166,8 @@ private slots:
 
 	// File menu (import/export)
 	void onImportMetadata();
+	void onImportElan();
+	void onExportElan();
 	void onExportMetadata();
 	void onExportAnnotations();
 

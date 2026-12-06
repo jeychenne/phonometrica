@@ -34,6 +34,7 @@
 #include <QStyledItemDelegate>
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/file_manager.hpp>
+#include <phon/application/elan.hpp>
 #include <phon/gui/project_model.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
 #include <phon/gui/extract_slice_dialog.hpp>
@@ -1194,6 +1195,12 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 		}
 	}
 
+	// ── Export an annotation to ELAN ─────────────────────────────────────
+	if (auto *annot = dynamic_cast<Annotation *>(doc))
+	{
+		menu.addAction(tr("Export to ELAN..."), [this, annot]() { exportToElan(this, annot); });
+	}
+
 	// ── Export TextGrid annotation to native format ───────────────────────
 	if (auto *annot = dynamic_cast<Annotation *>(doc))
 	{
@@ -1592,7 +1599,7 @@ void FileManager::addFilesToDirectory(const QModelIndex &sourceParent)
 
 	if (isCorpus)
 	{
-		filter = tr("Corpus files (*.wav *.flac *.ogg *.aiff *.phon-annot *.textgrid);;All files (*)");
+		filter = tr("Corpus files (*.wav *.flac *.ogg *.aiff *.phon-annot *.textgrid *.eaf);;All files (*)");
 	}
 	else if (isScripts)
 	{
@@ -1606,6 +1613,22 @@ void FileManager::addFilesToDirectory(const QModelIndex &sourceParent)
 	auto files = getOpenFileNames(this, tr("Add files"), filter);
 	if (files.isEmpty())
 		return;
+
+	// ELAN files are converted to Phonometrica annotations (MainWindow::importElanFiles).
+	QStringList elan_files;
+	for (auto &f : files)
+	{
+		if (f.endsWith(QLatin1String(".eaf"), Qt::CaseInsensitive))
+			elan_files << f;
+	}
+	if (!elan_files.isEmpty())
+	{
+		for (auto &f : elan_files)
+			files.removeAll(f);
+		emit elanImportRequested(elan_files, dir);
+		if (files.isEmpty())
+			return;
+	}
 
 	for (auto &f : files)
 	{
@@ -1725,6 +1748,40 @@ void FileManager::renameElement(const QModelIndex &sourceIndex)
 	auto proxyIndex = toProxy(sourceIndex);
 	if (proxyIndex.isValid())
 		m_tree->edit(proxyIndex);
+}
+
+void FileManager::exportToElan(QWidget *parent, Annotation *annot)
+{
+	if (!annot)
+		return;
+
+	// Same base name, with the .eaf extension.
+	QString name = QObject::tr("annotation");
+	if (annot->has_path())
+	{
+		auto base = filesystem::strip_ext(filesystem::base_name(annot->path()));
+		name = QString::fromUtf8(base.data(), (int) base.size());
+	}
+	auto qpath = getSaveFileName(parent, QObject::tr("Export to ELAN"), QObject::tr("ELAN annotation (*.eaf)"),
+	                             name + QStringLiteral(".eaf"));
+	if (qpath.isEmpty())
+		return;
+	if (!qpath.endsWith(QLatin1String(".eaf"), Qt::CaseInsensitive))
+		qpath += QStringLiteral(".eaf");
+
+	try
+	{
+		annot->open();
+		String media;
+		if (annot->has_sound())
+			media = annot->sound()->path();
+		auto bytes = qpath.toUtf8();
+		write_eaf(String(bytes.constData(), bytes.size()), annot->layers(), media);
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(parent, QObject::tr("Export failed"), QString::fromUtf8(e.what()));
+	}
 }
 
 } // namespace phonometrica

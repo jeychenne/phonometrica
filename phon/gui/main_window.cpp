@@ -65,6 +65,7 @@
 #include <phon/gui/view_panel.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/recovery_manager.hpp>
+#include <phon/application/elan.hpp>
 #include <phon/gui/note_view.hpp>
 #include <QDir>
 #include <QGridLayout>
@@ -273,10 +274,12 @@ QMenu *MainWindow::createFileMenu()
 	menu->addSeparator();
 
 	auto *import_menu = menu->addMenu(tr("Import"));
+	import_menu->addAction(tr("Import ELAN files (.eaf)..."), this, &MainWindow::onImportElan);
 	import_menu->addAction(tr("Import metadata from CSV file..."), this, &MainWindow::onImportMetadata);
 
 	auto *export_menu = menu->addMenu(tr("Export"));
 	export_menu->addAction(tr("Export annotation(s) to plain text..."), this, &MainWindow::onExportAnnotations);
+	export_menu->addAction(tr("Export annotation to ELAN..."), this, &MainWindow::onExportElan);
 	export_menu->addAction(tr("Export project metadata to CSV file..."), this, &MainWindow::onExportMetadata);
 
 	menu->addSeparator();
@@ -653,6 +656,7 @@ void MainWindow::createDockWidgets()
 		}
 	});
 
+	connect(m_file_manager, &FileManager::elanImportRequested, this, &MainWindow::importElanFiles);
 	connect(m_file_manager, &FileManager::scriptRunRequested, this, [this](const QString &path) {
 		m_console->runScript(path);
 	});
@@ -1279,6 +1283,201 @@ void MainWindow::onSaveProjectAs()
 	}
 }
 
+void MainWindow::onImportElan()
+{
+	auto paths = QFileDialog::getOpenFileNames(this, tr("Import ELAN files"), lastDirectory(),
+		tr("ELAN annotation (*.eaf)"));
+	if (paths.isEmpty())
+		return;
+	setLastDirectory(paths.first());
+	importElanFiles(paths);
+}
+
+void MainWindow::onExportElan()
+{
+	// The annotation of the current view; otherwise, the one selected in the project.
+	Annotation *annot = nullptr;
+	if (auto *view = qobject_cast<AnnotationView *>(currentView()))
+		annot = view->annotation().get();
+	if (!annot)
+	{
+		QMessageBox::information(this, tr("Export to ELAN"),
+			tr("Open the annotation to export, or right-click it in the project and choose \"Export to ELAN...\"."));
+		return;
+	}
+	FileManager::exportToElan(this, annot);
+}
+
+void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
+{
+	auto *project = Project::get();
+	int imported = 0;
+	intptr_t placed = 0, skipped = 0;
+	QStringList failed;
+	Document *last = nullptr;
+	bool replace_all = false;
+
+	for (const auto &eaf : paths)
+	{
+		QFileInfo info(eaf);
+		try
+		{
+			auto native_eaf = String(info.absoluteFilePath().toUtf8().constData());
+			auto elan = read_eaf(native_eaf);
+
+			// Next to the .eaf file, with the same name.
+			QString target = QDir(info.absolutePath()).filePath(info.completeBaseName() + QStringLiteral(PHON_EXT_ANNOTATION));
+			if (QFileInfo::exists(target) && !replace_all)
+			{
+				QMessageBox box(this);
+				box.setIcon(QMessageBox::Question);
+				box.setWindowTitle(tr("Import ELAN files"));
+				box.setText(tr("\"%1\" already exists.").arg(QFileInfo(target).fileName()));
+				box.setInformativeText(tr("Replace it with the annotation imported from \"%1\", or keep both (the new "
+				                          "annotation gets a numbered name)?").arg(info.fileName()));
+				auto *replace = box.addButton(tr("Replace"), QMessageBox::DestructiveRole);
+				auto *replace_all_button = paths.size() > 1 ? box.addButton(tr("Replace all"), QMessageBox::DestructiveRole) : nullptr;
+				auto *keep = box.addButton(tr("Keep both"), QMessageBox::AcceptRole);
+				box.addButton(tr("Skip"), QMessageBox::RejectRole);
+				box.setDefaultButton(keep);
+				box.exec();
+				if (box.clickedButton() == keep)
+				{
+					for (int n = 2; QFileInfo::exists(target); n++)
+						target = QDir(info.absolutePath()).filePath(QStringLiteral("%1 (%2)%3")
+						             .arg(info.completeBaseName()).arg(n).arg(QStringLiteral(PHON_EXT_ANNOTATION)));
+				}
+				else if (box.clickedButton() == replace_all_button)
+				{
+					replace_all = true;
+				}
+				else if (box.clickedButton() != replace)
+				{
+					continue;
+				}
+			}
+			auto native_target = String(QFileInfo(target).absoluteFilePath().toUtf8().constData());
+
+			// A replaced annotation: its tab is closed (left alone if it has unsaved changes).
+			Handle<Document> existing;
+			try { existing = project->get(native_target); } catch (std::exception &) { }
+			if (existing)
+			{
+				for (int i = 0; i < m_viewer->count(); i++)
+				{
+					auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+					if (!panel)
+						continue;
+					bool shows = false;
+					for (auto *v : panel->views())
+						shows |= v->path() == native_target;
+					if (!shows)
+						continue;
+					if (panel->isModified())
+						throw std::runtime_error("the annotation it would replace has unsaved changes");
+					destroyTab(i);
+					break;
+				}
+			}
+
+			// The sound, added to the project if needed. The layers reach the end of the sound.
+			Handle<Sound> sound;
+			if (!elan.media.empty())
+			{
+				Handle<Document> doc;
+				try { doc = project->get(elan.media); } catch (std::exception &) { }
+				if (!doc)
+				{
+					try
+					{
+						project->import_file(elan.media);
+						doc = project->get(elan.media);
+					}
+					catch (std::exception &) { }
+				}
+				if (doc && doc->is<Sound>())
+				{
+					sound = handle_cast<Sound>(doc);
+					double duration = sound->duration();
+					for (auto &layer : elan.layers)
+					{
+						if (layer.has_instants)
+							continue;
+						if (layer.events.empty())
+							layer.events.append(Event { 0.0, duration, String() });
+						else if (layer.events.last().end < duration)
+							layer.events.append(Event { layer.events.last().end, duration, String() });
+					}
+				}
+			}
+
+			auto annot = Handle<Annotation>::make();
+			for (auto &layer : elan.layers)
+				annot->append_layer(std::move(layer));
+			if (sound)
+				annot->set_sound(sound, false);
+			annot->write_as_native(native_target);
+
+			// Add it to the project, or reload the one it replaces.
+			if (existing)
+			{
+				existing->reload();
+			}
+			else if (dir)
+			{
+				String path = native_target;
+				project->add_file(std::move(path), Handle<Directory>(dir), FileType::CorpusFile, true);
+			}
+			else
+			{
+				project->import_file(native_target);
+			}
+			Handle<Document> doc;
+			try { doc = project->get(native_target); } catch (std::exception &) { }
+			if (auto *added = doc ? dynamic_cast<Annotation *>(doc.get()) : nullptr)
+			{
+				if (sound && !added->has_sound())
+					added->set_sound(sound, false);
+				last = added;
+			}
+
+			imported++;
+			placed += elan.placed;
+			skipped += elan.skipped;
+		}
+		catch (std::exception &e)
+		{
+			failed << QStringLiteral("%1: %2").arg(info.fileName(), QString::fromUtf8(e.what()));
+		}
+	}
+
+	project->modify();
+	m_file_manager->refresh();
+	updateWindowTitle();
+
+	// One file: open it.
+	if (imported == 1 && paths.size() == 1 && last)
+		onDocumentRequested(last);
+
+	QStringList notes;
+	if (placed > 0)
+		notes << tr("%n annotation(s) had no time of their own (subdivisions or symbolic annotations): they were "
+		            "placed as ELAN shows them, within their parent annotation.", nullptr, int(placed));
+	if (skipped > 0)
+		notes << tr("%n annotation(s) could not be placed in time and were left out.", nullptr, int(skipped));
+	if (!failed.isEmpty())
+		notes << tr("These files could not be imported:\n%1").arg(failed.join(QLatin1Char('\n')));
+
+	statusBar()->showMessage(tr("Imported %n ELAN file(s)", nullptr, imported), 5000);
+	if (!notes.isEmpty())
+	{
+		if (std::getenv("PHON_GUI_SMOKE"))
+			std::fprintf(stderr, "[elan] %s\n", notes.join(QLatin1Char(' ')).toUtf8().constData());
+		else
+			QMessageBox::information(this, tr("Import ELAN files"), notes.join(QStringLiteral("\n\n")));
+	}
+}
+
 void MainWindow::onImportMetadata()
 {
 	m_info_panel->onImportMetadata();
@@ -1487,6 +1686,7 @@ void MainWindow::openPaths(const QStringList &paths)
 	// files, we open the first and treat the others as plain files (which will
 	// fail import — but that's a clearer signal than silently picking one).
 	QString project_path;
+	QStringList elan_paths;  // ELAN files are converted (importElanFiles)
 	QStringList other_paths;
 	other_paths.reserve(paths.size());
 
@@ -1494,7 +1694,11 @@ void MainWindow::openPaths(const QStringList &paths)
 	{
 		QFileInfo info(p);
 		// Detect project files by extension. PHON_EXT_PROJECT includes the leading dot.
-		if (p.endsWith(QLatin1String(PHON_EXT_PROJECT), Qt::CaseInsensitive))
+		if (p.endsWith(QLatin1String(".eaf"), Qt::CaseInsensitive))
+		{
+			elan_paths.append(info.absoluteFilePath());
+		}
+		else if (p.endsWith(QLatin1String(PHON_EXT_PROJECT), Qt::CaseInsensitive))
 		{
 			if (project_path.isEmpty())
 				project_path = info.absoluteFilePath();
@@ -1530,6 +1734,9 @@ void MainWindow::openPaths(const QStringList &paths)
 			return;
 		}
 	}
+
+	if (!elan_paths.isEmpty())
+		importElanFiles(elan_paths);
 
 	// 2. Import any non-project paths into the current project. This includes
 	//    the case where no project was dropped — files just go into whatever
