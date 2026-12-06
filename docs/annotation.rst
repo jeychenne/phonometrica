@@ -156,6 +156,14 @@ and choose **Open in Praat**, or use the corresponding command in the toolbar. T
 to Praat so that you can view the annotation overlaid on the sound in Praat's editor.
 
 
+Figures
+-------
+
+``Export figure...`` in the ``⋯`` menu (``Ctrl+Shift+E``) makes a figure of the sound and its annotation for a
+publication or a presentation, with the boundaries of the tiers you choose drawn across the waveform and the
+spectrogram. See :ref:`figure-export`.
+
+
 .. _annotation-file-operations:
 
 Annotation file operations

@@ -76,9 +76,12 @@ const ColormapTable &colormapTable(Colormap map)
 		{0.625, "#E55064"}, {0.750, "#FB8761"}, {0.875, "#FEC287"}, {1.000, "#FCFDBF"}
 	}, 1.0);
 
+	static const ColormapTable print = buildTable({{0.00, "#FFFFFF"}, {1.00, "#000000"}}, 1.0);
+
 	switch (map)
 	{
 		case Colormap::Grey: return grey;
+		case Colormap::Print: return print;
 		case Colormap::Magma: return magma;
 		default: return ice;
 	}
@@ -91,6 +94,39 @@ Colormap colormapFromSetting(const QString &value, bool dark_theme)
 	if (v == QLatin1String("grey") || v == QLatin1String("gray")) return Colormap::Grey;
 	if (v == QLatin1String("magma")) return Colormap::Magma;
 	return dark_theme ? Colormap::Ice : Colormap::Grey;
+}
+
+QImage spectrogramImage(const Matrix<double> &raster, double min_dB, double max_dB, int dynamic_range,
+                        const ColormapTable &colours)
+{
+	const int rw = int(raster.rows());  // time
+	const int rh = int(raster.cols());  // frequency
+	if (rw <= 0 || rh <= 0)
+		return QImage();
+
+	QImage image(rw, rh, QImage::Format_RGB32);
+	image.fill(colours[0]);
+	if (!(min_dB < max_dB))
+		return image;
+
+	min_dB = (std::max)(min_dB, max_dB - dynamic_range);
+	const double inv_range = 255.0 / (max_dB - min_dB);
+
+	for (int img_y = 0; img_y < rh; img_y++)
+	{
+		const int freq_j = rh - 1 - img_y; // top = high frequency
+		auto *scanline = reinterpret_cast<QRgb *>(image.scanLine(img_y));
+
+		for (int img_x = 0; img_x < rw; img_x++)
+		{
+			double value = raster(img_x, freq_j);
+			if (std::isnan(value) || value < min_dB) value = min_dB;
+			int level = int((value - min_dB) * inv_range + 0.5);
+			scanline[img_x] = colours[std::clamp(level, 0, 255)];
+		}
+	}
+
+	return image;
 }
 
 } // namespace phonometrica

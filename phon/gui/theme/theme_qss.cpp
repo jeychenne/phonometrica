@@ -352,11 +352,13 @@ QRadioButton::indicator:checked {
 	border-color: ${Accent};
 	image: url("${assets}/dot-on-accent.svg");
 }
-QCheckBox::indicator:disabled, QRadioButton::indicator:disabled, QGroupBox::indicator:disabled {
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled, QGroupBox::indicator:disabled,
+QTreeView::indicator:disabled, QListView::indicator:disabled, QTableView::indicator:disabled {
 	background: ${Chrome};
 	border-color: ${Border};
 }
-QCheckBox::indicator:checked:disabled, QGroupBox::indicator:checked:disabled {
+QCheckBox::indicator:checked:disabled, QGroupBox::indicator:checked:disabled, QTreeView::indicator:checked:disabled,
+QListView::indicator:checked:disabled, QTableView::indicator:checked:disabled {
 	background: ${Raised2};
 	border-color: ${Raised2};
 	image: url("${assets}/check-disabled.svg");

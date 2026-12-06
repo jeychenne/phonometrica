@@ -409,6 +409,7 @@ if(WITH_GUI)
         icons/pause-selection.svg
         icons/spectrum.svg
         icons/save.svg
+        icons/image.svg
         icons/info.svg
         icons/binary.svg
         icons/arrow-left-to-line.svg

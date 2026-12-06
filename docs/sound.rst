@@ -260,6 +260,13 @@ To extract spectral moments systematically from a corpus, use a spectral moments
 (see :ref:`acoustic-queries`).
 
 
+Figures
+~~~~~~~
+
+To make a figure of the sound for a publication or a presentation, choose ``Export figure...`` in the ``⋯`` menu
+(``Ctrl+Shift+E``). See :ref:`figure-export`.
+
+
 .. _voice-report:
 
 Voice report

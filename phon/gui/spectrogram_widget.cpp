@@ -26,7 +26,6 @@
 #include <QPainter>
 #include <QMouseEvent>
 #include <QWheelEvent>
-#include <phon/third_party/pocketfft-cpp/pocketfft_hdronly.h>
 #include <memory>
 #include <phon/gui/spectrogram_widget.hpp>
 #include <phon/gui/background_task.hpp>
@@ -87,50 +86,23 @@ SpectrogramWidget::~SpectrogramWidget()
 
 void SpectrogramWidget::readSettings()
 {
-	using namespace speech;
-
-	String category("spectrogram");
-	m_max_freq = Settings::get_number(category, "frequency_range");
-	double nyquist = double(m_sound->sample_rate()) / 2;
-	m_max_freq = (std::min)(m_max_freq, nyquist);
-	m_window_length = Settings::get_number(category, "window_size");
-	m_dynamic_range = (int) Settings::get_number(category, "dynamic_range");
-	m_preemph_threshold = Settings::get_number(category, "preemphasis_threshold");
-
-	String win = Settings::get_string(category, "window_type");
-	if (win == "Bartlett")
-		m_window_type = WindowType::Bartlett;
-	else if (win == "Blackman")
-		m_window_type = WindowType::Blackman;
-	else if (win == "Gaussian")
-		m_window_type = WindowType::Gaussian;
-	else if (win == "Hamming")
-		m_window_type = WindowType::Hamming;
-	else if (win == "Hann")
-		m_window_type = WindowType::Hann;
-	else if (win == "Rectangular")
-		m_window_type = WindowType::Rectangular;
-	else
-	{
-		Settings::set_value(category, "window_type", "Gaussian");
-		m_window_type = WindowType::Gaussian;
-	}
+	m_params = SpectrogramParams::from_settings(double(m_sound->sample_rate()) / 2);
+	m_max_freq = m_params.max_freq;
+	m_dynamic_range = m_params.dynamic_range;
 
 	m_cache_valid = false;
 	m_cache_start = -1; // settings changed — no incremental pan possible
-	m_cached_nframe = 0; // force window rebuild on next computeSpectrogram()
-	m_cached_nfft = 0;
 	readFormantSettings();
 }
 
 void SpectrogramWidget::readFormantSettings()
 {
-	String category("formants");
-	m_nformant = (int) Settings::get_number(category, "number_of_formants");
-	m_formant_window_length = Settings::get_number(category, "window_size");
-	m_lpc_order = (int) Settings::get_number(category, "lpc_order");
-	m_formant_max_freq = Settings::get_number(category, "max_frequency");
-	m_formant_time_step = Settings::get_number(category, "time_step");
+	auto params = FormantTrackingParams::from_settings();
+	m_nformant = params.nformant;
+	m_formant_window_length = params.window_length;
+	m_lpc_order = params.lpc_order;
+	m_formant_max_freq = params.max_freq;
+	m_formant_time_step = params.time_step;
 
 	clearFormants(); // frames estimated with other settings cannot be kept
 	m_formants_valid = false;
@@ -197,194 +169,10 @@ double SpectrogramWidget::hertzToY(double hz) const
 //  Spectrogram computation (in logical pixels)
 // ─────────────────────────────────────────────────
 
-// Local helper: in-place pre-emphasis on a raw double buffer (mirrors speech::pre_emphasis
-// but avoids requiring an Array<double>).
-static void apply_pre_emphasis(double *data, intptr_t n, double sample_rate, double threshold)
-{
-	if (n < 2 || threshold <= 0.0 || sample_rate <= 0.0) return;
-	const double alpha = std::exp(-2.0 * M_PI * threshold / sample_rate);
-	for (auto i = n - 1; i >= 1; i--) {
-		data[i] -= alpha * data[i - 1];
-	}
-}
-
 Matrix<double> SpectrogramWidget::computeSpectrogram(int w, int h, double window_start, double window_duration,
                                                     double &out_min_dB, double &out_max_dB)
 {
-	using namespace speech;
-
-	out_min_dB = 1e9;
-	out_max_dB = -1e9;
-
-	auto sample_rate = m_sound->sample_rate();
-	auto nyquist_frequency = double(sample_rate) / 2;
-	auto analysis_window_duration = m_window_length;
-
-	// Praat uses a Gaussian-like window which is twice as long as a regular window.
-	if (m_window_type == WindowType::Gaussian) {
-		analysis_window_duration *= 2;
-	}
-
-	auto nframe = int(ceil(sample_rate * analysis_window_duration));
-	if (nframe % 2 == 1) {
-		nframe++;
-	}
-
-	int nfft = 256;
-	while (nfft < nframe) nfft *= 2;
-	auto half_nfft = nfft / 2;
-
-	std::vector<double> amplitude(half_nfft, 0.0);
-
-	if (w <= 0 || h <= 0) {
-		return Matrix<double>(0, 0);
-	}
-
-	// Rebuild the cached window function only when FFT parameters change
-	// (i.e. after a settings change). This avoids recalculating all the
-	// sin/exp values on every viewport scroll.
-	if (nframe != m_cached_nframe || nfft != m_cached_nfft)
-	{
-		m_cached_window = create_window(nframe, nfft, m_window_type);
-		m_cached_nframe = nframe;
-		m_cached_nfft = nfft;
-
-		m_cached_weight = 0;
-		for (double x : m_cached_window) m_cached_weight += x * x;
-	}
-
-	double k1 = 1.0 / (sample_rate * m_cached_weight); // at DC and Nyquist frequencies.
-	double k2 = 2.0 / (sample_rate * m_cached_weight); // at other frequencies.
-
-	// Get audio data. We get a bit more data before and after the window so that we can calculate
-	// frames at the edge.
-	auto slice_duration = window_duration / w;
-	auto offset = (slice_duration - analysis_window_duration) / 2;
-	auto first_sample = m_sound->time_to_frame(window_start + offset);
-	auto last_sample = m_sound->time_to_frame(window_start + (w - 1) * slice_duration + offset) + nframe + 1;
-
-	if (first_sample < 1) {
-		first_sample = 1;
-	}
-	auto total_sample_count = m_sound->channel_size();
-	if (last_sample > total_sample_count) {
-		last_sample = total_sample_count;
-	}
-
-	// An (w x h) matrix: rows = horizontal pixels (time), cols = vertical pixels (frequency).
-	Matrix<double> raster(w, h);
-	raster.setZero(w, h);
-
-	// Fill the reusable audio buffer from the sound's raw float data, avoiding
-	// the allocation that get_channel() would perform on every call.
-	auto sample_count = last_sample - first_sample + 1;
-	m_audio_buffer.resize(sample_count);
-
-	if (m_channel == 0)
-	{
-		// Average across channels.
-		int nchan = m_sound->nchannel();
-		std::fill(m_audio_buffer.begin(), m_audio_buffer.end(), 0.0);
-		for (int c = 1; c <= nchan; c++)
-		{
-			auto view = m_sound->channel_view(c, first_sample, last_sample);
-			for (intptr_t i = 0; i < sample_count; i++)
-				m_audio_buffer[i] += view[i];
-		}
-		double inv_nchan = 1.0 / nchan;
-		for (intptr_t i = 0; i < sample_count; i++)
-			m_audio_buffer[i] *= inv_nchan;
-	}
-	else
-	{
-		// Single channel — copy float→double.
-		auto view = m_sound->channel_view(m_channel, first_sample, last_sample);
-		for (intptr_t i = 0; i < sample_count; i++)
-			m_audio_buffer[i] = view[i];
-	}
-
-	apply_pre_emphasis(m_audio_buffer.data(), sample_count, sample_rate, m_preemph_threshold);
-
-	std::vector<double> input(nfft, 0.0);
-	std::vector<std::complex<double>> output(half_nfft + 1, std::complex<double>(0, 0));
-
-	// pocketfft setup — constant across all frames.
-	pocketfft::shape_t shape{static_cast<size_t>(nfft)};
-	pocketfft::stride_t stride_in{sizeof(double)};
-	pocketfft::stride_t stride_out{sizeof(std::complex<double>)};
-
-	for (intptr_t x = 0; x < w; x++)
-	{
-		auto t = window_start + x * slice_duration + offset;
-		auto from_sample = m_sound->time_to_frame(t) - first_sample;
-		auto to_sample = from_sample + nframe;
-
-		if (from_sample < 0 || to_sample >= sample_count)
-		{
-			// Can't compute FFT — outside the bounds. Mark as NaN (will render as white).
-			for (int j = 0; j < h; j++) {
-				raster(x, j) = std::nan("");
-			}
-			continue;
-		}
-
-		auto *src = m_audio_buffer.data() + from_sample;
-
-		// Apply window and fill FFT input buffer.
-		for (intptr_t j = 0; j < nframe; j++)
-		{
-			input[j] = src[j] * m_cached_window[j];
-		}
-		for (intptr_t j = nframe; j < nfft; j++) {
-			input[j] = 0;
-		}
-
-		// Real-to-complex FFT via pocketfft.
-		pocketfft::r2c(shape, stride_in, stride_out, {0}, true,
-		               input.data(), output.data(), 1.0);
-
-		// Convert to power spectral density in dB.
-		for (int y = 0; y < half_nfft; y++)
-		{
-			double re = output[y].real();
-			double im = output[y].imag();
-			double a = re * re + im * im;
-			double k = (y == 0 || y == half_nfft - 1) ? k1 : k2;
-			a = k * a / nfft;
-			constexpr double Iref = 4.0e-10;
-			double dB = 10.0 * log10(a / Iref);
-			amplitude[y] = dB;
-		}
-
-		// Map amplitude bins to raster pixels with linear interpolation,
-		// tracking min/max dB inline to avoid a separate scan pass.
-		double ceiling_bin = m_max_freq * half_nfft / nyquist_frequency;
-		for (intptr_t y = 0; y < h; y++)
-		{
-			double freq = double((y + 1) * ceiling_bin) / (h - 1.0);
-			int bin = int(freq);
-			double amp;
-
-			if (bin >= half_nfft)
-			{
-				amp = amplitude[half_nfft - 1];
-			}
-			else
-			{
-				// Linear interpolation between adjacent bins.
-				double a1 = amplitude[bin];
-				double a2 = amplitude[bin + 1];
-				amp = a1 + (a2 - a1) * (freq - bin);
-			}
-
-			raster(x, y) = amp;
-
-			if (amp > out_max_dB) out_max_dB = amp;
-			if (amp < out_min_dB) out_min_dB = amp;
-		}
-	}
-
-	return raster;
+	return m_kernel.compute(*m_sound, m_channel, m_params, w, h, window_start, window_duration, out_min_dB, out_max_dB);
 }
 
 
@@ -396,45 +184,18 @@ QImage SpectrogramWidget::rasterToImage(const Matrix<double> &raster,
                                         double min_dB, double max_dB, int dynamic_range,
                                         int target_w, int target_h)
 {
-	int rw = raster.rows();  // raster columns (time)
-	int rh = raster.cols();  // raster rows (frequency)
-
-	if (rw <= 0 || rh <= 0 || min_dB >= max_dB)
+	if (raster.rows() <= 0 || raster.cols() <= 0 || min_dB >= max_dB)
 	{
 		QImage img(target_w, target_h, QImage::Format_RGB32);
 		img.fill(Theme::color(ThemeRole::Lane));
 		return img;
 	}
 
-	min_dB = (std::max)(min_dB, max_dB - dynamic_range);
-	double inv_range = 255.0 / (max_dB - min_dB);
-	const auto &colours = colormapTable(Theme::spectrogramColormap());
-
-	// Build a small image at raster resolution (1:1 mapping, no upscale loop).
-	QImage small(rw, rh, QImage::Format_RGB32);
-	small.fill(colours[0]);
-
-	for (int img_y = 0; img_y < rh; img_y++)
-	{
-		int freq_j = rh - 1 - img_y; // reverse: top = high freq
-		auto *scanline = reinterpret_cast<QRgb *>(small.scanLine(img_y));
-
-		for (int img_x = 0; img_x < rw; img_x++)
-		{
-			double value = (std::max)(raster(img_x, freq_j), min_dB);
-			if (std::isnan(value)) value = min_dB;
-
-			int level = int((value - min_dB) * inv_range + 0.5);
-			if (level < 0) level = 0;
-			if (level > 255) level = 255;
-
-			scanline[img_x] = colours[level];
-		}
-	}
-
-	// Let Qt handle the upscale to the target (physical) resolution.
-	// FastTransformation = nearest-neighbour, which is appropriate for spectrograms.
-	if (rw == target_w && rh == target_h)
+	// Built at raster resolution; Qt scales it to the target (physical) resolution. FastTransformation =
+	// nearest-neighbour, which is appropriate for spectrograms.
+	QImage small = spectrogramImage(raster, min_dB, max_dB, dynamic_range,
+	                                colormapTable(Theme::spectrogramColormap()));
+	if (small.width() == target_w && small.height() == target_h)
 		return small;
 
 	return small.scaled(target_w, target_h, Qt::IgnoreAspectRatio, Qt::FastTransformation);

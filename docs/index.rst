@@ -78,6 +78,7 @@ Topics
    command_palette
    sound
    annotation
+   figures
    speech
    query
    concordance

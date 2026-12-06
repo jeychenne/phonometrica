@@ -1,0 +1,103 @@
+# =====================================================================
+# smoke_figure.phon — offscreen GUI smoke test for export_figure().
+# =====================================================================
+# Exports figures of a sound and of an annotation bound to it, in each
+# file format, with the main options, and checks that invalid options
+# raise errors. The input is test/data/vowel_f500_1500_2500.wav (1 s,
+# 16 kHz mono).
+#
+# This must run through the GUI (sound formats are only registered in
+# GUI initialization, and export_figure is a GUI native). Use the
+# driver, which installs this script in a throwaway profile's Scripts
+# directory and runs the app offscreen:
+#
+#     test/gui/run_smoke_figure.sh <path-to-phonometrica-binary>
+#
+# The driver substitutes __BASE__ below and greps the result file for
+# "ALL OK".
+# =====================================================================
+
+var base = "__BASE__"
+var f = open_file(base & "/probe_result.txt", "w")
+var failures = 0
+
+local function check(f, ok, what)
+    if ok then
+        write_line(f, "PASS " & what)
+        return 0
+    end
+    write_line(f, "FAIL " & what)
+    return 1
+end
+
+local function raises(path, options)
+    try
+        export_figure(get_sounds()[1], path, options)
+    catch e
+        return true
+    end
+    return false
+end
+
+try
+    phon.project.add_file(base & "/vowel_f500_1500_2500.wav")
+    var sound = get_sounds()[1]
+
+    # Defaults: waveform and spectrogram of the whole file, as PDF.
+    export_figure(sound, base & "/default.pdf")
+    failures = failures + check(f, exists(base & "/default.pdf"), "default PDF written")
+    var pdf = open_file(base & "/default.pdf", "r")
+    var magic = read_line(pdf)
+    close(pdf)
+    failures = failures + check(f, left(magic, 5) == "%PDF-", "PDF starts with %PDF- (got {left(magic, 5)})")
+
+    # Every panel and overlay, in each format.
+    var options = { "panels": ["waveform", "spectrogram", "pitch", "intensity"], "formants": true, "pitch_overlay": true, "pulses": true, "pitch_scale": "semitones", "pitch_dots": true, "y_labels": "ends", "time_labels": "ends", "width": 12, "height": 9, "dpi": 150, "colour": true, "title": "Vowel" }
+    export_figure(sound, base & "/all.svg", options)
+    failures = failures + check(f, exists(base & "/all.svg"), "SVG written")
+    export_figure(sound, base & "/all.png", options)
+    failures = failures + check(f, exists(base & "/all.png"), "PNG written")
+
+    # An annotation with an interval tier and a point tier, bound to the sound.
+    var annot = new_annotation()
+    create_layer(annot, 1, "words", false)
+    create_layer(annot, 2, "tones", true)
+    add_interval(annot, 1, 0.1, 0.4, "a")
+    add_interval(annot, 1, 0.4, 0.9, "ʃɛʁʃe")
+    add_instant(annot, 2, 0.5, "H*")
+    bind_to_sound(annot, base & "/vowel_f500_1500_2500.wav")
+    export_figure(annot, base & "/annot.pdf", { "t1": 0.05, "t2": 0.95, "panels": ["waveform"], "relative_time": true })
+    failures = failures + check(f, exists(base & "/annot.pdf"), "annotation PDF written")
+    export_figure(annot, base & "/tier.png", { "tiers": [2], "project": false, "boundary_style": "dot" })
+    failures = failures + check(f, exists(base & "/tier.png"), "annotation PNG with one tier written")
+
+    # The loop over the project's annotations from the documentation.
+    for a in get_annotations() do
+        var name = strip_extension(get_base_name(a.path))
+        export_figure(a, base & "/loop_" & name & ".png", { "panels": ["waveform", "pitch"], "pitch_scale": "semitones", "width": 8.5, "height": 7 })
+    end
+    export_figure(sound, base & "/range.png", { "t1": 0.2, "t2": 0.6, "formants": true })
+    failures = failures + check(f, exists(base & "/range.png"), "time range written")
+
+    # Invalid options raise errors instead of writing anything.
+    failures = failures + check(f, raises(base & "/bad.doc", {}), "unknown file type raises")
+    failures = failures + check(f, raises(base & "/bad.pdf", { "colour_map": 1 }), "unknown option raises")
+    failures = failures + check(f, raises(base & "/bad.pdf", { "panels": ["formants"] }), "unknown panel raises")
+    failures = failures + check(f, raises(base & "/bad.pdf", { "t1": 0.8, "t2": 0.2 }), "empty range raises")
+    failures = failures + check(f, raises(base & "/bad.pdf", { "channel": 3 }), "missing channel raises")
+    failures = failures + check(f, not exists(base & "/bad.pdf"), "nothing written for invalid options")
+
+    # Save (to the throwaway work dir) and close so the project is not left modified: closeEvent's save prompt is a
+    # modal dialog, which would hang the offscreen smoke quit forever.
+    phon.project.save(base & "/smoke_project.phon-project")
+    phon.project.close()
+
+    if failures == 0 then
+        write_line(f, "ALL OK")
+    else
+        write_line(f, "{failures} FAILURES")
+    end
+catch e
+    write_line(f, "ERROR: {e.message}")
+end
+close(f)

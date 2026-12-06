@@ -137,7 +137,7 @@ Supported key (unknown keys raise an error):
 Example::
 
    var snd = get_sounds()[1]
-   var dB = get_intensity(snd, 1, 0.5, min_pitch = 100)
+   var dB = get_intensity(snd, 1, 0.5, { "min_pitch": 100 })
 
 
 ------------
@@ -162,9 +162,7 @@ Returns the F0 value (in Hz) at the given time on the specified channel, or ``un
 sound is unvoiced at that time. When the ``options`` table is omitted, all tracker settings come
 from your current pitch-tracking preferences.
 
-The ``options`` table can be written as a literal (``{ "min_pitch": 80, "max_pitch": 400 }``) or
-built up with the :ref:`named-argument syntax <named_arguments>`
-(``min_pitch = 80, max_pitch = 400`` as trailing arguments). Both forms are exactly equivalent.
+The ``options`` table is written as a literal, e.g. ``{ "min_pitch": 80, "max_pitch": 400 }``.
 Validation is strict: any unknown key raises an error rather than being silently ignored, so a
 typo like ``"min_picth"`` does not leave you wondering why your override had no effect. Keys you
 do not supply fall back to your global pitch-tracking settings.
@@ -188,11 +186,8 @@ Example::
    # Defaults from settings.
    var f0 = get_pitch(snd, 1, 0.5)
 
-   # Override the search range. Named-argument form:
-   var f0b = get_pitch(snd, 1, 0.5, min_pitch = 80, max_pitch = 400)
-
-   # Same call, table-literal form:
-   var f0c = get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
+   # Override the search range:
+   var f0b = get_pitch(snd, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
 
 
 ------------
@@ -203,9 +198,8 @@ Returns the mean F0 value (in Hz) between ``t1`` and ``t2`` on the specified cha
 the voiced frames in that interval. When the ``options`` table is omitted, all tracker settings
 come from your current pitch-tracking preferences.
 
-``options`` behaves exactly as for :func:`get_pitch`, with the same strict validation and the same
-two equivalent call forms (table literal or :ref:`named arguments <named_arguments>`). All keys
-listed for ``get_pitch`` are accepted, plus:
+``options`` behaves exactly as for :func:`get_pitch`: a Table literal, with the same strict validation.
+All keys listed for ``get_pitch`` are accepted, plus:
 
 * ``time_step`` (number): frame step in seconds for the underlying pitch tracker.
 
@@ -213,7 +207,7 @@ Example::
 
    var snd = get_sounds()[1]
 
-   var m = get_mean_pitch(snd, 1, 0.5, 1.2, min_pitch = 80, max_pitch = 400)
+   var m = get_mean_pitch(snd, 1, 0.5, 1.2, { "min_pitch": 80, "max_pitch": 400 })
 
 
 ------------
@@ -226,10 +220,8 @@ contains the formants' bandwidths: F1's bandwidth is at index (1, 2), F2's bandw
 etc.
 
 When the ``options`` table is omitted, all analysis parameters come from your current formant
-settings. As for :func:`get_pitch`, ``options`` can be written as a literal
-(``{ "nformant": 5, "lpc_order": 12 }``) or with the
-:ref:`named-argument syntax <named_arguments>`
-(``nformant = 5, lpc_order = 12``). Unknown keys raise an error.
+settings. As for :func:`get_pitch`, ``options`` is a Table literal, e.g.
+``{ "nformant": 5, "lpc_order": 12 }``. Unknown keys raise an error.
 
 Supported keys:
 
@@ -247,7 +239,7 @@ Example::
    var f = get_formants(snd, 1, 0.5)
 
    # Female-voice band, 5 formants:
-   var f2 = get_formants(snd, 1, 0.5, nformant = 5, nyquist = 5500, lpc_order = 12)
+   var f2 = get_formants(snd, 1, 0.5, { "nformant": 5, "nyquist": 5500, "lpc_order": 12 })
 
 
 ------------
@@ -259,8 +251,7 @@ time interval ``[t1, t2)`` on the specified channel, and returns the result as a
 mean across channels is analysed (the "average" view).
 
 When the ``options`` table is omitted, F0 search bounds default to 75 Hz and 600 Hz, matching Praat's voice-report defaults.
-``options`` can be written as a literal (``{ "f0_min": 100, "f0_max": 500 }``) or with the
-:ref:`named-argument syntax <named_arguments>` (``f0_min = 100, f0_max = 500``). Unknown keys raise an error.
+``options`` is a Table literal, e.g. ``{ "f0_min": 100, "f0_max": 500 }``. Unknown keys raise an error.
 
 Supported keys:
 
@@ -311,6 +302,68 @@ Example::
 When a measure is undefined (e.g. on an unvoiced selection), the corresponding field holds NaN and prints as ``nan`` (or
 ``undefined`` when serialised through JSON). A NaN field can be tested with the standard ``x != x`` idiom, since NaN
 compares unequal to itself.
+
+------------
+
+.. function:: export_figure(sound as Sound, path as String [, options as Table])
+              export_figure(annot as Annotation, path as String [, options as Table])
+
+Writes a publication figure of a sound, or of an annotation and the sound it is bound to, to the file ``path``. This is
+the figure that the ``Export figure`` dialog makes (see :ref:`figure-export`), so that figures can be produced in batch.
+The format is given by the extension of ``path``: ``.pdf`` and ``.svg`` give vector files, ``.png`` and ``.tif``/``.tiff``
+give raster images (TIFF depends on your Qt installation). The analyses (spectrogram, pitch, intensity, formants) use
+your current settings, as in the sound views.
+
+Without options, the figure shows the waveform and the spectrogram of channel 1 over the whole file and, for an
+annotation, all its layers, with their boundaries drawn across the signal panels. The style does not depend on what
+was last chosen in the dialog: a script makes the same figure on every machine. ``options`` is a Table literal, such as
+``{ "t1": 1.2, "t2": 2.4, "formants": true }``. Unknown keys and invalid values raise an error, and nothing is written.
+
+Content:
+
+* ``t1``, ``t2`` (numbers): time range, in seconds. Default: the whole file.
+* ``panels`` (List of strings): signal panels from top to bottom, among ``"waveform"``, ``"spectrogram"``, ``"pitch"``
+  and ``"intensity"``. Default: ``["waveform", "spectrogram"]``. An empty list draws only the tiers.
+* ``channel`` (integer): channel shown in the panels, or 0 for the average of all channels. Default: 1.
+* ``tiers`` (List of integers): layers of the annotation to show, from top to bottom. Default: all of them.
+* ``formants`` (boolean): formant tracks as dots over the spectrogram.
+* ``pitch_overlay`` (boolean): pitch contour over the spectrogram, with its own axis on the right.
+* ``pulses`` (boolean): glottal pulses over the waveform.
+* ``pitch_scale`` (string): ``"linear"`` (Hz, the default), ``"log"`` (Hz on a logarithmic axis) or ``"semitones"``
+  (semitones re 100 Hz), for pitch panels and the pitch overlay.
+* ``pitch_dots`` (boolean): draw pitch as one dot per analysis frame instead of a line.
+
+Tiers and boundaries:
+
+* ``project`` (boolean): draw the boundaries of the tiers across the signal panels. Default: ``true``.
+* ``continuous`` (boolean): draw each boundary as one line from the top panel down to its tier.
+* ``boundary_style`` (string): ``"dash"`` (default), ``"dot"`` or ``"solid"``.
+* ``boundary_width`` (number): width of the boundary lines, in points (default: 0.5).
+* ``tier_names`` (boolean): show the names of the tiers. Default: ``true``.
+* ``tier_height`` (number): height of a tier relative to a signal panel (default: 0.35).
+
+Axes and style:
+
+* ``y_labels``, ``time_labels`` (strings): ``"ticks"`` (default) or ``"ends"`` to label only the ends of the axes.
+* ``relative_time`` (boolean): start the time axis at 0.
+* ``width``, ``height`` (numbers): size of the figure, in centimetres (default: 16 × 10).
+* ``font`` (string), ``font_size`` (number, in points): default Noto Sans, 10 pt.
+* ``dpi`` (integer): resolution of PNG and TIFF files, and of the spectrogram in PDF and SVG files (default: 300).
+* ``colour`` (boolean): colour instead of greyscale (``color`` is accepted too).
+* ``title`` (string): a title above the figure.
+
+Example::
+
+   var annot = get_annotations()[1]
+
+   # Waveform, spectrogram with formants, and the first two tiers, for a journal column.
+   export_figure(annot, "/home/me/figures/fig1.pdf", { "t1": 12.4, "t2": 13.1, "tiers": [1, 2], "formants": true, "width": 8.5, "height": 7 })
+
+   # Every annotation of the project as a PNG with a pitch panel, named after the annotation file.
+   for a in get_annotations() do
+       var name = strip_extension(get_base_name(a.path))
+       export_figure(a, "/home/me/figures/" & name & ".png", { "panels": ["waveform", "pitch"], "pitch_scale": "semitones" })
+   end
 
 
 Spectrum and spectral moments

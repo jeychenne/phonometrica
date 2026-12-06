@@ -29,6 +29,7 @@
 #include <mutex>
 #include <span>
 #include <phon/gui/intensity_widget.hpp>
+#include <phon/application/signal_analysis.hpp>
 #include <phon/gui/background_task.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -79,11 +80,11 @@ IntensityWidget::~IntensityWidget()
 
 void IntensityWidget::readSettings()
 {
-	String category("intensity");
-	m_min_dB = Settings::get_number(category, "minimum_intensity");
-	m_max_dB = Settings::get_number(category, "maximum_intensity");
-	m_time_step = Settings::get_number(category, "time_step");
-	m_min_pitch = Sound::default_intensity_min_pitch();
+	auto params = IntensityParams::from_settings();
+	m_min_dB = params.min_dB;
+	m_max_dB = params.max_dB;
+	m_time_step = params.time_step;
+	m_min_pitch = params.min_pitch;
 
 	// What was computed (or is being computed) with the previous settings is void.
 	m_settings_generation++;

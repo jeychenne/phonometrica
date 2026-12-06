@@ -27,6 +27,7 @@
 #include <QWidget>
 #include <QImage>
 #include <phon/application/sound.hpp>
+#include <phon/application/signal_analysis.hpp>
 #include <phon/analysis/signal_processing.hpp>
 #include <phon/gui/time_model.hpp>
 
@@ -139,13 +140,7 @@ private:
 	double m_min_pitch = 70;
 	double m_max_pitch = 500;
 	double m_time_step = 0.01;
-	double m_voicing_threshold = 0.9;
-	speech::PitchTracker m_algorithm = speech::PitchTracker::Praat;
-	double m_octave_jump_cost = 0.35;
-	double m_voicing_cost = 0.14;
-	double m_silence_threshold = 0.03;
-	double m_octave_cost = 0.01;
-	bool m_use_gaussian = false;
+	PitchParams m_params;  // all the settings; the three above are copies, used for drawing
 
 	// Dragging state for selection.
 	bool m_dragging = false;

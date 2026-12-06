@@ -1,0 +1,273 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 06/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: The export_figure() script function: a figure of a sound or annotation (the same as the Export figure      *
+ *          dialog makes) written to a PDF, SVG, PNG or TIFF file, its content and style given in an options Table.    *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <phon/runtime.hpp>
+#include <phon/application/bindings.hpp>
+#include <phon/engine/types/table.hpp>
+#include <phon/gui/signal_figure.hpp>
+
+namespace phonometrica {
+
+namespace {
+
+QString toQString(const String &s)
+{
+	return QString::fromUtf8(s.data(), (int) s.size());
+}
+
+// Options of export_figure(). Keys that are not given keep their default; the defaults do not depend on the
+// interface's remembered style, so that a script makes the same figure on every machine.
+//
+//   t1, t2              time range in seconds (default: the whole file)
+//   panels              list of "waveform", "spectrogram", "pitch", "intensity" (default: waveform and spectrogram)
+//   channel             0 for the average of the channels, else 1..n (default: 1)
+//   tiers               list of layer numbers, top to bottom (default: all the layers of an annotation)
+//   project             project tier boundaries onto the signal panels (default: true)
+//   continuous          one boundary line from the top panel down to the tier (default: false)
+//   boundary_style      "dash", "dot" or "solid"
+//   boundary_width      in points
+//   tier_names          show tier names (default: true)
+//   tier_height         relative to a signal panel
+//   formants            formant dots on the spectrogram
+//   pitch_overlay       pitch contour on the spectrogram, with an axis on the right
+//   pulses              glottal pulses on the waveform
+//   pitch_scale         "linear", "log" or "semitones" (re 100 Hz)
+//   pitch_dots          draw pitch as dots
+//   y_labels            "ticks" or "ends"
+//   time_labels         "ticks" or "ends"
+//   relative_time       start the time axis at 0
+//   width, height       in cm (default: 16 × 10)
+//   font, font_size     family name and size in points
+//   dpi                 resolution of PNG and TIFF files, and of the spectrogram
+//   colour              colour instead of greyscale
+//   title
+void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::vector<FigurePanelKind> &kinds,
+                  int &channel, std::vector<intptr_t> &tiers, bool &tiers_given, FigurePanel &panel_options)
+{
+	auto key_of = [&](const Variant &k) -> String {
+		try { return k.to<String>(); }
+		catch (std::exception &) { iso.raise(String("[Type error] export_figure options Table: keys must be strings"), 0); }
+	};
+	auto fail = [&](const String &key, const char *expected) {
+		iso.raise(String::format("[Value error] export_figure option \"%s\": expected %s", key.data(), expected), 0);
+	};
+	auto number = [&](const String &key, const Variant &v) -> double {
+		try { return v.to<double>(); } catch (std::exception &) { fail(key, "a number"); }
+		return 0;
+	};
+	auto boolean = [&](const String &key, const Variant &v) -> bool {
+		try { return v.to<bool>(); } catch (std::exception &) { fail(key, "true or false"); }
+		return false;
+	};
+	auto string = [&](const String &key, const Variant &v) -> String {
+		try { return v.to<String>(); } catch (std::exception &) { fail(key, "a string"); }
+		return String();
+	};
+	auto list = [&](const String &key, const Variant &v) -> List {
+		try { return v.to<List>(); } catch (std::exception &) { fail(key, "a List"); }
+		return List();
+	};
+
+	List keys = tab.keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		const String key = key_of(k);
+		const Variant v = tab.get(k);
+
+		if (key == "t1") spec.t1 = number(key, v);
+		else if (key == "t2") spec.t2 = number(key, v);
+		else if (key == "channel") channel = int(number(key, v));
+		else if (key == "panels")
+		{
+			kinds.clear();
+			List names = list(key, v);
+			for (intptr_t i = 1; i <= names.size(); i++)
+			{
+				String name = string(key, names.get(i));
+				if (name == "waveform") kinds.push_back(FigurePanelKind::Waveform);
+				else if (name == "spectrogram") kinds.push_back(FigurePanelKind::Spectrogram);
+				else if (name == "pitch") kinds.push_back(FigurePanelKind::Pitch);
+				else if (name == "intensity") kinds.push_back(FigurePanelKind::Intensity);
+				else fail(key, "\"waveform\", \"spectrogram\", \"pitch\" or \"intensity\"");
+			}
+		}
+		else if (key == "tiers")
+		{
+			tiers.clear();
+			tiers_given = true;
+			List numbers = list(key, v);
+			for (intptr_t i = 1; i <= numbers.size(); i++)
+				tiers.push_back(intptr_t(number(key, numbers.get(i))));
+		}
+		else if (key == "project") spec.project_boundaries = boolean(key, v);
+		else if (key == "continuous") spec.continuous_boundaries = boolean(key, v);
+		else if (key == "boundary_style")
+		{
+			String style = string(key, v);
+			if (style == "dash") spec.boundary_style = Qt::DashLine;
+			else if (style == "dot") spec.boundary_style = Qt::DotLine;
+			else if (style == "solid") spec.boundary_style = Qt::SolidLine;
+			else fail(key, "\"dash\", \"dot\" or \"solid\"");
+		}
+		else if (key == "boundary_width") spec.boundary_width = std::clamp(number(key, v), 0.1, 4.0);
+		else if (key == "tier_names") spec.tier_names = boolean(key, v);
+		else if (key == "tier_height") spec.tier_height = std::clamp(number(key, v), 0.1, 2.0);
+		else if (key == "formants") panel_options.formants = boolean(key, v);
+		else if (key == "pitch_overlay") panel_options.pitch_overlay = boolean(key, v);
+		else if (key == "pulses") panel_options.pulses = boolean(key, v);
+		else if (key == "pitch_dots") panel_options.pitch_dots = boolean(key, v);
+		else if (key == "pitch_scale")
+		{
+			String scale = string(key, v);
+			if (scale == "linear") panel_options.pitch_scale = PitchScale::Linear;
+			else if (scale == "log") panel_options.pitch_scale = PitchScale::Log;
+			else if (scale == "semitones") panel_options.pitch_scale = PitchScale::Semitones;
+			else fail(key, "\"linear\", \"log\" or \"semitones\"");
+		}
+		else if (key == "y_labels" || key == "time_labels")
+		{
+			String mode = string(key, v);
+			if (mode != "ticks" && mode != "ends") fail(key, "\"ticks\" or \"ends\"");
+			(key == "y_labels" ? spec.y_ends_only : spec.time_ends_only) = (mode == "ends");
+		}
+		else if (key == "relative_time") spec.relative_time = boolean(key, v);
+		else if (key == "width") spec.width_cm = std::clamp(number(key, v), 2.0, 100.0);
+		else if (key == "height") spec.height_cm = std::clamp(number(key, v), 2.0, 100.0);
+		else if (key == "font") spec.font_family = toQString(string(key, v));
+		else if (key == "font_size") spec.font_size = std::clamp(number(key, v), 4.0, 36.0);
+		else if (key == "dpi") spec.dpi = std::clamp(int(number(key, v)), 72, 2400);
+		else if (key == "colour" || key == "color") spec.colour = boolean(key, v);
+		else if (key == "title") spec.title = toQString(string(key, v));
+		else
+		{
+			iso.raise(String::format("[Value error] export_figure options: unknown key \"%s\". Supported keys: \"t1\", "
+			    "\"t2\", \"panels\", \"channel\", \"tiers\", \"project\", \"continuous\", \"boundary_style\", "
+			    "\"boundary_width\", \"tier_names\", \"tier_height\", \"formants\", \"pitch_overlay\", \"pulses\", "
+			    "\"pitch_scale\", \"pitch_dots\", \"y_labels\", \"time_labels\", \"relative_time\", \"width\", "
+			    "\"height\", \"font\", \"font_size\", \"dpi\", \"colour\", \"title\".", key.data()), 0);
+		}
+	}
+}
+
+void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &path, const Table *options)
+{
+	FigureFormat format;
+	const QString qpath = toQString(path);
+	if (!figureFormatFromPath(qpath, format) || !availableFigureFormats().contains(format))
+		iso.raise(String::format("[Value error] export_figure: unsupported file type for \"%s\" "
+		                         "(use .pdf, .svg, .png or .tiff)", path.data()), 0);
+
+	bindings::guarded(iso, [&] { sound.open(); if (annot) annot->open(); return 0; });
+
+	SignalFigureSpec spec;
+	spec.t1 = 0;
+	spec.t2 = sound.duration();
+	std::vector<FigurePanelKind> kinds{FigurePanelKind::Waveform, FigurePanelKind::Spectrogram};
+	int channel = 1;
+	std::vector<intptr_t> tiers;
+	bool tiers_given = false;
+	FigurePanel panel_options;
+	if (options)
+		parseOptions(iso, *options, spec, kinds, channel, tiers, tiers_given, panel_options);
+
+	if (!(spec.t1 >= 0 && spec.t2 <= sound.duration() + 1e-9 && spec.t2 > spec.t1))
+		iso.raise(String::format("[Value error] export_figure: invalid time range [%g, %g] (the sound lasts %g s)",
+		                         spec.t1, spec.t2, sound.duration()), 0);
+	if (channel < 0 || channel > sound.nchannel())
+		iso.raise(String::format("[Index error] export_figure: no channel %d (the sound has %d)", channel,
+		                         sound.nchannel()), 0);
+
+	for (auto kind : kinds)
+	{
+		FigurePanel panel = panel_options;
+		panel.kind = kind;
+		panel.channel = channel;
+		panel.weight = (kind == FigurePanelKind::Spectrogram) ? 1.5 : 1;
+		spec.panels.push_back(panel);
+	}
+
+	if (annot)
+	{
+		const intptr_t nlayer = annot->layer_count();
+		if (!tiers_given)
+		{
+			for (intptr_t i = 1; i <= nlayer; i++)
+				tiers.push_back(i);
+		}
+		for (intptr_t number : tiers)
+		{
+			if (number < 1 || number > nlayer)
+				iso.raise(String::format("[Index error] export_figure: no tier %ld (the annotation has %ld)",
+				                         (long) number, (long) nlayer), 0);
+			FigureTier tier;
+			tier.layer = number - 1;
+			spec.tiers.push_back(tier);
+		}
+	}
+
+	if (spec.visiblePanelCount() + spec.visibleTierCount() == 0)
+		iso.raise(String("[Value error] export_figure: nothing to draw (no panels and no tiers)"), 0);
+
+	SignalFigureData data;
+	bindings::guarded(iso, [&] {
+		data.panels = computeFigurePanels(sound, spec, FigureAnalysisSettings::fromSettings(sound));
+		if (annot)
+			data.tiers = extractFigureTiers(*annot, spec);
+		return 0;
+	});
+	for (auto &panel : data.panels)
+	{
+		if (!panel.error.isEmpty())
+			iso.raise(String::format("[Runtime error] export_figure: %s", panel.error.toUtf8().constData()), 0);
+	}
+
+	QString error;
+	if (!saveSignalFigure(qpath, format, spec, data, &error))
+		iso.raise(String::format("[Runtime error] export_figure: %s", error.toUtf8().constData()), 0);
+}
+
+} // namespace
+
+void registerSignalFigureFunctions(Runtime &rt)
+{
+	rt.add_function("export_figure", [](Isolate &iso, Sound &sound, const String &path) {
+		exportFigure(iso, sound, nullptr, path, nullptr);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, Sound &sound, const String &path, const Table &options) {
+		exportFigure(iso, sound, nullptr, path, &options);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, Annotation &annot, const String &path) {
+		annot.open();
+		if (!annot.has_sound())
+			iso.raise(String("[Value error] export_figure: the annotation is not bound to a sound"), 0);
+		exportFigure(iso, *annot.sound(), &annot, path, nullptr);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, Annotation &annot, const String &path, const Table &options) {
+		annot.open();
+		if (!annot.has_sound())
+			iso.raise(String("[Value error] export_figure: the annotation is not bound to a sound"), 0);
+		exportFigure(iso, *annot.sound(), &annot, path, &options);
+	});
+}
+
+} // namespace phonometrica

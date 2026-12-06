@@ -50,6 +50,9 @@ class SpectrogramWidget;
 class PitchWidget;
 class IntensityWidget;
 class WaveBar;
+class Annotation;
+struct SignalFigureSpec;
+class SignalFigureDialog;
 
 class SoundView : public View
 {
@@ -142,6 +145,11 @@ protected:
 	void setAnnotationStatus(const QString &text);
 	void clearAnnotationStatus();
 
+	// Content of a figure of this view (signal panels, and tiers in an annotation view), for "Export figure".
+	virtual void fillFigureSpec(SignalFigureSpec &spec) const;
+	// The annotation shown with the sound, if any.
+	virtual Handle<Annotation> figureAnnotation() const;
+
 	// Subclass hook: AnnotationView creates an anchor on the focused layer.
 	// Called when the user Ctrl+Clicks on a sound widget.
 	virtual void onAnchorRequested(double /*time*/) {}
@@ -165,6 +173,7 @@ private slots:
 	void onTogglePitch(bool checked);
 	void onToggleGlottalPulses(bool checked);
 	void onVoiceReport();
+	void onExportFigure();
 	void onSelectWindow();
 
 	// Move the cursor (point selection) to the nearest zero crossing, or both edges of a span selection to theirs.
@@ -278,6 +287,9 @@ private:
 
 	// Annotation event info text (e.g. "Layer 2 / Event 5").
 	QString m_annot_status_text;
+
+	// The figure dialog, while it is open.
+	QPointer<SignalFigureDialog> m_figure_dialog;
 
 	// Non-modal, Praat-style settings dialogs. Kept as QPointers so they
 	// auto-null when closed (all four are created with WA_DeleteOnClose).

@@ -29,6 +29,7 @@
 #include <QImage>
 #include <QTimer>
 #include <phon/application/sound.hpp>
+#include <phon/application/signal_analysis.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/analysis/signal_processing.hpp>
 #include <phon/utils/matrix.hpp>
@@ -156,20 +157,12 @@ private:
 	QTimer *m_debounce_timer = nullptr;
 
 	// Spectrogram settings.
-	double m_window_length;           // Duration of the analysis window (seconds).
-	double m_max_freq;                // Highest frequency to display (Hz).
-	double m_preemph_threshold;       // Pre-emphasis threshold (Hz).
-	int m_dynamic_range;              // Dynamic range in dB.
-	speech::WindowType m_window_type; // Window function.
+	SpectrogramParams m_params;
+	double m_max_freq;                // Highest frequency to display (Hz), = m_params.max_freq.
+	int m_dynamic_range;              // Dynamic range in dB, = m_params.dynamic_range.
 
-	// Cached analysis window — regenerated only when settings change.
-	Array<double> m_cached_window;
-	int m_cached_nframe = 0;
-	int m_cached_nfft = 0;
-	double m_cached_weight = 0; // sum of squared window values
-
-	// Reusable audio buffer — avoids a heap allocation per recompute.
-	std::vector<double> m_audio_buffer;
+	// Computes the rasters; keeps the analysis window and audio buffer between calls.
+	SpectrogramKernel m_kernel;
 
 	// Formant overlay.
 	bool m_show_formants = false;

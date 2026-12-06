@@ -125,6 +125,8 @@ protected:
 	void addLeadingActions(QToolBar *toolbar) override;
 	void addDisplayMenuEntries(QMenu *menu) override;
 	void onAnchorRequested(double time) override;
+	void fillFigureSpec(SignalFigureSpec &spec) const override;
+	Handle<Annotation> figureAnnotation() const override { return m_annot; }
 
 private slots:
 

@@ -60,6 +60,7 @@
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
+#include <phon/gui/signal_figure_dialog.hpp>
 
 // Filled glyphs: they sit on the round accent Play button.
 static constexpr const char *PLAY_ICON = ":/icons/play-filled.svg";
@@ -669,6 +670,16 @@ void SoundView::createToolBar()
 
 	more_menu->addSeparator();
 
+	auto *figure_action = more_menu->addAction(Theme::icon(":/icons/image.svg"), tr("Export figure..."));
+	figure_action->setToolTip(tr("Make a publication figure of the signal (and annotation): PDF, SVG, PNG or TIFF "
+	                             "(Ctrl+Shift+E)"));
+	figure_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
+	figure_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+	addAction(figure_action);
+	connect(figure_action, &QAction::triggered, this, &SoundView::onExportFigure);
+
+	more_menu->addSeparator();
+
 	auto *mouse_action = more_menu->addAction(Theme::icon(":/icons/mouse.svg"), tr("Track mouse position"));
 	mouse_action->setCheckable(true);
 	mouse_action->setChecked(false);
@@ -782,6 +793,9 @@ SoundView::Measurement SoundView::measure(double t1, double t2) const
 
 void SoundView::applyAnalysisSettings()
 {
+	if (m_figure_dialog)
+		m_figure_dialog->analysisSettingsChanged();
+
 	for (auto *sg : m_spectrograms)
 	{
 		sg->readSettings();
@@ -966,6 +980,71 @@ QFrame *SoundView::createSeparator()
 // ─────────────────────────────────────────────────
 //  View interface
 // ─────────────────────────────────────────────────
+
+void SoundView::fillFigureSpec(SignalFigureSpec &spec) const
+{
+	// The plots the view shows, in its order: waveforms, spectrograms, pitch, intensity, each for the average of the
+	// channels (if shown) and then the visible channels.
+	std::vector<int> channels;
+	if (m_show_average)
+		channels.push_back(0);
+	for (int c = 1; c <= m_sound->nchannel(); c++)
+	{
+		if (std::find(m_visible_channels.begin(), m_visible_channels.end(), c) != m_visible_channels.end())
+			channels.push_back(c);
+	}
+	if (channels.empty())
+		channels.push_back(1);
+
+	auto add = [&](FigurePanelKind kind, bool shown) {
+		if (!shown) return;
+		for (int c : channels)
+		{
+			FigurePanel panel;
+			panel.kind = kind;
+			panel.channel = c;
+			// Spectrograms usually get more room than the other plots.
+			panel.weight = (kind == FigurePanelKind::Spectrogram) ? 1.5 : 1;
+			// The overlays the view shows.
+			panel.formants = (kind == FigurePanelKind::Spectrogram) && m_show_formants;
+			panel.pulses = (kind == FigurePanelKind::Waveform) && m_show_glottal_pulses;
+			spec.panels.push_back(panel);
+		}
+	};
+	add(FigurePanelKind::Waveform, m_show_waveform);
+	add(FigurePanelKind::Spectrogram, m_show_spectrogram);
+	add(FigurePanelKind::Pitch, m_show_pitch);
+	add(FigurePanelKind::Intensity, m_show_intensity);
+}
+
+Handle<Annotation> SoundView::figureAnnotation() const
+{
+	return Handle<Annotation>();
+}
+
+void SoundView::onExportFigure()
+{
+	if (m_figure_dialog)
+	{
+		m_figure_dialog->show();
+		m_figure_dialog->raise();
+		m_figure_dialog->activateWindow();
+		return;
+	}
+
+	SignalFigureSpec spec;
+	spec.t1 = m_model->windowStart();
+	spec.t2 = m_model->windowEnd();
+	fillFigureSpec(spec);
+
+	auto p = path();
+	QString base = QFileInfo(QString::fromUtf8(p.data(), (int) p.size())).completeBaseName();
+	if (base.isEmpty())
+		base = QStringLiteral("figure");
+
+	m_figure_dialog = new SignalFigureDialog(spec, m_sound, figureAnnotation(), m_model, base, this);
+	m_figure_dialog->show();
+}
 
 QString SoundView::label() const
 {

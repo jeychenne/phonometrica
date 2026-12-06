@@ -29,6 +29,7 @@
 #include <QShortcut>
 #include <optional>
 #include <phon/gui/annotation_view.hpp>
+#include <phon/gui/signal_figure.hpp>
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/new_layer_dialog.hpp>
 #include <phon/gui/fill_layer_dialog.hpp>
@@ -293,6 +294,21 @@ void AnnotationView::addDisplayMenuEntries(QMenu *menu)
 {
 	menu->addSeparator();
 	menu->addAction(tr("Select visible layers..."), this, &AnnotationView::onShowHideLayers);
+}
+
+void AnnotationView::fillFigureSpec(SignalFigureSpec &spec) const
+{
+	SoundView::fillFigureSpec(spec);
+
+	// The layers in the view's order, those it shows ticked, all of them projecting their boundaries.
+	for (size_t i = 0; i < m_layers.size(); i++)
+	{
+		FigureTier tier;
+		tier.layer = intptr_t(i);
+		tier.visible = (i < m_layer_visibility.size()) ? bool(m_layer_visibility[i]) : true;
+		tier.project = true;
+		spec.tiers.push_back(tier);
+	}
 }
 
 void AnnotationView::onAnchorRequested(double time)

@@ -58,6 +58,7 @@
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/application/bindings.hpp>
+#include <phon/gui/signal_figure.hpp>
 #include <phon/gui/start_view.hpp>
 #include <phon/gui/file_manager.hpp>
 #include <phon/gui/view.hpp>
@@ -3507,6 +3508,9 @@ void MainWindow::setShellFunctions()
 	auto &rt = m_runtime;
 
 	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
+
+	// ── Figures of sounds and annotations ──
+	registerSignalFigureFunctions(rt);
 
 	// ── Message dialogs ──
 

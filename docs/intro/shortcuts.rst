@@ -92,6 +92,8 @@ Sound and annotation views
      - Zoom to the current selection
    * - ``Ctrl+0``
      - Move the cursor to the nearest zero crossing (or both edges of the selection to theirs)
+   * - ``Ctrl+Shift+E``
+     - Export a figure of the view (see :ref:`figure-export`)
    * - ``Scroll wheel`` (over wave bar, plots or layers)
      - Pan the visible window left (scroll up) or right (scroll down)
    * - ``Ctrl+Scroll wheel`` (over plots or layers; ``Cmd+Scroll`` on macOS)

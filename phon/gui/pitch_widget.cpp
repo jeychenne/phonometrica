@@ -26,7 +26,6 @@
 #include <QWheelEvent>
 #include <limits>
 #include <memory>
-#include <mutex>
 #include <span>
 #include <phon/gui/pitch_widget.hpp>
 #include <phon/gui/background_task.hpp>
@@ -79,59 +78,10 @@ PitchWidget::~PitchWidget()
 
 void PitchWidget::readSettings()
 {
-	String category("pitch_tracking");
-	auto method = Settings::get_string(category, "method");
-	m_min_pitch = Settings::get_number(category, "minimum_pitch");
-	m_max_pitch = Settings::get_number(category, "maximum_pitch");
-	m_time_step = Settings::get_number(category, "time_step");
-	m_voicing_threshold = Settings::get_number(category, "voicing_threshold");
-
-	if (method == "harvest") {
-		m_algorithm = speech::PitchTracker::Harvest;
-	}
-	else if (method == "rapt") {
-		m_algorithm = speech::PitchTracker::Rapt;
-	}
-	else if (method == "reaper") {
-		m_algorithm = speech::PitchTracker::Reaper;
-	}
-	else if (method == "swipe") {
-		m_algorithm = speech::PitchTracker::Swipe;
-	}
-	else if (method == "praat") {
-		m_algorithm = speech::PitchTracker::Praat;
-	}
-	else {
-		// Unknown method — fall back to Praat (the default).
-		m_algorithm = speech::PitchTracker::Praat;
-	}
-
-	// Praat-specific parameters (read always, used only by Praat).
-	try {
-		m_octave_jump_cost = Settings::get_number(category, "octave_jump_cost");
-	} catch (...) {
-		m_octave_jump_cost = 0.35;
-	}
-	try {
-		m_voicing_cost = Settings::get_number(category, "voicing_cost");
-	} catch (...) {
-		m_voicing_cost = 0.14;
-	}
-	try {
-		m_silence_threshold = Settings::get_number(category, "silence_threshold");
-	} catch (...) {
-		m_silence_threshold = 0.03;
-	}
-	try {
-		m_octave_cost = Settings::get_number(category, "octave_cost");
-	} catch (...) {
-		m_octave_cost = 0.01;
-	}
-	try {
-		m_use_gaussian = Settings::get_boolean(category, "use_gaussian");
-	} catch (...) {
-		m_use_gaussian = false;
-	}
+	m_params = PitchParams::from_settings();
+	m_min_pitch = m_params.min_pitch;
+	m_max_pitch = m_params.max_pitch;
+	m_time_step = m_params.time_step;
 
 	// What was computed (or is being computed) with the previous settings is void.
 	m_settings_generation++;
@@ -236,11 +186,7 @@ void PitchWidget::requestContour()
 		Sound *sound;
 		int channel;
 		intptr_t first_sample, last_sample;
-		double sample_rate;
-		speech::PitchTracker algorithm;
-		double min_pitch, max_pitch, time_step, voicing_threshold;
-		double octave_jump_cost, voicing_cost, silence_threshold, octave_cost;
-		bool use_gaussian;
+		PitchParams params;
 		Contour result;
 	};
 	auto job = std::make_shared<Job>();
@@ -248,17 +194,7 @@ void PitchWidget::requestContour()
 	job->channel = m_channel;
 	job->first_sample = m_sound->time_to_frame(start);
 	job->last_sample = m_sound->time_to_frame(end);
-	job->sample_rate = m_sound->sample_rate();
-	job->algorithm = m_algorithm;
-	job->min_pitch = m_min_pitch;
-	job->max_pitch = m_max_pitch;
-	job->time_step = m_time_step;
-	job->voicing_threshold = m_voicing_threshold;
-	job->octave_jump_cost = m_octave_jump_cost;
-	job->voicing_cost = m_voicing_cost;
-	job->silence_threshold = m_silence_threshold;
-	job->octave_cost = m_octave_cost;
-	job->use_gaussian = m_use_gaussian;
+	job->params = m_params;
 	job->result.first_time = start;
 	job->result.time_step = m_time_step;
 	job->result.start = start;
@@ -268,18 +204,8 @@ void PitchWidget::requestContour()
 	m_task->run([job]() {
 		try
 		{
-			// The trackers from third-party libraries were not written with threads in mind: run one at a time.
-			// The default tracker is our own and needs no such care (queries already run it in parallel).
-			static std::mutex third_party_trackers;
-			std::unique_lock<std::mutex> lock(third_party_trackers, std::defer_lock);
-			if (job->algorithm != speech::PitchTracker::Praat)
-				lock.lock();
-
-			auto input = job->sound->get_channel(job->channel, job->first_sample, job->last_sample);
-			job->result.values = speech::get_pitch(job->algorithm, input, job->sample_rate, job->min_pitch,
-			                                       job->max_pitch, job->time_step, job->voicing_threshold,
-			                                       job->octave_jump_cost, job->voicing_cost, job->silence_threshold,
-			                                       job->octave_cost, job->use_gaussian);
+			job->result.values = compute_pitch(*job->sound, job->channel, job->first_sample, job->last_sample,
+			                                   job->params);
 		}
 		catch (std::exception &e)
 		{
