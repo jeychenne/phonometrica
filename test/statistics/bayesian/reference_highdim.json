@@ -1,0 +1,114 @@
+{
+  "family": "gaussian+poisson",
+  "dataset": "highdim_synthetic.csv",
+  "engine": "brms",
+  "generated_at": "2026-12-06 11:38:50 EST",
+  "R_version": "R version 4.5.0 (2025-04-11)",
+  "brms_version": "2.22.0",
+  "rstan_version": "2.32.7",
+  "sampling": {
+    "iter": 4000,
+    "warmup": 1000,
+    "chains": 4,
+    "seed": 42,
+    "adapt_delta": 0.95
+  },
+  "prior_spec": {
+    "note": "Auto-scaled defaults matching Phonometrica's scale_default_priors(): intercept ~ N(mean(y_link), 2.5*sd(y_link)); slopes ~ N(0, 2.5*sd(y_link)); sd ~ PC(2.5*sd(y_link), 0.05) i.e. exponential(-log(0.05)/scale); sigma ~ same (Gaussian/Student); shape ~ Gamma(1, 0.01) (NB); phi ~ Gamma(1, 0.01) (Beta); nu ~ Gamma(2, 0.1) truncated to nu >= 2 (Student); cor ~ LKJ(1)."
+  },
+  "models": {
+    "G7": {
+      "formula": "f1 ~ vowel + (1 + vowel | speaker)",
+      "engine": "brms",
+      "family": "gaussian",
+      "converged": true,
+      "fit": {
+        "nobs": 2400,
+        "waic": 24577.359301610217,
+        "p_waic": 98.457117356401,
+        "se_waic": 67.983042450087,
+        "loo_ic": 24577.816514920563,
+        "p_loo": 98.685724011561,
+        "se_loo": 67.995198629533,
+        "max_pareto_k": 0.3654278671529
+      },
+      "fixef": {
+        "names": ["Intercept", "voweli", "vowelu"],
+        "post_mean": [727.28108410534, -410.092623439711, -371.055206345113],
+        "post_sd": [6.966797967125, 5.233884341412, 4.147981899197],
+        "ci_lower": [713.677258587785, -420.157475646694, -379.200824559677],
+        "ci_upper": [740.975197384679, -399.684321903795, -362.873009007598],
+        "pd": [1, 1, 1]
+      },
+      "hyper": {
+        "names": ["sd(Intercept|speaker)", "sd(voweli|speaker)", "sd(vowelu|speaker)", "sd(residual)"],
+        "post_mean": [42.591651068834, 30.260673328577, 22.833056763438, 39.657952292355],
+        "post_sd": [5.226062383329, 4.140318507827, 3.475007295519, 0.5900341153756],
+        "ci_lower": [33.709249832471, 23.118053145221, 16.773453810257, 38.524294071737],
+        "ci_upper": [54.15436600144, 39.198130921698, 30.321276154311, 40.837303928423]
+      }
+    },
+    "G8": {
+      "formula": "f1 ~ vowel + (1 + vowel | speaker) + (1 | word)",
+      "engine": "brms",
+      "family": "gaussian",
+      "converged": true,
+      "fit": {
+        "nobs": 2400,
+        "waic": 24086.652210278266,
+        "p_waic": 120.059911442279,
+        "se_waic": 68.085215685005,
+        "loo_ic": 24087.388329837377,
+        "p_loo": 120.427971221858,
+        "se_loo": 68.103299600462,
+        "max_pareto_k": 0.3197762926127
+      },
+      "fixef": {
+        "names": ["Intercept", "voweli", "vowelu"],
+        "post_mean": [727.255068078713, -410.06826400392, -371.071717101372],
+        "post_sd": [8.336751689237, 5.290701958079, 4.199367043797],
+        "ci_lower": [711.399377476805, -420.545657371392, -379.331599998326],
+        "ci_upper": [744.054458475869, -399.640268269244, -362.893153842622],
+        "pd": [1, 1, 1]
+      },
+      "hyper": {
+        "names": ["sd(Intercept|speaker)", "sd(voweli|speaker)", "sd(vowelu|speaker)", "sd(Intercept|word)", "sd(residual)"],
+        "post_mean": [42.943916819367, 30.779670768695, 23.527086961649, 18.619466650973, 35.624948411163],
+        "post_sd": [5.177985574804, 4.159825234906, 3.393541669373, 3.398866615723, 0.5286003901365],
+        "ci_lower": [34.047180963809, 23.634844775667, 17.640316075996, 13.331071415938, 34.620060222893],
+        "ci_upper": [54.285999346367, 39.975653352933, 30.913059040163, 26.585919062838, 36.670433200312]
+      }
+    },
+    "P7": {
+      "formula": "count ~ vowel + (1 + vowel | speaker) + (1 | word)",
+      "engine": "brms",
+      "family": "poisson",
+      "converged": true,
+      "fit": {
+        "nobs": 2400,
+        "waic": 9549.4737755439,
+        "p_waic": 104.118790212204,
+        "se_waic": 71.414844844443,
+        "loo_ic": 9550.25901852417,
+        "p_loo": 104.511411702348,
+        "se_loo": 71.443903020788,
+        "max_pareto_k": 0.3574519318004
+      },
+      "fixef": {
+        "names": ["Intercept", "voweli", "vowelu"],
+        "post_mean": [1.150144703695, 0.4296382338449, -0.3121099895506],
+        "post_sd": [0.1049060287334, 0.04754886036694, 0.05356433619576],
+        "ci_lower": [0.9412522187872, 0.3340820146324, -0.4159786668102],
+        "ci_upper": [1.353600263463, 0.5218181916281, -0.2059611220056],
+        "pd": [1, 1, 1]
+      },
+      "hyper": {
+        "names": ["sd(Intercept|speaker)", "sd(voweli|speaker)", "sd(vowelu|speaker)", "sd(Intercept|word)"],
+        "post_mean": [0.4488162445652, 0.2439379379366, 0.2667668537424, 0.3234764868032],
+        "post_sd": [0.05682238151893, 0.04072067126065, 0.04728126811104, 0.05760605273947],
+        "ci_lower": [0.3535750442358, 0.1744342334325, 0.1821459990945, 0.234370167756],
+        "ci_upper": [0.5747643955644, 0.3331606176197, 0.3667271877486, 0.4584668200866]
+      }
+    }
+  }
+}

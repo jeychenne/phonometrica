@@ -1,0 +1,61 @@
+# =====================================================================
+# statistics/bayesian/run_all.phon
+# =====================================================================
+# Runs every Bayesian validation test — the brms-referenced
+# test_<family>.phon files in this directory and the R-INLA-referenced
+# ones in inla/ — accumulates pass/fail counts via the shared
+# stat_assert module, and asserts a clean run at the end.
+#
+# Run with the headless statistics host:
+#     phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
+# (the -I flag puts the shared lib on the module search path; each
+# test file's own imports resolve in its directory first).
+#
+# As in frequentist/run_all.phon, `import` is a compile-time statement
+# and imported module top-levels run BEFORE this chunk's own
+# statements. Consequences:
+#   * the banner and the final tally both print AFTER the tests;
+#   * reset_counters() must NOT be called here — it would zero the
+#     tally the imports just accumulated (counters start at 0 anyway);
+#   * a model failure inside a test is recorded-and-continue
+#     (bayes_fit_and_check wraps fit() in try/catch); only a missing
+#     data/reference file aborts the run.
+#
+# Pre-requisites. Each reference_<family>.json (here and in inla/) must
+# have been generated from R first (gen_reference_<family>.R).
+#
+# The whole run takes about 12 minutes on one core: the tests run one
+# after the other, and nothing is printed until a test file finishes
+# when the output is redirected.
+# =====================================================================
+
+import stat_assert
+
+# brms-referenced families (this directory); module top-levels run at
+# import, before any statement below.
+import test_gaussian
+import test_poisson
+import test_binomial
+import test_negbin
+import test_negbin_owls
+import test_beta
+import test_student
+import test_real_schwa
+
+# Mixed models with more than six hyperparameters (fractional
+# factorial branch of the hyperparameter grid).
+import test_highdim
+
+# Bayesian GAMs (brms/Stan-referenced).
+import test_gam
+
+# R-INLA-referenced tests: inla/initialize.phon imports test_blr,
+# test_glm, test_glmm and inla's own test_gam.
+import inla
+
+# ── Final tally (runs after all imported tests). ─────────────────
+print("######################################################################")
+print("# Phonometrica Bayesian statistics validation")
+print("######################################################################")
+report()
+assert(stat_assert.n_failed == 0, "Bayesian statistics suite: " & stat_assert.n_failed & " failure(s)")

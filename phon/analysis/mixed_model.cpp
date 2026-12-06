@@ -3133,7 +3133,9 @@ static NewtonResult robust_optimize(const Objective &obj,
 //                         Var[β] = Σ w_k [Σ_k + (β̂_k − E[β])(β̂_k − E[β])']
 //
 // This is the core INLA algorithm (Rue, Martino & Chopin 2009, §2.1–2.3).
-// For d hyperparameters, the CCD has 1 + 2d + 2^d points.
+// For d hyperparameters, the CCD has 1 + 2d + 2^d points for d ≤ 6 and
+// 1 + 2d + 2N points (N = smallest power of two ≥ d + 1) beyond; see
+// build_ccd_points.
 
 struct GridPointResult
 {
@@ -3358,10 +3360,31 @@ static Eigen::MatrixXd compute_fd_hessian(const Objective &obj,
 }
 
 
+// Radius of the CCD design (distance of every non-centre point from the
+// origin, in standardized units) for d hyperparameters.
+//
+// The centre weight of the moment-matching rule is 1 − d/δ² (see
+// ccd_base_weights), so a fixed δ = 3 would drive it to zero at d = 9 and
+// negative beyond. Growing δ as 1.1·√d — just outside the radius √d where a
+// d-dimensional standard normal concentrates, the same f₀ = 1.1 scaling
+// R-INLA uses for its CCD — keeps the centre weight at 1 − 1/1.21 ≈ 0.17
+// for every d ≥ 8. For d ≤ 7, 1.1·√d < 3 and δ stays at exactly 3, so the
+// designs validated against brms (d ≤ 6) are unchanged.
+static double ccd_radius(intptr_t d)
+{
+	return std::max(3.0, 1.1 * std::sqrt((double) d));
+}
+
+
 // Construct CCD grid points in standardized z-space.
-// Returns a matrix where each row is a grid point (d-dimensional).
-// CCD(d) = center (1) + axial (2d) + corners (2^d).
-// delta = axial distance in standardized units.
+// Returns a vector of grid points (each d-dimensional), centre first.
+// CCD(d) = center (1) + axial (2d) + corners, all non-centre points at
+// distance delta from the origin:
+//   d = 1       no corners (they would coincide with the axial points)
+//   2 ≤ d ≤ 6   full factorial, 2^d corners
+//   d > 6       two-level fractional factorial, 2N corners with N the
+//               smallest power of two ≥ d + 1 (N ≤ 2d)
+// delta = axial distance in standardized units (see ccd_radius).
 static std::vector<Eigen::VectorXd> build_ccd_points(intptr_t d, double delta = 3.0)
 {
 	std::vector<Eigen::VectorXd> points;
@@ -3380,16 +3403,16 @@ static std::vector<Eigen::VectorXd> build_ccd_points(intptr_t d, double delta = 
 		points.push_back(z_minus);
 	}
 
-	// Corner points: ±(δ/√d) in all dimensions (2^d combinations).
+	// Corner points: ±(δ/√d) in all dimensions.
 	// Skip if d == 1: corner_val = δ/√1 = δ coincides exactly with the axial
 	// points already placed at ±δ. Including them would duplicate grid
 	// locations and double their weight in the mixture posterior, biasing
 	// β moments and inflating the log-marginal likelihood. This case arises
 	// for non-Gaussian GLMMs with a single random intercept and no extra
 	// dispersion parameter (binomial/Poisson with (1|group) only).
-	// Skip if d > 6 to avoid exponential blowup (64 corners).
 	if (d >= 2 && d <= 6)
 	{
+		// Full factorial: all 2^d sign combinations.
 		double corner_val = delta / std::sqrt((double)d);
 		intptr_t n_corners = 1 << d;  // 2^d
 		for (intptr_t mask = 0; mask < n_corners; mask++)
@@ -3399,6 +3422,42 @@ static std::vector<Eigen::VectorXd> build_ccd_points(intptr_t d, double delta = 
 				z[j] = (mask & (1 << j)) ? corner_val : -corner_val;
 			}
 			points.push_back(z);
+		}
+	}
+	else if (d > 6)
+	{
+		// Fractional factorial, to avoid the 2^d blowup. The corners cannot
+		// simply be dropped: they carry half of each second moment (see
+		// ccd_base_weights), and the sign patterns must have mutually
+		// orthogonal columns for the cross moments E[z_i z_j] to vanish.
+		//
+		// Take the Sylvester Hadamard matrix of order N = 2^m ≥ d + 1,
+		// H(r, c) = (−1)^popcount(r & c). Its columns are mutually
+		// orthogonal; column 0 is constant and is dropped, columns 1..d
+		// give the signs of the d coordinates. The N rows plus their mirror
+		// images −row give 2N corners with
+		//   Σ z_i = 0,   Σ z_i z_j = 2N · (δ²/d) · [i = j],
+		// and vanishing odd moments of every order (mirror symmetry).
+		double corner_val = delta / std::sqrt((double)d);
+		intptr_t N = 1;
+		while (N < d + 1) N <<= 1;
+
+		for (int mirror = 0; mirror < 2; mirror++)
+		{
+			double sign = mirror ? -1.0 : 1.0;
+			for (intptr_t r = 0; r < N; r++)
+			{
+				Eigen::VectorXd z(d);
+				for (intptr_t j = 0; j < d; j++)
+				{
+					// Parity of popcount(r & (j + 1)).
+					intptr_t bits = r & (j + 1);
+					bool odd = false;
+					while (bits) { odd = !odd; bits &= bits - 1; }
+					z[j] = (odd ? -corner_val : corner_val) * sign;
+				}
+				points.push_back(z);
+			}
 		}
 	}
 
@@ -3411,19 +3470,29 @@ static std::vector<Eigen::VectorXd> build_ccd_points(intptr_t d, double delta = 
 // pair with the grid points returned by build_ccd_points.
 //
 // Design: weights are chosen to integrate Gaussian moments exactly up to 2nd
-// order (∫ 1·φ = 1 and ∫ z_i²·φ = 1). With 3 unknown weights (center, axial,
-// corner) and 2 constraints for d ≥ 2, the under-determined system is closed
-// by imposing equal total mass on the axial vs corner classes — a common
-// convention in the CCD literature that produces positive weights for any δ.
+// order (∫ 1·φ = 1, ∫ z_i·φ = 0, ∫ z_i z_j·φ = [i = j]). With 3 unknown
+// weights (center, axial, corner) and 2 constraints for d ≥ 2, the
+// under-determined system is closed by imposing that the axial and the
+// corner classes each carry half of every second moment — a common
+// convention in the CCD literature that produces positive weights whenever
+// δ² > d (guaranteed by ccd_radius).
 //
-// Closed form:
-//   d = 1 (no corners — see build_ccd_points):
+// Closed form, with n_c the number of corner points actually present in the
+// design (2^d for the full factorial, 2N for the fractional one):
+//   no corners (d = 1 — see build_ccd_points):
 //     w_axial  = 1 / (2 δ²)     per axial point
-//     w_center = 1 − 2 w_axial
-//   d ≥ 2:
+//     w_center = 1 − 2d · w_axial
+//   with corners (d ≥ 2):
 //     w_axial  = 1 / (4 δ²)            per axial point
-//     w_corner = d / (2^{d+1} δ²)      per corner point
-//     w_center = 1 − 2d · w_axial − 2^d · w_corner
+//     w_corner = d / (2 n_c δ²)        per corner point
+//     w_center = 1 − 2d · w_axial − n_c · w_corner  =  1 − d/δ²
+//
+// The weights are derived from the corner count rather than from d alone so
+// that the rule stays exact whatever corner set build_ccd_points returns. (An
+// earlier version hard-coded n_c = 2^d and kept w_axial = 1/(4δ²) for d > 6,
+// where no corners were generated: the rule then integrated z_i² to ½, which
+// shrank every hyperparameter posterior SD by a factor √½ and halved the
+// between-grid-point part of the mixture variance of β.)
 //
 // Points are classified by the number of non-zero components in z_k:
 //   0 non-zero  → center (exactly one such point, by construction)
@@ -3449,18 +3518,9 @@ static std::vector<double> ccd_base_weights(intptr_t d, double delta,
 	double delta2 = delta * delta;
 	if (delta2 <= 0) return w;
 
-	double w_axial, w_corner;
-	if (d == 1)
-	{
-		w_axial = 1.0 / (2.0 * delta2);
-		w_corner = 0.0;  // no corners for d=1 (see build_ccd_points)
-	}
-	else
-	{
-		w_axial = 1.0 / (4.0 * delta2);
-		w_corner = (double) d / (std::pow(2.0, (double)(d + 1)) * delta2);
-	}
-
+	// Classify the points: 0 = center, 1 = axial, 2 = corner.
+	std::vector<int> kind(n_pts, 0);
+	intptr_t n_corner = 0;
 	intptr_t center_idx = -1;
 	for (intptr_t k = 0; k < n_pts; k++)
 	{
@@ -3468,9 +3528,30 @@ static std::vector<double> ccd_base_weights(intptr_t d, double delta,
 		for (intptr_t j = 0; j < d; j++) {
 			if (std::abs(z_points[k][j]) > 1e-10) nonzero++;
 		}
-		if (nonzero == 0)       { w[k] = 0.0; center_idx = k; }
-		else if (nonzero == 1)  { w[k] = w_axial; }
-		else                    { w[k] = w_corner; }
+		if (nonzero == 0)       { kind[k] = 0; center_idx = k; }
+		else if (nonzero == 1)  { kind[k] = 1; }
+		else                    { kind[k] = 2; n_corner++; }
+	}
+
+	double w_axial, w_corner;
+	if (n_corner == 0)
+	{
+		// The axial points carry the whole second moment.
+		w_axial = 1.0 / (2.0 * delta2);
+		w_corner = 0.0;
+	}
+	else
+	{
+		// Axial and corner classes carry half of the second moment each.
+		w_axial = 1.0 / (4.0 * delta2);
+		w_corner = (double) d / (2.0 * (double) n_corner * delta2);
+	}
+
+	for (intptr_t k = 0; k < n_pts; k++)
+	{
+		if (kind[k] == 0)       w[k] = 0.0;
+		else if (kind[k] == 1)  w[k] = w_axial;
+		else                    w[k] = w_corner;
 	}
 
 	// Set the center weight from the normalisation constraint.
@@ -5189,7 +5270,8 @@ static void inla_grid_integrate_gaussian(
 	Eigen::MatrixXd T = V * inv_sqrt_lambda.asDiagonal();
 
 	// ── 3. CCD grid points in z-space ────────────────────────────
-	auto z_points = build_ccd_points(d, 3.0);
+	const double ccd_delta = ccd_radius(d);
+	auto z_points = build_ccd_points(d, ccd_delta);
 	intptr_t n_grid = (intptr_t)z_points.size();
 
 	// ── 4. Evaluate at each grid point ───────────────────────────
@@ -5578,7 +5660,7 @@ static void inla_grid_integrate_gaussian(
 	// typical designs and effectively reduced the grid integration to
 	// Laplace-at-the-mode, discarding hyperparameter uncertainty in β.
 
-	auto w_ccd = ccd_base_weights(d, 3.0, z_points);
+	auto w_ccd = ccd_base_weights(d, ccd_delta, z_points);
 	std::vector<double> log_w(n_grid);
 	double max_log_w = -std::numeric_limits<double>::infinity();
 	for (intptr_t k = 0; k < n_grid; k++)
@@ -6184,7 +6266,8 @@ static void inla_grid_integrate_pirls(
 	Eigen::MatrixXd T = V * inv_sqrt_lambda.asDiagonal();
 
 	// ── 3. CCD grid points in z-space ────────────────────────────
-	auto z_points = build_ccd_points(d, 3.0);
+	const double ccd_delta = ccd_radius(d);
+	auto z_points = build_ccd_points(d, ccd_delta);
 	intptr_t n_grid = (intptr_t)z_points.size();
 
 	// ── 4. Evaluate at each grid point ───────────────────────────
@@ -6207,7 +6290,7 @@ static void inla_grid_integrate_pirls(
 	// ── 5. Integration weights ───────────────────────────────────
 	// CCD base weights × density-ratio correction. See the parallel section
 	// in inla_grid_integrate_gaussian for the full rationale.
-	auto w_ccd = ccd_base_weights(d, 3.0, z_points);
+	auto w_ccd = ccd_base_weights(d, ccd_delta, z_points);
 	std::vector<double> log_w(n_grid);
 	double max_log_w = -std::numeric_limits<double>::infinity();
 	for (intptr_t k = 0; k < n_grid; k++)

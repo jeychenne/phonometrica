@@ -92,7 +92,13 @@
 		</Directory>
 		<Directory label="bayesian">
 			<Document class="Script">
+				<Path>$PHON_PROJECT/test/statistics/bayesian/run_all.phon</Path>
+			</Document>
+			<Document class="Script">
 				<Path>$PHON_PROJECT/test/statistics/bayesian/test_gaussian.phon</Path>
+			</Document>
+			<Document class="Script">
+				<Path>$PHON_PROJECT/test/statistics/bayesian/test_highdim.phon</Path>
 			</Document>
 			<Document class="Script">
 				<Path>$PHON_PROJECT/test/statistics/bayesian/test_binomial.phon</Path>

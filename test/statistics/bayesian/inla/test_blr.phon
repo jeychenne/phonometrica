@@ -22,22 +22,24 @@
 #   the band these tolerances allow.
 # =====================================================================
 
-let B = import("../../lib/bayes_assert")
+import stat_assert
+import bayes_assert
 
-# Path helper: bayesian/inla/ → bayesian/ → statistics/ → test/ → data/
-let DATA_USAIR      = B.resolve_sibling("../../../data/usair_brinla.csv")
-let DATA_PAINRELIEF = B.resolve_sibling("../../../data/painrelief_brinla.csv")
-let REF             = B.resolve_sibling("reference_blr.json")
+# Three levels below test/, so the data path is spelled out rather than
+# going through resolve_data_path (which assumes two).
+var DATA_USAIR      = resolve_sibling("../../../data/usair_brinla.csv")
+var DATA_PAINRELIEF = resolve_sibling("../../../data/painrelief_brinla.csv")
+var REF             = resolve_sibling("reference_blr.json")
 
-let refs_root = B.load_reference(REF)
-let refs = refs_root["models"]
+var refs_root = load_reference(REF)
+var refs = refs_root["models"]
 
-B.start_section("BAYESIAN BLR (Ch3 INLA-reference)")
+start_section("BAYESIAN BLR (Ch3 INLA-reference)")
 
 # ── INLA-matched tolerance ────────────────────────────────────────
 # β posteriors tight (matched priors fully control the small-n shape);
 # hyper posteriors wider (Laplace-vs-Laplace grid integration noise).
-let tol_inla = B.default_tolerance()
+var tol_inla = default_tolerance()
 tol_inla["mean_rel"]       = 0.10
 tol_inla["sd_rel"]         = 0.15
 tol_inla["ci_rel"]         = 0.20
@@ -47,12 +49,12 @@ tol_inla["hyper_ci_rel"]   = 0.65
 tol_inla["waic_abs"]       = 5.0
 
 # ── B1, B2 usair (Gaussian) ──────────────────────────────────────
-let d1 = load(DATA_USAIR)
-B.bayes_fit_and_check("B1", "SO2 ~ negtemp + manuf + wind + precip + days", d1, "gaussian", refs["B1"], tol_inla)
-B.bayes_fit_and_check("B2", "SO2 ~ negtemp + manuf + wind + precip",        d1, "gaussian", refs["B2"], tol_inla)
+var d1 = load(DATA_USAIR)
+bayes_fit_and_check("B1", "SO2 ~ negtemp + manuf + wind + precip + days", d1, "gaussian", refs["B1"], tol_inla)
+bayes_fit_and_check("B2", "SO2 ~ negtemp + manuf + wind + precip",        d1, "gaussian", refs["B2"], tol_inla)
 
 # ── B4 painrelief (two-factor ANOVA structure) ──────────────────
-let d4 = load(DATA_PAINRELIEF)
-B.bayes_fit_and_check("B4", "Relief ~ PainLevel + Codeine*Acupuncture", d4, "gaussian", refs["B4"], tol_inla)
+var d4 = load(DATA_PAINRELIEF)
+bayes_fit_and_check("B4", "Relief ~ PainLevel + Codeine*Acupuncture", d4, "gaussian", refs["B4"], tol_inla)
 
-B.end_section()
+end_section()

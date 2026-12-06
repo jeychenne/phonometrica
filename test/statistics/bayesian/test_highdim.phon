@@ -1,0 +1,67 @@
+# =====================================================================
+# test_highdim.phon — Bayesian mixed models with more than six
+# hyperparameters, validated against reference_highdim.json (brms HMC,
+# produced by gen_reference_highdim.R from highdim_synthetic.csv).
+#
+# The hyperparameter grid (central composite design) is a full
+# factorial up to d = 6 hyperparameters and a fractional factorial
+# beyond. The per-family suites stop at d = 6, so these models are the
+# ones that exercise the fractional design:
+#
+#   G7 — f1 ~ vowel + (1 + vowel | speaker)                  Gaussian, d = 7
+#   G8 — f1 ~ vowel + (1 + vowel | speaker) + (1 | word)     Gaussian, d = 8
+#   P7 — count ~ vowel + (1 + vowel | speaker) + (1 | word)  Poisson,  d = 7
+#
+# (d = 6 Cholesky parameters of the 3 x 3 speaker covariance, 1 per
+# random intercept, 1 for the Gaussian residual SD.)
+#
+# Tolerance philosophy:
+#   The quantity under test is the posterior SD of each hyperparameter,
+#   and the between-grid-point share of the fixed-effect posterior SD.
+#   A grid whose weights do not integrate the second moments of the
+#   hyperparameter posterior shrinks every hyperparameter SD by a
+#   common factor (0.71 for the December 2026 bug: corners dropped
+#   beyond d = 6 while the weights still assumed them). The suite-wide
+#   default hyper_sd tolerance (0.30 brms SDs, never below 0.30 in
+#   absolute terms) cannot see a 29% shrink, so the hyperparameter SD
+#   band is tightened here. The data are synthetic with well-identified
+#   variance components, which is what makes the tighter band tenable.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var DATA = resolve_data_path("highdim_synthetic.csv")
+var REF  = resolve_sibling("reference_highdim.json")
+
+var refs_root = load_reference(REF)
+var refs = refs_root["models"]
+var d = load(DATA)
+
+start_section("BAYESIAN HIGH-DIMENSIONAL HYPERPARAMETERS (d > 6)")
+
+# Gaussian models: SDs are on the Hz scale (all > 1), so the relative
+# band applies as a fraction of the brms posterior SD. With the correct
+# grid the hyperparameter SDs land at 0.89-1.02 of brms; with the
+# December 2026 bug they were at 0.63-0.76. The CI band is the one the
+# other suites use for random-slope models: the upper bound comes from a
+# lognormal back-transform, a little short of HMC's right tail (0.40 brms
+# SDs for sd(voweli|speaker) in G8).
+var tol_gauss = default_tolerance()
+tol_gauss["hyper_sd_rel"] = 0.20
+tol_gauss["hyper_ci_rel"] = 0.50
+
+# Poisson model: SDs are on the log scale (all < 1), where
+# scale_tolerance() floors the reference scale at 1 and the relative
+# band becomes an absolute one. Hyperparameter posterior SDs are
+# 0.04-0.06 here, so the absolute band has to be a fraction of that
+# (largest gap with the correct grid: 0.005; smallest with the bug: 0.012).
+var tol_pois = default_tolerance()
+tol_pois["hyper_sd_rel"] = 0.009
+tol_pois["hyper_sd_abs"] = 0.009
+
+bayes_fit_and_check("G7", "f1 ~ vowel + (1 + vowel | speaker)", d, "gaussian", refs["G7"], tol_gauss)
+bayes_fit_and_check("G8", "f1 ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "gaussian", refs["G8"], tol_gauss)
+bayes_fit_and_check("P7", "count ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "poisson", refs["P7"], tol_pois)
+
+end_section()

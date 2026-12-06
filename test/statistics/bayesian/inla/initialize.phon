@@ -1,0 +1,21 @@
+# =====================================================================
+# statistics/bayesian/inla/initialize.phon
+# =====================================================================
+# Makes this directory importable as the module `inla`, so that
+# ../run_all.phon can pull in the four R-INLA-referenced tests with a
+# single `import inla`.
+#
+# Why a directory module rather than four imports in ../run_all.phon:
+# imports are resolved by name, in the importing file's directory
+# first. From bayesian/, `import test_gam` is bayesian/test_gam.phon
+# (the brms-side GAM test); the test_gam.phon in this directory can
+# only be reached from a file that lives here.
+#
+# This file only aggregates: no banner, no tally, no assertion. Those
+# belong to the runner that imports it.
+# =====================================================================
+
+import test_blr
+import test_glm
+import test_glmm
+import test_gam

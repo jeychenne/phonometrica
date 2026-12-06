@@ -86,9 +86,15 @@ and `jsonlite`.
 Then run the phon side:
 
 ```
-phonometrica run_all.phon        # (later slice; currently run per-chapter)
-phonometrica test_blr.phon
+# one chapter, from this directory
+phon_stats -I ../../lib test_blr.phon
+
+# the whole Bayesian suite (brms- and INLA-referenced), from ../
+phon_stats -I ../lib run_all.phon
 ```
+
+There is no `run_all.phon` in this directory: `initialize.phon` makes it
+importable as the module `inla`, and `../run_all.phon` imports that.
 
 ## Prior matching
 
