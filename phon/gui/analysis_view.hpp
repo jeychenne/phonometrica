@@ -47,6 +47,7 @@
 #include <phon/gui/view.hpp>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
+#include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/analysis/formula.hpp>
@@ -506,6 +507,23 @@ private:
 	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
 	                                         const std::function<double(intptr_t)> &yn,
 	                                         intptr_t g_col, intptr_t f_col) const;
+	// Data behind a bar chart and its summary (see eda_bars.hpp): counts of X's levels, or with `yn` (Y as numbers, at
+	// full precision), means of Y for
+	// each level of X, by Group and Facet. Rows without a value for X, Group or Facet (or Y, for means) are left
+	// out; the levels are in first-seen order.
+	struct EdaBarData
+	{
+		eda::BarResult result;
+		std::vector<QString> categories;
+		std::vector<QString> facet_levels;
+		std::vector<QString> group_levels;
+	};
+	EdaBarData computeEdaBars(const std::function<String(intptr_t)> &xc, const std::function<double(intptr_t)> *yn,
+	                          intptr_t g_col, intptr_t f_col) const;
+	eda::ErrorBar edaErrorBar() const;
+	// What the error bars show, for the caption of the plot and the docs ("95% confidence intervals", ...).
+	QString edaErrorBarCaption() const;
+
 	// Label of the time axis of the Trajectory plot, which depends on the alignment.
 	QString edaTrajectoryTimeLabel(const QString &x_name) const;
 
@@ -591,6 +609,12 @@ private:
 	// The central track of each group: mean, median (robust to tracking errors) or none.
 	QLabel *m_eda_centre_label = nullptr;
 	QComboBox *m_eda_centre_combo = nullptr;
+	// Bar chart: the layout of grouped bars of counts (side by side, stacked, 100 %), and the error bars of bars of
+	// means (when Y is set).
+	QLabel *m_eda_bar_layout_label = nullptr;
+	QComboBox *m_eda_bar_layout_combo = nullptr;
+	QLabel *m_eda_errbar_label = nullptr;
+	QComboBox *m_eda_errbar_combo = nullptr;
 	PlotWidget *m_eda_plot = nullptr;
 	QLabel *m_eda_hint_label = nullptr;   // empty-state hint shown under the plot
 	QTableWidget *m_eda_summary = nullptr;

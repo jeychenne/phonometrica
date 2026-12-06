@@ -1125,6 +1125,9 @@ The **Plot** menu, first in the strip of choices, selects what kind of chart to 
   selected variables don't fit (e.g. Histogram with a categorical X), a short hint appears
   below the plot — for instance, *"Histogram needs a numeric X; "survey" is categorical."* —
   and the variable combos stay populated so you can fix the selection without losing context.
+- **Bar chart** counts the rows of each level of a categorical X. With **Y** set to a
+  numeric variable, it shows instead the mean of Y for each level of X, with error bars
+  (for instance, mean vowel duration by stress, grouped by condition).
 - **Formant chart** is a Scatter with axes reversed by convention (high values at the
   bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2** and **F1**
   as a reminder, and the redundant Formant checkbox is hidden.
@@ -1143,8 +1146,9 @@ Variables
 
 Variable slots adapt to the active plot type:
 
-- **X** and **Y**: the primary axes. Required by all plot types except those that take
-  only X (Histogram, Bar chart). **Boxplot** also takes a single numeric variable, in X or
+- **X** and **Y**: the primary axes. Required by all plot types except Histogram, which
+  takes only X, and Bar chart, which counts X's levels without Y and shows means of Y with
+  it. **Boxplot** also takes a single numeric variable, in X or
   in Y, and then draws one box of its values; otherwise it needs a categorical X and a
   numeric Y.
 - A numeric column that contains only 0s and 1s is accepted as a categorical variable by the
@@ -1189,6 +1193,20 @@ Histogram:
   curve(s).
 - **Smoothing**: bandwidth adjustment factor for the density curve (1.00 = Silverman's
   rule of thumb).
+
+Bar chart:
+
+- **Bars** *(counts, with Group set)*: **Side by side** (the default), **Stacked** (the
+  groups of each level of X on top of each other, so the height is the level's total), or
+  **100 %** (stacked and rescaled to 100, showing the share of each group within each level
+  of X, for instance the share of each variant of a variable for each speaker). Shares are
+  written in the bars when they fit.
+- **Error bars** *(means, with Y set)*: **95% CI** (the default; a Student *t* confidence
+  interval of the mean), **± 1 SE** (standard error), **± 1 SD** (standard deviation), or
+  **None**. The caption under the title says what they show. Bars of means start at 0 and
+  go below it for negative means.
+
+The legend of the groups is drawn to the right of the plot, so that it never hides a bar.
 
 Boxplot:
 
@@ -1278,6 +1296,11 @@ have no value for the Facet or Group variable (or for the Label, Style or Pool v
 scatter plot). The **Missing** column counts the rows that do not appear in the plot: for a
 histogram, it is given for each panel and group (rows without a value for X); for the other
 plots, it is a single total shown on the first row.
+
+For a **Bar chart**, the table gives the bars: for each panel, level of X and group, the count
+and its percentage (of the panel without Group; of the level of X with Group, as in 100 %
+bars), or, for bars of means, the count, mean, standard deviation, standard error and 95%
+confidence interval of the mean.
 
 For a **Trajectory** plot, the table gives the central track instead: for each panel, group
 and time point (or bin centre), the number of tracks with a value there, then their mean,

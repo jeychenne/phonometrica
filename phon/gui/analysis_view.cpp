@@ -1880,6 +1880,29 @@ void AnalysisView::setupUi()
 	                                  "is robust to tracking errors, such as pitch halving or doubling."));
 	m_eda_centre_combo->setVisible(false);
 	eda_options->addWidget(m_eda_centre_combo);
+	m_eda_bar_layout_label = new QLabel(tr("Bars"));
+	m_eda_bar_layout_label->setVisible(false);
+	eda_options->addWidget(m_eda_bar_layout_label);
+	m_eda_bar_layout_combo = new QComboBox;
+	m_eda_bar_layout_combo->addItem(tr("Side by side"), (int) PlotWidget::BarLayout::Dodge);
+	m_eda_bar_layout_combo->addItem(tr("Stacked"), (int) PlotWidget::BarLayout::Stack);
+	m_eda_bar_layout_combo->addItem(tr("100 %"), (int) PlotWidget::BarLayout::Fill);
+	m_eda_bar_layout_combo->setToolTip(tr("How the bars of the groups are laid out: side by side, stacked, or stacked "
+	                                      "to 100 % to show the share of each group within each category"));
+	m_eda_bar_layout_combo->setVisible(false);
+	eda_options->addWidget(m_eda_bar_layout_combo);
+	m_eda_errbar_label = new QLabel(tr("Error bars"));
+	m_eda_errbar_label->setVisible(false);
+	eda_options->addWidget(m_eda_errbar_label);
+	m_eda_errbar_combo = new QComboBox;
+	m_eda_errbar_combo->addItem(tr("95% CI"), (int) eda::ErrorBar::CI);
+	m_eda_errbar_combo->addItem(tr("± 1 SE"), (int) eda::ErrorBar::SE);
+	m_eda_errbar_combo->addItem(tr("± 1 SD"), (int) eda::ErrorBar::SD);
+	m_eda_errbar_combo->addItem(tr("None"), (int) eda::ErrorBar::None);
+	m_eda_errbar_combo->setToolTip(tr("What the error bars of the means show: a 95% confidence interval of the mean "
+	                                  "(Student t), the mean ± 1 standard error, or the mean ± 1 standard deviation"));
+	m_eda_errbar_combo->setVisible(false);
+	eda_options->addWidget(m_eda_errbar_combo);
 	m_eda_regline_check = new QCheckBox(tr("Regression line"));
 	m_eda_regline_check->setToolTip(tr("Overlay an OLS regression line on the scatter plot. "
 	                                    "With grouping, draws one line per group, clipped to "
@@ -1933,6 +1956,8 @@ void AnalysisView::setupUi()
 	Theme::setTone(m_eda_bw_label, TextTone::Hint);
 	Theme::setTone(m_eda_align_label, TextTone::Hint);
 	Theme::setTone(m_eda_centre_label, TextTone::Hint);
+	Theme::setTone(m_eda_bar_layout_label, TextTone::Hint);
+	Theme::setTone(m_eda_errbar_label, TextTone::Hint);
 
 	auto *eda_controls_layout = new QVBoxLayout;
 	eda_controls_layout->setContentsMargins(12, 8, 12, 8);
@@ -2138,6 +2163,8 @@ void AnalysisView::setupUi()
 	connect(m_eda_tracks_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_smooth_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_centre_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_bar_layout_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_errbar_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	// Plot type uses its own slot so we can apply per-type defaults (Mean /
 	// Ellipse / Density / Regline) once at the moment of change, before
 	// triggering the redraw. onEdaChanged is invoked at the end of that slot.
@@ -6019,7 +6046,7 @@ void AnalysisView::edaNumericTypes(EdaPlotType ptype, const String &x_name, bool
 	bool x_cat_slot = false, y_cat_slot = false;
 	switch (ptype)
 	{
-	case EdaPlotType::BarChart:   x_cat_slot = !has_y; break;
+	case EdaPlotType::BarChart:   x_cat_slot = true; break;
 	case EdaPlotType::BoxPlot:    x_cat_slot = has_y; break;
 	case EdaPlotType::Proportion: x_cat_slot = has_y; break;
 	case EdaPlotType::Heatmap:    x_cat_slot = has_y; y_cat_slot = has_y; break;
@@ -6103,6 +6130,84 @@ AnalysisView::EdaTrajectoryData AnalysisView::computeEdaTrajectories(const std::
 		opt.statistic = eda::TrajectoryStatistic::Median;
 	out.result = eda::compute_trajectories(in, opt);
 	return out;
+}
+
+AnalysisView::EdaBarData AnalysisView::computeEdaBars(const std::function<String(intptr_t)> &xc,
+                                                     const std::function<double(intptr_t)> *yn,
+                                                     intptr_t g_col, intptr_t f_col) const
+{
+	EdaBarData out;
+	const DataTable *dt = m_analysis->data();
+	const intptr_t nr = dt->row_count();
+	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
+
+	eda::BarInput in;
+	if (yn)
+	{
+		in.y.resize(size_t(nr));
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			double d = (*yn)(r);
+			in.y[size_t(r)] = std::isfinite(d) ? d : std::nan("");
+		}
+	}
+
+	// Rows that are drawn: a value for X, and for Group, Facet and Y when they are used.
+	std::vector<bool> used(size_t(nr), true);
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		if (xc(r).empty()
+		    || (g_col >= 0 && dt->get_cell(r, g_col).empty())
+		    || (f_col >= 0 && dt->get_cell(r, f_col).empty())
+		    || (yn && std::isnan(in.y[size_t(r)])))
+			used[size_t(r)] = false;
+	}
+
+	// Levels in first-seen order, among the rows that are drawn.
+	auto levels = [&](const std::function<String(intptr_t)> &cell, std::vector<int> &index, std::vector<QString> &labels) {
+		std::map<QString, int> seen;
+		index.assign(size_t(nr), -1);
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			if (!used[size_t(r)]) continue;
+			auto q = qstr(cell(r));
+			auto it = seen.find(q);
+			if (it == seen.end()) {
+				it = seen.emplace(q, (int) labels.size()).first;
+				labels.push_back(q);
+			}
+			index[size_t(r)] = it->second;
+		}
+	};
+	levels(xc, in.category, out.categories);
+	in.category_count = (int) out.categories.size();
+	if (g_col >= 0) {
+		levels([&](intptr_t r) { return dt->get_cell(r, g_col); }, in.group, out.group_levels);
+		in.group_count = (int) out.group_levels.size();
+	}
+	if (f_col >= 0) {
+		levels([&](intptr_t r) { return dt->get_cell(r, f_col); }, in.facet, out.facet_levels);
+		in.facet_count = (int) out.facet_levels.size();
+	}
+	out.result = eda::compute_bars(in);
+	return out;
+}
+
+eda::ErrorBar AnalysisView::edaErrorBar() const
+{
+	return static_cast<eda::ErrorBar>(m_eda_errbar_combo->currentData().toInt());
+}
+
+QString AnalysisView::edaErrorBarCaption() const
+{
+	switch (edaErrorBar())
+	{
+	case eda::ErrorBar::CI: return tr("Error bars: 95% confidence intervals of the means");
+	case eda::ErrorBar::SE: return tr("Error bars: ± 1 standard error");
+	case eda::ErrorBar::SD: return tr("Error bars: ± 1 standard deviation");
+	case eda::ErrorBar::None: break;
+	}
+	return QString();
 }
 
 QString AnalysisView::edaTrajectoryTimeLabel(const QString &x_name) const
@@ -6290,6 +6395,10 @@ void AnalysisView::updateEdaPlot()
 		m_eda_smooth_check->setVisible(false);
 		m_eda_centre_label->setVisible(false);
 		m_eda_centre_combo->setVisible(false);
+		m_eda_bar_layout_label->setVisible(false);
+		m_eda_bar_layout_combo->setVisible(false);
+		m_eda_errbar_label->setVisible(false);
+		m_eda_errbar_combo->setVisible(false);
 		// Plot-type combo stays visible — user can keep picking. The hint
 		// label is cleared here because we have no useful diagnostic to
 		// show when X itself isn't selected.
@@ -6423,9 +6532,10 @@ void AnalysisView::updateEdaPlot()
 			else if (!x_numeric) hint = tr("%1 needs a numeric X.").arg(type_label);
 			break;
 		case EdaPlotType::BarChart:
+			// Counts of X's levels, or with Y, the mean of Y for each level of X.
 			kind = KBarChart;
-			if (has_y) hint = tr("%1 is univariate — clear Y to plot.").arg(type_label);
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
+			if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
+			else if (has_y && !y_numeric) hint = tr("%1 of means needs a numeric Y.").arg(type_label);
 			break;
 		case EdaPlotType::BoxPlot:
 			kind = KBoxPlot;
@@ -6538,6 +6648,17 @@ void AnalysisView::updateEdaPlot()
 		m_eda_centre_combo->setVisible(is_trajectory);
 	}
 	m_eda_plot->setSmoothCurves(is_trajectory && m_eda_smooth_check->isChecked());
+	{
+		// Bars of counts of several groups can be stacked; bars of means have error bars.
+		bool bars = (kind == KBarChart);
+		bool count_layout = bars && !has_y && g_col >= 0;
+		m_eda_bar_layout_label->setVisible(count_layout);
+		m_eda_bar_layout_combo->setVisible(count_layout);
+		m_eda_errbar_label->setVisible(bars && has_y);
+		m_eda_errbar_combo->setVisible(bars && has_y);
+		auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
+		m_eda_plot->setBarLayout(count_layout ? layout : PlotWidget::BarLayout::Dodge);
+	}
 	bool density_eligible = (kind == KHistogram);
 	m_eda_density_check->setVisible(density_eligible);
 	{
@@ -6676,6 +6797,133 @@ void AnalysisView::updateEdaPlot()
 		}
 		return facets;
 	};
+
+	// ====================================================================
+	// Bar chart — counts of X's levels (side by side, stacked or 100 %
+	// when grouped), or with Y, the mean of Y for each level of X with
+	// error bars. Faceted: one panel per facet level, with the same
+	// categories, groups and Y axis in every panel.
+	// ====================================================================
+	if (kind == KBarChart)
+	{
+		std::function<double(intptr_t)> y_fn = yn;
+		auto bars = computeEdaBars(xc, has_y ? &y_fn : nullptr, g_col, f_col);
+		const auto &res = bars.result;
+		if (bars.categories.empty()) {
+			if (has_y) setEdaHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
+			m_eda_plot->clear();
+			return;
+		}
+		const bool means = res.means;
+		const auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
+		const bool fill = !means && g_col >= 0 && layout == PlotWidget::BarLayout::Fill;
+		const bool stack = !means && g_col >= 0 && layout == PlotWidget::BarLayout::Stack;
+		const auto err_kind = edaErrorBar();
+		const size_t ng = bars.group_levels.empty() ? 1 : bars.group_levels.size();
+		const size_t ncat = bars.categories.size();
+
+		// The bars of one panel: counts or means, and the bounds of the error bars of means. Under 100 %, the
+		// renderer rescales the counts of each category to percentages.
+		struct Panel { std::vector<std::vector<double>> values, lo, hi; };
+		auto make_panel = [&](const std::vector<std::vector<eda::BarCell>> &groups) {
+			Panel panel;
+			panel.values.assign(ng, std::vector<double>(ncat, std::nan("")));
+			if (means && err_kind != eda::ErrorBar::None) {
+				panel.lo.assign(ng, std::vector<double>(ncat, std::nan("")));
+				panel.hi.assign(ng, std::vector<double>(ncat, std::nan("")));
+			}
+			for (size_t g = 0; g < ng; g++)
+			{
+				for (size_t c = 0; c < ncat; c++)
+				{
+					const auto &cell = groups[g][c];
+					if (means) {
+						panel.values[g][c] = cell.mean;
+						if (!panel.lo.empty())
+							std::tie(panel.lo[g][c], panel.hi[g][c]) = eda::error_bounds(cell, err_kind);
+					} else {
+						panel.values[g][c] = cell.n;
+					}
+				}
+			}
+			return panel;
+		};
+
+		QString y_label = means ? tr("Mean of %1").arg(y_name_q) : fill ? tr("Percent") : tr("Count");
+		if (means && y_col >= 0) {
+			String unit = dt->get_unit(y_col);
+			if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
+		}
+		QString title = means ? tr("Mean of %1 by %2").arg(y_name_q, x_name_q) : x_name_q;
+		if (g_col >= 0) title += (means ? QStringLiteral(" | ") : QStringLiteral(" by ")) + group_name_q;
+		if (fill) title = tr("Share of %1 within each %2").arg(group_name_q, x_name_q);
+		QString caption = (means && err_kind != eda::ErrorBar::None) ? edaErrorBarCaption() : QString();
+		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
+
+		if (f_col >= 0)
+		{
+			// Shared Y axis: from 0 (or below, for negative means) to the tallest bar, stack or error bar.
+			double ylo = 0, yhi = 0;
+			std::vector<PlotWidget::FacetCell> cells;
+			cells.reserve(res.cells.size());
+			for (size_t f = 0; f < res.cells.size(); f++)
+			{
+				auto panel = make_panel(res.cells[f]);
+				for (size_t c = 0; c < ncat; c++)
+				{
+					double pos = 0;
+					for (size_t g = 0; g < ng; g++)
+					{
+						double v = panel.values[g][c];
+						if (!std::isfinite(v)) continue;
+						pos += std::max(v, 0.0);
+						double lo = panel.lo.empty() ? v : panel.lo[g][c];
+						double hi = panel.hi.empty() ? v : panel.hi[g][c];
+						ylo = std::min({ylo, v, std::isfinite(lo) ? lo : v});
+						yhi = std::max({yhi, v, std::isfinite(hi) ? hi : v});
+					}
+					if (stack) yhi = std::max(yhi, pos);
+				}
+				PlotWidget::FacetCell cell;
+				cell.label = bars.facet_levels[f];
+				cell.bar_labels = bars.categories;
+				cell.bar_values = std::move(panel.values);
+				cell.bar_err_lo = std::move(panel.lo);
+				cell.bar_err_hi = std::move(panel.hi);
+				cells.push_back(std::move(cell));
+			}
+			std::pair<double, double> y_range;
+			if (fill) {
+				y_range = { 0.0, 100.0 };
+			} else {
+				double span = std::max(yhi - ylo, 1e-9);
+				y_range = { ylo < 0 ? ylo - span * 0.08 : 0.0, yhi > 0 ? yhi + span * 0.08 : 0.0 };
+				if (y_range.second <= y_range.first) y_range.second = y_range.first + 1;
+			}
+			if (m_eda_customization.y_min && m_eda_customization.y_max)
+				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
+
+			title += QStringLiteral(" | facet: ") + facet_name_q;
+			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
+			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::BarChart,
+			                            x_name_q, y_label, title, facet_name_q,
+			                            { std::nan(""), std::nan("") }, y_range,
+			                            /*shared_y_count=*/false, {}, {}, group_labels);
+			if (!m_eda_customization.title.isEmpty())
+				m_eda_plot->setTitle(m_eda_customization.title);
+			if (!m_eda_customization.x_label.isEmpty())
+				m_eda_plot->setXLabel(m_eda_customization.x_label);
+			if (!m_eda_customization.y_label.isEmpty())
+				m_eda_plot->setYLabel(m_eda_customization.y_label);
+			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
+			return;
+		}
+
+		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
+		auto panel = make_panel(res.cells[0]);
+		m_eda_plot->setBarValueData(bars.categories, std::move(group_labels), std::move(panel.values),
+		                             std::move(panel.lo), std::move(panel.hi), x_name_q, y_label, title, caption);
+	}
 
 	// ====================================================================
 	// Trajectory — tracks over time (one per series) and the mean track of
@@ -7224,67 +7472,6 @@ void AnalysisView::updateEdaPlot()
 				cells.push_back(std::move(cell));
 			}
 		}
-		else if (kind == KBarChart)
-		{
-			inner_mode = PlotWidget::FacetInnerMode::BarChart;
-
-			// Discover X categories and (optional) group categories across
-			// pooled data so every panel has the same bar layout.
-			std::vector<QString> cats_order;
-			std::map<QString, int> cats_idx;
-			std::vector<QString> groups_order;
-			std::map<QString, int> groups_idx;
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto v = xc(r);
-					if (v.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					auto qs = QString::fromUtf8(v.data(), (int)v.size());
-					if (cats_idx.find(qs) == cats_idx.end()) {
-						cats_idx[qs] = (int)cats_order.size();
-						cats_order.push_back(qs);
-					}
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						if (groups_idx.find(qg) == groups_idx.end()) {
-							groups_idx[qg] = (int)groups_order.size();
-							groups_order.push_back(qg);
-						}
-					}
-				}
-			}
-			if (cats_order.empty()) { m_eda_plot->clear(); return; }
-			if (g_col >= 0) bar_group_labels = groups_order;
-
-			int nc_ = (int)cats_order.size();
-			int ng = std::max(1, (int)groups_order.size());
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				cell.bar_labels = cats_order;
-				if (g_col < 0) {
-					cell.bar_counts.assign(nc_, 0);
-					for (intptr_t r : fp.second) {
-						auto v = xc(r);
-						if (v.empty()) continue;
-						auto qs = QString::fromUtf8(v.data(), (int)v.size());
-						cell.bar_counts[cats_idx[qs]]++;
-					}
-				} else {
-					cell.bar_grouped_counts.assign(ng, std::vector<int>(nc_, 0));
-					for (intptr_t r : fp.second) {
-						auto v = xc(r);
-						auto vg = dt->get_cell(r, g_col);
-						if (v.empty() || vg.empty()) continue;
-						auto qs = QString::fromUtf8(v.data(), (int)v.size());
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						cell.bar_grouped_counts[groups_idx[qg]][cats_idx[qs]]++;
-					}
-				}
-				cells.push_back(std::move(cell));
-			}
-		}
 		else if (kind == KBoxPlot)
 		{
 			inner_mode = PlotWidget::FacetInnerMode::BoxPlot;
@@ -7573,59 +7760,6 @@ void AnalysisView::updateEdaPlot()
 			                              title, nbins);
 			if (want_density) attachDensityCurve(std::move(vals_copy), nbins);
 			else m_eda_plot->clearDensityCurve();
-		}
-	}
-	else if (kind == KBarChart)
-	{
-		std::vector<QString> cats_order;
-		std::map<QString, int> cats_idx;
-		if (g_col < 0) {
-			std::vector<int> counts;
-			for (intptr_t r = 0; r < nr; r++) {
-				auto v = xc(r);
-				if (v.empty()) continue;
-				auto qs = QString::fromUtf8(v.data(), (int)v.size());
-				auto it = cats_idx.find(qs);
-				if (it == cats_idx.end()) {
-					cats_idx[qs] = (int)cats_order.size();
-					cats_order.push_back(qs);
-					counts.push_back(0);
-				}
-				counts[cats_idx[qs]]++;
-			}
-			if (cats_order.empty()) { m_eda_plot->clear(); return; }
-			m_eda_plot->setBarChartData(std::move(cats_order), std::move(counts),
-			                             x_name_q, tr("Count"), x_name_q);
-		} else {
-			std::vector<QString> groups_order;
-			std::map<QString, int> groups_idx;
-			std::vector<std::pair<int, int>> rows;
-			for (intptr_t r = 0; r < nr; r++) {
-				auto v = xc(r);
-				auto vg = dt->get_cell(r, g_col);
-				if (v.empty() || vg.empty()) continue;
-				auto qs = QString::fromUtf8(v.data(), (int)v.size());
-				auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-				if (cats_idx.find(qs) == cats_idx.end()) {
-					cats_idx[qs] = (int)cats_order.size();
-					cats_order.push_back(qs);
-				}
-				if (groups_idx.find(qg) == groups_idx.end()) {
-					groups_idx[qg] = (int)groups_order.size();
-					groups_order.push_back(qg);
-				}
-				rows.push_back({cats_idx[qs], groups_idx[qg]});
-			}
-			if (cats_order.empty()) { m_eda_plot->clear(); return; }
-			int nc_ = (int)cats_order.size();
-			int ng = (int)groups_order.size();
-			std::vector<std::vector<int>> counts(ng, std::vector<int>(nc_, 0));
-			for (auto &p : rows) counts[p.second][p.first]++;
-			QString title = x_name_q + QStringLiteral(" by ") + group_name_q;
-			m_eda_plot->setBarChartData(std::move(cats_order),
-			                             std::move(groups_order),
-			                             std::move(counts),
-			                             x_name_q, tr("Count"), title);
 		}
 	}
 	else if (kind == KBoxPlot)
@@ -8338,7 +8472,7 @@ void AnalysisView::updateEdaSummary()
 	};
 
 	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, Scatter, Proportion, BoxPlot, Contingency, Trajectory };
+	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Proportion, BoxPlot, Contingency, Trajectory };
 	Mode mode;
 	if (ptype == EdaPlotType::Trajectory) {
 		if (!has_y || !x_numeric || !y_numeric) return;   // no plot, no summary
@@ -8351,7 +8485,8 @@ void AnalysisView::updateEdaSummary()
 		mode = Mode::Scatter;
 	}
 	else if (!x_numeric && y_numeric) {
-		mode = (ptype == EdaPlotType::Proportion) ? Mode::Proportion : Mode::BoxPlot;
+		mode = (ptype == EdaPlotType::Proportion) ? Mode::Proportion
+		     : (ptype == EdaPlotType::BarChart) ? Mode::MeanBars : Mode::BoxPlot;
 	}
 	else if (!x_numeric && !y_numeric) {
 		mode = Mode::Contingency;
@@ -8536,33 +8671,41 @@ void AnalysisView::updateEdaSummary()
 		break;
 	}
 	case Mode::BarChart:
+	case Mode::MeanBars:
 	{
-		// ── Univariate categorical: count per level (and group) in each panel ──
+		// ── The bars of the plot, per panel, level of X and group: the count and its percentage (of the panel
+		// without Group; of the level of X with Group, as in 100 % bars), or for bars of means the count, mean,
+		// SD, standard error and 95% confidence interval of the mean ──
+		std::function<double(intptr_t)> y_fn = yn;
+		auto bars = computeEdaBars(xc, mode == Mode::MeanBars ? &y_fn : nullptr, g_col, f_col);
+		const auto &res = bars.result;
 		headers << x_name_q; n_keys++;
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("Count");
-		for (auto &p : panels)
+		headers << tr("N");
+		if (res.means)
+			headers << tr("Mean") << tr("SD") << tr("SE") << tr("95% CI lower") << tr("95% CI upper");
+		else
+			headers << ((g_col >= 0) ? tr("% of %1").arg(x_name_q) : tr("%"));
+		for (size_t f = 0; f < res.cells.size(); f++)
 		{
-			std::vector<QString> levels;
-			std::map<std::pair<QString, QString>, int> counts;
-			for (intptr_t r : p.rows)
+			int panel_total = 0;
+			for (auto &grp : res.cells[f])
+				for (auto &cell : grp) panel_total += cell.n;
+			for (size_t c = 0; c < bars.categories.size(); c++)
 			{
-				auto vx = xc(r);
-				if (vx.empty()) continue;
-				auto qx = qstr(vx);
-				if (std::find(levels.begin(), levels.end(), qx) == levels.end()) levels.push_back(qx);
-				counts[{ qx, group_of(r) }]++;
-			}
-			for (auto &lvl : levels)
-			{
-				for (auto &g : group_levels)
+				for (size_t g = 0; g < res.cells[f].size(); g++)
 				{
-					auto it = counts.find({ lvl, g });
-					if (it == counts.end()) continue;
-					auto row = start_row(p);
-					row << lvl;
-					if (g_col >= 0) row << g;
-					row << QString::number(it->second);
+					const auto &cell = res.cells[f][g][c];
+					if (cell.n == 0) continue;
+					QStringList row;
+					if (f_col >= 0) row << bars.facet_levels[f];
+					row << bars.categories[c];
+					if (g_col >= 0) row << bars.group_levels[g];
+					row << QString::number(cell.n);
+					if (res.means)
+						row << num(cell.mean) << num(cell.sd) << num(cell.se) << num(cell.lower) << num(cell.upper);
+					else
+						row << QString::number(100.0 * ((g_col >= 0) ? cell.share : double(cell.n) / panel_total), 'f', 1);
 					out.push_back(row);
 				}
 			}

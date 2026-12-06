@@ -235,6 +235,10 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_show_regression = false;
 	m_show_density = false;
@@ -409,6 +413,10 @@ void PlotWidget::setBarChartData(std::vector<QString> labels, std::vector<int> c
 	m_bar_labels = std::move(labels);
 	m_bar_counts = std::move(counts);
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_x_label = x_label;
 	m_y_label = y_label;
@@ -438,6 +446,10 @@ void PlotWidget::setBarChartData(std::vector<QString> labels,
 	m_bar_labels = std::move(labels);
 	m_bar_group_labels = std::move(group_labels);
 	m_bar_grouped_counts = std::move(counts_by_group);
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 
 	// Build a fallback m_bar_counts (sum across groups) so any code path
 	// that reads from m_bar_counts (e.g. legacy y-range computation when
@@ -464,6 +476,38 @@ void PlotWidget::setBarChartData(std::vector<QString> labels,
 	m_color_labels.clear();
 	m_style_labels.clear();
 	m_show_regression = false;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setBarLayout(BarLayout layout)
+{
+	if (m_bar_layout == layout) return;
+	m_bar_layout = layout;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setBarValueData(std::vector<QString> labels,
+                                 std::vector<QString> group_labels,
+                                 std::vector<std::vector<double>> values,
+                                 std::vector<std::vector<double>> err_lo,
+                                 std::vector<std::vector<double>> err_hi,
+                                 const QString &x_label, const QString &y_label,
+                                 const QString &title, const QString &caption)
+{
+	// Start from a clean state (as setSurfaceData does), then fill the bars.
+	clear();
+	m_mode = Mode::BarChart;
+	m_bar_labels = std::move(labels);
+	m_bar_group_labels = std::move(group_labels);
+	m_bar_values = std::move(values);
+	m_bar_err_lo = std::move(err_lo);
+	m_bar_err_hi = std::move(err_hi);
+	m_bar_caption = caption;
+	m_x_label = x_label;
+	m_y_label = y_label;
+	m_title = title;
 	m_cache_valid = false;
 	update();
 }
@@ -498,6 +542,10 @@ void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -538,6 +586,10 @@ void PlotWidget::setLinePlotData(std::vector<LineCurve> curves,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -569,6 +621,10 @@ void PlotWidget::setPpcDiscreteData(std::vector<PpcBarPoint> points,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -755,6 +811,10 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -841,6 +901,10 @@ void PlotWidget::setFacetedData(std::vector<FacetCell> cells,
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -889,6 +953,10 @@ void PlotWidget::clear()
 	m_bar_labels.clear();
 	m_bar_counts.clear();
 	m_bar_grouped_counts.clear();
+	m_bar_values.clear();
+	m_bar_err_lo.clear();
+	m_bar_err_hi.clear();
+	m_bar_caption.clear();
 	m_bar_group_labels.clear();
 	m_heatmap_x_labels.clear();
 	m_heatmap_y_labels.clear();
@@ -2520,26 +2588,110 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 
 	int bottom = top + ph;
 	int nbars = (int)m_bar_labels.size();
-	bool grouped = !m_bar_group_labels.empty() && !m_bar_grouped_counts.empty();
+	bool grouped = !m_bar_group_labels.empty();
 	int ng = grouped ? (int)m_bar_group_labels.size() : 1;
 
-	// Y range: max bar height. In the grouped path the max is over per-cell
-	// counts (dodged, not stacked).
-	int max_count = 0;
-	if (grouped)
+	// The legend of the groups goes to the right of the plot, outside it, so that it never hides a bar (stacked
+	// bars reach the top of the plot). In a faceted grid, the grid draws one legend for all the panels.
+	QFont legend_font;
+	legend_font.setPixelSize(11);
+	QFontMetrics lfm(legend_font);
+	const int swatch = 10, spacing = 4, padding = 6;
+	const int line_h = std::max(lfm.height(), swatch) + 2;
+	bool outer_legend = grouped && !m_facet_render_active;
+	int legend_w = 0;
+	if (outer_legend)
 	{
-		for (auto &gc : m_bar_grouped_counts)
-			for (int c : gc) max_count = std::max(max_count, c);
+		int max_lbl = 0;
+		for (auto &lbl : m_bar_group_labels)
+			max_lbl = std::max(max_lbl, lfm.horizontalAdvance(lbl));
+		legend_w = padding + swatch + spacing + max_lbl + padding;
+		pw = std::max(40, pw - legend_w - 10);
+	}
+
+	// The bars as values[g][c]: given (setBarValueData), or the counts.
+	std::vector<std::vector<double>> values(size_t(ng), std::vector<double>(size_t(nbars), std::nan("")));
+	if (!m_bar_values.empty())
+	{
+		for (int g = 0; g < ng && g < (int)m_bar_values.size(); g++)
+			for (int c = 0; c < nbars && c < (int)m_bar_values[g].size(); c++)
+				values[g][c] = m_bar_values[g][c];
+	}
+	else if (grouped)
+	{
+		for (int g = 0; g < ng && g < (int)m_bar_grouped_counts.size(); g++)
+			for (int c = 0; c < nbars && c < (int)m_bar_grouped_counts[g].size(); c++)
+				values[g][c] = m_bar_grouped_counts[g][c];
 	}
 	else
 	{
-		for (int c : m_bar_counts) max_count = std::max(max_count, c);
+		for (int c = 0; c < nbars && c < (int)m_bar_counts.size(); c++)
+			values[0][c] = m_bar_counts[c];
+	}
+	auto err = [&](const std::vector<std::vector<double>> &e, int g, int c) {
+		return (g < (int)e.size() && c < (int)e[g].size()) ? e[g][c] : std::nan("");
+	};
+	bool has_errors = !m_bar_err_lo.empty() && !m_bar_err_hi.empty();
+
+	// Stacking needs several groups and no error bars. 100 % bars rescale each category to its total.
+	BarLayout layout = (grouped && !has_errors) ? m_bar_layout : BarLayout::Dodge;
+	if (layout == BarLayout::Fill)
+	{
+		for (int c = 0; c < nbars; c++)
+		{
+			double total = 0;
+			for (int g = 0; g < ng; g++)
+				if (std::isfinite(values[g][c]) && values[g][c] > 0) total += values[g][c];
+			for (int g = 0; g < ng; g++)
+				values[g][c] = (total > 0 && std::isfinite(values[g][c])) ? 100.0 * values[g][c] / total : std::nan("");
+		}
 	}
 
-	double yhi = max_count * 1.08;
-	if (yhi < 1) yhi = 1;
+	// ── Y range: from 0 to the tallest bar (stack), error bar, or below 0 for negative values ──
+	double ylo = 0, yhi = 0;
+	for (int c = 0; c < nbars; c++)
+	{
+		double stack_pos = 0, stack_neg = 0;
+		for (int g = 0; g < ng; g++)
+		{
+			double v = values[g][c];
+			if (!std::isfinite(v)) continue;
+			if (layout == BarLayout::Dodge)
+			{
+				ylo = std::min(ylo, v);
+				yhi = std::max(yhi, v);
+				double lo = err(m_bar_err_lo, g, c), hi = err(m_bar_err_hi, g, c);
+				if (std::isfinite(lo)) ylo = std::min(ylo, lo);
+				if (std::isfinite(hi)) yhi = std::max(yhi, hi);
+			}
+			else if (v >= 0) stack_pos += v;
+			else stack_neg += v;
+		}
+		yhi = std::max(yhi, stack_pos);
+		ylo = std::min(ylo, stack_neg);
+	}
+	if (layout == BarLayout::Fill)
+	{
+		ylo = 0;
+		yhi = 100;
+	}
+	else
+	{
+		double span = yhi - ylo;
+		if (span <= 0) span = 1;
+		if (yhi > 0) yhi += span * 0.08;
+		if (ylo < 0) ylo -= span * 0.08;
+		if (yhi <= ylo) yhi = ylo + 1;
+	}
+	if (m_forced_yrange.has_value() && m_forced_yrange->second > m_forced_yrange->first)
+	{
+		ylo = m_forced_yrange->first;
+		yhi = m_forced_yrange->second;
+	}
+	double yrange = yhi - ylo;
 
-	auto dataToY = [&](double v) -> double { return bottom - (v / yhi) * ph; };
+	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
+	double base_y = dataToY(std::clamp(0.0, ylo, yhi));
 
 	// Frame
 	p.setPen(QPen(pal().axis, 1));
@@ -2552,21 +2704,27 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	QFontMetrics fm(font);
 
 	// Y ticks
-	double ytick_val = nice_tick(yhi);
+	double ytick_val = nice_tick(yrange);
+	double y0 = std::ceil(ylo / ytick_val - 1e-9) * ytick_val;
+	auto tick_label = [&](double v) {
+		double r = std::round(v / ytick_val) * ytick_val;
+		if (std::abs(r) < ytick_val * 1e-9) r = 0;
+		return QString::number(r, 'g', 6);
+	};
 
 	p.setPen(QPen(pal().grid, 1, Qt::DotLine));
-	for (double v = ytick_val; v <= yhi; v += ytick_val) {
+	for (double v = y0; v <= yhi + ytick_val * 1e-9; v += ytick_val) {
 		double y = dataToY(v);
 		if (y > top + 1 && y < bottom - 1)
 			p.drawLine(QPointF(left, y), QPointF(left + pw, y));
 	}
 
 	p.setPen(QPen(pal().axis, 1));
-	for (double v = 0; v <= yhi; v += ytick_val) {
+	for (double v = y0; v <= yhi + ytick_val * 1e-9; v += ytick_val) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number((int)v);
+		QString label = tick_label(v);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -2576,57 +2734,109 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	// X-axis label
 	{ int tw = fm.horizontalAdvance(m_x_label); p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
 
-	// Title
+	// Title, and the caption under it (not in the panels of a faceted plot, where it would repeat).
 	renderTitle(p, left, pw, top);
+	if (!m_bar_caption.isEmpty() && !m_facet_render_active)
+	{
+		QFont cap_font;
+		cap_font.setPixelSize(10);
+		cap_font.setItalic(true);
+		p.setFont(cap_font);
+		p.setPen(pal().muted);
+		QFontMetrics cfm(cap_font);
+		int cw = cfm.horizontalAdvance(m_bar_caption);
+		p.drawText(left + (pw - cw) / 2, top + cfm.ascent() + 2, m_bar_caption);
+		p.setFont(font);
+	}
 
 	// Draw bars
 	p.setClipRect(left, top, pw, ph);
 
 	double bar_area = (double)pw / nbars;
+	auto bar_colors = [&](int g) -> std::pair<QColor, QColor> {
+		if (!grouped) return { pal().bar_fill, pal().bar_border };
+		QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
+		return { c0, c0.darker(120) };
+	};
+	auto draw_error_bar = [&](double cx, double half_w, int g, int c) {
+		double lo = err(m_bar_err_lo, g, c), hi = err(m_bar_err_hi, g, c);
+		if (!std::isfinite(lo) || !std::isfinite(hi)) return;
+		double cap = std::min(5.0, half_w * 0.5);
+		p.setPen(QPen(pal().axis, 1.3));
+		p.drawLine(QPointF(cx, dataToY(lo)), QPointF(cx, dataToY(hi)));
+		p.drawLine(QPointF(cx - cap, dataToY(lo)), QPointF(cx + cap, dataToY(lo)));
+		p.drawLine(QPointF(cx - cap, dataToY(hi)), QPointF(cx + cap, dataToY(hi)));
+	};
 
-	if (!grouped)
+	if (layout == BarLayout::Dodge)
 	{
-		double bar_width = bar_area * 0.7;
-		double gap = bar_area * 0.15;
-
-		for (int i = 0; i < nbars; i++)
-		{
-			double x = left + bar_area * i + gap;
-			double y1 = dataToY(m_bar_counts[i]);
-			double y2 = dataToY(0);
-
-			p.setPen(QPen(pal().bar_border, 1));
-			p.setBrush(pal().bar_fill);
-			p.drawRect(QRectF(x, y1, bar_width, y2 - y1));
-		}
-	}
-	else
-	{
-		// Dodged: each category gets ng sub-bars side by side. The inner
-		// region uses 70% of the category width with 15% padding on each side;
-		// each sub-bar takes 80% of its slot.
+		// Each category gets ng bars side by side. The inner region uses 70% of the category width with 15%
+		// padding on each side; each bar takes 80% of its slot (the whole region for a single series).
 		double inner_w = bar_area * 0.70;
 		double slot_w = inner_w / ng;
-		double sub_bar_w = slot_w * 0.80;
+		double sub_bar_w = grouped ? slot_w * 0.80 : slot_w;
 
 		for (int i = 0; i < nbars; i++)
 		{
 			double inner_left = left + bar_area * i + (bar_area - inner_w) * 0.5;
 			for (int g = 0; g < ng; g++)
 			{
-				int cnt = (g < (int)m_bar_grouped_counts.size()
-				           && i < (int)m_bar_grouped_counts[g].size())
-					? m_bar_grouped_counts[g][i] : 0;
-				if (cnt <= 0) continue;
+				double v = values[g][i];
+				if (!std::isfinite(v)) continue;
 				double x = inner_left + slot_w * g + (slot_w - sub_bar_w) * 0.5;
-				double y1 = dataToY(cnt);
-				double y2 = dataToY(0);
-				QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
-				p.setPen(QPen(c0.darker(120), 1));
-				p.setBrush(c0);
-				p.drawRect(QRectF(x, y1, sub_bar_w, y2 - y1));
+				auto [fill, border] = bar_colors(g);
+				if (v != 0)
+				{
+					double y1 = dataToY(v);
+					p.setPen(QPen(border, 1));
+					p.setBrush(fill);
+					p.drawRect(QRectF(x, std::min(y1, base_y), sub_bar_w, std::abs(base_y - y1)));
+				}
+				if (has_errors)
+					draw_error_bar(x + sub_bar_w * 0.5, sub_bar_w * 0.5, g, i);
 			}
 		}
+	}
+	else
+	{
+		// Stacked: the groups of a category on top of each other, in legend order from the bottom. Under Fill, the
+		// share of each segment is written in it when it fits.
+		double bar_w = bar_area * 0.70;
+		for (int i = 0; i < nbars; i++)
+		{
+			double x = left + bar_area * i + (bar_area - bar_w) * 0.5;
+			double pos = 0, neg = 0;
+			for (int g = 0; g < ng; g++)
+			{
+				double v = values[g][i];
+				if (!std::isfinite(v) || v == 0) continue;
+				double from = (v > 0) ? pos : neg;
+				double to = from + v;
+				(v > 0 ? pos : neg) = to;
+				double ya = dataToY(from), yb = dataToY(to);
+				QRectF r(x, std::min(ya, yb), bar_w, std::abs(ya - yb));
+				auto [fill, border] = bar_colors(g);
+				p.setPen(QPen(border, 1));
+				p.setBrush(fill);
+				p.drawRect(r);
+				if (layout == BarLayout::Fill)
+				{
+					QString text = QString::number(v, 'f', v < 10 ? 1 : 0) + QStringLiteral("%");
+					if (r.height() >= fm.height() + 2 && r.width() >= fm.horizontalAdvance(text) + 4)
+					{
+						// As on the strongest cells of a heat map: the fills are the saturated group colours.
+						p.setPen(pal().heat_text_high);
+						p.drawText(r, Qt::AlignCenter, text);
+					}
+				}
+			}
+		}
+	}
+	// Zero line, when the axis goes below 0.
+	if (ylo < 0)
+	{
+		p.setPen(QPen(pal().axis, 1));
+		p.drawLine(QPointF(left, base_y), QPointF(left + pw, base_y));
 	}
 	p.setClipping(false);
 
@@ -2639,36 +2849,30 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 		p.drawText(int(cx) - lw / 2, bottom + 4 + fm.ascent() + 2, m_bar_labels[i]);
 	}
 
-	// Legend for the grouped layout.
-	if (grouped && !m_facet_render_active)
+	// Legend for the grouped layout, to the right of the plot.
+	if (outer_legend)
 	{
-		int swatch = 10;
-		int spacing = 4;
-		int line_h = std::max(fm.height(), swatch) + 2;
-		int padding = 6;
-
-		int max_lbl = 0;
-		for (auto &lbl : m_bar_group_labels)
-			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
-
-		int legend_w = padding + swatch + spacing + max_lbl + padding;
+		p.setFont(legend_font);
 		int legend_h = padding + ng * line_h + padding;
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-		(void)legend_w; (void)legend_h;
+		int lx = left + pw + 10;
+		int ly = top;
+		p.setPen(QPen(pal().grid, 1));
+		p.setBrush(Qt::NoBrush);
+		p.drawRoundedRect(QRectF(lx, ly, legend_w, legend_h), 3, 3);
 
 		for (int i = 0; i < ng; i++)
 		{
-			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
+			auto [fill, border] = bar_colors(i);
 			int ey = ly + padding + i * line_h;
-			p.setPen(QPen(c0.darker(120), 1));
-			p.setBrush(c0);
+			p.setPen(QPen(border, 1));
+			p.setBrush(fill);
 			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
 			p.setPen(pal().axis);
 			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
+			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
 			           m_bar_group_labels[i]);
 		}
+		p.setFont(font);
 	}
 }
 
@@ -4235,9 +4439,15 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_bar_labels, cell.bar_labels);
 			std::swap(m_bar_counts, cell.bar_counts);
 			std::swap(m_bar_grouped_counts, cell.bar_grouped_counts);
+			std::swap(m_bar_values, cell.bar_values);
+			std::swap(m_bar_err_lo, cell.bar_err_lo);
+			std::swap(m_bar_err_hi, cell.bar_err_hi);
 			std::swap(m_bar_group_labels, m_facet_bar_group_labels);
 			renderBarChart(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
 			std::swap(m_bar_group_labels, m_facet_bar_group_labels);
+			std::swap(m_bar_err_hi, cell.bar_err_hi);
+			std::swap(m_bar_err_lo, cell.bar_err_lo);
+			std::swap(m_bar_values, cell.bar_values);
 			std::swap(m_bar_grouped_counts, cell.bar_grouped_counts);
 			std::swap(m_bar_counts, cell.bar_counts);
 			std::swap(m_bar_labels, cell.bar_labels);

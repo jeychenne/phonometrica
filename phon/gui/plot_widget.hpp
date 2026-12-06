@@ -155,6 +155,30 @@ public:
 	                     const QString &x_label, const QString &y_label,
 	                     const QString &title);
 
+	/// How the bars of the groups of a category are laid out (grouped bar
+	/// charts only): side by side, stacked, or stacked and rescaled so that
+	/// each category totals 100 (the shares of the groups within each
+	/// category). Kept until changed. Bars with error bars are always side by
+	/// side.
+	enum class BarLayout { Dodge, Stack, Fill };
+	void setBarLayout(BarLayout layout);
+
+	/// Bar chart of arbitrary values, e.g. means with error bars, or counts in
+	/// a stacked layout. values[g][c] is the bar of group g in category c
+	/// (group_labels empty: a single series, values has one row); NaN leaves
+	/// the bar out. Values may be negative: bars start at 0. err_lo / err_hi,
+	/// empty or of the same shape as values, are the bounds of the error bars
+	/// (NaN: none). caption is a one-line note under the title (e.g. what the
+	/// error bars show). Under the Fill layout, values are rescaled to
+	/// percentages of their category and labelled when there is room.
+	void setBarValueData(std::vector<QString> labels,
+	                     std::vector<QString> group_labels,
+	                     std::vector<std::vector<double>> values,
+	                     std::vector<std::vector<double>> err_lo,
+	                     std::vector<std::vector<double>> err_hi,
+	                     const QString &x_label, const QString &y_label,
+	                     const QString &title, const QString &caption = QString());
+
 	/// Heatmap of a contingency table for two categorical variables.
 	/// x_labels are the column labels (ordered left-to-right); y_labels are
 	/// the row labels (ordered top-to-bottom). counts[r][c] is the count of
@@ -489,6 +513,11 @@ public:
 		std::vector<QString> bar_labels;
 		std::vector<int> bar_counts;
 		std::vector<std::vector<int>> bar_grouped_counts;
+		// Bars of values (see setBarValueData): take precedence over the
+		// counts when set. The group labels live at the grid level.
+		std::vector<std::vector<double>> bar_values;
+		std::vector<std::vector<double>> bar_err_lo;
+		std::vector<std::vector<double>> bar_err_hi;
 
 		// Heatmap. heatmap_counts[r][c] is the count in row r (a Y level
 		// at the grid level — see m_facet_heatmap_y_labels) and column c
@@ -711,6 +740,13 @@ private:
 	// label for the g-th group. Both empty when the bar chart is single-series.
 	std::vector<std::vector<int>> m_bar_grouped_counts;
 	std::vector<QString> m_bar_group_labels;
+	// Bars of values with optional error bars (setBarValueData); when set,
+	// they are drawn instead of the counts above.
+	std::vector<std::vector<double>> m_bar_values;
+	std::vector<std::vector<double>> m_bar_err_lo;
+	std::vector<std::vector<double>> m_bar_err_hi;
+	QString m_bar_caption;
+	BarLayout m_bar_layout = BarLayout::Dodge;
 
 	// Heatmap data (Mode::Heatmap).
 	// m_heatmap_counts[r][c] is the count for row r (y level) and column c
