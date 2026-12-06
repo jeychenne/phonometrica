@@ -86,6 +86,12 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Crash recovery**
+
+- Phonometrica keeps a copy of the unsaved changes to annotations, scripts and notes, updated every minute. If it
+  does not close properly (a crash, a power cut), it offers to restore them at the next start. See
+  :ref:`crash-recovery`.
+
 **Research notes**
 
 - Notes are laid out as a page: a column of text of a comfortable width, with larger text, more space between lines and paragraphs,

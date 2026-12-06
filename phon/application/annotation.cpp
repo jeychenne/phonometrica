@@ -520,6 +520,35 @@ void Annotation::write_as_native(const String &path)
 	m_modified = false;
 }
 
+void Annotation::write_recovery_copy(const String &path)
+{
+	bool modified = m_modified;
+	write_as_native(path);
+	m_modified = modified;
+}
+
+void Annotation::restore_layers(const String &path)
+{
+	// Load the annotation first: a lazy load later would replace the restored layers with the saved ones.
+	open();
+
+	xml_document doc;
+	auto root = read_xml(doc, path);
+	auto attr = root.attribute("class");
+	if (root.name() != std::string_view("Phonometrica") || !attr || class_name() != attr.as_string()) {
+		throw error("Invalid recovery file for an annotation: %", path);
+	}
+
+	Array<Layer> layers;
+	for (auto node = root.first_child(); node; node = node.next_sibling())
+	{
+		if (node.name() == std::string_view("Graph"))
+			layers_from_xml(node, layers);
+	}
+	m_layers = std::move(layers);
+	m_modified = true;
+}
+
 void Annotation::write_as_textgrid(const String &path)
 {
 	open();

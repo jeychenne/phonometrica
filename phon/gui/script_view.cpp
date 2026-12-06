@@ -592,6 +592,20 @@ QString ScriptView::traceName() const
 	return QString::fromUtf8(label.data(), (int) label.size());
 }
 
+QString ScriptView::text() const
+{
+	return m_editor->text();
+}
+
+void ScriptView::restoreText(const QString &text)
+{
+	// setText() goes through contentModified, which marks the script as modified.
+	m_editor->setText(text);
+	m_editor->setCursorPosition(0, 0);
+	if (!m_script->modified())
+		onModification();
+}
+
 void ScriptView::goToLine(int line)
 {
 	m_editor->goToLine(line);

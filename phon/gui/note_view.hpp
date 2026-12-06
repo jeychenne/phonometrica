@@ -25,6 +25,8 @@
 
 #include <QToolBar>
 #include <QComboBox>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QAction>
 #include <phon/gui/view.hpp>
 #include <phon/application/note.hpp>
@@ -60,6 +62,10 @@ public:
 	QString helpAnchor() const override { return QStringLiteral("notes"); }
 
 	Handle<Note> note() const { return m_note; }
+
+	// Crash recovery: the note as HTML, and replacing it with a recovered version (the note is then modified).
+	QString html() const;
+	void restoreHtml(const QString &html);
 
 private slots:
 

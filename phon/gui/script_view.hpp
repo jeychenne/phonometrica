@@ -78,6 +78,10 @@ public:
 	// Move the caret to a line (1-based) and focus the editor.
 	void goToLine(int line);
 
+	// Crash recovery: the text in the editor, and replacing it with recovered text (the script is then modified).
+	QString text() const;
+	void restoreText(const QString &text);
+
 signals:
 
 	// A run ended (normally, with an error or stopped).

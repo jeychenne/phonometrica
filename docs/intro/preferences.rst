@@ -30,6 +30,8 @@ General
 
 - **Automatically save project on exit**: when checked, Phonometrica saves the project and all
   modified files automatically when you quit, without asking for confirmation. Disabled by default.
+  Independently of this option, unsaved changes are kept in case Phonometrica does not close properly (see
+  :ref:`crash-recovery`).
 
 **Scripts**
 

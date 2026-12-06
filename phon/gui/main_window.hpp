@@ -51,6 +51,8 @@ namespace phonometrica {
 
 class InspectorPanel;
 class CommandPalette;
+class RecoveryManager;
+struct RecoveredSession;
 
 class Runtime;
 class Project;
@@ -287,6 +289,17 @@ private:
 	// Returns false if user cancelled.
 	bool clearForProjectSwitch();
 
+	// Crash recovery (see RecoveryManager): at startup, offer to restore the unsaved changes kept by a session that
+	// did not end normally.
+	void offerRecovery();
+
+	// Restore a crashed session's copies: open its project if another one is open, then each document, with the
+	// recovered content, unsaved. Returns the number of documents restored.
+	int restoreSession(const RecoveredSession &session, QStringList &failed);
+
+	// The project's document for a file, imported into the project if it is not in it; null if it cannot be found.
+	Document *recoveryDocument(const QString &path);
+
 	// Prompt to save the project if modified. Returns false if user cancelled.
 	bool promptSaveProject();
 
@@ -353,6 +366,8 @@ private:
 	InspectorPanel *m_inspector = nullptr;
 
 	CommandPalette *m_palette = nullptr;
+
+	RecoveryManager *m_recovery = nullptr;
 
 	QStackedWidget *m_tools_stack = nullptr;
 

@@ -83,6 +83,14 @@ public:
 
 	void write_as_textgrid(const String &path = String());
 
+	// Crash recovery: write the layers to `path` in the native format, leaving the annotation as it is (still
+	// modified, with its own path and format).
+	void write_recovery_copy(const String &path);
+
+	// Crash recovery: replace the layers with those of a native annotation file written by write_recovery_copy().
+	// The annotation is then modified, so that the user can review the restored layers and save them.
+	void restore_layers(const String &path);
+
 	const Event &get_event(intptr_t layer, intptr_t event) const;
 
 	intptr_t layer_count() const;

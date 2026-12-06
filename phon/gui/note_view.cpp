@@ -261,6 +261,18 @@ void NoteView::discardChanges()
 	m_note->discard_changes();
 }
 
+QString NoteView::html() const
+{
+	return m_editor->saveHtml();
+}
+
+void NoteView::restoreHtml(const QString &html)
+{
+	m_editor->loadHtml(html);
+	m_editor->document()->setModified(true);
+	onModification();
+}
+
 void NoteView::find()
 {
 	m_searchbar->setSearch();

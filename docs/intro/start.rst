@@ -60,6 +60,32 @@ A typical workflow in Phonometrica involves the following steps:
 Each of these steps is described in detail in the following sections of the documentation.
 
 
+.. _crash-recovery:
+
+Recovering unsaved changes
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+While you work, Phonometrica keeps a copy of the unsaved changes to your **annotations**, **scripts** and **notes**,
+updated every minute and whenever you modify or save a file. The copies are deleted when you quit Phonometrica
+normally. They are only used if Phonometrica does not close properly: after a crash, a power cut, or if the program
+is forced to quit.
+
+The next time you start Phonometrica, it lists the files whose changes were kept, with the time of the copy, and
+offers to:
+
+- **Restore** them: Phonometrica opens the project you were working on and each file, with the recovered changes. The
+  restored files are marked as modified (``*``) but nothing is written to disk until you save them, so you can review
+  the changes first, then save them, or close the file without saving to go back to the version on disk. Files that
+  were never saved (a new script, for instance) are restored as new, unsaved files.
+- **Discard** them: the copies are deleted (this cannot be undone).
+- **Not now**: the copies are kept, and Phonometrica asks again at the next start.
+
+A copy is not offered if its file was saved after the copy was made, since the file on disk is then more recent.
+
+Recovery copies do not replace saving your work: save regularly with ``Ctrl+S``. Changes made in the last minute
+before a crash may not be in the copy, and changes to datasets, concordances and analyses are not kept.
+
+
 Corpus management
 ~~~~~~~~~~~~~~~~~
 

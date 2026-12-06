@@ -64,7 +64,13 @@
 #include <phon/gui/view.hpp>
 #include <phon/gui/view_panel.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/recovery_manager.hpp>
 #include <phon/gui/note_view.hpp>
+#include <QDir>
+#include <QGridLayout>
+#include <QSpacerItem>
+#include <QLocale>
+#include <phon/application/sound.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/dataset_view.hpp>
@@ -1678,6 +1684,273 @@ void MainWindow::onQuit()
 	close(); // This triggers closeEvent().
 }
 
+// ─────────────────────────────────────────────────
+//  Crash recovery
+// ─────────────────────────────────────────────────
+
+void MainWindow::offerRecovery()
+{
+	if (!m_recovery)
+		return;
+	auto sessions = m_recovery->takeCrashedSessions();
+	if (sessions.isEmpty())
+		return;
+
+	int count = 0;
+	QString list;
+	QLocale locale;
+	for (const auto &session : sessions)
+	{
+		for (const auto &file : session.files)
+		{
+			// The folder, home shortened to ~ and long paths cut in the middle; the time of the copy, with its date
+			// unless it is today.
+			QString where = tr("never saved");
+			if (!file.path.isEmpty())
+			{
+				where = QFileInfo(file.path).absolutePath();
+				QString home = QDir::homePath();
+				if (where.startsWith(home))
+					where = QStringLiteral("~") + where.mid(home.size());
+				where = fontMetrics().elidedText(QDir::toNativeSeparators(where), Qt::ElideMiddle, 300);
+			}
+			QDateTime saved = file.saved.toLocalTime();
+			QString when = saved.date() == QDate::currentDate() ? locale.toString(saved.time(), QLocale::ShortFormat)
+			                                                    : locale.toString(saved, QLocale::ShortFormat);
+			list += QStringLiteral("<li><b>%1</b> <span style=\"color:%2\">— %3 · %4</span></li>")
+			            .arg(file.label.toHtmlEscaped(), Theme::color(ThemeRole::Text3).name(), where.toHtmlEscaped(),
+			                 when.toHtmlEscaped());
+			count++;
+		}
+	}
+
+	// Headless smoke tests cannot answer a dialog: PHON_GUI_RECOVER=restore restores without asking, anything else
+	// leaves the copies for the next start.
+	bool restore = false, discard = false;
+	if (std::getenv("PHON_GUI_SMOKE"))
+	{
+		const char *answer = std::getenv("PHON_GUI_RECOVER");
+		restore = answer && std::string_view(answer) == "restore";
+		std::fprintf(stderr, "[recovery] %d file(s) from a crashed session%s\n", count, restore ? ", restoring" : "");
+	}
+	else
+	{
+		QMessageBox box(this);
+		box.setIcon(QMessageBox::Warning);
+		box.setWindowTitle(tr("Recover unsaved changes"));
+		box.setTextFormat(Qt::RichText);
+		box.setText(tr("Phonometrica did not close properly. Unsaved changes to these files were kept:")
+		            + QStringLiteral("<ul>") + list + QStringLiteral("</ul>"));
+		box.setInformativeText(tr("Restore them to review and save them. Restored files are not saved until you "
+		                          "save them; the files on disk are left as they are."));
+		auto *restore_button = box.addButton(tr("Restore"), QMessageBox::AcceptRole);
+		auto *discard_button = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+		box.addButton(tr("Not now"), QMessageBox::RejectRole);
+		box.setDefaultButton(restore_button);
+		// QMessageBox sizes itself to its text: a spacer gives the list room, so that paths do not wrap.
+		if (auto *grid = qobject_cast<QGridLayout *>(box.layout()))
+			grid->addItem(new QSpacerItem(520, 0, QSizePolicy::Minimum, QSizePolicy::Fixed), grid->rowCount(), 0, 1,
+			              grid->columnCount());
+		box.exec();
+		restore = box.clickedButton() == restore_button;
+		discard = box.clickedButton() == discard_button;
+
+		if (discard && QMessageBox::question(this, tr("Discard unsaved changes"),
+		        tr("The kept changes will be deleted. This cannot be undone. Discard them?"),
+		        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard)
+		{
+			discard = false;
+		}
+	}
+
+	int restored = 0;
+	QStringList failed;
+	for (const auto &session : sessions)
+	{
+		if (restore)
+		{
+			int n = restoreSession(session, failed);
+			restored += n;
+			// Keep the copies if nothing could be restored (the project could not be opened...).
+			m_recovery->release(session, n > 0);
+		}
+		else
+		{
+			m_recovery->release(session, discard);
+		}
+	}
+
+	if (restore)
+	{
+		if (!failed.isEmpty())
+		{
+			QMessageBox::warning(this, tr("Recover unsaved changes"),
+				tr("These files could not be restored:\n%1").arg(failed.join(QLatin1Char('\n'))));
+		}
+		statusBar()->showMessage(tr("Restored %n file(s): review and save them", nullptr, restored), 8000);
+		// Copies of the restored (unsaved) documents for this session.
+		m_recovery->scheduleUpdate();
+	}
+}
+
+Document *MainWindow::recoveryDocument(const QString &path)
+{
+	auto native = String(QFileInfo(path).absoluteFilePath().toUtf8().constData());
+	auto *project = Project::get();
+	Handle<Document> doc;
+	try { doc = project->get(native); } catch (std::exception &) { }
+	if (!doc && filesystem::is_file(native))
+	{
+		try
+		{
+			project->import_file(native);
+			m_file_manager->refresh();
+			doc = project->get(native);
+		}
+		catch (std::exception &) { }
+	}
+	return doc ? doc.get() : nullptr;
+}
+
+int MainWindow::restoreSession(const RecoveredSession &session, QStringList &failed)
+{
+	auto *project = Project::get();
+
+	// The project that was open, if another one is open now.
+	if (!session.project.isEmpty())
+	{
+		QString current = project->has_path() ? QString::fromUtf8(project->path().data(), (int) project->path().size())
+		                                      : QString();
+		if (QFileInfo(session.project) != QFileInfo(current) && QFileInfo::exists(session.project))
+		{
+			if (!clearForProjectSwitch())
+				return 0;
+			try
+			{
+				auto native = String(session.project.toUtf8().constData());
+				project->open(native);
+				m_file_manager->refresh();
+				updateRecentProjects(native);
+				updateWindowTitle();
+			}
+			catch (std::exception &e)
+			{
+				QMessageBox::warning(this, tr("Error"), tr("Could not open project: %1").arg(e.what()));
+				return 0;
+			}
+		}
+	}
+
+	// The tab of a document's path, if one is open.
+	auto findTab = [this](const QString &path) -> std::pair<int, View *> {
+		auto native = String(QFileInfo(path).absoluteFilePath().toUtf8().constData());
+		for (int i = 0; i < m_viewer->count(); i++)
+		{
+			if (auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i)))
+			{
+				for (auto *v : panel->views())
+				{
+					if (!v->path().empty() && v->path() == native)
+						return { i, v };
+				}
+			}
+		}
+		return { -1, nullptr };
+	};
+
+	int restored = 0;
+	for (const auto &file : session.files)
+	{
+		auto copy = String(file.copy.toUtf8().constData());
+		try
+		{
+			if (file.kind == QLatin1String("annotation"))
+			{
+				if (!file.path.isEmpty())
+				{
+					auto *doc = recoveryDocument(file.path);
+					auto *annot = doc ? dynamic_cast<Annotation *>(doc) : nullptr;
+					if (!annot)
+						throw std::runtime_error("the file is not in the project");
+
+					// The view is built from the annotation's layers: restore them before it is opened, closing a
+					// tab already showing the file (a modified one is left alone).
+					auto [index, view] = findTab(file.path);
+					if (view && view->isModified())
+						throw std::runtime_error("the file has unsaved changes in an open tab");
+					if (index >= 0)
+						destroyTab(index);
+					annot->restore_layers(copy);
+					onDocumentRequested(doc);
+				}
+				else
+				{
+					// Never saved: a new annotation, bound to its sound.
+					auto annot = Handle<Annotation>::make();
+					if (!file.sound.isEmpty())
+					{
+						if (auto *doc = recoveryDocument(file.sound))
+						{
+							if (auto *sound = dynamic_cast<Sound *>(doc))
+								annot->set_sound(Handle<Sound>(sound));
+						}
+					}
+					annot->restore_layers(copy);
+					if (auto *view = createAnnotationView(annot))
+						addViewTab(view);
+				}
+			}
+			else if (file.kind == QLatin1String("script") || file.kind == QLatin1String("note"))
+			{
+				QFile in(file.copy);
+				if (!in.open(QIODevice::ReadOnly))
+					throw std::runtime_error("the copy cannot be read");
+				QString text = QString::fromUtf8(in.readAll());
+				bool script = file.kind == QLatin1String("script");
+
+				if (!file.path.isEmpty())
+				{
+					auto *doc = recoveryDocument(file.path);
+					if (!doc)
+						throw std::runtime_error("the file is not in the project");
+					onDocumentRequested(doc);
+				}
+				else if (script)
+				{
+					openScript(Handle<Script>::make(project->scripts().get()));
+				}
+				else
+				{
+					openNote(Handle<Note>::make(project->notes().get()));
+				}
+
+				auto *view = currentView();
+				if (view && view->isModified())
+					throw std::runtime_error("the file has unsaved changes in an open tab");
+				if (auto *sv = script ? qobject_cast<ScriptView *>(view) : nullptr)
+					sv->restoreText(text);
+				else if (auto *nv = script ? nullptr : qobject_cast<NoteView *>(view))
+					nv->restoreHtml(text);
+				else
+					throw std::runtime_error("the file could not be opened");
+			}
+			else
+			{
+				continue;
+			}
+			restored++;
+		}
+		catch (std::exception &e)
+		{
+			failed << QStringLiteral("%1: %2").arg(file.label, QString::fromUtf8(e.what()));
+		}
+	}
+
+	updateWindowTitle();
+	m_file_manager->refresh();
+	return restored;
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
 	bool autosave = Settings::get_boolean("autosave");
@@ -1753,6 +2026,10 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 	saveWindowState();
 	event->accept();
+
+	// A normal exit: the recovery copies are no longer needed.
+	if (m_recovery)
+		m_recovery->finish();
 }
 
 bool MainWindow::promptSaveUnsavedTabs()
@@ -3110,6 +3387,9 @@ ViewPanel *MainWindow::addViewTab(View *view)
 		// and refresh the file manager (shows * on modified files).
 		updateWindowTitle();
 		m_file_manager->refresh();
+		// A document was modified or saved: update the recovery copies soon.
+		if (m_recovery)
+			m_recovery->scheduleUpdate();
 	});
 
 	// When a view is detached from a split, wrap it in its own tab.
@@ -3902,6 +4182,9 @@ void MainWindow::setupPraat()
 
 void MainWindow::postInitialize()
 {
+	// Keep copies of unsaved work from now on (crash recovery).
+	m_recovery = new RecoveryManager(this);
+
 	// Register scripting functions before loading plugins, so plugin
 	// scripts can call GUI functions like info(), warning(), etc.
 	setShellFunctions();
@@ -3992,6 +4275,9 @@ void MainWindow::postInitialize()
 			}
 		}
 	}
+
+	// Unsaved changes kept by a session that crashed, once the window is shown.
+	QTimer::singleShot(0, this, &MainWindow::offerRecovery);
 
 	if (Settings::get_boolean("check_for_updates")) {
 		// Delay the check so the window finishes painting before the network request starts.
