@@ -1,3 +1,28 @@
+phonometrica (1.0.0) unstable; urgency=medium
+
+  * new interface, with dark and light themes, a redesigned main window,
+    a command palette (Ctrl+K) and an inspector panel for the selected
+    event, file properties and analysis settings
+  * faster sound and annotation views: pitch, intensity and formants are
+    computed in the background
+  * publication figures of sound and annotation views (waveform,
+    spectrogram, pitch and intensity panels, annotation layers with
+    anchors projected across the signal, formants, glottal pulses), saved
+    as PDF, SVG, PNG or TIFF; new export_figure() script function
+  * redesigned statistical analysis view, with a report, a comparison tab
+    and summaries that can be copied as text, LaTeX or an image
+  * columns of datasets and concordances can have a unit
+  * research notes laid out as a page, with new formats and find and
+    replace
+  * the script editor can stop long-running scripts and shows where a
+    run failed
+  * named arguments to built-in functions are collected into their
+    options Table again, as in 0.9
+  * one terminology throughout the interface and the manual: layers of
+    events (intervals and instants) joined at anchors
+
+ -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Fri, 25 Dec 2026 12:00:00 +0000
+
 phonometrica (0.9.12) unstable; urgency=medium
 
   * Gaussian GAMs can model AR(1) residuals, as mgcv's bam(), with rho

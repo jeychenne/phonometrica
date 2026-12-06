@@ -1,5 +1,5 @@
 #define MyAppName          "Phonometrica"
-#define MyAppVersion       "0.9.12"
+#define MyAppVersion       "1.0.0"
 #define MyAppPublisher     "Julien Eychenne & Léa Courdès-Murphy"
 #define MyAppURL           "https://www.phonometrica-ling.org"
 #define MyAppExeName       "phonometrica.exe"

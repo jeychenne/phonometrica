@@ -48,14 +48,14 @@ Phonometrica |release|
 ----------------------
 
 -  Windows:
-   `setup\_phonometrica.exe <https://github.com/jeychenne/phonometrica/releases/download/v0.9.12/setup_phonometrica.exe>`__
+   `setup\_phonometrica.exe <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/setup_phonometrica.exe>`__
 -  macOS (ARM):
-   `Phonometrica-0.9.12.dmg <https://github.com/jeychenne/phonometrica/releases/download/v0.9.12/Phonometrica-0.9.12.dmg>`__
+   `Phonometrica-1.0.0.dmg <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/Phonometrica-1.0.0.dmg>`__
 -  macOS (Intel):
-   `Phonometrica-0.9.12-intel.dmg <https://github.com/jeychenne/phonometrica/releases/download/v0.9.12/Phonometrica-0.9.12-intel.dmg>`__
+   `Phonometrica-1.0.0-intel.dmg <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/Phonometrica-1.0.0-intel.dmg>`__
 -  Linux (Debian/Ubuntu):
-   `phonometrica-0.9.12.deb <https://github.com/jeychenne/phonometrica/releases/download/v0.9.12/phonometrica_0.9.12_amd64.deb>`__
--  source code: `phonometrica-0.9.12.zip <https://github.com/jeychenne/phonometrica/archive/v0.9.12.zip>`__ | `phonometrica-0.9.12.tar.gz <https://github.com/jeychenne/phonometrica/archive/v0.9.12.tar.gz>`__
+   `phonometrica-1.0.0.deb <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/phonometrica_1.0.0_amd64.deb>`__
+-  source code: `phonometrica-1.0.0.zip <https://github.com/jeychenne/phonometrica/archive/v1.0.0.zip>`__ | `phonometrica-1.0.0.tar.gz <https://github.com/jeychenne/phonometrica/archive/v1.0.0.tar.gz>`__
 
 
 Documentation

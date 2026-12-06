@@ -50,20 +50,20 @@ dpkg-buildpackage -us -uc -b --no-sign
 Both commands produce a `.deb` file one directory up:
 
 ```
-../phonometrica_0.9.0-1_amd64.deb
+../phonometrica_1.0.0-1_amd64.deb
 ```
 
 ## Verify the package
 
 ```bash
 # Lint for policy violations
-lintian ../phonometrica_0.9.0-1_amd64.deb
+lintian ../phonometrica_1.0.0-1_amd64.deb
 
 # Inspect contents
-dpkg-deb -c ../phonometrica_0.9.0-1_amd64.deb
+dpkg-deb -c ../phonometrica_1.0.0-1_amd64.deb
 
 # Test install
-sudo dpkg -i ../phonometrica_0.9.0-1_amd64.deb
+sudo dpkg -i ../phonometrica_1.0.0-1_amd64.deb
 # If dependencies are missing:
 sudo apt -f install
 ```
