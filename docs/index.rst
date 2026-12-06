@@ -23,7 +23,7 @@ acoustic analysis, and statistical modeling into a single workflow. The main fea
      filter queries.
    * **Sound visualization and analysis**: waveforms, spectrograms, pitch, formant and intensity tracks, glottal pulses
      and spectral slices, with live measurements of the current selection.
-   * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids. Recordings can be
+   * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files. Recordings can be
      pre-segmented at pauses and transcribed automatically to get you started.
    * **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract
      durations, formants, pitch, intensity, voice quality and spectral moments for every match.
