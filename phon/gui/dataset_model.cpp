@@ -71,10 +71,12 @@ QVariant DatasetModel::data(const QModelIndex &index, int role) const
 		}
 		case Qt::EditRole:
 		{
-			// The stored value, in full: for editing, and for filtering, sorting and copying.
+			// The stored value, in full: for editing and copying.
 			auto text = m_ds->get_cell(row, col);
 			return QString::fromUtf8(text.data(), (int) text.size());
 		}
+		case NumberRole:
+			return m_ds->get_number(row, col);
 		case Qt::ToolTipRole:
 		{
 			// The full value of a number shown rounded.

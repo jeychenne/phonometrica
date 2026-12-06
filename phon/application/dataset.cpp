@@ -385,6 +385,14 @@ String Dataset::get_cell(intptr_t i, intptr_t j) const
 	}
 }
 
+double Dataset::get_number(intptr_t i, intptr_t j) const
+{
+	auto col = m_columns[j].get();
+	if (col->type() == ColumnType::Numeric)
+		return cast_num(col)->get(i);
+	return parse_numeric_cell(get_cell(i, j).view());
+}
+
 void Dataset::set_cell(intptr_t i, intptr_t j, const String &value)
 {
 	auto col = m_columns[j].get();
@@ -868,9 +876,10 @@ Handle<Dataset> Dataset::merge(const DataTable &other, const String &label,
 			{
 			case ColumnType::Numeric:
 			{
+				// As stored, not rounded for display (a concordance rounds its measurements in get_cell()).
 				bool ok;
-				double d = val.to_float(&ok);
-				result->cast_num(col)->set(i, ok ? d : std::nan(""));
+				val.to_float(&ok);
+				result->cast_num(col)->set(i, ok ? other.get_number(i, b_col) : std::nan(""));
 				break;
 			}
 			case ColumnType::Boolean:
@@ -883,15 +892,66 @@ Handle<Dataset> Dataset::merge(const DataTable &other, const String &label,
 		}
 	}
 
-	// Add new columns from B as text columns.
+	// Add new columns from B, keeping their type. A dataset's columns have one; for other tables (concordances), a
+	// column is numeric if every non-missing cell is a number, as when a CSV file is read. Numbers are copied as stored
+	// (get_number()), not as a concordance displays them.
+	auto *other_ds = dynamic_cast<const Dataset *>(&other);
 	for (auto &[hdr, b_col] : columns_to_add)
 	{
-		auto new_col = std::make_unique<TColumn<String>>(nrow);
-		for (intptr_t i = 0; i < nrow; i++) {
-			new_col->set(i, other.get_cell(i, b_col));
+		ColumnType type;
+		if (other_ds)
+		{
+			type = other_ds->column_type(b_col);
 		}
+		else
+		{
+			type = ColumnType::Numeric;
+			for (intptr_t i = 0; i < nrow; i++)
+			{
+				auto cell = other.get_cell(i, b_col);
+				if (is_missing_value_token(cell.view())) continue;
+				bool ok;
+				cell.to_float(&ok);
+				if (!ok) { type = ColumnType::Text; break; }
+			}
+		}
+
+		std::unique_ptr<Column> new_col;
+		switch (type)
+		{
+		case ColumnType::Numeric:
+		{
+			auto col = std::make_unique<TColumn<double>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++) {
+				col->set(i, other.get_number(i, b_col));
+			}
+			new_col = std::move(col);
+			break;
+		}
+		case ColumnType::Boolean:
+		{
+			auto col = std::make_unique<TColumn<bool>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++) {
+				col->set(i, other.get_cell(i, b_col).to_bool());
+			}
+			new_col = std::move(col);
+			break;
+		}
+		default:
+		{
+			auto col = std::make_unique<TColumn<String>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++) {
+				col->set(i, other.get_cell(i, b_col));
+			}
+			new_col = std::move(col);
+			break;
+		}
+		}
+
 		auto unit = other.get_unit(b_col);
 		if (!unit.empty()) result->m_units[hdr] = unit;
+		auto origin = other.get_origin(b_col);
+		if (!origin.empty()) result->m_origins[hdr] = origin;
 		result->m_labels.append(hdr);
 		result->m_columns.append(std::move(new_col));
 		result->ncol++;

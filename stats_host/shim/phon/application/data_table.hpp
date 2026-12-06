@@ -63,6 +63,10 @@ public:
 
 	String get_cell(intptr_t i, intptr_t j) const { return m_rows.at(i).at(j); }
 
+	// Real-API parity: the cell as a number, NaN if missing or not numeric. Headless cells are the file's text, so
+	// this parses it (the application's concordances return their stored values instead).
+	double get_number(intptr_t i, intptr_t j) const;
+
 	const String &path() const { return m_path; }
 
 	// Real-API parity: headless tables have no units or column origins.

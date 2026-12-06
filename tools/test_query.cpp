@@ -37,7 +37,10 @@
 
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
+#include <phon/analysis/fitting.hpp>
+#include <phon/analysis/formula.hpp>
 #include <phon/application/conc/formant_query.hpp>
+#include <phon/application/dataset.hpp>
 #include <phon/application/conc/intensity_query.hpp>
 #include <phon/application/conc/pitch_query.hpp>
 #include <phon/application/conc/spectral_moments_query.hpp>
@@ -892,6 +895,133 @@ int main(int argc, char **argv)
 			if (count_instants(true) != serial_instants) counter_stable = false;
 		}
 		check(counter_stable, "voice quality: instant-target count survives parallel measurement");
+	}
+
+	// ── Numbers at full precision ────────────────────────────────────────────────────
+
+	{
+		// get_cell() rounds measurements to the display precision (whole Hz by default), but analyses read
+		// get_number(), which must give the values as stored: otherwise a model or a median is computed on rounded
+		// data. Long layout, so that rows are mapped to (match, point) and Step/Time columns are numbers too.
+		Settings::set_value("query", "parallel", Variant::make(false));
+		Array<Handle<Annotation>> annotations;
+		for (auto &path : {p1, p3})
+		{
+			auto annot = Handle<Annotation>::make(nullptr, path);
+			annot->set_sound(Handle<Sound>::make(nullptr, sound_path), false);
+			annotations.append(annot);
+		}
+		auto query = Handle<FormantQuery>::make(nullptr, String());
+		query->add_constraint(make_constraint("cat"), false);
+		query->set_selection(annotations);
+		query->set_method(FormantQuery::Method::NPoint);
+		Array<double> points;
+		for (double p : {20.0, 35.0, 50.0, 65.0, 80.0}) points.append(p);
+		query->set_measurement_points(std::move(points));
+		query->set_output_series(true);
+		query->set_output_erb(true);
+		query->set_initial_layout(Concordance::Layout::Long);
+		auto conc = query->execute();
+		conc->set_layout(Concordance::Layout::Long);
+
+		check(conc->row_count() == 10, "full precision: long layout has one row per point (2 matches x 5)");
+
+		intptr_t f1 = conc->find_column(String("F1"));
+		check(f1 >= 0, "full precision: the concordance has an F1 column");
+		if (f1 < 0)
+		{
+			for (intptr_t j = 0; j < conc->column_count(); j++)
+				std::printf("   column %d: %s\n", int(j), conc->get_header(j).data());
+		}
+
+		// Every numeric cell: get_number() agrees with the text to the display precision, and the CSV export
+		// writes the number in full.
+		int hz_dec = 0;
+		try { hz_dec = Settings::get_int("display", "hz_decimals"); } catch (...) { }
+		auto check_cells = [&](const std::string &layout) {
+			bool agree = true, csv_full = true, text_cells_same = true;
+			int finer = 0;
+			for (intptr_t j = 0; j < conc->column_count(); j++)
+			{
+				for (intptr_t i = 0; i < conc->row_count(); i++)
+				{
+					String text = conc->get_cell(i, j);
+					double shown = DataTable::parse_numeric_cell(text.view());
+					double exact = conc->get_number(i, j);
+					if (std::isnan(shown))
+					{
+						// Text cells (File, Target...) and missing values: get_number() is NaN as well.
+						if (!std::isnan(exact)) text_cells_same = false;
+						continue;
+					}
+					// The coarsest display precision of any column is whole units (hz_decimals = 0).
+					if (!(std::abs(exact - shown) <= 0.5 + 1e-9)) agree = false;
+					if (exact != shown) finer++;
+					String csv = conc->csv_cell(i, j);
+					double back = DataTable::parse_numeric_cell(csv.view());
+					if (!(std::abs(back - exact) <= 1e-12 * std::max(1.0, std::abs(exact)))) csv_full = false;
+				}
+			}
+			std::string what = "full precision (" + layout + "): ";
+			check(agree, what + "get_number() rounds to what get_cell() shows");
+			check(text_cells_same, what + "get_number() is NaN for text cells");
+			check(finer > 0, what + "get_number() keeps the decimals the display drops");
+			check(csv_full, what + "CSV export writes numbers in full");
+		};
+		check_cells("long");
+		conc->set_layout(Concordance::Layout::Wide);
+		check(conc->row_count() == 2, "full precision: wide layout has one row per match");
+		check_cells("wide");
+		conc->set_layout(Concordance::Layout::Long);
+
+		if (f1 >= 0)
+		{
+			double sum_exact = 0, sum_shown = 0;
+			intptr_t n = 0;
+			bool decimals = false;
+			for (intptr_t i = 0; i < conc->row_count(); i++)
+			{
+				double exact = conc->get_number(i, f1);
+				if (!std::isfinite(exact)) continue;
+				sum_exact += exact;
+				sum_shown += DataTable::parse_numeric_cell(conc->get_cell(i, f1).view());
+				if (exact != std::round(exact)) decimals = true;
+				n++;
+			}
+			check(n > 0 && decimals, "full precision: F1 values have decimals");
+			if (hz_dec == 0)
+				check(sum_exact != sum_shown, "full precision: F1 is shown rounded to whole Hz");
+
+			// An intercept-only Gaussian model estimates the mean: it must be the mean of the stored values.
+			auto model = stats::fit(*conc, stats::Formula::parse(String("F1 ~ 1")));
+			double mean = n > 0 ? sum_exact / double(n) : std::nan("");
+			double intercept = model.beta.empty() ? std::nan("") : model.beta[0];
+			std::printf("   F1 ~ 1: intercept %.6f, mean of stored values %.6f, of displayed values %.6f\n",
+			            intercept, mean, n > 0 ? sum_shown / double(n) : std::nan(""));
+			check(std::abs(intercept - mean) <= 1e-9 * std::abs(mean),
+			      "full precision: a model fitted on the concordance sees the stored values");
+
+			// Merging the concordance's columns into a dataset keeps numbers numeric, at full precision, and text
+			// as text.
+			auto ds = Dataset::create_empty(conc->row_count());
+			intptr_t target = conc->find_column(String("Target"));
+			Array<std::pair<String, intptr_t>> to_add;
+			to_add.append({ String("F1"), f1 });
+			to_add.append({ String("Target"), target });
+			auto merged = ds->merge(*conc, String("merged"), to_add, {});
+			intptr_t m_f1 = merged->find_column(String("F1"));
+			intptr_t m_target = merged->find_column(String("Target"));
+			check(m_f1 >= 0 && merged->is_numeric(m_f1), "full precision: a merged measurement column is numeric");
+			check(m_target >= 0 && !merged->is_numeric(m_target), "full precision: a merged text column stays text");
+			bool same = m_f1 >= 0;
+			for (intptr_t i = 0; same && i < conc->row_count(); i++)
+			{
+				double a = conc->get_number(i, f1), b = merged->get_number(i, m_f1);
+				if (!(a == b || (std::isnan(a) && std::isnan(b)))) same = false;
+			}
+			check(same, "full precision: a merged measurement column keeps the stored values");
+			check(m_f1 >= 0 && merged->get_unit(m_f1) == conc->get_unit(f1), "full precision: merged column keeps its unit");
+		}
 	}
 
 	// ── Sound::get_pitch interpolation ───────────────────────────────────────────────

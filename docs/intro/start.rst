@@ -66,8 +66,10 @@ Recovering unsaved changes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 While you work, Phonometrica keeps a copy of the unsaved changes to your **annotations**, **scripts**, **notes**,
-**concordances** and **analyses**, updated every minute and whenever you modify or save a file. Concordances and
-analyses are only copied again when they change, so large ones do not slow you down. The copies are deleted when you quit Phonometrica
+**concordances** and **analyses**, updated every minute and whenever you modify or save a file. A new concordance
+(the result of a query, which may have taken long to compute) is copied as soon as it opens, without waiting for
+the next update. Concordances and analyses are only copied again when they change, so large ones do not slow you
+down. The copies are deleted when you quit Phonometrica
 normally. They are only used if Phonometrica does not close properly: after a crash, a power cut, or if the program
 is forced to quit.
 

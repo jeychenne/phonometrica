@@ -47,6 +47,7 @@
 #include <phon/gui/view.hpp>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
+#include <phon/gui/eda_trajectory.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
@@ -468,7 +469,8 @@ private:
 		Scatter,
 		FormantChart,
 		Heatmap,
-		Proportion
+		Proportion,
+		Trajectory
 	};
 	EdaPlotType currentEdaPlotType() const;
 	// The variable combos as the EDA plot and summary read them. A boxplot of a single variable can be requested
@@ -490,6 +492,22 @@ private:
 	// plot type and the selected variables don't fit. Cleared on successful
 	// render.
 	void setEdaHint(const QString &msg);
+
+	// Data behind the Trajectory plot and its summary (see eda_trajectory.hpp), from the X (time) and Y values and
+	// the Group, Facet, Series and alignment choices. Rows without a Group or Facet value are left out, as in the
+	// other plots; the levels are in first-seen order.
+	struct EdaTrajectoryData
+	{
+		eda::TrajectoryResult result;
+		std::vector<QString> facet_levels;
+		std::vector<QString> group_levels;
+	};
+	// `xn` and `yn` give the time and the value of a row as numbers (NaN if missing).
+	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
+	                                         const std::function<double(intptr_t)> &yn,
+	                                         intptr_t g_col, intptr_t f_col) const;
+	// Label of the time axis of the Trajectory plot, which depends on the alignment.
+	QString edaTrajectoryTimeLabel(const QString &x_name) const;
 
 	// Per-plot customization captured from the toolbar's Customize dialog.
 	// Empty strings / unset optionals / 0 mean "use computed defaults"; any
@@ -562,6 +580,17 @@ private:
 	QCheckBox *m_eda_ellipse_check = nullptr;
 	QSpinBox *m_eda_ellipse_spin = nullptr;
 	QCheckBox *m_eda_formant_check = nullptr;
+	// Trajectory plot: the column that identifies each track (by default, each match of a concordance in long
+	// layout), how the time of each track is aligned, and whether the individual tracks are drawn.
+	QLabel *m_eda_series_label = nullptr;
+	QComboBox *m_eda_series_combo = nullptr;
+	QLabel *m_eda_align_label = nullptr;
+	QComboBox *m_eda_align_combo = nullptr;
+	QCheckBox *m_eda_tracks_check = nullptr;
+	QCheckBox *m_eda_smooth_check = nullptr;
+	// The central track of each group: mean, median (robust to tracking errors) or none.
+	QLabel *m_eda_centre_label = nullptr;
+	QComboBox *m_eda_centre_combo = nullptr;
 	PlotWidget *m_eda_plot = nullptr;
 	QLabel *m_eda_hint_label = nullptr;   // empty-state hint shown under the plot
 	QTableWidget *m_eda_summary = nullptr;

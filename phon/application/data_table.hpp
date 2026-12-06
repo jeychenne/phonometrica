@@ -64,7 +64,14 @@ public:
 
 	virtual String get_header(intptr_t j) const = 0;
 
+	/// Cell (i, j) as text, formatted for display (a concordance rounds measurements to the display precision).
+	/// Use it for categorical values and for what the user sees; analyses read numbers with get_number().
 	virtual String get_cell(intptr_t i, intptr_t j) const = 0;
+
+	/// Cell (i, j) as a number, at the precision the table stores it, or NaN if the cell is missing or not numeric.
+	/// The default parses get_cell(); tables that store numbers return them directly (a concordance does not round
+	/// its measurements to the display precision here).
+	virtual double get_number(intptr_t i, intptr_t j) const { return parse_numeric_cell(get_cell(i, j).view()); }
 
 	virtual void set_cell(intptr_t i, intptr_t j, const String &value) = 0;
 
@@ -100,6 +107,10 @@ public:
 
 	/// Write the table as CSV. With `units`, headers carry their units ("F1 [Hz]").
 	virtual void to_csv(const String &path, const String &sep, bool units = true);
+
+	/// Cell (i, j) as written by to_csv(). The default is get_cell(); a concordance writes its numbers in full rather
+	/// than rounded to the display precision.
+	virtual String csv_cell(intptr_t i, intptr_t j) const { return get_cell(i, j); }
 
 	/// Series that row `i` (0-based) belongs to, for tables whose rows come in
 	/// series: a long-layout concordance returns the 0-based index of the match

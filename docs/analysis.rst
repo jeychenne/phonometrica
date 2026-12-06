@@ -1128,6 +1128,11 @@ The **Plot** menu, first in the strip of choices, selects what kind of chart to 
 - **Formant chart** is a Scatter with axes reversed by convention (high values at the
   bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2** and **F1**
   as a reminder, and the redundant Formant checkbox is hidden.
+- **Trajectory** draws a numeric Y over time: f0 contours, formant trajectories, or any
+  measure taken at several points of each token. Each token is a thin line (a *track*), and
+  the mean (or median) track of each group is drawn on top with a 95% confidence ribbon. The X slot is
+  renamed **Time**; with a concordance in long layout, it is set to *Time (normalized)* when
+  that column exists, and each match is a track.
 
 Switching the plot type clears every variable slot (X, Y, Group, Facet, Pool, Style, Label)
 so prior selections from a different chart don't carry over and produce surprising results.
@@ -1165,6 +1170,10 @@ Variable slots adapt to the active plot type:
 - **Style** *(Scatter / Formant chart with Group set)*: differentiate marker shape (and
   ellipse line style) by a second categorical variable. Color continues to encode Group.
 - **Label** *(Scatter)*: render the value of a variable as text at each data point.
+- **Series** *(Trajectory)*: the column that identifies each track, such as a token id: the
+  rows that share a value form one track. With a concordance in long layout, the default,
+  *(each match)*, makes one track of each match. With *(None)* on other data, no tracks are
+  drawn, only the mean, and each row counts as one observation.
 
 Overlay options
 ~~~~~~~~~~~~~~~
@@ -1195,6 +1204,39 @@ Scatter and Formant chart:
 - **Formant** *(Scatter only)*: reverse both axes. Equivalent to choosing the Formant
   chart plot type but lets you toggle the convention on top of a plain Scatter setup;
   hidden when the type is already Formant chart.
+
+Trajectory:
+
+- **Bins**: the time points over which the mean is computed. With *Auto*, each distinct
+  time value is a point when there are at most 50 of them (as when measurements are taken at
+  fixed percentages of the duration); otherwise, the time range is split into 20 equal bins.
+  A number sets the count of bins.
+- **Align** *(needs series)*: *As is* plots the time values unchanged; *From onset* plots
+  the time since the first point of each track, so tokens of different durations start
+  together; *Normalized* rescales each track from 0 to 1, so they also end together.
+- **Tracks** *(needs series)*: draw each track. Tracks are fainter when there are many of
+  them, so the overall shape stays readable. Hovering over a track highlights it, with its
+  measured points, and shows where it comes from (the file and start time of the match, or
+  its Series value) and its group.
+- **Smooth** *(on by default)*: draw the tracks and the mean as smooth curves through the
+  measured points instead of straight segments. The interpolation is shape-preserving
+  (monotone piecewise cubic, as R's ``splinefun(method = "monoH.FC")``): the curve goes
+  through every measured point and never overshoots, so its peaks and valleys are at
+  measured points. It only changes how the lines are drawn, not the values in the summary.
+- **Line**: the central track of each group, drawn with its 95% confidence interval:
+
+  - **Mean** (default): the interval is a Student *t* interval. Where only one track has a
+    value, the mean is drawn without an interval.
+  - **Median**: robust to tracking errors, such as pitch halving or doubling, which pull the
+    mean towards them. The interval is the distribution-free interval between two order
+    statistics, whose coverage is at least 95%; it needs at least 6 tracks at a time point.
+  - **None**: tracks only.
+
+  Both are computed over tracks, not over rows: at each time point, the values of a track
+  are first averaged, then the mean or median of those values is taken. A token measured
+  more densely thus weighs no more than the others. The axes always cover every value, so
+  that stray tracks stay visible; to zoom in on the central track, set the Y range in
+  **Customize…**, or turn **Tracks** off.
 
 Raw formant charts (clouds with no overlay) are useful too — Mean and Ellipse default to
 OFF when you switch to the Formant chart type. Enable them after you see the cloud if the
@@ -1237,6 +1279,11 @@ scatter plot). The **Missing** column counts the rows that do not appear in the 
 histogram, it is given for each panel and group (rows without a value for X); for the other
 plots, it is a single total shown on the first row.
 
+For a **Trajectory** plot, the table gives the central track instead: for each panel, group
+and time point (or bin centre), the number of tracks with a value there, then their mean,
+standard deviation and 95% confidence interval, or their median, quartiles and 95% confidence
+interval of the median.
+
 The **Copy** and **Save as CSV…** buttons above the table copy it as tab-separated values or save it to a file.
 
 The Explore plot can be **detached** into a resizable floating window with **Detach** in the toolbar. It can be
@@ -1257,6 +1304,9 @@ Which points are clickable depends on the plot type:
 
 - **Scatter** and **grouped scatter**: every plotted point is clickable. In a faceted
   scatter, points remain clickable within each panel.
+- **Trajectory**: a track is clickable anywhere along its line, and opens the row of its
+  measured point nearest to the click. This makes it easy to find the token behind a stray
+  track (for instance, a pitch or formant tracking error). The mean track is not clickable.
 - **Box plot**: only the outlier dots are clickable. The box body itself summarises many
   observations and has no single source row.
 - **Histogram** and **bar chart**: not clickable. Each bin or bar aggregates many rows.

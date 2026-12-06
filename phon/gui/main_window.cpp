@@ -3943,6 +3943,12 @@ void MainWindow::openConcordance(Handle<Concordance> conc)
 		this, &MainWindow::openConcordance);
 
 	addViewTab(view);
+
+	// A new concordance (the result of a query, which may have taken long to run) exists only in memory: copy it for
+	// crash recovery now rather than at the next tick of the recovery timer. Only unsaved changes are copied, so a
+	// concordance opened from its file is left alone.
+	if (m_recovery && conc->modified())
+		m_recovery->update();
 }
 
 void MainWindow::openAnalysis(Handle<DataTable> source)

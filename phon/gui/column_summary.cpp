@@ -471,7 +471,9 @@ void ColumnSummary::refresh()
 		if (in_selection) selected_present++;
 		if (numeric)
 		{
-			double v = DataTable::parse_numeric_cell(view);
+			// The number as stored: a concordance's text is rounded to the display precision.
+			QVariant number = model->data(model->index(r, col), NumberRole);
+			double v = number.isValid() ? number.toDouble() : DataTable::parse_numeric_cell(view);
 			if (!std::isfinite(v)) continue;
 			values.push_back(v);
 			if (in_selection) selected_values.push_back(v);

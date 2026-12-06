@@ -99,10 +99,13 @@ QVariant ConcordanceModel::data(const QModelIndex &index, int role) const
 		}
 		case Qt::EditRole:
 		{
-			// The stored value, in full: for editing, and for filtering, sorting and copying.
+			// The cell's text: for editing and copying. Measurements are rounded to the display precision here;
+			// filtering, sorting and statistics read NumberRole.
 			auto text = m_conc->get_cell(row, col);
 			return QString::fromUtf8(text.data(), (int) text.size());
 		}
+		case NumberRole:
+			return m_conc->get_number(row, col);
 		case Qt::ToolTipRole:
 		{
 			// The full value of a number shown rounded, and the full text of a context (the column may cut it).

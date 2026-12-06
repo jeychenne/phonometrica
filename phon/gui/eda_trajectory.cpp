@@ -1,0 +1,311 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 06/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <tuple>
+
+#include <boost/math/distributions/binomial.hpp>
+#include <boost/math/distributions/students_t.hpp>
+
+#include <phon/gui/eda_trajectory.hpp>
+
+namespace phonometrica::eda {
+
+namespace {
+
+constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
+
+// One series' points before sorting, or the loose points of a cell when there are no series.
+struct Point
+{
+	double x, y;
+	intptr_t row;
+};
+
+void extend(double v, double &lo, double &hi)
+{
+	if (!std::isfinite(v)) return;
+	if (std::isnan(lo) || v < lo) lo = v;
+	if (std::isnan(hi) || v > hi) hi = v;
+}
+
+// Quantile of sorted values, by linear interpolation between the two nearest (type 7 in R).
+double quantile(const std::vector<double> &v, double p)
+{
+	double idx = p * double(v.size() - 1);
+	size_t lo = size_t(std::floor(idx));
+	if (lo + 1 >= v.size()) return v[lo];
+	double frac = idx - double(lo);
+	return v[lo] * (1.0 - frac) + v[lo + 1] * frac;
+}
+
+// Distribution-free interval of the median of n sorted values: [x(k), x(n-k+1)] (1-based order statistics) with
+// the largest k such that P(B <= k-1) <= (1-level)/2, B ~ Binomial(n, 1/2), so that the coverage is at least the
+// level. Returns false when no such k exists (too few values).
+bool median_interval(const std::vector<double> &v, double level, double &lower, double &upper)
+{
+	const size_t n = v.size();
+	if (n < 2) return false;
+	boost::math::binomial_distribution<double> b(double(n), 0.5);
+	double alpha2 = (1.0 - level) / 2.0;
+	size_t k = 0;
+	while (k + 1 <= n / 2 && boost::math::cdf(b, double(k)) <= alpha2)
+		k++;
+	if (k == 0) return false;
+	lower = v[k - 1];
+	upper = v[n - k];
+	return true;
+}
+
+} // namespace
+
+
+TrajectoryResult compute_trajectories(const TrajectoryInput &input, const TrajectoryOptions &options)
+{
+	TrajectoryResult result;
+	result.x_min = result.x_max = NaN;
+	result.trace_y_min = result.trace_y_max = NaN;
+	result.mean_y_min = result.mean_y_max = NaN;
+
+	const size_t nrow = std::min(input.x.size(), input.y.size());
+	const int nfacet = std::max(1, input.facet.empty() ? 1 : input.facet_count);
+	const int ngroup = std::max(1, input.group.empty() ? 1 : input.group_count);
+	result.has_series = !input.series.empty();
+	result.cells.assign(size_t(nfacet), std::vector<TrajectoryCell>(size_t(ngroup)));
+
+	// ── Rows into series (or loose points per cell) ──────────────────────────────────────────────────────────────────
+	// points[f][g] holds one vector per series (a single one without series).
+	std::vector<std::vector<std::vector<std::vector<Point>>>> points(
+	    static_cast<size_t>(nfacet), std::vector<std::vector<std::vector<Point>>>(static_cast<size_t>(ngroup)));
+	std::map<std::tuple<int, int, intptr_t>, size_t> series_index;
+
+	for (size_t r = 0; r < nrow; r++)
+	{
+		double x = input.x[r], y = input.y[r];
+		if (!std::isfinite(x) || !std::isfinite(y)) continue;
+		int f = input.facet.empty() ? 0 : (r < input.facet.size() ? input.facet[r] : -1);
+		int g = input.group.empty() ? 0 : (r < input.group.size() ? input.group[r] : -1);
+		if (f < 0 || f >= nfacet || g < 0 || g >= ngroup) continue;
+
+		auto &cell_points = points[size_t(f)][size_t(g)];
+		size_t k = 0;
+		if (result.has_series)
+		{
+			intptr_t s = (r < input.series.size()) ? input.series[r] : -1;
+			auto key = std::make_tuple(f, g, s);
+			auto it = series_index.find(key);
+			if (it == series_index.end())
+			{
+				k = cell_points.size();
+				series_index.emplace(key, k);
+				cell_points.emplace_back();
+			}
+			else
+			{
+				k = it->second;
+			}
+		}
+		else if (cell_points.empty())
+		{
+			cell_points.emplace_back();
+		}
+		cell_points[k].push_back({x, y, intptr_t(r)});
+		result.point_count++;
+	}
+
+	// ── Alignment and sorting ────────────────────────────────────────────────────────────────────────────────────────
+	std::vector<double> all_x;
+	all_x.reserve(size_t(result.point_count));
+	for (auto &facet_points : points)
+	{
+		for (auto &cell_points : facet_points)
+		{
+			for (auto &pts : cell_points)
+			{
+				if (result.has_series && options.alignment != TimeAlignment::AsIs && !pts.empty())
+				{
+					auto [lo_it, hi_it] = std::minmax_element(pts.begin(), pts.end(),
+					                                          [](const Point &a, const Point &b) { return a.x < b.x; });
+					double lo = lo_it->x, span = hi_it->x - lo_it->x;
+					for (auto &pt : pts)
+					{
+						pt.x -= lo;
+						if (options.alignment == TimeAlignment::Normalized)
+							pt.x = (span > 0) ? pt.x / span : 0.0;
+					}
+				}
+				std::stable_sort(pts.begin(), pts.end(), [](const Point &a, const Point &b) { return a.x < b.x; });
+				for (auto &pt : pts)
+				{
+					all_x.push_back(pt.x);
+					extend(pt.x, result.x_min, result.x_max);
+					extend(pt.y, result.trace_y_min, result.trace_y_max);
+				}
+			}
+		}
+	}
+	if (all_x.empty()) return result;
+
+	// ── Time grid ────────────────────────────────────────────────────────────────────────────────────────────────────
+	// Exact time points when there are few distinct values (e.g. measurements at fixed percentages of the
+	// duration), equal-width bins otherwise. Values closer than a tiny tolerance are taken as equal, so that
+	// rounding in the alignment does not split a time point in two.
+	std::sort(all_x.begin(), all_x.end());
+	const double range = result.x_max - result.x_min;
+	const double tol = 1e-9 * std::max(1.0, std::abs(range));
+	std::vector<double> distinct;
+	for (double v : all_x)
+	{
+		if (distinct.empty() || v - distinct.back() > tol)
+			distinct.push_back(v);
+	}
+
+	std::vector<double> grid;
+	if (options.bins <= 0 && int(distinct.size()) <= options.max_exact_points)
+	{
+		grid = distinct;
+	}
+	else
+	{
+		result.binned = true;
+		int nbins = (options.bins > 0) ? options.bins : options.default_bins;
+		if (range <= 0) nbins = 1;
+		double width = (range > 0) ? range / nbins : 1.0;
+		for (int b = 0; b < nbins; b++)
+			grid.push_back(result.x_min + (b + 0.5) * width);
+	}
+	result.grid_size = int(grid.size());
+
+	auto grid_index = [&](double x) -> size_t {
+		if (!result.binned)
+		{
+			auto it = std::lower_bound(grid.begin(), grid.end(), x - tol);
+			return std::min(size_t(it - grid.begin()), grid.size() - 1);
+		}
+		if (range <= 0) return 0;
+		double t = (x - result.x_min) / range * double(grid.size());
+		return std::min(size_t(std::max(0.0, std::floor(t))), grid.size() - 1);
+	};
+
+	// ── Central value and interval, per cell ─────────────────────────────────────────────────────────────────────────
+	const double p = 0.5 + std::clamp(options.level, 0.0, 0.9999) / 2.0;
+	const size_t ng = grid.size();
+	for (size_t f = 0; f < size_t(nfacet); f++)
+	{
+		for (size_t g = 0; g < size_t(ngroup); g++)
+		{
+			auto &cell = result.cells[f][g];
+			// The values at each grid point: one per series (its average there), or one per row without series.
+			std::vector<std::vector<double>> values(ng);
+
+			for (auto &pts : points[f][g])
+			{
+				if (result.has_series)
+				{
+					// Average the series within each grid point first: one value per series and time point.
+					std::vector<double> s_sum(ng, 0.0);
+					std::vector<int> s_n(ng, 0);
+					for (auto &pt : pts)
+					{
+						size_t k = grid_index(pt.x);
+						s_sum[k] += pt.y;
+						s_n[k]++;
+					}
+					for (size_t k = 0; k < ng; k++)
+						if (s_n[k] > 0) values[k].push_back(s_sum[k] / s_n[k]);
+
+					TrajectoryTrace trace;
+					trace.x.reserve(pts.size());
+					trace.y.reserve(pts.size());
+					trace.rows.reserve(pts.size());
+					for (auto &pt : pts)
+					{
+						trace.x.push_back(pt.x);
+						trace.y.push_back(pt.y);
+						trace.rows.push_back(pt.row);
+					}
+					cell.traces.push_back(std::move(trace));
+				}
+				else
+				{
+					for (auto &pt : pts)
+						values[grid_index(pt.x)].push_back(pt.y);
+				}
+			}
+
+			cell.mean.resize(ng);
+			for (size_t k = 0; k < ng; k++)
+			{
+				auto &m = cell.mean[k];
+				auto &v = values[k];
+				m.x = grid[k];
+				m.n = int(v.size());
+				m.centre = m.sd = m.q1 = m.q3 = m.lower = m.upper = NaN;
+				if (v.empty()) continue;
+
+				std::sort(v.begin(), v.end());
+				double sum = 0;
+				for (double y : v) sum += y;
+				double mean = sum / double(v.size());
+				if (v.size() >= 2)
+				{
+					double ss = 0;
+					for (double y : v) ss += (y - mean) * (y - mean);
+					m.sd = std::sqrt(ss / double(v.size() - 1));
+				}
+				m.q1 = quantile(v, 0.25);
+				m.q3 = quantile(v, 0.75);
+
+				if (options.statistic == TrajectoryStatistic::Median)
+				{
+					m.centre = quantile(v, 0.5);
+					double lo, hi;
+					if (median_interval(v, options.level, lo, hi))
+					{
+						m.lower = lo;
+						m.upper = hi;
+					}
+				}
+				else
+				{
+					m.centre = mean;
+					if (v.size() >= 2)
+					{
+						boost::math::students_t dist(double(v.size() - 1));
+						double half = boost::math::quantile(dist, p) * m.sd / std::sqrt(double(v.size()));
+						m.lower = mean - half;
+						m.upper = mean + half;
+					}
+				}
+				extend(m.centre, result.mean_y_min, result.mean_y_max);
+				extend(m.lower, result.mean_y_min, result.mean_y_max);
+				extend(m.upper, result.mean_y_min, result.mean_y_max);
+			}
+		}
+	}
+
+	return result;
+}
+
+} // namespace phonometrica::eda

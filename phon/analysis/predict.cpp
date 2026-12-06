@@ -213,7 +213,10 @@ expand_row_variable(const DataTable &data, intptr_t row, intptr_t col,
 			out.error = String("non-numeric value");
 			return out;
 		}
-		out.numeric_value = x;
+		// The text validates the cell; the value is read at full precision (a concordance rounds its cells for
+		// display).
+		double exact = data.get_number(row, col);
+		out.numeric_value = std::isnan(exact) ? x : exact;
 		return out;
 	}
 
@@ -424,11 +427,13 @@ static bool smooth_included(const Model::SmoothResult &sm, const PredictOptions 
 }
 
 
-// Parse a numeric cell of newdata. Returns false (with row_error set) on an
-// empty or non-numeric cell; `what` names the predictor in the message.
-static bool parse_numeric_cell(const String &cell, double &value, String &row_error,
-                               const char *what)
+// Parse numeric cell (row, col) of newdata. Returns false (with row_error set) on an
+// empty or non-numeric cell; `what` names the predictor in the message. The text
+// validates the cell; the value is read at full precision with get_number().
+static bool parse_numeric_cell(const DataTable &data, intptr_t row, intptr_t col, double &value,
+                               String &row_error, const char *what)
 {
+	String cell = data.get_cell(row, col);
 	if (cell.empty()) {
 		row_error = String::format("missing value (%s)", what);
 		return false;
@@ -449,6 +454,8 @@ static bool parse_numeric_cell(const String &cell, double &value, String &row_er
 		row_error = String::format("non-numeric value (%s)", what);
 		return false;
 	}
+	double exact = data.get_number(row, col);
+	if (!std::isnan(exact)) value = exact;
 	return true;
 }
 
@@ -522,7 +529,7 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 			{
 				intptr_t zcol;
 				if (!column_of(sm.by, zcol)) return false;
-				if (!parse_numeric_cell(newdata.get_cell(row, zcol), value, row_error,
+				if (!parse_numeric_cell(newdata, row, zcol, value, row_error,
 				                        "random-slope covariate"))
 					return false;
 			}
@@ -579,7 +586,7 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 			intptr_t xcol;
 			if (!column_of(cov[c], xcol)) return false;
 			double xv = 0;
-			if (!parse_numeric_cell(newdata.get_cell(row, xcol), xv, row_error, "smooth predictor"))
+			if (!parse_numeric_cell(newdata, row, xcol, xv, row_error, "smooth predictor"))
 				return false;
 			x_new.push_back({ xv });
 		}

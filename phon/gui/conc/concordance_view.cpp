@@ -1946,18 +1946,9 @@ void ConcordanceView::onTransformColumn(int section)
 	// Collect sample values for the preview (first 8 rows).
 	QVector<double> samples;
 	intptr_t sample_count = std::min(nrows, (intptr_t)8);
+	// Values as stored (get_number()), not rounded to the display precision.
 	for (intptr_t i = 0; i < sample_count; i++)
-	{
-		auto cell = m_conc->get_cell(i, col);
-		if (cell.empty() || cell == "nan") {
-			samples.append(std::numeric_limits<double>::quiet_NaN());
-		}
-		else {
-			bool ok;
-			double v = cell.to_float(&ok);
-			samples.append(ok ? v : std::numeric_limits<double>::quiet_NaN());
-		}
-	}
+		samples.append(m_conc->get_number(i, col));
 
 	TransformDialog dlg(col_name, samples, this);
 	if (dlg.exec() != QDialog::Accepted) return;
@@ -1975,17 +1966,8 @@ void ConcordanceView::onTransformColumn(int section)
 
 		for (intptr_t i = 0; i < nrows; i++)
 		{
-			auto cell = m_conc->get_cell(i, col);
-			double val;
-
-			if (cell.empty() || cell == "nan") {
-				val = std::numeric_limits<double>::quiet_NaN();
-			}
-			else {
-				bool ok;
-				val = cell.to_float(&ok);
-				if (!ok) val = std::numeric_limits<double>::quiet_NaN();
-			}
+			// The value as stored, not rounded to the display precision.
+			double val = m_conc->get_number(i, col);
 
 			result[i] = engine.evaluate(val);
 			if (std::isnan(result[i]) && !std::isnan(val))
@@ -2621,20 +2603,11 @@ void ConcordanceView::onAddMetricColumn()
 			}
 		}
 
-		// Helper: extract a numeric column by parsing cells.
+		// Helper: extract a numeric column, as stored (not rounded to the display precision).
 		auto extract_column = [&](int col) -> std::vector<double> {
 			std::vector<double> vals(nrows);
-			for (intptr_t i = 0; i < nrows; i++) {
-				auto cell = m_conc->get_cell(i, col);
-				if (cell.empty() || cell == "nan") {
-					vals[i] = std::nan("");
-				}
-				else {
-					bool ok;
-					double v = cell.to_float(&ok);
-					vals[i] = ok ? v : std::nan("");
-				}
-			}
+			for (intptr_t i = 0; i < nrows; i++)
+				vals[i] = m_conc->get_number(i, col);
 			return vals;
 		};
 
@@ -2881,20 +2854,11 @@ void ConcordanceView::onNormalizeVowels()
 		auto formant_cols = dlg.selectedFormantColumns();
 		int spk_col = dlg.speakerColumn();
 
-		// Helper: extract a numeric column by parsing cells.
+		// Helper: extract a numeric column, as stored (not rounded to the display precision).
 		auto extract_numeric = [&](int col) -> std::vector<double> {
 			std::vector<double> vals(nrows);
-			for (intptr_t i = 0; i < nrows; i++) {
-				auto cell = m_conc->get_cell(i, col);
-				if (cell.empty() || cell == "nan") {
-					vals[i] = std::nan("");
-				}
-				else {
-					bool ok;
-					double v = cell.to_float(&ok);
-					vals[i] = ok ? v : std::nan("");
-				}
-			}
+			for (intptr_t i = 0; i < nrows; i++)
+				vals[i] = m_conc->get_number(i, col);
 			return vals;
 		};
 

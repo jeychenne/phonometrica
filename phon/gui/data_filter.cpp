@@ -19,9 +19,25 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <cmath>
 #include <phon/gui/data_filter.hpp>
+#include <phon/gui/data_table_display.hpp>
 
 namespace phonometrica {
+
+// The cell at `index` as a number: NumberRole (the value as stored) when the source model gives it, since a
+// concordance's text is rounded to the display precision; otherwise `text` parsed. `ok` is false if it is not a number.
+static double cell_number(const QAbstractItemModel *model, const QModelIndex &index, const QString &text, bool *ok)
+{
+	QVariant number = model->data(index, NumberRole);
+	if (number.isValid())
+	{
+		double d = number.toDouble();
+		*ok = !std::isnan(d);
+		return d;
+	}
+	return text.toDouble(ok);
+}
 
 // ─── FilterRule ─────────────────────────────────────────────────────
 
@@ -237,10 +253,10 @@ bool DataFilterProxyModel::lessThan(const QModelIndex &left, const QModelIndex &
 	auto left_data = sourceModel()->data(left, Qt::EditRole).toString();
 	auto right_data = sourceModel()->data(right, Qt::EditRole).toString();
 
-	// Try numeric comparison first.
+	// Try numeric comparison first, on the numbers as stored.
 	bool left_ok, right_ok;
-	double lv = left_data.toDouble(&left_ok);
-	double rv = right_data.toDouble(&right_ok);
+	double lv = cell_number(sourceModel(), left, left_data, &left_ok);
+	double rv = cell_number(sourceModel(), right, right_data, &right_ok);
 
 	if (left_ok && right_ok) {
 		return lv < rv;
@@ -261,7 +277,8 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 		return true;
 
 	auto idx = sourceModel()->index(sourceRow, rule.column);
-	// The stored value (EditRole), not the displayed one, which may be rounded.
+	// The stored value (EditRole), not the displayed one, which may be rounded. Numbers are compared as stored
+	// (cell_number()).
 	auto cell = sourceModel()->data(idx, Qt::EditRole).toString();
 
 	switch (rule.op)
@@ -271,7 +288,7 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 		// Try numeric comparison if the rule value parsed OK.
 		if (rule.numeric_valid) {
 			bool ok;
-			double cv = cell.toDouble(&ok);
+			double cv = cell_number(sourceModel(), idx, cell, &ok);
 			if (ok) return cv == rule.numeric_value;
 		}
 		return cell.compare(rule.value, Qt::CaseInsensitive) == 0;
@@ -280,7 +297,7 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 	{
 		if (rule.numeric_valid) {
 			bool ok;
-			double cv = cell.toDouble(&ok);
+			double cv = cell_number(sourceModel(), idx, cell, &ok);
 			if (ok) return cv != rule.numeric_value;
 		}
 		return cell.compare(rule.value, Qt::CaseInsensitive) != 0;
@@ -288,25 +305,25 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 	case FilterOp::Lt:
 	{
 		bool ok;
-		double cv = cell.toDouble(&ok);
+		double cv = cell_number(sourceModel(), idx, cell, &ok);
 		return ok && cv < rule.numeric_value;
 	}
 	case FilterOp::Le:
 	{
 		bool ok;
-		double cv = cell.toDouble(&ok);
+		double cv = cell_number(sourceModel(), idx, cell, &ok);
 		return ok && cv <= rule.numeric_value;
 	}
 	case FilterOp::Gt:
 	{
 		bool ok;
-		double cv = cell.toDouble(&ok);
+		double cv = cell_number(sourceModel(), idx, cell, &ok);
 		return ok && cv > rule.numeric_value;
 	}
 	case FilterOp::Ge:
 	{
 		bool ok;
-		double cv = cell.toDouble(&ok);
+		double cv = cell_number(sourceModel(), idx, cell, &ok);
 		return ok && cv >= rule.numeric_value;
 	}
 	case FilterOp::Contains:

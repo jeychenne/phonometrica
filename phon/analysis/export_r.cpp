@@ -97,6 +97,16 @@ bool parse_cell(const String &cell, double *out)
 	return true;
 }
 
+// Read cell (r, col) as fitting.cpp does: at full precision (get_number(), not the display text of a concordance),
+// finite only.
+bool read_number(const DataTable &data, intptr_t r, intptr_t col, double *out)
+{
+	double v = data.get_number(r, col);
+	if (!std::isfinite(v)) return false;
+	*out = v;
+	return true;
+}
+
 // Locale-independent, shortest round-trip representation. The GUI runs
 // under the user's locale (setlocale(LC_ALL, "") on Unix), so printf-style
 // formatting would write "1,5" under a French locale.
@@ -741,7 +751,7 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 				double got;
 				if (!model.response_levels.empty())
 					got = (str(cell) == resp.levels[1]) ? 1.0 : 0.0;
-				else if (!parse_cell(cell, &got))
+				else if (!read_number(data, rows[i], resp.col, &got))
 					got = std::nan("");
 				if (!(std::abs(got - expected) <= 1e-9 * std::max(1.0, std::abs(expected))))
 					fail("The response values in the data differ from those the model was fitted on." +
@@ -1127,7 +1137,7 @@ std::string make_data_csv(const Export &ex, const DataTable &data)
 			else
 			{
 				double x;
-				out += parse_cell(cell, &x) ? fmt_num(x) : "NA";
+				out += read_number(data, r, c.col, &x) ? fmt_num(x) : "NA";
 			}
 		}
 		out += '\n';

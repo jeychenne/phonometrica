@@ -89,16 +89,12 @@ static intptr_t find_column(const DataTable &data, const String &name)
 // Type detection
 // =====================================================================
 
-// Try to parse a cell as a double. Returns true if successful, with value in *out.
-// Empty strings and "nan" are treated as missing (returns false).
-static bool try_parse_double(const String &cell, double *out)
+// Read cell (row, col) as a finite double into *out. Returns false if the cell is missing or not numeric. Numbers are
+// read with get_number(), at the precision the table stores them: a concordance's cells are rounded for display.
+static bool try_get_number(const DataTable &data, intptr_t row, intptr_t col, double *out)
 {
-	if (cell.empty()) return false;
-	if (cell == "nan" || cell == "NaN" || cell == "NA") return false;
-
-	bool ok = false;
-	double val = cell.to_float(&ok);
-	if (ok && std::isfinite(val))
+	double val = data.get_number(row, col);
+	if (std::isfinite(val))
 	{
 		*out = val;
 		return true;
@@ -170,7 +166,7 @@ static std::vector<double> extract_numeric(const DataTable &data, intptr_t col,
 	for (intptr_t row : rows)
 	{
 		double val = 0;
-		try_parse_double(data.get_cell(row, col), &val);
+		try_get_number(data, row, col, &val);
 		values.push_back(val);
 	}
 	return values;
@@ -1046,9 +1042,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		{
 			String id = data.get_cell(r, ar_series_col);
 			auto it = series_rank.emplace(std::string(id.data(), id.size()), (intptr_t) series_rank.size()).first;
-			bool ok = false;
-			double t = data.get_cell(r, ar_time_col).to_float(&ok);
-			if (!ok || !std::isfinite(t)) {
+			double t = data.get_number(r, ar_time_col);
+			if (!std::isfinite(t)) {
 				throw error("AR(1) time column '%' must be numeric (row %)", ar->time, r + 1);
 			}
 			keys[r] = {it->second, t};
@@ -1125,7 +1120,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		}
 		off = Array<double>(dm.nobs, 0.0);
 		for (intptr_t i = 0; i < dm.nobs; i++)
-			off[i] = data.get_cell(rows[i], off_col).to_float();
+			off[i] = data.get_number(rows[i], off_col);
 	}
 
 	// ── Build smooth bases and augment design matrix ──────────────
@@ -1225,7 +1220,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 					}
 					slope_values.reserve(rows.size());
 					for (intptr_t row : rows) {
-						slope_values.push_back(data.get_cell(row, by_col).to_float());
+						slope_values.push_back(data.get_number(row, by_col));
 					}
 				}
 
@@ -1705,7 +1700,7 @@ static void scale_default_priors(PriorSpec &priors,
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double v = 0;
-		if (!try_parse_double(data.get_cell(i, resp_col), &v))
+		if (!try_get_number(data, i, resp_col, &v))
 			continue;
 
 		double lv = v;
@@ -2037,7 +2032,7 @@ static void check_prior_scale_mismatch(Model &model,
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double v = 0;
-		if (!try_parse_double(data.get_cell(i, resp_col), &v)) continue;
+		if (!try_get_number(data, i, resp_col, &v)) continue;
 		sum += v;
 		sum2 += v * v;
 		count++;

@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_CONCORDANCE_HPP
 #define PHONOMETRICA_CONCORDANCE_HPP
 
+#include <limits>
 #include <map>
 #include <vector>
 #include <phon/application/data_table.hpp>
@@ -102,6 +103,14 @@ public:
 	String get_header(intptr_t j) const override;
 
 	String get_cell(intptr_t i, intptr_t j) const override;
+
+	/// Numeric cells (times, durations, measurements and the values computed from them, numeric aux columns) are
+	/// returned as stored, not rounded to the display precision of get_cell().
+	double get_number(intptr_t i, intptr_t j) const override;
+
+	/// Numbers are written in full, like a dataset's ("%.15g", integers without decimals), not rounded to the
+	/// display precision.
+	String csv_cell(intptr_t i, intptr_t j) const override;
 
 	void set_cell(intptr_t i, intptr_t j, const String &value) override;
 
@@ -592,8 +601,20 @@ protected:
 	/// Unit of a measurement column from its default header and the query's metadata.
 	String measurement_unit(const String &header) const;
 
+	/// A cell read as a number: filled by cell_value() when the cell holds one.
+	struct NumericCell
+	{
+		bool numeric = false;
+		double value = std::numeric_limits<double>::quiet_NaN();
+	};
+
 	/// Return the display value for the k-th display sub-column (0-based) of aux column c, at row mi (0-based).
-	String aux_display_value(intptr_t c, intptr_t mi, intptr_t k) const;
+	/// With `num`, numeric sub-columns fill it with the unformatted value instead (see cell_value()).
+	String aux_display_value(intptr_t c, intptr_t mi, intptr_t k, NumericCell *num = nullptr) const;
+
+	/// Shared by get_cell() and get_number(). With `num`, a cell that holds a number sets num->numeric and
+	/// num->value (unformatted) and returns an empty string; other cells are returned as text.
+	String cell_value(intptr_t i, intptr_t j, NumericCell *num) const;
 
 	Array<AutoMatch> m_matches;
 

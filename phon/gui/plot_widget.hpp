@@ -29,6 +29,7 @@
 #include <vector>
 #include <QWidget>
 #include <QPixmap>
+#include <QPolygonF>
 
 namespace phonometrica {
 
@@ -239,12 +240,27 @@ public:
 	///
 	/// curve.label is shown in a top-right legend; if all curves have empty
 	/// labels, no legend is drawn (single-curve case).
+	///
+	/// traces (numeric focal only) are individual tracks drawn behind the
+	/// curve as thin translucent lines in the curve's colour, e.g. the f0 or
+	/// formant track of each token in the Trajectory plot of the Explore tab.
+	/// fit may then be empty or all NaN to show the tracks alone. When a
+	/// trace has source rows (aligned with x/y), the whole track is a click
+	/// target: hovering it highlights it and shows its label as a tooltip,
+	/// and clicking it emits pointClicked with the row of the nearest point.
+	struct EffectsTrace {
+		std::vector<double> x;
+		std::vector<double> y;
+		std::vector<intptr_t> source_rows;
+		QString label;
+	};
 	struct EffectsCurve {
 		QString label;
 		std::vector<double> x;
 		std::vector<double> fit;
 		std::vector<double> ci_lower;
 		std::vector<double> ci_upper;
+		std::vector<EffectsTrace> traces;
 	};
 	void setEffectsPlotData(std::vector<EffectsCurve> curves,
 	                        const QString &x_label, const QString &y_label,
@@ -253,6 +269,14 @@ public:
 	                        std::vector<QString> level_labels = {},
 	                        bool show_ci = true,
 	                        bool show_legend = true);
+
+	/// Draw the lines of an effects plot with a numeric focal (curves, their
+	/// ribbons and their traces) as smooth curves rather than straight
+	/// segments. The interpolation is shape-preserving (monotone piecewise
+	/// cubic Hermite, as R's splinefun(method = "monoH.FC")): it goes through
+	/// every point and never overshoots, so peaks and valleys stay at the
+	/// data points. Off by default; kept until changed.
+	void setSmoothCurves(bool smooth);
 
 	/// Surface plot: a prediction over a grid of two numeric predictors, drawn
 	/// as a filled colour map (viridis) with contour lines and a colour bar.
@@ -819,6 +843,24 @@ private:
 	// call setCursor() on transitions, not on every mouseMove. Also keeps
 	// non-pickable plots (Diagnostics, Effects) from churning the cursor.
 	bool m_hover_on_target = false;
+
+	// Tracks of an effects plot (see EffectsTrace) as drawn on screen, for
+	// hovering and clicking. Populated with the hit targets, in rebuildCache.
+	struct TrackHit
+	{
+		QPolygonF line;                // the drawn line, in widget pixels
+		QRectF bounds;                 // line's bounding box, for a quick test
+		std::vector<QPointF> points;   // the data points, with their rows
+		std::vector<intptr_t> rows;
+		QColor color;
+		QString label;
+	};
+	std::vector<TrackHit> m_track_hits;
+	int m_hover_track = -1;   // index in m_track_hits of the highlighted track
+	int findTrack(const QPointF &pos) const;
+	void setHoverTrack(int index, const QPoint &global_pos);
+
+	bool m_eff_smooth = false;
 };
 
 } // namespace phonometrica

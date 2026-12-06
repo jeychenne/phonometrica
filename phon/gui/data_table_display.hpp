@@ -45,6 +45,11 @@ struct ColumnOrigin;
 // Header data role that gives how a column was computed (a QString such as "log(Duration)", empty if it was not).
 constexpr int ColumnOriginRole = Qt::UserRole + 42;
 
+// Cell data role that gives the cell as a number (a double, NaN if the cell is missing or not numeric), at the
+// precision the table stores it (DataTable::get_number()). A concordance's text, even in Qt::EditRole, is rounded to
+// the display precision: filtering, sorting and statistics compare numbers through this role.
+constexpr int NumberRole = Qt::UserRole + 43;
+
 // The formula of a computed column, with its source column in place of x: "log(Duration)".
 QString originText(const ColumnOrigin &origin);
 

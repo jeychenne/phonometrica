@@ -1733,6 +1733,7 @@ void AnalysisView::setupUi()
 	m_eda_plot_type_combo->addItem(tr("Formant chart"), (int)EdaPlotType::FormantChart);
 	m_eda_plot_type_combo->addItem(tr("Heatmap"),       (int)EdaPlotType::Heatmap);
 	m_eda_plot_type_combo->addItem(tr("Proportion"),    (int)EdaPlotType::Proportion);
+	m_eda_plot_type_combo->addItem(tr("Trajectory"),    (int)EdaPlotType::Trajectory);
 	m_eda_plot_type_combo->setToolTip(tr("Choose a plot type. \"Auto\" picks one "
 	                                      "based on the variables you select."));
 	eda_vars->addWidget(m_eda_plot_type_combo);
@@ -1749,6 +1750,17 @@ void AnalysisView::setupUi()
 	m_eda_y_combo = new QComboBox;
 	m_eda_y_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_y_combo);
+
+	// ── Trajectory: the column identifying each track ──
+	m_eda_series_label = new QLabel(tr("Series"));
+	m_eda_series_label->setVisible(false);
+	eda_vars->addWidget(m_eda_series_label);
+	m_eda_series_combo = new QComboBox;
+	m_eda_series_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_series_combo->setToolTip(tr("Column identifying each track (e.g. a token id): the rows sharing a value form "
+	                                  "one track. By default, each match of a concordance in long layout is a track."));
+	m_eda_series_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_series_combo);
 
 	// ── Grouped scatter / formant chart controls ──
 	m_eda_group_label = new QLabel(tr("Group"));
@@ -1808,7 +1820,7 @@ void AnalysisView::setupUi()
 	// the hint at a fixed character count instead; the combos stay
 	// Expanding, so they still grow to fill width when space allows, and
 	// the QScrollArea below absorbs any overflow at narrow widths.
-	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo,
+	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_series_combo,
 	                     m_eda_group_combo, m_eda_pool_combo, m_eda_style_combo,
 	                     m_eda_label_combo, m_eda_facet_combo})
 	{
@@ -1817,7 +1829,8 @@ void AnalysisView::setupUi()
 	}
 
 	// The labels of the choices, in the secondary text colour (as in the other tabs' strips).
-	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_group_label,
+	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_series_label,
+	                      m_eda_group_label,
 	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_facet_label})
 		Theme::setTone(label, TextTone::Hint);
 
@@ -1833,6 +1846,40 @@ void AnalysisView::setupUi()
 	m_bins_spin->setSpecialValueText(tr("Auto"));
 	m_bins_spin->setToolTip(tr("Number of histogram bins (0 = automatic)"));
 	eda_options->addWidget(m_bins_spin);
+	m_eda_align_label = new QLabel(tr("Align"));
+	m_eda_align_label->setVisible(false);
+	eda_options->addWidget(m_eda_align_label);
+	m_eda_align_combo = new QComboBox;
+	m_eda_align_combo->addItem(tr("As is"), (int) eda::TimeAlignment::AsIs);
+	m_eda_align_combo->addItem(tr("From onset"), (int) eda::TimeAlignment::FromOnset);
+	m_eda_align_combo->addItem(tr("Normalized"), (int) eda::TimeAlignment::Normalized);
+	m_eda_align_combo->setToolTip(tr("How the time of each track is aligned: as it is, as the time since the track's "
+	                                 "first point, or rescaled from 0 to 1 within the track"));
+	m_eda_align_combo->setVisible(false);
+	eda_options->addWidget(m_eda_align_combo);
+	m_eda_tracks_check = new QCheckBox(tr("Tracks"));
+	m_eda_tracks_check->setChecked(true);
+	m_eda_tracks_check->setToolTip(tr("Draw each track as a thin line. Click a track to open its source."));
+	m_eda_tracks_check->setVisible(false);
+	eda_options->addWidget(m_eda_tracks_check);
+	m_eda_smooth_check = new QCheckBox(tr("Smooth"));
+	m_eda_smooth_check->setChecked(true);
+	m_eda_smooth_check->setToolTip(tr("Draw the tracks and the mean as smooth curves through the measured points "
+	                                  "rather than straight segments. The curves never overshoot: their peaks and "
+	                                  "valleys are at measured points."));
+	m_eda_smooth_check->setVisible(false);
+	eda_options->addWidget(m_eda_smooth_check);
+	m_eda_centre_label = new QLabel(tr("Line"));
+	m_eda_centre_label->setVisible(false);
+	eda_options->addWidget(m_eda_centre_label);
+	m_eda_centre_combo = new QComboBox;
+	m_eda_centre_combo->addItem(tr("Mean"), QStringLiteral("mean"));
+	m_eda_centre_combo->addItem(tr("Median"), QStringLiteral("median"));
+	m_eda_centre_combo->addItem(tr("None"), QString());
+	m_eda_centre_combo->setToolTip(tr("The central track of each group, with its 95% confidence interval. The median "
+	                                  "is robust to tracking errors, such as pitch halving or doubling."));
+	m_eda_centre_combo->setVisible(false);
+	eda_options->addWidget(m_eda_centre_combo);
 	m_eda_regline_check = new QCheckBox(tr("Regression line"));
 	m_eda_regline_check->setToolTip(tr("Overlay an OLS regression line on the scatter plot. "
 	                                    "With grouping, draws one line per group, clipped to "
@@ -1884,6 +1931,8 @@ void AnalysisView::setupUi()
 	eda_options->addStretch();
 	Theme::setTone(m_bins_label, TextTone::Hint);
 	Theme::setTone(m_eda_bw_label, TextTone::Hint);
+	Theme::setTone(m_eda_align_label, TextTone::Hint);
+	Theme::setTone(m_eda_centre_label, TextTone::Hint);
 
 	auto *eda_controls_layout = new QVBoxLayout;
 	eda_controls_layout->setContentsMargins(12, 8, 12, 8);
@@ -2084,6 +2133,11 @@ void AnalysisView::setupUi()
 	connect(m_eda_style_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_label_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_facet_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_series_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_align_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_tracks_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_smooth_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_centre_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	// Plot type uses its own slot so we can apply per-type defaults (Mean /
 	// Ellipse / Density / Regline) once at the moment of change, before
 	// triggering the redraw. onEdaChanged is invoked at the end of that slot.
@@ -2174,6 +2228,7 @@ void AnalysisView::populateColumns()
 	m_eda_style_combo->clear();
 	m_eda_label_combo->clear();
 	m_eda_facet_combo->clear();
+	m_eda_series_combo->clear();
 	m_eda_x_combo->addItem(tr("(None)"));
 	m_eda_y_combo->addItem(tr("(None)"));
 	m_eda_group_combo->addItem(tr("(None)"));
@@ -2181,6 +2236,10 @@ void AnalysisView::populateColumns()
 	m_eda_style_combo->addItem(tr("(None)"));
 	m_eda_label_combo->addItem(tr("(None)"));
 	m_eda_facet_combo->addItem(tr("(None)"));
+	// A concordance in long layout knows which match each row belongs to: one track per match.
+	bool by_match = m_analysis->has_source() && m_analysis->data()->row_count() > 0
+	                && m_analysis->data()->row_series(0) >= 0;
+	m_eda_series_combo->addItem(by_match ? tr("(each match)") : tr("(None)"));
 
 	if (!m_analysis->has_source()) return;
 
@@ -2222,6 +2281,7 @@ void AnalysisView::populateColumns()
 		m_eda_style_combo->addItem(qname);
 		m_eda_label_combo->addItem(qname);
 		m_eda_facet_combo->addItem(qname);
+		m_eda_series_combo->addItem(qname);
 	}
 
 	// The count beside the heading, and the filter when there are many columns.
@@ -5197,6 +5257,7 @@ void AnalysisView::onEdaPlotTypeChanged()
 		reset(m_eda_style_combo);
 		reset(m_eda_label_combo);
 		reset(m_eda_facet_combo);
+		reset(m_eda_series_combo);
 
 		// Drop any user customizations — the title/labels/ranges were tied
 		// to the previous plot and no longer fit. The user can re-open the
@@ -5226,8 +5287,8 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	// other type uses the neutral labels. Always reset back to X/Y when
 	// leaving Formant chart so the labels don't get stuck.
 	if (m_eda_x_slot_label) {
-		m_eda_x_slot_label->setText(type == EdaPlotType::FormantChart
-		                            ? tr("F2") : tr("X"));
+		m_eda_x_slot_label->setText(type == EdaPlotType::FormantChart ? tr("F2")
+		                            : type == EdaPlotType::Trajectory ? tr("Time") : tr("X"));
 	}
 	if (m_eda_y_slot_label) {
 		m_eda_y_slot_label->setText(type == EdaPlotType::FormantChart
@@ -5288,6 +5349,27 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
+		break;
+	case EdaPlotType::Trajectory:
+		// Tracks and their mean are both on: the tracks show the spread and
+		// spot bad measurements, the mean the overall shape. The time axis
+		// defaults to the normalized time of a concordance in long layout.
+		guard(m_eda_density_check, false);
+		guard(m_eda_regline_check, false);
+		guard(m_eda_mean_check, false);
+		guard(m_eda_ellipse_check, false);
+		guard(m_eda_formant_check, false);
+		guard(m_eda_tracks_check, true);
+		if (m_eda_x_combo && m_eda_x_combo->currentIndex() <= 0)
+		{
+			int i = m_eda_x_combo->findText(QStringLiteral("Time (normalized)"));
+			if (i > 0)
+			{
+				m_eda_x_combo->blockSignals(true);
+				m_eda_x_combo->setCurrentIndex(i);
+				m_eda_x_combo->blockSignals(false);
+			}
+		}
 		break;
 	case EdaPlotType::Auto:
 		// Auto preserves whatever state the user had: the existing
@@ -5899,9 +5981,8 @@ bool AnalysisView::isColumnBinary(const String &col_name) const
 	{
 		auto val = dt->get_cell(r, col);
 		if (val.empty() || val == "nan" || val == "NaN" || val == "NA") continue;
-		bool ok;
-		double d = val.to_float(&ok);
-		if (!ok || (d != 0.0 && d != 1.0)) return false;
+		double d = dt->get_number(r, col);   // as stored: a concordance rounds its cells for display
+		if (std::isnan(d) || (d != 0.0 && d != 1.0)) return false;
 		any = true;
 	}
 	return any;
@@ -5946,6 +6027,97 @@ void AnalysisView::edaNumericTypes(EdaPlotType ptype, const String &x_name, bool
 	}
 	if (x_numeric && x_cat_slot && isColumnBinary(x_name)) x_numeric = false;
 	if (y_numeric && y_cat_slot && isColumnBinary(y_name)) y_numeric = false;
+}
+
+AnalysisView::EdaTrajectoryData AnalysisView::computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
+                                                                     const std::function<double(intptr_t)> &yn,
+                                                                     intptr_t g_col, intptr_t f_col) const
+{
+	EdaTrajectoryData out;
+	const DataTable *dt = m_analysis->data();
+	const intptr_t nr = dt->row_count();
+	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
+
+	eda::TrajectoryInput in;
+	in.x.resize(size_t(nr));
+	in.y.resize(size_t(nr));
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		in.x[size_t(r)] = xn(r);
+		in.y[size_t(r)] = yn(r);
+	}
+
+	// Levels of a categorical column in first-seen order; rows without a value get -1 and are left out.
+	auto levels = [&](intptr_t col, std::vector<int> &index, std::vector<QString> &labels) {
+		std::map<QString, int> seen;
+		index.assign(size_t(nr), -1);
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			String cell = dt->get_cell(r, col);
+			if (cell.empty()) continue;
+			auto q = qstr(cell);
+			auto it = seen.find(q);
+			if (it == seen.end()) {
+				it = seen.emplace(q, (int) labels.size()).first;
+				labels.push_back(q);
+			}
+			index[size_t(r)] = it->second;
+		}
+	};
+	if (g_col >= 0) {
+		levels(g_col, in.group, out.group_levels);
+		in.group_count = (int) out.group_levels.size();
+	}
+	if (f_col >= 0) {
+		levels(f_col, in.facet, out.facet_levels);
+		in.facet_count = (int) out.facet_levels.size();
+	}
+
+	// Series: a column chosen by the user (each distinct value is a track), or else the matches of a concordance
+	// in long layout. Without either, there are no tracks.
+	intptr_t s_col = -1;
+	if (m_eda_series_combo->currentIndex() > 0)
+		s_col = dt->find_column(String(m_eda_series_combo->currentText().toUtf8().constData()));
+	if (s_col >= 0)
+	{
+		std::map<QString, intptr_t> ids;
+		in.series.resize(size_t(nr));
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			// Rows without a series value share one id, as a track of their own.
+			auto q = qstr(dt->get_cell(r, s_col));
+			in.series[size_t(r)] = ids.emplace(q, (intptr_t) ids.size()).first->second;
+		}
+	}
+	else if (nr > 0 && dt->row_series(0) >= 0)
+	{
+		in.series.resize(size_t(nr));
+		for (intptr_t r = 0; r < nr; r++)
+			in.series[size_t(r)] = dt->row_series(r);
+	}
+
+	eda::TrajectoryOptions opt;
+	opt.alignment = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
+	opt.bins = m_bins_spin->value();
+	if (m_eda_centre_combo->currentData().toString() == QLatin1String("median"))
+		opt.statistic = eda::TrajectoryStatistic::Median;
+	out.result = eda::compute_trajectories(in, opt);
+	return out;
+}
+
+QString AnalysisView::edaTrajectoryTimeLabel(const QString &x_name) const
+{
+	auto alignment = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
+	if (!m_eda_align_combo->isEnabled() || alignment == eda::TimeAlignment::AsIs)
+		return x_name;   // the unit, if any, is added with the other axis labels
+	if (alignment == eda::TimeAlignment::Normalized)
+		return tr("Normalized time");
+	// Time since onset keeps the column's unit.
+	const DataTable *dt = m_analysis->data();
+	intptr_t j = dt ? dt->find_column(String(x_name.toUtf8().constData())) : -1;
+	String unit = (j >= 0) ? dt->get_unit(j) : String();
+	QString label = tr("%1 from onset").arg(x_name);
+	return unit.empty() ? label : withUnit(label, QString::fromUtf8(unit.data(), (int) unit.size()));
 }
 
 // =====================================================================
@@ -6110,6 +6282,14 @@ void AnalysisView::updateEdaPlot()
 		m_eda_ellipse_check->setVisible(false);
 		m_eda_ellipse_spin->setVisible(false);
 		m_eda_formant_check->setVisible(false);
+		m_eda_series_label->setVisible(false);
+		m_eda_series_combo->setVisible(false);
+		m_eda_align_label->setVisible(false);
+		m_eda_align_combo->setVisible(false);
+		m_eda_tracks_check->setVisible(false);
+		m_eda_smooth_check->setVisible(false);
+		m_eda_centre_label->setVisible(false);
+		m_eda_centre_combo->setVisible(false);
 		// Plot-type combo stays visible — user can keep picking. The hint
 		// label is cleared here because we have no useful diagnostic to
 		// show when X itself isn't selected.
@@ -6177,6 +6357,16 @@ void AnalysisView::updateEdaPlot()
 		                 : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
 	};
 
+	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
+	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric.
+	auto xn = [&](intptr_t r) -> double {
+		return x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col);
+	};
+	auto yn = [&](intptr_t r) -> double {
+		if (y_virtual) return DataTable::parse_numeric_cell(y_virtual_cells[r].view());
+		return (y_col >= 0) ? dt->get_number(r, y_col) : std::nan("");
+	};
+
 	// ── Plot-type + Kind dispatch ───────────────────────────────────
 	// `ptype` is the user's intent. "Auto" preserves the original
 	// data-driven inference bit-for-bit. Each explicit type maps to a
@@ -6192,7 +6382,7 @@ void AnalysisView::updateEdaPlot()
 	// Boxplot of a single numeric variable (X alone, or Y alone read as X):
 	// one box of X's values, with no categorical axis.
 	bool box_single = false;
-	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KUnsupported };
+	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KUnsupported };
 	Kind kind = KUnsupported;
 	QString hint;
 
@@ -6205,6 +6395,7 @@ void AnalysisView::updateEdaPlot()
 		case EdaPlotType::FormantChart: return tr("Formant chart");
 		case EdaPlotType::Heatmap:      return tr("Heatmap");
 		case EdaPlotType::Proportion:   return tr("Proportion");
+		case EdaPlotType::Trajectory:   return tr("Trajectory");
 		case EdaPlotType::Auto:         return tr("Auto");
 		}
 		return QString();
@@ -6264,6 +6455,12 @@ void AnalysisView::updateEdaPlot()
 			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
 			else if (!y_numeric) hint = tr("%1 needs a numeric Y (binary 0/1).").arg(type_label);
 			break;
+		case EdaPlotType::Trajectory:
+			kind = KTrajectory;
+			if (!has_y) hint = tr("%1 needs a numeric time and a numeric Y.").arg(type_label);
+			else if (!x_numeric) hint = tr("%1 needs a numeric time.").arg(type_label);
+			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
+			break;
 		case EdaPlotType::Auto:
 			break;
 		}
@@ -6318,8 +6515,29 @@ void AnalysisView::updateEdaPlot()
 	m_eda_group_combo->setVisible(show_group);
 	m_eda_facet_label->setVisible(show_facet);
 	m_eda_facet_combo->setVisible(show_facet);
-	m_bins_label->setVisible(kind == KHistogram);
-	m_bins_spin->setVisible(kind == KHistogram);
+	bool is_trajectory = (kind == KTrajectory);
+	m_bins_label->setVisible(kind == KHistogram || is_trajectory);
+	m_bins_spin->setVisible(kind == KHistogram || is_trajectory);
+	m_bins_spin->setToolTip(is_trajectory
+		? tr("Number of time bins over which the mean is computed (Auto: each distinct time value if there are "
+		     "at most 50 of them, as with measurements at fixed percentages of the duration, and 20 bins otherwise)")
+		: tr("Number of histogram bins (0 = automatic)"));
+	m_eda_series_label->setVisible(is_trajectory);
+	m_eda_series_combo->setVisible(is_trajectory);
+	{
+		// Tracks and alignment need series: a Series column, or the matches of a concordance in long layout.
+		bool has_series = m_eda_series_combo->currentIndex() > 0
+		                  || (m_analysis->has_source() && nr > 0 && dt->row_series(0) >= 0);
+		m_eda_align_label->setVisible(is_trajectory);
+		m_eda_align_combo->setVisible(is_trajectory);
+		m_eda_align_combo->setEnabled(has_series);
+		m_eda_tracks_check->setVisible(is_trajectory);
+		m_eda_tracks_check->setEnabled(has_series);
+		m_eda_smooth_check->setVisible(is_trajectory);
+		m_eda_centre_label->setVisible(is_trajectory);
+		m_eda_centre_combo->setVisible(is_trajectory);
+	}
+	m_eda_plot->setSmoothCurves(is_trajectory && m_eda_smooth_check->isChecked());
 	bool density_eligible = (kind == KHistogram);
 	m_eda_density_check->setVisible(density_eligible);
 	{
@@ -6339,8 +6557,7 @@ void AnalysisView::updateEdaPlot()
 	// — a global formant centroid + CI is meaningful, and applyEdaPlotType
 	// Defaults turned them on so the user must be able to see/toggle them.
 	m_eda_mean_check->setVisible(kind == KBoxPlot || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
-	m_eda_mean_check->setToolTip(kind == KBoxPlot
-		? tr("Mark the mean of each box with a red diamond")
+	m_eda_mean_check->setToolTip(kind == KBoxPlot ? tr("Mark the mean of each box with a red diamond")
 		: tr("Show the mean of each group"));
 	m_eda_ellipse_check->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
 	m_eda_ellipse_spin->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
@@ -6461,6 +6678,150 @@ void AnalysisView::updateEdaPlot()
 	};
 
 	// ====================================================================
+	// Trajectory — tracks over time (one per series) and the mean track of
+	// each group with its confidence ribbon, drawn as an effects plot with
+	// a numeric focal. Faceted: one panel per facet level, with shared axes
+	// and every group in every panel so the colours match.
+	// ====================================================================
+	if (kind == KTrajectory)
+	{
+		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
+		const auto &res = traj.result;
+		if (res.point_count == 0) {
+			setEdaHint(tr("No row has a numeric value for both %1 and %2.").arg(x_name_q, y_name_q));
+			m_eda_plot->clear();
+			return;
+		}
+		bool show_tracks = res.has_series && m_eda_tracks_check->isChecked();
+		bool show_mean = !m_eda_centre_combo->currentData().toString().isEmpty();
+		bool median = m_eda_centre_combo->currentData().toString() == QLatin1String("median");
+		if (!show_tracks && !show_mean) {
+			setEdaHint(res.has_series ? tr("Check Tracks or choose a Line to draw the trajectories.")
+			                          : tr("Choose a Line to draw the trajectories, or a Series to draw tracks."));
+			m_eda_plot->clear();
+			return;
+		}
+
+		// Tooltip of a track: its series (the Series value, or the file and start time of the match), then its group.
+		intptr_t s_col = (m_eda_series_combo->currentIndex() > 0)
+		                 ? dt->find_column(String(m_eda_series_combo->currentText().toUtf8().constData())) : -1;
+		intptr_t file_col = dt->find_column(String("File"));
+		intptr_t start_col = dt->find_column(String("Start time"));
+		auto cell_text = [&](intptr_t r, intptr_t j) {
+			String v = dt->get_cell(r, j);
+			return QString::fromUtf8(v.data(), (int) v.size());
+		};
+		auto track_label = [&](intptr_t r, size_t g) {
+			QStringList parts;
+			if (s_col >= 0)
+				parts << QStringLiteral("%1: %2").arg(m_eda_series_combo->currentText(), cell_text(r, s_col));
+			else if (file_col >= 0)
+			{
+				QString where = QFileInfo(cell_text(r, file_col)).fileName();
+				if (start_col >= 0)
+				{
+					String unit = dt->get_unit(start_col);
+					where += QStringLiteral(" @ ") + cell_text(r, start_col);
+					if (!unit.empty()) where += QStringLiteral(" ") + QString::fromUtf8(unit.data(), (int) unit.size());
+				}
+				parts << where;
+			}
+			if (g_col >= 0) parts << QStringLiteral("%1: %2").arg(group_name_q, traj.group_levels[g]);
+			return parts.join(QStringLiteral("\n"));
+		};
+
+		auto make_curves = [&](const std::vector<eda::TrajectoryCell> &groups) {
+			std::vector<PlotWidget::EffectsCurve> curves;
+			curves.reserve(groups.size());
+			for (size_t g = 0; g < groups.size(); g++)
+			{
+				PlotWidget::EffectsCurve curve;
+				if (g_col >= 0) curve.label = traj.group_levels[g];
+				if (show_mean)
+				{
+					for (auto &m : groups[g].mean)
+					{
+						curve.x.push_back(m.x);
+						curve.fit.push_back(m.centre);
+						curve.ci_lower.push_back(m.lower);
+						curve.ci_upper.push_back(m.upper);
+					}
+				}
+				if (show_tracks)
+				{
+					for (auto &t : groups[g].traces)
+						curve.traces.push_back({ t.x, t.y, t.rows, t.rows.empty() ? QString() : track_label(t.rows[0], g) });
+				}
+				curves.push_back(std::move(curve));
+			}
+			return curves;
+		};
+
+		QString x_label = edaTrajectoryTimeLabel(x_name_q);
+		QString title = y_name_q + QStringLiteral(" ~ ") + x_label;
+		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		QString caption;
+		if (show_mean)
+		{
+			if (median)
+				caption = res.has_series ? tr("Median over tracks with 95% confidence interval")
+				                         : tr("Median with 95% confidence interval");
+			else
+				caption = res.has_series ? tr("Mean over tracks with 95% confidence interval")
+				                         : tr("Mean with 95% confidence interval");
+			if (res.binned) caption += tr(", over %1 time bins").arg(res.grid_size);
+		}
+
+		if (f_col >= 0)
+		{
+			std::vector<PlotWidget::FacetCell> cells;
+			cells.reserve(res.cells.size());
+			for (size_t f = 0; f < res.cells.size(); f++)
+			{
+				PlotWidget::FacetCell cell;
+				cell.label = traj.facet_levels[f];
+				cell.eff_curves = make_curves(res.cells[f]);
+				cells.push_back(std::move(cell));
+			}
+			// Shared axes: the tracks' range when they are drawn, the mean and its interval otherwise.
+			double ylo = std::nan(""), yhi = std::nan("");
+			auto extend = [&](double lo, double hi) {
+				if (std::isnan(lo)) return;
+				ylo = std::isnan(ylo) ? lo : std::min(ylo, lo);
+				yhi = std::isnan(yhi) ? hi : std::max(yhi, hi);
+			};
+			if (show_tracks) extend(res.trace_y_min, res.trace_y_max);
+			if (show_mean) extend(res.mean_y_min, res.mean_y_max);
+			if (std::isnan(ylo)) { m_eda_plot->clear(); return; }
+			double xpad = std::max(res.x_max - res.x_min, 1e-9) * 0.04;
+			double ypad = std::max(yhi - ylo, 1e-9) * 0.08;
+			std::pair<double, double> x_range{ res.x_min - xpad, res.x_max + xpad };
+			std::pair<double, double> y_range{ ylo - ypad, yhi + ypad };
+			if (m_eda_customization.x_min && m_eda_customization.x_max)
+				x_range = { *m_eda_customization.x_min, *m_eda_customization.x_max };
+			if (m_eda_customization.y_min && m_eda_customization.y_max)
+				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
+
+			title += QStringLiteral(" | facet: ") + facet_name_q;
+			m_eda_plot->setFacetEffectsShared({}, g_col >= 0 ? traj.group_levels : std::vector<QString>{}, caption);
+			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
+			                            x_label, y_name_q, title, facet_name_q, x_range, y_range, true);
+			if (!m_eda_customization.title.isEmpty())
+				m_eda_plot->setTitle(m_eda_customization.title);
+			if (!m_eda_customization.x_label.isEmpty())
+				m_eda_plot->setXLabel(m_eda_customization.x_label);
+			if (!m_eda_customization.y_label.isEmpty())
+				m_eda_plot->setYLabel(m_eda_customization.y_label);
+			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
+			return;
+		}
+
+		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
+		m_eda_plot->setEffectsPlotData(make_curves(res.cells[0]), x_label, y_name_q, title, caption, {},
+		                                /*show_ci=*/show_mean, /*show_legend=*/g_col >= 0);
+	}
+
+	// ====================================================================
 	// Faceted dispatch — when Facet is active, partition rows by facet
 	// level, build a per-cell data structure, then ship the whole thing
 	// to PlotWidget::setFacetedData() which lays them out as small
@@ -6573,7 +6934,7 @@ void AnalysisView::updateEdaPlot()
 			{
 				auto vy = yc(r);
 				if (vy.empty()) continue;
-				bool ok; double d = vy.to_float(&ok);
+				double d = yn(r); bool ok = !std::isnan(d);
 				if (!ok || !std::isfinite(d)) continue;
 				if (n_unique == 0) { v0 = d; n_unique = 1; }
 				else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
@@ -6610,7 +6971,7 @@ void AnalysisView::updateEdaPlot()
 				for (intptr_t r : fp.second) {
 					auto vx = xc(r); auto vy = yc(r);
 					if (vx.empty() || vy.empty()) continue;
-					bool ok; double d = vy.to_float(&ok);
+					double d = yn(r); bool ok = !std::isnan(d);
 					if (!ok || !std::isfinite(d)) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
 					ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
@@ -6654,7 +7015,7 @@ void AnalysisView::updateEdaPlot()
 				for (intptr_t r : fp.second) {
 					auto vx = xc(r); auto vy = yc(r);
 					if (vx.empty() || vy.empty()) continue;
-					bool ok; double d = vy.to_float(&ok);
+					double d = yn(r); bool ok = !std::isnan(d);
 					if (!ok || !std::isfinite(d)) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
 					auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
@@ -6754,7 +7115,7 @@ void AnalysisView::updateEdaPlot()
 					auto v = xc(r);
 					if (v.empty()) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					bool ok; double d = v.to_float(&ok);
+					double d = xn(r); bool ok = !std::isnan(d);
 					if (!ok || !std::isfinite(d)) continue;
 					all_vals.push_back(d);
 					if (g_col >= 0) {
@@ -6814,7 +7175,7 @@ void AnalysisView::updateEdaPlot()
 					auto v = xc(r);
 					if (v.empty()) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					bool ok; double d = v.to_float(&ok);
+					double d = xn(r); bool ok = !std::isnan(d);
 					if (!ok || !std::isfinite(d)) continue;
 					int bi = (int)((d - rlo) / rbw);
 					if (bi < 0) bi = 0;
@@ -6941,7 +7302,7 @@ void AnalysisView::updateEdaPlot()
 					auto vy = box_single ? xc(r) : yc(r);
 					if ((!box_single && vx.empty()) || vy.empty()) continue;
 					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					bool ok; double dy = vy.to_float(&ok);
+					double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
 					if (!ok || !std::isfinite(dy)) continue;
 					groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
 					vals.push_back(dy);
@@ -7020,8 +7381,8 @@ void AnalysisView::updateEdaPlot()
 						if (vx.empty() || vy.empty()) continue;
 						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
 						bool okx, oky;
-						double dx = vx.to_float(&okx);
-						double dy = vy.to_float(&oky);
+						double dx = xn(r); okx = !std::isnan(dx);
+						double dy = yn(r); oky = !std::isnan(dy);
 						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
 						cell.x.push_back(dx);
 						cell.y.push_back(dy);
@@ -7044,8 +7405,8 @@ void AnalysisView::updateEdaPlot()
 						if (vx.empty() || vy.empty() || vg.empty()) continue;
 						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
 						bool okx, oky;
-						double dx = vx.to_float(&okx);
-						double dy = vy.to_float(&oky);
+						double dx = xn(r); okx = !std::isnan(dx);
+						double dy = yn(r); oky = !std::isnan(dy);
 						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
 						xv.push_back(dx);
 						yv.push_back(dy);
@@ -7155,7 +7516,7 @@ void AnalysisView::updateEdaPlot()
 			auto v = xc(r);
 			if (v.empty()) continue;
 			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			bool ok; double d = v.to_float(&ok);
+			double d = xn(r); bool ok = !std::isnan(d);
 			if (!ok || !std::isfinite(d)) continue;
 			vals.push_back(d);
 			if (g_col >= 0) {
@@ -7283,7 +7644,7 @@ void AnalysisView::updateEdaPlot()
 			auto vy = box_single ? xc(r) : yc(r);
 			if ((!box_single && vx.empty()) || vy.empty()) continue;
 			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			bool ok; double dy = vy.to_float(&ok);
+			double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
 			if (!ok || !std::isfinite(dy)) continue;
 			groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
 			vals.push_back(dy);
@@ -7373,7 +7734,7 @@ void AnalysisView::updateEdaPlot()
 		{
 			auto vy = yc(r);
 			if (vy.empty()) continue;
-			bool ok; double d = vy.to_float(&ok);
+			double d = yn(r); bool ok = !std::isnan(d);
 			if (!ok || !std::isfinite(d)) continue;
 			if (n_unique == 0) { v0 = d; n_unique = 1; }
 			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
@@ -7422,7 +7783,7 @@ void AnalysisView::updateEdaPlot()
 			auto vx = xc(r);
 			auto vy = yc(r);
 			if (vx.empty() || vy.empty()) continue;
-			bool ok; double d = vy.to_float(&ok);
+			double d = yn(r); bool ok = !std::isnan(d);
 			if (!ok || !std::isfinite(d)) continue;
 			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
 			auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
@@ -7554,8 +7915,8 @@ void AnalysisView::updateEdaPlot()
 				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
 				if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
 				bool okx, oky;
-				double dx = vx.to_float(&okx);
-				double dy = vy.to_float(&oky);
+				double dx = xn(r); okx = !std::isnan(dx);
+				double dy = yn(r); oky = !std::isnan(dy);
 				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
 					xv.push_back(dx);
 					yv.push_back(dy);
@@ -7597,8 +7958,8 @@ void AnalysisView::updateEdaPlot()
 					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
 					if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
 					bool okx, oky;
-					double dx = vx.to_float(&okx);
-					double dy = vy.to_float(&oky);
+					double dx = xn(r); okx = !std::isnan(dx);
+					double dy = yn(r); oky = !std::isnan(dy);
 					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
 
 					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
@@ -7703,8 +8064,8 @@ void AnalysisView::updateEdaPlot()
 				if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
 				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
 				bool okx, oky;
-				double dx = vx.to_float(&okx);
-				double dy = vy.to_float(&oky);
+				double dx = xn(r); okx = !std::isnan(dx);
+				double dy = yn(r); oky = !std::isnan(dy);
 				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
 					xv.push_back(dx);
 					yv.push_back(dy);
@@ -7742,8 +8103,8 @@ void AnalysisView::updateEdaPlot()
 					if (vx.empty() || vy.empty() || vp.empty()) continue;
 					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
 					bool okx, oky;
-					double dx = vx.to_float(&okx);
-					double dy = vy.to_float(&oky);
+					double dx = xn(r); okx = !std::isnan(dx);
+					double dy = yn(r); oky = !std::isnan(dy);
 					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
 
 					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
@@ -7962,17 +8323,28 @@ void AnalysisView::updateEdaSummary()
 	auto yc = [&](intptr_t r) -> String {
 		return y_virtual ? y_virtual_cells[r] : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
 	};
-	auto to_num = [](const String &s, double &d) -> bool {
-		if (s.empty()) return false;
-		bool ok;
-		d = s.to_float(&ok);
-		return ok && std::isfinite(d);
+	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
+	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric.
+	auto xn = [&](intptr_t r) -> double {
+		return x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col);
+	};
+	auto yn = [&](intptr_t r) -> double {
+		if (y_virtual) return DataTable::parse_numeric_cell(y_virtual_cells[r].view());
+		return (y_col >= 0) ? dt->get_number(r, y_col) : std::nan("");
+	};
+	auto to_num = [](double v, double &d) -> bool {
+		d = v;
+		return std::isfinite(d);
 	};
 
 	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, Scatter, Proportion, BoxPlot, Contingency };
+	enum class Mode { Histogram, BarChart, Scatter, Proportion, BoxPlot, Contingency, Trajectory };
 	Mode mode;
-	if (!has_y) {
+	if (ptype == EdaPlotType::Trajectory) {
+		if (!has_y || !x_numeric || !y_numeric) return;   // no plot, no summary
+		mode = Mode::Trajectory;
+	}
+	else if (!has_y) {
 		mode = x_numeric ? Mode::Histogram : Mode::BarChart;
 	}
 	else if (x_numeric && y_numeric) {
@@ -8092,6 +8464,40 @@ void AnalysisView::updateEdaSummary()
 
 	switch (mode)
 	{
+	case Mode::Trajectory:
+	{
+		// ── The central track drawn in the plot: per panel, group and time point (or bin), the number of tracks
+		// with a value there, then their mean, SD and 95% confidence interval, or their median, quartiles and 95%
+		// confidence interval of the median ──
+		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
+		const auto &res = traj.result;
+		bool median = m_eda_centre_combo->currentData().toString() == QLatin1String("median");
+		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		headers << (res.binned ? tr("%1 (bin centre)") : QStringLiteral("%1")).arg(edaTrajectoryTimeLabel(x_name_q))
+		        << (res.has_series ? tr("Tracks") : tr("N"));
+		if (median) headers << tr("Median") << tr("Q1") << tr("Q3");
+		else headers << tr("Mean") << tr("SD");
+		headers << tr("95% CI lower") << tr("95% CI upper");
+		for (size_t f = 0; f < res.cells.size(); f++)
+		{
+			for (size_t g = 0; g < res.cells[f].size(); g++)
+			{
+				for (auto &m : res.cells[f][g].mean)
+				{
+					if (m.n == 0) continue;
+					QStringList row;
+					if (f_col >= 0) row << traj.facet_levels[f];
+					if (g_col >= 0) row << traj.group_levels[g];
+					row << num(m.x) << QString::number(m.n) << num(m.centre);
+					if (median) row << num(m.q1) << num(m.q3);
+					else row << num(m.sd);
+					row << num(m.lower) << num(m.upper);
+					out.push_back(row);
+				}
+			}
+		}
+		break;
+	}
 	case Mode::Histogram:
 	{
 		// ── Univariate numeric: N, Mean, SD, Min, Q1, Median, Q3, Max, Missing per panel and group ──
@@ -8109,7 +8515,7 @@ void AnalysisView::updateEdaSummary()
 					if (g_col >= 0 && group_of(r) != g) continue;
 					seen++;
 					double d;
-					if (to_num(xc(r), d)) vals.push_back(d); else missing++;
+					if (to_num(xn(r), d)) vals.push_back(d); else missing++;
 				}
 				if (seen == 0) continue;
 				std::sort(vals.begin(), vals.end());
@@ -8188,7 +8594,7 @@ void AnalysisView::updateEdaSummary()
 				{
 					if (grouped && group_of(r) != g) continue;
 					double dx, dy;
-					if (!to_num(xc(r), dx) || !to_num(yc(r), dy)) continue;
+					if (!to_num(xn(r), dx) || !to_num(yn(r), dy)) continue;
 					plotted++;
 					if (p_col >= 0)
 					{
@@ -8247,7 +8653,7 @@ void AnalysisView::updateEdaSummary()
 		for (intptr_t r = 0; r < nr; r++)
 		{
 			double d;
-			if (!to_num(yc(r), d)) continue;
+			if (!to_num(yn(r), d)) continue;
 			if (n_unique == 0) { v0 = d; n_unique = 1; }
 			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
 			else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
@@ -8279,7 +8685,7 @@ void AnalysisView::updateEdaSummary()
 			{
 				auto vx = xc(r);
 				double d;
-				if (vx.empty() || !to_num(yc(r), d)) continue;
+				if (vx.empty() || !to_num(yn(r), d)) continue;
 				auto qx = qstr(vx);
 				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
 				auto &cell = nk[{ group_of(r), qx }];
@@ -8318,7 +8724,7 @@ void AnalysisView::updateEdaSummary()
 			{
 				auto vx = xc(r);
 				double d;
-				if (vx.empty() || !to_num(yc(r), d)) continue;
+				if (vx.empty() || !to_num(yn(r), d)) continue;
 				plotted++;
 				auto qx = qstr(vx);
 				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
@@ -8918,12 +9324,12 @@ struct SourceStats
 	std::map<std::string, double> numeric_hi;
 };
 
-static bool parse_cell_double(const String &cell, double &out)
+// Cell (r, col) as a number, at the precision the table stores it (get_cell() rounds a concordance's cells for
+// display). False if the cell is missing or not numeric.
+static bool cell_number(const DataTable &dt, intptr_t r, intptr_t col, double &out)
 {
-	if (cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA") return false;
-	bool ok = false;
-	out = cell.to_float(&ok);
-	return ok && !std::isnan(out);
+	out = dt.get_number(r, col);
+	return !std::isnan(out);
 }
 
 static SourceStats compute_source_stats(const DataTable &dt,
@@ -8954,7 +9360,7 @@ static SourceStats compute_source_stats(const DataTable &dt,
 		for (intptr_t r = 0; r < nr; r++)
 		{
 			double v;
-			if (!parse_cell_double(dt.get_cell(r, col), v)) continue;
+			if (!cell_number(dt, r, col, v)) continue;
 			sum += v;
 			cnt++;
 			if (v < lo) lo = v;
@@ -9607,7 +10013,7 @@ void AnalysisView::updateEffectsPlot()
 			for (intptr_t r = 0; r < src->row_count(); r++)
 			{
 				double vx, vy;
-				if (!parse_cell_double(src->get_cell(r, col_x), vx) || !parse_cell_double(src->get_cell(r, col_y), vy))
+				if (!cell_number(*src, r, col_x, vx) || !cell_number(*src, r, col_y, vy))
 					continue;
 				intptr_t b = 0;
 				if (has_by)

@@ -1162,6 +1162,40 @@ String Concordance::format_measurement(double val, int within_group) const
 
 String Concordance::get_cell(intptr_t i, intptr_t j) const
 {
+	return cell_value(i, j, nullptr);
+}
+
+double Concordance::get_number(intptr_t i, intptr_t j) const
+{
+	NumericCell num;
+	String text = cell_value(i, j, &num);
+	return num.numeric ? num.value : parse_numeric_cell(text.view());
+}
+
+String Concordance::csv_cell(intptr_t i, intptr_t j) const
+{
+	NumericCell num;
+	String text = cell_value(i, j, &num);
+	if (!num.numeric) return text;
+	double val = num.value;
+	if (std::isnan(val)) return get_cell(i, j);   // "nan", or empty where the display leaves the cell blank
+	if (std::isfinite(val) && val == std::floor(val) && std::abs(val) < 1e15)
+		return String::convert(intptr_t(val));
+	return String::convert(val);
+}
+
+String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const
+{
+	// A numeric cell: with `num`, hand back the value as stored; otherwise format it for display.
+	auto number = [num](double value, auto &&format) -> String {
+		if (num) {
+			num->numeric = true;
+			num->value = value;
+			return String();
+		}
+		return format();
+	};
+
 	// In long mode, map display row to match index and point index.
 	intptr_t mi = (m_layout == Layout::Long && has_measurement_data()) ? match_for_row(i) : i;
 
@@ -1176,11 +1210,13 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 	}
 	else if (j == 2) {
 		auto *ref = m_matches[mi]->reference_target();
-        return String::format("%.4f", ref ? ref->start_time : m_matches[mi]->get_start_time(1));
+		double t = ref ? ref->start_time : m_matches[mi]->get_start_time(1);
+		return number(t, [&] { return String::format("%.4f", t); });
 	}
 	else if (j == 3) {
 		auto *ref = m_matches[mi]->reference_target();
-        return String::format("%.4f", ref ? ref->end_time : m_matches[mi]->get_end_time(1));
+		double t = ref ? ref->end_time : m_matches[mi]->get_end_time(1);
+		return number(t, [&] { return String::format("%.4f", t); });
 	}
 	else if (j == 4 && has_context()) {
 		return get_left_context(mi);
@@ -1214,7 +1250,7 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 			if (target) {
 				double dur = target->end_time - target->start_time;
 				if (m_duration_in_ms) dur *= 1000.0;
-				return String::format(m_duration_in_ms ? "%.1f" : "%.4f", dur);
+				return number(dur, [&] { return String::format(m_duration_in_ms ? "%.1f" : "%.4f", dur); });
 			}
 			return String();
 		}
@@ -1250,41 +1286,37 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 					}
 					int sfpp_local = stored_fields_per_point();
 					intptr_t idx = (intptr_t)ngroups * sfpp_local + tail_idx;
-					if (idx < (intptr_t)meas.size()) {
-						double val = meas[idx];
-						if (std::isnan(val)) return "nan";
-						// Trailing per-match columns are integer-valued (Max freq / LPC order).
-						return String::convert(intptr_t(val));
-					}
-					return "nan";
+					double val = (idx < (intptr_t)meas.size()) ? meas[idx] : std::nan("");
+					// Trailing per-match columns are integer-valued (Max freq / LPC order).
+					return number(val, [&] { return std::isnan(val) ? String("nan") : String::convert(intptr_t(val)); });
 				}
 
 				if (j == 0) {
-					return String::convert(intptr_t(pi + 1));
+					return number(double(pi + 1), [&] { return String::convert(intptr_t(pi + 1)); });
 				}
 				if (j == 1) {
 					// Time (normalized): fraction within the event [0,1]
 					if (!is_step_series()) {
-						return String::format("%.4f", m_measurement_points[pi] / 100.0);
+						double x = m_measurement_points[pi] / 100.0;
+						return number(x, [&] { return String::format("%.4f", x); });
 					}
 					auto *ref = m_matches[mi]->reference_target();
 					if (!ref) ref = m_matches[mi]->get(1);
 					double dur = ref ? (ref->end_time - ref->start_time) : 0.0;
-					if (dur <= 0) return "nan";
-					return String::format("%.4f", (point_time(mi, pi) - ref->start_time) / dur);
+					double x = (dur > 0) ? (point_time(mi, pi) - ref->start_time) / dur : std::nan("");
+					return number(x, [&] { return std::isnan(x) ? String("nan") : String::format("%.4f", x); });
 				}
 				if (m_has_time && j == 2) {
 					// Time (absolute seconds)
 					double t = point_time(mi, pi);
-					if (std::isnan(t)) return String();
-					return String::format("%.4f", t);
+					return number(t, [&] { return std::isnan(t) ? String() : String::format("%.4f", t); });
 				}
 				// j >= 2 (or >= 3 when has_time): measurement within the point
 				int within = (int)(j - 2 - (m_has_time ? 1 : 0)); // 0-based
 				int stored_base = (int)(pi * stored_fields_per_point());
 
 				double val = resolve_group_value(meas, stored_base, within);
-				return format_measurement(val, within);
+				return number(val, [&] { return format_measurement(val, within); });
 			}
 			else
 			{
@@ -1311,13 +1343,9 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 						int auto_base = ngroups * sfpp;
 						int auto_idx = d0 - (total_display - auto_count);
 						intptr_t idx = auto_base + auto_idx;
-						if (idx < (intptr_t)meas.size()) {
-							double val = meas[idx];
-							if (std::isnan(val)) return "nan";
-							// Auto-params Max freq / LPC order and override Max freq are integer-valued.
-							return String::convert(intptr_t(val));
-						}
-						return "nan";
+						double val = (idx < (intptr_t)meas.size()) ? meas[idx] : std::nan("");
+						// Auto-params Max freq / LPC order and override Max freq are integer-valued.
+						return number(val, [&] { return std::isnan(val) ? String("nan") : String::convert(intptr_t(val)); });
 					}
 
 					// Per-point groups (with optional Time column) then an average group (without Time).
@@ -1333,11 +1361,11 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 							if (!ref) ref = m_matches[mi]->get(1);
 							if (!ref) return String();
 							double t = (ref->start_time + ref->end_time) / 2.0;
-							return String::format("%.4f", t);
+							return number(t, [&] { return String::format("%.4f", t); });
 						}
 						int within_group = d0 - (m_has_time ? 1 : 0);
 						double val = resolve_group_value(meas, 0, within_group);
-						return format_measurement(val, within_group);
+						return number(val, [&] { return format_measurement(val, within_group); });
 					}
 
 					// N-point: point groups first, then optional avg group
@@ -1353,12 +1381,12 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 							if (!ref) return String();
 							double pct = m_measurement_points[gi];
 							double t = ref->start_time + (pct / 100.0) * (ref->end_time - ref->start_time);
-							return String::format("%.4f", t);
+							return number(t, [&] { return String::format("%.4f", t); });
 						}
 						int within_group = wp - (m_has_time ? 1 : 0);
 						int stored_base = gi * sfpp;
 						double val = resolve_group_value(meas, stored_base, within_group);
-						return format_measurement(val, within_group);
+						return number(val, [&] { return format_measurement(val, within_group); });
 					}
 					// Average group (no Time column)
 					int avg_d0 = d0 - point_block;
@@ -1366,19 +1394,14 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 					{
 						int stored_base = npoints_in_series * sfpp;
 						double val = resolve_group_value(meas, stored_base, avg_d0);
-						return format_measurement(val, avg_d0);
+						return number(val, [&] { return format_measurement(val, avg_d0); });
 					}
 				}
 
 				// Fallback for non-formant extra columns (shouldn't happen with current architecture)
 				intptr_t idx = j; // 0-based
-				if (idx < (intptr_t)meas.size())
-				{
-					double val = meas[idx];
-					if (std::isnan(val)) return "nan";
-					return String::format("%.1f", val);
-				}
-				return "nan";
+				double val = (idx < (intptr_t)meas.size()) ? meas[idx] : std::nan("");
+				return number(val, [&] { return std::isnan(val) ? String("nan") : String::format("%.1f", val); });
 			}
 		}
 		j -= eff;
@@ -1391,7 +1414,7 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 		{
 			int dw = aux_col_display_width(c);
 			if (j < dw) {
-				return aux_display_value(c, mi, j);
+				return aux_display_value(c, mi, j, num);
 			}
 			j -= dw;
 		}
@@ -3500,9 +3523,11 @@ Handle<Concordance> Concordance::merge(const DataTable &other, const String &lab
 				if (cell == "nan" || cell.empty()) {
 					nums[i] = std::nan("");
 				} else {
+					// The text decides the type; the value is read as stored (not rounded for display).
 					bool ok;
-					nums[i] = cell.to_float(&ok);
+					cell.to_float(&ok);
 					if (!ok) { all_numeric = false; break; }
+					nums[i] = other.get_number(i, b_col);
 				}
 			}
 
@@ -3629,8 +3654,18 @@ String Concordance::aux_display_header(intptr_t c, intptr_t k) const
 	}
 }
 
-String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k) const
+String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k, NumericCell *num) const
 {
+	// See cell_value(): with `num`, numeric sub-columns hand back their value unformatted.
+	auto number = [num](double value, auto &&format) -> String {
+		if (num) {
+			num->numeric = true;
+			num->value = value;
+			return String();
+		}
+		return format();
+	};
+
 	auto &col = m_aux_columns[c];
 
 	if (col.type == AuxColumnType::Text) {
@@ -3643,6 +3678,7 @@ String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k) const
 
 	if (k == 0) {
 		// Base value
+		if (num) return number(val, [] { return String(); });
 		if (std::isnan(val)) return "nan";
 		if (col.type == AuxColumnType::IntensityDb)
 			return String::format("%.1f", val);
@@ -3661,22 +3697,26 @@ String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k) const
 	}
 
 	// Derived value
-	if (!std::isfinite(val) || val <= 0) return "nan";
+	if (!std::isfinite(val) || val <= 0) return number(std::nan(""), [] { return String("nan"); });
 
 	int derived = (int)(k - 1);
 
 	if (col.type == AuxColumnType::PitchHz) {
 		if (m_aux_pitch_st && derived == 0) {
-			return String::format("%.2f", speech::hertz_to_semitones(val, col.semitone_ref));
+			double st = speech::hertz_to_semitones(val, col.semitone_ref);
+			return number(st, [&] { return String::format("%.2f", st); });
 		}
-		return String::format("%.2f", speech::hertz_to_erb(val));
+		double erb = speech::hertz_to_erb(val);
+		return number(erb, [&] { return String::format("%.2f", erb); });
 	}
 
 	if (col.type == AuxColumnType::FormantHz || col.type == AuxColumnType::BandwidthHz) {
 		if (m_aux_formant_erb && derived == 0) {
-			return String::format("%.3f", speech::hertz_to_erb(val));
+			double erb = speech::hertz_to_erb(val);
+			return number(erb, [&] { return String::format("%.3f", erb); });
 		}
-		return String::format("%.3f", speech::hertz_to_bark(val));
+		double bark = speech::hertz_to_bark(val);
+		return number(bark, [&] { return String::format("%.3f", bark); });
 	}
 
 	return "nan";

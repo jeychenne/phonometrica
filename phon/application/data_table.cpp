@@ -300,7 +300,7 @@ void DataTable::to_csv(const String &path, const String &sep, bool units)
 	{
 		for (intptr_t j = 0; j < ncol; j++)
 		{
-			file.write(get_cell(i, j));
+			file.write(csv_cell(i, j));
 			if (j == ncol - 1) file.write('\n');
 			else file.write(sep);
 		}
@@ -872,21 +872,24 @@ static ScriptFilterOp parse_filter_op(const String &op)
 	            "Expected one of: ==, !=, <, <=, >, >=, contains, !contains, matches", op);
 }
 
-static bool test_cell(const String &cell, ScriptFilterOp op, const String &value,
+// `cell` is the cell's text and `cv` its number as stored (get_number(), NaN if it is not a number): numbers are
+// compared at full precision, not as a concordance displays them.
+static bool test_cell(const String &cell, double cv, ScriptFilterOp op, const String &value,
                       double num_value, bool num_valid, phonometrica::Regex *re)
 {
+	const bool ok = !std::isnan(cv);
 	switch (op)
 	{
 	case ScriptFilterOp::Eq:
-		if (num_valid) { bool ok; double cv = cell.to_float(&ok); if (ok) return cv == num_value; }
+		if (num_valid && ok) return cv == num_value;
 		return String::iequals(cell, value);
 	case ScriptFilterOp::Ne:
-		if (num_valid) { bool ok; double cv = cell.to_float(&ok); if (ok) return cv != num_value; }
+		if (num_valid && ok) return cv != num_value;
 		return !String::iequals(cell, value);
-	case ScriptFilterOp::Lt: { bool ok; double cv = cell.to_float(&ok); return ok && cv < num_value; }
-	case ScriptFilterOp::Le: { bool ok; double cv = cell.to_float(&ok); return ok && cv <= num_value; }
-	case ScriptFilterOp::Gt: { bool ok; double cv = cell.to_float(&ok); return ok && cv > num_value; }
-	case ScriptFilterOp::Ge: { bool ok; double cv = cell.to_float(&ok); return ok && cv >= num_value; }
+	case ScriptFilterOp::Lt: return ok && cv < num_value;
+	case ScriptFilterOp::Le: return ok && cv <= num_value;
+	case ScriptFilterOp::Gt: return ok && cv > num_value;
+	case ScriptFilterOp::Ge: return ok && cv >= num_value;
 	case ScriptFilterOp::Contains:    return cell.icontains(value);
 	case ScriptFilterOp::NotContains: return !cell.icontains(value);
 	case ScriptFilterOp::Regex:       return re && re->match(cell);
@@ -1013,7 +1016,8 @@ static Variant filter_rows(DataTable &table, const String &expr, const String &l
 		for (auto &pg : prepared_groups) {
 			bool group_pass = true;
 			for (auto &pc : pg) {
-				if (!test_cell(table.get_cell(i, pc.col), pc.op, pc.value, pc.num_value, pc.num_valid, pc.re.get()))
+				if (!test_cell(table.get_cell(i, pc.col), table.get_number(i, pc.col), pc.op, pc.value, pc.num_value,
+				               pc.num_valid, pc.re.get()))
 				{ group_pass = false; break; }
 			}
 			if (group_pass) { row_pass = true; break; }
@@ -1990,9 +1994,11 @@ void DataTable::initialize(Runtime &rt)
 			if (DataTable::is_missing_value_token(sv)) {
 				nums[i] = std::nan("");
 			} else {
+				// The text decides whether the column is numeric; the values are read as stored (a concordance
+				// rounds its cells for display).
 				bool ok;
-				double v = cell.to_float(&ok);
-				if (ok)  nums[i] = v;
+				cell.to_float(&ok);
+				if (ok)  nums[i] = table.get_number(i, j);
 				else     all_numeric = false;
 			}
 		}

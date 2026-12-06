@@ -117,6 +117,16 @@ void DataTable::add_numeric_column(const String &name, const double *values, int
 	}
 }
 
+double DataTable::get_number(intptr_t i, intptr_t j) const
+{
+	const String &cell = m_rows.at(i).at(j);
+	if (is_missing_cell(cell) || cell == "undefined")
+		return std::nan("");
+	bool ok = false;
+	double val = cell.to_float(&ok);
+	return ok ? val : std::nan("");
+}
+
 bool DataTable::is_numeric(intptr_t j) const
 {
 	for (intptr_t i = 0; i < m_rows.size(); ++i)

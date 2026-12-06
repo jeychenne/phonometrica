@@ -69,6 +69,13 @@ Release notes
 - *p*-values close to .05 are shown with enough digits not to be rounded to the other side of the threshold (``.04997``
   rather than ``.050``).
 - Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
+- Fixed: analyses of a concordance used its measurements rounded as displayed (to the nearest hertz by default), not
+  the values that were measured. Models, predictions, the Explore tab (plots and summaries), effect plots, exports to
+  R, the column summary of the inspector, filters, sorting, **Transform** and normalization now use the full values;
+  the display precision only affects what tables show. Results on concordances may therefore differ slightly from
+  those of earlier versions. Exporting a concordance to CSV now also writes the full values.
+- Fixed: merging two datasets added the columns of the second one as text, even its numeric and logical columns.
+  They now keep their type, as well as their unit and how they were computed.
 
 **Column units**
 
@@ -121,7 +128,7 @@ Release notes
 **Crash recovery**
 
 - Phonometrica keeps a copy of the unsaved changes to annotations, scripts, notes, concordances and analyses,
-  updated every minute. If it does not close properly (a crash, a power cut), it offers to restore them at the next
+  updated every minute (the results of a query are copied as soon as they open). If it does not close properly (a crash, a power cut), it offers to restore them at the next
   start, including the results of queries and the analyses that were never saved. See
   :ref:`crash-recovery`.
 

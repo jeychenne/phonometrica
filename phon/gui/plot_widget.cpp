@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <map>
 #include <QMouseEvent>
+#include <QToolTip>
 #include <QPainter>
 #include <QImage>
 #include <QPainterPath>
@@ -3387,6 +3388,70 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 // missing predictors). Multi-curve plots get a top-right legend keyed
 // on EffectsCurve::label.
 
+// Shape-preserving interpolation through the points (Fritsch & Carlson 1980;
+// the slopes are those of MATLAB's pchip and of R's
+// splinefun(method = "monoH.FC")): a piecewise cubic Hermite curve that goes
+// through every point and is monotone between two consecutive points, so it
+// never overshoots and its peaks and valleys are at the data points. Points
+// are in pixels, with increasing x; a segment whose x does not increase is
+// drawn straight. Each segment is sampled every ~3 px of x, a density that
+// depends only on x, so two curves with the same x are sampled alike.
+static QPolygonF smooth_polyline(const QPolygonF &pts)
+{
+	const int n = pts.size();
+	if (n < 3) return pts;
+
+	std::vector<double> h(size_t(n - 1)), d(size_t(n - 1)), m(size_t(n), 0.0);
+	for (int i = 0; i < n - 1; i++)
+	{
+		h[i] = pts[i + 1].x() - pts[i].x();
+		d[i] = (h[i] > 0) ? (pts[i + 1].y() - pts[i].y()) / h[i] : 0.0;
+	}
+	// Interior slopes: weighted harmonic mean of the neighbouring secants, or 0 at a local extremum.
+	for (int i = 1; i < n - 1; i++)
+	{
+		if (h[i - 1] <= 0 || h[i] <= 0 || d[i - 1] * d[i] <= 0) continue;
+		double w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1];
+		m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+	}
+	// End slopes: three-point estimate, kept from overshooting.
+	auto end_slope = [](double h0, double h1, double d0, double d1) {
+		if (h0 <= 0 || h1 <= 0) return d0;
+		double s = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+		if (s * d0 <= 0) return 0.0;
+		if (d0 * d1 < 0 && std::abs(s) > std::abs(3 * d0)) return 3 * d0;
+		return s;
+	};
+	m[0] = end_slope(h[0], h[1], d[0], d[1]);
+	m[n - 1] = end_slope(h[n - 2], h[n - 3], d[n - 2], d[n - 3]);
+
+	QPolygonF out;
+	for (int i = 0; i < n - 1; i++)
+	{
+		out << pts[i];
+		if (h[i] <= 0) continue;
+		int steps = std::clamp(int(std::ceil(h[i] / 3.0)), 1, 64);
+		double y0 = pts[i].y(), y1 = pts[i + 1].y();
+		for (int k = 1; k < steps; k++)
+		{
+			double t = double(k) / steps, t2 = t * t, t3 = t2 * t;
+			double y = (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h[i] * m[i]
+			         + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h[i] * m[i + 1];
+			out << QPointF(pts[i].x() + t * h[i], y);
+		}
+	}
+	out << pts[n - 1];
+	return out;
+}
+
+void PlotWidget::setSmoothCurves(bool smooth)
+{
+	if (m_eff_smooth == smooth) return;
+	m_eff_smooth = smooth;
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int ph)
 {
 	if (m_eff_curves.empty()) return;
@@ -3427,6 +3492,27 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			double hi = std::isnan(c.ci_upper[i]) ? c.fit[i] : c.ci_upper[i];
 			ylo = std::min(ylo, std::min(lo, c.fit[i]));
 			yhi = std::max(yhi, std::max(hi, c.fit[i]));
+		}
+	}
+	// Individual tracks (numeric focal only) count towards the range too.
+	size_t ntraces = 0;
+	if (!categorical)
+	{
+		for (auto &c : m_eff_curves)
+		{
+			for (auto &t : c.traces)
+			{
+				ntraces++;
+				size_t n = std::min(t.x.size(), t.y.size());
+				for (size_t i = 0; i < n; i++)
+				{
+					if (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i])) continue;
+					xlo = std::min(xlo, t.x[i]);
+					xhi = std::max(xhi, t.x[i]);
+					ylo = std::min(ylo, t.y[i]);
+					yhi = std::max(yhi, t.y[i]);
+				}
+			}
 		}
 	}
 	if (xlo == 1e300 || ylo == 1e300) return; // all NaN / empty
@@ -3615,10 +3701,80 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	}
 	else
 	{
+		// Lines through (x, y) data points, in pixels: straight segments, or a
+		// smooth shape-preserving curve (see setSmoothCurves). The density of
+		// the smooth curve depends only on x, so curves sharing their x values
+		// (a mean and the bounds of its ribbon) are sampled at the same x.
+		auto draw_line = [&](const std::vector<double> &xs, const std::vector<double> &ys, size_t s, size_t e) {
+			QPolygonF pts;
+			for (size_t k = s; k < e; k++)
+				pts << QPointF(dataToX(xs[k]), dataToY(ys[k]));
+			return m_eff_smooth ? smooth_polyline(pts) : pts;
+		};
+
+		// Individual tracks first, behind everything else: thin lines in the
+		// curve's colour, fainter when there are many of them so that the
+		// overall shape stays readable. Each track with source rows is
+		// recorded for hovering and clicking (see TrackHit).
+		bool has_fit = false;
+		for (auto &cv : m_eff_curves)
+			for (double v : cv.fit)
+				if (!std::isnan(v)) { has_fit = true; break; }
+		if (ntraces > 0)
+		{
+			int alpha = ntraces <= 20 ? 140 : ntraces <= 100 ? 90 : ntraces <= 500 ? 55 : 35;
+			// Behind a mean curve, the tracks recede further.
+			if (has_fit) alpha = alpha * 2 / 3;
+			for (int c = 0; c < ncurves; c++)
+			{
+				auto &cv = m_eff_curves[(size_t) c];
+				QColor full = pal().groups[c % NUM_PALETTE_COLORS];
+				QColor color = full;
+				color.setAlpha(alpha);
+				p.setPen(QPen(color, 1.0));
+				p.setBrush(Qt::NoBrush);
+				for (auto &t : cv.traces)
+				{
+					size_t n = std::min(t.x.size(), t.y.size());
+					bool track_hits = m_collect_hits && t.source_rows.size() == n;
+					TrackHit hit;
+					size_t i = 0;
+					while (i < n)
+					{
+						while (i < n && (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i]))) i++;
+						size_t s = i;
+						while (i < n && std::isfinite(t.x[i]) && std::isfinite(t.y[i])) i++;
+						if (i == s) continue;
+						QPolygonF line = draw_line(t.x, t.y, s, i);
+						if (line.size() >= 2) p.drawPolyline(line);
+						else p.drawPoint(line.front());
+						if (track_hits)
+						{
+							hit.line << line;
+							for (size_t k = s; k < i; k++)
+							{
+								hit.points.emplace_back(dataToX(t.x[k]), dataToY(t.y[k]));
+								hit.rows.push_back(t.source_rows[k]);
+							}
+						}
+					}
+					if (track_hits && !hit.points.empty())
+					{
+						hit.bounds = hit.line.boundingRect();
+						hit.color = full;
+						hit.label = t.label;
+						m_track_hits.push_back(std::move(hit));
+					}
+				}
+			}
+		}
+
 		// Numeric focal: ribbons first (back-to-front in palette order),
 		// then lines on top so curve colours stay distinguishable even where
 		// ribbons overlap. With m_eff_show_ci == false (e.g. busy conditional
-		// plots with many random-effect levels) we draw lines only.
+		// plots with many random-effect levels) we draw lines only. Over
+		// tracks, the ribbon is more opaque and outlined, or it would be lost
+		// among them.
 		if (m_eff_show_ci)
 		{
 			for (int c = 0; c < ncurves; c++)
@@ -3626,7 +3782,9 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				auto &cv = m_eff_curves[(size_t) c];
 				QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 				QColor ribbon_color = color;
-				ribbon_color.setAlpha(ribbon_alpha);
+				ribbon_color.setAlpha(ntraces > 0 ? 2 * ribbon_alpha : ribbon_alpha);
+				QColor edge_color = color;
+				edge_color.setAlpha(170);
 
 				std::vector<bool> ok(cv.x.size());
 				for (size_t i = 0; i < cv.x.size(); i++) {
@@ -3644,36 +3802,40 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 					size_t e = i;
 					if (e - s < 2) continue;
 
-					QPolygonF seg;
-					for (size_t k = s; k < e; k++)
-						seg << QPointF(dataToX(cv.x[k]), dataToY(cv.ci_upper[k]));
-					for (size_t k = e; k-- > s; )
-						seg << QPointF(dataToX(cv.x[k]), dataToY(cv.ci_lower[k]));
+					QPolygonF upper = draw_line(cv.x, cv.ci_upper, s, e);
+					QPolygonF lower = draw_line(cv.x, cv.ci_lower, s, e);
+					QPolygonF seg = upper;
+					for (auto it = lower.crbegin(); it != lower.crend(); ++it)
+						seg << *it;
 
 					p.setPen(Qt::NoPen);
 					p.setBrush(ribbon_color);
 					p.drawPolygon(seg);
+					if (ntraces > 0)
+					{
+						p.setPen(QPen(edge_color, 1.0));
+						p.setBrush(Qt::NoBrush);
+						p.drawPolyline(upper);
+						p.drawPolyline(lower);
+					}
 				}
 			}
 		}
 
-		// Now draw all the lines on top. The "ok" mask uses fit-only when
-		// show_ci is off, so a curve with empty CI bounds still draws.
+		// Now draw all the lines on top. The line only needs the fit: where
+		// an interval is missing (e.g. a mean over a single token in the
+		// Trajectory plot), the ribbon has a gap but the line goes on. Over
+		// tracks, a halo in the background colour sets the line apart.
+		QColor halo = pal().background;
+		halo.setAlpha(220);
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
 			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
 
 			std::vector<bool> ok(cv.x.size());
-			for (size_t i = 0; i < cv.x.size(); i++) {
-				if (m_eff_show_ci) {
-					ok[i] = !std::isnan(cv.fit[i])
-					     && !std::isnan(cv.ci_lower[i])
-					     && !std::isnan(cv.ci_upper[i]);
-				} else {
-					ok[i] = !std::isnan(cv.fit[i]);
-				}
-			}
+			for (size_t i = 0; i < cv.x.size(); i++)
+				ok[i] = i < cv.fit.size() && !std::isnan(cv.fit[i]);
 
 			size_t i = 0;
 			while (i < cv.x.size())
@@ -3684,15 +3846,26 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				size_t e = i;
 				if (e - s < 2) continue;
 
-				QPolygonF line;
-				for (size_t k = s; k < e; k++)
-					line << QPointF(dataToX(cv.x[k]), dataToY(cv.fit[k]));
-				p.setPen(QPen(color, 2.0));
+				QPolygonF line = draw_line(cv.x, cv.fit, s, e);
 				p.setBrush(Qt::NoBrush);
+				if (ntraces > 0)
+				{
+					p.setPen(QPen(halo, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+					p.drawPolyline(line);
+					p.setPen(QPen(color, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				}
+				else
+				{
+					p.setPen(QPen(color, 2.0));
+				}
 				p.drawPolyline(line);
 			}
 		}
 	}
+
+	// Lift the clip set for the curves: in a faceted grid, the next panel's
+	// frame, axes and title would otherwise be clipped to this panel.
+	p.setClipping(false);
 
 	// ── Legend ──────────────────────────────────────────────────────
 	// Suppressed when too many curves to display readably (set by
@@ -4578,6 +4751,8 @@ void PlotWidget::rebuildCache()
 	// never during exports — savePNG/PDF/SVG render at different scales and
 	// would corrupt the screen-space cache.
 	m_hit_targets.clear();
+	m_track_hits.clear();
+	m_hover_track = -1;
 	m_collect_hits = true;
 
 	PaletteScope palette(plotPalette(Theme::isDark()));
@@ -4600,6 +4775,26 @@ void PlotWidget::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	if (!m_cache.isNull())
 		p.drawPixmap(0, 0, m_cache);
+
+	// The track under the cursor, drawn over the cached plot: full colour on a
+	// halo, with its data points, so it stands out from the others.
+	if (m_hover_track >= 0 && m_hover_track < (int) m_track_hits.size())
+	{
+		PaletteScope palette(plotPalette(Theme::isDark()));
+		const TrackHit &t = m_track_hits[(size_t) m_hover_track];
+		p.setRenderHint(QPainter::Antialiasing);
+		QColor halo = pal().background;
+		halo.setAlpha(230);
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(halo, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		p.drawPolyline(t.line);
+		p.setPen(QPen(t.color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		p.drawPolyline(t.line);
+		p.setPen(QPen(halo, 1.0));
+		p.setBrush(t.color);
+		for (auto &pt : t.points)
+			p.drawEllipse(pt, 3.0, 3.0);
+	}
 }
 
 void PlotWidget::resizeEvent(QResizeEvent *)
@@ -4633,9 +4828,60 @@ static bool find_nearest_hit(const std::vector<PlotWidget::HitTarget> &targets,
 	return found;
 }
 
+// Distance from a point to the segment [a, b].
+static double segment_distance(const QPointF &p, const QPointF &a, const QPointF &b)
+{
+	QPointF ab = b - a, ap = p - a;
+	double len2 = ab.x() * ab.x() + ab.y() * ab.y();
+	double t = (len2 > 0) ? std::clamp((ap.x() * ab.x() + ap.y() * ab.y()) / len2, 0.0, 1.0) : 0.0;
+	QPointF q = a + t * ab - p;
+	return std::sqrt(q.x() * q.x() + q.y() * q.y());
+}
+
+int PlotWidget::findTrack(const QPointF &pos) const
+{
+	// The track whose drawn line passes closest to the cursor, within the tolerance. Drawn later means on top, so
+	// on a tie the later track wins, as it is the one the user sees.
+	int best = -1;
+	double best_d = HIT_TOLERANCE_PX;
+	for (int i = 0; i < (int) m_track_hits.size(); i++)
+	{
+		const TrackHit &t = m_track_hits[(size_t) i];
+		if (!t.bounds.adjusted(-best_d, -best_d, best_d, best_d).contains(pos)) continue;
+		if (t.line.size() == 1)
+		{
+			QPointF q = t.line.front() - pos;
+			double d = std::sqrt(q.x() * q.x() + q.y() * q.y());
+			if (d <= best_d) { best_d = d; best = i; }
+			continue;
+		}
+		for (int k = 0; k + 1 < t.line.size(); k++)
+		{
+			double d = segment_distance(pos, t.line[k], t.line[k + 1]);
+			if (d <= best_d) { best_d = d; best = i; }
+		}
+	}
+	return best;
+}
+
+void PlotWidget::setHoverTrack(int index, const QPoint &global_pos)
+{
+	if (index == m_hover_track) return;
+	m_hover_track = index;
+	update();
+	if (index < 0) {
+		QToolTip::hideText();
+		return;
+	}
+	const QString &label = m_track_hits[(size_t) index].label;
+	QString hint = tr("Click to open in the data");
+	QToolTip::showText(global_pos, label.isEmpty() ? hint : label + QStringLiteral("\n") + hint, this);
+}
+
 void PlotWidget::mousePressEvent(QMouseEvent *event)
 {
-	if (event->button() != Qt::LeftButton || !m_cache_valid || m_hit_targets.empty()) {
+	if (event->button() != Qt::LeftButton || !m_cache_valid
+	    || (m_hit_targets.empty() && m_track_hits.empty())) {
 		QWidget::mousePressEvent(event);
 		return;
 	}
@@ -4645,6 +4891,24 @@ void PlotWidget::mousePressEvent(QMouseEvent *event)
 		event->accept();
 		emit pointClicked(row);
 		return;
+	}
+	// A track: open the row of its data point nearest to the cursor.
+	int track = findTrack(event->position());
+	if (track >= 0)
+	{
+		const TrackHit &t = m_track_hits[(size_t) track];
+		double best = 1e300;
+		for (size_t k = 0; k < t.points.size(); k++)
+		{
+			QPointF q = t.points[k] - event->position();
+			double d2 = q.x() * q.x() + q.y() * q.y();
+			if (d2 < best && t.rows[k] != INVALID_ROW) { best = d2; row = t.rows[k]; }
+		}
+		if (row != INVALID_ROW) {
+			event->accept();
+			emit pointClicked(row);
+			return;
+		}
 	}
 	QWidget::mousePressEvent(event);
 }
@@ -4657,6 +4921,12 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 		over = find_nearest_hit(m_hit_targets, event->position(),
 		                        HIT_TOLERANCE_PX, row);
 	}
+	if (m_cache_valid && !m_track_hits.empty())
+	{
+		int track = over ? -1 : findTrack(event->position());
+		setHoverTrack(track, event->globalPosition().toPoint());
+		over = over || track >= 0;
+	}
 	if (over != m_hover_on_target) {
 		m_hover_on_target = over;
 		if (over) setCursor(Qt::PointingHandCursor);
@@ -4667,6 +4937,7 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 
 void PlotWidget::leaveEvent(QEvent *event)
 {
+	setHoverTrack(-1, QPoint());
 	if (m_hover_on_target) {
 		m_hover_on_target = false;
 		unsetCursor();
