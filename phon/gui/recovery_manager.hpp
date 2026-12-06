@@ -15,10 +15,11 @@
  *                                                                                                                     *
  * Created: 06/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: crash recovery. Every minute, the annotations, scripts and notes that have unsaved changes are copied to   *
- * a folder of this session, under the settings directory (Recovery/session-...). The folder is held by a lock file    *
- * and deleted when the application closes normally. At the next start, a folder whose lock is no longer held (its    *
- * process has died) is a session that crashed: its copies are offered for restoration (MainWindow::offerRecovery).    *
+ * Purpose: crash recovery. Every minute, the annotations, scripts, notes, concordances and analyses that have unsaved *
+ * changes are copied to a folder of this session, under the settings directory (Recovery/session-...). The folder is  *
+ * held by a lock file and deleted when the application closes normally. At the next start, a folder whose lock is no  *
+ * longer held (its process has died) is a session that crashed: its copies are offered for restoration                *
+ * (MainWindow::offerRecovery).                                                                                        *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -44,11 +45,12 @@ class View;
 // A copy of a document's unsaved changes, kept by a session.
 struct RecoveredFile
 {
-	QString kind;     // "annotation", "script" or "note"
+	QString kind;     // "annotation", "script", "note", "concordance" or "analysis"
 	QString path;     // the document's file, or empty if it was never saved
 	QString label;    // the document's name
 	QString copy;     // the copy, a full path
 	QString sound;    // for an annotation: the sound it is bound to (needed for one that was never saved)
+	QString source;   // for an analysis of data that were never saved: the copy of those data (a concordance)
 	QDateTime saved;  // when the copy was written
 };
 
@@ -107,6 +109,10 @@ private:
 	int m_next_id = 1;
 	struct Written { QByteArray hash; QDateTime time; };
 	QHash<int, Written> m_written;
+
+	// The copies of documents written in their own format (concordances, analyses), by file name: their change count
+	// and the time, so that an unchanged document is not written again.
+	QHash<QString, Written> m_document_copies;
 
 	// Locks of the crashed sessions taken by takeCrashedSessions().
 	std::map<QString, std::unique_ptr<QLockFile>> m_held;

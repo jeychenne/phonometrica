@@ -154,6 +154,21 @@ Array<String> Analysis::column_names() const
 	return names;
 }
 
+void Analysis::write_recovery_copy(const String &path)
+{
+	// write() marks the models as saved.
+	bool modified = m_modified;
+	Document::write_recovery_copy(path);
+	m_modified = modified;
+}
+
+void Analysis::restore_content(const String &path)
+{
+	// load() leaves the source of an analysis that has one (an unsaved concordance, given at construction).
+	Document::restore_content(path);
+	m_modified = true;
+}
+
 bool Analysis::content_modified() const
 {
 	return m_modified || Document::content_modified();

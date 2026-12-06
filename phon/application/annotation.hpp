@@ -85,11 +85,13 @@ public:
 
 	// Crash recovery: write the layers to `path` in the native format, leaving the annotation as it is (still
 	// modified, with its own path and format).
-	void write_recovery_copy(const String &path);
+	void write_recovery_copy(const String &path) override;
 
 	// Crash recovery: replace the layers with those of a native annotation file written by write_recovery_copy().
 	// The annotation is then modified, so that the user can review the restored layers and save them.
 	void restore_layers(const String &path);
+
+	void restore_content(const String &path) override { restore_layers(path); }
 
 	const Event &get_event(intptr_t layer, intptr_t event) const;
 

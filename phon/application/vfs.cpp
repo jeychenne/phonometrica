@@ -332,6 +332,44 @@ void Document::set_path(String path, bool mutate)
 	m_metadata_modified |= mutate;
 }
 
+void Document::write_recovery_copy(const String &path)
+{
+	open();
+	String own_path = m_path;
+	ModifiedFlag content = m_content_modified;
+	m_path = path;
+	try
+	{
+		write();
+	}
+	catch (...)
+	{
+		m_path = std::move(own_path);
+		m_content_modified = content;
+		throw;
+	}
+	m_path = std::move(own_path);
+	m_content_modified = content;
+}
+
+void Document::restore_content(const String &path)
+{
+	String own_path = m_path;
+	m_path = path;
+	try
+	{
+		load();
+	}
+	catch (...)
+	{
+		m_path = std::move(own_path);
+		throw;
+	}
+	m_path = std::move(own_path);
+	m_loaded = true;
+	m_content_modified = true;
+}
+
 void Document::open()
 {
 	if (!m_loaded)

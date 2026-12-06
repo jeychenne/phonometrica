@@ -2065,13 +2065,80 @@ int MainWindow::restoreSession(const RecoveredSession &session, QStringList &fai
 		return { -1, nullptr };
 	};
 
-	int restored = 0;
+	// Restore a document of the project that has a file: close a tab already showing it (a modified one is left
+	// alone), restore its content, then open it. Its view is built from the restored content.
+	auto restoreInPlace = [&](const RecoveredFile &file, const String &copy) {
+		auto *doc = recoveryDocument(file.path);
+		if (!doc)
+			throw std::runtime_error("the file is not in the project");
+		auto [index, view] = findTab(file.path);
+		if (view && view->isModified())
+			throw std::runtime_error("the file has unsaved changes in an open tab");
+		if (index >= 0)
+			destroyTab(index);
+		doc->restore_content(copy);
+		onDocumentRequested(doc);
+	};
+
+	// Concordances that were never saved (the results of a query), restored from their copy, unsaved, by copy:
+	// analyses of these data are restored with them.
+	std::map<QString, Handle<Concordance>> concordances;
+	auto restoreUnsavedConcordance = [&](const QString &copy_path) -> Handle<Concordance> {
+		auto it = concordances.find(copy_path);
+		if (it != concordances.end())
+			return it->second;
+		auto copy = String(copy_path.toUtf8().constData());
+		auto conc = Handle<Concordance>::make(nullptr, copy);
+		conc->open();
+		conc->set_path(String(), false);
+		conc->set_content_modified(true);
+		project->add_temp_concordance(conc);
+		concordances[copy_path] = conc;
+		return conc;
+	};
+
+	// Analyses last, once their data are restored.
+	QList<RecoveredFile> files;
 	for (const auto &file : session.files)
+		if (file.kind != QLatin1String("analysis"))
+			files << file;
+	for (const auto &file : session.files)
+		if (file.kind == QLatin1String("analysis"))
+			files << file;
+
+	int restored = 0;
+	for (const auto &file : files)
 	{
 		auto copy = String(file.copy.toUtf8().constData());
 		try
 		{
-			if (file.kind == QLatin1String("annotation"))
+			if (file.kind == QLatin1String("concordance"))
+			{
+				if (!file.path.isEmpty())
+					restoreInPlace(file, copy);
+				else
+					openConcordance(restoreUnsavedConcordance(file.copy));
+			}
+			else if (file.kind == QLatin1String("analysis"))
+			{
+				if (!file.path.isEmpty())
+				{
+					restoreInPlace(file, copy);
+				}
+				else
+				{
+					// Never saved: a new analysis, of data that are in the project (found from their path, in the
+					// copy) or that were never saved either (restored with it).
+					Handle<Analysis> analysis;
+					if (!file.source.isEmpty())
+						analysis = Handle<Analysis>::make(nullptr, Handle<DataTable>(restoreUnsavedConcordance(file.source)));
+					else
+						analysis = Handle<Analysis>::make(nullptr, String());
+					analysis->restore_content(copy);
+					openAnalysis(analysis);
+				}
+			}
+			else if (file.kind == QLatin1String("annotation"))
 			{
 				if (!file.path.isEmpty())
 				{

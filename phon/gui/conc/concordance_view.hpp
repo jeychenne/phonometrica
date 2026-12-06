@@ -52,6 +52,8 @@ public:
 
 	~ConcordanceView() override;
 
+	Handle<Concordance> concordance() const { return m_conc; }
+
 	QString label() const override;
 	String path() const override;
 	Document* document() const override { return m_conc.get(); }

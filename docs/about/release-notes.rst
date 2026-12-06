@@ -95,8 +95,9 @@ Release notes
 
 **Crash recovery**
 
-- Phonometrica keeps a copy of the unsaved changes to annotations, scripts and notes, updated every minute. If it
-  does not close properly (a crash, a power cut), it offers to restore them at the next start. See
+- Phonometrica keeps a copy of the unsaved changes to annotations, scripts, notes, concordances and analyses,
+  updated every minute. If it does not close properly (a crash, a power cut), it offers to restore them at the next
+  start, including the results of queries and the analyses that were never saved. See
   :ref:`crash-recovery`.
 
 **Research notes**

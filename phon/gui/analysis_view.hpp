@@ -71,6 +71,8 @@ public:
 	// Open a new analysis from a data source (no path yet).
 	explicit AnalysisView(Handle<Analysis> analysis, QWidget *parent = nullptr);
 
+	Handle<Analysis> analysis() const { return m_analysis; }
+
 	// Pages of the right panel that other parts of the application open.
 	enum class Page { Summary, Comparison, Exploration };
 

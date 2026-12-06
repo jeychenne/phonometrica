@@ -60,6 +60,41 @@ class Runtime;
 // handle_cast<T> (dynamic class via the engine class registry).
 
 
+// Whether an element's content has unsaved changes. It reads and is assigned like a bool, but every time it is set it
+// also counts a change: crash recovery uses the count to tell whether a document changed since its last copy, without
+// writing it again to compare.
+class ModifiedFlag
+{
+public:
+
+	ModifiedFlag() = default;
+
+	ModifiedFlag(bool value) : m_value(value) { }
+
+	ModifiedFlag &operator=(bool value)
+	{
+		m_value = value;
+		if (value)
+			m_revision++;
+		return *this;
+	}
+
+	ModifiedFlag &operator|=(bool value)
+	{
+		return value ? (*this = true) : *this;
+	}
+
+	operator bool() const { return m_value; }
+
+	uint64_t revision() const { return m_revision; }
+
+private:
+
+	bool m_value = false;
+	uint64_t m_revision = 0;
+};
+
+
 class Element
 {
 public:
@@ -95,6 +130,9 @@ public:
 
 	void set_content_modified(bool value) { m_content_modified = value; }
 
+	// The number of times the content was marked as modified (see ModifiedFlag).
+	uint64_t content_revision() const { return m_content_modified.revision(); }
+
 	virtual bool contains(const Element *node) const { return false; }
 
 	virtual bool quick_search(const String &text) const { return true; }
@@ -108,7 +146,7 @@ protected:
 	// Non-owning reference to the parent.
 	Directory *m_parent = nullptr;
 
-	bool m_content_modified = false;
+	ModifiedFlag m_content_modified;
 
 };
 
@@ -222,6 +260,14 @@ public:
 	void save();
 
 	void reload();
+
+	// Crash recovery: write the document's content to `path`, in its own format, leaving the document as it is (its
+	// path and its modified state).
+	virtual void write_recovery_copy(const String &path);
+
+	// Crash recovery: replace the document's content with that of a file written by write_recovery_copy(). The
+	// document keeps its path and is then modified, so that the user can review the restored content and save it.
+	virtual void restore_content(const String &path);
 
 	bool loaded() const;
 

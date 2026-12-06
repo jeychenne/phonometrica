@@ -128,6 +128,10 @@ public:
 	// unsupported concrete type.
 	void append_columns_to_source(const AppendColumnsRequest &request);
 
+	// Crash recovery (see Document): the fitted models are part of the content.
+	void write_recovery_copy(const String &path) override;
+	void restore_content(const String &path) override;
+
 protected:
 
 	void load() override;

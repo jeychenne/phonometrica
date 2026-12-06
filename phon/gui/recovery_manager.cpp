@@ -33,6 +33,11 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/note_view.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/analysis_view.hpp>
+#include <phon/gui/conc/concordance_view.hpp>
+#include <phon/application/analysis.hpp>
+#include <phon/application/conc/concordance.hpp>
+#include <algorithm>
 #include <phon/application/project.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/settings.hpp>
@@ -155,6 +160,29 @@ void RecoveryManager::update()
 		}
 	}
 
+	// Analyses last: one whose data is an unsaved concordance refers to the copy of that concordance.
+	std::stable_partition(views.begin(), views.end(), [](View *v) { return !qobject_cast<AnalysisView *>(v); });
+	std::map<const Concordance *, QString> concordance_copies;
+
+	// A document copied in its own format, only when it changed since its last copy (its change count, `revision`,
+	// is different). Written next to the copy, then renamed over it: a crash while writing leaves the previous copy.
+	auto copyDocument = [&](Document *doc, const QString &name, const QByteArray &revision, QDateTime &saved) -> bool {
+		QString file = dir.filePath(name);
+		auto written = m_document_copies.find(name);
+		if (written != m_document_copies.end() && written->hash == revision && QFile::exists(file))
+		{
+			saved = written->time;
+			return true;
+		}
+		QString temp = file + QStringLiteral(".tmp");
+		doc->write_recovery_copy(toString(temp));
+		QFile::remove(file);
+		if (!QFile::rename(temp, file))
+			return false;
+		m_document_copies[name] = { revision, saved };
+		return true;
+	};
+
 	for (View *view : views)
 	{
 		if (!view->isModified())
@@ -184,6 +212,65 @@ void RecoveryManager::update()
 				annot->write_recovery_copy(toString(temp));
 				QFile::remove(file);
 				if (!QFile::rename(temp, file))
+					continue;
+			}
+			else if (auto *cv = qobject_cast<ConcordanceView *>(view))
+			{
+				auto conc = cv->concordance();
+				if (!conc)
+					continue;
+				name = QStringLiteral("%1.phon-conc").arg(idFor(view));
+				entry[QStringLiteral("kind")] = QStringLiteral("concordance");
+				entry[QStringLiteral("path")] = toQString(conc->path());
+				entry[QStringLiteral("label")] = toQString(conc->label());
+				if (!copyDocument(conc.get(), name, QByteArray::number(qulonglong(conc->content_revision())), saved))
+					continue;
+				concordance_copies[conc.get()] = name;
+			}
+			else if (auto *anv = qobject_cast<AnalysisView *>(view))
+			{
+				auto analysis = anv->analysis();
+				if (!analysis)
+					continue;
+				int id = idFor(view);
+				name = QStringLiteral("%1.phon-analysis").arg(id);
+				entry[QStringLiteral("kind")] = QStringLiteral("analysis");
+				entry[QStringLiteral("path")] = toQString(analysis->path());
+				// An unsaved analysis is named after its data, as in its tab.
+				QString label = analysis->has_path() ? toQString(analysis->label()) : view->label();
+				if (label.endsWith(QLatin1String(" *")))
+					label.chop(2);
+				entry[QStringLiteral("label")] = label;
+
+				// Data that were never saved (the results of a query): the analysis is restored with them. A
+				// concordance copied for its own view is shared; otherwise it is copied with the analysis. An
+				// unsaved dataset is not kept, nor is its analysis.
+				auto source = analysis->source();
+				if (source && !source->has_path())
+				{
+					auto *conc = dynamic_cast<Concordance *>(source.get());
+					if (!conc)
+						continue;
+					QString source_name;
+					auto it = concordance_copies.find(conc);
+					if (it != concordance_copies.end())
+					{
+						source_name = it->second;
+					}
+					else
+					{
+						source_name = QStringLiteral("%1-source.phon-conc").arg(id);
+						QDateTime source_saved = saved;
+						if (!copyDocument(conc, source_name, QByteArray::number(qulonglong(conc->content_revision())),
+						                  source_saved))
+							continue;
+						keep.insert(source_name);
+					}
+					entry[QStringLiteral("source")] = source_name;
+				}
+
+				if (!copyDocument(analysis.get(), name, QByteArray::number(qulonglong(analysis->content_revision())),
+				                  saved))
 					continue;
 			}
 			else
@@ -247,6 +334,8 @@ void RecoveryManager::update()
 	}
 
 	// Copies of documents that have been saved or closed since.
+	for (auto it = m_document_copies.begin(); it != m_document_copies.end();)
+		it = keep.contains(it.key()) ? std::next(it) : m_document_copies.erase(it);
 	for (const auto &file : dir.entryList(QDir::Files))
 	{
 		if (file != lock_name && file != index_name && !keep.contains(file))
@@ -305,6 +394,9 @@ QList<RecoveredSession> RecoveryManager::takeCrashedSessions()
 				file.label = entry.value(QStringLiteral("label")).toString();
 				file.copy = QDir(path).filePath(entry.value(QStringLiteral("copy")).toString());
 				file.sound = entry.value(QStringLiteral("sound")).toString();
+				auto source = entry.value(QStringLiteral("source")).toString();
+				if (!source.isEmpty())
+					file.source = QDir(path).filePath(source);
 				file.saved = QDateTime::fromString(entry.value(QStringLiteral("saved")).toString(), Qt::ISODateWithMs);
 				if (!QFileInfo::exists(file.copy))
 					continue;
