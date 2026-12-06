@@ -161,6 +161,22 @@ whole window. Once playing has started, a moving cursor will track the approxima
 which allows you to pause (and then later resume) playing. You can also stop playing using the stop button |stop|.
 
 
+.. _playback-speed:
+
+Playback speed
+~~~~~~~~~~~~~~
+
+The speed button, next to the stop button, shows the playback speed (``1×`` at normal speed). Playing more slowly helps
+when transcribing fast or overlapping speech; playing faster helps to skim through a recording. Click the button to
+choose a speed between 50% and 150%, or use ``Ctrl+[`` (slower) and ``Ctrl+]`` (faster), also while the sound is
+playing. The pitch does not change: voices sound as they are, only slower or faster.
+
+When the speed is not normal, the button is tinted, so that you always know. The cursor follows the sound in the
+recording, so it also moves more slowly at a slower speed. The speed is the same in all sound and annotation views, and
+is kept until you change it or quit Phonometrica (it always starts at normal speed). It only affects playback, not
+measurements or files.
+
+
 Changing the current window
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

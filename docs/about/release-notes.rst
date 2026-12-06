@@ -86,6 +86,12 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Playback speed**
+
+- Sounds can be played more slowly (down to 50%) or faster (up to 150%) without changing the pitch, for instance to
+  transcribe fast speech: a speed button next to the stop button, ``Ctrl+[`` and ``Ctrl+]`` to change it while playing.
+  See :ref:`playback-speed`.
+
 **Missing files**
 
 - Files that cannot be found when a project is opened (moved, renamed, on a drive that is not connected) are no longer

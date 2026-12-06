@@ -1087,6 +1087,24 @@ QToolButton[segment="true"]:disabled {
 	color: ${TextDisabled};
 }
 
+/* Playback speed in the transport group: the speed in figures, no arrow; tinted when playback is not at normal speed. */
+QToolButton#speedButton {
+	color: ${Text2};
+	border-radius: 7px;
+	padding: 0 7px;
+}
+QToolButton#speedButton::menu-indicator {
+	image: none;
+	width: 0;
+}
+QToolButton#speedButton[active="true"] {
+	background: ${AccentSoft};
+	color: ${AccentInk};
+}
+QToolButton#speedButton[active="true"]:hover {
+	background: ${Raised2};
+}
+
 /* Toolbar buttons with a label and a menu (Views, Measure). */
 QToolButton[labelled="true"] {
 	background: ${Raised};

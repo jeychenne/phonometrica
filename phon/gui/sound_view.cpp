@@ -37,10 +37,14 @@
 #include <QToolButton>
 #include <QMenu>
 #include <QActionGroup>
+#include <QStyle>
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include <QApplication>
 #include <phon/gui/sound_view.hpp>
+#include <phon/gui/playback_speed.hpp>
+#include <QActionGroup>
+#include <QStyle>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/spectrum_view.hpp>
 #include <phon/application/spectral_moments.hpp>
@@ -446,6 +450,56 @@ void SoundView::createToolBar()
 
 	auto *stop_action = m_toolbar->addAction(Theme::icon(":/icons/square.svg"), tr("Stop playing"));
 	connect(stop_action, &QAction::triggered, this, &SoundView::onStop);
+
+	// Playback speed: the speed on a compact button (0.75×), tinted when it is not normal so that a slowed-down
+	// playback is never a surprise; its menu lists the speeds, and Slower and Faster have shortcuts for transcribing
+	// without leaving the keyboard. The speed is shared by all views (PlaybackSpeed).
+	{
+		auto *menu = new QMenu(this);
+		menu->setToolTipsVisible(true);
+		auto *group = new QActionGroup(menu);
+		for (double speed : PlaybackSpeed::steps())
+		{
+			auto text = PlaybackSpeed::percent(speed);
+			if (speed == 1.0)
+				text = tr("%1 (normal)").arg(text);
+			auto *action = menu->addAction(text);
+			action->setCheckable(true);
+			action->setData(speed);
+			group->addAction(action);
+			connect(action, &QAction::triggered, this, [speed]() { PlaybackSpeed::instance().set(speed); });
+			m_speed_actions << action;
+		}
+		menu->addSeparator();
+		auto *slower = menu->addAction(tr("Slower"));
+		slower->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft));
+		connect(slower, &QAction::triggered, this, []() { PlaybackSpeed::instance().slower(); });
+		auto *faster = menu->addAction(tr("Faster"));
+		faster->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketRight));
+		connect(faster, &QAction::triggered, this, []() { PlaybackSpeed::instance().faster(); });
+
+		m_speed_button = new QToolButton(m_toolbar);
+		m_speed_button->setObjectName(QStringLiteral("speedButton"));
+		m_speed_button->setPopupMode(QToolButton::InstantPopup);
+		m_speed_button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+		m_speed_button->setFont(SignalPainter::monoFont(12));
+		m_speed_button->setFixedHeight(30);
+		// As wide as the widest speed, so that the toolbar does not move when the speed changes.
+		{
+			QFontMetrics metrics(m_speed_button->font());
+			int width = 0;
+			for (double speed : PlaybackSpeed::steps())
+				width = std::max(width, metrics.horizontalAdvance(PlaybackSpeed::label(speed)));
+			m_speed_button->setFixedWidth(width + 16);
+		}
+		m_speed_button->setMenu(menu);
+		// The command palette lists the speeds under this name.
+		m_speed_button->setProperty("paletteContext", tr("Playback speed"));
+		m_toolbar->addWidget(m_speed_button);
+
+		connect(&PlaybackSpeed::instance(), &PlaybackSpeed::changed, this, &SoundView::updateSpeedControl);
+		updateSpeedControl();
+	}
 
 	addGap(10);
 
@@ -2221,6 +2275,35 @@ void SoundView::onPlaySelection()
 		startPlayback(m_play_sel_action, m_model->selectionStart(), m_model->selectionEnd());
 	else if (m_model->hasPointSelection())
 		startPlayback(m_play_sel_action, m_model->selectionStart(), m_model->windowEnd());
+}
+
+void SoundView::updateSpeedControl()
+{
+	auto &speed = PlaybackSpeed::instance();
+	if (m_player)
+		m_player->set_speed(speed.value());
+	if (!m_speed_button)
+		return;
+
+	m_speed_button->setText(PlaybackSpeed::label(speed.value()));
+	m_speed_button->setToolTip(speed.isNormal()
+		? tr("Playback speed: normal (%1 slower, %2 faster)")
+		      .arg(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft).toString(QKeySequence::NativeText),
+		           QKeySequence(Qt::CTRL | Qt::Key_BracketRight).toString(QKeySequence::NativeText))
+		: tr("Playback speed: %1, without changing the pitch (%2 slower, %3 faster)")
+		      .arg(PlaybackSpeed::percent(speed.value()),
+		           QKeySequence(Qt::CTRL | Qt::Key_BracketLeft).toString(QKeySequence::NativeText),
+		           QKeySequence(Qt::CTRL | Qt::Key_BracketRight).toString(QKeySequence::NativeText)));
+	// Tinted (QToolButton#speedButton[active="true"]) when playback is not at normal speed.
+	bool active = !speed.isNormal();
+	if (m_speed_button->property("active").toBool() != active)
+	{
+		m_speed_button->setProperty("active", active);
+		m_speed_button->style()->unpolish(m_speed_button);
+		m_speed_button->style()->polish(m_speed_button);
+	}
+	for (auto *action : m_speed_actions)
+		action->setChecked(std::fabs(action->data().toDouble() - speed.value()) < 1e-6);
 }
 
 void SoundView::onStop()

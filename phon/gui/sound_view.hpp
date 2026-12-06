@@ -257,6 +257,13 @@ private:
 	QAction *m_play_sel_action = nullptr;
 	QAction *m_play_action = nullptr;
 
+	// Playback speed (PlaybackSpeed, shared by all views): the button in the transport group and its menu's speeds.
+	QToolButton *m_speed_button = nullptr;
+	QList<QAction *> m_speed_actions;
+
+	// Show the current speed on the button (tinted when it is not normal) and in its menu, and give it to the player.
+	void updateSpeedControl();
+
 	// Waveform menu: show toggle + channel actions.
 	QAction *m_show_wave_action = nullptr;
 

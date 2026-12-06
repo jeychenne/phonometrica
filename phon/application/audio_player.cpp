@@ -66,6 +66,9 @@ AudioPlayer::AudioPlayer(const Handle<Sound> &snd)
 	// play() re-negotiates against the actual output device and reconfigures
 	// if the chosen rate differs.
 	configure_for_output_rate(m_output_sample_rate);
+
+	// The stretcher's buffers, allocated here rather than in the audio callback.
+	m_stretcher.prepare(m_sound_data.get());
 }
 
 AudioPlayer::~AudioPlayer() {
@@ -96,67 +99,26 @@ int AudioPlayer::playback(void *out, void *, unsigned int nframe, double stream_
 		return KEEP_PLAYING;
 	}
 
-	// Check if there are frames left to read
-	sf_count_t remaining_frames = player->calculate_remaining_source_frames();
-	if (remaining_frames <= 0) {
-		// Natural end reached
-		player->m_finished_naturally.store(true, std::memory_order_relaxed);
-		player->m_running.store(false, std::memory_order_relaxed);
-		player->done(); // End signal
-		return STOP_PLAYING;
-	}
-
 	// Calculate how many source frames to read
 	double input_rate = player->m_sound_data->sample_rate();
 	double output_rate = player->m_output_sample_rate;
 	double ratio = input_rate / output_rate;
 
 	sf_count_t frames_to_read = static_cast<sf_count_t>(std::ceil(nframe * ratio));
-	frames_to_read = std::min(frames_to_read, remaining_frames);
 	// Never read more than the working buffers (and the resampler) can hold,
 	// even if RtAudio hands us a larger block than requested.
 	frames_to_read = std::min(frames_to_read, (sf_count_t) player->m_left_channel_buffer.size());
 
-	if (frames_to_read <= 0) {
+	sf_count_t actual_frames_read = player->read_source(frames_to_read);
+	if (actual_frames_read < 0) {
+		// Natural end reached
+		player->m_finished_naturally.store(true, std::memory_order_relaxed);
+		player->m_running.store(false, std::memory_order_relaxed);
+		player->done(); // End signal
+		return STOP_PLAYING;
+	}
+	if (actual_frames_read == 0) {
 		return KEEP_PLAYING; // Keep silence
-	}
-
-	// Read from Sound object's in-memory data
-	sf_count_t actual_frames_read = 0;
-	sf_count_t current_pos = player->m_current_source_position.load(std::memory_order_relaxed);
-	sf_count_t end_pos = std::min(current_pos + frames_to_read,
-								  player->m_playback_end_frame.load(std::memory_order_relaxed));
-	actual_frames_read = end_pos - current_pos;
-
-	if (actual_frames_read > 0) {
-		// Get channel data directly from Sound's in-memory data using zero-copy views.
-		// channel_view returns std::span<const float>; we widen to double into pre-allocated buffers.
-		if (player->m_sound_data->is_mono()) {
-			auto view = player->m_sound_data->channel_view(1, current_pos, end_pos - 1);
-			for (size_t i = 0; i < view.size(); ++i) {
-				double s = static_cast<double>(view[i]);
-				player->m_left_channel_buffer[i] = s;
-				player->m_right_channel_buffer[i] = s;
-			}
-		} else {
-			auto left_view = player->m_sound_data->channel_view(1, current_pos, end_pos - 1);
-			auto right_view = player->m_sound_data->channel_view(2, current_pos, end_pos - 1);
-			for (size_t i = 0; i < left_view.size(); ++i)
-				player->m_left_channel_buffer[i] = static_cast<double>(left_view[i]);
-			for (size_t i = 0; i < right_view.size(); ++i)
-				player->m_right_channel_buffer[i] = static_cast<double>(right_view[i]);
-		}
-	}
-
-	// Update position
-	player->m_current_source_position.fetch_add(actual_frames_read, std::memory_order_relaxed);
-
-	// Fill with silence if incomplete read
-	if (actual_frames_read < frames_to_read) {
-		player->play_silence(player->m_left_channel_buffer.data() + actual_frames_read,
-							 frames_to_read - actual_frames_read);
-		player->play_silence(player->m_right_channel_buffer.data() + actual_frames_read,
-							 frames_to_read - actual_frames_read);
 	}
 
 	// Resample both channels
@@ -211,6 +173,84 @@ int AudioPlayer::playback(void *out, void *, unsigned int nframe, double stream_
 	return KEEP_PLAYING;
 }
 
+sf_count_t AudioPlayer::read_source(sf_count_t frames_to_read) {
+	// Any speed but 1 goes through the stretcher. A change of speed applies here, between two blocks: the stretcher
+	// starts from where direct playback is, and direct playback resumes from where the stretcher is.
+	double speed = m_speed.load(std::memory_order_relaxed);
+	bool stretch = std::fabs(speed - 1.0) > 1e-6;
+	sf_count_t end_frame = m_playback_end_frame.load(std::memory_order_relaxed);
+
+	if (stretch && !m_stretching) {
+		m_stretcher.set_speed(speed);
+		m_stretcher.start(m_current_source_position.load(std::memory_order_relaxed), end_frame);
+		m_stretching = true;
+	}
+	else if (!stretch && m_stretching) {
+		m_current_source_position.store(m_stretcher.position(), std::memory_order_relaxed);
+		m_stretching = false;
+	}
+
+	if (m_stretching) {
+		m_stretcher.set_speed(speed);
+		if (m_stretcher.finished())
+			return -1;
+		auto n = (sf_count_t) m_stretcher.render(m_left_channel_buffer.data(), m_right_channel_buffer.data(),
+		                                         (intptr_t) frames_to_read);
+		// The playhead follows the source, more slowly at a slower speed.
+		m_current_source_position.store(m_stretcher.position(), std::memory_order_relaxed);
+		if (n < frames_to_read) {
+			play_silence(m_left_channel_buffer.data() + n, frames_to_read - n);
+			play_silence(m_right_channel_buffer.data() + n, frames_to_read - n);
+		}
+		return n;
+	}
+
+	sf_count_t remaining_frames = calculate_remaining_source_frames();
+	if (remaining_frames <= 0)
+		return -1;
+	frames_to_read = std::min(frames_to_read, remaining_frames);
+
+	// Read from Sound object's in-memory data
+	sf_count_t current_pos = m_current_source_position.load(std::memory_order_relaxed);
+	sf_count_t end_pos = std::min(current_pos + frames_to_read, end_frame);
+	sf_count_t actual_frames_read = end_pos - current_pos;
+
+	if (actual_frames_read > 0) {
+		// Get channel data directly from Sound's in-memory data using zero-copy views.
+		// channel_view returns std::span<const float>; we widen to double into pre-allocated buffers.
+		if (m_sound_data->is_mono()) {
+			auto view = m_sound_data->channel_view(1, current_pos, end_pos - 1);
+			for (size_t i = 0; i < view.size(); ++i) {
+				double s = static_cast<double>(view[i]);
+				m_left_channel_buffer[i] = s;
+				m_right_channel_buffer[i] = s;
+			}
+		} else {
+			auto left_view = m_sound_data->channel_view(1, current_pos, end_pos - 1);
+			auto right_view = m_sound_data->channel_view(2, current_pos, end_pos - 1);
+			for (size_t i = 0; i < left_view.size(); ++i)
+				m_left_channel_buffer[i] = static_cast<double>(left_view[i]);
+			for (size_t i = 0; i < right_view.size(); ++i)
+				m_right_channel_buffer[i] = static_cast<double>(right_view[i]);
+		}
+	}
+
+	// Update position
+	m_current_source_position.fetch_add(actual_frames_read, std::memory_order_relaxed);
+
+	// Fill with silence if incomplete read
+	if (actual_frames_read < frames_to_read) {
+		play_silence(m_left_channel_buffer.data() + actual_frames_read, frames_to_read - actual_frames_read);
+		play_silence(m_right_channel_buffer.data() + actual_frames_read, frames_to_read - actual_frames_read);
+	}
+
+	return actual_frames_read;
+}
+
+void AudioPlayer::set_speed(double speed) {
+	m_speed.store(std::clamp(speed, TimeStretcher::MinSpeed, TimeStretcher::MaxSpeed), std::memory_order_relaxed);
+}
+
 void AudioPlayer::prepare() {
 	m_params.deviceId = m_stream.getDefaultOutputDevice();
 
@@ -262,6 +302,8 @@ void AudioPlayer::play(double from, double to) {
 	m_playback_end_frame.store(m_sound_data->time_to_frame(to), std::memory_order_relaxed);
 	m_current_source_position.store(m_playback_start_frame.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	m_finished_naturally.store(false, std::memory_order_relaxed);
+	// The callback starts the stretcher if the speed is not 1.
+	m_stretching = false;
 
 	// Re-query the current default output device so a device connected after
 	// the view was opened (e.g. Bluetooth headphones) is used, rather than one

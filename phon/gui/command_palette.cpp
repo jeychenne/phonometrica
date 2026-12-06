@@ -344,7 +344,10 @@ void CommandPalette::collectView(View *view, std::vector<QAction *> &seen)
 		{
 			if (button->menu())
 			{
-				QString sub = cleanText(button->text().isEmpty() ? button->toolTip() : button->text());
+				// A button whose label is a value (the playback speed, 0.75×) names its menu with a property.
+				QString sub = button->property("paletteContext").toString();
+				if (sub.isEmpty())
+					sub = cleanText(button->text().isEmpty() ? button->toolTip() : button->text());
 				collectMenu(button->menu(), context + QStringLiteral(" › ") + sub, seen);
 			}
 		}

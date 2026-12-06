@@ -28,6 +28,7 @@
 #include <vector>
 #include <cmath>
 #include <phon/application/resampler.hpp>
+#include <phon/application/time_stretch.hpp>
 #include <phon/third_party/rtaudio/RtAudio.h>
 #include <phon/application/sound.hpp>
 
@@ -63,6 +64,11 @@ public:
 	void pause();
 	void resume();
 	void stop();
+
+	// Playback speed, without changing the pitch: 1 is normal, below 1 slower (for transcription), above 1 faster
+	// (TimeStretcher). It can change during playback, and applies within one audio block.
+	void set_speed(double speed);
+	double speed() const { return m_speed.load(std::memory_order_relaxed); }
 
 private:
 	static int playback(void *output, void *input, unsigned int nframe,
@@ -112,6 +118,16 @@ private:
 	std::vector<double> m_left_channel_buffer;     // Left channel buffer for resampling
 	std::vector<double> m_right_channel_buffer;    // Right channel buffer for resampling
 	std::vector<double> m_resampler_output_buffer; // Resampler output buffer
+
+	// Speed of playback, and the stretcher used at any speed but 1 (only touched by the audio callback once playback
+	// has started).
+	std::atomic<double> m_speed { 1.0 };
+	TimeStretcher m_stretcher;
+	bool m_stretching = false;
+
+	// Read the next source frames into the channel buffers, directly at normal speed or through the stretcher.
+	// Returns the number of frames read, or -1 at the end of the playback range.
+	sf_count_t read_source(sf_count_t frames_to_read);
 
 	// Helper
 	sf_count_t calculate_remaining_source_frames() const;

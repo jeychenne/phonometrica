@@ -88,6 +88,8 @@ Sound and annotation views
      - Play the current selection (or the visible window if no selection)
    * - ``Escape``
      - Stop playback
+   * - ``Ctrl+[`` / ``Ctrl+]``
+     - Play more slowly / faster (see :ref:`playback-speed`)
    * - ``Middle click`` (scroll wheel)
      - Zoom to the current selection
    * - ``Ctrl+0``

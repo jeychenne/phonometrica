@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <QFile>
 #include <QTimer>
+#include <QLocale>
 #include <QString>
 #include <QStringList>
 #include <QFileInfo>
@@ -294,6 +295,13 @@ int main(int argc, char **argv)
 	// Force LC_NUMERIC back to "C" so that pugixml's as_double(), strtod(), sscanf("%lf")
 	// and all other C-level numeric parsing use '.' consistently.
 	std::setlocale(LC_NUMERIC, "C");
+
+	// The interface is in English: numbers, dates and times are shown the English way too (0.75, 1,409 rows, 2:26 PM),
+	// and number fields read '.' as the decimal separator, as scripts and CSV files do. Without this, Qt would follow
+	// the system's locale and mix French numbers (0,75, 1 409) into an English interface. When the interface is
+	// translated, this should follow the language of the interface instead.
+	QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
 	QApplication::setApplicationName("Phonometrica");
 	QApplication::setOrganizationName("Phonometrica");
 	QGuiApplication::setDesktopFileName("Phonometrica");
