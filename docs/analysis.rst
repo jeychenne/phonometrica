@@ -218,6 +218,9 @@ You can also cross grouping factors:
    currently supported. If you need both a nonlinear smooth and grouping structure, use
    ``bs=re`` for the grouping.
 
+   In Bayesian **binomial** models, the two forms also differ in their default prior on the
+   standard deviation of the random effect: see `Priors`_.
+
 .. note::
 
    **Correlated vs uncorrelated random effects.** Two separate ``bs=re`` terms for the same
@@ -1723,7 +1726,21 @@ sparse.
    binomial GAM therefore get :math:`\mathrm{PC}(2.5, 0.05)`, the smallest scale used above,
    which still lets a smooth move a probability from 8% to 92% within one standard deviation
    on either side. Uncheck **Auto** under *Variance components* to set another value. The priors
-   of the fixed effects, and those of binomial mixed models, are unchanged.
+   of the fixed effects are not affected.
+
+   This applies to every smooth of a binomial GAM, including random-effect smooths, but not to
+   binomial mixed models. The same random intercept therefore has two default priors on its
+   standard deviation: :math:`\mathrm{PC}(2.5, 0.05)` when written ``s(speaker, bs=re)``, and
+   the data-scaled :math:`\mathrm{PC}(s, 0.05)`, with :math:`s` about 14, when written
+   ``(1|speaker)``. The difference is deliberate. A random-effect standard deviation is
+   estimated from many groups, so the looser prior does no harm in a mixed model, whereas the
+   tighter one would pull the estimate down when there are few groups. In practice the two
+   give close results: on a dataset with 20 speakers, the posterior mean of the standard
+   deviation was 0.71 under the looser prior and 0.69 under the tighter one, with the same
+   slopes to three decimals; with only 5 speakers, 0.25 and 0.21, the upper bound of the
+   interval going from 0.94 to 0.75. To give both forms the same prior, uncheck **Auto** under
+   *Variance components* and enter the scale you want (or call ``set_variance()`` in a
+   script).
 
 **Customizing priors.** When you select Bayesian estimation, a **Priors** heading appears below the top bar; click
 it to open the panel of priors (and again to close it). Each prior has an **Auto** checkbox (checked by default).

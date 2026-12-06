@@ -1676,6 +1676,15 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 // 2.5 is the floor of the scale above and brms's own choice for models
 // with a logit link: P(SD > 2.5) = 0.05 still allows a smooth to move a
 // probability from 8% to 92% within one SD on either side.
+//
+// Binomial mixed models keep the data-scaled prior on purpose (decided
+// with the author, 06/12/2026), so s(g, bs=re) in a GAM and (1|g) in a
+// mixed model have different default priors on the same standard
+// deviation. A random-effect SD is estimated from many groups and does not
+// run away as a smooth's can, while PC(2.5, 0.05) would shrink it when
+// there are few groups: on binomial_schwa.csv, 0.71 against 0.69 with 20
+// speakers, 0.25 against 0.21 with 5 (upper bounds 0.94 and 0.75). The
+// difference is documented in docs/analysis.rst, under Priors.
 
 static void scale_default_priors(PriorSpec &priors,
                                   const DataTable &data,

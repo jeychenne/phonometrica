@@ -907,9 +907,16 @@ Example::
 .. function:: set_variance(prior, type, scale)
               set_variance(prior, type, param1, param2)
 
-Sets the prior for random-effect standard deviations (variance components). ``type`` is one
+Sets the prior for random-effect standard deviations (variance components), which is also
+the prior for the standard deviation of each smooth term of a GAM. ``type`` is one
 of ``"pc"`` (penalized complexity), ``"half_cauchy"`` (Half-Cauchy), or ``"half_normal"``
 (Half-Normal). Disables auto-scaling for variance components.
+
+Without this call, the scale is set from the data, except for binomial GAMs, whose smooths
+(``s(g, bs=re)`` included) get PC(2.5, 0.05). Binomial mixed models keep the data-scaled
+prior, so ``(1|g)`` and ``s(g, bs=re)`` have different defaults for a binary response; call
+``set_variance()`` to give both the same prior. See the priors section of the Analysis
+chapter.
 
 For ``"pc"``, two parameters are required: ``param1`` is the upper bound *u* and ``param2``
 is the tail probability α, such that P(σ > *u*) = α. For ``"half_cauchy"`` and
