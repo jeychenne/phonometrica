@@ -75,7 +75,7 @@ enum PanelRole
 	DotsRole
 };
 
-// Item data in the tier list.
+// Item data in the layer list.
 constexpr int LayerRole = Qt::UserRole;
 
 struct SizePreset
@@ -94,7 +94,7 @@ const SizePreset SIZE_PRESETS[] = {
 
 constexpr double CM_PER_INCH = 2.54;
 
-// The Project column of the tier list: disabled (greyed out, not clickable) on the rows of hidden tiers.
+// The Project column of the layer list: disabled (greyed out, not clickable) on the rows of hidden layers.
 class ProjectColumnDelegate final : public QStyledItemDelegate
 {
 public:
@@ -106,7 +106,7 @@ protected:
 	void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
 	{
 		QStyledItemDelegate::initStyleOption(option, index);
-		if (!tierShown(index))
+		if (!layerShown(index))
 		{
 			option->state &= ~QStyle::State_Enabled;
 			option->palette.setCurrentColorGroup(QPalette::Disabled);
@@ -116,14 +116,14 @@ protected:
 	bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option,
 	                 const QModelIndex &index) override
 	{
-		if (!tierShown(index))
+		if (!layerShown(index))
 			return false;
 		return QStyledItemDelegate::editorEvent(event, model, option, index);
 	}
 
 private:
 
-	static bool tierShown(const QModelIndex &index)
+	static bool layerShown(const QModelIndex &index)
 	{
 		return index.siblingAtColumn(0).data(Qt::CheckStateRole).toInt() == Qt::Checked;
 	}
@@ -433,93 +433,93 @@ QWidget *SignalFigureDialog::createSettingsPanel()
 	connect(m_scale_combo, &QComboBox::currentIndexChanged, this, [this]() { storePanelOptions(); });
 	connect(m_y_labels_combo, &QComboBox::currentIndexChanged, this, changed);
 
-	// ── Tiers ──
+	// ── Layers ──
 	if (m_annot)
 	{
-		auto *tier_group = new QGroupBox(tr("Annotation tiers"), panel);
-		auto *tier_layout = new QVBoxLayout(tier_group);
-		m_tier_tree = new QTreeWidget(tier_group);
-		m_tier_tree->setColumnCount(2);
-		m_tier_tree->setHeaderLabels({tr("Tier"), tr("Project")});
-		m_tier_tree->setRootIsDecorated(false);
-		m_tier_tree->setDragDropMode(QAbstractItemView::InternalMove);
-		m_tier_tree->setDefaultDropAction(Qt::MoveAction);
-		m_tier_tree->header()->setStretchLastSection(false);
-		m_tier_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-		m_tier_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+		auto *layer_group = new QGroupBox(tr("Annotation layers"), panel);
+		auto *layer_layout = new QVBoxLayout(layer_group);
+		m_layer_tree = new QTreeWidget(layer_group);
+		m_layer_tree->setColumnCount(2);
+		m_layer_tree->setHeaderLabels({tr("Layer"), tr("Project")});
+		m_layer_tree->setRootIsDecorated(false);
+		m_layer_tree->setDragDropMode(QAbstractItemView::InternalMove);
+		m_layer_tree->setDefaultDropAction(Qt::MoveAction);
+		m_layer_tree->header()->setStretchLastSection(false);
+		m_layer_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+		m_layer_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
 
-		m_tier_tree->setToolTip(tr("Tick the tiers to show, and in the Project column those whose boundaries are drawn "
+		m_layer_tree->setToolTip(tr("Tick the layers to show, and in the Project column those whose anchors are drawn "
 		                           "across the signal panels; drag them to change their order."));
-		m_tier_tree->setItemDelegateForColumn(1, new ProjectColumnDelegate(m_tier_tree));
-		tier_layout->addWidget(m_tier_tree);
+		m_layer_tree->setItemDelegateForColumn(1, new ProjectColumnDelegate(m_layer_tree));
+		layer_layout->addWidget(m_layer_tree);
 
-		// With many tiers, ticking them one by one is tedious.
-		auto *show_all = new QPushButton(tr("Show all"), tier_group);
-		auto *hide_all = new QPushButton(tr("Hide all"), tier_group);
-		auto *tier_buttons = new QHBoxLayout;
-		tier_buttons->addWidget(show_all);
-		tier_buttons->addWidget(hide_all);
-		tier_buttons->addStretch(1);
-		tier_layout->addLayout(tier_buttons);
+		// With many layers, ticking them one by one is tedious.
+		auto *show_all = new QPushButton(tr("Show all"), layer_group);
+		auto *hide_all = new QPushButton(tr("Hide all"), layer_group);
+		auto *layer_buttons = new QHBoxLayout;
+		layer_buttons->addWidget(show_all);
+		layer_buttons->addWidget(hide_all);
+		layer_buttons->addStretch(1);
+		layer_layout->addLayout(layer_buttons);
 		auto set_all = [this](bool shown) {
 			m_updating = true;
-			for (int i = 0; i < m_tier_tree->topLevelItemCount(); i++)
-				m_tier_tree->topLevelItem(i)->setCheckState(0, shown ? Qt::Checked : Qt::Unchecked);
+			for (int i = 0; i < m_layer_tree->topLevelItemCount(); i++)
+				m_layer_tree->topLevelItem(i)->setCheckState(0, shown ? Qt::Checked : Qt::Unchecked);
 			m_updating = false;
-			m_tier_tree->viewport()->update();
+			m_layer_tree->viewport()->update();
 			onSpecChanged();
 		};
 		connect(show_all, &QPushButton::clicked, this, [set_all]() { set_all(true); });
 		connect(hide_all, &QPushButton::clicked, this, [set_all]() { set_all(false); });
 
-		auto *tier_form = new QFormLayout;
-		m_tier_height_spin = spin(0.1, 2, 2, 0.05);
-		m_tier_height_spin->setToolTip(tr("Height of a tier relative to a signal panel"));
-		m_tier_names_check = new QCheckBox(tr("Show tier names"), tier_group);
-		m_boundary_style_combo = new QComboBox(tier_group);
-		m_boundary_style_combo->addItems({tr("Dashed"), tr("Dotted"), tr("Solid")});
-		m_boundary_width_spin = spin(0.1, 4, 2, 0.1, tr(" pt"));
-		m_continuous_check = new QCheckBox(tr("Continuous lines down to the tier"), tier_group);
-		m_continuous_check->setToolTip(tr("Draw each boundary as one line from the top panel down to its tier, "
+		auto *layer_form = new QFormLayout;
+		m_layer_height_spin = spin(0.1, 2, 2, 0.05);
+		m_layer_height_spin->setToolTip(tr("Height of a layer relative to a signal panel"));
+		m_layer_names_check = new QCheckBox(tr("Show layer names"), layer_group);
+		m_anchor_style_combo = new QComboBox(layer_group);
+		m_anchor_style_combo->addItems({tr("Dashed"), tr("Dotted"), tr("Solid")});
+		m_anchor_width_spin = spin(0.1, 4, 2, 0.1, tr(" pt"));
+		m_continuous_check = new QCheckBox(tr("Continuous lines down to the layer"), layer_group);
+		m_continuous_check->setToolTip(tr("Draw each anchor as one line from the top panel down to its layer, "
 		                                  "instead of one line in each signal panel"));
-		m_project_check = new QCheckBox(tr("Project boundaries onto the signal panels"), tier_group);
-		m_project_check->setToolTip(tr("Draw the boundaries of the tiers ticked in the Project column across the "
+		m_project_check = new QCheckBox(tr("Project anchors onto the signal panels"), layer_group);
+		m_project_check->setToolTip(tr("Draw the anchors of the layers ticked in the Project column across the "
 		                               "waveform, spectrogram and other signal panels"));
-		tier_form->addRow(tr("Tier height:"), m_tier_height_spin);
-		tier_form->addRow(m_tier_names_check);
-		tier_form->addRow(m_project_check);
-		tier_form->addRow(tr("Boundary lines:"), m_boundary_style_combo);
-		tier_form->addRow(tr("Line width:"), m_boundary_width_spin);
-		tier_form->addRow(m_continuous_check);
-		tier_layout->addLayout(tier_form);
-		layout->addWidget(tier_group);
+		layer_form->addRow(tr("Layer height:"), m_layer_height_spin);
+		layer_form->addRow(m_layer_names_check);
+		layer_form->addRow(m_project_check);
+		layer_form->addRow(tr("Anchor lines:"), m_anchor_style_combo);
+		layer_form->addRow(tr("Line width:"), m_anchor_width_spin);
+		layer_form->addRow(m_continuous_check);
+		layer_layout->addLayout(layer_form);
+		layout->addWidget(layer_group);
 
-		m_tier_height_spin->setValue(m_spec.tier_height);
-		m_tier_names_check->setChecked(m_spec.tier_names);
-		m_boundary_style_combo->setCurrentIndex(m_spec.boundary_style == Qt::DotLine ? 1
-		                                        : m_spec.boundary_style == Qt::SolidLine ? 2 : 0);
-		m_boundary_width_spin->setValue(m_spec.boundary_width);
-		m_continuous_check->setChecked(m_spec.continuous_boundaries);
-		m_project_check->setChecked(m_spec.project_boundaries);
+		m_layer_height_spin->setValue(m_spec.layer_height);
+		m_layer_names_check->setChecked(m_spec.layer_names);
+		m_anchor_style_combo->setCurrentIndex(m_spec.anchor_style == Qt::DotLine ? 1
+		                                        : m_spec.anchor_style == Qt::SolidLine ? 2 : 0);
+		m_anchor_width_spin->setValue(m_spec.anchor_width);
+		m_continuous_check->setChecked(m_spec.continuous_anchors);
+		m_project_check->setChecked(m_spec.project_anchors);
 		auto enable_projection = [this](bool on) {
-			m_boundary_style_combo->setEnabled(on);
-			m_boundary_width_spin->setEnabled(on);
+			m_anchor_style_combo->setEnabled(on);
+			m_anchor_width_spin->setEnabled(on);
 			m_continuous_check->setEnabled(on);
 		};
-		enable_projection(m_spec.project_boundaries);
+		enable_projection(m_spec.project_anchors);
 		connect(m_project_check, &QCheckBox::toggled, this, enable_projection);
 		connect(m_project_check, &QCheckBox::toggled, this, changed);
 
-		connect(m_tier_tree, &QTreeWidget::itemChanged, this, changed);
-		// Hiding or showing a tier greys out or enables its Project box, in the other column.
-		connect(m_tier_tree, &QTreeWidget::itemChanged, m_tier_tree->viewport(), qOverload<>(&QWidget::update));
-		connect(m_tier_tree->model(), &QAbstractItemModel::rowsInserted, this, [this]() {
+		connect(m_layer_tree, &QTreeWidget::itemChanged, this, changed);
+		// Hiding or showing a layer greys out or enables its Project box, in the other column.
+		connect(m_layer_tree, &QTreeWidget::itemChanged, m_layer_tree->viewport(), qOverload<>(&QWidget::update));
+		connect(m_layer_tree->model(), &QAbstractItemModel::rowsInserted, this, [this]() {
 			QTimer::singleShot(0, this, [this]() { if (!m_updating) onSpecChanged(); });
 		});
-		connect(m_tier_height_spin, &QDoubleSpinBox::valueChanged, this, changed);
-		connect(m_tier_names_check, &QCheckBox::toggled, this, changed);
-		connect(m_boundary_style_combo, &QComboBox::currentIndexChanged, this, changed);
-		connect(m_boundary_width_spin, &QDoubleSpinBox::valueChanged, this, changed);
+		connect(m_layer_height_spin, &QDoubleSpinBox::valueChanged, this, changed);
+		connect(m_layer_names_check, &QCheckBox::toggled, this, changed);
+		connect(m_anchor_style_combo, &QComboBox::currentIndexChanged, this, changed);
+		connect(m_anchor_width_spin, &QDoubleSpinBox::valueChanged, this, changed);
 		connect(m_continuous_check, &QCheckBox::toggled, this, changed);
 	}
 
@@ -585,7 +585,7 @@ QWidget *SignalFigureDialog::createSettingsPanel()
 	connect(m_title_edit, &QLineEdit::textChanged, this, changed);
 
 	populatePanels();
-	populateTiers();
+	populateLayers();
 	bool custom = RangeMode(m_range_combo->currentIndex()) == RangeMode::Custom;
 	m_from_spin->setEnabled(custom);
 	m_to_spin->setEnabled(custom);
@@ -652,26 +652,26 @@ void SignalFigureDialog::populatePanels()
 	showPanelOptions();
 }
 
-void SignalFigureDialog::populateTiers()
+void SignalFigureDialog::populateLayers()
 {
-	if (!m_tier_tree)
+	if (!m_layer_tree)
 		return;
 
-	m_tier_tree->clear();
-	for (auto &tier : m_spec.tiers)
+	m_layer_tree->clear();
+	for (auto &layer : m_spec.layers)
 	{
-		auto *item = new QTreeWidgetItem(m_tier_tree);
-		auto label = m_annot->get_layer_label(tier.layer);
+		auto *item = new QTreeWidgetItem(m_layer_tree);
+		auto label = m_annot->get_layer_label(layer.index);
 		QString name = QString::fromUtf8(label.data(), (int) label.size());
 		if (name.isEmpty())
-			name = tr("Tier %1").arg(tier.layer + 1);
+			name = tr("Layer %1").arg(layer.index + 1);
 		item->setText(0, name);
 		item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled);
-		item->setCheckState(0, tier.visible ? Qt::Checked : Qt::Unchecked);
-		item->setCheckState(1, tier.project ? Qt::Checked : Qt::Unchecked);
-		item->setData(0, LayerRole, qlonglong(tier.layer));
+		item->setCheckState(0, layer.visible ? Qt::Checked : Qt::Unchecked);
+		item->setCheckState(1, layer.project ? Qt::Checked : Qt::Unchecked);
+		item->setData(0, LayerRole, qlonglong(layer.index));
 	}
-	fitTreeHeight(m_tier_tree, 10);
+	fitTreeHeight(m_layer_tree, 10);
 }
 
 void SignalFigureDialog::showPanelOptions()
@@ -868,25 +868,25 @@ void SignalFigureDialog::onSpecChanged()
 		m_spec.panels.push_back(p);
 	}
 
-	m_spec.tiers.clear();
-	if (m_tier_tree)
+	m_spec.layers.clear();
+	if (m_layer_tree)
 	{
-		for (int i = 0; i < m_tier_tree->topLevelItemCount(); i++)
+		for (int i = 0; i < m_layer_tree->topLevelItemCount(); i++)
 		{
-			auto *item = m_tier_tree->topLevelItem(i);
-			FigureTier t;
-			t.layer = item->data(0, LayerRole).toLongLong();
+			auto *item = m_layer_tree->topLevelItem(i);
+			FigureLayer t;
+			t.index = item->data(0, LayerRole).toLongLong();
 			t.visible = item->checkState(0) == Qt::Checked;
 			t.project = item->checkState(1) == Qt::Checked;
-			m_spec.tiers.push_back(t);
+			m_spec.layers.push_back(t);
 		}
-		m_spec.tier_height = m_tier_height_spin->value();
-		m_spec.tier_names = m_tier_names_check->isChecked();
-		int style = m_boundary_style_combo->currentIndex();
-		m_spec.boundary_style = (style == 1) ? Qt::DotLine : (style == 2) ? Qt::SolidLine : Qt::DashLine;
-		m_spec.boundary_width = m_boundary_width_spin->value();
-		m_spec.continuous_boundaries = m_continuous_check->isChecked();
-		m_spec.project_boundaries = m_project_check->isChecked();
+		m_spec.layer_height = m_layer_height_spin->value();
+		m_spec.layer_names = m_layer_names_check->isChecked();
+		int style = m_anchor_style_combo->currentIndex();
+		m_spec.anchor_style = (style == 1) ? Qt::DotLine : (style == 2) ? Qt::SolidLine : Qt::DashLine;
+		m_spec.anchor_width = m_anchor_width_spin->value();
+		m_spec.continuous_anchors = m_continuous_check->isChecked();
+		m_spec.project_anchors = m_project_check->isChecked();
 	}
 
 	// ── Style ──
@@ -901,7 +901,7 @@ void SignalFigureDialog::onSpecChanged()
 	m_spec.colour = m_colour_check->isChecked();
 	m_spec.title = m_title_edit->text().trimmed();
 
-	refreshTiers();
+	refreshLayers();
 	requestData();
 	m_preview->update();
 	updateButtons();
@@ -937,12 +937,12 @@ void SignalFigureDialog::analysisSettingsChanged()
 	updateButtons();
 }
 
-void SignalFigureDialog::refreshTiers()
+void SignalFigureDialog::refreshLayers()
 {
 	if (m_annot)
-		m_data.tiers = extractFigureTiers(*m_annot, m_spec);
+		m_data.layers = extractFigureLayers(*m_annot, m_spec);
 	else
-		m_data.tiers.clear();
+		m_data.layers.clear();
 }
 
 void SignalFigureDialog::changeEvent(QEvent *event)
@@ -950,7 +950,7 @@ void SignalFigureDialog::changeEvent(QEvent *event)
 	// The annotation may have been edited in the view in the meantime.
 	if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_preview)
 	{
-		refreshTiers();
+		refreshLayers();
 		m_preview->update();
 	}
 	QDialog::changeEvent(event);
@@ -966,7 +966,7 @@ void SignalFigureDialog::updateButtons()
 			model->item(int(RangeMode::Selection))->setEnabled(has_selection);
 	}
 
-	const bool valid = m_spec.t2 > m_spec.t1 && (m_spec.visiblePanelCount() + m_spec.visibleTierCount()) > 0;
+	const bool valid = m_spec.t2 > m_spec.t1 && (m_spec.visiblePanelCount() + m_spec.visibleLayerCount()) > 0;
 	const bool ready = valid && !m_data_pending;
 	m_save_button->setEnabled(ready);
 	m_copy_button->setEnabled(ready);
@@ -975,7 +975,7 @@ void SignalFigureDialog::updateButtons()
 		? tr("%1 × %2 in").arg(m_spec.width_cm / CM_PER_INCH, 0, 'f', 2).arg(m_spec.height_cm / CM_PER_INCH, 0, 'f', 2)
 		: tr("%1 × %2 cm").arg(m_spec.width_cm, 0, 'f', 1).arg(m_spec.height_cm, 0, 'f', 1);
 	if (!valid)
-		m_status->setText(m_spec.t2 > m_spec.t1 ? tr("Choose at least one panel or tier") : tr("Empty time range"));
+		m_status->setText(m_spec.t2 > m_spec.t1 ? tr("Choose at least one panel or layer") : tr("Empty time range"));
 	else if (m_data_pending)
 		m_status->setText(tr("Computing..."));
 	else

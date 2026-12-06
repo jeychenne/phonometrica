@@ -109,9 +109,9 @@ int SignalFigureSpec::visiblePanelCount() const
 	return int(std::count_if(panels.begin(), panels.end(), [](auto &p) { return p.visible; }));
 }
 
-int SignalFigureSpec::visibleTierCount() const
+int SignalFigureSpec::visibleLayerCount() const
 {
-	return int(std::count_if(tiers.begin(), tiers.end(), [](auto &t) { return t.visible; }));
+	return int(std::count_if(layers.begin(), layers.end(), [](auto &t) { return t.visible; }));
 }
 
 QString SignalFigureSpec::defaultFontFamily()
@@ -142,22 +142,22 @@ void SignalFigureSpec::loadStyle()
 	font_size = std::clamp(number("font_size", font_size), 4.0, 36.0);
 	dpi = std::clamp(int(number("dpi", dpi)), 72, 2400);
 	colour = boolean("colour", colour);
-	tier_height = std::clamp(number("tier_height", tier_height), 0.1, 2.0);
-	tier_names = boolean("tier_names", tier_names);
-	boundary_width = std::clamp(number("boundary_width", boundary_width), 0.1, 4.0);
-	continuous_boundaries = boolean("continuous_boundaries", continuous_boundaries);
+	layer_height = std::clamp(number("layer_height", layer_height), 0.1, 2.0);
+	layer_names = boolean("layer_names", layer_names);
+	anchor_width = std::clamp(number("anchor_width", anchor_width), 0.1, 4.0);
+	continuous_anchors = boolean("continuous_anchors", continuous_anchors);
 	y_ends_only = boolean("y_ends_only", y_ends_only);
 	time_ends_only = boolean("time_ends_only", time_ends_only);
-	project_boundaries = boolean("project_boundaries", project_boundaries);
+	project_anchors = boolean("project_anchors", project_anchors);
 	relative_time = boolean("relative_time", relative_time);
 
-	auto style = string("boundary_style");
+	auto style = string("anchor_style");
 	if (style == QLatin1String("solid"))
-		boundary_style = Qt::SolidLine;
+		anchor_style = Qt::SolidLine;
 	else if (style == QLatin1String("dot"))
-		boundary_style = Qt::DotLine;
+		anchor_style = Qt::DotLine;
 	else if (style == QLatin1String("dash"))
-		boundary_style = Qt::DashLine;
+		anchor_style = Qt::DashLine;
 }
 
 void SignalFigureSpec::saveStyle() const
@@ -170,16 +170,16 @@ void SignalFigureSpec::saveStyle() const
 	Settings::set_value(cat, "font_size", font_size);
 	Settings::set_value(cat, "dpi", double(dpi));
 	Settings::set_value(cat, "colour", colour);
-	Settings::set_value(cat, "tier_height", tier_height);
-	Settings::set_value(cat, "tier_names", tier_names);
-	Settings::set_value(cat, "boundary_width", boundary_width);
-	Settings::set_value(cat, "continuous_boundaries", continuous_boundaries);
+	Settings::set_value(cat, "layer_height", layer_height);
+	Settings::set_value(cat, "layer_names", layer_names);
+	Settings::set_value(cat, "anchor_width", anchor_width);
+	Settings::set_value(cat, "continuous_anchors", continuous_anchors);
 	Settings::set_value(cat, "y_ends_only", y_ends_only);
 	Settings::set_value(cat, "time_ends_only", time_ends_only);
-	Settings::set_value(cat, "project_boundaries", project_boundaries);
+	Settings::set_value(cat, "project_anchors", project_anchors);
 	Settings::set_value(cat, "relative_time", relative_time);
-	const char *style = (boundary_style == Qt::SolidLine) ? "solid" : (boundary_style == Qt::DotLine) ? "dot" : "dash";
-	Settings::set_value(cat, "boundary_style", String(style));
+	const char *style = (anchor_style == Qt::SolidLine) ? "solid" : (anchor_style == Qt::DotLine) ? "dot" : "dash";
+	Settings::set_value(cat, "anchor_style", String(style));
 }
 
 FigureAnalysisSettings FigureAnalysisSettings::fromSettings(const Sound &sound)
@@ -515,19 +515,19 @@ std::vector<FigurePanelData> computeFigurePanels(Sound &sound, const SignalFigur
 	return result;
 }
 
-std::vector<FigureTierData> extractFigureTiers(const Annotation &annot, const SignalFigureSpec &spec)
+std::vector<FigureLayerData> extractFigureLayers(const Annotation &annot, const SignalFigureSpec &spec)
 {
-	std::vector<FigureTierData> result;
-	for (auto &tier : spec.tiers)
+	std::vector<FigureLayerData> result;
+	for (auto &layer : spec.layers)
 	{
-		if (!tier.visible)
+		if (!layer.visible)
 			continue;
-		FigureTierData td;
-		if (tier.layer >= 0 && tier.layer < annot.layer_count())
+		FigureLayerData td;
+		if (layer.index >= 0 && layer.index < annot.layer_count())
 		{
-			td.name = toQString(annot.get_layer_label(tier.layer));
-			td.instants = annot.layer_has_instants(tier.layer);
-			for (auto &ev : annot.get_slice(tier.layer, spec.t1, spec.t2))
+			td.name = toQString(annot.get_layer_label(layer.index));
+			td.instants = annot.layer_has_instants(layer.index);
+			for (auto &ev : annot.get_slice(layer.index, spec.t1, spec.t2))
 			{
 				if (ev.end < spec.t1 || ev.start > spec.t2)
 					continue;
@@ -689,24 +689,24 @@ std::vector<Tick> minMaxTicks(double lo, double hi, bool with_zero)
 	return ticks;
 }
 
-QPen boundaryPen(const SignalFigureSpec &spec, const QColor &colour)
+QPen anchorPen(const SignalFigureSpec &spec, const QColor &colour)
 {
-	const double w = spec.boundary_width;
+	const double w = spec.anchor_width;
 	QPen pen(colour, w);
 	pen.setCapStyle(Qt::FlatCap);
 	// Qt's patterns are in pen widths, which makes them vanish with thin pens: set them in points instead.
-	if (spec.boundary_style == Qt::DashLine)
+	if (spec.anchor_style == Qt::DashLine)
 		pen.setDashPattern({3.0 / w, 2.0 / w});
-	else if (spec.boundary_style == Qt::DotLine)
+	else if (spec.anchor_style == Qt::DotLine)
 		pen.setDashPattern({1.0, 1.6 / w});
 	return pen;
 }
 
-// Times at which a tier has an anchor, inside (t1, t2).
-std::vector<double> tierBoundaries(const FigureTierData &tier, double t1, double t2)
+// Times at which a layer has an anchor, inside (t1, t2).
+std::vector<double> layerAnchors(const FigureLayerData &layer, double t1, double t2)
 {
 	std::set<double> times;
-	for (auto &item : tier.items)
+	for (auto &item : layer.items)
 	{
 		if (item.start > t1 && item.start < t2) times.insert(item.start);
 		if (item.end > t1 && item.end < t2) times.insert(item.end);
@@ -910,10 +910,10 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		QString overlay_title;
 		double y(double v) const { return axis.y(v); }
 	};
-	struct TierSlot
+	struct LayerSlot
 	{
-		const FigureTier *spec;
-		const FigureTierData *data;
+		const FigureLayer *spec;
+		const FigureLayerData *data;
 		QRectF rect;
 	};
 
@@ -935,19 +935,19 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 			channels.insert(panel.channel);
 		}
 	}
-	std::vector<TierSlot> tiers;
+	std::vector<LayerSlot> layers;
 	{
 		size_t i = 0;
-		for (auto &tier : spec.tiers)
+		for (auto &layer : spec.layers)
 		{
-			if (!tier.visible) continue;
-			if (i < data.tiers.size())
-				tiers.push_back({&tier, &data.tiers[i], QRectF()});
+			if (!layer.visible) continue;
+			if (i < data.layers.size())
+				layers.push_back({&layer, &data.layers[i], QRectF()});
 			i++;
 		}
 	}
 
-	if ((panels.empty() && tiers.empty()) || !(t2 > t1))
+	if ((panels.empty() && layers.empty()) || !(t2 > t1))
 	{
 		p.setFont(label_font);
 		p.setPen(pal.message);
@@ -963,36 +963,36 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		top += hfm.height() + 0.4 * fs;
 	const double bottom = pad + tick_len + tick_gap + tfm.height() + 0.3 * fs + lfm.height();
 	const double gap_signal = tfm.height();
-	const double gap_tiers = (!panels.empty() && !tiers.empty()) ? 0.5 * tfm.height() : 0;
-	const int ns = int(panels.size()), nt = int(tiers.size());
+	const double gap_layers = (!panels.empty() && !layers.empty()) ? 0.5 * tfm.height() : 0;
+	const int ns = int(panels.size()), nt = int(layers.size());
 
-	double avail = H - top - bottom - (std::max)(0, ns - 1) * gap_signal - gap_tiers;
+	double avail = H - top - bottom - (std::max)(0, ns - 1) * gap_signal - gap_layers;
 	avail = (std::max)(avail, 1.0);
 	double sum_weights = 0;
 	for (auto &slot : panels) sum_weights += (std::max)(0.05, slot.spec->weight);
 
-	// Tiers want room for a line of text, and their share of the height (tier_height, relative to a signal panel of
-	// weight 1); but the signal panels keep at least half of the height whatever the number of tiers. When tiers get
+	// Layers want room for a line of text, and their share of the height (layer_height, relative to a signal panel of
+	// weight 1); but the signal panels keep at least half of the height whatever the number of layers. When layers get
 	// less than a comfortable line, their labels are set in a smaller font.
-	const double tier_comfort = 1.35 * lfm.height();
-	double tier_h = 0;
+	const double layer_comfort = 1.35 * lfm.height();
+	double layer_h = 0;
 	if (nt > 0)
 	{
 		if (ns == 0)
 		{
-			tier_h = avail / nt;
+			layer_h = avail / nt;
 		}
 		else
 		{
-			double unit = avail / (sum_weights + nt * spec.tier_height);
-			tier_h = (std::max)(unit * spec.tier_height, tier_comfort);
-			tier_h = (std::min)(tier_h, 0.5 * avail / nt);
+			double unit = avail / (sum_weights + nt * spec.layer_height);
+			layer_h = (std::max)(unit * spec.layer_height, layer_comfort);
+			layer_h = (std::min)(layer_h, 0.5 * avail / nt);
 		}
 	}
-	const double tier_fs = (tier_h > 0 && tier_h < tier_comfort) ? (std::max)(5.0, fs * tier_h / tier_comfort) : fs;
-	const QFont tier_font = figureFont(p, family, tier_fs);
-	const QFontMetricsF nfm(tier_font, p.device());
-	const double signal_avail = (std::max)(0.0, avail - nt * tier_h);
+	const double layer_fs = (layer_h > 0 && layer_h < layer_comfort) ? (std::max)(5.0, fs * layer_h / layer_comfort) : fs;
+	const QFont layer_font = figureFont(p, family, layer_fs);
+	const QFontMetricsF nfm(layer_font, p.device());
+	const double signal_avail = (std::max)(0.0, avail - nt * layer_h);
 
 	{
 		double y = top;
@@ -1002,11 +1002,11 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 			slot.rect = QRectF(0, y, 0, h);
 			y += h + gap_signal;
 		}
-		if (ns > 0) y += gap_tiers - gap_signal;
-		for (auto &slot : tiers)
+		if (ns > 0) y += gap_layers - gap_signal;
+		for (auto &slot : layers)
 		{
-			slot.rect = QRectF(0, y, 0, tier_h);
-			y += tier_h;
+			slot.rect = QRectF(0, y, 0, layer_h);
+			y += layer_h;
 		}
 	}
 
@@ -1089,10 +1089,10 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 	double left = pad;
 	if (ns > 0)
 		left += lfm.height() + 0.35 * fs + max_tick_w + tick_gap + tick_len;
-	if (spec.tier_names && nt > 0)
+	if (spec.layer_names && nt > 0)
 	{
 		double name_w = 0;
-		for (auto &slot : tiers)
+		for (auto &slot : layers)
 			name_w = (std::max)(name_w, nfm.horizontalAdvance(slot.data->name));
 		left = (std::max)(left, pad + (std::min)(name_w, 0.25 * W) + 0.5 * fs);
 	}
@@ -1118,7 +1118,7 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 
 	for (auto &slot : panels)
 		slot.rect = QRectF(plot_left, slot.rect.top(), plot_w, slot.rect.height());
-	for (auto &slot : tiers)
+	for (auto &slot : layers)
 		slot.rect = QRectF(plot_left, slot.rect.top(), plot_w, slot.rect.height());
 
 	// Time ticks: the start and end of the range (to the millisecond), or the finest nice step whose labels do not
@@ -1288,24 +1288,24 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		p.restore();
 	}
 
-	// ── Boundaries projected from the tiers ──
+	// ── Anchors projected from the layers ──
 
-	if (!panels.empty() && spec.project_boundaries)
+	if (!panels.empty() && spec.project_anchors)
 	{
-		const QPen pen = boundaryPen(spec, pal.boundary);
+		const QPen pen = anchorPen(spec, pal.anchor);
 		p.setPen(pen);
 		std::set<double> drawn_in_panels;
-		for (auto &tier : tiers)
+		for (auto &layer : layers)
 		{
-			if (!tier.spec->project)
+			if (!layer.spec->project)
 				continue;
-			const auto times = tierBoundaries(*tier.data, t1, t2);
+			const auto times = layerAnchors(*layer.data, t1, t2);
 			for (double t : times)
 			{
 				double x = timeToX(t);
-				if (spec.continuous_boundaries)
+				if (spec.continuous_anchors)
 				{
-					p.drawLine(QPointF(x, panels.front().rect.top()), QPointF(x, tier.rect.top()));
+					p.drawLine(QPointF(x, panels.front().rect.top()), QPointF(x, layer.rect.top()));
 				}
 				else if (drawn_in_panels.insert(t).second)
 				{
@@ -1316,13 +1316,13 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		}
 	}
 
-	// ── Tiers ──
+	// ── Layers ──
 
-	for (auto &slot : tiers)
+	for (auto &slot : layers)
 	{
 		const QRectF r = slot.rect;
 		const auto &td = *slot.data;
-		p.setFont(tier_font);
+		p.setFont(layer_font);
 		p.setPen(ink_pen);
 		p.setBrush(Qt::NoBrush);
 
@@ -1339,7 +1339,7 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 					continue;
 				double x1 = timeToX((std::max)(item.start, t1));
 				double x2 = timeToX((std::min)(item.end, t2));
-				double room = x2 - x1 - 0.4 * tier_fs;
+				double room = x2 - x1 - 0.4 * layer_fs;
 				if (room < nfm.horizontalAdvance(QChar(0x2026)))
 					continue;
 				p.setPen(pal.ink);
@@ -1366,7 +1366,7 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 				// The label may use the room up to halfway to its neighbours.
 				double left_room = (i > 0) ? (x - timeToX(td.items[i - 1].start)) / 2 : x - r.left();
 				double right_room = (i + 1 < td.items.size()) ? (timeToX(td.items[i + 1].start) - x) / 2 : r.right() - x;
-				double room = 2 * (std::min)(left_room, right_room) - 0.3 * tier_fs;
+				double room = 2 * (std::min)(left_room, right_room) - 0.3 * layer_fs;
 				if (room < nfm.horizontalAdvance(QChar(0x2026)))
 					continue;
 				p.setPen(pal.ink);
@@ -1378,7 +1378,7 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		p.setPen(ink_pen);
 		p.drawRect(r);
 
-		if (spec.tier_names)
+		if (spec.layer_names)
 		{
 			p.setPen(pal.ink);
 			double room = r.left() - pad - 0.5 * fs;
@@ -1474,10 +1474,10 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 		}
 	}
 
-	// ── Time axis, under the lowest panel or tier ──
+	// ── Time axis, under the lowest panel or layer ──
 
 	{
-		const double axis_y = !tiers.empty() ? tiers.back().rect.bottom() : panels.back().rect.bottom();
+		const double axis_y = !layers.empty() ? layers.back().rect.bottom() : panels.back().rect.bottom();
 		p.setFont(tick_font);
 		for (auto &tick : time_ticks)
 		{

@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 05/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Colours of exported signal figures (waveform, spectrogram, pitch, intensity, annotation tiers). They do    *
+ * Purpose: Colours of exported signal figures (waveform, spectrogram, pitch, intensity, annotation layers). They do   *
  *          not follow the interface theme: a figure looks the same whether it was made in light or dark mode.         *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -31,9 +31,9 @@ namespace phonometrica {
 struct FigurePalette
 {
 	QColor background;  // page
-	QColor ink;         // frames, ticks, tick labels, axis titles, tier labels
+	QColor ink;         // frames, ticks, tick labels, axis titles, layer labels
 	QColor zero_line;   // waveform zero line
-	QColor boundary;    // boundaries projected from annotation tiers onto the signal panels
+	QColor anchor;    // anchors projected from annotation layers onto the signal panels
 	QColor wave;
 	QColor pitch;
 	QColor intensity;

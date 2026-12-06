@@ -4,15 +4,15 @@ Publication figures
 ===================
 
 Sound and annotation views can be exported as figures for articles, theses and slides: waveforms, spectrograms, pitch
-and intensity tracks, together with annotation tiers whose boundaries can be drawn across the signal. Figures are drawn
+and intensity tracks, together with annotation layers whose anchors can be drawn across the signal. Figures are drawn
 specially for print, at the size you choose, with labelled axes in black and white or in colour, and saved as PDF, SVG,
 PNG or TIFF files. They do not depend on the colours of the interface.
 
 .. figure:: img/figure_example.png
    :width: 100%
 
-   A figure with a waveform, a spectrogram, pitch and intensity tracks and three annotation tiers. The boundaries of the
-   first two tiers are projected onto the signal panels.
+   A figure with a waveform, a spectrogram, pitch and intensity tracks and three annotation layers. The anchors of the
+   first two layers are projected onto the signal panels.
 
 
 Making a figure
@@ -78,24 +78,24 @@ Pitch, intensity, spectrogram and formants are computed with your current analys
 at the resolution of the figure rather than that of the screen. When you change the settings, the figure is updated.
 
 
-Annotation tiers
-~~~~~~~~~~~~~~~~
+Annotation layers
+~~~~~~~~~~~~~~~~~
 
-In an annotation view, the tier list shows every layer of the annotation, ticked if it is visible in the view. Tick the
-tiers to show and drag them to change their order; ``Show all`` and ``Hide all`` tick or untick them all at once.
-Interval tiers are drawn as boxes with their labels centred in each interval; labels that do not fit are shortened with
-an ellipsis (…). Point tiers are drawn with a short tick at each point and the label centred on it.
+In an annotation view, the layer list shows every layer of the annotation, ticked if it is visible in the view. Tick the
+layers to show and drag them to change their order; ``Show all`` and ``Hide all`` tick or untick them all at once.
+Interval layers are drawn as boxes with their labels centred in each interval; labels that do not fit are shortened with
+an ellipsis (…). Instant layers are drawn with a short tick at each instant and the label centred on it.
 
-``Project boundaries onto the signal panels`` draws the boundaries of the tiers ticked in the ``Project`` column across
-the waveform, spectrogram and other panels, so that segments can be seen in the signal. The ``Project`` box of a hidden
-tier is greyed out. ``Boundary lines`` and ``Line width`` set the style of these lines (dashed, dotted or solid). With
-``Continuous lines down to the tier``, each boundary is one line running from the top of the figure down to its tier,
-across the tiers in between, instead of one line in each signal panel.
+``Project anchors onto the signal panels`` draws the anchors of the layers ticked in the ``Project`` column across the
+waveform, spectrogram and other panels, so that the events can be seen in the signal. The ``Project`` box of a hidden
+layer is greyed out. ``Anchor lines`` and ``Line width`` set the style of these lines (dashed, dotted or solid). With
+``Continuous lines down to the layer``, each anchor is one line running from the top of the figure down to its layer,
+across the layers in between, instead of one line in each signal panel.
 
-``Tier height`` is the height of a tier compared to a signal panel of relative height 1, and ``Show tier names`` writes
-the name of each tier in the margin on its left.
+``Layer height`` is the height of a layer compared to a signal panel of relative height 1, and ``Show layer names``
+writes the name of each layer in the margin on its left.
 
-When there are many tiers, the signal panels keep at least half of the height of the figure; the tiers share the rest,
+When there are many layers, the signal panels keep at least half of the height of the figure; the layers share the rest,
 and their labels are set in a smaller font if they need to be. If the figure gets crowded, make it taller.
 
 
@@ -111,10 +111,10 @@ Size and style
 * ``Resolution`` is that of PNG and TIFF files (300 dpi by default, which most journals accept for photographs; 600 dpi
   or more for line art), and of the spectrogram in PDF and SVG files.
 * ``Colour``: figures are in greyscale by default, which prints well everywhere. In colour, the spectrogram uses a
-  perceptually uniform colour map, and pitch, intensity, formants and boundaries are drawn in distinct colours.
+  perceptually uniform colour map, and pitch, intensity, formants and anchors are drawn in distinct colours.
 * ``Title`` adds a title above the figure.
 
-The size, font, resolution, colour, tier and boundary settings are remembered for the next figure when you save or copy
+The size, font, resolution, colour, layer and anchor settings are remembered for the next figure when you save or copy
 one.
 
 

@@ -16,8 +16,8 @@
  * Created: 05/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: Publication figures of a sound or annotation view: the description of a figure (time range, signal panels, *
- *          annotation tiers, style), the data computed for it at the output resolution, and a renderer that paints it *
- *          with QPainter in points, shared by the preview and the PDF, SVG, PNG and TIFF exports.                     *
+ *          annotation layers, style), the data computed for it at the output resolution, and a renderer that paints   *
+ *          it with QPainter in points, shared by the preview and the PDF, SVG, PNG and TIFF exports.                  *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -81,11 +81,11 @@ struct FigurePanel
 };
 
 // An annotation layer shown under the signal panels.
-struct FigureTier
+struct FigureLayer
 {
-	intptr_t layer = 0;  // 0-based
+	intptr_t index = 0;  // 0-based index of the annotation layer
 	bool visible = true;
-	bool project = true; // draw its boundaries across the signal panels
+	bool project = true; // draw its anchors across the signal panels
 };
 
 enum class FigureFormat
@@ -104,7 +104,7 @@ struct SignalFigureSpec
 	bool relative_time = false; // the time axis starts at 0 instead of t1
 	bool time_ends_only = false; // label only the start and end of the time axis
 	std::vector<FigurePanel> panels; // top to bottom
-	std::vector<FigureTier> tiers;   // below the signal panels, top to bottom
+	std::vector<FigureLayer> layers;   // below the signal panels, top to bottom
 
 	// ── Style (remembered between sessions, see loadStyle/saveStyle) ──
 	double width_cm = 16;
@@ -115,12 +115,12 @@ struct SignalFigureSpec
 	bool y_ends_only = false;       // label only the ends of the y axes (and zero for a waveform), as Praat does
 	int dpi = 300;                  // raster output, and the spectrogram's resolution in vector output
 	bool colour = false;            // greyscale by default
-	double tier_height = 0.35;      // height of a tier relative to a signal panel of weight 1
-	bool tier_names = true;         // tier names in the left margin
-	bool project_boundaries = true;   // draw the boundaries of the tiers ticked "project" across the signal panels
-	Qt::PenStyle boundary_style = Qt::DashLine;
-	double boundary_width = 0.5;    // pt
-	bool continuous_boundaries = false; // one line from the top panel down to the tier, instead of one per panel
+	double layer_height = 0.35;      // height of a layer relative to a signal panel of weight 1
+	bool layer_names = true;         // layer names in the left margin
+	bool project_anchors = true;   // draw the anchors of the layers ticked "project" across the signal panels
+	Qt::PenStyle anchor_style = Qt::DashLine;
+	double anchor_width = 0.5;    // pt
+	bool continuous_anchors = false; // one line from the top panel down to the layer, instead of one per panel
 	QString title;                  // not remembered
 
 	double widthPt() const { return width_cm / 2.54 * 72; }
@@ -128,7 +128,7 @@ struct SignalFigureSpec
 	QString fontFamily() const { return font_family.isEmpty() ? defaultFontFamily() : font_family; }
 
 	int visiblePanelCount() const;
-	int visibleTierCount() const;
+	int visibleLayerCount() const;
 
 	static QString defaultFontFamily();
 
@@ -197,7 +197,7 @@ struct FigurePanelData
 	double auto_max = 1;
 };
 
-struct FigureTierData
+struct FigureLayerData
 {
 	struct Item
 	{
@@ -214,7 +214,7 @@ struct FigureTierData
 struct SignalFigureData
 {
 	std::vector<FigurePanelData> panels; // one per visible panel of the spec, in order
-	std::vector<FigureTierData> tiers;   // one per visible tier of the spec, in order
+	std::vector<FigureLayerData> layers;   // one per visible layer of the spec, in order
 };
 
 // Data of the visible signal panels, computed at the resolution of the figure. Slow (pitch tracking, FFTs): meant to
@@ -226,8 +226,8 @@ std::vector<FigurePanelData> computeFigurePanels(Sound &sound, const SignalFigur
 std::vector<FigurePanelData> pendingFigurePanels(const SignalFigureSpec &spec, const FigureAnalysisSettings &settings,
                                                  double nyquist);
 
-// Events of the visible tiers within the range. Fast; must run on the GUI thread, since the annotation may be edited.
-std::vector<FigureTierData> extractFigureTiers(const Annotation &annot, const SignalFigureSpec &spec);
+// Events of the visible layers within the range. Fast; must run on the GUI thread, since the annotation may be edited.
+std::vector<FigureLayerData> extractFigureLayers(const Annotation &annot, const SignalFigureSpec &spec);
 
 // Whether the signal data of `a` can be reused for `b`: same range and panels, and, when `resolution` is true, same
 // size and resolution (data computed for another size can still be drawn, only less finely).

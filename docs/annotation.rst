@@ -7,6 +7,38 @@ This page explains how to work with **annotation views**, which are used to crea
 we recommend that you first get familiar with how sound views work (see :ref:`sound-view`) before reading this page. 
 
 
+.. _annotation-terms:
+
+Terminology
+-----------
+
+Phonometrica uses the following terms throughout its interface, this manual and its scripting functions:
+
+* An annotation is made of **layers**. Each layer holds a sequence of **events**.
+* An event is either an **interval**, which has a start time and an end time, or an **instant**, which marks a single
+  time. A layer holds only one kind of event: it is an **interval layer** or an **instant layer**.
+* An **anchor** is a time at which events are joined or placed: the start and end of intervals, and the time of
+  instants. Adding an anchor to an interval layer splits an interval in two; adding one to an instant layer creates an
+  instant.
+* An event has a **label**, its text.
+
+If you are used to Praat, these terms correspond to Praat's as follows:
+
+======================  =================================
+Phonometrica            Praat (TextGrid)
+======================  =================================
+layer                   tier
+interval layer          interval tier
+instant layer           point tier
+interval                interval
+instant                 point
+anchor                  boundary (or the time of a point)
+label                   text
+======================  =================================
+
+When Phonometrica reads a TextGrid, each tier becomes a layer, and when it writes one, each layer becomes a tier.
+
+
 Opening annotation views
 ------------------------
 
@@ -54,12 +86,12 @@ anchor`` button. To remove one or more anchors, click on the ``Remove anchors`` 
 anchor`` button to let Phonometrica know that you have finished editing anchors.
 
 By default, each layer is edited on its own: adding or removing an anchor affects only the layer you clicked on, and the ``Share/unshare anchors`` button |unshare| in the
-toolbar shows a broken link. If you have more than one layer of the same type (i.e. two or more instant layers or two or more interval layers) and they are segmented at the same
-boundaries, you can edit them together: click on that button to turn anchor sharing on, and the icon will become an unbroken link |share|. While sharing is on, adding, removing
+toolbar shows a broken link. If you have more than one layer of the same type (i.e. two or more instant layers or two or more interval layers) and they have their anchors at the same
+times, you can edit them together: click on that button to turn anchor sharing on, and the icon will become an unbroken link |share|. While sharing is on, adding, removing
 or moving an anchor on one layer performs the same operation on all the visible layers of the same type. You can switch back and forth between the two modes at will, according
 to your needs. Note that even when anchors are not shared, you can still place an anchor at the same time on several layers: whenever you add an anchor on a layer, a dotted gray
 line will be projected on the other layers. If you click on any of these temporary anchors, it will be changed to a permanent anchor. This allows you to have more control over
-which layers get a boundary at a given time.
+which layers get an anchor at a given time.
 
 Finally, you can move any anchor by clicking on it and dragging it with the mouse to the desired position. If anchor sharing is on, the anchor will be moved on all the visible
 layers of the same type that have an anchor at that time. If it is off, the anchor will be moved on a single layer at a time.
@@ -160,7 +192,7 @@ Figures
 -------
 
 ``Export figure...`` in the ``⋯`` menu (``Ctrl+Shift+E``) makes a figure of the sound and its annotation for a
-publication or a presentation, with the boundaries of the tiers you choose drawn across the waveform and the
+publication or a presentation, with the anchors of the layers you choose drawn across the waveform and the
 spectrogram. See :ref:`figure-export`.
 
 
@@ -199,10 +231,10 @@ Extract slice
 
 To cut out a time region, right-click and choose **Extract slice...**. The dialog has plain text
 fields for the start and end times in seconds (so you can paste exact values from Praat or elsewhere)
-and a checkbox controlling boundary handling for partial events:
+and a checkbox for the events that are only partly inside the slice:
 
-- **Clip events that straddle the boundary** (default): events partially inside the slice are
-  kept but clipped to the slice boundaries.
+- **Clip events that cross the start or end of the slice** (default): events partially inside the slice are
+  kept but clipped to the slice.
 - **Off**: such events are dropped entirely.
 
 Instants are never partial: an instant at time *t* is kept iff *t* lies in [start, end] inclusive.
@@ -242,7 +274,7 @@ For annotations bound to a sound, the source's duration is taken from the sound.
 sources, the dialog shows one duration spinner per unbound annotation under "Durations for unbound
 annotations" so you can give each one an explicit duration in seconds — inferring from the maximum
 event end is unreliable when an annotation has meaningful trailing silence. Events from source *i*
-are shifted by the cumulative duration offset; adjacent intervals at boundaries are kept distinct
+are shifted by the cumulative duration offset; adjacent intervals where two sources meet are kept distinct
 rather than merged, since their labels may differ.
 
 The result is not automatically bound to any sound. If you want a concatenated annotation that is

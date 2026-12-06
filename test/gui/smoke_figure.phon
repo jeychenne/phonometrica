@@ -58,7 +58,7 @@ try
     export_figure(sound, base & "/all.png", options)
     failures = failures + check(f, exists(base & "/all.png"), "PNG written")
 
-    # An annotation with an interval tier and a point tier, bound to the sound.
+    # An annotation with an interval layer and an instant layer, bound to the sound.
     var annot = new_annotation()
     create_layer(annot, 1, "words", false)
     create_layer(annot, 2, "tones", true)
@@ -68,8 +68,8 @@ try
     bind_to_sound(annot, base & "/vowel_f500_1500_2500.wav")
     export_figure(annot, base & "/annot.pdf", { "t1": 0.05, "t2": 0.95, "panels": ["waveform"], "relative_time": true })
     failures = failures + check(f, exists(base & "/annot.pdf"), "annotation PDF written")
-    export_figure(annot, base & "/tier.png", { "tiers": [2], "project": false, "boundary_style": "dot" })
-    failures = failures + check(f, exists(base & "/tier.png"), "annotation PNG with one tier written")
+    export_figure(annot, base & "/layer.png", { "layers": [2], "project": false, "anchor_style": "dot" })
+    failures = failures + check(f, exists(base & "/layer.png"), "annotation PNG with one layer written")
 
     # The loop over the project's annotations from the documentation.
     for a in get_annotations() do

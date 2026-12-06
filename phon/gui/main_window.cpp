@@ -2322,7 +2322,7 @@ void MainWindow::onFindSilences()
 			auto answer = QMessageBox::question(this, tr("Find silences"),
 				tr("Found %1 speech interval(s), but the text file has %2 line(s), so the layer was not "
 				   "filled. Some intervals were probably missed or wrongly detected.\n\n"
-				   "Review the alignment now? You can also fix boundaries in the editor first, then use "
+				   "Review the alignment now? You can also fix anchors in the editor first, then use "
 				   "Manage layers > Fill intervals from text.")
 					.arg(int(speech_indices.size())).arg(int(lines.size())),
 				QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
@@ -2429,7 +2429,7 @@ void MainWindow::onTranscribe()
 			addViewTab(view);
 
 		statusBar()->showMessage(
-			tr("Transcription complete: %1 segment(s)").arg(n_segments), 5000);
+			tr("Transcription complete: %1 interval(s)").arg(n_segments), 5000);
 
 		// Silero can miss most of the speech on some recordings (e.g. heavily denoised ones).
 		if (opts.detect_pauses)

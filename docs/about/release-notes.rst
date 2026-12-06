@@ -43,8 +43,8 @@ Release notes
   in the view, and smoothly with touchpads and smooth-scrolling wheels. Both Ctrl keys work, even with keyboard layouts
   that give the right Ctrl key another role (such as the Canadian multilingual layout); on macOS, use Cmd.
 - A middle click in an annotation layer zooms to the selection.
-- Fixed: with shared anchors, undoing the move of a boundary only moved back the boundary of the layer you dragged, and
-  left the boundaries of the other layers at their new position. Adding and removing shared anchors are now undone on
+- Fixed: with shared anchors, undoing the move of an anchor only moved back the anchor of the layer you dragged, and
+  left the anchors of the other layers at their new position. Adding and removing shared anchors are now undone on
   all layers too, and undoing a removal restores the labels. Moving a shared point in a point layer no longer moves
   the previous point.
 
@@ -118,7 +118,7 @@ Release notes
 **Publication figures**
 
 - New **Export figure...** command in sound and annotation views (``Ctrl+Shift+E``) to make figures for articles and
-  slides: waveform, spectrogram, pitch and intensity panels with labelled axes, annotation tiers whose boundaries can be
+  slides: waveform, spectrogram, pitch and intensity panels with labelled axes, annotation layers whose anchors can be
   drawn across the signal, formant tracks, a pitch contour over the spectrogram with its own axis, glottal pulses, and
   linear, logarithmic or semitone pitch scales. Figures are drawn at the size you choose, in greyscale or colour, with
   a live preview, and saved as PDF, SVG, PNG or TIFF files or copied to the clipboard. See :ref:`figure-export`.

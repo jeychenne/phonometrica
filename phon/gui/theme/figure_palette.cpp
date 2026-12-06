@@ -31,7 +31,7 @@ FigurePalette makeGrey()
 	p.background = QColor(255, 255, 255);
 	p.ink = QColor(0, 0, 0);
 	p.zero_line = QColor(170, 170, 170);
-	p.boundary = QColor(60, 60, 60);
+	p.anchor = QColor(60, 60, 60);
 	p.wave = QColor(0, 0, 0);
 	p.pitch = QColor(0, 0, 0);
 	p.intensity = QColor(0, 0, 0);
@@ -49,7 +49,7 @@ FigurePalette makeColour()
 	p.wave = QColor(59, 67, 80);
 	p.pitch = QColor(31, 111, 209);
 	p.intensity = QColor(30, 132, 73);
-	p.boundary = QColor(200, 40, 40);
+	p.anchor = QColor(200, 40, 40);
 	p.formant = QColor(220, 30, 30);
 	p.pulse = QColor(31, 111, 209);
 	p.spectrogram = Colormap::Magma;

@@ -40,13 +40,13 @@ QString toQString(const String &s)
 //   t1, t2              time range in seconds (default: the whole file)
 //   panels              list of "waveform", "spectrogram", "pitch", "intensity" (default: waveform and spectrogram)
 //   channel             0 for the average of the channels, else 1..n (default: 1)
-//   tiers               list of layer numbers, top to bottom (default: all the layers of an annotation)
-//   project             project tier boundaries onto the signal panels (default: true)
-//   continuous          one boundary line from the top panel down to the tier (default: false)
-//   boundary_style      "dash", "dot" or "solid"
-//   boundary_width      in points
-//   tier_names          show tier names (default: true)
-//   tier_height         relative to a signal panel
+//   layers               list of layer numbers, top to bottom (default: all the layers of an annotation)
+//   project             project layer anchors onto the signal panels (default: true)
+//   continuous          one anchor line from the top panel down to the layer (default: false)
+//   anchor_style      "dash", "dot" or "solid"
+//   anchor_width      in points
+//   layer_names          show layer names (default: true)
+//   layer_height         relative to a signal panel
 //   formants            formant dots on the spectrogram
 //   pitch_overlay       pitch contour on the spectrogram, with an axis on the right
 //   pulses              glottal pulses on the waveform
@@ -61,7 +61,7 @@ QString toQString(const String &s)
 //   colour              colour instead of greyscale
 //   title
 void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::vector<FigurePanelKind> &kinds,
-                  int &channel, std::vector<intptr_t> &tiers, bool &tiers_given, FigurePanel &panel_options)
+                  int &channel, std::vector<intptr_t> &layers, bool &layers_given, FigurePanel &panel_options)
 {
 	auto key_of = [&](const Variant &k) -> String {
 		try { return k.to<String>(); }
@@ -111,27 +111,27 @@ void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::v
 				else fail(key, "\"waveform\", \"spectrogram\", \"pitch\" or \"intensity\"");
 			}
 		}
-		else if (key == "tiers")
+		else if (key == "layers")
 		{
-			tiers.clear();
-			tiers_given = true;
+			layers.clear();
+			layers_given = true;
 			List numbers = list(key, v);
 			for (intptr_t i = 1; i <= numbers.size(); i++)
-				tiers.push_back(intptr_t(number(key, numbers.get(i))));
+				layers.push_back(intptr_t(number(key, numbers.get(i))));
 		}
-		else if (key == "project") spec.project_boundaries = boolean(key, v);
-		else if (key == "continuous") spec.continuous_boundaries = boolean(key, v);
-		else if (key == "boundary_style")
+		else if (key == "project") spec.project_anchors = boolean(key, v);
+		else if (key == "continuous") spec.continuous_anchors = boolean(key, v);
+		else if (key == "anchor_style")
 		{
 			String style = string(key, v);
-			if (style == "dash") spec.boundary_style = Qt::DashLine;
-			else if (style == "dot") spec.boundary_style = Qt::DotLine;
-			else if (style == "solid") spec.boundary_style = Qt::SolidLine;
+			if (style == "dash") spec.anchor_style = Qt::DashLine;
+			else if (style == "dot") spec.anchor_style = Qt::DotLine;
+			else if (style == "solid") spec.anchor_style = Qt::SolidLine;
 			else fail(key, "\"dash\", \"dot\" or \"solid\"");
 		}
-		else if (key == "boundary_width") spec.boundary_width = std::clamp(number(key, v), 0.1, 4.0);
-		else if (key == "tier_names") spec.tier_names = boolean(key, v);
-		else if (key == "tier_height") spec.tier_height = std::clamp(number(key, v), 0.1, 2.0);
+		else if (key == "anchor_width") spec.anchor_width = std::clamp(number(key, v), 0.1, 4.0);
+		else if (key == "layer_names") spec.layer_names = boolean(key, v);
+		else if (key == "layer_height") spec.layer_height = std::clamp(number(key, v), 0.1, 2.0);
 		else if (key == "formants") panel_options.formants = boolean(key, v);
 		else if (key == "pitch_overlay") panel_options.pitch_overlay = boolean(key, v);
 		else if (key == "pulses") panel_options.pulses = boolean(key, v);
@@ -161,8 +161,8 @@ void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::v
 		else
 		{
 			iso.raise(String::format("[Value error] export_figure options: unknown key \"%s\". Supported keys: \"t1\", "
-			    "\"t2\", \"panels\", \"channel\", \"tiers\", \"project\", \"continuous\", \"boundary_style\", "
-			    "\"boundary_width\", \"tier_names\", \"tier_height\", \"formants\", \"pitch_overlay\", \"pulses\", "
+			    "\"t2\", \"panels\", \"channel\", \"layers\", \"project\", \"continuous\", \"anchor_style\", "
+			    "\"anchor_width\", \"layer_names\", \"layer_height\", \"formants\", \"pitch_overlay\", \"pulses\", "
 			    "\"pitch_scale\", \"pitch_dots\", \"y_labels\", \"time_labels\", \"relative_time\", \"width\", "
 			    "\"height\", \"font\", \"font_size\", \"dpi\", \"colour\", \"title\".", key.data()), 0);
 		}
@@ -184,11 +184,11 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 	spec.t2 = sound.duration();
 	std::vector<FigurePanelKind> kinds{FigurePanelKind::Waveform, FigurePanelKind::Spectrogram};
 	int channel = 1;
-	std::vector<intptr_t> tiers;
-	bool tiers_given = false;
+	std::vector<intptr_t> layers;
+	bool layers_given = false;
 	FigurePanel panel_options;
 	if (options)
-		parseOptions(iso, *options, spec, kinds, channel, tiers, tiers_given, panel_options);
+		parseOptions(iso, *options, spec, kinds, channel, layers, layers_given, panel_options);
 
 	if (!(spec.t1 >= 0 && spec.t2 <= sound.duration() + 1e-9 && spec.t2 > spec.t1))
 		iso.raise(String::format("[Value error] export_figure: invalid time range [%g, %g] (the sound lasts %g s)",
@@ -209,30 +209,30 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 	if (annot)
 	{
 		const intptr_t nlayer = annot->layer_count();
-		if (!tiers_given)
+		if (!layers_given)
 		{
 			for (intptr_t i = 1; i <= nlayer; i++)
-				tiers.push_back(i);
+				layers.push_back(i);
 		}
-		for (intptr_t number : tiers)
+		for (intptr_t number : layers)
 		{
 			if (number < 1 || number > nlayer)
-				iso.raise(String::format("[Index error] export_figure: no tier %ld (the annotation has %ld)",
+				iso.raise(String::format("[Index error] export_figure: no layer %ld (the annotation has %ld)",
 				                         (long) number, (long) nlayer), 0);
-			FigureTier tier;
-			tier.layer = number - 1;
-			spec.tiers.push_back(tier);
+			FigureLayer layer;
+			layer.index = number - 1;
+			spec.layers.push_back(layer);
 		}
 	}
 
-	if (spec.visiblePanelCount() + spec.visibleTierCount() == 0)
-		iso.raise(String("[Value error] export_figure: nothing to draw (no panels and no tiers)"), 0);
+	if (spec.visiblePanelCount() + spec.visibleLayerCount() == 0)
+		iso.raise(String("[Value error] export_figure: nothing to draw (no panels and no layers)"), 0);
 
 	SignalFigureData data;
 	bindings::guarded(iso, [&] {
 		data.panels = computeFigurePanels(sound, spec, FigureAnalysisSettings::fromSettings(sound));
 		if (annot)
-			data.tiers = extractFigureTiers(*annot, spec);
+			data.layers = extractFigureLayers(*annot, spec);
 		return 0;
 	});
 	for (auto &panel : data.panels)

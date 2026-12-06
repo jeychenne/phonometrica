@@ -273,7 +273,7 @@ void FillLayerDialog::updatePreview()
 	{
 		msg = tr("Text: %1 lines — intervals to fill: %2. The numbers do not match: some intervals were "
 		         "probably missed or wrongly detected. Look for the first row where the text no longer "
-		         "fits, fix the boundaries in the editor, and fill again. ").arg(n_lines).arg(n_targets);
+		         "fits, fix the anchors in the editor, and fill again. ").arg(n_lines).arg(n_targets);
 		msg += (n_lines > n_targets) ? tr("If you fill anyway, the last %1 line(s) will not be used.").arg(n_lines - n_targets)
 		                             : tr("If you fill anyway, the last %1 interval(s) will be left unchanged.").arg(n_targets - n_lines);
 	}

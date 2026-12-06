@@ -324,7 +324,7 @@ give raster images (TIFF depends on your Qt installation). The analyses (spectro
 your current settings, as in the sound views.
 
 Without options, the figure shows the waveform and the spectrogram of channel 1 over the whole file and, for an
-annotation, all its layers, with their boundaries drawn across the signal panels. The style does not depend on what
+annotation, all its layers, with their anchors drawn across the signal panels. The style does not depend on what
 was last chosen in the dialog: a script makes the same figure on every machine. As for :func:`get_pitch`, ``options`` can
 be written as a literal (``{ "t1": 1.2, "t2": 2.4, "formants": true }``) or with the
 :ref:`named-argument syntax <named_arguments>` (``t1 = 1.2, t2 = 2.4, formants = true``). Unknown keys and invalid
@@ -334,9 +334,9 @@ Content:
 
 * ``t1``, ``t2`` (numbers): time range, in seconds. Default: the whole file.
 * ``panels`` (List of strings): signal panels from top to bottom, among ``"waveform"``, ``"spectrogram"``, ``"pitch"``
-  and ``"intensity"``. Default: ``["waveform", "spectrogram"]``. An empty list draws only the tiers.
+  and ``"intensity"``. Default: ``["waveform", "spectrogram"]``. An empty list draws only the layers.
 * ``channel`` (integer): channel shown in the panels, or 0 for the average of all channels. Default: 1.
-* ``tiers`` (List of integers): layers of the annotation to show, from top to bottom. Default: all of them.
+* ``layers`` (List of integers): layers of the annotation to show, from top to bottom. Default: all of them.
 * ``formants`` (boolean): formant tracks as dots over the spectrogram.
 * ``pitch_overlay`` (boolean): pitch contour over the spectrogram, with its own axis on the right.
 * ``pulses`` (boolean): glottal pulses over the waveform.
@@ -344,14 +344,14 @@ Content:
   (semitones re 100 Hz), for pitch panels and the pitch overlay.
 * ``pitch_dots`` (boolean): draw pitch as one dot per analysis frame instead of a line.
 
-Tiers and boundaries:
+Layers and anchors:
 
-* ``project`` (boolean): draw the boundaries of the tiers across the signal panels. Default: ``true``.
-* ``continuous`` (boolean): draw each boundary as one line from the top panel down to its tier.
-* ``boundary_style`` (string): ``"dash"`` (default), ``"dot"`` or ``"solid"``.
-* ``boundary_width`` (number): width of the boundary lines, in points (default: 0.5).
-* ``tier_names`` (boolean): show the names of the tiers. Default: ``true``.
-* ``tier_height`` (number): height of a tier relative to a signal panel (default: 0.35).
+* ``project`` (boolean): draw the anchors of the layers across the signal panels. Default: ``true``.
+* ``continuous`` (boolean): draw each anchor as one line from the top panel down to its layer.
+* ``anchor_style`` (string): ``"dash"`` (default), ``"dot"`` or ``"solid"``.
+* ``anchor_width`` (number): width of the anchor lines, in points (default: 0.5).
+* ``layer_names`` (boolean): show the names of the layers. Default: ``true``.
+* ``layer_height`` (number): height of a layer relative to a signal panel (default: 0.35).
 
 Axes and style:
 
@@ -367,8 +367,8 @@ Example::
 
    var annot = get_annotations()[1]
 
-   # Waveform, spectrogram with formants, and the first two tiers, for a journal column.
-   export_figure(annot, "/home/me/figures/fig1.pdf", t1 = 12.4, t2 = 13.1, tiers = [1, 2], formants = true, width = 8.5, height = 7)
+   # Waveform, spectrogram with formants, and the first two layers, for a journal column.
+   export_figure(annot, "/home/me/figures/fig1.pdf", t1 = 12.4, t2 = 13.1, layers = [1, 2], formants = true, width = 8.5, height = 7)
 
    # Every annotation of the project as a PNG with a pitch panel, named after the annotation file.
    for a in get_annotations() do

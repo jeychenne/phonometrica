@@ -154,7 +154,7 @@ ExtractSliceDialog::ExtractSliceDialog(QWidget *parent, Annotation *annot, Sound
 	auto *annot_form = new QFormLayout(m_annot_group);
 
 	m_clip_check = new QCheckBox(
-		tr("Clip events that straddle the boundary "
+		tr("Clip events that cross the start or end of the slice "
 		   "(otherwise such events are dropped)"), m_annot_group);
 	m_clip_check->setChecked(true);
 	annot_form->addRow(m_clip_check);

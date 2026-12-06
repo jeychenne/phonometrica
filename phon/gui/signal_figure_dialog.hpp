@@ -16,7 +16,7 @@
  * Created: 05/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: Non-modal dialog to make a publication figure from a sound or annotation view: choice of the time range,   *
- *          signal panels and annotation tiers, size and style, with a live preview, export to PDF, SVG, PNG or TIFF   *
+ *          signal panels and annotation layers, size and style, with a live preview, export to PDF, SVG, PNG or TIFF  *
  *          and copy to the clipboard.                                                                                 *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -98,7 +98,7 @@ private:
 
 	QWidget *createSettingsPanel();
 	void populatePanels();
-	void populateTiers();
+	void populateLayers();
 
 	// Read the controls into m_spec and update what depends on it.
 	void onSpecChanged();
@@ -109,7 +109,7 @@ private:
 	void onPresetChanged(int index);
 
 	void requestData();
-	void refreshTiers();
+	void refreshLayers();
 	void updateButtons();
 
 	void onSave();
@@ -142,7 +142,7 @@ private:
 	QCheckBox *m_relative_check = nullptr;
 	QComboBox *m_time_labels_combo = nullptr;
 
-	// Panels and tiers
+	// Panels and layers
 	QTreeWidget *m_panel_tree = nullptr;
 	QWidget *m_panel_options = nullptr;
 	QDoubleSpinBox *m_weight_spin = nullptr;
@@ -156,7 +156,7 @@ private:
 	QDoubleSpinBox *m_ymin_spin = nullptr;
 	QDoubleSpinBox *m_ymax_spin = nullptr;
 	QComboBox *m_y_labels_combo = nullptr;
-	QTreeWidget *m_tier_tree = nullptr;
+	QTreeWidget *m_layer_tree = nullptr;
 
 	// Size and style
 	QComboBox *m_preset_combo = nullptr;
@@ -168,11 +168,11 @@ private:
 	QSpinBox *m_dpi_spin = nullptr;
 	QCheckBox *m_colour_check = nullptr;
 	QLineEdit *m_title_edit = nullptr;
-	QDoubleSpinBox *m_tier_height_spin = nullptr;
-	QCheckBox *m_tier_names_check = nullptr;
+	QDoubleSpinBox *m_layer_height_spin = nullptr;
+	QCheckBox *m_layer_names_check = nullptr;
 	QCheckBox *m_project_check = nullptr;
-	QComboBox *m_boundary_style_combo = nullptr;
-	QDoubleSpinBox *m_boundary_width_spin = nullptr;
+	QComboBox *m_anchor_style_combo = nullptr;
+	QDoubleSpinBox *m_anchor_width_spin = nullptr;
 	QCheckBox *m_continuous_check = nullptr;
 
 	SignalFigurePreview *m_preview = nullptr;

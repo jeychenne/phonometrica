@@ -105,7 +105,7 @@ Phonometrica supports the following relations:
 Alignment
 ^^^^^^^^^
 
-Two events are **aligned** if they are on different layers and their left and right boundaries coincide.
+Two events are **aligned** if they are on different layers and their start and end times coincide.
 
 *Example*: to extract all nouns from a corpus with a word layer (layer 1) and a POS layer (layer 2) that
 is aligned with the word layer: set ``NOUN`` as the search pattern for layer 1, choose ``is aligned with``,
@@ -116,23 +116,23 @@ the words on layer 2 that are exactly aligned with a ``NOUN`` item on layer 1.
 Left alignment
 ^^^^^^^^^^^^^^
 
-Two events are **left-aligned** if they share their left boundary (start time) but not necessarily their
-right boundary. This is useful for hierarchical structures where a larger unit starts at the same point
+Two events are **left-aligned** if they share their start time but not necessarily their
+end time. This is useful for hierarchical structures where a larger unit starts at the same point
 as a smaller unit.
 
 
 Right alignment
 ^^^^^^^^^^^^^^^
 
-Two events are **right-aligned** if they share their right boundary (end time). This is the mirror of
+Two events are **right-aligned** if they share their end time. This is the mirror of
 left alignment.
 
 
 Dominance
 ^^^^^^^^^
 
-An event *a* **dominates** an event *b* if *a* and *b* are on different layers, the left boundary of *b*
-is greater than or equal to that of *a*, and the right boundary of *b* is less than or equal to that of
+An event *a* **dominates** an event *b* if *a* and *b* are on different layers, the start time of *b*
+is greater than or equal to that of *a*, and the end time of *b* is less than or equal to that of
 *a*. Dominance relations encode hierarchical structures — for instance, a word dominating the syllables
 it contains.
 
@@ -140,9 +140,9 @@ it contains.
 Strict dominance
 ^^^^^^^^^^^^^^^^
 
-**Strict dominance** is like dominance, but requires that the boundaries are *strictly* contained: the
-dominated event's boundaries must fall strictly within those of the dominating event (not coinciding
-with either boundary). This is useful when you want to exclude cases where the inner event spans the
+**Strict dominance** is like dominance, but requires that the times are *strictly* contained: the
+start and end of the dominated event must fall strictly within those of the dominating event (not coinciding
+with either of them). This is useful when you want to exclude cases where the inner event spans the
 entire outer event.
 
 
@@ -218,8 +218,8 @@ each matched event the measurements are taken:
   **always in long format**, and the wide/long toggle is not available for these concordances.
 
 With **Every (ms)**, the points are spaced by exactly the step you set and **centred** in the event: an event of
-duration *d* gets *d* / step points (rounded down), and the first and last points are at least half a step away from the event's
-boundaries. For instance, a 102 ms vowel measured every 10 ms gets 10 points, the first one 6 ms after the start of
+duration *d* gets *d* / step points (rounded down), and the first and last points are at least half a step away from the start and
+end of the event. For instance, a 102 ms vowel measured every 10 ms gets 10 points, the first one 6 ms after the start of
 the vowel and the last one 6 ms before its end. An event shorter than one step gets a single point, at its midpoint,
 so that no match disappears from the results. This step is unrelated to the **Time step** setting of pitch and
 intensity analysis, which is the resolution of the analysis itself.

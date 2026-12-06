@@ -280,7 +280,7 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 		QString name = lw->layerName();
 		if (name.isEmpty())
 			name = tr("Layer %1").arg(lw->layerIndex() + 1);
-		QString meta = (lw->hasInstants() ? tr("points · %1") : tr("intervals · %1")).arg(lw->eventCount());
+		QString meta = (lw->hasInstants() ? tr("instants · %1") : tr("intervals · %1")).arg(lw->eventCount());
 
 		bool two_lines = r.height() >= nfm.height() + sfm.height() + 4;
 		int block = two_lines ? nfm.height() + sfm.height() : nfm.height();

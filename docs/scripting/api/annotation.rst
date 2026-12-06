@@ -134,7 +134,7 @@ Add a new instant on a given layer.
 
 .. function:: remove_interval(annot as Annotation, layer_index as Integer, start as Number, end as Number)
 
-Remove the interval with the given boundaries from the specified layer.
+Remove the interval with the given start and end times from the specified layer.
 
 ------------
 
@@ -254,11 +254,11 @@ Extracts the time slice ``[t_start, t_end]`` from ``annot`` into a new annotatio
 returns it. Event times in the result are shifted so the slice starts at zero. The three-argument
 form is equivalent to passing ``clip_partial = true``.
 
-Boundary handling for interval events:
+How intervals are handled:
 
 * fully outside the slice → dropped;
 * fully inside → kept and shifted;
-* partially overlapping → kept and clipped to the boundary when ``clip_partial`` is true,
+* partially overlapping → kept and clipped to the slice when ``clip_partial`` is true,
   dropped otherwise.
 
 Instants are not affected by ``clip_partial`` — an instant at time *t* is kept iff

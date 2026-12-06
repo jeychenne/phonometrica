@@ -102,7 +102,7 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 	// --- Info ---
 	auto *info = new QLabel(
 		tr("A new annotation will be created with one interval layer covering the whole sound. "
-		   "Silent and speech regions alternate, so you can review and adjust boundaries before "
+		   "Silent and speech regions alternate, so you can review and adjust anchors before "
 		   "filling in labels or running transcription."),
 		this);
 	info->setWordWrap(true);

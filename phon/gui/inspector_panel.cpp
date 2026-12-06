@@ -616,7 +616,7 @@ void InspectorPanel::refreshSelection()
 
 	if (m_has_event)
 	{
-		QString kind = event.instant ? tr("Point %1 of %2") : tr("Interval %1 of %2");
+		QString kind = event.instant ? tr("Instant %1 of %2") : tr("Interval %1 of %2");
 		m_event_title->setText(kind.arg(event.index + 1).arg(event.count));
 		m_event_subtitle->setText(event.layer_name.isEmpty() ? tr("Layer %1").arg(event.layer + 1)
 		                                                       : event.layer_name);

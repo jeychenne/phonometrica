@@ -37,7 +37,7 @@ annotation overlaid on the sound.
 
 While viewing an annotation, you can send the current sound and annotation to Praat using the
 context menu or the toolbar. This is useful when you want to use Praat's acoustic analysis features
-on a specific segment.
+on a specific stretch of the recording.
 
 **From concordance views**
 

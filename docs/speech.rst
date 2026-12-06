@@ -19,9 +19,9 @@ adds the annotation to the current project.
 
 The two tools are complementary. **Find silences** is the tool of choice when you
 already know what was said (for example, a word list read from a prompt sheet) and you
-just need interval boundaries, which you can then fill from a text file (see
+just need the intervals, which you can then fill from a text file (see
 :ref:`fill-intervals`), by hand or with a script. **Transcribe audio** is the tool of
-choice when you need both the boundaries and the text in one step and a rough
+choice when you need both the intervals and the text in one step and a rough
 transcription is enough to start from.
 
 Both tools rely on the same :ref:`pause detection <pause-detection>` settings: a choice
@@ -46,7 +46,7 @@ Methods
 
 **Speech detection (Silero)** is the default. It uses Silero VAD, a small neural network
 trained to tell speech from non-speech, which is shipped with Phonometrica. It works well
-on most recordings with its default settings and places boundaries precisely at the
+on most recordings with its default settings and places anchors precisely at the
 onset and offset of speech. It is the better choice for clean recordings, whether read
 speech or conversation. Its weakness is heavily processed audio: on some recordings that
 have gone through noise reduction, it can miss most of the speech. When it finds speech in
@@ -117,7 +117,7 @@ produces an annotation layer that reflects that segmentation. It is a convenient
 step for a number of workflows, including:
 
 - annotating a read word list or a controlled elicitation recording, where you know what
-  was said and only need the boundaries around each item;
+  was said and only need an interval around each item;
 - cleaning up long recordings where you want to discard silent stretches before running
   further analyses;
 - giving yourself a rough segmentation of a long interview that you will refine manually.
@@ -142,7 +142,7 @@ Each line goes into the next speech interval, in order. If the number of lines m
 number of speech intervals, the layer is filled right away; you can undo this in the
 annotation editor. Otherwise, the layer is left unfilled and Phonometrica offers to show
 you the alignment of the lines with the intervals, so that you can check and fix the
-boundaries before filling the layer (see :ref:`fill-intervals`). The ``?`` button next to
+anchors before filling the layer (see :ref:`fill-intervals`). The ``?`` button next to
 the field summarizes this.
 
 
@@ -157,8 +157,8 @@ end at the sound's duration). When nothing is detected as speech, for example on
 completely silent recording, the layer contains a single silence interval covering the
 whole sound.
 
-The resulting annotation is a regular Phonometrica annotation. You can edit the
-boundaries by dragging anchors, split or merge intervals, fill in text, change labels,
+The resulting annotation is a regular Phonometrica annotation. You can move
+anchors by dragging them, split or merge intervals, fill in text, change labels,
 export the result to a Praat TextGrid, or run any of the query and extraction tools on
 it. See :ref:`sound_annot` for details.
 
@@ -176,7 +176,7 @@ Typical workflow: annotating a word list
    :ref:`fill-intervals` or listen to the intervals around the place where the words stop
    fitting.
 4. If the numbers do not match, look for the first word that no longer fits its interval
-   in the preview, fix the boundaries in the editor (add an anchor where a boundary was
+   in the preview, fix the anchors in the editor (add an anchor where one was
    missed, remove the anchors around an interval that is not a word), then fill the layer
    again from ``Manage layers > Fill intervals from text...``.
 
@@ -206,14 +206,14 @@ used is remembered.
   layer contains intervals with your speech label.
 - **All intervals except those labelled**: every interval except those with the given
   label, for example all intervals except the silences. This also works on a layer that has
-  already been filled, so you can fill it again after fixing some boundaries.
+  already been filled, so you can fill it again after fixing some anchors.
 - **Empty intervals**: intervals with no text.
 
 Below these options, Phonometrica shows the number of lines and the number of intervals to
 fill, and says whether they match. The preview table lists each interval with its start and
 end time, its current text and the line it will receive. When the numbers do not match,
-look for the first row where the text no longer fits the interval: this is usually where a
-boundary was missed or a noise was detected as speech. Double-click a row to show that
+look for the first row where the text no longer fits the interval: this is usually where an
+anchor was missed or a noise was detected as speech. Double-click a row to show that
 interval in the editor.
 
 **Fill** puts the lines into the intervals. When the numbers do not match, the button reads
@@ -288,7 +288,7 @@ transcription contains the words said between two pauses. For a word list, this 
 word per interval; for conversation, it yields inter-pausal units, whose length you can
 control with the **Minimum pause** setting. Whisper's own word timings are rough (they are
 often off by a few hundred milliseconds), but they are good enough to tell which stretch of
-speech a word belongs to, while the boundaries themselves come from pause detection, which is
+speech a word belongs to, while the anchors themselves come from pause detection, which is
 much more precise. Stretches of speech in which no word was recognized are left empty, and
 pauses receive the silence label.
 
@@ -316,7 +316,7 @@ The transcription is a good starting point for further work but should not be re
 verbatim. Whisper can hallucinate, drop short utterances, insert filler words that were
 not said, or misrecognize proper names and technical vocabulary. Review the resulting
 annotation and correct mistakes by clicking on each interval and editing the text. You
-can also adjust the boundaries by dragging anchors.
+can also move anchors by dragging them.
 
 
 .. _whisper-other-models:
