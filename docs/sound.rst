@@ -190,8 +190,12 @@ shortcut also works directly over the waveform, spectrogram, pitch, intensity an
 Once you have selected a portion of the file, you can change it using the toolbar's buttons. The forward |forward| and backward |backward| buttons will shift the current window by 
 a small amount, right or left, respectively. You can also zoom in |zoomin| or zoom out |zoomout| on the 
 current window, which allows you to view the sound file with varying degrees of detail. If you would like to zoom in on a specific part of the current window, click where you would 
-like your selection to start, and drag the mouse until the end of the selection. You can change the current window to this selection by clicking on the ``Zoom to selection``
-button |zoomsel|, or by clicking on the middle button of the mouse (i.e. the scroll wheel).
+like your selection to start, and drag the mouse until the end of the selection. To adjust a selection, move the mouse
+over its start or its end in the waveform, spectrogram, pitch or intensity plot: the cursor becomes a double arrow, and
+you can drag that edge while the other one stays in place (as with the edges of the visible window in the wave bar).
+Pressing anywhere else starts a new selection. You can change the current window to this selection by clicking on the
+``Zoom to selection`` button |zoomsel|, or by clicking on the middle button of the mouse (i.e. the scroll wheel): the
+window then starts and ends exactly where the selection does.
 
 Finally, the ``View whole file`` button |zoomall| allows you to set the current window to the whole file, and the ``Select window`` button |select| allows you to select a specific 
 part of the sound file by setting its start and end points manually.

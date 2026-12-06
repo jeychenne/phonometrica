@@ -26,6 +26,7 @@
 #include <cmath>
 #include <algorithm>
 #include <phon/gui/waveform_widget.hpp>
+#include <phon/gui/selection_edges.hpp>
 #include <phon/analysis/voice_quality.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -416,8 +417,19 @@ void WaveformWidget::mousePressEvent(QMouseEvent *event)
 			return;
 		}
 		m_dragging = true;
-		m_drag_start_time = xToTime(event->position().x());
-		m_model->setSelection(m_drag_start_time, m_drag_start_time);
+		// Near an edge of the selection, that edge follows the mouse and the other one stays; elsewhere, a new
+		// selection starts.
+		double anchor = selection_edges::anchor(*m_model, event->position().x(), [this](double t) { return timeToX(t); });
+		m_dragging_edge = anchor >= 0;
+		if (m_dragging_edge)
+		{
+			m_drag_start_time = anchor;
+		}
+		else
+		{
+			m_drag_start_time = xToTime(event->position().x());
+			m_model->setSelection(m_drag_start_time, m_drag_start_time);
+		}
 	}
 	else if (event->button() == Qt::MiddleButton)
 	{
@@ -431,6 +443,10 @@ void WaveformWidget::mousePressEvent(QMouseEvent *event)
 
 void WaveformWidget::mouseMoveEvent(QMouseEvent *event)
 {
+	// The resize cursor over an edge of the selection.
+	selection_edges::updateCursor(this, *m_model, event->position().x(), [this](double t) { return timeToX(t); },
+	                              m_dragging && m_dragging_edge);
+
 	double t = xToTime(event->position().x());
 	t = std::clamp(t, 0.0, m_model->duration());
 
@@ -457,6 +473,7 @@ void WaveformWidget::mouseReleaseEvent(QMouseEvent *event)
 	if (event->button() == Qt::LeftButton && m_dragging)
 	{
 		m_dragging = false;
+		m_dragging_edge = false;
 		// If the drag distance is tiny, treat it as a point selection (click).
 		double t = xToTime(event->position().x());
 		t = std::clamp(t, 0.0, m_model->duration());

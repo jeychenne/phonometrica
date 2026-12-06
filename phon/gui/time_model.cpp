@@ -88,9 +88,9 @@ void TimeModel::zoomToSelection()
 	if (!hasSpanSelection())
 		return;
 
-	// Add a small margin (2%) around the selection.
-	auto margin = (m_sel_end - m_sel_start) * 0.02;
-	setViewport(m_sel_start - margin, m_sel_end + margin);
+	// Exactly the selection, without a margin: its edges are the edges of the window, as phoneticians expect (and as
+	// in Praat).
+	setViewport(std::min(m_sel_start, m_sel_end), std::max(m_sel_start, m_sel_end));
 }
 
 void TimeModel::viewAll()

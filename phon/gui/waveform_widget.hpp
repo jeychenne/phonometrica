@@ -129,6 +129,8 @@ private:
 	// Dragging state for selection.
 	bool m_dragging = false;
 	double m_drag_start_time = -1;
+	// The drag moves an edge of the existing selection (anchored at the other edge).
+	bool m_dragging_edge = false;
 
 	bool m_mouse_tracking_enabled = false;
 	bool m_is_top = false;

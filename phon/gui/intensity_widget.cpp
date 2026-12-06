@@ -29,6 +29,7 @@
 #include <mutex>
 #include <span>
 #include <phon/gui/intensity_widget.hpp>
+#include <phon/gui/selection_edges.hpp>
 #include <phon/application/signal_analysis.hpp>
 #include <phon/gui/background_task.hpp>
 #include <phon/application/settings.hpp>
@@ -354,8 +355,19 @@ void IntensityWidget::mousePressEvent(QMouseEvent *event)
 			return;
 		}
 		m_dragging = true;
-		m_drag_start_time = xToTime(event->position().x());
-		m_model->setSelection(m_drag_start_time, m_drag_start_time);
+		// Near an edge of the selection, that edge follows the mouse and the other one stays; elsewhere, a new
+		// selection starts.
+		double anchor = selection_edges::anchor(*m_model, event->position().x(), [this](double t) { return timeToX(t); });
+		m_dragging_edge = anchor >= 0;
+		if (m_dragging_edge)
+		{
+			m_drag_start_time = anchor;
+		}
+		else
+		{
+			m_drag_start_time = xToTime(event->position().x());
+			m_model->setSelection(m_drag_start_time, m_drag_start_time);
+		}
 	}
 	else if (event->button() == Qt::MiddleButton)
 	{
@@ -369,6 +381,10 @@ void IntensityWidget::mousePressEvent(QMouseEvent *event)
 
 void IntensityWidget::mouseMoveEvent(QMouseEvent *event)
 {
+	// The resize cursor over an edge of the selection.
+	selection_edges::updateCursor(this, *m_model, event->position().x(), [this](double t) { return timeToX(t); },
+	                              m_dragging && m_dragging_edge);
+
 	double t = xToTime(event->position().x());
 	t = std::clamp(t, 0.0, m_model->duration());
 
@@ -394,6 +410,7 @@ void IntensityWidget::mouseReleaseEvent(QMouseEvent *event)
 	if (event->button() == Qt::LeftButton && m_dragging)
 	{
 		m_dragging = false;
+		m_dragging_edge = false;
 		double t = xToTime(event->position().x());
 		t = std::clamp(t, 0.0, m_model->duration());
 		if (std::abs(t - m_drag_start_time) < 0.001)

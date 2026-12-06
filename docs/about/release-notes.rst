@@ -86,6 +86,12 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Selections**
+
+- In sound and annotation views, the start or the end of a selection can be dragged in the waveform, spectrogram, pitch
+  and intensity plots to adjust it, as the edges of the visible window in the wave bar.
+- ``Zoom to selection`` shows exactly the selection again, without the small margin added on each side.
+
 **Playback speed**
 
 - Sounds can be played more slowly (down to 50%) or faster (up to 150%) without changing the pitch, for instance to
