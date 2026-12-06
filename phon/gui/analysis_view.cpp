@@ -67,14 +67,18 @@
 #include <QTextEdit>
 #include <QScrollArea>
 #include <QStyle>
+#include <boost/math/distributions/chi_squared.hpp>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <QStackedWidget>
 #include <QScopeGuard>
 #include <unordered_set>
+#include <array>
 #include <functional>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/flow_layout.hpp>
+#include <phon/analysis/speech_utils.hpp>
 #include <phon/gui/model_report.hpp>
 #include <phon/gui/data_table_display.hpp>
 #include <phon/gui/back_transform.hpp>
@@ -1716,8 +1720,8 @@ void AnalysisView::setupUi()
 
 	// ── Controls between plot and stats ──
 	// Row 1: variable selectors
-	auto *eda_vars = new QHBoxLayout;
-	eda_vars->setSpacing(6);
+	// Both rows wrap when the tab is too narrow for all their choices (a label stays with its control).
+	auto *eda_vars = new FlowLayout(6, 4);
 	// Plot type combo — first element. "Auto" preserves the original
 	// data-driven inference behavior; the other entries constrain the plot
 	// to a specific kind, allowing plots that pure inference can't reach
@@ -1740,17 +1744,23 @@ void AnalysisView::setupUi()
 	eda_vars->addWidget(m_eda_plot_type_combo);
 
 	m_eda_x_slot_label = new QLabel(tr("X"));
-	eda_vars->addSpacing(6);
 	eda_vars->addWidget(m_eda_x_slot_label);
 	m_eda_x_combo = new QComboBox;
 	m_eda_x_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_x_combo);
 	m_eda_y_slot_label = new QLabel(tr("Y"));
-	eda_vars->addSpacing(6);
 	eda_vars->addWidget(m_eda_y_slot_label);
 	m_eda_y_combo = new QComboBox;
 	m_eda_y_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_y_combo);
+	// Third variable of the 3D formant chart.
+	m_eda_z_slot_label = new QLabel(tr("F3"));
+	m_eda_z_slot_label->setVisible(false);
+	eda_vars->addWidget(m_eda_z_slot_label);
+	m_eda_z_combo = new QComboBox;
+	m_eda_z_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_z_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_z_combo);
 
 	// ── Trajectory: the column identifying each track ──
 	m_eda_series_label = new QLabel(tr("Series"));
@@ -1810,7 +1820,6 @@ void AnalysisView::setupUi()
 	                                  "condition → overlaid histograms per speaker."));
 	m_eda_facet_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_facet_combo);
-	eda_vars->addStretch();
 
 	// Keep each combo's size hint content-independent: by default a combo
 	// sizes its minimum to its widest item, so a single long column name
@@ -1821,7 +1830,7 @@ void AnalysisView::setupUi()
 	// the hint at a fixed character count instead; the combos stay
 	// Expanding, so they still grow to fill width when space allows, and
 	// the QScrollArea below absorbs any overflow at narrow widths.
-	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_series_combo,
+	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_series_combo,
 	                     m_eda_group_combo, m_eda_pool_combo, m_eda_style_combo,
 	                     m_eda_label_combo, m_eda_facet_combo})
 	{
@@ -1830,15 +1839,14 @@ void AnalysisView::setupUi()
 	}
 
 	// The labels of the choices, in the secondary text colour (as in the other tabs' strips).
-	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_series_label,
+	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_z_slot_label,
+	                      m_eda_series_label,
 	                      m_eda_group_label,
 	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_facet_label})
 		Theme::setTone(label, TextTone::Hint);
 
 	// Row 2: secondary options (bins, checkboxes, smoothing)
-	auto *eda_options = new QHBoxLayout;
-	eda_options->setContentsMargins(0, 0, 0, 0);
-	eda_options->setSpacing(6);
+	auto *eda_options = new FlowLayout(6, 4);
 	m_bins_label = new QLabel(tr("Bins"));
 	eda_options->addWidget(m_bins_label);
 	m_bins_spin = new QSpinBox;
@@ -1920,6 +1928,29 @@ void AnalysisView::setupUi()
 	                                    "each group's own x-range."));
 	m_eda_regline_check->setVisible(false);
 	eda_options->addWidget(m_eda_regline_check);
+	m_eda_formant_pair_label = new QLabel(tr("Chart"));
+	m_eda_formant_pair_label->setVisible(false);
+	eda_options->addWidget(m_eda_formant_pair_label);
+	m_eda_formant_pair_combo = new QComboBox;
+	m_eda_formant_pair_combo->addItem(tr("F1 × F2"), (int) FormantPair::F1F2);
+	m_eda_formant_pair_combo->addItem(tr("F2 × F3"), (int) FormantPair::F2F3);
+	m_eda_formant_pair_combo->addItem(tr("F1 × F2 × F3 (3D)"), (int) FormantPair::F1F2F3);
+	m_eda_formant_pair_combo->setToolTip(tr("The formants to plot: F1 against F2, F3 against F2 (e.g. for front rounded "
+	                                        "vowels), or all three in a 3D chart that you can rotate"));
+	m_eda_formant_pair_combo->setVisible(false);
+	eda_options->addWidget(m_eda_formant_pair_combo);
+	m_eda_scale_label = new QLabel(tr("Scale"));
+	m_eda_scale_label->setVisible(false);
+	eda_options->addWidget(m_eda_scale_label);
+	m_eda_scale_combo = new QComboBox;
+	m_eda_scale_combo->addItem(tr("Hz"), (int) FormantScale::Hz);
+	m_eda_scale_combo->addItem(tr("Bark"), (int) FormantScale::Bark);
+	m_eda_scale_combo->addItem(tr("ERB"), (int) FormantScale::Erb);
+	m_eda_scale_combo->setToolTip(tr("Plot the frequencies in Hz, or converted to an auditory scale: Bark "
+	                                 "(Traunmüller 1990) or ERB-rate (Glasberg & Moore 1990). Means and ellipses are "
+	                                 "computed on the converted values."));
+	m_eda_scale_combo->setVisible(false);
+	eda_options->addWidget(m_eda_scale_combo);
 	m_eda_loess_check = new QCheckBox(tr("LOESS"));
 	m_eda_loess_check->setToolTip(tr("Overlay a LOESS smoother (local quadratic regression, as R's loess) with its 95% "
 	                                 "confidence band: one curve per group, over the range of the group's values"));
@@ -1937,10 +1968,18 @@ void AnalysisView::setupUi()
 	                               "the data more closely; larger values give a smoother curve."));
 	m_eda_span_spin->setVisible(false);
 	eda_options->addWidget(m_eda_span_spin);
-	m_eda_density_check = new QCheckBox(tr("Density curve"));
-	m_eda_density_check->setToolTip(tr("Overlay a kernel density estimate on the histogram"));
-	m_eda_density_check->setVisible(false);
-	eda_options->addWidget(m_eda_density_check);
+	m_eda_hist_show_label = new QLabel(tr("Show"));
+	m_eda_hist_show_label->setVisible(false);
+	eda_options->addWidget(m_eda_hist_show_label);
+	m_eda_hist_show_combo = new QComboBox;
+	m_eda_hist_show_combo->addItem(tr("Bars"), QStringLiteral("bars"));
+	m_eda_hist_show_combo->addItem(tr("Bars + density"), QStringLiteral("both"));
+	m_eda_hist_show_combo->addItem(tr("Density"), QStringLiteral("density"));
+	m_eda_hist_show_combo->setToolTip(tr("Show the histogram's bars, the bars with a kernel density curve scaled to "
+	                                     "them, or only the density curves (one per group, each of area 1, so that "
+	                                     "groups of different sizes compare)"));
+	m_eda_hist_show_combo->setVisible(false);
+	eda_options->addWidget(m_eda_hist_show_combo);
 	m_eda_bw_label = new QLabel(tr("Smoothing"));
 	m_eda_bw_label->setVisible(false);
 	eda_options->addWidget(m_eda_bw_label);
@@ -1979,12 +2018,14 @@ void AnalysisView::setupUi()
 	m_eda_formant_check->setToolTip(tr("Reverse both axes (high values at bottom-left, as in F1\u00D7F2 plots)"));
 	m_eda_formant_check->setVisible(false);
 	eda_options->addWidget(m_eda_formant_check);
-	eda_options->addStretch();
 	Theme::setTone(m_bins_label, TextTone::Hint);
 	Theme::setTone(m_eda_bw_label, TextTone::Hint);
 	Theme::setTone(m_eda_align_label, TextTone::Hint);
 	Theme::setTone(m_eda_centre_label, TextTone::Hint);
 	Theme::setTone(m_eda_span_label, TextTone::Hint);
+	Theme::setTone(m_eda_formant_pair_label, TextTone::Hint);
+	Theme::setTone(m_eda_scale_label, TextTone::Hint);
+	Theme::setTone(m_eda_hist_show_label, TextTone::Hint);
 	Theme::setTone(m_eda_bar_layout_label, TextTone::Hint);
 	Theme::setTone(m_eda_errbar_label, TextTone::Hint);
 
@@ -2003,17 +2044,18 @@ void AnalysisView::setupUi()
 	// viewer, to the QMainWindow central widget — which would crush the
 	// file-manager and information docks and leave their splitters
 	// unmovable). The scroll area reports its own small minimum size hint,
-	// so the EDA tab can shrink freely; a horizontal scrollbar appears only
-	// when the window is too narrow to show every control. Height is fixed
-	// to the controls' natural height (plus a scrollbar allowance) so the
-	// strip never steals vertical space from the plot.
+	// so the EDA tab can shrink freely; the rows of choices wrap onto more
+	// lines when the tab is narrow (FlowLayout), and the height is fixed to
+	// that of the wrapped rows (see fitEdaControls), so the strip never
+	// steals more vertical space from the plot than it needs.
 	auto *eda_scroll = new QScrollArea;
 	eda_scroll->setObjectName(QStringLiteral("resultControls"));
 	eda_scroll->setWidget(eda_controls_widget);
 	eda_scroll->setWidgetResizable(true);
 	eda_scroll->setFrameShape(QFrame::NoFrame);
 	eda_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	eda_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+	// The rows wrap instead of scrolling sideways.
+	eda_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	eda_scroll->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 	// The strip is as tall as its visible rows (the second one depends on the plot type), plus room for the
 	// horizontal scroll bar when it is shown: see fitEdaControls(), called whenever the controls change.
@@ -2169,7 +2211,7 @@ void AnalysisView::setupUi()
 	connect(m_eda_x_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_bins_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_regline_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
-	connect(m_eda_density_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_hist_show_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_bw_slider, &QSlider::valueChanged, this, [this](int v) {
 		m_eda_bw_spin->blockSignals(true);
 		m_eda_bw_spin->setValue(v / 100.0);
@@ -2196,6 +2238,12 @@ void AnalysisView::setupUi()
 	connect(m_eda_errbar_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_points_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_loess_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_z_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_scale_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_formant_pair_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+		applyFormantPair(true);
+		onEdaChanged();
+	});
 	connect(m_eda_span_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_violin_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	// Plot type uses its own slot so we can apply per-type defaults (Mean /
@@ -2289,6 +2337,8 @@ void AnalysisView::populateColumns()
 	m_eda_label_combo->clear();
 	m_eda_facet_combo->clear();
 	m_eda_series_combo->clear();
+	m_eda_z_combo->clear();
+	m_eda_z_combo->addItem(tr("(None)"));
 	m_eda_x_combo->addItem(tr("(None)"));
 	m_eda_y_combo->addItem(tr("(None)"));
 	m_eda_group_combo->addItem(tr("(None)"));
@@ -2342,6 +2392,7 @@ void AnalysisView::populateColumns()
 		m_eda_label_combo->addItem(qname);
 		m_eda_facet_combo->addItem(qname);
 		m_eda_series_combo->addItem(qname);
+		m_eda_z_combo->addItem(qname);
 	}
 
 	// The count beside the heading, and the filter when there are many columns.
@@ -5318,6 +5369,7 @@ void AnalysisView::onEdaPlotTypeChanged()
 		reset(m_eda_label_combo);
 		reset(m_eda_facet_combo);
 		reset(m_eda_series_combo);
+		reset(m_eda_z_combo);
 
 		// Drop any user customizations — the title/labels/ranges were tied
 		// to the previous plot and no longer fit. The user can re-open the
@@ -5347,13 +5399,14 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	// other type uses the neutral labels. Always reset back to X/Y when
 	// leaving Formant chart so the labels don't get stuck.
 	if (m_eda_x_slot_label) {
-		m_eda_x_slot_label->setText(type == EdaPlotType::FormantChart ? tr("F2")
-		                            : type == EdaPlotType::Trajectory ? tr("Time") : tr("X"));
+		m_eda_x_slot_label->setText(type == EdaPlotType::Trajectory ? tr("Time") : tr("X"));
 	}
 	if (m_eda_y_slot_label) {
-		m_eda_y_slot_label->setText(type == EdaPlotType::FormantChart
-		                            ? tr("F1") : tr("Y"));
+		m_eda_y_slot_label->setText(tr("Y"));
 	}
+	// Formant chart: slots named after the formants of the pair, filled with the F1/F2/F3 columns if there are any.
+	if (type == EdaPlotType::FormantChart)
+		applyFormantPair(true);
 
 	switch (type)
 	{
@@ -5366,7 +5419,6 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
 		guard(m_eda_regline_check, false);
-		guard(m_eda_density_check, false);
 		if (m_eda_ellipse_spin) m_eda_ellipse_spin->setValue(95);
 		break;
 	case EdaPlotType::Scatter:
@@ -5376,17 +5428,20 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
 		guard(m_eda_regline_check, false);
-		guard(m_eda_density_check, false);
 		break;
 	case EdaPlotType::BoxPlot:
 		// The mean diamond is opt-in.
 		guard(m_eda_mean_check, false);
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		break;
 	case EdaPlotType::Histogram:
+		// A fresh histogram shows its bars.
+		m_eda_hist_show_combo->blockSignals(true);
+		m_eda_hist_show_combo->setCurrentIndex(0);
+		m_eda_hist_show_combo->blockSignals(false);
+		guard(m_eda_regline_check, false);
+		break;
 	case EdaPlotType::BarChart:
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		break;
 	case EdaPlotType::Heatmap:
@@ -5395,7 +5450,6 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		// the visual dimensions); they're hidden by updateEdaPlot's
 		// visibility logic, but turning off any leftover toggles keeps
 		// the customize state clean.
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -5404,7 +5458,6 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	case EdaPlotType::Means:
 		// Means of Y per X level with error bars, one line per Group level
 		// (interaction plot). Other overlays don't apply.
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -5414,7 +5467,6 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		// Proportion plot computes mean(Y) per X level with Wilson CIs.
 		// Optional Group splits each X level into one curve per Group
 		// level. Other overlays don't apply.
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -5424,7 +5476,6 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		// Tracks and their mean are both on: the tracks show the spread and
 		// spot bad measurements, the mean the overall shape. The time axis
 		// defaults to the normalized time of a concordance in long layout.
-		guard(m_eda_density_check, false);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -5961,13 +6012,11 @@ void AnalysisView::fitEdaControls()
 {
 	if (!m_eda_controls_scroll || !m_eda_controls_scroll->widget())
 		return;
+	// As tall as the choices once wrapped to the strip's width.
 	QWidget *content = m_eda_controls_scroll->widget();
-	int height = content->sizeHint().height();
-	// Room for the horizontal scroll bar only when it is needed, and on platforms where it takes layout space (macOS
-	// uses transient overlay scroll bars).
-	bool transient = m_eda_controls_scroll->style()->styleHint(QStyle::SH_ScrollBar_Transient);
-	if (!transient && content->minimumSizeHint().width() > m_eda_controls_scroll->width())
-		height += m_eda_controls_scroll->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+	int width = m_eda_controls_scroll->viewport()->width();
+	int height = content->hasHeightForWidth() ? content->heightForWidth(width) : content->sizeHint().height();
+	if (height <= 0) height = content->sizeHint().height();
 	if (m_eda_controls_scroll->height() != height)
 		m_eda_controls_scroll->setFixedHeight(height);
 }
@@ -6237,6 +6286,52 @@ AnalysisView::EdaBarData AnalysisView::computeEdaBars(const std::function<String
 	return out;
 }
 
+AnalysisView::FormantPair AnalysisView::edaFormantPair() const
+{
+	return static_cast<FormantPair>(m_eda_formant_pair_combo->currentData().toInt());
+}
+
+AnalysisView::FormantScale AnalysisView::edaFormantScale() const
+{
+	if (currentEdaPlotType() != EdaPlotType::FormantChart) return FormantScale::Hz;
+	return static_cast<FormantScale>(m_eda_scale_combo->currentData().toInt());
+}
+
+void AnalysisView::applyFormantPair(bool select_columns)
+{
+	// X across, Y up: F2 × F1 (the vowel chart), F2 × F3, or F2 × F1 with F3 in depth.
+	auto pair = edaFormantPair();
+	QString x = QStringLiteral("F2");
+	QString y = (pair == FormantPair::F2F3) ? QStringLiteral("F3") : QStringLiteral("F1");
+	m_eda_x_slot_label->setText(x);
+	m_eda_y_slot_label->setText(y);
+	m_eda_z_slot_label->setText(QStringLiteral("F3"));
+	if (!select_columns) return;
+
+	// Columns named exactly F1, F2, F3 (as in formant concordances) fill the slots.
+	auto pick = [](QComboBox *combo, const QString &name) {
+		int i = combo->findText(name);
+		if (i <= 0) return;
+		combo->blockSignals(true);
+		combo->setCurrentIndex(i);
+		combo->blockSignals(false);
+	};
+	pick(m_eda_x_combo, x);
+	pick(m_eda_y_combo, y);
+	if (pair == FormantPair::F1F2F3)
+		pick(m_eda_z_combo, QStringLiteral("F3"));
+}
+
+bool AnalysisView::edaDensityWanted() const
+{
+	return m_eda_hist_show_combo->currentData().toString() != QLatin1String("bars");
+}
+
+bool AnalysisView::edaDensityOnly() const
+{
+	return m_eda_hist_show_combo->currentData().toString() == QLatin1String("density");
+}
+
 eda::ErrorBar AnalysisView::edaErrorBar() const
 {
 	return static_cast<eda::ErrorBar>(m_eda_errbar_combo->currentData().toInt());
@@ -6397,9 +6492,13 @@ void AnalysisView::updateEdaPlot()
 	auto unit_labels = qScopeGuard([this]() {
 		const DataTable *data = m_analysis ? m_analysis->data() : nullptr;
 		if (!data) return;
-		auto labelled = [data](const QString &label) {
+		// A formant chart in Bark or ERB shows that unit instead of the column's.
+		QString scale_unit = (edaFormantScale() == FormantScale::Bark) ? QStringLiteral("Bark")
+		                   : (edaFormantScale() == FormantScale::Erb) ? QStringLiteral("ERB") : QString();
+		auto labelled = [data, scale_unit](const QString &label) {
 			intptr_t j = data->find_column(String(label.toUtf8().constData()));
 			if (j < 0) return label;
+			if (!scale_unit.isEmpty()) return withUnit(label, scale_unit);
 			String unit = data->get_unit(j);
 			return unit.empty() ? label : withUnit(label, QString::fromUtf8(unit.data(), (int) unit.size()));
 		};
@@ -6413,7 +6512,8 @@ void AnalysisView::updateEdaPlot()
 		m_bins_label->setVisible(false);
 		m_bins_spin->setVisible(false);
 		m_eda_regline_check->setVisible(false);
-		m_eda_density_check->setVisible(false);
+		m_eda_hist_show_label->setVisible(false);
+		m_eda_hist_show_combo->setVisible(false);
 		m_eda_bw_label->setVisible(false);
 		m_eda_bw_slider->setVisible(false);
 		m_eda_bw_spin->setVisible(false);
@@ -6446,6 +6546,12 @@ void AnalysisView::updateEdaPlot()
 		m_eda_points_check->setVisible(false);
 		m_eda_violin_check->setVisible(false);
 		m_eda_loess_check->setVisible(false);
+		m_eda_formant_pair_label->setVisible(false);
+		m_eda_formant_pair_combo->setVisible(false);
+		m_eda_scale_label->setVisible(false);
+		m_eda_scale_combo->setVisible(false);
+		m_eda_z_slot_label->setVisible(false);
+		m_eda_z_combo->setVisible(false);
 		m_eda_span_label->setVisible(false);
 		m_eda_span_spin->setVisible(false);
 		// Plot-type combo stays visible — user can keep picking. The hint
@@ -6453,6 +6559,16 @@ void AnalysisView::updateEdaPlot()
 		// show when X itself isn't selected.
 		m_eda_hint_label->clear();
 		m_eda_hint_label->setVisible(false);
+		// A formant chart keeps its choices, which also pick its variables.
+		if (currentEdaPlotType() == EdaPlotType::FormantChart) {
+			bool three = (edaFormantPair() == FormantPair::F1F2F3);
+			m_eda_formant_pair_label->setVisible(true);
+			m_eda_formant_pair_combo->setVisible(true);
+			m_eda_scale_label->setVisible(true);
+			m_eda_scale_combo->setVisible(true);
+			m_eda_z_slot_label->setVisible(three);
+			m_eda_z_combo->setVisible(three);
+		}
 	};
 
 	// Early-out: no source, or X = (None). A single-variable boxplot may be
@@ -6516,13 +6632,29 @@ void AnalysisView::updateEdaPlot()
 	};
 
 	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
-	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric.
+	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric. A formant
+	// chart in Bark or ERB converts the frequencies here, so that everything drawn (and its summary) is in that
+	// scale.
+	const FormantScale fscale = edaFormantScale();
+	auto scaled = [fscale](double hz) -> double {
+		if (fscale == FormantScale::Bark) return std::isfinite(hz) ? speech::hertz_to_bark(hz) : hz;
+		if (fscale == FormantScale::Erb) return std::isfinite(hz) ? speech::hertz_to_erb(hz) : hz;
+		return hz;
+	};
 	auto xn = [&](intptr_t r) -> double {
-		return x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col);
+		return scaled(x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col));
 	};
 	auto yn = [&](intptr_t r) -> double {
-		if (y_virtual) return DataTable::parse_numeric_cell(y_virtual_cells[r].view());
-		return (y_col >= 0) ? dt->get_number(r, y_col) : std::nan("");
+		if (y_virtual) return scaled(DataTable::parse_numeric_cell(y_virtual_cells[r].view()));
+		return (y_col >= 0) ? scaled(dt->get_number(r, y_col)) : std::nan("");
+	};
+	// Third variable of the 3D formant chart.
+	const bool chart3d = currentEdaPlotType() == EdaPlotType::FormantChart && edaFormantPair() == FormantPair::F1F2F3;
+	intptr_t z_col = (chart3d && m_eda_z_combo->currentIndex() > 0)
+	                 ? dt->find_column(String(m_eda_z_combo->currentText().toUtf8().constData())) : -1;
+	QString z_name_q = (z_col >= 0) ? m_eda_z_combo->currentText() : QString();
+	auto zn = [&](intptr_t r) -> double {
+		return (z_col >= 0) ? scaled(dt->get_number(r, z_col)) : std::nan("");
 	};
 
 	// ── Plot-type + Kind dispatch ───────────────────────────────────
@@ -6540,7 +6672,8 @@ void AnalysisView::updateEdaPlot()
 	// Boxplot of a single numeric variable (X alone, or Y alone read as X):
 	// one box of X's values, with no categorical axis.
 	bool box_single = false;
-	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KMeans, KUnsupported };
+	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KMeans, KScatter3D,
+	            KUnsupported };
 	Kind kind = KUnsupported;
 	QString hint;
 
@@ -6598,10 +6731,12 @@ void AnalysisView::updateEdaPlot()
 			break;
 		case EdaPlotType::Scatter:
 		case EdaPlotType::FormantChart:
-			kind = KScatter;
+			kind = chart3d ? KScatter3D : KScatter;
 			if (!has_y) hint = tr("%1 needs both X and Y.").arg(type_label);
 			else if (!x_numeric) hint = tr("%1 needs a numeric X.").arg(type_label);
 			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
+			else if (chart3d && (z_col < 0 || !isColumnNumeric(String(z_name_q.toUtf8().constData()))))
+				hint = tr("A 3D formant chart needs a numeric F3.");
 			break;
 		case EdaPlotType::Heatmap:
 			kind = KHeatmap;
@@ -6676,14 +6811,17 @@ void AnalysisView::updateEdaPlot()
 	bool is_heatmap   = (kind == KHeatmap);
 	bool is_proportion = (kind == KProportion);
 	bool show_group = !is_heatmap;
-	bool show_facet = true;
+	// The 3D chart is a single panel.
+	bool show_facet = (kind != KScatter3D);
 	m_eda_group_label->setVisible(show_group);
 	m_eda_group_combo->setVisible(show_group);
 	m_eda_facet_label->setVisible(show_facet);
 	m_eda_facet_combo->setVisible(show_facet);
 	bool is_trajectory = (kind == KTrajectory);
-	m_bins_label->setVisible(kind == KHistogram || is_trajectory);
-	m_bins_spin->setVisible(kind == KHistogram || is_trajectory);
+	// Bins: of the histogram (not drawn with density curves only), or of the time of trajectories.
+	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory;
+	m_bins_label->setVisible(bins_used);
+	m_bins_spin->setVisible(bins_used);
 	m_bins_spin->setToolTip(is_trajectory
 		? tr("Number of time bins over which the mean is computed (Auto: each distinct time value if there are "
 		     "at most 50 of them, as with measurements at fixed percentages of the duration, and 20 bins otherwise)")
@@ -6733,32 +6871,46 @@ void AnalysisView::updateEdaPlot()
 		m_eda_plot->setLoess(loess_on, m_eda_span_spin->value());
 	}
 	bool density_eligible = (kind == KHistogram);
-	m_eda_density_check->setVisible(density_eligible);
+	m_eda_hist_show_label->setVisible(density_eligible);
+	m_eda_hist_show_combo->setVisible(density_eligible);
+	m_eda_plot->setHistogramBars(!(density_eligible && edaDensityOnly()));
 	{
-		bool density_on = density_eligible && m_eda_density_check->isChecked();
+		bool density_on = density_eligible && edaDensityWanted();
 		m_eda_bw_label->setVisible(density_on);
 		m_eda_bw_slider->setVisible(density_on);
 		m_eda_bw_spin->setVisible(density_on);
 	}
 	m_eda_regline_check->setVisible(kind == KScatter && !is_formant_chart);
-	m_eda_pool_label->setVisible(kind == KScatter);
-	m_eda_pool_combo->setVisible(kind == KScatter);
+	m_eda_pool_label->setVisible(kind == KScatter || kind == KScatter3D);
+	m_eda_pool_combo->setVisible(kind == KScatter || kind == KScatter3D);
 	m_eda_style_label->setVisible(kind == KScatter && g_col >= 0);
 	m_eda_style_combo->setVisible(kind == KScatter && g_col >= 0);
-	m_eda_label_label->setVisible(kind == KScatter);
-	m_eda_label_combo->setVisible(kind == KScatter);
+	m_eda_label_label->setVisible(kind == KScatter || kind == KScatter3D);
+	m_eda_label_combo->setVisible(kind == KScatter || kind == KScatter3D);
 	// For FormantChart we want Mean and Ellipse exposed even with no Group
 	// — a global formant centroid + CI is meaningful, and applyEdaPlotType
 	// Defaults turned them on so the user must be able to see/toggle them.
-	m_eda_mean_check->setVisible(kind == KBoxPlot || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
+	m_eda_mean_check->setVisible(kind == KBoxPlot || kind == KScatter3D
+	                             || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
 	m_eda_mean_check->setToolTip(kind == KBoxPlot ? tr("Mark the mean of each box with a red diamond")
 		: tr("Show the mean of each group"));
-	m_eda_ellipse_check->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
-	m_eda_ellipse_spin->setVisible(kind == KScatter && (g_col >= 0 || is_formant_chart));
+	m_eda_ellipse_check->setVisible(kind == KScatter3D || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
+	m_eda_ellipse_spin->setVisible(kind == KScatter3D || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
+	m_eda_ellipse_check->setText(kind == KScatter3D ? tr("Ellipsoids") : tr("Ellipses"));
+	m_eda_ellipse_check->setToolTip(kind == KScatter3D
+		? tr("Show the confidence ellipsoid of each group (its outline on screen and its three principal rings)")
+		: tr("Show confidence ellipses around each group"));
 	// Formant checkbox is hidden when the plot type is explicitly
 	// FormantChart — the formant flag is implied by that selection,
 	// so a redundant checkbox would just confuse users.
 	m_eda_formant_check->setVisible(kind == KScatter && !is_formant_chart);
+	// Formant chart: the pair of formants, the scale, and the third formant of the 3D chart.
+	m_eda_formant_pair_label->setVisible(is_formant_chart);
+	m_eda_formant_pair_combo->setVisible(is_formant_chart);
+	m_eda_scale_label->setVisible(is_formant_chart);
+	m_eda_scale_combo->setVisible(is_formant_chart);
+	m_eda_z_slot_label->setVisible(chart3d);
+	m_eda_z_combo->setVisible(chart3d);
 
 	// Effective formant flag: implicit for FormantChart, explicit for Scatter.
 	bool formant = is_formant_chart
@@ -6781,9 +6933,12 @@ void AnalysisView::updateEdaPlot()
 	// scale density → counts; defaults to the actual sample size. For
 	// grouped overlays each group passes its own count so its curve
 	// matches its bar heights.
+	// Density only: the curves are densities (area 1) over their whole support, rather than counts over the bins.
+	const bool density_only = (kind == KHistogram) && edaDensityOnly();
 	auto buildDensityCurve = [&](std::vector<double> vals_copy, int nbins_,
 	                              double clip_lo, double clip_hi,
 	                              int ref_n, int color_index) -> PlotWidget::DensityCurve {
+		if (density_only) clip_lo = clip_hi = std::nan("");
 		PlotWidget::DensityCurve out;
 		out.color_index = color_index;
 		size_t n = vals_copy.size();
@@ -6825,7 +6980,7 @@ void AnalysisView::updateEdaPlot()
 		// the curve should match (group's own count for grouped overlays,
 		// total sample for single-series). ref_n <= 0 means "use n".
 		double scale_n = (ref_n > 0) ? (double)ref_n : (double)n;
-		double scale = scale_n * bin_width;
+		double scale = density_only ? 1.0 : scale_n * bin_width;
 		double inv_h = 1.0 / h;
 		double norm = 1.0 / (std::sqrt(2.0 * M_PI) * h * (double)n);
 		out.x.resize(NPTS);
@@ -6870,6 +7025,124 @@ void AnalysisView::updateEdaPlot()
 		}
 		return facets;
 	};
+
+	// ====================================================================
+	// 3D formant chart — F1 × F2 × F3: F2 across, F1 up (both reversed,
+	// as in 2D formant charts), F3 in depth. One colour per Group level,
+	// optional text labels and group means. A single panel (no Facet).
+	// ====================================================================
+	if (kind == KScatter3D)
+	{
+		intptr_t l_col = (m_eda_label_combo->currentIndex() > 0)
+		                 ? dt->find_column(String(m_eda_label_combo->currentText().toUtf8().constData())) : -1;
+		// Pool by: one point per (group, pool level) cell, at the mean of its rows (e.g. one point per speaker and
+		// vowel). Pooled points stand for several rows, so they are not click targets.
+		intptr_t p_col = (m_eda_pool_combo->currentIndex() > 0)
+		                 ? dt->find_column(String(m_eda_pool_combo->currentText().toUtf8().constData())) : -1;
+		std::vector<PlotWidget::Scatter3DGroup> groups;
+		std::map<QString, size_t> group_index;
+		struct Cell { double sum[3] = { 0, 0, 0 }; int n = 0; QString symbol; };
+		std::vector<std::map<QString, Cell>> cells;          // per group, by pool level
+		std::vector<std::vector<QString>> cell_order;        // first-seen order of the pool levels
+		auto ensure_group = [&](const QString &label) -> size_t {
+			auto it = group_index.find(label);
+			if (it != group_index.end()) return it->second;
+			size_t gi = groups.size();
+			group_index.emplace(label, gi);
+			PlotWidget::Scatter3DGroup g;
+			g.label = label;
+			g.color_index = (int) gi;
+			groups.push_back(std::move(g));
+			cells.emplace_back();
+			cell_order.emplace_back();
+			return gi;
+		};
+		if (g_col < 0) ensure_group(QString());
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
+			if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
+			if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
+			double x = xn(r), y = yn(r), z = zn(r);
+			if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
+			size_t gi = 0;
+			if (g_col >= 0)
+			{
+				String vg = dt->get_cell(r, g_col);
+				gi = ensure_group(QString::fromUtf8(vg.data(), (int) vg.size()));
+			}
+			QString symbol;
+			if (l_col >= 0)
+			{
+				String vl = dt->get_cell(r, l_col);
+				symbol = QString::fromUtf8(vl.data(), (int) vl.size());
+			}
+			if (p_col >= 0)
+			{
+				String vp = dt->get_cell(r, p_col);
+				QString key = QString::fromUtf8(vp.data(), (int) vp.size());
+				auto &cell = cells[gi][key];
+				if (cell.n == 0) { cell_order[gi].push_back(key); cell.symbol = symbol; }
+				cell.sum[0] += x; cell.sum[1] += y; cell.sum[2] += z;
+				cell.n++;
+				continue;
+			}
+			auto &g = groups[gi];
+			g.x.push_back(x);
+			g.y.push_back(y);
+			g.z.push_back(z);
+			g.source_rows.push_back(r);
+			if (l_col >= 0) g.symbols.push_back(symbol);
+		}
+		if (p_col >= 0)
+		{
+			for (size_t gi = 0; gi < groups.size(); gi++)
+			{
+				for (auto &key : cell_order[gi])
+				{
+					auto &cell = cells[gi][key];
+					groups[gi].x.push_back(cell.sum[0] / cell.n);
+					groups[gi].y.push_back(cell.sum[1] / cell.n);
+					groups[gi].z.push_back(cell.sum[2] / cell.n);
+					if (l_col >= 0) groups[gi].symbols.push_back(cell.symbol);
+				}
+			}
+		}
+		size_t npoints = 0;
+		for (auto &g : groups) npoints += g.x.size();
+		if (npoints == 0) {
+			setEdaHint(tr("No row has numeric values for all three formants."));
+			m_eda_plot->clear();
+			return;
+		}
+		// The Z axis is not seen by the unit labelling of X and Y: label it here.
+		QString z_label = z_name_q;
+		if (fscale == FormantScale::Bark) z_label = withUnit(z_label, QStringLiteral("Bark"));
+		else if (fscale == FormantScale::Erb) z_label = withUnit(z_label, QStringLiteral("ERB"));
+		else {
+			String unit = dt->get_unit(z_col);
+			if (!unit.empty()) z_label = withUnit(z_label, QString::fromUtf8(unit.data(), (int) unit.size()));
+		}
+		QString title = y_name_q + QStringLiteral(" × ") + x_name_q + QStringLiteral(" × ") + z_name_q;
+		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		if (p_col >= 0) title += QStringLiteral(" [pooled by ") + m_eda_pool_combo->currentText() + QStringLiteral("]");
+		// Ellipsoids at the chosen confidence level: sqrt of the chi-squared quantile with 3 degrees of freedom.
+		double level = m_eda_ellipse_spin->value() / 100.0;
+		double ellipsoid_scale = std::sqrt(boost::math::quantile(boost::math::chi_squared_distribution<double>(3.0), level));
+		m_eda_plot->setScatter3DData(std::move(groups), x_name_q, y_name_q, z_label, title,
+		                              /*reverse_x=*/true, /*reverse_y=*/true, /*reverse_z=*/false,
+		                              m_eda_mean_check->isChecked(), g_col >= 0,
+		                              m_eda_ellipse_check->isChecked(), ellipsoid_scale);
+		// Done here: a Facet left from another plot (hidden for this one) must not split it. Axis ranges of the
+		// Customize dialog do not apply to the 3D chart; its title and labels do.
+		if (!m_eda_customization.title.isEmpty())
+			m_eda_plot->setTitle(m_eda_customization.title);
+		if (!m_eda_customization.x_label.isEmpty())
+			m_eda_plot->setXLabel(m_eda_customization.x_label);
+		if (!m_eda_customization.y_label.isEmpty())
+			m_eda_plot->setYLabel(m_eda_customization.y_label);
+		return;
+	}
 
 	// ====================================================================
 	// Means — the mean of Y for each level of X with error bars, one line
@@ -7577,7 +7850,7 @@ void AnalysisView::updateEdaPlot()
 				g_idx[hist_group_labels[i]] = i;
 			int ng = (int)hist_group_labels.size();
 
-			bool want_density = m_eda_density_check->isChecked();
+			bool want_density = edaDensityWanted();
 
 			for (auto &fp : facets) {
 				PlotWidget::FacetCell cell;
@@ -7651,6 +7924,14 @@ void AnalysisView::updateEdaPlot()
 					}
 				}
 				cells.push_back(std::move(cell));
+			}
+			// Density only: the shared X axis covers the curves, which extend beyond the bins.
+			if (density_only) {
+				double lo = rlo, hi = rhi;
+				for (auto &cell : cells)
+					for (auto &c : cell.density_curves)
+						for (double v : c.x) { lo = std::min(lo, v); hi = std::max(hi, v); }
+				x_range = {lo, hi};
 			}
 		}
 		else if (kind == KBoxPlot)
@@ -7805,7 +8086,7 @@ void AnalysisView::updateEdaPlot()
 		// Build axis labels and title.
 		QString axis_x_label = box_single ? QString() : x_name_q;
 		QString axis_y_label = box_single ? x_name_q
-			: (kind == KBoxPlot || kind == KScatter) ? y_name_q : tr("Count");
+			: (kind == KBoxPlot || kind == KScatter) ? y_name_q : density_only ? tr("Density") : tr("Count");
 		QString global_title;
 		if ((kind == KScatter || kind == KBoxPlot) && !box_single)
 			global_title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
@@ -7898,7 +8179,7 @@ void AnalysisView::updateEdaPlot()
 		if (g_col >= 0) title += QStringLiteral(" by ") + group_name_q;
 
 		if (g_col >= 0) {
-			bool want_density = m_eda_density_check->isChecked();
+			bool want_density = edaDensityWanted();
 			// Build per-group density curves before moving vals/groups
 			// into the plot — each curve uses its group's count for
 			// scaling so the curve heights match the (overlaid) bars.
@@ -7930,14 +8211,14 @@ void AnalysisView::updateEdaPlot()
 				}
 			}
 			m_eda_plot->setHistogramData(std::move(vals), std::move(groups),
-			                              x_name_q, tr("Count"), title, nbins);
+			                              x_name_q, density_only ? tr("Density") : tr("Count"), title, nbins);
 			if (!curves.empty()) m_eda_plot->setDensityCurves(std::move(curves));
 			else m_eda_plot->clearDensityCurve();
 		} else {
 			std::vector<double> vals_copy;
-			bool want_density = m_eda_density_check->isChecked() && vals.size() >= 2;
+			bool want_density = edaDensityWanted() && vals.size() >= 2;
 			if (want_density) vals_copy = vals;
-			m_eda_plot->setHistogramData(std::move(vals), x_name_q, tr("Count"),
+			m_eda_plot->setHistogramData(std::move(vals), x_name_q, density_only ? tr("Density") : tr("Count"),
 			                              title, nbins);
 			if (want_density) attachDensityCurve(std::move(vals_copy), nbins);
 			else m_eda_plot->clearDensityCurve();
@@ -8639,13 +8920,29 @@ void AnalysisView::updateEdaSummary()
 		return y_virtual ? y_virtual_cells[r] : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
 	};
 	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
-	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric.
+	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric. A formant
+	// chart in Bark or ERB converts the frequencies here, so that everything drawn (and its summary) is in that
+	// scale.
+	const FormantScale fscale = edaFormantScale();
+	auto scaled = [fscale](double hz) -> double {
+		if (fscale == FormantScale::Bark) return std::isfinite(hz) ? speech::hertz_to_bark(hz) : hz;
+		if (fscale == FormantScale::Erb) return std::isfinite(hz) ? speech::hertz_to_erb(hz) : hz;
+		return hz;
+	};
 	auto xn = [&](intptr_t r) -> double {
-		return x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col);
+		return scaled(x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col));
 	};
 	auto yn = [&](intptr_t r) -> double {
-		if (y_virtual) return DataTable::parse_numeric_cell(y_virtual_cells[r].view());
-		return (y_col >= 0) ? dt->get_number(r, y_col) : std::nan("");
+		if (y_virtual) return scaled(DataTable::parse_numeric_cell(y_virtual_cells[r].view()));
+		return (y_col >= 0) ? scaled(dt->get_number(r, y_col)) : std::nan("");
+	};
+	// Third variable of the 3D formant chart.
+	const bool chart3d = currentEdaPlotType() == EdaPlotType::FormantChart && edaFormantPair() == FormantPair::F1F2F3;
+	intptr_t z_col = (chart3d && m_eda_z_combo->currentIndex() > 0)
+	                 ? dt->find_column(String(m_eda_z_combo->currentText().toUtf8().constData())) : -1;
+	QString z_name_q = (z_col >= 0) ? m_eda_z_combo->currentText() : QString();
+	auto zn = [&](intptr_t r) -> double {
+		return (z_col >= 0) ? scaled(dt->get_number(r, z_col)) : std::nan("");
 	};
 	auto to_num = [](double v, double &d) -> bool {
 		d = v;
@@ -8653,9 +8950,13 @@ void AnalysisView::updateEdaSummary()
 	};
 
 	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Proportion, BoxPlot, Contingency, Trajectory };
+	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, BoxPlot, Contingency, Trajectory };
 	Mode mode;
-	if (ptype == EdaPlotType::Trajectory) {
+	if (chart3d) {
+		if (!has_y || !x_numeric || !y_numeric || z_col < 0) return;
+		mode = Mode::Scatter3D;
+	}
+	else if (ptype == EdaPlotType::Trajectory) {
 		if (!has_y || !x_numeric || !y_numeric) return;   // no plot, no summary
 		mode = Mode::Trajectory;
 	}
@@ -8890,6 +9191,64 @@ void AnalysisView::updateEdaSummary()
 					out.push_back(row);
 				}
 			}
+		}
+		break;
+	}
+	case Mode::Scatter3D:
+	{
+		// ── 3D formant chart: per group, N and the mean and SD of the three formants (in the chart's scale). With
+		// Pool by, over the pooled points, as plotted: N counts them. ──
+		intptr_t pool_col = combo_col(m_eda_pool_combo);
+		intptr_t lab_col = combo_col(m_eda_label_combo);
+		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		headers << tr("N");
+		for (const QString &name : { x_name_q, y_name_q, z_name_q })
+			headers << QStringLiteral("Mean(%1)").arg(name) << QStringLiteral("SD(%1)").arg(name);
+		std::vector<QString> order;
+		std::map<QString, std::vector<std::array<double, 3>>> by_group;
+		std::map<std::pair<QString, QString>, std::pair<std::array<double, 3>, int>> pooled;
+		std::vector<std::pair<QString, QString>> pooled_order;
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
+			if (lab_col >= 0 && dt->get_cell(r, lab_col).empty()) continue;
+			if (pool_col >= 0 && dt->get_cell(r, pool_col).empty()) continue;
+			double v[3] = { xn(r), yn(r), zn(r) };
+			if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) continue;
+			QString g = group_of(r);
+			if (by_group.find(g) == by_group.end()) { order.push_back(g); by_group[g]; }
+			if (pool_col >= 0)
+			{
+				auto key = std::make_pair(g, qstr(dt->get_cell(r, pool_col)));
+				auto it = pooled.find(key);
+				if (it == pooled.end()) { it = pooled.emplace(key, std::make_pair(std::array<double, 3>{ 0, 0, 0 }, 0)).first; pooled_order.push_back(key); }
+				for (int a = 0; a < 3; a++) it->second.first[a] += v[a];
+				it->second.second++;
+			}
+			else
+			{
+				by_group[g].push_back({ v[0], v[1], v[2] });
+			}
+		}
+		for (auto &key : pooled_order)
+		{
+			auto &cell = pooled[key];
+			by_group[key.first].push_back({ cell.first[0] / cell.second, cell.first[1] / cell.second, cell.first[2] / cell.second });
+		}
+		for (auto &g : order)
+		{
+			auto &pts = by_group[g];
+			QStringList row;
+			if (g_col >= 0) row << g;
+			row << QString::number(pts.size());
+			for (int a = 0; a < 3; a++)
+			{
+				std::vector<double> vals;
+				for (auto &pt : pts) vals.push_back(pt[a]);
+				auto m = moments(vals);
+				row << num(m.mean) << num(m.sd);
+			}
+			out.push_back(row);
 		}
 		break;
 	}

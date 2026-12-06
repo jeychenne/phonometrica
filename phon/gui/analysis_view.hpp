@@ -581,7 +581,11 @@ private:
 	QLabel *m_bins_label = nullptr;
 	QSpinBox *m_bins_spin = nullptr;
 	QCheckBox *m_eda_regline_check = nullptr;
-	QCheckBox *m_eda_density_check = nullptr;
+	// Histogram: bars, bars with density curves, or density curves only.
+	QLabel *m_eda_hist_show_label = nullptr;
+	QComboBox *m_eda_hist_show_combo = nullptr;
+	bool edaDensityWanted() const;   // density curves are drawn (with or without bars)
+	bool edaDensityOnly() const;     // density curves without bars
 	QLabel *m_eda_bw_label = nullptr;
 	QSlider *m_eda_bw_slider = nullptr;
 	QDoubleSpinBox *m_eda_bw_spin = nullptr;
@@ -620,6 +624,21 @@ private:
 	QCheckBox *m_eda_points_check = nullptr;
 	QCheckBox *m_eda_violin_check = nullptr;
 	// Scatter: a LOESS smoother per group, and its span.
+	// Formant chart: the pair of formants (or the three, in 3D), the third variable of the 3D chart, and the scale
+	// of the frequencies (Hz, Bark, ERB).
+	QLabel *m_eda_formant_pair_label = nullptr;
+	QComboBox *m_eda_formant_pair_combo = nullptr;
+	QLabel *m_eda_z_slot_label = nullptr;
+	QComboBox *m_eda_z_combo = nullptr;
+	QLabel *m_eda_scale_label = nullptr;
+	QComboBox *m_eda_scale_combo = nullptr;
+	enum class FormantScale { Hz, Bark, Erb };
+	enum class FormantPair { F1F2, F2F3, F1F2F3 };
+	FormantPair edaFormantPair() const;
+	// The scale of the frequencies of a formant chart; Hz for the other plots.
+	FormantScale edaFormantScale() const;
+	// Rename the X/Y/Z slots after the formants of the chosen pair, and pick the columns F1, F2, F3 if they exist.
+	void applyFormantPair(bool select_columns);
 	QCheckBox *m_eda_loess_check = nullptr;
 	QLabel *m_eda_span_label = nullptr;
 	QDoubleSpinBox *m_eda_span_spin = nullptr;

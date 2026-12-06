@@ -128,6 +128,43 @@ public:
 	                    std::vector<QString> style_groups = {},
 	                    bool show_mean = false);
 
+	/// 3D scatter plot, e.g. an F1 × F2 × F3 formant chart: X across, Y up,
+	/// Z in depth, in an orthographic projection that the user rotates by
+	/// dragging (double-click: back to the initial view). Each group has its
+	/// colour; symbols, when given, are drawn as text instead of dots. With
+	/// show_means, each group's mean is marked and labelled with the group's
+	/// name. reverse_* invert an axis (formant charts: high values left and
+	/// down). Points with source rows are click targets (a click without
+	/// dragging). With show_ellipsoids, each group with at least 4 points
+	/// gets its confidence ellipsoid (mean ± ellipsoid_scale standard
+	/// deviations along the principal axes of its covariance; ellipsoid_scale
+	/// is the square root of the chi-squared quantile with 3 degrees of
+	/// freedom at the confidence level), drawn as its outline on screen with
+	/// its three principal rings.
+	struct Scatter3DGroup {
+		QString label;
+		std::vector<double> x;
+		std::vector<double> y;
+		std::vector<double> z;
+		std::vector<QString> symbols;
+		std::vector<intptr_t> source_rows;
+		int color_index = 0;
+	};
+	void setScatter3DData(std::vector<Scatter3DGroup> groups,
+	                      const QString &x_label, const QString &y_label, const QString &z_label,
+	                      const QString &title,
+	                      bool reverse_x, bool reverse_y, bool reverse_z,
+	                      bool show_means, bool show_legend,
+	                      bool show_ellipsoids = false, double ellipsoid_scale = 0);
+	/// Back to the initial view of a 3D scatter plot.
+	void resetView3D();
+
+	/// Whether histograms draw their bars (default) or only their density
+	/// curves (see setDensityCurves), kept until changed. Without bars, the
+	/// axes cover the curves, which are drawn filled; the curves are then
+	/// expected to be densities rather than scaled to the counts.
+	void setHistogramBars(bool show);
+
 	/// LOESS smoother over scatter plots, kept until changed: one curve for
 	/// the points, or one per group, in the group's colour, over the range of
 	/// its x values, with its 95% confidence band (see eda_loess.hpp). span is
@@ -644,11 +681,14 @@ protected:
 	// the pointer exits the widget.
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
+	void mouseReleaseEvent(QMouseEvent *event) override;
+	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void leaveEvent(QEvent *event) override;
 
 private:
 
-	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, Surface, PpcDiscrete, Facet };
+	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, Surface, PpcDiscrete, Facet, Scatter3D };
+	void renderScatter3D(QPainter &p, int left, int top, int pw, int ph);
 
 	void renderPlot(QPainter &p, int w, int h);
 	void renderScatter(QPainter &p, int left, int top, int pw, int ph,
@@ -723,6 +763,23 @@ private:
 	// Grouped scatter data
 	std::vector<GroupData> m_group_data;
 	bool m_show_means = false;
+	bool m_hist_bars = true;
+
+	// 3D scatter (setScatter3DData): data, labels, and the view, which the user rotates by dragging.
+	std::vector<Scatter3DGroup> m_s3_groups;
+	QString m_s3_z_label;
+	bool m_s3_reverse[3] = { false, false, false };
+	bool m_s3_show_means = false;
+	bool m_s3_show_legend = true;
+	bool m_s3_show_ellipsoids = false;
+	double m_s3_ellipsoid_scale = 0;
+	static constexpr double S3_YAW = 0.55;     // initial view (radians): turned to show the depth axis...
+	static constexpr double S3_PITCH = 0.35;   // ... and seen slightly from above
+	double m_s3_yaw = S3_YAW;
+	double m_s3_pitch = S3_PITCH;
+	QPointF m_s3_press_pos;
+	bool m_s3_pressed = false;
+	bool m_s3_dragging = false;
 	bool m_box_points = false;
 	bool m_box_violins = false;
 	bool m_show_ellipses = false;

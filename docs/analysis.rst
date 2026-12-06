@@ -1111,7 +1111,7 @@ The tab's bar has **Refresh** (read the data again, after editing it in its tabl
 **Save as** (the plot as a PNG image, a PDF or an SVG file, or the summary as a CSV file) and **Detach** on the right.
 Below it, a strip holds the choices: the plot type and the variables on the first row, the options of the current
 plot type (bins, overlays, ellipses…) on a second row when it has any. When the tab is too narrow for all of them,
-the strip scrolls horizontally.
+the rows wrap onto more lines (a label always stays with its menu).
 
 Choosing a plot type
 ~~~~~~~~~~~~~~~~~~~~
@@ -1138,8 +1138,27 @@ The **Plot** menu, first in the strip of choices, selects what kind of chart to 
   intervals, one line per Group level.
 - **Heatmap** shows the counts of the combinations of two categorical variables.
 - **Formant chart** is a Scatter with axes reversed by convention (high values at the
-  bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2** and **F1**
-  as a reminder, and the redundant Formant checkbox is hidden.
+  bottom-left, as in F1 × F2 plots), and the redundant Formant checkbox is hidden. Its
+  **Chart** choice selects the formants: **F1 × F2** (the vowel chart: F2 across, F1 up),
+  **F2 × F3** (F2 across, F3 up, e.g. for front rounded vowels such as French /y/ and /ø/,
+  which differ from /i/ and /e/ mainly in F3), or **F1 × F2 × F3 (3D)**. The slots are
+  renamed after the formants, and columns named F1, F2 and F3 (as in formant concordances)
+  fill them automatically. Its **Scale** choice converts the frequencies to **Bark**
+  (Traunmüller 1990) or **ERB**-rate (Glasberg & Moore 1990) before plotting: means,
+  ellipses and the summary table are then computed on the converted values, and the axes
+  say which unit they show.
+
+  The **3D** chart draws F2 across, F1 up (both reversed) and F3 in depth, in a box with
+  ticks on its front edges. **Drag** it to rotate it, and **double-click** to go back to
+  the initial view; the view is kept when you change the variables, and exported figures
+  show it as it is on screen. Group, Label and Means work as in 2D (each mean is labelled
+  with its group's name), and so does **Pool by** (one point per group and pool level, at
+  the mean of its rows; pooled points cannot be clicked). **Ellipsoids** draws the
+  confidence ellipsoid of each group with at least 4 points, at the chosen level (the
+  ellipsoid of the three formants' covariance, scaled by the χ² quantile with 3 degrees of
+  freedom): its outline as seen from the current angle, lightly filled, with its three
+  principal rings. Style, Facet and the axis ranges of Customize do not apply. A click on
+  a point (without dragging) opens its row.
 - **Trajectory** draws a numeric Y over time: f0 contours, formant trajectories, or any
   measure taken at several points of each token. Each token is a thin line (a *track*), and
   the mean (or median) track of each group is drawn on top with a 95% confidence ribbon. The X slot is
@@ -1196,11 +1215,15 @@ Which overlays are visible depends on the active plot type and the variable sele
 Histogram:
 
 - **Bins**: histogram bin count (0 = automatic, using Sturges' rule).
-- **Density curve**: overlay a kernel density estimate. When Group is set, one curve is
-  drawn per group, colored to match its bars and scaled to that group's count so curve
-  heights match the matching group's bars. When Facet is set, each panel gets its own
-  curve(s).
-- **Smoothing**: bandwidth adjustment factor for the density curve (1.00 = Silverman's
+- **Show**: **Bars** (the default), **Bars + density** or **Density**. *Bars + density*
+  overlays a kernel density estimate on the bars, scaled to them: when Group is set, one
+  curve is drawn per group, colored to match its bars and scaled to that group's count so
+  curve heights match the matching group's bars. *Density* draws the density curves alone,
+  filled, as densities (each of area 1, like ggplot2's ``geom_density()``): groups of very
+  different sizes then compare by their shapes, and the curves extend a little beyond the
+  data, as kernel densities do. The Y axis is then labelled *Density*, and **Bins** is
+  hidden. When Facet is set, each panel gets its own curve(s), on shared axes.
+- **Smoothing**: bandwidth adjustment factor for the density curves (1.00 = Silverman's
   rule of thumb).
 
 Bar chart:
@@ -1358,6 +1381,8 @@ Which points are clickable depends on the plot type:
 
 - **Scatter** and **grouped scatter**: every plotted point is clickable. In a faceted
   scatter, points remain clickable within each panel.
+- **3D formant chart**: every point is clickable, as long as the mouse does not move
+  between press and release (dragging rotates the chart).
 - **Trajectory**: a track is clickable anywhere along its line, and opens the row of its
   measured point nearest to the click. This makes it easy to find the token behind a stray
   track (for instance, a pitch or formant tracking error). The mean track is not clickable.

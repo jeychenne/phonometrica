@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <array>
 #include <cmath>
 #include <algorithm>
 #include <map>
@@ -29,6 +30,7 @@
 #include <QPainterPath>
 #include <QPrinter>
 #include <QSvgGenerator>
+#include <Eigen/Dense>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -314,6 +316,384 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 	m_group_data.clear();
 	m_color_labels.clear();
 	m_style_labels.clear();
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setScatter3DData(std::vector<Scatter3DGroup> groups,
+                                  const QString &x_label, const QString &y_label, const QString &z_label,
+                                  const QString &title,
+                                  bool reverse_x, bool reverse_y, bool reverse_z,
+                                  bool show_means, bool show_legend,
+                                  bool show_ellipsoids, double ellipsoid_scale)
+{
+	// Start from a clean state; the view (rotation) is kept, so that changing a variable does not lose it.
+	clear();
+	m_mode = Mode::Scatter3D;
+	m_s3_groups = std::move(groups);
+	m_x_label = x_label;
+	m_y_label = y_label;
+	m_s3_z_label = z_label;
+	m_title = title;
+	m_s3_reverse[0] = reverse_x;
+	m_s3_reverse[1] = reverse_y;
+	m_s3_reverse[2] = reverse_z;
+	m_s3_show_means = show_means;
+	m_s3_show_legend = show_legend;
+	m_s3_show_ellipsoids = show_ellipsoids;
+	m_s3_ellipsoid_scale = ellipsoid_scale;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::resetView3D()
+{
+	m_s3_yaw = S3_YAW;
+	m_s3_pitch = S3_PITCH;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
+{
+	if (m_s3_groups.empty()) return;
+
+	// ── Data ranges, padded; each axis is mapped to [-1, 1] (reversed if asked) ──
+	double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
+	for (auto &g : m_s3_groups)
+	{
+		const std::vector<double> *axes[3] = { &g.x, &g.y, &g.z };
+		for (int a = 0; a < 3; a++)
+			for (double v : *axes[a])
+				if (std::isfinite(v)) { lo[a] = std::min(lo[a], v); hi[a] = std::max(hi[a], v); }
+	}
+	for (int a = 0; a < 3; a++)
+	{
+		if (lo[a] > hi[a]) return;
+		if (hi[a] <= lo[a]) { lo[a] -= 1; hi[a] += 1; }
+		double pad = (hi[a] - lo[a]) * 0.05;
+		lo[a] -= pad;
+		hi[a] += pad;
+	}
+	auto norm = [&](int a, double v) {
+		double t = 2.0 * (v - lo[a]) / (hi[a] - lo[a]) - 1.0;
+		return m_s3_reverse[a] ? -t : t;
+	};
+
+	// ── Orthographic projection: yaw about the vertical axis, then pitch; larger depth = nearer ──
+	const double cy_ = std::cos(m_s3_yaw), sy_ = std::sin(m_s3_yaw);
+	const double cp = std::cos(m_s3_pitch), sp = std::sin(m_s3_pitch);
+	const double S = std::min(pw, ph) / 3.0;
+	const double cx0 = left + pw / 2.0, cy0 = top + ph / 2.0 + 6;
+	struct Proj { QPointF pt; double depth; };
+	auto project = [&](double a, double b, double c) -> Proj {
+		double a1 = a * cy_ + c * sy_;
+		double c1 = -a * sy_ + c * cy_;
+		double b2 = b * cp - c1 * sp;
+		double c2 = b * sp + c1 * cp;
+		return { QPointF(cx0 + a1 * S, cy0 - b2 * S), c2 };
+	};
+
+	QFont font;
+	font.setPixelSize(11);
+	p.setFont(font);
+	QFontMetrics fm(font);
+
+	renderTitle(p, left, pw, top);
+
+	// ── Box: the 12 edges of the cube, the hidden ones dotted ──
+	const double corners[8][3] = { {-1,-1,-1}, {1,-1,-1}, {-1,1,-1}, {1,1,-1}, {-1,-1,1}, {1,-1,1}, {-1,1,1}, {1,1,1} };
+	const int edges[12][2] = { {0,1}, {2,3}, {4,5}, {6,7}, {0,2}, {1,3}, {4,6}, {5,7}, {0,4}, {1,5}, {2,6}, {3,7} };
+	Proj pc[8];
+	for (int i = 0; i < 8; i++) pc[i] = project(corners[i][0], corners[i][1], corners[i][2]);
+	// The corner farthest from the viewer: the three edges that meet there are behind the points.
+	int far_corner = 0;
+	for (int i = 1; i < 8; i++) if (pc[i].depth < pc[far_corner].depth) far_corner = i;
+	for (auto &e : edges)
+	{
+		bool hidden = (e[0] == far_corner || e[1] == far_corner);
+		p.setPen(QPen(hidden ? pal().grid : pal().axis, 1, hidden ? Qt::DotLine : Qt::SolidLine));
+		p.drawLine(pc[e[0]].pt, pc[e[1]].pt);
+	}
+
+	// ── Axes: ticks and labels on an outer edge of the box for each axis ──
+	// X and Z: the bottom edge (b = -1) parallel to the axis that is lowest on the screen. Y: the vertical edge
+	// furthest to the left.
+	auto edge_choice = [&](int axis) {
+		// Returns the fixed coordinates of the two other axes for the chosen edge.
+		double best_score = -1e300;
+		double fixed[3] = { 0, 0, 0 };
+		for (int s1 = -1; s1 <= 1; s1 += 2)
+		{
+			for (int s2 = -1; s2 <= 1; s2 += 2)
+			{
+				double c[3];
+				int o1 = (axis + 1) % 3, o2 = (axis + 2) % 3;
+				c[axis] = 0;
+				c[o1] = s1;
+				c[o2] = s2;
+				if (axis != 1 && c[1] != -1) continue;   // X and Z: on the bottom face
+				Proj m = project(c[0], c[1], c[2]);
+				double score = (axis == 1) ? -m.pt.x() : m.pt.y();
+				if (score > best_score) { best_score = score; fixed[0] = c[0]; fixed[1] = c[1]; fixed[2] = c[2]; }
+			}
+		}
+		return std::array<double, 3>{ fixed[0], fixed[1], fixed[2] };
+	};
+	const QString axis_labels[3] = { m_x_label, m_y_label, m_s3_z_label };
+	QPointF centre = project(0, 0, 0).pt;
+	for (int axis = 0; axis < 3; axis++)
+	{
+		auto fixed = edge_choice(axis);
+		auto at = [&](double t) { double c[3] = { fixed[0], fixed[1], fixed[2] }; c[axis] = t; return project(c[0], c[1], c[2]).pt; };
+		QPointF mid = at(0);
+		QPointF out = mid - centre;
+		double len = std::hypot(out.x(), out.y());
+		out = (len > 1e-9) ? out / len : QPointF(0, 1);
+
+		double range = hi[axis] - lo[axis];
+		double tick = nice_tick(range);
+		double v0 = std::ceil(lo[axis] / tick) * tick;
+		p.setPen(QPen(pal().axis, 1));
+		for (double v = v0; v <= hi[axis] + tick * 1e-9; v += tick)
+		{
+			QPointF q = at(norm(axis, v));
+			p.drawLine(q, q + out * 4);
+			QString label = QString::number(std::round(v / tick) * tick, 'g', 5);
+			int lw = fm.horizontalAdvance(label);
+			QPointF tq = q + out * 14;
+			p.drawText(QPointF(tq.x() - lw / 2.0, tq.y() + fm.ascent() / 2.0 - 1), label);
+		}
+		QFont bold = font;
+		bold.setBold(true);
+		p.setFont(bold);
+		QFontMetrics bfm(bold);
+		// Past the tick labels: further along the outward direction by half the title's extent in that direction.
+		int tw = bfm.horizontalAdvance(axis_labels[axis]);
+		double extent = std::abs(out.x()) * tw / 2.0 + std::abs(out.y()) * bfm.height() / 2.0;
+		double tick_extent = std::abs(out.x()) * fm.horizontalAdvance(QStringLiteral("00000")) / 2.0
+		                   + std::abs(out.y()) * fm.height() / 2.0;
+		QPointF lq = mid + out * (14 + tick_extent + 6 + extent);
+		p.drawText(QPointF(lq.x() - tw / 2.0, lq.y() + bfm.ascent() / 2.0), axis_labels[axis]);
+		p.setFont(font);
+	}
+
+	// ── Confidence ellipsoids, behind the points ──
+	// In the normalized coordinates of the box (each axis mapped to [-1, 1], an affine map with factor d_a), the
+	// ellipsoid of a group is mu + A u, |u| = 1, with A = V diag(k sqrt(lambda)) from the eigen decomposition of its
+	// covariance D Sigma D. Its outline on screen is the ellipse mu' + P A u, P the two screen rows of the rotation:
+	// exact under an orthographic projection. Its three principal rings give a sense of its orientation in depth.
+	if (m_s3_show_ellipsoids && m_s3_ellipsoid_scale > 0)
+	{
+		double d[3];
+		for (int a = 0; a < 3; a++) d[a] = (m_s3_reverse[a] ? -2.0 : 2.0) / (hi[a] - lo[a]);
+		// Rows of the rotation that give the screen coordinates (a1 across, b2 up).
+		Eigen::Matrix<double, 2, 3> P;
+		P << cy_, 0, sy_,
+		     sp * sy_, cp, -sp * cy_;
+		for (auto &gr : m_s3_groups)
+		{
+			size_t n = std::min({ gr.x.size(), gr.y.size(), gr.z.size() });
+			std::vector<Eigen::Vector3d> pts;
+			for (size_t i = 0; i < n; i++)
+				if (std::isfinite(gr.x[i]) && std::isfinite(gr.y[i]) && std::isfinite(gr.z[i]))
+					pts.emplace_back(norm(0, gr.x[i]), norm(1, gr.y[i]), norm(2, gr.z[i]));
+			if (pts.size() < 4) continue;
+			Eigen::Vector3d mu = Eigen::Vector3d::Zero();
+			for (auto &q : pts) mu += q;
+			mu /= double(pts.size());
+			Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+			for (auto &q : pts) cov += (q - mu) * (q - mu).transpose();
+			cov /= double(pts.size() - 1);
+			Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
+			if (es.info() != Eigen::Success) continue;
+			Eigen::Vector3d lambda = es.eigenvalues().cwiseMax(0.0);
+			Eigen::Matrix3d A = es.eigenvectors() * (lambda.cwiseSqrt() * m_s3_ellipsoid_scale).asDiagonal();
+
+			QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+			Proj centre3 = project(mu[0], mu[1], mu[2]);
+			auto screen = [&](const Eigen::Vector2d &v) {
+				return QPointF(centre3.pt.x() + v[0] * S, centre3.pt.y() - v[1] * S);
+			};
+
+			// Outline: the image of the unit circle by L, with L L' = (PA)(PA)'.
+			Eigen::Matrix2d M = (P * A) * (P * A).transpose();
+			Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> es2(M);
+			Eigen::Matrix2d L = es2.eigenvectors() * es2.eigenvalues().cwiseMax(0.0).cwiseSqrt().asDiagonal();
+			QPolygonF outline;
+			const int K = 72;
+			for (int t = 0; t < K; t++)
+			{
+				double th = 2 * M_PI * t / K;
+				outline << screen(L * Eigen::Vector2d(std::cos(th), std::sin(th)));
+			}
+			QColor fill = c;
+			fill.setAlpha(28);
+			QColor edge = c;
+			edge.setAlpha(170);
+			p.setPen(QPen(edge, 1.3));
+			p.setBrush(fill);
+			p.drawPolygon(outline);
+
+			// Principal rings.
+			QColor ring = c;
+			ring.setAlpha(90);
+			p.setPen(QPen(ring, 0.9));
+			p.setBrush(Qt::NoBrush);
+			for (int i = 0; i < 3; i++)
+			{
+				int j = (i + 1) % 3;
+				QPolygonF r;
+				for (int t = 0; t <= K; t++)
+				{
+					double th = 2 * M_PI * t / K;
+					Eigen::Vector3d v = A.col(i) * std::cos(th) + A.col(j) * std::sin(th);
+					r << screen(P * v);
+				}
+				p.drawPolyline(r);
+			}
+		}
+	}
+
+	// ── Points, far to near; nearer ones slightly larger and more opaque ──
+	struct Item { QPointF pt; double depth; int g; size_t i; };
+	std::vector<Item> items;
+	for (int g = 0; g < (int) m_s3_groups.size(); g++)
+	{
+		auto &gr = m_s3_groups[(size_t) g];
+		size_t n = std::min({ gr.x.size(), gr.y.size(), gr.z.size() });
+		for (size_t i = 0; i < n; i++)
+		{
+			if (!std::isfinite(gr.x[i]) || !std::isfinite(gr.y[i]) || !std::isfinite(gr.z[i])) continue;
+			Proj q = project(norm(0, gr.x[i]), norm(1, gr.y[i]), norm(2, gr.z[i]));
+			items.push_back({ q.pt, q.depth, g, i });
+		}
+	}
+	std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.depth < b.depth; });
+	const double dmax = std::sqrt(3.0);
+	QFont sym_font = font;
+	sym_font.setBold(true);
+	sym_font.setPixelSize(11);
+	for (auto &it : items)
+	{
+		auto &gr = m_s3_groups[(size_t) it.g];
+		double near = std::clamp((it.depth + dmax) / (2 * dmax), 0.0, 1.0);   // 0 = far, 1 = near
+		QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+		c.setAlpha(int(110 + 120 * near));
+		if (it.i < gr.symbols.size() && !gr.symbols[it.i].isEmpty())
+		{
+			p.setFont(sym_font);
+			p.setPen(c);
+			QFontMetrics sfm(sym_font);
+			int tw = sfm.horizontalAdvance(gr.symbols[it.i]);
+			p.drawText(QPointF(it.pt.x() - tw / 2.0, it.pt.y() + sfm.ascent() / 2.0 - 1), gr.symbols[it.i]);
+			p.setFont(font);
+		}
+		else
+		{
+			double r = 2.2 + 1.3 * near;
+			p.setPen(Qt::NoPen);
+			p.setBrush(c);
+			p.drawEllipse(it.pt, r, r);
+		}
+		if (m_collect_hits && it.i < gr.source_rows.size() && gr.source_rows[it.i] != INVALID_ROW)
+		{
+			HitTarget ht;
+			ht.pos = it.pt;
+			ht.source_row = gr.source_rows[it.i];
+			m_hit_targets.push_back(ht);
+		}
+	}
+
+	// ── Means: a large marker per group, labelled with the group's name ──
+	if (m_s3_show_means)
+	{
+		QFont mean_font = font;
+		mean_font.setBold(true);
+		mean_font.setPixelSize(13);
+		QFontMetrics mfm(mean_font);
+		for (auto &gr : m_s3_groups)
+		{
+			double sum[3] = { 0, 0, 0 };
+			size_t n = 0;
+			size_t m = std::min({ gr.x.size(), gr.y.size(), gr.z.size() });
+			for (size_t i = 0; i < m; i++)
+			{
+				if (!std::isfinite(gr.x[i]) || !std::isfinite(gr.y[i]) || !std::isfinite(gr.z[i])) continue;
+				sum[0] += gr.x[i]; sum[1] += gr.y[i]; sum[2] += gr.z[i];
+				n++;
+			}
+			if (n == 0) continue;
+			Proj q = project(norm(0, sum[0] / n), norm(1, sum[1] / n), norm(2, sum[2] / n));
+			QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+			p.setPen(QPen(pal().background, 1.5));
+			p.setBrush(c);
+			p.drawEllipse(q.pt, 6.5, 6.5);
+			if (!gr.label.isEmpty())
+			{
+				p.setFont(mean_font);
+				QPointF tq = q.pt + QPointF(9, -6);
+				// A halo keeps the label readable over the points.
+				QPainterPath text;
+				text.addText(tq, mean_font, gr.label);
+				p.setPen(QPen(pal().background, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				p.setBrush(Qt::NoBrush);
+				p.drawPath(text);
+				p.setPen(Qt::NoPen);
+				p.setBrush(c.darker(130));
+				p.drawPath(text);
+				p.setFont(font);
+			}
+		}
+	}
+
+	// ── Legend ──
+	bool any_label = false;
+	for (auto &gr : m_s3_groups) if (!gr.label.isEmpty()) { any_label = true; break; }
+	if (m_s3_show_legend && any_label)
+	{
+		int swatch = 10, spacing = 4, padding = 6;
+		int line_h = std::max(fm.height(), swatch) + 2;
+		int max_lbl = 0;
+		for (auto &gr : m_s3_groups) max_lbl = std::max(max_lbl, fm.horizontalAdvance(gr.label));
+		int legend_w = padding + swatch + spacing + max_lbl + padding;
+		int legend_h = padding + (int) m_s3_groups.size() * line_h + padding;
+		int lx = left + pw - legend_w, ly = top + 4;
+		QColor bg = pal().background;
+		bg.setAlpha(225);
+		p.setPen(QPen(pal().grid, 1));
+		p.setBrush(bg);
+		p.drawRoundedRect(QRectF(lx, ly, legend_w, legend_h), 3, 3);
+		for (size_t i = 0; i < m_s3_groups.size(); i++)
+		{
+			QColor c = pal().groups[m_s3_groups[i].color_index % NUM_PALETTE_COLORS];
+			int ey = ly + padding + int(i) * line_h;
+			p.setPen(Qt::NoPen);
+			p.setBrush(c);
+			p.drawEllipse(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
+			p.setPen(pal().axis);
+			p.drawText(lx + padding + swatch + spacing, ey + (line_h + fm.ascent() - fm.descent()) / 2,
+			           m_s3_groups[i].label);
+		}
+	}
+
+	// How to rotate (on screen only, not in exported figures).
+	if (m_collect_hits)
+	{
+		QFont hint_font = font;
+		hint_font.setPixelSize(10);
+		hint_font.setItalic(true);
+		p.setFont(hint_font);
+		p.setPen(pal().muted);
+		p.drawText(left, top + ph + MARGIN_BOTTOM - 6, tr("Drag to rotate · double-click to reset the view"));
+		p.setFont(font);
+	}
+}
+
+void PlotWidget::setHistogramBars(bool show)
+{
+	if (m_hist_bars == show) return;
+	m_hist_bars = show;
 	m_cache_valid = false;
 	update();
 }
@@ -1023,6 +1403,7 @@ void PlotWidget::setFacetEffectsShared(std::vector<QString> level_labels,
 void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
+	m_s3_groups.clear();
 	m_x.clear();
 	m_loess_single_done = false;
 	m_y.clear();
@@ -1520,6 +1901,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	case Mode::EffectsPlot:    renderEffectsPlot(p, left, top, pw, ph); break;
 	case Mode::Surface:        renderSurface(p, left, top, pw, ph); break;
 	case Mode::Facet:          renderFacetGrid(p, left, top, pw, ph); break;
+	case Mode::Scatter3D:      renderScatter3D(p, left, top, pw, ph); break;
 	default: break;
 	}
 }
@@ -2585,10 +2967,21 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	bool grouped = !m_hist_group_labels.empty();
 	int ng = (int)m_hist_group_labels.size();
 
-	// X range from bins, unless an outer caller (faceting) forced a shared
-	// range so all panels are visually comparable.
+	// Density only: no bars, the curves alone (filled), with axes that cover them.
+	// A panel of a faceted plot with too few values for a curve then stays empty.
+	const bool bars = m_hist_bars;
+
+	// X range from bins (or from the curves, without bars), unless an outer
+	// caller (faceting) forced a shared range so all panels are visually
+	// comparable.
 	double xlo = m_bins.front().lo;
 	double xhi = m_bins.back().hi;
+	if (!bars) {
+		xlo = 1e300; xhi = -1e300;
+		for (const auto &c : m_density_curves)
+			for (double v : c.x) { xlo = std::min(xlo, v); xhi = std::max(xhi, v); }
+		if (xhi <= xlo) { xlo = m_bins.front().lo; xhi = m_bins.back().hi; }
+	}
 	if (m_forced_xrange.has_value()) {
 		xlo = m_forced_xrange->first;
 		xhi = m_forced_xrange->second;
@@ -2610,7 +3003,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 		for (auto &b : m_bins) max_count = std::max(max_count, b.count);
 	}
 
-	double ymax = (double)max_count;
+	double ymax = bars ? (double)max_count : 0.0;
 
 	// If density curves are present, ensure the Y range covers each curve's
 	// peak — every curve shares the same Y axis with the histogram bars.
@@ -2621,7 +3014,8 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	double yhi = ymax * 1.08;
-	if (yhi < 1) yhi = 1;
+	if (bars && yhi < 1) yhi = 1;
+	if (yhi <= 0) yhi = 1;
 	// Faceted shared-y: outer caller has already computed the global max and
 	// supplied it via m_forced_yrange (upper bound only; the lower bound
 	// stays at 0 for count histograms).
@@ -2679,7 +3073,9 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number((int)v);
+		// Counts are whole numbers; densities are not.
+		double r = std::round(v / ytick_val) * ytick_val;
+		QString label = bars ? QString::number((int)std::lround(v)) : QString::number(r, 'g', 4);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -2692,7 +3088,11 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	// Draw bars
 	p.setClipRect(left, top, pw, ph);
 
-	if (!grouped)
+	if (!bars)
+	{
+		// Density only: no bars.
+	}
+	else if (!grouped)
 	{
 		// Single-series histogram (original behavior).
 		for (int i = 0; i < nbins; i++)
@@ -2759,6 +3159,19 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 			QColor pen_color = (c.color_index >= 0)
 				? pal().groups[c.color_index % NUM_PALETTE_COLORS].darker(115)
 				: pal().density;
+			if (!bars)
+			{
+				// Filled down to 0, translucent so that overlapping curves stay visible.
+				QPainterPath area = path;
+				area.lineTo(dataToX(c.x.back()), dataToY(0));
+				area.lineTo(dataToX(c.x.front()), dataToY(0));
+				area.closeSubpath();
+				QColor fill = (c.color_index >= 0) ? pal().groups[c.color_index % NUM_PALETTE_COLORS] : pal().density;
+				fill.setAlpha(grouped ? 60 : 80);
+				p.setPen(Qt::NoPen);
+				p.setBrush(fill);
+				p.drawPath(area);
+			}
 			p.setPen(QPen(pen_color, 2.0));
 			p.setBrush(Qt::NoBrush);
 			p.drawPath(path);
@@ -4525,7 +4938,16 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	// For histograms we compute the shared Y upper bound from the pooled
 	// max-per-bin-per-group max across all cells, then expose it via
 	// m_forced_yrange (lower bound 0).
-	if (m_facet_inner_mode == FacetInnerMode::Histogram && m_facet_shared_y_count)
+	if (m_facet_inner_mode == FacetInnerMode::Histogram && m_facet_shared_y_count && !m_hist_bars)
+	{
+		// Density only: the shared Y axis covers the highest curve of any panel.
+		double dmax = 0;
+		for (auto &cell : m_facet_cells)
+			for (auto &c : cell.density_curves)
+				for (double v : c.y) dmax = std::max(dmax, v);
+		m_forced_yrange = std::make_pair(0.0, dmax > 0 ? dmax * 1.08 : 1.0);
+	}
+	else if (m_facet_inner_mode == FacetInnerMode::Histogram && m_facet_shared_y_count)
 	{
 		int gmax = 0;
 		for (auto &cell : m_facet_cells)
@@ -5315,6 +5737,15 @@ void PlotWidget::setHoverTrack(int index, const QPoint &global_pos)
 
 void PlotWidget::mousePressEvent(QMouseEvent *event)
 {
+	// 3D scatter: a press starts a rotation, or a click if the mouse does not move (see mouseReleaseEvent).
+	if (m_mode == Mode::Scatter3D && event->button() == Qt::LeftButton)
+	{
+		m_s3_pressed = true;
+		m_s3_dragging = false;
+		m_s3_press_pos = event->position();
+		event->accept();
+		return;
+	}
 	if (event->button() != Qt::LeftButton || !m_cache_valid
 	    || (m_hit_targets.empty() && m_track_hits.empty())) {
 		QWidget::mousePressEvent(event);
@@ -5350,6 +5781,20 @@ void PlotWidget::mousePressEvent(QMouseEvent *event)
 
 void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 {
+	if (m_mode == Mode::Scatter3D && m_s3_pressed && (event->buttons() & Qt::LeftButton))
+	{
+		QPointF d = event->position() - m_s3_press_pos;
+		if (!m_s3_dragging && std::hypot(d.x(), d.y()) < 3.0) return;
+		m_s3_dragging = true;
+		m_s3_yaw += d.x() * 0.010;
+		m_s3_pitch = std::clamp(m_s3_pitch + d.y() * 0.010, -1.5, 1.5);
+		m_s3_press_pos = event->position();
+		setCursor(Qt::ClosedHandCursor);
+		m_cache_valid = false;
+		update();
+		event->accept();
+		return;
+	}
 	bool over = false;
 	if (m_cache_valid && !m_hit_targets.empty()) {
 		intptr_t row = INVALID_ROW;
@@ -5368,6 +5813,36 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 		else      unsetCursor();
 	}
 	QWidget::mouseMoveEvent(event);
+}
+
+void PlotWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+	if (m_mode == Mode::Scatter3D && m_s3_pressed && event->button() == Qt::LeftButton)
+	{
+		bool dragged = m_s3_dragging;
+		m_s3_pressed = false;
+		m_s3_dragging = false;
+		unsetCursor();
+		m_hover_on_target = false;
+		intptr_t row = INVALID_ROW;
+		if (!dragged && m_cache_valid
+		    && find_nearest_hit(m_hit_targets, event->position(), HIT_TOLERANCE_PX, row))
+			emit pointClicked(row);
+		event->accept();
+		return;
+	}
+	QWidget::mouseReleaseEvent(event);
+}
+
+void PlotWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+	if (m_mode == Mode::Scatter3D && event->button() == Qt::LeftButton)
+	{
+		resetView3D();
+		event->accept();
+		return;
+	}
+	QWidget::mouseDoubleClickEvent(event);
 }
 
 void PlotWidget::leaveEvent(QEvent *event)
