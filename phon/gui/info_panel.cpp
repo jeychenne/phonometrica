@@ -1047,6 +1047,7 @@ void InfoPanel::onBindSound()
 		{
 			annot->set_sound(sound);
 			refreshDetails();
+			emit soundBound(annot);
 		}
 		else
 		{

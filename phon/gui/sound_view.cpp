@@ -38,6 +38,7 @@
 #include <QMenu>
 #include <QActionGroup>
 #include <QStyle>
+#include <QPushButton>
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include <QApplication>
@@ -75,12 +76,20 @@ static constexpr const char *PAUSE_SEL_ICON = ":/icons/pause-selection.svg";
 namespace phonometrica {
 
 // Private helper: shared initialization code for both constructors.
-static void initSoundViewCore(SoundView *self, const Handle<Sound> &sound, TimeModel *&model,
+static void initSoundViewCore(SoundView *self, const Handle<Sound> &sound, double duration, TimeModel *&model,
 	std::unique_ptr<AudioPlayer> &player, QTimer *&timer)
 {
-	sound->open();
-	model = new TimeModel(sound->duration(), self);
-	player = std::make_unique<AudioPlayer>(sound);
+	// Without a sound (an annotation not bound to one), the time axis spans `duration` and nothing can be played.
+	if (sound)
+	{
+		sound->open();
+		model = new TimeModel(sound->duration(), self);
+		player = std::make_unique<AudioPlayer>(sound);
+	}
+	else
+	{
+		model = new TimeModel(duration, self);
+	}
 	timer = new QTimer(self);
 	timer->setInterval(33); // ~30 FPS
 }
@@ -88,15 +97,20 @@ static void initSoundViewCore(SoundView *self, const Handle<Sound> &sound, TimeM
 SoundView::SoundView(const Handle<Sound> &sound, QWidget *parent) :
 	View(parent), m_sound(sound)
 {
-	initSoundViewCore(this, m_sound, m_model, m_player, m_playback_timer);
+	initSoundViewCore(this, m_sound, 0, m_model, m_player, m_playback_timer);
 	connect(m_playback_timer, &QTimer::timeout, this, &SoundView::onPlaybackTick);
 	initialize();
 }
 
 SoundView::SoundView(const Handle<Sound> &sound, DeferInit, QWidget *parent) :
+	SoundView(sound, 0, Deferred, parent)
+{
+}
+
+SoundView::SoundView(const Handle<Sound> &sound, double duration, DeferInit, QWidget *parent) :
 	View(parent), m_sound(sound)
 {
-	initSoundViewCore(this, m_sound, m_model, m_player, m_playback_timer);
+	initSoundViewCore(this, m_sound, duration, m_model, m_player, m_playback_timer);
 	connect(m_playback_timer, &QTimer::timeout, this, &SoundView::onPlaybackTick);
 	// initialize() will be called by the subclass.
 }
@@ -215,7 +229,7 @@ void SoundView::initialize()
 	}
 
 	// All channels visible by default, average hidden.
-	for (int i = 1; i <= m_sound->nchannel(); i++)
+	for (int i = 1; m_sound && i <= m_sound->nchannel(); i++)
 		m_visible_channels.push_back(i);
 
 	// Hide the average waveform initially.
@@ -241,7 +255,7 @@ void SoundView::initialize()
 
 	// Set initial viewport after all widgets are connected.
 	// Show the first 10 seconds (or the whole file if shorter).
-	double initial_end = std::min(10.0, m_sound->duration());
+	double initial_end = std::min(10.0, m_model->duration());
 	m_model->setViewport(0, initial_end);
 
 	updateStatusText();
@@ -344,6 +358,10 @@ void SoundView::setupUi()
 	// Hook for annotation layers (subclass override).
 	addAnnotationLayers(plot_layout);
 
+	// Without plots to fill the height, the ruler and the layers stay at the top.
+	if (!m_sound)
+		plot_layout->addStretch(1);
+
 	mid_layout->addLayout(plot_layout, 1);
 
 	// Wrap the mid section (Y axis + plots + layers) in a scroll area so that the
@@ -365,6 +383,19 @@ void SoundView::setupUi()
 	auto *overview_row = new QHBoxLayout;
 	overview_row->setContentsMargins(0, 0, 0, 0);
 	overview_row->setSpacing(0);
+
+	// Without a sound there is no overview: a strip says so instead, and offers to bind a sound file.
+	if (!m_sound)
+	{
+		layout->addWidget(createNoSoundBar());
+		layout->addWidget(m_scroll_area, 1);
+		connect(m_model, &TimeModel::selectionChanged, this, &SoundView::onSelectionChanged);
+		connect(m_model, &TimeModel::selectionCleared, this, &SoundView::onSelectionCleared);
+		connect(m_model, &TimeModel::viewportChanged, this, &SoundView::onViewportChanged);
+		setFocusPolicy(Qt::StrongFocus);
+		delete overview_row;
+		return;
+	}
 
 	auto *overview_label = new QLabel(tr("Overview"), this);
 	overview_label->setObjectName(QStringLiteral("overviewGutter"));
@@ -389,7 +420,7 @@ void SoundView::setupUi()
 	layout->addWidget(m_scroll_area, 1);
 
 	// Set global magnitude on all waveforms.
-	double mag = m_wavebar->globalMagnitude();
+	double mag = m_wavebar ? m_wavebar->globalMagnitude() : 1.0;
 	for (auto *wf : m_waveforms)
 		wf->setGlobalMagnitude(mag);
 
@@ -450,6 +481,7 @@ void SoundView::createToolBar()
 
 	auto *stop_action = m_toolbar->addAction(Theme::icon(":/icons/square.svg"), tr("Stop playing"));
 	connect(stop_action, &QAction::triggered, this, &SoundView::onStop);
+	m_sound_actions << m_play_action << m_play_sel_action << stop_action;
 
 	// Playback speed: the speed on a compact button (0.75×), tinted when it is not normal so that a slowed-down
 	// playback is never a surprise; its menu lists the speeds, and Slower and Faster have shortcuts for transcribing
@@ -496,6 +528,8 @@ void SoundView::createToolBar()
 		// The command palette lists the speeds under this name.
 		m_speed_button->setProperty("paletteContext", tr("Playback speed"));
 		m_toolbar->addWidget(m_speed_button);
+		m_sound_widgets << m_speed_button;
+		m_sound_actions << slower << faster;
 
 		connect(&PlaybackSpeed::instance(), &PlaybackSpeed::changed, this, &SoundView::updateSpeedControl);
 		updateSpeedControl();
@@ -538,7 +572,7 @@ void SoundView::createToolBar()
 	// ── Display menu: what is shown, and how ──────────
 	auto *views_menu = new QMenu(this);
 
-	auto show_wave_label = m_sound->is_mono() ? tr("Waveform") : tr("Waveforms");
+	auto show_wave_label = (!m_sound || m_sound->is_mono()) ? tr("Waveform") : tr("Waveforms");
 	m_show_wave_action = views_menu->addAction(show_wave_label);
 	m_show_wave_action->setCheckable(true);
 	m_show_wave_action->setChecked(true);
@@ -606,12 +640,12 @@ void SoundView::createToolBar()
 	channel_group->addAction(avg_action);
 
 	// For mono files, averaging is meaningless: disable the action.
-	if (m_sound->is_mono())
+	if (!m_sound || m_sound->is_mono())
 		avg_action->setEnabled(false);
 
 	channel_menu->addSeparator();
 
-	for (int c = 1; c <= m_sound->nchannel(); c++)
+	for (int c = 1; m_sound && c <= m_sound->nchannel(); c++)
 	{
 		auto *ch_action = channel_menu->addAction(tr("Channel %1").arg(c));
 		ch_action->setCheckable(true);
@@ -640,14 +674,16 @@ void SoundView::createToolBar()
 		auto *action = new QAction(text, this);
 		connect(action, &QAction::triggered, this, [this, section]() { emit signalSettingsRequested(section); });
 		addAction(action);
+		m_sound_actions << action;
 	};
 	addSectionCommand(tr("Spectrogram settings"), InspectorPanel::SpectrogramSection);
 	addSectionCommand(tr("Pitch settings"), InspectorPanel::PitchSection);
 	addSectionCommand(tr("Formant settings"), InspectorPanel::FormantSection);
 	addSectionCommand(tr("Intensity settings"), InspectorPanel::IntensitySection);
 
-	addMenuButton(QStringLiteral(":/icons/display.svg"), tr("Display"),
-	              tr("Choose what to show and how"), views_menu);
+	m_sound_widgets << addMenuButton(QStringLiteral(":/icons/display.svg"), tr("Display"),
+	                                 tr("Choose what to show and how"), views_menu);
+	m_sound_actions << views_menu->actions();
 
 	addGap(4);
 
@@ -697,8 +733,9 @@ void SoundView::createToolBar()
 	connect(addMeasure(tr("Get voice report"), QKeySequence(Qt::Key_F9)), &QAction::triggered,
 		this, &SoundView::onVoiceReport);
 
-	addMenuButton(QStringLiteral(":/icons/ruler.svg"), tr("Measure"),
-	              tr("Measure at the cursor or over the selection"), measure_menu);
+	m_sound_widgets << addMenuButton(QStringLiteral(":/icons/ruler.svg"), tr("Measure"),
+	                                 tr("Measure at the cursor or over the selection"), measure_menu);
+	m_sound_actions << measure_menu->actions();
 
 	// ── Annotation actions (subclass hook) ────────────
 	addAnnotationToolbar(m_toolbar);
@@ -721,6 +758,7 @@ void SoundView::createToolBar()
 	m_zero_crossing_action->setEnabled(false);
 	addAction(m_zero_crossing_action);
 	connect(m_zero_crossing_action, &QAction::triggered, this, &SoundView::onMoveToZeroCrossing);
+	m_sound_actions << m_zero_crossing_action;
 
 	more_menu->addSeparator();
 
@@ -731,6 +769,7 @@ void SoundView::createToolBar()
 	figure_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 	addAction(figure_action);
 	connect(figure_action, &QAction::triggered, this, &SoundView::onExportFigure);
+	m_sound_actions << figure_action;
 
 	more_menu->addSeparator();
 
@@ -751,6 +790,52 @@ void SoundView::createToolBar()
 	connect(help_action, &QAction::triggered, this, [this]() {
 		HelpBrowser::showPage(helpAnchor(), this);
 	});
+
+	if (!m_sound)
+		disableSoundCommands();
+}
+
+void SoundView::disableSoundCommands()
+{
+	// Disabled commands keep a tooltip that says why (Qt shows tooltips on disabled buttons).
+	QString reason = tr("Not available: no sound file is bound to this annotation");
+	for (auto *action : m_sound_actions)
+	{
+		if (!action || action->isSeparator())
+			continue;
+		action->setEnabled(false);
+		action->setToolTip(reason);
+	}
+	for (auto *widget : m_sound_widgets)
+	{
+		widget->setEnabled(false);
+		widget->setToolTip(reason);
+	}
+}
+
+QWidget *SoundView::createNoSoundBar()
+{
+	auto *bar = new QWidget(this);
+	bar->setObjectName(QStringLiteral("noSoundBar"));
+	bar->setAttribute(Qt::WA_StyledBackground);
+	auto *row = new QHBoxLayout(bar);
+	row->setContentsMargins(14, 7, 14, 7);
+	row->setSpacing(10);
+
+	auto *icon = new QLabel(bar);
+	icon->setPixmap(Theme::icon(QStringLiteral(":/icons/unlink.svg"), ThemeRole::Warning).pixmap(16, 16));
+	row->addWidget(icon);
+
+	auto *text = new QLabel(tr("No sound file is bound to this annotation: only its layers are shown, and playback, "
+	                           "plots and measurements are not available."), bar);
+	text->setWordWrap(true);
+	Theme::setTone(text, TextTone::Hint);
+	row->addWidget(text, 1);
+
+	auto *bind = new QPushButton(tr("Bind a sound file..."), bar);
+	connect(bind, &QPushButton::clicked, this, &SoundView::bindSoundRequested);
+	row->addWidget(bind);
+	return bar;
 }
 
 QString SoundView::soundSummary() const
@@ -786,6 +871,8 @@ SoundView::Measurement SoundView::measure(double t1, double t2) const
 	m.t1 = t1;
 	m.t2 = m.point ? t1 : t2;
 	m.channel = m_visible_channels.empty() ? 1 : std::max(1, m_visible_channels.front());
+	if (!m_sound)
+		return m;
 
 	// Each measurement on its own: one failing leaves the others. At a point, the values are taken the same way as
 	// by "Get pitch/formants/intensity" (F6-F8); over a span, as by their "Get mean..." counterparts.
@@ -908,6 +995,10 @@ void SoundView::showEvent(QShowEvent *event)
 
 void SoundView::createWaveforms(QVBoxLayout *layout)
 {
+	// No plots without a sound.
+	if (!m_sound)
+		return;
+
 	// Stretch factor for large plots (waveforms, spectrograms).
 	const int large_stretch = 2;
 
@@ -937,6 +1028,10 @@ void SoundView::createWaveforms(QVBoxLayout *layout)
 
 void SoundView::createSpectrograms(QVBoxLayout *layout)
 {
+	// No plots without a sound.
+	if (!m_sound)
+		return;
+
 	const int large_stretch = 2;
 
 	auto *avg = new SpectrogramWidget(m_model, m_sound, 0, this);
@@ -965,6 +1060,10 @@ void SoundView::createSpectrograms(QVBoxLayout *layout)
 
 void SoundView::createPitchTracks(QVBoxLayout *layout)
 {
+	// No plots without a sound.
+	if (!m_sound)
+		return;
+
 	const int small_stretch = 1;
 
 	auto *avg = new PitchWidget(m_model, m_sound, 0, this);
@@ -993,6 +1092,10 @@ void SoundView::createPitchTracks(QVBoxLayout *layout)
 
 void SoundView::createIntensityTracks(QVBoxLayout *layout)
 {
+	// No plots without a sound.
+	if (!m_sound)
+		return;
+
 	const int small_stretch = 1;
 
 	auto *avg = new IntensityWidget(m_model, m_sound, 0, this);
@@ -1042,7 +1145,7 @@ void SoundView::fillFigureSpec(SignalFigureSpec &spec) const
 	std::vector<int> channels;
 	if (m_show_average)
 		channels.push_back(0);
-	for (int c = 1; c <= m_sound->nchannel(); c++)
+	for (int c = 1; m_sound && c <= m_sound->nchannel(); c++)
 	{
 		if (std::find(m_visible_channels.begin(), m_visible_channels.end(), c) != m_visible_channels.end())
 			channels.push_back(c);
@@ -1078,6 +1181,9 @@ Handle<Annotation> SoundView::figureAnnotation() const
 
 void SoundView::onExportFigure()
 {
+	if (!m_sound)
+		return;
+
 	if (m_figure_dialog)
 	{
 		m_figure_dialog->show();
@@ -1102,13 +1208,15 @@ void SoundView::onExportFigure()
 
 QString SoundView::label() const
 {
+	if (!m_sound)
+		return {};
 	auto lbl = m_sound->label();
 	return tabLabel(QString::fromUtf8(lbl.data(), (int) lbl.size()));
 }
 
 String SoundView::path() const
 {
-	return m_sound->path();
+	return m_sound ? m_sound->path() : String();
 }
 
 
@@ -1219,6 +1327,9 @@ void SoundView::onToggleSpectrogram(bool checked)
 
 void SoundView::onViewSpectralSlice(SpectrumDisplayMode mode)
 {
+	if (!m_sound)
+		return;
+
 	using namespace speech;
 
 	double t1, t2;
@@ -1395,6 +1506,9 @@ QString fmtDb(double db)
 
 void SoundView::onVoiceReport()
 {
+	if (!m_sound)
+		return;
+
 	if (!m_model->hasSpanSelection())
 	{
 		QMessageBox::warning(this, tr("Cannot compute voice report"),
@@ -1535,7 +1649,7 @@ void SoundView::onGoToTime()
 	}
 
 	// Clamp to the sound's time range.
-	double dur = m_sound->duration();
+	double dur = m_model->duration();
 	if (t < 0) t = 0;
 	if (t > dur) t = dur;
 
@@ -1567,6 +1681,9 @@ void SoundView::onGoToTime()
 
 void SoundView::onMoveToZeroCrossing()
 {
+	if (!m_sound)
+		return;
+
 	if (!m_model->hasSelection())
 		return;
 
@@ -1639,7 +1756,7 @@ void SoundView::onSelectWindow()
 		}
 
 		if (from < 0) from = 0;
-		if (to > m_sound->duration()) to = m_sound->duration();
+		if (to > m_model->duration()) to = m_model->duration();
 
 		if (from >= to)
 		{
@@ -1685,6 +1802,9 @@ static int hzDecimals()
 
 void SoundView::onGetFormants()
 {
+	if (!m_sound)
+		return;
+
 	if (!m_model->hasSelection())
 	{
 		QMessageBox::warning(this, tr("Cannot measure formants"),
@@ -1738,6 +1858,9 @@ void SoundView::onGetFormants()
 
 void SoundView::onGetMeanFormants()
 {
+	if (!m_sound)
+		return;
+
 	double t1, t2;
 	if (m_model->hasSpanSelection())
 	{
@@ -1803,6 +1926,9 @@ void SoundView::onGetMeanFormants()
 
 void SoundView::onGetPitch()
 {
+	if (!m_sound)
+		return;
+
 	if (!m_model->hasSelection())
 	{
 		QMessageBox::warning(this, tr("Cannot measure pitch"),
@@ -1849,6 +1975,9 @@ void SoundView::onGetPitch()
 
 void SoundView::onGetMeanPitch()
 {
+	if (!m_sound)
+		return;
+
 	double t1, t2;
 	if (m_model->hasSpanSelection())
 	{
@@ -1899,6 +2028,9 @@ void SoundView::onGetMeanPitch()
 
 void SoundView::onGetIntensity()
 {
+	if (!m_sound)
+		return;
+
 	if (!m_model->hasSelection())
 	{
 		QMessageBox::warning(this, tr("Cannot measure intensity"),
@@ -1938,6 +2070,9 @@ void SoundView::onGetIntensity()
 
 void SoundView::onGetMeanIntensity()
 {
+	if (!m_sound)
+		return;
+
 	double t1, t2;
 	if (m_model->hasSpanSelection())
 	{
@@ -1976,6 +2111,9 @@ void SoundView::onGetMeanIntensity()
 
 void SoundView::onViewSpectralMoments()
 {
+	if (!m_sound)
+		return;
+
 	using namespace speech;
 
 	if (!m_model->hasSelection())
@@ -2090,6 +2228,13 @@ void SoundView::onViewSpectralMoments()
 
 void SoundView::updatePlotVisibility()
 {
+	// No plots without a sound.
+	if (!m_sound)
+	{
+		m_y_axis->update();
+		return;
+	}
+
 	// Helper: set widget and its trailing separator line to the same visibility.
 	auto setVisible = [](QWidget *widget, QFrame *line, bool visible)
 	{
@@ -2189,8 +2334,8 @@ void SoundView::onSelectionChanged(double, double)
 {
 	bool hasSpan = m_model->hasSpanSelection();
 	m_zoom_sel_action->setEnabled(hasSpan);
-	m_play_sel_action->setEnabled(hasSpan);
-	m_zero_crossing_action->setEnabled(m_model->hasSelection());
+	m_play_sel_action->setEnabled(hasSpan && hasSound());
+	m_zero_crossing_action->setEnabled(m_model->hasSelection() && hasSound());
 	// Clear annotation event info — it will be re-set by AnnotationView::onEventSelected
 	// if the selection originated from an event click.
 	m_annot_status_text.clear();
@@ -2218,6 +2363,9 @@ void SoundView::onViewportChanged(double, double)
 
 void SoundView::onPlayWindow()
 {
+	if (!m_sound)
+		return;
+
 	if (m_was_playing && m_active_play_action == m_play_action && !m_player->paused())
 	{
 		// Currently playing via this button → pause.
@@ -2247,6 +2395,9 @@ void SoundView::onPlayWindow()
 
 void SoundView::onPlaySelection()
 {
+	if (!m_sound)
+		return;
+
 	if (m_was_playing && m_active_play_action == m_play_sel_action && !m_player->paused())
 	{
 		// Currently playing selection → pause.
@@ -2313,6 +2464,9 @@ void SoundView::onStop()
 
 void SoundView::startPlayback(QAction *source, double from, double to)
 {
+	if (!m_player)
+		return;
+
 	// Stop any ongoing playback.
 	if (m_player->running())
 		stopPlayback();
@@ -2381,6 +2535,9 @@ void SoundView::stopPlayback()
 
 void SoundView::onPlaybackTick()
 {
+	if (!m_player)
+		return;
+
 	if (!m_player->running())
 	{
 		// Playback has ended naturally.
@@ -2423,6 +2580,9 @@ void SoundView::keyPressEvent(QKeyEvent *event)
 
 void SoundView::onChannelAction(QAction *action)
 {
+	if (!m_sound)
+		return;
+
 	int channel = action->data().toInt();
 	bool show = action->isChecked();
 

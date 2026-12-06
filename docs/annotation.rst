@@ -46,10 +46,21 @@ Phonometrica currently supports two annotation formats: its own XML-based native
 one of these formats in your current project, you can open it by double-clicking on it or right-clicking on it and choosing
 ``View file``. This will open a new annotation view in the viewer.
 
-Note that to be able to view (or edit) an annotation, it must first be bound to a sound file. To do this, you can either select the annotation and the
+An annotation is usually bound to the sound file it annotates. To bind it, you can either select the annotation and the
 sound you want to bind in the file manager, right-click on any of them, and choose ``Bind annotation to sound file``, or you can click on the annotation
 in the file manager and click on the ``Bind...`` button in the **File** tab of the :ref:`inspector <inspector>`. Note that although you can have several annotations bound to the same
 sound file, each annotation can be bound to one sound file at most.
+
+.. _annotation-without-sound:
+
+**Annotations without a sound file.** An annotation that is not bound to a sound file can still be opened, viewed and
+edited: its view shows its layers only, over the time they span. A strip at the top of the view says so. What needs the
+sound is unavailable and greyed out in the toolbar: playback and its speed, the **Display** and **Measure** menus,
+moving to a zero crossing and exporting a figure; the :ref:`inspector <inspector>` does not measure the selection, and
+its **Signal** tab is unavailable.
+Everything else works as usual: selecting and editing events, adding and removing anchors, managing layers, bookmarks,
+searching. Click **Bind a sound file...** in the strip (or use the **Bind...** button of the inspector) to bind a sound
+file: the view is reopened with the sound, and your unsaved changes are kept.
 
 
 Creating a new annotation

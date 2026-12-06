@@ -786,6 +786,7 @@ void MainWindow::createDockWidgets()
 		m_inspector->showFileForSelection();
 	});
 	connect(m_info_panel, &InfoPanel::propertiesChanged, this, &MainWindow::refreshPropertiesCard);
+	connect(m_info_panel, &InfoPanel::soundBound, this, &MainWindow::reopenWithSound);
 	connect(m_file_manager, &FileManager::selectionChanged, this, [this](QList<Document *> docs) {
 		if (docs.isEmpty())
 		{
@@ -1291,6 +1292,70 @@ void MainWindow::onSaveProjectAs()
 	{
 		QMessageBox::warning(this, tr("Error"),
 			tr("Could not save project: %1").arg(e.what()));
+	}
+}
+
+bool MainWindow::bindSound(Annotation *annot)
+{
+	auto path = getOpenFileName(this, tr("Bind annotation to sound file..."),
+		tr("Sound files (*.wav *.aiff *.flac *.ogg *.mp3);;All files (*)"));
+	if (path.isEmpty())
+		return false;
+
+	try
+	{
+		auto native = String(QFileInfo(path).absoluteFilePath().toUtf8().constData());
+		auto *project = Project::get();
+		project->import_file(native);
+		auto sound = handle_cast<Sound>(project->get(native));
+		if (!sound)
+		{
+			QMessageBox::warning(this, tr("Error"), tr("Could not find the sound file in the project."));
+			return false;
+		}
+		annot->set_sound(sound);
+		m_file_manager->refresh();
+		return true;
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Error"), QString::fromUtf8(e.what()));
+		return false;
+	}
+}
+
+void MainWindow::reopenWithSound(Annotation *annot)
+{
+	if (!annot || !annot->has_sound())
+		return;
+
+	// The tab of a view of this annotation that has no sound.
+	int index = -1;
+	for (int i = 0; i < m_viewer->count() && index < 0; i++)
+	{
+		if (auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i)))
+		{
+			for (auto *v : panel->views())
+			{
+				auto *av = qobject_cast<AnnotationView *>(v);
+				if (av && av->annotation().get() == annot && !av->hasSound())
+					index = i;
+			}
+		}
+	}
+	if (index < 0)
+		return;
+
+	// The annotation keeps its changes (they are in the annotation, not in the view): the new view shows them, with
+	// the sound.
+	destroyTab(index);
+	if (auto *view = createAnnotationView(Handle<Annotation>(annot)))
+	{
+		addViewTab(view);
+		int last = m_viewer->count() - 1;
+		if (last != index && index < m_viewer->count())
+			m_viewer->tabBar()->moveTab(last, index);
+		m_viewer->setCurrentIndex(index);
 	}
 }
 
@@ -3419,13 +3484,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 	{
 		auto *annot = static_cast<Annotation *>(doc);
 
-		if (!annot->has_sound())
-		{
-			QMessageBox::warning(this, tr("Cannot open annotation"),
-				tr("You must first bind this annotation to a sound file."));
-			return;
-		}
-
+		// An annotation without a sound opens too: its view shows the layers only (see SoundView::hasSound).
 		auto *view = createAnnotationView(Handle<Annotation>(annot));
 		if (view)
 			addViewTab(view);
@@ -4011,6 +4070,16 @@ AnnotationView *MainWindow::createAnnotationView(const Handle<Annotation> &annot
 	m_progress_bar->setVisible(false);
 	statusBar()->showMessage(tr("Opened: %1").arg(qlabel), 2000);
 
+	// Opened without a sound: the view offers to bind one, and is reopened with it.
+	if (!view->hasSound())
+	{
+		connect(view, &SoundView::bindSoundRequested, this, [this, view]() {
+			auto annot = view->annotation();
+			if (annot && bindSound(annot.get()))
+				reopenWithSound(annot.get());
+		});
+	}
+
 	return view;
 }
 
@@ -4257,7 +4326,7 @@ void MainWindow::setShellFunctions()
 
 	rt.add_function("get_current_sound", [this]() -> Variant {
 		auto *view = currentView();
-		if (auto *sv = qobject_cast<SoundView *>(view)) {
+		if (auto *sv = qobject_cast<SoundView *>(view); sv && sv->hasSound()) {
 			return Variant::make(sv->sound());
 		}
 		return Variant();

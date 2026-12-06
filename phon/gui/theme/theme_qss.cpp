@@ -665,6 +665,12 @@ QWidget#filterBar {
 	background: ${Chrome};
 	border-bottom: 1px solid ${Border};
 }
+/* An annotation without a sound: the strip in place of the overview, which says so and offers to bind one. */
+QWidget#noSoundBar {
+	background: ${Chrome};
+	border-bottom: 1px solid ${Border};
+}
+
 /* Research notes: the page, on the view's surface (also the side margins around the column of text). */
 QTextEdit#noteEditor {
 	background: ${Surface};

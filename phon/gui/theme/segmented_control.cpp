@@ -79,4 +79,10 @@ void SegmentedControl::setSegmentEnabled(int index, bool enabled)
 		button->setEnabled(enabled);
 }
 
+void SegmentedControl::setSegmentToolTip(int index, const QString &tooltip)
+{
+	if (auto *button = m_group->button(index))
+		button->setToolTip(tooltip);
+}
+
 } // namespace phonometrica

@@ -70,6 +70,10 @@ public:
 
 	Handle<Sound> sound() const { return m_sound; }
 
+	// False for an annotation that is not bound to a sound file: the view then shows its layers only, over the time
+	// they span, and the commands that need the sound (playback, plots, measurements, figures) are disabled.
+	bool hasSound() const { return bool(m_sound); }
+
 	// One-line description of the sound, e.g. "maison_01.wav · 16 kHz · mono · 12.40 s".
 	QString soundSummary() const;
 
@@ -99,6 +103,9 @@ signals:
 	// InspectorPanel::SignalSection).
 	void signalSettingsRequested(int section);
 
+	// The user asked to bind a sound file to the annotation shown without one.
+	void bindSoundRequested();
+
 protected:
 
 	// Subclasses that override addAnnotationLayers/addAnnotationToolbar must pass
@@ -106,6 +113,10 @@ protected:
 	// their own constructor (after the vtable is fully constructed).
 	enum DeferInit { Deferred };
 	SoundView(const Handle<Sound> &sound, DeferInit, QWidget *parent = nullptr);
+
+	// The same, for a view that may have no sound (an annotation not bound to one): `duration` is then the length of
+	// the time axis.
+	SoundView(const Handle<Sound> &sound, double duration, DeferInit, QWidget *parent = nullptr);
 
 	// Completes the UI setup. Called automatically by the public constructor, or
 	// manually by subclasses that used the deferred constructor.
@@ -256,6 +267,16 @@ private:
 	QAction *m_zero_crossing_action = nullptr;
 	QAction *m_play_sel_action = nullptr;
 	QAction *m_play_action = nullptr;
+
+	// Toolbar commands that need the sound: disabled in a view without one (see disableSoundCommands).
+	QList<QAction *> m_sound_actions;
+	QList<QWidget *> m_sound_widgets;
+
+	// Without a sound: disable the commands that need it, with a tooltip that says why.
+	void disableSoundCommands();
+
+	// Without a sound: the strip that says so, in place of the overview, with a button to bind a sound file.
+	QWidget *createNoSoundBar();
 
 	// Playback speed (PlaybackSpeed, shared by all views): the button in the transport group and its menu's speeds.
 	QToolButton *m_speed_button = nullptr;

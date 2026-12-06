@@ -50,6 +50,9 @@ public:
 
 	void setSegmentEnabled(int index, bool enabled);
 
+	// The tooltip of a segment (for instance, why it is disabled).
+	void setSegmentToolTip(int index, const QString &tooltip);
+
 signals:
 
 	// Emitted when the user picks a segment.

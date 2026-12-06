@@ -45,8 +45,22 @@
 
 namespace phonometrica {
 
+// The time an annotation spans: the end of its last event (for an annotation without a sound, whose time axis it sets).
+static double annotationDuration(const Handle<Annotation> &annot)
+{
+	annot->open();
+	double end = 0;
+	for (auto &layer : annot->layers())
+	{
+		if (!layer.events.empty())
+			end = std::max(end, layer.events.last().end);
+	}
+	// An empty annotation still gets a time axis.
+	return end > 0 ? end : 10.0;
+}
+
 AnnotationView::AnnotationView(const Handle<Annotation> &annot, QWidget *parent) :
-	SoundView(annot->sound(), Deferred, parent), m_annot(annot)
+	SoundView(annot->sound(), annot->has_sound() ? 0.0 : annotationDuration(annot), Deferred, parent), m_annot(annot)
 {
 	m_annot->open();
 	// Initialize layer visibility: all layers visible by default.
@@ -313,7 +327,7 @@ void AnnotationView::fillFigureSpec(SignalFigureSpec &spec) const
 
 void AnnotationView::onAnchorRequested(double time)
 {
-	if (time <= 0 || time >= m_annot->sound()->duration())
+	if (time <= 0 || time >= timeModel()->duration())
 		return;
 
 	// Find the focused layer; if none, use the first visible one.

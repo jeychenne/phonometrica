@@ -65,7 +65,7 @@ static const QCursor &eraserCursor()
 
 LayerWidget::LayerWidget(TimeModel *model, const Handle<Annotation> &annot, intptr_t layer_index, QWidget *parent) :
 	QWidget(parent), m_model(model), m_annot(annot), m_layer_index(layer_index),
-	m_duration(annot->sound()->duration())
+	m_duration(model->duration())
 {
 	setFixedHeight(60);
 	QWidget::setMouseTracking(true);

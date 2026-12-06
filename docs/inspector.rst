@@ -26,7 +26,8 @@ Which tab is shown
 
 The inspector follows the current tab of the main window:
 
-- In a **sound or annotation view**, it shows the **Selection** tab, and the **Signal** tab is available.
+- In a **sound or annotation view**, it shows the **Selection** tab, and the **Signal** tab is available (except for an
+  annotation that is not bound to a sound file: there is no signal to analyse, and no measurements either).
 - In a **dataset or a concordance**, it shows the **Selection** tab, with a summary of the current column (see
   `Column summary`_). The Signal tab is unavailable, since it only concerns sound views.
 - In any **other view** (a script, a note, an analysis...), it shows the **File** tab, with the information about

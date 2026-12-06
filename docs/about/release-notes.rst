@@ -86,6 +86,12 @@ Release notes
   scale**, e.g. durations in ms for a model of log durations.
 - New script functions ``get_unit`` and ``set_unit``.
 
+**Annotations without a sound file**
+
+- An annotation that is not bound to a sound file can now be opened and edited: its view shows the layers only, and
+  the commands that need the sound (playback, plots, measurements, figures) are greyed out. A strip offers to bind a
+  sound file, and the view then reopens with it. See :ref:`Annotations without a sound file <annotation-without-sound>`.
+
 **Selections**
 
 - In sound and annotation views, the start or the end of a selection can be dragged in the waveform, spectrogram, pitch

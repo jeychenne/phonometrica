@@ -40,6 +40,8 @@ class QVBoxLayout;
 
 namespace phonometrica {
 
+class Annotation;
+
 class Project;
 class ElidedLabel;
 
@@ -55,6 +57,9 @@ signals:
 
 	// Properties were added to or removed from the selected file(s).
 	void propertiesChanged();
+
+	// An annotation was bound to a sound file (Bind...): a view of it that has no sound needs to be reopened.
+	void soundBound(Annotation *annot);
 
 public slots:
 

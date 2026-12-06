@@ -486,6 +486,9 @@ void InspectorPanel::showPage(int page)
 
 void InspectorPanel::showSignalSettings(int section)
 {
+	// No signal settings for an annotation shown without a sound.
+	if (m_sound_view && !m_sound_view->hasSound())
+		return;
 	m_auto_file = false;
 	showPage(SignalPage);
 	if (section < 0 || section >= m_signal_sections.size())
@@ -533,8 +536,14 @@ void InspectorPanel::setView(View *view)
 
 	bool has_signal = !m_sound_view.isNull();
 	bool has_selection = has_signal || table;
+	// The Signal settings only concern a sound: not an annotation shown without one.
+	bool has_sound = has_signal && m_sound_view->hasSound();
 	m_tabs->setSegmentEnabled(SelectionPage, has_selection);
-	m_tabs->setSegmentEnabled(SignalPage, has_signal);
+	m_tabs->setSegmentEnabled(SignalPage, has_sound);
+	m_tabs->setSegmentToolTip(SignalPage, has_signal && !has_sound
+		? tr("Not available: no sound file is bound to this annotation") : QString());
+	if (has_signal && !has_sound && m_pages->currentIndex() == SignalPage)
+		showPage(SelectionPage);
 
 	// A data table: the Selection tab summarizes its current column.
 	m_selection_stack->setCurrentIndex(table ? 1 : 0);
@@ -650,7 +659,19 @@ void InspectorPanel::refreshSelection()
 	m_end->setText(point ? QStringLiteral("—") : tr("%1 s").arg(t2, 0, 'f', 3));
 	m_duration->setText(point ? QStringLiteral("—") : tr("%1 ms").arg(qRound64((t2 - t1) * 1000)));
 
-	// Measurements follow after a pause.
+	// Measurements follow after a pause, if there is a sound to measure.
+	if (m_sound_view && !m_sound_view->hasSound())
+	{
+		m_measure_timer->stop();
+		m_measure_status->setText(tr("No sound file is bound to this annotation: nothing to measure."));
+		m_measure_status->setVisible(true);
+		m_pitch->setText(QStringLiteral("—"));
+		m_intensity->setText(QStringLiteral("—"));
+		for (auto *f : m_formants)
+			f->setText(QStringLiteral("—"));
+		m_copy->setEnabled(false);
+		return;
+	}
 	if (t2 - t1 > MAX_LIVE_SPAN)
 	{
 		m_measure_timer->stop();
