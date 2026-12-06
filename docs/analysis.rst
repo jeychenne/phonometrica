@@ -1128,6 +1128,15 @@ The **Plot** menu, first in the strip of choices, selects what kind of chart to 
 - **Bar chart** counts the rows of each level of a categorical X. With **Y** set to a
   numeric variable, it shows instead the mean of Y for each level of X, with error bars
   (for instance, mean vowel duration by stress, grouped by condition).
+- **Means** shows the mean of a numeric Y for each level of a categorical X, with error
+  bars, and joins the means of each **Group** level with a line: the interaction plot of,
+  for instance, vowel duration by stress × condition, or VOT by place × voicing. Unlike a
+  boxplot (medians), it shows means; unlike **Proportion**, Y can be any numeric variable.
+  The groups are slightly offset sideways so that their error bars do not overlap.
+- **Proportion** shows, for each level of a categorical X, the proportion of a binary Y
+  (two numeric values, such as 0 and 1: the larger counts as a success), with 95% Wilson
+  intervals, one line per Group level.
+- **Heatmap** shows the counts of the combinations of two categorical variables.
 - **Formant chart** is a Scatter with axes reversed by convention (high values at the
   bottom-left, as in F1 × F2 plots). The X and Y slot labels rename to **F2** and **F1**
   as a reminder, and the redundant Formant checkbox is hidden.
@@ -1203,10 +1212,14 @@ Bar chart:
   written in the bars when they fit.
 - **Error bars** *(means, with Y set)*: **95% CI** (the default; a Student *t* confidence
   interval of the mean), **± 1 SE** (standard error), **± 1 SD** (standard deviation), or
-  **None**. The caption under the title says what they show. Bars of means start at 0 and
-  go below it for negative means.
+  **None**. The caption under the title says what they show (in a faceted plot, the title
+  does). Bars of means start at 0 and go below it for negative means.
 
 The legend of the groups is drawn to the right of the plot, so that it never hides a bar.
+
+Means:
+
+- **Error bars**: as for bars of means (above).
 
 Boxplot:
 
@@ -1300,7 +1313,7 @@ plots, it is a single total shown on the first row.
 For a **Bar chart**, the table gives the bars: for each panel, level of X and group, the count
 and its percentage (of the panel without Group; of the level of X with Group, as in 100 %
 bars), or, for bars of means, the count, mean, standard deviation, standard error and 95%
-confidence interval of the mean.
+confidence interval of the mean. A **Means** plot has the same table as bars of means.
 
 For a **Trajectory** plot, the table gives the central track instead: for each panel, group
 and time point (or bin centre), the number of tracks with a value there, then their mean,

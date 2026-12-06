@@ -471,7 +471,8 @@ private:
 		FormantChart,
 		Heatmap,
 		Proportion,
-		Trajectory
+		Trajectory,
+		Means
 	};
 	EdaPlotType currentEdaPlotType() const;
 	// The variable combos as the EDA plot and summary read them. A boxplot of a single variable can be requested

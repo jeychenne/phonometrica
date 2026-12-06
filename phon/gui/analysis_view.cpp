@@ -1732,6 +1732,7 @@ void AnalysisView::setupUi()
 	m_eda_plot_type_combo->addItem(tr("Scatter"),       (int)EdaPlotType::Scatter);
 	m_eda_plot_type_combo->addItem(tr("Formant chart"), (int)EdaPlotType::FormantChart);
 	m_eda_plot_type_combo->addItem(tr("Heatmap"),       (int)EdaPlotType::Heatmap);
+	m_eda_plot_type_combo->addItem(tr("Means"),         (int)EdaPlotType::Means);
 	m_eda_plot_type_combo->addItem(tr("Proportion"),    (int)EdaPlotType::Proportion);
 	m_eda_plot_type_combo->addItem(tr("Trajectory"),    (int)EdaPlotType::Trajectory);
 	m_eda_plot_type_combo->setToolTip(tr("Choose a plot type. \"Auto\" picks one "
@@ -5367,6 +5368,15 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
 		break;
+	case EdaPlotType::Means:
+		// Means of Y per X level with error bars, one line per Group level
+		// (interaction plot). Other overlays don't apply.
+		guard(m_eda_density_check, false);
+		guard(m_eda_regline_check, false);
+		guard(m_eda_mean_check, false);
+		guard(m_eda_ellipse_check, false);
+		guard(m_eda_formant_check, false);
+		break;
 	case EdaPlotType::Proportion:
 		// Proportion plot computes mean(Y) per X level with Wilson CIs.
 		// Optional Group splits each X level into one curve per Group
@@ -6049,6 +6059,7 @@ void AnalysisView::edaNumericTypes(EdaPlotType ptype, const String &x_name, bool
 	case EdaPlotType::BarChart:   x_cat_slot = true; break;
 	case EdaPlotType::BoxPlot:    x_cat_slot = has_y; break;
 	case EdaPlotType::Proportion: x_cat_slot = has_y; break;
+	case EdaPlotType::Means:      x_cat_slot = has_y; break;
 	case EdaPlotType::Heatmap:    x_cat_slot = has_y; y_cat_slot = has_y; break;
 	default: break;
 	}
@@ -6491,7 +6502,7 @@ void AnalysisView::updateEdaPlot()
 	// Boxplot of a single numeric variable (X alone, or Y alone read as X):
 	// one box of X's values, with no categorical axis.
 	bool box_single = false;
-	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KUnsupported };
+	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KMeans, KUnsupported };
 	Kind kind = KUnsupported;
 	QString hint;
 
@@ -6504,6 +6515,7 @@ void AnalysisView::updateEdaPlot()
 		case EdaPlotType::FormantChart: return tr("Formant chart");
 		case EdaPlotType::Heatmap:      return tr("Heatmap");
 		case EdaPlotType::Proportion:   return tr("Proportion");
+		case EdaPlotType::Means:        return tr("Means");
 		case EdaPlotType::Trajectory:   return tr("Trajectory");
 		case EdaPlotType::Auto:         return tr("Auto");
 		}
@@ -6564,6 +6576,12 @@ void AnalysisView::updateEdaPlot()
 			if (!has_y) hint = tr("%1 needs both X (categorical) and Y (binary 0/1 numeric).").arg(type_label);
 			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
 			else if (!y_numeric) hint = tr("%1 needs a numeric Y (binary 0/1).").arg(type_label);
+			break;
+		case EdaPlotType::Means:
+			kind = KMeans;
+			if (!has_y) hint = tr("%1 needs a categorical X and a numeric Y.").arg(type_label);
+			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
+			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
 			break;
 		case EdaPlotType::Trajectory:
 			kind = KTrajectory;
@@ -6654,8 +6672,10 @@ void AnalysisView::updateEdaPlot()
 		bool count_layout = bars && !has_y && g_col >= 0;
 		m_eda_bar_layout_label->setVisible(count_layout);
 		m_eda_bar_layout_combo->setVisible(count_layout);
-		m_eda_errbar_label->setVisible(bars && has_y);
-		m_eda_errbar_combo->setVisible(bars && has_y);
+		// Means (bars of means, or the Means plot) have error bars.
+		bool error_bars = (bars && has_y) || kind == KMeans;
+		m_eda_errbar_label->setVisible(error_bars);
+		m_eda_errbar_combo->setVisible(error_bars);
 		auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
 		m_eda_plot->setBarLayout(count_layout ? layout : PlotWidget::BarLayout::Dodge);
 	}
@@ -6797,6 +6817,114 @@ void AnalysisView::updateEdaPlot()
 		}
 		return facets;
 	};
+
+	// ====================================================================
+	// Means — the mean of Y for each level of X with error bars, one line
+	// per Group level (interaction plot), drawn as an effects plot with a
+	// categorical focal, like Proportion. Faceted: one panel per facet
+	// level, with the same levels, groups and Y axis in every panel.
+	// ====================================================================
+	if (kind == KMeans)
+	{
+		std::function<double(intptr_t)> y_fn = yn;
+		auto bars = computeEdaBars(xc, &y_fn, g_col, f_col);
+		const auto &res = bars.result;
+		if (bars.categories.empty()) {
+			setEdaHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
+			m_eda_plot->clear();
+			return;
+		}
+		const auto err_kind = edaErrorBar();
+		const bool show_err = err_kind != eda::ErrorBar::None;
+		const size_t ng = res.cells.empty() ? 0 : res.cells[0].size();
+		const size_t ncat = bars.categories.size();
+
+		// Groups are offset sideways so that their error bars do not overlap, as in the Proportion plot, by a total
+		// of 0.15 per gap between groups (at most 0.6 of a level's width), so that a few groups stay close to their
+		// level's tick.
+		const double span = std::min(0.60, 0.15 * double(ng > 0 ? ng - 1 : 0));
+		auto dodge = [&](size_t g) -> double {
+			if (ng <= 1) return 0.0;
+			return -span / 2 + span * double(g) / double(ng - 1);
+		};
+		double ylo = std::nan(""), yhi = std::nan("");
+		auto extend = [&](double v) {
+			if (!std::isfinite(v)) return;
+			ylo = std::isnan(ylo) ? v : std::min(ylo, v);
+			yhi = std::isnan(yhi) ? v : std::max(yhi, v);
+		};
+		auto make_curves = [&](const std::vector<std::vector<eda::BarCell>> &groups) {
+			std::vector<PlotWidget::EffectsCurve> curves;
+			for (size_t g = 0; g < ng; g++)
+			{
+				PlotWidget::EffectsCurve curve;
+				if (g_col >= 0) curve.label = bars.group_levels[g];
+				for (size_t c = 0; c < ncat; c++)
+				{
+					const auto &cell = groups[g][c];
+					auto [lo, hi] = eda::error_bounds(cell, err_kind);
+					curve.x.push_back(double(c) + dodge(g));
+					curve.fit.push_back(cell.mean);
+					curve.ci_lower.push_back(lo);
+					curve.ci_upper.push_back(hi);
+					extend(cell.mean);
+					extend(lo);
+					extend(hi);
+				}
+				curves.push_back(std::move(curve));
+			}
+			return curves;
+		};
+
+		QString y_label = tr("Mean of %1").arg(y_name_q);
+		if (y_col >= 0) {
+			String unit = dt->get_unit(y_col);
+			if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
+		}
+		QString title = tr("Mean of %1 by %2").arg(y_name_q, x_name_q);
+		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		QString caption = show_err ? edaErrorBarCaption() : QString();
+		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
+
+		if (f_col >= 0)
+		{
+			std::vector<PlotWidget::FacetCell> cells;
+			cells.reserve(res.cells.size());
+			for (size_t f = 0; f < res.cells.size(); f++)
+			{
+				PlotWidget::FacetCell cell;
+				cell.label = bars.facet_levels[f];
+				cell.eff_curves = make_curves(res.cells[f]);
+				cells.push_back(std::move(cell));
+			}
+			if (std::isnan(ylo)) { m_eda_plot->clear(); return; }
+			double pad = std::max(yhi - ylo, 1e-9) * 0.08;
+			std::pair<double, double> y_range{ ylo - pad, yhi + pad };
+			if (m_eda_customization.y_min && m_eda_customization.y_max)
+				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
+			std::pair<double, double> x_range{ -0.5, double(ncat) - 0.5 };
+
+			// The panels of a faceted plot have no caption: what the error bars show goes into the title.
+			title += QStringLiteral(" | facet: ") + facet_name_q;
+			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
+			m_eda_plot->setFacetEffectsShared(bars.categories, group_labels, caption);
+			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
+			                            x_name_q, y_label, title, facet_name_q, x_range, y_range, true);
+			if (!m_eda_customization.title.isEmpty())
+				m_eda_plot->setTitle(m_eda_customization.title);
+			if (!m_eda_customization.x_label.isEmpty())
+				m_eda_plot->setXLabel(m_eda_customization.x_label);
+			if (!m_eda_customization.y_label.isEmpty())
+				m_eda_plot->setYLabel(m_eda_customization.y_label);
+			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
+			return;
+		}
+
+		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
+		auto curves = make_curves(res.cells[0]);
+		m_eda_plot->setEffectsPlotData(std::move(curves), x_name_q, y_label, title, caption, bars.categories,
+		                                /*show_ci=*/show_err, /*show_legend=*/g_col >= 0);
+	}
 
 	// ====================================================================
 	// Bar chart — counts of X's levels (side by side, stacked or 100 %
@@ -7315,7 +7443,7 @@ void AnalysisView::updateEdaPlot()
 			if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
 			title += QStringLiteral(" | facet: ") + facet_name_q;
 
-			QString caption = tr("Error bars are Wilson 95%% intervals");
+			QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
 			m_eda_plot->setFacetEffectsShared(x_levels,
 			                                   /*curve_labels=*/(g_col >= 0 ? g_levels
 			                                                                : std::vector<QString>{}),
@@ -7985,7 +8113,7 @@ void AnalysisView::updateEdaPlot()
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
 
 		std::vector<QString> level_labels = x_levels;
-		QString caption = tr("Error bars are Wilson 95%% intervals");
+		QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
 		m_eda_plot->setEffectsPlotData(std::move(curves),
 		                                x_name_q, ylab, title,
 		                                caption,
@@ -8486,7 +8614,7 @@ void AnalysisView::updateEdaSummary()
 	}
 	else if (!x_numeric && y_numeric) {
 		mode = (ptype == EdaPlotType::Proportion) ? Mode::Proportion
-		     : (ptype == EdaPlotType::BarChart) ? Mode::MeanBars : Mode::BoxPlot;
+		     : (ptype == EdaPlotType::BarChart || ptype == EdaPlotType::Means) ? Mode::MeanBars : Mode::BoxPlot;
 	}
 	else if (!x_numeric && !y_numeric) {
 		mode = Mode::Contingency;
