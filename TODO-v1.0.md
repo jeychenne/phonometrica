@@ -45,10 +45,19 @@
   small example project that can be opened from the start view, so people can try the app without
   their own corpus.
 
-- [ ] **Fix slow container fills in scripts.**
-  `REPORT-quadratic-cow-stores.md` is still open: filling a `Table`, `List` or `NumArray` one element
-  at a time is O(n²) when the container is not a plain local variable. That is how corpus scripts are
-  usually written. Either fix it or document a workaround.
+- [x] **Fix slow container fills in scripts.**
+  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 37): filling a `Table`, `List` or `NumArray` one
+  element at a time is linear however the container is reached.
+
+- [x] **Decide what `t[k] = f()` does when `f` also stores into `t`.**
+  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 38): the container is read after the assigned
+  value, so nothing `f` stored is lost. A memo table filled by a recursive function now works at
+  module scope as it does in a local.
+
+- [x] **Fix a use-after-free in the cycle collector.**
+  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 39): the collector freed a garbage cell on its
+  first visit and could read it again on a second one. A local function that calls itself and also
+  captures a container was enough to trigger it; a Release build segfaulted at shutdown.
 
 ## Can wait until after 1.0
 

@@ -1042,3 +1042,184 @@ TEST_CASE("vm: a declaring `while` re-runs its initializer each iteration")
 	                  "total";
 	CHECK(run_int(src) == 6); // 1 + 2 + 3
 }
+
+// --- stores through a binding are made in place -------------------------------------
+
+// A store into a container that is not a plain local is compiled as read / store /
+// write back, and executed in place when the path owns the container alone
+// (Opcode::INPLACE). A copy is invisible to a script, so the container's address is
+// exposed here: it must not change across a store unless something else really shares
+// the container. Without this a loop filling a container element by element is
+// quadratic, which is how it went unnoticed once.
+TEST_CASE("vm: a store through a binding does not copy the container")
+{
+	Runtime rt;
+	rt.add_function("cell_id", [](Variant v) {
+		return static_cast<int64_t>(reinterpret_cast<uintptr_t>(v.as_cell()) >> 3);
+	});
+	const char *src = R"phon(
+ref class Bag
+    field items as Table = {}
+    field n = 0
+    method put(k, v)
+        this.items[k] = v
+    end
+end
+class Pt
+    field a = 0
+    field items as List = [0, 0]
+end
+
+# module binding: Table, List, Array
+var t = {"a": 1}
+var xs = [1, 2, 3]
+var arr = @[1, 2, 3, 4]
+var mat = @[1, 2; 3, 4]
+var t_id = cell_id(t)
+var xs_id = cell_id(xs)
+var arr_id = cell_id(arr)
+var mat_id = cell_id(mat)
+for i = 1 to 200 do
+    t[i] = i
+    t["a"] += 1
+    t.a = t.a + 1
+    xs[1 + i mod 3] = i
+    xs[1:2] = [i, i]
+    arr[1 + i mod 4] = i
+    arr[2:3] = 0
+    mat[1, 2] = i
+end
+assert(cell_id(t) == t_id, "module table")
+assert(cell_id(xs) == xs_id, "module list")
+assert(cell_id(arr) == arr_id, "module array")
+assert(cell_id(mat) == mat_id, "module matrix")
+assert(len(t) == 201 and t.a == 401, "the stores landed")
+
+# captured variable
+function captured()
+    var u = {}
+    var id = cell_id(u)
+    var put = function(k)
+        u[k] = k
+    end
+    for i = 1 to 50 do
+        put(i)
+    end
+    return cell_id(u) == id and len(u) == 50
+end
+assert(captured(), "captured table")
+
+# ref parameter
+function fill(ref r)
+    for i = 1 to 50 do
+        r[i] = i
+    end
+end
+var by_ref = {}
+var by_ref_id = cell_id(by_ref)
+fill(by_ref)
+assert(cell_id(by_ref) == by_ref_id and len(by_ref) == 50, "table behind a ref parameter")
+
+# fields: of a local object, through `this`, of a module-held object
+function fields()
+    var b = Bag()
+    var id = cell_id(b.items)
+    for i = 1 to 50 do
+        b.items[i] = i
+        put(b, -i, i)
+    end
+    return cell_id(b.items) == id and len(b.items) == 100
+end
+assert(fields(), "field of a local object")
+var bag = Bag()
+var bag_items_id = cell_id(bag.items)
+for i = 1 to 50 do
+    bag.items[i] = i
+end
+assert(cell_id(bag.items) == bag_items_id, "field of a module-held object")
+
+# nested containers: neither level is copied
+var o = {"mid": {"deep": [0, 0]}}
+var o_id = cell_id(o)
+var mid_id = cell_id(o["mid"])
+var deep_id = cell_id(o["mid"]["deep"])
+for i = 1 to 50 do
+    o["mid"][i] = i
+    o["mid"]["deep"][2] = i
+    o.mid.deep[1] += 1
+end
+assert(cell_id(o) == o_id, "outer table")
+assert(cell_id(o["mid"]) == mid_id, "inner table")
+assert(cell_id(o["mid"]["deep"]) == deep_id, "innermost list")
+function nested_local()
+    var h = {"mid": {}}
+    var id = cell_id(h)
+    var inner = cell_id(h["mid"])
+    for i = 1 to 50 do
+        h["mid"][i] = i
+    end
+    return cell_id(h) == id and cell_id(h["mid"]) == inner
+end
+assert(nested_local(), "nested tables in a local")
+
+# objects held in a list: the list is not copied to write a field of an element
+var bags = [Bag(), Bag()]
+var bags_id = cell_id(bags)
+var pts = [Pt(), Pt()]
+var pts_id = cell_id(pts)
+var pt_id = cell_id(pts[1])
+for i = 1 to 50 do
+    bags[1].n = i
+    bags[2].items[i] = i
+    pts[1].a = i
+    pts[1].items[2] = i
+end
+assert(cell_id(bags) == bags_id, "list of ref objects")
+assert(cell_id(pts) == pts_id and cell_id(pts[1]) == pt_id, "list of value objects")
+
+# a leftover temporary is not an owner: here, in an earlier statement, in a caller
+var busy = {"a": 1}
+var busy_id = cell_id(busy)
+function poke(k, v)
+    busy[k] = v
+end
+for i = 1 to 50 do
+    var s = 0 + (1 * (2 + (3 * busy["a"])))
+    busy["b"] = 0 + (1 * (2 + (3 * busy["a"])))
+    s = 0 + (1 * (2 + (3 * (4 + busy["a"]))))
+    poke("c", i)
+    busy["a"] = busy["a"] + busy["b"] - busy["b"]
+end
+assert(cell_id(busy) == busy_id, "container read into temporaries around its stores")
+
+# a value that itself stores into the container: read after the value, so the caller
+# holds no copy of it meanwhile and neither store has to detach
+var memo = {}
+var memo_id = cell_id(memo)
+function fill_memo(k)
+    if k == 0 then
+        return 0
+    end
+    memo[k] = fill_memo(k - 1) + 1
+    memo["last"] = k
+    memo[k] += fill_memo(0)
+    return memo[k]
+end
+assert(fill_memo(50) == 50 and len(memo) == 51, "recursive fill")
+assert(cell_id(memo) == memo_id, "table filled by a recursive function")
+
+# a real second owner does force the copy, once
+var owned = {"a": 1}
+var owned_id = cell_id(owned)
+var other = owned
+owned["a"] = 2
+var copy_id = cell_id(owned)
+assert(copy_id != owned_id and cell_id(other) == owned_id, "an alias keeps the original")
+assert(other["a"] == 1 and owned["a"] == 2, "and its contents")
+owned["a"] = 3
+assert(cell_id(owned) == copy_id, "the copy is then owned alone")
+true
+)phon";
+	Variant ok = rt.do_string(src);
+	CHECK(ok.is_bool() && ok.as_bool());
+}

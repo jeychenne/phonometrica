@@ -18,17 +18,27 @@ It offers a user-friendly interface to manage, annotate, analyze and query langu
 It is particularly well suited for dealing with time-aligned data, and integrates corpus management,
 acoustic analysis, and statistical modeling into a single workflow. The main features it offers are:
 
-   * **Project management**: organize files into projects with extensible metadata (properties).
-   * **Sound visualization and analysis**: visualize waveforms, spectrograms, pitch tracks, glottal pulses, formant tracks, intensity curves, spectral slices.
-   * **Sound annotation**: create and edit multi-layer time-aligned annotations; import and export Praat TextGrids.
-   * **Speech processing**: detect pauses with a neural speech detector or an intensity threshold to pre-segment recordings, and fill the resulting intervals from a text file; automatic speech recognition via whisper.cpp, split at pauses (runs locally on CPU, requires a model file).
-   * **Text and acoustic queries**: search for text patterns across annotation layers using simple or complex multi-constraint queries; extract duration, formant, pitch, voice quality, intensity, and spectral moment measurements.
-   * **Concordance and dataset views**: browse, filter, recode, transform, and merge query results; vowel normalization (Lobanov, Nearey, Watt & Fabricius); toggle between wide and long formats; perform set operations on concordances.
-   * **Statistical analysis**: frequentist and Bayesian linear, logistic, Poisson, negative binomial, beta, and robust Student *t* regression models, including mixed-effects models and support for generalized additive models (GAMs); post-hoc and diagnostic tests; exploratory visualizations. The frequentist models are validated continuously against reference implementations in R, including GAMs, which cover a subset of mgcv's smooth types. Bayesian estimation uses fast deterministic approximations (Laplace/INLA) rather than MCMC sampling. See :ref:`analysis-view` for details and for exporting an analysis to R.
-   * **Scripting engine**: Phonometrica can be configured and extended with a powerful and easy-to-use scripting language, JSON-based plugins, and coding protocols.
-   * **Research notes**: keep free-form rich-text notes alongside your data, organized within the project.
-   * **Standard-based**: Phonometrica files are encoded in XML and Unicode.
-   * **Interaction with Praat**: Phonometrica can read and write TextGrid files and open files directly in Praat from the file manager and concordance views.
+   * **Everything in one project**: keep sounds, annotations, queries, data tables, statistical analyses, scripts and
+     research notes together, and describe your files with metadata (speaker, task, session...) that you can use to
+     filter queries.
+   * **Sound visualization and analysis**: waveforms, spectrograms, pitch, formant and intensity tracks, glottal pulses
+     and spectral slices, with live measurements of the current selection.
+   * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids. Recordings can be
+     pre-segmented at pauses and transcribed automatically to get you started.
+   * **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract
+     durations, formants, pitch, intensity, voice quality and spectral moments for every match.
+   * **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with
+     units carried through to your analyses.
+   * **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized
+     additive models (GAMs), estimated by maximum likelihood or Bayesian inference, with post-hoc tests, diagnostics and
+     effect plots. Models are validated against R, and any analysis can be exported to R. See :ref:`analysis-view`.
+   * **Publication-quality figures**: export waveforms, spectrograms, pitch and intensity tracks with their annotations,
+     at print size, as PDF, SVG, PNG or TIFF, along with the plots of your analyses.
+   * **A modern interface**: light and dark themes, an inspector that shows the details and measurements of what you
+     select, a command palette (``Ctrl+K``) to reach any command or file in a few keystrokes, and keyboard shortcuts
+     throughout.
+   * **Extensibility**: automate your work and add your own tools with an easy-to-learn scripting language, plugins
+     and coding protocols.
 
 Phonometrica runs on all major platforms (Windows, macOS and GNU/Linux) and is freely available under the terms of the
 GNU General Public License (version 3). The latest version can be downloaded from https://www.phonometrica-ling.org.

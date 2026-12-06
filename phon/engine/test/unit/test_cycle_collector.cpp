@@ -252,6 +252,71 @@ TEST_CASE("gc: a garbage cycle keeps an externally-shared acyclic leaf alive")
 	CHECK(g_leaf_live == 0);
 }
 
+// Garbage is a graph: a condemned cell can be reached more than once in a pass. The
+// collector used to free each cell on its first visit, so the second visit read a freed
+// header. These three shapes cover the ways that happens; the counts are right either
+// way, and it is the ASan build of this suite that fails if the early free comes back.
+
+TEST_CASE("gc: a garbage node shared by two garbage parents is visited after it is condemned")
+{
+	CollectorScope scope;
+	Cell *a = make_node();
+	Cell *b = make_node();
+	Cell *shared = make_node();
+
+	set_child(a, b, 0);      // a->b
+	set_child(b, a, 0);      // b->a  (the cycle)
+	set_child(a, shared, 1); // a->shared
+	set_child(b, shared, 1); // b->shared  (a diamond below the cycle)
+
+	// Drop our own reference to `shared` and let a pass find it alive, so that it is
+	// no longer a candidate: it must be reached only through its two parents.
+	release(shared);
+	scope.cc.collect();
+	CHECK(g_live == 3);
+	CHECK(scope.cc.candidate_count() == 0);
+
+	release(a);
+	release(b);
+	scope.cc.collect();
+	CHECK(g_live == 0);
+}
+
+TEST_CASE("gc: a garbage candidate reachable from a later candidate is freed once")
+{
+	CollectorScope scope;
+	Cell *owner = make_node();
+	Cell *held = make_node();
+
+	set_child(owner, owner, 0); // a self-cycle...
+	set_child(owner, held, 1);  // ...that also holds `held`
+
+	// `held` becomes a candidate first, then `owner`: the pass condemns `held` as a
+	// root, then walks into it again from `owner`.
+	release(held);
+	release(owner);
+	CHECK(scope.cc.candidate_count() == 2);
+	scope.cc.collect();
+	CHECK(g_live == 0);
+}
+
+TEST_CASE("gc: a garbage candidate reachable from an earlier candidate is freed once")
+{
+	CollectorScope scope;
+	Cell *owner = make_node();
+	Cell *held = make_node();
+
+	set_child(owner, owner, 0);
+	set_child(owner, held, 1);
+
+	// The other order: `held` is condemned through `owner`, then met again as a root.
+	release(owner);
+	release(held);
+	CHECK(scope.cc.candidate_count() == 2);
+	scope.cc.collect();
+	CHECK(g_live == 0);
+}
+
 TEST_CASE("gc: releasing a buffered node to zero defers its free to the collector")
 {
 	CollectorScope scope;

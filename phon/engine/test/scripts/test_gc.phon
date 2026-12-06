@@ -77,4 +77,50 @@ assert(c() == 2, "closure keeps state")
 collect_garbage()
 assert(c() == 3, "closure survives GC")
 
+# --- a closure cycle that also holds a container ------------------------------------
+# A local function that calls itself is a cycle (the closure captures the variable that
+# holds it). The container it captures as well is reachable from that cycle and is a
+# collection candidate in its own right, so the collector meets it twice in one pass:
+# it must not free it the first time.
+function recursive_helper()
+    var seen = {"a": 1}
+    var order = [1, 2, 3]
+    var walk = null
+    walk = function(k)
+        if k == 0 then
+            return len(seen) + len(order)
+        end
+        seen[k] = k
+        return walk(k - 1)
+    end
+    return walk(3)
+end
+assert(recursive_helper() == 7, "recursive local function over captured containers")
+collect_garbage()
+for i = 1 to 50 do
+    recursive_helper()
+end
+collect_garbage()
+
+# Two closures that reach each other and share a captured container.
+function mutual()
+    var shared = {"n": 0}
+    var ping = null
+    var pong = null
+    ping = function(k)
+        shared["n"] += 1
+        if k > 0 then
+            return pong(k - 1)
+        end
+        return shared["n"]
+    end
+    pong = function(k)
+        shared["n"] += 1
+        return ping(k)
+    end
+    return ping(4)
+end
+assert(mutual() == 9, "mutually recursive closures sharing a table")
+collect_garbage()
+
 print("gc tests passed")

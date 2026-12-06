@@ -1800,7 +1800,8 @@ under the normal, ASan, and TSan builds (394 unit cases each).
    Until an exception-safe variant exists (sketch: a pending-write-back journal on
    the Isolate that the error-landing path replays), stores to module/upvalue-held
    containers pay a copy-on-write clone. Golden disasm corpus regenerated
-   (`arrays.dis`, `slices.dis`).
+   (`arrays.dis`, `slices.dis`). *Superseded by item 37 (2026-12-06): these
+   stores are made in place again, by a route that empties no binding.*
 
 6. **`Runtime::do_file` + `get_script_path()` (E1).** `do_file(path)` runs a script
    file with its identity attached: `import` resolves in the script's own directory
@@ -2532,6 +2533,8 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
     exception-safe alternative to `emit_index_unshare`, which stays disabled. If
     nested stores ever show up in a profile, the fix is the pending-write-back
     journal that would also re-enable that fast path, not a special case here.
+    *Superseded by item 37 (2026-12-06): a nested store no longer copies any level
+    when the path is the only owner.*
     **Two forms became compile errors** instead of silent no-ops, because no
     write-back can exist for them: a multi-dimensional index as the *object* of an
     assignment (`m[1,2][1] = v` — a NumArray element is a number, not a container)
@@ -2590,3 +2593,170 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
     `{`), a `to_json`/`from_json` round trip, a malformed document raising a
     catchable error and leaving the session usable, and a valid *script* being
     rejected because nothing is executed. Suite: 418 cases green.
+
+37. **Stores through a binding are made in place again: `Opcode::INPLACE` (2026-12-06).**
+    Items 5 and 35 left every element or field store whose object is not a plain local
+    paying a full copy of the container: the read that loads the object (`GETMODULE`,
+    `GETUPVAL`, `DEREF`, `GETINDEX`, `GETFIELD`) shares it with the slot it came from, so
+    the store detaches. A loop filling a module-level `Table`, a captured `List`, a field
+    or a nested container one element at a time was O(n²) — 4.6 s for 20 000 keys, and
+    `bench/scripts/maps.phon` no longer finished. That is how scripts are normally
+    written, so it could not ship.
+    **Not the journal.** Both items proposed re-enabling `emit_index_unshare` (empty the
+    binding so the register is the only owner) behind a journal of pending write-backs
+    that the unwinder replays. That keeps the hazard and adds machinery to contain it: the
+    binding really is empty for a while, so every path out of the store — a raise, a
+    setter running script, a nested frame — has to be shown to restore it, and the journal
+    needs a frame discipline of its own. The approach taken empties nothing, so there is
+    nothing to restore.
+    **What it does.** The lowering is unchanged except for one instruction: `INPLACE A B`
+    is emitted immediately before a store whose object came through a write-back chain
+    (`emit_inplace`, at the four store sites and the field store), where B is the number
+    of write-back instructions that follow the store and A the first dead register. At
+    run time the handler reads the chain *from those write-back instructions* — they
+    already name, for every level, the register holding it and the slot it goes back to —
+    and checks each level: its home (module slot, upvalue slot, referent, list or table
+    element, field slot) must still hold the very cell its register holds, and that cell
+    must have exactly those two owners. When every level passes, the copy the ordinary
+    sequence would make cannot be told apart from mutating the original: no one else can
+    see the original, and the write-backs would install the copy in the homes it replaced.
+    So the registers release their references, the store runs on the innermost home —
+    now the sole owner — and `ip` skips the write-backs. When any level fails, INPLACE
+    does nothing and the ordinary store and write-backs run as before.
+    The stores themselves were factored out of the dispatch switch into `store_index`,
+    `store_indices`, `store_slice` and `store_field`, which take the slot to mutate, so
+    the ordinary opcodes and INPLACE share one implementation.
+    **Value semantics are preserved by construction**: a real second owner — an alias
+    taken before the loop, or by the assigned value's own expression after the path was
+    read — makes the count three, and the ordinary copy-on-write sequence runs. A level
+    that is a `ref class` instance has identity: it is meant to be shared, so neither it
+    nor the levels outside it need a single owner, only homes that still hold what was
+    read. This also removes a copy item 35 did not mention: `objs[i].n = v` on a list of
+    ref objects copied the *list* on every store, to write the same pointer back.
+    Storing a path's root into itself (`o.items[1] = o`, `o` a local) is excluded
+    explicitly, since the root register and the value register are then the same and the
+    count does not show it; it stores a copy, as before.
+    **Accessors still run.** A field with a getter or setter is not a slot: a level
+    reached through one fails the check, and a store whose own target has a setter is not
+    attempted, because the setter is script and could reach the path mid-store. Nothing
+    else runs script during a store (hashing and equality are native and `noexcept`).
+    **Leftover temporaries.** A register the compiler has freed keeps its value until it
+    is reused, and a stale copy of the container counts as an owner. `t[k] = t[k] + 1`
+    leaves one from its own right-hand side; a read in an earlier statement, or in a
+    caller, can leave one too, and whether it survives until the store depends on how
+    many registers the statements in between happen to use. So when a level fails only
+    because of an owner too many, the handler clears the registers known to be dead —
+    the current frame's from A up, and everything above the frame's window that an outer
+    frame still spans — and checks once more. This runs only on that failure, never on
+    the fast path. (Frames overlap: a callee's window starts inside its caller's. The
+    first version cleared "each suspended frame's registers above its callee's window",
+    which are live registers of deeper frames.)
+    **Exception safety**, the reason item 5 exists, now holds without qualification, and
+    one older hole is closed with it. No home is emptied before the store's operands are
+    validated, so a caught error finds every binding as it was. The ordinary `SETINDEX`
+    on a List took the list out of its register *before* the bounds check, so a failed
+    `xs[99] = 1` on a plain local left `xs` null after `catch` (a module binding was
+    protected only by the write-back being skipped). `store_index` now checks first.
+    **When the path is read** was left alone by this item and changed by the next one.
+    **Not changed either:** by-reference loops (item 34) keep their own write-back, still
+    lost on unwind; `ref` arguments naming an element are untouched.
+    Golden disassembly (`arrays.dis`, `slices.dis`) regenerated: one `INPLACE` before each
+    store through a module binding, nothing else moved.
+    Tests: `test_inplace_store.phon` (fills through every kind of path, aliases of every
+    level, failed stores on each binding kind including the plain local, accessors on the
+    path, self-stores, leftover temporaries); `test_vm.cpp` exposes a container's address
+    to the script and checks it is unchanged across a store through each kind of path,
+    and changed exactly once when an alias exists. `test_cow_binding.phon` and
+    `test_nested_write.phon` pass unchanged. Suite: 419 cases green, ASan + UBSan clean.
+
+38. **A store reads its container after the assigned value (2026-12-06).**
+    `t[k] = f()` read `t` first, evaluated `f()`, stored into what it had read and wrote
+    that back. For a module binding or an upvalue the read is a copy of the binding, so
+    anything `f` stored into `t` in the meantime was overwritten by the write-back, with
+    no error. A memo table filled by a recursive function —
+    `memo[n] = fib(n - 1) + fib(n - 2)` — ended up holding one entry, and the function
+    quietly ran in exponential time (`fib(20)`: 21 891 calls instead of 39). A plain
+    local did not lose anything, because its register is the storage and is read at the
+    store; so the same statement meant two different things depending on where the
+    variable was declared. Nested targets lost the inner stores for a local too
+    (`xs[i][j] = f()` read `xs[i]` early). Nothing in design.md asks for this: it was a
+    consequence of how the write-back idiom was lowered, not a decision.
+    **The order now**, for every assignment to an element or a field, is: evaluate what
+    the target evaluates, left to right (a root that is an expression, then each index
+    on the path, then the final index or slice bounds); evaluate the value; read the
+    path; store; write back. Nothing can run between the read and the write-back, so
+    there is no snapshot left to go stale. `load_object_for_write` is split accordingly
+    into `prepare_path`, which evaluates the keys into registers of their own and
+    reserves one register per level, and `read_path`, which emits the reads and builds
+    the write-back chain (`WritePath` in `compile/lower.cpp`). The by-reference loop and
+    `ref` arguments still call the two back to back.
+    **Compound assignment** has to read the element before the value (`t[k] += f()` adds
+    to what `t[k]` held when the statement started), so it reads the path, fetches the
+    element, clears the path's registers, evaluates the value, and reads the path again
+    for the store. The stores `f` made to other elements are kept; a store it made to
+    the same element is replaced, exactly as for a local. When the value is a literal or
+    a variable — it cannot run code — the single read serves both and nothing extra is
+    emitted, which covers `counts[k] += 1`.
+    **What a script can observe besides the fix:**
+    - A path that does not exist (`t["missing"][1] = f()`, an out-of-range row) used to
+      raise before `f()` was called; it now raises after. The container is unchanged
+      either way.
+    - A getter on the path (`obj.prop[i] = f()`) now runs after `f()`, not before.
+    - A value that rebinds the variable (`t[k] = g()` with `g` assigning `t`) now stores
+      into the new container instead of resurrecting the old one over it.
+    Index expressions are unaffected: they are still evaluated once, before the value, in
+    source order.
+    **It also removes a copy.** The caller no longer holds the container in a register
+    while the value is evaluated, so a callee storing into the same container finds a
+    single owner and item 37's in-place path applies to it. A recursive fill is linear.
+    Golden disassembly (`arrays.dis`, `slices.dis`) regenerated: each store through a
+    module binding now reads `GETMODULE` after its operands, immediately before
+    `INPLACE`; nothing else moved.
+    Tests: `test_inplace_store.phon`, section "the container is read after the assigned
+    value" (memoized recursion at module scope, a captured table stored into by a closure
+    and by its value, stores at every depth made while the value is evaluated, rebinding
+    through a module variable and through a closure, compound assignment, evaluation
+    order of the target, a missing path). `test_vm.cpp` checks a recursive fill makes no
+    copy. `test_cow_binding.phon` and `test_nested_write.phon` pass unchanged. Suite: 419
+    cases green, ASan + UBSan clean.
+
+39. **The cycle collector frees a pass's garbage at the end of the pass (2026-12-06).**
+    `collect_white` freed each condemned cell as soon as it had walked its children.
+    That is how Bacon & Rajan write CollectWhite, and it is only sound if garbage is a
+    tree. It is a graph: a condemned cell can be reached a second time in the same pass,
+    and the second visit decides what to do by reading the cell's color — from memory
+    that had just been freed. Two ways to get there, both ordinary:
+    - *a cell with two condemned parents* (two closures of a cycle capturing the same
+      variable; two nodes of a cycle pointing at a third);
+    - *a candidate root that is also a child of another root's subgraph* — the collector
+      walks it once as a root and once as a child, in whichever order the buffer has
+      them.
+    The smallest script is a local function that calls itself and also captures a
+    container: the closure and the box holding it form the cycle, and the container was
+    buffered as a candidate when the frame's register let go of it.
+    While the freed header still reads BLACK the second visit returns and nothing shows.
+    Once the allocator has written its own bookkeeping over it, the color is whatever
+    those bits spell, and the collector acts on it. Observed: a Release build of the unit
+    tests segfaulted at Isolate teardown, and ASan reports the read itself
+    (heap-use-after-free in `collect_white`). Which wrong branch the Release build took
+    was not traced. It was found because a test for item 38 happened to use a recursive
+    closure; it is unrelated to stores, and the engine at `cb33cce`, before items 37 and
+    38, fails the same way on a script that stores nothing.
+    **The fix** is the usual one: `collect_white` paints the cell BLACK, walks its
+    children and *records* it; `CycleCollector::collect` frees everything recorded once
+    the last root has been walked, in the order recorded (children first, as before),
+    still bypassing finalizers and using the shallow `gc_free` hook. A second visit now
+    finds a BLACK cell with a live header and stops. The list is reached through a
+    thread-local pointer because `Class::trace` takes a plain function pointer; it is
+    saved and restored around the phase, so a nested `collect` would be harmless,
+    though nothing triggers one today. The cost is one pointer per freed cell for the
+    duration of the pass.
+    Not changed: a GREEN child's finalizer still runs during the walk, as before.
+    Tests: `test_cycle_collector.cpp` gains three cases — a node shared by two garbage
+    parents, and a garbage candidate reachable from another candidate, in each buffer
+    order; `test_gc.phon` gains the recursive local function and two mutually recursive
+    closures sharing a table. The node counts are right with or without the fix, so it
+    is the ASan build that guards this: with the old `collect_white` it fails on the
+    first of the three. `test_inplace_store.phon` gets back the recursive-closure memo
+    case that item 38's first draft had to drop. Suite: 422 cases green, ASan + UBSan
+    clean.

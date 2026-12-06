@@ -70,6 +70,9 @@ public:
 
 	Value to_value() const noexcept { return Value::make_cell(m_impl.cell()); }
 	static Table from_value(Value v) noexcept;
+	// Take over a Table value's existing reference without retaining (see List::adopt):
+	// the caller has already removed it from its prior owner.
+	static Table adopt(Value v) noexcept;
 	TableCell *cell() const noexcept { return m_impl.get(); }
 
 private:

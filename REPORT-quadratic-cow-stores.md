@@ -1,9 +1,23 @@
 # Element stores into a shared container are O(n) each
 
-**Status: open. Investigated 2026-07-27, not fixed.** Everything below was measured or read
-against the working tree at that date, not recalled. Orthogonal to the query-parallelization
-work it was found during — nothing in that work depends on this, and fixing this does not
-touch it.
+**Status: fixed 2026-12-06.** Every path in the table below is now linear and as fast as a
+plain local (a 20 000-key `Table` behind a module binding: 4.6 s → 8 ms; `maps` runs in
+about 145 ms). The fix is not the journal sketched further down: a new opcode, `INPLACE`,
+checks at run time that the path a store goes through is the container's only owner and
+then stores in place, so no binding is ever emptied and there is nothing to restore when a
+store raises. The full account is `phon/engine/DEVIATIONS.md` item 37; the numbers are in
+`phon/engine/bench/BASELINE.md`. What follows is the original investigation, kept as
+written — its line references and "the VM already does what it can" predate the fix.
+
+One thing found on the way was fixed the same day (item 38): a store whose assigned value
+itself stores into the same module- or upvalue-held container (`memo[n] = f(n - 1)`, with
+`f` writing to `memo`) used to lose the inner stores, because the container was read before
+the value was evaluated. It is now read after.
+
+*Original status: open. Investigated 2026-07-27, not fixed.* Everything below was measured
+or read against the working tree at that date, not recalled. Orthogonal to the
+query-parallelization work it was found during — nothing in that work depends on this, and
+fixing this does not touch it.
 
 ---
 

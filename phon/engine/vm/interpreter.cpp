@@ -617,6 +617,472 @@ Value run(Isolate &iso)
 			}
 	};
 
+	// --- Stores ---------------------------------------------------------------------
+	// Each store mutates the aggregate held in `*tgt`: the object register for an
+	// ordinary store, or the slot the aggregate lives in (a binding, a container
+	// element, a field) once INPLACE has shown that slot to be its only owner. A shared
+	// aggregate detaches (copy-on-write) and the copy replaces `*tgt`. A store either
+	// completes or raises with `*tgt` unchanged: everything that can fail is checked
+	// before the value is taken out of the slot, so a caught error never leaves a
+	// variable emptied.
+
+	// Write `val` through the box of a reference-valued element or field: the shared
+	// mutable identity is updated and its container is not detached (references.md §7).
+	auto store_through_box = [](Value ref, Value val) {
+		UpvalueCell *box = reference_box(ref);
+		retain_value(val);
+		release_value(*box->slot);
+		*box->slot = val;
+	};
+
+	// (*tgt)[idx] = val
+	auto store_index = [&](Value *tgt, Value idx, Value val) {
+		Value obj = *tgt;
+		if (is_list(obj))
+		{
+			if (!idx.is_int())
+				iso.raise(String("[Index error] List index must be an Integer"), cur_line());
+			auto *l = reinterpret_cast<ListCell *>(obj.as_cell());
+			int64_t i = idx.as_int();
+			int64_t k = i < 0 ? l->size + i : i - 1; // 1-based, negatives from end
+			if (k < 0 || k >= l->size)
+				iso.raise(String("[Index error] List index out of range"), cur_line());
+			if (l->data[k].is_reference())
+			{
+				store_through_box(l->data[k], val);
+				return;
+			}
+			*tgt = Value::make_null();
+			List lst = List::adopt(obj); // the slot's own reference, moved
+			lst.set(i, Variant(val));    // in range: cannot raise
+			reg_copy(tgt, 0, lst.to_value());
+		}
+		else if (is_table(obj))
+		{
+			auto *tc = reinterpret_cast<TableCell *>(obj.as_cell());
+			auto it = tc->table.find(idx);
+			if (it != tc->table.end() && it->second.is_reference())
+			{
+				store_through_box(it->second, val);
+				return;
+			}
+			*tgt = Value::make_null();
+			Table t = Table::adopt(obj); // the slot's own reference, moved
+			t.set(Variant(idx), Variant(val));
+			reg_copy(tgt, 0, t.to_value());
+		}
+		else if (is_array(obj))
+		{
+			// Write one element (rank 1, single scalar index). Copy-on-write: detach to
+			// a private contiguous buffer, then store; the offset is recomputed on the
+			// detached view since detach may compact/relocate the buffer.
+			if (!val.is_number())
+				iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
+			double x = val.to_double();
+			auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
+			(void) array_index_offset(iso, cur_line(), arr0, &idx, 1); // validate pre-detach
+			*tgt = Value::make_null();
+			NumArray arr = NumArray::adopt(obj);
+			arr.detach();
+			intptr_t off = array_index_offset(iso, cur_line(), arr.cell(), &idx, 1);
+			arr.cell()->buf->data[off] = x;
+			reg_copy(tgt, 0, arr.to_value());
+		}
+		else
+			iso.raise(String("[Type error] value does not support indexed assignment"), cur_line());
+	};
+
+	// (*tgt)[ idx[0 .. nidx) ] = val — a scalar NumArray element.
+	auto store_indices = [&](Value *tgt, const Value *idx, int nidx, Value val) {
+		Value obj = *tgt;
+		if (!is_array(obj))
+			iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
+			          cur_line());
+		if (!val.is_number())
+			iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
+		double x = val.to_double();
+		auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
+		(void) array_index_offset(iso, cur_line(), arr0, idx, nidx); // validate pre-detach
+		*tgt = Value::make_null();
+		NumArray arr = NumArray::adopt(obj);
+		arr.detach();
+		intptr_t off = array_index_offset(iso, cur_line(), arr.cell(), idx, nidx);
+		arr.cell()->buf->data[off] = x;
+		reg_copy(tgt, 0, arr.to_value());
+	};
+
+	// (*tgt)[ slice(parts[0], parts[1], parts[2]) ] = val
+	auto store_slice = [&](Value *tgt, const Value *parts, Value val) {
+		Value obj = *tgt;
+		if (is_string(obj))
+			iso.raise(String("[Type error] a String slice is read-only"), cur_line());
+		if (is_array(obj))
+		{
+			// 1-D NumArray slice assignment: element-wise from a same-length 1-D NumArray rhs,
+			// or a scalar broadcast (mirrors the List slice-assign rule). CoW-detached.
+			auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
+			if (arr0->rank != 1)
+				iso.raise(String("[Index error] slice assignment requires a 1-D Array"), cur_line());
+			SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr0->dim[0]);
+			int64_t count = 0;
+			for_each_slice_pos(s, arr0->dim[0], [&](int64_t) { ++count; });
+			bool rhs_array = is_array(val);
+			const ArrayCell *rc = rhs_array ? reinterpret_cast<const ArrayCell *>(val.as_cell())
+			                                : nullptr;
+			double scalar = 0;
+			if (rhs_array)
+			{
+				if (rc->rank != 1 || rc->dim[0] != count)
+					iso.raise(String("[Index error] slice-assignment length mismatch"), cur_line());
+			}
+			else if (val.is_number())
+				scalar = val.to_double();
+			else
+				iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
+			*tgt = Value::make_null();
+			NumArray arr = NumArray::adopt(obj);
+			arr.detach();
+			ArrayCell *v = arr.cell();
+			int64_t j = 0;
+			for_each_slice_pos(s, v->dim[0], [&](int64_t z) {
+				double x = rhs_array ? rc->buf->data[rc->offset + j * rc->stride[0]] : scalar;
+				v->buf->data[v->offset + z * v->stride[0]] = x;
+				++j;
+			});
+			reg_copy(tgt, 0, arr.to_value());
+			return;
+		}
+		if (!is_list(obj))
+			iso.raise(String("[Type error] value does not support sliced assignment"), cur_line());
+		int64_t n = reinterpret_cast<ListCell *>(obj.as_cell())->size;
+		SliceSpec s = slice_spec(parts[0], parts[1], parts[2], n);
+		// Pass 1: validate every position and count the selected slots.
+		int64_t count = 0;
+		for_each_slice_pos(s, n, [&](int64_t) { ++count; });
+		// The right-hand side is either a same-length List (element-wise replace) or a
+		// scalar broadcast to every selected position (owner decision, DEVIATIONS M6).
+		bool rhs_list = is_list(val);
+		ListCell *rl = rhs_list ? reinterpret_cast<ListCell *>(val.as_cell()) : nullptr;
+		if (rhs_list && rl->size != count)
+			iso.raise(String("[Index error] slice-assignment length mismatch"), cur_line());
+		// Detach once (CoW), then write in place. Reference-valued targets write through
+		// their box (the shared mutable identity), mirroring store_index (§7).
+		*tgt = Value::make_null();
+		List lst = List::adopt(obj); // the slot's own reference, moved
+		Value *slots = lst.writable_slots();
+		int64_t j = 0;
+		for_each_slice_pos(s, n, [&](int64_t k) {
+			Value nv = rhs_list ? deref(rl->data[j]) : val;
+			if (slots[k].is_reference())
+				store_through_box(slots[k], nv);
+			else
+			{
+				retain_value(nv);
+				release_value(slots[k]);
+				slots[k] = nv;
+			}
+			++j;
+		});
+		reg_copy(tgt, 0, lst.to_value());
+	};
+
+	// (*tgt).fname = val. The routed form goes through accessors; the raw form (used
+	// inside a field's own accessor) reaches the slot directly.
+	auto store_field = [&](Value *tgt, Symbol fname, Value val, bool raw) {
+		Value target = *tgt;
+		if (!is_instance(target))
+		{
+			// Foreign-class fields (add_field<T>) are read-only: a known field
+			// raises the accessor read-only error, an unknown one the name error.
+			if (target.is_cell() && (get_class(class_of(target))->flags & CLASS_FOREIGN))
+			{
+				Class *fc = get_class(class_of(target));
+				if (find_foreign_field(fc, fname))
+					iso.raise(String("[Name error] field '") +
+					              String(symbol_name(fname)).view() + "' of '" +
+					              String(fc->name).view() + "' is read-only",
+					          cur_line());
+				iso.raise(String("[Name error] '") + String(fc->name).view() +
+				              "' has no field '" + String(symbol_name(fname)).view() + "'",
+				          cur_line());
+			}
+			if (is_table(target))
+			{
+				// Table dot-sugar (roadmap E2): t.name = v sets the string key "name".
+				// Mirrors store_index on a Table — a reference value is written through
+				// its box (no detach), otherwise the CoW table detaches if shared and
+				// the (possibly new) table replaces *tgt.
+				String kname(symbol_name(fname));
+				Variant key(kname.to_value());
+				auto *tc = reinterpret_cast<TableCell *>(target.as_cell());
+				auto it = tc->table.find(key.value());
+				if (it != tc->table.end() && it->second.is_reference())
+				{
+					store_through_box(it->second, val);
+					return;
+				}
+				*tgt = Value::make_null();
+				Table t = Table::adopt(target); // the slot's own reference, moved
+				t.set(key, Variant(val));
+				reg_copy(tgt, 0, t.to_value());
+				return;
+			}
+			iso.raise(String("[Type error] value has no fields"), cur_line());
+		}
+		Cell *obj = target.as_cell();
+		Class *c = get_class(obj->class_id());
+		int32_t slot = field_slot(c, fname);
+		if (slot < 0)
+			iso.raise(String("[Name error] '") + String(c->name).view() +
+			              "' has no field '" + String(symbol_name(fname)).view() + "'",
+			          cur_line());
+		const FieldInfo *fi = field_at(c, slot);
+		if (!raw && fi->is_private)
+			iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
+			              "' of '" + String(c->name).view() + "' is private",
+			          cur_line());
+		if (!raw && fi->setter)
+		{
+			// Route through the setter, which returns the (mutated, possibly
+			// detached) instance so the caller writes it back to its binding.
+			Value args2[2] = {target, val};
+			Value r = vm_call(iso, Value::make_cell(fi->setter), args2, 2);
+			reg_move(tgt, 0, r);
+			return;
+		}
+		if (!raw && fi->getter)
+			iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
+			              "' of '" + String(c->name).view() + "' is read-only",
+			          cur_line());
+		// If the field is a reference, write through its box (the shared mutable
+		// identity); the instance is not detached (design/references.md §7).
+		if (instance_fields(obj)[slot].is_reference())
+		{
+			store_through_box(instance_fields(obj)[slot], val);
+			return;
+		}
+		// Raw slot store: a shared value class detaches a private copy first (the
+		// detached cell replaces *tgt); a ref class mutates in place.
+		if (c->is_value() && obj->refcount() > 1)
+		{
+			Cell *copy = instance_clone(obj); // rc==1
+			release(obj);                      // drop this slot's share
+			*tgt = Value::make_cell(copy);
+			obj = copy;
+		}
+		Value *f = instance_fields(obj);
+		retain_value(val);
+		release_value(f[slot]);
+		f[slot] = val;
+	};
+
+	// --- INPLACE: storing through a write-back chain without copying it -----------------
+	//
+	// A store whose object is not a plain local is compiled as: read each level of the
+	// path into its own register (GETMODULE, GETINDEX, …), store into the last one, then
+	// write every level back where it came from. Each read shares its value with the slot
+	// it was read from, so each store on the way detaches a full copy — a loop filling a
+	// module-level Table one key at a time copied the Table at every key.
+	//
+	// INPLACE precedes such a store and examines the path first. Every level has a *home*
+	// (the binding, element or field it was read from) and a register. If each home still
+	// holds the very cell its register holds, and that cell has no owner besides those two,
+	// then the copy the ordinary sequence would make could not be told apart from mutating
+	// the original: nothing else can see it, and the write-backs would install it in the
+	// homes it replaced. So the registers give up their references, the store runs
+	// directly on the innermost home — its sole owner now — and the write-backs are
+	// skipped. Otherwise nothing is touched and the ordinary sequence that follows runs.
+	//
+	// This is why no restore is needed when the store raises: no home is ever emptied, so
+	// a caught error finds every binding as it was. The registers that were given up are
+	// temporaries of the assignment, dead once it ends either way.
+
+	// The class of the value has reference semantics: its aliases are meant to observe a
+	// mutation, so neither it nor anything it is reached through needs a single owner.
+	auto has_identity = [](Value v) {
+		return is_instance(v) && !get_class(class_of(v))->is_value();
+	};
+
+	// Drop the stale references of registers nothing will read again: the current frame's
+	// from `first_dead` up, and everything above this frame's window that a suspended
+	// frame still counts among its own registers (frames overlap: a callee's window
+	// starts inside its caller's, so whatever lies above the innermost one is out of use
+	// by all of them). A register freed by the compiler keeps its last value until it is
+	// reused, and a leftover copy of a container is indistinguishable from a real alias.
+	auto drop_dead_registers = [&](int first_dead) {
+		Value *hi = base + proto->num_regs;
+		for (const CallFrame &f : iso.frames)
+			if (f.base + f.cl->proto->num_regs > hi)
+				hi = f.base + f.cl->proto->num_regs;
+		for (Value *p = base + first_dead; p < hi; ++p)
+			if (p->owns_cell())
+			{
+				Value dead = *p;
+				*p = Value::make_null();
+				release_value(dead);
+			}
+	};
+
+	// `st` is the store INPLACE precedes and `wb` its `nwb` write-backs, innermost level
+	// first. Returns the innermost home, with the chain's registers released, when the
+	// store may run there; nullptr (and no change) when the ordinary sequence must run.
+	auto inplace_home = [&](const Instruction *st, const Instruction *wb, int nwb,
+	                        int first_dead) -> Value * {
+		const Instruction s = *st;
+		const Value stored = base[op_c(s)];
+		// A routed setter is script: it could reach the path while the store is under way.
+		if (op_of(s) == Opcode::SETFIELD && is_instance(base[op_a(s)]))
+		{
+			Class *c = get_class(class_of(base[op_a(s)]));
+			int32_t slot = field_slot(c, base[op_b(s)].as_symbol());
+			if (slot >= 0 && field_at(c, slot)->setter)
+				return nullptr;
+		}
+		// The slot a container keeps the value for `key` in, or nullptr.
+		auto element_home = [&](Value cont, Value key) -> Value * {
+			if (is_list(cont))
+			{
+				if (!key.is_int())
+					return nullptr;
+				auto *l = reinterpret_cast<ListCell *>(cont.as_cell());
+				int64_t i = key.as_int();
+				int64_t k = i < 0 ? l->size + i : i - 1;
+				return (k < 0 || k >= l->size) ? nullptr : &l->data[k];
+			}
+			if (is_table(cont))
+			{
+				auto *tc = reinterpret_cast<TableCell *>(cont.as_cell());
+				auto it = tc->table.find(key);
+				return it == tc->table.end() ? nullptr : &it->second;
+			}
+			return nullptr;
+		};
+		// The slot an object keeps the field `name` in, or nullptr when the field is
+		// not a plain slot (an accessor stands between it and its value).
+		auto field_home = [&](Value cont, Symbol name, bool raw) -> Value * {
+			if (is_instance(cont))
+			{
+				Class *c = get_class(class_of(cont));
+				int32_t slot = field_slot(c, name);
+				if (slot < 0)
+					return nullptr;
+				const FieldInfo *fi = field_at(c, slot);
+				if (!raw && (fi->getter || fi->setter || fi->is_private))
+					return nullptr;
+				return &instance_fields(cont.as_cell())[slot];
+			}
+			if (is_table(cont)) // dot sugar: t.name is t["name"]
+			{
+				String kname(symbol_name(name));
+				return element_home(cont, kname.to_value());
+			}
+			return nullptr;
+		};
+
+		for (bool retried = false;; retried = true)
+		{
+			Value *innermost = nullptr;
+			bool ok = true;
+			bool stale = false;       // failed only because of an owner too many
+			bool need_unique = true;  // until a level with reference identity is crossed
+			for (int i = 0; i < nwb && ok; ++i)
+			{
+				const Instruction w = wb[i];
+				int src = 0;
+				Value *home = nullptr;
+				Value cont = Value::make_null(); // the container, for an element or a field
+				bool has_cont = false;
+				switch (op_of(w))
+				{
+				case Opcode::SETMODULE:
+					src = op_a(w);
+					home = reinterpret_cast<Value *>(&iso.module_slots[op_bx(w)]);
+					if (home->is_reference()) // the binding was passed by `ref`
+						home = reference_box(*home)->slot;
+					break;
+				case Opcode::SETUPVAL:
+					src = op_a(w);
+					home = cl->upvals[op_b(w)]->slot;
+					break;
+				case Opcode::SETREF:
+					src = op_b(w);
+					if (base[op_a(w)].is_reference())
+						home = reference_box(base[op_a(w)])->slot;
+					break;
+				case Opcode::SETINDEX:
+					src = op_c(w);
+					cont = base[op_a(w)];
+					has_cont = true;
+					home = element_home(cont, base[op_b(w)]);
+					break;
+				case Opcode::SETFIELD:
+				case Opcode::SETFIELDRAW:
+					src = op_c(w);
+					cont = base[op_a(w)];
+					has_cont = true;
+					home = field_home(cont, base[op_b(w)].as_symbol(),
+					                  op_of(w) == Opcode::SETFIELDRAW);
+					break;
+				default:
+					break;
+				}
+				const Value x = base[src];
+				// The home must still hold what was read from it (the value expression
+				// may have rebound it since), and that must be a heap value.
+				if (!home || !x.is_cell() || home->bits() != x.bits())
+				{
+					ok = false;
+					break;
+				}
+				if (has_identity(x))
+					need_unique = false; // this level and every one outside it
+				else if (need_unique)
+				{
+					// Exactly the home and the register; a frozen cell may be visible
+					// to another thread whatever its count says.
+					const Cell *xc = x.as_cell();
+					if (xc->refcount() != 2 || xc->is_frozen())
+					{
+						ok = false;
+						stale = xc->refcount() > 2;
+						break;
+					}
+				}
+				// The outermost level of a path rooted in a local (or a temporary) has no
+				// write-back of its own: the root register is that container's storage,
+				// and must be its only owner. Storing the root into itself would close
+				// a cycle a copy would not.
+				if (i == nwb - 1 && has_cont && need_unique && !has_identity(cont))
+				{
+					if (cont.bits() == stored.bits() || cont.as_cell()->is_frozen())
+						ok = false;
+					else if (cont.as_cell()->refcount() != 1)
+					{
+						ok = false;
+						stale = true;
+					}
+				}
+				if (i == 0)
+					innermost = home;
+			}
+			if (ok)
+			{
+				for (int i = 0; i < nwb; ++i)
+				{
+					const Instruction w = wb[i];
+					Opcode o = op_of(w);
+					int src = (o == Opcode::SETMODULE || o == Opcode::SETUPVAL) ? op_a(w)
+					          : (o == Opcode::SETREF) ? op_b(w) : op_c(w);
+					reg_move(base, src, Value::make_null());
+				}
+				return innermost;
+			}
+			if (!stale || retried)
+				return nullptr;
+			drop_dead_registers(first_dead);
+		}
+	};
+
 	// Land an in-flight error on the innermost handler belonging to this run: unwind
 	// the frames above the try, rebind the dispatch state, and bind the error into the
 	// handler's register. Returns false when no handler of this run applies (the
@@ -1683,109 +2149,10 @@ Value run(Isolate &iso)
 
 		case Opcode::SETFIELD:
 		case Opcode::SETFIELDRAW:
-		{
-			// R[A].field(R[B]) = R[C]. GETFIELD/SETFIELD route through accessors; the
-			// RAW variants (used inside a field's own accessor) reach the slot directly.
-			if (!is_instance(base[a]))
-			{
-				// Foreign-class fields (add_field<T>) are read-only: a known field
-				// raises the accessor read-only error, an unknown one the name error.
-				if (base[a].is_cell() && (get_class(class_of(base[a]))->flags & CLASS_FOREIGN))
-				{
-					Class *fc = get_class(class_of(base[a]));
-					Symbol fn = base[op_b(ins)].as_symbol();
-					if (find_foreign_field(fc, fn))
-						iso.raise(String("[Name error] field '") +
-						              String(symbol_name(fn)).view() + "' of '" +
-						              String(fc->name).view() + "' is read-only",
-						          cur_line());
-					iso.raise(String("[Name error] '") + String(fc->name).view() +
-					              "' has no field '" + String(symbol_name(fn)).view() + "'",
-					          cur_line());
-				}
-				if (is_table(base[a]))
-				{
-					// Table dot-sugar (roadmap E2): t.name = v sets the string key "name".
-					// Mirrors SETINDEX on a Table — a reference value is written through
-					// its box (no detach), otherwise the CoW table detaches if shared and
-					// the (possibly new) table is written back to R[A].
-					Symbol fn = base[op_b(ins)].as_symbol();
-					String kname(symbol_name(fn));
-					Variant key(kname.to_value());
-					Value tobj = base[a];
-					auto *tc = reinterpret_cast<TableCell *>(tobj.as_cell());
-					auto it = tc->table.find(key.value());
-					if (it != tc->table.end() && it->second.is_reference())
-					{
-						UpvalueCell *box = reference_box(it->second);
-						Value v = base[op_c(ins)];
-						retain_value(v);
-						release_value(*box->slot);
-						*box->slot = v;
-						break;
-					}
-					base[a] = Value::make_null();
-					Table t = Table::from_value(tobj);
-					release(tobj.as_cell());
-					t.set(key, Variant(base[op_c(ins)]));
-					reg_copy(base, a, t.to_value());
-					break;
-				}
-				iso.raise(String("[Type error] value has no fields"), cur_line());
-			}
-			Symbol fname = base[op_b(ins)].as_symbol();
-			Cell *obj = base[a].as_cell();
-			Class *c = get_class(obj->class_id());
-			int32_t slot = field_slot(c, fname);
-			if (slot < 0)
-				iso.raise(String("[Name error] '") + String(c->name).view() +
-				              "' has no field '" + String(symbol_name(fname)).view() + "'",
-				          cur_line());
-			const FieldInfo *fi = field_at(c, slot);
-			if (op == Opcode::SETFIELD && fi->is_private)
-				iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
-				              "' of '" + String(c->name).view() + "' is private",
-				          cur_line());
-			if (op == Opcode::SETFIELD && fi->setter)
-			{
-				// Route through the setter, which returns the (mutated, possibly
-				// detached) instance so the caller writes it back to its binding.
-				Value args2[2] = {base[a], base[op_c(ins)]};
-				Value r = vm_call(iso, Value::make_cell(fi->setter), args2, 2);
-				reg_move(base, a, r);
-				break;
-			}
-			if (op == Opcode::SETFIELD && fi->getter)
-				iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
-				              "' of '" + String(c->name).view() + "' is read-only",
-				          cur_line());
-			// If the field is a reference, write through its box (the shared mutable
-			// identity); the instance is not detached (design/references.md §7).
-			if (instance_fields(obj)[slot].is_reference())
-			{
-				UpvalueCell *box = reference_box(instance_fields(obj)[slot]);
-				Value v = base[op_c(ins)];
-				retain_value(v);
-				release_value(*box->slot);
-				*box->slot = v;
-				break;
-			}
-			// Raw slot store: a shared value class detaches a private copy first (the
-			// detached cell is left in R[A] for write-back); a ref class mutates in place.
-			if (c->is_value() && obj->refcount() > 1)
-			{
-				Cell *copy = instance_clone(obj); // rc==1
-				release(obj);                      // drop this register's share
-				base[a] = Value::make_cell(copy);
-				obj = copy;
-			}
-			Value *f = instance_fields(obj);
-			Value v = base[op_c(ins)];
-			retain_value(v);
-			release_value(f[slot]);
-			f[slot] = v;
+			// R[A].field(R[B]) = R[C]
+			store_field(&base[a], base[op_b(ins)].as_symbol(), base[op_c(ins)],
+			            op == Opcode::SETFIELDRAW);
 			break;
-		}
 
 		case Opcode::NEWLIST:
 		{
@@ -1933,96 +2300,13 @@ Value run(Isolate &iso)
 			break;
 		}
 		case Opcode::SETINDEX:
-		{
-			Value obj = base[a], idx = base[op_b(ins)], val = base[op_c(ins)];
-			if (is_list(obj))
-			{
-				if (!idx.is_int())
-					iso.raise(String("[Index error] List index must be an Integer"), cur_line());
-				// If the target element is a reference, write through its box (the shared
-				// mutable identity) — the list is not detached (design/references.md §7).
-				auto *l = reinterpret_cast<ListCell *>(obj.as_cell());
-				int64_t i = idx.as_int();
-				int64_t k = i < 0 ? l->size + i : i - 1;
-				if (k >= 0 && k < l->size && l->data[k].is_reference())
-				{
-					UpvalueCell *box = reference_box(l->data[k]);
-					retain_value(val);
-					release_value(*box->slot);
-					*box->slot = val;
-					break;
-				}
-				base[a] = Value::make_null();
-				List lst = List::from_value(obj);
-				release(obj.as_cell());
-				lst.set(idx.as_int(), Variant(val));
-				reg_copy(base, a, lst.to_value());
-			}
-			else if (is_table(obj))
-			{
-				// A reference value is written through its box (no detach), like a list
-				// element (design/references.md §7).
-				auto *tc = reinterpret_cast<TableCell *>(obj.as_cell());
-				auto it = tc->table.find(idx);
-				if (it != tc->table.end() && it->second.is_reference())
-				{
-					UpvalueCell *box = reference_box(it->second);
-					retain_value(val);
-					release_value(*box->slot);
-					*box->slot = val;
-					break;
-				}
-				base[a] = Value::make_null();
-				Table t = Table::from_value(obj);
-				release(obj.as_cell());
-				t.set(Variant(idx), Variant(val));
-				reg_copy(base, a, t.to_value());
-			}
-			else if (is_array(obj))
-			{
-				// Write one element (rank 1, single scalar index). Copy-on-write: detach to
-				// a private contiguous buffer, then store; the offset is recomputed on the
-				// detached view since detach may compact/relocate the buffer.
-				if (!val.is_number())
-					iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
-				double x = val.to_double();
-				auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
-				(void) array_index_offset(iso, cur_line(), arr0, &idx, 1); // validate pre-detach
-				base[a] = Value::make_null();
-				NumArray arr = NumArray::adopt(obj);
-				arr.detach();
-				intptr_t off = array_index_offset(iso, cur_line(), arr.cell(), &idx, 1);
-				arr.cell()->buf->data[off] = x;
-				reg_copy(base, a, arr.to_value());
-			}
-			else
-				iso.raise(String("[Type error] value does not support indexed assignment"), cur_line());
+			store_index(&base[a], base[op_b(ins)], base[op_c(ins)]);
 			break;
-		}
 		case Opcode::SETIDXN:
 		{
-			// R[A][ R[B .. B+rank) ] = R[C] — write a scalar NumArray element. The object at
-			// R[A] is an lvalue mutated in place (then written back to its binding by the
-			// lowerer); indices sit in their own block at R[B]; rank is in EXTRA_ARG.
-			int idxbase = op_b(ins);
-			Value val = base[op_c(ins)];
-			Instruction extra = *ip++; // EXTRA_ARG: rank
-			int nidx = static_cast<int>(op_ax(extra));
-			Value obj = base[a];
-			if (!is_array(obj))
-				iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
-				          cur_line());
-			if (!val.is_number())
-				iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
-			double x = val.to_double();
-			auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
-			(void) array_index_offset(iso, cur_line(), arr0, &base[idxbase], nidx); // validate
-			base[a] = Value::make_null();
-			NumArray arr = NumArray::adopt(obj);
-			arr.detach();
-			intptr_t off = array_index_offset(iso, cur_line(), arr.cell(), &base[idxbase], nidx);
-			arr.cell()->buf->data[off] = x;
-			reg_copy(base, a, arr.to_value());
+			// R[A][ R[B .. B+rank) ] = R[C]; the rank is in EXTRA_ARG.
+			Instruction extra = *ip++;
+			store_indices(&base[a], &base[op_b(ins)], static_cast<int>(op_ax(extra)), base[op_c(ins)]);
 			break;
 		}
 		case Opcode::GETSLICE:
@@ -2132,90 +2416,44 @@ Value run(Isolate &iso)
 			}
 			break;
 		}
-		case Opcode::SETSLICE:
+		case Opcode::INPLACE:
 		{
-			// R[A][ slice(R[B], R[B+1], R[B+2]) ] = R[C]
-			Value obj = base[a];
-			int bslice = op_b(ins);
-			Value val = base[op_c(ins)];
-			if (is_string(obj))
-				iso.raise(String("[Type error] a String slice is read-only"), cur_line());
-			if (is_array(obj))
-			{
-				// 1-D NumArray slice assignment: element-wise from a same-length 1-D NumArray rhs,
-				// or a scalar broadcast (mirrors the List slice-assign rule). CoW-detached.
-				auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
-				if (arr0->rank != 1)
-					iso.raise(String("[Index error] slice assignment requires a 1-D Array"), cur_line());
-				SliceSpec s = slice_spec(base[bslice], base[bslice + 1], base[bslice + 2], arr0->dim[0]);
-				int64_t count = 0;
-				for_each_slice_pos(s, arr0->dim[0], [&](int64_t) { ++count; });
-				bool rhs_array = is_array(val);
-				const ArrayCell *rc = rhs_array ? reinterpret_cast<const ArrayCell *>(val.as_cell())
-				                                : nullptr;
-				double scalar = 0;
-				if (rhs_array)
-				{
-					if (rc->rank != 1 || rc->dim[0] != count)
-						iso.raise(String("[Index error] slice-assignment length mismatch"), cur_line());
-				}
-				else if (val.is_number())
-					scalar = val.to_double();
-				else
-					iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
-				base[a] = Value::make_null();
-				NumArray arr = NumArray::adopt(obj);
-				arr.detach();
-				ArrayCell *v = arr.cell();
-				int64_t j = 0;
-				for_each_slice_pos(s, v->dim[0], [&](int64_t z) {
-					double x = rhs_array ? rc->buf->data[rc->offset + j * rc->stride[0]] : scalar;
-					v->buf->data[v->offset + z * v->stride[0]] = x;
-					++j;
-				});
-				reg_copy(base, a, arr.to_value());
+			// The store that follows, and the B write-backs after it, in one step when the
+			// path they cover is the aggregate's only owner (see inplace_home). R[A] and up
+			// are dead. When the path is shared this does nothing and they run as written.
+			const Instruction *st = ip;
+			const Instruction s = *st;
+			const Instruction *wb = st + (op_of(s) == Opcode::SETIDXN ? 2 : 1);
+			int nwb = op_b(ins);
+			Value *home = inplace_home(st, wb, nwb, a);
+			if (!home)
 				break;
+			switch (op_of(s))
+			{
+			case Opcode::SETINDEX:
+				store_index(home, base[op_b(s)], base[op_c(s)]);
+				break;
+			case Opcode::SETIDXN:
+				store_indices(home, &base[op_b(s)], static_cast<int>(op_ax(st[1])), base[op_c(s)]);
+				break;
+			case Opcode::SETSLICE:
+				store_slice(home, &base[op_b(s)], base[op_c(s)]);
+				break;
+			case Opcode::SETFIELD:
+			case Opcode::SETFIELDRAW:
+				store_field(home, base[op_b(s)].as_symbol(), base[op_c(s)],
+				            op_of(s) == Opcode::SETFIELDRAW);
+				break;
+			default:
+				PHON_UNREACHABLE_MSG("INPLACE before something that is not a store");
 			}
-			if (!is_list(obj))
-				iso.raise(String("[Type error] value does not support sliced assignment"), cur_line());
-			int64_t n = reinterpret_cast<ListCell *>(obj.as_cell())->size;
-			SliceSpec s = slice_spec(base[bslice], base[bslice + 1], base[bslice + 2], n);
-			// Pass 1: validate every position and count the selected slots.
-			int64_t count = 0;
-			for_each_slice_pos(s, n, [&](int64_t) { ++count; });
-			// The right-hand side is either a same-length List (element-wise replace) or a
-			// scalar broadcast to every selected position (owner decision, DEVIATIONS M6).
-			bool rhs_list = is_list(val);
-			ListCell *rl = rhs_list ? reinterpret_cast<ListCell *>(val.as_cell()) : nullptr;
-			if (rhs_list && rl->size != count)
-				iso.raise(String("[Index error] slice-assignment length mismatch"), cur_line());
-			// Detach once (CoW), then write in place. Reference-valued targets write through
-			// their box (the shared mutable identity), mirroring SETINDEX (§7).
-			base[a] = Value::make_null();
-			List lst = List::from_value(obj);
-			release(obj.as_cell());
-			Value *slots = lst.writable_slots();
-			int64_t j = 0;
-			for_each_slice_pos(s, n, [&](int64_t k) {
-				Value nv = rhs_list ? deref(rl->data[j]) : val;
-				if (slots[k].is_reference())
-				{
-					UpvalueCell *box = reference_box(slots[k]);
-					retain_value(nv);
-					release_value(*box->slot);
-					*box->slot = nv;
-				}
-				else
-				{
-					retain_value(nv);
-					release_value(slots[k]);
-					slots[k] = nv;
-				}
-				++j;
-			});
-			reg_copy(base, a, lst.to_value());
+			ip = wb + nwb;
 			break;
 		}
+		case Opcode::SETSLICE:
+			// R[A][ slice(R[B], R[B+1], R[B+2]) ] = R[C]
+			store_slice(&base[a], &base[op_b(ins)], base[op_c(ins)]);
+			break;
 		case Opcode::IS:
 		{
 			Class *c = class_denoted_by(base[op_c(ins)]);

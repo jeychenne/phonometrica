@@ -204,6 +204,12 @@ Table Table::from_value(Value v) noexcept
 	return Table(Handle<TableCell>(reinterpret_cast<TableCell *>(v.as_cell())));
 }
 
+Table Table::adopt(Value v) noexcept
+{
+	PHON_ASSERT(v.is_cell() && v.as_cell()->class_id() == CID_TABLE);
+	return Table(Handle<TableCell>::adopt(reinterpret_cast<TableCell *>(v.as_cell())));
+}
+
 TableCell *Table::detach()
 {
 	if (m_impl.unique())

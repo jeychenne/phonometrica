@@ -81,6 +81,27 @@ struct WbStep
 // or a temporary nothing can be written back to (`f()[i] = v`).
 using WbChain = Vector<WbStep>;
 
+// The path to the object of a store (`a.b[i]` in `a.b[i][j] = v`), with everything
+// evaluated that the source evaluates — the root when it is an expression, and every
+// index along the way — but nothing read yet. Reading is a separate step so it can
+// happen after the assigned value has been computed: a container read any earlier is a
+// snapshot, and whatever the value's own evaluation stored into the real one would be
+// overwritten when the snapshot is written back.
+struct WritePath
+{
+	struct Level
+	{
+		WbStep::Kind kind; // how this level is read, and put back
+		int a;             // Module: slot | Upvalue: index | Ref: the ref's register
+		int key;           // Index/Field: the register holding the index or field name
+		uint32_t line;
+	};
+	int root = -1;        // the register that IS the storage (a local, `this`, a
+	                      // temporary), when the path does not start at a binding
+	Vector<Level> levels; // outermost (the binding) first
+	int first_reg = -1;   // levels[i] is read into register first_reg + i
+};
+
 // A by-ref loop's write-back, not yet emitted. The loop iterates a register of its
 // own, so the collection's home is stale until the chain runs; a `return` inside the
 // body must run it or the mutations are lost. Break and continue need nothing — they
@@ -411,16 +432,12 @@ private:
 	// object, and before the caller frees its temporaries — every register the chain
 	// names must still be live.
 	void emit_writeback(const WbChain &chain, uint32_t line);
-	// Drop a module/upvalue binding's own reference to the aggregate it holds, so the
-	// following in-place mutation (SETINDEX/SETIDXN/SETSLICE/SETFIELD) sees a unique
-	// owner and mutates without a copy-on-write clone — turning repeated element writes
-	// to a module/upvalue-held container from O(n) each (full clone) into O(1). The
-	// binding is restored by the matching emit_writeback. This is emitted *after*
-	// the index and value subexpressions are evaluated (they may read the binding) and
-	// is reentrancy-safe because a builtin indexed/field store never calls back into
-	// script. Value semantics are preserved: a genuine second owner keeps the refcount
-	// above 1, so the clone still fires when another binding aliases the container.
-	void emit_index_unshare(Ast *node);
+	// Emitted immediately before a store whose object was loaded through `chain`: lets
+	// the VM run that store and its write-backs in place when the path is the aggregate's
+	// only owner (Opcode::INPLACE), instead of copying every level of it. Must be
+	// followed by exactly the store and then emit_writeback(chain), with every operand
+	// of both already evaluated — the registers from free_reg up are declared dead.
+	void emit_inplace(const WbChain &chain, uint32_t line);
 	// Emit a slice's start/stop/step into the three consecutive registers base,
 	// base+1, base+2 (an absent part becomes null → the runtime default).
 	void emit_slice_parts(SliceExpression *sl, int base);
@@ -486,6 +503,17 @@ private:
 	// a local whose register IS the storage). Nested lvalues recurse: each level reads
 	// its container out of the one below and adds a step.
 	int load_object_for_write(Ast *obj, WbChain &chain);
+	// The two halves of load_object_for_write. prepare_path evaluates what the object
+	// expression evaluates and reserves a register per level; read_path emits the reads
+	// into those registers and fills `chain`, returning the object's register. A store
+	// prepares the path, evaluates its value, and only then reads. read_path may be
+	// emitted more than once for the same path (it reuses the registers).
+	WritePath prepare_path(Ast *obj);
+	void prepare_path_levels(Ast *obj, WritePath &path);
+	int read_path(const WritePath &path, WbChain &chain);
+	// True when evaluating `node` cannot run any code, so nothing can change between
+	// two reads of a container that straddle it.
+	static bool is_inert(Ast *node) noexcept;
 
 	static Opcode arith_opcode(Lexeme op, bool &swap_operands, bool &is_compare);
 
@@ -1544,9 +1572,12 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			for (auto &ixx : ix->indices)
 				if (ixx->is<SliceExpression>())
 					error(target, "[Index error] assignment to a multi-dimensional Array slice is not yet supported");
+		// Everything the target evaluates comes first, left to right, then the value;
+		// the container itself is read last (see WritePath), so the store lands on
+		// whatever the value's own evaluation left there.
 		int save = fs->free_reg;
 		WbChain chain;
-		int o = load_index_object(ix, chain);
+		WritePath path = prepare_path(ix->object.get());
 		if (ix->indices.size() == 1 && ix->indices[0]->is<SliceExpression>())
 		{
 			int c = reg_alloc(target); // slice base: start, stop, step
@@ -1554,7 +1585,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			reg_alloc(target);
 			emit_slice_parts(ix->indices[0]->as<SliceExpression>(), c);
 			int val = expr_any(value);
-			emit_index_unshare(target);
+			int o = read_path(path, chain);
+			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETSLICE, o, c, val, ln(target));
 			emit_writeback(chain, ln(target));
 			reg_free_to(save);
@@ -1571,7 +1603,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			for (int k = 0; k < rank; ++k)
 				expr_to(ix->indices[k].get(), ibase + k);
 			int val = expr_any(value);
-			emit_index_unshare(target);
+			int o = read_path(path, chain);
+			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETIDXN, o, ibase, val, ln(target));
 			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank)), ln(target));
 			emit_writeback(chain, ln(target));
@@ -1580,7 +1613,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		}
 		int i = expr_owned(ix->indices[0].get());
 		int val = expr_any(value);
-		emit_index_unshare(target);
+		int o = read_path(path, chain);
+		emit_inplace(chain, ln(target));
 		emit_ABC(Opcode::SETINDEX, o, i, val, ln(target));
 		emit_writeback(chain, ln(target));
 		reg_free_to(save);
@@ -1588,16 +1622,19 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 	}
 	if (auto *fa = target->as<FieldAccess>())
 	{
-		// obj.field = value: load obj (with write-back for a value class that
-		// detaches under SETFIELD), set the field, then propagate the object back.
+		// obj.field = value: evaluate the value, read obj (with write-back for a value
+		// class that detaches under SETFIELD), set the field, then propagate the object
+		// back.
 		int save = fs->free_reg;
 		WbChain chain;
-		int o = load_object_for_write(fa->object.get(), chain);
+		WritePath path = prepare_path(fa->object.get());
 		int s = reg_alloc(fa);
 		emit_ABx(Opcode::LOADK, s, static_cast<uint32_t>(k_symbol(fa->name)), ln(target));
 		int val = expr_any(value);
+		int o = read_path(path, chain);
 		Opcode set = this_raw_field(fa->object.get(), fa->name) ? Opcode::SETFIELDRAW
 		                                                        : Opcode::SETFIELD;
+		emit_inplace(chain, ln(target));
 		emit_ABC(set, o, s, val, ln(target));
 		emit_writeback(chain, ln(target));
 		reg_free_to(save);
@@ -1608,19 +1645,38 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 
 int Lowerer::load_object_for_write(Ast *obj, WbChain &chain)
 {
+	WritePath path = prepare_path(obj);
+	return read_path(path, chain);
+}
+
+WritePath Lowerer::prepare_path(Ast *obj)
+{
+	WritePath path;
+	prepare_path_levels(obj, path);
+	// One register per level, in a block of their own: everything they are read from
+	// (the root, the keys) is already in place below them.
+	path.first_reg = fs->free_reg;
+	for (intptr_t i = 0; i < path.levels.size(); ++i)
+		reg_alloc(obj);
+	return path;
+}
+
+void Lowerer::prepare_path_levels(Ast *obj, WritePath &path)
+{
 	// `this.f = v` mutates the receiver's own register directly (no write-back);
 	// nested-closure `this` is an upvalue and is written back like any upvalue.
 	if (obj->is<ThisExpression>())
 	{
 		NameRef nr = resolve(this_symbol());
 		if (nr.kind == NameKind::Local)
-			return nr.index;
+		{
+			path.root = nr.index;
+			return;
+		}
 		if (nr.kind == NameKind::Upvalue)
 		{
-			int o = reg_alloc(obj);
-			emit_ABC(Opcode::GETUPVAL, o, nr.index, 0, ln(obj));
-			chain.push_back(WbStep{WbStep::Upvalue, o, nr.index, 0});
-			return o;
+			path.levels.push_back({WbStep::Upvalue, nr.index, 0, ln(obj)});
+			return;
 		}
 		error(obj, "[Name error] 'this' is only valid inside a method");
 	}
@@ -1630,37 +1686,30 @@ int Lowerer::load_object_for_write(Ast *obj, WbChain &chain)
 		if (nr.kind == NameKind::Local)
 		{
 			if (nr.is_ref)
-			{
-				// Deref to a temp; a detaching mutation writes the copy back through the ref.
-				int o = reg_alloc(obj);
-				emit_ABC(Opcode::DEREF, o, nr.index, 0, ln(obj));
-				chain.push_back(WbStep{WbStep::Ref, o, nr.index, 0});
-				return o;
-			}
-			return nr.index; // the local register IS the storage; mutate it in place
+				// Dereferenced to a temporary; a detaching mutation writes the copy
+				// back through the ref.
+				path.levels.push_back({WbStep::Ref, nr.index, 0, ln(obj)});
+			else
+				path.root = nr.index; // the local register IS the storage
+			return;
 		}
 		if (nr.kind == NameKind::Module)
 		{
-			int o = reg_alloc(obj);
-			emit_ABx(Opcode::GETMODULE, o, static_cast<uint32_t>(nr.index), ln(obj));
-			chain.push_back(WbStep{WbStep::Module, o, nr.index, 0});
-			return o;
+			path.levels.push_back({WbStep::Module, nr.index, 0, ln(obj)});
+			return;
 		}
 		if (nr.kind == NameKind::Upvalue)
 		{
-			int o = reg_alloc(obj);
-			emit_ABC(Opcode::GETUPVAL, o, nr.index, 0, ln(obj));
-			chain.push_back(WbStep{WbStep::Upvalue, o, nr.index, 0});
-			return o;
+			path.levels.push_back({WbStep::Upvalue, nr.index, 0, ln(obj)});
+			return;
 		}
 	}
-	// A nested lvalue (`a[i][j] = v`, `a.b.c = v`, `a.b[i] = v`, …). Load the container
-	// this one lives in — recursively, so the chain reaches all the way down to a
-	// binding — then read this level out of it. The read shares the value with the slot
-	// it came from, so the store that follows detaches a copy; the step added here puts
-	// that copy back into the slot. Everything the step needs (the container register,
-	// the index or key register) stays allocated until the caller frees its temporaries,
-	// which it does only after emit_writeback.
+	// A nested lvalue (`a[i][j] = v`, `a.b.c = v`, `a.b[i] = v`, …). Prepare the
+	// container this one lives in — recursively, so the path reaches all the way down to
+	// a binding — then evaluate this level's key. Reading this level shares the value
+	// with the slot it came from, so the store that follows detaches a copy unless the
+	// VM finds the path to be its only owner (Opcode::INPLACE); the write-back step
+	// read_path adds for the level puts that copy back.
 	if (auto *ix = obj->as<IndexExpression>())
 	{
 		if (ix->indices.size() != 1)
@@ -1668,26 +1717,79 @@ int Lowerer::load_object_for_write(Ast *obj, WbChain &chain)
 			           "assignment (its elements are numbers, not containers)");
 		if (ix->indices[0]->is<SliceExpression>())
 			error(obj, "[Index error] a slice cannot be the object of an assignment");
-		int cont = load_object_for_write(ix->object.get(), chain);
+		prepare_path_levels(ix->object.get(), path);
 		int key = expr_owned(ix->indices[0].get());
-		int o = reg_alloc(obj);
-		emit_ABC(Opcode::GETINDEX, o, cont, key, ln(obj));
-		chain.push_back(WbStep{WbStep::Index, o, cont, key});
-		return o;
+		path.levels.push_back({WbStep::Index, 0, key, ln(obj)});
+		return;
 	}
 	if (auto *fa = obj->as<FieldAccess>())
 	{
 		bool raw = this_raw_field(fa->object.get(), fa->name);
-		int cont = load_object_for_write(fa->object.get(), chain);
+		prepare_path_levels(fa->object.get(), path);
 		int key = reg_alloc(obj);
 		emit_ABx(Opcode::LOADK, key, static_cast<uint32_t>(k_symbol(fa->name)), ln(obj));
-		int o = reg_alloc(obj);
-		emit_ABC(raw ? Opcode::GETFIELDRAW : Opcode::GETFIELD, o, cont, key, ln(obj));
-		chain.push_back(WbStep{raw ? WbStep::FieldRaw : WbStep::Field, o, cont, key});
-		return o;
+		path.levels.push_back({raw ? WbStep::FieldRaw : WbStep::Field, 0, key, ln(obj)});
+		return;
 	}
 	// A general expression object (e.g. f()[i] = v): mutation targets a temporary.
-	return expr_any(obj);
+	path.root = expr_any(obj);
+}
+
+int Lowerer::read_path(const WritePath &path, WbChain &chain)
+{
+	// Every register a step names — the container, the index or key — stays allocated
+	// until the caller frees its temporaries, which it does only after emit_writeback.
+	int cur = path.root;
+	for (intptr_t i = 0; i < path.levels.size(); ++i)
+	{
+		const WritePath::Level &lv = path.levels[i];
+		int o = path.first_reg + static_cast<int>(i);
+		switch (lv.kind)
+		{
+		case WbStep::Module:
+			emit_ABx(Opcode::GETMODULE, o, static_cast<uint32_t>(lv.a), lv.line);
+			chain.push_back(WbStep{WbStep::Module, o, lv.a, 0});
+			break;
+		case WbStep::Upvalue:
+			emit_ABC(Opcode::GETUPVAL, o, lv.a, 0, lv.line);
+			chain.push_back(WbStep{WbStep::Upvalue, o, lv.a, 0});
+			break;
+		case WbStep::Ref:
+			emit_ABC(Opcode::DEREF, o, lv.a, 0, lv.line);
+			chain.push_back(WbStep{WbStep::Ref, o, lv.a, 0});
+			break;
+		case WbStep::Index:
+			emit_ABC(Opcode::GETINDEX, o, cur, lv.key, lv.line);
+			chain.push_back(WbStep{WbStep::Index, o, cur, lv.key});
+			break;
+		case WbStep::Field:
+		case WbStep::FieldRaw:
+			emit_ABC(lv.kind == WbStep::FieldRaw ? Opcode::GETFIELDRAW : Opcode::GETFIELD, o,
+			         cur, lv.key, lv.line);
+			chain.push_back(WbStep{lv.kind, o, cur, lv.key});
+			break;
+		case WbStep::Local:
+			break; // never part of a path
+		}
+		cur = o;
+	}
+	return cur;
+}
+
+bool Lowerer::is_inert(Ast *node) noexcept
+{
+	switch (node->kind)
+	{
+	case NodeKind::NullLiteral:
+	case NodeKind::BoolLiteral:
+	case NodeKind::IntegerLiteral:
+	case NodeKind::FloatLiteral:
+	case NodeKind::StringLiteral:
+	case NodeKind::Variable:
+		return true;
+	default:
+		return false;
+	}
 }
 
 int Lowerer::load_index_object(IndexExpression *ix, WbChain &chain)
@@ -1730,19 +1832,18 @@ void Lowerer::emit_writeback(const WbChain &chain, uint32_t line)
 	}
 }
 
-void Lowerer::emit_index_unshare(Ast *node)
+void Lowerer::emit_inplace(const WbChain &chain, uint32_t line)
 {
-	// DISABLED (correctness over speed). This used to null the module/upvalue slot so
-	// the loaded temp was uniquely owned and the following indexed/field store mutated
-	// in place without a copy-on-write clone. But a store can now fail with a
-	// CATCHABLE error (an out-of-range index, a throwing field setter): the write-back
-	// that restores the binding never runs, and after `catch` the binding reads null —
-	// silent state corruption. Until an exception-safe variant exists (e.g. a pending-
-	// write-back journal on the Isolate that the error-landing path replays), the slot
-	// keeps its reference: the store detaches a clone and the write-back stores it,
-	// which is slower (O(n) per element store to a module/upvalue-held container) but
-	// leaves the binding untouched when the store throws. See DEVIATIONS.
-	(void) node;
+	// Nothing to write back means the object register is the storage itself (a plain
+	// local) or a temporary: the store already mutates it in place.
+	if (chain.empty() || chain.size() > 255 || fs->free_reg > 255)
+		return;
+	// Only the forms load_object_for_write produces are understood by the VM. (A by-ref
+	// loop's chain may start with a Local step; it is never passed here.)
+	for (const WbStep &w : chain)
+		if (w.kind == WbStep::Local)
+			return;
+	emit_ABC(Opcode::INPLACE, fs->free_reg, static_cast<int>(chain.size()), 0, line);
 }
 
 void Lowerer::emit_option_prologue(AstList &params)
@@ -1874,14 +1975,29 @@ void Lowerer::compile_assignment(Assignment *a)
 			      "[Index error] compound assignment to a multi-dimensional index is not supported");
 		if (ix->indices[0]->is<SliceExpression>())
 			error(a->target.get(), "[Index error] compound assignment to a slice is not supported");
+		// The element is read before the value is evaluated (left to right), and the
+		// container is read again for the store, so that whatever the value's own
+		// evaluation stored into it is kept (see WritePath). The path is not held in
+		// registers meanwhile: a copy there would look like a second owner to those
+		// stores. When the value cannot run code, one read serves both.
 		int save = fs->free_reg;
 		WbChain chain;
-		int o = load_index_object(ix, chain);
+		WritePath path = prepare_path(ix->object.get());
 		int i = expr_owned(ix->indices[0].get());
 		int t = reg_alloc(a);
+		int o = read_path(path, chain);
 		emit_ABC(Opcode::GETINDEX, t, o, i, ln(a));
-		emit_combine(t, t, a->value.get());
-		emit_index_unshare(a->target.get());
+		if (is_inert(a->value.get()) || path.levels.empty())
+			emit_combine(t, t, a->value.get());
+		else
+		{
+			emit_ABC(Opcode::LOADNULL, path.first_reg,
+			         static_cast<int>(path.levels.size()) - 1, 0, ln(a));
+			emit_combine(t, t, a->value.get());
+			chain.clear();
+			o = read_path(path, chain);
+		}
+		emit_inplace(chain, ln(a));
 		emit_ABC(Opcode::SETINDEX, o, i, t, ln(a));
 		emit_writeback(chain, ln(a));
 		reg_free_to(save);

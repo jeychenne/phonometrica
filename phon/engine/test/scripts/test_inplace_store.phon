@@ -1,0 +1,518 @@
+# Element and field stores into a container that is not a plain local: a module
+# variable, a captured variable, a `ref` parameter, a field, an element of another
+# container. Such a store is compiled as "read every level of the path, store, write
+# every level back", and the VM runs it in place when the path is the container's only
+# owner (Opcode::INPLACE) instead of copying each level.
+#
+# Whether a copy was made cannot be observed from a script, so what is pinned here is
+# everything the shortcut must not change: a real alias still keeps its old contents, a
+# store that raises leaves every variable as it was, and accessors still run. It also
+# pins when the container is read: after the assigned value, so that a value which
+# itself stores into the container does not have those stores overwritten. The loops
+# are large enough that the suite visibly stalls if the per-store copy ever comes back
+# (it was quadratic); test_vm.cpp checks directly that no copy is made.
+
+# ---- filling a container element by element ----
+
+var n = 20000
+
+var mod_table = {}
+for i = 1 to n do
+    mod_table["k-" & i] = i
+end
+assert(len(mod_table) == n and mod_table["k-" & n] == n, "module table fill")
+
+var mod_list = []
+for i = 1 to n do
+    append(mod_list, 0)
+end
+for i = 1 to n do
+    mod_list[i] = i * 2
+end
+assert(mod_list[1] == 2 and mod_list[n] == n * 2, "module list fill")
+
+var mod_counts = {}
+for i = 1 to n do
+    var key = "w" & (i mod 100)
+    if contains(mod_counts, key) then
+        mod_counts[key] = mod_counts[key] + 1
+    else
+        mod_counts[key] = 1
+    end
+end
+assert(mod_counts["w7"] == n / 100, "module table read-modify-write")
+
+function fill_upvalue()
+    var t = {}
+    var put = function(k, v)
+        t[k] = v
+    end
+    for i = 1 to n do
+        put(i, i)
+    end
+    return len(t)
+end
+assert(fill_upvalue() == n, "captured table fill")
+
+function fill_ref(ref t)
+    for i = 1 to n do
+        t[i] = i
+    end
+end
+var by_ref = {}
+fill_ref(by_ref)
+assert(len(by_ref) == n, "table filled through a ref parameter")
+
+ref class Store
+    field items as Table = {}
+    field rows as List = []
+    method put(k, v)
+        this.items[k] = v
+    end
+end
+
+function fill_field()
+    var s = Store()
+    for i = 1 to n do
+        s.items[i] = i
+    end
+    for i = 1 to n do
+        put(s, -i, i)
+    end
+    return len(s.items)
+end
+assert(fill_field() == 2 * n, "field table fill, from outside and through this")
+
+var mod_store = Store()
+for i = 1 to n do
+    mod_store.items[i] = i
+end
+assert(len(mod_store.items) == n, "field of a module-held object")
+
+function fill_nested()
+    var o = {"in": {}}
+    for i = 1 to n do
+        o["in"][i] = i
+    end
+    return len(o["in"])
+end
+assert(fill_nested() == n, "nested table fill in a local")
+
+var mod_nested = {"a": {"b": {}}}
+for i = 1 to n do
+    mod_nested["a"]["b"][i] = i
+end
+assert(len(mod_nested["a"]["b"]) == n, "three-level table fill at module scope")
+
+var mod_dotted = {"cache": {}}
+for i = 1 to n do
+    mod_dotted.cache[i] = i
+end
+assert(len(mod_dotted.cache) == n, "dot-sugar path fill")
+
+var mod_array = @[0, 0, 0, 0, 0, 0, 0, 0]
+var mod_matrix = @[0, 0; 0, 0]
+for i = 1 to n do
+    mod_array[1 + i mod 8] = i
+    mod_matrix[1 + i mod 2, 1] = i
+    mod_array[1:2] = 0
+end
+assert(mod_array[8] == n - 1 and mod_array[1] == 0, "module array element and slice stores")
+assert(mod_matrix[1, 1] == n, "module array multi-index store")
+
+var mod_acc = [0, 0]
+var mod_words = {"a": ""}
+for i = 1 to n do
+    mod_acc[2] += i
+end
+mod_words["a"] &= "x"
+mod_words["a"] &= "y"
+assert(mod_acc[2] == n * (n + 1) / 2, "compound assignment into a module list")
+assert(mod_words["a"] == "xy", "concatenating assignment into a module table")
+
+# ---- a real second owner still keeps its contents ----
+
+var shared = {"x": 1}
+var keeper = shared
+for i = 1 to 50 do
+    shared[i] = i
+end
+assert(len(keeper) == 1 and keeper["x"] == 1, "an alias taken before the fill is untouched")
+assert(len(shared) == 51, "the fill went to the binding")
+
+var keepers = []
+var grown = {}
+for i = 1 to 20 do
+    grown[i] = i
+    append(keepers, grown)
+end
+assert(len(keepers[1]) == 1 and len(keepers[20]) == 20, "a snapshot per iteration stays a snapshot")
+
+var outer_rows = [[1, 2], [3, 4]]
+var outer_alias = outer_rows
+var inner_alias = outer_rows[2]
+outer_rows[1][1] = 9
+outer_rows[2][1] = 9
+assert(outer_alias[1][1] == 1 and outer_alias[2][1] == 3, "an alias of the outer list is untouched")
+assert(inner_alias[1] == 3, "an alias of the inner list is untouched")
+assert(outer_rows[1][1] == 9 and outer_rows[2][1] == 9, "both nested stores landed")
+
+# An alias taken by the assigned value itself, after the path was read.
+var live = {"a": 1}
+var taken = null
+function take_snapshot()
+    taken = live
+    return 2
+end
+live["a"] = take_snapshot()
+assert(taken["a"] == 1, "an alias created while the value was evaluated is untouched")
+assert(live["a"] == 2, "the store landed")
+
+function upvalue_alias()
+    var t = {"a": 1}
+    var saved = null
+    var poke = function()
+        saved = t
+        t["a"] = 2
+    end
+    poke()
+    return saved["a"] * 10 + t["a"]
+end
+assert(upvalue_alias() == 12, "an alias of a captured table is untouched")
+
+function local_holder_alias()
+    var o = {"in": {"a": 1}}
+    var copy = o
+    o["in"]["a"] = 2
+    return copy["in"]["a"] * 10 + o["in"]["a"]
+end
+assert(local_holder_alias() == 12, "an alias of a local holder is untouched")
+
+# A value class is copied on assignment; a ref class is shared.
+class Pair
+    field a = 0
+    field items as List = [0, 0]
+end
+
+var pairs = [Pair(), Pair()]
+var first_pair = pairs[1]
+pairs[1].a = 5
+pairs[1].items[2] = 7
+assert(first_pair.a == 0 and first_pair.items[2] == 0, "a copy of a value object is untouched")
+assert(pairs[1].a == 5 and pairs[1].items[2] == 7, "the element was updated")
+assert(pairs[2].a == 0, "the other element is untouched")
+
+var stores = [Store(), Store()]
+var same_store = stores[1]
+var stores_alias = stores
+stores[1].items["k"] = 1
+stores[1].rows = [1, 2]
+stores[1].rows[2] = 5
+assert(same_store.items["k"] == 1 and same_store.rows[2] == 5, "a ref object is shared with its alias")
+assert(stores_alias[1].items["k"] == 1, "and with a copy of the list that holds it")
+assert(len(stores[2].items) == 0, "the other object is untouched")
+
+# ---- a store that raises leaves everything as it was ----
+
+function raises(f)
+    try
+        f()
+    catch e
+        return true
+    end
+    return false
+end
+
+var safe_list = [1, 2, 3]
+var safe_array = @[1, 2, 3]
+var safe_nested = {"rows": [[1, 2], [3, 4]]}
+var safe_store = Store()
+safe_store.rows = [1, 2, 3]
+var failures = 0
+for i = 1 to 20 do
+    try
+        safe_list[i] = i * 10
+    catch e
+        failures += 1
+    end
+    try
+        safe_array[i] = i * 10
+    catch e
+        failures += 1
+    end
+    try
+        safe_nested["rows"][2][i] = i * 10
+    catch e
+        failures += 1
+    end
+    try
+        safe_store.rows[i] = i * 10
+    catch e
+        failures += 1
+    end
+end
+assert(failures == 17 + 17 + 18 + 17, "every out-of-range store raised")
+assert(len(safe_list) == 3 and safe_list[3] == 30, "module list intact after failed stores")
+assert(len(safe_array) == 3 and safe_array[3] == 30, "module array intact after failed stores")
+assert(safe_nested["rows"][2][2] == 20 and safe_nested["rows"][1][1] == 1, "nested list intact after failed stores")
+assert(len(safe_store.rows) == 3 and safe_store.rows[3] == 30, "field list intact after failed stores")
+
+assert(raises(function() safe_list["k"] = 1 end), "a non-integer list index raises")
+assert(raises(function() safe_array[1] = "s" end), "a non-number array element raises")
+assert(raises(function() safe_list[1:9] = 0 end), "an out-of-range slice store raises")
+assert(raises(function() safe_nested["rows"][9][1] = 0 end), "an out-of-range path raises")
+assert(raises(function() safe_nested["nope"][1] = 0 end), "a missing key on the path raises")
+assert(safe_list[1] == 10 and safe_array[1] == 10, "still intact")
+
+function failed_local_store()
+    var xs = [1, 2, 3]
+    var t = {"in": [1]}
+    var caught = 0
+    try
+        xs[99] = 1
+    catch e
+        caught += 1
+    end
+    try
+        xs[1:9] = 0
+    catch e
+        caught += 1
+    end
+    try
+        t["in"][5] = 1
+    catch e
+        caught += 1
+    end
+    assert(caught == 3, "the three stores raised")
+    assert(len(xs) == 3 and xs[3] == 3, "a local list survives a failed store")
+    assert(len(t["in"]) == 1 and t["in"][1] == 1, "a local holder survives a failed nested store")
+end
+failed_local_store()
+
+function failed_upvalue_store()
+    var xs = [1, 2, 3]
+    var poke = function(i)
+        xs[i] = 0
+    end
+    poke(1)
+    var caught = raises(function() poke(7) end)
+    return caught and len(xs) == 3 and xs[1] == 0 and xs[3] == 3
+end
+assert(failed_upvalue_store(), "a captured list survives a failed store")
+
+function poke_ref(ref xs, i)
+    xs[i] = 0
+end
+var ref_target = [1, 2, 3]
+poke_ref(ref_target, 1)
+assert(raises(function() poke_ref(ref_target, 7) end), "a failed store through a ref raises")
+assert(len(ref_target) == 3 and ref_target[1] == 0 and ref_target[3] == 3, "the referent survives it")
+
+# ---- accessors on the path still run ----
+
+var gets = 0
+var sets = 0
+
+class Wrapped
+    local field store as List = [1, 2, 3]
+    field data as List
+        get
+            gets += 1
+            return this.store
+        end
+        set(v as List)
+            sets += 1
+            this.store = v
+        end
+    end
+    field checked as Integer = 0
+        set(v as Integer)
+            assert(v >= 0, "checked must be non-negative")
+            this.checked = v
+        end
+    end
+end
+
+var wrapped = Wrapped()
+wrapped.data[2] = 20
+assert(gets == 1 and sets == 1, "an element store through an accessor reads once and writes once")
+assert(wrapped.data[2] == 20, "and lands")
+
+var wrapped_list = [Wrapped(), Wrapped()]
+wrapped_list[2].checked = 4
+assert(wrapped_list[2].checked == 4 and wrapped_list[1].checked == 0, "a setter at the end of a path runs")
+assert(raises(function() wrapped_list[2].checked = -1 end), "and can reject the value")
+assert(wrapped_list[2].checked == 4, "leaving the element as it was")
+
+# ---- the container is read after the assigned value ----
+
+# Whatever evaluating the value stores into the container is kept: the store lands on
+# the container as the value left it, not on a snapshot taken beforehand. The same
+# holds for a module variable, a captured one and a plain local.
+var memo = {}
+var memo_calls = 0
+function memo_fib(k)
+    memo_calls += 1
+    if k < 2 then
+        return k
+    end
+    if contains(memo, k) then
+        return memo[k]
+    end
+    memo[k] = memo_fib(k - 1) + memo_fib(k - 2)
+    return memo[k]
+end
+assert(memo_fib(30) == 832040, "memoized result")
+assert(len(memo) == 29, "every intermediate result was kept")
+assert(memo_calls == 59, "so each one was computed once")
+
+function captured_memo()
+    var seen = {}
+    var walk = null
+    walk = function(k)
+        if k == 0 then
+            return 0
+        end
+        seen[k] = walk(k - 1) + 1
+        return seen[k]
+    end
+    walk(25)
+    return len(seen)
+end
+assert(captured_memo() == 25, "captured table filled by a recursive closure")
+
+function captured_nested()
+    var seen = {}
+    var inner = function(k)
+        seen["inner-" & k] = k
+        return k
+    end
+    var outer = function(k)
+        seen[k] = inner(k) + inner(-k)
+    end
+    for k = 1 to 25 do
+        outer(k)
+    end
+    return len(seen)
+end
+assert(captured_nested() == 75, "captured table stored into by a closure and by its value")
+
+var ledger = {"total": 0, "rows": [0, 0, 0], "log": {"n": 0}}
+function note(amount)
+    ledger["total"] = ledger["total"] + amount
+    ledger["rows"][3] = amount
+    ledger["log"]["n"] += 1
+    ledger.log.last = amount
+    return amount
+end
+ledger["a"] = note(1)
+ledger["rows"][1] = note(2)
+ledger.rows[2] = note(3)
+ledger["rows"][1:1] = [note(4)]
+ledger.b = note(5)
+assert(ledger["a"] == 1 and ledger["b"] == 5, "the outer stores landed")
+assert(ledger["rows"][1] == 4 and ledger["rows"][2] == 3 and ledger["rows"][3] == 5, "at every depth")
+assert(ledger["total"] == 15 and ledger["log"]["n"] == 5 and ledger["log"]["last"] == 5, "and so did the stores made while their values were evaluated")
+
+# A value that rebinds the variable: the store goes to what the variable now holds.
+var rebound = {"old": 1}
+function rebind()
+    rebound = {"new": 1}
+    return 2
+end
+rebound["k"] = rebind()
+assert(not contains(rebound, "old") and rebound["new"] == 1 and rebound["k"] == 2, "a store after the variable was rebound")
+
+function rebound_local()
+    var xs = {"old": 1}
+    var swap = function()
+        xs = {"new": 1}
+        return 2
+    end
+    xs["k"] = swap()
+    return not contains(xs, "old") and xs["new"] == 1 and xs["k"] == 2
+end
+assert(rebound_local(), "likewise for a local rebound through a closure")
+
+# Compound assignment reads the element first, then evaluates the value, then stores:
+# the value's stores to other elements are kept, and its store to this one is replaced.
+var tally = {"hits": 1, "misses": 0}
+function miss()
+    tally["misses"] += 1
+    tally["hits"] = 100
+    return 10
+end
+tally["hits"] += miss()
+assert(tally["hits"] == 11, "the element as it was read, plus the value")
+assert(tally["misses"] == 1, "the other element keeps the value's store")
+
+var grid = [[1, 2], [3, 4]]
+function touch_grid()
+    grid[2][2] = 40
+    return 5
+end
+grid[1][1] += touch_grid()
+assert(grid[1][1] == 6 and grid[2][2] == 40, "nested compound assignment")
+
+# What the target itself evaluates still comes first, left to right, and once.
+var order = []
+function trace(tag, v)
+    append(order, tag)
+    return v
+end
+var cube = {"a": {"b": [0, 0]}}
+cube[trace("k1", "a")][trace("k2", "b")][trace("i", 2)] = trace("v", 7)
+assert(order == ["k1", "k2", "i", "v"] and cube["a"]["b"][2] == 7, "keys, then index, then value")
+
+# A path that turns out not to exist is only discovered when it is read: the value has
+# been evaluated by then, and the error leaves the container alone.
+var sparse = {"a": [1]}
+var evaluated = 0
+function count_eval()
+    evaluated += 1
+    return 0
+end
+try
+    sparse["a"][5] = count_eval()
+catch e
+    evaluated += 10
+end
+try
+    sparse["zz"][1] = count_eval()
+catch e
+    evaluated += 10
+end
+assert(evaluated == 22, "the value was evaluated before each failed store")
+assert(len(sparse) == 1 and len(sparse["a"]) == 1, "and the container is intact")
+
+# ---- no value contains itself ----
+
+# Storing a container into itself stores a copy: no value can contain itself.
+function self_store()
+    var o = {"items": [0]}
+    o["items"][1] = o
+    return o["items"][1]["items"][1]
+end
+assert(self_store() == 0, "a local holder stored into its own element is a copy")
+
+var mod_self = {"items": [0]}
+mod_self["items"][1] = mod_self
+assert(mod_self["items"][1]["items"][1] == 0, "likewise at module scope")
+
+# ---- a leftover temporary is not an alias ----
+
+# Reads of the container earlier in the statement, in earlier statements, or left behind
+# in a caller, do not change what a store does.
+var busy = {"a": 1, "b": 2}
+function store_from_callee(k, v)
+    busy[k] = v
+    return v
+end
+for i = 1 to 100 do
+    var sum = 0 + (1 * (busy["a"] + busy["b"]))
+    store_from_callee("c", i + sum - sum)
+    busy["a"] = busy["b"] + busy["c"] + busy["a"] - busy["c"] - busy["b"]
+    sum = 0 + (1 * (0 + busy["b"]))
+    store_from_callee("b", sum)
+end
+assert(len(busy) == 3 and busy["a"] == 1 and busy["b"] == 2 and busy["c"] == 100, "stores interleaved with reads and calls")

@@ -89,14 +89,25 @@ void scan(Cell *s)
 	}
 }
 
+// The cells CollectWhite has condemned in the pass under way, in the order they are to
+// be freed (children before the cell that reaches them). Tracing takes a plain function
+// pointer, so the list cannot travel as an argument.
+thread_local Vector<Cell *> *t_condemned = nullptr;
+
 void collect_white(Cell *s)
 {
-	// Free a confirmed-garbage cell. A cell still in the candidate buffer is a fresh
+	// Condemn a confirmed-garbage cell. A cell still in the candidate buffer is a fresh
 	// root added mid-collection — leave it. CollectWhite recurses into the cyclic
-	// (non-green) white children, releases green children the ordinary way (their
-	// edges were never trial-deleted), then frees this cell's own memory — bypassing
-	// the finalizer (child edges are already accounted for) and using the shallow
-	// gc_free hook for any auxiliary buffer.
+	// (non-green) white children and releases green children the ordinary way (their
+	// edges were never trial-deleted).
+	//
+	// The cell is NOT freed here. Garbage is a graph, not a tree: a cell can be reached
+	// from two condemned parents, and a candidate root can also be a child of another
+	// root's subgraph. Whichever visit comes second finds the cell BLACK and stops —
+	// which requires its header to be readable still. Freeing on the first visit made
+	// the second one read freed memory (and, once the allocator had reused the header
+	// for its own bookkeeping, act on whatever color that happened to spell). So the
+	// cell is only recorded, and CycleCollector::collect frees the whole pass at the end.
 	if (s->gc_color() != Cell::COLOR_WHITE || s->is_buffered())
 		return;
 	s->set_gc_color(Cell::COLOR_BLACK);
@@ -106,11 +117,9 @@ void collect_white(Cell *s)
 			if (child->gc_color() == Cell::COLOR_GREEN)
 				release(child); // acyclic child: drop the dying cell's reference normally
 			else
-				collect_white(child); // black (live) children are skipped inside
+				collect_white(child); // black (live, or already condemned) children are skipped inside
 		});
-	if (k->gc_free)
-		k->gc_free(s);
-	cell_free(s);
+	t_condemned->push_back(s);
 }
 
 } // namespace
@@ -172,9 +181,24 @@ void CycleCollector::collect()
 	for (intptr_t i = 0; i < kept.size(); ++i)
 		scan(kept[i]);
 
-	// CollectWhite: reclaim the garbage.
+	// CollectWhite: condemn the garbage, then free it — only once every root has been
+	// walked, since until then a condemned cell may be visited again (see collect_white).
+	// Memory is freed bypassing the finalizer (child edges are already accounted for),
+	// with the shallow gc_free hook for any auxiliary buffer.
+	Vector<Cell *> condemned;
+	Vector<Cell *> *outer = t_condemned;
+	t_condemned = &condemned;
 	for (intptr_t i = 0; i < kept.size(); ++i)
 		collect_white(kept[i]);
+	t_condemned = outer;
+	for (intptr_t i = 0; i < condemned.size(); ++i)
+	{
+		Cell *c = condemned[i];
+		Class *k = get_class(c->class_id());
+		if (k->gc_free)
+			k->gc_free(c);
+		cell_free(c);
+	}
 
 	// Finally dispose the parked cells. This runs their finalizers (releasing their
 	// children the ordinary way — they were never part of a traced cycle), which may
