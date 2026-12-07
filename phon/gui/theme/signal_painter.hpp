@@ -47,6 +47,18 @@ struct SignalPainter
 	static void drawTimeOverlays(QPainter &p, const TimeModel &model, int w, int h, bool show_time_label,
 	                             const std::function<double(double)> &time_to_x);
 
+	// A vertical line from y1 to y2 (logical pixels) that has the same width wherever it is: `width` logical pixels
+	// rounded to whole device pixels (at least one), on the device pixel grid around x. Without antialiasing, QPainter
+	// draws a 1-px line at a fractional x one or two device pixels wide at a scale such as 1.7, depending on where it
+	// falls, so that the two edges of a selection could differ. `dashed`: dashes of 4 and gaps of 2 widths, like
+	// Qt::DashLine.
+	static void drawCrispVerticalLine(QPainter &p, double x, double y1, double y2, double width, const QColor &colour,
+	                                  bool dashed = false);
+
+	// The rectangle from x1 to x2 and y1 to y2 (logical pixels) with its sides on the device pixel grid, where
+	// drawCrispVerticalLine() would centre lines at x1 and x2. Not antialiased.
+	static void fillCrispRect(QPainter &p, double x1, double y1, double x2, double y2, const QColor &colour);
+
 	// A small rounded label ("HUD chip") at (x, y) with the given text; flips to the left of x near the right edge.
 	static void drawChip(QPainter &p, double x, double y, int w, const QString &text);
 

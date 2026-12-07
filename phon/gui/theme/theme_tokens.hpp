@@ -64,8 +64,8 @@ enum class ThemeRole : int
 	Overview,       // whole-file envelope in the overview bar
 	Pitch,          // pitch curve, point-tier markers
 	OnPitch,        // text on pitch-coloured chips
-	Formant,        // formant dots: F1, F3, F5
-	FormantAlt,     // formant dots: F2, F4 (alternating shades make a track that jumps to its neighbour stand out)
+	Formant,        // formant dots: F1, F3, F5 (red)
+	FormantAlt,     // formant dots: F2, F4 (orange; alternating colours make a track that jumps to its neighbour stand out)
 	Intensity,      // intensity curve
 
 	// Status

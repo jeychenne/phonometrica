@@ -36,8 +36,7 @@ namespace phonometrica {
 void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w, int h, bool show_time_label,
                                      const std::function<double(double)> &time_to_x)
 {
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing, false);
+	// The lines are drawn with drawCrispVerticalLine(), so that each has the same width wherever it falls.
 
 	// Span selection: translucent fill with a solid edge on each side.
 	if (model.hasSpanSelection())
@@ -47,15 +46,13 @@ void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w,
 
 		if (x2 > 0 && x1 < w)
 		{
-			double cx1 = std::max(x1, 0.0);
-			double cx2 = std::min(x2, double(w));
-			p.fillRect(QRectF(cx1, 0, cx2 - cx1, h), Theme::color(ThemeRole::SelectionFill));
+			fillCrispRect(p, std::max(x1, 0.0), 0, std::min(x2, double(w)), h, Theme::color(ThemeRole::SelectionFill));
 
-			p.setPen(QPen(Theme::color(ThemeRole::AccentLine), 1));
+			const QColor edge = Theme::color(ThemeRole::AccentLine);
 			if (x1 >= 0)
-				p.drawLine(QPointF(x1, 0), QPointF(x1, h));
+				drawCrispVerticalLine(p, x1, 0, h, 1, edge);
 			if (x2 <= w)
-				p.drawLine(QPointF(x2, 0), QPointF(x2, h));
+				drawCrispVerticalLine(p, x2, 0, h, 1, edge);
 		}
 	}
 
@@ -64,10 +61,7 @@ void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w,
 	{
 		double x = time_to_x(model.selectionStart());
 		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(Theme::color(ThemeRole::Accent), 1.5));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
+			drawCrispVerticalLine(p, x, 0, h, 1.5, Theme::color(ThemeRole::Accent));
 	}
 
 	// Mouse-tracking line.
@@ -76,8 +70,7 @@ void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w,
 		double x = time_to_x(model.cursorTime());
 		if (x >= 0 && x <= w)
 		{
-			p.setPen(QPen(Theme::color(ThemeRole::Text3), 1, Qt::DashLine));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
+			drawCrispVerticalLine(p, x, 0, h, 1, Theme::color(ThemeRole::Text3), true);
 
 			if (show_time_label)
 				drawChip(p, x, 4, w, QString::number(model.cursorTime(), 'f', 4) + QStringLiteral(" s"));
@@ -89,12 +82,59 @@ void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w,
 	{
 		double x = time_to_x(model.playbackTime());
 		if (x >= 0 && x <= w)
-		{
-			p.setPen(QPen(Theme::color(ThemeRole::Playhead), 1.5));
-			p.drawLine(QPointF(x, 0), QPointF(x, h));
-		}
+			drawCrispVerticalLine(p, x, 0, h, 1.5, Theme::color(ThemeRole::Playhead));
 	}
+}
 
+// Device pixel ratio of what `p` paints on.
+static double paintRatio(const QPainter &p)
+{
+	return p.device() ? p.device()->devicePixelRatioF() : 1.0;
+}
+
+void SignalPainter::drawCrispVerticalLine(QPainter &p, double x, double y1, double y2, double width,
+                                          const QColor &colour, bool dashed)
+{
+	if (!std::isfinite(x) || !std::isfinite(y1) || !std::isfinite(y2))
+		return;
+	const double dpr = paintRatio(p);
+	const int dw = std::max(1, int(std::lround(width * dpr)));
+	const int left = int(std::lround(x * dpr - dw / 2.0));
+	const int top = int(std::lround(y1 * dpr)), bottom = int(std::lround(y2 * dpr));
+	if (bottom <= top)
+		return;
+
+	// In device pixels: with whole numbers there, every column is either covered or not.
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);
+	p.scale(1 / dpr, 1 / dpr);
+	if (dashed)
+	{
+		const int dash = std::max(1, int(std::lround(4 * width * dpr)));
+		const int gap = std::max(1, int(std::lround(2 * width * dpr)));
+		for (int y = top; y < bottom; y += dash + gap)
+			p.fillRect(QRect(left, y, dw, std::min(dash, bottom - y)), colour);
+	}
+	else
+	{
+		p.fillRect(QRect(left, top, dw, bottom - top), colour);
+	}
+	p.restore();
+}
+
+void SignalPainter::fillCrispRect(QPainter &p, double x1, double y1, double x2, double y2, const QColor &colour)
+{
+	if (!std::isfinite(x1) || !std::isfinite(x2) || !std::isfinite(y1) || !std::isfinite(y2))
+		return;
+	const double dpr = paintRatio(p);
+	const int left = int(std::lround(x1 * dpr)), right = int(std::lround(x2 * dpr));
+	const int top = int(std::lround(y1 * dpr)), bottom = int(std::lround(y2 * dpr));
+	if (right <= left || bottom <= top)
+		return;
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);
+	p.scale(1 / dpr, 1 / dpr);
+	p.fillRect(QRect(left, top, right - left, bottom - top), colour);
 	p.restore();
 }
 

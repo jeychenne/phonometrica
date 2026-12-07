@@ -34,11 +34,15 @@
  * pointer over it is noticed, and a click there asks to play the selection instead of clearing it. Anywhere else, or  *
  * without a sound, a click clears the selection.                                                                      *
  *                                                                                                                     *
+ * Selection edges (SignalPainter::drawTimeOverlays): at a fractional scale such as 1.7, the two edges of a selection  *
+ * must have the same width wherever they fall, rather than one or two device pixels depending on their position.     *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
  * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -50,6 +54,7 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
@@ -59,6 +64,7 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/time_axis_widget.hpp>
+#include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/gui/y_axis_widget.hpp>
 #include <phon/utils/file_system.hpp>
@@ -633,6 +639,38 @@ int main(int argc, char **argv)
 		check(clicks == 1 && !model.hasSelection(), "time axis: a click on a cursor (no time span) clears it");
 		axis.setPlayingSelection(true);
 		axis.grab(); // paints the hovered band and its icon
+	}
+
+	// ── Selection edges have a constant width at a fractional scale ─────────────────────────────────────────────────
+
+	for (double dpr : {1.0, 1.25, 1.5, 1.7, 2.0})
+	{
+		// Device columns covered by each edge of a selection from `start` to `start + 37.3` (logical pixels).
+		std::vector<int> widths;
+		for (int i = 0; i < 40; i++)
+		{
+			double start = 50 + 0.05 * i;
+			QImage image(int(200 * dpr), 20, QImage::Format_ARGB32_Premultiplied);
+			image.setDevicePixelRatio(dpr);
+			image.fill(Qt::white);
+			{
+				QPainter p(&image);
+				SignalPainter::drawCrispVerticalLine(p, start, 0, 10, 1, Qt::black);
+				SignalPainter::drawCrispVerticalLine(p, start + 37.3, 0, 10, 1, Qt::black);
+			}
+			int run = 0;
+			for (int x = 0; x <= image.width(); x++)
+			{
+				bool dark = x < image.width() && qRed(image.pixel(x, 5)) < 128;
+				if (dark) run++;
+				else if (run > 0) { widths.push_back(run); run = 0; }
+			}
+		}
+		bool same = !widths.empty() && std::all_of(widths.begin(), widths.end(), [&](int n) { return n == widths[0]; });
+		char what[120];
+		std::snprintf(what, sizeof what, "selection edges at scale %g are always %d device pixel(s) wide", dpr,
+		              widths.empty() ? 0 : widths[0]);
+		check(same && widths.size() == 80 && widths[0] == std::max(1L, std::lround(dpr)), what);
 	}
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────

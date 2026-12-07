@@ -168,18 +168,19 @@ void TimeAxisWidget::paintEvent(QPaintEvent *)
 
 		if (m_model->hasSpanSelection() && x2 > 0 && x1 < w)
 		{
+			// On the device pixel grid, like the selection in the plots below (SignalPainter::drawTimeOverlays).
 			double cx1 = std::max(x1, 0.0), cx2 = std::min(x2, double(w));
-			painter.fillRect(QRectF(cx1, 0, cx2 - cx1, h - 1), Theme::color(ThemeRole::AccentSoft));
+			SignalPainter::fillCrispRect(painter, cx1, 0, cx2, h - 1, Theme::color(ThemeRole::AccentSoft));
 			if (m_over_band)
 			{
 				// Slightly darker under the pointer: the band is a play button.
 				QColor shade = Theme::color(ThemeRole::Accent);
 				shade.setAlphaF(0.22);
-				painter.fillRect(QRectF(cx1, 0, cx2 - cx1, h - 1), shade);
+				SignalPainter::fillCrispRect(painter, cx1, 0, cx2, h - 1, shade);
 			}
-			painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), 1));
-			if (x1 >= 0) painter.drawLine(QPointF(x1, 0), QPointF(x1, h - 1));
-			if (x2 <= w) painter.drawLine(QPointF(x2, 0), QPointF(x2, h - 1));
+			const QColor edge = Theme::color(ThemeRole::AccentLine);
+			if (x1 >= 0) SignalPainter::drawCrispVerticalLine(painter, x1, 0, h - 1, 1, edge);
+			if (x2 <= w) SignalPainter::drawCrispVerticalLine(painter, x2, 0, h - 1, 1, edge);
 		}
 
 		painter.setPen(Theme::color(ThemeRole::AccentInk));

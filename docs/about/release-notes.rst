@@ -37,8 +37,8 @@ Release notes
 - Much faster display. Pitch, intensity and formants are computed in the background, so that the interface never
   waits for them: scrolling, zooming and resizing stay smooth, and the curves appear as soon as they are ready. The
   waveform, spectrogram and annotation layers are drawn much faster, especially on high-resolution screens.
-- Formant tracks alternate two shades of red (F1, F3, F5 and F2, F4), as in Praat, so that a track that jumps to the
-  next formant is easy to spot.
+- Formant tracks alternate two colours, red for F1, F3 and F5 and orange for F2 and F4, so that a track that jumps
+  to the next formant is easy to spot.
 - ``Ctrl`` + mouse wheel zooms in (scrolling down) and out (scrolling up) around the time under the pointer, anywhere
   in the view, and smoothly with touchpads and smooth-scrolling wheels. Both Ctrl keys work, even with keyboard layouts
   that give the right Ctrl key another role (such as the Canadian multilingual layout); on macOS, use Cmd.
@@ -53,6 +53,9 @@ Release notes
   name: **rename**, **duplicate**, **clear**, **move** (up, down or to a given position), **hide**, **show only this
   layer** and **remove**.
   Layers can now be reordered, and clearing a layer can be undone.
+- Fixed: on screens with a fractional scale (such as 150 % or 170 %), the two edges of a selection could be drawn
+  with different widths. The edges, the cursor, the mouse-tracking line and the playback position now always have the
+  same width.
 - Fixed: the left and right arrow keys skipped an interval whenever the view had to scroll, could not reach the last
   interval of a layer, and zoomed in near the end of the file. The selected event also changed when the view was
   scrolled, and ``Delete`` could clear the label of another event than the selected one.

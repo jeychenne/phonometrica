@@ -59,7 +59,7 @@ The roles, in `theme_tokens.hpp`:
 | | `AccentInk` | accent-coloured **text** (links, highlighted words, current argument...) |
 | | `AccentSoft`, `AccentLine`, `SelectionFill` | toggled buttons and selected intervals; selection edges and focus ring; time selections |
 | Signal views | `Grid`, `Boundary`, `Playhead`, `Wave`, `Overview` | grid and zero lines, extended tier boundaries, cursor, waveform, overview envelope |
-| | `Pitch` / `OnPitch`, `Formant` / `FormantAlt`, `Intensity` | the series colours (formants alternate shades: F1, F3, F5 / F2, F4) |
+| | `Pitch` / `OnPitch`, `Formant` / `FormantAlt`, `Intensity` | the series colours (formants alternate red for F1, F3, F5 and orange for F2, F4) |
 | Status | `Ok`, `Warning`, `Error` | success, warnings, errors |
 | Tiers and overlays | `Anchor`, `Clip`, `ClipBorder`, `HudBackground` | boundaries and points, interval clips, readout chips over the signal |
 | Script editor | `SyntaxKeyword`, `SyntaxType`, `SyntaxString`, `SyntaxNumber`, `SyntaxComment` | syntax highlighting |

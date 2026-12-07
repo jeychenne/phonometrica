@@ -67,8 +67,8 @@ ThemeTokens makeDark()
 	set(ThemeRole::Overview, QColor("#5B6676"));
 	set(ThemeRole::Pitch, QColor("#5AB0FF"));
 	set(ThemeRole::OnPitch, QColor("#06192B"));
-	set(ThemeRole::Formant, QColor("#FF8A5C"));
-	set(ThemeRole::FormantAlt, QColor("#FF5C8A"));
+	set(ThemeRole::Formant, QColor("#FF5252"));    // red: F1, F3, F5
+	set(ThemeRole::FormantAlt, QColor("#FFA040")); // orange: F2, F4
 	set(ThemeRole::Intensity, QColor("#5FD38D"));
 
 	set(ThemeRole::Ok, QColor("#4ADE80"));
@@ -121,8 +121,8 @@ ThemeTokens makeLight()
 	set(ThemeRole::Overview, QColor("#A3ABB7"));
 	set(ThemeRole::Pitch, QColor("#1F6FD1"));
 	set(ThemeRole::OnPitch, QColor("#FFFFFF"));
-	set(ThemeRole::Formant, QColor("#E0532F"));
-	set(ThemeRole::FormantAlt, QColor("#D81B60"));
+	set(ThemeRole::Formant, QColor("#D32F2F"));    // red: F1, F3, F5
+	set(ThemeRole::FormantAlt, QColor("#EF7A00")); // orange: F2, F4
 	set(ThemeRole::Intensity, QColor("#1E8449"));
 
 	set(ThemeRole::Ok, QColor("#15803D"));  // dark enough for success text on white
