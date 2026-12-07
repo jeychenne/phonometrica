@@ -276,6 +276,38 @@ static std::string related_labels(const String &path, Constraint::Relation relat
 	return s;
 }
 
+// Run "<label> <relation> <any labelled event>" with both constraints on the same layer, and return
+// the label of the second target ("" if nothing matches). Used for precedence and subsequence.
+static std::string neighbour_label(const String &path, int layer_index, const char *label, Constraint::Relation relation)
+{
+	Constraint first;
+	first.op = Constraint::Operator::Equals;
+	first.relation = Constraint::Relation::None;
+	first.layer_index = layer_index;
+	first.target = label;
+
+	Constraint second;
+	second.op = Constraint::Operator::Matches;
+	second.relation = relation;
+	second.layer_index = layer_index;
+	second.target = "^[pt][0-9]$";
+
+	Array<Handle<Annotation>> annotations;
+	annotations.append(Handle<Annotation>::make(nullptr, path));
+	auto query = Handle<Query>::make(nullptr, String());
+	query->add_constraint(first, false);
+	query->add_constraint(second, false);
+	query->set_selection(annotations);
+	auto conc = query->execute();
+
+	std::string s;
+	for (intptr_t i = 0; i < conc->match_count(); i++) {
+		if (!s.empty()) s += ' ';
+		s += conc->get_match(i).get_value(2).data();
+	}
+	return s;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
@@ -395,6 +427,23 @@ int main(int argc, char **argv)
 		expect(Constraint::Relation::StrictDominance, "strict dominance", "p3 t2");
 		// A shared stretch of non-zero length: crossing an edge counts, touching it does not.
 		expect(Constraint::Relation::Overlap, "overlap", "p0 p2 p3 p4 p6 t2");
+
+		// Same-layer neighbours. Adjacent intervals share a boundary, which must neither hide the
+		// neighbour nor be mistaken for it; instants have no shared boundary.
+		auto expect_neighbour = [&](int layer, const char *label, Constraint::Relation rel, const char *name,
+		                            const std::string &expected) {
+			auto got = neighbour_label(path, layer, label, rel);
+			check(got == expected, std::string(name) + " of " + label + " is {" + expected + "}");
+			if (got != expected) {
+				std::printf("   got: {%s}\n", got.c_str());
+			}
+		};
+		expect_neighbour(2, "p3", Constraint::Relation::Precedence, "interval before", "p2");
+		expect_neighbour(2, "p3", Constraint::Relation::Subsequence, "interval after", "p4");
+		expect_neighbour(4, "t2", Constraint::Relation::Precedence, "instant before", "t1");
+		expect_neighbour(4, "t2", Constraint::Relation::Subsequence, "instant after", "t3");
+		expect_neighbour(4, "t1", Constraint::Relation::Precedence, "instant before", "");
+		expect_neighbour(4, "t4", Constraint::Relation::Subsequence, "instant after", "");
 	}
 
 	// ── Formant query ────────────────────────────────────────────────────────────────

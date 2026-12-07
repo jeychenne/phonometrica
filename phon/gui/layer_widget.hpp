@@ -221,6 +221,8 @@ private:
 	void editEvent(int event_index);
 	void focusPreviousEvent();
 	void focusNextEvent();
+	// Select the event `step` positions away from the selected one (-1 or +1), scrolling to it if needed.
+	void focusAdjacentEvent(int step);
 
 	// ── Inline event editor ──────────────────────────
 
@@ -244,10 +246,14 @@ private:
 
 	// Cached slice of events visible in the current viewport.
 	std::vector<const Event *> m_event_cache;
+	// Index in the layer of the first cached event.
+	intptr_t m_cache_offset = 0;
 	double m_cached_start = -1;
 	double m_cached_end = -1;
 
-	// Index into m_event_cache of the currently selected event, or -1.
+	// The selected event, if any. Its index in the layer (0-based, or -1) is what identifies it: the index into
+	// m_event_cache is derived from it each time the cache is rebuilt, and is -1 while the event is out of view.
+	intptr_t m_selected_index = -1;
 	int m_selected_event = -1;
 
 	// The event whose anchor is being dragged.

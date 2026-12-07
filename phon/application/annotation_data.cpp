@@ -104,21 +104,35 @@ const Event *Layer::find_event_ending_at(double time) const
 
 const Event *Layer::find_previous_event(double time) const
 {
-	auto it = lower(time);
+	// Events are sorted and do not overlap, so the last event that starts before `time` either lies wholly before
+	// it (this is the one we want) or contains it, in which case the answer is the event before that one.
+	// Comparing on the start rather than the end matters for adjacent intervals: the interval that ends at `time`
+	// is the previous one, not the one before it.
+	auto it = std::lower_bound(events.begin(), events.end(), time,
+		[](const Event &e, double t) { return e.start < t; });
 
-	if (it == events.begin()) {
-		return nullptr;
+	while (it != events.begin())
+	{
+		--it;
+		if (it->end <= time) {
+			return &(*it);
+		}
 	}
 
-	--it;
-	return &(*it);
+	return nullptr;
 }
 
 const Event *Layer::find_next_event(double time) const
 {
-	// Find the first event whose start > time.
-	auto it = std::upper_bound(events.begin(), events.end(), time,
-		[](double t, const Event &e) { return t < e.start; });
+	// The first event that starts at or after `time`: an interval that starts exactly at `time` is the next one.
+	// An instant lying exactly on `time` is skipped (it ends there too), so that asking for the event after an
+	// instant does not return the instant itself.
+	auto it = std::lower_bound(events.begin(), events.end(), time,
+		[](const Event &e, double t) { return e.start < t; });
+
+	while (it != events.end() && it->end <= time) {
+		++it;
+	}
 
 	if (it == events.end()) {
 		return nullptr;

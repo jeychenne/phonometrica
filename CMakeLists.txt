@@ -851,6 +851,14 @@ if(WITH_APPLICATION)
         set_tests_properties(model_download PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Keyboard navigation between the events of a layer in annotation views (see tools/test_layer_navigation.cpp).
+    if(WITH_GUI)
+        add_executable(test_layer_navigation tools/test_layer_navigation.cpp)
+        target_link_libraries(test_layer_navigation PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME layer_navigation COMMAND test_layer_navigation)
+        set_tests_properties(layer_navigation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a
     # model and reference files, so it is built on demand and not run by ctest.
     if(WITH_WHISPER)

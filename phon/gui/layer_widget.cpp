@@ -418,6 +418,8 @@ void LayerWidget::updateEventCache()
 	double end = m_model->windowEnd();
 
 	auto slice = m_annot->get_slice(m_layer_index, start, end);
+	auto &events = m_annot->layers()[m_layer_index].events;
+	m_cache_offset = slice.empty() ? 0 : intptr_t(slice.data() - &*events.begin());
 	m_event_cache.clear();
 	m_event_cache.reserve(slice.size());
 	for (auto &ev : slice)
@@ -425,6 +427,13 @@ void LayerWidget::updateEventCache()
 
 	m_cached_start = start;
 	m_cached_end = end;
+
+	// The slice may have moved since the selection was made: find the selected event in the new one.
+	if (m_selected_index >= events.size())
+		m_selected_index = -1;
+	intptr_t selected = m_selected_index - m_cache_offset;
+	bool cached = m_selected_index >= 0 && selected >= 0 && selected < (intptr_t)m_event_cache.size();
+	m_selected_event = cached ? (int)selected : -1;
 }
 
 bool LayerWidget::needsCacheRefresh() const
@@ -561,6 +570,7 @@ void LayerWidget::setSelectedEvent(int index)
 	if (index < 0 || index >= (int)m_event_cache.size())
 		return;
 	m_selected_event = index;
+	m_selected_index = m_cache_offset + index;
 	auto *ev = m_event_cache[index];
 	emit eventSelected(ev->start, ev->end);
 	update();
@@ -569,6 +579,7 @@ void LayerWidget::setSelectedEvent(int index)
 void LayerWidget::clearSelectedEvent()
 {
 	m_selected_event = -1;
+	m_selected_index = -1;
 	update();
 }
 
@@ -702,25 +713,22 @@ void LayerWidget::cancelEdit()
 
 void LayerWidget::advanceEdit()
 {
-	int next = m_editing_event + 1;
+	int current = m_editing_event;
 	commitEdit();
 
 	// Refresh cache in case commitEdit invalidated it.
 	if (needsCacheRefresh())
 		updateEventCache();
 
-	if (next < (int)m_event_cache.size())
+	// Move on from the event that was being edited (normally the selected one already), scrolling if needed.
+	if (current >= 0 && current < (int)m_event_cache.size())
 	{
-		setSelectedEvent(next);
-		beginEditing(next);
+		m_selected_event = current;
+		m_selected_index = m_cache_offset + current;
 	}
-	else
-	{
-		// At the last event — scroll forward and try again.
-		focusNextEvent();
-		if (m_selected_event >= 0)
-			beginEditing(m_selected_event);
-	}
+	focusNextEvent();
+	if (m_selected_event >= 0)
+		beginEditing(m_selected_event);
 }
 
 bool LayerWidget::eventFilter(QObject *obj, QEvent *event)
@@ -817,69 +825,45 @@ void LayerWidget::resizeEvent(QResizeEvent *event)
 
 void LayerWidget::focusPreviousEvent()
 {
-	if (m_selected_event < 0)
-		return;
-
-	if (m_selected_event == 0)
-	{
-		// Need to scroll backward.
-		auto *prev = m_annot->find_previous_event(m_layer_index, m_event_cache[0]->start);
-		if (!prev)
-			return;
-		double duration = m_model->windowDuration();
-		double delta = duration / 20; // 5%
-		double new_end = clipRight(prev->end + delta);
-		double new_start = clipLeft(new_end - duration);
-		m_model->setViewport(new_start, new_end);
-		updateEventCache();
-		// Find the event we scrolled to.
-		for (int i = 0; i < (int)m_event_cache.size(); i++)
-		{
-			if (m_event_cache[i]->start == prev->start && m_event_cache[i]->end == prev->end)
-			{
-				setSelectedEvent(i);
-				return;
-			}
-		}
-	}
-	else
-	{
-		setSelectedEvent(m_selected_event - 1);
-	}
+	focusAdjacentEvent(-1);
 }
 
 void LayerWidget::focusNextEvent()
 {
-	if (m_selected_event < 0)
+	focusAdjacentEvent(+1);
+}
+
+void LayerWidget::focusAdjacentEvent(int step)
+{
+	if (needsCacheRefresh())
+		updateEventCache();
+	if (m_selected_index < 0)
 		return;
 
-	if (m_selected_event >= (int)m_event_cache.size() - 1)
+	// The neighbour is found by position in the layer, not by time or by position in the cache: adjacent intervals
+	// share a boundary, so a time lookup is ambiguous exactly where it matters, and the cache may start with an
+	// interval that only touches the left edge of the window.
+	auto &events = m_annot->layers()[m_layer_index].events;
+	intptr_t target = m_selected_index + step;
+	if (target < 0 || target >= events.size())
+		return;
+	const double start = events[target].start;
+	const double end = events[target].end;
+
+	const double from = m_model->windowStart();
+	const double to = m_model->windowEnd();
+	const bool visible = start < to && (start == end ? start >= from : end > from);
+	if (!visible)
 	{
-		// Need to scroll forward.
-		auto *last = m_event_cache.back();
-		auto *next = m_annot->find_next_event(m_layer_index, last->end);
-		if (!next)
-			return;
+		// Bring the event in at 5% of the window from the edge it enters by, without changing the zoom level.
 		double duration = m_model->windowDuration();
-		double delta = duration / 20; // 5%
-		double new_start = clipLeft(next->start - delta);
-		double new_end = clipRight(new_start + duration);
-		m_model->setViewport(new_start, new_end);
+		double margin = duration / 20;
+		double new_start = (step > 0) ? start - margin : end + margin - duration;
+		new_start = std::clamp(new_start, 0.0, (std::max)(0.0, m_duration - duration));
+		m_model->setViewport(new_start, new_start + duration);
 		updateEventCache();
-		// Find the event we scrolled to.
-		for (int i = 0; i < (int)m_event_cache.size(); i++)
-		{
-			if (m_event_cache[i]->start == next->start && m_event_cache[i]->end == next->end)
-			{
-				setSelectedEvent(i);
-				return;
-			}
-		}
 	}
-	else
-	{
-		setSelectedEvent(m_selected_event + 1);
-	}
+	setSelectedEvent(int(target - m_cache_offset));
 }
 
 
@@ -1563,6 +1547,10 @@ void LayerWidget::wheelEvent(QWheelEvent *event)
 
 void LayerWidget::keyPressEvent(QKeyEvent *e)
 {
+	// The handlers below index the cache with m_selected_event.
+	if (needsCacheRefresh())
+		updateEventCache();
+
 	switch (e->key())
 	{
 	case Qt::Key_Left:
@@ -1614,9 +1602,11 @@ void LayerWidget::keyPressEvent(QKeyEvent *e)
 			auto *ev = m_event_cache[m_selected_event];
 			if (!ev->text.empty())
 			{
-				m_annot->set_event_text(m_layer_index, m_selected_event, String());
+				String old_text = ev->text;
+				m_annot->set_event_text(m_layer_index, m_selected_index, String());
 				m_event_cache.clear();
 				emit modified();
+				emit eventTextEdited(m_layer_index, m_selected_index, std::move(old_text), String());
 				update();
 			}
 		}

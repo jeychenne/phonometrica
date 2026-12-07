@@ -99,11 +99,15 @@ struct Layer
 	// Returns nullptr if not found.
 	const Event *find_event_ending_at(double time) const;
 
-	// Find the event immediately before the given time.
+	// Find the last event that lies wholly before the given time. An interval that ends exactly at `time`
+	// qualifies, an instant located exactly at `time` does not: passing the start of an event therefore yields
+	// its left neighbour on both kinds of layer.
 	// Returns nullptr if no such event exists.
 	const Event *find_previous_event(double time) const;
 
-	// Find the event immediately after the given time.
+	// Find the first event that lies wholly after the given time. An interval that starts exactly at `time`
+	// qualifies, an instant located exactly at `time` does not: passing the end of an event therefore yields
+	// its right neighbour on both kinds of layer.
 	// Returns nullptr if no such event exists.
 	const Event *find_next_event(double time) const;
 
