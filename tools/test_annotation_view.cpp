@@ -26,6 +26,10 @@
  * Undo (AnnotationView, phon/gui/annotation_commands.cpp): undoing the removal of a layer must bring the layer back   *
  * with its events, and clearing a layer must be undoable.                                                             *
  *                                                                                                                     *
+ * Layer menu (YAxisWidget, AnnotationView::showLayerMenu): the button next to a layer's name and a right click on its *
+ * row open a menu that renames, duplicates, clears, hides or removes that layer, whichever layer has the focus, and   *
+ * that shows that layer alone or all the layers again.                                                                *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
  * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
  *                                                                                                                     *
@@ -37,7 +41,12 @@
 #include <string>
 #include <vector>
 #include <QApplication>
+#include <QContextMenuEvent>
+#include <QInputDialog>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/project.hpp>
@@ -46,6 +55,7 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/time_model.hpp>
+#include <phon/gui/y_axis_widget.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -340,6 +350,156 @@ int main(int argc, char **argv)
 		check(same_layer(doc->layers()[1], tones), "clearing a layer leaves the other layers alone");
 		view.undo();
 		check(same_layer(doc->layers()[0], words), "undoing the clearing of a layer restores its labels");
+	}
+
+	// ── The menu next to a layer's name ──────────────────────────────────────────────────────────────────────────────
+
+	{
+		String menu_path = filesystem::join(dir, "menu.TextGrid");
+		write_textgrid(menu_path);
+		auto doc = Handle<Annotation>::make(nullptr, menu_path);
+		AnnotationView view(doc);
+		view.resize(1000, 600);
+		view.show();
+		QApplication::processEvents();
+
+		const Layer words = doc->layers()[0];
+		const Layer tones = doc->layers()[1];
+		auto *gutter = view.findChild<YAxisWidget *>();
+		auto layer_widget = [&view](intptr_t index) -> LayerWidget * {
+			for (auto *w : view.findChildren<LayerWidget *>()) {
+				if (w->layerIndex() == index) return w;
+			}
+			return nullptr;
+		};
+
+		// The menu and the dialog it may open are modal: pick the command from a timer once the menu is up. A
+		// second timer closes whatever is still open, so that a failure cannot hang the test.
+		auto choose = [&view](const QString &text) {
+			QTimer::singleShot(0, &view, [&view, text] {
+				auto *menu = view.findChild<QMenu *>(QStringLiteral("layerMenu"));
+				if (!menu) return;
+				for (auto *action : menu->actions()) {
+					if (action->text() == text) action->trigger();
+				}
+				menu->close();
+			});
+			QTimer::singleShot(5000, &view, [] {
+				while (auto *w = QApplication::activeModalWidget()) w->close();
+				while (auto *w = QApplication::activePopupWidget()) w->close();
+			});
+		};
+		auto click_button = [&](intptr_t index) {
+			QPoint pos = gutter->layerMenuButtonRect(layer_widget(index)).center();
+			QMouseEvent press(QEvent::MouseButtonPress, pos, gutter->mapToGlobal(pos), Qt::LeftButton, Qt::LeftButton,
+			                  Qt::NoModifier);
+			QApplication::sendEvent(gutter, &press);
+			QApplication::processEvents();
+		};
+
+		QRect first = gutter ? gutter->layerMenuButtonRect(layer_widget(0)) : QRect();
+		QRect second = gutter ? gutter->layerMenuButtonRect(layer_widget(1)) : QRect();
+		check(gutter && first.isValid() && second.isValid() && gutter->rect().contains(first)
+		      && gutter->rect().contains(second) && second.top() > first.bottom(),
+		      "each layer has its menu button in the gutter");
+		if (!gutter || !first.isValid() || !second.isValid()) {
+			std::printf("\n%d FAILURE(S)\n", g_failures);
+			return 1;
+		}
+
+		// Hide: the second layer has the focus, the menu of the first one still acts on the first one.
+		layer_widget(1)->setEventFocus(2.0);
+		choose(QStringLiteral("Hide"));
+		click_button(0);
+		check(!view.isLayerVisible(0) && view.isLayerVisible(1), "Hide hides the layer whose menu was opened");
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words), "a hidden layer stays in the annotation");
+		check(!gutter->layerMenuButtonRect(layer_widget(0)).isValid(), "a hidden layer has no menu button");
+		view.setLayerVisible(0, true);
+		QApplication::processEvents();
+		check(gutter->layerMenuButtonRect(layer_widget(0)).isValid(), "a layer shown again gets its button back");
+
+		// Hiding the layer that has the focus takes the focus away from it.
+		choose(QStringLiteral("Hide"));
+		click_button(1);
+		check(!view.isLayerVisible(1) && !layer_widget(1)->isFocused(), "hiding the focused layer unfocuses it");
+		view.setLayerVisible(1, true);
+		QApplication::processEvents();
+
+		// Rename: the command asks for the new name.
+		QTimer::singleShot(200, &view, [&view] {
+			if (auto *dialog = view.findChild<QInputDialog *>()) {
+				dialog->setTextValue(QStringLiteral("mots"));
+				dialog->accept();
+			}
+		});
+		choose(QStringLiteral("Rename..."));
+		click_button(0);
+		check(doc->get_layer_label(0) == "mots" && doc->get_layer_label(1) == "tones", "Rename renames that layer");
+		view.undo();
+		check(doc->get_layer_label(0) == "words", "renaming a layer can be undone");
+
+		// Duplicate: the command asks for the position of the copy (the end, unless changed).
+		QTimer::singleShot(200, &view, [&view] {
+			if (auto *dialog = view.findChild<QInputDialog *>()) dialog->accept();
+		});
+		choose(QStringLiteral("Duplicate..."));
+		click_button(0);
+		check(doc->layer_count() == 3 && same_layer(doc->layers()[2], words) && same_layer(doc->layers()[1], tones),
+		      "Duplicate copies that layer");
+		check(gutter->layerMenuButtonRect(layer_widget(2)).isValid(), "the copy has its own menu button");
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words), "duplicating a layer can be undone");
+
+		// Clear labels.
+		choose(QStringLiteral("Clear labels"));
+		click_button(1);
+		bool cleared = doc->layers()[1].events.size() == tones.events.size();
+		for (auto &ev : doc->layers()[1].events) {
+			if (!ev.text.empty()) cleared = false;
+		}
+		check(cleared && same_layer(doc->layers()[0], words), "Clear labels empties the labels of that layer only");
+		view.undo();
+		check(same_layer(doc->layers()[1], tones), "clearing a layer from its menu can be undone");
+
+		// Show only this layer, then all of them again.
+		auto has_action = [&](intptr_t index, const QString &text) {
+			bool found = false;
+			QTimer::singleShot(0, &view, [&view, &found, text] {
+				auto *menu = view.findChild<QMenu *>(QStringLiteral("layerMenu"));
+				if (!menu) return;
+				for (auto *action : menu->actions()) {
+					if (action->text() == text && action->isEnabled()) found = true;
+				}
+				menu->close();
+			});
+			click_button(index);
+			return found;
+		};
+		check(!has_action(0, QStringLiteral("Show all layers")), "Show all layers is not offered while every layer is shown");
+		check(has_action(0, QStringLiteral("Show only this layer")), "Show only this layer is offered with several layers");
+		choose(QStringLiteral("Show only this layer"));
+		click_button(1);
+		check(!view.isLayerVisible(0) && view.isLayerVisible(1), "Show only this layer hides the other layers");
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words), "the other layers stay in the annotation");
+		check(!has_action(1, QStringLiteral("Show only this layer")), "Show only this layer is disabled on the only layer shown");
+		choose(QStringLiteral("Show all layers"));
+		click_button(1);
+		check(view.isLayerVisible(0) && view.isLayerVisible(1), "Show all layers shows every layer again");
+		QApplication::processEvents();
+
+		// Remove, from a right click on the layer's row.
+		choose(QStringLiteral("Remove"));
+		{
+			QPoint pos(20, gutter->layerMenuButtonRect(layer_widget(1)).center().y());
+			QContextMenuEvent context(QContextMenuEvent::Mouse, pos, gutter->mapToGlobal(pos));
+			QApplication::sendEvent(gutter, &context);
+			QApplication::processEvents();
+		}
+		check(doc->layer_count() == 1 && same_layer(doc->layers()[0], words), "Remove removes that layer");
+		view.undo();
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
+		      "removing a layer from its menu can be undone");
 	}
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────

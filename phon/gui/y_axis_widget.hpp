@@ -24,6 +24,7 @@
 #define PHONOMETRICA_Y_AXIS_WIDGET_HPP
 
 #include <vector>
+#include <QIcon>
 #include <QPointer>
 #include <QWidget>
 #include <phon/gui/time_model.hpp>
@@ -56,12 +57,34 @@ public:
 	// The ruler next to which the gutter shows the duration of the visible window.
 	void setTimeAxis(QWidget *axis) { m_time_axis = axis; }
 
+	// The menu button on the right of a layer's name, in the gutter's coordinates (empty if the layer is not shown).
+	QRect layerMenuButtonRect(const LayerWidget *lw) const;
+
+signals:
+
+	// The user asked for the menu of a layer: a click on its menu button (the menu then opens under the button) or
+	// a right click on its row.
+	void layerMenuRequested(phonometrica::LayerWidget *layer, const QPoint &global_pos);
+
 protected:
 
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void leaveEvent(QEvent *event) override;
+	void contextMenuEvent(QContextMenuEvent *event) override;
+	bool event(QEvent *event) override;
 
 private:
+
+	// The part of the gutter next to a lane (lanes are siblings of the gutter).
+	QRect laneRect(const QWidget *lane) const;
+
+	// The visible layer whose row / whose menu button contains the point, if any.
+	LayerWidget *layerAt(const QPoint &pos) const;
+	LayerWidget *menuButtonAt(const QPoint &pos) const;
+
+	void setHotLayer(LayerWidget *lw);
 
 	TimeModel *m_model;
 	std::vector<WaveformWidget *> m_waveforms;
@@ -71,6 +94,11 @@ private:
 	// Guarded: a layer widget may be deleted (layer removed, undo) while the axis still lists it.
 	std::vector<QPointer<LayerWidget>> m_layers;
 	QWidget *m_time_axis = nullptr;
+
+	QIcon m_menu_icon;
+	// The layer whose menu button is under the mouse, or whose menu is open.
+	QPointer<LayerWidget> m_hot_layer;
+	bool m_menu_open = false;
 };
 
 } // namespace phonometrica

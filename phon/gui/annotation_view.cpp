@@ -293,6 +293,9 @@ void AnnotationView::addAnnotationLayers(QLayout *layout)
 	// Store a reference to the layout so we can insert/remove layers dynamically.
 	m_layer_layout = vbox;
 
+	// The gutter shows a menu button next to each layer's name.
+	connect(yAxis(), &YAxisWidget::layerMenuRequested, this, &AnnotationView::showLayerMenu);
+
 	intptr_t count = m_annot->size();
 	for (intptr_t i = 0; i < count; i++)
 	{
@@ -705,6 +708,14 @@ void AnnotationView::onRemoveLayer()
 		return;
 	}
 
+	removeLayerWithUndo(index);
+}
+
+void AnnotationView::removeLayerWithUndo(intptr_t index)
+{
+	if (index < 0 || index >= m_annot->layer_count())
+		return;
+
 	auto cmd = std::make_unique<RemoveLayerCommand>(this, index);
 	if (!submit(std::move(cmd)))
 		QMessageBox::warning(this, tr("Error"), tr("Could not remove layer"));
@@ -718,6 +729,14 @@ void AnnotationView::onDuplicateLayer()
 		QMessageBox::warning(this, tr("Cannot duplicate layer"), tr("No selected layer!"));
 		return;
 	}
+
+	duplicateLayerWithPrompt(index);
+}
+
+void AnnotationView::duplicateLayerWithPrompt(intptr_t index)
+{
+	if (index < 0 || index >= m_annot->layer_count())
+		return;
 
 	bool ok;
 	int new_size = (int)m_annot->size() + 1;
@@ -741,17 +760,116 @@ void AnnotationView::onRenameLayer()
 		return;
 	}
 
+	renameLayer(index);
+}
+
+void AnnotationView::renameLayer(intptr_t index)
+{
+	if (index < 0 || index >= m_annot->layer_count())
+		return;
+
 	bool ok;
 	auto current = m_annot->get_layer_label(index);
 	QString name = QInputDialog::getText(this, tr("Rename layer..."), tr("New name:"),
 		QLineEdit::Normal, current, &ok);
 
-	if (ok)
+	if (ok && name != QString(current))
 	{
 		auto cmd = std::make_unique<RenameLayerCommand>(this, index,
 			current, String(name.toUtf8().constData()));
 		submit(std::move(cmd));
 	}
+}
+
+void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
+{
+	if (!layer)
+		return;
+
+	// The commands look the layer up again when they run: the menu has its own event loop.
+	QPointer<LayerWidget> target(layer);
+	QMenu menu(this);
+	menu.setObjectName(QStringLiteral("layerMenu"));
+	menu.addAction(tr("Rename..."), this, [this, target] {
+		if (target) renameLayer(target->layerIndex());
+	});
+	menu.addAction(tr("Duplicate..."), this, [this, target] {
+		if (target) duplicateLayerWithPrompt(target->layerIndex());
+	});
+	menu.addAction(tr("Clear labels"), this, [this, target] {
+		if (target) clearLayerLabels(target->layerIndex());
+	});
+	menu.addSeparator();
+
+	int visible_count = 0;
+	for (intptr_t i = 0; i < m_annot->layer_count(); i++)
+		visible_count += isLayerVisible(i) ? 1 : 0;
+	menu.addAction(tr("Hide"), this, [this, target] {
+		if (target) setLayerVisible(target->layerIndex(), false);
+	});
+	auto *show_only = menu.addAction(tr("Show only this layer"), this, [this, target] {
+		if (target) showOnlyLayer(target->layerIndex());
+	});
+	show_only->setEnabled(visible_count > 1);
+	// Offered only when there is something to bring back.
+	if (visible_count < m_annot->layer_count())
+		menu.addAction(tr("Show all layers"), this, &AnnotationView::showAllLayers);
+	menu.addSeparator();
+	menu.addAction(tr("Remove"), this, [this, target] {
+		if (target) removeLayerWithUndo(target->layerIndex());
+	});
+	menu.exec(global_pos);
+}
+
+bool AnnotationView::isLayerVisible(intptr_t index) const
+{
+	return index < 0 || index >= (intptr_t)m_layer_visibility.size() || m_layer_visibility[index];
+}
+
+void AnnotationView::setLayerVisible(intptr_t index, bool visible)
+{
+	if (index < 0 || index >= m_annot->layer_count() || isLayerVisible(index) == visible)
+		return;
+
+	if (index >= (intptr_t)m_layer_visibility.size())
+		m_layer_visibility.resize(index + 1, true);
+	m_layer_visibility[index] = visible;
+	applyLayerVisibility();
+
+	if (!visible)
+	{
+		// The layer is still in the annotation: say where to find it.
+		auto label = m_annot->get_layer_label(index);
+		QString name = label.empty() ? tr("Layer %1").arg(index + 1) : QString(label);
+		setAnnotationStatus(tr("\"%1\" is hidden: Display > Select visible layers shows it again").arg(name));
+	}
+}
+
+void AnnotationView::showOnlyLayer(intptr_t index)
+{
+	if (index < 0 || index >= m_annot->layer_count())
+		return;
+
+	bool changed = false;
+	m_layer_visibility.resize(m_annot->layer_count(), true);
+	for (intptr_t i = 0; i < m_annot->layer_count(); i++)
+	{
+		bool visible = (i == index);
+		changed = changed || (m_layer_visibility[i] != visible);
+		m_layer_visibility[i] = visible;
+	}
+	if (!changed)
+		return;
+
+	applyLayerVisibility();
+	setAnnotationStatus(tr("The other layers are hidden: \"Show all layers\" in the layer's menu shows them again"));
+}
+
+void AnnotationView::showAllLayers()
+{
+	m_layer_visibility.assign(m_annot->layer_count(), true);
+	applyLayerVisibility();
+	clearAnnotationStatus();
 }
 
 void AnnotationView::onFillLayer()
@@ -823,6 +941,14 @@ void AnnotationView::onClearLayer()
 		return;
 	}
 
+	clearLayerLabels(index);
+}
+
+void AnnotationView::clearLayerLabels(intptr_t index)
+{
+	if (index < 0 || index >= m_annot->layer_count())
+		return;
+
 	// Clearing goes through the same undoable command as filling, with empty labels.
 	const auto &events = m_annot->layers()[index].events;
 	Array<intptr_t> event_indices;
@@ -855,8 +981,13 @@ void AnnotationView::applyLayerVisibility()
 	{
 		intptr_t idx = w->layerIndex();
 		bool visible = (idx < (intptr_t)m_layer_visibility.size()) ? m_layer_visibility[idx] : true;
+		// A hidden layer cannot stay the selected one: commands on "the selected layer" would act on it unseen.
+		if (!visible && w->isFocused())
+			w->setFocused(false);
 		w->setVisible(visible);
 	}
+	// The gutter lists the visible layers.
+	yAxis()->update();
 }
 
 int AnnotationView::focusedLayerIndex() const

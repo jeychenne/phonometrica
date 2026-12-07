@@ -120,6 +120,24 @@ public:
 	// Insert a fully built layer at `index` (0-based; used by RemoveLayerCommand to put a layer back).
 	void insertLayer(intptr_t index, const Layer &layer);
 
+	// Commands on a given layer (0-based), as offered by the menu next to its name. Renaming asks for the new
+	// name and duplicating for the position of the copy; renaming, duplicating, clearing (which empties the
+	// labels and keeps the events) and removing can be undone.
+	void renameLayer(intptr_t index);
+	void duplicateLayerWithPrompt(intptr_t index);
+	void clearLayerLabels(intptr_t index);
+	void removeLayerWithUndo(intptr_t index);
+
+	// Visibility of the layers. A hidden layer stays in the annotation: it comes back with "Show all layers" in
+	// a layer's menu or with Display > Select visible layers.
+	void setLayerVisible(intptr_t index, bool visible);
+	bool isLayerVisible(intptr_t index) const;
+	void showOnlyLayer(intptr_t index);
+	void showAllLayers();
+
+	// Open the menu of a layer at the given position on screen.
+	void showLayerMenu(LayerWidget *layer, const QPoint &global_pos);
+
 	// Append layers as one undoable step.
 	void appendLayers(std::vector<Layer> layers);
 

@@ -21,8 +21,11 @@
 
 #include <algorithm>
 #include <QApplication>
+#include <QContextMenuEvent>
+#include <QHelpEvent>
 #include <QPainter>
 #include <QMouseEvent>
+#include <QToolTip>
 #include <phon/gui/y_axis_widget.hpp>
 #include <phon/gui/waveform_widget.hpp>
 #include <phon/gui/spectrogram_widget.hpp>
@@ -37,12 +40,18 @@ namespace phonometrica {
 // Width of the gutter on the left of the signal views.
 static constexpr int Y_AXIS_WIDTH = 132;
 static constexpr int PAD = 8;
+// The menu button of a layer: a square on the right of its name.
+static constexpr int MENU_BUTTON_SIZE = 22;
+static constexpr int MENU_BUTTON_MARGIN = 5;
 
 YAxisWidget::YAxisWidget(TimeModel *model, QWidget *parent) :
 	QWidget(parent), m_model(model)
 {
 	setFixedWidth(Y_AXIS_WIDTH);
 	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+	// The layers' menu buttons react to the mouse.
+	setMouseTracking(true);
+	m_menu_icon = Theme::icon(QStringLiteral(":/icons/ellipsis-vertical.svg"));
 
 	connect(m_model, &TimeModel::viewportChanged, this, qOverload<>(&QWidget::update));
 	// The focused layer is highlighted; focus usually changes with the selection.
@@ -81,6 +90,53 @@ void YAxisWidget::removeLayer(LayerWidget *lw)
 	update();
 }
 
+QRect YAxisWidget::laneRect(const QWidget *lane) const
+{
+	// Lanes are siblings of the axis: map their position through global coordinates.
+	QPoint top_left = mapFromGlobal(lane->mapToGlobal(QPoint(0, 0)));
+	return QRect(0, top_left.y(), width(), lane->height());
+}
+
+QRect YAxisWidget::layerMenuButtonRect(const LayerWidget *lw) const
+{
+	if (!lw || !lw->isVisible())
+		return QRect();
+	QRect r = laneRect(lw);
+	if (r.height() < MENU_BUTTON_SIZE + 2)
+		return QRect();
+	return QRect(width() - MENU_BUTTON_MARGIN - MENU_BUTTON_SIZE, r.top() + (r.height() - MENU_BUTTON_SIZE) / 2,
+	             MENU_BUTTON_SIZE, MENU_BUTTON_SIZE);
+}
+
+LayerWidget *YAxisWidget::layerAt(const QPoint &pos) const
+{
+	for (const auto &lw : m_layers)
+	{
+		if (lw && lw->isVisible() && laneRect(lw).contains(pos))
+			return lw;
+	}
+	return nullptr;
+}
+
+LayerWidget *YAxisWidget::menuButtonAt(const QPoint &pos) const
+{
+	for (const auto &lw : m_layers)
+	{
+		if (lw && layerMenuButtonRect(lw).contains(pos))
+			return lw;
+	}
+	return nullptr;
+}
+
+void YAxisWidget::setHotLayer(LayerWidget *lw)
+{
+	if (m_hot_layer != lw)
+	{
+		m_hot_layer = lw;
+		update();
+	}
+}
+
 void YAxisWidget::paintEvent(QPaintEvent *)
 {
 	QPainter painter(this);
@@ -98,12 +154,6 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 	name_font.setPixelSize(12);
 	name_font.setWeight(QFont::DemiBold);
 	const QFontMetrics lfm(label_font), tfm(tick_font), sfm(small_font), nfm(name_font);
-
-	// Lanes are siblings of the axis: map their position through global coordinates.
-	auto laneRect = [this](const QWidget *lane) {
-		QPoint top_left = mapFromGlobal(lane->mapToGlobal(QPoint(0, 0)));
-		return QRect(0, top_left.y(), width(), lane->height());
-	};
 
 	// Separator under a lane, aligned with the 1 px separator widgets between the plots.
 	auto drawSeparator = [&](int y) {
@@ -292,15 +342,34 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 		int block = two_lines ? nfm.height() + sfm.height() : nfm.height();
 		int y = r.top() + (r.height() - block) / 2;
 
+		// The menu button takes the right of the row: the texts stop before it.
+		const QRect button = layerMenuButtonRect(lw);
+		const int room = (button.isValid() ? button.left() - 4 : w - PAD) - PAD;
+
 		painter.setFont(name_font);
 		painter.setPen(Theme::color(ThemeRole::Text));
-		painter.drawText(PAD, y + nfm.ascent(), nfm.elidedText(name, Qt::ElideRight, w - 2 * PAD));
+		painter.drawText(PAD, y + nfm.ascent(), nfm.elidedText(name, Qt::ElideRight, room));
 
 		if (two_lines)
 		{
 			painter.setFont(small_font);
 			painter.setPen(Theme::color(ThemeRole::Text3));
-			painter.drawText(PAD, y + nfm.height() + sfm.ascent(), sfm.elidedText(meta, Qt::ElideRight, w - 2 * PAD));
+			painter.drawText(PAD, y + nfm.height() + sfm.ascent(), sfm.elidedText(meta, Qt::ElideRight, room));
+		}
+
+		if (button.isValid())
+		{
+			const bool hot = (m_hot_layer == lw);
+			if (hot)
+			{
+				painter.setPen(Qt::NoPen);
+				painter.setBrush(Theme::color(ThemeRole::Raised2));
+				painter.drawRoundedRect(button, 6, 6);
+			}
+			const int icon_size = 16;
+			QRect icon_rect(0, 0, icon_size, icon_size);
+			icon_rect.moveCenter(button.center());
+			m_menu_icon.paint(&painter, icon_rect, Qt::AlignCenter, hot ? QIcon::Active : QIcon::Normal);
 		}
 	}
 
@@ -309,9 +378,63 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 	painter.drawLine(QPointF(w - 0.5, 0), QPointF(w - 0.5, height()));
 }
 
-void YAxisWidget::mousePressEvent(QMouseEvent *)
+void YAxisWidget::mousePressEvent(QMouseEvent *event)
 {
+	if (event->button() == Qt::LeftButton)
+	{
+		if (auto *lw = menuButtonAt(event->pos()))
+		{
+			// The button stays highlighted while its menu is open (the menu runs its own event loop, and may
+			// remove the layer).
+			const QRect button = layerMenuButtonRect(lw);
+			setHotLayer(lw);
+			m_menu_open = true;
+			emit layerMenuRequested(lw, mapToGlobal(button.bottomLeft() + QPoint(0, 2)));
+			m_menu_open = false;
+			setHotLayer(menuButtonAt(mapFromGlobal(QCursor::pos())));
+			return;
+		}
+	}
 	m_model->clearSelection();
+}
+
+void YAxisWidget::mouseMoveEvent(QMouseEvent *event)
+{
+	if (!m_menu_open)
+		setHotLayer(menuButtonAt(event->pos()));
+	QWidget::mouseMoveEvent(event);
+}
+
+void YAxisWidget::leaveEvent(QEvent *event)
+{
+	if (!m_menu_open)
+		setHotLayer(nullptr);
+	QWidget::leaveEvent(event);
+}
+
+void YAxisWidget::contextMenuEvent(QContextMenuEvent *event)
+{
+	if (auto *lw = layerAt(event->pos()))
+	{
+		emit layerMenuRequested(lw, event->globalPos());
+		event->accept();
+		return;
+	}
+	QWidget::contextMenuEvent(event);
+}
+
+bool YAxisWidget::event(QEvent *event)
+{
+	if (event->type() == QEvent::ToolTip)
+	{
+		auto *help = static_cast<QHelpEvent *>(event);
+		if (menuButtonAt(help->pos()))
+			QToolTip::showText(help->globalPos(), tr("Rename, duplicate, clear, hide or remove this layer"), this);
+		else
+			QToolTip::hideText();
+		return true;
+	}
+	return QWidget::event(event);
 }
 
 } // namespace phonometrica
