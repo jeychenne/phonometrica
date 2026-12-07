@@ -86,8 +86,10 @@ public:
 	void prepare(const Options &opts);
 
 	// Phonemic transcription of a text: words separated by spaces, one for each word of the text as split by
-	// PronunciationDictionary::words(), so that orthographic words can label them. Words that cannot be converted are
-	// added to `unknown` (if not null) and written between unknown_mark.
+	// PronunciationDictionary::words(), so that orthographic words can label them. Words pronounced by espeak-ng are
+	// pronounced together, in context, and the liaison consonants it inserts are written in parentheses (le(z) ami),
+	// as optional phones. Words that cannot be converted are added to `unknown` (if not null) and written between
+	// unknown_mark.
 	String convert(const String &text, std::vector<String> *unknown = nullptr) const;
 
 	// Convert every interval of `source` (an interval layer). Calls prepare() itself.
@@ -95,14 +97,18 @@ public:
 
 private:
 
-	std::string word_phones(const std::string &word) const;
+	// Pronunciation of a word from the user's entries or the dictionary (most likely one), or empty.
+	std::string dictionary_phones(const std::string &word) const;
+
+	// espeak-ng's pronunciation of each word of a text, pronounced together, written as in the result.
+	std::vector<std::string> espeak_phones(const std::vector<std::string> &words) const;
 
 	alignment::PronunciationDictionary m_dictionary;
 	alignment::PronunciationDictionary m_user_dictionary;
 	String m_dictionary_path, m_user_dictionary_path;
 	Input m_input = Input::Dictionary;
 	std::string m_language;
-	mutable std::unordered_map<std::string, std::string> m_espeak_cache;
+	mutable std::unordered_map<std::string, std::vector<std::string>> m_espeak_cache;
 };
 
 } // namespace phonometrica

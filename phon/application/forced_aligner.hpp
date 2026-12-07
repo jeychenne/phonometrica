@@ -206,8 +206,8 @@ public:
 
 private:
 
-	// espeak-ng's pronunciation of a word (phones separated by spaces), cached.
-	std::string pronounce(const std::string &word) const;
+	// espeak-ng's pronunciations of the words of a text, pronounced together (see alignment::Pronouncer), cached.
+	std::vector<std::vector<std::string>> pronounce(const std::vector<std::string> &words) const;
 
 	// The dictionary to use for the current input (an empty one for Input::Espeak).
 	const alignment::PronunciationDictionary &dictionary() const;
@@ -221,7 +221,7 @@ private:
 	std::string m_language;
 	alignment::Pronouncer m_pronouncer;
 	bool m_fallback = false;   // m_pronouncer is used for words missing from the dictionaries
-	mutable std::unordered_map<std::string, std::string> m_g2p_cache;
+	mutable std::unordered_map<std::string, std::vector<std::vector<std::string>>> m_g2p_cache;
 };
 
 } // namespace phonometrica

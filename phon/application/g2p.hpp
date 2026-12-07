@@ -79,6 +79,27 @@ std::vector<std::vector<std::string>> phonemize(const std::vector<std::string> &
 // "est-ce que" gives two). Useful to inspect cross-word effects such as French liaison.
 std::vector<std::vector<std::string>> phonemize_text(const std::string &text, const std::string &language);
 
+// Pronunciation of one word of a text, in context and on its own.
+struct WordPhones
+{
+	// Phones of the word in the text (espeak-ng's sandhi: elision, reduced function words, liaison...).
+	std::vector<std::string> context;
+
+	// For each phone of `context`: true if espeak-ng inserted it between this word and the next one, as a liaison
+	// consonant. Such phones are variable in speech.
+	std::vector<bool> sandhi;
+
+	// Phones of the word on its own; empty for a single-letter word, which espeak-ng reads on its own as the name of
+	// the letter (French "y", Russian "в", Czech "v"...).
+	std::vector<std::string> isolation;
+};
+
+// Phonemize the words of a text together, so that espeak-ng applies its rules across words, and give each word its
+// share of the result. The text is phonemized as a whole and aligned, phone by phone, with the words phonemized one by
+// one (which gives the boundaries between words); a phone espeak-ng inserts between two words belongs to the first
+// one. A word whose phones disappear in context keeps its isolated form. Same exceptions as phonemize().
+std::vector<WordPhones> phonemize_in_context(const std::vector<std::string> &words, const std::string &language);
+
 // Version of espeak-ng (e.g. "1.52.0"), or empty.
 std::string version();
 

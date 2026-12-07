@@ -382,7 +382,7 @@ bool PhoneMapper::segment(const std::string &phone, std::vector<std::string> &pi
 }
 
 bool PhoneMapper::parse(const std::string &text, std::vector<Pronunciation> &variants,
-                        std::vector<std::string> *unknown, bool spaced_symbols) const
+                        std::vector<std::string> *unknown, bool spaced_symbols, std::vector<int> *omitted) const
 {
 	// Groups of phones, each optional or not.
 	struct Group { Pronunciation phones; bool optional; };
@@ -448,6 +448,7 @@ bool PhoneMapper::parse(const std::string &text, std::vector<Pronunciation> &var
 
 	variants.clear();
 	variants.emplace_back();
+	std::vector<int> left_out(1, 0);
 	for (auto &g : groups)
 	{
 		if (!g.optional || variants.size() >= 64)
@@ -461,8 +462,11 @@ bool PhoneMapper::parse(const std::string &text, std::vector<Pronunciation> &var
 			auto with = variants[k];
 			with.insert(with.end(), g.phones.begin(), g.phones.end());
 			variants.push_back(std::move(with));
+			left_out.push_back(left_out[k]);
+			left_out[k]++;
 		}
 	}
+	if (omitted) *omitted = std::move(left_out);
 	return true;
 }
 
@@ -656,10 +660,14 @@ std::string PronunciationDictionary::format_line(const std::string &word, const 
 // Text to words
 //----------------------------------------------------------------------------------------------------------------------
 
-static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &variants, double log_prior)
+// Add variants with a log prior, minus optional_phone_bias for each optional phone a variant leaves out.
+static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &variants, double log_prior,
+                         const std::vector<int> &omitted)
 {
-	for (auto &v : variants)
+	for (size_t n = 0; n < variants.size(); n++)
 	{
+		const auto &v = variants[n];
+		const double prior = log_prior - (n < omitted.size() ? optional_phone_bias * omitted[n] : 0.0);
 		bool dup = false;
 		for (size_t k = 0; k < entry.pronunciations.size(); k++)
 		{
@@ -667,12 +675,12 @@ static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &var
 			if (w.size() != v.size()) continue;
 			bool same = true;
 			for (size_t i = 0; i < v.size() && same; i++) same = (w[i].tokens == v[i].tokens);
-			if (same) { dup = true; entry.log_priors[k] = std::max(entry.log_priors[k], log_prior); break; }
+			if (same) { dup = true; entry.log_priors[k] = std::max(entry.log_priors[k], prior); break; }
 		}
 		if (!dup)
 		{
 			entry.pronunciations.push_back(v);
-			entry.log_priors.push_back(log_prior);
+			entry.log_priors.push_back(prior);
 		}
 	}
 }
@@ -685,8 +693,14 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 	std::vector<WordEntry> result;
 	bool failed = false;
 
-	for (auto &token : PronunciationDictionary::words(text))
+	// The fallback pronounces all the words of the text at once (in context), the first time it is needed.
+	const auto tokens = PronunciationDictionary::words(text);
+	std::vector<std::vector<std::string>> pronounced;
+	bool asked = false;
+
+	for (size_t t = 0; t < tokens.size(); t++)
 	{
+		const auto &token = tokens[t];
 		std::vector<std::pair<std::string, const std::vector<PronunciationDictionary::Entry> *>> parts;
 		if (extra)
 			if (auto *e = extra->find(token)) parts.emplace_back(token, e);
@@ -697,21 +711,27 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 
 		if (parts.empty() && fallback && *fallback)
 		{
-			auto pron = (*fallback)(token);
-			std::vector<Pronunciation> variants;
-			if (!pron.empty())
+			if (!asked)
 			{
-				if (mapper.parse(pron, variants, unknown_symbols, true) && !variants.empty() && !variants[0].empty())
+				pronounced = (*fallback)(tokens);
+				asked = true;
+			}
+			if (t < pronounced.size() && !pronounced[t].empty())
+			{
+				WordEntry entry;
+				entry.label = token;
+				for (auto &pron : pronounced[t])
 				{
-					WordEntry entry;
-					entry.label = token;
-					add_variants(entry, variants, 0.0);
+					std::vector<Pronunciation> variants;
+					std::vector<int> omitted;
+					if (mapper.parse(pron, variants, unknown_symbols, true, &omitted) && !variants.empty() &&
+					    !variants[0].empty())
+						add_variants(entry, variants, 0.0, omitted);
+					else
+						failed = true;
+				}
+				if (!entry.pronunciations.empty())
 					result.push_back(std::move(entry));
-				}
-				else
-				{
-					failed = true;
-				}
 				continue;
 			}
 		}
@@ -733,9 +753,10 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 			for (auto &e : *entries)
 			{
 				std::vector<Pronunciation> variants;
-				if (!mapper.parse(e.pronunciation, variants, unknown_symbols, true)) { failed = true; continue; }
+				std::vector<int> omitted;
+				if (!mapper.parse(e.pronunciation, variants, unknown_symbols, true, &omitted)) { failed = true; continue; }
 				double prior = (max_p > 0 && e.probability > 0) ? std::log(e.probability / max_p) : -10.0;
-				add_variants(entry, variants, prior);
+				add_variants(entry, variants, prior, omitted);
 			}
 			if (entry.pronunciations.empty()) { failed = true; continue; }
 			result.push_back(std::move(entry));
@@ -796,8 +817,9 @@ std::vector<WordEntry> words_from_phones(const std::string &text, const PhoneMap
 		WordEntry entry;
 		entry.label = labels ? (*labels)[i] : item;
 		std::vector<Pronunciation> variants;
-		if (!mapper.parse(item, variants, &unknown_symbols)) { failed = true; continue; }
-		add_variants(entry, variants, 0.0);
+		std::vector<int> omitted;
+		if (!mapper.parse(item, variants, &unknown_symbols, false, &omitted)) { failed = true; continue; }
+		add_variants(entry, variants, 0.0, omitted);
 		if (entry.pronunciations.empty() || entry.pronunciations[0].empty()) continue; // only marks
 		result.push_back(std::move(entry));
 	}

@@ -143,6 +143,43 @@ static void test_words()
 	check(flat.find('z') != std::string::npos, "liaison in context: " + flat);
 }
 
+static std::string context_of(const g2p::WordPhones &w)
+{
+	std::string s;
+	for (size_t i = 0; i < w.context.size(); i++) s += w.sandhi[i] ? "(" + w.context[i] + ")" : w.context[i];
+	return s;
+}
+
+static void test_context()
+{
+	// Single-letter words are read as letter names on their own, not in context.
+	auto r = g2p::phonemize_in_context({ "il", "y", "a" }, "fr-fr");
+	check(r.size() == 3 && context_of(r[1]) == "i" && r[1].isolation.empty() && context_of(r[0]) == "il" &&
+	      context_of(r[2]) == "a", "fr il y a: y -> i in context, no isolated form (" +
+	      (r.size() == 3 ? context_of(r[0]) + " " + context_of(r[1]) + " " + context_of(r[2]) : "") + ")");
+	// Liaison: the consonant goes to the first word, marked as sandhi.
+	r = g2p::phonemize_in_context({ "les", "amis" }, "fr-fr");
+	check(r.size() == 2 && context_of(r[0]) == "le(z)" && context_of(r[1]) == "ami" && join(r[0].isolation, "") == "le",
+	      "fr les amis: le(z) ami (" + (r.size() == 2 ? context_of(r[0]) + " " + context_of(r[1]) : "") + ")");
+	// Words espeak-ng groups differently: est-ce que gives two words in its output, three here.
+	r = g2p::phonemize_in_context({ "est-ce", "que", "tu", "viens" }, "fr-fr");
+	bool all = r.size() == 4;
+	for (auto &w : r) all = all && !w.context.empty();
+	check(all, "fr est-ce que tu viens: every word has phones (" +
+	      (all ? context_of(r[0]) + " " + context_of(r[1]) + " " + context_of(r[2]) + " " + context_of(r[3]) : "") + ")");
+	// Reduced function words in English, letter names in Slavic languages.
+	r = g2p::phonemize_in_context({ "a", "cat" }, "en-us");
+	check(r.size() == 2 && context_of(r[0]) != "eɪ" && r[0].isolation.empty(),
+	      "en a cat: a is not its letter name (" + (r.size() == 2 ? context_of(r[0]) : "") + ")");
+	r = g2p::phonemize_in_context({ "w", "domu" }, "pl");
+	check(r.size() == 2 && r[0].context.size() == 1, "pl w domu: w is one consonant (" +
+	      (r.size() == 2 ? context_of(r[0]) + " " + context_of(r[1]) : "") + ")");
+	r = g2p::phonemize_in_context({ "в", "доме" }, "ru");
+	check(r.size() == 2 && r[0].context.size() == 1, "ru в доме: в is one consonant (" +
+	      (r.size() == 2 ? context_of(r[0]) + " " + context_of(r[1]) : "") + ")");
+	check(g2p::phonemize_in_context({}, "fr-fr").empty(), "no words, no phones");
+}
+
 static void test_mapping()
 {
 	auto vocab = vocabulary();
@@ -303,6 +340,7 @@ int main(int argc, char **argv)
 			return stats(argv[3], argv[4]);
 		test_languages();
 		test_words();
+		test_context();
 		test_mapping();
 		test_threads();
 	}

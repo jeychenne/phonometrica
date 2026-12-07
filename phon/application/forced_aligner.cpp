@@ -157,7 +157,7 @@ void ForcedAligner::prepare(const Options &opts)
 	if (m_language.empty())
 		m_pronouncer = nullptr;
 	else
-		m_pronouncer = [this](const std::string &word) { return pronounce(word); };
+		m_pronouncer = [this](const std::vector<std::string> &words) { return pronounce(words); };
 	m_fallback = !m_language.empty() && (opts.input == Input::Espeak || opts.espeak_fallback);
 
 	if (opts.input == Input::Dictionary)
@@ -190,35 +190,60 @@ const alignment::PronunciationDictionary &ForcedAligner::dictionary() const
 	return m_input == Input::Dictionary ? m_dictionary : empty;
 }
 
-std::string ForcedAligner::pronounce(const std::string &word) const
+std::vector<std::vector<std::string>> ForcedAligner::pronounce(const std::vector<std::string> &words) const
 {
-	if (m_language.empty() || !m_mapper)
-		return {};
-	if (auto it = m_g2p_cache.find(word); it != m_g2p_cache.end())
+	std::vector<std::vector<std::string>> result(words.size());
+	if (m_language.empty() || !m_mapper || words.empty())
+		return result;
+	std::string key;
+	for (auto &w : words) { key += w; key += '\n'; }
+	if (auto it = m_g2p_cache.find(key); it != m_g2p_cache.end())
 		return it->second;
 
 	// espeak-ng's phones are, for the most part, symbols of the model (it was trained on espeak phonemizations).
 	// Those it lacks are split into known pieces; a phone that cannot be mapped is kept as is, so that it is reported
 	// as an unknown symbol.
-	std::string pron;
-	for (auto &phone : g2p::phonemize(word, m_language))
-	{
-		std::vector<std::string> pieces;
-		if (!m_mapper->segment(phone, pieces))
-			pieces = { phone };
-		for (auto &p : pieces)
+	auto write = [this](const std::vector<std::string> &phones, const std::vector<bool> *optional) {
+		std::string pron;
+		for (size_t i = 0; i < phones.size(); i++)
 		{
-			if (!pron.empty()) pron += ' ';
-			pron += p;
+			std::vector<std::string> pieces;
+			if (!m_mapper->segment(phones[i], pieces))
+				pieces = { phones[i] };
+			const bool opt = optional && i < optional->size() && (*optional)[i];
+			for (auto &p : pieces)
+			{
+				if (!pron.empty()) pron += ' ';
+				pron += opt ? "(" + p + ")" : p;
+			}
 		}
+		return pron;
+	};
+
+	// The words are pronounced together, so that espeak-ng applies its rules across words. Variants of each word: its
+	// form in context, with liaison consonants optional, and its form on its own if it differs (function words keep
+	// their full form on their own: le, to, the...).
+	auto phones = g2p::phonemize_in_context(words, m_language);
+	for (size_t w = 0; w < words.size(); w++)
+	{
+		auto &p = phones[w];
+		auto context = write(p.context, &p.sandhi);
+		if (!context.empty())
+			result[w].push_back(context);
+		std::vector<std::string> core;
+		for (size_t i = 0; i < p.context.size(); i++)
+			if (!p.sandhi[i]) core.push_back(p.context[i]);
+		if (!p.isolation.empty() && p.isolation != core)
+			result[w].push_back(write(p.isolation, nullptr));
 	}
-	m_g2p_cache.emplace(word, pron);
-	return pron;
+	m_g2p_cache.emplace(key, result);
+	return result;
 }
 
 String ForcedAligner::suggest_pronunciation(const String &word) const
 {
-	return String(pronounce(to_std(word)));
+	auto p = pronounce({ to_std(word) });
+	return p.empty() || p[0].empty() ? String() : String(p[0][0]);
 }
 
 std::vector<alignment::WordEntry> ForcedAligner::words_for(const String &text, const Options &opts, String *err,
@@ -254,19 +279,39 @@ ForcedAligner::Missing ForcedAligner::find_missing(const std::vector<String> &te
 	std::vector<std::string> oov, unknown;
 	// When espeak-ng pronounces missing words, only those it cannot pronounce are listed. Otherwise, words missing
 	// from the dictionaries are listed, with espeak-ng's suggestions if there is a language.
+	// Suggestions are espeak-ng's pronunciation of the word in the first text where it is missing.
 	const bool fallback = m_fallback;
+	std::vector<std::string> suggestions;
 	for (auto &text : texts)
 	{
 		if (m_input == Input::Phones)
+		{
 			alignment::words_from_phones(to_std(text), *m_mapper, unknown);
-		else
-			alignment::words_from_text(to_std(text), dictionary(), &m_user_dictionary, *m_mapper, oov, &unknown,
-			                           fallback ? &m_pronouncer : nullptr);
+			continue;
+		}
+		const size_t known = oov.size();
+		alignment::words_from_text(to_std(text), dictionary(), &m_user_dictionary, *m_mapper, oov, &unknown,
+		                           fallback ? &m_pronouncer : nullptr);
+		if (oov.size() == known)
+			continue;
+		suggestions.resize(oov.size());
+		if (fallback || m_language.empty())
+			continue;
+		auto tokens = alignment::PronunciationDictionary::words(to_std(text));
+		auto pron = pronounce(tokens);
+		for (size_t k = known; k < oov.size(); k++)
+			for (size_t t = 0; t < tokens.size(); t++)
+				if (alignment::PronunciationDictionary::key(tokens[t]) == oov[k] && !pron[t].empty())
+				{
+					suggestions[k] = pron[t][0];
+					break;
+				}
 	}
-	for (auto &w : oov)
+	suggestions.resize(oov.size());
+	for (size_t k = 0; k < oov.size(); k++)
 	{
-		missing.words.emplace_back(w);
-		missing.suggestions.emplace_back(fallback ? std::string() : pronounce(w));
+		missing.words.emplace_back(oov[k]);
+		missing.suggestions.emplace_back(suggestions[k]);
 	}
 	std::vector<std::string> seen;
 	for (auto &s : unknown)

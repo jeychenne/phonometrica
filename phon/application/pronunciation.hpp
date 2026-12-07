@@ -71,10 +71,11 @@ public:
 	// Parse a pronunciation: phones separated by spaces (as in MFA dictionaries) or, without spaces, split as by
 	// split(). With `spaced_symbols` (dictionary entries), the text is always read as symbols separated by spaces, so
 	// that a single unknown symbol such as "fp" is reported rather than split into letters. A phone in parentheses,
-	// e.g. "p (ə) t i" or "p(ə)ti", is optional, and the result lists every variant (at most 64). Returns false if a
-	// symbol is unknown.
+	// e.g. "p (ə) t i" or "p(ə)ti", is optional, and the result lists every variant (at most 64); `omitted` (if not
+	// null) then gives the number of optional groups each variant leaves out. Returns false if a symbol is unknown.
 	bool parse(const std::string &text, std::vector<Pronunciation> &variants,
-	           std::vector<std::string> *unknown = nullptr, bool spaced_symbols = false) const;
+	           std::vector<std::string> *unknown = nullptr, bool spaced_symbols = false,
+	           std::vector<int> *omitted = nullptr) const;
 
 	// Map one phone produced by a grapheme-to-phoneme converter (espeak-ng) onto the inventory: the phone itself if
 	// map() knows it, otherwise the longest known pieces from left to right (e.g. "eɪɚ" -> "eɪ" "ɚ"), where a piece is
@@ -144,13 +145,25 @@ private:
 };
 
 
-// Pronunciation of a word that is in no dictionary (e.g. from espeak-ng): phones separated by spaces, or empty.
-using Pronouncer = std::function<std::string(const std::string &word)>;
+// Log prior added for each optional phone (in parentheses) that a pronunciation variant leaves out. Without it, the
+// aligner leaves optional phones out too often: an optional phone needs at least one frame of evidence, its absence
+// none. On the ALEC recordings (spontaneous Quebec French, two annotators), with optional schwas, liaison consonants
+// and final liquids, the model realised 29% of them against about 47% for the annotators, and agreed with them at
+// kappa 0.51 and 0.39; with this bias, 39% realised, kappa 0.66 and 0.44 (two annotators between themselves: 0.56).
+// Chosen on the same recordings.
+constexpr double optional_phone_bias = 2.0;
+
+// Pronunciations of the words of a text that are in no dictionary (e.g. espeak-ng, which pronounces the text in
+// context): given all the words of the text (as PronunciationDictionary::words() splits it), returns for each word its
+// alternative pronunciations, each with phones separated by spaces and optional phones in parentheses; none if the
+// word cannot be pronounced.
+using Pronouncer = std::function<std::vector<std::vector<std::string>>(const std::vector<std::string> &words)>;
 
 // Turn orthographic text into words with their pronunciations, using `dict` (and `extra`, entries supplied by the
 // user for out-of-vocabulary words, checked first). Variants get a log prior from their probability relative to the
-// most likely one. A word found in neither is given to `fallback` if there is one (dictionary entries always take
-// precedence over it). Words that cannot be pronounced are returned in `oov` (lowercased, unique, in order) and the
+// most likely one, and lose optional_phone_bias for each optional phone they leave out. Words found in neither are
+// pronounced by `fallback` if there is one (dictionary entries always take precedence over it), which is called at
+// most once, with all the words of the text. Words that cannot be pronounced are returned in `oov` (lowercased, unique, in order) and the
 // result is then empty.
 std::vector<WordEntry> words_from_text(const std::string &text, const PronunciationDictionary &dict,
                                        const PronunciationDictionary *extra, const PhoneMapper &mapper,

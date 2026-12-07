@@ -110,43 +110,59 @@ static std::string best(const std::vector<alignment::PronunciationDictionary::En
 	return e ? alignment::join_phones(alignment::pronunciation_phones(e->pronunciation)) : std::string();
 }
 
-std::string Phonetizer::word_phones(const std::string &word) const
+std::string Phonetizer::dictionary_phones(const std::string &word) const
 {
 	// Same precedence as for alignment (words_from_text): the user's entries, the dictionary (with words split after
-	// apostrophes and at hyphens), the user's entries split, then espeak-ng. The parts of a split word are written as
-	// one word (l'homme -> lɔm), so that the words of the result match those of the orthographic text one to one.
+	// apostrophes and at hyphens), then the user's entries split. The parts of a split word are written as one word
+	// (l'homme -> lɔm), so that the words of the result match those of the orthographic text one to one.
 	std::vector<std::pair<std::string, const std::vector<alignment::PronunciationDictionary::Entry> *>> parts;
 	if (auto *e = m_user_dictionary.find(word)) parts.emplace_back(word, e);
 	if (parts.empty() && m_input == Input::Dictionary) parts = m_dictionary.lookup(word);
 	if (parts.empty()) parts = m_user_dictionary.lookup(word);
-	if (!parts.empty())
-	{
-		std::string out;
-		for (auto &[label, entries] : parts)
-		{
-			auto p = best(*entries);
-			out += p;
-		}
-		if (!out.empty()) return out;
-	}
+	std::string out;
+	for (auto &[label, entries] : parts)
+		out += best(*entries);
+	return out;
+}
 
-	if (!m_language.empty())
+std::vector<std::string> Phonetizer::espeak_phones(const std::vector<std::string> &words) const
+{
+	std::string key;
+	for (auto &w : words) { key += w; key += '\n'; }
+	if (auto it = m_espeak_cache.find(key); it != m_espeak_cache.end())
+		return it->second;
+
+	// The words are pronounced together, so that espeak-ng applies its rules across words (elision, reduced function
+	// words...). Liaison consonants are variable in speech: they are written in parentheses, as optional phones.
+	std::vector<std::string> out;
+	for (auto &w : g2p::phonemize_in_context(words, m_language))
 	{
-		if (auto it = m_espeak_cache.find(word); it != m_espeak_cache.end())
-			return it->second;
-		auto p = alignment::join_phones(g2p::phonemize(word, m_language));
-		m_espeak_cache.emplace(word, p);
-		return p;
+		std::string p;
+		for (size_t i = 0; i < w.context.size(); i++)
+		{
+			auto phone = alignment::join_phones({ w.context[i] });
+			p += w.sandhi[i] ? "(" + phone + ")" : phone;
+		}
+		out.push_back(std::move(p));
 	}
-	return {};
+	m_espeak_cache.emplace(key, out);
+	return out;
 }
 
 String Phonetizer::convert(const String &text, std::vector<String> *unknown) const
 {
+	const auto words = alignment::PronunciationDictionary::words(to_std(text));
+	std::vector<std::string> espeak;   // pronounced when needed, all the words together
 	std::string out;
-	for (auto &word : alignment::PronunciationDictionary::words(to_std(text)))
+	for (size_t i = 0; i < words.size(); i++)
 	{
-		auto p = word_phones(word);
+		const auto &word = words[i];
+		auto p = dictionary_phones(word);
+		if (p.empty() && !m_language.empty())
+		{
+			if (espeak.empty()) espeak = espeak_phones(words);
+			if (i < espeak.size()) p = espeak[i];
+		}
 		if (p.empty())
 		{
 			p = std::string(unknown_mark) + word + unknown_mark;

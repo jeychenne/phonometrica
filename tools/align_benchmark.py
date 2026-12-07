@@ -214,6 +214,7 @@ class Arc:
     tokens: list = field(default_factory=list)
     label: str = ''
     word: int = -1            # index of the word occurrence this phone belongs to
+    penalty: float = 0.0      # log penalty for taking a phone arc (optional phones; see align_variants_benchmark.py)
 
 
 def linear_lattice(phones, words, pause_between_words, pause_edges):
@@ -357,7 +358,7 @@ def viterbi(logp, sil, arcs, nnodes, blank, prm):
                 continue
             node_in[a.dst].extend(exits[ai])
             for (es, etok) in entries[ai]:
-                w = -prm.pause_penalty if a.kind == 'pause' else 0.0
+                w = -prm.pause_penalty if a.kind == 'pause' else -a.penalty
                 for (ps, ptok) in node_in[n]:
                     if ps == -1:
                         continue
@@ -531,22 +532,29 @@ def refine_boundaries(times, D, hop, prm, lo, hi):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def align_chunk(logp, wave, phones, words, blank, prm, pause_between_words=True, pause_edges=True, cep=None,
-                levels=None):
+                levels=None, lattice=None, used_arcs=None):
     """Returns [(start_s, end_s, label or '' for pause, word, conf)] relative to the chunk start. `levels` are the
-    noise floor and speech level of the whole recording (see recording_levels()); by default, those of the chunk."""
+    noise floor and speech level of the whole recording (see recording_levels()); by default, those of the chunk.
+    `lattice` (arcs, number of nodes) replaces the linear lattice built from `phones`; the indices of the phone arcs
+    on the best path are then appended to `used_arcs` if it is a list."""
     T = logp.shape[0]
-    arcs, nn = linear_lattice(phones, words, pause_between_words and prm.pauses, pause_edges and prm.pauses)
+    if lattice is not None:
+        arcs, nn = lattice
+    else:
+        arcs, nn = linear_lattice(phones, words, pause_between_words and prm.pauses, pause_edges and prm.pauses)
     if levels is None:
         levels = recording_levels(wave)
     thr = silence_threshold(levels, prm)
     sil = silence_evidence(wave, T, thr)
     # frames needed: at least one per token
-    if sum(len(t) for _, t in phones) > T:
+    if lattice is None and sum(len(t) for _, t in phones) > T:
         return None
     r = viterbi(logp, sil, arcs, nn, blank, prm)
     if r is None:
         return None
     units, path, st_tok = r
+    if used_arcs is not None:
+        used_arcs.extend(u['arc'] for u in units if u['kind'] == 'phone')
     segs = segments_from_units(units, T, prm)
     res = []
     for (s, e, u) in segs:

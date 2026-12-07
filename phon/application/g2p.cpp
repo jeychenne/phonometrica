@@ -362,6 +362,102 @@ std::vector<std::vector<std::string>> phonemize(const std::vector<std::string> &
 	return result;
 }
 
+// Number of code points of a UTF-8 string.
+static size_t code_points(const std::string &s)
+{
+	size_t n = 0;
+	for (unsigned char c : s) if ((c & 0xC0) != 0x80) n++;
+	return n;
+}
+
+std::vector<WordPhones> phonemize_in_context(const std::vector<std::string> &words, const std::string &language)
+{
+	std::vector<WordPhones> result(words.size());
+	if (words.empty()) return result;
+
+	std::vector<std::string> context;           // the text in context, as one sequence of phones
+	std::vector<std::string> iso;               // the words one by one, as one sequence...
+	std::vector<size_t> iso_word;               // ...with the word of each phone
+	std::vector<size_t> word_end(words.size()); // index in `iso` after the last phone of each word
+	{
+		std::lock_guard<std::mutex> lock(mutex());
+		auto &s = state();
+		ensure_initialised(s);
+		select_language(s, language);
+		std::string text;
+		for (size_t w = 0; w < words.size(); w++)
+		{
+			result[w].isolation = word_phones(words[w]);
+			for (auto &p : result[w].isolation) { iso.push_back(p); iso_word.push_back(w); }
+			word_end[w] = iso.size();
+			if (!text.empty()) text += ' ';
+			text += words[w];
+		}
+		for (auto &w : convert(text))
+			context.insert(context.end(), w.begin(), w.end());
+	}
+
+	// Levenshtein alignment of the phones in context with the isolated ones.
+	const size_t n = context.size(), m = iso.size();
+	std::vector<int> D((n + 1) * (m + 1));
+	auto at = [m](size_t i, size_t j) { return i * (m + 1) + j; };
+	for (size_t i = 0; i <= n; i++) D[at(i, 0)] = int(i);
+	for (size_t j = 0; j <= m; j++) D[at(0, j)] = int(j);
+	for (size_t i = 1; i <= n; i++)
+		for (size_t j = 1; j <= m; j++)
+			D[at(i, j)] = std::min({ D[at(i - 1, j)] + 1, D[at(i, j - 1)] + 1,
+			                         D[at(i - 1, j - 1)] + (context[i - 1] == iso[j - 1] ? 0 : 1) });
+
+	// Walk back: each phone in context gets the word of the isolated phone it is aligned with; an inserted phone goes
+	// to the word of the isolated phone before it (or of the first one).
+	std::vector<long> owner(n, -1);       // word of each phone in context
+	std::vector<bool> inserted(n, false);
+	std::vector<long> prev_iso(n, -1);    // isolated phone just before an inserted phone
+	size_t i = n, j = m;
+	while (i > 0 || j > 0)
+	{
+		if (i > 0 && j > 0 && D[at(i, j)] == D[at(i - 1, j - 1)] + (context[i - 1] == iso[j - 1] ? 0 : 1))
+		{
+			owner[i - 1] = long(iso_word[j - 1]);
+			i--; j--;
+		}
+		else if (j > 0 && D[at(i, j)] == D[at(i, j - 1)] + 1)
+		{
+			j--;
+		}
+		else
+		{
+			inserted[i - 1] = true;
+			prev_iso[i - 1] = long(j) - 1;
+			owner[i - 1] = j > 0 ? long(iso_word[j - 1]) : 0;
+			i--;
+		}
+	}
+
+	for (size_t k = 0; k < n; k++)
+	{
+		auto w = size_t(owner[k]);
+		// Inserted after the last phone of a word that has a successor: a sandhi phone (liaison).
+		bool sandhi = inserted[k] && prev_iso[k] >= 0 && size_t(prev_iso[k]) + 1 == word_end[w] && w + 1 < words.size();
+		result[w].context.push_back(context[k]);
+		result[w].sandhi.push_back(sandhi);
+	}
+	for (size_t w = 0; w < words.size(); w++)
+	{
+		auto &r = result[w];
+		if (r.context.empty())
+		{
+			r.context = r.isolation;
+			r.sandhi.assign(r.context.size(), false);
+		}
+		else if (code_points(words[w]) == 1)
+		{
+			r.isolation.clear();
+		}
+	}
+	return result;
+}
+
 std::vector<std::vector<std::string>> phonemize_text(const std::string &text, const std::string &language)
 {
 	std::lock_guard<std::mutex> lock(mutex());
@@ -395,6 +491,7 @@ std::string language_name(const std::string &code) { return code; }
 std::vector<std::string> phonemize(const std::string &, const std::string &) { throw unavailable(); }
 std::vector<std::vector<std::string>> phonemize(const std::vector<std::string> &, const std::string &) { throw unavailable(); }
 std::vector<std::vector<std::string>> phonemize_text(const std::string &, const std::string &) { throw unavailable(); }
+std::vector<WordPhones> phonemize_in_context(const std::vector<std::string> &, const std::string &) { throw unavailable(); }
 std::string version() { return {}; }
 
 #endif // PHON_WITH_ESPEAK

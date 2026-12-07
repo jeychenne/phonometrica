@@ -460,19 +460,35 @@ static void test_fallback()
 	PronunciationDictionary extra;
 	extra.add("petit", "p t i");   // the user's entry overrides the dictionary...
 	std::vector<std::string> asked;
-	Pronouncer g2p = [&](const std::string &w) -> std::string {
-		asked.push_back(w);
-		if (w == "Le") return "l ə";
-		if (w == "petit" || w == "homme") return "z z z";   // ...and the dictionary overrides the fallback
-		if (w == "chat") return "tʃ a";
-		if (w == "zut") return "z ʏ t";                    // substitution: ʏ -> y
-		if (w == "ouf") return "u f";                      // u, f: not in the test vocabulary
-		return "";
+	int calls = 0;
+	auto one = [](const std::string &w) -> std::vector<std::string> {
+		if (w == "Le") return { "l ə" };
+		if (w == "petit" || w == "homme") return { "z z z" };   // ...and the dictionary overrides the fallback
+		if (w == "chat") return { "tʃ a" };
+		if (w == "zut") return { "z ʏ t" };                     // substitution: ʏ -> y
+		if (w == "ouf") return { "u f" };                       // u, f: not in the test vocabulary
+		if (w == "les") return { "l o (z)", "l ɛ" };            // in context with a liaison, and on its own
+		return {};
+	};
+	Pronouncer g2p = [&](const std::vector<std::string> &words) {
+		calls++;
+		std::vector<std::vector<std::string>> out;
+		for (auto &w : words) { out.push_back(one(w)); }
+		return out;
+	};
+	auto asked_for = [&](const std::vector<WordEntry> &ws) {
+		asked.clear();
+		for (auto &w : ws) if (w.label == "Le" || w.label == "chat") asked.push_back(w.label);
 	};
 	std::vector<std::string> oov, unknown;
 	auto words = words_from_text("Le petit l'homme chat", d, &extra, m, oov, &unknown, &g2p);
+	asked_for(words);
 	check(oov.empty() && unknown.empty() && words.size() == 5, "fallback: words missing from the dictionaries pronounced");
-	check(asked.size() == 2 && asked[0] == "Le" && asked[1] == "chat", "fallback: only asked for words in no dictionary");
+	check(calls == 1 && asked.size() == 2 && asked[0] == "Le" && asked[1] == "chat",
+	      "fallback: called once for the whole text, used for words in no dictionary");
+	calls = 0;
+	words_from_text("petit homme", d, nullptr, m, oov, &unknown, &g2p);
+	check(calls == 0, "fallback: not called when every word is in the dictionary");
 	check(words.size() == 5 && words[0].label == "Le" && words[0].pronunciations[0].size() == 2,
 	      "fallback: pronunciation parsed as phones separated by spaces");
 	check(words.size() == 5 && words[1].pronunciations.size() == 1 && words[1].pronunciations[0].size() == 3,
@@ -488,6 +504,21 @@ static void test_fallback()
 	oov.clear(); unknown.clear();
 	words = words_from_text("ouf chat", d, nullptr, m, oov, &unknown, &g2p);
 	check(words.empty() && oov.empty() && unknown.size() == 2, "fallback: unknown symbols reported, interval not aligned");
+	oov.clear(); unknown.clear();
+	auto lw = words_from_text("les", d, nullptr, m, oov, &unknown, &g2p);
+	// l o z, l o (prior -optional_phone_bias), l ɛ: three variants.
+	bool ok = lw.size() == 1 && lw[0].pronunciations.size() == 3;
+	if (ok)
+	{
+		double with_z = 1, without_z = 1;
+		for (size_t k = 0; k < 3; k++)
+		{
+			if (lw[0].pronunciations[k].size() == 3) with_z = lw[0].log_priors[k];
+			else if (lw[0].pronunciations[k][1].label == "o") without_z = lw[0].log_priors[k];
+		}
+		ok = near(with_z, 0.0, 1e-12) && near(without_z, -optional_phone_bias, 1e-12);
+	}
+	check(ok, "fallback: alternatives, optional liaison with the bias towards realisation");
 	oov.clear(); unknown.clear();
 	words = words_from_text("hum chat", d, nullptr, m, oov, &unknown, &g2p);
 	check(words.empty() && oov.size() == 1 && oov[0] == "hum", "fallback: word it cannot pronounce reported as unknown");
@@ -518,6 +549,11 @@ static void test_tie_bars()
 	// Orthographic labels for the words of a phonemic transcription: used only with one label per word.
 	std::vector<std::string> unk, labels = { "le", "petit" };
 	auto lw = words_from_phones("lə pəti", m, unk, &labels);
+	auto opt = words_from_phones("p(ə)ti", m, unk);
+	check(opt.size() == 1 && opt[0].pronunciations.size() == 2 && opt[0].log_priors.size() == 2 &&
+	      near(std::max(opt[0].log_priors[0], opt[0].log_priors[1]), 0.0, 1e-12) &&
+	      near(std::min(opt[0].log_priors[0], opt[0].log_priors[1]), -optional_phone_bias, 1e-12),
+	      "phones: an optional phone left out costs optional_phone_bias");
 	check(lw.size() == 2 && lw[0].label == "le" && lw[1].label == "petit" && lw[1].pronunciations[0].size() == 4,
 	      "phones: orthographic word labels");
 	labels = { "le" };

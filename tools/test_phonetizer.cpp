@@ -103,6 +103,10 @@ int main(int argc, char **argv)
 		r = p3.convert(source, opts);
 		check(r.unknown.empty() && str(r.layer.events[1].text).find("ʃa") != std::string::npos,
 		      "espeak-ng only: " + str(r.layer.events[1].text));
+		Layer ctx("ortho", false);
+		ctx.add_interval(0, 1, "il y a des amis");
+		r = p3.convert(ctx, opts);
+		check(str(r.layer.events[0].text) == "il i a de(z) ami", "in context, liaison optional: " + str(r.layer.events[0].text));
 		opts.language = "en-us";
 		Layer en("ortho", false);
 		en.add_interval(0, 1, "judge my eyes");

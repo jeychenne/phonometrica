@@ -406,7 +406,9 @@ shared with the alignment dialog. No acoustic model is needed.
 In the new layer, words are separated by spaces and the phones of a word are written
 without spaces. There is exactly one IPA word for each orthographic word (*l'homme* gives
 ``lɔm``), so that the orthographic words can label the word layer when the IPA layer is
-aligned (see **Word labels** in :ref:`align-transcription`). A phone made of several letters is written with a tie bar between them
+aligned (see **Word labels** in :ref:`align-transcription`). Words pronounced by espeak-ng are
+pronounced in context, and the liaison consonants it inserts are written in parentheses, as
+optional phones (``le(z) ami``). A phone made of several letters is written with a tie bar between them
 (``d͡ʒ``, ``a͡ɪ``, ``t͡s``), so that the aligner reads it back as one phone; keep the tie bars
 when you edit the layer, or remove them to have the letters aligned as separate phones.
 Stress marks are not written. Words that cannot be converted (missing from the dictionary,
@@ -476,12 +478,16 @@ mode, its name, which must be the same in every annotation).
 - **Orthographic, pronounced by espeak-ng (no dictionary)**: every word is pronounced by
   `espeak-ng <https://github.com/espeak-ng/espeak-ng>`_ in the chosen **Language**, except the
   words in **Your entries**. Use it when there is no dictionary for the language, or to get
-  started quickly. espeak-ng gives one pronunciation per word, the standard one (for French,
-  that of France, without optional schwas or liaisons), reads numbers and abbreviations
+  started quickly. The words of each interval are pronounced together, so that espeak-ng
+  applies its rules across words: elision, reduced function words (English *a* is [ɐ], not
+  [eɪ]), single-letter words (French *y*, Russian *в*, which espeak-ng would read on their own
+  as the names of the letters), and liaison. Each word may be aligned with its form in context
+  or its form on its own (*le* [lə] or [l]...), and the liaison consonants espeak-ng inserts
+  are optional, since they are often not pronounced in speech. Otherwise, espeak-ng gives the
+  standard pronunciation (for French, that of France), reads numbers and abbreviations
   (*123*, *Mme*), and spells out some hesitations and letter sequences (*hm*, *mm*, *xxx*):
-  check the phone layer, and put the pronunciations you want in **Your entries**, which
-  take precedence. With a good dictionary, alignment is somewhat better (see
-  :ref:`alignment-accuracy`).
+  check the phone layer, and put the pronunciations you want in **Your entries**, which take
+  precedence (see :ref:`alignment-accuracy`).
 - **Phonemic**: the transcription is written in IPA, with spaces between words, as in
   ``lə pəti ʃa``. Each letter, with the diacritics and modifier letters that follow it, is a
   phone; use a tie bar to join two letters into one phone (``t͡ʃ``). If the model does not
@@ -491,7 +497,15 @@ mode, its name, which must be the same in every annotation).
 
 In both cases, a phone in parentheses is optional: ``p(ə)ti`` lets the aligner decide
 whether the schwa was said. This is also how to handle liaison consonants, as in
-``pəti(t)``.
+``pəti(t)``. The aligner leans towards keeping optional phones: left to itself, the
+acoustic model drops them too readily, since an absent phone needs no evidence. On the
+recordings described in :ref:`alignment-accuracy`, with optional schwas, liaison consonants
+and word-final liquids, the annotators kept about 47% of them; the model kept 29% without
+this bias, and 39% with it, and its choices then agreed with one annotator about as well as
+the two annotators agreed with each other (Cohen's kappa 0.66 and 0.44 against them, 0.56
+between them). These are spontaneous Quebec French recordings, and the bias was chosen on
+them: varieties where schwa is usually pronounced, such as Southern French, have not been
+measured.
 
 **Language**: the language in which espeak-ng pronounces words (about a hundred languages and
 varieties, such as *French (France)* or *English (America)*). It is used without a dictionary,
@@ -639,9 +653,11 @@ data, and check the result on a sample of yours. The benchmark script is
 ``tools/align_benchmark.py``.
 
 With espeak-ng (*French (France)*) instead of the dictionary, on the same recordings and on the
-utterances that both could align, the share of boundaries within 20 ms was 61.1% and 52.9%
-(dictionary: 61.2% and 53.2%; MFA: 49.2% and 47.2%), so espeak-ng's standard French did about
-as well as the dictionary on this Quebec French, despite giving a single pronunciation per word.
+utterances that both could align, the share of boundaries within 20 ms was 61.9% and 53.1%
+(dictionary: 61.2% and 53.2%; MFA: 49.2% and 47.2%), and the phones were slightly closer to
+those of the annotators (21% and 15% of them differ, against 22% and 16% with the dictionary),
+thanks to the pronunciation of each interval in context, with variants: espeak-ng's standard
+French did about as well as the dictionary on this Quebec French.
 The utterances with words missing from the dictionary (11% and 17% of them), which only
 espeak-ng could align, scored 58% and 50% when they contained no marker of unintelligible
 speech, but much worse when they did: markers such as *xx* or *xx2* are spelled out by
