@@ -43,6 +43,10 @@ struct AlignmentJob
 	Layer source;
 	QString label;      // shown in progress and error messages
 
+	// Phonemic input: orthographic layer whose words label the word layer (see ForcedAligner::align()).
+	Layer word_labels;
+	bool has_word_labels = false;
+
 	// Filled by the worker.
 	ForcedAligner::Result result;
 	QString error;
@@ -56,7 +60,12 @@ class PronunciationDialog final : public QDialog
 
 public:
 
-	PronunciationDialog(QWidget *parent, ForcedAligner &aligner, const std::vector<String> &words, bool can_save);
+	// `suggestions` (espeak-ng's pronunciation of each word, possibly empty) pre-fill the table. `language` is the name
+	// of espeak-ng's language, empty if it is not used; `espeak_failed` says that the words are those espeak-ng could
+	// not pronounce (rather than words missing from the dictionary).
+	PronunciationDialog(QWidget *parent, ForcedAligner &aligner, const std::vector<String> &words,
+	                    const std::vector<String> &suggestions, bool espeak_failed, const QString &language,
+	                    bool can_save);
 
 	void accept() override;
 

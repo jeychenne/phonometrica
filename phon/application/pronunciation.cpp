@@ -267,7 +267,31 @@ std::vector<int> PhoneMapper::map_canonical(const std::string &s) const
 
 std::vector<int> PhoneMapper::map(const std::string &label) const
 {
-	return map_canonical(canonical_symbol(trim(label)));
+	auto t = trim(label);
+	auto tokens = map_canonical(canonical_symbol(t));
+	if (!tokens.empty())
+		return tokens;
+
+	// A phone written with tie bars (a͡ɪ, t͡s) that the model does not know as a whole: its parts in sequence.
+	auto v = decode(t);
+	if (std::none_of(v.begin(), v.end(), is_tie))
+		return {};
+	std::vector<char32_t> part;
+	auto add = [&]() -> bool {
+		if (part.empty()) return true;
+		auto pt = map_canonical(canonical_symbol(encode(part)));
+		part.clear();
+		if (pt.empty()) return false;
+		tokens.insert(tokens.end(), pt.begin(), pt.end());
+		return true;
+	};
+	for (char32_t c : v)
+	{
+		if (is_tie(c)) { if (!add()) return {}; }
+		else part.push_back(c);
+	}
+	if (!add()) return {};
+	return tokens;
 }
 
 bool PhoneMapper::split(const std::string &text, Pronunciation &out, std::vector<std::string> *unknown) const
@@ -303,6 +327,56 @@ bool PhoneMapper::split(const std::string &text, Pronunciation &out, std::vector
 		}
 		out.push_back(std::move(p));
 		i = j;
+	}
+	return ok;
+}
+
+bool PhoneMapper::segment(const std::string &phone, std::vector<std::string> &pieces,
+                          std::vector<std::string> *unknown) const
+{
+	if (phone.empty()) return true;
+	if (!map(phone).empty())
+	{
+		pieces.push_back(phone);
+		return true;
+	}
+
+	// Letters with the marks that follow them, as in split().
+	auto v = decode(phone);
+	std::vector<std::string> clusters;
+	size_t i = 0;
+	while (i < v.size())
+	{
+		size_t j = i + 1;
+		while (j < v.size())
+		{
+			if (is_mark(v[j]) && !is_tie(v[j])) j++;
+			else if (is_tie(v[j]) && j + 1 < v.size()) j += 2;
+			else break;
+		}
+		clusters.push_back(encode(v, i, j));
+		i = j;
+	}
+
+	bool ok = true;
+	size_t k = 0;
+	while (k < clusters.size())
+	{
+		size_t found = 0;
+		for (size_t n = clusters.size() - k; n >= 1; n--)
+		{
+			std::string piece;
+			for (size_t m = k; m < k + n; m++) piece += clusters[m];
+			if (!map(piece).empty()) { pieces.push_back(piece); found = n; break; }
+		}
+		if (found == 0)
+		{
+			ok = false;
+			if (unknown && std::find(unknown->begin(), unknown->end(), clusters[k]) == unknown->end())
+				unknown->push_back(clusters[k]);
+			found = 1;
+		}
+		k += found;
 	}
 	return ok;
 }
@@ -605,7 +679,8 @@ static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &var
 
 std::vector<WordEntry> words_from_text(const std::string &text, const PronunciationDictionary &dict,
                                        const PronunciationDictionary *extra, const PhoneMapper &mapper,
-                                       std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols)
+                                       std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols,
+                                       const Pronouncer *fallback)
 {
 	std::vector<WordEntry> result;
 	bool failed = false;
@@ -619,6 +694,27 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 			parts = dict.lookup(token);
 		if (parts.empty() && extra)
 			parts = extra->lookup(token);
+
+		if (parts.empty() && fallback && *fallback)
+		{
+			auto pron = (*fallback)(token);
+			std::vector<Pronunciation> variants;
+			if (!pron.empty())
+			{
+				if (mapper.parse(pron, variants, unknown_symbols, true) && !variants.empty() && !variants[0].empty())
+				{
+					WordEntry entry;
+					entry.label = token;
+					add_variants(entry, variants, 0.0);
+					result.push_back(std::move(entry));
+				}
+				else
+				{
+					failed = true;
+				}
+				continue;
+			}
+		}
 
 		if (parts.empty())
 		{
@@ -650,15 +746,55 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 	return result;
 }
 
+std::string join_phones(const std::vector<std::string> &phones)
+{
+	std::string out;
+	for (auto &phone : phones)
+	{
+		auto v = decode(trim(phone));
+		bool tied = std::any_of(v.begin(), v.end(), is_tie);
+		for (size_t i = 0; i < v.size(); i++)
+		{
+			// A tie bar before each letter that follows another letter of the same phone.
+			if (!tied && i > 0 && !is_mark(v[i]) && !is_space(v[i]))
+				append_cp(out, 0x0361);
+			if (!is_space(v[i]))
+				append_cp(out, v[i]);
+		}
+	}
+	return out;
+}
+
+std::vector<std::string> pronunciation_phones(const std::string &pronunciation)
+{
+	std::vector<std::string> phones;
+	for (auto &item : split_ws(pronunciation))
+	{
+		auto p = item;
+		if (p.size() > 2 && p.front() == '(' && p.back() == ')') p = p.substr(1, p.size() - 2);
+		if (!p.empty()) phones.push_back(p);
+	}
+	return phones;
+}
+
+std::vector<std::string> phonemic_words(const std::string &text)
+{
+	return split_ws(text);
+}
+
 std::vector<WordEntry> words_from_phones(const std::string &text, const PhoneMapper &mapper,
-                                         std::vector<std::string> &unknown_symbols)
+                                         std::vector<std::string> &unknown_symbols,
+                                         const std::vector<std::string> *labels)
 {
 	std::vector<WordEntry> result;
 	bool failed = false;
-	for (auto &item : split_ws(text))
+	auto items = split_ws(text);
+	if (labels && labels->size() != items.size()) labels = nullptr;
+	for (size_t i = 0; i < items.size(); i++)
 	{
+		auto &item = items[i];
 		WordEntry entry;
-		entry.label = item;
+		entry.label = labels ? (*labels)[i] : item;
 		std::vector<Pronunciation> variants;
 		if (!mapper.parse(item, variants, &unknown_symbols)) { failed = true; continue; }
 		add_variants(entry, variants, 0.0);

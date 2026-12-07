@@ -21,7 +21,8 @@
  * transcription is aligned to it (phon/application/alignment.hpp). The result is a word layer and a phone layer that  *
  * tile the whole sound, plus optionally an instant layer marking phones whose confidence is low, for review.          *
  *                                                                                                                     *
- * Requires WITH_WHISPER for the acoustic model; without it, align() throws.                                           *
+ * Requires WITH_WHISPER for the acoustic model; without it, align() throws. Words with no dictionary entry can be     *
+ * pronounced by espeak-ng (phon/application/g2p.hpp) if Phonometrica was built WITH_ESPEAK.                           *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -30,6 +31,8 @@
 
 #include <functional>
 #include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/runtime.hpp>
@@ -49,7 +52,8 @@ public:
 	enum class Input
 	{
 		Phones,       // phonemic transcription
-		Dictionary    // orthographic transcription + pronunciation dictionary
+		Dictionary,   // orthographic transcription + pronunciation dictionary (+ espeak-ng for missing words)
+		Espeak        // orthographic transcription pronounced by espeak-ng, with no dictionary
 	};
 
 	struct Options
@@ -66,8 +70,22 @@ public:
 		String dictionary_path;
 
 		// Extra dictionary entries (same format), checked before the main dictionary: pronunciations entered for
-		// out-of-vocabulary words. Optional; the file need not exist.
+		// out-of-vocabulary words. Optional; the file need not exist. Used by Input::Dictionary and Input::Espeak.
 		String user_dictionary_path;
+
+		// espeak-ng language code (e.g. "fr-fr", "en-us"; see g2p::languages()). Required by Input::Espeak. With
+		// Input::Dictionary, if it is not empty, espeak-ng suggests a pronunciation for the words found in neither
+		// dictionary (find_missing()), and pronounces them during alignment if espeak_fallback is true. Dictionary
+		// entries, and the user's own, always take precedence.
+		String language;
+
+		// Input::Dictionary with a language: pronounce missing words with espeak-ng (true), or only suggest their
+		// pronunciation, for the user to check (false: words left without a pronunciation are not aligned).
+		bool espeak_fallback = true;
+
+		// Input::Phones: name of an orthographic interval layer whose words label the word layer (empty: the IPA
+		// words). Used by callers (dialogs, scripts) to find the layer passed to align(); see align().
+		String word_labels;
 
 		// Labels of the layers to create.
 		String word_layer = "words";
@@ -109,6 +127,8 @@ public:
 		int aligned = 0;        // intervals aligned
 		int low_confidence = 0; // phones marked for review
 		std::vector<Problem> problems;
+		int labelled = 0;       // intervals whose words are labelled with orthographic words
+		std::vector<Problem> label_mismatches;  // aligned intervals that kept their IPA words (word counts differ)
 		double audio_seconds = 0;
 		double compute_seconds = 0;
 	};
@@ -117,12 +137,18 @@ public:
 	struct Missing
 	{
 		std::vector<String> words;     // out-of-vocabulary words (lowercased), in order of appearance
+		std::vector<String> suggestions; // espeak-ng's pronunciation of each word (empty strings without a language)
 		std::vector<String> symbols;   // phone symbols the model does not know
 	};
 
 	using ProgressCallback = std::function<bool(int percent, const String &message)>;
 
 	static bool available();
+
+	// True if espeak-ng can be used: Phonometrica was built with it (WITH_ESPEAK) and its language data was found
+	// (next to the executable, see espeak_data_directory() in forced_aligner.cpp, or in the directory named by the
+	// environment variable PHON_ESPEAK_DATA).
+	static bool espeak_available();
 
 	// Script functions: align(annot, layer[, options]).
 	static void initialize(Runtime &rt);
@@ -141,8 +167,14 @@ public:
 	void prepare(const Options &opts);
 
 	// Words and symbols in `texts` that cannot be aligned with the current model and dictionaries. Call prepare()
-	// first.
+	// first. When espeak-ng pronounces missing words (Input::Espeak, or Input::Dictionary with espeak_fallback), only
+	// the words it cannot pronounce are listed; with Input::Dictionary and a language but no fallback, words missing
+	// from the dictionaries are listed with espeak-ng's suggestions.
 	Missing find_missing(const std::vector<String> &texts) const;
+
+	// espeak-ng's pronunciation of a word in the language given to prepare(), as phones of the model separated by
+	// spaces; empty if there is no language or espeak-ng produces nothing.
+	String suggest_pronunciation(const String &word) const;
 
 	// Add a pronunciation for a word, used by the following calls to align(). With `save`, also append it to
 	// Options::user_dictionary_path. Returns false (and leaves everything unchanged) if the pronunciation contains
@@ -154,18 +186,31 @@ public:
 	std::vector<String> inventory() const;
 
 	// Align every non-empty interval of `source` (an interval layer of an annotation of `sound`). Calls prepare()
-	// itself. Throws if the model or dictionary cannot be loaded, or if alignment is cancelled.
-	Result align(Sound &sound, const Layer &source, const Options &opts, ProgressCallback progress = {});
+	// itself. Throws if the model or dictionary cannot be loaded, or if alignment is cancelled. With Input::Phones and
+	// `word_labels` (an orthographic interval layer), the words of each interval are labelled with the orthographic
+	// words of the intervals of `word_labels` whose midpoint lies in it, if there are as many as IPA words; otherwise
+	// the interval keeps its IPA words and is listed in Result::label_mismatches.
+	Result align(Sound &sound, const Layer &source, const Options &opts, ProgressCallback progress = {},
+	             const Layer *word_labels = nullptr);
 
 	// Align a single stretch of 16 kHz samples (seconds relative to the start of `samples`); used by align() and the
 	// tests. Throws std::runtime_error on failure.
+	// `labels`: orthographic words for the word layer (Input::Phones), used if there is one per IPA word.
 	alignment::Result align_chunk(std::span<const float> samples, const String &text, const Options &opts,
-	                              const std::function<bool()> &cancelled = {});
+	                              const std::function<bool()> &cancelled = {},
+	                              const std::vector<std::string> *labels = nullptr);
 
 	// Words of a transcription (exposed for tests).
-	std::vector<alignment::WordEntry> words_for(const String &text, const Options &opts, String *error) const;
+	std::vector<alignment::WordEntry> words_for(const String &text, const Options &opts, String *error,
+	                                            const std::vector<std::string> *labels = nullptr) const;
 
 private:
+
+	// espeak-ng's pronunciation of a word (phones separated by spaces), cached.
+	std::string pronounce(const std::string &word) const;
+
+	// The dictionary to use for the current input (an empty one for Input::Espeak).
+	const alignment::PronunciationDictionary &dictionary() const;
 
 	std::unique_ptr<Wav2Vec2> m_model;
 	std::unique_ptr<alignment::PhoneMapper> m_mapper;
@@ -173,6 +218,10 @@ private:
 	alignment::PronunciationDictionary m_user_dictionary;
 	String m_model_path, m_dictionary_path, m_user_dictionary_path;
 	Input m_input = Input::Dictionary;
+	std::string m_language;
+	alignment::Pronouncer m_pronouncer;
+	bool m_fallback = false;   // m_pronouncer is used for words missing from the dictionaries
+	mutable std::unordered_map<std::string, std::string> m_g2p_cache;
 };
 
 } // namespace phonometrica

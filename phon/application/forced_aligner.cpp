@@ -30,10 +30,13 @@
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/forced_aligner.hpp>
+#include <phon/application/g2p.hpp>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/wav2vec2.hpp>
 
 #if PHON_WITH_QT
+#include <QCoreApplication>
+#include <QDir>
 #include <QSettings>
 #include <QStandardPaths>
 #endif
@@ -69,6 +72,43 @@ static String join(const std::vector<std::string> &items)
 
 bool ForcedAligner::available() { return Wav2Vec2::available(); }
 
+// Find the espeak-ng language data deployed with Phonometrica (see the POST_BUILD copy in CMakeLists.txt) and give
+// its directory to g2p, unless a directory was already set or the environment variable PHON_ESPEAK_DATA names one.
+static bool espeak_data_directory()
+{
+	if (!g2p::available())
+		return false;
+	if (!g2p::data_directory().empty())
+		return true;
+#if PHON_WITH_QT
+	if (!QCoreApplication::instance())
+		return false;
+	const QString app_dir = QCoreApplication::applicationDirPath();
+	QStringList candidates;
+#if defined(Q_OS_MAC)
+	// Phonometrica.app/Contents/MacOS -> Contents/Resources/espeak-ng-data
+	candidates << app_dir + QStringLiteral("/../Resources");
+#elif !defined(Q_OS_WIN)
+	// Linux install: <prefix>/bin/phonometrica -> <prefix>/share/phonometrica/espeak-ng-data
+	candidates << app_dir + QStringLiteral("/../share/phonometrica");
+#endif
+	// Windows install and build tree on every platform: <binary dir>/espeak-ng-data
+	candidates << app_dir;
+	for (auto &dir : candidates)
+	{
+		auto path = QDir(dir).canonicalPath();
+		if (!path.isEmpty() && g2p::set_data_directory(path.toUtf8().toStdString()))
+			return true;
+	}
+#endif
+	return false;
+}
+
+bool ForcedAligner::espeak_available()
+{
+	return espeak_data_directory();
+}
+
 ForcedAligner::ForcedAligner() = default;
 ForcedAligner::~ForcedAligner() = default;
 
@@ -94,6 +134,32 @@ void ForcedAligner::prepare(const Options &opts)
 	}
 
 	m_input = opts.input;
+
+	// espeak-ng: required for Input::Espeak, used for missing words with Input::Dictionary if a language is set.
+	const bool g2p_used = opts.input == Input::Espeak || (opts.input == Input::Dictionary && !opts.language.empty());
+	if (g2p_used)
+	{
+		if (opts.language.empty())
+			throw error("No language was chosen for espeak-ng");
+		if (!g2p::available())
+			throw error("This version of Phonometrica was built without espeak-ng: please use a pronunciation dictionary");
+		if (!espeak_data_directory())
+			throw error("The espeak-ng language data (espeak-ng-data) could not be found");
+		if (!g2p::has_language(to_std(opts.language)))
+			throw error("espeak-ng has no language \"%\"", opts.language);
+	}
+	const std::string language = g2p_used ? to_std(opts.language) : std::string();
+	if (language != m_language)
+	{
+		m_language = language;
+		m_g2p_cache.clear();
+	}
+	if (m_language.empty())
+		m_pronouncer = nullptr;
+	else
+		m_pronouncer = [this](const std::string &word) { return pronounce(word); };
+	m_fallback = !m_language.empty() && (opts.input == Input::Espeak || opts.espeak_fallback);
+
 	if (opts.input == Input::Dictionary)
 	{
 		if (opts.dictionary_path.empty())
@@ -118,14 +184,53 @@ void ForcedAligner::prepare(const Options &opts)
 	}
 }
 
-std::vector<alignment::WordEntry> ForcedAligner::words_for(const String &text, const Options &opts, String *err) const
+const alignment::PronunciationDictionary &ForcedAligner::dictionary() const
+{
+	static const alignment::PronunciationDictionary empty;
+	return m_input == Input::Dictionary ? m_dictionary : empty;
+}
+
+std::string ForcedAligner::pronounce(const std::string &word) const
+{
+	if (m_language.empty() || !m_mapper)
+		return {};
+	if (auto it = m_g2p_cache.find(word); it != m_g2p_cache.end())
+		return it->second;
+
+	// espeak-ng's phones are, for the most part, symbols of the model (it was trained on espeak phonemizations).
+	// Those it lacks are split into known pieces; a phone that cannot be mapped is kept as is, so that it is reported
+	// as an unknown symbol.
+	std::string pron;
+	for (auto &phone : g2p::phonemize(word, m_language))
+	{
+		std::vector<std::string> pieces;
+		if (!m_mapper->segment(phone, pieces))
+			pieces = { phone };
+		for (auto &p : pieces)
+		{
+			if (!pron.empty()) pron += ' ';
+			pron += p;
+		}
+	}
+	m_g2p_cache.emplace(word, pron);
+	return pron;
+}
+
+String ForcedAligner::suggest_pronunciation(const String &word) const
+{
+	return String(pronounce(to_std(word)));
+}
+
+std::vector<alignment::WordEntry> ForcedAligner::words_for(const String &text, const Options &opts, String *err,
+                                                           const std::vector<std::string> *labels) const
 {
 	std::vector<std::string> oov, unknown;
 	std::vector<alignment::WordEntry> words;
 	if (opts.input == Input::Phones)
-		words = alignment::words_from_phones(to_std(text), *m_mapper, unknown);
+		words = alignment::words_from_phones(to_std(text), *m_mapper, unknown, labels);
 	else
-		words = alignment::words_from_text(to_std(text), m_dictionary, &m_user_dictionary, *m_mapper, oov, &unknown);
+		words = alignment::words_from_text(to_std(text), dictionary(), &m_user_dictionary, *m_mapper, oov, &unknown,
+		                                   m_fallback ? &m_pronouncer : nullptr);
 
 	if (err)
 	{
@@ -147,14 +252,22 @@ ForcedAligner::Missing ForcedAligner::find_missing(const std::vector<String> &te
 	if (!m_mapper)
 		return missing;
 	std::vector<std::string> oov, unknown;
+	// When espeak-ng pronounces missing words, only those it cannot pronounce are listed. Otherwise, words missing
+	// from the dictionaries are listed, with espeak-ng's suggestions if there is a language.
+	const bool fallback = m_fallback;
 	for (auto &text : texts)
 	{
 		if (m_input == Input::Phones)
 			alignment::words_from_phones(to_std(text), *m_mapper, unknown);
 		else
-			alignment::words_from_text(to_std(text), m_dictionary, &m_user_dictionary, *m_mapper, oov, &unknown);
+			alignment::words_from_text(to_std(text), dictionary(), &m_user_dictionary, *m_mapper, oov, &unknown,
+			                           fallback ? &m_pronouncer : nullptr);
 	}
-	for (auto &w : oov) missing.words.emplace_back(w);
+	for (auto &w : oov)
+	{
+		missing.words.emplace_back(w);
+		missing.suggestions.emplace_back(fallback ? std::string() : pronounce(w));
+	}
 	std::vector<std::string> seen;
 	for (auto &s : unknown)
 	{
@@ -213,10 +326,11 @@ std::vector<String> ForcedAligner::inventory() const
 }
 
 alignment::Result ForcedAligner::align_chunk(std::span<const float> samples, const String &text, const Options &opts,
-                                             const std::function<bool()> &cancelled)
+                                             const std::function<bool()> &cancelled,
+                                             const std::vector<std::string> *labels)
 {
 	String err;
-	auto words = words_for(text, opts, &err);
+	auto words = words_for(text, opts, &err, labels);
 	if (words.empty())
 		throw std::runtime_error(err.empty() ? std::string("nothing to align") : to_std(err));
 
@@ -243,8 +357,10 @@ static void append_tiled(Layer &layer, double &previous_end, double start, doubl
 }
 
 ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, const Options &opts,
-                                           ProgressCallback progress)
+                                           ProgressCallback progress, const Layer *word_labels)
 {
+	if (opts.input != Input::Phones || (word_labels && word_labels->has_instants))
+		word_labels = nullptr;
 	if (source.has_instants)
 		throw error("Forced alignment needs an interval layer with transcriptions");
 
@@ -306,10 +422,25 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 		const double offset = double(i0) / sr;
 		std::span<const float> chunk(samples.data() + i0, size_t(i1 - i0));
 
+		// Orthographic words of the intervals of the label layer whose midpoint is in this interval.
+		std::vector<std::string> labels;
+		bool labelled = false;
+		if (word_labels)
+		{
+			const double eps = 1e-4;
+			for (auto &w : word_labels->events)
+			{
+				double mid = (w.start + w.end) / 2;
+				if (mid < ev.start - eps || mid > ev.end + eps) continue;
+				for (auto &x : alignment::PronunciationDictionary::words(to_std(w.text))) labels.push_back(x);
+			}
+			labelled = labels.size() == alignment::phonemic_words(to_std(text)).size();
+		}
+
 		alignment::Result r;
 		try
 		{
-			r = align_chunk(chunk, text, chunk_opts, cancelled);
+			r = align_chunk(chunk, text, chunk_opts, cancelled, labelled ? &labels : nullptr);
 		}
 		catch (std::exception &e)
 		{
@@ -323,6 +454,12 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 
 		result.audio_seconds += double(chunk.size()) / sr;
 		result.aligned++;
+		if (labelled)
+			result.labelled++;
+		else if (word_labels)
+			result.label_mismatches.push_back({ ev.start, ev.end, text,
+				String::format("%d orthographic word(s) for %d IPA word(s)", int(labels.size()),
+				               int(alignment::phonemic_words(to_std(text)).size())) });
 
 		for (auto &seg : r.segments)
 		{
@@ -360,8 +497,17 @@ ForcedAligner::Options ForcedAligner::saved_options()
 		return v.isEmpty() ? fallback : String(v.toUtf8().constData());
 	};
 	o.model_path = str("align/model_path", o.model_path);
-	o.input = s.value("align/input", "dictionary").toString() == "phones" ? Input::Phones : Input::Dictionary;
+	auto input = s.value("align/input", "dictionary").toString();
+	o.input = input == "phones" ? Input::Phones : input == "espeak" ? Input::Espeak : Input::Dictionary;
 	o.dictionary_path = str("align/dictionary", o.dictionary_path);
+	// With a dictionary, the language is used only if missing words are suggested or pronounced by espeak-ng
+	// ("align/missing_words": "type", the default, "suggest" or "espeak"). Scripts cannot ask for pronunciations, so
+	// for them "suggest" amounts to "type".
+	auto missing = s.value("align/missing_words", "type").toString();
+	if (o.input == Input::Espeak || (o.input == Input::Dictionary && missing != "type"))
+		o.language = str("align/language", o.language);
+	o.espeak_fallback = o.input == Input::Espeak || missing == "espeak";
+	o.word_labels = str("align/word_labels", o.word_labels);
 	o.user_dictionary_path = str("align/user_dictionary", o.user_dictionary_path);
 	o.word_layer = str("align/word_layer", o.word_layer);
 	o.phone_layer = str("align/phone_layer", o.phone_layer);
@@ -378,8 +524,12 @@ void ForcedAligner::initialize(Runtime &rt)
 {
 	using namespace bindings;
 
-	auto parse = [](Isolate &iso, const Table &tab) -> Options {
+	// Layer whose words label the word layer, as given in the options: an index (> 0) or a name (in Options).
+	struct Labels { intptr_t index = 0; bool given = false; };
+
+	auto parse = [](Isolate &iso, const Table &tab, Labels &labels) -> Options {
 		Options o = saved_options();
+		bool input_given = false, language_given = false;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -389,14 +539,17 @@ void ForcedAligner::initialize(Runtime &rt)
 			catch (std::exception &) { iso.raise(String("[Type error] align options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
 			if      (key == "model")           o.model_path = v.to<String>();
-			else if (key == "dictionary")      { o.dictionary_path = v.to<String>(); o.input = Input::Dictionary; }
+			else if (key == "dictionary")      { o.dictionary_path = v.to<String>(); o.input = Input::Dictionary; input_given = true; }
 			else if (key == "user_dictionary") o.user_dictionary_path = v.to<String>();
+			else if (key == "language")        { o.language = v.to<String>(); o.espeak_fallback = true; language_given = true; }
 			else if (key == "input")
 			{
 				auto in = v.to<String>();
+				input_given = true;
 				if (in == "phones") o.input = Input::Phones;
 				else if (in == "dictionary") o.input = Input::Dictionary;
-				else iso.raise(String("[Value error] align options: \"input\" must be \"phones\" or \"dictionary\""), 0);
+				else if (in == "espeak") o.input = Input::Espeak;
+				else iso.raise(String("[Value error] align options: \"input\" must be \"phones\", \"dictionary\" or \"espeak\""), 0);
 			}
 			else if (key == "words")           o.word_layer = v.to<String>();
 			else if (key == "phones")          o.phone_layer = v.to<String>();
@@ -406,15 +559,25 @@ void ForcedAligner::initialize(Runtime &rt)
 			else if (key == "refine")          o.params.refine = v.to<bool>();
 			else if (key == "pause_label")     o.pause_label = v.to<String>();
 			else if (key == "threads")         o.threads = int(v.to<double>());
+			else if (key == "word_labels")
+			{
+				labels.given = true;
+				try { o.word_labels = v.to<String>(); }
+				catch (std::exception &) { labels.index = intptr_t(v.to<double>()); o.word_labels.clear(); }
+			}
 			else
 				iso.raise(String::format("[Value error] align options: unknown key \"%s\". Supported keys: \"model\", "
-				    "\"input\", \"dictionary\", \"user_dictionary\", \"words\", \"phones\", \"check\", "
-				    "\"threshold\", \"pauses\", \"refine\", \"pause_label\", \"threads\".", key.data()), 0);
+				    "\"input\", \"dictionary\", \"user_dictionary\", \"language\", \"word_labels\", \"words\", "
+				    "\"phones\", \"check\", \"threshold\", \"pauses\", \"refine\", \"pause_label\", \"threads\".",
+				    key.data()), 0);
 		}
+		// A language with neither a dictionary nor an input mode: orthographic text pronounced by espeak-ng alone.
+		if (language_given && !input_given && !o.language.empty())
+			o.input = Input::Espeak;
 		return o;
 	};
 
-	auto run = [](Isolate &iso, Annotation &annot, intptr_t layer, const Options &opts) -> Table {
+	auto run = [](Isolate &iso, Annotation &annot, intptr_t layer, const Options &opts, const Labels &labels) -> Table {
 		return guarded(iso, [&]() -> Table {
 			annot.open();
 			intptr_t index;
@@ -423,8 +586,32 @@ void ForcedAligner::initialize(Runtime &rt)
 			if (!annot.has_sound())
 				throw error("The annotation is not bound to a sound file");
 
+			// Orthographic layer for the word labels (phonemic input only). A name saved by the dialog that this
+			// annotation lacks is ignored; one given in the options must exist.
+			const Layer *word_labels = nullptr;
+			if (opts.input == Input::Phones)
+			{
+				if (labels.index != 0)
+				{
+					intptr_t i;
+					try { i = index_from_script(labels.index, annot.layer_count()); }
+					catch (...) { throw error("Couldn't find layer % (word_labels)", labels.index); }
+					word_labels = &annot.layers()[i];
+				}
+				else if (!opts.word_labels.empty())
+				{
+					for (intptr_t i = 0; i < annot.layer_count() && !word_labels; i++)
+						if (!annot.layer_has_instants(i) && annot.get_layer_label(i) == opts.word_labels)
+							word_labels = &annot.layers()[i];
+					if (!word_labels && labels.given)
+						throw error("No interval layer named \"%\" (word_labels)", opts.word_labels);
+				}
+				if (word_labels && word_labels->has_instants)
+					throw error("The word_labels layer must be an interval layer");
+			}
+
 			ForcedAligner aligner;
-			auto result = aligner.align(*annot.sound(), annot.layers()[index], opts);
+			auto result = aligner.align(*annot.sound(), annot.layers()[index], opts, {}, word_labels);
 			if (result.aligned > 0)
 			{
 				annot.append_layer(result.words);
@@ -441,15 +628,22 @@ void ForcedAligner::initialize(Runtime &rt)
 			for (auto &p : result.problems)
 				problems.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
 			out.set(key("problems"), Variant::make(problems));
+			out.set(key("labelled"), Variant::make(intptr_t(result.labelled)));
+			List mismatches;
+			for (auto &p : result.label_mismatches)
+				mismatches.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
+			out.set(key("label_mismatches"), Variant::make(mismatches));
 			return out;
 		});
 	};
 
 	rt.add_function("align", [run](Isolate &iso, Annotation &annot, intptr_t layer) -> Table {
-		return run(iso, annot, layer, saved_options());
+		return run(iso, annot, layer, saved_options(), Labels{});
 	});
 	rt.add_function("align", [run, parse](Isolate &iso, Annotation &annot, intptr_t layer, const Table &options) -> Table {
-		return run(iso, annot, layer, parse(iso, options));
+		Labels labels;
+		auto opts = parse(iso, options, labels);
+		return run(iso, annot, layer, opts, labels);
 	});
 }
 

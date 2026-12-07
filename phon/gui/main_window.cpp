@@ -96,6 +96,7 @@
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/transcribe_dialog.hpp>
 #include <phon/gui/align_dialog.hpp>
+#include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/alignment_worker.hpp>
 #include <phon/gui/find_silences_dialog.hpp>
 #include <phon/gui/record_sound_dialog.hpp>
@@ -393,6 +394,7 @@ QMenu *MainWindow::createSpeechMenu()
 	menu->addSeparator();
 
 	menu->addAction(tr("Transcribe audio..."), this, &MainWindow::onTranscribe);
+	menu->addAction(tr("Phonetize transcriptions..."), this, &MainWindow::onPhonetizeTranscriptions);
 	menu->addAction(tr("Align transcriptions..."), this, &MainWindow::onAlignTranscriptions);
 
 	return menu;
@@ -3164,6 +3166,89 @@ void MainWindow::onTranscribe()
 	}
 }
 
+void MainWindow::onPhonetizeTranscriptions()
+{
+	const QString title = tr("Phonetize transcriptions");
+	PhonetizeDialog dlg(this);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	auto opts = dlg.options();
+	auto layer_name = dlg.sourceLayerName();
+	Phonetizer phonetizer;
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	try
+	{
+		phonetizer.prepare(opts);
+	}
+	catch (std::exception &e)
+	{
+		QApplication::restoreOverrideCursor();
+		QMessageBox::critical(this, title, QString::fromUtf8(e.what()));
+		return;
+	}
+
+	int converted = 0, done = 0, saved = 0;
+	std::vector<String> unknown;
+	QStringList skipped;
+	for (auto &annot : dlg.selectedAnnotations())
+	{
+		auto label = QString::fromUtf8(annot->label().data(), int(annot->label().size()));
+		try
+		{
+			annot->open();
+			intptr_t index = -1;
+			for (intptr_t i = 0; i < annot->layer_count() && index < 0; i++)
+				if (!annot->layer_has_instants(i) && annot->get_layer_label(i) == layer_name) index = i;
+			if (index < 0)
+			{
+				skipped << tr("%1: no interval layer named \"%2\"").arg(label, QString::fromUtf8(layer_name.data(), int(layer_name.size())));
+				continue;
+			}
+			auto result = phonetizer.convert(annot->layers()[index], opts);
+			converted += result.converted;
+			for (auto &w : result.unknown)
+				if (std::find(unknown.begin(), unknown.end(), w) == unknown.end()) unknown.push_back(w);
+			done++;
+
+			// Annotations open in a view are updated there (as an undoable step) rather than on disk.
+			AnnotationView *view = nullptr;
+			for (int i = 0; i < m_viewer->count() && !view; i++)
+				if (auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i)))
+					for (auto *v : panel->views())
+						if (auto *av = qobject_cast<AnnotationView *>(v); av && av->annotation().get() == annot.get())
+							view = av;
+			if (view)
+			{
+				view->appendLayers({ result.layer });
+				continue;
+			}
+			annot->append_layer(result.layer);
+			if (dlg.saveAnnotations())
+			{
+				annot->save();
+				saved++;
+			}
+		}
+		catch (std::exception &e)
+		{
+			skipped << QString("%1: %2").arg(label, QString::fromUtf8(e.what()));
+		}
+	}
+	QApplication::restoreOverrideCursor();
+
+	auto summary = tr("%n annotation(s) phonetized. ", nullptr, done) + phonetizeSummary(converted, unknown);
+	if (saved > 0)
+		summary += tr("\n%n annotation(s) saved.", nullptr, saved);
+	if (!skipped.isEmpty())
+		summary += tr("\n\nNot phonetized:\n%1").arg(skipped.join('\n'));
+	if (unknown.empty() && skipped.isEmpty())
+		QMessageBox::information(this, title, summary);
+	else
+		QMessageBox::warning(this, title, summary);
+	m_file_manager->refresh();
+}
+
 void MainWindow::onAlignTranscriptions()
 {
 	const QString title = tr("Align transcriptions");
@@ -3188,6 +3273,7 @@ void MainWindow::onAlignTranscriptions()
 		return nullptr;
 	};
 
+	QStringList notes;   // aligned, with a remark
 	std::vector<AlignmentJob> jobs;
 	std::vector<Handle<Annotation>> job_annots;
 	QStringList skipped;
@@ -3215,6 +3301,18 @@ void MainWindow::onAlignTranscriptions()
 		job.sound = annot->sound();
 		job.source = annot->layers()[index];
 		job.label = label;
+		if (auto name = dlg.wordLabelsLayer(); !name.isEmpty())
+		{
+			auto wl = String(name.toUtf8().constData());
+			for (intptr_t i = 0; i < annot->layer_count() && !job.has_word_labels; i++)
+				if (!annot->layer_has_instants(i) && annot->get_layer_label(i) == wl)
+				{
+					job.word_labels = annot->layers()[i];
+					job.has_word_labels = true;
+				}
+			if (!job.has_word_labels)
+				notes << tr("%1: no interval layer named \"%2\": IPA words used").arg(label, name);
+		}
 		jobs.push_back(std::move(job));
 		job_annots.push_back(annot);
 	}
@@ -3254,6 +3352,8 @@ void MainWindow::onAlignTranscriptions()
 	auto summary = alignmentSummary(jobs);
 	if (saved > 0)
 		summary += tr("\n%n annotation(s) saved.", nullptr, saved);
+	if (!notes.isEmpty())
+		summary += "\n\n" + notes.join('\n');
 	if (!skipped.isEmpty())
 		summary += tr("\n\nNot aligned:\n%1").arg(skipped.join('\n'));
 	QMessageBox::information(this, title, summary);

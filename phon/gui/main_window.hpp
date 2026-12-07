@@ -158,6 +158,7 @@ private slots:
 	void onFindSilences();
 	void onTranscribe();
 	void onAlignTranscriptions();
+	void onPhonetizeTranscriptions();
 
 	// Analysis menu (data analysis / visualization)
 	void onAnalyzeData();

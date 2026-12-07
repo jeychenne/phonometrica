@@ -451,6 +451,83 @@ static void test_dictionary()
 	      w2[5] == "c'es" && w2[6] == "rire", "dictionary: punctuation inside a token separates words");
 }
 
+// A grapheme-to-phoneme fallback (espeak-ng in the application) for words found in no dictionary.
+static void test_fallback()
+{
+	PhoneMapper m(vocab, 0);
+	PronunciationDictionary d;
+	d.load_text("petit\tp ə t i\nl'\tl\nhomme\to m\n");
+	PronunciationDictionary extra;
+	extra.add("petit", "p t i");   // the user's entry overrides the dictionary...
+	std::vector<std::string> asked;
+	Pronouncer g2p = [&](const std::string &w) -> std::string {
+		asked.push_back(w);
+		if (w == "Le") return "l ə";
+		if (w == "petit" || w == "homme") return "z z z";   // ...and the dictionary overrides the fallback
+		if (w == "chat") return "tʃ a";
+		if (w == "zut") return "z ʏ t";                    // substitution: ʏ -> y
+		if (w == "ouf") return "u f";                      // u, f: not in the test vocabulary
+		return "";
+	};
+	std::vector<std::string> oov, unknown;
+	auto words = words_from_text("Le petit l'homme chat", d, &extra, m, oov, &unknown, &g2p);
+	check(oov.empty() && unknown.empty() && words.size() == 5, "fallback: words missing from the dictionaries pronounced");
+	check(asked.size() == 2 && asked[0] == "Le" && asked[1] == "chat", "fallback: only asked for words in no dictionary");
+	check(words.size() == 5 && words[0].label == "Le" && words[0].pronunciations[0].size() == 2,
+	      "fallback: pronunciation parsed as phones separated by spaces");
+	check(words.size() == 5 && words[1].pronunciations.size() == 1 && words[1].pronunciations[0].size() == 3,
+	      "fallback: the user's entry takes precedence over the dictionary");
+	check(words.size() == 5 && words[2].label == "l'" && words[3].label == "homme",
+	      "fallback: dictionary split after an apostrophe takes precedence");
+	check(words.size() == 5 && words[4].pronunciations[0].size() == 2 && words[4].pronunciations[0][0].tokens.size() == 1,
+	      "fallback: multi-letter phone kept whole (tʃ)");
+
+	oov.clear(); unknown.clear();
+	words = words_from_text("zut", d, nullptr, m, oov, &unknown, &g2p);
+	check(words.size() == 1 && words[0].pronunciations[0].size() == 3, "fallback: substitutions apply");
+	oov.clear(); unknown.clear();
+	words = words_from_text("ouf chat", d, nullptr, m, oov, &unknown, &g2p);
+	check(words.empty() && oov.empty() && unknown.size() == 2, "fallback: unknown symbols reported, interval not aligned");
+	oov.clear(); unknown.clear();
+	words = words_from_text("hum chat", d, nullptr, m, oov, &unknown, &g2p);
+	check(words.empty() && oov.size() == 1 && oov[0] == "hum", "fallback: word it cannot pronounce reported as unknown");
+
+	// segment(): phones a converter produces that the model lacks are split into known pieces.
+	std::vector<std::string> pieces, bad;
+	check(m.segment("tʃa", pieces, &bad) && pieces.size() == 2 && pieces[0] == "tʃ" && pieces[1] == "a",
+	      "segment: longest known pieces (tʃa -> tʃ a)");
+	pieces.clear();
+	check(!m.segment("aw", pieces, &bad) && pieces.size() == 1 && bad.size() == 1 && bad[0] == "w",
+	      "segment: unknown piece reported");
+}
+
+// Phonemic text written by the phonetizer: multi-letter phones get tie bars, and read back as the same phones.
+static void test_tie_bars()
+{
+	PhoneMapper m(vocab, 0);
+	check(join_phones({ "tʃ", "a", "ɑ̃", "t͡ʃ" }) == "t͡ʃaɑ̃t͡ʃ", "join: tie bar between the letters of a phone, not after a diacritic");
+	check(join_phones({}).empty() && join_phones({ "a", "b" }) == "ab", "join: single letters unchanged");
+	std::vector<Pronunciation> v;
+	check(m.parse(join_phones({ "tʃ", "a", "ɑ̃" }), v) && v.size() == 1 && v[0].size() == 3 && v[0][0].tokens.size() == 1 &&
+	      v[0][0].tokens[0] == tok("tʃ"), "join: read back as the same phones");
+	// A tied phone the model does not know as a whole is aligned as its parts (no "ab" token in the vocabulary).
+	auto t = m.map("a͡b");
+	check(t.size() == 2 && t[0] == tok("a") && t[1] == tok("b"), "map: unknown tied phone -> its parts");
+	check(m.map("ab").empty(), "map: untied unknown symbol is still not split into letters");
+	check(m.map("a͡w").empty(), "map: tied phone with an unknown part is unknown");
+	// Orthographic labels for the words of a phonemic transcription: used only with one label per word.
+	std::vector<std::string> unk, labels = { "le", "petit" };
+	auto lw = words_from_phones("lə pəti", m, unk, &labels);
+	check(lw.size() == 2 && lw[0].label == "le" && lw[1].label == "petit" && lw[1].pronunciations[0].size() == 4,
+	      "phones: orthographic word labels");
+	labels = { "le" };
+	lw = words_from_phones("lə pəti", m, unk, &labels);
+	check(lw.size() == 2 && lw[0].label == "lə", "phones: labels ignored if the counts differ");
+	check(phonemic_words(" lə  pəti ").size() == 2, "phonemic_words");
+	auto ph = pronunciation_phones("p (ə) t i");
+	check(ph.size() == 4 && ph[1] == "ə", "pronunciation_phones: optional marks removed");
+}
+
 int main()
 {
 	test_basic();
@@ -462,6 +539,8 @@ int main()
 	test_refinement();
 	test_mapper();
 	test_dictionary();
+	test_fallback();
+	test_tie_bars();
 	if (g_failures) std::printf("\n%d check(s) FAILED\n", g_failures);
 	else std::printf("\nall checks passed\n");
 	return g_failures ? 1 : 0;

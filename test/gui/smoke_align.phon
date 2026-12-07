@@ -11,11 +11,13 @@
 # dictionary, none of which are in the repository, so the driver takes
 # them as arguments:
 #
-#     test/gui/run_smoke_align.sh <binary> <model.gguf> <sound.wav> <annotation.TextGrid> <dictionary>
+#     test/gui/run_smoke_align.sh <binary> <model.gguf> <sound.wav> <annotation.TextGrid> <dictionary> [<language>]
 #
 # The driver copies the sound and annotation into a throwaway folder
-# (__BASE__) under the same name, substitutes __MODEL__ and __DICT__,
-# and greps the result file for "ALL OK".
+# (__BASE__) under the same name, substitutes __MODEL__, __DICT__ and
+# __LANG__, and greps the result file for "ALL OK". With a language
+# (an espeak-ng code such as fr-fr; needs WITH_ESPEAK), the layer is
+# also aligned with no dictionary, every word pronounced by espeak-ng.
 # =====================================================================
 
 var base = "__BASE__"
@@ -69,6 +71,52 @@ try
         bad = 1
     end
     failures = failures + check(f, bad == 1, "unknown option raises an error")
+
+    # Without a dictionary: espeak-ng pronounces every word, so every interval should be aligned.
+    var lang = "__LANG__"
+    if lang != "" then
+        var n1 = annot.nlayer
+        var r2 = align(annot, 1, { "model": "__MODEL__", "language": lang, "user_dictionary": "", "words": "w2", "phones": "p2", "check": "" })
+        write_line(f, "espeak: aligned={r2["aligned"]} problems={len(r2["problems"])}")
+        failures = failures + check(f, r2["aligned"] > 0 and r2["aligned"] >= 9 * len(r2["problems"]), "espeak: at least 90% of the intervals aligned")
+        failures = failures + check(f, annot.nlayer == n1 + 2, "espeak: two layers appended (no check layer)")
+        failures = failures + check(f, get_layer_label(annot, n1 + 1) == "w2" and get_layer_label(annot, n1 + 2) == "p2", "espeak: layer names")
+        var badlang = 0
+        try
+            align(annot, 1, { "model": "__MODEL__", "language": "xx-nope", "check": "" })
+        catch e
+            badlang = 1
+        end
+        failures = failures + check(f, badlang == 1, "espeak: unknown language raises an error")
+
+        # Phonetize, then align the IPA layer as a phonemic transcription.
+        var n2 = annot.nlayer
+        var r3 = phonetize(annot, 1, { "language": lang, "user_dictionary": "", "layer": "ipa" })
+        write_line(f, "phonetize: converted={r3["converted"]} unknown={len(r3["unknown"])}")
+        failures = failures + check(f, annot.nlayer == n2 + 1 and get_layer_label(annot, n2 + 1) == "ipa", "phonetize: ipa layer appended")
+        failures = failures + check(f, get_event_count(annot, n2 + 1) == get_event_count(annot, 1), "phonetize: same intervals as the source")
+        failures = failures + check(f, r3["converted"] > 0 and len(r3["unknown"]) == 0, "phonetize: every word converted")
+        var r4 = align(annot, n2 + 1, { "model": "__MODEL__", "input": "phones", "word_labels": 1, "words": "w3", "phones": "p3", "check": "" })
+        write_line(f, "align ipa: aligned={r4["aligned"]} problems={len(r4["problems"])} labelled={r4["labelled"]} mismatches={len(r4["label_mismatches"])}")
+        failures = failures + check(f, r4["aligned"] == r3["converted"] and len(r4["problems"]) == 0, "align ipa: every phonetized interval aligned")
+        failures = failures + check(f, r4["labelled"] == r4["aligned"] and len(r4["label_mismatches"]) == 0, "align ipa: orthographic word labels in every interval")
+        var nw = annot.nlayer - 1
+        var first = ""
+        for i = 1 to get_event_count(annot, nw) do
+            if first == "" then
+                first = get_event_text(annot, nw, i)
+            end
+        end
+        write_line(f, "first word: {first}")
+        failures = failures + check(f, first == "C'est", "align ipa: first word is orthographic (C'est)")
+        var bad_labels = 0
+        try
+            align(annot, n2 + 1, { "model": "__MODEL__", "input": "phones", "word_labels": "nope", "check": "" })
+        catch e
+            bad_labels = 1
+        end
+        failures = failures + check(f, bad_labels == 1, "align ipa: unknown word_labels layer raises an error")
+    end
 
     # Save the annotation and the project (in the throwaway folder), so that quitting does not ask about unsaved
     # changes, which would hang offscreen.

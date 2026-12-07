@@ -27,6 +27,7 @@
 #ifndef PHONOMETRICA_PRONUNCIATION_HPP
 #define PHONOMETRICA_PRONUNCIATION_HPP
 
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -57,7 +58,8 @@ public:
 	void add_substitution(const std::string &from, const std::string &to);
 
 	// Tokens for one phone label; empty if it cannot be mapped. A label is one phone: it is never split into
-	// letters, and maps to several tokens only through the substitution table.
+	// letters, and maps to several tokens only through the substitution table, or at its tie bars if the model does
+	// not know it as a whole (a͡ɪ -> a ɪ).
 	std::vector<int> map(const std::string &label) const;
 
 	// Split a phonemic transcription written without spaces (e.g. "pəti") into phones: one phone per letter, with
@@ -73,6 +75,13 @@ public:
 	// symbol is unknown.
 	bool parse(const std::string &text, std::vector<Pronunciation> &variants,
 	           std::vector<std::string> *unknown = nullptr, bool spaced_symbols = false) const;
+
+	// Map one phone produced by a grapheme-to-phoneme converter (espeak-ng) onto the inventory: the phone itself if
+	// map() knows it, otherwise the longest known pieces from left to right (e.g. "eɪɚ" -> "eɪ" "ɚ"), where a piece is
+	// a letter with its diacritics and modifier letters. Returns false if some piece cannot be mapped; `pieces` then
+	// holds what could be mapped and `unknown` the rest.
+	bool segment(const std::string &phone, std::vector<std::string> &pieces,
+	             std::vector<std::string> *unknown = nullptr) const;
 
 	int blank() const { return m_blank; }
 	int vocabulary_size() const { return int(m_vocabulary.size()); }
@@ -135,18 +144,38 @@ private:
 };
 
 
+// Pronunciation of a word that is in no dictionary (e.g. from espeak-ng): phones separated by spaces, or empty.
+using Pronouncer = std::function<std::string(const std::string &word)>;
+
 // Turn orthographic text into words with their pronunciations, using `dict` (and `extra`, entries supplied by the
 // user for out-of-vocabulary words, checked first). Variants get a log prior from their probability relative to the
-// most likely one. Words that cannot be found are returned in `oov` (lowercased, unique, in order) and the result is
-// then empty.
+// most likely one. A word found in neither is given to `fallback` if there is one (dictionary entries always take
+// precedence over it). Words that cannot be pronounced are returned in `oov` (lowercased, unique, in order) and the
+// result is then empty.
 std::vector<WordEntry> words_from_text(const std::string &text, const PronunciationDictionary &dict,
                                        const PronunciationDictionary *extra, const PhoneMapper &mapper,
-                                       std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols);
+                                       std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols,
+                                       const Pronouncer *fallback = nullptr);
+
+// Write the phones of a word as one string that PhoneMapper::split() reads back as the same phones: phones of
+// several letters get tie bars between their letters (dʒ -> d͡ʒ, aɪ -> a͡ɪ); diacritics and modifier letters stay with
+// their letter (ɑ̃, iː). Phones that already have tie bars are kept as they are.
+std::string join_phones(const std::vector<std::string> &phones);
+
+// Split a pronunciation (phones separated by spaces, as in a dictionary) into phones, without optional markers:
+// "p (ə) t i" gives p ə t i.
+std::vector<std::string> pronunciation_phones(const std::string &pronunciation);
+
+// Words of a phonemic transcription: the items separated by whitespace.
+std::vector<std::string> phonemic_words(const std::string &text);
 
 // Turn a phonemic transcription into words: whitespace separates words, and each word is split into phones by
-// PhoneMapper::parse(). Returns an empty vector and fills `unknown_symbols` if some symbol is unknown.
+// PhoneMapper::parse(). Returns an empty vector and fills `unknown_symbols` if some symbol is unknown. If `labels` has
+// one item per word of the text (phonemic_words()), word i is labelled labels[i] instead of its phones (orthographic
+// words for the word layer); otherwise it is ignored.
 std::vector<WordEntry> words_from_phones(const std::string &text, const PhoneMapper &mapper,
-                                         std::vector<std::string> &unknown_symbols);
+                                         std::vector<std::string> &unknown_symbols,
+                                         const std::vector<std::string> *labels = nullptr);
 
 } // namespace phonometrica::alignment
 

@@ -165,6 +165,7 @@ private slots:
 	void onClearLayer();
 	void onFillLayer();
 	void onAlignLayer();
+	void onPhonetizeLayer();
 	void onShowHideLayers();
 
 	// Anchor mode toggles.

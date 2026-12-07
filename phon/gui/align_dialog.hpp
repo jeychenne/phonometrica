@@ -28,6 +28,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QRadioButton>
@@ -51,6 +52,9 @@ public:
 	// Single mode: 0-based index of the source layer.
 	intptr_t sourceLayer() const;
 
+	// Phonemic input: name of the orthographic layer whose words label the word layer (empty: IPA words).
+	QString wordLabelsLayer() const;
+
 	// Batch mode: the chosen annotations and the name of the layer to align in each.
 	Array<Handle<Annotation>> selectedAnnotations() const;
 	String sourceLayerName() const;
@@ -58,6 +62,10 @@ public:
 
 	// Default location of the user dictionary (pronunciations entered for out-of-vocabulary words).
 	static QString defaultUserDictionary();
+
+	// Fill a combo box with espeak-ng's languages (item data: the language code), and select the language chosen last
+	// ("align/language"), or that of the system the first time.
+	static void fillLanguageCombo(QComboBox *combo);
 
 	void accept() override;
 
@@ -71,6 +79,8 @@ private slots:
 private:
 
 	void saveSettings() const;
+	bool usesLanguage() const;
+	QString selectedWordLabels() const;
 
 	Handle<Annotation> m_annot;
 	Array<Handle<Annotation>> m_candidates;
@@ -83,7 +93,12 @@ private:
 
 	QLineEdit *m_model_edit;
 	QRadioButton *m_ortho_radio;
+	QRadioButton *m_espeak_radio;
 	QRadioButton *m_phones_radio;
+	QComboBox *m_missing_combo;                // dictionary input: missing words typed, suggested or pronounced
+	QComboBox *m_language_combo;               // espeak-ng language (data: code)
+	QLabel *m_language_hint;
+	QComboBox *m_word_labels_combo;            // phonemic input: orthographic layer for word labels
 	QLineEdit *m_dict_edit;
 	QPushButton *m_dict_button;
 	QLineEdit *m_user_dict_edit;

@@ -18,10 +18,12 @@
  * Purpose: headless forced alignment of one annotation, through the same code as the user interface                   *
  * (ForcedAligner). Development tool, not run by ctest (it needs a model):                                             *
  *                                                                                                                     *
- *     align_file MODEL.gguf SOUND ANNOTATION LAYER OUTPUT.TextGrid [DICTIONARY | --phones]                            *
+ *     align_file MODEL.gguf SOUND ANNOTATION LAYER OUTPUT.TextGrid [DICTIONARY | --phones | --espeak] [--language=L]  *
  *                                                                                                                     *
  * LAYER is the 1-based index of the interval layer to align. The word, phone and check layers are appended and the    *
- * result is written as a TextGrid.                                                                                    *
+ * result is written as a TextGrid. --espeak pronounces the text with espeak-ng in language L (no dictionary); with a  *
+ * dictionary, --language=L pronounces the words missing from it. The espeak-ng data is looked for in the directory    *
+ * named by PHON_ESPEAK_DATA, then next to this program.                                                               *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -31,6 +33,7 @@
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/forced_aligner.hpp>
+#include <phon/application/g2p.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/sound.hpp>
 
@@ -40,7 +43,8 @@ int main(int argc, char **argv)
 {
 	if (argc < 7)
 	{
-		std::fprintf(stderr, "usage: align_file MODEL.gguf SOUND ANNOTATION LAYER OUTPUT.TextGrid [DICTIONARY | --phones]\n");
+		std::fprintf(stderr, "usage: align_file MODEL.gguf SOUND ANNOTATION LAYER OUTPUT.TextGrid "
+		                     "[DICTIONARY | --phones | --espeak] [--language=L]\n");
 		return 2;
 	}
 	Runtime rt;
@@ -65,8 +69,19 @@ int main(int argc, char **argv)
 		opts.model_path = argv[1];
 		if (std::string(argv[6]) == "--phones")
 			opts.input = ForcedAligner::Input::Phones;
+		else if (std::string(argv[6]) == "--espeak")
+			opts.input = ForcedAligner::Input::Espeak;
 		else
 			opts.dictionary_path = argv[6];
+		for (int i = 7; i < argc; i++)
+			if (std::string(argv[i]).rfind("--language=", 0) == 0)
+				opts.language = argv[i] + 11;
+		if (g2p::data_directory().empty())
+		{
+			std::string dir = argv[0];
+			auto slash = dir.find_last_of('/');
+			g2p::set_data_directory(slash == std::string::npos ? std::string(".") : dir.substr(0, slash));
+		}
 
 		ForcedAligner aligner;
 		auto result = aligner.align(*sound, annot->layers()[layer], opts, [](int pct, const String &) {

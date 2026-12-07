@@ -27,15 +27,18 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <phon/application/g2p.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/align_dialog.hpp>
+#include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/model_download.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -85,9 +88,9 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	QDialog(parent), m_annot(std::move(annot))
 {
 	setWindowTitle(tr("Align transcription"));
-	setMinimumWidth(560);
-
-	auto *layout = new QVBoxLayout(this);
+	// The content scrolls when the screen is too small for it; the buttons stay visible below it.
+	auto *dialog_layout = new QVBoxLayout(this);
+	auto *layout = addScrollingContent(this, dialog_layout);
 	QSettings settings;
 
 	// --- What to align ---
@@ -164,14 +167,24 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 		source_form->addRow(QString(), m_save_check);
 	}
 
+	const bool espeak = ForcedAligner::espeak_available();
 	m_ortho_radio = new QRadioButton(tr("Orthographic, with a pronunciation dictionary"), this);
+	m_espeak_radio = new QRadioButton(tr("Orthographic, pronounced by espeak-ng (no dictionary)"), this);
 	m_phones_radio = new QRadioButton(tr("Phonemic (phones in IPA, words separated by spaces)"), this);
 	auto *radio_box = new QVBoxLayout;
 	radio_box->addWidget(m_ortho_radio);
+	radio_box->addWidget(m_espeak_radio);
 	radio_box->addWidget(m_phones_radio);
 	source_form->addRow(tr("Transcription is:"), radio_box);
-	(settings.value("align/input", "dictionary").toString() == "phones" ? m_phones_radio : m_ortho_radio)->setChecked(true);
+	m_espeak_radio->setVisible(espeak);
+	{
+		auto input = settings.value("align/input", "dictionary").toString();
+		auto *radio = input == "phones" ? m_phones_radio : (input == "espeak" && espeak) ? m_espeak_radio : m_ortho_radio;
+		radio->setChecked(true);
+	}
 	connect(m_ortho_radio, &QRadioButton::toggled, this, &AlignDialog::onInputChanged);
+	connect(m_espeak_radio, &QRadioButton::toggled, this, &AlignDialog::onInputChanged);
+	connect(m_phones_radio, &QRadioButton::toggled, this, &AlignDialog::onInputChanged);
 
 	auto *dict_row = new QHBoxLayout;
 	m_dict_edit = new QLineEdit(settings.value("align/dictionary").toString(), this);
@@ -193,11 +206,87 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	// In the same field as the dictionary: QFormLayout measures word-wrapped text in a row without a label at the wrong
 	// width, which leaves blank space around it.
 	dict_field->addWidget(dict_hint);
+
+	// With a dictionary, espeak-ng is optional for the words missing from it: it can suggest their pronunciation in
+	// the unknown-words dialog, or pronounce them without asking.
+	m_missing_combo = new QComboBox(this);
+	m_missing_combo->addItem(tr("Type their pronunciation"), QStringLiteral("type"));
+	m_missing_combo->addItem(tr("Suggest a pronunciation with espeak-ng, to check"), QStringLiteral("suggest"));
+	m_missing_combo->addItem(tr("Pronounce them with espeak-ng"), QStringLiteral("espeak"));
+	m_missing_combo->setToolTip(tr("Words that are neither in the dictionary nor in your entries"));
+	{
+		int index = m_missing_combo->findData(settings.value("align/missing_words", "type").toString());
+		m_missing_combo->setCurrentIndex(index < 0 ? 0 : index);
+	}
+	auto *missing_row = new QHBoxLayout;
+	auto *missing_label = new QLabel(tr("Missing words:"), this);
+	missing_row->addWidget(missing_label);
+	missing_row->addWidget(m_missing_combo, 1);
+	dict_field->addLayout(missing_row);
+	if (!espeak)
+	{
+		missing_label->hide();
+		m_missing_combo->hide();
+	}
+	connect(m_missing_combo, &QComboBox::currentIndexChanged, this, &AlignDialog::onInputChanged);
 	source_form->addRow(tr("Dictionary:"), dict_field);
+
+	// espeak-ng language: used without a dictionary, or for the words missing from it.
+	m_language_combo = new QComboBox(this);
+	m_language_hint = new QLabel(this);
+	m_language_hint->setWordWrap(true);
+	m_language_hint->setTextFormat(Qt::RichText);
+	Theme::setTone(m_language_hint, TextTone::Hint);
+	if (espeak)
+	{
+		fillLanguageCombo(m_language_combo);
+		auto *language_field = new QVBoxLayout;
+		language_field->addWidget(m_language_combo);
+		language_field->addWidget(m_language_hint);
+		source_form->addRow(tr("Language:"), language_field);
+	}
+	else
+	{
+		m_language_combo->hide();
+		m_language_hint->hide();
+	}
 
 	m_user_dict_edit = new QLineEdit(settings.value("align/user_dictionary", defaultUserDictionary()).toString(), this);
 	m_user_dict_edit->setToolTip(tr("Pronunciations you enter for unknown words are saved here and used first"));
 	source_form->addRow(tr("Your entries:"), m_user_dict_edit);
+
+	// Phonemic transcription: the words of the word layer can be taken from an orthographic layer.
+	m_word_labels_combo = new QComboBox(this);
+	m_word_labels_combo->addItem(tr("None (IPA words)"), QString());
+	const auto saved_labels = settings.value("align/word_labels").toString();
+	if (m_annot)
+	{
+		for (intptr_t i = 0; i < m_annot->layer_count(); i++)
+			if (!m_annot->layer_has_instants(i))
+				m_word_labels_combo->addItem(QString("%1. %2").arg(i + 1).arg(qstr(m_annot->get_layer_label(i))),
+				                             qstr(m_annot->get_layer_label(i)));
+		int index = saved_labels.isEmpty() ? -1 : m_word_labels_combo->findData(saved_labels);
+		m_word_labels_combo->setCurrentIndex(index < 0 ? 0 : index);
+	}
+	else
+	{
+		// Batch mode: a layer name, looked up in each annotation.
+		m_word_labels_combo->setEditable(true);
+		for (int i = 0; m_layer_name_combo && i < m_layer_name_combo->count(); i++)
+			m_word_labels_combo->addItem(m_layer_name_combo->itemText(i), m_layer_name_combo->itemText(i));
+		if (!saved_labels.isEmpty()) m_word_labels_combo->setCurrentText(saved_labels);
+	}
+	m_word_labels_combo->setToolTip(tr("Orthographic layer whose words label the word layer"));
+	auto *labels_field = new QVBoxLayout;
+	labels_field->addWidget(m_word_labels_combo);
+	auto *labels_hint = new QLabel(tr("<small>For each interval with as many orthographic words as IPA words, the word "
+	                                  "layer shows the orthographic words, in the same order. A layer made by "
+	                                  "<i>Phonetize transcription</i> from this layer always matches.</small>"), this);
+	labels_hint->setWordWrap(true);
+	labels_hint->setTextFormat(Qt::RichText);
+	Theme::setTone(labels_hint, TextTone::Hint);
+	labels_field->addWidget(labels_hint);
+	source_form->addRow(tr("Word labels:"), labels_field);
 	layout->addWidget(source_box);
 
 	// --- Model ---
@@ -312,13 +401,36 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	buttons->button(QDialogButtonBox::Ok)->setText(tr("Align"));
 	connect(buttons, &QDialogButtonBox::accepted, this, &AlignDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	layout->addWidget(buttons);
+	dialog_layout->addWidget(buttons);
 
 	onInputChanged();
 
-	// Open at the preferred size. Word-wrapped text makes Qt open the dialog at its minimum height, which squeezes the
-	// rows of the Transcription box on top of each other.
-	resize(sizeHint().expandedTo(minimumSize()));
+	// Open at the size of the content, within the screen; on a smaller screen, the content scrolls.
+	fitDialogToContent(this, 560);
+}
+
+void AlignDialog::fillLanguageCombo(QComboBox *combo)
+{
+	try
+	{
+		for (auto &lang : g2p::languages())
+			combo->addItem(QString("%1 (%2)").arg(QString::fromStdString(lang.name), QString::fromStdString(lang.code)),
+			               QString::fromStdString(lang.code));
+	}
+	catch (std::exception &) { }
+	// Last choice, or the language of the system the first time (e.g. fr_FR -> fr-fr, en_US -> en-us; otherwise
+	// English).
+	QSettings settings;
+	auto code = settings.value("align/language").toString();
+	if (code.isEmpty() || combo->findData(code) < 0)
+	{
+		auto sys = QLocale::system().name().toLower().replace('_', '-');
+		code = combo->findData(sys) >= 0 ? sys : sys.section('-', 0, 0);
+		if (combo->findData(code) < 0) code = QStringLiteral("en-us");
+	}
+	int index = combo->findData(code);
+	combo->setCurrentIndex(index < 0 ? 0 : index);
+	combo->setMaxVisibleItems(20);
 }
 
 QString AlignDialog::defaultUserDictionary()
@@ -329,10 +441,19 @@ QString AlignDialog::defaultUserDictionary()
 
 void AlignDialog::onInputChanged()
 {
-	bool dict = m_ortho_radio->isChecked();
+	const bool dict = m_ortho_radio->isChecked();
+	const bool espeak = m_espeak_radio->isChecked();
+	const bool language = usesLanguage();
 	m_dict_edit->setEnabled(dict);
 	m_dict_button->setEnabled(dict);
-	m_user_dict_edit->setEnabled(dict);
+	m_missing_combo->setEnabled(dict);
+	m_user_dict_edit->setEnabled(dict || espeak);
+	m_language_combo->setEnabled(language);
+	m_language_hint->setVisible(espeak && m_language_combo->isVisibleTo(this));
+	m_language_hint->setText(tr("<small>Every word is pronounced by espeak-ng in this language, except those in "
+	                            "your entries. Check the result: espeak-ng gives one standard pronunciation per word, "
+	                            "and spells out abbreviations and some hesitations (<i>hm</i>, <i>mm</i>).</small>"));
+	m_word_labels_combo->setEnabled(m_phones_radio->isChecked());
 }
 
 void AlignDialog::onBrowseModel()
@@ -379,6 +500,11 @@ void AlignDialog::accept()
 		QMessageBox::warning(this, windowTitle(), tr("Please select a pronunciation dictionary."));
 		return;
 	}
+	if (usesLanguage() && ForcedAligner::espeak_available() && m_language_combo->currentIndex() < 0)
+	{
+		QMessageBox::warning(this, windowTitle(), tr("Please choose the language of the transcription."));
+		return;
+	}
 	if (m_layer_combo && m_layer_combo->count() == 0)
 	{
 		QMessageBox::warning(this, windowTitle(), tr("This annotation has no interval layer."));
@@ -402,8 +528,14 @@ void AlignDialog::saveSettings() const
 {
 	QSettings s;
 	s.setValue("align/model_path", m_model_edit->text().trimmed());
-	s.setValue("align/input", m_phones_radio->isChecked() ? "phones" : "dictionary");
+	s.setValue("align/input", m_phones_radio->isChecked() ? "phones" : m_espeak_radio->isChecked() ? "espeak" : "dictionary");
 	s.setValue("align/dictionary", m_dict_edit->text().trimmed());
+	if (ForcedAligner::espeak_available())
+	{
+		s.setValue("align/language", m_language_combo->currentData().toString());
+		s.setValue("align/missing_words", m_missing_combo->currentData().toString());
+	}
+	s.setValue("align/word_labels", selectedWordLabels());
 	s.setValue("align/user_dictionary", m_user_dict_edit->text().trimmed());
 	s.setValue("align/word_layer", m_word_layer_edit->text().trimmed());
 	s.setValue("align/phone_layer", m_phone_layer_edit->text().trimmed());
@@ -420,8 +552,13 @@ ForcedAligner::Options AlignDialog::options() const
 {
 	ForcedAligner::Options o;
 	o.model_path = pstr(m_model_edit->text().trimmed());
-	o.input = m_phones_radio->isChecked() ? ForcedAligner::Input::Phones : ForcedAligner::Input::Dictionary;
+	o.input = m_phones_radio->isChecked() ? ForcedAligner::Input::Phones
+	        : m_espeak_radio->isChecked() ? ForcedAligner::Input::Espeak : ForcedAligner::Input::Dictionary;
 	o.dictionary_path = pstr(m_dict_edit->text().trimmed());
+	// The language is only used without a dictionary, or with one if espeak-ng suggests or pronounces missing words.
+	if (usesLanguage() && ForcedAligner::espeak_available())
+		o.language = pstr(m_language_combo->currentData().toString());
+	o.espeak_fallback = m_missing_combo->currentData().toString() == QStringLiteral("espeak");
 	o.user_dictionary_path = pstr(m_user_dict_edit->text().trimmed());
 	o.word_layer = pstr(m_word_layer_edit->text().trimmed());
 	o.phone_layer = pstr(m_phone_layer_edit->text().trimmed());
@@ -431,6 +568,26 @@ ForcedAligner::Options AlignDialog::options() const
 	o.mark_low_confidence = m_review_check->isChecked();
 	o.confidence_threshold = m_threshold_spin->value();
 	return o;
+}
+
+bool AlignDialog::usesLanguage() const
+{
+	return m_espeak_radio->isChecked() ||
+	       (m_ortho_radio->isChecked() && m_missing_combo->currentData().toString() != QStringLiteral("type"));
+}
+
+QString AlignDialog::selectedWordLabels() const
+{
+	if (m_annot)
+		return m_word_labels_combo->currentData().toString();
+	// Batch mode: the combo box is editable, and text typed by the user has no item data.
+	auto text = m_word_labels_combo->currentText().trimmed();
+	return text == m_word_labels_combo->itemText(0) ? QString() : text;
+}
+
+QString AlignDialog::wordLabelsLayer() const
+{
+	return m_phones_radio->isChecked() ? selectedWordLabels() : QString();
 }
 
 intptr_t AlignDialog::sourceLayer() const

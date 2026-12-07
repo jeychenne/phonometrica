@@ -29,6 +29,10 @@ option(WITH_GUI           "Build the user interface"            ON)
 option(BUILD_CALIBRATION  "Build the headless formant-selector calibration tool" OFF)
 option(PHON_BUILD_DOCS    "Build and embed documentation (requires sphinx-build)" ON)
 option(WITH_WHISPER       "Enable audio transcription via whisper.cpp" ON)
+# Grapheme-to-phoneme conversion for forced alignment, which needs the ggml acoustic model of WITH_WHISPER.
+include(CMakeDependentOption)
+cmake_dependent_option(WITH_ESPEAK "Enable text-to-phone conversion via espeak-ng (forced alignment)" ON
+                       "WITH_WHISPER" OFF)
 
 ########################
 ##  OPERATING SYSTEM  ##
@@ -259,6 +263,19 @@ if(WITH_APPLICATION)
         target_link_libraries(phon-app PRIVATE whisper)
     else()
         target_compile_definitions(phon-app PRIVATE PHON_WITH_WHISPER=0)
+    endif()
+
+    # ---- espeak-ng (optional, text to phones for forced alignment) ----
+
+    if(WITH_ESPEAK)
+        # Vendored at phon/third_party/espeak-ng (espeak-ng 1.52.0, phonemization only; see its README.md). Builds a
+        # static library and, at build time, the language data (target espeak-ng-data, in ${ESPEAK_NG_DATA_ROOT}).
+        add_subdirectory(phon/third_party/espeak-ng EXCLUDE_FROM_ALL)
+        target_compile_definitions(phon-app PRIVATE PHON_WITH_ESPEAK=1)
+        target_link_libraries(phon-app PRIVATE espeak-ng)
+        add_dependencies(phon-app espeak-ng-data)
+    else()
+        target_compile_definitions(phon-app PRIVATE PHON_WITH_ESPEAK=0)
     endif()
 
     # ---- Platform link libraries ----
@@ -678,6 +695,33 @@ if(WITH_GUI)
         endif()
     endif()
 
+    # ---------------------------------------------------------------------------------
+    # espeak-ng language data for forced alignment (text to phones), built by the
+    # espeak-ng-data target. Deployed like the VAD model: <binary dir>/espeak-ng-data
+    # (build tree, Windows), Contents/Resources/espeak-ng-data on macOS, and
+    # <prefix>/share/phonometrica/espeak-ng-data on Linux. ForcedAligner searches the
+    # same places (espeak_data_directory() in phon/application/forced_aligner.cpp).
+    # ---------------------------------------------------------------------------------
+    if(WITH_ESPEAK)
+        if(APPLE)
+            set(ESPEAK_DEPLOY_DIR "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}>/Resources/espeak-ng-data")
+        else()
+            set(ESPEAK_DEPLOY_DIR "$<TARGET_FILE_DIR:${PROJECT_NAME}>/espeak-ng-data")
+        endif()
+
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${ESPEAK_NG_DATA_ROOT}/espeak-ng-data" "${ESPEAK_DEPLOY_DIR}"
+            COMMENT "Copying espeak-ng data alongside the binary..."
+            VERBATIM
+        )
+
+        if(UNIX AND NOT APPLE)
+            include(GNUInstallDirs)
+            install(DIRECTORY "${ESPEAK_NG_DATA_ROOT}/espeak-ng-data"
+                    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/phonometrica")
+        endif()
+    endif()
+
 endif()
 
 if(WIN32)
@@ -816,6 +860,27 @@ if(WITH_APPLICATION)
         # Headless alignment of one annotation through ForcedAligner (see tools/align_file.cpp).
         add_executable(align_file EXCLUDE_FROM_ALL tools/align_file.cpp)
         target_link_libraries(align_file PRIVATE phon-app phon_engine)
+    endif()
+
+    # Orthographic layer -> phonemic layer (see tools/test_phonetizer.cpp), with espeak-ng if the build has it.
+    add_executable(test_phonetizer tools/test_phonetizer.cpp)
+    target_link_libraries(test_phonetizer PRIVATE phon-app phon_engine)
+    if(WITH_ESPEAK)
+        add_test(NAME phonetizer COMMAND test_phonetizer ${ESPEAK_NG_DATA_ROOT})
+    else()
+        add_test(NAME phonetizer COMMAND test_phonetizer)
+    endif()
+
+    # Text to phones with espeak-ng (see tools/test_g2p.cpp), against the language data of the build tree.
+    if(WITH_ESPEAK)
+        add_executable(test_g2p tools/test_g2p.cpp phon/application/g2p.cpp phon/application/pronunciation.cpp
+                       phon/application/alignment.cpp)
+        target_include_directories(test_g2p PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(test_g2p PRIVATE PHON_WITH_ESPEAK=1)
+        target_link_libraries(test_g2p PRIVATE espeak-ng)
+        set_target_properties(test_g2p PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+        add_dependencies(test_g2p espeak-ng-data)
+        add_test(NAME g2p COMMAND test_g2p ${ESPEAK_NG_DATA_ROOT})
     endif()
 
     # Headless test of the data behind the Explore tab's Trajectory plot (see tools/test_eda_trajectory.cpp).

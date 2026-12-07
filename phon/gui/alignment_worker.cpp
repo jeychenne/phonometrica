@@ -29,6 +29,7 @@
 #include <QPushButton>
 #include <QThread>
 #include <QVBoxLayout>
+#include <phon/application/g2p.hpp>
 #include <phon/gui/alignment_worker.hpp>
 
 namespace phonometrica {
@@ -41,16 +42,28 @@ static String pstr(const QString &s) { return String(s.toUtf8().constData()); }
 //----------------------------------------------------------------------------------------------------------------------
 
 PronunciationDialog::PronunciationDialog(QWidget *parent, ForcedAligner &aligner, const std::vector<String> &words,
-                                         bool can_save) :
+                                         const std::vector<String> &suggestions, bool espeak_failed,
+                                         const QString &language, bool can_save) :
 	QDialog(parent), m_aligner(aligner)
 {
 	setWindowTitle(tr("Unknown words"));
 	setMinimumSize(520, 460);
 	auto *layout = new QVBoxLayout(this);
 
-	auto *intro = new QLabel(tr("These words are not in the pronunciation dictionary. Type their pronunciation in IPA, "
-	                            "with or without spaces between phones; put optional phones in parentheses, as in "
-	                            "<i>p(ə)ti</i>. Intervals with words left empty are not aligned."), this);
+	const QString how = tr("Pronunciations are written in IPA, with or without spaces between phones; put optional "
+	                       "phones in parentheses, as in <i>p(ə)ti</i>.");
+	QString text;
+	if (espeak_failed)
+		text = tr("espeak-ng (%1) could not pronounce these words. Type their pronunciation. %2 Intervals with words "
+		          "left empty are not aligned.").arg(language.toHtmlEscaped(), how);
+	else if (!language.isEmpty())
+		text = tr("These words are not in the pronunciation dictionary. The pronunciations suggested by espeak-ng (%1) "
+		          "are filled in: check them and correct them if needed. %2 Intervals with words left empty are not "
+		          "aligned.").arg(language.toHtmlEscaped(), how);
+	else
+		text = tr("These words are not in the pronunciation dictionary. Type their pronunciation. %1 Intervals with "
+		          "words left empty are not aligned.").arg(how);
+	auto *intro = new QLabel(text, this);
 	intro->setWordWrap(true);
 	layout->addWidget(intro);
 
@@ -64,7 +77,13 @@ PronunciationDialog::PronunciationDialog(QWidget *parent, ForcedAligner &aligner
 		auto *w = new QTableWidgetItem(qstr(words[size_t(i)]));
 		w->setFlags(w->flags() & ~Qt::ItemIsEditable);
 		m_table->setItem(i, 0, w);
-		m_table->setItem(i, 1, new QTableWidgetItem());
+		auto *pron = new QTableWidgetItem();
+		if (size_t(i) < suggestions.size() && !suggestions[size_t(i)].empty())
+		{
+			pron->setText(qstr(suggestions[size_t(i)]));
+			pron->setToolTip(tr("Suggested by espeak-ng"));
+		}
+		m_table->setItem(i, 1, pron);
 	}
 	layout->addWidget(m_table, 1);
 
@@ -153,7 +172,7 @@ void AlignmentWorker::run()
 			job.result = m_aligner.align(*job.sound, job.source, m_opts, [this, i, n](int pct, const String &) {
 				emit progress((100 * i + pct) / n);
 				return !m_cancel.load();
-			});
+			}, job.has_word_labels ? &job.word_labels : nullptr);
 			job.done = true;
 		}
 		catch (std::exception &e)
@@ -208,7 +227,12 @@ bool runForcedAlignment(QWidget *parent, ForcedAligner &aligner, const ForcedAli
 
 	if (!missing.words.empty())
 	{
-		PronunciationDialog dlg(parent, aligner, missing.words, !opts.user_dictionary_path.empty());
+		auto language = opts.language.empty() || opts.input == ForcedAligner::Input::Phones
+		                ? QString() : QString::fromStdString(g2p::language_name(std::string(opts.language.data(), size_t(opts.language.size()))));
+		const bool espeak_failed = opts.input == ForcedAligner::Input::Espeak ||
+		                           (opts.input == ForcedAligner::Input::Dictionary && !opts.language.empty() && opts.espeak_fallback);
+		PronunciationDialog dlg(parent, aligner, missing.words, missing.suggestions, espeak_failed, language,
+		                        !opts.user_dictionary_path.empty());
 		if (dlg.exec() != QDialog::Accepted)
 			return false;
 	}
@@ -252,7 +276,7 @@ bool runForcedAlignment(QWidget *parent, ForcedAligner &aligner, const ForcedAli
 
 QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 {
-	int aligned = 0, problems = 0, review = 0, failed = 0;
+	int aligned = 0, problems = 0, review = 0, failed = 0, labelled = 0, mismatches = 0;
 	double audio = 0, compute = 0;
 	QStringList details;
 	for (auto &job : jobs)
@@ -265,6 +289,8 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 		}
 		aligned += job.result.aligned;
 		problems += int(job.result.problems.size());
+		labelled += job.result.labelled;
+		mismatches += int(job.result.label_mismatches.size());
 		review += job.result.low_confidence;
 		audio += job.result.audio_seconds;
 		compute += job.result.compute_seconds;
@@ -273,6 +299,12 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 			if (details.size() >= 12) break;
 			details << QString("%1 [%2–%3 s] %4: %5").arg(job.label).arg(p.start, 0, 'f', 2).arg(p.end, 0, 'f', 2)
 			                                     .arg(qstr(p.text).left(40), qstr(p.message));
+		}
+		for (auto &p : job.result.label_mismatches)
+		{
+			if (details.size() >= 12) break;
+			details << QObject::tr("%1 [%2–%3 s] IPA words kept: %4").arg(job.label).arg(p.start, 0, 'f', 2)
+			               .arg(p.end, 0, 'f', 2).arg(qstr(p.message));
 		}
 	}
 
@@ -284,6 +316,11 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 		msg += QObject::tr("\n%n phone(s) marked for checking.", nullptr, review);
 	if (problems > 0)
 		msg += QObject::tr("\n%n interval(s) could not be aligned.", nullptr, problems);
+	if (labelled > 0 || mismatches > 0)
+		msg += QObject::tr("\nOrthographic word labels in %1 interval(s).").arg(labelled);
+	if (mismatches > 0)
+		msg += QObject::tr("\n%n interval(s) kept their IPA words: their number of words differs from the "
+		                   "orthographic layer.", nullptr, mismatches);
 	if (failed > 0)
 		msg += QObject::tr("\n%n file(s) failed.", nullptr, failed);
 	if (!details.isEmpty())

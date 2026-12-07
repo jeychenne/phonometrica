@@ -4,14 +4,18 @@ Speech
 ======
 
 The ``Speech`` menu groups tools that process the speech signal itself to help populate or
-enrich annotations. It contains two commands:
+enrich annotations. It contains these commands:
 
 - **Find silences**, which detects speech regions in a sound and builds an annotation with
   alternating silence and speech intervals, optionally filled with the lines of a text file.
 - **Transcribe audio**, which runs automatic speech recognition on a sound and builds an
   annotation whose intervals contain the recognized text.
+- **Phonetize transcriptions**, which converts orthographic transcriptions into phonemic
+  ones in IPA (see :ref:`phonetize-transcription`).
+- **Align transcriptions**, which finds where each word and phone was said (see
+  :ref:`align-transcription`).
 
-Both tools produce a new annotation that is opened in a new tab in the viewer. The
+The first two tools produce a new annotation that is opened in a new tab in the viewer. The
 annotation is bound to the source sound but is not saved yet. The first time you save it
 (``Ctrl+S``), Phonometrica asks where to save it, suggesting a file named after the sound
 (for instance ``g1f01lst.phon-annot`` for ``g1f01lst.flac``) in the sound's folder, and
@@ -365,6 +369,54 @@ Tips and caveats
   the corresponding option in the preferences.
 
 
+.. _phonetize-transcription:
+
+Phonetize transcription
+-----------------------
+
+**Phonetize transcription** converts an orthographic transcription into a phonemic one, in
+IPA, in a new interval layer with the same intervals (``ipa`` by default). This is
+grapheme-to-phoneme conversion. Its purpose is to let you check and correct the
+pronunciations before aligning: once the IPA layer says what was actually said (a dropped
+schwa, a liaison, a regional vowel), align it with :ref:`Align transcription
+<align-transcription>` as a **Phonemic** transcription, with the orthographic layer as
+**Word labels**. This is usually more accurate than
+aligning the orthographic layer directly, since the aligner then follows your phones instead
+of choosing among the pronunciations of a dictionary.
+
+There are two entry points, as for alignment: ``Manage layers > Phonetize transcription...``
+in an annotation (the new layer is added at the end and can be removed with **Undo**), and
+``Speech > Phonetize transcriptions...`` for a layer with the same name in several
+annotations of the project.
+
+Words are converted with:
+
+- **Pronunciation dictionary**: a dictionary in MFA format (see :ref:`align-transcription`).
+  When a word has several pronunciations, the most likely one is used; optional phones in
+  parentheses are kept. If **Pronounce words missing from the dictionary with espeak-ng** is
+  checked, words missing from the dictionary are pronounced by espeak-ng in the chosen
+  **Language** (which is greyed out otherwise).
+- **espeak-ng (no dictionary)**: every word is pronounced by espeak-ng in the chosen
+  **Language**.
+
+In both cases, **Your entries** (the file where the alignment dialog saves the
+pronunciations you type) take precedence. The dictionary, your entries and the language are
+shared with the alignment dialog. No acoustic model is needed.
+
+In the new layer, words are separated by spaces and the phones of a word are written
+without spaces. There is exactly one IPA word for each orthographic word (*l'homme* gives
+``lɔm``), so that the orthographic words can label the word layer when the IPA layer is
+aligned (see **Word labels** in :ref:`align-transcription`). A phone made of several letters is written with a tie bar between them
+(``d͡ʒ``, ``a͡ɪ``, ``t͡s``), so that the aligner reads it back as one phone; keep the tie bars
+when you edit the layer, or remove them to have the letters aligned as separate phones.
+Stress marks are not written. Words that cannot be converted (missing from the dictionary,
+with no language chosen) are copied between asterisks, as in ``*xx2*``: correct them, or
+delete them, before aligning, since the aligner reports ``*`` as an unknown symbol.
+
+The same conversion is available to scripts with the ``phonetize`` function (see the
+``Annotation`` type in the scripting reference).
+
+
 .. _align-transcription:
 
 Align transcription
@@ -377,8 +429,9 @@ that are most likely to be wrong, so that you can check them first.
 
 Alignment runs on your machine, on the CPU, with a multilingual phone recognizer (a wav2vec2
 model fine-tuned to recognize phones in IPA). The same model works for any language: you only
-need a way to turn the transcription into phones, which is either a pronunciation dictionary
-or a phonemic transcription.
+need a way to turn the transcription into phones, which is a pronunciation dictionary,
+espeak-ng (a program that pronounces text in about a hundred languages, built into
+Phonometrica), or a phonemic transcription.
 
 There are two entry points:
 
@@ -415,19 +468,48 @@ mode, its name, which must be the same in every annotation).
   phones must be separated by spaces (``p ə t i``). Punctuation separates words, even without
   a space (*affaire,euh* is two words), case does not matter, and words missing from the
   dictionary are split after an apostrophe (*l'homme* is looked up as *l'* and *homme*) or at
-  hyphens.
+  hyphens. **Missing words** says what happens to the words that are still missing:
+  **Type their pronunciation** (the default), **Suggest a pronunciation with espeak-ng, to
+  check** (espeak-ng fills in the unknown-words dialog in the chosen **Language**, and you
+  correct its suggestions before alignment starts), or **Pronounce them with espeak-ng**
+  (without asking). See :ref:`below <alignment-unknown-words>`.
+- **Orthographic, pronounced by espeak-ng (no dictionary)**: every word is pronounced by
+  `espeak-ng <https://github.com/espeak-ng/espeak-ng>`_ in the chosen **Language**, except the
+  words in **Your entries**. Use it when there is no dictionary for the language, or to get
+  started quickly. espeak-ng gives one pronunciation per word, the standard one (for French,
+  that of France, without optional schwas or liaisons), reads numbers and abbreviations
+  (*123*, *Mme*), and spells out some hesitations and letter sequences (*hm*, *mm*, *xxx*):
+  check the phone layer, and put the pronunciations you want in **Your entries**, which
+  take precedence. With a good dictionary, alignment is somewhat better (see
+  :ref:`alignment-accuracy`).
 - **Phonemic**: the transcription is written in IPA, with spaces between words, as in
   ``lə pəti ʃa``. Each letter, with the diacritics and modifier letters that follow it, is a
-  phone; use a tie bar to join two letters into one phone (``t͡ʃ``). Stress marks and
-  syllable dots are ignored.
+  phone; use a tie bar to join two letters into one phone (``t͡ʃ``). If the model does not
+  know a tied phone as a whole, its letters are aligned in sequence. Stress marks and
+  syllable dots are ignored. A layer made by :ref:`Phonetize transcription
+  <phonetize-transcription>` is in this format.
 
 In both cases, a phone in parentheses is optional: ``p(ə)ti`` lets the aligner decide
 whether the schwa was said. This is also how to handle liaison consonants, as in
 ``pəti(t)``.
 
+**Language**: the language in which espeak-ng pronounces words (about a hundred languages and
+varieties, such as *French (France)* or *English (America)*). It is used without a dictionary,
+and with one if **Missing words** are suggested or pronounced by espeak-ng; otherwise (the
+default) it is greyed out. The acoustic model itself is the same for every language. The first time, the language of your
+system is selected.
+
 **Dictionary** and **Your entries**: the pronunciation dictionary, and a second file where
 the pronunciations you type for unknown words are saved. Entries in the second file take
-precedence over the dictionary.
+precedence over the dictionary, and both take precedence over espeak-ng.
+
+**Word labels** (phonemic transcriptions only): an orthographic layer whose words label the
+word layer, instead of the IPA words. For each interval, the orthographic words of the
+intervals whose middle falls inside it are matched with the IPA words in order; if their
+numbers differ, the interval keeps its IPA words and is listed at the end. A layer made by
+:ref:`Phonetize transcription <phonetize-transcription>` always matches the layer it was made
+from (one IPA word per orthographic word), as long as you do not add or remove words when
+correcting it. This gives orthographic words and checked phones from the same alignment.
 
 **Model**: the acoustic model, in GGUF format (see :ref:`alignment-model`). Click
 **Download...** to get the recommended model, or **Browse...** to use a file you already have.
@@ -459,14 +541,21 @@ more than 50 ms away from the human one, against a quarter of the other phones. 
 decide where to start checking, not to skip checking.
 
 
+.. _alignment-unknown-words:
+
 Unknown words and symbols
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Before aligning, Phonometrica checks every interval. Words missing from the dictionary are
 listed in a dialog where you can type their pronunciation, in IPA, with or without spaces
-between phones; the dialog lists the symbols the model knows. Pronunciations you enter are
-saved in **Your entries** if **Remember these pronunciations** is checked. Intervals with
-words you leave empty are not aligned, and are listed at the end.
+between phones; the dialog lists the symbols the model knows. With **Missing words** set to
+**Suggest a pronunciation with espeak-ng, to check**, the dialog is filled in with
+espeak-ng's pronunciations, a first transcription that you correct where needed.
+Pronunciations in the dialog are saved in **Your entries** if **Remember these
+pronunciations** is checked, so that you are not asked again. Intervals with words you leave
+empty are not aligned, and are listed at the end. When espeak-ng pronounces missing words
+without asking, or without a dictionary, the dialog only appears for words that espeak-ng
+cannot pronounce at all.
 
 Phone symbols the model does not know are reported in the same way. This includes symbols
 that some dictionaries use for things that are not phones, such as ``fp`` (filled pause),
@@ -483,7 +572,8 @@ Output
 
 The word and phone layers cover the whole sound. Pauses, and the stretches of sound outside
 the aligned intervals, are empty intervals. Words that the dictionary splits (*l'homme*) are
-separate intervals in the word layer.
+separate intervals in the word layer; words pronounced by espeak-ng are not split, nor are
+words labelled from an orthographic layer.
 
 Intervals that cannot be aligned (for instance because they are too short for their
 transcription, or contain unknown words) are left empty and listed in a message at the end,
@@ -547,6 +637,17 @@ the two annotators themselves. Within 50 ms, the figures are 85% and 79% (MFA: 7
 These settings were chosen on the same recordings, so expect somewhat lower figures on other
 data, and check the result on a sample of yours. The benchmark script is
 ``tools/align_benchmark.py``.
+
+With espeak-ng (*French (France)*) instead of the dictionary, on the same recordings and on the
+utterances that both could align, the share of boundaries within 20 ms was 61.1% and 52.9%
+(dictionary: 61.2% and 53.2%; MFA: 49.2% and 47.2%), so espeak-ng's standard French did about
+as well as the dictionary on this Quebec French, despite giving a single pronunciation per word.
+The utterances with words missing from the dictionary (11% and 17% of them), which only
+espeak-ng could align, scored 58% and 50% when they contained no marker of unintelligible
+speech, but much worse when they did: markers such as *xx* or *xx2* are spelled out by
+espeak-ng as letters (*iks iks*), and nothing in the sound matches them. Remove such markers
+from the transcription before aligning, or give them a pronunciation in **Your entries**. No
+English data was measured.
 
 Pauses were measured on part of the Seoul Corpus (Korean read and spontaneous speech, aligned
 automatically): 92% of the pauses between words were found, 87% after adding noise 20 dB below

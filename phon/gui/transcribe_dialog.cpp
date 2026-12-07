@@ -32,6 +32,7 @@
 #include <QGroupBox>
 #include <QMenu>
 #include <QToolButton>
+#include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/transcribe_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/model_download.hpp>
@@ -116,9 +117,9 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	QDialog(parent)
 {
 	setWindowTitle(tr("Transcribe audio"));
-	setMinimumWidth(560);
-
-	auto *layout = new QVBoxLayout(this);
+	// The content scrolls when the screen is too small for it; the buttons stay visible below it.
+	auto *dialog_layout = new QVBoxLayout(this);
+	auto *layout = addScrollingContent(this, dialog_layout);
 	auto *form = new QFormLayout;
 
 	// --- Sound selection ---
@@ -284,7 +285,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	layout->addWidget(buttons);
+	dialog_layout->addWidget(buttons);
 
 	// Restore previous choices from QSettings.
 	QSettings settings;
@@ -315,9 +316,8 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
 	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
 
-	// Open at the preferred size: shown at its minimum height (which word-wrapped text makes Qt pick), the rows of the
-	// pause settings are squeezed.
-	resize(sizeHint());
+	// Open at the size of the content, within the screen; on a smaller screen, the content scrolls.
+	fitDialogToContent(this, 560);
 }
 
 QToolButton *TranscribeDialog::makeHelpButton(const QString &tooltip, const QString &page)

@@ -295,13 +295,22 @@ Aligns the transcriptions in the intervals of layer ``layer_index`` with the sou
 alignment, see :ref:`align-transcription`), and appends a word layer and a phone layer to the annotation, and a
 layer of phones to check if requested. The annotation is not saved: call ``save`` to keep the result.
 
-Without ``options``, the settings of the last use of the **Align transcription** dialog are used. ``options`` may
-contain the following keys, which override them:
+Without ``options``, the settings of the last use of the **Align transcription** dialog are used (since a script
+cannot ask for pronunciations, **Missing words** set to *Suggest* amounts to *Type their pronunciation*). ``options``
+may contain the following keys, which override them:
 
 - ``model``: path of the acoustic model (GGUF);
-- ``input``: ``"dictionary"`` (orthographic transcription) or ``"phones"`` (phonemic transcription in IPA);
+- ``input``: ``"dictionary"`` (orthographic transcription and a pronunciation dictionary), ``"espeak"``
+  (orthographic transcription pronounced by espeak-ng, without a dictionary) or ``"phones"`` (phonemic
+  transcription in IPA);
 - ``dictionary``: path of a pronunciation dictionary in MFA format (implies ``input = "dictionary"``);
 - ``user_dictionary``: path of a second dictionary, checked first;
+- ``word_labels``: with ``input = "phones"``, an orthographic interval layer (index or name) whose words label the
+  word layer when an interval has as many orthographic words as IPA words (see :ref:`align-transcription`);
+- ``language``: espeak-ng language code, such as ``"fr-fr"``, ``"en-us"`` or ``"en-gb"`` (``"fr"`` and ``"en"`` are
+  accepted too; the **Language** list of the dialog shows the codes). With a dictionary, words missing from it are
+  pronounced by espeak-ng in this language; ``""`` turns this off. Given without ``dictionary`` or ``input``, it
+  selects ``input = "espeak"``;
 - ``words``, ``phones``: names of the layers to create (default ``"words"`` and ``"phones"``);
 - ``check``: name of the layer of phones to check, or ``""`` for none;
 - ``threshold``: confidence below which a phone is marked (between 0 and 1, default 0.001);
@@ -311,16 +320,54 @@ contain the following keys, which override them:
 - ``threads``: number of threads (default: number of cores, at most 8).
 
 Returns a table with the number of intervals aligned (``aligned``), the number of phones marked for checking
-(``check``) and a list of the intervals that could not be aligned, with the reason (``problems``). Unlike the
-dialog, the function does not ask for unknown words: intervals that contain them are skipped and listed in
-``problems``.
+(``check``), a list of the intervals that could not be aligned, with the reason (``problems``), and, with
+``word_labels``, the number of intervals labelled with orthographic words (``labelled``) and a list of those that kept
+their IPA words (``label_mismatches``). Unlike the
+dialog, the function does not ask for unknown words: if a language is set, they are pronounced by espeak-ng without
+review; otherwise, intervals that contain them are skipped and listed in ``problems``.
 
-Example::
+Examples::
 
     var annot = get_current_annotation()
     var options = { "model": "/data/models/wav2vec2-xlsr-53-espeak-f16.gguf", "dictionary": "/data/french_mfa.dict" }
     var result = align(annot, 1, options)
     print "Aligned: ", result["aligned"]
+
+    # No dictionary: every word is pronounced by espeak-ng.
+    result = align(annot, 1, { "language": "en-us" })
+
+------------
+
+
+.. function:: phonetize(annot as Annotation, layer_index as Integer [, options as Table])
+
+
+Converts the orthographic transcription in the intervals of layer ``layer_index`` into a phonemic one in IPA
+(grapheme-to-phoneme conversion, see :ref:`phonetize-transcription`), and appends it to the annotation as a new
+interval layer with the same intervals. Words are separated by spaces, phones of several letters are written with a
+tie bar, and words that cannot be converted are copied between asterisks. The result can be aligned with ``align``
+and ``"input": "phones"``. The annotation is not saved.
+
+Without ``options``, the settings of the last use of the **Phonetize transcription** dialog are used. ``options`` may
+contain the following keys:
+
+- ``input``: ``"dictionary"`` (pronunciation dictionary, and espeak-ng for missing words if a language is set) or
+  ``"espeak"`` (espeak-ng only);
+- ``dictionary``: path of a pronunciation dictionary in MFA format (implies ``input = "dictionary"``);
+- ``user_dictionary``: path of a second dictionary, checked first;
+- ``language``: espeak-ng language code, as for ``align``; given without ``dictionary`` or ``input``, it selects
+  ``input = "espeak"``;
+- ``layer``: name of the layer to create (default ``"ipa"``).
+
+Returns a table with the number of intervals converted (``converted``) and the list of the words that could not be
+converted (``unknown``).
+
+Example::
+
+    var annot = get_current_annotation()
+    var result = phonetize(annot, 1, { "language": "fr-fr", "layer": "ipa" })
+    # ... check and correct the new layer, then align it, with the words of layer 1 in the word layer:
+    align(annot, annot.nlayer, { "input": "phones", "word_labels": 1 })
 
 ------------
 

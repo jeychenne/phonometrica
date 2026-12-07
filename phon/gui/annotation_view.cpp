@@ -23,7 +23,9 @@
 #include <QMenu>
 #include <QToolButton>
 #include <phon/gui/align_dialog.hpp>
+#include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/alignment_worker.hpp>
+#include <QApplication>
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QFileInfo>
@@ -261,6 +263,7 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
+	layer_menu->addAction(tr("Phonetize transcription..."), this, &AnnotationView::onPhonetizeLayer);
 	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
 
 	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
@@ -545,6 +548,42 @@ void AnnotationView::appendLayers(std::vector<Layer> layers)
 		submit(std::make_unique<AppendLayersCommand>(this, std::move(layers)));
 }
 
+void AnnotationView::onPhonetizeLayer()
+{
+	const QString title = tr("Phonetize transcription");
+	intptr_t layer_index = focusedLayerIndex();
+	if (layer_index < 0 || m_annot->layer_has_instants(layer_index))
+	{
+		layer_index = -1;
+		for (intptr_t i = 0; i < m_annot->layer_count() && layer_index < 0; i++)
+			if (!m_annot->layer_has_instants(i)) layer_index = i;
+	}
+
+	PhonetizeDialog dlg(this, m_annot, layer_index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	Phonetizer::Result result;
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	try
+	{
+		Phonetizer phonetizer;
+		result = phonetizer.convert(m_annot->layers()[dlg.sourceLayer()], dlg.options());
+	}
+	catch (std::exception &e)
+	{
+		QApplication::restoreOverrideCursor();
+		QMessageBox::critical(this, title, QString::fromUtf8(e.what()));
+		return;
+	}
+	QApplication::restoreOverrideCursor();
+
+	std::vector<Layer> layers = { result.layer };
+	appendLayers(std::move(layers));
+	if (!result.unknown.empty())
+		QMessageBox::warning(this, title, phonetizeSummary(result.converted, result.unknown));
+}
+
 void AnnotationView::onAlignLayer()
 {
 	showAlignDialog(focusedLayerIndex());
@@ -574,6 +613,16 @@ void AnnotationView::showAlignDialog(intptr_t layer_index)
 	jobs[0].sound = m_annot->sound();
 	jobs[0].source = m_annot->layers()[dlg.sourceLayer()];
 	jobs[0].label = QString::fromUtf8(m_annot->label().data(), int(m_annot->label().size()));
+	if (auto name = dlg.wordLabelsLayer(); !name.isEmpty())
+	{
+		auto label = String(name.toUtf8().constData());
+		for (intptr_t i = 0; i < m_annot->layer_count() && !jobs[0].has_word_labels; i++)
+			if (!m_annot->layer_has_instants(i) && m_annot->get_layer_label(i) == label)
+			{
+				jobs[0].word_labels = m_annot->layers()[i];
+				jobs[0].has_word_labels = true;
+			}
+	}
 
 	ForcedAligner aligner;
 	if (!runForcedAlignment(this, aligner, opts, jobs))
