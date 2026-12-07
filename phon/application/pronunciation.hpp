@@ -1,0 +1,153 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2026 Julien Eychenne                                                                                  *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 06/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: from text to phones for forced alignment, independent of Qt and ggml.                                      *
+ *   - PhoneMapper maps phone symbols (IPA) onto the inventory of the acoustic model, with substitutions for symbols   *
+ *     the model lacks, and splits phonemic transcriptions written without spaces into phones.                         *
+ *   - PronunciationDictionary reads dictionaries in the plain-text format of the Montreal Forced Aligner (one         *
+ *     "word phones" entry per line, optionally with probability columns) and turns orthographic text into words with  *
+ *     their alternative pronunciations.                                                                               *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#ifndef PHONOMETRICA_PRONUNCIATION_HPP
+#define PHONOMETRICA_PRONUNCIATION_HPP
+
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <phon/application/alignment.hpp>
+
+namespace phonometrica::alignment {
+
+// Canonical form used to compare phone symbols: precomposed nasal vowels (ã, õ, ẽ...) are decomposed into a base
+// letter and U+0303, typographic apostrophes become ', and ':' becomes the length mark.
+std::string canonical_symbol(const std::string &s);
+
+// Lowercase a UTF-8 string (ASCII, Latin-1 Supplement, Latin Extended-A, Greek and Cyrillic basic ranges).
+std::string utf8_lower(const std::string &s);
+
+
+class PhoneMapper final
+{
+public:
+
+	// `vocabulary[i]` is the symbol of token i. Special tokens (written <...>) are never matched.
+	PhoneMapper(const std::vector<std::string> &vocabulary, int blank);
+
+	// Substitutions for symbols missing from the espeak inventory of the default model.
+	static const std::vector<std::pair<std::string, std::string>> &default_substitutions();
+
+	// Add or override a substitution (both sides are phone symbols; `to` may be several tokens, e.g. "d z").
+	void add_substitution(const std::string &from, const std::string &to);
+
+	// Tokens for one phone label; empty if it cannot be mapped. A label is one phone: it is never split into
+	// letters, and maps to several tokens only through the substitution table.
+	std::vector<int> map(const std::string &label) const;
+
+	// Split a phonemic transcription written without spaces (e.g. "pəti") into phones: one phone per letter, with
+	// the combining diacritics and modifier letters that follow it (ɑ̃, tʰ, aː); a tie bar joins two letters into
+	// one phone (t͡ʃ). Syllable and stress marks (. ˈ ˌ ‿ | -) are ignored. Returns false and fills `unknown` with the symbols that could not be
+	// mapped if the transcription contains any.
+	bool split(const std::string &text, Pronunciation &out, std::vector<std::string> *unknown = nullptr) const;
+
+	// Parse a pronunciation: phones separated by spaces (as in MFA dictionaries) or, without spaces, split as by
+	// split(). With `spaced_symbols` (dictionary entries), the text is always read as symbols separated by spaces, so
+	// that a single unknown symbol such as "fp" is reported rather than split into letters. A phone in parentheses,
+	// e.g. "p (ə) t i" or "p(ə)ti", is optional, and the result lists every variant (at most 64). Returns false if a
+	// symbol is unknown.
+	bool parse(const std::string &text, std::vector<Pronunciation> &variants,
+	           std::vector<std::string> *unknown = nullptr, bool spaced_symbols = false) const;
+
+	int blank() const { return m_blank; }
+	int vocabulary_size() const { return int(m_vocabulary.size()); }
+	const std::string &symbol(int token) const { return m_vocabulary[size_t(token)]; }
+
+private:
+
+	std::vector<int> map_canonical(const std::string &s) const;
+
+	std::vector<std::string> m_vocabulary;
+	std::unordered_map<std::string, int> m_index;              // canonical symbol -> token
+	std::unordered_map<std::string, std::string> m_substitutions;
+	int m_blank;
+};
+
+
+class PronunciationDictionary final
+{
+public:
+
+	struct Entry
+	{
+		std::string pronunciation;   // phones separated by spaces
+		double probability = 1.0;    // pronunciation probability (1 if the file has none)
+	};
+
+	// Read a dictionary file (UTF-8). Lines are "word<TAB>phones" or "word<TAB>prob<TAB>...<TAB>phones" (MFA's
+	// format with probabilities); spaces are accepted instead of tabs. Empty lines and lines starting with # or ;
+	// are skipped. Throws std::runtime_error if the file cannot be read.
+	void load(const std::string &path);
+	void load_text(const std::string &text);
+
+	void add(const std::string &word, const std::string &pronunciation, double probability = 1.0);
+
+	// Entries for a word (lowercased and canonicalised), or null.
+	const std::vector<Entry> *find(const std::string &word) const;
+
+	size_t size() const { return m_entries.size(); }
+	bool empty() const { return m_entries.empty(); }
+
+	// Key under which a word is stored and looked up.
+	static std::string key(const std::string &word);
+
+	// Split orthographic text into words: whitespace and punctuation separate words (also without a space, as in
+	// "affaire,euh"); apostrophes, hyphens and slashes stay inside words and are dropped at their edges.
+	static std::vector<std::string> words(const std::string &text);
+
+	// Look a word up; if it is missing, try splitting it after apostrophes (l'homme -> l' homme) and at hyphens.
+	// Returns the parts, each with its entries, or an empty vector if some part is unknown.
+	std::vector<std::pair<std::string, const std::vector<Entry> *>> lookup(const std::string &word) const;
+
+	// Format one dictionary line (word, tab, phones).
+	static std::string format_line(const std::string &word, const std::string &pronunciation);
+
+private:
+
+	std::vector<std::pair<std::string, const std::vector<Entry> *>> lookup_parts_hyphen(const std::string &word) const;
+
+	std::unordered_map<std::string, std::vector<Entry>> m_entries;
+};
+
+
+// Turn orthographic text into words with their pronunciations, using `dict` (and `extra`, entries supplied by the
+// user for out-of-vocabulary words, checked first). Variants get a log prior from their probability relative to the
+// most likely one. Words that cannot be found are returned in `oov` (lowercased, unique, in order) and the result is
+// then empty.
+std::vector<WordEntry> words_from_text(const std::string &text, const PronunciationDictionary &dict,
+                                       const PronunciationDictionary *extra, const PhoneMapper &mapper,
+                                       std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols);
+
+// Turn a phonemic transcription into words: whitespace separates words, and each word is split into phones by
+// PhoneMapper::parse(). Returns an empty vector and fills `unknown_symbols` if some symbol is unknown.
+std::vector<WordEntry> words_from_phones(const std::string &text, const PhoneMapper &mapper,
+                                         std::vector<std::string> &unknown_symbols);
+
+} // namespace phonometrica::alignment
+
+#endif // PHONOMETRICA_PRONUNCIATION_HPP

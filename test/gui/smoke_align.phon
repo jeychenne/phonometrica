@@ -1,0 +1,85 @@
+# =====================================================================
+# smoke_align.phon — offscreen GUI smoke test for align() (forced
+# alignment from scripts).
+# =====================================================================
+# Imports a sound and its annotation, aligns the transcription in the
+# annotation's first layer with a pronunciation dictionary, and checks
+# that word, phone and check layers were appended, that the word and
+# phone layers tile the sound, and that most intervals were aligned.
+#
+# It needs an acoustic model, a recording with a transcription and a
+# dictionary, none of which are in the repository, so the driver takes
+# them as arguments:
+#
+#     test/gui/run_smoke_align.sh <binary> <model.gguf> <sound.wav> <annotation.TextGrid> <dictionary>
+#
+# The driver copies the sound and annotation into a throwaway folder
+# (__BASE__) under the same name, substitutes __MODEL__ and __DICT__,
+# and greps the result file for "ALL OK".
+# =====================================================================
+
+var base = "__BASE__"
+var f = open_file(base & "/probe_result.txt", "w")
+var failures = 0
+
+function check(f, ok, what)
+    if ok then
+        write_line(f, "PASS " & what)
+        return 0
+    end
+    write_line(f, "FAIL " & what)
+    return 1
+end
+
+try
+    phon.project.add_file(base & "/data/sample.wav")
+    phon.project.add_file(base & "/data/sample.TextGrid")
+    var annots = get_annotations()
+    failures = failures + check(f, len(annots) == 1, "annotation imported")
+    var annot = annots[1]
+    failures = failures + check(f, annot.sound != null, "annotation bound to its sound")
+    var n0 = annot.nlayer
+
+    var options = { "model": "__MODEL__", "dictionary": "__DICT__", "user_dictionary": "", "words": "w", "phones": "p", "check": "c" }
+    var result = align(annot, 1, options)
+    write_line(f, "aligned={result["aligned"]} check={result["check"]} problems={len(result["problems"])}")
+    failures = failures + check(f, result["aligned"] > 0, "some intervals aligned")
+    failures = failures + check(f, result["aligned"] >= 4 * len(result["problems"]), "at least 80% of the intervals aligned")
+    failures = failures + check(f, annot.nlayer == n0 + 3, "three layers appended")
+    failures = failures + check(f, get_layer_label(annot, n0 + 1) == "w" and get_layer_label(annot, n0 + 2) == "p" and get_layer_label(annot, n0 + 3) == "c", "layer names")
+
+    var duration = annot.sound.duration
+    for k = n0 + 1 to n0 + 2 do
+        var n = get_event_count(annot, k)
+        failures = failures + check(f, get_event_start(annot, k, 1) == 0, "layer {k} starts at 0")
+        failures = failures + check(f, abs(get_event_end(annot, k, n) - duration) < 0.001, "layer {k} ends at the end of the sound")
+        var gaps = 0
+        for i = 2 to n do
+            if get_event_start(annot, k, i) != get_event_end(annot, k, i - 1) then
+                gaps = gaps + 1
+            end
+        end
+        failures = failures + check(f, gaps == 0, "layer {k} has no gaps")
+    end
+
+    var bad = 0
+    try
+        align(annot, 1, { "model": "__MODEL__", "nonsense": 1 })
+    catch e
+        bad = 1
+    end
+    failures = failures + check(f, bad == 1, "unknown option raises an error")
+
+    # Save the annotation and the project (in the throwaway folder), so that quitting does not ask about unsaved
+    # changes, which would hang offscreen.
+    save(annot)
+    phon.project.save(base & "/smoke.phon-project")
+catch e
+    write_line(f, "FAIL exception: {e.message}")
+    failures = failures + 1
+end
+
+if failures == 0 then
+    write_line(f, "ALL OK")
+end
+close(f)

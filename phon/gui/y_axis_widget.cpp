@@ -75,6 +75,12 @@ void YAxisWidget::addLayer(LayerWidget *lw)
 	m_layers.push_back(lw);
 }
 
+void YAxisWidget::removeLayer(LayerWidget *lw)
+{
+	std::erase_if(m_layers, [lw](const QPointer<LayerWidget> &p) { return p.isNull() || p.data() == lw; });
+	update();
+}
+
 void YAxisWidget::paintEvent(QPaintEvent *)
 {
 	QPainter painter(this);
@@ -264,9 +270,9 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 		drawUnit(r, tr("dB"));
 	}
 
-	for (auto *lw : m_layers)
+	for (const auto &lw : m_layers)
 	{
-		if (!lw->isVisible())
+		if (!lw || !lw->isVisible())
 			continue;
 		QRect r = laneRect(lw);
 

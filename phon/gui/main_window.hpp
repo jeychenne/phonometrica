@@ -157,6 +157,7 @@ private slots:
 	void onRecordSound();
 	void onFindSilences();
 	void onTranscribe();
+	void onAlignTranscriptions();
 
 	// Analysis menu (data analysis / visualization)
 	void onAnalyzeData();
@@ -260,6 +261,9 @@ private:
 
 	// Add a view wrapped in a ViewPanel to the tab widget.
 	ViewPanel *addViewTab(View *view);
+
+	// Show `annot` in place of `old_view` (after "Save as"), in the same tab or split.
+	void replaceAnnotationView(AnnotationView *old_view, const Handle<Annotation> &annot);
 
 	void openScript(const Handle<Script> &script);
 	void openNote(const Handle<Note> &note);

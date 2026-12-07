@@ -24,6 +24,7 @@
 #define PHONOMETRICA_Y_AXIS_WIDGET_HPP
 
 #include <vector>
+#include <QPointer>
 #include <QWidget>
 #include <phon/gui/time_model.hpp>
 
@@ -49,6 +50,9 @@ public:
 	void addIntensity(IntensityWidget *iw);
 	void addLayer(LayerWidget *lw);
 
+	// Forget a layer widget that is about to be deleted.
+	void removeLayer(LayerWidget *lw);
+
 	// The ruler next to which the gutter shows the duration of the visible window.
 	void setTimeAxis(QWidget *axis) { m_time_axis = axis; }
 
@@ -64,7 +68,8 @@ private:
 	std::vector<SpectrogramWidget *> m_spectrograms;
 	std::vector<PitchWidget *> m_pitches;
 	std::vector<IntensityWidget *> m_intensities;
-	std::vector<LayerWidget *> m_layers;
+	// Guarded: a layer widget may be deleted (layer removed, undo) while the axis still lists it.
+	std::vector<QPointer<LayerWidget>> m_layers;
 	QWidget *m_time_axis = nullptr;
 };
 

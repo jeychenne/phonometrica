@@ -95,6 +95,8 @@
 #include <phon/gui/conc/protocol_query_editor.hpp>
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/transcribe_dialog.hpp>
+#include <phon/gui/align_dialog.hpp>
+#include <phon/gui/alignment_worker.hpp>
 #include <phon/gui/find_silences_dialog.hpp>
 #include <phon/gui/record_sound_dialog.hpp>
 #include <phon/gui/transcription_worker.hpp>
@@ -391,6 +393,7 @@ QMenu *MainWindow::createSpeechMenu()
 	menu->addSeparator();
 
 	menu->addAction(tr("Transcribe audio..."), this, &MainWindow::onTranscribe);
+	menu->addAction(tr("Align transcriptions..."), this, &MainWindow::onAlignTranscriptions);
 
 	return menu;
 }
@@ -1357,6 +1360,56 @@ void MainWindow::reopenWithSound(Annotation *annot)
 			m_viewer->tabBar()->moveTab(last, index);
 		m_viewer->setCurrentIndex(index);
 	}
+}
+
+void MainWindow::replaceAnnotationView(AnnotationView *old_view, const Handle<Annotation> &annot)
+{
+	ViewPanel *panel = nullptr;
+	int index = -1;
+	for (int i = 0; i < m_viewer->count() && !panel; i++)
+	{
+		auto *p = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (p && p->views().contains(old_view)) { panel = p; index = i; }
+	}
+	if (!panel)
+		return;   // the view is gone already
+
+	auto *view = createAnnotationView(annot);
+	if (!view)
+		return;
+
+	// The original annotation, whose unsaved changes are now in `annot`. It is reverted once its view is gone.
+	Handle<Annotation> original = old_view->annotation();
+
+	if (panel->isSplit())
+	{
+		// In a split (e.g. next to a concordance), the new view takes the old one's place in the split.
+		panel->removeView(old_view);
+		panel->addView(view);
+	}
+	else
+	{
+		destroyTab(index);
+		addViewTab(view);
+		int last = m_viewer->count() - 1;
+		if (last != index && index < m_viewer->count())
+			m_viewer->tabBar()->moveTab(last, index);
+		m_viewer->setCurrentIndex(index);
+	}
+
+	try
+	{
+		if (original->has_path())
+			original->reload();
+		else
+			original->discard_changes();
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Save annotation as"),
+			tr("The new file was saved, but the original annotation could not be reloaded:\n%1").arg(e.what()));
+	}
+	updateWindowTitle();
 }
 
 void MainWindow::offerLocateMissing()
@@ -3111,6 +3164,102 @@ void MainWindow::onTranscribe()
 	}
 }
 
+void MainWindow::onAlignTranscriptions()
+{
+	const QString title = tr("Align transcriptions");
+	AlignDialog dlg(this);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	auto opts = dlg.options();
+	auto annotations = dlg.selectedAnnotations();
+	auto layer_name = dlg.sourceLayerName();
+
+	// Open annotations in a view, which are updated there (as an undoable step) rather than on disk.
+	auto open_view = [this](const Handle<Annotation> &annot) -> AnnotationView * {
+		for (int i = 0; i < m_viewer->count(); i++)
+		{
+			auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+			if (!panel) continue;
+			for (auto *v : panel->views())
+				if (auto *av = qobject_cast<AnnotationView *>(v); av && av->annotation().get() == annot.get())
+					return av;
+		}
+		return nullptr;
+	};
+
+	std::vector<AlignmentJob> jobs;
+	std::vector<Handle<Annotation>> job_annots;
+	QStringList skipped;
+	for (auto &annot : annotations)
+	{
+		auto label = QString::fromUtf8(annot->label().data(), int(annot->label().size()));
+		try
+		{
+			annot->open();
+		}
+		catch (std::exception &e)
+		{
+			skipped << QString("%1: %2").arg(label, QString::fromUtf8(e.what()));
+			continue;
+		}
+		intptr_t index = -1;
+		for (intptr_t i = 0; i < annot->layer_count() && index < 0; i++)
+			if (!annot->layer_has_instants(i) && annot->get_layer_label(i) == layer_name) index = i;
+		if (index < 0 || !annot->has_sound())
+		{
+			skipped << tr("%1: no interval layer named \"%2\"").arg(label, QString::fromUtf8(layer_name.data(), int(layer_name.size())));
+			continue;
+		}
+		AlignmentJob job;
+		job.sound = annot->sound();
+		job.source = annot->layers()[index];
+		job.label = label;
+		jobs.push_back(std::move(job));
+		job_annots.push_back(annot);
+	}
+
+	if (jobs.empty())
+	{
+		QMessageBox::warning(this, title, tr("Nothing to align.\n\n%1").arg(skipped.join('\n')));
+		return;
+	}
+
+	ForcedAligner aligner;
+	if (!runForcedAlignment(this, aligner, opts, jobs))
+		return;
+
+	int saved = 0;
+	for (size_t k = 0; k < jobs.size(); k++)
+	{
+		auto &job = jobs[k];
+		if (!job.done || job.result.aligned == 0) continue;
+		std::vector<Layer> layers = { job.result.words, job.result.phones };
+		if (opts.mark_low_confidence) layers.push_back(job.result.review);
+
+		auto &annot = job_annots[k];
+		if (auto *view = open_view(annot))
+		{
+			view->appendLayers(std::move(layers));
+			continue;
+		}
+		for (auto &l : layers) annot->append_layer(l);
+		if (dlg.saveAnnotations())
+		{
+			try { annot->save(); saved++; }
+			catch (std::exception &e) { skipped << QString("%1: %2").arg(job.label, QString::fromUtf8(e.what())); }
+		}
+	}
+
+	auto summary = alignmentSummary(jobs);
+	if (saved > 0)
+		summary += tr("\n%n annotation(s) saved.", nullptr, saved);
+	if (!skipped.isEmpty())
+		summary += tr("\n\nNot aligned:\n%1").arg(skipped.join('\n'));
+	QMessageBox::information(this, title, summary);
+	m_file_manager->refresh();
+}
+
 void MainWindow::onEditLastQuery()
 {
 	if (!m_last_query)
@@ -4075,6 +4224,12 @@ AnnotationView *MainWindow::createAnnotationView(const Handle<Annotation> &annot
 	QApplication::restoreOverrideCursor();
 	m_progress_bar->setVisible(false);
 	statusBar()->showMessage(tr("Opened: %1").arg(qlabel), 2000);
+
+	// "Save as": show the new annotation in place of this view. Deferred, because the view is still running saveAs()
+	// when it emits the signal.
+	connect(view, &AnnotationView::savedAs, this, [this, view](const Handle<Annotation> &copy) {
+		QTimer::singleShot(0, this, [this, view, copy]() { replaceAnnotationView(view, copy); });
+	});
 
 	// Opened without a sound: the view offers to bind one, and is reopened with it.
 	if (!view->hasSound())

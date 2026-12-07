@@ -358,3 +358,173 @@ Tips and caveats
   project untouched; no annotation is created.
 - **Logs**: Whisper's diagnostic messages can be shown in the output panel by turning on
   the corresponding option in the preferences.
+
+
+.. _align-transcription:
+
+Align transcription
+-------------------
+
+**Align transcription** (forced alignment) takes intervals that contain a transcription and
+finds where each word and each phone was said. It produces a word layer and a phone layer,
+whose anchors are placed on the sound, and optionally a layer of instants marking the phones
+that are most likely to be wrong, so that you can check them first.
+
+Alignment runs on your machine, on the CPU, with a multilingual phone recognizer (a wav2vec2
+model fine-tuned to recognize phones in IPA). The same model works for any language: you only
+need a way to turn the transcription into phones, which is either a pronunciation dictionary
+or a phonemic transcription.
+
+There are two entry points:
+
+- In an annotation, ``Manage layers > Align transcription...`` aligns one interval layer of
+  that annotation. The new layers are added at the end of the annotation, and can be removed
+  with **Undo**.
+- ``Speech > Align transcriptions...`` aligns a layer with the same name in several
+  annotations of the project at once. Annotations that are open in a view are updated in the
+  view; the others are changed in memory and, if you check **Save the annotations that are
+  not open**, saved.
+
+Each interval of the source layer is aligned on its own: the intervals of a transcription
+layer (for instance one per utterance, as produced by :ref:`Transcribe audio
+<transcribe-audio>` with pauses) are exactly what alignment needs. Empty intervals are
+ignored. Intervals longer than 30 seconds are processed in overlapping windows, which works
+but is less accurate, so split long intervals first if you can.
+
+
+Dialog
+~~~~~~
+
+**Layer to align**: the interval layer whose intervals hold the transcription (in batch
+mode, its name, which must be the same in every annotation).
+
+**Transcription is**:
+
+- **Orthographic, with a pronunciation dictionary**: words are looked up in a dictionary in
+  the plain-text format of the Montreal Forced Aligner (MFA): one word per line, followed by
+  its phones separated by spaces, optionally with probability columns between the two, as in
+  the dictionaries distributed by MFA for many languages
+  (https://mfa-models.readthedocs.io/en/latest/dictionary/index.html, CC BY 4.0). A word may
+  have several pronunciations (one line each); the aligner picks the one that best matches
+  the sound, taking the probability of each pronunciation into account. In the dictionary,
+  phones must be separated by spaces (``p ə t i``). Punctuation separates words, even without
+  a space (*affaire,euh* is two words), case does not matter, and words missing from the
+  dictionary are split after an apostrophe (*l'homme* is looked up as *l'* and *homme*) or at
+  hyphens.
+- **Phonemic**: the transcription is written in IPA, with spaces between words, as in
+  ``lə pəti ʃa``. Each letter, with the diacritics and modifier letters that follow it, is a
+  phone; use a tie bar to join two letters into one phone (``t͡ʃ``). Stress marks and
+  syllable dots are ignored.
+
+In both cases, a phone in parentheses is optional: ``p(ə)ti`` lets the aligner decide
+whether the schwa was said. This is also how to handle liaison consonants, as in
+``pəti(t)``.
+
+**Dictionary** and **Your entries**: the pronunciation dictionary, and a second file where
+the pronunciations you type for unknown words are saved. Entries in the second file take
+precedence over the dictionary.
+
+**Model**: the acoustic model, in GGUF format (see :ref:`alignment-model`). Phonometrica
+remembers it between sessions.
+
+**Word layer**, **Phone layer**: names of the layers to create.
+
+**Detect pauses between words**: allow pauses between words. The acoustic model cannot tell a
+pause from the end of a sound, so pauses are found from the intensity: a stretch between two
+words is a pause if it is quieter than the recording's noise floor plus a fifth of the range
+between its noise floor and its speech level, and lasts at least 120 ms. Both levels are
+measured on the whole recording, so that pauses are also found in noisy recordings, where
+they may be only 10 dB quieter than speech. The edges of a pause are placed where the
+intensity drops and rises again. Without this option, pauses are shared between the phones
+on either side of them.
+
+**Refine boundaries at spectral changes**: the model works with frames of 20 ms. When this
+option is on (the default), each boundary is then moved to the point where the spectrum
+changes most within 50 ms of it, which makes boundaries noticeably more precise (see
+:ref:`alignment-accuracy`).
+
+**Mark phones to check, below confidence**: create an instant layer (``check`` by default)
+with one instant on each phone whose confidence is below the threshold. The confidence of a
+phone is the (geometric) average of the probability that the model gives to it over its
+frames, between 0 and 1. The instant's label is the phone followed by its confidence. The
+default threshold, 0.001, marks about one phone in ten. Confidence is only a weak indicator
+of errors: on the benchmark described below, a third of the marked phones had a boundary
+more than 50 ms away from the human one, against a quarter of the other phones. Use it to
+decide where to start checking, not to skip checking.
+
+
+Unknown words and symbols
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Before aligning, Phonometrica checks every interval. Words missing from the dictionary are
+listed in a dialog where you can type their pronunciation, in IPA, with or without spaces
+between phones; the dialog lists the symbols the model knows. Pronunciations you enter are
+saved in **Your entries** if **Remember these pronunciations** is checked. Intervals with
+words you leave empty are not aligned, and are listed at the end.
+
+Phone symbols the model does not know are reported in the same way. This includes symbols
+that some dictionaries use for things that are not phones, such as ``fp`` (filled pause),
+``sp`` or ``spn`` in dictionaries made for SPPAS or MFA: replace them with phones, for
+instance ``œ``, ``ø`` or ``ə`` for French *euh* (one line per variant). A few common symbols
+that the model lacks are replaced by the closest one it has: for instance ``ʀ`` by ``ʁ``,
+``ɥ`` by ``y``, and a plain ``g`` by the IPA ``ɡ``. Length marks and diacritics the model does
+not know are dropped. The phone layer always shows the symbols of your transcription or
+dictionary, not those of the model.
+
+
+Output
+~~~~~~
+
+The word and phone layers cover the whole sound. Pauses, and the stretches of sound outside
+the aligned intervals, are empty intervals. Words that the dictionary splits (*l'homme*) are
+separate intervals in the word layer.
+
+Intervals that cannot be aligned (for instance because they are too short for their
+transcription, or contain unknown words) are left empty and listed in a message at the end,
+with their time.
+
+
+.. _alignment-model:
+
+The acoustic model
+~~~~~~~~~~~~~~~~~~
+
+Phonometrica does not bundle the model. The recommended model is Meta's
+``wav2vec2-xlsr-53-espeak-cv-ft`` (Apache 2.0 license), a multilingual phone recognizer
+fine-tuned on Common Voice with phones transcribed in IPA by espeak. It must be converted to
+GGUF with the script ``tools/convert_wav2vec2.py`` from Phonometrica's source code, which
+requires Python with PyTorch and ``transformers`` (only for the conversion)::
+
+    python tools/convert_wav2vec2.py facebook/wav2vec2-xlsr-53-espeak-cv-ft \
+        wav2vec2-xlsr-53-espeak-f16.gguf --type f16 --license apache-2.0
+
+``f16`` (about 660 MB) gives the same results as the original model. Smaller types (``q8_0``,
+375 MB; ``q5_0``, 260 MB; ``q4_0``, 220 MB) are not faster on the CPU and change the model's
+output noticeably, so they are not recommended. Other wav2vec2 models fine-tuned for
+phone recognition with CTC can be converted the same way.
+
+Alignment takes about an eighth of the duration of the speech on a recent 8-core computer.
+
+
+.. _alignment-accuracy:
+
+Accuracy
+~~~~~~~~
+
+On 12 recordings of spontaneous Quebec French (about 9,400 phones aligned by hand by two
+annotators), with the same phone sequence as the Montreal Forced Aligner, the share of
+phone boundaries within 20 ms of the human ones was 62% against one annotator and 53%
+against the other, compared with 49% and 46% for MFA with its French model, and 61% between
+the two annotators themselves. Within 50 ms, the figures are 85% and 79% (MFA: 74% and 70%).
+These settings were chosen on the same recordings, so expect somewhat lower figures on other
+data, and check the result on a sample of yours. The benchmark script is
+``tools/align_benchmark.py``.
+
+Pauses were measured on part of the Seoul Corpus (Korean read and spontaneous speech, aligned
+automatically): 92% of the pauses between words were found, 87% after adding noise 20 dB below
+the speech, and 76% with noise 10 dB below it. Without pause detection, the phones on either
+side of a pause run into it, by about 200 ms before it and 130 ms after it.
+
+Boundaries next to pauses, and between sounds that are acoustically similar (a vowel and a
+glide, two vowels), are the least reliable. The phones marked for checking are a good place
+to start.

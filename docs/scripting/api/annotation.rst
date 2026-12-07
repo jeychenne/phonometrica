@@ -288,6 +288,43 @@ sounds separately with ``concatenate_sounds`` and call ``bind_to_sound`` on the 
 ------------
 
 
+.. function:: align(annot as Annotation, layer_index as Integer [, options as Table])
+
+
+Aligns the transcriptions in the intervals of layer ``layer_index`` with the sound of the annotation (forced
+alignment, see :ref:`align-transcription`), and appends a word layer and a phone layer to the annotation, and a
+layer of phones to check if requested. The annotation is not saved: call ``save`` to keep the result.
+
+Without ``options``, the settings of the last use of the **Align transcription** dialog are used. ``options`` may
+contain the following keys, which override them:
+
+- ``model``: path of the acoustic model (GGUF);
+- ``input``: ``"dictionary"`` (orthographic transcription) or ``"phones"`` (phonemic transcription in IPA);
+- ``dictionary``: path of a pronunciation dictionary in MFA format (implies ``input = "dictionary"``);
+- ``user_dictionary``: path of a second dictionary, checked first;
+- ``words``, ``phones``: names of the layers to create (default ``"words"`` and ``"phones"``);
+- ``check``: name of the layer of phones to check, or ``""`` for none;
+- ``threshold``: confidence below which a phone is marked (between 0 and 1, default 0.001);
+- ``pauses``: whether pauses are allowed between words (default ``true``);
+- ``refine``: whether boundaries are refined at spectral changes (default ``true``);
+- ``pause_label``: label of pauses (default ``""``);
+- ``threads``: number of threads (default: number of cores, at most 8).
+
+Returns a table with the number of intervals aligned (``aligned``), the number of phones marked for checking
+(``check``) and a list of the intervals that could not be aligned, with the reason (``problems``). Unlike the
+dialog, the function does not ask for unknown words: intervals that contain them are skipped and listed in
+``problems``.
+
+Example::
+
+    var annot = get_current_annotation()
+    var options = { "model": "/data/models/wav2vec2-xlsr-53-espeak-f16.gguf", "dictionary": "/data/french_mfa.dict" }
+    var result = align(annot, 1, options)
+    print "Aligned: ", result["aligned"]
+
+------------
+
+
 Fields
 ------
 

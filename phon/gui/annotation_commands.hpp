@@ -26,6 +26,7 @@
 #include <phon/gui/command.hpp>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
+#include <phon/application/annotation_data.hpp>
 
 namespace phonometrica {
 
@@ -282,6 +283,56 @@ private:
 	Array<intptr_t> m_event_indices; // 0-based
 	Array<String> m_old_texts;
 	Array<String> m_new_texts;
+};
+
+
+// ─────────────────────────────────────────────────
+//  DuplicateLayerCommand
+// ─────────────────────────────────────────────────
+
+// Copy a layer to a new position (0-based indices); undo removes the copy.
+class DuplicateLayerCommand : public Command
+{
+public:
+
+	DuplicateLayerCommand(AnnotationView *view, intptr_t index, intptr_t new_index) :
+		m_view(view), m_index(index), m_new_index(new_index) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return "Duplicate layer"; }
+
+private:
+
+	AnnotationView *m_view;
+	intptr_t m_index;
+	intptr_t m_new_index;
+};
+
+
+// ─────────────────────────────────────────────────
+//  AppendLayersCommand
+// ─────────────────────────────────────────────────
+
+// Append fully built layers at the end of the annotation (e.g. the word and phone layers of forced alignment), as
+// a single undoable step.
+class AppendLayersCommand : public Command
+{
+public:
+
+	AppendLayersCommand(AnnotationView *view, std::vector<Layer> layers) :
+		m_view(view), m_layers(std::move(layers)) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return "Add layers"; }
+
+private:
+
+	AnnotationView *m_view;
+	std::vector<Layer> m_layers;
 };
 
 

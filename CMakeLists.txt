@@ -783,6 +783,25 @@ if(WITH_APPLICATION)
     target_link_libraries(test_script_index PRIVATE phon-app phon_engine)
     add_test(NAME script_index COMMAND test_script_index)
 
+    # Headless test of the core of forced alignment with synthetic posteriors (see tools/test_alignment.cpp).
+    # The core has no Qt or ggml dependency, so its sources are compiled in directly.
+    add_executable(test_alignment tools/test_alignment.cpp phon/application/alignment.cpp
+                   phon/application/pronunciation.cpp)
+    target_include_directories(test_alignment PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(test_alignment PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME alignment COMMAND test_alignment)
+
+    # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a
+    # model and reference files, so it is built on demand and not run by ctest.
+    if(WITH_WHISPER)
+        add_executable(test_wav2vec2 EXCLUDE_FROM_ALL tools/test_wav2vec2.cpp)
+        target_link_libraries(test_wav2vec2 PRIVATE phon-app phon_engine)
+
+        # Headless alignment of one annotation through ForcedAligner (see tools/align_file.cpp).
+        add_executable(align_file EXCLUDE_FROM_ALL tools/align_file.cpp)
+        target_link_libraries(align_file PRIVATE phon-app phon_engine)
+    endif()
+
     # Headless test of the data behind the Explore tab's Trajectory plot (see tools/test_eda_trajectory.cpp).
     add_executable(test_eda_trajectory tools/test_eda_trajectory.cpp phon/gui/eda_trajectory.cpp)
     target_include_directories(test_eda_trajectory PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

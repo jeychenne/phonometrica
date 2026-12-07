@@ -64,6 +64,39 @@ void RemoveLayerCommand::undo()
 
 
 // ─────────────────────────────────────────────────
+//  DuplicateLayerCommand
+// ─────────────────────────────────────────────────
+
+bool DuplicateLayerCommand::execute()
+{
+	return m_view->duplicateLayer(m_index, m_new_index);
+}
+
+void DuplicateLayerCommand::undo()
+{
+	m_view->removeLayer(m_new_index);
+}
+
+
+// ─────────────────────────────────────────────────
+//  AppendLayersCommand
+// ─────────────────────────────────────────────────
+
+bool AppendLayersCommand::execute()
+{
+	for (auto &layer : m_layers)
+		m_view->appendLayer(layer);
+	return true;
+}
+
+void AppendLayersCommand::undo()
+{
+	for (size_t i = 0; i < m_layers.size(); i++)
+		m_view->removeLayer(m_view->annotation()->layer_count() - 1);
+}
+
+
+// ─────────────────────────────────────────────────
 //  CompositeCommand
 // ─────────────────────────────────────────────────
 

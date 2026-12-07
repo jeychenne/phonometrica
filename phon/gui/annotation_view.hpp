@@ -49,6 +49,13 @@ public:
 
 	bool isModified() const override;
 	bool save() override;
+
+	// Save the annotation, with its unsaved changes, under another name (as a native annotation or a TextGrid,
+	// depending on the extension), without changing the original file. Offers to add the new file to the project,
+	// then emits savedAs() with the new annotation. The receiver shows it instead of this view and takes the original
+	// annotation back to its last saved state (MainWindow::replaceAnnotationView()).
+	// Returns false if the user cancelled or the file could not be written.
+	bool saveAs();
 	void discardChanges() override;
 	void escape() override;
 
@@ -86,6 +93,10 @@ signals:
 	// Emitted when the selected event changes or its text is edited.
 	void eventSelectionChanged();
 
+	// Emitted by saveAs() once the new annotation is written. The receiver should show `copy` in place of this view
+	// (asynchronously: this view is still running saveAs()).
+	void savedAs(const Handle<Annotation> &copy);
+
 public:
 
 	// Fill events of a layer with texts (0-based indices), as one undoable step.
@@ -99,6 +110,18 @@ public:
 	// These do the actual widget creation/destruction and annotation mutation.
 	bool addLayer(intptr_t index, const String &name, bool has_instants);
 	void removeLayer(intptr_t index);
+
+	// Copy layer `index` to `new_index` (0-based; used by DuplicateLayerCommand).
+	bool duplicateLayer(intptr_t index, intptr_t new_index);
+
+	// Append a fully built layer at the end of the annotation (used by AppendLayersCommand).
+	void appendLayer(const Layer &layer);
+
+	// Append layers as one undoable step.
+	void appendLayers(std::vector<Layer> layers);
+
+	// Open the forced-alignment dialog for the given layer (0-based, or -1 for the focused one).
+	void showAlignDialog(intptr_t layer_index = -1);
 
 	// ── Undo/redo helper methods ─────────────────────
 	// Called by annotation commands during undo/redo.
@@ -141,6 +164,7 @@ private slots:
 	void onRenameLayer();
 	void onClearLayer();
 	void onFillLayer();
+	void onAlignLayer();
 	void onShowHideLayers();
 
 	// Anchor mode toggles.
@@ -163,6 +187,7 @@ private slots:
 
 	// Save action.
 	void onSaveAnnotation();
+	void onSaveAnnotationAs();
 
 	// Modification tracking.
 	void onLayerModified();
@@ -191,6 +216,10 @@ private:
 
 	int focusedLayerIndex() const;
 	int layerLayoutOffset() const;
+
+	// Give each layer widget the index of its position (after a layer was inserted or removed), which also clears
+	// its cache of events: inserting or removing a layer can move the layers in memory.
+	void renumberLayerWidgets();
 	LayerWidget *createLayerWidget(intptr_t layer_index);
 	LayerWidget *findLayerWidget(intptr_t layer_index) const;
 	void refreshLayer(intptr_t layer_index);

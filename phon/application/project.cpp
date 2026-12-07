@@ -38,6 +38,7 @@
 #include <phon/application/conc/spectral_moments_query.hpp>
 #include <phon/application/conc/voice_quality_query.hpp>
 #include <phon/application/spectrum.hpp>
+#include <phon/application/forced_aligner.hpp>
 #include <phon/analysis/model.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
@@ -1539,6 +1540,7 @@ void Project::initialize(Runtime &rt)
 	using namespace bindings;
 
 	Annotation::initialize(rt);
+	ForcedAligner::initialize(rt);
 	Sound::initialize(rt);
 	Spectrum::initialize(rt);
 	DataTable::initialize(rt);

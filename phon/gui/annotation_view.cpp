@@ -21,6 +21,9 @@
 
 #include <cmath>
 #include <QMenu>
+#include <QToolButton>
+#include <phon/gui/align_dialog.hpp>
+#include <phon/gui/alignment_worker.hpp>
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QFileInfo>
@@ -225,9 +228,16 @@ void AnnotationView::addEditTools(QToolBar *toolbar)
 
 void AnnotationView::addLeadingActions(QToolBar *toolbar)
 {
-	// Save comes first in every view's toolbar (annotation, dataset, concordance, script).
+	// Save comes first in every view's toolbar (annotation, dataset, concordance, script). Its arrow opens a menu
+	// with "Save as...".
 	auto *save_action = toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save annotation"));
 	connect(save_action, &QAction::triggered, this, &AnnotationView::onSaveAnnotation);
+	auto *save_menu = new QMenu(this);
+	save_menu->addAction(tr("Save annotation"), this, &AnnotationView::onSaveAnnotation);
+	save_menu->addAction(tr("Save annotation as..."), this, &AnnotationView::onSaveAnnotationAs);
+	save_action->setMenu(save_menu);
+	if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(save_action)))
+		button->setPopupMode(QToolButton::MenuButtonPopup);
 
 	auto *gap = new QWidget(toolbar);
 	gap->setFixedWidth(8);
@@ -251,6 +261,7 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
+	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
 
 	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
@@ -469,9 +480,119 @@ bool AnnotationView::addLayer(intptr_t index, const String &name, bool has_insta
 	else
 		m_layer_visibility.insert(m_layer_visibility.begin() + index, true);
 
+	renumberLayerWidgets();
 	widget->show();
 	onLayerModified();
 	return true;
+}
+
+bool AnnotationView::duplicateLayer(intptr_t index, intptr_t new_index)
+{
+	try
+	{
+		m_annot->duplicate_layer(index, new_index);
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, tr("Cannot duplicate layer"), e.what());
+		return false;
+	}
+
+	auto *widget = createLayerWidget(new_index);
+	m_layer_layout->insertWidget(layerLayoutOffset() + (int)new_index, widget);
+	if (new_index >= (intptr_t)m_layer_visibility.size())
+		m_layer_visibility.resize(new_index + 1, true);
+	else
+		m_layer_visibility.insert(m_layer_visibility.begin() + new_index, true);
+
+	renumberLayerWidgets();
+	widget->show();
+	onLayerModified();
+	return true;
+}
+
+void AnnotationView::renumberLayerWidgets()
+{
+	for (size_t i = 0; i < m_layers.size(); i++)
+		m_layers[i]->setLayerIndex(intptr_t(i));
+	// The search cursor refers to a layer by index: start the next search afresh.
+	m_search_layer = -1;
+	m_search_event = -1;
+	yAxis()->update();
+	if (m_searchbar)
+		populateSearchBarLayers();
+}
+
+void AnnotationView::appendLayer(const Layer &layer)
+{
+	m_annot->append_layer(layer);
+	const intptr_t index = m_annot->layer_count() - 1;
+
+	auto *widget = createLayerWidget(index);
+	m_layer_layout->insertWidget(layerLayoutOffset() + (int)index, widget);
+	if (index >= (intptr_t)m_layer_visibility.size())
+		m_layer_visibility.resize(index + 1, true);
+	else
+		m_layer_visibility.insert(m_layer_visibility.begin() + index, true);
+	renumberLayerWidgets();
+	widget->show();
+	onLayerModified();
+}
+
+void AnnotationView::appendLayers(std::vector<Layer> layers)
+{
+	if (!layers.empty())
+		submit(std::make_unique<AppendLayersCommand>(this, std::move(layers)));
+}
+
+void AnnotationView::onAlignLayer()
+{
+	showAlignDialog(focusedLayerIndex());
+}
+
+void AnnotationView::showAlignDialog(intptr_t layer_index)
+{
+	if (!m_annot->has_sound())
+	{
+		QMessageBox::warning(this, tr("Align transcription"), tr("This annotation is not bound to a sound file."));
+		return;
+	}
+	if (layer_index < 0 || m_annot->layer_has_instants(layer_index))
+	{
+		// Preselect the first interval layer.
+		layer_index = -1;
+		for (intptr_t i = 0; i < m_annot->layer_count() && layer_index < 0; i++)
+			if (!m_annot->layer_has_instants(i)) layer_index = i;
+	}
+
+	AlignDialog dlg(this, m_annot, layer_index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	auto opts = dlg.options();
+	std::vector<AlignmentJob> jobs(1);
+	jobs[0].sound = m_annot->sound();
+	jobs[0].source = m_annot->layers()[dlg.sourceLayer()];
+	jobs[0].label = QString::fromUtf8(m_annot->label().data(), int(m_annot->label().size()));
+
+	ForcedAligner aligner;
+	if (!runForcedAlignment(this, aligner, opts, jobs))
+		return;
+
+	auto &job = jobs[0];
+	if (job.done && job.result.aligned > 0)
+	{
+		std::vector<Layer> layers = { job.result.words, job.result.phones };
+		if (opts.mark_low_confidence)
+			layers.push_back(job.result.review);
+		appendLayers(std::move(layers));
+	}
+
+	auto summary = alignmentSummary(jobs);
+	if (job.done && job.result.problems.empty())
+		QMessageBox::information(this, tr("Align transcription"), summary);
+	else
+		QMessageBox::warning(this, tr("Align transcription"), summary);
 }
 
 void AnnotationView::removeLayer(intptr_t index)
@@ -483,6 +604,7 @@ void AnnotationView::removeLayer(intptr_t index)
 	{
 		if ((*it)->layerIndex() == index)
 		{
+			yAxis()->removeLayer(*it);
 			m_layer_layout->removeWidget(*it);
 			delete *it;
 			m_layers.erase(it);
@@ -494,6 +616,7 @@ void AnnotationView::removeLayer(intptr_t index)
 	if (index < (intptr_t)m_layer_visibility.size())
 		m_layer_visibility.erase(m_layer_visibility.begin() + index);
 
+	renumberLayerWidgets();
 	onLayerModified();
 }
 
@@ -548,20 +671,9 @@ void AnnotationView::onDuplicateLayer()
 
 	if (ok)
 	{
-		intptr_t new_index = new_pos - 1;
-		m_annot->duplicate_layer(index, new_index);
-		auto *widget = createLayerWidget(new_index);
-		int insert_pos = layerLayoutOffset() + (int)new_index;
-		m_layer_layout->insertWidget(insert_pos, widget);
-
-		// Grow visibility.
-		if (new_index >= (intptr_t)m_layer_visibility.size())
-			m_layer_visibility.resize(new_index + 1, true);
-		else
-			m_layer_visibility.insert(m_layer_visibility.begin() + new_index, true);
-
-		widget->show();
-		onLayerModified();
+		auto cmd = std::make_unique<DuplicateLayerCommand>(this, index, intptr_t(new_pos - 1));
+		if (!submit(std::move(cmd)))
+			QMessageBox::warning(this, tr("Error"), tr("Could not duplicate layer"));
 	}
 }
 
@@ -1061,6 +1173,83 @@ void AnnotationView::openSelection(intptr_t layer, double from, double to)
 void AnnotationView::onSaveAnnotation()
 {
 	save();
+}
+
+void AnnotationView::onSaveAnnotationAs()
+{
+	saveAs();
+}
+
+bool AnnotationView::saveAs()
+{
+	// An annotation that was never saved has no original to protect: "Save as" is its first save.
+	if (!m_annot->has_path())
+		return save();
+
+	const QString title = tr("Save annotation as");
+	auto &orig_path = m_annot->path();
+	QFileInfo orig(QString::fromUtf8(orig_path.data(), int(orig_path.size())));
+	const bool textgrid = m_annot->is_textgrid();
+	const QString native_filter = tr("Phonometrica annotation (*.phon-annot)");
+	const QString textgrid_filter = tr("Praat TextGrid (*.TextGrid)");
+	const QString filters = textgrid ? textgrid_filter + ";;" + native_filter : native_filter + ";;" + textgrid_filter;
+	const QString suggested = orig.completeBaseName() + tr("-copy") + (textgrid ? ".TextGrid" : ".phon-annot");
+
+	auto path = getSaveFileName(this, title, filters, suggested, orig.absolutePath());
+	if (path.isEmpty())
+		return false;
+	if (!path.endsWith(".phon-annot", Qt::CaseInsensitive) && !path.endsWith(".TextGrid", Qt::CaseInsensitive))
+		path.append(textgrid ? ".TextGrid" : ".phon-annot");
+
+	const String new_path(path.toUtf8().constData());
+	if (QFileInfo(path).absoluteFilePath() == orig.absoluteFilePath())
+		return save();
+
+	auto *project = Project::get();
+	if (project->files().find(new_path) != project->files().end())
+	{
+		QMessageBox::warning(this, title,
+			tr("\"%1\" is already in the project. Choose another name, so that it is not overwritten.").arg(path));
+		return false;
+	}
+
+	// A new annotation with the current content (unsaved changes included), the same sound and the same metadata.
+	auto copy = Handle<Annotation>::make();
+	try
+	{
+		copy->open();   // nothing to read yet: marks the in-memory annotation as loaded
+		for (const auto &layer : m_annot->layers())
+			copy->append_layer(layer);
+		if (m_annot->has_sound())
+			copy->set_sound(m_annot->sound());
+		copy->set_description(m_annot->description());
+		for (const auto &prop : m_annot->properties())
+			copy->add_property(prop);
+		copy->set_path(new_path, true);
+		copy->save();
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, title, tr("Could not save \"%1\":\n%2").arg(path, QString::fromUtf8(e.what())));
+		return false;
+	}
+
+	auto answer = QMessageBox::question(this, title,
+		tr("Add \"%1\" to the project?").arg(QFileInfo(path).fileName()),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+	if (answer == QMessageBox::Yes)
+	{
+		project->corpus()->append(handle_cast<Element>(copy), true);
+		project->register_file(new_path, handle_cast<Document>(copy));
+		project->modify();
+		emit addedToProject();
+	}
+
+	// The changes now live in the new file. The receiver replaces this view and only then takes the original back to
+	// its last saved state: reverting it while this view is still shown would leave its layer widgets pointing at
+	// layers that no longer exist.
+	emit savedAs(copy);
+	return true;
 }
 
 void AnnotationView::onLayerModified()

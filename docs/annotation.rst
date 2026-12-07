@@ -149,6 +149,12 @@ losing any information.
 If you have modified several annotations, you can save them all at once using ``File > Save project`` (``Ctrl+Shift+S``), which will save
 all unsaved changes in the project.
 
+To save an annotation under another name, click on the arrow next to the ``Save annotation`` button and choose ``Save annotation as...``.
+The annotation, with its unsaved changes, is written to the new file, as a native annotation or as a Praat TextGrid depending on the
+extension you choose, and keeps its sound file, properties and description. The original file is left as it was last saved: its unsaved
+changes now belong to the new file, which replaces it in the view. Phonometrica asks whether to add the new file to the project. This is
+handy to keep the result of an operation, such as :ref:`forced alignment <align-transcription>`, next to the original annotation.
+
 
 Importing and exporting annotations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

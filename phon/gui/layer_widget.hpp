@@ -102,6 +102,9 @@ public:
 
 	void invalidateCache() { m_event_cache.clear(); update(); }
 
+	// The layer this widget shows moved to another index (a layer was inserted or removed before it).
+	void setLayerIndex(intptr_t index) { m_layer_index = index; invalidateCache(); }
+
 signals:
 
 	// Emitted when this layer gains focus (so the view can unfocus others).
