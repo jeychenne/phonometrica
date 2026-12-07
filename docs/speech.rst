@@ -229,7 +229,7 @@ Transcribe audio
 **Transcribe audio** runs automatic speech recognition on a sound and produces an
 annotation whose intervals contain the recognized text. Transcription is powered by the
 whisper.cpp port of OpenAI's Whisper model and runs entirely on your machine on the CPU.
-The model file is not bundled with Phonometrica and must be downloaded separately
+The model file is not bundled with Phonometrica: the dialog downloads it the first time
 (see below).
 
 Open the dialog from ``Speech > Transcribe audio...``. The sound must be in the current
@@ -248,13 +248,18 @@ clean recordings in a well-resourced language such as English or French; for mor
 demanding material (noisy audio, conversation, less-resourced languages) you will likely
 want ``small`` or larger models, at the cost of much longer processing times.
 
-Phonometrica does not bundle a model. The dialog provides a link to the official
-``ggml``-format models hosted on Hugging Face
-(https://huggingface.co/ggerganov/whisper.cpp/tree/main): ``ggml-base.bin`` is a good
-first download. Once you have a model file on disk, point the ``Model`` field at it;
-Phonometrica remembers your choice between sessions. Models fine-tuned for a particular
-language or speech style can also be used once converted to the ``ggml`` format (see
-:ref:`whisper-other-models`).
+Phonometrica does not bundle a model. Click **Download...** next to the **Model** field and
+choose a model: Phonometrica downloads it from Hugging Face, where the whisper.cpp project
+publishes OpenAI's models in the ``ggml`` format
+(https://huggingface.co/ggerganov/whisper.cpp/tree/main), checks that the file is intact and
+fills in the field. ``base`` (148 MB) is a good first download; ``large-v3-turbo-q5_0``
+(574 MB) is close to the most accurate model, ``large-v3`` (3.1 GB), and much faster. Models
+already downloaded are marked with a check mark in the menu. They are stored in the same
+``Models`` folder as the forced-alignment model (see :ref:`alignment-model`), with a file
+holding their license (MIT). You can also download a model yourself and select it with
+**Browse...**. Phonometrica remembers your choice between sessions. Models fine-tuned for a
+particular language or speech style can also be used once converted to the ``ggml`` format
+(see :ref:`whisper-other-models`).
 
 **Language**: the language of the recording. Leaving this at ``Auto-detect`` lets Whisper
 guess from the first seconds of audio; this usually works but can be wrong on short or
@@ -424,8 +429,9 @@ whether the schwa was said. This is also how to handle liaison consonants, as in
 the pronunciations you type for unknown words are saved. Entries in the second file take
 precedence over the dictionary.
 
-**Model**: the acoustic model, in GGUF format (see :ref:`alignment-model`). Phonometrica
-remembers it between sessions.
+**Model**: the acoustic model, in GGUF format (see :ref:`alignment-model`). Click
+**Download...** to get the recommended model, or **Browse...** to use a file you already have.
+Phonometrica remembers it between sessions.
 
 **Word layer**, **Phone layer**: names of the layers to create.
 
@@ -489,11 +495,33 @@ with their time.
 The acoustic model
 ~~~~~~~~~~~~~~~~~~
 
-Phonometrica does not bundle the model. The recommended model is Meta's
-``wav2vec2-xlsr-53-espeak-cv-ft`` (Apache 2.0 license), a multilingual phone recognizer
-fine-tuned on Common Voice with phones transcribed in IPA by espeak. It must be converted to
-GGUF with the script ``tools/convert_wav2vec2.py`` from Phonometrica's source code, which
-requires Python with PyTorch and ``transformers`` (only for the conversion)::
+Phonometrica does not bundle the model, which is too large to ship with the program. The
+recommended model is Meta's ``wav2vec2-xlsr-53-espeak-cv-ft`` (`source
+<https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft>`_, Apache 2.0 license), a
+multilingual phone recognizer fine-tuned on Common Voice with phones transcribed in IPA by
+espeak.
+
+The easiest way to get it is the **Download...** button next to the **Model** field: it
+downloads a copy converted for Phonometrica (about 660 MB), checks that the file is intact
+and fills in the field. The model only needs to be downloaded once. It is stored in the
+``Models`` folder of your user data folder:
+
+- Linux: ``~/.local/share/phonometrica/Models``
+- macOS: ``~/Library/Application Support/Phonometrica/Models``
+- Windows: ``%LOCALAPPDATA%\Phonometrica\Models``
+
+You can cancel the download at any time; the next download resumes where it stopped (the
+partial file ends in ``.part``, and you can delete it to reclaim the space). The model is
+distributed under the Apache License 2.0: the file
+``wav2vec2-xlsr-53-espeak-cv-ft-f16-LICENSE.txt`` saved next to it contains the license, the
+source of the model and a notice of the changes made (conversion of the weights to GGUF with
+16-bit numbers).
+
+You can also convert the model yourself with the script ``tools/convert_wav2vec2.py`` from
+Phonometrica's source code, which requires Python with PyTorch and ``transformers`` (only for
+the conversion):
+
+.. code-block:: bash
 
     python tools/convert_wav2vec2.py facebook/wav2vec2-xlsr-53-espeak-cv-ft \
         wav2vec2-xlsr-53-espeak-f16.gguf --type f16 --license apache-2.0

@@ -27,11 +27,14 @@
 #include <QFileDialog>
 #include <QSettings>
 #include <QMessageBox>
+#include <QDir>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QMenu>
 #include <QToolButton>
 #include <phon/gui/transcribe_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/model_download.hpp>
 #include <phon/application/project.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -69,12 +72,51 @@ static const LangEntry LANGUAGES[] = {
 	{"ro",   "Romanian"},
 };
 
+// Models offered by "Download...": OpenAI's Whisper models (MIT license) in the ggml format of whisper.cpp, hosted by
+// the whisper.cpp project on Hugging Face. Sizes and SHA-256 digests come from Hugging Face's file listing.
+static const char *WHISPER_MODEL_BASE_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+
+struct WhisperModel { const char *file; const char *description; qint64 size; const char *sha256; };
+static const WhisperModel WHISPER_MODELS[] = {
+	{"ggml-tiny.bin", QT_TRANSLATE_NOOP("TranscribeDialog", "fastest, least accurate"), 77691713,
+	 "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"},
+	{"ggml-base.bin", QT_TRANSLATE_NOOP("TranscribeDialog", "a good starting point"), 147951465,
+	 "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"},
+	{"ggml-small.bin", nullptr, 487601967,
+	 "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"},
+	{"ggml-medium.bin", nullptr, 1533763059,
+	 "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"},
+	{"ggml-large-v3-turbo-q5_0.bin", QT_TRANSLATE_NOOP("TranscribeDialog", "close to large-v3, much faster"), 574041195,
+	 "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"},
+	{"ggml-large-v3-turbo.bin", nullptr, 1624555275,
+	 "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"},
+	{"ggml-large-v3.bin", QT_TRANSLATE_NOOP("TranscribeDialog", "most accurate, slowest"), 3095033483,
+	 "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"},
+};
+
+static DownloadableModel whisperModel(const WhisperModel &w)
+{
+	DownloadableModel m;
+	auto file = QString::fromLatin1(w.file);
+	m.name = QStringLiteral("Whisper ") + file.mid(5).chopped(4); // "ggml-base.bin" -> "Whisper base"
+	m.file_name = file;
+	m.url = QUrl(QString::fromLatin1(WHISPER_MODEL_BASE_URL) + file);
+	m.size = w.size;
+	m.sha256 = w.sha256;
+	m.source_url = QStringLiteral("https://github.com/openai/whisper");
+	m.notice = QStringLiteral(
+		"Speech recognition model by OpenAI, released under the MIT license, in the ggml format of\n"
+		"whisper.cpp (https://github.com/ggml-org/whisper.cpp), as published by the whisper.cpp project.");
+	m.licence_resource = QStringLiteral(":/licenses/MIT-Whisper.txt");
+	return m;
+}
+
 
 TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	QDialog(parent)
 {
 	setWindowTitle(tr("Transcribe audio"));
-	setMinimumWidth(500);
+	setMinimumWidth(560);
 
 	auto *layout = new QVBoxLayout(this);
 	auto *form = new QFormLayout;
@@ -96,22 +138,59 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	m_browse_button = new QPushButton(tr("Browse..."), this);
 	model_row->addWidget(m_model_edit);
 	model_row->addWidget(m_browse_button);
+	if (Transcriber::available())
+	{
+		auto *download_button = new QPushButton(tr("Download..."), this);
+		auto *menu = new QMenu(download_button);
+		for (auto &w : WHISPER_MODELS)
+		{
+			auto model = whisperModel(w);
+			auto text = QStringLiteral("%1 (%2)").arg(model.name.mid(8), ModelDownloadDialog::formatSize(w.size));
+			if (w.description) text += QStringLiteral(": ") + tr(w.description);
+			if (!ModelDownloadDialog::installedPath(model).isEmpty()) text += QStringLiteral(" \u2713");
+			connect(menu->addAction(text), &QAction::triggered, this, [this, model]() { onDownloadModel(model); });
+		}
+		download_button->setMenu(menu);
+		download_button->setToolTip(tr("Download a Whisper model (once; a model already downloaded is marked \u2713)"));
+		model_row->addWidget(download_button);
+	}
 	model_row->addWidget(makeHelpButton(tr("Help on choosing a model"), QStringLiteral("speech#transcribe-audio")));
-	form->addRow(tr("Model:"), model_row);
+	auto *model_field = new QVBoxLayout;
+	model_field->addLayout(model_row);
 	connect(m_browse_button, &QPushButton::clicked, this, &TranscribeDialog::onBrowseModel);
 
-	// Hyperlink hint shown under the model field. Clicking opens the HuggingFace tree in
-	// the user's default browser. setOpenExternalLinks routes the <a> through QDesktopServices.
+	// Hint shown under the model field. setOpenExternalLinks routes the <a> through QDesktopServices.
 	auto *download_label = new QLabel(
-		tr("<small>Don't have a model? "
-		   "<a href=\"https://huggingface.co/ggerganov/whisper.cpp/tree/main\">Download from Hugging Face</a>. "
-		   "<tt>ggml-base.bin</tt> is a good starting point.</small>"),
+		tr("<small>Don't have a model? Download... fetches one of "
+		   "<a href=\"https://github.com/openai/whisper\">OpenAI's Whisper</a> models (MIT license) from "
+		   "<a href=\"https://huggingface.co/ggerganov/whisper.cpp/tree/main\">Hugging Face</a>; "
+		   "<tt>base</tt> is a good starting point.</small>"),
 		this);
 	download_label->setTextFormat(Qt::RichText);
 	download_label->setTextInteractionFlags(Qt::TextBrowserInteraction);
 	download_label->setOpenExternalLinks(true);
 	download_label->setWordWrap(true);
-	form->addRow(QString(), download_label);
+	// In the same field as the model: QFormLayout measures word-wrapped text in a row without a label at the wrong
+	// width, which leaves blank space around it.
+	model_field->addWidget(download_label);
+
+	// Shown when the path does not lead to a file (e.g. the model was deleted).
+	auto *model_status = new QLabel(this);
+	model_status->setWordWrap(true);
+	Theme::setTone(model_status, TextTone::Error);
+	model_field->insertWidget(1, model_status); // right under the field, above the hint
+	auto update_status = [this, model_status]() {
+		auto path = m_model_edit->text().trimmed();
+		bool missing = !path.isEmpty() && !QFileInfo(path).isFile();
+		model_status->setVisible(missing);
+		if (missing)
+			model_status->setText(Transcriber::available()
+				? tr("This file does not exist. Click Download... to get a model, or select another file.")
+				: tr("This file does not exist. Please select another file."));
+	};
+	connect(m_model_edit, &QLineEdit::textChanged, this, update_status);
+	update_status();
+	form->addRow(tr("Model:"), model_field);
 
 	// --- Language ---
 	m_language_combo = new QComboBox(this);
@@ -178,16 +257,18 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 				tr("There are no sound files in the project."));
 			return;
 		}
-		if (m_model_edit->text().trimmed().isEmpty())
+		auto model = m_model_edit->text().trimmed();
+		if (model.isEmpty())
 		{
 			QMessageBox::warning(this, tr("Transcribe"),
-				tr("Please select a whisper model file."));
+				tr("Please select a whisper model file, or click Download... to get one."));
 			return;
 		}
-		if (!QFileInfo::exists(m_model_edit->text()))
+		if (!QFileInfo(model).isFile())
 		{
 			QMessageBox::warning(this, tr("Transcribe"),
-				tr("The selected model file does not exist:\n%1").arg(m_model_edit->text()));
+				tr("The model file does not exist:\n%1\n\nClick Download... to get a model, or select another file.")
+					.arg(model));
 			return;
 		}
 		if (m_pauses_group->isChecked() && !m_detection->validate(this))
@@ -208,6 +289,16 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	// Restore previous choices from QSettings.
 	QSettings settings;
 	auto saved_model = settings.value("transcribe/model_path").toString();
+	if (saved_model.isEmpty() || !QFileInfo(saved_model).isFile())
+	{
+		// Nothing chosen yet, or the file was removed: use a model downloaded earlier, if any.
+		for (auto &w : WHISPER_MODELS)
+			if (auto path = ModelDownloadDialog::installedPath(whisperModel(w)); !path.isEmpty())
+			{
+				saved_model = QDir::toNativeSeparators(path);
+				break;
+			}
+	}
 	if (!saved_model.isEmpty())
 		m_model_edit->setText(saved_model);
 
@@ -252,6 +343,15 @@ void TranscribeDialog::onBrowseModel()
 		m_model_edit->setText(path);
 }
 
+void TranscribeDialog::onDownloadModel(const DownloadableModel &model)
+{
+	auto path = ModelDownloadDialog::download(this, model);
+	if (path.isEmpty()) return;
+	m_model_edit->setText(QDir::toNativeSeparators(path));
+	// Remember it even if this dialog is cancelled.
+	QSettings().setValue("transcribe/model_path", m_model_edit->text());
+}
+
 Handle<Sound> TranscribeDialog::sound() const
 {
 	int idx = m_sound_combo->currentIndex();
@@ -277,7 +377,7 @@ Transcriber::Options TranscribeDialog::options() const
 	Transcriber::Options opts;
 
 	auto model_path = m_model_edit->text();
-	opts.model_path = String(model_path.toUtf8().constData());
+	opts.model_path = String(model_path.trimmed().toUtf8().constData());
 
 	auto lang = m_language_combo->currentData().toString();
 	opts.language = String(lang.toUtf8().constData());

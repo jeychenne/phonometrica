@@ -647,9 +647,9 @@ QWidget#queryCard, QWidget#settingsCard {
 	border: 1px solid ${Border};
 	border-radius: 10px;
 }
-/* Their check lists draw their own border, with padding: at fractional scale factors (e.g. 1.7) the list's viewport
-   can otherwise cover the top line of the frame that the style draws. */
-QListWidget#queryList {
+/* Their check lists (and those of dialogs, #checkList) draw their own border, with padding: at fractional scale factors
+   (e.g. 1.7) the list's viewport can otherwise cover lines of the frame that the style draws. */
+QListWidget#queryList, QListWidget#checkList {
 	border: 1px solid ${BorderStrong};
 	border-radius: 6px;
 	padding: 2px;

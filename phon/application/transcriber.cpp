@@ -66,6 +66,8 @@ static void phon_whisper_log_cb(ggml_log_level /*level*/, const char *text, void
 	sink(String(text));
 }
 
+bool Transcriber::available() { return true; }
+
 void Transcriber::set_log_sink(Transcriber::LogSink sink)
 {
 	{
@@ -482,6 +484,7 @@ Transcriber::~Transcriber() = default;
 void Transcriber::free_model() {}
 void Transcriber::load_model(const String &) {}
 void Transcriber::set_log_sink(Transcriber::LogSink) {}
+bool Transcriber::available() { return false; }
 Array<float> Transcriber::prepare_samples(Sound &) { return {}; }
 
 Layer Transcriber::transcribe(Sound &, const Options &, ProgressCallback)

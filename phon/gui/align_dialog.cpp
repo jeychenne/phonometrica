@@ -37,12 +37,49 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/model_download.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
+// Where "Download..." fetches the acoustic model from: facebook/wav2vec2-xlsr-53-espeak-cv-ft converted with
+// tools/convert_wav2vec2.py --type f16 --license apache-2.0, as an asset of a release of github.com/jeychenne/models.
+// If the file is replaced, update ALIGN_MODEL_SIZE and ALIGN_MODEL_SHA256 too (sha256sum), and preferably publish it
+// under a new tag so that older versions of Phonometrica still find the file they expect. Empty: no download location,
+// the button is disabled. The environment variable PHON_ALIGN_MODEL_URL overrides it (a mirror, or a local copy for
+// testing); the file must be the same.
+static const char *ALIGN_MODEL_URL =
+	"https://github.com/jeychenne/models/releases/download/alignment-v1/wav2vec2-xlsr-53-espeak-cv-ft-f16.gguf";
+static constexpr qint64 ALIGN_MODEL_SIZE = 657556736;
+static const char *ALIGN_MODEL_SHA256 = "b2e88b3fe4106108f2dd9d3fdeb147087e68115c7d71f0d553b77f3ddcdcd249";
+
 static QString qstr(const String &s) { return QString::fromUtf8(s.data(), int(s.size())); }
 static String pstr(const QString &s) { return String(s.toUtf8().constData()); }
+
+static QString alignModelUrl()
+{
+	auto url = qEnvironmentVariable("PHON_ALIGN_MODEL_URL");
+	return url.isEmpty() ? QString::fromUtf8(ALIGN_MODEL_URL) : url;
+}
+
+static DownloadableModel alignmentModel()
+{
+	DownloadableModel m;
+	m.name = QStringLiteral("wav2vec2-xlsr-53-espeak-cv-ft (GGUF, f16)");
+	m.file_name = QStringLiteral("wav2vec2-xlsr-53-espeak-cv-ft-f16.gguf");
+	m.url = QUrl(alignModelUrl());
+	m.size = ALIGN_MODEL_SIZE;
+	m.sha256 = ALIGN_MODEL_SHA256;
+	m.source_url = QStringLiteral("https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft");
+	m.notice = QStringLiteral(
+		"Multilingual phone recognizer by Meta AI (Facebook AI Research): wav2vec2 XLSR-53 fine-tuned on\n"
+		"Common Voice with phone transcriptions from espeak, released under the Apache License, Version 2.0.\n\n"
+		"This file is a modified version of the original model: its PyTorch weights were converted to the GGUF\n"
+		"format, stored as 16-bit floating-point numbers, by tools/convert_wav2vec2.py from Phonometrica's\n"
+		"source code (https://github.com/jeychenne/phonometrica). Phonometrica uses it for forced alignment.");
+	m.licence_resource = QStringLiteral(":/licenses/Apache-2.0.txt");
+	return m;
+}
 
 AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) :
 	QDialog(parent), m_annot(std::move(annot))
@@ -72,6 +109,7 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	else
 	{
 		m_annot_list = new QListWidget(this);
+		m_annot_list->setObjectName(QStringLiteral("checkList")); // bordered by the theme
 		m_annot_list->setMinimumHeight(120);
 		QStringList names;
 		for (auto &a : Project::get()->get_annotations())
@@ -87,7 +125,31 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 					if (!a->layer_has_instants(i) && !names.contains(qstr(a->get_layer_label(i))))
 						names << qstr(a->get_layer_label(i));
 		}
-		source_form->addRow(tr("Annotations:"), m_annot_list);
+		auto *annot_field = new QVBoxLayout;
+		annot_field->addWidget(m_annot_list);
+		auto *select_row = new QHBoxLayout;
+		auto *select_all = new QPushButton(tr("Select all"), this);
+		auto *select_none = new QPushButton(tr("Select none"), this);
+		auto *count_label = new QLabel(this);
+		Theme::setTone(count_label, TextTone::Hint);
+		select_row->addWidget(select_all);
+		select_row->addWidget(select_none);
+		select_row->addStretch();
+		select_row->addWidget(count_label);
+		annot_field->addLayout(select_row);
+		source_form->addRow(tr("Annotations:"), annot_field);
+
+		auto set_all = [this](Qt::CheckState state) {
+			for (int i = 0; i < m_annot_list->count(); i++)
+				m_annot_list->item(i)->setCheckState(state);
+		};
+		connect(select_all, &QPushButton::clicked, this, [set_all]() { set_all(Qt::Checked); });
+		connect(select_none, &QPushButton::clicked, this, [set_all]() { set_all(Qt::Unchecked); });
+		auto update_count = [this, count_label]() {
+			count_label->setText(tr("%1 of %2 selected").arg(selectedAnnotations().size()).arg(m_annot_list->count()));
+		};
+		connect(m_annot_list, &QListWidget::itemChanged, this, update_count);
+		update_count();
 
 		m_layer_name_combo = new QComboBox(this);
 		m_layer_name_combo->setEditable(true);
@@ -117,7 +179,8 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	m_dict_button = new QPushButton(tr("Browse..."), this);
 	dict_row->addWidget(m_dict_edit);
 	dict_row->addWidget(m_dict_button);
-	source_form->addRow(tr("Dictionary:"), dict_row);
+	auto *dict_field = new QVBoxLayout;
+	dict_field->addLayout(dict_row);
 	connect(m_dict_button, &QPushButton::clicked, this, &AlignDialog::onBrowseDictionary);
 
 	auto *dict_hint = new QLabel(
@@ -127,7 +190,10 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	dict_hint->setTextFormat(Qt::RichText);
 	dict_hint->setOpenExternalLinks(true);
 	dict_hint->setWordWrap(true);
-	source_form->addRow(QString(), dict_hint);
+	// In the same field as the dictionary: QFormLayout measures word-wrapped text in a row without a label at the wrong
+	// width, which leaves blank space around it.
+	dict_field->addWidget(dict_hint);
+	source_form->addRow(tr("Dictionary:"), dict_field);
 
 	m_user_dict_edit = new QLineEdit(settings.value("align/user_dictionary", defaultUserDictionary()).toString(), this);
 	m_user_dict_edit->setToolTip(tr("Pronunciations you enter for unknown words are saved here and used first"));
@@ -138,9 +204,27 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	auto *model_box = new QGroupBox(tr("Acoustic model"), this);
 	auto *model_form = new QFormLayout(model_box);
 	auto *model_row = new QHBoxLayout;
-	m_model_edit = new QLineEdit(settings.value("align/model_path").toString(), this);
+	auto model_path = settings.value("align/model_path").toString();
+	if (model_path.isEmpty() || !QFileInfo::exists(model_path))
+	{
+		// Nothing chosen yet, or the file was removed: use the downloaded model if there is one.
+		auto installed = ModelDownloadDialog::installedPath(alignmentModel());
+		if (!installed.isEmpty()) model_path = QDir::toNativeSeparators(installed);
+	}
+	m_model_edit = new QLineEdit(model_path, this);
 	m_model_edit->setPlaceholderText(tr("wav2vec2 phone recogniser in GGUF format"));
 	auto *model_button = new QPushButton(tr("Browse..."), this);
+	QPushButton *download_button = nullptr;
+	if (ForcedAligner::available())
+	{
+		download_button = new QPushButton(tr("Download..."), this);
+		if (alignModelUrl().isEmpty())
+		{
+			download_button->setEnabled(false);
+			download_button->setToolTip(tr("No download location is set in this version of Phonometrica"));
+		}
+		connect(download_button, &QPushButton::clicked, this, &AlignDialog::onDownloadModel);
+	}
 	auto *help = new QToolButton(this);
 	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help->setToolTip(tr("Help on forced alignment"));
@@ -148,9 +232,43 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech#align-transcription"), this); });
 	model_row->addWidget(m_model_edit);
 	model_row->addWidget(model_button);
+	if (download_button) model_row->addWidget(download_button);
 	model_row->addWidget(help);
-	model_form->addRow(tr("Model:"), model_row);
+	auto *model_field = new QVBoxLayout;
+	model_field->addLayout(model_row);
 	connect(model_button, &QPushButton::clicked, this, &AlignDialog::onBrowseModel);
+	if (download_button)
+	{
+		auto *model_hint = new QLabel(
+			tr("<small>Download... fetches Meta's multilingual phone recognizer "
+			   "<a href=\"https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft\">wav2vec2-xlsr-53-espeak-cv-ft</a>, "
+			   "converted for Phonometrica (%1, Apache 2.0 license, saved next to the model). "
+			   "It is stored in your user data folder and only needs to be downloaded once.</small>")
+				.arg(ModelDownloadDialog::formatSize(ALIGN_MODEL_SIZE)), this);
+		model_hint->setTextFormat(Qt::RichText);
+		model_hint->setOpenExternalLinks(true);
+		model_hint->setWordWrap(true);
+		// In the same field as the model: QFormLayout measures word-wrapped text in a row without a label at the wrong
+		// width, which leaves blank space around it.
+		model_field->addWidget(model_hint);
+	}
+	// Shown when the path does not lead to a file (e.g. the model was deleted).
+	auto *model_status = new QLabel(this);
+	model_status->setWordWrap(true);
+	Theme::setTone(model_status, TextTone::Error);
+	model_field->insertWidget(1, model_status); // right under the field, above the hint
+	auto update_status = [this, model_status, download_button]() {
+		auto path = m_model_edit->text().trimmed();
+		bool missing = !path.isEmpty() && !QFileInfo(path).isFile();
+		model_status->setVisible(missing);
+		if (missing)
+			model_status->setText(download_button && download_button->isEnabled()
+				? tr("This file does not exist. Click Download... to get the model again, or select another file.")
+				: tr("This file does not exist. Please select another file."));
+	};
+	connect(m_model_edit, &QLineEdit::textChanged, this, update_status);
+	update_status();
+	model_form->addRow(tr("Model:"), model_field);
 	layout->addWidget(model_box);
 
 	// --- Output ---
@@ -197,6 +315,10 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	layout->addWidget(buttons);
 
 	onInputChanged();
+
+	// Open at the preferred size. Word-wrapped text makes Qt open the dialog at its minimum height, which squeezes the
+	// rows of the Transcription box on top of each other.
+	resize(sizeHint().expandedTo(minimumSize()));
 }
 
 QString AlignDialog::defaultUserDictionary()
@@ -221,6 +343,15 @@ void AlignDialog::onBrowseModel()
 	if (!path.isEmpty()) m_model_edit->setText(path);
 }
 
+void AlignDialog::onDownloadModel()
+{
+	auto path = ModelDownloadDialog::download(this, alignmentModel());
+	if (path.isEmpty()) return;
+	m_model_edit->setText(QDir::toNativeSeparators(path));
+	// Remember it even if this dialog is cancelled.
+	QSettings().setValue("align/model_path", m_model_edit->text());
+}
+
 void AlignDialog::onBrowseDictionary()
 {
 	auto start = QFileInfo(m_dict_edit->text()).absolutePath();
@@ -231,9 +362,16 @@ void AlignDialog::onBrowseDictionary()
 
 void AlignDialog::accept()
 {
-	if (m_model_edit->text().trimmed().isEmpty() || !QFileInfo::exists(m_model_edit->text().trimmed()))
+	auto model = m_model_edit->text().trimmed();
+	if (model.isEmpty())
 	{
-		QMessageBox::warning(this, windowTitle(), tr("Please select an acoustic model file."));
+		QMessageBox::warning(this, windowTitle(), tr("Please select an acoustic model file, or click Download... to get one."));
+		return;
+	}
+	if (!QFileInfo(model).isFile())
+	{
+		QMessageBox::warning(this, windowTitle(), tr("The acoustic model file does not exist:\n%1\n\n"
+		                                             "Click Download... to get it again, or select another file.").arg(model));
 		return;
 	}
 	if (m_ortho_radio->isChecked() && !QFileInfo::exists(m_dict_edit->text().trimmed()))

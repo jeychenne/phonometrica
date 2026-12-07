@@ -64,6 +64,7 @@ public:
 private slots:
 
 	void onBrowseModel();
+	void onDownloadModel();
 	void onBrowseDictionary();
 	void onInputChanged();
 

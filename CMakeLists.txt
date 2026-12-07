@@ -505,6 +505,13 @@ if(WITH_GUI)
         qt6_add_resources(${PROJECT_NAME} "fonts" FILES ${PHON_FONT_FILES})
     endif()
 
+    # Licence texts written next to models downloaded by ModelDownloadDialog (the forced-alignment model, Apache 2.0;
+    # Whisper models, MIT), as :/licenses/<file>.
+    if(WITH_WHISPER)
+        qt6_add_resources(${PROJECT_NAME} "licenses" PREFIX "/licenses" BASE "dist/licenses"
+            FILES dist/licenses/Apache-2.0.txt dist/licenses/MIT-Whisper.txt)
+    endif()
+
     qt6_add_resources(${PROJECT_NAME} "std" FILES
         std/signal.phon
         std/initialize.phon
@@ -790,6 +797,15 @@ if(WITH_APPLICATION)
     target_include_directories(test_alignment PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(test_alignment PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME alignment COMMAND test_alignment)
+
+    # Model downloads (ModelDownloadDialog) against an HTTP server running in the test itself (see
+    # tools/test_model_download.cpp).
+    if(WITH_GUI)
+        add_executable(test_model_download tools/test_model_download.cpp)
+        target_link_libraries(test_model_download PRIVATE phon-gui Qt6::Widgets Qt6::Network)
+        add_test(NAME model_download COMMAND test_model_download)
+        set_tests_properties(model_download PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
 
     # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a
     # model and reference files, so it is built on demand and not run by ctest.

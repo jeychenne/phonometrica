@@ -93,6 +93,9 @@ public:
 	// thread. Callers routing to GUI widgets must marshal to the GUI thread themselves.
 	static void set_log_sink(LogSink sink);
 
+	// False when Phonometrica is built without whisper.cpp (WITH_WHISPER=OFF).
+	static bool available();
+
 	Transcriber();
 	~Transcriber();
 

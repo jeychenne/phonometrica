@@ -64,8 +64,12 @@
 - [ ] French translation of the interface (there are no Qt translation files yet).
 - [ ] Linux packages beyond `.deb`: AppImage or Flatpak (`dist/linux` already has the AppStream
   metainfo file).
-- [ ] Download Whisper models from inside the transcription dialog instead of linking to Hugging
-  Face. The model path is also stored in `QSettings` rather than in the application's own settings.
+- [ ] Whisper and alignment model paths are stored in `QSettings` rather than in the
+  application's own settings. (Models are downloaded from the dialogs with `ModelDownloadDialog`,
+  `phon/gui/model_download.*`.)
+- [ ] Publish the converted forced-alignment model as release `alignment-v1` of
+  github.com/jeychenne/models, asset `wav2vec2-xlsr-53-espeak-cv-ft-f16.gguf` (the URL in
+  `ALIGN_MODEL_URL`, `phon/gui/align_dialog.cpp`).
 - [ ] Expose the query thread settings in Preferences (currently only in the `query` settings
   category).
 - [ ] Split `phon/gui/analysis_view.cpp` (about 10,000 lines).

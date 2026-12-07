@@ -34,6 +34,8 @@
 #include <phon/application/transcriber.hpp>
 #include <phon/gui/pause_detection_widget.hpp>
 
+namespace phonometrica { struct DownloadableModel; }
+
 namespace phonometrica {
 
 class TranscribeDialog final : public QDialog
@@ -55,6 +57,8 @@ private slots:
 	void onBrowseModel();
 
 private:
+
+	void onDownloadModel(const DownloadableModel &model);
 
 	// Populated from the current project; index maps into m_sounds.
 	QComboBox *m_sound_combo;
