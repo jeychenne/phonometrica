@@ -156,9 +156,17 @@ How to use sound views
 Playing a sound
 ~~~~~~~~~~~~~~~
 
-To play a sound, you can use the play button |play|: if there is a selection in the current window, Phonometrica will only play this selection, otherwise it will play the 
-whole window. Once playing has started, a moving cursor will track the approximate time which is currently being played. The play button will turn into a pause button |pause|, 
-which allows you to pause (and then later resume) playing. You can also stop playing using the stop button |stop|.
+The quickest way to play a sound is the space bar: it plays the selection if there is one, otherwise the whole window.
+Press it again to pause, and once more to resume; ``Escape`` stops playing. You can also click the selection in the time axis, the strip with the times above the plots:
+when the mouse is over the selection, it darkens and shows a play button; click it to play the selection from its
+start, and click again to stop (as with the bar above the selection in Praat). Clicking the time axis outside the
+selection removes the selection.
+
+The play button |play| of the toolbar plays the whole window, and the play selection button |playsel| plays the
+selection. Once playing has started, a moving cursor will track the approximate time which is currently being played.
+The button will turn into a pause button |pause|, which allows you to pause (and then later resume) playing. When
+playing is paused, the space bar resumes it, unless the selection or the window has changed since, in which case it
+plays them from the start. You can also stop playing using the stop button |stop| or ``Escape``.
 
 
 .. _playback-speed:
@@ -425,6 +433,10 @@ References
     :width: 16px
 
 .. |play| image:: ../icons/play.svg
+    :height: 16px
+    :width: 16px
+
+.. |playsel| image:: ../icons/play-selection.svg
     :height: 16px
     :width: 16px
 

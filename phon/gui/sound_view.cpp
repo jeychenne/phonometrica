@@ -324,6 +324,8 @@ void SoundView::setupUi()
 
 	// Time axis: shows viewport boundaries and selection times.
 	m_time_axis = new TimeAxisWidget(m_model, this);
+	m_time_axis->setPlayable(hasSound());
+	connect(m_time_axis, &TimeAxisWidget::selectionBandClicked, this, &SoundView::onSelectionBandClicked);
 	plot_layout->addWidget(m_time_axis);
 	m_y_axis->setTimeAxis(m_time_axis);
 
@@ -2405,6 +2407,7 @@ void SoundView::onPlaySelection()
 		m_playback_timer->stop();
 		m_play_sel_action->setIcon(Theme::icon(PLAY_SEL_ICON));
 		m_play_sel_action->setToolTip(tr("Resume selection playback"));
+		updateSelectionPlayState();
 		return;
 	}
 
@@ -2415,6 +2418,7 @@ void SoundView::onPlaySelection()
 		m_playback_timer->start();
 		m_play_sel_action->setIcon(Theme::icon(PAUSE_SEL_ICON));
 		m_play_sel_action->setToolTip(tr("Pause selection playback"));
+		updateSelectionPlayState();
 		return;
 	}
 
@@ -2426,6 +2430,56 @@ void SoundView::onPlaySelection()
 		startPlayback(m_play_sel_action, m_model->selectionStart(), m_model->selectionEnd());
 	else if (m_model->hasPointSelection())
 		startPlayback(m_play_sel_action, m_model->selectionStart(), m_model->windowEnd());
+}
+
+void SoundView::onPlayKey()
+{
+	if (!m_sound || !m_player)
+		return;
+
+	if (m_was_playing && !m_player->paused())
+	{
+		// Pause, whichever button started it (the button's handler pauses and updates its icon).
+		if (m_active_play_action == m_play_action) onPlayWindow(); else onPlaySelection();
+		return;
+	}
+
+	bool span = m_model->hasSpanSelection();
+	QAction *source = span ? m_play_sel_action : m_play_action;
+	double from = span ? m_model->selectionStart() : m_model->windowStart();
+	double to = span ? m_model->selectionEnd() : m_model->windowEnd();
+
+	if (m_was_playing && m_active_play_action == source && from == m_play_from && to == m_play_to)
+	{
+		// Paused on what Space would play: resume.
+		if (source == m_play_action) onPlayWindow(); else onPlaySelection();
+		return;
+	}
+
+	if (m_was_playing)
+		stopPlayback();
+	startPlayback(source, from, to);
+}
+
+void SoundView::onSelectionBandClicked()
+{
+	if (!m_sound || !m_player || !m_model->hasSpanSelection())
+		return;
+
+	bool playing_selection = m_was_playing && m_active_play_action == m_play_sel_action && !m_player->paused();
+	if (m_was_playing)
+		stopPlayback();
+	if (!playing_selection)
+		startPlayback(m_play_sel_action, m_model->selectionStart(), m_model->selectionEnd());
+}
+
+void SoundView::updateSelectionPlayState()
+{
+	if (!m_time_axis)
+		return;
+	bool playing = m_was_playing && m_player && !m_player->paused() && m_active_play_action
+		&& m_active_play_action == m_play_sel_action;
+	m_time_axis->setPlayingSelection(playing);
 }
 
 void SoundView::updateSpeedControl()
@@ -2462,6 +2516,11 @@ void SoundView::onStop()
 	stopPlayback();
 }
 
+void SoundView::escape()
+{
+	stopPlayback();
+}
+
 void SoundView::startPlayback(QAction *source, double from, double to)
 {
 	if (!m_player)
@@ -2472,6 +2531,8 @@ void SoundView::startPlayback(QAction *source, double from, double to)
 		stopPlayback();
 
 	m_active_play_action = source;
+	m_play_from = from;
+	m_play_to = to;
 	m_player->play(from, to);
 
 	// If the output device could not be opened (e.g. Bluetooth headphones that
@@ -2502,6 +2563,7 @@ void SoundView::startPlayback(QAction *source, double from, double to)
 	}
 
 	m_playback_timer->start();
+	updateSelectionPlayState();
 }
 
 void SoundView::stopPlayback()
@@ -2531,6 +2593,7 @@ void SoundView::stopPlayback()
 
 	m_active_play_action = nullptr;
 	m_was_playing = false;
+	updateSelectionPlayState();
 }
 
 void SoundView::onPlaybackTick()
@@ -2554,7 +2617,7 @@ void SoundView::keyPressEvent(QKeyEvent *event)
 	switch (event->key())
 	{
 	case Qt::Key_Space:
-		onPlayWindow();
+		onPlayKey();
 		break;
 	case Qt::Key_Escape:
 		onStop();

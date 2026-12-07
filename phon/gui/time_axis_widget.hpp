@@ -17,7 +17,8 @@
  *                                                                                                                     *
  * Purpose: Widget to display time information between the toolbar and the plots in sound and annotation views.        *
  *          Shows the current viewport boundaries (left/right) and selection times in a contrasting colour.             *
- *          Clicking the widget clears the current selection.                                                           *
+ *          Clicking the widget clears the current selection, except over a time-span selection when a sound can be    *
+ *          played: the band is then a play button (darker on hover, with a play or stop icon), as in Praat.           *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -37,10 +38,26 @@ public:
 
 	TimeAxisWidget(TimeModel *model, QWidget *parent = nullptr);
 
+	// Whether the selection can be played. Without a sound, the selection band is not a play button.
+	void setPlayable(bool value);
+
+	// Whether the selection is being played: hovering the band then offers to stop it rather than to play it.
+	void setPlayingSelection(bool value);
+
+	// Whether the pointer is over the selection band and a click there plays (or stops) the selection.
+	bool isOverSelectionBand() const { return m_over_band; }
+
+signals:
+
+	// A left click on the selection band (when it is playable): play the selection, or stop playing it.
+	void selectionBandClicked();
+
 protected:
 
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void leaveEvent(QEvent *event) override;
 
 private slots:
 
@@ -54,7 +71,24 @@ private:
 
 	double timeToX(double t) const;
 
+	// Visible part of the time-span selection, or an empty rectangle if there is none in the window.
+	QRectF selectionBand() const;
+
+	// Whether a pointer at x is over a playable selection band.
+	bool bandContains(double x) const;
+
+	// Recompute whether the pointer is over the band (the pointer or the selection moved), and update the cursor and
+	// the tooltip accordingly.
+	void updateHover();
+
 	TimeModel *m_model;
+
+	// Pointer position while it is over the widget, or a negative value.
+	double m_pointer_x = -1;
+
+	bool m_over_band = false;
+	bool m_playable = false;
+	bool m_playing_selection = false;
 };
 
 } // namespace phonometrica

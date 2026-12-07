@@ -43,6 +43,12 @@ Release notes
   in the view, and smoothly with touchpads and smooth-scrolling wheels. Both Ctrl keys work, even with keyboard layouts
   that give the right Ctrl key another role (such as the Canadian multilingual layout); on macOS, use Cmd.
 - A middle click in an annotation layer zooms to the selection.
+- The space bar plays the selection, or the whole window if there is no selection (it used to play the window
+  only), and pauses or resumes playing when pressed again; ``Escape`` stops. In the time axis above the plots, the
+  selection darkens and shows a play button under the mouse: click it to play the selection, as with the bar above
+  the selection in Praat.
+- Fixed: ``Escape`` did not stop playback in sound and annotation views, and did nothing at all while the project
+  panel was shown (its search field claimed the key for the whole window).
 - Each annotation layer has its own menu, opened with the ``⋮`` button next to its name or with a right click on the
   name: **rename**, **duplicate**, **clear**, **move** (up, down or to a given position), **hide**, **show only this
   layer** and **remove**.

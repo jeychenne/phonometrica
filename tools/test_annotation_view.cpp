@@ -30,6 +30,10 @@
  * row open a menu that renames, duplicates, clears, moves, hides or removes that layer, whichever layer has the       *
  * focus, and that shows that layer alone or all the layers again.                                                     *
  *                                                                                                                     *
+ * Time axis (TimeAxisWidget): when a sound can be played, the selection band of the time axis is a play button: the   *
+ * pointer over it is noticed, and a click there asks to play the selection instead of clearing it. Anywhere else, or  *
+ * without a sound, a click clears the selection.                                                                      *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
  * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
  *                                                                                                                     *
@@ -54,6 +58,7 @@
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
+#include <phon/gui/time_axis_widget.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/gui/y_axis_widget.hpp>
 #include <phon/utils/file_system.hpp>
@@ -574,6 +579,60 @@ int main(int argc, char **argv)
 		view.undo();
 		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
 		      "removing a layer from its menu can be undone");
+	}
+
+	// ── Time axis: the selection band plays the selection ──────────────────────────────────────────────────────────
+
+	{
+		TimeModel model(10.0);
+		model.setViewport(0, 10);
+		TimeAxisWidget axis(&model);
+		axis.resize(1000, axis.height());
+		axis.show();
+		int clicks = 0;
+		QObject::connect(&axis, &TimeAxisWidget::selectionBandClicked, [&clicks]() { clicks++; });
+
+		auto move = [&axis](double x) {
+			QMouseEvent event(QEvent::MouseMove, QPointF(x, 10), axis.mapToGlobal(QPointF(x, 10)), Qt::NoButton,
+			                  Qt::NoButton, Qt::NoModifier);
+			QApplication::sendEvent(&axis, &event);
+		};
+		auto click = [&axis](double x) {
+			QMouseEvent event(QEvent::MouseButtonPress, QPointF(x, 10), axis.mapToGlobal(QPointF(x, 10)),
+			                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+			QApplication::sendEvent(&axis, &event);
+		};
+
+		model.setSelection(2.0, 4.0); // x = 200 to 400
+		axis.setPlayable(true);
+		move(300);
+		check(axis.isOverSelectionBand(), "time axis: the pointer over the selection is over its play button");
+		move(600);
+		check(!axis.isOverSelectionBand(), "time axis: the pointer outside the selection is not");
+		move(300);
+		model.setSelection(5.0, 6.0);
+		check(!axis.isOverSelectionBand(), "time axis: the band follows the selection under a still pointer");
+		model.setSelection(2.0, 4.0);
+		check(axis.isOverSelectionBand(), "time axis: ... and comes back under it");
+
+		click(300);
+		check(clicks == 1 && model.hasSpanSelection() && model.selectionStart() == 2.0,
+		      "time axis: a click on the selection plays it and keeps it");
+		click(600);
+		check(clicks == 1 && !model.hasSelection(), "time axis: a click outside the selection clears it");
+
+		model.setSelection(2.0, 4.0);
+		axis.setPlayable(false);
+		check(!axis.isOverSelectionBand(), "time axis: without a sound, the selection is not a play button");
+		click(300);
+		check(clicks == 1 && !model.hasSelection(), "time axis: ... and a click on it clears it");
+
+		axis.setPlayable(true);
+		model.setSelection(3.0, 3.0);
+		click(300);
+		check(clicks == 1 && !model.hasSelection(), "time axis: a click on a cursor (no time span) clears it");
+		axis.setPlayingSelection(true);
+		axis.grab(); // paints the hovered band and its icon
 	}
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────

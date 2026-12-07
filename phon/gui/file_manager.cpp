@@ -484,6 +484,9 @@ void FileManager::setupKeyboardShortcuts()
 
 	// Escape — clear search and return focus to tree
 	auto *escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_search);
+	// Only while the search field has the focus: in the window's default context, it would clash with the window's own
+	// Escape (MainWindow, which stops playback, closes search bars...) and neither would fire.
+	escapeShortcut->setContext(Qt::WidgetShortcut);
 	connect(escapeShortcut, &QShortcut::activated, [this]() {
 		if (!m_search->text().isEmpty())
 		{

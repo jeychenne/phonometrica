@@ -85,7 +85,9 @@ Sound and annotation views
    * - Shortcut
      - Action
    * - ``Space``
-     - Play the current selection (or the visible window if no selection)
+     - Play the current selection (or the visible window if no selection); pause or resume if playing
+   * - ``Click`` (on the selection, in the time axis)
+     - Play the selection, or stop it if it is playing
    * - ``Escape``
      - Stop playback
    * - ``Ctrl+[`` / ``Ctrl+]``

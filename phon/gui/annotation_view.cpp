@@ -177,6 +177,8 @@ void AnnotationView::escape()
 			return;
 		}
 	}
+
+	SoundView::escape();
 }
 
 

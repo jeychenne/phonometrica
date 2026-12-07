@@ -68,6 +68,9 @@ public:
 	String path() const override;
 	QString helpAnchor() const override { return QStringLiteral("sound"); }
 
+	// Escape (claimed by MainWindow for the whole window): stop playing.
+	void escape() override;
+
 	Handle<Sound> sound() const { return m_sound; }
 
 	// False for an annotation that is not bound to a sound file: the view then shows its layers only, over the time
@@ -205,6 +208,11 @@ private slots:
 	void onPlayWindow();
 	void onPlaySelection();
 	void onStop();
+	// Space bar: pause if something is playing, otherwise play the selection if there is a time span, or the visible
+	// window. A playback paused on that same span or window is resumed instead. (Escape stops.)
+	void onPlayKey();
+	// Click on the selection band of the time axis: play the selection from its start, or stop it if it is playing.
+	void onSelectionBandClicked();
 	void onPlaybackTick();
 
 	// Y-axis readout from child widgets
@@ -224,6 +232,8 @@ private:
 	void updateStatusText();
 	void startPlayback(QAction *source, double from, double to);
 	void stopPlayback();
+	// Tell the time axis whether the selection is being played (and not paused), for the icon on its selection band.
+	void updateSelectionPlayState();
 
 	Handle<Sound> m_sound;
 	TimeModel *m_model;
@@ -309,6 +319,8 @@ private:
 	QTimer *m_playback_timer = nullptr;
 	bool m_was_playing = false;
 	QAction *m_active_play_action = nullptr;
+	// Time range of the current (possibly paused) playback.
+	double m_play_from = 0, m_play_to = 0;
 
 	// Y-axis readout text from the widget under the cursor.
 	QString m_y_value_text;

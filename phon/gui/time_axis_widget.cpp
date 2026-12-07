@@ -34,6 +34,7 @@ TimeAxisWidget::TimeAxisWidget(TimeModel *model, QWidget *parent) :
 	QWidget(parent), m_model(model)
 {
 	setFixedHeight(26);
+	setMouseTracking(true);
 
 	connect(m_model, &TimeModel::viewportChanged, this, &TimeAxisWidget::onViewportChanged);
 	connect(m_model, &TimeModel::selectionChanged, this, &TimeAxisWidget::onSelectionChanged);
@@ -44,18 +45,36 @@ TimeAxisWidget::TimeAxisWidget(TimeModel *model, QWidget *parent) :
 	connect(m_model, &TimeModel::playbackCleared, this, qOverload<>(&QWidget::update));
 }
 
+void TimeAxisWidget::setPlayable(bool value)
+{
+	m_playable = value;
+	updateHover();
+}
+
+void TimeAxisWidget::setPlayingSelection(bool value)
+{
+	if (value == m_playing_selection)
+		return;
+	m_playing_selection = value;
+	updateHover();
+	update();
+}
+
 void TimeAxisWidget::onViewportChanged(double, double)
 {
+	updateHover();
 	update();
 }
 
 void TimeAxisWidget::onSelectionChanged(double, double)
 {
+	updateHover();
 	update();
 }
 
 void TimeAxisWidget::onSelectionCleared()
 {
+	updateHover();
 	update();
 }
 
@@ -74,6 +93,46 @@ double TimeAxisWidget::timeToX(double t) const
 	double dur = m_model->windowEnd() - m_model->windowStart();
 	if (dur <= 0) return 0;
 	return (t - m_model->windowStart()) * width() / dur;
+}
+
+QRectF TimeAxisWidget::selectionBand() const
+{
+	if (!m_model->hasSpanSelection() || m_model->windowDuration() <= 0)
+		return {};
+	double x1 = std::max(timeToX(m_model->selectionStart()), 0.0);
+	double x2 = std::min(timeToX(m_model->selectionEnd()), double(width()));
+	if (x2 <= x1)
+		return {};
+	return QRectF(x1, 0, x2 - x1, height() - 1);
+}
+
+bool TimeAxisWidget::bandContains(double x) const
+{
+	if (!m_playable || x < 0)
+		return false;
+	QRectF band = selectionBand();
+	// A pixel of slack on each side, so that a very short selection can still be clicked.
+	return !band.isEmpty() && x >= band.left() - 1 && x <= band.right() + 1;
+}
+
+void TimeAxisWidget::updateHover()
+{
+	bool over = bandContains(m_pointer_x);
+	if (over)
+	{
+		setCursor(Qt::PointingHandCursor);
+		setToolTip(m_playing_selection ? tr("Stop playing") : tr("Play selection (Space)"));
+	}
+	else if (m_over_band)
+	{
+		unsetCursor();
+		setToolTip(QString());
+	}
+	if (over != m_over_band)
+	{
+		m_over_band = over;
+		update();
+	}
 }
 
 void TimeAxisWidget::paintEvent(QPaintEvent *)
@@ -111,6 +170,13 @@ void TimeAxisWidget::paintEvent(QPaintEvent *)
 		{
 			double cx1 = std::max(x1, 0.0), cx2 = std::min(x2, double(w));
 			painter.fillRect(QRectF(cx1, 0, cx2 - cx1, h - 1), Theme::color(ThemeRole::AccentSoft));
+			if (m_over_band)
+			{
+				// Slightly darker under the pointer: the band is a play button.
+				QColor shade = Theme::color(ThemeRole::Accent);
+				shade.setAlphaF(0.22);
+				painter.fillRect(QRectF(cx1, 0, cx2 - cx1, h - 1), shade);
+			}
 			painter.setPen(QPen(Theme::color(ThemeRole::AccentLine), 1));
 			if (x1 >= 0) painter.drawLine(QPointF(x1, 0), QPointF(x1, h - 1));
 			if (x2 <= w) painter.drawLine(QPointF(x2, 0), QPointF(x2, h - 1));
@@ -156,6 +222,21 @@ void TimeAxisWidget::paintEvent(QPaintEvent *)
 		}
 	}
 
+	// A round accent button over the hovered selection band, like the Play button of the toolbar; only when the band
+	// is wide enough to hold it, otherwise the darker band alone shows that it can be clicked. It is drawn after the
+	// ticks, but tick labels keep clear of it.
+	QRectF button;
+	if (m_over_band)
+	{
+		QRectF band = selectionBand();
+		const double d = 18;
+		if (band.width() >= d + 4)
+		{
+			button = QRectF(band.center().x() - d / 2, (h - 1 - d) / 2.0, d, d);
+			used.append(button.toAlignedRect());
+		}
+	}
+
 	// ── Ticks ───────────────────────────────────────────────────────────────
 	// Step of 1, 2 or 5 × 10^k seconds, about 90 px apart.
 	double raw = dur * 90.0 / w;
@@ -193,6 +274,30 @@ void TimeAxisWidget::paintEvent(QPaintEvent *)
 		painter.drawText(r.left(), label_y, text);
 	}
 
+	// ── Play (or stop) button over the hovered selection band ──────────────
+	if (!button.isEmpty())
+	{
+		QPointF c = button.center();
+		painter.save();
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(Theme::color(ThemeRole::Accent));
+		painter.drawEllipse(button);
+		painter.setBrush(Theme::color(ThemeRole::OnAccent));
+		if (m_playing_selection)
+		{
+			painter.drawRoundedRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7, 7), 1, 1);
+		}
+		else
+		{
+			// The triangle's centroid sits a little right of the circle's centre, so that it looks centred.
+			QPolygonF tri;
+			tri << QPointF(c.x() - 3, c.y() - 4.5) << QPointF(c.x() + 5, c.y()) << QPointF(c.x() - 3, c.y() + 4.5);
+			painter.drawPolygon(tri);
+		}
+		painter.restore();
+	}
+
 	// ── Playback position: a small triangle pointing down ───────────────────
 	if (m_model->isPlaying())
 	{
@@ -209,9 +314,28 @@ void TimeAxisWidget::paintEvent(QPaintEvent *)
 	}
 }
 
-void TimeAxisWidget::mousePressEvent(QMouseEvent *)
+void TimeAxisWidget::mousePressEvent(QMouseEvent *event)
 {
+	if (event->button() == Qt::LeftButton && bandContains(event->position().x()))
+	{
+		emit selectionBandClicked();
+		return;
+	}
 	m_model->clearSelection();
+}
+
+void TimeAxisWidget::mouseMoveEvent(QMouseEvent *event)
+{
+	m_pointer_x = event->position().x();
+	updateHover();
+	QWidget::mouseMoveEvent(event);
+}
+
+void TimeAxisWidget::leaveEvent(QEvent *event)
+{
+	m_pointer_x = -1;
+	updateHover();
+	QWidget::leaveEvent(event);
 }
 
 } // namespace phonometrica
