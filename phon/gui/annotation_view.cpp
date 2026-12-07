@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
 #include <QMenu>
 #include <QToolButton>
@@ -528,8 +529,13 @@ void AnnotationView::renumberLayerWidgets()
 
 void AnnotationView::appendLayer(const Layer &layer)
 {
-	m_annot->append_layer(layer);
-	const intptr_t index = m_annot->layer_count() - 1;
+	insertLayer(m_annot->layer_count(), layer);
+}
+
+void AnnotationView::insertLayer(intptr_t index, const Layer &layer)
+{
+	index = std::clamp<intptr_t>(index, 0, m_annot->layer_count());
+	m_annot->insert_layer(index, layer);
 
 	auto *widget = createLayerWidget(index);
 	m_layer_layout->insertWidget(layerLayoutOffset() + (int)index, widget);
@@ -817,17 +823,19 @@ void AnnotationView::onClearLayer()
 		return;
 	}
 
-	m_annot->clear_layer(index);
-	// Find and repaint the widget.
-	for (auto *w : m_layers)
+	// Clearing goes through the same undoable command as filling, with empty labels.
+	const auto &events = m_annot->layers()[index].events;
+	Array<intptr_t> event_indices;
+	Array<String> texts;
+	for (intptr_t i = 0; i < events.size(); i++)
 	{
-		if (w->layerIndex() == index)
+		if (!events[i].text.empty())
 		{
-			w->update();
-			break;
+			event_indices.append(i);
+			texts.append(String());
 		}
 	}
-	onLayerModified();
+	fillLayer(index, event_indices, texts);
 }
 
 void AnnotationView::onShowHideLayers()

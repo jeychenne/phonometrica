@@ -709,6 +709,17 @@ void Annotation::append_layer(Layer layer)
 	m_modified = true;
 }
 
+void Annotation::insert_layer(intptr_t index, Layer layer)
+{
+	if (index >= m_layers.size()) {
+		m_layers.append(std::move(layer));
+	}
+	else {
+		m_layers.insert(index, std::move(layer));
+	}
+	m_modified = true;
+}
+
 String Annotation::get_layer_label(intptr_t index) const
 {
 	return m_layers.at(index).label;

@@ -100,9 +100,8 @@ private:
 	AnnotationView *m_view;
 	intptr_t m_index;
 
-	// Saved state for undo: the label and type of the removed layer.
-	String m_saved_name;
-	bool m_saved_has_instants = false;
+	// Saved state for undo: the removed layer, with its events.
+	Layer m_saved_layer;
 };
 
 
@@ -260,8 +259,8 @@ private:
 //  FillLayerCommand
 // ─────────────────────────────────────────────────
 
-// Set the text of many events of a layer at once (e.g. "Fill intervals from text"), as a
-// single undoable step.
+// Set the text of many events of a layer at once (e.g. "Fill intervals from text", or "Clear layer"
+// with empty texts), as a single undoable step.
 class FillLayerCommand : public Command
 {
 public:

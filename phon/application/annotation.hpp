@@ -128,6 +128,10 @@ public:
 	// transformed from existing sources. Marks the annotation as modified.
 	void append_layer(Layer layer);
 
+	// Insert a fully-constructed layer at `index` (at the end if the index is past it), e.g. to put back a
+	// layer that was removed. Marks the annotation as modified.
+	void insert_layer(intptr_t index, Layer layer);
+
 	bool layer_has_instants(intptr_t index) const;
 
 	String get_layer_label(intptr_t index) const;

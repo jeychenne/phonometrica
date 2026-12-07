@@ -45,11 +45,8 @@ void AddLayerCommand::undo()
 
 bool RemoveLayerCommand::execute()
 {
-	// Save the layer's metadata before removing it, so undo can recreate
-	// an (empty) layer with the same name and type.
-	auto annot = m_view->annotation();
-	m_saved_name = annot->get_layer_label(m_index);
-	m_saved_has_instants = annot->layer_has_instants(m_index);
+	// Keep the whole layer, so that undo can put it back with its events.
+	m_saved_layer = m_view->annotation()->layers()[m_index];
 
 	m_view->removeLayer(m_index);
 	return true;
@@ -57,9 +54,7 @@ bool RemoveLayerCommand::execute()
 
 void RemoveLayerCommand::undo()
 {
-	// Re-create the layer. Note: this creates an empty layer — event content
-	// is not preserved. This matches the wx version's behaviour.
-	m_view->addLayer(m_index, m_saved_name, m_saved_has_instants);
+	m_view->insertLayer(m_index, m_saved_layer);
 }
 
 

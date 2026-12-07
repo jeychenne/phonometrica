@@ -117,6 +117,9 @@ public:
 	// Append a fully built layer at the end of the annotation (used by AppendLayersCommand).
 	void appendLayer(const Layer &layer);
 
+	// Insert a fully built layer at `index` (0-based; used by RemoveLayerCommand to put a layer back).
+	void insertLayer(intptr_t index, const Layer &layer);
+
 	// Append layers as one undoable step.
 	void appendLayers(std::vector<Layer> layers);
 

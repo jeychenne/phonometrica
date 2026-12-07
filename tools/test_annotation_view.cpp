@@ -15,14 +15,19 @@
  *                                                                                                                     *
  * Created: 07/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: test of keyboard navigation between the events of a layer (LayerWidget, phon/gui/layer_widget.cpp). The    *
- * left and right arrow keys must visit every event of the layer once, in order, whatever the zoom level: adjacent     *
- * intervals share a boundary and the window's edges may fall exactly on one, which is where events used to be skipped *
- * or to be out of reach. The selection must also stay on the same event when the view is scrolled, and the Delete key *
- * must clear the label of the selected event and no other. Runs offscreen on a throwaway TextGrid.                    *
+ * Purpose: test of annotation views. Runs offscreen on a throwaway TextGrid.                                           *
  *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_layer_navigation [annotation]                                                 *
- * With an annotation file, its layers are walked as well (the file is only read).                                     *
+ * Keyboard navigation between the events of a layer (LayerWidget, phon/gui/layer_widget.cpp): the left and right      *
+ * arrow keys must visit every event of the layer once, in order, whatever the zoom level. Adjacent intervals share a  *
+ * boundary and the window's edges may fall exactly on one, which is where events used to be skipped or to be out of   *
+ * reach. The selection must also stay on the same event when the view is scrolled, and the Delete key must clear the  *
+ * label of the selected event and no other.                                                                           *
+ *                                                                                                                     *
+ * Undo (AnnotationView, phon/gui/annotation_commands.cpp): undoing the removal of a layer must bring the layer back   *
+ * with its events, and clearing a layer must be undoable.                                                             *
+ *                                                                                                                     *
+ * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
+ * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -36,6 +41,9 @@
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/gui/annotation_commands.hpp>
+#include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/utils/file_system.hpp>
@@ -149,6 +157,17 @@ static std::string walk(const Handle<Annotation> &annot, intptr_t layer_index, d
 	return std::string();
 }
 
+static bool same_layer(const Layer &a, const Layer &b)
+{
+	if (a.label != b.label || a.has_instants != b.has_instants || a.events.size() != b.events.size()) return false;
+	for (intptr_t i = 0; i < a.events.size(); i++) {
+		auto &x = a.events[i];
+		auto &y = b.events[i];
+		if (x.start != y.start || x.end != y.end || x.text != y.text) return false;
+	}
+	return true;
+}
+
 static void write_textgrid(const String &path)
 {
 	// Several boundaries fall on multiples of 10 s, so that the edges of a 10 s window land exactly on them, and the
@@ -193,6 +212,15 @@ int main(int argc, char **argv)
 	Runtime rt;
 	Project::preinitialize(rt);
 	Project::create(rt);
+
+	// The views read their preferences from the `phon.settings` script table, which the application fills from the
+	// user's profile. Seed an empty one instead, so that the test neither depends on that profile nor touches it.
+	{
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Settings::initialize(&rt, String(argv[0]));
 
 	String dir = filesystem::join(filesystem::temp_directory(), "phon_test_layer_navigation");
 	if (!filesystem::exists(dir)) {
@@ -266,6 +294,52 @@ int main(int argc, char **argv)
 		check(events[2].text.empty(), "Delete clears the label of the selected event");
 		check(events[0].text == "a" && events[1].text == "b" && events[4].text == "e", "Delete leaves the other labels alone");
 		check(f.edited == 2, "Delete reports the change for undo");
+	}
+
+	// ── Undo of layer removal and clearing ───────────────────────────────────────────────────────────────────────────
+
+	{
+		String undo_path = filesystem::join(dir, "undo.TextGrid");
+		write_textgrid(undo_path);
+		auto doc = Handle<Annotation>::make(nullptr, undo_path);
+		AnnotationView view(doc);
+		view.resize(1000, 600);
+
+		const Layer words = doc->layers()[0];
+		const Layer tones = doc->layers()[1];
+		check(words.events.size() == 11 && tones.events.size() == 7, "the annotation view opens both layers");
+
+		for (intptr_t index = 0; index < 2; index++)
+		{
+			const char *which = (index == 0) ? "first" : "last";
+			const Layer &other = (index == 0) ? tones : words;
+			view.submit(std::make_unique<RemoveLayerCommand>(&view, index));
+			check(doc->layer_count() == 1 && same_layer(doc->layers()[0], other),
+			      std::string("removing the ") + which + " layer leaves the other one");
+			view.undo();
+			check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
+			      std::string("undoing the removal of the ") + which + " layer restores it with its events");
+			check(view.findChildren<LayerWidget *>().size() == 2, "both layers are displayed again");
+			view.redo();
+			check(doc->layer_count() == 1 && same_layer(doc->layers()[0], other), "redo removes the layer again");
+			view.undo();
+			check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
+			      "a second undo restores it again");
+		}
+
+		// "Clear selected layer" acts on the focused layer.
+		for (auto *w : view.findChildren<LayerWidget *>()) {
+			if (w->layerIndex() == 0) w->setEventFocus(0.75);
+		}
+		check(QMetaObject::invokeMethod(&view, "onClearLayer", Qt::DirectConnection), "the clear layer action runs");
+		bool cleared = true;
+		for (auto &ev : doc->layers()[0].events) {
+			if (!ev.text.empty()) cleared = false;
+		}
+		check(cleared && doc->layers()[0].events.size() == 11, "clearing a layer empties its labels and keeps its events");
+		check(same_layer(doc->layers()[1], tones), "clearing a layer leaves the other layers alone");
+		view.undo();
+		check(same_layer(doc->layers()[0], words), "undoing the clearing of a layer restores its labels");
 	}
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────
