@@ -198,6 +198,9 @@ private slots:
 	void onGetMeanPitch();
 	void onGetIntensity();
 	void onGetMeanIntensity();
+	void onGetSpectralLevel();
+	void onGetH1H2();
+	void onGetMeanH1H2();
 	void onScalingChanged(QAction *action);
 	void onSelectionChanged(double t1, double t2);
 	void onSelectionCleared();

@@ -1,0 +1,86 @@
+# =====================================================================
+# test_spectral_measures.phon — script-level checks of the spectral
+# level and H1-H2 functions (get_spectral_level, get_h1h2,
+# get_h1h2_corrected, their get_mean_ variants and
+# get_harmonic_amplitudes).
+# =====================================================================
+# Run by tools/test_harmonics.cpp (ctest target "harmonics"), which
+# writes the synthetic sounds and injects them as globals before
+# running this file:
+#
+#   sine       1000 Hz sine (16 kHz) for 0.6 s, then silence; its
+#              level in the rectangular window [0.25, 0.35] is known
+#              in closed form: sine_level
+#   vowel      harmonic complex (f0 = 110 Hz) with a -12 dB/octave
+#              source, filtered by formants at 500/1500/2500/3500 Hz
+#   h1h2_raw   the H1-H2 of `vowel` (dB), from the amplitudes of its
+#              first two harmonics
+#   h1h2_src   the H1-H2 of the source before filtering (12.04 dB),
+#              which H1*-H2* should recover
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+print("==== spectral level ====")
+var rect = {"window_type": "rectangular", "preemphasis": 0}
+var level = get_spectral_level(sine, 1, 0.25, 0.35, 1000, rect)
+print("level at 1000 Hz = {level}, expected {sine_level}")
+assert(abs(level - sine_level) < 0.1, "level of a sine at its frequency")
+var level_point = get_spectral_level(sine, 1, 0.3, 1000, {"window_size": 0.1, "window_type": "rectangular", "preemphasis": 0})
+assert(abs(level_point - level) < 0.1, "point and window forms agree")
+var named = get_spectral_level(sine, 1, 0.25, 0.35, 1000, window_type = "rectangular", preemphasis = 0)
+assert(abs(named - level) < 1e-9, "named arguments are the options table")
+var off = get_spectral_level(sine, 1, 0.25, 0.35, 3000, {"window_type": "hann", "preemphasis": 0})
+assert(off < level - 60, "a Hann window has no energy far from the sine")
+var default_level = get_spectral_level(sine, 1, 0.3, 1000)
+assert(default_level == default_level, "default settings give a number")
+var caught = false
+try
+    get_spectral_level(sine, 1, 0.3, 1000, {"window_typ": "hann"})
+catch e
+    caught = true
+end
+assert(caught, "unknown option key is an error")
+caught = false
+try
+    get_spectral_level(sine, 1, 0.3, 9000)
+catch e
+    caught = true
+end
+assert(caught, "frequency above Nyquist is an error")
+
+print("==== H1-H2 ====")
+var raw = get_h1h2(vowel, 1, 0.5)
+print("H1-H2 = {raw}, expected {h1h2_raw}")
+assert(abs(raw - h1h2_raw) < 0.3, "raw H1-H2 matches the synthetic amplitudes")
+var corrected = get_h1h2_corrected(vowel, 1, 0.5)
+print("H1*-H2* = {corrected}, expected {h1h2_src}")
+assert(abs(corrected - h1h2_src) < 0.5, "corrected H1*-H2* recovers the source")
+assert(abs(corrected - h1h2_src) < abs(raw - h1h2_src), "the correction moves towards the source")
+var h = get_harmonic_amplitudes(vowel, 1, 0.5)
+assert(abs(h["f0"] - 110) < 2, "f0 from the pitch tracker")
+assert(abs(h["h1_frequency"] - 110) < 2, "H1 found at f0")
+assert(abs(h["h2_frequency"] - 220) < 2, "H2 found at 2 f0")
+assert(abs(h["h1"] - h["h2"] - raw) < 1e-9, "h1h2 is h1 - h2")
+assert(abs(h["h1h2_corrected"] - corrected) < 1e-9, "table and function agree")
+assert(abs(h["f1"] - 500) < 50, "F1 from the formant tracker")
+var three = get_h1h2(vowel, 1, 0.5, periods = 3)
+assert(abs(three - h1h2_raw) < 0.5, "a 3-period window gives the same H1-H2")
+assert(h["voiced_frames"] == 1, "one frame at a time point")
+var mean_raw = get_mean_h1h2(vowel, 1, 0.3, 0.7)
+assert(abs(mean_raw - h1h2_raw) < 0.3, "mean raw H1-H2")
+var mean_corrected = get_mean_h1h2_corrected(vowel, 1, 0.3, 0.7, {"time_step": 0.05})
+assert(abs(mean_corrected - h1h2_src) < 0.5, "mean corrected H1*-H2*")
+var mh = get_mean_harmonic_amplitudes(vowel, 1, 0.3, 0.7, {"time_step": 0.05})
+assert(mh["voiced_frames"] == 7, "frames every 50 ms from 0.3 to 0.7 s, but not the two whose window crosses an edge")
+var unvoiced = get_h1h2(sine, 1, 0.85)
+assert(unvoiced != unvoiced, "NaN in silence (no f0)")
+caught = false
+try
+    get_h1h2(vowel, 1, 0.5, {"time_step": 0.01})
+catch e
+    caught = true
+end
+assert(caught, "time_step is only accepted by the mean functions")
+
+print("ALL OK")

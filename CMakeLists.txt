@@ -828,6 +828,13 @@ if(WITH_APPLICATION)
     target_link_libraries(test_time_stretch PRIVATE phon-app phon_engine)
     add_test(NAME time_stretch COMMAND test_time_stretch)
 
+    # Headless test of the spectral level and H1-H2 measurements, kernel, Sound methods and script functions (see
+    # tools/test_harmonics.cpp and test/sound/test_spectral_measures.phon).
+    add_executable(test_harmonics tools/test_harmonics.cpp)
+    target_link_libraries(test_harmonics PRIVATE phon-app phon_engine)
+    target_compile_definitions(test_harmonics PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME harmonics COMMAND test_harmonics)
+
     # Headless test of the script editor's symbol index (see tools/test_script_index.cpp). The indexer only needs
     # the engine's parser, so its source is compiled in directly rather than linking the whole GUI library.
     add_executable(test_script_index tools/test_script_index.cpp phon/gui/script_index.cpp)

@@ -37,6 +37,7 @@
 #include <phon/utils/signal.hpp>
 #include <phon/analysis/signal_processing.hpp>
 #include <phon/analysis/voice_quality.hpp>
+#include <phon/analysis/harmonics.hpp>
 
 
 namespace phonometrica {
@@ -105,6 +106,9 @@ public:
     // callers and for symmetry with extract_sound_slice/concatenate_sounds.
     void convert(const String &path, int sample_rate, Format fmt);
 
+    // F0 (Hz) at `time`, from a 50 ms stretch of signal centred on it, or 0 if the sound is unvoiced there. Between two
+    // frames of the contour the value is interpolated, but never towards an unvoiced frame: as in Praat, the result is
+    // unvoiced if the nearer frame is, and the nearer frame's value if only the farther one is.
     double get_pitch(int channel, speech::PitchTracker method, double time, double min_pitch, double max_pitch, double threshold,
                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
                      bool use_gaussian = false);
@@ -149,6 +153,52 @@ public:
 	// Samples outside the file are taken as silence.
 	std::vector<std::vector<std::pair<double,double>>>
 	get_formant_frames(int channel, const std::vector<double> &times, double ceiling, double window_size, int lpc_order);
+
+	// Window function from its name, as in the spectrogram settings ("Gaussian", "Hann", "Hamming", "Blackman",
+	// "Bartlett", "Kaiser", "Rectangular"). Case-insensitive; throws on an unknown name.
+	static speech::WindowType get_window_type(const String &name);
+
+	// Spectral level (dB) at `frequency` Hz of the frame [t1, t2], clipped to the file: the frame is pre-emphasised
+	// from `preemphasis` Hz (0 = none), windowed with `window_type` over its whole length, and its power spectral
+	// density is evaluated exactly at `frequency` (see speech::spectral_density_db). This is the analysis of the FFT
+	// spectrum view, so the value lies on the curve it draws.
+	double get_spectral_level(int channel, double t1, double t2, double frequency, speech::WindowType window_type,
+	                          double preemphasis);
+
+	// The window type and pre-emphasis of the spectrogram settings, which the FFT spectrum view also uses.
+	static void default_spectral_level_settings(speech::WindowType &window_type, double &preemphasis);
+
+	// Parameters of the H1-H2 measurements: the pitch tracker gives f0, the formant tracker F1 and F2 (with their
+	// bandwidths) for the correction, and H1 and H2 are measured in a Hann window of `periods` pitch periods.
+	struct HarmonicSettings
+	{
+		speech::PitchTracker pitch_method = speech::PitchTracker::Praat;
+		double min_pitch = 75;
+		double max_pitch = 600;
+		double voicing_threshold = 0.45;
+		double max_formant = 5500;       // the formant tracker's ceiling (Hz), its "max_frequency" setting
+		double formant_window = 0.025;   // the formant tracker's window size (s)
+		int lpc_order = 10;
+		double periods = 4;              // length of the analysis window, in pitch periods
+		double time_step = 0.01;         // spacing of the frames averaged by get_mean_harmonics (s)
+	};
+
+	// Settings of the pitch and formant trackers (time_step is the pitch tracker's).
+	static HarmonicSettings default_harmonic_settings();
+
+	// H1, H2 and H1-H2, raw and corrected for F1 and F2 (H1*, H2*, H1*-H2*), at `time`. Everything is NaN if the
+	// frame is unvoiced, and the corrected values are NaN if the formants cannot be measured. Throws if the analysis
+	// window does not fit in the file.
+	speech::HarmonicAmplitudes get_harmonics(int channel, double time, const HarmonicSettings &settings);
+
+	// The raw part of get_harmonics (f0, H1, H2, H1-H2), without the formant correction.
+	speech::HarmonicAmplitudes get_raw_harmonics(int channel, double time, const HarmonicSettings &settings);
+
+	// Mean of get_harmonics over frames every settings.time_step seconds from t1 to t2, keeping only the voiced frames
+	// whose analysis window lies inside [t1, t2] (if none does, the midpoint of the interval is measured). The
+	// formants of all the frames are measured in one pass (get_formant_frames), which is much faster than frame by
+	// frame. Reads no settings, so it can run on several threads at once.
+	speech::HarmonicAmplitudes get_mean_harmonics(int channel, double t1, double t2, const HarmonicSettings &settings);
 
 	// Compute the full voice-quality battery (jitter, shimmer, HNR, pulse
 	// summary) over the half-open time interval [t1, t2). When channel == 0,

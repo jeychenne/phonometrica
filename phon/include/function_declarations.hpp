@@ -652,6 +652,36 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean intensity (dB) between `t1` and `t2`, averaged in energy as in Praat, with the minimum pitch of the intensity settings.\002",
 		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns the mean intensity (dB) between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"min_pitch\" (Hz), \"time_step\" (s; 0 = 0.8 / min_pitch). Unspecified keys fall back to the intensity settings.\001"
 	}},
+	{ "get_spectral_level",  {
+		"get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number)\nReturns the spectral level (dB) at `frequency` (Hz) in a 25 ms window centred on `time`, on the scale of the FFT spectrum view, with the window type and pre-emphasis of the spectrogram settings.\002",
+		"get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number, options as Table)\nReturns the spectral level (dB) at `frequency` (Hz) around `time`. Options keys (any subset, named-argument syntax supported): \"window_size\" (s, default 0.025), \"window_type\", \"preemphasis\" (Hz, 0 = none). Unspecified keys fall back to the spectrogram settings.\001\002",
+		"get_spectral_level(sound as Sound, channel as Integer, t1 as Number, t2 as Number, frequency as Number)\nReturns the spectral level (dB) at `frequency` (Hz) of the window [t1, t2].\001\002",
+		"get_spectral_level(sound as Sound, channel as Integer, t1 as Number, t2 as Number, frequency as Number, options as Table)\nReturns the spectral level (dB) at `frequency` (Hz) of the window [t1, t2]. Options keys: \"window_type\", \"preemphasis\" (Hz, 0 = none).\001"
+	}},
+	{ "get_h1h2",  {
+		"get_h1h2(sound as Sound, channel as Integer, time as Number)\nReturns H1-H2 (dB), the difference between the amplitudes of the first two harmonics at `time` (NaN if unvoiced), using the pitch and formant settings.\002",
+		"get_h1h2(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns H1-H2 (dB), the difference between the amplitudes of the first two harmonics at `time` (NaN if unvoiced). Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4). Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
+	{ "get_mean_h1h2",  {
+		"get_mean_h1h2(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean H1-H2 (dB) over the voiced frames between `t1` and `t2`, using the pitch and formant settings.\002",
+		"get_mean_h1h2(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns the mean H1-H2 (dB) over the voiced frames between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4), \"time_step\". Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
+	{ "get_h1h2_corrected",  {
+		"get_h1h2_corrected(sound as Sound, channel as Integer, time as Number)\nReturns H1*-H2* (dB) at `time`: H1-H2 corrected for the boost of F1 and F2 (Iseli & Alwan 2004), NaN if unvoiced or if the formants cannot be measured, using the pitch and formant settings.\002",
+		"get_h1h2_corrected(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns H1*-H2* (dB) at `time`: H1-H2 corrected for the boost of F1 and F2 (Iseli & Alwan 2004), NaN if unvoiced or if the formants cannot be measured. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4). Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
+	{ "get_mean_h1h2_corrected",  {
+		"get_mean_h1h2_corrected(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean H1*-H2* (dB) over the voiced frames between `t1` and `t2`, using the pitch and formant settings.\002",
+		"get_mean_h1h2_corrected(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns the mean H1*-H2* (dB) over the voiced frames between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4), \"time_step\". Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
+	{ "get_harmonic_amplitudes",  {
+		"get_harmonic_amplitudes(sound as Sound, channel as Integer, time as Number)\nReturns a Table with f0, h1, h2, h1h2, h1_frequency, h2_frequency, f1, b1, f2, b2, h1_corrected, h2_corrected, h1h2_corrected and voiced_frames at `time`, using the pitch and formant settings.\002",
+		"get_harmonic_amplitudes(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns a Table with f0, h1, h2, h1h2, h1_frequency, h2_frequency, f1, b1, f2, b2, h1_corrected, h2_corrected, h1h2_corrected and voiced_frames at `time`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4). Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
+	{ "get_mean_harmonic_amplitudes",  {
+		"get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with the same keys as get_harmonic_amplitudes, each averaged over the voiced frames between `t1` and `t2`, using the pitch and formant settings.\002",
+		"get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns a Table with the same keys as get_harmonic_amplitudes, each averaged over the voiced frames between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4), \"time_step\". Unspecified keys fall back to the pitch and formant settings.\001"
+	}},
 	{ "extract_sound_slice",  {
 		"extract_sound_slice(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`."
 	}},

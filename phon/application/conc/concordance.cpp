@@ -115,6 +115,8 @@ Concordance::Concordance(const Concordance &other) :
 	m_vq_shimmer_apq5       = other.m_vq_shimmer_apq5;
 	m_vq_shimmer_apq11      = other.m_vq_shimmer_apq11;
 	m_vq_hnr                = other.m_vq_hnr;
+	m_vq_h1h2               = other.m_vq_h1h2;
+	m_vq_h1h2_corrected     = other.m_vq_h1h2_corrected;
 
 	m_has_duration = other.m_has_duration;
 	m_duration_in_ms = other.m_duration_in_ms;
@@ -251,7 +253,7 @@ void Concordance::set_voice_quality_meta(bool num_pulses, bool voicing, bool mea
                                           bool jitter_rap, bool jitter_ppq5, bool jitter_ddp,
                                           bool shimmer_local, bool shimmer_local_db,
                                           bool shimmer_apq3, bool shimmer_apq5, bool shimmer_apq11,
-                                          bool hnr)
+                                          bool hnr, bool h1h2, bool h1h2_corrected)
 {
 	m_is_voice_quality      = true;
 	m_vq_num_pulses         = num_pulses;
@@ -269,6 +271,8 @@ void Concordance::set_voice_quality_meta(bool num_pulses, bool voicing, bool mea
 	m_vq_shimmer_apq5       = shimmer_apq5;
 	m_vq_shimmer_apq11      = shimmer_apq11;
 	m_vq_hnr                = hnr;
+	m_vq_h1h2               = h1h2;
+	m_vq_h1h2_corrected     = h1h2_corrected;
 }
 
 int Concordance::stored_fields_per_point() const
@@ -299,6 +303,8 @@ int Concordance::stored_fields_per_point() const
 		if (m_vq_shimmer_apq5)     ++n;
 		if (m_vq_shimmer_apq11)    ++n;
 		if (m_vq_hnr)              ++n;
+		if (m_vq_h1h2)             ++n;
+		if (m_vq_h1h2_corrected)   ++n;
 		return (n > 0) ? n : 1;
 	}
 	return m_nformant + (m_has_bandwidth ? m_nformant : 0);
@@ -397,6 +403,8 @@ void Concordance::rebuild_extra_headers()
 			if (m_vq_shimmer_apq5)     headers.append("APQ5(%)");
 			if (m_vq_shimmer_apq11)    headers.append("APQ11(%)");
 			if (m_vq_hnr)              headers.append("HNR(dB)");
+			if (m_vq_h1h2)             headers.append("H1-H2(dB)");
+			if (m_vq_h1h2_corrected)   headers.append("H1*-H2*(dB)");
 		};
 
 		emit_vq_group(m_base_headers);
@@ -1128,6 +1136,8 @@ String Concordance::format_measurement(double val, int within_group) const
 		if (m_vq_shimmer_apq5)     { if (wg++ == within_group) return fmt_field(3, false); }
 		if (m_vq_shimmer_apq11)    { if (wg++ == within_group) return fmt_field(3, false); }
 		if (m_vq_hnr)              { if (wg++ == within_group) return fmt_field(2, false); }
+		if (m_vq_h1h2)             { if (wg++ == within_group) return fmt_field(2, false); }
+		if (m_vq_h1h2_corrected)   { if (wg++ == within_group) return fmt_field(2, false); }
 		// Fallback (should not happen): default formatting
 		return String::format("%.3f", val);
 	}
@@ -1821,6 +1831,8 @@ void Concordance::load()
 	m_vq_shimmer_apq5       = false;
 	m_vq_shimmer_apq11      = false;
 	m_vq_hnr                = false;
+	m_vq_h1h2               = false;
+	m_vq_h1h2_corrected     = false;
 	m_has_duration = false;
 	m_duration_in_ms = false;
 	m_highlight_targets = true;
@@ -1987,6 +1999,8 @@ void Concordance::load()
 				else if (child.name() == str("HasShimmerApq5"))    m_vq_shimmer_apq5      = child.text().as_bool(false);
 				else if (child.name() == str("HasShimmerApq11"))   m_vq_shimmer_apq11     = child.text().as_bool(false);
 				else if (child.name() == str("HasHnr"))            m_vq_hnr               = child.text().as_bool(false);
+				else if (child.name() == str("HasH1H2"))           m_vq_h1h2              = child.text().as_bool(false);
+				else if (child.name() == str("HasH1H2Corrected"))  m_vq_h1h2_corrected    = child.text().as_bool(false);
 			}
 		}
 		else if (node.name() == str("ColumnAliases"))
@@ -2539,6 +2553,8 @@ void Concordance::write()
 		emit_flag("HasShimmerApq5",    m_vq_shimmer_apq5);
 		emit_flag("HasShimmerApq11",   m_vq_shimmer_apq11);
 		emit_flag("HasHnr",            m_vq_hnr);
+		emit_flag("HasH1H2",           m_vq_h1h2);
+		emit_flag("HasH1H2Corrected",  m_vq_h1h2_corrected);
 	}
 
 	// ── Measurement metadata for wide/long toggle ─────────────────────────
@@ -3029,7 +3045,7 @@ void Concordance::copy_metadata_to(Concordance &target) const
 			m_vq_jitter_rap, m_vq_jitter_ppq5, m_vq_jitter_ddp,
 			m_vq_shimmer_local, m_vq_shimmer_local_db,
 			m_vq_shimmer_apq3, m_vq_shimmer_apq5, m_vq_shimmer_apq11,
-			m_vq_hnr);
+			m_vq_hnr, m_vq_h1h2, m_vq_h1h2_corrected);
 	}
 	if (is_step_series()) {
 		target.set_measurement_step(m_measurement_step);

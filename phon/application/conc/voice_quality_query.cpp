@@ -31,10 +31,19 @@ namespace phonometrica {
 VoiceQualityQuery::VoiceQualityQuery(Directory *parent, String path) :
 		Query(parent, String())
 {
+	reset_formant_parameters();
 	m_path = std::move(path);
 	if (!m_path.empty()) {
 		load();
 	}
+}
+
+void VoiceQualityQuery::reset_formant_parameters()
+{
+	auto defaults = Sound::default_harmonic_settings();
+	m_max_formant = defaults.max_formant;
+	m_formant_window = defaults.formant_window;
+	m_lpc_order = defaults.lpc_order;
 }
 
 int VoiceQualityQuery::feature_count() const
@@ -55,6 +64,8 @@ int VoiceQualityQuery::feature_count() const
 	if (m_out_shimmer_apq5)      ++n;
 	if (m_out_shimmer_apq11)     ++n;
 	if (m_out_hnr)               ++n;
+	if (m_out_h1h2)              ++n;
+	if (m_out_h1h2_corrected)    ++n;
 	// Fallback: if the user somehow disabled everything, still produce
 	// a "Pulses" column so the concordance isn't degenerate.
 	return (n > 0) ? n : 1;
@@ -78,6 +89,8 @@ Array<String> VoiceQualityQuery::build_headers() const
 	if (m_out_shimmer_apq5)      headers.append("APQ5(%)");
 	if (m_out_shimmer_apq11)     headers.append("APQ11(%)");
 	if (m_out_hnr)               headers.append("HNR(dB)");
+	if (m_out_h1h2)              headers.append("H1-H2(dB)");
+	if (m_out_h1h2_corrected)    headers.append("H1*-H2*(dB)");
 	if (headers.empty())         headers.append("Pulses");
 
 	// Trailing per-match parameter columns when override is active.
@@ -109,6 +122,9 @@ void VoiceQualityQuery::clear()
 	m_out_shimmer_apq5     = false;
 	m_out_shimmer_apq11    = false;
 	m_out_hnr              = true;
+	m_out_h1h2             = false;
+	m_out_h1h2_corrected   = false;
+	reset_formant_parameters();
 	m_instant_target_count.store(0, std::memory_order_relaxed);
 	m_override_category.clear();
 	m_override_levels.clear();
@@ -188,7 +204,7 @@ Handle<Concordance> VoiceQualityQuery::execute()
 		m_out_jitter_rap, m_out_jitter_ppq5, m_out_jitter_ddp,
 		m_out_shimmer_local, m_out_shimmer_local_db,
 		m_out_shimmer_apq3, m_out_shimmer_apq5, m_out_shimmer_apq11,
-		m_out_hnr);
+		m_out_hnr, m_out_h1h2, m_out_h1h2_corrected);
 
 	// Per-match F0-range columns when override is active. Storage flag tracks
 	// whether the data is in match.measurements (set once at execute time);
@@ -261,13 +277,46 @@ void VoiceQualityQuery::measure_match(QueryMatch &match) const
 		}
 	}
 
+	// The voice report is only computed if one of its fields is wanted: H1-H2 does not need it.
+	const bool want_report = m_out_num_pulses || m_out_voicing || m_out_mean_period || m_out_mean_f0 ||
+	                         m_out_jitter_local || m_out_jitter_local_abs || m_out_jitter_rap || m_out_jitter_ppq5 ||
+	                         m_out_jitter_ddp || m_out_shimmer_local || m_out_shimmer_local_db || m_out_shimmer_apq3 ||
+	                         m_out_shimmer_apq5 || m_out_shimmer_apq11 || m_out_hnr ||
+	                         !(m_out_h1h2 || m_out_h1h2_corrected); // the "Pulses" fallback
 	speech::VoiceReport r;
-	try {
-		r = sound->compute_voice_report(channel(), t1, t2, local_f0_min, local_f0_max);
+	if (want_report)
+	{
+		try {
+			r = sound->compute_voice_report(channel(), t1, t2, local_f0_min, local_f0_max);
+		}
+		catch (...) {
+			// Leave the NaN-filled vector as-is, but still write trailing slots below
+			// so the per-match columns reflect what range *would* have been applied.
+		}
 	}
-	catch (...) {
-		// Leave the NaN-filled vector as-is, but still write trailing slots below
-		// so the per-match columns reflect what range *would* have been applied.
+
+	// H1-H2, averaged over the voiced frames of the interval, with the pitch tracker bounded by the same F0 range.
+	// Every parameter is either stored in the query or fixed (Praat's tracker and voicing threshold, as for the voice
+	// report): this runs on worker threads, which must not read the settings, since that copies script tables whose
+	// reference counts are not atomic (it corrupted memory and crashed parallel queries).
+	speech::HarmonicAmplitudes harmonics;
+	if (m_out_h1h2 || m_out_h1h2_corrected)
+	{
+		Sound::HarmonicSettings settings;
+		settings.pitch_method = speech::PitchTracker::Praat;
+		settings.min_pitch = local_f0_min;
+		settings.max_pitch = local_f0_max;
+		settings.voicing_threshold = 0.45;
+		settings.max_formant = m_max_formant;
+		settings.formant_window = m_formant_window;
+		settings.lpc_order = m_lpc_order;
+		settings.time_step = 0.01;
+		try {
+			harmonics = sound->get_mean_harmonics(channel(), t1, t2, settings);
+		}
+		catch (...) {
+			// Left undefined, like the voice report.
+		}
 	}
 
 	// Store the same scaled values the GUI "Voice report" displays, so CSV
@@ -289,6 +338,8 @@ void VoiceQualityQuery::measure_match(QueryMatch &match) const
 	if (m_out_shimmer_apq5)      match.measurements[idx++] = r.shimmer_apq5   * 100.0;
 	if (m_out_shimmer_apq11)     match.measurements[idx++] = r.shimmer_apq11  * 100.0;
 	if (m_out_hnr)               match.measurements[idx++] = r.hnr;                           // dB
+	if (m_out_h1h2)              match.measurements[idx++] = harmonics.h1h2;                  // dB
+	if (m_out_h1h2_corrected)    match.measurements[idx++] = harmonics.h1h2_corrected;        // dB
 
 	// Trailing per-match parameter columns when override is active. We jump to
 	// feature_count() rather than relying on idx, because if all features were
@@ -332,6 +383,11 @@ Handle<Query> VoiceQualityQuery::copy() const
 	c->m_out_shimmer_apq5      = m_out_shimmer_apq5;
 	c->m_out_shimmer_apq11     = m_out_shimmer_apq11;
 	c->m_out_hnr               = m_out_hnr;
+	c->m_out_h1h2              = m_out_h1h2;
+	c->m_out_h1h2_corrected    = m_out_h1h2_corrected;
+	c->m_max_formant           = m_max_formant;
+	c->m_formant_window        = m_formant_window;
+	c->m_lpc_order             = m_lpc_order;
 
 	c->m_override_category     = m_override_category;
 	c->m_override_levels       = m_override_levels;
@@ -407,6 +463,11 @@ void VoiceQualityQuery::load()
 				else if (child.name() == str("OutputShimmerApq5"))    m_out_shimmer_apq5     = child.text().as_bool(false);
 				else if (child.name() == str("OutputShimmerApq11"))   m_out_shimmer_apq11    = child.text().as_bool(false);
 				else if (child.name() == str("OutputHnr"))            m_out_hnr              = child.text().as_bool(true);
+				else if (child.name() == str("OutputH1H2"))           m_out_h1h2             = child.text().as_bool(false);
+				else if (child.name() == str("OutputH1H2Corrected"))  m_out_h1h2_corrected   = child.text().as_bool(false);
+				else if (child.name() == str("MaxFormant"))           m_max_formant          = child.text().as_double(m_max_formant);
+				else if (child.name() == str("FormantWindow"))        m_formant_window       = child.text().as_double(m_formant_window);
+				else if (child.name() == str("LpcOrder"))             m_lpc_order            = child.text().as_int(m_lpc_order);
 			}
 		}
 		else if (node.name() == str("ParameterOverride"))
@@ -514,6 +575,11 @@ void VoiceQualityQuery::write()
 	add_data_node(vq_node, "OutputShimmerApq5",    String::convert(m_out_shimmer_apq5));
 	add_data_node(vq_node, "OutputShimmerApq11",   String::convert(m_out_shimmer_apq11));
 	add_data_node(vq_node, "OutputHnr",            String::convert(m_out_hnr));
+	add_data_node(vq_node, "OutputH1H2",           String::convert(m_out_h1h2));
+	add_data_node(vq_node, "OutputH1H2Corrected",  String::convert(m_out_h1h2_corrected));
+	add_data_node(vq_node, "MaxFormant",           String::format("%.1f", m_max_formant));
+	add_data_node(vq_node, "FormantWindow",        String::format("%.4f", m_formant_window));
+	add_data_node(vq_node, "LpcOrder",             String::format("%d", m_lpc_order));
 
 	// Per-file F0-range override
 	if (override_enabled())

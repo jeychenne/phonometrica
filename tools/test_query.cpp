@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <any>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <cstdint>
 #include <atomic>
 #include <cstdio>
@@ -885,6 +887,9 @@ int main(int argc, char **argv)
 		            [] { return Handle<SpectralMomentsQuery>::make(nullptr, String()); }, nothing);
 		check_query("voice quality",
 		            [] { return Handle<VoiceQualityQuery>::make(nullptr, String()); }, nothing);
+		check_query("voice quality + H1-H2",
+		            [] { return Handle<VoiceQualityQuery>::make(nullptr, String()); },
+		            [](auto &q) { q->set_output_h1h2(true); q->set_output_h1h2_corrected(true); });
 		check_query("formant", [] { return Handle<FormantQuery>::make(nullptr, String()); }, nothing);
 
 		// Per-property parameter override: every worker looks the annotation's "Speaker" value up
@@ -1136,6 +1141,173 @@ int main(int argc, char **argv)
 			}
 		}
 		check(edges_ok, "pitch at the very start and end of a file stays in range");
+	}
+
+	// ── Sound::get_pitch at the edges of voicing ─────────────────────────────────────
+
+	{
+		// A 200 Hz voice for 0.5 s, then silence. Around the offset, the frames of the contour go from voiced to
+		// unvoiced (0), and interpolating between the two gave any value between 0 and 200 Hz. As in Praat, a value is
+		// now either unvoiced (0) or the nearer voiced frame's: never something in between.
+		const int rate = 16000;
+		String offset_path = filesystem::join(dir, "offset.wav");
+		{
+			std::vector<double> samples(rate, 0.0);
+			for (size_t i = 0; i < samples.size() / 2; i++)
+			{
+				double t = double(i) / rate, s = 0;
+				for (int k = 1; k <= 5; k++) s += std::sin(2 * M_PI * k * 200.0 * t) / k;
+				samples[i] = s / 2.2;
+			}
+			write_wav(offset_path, samples, rate);
+		}
+		auto snd = Handle<Sound>::make(nullptr, offset_path);
+		snd->open();
+
+		int voiced = 0, unvoiced = 0, in_between = 0;
+		double worst = 0;
+		for (int k = 0; k <= 200; k++)
+		{
+			double t = 0.4 + 0.001 * k;
+			double v = snd->get_pitch(1, speech::PitchTracker::Praat, t, 75, 600, 0.45, 0.35, 0.14, 0.03, 0.01, false);
+			if (v == 0) {
+				unvoiced++;
+			}
+			else if (std::abs(v - 200) < 10) {
+				voiced++;
+			}
+			else {
+				in_between++;
+				worst = std::max(worst, std::abs(v - 200));
+			}
+		}
+		std::printf("   around the offset: %d voiced, %d unvoiced, %d in between (worst %.1f Hz off)\n", voiced,
+		            unvoiced, in_between, worst);
+		check(voiced > 0 && unvoiced > 0, "pitch around the end of voicing is voiced, then unvoiced");
+		check(in_between == 0, "pitch is never interpolated towards an unvoiced frame");
+	}
+
+	// ── H1-H2 in voice quality queries ───────────────────────────────────────────────
+
+	{
+		// A steady 150 Hz voice whose harmonics have amplitudes 1/k: H1-H2 = 20 log10(2) = 6.02 dB. Targets are the
+		// three "cat" intervals, from 0.3 to 0.6 s.
+		Settings::set_value("query", "parallel", Variant::make(false));
+		const int rate = 16000;
+		String steady_path = filesystem::join(dir, "steady150.wav");
+		{
+			std::vector<double> samples(rate, 0.0);
+			for (size_t i = 0; i < samples.size(); i++)
+			{
+				double t = double(i) / rate, s = 0;
+				for (int k = 1; k <= 8; k++) s += std::sin(2 * M_PI * k * 150.0 * t + 0.3 * k) / k;
+				samples[i] = s / 3.0;
+			}
+			write_wav(steady_path, samples, rate);
+		}
+		String grid_path = filesystem::join(dir, "steady150.TextGrid");
+		write_textgrid(grid_path, {"x", "x", "x", "cat", "cat", "cat", "x", "x", "x", "x"});
+		auto annot = Handle<Annotation>::make(nullptr, grid_path);
+		annot->set_sound(Handle<Sound>::make(nullptr, steady_path), false);
+		Array<Handle<Annotation>> annotations;
+		annotations.append(annot);
+
+		auto query = Handle<VoiceQualityQuery>::make(nullptr, String());
+		check(!query->output_h1h2() && !query->output_h1h2_corrected(), "voice quality: H1-H2 is off by default");
+		query->add_constraint(make_constraint("cat"), false);
+		query->set_selection(annotations);
+		query->set_output_h1h2(true);
+		query->set_output_h1h2_corrected(true);
+		auto conc = query->execute();
+
+		intptr_t raw_col = conc->find_column(String("H1-H2(dB)"));
+		intptr_t corr_col = conc->find_column(String("H1*-H2*(dB)"));
+		check(raw_col >= 0 && corr_col >= 0, "voice quality: H1-H2 and H1*-H2* columns");
+		check(conc->row_count() == 3, "voice quality: three targets measured");
+		bool raw_ok = raw_col >= 0 && conc->row_count() == 3;
+		for (intptr_t i = 0; raw_ok && i < conc->row_count(); i++)
+		{
+			double v = conc->get_number(i, raw_col);
+			std::printf("   H1-H2 of target %d: %.3f dB (expected 6.021)\n", int(i + 1), v);
+			if (!(std::abs(v - 20 * std::log10(2.0)) < 0.3)) raw_ok = false;
+		}
+		check(raw_ok, "voice quality: H1-H2 of a 1/k harmonic series is 6.02 dB");
+		check(raw_col >= 0 && conc->get_unit(raw_col) == String("dB"), "voice quality: H1-H2 is in dB");
+
+		// H1-H2 alone, measured in parallel over many matches. The workers must not read the settings (they share the
+		// script tables of the settings, whose reference counts are not atomic): this used to corrupt memory and hang or
+		// crash. Parallel and serial runs must agree.
+		{
+			Array<Handle<Annotation>> many;
+			std::vector<std::string> labels(10, "cat");
+			for (int i = 0; i < 24; i++)
+			{
+				String path = filesystem::join(dir, String::format("steady150_%d.TextGrid", i));
+				write_textgrid(path, labels);
+				auto a = Handle<Annotation>::make(nullptr, path);
+				a->set_sound(Handle<Sound>::make(nullptr, steady_path), false);
+				many.append(a);
+			}
+			auto run = [&](bool parallel) {
+				Settings::set_value("query", "parallel", Variant::make(parallel));
+				auto q = Handle<VoiceQualityQuery>::make(nullptr, String());
+				q->add_constraint(make_constraint("cat"), false);
+				q->set_selection(many);
+				for (auto set : { &VoiceQualityQuery::set_output_num_pulses, &VoiceQualityQuery::set_output_voicing,
+				                  &VoiceQualityQuery::set_output_mean_f0, &VoiceQualityQuery::set_output_jitter_local,
+				                  &VoiceQualityQuery::set_output_shimmer_local, &VoiceQualityQuery::set_output_hnr }) {
+					(q.get()->*set)(false);
+				}
+				q->set_output_h1h2(true);
+				q->set_output_h1h2_corrected(true);
+				auto c = q->execute();
+				std::vector<double> values;
+				for (intptr_t i = 0; i < c->row_count(); i++)
+					for (intptr_t j : { c->find_column(String("H1-H2(dB)")), c->find_column(String("H1*-H2*(dB)")) })
+						values.push_back(j >= 0 ? c->get_number(i, j) : -1);
+				return values;
+			};
+			auto serial = run(false);
+			check(serial.size() == 480, "voice quality: H1-H2 only, 240 matches measured");
+			bool same = true;
+			for (int attempt = 0; attempt < 3; attempt++) {
+				auto parallel = run(true);
+				if (parallel.size() != serial.size()) { same = false; continue; }
+				for (size_t k = 0; k < serial.size(); k++) {
+					double a = serial[k], b = parallel[k];
+					if (!(a == b || (std::isnan(a) && std::isnan(b)))) same = false;
+				}
+			}
+			check(same, "voice quality: H1-H2 only, parallel matches serial");
+			Settings::set_value("query", "parallel", Variant::make(false));
+		}
+
+		// The query keeps its choices and formant parameters when saved and loaded, and so does its concordance.
+		query->set_max_formant(5000);
+		query->set_lpc_order(12);
+		query->set_formant_window(0.03);
+		String query_path = filesystem::join(dir, "h1h2.phon-query");
+		auto saved = handle_cast<VoiceQualityQuery>(query->copy());
+		saved->set_selection(Array<Handle<Annotation>>()); // the annotation is not in a project, so it cannot be saved
+		saved->set_path(query_path, false);
+		saved->save();
+		auto loaded = Handle<VoiceQualityQuery>::make(nullptr, query_path);
+		check(loaded->output_h1h2() && loaded->output_h1h2_corrected(), "voice quality: H1-H2 choices are saved");
+		check(loaded->max_formant() == 5000 && loaded->lpc_order() == 12 && std::abs(loaded->formant_window() - 0.03) < 1e-9,
+		      "voice quality: formant parameters are saved");
+
+		String conc_path = filesystem::join(dir, "h1h2.phon-conc");
+		conc->set_path(conc_path, false);
+		conc->save();
+		// (Reading it back needs its annotation in a project, so the file itself is checked.)
+		std::string xml;
+		{
+			std::ifstream in(conc_path.data());
+			xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		}
+		check(xml.find("<HasH1H2>true</HasH1H2>") != std::string::npos &&
+		      xml.find("<HasH1H2Corrected>true</HasH1H2Corrected>") != std::string::npos,
+		      "voice quality: a saved concordance records its H1-H2 columns");
 	}
 
 	std::printf("\n%s\n", g_failures == 0 ? "ALL OK" : "FAILURES");

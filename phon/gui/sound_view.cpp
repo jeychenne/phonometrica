@@ -712,6 +712,8 @@ void SoundView::createToolBar()
 		this, [this]() { onViewSpectralSlice(SpectrumDisplayMode::Both); });
 	connect(addMeasure(tr("Get spectral moments"), QKeySequence()), &QAction::triggered, this,
 		[this]() { onViewSpectralMoments(); });
+	connect(addMeasure(tr("Get spectral level..."), QKeySequence()), &QAction::triggered, this,
+		&SoundView::onGetSpectralLevel);
 
 	measure_menu->addSeparator();
 	connect(addMeasure(tr("Get formants"), QKeySequence(Qt::Key_F6)), &QAction::triggered,
@@ -732,6 +734,10 @@ void SoundView::createToolBar()
 		this, &SoundView::onGetMeanIntensity);
 
 	measure_menu->addSeparator();
+	connect(addMeasure(tr("Get H1–H2"), QKeySequence()), &QAction::triggered,
+		this, &SoundView::onGetH1H2);
+	connect(addMeasure(tr("Get mean H1–H2"), QKeySequence()), &QAction::triggered,
+		this, &SoundView::onGetMeanH1H2);
 	connect(addMeasure(tr("Get voice report"), QKeySequence(Qt::Key_F9)), &QAction::triggered,
 		this, &SoundView::onVoiceReport);
 
@@ -2107,6 +2113,242 @@ void SoundView::onGetMeanIntensity()
 	}
 	catch (std::exception &e)
 	{
+		writeError(this, QString::fromUtf8(e.what()));
+	}
+}
+
+// ─────────────────────────────────────────────────
+//  Measurements: spectral level
+// ─────────────────────────────────────────────────
+
+void SoundView::onGetSpectralLevel()
+{
+	if (!m_sound)
+		return;
+
+	if (!m_model->hasSelection())
+	{
+		QMessageBox::warning(this, tr("Cannot measure spectral level"),
+			tr("First select a point or a portion of the signal."));
+		return;
+	}
+
+	// The last values entered, for the next measurement.
+	static double last_frequency = 1000.0;
+	static double last_duration = 0.025;
+
+	const bool span = m_model->hasSpanSelection();
+	const double cursor = m_model->selectionStart();
+
+	QDialog dlg(this);
+	dlg.setWindowTitle(tr("Spectral level"));
+	dlg.setMinimumWidth(300);
+	auto *layout = new QVBoxLayout(&dlg);
+	layout->addWidget(new QLabel(tr("Frequency (Hz):")));
+	auto *freq_edit = new QLineEdit(QString::number(last_frequency), &dlg);
+	layout->addWidget(freq_edit);
+	QLineEdit *dur_edit = nullptr;
+	if (!span)
+	{
+		layout->addWidget(new QLabel(tr("Window duration (seconds), centered at %1 s:").arg(cursor, 0, 'f', 4)));
+		dur_edit = new QLineEdit(QString::number(last_duration, 'f', 4), &dlg);
+		layout->addWidget(dur_edit);
+	}
+	layout->addStretch();
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+	layout->addWidget(buttons);
+	connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+	connect(freq_edit, &QLineEdit::returnPressed, &dlg, &QDialog::accept);
+	if (dur_edit)
+		connect(dur_edit, &QLineEdit::returnPressed, &dlg, &QDialog::accept);
+
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	bool ok;
+	double frequency = freq_edit->text().toDouble(&ok);
+	if (!ok || frequency < 0 || frequency > m_sound->sample_rate() / 2.0)
+	{
+		QMessageBox::critical(this, tr("Spectral level"),
+			tr("Invalid frequency: it must lie between 0 and %1 Hz.").arg(m_sound->sample_rate() / 2.0));
+		return;
+	}
+	last_frequency = frequency;
+
+	double t1, t2;
+	if (span)
+	{
+		t1 = m_model->selectionStart();
+		t2 = m_model->selectionEnd();
+	}
+	else
+	{
+		double dur = dur_edit->text().toDouble(&ok);
+		if (!ok || dur <= 0)
+		{
+			QMessageBox::critical(this, tr("Spectral level"), tr("Invalid window duration."));
+			return;
+		}
+		last_duration = dur;
+		t1 = cursor - dur / 2;
+		t2 = cursor + dur / 2;
+	}
+
+	// The analysis of the FFT spectrum view: window type and pre-emphasis from the spectrogram settings.
+	speech::WindowType window_type;
+	double preemphasis;
+	Sound::default_spectral_level_settings(window_type, preemphasis);
+
+	try
+	{
+		QString heading = span
+			? tr("Spectral level at %1 Hz (%2–%3 s)").arg(frequency, 0, 'f', hzDecimals())
+				.arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4)
+			: tr("Spectral level at %1 Hz (%2 s, window %3 s)").arg(frequency, 0, 'f', hzDecimals())
+				.arg(cursor, 0, 'f', 4).arg(t2 - t1, 0, 'f', 4);
+		QString body;
+
+		for (int ch : m_visible_channels)
+		{
+			double dB = m_sound->get_spectral_level(ch, t1, t2, frequency, window_type, preemphasis);
+			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
+
+			if (m_sound->is_mono())
+				body += value;
+			else
+				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+		}
+
+		writeToOutput(heading, body);
+	}
+	catch (std::exception &e)
+	{
+		writeError(this, QString::fromUtf8(e.what()));
+	}
+}
+
+
+// ─────────────────────────────────────────────────
+//  Measurements: H1–H2
+// ─────────────────────────────────────────────────
+
+// The lines of an H1–H2 report, each preceded by `indent`. `mean` adds the number of voiced frames.
+static QString formatHarmonics(const speech::HarmonicAmplitudes &h, const QString &indent, bool mean)
+{
+	auto dB = [](double x) {
+		return std::isfinite(x) ? QObject::tr("%1 dB").arg(x, 0, 'f', 2) : QObject::tr("undefined");
+	};
+	auto hz = [](double x) {
+		return std::isfinite(x) ? QObject::tr("%1 Hz").arg(x, 0, 'f', hzDecimals()) : QObject::tr("undefined");
+	};
+
+	if (!std::isfinite(h.h1h2))
+		return indent + (mean ? QObject::tr("H1–H2 = undefined (no voiced frame)\n")
+		                      : QObject::tr("H1–H2 = undefined (unvoiced)\n"));
+
+	QString body;
+	body += indent + QObject::tr("H1–H2   = %1\n").arg(dB(h.h1h2));
+	if (std::isfinite(h.h1h2_corrected))
+		body += indent + QObject::tr("H1*–H2* = %1\n").arg(dB(h.h1h2_corrected));
+	else
+		body += indent + QObject::tr("H1*–H2* = undefined (formants not measured)\n");
+	body += indent + QObject::tr("  F0 = %1").arg(hz(h.f0));
+	if (mean)
+		body += QObject::tr(" (%n voiced frame(s))", nullptr, int(h.voiced_frames));
+	body += QStringLiteral("\n");
+	body += indent + QObject::tr("  H1 = %1 (at %2), H2 = %3 (at %4)\n")
+		.arg(dB(h.h1), hz(h.h1_frequency), dB(h.h2), hz(h.h2_frequency));
+	if (std::isfinite(h.h1h2_corrected))
+	{
+		body += indent + QObject::tr("  H1* = %1, H2* = %2\n").arg(dB(h.h1_corrected), dB(h.h2_corrected));
+		body += indent + QObject::tr("  F1 = %1 (bandwidth %2), F2 = %3 (bandwidth %4)\n")
+			.arg(hz(h.f1), hz(h.b1), hz(h.f2), hz(h.b2));
+	}
+
+	return body;
+}
+
+void SoundView::onGetH1H2()
+{
+	if (!m_sound)
+		return;
+
+	if (!m_model->hasSelection())
+	{
+		QMessageBox::warning(this, tr("Cannot measure H1–H2"),
+			tr("First select a point or a portion of the signal."));
+		return;
+	}
+
+	double t;
+	if (m_model->hasSpanSelection())
+		t = (m_model->selectionStart() + m_model->selectionEnd()) / 2.0;
+	else
+		t = m_model->selectionStart();
+
+	try
+	{
+		auto settings = Sound::default_harmonic_settings();
+		QString heading = tr("H1–H2 at %1 s").arg(t, 0, 'f', 4);
+		QString body;
+		const bool mono = m_sound->is_mono();
+
+		for (int ch : m_visible_channels)
+		{
+			auto h = m_sound->get_harmonics(ch, t, settings);
+			if (!mono)
+				body += tr("Channel %1:\n").arg(ch);
+			body += formatHarmonics(h, mono ? QString() : QStringLiteral("  "), false);
+		}
+
+		writeToOutput(heading, body);
+	}
+	catch (std::exception &e)
+	{
+		writeError(this, QString::fromUtf8(e.what()));
+	}
+}
+
+void SoundView::onGetMeanH1H2()
+{
+	if (!m_sound)
+		return;
+
+	double t1, t2;
+	if (m_model->hasSpanSelection())
+	{
+		t1 = m_model->selectionStart();
+		t2 = m_model->selectionEnd();
+	}
+	else
+	{
+		t1 = m_model->windowStart();
+		t2 = m_model->windowEnd();
+	}
+
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	try
+	{
+		auto settings = Sound::default_harmonic_settings();
+		QString heading = tr("Mean H1–H2 (%1–%2 s)").arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4);
+		QString body;
+		const bool mono = m_sound->is_mono();
+
+		for (int ch : m_visible_channels)
+		{
+			auto h = m_sound->get_mean_harmonics(ch, t1, t2, settings);
+			if (!mono)
+				body += tr("Channel %1:\n").arg(ch);
+			body += formatHarmonics(h, mono ? QString() : QStringLiteral("  "), true);
+		}
+
+		QApplication::restoreOverrideCursor();
+		writeToOutput(heading, body);
+	}
+	catch (std::exception &e)
+	{
+		QApplication::restoreOverrideCursor();
 		writeError(this, QString::fromUtf8(e.what()));
 	}
 }

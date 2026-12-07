@@ -284,7 +284,7 @@ public:
 	                            bool jitter_rap, bool jitter_ppq5, bool jitter_ddp,
 	                            bool shimmer_local, bool shimmer_local_db,
 	                            bool shimmer_apq3, bool shimmer_apq5, bool shimmer_apq11,
-	                            bool hnr);
+	                            bool hnr, bool h1h2 = false, bool h1h2_corrected = false);
 
 	// ── Duration metadata ───────────────────────────────────────────────
 
@@ -689,6 +689,8 @@ protected:
 	bool m_vq_shimmer_apq5     = false;   // APQ5 (%)
 	bool m_vq_shimmer_apq11    = false;   // APQ11 (%)
 	bool m_vq_hnr              = false;   // HNR (dB)
+	bool m_vq_h1h2             = false;   // H1-H2 (dB)
+	bool m_vq_h1h2_corrected   = false;   // H1*-H2* (dB)
 
 	// ── Duration metadata ───────────────────────────────────────────────
 

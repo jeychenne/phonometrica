@@ -15,9 +15,10 @@
  *                                                                                                                     *
  * Created: 17/05/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Dialog for voice quality queries. Adds an F0 range and a 14-feature checkbox grid (with "select all" /     *
- *          "select essentials" presets) on top of the standard text query infrastructure. Voice quality is always     *
- *          measured over the whole interval — there is no measurement-location panel.                                  *
+ * Purpose: Dialog for voice quality queries. Adds an F0 range and a 17-feature checkbox grid (with "select all",      *
+ *          "select none" and "select essentials" presets, and the formant analysis used to correct H1*-H2*) on top of *
+ *          the query infrastructure. Voice quality is always measured over the whole interval — there is no           *
+ *          measurement-location panel.                                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -62,6 +63,7 @@ private slots:
 	void onSave();
 	void onSaveAs();
 	void onSelectAll();
+	void onSelectNone();
 	void onSelectDefault();
 
 private:
@@ -142,6 +144,14 @@ private:
 	QCheckBox *m_shimmer_apq5_check     = nullptr;
 	QCheckBox *m_shimmer_apq11_check    = nullptr;
 	QCheckBox *m_hnr_check              = nullptr;
+	QCheckBox *m_h1h2_check             = nullptr;
+	QCheckBox *m_h1h2_corrected_check   = nullptr;
+
+	// Formant analysis for H1*-H2*, enabled when H1*-H2* is checked.
+	QWidget   *m_formant_row            = nullptr;
+	QLineEdit *m_max_formant_edit       = nullptr;
+	QSpinBox  *m_lpc_order_spin         = nullptr;
+	QLineEdit *m_formant_window_edit    = nullptr;
 
 	QListWidget *m_file_list = nullptr;
 	Array<PropertyWidget*> m_properties;

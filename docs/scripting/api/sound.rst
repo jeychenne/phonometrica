@@ -158,9 +158,14 @@ Supported keys (keys you do not supply fall back to your intensity settings):
 
 .. function:: get_pitch(sound as Sound, channel as Integer, time as Number [, options as Table])
 
-Returns the F0 value (in Hz) at the given time on the specified channel, or ``undefined`` if the
-sound is unvoiced at that time. When the ``options`` table is omitted, all tracker settings come
-from your current pitch-tracking preferences.
+Returns the F0 value (in Hz) at the given time on the specified channel, or 0 if the sound is
+unvoiced at that time. When the ``options`` table is omitted, all tracker settings come from your
+current pitch-tracking preferences.
+
+The pitch tracker analyses 50 ms of signal around ``time`` and the value is interpolated between the
+two nearest frames of its contour. As in Praat, it is never interpolated towards an unvoiced frame:
+the result is 0 if the nearer frame is unvoiced, and the nearer frame's value if only the other one
+is, so that values at the edges of voiced stretches are not dragged towards 0.
 
 The ``options`` table can be written as a literal (``{ "min_pitch": 80, "max_pitch": 400 }``) or
 built up with the :ref:`named-argument syntax <named_arguments>`
@@ -314,6 +319,98 @@ compares unequal to itself.
 
 ------------
 
+.. function:: get_h1h2(sound as Sound, channel as Integer, time as Number [, options as Table])
+
+Returns H1–H2, in dB: the difference between the amplitudes of the first two harmonics at ``time``, a common correlate
+of phonation type (breathier voices have a stronger first harmonic) [HAN1997]_. Returns NaN (``undefined``) if the
+sound is unvoiced at that time. An error is raised if the analysis window (a few pitch periods centred on ``time``) does
+not fit in the file.
+
+f0 comes from the pitch tracker (with the pitch settings, unless ``options`` overrides them), and H1 and H2 are the
+highest points of the spectrum within 10 % of f0 and of 2 × f0. The spectrum is taken in a Hann window lasting
+``periods`` pitch periods (4 by default), without pre-emphasis. The values are raw: they include the boost of the vocal
+tract's resonances, which depends on the vowel. Use :func:`get_h1h2_corrected` to compare vowels.
+
+When the ``options`` table is omitted, every parameter comes from your pitch and formant settings. As for
+:func:`get_pitch`, ``options`` can be written as a literal (``{ "min_pitch": 100, "periods": 3 }``) or with the
+:ref:`named-argument syntax <named_arguments>` (``min_pitch = 100, periods = 3``). Unknown keys raise an error.
+
+Supported keys:
+
+* ``method``, ``min_pitch``, ``max_pitch``, ``threshold``: the pitch tracker, as for :func:`get_pitch`.
+* ``nyquist``, ``window_size``, ``lpc_order``: the formant tracker, as for :func:`get_formants` (used by the corrected
+  measures only).
+* ``periods`` (number): length of the analysis window, in pitch periods (at least 2; default 4).
+
+Example::
+
+   var snd = get_sounds()[1]
+   var h = get_h1h2(snd, 1, 0.5)
+   if h == h then
+       print("H1-H2 = {h} dB")
+   end
+
+------------
+
+.. function:: get_h1h2_corrected(sound as Sound, channel as Integer, time as Number [, options as Table])
+
+Returns H1*–H2*, in dB: H1–H2 corrected for the boost of the first two formants, which makes values comparable across
+vowels. Each harmonic's amplitude is lowered by the gain of F1 and F2 at its frequency, using the formula of Iseli &
+Alwan [ISE2004]_ [ISE2007]_ (as in VoiceSauce [SHU2011]_): each formant is a digital resonator with unit gain at 0 Hz,
+whose frequency and bandwidth are measured by the formant tracker at ``time``. Returns NaN if the sound is unvoiced or
+if the formants cannot be measured. ``options`` are those of :func:`get_h1h2`.
+
+The correction is only as good as the formants it is given: check that F1 and F2 are right (for instance with
+:func:`get_harmonic_amplitudes`, which reports them) before relying on corrected values, especially for high voices,
+where the formant tracker may mistake a harmonic for F1.
+
+------------
+
+.. function:: get_mean_h1h2(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+              get_mean_h1h2_corrected(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Return the mean H1–H2 or H1*–H2* (dB) between ``t1`` and ``t2``: the measurement is taken every ``time_step`` seconds
+from ``t1`` to ``t2``, and averaged over the voiced frames whose analysis window lies entirely inside ``[t1, t2]``, so
+that what surrounds the interval (such as the consonants around a vowel) does not count. If the interval is too short
+to hold a single window, it is measured at its midpoint. Returns NaN if no frame is voiced. ``options`` are those of
+:func:`get_h1h2`, plus ``time_step`` (number, in seconds), which defaults to the time step of the pitch settings.
+
+------------
+
+.. function:: get_harmonic_amplitudes(sound as Sound, channel as Integer, time as Number [, options as Table])
+              get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Return all the values behind H1–H2 as a ``Table``, at a time point or averaged over an interval (each field over the
+frames where it is defined). ``options`` are those of :func:`get_h1h2` (and of :func:`get_mean_h1h2` for the mean).
+Undefined values are NaN.
+
+============================  =====================================================================================
+Field                         Description
+============================  =====================================================================================
+``f0``                        Fundamental frequency from the pitch tracker, in hertz.
+``h1``, ``h2``                Amplitudes of the first two harmonics, in dB relative to a sine of amplitude 1 (a
+                              component ``a · sin(2πft)`` measures ``20 · log10(a)``).
+``h1h2``                      ``h1 − h2``, as returned by :func:`get_h1h2`.
+``h1_frequency``              Frequency of the peak found near f0, in hertz.
+``h2_frequency``              Frequency of the peak found near 2 × f0, in hertz.
+``f1``, ``b1``                Frequency and bandwidth of F1 used for the correction, in hertz.
+``f2``, ``b2``                Frequency and bandwidth of F2 used for the correction, in hertz.
+``h1_corrected``              H1*: H1 minus the boost of F1 and F2 at ``h1_frequency``, in dB.
+``h2_corrected``              H2*: H2 minus the boost of F1 and F2 at ``h2_frequency``, in dB.
+``h1h2_corrected``            ``h1_corrected − h2_corrected``, as returned by :func:`get_h1h2_corrected`.
+``voiced_frames``             Number of voiced frames that were measured (integer; 0 or 1 at a time point).
+============================  =====================================================================================
+
+Example::
+
+   var snd = get_sounds()[1]
+   var h = get_mean_harmonic_amplitudes(snd, 1, 0.45, 0.60, time_step = 0.005)
+   var corrected = h["h1h2_corrected"]
+   var f1 = h["f1"]
+   print("H1*-H2* = {corrected} dB (F1 = {f1} Hz)")
+
+------------
+
 .. function:: export_figure(sound as Sound, path as String [, options as Table])
               export_figure(annot as Annotation, path as String [, options as Table])
 
@@ -377,8 +474,8 @@ Example::
    end
 
 
-Spectrum and spectral moments
------------------------------
+Spectrum, spectral level and spectral moments
+---------------------------------------------
 
 .. function:: get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)
 
@@ -391,6 +488,43 @@ Example::
    var spec = get_spectrum(snd, 1, 0.5, 0.55)
    print(spec.bin_count)
    print(spec.bandwidth)
+
+------------
+
+.. function:: get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number [, options as Table])
+              get_spectral_level(sound as Sound, channel as Integer, t1 as Number, t2 as Number, frequency as Number [, options as Table])
+
+Returns the level of the spectrum at ``frequency`` (in Hz), in dB. With one time, the analysis window lasts
+``window_size`` seconds (25 ms by default) and is centred on ``time``; with two times, the window is ``[t1, t2]``. A
+window that runs past the start or the end of the file is clipped.
+
+The spectrum is that of the FFT spectrum view (see :ref:`spectral-slice`): the window is pre-emphasised and weighted with
+the window type of the spectrogram settings, and the level is the power spectral density, so the value lies on the
+curve that the view draws for the same window. It is computed exactly at ``frequency`` rather than read from the
+nearest FFT bin. Because of pre-emphasis, the levels of high frequencies are raised; pass ``preemphasis = 0`` to measure
+the spectrum of the signal itself. An error is raised if ``frequency`` is negative or above the Nyquist frequency.
+
+Supported keys of ``options`` (table literal or :ref:`named arguments <named_arguments>`; unknown keys raise an
+error):
+
+* ``window_size`` (number, with one time only): duration of the analysis window, in seconds.
+* ``window_type`` (string): ``"Gaussian"``, ``"Hann"``, ``"Hamming"``, ``"Blackman"``, ``"Bartlett"``, ``"Kaiser"`` or
+  ``"Rectangular"`` (case does not matter).
+* ``preemphasis`` (number): pre-emphasis threshold, in Hz (0 = no pre-emphasis).
+
+The level of a single frequency depends on the window and on what lies near it in the spectrum: to measure the amplitude
+of a harmonic, measure at the harmonic's frequency with a window long enough to resolve the harmonics (several pitch
+periods), or use :func:`get_harmonic_amplitudes` for the first two.
+
+Example::
+
+   var snd = get_sounds()[1]
+
+   # Level at 1500 Hz in 25 ms around 0.5 s, with the spectrogram settings.
+   var a = get_spectral_level(snd, 1, 0.5, 1500)
+
+   # Same, without pre-emphasis, over an explicit window with a Hann window.
+   var b = get_spectral_level(snd, 1, 0.48, 0.52, 1500, preemphasis = 0, window_type = "hann")
 
 ------------
 

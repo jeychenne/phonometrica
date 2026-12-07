@@ -409,11 +409,14 @@ Like other acoustic queries, spectral moments can be measured at the **midpoint*
 at **n points** given as percentages, or **every n milliseconds** (see :ref:`measurement-points`).
 
 
+.. _voice-quality-queries:
+
 Voice quality queries
 ~~~~~~~~~~~~~~~~~~~~~
 
 **Voice quality** measures characterise glottal-source perturbation and noise — jitter (period
-perturbation), shimmer (amplitude perturbation), and harmonics-to-noise ratio. They are widely used
+perturbation), shimmer (amplitude perturbation), harmonics-to-noise ratio, and the spectral balance
+of the first two harmonics (H1–H2). They are widely used
 in phoniatric and clinical work as well as in studies of voice register, breathiness, and creak.
 To run a voice quality query, click on ``Analysis > Measure voice quality...``.
 
@@ -429,16 +432,30 @@ The voice quality query editor extends the text query editor with one analysis s
 
 - **F0 range** (default 75–600 Hz): bounds the pitch tracker's periodicity search and the period filter
   applied to jitter and shimmer aggregates. Narrow the range for higher- or lower-pitched material.
-- **Measurements**: 15 checkboxes split into three logical columns — *pulses, voicing and F0* (number
-  of pulses, voicing fraction as a percentage, mean period in ms, mean F0 in Hz), *jitter family*
-  (local, local absolute in µs, RAP, PPQ5, DDP, all as percentages except the absolute), and *shimmer
-  family + HNR* (local, local in dB, APQ3, APQ5, APQ11, HNR in dB).
+- **Measurements**: 17 checkboxes split into three logical columns — *pulses, voicing, F0 and
+  harmonics* (number of pulses, voicing fraction as a percentage, mean period in ms, mean F0 in Hz,
+  H1–H2 and H1*–H2* in dB), *jitter family* (local, local absolute in µs, RAP, PPQ5, DDP, all as
+  percentages except the absolute), and *shimmer family + HNR* (local, local in dB, APQ3, APQ5,
+  APQ11, HNR in dB).
+- **Formants for H1*–H2*** (ceiling in Hz, LPC order, window in seconds): the formant analysis that
+  gives F1 and F2 for the correction of H1*–H2*. A new query starts from your formant settings; the
+  values are saved with the query, so that it gives the same results whatever your settings are when
+  it is run again. The row is only active when H1*–H2* is checked.
 
-Two preset buttons sit below the grid:
+Three preset buttons sit below the grid:
 
 - **Select essentials**: checks the most commonly reported measures — *Number of pulses*, *Voicing*,
   *Mean F0*, *Jitter local*, *Shimmer local*, and *HNR*. This is the default when the dialog opens.
-- **Select all**: checks all 14 measures.
+- **Select all**: checks all 17 measures.
+- **Select none**: unchecks them all, so that you can pick just the few you need.
+
+**H1–H2** is the difference between the amplitudes of the first two harmonics, and **H1*–H2*** the
+same difference corrected for the boost of F1 and F2, which makes vowels comparable (see :ref:`h1h2`
+for how they are measured, and how they compare with Praat's). In a query, both are averaged over
+the voiced frames of the matched interval, taken every 10 ms, keeping only the frames whose analysis
+window lies inside the interval; the pitch tracker uses the query's F0 range, including the values
+of a per-property override. They are off by default. When only H1–H2 and H1*–H2* are selected, the
+voice report is not computed at all, which makes the query faster.
 
 Unlike formant, pitch, intensity, and spectral moments queries, voice quality is **always measured
 over the entire matched interval** — there is no midpoint, n-point or fixed-step option. Jitter, shimmer, and HNR
@@ -457,7 +474,8 @@ microseconds for absolute jitter, decibels for ``Shimmer (dB)`` and HNR, Hz for 
 integer for the pulse count), so a CSV export is immediately readable without per-column unit
 conversion. Column headers in the concordance mirror Praat's naming: ``Pulses``, ``Voicing(%)``,
 ``Period(ms)``, ``F0(Hz)``, ``Jitter(%)``, ``Jitter(µs)``, ``RAP(%)``, ``PPQ5(%)``, ``DDP(%)``,
-``Shimmer(%)``, ``Shimmer(dB)``, ``APQ3(%)``, ``APQ5(%)``, ``APQ11(%)``, ``HNR(dB)``.
+``Shimmer(%)``, ``Shimmer(dB)``, ``APQ3(%)``, ``APQ5(%)``, ``APQ11(%)``, ``HNR(dB)``, followed by
+``H1-H2(dB)`` and ``H1*-H2*(dB)`` when they are selected.
 
 
 References

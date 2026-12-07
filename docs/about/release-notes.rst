@@ -69,6 +69,16 @@ Release notes
   left the anchors of the other layers at their new position. Adding and removing shared anchors are now undone on
   all layers too, and undoing a removal restores the labels. Moving a shared point in a point layer no longer moves
   the previous point.
+- New measurements in the **Measure** menu and in scripts: **spectral level** at a frequency (``Get spectral level...``,
+  :func:`get_spectral_level`), and **H1–H2**, raw and corrected for F1 and F2 (H1*–H2*, after Iseli & Alwan, as in
+  VoiceSauce), at the cursor or averaged over the selection (``Get H1–H2``, ``Get mean H1–H2``, :func:`get_h1h2`,
+  :func:`get_h1h2_corrected` and :func:`get_harmonic_amplitudes`). See :ref:`spectral-level` and :ref:`h1h2`.
+- Voice quality queries (``Analysis > Measure voice quality...``) can also measure **H1–H2** and **H1*–H2***,
+  averaged over each matched interval. The formant analysis used for the correction is set in the query editor and
+  saved with the query. See :ref:`voice-quality-queries`.
+- Fixed: a pitch measured near the start or end of a voiced stretch (``Get pitch``, pitch queries, :func:`get_pitch`)
+  could be far too low, because it was interpolated between a voiced frame and an unvoiced one (taken as 0 Hz). As in
+  Praat, a pitch is now either the voice's or unvoiced.
 
 **Statistical analysis**
 

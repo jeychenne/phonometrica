@@ -35,6 +35,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/application/sound.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -160,11 +161,22 @@ QWidget *VoiceQualityQueryEditor::createVoiceQualitySettingsPanel()
 	m_shimmer_apq5_check     = new QCheckBox(tr("APQ5 (%)"));
 	m_shimmer_apq11_check    = new QCheckBox(tr("APQ11 (%)"));
 	m_hnr_check              = new QCheckBox(tr("HNR (dB)"));
+	// Column 0, below F0: harmonics
+	m_h1h2_check             = new QCheckBox(tr("H1–H2 (dB)"));
+	m_h1h2_check->setToolTip(tr(
+		"Difference between the amplitudes of the first two harmonics, averaged over the voiced frames of the "
+		"interval (raw: it includes the boost of the formants)."));
+	m_h1h2_corrected_check   = new QCheckBox(tr("H1*–H2* (dB)"));
+	m_h1h2_corrected_check->setToolTip(tr(
+		"H1–H2 corrected for the boost of F1 and F2 (Iseli & Alwan), which makes vowels comparable. The formants "
+		"are measured with the parameters below."));
 
 	grid->addWidget(m_num_pulses_check,       0, 0);
 	grid->addWidget(m_voicing_check,          1, 0);
 	grid->addWidget(m_mean_period_check,      2, 0);
 	grid->addWidget(m_mean_f0_check,          3, 0);
+	grid->addWidget(m_h1h2_check,             4, 0);
+	grid->addWidget(m_h1h2_corrected_check,   5, 0);
 
 	grid->addWidget(m_jitter_local_check,     0, 1);
 	grid->addWidget(m_jitter_local_abs_check, 1, 1);
@@ -181,17 +193,46 @@ QWidget *VoiceQualityQueryEditor::createVoiceQualitySettingsPanel()
 
 	outer->addLayout(grid);
 
+	// Formant analysis for H1*-H2*, starting from the formant settings.
+	auto formant_defaults = Sound::default_harmonic_settings();
+	m_formant_row = new QWidget;
+	auto *formant_row = new QHBoxLayout(m_formant_row);
+	formant_row->setContentsMargins(0, 0, 0, 0);
+	formant_row->addWidget(new QLabel(tr("Formants for H1*–H2*: ceiling (Hz)")));
+	m_max_formant_edit = new QLineEdit(QString::number(formant_defaults.max_formant));
+	m_max_formant_edit->setFixedWidth(60);
+	m_max_formant_edit->setToolTip(tr("Highest frequency of the formant analysis (5000 Hz for a male voice, 5500 Hz for "
+	                                  "a female voice are common choices)"));
+	formant_row->addWidget(m_max_formant_edit);
+	formant_row->addWidget(new QLabel(tr("LPC order")));
+	m_lpc_order_spin = new QSpinBox;
+	m_lpc_order_spin->setRange(4, 40);
+	m_lpc_order_spin->setValue(formant_defaults.lpc_order);
+	formant_row->addWidget(m_lpc_order_spin);
+	formant_row->addWidget(new QLabel(tr("window (s)")));
+	m_formant_window_edit = new QLineEdit(QString::number(formant_defaults.formant_window));
+	m_formant_window_edit->setFixedWidth(60);
+	formant_row->addWidget(m_formant_window_edit);
+	formant_row->addStretch();
+	outer->addWidget(m_formant_row);
+	m_formant_row->setEnabled(false);
+	connect(m_h1h2_corrected_check, &QCheckBox::toggled, m_formant_row, &QWidget::setEnabled);
+
 	// Preset buttons
 	auto *preset_row = new QHBoxLayout;
 	auto *select_all_btn = new QPushButton(tr("Select all"));
+	auto *select_none_btn = new QPushButton(tr("Select none"));
+	select_none_btn->setToolTip(tr("Uncheck every measurement, to pick a few"));
 	auto *select_default_btn = new QPushButton(tr("Select essentials"));
 	select_default_btn->setToolTip(tr("Pulses, voicing, mean F0, jitter local, shimmer local, HNR"));
 	preset_row->addStretch();
 	preset_row->addWidget(select_default_btn);
 	preset_row->addWidget(select_all_btn);
+	preset_row->addWidget(select_none_btn);
 	outer->addLayout(preset_row);
 
 	connect(select_all_btn, &QPushButton::clicked, this, &VoiceQualityQueryEditor::onSelectAll);
+	connect(select_none_btn, &QPushButton::clicked, this, &VoiceQualityQueryEditor::onSelectNone);
 	connect(select_default_btn, &QPushButton::clicked, this, &VoiceQualityQueryEditor::onSelectDefault);
 
 	// Initialise to defaults (= essentials)
@@ -601,6 +642,19 @@ void VoiceQualityQueryEditor::onSelectAll()
 	m_shimmer_apq5_check->setChecked(true);
 	m_shimmer_apq11_check->setChecked(true);
 	m_hnr_check->setChecked(true);
+	m_h1h2_check->setChecked(true);
+	m_h1h2_corrected_check->setChecked(true);
+}
+
+void VoiceQualityQueryEditor::onSelectNone()
+{
+	for (auto *check : { m_num_pulses_check, m_voicing_check, m_mean_period_check, m_mean_f0_check,
+	                     m_jitter_local_check, m_jitter_local_abs_check, m_jitter_rap_check, m_jitter_ppq5_check,
+	                     m_jitter_ddp_check, m_shimmer_local_check, m_shimmer_local_db_check, m_shimmer_apq3_check,
+	                     m_shimmer_apq5_check, m_shimmer_apq11_check, m_hnr_check, m_h1h2_check,
+	                     m_h1h2_corrected_check }) {
+		check->setChecked(false);
+	}
 }
 
 void VoiceQualityQueryEditor::onSelectDefault()
@@ -621,6 +675,8 @@ void VoiceQualityQueryEditor::onSelectDefault()
 	m_shimmer_apq5_check->setChecked(false);
 	m_shimmer_apq11_check->setChecked(false);
 	m_hnr_check->setChecked(true);
+	m_h1h2_check->setChecked(false);
+	m_h1h2_corrected_check->setChecked(false);
 }
 
 void VoiceQualityQueryEditor::parseQuery()
@@ -690,6 +746,17 @@ void VoiceQualityQueryEditor::parseQuery()
 	m_query->set_output_shimmer_apq5    (m_shimmer_apq5_check->isChecked());
 	m_query->set_output_shimmer_apq11   (m_shimmer_apq11_check->isChecked());
 	m_query->set_output_hnr             (m_hnr_check->isChecked());
+	m_query->set_output_h1h2            (m_h1h2_check->isChecked());
+	m_query->set_output_h1h2_corrected  (m_h1h2_corrected_check->isChecked());
+
+	// Formant analysis for H1*-H2* (kept in the query even when it is not used, so that it is not lost).
+	double max_formant = m_max_formant_edit->text().toDouble(&ok);
+	if (!ok || !(max_formant > 0)) throw std::runtime_error("Invalid formant ceiling (must be > 0)");
+	double formant_window = m_formant_window_edit->text().toDouble(&ok);
+	if (!ok || !(formant_window > 0)) throw std::runtime_error("Invalid formant window (must be > 0)");
+	m_query->set_max_formant(max_formant);
+	m_query->set_formant_window(formant_window);
+	m_query->set_lpc_order(m_lpc_order_spin->value());
 
 	if (m_query->feature_count() == 0
 	    || (!m_num_pulses_check->isChecked()
@@ -706,7 +773,9 @@ void VoiceQualityQueryEditor::parseQuery()
 	        && !m_shimmer_apq3_check->isChecked()
 	        && !m_shimmer_apq5_check->isChecked()
 	        && !m_shimmer_apq11_check->isChecked()
-	        && !m_hnr_check->isChecked()))
+	        && !m_hnr_check->isChecked()
+	        && !m_h1h2_check->isChecked()
+	        && !m_h1h2_corrected_check->isChecked()))
 	{
 		throw std::runtime_error("At least one voice quality measurement must be selected");
 	}
@@ -855,6 +924,11 @@ void VoiceQualityQueryEditor::loadQuery()
 	m_shimmer_apq5_check    ->setChecked(m_query->output_shimmer_apq5());
 	m_shimmer_apq11_check   ->setChecked(m_query->output_shimmer_apq11());
 	m_hnr_check             ->setChecked(m_query->output_hnr());
+	m_h1h2_check            ->setChecked(m_query->output_h1h2());
+	m_h1h2_corrected_check  ->setChecked(m_query->output_h1h2_corrected());
+	m_max_formant_edit      ->setText(QString::number(m_query->max_formant()));
+	m_lpc_order_spin        ->setValue(m_query->lpc_order());
+	m_formant_window_edit   ->setText(QString::number(m_query->formant_window()));
 
 	// Per-property F0-range override
 	m_pending_overrides.clear();

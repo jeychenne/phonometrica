@@ -237,6 +237,8 @@ Once a persistent cursor is visible, you can perform acoustic measurements by us
 * The ``Get formants`` command in the formants menu |formants| prints the value of the visible formants, as well as their respective bandwidth, under the cursor.
 * The ``Get spectral moments`` command in the spectrogram menu |spectrogram| prints the centre of gravity, spread, skewness, and kurtosis at the cursor position (see :ref:`spectral-moments`).
 * The ``Get voice report`` command in the voice quality menu |voice| computes jitter, shimmer and HNR over a *time-span* selection (see :ref:`voice-report`). Unlike the other commands, it requires a span, not a cursor.
+* The ``Get spectral level...`` command in the ``Measure`` menu prints the level of the spectrum at a frequency you enter (see :ref:`spectral-level`).
+* The ``Get H1–H2`` and ``Get mean H1–H2`` commands in the ``Measure`` menu print the difference between the first two harmonics, raw and corrected for the formants (see :ref:`h1h2`).
 
 Note that for these commands to work, the corresponding plot must be visible (e.g. the pitch plot must be visible if you want to measure pitch).
 
@@ -286,6 +288,60 @@ results are printed in the output panel:
 
 To extract spectral moments systematically from a corpus, use a spectral moments query
 (see :ref:`acoustic-queries`).
+
+
+.. _spectral-level:
+
+Spectral level
+~~~~~~~~~~~~~~
+
+The ``Get spectral level...`` command in the ``Measure`` menu prints the level (in dB) of the spectrum at a given
+frequency, for instance to measure the amplitude of a harmonic or of a formant peak. Phonometrica asks for the
+frequency and, if only a cursor is placed, for the duration of the analysis window (25 ms by default), which is centred
+on the cursor. If a time span is selected, the selection is the analysis window. The values you enter are kept for the
+next measurement.
+
+The spectrum is the one shown by ``View FFT spectrum`` (``F5``, see :ref:`spectral-slice`) for the same window: it uses
+the window type and the pre-emphasis of the spectrogram settings, and the level is read on the same scale, so it lies
+on the curve of the spectrum view. The level is computed exactly at the frequency you enter, not at the nearest point
+of the FFT. Keep in mind that pre-emphasis raises high frequencies: to compare levels across frequencies on the
+spectrum of the signal itself, set the pre-emphasis to 0 in the spectrogram settings, or use the scripting function
+:func:`get_spectral_level`, which lets you choose it.
+
+
+.. _h1h2:
+
+H1–H2
+~~~~~
+
+H1–H2 is the difference, in dB, between the amplitudes of the first two harmonics (H1 at f0, H2 at 2 × f0). It is a
+widely used correlate of phonation type: breathy voice tends to have a strong first harmonic and a high H1–H2, creaky
+voice a low one [HAN1997]_. Choose ``Get H1–H2`` in the ``Measure`` menu to measure it at the cursor (or at the middle
+of the selection), or ``Get mean H1–H2`` to average it over the selection (or the visible window if there is no
+selection). The results are printed in the output panel.
+
+f0 comes from the pitch tracker, with the pitch settings. H1 and H2 are the highest points of the spectrum within 10 %
+of f0 and of 2 × f0, in a Hann window lasting four pitch periods centred on the measurement time, without
+pre-emphasis. They are given in dB relative to a sine of amplitude 1, so that only their difference matters. The mean
+is taken over frames spaced by the time step of the pitch settings, keeping only the voiced frames whose analysis
+window lies entirely inside the selection, so that the neighbouring sounds (e.g. the consonants around a vowel) do not
+count; the report says how many frames were used. A selection too short to hold one window is measured at its middle.
+
+Praat (since version 6.4.33) reports H1–H2 in its voice report, measured differently: on each glottal period, between
+two pulses, with a rectangular window of exactly one period. On steady voiced stretches both methods give values within
+a few tenths of a dB of each other, and their means over a vowel are close; they are not identical, since the periods
+Praat measures are not the frames Phonometrica measures.
+
+Raw H1–H2 also depends on the vowel, since a low F1 raises H2 (and to a lesser extent H1). Phonometrica therefore also
+reports the **corrected** values H1* and H2* and their difference H1*–H2*, following Iseli & Alwan [ISE2004]_
+[ISE2007]_, as in VoiceSauce [SHU2011]_: each formant is modelled as a resonator with unit gain at 0 Hz, and its gain at
+the frequency of the harmonic is subtracted from the harmonic's amplitude. F1 and F2 and their bandwidths come from the
+formant tracker, with the formant settings, and are printed with the result. The correction is only as reliable as
+these formants: check them before using corrected values (in high voices, the formant tracker may take a harmonic for
+F1). When the formants cannot be measured, only the raw values are given.
+
+H1–H2 and H1*–H2* are also available from the scripting engine through :func:`get_h1h2`, :func:`get_h1h2_corrected`,
+their ``get_mean_`` counterparts and :func:`get_harmonic_amplitudes`; see the :ref:`Sound API <sound-type>` page.
 
 
 Figures
@@ -396,6 +452,14 @@ References
 ----------
 
 .. [BOE1993] Boersma, Paul. 1993. Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound. *Proceedings of the Institute of Phonetic Sciences, University of Amsterdam* 17. 97–110.
+
+.. [HAN1997] Hanson, Helen M. 1997. Glottal characteristics of female speakers: Acoustic correlates. *Journal of the Acoustical Society of America* 101(1). 466–481.
+
+.. [ISE2004] Iseli, Markus & Abeer Alwan. 2004. An improved correction formula for the estimation of harmonic magnitudes and its application to open quotient estimation. *Proceedings of ICASSP 2004*, vol. 1, 669–672.
+
+.. [ISE2007] Iseli, Markus, Yen-Liang Shue & Abeer Alwan. 2007. Age, sex, and vowel dependencies of acoustic measures related to the voice source. *Journal of the Acoustical Society of America* 121(4). 2283–2295.
+
+.. [SHU2011] Shue, Yen-Liang, Patricia Keating, Chad Vicenik & Kristine Yu. 2011. VoiceSauce: A program for voice analysis. *Proceedings of the 17th International Congress of Phonetic Sciences*, 1846–1849.
 
 .. [CAM2007] Camacho, Arturo. 2007. SWIPE: A sawtooth waveform inspired pitch estimator for speech and music. PhD dissertation, University of Florida Gainesville.
 

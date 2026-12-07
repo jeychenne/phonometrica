@@ -504,6 +504,37 @@ Sound::get_formant_frames(int channel, const std::vector<double> &times, double 
 	return result;
 }
 
+// The value of a pitch contour (0 = unvoiced frame) at `prop` (0 = first frame, 1 = last), following Praat's rule for
+// reading a value between two frames (Sampled_getValueAtX): if the nearer frame is unvoiced, so is the result; if only
+// the farther one is, the nearer frame's value is returned; otherwise the two are interpolated linearly. Interpolating
+// towards an unvoiced frame, as was done before, mixed f0 with 0 and gave values far below the voice at the edges of
+// voiced stretches.
+//
+// The tracker's frames span the window, so `prop` maps onto the closed index range [0, size-1], not [0, size], which
+// would run one frame past the end.
+static double pitch_at(const std::vector<double> &f0, double prop)
+{
+	if (f0.empty()) {
+		return 0;
+	}
+	if (f0.size() == 1) {
+		return f0[0] > 0 ? f0[0] : 0;
+	}
+	double rindex = std::clamp(prop, 0.0, 1.0) * double(f0.size() - 1);
+	auto i = std::min(size_t(std::floor(rindex)), f0.size() - 2);
+	double frac = rindex - double(i);
+	double nearer = (frac < 0.5) ? f0[i] : f0[i + 1];
+	double farther = (frac < 0.5) ? f0[i + 1] : f0[i];
+	if (!(nearer > 0)) {
+		return 0;
+	}
+	if (!(farther > 0)) {
+		return nearer;
+	}
+
+	return f0[i] + (f0[i + 1] - f0[i]) * frac;
+}
+
 double Sound::get_pitch(int channel, speech::PitchTracker method, double time, double min_pitch, double max_pitch, double threshold,
                         double octave_jump_cost, double voicing_cost, double silence_threshold, double octave_cost,
                         bool use_gaussian)
@@ -527,30 +558,7 @@ double Sound::get_pitch(int channel, speech::PitchTracker method, double time, d
 	auto f0 = speech::get_pitch(method, input, sample_rate(), min_pitch, max_pitch, 0.01, threshold,
 	                             octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
 
-	if (f0.size() > 1)
-	{
-		// The tracker's frames span the window, so `prop` maps onto the closed index range
-		// [0, size-1] — not [0, size], which would run one frame past the end. Getting this wrong
-		// is what the previous version did: it evaluated the contour at `prop*size - 1`, i.e.
-		// (1 - prop) frames too early — half a frame, 5 ms, for a window that is not clipped — and
-		// indexed out of bounds at both ends.
-		double rindex = prop * double(f0.size() - 1);
-		auto i = size_t(std::floor(rindex));
-
-		// At (or past) the last frame there is no pair to interpolate between.
-		if (i + 1 >= f0.size()) {
-			return f0.back();
-		}
-		double frac = rindex - double(i);
-
-		return f0[i] + (f0[i + 1] - f0[i]) * frac;
-	}
-	else if (f0.size() == 1)
-	{
-		return f0[0];
-	}
-
-	return 0;
+	return pitch_at(f0, prop);
 }
 
 double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch, double max_pitch, double threshold,
@@ -736,6 +744,220 @@ speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t
 
 	return speech::compute_voice_report(span, sr, f0_min, f0_max,
 	                                    interval_start, interval_end);
+}
+
+speech::WindowType Sound::get_window_type(const String &name)
+{
+	auto key = name.to_lower();
+	if (key == "gaussian")    return speech::WindowType::Gaussian;
+	if (key == "hann")        return speech::WindowType::Hann;
+	if (key == "hamming")     return speech::WindowType::Hamming;
+	if (key == "blackman")    return speech::WindowType::Blackman;
+	if (key == "bartlett")    return speech::WindowType::Bartlett;
+	if (key == "kaiser")      return speech::WindowType::Kaiser;
+	if (key == "rectangular") return speech::WindowType::Rectangular;
+
+	throw error("Invalid window type: \"%\" (expected Gaussian, Hann, Hamming, Blackman, Bartlett, Kaiser or "
+	            "Rectangular)", name);
+}
+
+void Sound::default_spectral_level_settings(speech::WindowType &window_type, double &preemphasis)
+{
+	window_type = speech::WindowType::Gaussian;
+	preemphasis = 50.0;
+	try
+	{
+		String category("spectrogram");
+		preemphasis = Settings::get_number(category, "preemphasis_threshold");
+		window_type = get_window_type(Settings::get_string(category, "window_type"));
+	}
+	catch (...) { }
+}
+
+double Sound::get_spectral_level(int channel, double t1, double t2, double frequency, speech::WindowType window_type,
+                                 double preemphasis)
+{
+	open();
+	if (!(frequency >= 0) || frequency > sample_rate() / 2.0) {
+		throw error("Invalid frequency for spectral level: % Hz (the Nyquist frequency is % Hz)", frequency,
+		            sample_rate() / 2.0);
+	}
+	t1 = std::max(t1, 0.0);
+	t2 = std::min(t2, duration());
+	// The same samples as Spectrum::compute takes for [t1, t2].
+	auto first_sample = std::max<intptr_t>(time_to_frame(t1), 1);
+	auto last_sample = std::min<intptr_t>(time_to_frame(t2), nframes());
+	if (last_sample <= first_sample) {
+		throw error("File '%': the analysis window [%, %] is too short", path(), t1, t2);
+	}
+
+	auto segment = get_channel(channel, first_sample, last_sample);
+	if (preemphasis > 0) {
+		speech::pre_emphasis(segment, sample_rate(), preemphasis);
+	}
+	const intptr_t N = segment.size();
+	auto window = speech::create_window(N, N, window_type);
+	for (intptr_t i = 0; i < N; i++) {
+		segment[i] *= window[i];
+	}
+
+	return speech::spectral_density_db(std::span<const double>(segment.data(), size_t(N)), sample_rate(), frequency);
+}
+
+Sound::HarmonicSettings Sound::default_harmonic_settings()
+{
+	HarmonicSettings s;
+	try
+	{
+		String category("pitch_tracking");
+		s.pitch_method = get_pitch_tracker(Settings::get_string(category, "method"));
+		s.min_pitch = Settings::get_number(category, "minimum_pitch");
+		s.max_pitch = Settings::get_number(category, "maximum_pitch");
+		s.voicing_threshold = Settings::get_number(category, "voicing_threshold");
+		s.time_step = Settings::get_number(category, "time_step");
+	}
+	catch (...) { }
+	try
+	{
+		String category("formants");
+		s.max_formant = Settings::get_number(category, "max_frequency");
+		s.formant_window = Settings::get_number(category, "window_size");
+		s.lpc_order = (int) Settings::get_number(category, "lpc_order");
+	}
+	catch (...) { }
+
+	return s;
+}
+
+speech::HarmonicAmplitudes Sound::get_raw_harmonics(int channel, double time, const HarmonicSettings &settings)
+{
+	open();
+	if (time < 0 || time > duration()) {
+		throw error("File '%': time point % is outside the file", path(), time);
+	}
+	if (!(settings.periods >= 2)) {
+		throw error("Invalid number of periods for H1-H2: % (it must be at least 2)", settings.periods);
+	}
+
+	double f0 = get_pitch(channel, settings.pitch_method, time, settings.min_pitch, settings.max_pitch,
+	                      settings.voicing_threshold);
+	if (!(f0 > 0)) {
+		return {};
+	}
+
+	// A window of `periods` pitch periods centred on `time`.
+	const double sr = sample_rate();
+	const double half = settings.periods / f0 / 2;
+	if (time - half < 0) {
+		throw error("File '%': time point % is too close to the beginning of the file", path(), time);
+	}
+	if (time + half > duration()) {
+		throw error("File '%': time point % is too close to the end of the file", path(), time);
+	}
+	auto first_sample = std::max<intptr_t>(time_to_frame(time - half), 1);
+	auto last_sample = std::min<intptr_t>(first_sample + (intptr_t) std::llround(2 * half * sr) - 1, nframes());
+	auto segment = get_channel(channel, first_sample, last_sample);
+
+	return speech::measure_harmonics(std::span<const double>(segment.data(), size_t(segment.size())), sr, f0);
+}
+
+speech::HarmonicAmplitudes Sound::get_harmonics(int channel, double time, const HarmonicSettings &settings)
+{
+	auto h = get_raw_harmonics(channel, time, settings);
+	if (std::isnan(h.h1h2)) {
+		return h;
+	}
+
+	// The correction needs F1 and F2: without them (e.g. too close to the edges of the file for the formant
+	// tracker's window), only the raw values are reported.
+	try
+	{
+		auto formants = get_formants(channel, time, 2, settings.max_formant, settings.formant_window,
+		                             settings.lpc_order);
+		speech::correct_harmonics(h, formants(0, 0), formants(0, 1), formants(1, 0), formants(1, 1), sample_rate());
+	}
+	catch (std::exception &) { }
+
+	return h;
+}
+
+speech::HarmonicAmplitudes Sound::get_mean_harmonics(int channel, double t1, double t2,
+                                                     const HarmonicSettings &settings)
+{
+	open();
+	if (t1 < 0 || t2 < t1 || t2 > duration()) {
+		throw error("File '%': invalid time window [%, %]", path(), t1, t2);
+	}
+	if (!(settings.time_step > 0)) {
+		throw error("Invalid time step for H1-H2: % s", settings.time_step);
+	}
+
+	std::vector<double> times;
+	for (double t = t1; t <= t2 + 1e-9; t += settings.time_step) {
+		times.push_back(std::min(t, t2));
+	}
+	if (times.size() < 2) {
+		times.assign(1, (t1 + t2) / 2);
+	}
+
+	// Raw values frame by frame. Only frames whose analysis window (`periods` periods of their own f0) lies inside
+	// [t1, t2] are kept: a frame at the edge of a vowel would otherwise take in the neighbouring consonant, which can
+	// shift the mean by a dB or more (Praat, which measures each period between two pulses of the interval, never does
+	// that). Unvoiced frames, and frames whose window does not fit in the file, are skipped too.
+	const double tolerance = 1.0 / sample_rate();
+	std::vector<speech::HarmonicAmplitudes> frames;
+	std::vector<double> voiced_times;
+	frames.reserve(times.size());
+	for (double t : times)
+	{
+		try
+		{
+			auto h = get_raw_harmonics(channel, t, settings);
+			if (!std::isfinite(h.h1h2)) continue;
+			const double half = settings.periods / h.f0 / 2;
+			if (t - half < t1 - tolerance || t + half > t2 + tolerance) continue;
+			frames.push_back(h);
+			voiced_times.push_back(t);
+		}
+		catch (std::exception &) { }
+	}
+
+	// An interval too short to hold a whole window (e.g. a short vowel at a low f0) is measured at its midpoint, so
+	// that it still gets a value, even though the window then extends beyond the interval.
+	if (frames.empty())
+	{
+		const double mid = (t1 + t2) / 2;
+		try
+		{
+			auto h = get_raw_harmonics(channel, mid, settings);
+			if (std::isfinite(h.h1h2)) {
+				frames.push_back(h);
+				voiced_times.push_back(mid);
+			}
+		}
+		catch (std::exception &) { }
+	}
+
+	// The formants of all the voiced frames in one pass, which resamples the signal once rather than once per frame.
+	if (!voiced_times.empty())
+	{
+		try
+		{
+			auto formants = get_formant_frames(channel, voiced_times, settings.max_formant, settings.formant_window,
+			                                   settings.lpc_order);
+			for (size_t i = 0; i < frames.size(); i++)
+			{
+				if (formants[i].size() >= 2)
+				{
+					speech::correct_harmonics(frames[i], formants[i][0].first, formants[i][0].second,
+					                          formants[i][1].first, formants[i][1].second, sample_rate());
+				}
+			}
+		}
+		catch (std::exception &) { }
+	}
+
+	return speech::average_harmonics(frames);
 }
 
 void Sound::initialize(Runtime &rt)
@@ -1117,6 +1339,185 @@ void Sound::initialize(Runtime &rt)
 			return to_numarray(sound.get_formants((int) channel, time, o.nformant, o.nyquist, o.window_size, o.lpc_order));
 		});
 	});
+
+	// ── Spectral level ──────────────────────────────────────────────────
+
+	// Options of get_spectral_level: "window_type" and "preemphasis" (Hz, 0 = none) default to the spectrogram
+	// settings, as in the FFT spectrum view; "window_size" (s, point measurement only) defaults to 0.025.
+	struct SpectralLevelOpts {
+		double window_size = 0.025;
+		speech::WindowType window_type = speech::WindowType::Gaussian;
+		double preemphasis = 50;
+	};
+
+	auto parse_spectral_level_options = [option_key](Isolate &iso, const Table &tab, bool allow_window_size)
+	        -> SpectralLevelOpts {
+		SpectralLevelOpts o;
+		Sound::default_spectral_level_settings(o.window_type, o.preemphasis);
+		List keys = tab.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			const String key = option_key(iso, k, "get_spectral_level");
+			Variant v = tab.get(k);
+			if (key == "window_type") {
+				try {
+					o.window_type = Sound::get_window_type(v.to<String>());
+				}
+				catch (std::exception &e) {
+					iso.raise(String::format("[Value error] get_spectral_level options: %s", e.what()), 0);
+				}
+			}
+			else if (key == "preemphasis") { o.preemphasis = v.to<double>(); }
+			else if (allow_window_size && key == "window_size") { o.window_size = v.to<double>(); }
+			else {
+				iso.raise(String::format("[Value error] get_spectral_level options: unknown key \"%s\". Supported "
+				                         "keys: %s\"window_type\", \"preemphasis\".", key.data(),
+				                         allow_window_size ? "\"window_size\", " : ""), 0);
+			}
+		}
+		return o;
+	};
+
+	// Frame of `window_size` seconds centred on `time`, clipped to the file.
+	auto spectral_level_at = [check_time](Sound &sound, intptr_t channel, double time, double frequency,
+	                                      const SpectralLevelOpts &o) -> double {
+		check_time(sound, time);
+		if (!(o.window_size > 0)) {
+			throw error("Invalid window size for spectral level: % s", o.window_size);
+		}
+		return sound.get_spectral_level((int) channel, time - o.window_size / 2, time + o.window_size / 2, frequency,
+		                                o.window_type, o.preemphasis);
+	};
+
+	rt.add_function("get_spectral_level",
+	                [parse_spectral_level_options, spectral_level_at](Isolate &iso, Sound &sound, intptr_t channel,
+	                                                                  double time, double frequency) -> double {
+		auto o = parse_spectral_level_options(iso, Table(), true);
+		return guarded(iso, [&] { return spectral_level_at(sound, channel, time, frequency, o); });
+	});
+	rt.add_function("get_spectral_level",
+	                [parse_spectral_level_options, spectral_level_at](Isolate &iso, Sound &sound, intptr_t channel,
+	                                                                  double time, double frequency,
+	                                                                  const Table &options) -> double {
+		auto o = parse_spectral_level_options(iso, options, true);
+		return guarded(iso, [&] { return spectral_level_at(sound, channel, time, frequency, o); });
+	});
+	rt.add_function("get_spectral_level",
+	                [parse_spectral_level_options, check_window](Isolate &iso, Sound &sound, intptr_t channel,
+	                                                             double t1, double t2, double frequency) -> double {
+		auto o = parse_spectral_level_options(iso, Table(), false);
+		return guarded(iso, [&] {
+			check_window(sound, t1, t2);
+			return sound.get_spectral_level((int) channel, t1, t2, frequency, o.window_type, o.preemphasis);
+		});
+	});
+	rt.add_function("get_spectral_level",
+	                [parse_spectral_level_options, check_window](Isolate &iso, Sound &sound, intptr_t channel,
+	                                                             double t1, double t2, double frequency,
+	                                                             const Table &options) -> double {
+		auto o = parse_spectral_level_options(iso, options, false);
+		return guarded(iso, [&] {
+			check_window(sound, t1, t2);
+			return sound.get_spectral_level((int) channel, t1, t2, frequency, o.window_type, o.preemphasis);
+		});
+	});
+
+	// ── H1-H2 ───────────────────────────────────────────────────────────
+
+	// Options of the H1-H2 functions. The pitch keys are those of get_pitch, the formant keys those of get_formants;
+	// "periods" is the length of the analysis window in pitch periods and "time_step" (mean only) the spacing of the
+	// frames. Missing keys fall back to the pitch and formant settings.
+	auto parse_harmonic_options = [option_key](Isolate &iso, const Table &tab, const char *what, bool allow_time_step)
+	        -> Sound::HarmonicSettings {
+		auto o = Sound::default_harmonic_settings();
+		List keys = tab.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			const String key = option_key(iso, k, what);
+			Variant v = tab.get(k);
+			if (key == "method") {
+				try {
+					o.pitch_method = Sound::get_pitch_tracker(v.to<String>());
+				}
+				catch (std::exception &e) {
+					iso.raise(String::format("[Value error] %s options: %s", what, e.what()), 0);
+				}
+			}
+			else if (key == "min_pitch")   { o.min_pitch = v.to<double>(); }
+			else if (key == "max_pitch")   { o.max_pitch = v.to<double>(); }
+			else if (key == "threshold")   { o.voicing_threshold = v.to<double>(); }
+			else if (key == "nyquist")     { o.max_formant = v.to<double>(); }
+			else if (key == "window_size") { o.formant_window = v.to<double>(); }
+			else if (key == "lpc_order")   { o.lpc_order = (int) v.to<double>(); }
+			else if (key == "periods")     { o.periods = v.to<double>(); }
+			else if (allow_time_step && key == "time_step") { o.time_step = v.to<double>(); }
+			else {
+				iso.raise(String::format(
+				    "[Value error] %s options: unknown key \"%s\". Supported keys: \"method\", \"min_pitch\", "
+				    "\"max_pitch\", \"threshold\", \"nyquist\", \"window_size\", \"lpc_order\", \"periods\"%s.",
+				    what, key.data(), allow_time_step ? ", \"time_step\"" : ""), 0);
+			}
+		}
+		return o;
+	};
+
+	// Pack HarmonicAmplitudes into a Table (NaN for undefined values, as in get_voice_report).
+	auto pack_harmonics = [](const speech::HarmonicAmplitudes &h) -> Table {
+		Table table;
+		auto set = [&table](const char *k, Variant v) {
+			table.set(Variant::make(String(k)), std::move(v));
+		};
+		set("f0",             Variant::make(h.f0));
+		set("h1",             Variant::make(h.h1));
+		set("h2",             Variant::make(h.h2));
+		set("h1h2",           Variant::make(h.h1h2));
+		set("h1_frequency",   Variant::make(h.h1_frequency));
+		set("h2_frequency",   Variant::make(h.h2_frequency));
+		set("f1",             Variant::make(h.f1));
+		set("b1",             Variant::make(h.b1));
+		set("f2",             Variant::make(h.f2));
+		set("b2",             Variant::make(h.b2));
+		set("h1_corrected",   Variant::make(h.h1_corrected));
+		set("h2_corrected",   Variant::make(h.h2_corrected));
+		set("h1h2_corrected", Variant::make(h.h1h2_corrected));
+		set("voiced_frames",  Variant::make<int64_t>(h.voiced_frames));
+		return table;
+	};
+
+	// Register `name` at a time point and `mean_name` over an interval, each with and without options, returning
+	// `pick(HarmonicAmplitudes)`.
+	auto add_harmonic_functions = [&rt, parse_harmonic_options](const char *name, const char *mean_name, auto pick) {
+		rt.add_function(name, [parse_harmonic_options, pick, name](Isolate &iso, Sound &sound, intptr_t channel,
+		                                                            double time) {
+			auto o = parse_harmonic_options(iso, Table(), name, false);
+			return guarded(iso, [&] { return pick(sound.get_harmonics((int) channel, time, o)); });
+		});
+		rt.add_function(name, [parse_harmonic_options, pick, name](Isolate &iso, Sound &sound, intptr_t channel,
+		                                                            double time, const Table &options) {
+			auto o = parse_harmonic_options(iso, options, name, false);
+			return guarded(iso, [&] { return pick(sound.get_harmonics((int) channel, time, o)); });
+		});
+		rt.add_function(mean_name, [parse_harmonic_options, pick, mean_name](Isolate &iso, Sound &sound,
+		                                                                      intptr_t channel, double t1, double t2) {
+			auto o = parse_harmonic_options(iso, Table(), mean_name, true);
+			return guarded(iso, [&] { return pick(sound.get_mean_harmonics((int) channel, t1, t2, o)); });
+		});
+		rt.add_function(mean_name, [parse_harmonic_options, pick, mean_name](Isolate &iso, Sound &sound,
+		                                                                      intptr_t channel, double t1, double t2,
+		                                                                      const Table &options) {
+			auto o = parse_harmonic_options(iso, options, mean_name, true);
+			return guarded(iso, [&] { return pick(sound.get_mean_harmonics((int) channel, t1, t2, o)); });
+		});
+	};
+
+	add_harmonic_functions("get_h1h2", "get_mean_h1h2",
+	                       [](const speech::HarmonicAmplitudes &h) -> double { return h.h1h2; });
+	add_harmonic_functions("get_h1h2_corrected", "get_mean_h1h2_corrected",
+	                       [](const speech::HarmonicAmplitudes &h) -> double { return h.h1h2_corrected; });
+	add_harmonic_functions("get_harmonic_amplitudes", "get_mean_harmonic_amplitudes",
+	                       [pack_harmonics](const speech::HarmonicAmplitudes &h) -> Table { return pack_harmonics(h); });
 
 	// ── Frequency-scale conversions ─────────────────────────────────────
 

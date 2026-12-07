@@ -15,11 +15,11 @@
  *                                                                                                                     *
  * Created: 17/05/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Query subclass for voice quality measurements (jitter, shimmer, HNR, pulse summary). Runs a text search    *
- *          first (via Query::search()), then computes the full voice report on each match using REAPER-based pulse    *
- *          detection. The measurement is always over the entire interval — there is no midpoint / n-point machinery.  *
- *          Matches whose target is an instant (start_time == end_time) cannot be measured; their cells become NaN    *
- *          and the transient `instant_target_count()` lets the GUI raise a one-shot warning after execute().          *
+ * Purpose: Query subclass for voice quality measurements (jitter, shimmer, HNR, pulse summary, H1-H2). Runs a text    *
+ *          search first (via Query::search()), then computes the full voice report on each match using Praat-derived  *
+ *          pulses. The measurement is always over the entire interval — there is no midpoint / n-point machinery.     *
+ *          Matches whose target is an instant (start_time == end_time) cannot be measured; their cells become NaN and *
+ *          the transient `instant_target_count()` lets the GUI raise a one-shot warning after execute().              *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -91,7 +91,7 @@ public:
 	bool show_params() const { return m_show_params; }
 	void set_show_params(bool b) { m_show_params = b; }
 
-	// ── Feature selection (14 fields, matching speech::VoiceReport) ──────
+	// ── Feature selection (15 fields of speech::VoiceReport, then H1-H2) ─
 
 	bool output_num_pulses() const       { return m_out_num_pulses; }
 	void set_output_num_pulses(bool b)   { m_out_num_pulses = b; }
@@ -138,9 +138,30 @@ public:
 	bool output_hnr() const     { return m_out_hnr; }
 	void set_output_hnr(bool b) { m_out_hnr = b; }
 
+	// H1-H2 and H1*-H2* (corrected for F1 and F2), averaged over the voiced frames of the interval: see
+	// Sound::get_mean_harmonics. Not part of Praat's voice report, so off by default.
+	bool output_h1h2() const     { return m_out_h1h2; }
+	void set_output_h1h2(bool b) { m_out_h1h2 = b; }
+
+	bool output_h1h2_corrected() const     { return m_out_h1h2_corrected; }
+	void set_output_h1h2_corrected(bool b) { m_out_h1h2_corrected = b; }
+
+	// ── Formant analysis for H1*-H2* ─────────────────────────────────────
+	// Stored in the query so that it gives the same values whatever the formant settings are when it is run. A new
+	// query starts from the formant settings.
+
+	double max_formant() const { return m_max_formant; }
+	void set_max_formant(double v) { m_max_formant = v; }
+
+	double formant_window() const { return m_formant_window; }
+	void set_formant_window(double v) { m_formant_window = v; }
+
+	int lpc_order() const { return m_lpc_order; }
+	void set_lpc_order(int v) { m_lpc_order = v; }
+
 	// ── Column helpers ───────────────────────────────────────────────────
 
-	/// Number of enabled features (1-14).
+	/// Number of enabled features (1-17).
 	int feature_count() const;
 
 	/// Total number of stored fields per match: feature_count() plus the
@@ -189,6 +210,15 @@ private:
 	bool m_out_shimmer_apq5     = false;
 	bool m_out_shimmer_apq11    = false;
 	bool m_out_hnr              = true;
+	bool m_out_h1h2             = false;
+	bool m_out_h1h2_corrected   = false;
+
+	// Formant analysis for H1*-H2* (set from the formant settings by the constructor and clear()).
+	double m_max_formant = 5500;    // Hz
+	double m_formant_window = 0.025; // s
+	int m_lpc_order = 10;
+
+	void reset_formant_parameters();
 
 	// Counter populated during execute() — mutable because measure_match() is const, and atomic
 	// because matches are measured concurrently: this is the one piece of shared state the
