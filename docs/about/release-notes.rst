@@ -20,6 +20,8 @@ Release notes
   cursor. **File** shows the information and properties of a file. **Signal** holds the settings of the spectrogram,
   pitch, formant and intensity analyses, which apply as you change them; they replace the separate settings dialogs
   (**Display > Signal settings...** in sound and annotation views opens this tab). See :ref:`inspector`.
+  In each section, a value you type applies when you press Enter or click **Apply**, which is enabled while a typed
+  value is pending; **Reset to defaults** applies at once.
 - The project panel shows the **properties** of the file you are working on in a card at its bottom; clicking a file in
   the project tree shows that file's properties instead, until you return to the view. Clicking the card opens the
   inspector to edit them.

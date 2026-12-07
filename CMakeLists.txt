@@ -867,6 +867,15 @@ if(WITH_APPLICATION)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Signal tab of the inspector: typed values are pending until Enter or Apply, Reset to defaults applies (see
+    # tools/test_inspector_settings.cpp).
+    if(WITH_GUI)
+        add_executable(test_inspector_settings tools/test_inspector_settings.cpp)
+        target_link_libraries(test_inspector_settings PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME inspector_settings COMMAND test_inspector_settings)
+        set_tests_properties(inspector_settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Query editor of coding protocols: Edit last query opens the protocol's form again as the user left it (see
     # tools/test_protocol_query.cpp).
     if(WITH_GUI)

@@ -155,8 +155,11 @@ The Signal tab holds the settings of the acoustic analyses shown in sound and an
 you can open and close: **Spectrogram**, **Pitch**, **Formants** and **Intensity**. The settings are described in
 :ref:`sound-view`.
 
-Changes apply right away to all the open sound and annotation views, and to the measurements of the Selection tab.
-The settings are shared by all views and kept from one session to the next.
+Changes apply to all the open sound and annotation views, and to the measurements of the Selection tab. A choice
+made in a list or a box applies right away. A value you type applies when you press ``Enter`` or click **Apply**:
+while a typed value has not been applied, the section's **Apply** button is enabled, and it is greyed out again once
+the value is applied. **Reset to defaults** applies the default values of the section at once. The settings are
+shared by all views and kept from one session to the next.
 
 In a sound or annotation view, **Display > Signal settings...** opens this tab. The command palette (see
 :ref:`command-palette`) also has a command for each section, such as *Pitch settings*, which opens the tab at that

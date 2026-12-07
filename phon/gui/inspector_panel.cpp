@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <functional>
+#include <type_traits>
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QCheckBox>
@@ -140,9 +141,14 @@ QString hertz(double value)
 	return std::isfinite(value) ? QObject::tr("%1 Hz").arg(qRound(value)) : QStringLiteral("—");
 }
 
-// Host one of the analysis settings dialogs in the inspector: no window, no OK/Cancel/Apply buttons, and every
-// change applied after a short pause (through the dialog's own Apply, so validation and saving stay in one place).
-void embedSettingsDialog(QDialog *dialog, QObject *receiver)
+// Host one of the analysis settings dialogs in the inspector: no window, no OK/Cancel buttons. Choices made with the
+// mouse (lists, boxes, spin boxes) apply after a short pause, and Reset to defaults applies at once. Typed values apply
+// when Enter is pressed or Apply is clicked: applying them while they are typed would check half-typed numbers (an
+// emptied field, "1" on the way to "100") and complain about them. Apply stays visible, and is enabled while a typed
+// value has not been applied, so that it is clear when a change is pending. Everything goes through the dialog's own
+// onApply(), so that validation and saving stay in one place. Returns the Apply button, which the caller disables when
+// the dialog reports that its settings were applied (null if the buttons could not be found).
+QPushButton *embedSettingsDialog(QDialog *dialog, QObject *receiver)
 {
 	dialog->setWindowFlags(Qt::Widget);
 	dialog->setSizeGripEnabled(false);
@@ -152,29 +158,32 @@ void embedSettingsDialog(QDialog *dialog, QObject *receiver)
 	// Escape and Enter would reject or accept the dialog, i.e. hide it and revert changes: ignore them here.
 	dialog->installEventFilter(receiver);
 
-	QPushButton *apply = nullptr;
+	QPushButton *apply = nullptr, *reset = nullptr;
 	for (auto *button : dialog->findChildren<QPushButton *>())
 	{
 		QString text = button->text().remove(QLatin1Char('&'));
 		if (text == QLatin1String("Apply"))
-		{
 			apply = button;
-			button->hide();
-		}
+		else if (text == QLatin1String("Reset to defaults"))
+			reset = button;
 		else if (text == QLatin1String("OK") || text == QLatin1String("Cancel"))
-		{
 			button->hide();
-		}
 		button->setAutoDefault(false);
 		button->setDefault(false);
 	}
 	if (!apply)
-		return; // translated button texts: keep the buttons and let the user apply
+		return nullptr; // translated button texts: keep the buttons and let the user apply
+
+	apply->setProperty("primary", true);
+	apply->setToolTip(QObject::tr("Apply the values you typed (or press Enter in a field)"));
+	apply->setEnabled(false);
+
+	auto apply_now = [dialog]() { QMetaObject::invokeMethod(dialog, "onApply"); };
 
 	auto *timer = new QTimer(dialog);
 	timer->setSingleShot(true);
 	timer->setInterval(350);
-	QObject::connect(timer, &QTimer::timeout, apply, &QPushButton::click);
+	QObject::connect(timer, &QTimer::timeout, dialog, apply_now);
 	auto later = [timer]() { timer->start(); };
 
 	for (auto *w : dialog->findChildren<QSpinBox *>())
@@ -194,8 +203,20 @@ void embedSettingsDialog(QDialog *dialog, QObject *receiver)
 		// The line edits inside spin and combo boxes are covered above.
 		if (qobject_cast<QAbstractSpinBox *>(w->parentWidget()) || qobject_cast<QComboBox *>(w->parentWidget()))
 			continue;
-		QObject::connect(w, &QLineEdit::editingFinished, timer, later);
+		// Typing marks the section as pending (textEdited is not sent when the dialog fills the field itself);
+		// Enter applies.
+		QObject::connect(w, &QLineEdit::textEdited, apply, [apply]() { apply->setEnabled(true); });
+		QObject::connect(w, &QLineEdit::returnPressed, dialog, apply_now);
 	}
+
+	// Reset to defaults only fills the fields in a dialog (to be confirmed with Apply or OK); here it applies them.
+	if (reset)
+	{
+		reset->setToolTip(QObject::tr("Go back to the default values and apply them"));
+		QObject::connect(reset, &QPushButton::clicked, dialog, apply_now);
+	}
+
+	return apply;
 }
 
 } // namespace
@@ -423,7 +444,8 @@ QWidget *InspectorPanel::createSignalPage()
 	layout->setContentsMargins(8, 4, 8, 12);
 	layout->setSpacing(4);
 
-	auto *hint = new QLabel(tr("Changes apply to the open views right away."), page);
+	auto *hint = new QLabel(tr("Changes apply to the open views right away. Typed values apply when you press Enter "
+	                           "or click Apply."), page);
 	hint->setWordWrap(true);
 	hint->setContentsMargins(6, 0, 6, 4);
 	Theme::setTone(hint, TextTone::Hint);
@@ -440,29 +462,22 @@ QWidget *InspectorPanel::createSignalPage()
 			m_measure_timer->start();
 	};
 
-	auto *spectrogram = new SpectrogramSettingsDialog(page);
-	embedSettingsDialog(spectrogram, this);
-	connect(spectrogram, &SpectrogramSettingsDialog::settingsApplied, this, applied);
-	m_signal_sections.append(makeSection(tr("Spectrogram"), spectrogram, true));
-	layout->addWidget(m_signal_sections.last());
-
-	auto *pitch = new PitchSettingsDialog(page);
-	embedSettingsDialog(pitch, this);
-	connect(pitch, &PitchSettingsDialog::settingsApplied, this, applied);
-	m_signal_sections.append(makeSection(tr("Pitch"), pitch, false));
-	layout->addWidget(m_signal_sections.last());
-
-	auto *formants = new FormantSettingsDialog(page);
-	embedSettingsDialog(formants, this);
-	connect(formants, &FormantSettingsDialog::settingsApplied, this, applied);
-	m_signal_sections.append(makeSection(tr("Formants"), formants, false));
-	layout->addWidget(m_signal_sections.last());
-
-	auto *intensity = new IntensitySettingsDialog(page);
-	embedSettingsDialog(intensity, this);
-	connect(intensity, &IntensitySettingsDialog::settingsApplied, this, applied);
-	m_signal_sections.append(makeSection(tr("Intensity"), intensity, false));
-	layout->addWidget(m_signal_sections.last());
+	// Once a section's settings are applied, nothing is pending in it any more.
+	auto addSection = [&](auto *dialog, const QString &title, bool expanded) {
+		auto *apply = embedSettingsDialog(dialog, this);
+		using Dialog = std::remove_pointer_t<decltype(dialog)>;
+		connect(dialog, &Dialog::settingsApplied, this, [apply, applied]() {
+			if (apply)
+				apply->setEnabled(false);
+			applied();
+		});
+		m_signal_sections.append(makeSection(title, dialog, expanded));
+		layout->addWidget(m_signal_sections.last());
+	};
+	addSection(new SpectrogramSettingsDialog(page), tr("Spectrogram"), true);
+	addSection(new PitchSettingsDialog(page), tr("Pitch"), false);
+	addSection(new FormantSettingsDialog(page), tr("Formants"), false);
+	addSection(new IntensitySettingsDialog(page), tr("Intensity"), false);
 
 	layout->addStretch();
 	scroll->setWidget(page);
