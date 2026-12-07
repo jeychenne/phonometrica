@@ -27,8 +27,8 @@
  * with its events, and clearing a layer must be undoable.                                                             *
  *                                                                                                                     *
  * Layer menu (YAxisWidget, AnnotationView::showLayerMenu): the button next to a layer's name and a right click on its *
- * row open a menu that renames, duplicates, clears, hides or removes that layer, whichever layer has the focus, and   *
- * that shows that layer alone or all the layers again.                                                                *
+ * row open a menu that renames, duplicates, clears, moves, hides or removes that layer, whichever layer has the       *
+ * focus, and that shows that layer alone or all the layers again.                                                     *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
  * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
@@ -487,6 +487,80 @@ int main(int argc, char **argv)
 		click_button(1);
 		check(view.isLayerVisible(0) && view.isLayerVisible(1), "Show all layers shows every layer again");
 		QApplication::processEvents();
+
+		// Move down, then up: the layer takes its events, its place on screen and its focus with it.
+		layer_widget(0)->setEventFocus(0.75);
+		check(!has_action(0, QStringLiteral("Move up")) && has_action(0, QStringLiteral("Move down")),
+		      "the first layer can only move down");
+		check(has_action(1, QStringLiteral("Move up")) && !has_action(1, QStringLiteral("Move down")),
+		      "the last layer can only move up");
+		choose(QStringLiteral("Move down"));
+		click_button(0);
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], tones) && same_layer(doc->layers()[1], words),
+		      "Move down puts the layer after the next one");
+		check(layer_widget(1)->isFocused() && !layer_widget(0)->isFocused(), "a moved layer keeps the focus");
+		check(layer_widget(0)->hasInstants() && layer_widget(1)->hasIntervals()
+		      && gutter->layerMenuButtonRect(layer_widget(1)).top() > gutter->layerMenuButtonRect(layer_widget(0)).bottom(),
+		      "the layers are displayed in their new order");
+		choose(QStringLiteral("Move up"));
+		click_button(1);
+		check(same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones), "Move up puts it back");
+		view.undo();
+		check(same_layer(doc->layers()[0], tones) && same_layer(doc->layers()[1], words), "moving a layer can be undone");
+		view.undo();
+		QApplication::processEvents();
+		check(same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones), "and undone again");
+
+		// Move to position: the command asks for the position, among all the layers.
+		view.submit(std::make_unique<DuplicateLayerCommand>(&view, 0, 2));
+		QApplication::processEvents();
+		check(has_action(0, QStringLiteral("Move to position...")), "Move to position is offered with several layers");
+		int offered = 0;
+		QTimer::singleShot(200, &view, [&view, &offered] {
+			if (auto *dialog = view.findChild<QInputDialog *>()) {
+				offered = dialog->intValue();
+				dialog->setIntValue(3);
+				dialog->accept();
+			}
+		});
+		choose(QStringLiteral("Move to position..."));
+		click_button(0);
+		check(offered == 1, "the dialog starts from the layer's current position");
+		// words, tones, copy of words -> tones, copy of words, words (the two "words" layers are identical).
+		check(doc->layer_count() == 3 && same_layer(doc->layers()[0], tones) && same_layer(doc->layers()[1], words)
+		      && same_layer(doc->layers()[2], words), "Move to position moves the layer to the chosen position");
+		QTimer::singleShot(200, &view, [&view] {
+			if (auto *dialog = view.findChild<QInputDialog *>()) dialog->accept();
+		});
+		const bool could_undo_before = view.canUndo();
+		choose(QStringLiteral("Move to position..."));
+		click_button(0);
+		check(same_layer(doc->layers()[0], tones) && could_undo_before, "keeping the current position changes nothing");
+		view.undo();
+		check(same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones) && same_layer(doc->layers()[2], words),
+		      "moving a layer to a position can be undone");
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 2, "the copy is removed again");
+
+		// A hidden layer in between is skipped over, and stays hidden.
+		view.submit(std::make_unique<DuplicateLayerCommand>(&view, 0, 2));
+		QApplication::processEvents();
+		view.setLayerVisible(1, false);
+		QApplication::processEvents();
+		choose(QStringLiteral("Move down"));
+		click_button(0);
+		check(doc->layer_count() == 3 && same_layer(doc->layers()[0], tones) && same_layer(doc->layers()[2], words),
+		      "Move down goes past a hidden layer to the next layer shown");
+		check(!view.isLayerVisible(0) && view.isLayerVisible(1) && view.isLayerVisible(2), "the hidden layer stays hidden");
+		view.undo();
+		check(same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones) && !view.isLayerVisible(1)
+		      && view.isLayerVisible(0) && view.isLayerVisible(2), "undoing that move restores the order and what is shown");
+		view.showAllLayers();
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
+		      "the annotation is back to its two layers");
 
 		// Remove, from a right click on the layer's row.
 		choose(QStringLiteral("Remove"));

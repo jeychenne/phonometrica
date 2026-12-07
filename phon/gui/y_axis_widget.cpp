@@ -429,7 +429,7 @@ bool YAxisWidget::event(QEvent *event)
 	{
 		auto *help = static_cast<QHelpEvent *>(event);
 		if (menuButtonAt(help->pos()))
-			QToolTip::showText(help->globalPos(), tr("Rename, duplicate, clear, hide or remove this layer"), this);
+			QToolTip::showText(help->globalPos(), tr("Rename, duplicate, move, hide or remove this layer"), this);
 		else
 			QToolTip::hideText();
 		return true;

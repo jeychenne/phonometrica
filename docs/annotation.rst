@@ -137,9 +137,10 @@ of a layer. In addition, the ``Select visible layers`` command allows you to sel
 like to focus on a specific subset.
 
 Each layer also has its own menu, which you can open with the button on the right of the layer's name (or with a right click on the name). It lets you rename, duplicate,
-clear, hide or remove that layer directly, whether or not it is the layer you are working on. Clearing a layer empties its labels but keeps its events. ``Show only this layer`` hides
-all the other layers. Hidden layers remain in the annotation: use ``Show all layers`` in the same menu, or ``Select visible layers``, to show them again. Renaming, duplicating,
-clearing and removing a layer can be undone.
+clear, move, hide or remove that layer directly, whether or not it is the layer you are working on. Clearing a layer empties its labels but keeps its events. ``Move up`` and
+``Move down`` change the order of the layers, which is saved with the annotation; ``Move to position`` asks for the new position of the layer, which is convenient
+when there are many layers. ``Show only this layer`` hides all the other layers. Hidden layers remain in the annotation: use
+``Show all layers`` in the same menu, or ``Select visible layers``, to show them again. Renaming, duplicating, clearing, moving and removing a layer can be undone.
 
 
 Saving annotations

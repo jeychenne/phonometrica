@@ -584,10 +584,13 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"remove_layer(annot as Annotation, index as Integer)\nRemoves the annotation layer at the given index."
 	}},
 	{ "clear_layer",  {
-		"clear_layer(annot as Annotation, index as Integer)\nRemoves all events from the layer at the given index."
+		"clear_layer(annot as Annotation, index as Integer)\nClears the text of all the events on the layer at the given index. The events are kept."
 	}},
 	{ "duplicate_layer",  {
 		"duplicate_layer(annot as Annotation, index as Integer, new_index as Integer)\nDuplicates the layer at `index` and inserts the copy at `new_index`."
+	}},
+	{ "move_layer",  {
+		"move_layer(annot as Annotation, index as Integer, new_index as Integer)\nMoves the layer at `index` to `new_index`. The layers in between shift by one position."
 	}},
 	{ "layer_has_instants",  {
 		"layer_has_instants(annot as Annotation, index as Integer)\nReturns `true` if the layer contains point events, `false` if it contains intervals."

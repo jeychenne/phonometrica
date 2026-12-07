@@ -74,6 +74,21 @@ void DuplicateLayerCommand::undo()
 
 
 // ─────────────────────────────────────────────────
+//  MoveLayerCommand
+// ─────────────────────────────────────────────────
+
+bool MoveLayerCommand::execute()
+{
+	return m_view->moveLayer(m_from, m_to);
+}
+
+void MoveLayerCommand::undo()
+{
+	m_view->moveLayer(m_to, m_from);
+}
+
+
+// ─────────────────────────────────────────────────
 //  AppendLayersCommand
 // ─────────────────────────────────────────────────
 

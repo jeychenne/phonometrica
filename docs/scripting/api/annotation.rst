@@ -176,6 +176,19 @@ Duplicates the layer at ``index`` and inserts the copy at ``new_index``.
 
 ------------
 
+.. function:: move_layer(annot as Annotation, index as Integer, new_index as Integer)
+
+Moves the layer at ``index`` so that it becomes the layer at ``new_index``. The layers in between shift by one
+position; the other layers do not move. Like other indices, a negative index counts from the end.
+
+Example::
+
+   var annot = get_annotations()[1]
+   # Put the last layer first
+   move_layer(annot, -1, 1)
+
+------------
+
 .. function:: layer_has_instants(annot as Annotation, index as Integer)
 
 Returns ``true`` if the layer contains point events (instants), ``false`` if it contains intervals.

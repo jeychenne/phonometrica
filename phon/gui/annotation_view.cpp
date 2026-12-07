@@ -551,6 +551,76 @@ void AnnotationView::insertLayer(intptr_t index, const Layer &layer)
 	onLayerModified();
 }
 
+bool AnnotationView::moveLayer(intptr_t from, intptr_t to)
+{
+	const intptr_t count = m_annot->layer_count();
+	if (from < 0 || from >= count || to < 0 || to >= count)
+		return false;
+	if (from == to)
+		return true;
+	auto *widget = findLayerWidget(from);
+	if (!widget)
+		return false;
+
+	const int offset = layerLayoutOffset();
+	m_annot->move_layer(from, to);
+
+	// The widget follows its layer: in the list, in the layout and in the visibility flags.
+	m_layers.erase(std::find(m_layers.begin(), m_layers.end(), widget));
+	m_layers.insert(m_layers.begin() + to, widget);
+	m_layer_layout->removeWidget(widget);
+	m_layer_layout->insertWidget(offset + (int)to, widget);
+
+	m_layer_visibility.resize(count, true);
+	const bool visible = m_layer_visibility[from];
+	m_layer_visibility.erase(m_layer_visibility.begin() + from);
+	m_layer_visibility.insert(m_layer_visibility.begin() + to, visible);
+
+	renumberLayerWidgets();
+	onLayerModified();
+	return true;
+}
+
+intptr_t AnnotationView::layerMoveTarget(intptr_t index, int step) const
+{
+	if (index < 0 || index >= m_annot->layer_count() || step == 0)
+		return -1;
+	step = (step < 0) ? -1 : 1;
+	for (intptr_t i = index + step; i >= 0 && i < m_annot->layer_count(); i += step)
+	{
+		if (isLayerVisible(i))
+			return i;
+	}
+	return -1;
+}
+
+void AnnotationView::moveLayerBy(intptr_t index, int step)
+{
+	const intptr_t target = layerMoveTarget(index, step);
+	if (target < 0)
+		return;
+	if (!submit(std::make_unique<MoveLayerCommand>(this, index, target)))
+		QMessageBox::warning(this, tr("Error"), tr("Could not move layer"));
+}
+
+void AnnotationView::moveLayerWithPrompt(intptr_t index)
+{
+	const int count = (int)m_annot->layer_count();
+	if (index < 0 || index >= count || count < 2)
+		return;
+
+	// Positions are the layer numbers, as shown in the status bar and used by "Duplicate".
+	bool ok;
+	int position = QInputDialog::getInt(this, tr("Move layer..."), tr("Position (1 to %1):").arg(count),
+		(int)index + 1, 1, count, 1, &ok);
+
+	if (ok && position - 1 != index)
+	{
+		if (!submit(std::make_unique<MoveLayerCommand>(this, index, intptr_t(position - 1))))
+			QMessageBox::warning(this, tr("Error"), tr("Could not move layer"));
+	}
+}
+
 void AnnotationView::appendLayers(std::vector<Layer> layers)
 {
 	if (!layers.empty())
@@ -799,6 +869,20 @@ void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
 	menu.addAction(tr("Clear labels"), this, [this, target] {
 		if (target) clearLayerLabels(target->layerIndex());
 	});
+	menu.addSeparator();
+
+	auto *move_up = menu.addAction(tr("Move up"), this, [this, target] {
+		if (target) moveLayerBy(target->layerIndex(), -1);
+	});
+	move_up->setEnabled(layerMoveTarget(layer->layerIndex(), -1) >= 0);
+	auto *move_down = menu.addAction(tr("Move down"), this, [this, target] {
+		if (target) moveLayerBy(target->layerIndex(), +1);
+	});
+	move_down->setEnabled(layerMoveTarget(layer->layerIndex(), +1) >= 0);
+	auto *move_to = menu.addAction(tr("Move to position..."), this, [this, target] {
+		if (target) moveLayerWithPrompt(target->layerIndex());
+	});
+	move_to->setEnabled(m_annot->layer_count() > 1);
 	menu.addSeparator();
 
 	int visible_count = 0;

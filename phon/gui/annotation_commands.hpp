@@ -311,6 +311,31 @@ private:
 
 
 // ─────────────────────────────────────────────────
+//  MoveLayerCommand
+// ─────────────────────────────────────────────────
+
+// Move a layer to another position (0-based indices); undo moves it back.
+class MoveLayerCommand : public Command
+{
+public:
+
+	MoveLayerCommand(AnnotationView *view, intptr_t from, intptr_t to) :
+		m_view(view), m_from(from), m_to(to) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return "Move layer"; }
+
+private:
+
+	AnnotationView *m_view;
+	intptr_t m_from;
+	intptr_t m_to;
+};
+
+
+// ─────────────────────────────────────────────────
 //  AppendLayersCommand
 // ─────────────────────────────────────────────────
 

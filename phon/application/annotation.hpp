@@ -132,6 +132,10 @@ public:
 	// layer that was removed. Marks the annotation as modified.
 	void insert_layer(intptr_t index, Layer layer);
 
+	// Move the layer at `from` so that it ends up at `to` (0-based); the layers in between shift by one. Marks
+	// the annotation as modified.
+	void move_layer(intptr_t from, intptr_t to);
+
 	bool layer_has_instants(intptr_t index) const;
 
 	String get_layer_label(intptr_t index) const;

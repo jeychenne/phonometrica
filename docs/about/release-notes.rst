@@ -43,6 +43,16 @@ Release notes
   in the view, and smoothly with touchpads and smooth-scrolling wheels. Both Ctrl keys work, even with keyboard layouts
   that give the right Ctrl key another role (such as the Canadian multilingual layout); on macOS, use Cmd.
 - A middle click in an annotation layer zooms to the selection.
+- Each annotation layer has its own menu, opened with the ``⋮`` button next to its name or with a right click on the
+  name: **rename**, **duplicate**, **clear**, **move** (up, down or to a given position), **hide**, **show only this
+  layer** and **remove**.
+  Layers can now be reordered, and clearing a layer can be undone.
+- Fixed: the left and right arrow keys skipped an interval whenever the view had to scroll, could not reach the last
+  interval of a layer, and zoomed in near the end of the file. The selected event also changed when the view was
+  scrolled, and ``Delete`` could clear the label of another event than the selected one.
+- Fixed: undoing the removal of a layer brought back an empty layer; it now restores its events and labels.
+- Fixed: the **precedes** relation of queries matched the interval two positions before the target instead of the
+  one just before it.
 - Fixed: with shared anchors, undoing the move of an anchor only moved back the anchor of the layer you dragged, and
   left the anchors of the other layers at their new position. Adding and removing shared anchors are now undone on
   all layers too, and undoing a removal restores the labels. Moving a shared point in a point layer no longer moves
@@ -175,6 +185,7 @@ Release notes
 - Named arguments to built-in functions work again, as in 0.9: they are collected into a ``Table`` passed as the
   function's last argument, so ``get_pitch(snd, 1, 0.5, min_pitch = 80)`` is the same as
   ``get_pitch(snd, 1, 0.5, { "min_pitch": 80 })``. Since the new scripting engine of 0.9.8, such calls raised an error.
+- New ``move_layer`` script function, which moves a layer of an annotation to another position.
 
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~

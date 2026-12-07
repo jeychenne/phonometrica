@@ -289,6 +289,12 @@ void Annotation::initialize(Runtime &rt)
 		auto k = layer_index(iso, annot, new_index, /*allow_end=*/true);
 		guarded(iso, [&] { annot.duplicate_layer(i, k); return 0; });
 	});
+	rt.add_function("move_layer",
+	                [layer_index](Isolate &iso, Annotation &annot, intptr_t index, intptr_t new_index) {
+		auto i = layer_index(iso, annot, index);
+		auto k = layer_index(iso, annot, new_index);
+		guarded(iso, [&] { annot.move_layer(i, k); return 0; });
+	});
 	rt.add_function("layer_has_instants", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) -> bool {
 		return annot.layer_has_instants(layer_index(iso, annot, index));
 	});
@@ -706,6 +712,26 @@ void Annotation::duplicate_layer(intptr_t index, intptr_t new_index)
 void Annotation::append_layer(Layer layer)
 {
 	m_layers.append(std::move(layer));
+	m_modified = true;
+}
+
+void Annotation::move_layer(intptr_t from, intptr_t to)
+{
+	if (from == to) {
+		return;
+	}
+	if (from < 0 || from >= m_layers.size() || to < 0 || to >= m_layers.size()) {
+		throw error("Cannot move layer % to position %: the annotation has % layers", from + 1, to + 1, m_layers.size());
+	}
+
+	Layer layer = m_layers[from];
+	m_layers.remove_at(from);
+	if (to >= m_layers.size()) {
+		m_layers.append(std::move(layer));
+	}
+	else {
+		m_layers.insert(to, std::move(layer));
+	}
 	m_modified = true;
 }
 

@@ -120,6 +120,10 @@ public:
 	// Insert a fully built layer at `index` (0-based; used by RemoveLayerCommand to put a layer back).
 	void insertLayer(intptr_t index, const Layer &layer);
 
+	// Move layer `from` to position `to` (0-based; used by MoveLayerCommand). The layer keeps its widget, and so
+	// its focus, its selection and its visibility.
+	bool moveLayer(intptr_t from, intptr_t to);
+
 	// Commands on a given layer (0-based), as offered by the menu next to its name. Renaming asks for the new
 	// name and duplicating for the position of the copy; renaming, duplicating, clearing (which empties the
 	// labels and keeps the events) and removing can be undone.
@@ -127,6 +131,16 @@ public:
 	void duplicateLayerWithPrompt(intptr_t index);
 	void clearLayerLabels(intptr_t index);
 	void removeLayerWithUndo(intptr_t index);
+
+	// Move a layer above the previous layer on screen, or below the next one (`step` is -1 or +1), as one
+	// undoable step. Hidden layers are skipped over, so that the move is always visible. layerMoveTarget()
+	// gives the position the layer would get, or -1 if there is no layer shown on that side.
+	void moveLayerBy(intptr_t index, int step);
+	intptr_t layerMoveTarget(intptr_t index, int step) const;
+
+	// Ask for the position to move a layer to, among all the layers of the annotation (hidden ones included), and
+	// move it there as one undoable step.
+	void moveLayerWithPrompt(intptr_t index);
 
 	// Visibility of the layers. A hidden layer stays in the annotation: it comes back with "Show all layers" in
 	// a layer's menu or with Display > Select visible layers.
