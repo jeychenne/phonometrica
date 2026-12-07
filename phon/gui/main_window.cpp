@@ -1834,7 +1834,7 @@ bool MainWindow::clearForProjectSwitch()
 	}
 
 	// Clear project-specific state.
-	m_last_query = {};
+	setLastQuery({});
 	m_info_panel->onSelectionChanged({});
 	updateWindowTitle();
 	m_file_manager->refresh();
@@ -2757,7 +2757,7 @@ void MainWindow::onFindInAnnotations()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -2779,7 +2779,7 @@ void MainWindow::onMeasureFormants()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -2801,7 +2801,7 @@ void MainWindow::onMeasurePitch()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -2823,7 +2823,7 @@ void MainWindow::onMeasureIntensity()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -2845,7 +2845,7 @@ void MainWindow::onMeasureSpectralMoments()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -2867,7 +2867,7 @@ void MainWindow::onMeasureVoiceQuality()
 
 	if (editor.exec() == QDialog::Accepted)
 	{
-		m_last_query = editor.query();
+		setLastQuery(editor.query());
 		auto conc = editor.concordance();
 
 		// Voice quality is undefined on instants — the kernel needs a span of
@@ -3360,6 +3360,80 @@ void MainWindow::onAlignTranscriptions()
 	m_file_manager->refresh();
 }
 
+void MainWindow::setLastQuery(Handle<Query> query)
+{
+	m_last_query = std::move(query);
+}
+
+AutoProtocol MainWindow::findProtocol(const Query &query)
+{
+	auto &source = query.protocol_source();
+	if (source.empty())
+		return nullptr;
+
+	// A protocol of a loaded plugin: by its file, or by its name if the plugin has moved (another computer).
+	if (!source.path.empty())
+	{
+		for (auto &plugin : m_plugins)
+			for (auto &protocol : plugin->protocols())
+				if (protocol->path() == source.path)
+					return protocol;
+	}
+	for (auto &plugin : m_plugins)
+		for (auto &protocol : plugin->protocols())
+			if (protocol->name() == source.name)
+				return protocol;
+
+	// Otherwise its file, if it is still there.
+	if (!source.path.empty() && filesystem::exists(source.path))
+	{
+		try {
+			return std::make_shared<Protocol>(m_runtime, source.path);
+		}
+		catch (...) {
+		}
+	}
+	return nullptr;
+}
+
+bool MainWindow::editProtocolQuery(Handle<Query> query)
+{
+	auto &source = query->protocol_source();
+	if (source.empty())
+		return false;
+
+	auto protocol = findProtocol(*query);
+	if (!protocol)
+	{
+		auto name = QString::fromUtf8(source.name.data(), (int) source.name.size());
+		statusBar()->showMessage(tr("The coding protocol \"%1\" was not found: the query is edited as a text query.")
+		                         .arg(name), 5000);
+		return false;
+	}
+
+	ProtocolQueryEditor editor(protocol, std::move(query), this);
+	runProtocolQueryEditor(editor);
+	return true;
+}
+
+void MainWindow::runProtocolQueryEditor(ProtocolQueryEditor &editor)
+{
+	if (editor.exec() != QDialog::Accepted)
+		return;
+
+	setLastQuery(editor.query());
+	auto conc = editor.concordance();
+	if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
+	{
+		openConcordance(conc);
+		statusBar()->showMessage(tr("Found %1 match(es)").arg((int) conc->row_count()), 3000);
+	}
+	else
+	{
+		QMessageBox::information(this, tr("Search"), tr("No matches found."));
+	}
+}
+
 void MainWindow::onEditLastQuery()
 {
 	if (!m_last_query)
@@ -3371,6 +3445,10 @@ void MainWindow::onEditLastQuery()
 
 	auto copy = m_last_query->copy();
 
+	// Made with a coding protocol: its form, with the values the user checked.
+	if (editProtocolQuery(copy))
+		return;
+
 	if (m_last_query->is_formant_query())
 	{
 		auto fq = handle_cast<FormantQuery>(copy);
@@ -3378,7 +3456,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3400,7 +3478,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3422,7 +3500,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3444,7 +3522,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3466,7 +3544,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (auto vqr = handle_cast<VoiceQualityQuery>(m_last_query)) {
@@ -3497,7 +3575,7 @@ void MainWindow::onEditLastQuery()
 
 		if (editor.exec() == QDialog::Accepted)
 		{
-			m_last_query = editor.query();
+			setLastQuery(editor.query());
 			auto conc = editor.concordance();
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3800,7 +3878,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3822,7 +3900,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3844,7 +3922,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3866,7 +3944,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -3888,7 +3966,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (auto vqr = handle_cast<VoiceQualityQuery>(m_last_query)) {
@@ -3913,13 +3991,17 @@ void MainWindow::onDocumentRequested(Document *doc)
 				}
 			}
 		}
+		else if (editProtocolQuery(Handle<Query>(query_doc)))
+		{
+			// Made with a coding protocol: edited in the protocol's form.
+		}
 		else
 		{
 			QueryEditor editor(Handle<Query>(query_doc), this);
 
 			if (editor.exec() == QDialog::Accepted)
 			{
-				m_last_query = editor.query();
+				setLastQuery(editor.query());
 				auto conc = editor.concordance();
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
@@ -5053,21 +5135,7 @@ void MainWindow::loadPlugin(const String &path)
 			auto protocol = std::any_cast<AutoProtocol>(target);
 			connect(action, &QAction::triggered, [protocol, this](bool) {
 				ProtocolQueryEditor editor(protocol, this);
-				if (editor.exec() == QDialog::Accepted)
-				{
-					m_last_query = editor.query();
-					auto conc = editor.concordance();
-					if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
-					{
-						openConcordance(conc);
-						statusBar()->showMessage(
-							tr("Found %1 match(es)").arg((int) conc->row_count()), 3000);
-					}
-					else
-					{
-						QMessageBox::information(this, tr("Search"), tr("No matches found."));
-					}
-				}
+				runProtocolQueryEditor(editor);
 			});
 		}
 	};

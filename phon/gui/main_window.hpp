@@ -32,6 +32,7 @@
 #include <phon/application/conc/query.hpp>
 #include <phon/application/plugin.hpp>
 #include <phon/application/analysis.hpp>
+#include <phon/gui/conc/protocol_query_editor.hpp>
 #include <QMainWindow>
 #include <QTabWidget>
 #include <QDockWidget>
@@ -273,6 +274,20 @@ private:
 
 	// Open a concordance in a new tab and wire its signals.
 	void openConcordance(Handle<Concordance> conc);
+
+	// Remember the last query that was run, for Edit last query.
+	void setLastQuery(Handle<Query> query);
+
+	// The coding protocol a query was made with (Query::protocol_source): one of a loaded plugin, found by its file or
+	// else by its name, or else read from its file. Null if the query was not made with a protocol, or if the
+	// protocol cannot be found (its plugin was removed): the query is then edited as a plain text query.
+	AutoProtocol findProtocol(const Query &query);
+
+	// Edit `query` in the form of the protocol it was made with, if there is one. Returns false if there is none.
+	bool editProtocolQuery(Handle<Query> query);
+
+	// Run a protocol query editor, and open the concordance it makes.
+	void runProtocolQueryEditor(ProtocolQueryEditor &editor);
 
 	void openAnalysis(Handle<DataTable> source);
 	void openAnalysis(Handle<Analysis> analysis);

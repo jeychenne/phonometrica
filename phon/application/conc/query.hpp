@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <functional>
+#include <vector>
 #include <phon/application/annotation.hpp>
 #include <phon/application/conc/metaconstraint.hpp>
 #include <phon/application/conc/constraint.hpp>
@@ -121,6 +122,22 @@ public:
 	int reference_constraint() const;
 
 	void set_reference_constraint(int value);
+
+	// A query made with a coding protocol of a plugin (the protocol's query editor) records the protocol, by its name
+	// and its file, and which values were checked in each of the protocol's fields, so that it can be edited in the
+	// protocol's form again. Empty for any other query. Saved as attributes of the query file's root element (which
+	// older versions ignore).
+	struct ProtocolSource
+	{
+		String name, path;
+		std::vector<std::vector<bool>> fields;
+
+		bool empty() const { return name.empty() && path.empty(); }
+	};
+
+	const ProtocolSource &protocol_source() const { return m_protocol_source; }
+
+	void set_protocol_source(ProtocolSource source) { m_protocol_source = std::move(source); }
 
 	bool include_duration() const { return m_include_duration; }
 
@@ -283,6 +300,8 @@ protected:
 
 	// Whether durations are in milliseconds (true) or seconds (false)
 	bool m_duration_in_ms = false;
+
+	ProtocolSource m_protocol_source;
 
 	// Let the user cancel a query that takes too much time
 	std::atomic<bool> m_cancel_requested{false};

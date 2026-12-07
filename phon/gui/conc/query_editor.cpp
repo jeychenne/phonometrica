@@ -397,59 +397,8 @@ void QueryEditor::loadQuery()
 		m_name_edit->setText(QString::fromUtf8(label.data(), (int) label.size()));
 	}
 
-	// Metaconstraints
-	for (auto &mc : m_query->metaconstraints())
-	{
-		if (auto *desc = dynamic_cast<DescMetaConstraint*>(mc.get()))
-		{
-			m_desc_op_combo->setCurrentIndex(static_cast<int>(desc->op));
-			m_desc_edit->setText(QString::fromUtf8(desc->value.data(), (int) desc->value.size()));
-		}
-		else if (auto *text_mc = dynamic_cast<TextMetaConstraint*>(mc.get()))
-		{
-			for (auto *pw : m_properties)
-			{
-				if (pw->category() == text_mc->category && pw->type() == typeid(String)) {
-					pw->loadTextValues(text_mc->values);
-					break;
-				}
-			}
-		}
-		else if (auto *num_mc = dynamic_cast<NumericMetaConstraint*>(mc.get()))
-		{
-			for (auto *pw : m_properties)
-			{
-				if (pw->category() == num_mc->category && pw->type() == typeid(double)) {
-					pw->loadNumericValue(num_mc->op, num_mc->value);
-					break;
-				}
-			}
-		}
-		else if (auto *bool_mc = dynamic_cast<BooleanMetaConstraint*>(mc.get()))
-		{
-			for (auto *pw : m_properties)
-			{
-				if (pw->category() == bool_mc->category && pw->type() == typeid(bool)) {
-					pw->loadBoolean(bool_mc->value);
-					break;
-				}
-			}
-		}
-	}
-
-	// File selection
-	for (auto &file : m_query->selection())
-	{
-		for (int i = 0; i < m_file_list->count(); i++)
-		{
-			auto item_path = m_file_list->item(i)->data(Qt::UserRole).toString();
-			if (String(item_path.toUtf8().constData()) == file->path())
-			{
-				m_file_list->item(i)->setCheckState(Qt::Checked);
-				break;
-			}
-		}
-	}
+	// Description, properties and files.
+	query_kit::loadFilters(*m_query, m_desc_op_combo, m_desc_edit, m_properties, m_file_list);
 
 	// Constraints
 	m_constraints->loadConstraints(*m_query);

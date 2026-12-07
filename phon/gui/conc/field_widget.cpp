@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <phon/gui/conc/field_widget.hpp>
 
 namespace phonometrica {
@@ -46,6 +47,7 @@ FieldWidget::FieldWidget(const SearchField &field, QWidget *parent) :
 
 	// "All values", then the values, indented below it.
 	auto *all_box = new QCheckBox(tr("All values"), this);
+	m_all_box = all_box;
 	outer->addWidget(all_box);
 	auto *layout = new QVBoxLayout;
 	layout->setContentsMargins(20, 0, 0, 0);
@@ -76,6 +78,29 @@ void FieldWidget::onToggleAll(bool checked)
 	for (auto &v : m_values) {
 		v.checkbox->setChecked(checked);
 	}
+}
+
+QList<bool> FieldWidget::checkedValues() const
+{
+	QList<bool> checked;
+	for (auto &v : m_values)
+		checked.append(v.checkbox->isChecked());
+	return checked;
+}
+
+void FieldWidget::setCheckedValues(const QList<bool> &checked)
+{
+	bool valid = checked.size() == m_values.size();
+	bool all = valid && !m_values.isEmpty();
+	for (int i = 0; i < m_values.size(); i++)
+	{
+		bool on = valid && checked[i];
+		m_values[i].checkbox->setChecked(on);
+		all = all && on;
+	}
+	// Without its signal, which would check or uncheck every value.
+	QSignalBlocker blocker(m_all_box);
+	m_all_box->setChecked(all);
 }
 
 bool FieldWidget::allChecked() const

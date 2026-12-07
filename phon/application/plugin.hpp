@@ -70,6 +70,8 @@ public:
 
 	String version() const { return m_version; }
 
+	const Array<AutoProtocol> &protocols() const { return m_protocols; }
+
 private:
 
 	void parse_description(Callback &callback);

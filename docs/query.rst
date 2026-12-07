@@ -70,6 +70,12 @@ Saved queries are stored as ``.phon-query`` files and appear in the project tree
 saved query, use ``Analysis > Edit last query...`` (``Ctrl+L``) or double-click on the query in the
 project tree.
 
+A query made with a coding protocol of a plugin opens in the protocol's form again, with the values you checked in each
+field, the name of the query, its file filters and its context: with ``Edit last query...``, and also when it was saved
+and you double-click it in the project tree. The query file records the protocol's name and file: if the plugin is not
+installed (on another computer, for instance), the query opens in the text query editor, with the regular expression
+that the protocol produced.
+
 
 .. _complex-queries:
 

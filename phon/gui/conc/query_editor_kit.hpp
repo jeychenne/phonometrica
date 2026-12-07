@@ -36,9 +36,14 @@ class QLineEdit;
 class QPushButton;
 class QVBoxLayout;
 
+class QComboBox;
+class QLineEdit;
+class QListWidget;
+
 namespace phonometrica {
 
 class PropertyWidget;
+class Query;
 
 // A titled part of a query editor: a heading in small capitals above a card. Lay out the content on body().
 class QuerySection : public QWidget
@@ -75,6 +80,10 @@ void fitDialog(QDialog *dialog);
 // The "File properties" section: one filter per property category of the project, one below the other. Each
 // filter is appended to `properties`; `modified` is called when the user changes one.
 QWidget *makePropertiesSection(Array<PropertyWidget *> &properties, QObject *context, std::function<void()> modified);
+
+// Show the file filters of `query` in an editor: the description filter, the property filters and the checked files.
+void loadFilters(const Query &query, QComboBox *desc_op, QLineEdit *desc_edit, const Array<PropertyWidget *> &properties,
+                 QListWidget *files);
 
 // A label for a field of a section, in the secondary text colour.
 QLabel *fieldLabel(const QString &text, QWidget *parent = nullptr);

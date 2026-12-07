@@ -45,9 +45,21 @@ class ProtocolQueryEditor : public QDialog
 
 public:
 
+	// For each field of the protocol, which of its values are checked (FieldWidget::checkedValues).
+	using FieldSelection = QList<QList<bool>>;
+
 	explicit ProtocolQueryEditor(AutoProtocol protocol, QWidget *parent = nullptr);
 
+	// Edit a query that was made with this protocol's form (Edit last query, or a saved query): its name, file
+	// filters and context, and the values that were checked in the protocol's fields (Query::protocol_source).
+	ProtocolQueryEditor(AutoProtocol protocol, Handle<Query> query, QWidget *parent = nullptr);
+
 	Handle<Query> query() const { return m_query; }
+
+	AutoProtocol protocol() const { return m_protocol; }
+
+	// The values checked in each field, to open the editor again as the user left it.
+	FieldSelection fieldSelection() const;
 
 	Handle<Concordance> concordance() const { return m_concordance; }
 
@@ -66,6 +78,9 @@ private:
 	QWidget *createFileSelector();
 	QWidget *createMetadataPanel();
 	QWidget *createButtonPanel();
+
+	// Show the name, file filters, context and checked values of m_query.
+	void loadQuery();
 
 	// Build the query from the current UI state.
 	void parseQuery();

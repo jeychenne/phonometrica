@@ -127,6 +127,41 @@ QFont ipaFont(qreal pointSize)
 	return font;
 }
 
+QFont ipaMonoFont(qreal pointSize)
+{
+	static const QStringList families = [] {
+		// All but the last one have the whole of IPA Extensions; most of them have the spacing modifiers and the
+		// combining diacritics too. They all have the same width (0.6 em), so that they can stand in for each other.
+		const QStringList candidates = {
+			QStringLiteral("Noto Sans Mono"),
+#if defined(Q_OS_MACOS)
+			QStringLiteral("Menlo"),
+#elif defined(Q_OS_WIN)
+			QStringLiteral("Consolas"), QStringLiteral("Courier New"),
+#endif
+			QStringLiteral("DejaVu Sans Mono"), QStringLiteral("Liberation Mono"), QStringLiteral("Cousine"),
+			QStringLiteral("FreeMono"),
+			QStringLiteral("JetBrains Mono NL"),
+		};
+		QStringList result;
+		for (const auto &family : candidates)
+		{
+			if (QFontDatabase::hasFamily(family))
+				result.append(family);
+		}
+		return result;
+	}();
+
+	QFont font = QApplication::font();
+	QStringList chain = families;
+	chain << ipaFont().families();
+	font.setFamilies(chain);
+	font.setStyleHint(QFont::Monospace);
+	if (pointSize > 0)
+		font.setPointSizeF(pointSize);
+	return font;
+}
+
 QFont defaultCodeFont()
 {
 	static const QString family = QStringLiteral("JetBrains Mono NL");

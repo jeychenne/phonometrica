@@ -45,6 +45,13 @@ public:
 	// Returns the layer name pattern assembled from checked values (for layer_field support).
 	QString layerNamePattern() const;
 
+	// Which values are checked, in the order of the field's values: what the user chose, to show it again later.
+	QList<bool> checkedValues() const;
+
+	// Check the values as `checked` says (a list from checkedValues()). If it does not have one entry per value (the
+	// protocol has changed), nothing is checked.
+	void setCheckedValues(const QList<bool> &checked);
+
 private slots:
 
 	void onToggleAll(bool checked);
@@ -60,6 +67,7 @@ private:
 		QString layer_name;  // layer name for layer_field values
 	};
 
+	QCheckBox *m_all_box = nullptr;
 	QString m_match_all;        // field-level match-all pattern
 	QString m_layer_pattern;    // field-level layer pattern (for layer_field)
 	QList<ValueEntry> m_values;

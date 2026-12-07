@@ -860,6 +860,15 @@ if(WITH_APPLICATION)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Query editor of coding protocols: Edit last query opens the protocol's form again as the user left it (see
+    # tools/test_protocol_query.cpp).
+    if(WITH_GUI)
+        add_executable(test_protocol_query tools/test_protocol_query.cpp)
+        target_link_libraries(test_protocol_query PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME protocol_query COMMAND test_protocol_query)
+        set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a
     # model and reference files, so it is built on demand and not run by ctest.
     if(WITH_WHISPER)

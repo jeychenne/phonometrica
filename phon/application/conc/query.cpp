@@ -111,6 +111,7 @@ void Query::clear()
 	m_constraints.clear();
 	selected_annotations.clear();
 	m_label = String();
+	m_protocol_source = ProtocolSource();
 	m_content_modified = true;
 }
 
@@ -146,6 +147,29 @@ void Query::load()
 	}
 	else {
 		set_label(filesystem::base_name(m_path), false);
+	}
+
+	// Made with a coding protocol: its name, its file, and the values checked in its fields, as "0110,010" (one
+	// group of 0s and 1s per field).
+	m_protocol_source = ProtocolSource();
+	if (auto protocol = root.attribute("protocol"))
+	{
+		m_protocol_source.name = protocol.value();
+		m_protocol_source.path = root.attribute("protocol_path").value();
+		std::vector<bool> field;
+		for (const char *c = root.attribute("protocol_fields").value(); ; c++)
+		{
+			if (*c == '0' || *c == '1')
+			{
+				field.push_back(*c == '1');
+			}
+			else if (*c == ',' || *c == '\0')
+			{
+				m_protocol_source.fields.push_back(std::move(field));
+				field.clear();
+				if (*c == '\0') break;
+			}
+		}
 	}
 
 	for (auto node = root.first_child(); node; node = node.next_sibling())
@@ -364,6 +388,19 @@ void Query::write()
 	attr.set_value(class_name().data());
 	attr = root.append_attribute("label");
 	attr.set_value(m_label.data());
+
+	if (!m_protocol_source.empty())
+	{
+		std::string fields;
+		for (size_t i = 0; i < m_protocol_source.fields.size(); i++)
+		{
+			if (i > 0) fields += ',';
+			for (bool on : m_protocol_source.fields[i]) fields += on ? '1' : '0';
+		}
+		root.append_attribute("protocol").set_value(m_protocol_source.name.data());
+		root.append_attribute("protocol_path").set_value(m_protocol_source.path.data());
+		root.append_attribute("protocol_fields").set_value(fields.c_str());
+	}
 	auto metadata_node = root.append_child("Metadata");
 	metadata_to_xml(metadata_node);
 
@@ -534,6 +571,7 @@ Handle<Query> Query::copy() const
 	copy->m_ref_constraint = m_ref_constraint;
 	copy->m_include_duration = m_include_duration;
 	copy->m_duration_in_ms = m_duration_in_ms;
+	copy->m_protocol_source = m_protocol_source;
 	copy->m_content_modified = true;
 
 	return copy;

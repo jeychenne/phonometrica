@@ -19,10 +19,12 @@
  *                                                                                                                     *
  **********************************************************************************************************************/
 
+#include <QComboBox>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -32,6 +34,7 @@
 #include <phon/gui/conc/query_editor_kit.hpp>
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/application/property.hpp>
+#include <phon/application/conc/query.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -208,6 +211,64 @@ QWidget *makePropertiesSection(Array<PropertyWidget *> &properties, QObject *con
 		QObject::connect(pw, &PropertyWidget::modified, context, modified);
 	}
 	return section;
+}
+
+void loadFilters(const Query &query, QComboBox *desc_op, QLineEdit *desc_edit, const Array<PropertyWidget *> &properties,
+                 QListWidget *files)
+{
+	// Metaconstraints
+	for (auto &mc : query.metaconstraints())
+	{
+		if (auto *desc = dynamic_cast<DescMetaConstraint*>(mc.get()))
+		{
+			desc_op->setCurrentIndex(static_cast<int>(desc->op));
+			desc_edit->setText(QString::fromUtf8(desc->value.data(), (int) desc->value.size()));
+		}
+		else if (auto *text_mc = dynamic_cast<TextMetaConstraint*>(mc.get()))
+		{
+			for (auto *pw : properties)
+			{
+				if (pw->category() == text_mc->category && pw->type() == typeid(String)) {
+					pw->loadTextValues(text_mc->values);
+					break;
+				}
+			}
+		}
+		else if (auto *num_mc = dynamic_cast<NumericMetaConstraint*>(mc.get()))
+		{
+			for (auto *pw : properties)
+			{
+				if (pw->category() == num_mc->category && pw->type() == typeid(double)) {
+					pw->loadNumericValue(num_mc->op, num_mc->value);
+					break;
+				}
+			}
+		}
+		else if (auto *bool_mc = dynamic_cast<BooleanMetaConstraint*>(mc.get()))
+		{
+			for (auto *pw : properties)
+			{
+				if (pw->category() == bool_mc->category && pw->type() == typeid(bool)) {
+					pw->loadBoolean(bool_mc->value);
+					break;
+				}
+			}
+		}
+	}
+
+	// File selection
+	for (auto &file : query.selection())
+	{
+		for (int i = 0; i < files->count(); i++)
+		{
+			auto item_path = files->item(i)->data(Qt::UserRole).toString();
+			if (String(item_path.toUtf8().constData()) == file->path())
+			{
+				files->item(i)->setCheckState(Qt::Checked);
+				break;
+			}
+		}
+	}
 }
 
 QLabel *fieldLabel(const QString &text, QWidget *parent)

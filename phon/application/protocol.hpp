@@ -64,6 +64,9 @@ public:
 	// to drive the live preview without touching the filesystem.
 	Protocol(Runtime &rt, const String &json, FromString);
 
+	// The protocol's file (empty for a protocol parsed from a string).
+	String path() const { return m_path; }
+
 	String version() const { return m_version; }
 
 	String layer_pattern() const { return m_layer_pattern; }

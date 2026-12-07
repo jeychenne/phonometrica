@@ -50,6 +50,64 @@ ProtocolQueryEditor::ProtocolQueryEditor(AutoProtocol protocol, QWidget *parent)
 	query_kit::fitDialog(this);
 }
 
+ProtocolQueryEditor::ProtocolQueryEditor(AutoProtocol protocol, Handle<Query> query, QWidget *parent) :
+	QDialog(parent),
+	m_protocol(std::move(protocol)),
+	m_query(std::move(query))
+{
+	auto name = m_protocol->name();
+	setWindowTitle(QString::fromUtf8(name.data(), (int) name.size()));
+	setupUi();
+	loadQuery();
+	query_kit::fitDialog(this);
+}
+
+ProtocolQueryEditor::FieldSelection ProtocolQueryEditor::fieldSelection() const
+{
+	FieldSelection selection;
+	for (auto *fw : m_fields)
+		selection.append(fw->checkedValues());
+	return selection;
+}
+
+void ProtocolQueryEditor::loadQuery()
+{
+	auto label = m_query->label();
+	if (!label.empty())
+		m_name_edit->setText(QString::fromUtf8(label.data(), (int) label.size()));
+
+	// The fields as they were; none checked if the protocol no longer has the same fields.
+	auto &fields = m_query->protocol_source().fields;
+	bool same_fields = fields.size() == size_t(m_fields.size());
+	for (int i = 0; i < m_fields.size(); i++)
+	{
+		QList<bool> checked;
+		if (same_fields)
+			checked = QList<bool>(fields[size_t(i)].begin(), fields[size_t(i)].end());
+		m_fields[i]->setCheckedValues(checked);
+	}
+
+	query_kit::loadFilters(*m_query, m_desc_op_combo, m_desc_edit, m_properties, m_file_list);
+
+	m_ref_constraint->setValue(m_query->reference_constraint());
+	switch (m_query->context())
+	{
+		case Query::Context::Labels:
+			m_ctx_labels->setChecked(true);
+			break;
+		case Query::Context::KWIC:
+			m_ctx_kwic->setChecked(true);
+			m_ctx_length->setValue(m_query->context_length());
+			break;
+		case Query::Context::WithinEvent:
+			m_ctx_event->setChecked(true);
+			break;
+		default:
+			m_ctx_none->setChecked(true);
+			break;
+	}
+}
+
 void ProtocolQueryEditor::setupUi()
 {
 	m_name_edit = new QLineEdit;
@@ -355,6 +413,17 @@ void ProtocolQueryEditor::parseQuery()
 
 	constraint.target = buildPattern();
 	m_query->add_constraint(std::move(constraint), false);
+
+	// So that the query can be edited in this form again, even once saved.
+	Query::ProtocolSource source;
+	source.name = m_protocol->name();
+	source.path = m_protocol->path();
+	for (auto *fw : m_fields)
+	{
+		auto checked = fw->checkedValues();
+		source.fields.emplace_back(checked.begin(), checked.end());
+	}
+	m_query->set_protocol_source(std::move(source));
 }
 
 

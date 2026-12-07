@@ -49,12 +49,10 @@ ConcordanceModel::ConcordanceModel(Handle<Concordance> conc, QObject *parent) :
 		return hint;
 	})
 {
-	// The text of the matches (targets and contexts) in the font of the annotations, which covers the IPA; the
-	// other columns in the interface font.
-	m_match_font = ipaFont();
-	// Phonetic fonts (Charis...) have a small x-height: a little larger, they read like the interface text.
-	if (m_match_font.pointSizeF() > 0)
-		m_match_font.setPointSizeF(m_match_font.pointSizeF() * 1.1);
+	// The text of the matches (targets and contexts) in a monospaced font that covers the IPA: when the contexts have a
+	// given number of characters, they line up from one row to the next, and so do the targets between them. The other
+	// columns in the interface font.
+	m_match_font = ipaMonoFont();
 	m_bold_font = m_match_font;
 	m_bold_font.setBold(true);
 

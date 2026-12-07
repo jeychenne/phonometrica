@@ -45,6 +45,12 @@ QFont monoFont(const QString &preferredFamily, int pointSize = -1);
 // application font's size is used.
 QFont ipaFont(qreal pointSize = -1);
 
+// A monospaced font for phonetic transcriptions, so that texts of the same length line up (the contexts of a
+// concordance). Monospaced fonts that cover the IPA come first (the code font, JetBrains Mono, has almost none of it),
+// all installed candidates being chained as fallback families; then the fonts of ipaFont(), so that a symbol missing
+// from all of them is still drawn. If pointSize <= 0, the application font's size is used.
+QFont ipaMonoFont(qreal pointSize = -1);
+
 // The code font: the monospaced font of the console, the output panel, the script editor and the bytecode viewer. By
 // default it is the bundled JetBrains Mono NL at the interface's size; the font chosen in the preferences (Appearance),
 // stored under "code_font", overrides it.
