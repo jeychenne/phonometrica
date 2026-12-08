@@ -156,6 +156,7 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 		project->missing_files_found.connect([this]() {
 			QTimer::singleShot(0, this, &MainWindow::offerLocateMissing);
 		});
+		project->legacy_project_loaded.connect([this]() { warnLegacyProject(); });
 		project->notify_closed.connect([this]() {
 			updateWindowTitle();
 			updateSaveActions();
@@ -1453,6 +1454,33 @@ void MainWindow::offerLocateMissing()
 	box.exec();
 	if (box.clickedButton() == locate)
 		showMissingFiles();
+}
+
+void MainWindow::warnLegacyProject()
+{
+	auto version = Project::get()->program_version();
+	auto from = version.empty() ? tr("an older version of Phonometrica")
+	                            : tr("Phonometrica %1").arg(QString::fromUtf8(version.data(), (int) version.size()));
+
+	if (std::getenv("PHON_GUI_SMOKE"))
+	{
+		std::fprintf(stderr, "[project] saved by %s\n", from.toUtf8().constData());
+		return;
+	}
+
+	QMessageBox box(this);
+	box.setIcon(QMessageBox::Warning);
+	box.setWindowTitle(tr("Project from an older version"));
+	box.setTextFormat(Qt::RichText);
+	box.setText(tr("This project was saved by %1. The project format has changed in version 0.9, so it may not be "
+	               "complete.").arg(from.toHtmlEscaped()));
+	box.setInformativeText(tr("<p>The files were loaded, but their properties and descriptions were stored in a "
+	                          "separate database, which is no longer read. Please check the project. When you save it, "
+	                          "it will be converted to the new format, which older versions cannot open.</p>"
+	                          "<p>If you need help porting this project, please contact Julien Eychenne at "
+	                          "<a href=\"mailto:julien.eychenne@usherbrooke.ca\">julien.eychenne@usherbrooke.ca</a>.</p>"));
+	box.setTextInteractionFlags(Qt::TextBrowserInteraction);
+	box.exec();
 }
 
 void MainWindow::showMissingFiles(MissingFile *selected)

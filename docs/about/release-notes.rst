@@ -152,6 +152,13 @@ Release notes
   message offers to locate them. ``File > Locate missing files...`` finds them again: locate one file and the files moved
   with it are found too, or search a folder for them by name. See :ref:`missing-files`.
 
+**Projects from older versions**
+
+- Projects saved by versions older than 0.9 can be opened again: their files, folders, scripts and bookmarks are
+  loaded, and a message explains that the properties and descriptions of their files, which were stored in a separate
+  database, are not read. Saving the project converts it to the current format. A bookmark that cannot be read is
+  skipped instead of preventing the project from opening.
+
 **ELAN files**
 
 - Annotations can be imported from and exported to ELAN (``.eaf``) files: ``File > Import > Import ELAN files
@@ -604,6 +611,7 @@ This is a major release. Phonometrica has gained substantial new functionality f
 - IPA panel for inserting phonetic symbols into annotations and scripts.
 - Output panel for script execution output, separate from the interactive console.
 - Batch property editing: select multiple files in the file manager and edit their properties at once through the information panel, with a union property table showing coverage counts.
+- File metadata (properties and descriptions) is now stored in the project file itself, instead of a separate SQLite database in the user's metadata folder, so that a project carries its metadata with it when it is copied or shared. Projects created with versions earlier than 0.9 cannot be opened.
 - Context-sensitive help: each view has a Help button that links to the relevant documentation page.
 - Research notes: create and edit rich-text notes (bold, italic, headings, lists) within your project, stored as HTML (``.phon-note``).
 - Praat integration: configure the Praat path in preferences; "Open in Praat" from the file manager, annotation views, and concordance views; auto-detection of Praat on macOS and Windows.

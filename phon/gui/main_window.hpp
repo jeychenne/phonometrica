@@ -178,6 +178,9 @@ private slots:
 	// After a project is opened with missing files: say so once, and offer to locate them.
 	void offerLocateMissing();
 
+	// After a project saved by a version older than 0.9 is opened: say what could not be read.
+	void warnLegacyProject();
+
 	// Bind an annotation to a sound file chosen by the user (added to the project if needed). True if it was bound.
 	bool bindSound(Annotation *annot);
 

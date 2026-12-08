@@ -837,6 +837,11 @@ if(WITH_APPLICATION)
     target_link_libraries(test_relink PRIVATE phon-app phon_engine)
     add_test(NAME relink COMMAND test_relink)
 
+    # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).
+    add_executable(test_legacy_project tools/test_legacy_project.cpp)
+    target_link_libraries(test_legacy_project PRIVATE phon-app phon_engine)
+    add_test(NAME legacy_project COMMAND test_legacy_project)
+
     # Headless test of the time stretcher used for slower playback (see tools/test_time_stretch.cpp).
     add_executable(test_time_stretch tools/test_time_stretch.cpp)
     target_link_libraries(test_time_stretch PRIVATE phon-app phon_engine)

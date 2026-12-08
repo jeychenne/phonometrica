@@ -218,6 +218,9 @@ void Project::load()
 			m_label = attr.value();
 		}
 
+		// Read first: the other sections are read more leniently in a project saved by a version older than 0.9.
+		parse_program_version(root);
+
 		for (auto node = root.first_child(); node; node = node.next_sibling())
 		{
 			if (node.name() == corpus_tag)
@@ -258,8 +261,25 @@ void Project::load()
 		notify_update();
 		stop_activity();
         emit_signal(project_loaded);
+
+		// First, since it explains the problems that may follow.
+		if (m_legacy)
+			legacy_project_loaded();
+
 		if (!missing_files().empty())
 			missing_files_found();
+
+		if (!m_skipped_bookmarks.empty())
+		{
+			std::string msg = utils::format("% bookmark(s) could not be read:", (intptr_t) m_skipped_bookmarks.size());
+			for (auto &reason : m_skipped_bookmarks)
+			{
+				msg += "\n  - ";
+				msg += reason.data();
+			}
+			m_skipped_bookmarks.clear();
+			notify_error(msg);
+		}
 	}
 	catch (std::exception &e)
 	{
@@ -301,19 +321,16 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 
 			parse_corpus(node, sub);
 		}
-		else if (node.name() == str("Document"))
+		// Versions older than 0.9 wrote <VFile> nodes, and both wrote the path as the node's text instead of a <Path>
+		// child (their metadata was stored in a separate database, which is not read).
+		else if (node.name() == str("Document") || node.name() == str("VFile"))
 		{
 			auto attr = node.attribute("class");
 			if (!attr) throw error("Invalid Document node: missing class attribute");
 			std::string_view cls(attr.value());
 
-			// Read the file path from the <Path> child node.
 			auto path_node = node.child("Path");
-			if (!path_node) {
-				throw error("This project was created with an older version of Phonometrica "
-					"and cannot be opened. Please contact the developers for assistance.");
-			}
-			String path(path_node.text().get());
+			String path(path_node ? path_node.text().get() : node.text().get());
 			interpolate(path, m_directory);
 
 			// Not found: kept as a missing file, to be located later.
@@ -355,11 +372,6 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 				auto msg = String::format("Skipping missing or unreadable file: %s", e.what());
 				notify_error(msg);
 			}
-		}
-		else if (node.name() == str("VFile"))
-		{
-			throw error("This project was created with an older version of Phonometrica (before 0.9) "
-				"and cannot be opened. Please contact the developers for assistance.");
 		}
 		else
 		{
@@ -415,8 +427,7 @@ void Project::parse_metadata(xml_node root)
 			}
 		}
 
-		// Note: for now, we don't parse the program version node, but it can be used in the future to ensure
-		// backward compatibility, in case the XML format changes.
+		// The program version is read before anything else, by parse_program_version().
 	}
 }
 
@@ -760,61 +771,75 @@ void Project::parse_bookmarks(xml_node root, Directory *folder)
 		}
 		else if (node.name() == bookmark_tag)
 		{
-			auto attr = node.attribute("type");
-
-			// Phonomotrica < 0.8 used AnnotationStamp instead of TimeStamp
-			if (attr && (attr.value() == std::string_view("TimeStamp") || attr.value() == std::string_view("AnnotationStamp")))
+			// A bookmark that can't be read is skipped in a project saved by a version older than 0.9, so that the rest
+			// of the project can still be loaded.
+			try
 			{
-				auto title_node = node.child("Title");
-				auto notes_node = node.child("Notes");
-				auto match_node = node.child("Match");
-				auto left_node  = node.child("LeftContext");
-				auto right_node = node.child("RightContext");
-				auto file_node  = node.child("Annotation");
-				auto start_node = node.child("Start");
-				auto end_node   = node.child("End");
+				auto attr = node.attribute("type");
 
-				auto layer_node = node.child("Layer");
-				// Dolmen 1 used Tier instead of Layer.
-				if (!layer_node) layer_node = node.child("Tier");
+				// Phonomotrica < 0.8 used AnnotationStamp instead of TimeStamp
+				std::string_view type(attr ? attr.value() : "");
 
-				// Note: Left and right are optional.
-				if (!title_node || !notes_node || !match_node || !file_node || !start_node || !end_node || !layer_node) {
-					throw error("Invalid annotation stamp");
-				}
-
-				String title(title_node.text().get());
-				String notes(notes_node.text().get());
-				String path(file_node.text().get());
-				String match(match_node.text().get());
-
-				String left, right;
-				if (left_node) left = left_node.text().get();
-				if (right_node) right = right_node.text().get();
-
-				size_t layer = layer_node.text().as_uint();
-				double start = start_node.text().as_double();
-				double end = end_node.text().as_double();
-
-				interpolate(path, directory());
-				auto file = get_file_handle(path, "needed by bookmark");
-
-				if (file->is<Annotation>())
+				if (type == std::string_view("TimeStamp") || type == std::string_view("AnnotationStamp"))
 				{
-					auto annot = handle_cast<Annotation>(file);
-					auto bookmark = Handle<TimeStamp>::make(folder, title, std::move(annot), layer, start, end, match,
-											std::make_pair(std::move(left), std::move(right)));
-					bookmark->set_notes(notes, false);
-					folder->append(std::move(bookmark), false);
+					auto title_node = node.child("Title");
+					auto notes_node = node.child("Notes");
+					auto match_node = node.child("Match");
+					auto left_node  = node.child("LeftContext");
+					auto right_node = node.child("RightContext");
+					auto file_node  = node.child("Annotation");
+					auto start_node = node.child("Start");
+					auto end_node   = node.child("End");
+
+					auto layer_node = node.child("Layer");
+					// Dolmen 1 used Tier instead of Layer.
+					if (!layer_node) layer_node = node.child("Tier");
+
+					// Note: Left and right are optional.
+					if (!title_node || !notes_node || !match_node || !file_node || !start_node || !end_node ||
+					    !layer_node) {
+						throw error("Invalid annotation stamp");
+					}
+
+					String title(title_node.text().get());
+					String notes(notes_node.text().get());
+					String path(file_node.text().get());
+					String match(match_node.text().get());
+
+					String left, right;
+					if (left_node) left = left_node.text().get();
+					if (right_node) right = right_node.text().get();
+
+					size_t layer = layer_node.text().as_uint();
+					double start = start_node.text().as_double();
+					double end = end_node.text().as_double();
+
+					interpolate(path, directory());
+					auto file = get_file_handle(path, "needed by bookmark");
+
+					if (file->is<Annotation>())
+					{
+						auto annot = handle_cast<Annotation>(file);
+						auto bookmark = Handle<TimeStamp>::make(folder, title, std::move(annot), layer, start, end,
+						        match, std::make_pair(std::move(left), std::move(right)));
+						bookmark->set_notes(notes, false);
+						folder->append(std::move(bookmark), false);
+					}
+					else
+					{
+						throw error("Invalid file type in Bookmark \"%\": expected Annotation, got %", title,
+						            file->class_name());
+					}
 				}
 				else
 				{
-					throw error("Invalid file type in Bookmark \"%\": expected Annotation, got %", title, file->class_name());
+					throw error("Invalid bookmark type");
 				}
 			}
-			else
+			catch (std::exception &e)
 			{
-				throw error("Invalid bookmark type");
+				if (!m_legacy) throw;
+				m_skipped_bookmarks.emplace_back(e.what());
 			}
 		}
 	}
@@ -829,6 +854,38 @@ const Handle<Document> & Project::get_file_handle(const String &path, std::strin
 	}
 
 	return it->second;
+}
+
+void Project::parse_program_version(xml_node root)
+{
+	m_program_version[0] = -1;
+	m_program_version[1] = m_program_version[2] = 0;
+
+	auto node = root.child("Metadata").child("ProgramVersion");
+
+	if (node)
+	{
+		m_program_version[0] = node.attribute("major").as_int(-1);
+		m_program_version[1] = node.attribute("minor").as_int(0);
+		m_program_version[2] = node.attribute("micro").as_int(0);
+	}
+
+	// A file that doesn't say which version saved it (one written by hand, say) is read as a current one.
+	auto major = m_program_version[0], minor = m_program_version[1];
+	m_legacy = (major == 0 && minor < 9);
+}
+
+String Project::program_version() const
+{
+	if (m_program_version[0] < 0)
+		return String();
+
+	return String::format("%d.%d.%d", m_program_version[0], m_program_version[1], m_program_version[2]);
+}
+
+bool Project::is_legacy() const
+{
+	return m_legacy;
 }
 
 void Project::parse_changelog(xml_node root)
@@ -1731,6 +1788,10 @@ void Project::clear()
     m_accumulator.clear();
     m_waiting_bindings.clear();
     m_relinked.clear();
+    m_program_version[0] = -1;
+    m_program_version[1] = m_program_version[2] = 0;
+    m_legacy = false;
+    m_skipped_bookmarks.clear();
     Property::clear_all();
 }
 

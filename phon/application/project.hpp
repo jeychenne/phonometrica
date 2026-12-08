@@ -152,6 +152,13 @@ public:
 	// Files of the project that were not found when it was opened (see MissingFile), in the order of the project tree.
 	Array<Handle<MissingFile>> missing_files() const;
 
+	// Version of Phonometrica that last saved the project, as "major.minor.micro" (empty if the file doesn't say).
+	String program_version() const;
+
+	// True if the project was last saved by a version older than 0.9: the format has changed since (the files'
+	// metadata used to be stored in a separate database), so not everything could be read.
+	bool is_legacy() const;
+
 	// Look for the missing files again. `locate` returns where a missing file (given its expected path) is now, or an
 	// empty string. Each file found is read again from its entry in the project file, with its new path, in place of
 	// its placeholder: properties, description and folder are kept, and an annotation's sound is looked up with
@@ -223,6 +230,9 @@ public:
 	// Emitted at the end of loading a project when some of its files were not found (see missing_files()).
 	Signal<> missing_files_found;
 
+	// Emitted at the end of loading a project saved by a version older than 0.9 (see is_legacy()).
+	Signal<> legacy_project_loaded;
+
 	Signal<> initialized;
 
 private:
@@ -232,6 +242,7 @@ private:
 
 	void parse_corpus(xml_node root, Directory *folder);
 	void parse_metadata(xml_node root);
+	void parse_program_version(xml_node root);
 	void parse_scripts(xml_node root, Directory *folder);
 	void parse_queries(xml_node root, Directory *folder);
 	void parse_bookmarks(xml_node root, Directory *folder);
@@ -355,6 +366,15 @@ private:
 
 	// UUID for the project.
 	String m_uuid;
+
+	// Version of Phonometrica that last saved the project (major, minor, micro), or -1 for major if unknown.
+	int m_program_version[3] = { -1, 0, 0 };
+
+	// The project being loaded was saved by a version older than 0.9 (see is_legacy()).
+	bool m_legacy = false;
+
+	// Bookmarks of a legacy project that could not be read (reported once the project is loaded).
+	std::vector<String> m_skipped_bookmarks;
 
 	// Project metadata.
 	Changelog m_changelog;
