@@ -809,6 +809,103 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// ── Parallel sound loading ───────────────────────────────────────────────────────
+
+	{
+		// Twelve annotations, each with a sound file of its own (a tone of a different level), enough to cross the
+		// parallel threshold. Every run gets fresh Sound objects, so that the sounds are actually read by the run being
+		// tested: an earlier run would otherwise leave them loaded.
+		const int nsound = 12;
+		const int rate = 16000;
+		const std::vector<std::string> labels = {"x", "x", "cat", "cat", "x", "x"};
+		std::vector<String> textgrids, wavs;
+		for (int i = 0; i < nsound; i++)
+		{
+			std::vector<double> samples(rate);
+			double amplitude = 0.05 + 0.07 * i;
+			for (int k = 0; k < rate; k++) {
+				samples[k] = amplitude * std::sin(2 * M_PI * 220.0 * k / rate);
+			}
+			wavs.push_back(filesystem::join(dir, String::format("load_%d.wav", i)));
+			write_wav(wavs.back(), samples, rate);
+			textgrids.push_back(filesystem::join(dir, String::format("load_%d.TextGrid", i)));
+			write_textgrid(textgrids.back(), labels);
+		}
+
+		struct Run { std::vector<std::string> rows; int sounds_to_load = -1; int progress_signals = 0; bool all_loaded; };
+
+		auto run_loading = [&](bool parallel, const std::vector<String> &sound_files) -> Run
+		{
+			Settings::set_value("query", "parallel", Variant::make(parallel));
+
+			Array<Handle<Annotation>> annotations;
+			Array<Handle<Sound>> sounds;
+			for (int i = 0; i < nsound; i++)
+			{
+				auto sound = Handle<Sound>::make(nullptr, sound_files[i]);
+				auto annot = Handle<Annotation>::make(nullptr, textgrids[i]);
+				annot->set_sound(sound, false);
+				sounds.append(sound);
+				annotations.append(annot);
+			}
+
+			Run run;
+			// The GUI's progress signals for a sound being read: a worker must not emit them.
+			ScopedConnection progress = Sound::update_loading.connect([&](int) { run.progress_signals++; });
+
+			auto query = Handle<IntensityQuery>::make(nullptr, String());
+			query->add_constraint(make_constraint("cat"), false);
+			query->set_selection(annotations);
+			ScopedConnection conn = query->query_progress.connect([&](Query::Stage stage, int, int total) {
+				if (stage == Query::Stage::LoadingSounds && run.sounds_to_load < 0) run.sounds_to_load = total;
+			});
+
+			auto conc = query->execute();
+			for (intptr_t i = 0; i < conc->row_count(); i++)
+			{
+				std::string row;
+				for (intptr_t j = 0; j < conc->column_count(); j++)
+				{
+					auto cell = conc->get_cell(i, j);
+					row.append(cell.data(), (size_t) cell.size());
+					row += '\x1f';
+				}
+				run.rows.push_back(std::move(row));
+			}
+			run.all_loaded = true;
+			for (auto &sound : sounds) {
+				if (!sound->loaded()) run.all_loaded = false;
+			}
+			return run;
+		};
+
+		auto serial = run_loading(false, wavs);
+		check(serial.rows.size() == size_t(2 * nsound) && serial.sounds_to_load == nsound && serial.all_loaded,
+		      "sound loading: the serial run reads the 12 sounds");
+		check(serial.progress_signals > 0, "sound loading: the serial run reports its progress to the GUI");
+
+		bool stable = true, quiet = true, loaded = true;
+		for (int attempt = 0; attempt < 4; attempt++)
+		{
+			auto parallel = run_loading(true, wavs);
+			if (parallel.rows != serial.rows || parallel.sounds_to_load != nsound) stable = false;
+			if (parallel.progress_signals != 0) quiet = false;
+			if (!parallel.all_loaded) loaded = false;
+		}
+		check(stable, "sound loading: loading in parallel gives the serial measurements");
+		check(loaded, "sound loading: every sound is loaded in parallel");
+		check(quiet, "sound loading: workers don't emit the GUI's progress signals");
+
+		// A file that can't be decoded: the error names it, as in the serial loop.
+		String bad = filesystem::join(dir, "load_bad.wav");
+		std::ofstream(bad.data()) << "not a sound file";
+		auto files = wavs;
+		files[7] = bad;
+		std::string message;
+		try { run_loading(true, files); } catch (std::exception &e) { message = e.what(); }
+		check(message.find("load_bad.wav") != std::string::npos, "sound loading: a bad file is reported by name");
+	}
+
 	// ── Parallel measurement, the other four query types ─────────────────────────────
 
 	{

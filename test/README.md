@@ -8,13 +8,12 @@ for Phonometrica. There are four cleanly separated tracks:
 | Engine tests     | `engine/`        | Scripting language: parser, compiler, runtime  |
 | Statistics tests | `statistics/`    | Regression engine: GLM/GLMM fits vs R           |
 | GUI smoke tests  | `gui/`           | Natives that need the GUI (offscreen)          |
-| Sound measures   | `sound/`         | Spectral level and H1-H2 natives, run by the `harmonics` ctest target (tools/test_harmonics.cpp) on synthetic sounds |
+| Sound measures   | `sound/`         | Spectral level and H1-H2 natives, run by the `harmonics` ctest target (tools/test_harmonics.cpp) on synthetic sounds; the analysis functions in text mode (`script_mode` ctest target) |
 
 The GUI smoke tests drive the real application offscreen
 (`QT_QPA_PLATFORM=offscreen` + the `PHON_GUI_SMOKE` auto-quit hook),
 because some features are only wired up in GUI initialization — e.g.
-sound formats are registered there, so sound files cannot be imported
-in text mode. Each smoke test has a shell driver that sets up a
+the bundled startup scripts are only run there. Each smoke test has a shell driver that sets up a
 throwaway profile and checks the probe's result file:
 
 ```

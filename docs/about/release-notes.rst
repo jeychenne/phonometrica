@@ -145,6 +145,12 @@ Release notes
   transcribe fast speech: a speed button next to the stop button, ``Ctrl+[`` and ``Ctrl+]`` to change it while playing.
   See :ref:`playback-speed`.
 
+**Queries**
+
+- Acoustic queries (formants, pitch, intensity, spectral moments, voice quality) read the sound files of their matches
+  on several threads, like the search and the measurements. Reading sounds was most of the time a first query took:
+  over 60 recordings of 14 minutes each, a first intensity query takes 1.5 s instead of 8 s.
+
 **Missing files**
 
 - Files that cannot be found when a project is opened (moved, renamed, on a drive that is not connected) are no longer
@@ -231,6 +237,9 @@ Release notes
   function's last argument, so ``get_pitch(snd, 1, 0.5, min_pitch = 80)`` is the same as
   ``get_pitch(snd, 1, 0.5, { "min_pitch": 80 })``. Since the new scripting engine of 0.9.8, such calls raised an error.
 - New ``move_layer`` script function, which moves a layer of an annotation to another position.
+- Scripts run from the command line (``phonometrica script.phon``) can use the analysis functions that take their
+  default parameters from the preferences, such as ``get_intensity``, ``get_formants`` and ``get_pitch``: they used
+  to crash Phonometrica. The preferences are read but never written in this mode.
 
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~

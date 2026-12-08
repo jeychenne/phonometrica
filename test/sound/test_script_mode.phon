@@ -1,0 +1,30 @@
+# =====================================================================
+# test_script_mode.phon — the analysis functions that take their
+# defaults from the settings (get_intensity, get_formants, get_pitch)
+# work in a script run from the command line, where they used to crash
+# because the settings were never initialized in text mode.
+# =====================================================================
+# Run by the ctest target "script_mode" as
+#
+#   phonometrica -r test/sound/test_script_mode.phon
+#
+# from the source directory, with HOME pointing to an empty folder, so
+# that the default settings are used and the user's profile is left
+# alone.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var snd = load("test/data/vowel_f500_1500_2500.wav")
+var level = get_intensity(snd, 1, 0.5)
+print("intensity at 0.5 s = {level} dB")
+assert(level > 40 and level < 120, "get_intensity returns a level")
+var mean_level = get_mean_intensity(snd, 1, 0.2, 0.8)
+assert(abs(mean_level - level) < 3, "get_mean_intensity agrees with get_intensity")
+var formants = get_formants(snd, 1, 0.5)
+print("F1 = {formants[1,1]}, F2 = {formants[2,1]}")
+assert(abs(formants[1,1] - 500) < 50, "get_formants finds F1")
+assert(abs(formants[2,1] - 1500) < 100, "get_formants finds F2")
+var f0 = get_pitch(snd, 1, 0.5)
+assert(f0 > 0, "get_pitch returns a value")
+print("script mode: all tests passed")

@@ -57,6 +57,9 @@ static Variant str_key(const char *s)
 // Fetch phon.settings. Throws if the phon namespace or the settings table is missing.
 static Table fetch_settings(Runtime *rt)
 {
+	if (!rt) {
+		throw error("[Internal error] The settings are not initialized");
+	}
 	auto phon = rt->get_global("phon");
 	if (phon.is_null()) {
 		throw error("[Internal error] The 'phon' namespace is not loaded");

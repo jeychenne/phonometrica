@@ -124,10 +124,10 @@ static void register_script_api(Runtime &rt)
 #endif
 }
 
-static void initialize(Runtime &rt, const String &program_path)
-{
 #ifdef PHON_GUI
-    // Set up the script loader from Qt resources.
+// Load the bundled scripts (such as the default settings) from the Qt resources.
+static void set_script_loader()
+{
     Settings::load_script = [](const String &name) -> String {
         auto qname = QString::fromUtf8(name.data(), (int) name.size());
         QFile file(QString(":/std/%1.phon").arg(qname));
@@ -138,7 +138,13 @@ static void initialize(Runtime &rt, const String &program_path)
         auto bytes = file.readAll();
         return {bytes.constData(), bytes.size()};
     };
+}
+#endif
 
+static void initialize(Runtime &rt, const String &program_path)
+{
+#ifdef PHON_GUI
+	set_script_loader();
 	register_script_api(rt);
 	Settings::initialize(&rt, program_path);
 	Settings::read();
@@ -215,22 +221,29 @@ int main(int argc, char **argv)
 
 	if (text_mode)
 	{
-		// No program path is needed here: text mode never calls Settings::initialize
-		// (see register_script_api below), so it never resolves the resources
-		// directory on any platform.
 		Runtime runtime;
 
 		// Register the scripting API (data/stats/document) so scripts run
 		// from the command line have access to load(), fit(), compare(),
 		// and the full type system. This is a subset of the full GUI
-		// initialize() that omits settings I/O, audio device probing, and
-		// bundled .phon scripts (none of which a script-runner needs).
+		// initialize() that omits audio device probing and bundled .phon
+		// scripts (none of which a script-runner needs).
 		register_script_api(runtime);
 
 		int error_code = 0;
 
 		try
 		{
+#ifdef PHON_GUI
+			// The analysis functions (get_intensity, get_formants, ...) take their default parameters from the
+			// settings, as in the GUI: the user's preferences, or the defaults if there are none. They are only read:
+			// a script run from the command line never writes the settings file.
+			set_script_loader();
+			Settings::initialize(&runtime, String(argv[0]));
+			Settings::read();
+			Settings::post_initialize();
+			Sound::set_sound_formats();
+#endif
 			if (argc > 2)
 			{
 				String option(argv[1]), path(argv[2]);

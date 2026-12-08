@@ -31,6 +31,7 @@
 #include <QVBoxLayout>
 #include <phon/application/g2p.hpp>
 #include <phon/gui/alignment_worker.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -127,7 +128,10 @@ void PronunciationDialog::accept()
 			QStringList u;
 			for (auto &s : unknown) u << qstr(s);
 			problems << QString("%1: %2").arg(m_table->item(i, 0)->text(), u.join(", "));
-			m_table->item(i, 1)->setBackground(QColor(255, 120, 120, 90));
+			// The theme's error colour, faded so that the text stays readable.
+			QColor error = Theme::color(ThemeRole::Error);
+			error.setAlphaF(0.35);
+			m_table->item(i, 1)->setBackground(error);
 		}
 	}
 	if (!problems.isEmpty())

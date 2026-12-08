@@ -662,15 +662,23 @@ bool Query::load_sounds(const Array<AutoMatch> &matches)
 	Array<Handle<Sound>> sounds;
 	std::unordered_set<const Sound *> seen;
 
+	// Sounds that are already loaded (an open view, an earlier query) are skipped: there is nothing to read, and a
+	// worker must not touch a sound that the GUI may be using.
 	for (auto &m : matches)
 	{
 		auto &sound = m->annotation()->sound();
-		if (sound && seen.insert(sound.get()).second) {
+		if (sound && !sound->loaded() && seen.insert(sound.get()).second) {
 			sounds.append(sound);
 		}
 	}
 
 	int count = (int) sounds.size(), t = 0;
+
+	// Decoding dominates (FLAC above all), not the disk, so this scales with the number of cores: about 6x with 8
+	// workers on a real corpus.
+	if (use_parallel(count)) {
+		return load_sounds_in_parallel(sounds);
+	}
 
 	for (auto &sound : sounds)
 	{
@@ -688,6 +696,41 @@ bool Query::load_sounds(const Array<AutoMatch> &matches)
 		}
 	}
 	query_progress(Stage::LoadingSounds, count, count);
+
+	return true;
+}
+
+bool Query::load_sounds_in_parallel(const Array<Handle<Sound>> &sounds)
+{
+	intptr_t n = sounds.size();
+
+	// Each worker opens distinct sounds, quietly: Sound::load's progress signals are for the GUI thread. The Handles
+	// stay in `sounds`, owned by this thread: workers only use the raw pointers.
+	QueryPool::get().run(n,
+		[&](intptr_t i) {
+			if (m_cancel_requested.load(std::memory_order_relaxed)) {
+				return;
+			}
+			auto *sound = sounds[i].get();
+			try
+			{
+				sound->open_quietly();
+			}
+			catch (std::exception &e)
+			{
+				// As in the serial loop. The pool keeps the lowest-indexed failure and rethrows it on this thread.
+				throw error("error in sound file %: %", sound->path(), e.what());
+			}
+		},
+		// Reported from the submitting thread only (see the note in search_annotations_in_parallel).
+		[&](intptr_t finished) {
+			query_progress(Stage::LoadingSounds, (int) finished, (int) n);
+		});
+
+	if (m_cancel_requested.load(std::memory_order_relaxed)) {
+		return false;
+	}
+	query_progress(Stage::LoadingSounds, (int) n, (int) n);
 
 	return true;
 }

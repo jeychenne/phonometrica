@@ -55,6 +55,9 @@ Array<String> Sound::the_common_sound_formats;
 Signal<const String&, const String&, int> Sound::start_loading;
 Signal<int> Sound::update_loading;
 
+// Set while open_quietly() runs on this thread: load() then reports no progress.
+static thread_local bool t_quiet_loading = false;
+
 
 Sound::Sound(Directory *parent, String path) :
 		Document(parent, std::move(path))
@@ -106,6 +109,17 @@ const Array<String> &Sound::common_sound_formats()
 	return the_common_sound_formats;
 }
 
+void Sound::open_quietly()
+{
+	struct Quiet
+	{
+		Quiet() { t_quiet_loading = true; }
+		~Quiet() { t_quiet_loading = false; }
+	} quiet;
+
+	open();
+}
+
 void Sound::load()
 {
     auto h = handle();
@@ -124,9 +138,15 @@ void Sound::load()
     // Clamp to at least 1: when m_nframes < 100, size_t(m_nframes / 100) is 0, which turns
     // each "while (accumulator >= slice)" below into an infinite loop (an unsigned value is
     // always >= 0 and subtracting 0 never makes progress).
-    auto slice = std::max<size_t>(size_t(1), size_t(m_nframes / 100));
-    auto msg = String::format("Reading file %s from disk...", this->label().data());
-    start_loading(msg, "Loading data", 100);
+    // Progress is reported only when loading on the GUI's behalf: a worker thread of a query must neither call into the
+    // GUI nor build Strings from this sound's path (see open_quietly()).
+    bool report = !t_quiet_loading;
+    auto slice = report ? std::max<size_t>(size_t(1), size_t(m_nframes / 100)) : std::numeric_limits<size_t>::max();
+    if (report)
+    {
+        auto msg = String::format("Reading file %s from disk...", this->label().data());
+        start_loading(msg, "Loading data", 100);
+    }
     size_t accumulator = 0;
     int counter = 1;
 

@@ -837,6 +837,18 @@ if(WITH_APPLICATION)
     target_link_libraries(test_relink PRIVATE phon-app phon_engine)
     add_test(NAME relink COMMAND test_relink)
 
+    # The analysis functions in a script run from the command line (text mode), where the settings they take their
+    # defaults from used to be missing (see test/sound/test_script_mode.phon). HOME is an empty folder, so that the
+    # defaults are used and the user's profile is not touched.
+    if(WITH_GUI)
+        add_test(NAME script_mode COMMAND phonometrica -r test/sound/test_script_mode.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/script_mode_home)
+        set_tests_properties(script_mode PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "script mode: all tests passed")
+    endif()
+
     # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).
     add_executable(test_legacy_project tools/test_legacy_project.cpp)
     target_link_libraries(test_legacy_project PRIVATE phon-app phon_engine)

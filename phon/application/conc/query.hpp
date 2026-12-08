@@ -206,6 +206,9 @@ protected:
 	// This is why sounds are loaded after the scan rather than alongside the annotations.
 	bool load_sounds(const Array<AutoMatch> &matches);
 
+	// The parallel half of load_sounds: the sounds, distinct and not loaded yet, are opened by the query pool.
+	bool load_sounds_in_parallel(const Array<Handle<Sound>> &sounds);
+
 	// Scan every annotation for matches, reporting Stage::Searching. Every annotation must
 	// already be open (see load_annotations). Dispatches to one of the two below.
 	Array<AutoMatch> search_annotations(const Array<Handle<Annotation>> &annotations);

@@ -39,6 +39,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <phon/gui/model_download.hpp>
+#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -189,7 +190,7 @@ void ModelDownloadDialog::setState(State s)
 void ModelDownloadDialog::start()
 {
 	m_cancelled = false;
-	m_status->setStyleSheet(QString());
+	Theme::setTone(m_status, TextTone::Normal);
 	m_bar->setRange(0, 1000);
 	setState(State::Downloading);
 
@@ -485,7 +486,7 @@ void ModelDownloadDialog::fail(const QString &message, bool discard_partial)
 
 	m_bar->setRange(0, 1000);
 	m_bar->setValue(0);
-	m_status->setStyleSheet(QStringLiteral("color: #c0392b;"));
+	Theme::setTone(m_status, TextTone::Error);
 	m_status->setText(message);
 }
 

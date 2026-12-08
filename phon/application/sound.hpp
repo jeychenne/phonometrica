@@ -243,9 +243,14 @@ public:
 
     std::span<const float> channel_view(int n, intptr_t first_sample, intptr_t last_sample) const;
 
+	// Progress while a file is read from disk, for the GUI. Not emitted by open_quietly().
 	static Signal<const String&, const String&, int> start_loading;
 
 	static Signal<int> update_loading;
+
+	// Like open(), but without emitting start_loading and update_loading: for the threads that load several sounds at
+	// once (see Query::load_sounds), which must not reach the GUI. Different sounds can be opened from different threads.
+	void open_quietly();
 
 private:
 
