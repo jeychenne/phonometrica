@@ -38,7 +38,7 @@ stylesheet, then emits `themeChanged()`. Widgets that paint themselves read toke
 `themeChanged` to drop cached images and repaint.
 
 **Settings.** `appearance.theme` (`system`, `light`, `dark`), `appearance.accent` (`auto`, a preset or `#rrggbb`;
-`auto` is the macOS system accent, amber elsewhere), `appearance.spectrogram_colormap` (`auto`, `ice`, `grey`,
+`auto` is the macOS system accent, toned down by `softAccent()`, amber elsewhere), `appearance.spectrogram_colormap` (`auto`, `ice`, `grey`,
 `magma`), and `code_font.name` / `code_font.size` (written only once the user changes the code font). For screenshots
 and tests, the environment variables `PHON_THEME` and `PHON_ACCENT` override the settings.
 
@@ -58,6 +58,7 @@ The roles, in `theme_tokens.hpp`:
 | Accent | `Accent`, `OnAccent` | primary buttons, play button, slider fill; text and icons drawn on `Accent` |
 | | `AccentInk` | accent-coloured **text** (links, highlighted words, current argument...) |
 | | `AccentSoft`, `AccentLine`, `SelectionFill` | toggled buttons and selected intervals; selection edges and focus ring; time selections |
+| Emphasis | `Emphasis` | text that must stand out whatever the accent: concordance targets, missing files. A raspberry (`#A8327A` light, `#F070B8` dark), the same on every platform; it does not follow the accent. |
 | Signal views | `Grid`, `Boundary`, `Playhead`, `Wave`, `Overview` | grid and zero lines, extended tier boundaries, cursor, waveform, overview envelope |
 | | `Pitch` / `OnPitch`, `Formant` / `FormantAlt`, `Intensity` | the series colours (formants alternate red for F1, F3, F5 and orange for F2, F4) |
 | Status | `Ok`, `Warning`, `Error` | success, warnings, errors |
@@ -97,7 +98,7 @@ primary buttons). To add an icon, copy the Lucide SVG unchanged into `icons/` an
 `theme_qss.cpp` is the only stylesheet. A widget that needs a variant gets an **object name** or a **dynamic
 property** that the stylesheet styles; it never calls `setStyleSheet`. The variants in use, among others:
 
-- Properties: `tone` (`hint`, `success`, `warning`, `error`, set with `Theme::setTone`, which re-polishes), `primary`
+- Properties: `tone` (`hint`, `success`, `warning`, `error`, `emphasis`, set with `Theme::setTone`, which re-polishes), `primary`
   (accent buttons), `labelled` / `textToggle` (toolbar buttons with a label), `sectionLabel`, `disclosure`.
 - Object names: `settingsCard` (a `Surface` card with a border and 10 px radius: preferences, start page, model
   builder panels), `countChip`, `filterBar`, `dataTable`, `resultControls`, `scriptStatus`, `callTip`, `noteEditor`,

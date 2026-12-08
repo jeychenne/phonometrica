@@ -60,6 +60,8 @@ ThemeTokens makeDark()
 	set(ThemeRole::AccentLine, rgba(255, 181, 71, 0.90));
 	set(ThemeRole::SelectionFill, rgba(255, 181, 71, 0.09));
 
+	set(ThemeRole::Emphasis, QColor("#F070B8"));
+
 	set(ThemeRole::Grid, rgba(255, 255, 255, 0.06));
 	set(ThemeRole::Boundary, rgba(255, 255, 255, 0.08));
 	set(ThemeRole::Playhead, QColor("#F4F6F8"));
@@ -113,6 +115,8 @@ ThemeTokens makeLight()
 	set(ThemeRole::AccentSoft, rgba(245, 158, 11, 0.16));
 	set(ThemeRole::AccentLine, QColor("#E08E0B"));
 	set(ThemeRole::SelectionFill, rgba(245, 158, 11, 0.10));
+
+	set(ThemeRole::Emphasis, QColor("#A8327A"));
 
 	set(ThemeRole::Grid, rgba(20, 23, 28, 0.07));
 	set(ThemeRole::Boundary, rgba(20, 23, 28, 0.08));
@@ -224,9 +228,27 @@ ThemeTokens withAccent(const ThemeTokens &base, const QColor &accent)
 	return t;
 }
 
+QColor softAccent(const QColor &accent)
+{
+	if (!accent.isValid())
+		return accent;
+
+	QColor hsl = accent.toHsl();
+	const int hue = hsl.hslHue();
+	if (hue < 0 || hsl.hslSaturationF() < 0.05f)
+		return accent;
+	if (hue >= 205 && hue <= 215 && hsl.hslSaturationF() > 0.9f)
+		return accentPreset(QStringLiteral("blue"));
+
+	// #007AFF -> #347AE1 is a saturation of 1.0 -> 0.74 and a lightness of 0.50 -> 0.54.
+	return QColor::fromHslF(hsl.hslHueF(), std::min(hsl.hslSaturationF(), 0.74f),
+	                        std::max(hsl.lightnessF(), 0.54f));
+}
+
 QColor accentPreset(const QString &name)
 {
-	if (name == QLatin1String("blue")) return QColor("#0A84FF");
+	// Blue is the selected row of System Settings' sidebar as drawn on screen, softer than macOS's control accent.
+	if (name == QLatin1String("blue")) return QColor("#347AE1");
 	if (name == QLatin1String("teal")) return QColor("#14B8A6");
 	if (name == QLatin1String("violet")) return QColor("#8B5CF6");
 	if (name == QLatin1String("rose")) return QColor("#F43F5E");
@@ -240,6 +262,7 @@ const char *themeRoleName(ThemeRole role)
 		"App", "Chrome", "Surface", "Lane", "Raised", "Raised2", "Border", "BorderStrong",
 		"Text", "Text2", "Text3",
 		"Accent", "OnAccent", "AccentInk", "AccentSoft", "AccentLine", "SelectionFill",
+		"Emphasis",
 		"Grid", "Boundary", "Playhead", "Wave", "Overview", "Pitch", "OnPitch", "Formant", "FormantAlt",
 		"Intensity",
 		"Ok", "Warning", "Error",

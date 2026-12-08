@@ -56,6 +56,11 @@ enum class ThemeRole : int
 	AccentLine,     // selection edges, focus ring, selected interval border
 	SelectionFill,  // time selection across signal views
 
+	// Emphasis: text that must stand out whatever the accent (concordance targets, missing files). A raspberry
+	// that is the same on every platform, distinct from the accent presets, body text and Error under the common
+	// colour-vision deficiencies, and readable (WCAG 4.5:1) on every surface.
+	Emphasis,
+
 	// Signal views
 	Grid,           // grid lines, zero line
 	Boundary,       // tier boundaries extended through signal views
@@ -107,6 +112,11 @@ const ThemeTokens &lightTokens();
 // The same tokens with another accent colour: the accent shades (Accent, OnAccent, AccentInk, AccentSoft,
 // AccentLine, SelectionFill) are derived from `accent`, keeping text readable (WCAG 4.5:1) on the theme's surfaces.
 ThemeTokens withAccent(const ThemeTokens &base, const QColor &accent);
+
+// A system accent toned down for the areas the theme paints with it, the way macOS's translucent sidebar softens the
+// selected row: macOS's blue (#007AFF) becomes the "blue" preset, sampled from that row; other hues lose saturation
+// likewise. Greys (graphite) are kept.
+QColor softAccent(const QColor &accent);
 
 // Base colours of the accent presets offered in the preferences ("amber" is the built-in palette).
 QColor accentPreset(const QString &name);

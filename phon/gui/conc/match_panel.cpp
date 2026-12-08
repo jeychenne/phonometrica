@@ -229,7 +229,7 @@ void MatchPanel::refresh()
 	m_file->setToolTip(match.file_path);
 	m_where->setText(tr("%1–%2 s\nlayer %3").arg(seconds(match.start), seconds(match.end)).arg(match.layer));
 
-	// The context: "… left [target] right …", the target in the accent ink.
+	// The context: "… left [target] right …", the target in the emphasis colour (as in the concordance table).
 	if (match.left_context.isEmpty() && match.right_context.isEmpty())
 	{
 		m_context->setVisible(false);
@@ -237,10 +237,10 @@ void MatchPanel::refresh()
 	else
 	{
 		const QString dim = Theme::color(ThemeRole::Text2).name();
-		const QString accent = Theme::color(ThemeRole::AccentInk).name();
+		const QString emphasis = Theme::color(ThemeRole::Emphasis).name();
 		m_context->setText(QStringLiteral("<span style=\"color:%1\">%2</span> <b style=\"color:%3\">%4</b> "
 		                                  "<span style=\"color:%1\">%5</span>")
-		                   .arg(dim, match.left_context.toHtmlEscaped(), accent, target.toHtmlEscaped(),
+		                   .arg(dim, match.left_context.toHtmlEscaped(), emphasis, target.toHtmlEscaped(),
 		                        match.right_context.toHtmlEscaped()));
 		m_context->setVisible(true);
 	}

@@ -59,6 +59,14 @@ int PhonStyle::pixelMetric(PixelMetric metric, const QStyleOption *option, const
 			return 4;
 		case PM_ToolBarHandleExtent:
 			return 8;
+#if PHON_MACOS
+		// Qt's default is 16 px scaled by the logical DPI: 12 px at macOS's 72 dpi (16 px on Linux), which left a tiny
+		// cross once the stylesheet's margins were taken out. See QSS_MACOS in theme_qss.cpp for how the box is shared.
+		case PM_TabCloseIndicatorWidth:
+			return 28;
+		case PM_TabCloseIndicatorHeight:
+			return 18;
+#endif
 		default:
 			return QProxyStyle::pixelMetric(metric, option, widget);
 	}

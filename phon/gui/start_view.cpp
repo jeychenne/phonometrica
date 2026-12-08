@@ -362,7 +362,7 @@ void StartView::refreshRecentProjects()
 				// Long paths are shortened in the middle, the full path being in the tooltip.
 				detail->setText(detail->fontMetrics().elidedText(folder, Qt::ElideMiddle, 320));
 				if (!exists)
-					Theme::setTone(detail, TextTone::Warning);
+					Theme::setTone(detail, TextTone::Emphasis);
 			}
 
 			connect(entry, &QPushButton::clicked, this, [this, path]() {

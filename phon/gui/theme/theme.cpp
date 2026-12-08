@@ -176,6 +176,7 @@ void Theme::setTone(QWidget *widget, TextTone tone, bool italic)
 		case TextTone::Success: value = "success"; break;
 		case TextTone::Warning: value = "warning"; break;
 		case TextTone::Error: value = "error"; break;
+		case TextTone::Emphasis: value = "emphasis"; break;
 		default: break;
 	}
 
@@ -284,6 +285,10 @@ void Theme::initialize(QApplication &app)
 	// The platform's accent colour (macOS reports the one chosen in System Settings), read before the application
 	// palette is replaced by the theme's.
 	m_system_accent = QGuiApplication::palette().color(QPalette::Accent);
+#if PHON_MACOS
+	// That is the control accent (#007AFF for blue), too loud for the areas the theme paints with it.
+	m_system_accent = softAccent(m_system_accent);
+#endif
 
 	loadFonts();
 	app.setStyle(new PhonStyle);

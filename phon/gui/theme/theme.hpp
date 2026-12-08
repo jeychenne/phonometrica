@@ -54,7 +54,8 @@ enum class TextTone
 	Hint,       // muted explanatory text
 	Success,
 	Warning,
-	Error
+	Error,
+	Emphasis    // must stand out whatever the accent (e.g. a missing file): ThemeRole::Emphasis
 };
 
 class Theme final : public QObject

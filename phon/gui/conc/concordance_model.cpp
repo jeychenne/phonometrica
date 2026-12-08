@@ -139,7 +139,7 @@ QVariant ConcordanceModel::data(const QModelIndex &index, int role) const
 		case Qt::ForegroundRole:
 		{
 			if (m_conc->highlight_targets() && m_conc->is_target(col))
-				return Theme::color(ThemeRole::AccentInk);
+				return Theme::color(ThemeRole::Emphasis);
 			return {};
 		}
 		default:

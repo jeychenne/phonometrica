@@ -973,6 +973,9 @@ QsciSciListBox::item:selected {
 *[tone="error"] {
 	color: ${Error};
 }
+*[tone="emphasis"] {
+	color: ${Emphasis};
+}
 *[italic="true"] {
 	font-style: italic;
 }
@@ -1204,11 +1207,25 @@ QToolButton[noMenuIndicator="true"]::menu-indicator {
 
 )qss";
 
+#if PHON_MACOS
+// Tab close buttons on macOS: PhonStyle gives them a 28 x 18 box, of which the margins take 4 px on the left and 6 px
+// on the right (away from the tab's edge, against which Qt places the button), leaving an 18 px square for the cross
+// and its hover background. The stylesheet's width and height are not used for this button.
+const char *QSS_MACOS = R"qss(
+QTabBar::close-button {
+	margin-right: 6px;
+}
+)qss";
+#endif
+
 } // namespace
 
 QString generateStyleSheet(const ThemeTokens &tokens, const QString &asset_dir)
 {
 	QString qss = QString::fromUtf8(QSS_TEMPLATE);
+#if PHON_MACOS
+	qss += QString::fromUtf8(QSS_MACOS);
+#endif
 
 	for (int i = 0; i < THEME_ROLE_COUNT; i++)
 	{
