@@ -130,8 +130,9 @@ QFont ipaFont(qreal pointSize)
 QFont ipaMonoFont(qreal pointSize)
 {
 	static const QStringList families = [] {
-		// All but the last one have the whole of IPA Extensions; most of them have the spacing modifiers and the
-		// combining diacritics too. They all have the same width (0.6 em), so that they can stand in for each other.
+		// Noto Sans Mono is bundled (fonts/), so it is always there; the others only stand in for it if it could not be
+		// registered. All but the last one have the whole of IPA Extensions; most of them have the spacing modifiers
+		// and the combining diacritics too.
 		const QStringList candidates = {
 			QStringLiteral("Noto Sans Mono"),
 #if defined(Q_OS_MACOS)

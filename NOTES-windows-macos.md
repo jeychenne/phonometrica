@@ -67,14 +67,9 @@ Every save now writes a temporary file next to the target and then replaces the 
 
 ## 5. Fonts
 
-- **Concordance alignment.** The targets and their left and right contexts now use a monospace font that covers IPA (`ipaMonoFont()` in `phon/gui/font_helpers.cpp`), so that contexts of N characters line up. The fallback chain is:
-  - Noto Sans Mono;
-  - then Menlo on macOS, or Consolas and Courier New on Windows;
-  - then DejaVu Sans Mono, Liberation Mono, Cousine, FreeMono and JetBrains Mono NL;
-  - then the IPA fonts.
-- **Windows is at risk.** Noto Sans Mono is not installed by default, so Consolas is used, and its advance is about 0.55 em, not the 0.6 em of the other fonts. Any character Consolas lacks is drawn from a fallback font of a different width, which breaks the alignment.
-- **macOS should be fine.** Menlo is derived from DejaVu Sans Mono and covers IPA Extensions.
-- **What to check:** run a query whose contexts contain IPA characters with diacritics, and look at whether the columns line up. If they don't on Windows, the simplest fix is to bundle Noto Sans Mono in `fonts/` (OFL licence, like the other bundled fonts).
+- **Concordance alignment.** The targets and their left and right contexts use a monospace font that covers IPA (`ipaMonoFont()` in `phon/gui/font_helpers.cpp`), so that contexts of N characters line up.
+- **Noto Sans Mono is now bundled** (`fonts/NotoSansMono-Regular/Bold.ttf`, OFL), so the same font is used on every platform. On Windows, it replaces Consolas, which is narrower than the other fonts of the chain and would have broken the alignment.
+- **What to check:** in a concordance, the targets and contexts should be in Noto Sans Mono, and the columns should line up with IPA characters and diacritics. If they don't, check that the font was registered at startup (`Theme::initialize()`).
 
 ## 6. Keyboard, mouse and audio
 

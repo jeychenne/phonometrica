@@ -276,8 +276,8 @@ Release notes
 
 **Concordances**
 
-- The targets and their left and right contexts are shown in a monospaced font that covers the IPA, so that contexts
-  of a given number of characters line up from one row to the next.
+- The targets and their left and right contexts are shown in a monospaced font that covers the IPA (Noto Sans Mono,
+  included with Phonometrica), so that contexts of a given number of characters line up from one row to the next.
 - The new **Import columns** button adds columns from a CSV file to a concordance (see :ref:`import-columns`). The file's lines can be matched with the concordance's rows in three ways: **by ID**, through a column of unique identifiers present in both; **by line**, in order; or **by key lookup**, where each row looks up a value such as its word in the file, so that properties from a lexicon (frequency, neighborhood density, etc.) can be added to every occurrence of each word. The dialog previews the file, guesses its separator, lets you choose and rename the columns to import, and tells you how many rows were matched before importing. Missing values can be left empty, set to ``nan`` or to a value of your choice, or reported as an error.
 
 **Annotation views**
