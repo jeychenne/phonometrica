@@ -831,7 +831,7 @@ QWidget *SoundView::createNoSoundBar()
 	row->setSpacing(10);
 
 	auto *icon = new QLabel(bar);
-	icon->setPixmap(Theme::icon(QStringLiteral(":/icons/unlink.svg"), ThemeRole::Warning).pixmap(16, 16));
+	icon->setPixmap(Theme::icon(QStringLiteral(":/icons/unlink.svg"), ThemeRole::Emphasis).pixmap(16, 16));
 	row->addWidget(icon);
 
 	auto *text = new QLabel(tr("No sound file is bound to this annotation: only its layers are shown, and playback, "

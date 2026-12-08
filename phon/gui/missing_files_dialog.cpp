@@ -170,7 +170,7 @@ void MissingFilesDialog::report(intptr_t found)
 	if (!m_files.empty())
 		text += QLatin1Char(' ') + tr("%n file(s) are still missing.", nullptr, int(m_files.size()));
 	m_summary->setText(text);
-	Theme::setTone(m_summary, found > 0 ? TextTone::Success : TextTone::Warning);
+	Theme::setTone(m_summary, found > 0 ? TextTone::Success : TextTone::Emphasis);
 	m_summary->show();
 }
 

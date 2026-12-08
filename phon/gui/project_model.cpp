@@ -536,7 +536,7 @@ QIcon ProjectModel::iconForElement(Element *elem) const
     }
 
     if (dynamic_cast<MissingFile *>(elem))
-    	return Theme::icon(":/icons/unlink.svg", ThemeRole::Warning);
+    	return Theme::icon(":/icons/unlink.svg", ThemeRole::Emphasis);
 
     if (dynamic_cast<Sound *>(elem))
     	return Theme::icon(":/icons/waveform.svg");

@@ -58,7 +58,7 @@ The roles, in `theme_tokens.hpp`:
 | Accent | `Accent`, `OnAccent` | primary buttons, play button, slider fill; text and icons drawn on `Accent` |
 | | `AccentInk` | accent-coloured **text** (links, highlighted words, current argument...) |
 | | `AccentSoft`, `AccentLine`, `SelectionFill` | toggled buttons and selected intervals; selection edges and focus ring; time selections |
-| Emphasis | `Emphasis` | text that must stand out whatever the accent: concordance targets, missing files. A raspberry (`#A8327A` light, `#F070B8` dark), the same on every platform; it does not follow the accent. |
+| Emphasis | `Emphasis` | text that must stand out whatever the accent: concordance targets, and missing files wherever they show (start page, project tree, sound view, missing-files dialog). A raspberry (`#A8327A` light, `#F070B8` dark), the same on every platform; it does not follow the accent. |
 | Signal views | `Grid`, `Boundary`, `Playhead`, `Wave`, `Overview` | grid and zero lines, extended tier boundaries, cursor, waveform, overview envelope |
 | | `Pitch` / `OnPitch`, `Formant` / `FormantAlt`, `Intensity` | the series colours (formants alternate red for F1, F3, F5 and orange for F2, F4) |
 | Status | `Ok`, `Warning`, `Error` | success, warnings, errors |
