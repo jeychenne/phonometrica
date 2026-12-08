@@ -9,10 +9,6 @@
   SmartScreen warnings. Once this is done, mention it (or the workaround, if it is not done) in
   `docs/intro/install.rst`.
 
-- [ ] **Read the project file's version.**
-  Projects store a `ProgramVersion` node, but it is never read (`phon/application/project.cpp:370`).
-  Read it and warn when a project was saved by a newer version of Phonometrica. 
-
 - [ ] **Check click-to-source for plot points.**
   Unconfirmed lead from 2026-11-24: clicking a boxplot outlier seemed to select the row *above* the
   right one in a concordance. Path: `AnalysisView` `pointClicked` → `MainWindow::revealSourceRow` →
@@ -44,20 +40,6 @@
   has few screenshots overall. For promotion: current screenshots, maybe a short demo video, and a
   small example project that can be opened from the start view, so people can try the app without
   their own corpus.
-
-- [x] **Fix slow container fills in scripts.**
-  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 37): filling a `Table`, `List` or `NumArray` one
-  element at a time is linear however the container is reached.
-
-- [x] **Decide what `t[k] = f()` does when `f` also stores into `t`.**
-  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 38): the container is read after the assigned
-  value, so nothing `f` stored is lost. A memo table filled by a recursive function now works at
-  module scope as it does in a local.
-
-- [x] **Fix a use-after-free in the cycle collector.**
-  Fixed 2026-12-06 (`phon/engine/DEVIATIONS.md` item 39): the collector freed a garbage cell on its
-  first visit and could read it again on a second one. A local function that calls itself and also
-  captures a container was enough to trigger it; a Release build segfaulted at shutdown.
 
 ## Can wait until after 1.0
 
