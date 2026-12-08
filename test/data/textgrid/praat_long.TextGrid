@@ -1,0 +1,50 @@
+File type = "ooTextFile"
+Object class = "TextGrid"
+
+xmin = 0 
+xmax = 2.3 
+tiers? <exists> 
+size = 2 
+item []: 
+    item [1]:
+        class = "IntervalTier" 
+        name = "words" 
+        xmin = 0 
+        xmax = 2.3 
+        intervals: size = 5 
+        intervals [1]:
+            xmin = 0 
+            xmax = 1.5e-05 
+            text = "" 
+        intervals [2]:
+            xmin = 1.5e-05 
+            xmax = 0.1 
+            text = "say ""hi"" here" 
+        intervals [3]:
+            xmin = 0.1 
+            xmax = 0.3333333333333333 
+            text = "first line
+café ŋ" 
+        intervals [4]:
+            xmin = 0.3333333333333333 
+            xmax = 2 
+            text = "!not a comment [1] <absent> = 3" 
+        intervals [5]:
+            xmin = 2 
+            xmax = 2.3 
+            text = "" 
+    item [2]:
+        class = "TextTier" 
+        name = "tones" 
+        xmin = 0 
+        xmax = 2.3 
+        points: size = 3 
+        points [1]:
+            number = 0.1 
+            mark = "H*" 
+        points [2]:
+            number = 0.3333333333333333 
+            mark = "" 
+        points [3]:
+            number = 2.2 
+            mark = "L%" 

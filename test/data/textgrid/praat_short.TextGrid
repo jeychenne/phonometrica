@@ -1,0 +1,39 @@
+File type = "ooTextFile"
+Object class = "TextGrid"
+
+0
+2.3
+<exists>
+2
+"IntervalTier"
+"words"
+0
+2.3
+5
+0
+1.5e-05
+""
+1.5e-05
+0.1
+"say ""hi"" here"
+0.1
+0.3333333333333333
+"first line
+café ŋ"
+0.3333333333333333
+2
+"!not a comment [1] <absent> = 3"
+2
+2.3
+""
+"TextTier"
+"tones"
+0
+2.3
+3
+0.1
+"H*"
+0.3333333333333333
+""
+2.2
+"L%"

@@ -19,8 +19,9 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <charconv>
+#include <cmath>
 #include <phon/application/praat.hpp>
-#include <phon/regex.hpp>
 #include <phon/error.hpp>
 #include <phon/file.hpp>
 #include <phon/utils/file_system.hpp>
@@ -38,129 +39,479 @@ bool available()
 }
 
 // ── TextGrid parsing ──────────────────────────────────────
+//
+// Praat's text formats are a stream of tokens: numbers, strings in double quotes (a doubled quote stands for a quote)
+// and flags in angle brackets (<exists>, <absent>). The long format puts a label before each token ("xmin = 0") and
+// adds item headers ("intervals [1]:"); the short format has the same tokens in the same order without them. Like
+// Praat, we read tokens and skip everything else (labels, bracketed indices and comments starting with '!'), so both
+// formats are read by the same code.
 
-static Regex pattern_interval_tier("class\\s+=\\s+\"IntervalTier\"");
-static Regex pattern_point_tier("class\\s+=\\s+\"TextTier\"");
-static Regex pattern_name("name\\s+=\\s+\"(.*)\"");
-static Regex pattern_size("size\\s+=\\s+(\\d*)");
+namespace {
 
-static Regex pattern_interval("intervals\\s+\\[\\d*\\]:");
-static Regex pattern_xmin("xmin\\s+=\\s+-?(\\d+\\.?\\d*)"); // Some files have -0 in the Seoul Speech Corpus
-static Regex pattern_xmax("xmax\\s+=\\s+(\\d+\\.?\\d*)");
-static Regex pattern_text("text\\s+=\\s+\"(.*)\"", Regex::Multiline);
+enum class TokenType { Number, String, Flag, End };
 
-static Regex pattern_point("points\\s+\\[\\d*\\]:");
-static Regex pattern_time("number\\s+=\\s+(\\d+\\.?\\d*)");
-static Regex pattern_mark("mark\\s+=\\s+\"(.*)\"", Regex::Multiline);
-
-static
-bool search(File &infile, const Regex &pattern, String &result)
+struct Token
 {
-	String line;
+	TokenType type = TokenType::End;
+	double number = 0;
+	std::string text;
+	int line = 0;
+};
 
-	while (!infile.at_end())
+const char *describe(TokenType type)
+{
+	switch (type)
 	{
-		line.append(infile.read_line());
-		line.rtrim();
+		case TokenType::Number: return "a number";
+		case TokenType::String: return "a string";
+		case TokenType::Flag:   return "a flag";
+		default:                return "the end of the file";
+	}
+}
 
-		auto m = pattern.match(line);
-		if (m)
+class Tokenizer
+{
+public:
+
+	Tokenizer(std::string_view text, const String &path) : m_text(text), m_path(path) { }
+
+	[[noreturn]] void fail(int line, const std::string &msg) const
+	{
+		throw error("Invalid TextGrid file \"%\" (line %): %", m_path, line, msg);
+	}
+
+	Token next()
+	{
+		Token tok;
+
+		while (m_pos < m_text.size())
 		{
-			result = m.capture(1);
-			return true;
+			char c = m_text[m_pos];
+			tok.line = m_line;
+
+			if (c == '\n')
+			{
+				++m_line;
+				++m_pos;
+			}
+			else if (c == '!')
+			{
+				// Comment: skip to the end of the line.
+				while (m_pos < m_text.size() && m_text[m_pos] != '\n') ++m_pos;
+			}
+			else if (c == '"')
+			{
+				read_string(tok);
+				return tok;
+			}
+			else if (c == '<')
+			{
+				auto end = m_text.find_first_of(">\n", m_pos + 1);
+				if (end == std::string_view::npos || m_text[end] != '>') {
+					fail(m_line, "unterminated flag (missing '>')");
+				}
+				tok.type = TokenType::Flag;
+				tok.text = std::string(m_text.substr(m_pos + 1, end - m_pos - 1));
+				m_pos = end + 1;
+				return tok;
+			}
+			else if (c == '[')
+			{
+				// Index of an item in the long format ("intervals [3]:").
+				while (m_pos < m_text.size() && m_text[m_pos] != ']' && m_text[m_pos] != '\n') ++m_pos;
+			}
+			else if (starts_number(c))
+			{
+				read_number(tok);
+				return tok;
+			}
+			else
+			{
+				// Part of a label ("xmin =", "tiers?", "intervals: size =").
+				++m_pos;
+			}
+		}
+
+		tok.type = TokenType::End;
+		tok.line = m_line;
+		return tok;
+	}
+
+	Token expect(TokenType type, const std::string &what)
+	{
+		auto tok = next();
+		if (tok.type != type)
+		{
+			std::string found = describe(tok.type);
+			if (tok.type == TokenType::String || tok.type == TokenType::Flag) {
+				found.append(" (").append(abbreviate(tok.text)).append(")");
+			}
+			std::string msg = "expected " + what + ", found " + found;
+			if (tok.type == TokenType::End) {
+				msg.append(": the file may be truncated");
+			}
+			else if (!m_hint.empty()) {
+				msg.append(": ").append(m_hint);
+			}
+			fail(tok.line, msg);
+		}
+		return tok;
+	}
+
+	// Likely cause of a wrong token, added to the error message.
+	void set_hint(std::string hint) { m_hint = std::move(hint); }
+
+	double number(const std::string &what, int *line = nullptr)
+	{
+		auto tok = expect(TokenType::Number, what);
+		if (line) *line = tok.line;
+		return tok.number;
+	}
+
+	intptr_t count(const std::string &what)
+	{
+		auto tok = expect(TokenType::Number, what);
+		double n = tok.number;
+		if (n < 0 || n != std::floor(n) || n > double(m_text.size())) {
+			fail(tok.line, "invalid " + what + ": " + format_number(n));
+		}
+		return intptr_t(n);
+	}
+
+	String string(const std::string &what)
+	{
+		auto tok = expect(TokenType::String, what);
+		return String(tok.text);
+	}
+
+	int line() const { return m_line; }
+
+private:
+
+	bool starts_number(char c) const
+	{
+		if ((c >= '0' && c <= '9') || c == '-' || c == '+') return true;
+		return c == '.' && m_pos + 1 < m_text.size() && m_text[m_pos + 1] >= '0' && m_text[m_pos + 1] <= '9';
+	}
+
+	static std::string abbreviate(const std::string &s)
+	{
+		std::string result = "\"";
+		if (s.size() > 40) {
+			result.append(s.substr(0, 40)).append("...");
+		}
+		else {
+			result.append(s);
+		}
+		result.append("\"");
+		return result;
+	}
+
+	void read_string(Token &tok)
+	{
+		tok.type = TokenType::String;
+		int start_line = m_line;
+		++m_pos;
+
+		while (true)
+		{
+			if (m_pos >= m_text.size()) {
+				fail(start_line, "unterminated string (missing closing quote)");
+			}
+			char c = m_text[m_pos++];
+
+			if (c == '"')
+			{
+				if (m_pos < m_text.size() && m_text[m_pos] == '"')
+				{
+					tok.text.push_back('"');
+					++m_pos;
+				}
+				else
+				{
+					return;
+				}
+			}
+			else
+			{
+				if (c == '\n') ++m_line;
+				tok.text.push_back(c);
+			}
 		}
 	}
 
-	return false;
+	void read_number(Token &tok)
+	{
+		tok.type = TokenType::Number;
+		auto start = m_pos;
+		auto end = m_text.find_first_of(" \t\n!", start);
+		if (end == std::string_view::npos) end = m_text.size();
+		auto word = m_text.substr(start, end - start);
+		m_pos = end;
+
+		auto first = word.data(), last = word.data() + word.size();
+		if (first != last && *first == '+') ++first;
+		auto result = std::from_chars(first, last, tok.number);
+
+		if (result.ec != std::errc() || result.ptr != last || !std::isfinite(tok.number)) {
+			fail(tok.line, "invalid number \"" + std::string(word) + "\"");
+		}
+	}
+
+	std::string_view m_text;
+	const String &m_path;
+	std::string m_hint;
+	size_t m_pos = 0;
+	int m_line = 1;
+};
+
+bool is_valid_utf8(std::string_view s)
+{
+	size_t i = 0, n = s.size();
+
+	while (i < n)
+	{
+		auto c = static_cast<unsigned char>(s[i]);
+		int len;
+		if (c < 0x80) { ++i; continue; }
+		else if ((c & 0xE0) == 0xC0 && c >= 0xC2) len = 2;
+		else if ((c & 0xF0) == 0xE0) len = 3;
+		else if ((c & 0xF8) == 0xF0 && c <= 0xF4) len = 4;
+		else return false;
+
+		if (i + len > n) return false;
+		for (int k = 1; k < len; ++k)
+		{
+			if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+		}
+		i += len;
+	}
+
+	return true;
 }
 
-static
-double validate(const String &value)
+std::string latin1_to_utf8(std::string_view s)
 {
-	bool ok = false;
-	double result = value.to_float(&ok);
+	std::string result;
+	result.reserve(s.size() * 2);
 
-	if (!ok) {
-		throw error("Invalid TextGrid file: conversion to float failed");
+	for (char ch : s)
+	{
+		auto c = static_cast<unsigned char>(ch);
+		if (c < 0x80)
+		{
+			result.push_back(ch);
+		}
+		else
+		{
+			result.push_back(char(0xC0 | (c >> 6)));
+			result.push_back(char(0x80 | (c & 0x3F)));
+		}
 	}
 
 	return result;
 }
 
-bool parse_tier_header(File &infile, const String &line, TierHeader &header)
+std::string ordinal_of(const char *kind, intptr_t index, intptr_t tier, const String &name)
 {
-	bool has_intervals = pattern_interval_tier.match(line).has_match();
-	bool has_points = false;
+	return std::string(kind) + " " + std::to_string(index + 1) + " of layer " + std::to_string(tier + 1) +
+	       " (\"" + std::string(name.data(), size_t(name.size())) + "\")";
+}
 
-	if (!has_intervals) {
-		has_points = pattern_point_tier.match(line).has_match();
+} // namespace
+
+std::string format_number(double value)
+{
+	// Like Praat: the shortest of 15, 16 or 17 significant digits that reads back as the same double. to_chars and
+	// from_chars ignore the locale, so the decimal separator is always a dot.
+	char buf[64];
+
+	if (value == 0) {
+		return "0"; // also turns -0 into 0
 	}
 
-	if (has_intervals || has_points)
+	for (int precision : {15, 16, 17})
 	{
-		search(infile, pattern_name, header.label);
-		header.has_points = has_points;
-		String tmp;
-		search(infile, pattern_xmin, tmp);
-		header.xmin = validate(tmp);
-		search(infile, pattern_xmax, tmp);
-		header.xmax = validate(tmp);
+		auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::general, precision);
+		double check = 0;
+		std::from_chars(buf, res.ptr, check);
 
-		if (search(infile, pattern_size, tmp))
+		if (check == value || precision == 17) {
+			return std::string(buf, res.ptr);
+		}
+	}
+
+	return std::string(); // not reached
+}
+
+TextGrid parse_textgrid(std::string_view text, const String &path)
+{
+	if (text.substr(0, 12) == "ooBinaryFile") {
+		throw error("Cannot read TextGrid file \"%\": Praat's binary format is not supported. Save it as a text "
+		            "file in Praat.", path);
+	}
+
+	// Normalize line endings so that line numbers are right and multi-line labels use '\n'.
+	std::string buffer;
+	if (text.find('\r') != std::string_view::npos)
+	{
+		buffer.reserve(text.size());
+		for (size_t i = 0; i < text.size(); ++i)
 		{
-			bool ok;
-			int item_count = int(tmp.to_int(&ok));
-			if (ok) header.size = item_count;
+			if (text[i] == '\r')
+			{
+				buffer.push_back('\n');
+				if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+			}
+			else
+			{
+				buffer.push_back(text[i]);
+			}
 		}
-
-		return true;
+		text = buffer;
 	}
 
-	return false;
+	Tokenizer tokens(text, path);
+	TextGrid grid;
+
+	auto file_type = tokens.expect(TokenType::String, "the file type (\"ooTextFile\")");
+
+	if (file_type.text.find("chronological") != std::string::npos) {
+		tokens.fail(file_type.line, "Praat's chronological TextGrid format is not supported");
+	}
+	if (file_type.text.compare(0, 10, "ooTextFile") != 0) {
+		tokens.fail(file_type.line, "this is not a Praat text file (the file type should be \"ooTextFile\")");
+	}
+
+	auto object_class = tokens.expect(TokenType::String, "the object class (\"TextGrid\")");
+	if (object_class.text != "TextGrid") {
+		tokens.fail(object_class.line, "this is not a TextGrid (object class: \"" + object_class.text + "\")");
+	}
+
+	int line;
+	grid.xmin = tokens.number("the start time of the TextGrid");
+	grid.xmax = tokens.number("the end time of the TextGrid", &line);
+	if (grid.xmax < grid.xmin) {
+		tokens.fail(line, "the TextGrid ends before it starts");
+	}
+
+	auto flag = tokens.expect(TokenType::Flag, "<exists> or <absent>");
+	if (flag.text != "exists" && flag.text != "absent") {
+		tokens.fail(flag.line, "expected <exists> or <absent>, found <" + flag.text + ">");
+	}
+
+	intptr_t tier_count = (flag.text == "exists") ? tokens.count("the number of layers") : 0;
+
+	for (intptr_t t = 0; t < tier_count; ++t)
+	{
+		auto tier_name = "layer " + std::to_string(t + 1);
+		tokens.set_hint(t == 0 ? std::string() : "the number of events in layer " + std::to_string(t) + " may be wrong");
+		auto kind = tokens.expect(TokenType::String, "the class of " + tier_name + " (\"IntervalTier\" or \"TextTier\")");
+		Tier tier;
+
+		if (kind.text == "IntervalTier") {
+			tier.is_point_tier = false;
+		}
+		else if (kind.text == "TextTier") {
+			tier.is_point_tier = true;
+		}
+		else {
+			tokens.fail(kind.line, "unknown class \"" + kind.text + "\" for " + tier_name +
+			                       " (expected \"IntervalTier\" or \"TextTier\")");
+		}
+
+		tier.name = tokens.string("the name of " + tier_name);
+		tier_name.append(" (\"").append(tier.name.data(), size_t(tier.name.size())).append("\")");
+		tier.xmin = tokens.number("the start time of " + tier_name);
+		tier.xmax = tokens.number("the end time of " + tier_name, &line);
+		if (tier.xmax < tier.xmin) {
+			tokens.fail(line, tier_name + " ends before it starts");
+		}
+
+		intptr_t size = tokens.count("the number of events in " + tier_name);
+		tokens.set_hint("the number of events in " + tier_name + " may be wrong");
+
+		if (tier.is_point_tier)
+		{
+			tier.points.reserve(size_t(size));
+
+			for (intptr_t i = 0; i < size; ++i)
+			{
+				Point p;
+				p.time = tokens.number("the time of " + ordinal_of("event", i, t, tier.name), &line);
+				p.text = tokens.string("the text of " + ordinal_of("event", i, t, tier.name));
+
+				if (!tier.points.empty() && p.time < tier.points.back().time) {
+					tokens.fail(line, ordinal_of("event", i, t, tier.name) + " is earlier than the previous one");
+				}
+				tier.points.push_back(std::move(p));
+			}
+		}
+		else
+		{
+			tier.intervals.reserve(size_t(size));
+
+			for (intptr_t i = 0; i < size; ++i)
+			{
+				Interval iv;
+				int start_line;
+				iv.xmin = tokens.number("the start time of " + ordinal_of("event", i, t, tier.name), &start_line);
+				iv.xmax = tokens.number("the end time of " + ordinal_of("event", i, t, tier.name), &line);
+				iv.text = tokens.string("the text of " + ordinal_of("event", i, t, tier.name));
+
+				if (iv.xmax < iv.xmin) {
+					tokens.fail(line, ordinal_of("event", i, t, tier.name) + " ends before it starts");
+				}
+				if (!tier.intervals.empty() && iv.xmin < tier.intervals.back().xmax) {
+					tokens.fail(start_line, ordinal_of("event", i, t, tier.name) +
+					                        " starts before the end of the previous one");
+				}
+				tier.intervals.push_back(std::move(iv));
+			}
+		}
+
+		grid.tiers.push_back(std::move(tier));
+	}
+
+	auto rest = tokens.next();
+	if (rest.type != TokenType::End)
+	{
+		tokens.fail(rest.line, "unexpected data after the last layer (found " + std::string(describe(rest.type)) +
+		                       "): the number of layers or events may be wrong");
+	}
+
+	return grid;
 }
 
-bool parse_interval(File &infile, const String &line, Interval &interval)
+TextGrid read_textgrid(const String &path)
 {
-	if (pattern_interval.match(line))
+	String content;
+	Encoding encoding;
 	{
-		String result;
+		File infile(path);
+		encoding = infile.encoding;
+		content = infile.read_all();
+	}
+	std::string_view text(content.data(), size_t(content.size()));
 
-		search(infile, pattern_xmin, result);
-		interval.xmin = validate(result);
-		search(infile, pattern_xmax, result);
-		interval.xmax = validate(result);
-		bool ok = search(infile, pattern_text, interval.text);
-
-		if (! ok) {
-			throw error("Invalid TextGrid File: could not parse interval");
+	if (encoding == Encoding::Utf8)
+	{
+		// UTF-16 without a byte order mark: detect it from the zero bytes of ASCII characters.
+		if (text.size() >= 2 && text.find('\0') != std::string_view::npos)
+		{
+			auto enc = (text[0] == '\0') ? Encoding::Utf16be : Encoding::Utf16le;
+			content = File::read_all(path, enc);
+			text = std::string_view(content.data(), size_t(content.size()));
 		}
-		interval.text.replace("\"\"", "\"");
-
-		return true;
+		else if (!is_valid_utf8(text))
+		{
+			// Praat can write ISO Latin-1 files (older versions did so by default).
+			auto utf8 = latin1_to_utf8(text);
+			return parse_textgrid(utf8, path);
+		}
 	}
 
-	return false;
-}
-
-bool parse_point(File &infile, const String &line, Point &point)
-{
-	if (pattern_point.match(line))
-	{
-		String result;
-
-		search(infile, pattern_time, result);
-		point.time = validate(result);
-		bool ok = search(infile, pattern_mark, point.text);
-
-		if (! ok) {
-			throw error("Invalid TextGrid File: could not parse point");
-		}
-		point.text.replace("\"\"", "\"");
-
-		return true;
-	}
-
-	return false;
+	return parse_textgrid(text, path);
 }
 
 // ── Script execution ──────────────────────────────────────

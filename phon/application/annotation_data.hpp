@@ -216,11 +216,14 @@ inline bool follows(const Event &a, const Event &b)
 // Current native annotation format version.
 constexpr int ANNOTATION_FORMAT_VERSION = 2;
 
-// Read a Praat TextGrid file into layers.
-void read_textgrid(const String &path, Array<Layer> &layers);
+// Read a Praat TextGrid file (long or short text format) into layers. If they are not null, `xmin` and `xmax` receive
+// the time range of the TextGrid. Throws an error naming the file and the line if the file is invalid.
+void read_textgrid(const String &path, Array<Layer> &layers, double *xmin = nullptr, double *xmax = nullptr);
 
-// Write layers to a Praat TextGrid file.
-void write_textgrid(const String &path, const Array<Layer> &layers);
+// Write layers to a Praat TextGrid file, in Praat's long text format. Times are written with enough digits to be read
+// back exactly. The time range of the TextGrid is [xmin, xmax] (when they are not NaN), extended to cover every event.
+void write_textgrid(const String &path, const Array<Layer> &layers,
+                    double xmin = std::nan(""), double xmax = std::nan(""));
 
 // Serialize layers to an XML node (native format).
 void layers_to_xml(xml_node graph_node, const Array<Layer> &layers);

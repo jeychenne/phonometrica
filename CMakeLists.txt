@@ -825,6 +825,13 @@ if(WITH_APPLICATION)
     target_link_libraries(test_atomic_save PRIVATE phon-app phon_engine)
     add_test(NAME atomic_save COMMAND test_atomic_save)
 
+    # Headless test of Praat TextGrid reading (long and short text formats, encodings, errors) and writing (exact
+    # round trip of times, Praat's long format), with files saved by Praat in test/data/textgrid
+    # (see tools/test_textgrid.cpp).
+    add_executable(test_textgrid tools/test_textgrid.cpp)
+    target_link_libraries(test_textgrid PRIVATE phon-app phon_engine)
+    add_test(NAME textgrid COMMAND test_textgrid ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+
     # Headless test of the relinking of missing files (see tools/test_relink.cpp).
     add_executable(test_relink tools/test_relink.cpp)
     target_link_libraries(test_relink PRIVATE phon-app phon_engine)

@@ -19,6 +19,8 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <string>
+#include <vector>
 #include <phon/error.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/praat.hpp>
@@ -319,120 +321,134 @@ Layer Layer::duplicate(const String &new_label) const
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-void read_textgrid(const String &path, Array<Layer> &layers)
+void read_textgrid(const String &path, Array<Layer> &layers, double *xmin, double *xmax)
 {
-    File infile(path);
+    auto grid = praat::read_textgrid(path);
     layers.clear();
 
-    do
+    for (auto &tier : grid.tiers)
     {
-        auto line = infile.read_line();
-        praat::TierHeader header;
+        Layer layer(tier.name, tier.is_point_tier);
 
-        if (praat::parse_tier_header(infile, line, header))
+        if (tier.is_point_tier)
         {
-            layers.append(Layer(header.label, header.has_points));
-            layers.last().events.reserve(header.size);
-        }
-        else if (!layers.empty())
-        {
-            praat::Interval interval;
-
-            if (praat::parse_interval(infile, line, interval))
-            {
-                layers.last().add_interval(interval.xmin, interval.xmax, interval.text);
-            }
-            else
-            {
-                praat::Point point;
-
-                if (praat::parse_point(infile, line, point))
-                {
-                    layers.last().add_instant(point.time, point.text);
-                }
-            }
-        }
-    }
-    while (!infile.at_end());
-}
-
-void write_textgrid(const String &path, const Array<Layer> &layers)
-{
-    // Written to a temporary file and renamed over `path` once complete (see atomic_file.hpp).
-    AtomicFile atomic(path);
-    File &outfile = atomic.file();
-
-    // Determine global time range from all layers.
-    double start_time = 0, end_time = 0;
-
-    for (intptr_t i = 0; i < layers.size(); ++i)
-    {
-        auto &layer = layers[i];
-        if (!layer.empty())
-        {
-            if (i == 0 || layer.events.first().start < start_time) {
-                start_time = layer.events.first().start;
-            }
-            if (i == 0 || layer.events.last().end > end_time) {
-                end_time = layer.events.last().end;
-            }
-        }
-    }
-
-    outfile.write("File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\n");
-    outfile.format("xmin = %.16f\nxmax = %.16f\n", start_time, end_time);
-    outfile.format("tiers? <exists>\nsize = %lu\nitem []:\n", layers.size());
-
-    for (intptr_t i = 0; i < layers.size(); ++i)
-    {
-        auto &layer = layers[i];
-        String kind = layer.has_instants ? "TextTier" : "IntervalTier";
-
-        outfile.format("    item [%lu]:\n", i + 1);
-        outfile.format("        class = \"%s\"\n", kind.data());
-        outfile.format("        name = \"%s\"\n", layer.label.data());
-
-        if (layer.empty()) {
-            outfile.write("        xmin = 0\n        xmax = 0\n");
-        }
-        else {
-            outfile.format("        xmin = %.16f\n        xmax = %.16f\n",
-                           layer.events.first().start, layer.events.last().end);
-        }
-
-        if (layer.has_instants)
-        {
-            outfile.format("        points: size = %lu\n", layer.count());
-
-            for (intptr_t j = 0; j < layer.count(); j++)
-            {
-                auto &e = layer.events[j];
-                auto text = e.text;
-                text.replace("\"", "\"\"");
-
-                outfile.format("        points [%lu]:\n", j + 1);
-                outfile.format("            number = %.16f\n", e.start);
-                outfile.format("            mark = \"%s\"\n", text.data());
+            layer.events.reserve(intptr_t(tier.points.size()));
+            for (auto &p : tier.points) {
+                layer.events.append(Event { p.time, p.time, std::move(p.text) });
             }
         }
         else
         {
-            outfile.format("        intervals: size = %lu\n", layer.count());
+            layer.events.reserve(intptr_t(tier.intervals.size()));
+            for (auto &iv : tier.intervals) {
+                layer.events.append(Event { iv.xmin, iv.xmax, std::move(iv.text) });
+            }
+        }
 
-            for (intptr_t j = 0; j < layer.count(); ++j)
+        layers.append(std::move(layer));
+    }
+
+    if (xmin) *xmin = grid.xmin;
+    if (xmax) *xmax = grid.xmax;
+}
+
+void write_textgrid(const String &path, const Array<Layer> &layers, double xmin, double xmax)
+{
+    // The time range of the TextGrid: the one given (that of the file it was read from), extended to cover every event.
+    // Like Praat, every tier has this time range.
+    double start_time = std::isnan(xmin) ? HUGE_VAL : xmin;
+    double end_time = std::isnan(xmax) ? -HUGE_VAL : xmax;
+
+    for (auto &layer : layers)
+    {
+        if (!layer.empty())
+        {
+            start_time = (std::min)(start_time, layer.events.first().start);
+            end_time = (std::max)(end_time, layer.events.last().end);
+        }
+    }
+    if (start_time > end_time) {
+        start_time = end_time = 0;
+    }
+
+    auto num = [](double value) { return praat::format_number(value); };
+    auto quote = [](const String &text) {
+        std::string s(text.data(), size_t(text.size()));
+        std::string result;
+        result.reserve(s.size());
+        for (char c : s)
+        {
+            if (c == '"') result.push_back('"');
+            result.push_back(c);
+        }
+        return result;
+    };
+
+    // Long text format, as written by Praat. The text is accumulated and written in one go.
+    std::string out;
+    out.append("File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\n");
+    out.append("xmin = ").append(num(start_time)).append(" \n");
+    out.append("xmax = ").append(num(end_time)).append(" \n");
+    out.append("tiers? <exists> \n");
+    out.append("size = ").append(std::to_string(layers.size())).append(" \n");
+    out.append("item []: \n");
+
+    for (intptr_t i = 0; i < layers.size(); ++i)
+    {
+        auto &layer = layers[i];
+        out.append("    item [").append(std::to_string(i + 1)).append("]:\n");
+        out.append("        class = \"").append(layer.has_instants ? "TextTier" : "IntervalTier").append("\" \n");
+        out.append("        name = \"").append(quote(layer.label)).append("\" \n");
+        out.append("        xmin = ").append(num(start_time)).append(" \n");
+        out.append("        xmax = ").append(num(end_time)).append(" \n");
+
+        if (layer.has_instants)
+        {
+            out.append("        points: size = ").append(std::to_string(layer.count())).append(" \n");
+
+            for (intptr_t j = 0; j < layer.count(); j++)
             {
                 auto &e = layer.events[j];
-                auto text = e.text;
-                text.replace("\"", "\"\"");
+                out.append("        points [").append(std::to_string(j + 1)).append("]:\n");
+                out.append("            number = ").append(num(e.start)).append(" \n");
+                out.append("            mark = \"").append(quote(e.text)).append("\" \n");
+            }
+        }
+        else
+        {
+            // Praat's interval tiers cover their whole time range without gaps: fill any gap (and the edges of the
+            // TextGrid) with an empty interval. A layer read from a TextGrid has none.
+            struct Item { double start, end; const String *text; };
+            std::vector<Item> items;
+            static const String empty_text;
+            double t = start_time;
 
-                outfile.format("        intervals [%lu]:\n", j + 1);
-                outfile.format("            xmin = %.16f\n", e.start);
-                outfile.format("            xmax = %.16f\n", e.end);
-                outfile.format("            text = \"%s\"\n", text.data());
+            for (auto &e : layer.events)
+            {
+                if (e.start > t) items.push_back({ t, e.start, &empty_text });
+                items.push_back({ e.start, e.end, &e.text });
+                t = (std::max)(t, e.end);
+            }
+            if (t < end_time) {
+                items.push_back({ t, end_time, &empty_text });
+            }
+
+            out.append("        intervals: size = ").append(std::to_string(items.size())).append(" \n");
+
+            for (size_t j = 0; j < items.size(); ++j)
+            {
+                auto &item = items[j];
+                out.append("        intervals [").append(std::to_string(j + 1)).append("]:\n");
+                out.append("            xmin = ").append(num(item.start)).append(" \n");
+                out.append("            xmax = ").append(num(item.end)).append(" \n");
+                out.append("            text = \"").append(quote(*item.text)).append("\" \n");
             }
         }
     }
 
+    // Written to a temporary file and renamed over `path` once complete (see atomic_file.hpp).
+    AtomicFile atomic(path);
+    atomic.write(out);
     atomic.commit();
 }
 

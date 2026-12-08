@@ -22,6 +22,8 @@
 #ifndef PHONOMETRICA_PRAAT_HPP
 #define PHONOMETRICA_PRAAT_HPP
 
+#include <string>
+#include <string_view>
 #include <utility>
 #include <functional>
 #include <vector>
@@ -29,15 +31,6 @@
 #include <phon/file.hpp>
 
 namespace phonometrica { namespace praat {
-
-struct TierHeader
-{
-	String label;
-	double xmin;
-	double xmax;
-	int size = 0;
-	bool has_points;
-};
 
 struct Point
 {
@@ -52,12 +45,36 @@ struct Interval
 	String text;
 };
 
-// If a tier was found, sets the name of the tier and whether it is a point tier.
-bool parse_tier_header(File &infile, const String &line, TierHeader &header);
+// An IntervalTier (intervals) or a TextTier (points).
+struct Tier
+{
+	String name;
+	bool is_point_tier = false;
+	double xmin = 0;
+	double xmax = 0;
+	std::vector<Interval> intervals;
+	std::vector<Point> points;
+};
 
-bool parse_interval(File &infile, const String &line, Interval &interval);
+struct TextGrid
+{
+	double xmin = 0;
+	double xmax = 0;
+	std::vector<Tier> tiers;
+};
 
-bool parse_point(File &infile, const String &line, Point &point);
+// Read a TextGrid saved in Praat's long ("text file") or short ("short text file") format. The file can be in UTF-8,
+// UTF-16 or UTF-32 (with a byte order mark), UTF-16 without a byte order mark, or ISO Latin-1. Throws an error that
+// names the file and the line if the file cannot be parsed, is truncated or is inconsistent (wrong counts, events out
+// of order).
+TextGrid read_textgrid(const String &path);
+
+// Parse the UTF-8 text of a TextGrid. `path` is only used in error messages.
+TextGrid parse_textgrid(std::string_view text, const String &path);
+
+// Format a time as Praat does: with 15, 16 or 17 significant digits, whichever is the shortest that reads back as the
+// same double, so that a time survives a write/read round trip exactly. Independent of the locale.
+std::string format_number(double value);
 
 // ── Callbacks (set by the GUI layer) ──────────────────────────────────────────
 //

@@ -201,6 +201,11 @@ private:
 
 	Array<Layer> m_layers;
 
+	// Time range of the TextGrid the layers were read from (NaN otherwise), written back when the annotation is saved
+	// as a TextGrid. It can be wider than the events (e.g. a TextGrid with only instant layers).
+	double m_textgrid_xmin = std::nan("");
+	double m_textgrid_xmax = std::nan("");
+
 	Type m_type = Undefined;
 
 	bool m_modified = false;

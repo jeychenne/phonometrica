@@ -166,8 +166,10 @@ Importing and exporting annotations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 In addition to its own native annotation format (``.phon-annot`` extension), Phonometrica allows you to seamlessly work with annotations in the widely used TextGrid format (``.TextGrid`` extension),
-which is produced by the `Praat <http://www.praat.org>`_ program. Phonometrica can read TextGrid files encoded in UTF-8 or UTF-16 and can write them
-(currently, in UTF-8 only).
+which is produced by the `Praat <http://www.praat.org>`_ program. Phonometrica reads TextGrids saved in Praat's long ("text file") and short
+("short text file") formats, encoded in UTF-8, UTF-16 or ISO Latin-1, and writes them in the long format, in UTF-8, with times written
+with enough digits to be read back exactly. Praat's binary format is not supported. A TextGrid that cannot be read (for instance a
+truncated file) causes an error that names the file and the line where the problem was found.
 
 To convert a native Phonometrica annotation to a TextGrid, right-click on it in the file manager and choose ``Export to Praat TextGrid...``. Likewise,
 to convert a TextGrid to a Phonometrica annotation, right-click on it and choose ``Export to Phonometrica annotation...``. Both commands will give you

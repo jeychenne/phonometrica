@@ -159,6 +159,15 @@ Release notes
   layers, annotations without times of their own are placed as ELAN shows them, and the sound is found from the media
   descriptor. See :ref:`elan-files`.
 
+**Praat TextGrids**
+
+- TextGrids saved in Praat's short text format ("Save as short text file", also written by Python libraries such as
+  ``textgrid`` and ``praatio``) can now be opened; they used to open with no layer. Times written in scientific
+  notation (``1.5e-05``) are now read correctly, and a TextGrid that cannot be read (truncated, wrong number of
+  events, events out of order) shows an error naming the file and the line instead of opening empty. TextGrids are
+  written with as many digits as Praat uses, so that reading and saving one keeps every time exactly, and the decimal
+  separator no longer depends on the system's language.
+
 **Crash recovery**
 
 - Phonometrica keeps a copy of the unsaved changes to annotations, scripts, notes, concordances and analyses,

@@ -79,6 +79,7 @@ void Annotation::load()
 
 	// Clear existing data so load() is idempotent on reload.
 	m_layers.clear();
+	m_textgrid_xmin = m_textgrid_xmax = std::nan("");
 
 	switch (m_type)
 	{
@@ -86,7 +87,7 @@ void Annotation::load()
 			read_from_native();
 			break;
 		case Type::TextGrid:
-			read_textgrid(m_path, m_layers);
+			read_textgrid(m_path, m_layers, &m_textgrid_xmin, &m_textgrid_xmax);
 			break;
 		default:
 			throw error("Cannot load annotation: unsupported format");
@@ -558,7 +559,7 @@ void Annotation::restore_layers(const String &path)
 void Annotation::write_as_textgrid(const String &path)
 {
 	open();
-	phonometrica::write_textgrid(path, m_layers);
+	phonometrica::write_textgrid(path, m_layers, m_textgrid_xmin, m_textgrid_xmax);
 	m_modified = false;
 }
 
