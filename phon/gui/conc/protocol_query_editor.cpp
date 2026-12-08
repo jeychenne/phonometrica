@@ -511,8 +511,15 @@ void ProtocolQueryEditor::onSave()
 		onSaveAs();
 		return;
 	}
-	parseQuery();
-	m_query->save();
+	try
+	{
+		parseQuery();
+		m_query->save();
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Save error"), QString::fromUtf8(e.what()));
+	}
 }
 
 void ProtocolQueryEditor::onSaveAs()
@@ -528,9 +535,19 @@ void ProtocolQueryEditor::onSaveAs()
 
 	bool is_new = m_query->path().empty();
 
-	parseQuery();
-	m_query->set_path(String(path.toUtf8().constData()), true);
-	m_query->save();
+	try
+	{
+		parseQuery();
+		m_query->set_path(String(path.toUtf8().constData()), true);
+		m_query->save();
+	}
+	catch (std::exception &e)
+	{
+		if (is_new)
+			m_query->set_path(String(), false);
+		QMessageBox::warning(this, tr("Save error"), QString::fromUtf8(e.what()));
+		return;
+	}
 
 	if (is_new) {
 		Project::get()->add_query(m_query);

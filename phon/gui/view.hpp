@@ -23,6 +23,7 @@
 #ifndef PHONOMETRICA_VIEW_HPP
 #define PHONOMETRICA_VIEW_HPP
 
+#include <exception>
 #include <QWidget>
 #include <phon/string.hpp>
 #include <phon/gui/command.hpp>
@@ -118,6 +119,10 @@ signals:
 	void undoRedoChanged(bool canUndo, bool canRedo);
 
 protected:
+
+	// Show why a save failed (the message of `e` names the file) and return false, for save() overrides:
+	// the document keeps its modified state, so the user can retry or save elsewhere.
+	bool reportSaveError(const std::exception &e);
 
 	// Strip the file extension from a document label for tab display.
 	// E.g. "my_query.phon-conc" → "my_query".

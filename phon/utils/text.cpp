@@ -21,6 +21,7 @@
 
 #include <cassert>
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/error.hpp>
 #include <phon/utils/text.hpp>
 
@@ -61,13 +62,16 @@ Array<Array<String>> parse_csv(const String &path, std::string_view splitter, bo
 
 void write_csv(const String &path, const Array<Array<String>> &csv, std::string_view separator)
 {
-	File outfile(path, File::Write);
+	AtomicFile atomic(path);
+	File &outfile = atomic.file();
 
 	for (auto &ln : csv)
 	{
 		outfile.write(String::join(ln, separator));
 		outfile.write('\n');
 	}
+
+	atomic.commit();
 }
 
 Array<double> read_matrix(const String &path, std::string_view splitter, bool has_header)
@@ -100,8 +104,8 @@ Array<double> read_matrix(const String &path, std::string_view splitter, bool ha
 
 void write_matrix(const Array<double> &matrix, const String &path, std::string_view sep)
 {
-	File out(path, File::Write);
-	out.write(matrix_to_csv(matrix, sep));
+	auto csv = matrix_to_csv(matrix, sep);
+	write_file_atomically(path, std::string_view(csv.data(), size_t(csv.size())));
 }
 
 

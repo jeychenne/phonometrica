@@ -165,6 +165,11 @@ Release notes
   updated every minute (the results of a query are copied as soon as they open). If it does not close properly (a crash, a power cut), it offers to restore them at the next
   start, including the results of queries and the analyses that were never saved. See
   :ref:`crash-recovery`.
+- Files are now saved safely: projects, annotations, scripts, notes, queries, concordances, datasets, settings and
+  exports (TextGrid, ELAN, CSV, R) are written to a temporary file that replaces the original only once it is
+  complete, so a crash or a full disk during a save can no longer leave a truncated file. A save that fails (full
+  disk, read-only file or folder, file locked by another program) now shows an error, and the document stays marked
+  as modified; it used to fail silently.
 
 **Research notes**
 

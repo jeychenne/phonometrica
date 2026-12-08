@@ -59,6 +59,7 @@
 #include <vector>
 
 #include <phon/analysis/export_r.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/engine/types/file.hpp>
 
@@ -853,12 +854,8 @@ void make_directories(const String &dir)
 
 void write_file(const String &path, const std::string &content)
 {
-	std::FILE *fp = os_open_file(path, "wb");
-	if (!fp) fail("Cannot write file " + str(path));
-	size_t n = std::fwrite(content.data(), 1, content.size(), fp);
-	bool ok = n == content.size();
-	ok = (std::fclose(fp) == 0) && ok;
-	if (!ok) fail("Error while writing file " + str(path));
+	// Atomic: an existing file is replaced only once the new one is complete. Throws SaveError on failure.
+	write_file_atomically(path, content);
 }
 
 std::string today()

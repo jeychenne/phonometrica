@@ -41,6 +41,7 @@
 #include <QClipboard>
 #include <QApplication>
 #include <QFile>
+#include <QSaveFile>
 #include <QToolBar>
 #include <QAction>
 #include <QToolButton>
@@ -96,6 +97,16 @@
 #include <phon/gui/theme/toolbar_kit.hpp>
 
 namespace phonometrica {
+
+// Write an exported text file atomically (QSaveFile), and tell the user if it could not be written.
+static bool saveTextFile(QWidget *parent, const QString &title, const QString &path, const QByteArray &data)
+{
+	QSaveFile file(path);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(data) == data.size() && file.commit())
+		return true;
+	QMessageBox::critical(parent, title, QObject::tr("Could not save \"%1\": %2").arg(path, file.errorString()));
+	return false;
+}
 
 // "Name (unit)", or the name alone when there is no unit.
 static QString withUnit(const QString &name, const QString &unit)
@@ -346,7 +357,16 @@ bool AnalysisView::save()
 		m_analysis->set_path(String(bytes.constData(), bytes.size()), false);
 	}
 
-	m_analysis->save();
+	try
+	{
+		m_analysis->save();
+	}
+	catch (std::exception &e)
+	{
+		if (firstSave)
+			m_analysis->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	if (firstSave)
 	{
@@ -444,9 +464,7 @@ void AnalysisView::setupUi()
 				if (t.isEmpty()) return;
 				QString path = getSaveFileName(this, tr("Save comparison"), tr("Text file (*.txt)"));
 				if (path.isEmpty()) return;
-				QFile file(path);
-				if (file.open(QIODevice::WriteOnly | QIODevice::Text))
-					file.write(t.toUtf8());
+				saveTextFile(this, tr("Save comparison"), path, t.toUtf8());
 			});
 		}
 		connect(save_image, &QAction::triggered, this, [this, report, summary]() {
@@ -1259,9 +1277,7 @@ void AnalysisView::setupUi()
 			if (content.isEmpty()) return;
 			QString path = getSaveFileName(this, title, filter, name);
 			if (path.isEmpty()) return;
-			QFile file(path);
-			if (file.open(QIODevice::WriteOnly | QIODevice::Text))
-				file.write(content.toUtf8());
+			saveTextFile(this, title, path, content.toUtf8());
 		};
 		connect(save_text, &QAction::triggered, this, [this, save]() {
 			save(tr("Save post-hoc results"), tr("Text file (*.txt)"), QStringLiteral("posthoc.txt"), postHocText());
@@ -5852,13 +5868,7 @@ void AnalysisView::onSaveEdaSummary()
 		path += QStringLiteral(".csv");
 
 	QString text = edaSummaryToText(QLatin1Char(','), /*csv_quote=*/true);
-	QFile file(path);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-		file.write(text.toUtf8());
-	} else {
-		QMessageBox::warning(this, tr("Save summary"),
-		                      tr("Could not open file for writing: %1").arg(path));
-	}
+	saveTextFile(this, tr("Save summary"), path, text.toUtf8());
 }
 
 void AnalysisView::onEdaSummaryContextMenu(const QPoint &pos)
@@ -9543,10 +9553,7 @@ void AnalysisView::onSaveSummaryText()
 		tr("Text file (*.txt)"));
 	if (path.isEmpty()) return;
 
-	QFile file(path);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-		file.write(text.toUtf8());
-	}
+	saveTextFile(this, tr("Save summary"), path, text.toUtf8());
 }
 
 void AnalysisView::onSaveSummaryLatex()
@@ -9561,10 +9568,7 @@ void AnalysisView::onSaveSummaryLatex()
 	auto &m = m_analysis->model(m_current_model);
 	QString tex = formatLatex(m);
 
-	QFile file(path);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-		file.write(tex.toUtf8());
-	}
+	saveTextFile(this, tr("Save as LaTeX"), path, tex.toUtf8());
 }
 
 QString AnalysisView::formatLatex(const stats::Model &m) const

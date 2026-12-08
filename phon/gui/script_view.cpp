@@ -251,7 +251,16 @@ bool ScriptView::save()
 
 	auto text = m_editor->text().toUtf8();
 	m_script->set_content(String(text.constData(), text.size()), true);
-	m_script->save();
+	try
+	{
+		m_script->save();
+	}
+	catch (std::exception &e)
+	{
+		if (firstSave)
+			m_script->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	if (firstSave)
 	{

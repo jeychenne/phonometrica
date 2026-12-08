@@ -39,6 +39,7 @@
 #include <phon/application/protocol_apply.hpp>
 #include <phon/runtime.hpp>
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -777,8 +778,8 @@ void ProtocolBuilderDialog::onSave()
 
 	String source = buildSource();
 	try {
-		File out(String(qpath.toUtf8().constData()), File::Write);
-		out.write(source);
+		write_file_atomically(String(qpath.toUtf8().constData()),
+		                      std::string_view(source.data(), size_t(source.size())));
 	}
 	catch (std::exception &e) {
 		QMessageBox::critical(this, tr("Save coding protocol"),

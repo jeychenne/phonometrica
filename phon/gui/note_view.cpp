@@ -237,7 +237,16 @@ bool NoteView::save()
 
 	auto html = m_editor->saveHtml().toUtf8();
 	m_note->set_content(String(html.constData(), html.size()), true);
-	m_note->save();
+	try
+	{
+		m_note->save();
+	}
+	catch (std::exception &e)
+	{
+		if (firstSave)
+			m_note->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	if (firstSave)
 	{

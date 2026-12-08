@@ -23,6 +23,7 @@
 #include <phon/application/bindings.hpp>
 #include <phon/application/project.hpp>
 #include <phon/runtime.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 
 namespace phonometrica {
@@ -428,6 +429,11 @@ void Document::save()
 
 		m_content_modified = false;
 		m_metadata_modified = false;
+	}
+	catch (SaveError &)
+	{
+		// Already names the file and the reason. The document stays modified.
+		throw;
 	}
 	catch (std::exception &e)
 	{

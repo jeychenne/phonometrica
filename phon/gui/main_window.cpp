@@ -1217,12 +1217,23 @@ void MainWindow::onCloseProject()
 			if (!project->has_path())
 			{
 				onSaveProjectAs();
-				if (!project->has_path())
+				// Cancelled, or the save failed (and was reported): keep the project open.
+				if (!project->has_path() || project->modified())
 					return;
 			}
 			else
 			{
-				project->save();
+				try
+				{
+					project->save();
+				}
+				catch (std::exception &e)
+				{
+					QMessageBox::critical(this, tr("Close project"),
+						tr("Could not save the project, so it was not closed:\n%1").arg(QString::fromUtf8(e.what())));
+					updateWindowTitle();
+					return;
+				}
 			}
 		}
 	}
@@ -1262,8 +1273,10 @@ void MainWindow::onSaveProject()
 	}
 	catch (std::exception &e)
 	{
-		QMessageBox::warning(this, tr("Error"),
-			tr("Could not save project: %1").arg(e.what()));
+		QMessageBox::critical(this, tr("Error"),
+			tr("Could not save project: %1").arg(QString::fromUtf8(e.what())));
+		updateWindowTitle();
+		m_file_manager->refresh();
 	}
 }
 
@@ -1295,8 +1308,10 @@ void MainWindow::onSaveProjectAs()
 	}
 	catch (std::exception &e)
 	{
-		QMessageBox::warning(this, tr("Error"),
-			tr("Could not save project: %1").arg(e.what()));
+		QMessageBox::critical(this, tr("Error"),
+			tr("Could not save project: %1").arg(QString::fromUtf8(e.what())));
+		updateWindowTitle();
+		m_file_manager->refresh();
 	}
 }
 
@@ -1743,7 +1758,9 @@ void MainWindow::onCloseAllViews()
 			if (!panel) continue;
 
 			if (dlg.action() == BatchSaveDialog::SaveSelected && checked[k]) {
-				panel->saveAll();
+				// A tab that could not be saved (cancelled, or the error was reported) stays open.
+				if (!panel->saveAll())
+					continue;
 			}
 			else {
 				for (auto *v : panel->views())
@@ -1789,7 +1806,11 @@ bool MainWindow::closeTab(int index)
 		if (answer == QMessageBox::Cancel)
 			return false;
 		if (answer == QMessageBox::Save)
-			panel->saveAll();
+		{
+			// Cancelled, or the save failed (the view reported it): keep the tab open.
+			if (!panel->saveAll())
+				return false;
+		}
 		else
 		{
 			for (auto *v : panel->views())
@@ -2418,15 +2439,29 @@ void MainWindow::closeEvent(QCloseEvent *event)
 		Settings::set_value("recent_views", Variant::make(views));
 	}
 
+	// When an automatic save fails, the user decides whether to quit anyway (and lose those changes) or to stay.
+	auto quitAfterFailedSave = [this](const QString &what) {
+		auto answer = QMessageBox::warning(this, tr("Quit"),
+			what + QStringLiteral("\n\n") + tr("Quit anyway? The unsaved changes will be lost."),
+			QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+		return answer == QMessageBox::Discard;
+	};
+
 	// ── Handle unsaved tabs ──
 	if (autosave)
 	{
-		// Silently save all modified tabs.
+		// Save all modified tabs without asking. A view reports its own save errors.
+		bool saved = true;
 		for (int i = 0; i < m_viewer->count(); i++)
 		{
 			auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
-			if (panel && panel->isModified())
-				panel->saveAll();
+			if (panel && panel->isModified() && !panel->saveAll())
+				saved = false;
+		}
+		if (!saved && !quitAfterFailedSave(tr("Some files could not be saved.")))
+		{
+			event->ignore();
+			return;
 		}
 	}
 	else
@@ -2446,7 +2481,19 @@ void MainWindow::closeEvent(QCloseEvent *event)
 		{
 			if (project->has_path())
 			{
-				project->save();
+				try
+				{
+					project->save();
+				}
+				catch (std::exception &e)
+				{
+					updateWindowTitle();
+					if (!quitAfterFailedSave(tr("Could not save the project:\n%1").arg(QString::fromUtf8(e.what()))))
+					{
+						event->ignore();
+						return;
+					}
+				}
 			}
 			else
 			{
@@ -2575,12 +2622,23 @@ bool MainWindow::promptSaveProject()
 		if (!project->has_path())
 		{
 			onSaveProjectAs();
-			if (!project->has_path())
-				return false; // User cancelled the "save as" dialog.
+			// The user cancelled the "save as" dialog, or the save failed (onSaveProjectAs reported it).
+			if (!project->has_path() || project->modified())
+				return false;
 		}
 		else
 		{
-			project->save();
+			try
+			{
+				project->save();
+			}
+			catch (std::exception &e)
+			{
+				QMessageBox::critical(this, tr("Quit"),
+					tr("Could not save the project:\n%1").arg(QString::fromUtf8(e.what())));
+				updateWindowTitle();
+				return false;
+			}
 		}
 	}
 

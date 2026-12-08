@@ -1042,7 +1042,16 @@ bool ConcordanceView::save()
 	}
 	// Force the modified flag so Document::save() doesn't skip write().
 	m_conc->set_content_modified(true);
-	m_conc->save();
+	try
+	{
+		m_conc->save();
+	}
+	catch (std::exception &e)
+	{
+		if (is_new)
+			m_conc->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	// Register with the project so it appears in the Data tables folder.
 	if (is_new)

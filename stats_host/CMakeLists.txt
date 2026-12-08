@@ -30,6 +30,7 @@ add_executable(phon_stats
     ${CMAKE_SOURCE_DIR}/phon/analysis/export_r.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/predict.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/matrix.cpp
+    ${CMAKE_SOURCE_DIR}/phon/utils/atomic_file.cpp
 )
 
 target_include_directories(phon_stats BEFORE PRIVATE

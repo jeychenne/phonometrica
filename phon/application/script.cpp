@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/runtime.hpp>
 #include <phon/application/script.hpp>
 #include <phon/application/project.hpp>
@@ -40,9 +41,7 @@ void Script::load()
 
 void Script::write()
 {
-	File file(m_path, File::Write, Encoding::Utf8);
-	file.write(m_content);
-	file.close();
+	write_file_atomically(m_path, std::string_view(m_content.data(), size_t(m_content.size())));
 }
 
 const String &Script::content() const

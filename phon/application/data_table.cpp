@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/runtime.hpp>
 #include <phon/regex.hpp>
 #include <phon/application/bindings.hpp>
@@ -285,7 +286,8 @@ std::pair<String, String> DataTable::split_unit(const String &header)
 
 void DataTable::to_csv(const String &path, const String &sep, bool units)
 {
-	File file(path, File::Write);
+	AtomicFile atomic(path);
+	File &file = atomic.file();
 	auto nrow = this->row_count();
 	auto ncol = this->column_count();
 
@@ -305,6 +307,8 @@ void DataTable::to_csv(const String &path, const String &sep, bool units)
 			else file.write(sep);
 		}
 	}
+
+	atomic.commit();
 }
 
 

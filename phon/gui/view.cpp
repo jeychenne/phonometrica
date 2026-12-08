@@ -20,9 +20,17 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <QMessageBox>
 #include <phon/gui/view.hpp>
 
 namespace phonometrica {
+
+bool View::reportSaveError(const std::exception &e)
+{
+	QMessageBox::critical(this, tr("Save error"),
+		tr("The file could not be saved. Your changes are still in the editor.\n\n%1").arg(QString::fromUtf8(e.what())));
+	return false;
+}
 
 void View::undo()
 {

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <complex>
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/runtime.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/spectrum.hpp>
@@ -398,7 +399,8 @@ intptr_t Spectrum::next_power_of_two(intptr_t n)
 
 void Spectrum::write()
 {
-	File file(m_path, File::Write, Encoding::Utf8);
+	AtomicFile atomic(m_path);
+	File &file = atomic.file();
 
 	file.write_line("[header]");
 	file.write_line(String::format("sound_path = %s", m_sound_path.data()));
@@ -434,7 +436,7 @@ void Spectrum::write()
 		}
 	}
 
-	file.close();
+	atomic.commit();
 }
 
 void Spectrum::load()

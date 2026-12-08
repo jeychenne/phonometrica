@@ -22,6 +22,7 @@
 #include <phon/error.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/praat.hpp>
+#include <phon/utils/atomic_file.hpp>
 
 namespace phonometrica {
 
@@ -357,7 +358,9 @@ void read_textgrid(const String &path, Array<Layer> &layers)
 
 void write_textgrid(const String &path, const Array<Layer> &layers)
 {
-    File outfile(path, File::Write, Encoding::Utf8);
+    // Written to a temporary file and renamed over `path` once complete (see atomic_file.hpp).
+    AtomicFile atomic(path);
+    File &outfile = atomic.file();
 
     // Determine global time range from all layers.
     double start_time = 0, end_time = 0;
@@ -429,6 +432,8 @@ void write_textgrid(const String &path, const Array<Layer> &layers)
             }
         }
     }
+
+    atomic.commit();
 }
 
 void layers_to_xml(xml_node graph_node, const Array<Layer> &layers)

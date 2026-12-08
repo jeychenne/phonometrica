@@ -163,6 +163,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 # alloc.cpp and file_system.cpp are gone with the old engine (A6): their functionality
 # now comes from the new engine (base/alloc, base/file_system).
 set(UTILS_SOURCES
+        phon/utils/atomic_file.cpp
         phon/utils/helpers.cpp
         phon/utils/matrix.cpp
         phon/utils/os.cpp
@@ -817,6 +818,12 @@ if(WITH_APPLICATION)
     add_executable(test_elan tools/test_elan.cpp)
     target_link_libraries(test_elan PRIVATE phon-app phon_engine)
     add_test(NAME elan COMMAND test_elan)
+
+    # Headless test of atomic saves: documents, exports and settings are written to a temporary file and renamed over
+    # the original, and every failure is reported (see tools/test_atomic_save.cpp).
+    add_executable(test_atomic_save tools/test_atomic_save.cpp)
+    target_link_libraries(test_atomic_save PRIVATE phon-app phon_engine)
+    add_test(NAME atomic_save COMMAND test_atomic_save)
 
     # Headless test of the relinking of missing files (see tools/test_relink.cpp).
     add_executable(test_relink tools/test_relink.cpp)

@@ -129,7 +129,16 @@ bool AnnotationView::save()
 		m_annot->set_path(path, true);
 	}
 
-	m_annot->save();
+	try
+	{
+		m_annot->save();
+	}
+	catch (std::exception &e)
+	{
+		if (firstSave)
+			m_annot->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	if (firstSave)
 	{

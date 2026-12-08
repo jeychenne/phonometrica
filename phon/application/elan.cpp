@@ -659,8 +659,7 @@ void write_eaf(const String &path, const Array<Layer> &layers, const String &med
 		node.append_attribute("STEREOTYPE") = c.second;
 	}
 
-	if (!doc.save_file(toPath(path).c_str(), "\t", format_default, encoding_utf8))
-		throw error("Cannot write ELAN file %", path);
+	write_xml(doc, path, "\t", format_default, encoding_utf8);
 }
 
 } // namespace phonometrica

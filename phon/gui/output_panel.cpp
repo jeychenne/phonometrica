@@ -28,6 +28,7 @@
 #include <QTabWidget>
 #include <phon/gui/file_dialog.hpp>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QMessageBox>
 #include <phon/gui/output_panel.hpp>
@@ -132,16 +133,13 @@ void OutputPanel::onSaveToFile()
 	if (path.isEmpty())
 		return;
 
-	QFile file(path);
-	if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+	QSaveFile file(path);
+	auto data = m_text->toPlainText().toUtf8();
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(data) != data.size() || !file.commit())
 	{
 		QMessageBox::warning(this, tr("Error"),
 			tr("Could not write to file: %1").arg(file.errorString()));
-		return;
 	}
-
-	QTextStream out(&file);
-	out << m_text->toPlainText();
 }
 
 void showInToolsPanel(QWidget *page)

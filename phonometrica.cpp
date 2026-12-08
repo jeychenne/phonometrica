@@ -33,6 +33,7 @@
 #include <QFileInfo>
 #include <QApplication>
 #include <QIcon>
+#include <QMessageBox>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/preferences_dialog.hpp>
@@ -166,7 +167,19 @@ static void initialize(Runtime &rt, const String &program_path)
 static void finalize(Runtime &)
 {
 #ifdef PHON_GUI
-	Settings::write();
+	try
+	{
+		Settings::write();
+	}
+	catch (std::exception &e)
+	{
+		// The window is gone, but the application object is still alive: tell the user that their preferences
+		// were not saved (the previous settings file is left untouched).
+		std::cerr << "Could not save the settings: " << e.what() << std::endl;
+		if (!std::getenv("PHON_GUI_SMOKE"))
+			QMessageBox::warning(nullptr, QObject::tr("Settings not saved"),
+				QObject::tr("Your preferences could not be saved:\n%1").arg(QString::fromUtf8(e.what())));
+	}
 #endif
 }
 

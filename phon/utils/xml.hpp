@@ -24,6 +24,7 @@
 
 #include <phon/third_party/pugixml/pugixml.hpp>
 #include <phon/error.hpp>
+#include <phon/utils/atomic_file.hpp>
 
 namespace phonometrica {
 
@@ -63,15 +64,16 @@ xml_node read_xml(xml_document &doc, const String &path)
 }
 
 
+// Save an XML document atomically (see atomic_file.hpp): the file is replaced only once the whole document has been
+// written and flushed. Throws SaveError, naming the file and the reason, if it cannot be saved.
 static inline
-void write_xml(const xml_document &doc, const String &path)
+void write_xml(const xml_document &doc, const String &path, const char *indent = "\t",
+               unsigned int flags = format_default, xml_encoding encoding = encoding_auto)
 {
-#if PHON_WINDOWS
-	auto wpath = path.to_wide();
-	doc.save_file(wpath.data());
-#else
-	doc.save_file(path.data());
-#endif
+	AtomicFile file(path);
+	xml_writer_file writer(file.handle());
+	doc.save(writer, indent, flags, encoding);
+	file.commit();
 }
 
 } // namespace phonometrica

@@ -413,7 +413,16 @@ bool DatasetView::save()
 	}
 
 	m_ds->set_content_modified(true);
-	m_ds->save();
+	try
+	{
+		m_ds->save();
+	}
+	catch (std::exception &e)
+	{
+		if (is_new)
+			m_ds->set_path(String(), false);
+		return reportSaveError(e);
+	}
 
 	if (is_new)
 	{

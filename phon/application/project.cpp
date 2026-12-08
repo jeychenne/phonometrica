@@ -131,21 +131,49 @@ void Project::set_path(String value)
 
 void Project::save(String path)
 {
-    set_path(std::move(path));
-    save();
+	// If the project cannot be saved under its new name, it keeps the old one.
+	String old_path = m_path;
+	set_path(std::move(path));
+	try
+	{
+		save();
+	}
+	catch (...)
+	{
+		if (old_path.empty())
+		{
+			m_path = String();
+			m_directory = String();
+		}
+		else
+		{
+			set_path(std::move(old_path));
+		}
+		throw;
+	}
 }
 
 void Project::save()
 {
 	start_activity();
-	// Save content before writing the project, because write() will reset modifications on all VFiles.
-	m_corpus->save_content();
-	m_scripts->save_content();
-	m_data->save_content();
-	m_queries->save_content();
-	m_notes->save_content();
+	try
+	{
+		// Save content before writing the project, because write() will reset modifications on all VFiles.
+		m_corpus->save_content();
+		m_scripts->save_content();
+		m_data->save_content();
+		m_queries->save_content();
+		m_notes->save_content();
 
-	write();
+		write();
+	}
+	catch (...)
+	{
+		// The project stays modified: the error is reported by the caller.
+		notify_update();
+		stop_activity();
+		throw;
+	}
 
 	m_modified = false;
 
@@ -821,8 +849,6 @@ void Project::write_corpus(xml_node root)
 	for (auto &file : *m_corpus) {
 		file->to_xml(root);
 	}
-
-	m_corpus->discard_changes();
 }
 
 void Project::write_metadata(xml_node root)
@@ -840,7 +866,6 @@ void Project::write_metadata(xml_node root)
 	micro_attr.set_value((int)PHON_VERSION_MICRO);
 
 	m_changelog.to_xml(root);
-	m_changelog.reset_modifications();
 
 	// Files that were moved and found again: other files (concordances, analyses) may refer to their old path.
 	if (!m_relinked.empty())
@@ -863,8 +888,6 @@ void Project::write_bookmarks(xml_node root)
 	for (auto &file : *m_bookmarks) {
 		file->to_xml(root);
 	}
-
-	m_bookmarks->discard_changes();
 }
 
 void Project::write_scripts(xml_node root)
@@ -872,8 +895,6 @@ void Project::write_scripts(xml_node root)
 	for (auto &file : *m_scripts) {
 		file->to_xml(root);
 	}
-
-	m_scripts->discard_changes();
 }
 
 void Project::write_data(xml_node root)
@@ -881,8 +902,6 @@ void Project::write_data(xml_node root)
 	for (auto &file : *m_data) {
 		file->to_xml(root);
 	}
-
-	m_scripts->discard_changes();
 }
 
 void Project::write_analyses(xml_node root)
@@ -890,8 +909,6 @@ void Project::write_analyses(xml_node root)
 	for (auto &file : *m_analyses) {
 		file->to_xml(root);
 	}
-
-	m_analyses->discard_changes();
 }
 
 void Project::write_queries(xml_node root)
@@ -899,8 +916,6 @@ void Project::write_queries(xml_node root)
 	for (auto &file : *m_queries) {
 		file->to_xml(root);
 	}
-
-	m_queries->discard_changes();
 }
 
 void Project::write_notes(xml_node root)
@@ -908,8 +923,6 @@ void Project::write_notes(xml_node root)
 	for (auto &file : *m_notes) {
 		file->to_xml(root);
 	}
-
-	m_notes->discard_changes();
 }
 
 void Project::write()
@@ -947,7 +960,18 @@ void Project::write()
 	auto notes_node = root.append_child("Notes");
 	write_notes(notes_node);
 
+	// Saved atomically: if this throws, the previous project file is intact and nothing below runs, so the
+	// project and its folders stay marked as modified.
 	write_xml(doc, m_path);
+
+	m_changelog.reset_modifications();
+	m_corpus->discard_changes();
+	m_queries->discard_changes();
+	m_scripts->discard_changes();
+	m_data->discard_changes();
+	m_analyses->discard_changes();
+	m_bookmarks->discard_changes();
+	m_notes->discard_changes();
 }
 
 bool Project::add_file(String path, const Handle<Directory> &parent, FileType type, bool importing)

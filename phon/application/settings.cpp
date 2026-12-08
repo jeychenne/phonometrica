@@ -31,6 +31,7 @@
 #include <phon/error.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/file.hpp>
+#include <phon/utils/atomic_file.hpp>
 
 namespace phonometrica {
 
@@ -440,7 +441,13 @@ void Settings::read()
 
 void Settings::write()
 {
-	run_script((*runtime), write_settings);
+	// write_settings.phon returns the settings as JSON text; the file is written here, atomically, so that a crash
+	// or a full disk while quitting cannot leave a truncated settings file (which would reset every preference).
+	auto json = run_script((*runtime), write_settings).to<String>();
+	std::string content = "# This file was generated automatically.\n"
+	                      "# Do not edit it unless you know what you are doing.\n";
+	content.append(json.data(), size_t(json.size()));
+	write_file_atomically(config_path(), content);
 }
 
 String Settings::get_documentation_page(String page)
