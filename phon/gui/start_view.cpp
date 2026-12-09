@@ -209,6 +209,18 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 	addAction(QStringLiteral(":/icons/circle-help.svg"), tr("Documentation"),
 	          tr("The user manual and the scripting reference"), QString(), &StartView::documentationRequested);
 
+	// ── Tip, just below the Start card and centred on it ───────────
+	// It belongs to the Start column, so that a long list of recent projects doesn't push it down. The column holds the
+	// heading, the card and a stretch: the tip goes before the stretch.
+	auto *tip = new QLabel(tr("Tip: press %1 to find any command or file of the project.").arg(shortcutText(QStringLiteral("Ctrl+K"))),
+	                       container);
+	tip->setWordWrap(true);
+	tip->setAlignment(Qt::AlignHCenter);
+	tip->setContentsMargins(0, 6, 0, 0); // 12 px below the card with the column's spacing
+	Theme::setTone(tip, TextTone::Hint);
+	auto *start_column = static_cast<QVBoxLayout *>(m_columns->itemAt(0)->layout());
+	start_column->insertWidget(2, tip);
+
 	auto *recent = makeColumn(m_columns, tr("Recent projects"), container);
 	m_recent_layout = new QVBoxLayout;
 	m_recent_layout->setContentsMargins(0, 0, 0, 0);
@@ -225,13 +237,6 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 	Theme::setTone(empty_hint, TextTone::Hint);
 	empty->addWidget(empty_hint);
 	recent->addWidget(m_no_recent);
-
-	// ── Tip ────────────────────────────────────────────────────────
-	auto *tip = new QLabel(tr("Tip: press %1 to find any command or file of the project.").arg(shortcutText(QStringLiteral("Ctrl+K"))),
-	                       container);
-	tip->setWordWrap(true);
-	Theme::setTone(tip, TextTone::Hint);
-	layout->addWidget(tip);
 
 	refreshRecentProjects();
 
