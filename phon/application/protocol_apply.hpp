@@ -26,6 +26,7 @@
 
 #include <phon/array.hpp>
 #include <phon/string.hpp>
+#include <phon/application/annotation_data.hpp>
 #include <phon/application/protocol.hpp>
 
 namespace phonometrica {
@@ -75,6 +76,48 @@ struct ProtocolApplyResult final
 ProtocolApplyResult apply_protocol(const Array<String> &source,
                                    const Protocol &protocol,
                                    bool translate = true);
+
+// The regex a whole label must match to follow the protocol, when the protocol is used as a controlled vocabulary:
+//     ^(?:(?:F1)(?:sep)(?:F2)...(?:FN))$
+// where F_j is the alternation of the `match` patterns of the values that field j lists, or the field's match_all if
+// it lists no value, and (?:sep) is the escaped separator (elided when it is empty). It is compiled caseless unless
+// the protocol is case-sensitive.
+//
+// This is stricter than the composite pattern apply_protocol() splits a row with, which only uses match_all: a
+// match_all is often looser than the values (for instance "." for a field whose values are T, V and D), and a label
+// with a value that the field does not list is precisely what a validation must find.
+String protocol_pattern(const Protocol &protocol);
+
+// The opposite: a regex that matches, as a whole, any label that does not follow the protocol, and nothing else. Empty
+// labels and labels made of white space only are not matched: they are not coded, so they have nothing to follow.
+// Used as the pattern of a text query, it finds the labels to fix (see validate_layer).
+String protocol_mismatch_pattern(const Protocol &protocol);
+
+// A label that does not follow a protocol.
+struct ProtocolMismatch final
+{
+	intptr_t event; // 0-based index of the event in its layer
+	double start, end;
+	String text;
+};
+
+struct ProtocolValidation final
+{
+	// Number of labels that were checked: empty labels (and those made of white space only) are skipped.
+	intptr_t checked = 0;
+
+	// The checked labels that do not follow the protocol, in the order of the layer.
+	Array<ProtocolMismatch> mismatches;
+
+	bool valid() const { return mismatches.empty(); }
+};
+
+// Check the labels of a layer against a coding protocol, the way a controlled vocabulary is checked: every label
+// that is not empty must match protocol_pattern() as a whole, that is, be made of one listed value per field (or of
+// what the match_all of a field without values accepts).
+//
+// Throws std::runtime_error if the protocol's pattern does not compile.
+ProtocolValidation validate_layer(const Array<Event> &events, const Protocol &protocol);
 
 } // namespace phonometrica
 

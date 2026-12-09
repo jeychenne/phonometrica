@@ -166,18 +166,18 @@ void ProtocolBuilderDialog::setupUi()
 	left_layout->addWidget(m_field_list, 1);
 
 	auto *field_buttons = new QHBoxLayout;
-	m_field_add_btn = new QPushButton(tr("+"));
-	m_field_add_btn->setToolTip(tr("Add a new field"));
-	m_field_add_btn->setMaximumWidth(32);
-	m_field_remove_btn = new QPushButton(tr("−"));
-	m_field_remove_btn->setToolTip(tr("Remove the selected field"));
-	m_field_remove_btn->setMaximumWidth(32);
-	m_field_up_btn = new QPushButton(tr("↑"));
-	m_field_up_btn->setToolTip(tr("Move the selected field up"));
-	m_field_up_btn->setMaximumWidth(32);
-	m_field_down_btn = new QPushButton(tr("↓"));
-	m_field_down_btn->setToolTip(tr("Move the selected field down"));
-	m_field_down_btn->setMaximumWidth(32);
+	// Icon-only buttons of a fixed size: a button with a text gets the usual padding, which leaves no room for a
+	// glyph in a button this small.
+	auto makeFieldButton = [](const char *icon, const QString &tip) {
+		auto *button = new QPushButton(Theme::icon(QString::fromLatin1(icon)), QString());
+		button->setFixedSize(28, 28);
+		button->setToolTip(tip);
+		return button;
+	};
+	m_field_add_btn = makeFieldButton(":/icons/plus.svg", tr("Add a new field"));
+	m_field_remove_btn = makeFieldButton(":/icons/trash-2.svg", tr("Remove the selected field"));
+	m_field_up_btn = makeFieldButton(":/icons/arrow-up.svg", tr("Move the selected field up"));
+	m_field_down_btn = makeFieldButton(":/icons/arrow-down.svg", tr("Move the selected field down"));
 	field_buttons->addWidget(m_field_add_btn);
 	field_buttons->addWidget(m_field_remove_btn);
 	field_buttons->addWidget(m_field_up_btn);

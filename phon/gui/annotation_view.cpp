@@ -26,6 +26,8 @@
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/tag_dialog.hpp>
+#include <phon/gui/validate_layer_dialog.hpp>
+#include <phon/application/protocol_apply.hpp>
 #include <phon/gui/tagging_worker.hpp>
 #include <phon/gui/alignment_worker.hpp>
 #include <QApplication>
@@ -281,6 +283,8 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Tag parts of speech..."), this, &AnnotationView::onTagLayer);
 	layer_menu->addAction(tr("Phonetize transcription..."), this, &AnnotationView::onPhonetizeLayer);
 	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
+	layer_menu->addSeparator();
+	layer_menu->addAction(tr("Validate labels with a coding protocol..."), this, &AnnotationView::onValidateLayer);
 
 	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
@@ -708,6 +712,67 @@ void AnnotationView::onTagLayer()
 		QMessageBox::critical(this, title, job.error);
 }
 
+void AnnotationView::onValidateLayer()
+{
+	// The focused layer if there is one: the dialog lets the user pick another.
+	validateLayer(std::max<intptr_t>(0, focusedLayerIndex()));
+}
+
+void AnnotationView::validateLayer(intptr_t index)
+{
+	const QString title = tr("Validate labels");
+	if (m_annot->layer_count() == 0)
+	{
+		QMessageBox::information(this, title, tr("This annotation has no layer."));
+		return;
+	}
+
+	ValidateLayerDialog dlg(this, m_annot, index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	// The user asked for a concordance of the labels that do not follow the protocol: a text query on this layer of
+	// this annotation, with the pattern that matches those labels as a whole. It is an ordinary query, which can be
+	// run again later (Edit last query) to see what is left to fix.
+	auto protocol = dlg.protocol();
+	intptr_t layer = dlg.layer();
+	if (!protocol || layer < 0)
+		return;
+
+	auto layer_name = m_annot->layers()[layer].label;
+	auto name = layer_name.empty() ? tr("Invalid labels in layer %1").arg(layer + 1)
+	                               : tr("Invalid labels in %1").arg(QString::fromUtf8(layer_name.data(), (int) layer_name.size()));
+
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	try
+	{
+		auto query = Handle<Query>::make(nullptr, String());
+		query->set_label(String(name.toUtf8().constData()), false);
+
+		Array<Handle<Annotation>> selection;
+		selection.append(m_annot);
+		query->set_selection(std::move(selection));
+		query->set_context(Query::Context::Labels);
+		query->set_reference_constraint(1);
+
+		Constraint constraint;
+		constraint.op = Constraint::Operator::Matches;
+		constraint.case_sensitive = protocol->case_sensitive();
+		constraint.layer_index = int(layer + 1); // the user-facing number of the layer
+		constraint.target = protocol_mismatch_pattern(*protocol);
+		query->add_constraint(std::move(constraint), false);
+
+		auto concordance = query->execute();
+		QApplication::restoreOverrideCursor();
+		emit concordanceBuilt(query, concordance);
+	}
+	catch (std::exception &e)
+	{
+		QApplication::restoreOverrideCursor();
+		QMessageBox::critical(this, title, QString::fromUtf8(e.what()));
+	}
+}
+
 void AnnotationView::onAlignLayer()
 {
 	showAlignDialog(focusedLayerIndex());
@@ -913,6 +978,9 @@ void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
 	});
 	menu.addAction(tr("Clear labels"), this, [this, target] {
 		if (target) clearLayerLabels(target->layerIndex());
+	});
+	menu.addAction(tr("Validate labels..."), this, [this, target] {
+		if (target) validateLayer(target->layerIndex());
 	});
 	menu.addSeparator();
 

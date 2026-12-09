@@ -416,6 +416,7 @@ if(WITH_GUI)
         icons/play.svg
         icons/pause.svg
         icons/square.svg
+        icons/arrow-down.svg
         icons/arrow-left.svg
         icons/arrow-right.svg
         icons/zoom-in.svg
@@ -432,6 +433,7 @@ if(WITH_GUI)
         icons/binary.svg
         icons/arrow-left-to-line.svg
         icons/arrow-right-to-line.svg
+        icons/arrow-up.svg
         icons/hash.svg
         icons/strikethrough.svg
         icons/code.svg
@@ -914,6 +916,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_protocol_query PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME protocol_query COMMAND test_protocol_query)
         set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Validation of a layer against a coding protocol: the check, the dialog and the concordance of the labels that do
+    # not follow the protocol (see tools/test_validate_layer.cpp).
+    if(WITH_GUI)
+        add_executable(test_validate_layer tools/test_validate_layer.cpp)
+        target_link_libraries(test_validate_layer PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME validate_layer COMMAND test_validate_layer)
+        set_tests_properties(validate_layer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a

@@ -30,6 +30,7 @@
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/search_bar.hpp>
 #include <phon/application/annotation.hpp>
+#include <phon/application/conc/query.hpp>
 
 namespace phonometrica {
 
@@ -93,6 +94,10 @@ signals:
 	// Emitted when the selected event changes or its text is edited.
 	void eventSelectionChanged();
 
+	// Emitted when the view has run a query of its own (the labels of a layer that do not follow a coding protocol,
+	// see validateLayer): the receiver should show the concordance.
+	void concordanceBuilt(const Handle<Query> &query, const Handle<Concordance> &concordance);
+
 	// Emitted by saveAs() once the new annotation is written. The receiver should show `copy` in place of this view
 	// (asynchronously: this view is still running saveAs()).
 	void savedAs(const Handle<Annotation> &copy);
@@ -128,6 +133,10 @@ public:
 	// name and duplicating for the position of the copy; renaming, duplicating, clearing (which empties the
 	// labels and keeps the events) and removing can be undone.
 	void renameLayer(intptr_t index);
+
+	// Check the labels of a layer (0-based) against a coding protocol, in a dialog where the user picks the protocol,
+	// and build a concordance of the labels that do not follow it if the user asks for one (concordanceBuilt).
+	void validateLayer(intptr_t index);
 	void duplicateLayerWithPrompt(intptr_t index);
 	void clearLayerLabels(intptr_t index);
 	void removeLayerWithUndo(intptr_t index);
@@ -202,6 +211,7 @@ private slots:
 	void onAlignLayer();
 	void onPhonetizeLayer();
 	void onTagLayer();
+	void onValidateLayer();
 	void onShowHideLayers();
 
 	// Anchor mode toggles.

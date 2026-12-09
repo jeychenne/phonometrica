@@ -299,6 +299,11 @@ If some rows do not match the protocol, or contain field values that aren't defi
 will display a warning summarising how many rows are affected. Non-matching rows are left blank across all new
 columns; rows with undefined field values keep the raw code in the affected columns.
 
+.. note::
+
+    A coding protocol can also be used upstream, as a controlled vocabulary, to check the labels of an annotation
+    layer and find those that are not valid codes before you query them: see :ref:`validate-labels`.
+
 
 Building a coding protocol
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

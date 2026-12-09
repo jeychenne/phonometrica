@@ -143,6 +143,30 @@ when there are many layers. ``Show only this layer`` hides all the other layers.
 ``Show all layers`` in the same menu, or ``Select visible layers``, to show them again. Renaming, duplicating, clearing, moving and removing a layer can be undone.
 
 
+.. _validate-labels:
+
+Validating labels with a coding protocol
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When the labels of a layer follow a coding scheme, a :ref:`coding protocol <applying-coding-protocols>` can be used as a controlled vocabulary,
+to find the labels that were mistyped. Choose ``Validate labels...`` in the menu of the layer, or ``Validate labels with a coding protocol...``
+in the layer menu |layer| of the toolbar. In the dialog, choose the layer to check and the protocol: the list offers the protocols of the
+installed plugins, and ``Browse...`` lets you use any protocol file (see :ref:`page-plugins` for the format, and
+:ref:`applying-coding-protocols` to build one without writing it by hand). The protocol you used last is selected the next time.
+
+Every label that is not empty must follow the protocol **as a whole**: the label must be made of one value for each field of the protocol,
+in order, with the protocol's separator between them and nothing else before or after. The values of a field are those it lists; a field
+that lists no value accepts whatever its ``match_all`` pattern matches. For instance, with a protocol made of a letter, a digit from 0 to 2
+and a digit from 1 to 3, ``e12`` follows the protocol, but ``e15``, ``e1`` and ``e12?`` do not; and a field whose values are ``T``, ``V``
+and ``D`` rejects ``X``, even if its ``match_all`` is as loose as ``.``. Letter case is ignored unless the protocol is case-sensitive. Empty events, and labels that only contain spaces, are not
+checked. The layer that the protocol names for its queries is not used: the layer you choose is the one that is checked.
+
+The dialog says how many labels were checked and lists those that do not follow the protocol, with their times (the first 1000 if there are
+more). ``Build concordance`` opens them all in a :ref:`concordance <concordance-view>`, where ``Open in annotation`` takes you to each event
+to fix its label. The concordance is the result of an ordinary text query on that layer, so you can run it again with
+``Analysis > Edit last query...`` to see what is left to fix.
+
+
 Saving annotations
 ~~~~~~~~~~~~~~~~~~
 

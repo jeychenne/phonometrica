@@ -80,6 +80,70 @@ static String build_composite_pattern(const Protocol &protocol)
 	return pattern;
 }
 
+// What a label must be made of to follow the protocol, without anchors: for each field, in order, one of the values
+// the field lists, or what its match_all accepts if it lists none, with the escaped separator in between:
+//     (?:(?:V11)|(?:V12)|...)(?:escaped_sep)(?:P2)...
+// Nothing is captured by this pattern itself, so a value may use capturing groups.
+static String build_vocabulary_pattern(const Protocol &protocol)
+{
+	const auto &fields = protocol.fields();
+	const String sep = protocol.separator();
+	String escaped_sep;
+	if (!sep.empty()) {
+		escaped_sep = regex_escape(sep);
+	}
+
+	String pattern;
+	for (intptr_t i = 0; i < fields.size(); i++)
+	{
+		const auto &field = fields[i];
+		if (i > 0 && !sep.empty())
+		{
+			pattern.append("(?:");
+			pattern.append(escaped_sep);
+			pattern.append(")");
+		}
+		pattern.append("(?:");
+		if (field.values.empty())
+		{
+			pattern.append(field.match_all);
+		}
+		else
+		{
+			for (intptr_t v = 0; v < field.values.size(); v++)
+			{
+				if (v > 0) {
+					pattern.append("|");
+				}
+				pattern.append("(?:");
+				pattern.append(field.values[v].match);
+				pattern.append(")");
+			}
+		}
+		pattern.append(")");
+	}
+	return pattern;
+}
+
+String protocol_pattern(const Protocol &protocol)
+{
+	String pattern("^(?:");
+	pattern.append(build_vocabulary_pattern(protocol));
+	pattern.append(")$");
+	return pattern;
+}
+
+String protocol_mismatch_pattern(const Protocol &protocol)
+{
+	// From the start of the label: not white space only, not a label that follows the protocol, and then the whole
+	// label ([\s\S] rather than a dot, which stops at a line break; a flag that changes the dot would also change what
+	// the protocol's own patterns match).
+	String pattern("^(?!\\s*$)(?!(?:");
+	pattern.append(build_vocabulary_pattern(protocol));
+	pattern.append(")$)[\\s\\S]+");
+	return pattern;
+}
+
 // Match the raw captured value against each SearchValue in the field, in order, and return the
 // first matching value's human-readable label. If no value pattern matches (i.e. the field's
 // match_all is intentionally more permissive than the enumerated values), the raw capture is
@@ -179,6 +243,41 @@ ProtocolApplyResult apply_protocol(const Array<String> &source,
 				result.columns[j].append(String());
 			}
 			result.failed_rows.append(i);
+		}
+	}
+
+	return result;
+}
+
+// Empty, or white space only.
+static bool is_blank(const String &text)
+{
+	for (auto it = text.begin(); it != text.end(); ++it)
+	{
+		char c = *it;
+		if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v') {
+			return false;
+		}
+	}
+	return true;
+}
+
+ProtocolValidation validate_layer(const Array<Event> &events, const Protocol &protocol)
+{
+	ProtocolValidation result;
+	const int flags = protocol.case_sensitive() ? Regex::None : Regex::Caseless;
+	Regex regex(protocol_pattern(protocol), flags);
+
+	for (intptr_t i = 0; i < events.size(); i++)
+	{
+		const auto &event = events[i];
+		if (is_blank(event.text)) {
+			continue;
+		}
+		result.checked++;
+
+		if (!regex.match(event.text)) {
+			result.mismatches.append({i, event.start, event.end, event.text});
 		}
 	}
 

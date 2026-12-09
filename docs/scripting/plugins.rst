@@ -183,6 +183,13 @@ If you have devised a coding scheme for your data, Phonometrica lets you define 
 coding scheme which offers a user-friendly interface for querying your data; it tells Phonometrica what to look for and how to present the
 information to the user in the query editor. Phonometrica will automatically load all valid coding protocols in your plugin's submenu.
 
+A coding protocol is used in three places:
+
+- to **query** coded labels: each protocol of a plugin has its own query editor, described in this section;
+- to **split** the codes of a concordance column into one column per field (see :ref:`applying-coding-protocols`);
+- to **validate** the labels of an annotation layer, as a controlled vocabulary: every label of the layer must be a valid code, and those
+  that are not are listed so that you can fix them (see :ref:`validate-labels`).
+
 A coding protocol defines a number of **fields** which can take on a number of values. The user is presented with a number of checkboxes for each
 field, and Phonometrica converts the query to the corresponding regular expression, as defined by the coding protocol. Like the description
 file, a coding protocol is a script whose last expression evaluates to a table: every file in the plugin's ``Protocols`` sub-directory is run
@@ -280,6 +287,12 @@ user doesn't check any value for a field, this attribute will be used to retriev
 of values. Each of them contains (at least) a ``match`` attribute, which is a string corresponding to the value, and a ``text`` attribute which
 is the label that will be displayed in the user interface for the corresponding value, along with a check box. Note that leaving all values unchecked
 has the same effect as checking them all.
+
+The values also define what a valid code is when the protocol is used to :ref:`validate the labels of a layer <validate-labels>`: a label
+is valid if it is made of one of the listed values for each field, in the order of the fields, with the separator between them. The
+``match_all`` attribute is not used for a field that lists values, so that it can stay as loose as ``.`` without letting unlisted values
+through; it defines the valid values of a field only if the field lists none (``"values": []``). It is therefore worth listing every
+value that annotators are allowed to use.
 
 .. warning::
 
