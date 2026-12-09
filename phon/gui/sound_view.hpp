@@ -187,6 +187,7 @@ private slots:
 	void onToggleIntensity(bool checked);
 	void onToggleFormants(bool checked);
 	void onTogglePitch(bool checked);
+	void onPitchPlacementChanged(QAction *action);
 	void onToggleGlottalPulses(bool checked);
 	void onVoiceReport();
 	void onExportFigure();
@@ -233,6 +234,9 @@ private:
 	void createIntensityTracks(QVBoxLayout *layout);
 	QFrame *createSeparator();
 	void updatePlotVisibility();
+	// The pitch is drawn over the spectrogram (and not in its own track): it is shown, placed there, and there is a
+	// spectrogram to draw it on.
+	bool pitchOverSpectrogram() const { return m_show_pitch && m_pitch_overlay && m_show_spectrogram; }
 	void updateTopPlot();
 	void updateStatusText();
 	void startPlayback(QAction *source, double from, double to);
@@ -278,6 +282,9 @@ private:
 	bool m_show_waveform = true;
 	bool m_show_spectrogram = false;
 	bool m_show_pitch = false;
+	// Where the pitch is drawn when it is shown: over the spectrogram, or (false) in a track of its own. See
+	// pitchOverSpectrogram().
+	bool m_pitch_overlay = false;
 	bool m_show_intensity = false;
 	bool m_show_formants = false;
 	bool m_show_glottal_pulses = false;
@@ -313,8 +320,13 @@ private:
 	// Intensity menu: show toggle.
 	QAction *m_show_intensity_action = nullptr;
 
-	// Pitch menu: show toggle.
+	// Pitch menu: show toggle, and where the pitch is drawn (track or spectrogram).
 	QAction *m_show_pitch_action = nullptr;
+	QAction *m_pitch_track_action = nullptr;
+	QAction *m_pitch_overlay_action = nullptr;
+
+	// Mouse tracking: toolbar toggle.
+	QAction *m_track_mouse_action = nullptr;
 
 	// Formant menu: show toggle.
 	QAction *m_show_formants_action = nullptr;

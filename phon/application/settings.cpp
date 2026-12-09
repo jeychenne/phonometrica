@@ -824,6 +824,7 @@ void Settings::reset_sound_plots()
 	table.set(str_key("spectrogram"), Variant::make(true));
 	table.set(str_key("formants"), Variant::make(true));
 	table.set(str_key("pitch"), Variant::make(true));
+	table.set(str_key("pitch_overlay"), Variant::make(false));
 	table.set(str_key("intensity"), Variant::make(true));
 
 	Settings::set_value("sound_plots", Variant::make(table));

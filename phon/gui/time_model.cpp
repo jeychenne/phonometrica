@@ -166,7 +166,15 @@ void TimeModel::clearSelection()
 
 void TimeModel::setCursor(double time)
 {
+	setCursor(time, nullptr, 0, QString());
+}
+
+void TimeModel::setCursor(double time, const QObject *lane, double y, const QString &value)
+{
 	m_cursor = std::clamp(time, 0.0, m_duration);
+	m_cursor_lane = lane;
+	m_cursor_y = y;
+	m_cursor_value = value;
 	emit cursorChanged(m_cursor);
 }
 
@@ -176,6 +184,9 @@ void TimeModel::clearCursor()
 		return;
 
 	m_cursor = -1;
+	m_cursor_lane = nullptr;
+	m_cursor_y = 0;
+	m_cursor_value.clear();
 	emit cursorCleared();
 }
 

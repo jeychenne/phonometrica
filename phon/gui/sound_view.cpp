@@ -216,6 +216,12 @@ void SoundView::initialize()
 		m_show_pitch = false;
 	}
 	try {
+		m_pitch_overlay = Settings::get_boolean("sound_plots", "pitch_overlay");
+	}
+	catch (...) {
+		m_pitch_overlay = false;
+	}
+	try {
 		m_show_formants = Settings::get_boolean("sound_plots", "formants");
 	}
 	catch (...) {
@@ -248,10 +254,22 @@ void SoundView::initialize()
 		m_show_intensity_action->setChecked(m_show_intensity);
 	if (m_show_pitch_action)
 		m_show_pitch_action->setChecked(m_show_pitch);
+	if (m_pitch_overlay_action && m_pitch_overlay)
+		m_pitch_overlay_action->setChecked(true);
 	if (m_show_formants_action)
 		m_show_formants_action->setChecked(m_show_formants);
 	if (m_show_glottal_pulses_action)
 		m_show_glottal_pulses_action->setChecked(m_show_glottal_pulses);
+
+	// Mouse tracking is on unless it was switched off.
+	bool track_mouse = true;
+	try {
+		track_mouse = Settings::get_boolean("enable_mouse_tracking");
+	}
+	catch (...) {
+	}
+	if (m_track_mouse_action && m_sound)
+		m_track_mouse_action->setChecked(track_mouse);
 
 	// Set initial viewport after all widgets are connected.
 	// Show the first 10 seconds (or the whole file if shorter).
@@ -571,6 +589,19 @@ void SoundView::createToolBar()
 	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 	m_toolbar->addWidget(spacer);
 
+	// ── Mouse tracking: a crosshair under the pointer ─
+	// With the time and, next to the Y axis, the value at the pointer's height. A button rather than a menu entry, so
+	// that it shows whether tracking is on; the choice is remembered (setting "enable_mouse_tracking").
+	m_track_mouse_action = m_toolbar->addAction(Theme::icon(":/icons/crosshair.svg"), tr("Track mouse position"));
+	m_track_mouse_action->setToolTip(tr("Track mouse position: show the time and the value under the pointer in "
+	                                    "the plots"));
+	m_track_mouse_action->setCheckable(true);
+	m_track_mouse_action->setChecked(false);
+	connect(m_track_mouse_action, &QAction::toggled, this, &SoundView::onToggleMouseTracking);
+	m_sound_actions << m_track_mouse_action;
+
+	addGap(4);
+
 	// ── Display menu: what is shown, and how ──────────
 	auto *views_menu = new QMenu(this);
 
@@ -629,6 +660,26 @@ void SoundView::createToolBar()
 	scaling_group->addAction(fixed_action);
 
 	connect(scaling_group, &QActionGroup::triggered, this, &SoundView::onScalingChanged);
+
+	// Where the pitch is drawn when it is shown: in its own track, or over the spectrogram.
+	auto *pitch_menu = views_menu->addMenu(tr("Pitch placement"));
+	pitch_menu->setToolTipsVisible(true);
+	auto *pitch_group = new QActionGroup(this);
+	pitch_group->setExclusive(true);
+
+	m_pitch_track_action = pitch_menu->addAction(tr("Separate track"));
+	m_pitch_track_action->setCheckable(true);
+	m_pitch_track_action->setChecked(true);
+	m_pitch_track_action->setToolTip(tr("Draw the pitch in a track of its own, below the spectrogram"));
+	pitch_group->addAction(m_pitch_track_action);
+
+	m_pitch_overlay_action = pitch_menu->addAction(tr("Over the spectrogram"));
+	m_pitch_overlay_action->setCheckable(true);
+	m_pitch_overlay_action->setToolTip(tr("Draw the pitch over the spectrogram, on its own scale (in a separate "
+	                                      "track while the spectrogram is hidden)"));
+	pitch_group->addAction(m_pitch_overlay_action);
+
+	connect(pitch_group, &QActionGroup::triggered, this, &SoundView::onPitchPlacementChanged);
 
 	// Channels.
 	auto *channel_menu = views_menu->addMenu(tr("Channels"));
@@ -779,12 +830,6 @@ void SoundView::createToolBar()
 	connect(figure_action, &QAction::triggered, this, &SoundView::onExportFigure);
 	m_sound_actions << figure_action;
 
-	more_menu->addSeparator();
-
-	auto *mouse_action = more_menu->addAction(Theme::icon(":/icons/mouse.svg"), tr("Track mouse position"));
-	mouse_action->setCheckable(true);
-	mouse_action->setChecked(false);
-	connect(mouse_action, &QAction::toggled, this, &SoundView::onToggleMouseTracking);
 
 	auto *more_button = new QToolButton(m_toolbar);
 	more_button->setIcon(Theme::icon(":/icons/ellipsis.svg"));
@@ -950,6 +995,7 @@ void SoundView::applyAnalysisSettings()
 	{
 		sg->readSettings();
 		sg->readFormantSettings();
+		sg->readPitchSettings();
 		sg->update();
 	}
 	for (auto *pw : m_pitches)
@@ -1150,7 +1196,8 @@ QFrame *SoundView::createSeparator()
 void SoundView::fillFigureSpec(SignalFigureSpec &spec) const
 {
 	// The plots the view shows, in its order: waveforms, spectrograms, pitch, intensity, each for the average of the
-	// channels (if shown) and then the visible channels.
+	// channels (if shown) and then the visible channels. Pitch is either a plot or a contour over the spectrograms.
+	const bool pitch_overlay = pitchOverSpectrogram();
 	std::vector<int> channels;
 	if (m_show_average)
 		channels.push_back(0);
@@ -1173,13 +1220,14 @@ void SoundView::fillFigureSpec(SignalFigureSpec &spec) const
 			panel.weight = (kind == FigurePanelKind::Spectrogram) ? 1.5 : 1;
 			// The overlays the view shows.
 			panel.formants = (kind == FigurePanelKind::Spectrogram) && m_show_formants;
+			panel.pitch_overlay = (kind == FigurePanelKind::Spectrogram) && pitch_overlay;
 			panel.pulses = (kind == FigurePanelKind::Waveform) && m_show_glottal_pulses;
 			spec.panels.push_back(panel);
 		}
 	};
 	add(FigurePanelKind::Waveform, m_show_waveform);
 	add(FigurePanelKind::Spectrogram, m_show_spectrogram);
-	add(FigurePanelKind::Pitch, m_show_pitch);
+	add(FigurePanelKind::Pitch, m_show_pitch && !pitch_overlay);
 	add(FigurePanelKind::Intensity, m_show_intensity);
 }
 
@@ -1310,6 +1358,10 @@ void SoundView::onMoveBackward()
 
 void SoundView::onToggleMouseTracking(bool checked)
 {
+	Settings::set_value("enable_mouse_tracking", checked);
+	// What the pointer was tracking goes with it.
+	if (!checked)
+		m_model->clearCursor();
 	for (auto *wf : m_waveforms)
 		wf->setMouseTracking(checked);
 	for (auto *sg : m_spectrograms)
@@ -1624,6 +1676,13 @@ void SoundView::onTogglePitch(bool checked)
 {
 	m_show_pitch = checked;
 	Settings::set_value("sound_plots", "pitch", checked);
+	updatePlotVisibility();
+}
+
+void SoundView::onPitchPlacementChanged(QAction *action)
+{
+	m_pitch_overlay = (action == m_pitch_overlay_action);
+	Settings::set_value("sound_plots", "pitch_overlay", m_pitch_overlay);
 	updatePlotVisibility();
 }
 
@@ -2505,13 +2564,15 @@ void SoundView::updatePlotVisibility()
 		setVisible(m_spectrograms[c], m_spectrogram_lines[c], m_show_spectrogram && ch_visible);
 	}
 
-	// Pitch tracks + lines.
-	setVisible(m_pitches[0], m_pitch_lines[0], m_show_pitch && m_show_average);
+	// Pitch tracks + lines. The pitch is shown in one place: in these tracks, or over the spectrograms (below).
+	const bool pitch_overlay = pitchOverSpectrogram();
+	const bool pitch_tracks = m_show_pitch && !pitch_overlay;
+	setVisible(m_pitches[0], m_pitch_lines[0], pitch_tracks && m_show_average);
 	for (int c = 1; c <= m_sound->nchannel(); c++)
 	{
 		bool ch_visible = std::find(m_visible_channels.begin(),
 			m_visible_channels.end(), c) != m_visible_channels.end();
-		setVisible(m_pitches[c], m_pitch_lines[c], m_show_pitch && ch_visible);
+		setVisible(m_pitches[c], m_pitch_lines[c], pitch_tracks && ch_visible);
 	}
 
 	// Intensity tracks + lines.
@@ -2523,9 +2584,12 @@ void SoundView::updatePlotVisibility()
 		setVisible(m_intensities[c], m_intensity_lines[c], m_show_intensity && ch_visible);
 	}
 
-	// Formants are overlaid on spectrograms, not separate widgets.
+	// Formants are overlaid on spectrograms, not separate widgets. So is the pitch, when it is placed there.
 	for (auto *sg : m_spectrograms)
+	{
 		sg->setShowFormants(m_show_formants);
+		sg->setShowPitch(pitch_overlay);
+	}
 
 	// Glottal pulses are overlaid on waveforms, not separate widgets.
 	for (auto *wf : m_waveforms)

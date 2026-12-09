@@ -80,6 +80,8 @@ allows you to adjust the formant tracking algorithm's parameters:
 * ``LPC order``: the number of prediction coefficients used for LPC analysis. By default, Phonometrica applies the following
   formula:  :math:`LPC\ order = 2n + 2`, where *n* is the expected number of formants.
 
+.. _pitch-track:
+
 Pitch track
 ~~~~~~~~~~~
 
@@ -104,7 +106,18 @@ When **Praat** is selected, four additional parameters are exposed, matching Pra
 * ``octave-jump cost`` (default 0.35): penalty for an octave jump between adjacent frames.
 * ``voiced/unvoiced cost`` (default 0.14): penalty for a voiced↔unvoiced transition.
 
-You can show or hide the pitch track using the ``Show pitch`` command in the pitch menu.
+You can show or hide the pitch with **Display > Pitch** in the toolbar. The **Display > Pitch placement** submenu lets you
+choose where it is drawn:
+
+* ``Separate track`` (the default): the pitch has a plot of its own, below the spectrogram.
+* ``Over the spectrogram``: the pitch contour is drawn over the spectrogram, which leaves more room for the other plots.
+  The contour has its own scale: the bottom of the spectrogram is the minimum pitch and its top the maximum pitch of the
+  pitch settings, whatever the frequency range of the spectrogram. This range is shown to the left of the spectrogram,
+  and the status bar gives both the frequency and the pitch under the pointer.
+
+The pitch is always shown in one place only. If you choose ``Over the spectrogram`` and hide the spectrogram, the pitch
+is drawn in a separate track until the spectrogram is shown again. A figure exported from the view (see :ref:`figure-export`)
+starts with the same placement.
 
 Intensity track
 ~~~~~~~~~~~~~~~
@@ -225,10 +238,21 @@ instance in digital silence), Phonometrica tells you so and leaves the cursor wh
 Acoustic measurements
 ~~~~~~~~~~~~~~~~~~~~~
 
-In order to perform manual acoustic measurements, you must first enable **mouse tracking** by clicking on the ``Enable mouse tracking`` button |mouse| in the toolbar. Once mouse tracking
-is activated, a vertical line will follow the cursor whenever you move the mouse over one of the sound plots. This moving cursor keeps track of the current time in the waveform 
-plot. If you click on the left button anywhere in one of the sound plots, a **persistent cursor** will be displayed. (You can remove the persistent cursor by clicking on the right
-button.)
+**Mouse tracking** shows where the pointer is in the plots. It is switched on and off with the ``Track mouse position``
+button |mouse| in the toolbar, which is highlighted while tracking is on; your choice is remembered. With mouse tracking, a
+crosshair follows the pointer whenever you move the mouse over one of the sound plots:
+
+* a vertical line across all the plots, with the time under the pointer in a label at the top;
+* a horizontal line across the plot under the pointer, with the value at that height in a label next to the plot's
+  axis, on the left: an amplitude in the waveform, a frequency in the spectrogram, a pitch in the pitch track and an
+  intensity in the intensity track. When the pitch is drawn over the spectrogram, which has its own scale (see
+  :ref:`pitch-track`), the pitch at that height is given at the right end of the line, in the colour of the pitch
+  contour.
+
+The value under the pointer is also shown in the status bar, whether tracking is on or not.
+
+If you click on the left button anywhere in one of the sound plots, a **persistent cursor** will be displayed. (You can
+remove the persistent cursor by clicking on the right button.)
 
 Once a persistent cursor is visible, you can perform acoustic measurements by using the dedicated commands. These commands will print their output in the console:
 
@@ -544,6 +568,6 @@ References
     :height: 16px
     :width: 16px
 
-.. |mouse| image:: ../icons/mouse.svg
+.. |mouse| image:: ../icons/crosshair.svg
     :height: 16px
     :width: 16px

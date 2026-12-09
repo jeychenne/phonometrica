@@ -324,7 +324,7 @@ void IntensityWidget::paintEvent(QPaintEvent *)
 		p.drawImage(0, 0, m_cache);
 	}
 
-	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); }, this);
 }
 
 void IntensityWidget::resizeEvent(QResizeEvent *)
@@ -398,7 +398,8 @@ void IntensityWidget::mouseMoveEvent(QMouseEvent *event)
 	}
 	else if (m_mouse_tracking_enabled)
 	{
-		m_model->setCursor(t);
+		m_model->setCursor(t, this, event->position().y(),
+		                   tr("%1 dB").arg(yToIntensity(int(event->position().y())), 0, 'f', 1));
 	}
 
 	double dB = yToIntensity(int(event->position().y()));

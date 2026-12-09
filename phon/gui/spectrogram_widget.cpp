@@ -71,6 +71,24 @@ SpectrogramWidget::SpectrogramWidget(TimeModel *model, const Handle<Sound> &soun
 	// Formant tracks are estimated on a worker thread: see updateFormants().
 	m_formant_task = new BackgroundTask(this);
 
+	// So is the pitch contour of the pitch overlay (see PitchContour). When a contour arrives, repainting shows it,
+	// and asks for the next one if the view has moved in the meantime.
+	m_pitch = new PitchContour(m_model, m_sound, m_channel, this);
+	connect(m_pitch, &PitchContour::changed, this, [this]() {
+		if (m_show_pitch)
+		{
+			m_display_dirty = true;
+			update();
+		}
+	});
+	try {
+		readPitchSettings();
+	}
+	catch (std::exception &) {
+		Settings::reset_pitch_tracking();
+		readPitchSettings();
+	}
+
 	// Debounce timer: coalesces rapid viewport changes (zoom, scroll, arrow keys)
 	// so the expensive spectrogram FFT computation runs only once after a quiet period.
 	m_debounce_timer = new QTimer(this);
@@ -114,9 +132,41 @@ void SpectrogramWidget::setShowFormants(bool show)
 	m_show_formants = show;
 	m_formants_valid = false;
 	m_display_dirty = true;
-	if (!show)
+	if (!m_show_formants && !m_show_pitch)
 		m_display = QImage();
 	update();
+}
+
+void SpectrogramWidget::readPitchSettings()
+{
+	m_pitch->readSettings();
+	m_display_dirty = true;
+}
+
+void SpectrogramWidget::setShowPitch(bool show)
+{
+	if (m_show_pitch == show)
+		return;
+	m_show_pitch = show;
+	m_display_dirty = true;
+	if (!m_show_formants && !m_show_pitch)
+		m_display = QImage();
+	update();
+}
+
+double SpectrogramWidget::minPitch() const
+{
+	return m_pitch->minPitch();
+}
+
+double SpectrogramWidget::maxPitch() const
+{
+	return m_pitch->maxPitch();
+}
+
+PitchContour::Range SpectrogramWidget::pitchRange() const
+{
+	return m_pitch->viewRange(width());
 }
 
 void SpectrogramWidget::setMouseTracking(bool enabled)
@@ -163,6 +213,13 @@ double SpectrogramWidget::hertzToY(double hz) const
 {
 	auto h = double(height());
 	return h - (hz * h / m_max_freq);
+}
+
+double SpectrogramWidget::yPosToPitch(int y) const
+{
+	// The scale of PitchContour::draw(): the minimum pitch at the bottom, the maximum at the top.
+	auto h = double(height());
+	return (maxPitch() - minPitch()) * (h - y) / h + minPitch();
 }
 
 
@@ -606,15 +663,28 @@ void SpectrogramWidget::updateFormants()
 
 void SpectrogramWidget::composeDisplay()
 {
-	// The spectrogram with the formant tracks on top, composed once per change rather than on every paint: a paint
-	// (e.g. while the selection is dragged) is then a single blit, however many dots there are.
+	// The spectrogram with the overlays on top, composed once per change rather than on every paint: a paint (e.g.
+	// while the selection is dragged) is then a single blit, however many dots there are.
 	m_display = m_cache.copy();
 	m_display.setDevicePixelRatio(m_cache.devicePixelRatio());
 	m_display_dirty = false;
-	if (m_display.isNull() || m_formant_count == 0)
+	if (m_display.isNull())
 		return;
 
 	const double dpr = m_display.devicePixelRatio();
+
+	if (m_show_pitch && m_pitch->viewRange(width()) == PitchContour::Range::Ok)
+	{
+		// The same line as in the pitch track, with a border in the colour of the plots' background so that it
+		// stands out on dark and light parts of the spectrogram alike.
+		QColor halo = Theme::color(ThemeRole::Lane);
+		halo.setAlpha(200);
+		m_pitch->draw(m_display, 2.25 * dpr, Theme::color(ThemeRole::Pitch).rgba(), 4.75 * dpr, halo.rgba());
+	}
+
+	if (!m_show_formants || m_formant_count == 0)
+		return;
+
 	// Odd and even formants in two shades (F1, F3... and F2, F4...), so that a track which jumps to a neighbouring
 	// formant is easy to spot.
 	std::vector<QPointF> centres[2];
@@ -651,13 +721,16 @@ void SpectrogramWidget::paintEvent(QPaintEvent *)
 
 	QPainter p(this);
 
-	// Draw the cached spectrogram image, with the formant tracks if they are shown.
+	// Draw the cached spectrogram image, with the formant tracks and the pitch contour if they are shown.
 	// Because the image has its devicePixelRatio set, Qt handles the
 	// physical-to-logical mapping automatically.
-	if (m_show_formants && !m_cache.isNull())
+	if ((m_show_formants || m_show_pitch) && !m_cache.isNull())
 	{
-		if (!m_formants_valid)
+		if (m_show_formants && !m_formants_valid)
 			updateFormants();
+		// Make sure the pitch contour of this view is on its way. This only hands work to another thread.
+		if (m_show_pitch)
+			m_pitch->request(width());
 		if (m_display_dirty)
 			composeDisplay();
 		p.drawImage(0, 0, m_display);
@@ -670,7 +743,18 @@ void SpectrogramWidget::paintEvent(QPaintEvent *)
 	int w = width();
 	int h = height();
 
-	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); }, this);
+
+	// The Y axis, on the left, gives the frequency under the tracked pointer. The pitch contour has another scale:
+	// its value there is given at the other end of the line, in the colour of the contour.
+	if (m_show_pitch && m_model->hasCursor() && m_model->cursorLane() == this
+	    && pitchRange() == PitchContour::Range::Ok)
+	{
+		const double ch = SignalPainter::chipHeight();
+		const double y = std::clamp(m_model->cursorY() - ch / 2, 2.0, std::max(2.0, h - ch - 2));
+		SignalPainter::drawChip(p, w, y, w, tr("%1 Hz").arg(yPosToPitch(int(m_model->cursorY())), 0, 'f', 1),
+		                        Theme::color(ThemeRole::Pitch));
+	}
 }
 
 void SpectrogramWidget::resizeEvent(QResizeEvent *)
@@ -750,11 +834,16 @@ void SpectrogramWidget::mouseMoveEvent(QMouseEvent *event)
 	}
 	else if (m_mouse_tracking_enabled)
 	{
-		m_model->setCursor(t);
+		m_model->setCursor(t, this, event->position().y(),
+		                   tr("%1 Hz").arg(int(yPosToHertz(int(event->position().y())))));
 	}
 
 	double hz = yPosToHertz(int(event->position().y()));
-	emit yValueDescription(tr("Frequency \u2248 %1 Hz").arg(int(hz)));
+	QString text = tr("Frequency \u2248 %1 Hz").arg(int(hz));
+	// The pitch contour has its own scale.
+	if (m_show_pitch && pitchRange() == PitchContour::Range::Ok)
+		text += QStringLiteral(" \u00b7 ") + tr("Pitch \u2248 %1 Hz").arg(yPosToPitch(int(event->position().y())), 0, 'f', 1);
+	emit yValueDescription(text);
 }
 
 void SpectrogramWidget::mouseReleaseEvent(QMouseEvent *event)

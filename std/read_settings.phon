@@ -68,6 +68,7 @@ phon.settings = {
 		"spectrogram": true,
 		"formants": false,
 		"pitch": true,
+		"pitch_overlay": false,
 		"intensity": true
 	},
 

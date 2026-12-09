@@ -24,12 +24,8 @@
 #include <QPainter>
 #include <QMouseEvent>
 #include <QWheelEvent>
-#include <limits>
-#include <memory>
-#include <span>
 #include <phon/gui/pitch_widget.hpp>
 #include <phon/gui/selection_edges.hpp>
-#include <phon/gui/background_task.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -51,6 +47,14 @@ PitchWidget::PitchWidget(TimeModel *model, const Handle<Sound> &sound, int chann
 	// Enable mouse tracking for cursor updates.
 	QWidget::setMouseTracking(true);
 
+	// The pitch is computed on a worker thread (see PitchContour). When a contour arrives, repainting shows it, and
+	// asks for the next one if the view has moved in the meantime.
+	m_contour = new PitchContour(m_model, m_sound, m_channel, this);
+	connect(m_contour, &PitchContour::changed, this, [this]() {
+		m_cache_valid = false;
+		update();
+	});
+
 	try {
 		readSettings();
 	}
@@ -66,27 +70,11 @@ PitchWidget::PitchWidget(TimeModel *model, const Handle<Sound> &sound, int chann
 	connect(m_model, &TimeModel::cursorCleared, this, &PitchWidget::onCursorCleared);
 	connect(m_model, &TimeModel::playbackTimeChanged, this, &PitchWidget::onPlaybackChanged);
 	connect(m_model, &TimeModel::playbackCleared, this, &PitchWidget::onPlaybackCleared);
-
-	// The pitch is computed on a worker thread: see requestContour().
-	m_task = new BackgroundTask(this);
-}
-
-PitchWidget::~PitchWidget()
-{
-	// The worker reads the sound, which this widget keeps alive: do not let go of it while it is still at work.
-	m_task->wait();
 }
 
 void PitchWidget::readSettings()
 {
-	m_params = PitchParams::from_settings();
-	m_min_pitch = m_params.min_pitch;
-	m_max_pitch = m_params.max_pitch;
-	m_time_step = m_params.time_step;
-
-	// What was computed (or is being computed) with the previous settings is void.
-	m_settings_generation++;
-	m_contour = Contour();
+	m_contour->readSettings();
 	m_cache_valid = false;
 }
 
@@ -127,106 +115,13 @@ double PitchWidget::xToTime(double x) const
 double PitchWidget::pitchToY(double hz) const
 {
 	auto h = double(height());
-	return h - ((hz - m_min_pitch) * h / (m_max_pitch - m_min_pitch));
+	return h - ((hz - minPitch()) * h / (maxPitch() - minPitch()));
 }
 
 double PitchWidget::yToPitch(int y) const
 {
 	auto h = double(height());
-	return (m_max_pitch - m_min_pitch) * (h - y) / h + m_min_pitch;
-}
-
-
-// ─────────────────────────────────────────────────
-//  Pitch computation
-// ─────────────────────────────────────────────────
-
-PitchWidget::Range PitchWidget::viewRange() const
-{
-	auto window_duration = m_model->windowDuration();
-	auto time_step = m_time_step;
-
-	// At least 2 measurements per window.
-	if (window_duration <= 2 * time_step)
-		return Range::TooShort;
-
-	// At most 2 measurements per pixel.
-	if (window_duration / time_step > width() * 2)
-		return Range::TooLong;
-
-	return Range::Ok;
-}
-
-void PitchWidget::requestContour()
-{
-	if (width() <= 0 || viewRange() != Range::Ok)
-		return;
-
-	const double start = m_model->windowStart();
-	const double end = m_model->windowEnd();
-
-	// Nothing to do if we have the contour of this view, or have already asked for it.
-	if (m_contour.valid && m_contour.generation == m_settings_generation && m_contour.start == start
-	    && m_contour.end == end)
-	{
-		return;
-	}
-	if (m_task->busy() && m_requested_generation == m_settings_generation && m_requested_start == start
-	    && m_requested_end == end)
-	{
-		return;
-	}
-	m_requested_start = start;
-	m_requested_end = end;
-	m_requested_generation = m_settings_generation;
-
-	// Everything the worker needs, by value: it must not read the widget, which keeps changing on the GUI thread.
-	// The sound itself is only read, and its samples do not change while a view shows it.
-	struct Job
-	{
-		Sound *sound;
-		int channel;
-		intptr_t first_sample, last_sample;
-		PitchParams params;
-		Contour result;
-	};
-	auto job = std::make_shared<Job>();
-	job->sound = m_sound.get();
-	job->channel = m_channel;
-	job->first_sample = m_sound->time_to_frame(start);
-	job->last_sample = m_sound->time_to_frame(end);
-	job->params = m_params;
-	job->result.first_time = start;
-	job->result.time_step = m_time_step;
-	job->result.start = start;
-	job->result.end = end;
-	job->result.generation = m_settings_generation;
-
-	m_task->run([job]() {
-		try
-		{
-			job->result.values = compute_pitch(*job->sound, job->channel, job->first_sample, job->last_sample,
-			                                   job->params);
-		}
-		catch (std::exception &e)
-		{
-			job->result.error = QString::fromUtf8(e.what());
-		}
-		catch (...)
-		{
-			job->result.error = QStringLiteral("?");
-		}
-	}, [this, job]() {
-		// Back on the GUI thread. A result computed with settings that have changed since is of no use.
-		if (job->result.generation == m_settings_generation)
-		{
-			m_contour = std::move(job->result);
-			m_contour.valid = true;
-			m_cache_valid = false;
-		}
-		// Repainting shows the result, and asks for the next one if the view has moved in the meantime.
-		update();
-	});
+	return (maxPitch() - minPitch()) * (h - y) / h + minPitch();
 }
 
 
@@ -236,10 +131,7 @@ void PitchWidget::requestContour()
 
 void PitchWidget::rebuildCache()
 {
-	// The contour we have, drawn for the current viewport. It may have been computed for another one, while that of
-	// this view is on its way: it is then drawn where it now belongs, and the rest of the view stays empty until the
-	// new contour arrives. Drawing needs no analysis and is cheap, so that scrolling, zooming, resizing or changing
-	// the theme never waits for anything.
+	// The contour we have, drawn for the current viewport (see PitchContour::draw).
 	const double dpr = devicePixelRatioF();
 	m_cache = QImage(size() * dpr, QImage::Format_RGB32);
 	m_cache.setDevicePixelRatio(dpr);
@@ -248,43 +140,15 @@ void PitchWidget::rebuildCache()
 		return;
 	m_cache.fill(Theme::color(ThemeRole::Lane));
 
-	if (!m_contour.valid)
-		return;
-
-	if (!m_contour.error.isEmpty())
+	const QString error = m_contour->error();
+	if (!error.isEmpty())
 	{
-		// A failure is only reported on the view it is about.
-		if (m_contour.start == m_model->windowStart() && m_contour.end == m_model->windowEnd())
-		{
-			QPainter painter(&m_cache);
-			SignalPainter::drawMessage(painter, width(), height(), m_contour.error);
-		}
+		QPainter painter(&m_cache);
+		SignalPainter::drawMessage(painter, width(), height(), error);
 		return;
 	}
 
-	if (m_contour.values.empty() || !(m_contour.time_step > 0) || !(m_model->windowDuration() > 0))
-		return;
-
-	// Pitch only exists where speech is voiced: the other frames break the line.
-	std::vector<float> samples(m_contour.values.size());
-	for (size_t i = 0; i < samples.size(); i++)
-	{
-		double f = m_contour.values[i];
-		samples[i] = (std::isfinite(f) && f > 0) ? float(f) : std::numeric_limits<float>::quiet_NaN();
-	}
-
-	// Value k of the contour is at time first_time + k * time_step.
-	std::span<const float> channel(samples);
-	const double first_pos = (m_model->windowStart() - m_contour.first_time) / m_contour.time_step;
-	const double per_pixel = m_model->windowDuration() / m_contour.time_step / m_cache.width();
-	TraceRaster raster;
-	raster.reduce(std::span<const std::span<const float>>(&channel, 1), first_pos, per_pixel, m_cache.width());
-
-	// Same scale as pitchToY(), in device pixels.
-	const double height_px = m_cache.height();
-	const double per_unit = -height_px / (m_max_pitch - m_min_pitch);
-	const double y_at_zero = height_px - m_min_pitch * per_unit;
-	raster.draw(m_cache, y_at_zero, per_unit, 2.25 * dpr, Theme::color(ThemeRole::Pitch).rgba());
+	m_contour->draw(m_cache, 2.25 * dpr, Theme::color(ThemeRole::Pitch).rgba());
 }
 
 
@@ -295,17 +159,18 @@ void PitchWidget::rebuildCache()
 void PitchWidget::paintEvent(QPaintEvent *)
 {
 	// Make sure the contour of this view is on its way. This only hands work to another thread.
-	requestContour();
+	m_contour->request(width());
 
 	QPainter p(this);
 	int w = width();
 	int h = height();
 
-	const Range range = viewRange();
-	if (range != Range::Ok)
+	const auto range = m_contour->viewRange(w);
+	if (range != PitchContour::Range::Ok)
 	{
 		p.fillRect(rect(), Theme::color(ThemeRole::Lane));
-		SignalPainter::drawMessage(p, w, h, range == Range::TooShort ? tr("Zoom out to see pitch") : tr("Zoom in to see pitch"));
+		SignalPainter::drawMessage(p, w, h, range == PitchContour::Range::TooShort ? tr("Zoom out to see pitch")
+		                                                                           : tr("Zoom in to see pitch"));
 	}
 	else
 	{
@@ -314,7 +179,7 @@ void PitchWidget::paintEvent(QPaintEvent *)
 		p.drawImage(0, 0, m_cache);
 	}
 
-	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); }, this);
 }
 
 void PitchWidget::resizeEvent(QResizeEvent *)
@@ -388,7 +253,8 @@ void PitchWidget::mouseMoveEvent(QMouseEvent *event)
 	}
 	else if (m_mouse_tracking_enabled)
 	{
-		m_model->setCursor(t);
+		m_model->setCursor(t, this, event->position().y(),
+		                   tr("%1 Hz").arg(yToPitch(int(event->position().y())), 0, 'f', 1));
 	}
 
 	double hz = yToPitch(int(event->position().y()));

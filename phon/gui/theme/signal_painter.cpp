@@ -34,7 +34,7 @@
 namespace phonometrica {
 
 void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w, int h, bool show_time_label,
-                                     const std::function<double(double)> &time_to_x)
+                                     const std::function<double(double)> &time_to_x, const QObject *lane)
 {
 	// The lines are drawn with drawCrispVerticalLine(), so that each has the same width wherever it falls.
 
@@ -71,6 +71,10 @@ void SignalPainter::drawTimeOverlays(QPainter &p, const TimeModel &model, int w,
 		if (x >= 0 && x <= w)
 		{
 			drawCrispVerticalLine(p, x, 0, h, 1, Theme::color(ThemeRole::Text3), true);
+
+			// The other arm of the crosshair, in the view under the pointer.
+			if (lane && model.cursorLane() == lane && model.cursorY() >= 0 && model.cursorY() <= h)
+				drawCrispHorizontalLine(p, model.cursorY(), 0, w, 1, Theme::color(ThemeRole::Text3), true);
 
 			if (show_time_label)
 				drawChip(p, x, 4, w, QString::number(model.cursorTime(), 'f', 4) + QStringLiteral(" s"));
@@ -122,6 +126,36 @@ void SignalPainter::drawCrispVerticalLine(QPainter &p, double x, double y1, doub
 	p.restore();
 }
 
+void SignalPainter::drawCrispHorizontalLine(QPainter &p, double y, double x1, double x2, double width,
+                                            const QColor &colour, bool dashed)
+{
+	if (!std::isfinite(y) || !std::isfinite(x1) || !std::isfinite(x2))
+		return;
+	const double dpr = paintRatio(p);
+	const int dw = std::max(1, int(std::lround(width * dpr)));
+	const int top = int(std::lround(y * dpr - dw / 2.0));
+	const int left = int(std::lround(x1 * dpr)), right = int(std::lround(x2 * dpr));
+	if (right <= left)
+		return;
+
+	// In device pixels: with whole numbers there, every row is either covered or not.
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);
+	p.scale(1 / dpr, 1 / dpr);
+	if (dashed)
+	{
+		const int dash = std::max(1, int(std::lround(4 * width * dpr)));
+		const int gap = std::max(1, int(std::lround(2 * width * dpr)));
+		for (int x = left; x < right; x += dash + gap)
+			p.fillRect(QRect(x, top, std::min(dash, right - x), dw), colour);
+	}
+	else
+	{
+		p.fillRect(QRect(left, top, right - left, dw), colour);
+	}
+	p.restore();
+}
+
 void SignalPainter::fillCrispRect(QPainter &p, double x1, double y1, double x2, double y2, const QColor &colour)
 {
 	if (!std::isfinite(x1) || !std::isfinite(x2) || !std::isfinite(y1) || !std::isfinite(y2))
@@ -138,7 +172,12 @@ void SignalPainter::fillCrispRect(QPainter &p, double x1, double y1, double x2, 
 	p.restore();
 }
 
-void SignalPainter::drawChip(QPainter &p, double x, double y, int w, const QString &text)
+double SignalPainter::chipHeight()
+{
+	return QFontMetricsF(monoFont()).height() + 4;
+}
+
+void SignalPainter::drawChip(QPainter &p, double x, double y, int w, const QString &text, const QColor &text_colour)
 {
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -161,7 +200,7 @@ void SignalPainter::drawChip(QPainter &p, double x, double y, int w, const QStri
 	p.setBrush(Theme::color(ThemeRole::HudBackground));
 	p.drawRoundedRect(chip.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
 
-	p.setPen(Theme::color(ThemeRole::Text));
+	p.setPen(text_colour.isValid() ? text_colour : Theme::color(ThemeRole::Text));
 	p.drawText(QPointF(cx + pad_x, y + pad_y + fm.ascent()), text);
 	p.restore();
 }

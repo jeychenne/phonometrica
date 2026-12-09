@@ -25,6 +25,7 @@
 #define PHONOMETRICA_TIME_MODEL_HPP
 
 #include <QObject>
+#include <QString>
 
 namespace phonometrica {
 
@@ -76,7 +77,15 @@ public:
 	double cursorTime() const { return m_cursor; }
 	bool hasCursor() const { return m_cursor >= 0; }
 
+	// When the pointer is over a plot: that plot (only ever compared, never used), the height of the pointer in it
+	// (logical pixels from its top) and the value there on the plot's scale, as shown next to its axis ("2315 Hz").
+	// Null when the cursor does not come from a plot (e.g. an anchor being dragged in a layer).
+	const QObject *cursorLane() const { return m_cursor_lane; }
+	double cursorY() const { return m_cursor_y; }
+	const QString &cursorValue() const { return m_cursor_value; }
+
 	void setCursor(double time);
+	void setCursor(double time, const QObject *lane, double y, const QString &value);
 	void clearCursor();
 
 	// ── Playback ─────────────────────────────────
@@ -108,6 +117,9 @@ private:
 	double m_sel_end = -1;
 
 	double m_cursor = -1;
+	const QObject *m_cursor_lane = nullptr;
+	double m_cursor_y = 0;
+	QString m_cursor_value;
 
 	double m_playback = -1;
 

@@ -424,6 +424,7 @@ if(WITH_GUI)
         icons/minimize.svg
         icons/maximize.svg
         icons/mouse.svg
+        icons/crosshair.svg
         icons/play-selection.svg
         icons/pause-selection.svg
         icons/spectrum.svg
@@ -898,6 +899,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_annotation_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME annotation_view COMMAND test_annotation_view)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see
+    # tools/test_sound_view.cpp).
+    if(WITH_GUI)
+        add_executable(test_sound_view tools/test_sound_view.cpp)
+        target_link_libraries(test_sound_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME sound_view COMMAND test_sound_view ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(sound_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Signal tab of the inspector: typed values are pending until Enter or Apply, Reset to defaults applies (see

@@ -71,6 +71,12 @@ Release notes
   left the anchors of the other layers at their new position. Adding and removing shared anchors are now undone on
   all layers too, and undoing a removal restores the labels. Moving a shared point in a point layer no longer moves
   the previous point.
+- The pitch can be drawn **over the spectrogram** instead of in a separate track, in sound and annotation views:
+  choose where it goes in **Display > Pitch placement**. The contour has its own scale (the pitch range of the pitch
+  settings), shown to the left of the spectrogram.
+- **Mouse tracking** in sound and annotation views now shows a crosshair: besides the time, the value at the height
+  of the pointer (amplitude, frequency, pitch or intensity) is shown next to the plot's axis. Tracking has its own
+  button in the toolbar, is on by default, and your choice is remembered.
 - New measurements in the **Measure** menu and in scripts: **spectral level** at a frequency (``Get spectral level...``,
   :func:`get_spectral_level`), and **H1–H2**, raw and corrected for F1 and F2 (H1*–H2*, after Iseli & Alwan, as in
   VoiceSauce), at the cursor or averaged over the selection (``Get H1–H2``, ``Get mean H1–H2``, :func:`get_h1h2`,

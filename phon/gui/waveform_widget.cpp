@@ -391,7 +391,7 @@ void WaveformWidget::paintEvent(QPaintEvent *)
 	int w = width();
 	int h = height();
 
-	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); });
+	SignalPainter::drawTimeOverlays(p, *m_model, w, h, m_is_top, [this](double t) { return timeToX(t); }, this);
 }
 
 void WaveformWidget::resizeEvent(QResizeEvent *)
@@ -461,7 +461,8 @@ void WaveformWidget::mouseMoveEvent(QMouseEvent *event)
 	}
 	else if (m_mouse_tracking_enabled)
 	{
-		m_model->setCursor(t);
+		m_model->setCursor(t, this, event->position().y(),
+		                   QString::number(yToAmplitude(int(event->position().y())), 'f', 3));
 	}
 
 	double amp = yToAmplitude(int(event->position().y()));

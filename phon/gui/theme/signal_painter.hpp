@@ -43,9 +43,10 @@ struct SignalPainter
 {
 	// Draws, on top of a signal view, the overlays that depend on the time model: span selection, point selection,
 	// mouse-tracking line (with the time in a small label when `show_time_label` is true, i.e. on the top-most view)
-	// and the playback position.
+	// and the playback position. `lane` is the view itself: when the mouse is tracked over it, a second line is
+	// drawn across it at the height of the pointer (the Y axis shows the value there, see YAxisWidget).
 	static void drawTimeOverlays(QPainter &p, const TimeModel &model, int w, int h, bool show_time_label,
-	                             const std::function<double(double)> &time_to_x);
+	                             const std::function<double(double)> &time_to_x, const QObject *lane = nullptr);
 
 	// A vertical line from y1 to y2 (logical pixels) that has the same width wherever it is: `width` logical pixels
 	// rounded to whole device pixels (at least one), on the device pixel grid around x. Without antialiasing, QPainter
@@ -55,12 +56,21 @@ struct SignalPainter
 	static void drawCrispVerticalLine(QPainter &p, double x, double y1, double y2, double width, const QColor &colour,
 	                                  bool dashed = false);
 
+	// Same, for a horizontal line from x1 to x2 around y.
+	static void drawCrispHorizontalLine(QPainter &p, double y, double x1, double x2, double width,
+	                                    const QColor &colour, bool dashed = false);
+
 	// The rectangle from x1 to x2 and y1 to y2 (logical pixels) with its sides on the device pixel grid, where
 	// drawCrispVerticalLine() would centre lines at x1 and x2. Not antialiased.
 	static void fillCrispRect(QPainter &p, double x1, double y1, double x2, double y2, const QColor &colour);
 
 	// A small rounded label ("HUD chip") at (x, y) with the given text; flips to the left of x near the right edge.
-	static void drawChip(QPainter &p, double x, double y, int w, const QString &text);
+	// The text is in the theme's text colour unless `text_colour` is given (e.g. the colour of a series).
+	static void drawChip(QPainter &p, double x, double y, int w, const QString &text,
+	                     const QColor &text_colour = QColor());
+
+	// Height of a chip.
+	static double chipHeight();
 
 	// A centred message (e.g. "Zoom in to see pitch").
 	static void drawMessage(QPainter &p, int w, int h, const QString &text);

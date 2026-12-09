@@ -54,6 +54,9 @@ YAxisWidget::YAxisWidget(TimeModel *model, QWidget *parent) :
 	m_menu_icon = Theme::icon(QStringLiteral(":/icons/ellipsis-vertical.svg"));
 
 	connect(m_model, &TimeModel::viewportChanged, this, qOverload<>(&QWidget::update));
+	// The value under the tracked pointer follows it.
+	connect(m_model, &TimeModel::cursorChanged, this, qOverload<>(&QWidget::update));
+	connect(m_model, &TimeModel::cursorCleared, this, qOverload<>(&QWidget::update));
 	// The focused layer is highlighted; focus usually changes with the selection.
 	connect(m_model, &TimeModel::selectionChanged, this, qOverload<>(&QWidget::update));
 	connect(m_model, &TimeModel::selectionCleared, this, qOverload<>(&QWidget::update));
@@ -270,6 +273,7 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 
 		QString top = hertz(sg->maxFrequency());
 		int y = drawName(r, channelName(tr("Spectrogram"), sg->channel(), n_spectrograms), QColor(), top);
+		// The overlays, one per line under the name.
 		if (sg->showFormants() && y + sfm.height() + 4 < r.bottom() - tfm.height())
 		{
 			int fy = y + 4;
@@ -282,6 +286,32 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 			painter.setFont(small_font);
 			painter.setPen(Theme::color(ThemeRole::Text2));
 			painter.drawText(PAD + 22, fy + sfm.ascent(), tr("Formants"));
+			y = fy + sfm.height();
+		}
+		if (sg->showPitch() && y + sfm.height() + 4 < r.bottom() - tfm.height())
+		{
+			int py = y + 4;
+			// A stroke of the contour, and its scale: the pitch range spans the height of the plot, whatever the
+			// frequency range of the spectrogram.
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(Theme::color(ThemeRole::Pitch));
+			painter.drawRoundedRect(QRectF(PAD, py + (sfm.height() - 3) / 2.0, 16, 3), 1.5, 1.5);
+			QString text;
+			switch (sg->pitchRange())
+			{
+				case PitchContour::Range::Ok:
+					text = tr("Pitch %1\u2013%2 Hz").arg(int(sg->minPitch())).arg(int(sg->maxPitch()));
+					break;
+				case PitchContour::Range::TooLong:
+					text = tr("Pitch: zoom in");
+					break;
+				case PitchContour::Range::TooShort:
+					text = tr("Pitch: zoom out");
+					break;
+			}
+			painter.setFont(small_font);
+			painter.setPen(Theme::color(ThemeRole::Text2));
+			painter.drawText(PAD + 22, py + sfm.ascent(), sfm.elidedText(text, Qt::ElideRight, w - 2 * PAD - 22));
 		}
 		drawTick(r, 0.0, top);
 		drawTick(r, 1.0, QStringLiteral("0"));
@@ -376,6 +406,44 @@ void YAxisWidget::paintEvent(QPaintEvent *)
 	// Right edge.
 	painter.setPen(QPen(Theme::color(ThemeRole::Border), 1));
 	painter.drawLine(QPointF(w - 0.5, 0), QPointF(w - 0.5, height()));
+
+	// Mouse tracking: the value under the pointer, at its height, next to the plot it is over. With the line that
+	// the plot draws at that height, this is the horizontal arm of the crosshair.
+	if (m_model->hasCursor() && m_model->cursorLane())
+	{
+		const QWidget *lane = nullptr;
+		auto find = [&](const auto &lanes) {
+			for (auto *candidate : lanes)
+			{
+				if (candidate == m_model->cursorLane() && candidate->isVisible())
+					lane = candidate;
+			}
+		};
+		find(m_waveforms);
+		find(m_spectrograms);
+		find(m_pitches);
+		find(m_intensities);
+
+		if (lane && !m_model->cursorValue().isEmpty())
+		{
+			const QRect r = laneRect(lane);
+			const QFont value_font = SignalPainter::monoFont();
+			const QFontMetricsF vfm(value_font);
+			const double pad_x = 6, pad_y = 2;
+			const double bw = vfm.horizontalAdvance(m_model->cursorValue()) + 2 * pad_x;
+			const double bh = vfm.height() + 2 * pad_y;
+			// Centred on the pointer's height, kept inside the lane, against the edge that the plot starts at.
+			double by = r.top() + m_model->cursorY() - bh / 2;
+			by = std::clamp(by, double(r.top()) + 1, std::max(double(r.top()) + 1, r.bottom() - bh));
+			const QRectF badge(w - 3 - bw, by, bw, bh);
+			painter.setPen(QPen(Theme::color(ThemeRole::BorderStrong), 1));
+			painter.setBrush(Theme::color(ThemeRole::Raised2));
+			painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+			painter.setFont(value_font);
+			painter.setPen(Theme::color(ThemeRole::Text));
+			painter.drawText(QPointF(badge.left() + pad_x, badge.top() + pad_y + vfm.ascent()), m_model->cursorValue());
+		}
+	}
 }
 
 void YAxisWidget::mousePressEvent(QMouseEvent *event)

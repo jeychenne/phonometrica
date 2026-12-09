@@ -31,6 +31,7 @@
 #include <phon/application/sound.hpp>
 #include <phon/application/signal_analysis.hpp>
 #include <phon/gui/time_model.hpp>
+#include <phon/gui/pitch_contour.hpp>
 #include <phon/analysis/signal_processing.hpp>
 #include <phon/utils/matrix.hpp>
 
@@ -63,6 +64,16 @@ public:
 	void setShowFormants(bool show);
 	bool showFormants() const { return m_show_formants; }
 	void readFormantSettings();
+
+	// Pitch overlay: the pitch contour drawn over the spectrogram, on its own scale (the pitch range of the pitch
+	// settings spans the height of the plot), as an alternative to the separate pitch track.
+	void setShowPitch(bool show);
+	bool showPitch() const { return m_show_pitch; }
+	void readPitchSettings();
+	double minPitch() const;
+	double maxPitch() const;
+	// Whether the visible window is of a size at which the pitch can be shown.
+	PitchContour::Range pitchRange() const;
 
 protected:
 
@@ -120,11 +131,14 @@ private:
 	                            int target_w, int target_h);
 
 	// Formant tracks for the current viewport: bring the cached frames up to date (estimating, on a worker thread,
-	// only those that are not cached yet), and draw them over the spectrogram into m_display.
+	// only those that are not cached yet).
 	void updateFormants();
 	void clearFormants();
+	// Draw the overlays that are shown (formant tracks, pitch contour) over the spectrogram, into m_display.
 	void composeDisplay();
 	double hertzToY(double hz) const;
+	// The pitch drawn at a vertical position, on the scale of the pitch overlay.
+	double yPosToPitch(int y) const;
 
 	// Map between time/frequency and pixel coordinates.
 	double timeToX(double t) const;
@@ -184,7 +198,11 @@ private:
 	class BackgroundTask *m_formant_task = nullptr;
 	quint64 m_formant_generation = 0;
 
-	// The spectrogram with the formant tracks drawn on it (only used while formants are shown).
+	// Pitch overlay: the contour of the visible window, computed off the GUI thread.
+	bool m_show_pitch = false;
+	PitchContour *m_pitch = nullptr;
+
+	// The spectrogram with the overlays (formant tracks, pitch contour) drawn on it; only used while one is shown.
 	QImage m_display;
 	bool m_display_dirty = true;
 
