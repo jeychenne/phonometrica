@@ -302,6 +302,10 @@ Example::
    var ds = load("data.csv")
    var females = filter(ds, "gender == 'F'")
 
+The comparisons ``<``, ``<=``, ``>`` and ``>=`` never match a missing value (an empty cell, ``nan``, ``NaN``, ``NA`` or
+``undefined``). To select on missing values, compare with ``nan``: ``"f0 != nan"`` keeps the rows that have a value in
+the column ``f0``, and ``"f0 == nan"`` those that do not, however the missing value is written in the cell.
+
 
 Post-hoc analysis
 -----------------

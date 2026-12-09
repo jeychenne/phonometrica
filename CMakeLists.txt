@@ -918,6 +918,15 @@ if(WITH_APPLICATION)
         set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Missing values (NaN, empty cells) in the filter and sort model of concordances and datasets (see
+    # tools/test_data_filter.cpp).
+    if(WITH_GUI)
+        add_executable(test_data_filter tools/test_data_filter.cpp)
+        target_link_libraries(test_data_filter PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME data_filter COMMAND test_data_filter)
+        set_tests_properties(data_filter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Validation of a layer against a coding protocol: the check, the dialog and the concordance of the labels that do
     # not follow the protocol (see tools/test_validate_layer.cpp).
     if(WITH_GUI)

@@ -161,7 +161,10 @@ void FilterBar::rebuild()
 		}
 		else {
 			strip.value_edit->setText(rule.value);
-			strip.value_edit->show();
+			// "is missing" and "is not missing" take no value: the field keeps its place, so the row does not jump.
+			strip.value_edit->setVisible(true);
+			strip.value_edit->setEnabled(filter_op_takes_value(rule.op));
+			strip.value_edit->setPlaceholderText(filter_op_takes_value(rule.op) ? tr("value") : QString());
 			strip.set_combo->hide();
 		}
 
@@ -379,6 +382,9 @@ void FilterBar::onStripChanged(int index)
 	else {
 		strip.set_combo->hide();
 		strip.value_edit->show();
+		// "is missing" and "is not missing" take no value: the field keeps its place, so the row does not jump.
+		strip.value_edit->setEnabled(filter_op_takes_value(op));
+		strip.value_edit->setPlaceholderText(filter_op_takes_value(op) ? tr("value") : QString());
 	}
 
 	// Build rule.
@@ -390,7 +396,7 @@ void FilterBar::onStripChanged(int index)
 		rule.set_values = strip.set_combo->checkedItems();
 		rule.value = rule.set_values.join(QStringLiteral(", "));
 	}
-	else {
+	else if (filter_op_takes_value(op)) {
 		rule.value = strip.value_edit->text();
 	}
 
@@ -408,6 +414,8 @@ void FilterBar::populateOperators(QComboBox *combo, bool numeric)
 		combo->addItem(QStringLiteral("\u2264"));    // ≤
 		combo->addItem(QStringLiteral(">"));
 		combo->addItem(QStringLiteral("\u2265"));    // ≥
+		combo->addItem(tr("is missing"));
+		combo->addItem(tr("is not missing"));
 	}
 	else {
 		combo->addItem(tr("equals"));
@@ -416,6 +424,8 @@ void FilterBar::populateOperators(QComboBox *combo, bool numeric)
 		combo->addItem(tr("does not contain"));
 		combo->addItem(tr("matches"));
 		combo->addItem(tr("is"));
+		combo->addItem(tr("is missing"));
+		combo->addItem(tr("is not missing"));
 	}
 }
 
@@ -429,6 +439,8 @@ FilterOp FilterBar::opFromIndex(int index, bool numeric) const
 		case 3: return FilterOp::Le;
 		case 4: return FilterOp::Gt;
 		case 5: return FilterOp::Ge;
+		case 6: return FilterOp::Missing;
+		case 7: return FilterOp::NotMissing;
 		default: return FilterOp::Eq;
 		}
 	}
@@ -440,6 +452,8 @@ FilterOp FilterBar::opFromIndex(int index, bool numeric) const
 		case 3: return FilterOp::NotContains;
 		case 4: return FilterOp::Regex;
 		case 5: return FilterOp::InSet;
+		case 6: return FilterOp::Missing;
+		case 7: return FilterOp::NotMissing;
 		default: return FilterOp::Contains;
 		}
 	}
@@ -455,6 +469,8 @@ int FilterBar::opToIndex(FilterOp op, bool numeric) const
 		case FilterOp::Le: return 3;
 		case FilterOp::Gt: return 4;
 		case FilterOp::Ge: return 5;
+		case FilterOp::Missing: return 6;
+		case FilterOp::NotMissing: return 7;
 		default: return 0;
 		}
 	}
@@ -466,6 +482,8 @@ int FilterBar::opToIndex(FilterOp op, bool numeric) const
 		case FilterOp::NotContains: return 3;
 		case FilterOp::Regex: return 4;
 		case FilterOp::InSet: return 5;
+		case FilterOp::Missing: return 6;
+		case FilterOp::NotMissing: return 7;
 		default: return 2;
 		}
 	}

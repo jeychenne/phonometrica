@@ -22,21 +22,58 @@
 #include <cmath>
 #include <phon/gui/data_filter.hpp>
 #include <phon/gui/data_table_display.hpp>
+#include <phon/application/data_table.hpp>
 
 namespace phonometrica {
 
-// The cell at `index` as a number: NumberRole (the value as stored) when the source model gives it, since a
-// concordance's text is rounded to the display precision; otherwise `text` parsed. `ok` is false if it is not a number.
-static double cell_number(const QAbstractItemModel *model, const QModelIndex &index, const QString &text, bool *ok)
+// What a cell is, for comparisons. A number that is NaN is never a Number here, so that every comparison below is
+// between real numbers: NaN compares false with everything, which neither a filter nor a sort can work with.
+enum class CellKind
 {
+	Number,   // a number (possibly infinite)
+	Text,     // anything else that is not missing
+	Missing   // an empty cell, or a missing-value token ("nan", "NaN", "NA", "undefined")
+};
+
+static bool is_missing_text(const QString &text)
+{
+	auto utf8 = text.trimmed().toUtf8();
+	return DataTable::is_missing_value_token(std::string_view(utf8.constData(), (size_t) utf8.size()));
+}
+
+// Classify the cell at `index`, whose text is `text`, and give its number if it is one: NumberRole (the value as
+// stored) when the source model gives it, since a concordance's text is rounded to the display precision; otherwise
+// `text` parsed.
+static CellKind classify_cell(const QAbstractItemModel *model, const QModelIndex &index, const QString &text,
+                              double *value)
+{
+	bool ok = false;
+	double d = 0;
 	QVariant number = model->data(index, NumberRole);
 	if (number.isValid())
 	{
-		double d = number.toDouble();
-		*ok = !std::isnan(d);
-		return d;
+		d = number.toDouble();
+		ok = true;
 	}
-	return text.toDouble(ok);
+	else
+	{
+		d = text.toDouble(&ok); // also parses "nan" and "inf"
+	}
+
+	if (ok && !std::isnan(d))
+	{
+		*value = d;
+		return CellKind::Number;
+	}
+	return is_missing_text(text) ? CellKind::Missing : CellKind::Text;
+}
+
+// The cell at `index` as a number. `ok` is false if it is not a number (text, or a missing value).
+static double cell_number(const QAbstractItemModel *model, const QModelIndex &index, const QString &text, bool *ok)
+{
+	double d = 0;
+	*ok = classify_cell(model, index, text, &d) == CellKind::Number;
+	return d;
 }
 
 // ─── FilterRule ─────────────────────────────────────────────────────
@@ -53,10 +90,14 @@ void FilterRule::prepare()
 	    op == FilterOp::Lt || op == FilterOp::Le ||
 	    op == FilterOp::Gt || op == FilterOp::Ge)
 	{
+		// "nan" parses as a number, but nothing equals NaN: it is handled as a missing value instead.
 		bool ok;
 		numeric_value = value.toDouble(&ok);
-		numeric_valid = ok;
+		numeric_valid = ok && !std::isnan(numeric_value);
 	}
+
+	// "== nan" and "!= nan" (or NA, undefined) test whether the cell is missing.
+	value_missing = (op == FilterOp::Eq || op == FilterOp::Ne) && !value.trimmed().isEmpty() && is_missing_text(value);
 }
 
 // ─── DataFilterProxyModel ───────────────────────────────────────────
@@ -253,16 +294,27 @@ bool DataFilterProxyModel::lessThan(const QModelIndex &left, const QModelIndex &
 	auto left_data = sourceModel()->data(left, Qt::EditRole).toString();
 	auto right_data = sourceModel()->data(right, Qt::EditRole).toString();
 
-	// Try numeric comparison first, on the numbers as stored.
-	bool left_ok, right_ok;
-	double lv = cell_number(sourceModel(), left, left_data, &left_ok);
-	double rv = cell_number(sourceModel(), right, right_data, &right_ok);
+	double lv = 0, rv = 0;
+	auto left_kind = classify_cell(sourceModel(), left, left_data, &lv);
+	auto right_kind = classify_cell(sourceModel(), right, right_data, &rv);
 
-	if (left_ok && right_ok) {
-		return lv < rv;
+	// Missing values go last whichever way the column is sorted. For a descending sort, the view puts `right`
+	// first when lessThan(left, right): a missing value must then be "less" than anything else to end up last.
+	if (left_kind == CellKind::Missing || right_kind == CellKind::Missing)
+	{
+		if (left_kind == right_kind)
+			return false;
+		bool left_last = (left_kind == CellKind::Missing);
+		return (sortOrder() == Qt::AscendingOrder) ? !left_last : left_last;
 	}
 
-	// Fall back to case-insensitive string comparison.
+	// Numbers before text, so that a column that mixes them has one order.
+	if (left_kind != right_kind)
+		return left_kind == CellKind::Number;
+
+	if (left_kind == CellKind::Number)
+		return lv < rv;
+
 	return QString::compare(left_data, right_data, Qt::CaseInsensitive) < 0;
 }
 
@@ -271,7 +323,7 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 	// An empty value is a no-op: the rule passes all rows.
 	// This prevents hiding everything when the user hasn't typed anything yet.
 	// For InSet, nothing checked also means no filtering (show all).
-	if (rule.op != FilterOp::InSet && rule.value.isEmpty())
+	if (rule.op != FilterOp::InSet && filter_op_takes_value(rule.op) && rule.value.isEmpty())
 		return true;
 	if (rule.op == FilterOp::InSet && rule.set_values.isEmpty())
 		return true;
@@ -283,8 +335,20 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 
 	switch (rule.op)
 	{
+	case FilterOp::Missing:
+	case FilterOp::NotMissing:
+	{
+		double cv;
+		bool missing = classify_cell(sourceModel(), idx, cell, &cv) == CellKind::Missing;
+		return missing == (rule.op == FilterOp::Missing);
+	}
 	case FilterOp::Eq:
 	{
+		// "== nan": the cell is missing, however that is written in the cell (empty, "nan", "NA"...).
+		if (rule.value_missing) {
+			double cv;
+			return classify_cell(sourceModel(), idx, cell, &cv) == CellKind::Missing;
+		}
 		// Try numeric comparison if the rule value parsed OK.
 		if (rule.numeric_valid) {
 			bool ok;
@@ -295,6 +359,10 @@ bool DataFilterProxyModel::matchesRule(int sourceRow, const FilterRule &rule) co
 	}
 	case FilterOp::Ne:
 	{
+		if (rule.value_missing) {
+			double cv;
+			return classify_cell(sourceModel(), idx, cell, &cv) != CellKind::Missing;
+		}
 		if (rule.numeric_valid) {
 			bool ok;
 			double cv = cell_number(sourceModel(), idx, cell, &ok);
@@ -363,6 +431,8 @@ const char *filter_op_to_string(FilterOp op)
 	case FilterOp::NotContains: return "!contains";
 	case FilterOp::Regex:       return "matches";
 	case FilterOp::InSet:       return "in";
+	case FilterOp::Missing:     return "missing";
+	case FilterOp::NotMissing:  return "!missing";
 	}
 	return "==";
 }
@@ -380,6 +450,8 @@ FilterOp string_to_filter_op(const char *s)
 	if (sv == "!contains")  return FilterOp::NotContains;
 	if (sv == "matches")    return FilterOp::Regex;
 	if (sv == "in")         return FilterOp::InSet;
+	if (sv == "missing")    return FilterOp::Missing;
+	if (sv == "!missing")   return FilterOp::NotMissing;
 	return FilterOp::Eq;
 }
 

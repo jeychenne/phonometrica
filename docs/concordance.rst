@@ -109,6 +109,13 @@ cross at the end of a rule to remove it. The available operators depend on the c
 
 - For text columns: *equals*, *not equals*, *contains*, *does not contain*, *matches regex*, and *is one of* (select from the unique values in the column).
 - For numeric columns: *=*, *≠*, *<*, *≤*, *>*, *≥*.
+- For all columns: *is missing* and *is not missing*, which take no value.
+
+A **missing value** is a cell without a value: an empty cell, or one that contains ``nan`` (what a measurement that could not be
+made is shown as, for instance the pitch of an unvoiced sound), ``NaN``, ``NA`` or ``undefined``. The comparisons *<*, *≤*, *>* and
+*≥* never match a missing value, so a rule such as *F0 > 100* also leaves out the rows where F0 is missing. Use *is not missing* to
+keep only the rows that have a value in a column, and *is missing* to see those that do not (typing ``nan`` as the value of *=* or
+*≠* does the same).
 
 With two rules or more, **Show rows that match** chooses how they combine: **all rules** (the default: a row must
 satisfy every rule to be displayed) or **any rule** (a row is displayed if it satisfies at least one of them). The word
@@ -230,6 +237,10 @@ Sorting
 
 You can sort the concordance by any column by right-clicking on the column header and choosing *Sort ascending*
 or *Sort descending*.
+
+Numbers are sorted by value and text alphabetically, ignoring case; in a column that mixes them, numbers come before
+text in ascending order. Missing values (empty cells and ``nan``) are always placed at the end, whether the column is
+sorted in ascending or in descending order, so that the highest and the lowest values are both easy to find.
 
 Renaming columns
 ~~~~~~~~~~~~~~~~

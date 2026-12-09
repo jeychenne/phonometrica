@@ -44,8 +44,13 @@ enum class FilterOp
 	Contains,      // text contains substring (case-insensitive)
 	NotContains,   // text does not contain substring
 	Regex,         // text matches regex
-	InSet          // text is one of a set of values (factor levels)
+	InSet,         // text is one of a set of values (factor levels)
+	Missing,       // the cell is missing: empty or a missing-value token such as "nan" (takes no value)
+	NotMissing     // the cell is not missing (takes no value)
 };
+
+// Operators that test the cell alone: their rule has no value.
+inline bool filter_op_takes_value(FilterOp op) { return op != FilterOp::Missing && op != FilterOp::NotMissing; }
 
 // How multiple rules combine.
 enum class FilterLogic
@@ -63,6 +68,7 @@ struct FilterRule
 	QRegularExpression regex;          // compiled regex (for Regex op)
 	double numeric_value = 0.0;        // pre-parsed (for numeric ops)
 	bool numeric_valid = false;        // whether numeric_value was parsed OK
+	bool value_missing = false;        // the value is a missing-value token ("nan", "NA"...): == and != test for it
 
 	// Call after setting value/op to pre-compute derived fields.
 	void prepare();
@@ -125,7 +131,9 @@ protected:
 
 	bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
 
-	// Enable numeric-aware sorting: if both values parse as doubles, compare numerically.
+	// Order of the cells of a column: numbers, by value; then text, ignoring case; then missing values (empty cells
+	// and missing-value tokens such as "nan"). Missing values stay at the end whichever way the column is sorted,
+	// since they are what the user is least likely to be looking for.
 	bool lessThan(const QModelIndex &left, const QModelIndex &right) const override;
 
 private:
@@ -141,7 +149,7 @@ private:
 };
 
 // Convert between FilterOp and serialization strings used by FilterRuleData.
-// Strings: "==", "!=", "<", "<=", ">", ">=", "contains", "!contains", "matches", "in".
+// Strings: "==", "!=", "<", "<=", ">", ">=", "contains", "!contains", "matches", "in", "missing", "!missing".
 const char *filter_op_to_string(FilterOp op);
 FilterOp string_to_filter_op(const char *s);
 

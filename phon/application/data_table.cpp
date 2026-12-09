@@ -876,18 +876,30 @@ static ScriptFilterOp parse_filter_op(const String &op)
 	            "Expected one of: ==, !=, <, <=, >, >=, contains, !contains, matches", op);
 }
 
+// Empty, or a missing-value token, once surrounding white space is removed.
+static bool is_missing_text(const String &text)
+{
+	String trimmed = text;
+	trimmed.trim();
+	return DataTable::is_missing_value_token(trimmed.view());
+}
+
 // `cell` is the cell's text and `cv` its number as stored (get_number(), NaN if it is not a number): numbers are
-// compared at full precision, not as a concordance displays them.
+// compared at full precision, not as a concordance displays them. `value_missing` says that the value is a
+// missing-value token ("nan", "NA"...): == and != then test whether the cell is missing, however that is written in
+// the cell (nothing equals NaN, so a numeric comparison could never find it).
 static bool test_cell(const String &cell, double cv, ScriptFilterOp op, const String &value,
-                      double num_value, bool num_valid, phonometrica::Regex *re)
+                      double num_value, bool num_valid, bool value_missing, phonometrica::Regex *re)
 {
 	const bool ok = !std::isnan(cv);
 	switch (op)
 	{
 	case ScriptFilterOp::Eq:
+		if (value_missing) return !ok && is_missing_text(cell);
 		if (num_valid && ok) return cv == num_value;
 		return String::iequals(cell, value);
 	case ScriptFilterOp::Ne:
+		if (value_missing) return ok || !is_missing_text(cell);
 		if (num_valid && ok) return cv != num_value;
 		return !String::iequals(cell, value);
 	case ScriptFilterOp::Lt: return ok && cv < num_value;
@@ -968,6 +980,7 @@ struct PreparedClause
 	String value;
 	double num_value;
 	bool num_valid;
+	bool value_missing = false;
 	std::unique_ptr<phonometrica::Regex> re;
 };
 
@@ -998,7 +1011,9 @@ static Variant filter_rows(DataTable &table, const String &expr, const String &l
 			    pc.op == ScriptFilterOp::Lt || pc.op == ScriptFilterOp::Le ||
 			    pc.op == ScriptFilterOp::Gt || pc.op == ScriptFilterOp::Ge)
 			{
-				bool ok; pc.num_value = pc.value.to_float(&ok); pc.num_valid = ok;
+				bool ok; pc.num_value = pc.value.to_float(&ok); pc.num_valid = ok && !std::isnan(pc.num_value);
+				pc.value_missing = (pc.op == ScriptFilterOp::Eq || pc.op == ScriptFilterOp::Ne)
+				                   && !pc.value.empty() && is_missing_text(pc.value);
 				if (!pc.num_valid && (pc.op == ScriptFilterOp::Lt || pc.op == ScriptFilterOp::Le ||
 				                      pc.op == ScriptFilterOp::Gt || pc.op == ScriptFilterOp::Ge))
 					throw error("[Type error] Operator \"%\" requires a numeric value, got \"%\"", c.op, pc.value);
@@ -1021,7 +1036,7 @@ static Variant filter_rows(DataTable &table, const String &expr, const String &l
 			bool group_pass = true;
 			for (auto &pc : pg) {
 				if (!test_cell(table.get_cell(i, pc.col), table.get_number(i, pc.col), pc.op, pc.value, pc.num_value,
-				               pc.num_valid, pc.re.get()))
+				               pc.num_valid, pc.value_missing, pc.re.get()))
 				{ group_pass = false; break; }
 			}
 			if (group_pass) { row_pass = true; break; }
