@@ -45,7 +45,9 @@ Return the duration of the selection in the current annotation or sound view, or
 
 .. function:: get_visible_channels()
 
-Return a list of the visible channel indices in the current annotation or sound view.
+Return a list of the visible channel indices in the current annotation or sound view. When the view shows the average of
+all channels instead of the channels, the list is ``[0]``: the measurement functions below accept 0 as a channel and
+analyse the average.
 
 
 Structural transformations

@@ -730,7 +730,9 @@ void InspectorPanel::measure()
 	QString note;
 	if (!m.point && (t2 - t1) < 0.03)
 		note = tr("Means over 30 ms around the centre of the selection.");
-	if (m_sound_view->visibleChannels().size() > 1)
+	if (m.channel == 0)
+		note += (note.isEmpty() ? QString() : QStringLiteral(" ")) + tr("Average of all channels.");
+	else if (m_sound_view->visibleChannels().size() > 1)
 		note += (note.isEmpty() ? QString() : QStringLiteral(" ")) + tr("Channel %1.").arg(m.channel);
 	m_measure_status->setText(note);
 	m_measure_status->setVisible(!note.isEmpty());

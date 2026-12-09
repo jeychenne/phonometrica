@@ -878,7 +878,8 @@ SoundView::Measurement SoundView::measure(double t1, double t2) const
 	}
 	m.t1 = t1;
 	m.t2 = m.point ? t1 : t2;
-	m.channel = m_visible_channels.empty() ? 1 : std::max(1, m_visible_channels.front());
+	// The channel the user is looking at: the average if it is shown, else the first visible channel.
+	m.channel = m_show_average ? 0 : (m_visible_channels.empty() ? 1 : std::max(1, m_visible_channels.front()));
 	if (!m_sound)
 		return m;
 
@@ -1538,7 +1539,7 @@ void SoundView::onVoiceReport()
 		const bool mono = m_sound->is_mono();
 		const QString ind = mono ? QString() : QStringLiteral("  ");
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			// Single-shot computation: the kernel owns pulse detection,
 			// jitter/shimmer aggregation, period summary and HNR. The GUI
@@ -1546,7 +1547,7 @@ void SoundView::onVoiceReport()
 			auto r = m_sound->compute_voice_report(ch, t1, t2);
 
 			if (!mono)
-				body += tr("Channel %1:\n").arg(ch);
+				body += QStringLiteral("%1:\n").arg(channelLabel(ch));
 
 			body += ind + tr("Pulses\n");
 			body += ind + tr("  Number of pulses: %1\n").arg(r.num_pulses);
@@ -1837,12 +1838,12 @@ void SoundView::onGetFormants()
 		QString heading = tr("Formants at %1 s").arg(t, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			auto formants = m_sound->get_formants(ch, t, nformant, nyquist, win_size, lpc_order);
 
 			if (!m_sound->is_mono())
-				body += tr("  Channel %1:\n").arg(ch);
+				body += QStringLiteral("  %1:\n").arg(channelLabel(ch));
 
 			for (int i = 0; i < nformant; i++)
 			{
@@ -1900,12 +1901,12 @@ void SoundView::onGetMeanFormants()
 		QString heading = tr("Mean formants (%1–%2 s)").arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			auto formants = m_sound->get_formants(ch, times, nformant, nyquist, win_size, lpc_order);
 
 			if (!m_sound->is_mono())
-				body += tr("  Channel %1:\n").arg(ch);
+				body += QStringLiteral("  %1:\n").arg(channelLabel(ch));
 
 			for (int i = 0; i < nformant; i++)
 			{
@@ -1962,7 +1963,7 @@ void SoundView::onGetPitch()
 		QString heading = tr("Pitch at %1 s").arg(t, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			double f0 = m_sound->get_pitch(ch, method, t, min_pitch, max_pitch, threshold);
 			QString value = (f0 > 0) ? tr("%1 Hz").arg(f0, 0, 'f', hzDecimals()) : tr("undefined");
@@ -1970,7 +1971,7 @@ void SoundView::onGetPitch()
 			if (m_sound->is_mono())
 				body += tr("%1").arg(value);
 			else
-				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+				body += QStringLiteral("  %1: %2\n").arg(channelLabel(ch), value);
 		}
 
 		writeToOutput(heading, body);
@@ -2010,7 +2011,7 @@ void SoundView::onGetMeanPitch()
 		QString heading = tr("Mean pitch (%1–%2 s)").arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			double f0 = m_sound->get_mean_pitch(ch, method, t1, t2, min_pitch, max_pitch, threshold);
 			QString value = (f0 > 0) ? tr("%1 Hz").arg(f0, 0, 'f', hzDecimals()) : tr("undefined");
@@ -2018,7 +2019,7 @@ void SoundView::onGetMeanPitch()
 			if (m_sound->is_mono())
 				body += tr("%1").arg(value);
 			else
-				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+				body += QStringLiteral("  %1: %2\n").arg(channelLabel(ch), value);
 		}
 
 		writeToOutput(heading, body);
@@ -2057,7 +2058,7 @@ void SoundView::onGetIntensity()
 		QString heading = tr("Intensity at %1 s").arg(t, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			double dB = m_sound->get_intensity(ch, t, Sound::default_intensity_min_pitch());
 			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
@@ -2065,7 +2066,7 @@ void SoundView::onGetIntensity()
 			if (m_sound->is_mono())
 				body += tr("%1").arg(value);
 			else
-				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+				body += QStringLiteral("  %1: %2\n").arg(channelLabel(ch), value);
 		}
 
 		writeToOutput(heading, body);
@@ -2098,7 +2099,7 @@ void SoundView::onGetMeanIntensity()
 		QString heading = tr("Mean intensity (%1–%2 s)").arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			double dB = m_sound->get_mean_intensity(ch, t1, t2, Sound::default_intensity_min_pitch());
 			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
@@ -2106,7 +2107,7 @@ void SoundView::onGetMeanIntensity()
 			if (m_sound->is_mono())
 				body += tr("%1").arg(value);
 			else
-				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+				body += QStringLiteral("  %1: %2\n").arg(channelLabel(ch), value);
 		}
 
 		writeToOutput(heading, body);
@@ -2209,7 +2210,7 @@ void SoundView::onGetSpectralLevel()
 				.arg(cursor, 0, 'f', 4).arg(t2 - t1, 0, 'f', 4);
 		QString body;
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			double dB = m_sound->get_spectral_level(ch, t1, t2, frequency, window_type, preemphasis);
 			QString value = tr("%1 dB").arg(dB, 0, 'f', 1);
@@ -2217,7 +2218,7 @@ void SoundView::onGetSpectralLevel()
 			if (m_sound->is_mono())
 				body += value;
 			else
-				body += tr("  Channel %1: %2\n").arg(ch).arg(value);
+				body += QStringLiteral("  %1: %2\n").arg(channelLabel(ch), value);
 		}
 
 		writeToOutput(heading, body);
@@ -2294,11 +2295,11 @@ void SoundView::onGetH1H2()
 		QString body;
 		const bool mono = m_sound->is_mono();
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			auto h = m_sound->get_harmonics(ch, t, settings);
 			if (!mono)
-				body += tr("Channel %1:\n").arg(ch);
+				body += QStringLiteral("%1:\n").arg(channelLabel(ch));
 			body += formatHarmonics(h, mono ? QString() : QStringLiteral("  "), false);
 		}
 
@@ -2335,11 +2336,11 @@ void SoundView::onGetMeanH1H2()
 		QString body;
 		const bool mono = m_sound->is_mono();
 
-		for (int ch : m_visible_channels)
+		for (int ch : visibleChannels())
 		{
 			auto h = m_sound->get_mean_harmonics(ch, t1, t2, settings);
 			if (!mono)
-				body += tr("Channel %1:\n").arg(ch);
+				body += QStringLiteral("%1:\n").arg(channelLabel(ch));
 			body += formatHarmonics(h, mono ? QString() : QStringLiteral("  "), true);
 		}
 
@@ -2891,49 +2892,68 @@ void SoundView::onChannelAction(QAction *action)
 	int channel = action->data().toInt();
 	bool show = action->isChecked();
 
-	// Guard: don't allow unchecking everything.
-	if (!show)
+	if (channel == 0)
 	{
-		int visible_count = m_show_average ? 1 : 0;
-		visible_count += (int)m_visible_channels.size();
+		// Averaging replaces the channels by their average, and turning it off brings all of them back.
+		m_show_average = show;
+		m_visible_channels.clear();
+		for (int c = 1; !show && c <= m_sound->nchannel(); c++)
+			m_visible_channels.push_back(c);
 
-		// Are we about to remove the last one?
-		bool removing_last = false;
-		if (channel == 0 && m_show_average)
-			removing_last = (visible_count == 1);
-		else if (channel != 0 && std::find(m_visible_channels.begin(), m_visible_channels.end(), channel) != m_visible_channels.end())
-			removing_last = (visible_count == 1);
+		// setChecked() does not trigger the group, so this does not come back here.
+		for (auto *other : action->actionGroup()->actions())
+		{
+			if (other != action)
+				other->setChecked(!show);
+		}
+	}
+	else if (show)
+	{
+		// The view shows either the average or channels, never both: picking a channel while the average is shown
+		// replaces the average by that channel.
+		if (m_show_average)
+		{
+			m_show_average = false;
+			for (auto *other : action->actionGroup()->actions())
+			{
+				if (other->data().toInt() == 0)
+					other->setChecked(false);
+			}
+		}
 
-		if (removing_last)
+		if (std::find(m_visible_channels.begin(), m_visible_channels.end(), channel) == m_visible_channels.end())
+		{
+			m_visible_channels.push_back(channel);
+			std::sort(m_visible_channels.begin(), m_visible_channels.end());
+		}
+	}
+	else
+	{
+		// Guard: don't allow unchecking everything.
+		if (m_visible_channels.size() == 1 && m_visible_channels.front() == channel)
 		{
 			QMessageBox::warning(this, tr("Channel selection"),
 				tr("At least one channel must be visible."));
 			action->setChecked(true);
 			return;
 		}
-	}
 
-	m_waveforms[channel]->setVisible(show);
-
-	if (channel == 0)
-	{
-		m_show_average = show;
-	}
-	else
-	{
-		if (show)
-		{
-			if (std::find(m_visible_channels.begin(), m_visible_channels.end(), channel) == m_visible_channels.end())
-				m_visible_channels.push_back(channel);
-		}
-		else
-		{
-			m_visible_channels.erase(
-				std::remove(m_visible_channels.begin(), m_visible_channels.end(), channel),
-				m_visible_channels.end());
-		}
+		m_visible_channels.erase(
+			std::remove(m_visible_channels.begin(), m_visible_channels.end(), channel),
+			m_visible_channels.end());
 	}
 
 	updatePlotVisibility();
 }
+
+std::vector<int> SoundView::visibleChannels() const
+{
+	return m_show_average ? std::vector<int>{0} : m_visible_channels;
+}
+
+QString SoundView::channelLabel(int channel) const
+{
+	return channel == 0 ? tr("Average of all channels") : tr("Channel %1").arg(channel);
+}
+
 } // namespace phonometrica

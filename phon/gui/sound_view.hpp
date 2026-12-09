@@ -98,7 +98,9 @@ public:
 	// Re-read the analysis settings in every plot and redraw (after the inspector changed them).
 	void applyAnalysisSettings();
 	TimeModel *timeModel() const { return m_model; }
-	const std::vector<int> &visibleChannels() const { return m_visible_channels; }
+	// What the view shows of the sound's channels: either their average, as {0}, or some of the channels (1..N, in
+	// display order).
+	std::vector<int> visibleChannels() const;
 
 signals:
 
@@ -266,7 +268,11 @@ private:
 	std::vector<QFrame *> m_pitch_lines;
 	std::vector<QFrame *> m_intensity_lines;
 
-	// Track which channels are visible.
+	// How a measurement names a channel in the output panel (see visibleChannels).
+	QString channelLabel(int channel) const;
+
+	// Track which channels are visible (1..N, sorted): none while the average is shown (m_show_average), since the
+	// view shows either the average or channels.
 	std::vector<int> m_visible_channels;
 	bool m_show_average = false;
 	bool m_show_waveform = true;

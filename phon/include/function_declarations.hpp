@@ -849,7 +849,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_selection_duration()\nReturn the duration of the selection in the current view, or 0 if there is no selection."
 	}},
 	{ "get_visible_channels",  {
-		"get_visible_channels()\nReturn a list of the visible channel indices in the current view."
+		"get_visible_channels()\nReturn a list of the visible channel indices in the current view (0 for the average of all channels)."
 	}},
 
 	// ── Dialogs ─────────────────────────────────────────────────
