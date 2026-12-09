@@ -1247,6 +1247,12 @@ void MainWindow::onCloseProject()
 		return;
 
 	Project::close();
+
+	// Closing is explicit: clear the console and the output panel even if the project was empty and unsaved
+	// (clearForProjectSwitch() leaves them alone in that case).
+	m_console->reset();
+	m_output->clear();
+
 	m_file_manager->refresh();
 	updateWindowTitle();
 	statusBar()->showMessage(tr("Project closed"), 2000);
@@ -1886,7 +1892,15 @@ bool MainWindow::clearForProjectSwitch()
 		destroyTab(i);
 	}
 
-	// Clear project-specific state.
+	// Clear project-specific state. What the console and the output panel show belongs to the project that is being
+	// left; with no project open (the empty one that exists at startup), it is kept, so that what startup scripts
+	// printed survives opening a project.
+	auto *project = Project::get();
+	if (project->has_path() || !project->empty())
+	{
+		m_console->reset();
+		m_output->clear();
+	}
 	setLastQuery({});
 	m_info_panel->onSelectionChanged({});
 	updateWindowTitle();

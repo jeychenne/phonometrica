@@ -319,10 +319,7 @@ void Console::contextMenuEvent(QContextMenuEvent *e)
 	auto *menu = createStandardContextMenu();
 	menu->addSeparator();
 	auto *clear_action = menu->addAction(tr("Clear"));
-	connect(clear_action, &QAction::triggered, this, [this]() {
-		clear();
-		addPrompt();
-	});
+	connect(clear_action, &QAction::triggered, this, &Console::reset);
 	menu->exec(e->globalPos());
 	delete menu;
 }
@@ -505,6 +502,15 @@ void Console::addPrompt()
 	insertPrompt(cursor);
 	setTextCursor(cursor);
 	goToEnd();
+}
+
+void Console::reset()
+{
+	clear();
+
+	// runCode() appends a prompt when execution returns: adding one here too would leave two prompts stacked.
+	if (!m_in_runcode)
+		addPrompt();
 }
 
 void Console::insertPrompt(QTextCursor &cursor)

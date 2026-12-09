@@ -68,6 +68,9 @@ public:
 	// Display a new prompt at the current position.
 	void addPrompt();
 
+	// Empty the console and show a fresh prompt. The history of commands is kept.
+	void reset();
+
 	// Append a newline (used before script output so it doesn't land on the prompt line).
 	void appendNewLine();
 
