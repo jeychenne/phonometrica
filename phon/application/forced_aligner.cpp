@@ -372,12 +372,17 @@ std::vector<String> ForcedAligner::inventory() const
 
 alignment::Result ForcedAligner::align_chunk(std::span<const float> samples, const String &text, const Options &opts,
                                              const std::function<bool()> &cancelled,
-                                             const std::vector<std::string> *labels)
+                                             const std::vector<std::string> *labels, std::vector<int> *sources)
 {
 	String err;
 	auto words = words_for(text, opts, &err, labels);
 	if (words.empty())
 		throw std::runtime_error(err.empty() ? std::string("nothing to align") : to_std(err));
+	if (sources)
+	{
+		sources->clear();
+		for (auto &w : words) sources->push_back(w.source);
+	}
 
 	int frames = 0;
 	auto logp = m_model->log_posteriors(samples, &frames, cancelled);
@@ -401,8 +406,42 @@ static void append_tiled(Layer &layer, double &previous_end, double start, doubl
 	previous_end = end;
 }
 
+std::vector<Layer> ForcedAligner::Result::layers(bool review_layer) const
+{
+	std::vector<Layer> out = { words };
+	out.insert(out.end(), tags.begin(), tags.end());
+	out.push_back(phones);
+	if (review_layer) out.push_back(review);
+	return out;
+}
+
+// Items (separated by spaces) of the events of `layer` whose midpoint lies in [start, end], in order.
+static std::vector<String> items_within(const Layer &layer, double start, double end)
+{
+	std::vector<String> out;
+	const double eps = 1e-4;
+	for (auto &e : layer.events)
+	{
+		double mid = (e.start + e.end) / 2;
+		if (mid < start - eps || mid > end + eps) continue;
+		std::string text = to_std(e.text);
+		size_t pos = 0;
+		while (pos < text.size())
+		{
+			size_t a = text.find_first_not_of(" \t\r\n", pos);
+			if (a == std::string::npos) break;
+			size_t b = text.find_first_of(" \t\r\n", a);
+			if (b == std::string::npos) b = text.size();
+			out.push_back(String(text.substr(a, b - a)));
+			pos = b;
+		}
+	}
+	return out;
+}
+
 ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, const Options &opts,
-                                           ProgressCallback progress, const Layer *word_labels)
+                                           ProgressCallback progress, const Layer *word_labels,
+                                           const std::vector<const Layer *> &tags)
 {
 	if (opts.input != Input::Phones || (word_labels && word_labels->has_instants))
 		word_labels = nullptr;
@@ -433,6 +472,14 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 	result.phones = Layer(opts.phone_layer, false);
 	result.review = Layer(opts.review_layer, true);
 	double words_end = 0, phones_end = 0;
+	std::vector<const Layer *> tag_sources;
+	for (auto *t : tags)
+	{
+		if (!t || t->has_instants) continue;
+		tag_sources.push_back(t);
+		result.tags.emplace_back(opts.word_layer + String("-") + t->label, false);
+	}
+	std::vector<double> tags_end(tag_sources.size(), 0.0);
 
 	// Total duration to process, for progress.
 	double todo = 0, done = 0;
@@ -483,9 +530,10 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 		}
 
 		alignment::Result r;
+		std::vector<int> sources;   // word of the text from which each entry of the lattice comes
 		try
 		{
-			r = align_chunk(chunk, text, chunk_opts, cancelled, labelled ? &labels : nullptr);
+			r = align_chunk(chunk, text, chunk_opts, cancelled, labelled ? &labels : nullptr, &sources);
 		}
 		catch (std::exception &e)
 		{
@@ -521,9 +569,56 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 		}
 		for (auto &w : r.words)
 			append_tiled(result.words, words_end, offset + w.start, offset + w.end, String(w.label), opts.pause_label);
+
+		// Tags of the words, from layers with one item per word of the transcription. An aligned word comes from a word
+		// of the text, or from part of one when the dictionary splits it (j'ai -> j' ai): the parts get the parts of
+		// the word's item if it has as many (PRON+AUX -> PRON, AUX), otherwise the whole item.
+		const size_t text_words = opts.input == Input::Phones ? alignment::phonemic_words(to_std(text)).size()
+		                                                      : alignment::PronunciationDictionary::words(to_std(text)).size();
+		std::vector<int> word_source(r.words.size(), -1);
+		std::vector<int> part_count(text_words, 0), part_index(r.words.size(), 0);
+		bool mapped = true;
+		for (size_t i = 0; i < r.words.size(); i++)
+		{
+			const int e = r.words[i].word;
+			const int src = (e >= 0 && size_t(e) < sources.size()) ? sources[size_t(e)] : -1;
+			if (src < 0 || size_t(src) >= text_words) { mapped = false; break; }
+			word_source[i] = src;
+			part_index[i] = part_count[size_t(src)]++;
+		}
+		bool all_tagged = !tag_sources.empty();
+		for (size_t k = 0; k < tag_sources.size(); k++)
+		{
+			auto items = items_within(*tag_sources[k], ev.start, ev.end);
+			const bool match = mapped && items.size() == text_words;
+			if (!match && all_tagged)
+				result.tag_mismatches.push_back({ ev.start, ev.end, text,
+					String::format("%d item(s) in layer \"%s\" for %d word(s)", int(items.size()),
+					               tag_sources[k]->label.data(), int(text_words)) });
+			all_tagged = all_tagged && match;
+			for (size_t i = 0; i < r.words.size(); i++)
+			{
+				String label;
+				if (match)
+				{
+					label = items[size_t(word_source[i])];
+					const int parts = part_count[size_t(word_source[i])];
+					if (parts > 1)
+					{
+						auto pieces = label.split("+");
+						if (intptr_t(pieces.size()) == intptr_t(parts)) label = pieces[part_index[i]];
+					}
+				}
+				auto &w = r.words[i];
+				append_tiled(result.tags[k], tags_end[k], offset + w.start, offset + w.end, label, opts.pause_label);
+			}
+		}
+		if (all_tagged) result.tagged++;
 	}
 
 	if (words_end < duration) result.words.add_interval(words_end, duration, opts.pause_label);
+	for (size_t k = 0; k < result.tags.size(); k++)
+		if (tags_end[k] < duration) result.tags[k].add_interval(tags_end[k], duration, opts.pause_label);
 	if (phones_end < duration) result.phones.add_interval(phones_end, duration, opts.pause_label);
 
 	result.compute_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -553,6 +648,9 @@ ForcedAligner::Options ForcedAligner::saved_options()
 		o.language = str("align/language", o.language);
 	o.espeak_fallback = o.input == Input::Espeak || missing == "espeak";
 	o.word_labels = str("align/word_labels", o.word_labels);
+	if (s.value("align/tags", false).toBool())
+		for (auto &name : s.value("align/tag_layers").toString().split(' ', Qt::SkipEmptyParts))
+			o.tag_layers.push_back(String(name.toUtf8().constData()));
 	o.user_dictionary_path = str("align/user_dictionary", o.user_dictionary_path);
 	o.word_layer = str("align/word_layer", o.word_layer);
 	o.phone_layer = str("align/phone_layer", o.phone_layer);
@@ -570,7 +668,8 @@ void ForcedAligner::initialize(Runtime &rt)
 	using namespace bindings;
 
 	// Layer whose words label the word layer, as given in the options: an index (> 0) or a name (in Options).
-	struct Labels { intptr_t index = 0; bool given = false; };
+	// tags_given: the tag layers were named in the options (rather than taken from the dialog's settings).
+	struct Labels { intptr_t index = 0; bool given = false; bool tags_given = false; };
 
 	auto parse = [](Isolate &iso, const Table &tab, Labels &labels) -> Options {
 		Options o = saved_options();
@@ -604,6 +703,23 @@ void ForcedAligner::initialize(Runtime &rt)
 			else if (key == "refine")          o.params.refine = v.to<bool>();
 			else if (key == "pause_label")     o.pause_label = v.to<String>();
 			else if (key == "threads")         o.threads = int(v.to<double>());
+			else if (key == "tags")
+			{
+				// A list of layer names, or one string with names separated by spaces.
+				labels.tags_given = true;
+				o.tag_layers.clear();
+				auto add = [&](const String &names) {
+					for (auto n : names.split(" ")) { n.trim(); if (!n.empty()) o.tag_layers.push_back(n); }
+				};
+				try { add(v.to<String>()); }
+				catch (std::exception &)
+				{
+					List list;
+					try { list = v.to<List>(); }
+					catch (std::exception &) { iso.raise(String("[Type error] align options: \"tags\" must be a string or a list of layer names"), 0); }
+					for (intptr_t i = 1; i <= list.size(); i++) add(list.get(i).to<String>());
+				}
+			}
 			else if (key == "word_labels")
 			{
 				labels.given = true;
@@ -613,7 +729,7 @@ void ForcedAligner::initialize(Runtime &rt)
 			else
 				iso.raise(String::format("[Value error] align options: unknown key \"%s\". Supported keys: \"model\", "
 				    "\"input\", \"dictionary\", \"user_dictionary\", \"language\", \"word_labels\", \"words\", "
-				    "\"phones\", \"check\", \"threshold\", \"pauses\", \"refine\", \"pause_label\", \"threads\".",
+				    "\"phones\", \"check\", \"threshold\", \"pauses\", \"refine\", \"pause_label\", \"threads\", \"tags\".",
 				    key.data()), 0);
 		}
 		// A language with neither a dictionary nor an input mode: orthographic text pronounced by espeak-ng alone.
@@ -655,15 +771,24 @@ void ForcedAligner::initialize(Runtime &rt)
 					throw error("The word_labels layer must be an interval layer");
 			}
 
-			ForcedAligner aligner;
-			auto result = aligner.align(*annot.sound(), annot.layers()[index], opts, {}, word_labels);
-			if (result.aligned > 0)
+			// Layers with one item per word, whose items are copied onto the aligned words. A name saved by the dialog
+			// that this annotation lacks is ignored; one given in the options must exist.
+			std::vector<const Layer *> tags;
+			for (auto &name : opts.tag_layers)
 			{
-				annot.append_layer(result.words);
-				annot.append_layer(result.phones);
-				if (opts.mark_low_confidence)
-					annot.append_layer(result.review);
+				const Layer *found = nullptr;
+				for (intptr_t i = 0; i < annot.layer_count() && !found; i++)
+					if (!annot.layer_has_instants(i) && annot.get_layer_label(i) == name)
+						found = &annot.layers()[i];
+				if (found) tags.push_back(found);
+				else if (labels.tags_given) throw error("No interval layer named \"%\" (tags)", name);
 			}
+
+			ForcedAligner aligner;
+			auto result = aligner.align(*annot.sound(), annot.layers()[index], opts, {}, word_labels, tags);
+			if (result.aligned > 0)
+				for (auto &l : result.layers(opts.mark_low_confidence))
+					annot.append_layer(l);
 
 			Table out;
 			auto key = [](const char *k) { return Variant::make(String(k)); };
@@ -678,6 +803,11 @@ void ForcedAligner::initialize(Runtime &rt)
 			for (auto &p : result.label_mismatches)
 				mismatches.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
 			out.set(key("label_mismatches"), Variant::make(mismatches));
+			out.set(key("tagged"), Variant::make(intptr_t(result.tagged)));
+			List tag_mismatches;
+			for (auto &p : result.tag_mismatches)
+				tag_mismatches.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
+			out.set(key("tag_mismatches"), Variant::make(tag_mismatches));
 			return out;
 		});
 	};

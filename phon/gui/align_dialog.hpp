@@ -82,6 +82,10 @@ private:
 	bool usesLanguage() const;
 	QString selectedWordLabels() const;
 
+	// Single mode: the tag layers named in the dialog that the annotation lacks.
+	QStringList missingTagLayers() const;
+	void updateTagStatus();
+
 	Handle<Annotation> m_annot;
 	Array<Handle<Annotation>> m_candidates;
 
@@ -103,6 +107,9 @@ private:
 	QPushButton *m_dict_button;
 	QLineEdit *m_user_dict_edit;
 	QLineEdit *m_word_layer_edit;
+	QCheckBox *m_tags_check;                   // copy the items of tag layers onto the aligned words
+	QLineEdit *m_tags_edit;                    // their names, separated by spaces
+	QLabel *m_tags_status = nullptr;           // single mode: the named layers that the annotation lacks
 	QLineEdit *m_phone_layer_edit;
 	QCheckBox *m_pauses_check;
 	QCheckBox *m_refine_check;

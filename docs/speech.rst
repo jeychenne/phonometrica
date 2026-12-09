@@ -10,10 +10,12 @@ enrich annotations. It contains these commands:
   alternating silence and speech intervals, optionally filled with the lines of a text file.
 - **Transcribe audio**, which runs automatic speech recognition on a sound and builds an
   annotation whose intervals contain the recognized text.
+- **Tag transcriptions**, which gives each word of an orthographic transcription its part of
+  speech, lemma and morphological features (see :ref:`tag-parts-of-speech`).
 - **Phonetize transcriptions**, which converts orthographic transcriptions into phonemic
   ones in IPA (see :ref:`phonetize-transcription`).
 - **Align transcriptions**, which finds where each word and phone was said (see
-  :ref:`align-transcription`).
+  :ref:`align-transcription`), and can give each aligned word the tags of the first command.
 
 The first two tools produce a new annotation that is opened in a new tab in the viewer. The
 annotation is bound to the source sound but is not saved yet. The first time you save it
@@ -369,6 +371,157 @@ Tips and caveats
   the corresponding option in the preferences.
 
 
+.. _tag-parts-of-speech:
+
+Tag parts of speech
+-------------------
+
+**Tag parts of speech** gives each word of an orthographic transcription its part of speech,
+its lemma and, if you ask for them, its morphological features (gender, number, tense...). Each
+is written to a new interval layer with the same intervals as the transcription (``pos``,
+``lemma`` and ``morph`` by default). The tagger is made for transcriptions of spontaneous
+speech: it was trained on transcribed conversations, interviews and narratives, without
+punctuation and without sentences, and it handles hesitations (*euh*), repetitions and
+truncated words.
+
+There are two entry points: ``Manage layers > Tag parts of speech...`` in an
+annotation, which tags one interval layer of that annotation (the focused one is preselected;
+the new layers are added at the end of the annotation and can be removed with **Undo**), and
+``Speech > Tag transcriptions...`` for a layer with the same name in several annotations of the
+project. Tagging runs in the background, with a progress bar and a **Cancel** button.
+
+The words of the layer are split as for alignment: spaces and punctuation separate words, and
+punctuation is ignored. Apostrophes and hyphens stay inside words, so that the new layers have
+exactly one item per word, separated by spaces. This means that you can tag the word layer
+produced by :ref:`Align transcription <align-transcription>` (one word per interval) as well as
+a layer of utterances (several words per interval). Empty intervals, and intervals without any
+word, stay empty. The intervals of a layer are read in order as one text, so that each word is
+tagged in its context, across interval boundaries.
+
+Parts of speech
+~~~~~~~~~~~~~~~
+
+The tags are the universal parts of speech of `Universal Dependencies
+<https://universaldependencies.org/u/pos/>`_:
+
+==========  ================================================================
+Tag         Part of speech
+==========  ================================================================
+``ADJ``     adjective (*grand*, *première*)
+``ADP``     preposition (*de*, *à*, *pour*)
+``ADV``     adverb (*pas*, *très*, *là*)
+``AUX``     auxiliary verb (*être*, *avoir* in compound tenses and the passive)
+``CCONJ``   coordinating conjunction (*et*, *mais*, *ou*)
+``DET``     determiner (*le*, *un*, *ce*, *mon*)
+``INTJ``    interjection, including hesitations and discourse markers (*euh*, *ben*, *bon*)
+``NOUN``    common noun
+``NUM``     numeral (*deux*, *1789*)
+``PART``    particle (not produced by the French model)
+``PRON``    pronoun (*je*, *se*, *qui*, *ça*)
+``PROPN``   proper noun
+``PUNCT``   punctuation (never produced: punctuation is ignored)
+``SCONJ``   subordinating conjunction (*que*, *si*, *parce que*)
+``SYM``     symbol (not produced by the French model)
+``VERB``    verb
+``X``       other (foreign or unanalysable words)
+==========  ================================================================
+
+Some words are made of several units, which are tagged separately and whose labels are joined
+with ``+``:
+
+- an elided form and the next word: *l'homme* is ``DET+NOUN``, *qu'il* is ``SCONJ+PRON``,
+  *jusqu'à* is ``ADP+ADP``;
+- a verb and a following pronoun or adverb: *est-ce* is ``AUX+PRON``, *a-t-il* is
+  ``AUX+PRON``, *ce moment-là* gives ``NOUN+ADV`` for *moment-là*;
+- a contraction of a preposition and an article: *du* and *au* are ``ADP+DET``, *auquel* is
+  ``ADP+PRON``. *des* is ``ADP+DET`` when it stands for *de les* and ``DET`` when it is the
+  plural of *un*.
+
+Lexicalised forms are tagged as one word: *aujourd'hui*, *quelqu'un*, *c'est-à-dire*,
+*peut-être*, *là-bas*, *celui-là*, *dix-huit*. Lemmas and features are joined in the same way
+(*du* has the lemma ``de+le``; a part without features is written ``_``), so that an item never
+contains a space. To find a tag wherever it is in an item, search for a regular expression such
+as ``(^|\+)NOUN($|\+)``.
+
+Lemmas follow the conventions of the French treebanks the tagger was trained on: verbs have
+their infinitive (*suis* → ``être``), nouns and adjectives their masculine singular, and
+personal pronouns their strong form (*je* and *me* → ``moi``, *il* → ``lui``, *se* → ``soi``).
+The features are those of Universal Dependencies (for instance
+``Gender=Fem|Number=Sing`` or ``Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin``).
+
+Tagging comes first in the menus because alignment can use it: to have the tags of each word in
+time, tag the transcription, then align it with **Tag the words with** (see
+:ref:`align-transcription`): the word layer then comes with layers such
+as ``words-pos`` and ``words-lemma``, with one interval per word. This also works when you
+align a phonemic layer made by :ref:`Phonetize transcription <phonetize-transcription>` from
+the tagged layer. You can also tag a word layer that is already aligned (one word per
+interval).
+
+Example: to find the nouns of a corpus aligned this way, build a :ref:`complex query
+<complex-queries>` with the pattern ``(^|\+)NOUN($|\+)`` as a regular expression on the
+``words-pos`` layer, then the relation ``is aligned with`` and the pattern ``.+`` on the
+``words`` layer, which you choose as the display layer.
+
+The model
+~~~~~~~~~
+
+The tagger runs on your machine, on the CPU. Its model is not bundled with Phonometrica: the
+**Download...** button next to the **Model** field downloads it (about 220 MB) into the
+``Models`` folder of your user data folder (see :ref:`alignment-model`), checks that the file is
+intact and fills in the field. It only needs to be downloaded once; a model file that is already
+in the folder is used directly.
+
+The French model is `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et
+al. 2024, MIT license), a language model trained on French text, fine-tuned by the Phonometrica
+project on two treebanks of spoken French from Universal Dependencies, `Rhapsodie
+<https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories
+<https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words of
+transcribed speech, CC BY-SA 4.0 license). The model is distributed under the Creative Commons
+Attribution-ShareAlike 4.0 license: the file ``tagger-fr-camembertv2-v1-f16-LICENSE.txt`` saved
+next to it contains the license and the source of the model. It is converted from the trained
+network by the script ``tools/convert_tagger.py`` of Phonometrica's source code, and trained
+by ``tools/train_tagger.py``.
+
+Tagging 10,000 words takes about 12 seconds on a recent 8-core computer, and about 250 MB of
+memory.
+
+Limits
+~~~~~~
+
+- Only French is available.
+- The tagger reads the text only: pauses, durations and speaker changes are not used.
+- Punctuation is ignored. It is not needed, and the tagger does not use it when there is some.
+- Truncated words are tagged as they are written. The training data marks them with a final
+  ``~`` (*recons~*); written otherwise, they may get the tag of a complete word.
+- Words are used as they are written, capital letters included. Corpus markup (*xx*,
+  ``<laugh>``, speaker codes) is tagged like any other word: remove it first if you can.
+- The lemmas are less reliable than the parts of speech (see below), especially for irregular
+  verbs and for feminine adjectives, for which the tagger can produce forms that are not words.
+  Check them before relying on them.
+
+Accuracy
+~~~~~~~~
+
+On the test parts of the two treebanks, which the model did not see during training, the
+share of words (or parts of words) that receive the right label is:
+
+=====================  ==========  ==========  ==========
+Test set               UPOS        Lemma       Features
+=====================  ==========  ==========  ==========
+Rhapsodie              98.4%       97.0%       94.8%
+ParisStories           98.4%       98.4%       94.5%
+=====================  ==========  ==========  ==========
+
+The most frequent errors on parts of speech are between ``VERB`` and ``AUX`` (*être* and
+*avoir*), between ``NOUN`` and ``PROPN`` or ``ADJ``, and between ``ADV`` and the other short
+invariable words (``ADP``, ``SCONJ``).
+Expect lower figures on speech that differs from the training data (other regions or
+registers, other transcription conventions).
+
+The same tagging is available to scripts with the ``tag_layer`` function (see the
+``Annotation`` type in the scripting reference).
+
+
 .. _phonetize-transcription:
 
 Phonetize transcription
@@ -530,6 +683,24 @@ correcting it. This gives orthographic words and checked phones from the same al
 Phonometrica remembers it between sessions.
 
 **Word layer**, **Phone layer**: names of the layers to create.
+
+**Tag the words with**: names of layers, separated by spaces, that have one item per word of
+the transcription, such as the ``pos``, ``lemma`` and ``morph`` layers made by :ref:`Tag parts
+of speech <tag-parts-of-speech>` from the orthographic layer. For each of them, a layer with
+the same intervals as the word layer is added after it (``words-pos``, ``words-lemma``...), in
+which each word has its item: its part of speech, its lemma... For each interval, the items of
+the intervals whose middle falls inside it are matched with the words of the transcription in
+order. If their numbers differ, the words of that interval are left without tags, and the
+interval is listed at the end. When a word missing from the dictionary is aligned as several
+parts (*l'ancien* as *l'* and *ancien*), each part gets its part of the item if the item has
+as many parts (``DET+ADJ`` gives ``DET`` and ``ADJ``), and the whole item otherwise
+(*dix-neuf*, ``NUM``, gives ``NUM`` to *dix* and to *neuf*). This works for orthographic and
+phonemic transcriptions alike: a layer made by :ref:`Phonetize transcription
+<phonetize-transcription>` has the intervals of the layer it was made from, so the tags of that
+layer match it too. The option is on the first time if the annotation has one of these
+layers. If the annotation lacks a layer named there, the dialog says so under the option and
+asks before aligning without it; in batch mode, the annotations that lack one are listed at the
+end, and the others are tagged.
 
 **Detect pauses between words**: allow pauses between words. The acoustic model cannot tell a
 pause from the end of a sound, so pauses are found from the intensity: a stretch between two

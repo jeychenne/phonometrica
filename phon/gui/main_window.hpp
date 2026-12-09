@@ -160,6 +160,7 @@ private slots:
 	void onTranscribe();
 	void onAlignTranscriptions();
 	void onPhonetizeTranscriptions();
+	void onTagTranscriptions();
 
 	// Analysis menu (data analysis / visualization)
 	void onAnalyzeData();

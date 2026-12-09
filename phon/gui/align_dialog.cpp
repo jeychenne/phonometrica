@@ -40,6 +40,7 @@
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/application/tagger.hpp>
 #include <phon/gui/model_download.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -58,6 +59,13 @@ static const char *ALIGN_MODEL_SHA256 = "b2e88b3fe4106108f2dd9d3fdeb147087e68115
 
 static QString qstr(const String &s) { return QString::fromUtf8(s.data(), int(s.size())); }
 static String pstr(const QString &s) { return String(s.toUtf8().constData()); }
+
+// "a", "a and b", "a, b and c".
+static QString joinNames(const QStringList &names)
+{
+	if (names.size() < 2) return names.join(QString());
+	return QObject::tr("%1 and %2").arg(names.mid(0, names.size() - 1).join(", "), names.last());
+}
 
 static QString alignModelUrl()
 {
@@ -365,7 +373,61 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	auto *out_form = new QFormLayout(out_box);
 	m_word_layer_edit = new QLineEdit(settings.value("align/word_layer", tr("words")).toString(), this);
 	m_phone_layer_edit = new QLineEdit(settings.value("align/phone_layer", tr("phones")).toString(), this);
-	out_form->addRow(tr("Word layer:"), m_word_layer_edit);
+
+	// Layers with one item per word (those of "Tag parts of speech"), copied onto the aligned words.
+	QString default_tags;
+	{
+		auto t = Tagger::saved_options();
+		QStringList names;
+		if (t.pos) names << qstr(t.pos_layer);
+		if (t.lemma) names << qstr(t.lemma_layer);
+		if (t.features) names << qstr(t.features_layer);
+		default_tags = names.join(' ');
+	}
+	auto *tags_row = new QHBoxLayout;
+	m_tags_check = new QCheckBox(tr("Tag the words with:"), this);
+	m_tags_edit = new QLineEdit(settings.value("align/tag_layers", default_tags).toString(), this);
+	m_tags_edit->setToolTip(tr("Names of layers with one item per word of the transcription, separated by spaces"));
+	bool tags_on = settings.value("align/tags", false).toBool();
+	if (!settings.contains("align/tags") && m_annot)
+	{
+		// The first time, on if the annotation has one of these layers (it was tagged).
+		for (auto &name : m_tags_edit->text().split(' ', Qt::SkipEmptyParts))
+			for (intptr_t i = 0; i < m_annot->layer_count(); i++)
+				if (!m_annot->layer_has_instants(i) && qstr(m_annot->get_layer_label(i)) == name) tags_on = true;
+	}
+	m_tags_check->setChecked(tags_on);
+	tags_row->addWidget(m_tags_check);
+	tags_row->addWidget(m_tags_edit, 1);
+	// In the field of the word layer: QFormLayout measures word-wrapped text in a row without a label at the wrong
+	// width, which leaves blank space around it.
+	auto *tags_field = new QVBoxLayout;
+	tags_field->addWidget(m_word_layer_edit);
+	tags_field->addLayout(tags_row);
+	if (m_annot)
+	{
+		// Said here rather than after alignment: without these layers, the words cannot be tagged.
+		m_tags_status = new QLabel(this);
+		m_tags_status->setWordWrap(true);
+		m_tags_status->setTextFormat(Qt::RichText);
+		Theme::setTone(m_tags_status, TextTone::Warning);
+		tags_field->addWidget(m_tags_status);
+		connect(m_tags_edit, &QLineEdit::textChanged, this, &AlignDialog::updateTagStatus);
+		connect(m_tags_check, &QCheckBox::toggled, this, &AlignDialog::updateTagStatus);
+	}
+	auto *tags_hint = new QLabel(tr("<small>Layers with one item per word of the transcription, such as those made by "
+	                                "<b>Tag parts of speech</b> (<i>pos</i>, <i>lemma</i>, <i>morph</i>): each gets a "
+	                                "layer with the intervals of the word layer (<i>words-pos</i>...), each word "
+	                                "with its item. Layers missing from an annotation are skipped.</small>"), this);
+	tags_hint->setWordWrap(true);
+	tags_hint->setTextFormat(Qt::RichText);
+	Theme::setTone(tags_hint, TextTone::Hint);
+	tags_field->addWidget(tags_hint);
+	out_form->addRow(tr("Word layer:"), tags_field);
+	connect(m_tags_check, &QCheckBox::toggled, m_tags_edit, &QWidget::setEnabled);
+	m_tags_edit->setEnabled(m_tags_check->isChecked());
+	updateTagStatus();
+
 	out_form->addRow(tr("Phone layer:"), m_phone_layer_edit);
 
 	m_pauses_check = new QCheckBox(tr("Detect pauses between words"), this);
@@ -520,6 +582,27 @@ void AlignDialog::accept()
 		QMessageBox::warning(this, windowTitle(), tr("Please give a name to the word and phone layers."));
 		return;
 	}
+	if (m_tags_check->isChecked() && m_tags_edit->text().trimmed().isEmpty())
+	{
+		QMessageBox::warning(this, windowTitle(), tr("Please give the names of the layers whose items tag the words."));
+		return;
+	}
+	if (auto missing = missingTagLayers(); !missing.isEmpty())
+	{
+		const bool none = missing.size() == m_tags_edit->text().split(' ', Qt::SkipEmptyParts).size();
+		QMessageBox box(QMessageBox::Warning, windowTitle(),
+			missing.size() == 1
+				? tr("This annotation has no layer named %1, so the words cannot be tagged with it.").arg(missing[0])
+				: tr("This annotation has no layers named %1, so the words cannot be tagged with them.").arg(joinNames(missing)),
+			QMessageBox::NoButton, this);
+		box.setInformativeText(tr("Tag the transcription first with Manage layers > Tag parts of speech, then align it."));
+		auto *go = box.addButton(none ? tr("Align without tags") : tr("Align with the other layers"), QMessageBox::AcceptRole);
+		box.addButton(QMessageBox::Cancel);
+		box.setDefaultButton(QMessageBox::Cancel);
+		box.exec();
+		if (box.clickedButton() != go)
+			return;
+	}
 	saveSettings();
 	QDialog::accept();
 }
@@ -538,6 +621,8 @@ void AlignDialog::saveSettings() const
 	s.setValue("align/word_labels", selectedWordLabels());
 	s.setValue("align/user_dictionary", m_user_dict_edit->text().trimmed());
 	s.setValue("align/word_layer", m_word_layer_edit->text().trimmed());
+	s.setValue("align/tags", m_tags_check->isChecked());
+	s.setValue("align/tag_layers", m_tags_edit->text().simplified());
 	s.setValue("align/phone_layer", m_phone_layer_edit->text().trimmed());
 	s.setValue("align/review_layer", m_review_layer_edit->text().trimmed());
 	s.setValue("align/pauses", m_pauses_check->isChecked());
@@ -561,6 +646,9 @@ ForcedAligner::Options AlignDialog::options() const
 	o.espeak_fallback = m_missing_combo->currentData().toString() == QStringLiteral("espeak");
 	o.user_dictionary_path = pstr(m_user_dict_edit->text().trimmed());
 	o.word_layer = pstr(m_word_layer_edit->text().trimmed());
+	if (m_tags_check->isChecked())
+		for (auto &name : m_tags_edit->text().split(' ', Qt::SkipEmptyParts))
+			o.tag_layers.push_back(pstr(name));
 	o.phone_layer = pstr(m_phone_layer_edit->text().trimmed());
 	o.review_layer = pstr(m_review_layer_edit->text().trimmed());
 	o.pauses = m_pauses_check->isChecked();
@@ -583,6 +671,34 @@ QString AlignDialog::selectedWordLabels() const
 	// Batch mode: the combo box is editable, and text typed by the user has no item data.
 	auto text = m_word_labels_combo->currentText().trimmed();
 	return text == m_word_labels_combo->itemText(0) ? QString() : text;
+}
+
+QStringList AlignDialog::missingTagLayers() const
+{
+	QStringList missing;
+	if (!m_annot || !m_tags_check->isChecked())
+		return missing;
+	for (auto &name : m_tags_edit->text().split(' ', Qt::SkipEmptyParts))
+	{
+		bool found = false;
+		for (intptr_t i = 0; i < m_annot->layer_count() && !found; i++)
+			found = !m_annot->layer_has_instants(i) && qstr(m_annot->get_layer_label(i)) == name;
+		if (!found) missing << name;
+	}
+	return missing;
+}
+
+void AlignDialog::updateTagStatus()
+{
+	if (!m_tags_status) return;
+	auto missing = missingTagLayers();
+	m_tags_status->setVisible(!missing.isEmpty());
+	if (!missing.isEmpty())
+		m_tags_status->setText((missing.size() == 1
+			? tr("<small>This annotation has no layer named %1: tag the transcription first with <b>Tag parts of "
+			     "speech</b>.</small>")
+			: tr("<small>This annotation has no layers named %1: tag the transcription first with <b>Tag parts of "
+			     "speech</b>.</small>")).arg(joinNames(missing).toHtmlEscaped()));
 }
 
 QString AlignDialog::wordLabelsLayer() const

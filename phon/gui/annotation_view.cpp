@@ -25,6 +25,8 @@
 #include <QToolButton>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
+#include <phon/gui/tag_dialog.hpp>
+#include <phon/gui/tagging_worker.hpp>
 #include <phon/gui/alignment_worker.hpp>
 #include <QApplication>
 #include <QMessageBox>
@@ -275,6 +277,8 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
+	// In the order of the workflow: alignment can copy the tags onto the aligned words.
+	layer_menu->addAction(tr("Tag parts of speech..."), this, &AnnotationView::onTagLayer);
 	layer_menu->addAction(tr("Phonetize transcription..."), this, &AnnotationView::onPhonetizeLayer);
 	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
 
@@ -674,6 +678,36 @@ void AnnotationView::onPhonetizeLayer()
 		QMessageBox::warning(this, title, phonetizeSummary(result.converted, result.unknown));
 }
 
+void AnnotationView::onTagLayer()
+{
+	const QString title = tr("Tag parts of speech");
+	intptr_t layer_index = focusedLayerIndex();
+	if (layer_index < 0 || m_annot->layer_has_instants(layer_index))
+	{
+		layer_index = -1;
+		for (intptr_t i = 0; i < m_annot->layer_count() && layer_index < 0; i++)
+			if (!m_annot->layer_has_instants(i)) layer_index = i;
+	}
+
+	TagDialog dlg(this, m_annot, layer_index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	std::vector<TaggingJob> jobs(1);
+	jobs[0].source = m_annot->layers()[dlg.sourceLayer()];
+	jobs[0].label = QString::fromUtf8(m_annot->label().data(), int(m_annot->label().size()));
+	Tagger tagger;
+	if (!runTagging(this, title, tagger, dlg.options(), jobs))
+		return;
+
+	// The new layers are added in one undoable step.
+	auto &job = jobs[0];
+	if (job.done)
+		appendLayers(std::move(job.result.layers));
+	else
+		QMessageBox::critical(this, title, job.error);
+}
+
 void AnnotationView::onAlignLayer()
 {
 	showAlignDialog(focusedLayerIndex());
@@ -714,20 +748,20 @@ void AnnotationView::showAlignDialog(intptr_t layer_index)
 			}
 	}
 
+	QStringList missing_tags;
+	jobs[0].tags = findTagLayers(*m_annot, opts.tag_layers, &missing_tags);
+
 	ForcedAligner aligner;
 	if (!runForcedAlignment(this, aligner, opts, jobs))
 		return;
 
 	auto &job = jobs[0];
 	if (job.done && job.result.aligned > 0)
-	{
-		std::vector<Layer> layers = { job.result.words, job.result.phones };
-		if (opts.mark_low_confidence)
-			layers.push_back(job.result.review);
-		appendLayers(std::move(layers));
-	}
+		appendLayers(job.result.layers(opts.mark_low_confidence));
 
 	auto summary = alignmentSummary(jobs);
+	if (!missing_tags.isEmpty())
+		summary += tr("\n\nNo layer to tag the words with: %1").arg(missing_tags.join(", "));
 	if (job.done && job.result.problems.empty())
 		QMessageBox::information(this, tr("Align transcription"), summary);
 	else

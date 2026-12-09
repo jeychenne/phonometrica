@@ -524,10 +524,10 @@ if(WITH_GUI)
     endif()
 
     # Licence texts written next to models downloaded by ModelDownloadDialog (the forced-alignment model, Apache 2.0;
-    # Whisper models, MIT), as :/licenses/<file>.
+    # Whisper models, MIT; the part-of-speech tagger, CC BY-SA 4.0), as :/licenses/<file>.
     if(WITH_WHISPER)
         qt6_add_resources(${PROJECT_NAME} "licenses" PREFIX "/licenses" BASE "dist/licenses"
-            FILES dist/licenses/Apache-2.0.txt dist/licenses/MIT-Whisper.txt)
+            FILES dist/licenses/Apache-2.0.txt dist/licenses/MIT-Whisper.txt dist/licenses/CC-BY-SA-4.0.txt)
     endif()
 
     qt6_add_resources(${PROJECT_NAME} "std" FILES
@@ -925,7 +925,23 @@ if(WITH_APPLICATION)
         # Headless alignment of one annotation through ForcedAligner (see tools/align_file.cpp).
         add_executable(align_file EXCLUDE_FROM_ALL tools/align_file.cpp)
         target_link_libraries(align_file PRIVATE phon-app phon_engine)
+
+        # Part-of-speech tagger against the treebanks and PyTorch (see tools/test_tagger_parity.cpp): tokenisation
+        # round trip, WordPiece ids and labels. It needs a model and the test files of tools/train_tagger.py, so it is
+        # built on demand and not run by ctest.
+        add_executable(test_tagger_parity EXCLUDE_FROM_ALL tools/test_tagger_parity.cpp)
+        target_link_libraries(test_tagger_parity PRIVATE phon-app phon_engine)
+
+        # Headless tagging of one layer of an annotation (see tools/tag_file.cpp).
+        add_executable(tag_file EXCLUDE_FROM_ALL tools/tag_file.cpp)
+        target_link_libraries(tag_file PRIVATE phon-app phon_engine)
     endif()
+
+    # Part-of-speech tagger without a model: tokenisation rules, labels, lemma rules, windows (see
+    # tools/test_tagger.cpp).
+    add_executable(test_tagger tools/test_tagger.cpp)
+    target_link_libraries(test_tagger PRIVATE phon-app phon_engine)
+    add_test(NAME tagger COMMAND test_tagger)
 
     # Orthographic layer -> phonemic layer (see tools/test_phonetizer.cpp), with espeak-ng if the build has it.
     add_executable(test_phonetizer tools/test_phonetizer.cpp)

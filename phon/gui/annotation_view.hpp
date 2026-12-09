@@ -201,6 +201,7 @@ private slots:
 	void onFillLayer();
 	void onAlignLayer();
 	void onPhonetizeLayer();
+	void onTagLayer();
 	void onShowHideLayers();
 
 	// Anchor mode toggles.

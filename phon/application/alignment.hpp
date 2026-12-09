@@ -53,6 +53,10 @@ using Pronunciation = std::vector<Phone>;
 struct WordEntry
 {
 	std::string label;
+
+	// Index of the word of the text this entry comes from (an item of PronunciationDictionary::words() or of
+	// phonemic_words()); the parts of a word that the dictionary splits (j'ai -> j' ai) share it. -1 if unknown.
+	int source = -1;
 	std::vector<Pronunciation> pronunciations;
 
 	// Optional log prior of each pronunciation (same length as `pronunciations`, or empty for uniform priors).

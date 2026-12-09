@@ -562,12 +562,14 @@ std::vector<std::string> PronunciationDictionary::words(const std::string &text)
 	// only dropped at the edges.
 	static const std::u32string separators = U",;:!?\"()[]{}<>«»“”„…—–*\\";
 	static const std::u32string edges = U"./-'";
-	auto v = decode(canonical_symbol(text));
+	// Separators are replaced before canonical_symbol(), which turns ':' into a length mark.
+	auto v = decode(text);
+	for (auto &c : v)
+		if (separators.find(c) != std::u32string::npos) c = ' ';
+	v = decode(canonical_symbol(encode(v)));
 	for (size_t i = 0; i < v.size(); i++)
 	{
-		if (separators.find(v[i]) != std::u32string::npos)
-			v[i] = ' ';
-		else if (v[i] == '.')
+		if (v[i] == '.')
 		{
 			bool digits = i > 0 && i + 1 < v.size() && v[i - 1] >= '0' && v[i - 1] <= '9' && v[i + 1] >= '0' && v[i + 1] <= '9';
 			if (!digits) v[i] = ' ';
@@ -720,6 +722,7 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 			{
 				WordEntry entry;
 				entry.label = token;
+				entry.source = int(t);
 				for (auto &pron : pronounced[t])
 				{
 					std::vector<Pronunciation> variants;
@@ -748,6 +751,7 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 		{
 			WordEntry entry;
 			entry.label = label;
+			entry.source = int(t);
 			double max_p = 0;
 			for (auto &e : *entries) max_p = std::max(max_p, e.probability);
 			for (auto &e : *entries)
@@ -816,6 +820,7 @@ std::vector<WordEntry> words_from_phones(const std::string &text, const PhoneMap
 		auto &item = items[i];
 		WordEntry entry;
 		entry.label = labels ? (*labels)[i] : item;
+		entry.source = int(i);
 		std::vector<Pronunciation> variants;
 		std::vector<int> omitted;
 		if (!mapper.parse(item, variants, &unknown_symbols, false, &omitted)) { failed = true; continue; }

@@ -11,13 +11,15 @@
 # dictionary, none of which are in the repository, so the driver takes
 # them as arguments:
 #
-#     test/gui/run_smoke_align.sh <binary> <model.gguf> <sound.wav> <annotation.TextGrid> <dictionary> [<language>]
+#     test/gui/run_smoke_align.sh <binary> <model.gguf> <sound.wav> <annotation.TextGrid> <dictionary> [<language> [<tagger.gguf>]]
 #
 # The driver copies the sound and annotation into a throwaway folder
 # (__BASE__) under the same name, substitutes __MODEL__, __DICT__ and
 # __LANG__, and greps the result file for "ALL OK". With a language
 # (an espeak-ng code such as fr-fr; needs WITH_ESPEAK), the layer is
 # also aligned with no dictionary, every word pronounced by espeak-ng.
+# With a tagging model (__TAGGER__), the transcription is tagged and the
+# tags are copied onto the aligned words (option "tags" of align()).
 # =====================================================================
 
 var base = "__BASE__"
@@ -116,6 +118,71 @@ try
             bad_labels = 1
         end
         failures = failures + check(f, bad_labels == 1, "align ipa: unknown word_labels layer raises an error")
+    end
+
+    # With a tagging model: tag the transcription, then copy the tags onto the aligned words.
+    var tagger = "__TAGGER__"
+    if tagger != "" then
+        var nt = annot.nlayer
+        var rt = tag_layer(annot, 1, { "model": tagger, "features": true })
+        failures = failures + check(f, annot.nlayer == nt + 3 and rt["words"] > 0, "tags: pos, lemma and morph layers made by tag_layer")
+        var nb = annot.nlayer
+        var r5 = align(annot, 1, { "model": "__MODEL__", "dictionary": "__DICT__", "user_dictionary": "", "words": "w5", "phones": "p5", "check": "", "tags": "pos lemma morph" })
+        write_line(f, "tags (dictionary): aligned={r5["aligned"]} tagged={r5["tagged"]} mismatches={len(r5["tag_mismatches"])}")
+        for m in r5["tag_mismatches"] do
+            write_line(f, "  not tagged: " & m)
+        end
+        failures = failures + check(f, annot.nlayer == nb + 5, "tags: five layers appended")
+        failures = failures + check(f, get_layer_label(annot, nb + 1) == "w5" and get_layer_label(annot, nb + 2) == "w5-pos" and get_layer_label(annot, nb + 3) == "w5-lemma" and get_layer_label(annot, nb + 4) == "w5-morph" and get_layer_label(annot, nb + 5) == "p5", "tags: layer names and order")
+        failures = failures + check(f, r5["aligned"] > 0 and r5["tagged"] == r5["aligned"] and len(r5["tag_mismatches"]) == 0, "tags: every aligned interval tagged")
+        var nw = get_event_count(annot, nb + 1)
+        var same = get_event_count(annot, nb + 2) == nw
+        var words = 0
+        var tagged = 0
+        var sample = ""
+        var nouns = 0
+        var verbs = 0
+        for i = 1 to nw do
+            same = same and get_event_start(annot, nb + 2, i) == get_event_start(annot, nb + 1, i) and get_event_end(annot, nb + 2, i) == get_event_end(annot, nb + 1, i)
+            var w = get_event_text(annot, nb + 1, i)
+            if w != "" then
+                words = words + 1
+                if get_event_text(annot, nb + 2, i) != "" and get_event_text(annot, nb + 3, i) != "" and get_event_text(annot, nb + 4, i) != "" then
+                    tagged = tagged + 1
+                end
+                var pos = get_event_text(annot, nb + 2, i)
+                if pos == "NOUN" then
+                    nouns = nouns + 1
+                end
+                if pos == "VERB" then
+                    verbs = verbs + 1
+                end
+                if len(sample) < 60 then
+                    sample = sample & " " & w & "/" & pos & "/" & get_event_text(annot, nb + 3, i)
+                end
+            end
+        end
+        write_line(f, "tags: {tagged} of {words} words tagged, {nouns} NOUN, {verbs} VERB; first words:{sample}")
+        failures = failures + check(f, same, "tags: the pos layer has the intervals of the word layer")
+        failures = failures + check(f, words > 0 and tagged == words, "tags: every word has a pos, a lemma and features")
+        failures = failures + check(f, nouns > 0 and verbs > 0, "tags: some words are tagged NOUN and some VERB")
+        var badtag = 0
+        try
+            align(annot, 1, { "model": "__MODEL__", "dictionary": "__DICT__", "check": "", "tags": ["pos", "nope"] })
+        catch e
+            badtag = 1
+        end
+        failures = failures + check(f, badtag == 1, "tags: an unknown tag layer raises an error")
+
+        # Phonetize, then align the IPA layer with orthographic word labels and the tags.
+        if lang != "" then
+            var ni = annot.nlayer
+            phonetize(annot, 1, { "language": lang, "user_dictionary": "", "layer": "ipa2" })
+            var r6 = align(annot, ni + 1, { "model": "__MODEL__", "input": "phones", "word_labels": 1, "words": "w6", "phones": "p6", "check": "", "tags": ["pos", "lemma"] })
+            write_line(f, "tags (ipa): aligned={r6["aligned"]} labelled={r6["labelled"]} tagged={r6["tagged"]} mismatches={len(r6["tag_mismatches"])}")
+            failures = failures + check(f, get_layer_label(annot, ni + 2) == "w6" and get_layer_label(annot, ni + 3) == "w6-pos" and get_layer_label(annot, ni + 4) == "w6-lemma" and get_layer_label(annot, ni + 5) == "p6", "tags (ipa): layer names and order")
+            failures = failures + check(f, r6["tagged"] == r6["labelled"] and r6["tagged"] > 0, "tags (ipa): every interval with orthographic labels is tagged")
+        end
     end
 
     # Save the annotation and the project (in the throwaway folder), so that quitting does not ask about unsaved

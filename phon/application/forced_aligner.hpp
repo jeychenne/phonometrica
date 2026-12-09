@@ -87,6 +87,12 @@ public:
 		// words). Used by callers (dialogs, scripts) to find the layer passed to align(); see align().
 		String word_labels;
 
+		// Names of interval layers with one item per word of the transcription, separated by spaces (the layers made by
+		// Tagger: part of speech, lemma, features), whose items are copied onto the aligned words, in a layer with the
+		// intervals of the word layer for each (named "<word_layer>-<name>"). Used by callers (dialogs, scripts) to find
+		// the layers passed to align(); see align().
+		std::vector<String> tag_layers;
+
 		// Labels of the layers to create.
 		String word_layer = "words";
 		String phone_layer = "phones";
@@ -129,8 +135,14 @@ public:
 		std::vector<Problem> problems;
 		int labelled = 0;       // intervals whose words are labelled with orthographic words
 		std::vector<Problem> label_mismatches;  // aligned intervals that kept their IPA words (word counts differ)
+		std::vector<Layer> tags;                // one per tag layer given to align(), with the intervals of `words`
+		int tagged = 0;                         // aligned intervals whose words got their tags
+		std::vector<Problem> tag_mismatches;    // aligned intervals whose words did not (item counts differ)
 		double audio_seconds = 0;
 		double compute_seconds = 0;
+
+		// The layers to add to the annotation, in order: words, tags, phones and, with `review`, the phones to check.
+		std::vector<Layer> layers(bool review) const;
 	};
 
 	// Words and symbols that are missing for a set of transcriptions.
@@ -189,16 +201,22 @@ public:
 	// itself. Throws if the model or dictionary cannot be loaded, or if alignment is cancelled. With Input::Phones and
 	// `word_labels` (an orthographic interval layer), the words of each interval are labelled with the orthographic
 	// words of the intervals of `word_labels` whose midpoint lies in it, if there are as many as IPA words; otherwise
-	// the interval keeps its IPA words and is listed in Result::label_mismatches.
+	// the interval keeps its IPA words and is listed in Result::label_mismatches. With `tags` (interval layers with one
+	// item per word of the transcription, such as those made by Tagger), Result::tags has one layer per tag layer with
+	// the intervals of the word layer: the words of an interval get the items of the intervals of the tag layer whose
+	// midpoint lies in it, in order, if there are as many items as words; otherwise they are left empty and the
+	// interval is listed in Result::tag_mismatches. Pauses are labelled as in the word layer.
 	Result align(Sound &sound, const Layer &source, const Options &opts, ProgressCallback progress = {},
-	             const Layer *word_labels = nullptr);
+	             const Layer *word_labels = nullptr, const std::vector<const Layer *> &tags = {});
 
 	// Align a single stretch of 16 kHz samples (seconds relative to the start of `samples`); used by align() and the
 	// tests. Throws std::runtime_error on failure.
-	// `labels`: orthographic words for the word layer (Input::Phones), used if there is one per IPA word.
+	// `labels`: orthographic words for the word layer (Input::Phones), used if there is one per IPA word. `sources`, if
+	// not null, receives for each word of the lattice (alignment::WordSegment::word) the index of the word of the text it
+	// comes from (see alignment::WordEntry::source).
 	alignment::Result align_chunk(std::span<const float> samples, const String &text, const Options &opts,
 	                              const std::function<bool()> &cancelled = {},
-	                              const std::vector<std::string> *labels = nullptr);
+	                              const std::vector<std::string> *labels = nullptr, std::vector<int> *sources = nullptr);
 
 	// Words of a transcription (exposed for tests).
 	std::vector<alignment::WordEntry> words_for(const String &text, const Options &opts, String *error,

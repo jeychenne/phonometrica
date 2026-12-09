@@ -330,12 +330,19 @@ may contain the following keys, which override them:
 - ``pauses``: whether pauses are allowed between words (default ``true``);
 - ``refine``: whether boundaries are refined at spectral changes (default ``true``);
 - ``pause_label``: label of pauses (default ``""``);
-- ``threads``: number of threads (default: number of cores, at most 8).
+- ``threads``: number of threads (default: number of cores, at most 8);
+- ``tags``: names of layers with one item per word of the transcription (a list, or one string with the names
+  separated by spaces), such as those made by ``tag_layer``. For each, a layer with the intervals of the word layer is
+  added after it, named after both (``"words-pos"``...), each word with its item (see **Tag the words with** in
+  :ref:`align-transcription`). The layers must exist; without ``options``, the names saved by the dialog are used and
+  those missing from the annotation are skipped.
 
 Returns a table with the number of intervals aligned (``aligned``), the number of phones marked for checking
 (``check``), a list of the intervals that could not be aligned, with the reason (``problems``), and, with
 ``word_labels``, the number of intervals labelled with orthographic words (``labelled``) and a list of those that kept
-their IPA words (``label_mismatches``). Unlike the
+their IPA words (``label_mismatches``); with ``tags``, the number of intervals whose words were tagged (``tagged``)
+and a list of those whose words were not, because the number of items differs from the number of words
+(``tag_mismatches``). Unlike the
 dialog, the function does not ask for unknown words: if a language is set, they are pronounced by espeak-ng without
 review; otherwise, intervals that contain them are skipped and listed in ``problems``.
 
@@ -348,6 +355,10 @@ Examples::
 
     # No dictionary: every word is pronounced by espeak-ng.
     result = align(annot, 1, { "language": "en-us" })
+
+    # Tag the transcription, then align it with the part of speech and lemma of each word.
+    tag_layer(annot, 1)
+    result = align(annot, 1, { "language": "fr-fr", "tags": ["pos", "lemma"] })
 
 ------------
 
@@ -381,6 +392,35 @@ Example::
     var result = phonetize(annot, 1, { "language": "fr-fr", "layer": "ipa" })
     # ... check and correct the new layer, then align it, with the words of layer 1 in the word layer:
     align(annot, annot.nlayer, { "input": "phones", "word_labels": 1 })
+
+------------
+
+
+.. function:: tag_layer(annot as Annotation, layer_index as Integer [, options as Table])
+
+
+Tags the words of the orthographic transcription in the intervals of layer ``layer_index`` with their part of speech,
+lemma and morphological features (see :ref:`tag-parts-of-speech`), and appends one new interval layer per kind of
+label, with the same intervals, in the order part of speech, lemma, features. Each layer has one item per word,
+separated by spaces; the labels of the parts of a word are joined with ``+`` (``DET+NOUN`` for *l'homme*). Empty
+intervals, and intervals without words, are left empty. The annotation is not saved.
+
+Without ``options``, the settings of the last use of the **Tag parts of speech** dialog are used. ``options`` may
+contain the following keys:
+
+- ``model``: path of the tagging model (GGUF);
+- ``pos``, ``lemma``, ``features``: whether to create the layer of parts of speech, lemmas and morphological features
+  (default ``true``, ``true`` and ``false``);
+- ``pos_layer``, ``lemma_layer``, ``features_layer``: names of the layers to create (default ``"pos"``, ``"lemma"``
+  and ``"morph"``).
+
+Returns a table with the number of words tagged (``words``).
+
+Example::
+
+    var annot = get_current_annotation()
+    var result = tag_layer(annot, 1, { "features": true })
+    print "Tagged: ", result["words"], " words"
 
 ------------
 

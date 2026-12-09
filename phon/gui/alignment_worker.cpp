@@ -173,10 +173,12 @@ void AlignmentWorker::run()
 		                  : tr("Aligning %1...").arg(job.label));
 		try
 		{
+			std::vector<const Layer *> tags;
+			for (auto &t : job.tags) tags.push_back(&t);
 			job.result = m_aligner.align(*job.sound, job.source, m_opts, [this, i, n](int pct, const String &) {
 				emit progress((100 * i + pct) / n);
 				return !m_cancel.load();
-			}, job.has_word_labels ? &job.word_labels : nullptr);
+			}, job.has_word_labels ? &job.word_labels : nullptr, tags);
 			job.done = true;
 		}
 		catch (std::exception &e)
@@ -280,7 +282,8 @@ bool runForcedAlignment(QWidget *parent, ForcedAligner &aligner, const ForcedAli
 
 QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 {
-	int aligned = 0, problems = 0, review = 0, failed = 0, labelled = 0, mismatches = 0;
+	int aligned = 0, problems = 0, review = 0, failed = 0, labelled = 0, mismatches = 0, tagged = 0, untagged = 0;
+	bool tags = false;
 	double audio = 0, compute = 0;
 	QStringList details;
 	for (auto &job : jobs)
@@ -295,6 +298,9 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 		problems += int(job.result.problems.size());
 		labelled += job.result.labelled;
 		mismatches += int(job.result.label_mismatches.size());
+		tagged += job.result.tagged;
+		untagged += int(job.result.tag_mismatches.size());
+		tags = tags || !job.result.tags.empty();
 		review += job.result.low_confidence;
 		audio += job.result.audio_seconds;
 		compute += job.result.compute_seconds;
@@ -308,6 +314,12 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 		{
 			if (details.size() >= 12) break;
 			details << QObject::tr("%1 [%2–%3 s] IPA words kept: %4").arg(job.label).arg(p.start, 0, 'f', 2)
+			               .arg(p.end, 0, 'f', 2).arg(qstr(p.message));
+		}
+		for (auto &p : job.result.tag_mismatches)
+		{
+			if (details.size() >= 12) break;
+			details << QObject::tr("%1 [%2–%3 s] words not tagged: %4").arg(job.label).arg(p.start, 0, 'f', 2)
 			               .arg(p.end, 0, 'f', 2).arg(qstr(p.message));
 		}
 	}
@@ -325,11 +337,35 @@ QString alignmentSummary(const std::vector<AlignmentJob> &jobs)
 	if (mismatches > 0)
 		msg += QObject::tr("\n%n interval(s) kept their IPA words: their number of words differs from the "
 		                   "orthographic layer.", nullptr, mismatches);
+	if (tags)
+		msg += QObject::tr("\nWords tagged in %1 interval(s).").arg(tagged);
+	if (untagged > 0)
+		msg += QObject::tr("\n%n interval(s) without tags: the number of items differs from the number of words.",
+		                   nullptr, untagged);
 	if (failed > 0)
 		msg += QObject::tr("\n%n file(s) failed.", nullptr, failed);
 	if (!details.isEmpty())
 		msg += "\n\n" + details.join('\n');
 	return msg;
+}
+
+std::vector<Layer> findTagLayers(const Annotation &annot, const std::vector<String> &names, QStringList *missing)
+{
+	std::vector<Layer> out;
+	for (auto &name : names)
+	{
+		bool found = false;
+		for (intptr_t i = 0; i < annot.layer_count() && !found; i++)
+		{
+			if (!annot.layer_has_instants(i) && annot.get_layer_label(i) == name)
+			{
+				out.push_back(annot.layers()[i]);
+				found = true;
+			}
+		}
+		if (!found && missing) *missing << qstr(name);
+	}
+	return out;
 }
 
 } // namespace phonometrica

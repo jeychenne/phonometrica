@@ -33,6 +33,8 @@
 #include <QString>
 #include <QTableWidget>
 #include <QCheckBox>
+#include <QStringList>
+#include <phon/application/annotation.hpp>
 #include <phon/application/forced_aligner.hpp>
 
 namespace phonometrica {
@@ -46,6 +48,9 @@ struct AlignmentJob
 	// Phonemic input: orthographic layer whose words label the word layer (see ForcedAligner::align()).
 	Layer word_labels;
 	bool has_word_labels = false;
+
+	// Layers with one item per word, whose items are copied onto the aligned words (see ForcedAligner::align()).
+	std::vector<Layer> tags;
 
 	// Filled by the worker.
 	ForcedAligner::Result result;
@@ -120,6 +125,10 @@ bool runForcedAlignment(QWidget *parent, ForcedAligner &aligner, const ForcedAli
 
 // One-paragraph summary of the jobs' results, for a message box.
 QString alignmentSummary(const std::vector<AlignmentJob> &jobs);
+
+// The interval layers of `annot` named in `names` (in that order), for AlignmentJob::tags. The names that are missing
+// are added to `missing` if it is not null.
+std::vector<Layer> findTagLayers(const Annotation &annot, const std::vector<String> &names, QStringList *missing = nullptr);
 
 } // namespace phonometrica
 
