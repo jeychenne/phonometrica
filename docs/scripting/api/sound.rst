@@ -498,6 +498,7 @@ Example::
 
 Writes a publication figure of a sound, or of an annotation and the sound it is bound to, to the file ``path``. This is
 the figure that the ``Export figure`` dialog makes (see :ref:`figure-export`), so that figures can be produced in batch.
+``export_figure()`` also writes plots of data and models: see :ref:`plotting`.
 The format is given by the extension of ``path``: ``.pdf`` and ``.svg`` give vector files, ``.png`` and ``.tif``/``.tiff``
 give raster images (TIFF depends on your Qt installation). The analyses (spectrogram, pitch, intensity, formants) use
 your current settings, as in the sound views.

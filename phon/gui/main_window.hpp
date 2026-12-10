@@ -67,6 +67,8 @@ class ViewPanel;
 class InfoPanel;
 class ConcordanceView;
 class AnnotationView;
+class AnalysisView;
+struct ScriptPlot;
 
 class MainWindow : public QMainWindow
 {
@@ -294,8 +296,12 @@ private:
 	// Run a protocol query editor, and open the concordance it makes.
 	void runProtocolQueryEditor(ProtocolQueryEditor &editor);
 
-	void openAnalysis(Handle<DataTable> source);
-	void openAnalysis(Handle<Analysis> analysis);
+	AnalysisView *openAnalysis(Handle<DataTable> source);
+	AnalysisView *openAnalysis(Handle<Analysis> analysis);
+
+	// view(plot) in scripts: show a data plot in the Explore tab of an analysis of its data (reusing one that has no
+	// model and no file), or a model plot in a new analysis holding the model.
+	void viewScriptPlot(const ScriptPlot &plot);
 
 	// Bring the source data view to the front and select a specific row.
 	// Used by AnalysisView's click-to-source on the EDA plot. If a view for

@@ -1,0 +1,1194 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 10/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see plot_script.hpp.                                                                                       *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <cmath>
+#include <memory>
+#include <QImage>
+#include <QImageWriter>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QSet>
+#include <QSvgGenerator>
+#include <phon/application/analysis.hpp>
+#include <phon/application/bindings.hpp>
+#include <phon/analysis/formula.hpp>
+#include <phon/engine/types/table.hpp>
+#include <phon/gui/analysis_view.hpp>
+#include <phon/gui/plot_script.hpp>
+#include <phon/gui/signal_figure.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
+
+namespace phonometrica {
+
+namespace {
+
+QString qstr(const String &s)
+{
+	return QString::fromUtf8(s.data(), (int) s.size());
+}
+
+String pstr(const QString &s)
+{
+	return String(s.toUtf8().constData());
+}
+
+[[noreturn]] void fail(Isolate &iso, const QString &message)
+{
+	iso.raise(pstr(QStringLiteral("[Value error] plot(): ") + message), 0);
+	std::abort();   // not reached: raise() throws
+}
+
+
+// ── Kinds ────────────────────────────────────────────────────────────
+
+struct DataKind
+{
+	const char *name;
+	ExplorePlotType type;
+	const char *article;   // for messages: "a histogram"
+};
+
+const DataKind data_kinds[] = {
+	{ "auto",       ExplorePlotType::Auto,         "an automatic plot" },
+	{ "histogram",  ExplorePlotType::Histogram,    "a histogram" },
+	{ "bar",        ExplorePlotType::BarChart,     "a bar chart" },
+	{ "means",      ExplorePlotType::Means,        "a means plot" },
+	{ "proportion", ExplorePlotType::Proportion,   "a proportion plot" },
+	{ "boxplot",    ExplorePlotType::BoxPlot,      "a boxplot" },
+	{ "scatter",    ExplorePlotType::Scatter,      "a scatter plot" },
+	{ "heatmap",    ExplorePlotType::Heatmap,      "a heatmap" },
+	{ "formant",    ExplorePlotType::FormantChart, "a formant chart" },
+	{ "trajectory", ExplorePlotType::Trajectory,   "a trajectory plot" },
+};
+
+const DataKind &dataKind(ExplorePlotType type)
+{
+	for (auto &k : data_kinds)
+		if (k.type == type) return k;
+	return data_kinds[0];
+}
+
+struct ModelKind
+{
+	const char *name;
+	ModelPlotSpec::Kind kind;
+};
+
+const ModelKind model_kinds[] = {
+	{ "effects",          ModelPlotSpec::Kind::Effects },
+	{ "residuals",        ModelPlotSpec::Kind::Residuals },
+	{ "qq",               ModelPlotSpec::Kind::QQ },
+	{ "scaled_residuals", ModelPlotSpec::Kind::ScaledResiduals },
+	{ "scaled_qq",        ModelPlotSpec::Kind::ScaledQQ },
+	{ "acf",              ModelPlotSpec::Kind::ACF },
+	{ "ppc",              ModelPlotSpec::Kind::PPC },
+	{ "posterior",        ModelPlotSpec::Kind::Posterior },
+};
+
+const char *modelKindName(ModelPlotSpec::Kind kind)
+{
+	for (auto &k : model_kinds)
+		if (k.kind == kind) return k.name;
+	return "effects";
+}
+
+template<class T, size_t N>
+QString kindList(const T (&kinds)[N])
+{
+	QStringList names;
+	for (auto &k : kinds) names << QStringLiteral("\"%1\"").arg(QLatin1String(k.name));
+	return names.join(QStringLiteral(", "));
+}
+
+
+// ── Options of data plots ────────────────────────────────────────────
+//
+// Which options apply to which kind of plot. An option given for a kind to which it does not apply is an error, as
+// an unknown option is: it would otherwise be silently ignored.
+
+using T = ExplorePlotType;
+
+struct DataOption
+{
+	const char *name;
+	std::vector<ExplorePlotType> kinds;   // empty: every kind
+};
+
+const std::vector<DataOption> &dataOptions()
+{
+	static const std::vector<DataOption> options = {
+		{ "group",      { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
+		                  T::Trajectory } },
+		{ "facet",      {} },
+		{ "pool",       { T::Scatter, T::FormantChart } },
+		{ "style",      { T::Scatter, T::FormantChart } },
+		{ "label",      { T::Scatter, T::FormantChart } },
+		{ "series",     { T::Trajectory } },
+		{ "bins",       { T::Histogram, T::Trajectory } },
+		{ "show",       { T::Histogram } },
+		{ "smoothing",  { T::Histogram } },
+		{ "bars",       { T::BarChart } },
+		{ "error_bars", { T::BarChart, T::Means } },
+		{ "means",      { T::BoxPlot, T::Scatter, T::FormantChart } },
+		{ "points",     { T::BoxPlot } },
+		{ "violins",    { T::BoxPlot } },
+		{ "regression", { T::Scatter } },
+		{ "loess",      { T::Scatter } },
+		{ "span",       { T::Scatter } },
+		{ "ellipses",   { T::Scatter, T::FormantChart } },
+		{ "level",      { T::Scatter, T::FormantChart } },
+		{ "reverse",    { T::Scatter } },
+		{ "scale",      { T::FormantChart } },
+		{ "rotation",   { T::FormantChart } },
+		{ "align",      { T::Trajectory } },
+		{ "tracks",     { T::Trajectory } },
+		{ "smooth",     { T::Trajectory } },
+		{ "line",       { T::Trajectory } },
+		{ "title",      {} },
+		{ "xlab",       {} },
+		{ "ylab",       {} },
+		{ "xlim",       {} },
+		{ "ylim",       {} },
+		{ "columns",    {} },
+	};
+	return options;
+}
+
+const DataOption *findDataOption(const String &name)
+{
+	for (auto &opt : dataOptions())
+		if (name == opt.name) return &opt;
+	return nullptr;
+}
+
+bool appliesTo(const DataOption &opt, ExplorePlotType type)
+{
+	if (opt.kinds.empty() || type == ExplorePlotType::Auto) return true;
+	return std::find(opt.kinds.begin(), opt.kinds.end(), type) != opt.kinds.end();
+}
+
+QStringList optionsOf(ExplorePlotType type)
+{
+	QStringList names;
+	for (auto &opt : dataOptions())
+		if (appliesTo(opt, type)) names << QStringLiteral("\"%1\"").arg(QLatin1String(opt.name));
+	return names;
+}
+
+
+// ── Converting option values ─────────────────────────────────────────
+
+struct OptionReader
+{
+	Isolate &iso;
+	String key;
+
+	[[noreturn]] void bad(const QString &expected) const
+	{
+		fail(iso, QStringLiteral("option \"%1\": expected %2").arg(qstr(key), expected));
+	}
+
+	double number(const Variant &v) const
+	{
+		try { return v.to<double>(); } catch (std::exception &) { bad(QStringLiteral("a number")); }
+	}
+
+	bool boolean(const Variant &v) const
+	{
+		try { return v.to<bool>(); } catch (std::exception &) { bad(QStringLiteral("true or false")); }
+	}
+
+	QString string(const Variant &v) const
+	{
+		try { return qstr(v.to<String>()); } catch (std::exception &) { bad(QStringLiteral("a string")); }
+	}
+
+	QString choice(const Variant &v, std::initializer_list<const char *> choices) const
+	{
+		QString s = string(v);
+		QStringList names;
+		for (auto *c : choices)
+		{
+			if (s == QLatin1String(c)) return s;
+			names << QStringLiteral("\"%1\"").arg(QLatin1String(c));
+		}
+		bad(names.join(QStringLiteral(", ")));
+	}
+
+	// A List of strings (a single string is a list of one).
+	QStringList strings(const Variant &v) const
+	{
+		if (v.is<String>()) return { string(v) };
+		List list;
+		try { list = v.to<List>(); } catch (std::exception &) { bad(QStringLiteral("a List of strings")); }
+		QStringList out;
+		for (intptr_t i = 1; i <= list.size(); i++)
+		{
+			try { out << qstr(list.get(i).to<String>()); }
+			catch (std::exception &) { bad(QStringLiteral("a List of strings")); }
+		}
+		return out;
+	}
+
+	// Two numbers, as a List or an Array.
+	std::pair<double, double> pair(const Variant &v) const
+	{
+		std::vector<double> values;
+		try
+		{
+			List list = v.to<List>();
+			for (intptr_t i = 1; i <= list.size(); i++) values.push_back(list.get(i).to<double>());
+		}
+		catch (std::exception &)
+		{
+			try
+			{
+				NumArray arr = v.to<NumArray>().contiguous();
+				const double *d = arr.data() + arr.offset();
+				values.assign(d, d + arr.size());
+			}
+			catch (std::exception &) { values.clear(); }
+		}
+		if (values.size() != 2 || !std::isfinite(values[0]) || !std::isfinite(values[1]))
+			bad(QStringLiteral("two numbers, e.g. [200, 1000]"));
+		return { values[0], values[1] };
+	}
+};
+
+// Columns named in a plot must exist in the data.
+void checkColumn(Isolate &iso, const DataTable &data, const QString &name, const char *what)
+{
+	if (data.find_column(pstr(name)) < 0)
+		fail(iso, QStringLiteral("%1: no column \"%2\" in the data").arg(QLatin1String(what), name));
+}
+
+// Title, axis labels and ranges (the Customize dialog of the Explore tab). Returns false if `key` is not one of them.
+bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomization &custom)
+{
+	const String &key = r.key;
+	if (key == "title") custom.title = r.string(v);
+	else if (key == "xlab") custom.x_label = r.string(v);
+	else if (key == "ylab") custom.y_label = r.string(v);
+	else if (key == "xlim" || key == "ylim")
+	{
+		auto [lo, hi] = r.pair(v);
+		if (lo > hi) std::swap(lo, hi);
+		if (lo == hi) r.bad(QStringLiteral("two different numbers"));
+		(key == "xlim" ? custom.x_min : custom.y_min) = lo;
+		(key == "xlim" ? custom.x_max : custom.y_max) = hi;
+	}
+	else return false;
+	return true;
+}
+
+
+// ── The formula of a data plot ───────────────────────────────────────
+
+struct PlotFormula
+{
+	QString lhs;
+	QStringList rhs;
+};
+
+// "y ~ x", "~ x" or, for the 3D formant chart, "y ~ x + z". Names that are not plain identifiers are quoted, as in
+// fit(): 'Time (normalized)'.
+PlotFormula parseFormula(Isolate &iso, const String &text)
+{
+	const QString f = qstr(text);
+	std::vector<QString> parts;   // split on '~' and '+' outside quotes; separators kept as parts
+	QString current;
+	QChar quote;
+	bool quoted_part = false;
+	auto flush = [&]() {
+		QString t = current.trimmed();
+		if (quoted_part)
+			t = current;   // the name between the quotes, as is
+		parts.push_back(t);
+		current.clear();
+		quoted_part = false;
+	};
+	for (int i = 0; i < f.size(); i++)
+	{
+		QChar c = f[i];
+		if (!quote.isNull())
+		{
+			if (c == quote) quote = QChar();
+			else current += c;
+			continue;
+		}
+		if (c == QLatin1Char('\'') || c == QLatin1Char('"'))
+		{
+			if (!current.trimmed().isEmpty())
+				fail(iso, QStringLiteral("invalid formula \"%1\"").arg(f));
+			current.clear();
+			quote = c;
+			quoted_part = true;
+			continue;
+		}
+		if (c == QLatin1Char('~') || c == QLatin1Char('+'))
+		{
+			flush();
+			parts.push_back(QString(c));
+			continue;
+		}
+		if (quoted_part && !c.isSpace())
+			fail(iso, QStringLiteral("invalid formula \"%1\"").arg(f));
+		if (!quoted_part) current += c;
+	}
+	if (!quote.isNull())
+		fail(iso, QStringLiteral("unterminated quoted name in formula \"%1\"").arg(f));
+	flush();
+
+	// parts: [lhs, "~", term, ("+", term)*]
+	PlotFormula out;
+	auto syntax = [&]() {
+		fail(iso, QStringLiteral("invalid formula \"%1\": expected \"y ~ x\" or \"~ x\" (or \"y ~ x + z\" for a 3D "
+		                         "formant chart)").arg(f));
+	};
+	if (parts.size() < 3 || parts[1] != QLatin1String("~")) syntax();
+	out.lhs = parts[0];
+	for (size_t i = 2; i < parts.size(); i += 2)
+	{
+		if (parts[i].isEmpty() || parts[i] == QLatin1String("~") || parts[i] == QLatin1String("+")) syntax();
+		out.rhs << parts[i];
+		if (i + 1 < parts.size() && parts[i + 1] != QLatin1String("+")) syntax();
+		if (i + 1 == parts.size() - 1) syntax();   // trailing '+'
+	}
+	if (out.rhs.isEmpty()) syntax();
+	return out;
+}
+
+
+// ── Building a data plot ─────────────────────────────────────────────
+
+ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTable &data, ExplorePlotType type,
+                          const Table *options, std::vector<String> &given)
+{
+	ExploreSpec spec;
+	spec.type = type;
+	const QString kind_article = QLatin1String(dataKind(type).article);
+
+	// Axes.
+	const bool one_sided = formula.lhs.isEmpty();
+	if (formula.rhs.size() > 2 || (formula.rhs.size() == 2 && type != T::FormantChart))
+		fail(iso, QStringLiteral("a formula with \"+\" is only for the 3D formant chart, e.g. "
+		                         "plot(\"F1 ~ F2 + F3\", data, \"formant\")"));
+	if (one_sided)
+	{
+		if (type != T::Auto && type != T::Histogram && type != T::BarChart && type != T::BoxPlot)
+			fail(iso, QStringLiteral("%1 needs a formula with two sides, \"y ~ x\"").arg(kind_article));
+		spec.x = formula.rhs[0];
+	}
+	else
+	{
+		if (type == T::Histogram)
+			fail(iso, QStringLiteral("a histogram has a single variable: write the formula \"~ %1\"")
+			              .arg(formula.rhs[0]));
+		spec.x = formula.rhs[0];
+		spec.y = formula.lhs;
+		if (formula.rhs.size() == 2)
+		{
+			spec.z = formula.rhs[1];
+			spec.formant_pair = FormantPair::F1F2F3;
+		}
+		else if (type == T::FormantChart && formula.lhs.compare(QLatin1String("F3"), Qt::CaseInsensitive) == 0)
+		{
+			spec.formant_pair = FormantPair::F2F3;
+		}
+	}
+	for (auto *name : { &spec.x, &spec.y, &spec.z })
+		if (!name->isEmpty()) checkColumn(iso, data, *name, "formula");
+
+	// Defaults of the kind, as the Explore tab sets them when the plot type is chosen.
+	if (type == T::FormantChart) spec.ellipse_level = 95;
+
+	if (!options) return spec;
+
+	List keys = options->keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		String key;
+		try { key = k.to<String>(); }
+		catch (std::exception &) { fail(iso, QStringLiteral("option names must be strings")); }
+		const Variant v = options->get(k);
+		OptionReader r{ iso, key };
+
+		const DataOption *opt = findDataOption(key);
+		if (!opt)
+			fail(iso, QStringLiteral("unknown option \"%1\". Options of %2: %3")
+			              .arg(qstr(key), kind_article, optionsOf(type).join(QStringLiteral(", "))));
+		if (!appliesTo(*opt, type))
+			fail(iso, QStringLiteral("option \"%1\" does not apply to %2. Options of %2: %3")
+			              .arg(qstr(key), kind_article, optionsOf(type).join(QStringLiteral(", "))));
+		given.push_back(key);
+
+		auto column = [&](QString &slot) {
+			slot = r.string(v);
+			checkColumn(iso, data, slot, key.data());
+		};
+
+		if (readCustomization(r, v, spec.custom)) continue;
+		if (key == "group") column(spec.group);
+		else if (key == "facet") column(spec.facet);
+		else if (key == "pool") column(spec.pool);
+		else if (key == "style") column(spec.style);
+		else if (key == "label") column(spec.label);
+		else if (key == "series") column(spec.series);
+		else if (key == "bins")
+		{
+			double b = r.number(v);
+			if (b < 0 || b > 200 || b != std::floor(b)) r.bad(QStringLiteral("a whole number from 0 (automatic) to 200"));
+			spec.bins = int(b);
+		}
+		else if (key == "show")
+		{
+			QString s = r.choice(v, { "bars", "bars+density", "density" });
+			spec.hist_show = (s == QLatin1String("bars+density")) ? QStringLiteral("both") : s;
+		}
+		else if (key == "smoothing")
+		{
+			double b = r.number(v);
+			if (!(b >= 0.1 && b <= 5)) r.bad(QStringLiteral("a number between 0.1 and 5 (1 = Silverman's rule)"));
+			spec.bandwidth = b;
+		}
+		else if (key == "bars")
+		{
+			QString s = r.choice(v, { "dodge", "stack", "fill" });
+			spec.bar_layout = (s == QLatin1String("stack")) ? PlotWidget::BarLayout::Stack
+			                : (s == QLatin1String("fill")) ? PlotWidget::BarLayout::Fill : PlotWidget::BarLayout::Dodge;
+		}
+		else if (key == "error_bars")
+		{
+			QString s = r.choice(v, { "ci", "se", "sd", "none" });
+			spec.error_bar = (s == QLatin1String("se")) ? eda::ErrorBar::SE
+			               : (s == QLatin1String("sd")) ? eda::ErrorBar::SD
+			               : (s == QLatin1String("none")) ? eda::ErrorBar::None : eda::ErrorBar::CI;
+		}
+		else if (key == "means") spec.means = r.boolean(v);
+		else if (key == "points") spec.points = r.boolean(v);
+		else if (key == "violins") spec.violins = r.boolean(v);
+		else if (key == "regression") spec.regression = r.boolean(v);
+		else if (key == "loess") spec.loess = r.boolean(v);
+		else if (key == "span")
+		{
+			double s = r.number(v);
+			if (!(s >= 0.1 && s <= 1)) r.bad(QStringLiteral("a number between 0.1 and 1"));
+			spec.span = s;
+		}
+		else if (key == "ellipses") spec.ellipses = r.boolean(v);
+		else if (key == "level")
+		{
+			double l = r.number(v);
+			if (!(l >= 0.5 && l <= 0.99)) r.bad(QStringLiteral("a probability between 0.5 and 0.99, e.g. 0.95"));
+			spec.ellipse_level = int(std::lround(l * 100));
+		}
+		else if (key == "reverse") spec.formant = r.boolean(v);
+		else if (key == "scale")
+		{
+			QString s = r.choice(v, { "hertz", "bark", "erb" });
+			spec.formant_scale = (s == QLatin1String("bark")) ? FormantScale::Bark
+			                   : (s == QLatin1String("erb")) ? FormantScale::Erb : FormantScale::Hz;
+		}
+		else if (key == "rotation")
+		{
+			if (spec.formant_pair != FormantPair::F1F2F3)
+				fail(iso, QStringLiteral("option \"rotation\" applies to the 3D formant chart (\"F1 ~ F2 + F3\")"));
+			auto [azimuth, elevation] = r.pair(v);
+			spec.yaw = azimuth * M_PI / 180.0;
+			spec.pitch = elevation * M_PI / 180.0;
+		}
+		else if (key == "align")
+		{
+			QString s = r.choice(v, { "none", "onset", "normalized" });
+			spec.align = (s == QLatin1String("onset")) ? eda::TimeAlignment::FromOnset
+			           : (s == QLatin1String("normalized")) ? eda::TimeAlignment::Normalized : eda::TimeAlignment::AsIs;
+		}
+		else if (key == "tracks") spec.tracks = r.boolean(v);
+		else if (key == "smooth") spec.smooth = r.boolean(v);
+		else if (key == "line")
+		{
+			QString s = r.choice(v, { "mean", "median", "none" });
+			spec.centre = (s == QLatin1String("none")) ? QString() : s;
+		}
+		else if (key == "columns")
+		{
+			double c = r.number(v);
+			if (c < 0 || c > 8 || c != std::floor(c)) r.bad(QStringLiteral("a whole number from 0 (automatic) to 8"));
+			spec.custom.facet_ncols = int(c);
+		}
+	}
+
+	// Options that only make sense with another one.
+	auto has = [&](const char *name) { return std::find(given.begin(), given.end(), String(name)) != given.end(); };
+	if (has("style") && spec.group.isEmpty())
+		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape within each group"));
+	if (has("span") && !spec.loess)
+		fail(iso, QStringLiteral("option \"span\" applies to the LOESS curve: add loess = true"));
+	if (has("smoothing") && spec.hist_show == QLatin1String("bars"))
+		fail(iso, QStringLiteral("option \"smoothing\" applies to density curves: add show = \"density\" or "
+		                         "show = \"bars+density\""));
+	if (has("bars") && (!spec.y.isEmpty() || spec.group.isEmpty()))
+		fail(iso, QStringLiteral("option \"bars\" applies to bars of counts with a group (\"~ x\" and group = ...)"));
+	if (has("error_bars") && type == T::BarChart && spec.y.isEmpty())
+		fail(iso, QStringLiteral("option \"error_bars\" applies to bars of means (\"y ~ x\"), not to bars of counts"));
+	if (has("facet") && spec.formant_pair == FormantPair::F1F2F3)
+		fail(iso, QStringLiteral("the 3D formant chart has a single panel: option \"facet\" does not apply"));
+	if (has("group") && type == T::Heatmap)
+		fail(iso, QStringLiteral("option \"group\" does not apply to a heatmap"));
+	return spec;
+}
+
+
+// ── Building a model plot ────────────────────────────────────────────
+
+ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table *options)
+{
+	ModelPlotSpec spec;
+	spec.kind = kind;
+	if (!options) return spec;
+
+	const bool effects = (kind == ModelPlotSpec::Kind::Effects);
+	const bool posterior = (kind == ModelPlotSpec::Kind::Posterior);
+	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"" };
+	if (effects)
+		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"intervals\"", "\"legend\"",
+		                         "\"scale\"" } + supported;
+	if (posterior) supported.prepend(QStringLiteral("\"coefficients\""));
+	const QString kind_name = QLatin1String(modelKindName(kind));
+
+	List keys = options->keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		String key;
+		try { key = k.to<String>(); }
+		catch (std::exception &) { fail(iso, QStringLiteral("option names must be strings")); }
+		const Variant v = options->get(k);
+		OptionReader r{ iso, key };
+
+		if (readCustomization(r, v, spec.custom)) continue;
+		if (effects && key == "term")
+		{
+			QStringList terms = r.strings(v);
+			if (terms.isEmpty() || terms.size() > 2)
+				r.bad(QStringLiteral("a predictor, or a List of two numeric predictors for a surface"));
+			spec.term = terms[0];
+			spec.term2 = (terms.size() == 2) ? terms[1] : QString();
+			spec.term2_given = true;
+		}
+		else if (effects && key == "by") spec.by = r.string(v);
+		else if (effects && key == "re_form") spec.re_form = r.string(v);
+		else if (effects && key == "levels") spec.levels = r.strings(v);
+		else if (effects && key == "intervals") spec.intervals = r.boolean(v);
+		else if (effects && key == "legend") spec.legend = r.boolean(v);
+		else if (effects && key == "scale") spec.original_scale = (r.choice(v, { "model", "original" }) == "original");
+		else if (posterior && key == "coefficients") spec.coefficients = r.strings(v);
+		else
+		{
+			fail(iso, QStringLiteral("unknown option \"%1\". Options of a model plot of kind \"%2\": %3")
+			              .arg(qstr(key), kind_name, supported.join(QStringLiteral(", "))));
+		}
+	}
+	return spec;
+}
+
+
+// ── Drawing ──────────────────────────────────────────────────────────
+
+// A plot drawn offscreen: a plot widget of its own for a data plot, the widget of an analysis view's tab for a
+// model plot (the view is never shown).
+class DrawnPlot
+{
+public:
+
+	PlotWidget *widget() const { return m_widget; }
+
+	static std::unique_ptr<DrawnPlot> draw(const ScriptPlot &plot, QString &error)
+	{
+		auto out = std::unique_ptr<DrawnPlot>(new DrawnPlot);
+		if (!plot.is_model_plot)
+		{
+			out->m_own = std::make_unique<PlotWidget>();
+			out->m_widget = out->m_own.get();
+			out->m_widget->resize(700, 500);
+			ExplorePlotter plotter(plot.spec, plot.data.get());
+			plotter.render(out->m_widget);
+			out->m_summary = plotter.summary();
+			out->m_nobs = plotter.drawnRowCount();
+			out->m_type = plotter.drawnType();
+			error = plotter.hint();
+			if (error.isEmpty() && (!out->m_widget->hasData() || plotter.drawnType() == T::Auto))
+				error = QObject::tr("there is nothing to plot: no row has a value for every variable of the plot");
+			return out;
+		}
+
+		auto analysis = Handle<Analysis>::make(nullptr, plot.data);
+		analysis->add_model(*plot.model);
+		out->m_view = std::make_unique<AnalysisView>(analysis);
+		out->m_view->resize(1200, 800);
+		error = out->m_view->setModelPlotSpec(0, plot.model_spec);
+		out->m_widget = out->m_view->modelPlotWidget(plot.model_spec.kind);
+		out->m_summary = out->m_view->modelPlotSummary(plot.model_spec.kind);
+		if (error.isEmpty() && !out->m_widget->hasData())
+			error = QObject::tr("this plot cannot be drawn for this model");
+		// Title, labels and ranges over the tab's.
+		const auto &c = plot.model_spec.custom;
+		if (!c.title.isEmpty()) out->m_widget->setTitle(c.title);
+		if (!c.x_label.isEmpty()) out->m_widget->setXLabel(c.x_label);
+		if (!c.y_label.isEmpty()) out->m_widget->setYLabel(c.y_label);
+		if (c.x_min && c.x_max) out->m_widget->setForcedXRange(*c.x_min, *c.x_max);
+		if (c.y_min && c.y_max) out->m_widget->setForcedYRange(*c.y_min, *c.y_max);
+		return out;
+	}
+
+	const ExploreSummary &summary() const { return m_summary; }
+	intptr_t drawnRowCount() const { return m_nobs; }
+	ExplorePlotType drawnType() const { return m_type; }
+
+private:
+
+	DrawnPlot() = default;
+
+	std::unique_ptr<PlotWidget> m_own;
+	std::unique_ptr<AnalysisView> m_view;
+	PlotWidget *m_widget = nullptr;
+	ExploreSummary m_summary;
+	intptr_t m_nobs = 0;
+	ExplorePlotType m_type = T::Auto;
+};
+
+// Draw the plot, fill in its fields, and check the options against the kind that "auto" chose.
+Handle<ScriptPlot> finish(Isolate &iso, ScriptPlot plot, const std::vector<String> &given)
+{
+	QString error;
+	auto drawn = DrawnPlot::draw(plot, error);
+	if (!error.isEmpty())
+		fail(iso, error);
+
+	auto *w = drawn->widget();
+	if (!plot.is_model_plot)
+	{
+		plot.kind = dataKind(drawn->drawnType()).name;
+		if (plot.spec.type == T::Auto)
+		{
+			for (auto &key : given)
+			{
+				auto *opt = findDataOption(key);
+				if (opt && !appliesTo(*opt, drawn->drawnType()))
+					fail(iso, QStringLiteral("option \"%1\" does not apply to %2 (the kind that \"auto\" chose): give "
+					                         "the kind explicitly").arg(qstr(key),
+					                                                      QLatin1String(dataKind(drawn->drawnType()).article)));
+			}
+		}
+		plot.nobs = drawn->drawnRowCount();
+		plot.missing = plot.data->row_count() - plot.nobs;
+	}
+	else
+	{
+		plot.kind = modelKindName(plot.model_spec.kind);
+		plot.nobs = plot.model->nobs;
+		plot.missing = plot.data->row_count() - plot.model->nobs;
+	}
+	plot.title = pstr(w->title());
+	plot.xlab = pstr(w->xLabel());
+	plot.ylab = pstr(w->yLabel());
+	plot.summary = drawn->summary();
+	return Handle<ScriptPlot>::make(std::move(plot));
+}
+
+Handle<ScriptPlot> dataPlot(Isolate &iso, const String &formula, DataTable &data, const String &kind,
+                            const Table *options)
+{
+	bindings::guarded(iso, [&] { data.open(); return 0; });
+	ExplorePlotType type = T::Auto;
+	bool found = false;
+	for (auto &k : data_kinds)
+		if (kind == k.name) { type = k.type; found = true; }
+	if (!found)
+		fail(iso, QStringLiteral("unknown kind \"%1\". Kinds of data plots: %2").arg(qstr(kind), kindList(data_kinds)));
+
+	ScriptPlot plot;
+	plot.data = Handle<DataTable>(&data);
+	plot.formula = formula;
+	std::vector<String> given;
+	plot.spec = buildDataSpec(iso, parseFormula(iso, formula), data, type, options, given);
+	return finish(iso, std::move(plot), given);
+}
+
+Handle<ScriptPlot> modelPlot(Isolate &iso, const stats::Model &model, DataTable &data, const String &kind,
+                             const Table *options)
+{
+	bindings::guarded(iso, [&] { data.open(); return 0; });
+	ModelPlotSpec::Kind k = ModelPlotSpec::Kind::Effects;
+	bool found = false;
+	for (auto &mk : model_kinds)
+		if (kind == mk.name) { k = mk.kind; found = true; }
+	if (!found)
+		fail(iso, QStringLiteral("unknown kind \"%1\". Kinds of model plots: %2").arg(qstr(kind), kindList(model_kinds)));
+
+	// The model must have been fitted on this data.
+	for (intptr_t i = 0; i < model.variable_info.size(); i++)
+	{
+		const String &name = model.variable_info[i].name;
+		if (data.find_column(name) < 0)
+			fail(iso, QStringLiteral("the model was not fitted on this data: it has no column \"%1\"").arg(qstr(name)));
+	}
+	if (model.has_source_rows() && !model.source_rows.empty()
+	    && *std::max_element(model.source_rows.begin(), model.source_rows.end()) >= data.row_count())
+		fail(iso, QStringLiteral("the model was not fitted on this data: it has fewer rows than the model"));
+
+	ScriptPlot plot;
+	plot.is_model_plot = true;
+	plot.data = Handle<DataTable>(&data);
+	plot.model = Handle<stats::Model>::make(model);
+	plot.model_spec = buildModelSpec(iso, k, options);
+	return finish(iso, std::move(plot), {});
+}
+
+
+// ── The summary as a Dataset, and as text ────────────────────────────
+
+Handle<Dataset> summaryDataset(const ExploreSummary &table)
+{
+	const intptr_t nrow = (intptr_t) table.rows.size();
+	auto ds = Dataset::create_empty(nrow);
+	QSet<QString> used;
+	for (int j = 0; j < table.headers.size(); j++)
+	{
+		// Column names must be unique.
+		QString name = table.headers[j].isEmpty() ? QStringLiteral("V%1").arg(j + 1) : table.headers[j];
+		for (int n = 2; used.contains(name); n++)
+			name = QStringLiteral("%1 (%2)").arg(table.headers[j]).arg(n);
+		used.insert(name);
+
+		auto cell = [&](intptr_t i) -> QString {
+			const auto &row = table.rows[size_t(i)];
+			return (j < row.size()) ? row[j] : QString();
+		};
+		// Statistics are numbers; "—" (not computable) is a missing value. Key columns, and columns with text, are text.
+		bool numeric = j >= table.key_count;
+		std::vector<double> numbers((size_t) nrow, std::nan(""));
+		for (intptr_t i = 0; numeric && i < nrow; i++)
+		{
+			QString s = cell(i).trimmed();
+			if (s.isEmpty() || s == QStringLiteral("—")) continue;
+			if (s.endsWith(QLatin1Char('%'))) s.chop(1);
+			bool ok = false;
+			double d = s.toDouble(&ok);
+			if (ok) numbers[size_t(i)] = d;
+			else numeric = false;
+		}
+		if (numeric)
+		{
+			ds->add_numeric_column(pstr(name), numbers);
+		}
+		else
+		{
+			std::vector<String> texts;
+			for (intptr_t i = 0; i < nrow; i++) texts.push_back(pstr(cell(i)));
+			ds->add_text_column(pstr(name), texts);
+		}
+	}
+	ds->set_label(String("plot summary"), false);
+	return ds;
+}
+
+String summaryText(const ScriptPlot &plot)
+{
+	const auto &table = plot.summary;
+	QString out = QStringLiteral("\n%1\n").arg(qstr(plot.title));
+	if (table.isEmpty())
+		return pstr(out + QObject::tr("(no summary for this plot)\n"));
+
+	std::vector<int> widths;
+	for (int j = 0; j < table.headers.size(); j++)
+	{
+		int w = table.headers[j].size();
+		for (auto &row : table.rows)
+			if (j < row.size()) w = std::max(w, int(row[j].size()));
+		widths.push_back(w);
+	}
+	auto line = [&](const QStringList &cells) {
+		QString s;
+		for (int j = 0; j < table.headers.size(); j++)
+		{
+			QString c = (j < cells.size()) ? cells[j] : QString();
+			// Keys to the left, statistics to the right.
+			s += (j < table.key_count) ? c.leftJustified(widths[size_t(j)]) : c.rightJustified(widths[size_t(j)]);
+			s += (j + 1 < table.headers.size()) ? QStringLiteral("  ") : QString();
+		}
+		return s.trimmed().isEmpty() ? s : s + QLatin1Char('\n');
+	};
+	out += line(table.headers);
+	for (auto &row : table.rows) out += line(row);
+	return pstr(out);
+}
+
+
+// ── export_figure() ──────────────────────────────────────────────────
+
+void exportPlot(Isolate &iso, const ScriptPlot &plot, const String &path, const Table *options)
+{
+	auto efail = [&](const QString &message) {
+		iso.raise(pstr(QStringLiteral("[Value error] export_figure: ") + message), 0);
+	};
+	FigureFormat format;
+	const QString qpath = qstr(path);
+	if (!figureFormatFromPath(qpath, format) || !availableFigureFormats().contains(format))
+		efail(QStringLiteral("unsupported file type for \"%1\" (use .pdf, .svg, .png or .tiff)").arg(qpath));
+
+	double width_cm = 16, height_cm = 10;
+	int dpi = 300;
+	QString title;
+	bool title_given = false;
+	if (options)
+	{
+		List keys = options->keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			String key;
+			try { key = k.to<String>(); } catch (std::exception &) { efail(QStringLiteral("option names must be strings")); }
+			const Variant v = options->get(k);
+			auto number = [&]() -> double {
+				try { return v.to<double>(); }
+				catch (std::exception &) { efail(QStringLiteral("option \"%1\": expected a number").arg(qstr(key))); }
+				return 0;
+			};
+			if (key == "width") width_cm = std::clamp(number(), 2.0, 100.0);
+			else if (key == "height") height_cm = std::clamp(number(), 2.0, 100.0);
+			else if (key == "dpi") dpi = std::clamp(int(number()), 72, 2400);
+			else if (key == "title")
+			{
+				try { title = qstr(v.to<String>()); }
+				catch (std::exception &) { efail(QStringLiteral("option \"title\": expected a string")); }
+				title_given = true;
+			}
+			else
+				efail(QStringLiteral("unknown option \"%1\". Options for a plot: \"width\", \"height\", \"dpi\", "
+				                     "\"title\"").arg(qstr(key)));
+		}
+	}
+
+	QString error;
+	auto drawn = DrawnPlot::draw(plot, error);
+	if (!error.isEmpty())
+		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: ") + error), 0);
+	PlotWidget *w = drawn->widget();
+	if (title_given) w->setTitle(title);
+
+	// The plot is laid out in points: a 16 cm wide figure is 454 units wide, and the plot's text (11 units) is 11 pt.
+	const int wpt = int(std::lround(width_cm / 2.54 * 72));
+	const int hpt = int(std::lround(height_cm / 2.54 * 72));
+	bool ok = false;
+	switch (format)
+	{
+	case FigureFormat::Pdf:
+	{
+		QPdfWriter writer(qpath);
+		writer.setCreator(QStringLiteral("Phonometrica"));
+		writer.setTitle(w->title());
+		writer.setResolution(1200);
+		writer.setPageSize(QPageSize(QSizeF(wpt, hpt), QPageSize::Point, QString(), QPageSize::ExactMatch));
+		writer.setPageMargins(QMarginsF(0, 0, 0, 0));
+		QPainter p;
+		if (p.begin(&writer))
+		{
+			p.scale(writer.resolution() / 72.0, writer.resolution() / 72.0);
+			w->renderForExport(p, wpt, hpt);
+			ok = p.end();
+		}
+		break;
+	}
+	case FigureFormat::Svg:
+	{
+		QSvgGenerator svg;
+		svg.setFileName(qpath);
+		svg.setSize(QSize(wpt, hpt));
+		svg.setViewBox(QRect(0, 0, wpt, hpt));
+		svg.setTitle(w->title());
+		QPainter p;
+		if (p.begin(&svg))
+		{
+			w->renderForExport(p, wpt, hpt);
+			ok = p.end();
+		}
+		break;
+	}
+	case FigureFormat::Png:
+	case FigureFormat::Tiff:
+	{
+		const double scale = dpi / 72.0;
+		QImage image(QSize(int(std::lround(wpt * scale)), int(std::lround(hpt * scale))), QImage::Format_ARGB32);
+		image.setDevicePixelRatio(scale);
+		image.setDotsPerMeterX(int(std::lround(dpi / 0.0254)));
+		image.setDotsPerMeterY(int(std::lround(dpi / 0.0254)));
+		image.fill(plotPalette(false).background);   // exported figures are on white, whatever the theme
+		{
+			QPainter p(&image);
+			p.setRenderHint(QPainter::Antialiasing);
+			w->renderForExport(p, wpt, hpt);
+		}
+		QImageWriter writer(qpath, format == FigureFormat::Png ? "png" : "tiff");
+		if (format == FigureFormat::Tiff) writer.setCompression(1);   // LZW
+		ok = writer.write(image);
+		if (!ok) error = writer.errorString();
+		break;
+	}
+	}
+	if (!ok)
+		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: could not write %1%2")
+		                   .arg(qpath, error.isEmpty() ? QString() : QStringLiteral(": ") + error)), 0);
+}
+
+
+// ── Plots as script calls ────────────────────────────────────────────
+
+QString literal(const QString &s)
+{
+	QString out = s;
+	out.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+	out.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+	return QLatin1Char('"') + out + QLatin1Char('"');
+}
+
+QString number(double v)
+{
+	return QString::number(v, 'g', 10);
+}
+
+QString formulaName(const QString &name)
+{
+	return qstr(stats::quote_name(pstr(name)));
+}
+
+void appendCustomization(QStringList &args, const ExploreCustomization &c)
+{
+	if (!c.title.isEmpty()) args << QStringLiteral("title = ") + literal(c.title);
+	if (!c.x_label.isEmpty()) args << QStringLiteral("xlab = ") + literal(c.x_label);
+	if (!c.y_label.isEmpty()) args << QStringLiteral("ylab = ") + literal(c.y_label);
+	if (c.x_min && c.x_max) args << QStringLiteral("xlim = [%1, %2]").arg(number(*c.x_min), number(*c.x_max));
+	if (c.y_min && c.y_max) args << QStringLiteral("ylim = [%1, %2]").arg(number(*c.y_min), number(*c.y_max));
+}
+
+} // namespace
+
+
+QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
+{
+	const ExplorePlotType type = spec.type;
+	const bool chart3d = (type == T::FormantChart && spec.formant_pair == FormantPair::F1F2F3);
+
+	// Formula. A boxplot of a single variable may be set through Y alone.
+	QString x = spec.x, y = spec.y;
+	if (type == T::BoxPlot && x.isEmpty()) { x = y; y.clear(); }
+	QString formula = y.isEmpty() ? QStringLiteral("~ %1").arg(formulaName(x))
+	                              : QStringLiteral("%1 ~ %2").arg(formulaName(y), formulaName(x));
+	if (chart3d) formula += QStringLiteral(" + ") + formulaName(spec.z);
+
+	QStringList args;
+	args << literal(formula) << data;
+	if (type != T::Auto) args << literal(QLatin1String(dataKind(type).name));
+
+	const ExploreSpec defaults;
+	auto applies = [type](const char *name) {
+		auto *opt = findDataOption(String(name));
+		return opt && opt->kinds.empty() ? true : opt && std::find(opt->kinds.begin(), opt->kinds.end(), type) != opt->kinds.end();
+	};
+	auto column = [&](const char *name, const QString &value) {
+		if (!value.isEmpty() && (applies(name) || type == T::Auto)) args << QStringLiteral("%1 = %2").arg(QLatin1String(name), literal(value));
+	};
+	auto flag = [&](const char *name, bool value, bool default_value) {
+		if (value != default_value && applies(name)) args << QStringLiteral("%1 = %2").arg(QLatin1String(name), value ? "true" : "false");
+	};
+
+	if (type != T::Heatmap) column("group", spec.group);
+	if (!chart3d) column("facet", spec.facet);
+	column("pool", spec.pool);
+	if (!spec.group.isEmpty()) column("style", spec.style);
+	column("label", spec.label);
+	column("series", spec.series);
+
+	switch (type)
+	{
+	case T::Histogram:
+		if (spec.bins != 0 && spec.hist_show != QLatin1String("density")) args << QStringLiteral("bins = %1").arg(spec.bins);
+		if (spec.hist_show != defaults.hist_show)
+			args << QStringLiteral("show = %1").arg(literal(spec.hist_show == QLatin1String("both") ? QStringLiteral("bars+density") : spec.hist_show));
+		if (spec.hist_show != QLatin1String("bars") && spec.bandwidth != defaults.bandwidth)
+			args << QStringLiteral("smoothing = %1").arg(number(spec.bandwidth));
+		break;
+	case T::BarChart:
+	case T::Means:
+		if (type == T::BarChart && y.isEmpty() && !spec.group.isEmpty() && spec.bar_layout != defaults.bar_layout)
+			args << QStringLiteral("bars = %1").arg(literal(spec.bar_layout == PlotWidget::BarLayout::Stack ? QStringLiteral("stack") : QStringLiteral("fill")));
+		if ((type == T::Means || !y.isEmpty()) && spec.error_bar != defaults.error_bar)
+		{
+			const char *e = (spec.error_bar == eda::ErrorBar::SE) ? "se" : (spec.error_bar == eda::ErrorBar::SD) ? "sd" : "none";
+			args << QStringLiteral("error_bars = \"%1\"").arg(QLatin1String(e));
+		}
+		break;
+	case T::BoxPlot:
+		flag("means", spec.means, false);
+		flag("points", spec.points, false);
+		flag("violins", spec.violins, false);
+		break;
+	case T::Scatter:
+	case T::FormantChart:
+		if (type == T::Scatter)
+		{
+			flag("regression", spec.regression, false);
+			flag("loess", spec.loess, false);
+			if (spec.loess && spec.span != defaults.span) args << QStringLiteral("span = %1").arg(number(spec.span));
+			flag("reverse", spec.formant, false);
+		}
+		flag("means", spec.means, false);
+		flag("ellipses", spec.ellipses, false);
+		if (spec.ellipses && spec.ellipse_level != (type == T::FormantChart ? 95 : 68))
+			args << QStringLiteral("level = %1").arg(number(spec.ellipse_level / 100.0));
+		if (type == T::FormantChart && spec.formant_scale != FormantScale::Hz)
+			args << QStringLiteral("scale = \"%1\"").arg(spec.formant_scale == FormantScale::Bark ? "bark" : "erb");
+		if (chart3d && std::isfinite(spec.yaw) && std::isfinite(spec.pitch)
+		    && (std::abs(spec.yaw - PlotWidget::defaultYaw3D()) > 1e-6 || std::abs(spec.pitch - PlotWidget::defaultPitch3D()) > 1e-6))
+			args << QStringLiteral("rotation = [%1, %2]").arg(number(std::round(spec.yaw * 1800 / M_PI) / 10),
+			                                                   number(std::round(spec.pitch * 1800 / M_PI) / 10));
+		break;
+	case T::Trajectory:
+		if (spec.bins != 0) args << QStringLiteral("bins = %1").arg(spec.bins);
+		if (spec.align != eda::TimeAlignment::AsIs)
+			args << QStringLiteral("align = \"%1\"").arg(spec.align == eda::TimeAlignment::FromOnset ? "onset" : "normalized");
+		flag("tracks", spec.tracks, true);
+		flag("smooth", spec.smooth, true);
+		if (spec.centre != defaults.centre)
+			args << QStringLiteral("line = \"%1\"").arg(spec.centre.isEmpty() ? QStringLiteral("none") : spec.centre);
+		break;
+	default:
+		break;
+	}
+	appendCustomization(args, spec.custom);
+	if (spec.custom.facet_ncols != 0 && !spec.facet.isEmpty())
+		args << QStringLiteral("columns = %1").arg(spec.custom.facet_ncols);
+	return QStringLiteral("plot(%1)").arg(args.join(QStringLiteral(", ")));
+}
+
+QString modelPlotSpecToScript(const ModelPlotSpec &spec, const QString &model, const QString &data)
+{
+	QStringList args;
+	args << model << data;
+	if (spec.kind != ModelPlotSpec::Kind::Effects)
+		args << literal(QLatin1String(modelKindName(spec.kind)));
+	if (spec.isEffects())
+	{
+		if (!spec.term2.isEmpty())
+			args << QStringLiteral("term = [%1, %2]").arg(literal(spec.term), literal(spec.term2));
+		else if (!spec.term.isEmpty())
+			args << QStringLiteral("term = %1").arg(literal(spec.term));
+		if (!spec.by.isEmpty()) args << QStringLiteral("by = %1").arg(literal(spec.by));
+		if (!spec.re_form.isEmpty()) args << QStringLiteral("re_form = %1").arg(literal(spec.re_form));
+		if (!spec.levels.isEmpty())
+		{
+			QStringList levels;
+			for (auto &l : spec.levels) levels << literal(l);
+			args << QStringLiteral("levels = [%1]").arg(levels.join(QStringLiteral(", ")));
+		}
+		// The tab's defaults: intervals with population-level curves, not with one curve per group.
+		const bool per_group = !spec.re_form.isEmpty();
+		if (spec.intervals.has_value() && *spec.intervals == per_group)
+			args << QStringLiteral("intervals = %1").arg(*spec.intervals ? "true" : "false");
+		if (spec.legend.has_value() && !*spec.legend && !per_group)
+			args << QStringLiteral("legend = false");
+		if (spec.original_scale) args << QStringLiteral("scale = \"original\"");
+	}
+	if (spec.kind == ModelPlotSpec::Kind::Posterior && !spec.coefficients.isEmpty())
+	{
+		QStringList coefs;
+		for (auto &c : spec.coefficients) coefs << literal(c);
+		args << QStringLiteral("coefficients = [%1]").arg(coefs.join(QStringLiteral(", ")));
+	}
+	appendCustomization(args, spec.custom);
+	return QStringLiteral("plot(%1)").arg(args.join(QStringLiteral(", ")));
+}
+
+void registerPlotFunctions(Runtime &rt, std::function<void(const ScriptPlot &)> view)
+{
+	using namespace bindings;
+	rt.add_class<ScriptPlot>("Plot", rt.get_class("Object"));
+
+	// ── Fields ──
+	rt.add_field<ScriptPlot>("kind", [](const ScriptPlot &p) -> String { return p.kind; });
+	rt.add_field<ScriptPlot>("formula", [](const ScriptPlot &p) -> String { return p.formula; });
+	rt.add_field<ScriptPlot>("nobs", [](const ScriptPlot &p) -> intptr_t { return p.nobs; });
+	rt.add_field<ScriptPlot>("missing", [](const ScriptPlot &p) -> intptr_t { return p.missing; });
+	rt.add_field<ScriptPlot>("title", [](const ScriptPlot &p) -> String { return p.title; });
+	rt.add_field<ScriptPlot>("xlab", [](const ScriptPlot &p) -> String { return p.xlab; });
+	rt.add_field<ScriptPlot>("ylab", [](const ScriptPlot &p) -> String { return p.ylab; });
+	rt.add_field<ScriptPlot>("summary", [](ScriptPlot &p) -> Handle<Dataset> {
+		if (!p.summary_dataset) p.summary_dataset = summaryDataset(p.summary);
+		return p.summary_dataset;
+	});
+
+	// ── plot(formula, data [, kind] [, options]) ──
+	rt.add_function("plot", [](Isolate &iso, const String &formula, DataTable &data) -> Handle<ScriptPlot> {
+		return dataPlot(iso, formula, data, String("auto"), nullptr);
+	});
+	rt.add_function("plot", [](Isolate &iso, const String &formula, DataTable &data, const String &kind) -> Handle<ScriptPlot> {
+		return dataPlot(iso, formula, data, kind, nullptr);
+	});
+	rt.add_function("plot", [](Isolate &iso, const String &formula, DataTable &data, const Table &options) -> Handle<ScriptPlot> {
+		return dataPlot(iso, formula, data, String("auto"), &options);
+	});
+	rt.add_function("plot", [](Isolate &iso, const String &formula, DataTable &data, const String &kind,
+	                           const Table &options) -> Handle<ScriptPlot> {
+		return dataPlot(iso, formula, data, kind, &options);
+	});
+
+	// ── plot(model, data [, kind] [, options]) ──
+	rt.add_function("plot", [](Isolate &iso, const stats::Model &m, DataTable &data) -> Handle<ScriptPlot> {
+		return modelPlot(iso, m, data, String("effects"), nullptr);
+	});
+	rt.add_function("plot", [](Isolate &iso, const stats::Model &m, DataTable &data, const String &kind) -> Handle<ScriptPlot> {
+		return modelPlot(iso, m, data, kind, nullptr);
+	});
+	rt.add_function("plot", [](Isolate &iso, const stats::Model &m, DataTable &data, const Table &options) -> Handle<ScriptPlot> {
+		return modelPlot(iso, m, data, String("effects"), &options);
+	});
+	rt.add_function("plot", [](Isolate &iso, const stats::Model &m, DataTable &data, const String &kind,
+	                           const Table &options) -> Handle<ScriptPlot> {
+		return modelPlot(iso, m, data, kind, &options);
+	});
+
+	// ── summarize(plot), view(plot), export_figure(plot, path [, options]) ──
+	rt.add_function("summarize", [](Isolate &iso, const ScriptPlot &p) {
+		iso.write_output(summaryText(p));
+	});
+	rt.add_function("view", [view](Isolate &iso, const ScriptPlot &p) {
+		guarded(iso, [&] { view(p); return 0; });
+	});
+	rt.add_function("export_figure", [](Isolate &iso, const ScriptPlot &p, const String &path) {
+		exportPlot(iso, p, path, nullptr);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, const ScriptPlot &p, const String &path, const Table &options) {
+		exportPlot(iso, p, path, &options);
+	});
+}
+
+} // namespace phonometrica

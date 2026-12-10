@@ -166,6 +166,22 @@ Example::
    add_column(ds, hertz_to_bark(f1), "f1_bark")
 
 
+.. function:: create_dataset(names as List, columns as List [, label as String])
+
+Returns a new dataset made of columns computed in a script, for instance to plot them with :func:`plot`. ``names`` is
+a ``List`` of column names and ``columns`` a ``List`` of the same length whose elements are the columns: an ``Array``
+gives a numeric column, and a ``List`` a numeric column if all its elements are numbers and a text column otherwise.
+All the columns must have the same length. ``label`` is the name the dataset is shown with (``create_dataset`` by
+default). The dataset is added to the Data folder of the project, as the results of :func:`predict` and :func:`filter`
+are. It has no file: saving the project does not save it, so write it with :func:`to_csv` to keep it.
+
+Example::
+
+   var times = [0.1, 0.2, 0.3, 0.4, 0.5]
+   var d = create_dataset(["time", "f0", "speaker"], [times, [112, 118, 121, 117, 109], ["s1", "s1", "s1", "s1", "s1"]])
+   view(plot("f0 ~ time", d, "scatter"))
+
+
 Export
 ------
 

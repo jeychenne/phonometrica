@@ -86,6 +86,14 @@ int Analysis::fit(const String &formula_str, const String &family, stats::Fittin
 	return (int)m_models.size() - 1;
 }
 
+int Analysis::add_model(stats::Model model)
+{
+	m_models.push_back(std::move(model));
+	m_modified = true;
+	m_content_modified = true;
+	return (int)m_models.size() - 1;
+}
+
 void Analysis::remove_model(int index)
 {
 	if (index >= 0 && index < (int)m_models.size())

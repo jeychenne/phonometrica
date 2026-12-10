@@ -934,9 +934,10 @@ positions, or does the magnitude of the effect vary by speaker?"*.
 Exporting
 ~~~~~~~~~
 
-Click **Export...** to save the current plot as a PNG image, a PDF document, or an SVG
+Click **Save as** to save the current plot as a PNG image, a PDF document, or an SVG
 vector graphic. PDF and SVG produce sharp output suitable for publication; PNG is convenient
-for slides and web pages.
+for slides and web pages. **Copy as script**, in the same menu, puts on the clipboard a script that fits the model
+again and draws the plot with :func:`plot`, to make the same figure in a script (see :ref:`plotting`).
 
 .. _effects-gam:
 
@@ -986,8 +987,9 @@ Diagnostics tab
 ---------------
 
 The Diagnostics tab helps you check whether the model's assumptions are met. Its bar has the **Plot** menu on the
-left, and on the right **Save as** (the plot as a PNG image, a PDF or an SVG file) and **Detach** (the plot in a
-resizable window). The **Plot** menu lets you choose between four plot types:
+left, and on the right **Save as** (the plot as a PNG image, a PDF or an SVG file, or **Copy as script**: a script
+that draws it with :func:`plot`) and **Detach** (the plot in a resizable window). The **Plot** menu lets you choose
+between four plot types:
 
 - **Residuals vs Fitted**: plots raw residuals against fitted values. Look for random scatter
   around zero; patterns (e.g. a funnel shape) suggest violated assumptions.
@@ -1109,6 +1111,9 @@ adjustments.
 
 The tab's bar has **Refresh** (read the data again, after editing it in its table) and **Customize…** on the left, and
 **Save as** (the plot as a PNG image, a PDF or an SVG file, or the summary as a CSV file) and **Detach** on the right.
+**Copy as script**, in the **Save as** menu, puts on the clipboard the script that draws the plot with :func:`plot`,
+with every choice of the tab: run it to draw the same plot, or change it to draw the plot for each speaker of a corpus
+(see :ref:`plotting`).
 Below it, a strip holds the choices: the plot type and the variables on the first row, the options of the current
 plot type (bins, overlays, ellipses…) on a second row when it has any. When the tab is too narrow for all of them,
 the rows wrap onto more lines (a label always stays with its menu).

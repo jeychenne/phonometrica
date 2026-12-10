@@ -81,6 +81,8 @@
 #include <phon/gui/flow_layout.hpp>
 #include <phon/analysis/speech_utils.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/plot_script.hpp>
+#include <phon/application/conc/concordance.hpp>
 #include <phon/gui/data_table_display.hpp>
 #include <phon/gui/back_transform.hpp>
 #include <phon/gui/report_view.hpp>
@@ -331,6 +333,8 @@ void AnalysisView::setActiveTab(Page page)
 		case Page::Summary: m_right_tabs->setCurrentWidget(m_summary_tab); break;
 		case Page::Comparison: m_right_tabs->setCurrentWidget(m_comparison_tab); break;
 		case Page::Exploration: m_right_tabs->setCurrentWidget(m_eda_tab); break;
+		case Page::Effects: m_right_tabs->setCurrentWidget(m_effects_tab); break;
+		case Page::Diagnostics: m_right_tabs->setCurrentWidget(m_diag_tab); break;
 	}
 }
 
@@ -1415,8 +1419,11 @@ void AnalysisView::setupUi()
 	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportDiagPNG);
 	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportDiagPDF);
 	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportDiagSVG);
+	diag_save_menu->addSeparator();
+	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
+	                          [this]() { copyPlotScript(Page::Diagnostics); });
 	ToolbarKit::addMenuButton(diag_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG"), diag_save_menu);
+	                          tr("Save the plot as PNG, PDF, or SVG, or copy the script that draws it"), diag_save_menu);
 	auto *diag_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	diag_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	ToolbarKit::addTextToggle(diag_toolbar, diag_detach_action);
@@ -1503,6 +1510,7 @@ void AnalysisView::setupUi()
 	m_diag_detach.save_pdf = [this]() { onExportDiagPDF(); };
 	m_diag_detach.save_svg = [this]() { onExportDiagSVG(); };
 
+	m_diag_tab = diag_widget;
 	m_right_tabs->addTab(diag_widget, tr("Diagnostics"));
 	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Residual plots to check model assumptions"));
 
@@ -1546,8 +1554,11 @@ void AnalysisView::setupUi()
 	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportEffectsPNG);
 	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportEffectsPDF);
 	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportEffectsSVG);
+	effects_save_menu->addSeparator();
+	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
+	                             [this]() { copyPlotScript(Page::Effects); });
 	ToolbarKit::addMenuButton(effects_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG"), effects_save_menu);
+	                          tr("Save the plot as PNG, PDF, or SVG, or copy the script that draws it"), effects_save_menu);
 	auto *effects_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	effects_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	ToolbarKit::addTextToggle(effects_toolbar, effects_detach_action);
@@ -1674,6 +1685,7 @@ void AnalysisView::setupUi()
 	m_effects_detach.save_pdf = [this]() { onExportEffectsPDF(); };
 	m_effects_detach.save_svg = [this]() { onExportEffectsSVG(); };
 
+	m_effects_tab = effects_widget;
 	m_right_tabs->addTab(effects_widget, tr("Effects"));
 	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr(
 		"Model-implied effect of a focal predictor with confidence or "
@@ -1722,8 +1734,12 @@ void AnalysisView::setupUi()
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("Plot as SVG…"), this, &AnalysisView::onExportEdaSVG);
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary as CSV…"), this, &AnalysisView::onSaveEdaSummary);
+	eda_save_menu->addSeparator();
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
+	                         [this]() { copyPlotScript(Page::Exploration); });
 	ToolbarKit::addMenuButton(eda_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG, or the summary as CSV"), eda_save_menu);
+	                          tr("Save the plot as PNG, PDF, or SVG, or the summary as CSV, or copy the script that "
+	                             "draws the plot"), eda_save_menu);
 
 	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	eda_detach_action->setToolTip(tr("Open the plot in a resizable window"));
@@ -4596,6 +4612,7 @@ void AnalysisView::onPlotTypeChanged(int)
 
 void AnalysisView::updateDiagnosticPlot()
 {
+	m_diag_table = ExploreSummary();
 	if (m_current_model < 0 || m_current_model >= m_analysis->model_count())
 	{
 		m_plot->clear();
@@ -5294,6 +5311,17 @@ void AnalysisView::updateTestResults(const stats::ScaledResidualResult &sr)
 		tc.verdict->setText((ok ? QStringLiteral("✓ ") : QStringLiteral("! ")) + text);
 		Theme::setTone(tc.verdict, ok ? TextTone::Success : TextTone::Warning);
 	};
+
+	// The tests, for plot() in scripts.
+	m_diag_table = ExploreSummary();
+	m_diag_table.headers << tr("Test") << tr("Statistic") << tr("Value") << tr("p");
+	m_diag_table.key_count = 2;
+	auto add_test = [this](const QString &test, const QString &stat, double value, double p) {
+		m_diag_table.rows.push_back({ test, stat, QString::number(value, 'g', 10), QString::number(p, 'g', 10) });
+	};
+	add_test(tr("Uniformity (KS)"), QStringLiteral("D"), sr.ks_statistic, sr.ks_pvalue);
+	add_test(tr("Dispersion"), tr("ratio"), sr.dispersion_ratio, sr.dispersion_pvalue);
+	add_test(tr("Outliers"), tr("count"), double(sr.n_outliers), sr.outlier_pvalue);
 
 	m_test_uniformity.value->setText(QStringLiteral("D = ") + number(sr.ks_statistic, 3));
 	m_test_uniformity.p->setText(p_text(sr.ks_pvalue));
@@ -6064,58 +6092,10 @@ bool AnalysisView::eventFilter(QObject *obj, QEvent *event)
 bool AnalysisView::isColumnNumeric(const String &col_name) const
 {
 	// Virtual model columns are always numeric.
-	QString qname = QString::fromUtf8(col_name.data(), (int)col_name.size());
-	if (isVirtualEdaColumn(qname)) return true;
-
-	if (!m_analysis->has_source()) return false;
-	auto *dt = m_analysis->data();
-	intptr_t nc = dt->column_count();
-	intptr_t col = -1;
-	for (intptr_t j = 0; j < nc; j++) {
-		if (dt->get_header(j) == col_name) { col = j; break; }
-	}
-	if (col < 0) return false;
-
-	// Check the first few non-empty values.
-	intptr_t nr = dt->row_count();
-	int checked = 0;
-	for (intptr_t r = 0; r < nr && checked < 20; r++)
-	{
-		auto val = dt->get_cell(r, col);
-		if (val.empty() || val == "nan" || val == "NaN" || val == "NA") continue;
-		bool ok;
-		val.to_float(&ok);
-		if (!ok) return false;
-		checked++;
-	}
-	return checked > 0;
+	if (isVirtualEdaColumn(QString::fromUtf8(col_name.data(), (int) col_name.size()))) return true;
+	return m_analysis->has_source() && ExplorePlotter::columnIsNumeric(m_analysis->data(), col_name);
 }
 
-bool AnalysisView::isColumnBinary(const String &col_name) const
-{
-	QString qname = QString::fromUtf8(col_name.data(), (int)col_name.size());
-	if (isVirtualEdaColumn(qname) || !m_analysis->has_source()) return false;
-	auto *dt = m_analysis->data();
-	intptr_t nc = dt->column_count();
-	intptr_t col = -1;
-	for (intptr_t j = 0; j < nc; j++) {
-		if (dt->get_header(j) == col_name) { col = j; break; }
-	}
-	if (col < 0) return false;
-
-	// Unlike isColumnNumeric, scan every row: a single 2 makes the column a count, not a binary factor.
-	intptr_t nr = dt->row_count();
-	bool any = false;
-	for (intptr_t r = 0; r < nr; r++)
-	{
-		auto val = dt->get_cell(r, col);
-		if (val.empty() || val == "nan" || val == "NaN" || val == "NA") continue;
-		double d = dt->get_number(r, col);   // as stored: a concordance rounds its cells for display
-		if (std::isnan(d) || (d != 0.0 && d != 1.0)) return false;
-		any = true;
-	}
-	return any;
-}
 
 AnalysisView::EdaPlotType AnalysisView::currentEdaPlotType() const
 {
@@ -6123,188 +6103,12 @@ AnalysisView::EdaPlotType AnalysisView::currentEdaPlotType() const
 	return data.isValid() ? static_cast<EdaPlotType>(data.toInt()) : EdaPlotType::Auto;
 }
 
-QComboBox *AnalysisView::edaXCombo() const
-{
-	if (currentEdaPlotType() == EdaPlotType::BoxPlot && m_eda_x_combo->currentIndex() <= 0
-	    && m_eda_y_combo->currentIndex() > 0)
-		return m_eda_y_combo;
-	return m_eda_x_combo;
-}
 
-QComboBox *AnalysisView::edaYCombo() const
-{
-	return (edaXCombo() == m_eda_y_combo) ? nullptr : m_eda_y_combo;
-}
 
-void AnalysisView::edaNumericTypes(EdaPlotType ptype, const String &x_name, bool has_y, const String &y_name,
-                                   bool &x_numeric, bool &y_numeric) const
-{
-	x_numeric = isColumnNumeric(x_name);
-	y_numeric = has_y && isColumnNumeric(y_name);
 
-	// Slots in which the plot type needs a categorical variable. Auto keeps reading 0/1 columns as numeric: it
-	// infers the plot from the variable types, so a binary X with a numeric Y stays a scatter plot. A boxplot of
-	// X alone plots X's values, so X is only categorical there when Y is set.
-	bool x_cat_slot = false, y_cat_slot = false;
-	switch (ptype)
-	{
-	case EdaPlotType::BarChart:   x_cat_slot = true; break;
-	case EdaPlotType::BoxPlot:    x_cat_slot = has_y; break;
-	case EdaPlotType::Proportion: x_cat_slot = has_y; break;
-	case EdaPlotType::Means:      x_cat_slot = has_y; break;
-	case EdaPlotType::Heatmap:    x_cat_slot = has_y; y_cat_slot = has_y; break;
-	default: break;
-	}
-	if (x_numeric && x_cat_slot && isColumnBinary(x_name)) x_numeric = false;
-	if (y_numeric && y_cat_slot && isColumnBinary(y_name)) y_numeric = false;
-}
-
-AnalysisView::EdaTrajectoryData AnalysisView::computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
-                                                                     const std::function<double(intptr_t)> &yn,
-                                                                     intptr_t g_col, intptr_t f_col) const
-{
-	EdaTrajectoryData out;
-	const DataTable *dt = m_analysis->data();
-	const intptr_t nr = dt->row_count();
-	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
-
-	eda::TrajectoryInput in;
-	in.x.resize(size_t(nr));
-	in.y.resize(size_t(nr));
-	for (intptr_t r = 0; r < nr; r++)
-	{
-		in.x[size_t(r)] = xn(r);
-		in.y[size_t(r)] = yn(r);
-	}
-
-	// Levels of a categorical column in first-seen order; rows without a value get -1 and are left out.
-	auto levels = [&](intptr_t col, std::vector<int> &index, std::vector<QString> &labels) {
-		std::map<QString, int> seen;
-		index.assign(size_t(nr), -1);
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			String cell = dt->get_cell(r, col);
-			if (cell.empty()) continue;
-			auto q = qstr(cell);
-			auto it = seen.find(q);
-			if (it == seen.end()) {
-				it = seen.emplace(q, (int) labels.size()).first;
-				labels.push_back(q);
-			}
-			index[size_t(r)] = it->second;
-		}
-	};
-	if (g_col >= 0) {
-		levels(g_col, in.group, out.group_levels);
-		in.group_count = (int) out.group_levels.size();
-	}
-	if (f_col >= 0) {
-		levels(f_col, in.facet, out.facet_levels);
-		in.facet_count = (int) out.facet_levels.size();
-	}
-
-	// Series: a column chosen by the user (each distinct value is a track), or else the matches of a concordance
-	// in long layout. Without either, there are no tracks.
-	intptr_t s_col = -1;
-	if (m_eda_series_combo->currentIndex() > 0)
-		s_col = dt->find_column(String(m_eda_series_combo->currentText().toUtf8().constData()));
-	if (s_col >= 0)
-	{
-		std::map<QString, intptr_t> ids;
-		in.series.resize(size_t(nr));
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			// Rows without a series value share one id, as a track of their own.
-			auto q = qstr(dt->get_cell(r, s_col));
-			in.series[size_t(r)] = ids.emplace(q, (intptr_t) ids.size()).first->second;
-		}
-	}
-	else if (nr > 0 && dt->row_series(0) >= 0)
-	{
-		in.series.resize(size_t(nr));
-		for (intptr_t r = 0; r < nr; r++)
-			in.series[size_t(r)] = dt->row_series(r);
-	}
-
-	eda::TrajectoryOptions opt;
-	opt.alignment = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
-	opt.bins = m_bins_spin->value();
-	if (m_eda_centre_combo->currentData().toString() == QLatin1String("median"))
-		opt.statistic = eda::TrajectoryStatistic::Median;
-	out.result = eda::compute_trajectories(in, opt);
-	return out;
-}
-
-AnalysisView::EdaBarData AnalysisView::computeEdaBars(const std::function<String(intptr_t)> &xc,
-                                                     const std::function<double(intptr_t)> *yn,
-                                                     intptr_t g_col, intptr_t f_col) const
-{
-	EdaBarData out;
-	const DataTable *dt = m_analysis->data();
-	const intptr_t nr = dt->row_count();
-	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
-
-	eda::BarInput in;
-	if (yn)
-	{
-		in.y.resize(size_t(nr));
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			double d = (*yn)(r);
-			in.y[size_t(r)] = std::isfinite(d) ? d : std::nan("");
-		}
-	}
-
-	// Rows that are drawn: a value for X, and for Group, Facet and Y when they are used.
-	std::vector<bool> used(size_t(nr), true);
-	for (intptr_t r = 0; r < nr; r++)
-	{
-		if (xc(r).empty()
-		    || (g_col >= 0 && dt->get_cell(r, g_col).empty())
-		    || (f_col >= 0 && dt->get_cell(r, f_col).empty())
-		    || (yn && std::isnan(in.y[size_t(r)])))
-			used[size_t(r)] = false;
-	}
-
-	// Levels in first-seen order, among the rows that are drawn.
-	auto levels = [&](const std::function<String(intptr_t)> &cell, std::vector<int> &index, std::vector<QString> &labels) {
-		std::map<QString, int> seen;
-		index.assign(size_t(nr), -1);
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			if (!used[size_t(r)]) continue;
-			auto q = qstr(cell(r));
-			auto it = seen.find(q);
-			if (it == seen.end()) {
-				it = seen.emplace(q, (int) labels.size()).first;
-				labels.push_back(q);
-			}
-			index[size_t(r)] = it->second;
-		}
-	};
-	levels(xc, in.category, out.categories);
-	in.category_count = (int) out.categories.size();
-	if (g_col >= 0) {
-		levels([&](intptr_t r) { return dt->get_cell(r, g_col); }, in.group, out.group_levels);
-		in.group_count = (int) out.group_levels.size();
-	}
-	if (f_col >= 0) {
-		levels([&](intptr_t r) { return dt->get_cell(r, f_col); }, in.facet, out.facet_levels);
-		in.facet_count = (int) out.facet_levels.size();
-	}
-	out.result = eda::compute_bars(in);
-	return out;
-}
-
-AnalysisView::FormantPair AnalysisView::edaFormantPair() const
+FormantPair AnalysisView::edaFormantPair() const
 {
 	return static_cast<FormantPair>(m_eda_formant_pair_combo->currentData().toInt());
-}
-
-AnalysisView::FormantScale AnalysisView::edaFormantScale() const
-{
-	if (currentEdaPlotType() != EdaPlotType::FormantChart) return FormantScale::Hz;
-	return static_cast<FormantScale>(m_eda_scale_combo->currentData().toInt());
 }
 
 void AnalysisView::applyFormantPair(bool select_columns)
@@ -6332,47 +6136,6 @@ void AnalysisView::applyFormantPair(bool select_columns)
 		pick(m_eda_z_combo, QStringLiteral("F3"));
 }
 
-bool AnalysisView::edaDensityWanted() const
-{
-	return m_eda_hist_show_combo->currentData().toString() != QLatin1String("bars");
-}
-
-bool AnalysisView::edaDensityOnly() const
-{
-	return m_eda_hist_show_combo->currentData().toString() == QLatin1String("density");
-}
-
-eda::ErrorBar AnalysisView::edaErrorBar() const
-{
-	return static_cast<eda::ErrorBar>(m_eda_errbar_combo->currentData().toInt());
-}
-
-QString AnalysisView::edaErrorBarCaption() const
-{
-	switch (edaErrorBar())
-	{
-	case eda::ErrorBar::CI: return tr("Error bars: 95% confidence intervals of the means");
-	case eda::ErrorBar::SE: return tr("Error bars: ± 1 standard error");
-	case eda::ErrorBar::SD: return tr("Error bars: ± 1 standard deviation");
-	case eda::ErrorBar::None: break;
-	}
-	return QString();
-}
-
-QString AnalysisView::edaTrajectoryTimeLabel(const QString &x_name) const
-{
-	auto alignment = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
-	if (!m_eda_align_combo->isEnabled() || alignment == eda::TimeAlignment::AsIs)
-		return x_name;   // the unit, if any, is added with the other axis labels
-	if (alignment == eda::TimeAlignment::Normalized)
-		return tr("Normalized time");
-	// Time since onset keeps the column's unit.
-	const DataTable *dt = m_analysis->data();
-	intptr_t j = dt ? dt->find_column(String(x_name.toUtf8().constData())) : -1;
-	String unit = (j >= 0) ? dt->get_unit(j) : String();
-	QString label = tr("%1 from onset").arg(x_name);
-	return unit.empty() ? label : withUnit(label, QString::fromUtf8(unit.data(), (int) unit.size()));
-}
 
 // =====================================================================
 // EDA virtual model columns
@@ -6380,9 +6143,7 @@ QString AnalysisView::edaTrajectoryTimeLabel(const QString &x_name) const
 
 bool AnalysisView::isVirtualEdaColumn(const QString &name)
 {
-	return name == QStringLiteral("(fitted)")
-	    || name == QStringLiteral("(residuals)")
-	    || name == QStringLiteral("(scaled residuals)");
+	return ExplorePlotter::isVirtualColumn(name);
 }
 
 Array<String> AnalysisView::buildVirtualEdaCells(const QString &name)
@@ -6495,2364 +6256,458 @@ void AnalysisView::refreshEdaVirtualColumns()
 	restore(m_eda_y_combo, y_selected);
 }
 
-void AnalysisView::updateEdaPlot()
+// =====================================================================
+// Explore tab: the choices of the tab as an ExploreSpec, drawn by ExplorePlotter
+// =====================================================================
+
+ExploreSpec AnalysisView::exploreSpec() const
 {
-	// Whatever the plot, an axis named after a column with a unit shows it: "F1 (Hz)". Labels set by the user are
-	// left as they are.
-	auto unit_labels = qScopeGuard([this]() {
-		const DataTable *data = m_analysis ? m_analysis->data() : nullptr;
-		if (!data) return;
-		// A formant chart in Bark or ERB shows that unit instead of the column's.
-		QString scale_unit = (edaFormantScale() == FormantScale::Bark) ? QStringLiteral("Bark")
-		                   : (edaFormantScale() == FormantScale::Erb) ? QStringLiteral("ERB") : QString();
-		auto labelled = [data, scale_unit](const QString &label) {
-			intptr_t j = data->find_column(String(label.toUtf8().constData()));
-			if (j < 0) return label;
-			if (!scale_unit.isEmpty()) return withUnit(label, scale_unit);
-			String unit = data->get_unit(j);
-			return unit.empty() ? label : withUnit(label, QString::fromUtf8(unit.data(), (int) unit.size()));
-		};
-		if (m_eda_customization.x_label.isEmpty() && !m_eda_plot->xLabel().isEmpty())
-			m_eda_plot->setXLabel(labelled(m_eda_plot->xLabel()));
-		if (m_eda_customization.y_label.isEmpty() && !m_eda_plot->yLabel().isEmpty())
-			m_eda_plot->setYLabel(labelled(m_eda_plot->yLabel()));
-	});
-
-	auto hideAllControls = [&]() {
-		m_bins_label->setVisible(false);
-		m_bins_spin->setVisible(false);
-		m_eda_regline_check->setVisible(false);
-		m_eda_hist_show_label->setVisible(false);
-		m_eda_hist_show_combo->setVisible(false);
-		m_eda_bw_label->setVisible(false);
-		m_eda_bw_slider->setVisible(false);
-		m_eda_bw_spin->setVisible(false);
-		m_eda_group_label->setVisible(false);
-		m_eda_group_combo->setVisible(false);
-		m_eda_pool_label->setVisible(false);
-		m_eda_pool_combo->setVisible(false);
-		m_eda_style_label->setVisible(false);
-		m_eda_style_combo->setVisible(false);
-		m_eda_label_label->setVisible(false);
-		m_eda_label_combo->setVisible(false);
-		m_eda_facet_label->setVisible(false);
-		m_eda_facet_combo->setVisible(false);
-		m_eda_mean_check->setVisible(false);
-		m_eda_ellipse_check->setVisible(false);
-		m_eda_ellipse_spin->setVisible(false);
-		m_eda_formant_check->setVisible(false);
-		m_eda_series_label->setVisible(false);
-		m_eda_series_combo->setVisible(false);
-		m_eda_align_label->setVisible(false);
-		m_eda_align_combo->setVisible(false);
-		m_eda_tracks_check->setVisible(false);
-		m_eda_smooth_check->setVisible(false);
-		m_eda_centre_label->setVisible(false);
-		m_eda_centre_combo->setVisible(false);
-		m_eda_bar_layout_label->setVisible(false);
-		m_eda_bar_layout_combo->setVisible(false);
-		m_eda_errbar_label->setVisible(false);
-		m_eda_errbar_combo->setVisible(false);
-		m_eda_points_check->setVisible(false);
-		m_eda_violin_check->setVisible(false);
-		m_eda_loess_check->setVisible(false);
-		m_eda_formant_pair_label->setVisible(false);
-		m_eda_formant_pair_combo->setVisible(false);
-		m_eda_scale_label->setVisible(false);
-		m_eda_scale_combo->setVisible(false);
-		m_eda_z_slot_label->setVisible(false);
-		m_eda_z_combo->setVisible(false);
-		m_eda_span_label->setVisible(false);
-		m_eda_span_spin->setVisible(false);
-		// Plot-type combo stays visible — user can keep picking. The hint
-		// label is cleared here because we have no useful diagnostic to
-		// show when X itself isn't selected.
-		m_eda_hint_label->clear();
-		m_eda_hint_label->setVisible(false);
-		// A formant chart keeps its choices, which also pick its variables.
-		if (currentEdaPlotType() == EdaPlotType::FormantChart) {
-			bool three = (edaFormantPair() == FormantPair::F1F2F3);
-			m_eda_formant_pair_label->setVisible(true);
-			m_eda_formant_pair_combo->setVisible(true);
-			m_eda_scale_label->setVisible(true);
-			m_eda_scale_combo->setVisible(true);
-			m_eda_z_slot_label->setVisible(three);
-			m_eda_z_combo->setVisible(three);
-		}
-	};
-
-	// Early-out: no source, or X = (None). A single-variable boxplot may be
-	// set through Y alone, in which case edaXCombo() returns the Y combo.
-	QComboBox *x_combo = edaXCombo();
-	QComboBox *y_combo = edaYCombo();
-	if (!m_analysis->has_source() || x_combo->currentIndex() <= 0) {
-		m_eda_plot->clear();
-		hideAllControls();
-		return;
+	ExploreSpec spec;
+	spec.type = currentEdaPlotType();
+	auto slot = [](const QComboBox *combo) { return (combo->currentIndex() > 0) ? combo->currentText() : QString(); };
+	spec.x = slot(m_eda_x_combo);
+	spec.y = slot(m_eda_y_combo);
+	spec.z = slot(m_eda_z_combo);
+	spec.group = slot(m_eda_group_combo);
+	spec.facet = slot(m_eda_facet_combo);
+	spec.pool = slot(m_eda_pool_combo);
+	spec.style = slot(m_eda_style_combo);
+	spec.label = slot(m_eda_label_combo);
+	spec.series = slot(m_eda_series_combo);
+	spec.bins = m_bins_spin->value();
+	spec.hist_show = m_eda_hist_show_combo->currentData().toString();
+	spec.bandwidth = m_eda_bw_spin->value();
+	spec.regression = m_eda_regline_check->isChecked();
+	spec.loess = m_eda_loess_check->isChecked();
+	spec.span = m_eda_span_spin->value();
+	spec.formant = m_eda_formant_check->isChecked();
+	spec.means = m_eda_mean_check->isChecked();
+	spec.ellipses = m_eda_ellipse_check->isChecked();
+	spec.ellipse_level = m_eda_ellipse_spin->value();
+	spec.formant_pair = edaFormantPair();
+	spec.formant_scale = static_cast<FormantScale>(m_eda_scale_combo->currentData().toInt());
+	spec.align = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
+	spec.tracks = m_eda_tracks_check->isChecked();
+	spec.smooth = m_eda_smooth_check->isChecked();
+	spec.centre = m_eda_centre_combo->currentData().toString();
+	spec.bar_layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
+	spec.error_bar = static_cast<eda::ErrorBar>(m_eda_errbar_combo->currentData().toInt());
+	spec.points = m_eda_points_check->isChecked();
+	spec.violins = m_eda_violin_check->isChecked();
+	spec.custom = m_eda_customization;
+	if (spec.type == EdaPlotType::FormantChart && spec.formant_pair == FormantPair::F1F2F3)
+	{
+		spec.yaw = m_eda_plot->yaw3D();
+		spec.pitch = m_eda_plot->pitch3D();
 	}
+	return spec;
+}
 
-	auto *dt = m_analysis->data();
-	intptr_t nc = dt->column_count();
-	intptr_t nr = dt->row_count();
+void AnalysisView::setExploreSpec(const ExploreSpec &spec)
+{
+	// Set every choice with its signals blocked, then draw once.
+	auto set_data = [](QComboBox *combo, const QVariant &value) {
+		QSignalBlocker blocker(combo);
+		int i = combo->findData(value);
+		if (i >= 0) combo->setCurrentIndex(i);
+	};
+	auto set_slot = [](QComboBox *combo, const QString &name) {
+		QSignalBlocker blocker(combo);
+		int i = name.isEmpty() ? 0 : combo->findText(name);
+		combo->setCurrentIndex(i > 0 ? i : 0);
+	};
+	auto set_check = [](QAbstractButton *check, bool on) {
+		QSignalBlocker blocker(check);
+		check->setChecked(on);
+	};
+	auto set_value = [](auto *spin, auto value) {
+		QSignalBlocker blocker(spin);
+		spin->setValue(value);
+	};
 
-	// ── Resolve X column ───────────────────────────────────────────
-	auto x_name_q = x_combo->currentText();
-	auto x_name = String(x_name_q.toUtf8().constData());
-	intptr_t x_col = -1;
-	for (intptr_t j = 0; j < nc; j++) {
-		if (dt->get_header(j) == x_name) { x_col = j; break; }
+	set_data(m_eda_plot_type_combo, (int) spec.type);
+	m_last_eda_plot_type = spec.type;
+	set_data(m_eda_formant_pair_combo, (int) spec.formant_pair);
+	set_data(m_eda_scale_combo, (int) spec.formant_scale);
+	// Slot names of the type (Time, F1, F2...), without picking columns: the spec gives them.
+	applyEdaPlotTypeDefaults(spec.type);
+	if (spec.type == EdaPlotType::FormantChart)
+		applyFormantPair(false);
+
+	set_slot(m_eda_x_combo, spec.x);
+	set_slot(m_eda_y_combo, spec.y);
+	set_slot(m_eda_z_combo, spec.z);
+	set_slot(m_eda_group_combo, spec.group);
+	set_slot(m_eda_facet_combo, spec.facet);
+	set_slot(m_eda_pool_combo, spec.pool);
+	set_slot(m_eda_style_combo, spec.style);
+	set_slot(m_eda_label_combo, spec.label);
+	set_slot(m_eda_series_combo, spec.series);
+	set_value(m_bins_spin, spec.bins);
+	set_data(m_eda_hist_show_combo, spec.hist_show);
+	set_value(m_eda_bw_spin, spec.bandwidth);
+	set_value(m_eda_bw_slider, int(std::lround(spec.bandwidth * 100)));
+	set_check(m_eda_regline_check, spec.regression);
+	set_check(m_eda_loess_check, spec.loess);
+	set_value(m_eda_span_spin, spec.span);
+	set_check(m_eda_formant_check, spec.formant);
+	set_check(m_eda_mean_check, spec.means);
+	set_check(m_eda_ellipse_check, spec.ellipses);
+	set_value(m_eda_ellipse_spin, spec.ellipse_level);
+	set_data(m_eda_align_combo, (int) spec.align);
+	set_check(m_eda_tracks_check, spec.tracks);
+	set_check(m_eda_smooth_check, spec.smooth);
+	set_data(m_eda_centre_combo, spec.centre);
+	set_data(m_eda_bar_layout_combo, (int) spec.bar_layout);
+	set_data(m_eda_errbar_combo, (int) spec.error_bar);
+	set_check(m_eda_points_check, spec.points);
+	set_check(m_eda_violin_check, spec.violins);
+	m_eda_customization = spec.custom;
+	if (std::isfinite(spec.yaw) && std::isfinite(spec.pitch))
+		m_eda_plot->setView3D(spec.yaw, spec.pitch);
+	onEdaChanged();
+}
+
+// =====================================================================
+// Effects and Diagnostics tabs: their plots as a ModelPlotSpec
+// =====================================================================
+
+QString AnalysisView::diagnosticPlotName(ModelPlotSpec::Kind kind) const
+{
+	switch (kind)
+	{
+	case ModelPlotSpec::Kind::Residuals:       return tr("Residuals vs Fitted");
+	case ModelPlotSpec::Kind::QQ:              return tr("Normal Q-Q");
+	case ModelPlotSpec::Kind::ScaledResiduals: return tr("Scaled Residuals vs Fitted");
+	case ModelPlotSpec::Kind::ScaledQQ:        return tr("Scaled Residuals Q-Q");
+	case ModelPlotSpec::Kind::ACF:             return tr("Residual ACF");
+	case ModelPlotSpec::Kind::PPC:             return tr("Posterior Predictive Check");
+	case ModelPlotSpec::Kind::Posterior:       return tr("Posterior Densities");
+	case ModelPlotSpec::Kind::Effects:         break;
 	}
-	Array<String> x_virtual_cells;
-	bool x_virtual = false;
-	if (x_col < 0) {
-		if (isVirtualEdaColumn(x_name_q)) {
-			x_virtual_cells = buildVirtualEdaCells(x_name_q);
-			x_virtual = !x_virtual_cells.empty();
-		}
-		if (!x_virtual) { m_eda_plot->clear(); hideAllControls(); return; }
+	return QString();
+}
+
+ModelPlotSpec AnalysisView::effectsSpec() const
+{
+	ModelPlotSpec spec;
+	spec.kind = ModelPlotSpec::Kind::Effects;
+	spec.term = m_effects_focal_combo->currentText();
+	if (m_effects_y_combo->currentIndex() > 0) spec.term2 = m_effects_y_combo->currentText();
+	spec.term2_given = true;
+	if (m_effects_re_combo->currentIndex() > 0)
+	{
+		spec.re_form = m_effects_re_combo->currentText();
+		// All levels: left empty.
+		auto checked = m_effects_re_levels->checkedItems();
+		if (checked.size() != m_effects_re_levels->count()) spec.levels = checked;
 	}
-	auto xc = [&](intptr_t r) -> String {
-		return x_virtual ? x_virtual_cells[r] : dt->get_cell(r, x_col);
-	};
-
-	// ── Resolve Y column (optional) ─────────────────────────────────
-	bool has_y = y_combo && y_combo->currentIndex() > 0;
-	QString y_name_q;
-	String y_name;
-	intptr_t y_col = -1;
-	Array<String> y_virtual_cells;
-	bool y_virtual = false;
-	if (has_y) {
-		y_name_q = y_combo->currentText();
-		y_name = String(y_name_q.toUtf8().constData());
-		for (intptr_t j = 0; j < nc; j++) {
-			if (dt->get_header(j) == y_name) { y_col = j; break; }
-		}
-		if (y_col < 0) {
-			if (isVirtualEdaColumn(y_name_q)) {
-				y_virtual_cells = buildVirtualEdaCells(y_name_q);
-				y_virtual = !y_virtual_cells.empty();
-			}
-			if (!y_virtual) { m_eda_plot->clear(); hideAllControls(); return; }
-		}
+	else if (m_effects_by_combo->currentIndex() > 0)
+	{
+		spec.by = m_effects_by_combo->currentText();
 	}
-	auto yc = [&](intptr_t r) -> String {
-		return y_virtual ? y_virtual_cells[r]
-		                 : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
+	spec.intervals = m_effects_show_ci_check->isChecked();
+	spec.legend = m_effects_show_legend_check->isChecked();
+	spec.original_scale = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
+	return spec;
+}
+
+ModelPlotSpec AnalysisView::diagnosticsSpec() const
+{
+	ModelPlotSpec spec;
+	const QString name = m_plot_type_combo->currentText();
+	for (auto kind : { ModelPlotSpec::Kind::Residuals, ModelPlotSpec::Kind::QQ, ModelPlotSpec::Kind::ScaledResiduals,
+	                   ModelPlotSpec::Kind::ScaledQQ, ModelPlotSpec::Kind::ACF, ModelPlotSpec::Kind::PPC,
+	                   ModelPlotSpec::Kind::Posterior })
+	{
+		if (diagnosticPlotName(kind) == name) spec.kind = kind;
+	}
+	if (spec.kind == ModelPlotSpec::Kind::Posterior && !m_posterior_predictors_combo->isHidden())
+		spec.coefficients = m_posterior_predictors_combo->checkedItems();
+	return spec;
+}
+
+QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
+{
+	if (index < 0 || index >= m_analysis->model_count())
+		return tr("There is no model %1 in this analysis.").arg(index + 1);
+	if (m_current_model != index)
+		m_model_list->setCurrentRow(index);   // displays the model, drawing its plots with the tabs' defaults
+	if (m_current_model != index)
+		onModelSelected(index);
+
+	auto items = [](const QComboBox *combo, int first) {
+		QStringList names;
+		for (int i = first; i < combo->count(); i++) names << QStringLiteral("\"%1\"").arg(combo->itemText(i));
+		return names.isEmpty() ? tr("none") : names.join(QStringLiteral(", "));
+	};
+	auto select = [](QComboBox *combo, const QString &text) {
+		QSignalBlocker blocker(combo);
+		combo->setCurrentIndex(combo->findText(text));
 	};
 
-	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
-	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric. A formant
-	// chart in Bark or ERB converts the frequencies here, so that everything drawn (and its summary) is in that
-	// scale.
-	const FormantScale fscale = edaFormantScale();
-	auto scaled = [fscale](double hz) -> double {
-		if (fscale == FormantScale::Bark) return std::isfinite(hz) ? speech::hertz_to_bark(hz) : hz;
-		if (fscale == FormantScale::Erb) return std::isfinite(hz) ? speech::hertz_to_erb(hz) : hz;
-		return hz;
-	};
-	auto xn = [&](intptr_t r) -> double {
-		return scaled(x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col));
-	};
-	auto yn = [&](intptr_t r) -> double {
-		if (y_virtual) return scaled(DataTable::parse_numeric_cell(y_virtual_cells[r].view()));
-		return (y_col >= 0) ? scaled(dt->get_number(r, y_col)) : std::nan("");
-	};
-	// Third variable of the 3D formant chart.
-	const bool chart3d = currentEdaPlotType() == EdaPlotType::FormantChart && edaFormantPair() == FormantPair::F1F2F3;
-	intptr_t z_col = (chart3d && m_eda_z_combo->currentIndex() > 0)
-	                 ? dt->find_column(String(m_eda_z_combo->currentText().toUtf8().constData())) : -1;
-	QString z_name_q = (z_col >= 0) ? m_eda_z_combo->currentText() : QString();
-	auto zn = [&](intptr_t r) -> double {
-		return (z_col >= 0) ? scaled(dt->get_number(r, z_col)) : std::nan("");
-	};
-
-	// ── Plot-type + Kind dispatch ───────────────────────────────────
-	// `ptype` is the user's intent. "Auto" preserves the original
-	// data-driven inference bit-for-bit. Each explicit type maps to a
-	// Kind and runs validation against the selected variable types; if
-	// validation fails, we set `hint` so the user sees a one-line
-	// diagnostic under the plot instead of silently getting an empty
-	// canvas. Variable combos stay populated so they can fix it without
-	// losing context.
-	EdaPlotType ptype = currentEdaPlotType();
-
-	bool x_numeric, y_numeric;
-	edaNumericTypes(ptype, x_name, has_y, y_name, x_numeric, y_numeric);
-	// Boxplot of a single numeric variable (X alone, or Y alone read as X):
-	// one box of X's values, with no categorical axis.
-	bool box_single = false;
-	enum Kind { KHistogram, KBarChart, KScatter, KBoxPlot, KHeatmap, KProportion, KTrajectory, KMeans, KScatter3D,
-	            KUnsupported };
-	Kind kind = KUnsupported;
-	QString hint;
-
-	auto type_label = [&]() -> QString {
-		switch (ptype) {
-		case EdaPlotType::Histogram:    return tr("Histogram");
-		case EdaPlotType::BarChart:     return tr("Bar chart");
-		case EdaPlotType::BoxPlot:      return tr("Boxplot");
-		case EdaPlotType::Scatter:      return tr("Scatter");
-		case EdaPlotType::FormantChart: return tr("Formant chart");
-		case EdaPlotType::Heatmap:      return tr("Heatmap");
-		case EdaPlotType::Proportion:   return tr("Proportion");
-		case EdaPlotType::Means:        return tr("Means");
-		case EdaPlotType::Trajectory:   return tr("Trajectory");
-		case EdaPlotType::Auto:         return tr("Auto");
+	if (!spec.isEffects())
+	{
+		const QString name = diagnosticPlotName(spec.kind);
+		int i = m_plot_type_combo->findText(name);
+		if (i < 0)
+		{
+			auto &m = m_analysis->model(index);
+			if (spec.kind == ModelPlotSpec::Kind::ACF)
+				return tr("The residual ACF is only available for frequentist models with smooth terms.");
+			if (spec.kind == ModelPlotSpec::Kind::PPC || spec.kind == ModelPlotSpec::Kind::Posterior)
+				return m.is_bayesian() ? tr("This plot is not available for this model.")
+				                       : tr("This plot is only available for Bayesian models.");
+			return tr("This plot is not available for this model.");
+		}
+		select(m_plot_type_combo, name);
+		updateDiagnosticPlot();
+		if (spec.kind == ModelPlotSpec::Kind::Posterior && !spec.coefficients.isEmpty())
+		{
+			if (m_posterior_predictors_combo->isHidden())
+				return tr("The posterior densities of this model cannot be drawn.");
+			QStringList available;
+			for (int k = 0; k < m_posterior_predictors_combo->count(); k++)
+				available << m_posterior_predictors_combo->itemText(k);
+			for (auto &c : spec.coefficients)
+				if (!available.contains(c))
+					return tr("\"%1\" is not a coefficient of the model. Coefficients: %2")
+						.arg(c, available.join(QStringLiteral(", ")));
+			QSignalBlocker blocker(m_posterior_predictors_combo);
+			m_posterior_predictors_combo->setCheckedItems(spec.coefficients);
+			updateDiagnosticPlot();
 		}
 		return QString();
-	}();
+	}
 
-	if (ptype == EdaPlotType::Auto)
+	// Effects. Random group first: choosing one resets the levels, By and the default intervals and legend.
+	if (!spec.re_form.isEmpty() && spec.re_form != QLatin1String("none"))
 	{
-		// Original data-driven inference, extended: when both X and Y are
-		// categorical, dispatch to a heatmap of counts instead of leaving
-		// the case unsupported. Auto never picks Proportion — proportion
-		// of what counts as a success isn't unambiguous from a numeric
-		// column without the user opting in.
-		if (!has_y) kind = x_numeric ? KHistogram : KBarChart;
-		else if (x_numeric && y_numeric) kind = KScatter;
-		else if (!x_numeric && y_numeric) kind = KBoxPlot;
-		else if (!x_numeric && !y_numeric) kind = KHeatmap;
+		if (m_effects_re_combo->findText(spec.re_form) <= 0)
+			return tr("\"%1\" is not a random-effects grouping factor of the model. Grouping factors: %2")
+				.arg(spec.re_form, items(m_effects_re_combo, 1));
+		if (!spec.by.isEmpty())
+			return tr("\"by\" and \"re_form\" cannot be used together: draw one curve per level of a factor, or of a "
+			          "random-effects group.");
+		select(m_effects_re_combo, spec.re_form);
 	}
 	else
 	{
-		switch (ptype)
-		{
-		case EdaPlotType::Histogram:
-			kind = KHistogram;
-			if (has_y) hint = tr("%1 is univariate — clear Y to plot.").arg(type_label);
-			else if (!x_numeric) hint = tr("%1 needs a numeric X.").arg(type_label);
-			break;
-		case EdaPlotType::BarChart:
-			// Counts of X's levels, or with Y, the mean of Y for each level of X.
-			kind = KBarChart;
-			if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
-			else if (has_y && !y_numeric) hint = tr("%1 of means needs a numeric Y.").arg(type_label);
-			break;
-		case EdaPlotType::BoxPlot:
-			kind = KBoxPlot;
-			if (!has_y) {
-				if (x_numeric) box_single = true;
-				else hint = tr("%1 needs a single numeric variable, or a categorical X and a numeric Y.").arg(type_label);
-			}
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
-			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
-			break;
-		case EdaPlotType::Scatter:
-		case EdaPlotType::FormantChart:
-			kind = chart3d ? KScatter3D : KScatter;
-			if (!has_y) hint = tr("%1 needs both X and Y.").arg(type_label);
-			else if (!x_numeric) hint = tr("%1 needs a numeric X.").arg(type_label);
-			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
-			else if (chart3d && (z_col < 0 || !isColumnNumeric(String(z_name_q.toUtf8().constData()))))
-				hint = tr("A 3D formant chart needs a numeric F3.");
-			break;
-		case EdaPlotType::Heatmap:
-			kind = KHeatmap;
-			if (!has_y) hint = tr("%1 needs both X (categorical) and Y (categorical).").arg(type_label);
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
-			else if (y_numeric) hint = tr("%1 needs a categorical Y.").arg(type_label);
-			break;
-		case EdaPlotType::Proportion:
-			kind = KProportion;
-			if (!has_y) hint = tr("%1 needs both X (categorical) and Y (binary 0/1 numeric).").arg(type_label);
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
-			else if (!y_numeric) hint = tr("%1 needs a numeric Y (binary 0/1).").arg(type_label);
-			break;
-		case EdaPlotType::Means:
-			kind = KMeans;
-			if (!has_y) hint = tr("%1 needs a categorical X and a numeric Y.").arg(type_label);
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
-			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
-			break;
-		case EdaPlotType::Trajectory:
-			kind = KTrajectory;
-			if (!has_y) hint = tr("%1 needs a numeric time and a numeric Y.").arg(type_label);
-			else if (!x_numeric) hint = tr("%1 needs a numeric time.").arg(type_label);
-			else if (!y_numeric) hint = tr("%1 needs a numeric Y.").arg(type_label);
-			break;
-		case EdaPlotType::Auto:
-			break;
-		}
+		select(m_effects_re_combo, m_effects_re_combo->itemText(0));
 	}
-
-	bool is_formant_chart = (ptype == EdaPlotType::FormantChart);
-
-	// Surface or clear the hint label. Visible only on validation failure.
-	if (!hint.isEmpty()) {
-		m_eda_hint_label->setText(hint);
-		m_eda_hint_label->setVisible(true);
-	} else {
-		m_eda_hint_label->clear();
-		m_eda_hint_label->setVisible(false);
-	}
-
-	// Auto-mode KUnsupported (e.g., numeric X with categorical Y) is treated
-	// like before — hide controls, bail. For explicit types, kind is always
-	// set; we keep controls visible so the user can fix any validation issue.
-	if (kind == KUnsupported) {
-		m_eda_plot->clear();
-		hideAllControls();
-		return;
-	}
-
-	// ── Resolve Group / Facet ───────────────────────────────────────
-	auto resolveCombo = [&](QComboBox *combo) -> intptr_t {
-		if (combo->currentIndex() <= 0) return -1;
-		auto qname = combo->currentText();
-		String name(qname.toUtf8().constData());
-		for (intptr_t j = 0; j < nc; j++) {
-			if (dt->get_header(j) == name) return j;
-		}
-		return -1;
-	};
-	intptr_t g_col = resolveCombo(m_eda_group_combo);
-	intptr_t f_col = resolveCombo(m_eda_facet_combo);
-	QString group_name_q = (g_col >= 0) ? m_eda_group_combo->currentText() : QString();
-	QString facet_name_q = (f_col >= 0) ? m_eda_facet_combo->currentText() : QString();
-
-	// ── Visibility (uniform across all supported modes) ─────────────
-	// Heatmap saturates the visual plane with two categorical axes — Group
-	// has no defined meaning there (Group + cat × cat would just duplicate
-	// Facet semantics) but Facet itself is exposed so the user can split
-	// the table into small multiples by a third variable. Proportion uses
-	// Group as a colour-dodged second factor and Facet as a panel splitter.
-	bool is_heatmap   = (kind == KHeatmap);
-	bool is_proportion = (kind == KProportion);
-	bool show_group = !is_heatmap;
-	// The 3D chart is a single panel.
-	bool show_facet = (kind != KScatter3D);
-	m_eda_group_label->setVisible(show_group);
-	m_eda_group_combo->setVisible(show_group);
-	m_eda_facet_label->setVisible(show_facet);
-	m_eda_facet_combo->setVisible(show_facet);
-	bool is_trajectory = (kind == KTrajectory);
-	// Bins: of the histogram (not drawn with density curves only), or of the time of trajectories.
-	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory;
-	m_bins_label->setVisible(bins_used);
-	m_bins_spin->setVisible(bins_used);
-	m_bins_spin->setToolTip(is_trajectory
-		? tr("Number of time bins over which the mean is computed (Auto: each distinct time value if there are "
-		     "at most 50 of them, as with measurements at fixed percentages of the duration, and 20 bins otherwise)")
-		: tr("Number of histogram bins (0 = automatic)"));
-	m_eda_series_label->setVisible(is_trajectory);
-	m_eda_series_combo->setVisible(is_trajectory);
+	// Populate the levels and set the mode's defaults (intervals, legend, By enabled).
+	onEffectsRandomChanged();
+	if (!spec.levels.isEmpty())
 	{
-		// Tracks and alignment need series: a Series column, or the matches of a concordance in long layout.
-		bool has_series = m_eda_series_combo->currentIndex() > 0
-		                  || (m_analysis->has_source() && nr > 0 && dt->row_series(0) >= 0);
-		m_eda_align_label->setVisible(is_trajectory);
-		m_eda_align_combo->setVisible(is_trajectory);
-		m_eda_align_combo->setEnabled(has_series);
-		m_eda_tracks_check->setVisible(is_trajectory);
-		m_eda_tracks_check->setEnabled(has_series);
-		m_eda_smooth_check->setVisible(is_trajectory);
-		m_eda_centre_label->setVisible(is_trajectory);
-		m_eda_centre_combo->setVisible(is_trajectory);
+		if (spec.re_form.isEmpty() || spec.re_form == QLatin1String("none"))
+			return tr("\"levels\" needs \"re_form\": the levels of the random-effects group to draw.");
+		QStringList available;
+		for (int k = 0; k < m_effects_re_levels->count(); k++) available << m_effects_re_levels->itemText(k);
+		for (auto &l : spec.levels)
+			if (!available.contains(l))
+				return tr("\"%1\" is not a level of %2.").arg(l, spec.re_form);
+		QSignalBlocker blocker(m_effects_re_levels);
+		m_effects_re_levels->setCheckedItems(spec.levels);
 	}
-	m_eda_plot->setSmoothCurves(is_trajectory && m_eda_smooth_check->isChecked());
+
+	if (!spec.term.isEmpty())
 	{
-		// Bars of counts of several groups can be stacked; bars of means have error bars.
-		bool bars = (kind == KBarChart);
-		bool count_layout = bars && !has_y && g_col >= 0;
-		m_eda_bar_layout_label->setVisible(count_layout);
-		m_eda_bar_layout_combo->setVisible(count_layout);
-		// Means (bars of means, or the Means plot) have error bars.
-		bool error_bars = (bars && has_y) || kind == KMeans;
-		m_eda_errbar_label->setVisible(error_bars);
-		m_eda_errbar_combo->setVisible(error_bars);
-		auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
-		m_eda_plot->setBarLayout(count_layout ? layout : PlotWidget::BarLayout::Dodge);
+		if (m_effects_focal_combo->findText(spec.term) < 0)
+			return tr("\"%1\" is not a predictor of the model. Predictors: %2")
+				.arg(spec.term, items(m_effects_focal_combo, 0));
+		if (m_effects_focal_combo->currentText() != spec.term)
+		{
+			select(m_effects_focal_combo, spec.term);
+			refreshEffectsSecondAxis();
+		}
 	}
+	if (spec.term2_given)
 	{
-		bool box = (kind == KBoxPlot);
-		m_eda_points_check->setVisible(box);
-		m_eda_violin_check->setVisible(box);
-		m_eda_plot->setBoxOverlays(box && m_eda_points_check->isChecked(), box && m_eda_violin_check->isChecked());
-	}
-	{
-		// LOESS on scatter plots, as for the regression line (not on formant charts, where y is not a function of x).
-		bool loess_ok = (kind == KScatter && !is_formant_chart);
-		bool loess_on = loess_ok && m_eda_loess_check->isChecked();
-		m_eda_loess_check->setVisible(loess_ok);
-		m_eda_span_label->setVisible(loess_on);
-		m_eda_span_spin->setVisible(loess_on);
-		m_eda_plot->setLoess(loess_on, m_eda_span_spin->value());
-	}
-	bool density_eligible = (kind == KHistogram);
-	m_eda_hist_show_label->setVisible(density_eligible);
-	m_eda_hist_show_combo->setVisible(density_eligible);
-	m_eda_plot->setHistogramBars(!(density_eligible && edaDensityOnly()));
-	{
-		bool density_on = density_eligible && edaDensityWanted();
-		m_eda_bw_label->setVisible(density_on);
-		m_eda_bw_slider->setVisible(density_on);
-		m_eda_bw_spin->setVisible(density_on);
-	}
-	m_eda_regline_check->setVisible(kind == KScatter && !is_formant_chart);
-	m_eda_pool_label->setVisible(kind == KScatter || kind == KScatter3D);
-	m_eda_pool_combo->setVisible(kind == KScatter || kind == KScatter3D);
-	m_eda_style_label->setVisible(kind == KScatter && g_col >= 0);
-	m_eda_style_combo->setVisible(kind == KScatter && g_col >= 0);
-	m_eda_label_label->setVisible(kind == KScatter || kind == KScatter3D);
-	m_eda_label_combo->setVisible(kind == KScatter || kind == KScatter3D);
-	// For FormantChart we want Mean and Ellipse exposed even with no Group
-	// — a global formant centroid + CI is meaningful, and applyEdaPlotType
-	// Defaults turned them on so the user must be able to see/toggle them.
-	m_eda_mean_check->setVisible(kind == KBoxPlot || kind == KScatter3D
-	                             || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
-	m_eda_mean_check->setToolTip(kind == KBoxPlot ? tr("Mark the mean of each box with a red diamond")
-		: tr("Show the mean of each group"));
-	m_eda_ellipse_check->setVisible(kind == KScatter3D || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
-	m_eda_ellipse_spin->setVisible(kind == KScatter3D || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
-	m_eda_ellipse_check->setText(kind == KScatter3D ? tr("Ellipsoids") : tr("Ellipses"));
-	m_eda_ellipse_check->setToolTip(kind == KScatter3D
-		? tr("Show the confidence ellipsoid of each group (its outline on screen and its three principal rings)")
-		: tr("Show confidence ellipses around each group"));
-	// Formant checkbox is hidden when the plot type is explicitly
-	// FormantChart — the formant flag is implied by that selection,
-	// so a redundant checkbox would just confuse users.
-	m_eda_formant_check->setVisible(kind == KScatter && !is_formant_chart);
-	// Formant chart: the pair of formants, the scale, and the third formant of the 3D chart.
-	m_eda_formant_pair_label->setVisible(is_formant_chart);
-	m_eda_formant_pair_combo->setVisible(is_formant_chart);
-	m_eda_scale_label->setVisible(is_formant_chart);
-	m_eda_scale_combo->setVisible(is_formant_chart);
-	m_eda_z_slot_label->setVisible(chart3d);
-	m_eda_z_combo->setVisible(chart3d);
-
-	// Effective formant flag: implicit for FormantChart, explicit for Scatter.
-	bool formant = is_formant_chart
-		|| (kind == KScatter && m_eda_formant_check->isChecked());
-	int nbins = m_bins_spin->value();
-
-	// On validation failure, keep the visibility set above so the user can
-	// fix the variable selection without losing form state — but don't
-	// render anything.
-	if (!hint.isEmpty()) {
-		m_eda_plot->clear();
-		return;
-	}
-
-	// ── Helper: build one KDE curve from a sample ──
-	// Pure curve-builder. The optional bin_lo/bin_hi clip the kernel
-	// support to the histogram's shared bin edges (used in the faceted
-	// path where panels share X); when not supplied, the curve runs from
-	// data_min-3h to data_max+3h. The optional ref_n is the count used to
-	// scale density → counts; defaults to the actual sample size. For
-	// grouped overlays each group passes its own count so its curve
-	// matches its bar heights.
-	// Density only: the curves are densities (area 1) over their whole support, rather than counts over the bins.
-	const bool density_only = (kind == KHistogram) && edaDensityOnly();
-	auto buildDensityCurve = [&](std::vector<double> vals_copy, int nbins_,
-	                              double clip_lo, double clip_hi,
-	                              int ref_n, int color_index) -> PlotWidget::DensityCurve {
-		if (density_only) clip_lo = clip_hi = std::nan("");
-		PlotWidget::DensityCurve out;
-		out.color_index = color_index;
-		size_t n = vals_copy.size();
-		if (n < 2) return out;
-		double sum = 0, sum2 = 0;
-		for (double v : vals_copy) { sum += v; sum2 += v * v; }
-		double mean = sum / n;
-		double var = sum2 / n - mean * mean;
-		double sd = std::sqrt(std::max(var, 0.0));
-		std::sort(vals_copy.begin(), vals_copy.end());
-		double q1 = vals_copy[n / 4];
-		double q3 = vals_copy[3 * n / 4];
-		double iqr = q3 - q1;
-		double s = std::min(sd, iqr / 1.34);
-		if (s < 1e-15) s = sd;
-		if (s < 1e-15) s = 1.0;
-		double h = 0.9 * s * std::pow((double)n, -0.2);
-		double adjust = m_eda_bw_spin->value();
-		h *= adjust;
-		double xlo = vals_copy.front() - 3.0 * h;
-		double xhi = vals_copy.back() + 3.0 * h;
-		// Clip the support to the shared histogram x-range when one is
-		// supplied; without this, two curves in a faceted layout might
-		// span different x-ranges and look misaligned.
-		if (std::isfinite(clip_lo)) xlo = std::max(xlo, clip_lo);
-		if (std::isfinite(clip_hi)) xhi = std::min(xhi, clip_hi);
-		if (xhi <= xlo) return out;
-		constexpr int NPTS = 200;
-		double dx = (xhi - xlo) / (NPTS - 1);
-		double data_lo = vals_copy.front();
-		double data_hi = vals_copy.back();
-		double data_range = data_hi - data_lo;
-		if (data_range < 1e-10) data_range = 1.0;
-		int actual_nbins = nbins_;
-		if (actual_nbins <= 0)
-			actual_nbins = std::max(5, (int)std::ceil(std::log2((double)n) + 1));
-		double bin_width = data_range / actual_nbins;
-		// Scale to counts: density × N × binwidth, where N is the count
-		// the curve should match (group's own count for grouped overlays,
-		// total sample for single-series). ref_n <= 0 means "use n".
-		double scale_n = (ref_n > 0) ? (double)ref_n : (double)n;
-		double scale = density_only ? 1.0 : scale_n * bin_width;
-		double inv_h = 1.0 / h;
-		double norm = 1.0 / (std::sqrt(2.0 * M_PI) * h * (double)n);
-		out.x.resize(NPTS);
-		out.y.resize(NPTS);
-		for (int i = 0; i < NPTS; i++) {
-			double x = xlo + i * dx;
-			double f = 0;
-			for (size_t j = 0; j < n; j++) {
-				double u = (x - vals_copy[j]) * inv_h;
-				f += std::exp(-0.5 * u * u);
-			}
-			out.x[i] = x;
-			out.y[i] = f * norm * scale;
-		}
-		return out;
-	};
-	auto attachDensityCurve = [&](std::vector<double> vals_copy, int nbins_) {
-		// Single-curve convenience wrapper for the ungrouped non-facet
-		// path. color_index == -1 → default density color.
-		auto curve = buildDensityCurve(std::move(vals_copy), nbins_,
-		                                std::nan(""), std::nan(""),
-		                                0, -1);
-		std::vector<PlotWidget::DensityCurve> v;
-		v.push_back(std::move(curve));
-		m_eda_plot->setDensityCurves(std::move(v));
-	};
-
-	// ── Helper: partition row indices by facet level ───────────────
-	auto partitionByFacet = [&]() -> std::vector<std::pair<QString, std::vector<intptr_t>>> {
-		std::vector<std::pair<QString, std::vector<intptr_t>>> facets;
-		std::map<QString, size_t> idx;
-		for (intptr_t r = 0; r < nr; r++) {
-			auto vf = dt->get_cell(r, f_col);
-			if (vf.empty()) continue;
-			auto qf = QString::fromUtf8(vf.data(), (int)vf.size());
-			auto it = idx.find(qf);
-			if (it == idx.end()) {
-				idx[qf] = facets.size();
-				facets.push_back({qf, {}});
-			}
-			facets[idx[qf]].second.push_back(r);
-		}
-		return facets;
-	};
-
-	// ====================================================================
-	// 3D formant chart — F1 × F2 × F3: F2 across, F1 up (both reversed,
-	// as in 2D formant charts), F3 in depth. One colour per Group level,
-	// optional text labels and group means. A single panel (no Facet).
-	// ====================================================================
-	if (kind == KScatter3D)
-	{
-		intptr_t l_col = (m_eda_label_combo->currentIndex() > 0)
-		                 ? dt->find_column(String(m_eda_label_combo->currentText().toUtf8().constData())) : -1;
-		// Pool by: one point per (group, pool level) cell, at the mean of its rows (e.g. one point per speaker and
-		// vowel). Pooled points stand for several rows, so they are not click targets.
-		intptr_t p_col = (m_eda_pool_combo->currentIndex() > 0)
-		                 ? dt->find_column(String(m_eda_pool_combo->currentText().toUtf8().constData())) : -1;
-		std::vector<PlotWidget::Scatter3DGroup> groups;
-		std::map<QString, size_t> group_index;
-		struct Cell { double sum[3] = { 0, 0, 0 }; int n = 0; QString symbol; };
-		std::vector<std::map<QString, Cell>> cells;          // per group, by pool level
-		std::vector<std::vector<QString>> cell_order;        // first-seen order of the pool levels
-		auto ensure_group = [&](const QString &label) -> size_t {
-			auto it = group_index.find(label);
-			if (it != group_index.end()) return it->second;
-			size_t gi = groups.size();
-			group_index.emplace(label, gi);
-			PlotWidget::Scatter3DGroup g;
-			g.label = label;
-			g.color_index = (int) gi;
-			groups.push_back(std::move(g));
-			cells.emplace_back();
-			cell_order.emplace_back();
-			return gi;
-		};
-		if (g_col < 0) ensure_group(QString());
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-			if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
-			double x = xn(r), y = yn(r), z = zn(r);
-			if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
-			size_t gi = 0;
-			if (g_col >= 0)
-			{
-				String vg = dt->get_cell(r, g_col);
-				gi = ensure_group(QString::fromUtf8(vg.data(), (int) vg.size()));
-			}
-			QString symbol;
-			if (l_col >= 0)
-			{
-				String vl = dt->get_cell(r, l_col);
-				symbol = QString::fromUtf8(vl.data(), (int) vl.size());
-			}
-			if (p_col >= 0)
-			{
-				String vp = dt->get_cell(r, p_col);
-				QString key = QString::fromUtf8(vp.data(), (int) vp.size());
-				auto &cell = cells[gi][key];
-				if (cell.n == 0) { cell_order[gi].push_back(key); cell.symbol = symbol; }
-				cell.sum[0] += x; cell.sum[1] += y; cell.sum[2] += z;
-				cell.n++;
-				continue;
-			}
-			auto &g = groups[gi];
-			g.x.push_back(x);
-			g.y.push_back(y);
-			g.z.push_back(z);
-			g.source_rows.push_back(r);
-			if (l_col >= 0) g.symbols.push_back(symbol);
-		}
-		if (p_col >= 0)
-		{
-			for (size_t gi = 0; gi < groups.size(); gi++)
-			{
-				for (auto &key : cell_order[gi])
-				{
-					auto &cell = cells[gi][key];
-					groups[gi].x.push_back(cell.sum[0] / cell.n);
-					groups[gi].y.push_back(cell.sum[1] / cell.n);
-					groups[gi].z.push_back(cell.sum[2] / cell.n);
-					if (l_col >= 0) groups[gi].symbols.push_back(cell.symbol);
-				}
-			}
-		}
-		size_t npoints = 0;
-		for (auto &g : groups) npoints += g.x.size();
-		if (npoints == 0) {
-			setEdaHint(tr("No row has numeric values for all three formants."));
-			m_eda_plot->clear();
-			return;
-		}
-		// The Z axis is not seen by the unit labelling of X and Y: label it here.
-		QString z_label = z_name_q;
-		if (fscale == FormantScale::Bark) z_label = withUnit(z_label, QStringLiteral("Bark"));
-		else if (fscale == FormantScale::Erb) z_label = withUnit(z_label, QStringLiteral("ERB"));
-		else {
-			String unit = dt->get_unit(z_col);
-			if (!unit.empty()) z_label = withUnit(z_label, QString::fromUtf8(unit.data(), (int) unit.size()));
-		}
-		QString title = y_name_q + QStringLiteral(" × ") + x_name_q + QStringLiteral(" × ") + z_name_q;
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		if (p_col >= 0) title += QStringLiteral(" [pooled by ") + m_eda_pool_combo->currentText() + QStringLiteral("]");
-		// Ellipsoids at the chosen confidence level: sqrt of the chi-squared quantile with 3 degrees of freedom.
-		double level = m_eda_ellipse_spin->value() / 100.0;
-		double ellipsoid_scale = std::sqrt(boost::math::quantile(boost::math::chi_squared_distribution<double>(3.0), level));
-		m_eda_plot->setScatter3DData(std::move(groups), x_name_q, y_name_q, z_label, title,
-		                              /*reverse_x=*/true, /*reverse_y=*/true, /*reverse_z=*/false,
-		                              m_eda_mean_check->isChecked(), g_col >= 0,
-		                              m_eda_ellipse_check->isChecked(), ellipsoid_scale);
-		// Done here: a Facet left from another plot (hidden for this one) must not split it. Axis ranges of the
-		// Customize dialog do not apply to the 3D chart; its title and labels do.
-		if (!m_eda_customization.title.isEmpty())
-			m_eda_plot->setTitle(m_eda_customization.title);
-		if (!m_eda_customization.x_label.isEmpty())
-			m_eda_plot->setXLabel(m_eda_customization.x_label);
-		if (!m_eda_customization.y_label.isEmpty())
-			m_eda_plot->setYLabel(m_eda_customization.y_label);
-		return;
-	}
-
-	// ====================================================================
-	// Means — the mean of Y for each level of X with error bars, one line
-	// per Group level (interaction plot), drawn as an effects plot with a
-	// categorical focal, like Proportion. Faceted: one panel per facet
-	// level, with the same levels, groups and Y axis in every panel.
-	// ====================================================================
-	if (kind == KMeans)
-	{
-		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, &y_fn, g_col, f_col);
-		const auto &res = bars.result;
-		if (bars.categories.empty()) {
-			setEdaHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
-			m_eda_plot->clear();
-			return;
-		}
-		const auto err_kind = edaErrorBar();
-		const bool show_err = err_kind != eda::ErrorBar::None;
-		const size_t ng = res.cells.empty() ? 0 : res.cells[0].size();
-		const size_t ncat = bars.categories.size();
-
-		// Groups are offset sideways so that their error bars do not overlap, as in the Proportion plot, by a total
-		// of 0.15 per gap between groups (at most 0.6 of a level's width), so that a few groups stay close to their
-		// level's tick.
-		const double span = std::min(0.60, 0.15 * double(ng > 0 ? ng - 1 : 0));
-		auto dodge = [&](size_t g) -> double {
-			if (ng <= 1) return 0.0;
-			return -span / 2 + span * double(g) / double(ng - 1);
-		};
-		double ylo = std::nan(""), yhi = std::nan("");
-		auto extend = [&](double v) {
-			if (!std::isfinite(v)) return;
-			ylo = std::isnan(ylo) ? v : std::min(ylo, v);
-			yhi = std::isnan(yhi) ? v : std::max(yhi, v);
-		};
-		auto make_curves = [&](const std::vector<std::vector<eda::BarCell>> &groups) {
-			std::vector<PlotWidget::EffectsCurve> curves;
-			for (size_t g = 0; g < ng; g++)
-			{
-				PlotWidget::EffectsCurve curve;
-				if (g_col >= 0) curve.label = bars.group_levels[g];
-				for (size_t c = 0; c < ncat; c++)
-				{
-					const auto &cell = groups[g][c];
-					auto [lo, hi] = eda::error_bounds(cell, err_kind);
-					curve.x.push_back(double(c) + dodge(g));
-					curve.fit.push_back(cell.mean);
-					curve.ci_lower.push_back(lo);
-					curve.ci_upper.push_back(hi);
-					extend(cell.mean);
-					extend(lo);
-					extend(hi);
-				}
-				curves.push_back(std::move(curve));
-			}
-			return curves;
-		};
-
-		QString y_label = tr("Mean of %1").arg(y_name_q);
-		if (y_col >= 0) {
-			String unit = dt->get_unit(y_col);
-			if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
-		}
-		QString title = tr("Mean of %1 by %2").arg(y_name_q, x_name_q);
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		QString caption = show_err ? edaErrorBarCaption() : QString();
-		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
-
-		if (f_col >= 0)
-		{
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(res.cells.size());
-			for (size_t f = 0; f < res.cells.size(); f++)
-			{
-				PlotWidget::FacetCell cell;
-				cell.label = bars.facet_levels[f];
-				cell.eff_curves = make_curves(res.cells[f]);
-				cells.push_back(std::move(cell));
-			}
-			if (std::isnan(ylo)) { m_eda_plot->clear(); return; }
-			double pad = std::max(yhi - ylo, 1e-9) * 0.08;
-			std::pair<double, double> y_range{ ylo - pad, yhi + pad };
-			if (m_eda_customization.y_min && m_eda_customization.y_max)
-				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
-			std::pair<double, double> x_range{ -0.5, double(ncat) - 0.5 };
-
-			// The panels of a faceted plot have no caption: what the error bars show goes into the title.
-			title += QStringLiteral(" | facet: ") + facet_name_q;
-			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
-			m_eda_plot->setFacetEffectsShared(bars.categories, group_labels, caption);
-			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_name_q, y_label, title, facet_name_q, x_range, y_range, true);
-			if (!m_eda_customization.title.isEmpty())
-				m_eda_plot->setTitle(m_eda_customization.title);
-			if (!m_eda_customization.x_label.isEmpty())
-				m_eda_plot->setXLabel(m_eda_customization.x_label);
-			if (!m_eda_customization.y_label.isEmpty())
-				m_eda_plot->setYLabel(m_eda_customization.y_label);
-			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-			return;
-		}
-
-		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
-		auto curves = make_curves(res.cells[0]);
-		m_eda_plot->setEffectsPlotData(std::move(curves), x_name_q, y_label, title, caption, bars.categories,
-		                                /*show_ci=*/show_err, /*show_legend=*/g_col >= 0);
-	}
-
-	// ====================================================================
-	// Bar chart — counts of X's levels (side by side, stacked or 100 %
-	// when grouped), or with Y, the mean of Y for each level of X with
-	// error bars. Faceted: one panel per facet level, with the same
-	// categories, groups and Y axis in every panel.
-	// ====================================================================
-	if (kind == KBarChart)
-	{
-		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, has_y ? &y_fn : nullptr, g_col, f_col);
-		const auto &res = bars.result;
-		if (bars.categories.empty()) {
-			if (has_y) setEdaHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
-			m_eda_plot->clear();
-			return;
-		}
-		const bool means = res.means;
-		const auto layout = static_cast<PlotWidget::BarLayout>(m_eda_bar_layout_combo->currentData().toInt());
-		const bool fill = !means && g_col >= 0 && layout == PlotWidget::BarLayout::Fill;
-		const bool stack = !means && g_col >= 0 && layout == PlotWidget::BarLayout::Stack;
-		const auto err_kind = edaErrorBar();
-		const size_t ng = bars.group_levels.empty() ? 1 : bars.group_levels.size();
-		const size_t ncat = bars.categories.size();
-
-		// The bars of one panel: counts or means, and the bounds of the error bars of means. Under 100 %, the
-		// renderer rescales the counts of each category to percentages.
-		struct Panel { std::vector<std::vector<double>> values, lo, hi; };
-		auto make_panel = [&](const std::vector<std::vector<eda::BarCell>> &groups) {
-			Panel panel;
-			panel.values.assign(ng, std::vector<double>(ncat, std::nan("")));
-			if (means && err_kind != eda::ErrorBar::None) {
-				panel.lo.assign(ng, std::vector<double>(ncat, std::nan("")));
-				panel.hi.assign(ng, std::vector<double>(ncat, std::nan("")));
-			}
-			for (size_t g = 0; g < ng; g++)
-			{
-				for (size_t c = 0; c < ncat; c++)
-				{
-					const auto &cell = groups[g][c];
-					if (means) {
-						panel.values[g][c] = cell.mean;
-						if (!panel.lo.empty())
-							std::tie(panel.lo[g][c], panel.hi[g][c]) = eda::error_bounds(cell, err_kind);
-					} else {
-						panel.values[g][c] = cell.n;
-					}
-				}
-			}
-			return panel;
-		};
-
-		QString y_label = means ? tr("Mean of %1").arg(y_name_q) : fill ? tr("Percent") : tr("Count");
-		if (means && y_col >= 0) {
-			String unit = dt->get_unit(y_col);
-			if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
-		}
-		QString title = means ? tr("Mean of %1 by %2").arg(y_name_q, x_name_q) : x_name_q;
-		if (g_col >= 0) title += (means ? QStringLiteral(" | ") : QStringLiteral(" by ")) + group_name_q;
-		if (fill) title = tr("Share of %1 within each %2").arg(group_name_q, x_name_q);
-		QString caption = (means && err_kind != eda::ErrorBar::None) ? edaErrorBarCaption() : QString();
-		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
-
-		if (f_col >= 0)
-		{
-			// Shared Y axis: from 0 (or below, for negative means) to the tallest bar, stack or error bar.
-			double ylo = 0, yhi = 0;
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(res.cells.size());
-			for (size_t f = 0; f < res.cells.size(); f++)
-			{
-				auto panel = make_panel(res.cells[f]);
-				for (size_t c = 0; c < ncat; c++)
-				{
-					double pos = 0;
-					for (size_t g = 0; g < ng; g++)
-					{
-						double v = panel.values[g][c];
-						if (!std::isfinite(v)) continue;
-						pos += std::max(v, 0.0);
-						double lo = panel.lo.empty() ? v : panel.lo[g][c];
-						double hi = panel.hi.empty() ? v : panel.hi[g][c];
-						ylo = std::min({ylo, v, std::isfinite(lo) ? lo : v});
-						yhi = std::max({yhi, v, std::isfinite(hi) ? hi : v});
-					}
-					if (stack) yhi = std::max(yhi, pos);
-				}
-				PlotWidget::FacetCell cell;
-				cell.label = bars.facet_levels[f];
-				cell.bar_labels = bars.categories;
-				cell.bar_values = std::move(panel.values);
-				cell.bar_err_lo = std::move(panel.lo);
-				cell.bar_err_hi = std::move(panel.hi);
-				cells.push_back(std::move(cell));
-			}
-			std::pair<double, double> y_range;
-			if (fill) {
-				y_range = { 0.0, 100.0 };
-			} else {
-				double span = std::max(yhi - ylo, 1e-9);
-				y_range = { ylo < 0 ? ylo - span * 0.08 : 0.0, yhi > 0 ? yhi + span * 0.08 : 0.0 };
-				if (y_range.second <= y_range.first) y_range.second = y_range.first + 1;
-			}
-			if (m_eda_customization.y_min && m_eda_customization.y_max)
-				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
-
-			title += QStringLiteral(" | facet: ") + facet_name_q;
-			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
-			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::BarChart,
-			                            x_name_q, y_label, title, facet_name_q,
-			                            { std::nan(""), std::nan("") }, y_range,
-			                            /*shared_y_count=*/false, {}, {}, group_labels);
-			if (!m_eda_customization.title.isEmpty())
-				m_eda_plot->setTitle(m_eda_customization.title);
-			if (!m_eda_customization.x_label.isEmpty())
-				m_eda_plot->setXLabel(m_eda_customization.x_label);
-			if (!m_eda_customization.y_label.isEmpty())
-				m_eda_plot->setYLabel(m_eda_customization.y_label);
-			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-			return;
-		}
-
-		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
-		auto panel = make_panel(res.cells[0]);
-		m_eda_plot->setBarValueData(bars.categories, std::move(group_labels), std::move(panel.values),
-		                             std::move(panel.lo), std::move(panel.hi), x_name_q, y_label, title, caption);
-	}
-
-	// ====================================================================
-	// Trajectory — tracks over time (one per series) and the mean track of
-	// each group with its confidence ribbon, drawn as an effects plot with
-	// a numeric focal. Faceted: one panel per facet level, with shared axes
-	// and every group in every panel so the colours match.
-	// ====================================================================
-	if (kind == KTrajectory)
-	{
-		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
-		const auto &res = traj.result;
-		if (res.point_count == 0) {
-			setEdaHint(tr("No row has a numeric value for both %1 and %2.").arg(x_name_q, y_name_q));
-			m_eda_plot->clear();
-			return;
-		}
-		bool show_tracks = res.has_series && m_eda_tracks_check->isChecked();
-		bool show_mean = !m_eda_centre_combo->currentData().toString().isEmpty();
-		bool median = m_eda_centre_combo->currentData().toString() == QLatin1String("median");
-		if (!show_tracks && !show_mean) {
-			setEdaHint(res.has_series ? tr("Check Tracks or choose a Line to draw the trajectories.")
-			                          : tr("Choose a Line to draw the trajectories, or a Series to draw tracks."));
-			m_eda_plot->clear();
-			return;
-		}
-
-		// Tooltip of a track: its series (the Series value, or the file and start time of the match), then its group.
-		intptr_t s_col = (m_eda_series_combo->currentIndex() > 0)
-		                 ? dt->find_column(String(m_eda_series_combo->currentText().toUtf8().constData())) : -1;
-		intptr_t file_col = dt->find_column(String("File"));
-		intptr_t start_col = dt->find_column(String("Start time"));
-		auto cell_text = [&](intptr_t r, intptr_t j) {
-			String v = dt->get_cell(r, j);
-			return QString::fromUtf8(v.data(), (int) v.size());
-		};
-		auto track_label = [&](intptr_t r, size_t g) {
-			QStringList parts;
-			if (s_col >= 0)
-				parts << QStringLiteral("%1: %2").arg(m_eda_series_combo->currentText(), cell_text(r, s_col));
-			else if (file_col >= 0)
-			{
-				QString where = QFileInfo(cell_text(r, file_col)).fileName();
-				if (start_col >= 0)
-				{
-					String unit = dt->get_unit(start_col);
-					where += QStringLiteral(" @ ") + cell_text(r, start_col);
-					if (!unit.empty()) where += QStringLiteral(" ") + QString::fromUtf8(unit.data(), (int) unit.size());
-				}
-				parts << where;
-			}
-			if (g_col >= 0) parts << QStringLiteral("%1: %2").arg(group_name_q, traj.group_levels[g]);
-			return parts.join(QStringLiteral("\n"));
-		};
-
-		auto make_curves = [&](const std::vector<eda::TrajectoryCell> &groups) {
-			std::vector<PlotWidget::EffectsCurve> curves;
-			curves.reserve(groups.size());
-			for (size_t g = 0; g < groups.size(); g++)
-			{
-				PlotWidget::EffectsCurve curve;
-				if (g_col >= 0) curve.label = traj.group_levels[g];
-				if (show_mean)
-				{
-					for (auto &m : groups[g].mean)
-					{
-						curve.x.push_back(m.x);
-						curve.fit.push_back(m.centre);
-						curve.ci_lower.push_back(m.lower);
-						curve.ci_upper.push_back(m.upper);
-					}
-				}
-				if (show_tracks)
-				{
-					for (auto &t : groups[g].traces)
-						curve.traces.push_back({ t.x, t.y, t.rows, t.rows.empty() ? QString() : track_label(t.rows[0], g) });
-				}
-				curves.push_back(std::move(curve));
-			}
-			return curves;
-		};
-
-		QString x_label = edaTrajectoryTimeLabel(x_name_q);
-		QString title = y_name_q + QStringLiteral(" ~ ") + x_label;
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		QString caption;
-		if (show_mean)
-		{
-			if (median)
-				caption = res.has_series ? tr("Median over tracks with 95% confidence interval")
-				                         : tr("Median with 95% confidence interval");
-			else
-				caption = res.has_series ? tr("Mean over tracks with 95% confidence interval")
-				                         : tr("Mean with 95% confidence interval");
-			if (res.binned) caption += tr(", over %1 time bins").arg(res.grid_size);
-		}
-
-		if (f_col >= 0)
-		{
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(res.cells.size());
-			for (size_t f = 0; f < res.cells.size(); f++)
-			{
-				PlotWidget::FacetCell cell;
-				cell.label = traj.facet_levels[f];
-				cell.eff_curves = make_curves(res.cells[f]);
-				cells.push_back(std::move(cell));
-			}
-			// Shared axes: the tracks' range when they are drawn, the mean and its interval otherwise.
-			double ylo = std::nan(""), yhi = std::nan("");
-			auto extend = [&](double lo, double hi) {
-				if (std::isnan(lo)) return;
-				ylo = std::isnan(ylo) ? lo : std::min(ylo, lo);
-				yhi = std::isnan(yhi) ? hi : std::max(yhi, hi);
-			};
-			if (show_tracks) extend(res.trace_y_min, res.trace_y_max);
-			if (show_mean) extend(res.mean_y_min, res.mean_y_max);
-			if (std::isnan(ylo)) { m_eda_plot->clear(); return; }
-			double xpad = std::max(res.x_max - res.x_min, 1e-9) * 0.04;
-			double ypad = std::max(yhi - ylo, 1e-9) * 0.08;
-			std::pair<double, double> x_range{ res.x_min - xpad, res.x_max + xpad };
-			std::pair<double, double> y_range{ ylo - ypad, yhi + ypad };
-			if (m_eda_customization.x_min && m_eda_customization.x_max)
-				x_range = { *m_eda_customization.x_min, *m_eda_customization.x_max };
-			if (m_eda_customization.y_min && m_eda_customization.y_max)
-				y_range = { *m_eda_customization.y_min, *m_eda_customization.y_max };
-
-			title += QStringLiteral(" | facet: ") + facet_name_q;
-			m_eda_plot->setFacetEffectsShared({}, g_col >= 0 ? traj.group_levels : std::vector<QString>{}, caption);
-			m_eda_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_label, y_name_q, title, facet_name_q, x_range, y_range, true);
-			if (!m_eda_customization.title.isEmpty())
-				m_eda_plot->setTitle(m_eda_customization.title);
-			if (!m_eda_customization.x_label.isEmpty())
-				m_eda_plot->setXLabel(m_eda_customization.x_label);
-			if (!m_eda_customization.y_label.isEmpty())
-				m_eda_plot->setYLabel(m_eda_customization.y_label);
-			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-			return;
-		}
-
-		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
-		m_eda_plot->setEffectsPlotData(make_curves(res.cells[0]), x_label, y_name_q, title, caption, {},
-		                                /*show_ci=*/show_mean, /*show_legend=*/g_col >= 0);
-	}
-
-	// ====================================================================
-	// Faceted dispatch — when Facet is active, partition rows by facet
-	// level, build a per-cell data structure, then ship the whole thing
-	// to PlotWidget::setFacetedData() which lays them out as small
-	// multiples with shared axes. Group remains live inside each panel
-	// (overlaid histograms / dodged bars / dodged boxes / grouped scatter
-	// / dodged proportion curves).
-	// ====================================================================
-	if (f_col >= 0) {
-		auto facets = partitionByFacet();
-		if (facets.empty()) { m_eda_plot->clear(); return; }
-
-		// ── Faceted Heatmap ─────────────────────────────────────────
-		// Every panel must share the same X/Y level ordering so cells line
-		// up column-by-column and row-by-row; we also share max_count so
-		// the colour scale is comparable. The shared state lives at the
-		// grid level (m_facet_heatmap_*) and is populated via the helper
-		// before setFacetedData.
-		if (kind == KHeatmap)
-		{
-			std::vector<QString> x_levels, y_levels;
-			std::map<QString, int> x_idx, y_idx;
-			auto ensure_x = [&](const QString &lvl) -> int {
-				auto it = x_idx.find(lvl);
-				if (it != x_idx.end()) return it->second;
-				int i = (int)x_levels.size();
-				x_idx[lvl] = i; x_levels.push_back(lvl);
-				return i;
-			};
-			auto ensure_y = [&](const QString &lvl) -> int {
-				auto it = y_idx.find(lvl);
-				if (it != y_idx.end()) return it->second;
-				int i = (int)y_levels.size();
-				y_idx[lvl] = i; y_levels.push_back(lvl);
-				return i;
-			};
-
-			// First pass: discover the union of X and Y levels across all
-			// facet partitions, in source-row order. This guarantees a
-			// stable, intuitive ordering and that every cell can address
-			// the same row / column index space.
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
-					ensure_y(QString::fromUtf8(vy.data(), (int)vy.size()));
-				}
-			}
-			if (x_levels.empty() || y_levels.empty()) {
-				m_eda_plot->clear(); return;
-			}
-			int nx = (int)x_levels.size();
-			int ny = (int)y_levels.size();
-
-			// Second pass: per-panel counts, plus track the global max for
-			// the shared gradient.
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(facets.size());
-			int max_count = 0;
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				cell.heatmap_counts.assign(ny, std::vector<int>(nx, 0));
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-					auto qy = QString::fromUtf8(vy.data(), (int)vy.size());
-					int ci = x_idx[qx];
-					int ri = y_idx[qy];
-					cell.heatmap_counts[ri][ci]++;
-					max_count = std::max(max_count, cell.heatmap_counts[ri][ci]);
-				}
-				cells.push_back(std::move(cell));
-			}
-
-			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q
-			              + QStringLiteral(" | facet: ") + facet_name_q;
-
-			m_eda_plot->setFacetHeatmapShared(x_levels, y_levels, max_count);
-			m_eda_plot->setFacetedData(std::move(cells),
-			                            PlotWidget::FacetInnerMode::Heatmap,
-			                            x_name_q, y_name_q, title, facet_name_q,
-			                            {std::nan(""), std::nan("")},
-			                            {std::nan(""), std::nan("")},
-			                            /*shared_y_count=*/true);
-
-			if (!m_eda_customization.title.isEmpty())
-				m_eda_plot->setTitle(m_eda_customization.title);
-			if (!m_eda_customization.x_label.isEmpty())
-				m_eda_plot->setXLabel(m_eda_customization.x_label);
-			if (!m_eda_customization.y_label.isEmpty())
-				m_eda_plot->setYLabel(m_eda_customization.y_label);
-			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-			return;
-		}
-
-		// ── Faceted Proportion ──────────────────────────────────────
-		// Categorical X levels and (optional) Group levels are pooled
-		// across panels so panels share their x-axis ticks and per-Group
-		// curve identity. Wilson 95% intervals computed per (facet, X,
-		// Group) cell. Y range fixed to [0, 1] for comparability.
-		if (kind == KProportion)
-		{
-			// Validate binary Y once, on the pooled data — same logic as
-			// the non-faceted path.
-			double v0 = std::nan(""), v1 = std::nan("");
-			int n_unique = 0;
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vy = yc(r);
-				if (vy.empty()) continue;
-				double d = yn(r); bool ok = !std::isnan(d);
-				if (!ok || !std::isfinite(d)) continue;
-				if (n_unique == 0) { v0 = d; n_unique = 1; }
-				else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-				else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-			}
-			if (n_unique != 2) {
-				setEdaHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
-				              "found %1).").arg(n_unique));
-				m_eda_plot->clear();
-				return;
-			}
-			double success = std::max(v0, v1);
-
-			std::vector<QString> x_levels, g_levels;
-			std::map<QString, int> x_idx, g_idx;
-			auto ensure_x = [&](const QString &lvl) -> int {
-				auto it = x_idx.find(lvl);
-				if (it != x_idx.end()) return it->second;
-				int i = (int)x_levels.size();
-				x_idx[lvl] = i; x_levels.push_back(lvl);
-				return i;
-			};
-			auto ensure_g = [&](const QString &lvl) -> int {
-				auto it = g_idx.find(lvl);
-				if (it != g_idx.end()) return it->second;
-				int i = (int)g_levels.size();
-				g_idx[lvl] = i; g_levels.push_back(lvl);
-				return i;
-			};
-			if (g_col < 0) ensure_g(QString());
-
-			// First pass: discover all X / Group levels for shared axes.
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					double d = yn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						ensure_g(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
-				}
-			}
-			if (x_levels.empty()) { m_eda_plot->clear(); return; }
-			int nx = (int)x_levels.size();
-			int ng = (int)g_levels.size();
-
-			constexpr double z = 1.95996398454005423;
-			auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-				if (n <= 0) return {std::nan(""), std::nan(""), std::nan("")};
-				double phat  = (double)k / (double)n;
-				double denom = 1.0 + z*z / n;
-				double center = (phat + z*z / (2.0*n)) / denom;
-				double half   = z * std::sqrt(phat*(1-phat)/n + z*z/(4.0*(double)n*n)) / denom;
-				return {phat, center - half, center + half};
-			};
-
-			auto dodge = [&](int gi) -> double {
-				if (ng <= 1) return 0.0;
-				double span = 0.60;
-				return -span / 2.0 + span * (double)gi / (double)(ng - 1);
-			};
-
-			// Second pass: build per-cell curves, tracking the global y
-			// range so we can pass tight comparable bounds.
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(facets.size());
-			double y_lo = 0.0, y_hi = 1.0;
-			bool any_data = false;
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				std::vector<std::vector<int>> n_cell(ng, std::vector<int>(nx, 0));
-				std::vector<std::vector<int>> k_cell(ng, std::vector<int>(nx, 0));
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					double d = yn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-					int ci = x_idx[qx];
-					int gi = 0;
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						gi = g_idx[qg];
-					}
-					n_cell[gi][ci]++;
-					if (d == success) k_cell[gi][ci]++;
-				}
-				cell.eff_curves.reserve(ng);
-				for (int gi = 0; gi < ng; gi++) {
-					PlotWidget::EffectsCurve curve;
-					curve.label = (g_col >= 0) ? g_levels[gi] : QString();
-					for (int ci = 0; ci < nx; ci++) {
-						auto [p, lo, hi] = wilson(k_cell[gi][ci], n_cell[gi][ci]);
-						curve.x.push_back((double)ci + dodge(gi));
-						curve.fit.push_back(p);
-						curve.ci_lower.push_back(lo);
-						curve.ci_upper.push_back(hi);
-						if (!std::isnan(p)) {
-							any_data = true;
-							if (!std::isnan(lo)) y_lo = std::min(y_lo, lo);
-							if (!std::isnan(hi)) y_hi = std::max(y_hi, hi);
-						}
-					}
-					cell.eff_curves.push_back(std::move(curve));
-				}
-				cells.push_back(std::move(cell));
-			}
-			if (!any_data) { m_eda_plot->clear(); return; }
-
-			// Clamp y to a slightly padded [0, 1] envelope unless the
-			// data CIs push outside it (which can happen at small n).
-			double y_pad = 0.04;
-			std::pair<double, double> y_range{
-				std::min(0.0, y_lo) - y_pad,
-				std::max(1.0, y_hi) + y_pad};
-			// X range covers all levels with a small margin so dodged
-			// curves don't get clipped at the edges.
-			std::pair<double, double> x_range{
-				-0.5, (double)nx - 0.5};
-
-			QString ylab = tr("Proportion (%1 = %2)").arg(y_name_q).arg(success);
-			QString title = ylab + QStringLiteral(" by ") + x_name_q;
-			if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-			title += QStringLiteral(" | facet: ") + facet_name_q;
-
-			QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
-			m_eda_plot->setFacetEffectsShared(x_levels,
-			                                   /*curve_labels=*/(g_col >= 0 ? g_levels
-			                                                                : std::vector<QString>{}),
-			                                   caption);
-			m_eda_plot->setFacetedData(std::move(cells),
-			                            PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_name_q, ylab, title, facet_name_q,
-			                            x_range, y_range, true);
-
-			if (!m_eda_customization.title.isEmpty())
-				m_eda_plot->setTitle(m_eda_customization.title);
-			if (!m_eda_customization.x_label.isEmpty())
-				m_eda_plot->setXLabel(m_eda_customization.x_label);
-			if (!m_eda_customization.y_label.isEmpty())
-				m_eda_plot->setYLabel(m_eda_customization.y_label);
-			m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-			return;
-		}
-
-		std::vector<PlotWidget::FacetCell> cells;
-		cells.reserve(facets.size());
-		PlotWidget::FacetInnerMode inner_mode = PlotWidget::FacetInnerMode::Histogram;
-		double nan_d = std::nan("");
-		std::pair<double, double> x_range{nan_d, nan_d};
-		std::pair<double, double> y_range{nan_d, nan_d};
-		std::vector<QString> hist_group_labels;
-		std::vector<QString> box_secondary_labels;
-		std::vector<QString> bar_group_labels;
-		std::vector<QString> color_labels;
-		std::vector<QString> style_labels;
-		bool show_means = m_eda_mean_check->isChecked();
-		bool show_ellipses = m_eda_ellipse_check->isChecked();
-		double conf = m_eda_ellipse_spin->value() / 100.0;
-		double chi2_scale = -2.0 * std::log(1.0 - conf);
-
-		if (kind == KHistogram)
-		{
-			inner_mode = PlotWidget::FacetInnerMode::Histogram;
-
-			// Pooled values & groups → shared bin edges, stable group order.
-			std::vector<double> all_vals;
-			std::vector<QString> all_groups;
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto v = xc(r);
-					if (v.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					double d = xn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					all_vals.push_back(d);
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						all_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
-				}
-			}
-			if (all_vals.empty()) { m_eda_plot->clear(); return; }
-
-			std::vector<PlotWidget::HistBin> ref_bins;
-			if (g_col >= 0) {
-				ref_bins = PlotWidget::computeGroupedBins(all_vals, all_groups,
-				                                          hist_group_labels, nbins);
-			} else {
-				ref_bins = PlotWidget::computeBins(all_vals, nbins);
-			}
-			if (ref_bins.empty()) { m_eda_plot->clear(); return; }
-			double rlo = ref_bins.front().lo;
-			double rhi = ref_bins.back().hi;
-			int rnb = (int)ref_bins.size();
-			double rbw = (rhi - rlo) / rnb;
-			x_range = {rlo, rhi};
-
-			// Per-cell binning against the shared edges. Walk row indices
-			// directly rather than calling computeBins (which would recompute
-			// edges from per-cell mins/maxes — defeats the purpose).
-			std::map<QString, int> g_idx;
-			for (int i = 0; i < (int)hist_group_labels.size(); i++)
-				g_idx[hist_group_labels[i]] = i;
-			int ng = (int)hist_group_labels.size();
-
-			bool want_density = edaDensityWanted();
-
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				cell.bins.resize(rnb);
-				for (int i = 0; i < rnb; i++) {
-					cell.bins[i].lo = rlo + i * rbw;
-					cell.bins[i].hi = rlo + (i + 1) * rbw;
-					cell.bins[i].count = 0;
-					if (g_col >= 0) cell.bins[i].group_counts.assign(ng, 0);
-				}
-				// Density inputs: when density is requested, collect raw
-				// values (ungrouped) or per-group raw values (grouped) in
-				// the same row pass so we don't iterate the cell's rows
-				// twice. Empty when density is off.
-				std::vector<double> dens_vals;
-				std::vector<std::vector<double>> dens_vals_by_group;
-				if (want_density) {
-					if (g_col < 0) dens_vals.reserve(fp.second.size());
-					else dens_vals_by_group.assign(ng, std::vector<double>{});
-				}
-
-				for (intptr_t r : fp.second) {
-					auto v = xc(r);
-					if (v.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					double d = xn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					int bi = (int)((d - rlo) / rbw);
-					if (bi < 0) bi = 0;
-					if (bi >= rnb) bi = rnb - 1;
-					cell.bins[bi].count++;
-					int g_for_density = -1;
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						auto it = g_idx.find(qg);
-						if (it != g_idx.end()) {
-							cell.bins[bi].group_counts[it->second]++;
-							g_for_density = it->second;
-						}
-					}
-					if (want_density) {
-						if (g_col < 0) dens_vals.push_back(d);
-						else if (g_for_density >= 0)
-							dens_vals_by_group[g_for_density].push_back(d);
-					}
-				}
-
-				// Build density curve(s) for this cell. Each curve is
-				// scaled to the local count so the curve heights match
-				// the bars in the SAME cell — densities don't get
-				// renormalized across panels.
-				if (want_density) {
-					if (g_col < 0) {
-						if (dens_vals.size() >= 2) {
-							int local_n = (int)dens_vals.size();
-							auto c = buildDensityCurve(std::move(dens_vals), nbins,
-							                            rlo, rhi, local_n, -1);
-							if (!c.x.empty()) cell.density_curves.push_back(std::move(c));
-						}
-					} else {
-						for (int gi = 0; gi < ng; gi++) {
-							auto &gv = dens_vals_by_group[gi];
-							if (gv.size() < 2) continue;
-							int gn = (int)gv.size();
-							auto c = buildDensityCurve(std::move(gv), nbins,
-							                            rlo, rhi, gn, gi);
-							if (!c.x.empty()) cell.density_curves.push_back(std::move(c));
-						}
-					}
-				}
-				cells.push_back(std::move(cell));
-			}
-			// Density only: the shared X axis covers the curves, which extend beyond the bins.
-			if (density_only) {
-				double lo = rlo, hi = rhi;
-				for (auto &cell : cells)
-					for (auto &c : cell.density_curves)
-						for (double v : c.x) { lo = std::min(lo, v); hi = std::max(hi, v); }
-				x_range = {lo, hi};
-			}
-		}
-		else if (kind == KBoxPlot)
-		{
-			inner_mode = PlotWidget::FacetInnerMode::BoxPlot;
-
-			double ylo_pool = std::numeric_limits<double>::infinity();
-			double yhi_pool = -std::numeric_limits<double>::infinity();
-			for (auto &fp : facets) {
-				std::vector<QString> groups, style_groups;
-				std::vector<double> vals;
-				std::vector<intptr_t> rows;
-				for (intptr_t r : fp.second) {
-					// Single-variable boxplot: X holds the values and every
-					// row falls in one box labelled with X's name.
-					auto vx = box_single ? String() : xc(r);
-					auto vy = box_single ? xc(r) : yc(r);
-					if ((!box_single && vx.empty()) || vy.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
-					if (!ok || !std::isfinite(dy)) continue;
-					groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
-					vals.push_back(dy);
-					rows.push_back(r);
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						style_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
-					ylo_pool = std::min(ylo_pool, dy);
-					yhi_pool = std::max(yhi_pool, dy);
-				}
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				cell.boxes = PlotWidget::computeBoxStats(groups, vals, rows, style_groups);
-				cells.push_back(std::move(cell));
-			}
-			if (std::isfinite(ylo_pool) && std::isfinite(yhi_pool) && yhi_pool > ylo_pool) {
-				double pad = (yhi_pool - ylo_pool) * 0.06;
-				y_range = {ylo_pool - pad, yhi_pool + pad};
-			}
-			if (g_col >= 0) {
-				std::map<QString, int> seen;
-				for (auto &cell : cells) {
-					for (auto &b : cell.boxes) {
-						if (!b.secondary_label.isEmpty()
-						    && seen.find(b.secondary_label) == seen.end()) {
-							seen[b.secondary_label] = (int)box_secondary_labels.size();
-							box_secondary_labels.push_back(b.secondary_label);
-						}
-					}
-				}
-			}
-		}
-		else if (kind == KScatter)
-		{
-			inner_mode = g_col >= 0 ? PlotWidget::FacetInnerMode::GroupedScatter
-			                       : PlotWidget::FacetInnerMode::Scatter;
-
-			intptr_t l_col = -1;
-			if (m_eda_label_combo->currentIndex() > 0) {
-				String label_name(m_eda_label_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
-
-			// Discover pooled color labels first so colors stay consistent
-			// across facets (same group always gets the same palette slot).
-			if (g_col >= 0) {
-				std::map<QString, int> seen;
-				for (auto &fp : facets) {
-					for (intptr_t r : fp.second) {
-						auto vg = dt->get_cell(r, g_col);
-						if (vg.empty()) continue;
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						if (seen.find(qg) == seen.end()) {
-							seen[qg] = (int)color_labels.size();
-							color_labels.push_back(qg);
-						}
-					}
-				}
-			}
-
-			double xlo_pool = std::numeric_limits<double>::infinity();
-			double xhi_pool = -std::numeric_limits<double>::infinity();
-			double ylo_pool = std::numeric_limits<double>::infinity();
-			double yhi_pool = -std::numeric_limits<double>::infinity();
-
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				if (g_col < 0) {
-					for (intptr_t r : fp.second) {
-						auto vx = xc(r);
-						auto vy = yc(r);
-						if (vx.empty() || vy.empty()) continue;
-						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-						bool okx, oky;
-						double dx = xn(r); okx = !std::isnan(dx);
-						double dy = yn(r); oky = !std::isnan(dy);
-						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-						cell.x.push_back(dx);
-						cell.y.push_back(dy);
-						cell.source_rows.push_back(r);
-						if (l_col >= 0) {
-							auto vl = dt->get_cell(r, l_col);
-							cell.point_labels.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-						}
-						xlo_pool = std::min(xlo_pool, dx); xhi_pool = std::max(xhi_pool, dx);
-						ylo_pool = std::min(ylo_pool, dy); yhi_pool = std::max(yhi_pool, dy);
-					}
-				} else {
-					std::vector<double> xv, yv;
-					std::vector<QString> gv, lv;
-					std::vector<intptr_t> rows;
-					for (intptr_t r : fp.second) {
-						auto vx = xc(r);
-						auto vy = yc(r);
-						auto vg = dt->get_cell(r, g_col);
-						if (vx.empty() || vy.empty() || vg.empty()) continue;
-						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-						bool okx, oky;
-						double dx = xn(r); okx = !std::isnan(dx);
-						double dy = yn(r); oky = !std::isnan(dy);
-						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-						xv.push_back(dx);
-						yv.push_back(dy);
-						gv.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-						rows.push_back(r);
-						if (l_col >= 0) {
-							auto vl = dt->get_cell(r, l_col);
-							lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-						}
-						xlo_pool = std::min(xlo_pool, dx); xhi_pool = std::max(xhi_pool, dx);
-						ylo_pool = std::min(ylo_pool, dy); yhi_pool = std::max(yhi_pool, dy);
-					}
-					cell.group_data = PlotWidget::buildGroups(gv, xv, yv, chi2_scale, lv, {}, rows);
-				}
-				cells.push_back(std::move(cell));
-			}
-
-			if (std::isfinite(xlo_pool) && std::isfinite(xhi_pool) && xhi_pool > xlo_pool) {
-				double pad = (xhi_pool - xlo_pool) * 0.06;
-				x_range = {xlo_pool - pad, xhi_pool + pad};
-			}
-			if (std::isfinite(ylo_pool) && std::isfinite(yhi_pool) && yhi_pool > ylo_pool) {
-				double pad = (yhi_pool - ylo_pool) * 0.06;
-				y_range = {ylo_pool - pad, yhi_pool + pad};
-			}
-		}
-
-		// Build axis labels and title.
-		QString axis_x_label = box_single ? QString() : x_name_q;
-		QString axis_y_label = box_single ? x_name_q
-			: (kind == KBoxPlot || kind == KScatter) ? y_name_q : density_only ? tr("Density") : tr("Count");
-		QString global_title;
-		if ((kind == KScatter || kind == KBoxPlot) && !box_single)
-			global_title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
+		if (spec.term2.isEmpty())
+			select(m_effects_y_combo, m_effects_y_combo->itemText(0));
+		else if (m_effects_y_combo->findText(spec.term2) <= 0)
+			return tr("\"%1\" cannot be the second axis of a surface: it must be a numeric predictor other than "
+			          "\"%2\". Numeric predictors: %3").arg(spec.term2, m_effects_focal_combo->currentText(),
+			                                               items(m_effects_y_combo, 1));
 		else
-			global_title = x_name_q;
-		if (g_col >= 0) global_title += QStringLiteral(" by ") + group_name_q;
-		global_title += QStringLiteral(" | facet: ") + facet_name_q;
-
-		// Fold user customization range into the facet shared range before
-		// shipping to setFacetedData. Without this, renderFacetGrid would
-		// use the auto-computed range during the inner pass and the user's
-		// override would be invisible in faceted layouts. The dialog only
-		// allows setting both bounds at once (gated by a "Custom range"
-		// checkbox), so checking either is_value() is sufficient — if one
-		// is set, both are.
-		bool x_user_set = m_eda_customization.x_min.has_value()
-		               && m_eda_customization.x_max.has_value();
-		bool y_user_set = m_eda_customization.y_min.has_value()
-		               && m_eda_customization.y_max.has_value();
-		if (x_user_set) {
-			x_range.first  = *m_eda_customization.x_min;
-			x_range.second = *m_eda_customization.x_max;
-		}
-		if (y_user_set) {
-			y_range.first  = *m_eda_customization.y_min;
-			y_range.second = *m_eda_customization.y_max;
-		}
-
-		m_eda_plot->setFacetedData(std::move(cells), inner_mode,
-		                            axis_x_label, axis_y_label,
-		                            global_title, facet_name_q,
-		                            x_range, y_range, true,
-		                            std::move(hist_group_labels),
-		                            std::move(box_secondary_labels),
-		                            std::move(bar_group_labels),
-		                            std::move(color_labels),
-		                            std::move(style_labels),
-		                            formant, formant,
-		                            show_means, show_ellipses,
-		                            m_eda_regline_check->isChecked());
-
-		// Apply remaining user customization for the faceted path. Mirrors
-		// the same block at the end of updateEdaPlot — the facet branch
-		// returns early so we need to apply twice. Title/labels are direct
-		// overrides; ranges also go through setForcedX/YRange so that
-		// renderFacetGrid's end-of-pass restore puts back the user values.
-		if (!m_eda_customization.title.isEmpty())
-			m_eda_plot->setTitle(m_eda_customization.title);
-		if (!m_eda_customization.x_label.isEmpty())
-			m_eda_plot->setXLabel(m_eda_customization.x_label);
-		if (!m_eda_customization.y_label.isEmpty())
-			m_eda_plot->setYLabel(m_eda_customization.y_label);
-		if (x_user_set)
-			m_eda_plot->setForcedXRange(*m_eda_customization.x_min, *m_eda_customization.x_max);
-		else
-			m_eda_plot->clearForcedXRange();
-		if (y_user_set)
-			m_eda_plot->setForcedYRange(*m_eda_customization.y_min, *m_eda_customization.y_max);
-		else
-			m_eda_plot->clearForcedYRange();
-		m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
-		return;
+			select(m_effects_y_combo, spec.term2);
 	}
-
-	// ====================================================================
-	// Non-faceted dispatch — single-panel plot with optional Group.
-	// ====================================================================
-
-	if (kind == KHistogram)
+	if (!spec.by.isEmpty())
 	{
-		std::vector<double> vals;
-		std::vector<QString> groups;
-		vals.reserve(nr);
-		if (g_col >= 0) groups.reserve(nr);
-		for (intptr_t r = 0; r < nr; r++) {
-			auto v = xc(r);
-			if (v.empty()) continue;
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			double d = xn(r); bool ok = !std::isnan(d);
-			if (!ok || !std::isfinite(d)) continue;
-			vals.push_back(d);
-			if (g_col >= 0) {
-				auto vg = dt->get_cell(r, g_col);
-				groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-			}
-		}
-		if (vals.empty()) { m_eda_plot->clear(); return; }
-
-		QString title = x_name_q;
-		if (g_col >= 0) title += QStringLiteral(" by ") + group_name_q;
-
-		if (g_col >= 0) {
-			bool want_density = edaDensityWanted();
-			// Build per-group density curves before moving vals/groups
-			// into the plot — each curve uses its group's count for
-			// scaling so the curve heights match the (overlaid) bars.
-			std::vector<PlotWidget::DensityCurve> curves;
-			if (want_density) {
-				// Discover groups in first-seen order, matching how
-				// computeGroupedBins assigns palette slots.
-				std::vector<QString> g_order;
-				std::map<QString, int> g_idx;
-				for (size_t i = 0; i < groups.size(); i++) {
-					if (g_idx.find(groups[i]) == g_idx.end()) {
-						g_idx[groups[i]] = (int)g_order.size();
-						g_order.push_back(groups[i]);
-					}
-				}
-				// Pool the X support so every group's curve spans the
-				// same range — keeps visual comparison meaningful.
-				double pool_lo = *std::min_element(vals.begin(), vals.end());
-				double pool_hi = *std::max_element(vals.begin(), vals.end());
-				for (int gi = 0; gi < (int)g_order.size(); gi++) {
-					std::vector<double> gv;
-					for (size_t i = 0; i < vals.size(); i++)
-						if (groups[i] == g_order[gi]) gv.push_back(vals[i]);
-					if (gv.size() < 2) continue;
-					int gn = (int)gv.size();
-					auto c = buildDensityCurve(std::move(gv), nbins,
-					                            pool_lo, pool_hi, gn, gi);
-					if (!c.x.empty()) curves.push_back(std::move(c));
-				}
-			}
-			m_eda_plot->setHistogramData(std::move(vals), std::move(groups),
-			                              x_name_q, density_only ? tr("Density") : tr("Count"), title, nbins);
-			if (!curves.empty()) m_eda_plot->setDensityCurves(std::move(curves));
-			else m_eda_plot->clearDensityCurve();
-		} else {
-			std::vector<double> vals_copy;
-			bool want_density = edaDensityWanted() && vals.size() >= 2;
-			if (want_density) vals_copy = vals;
-			m_eda_plot->setHistogramData(std::move(vals), x_name_q, density_only ? tr("Density") : tr("Count"),
-			                              title, nbins);
-			if (want_density) attachDensityCurve(std::move(vals_copy), nbins);
-			else m_eda_plot->clearDensityCurve();
-		}
+		if (m_effects_by_combo->findText(spec.by) <= 0)
+			return tr("\"%1\" is not a categorical predictor of the model. Categorical predictors: %2")
+				.arg(spec.by, items(m_effects_by_combo, 1));
+		select(m_effects_by_combo, spec.by);
 	}
-	else if (kind == KBoxPlot)
+	else if (spec.re_form.isEmpty() || spec.re_form == QLatin1String("none"))
 	{
-		std::vector<QString> groups, style_groups;
-		std::vector<double> vals;
-		std::vector<intptr_t> rows;
-		groups.reserve(nr);
-		vals.reserve(nr);
-		rows.reserve(nr);
-		if (g_col >= 0) style_groups.reserve(nr);
-		for (intptr_t r = 0; r < nr; r++) {
-			// Single-variable boxplot: X holds the values and every row
-			// falls in one box labelled with X's name.
-			auto vx = box_single ? String() : xc(r);
-			auto vy = box_single ? xc(r) : yc(r);
-			if ((!box_single && vx.empty()) || vy.empty()) continue;
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
-			if (!ok || !std::isfinite(dy)) continue;
-			groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
-			vals.push_back(dy);
-			rows.push_back(r);
-			if (g_col >= 0) {
-				auto vg = dt->get_cell(r, g_col);
-				style_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-			}
-		}
-		if (vals.empty()) { m_eda_plot->clear(); return; }
-		QString title = box_single ? x_name_q : y_name_q + QStringLiteral(" ~ ") + x_name_q;
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		m_eda_plot->setBoxPlotData(std::move(groups), std::move(vals),
-		                            box_single ? QString() : x_name_q,
-		                            box_single ? x_name_q : y_name_q, title,
-		                            std::move(rows), std::move(style_groups),
-		                            m_eda_mean_check->isChecked());
+		// Without "by", no curve per level, unless the tab's default for the focal has one (by-factor smooth).
+		if (!spec.term.isEmpty())
+			select(m_effects_by_combo, m_effects_by_combo->itemText(0));
 	}
-	else if (kind == KHeatmap)
+	auto set_check = [](QCheckBox *check, std::optional<bool> on) {
+		if (!on.has_value()) return;
+		QSignalBlocker blocker(check);
+		check->setChecked(*on);
+	};
+	set_check(m_effects_show_ci_check, spec.intervals);
+	set_check(m_effects_show_legend_check, spec.legend);
 	{
-		// Two-categorical contingency. Walk rows in source order so first-
-		// seen level becomes the leftmost column / top row — same convention
-		// the bar-chart path uses, so users see the same orderings across
-		// related plots of the same variables.
-		std::vector<QString> x_levels, y_levels;
-		std::map<QString, int> x_idx, y_idx;
-		std::vector<std::vector<int>> counts;
-
-		auto ensure_x = [&](const QString &lvl) -> int {
-			auto it = x_idx.find(lvl);
-			if (it != x_idx.end()) return it->second;
-			int i = (int)x_levels.size();
-			x_idx[lvl] = i;
-			x_levels.push_back(lvl);
-			for (auto &row : counts) row.push_back(0);
-			return i;
-		};
-		auto ensure_y = [&](const QString &lvl) -> int {
-			auto it = y_idx.find(lvl);
-			if (it != y_idx.end()) return it->second;
-			int i = (int)y_levels.size();
-			y_idx[lvl] = i;
-			y_levels.push_back(lvl);
-			counts.emplace_back((int)x_levels.size(), 0);
-			return i;
-		};
-
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			auto vx = xc(r);
-			auto vy = yc(r);
-			if (vx.empty() || vy.empty()) continue;
-			auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-			auto qy = QString::fromUtf8(vy.data(), (int)vy.size());
-			int ci = ensure_x(qx);
-			int ri = ensure_y(qy);
-			counts[ri][ci]++;
-		}
-
-		if (x_levels.empty() || y_levels.empty()) {
-			m_eda_plot->clear();
-			return;
-		}
-
-		QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
-		m_eda_plot->setHeatmapData(std::move(x_levels), std::move(y_levels),
-		                            std::move(counts),
-		                            x_name_q, y_name_q, title);
+		QSignalBlocker blocker(m_effects_scale);
+		m_effects_scale->setCurrentIndex(spec.original_scale ? 1 : 0);
 	}
-	else if (kind == KProportion)
+	updateEffectsPlot();
+	if (!m_effects_message->isHidden())
+		return m_effects_message->text();
+	if (spec.original_scale && m_effects_scale_box->isHidden())
+		return tr("\"scale\" applies only when the response or the predictor is transformed (e.g. log(ms)).");
+	return QString();
+}
+
+PlotWidget *AnalysisView::modelPlotWidget(ModelPlotSpec::Kind kind) const
+{
+	return (kind == ModelPlotSpec::Kind::Effects) ? m_effects_plot : m_plot;
+}
+
+const ExploreSummary &AnalysisView::modelPlotSummary(ModelPlotSpec::Kind kind) const
+{
+	return (kind == ModelPlotSpec::Kind::Effects) ? m_effects_table : m_diag_table;
+}
+
+QString AnalysisView::plotScript(Page page) const
+{
+	// The data: the table of the project the analysis reads, by its path.
+	QStringList lines;
+	const DataTable *dt = m_analysis->has_source() ? m_analysis->data() : nullptr;
+	const QString path = dt ? QString::fromUtf8(dt->path().data(), (int) dt->path().size()) : QString();
+	auto literal = [](QString s) {
+		s.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+		s.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+		return QLatin1Char('"') + s + QLatin1Char('"');
+	};
+	if (path.isEmpty())
+		lines << tr("# The data is not saved in a file: save it in the project and give its path below.");
+	lines << QStringLiteral("var data = %1(%2)")
+		.arg(dt && dt->is<Concordance>() ? QStringLiteral("get_concordance") : QStringLiteral("get_dataset"), literal(path));
+
+	if (page == Page::Exploration)
 	{
-		// Proportion of Y=success per X level, optionally split by Group.
-		// "Success" is the larger of the two unique numeric Y values (if
-		// the column has exactly two unique non-missing values). For Y that
-		// is already 0/1 this is just "% of 1s"; for arbitrary binary 2-
-		// level numeric coding (e.g. 1/2) the larger level is the success.
-		// Non-binary Y triggers the validation hint earlier — by the time
-		// we get here Y is guaranteed numeric, so we just gate on the
-		// two-unique-values check and surface a runtime hint if not.
-
-		// First pass: discover the two unique Y values across the whole
-		// column, ignoring missing and non-finite. If we find more than
-		// two, abort with a hint (the column isn't binary).
-		double v0 = std::nan(""), v1 = std::nan("");
-		int n_unique = 0;
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			auto vy = yc(r);
-			if (vy.empty()) continue;
-			double d = yn(r); bool ok = !std::isnan(d);
-			if (!ok || !std::isfinite(d)) continue;
-			if (n_unique == 0) { v0 = d; n_unique = 1; }
-			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-			else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-		}
-		if (n_unique != 2) {
-			setEdaHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
-			              "found %1).").arg(n_unique));
-			m_eda_plot->clear();
-			return;
-		}
-		double success = std::max(v0, v1);
-
-		// Discover X levels and (optional) Group levels in first-seen order
-		// so the on-screen ordering matches every other plot of the same
-		// columns. counts[g][x] = total n; succ[g][x] = successes.
-		std::vector<QString> x_levels, g_levels;
-		std::map<QString, int> x_idx, g_idx;
-		std::vector<std::vector<int>> n_cell, k_cell;
-
-		auto ensure_x = [&](const QString &lvl) -> int {
-			auto it = x_idx.find(lvl);
-			if (it != x_idx.end()) return it->second;
-			int i = (int)x_levels.size();
-			x_idx[lvl] = i;
-			x_levels.push_back(lvl);
-			for (auto &row : n_cell) row.push_back(0);
-			for (auto &row : k_cell) row.push_back(0);
-			return i;
-		};
-		auto ensure_g = [&](const QString &lvl) -> int {
-			auto it = g_idx.find(lvl);
-			if (it != g_idx.end()) return it->second;
-			int i = (int)g_levels.size();
-			g_idx[lvl] = i;
-			g_levels.push_back(lvl);
-			n_cell.emplace_back((int)x_levels.size(), 0);
-			k_cell.emplace_back((int)x_levels.size(), 0);
-			return i;
-		};
-		// Always have at least one group row, even when ungrouped.
-		if (g_col < 0) ensure_g(QString());
-
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			auto vx = xc(r);
-			auto vy = yc(r);
-			if (vx.empty() || vy.empty()) continue;
-			double d = yn(r); bool ok = !std::isnan(d);
-			if (!ok || !std::isfinite(d)) continue;
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-			int ci = ensure_x(qx);
-			int gi = 0;
-			if (g_col >= 0) {
-				auto vg = dt->get_cell(r, g_col);
-				auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-				gi = ensure_g(qg);
-			}
-			n_cell[gi][ci]++;
-			if (d == success) k_cell[gi][ci]++;
-		}
-
-		if (x_levels.empty()) {
-			m_eda_plot->clear();
-			return;
-		}
-
-		// Wilson 95% interval (z = 1.96). Single-CI level is plenty for v1
-		// — a future enhancement can reuse m_eda_ellipse_spin as a generic
-		// confidence-level control across plot types.
-		constexpr double z = 1.95996398454005423;
-		auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-			if (n <= 0) return {std::nan(""), std::nan(""), std::nan("")};
-			double phat  = (double)k / (double)n;
-			double denom = 1.0 + z*z / n;
-			double center = (phat + z*z / (2.0*n)) / denom;
-			double half   = z * std::sqrt(phat*(1-phat)/n + z*z/(4.0*(double)n*n)) / denom;
-			return {phat, center - half, center + half};
-		};
-
-		std::vector<PlotWidget::EffectsCurve> curves;
-		curves.reserve(g_levels.size());
-		// Per-curve x dodge so error bars don't overlap when Group is used.
-		// Spread over ±0.30 of a categorical-x unit, mirroring how the
-		// Effects tab dodges its by-curves.
-		int ng = (int)g_levels.size();
-		auto dodge = [&](int gi) -> double {
-			if (ng <= 1) return 0.0;
-			double span = 0.60;
-			return -span / 2.0 + span * (double)gi / (double)(ng - 1);
-		};
-
-		for (int gi = 0; gi < ng; gi++)
-		{
-			PlotWidget::EffectsCurve curve;
-			curve.label = (g_col >= 0) ? g_levels[gi] : QString();
-			for (int ci = 0; ci < (int)x_levels.size(); ci++) {
-				auto [p, lo, hi] = wilson(k_cell[gi][ci], n_cell[gi][ci]);
-				curve.x.push_back((double)ci + dodge(gi));
-				curve.fit.push_back(p);
-				curve.ci_lower.push_back(lo);
-				curve.ci_upper.push_back(hi);
-			}
-			curves.push_back(std::move(curve));
-		}
-
-		// Reasonable axis title for "what's being proportioned".
-		// Show as e.g. "% schwa = 1" when success is a numeric literal.
-		QString ylab = tr("Proportion (%1 = %2)")
-		    .arg(y_name_q)
-		    .arg(success);
-		QString title = ylab + QStringLiteral(" by ") + x_name_q;
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-
-		std::vector<QString> level_labels = x_levels;
-		QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
-		m_eda_plot->setEffectsPlotData(std::move(curves),
-		                                x_name_q, ylab, title,
-		                                caption,
-		                                std::move(level_labels),
-		                                /*show_ci=*/true,
-		                                /*show_legend=*/g_col >= 0);
+		lines << QStringLiteral("var p = ") + exploreSpecToScript(exploreSpec(), QStringLiteral("data"));
 	}
-	else if (kind == KScatter)
-	{
-		// Adapt the original scatter logic with the same Group/Pool/Style/
-		// Label/Mean/Ellipse/Formant semantics as before.
-		bool has_pool = (m_eda_pool_combo->currentIndex() > 0);
-		bool has_label = (m_eda_label_combo->currentIndex() > 0);
-		bool has_style = (m_eda_style_combo->currentIndex() > 0);
-
-		if (g_col >= 0)
-		{
-			// ── Grouped scatter (original code) ──
-			intptr_t l_col = -1;
-			if (has_label) {
-				auto label_name = String(m_eda_label_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
-
-			intptr_t p_col = -1;
-			if (has_pool) {
-				auto pool_name = String(m_eda_pool_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == pool_name) { p_col = j; break; }
-				}
-			}
-
-			intptr_t s_col = -1;
-			if (has_style) {
-				auto style_name = String(m_eda_style_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == style_name) { s_col = j; break; }
-				}
-			}
-
-			std::vector<double> xv, yv;
-			std::vector<QString> gv;
-			std::vector<QString> lv;
-			std::vector<QString> sv;
-			std::vector<intptr_t> rows;
-			xv.reserve(nr);
-			yv.reserve(nr);
-			gv.reserve(nr);
-			rows.reserve(nr);
-			if (l_col >= 0) lv.reserve(nr);
-			if (s_col >= 0) sv.reserve(nr);
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vx = xc(r);
-				auto vy = yc(r);
-				auto vg = dt->get_cell(r, g_col);
-				if (vx.empty() || vy.empty() || vg.empty()) continue;
-				if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
-				if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
-				bool okx, oky;
-				double dx = xn(r); okx = !std::isnan(dx);
-				double dy = yn(r); oky = !std::isnan(dy);
-				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
-					xv.push_back(dx);
-					yv.push_back(dy);
-					rows.push_back(r);
-					gv.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-					}
-					if (s_col >= 0) {
-						auto vs = dt->get_cell(r, s_col);
-						sv.push_back(QString::fromUtf8(vs.data(), (int)vs.size()));
-					}
-				}
-			}
-			if (xv.empty()) { m_eda_plot->clear(); return; }
-
-			// ── Pooling ──
-			if (p_col >= 0)
-			{
-				struct PoolCell {
-					double sx = 0, sy = 0;
-					int n = 0;
-					QString group;
-					QString style;
-					std::map<QString, int> label_freq;
-				};
-				using CellKey = std::tuple<QString, QString, QString>;
-				std::map<CellKey, PoolCell> cells_pool;
-				std::vector<CellKey> cell_order;
-
-				for (intptr_t r = 0; r < nr; r++)
-				{
-					auto vx = xc(r);
-					auto vy = yc(r);
-					auto vg = dt->get_cell(r, g_col);
-					auto vp = dt->get_cell(r, p_col);
-					if (vx.empty() || vy.empty() || vg.empty() || vp.empty()) continue;
-					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-					if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
-					bool okx, oky;
-					double dx = xn(r); okx = !std::isnan(dx);
-					double dy = yn(r); oky = !std::isnan(dy);
-					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-
-					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
-					QString group_str = QString::fromUtf8(vg.data(), (int)vg.size());
-					QString style_str;
-					if (s_col >= 0) {
-						auto vs = dt->get_cell(r, s_col);
-						style_str = QString::fromUtf8(vs.data(), (int)vs.size());
-					}
-
-					auto key = std::make_tuple(pool_str, group_str, style_str);
-					if (cells_pool.find(key) == cells_pool.end()) cell_order.push_back(key);
-					auto &c = cells_pool[key];
-					c.sx += dx;
-					c.sy += dy;
-					c.n++;
-					c.group = group_str;
-					c.style = style_str;
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						c.label_freq[QString::fromUtf8(vl.data(), (int)vl.size())]++;
-					}
-				}
-
-				xv.clear(); yv.clear(); gv.clear(); lv.clear(); sv.clear();
-				rows.clear();
-				for (auto &key : cell_order) {
-					auto &c = cells_pool[key];
-					if (c.n == 0) continue;
-					xv.push_back(c.sx / c.n);
-					yv.push_back(c.sy / c.n);
-					gv.push_back(c.group);
-					if (s_col >= 0)
-						sv.push_back(c.style);
-					if (l_col >= 0) {
-						QString best;
-						int best_n = 0;
-						for (auto &kv : c.label_freq) {
-							if (kv.second > best_n) { best = kv.first; best_n = kv.second; }
-						}
-						lv.push_back(best);
-					}
-				}
-				if (xv.empty()) { m_eda_plot->clear(); return; }
-			}
-
-			bool show_means_local = m_eda_mean_check->isChecked();
-			bool show_ellipses_local = m_eda_ellipse_check->isChecked();
-			bool show_regression_lines = m_eda_regline_check->isChecked();
-			double conf_local = m_eda_ellipse_spin->value() / 100.0;
-			double chi2_scale_local = -2.0 * std::log(1.0 - conf_local);
-
-			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q
-				+ QStringLiteral(" | ") + group_name_q;
-			if (has_style && s_col >= 0)
-				title += QStringLiteral(" \u00D7 ") + m_eda_style_combo->currentText();
-			if (has_label && l_col != g_col)
-				title += QStringLiteral(" / ") + m_eda_label_combo->currentText();
-			if (p_col >= 0)
-				title += QStringLiteral(" [pooled by ") + m_eda_pool_combo->currentText()
-				       + QStringLiteral("]");
-
-			m_eda_plot->setGroupedScatterData(
-				std::move(gv), std::move(xv), std::move(yv),
-				x_name_q, y_name_q, title,
-				show_means_local, show_ellipses_local, chi2_scale_local,
-				formant, formant,
-				std::move(lv), std::move(sv), std::move(rows),
-				show_regression_lines);
-		}
-		else
-		{
-			// ── Plain scatter (no Group) ──
-			intptr_t l_col = -1;
-			if (has_label) {
-				auto label_name = String(m_eda_label_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
-
-			intptr_t p_col = -1;
-			if (has_pool) {
-				auto pool_name = String(m_eda_pool_combo->currentText().toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == pool_name) { p_col = j; break; }
-				}
-			}
-
-			std::vector<double> xv, yv;
-			std::vector<QString> lv;
-			std::vector<intptr_t> rows;
-			xv.reserve(nr);
-			yv.reserve(nr);
-			rows.reserve(nr);
-			if (l_col >= 0) lv.reserve(nr);
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vx = xc(r);
-				auto vy = yc(r);
-				if (vx.empty() || vy.empty()) continue;
-				if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
-				bool okx, oky;
-				double dx = xn(r); okx = !std::isnan(dx);
-				double dy = yn(r); oky = !std::isnan(dy);
-				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
-					xv.push_back(dx);
-					yv.push_back(dy);
-					rows.push_back(r);
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-					}
-				}
-			}
-			if (xv.empty()) { m_eda_plot->clear(); return; }
-
-			// ── Pooling ──
-			// When a pool variable is set without Group, each plotted point is
-			// the (x, y) mean across all rows sharing the same pool level —
-			// e.g. one point per speaker. Mirrors the grouped pool path at the
-			// top of this branch, minus the Group/Style keying. Source rows
-			// are left empty for pooled points: each one represents N rows,
-			// so click-through to a single source row isn't meaningful.
-			if (p_col >= 0)
-			{
-				struct PoolCell {
-					double sx = 0, sy = 0;
-					int n = 0;
-					std::map<QString, int> label_freq;
-				};
-				std::map<QString, PoolCell> cells_pool;
-				std::vector<QString> cell_order;
-
-				for (intptr_t r = 0; r < nr; r++)
-				{
-					auto vx = xc(r);
-					auto vy = yc(r);
-					auto vp = dt->get_cell(r, p_col);
-					if (vx.empty() || vy.empty() || vp.empty()) continue;
-					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-					bool okx, oky;
-					double dx = xn(r); okx = !std::isnan(dx);
-					double dy = yn(r); oky = !std::isnan(dy);
-					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-
-					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
-					if (cells_pool.find(pool_str) == cells_pool.end()) cell_order.push_back(pool_str);
-					auto &c = cells_pool[pool_str];
-					c.sx += dx;
-					c.sy += dy;
-					c.n++;
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						c.label_freq[QString::fromUtf8(vl.data(), (int)vl.size())]++;
-					}
-				}
-
-				xv.clear(); yv.clear(); lv.clear();
-				rows.clear();
-				for (auto &key : cell_order) {
-					auto &c = cells_pool[key];
-					if (c.n == 0) continue;
-					xv.push_back(c.sx / c.n);
-					yv.push_back(c.sy / c.n);
-					if (l_col >= 0) {
-						// Use the most frequent label among the rows in
-						// this pool cell. Ties broken by first-seen.
-						QString best;
-						int best_n = 0;
-						for (auto &kv : c.label_freq) {
-							if (kv.second > best_n) { best = kv.first; best_n = kv.second; }
-						}
-						lv.push_back(best);
-					}
-				}
-				if (xv.empty()) { m_eda_plot->clear(); return; }
-			}
-
-			double reg_intercept = 0, reg_slope = 0, reg_r2 = 0;
-			bool reg_valid = false;
-			if (m_eda_regline_check->isChecked() && xv.size() >= 2)
-			{
-				size_t n_ = xv.size();
-				double sx = 0, sy = 0;
-				for (size_t i = 0; i < n_; i++) { sx += xv[i]; sy += yv[i]; }
-				double mx = sx / n_, my = sy / n_;
-
-				double sxy = 0, sxx = 0, syy = 0;
-				for (size_t i = 0; i < n_; i++) {
-					double dx = xv[i] - mx;
-					double dy = yv[i] - my;
-					sxy += dx * dy;
-					sxx += dx * dx;
-					syy += dy * dy;
-				}
-				if (sxx > 1e-15)
-				{
-					reg_slope = sxy / sxx;
-					reg_intercept = my - reg_slope * mx;
-					reg_r2 = (syy > 1e-15) ? (sxy * sxy) / (sxx * syy) : 0.0;
-					reg_valid = true;
-				}
-			}
-
-			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
-			if (has_label && l_col >= 0)
-				title += QStringLiteral(" / ") + m_eda_label_combo->currentText();
-			if (p_col >= 0)
-				title += QStringLiteral(" [pooled by ") + m_eda_pool_combo->currentText()
-				       + QStringLiteral("]");
-
-			m_eda_plot->setData(std::move(xv), std::move(yv), x_name_q, y_name_q,
-			                     title, PlotWidget::RefLine::None, formant, formant,
-			                     std::move(lv), std::move(rows));
-
-			if (reg_valid)
-				m_eda_plot->setRegressionLine(reg_intercept, reg_slope, reg_r2);
-			else
-				m_eda_plot->clearRegressionLine();
-		}
-	}
-
-	// ── Apply user customization (overrides auto title/labels/range) ────
-	// Done at the very end so it overrides whatever the dispatch above
-	// just set. Empty strings and unset optionals are no-ops; the facet
-	// branch also calls this before its early-return so the two paths
-	// produce identical results from the user's perspective.
-	if (!m_eda_customization.title.isEmpty())
-		m_eda_plot->setTitle(m_eda_customization.title);
-	if (!m_eda_customization.x_label.isEmpty())
-		m_eda_plot->setXLabel(m_eda_customization.x_label);
-	if (!m_eda_customization.y_label.isEmpty())
-		m_eda_plot->setYLabel(m_eda_customization.y_label);
-	// Ranges: the dialog gates these on a "Custom X/Y range" checkbox and
-	// requires both bounds when the checkbox is checked, so x_min and
-	// x_max are either both set or both unset (same for y). Either-or-
-	// nothing means a single has_value() check suffices.
-	if (m_eda_customization.x_min.has_value() && m_eda_customization.x_max.has_value())
-		m_eda_plot->setForcedXRange(*m_eda_customization.x_min, *m_eda_customization.x_max);
 	else
-		m_eda_plot->clearForcedXRange();
-	if (m_eda_customization.y_min.has_value() && m_eda_customization.y_max.has_value())
-		m_eda_plot->setForcedYRange(*m_eda_customization.y_min, *m_eda_customization.y_max);
-	else
-		m_eda_plot->clearForcedYRange();
-	m_eda_plot->setFacetNColsOverride(m_eda_customization.facet_ncols);
+	{
+		if (m_current_model < 0 || m_current_model >= m_analysis->model_count())
+			return QString();
+		// The model, fitted again by the script as the analysis fitted it.
+		const auto &m = m_analysis->model(m_current_model);
+		QStringList fit_args;
+		fit_args << literal(QString::fromUtf8(m.formula.data(), (int) m.formula.size())) << QStringLiteral("data")
+		         << literal(QString::fromUtf8(m.family.data(), (int) m.family.size()));
+		if (m.is_bayesian())
+		{
+			lines << tr("# Default priors: set them as in the analysis with set_fixed(), set_variance()...");
+			fit_args << QStringLiteral("Prior()");
+		}
+		else
+		{
+			if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
+			const auto &refs = m_analysis->reference_levels();
+			if (!refs.empty())
+			{
+				QStringList pairs;
+				for (auto &[var, level] : refs)
+					pairs << QStringLiteral("%1: %2").arg(literal(QString::fromUtf8(var.data(), (int) var.size())),
+					                                      literal(QString::fromUtf8(level.data(), (int) level.size())));
+				fit_args << QStringLiteral("reference_levels = { %1 }").arg(pairs.join(QStringLiteral(", ")));
+			}
+		}
+		lines << QStringLiteral("var m = fit(%1)").arg(fit_args.join(QStringLiteral(", ")));
+		auto spec = (page == Page::Effects) ? effectsSpec() : diagnosticsSpec();
+		lines << QStringLiteral("var p = ") + modelPlotSpecToScript(spec, QStringLiteral("m"), QStringLiteral("data"));
+	}
+	lines << QStringLiteral("view(p)");
+	return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 
-
-// =====================================================================
-// EDA descriptive statistics
-// =====================================================================
-
-// Compute the median of a sorted vector.
-static double sorted_median(const std::vector<double> &v)
+void AnalysisView::copyPlotScript(Page page)
 {
-	if (v.empty()) return 0;
-	size_t n = v.size();
-	if (n % 2 == 1) return v[n / 2];
-	return (v[n / 2 - 1] + v[n / 2]) * 0.5;
+	QString text = plotScript(page);
+	if (text.isEmpty()) return;
+	QApplication::clipboard()->setText(text);
+	if (auto *main_win = qobject_cast<QMainWindow *>(window()); main_win && main_win->statusBar())
+		main_win->statusBar()->showMessage(tr("Script copied to clipboard"), 2000);
 }
 
-// Compute Q1 of a sorted vector (lower quartile).
-static double sorted_q1(const std::vector<double> &v)
+ExplorePlotter AnalysisView::edaPlotter()
 {
-	if (v.size() < 2) return v.empty() ? 0 : v[0];
-	size_t n = v.size();
-	double idx = 0.25 * (n - 1);
-	size_t lo = (size_t)std::floor(idx);
-	double frac = idx - lo;
-	if (lo + 1 >= n) return v[lo];
-	return v[lo] * (1.0 - frac) + v[lo + 1] * frac;
+	const DataTable *data = m_analysis->has_source() ? m_analysis->data() : nullptr;
+	return ExplorePlotter(exploreSpec(), data, [this](const QString &name) { return buildVirtualEdaCells(name); });
 }
 
-// Compute Q3 of a sorted vector (upper quartile).
-static double sorted_q3(const std::vector<double> &v)
+void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 {
-	if (v.size() < 2) return v.empty() ? 0 : v[0];
-	size_t n = v.size();
-	double idx = 0.75 * (n - 1);
-	size_t lo = (size_t)std::floor(idx);
-	double frac = idx - lo;
-	if (lo + 1 >= n) return v[lo];
-	return v[lo] * (1.0 - frac) + v[lo + 1] * frac;
+	m_bins_label->setVisible(ctl.bins_label);
+	m_bins_spin->setVisible(ctl.bins_spin);
+	m_eda_regline_check->setVisible(ctl.regline_check);
+	m_eda_hist_show_label->setVisible(ctl.hist_show_label);
+	m_eda_hist_show_combo->setVisible(ctl.hist_show_combo);
+	m_eda_bw_label->setVisible(ctl.bw_label);
+	m_eda_bw_slider->setVisible(ctl.bw_slider);
+	m_eda_bw_spin->setVisible(ctl.bw_spin);
+	m_eda_group_label->setVisible(ctl.group_label);
+	m_eda_group_combo->setVisible(ctl.group_combo);
+	m_eda_pool_label->setVisible(ctl.pool_label);
+	m_eda_pool_combo->setVisible(ctl.pool_combo);
+	m_eda_style_label->setVisible(ctl.style_label);
+	m_eda_style_combo->setVisible(ctl.style_combo);
+	m_eda_label_label->setVisible(ctl.label_label);
+	m_eda_label_combo->setVisible(ctl.label_combo);
+	m_eda_facet_label->setVisible(ctl.facet_label);
+	m_eda_facet_combo->setVisible(ctl.facet_combo);
+	m_eda_mean_check->setVisible(ctl.mean_check);
+	m_eda_ellipse_check->setVisible(ctl.ellipse_check);
+	m_eda_ellipse_spin->setVisible(ctl.ellipse_spin);
+	m_eda_formant_check->setVisible(ctl.formant_check);
+	m_eda_series_label->setVisible(ctl.series_label);
+	m_eda_series_combo->setVisible(ctl.series_combo);
+	m_eda_align_label->setVisible(ctl.align_label);
+	m_eda_align_combo->setVisible(ctl.align_combo);
+	m_eda_align_combo->setEnabled(ctl.align_combo_enabled);
+	m_eda_tracks_check->setVisible(ctl.tracks_check);
+	m_eda_tracks_check->setEnabled(ctl.tracks_check_enabled);
+	m_eda_smooth_check->setVisible(ctl.smooth_check);
+	m_eda_centre_label->setVisible(ctl.centre_label);
+	m_eda_centre_combo->setVisible(ctl.centre_combo);
+	m_eda_bar_layout_label->setVisible(ctl.bar_layout_label);
+	m_eda_bar_layout_combo->setVisible(ctl.bar_layout_combo);
+	m_eda_errbar_label->setVisible(ctl.errbar_label);
+	m_eda_errbar_combo->setVisible(ctl.errbar_combo);
+	m_eda_points_check->setVisible(ctl.points_check);
+	m_eda_violin_check->setVisible(ctl.violin_check);
+	m_eda_loess_check->setVisible(ctl.loess_check);
+	m_eda_formant_pair_label->setVisible(ctl.formant_pair_label);
+	m_eda_formant_pair_combo->setVisible(ctl.formant_pair_combo);
+	m_eda_scale_label->setVisible(ctl.scale_label);
+	m_eda_scale_combo->setVisible(ctl.scale_combo);
+	m_eda_z_slot_label->setVisible(ctl.z_slot_label);
+	m_eda_z_combo->setVisible(ctl.z_combo);
+	m_eda_span_label->setVisible(ctl.span_label);
+	m_eda_span_spin->setVisible(ctl.span_spin);
+	// Texts that depend on the plot; left as they are when the plot does not set them.
+	if (!ctl.bins_spin_tooltip.isEmpty()) m_bins_spin->setToolTip(ctl.bins_spin_tooltip);
+	if (!ctl.mean_check_tooltip.isEmpty()) m_eda_mean_check->setToolTip(ctl.mean_check_tooltip);
+	if (!ctl.ellipse_check_text.isEmpty()) m_eda_ellipse_check->setText(ctl.ellipse_check_text);
+	if (!ctl.ellipse_check_tooltip.isEmpty()) m_eda_ellipse_check->setToolTip(ctl.ellipse_check_tooltip);
 }
+
+void AnalysisView::updateEdaPlot()
+{
+	auto plotter = edaPlotter();
+	plotter.render(m_eda_plot);
+	applyEdaControls(plotter.controls());
+	setEdaHint(plotter.hint());
+}
+
 
 void AnalysisView::updateEdaSummary()
 {
@@ -8860,676 +6715,24 @@ void AnalysisView::updateEdaSummary()
 	m_eda_summary->setRowCount(0);
 	m_eda_summary->setColumnCount(0);
 
-	// X is the primary variable; Y is optional. A single-variable boxplot set
-	// through Y alone reads Y as X (see edaXCombo).
-	QComboBox *x_combo = edaXCombo();
-	QComboBox *y_combo = edaYCombo();
-	if (!m_analysis->has_source() || x_combo->currentIndex() <= 0)
-		return;
-
-	auto *dt = m_analysis->data();
-	intptr_t nc = dt->column_count();
-	intptr_t nr = dt->row_count();
-
-	auto find_col = [&](const QString &qname) -> intptr_t {
-		String name(qname.toUtf8().constData());
-		for (intptr_t j = 0; j < nc; j++) {
-			if (dt->get_header(j) == name) return j;
-		}
-		return -1;
-	};
-	auto combo_col = [&](QComboBox *combo) -> intptr_t {
-		return (combo->currentIndex() > 0) ? find_col(combo->currentText()) : -1;
-	};
-	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
-
-	// ── X and Y (either may be a virtual column) ──
-	auto x_name_q = x_combo->currentText();
-	auto x_name = String(x_name_q.toUtf8().constData());
-	intptr_t x_col = find_col(x_name_q);
-	Array<String> x_virtual_cells;
-	bool x_virtual = false;
-	if (x_col < 0)
+	auto table = edaPlotter().summary();
+	if (table.isEmpty()) return;
+	m_eda_summary->setColumnCount(table.headers.size());
+	m_eda_summary->setHorizontalHeaderLabels(table.headers);
+	m_eda_summary->setRowCount((int) table.rows.size());
+	for (int i = 0; i < (int) table.rows.size(); i++)
 	{
-		if (isVirtualEdaColumn(x_name_q))
+		const auto &row = table.rows[size_t(i)];
+		for (int j = 0; j < row.size() && j < table.headers.size(); j++)
 		{
-			x_virtual_cells = buildVirtualEdaCells(x_name_q);
-			x_virtual = !x_virtual_cells.empty();
-		}
-		if (!x_virtual) return;
-	}
-	auto xc = [&](intptr_t r) -> String {
-		return x_virtual ? x_virtual_cells[r] : dt->get_cell(r, x_col);
-	};
-
-	bool has_y = y_combo && y_combo->currentIndex() > 0;
-	QString y_name_q;
-	String y_name;
-	intptr_t y_col = -1;
-	Array<String> y_virtual_cells;
-	bool y_virtual = false;
-	if (has_y)
-	{
-		y_name_q = y_combo->currentText();
-		y_name = String(y_name_q.toUtf8().constData());
-		y_col = find_col(y_name_q);
-		if (y_col < 0)
-		{
-			if (isVirtualEdaColumn(y_name_q))
-			{
-				y_virtual_cells = buildVirtualEdaCells(y_name_q);
-				y_virtual = !y_virtual_cells.empty();
-			}
-			if (!y_virtual) return;
+			// Leading key columns (Facet, then the mode's own keys) are left-aligned; statistics are right-aligned.
+			auto *item = new QTableWidgetItem(row[j]);
+			if (j >= table.key_count) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+			m_eda_summary->setItem(i, j, item);
 		}
 	}
-	EdaPlotType ptype = currentEdaPlotType();
-	bool x_numeric, y_numeric;
-	edaNumericTypes(ptype, x_name, has_y, y_name, x_numeric, y_numeric);
-	auto yc = [&](intptr_t r) -> String {
-		return y_virtual ? y_virtual_cells[r] : (y_col >= 0 ? dt->get_cell(r, y_col) : String());
-	};
-	// Values as numbers, at the precision the table stores them: get_cell() rounds a concordance's measurements for
-	// display. Virtual columns hold exact text ("%.17g"). NaN if the cell is missing or not numeric. A formant
-	// chart in Bark or ERB converts the frequencies here, so that everything drawn (and its summary) is in that
-	// scale.
-	const FormantScale fscale = edaFormantScale();
-	auto scaled = [fscale](double hz) -> double {
-		if (fscale == FormantScale::Bark) return std::isfinite(hz) ? speech::hertz_to_bark(hz) : hz;
-		if (fscale == FormantScale::Erb) return std::isfinite(hz) ? speech::hertz_to_erb(hz) : hz;
-		return hz;
-	};
-	auto xn = [&](intptr_t r) -> double {
-		return scaled(x_virtual ? DataTable::parse_numeric_cell(x_virtual_cells[r].view()) : dt->get_number(r, x_col));
-	};
-	auto yn = [&](intptr_t r) -> double {
-		if (y_virtual) return scaled(DataTable::parse_numeric_cell(y_virtual_cells[r].view()));
-		return (y_col >= 0) ? scaled(dt->get_number(r, y_col)) : std::nan("");
-	};
-	// Third variable of the 3D formant chart.
-	const bool chart3d = currentEdaPlotType() == EdaPlotType::FormantChart && edaFormantPair() == FormantPair::F1F2F3;
-	intptr_t z_col = (chart3d && m_eda_z_combo->currentIndex() > 0)
-	                 ? dt->find_column(String(m_eda_z_combo->currentText().toUtf8().constData())) : -1;
-	QString z_name_q = (z_col >= 0) ? m_eda_z_combo->currentText() : QString();
-	auto zn = [&](intptr_t r) -> double {
-		return (z_col >= 0) ? scaled(dt->get_number(r, z_col)) : std::nan("");
-	};
-	auto to_num = [](double v, double &d) -> bool {
-		d = v;
-		return std::isfinite(d);
-	};
-
-	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, BoxPlot, Contingency, Trajectory };
-	Mode mode;
-	if (chart3d) {
-		if (!has_y || !x_numeric || !y_numeric || z_col < 0) return;
-		mode = Mode::Scatter3D;
-	}
-	else if (ptype == EdaPlotType::Trajectory) {
-		if (!has_y || !x_numeric || !y_numeric) return;   // no plot, no summary
-		mode = Mode::Trajectory;
-	}
-	else if (!has_y) {
-		mode = x_numeric ? Mode::Histogram : Mode::BarChart;
-	}
-	else if (x_numeric && y_numeric) {
-		mode = Mode::Scatter;
-	}
-	else if (!x_numeric && y_numeric) {
-		mode = (ptype == EdaPlotType::Proportion) ? Mode::Proportion
-		     : (ptype == EdaPlotType::BarChart || ptype == EdaPlotType::Means) ? Mode::MeanBars : Mode::BoxPlot;
-	}
-	else if (!x_numeric && !y_numeric) {
-		mode = Mode::Contingency;
-	}
-	else {
-		return; // numeric X with categorical Y: no plot, no summary
-	}
-
-	// ── Groupings, exactly as the plot applies them ──
-	// Facet splits the plot into panels and Group splits each panel (overlaid histograms, dodged bars and boxes,
-	// coloured scatter groups and proportion curves; heatmaps have no Group). The statistics are computed for each
-	// panel and group, which appear as the leading columns of the table. Like the plot, rows with no value for the
-	// Facet or Group variable are left out. The plot also drops rows without a Label (scatter), without a Style
-	// (grouped scatter) and without a Pool level (scatter), and pools only when it is not faceted.
-	intptr_t f_col = combo_col(m_eda_facet_combo);
-	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_eda_group_combo);
-	intptr_t l_col = -1, s_col = -1, p_col = -1;
-	if (mode == Mode::Scatter)
-	{
-		l_col = combo_col(m_eda_label_combo);
-		if (f_col < 0) {
-			p_col = combo_col(m_eda_pool_combo);
-			if (g_col >= 0) s_col = combo_col(m_eda_style_combo);
-		}
-	}
-	QString facet_name_q = (f_col >= 0) ? m_eda_facet_combo->currentText() : QString();
-	QString group_name_q = (g_col >= 0) ? m_eda_group_combo->currentText() : QString();
-
-	// Panels (facet levels) and group levels in first-seen order, as in the plot. Without Facet there is one panel
-	// with every row; without Group, one unnamed group.
-	struct Panel { QString label; std::vector<intptr_t> rows; };
-	std::vector<Panel> panels;
-	std::vector<QString> group_levels;
-	std::map<QString, size_t> panel_idx, group_idx;
-	if (f_col < 0) panels.push_back({});
-	if (g_col < 0) group_levels.push_back(QString());
-	for (intptr_t r = 0; r < nr; r++)
-	{
-		bool skip = false;
-		for (intptr_t c : { f_col, g_col, l_col, s_col, p_col }) {
-			if (c >= 0 && dt->get_cell(r, c).empty()) { skip = true; break; }
-		}
-		if (skip) continue;
-
-		size_t pi = 0;
-		if (f_col >= 0)
-		{
-			auto qf = qstr(dt->get_cell(r, f_col));
-			auto it = panel_idx.find(qf);
-			if (it == panel_idx.end()) {
-				it = panel_idx.emplace(qf, panels.size()).first;
-				panels.push_back({ qf, {} });
-			}
-			pi = it->second;
-		}
-		if (g_col >= 0)
-		{
-			auto qg = qstr(dt->get_cell(r, g_col));
-			if (group_idx.find(qg) == group_idx.end()) {
-				group_idx.emplace(qg, group_levels.size());
-				group_levels.push_back(qg);
-			}
-		}
-		panels[pi].rows.push_back(r);
-	}
-	auto group_of = [&](intptr_t r) -> QString { return (g_col >= 0) ? qstr(dt->get_cell(r, g_col)) : QString(); };
-
-	// ── Table assembly ──
-	// Leading key columns (Facet, then the mode's own keys) are left-aligned; statistics are right-aligned.
-	QStringList headers;
-	int n_keys = 0;
-	std::vector<QStringList> out;
-	auto num = [](double v) { return std::isfinite(v) ? QString::number(v, 'f', 4) : QStringLiteral("—"); };
-	auto emit_table = [&]() {
-		if (out.empty()) return;
-		m_eda_summary->setColumnCount(headers.size());
-		m_eda_summary->setHorizontalHeaderLabels(headers);
-		m_eda_summary->setRowCount((int) out.size());
-		for (int i = 0; i < (int) out.size(); i++)
-		{
-			for (int j = 0; j < out[i].size() && j < headers.size(); j++)
-			{
-				auto *item = new QTableWidgetItem(out[i][j]);
-				if (j >= n_keys) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-				m_eda_summary->setItem(i, j, item);
-			}
-		}
-		m_eda_summary->resizeColumnsToContents();
-	};
-	auto start_row = [&](const Panel &p) {
-		QStringList row;
-		if (f_col >= 0) row << p.label;
-		return row;
-	};
-	if (f_col >= 0) { headers << facet_name_q; n_keys++; }
-
-	struct Moments { size_t n = 0; double mean = std::nan(""), sd = std::nan(""); };
-	auto moments = [](const std::vector<double> &v) {
-		Moments m;
-		m.n = v.size();
-		if (m.n == 0) return m;
-		double s = 0;
-		for (double x : v) s += x;
-		m.mean = s / m.n;
-		double ss = 0;
-		for (double x : v) ss += (x - m.mean) * (x - m.mean);
-		m.sd = (m.n > 1) ? std::sqrt(ss / (m.n - 1)) : 0.0;
-		return m;
-	};
-
-	switch (mode)
-	{
-	case Mode::Trajectory:
-	{
-		// ── The central track drawn in the plot: per panel, group and time point (or bin), the number of tracks
-		// with a value there, then their mean, SD and 95% confidence interval, or their median, quartiles and 95%
-		// confidence interval of the median ──
-		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
-		const auto &res = traj.result;
-		bool median = m_eda_centre_combo->currentData().toString() == QLatin1String("median");
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << (res.binned ? tr("%1 (bin centre)") : QStringLiteral("%1")).arg(edaTrajectoryTimeLabel(x_name_q))
-		        << (res.has_series ? tr("Tracks") : tr("N"));
-		if (median) headers << tr("Median") << tr("Q1") << tr("Q3");
-		else headers << tr("Mean") << tr("SD");
-		headers << tr("95% CI lower") << tr("95% CI upper");
-		for (size_t f = 0; f < res.cells.size(); f++)
-		{
-			for (size_t g = 0; g < res.cells[f].size(); g++)
-			{
-				for (auto &m : res.cells[f][g].mean)
-				{
-					if (m.n == 0) continue;
-					QStringList row;
-					if (f_col >= 0) row << traj.facet_levels[f];
-					if (g_col >= 0) row << traj.group_levels[g];
-					row << num(m.x) << QString::number(m.n) << num(m.centre);
-					if (median) row << num(m.q1) << num(m.q3);
-					else row << num(m.sd);
-					row << num(m.lower) << num(m.upper);
-					out.push_back(row);
-				}
-			}
-		}
-		break;
-	}
-	case Mode::Histogram:
-	{
-		// ── Univariate numeric: N, Mean, SD, Min, Q1, Median, Q3, Max, Missing per panel and group ──
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("N") << tr("Mean") << tr("SD") << tr("Min") << tr("Q1")
-		        << tr("Median") << tr("Q3") << tr("Max") << tr("Missing");
-		for (auto &p : panels)
-		{
-			for (auto &g : group_levels)
-			{
-				std::vector<double> vals;
-				intptr_t missing = 0, seen = 0;
-				for (intptr_t r : p.rows)
-				{
-					if (g_col >= 0 && group_of(r) != g) continue;
-					seen++;
-					double d;
-					if (to_num(xn(r), d)) vals.push_back(d); else missing++;
-				}
-				if (seen == 0) continue;
-				std::sort(vals.begin(), vals.end());
-				auto m = moments(vals);
-				auto row = start_row(p);
-				if (g_col >= 0) row << g;
-				row << QString::number(m.n) << num(m.mean) << num(m.sd);
-				if (vals.empty()) {
-					for (int k = 0; k < 5; k++) row << num(std::nan(""));
-				} else {
-					row << num(vals.front()) << num(sorted_q1(vals)) << num(sorted_median(vals))
-					    << num(sorted_q3(vals)) << num(vals.back());
-				}
-				row << QString::number(missing);
-				out.push_back(row);
-			}
-		}
-		break;
-	}
-	case Mode::BarChart:
-	case Mode::MeanBars:
-	{
-		// ── The bars of the plot, per panel, level of X and group: the count and its percentage (of the panel
-		// without Group; of the level of X with Group, as in 100 % bars), or for bars of means the count, mean,
-		// SD, standard error and 95% confidence interval of the mean ──
-		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, mode == Mode::MeanBars ? &y_fn : nullptr, g_col, f_col);
-		const auto &res = bars.result;
-		headers << x_name_q; n_keys++;
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("N");
-		if (res.means)
-			headers << tr("Mean") << tr("SD") << tr("SE") << tr("95% CI lower") << tr("95% CI upper");
-		else
-			headers << ((g_col >= 0) ? tr("% of %1").arg(x_name_q) : tr("%"));
-		for (size_t f = 0; f < res.cells.size(); f++)
-		{
-			int panel_total = 0;
-			for (auto &grp : res.cells[f])
-				for (auto &cell : grp) panel_total += cell.n;
-			for (size_t c = 0; c < bars.categories.size(); c++)
-			{
-				for (size_t g = 0; g < res.cells[f].size(); g++)
-				{
-					const auto &cell = res.cells[f][g][c];
-					if (cell.n == 0) continue;
-					QStringList row;
-					if (f_col >= 0) row << bars.facet_levels[f];
-					row << bars.categories[c];
-					if (g_col >= 0) row << bars.group_levels[g];
-					row << QString::number(cell.n);
-					if (res.means)
-						row << num(cell.mean) << num(cell.sd) << num(cell.se) << num(cell.lower) << num(cell.upper);
-					else
-						row << QString::number(100.0 * ((g_col >= 0) ? cell.share : double(cell.n) / panel_total), 'f', 1);
-					out.push_back(row);
-				}
-			}
-		}
-		break;
-	}
-	case Mode::Scatter3D:
-	{
-		// ── 3D formant chart: per group, N and the mean and SD of the three formants (in the chart's scale). With
-		// Pool by, over the pooled points, as plotted: N counts them. ──
-		intptr_t pool_col = combo_col(m_eda_pool_combo);
-		intptr_t lab_col = combo_col(m_eda_label_combo);
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("N");
-		for (const QString &name : { x_name_q, y_name_q, z_name_q })
-			headers << QStringLiteral("Mean(%1)").arg(name) << QStringLiteral("SD(%1)").arg(name);
-		std::vector<QString> order;
-		std::map<QString, std::vector<std::array<double, 3>>> by_group;
-		std::map<std::pair<QString, QString>, std::pair<std::array<double, 3>, int>> pooled;
-		std::vector<std::pair<QString, QString>> pooled_order;
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			if (lab_col >= 0 && dt->get_cell(r, lab_col).empty()) continue;
-			if (pool_col >= 0 && dt->get_cell(r, pool_col).empty()) continue;
-			double v[3] = { xn(r), yn(r), zn(r) };
-			if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) continue;
-			QString g = group_of(r);
-			if (by_group.find(g) == by_group.end()) { order.push_back(g); by_group[g]; }
-			if (pool_col >= 0)
-			{
-				auto key = std::make_pair(g, qstr(dt->get_cell(r, pool_col)));
-				auto it = pooled.find(key);
-				if (it == pooled.end()) { it = pooled.emplace(key, std::make_pair(std::array<double, 3>{ 0, 0, 0 }, 0)).first; pooled_order.push_back(key); }
-				for (int a = 0; a < 3; a++) it->second.first[a] += v[a];
-				it->second.second++;
-			}
-			else
-			{
-				by_group[g].push_back({ v[0], v[1], v[2] });
-			}
-		}
-		for (auto &key : pooled_order)
-		{
-			auto &cell = pooled[key];
-			by_group[key.first].push_back({ cell.first[0] / cell.second, cell.first[1] / cell.second, cell.first[2] / cell.second });
-		}
-		for (auto &g : order)
-		{
-			auto &pts = by_group[g];
-			QStringList row;
-			if (g_col >= 0) row << g;
-			row << QString::number(pts.size());
-			for (int a = 0; a < 3; a++)
-			{
-				std::vector<double> vals;
-				for (auto &pt : pts) vals.push_back(pt[a]);
-				auto m = moments(vals);
-				row << num(m.mean) << num(m.sd);
-			}
-			out.push_back(row);
-		}
-		break;
-	}
-	case Mode::Scatter:
-	{
-		// ── Two numeric variables: per panel and group N, [r,] means and SDs ──
-		// With Pool (unfaceted plots only), statistics are over pool-cell means rather than raw observations, like the
-		// plotted points: one cell per (pool, group, style) combination. Missing (first row) counts the rows that are
-		// not plotted at all.
-		bool grouped = (g_col >= 0);
-		if (grouped) { headers << group_name_q; n_keys++; }
-		headers << tr("N");
-		if (!grouped) headers << tr("r");
-		headers << QStringLiteral("Mean(%1)").arg(x_name_q) << QStringLiteral("SD(%1)").arg(x_name_q)
-		        << QStringLiteral("Mean(%1)").arg(y_name_q) << QStringLiteral("SD(%1)").arg(y_name_q);
-		intptr_t plotted = 0;
-		for (auto &p : panels)
-		{
-			for (auto &g : group_levels)
-			{
-				std::vector<double> xv, yv;
-				struct Cell { double sx = 0, sy = 0; int n = 0; };
-				std::map<std::pair<QString, QString>, Cell> cells;
-				std::vector<std::pair<QString, QString>> cell_order;
-				for (intptr_t r : p.rows)
-				{
-					if (grouped && group_of(r) != g) continue;
-					double dx, dy;
-					if (!to_num(xn(r), dx) || !to_num(yn(r), dy)) continue;
-					plotted++;
-					if (p_col >= 0)
-					{
-						std::pair<QString, QString> key{ qstr(dt->get_cell(r, p_col)),
-						                                 s_col >= 0 ? qstr(dt->get_cell(r, s_col)) : QString() };
-						if (cells.find(key) == cells.end()) cell_order.push_back(key);
-						auto &c = cells[key];
-						c.sx += dx; c.sy += dy; c.n++;
-					}
-					else
-					{
-						xv.push_back(dx);
-						yv.push_back(dy);
-					}
-				}
-				for (auto &key : cell_order)
-				{
-					auto &c = cells[key];
-					xv.push_back(c.sx / c.n);
-					yv.push_back(c.sy / c.n);
-				}
-				if (xv.empty()) continue;
-
-				auto mx = moments(xv), my = moments(yv);
-				auto row = start_row(p);
-				if (grouped) row << g;
-				row << QString::number(mx.n);
-				if (!grouped)
-				{
-					double sxx = 0, syy = 0, sxy = 0;
-					for (size_t i = 0; i < xv.size(); i++) {
-						double dx = xv[i] - mx.mean, dy = yv[i] - my.mean;
-						sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
-					}
-					double r = (sxx > 1e-15 && syy > 1e-15) ? sxy / std::sqrt(sxx * syy) : 0.0;
-					row << num(r);
-				}
-				row << num(mx.mean) << num(mx.sd) << num(my.mean) << num(my.sd);
-				out.push_back(row);
-			}
-		}
-		intptr_t missing = nr - plotted;
-		if (missing > 0 && !out.empty())
-		{
-			headers << tr("Missing");
-			out[0] << QString::number(missing);
-		}
-		break;
-	}
-	case Mode::Proportion:
-	{
-		// ── Proportion of the larger of the two Y values per X level, group and panel, with Wilson 95% CI ──
-		// The "success" value is determined over all rows, as in the plot.
-		double v0 = std::nan(""), v1 = std::nan("");
-		int n_unique = 0;
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			double d;
-			if (!to_num(yn(r), d)) continue;
-			if (n_unique == 0) { v0 = d; n_unique = 1; }
-			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-			else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-		}
-		if (n_unique != 2) return; // the plot already shows the hint
-		double success = std::max(v0, v1);
-
-		constexpr double z = 1.95996398454005423;
-		auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-			if (n <= 0) return { std::nan(""), std::nan(""), std::nan("") };
-			double phat = (double) k / n;
-			double denom = 1.0 + z * z / n;
-			double center = (phat + z * z / (2.0 * n)) / denom;
-			double half = z * std::sqrt(phat * (1 - phat) / n + z * z / (4.0 * (double) n * n)) / denom;
-			return { phat, center - half, center + half };
-		};
-
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << x_name_q; n_keys++;
-		headers << tr("n") << tr("k")
-		        << QStringLiteral("p̂")                       // p-hat
-		        << QStringLiteral("CI₂․₅")          // CI 2.5%
-		        << QStringLiteral("CI₉₇․₅");   // CI 97.5%
-		for (auto &p : panels)
-		{
-			std::vector<QString> x_levels;
-			std::map<std::pair<QString, QString>, std::pair<int, int>> nk; // (group, x) -> (n, k)
-			for (intptr_t r : p.rows)
-			{
-				auto vx = xc(r);
-				double d;
-				if (vx.empty() || !to_num(yn(r), d)) continue;
-				auto qx = qstr(vx);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
-				auto &cell = nk[{ group_of(r), qx }];
-				cell.first++;
-				if (d == success) cell.second++;
-			}
-			for (auto &g : group_levels)
-			{
-				for (auto &lvl : x_levels)
-				{
-					auto it = nk.find({ g, lvl });
-					int n = (it != nk.end()) ? it->second.first : 0;
-					int k = (it != nk.end()) ? it->second.second : 0;
-					auto [ph, lo, hi] = wilson(k, n);
-					auto row = start_row(p);
-					if (g_col >= 0) row << g;
-					row << lvl << QString::number(n) << QString::number(k) << num(ph) << num(lo) << num(hi);
-					out.push_back(row);
-				}
-			}
-		}
-		break;
-	}
-	case Mode::BoxPlot:
-	{
-		// ── Box plot: one row per box (X level, then Group level) in each panel ──
-		headers << x_name_q; n_keys++;
-		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("N") << tr("Mean") << tr("SD") << tr("Min") << tr("Q1") << tr("Median") << tr("Q3") << tr("Max");
-		intptr_t plotted = 0;
-		for (auto &p : panels)
-		{
-			std::vector<QString> x_levels;
-			std::map<std::pair<QString, QString>, std::vector<double>> boxes;
-			for (intptr_t r : p.rows)
-			{
-				auto vx = xc(r);
-				double d;
-				if (vx.empty() || !to_num(yn(r), d)) continue;
-				plotted++;
-				auto qx = qstr(vx);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
-				boxes[{ qx, group_of(r) }].push_back(d);
-			}
-			for (auto &lvl : x_levels)
-			{
-				for (auto &g : group_levels)
-				{
-					auto it = boxes.find({ lvl, g });
-					if (it == boxes.end()) continue;
-					auto &vals = it->second;
-					std::sort(vals.begin(), vals.end());
-					auto m = moments(vals);
-					auto row = start_row(p);
-					row << lvl;
-					if (g_col >= 0) row << g;
-					row << QString::number(m.n) << num(m.mean) << num(m.sd)
-					    << num(vals.front()) << num(sorted_q1(vals)) << num(sorted_median(vals))
-					    << num(sorted_q3(vals)) << num(vals.back());
-					out.push_back(row);
-				}
-			}
-		}
-		intptr_t missing = nr - plotted;
-		if (missing > 0 && !out.empty())
-		{
-			headers << tr("Missing");
-			out[0] << QString::number(missing);
-		}
-		break;
-	}
-	case Mode::Contingency:
-	{
-		// ── Contingency table per panel ──
-		// Rows = Y levels (plus a Total row per panel), columns = X levels (shared by all panels) plus Total. Cells
-		// show "count (row%)". A final Missing row counts the rows left out of every panel.
-		std::vector<QString> x_levels;
-		struct Block { std::vector<QString> y_levels; std::map<std::pair<QString, QString>, int> counts; };
-		std::vector<Block> blocks(panels.size());
-		intptr_t included = 0;
-		for (size_t pi = 0; pi < panels.size(); pi++)
-		{
-			for (intptr_t r : panels[pi].rows)
-			{
-				auto vx = xc(r), vy = yc(r);
-				if (vx.empty() || vy.empty()) continue;
-				auto qx = qstr(vx), qy = qstr(vy);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
-				auto &b = blocks[pi];
-				if (std::find(b.y_levels.begin(), b.y_levels.end(), qy) == b.y_levels.end()) b.y_levels.push_back(qy);
-				b.counts[{ qy, qx }]++;
-				included++;
-			}
-		}
-		if (x_levels.empty()) return;
-
-		headers << QStringLiteral("%1 \\ %2").arg(y_name_q, x_name_q); n_keys++;
-		for (auto &lvl : x_levels) headers << lvl;
-		headers << tr("Total");
-		for (size_t pi = 0; pi < panels.size(); pi++)
-		{
-			auto &b = blocks[pi];
-			if (b.y_levels.empty()) continue;
-			std::vector<int> col_totals(x_levels.size(), 0);
-			int grand_total = 0;
-			for (auto &ylvl : b.y_levels)
-			{
-				int row_total = 0;
-				for (size_t c = 0; c < x_levels.size(); c++)
-				{
-					auto it = b.counts.find({ ylvl, x_levels[c] });
-					int n = (it != b.counts.end()) ? it->second : 0;
-					row_total += n;
-					col_totals[c] += n;
-				}
-				grand_total += row_total;
-				auto row = start_row(panels[pi]);
-				row << ylvl;
-				for (auto &xlvl : x_levels)
-				{
-					auto it = b.counts.find({ ylvl, xlvl });
-					int n = (it != b.counts.end()) ? it->second : 0;
-					row << ((row_total > 0) ? QStringLiteral("%1 (%2%)").arg(n).arg(100.0 * n / row_total, 0, 'f', 1)
-					                        : QString::number(n));
-				}
-				row << QString::number(row_total);
-				out.push_back(row);
-			}
-			auto total = start_row(panels[pi]);
-			total << tr("Total");
-			for (int t : col_totals) total << QString::number(t);
-			total << QString::number(grand_total);
-			out.push_back(total);
-		}
-		intptr_t missing = nr - included;
-		if (missing > 0)
-		{
-			QStringList row;
-			if (f_col >= 0) row << QString();
-			row << tr("Missing");
-			for (size_t c = 0; c < x_levels.size(); c++) row << QString();
-			row << QString::number(missing);
-			out.push_back(row);
-		}
-		break;
-	}
-	}
-
-	emit_table();
+	m_eda_summary->resizeColumnsToContents();
 }
-
 
 // =====================================================================
 // Summary export
@@ -10396,6 +7599,7 @@ void AnalysisView::onEffectsFocalChanged()
 
 void AnalysisView::updateEffectsPlot()
 {
+	m_effects_table = ExploreSummary();
 	auto show_message = [this](const QString &msg) {
 		// If the plot is currently detached, reattach it before
 		// showing the message — otherwise the user sees an empty
@@ -10730,7 +7934,7 @@ void AnalysisView::updateEffectsPlot()
 		auto bt_x = backTransformFor(ux, focal_qname), bt_y = backTransformFor(uy, surf_qname);
 		auto bt_z = backTransformFor(m.response_unit, resp_name);
 		m_effects_scale_box->setVisible(bt_x || bt_y || bt_z);
-		const bool original = m_effects_scale_box->isVisible() && m_effects_scale->currentIndex() == 1;
+		const bool original = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
 		QString x_label = withUnit(focal_qname, qstr(ux.unit)), y_label2 = withUnit(surf_qname, qstr(uy.unit));
 		QString z_label = tr("Predicted ") + withUnit(resp_name, qstr(m.response_unit.unit));
 		if (original)
@@ -10754,6 +7958,22 @@ void AnalysisView::updateEffectsPlot()
 		if (original && bt_z)
 			scaption += bt_z.isLog() ? tr("; back-transformed from %1: geometric means").arg(qstr(m.response_unit.unit))
 			                         : tr("; back-transformed from %1").arg(qstr(m.response_unit.unit));
+		// The predictions drawn, for plot() in scripts: one row per grid point (and by-level).
+		{
+			auto &tab = m_effects_table;
+			if (has_by) { tab.headers << QString::fromUtf8(by_name.data(), (int) by_name.size()); tab.key_count = 1; }
+			tab.headers << x_label << y_label2 << z_label;
+			for (size_t b = 0; b < panels.size(); b++)
+				for (intptr_t j = 0; j < ns; j++)
+					for (intptr_t i = 0; i < ns; i++)
+					{
+						QStringList row;
+						if (has_by) row << panels[b].label;
+						row << QString::number(gx[(size_t) i], 'g', 10) << QString::number(gy[(size_t) j], 'g', 10)
+						    << QString::number(panels[b].z[(size_t) (j * ns + i)], 'g', 10);
+						tab.rows.push_back(row);
+					}
+		}
 		m_effects_plot->setSurfaceData(std::move(gx), std::move(gy), std::move(panels),
 		                               x_label, y_label2, z_label, stitle, scaption,
 		                               m_effects_show_legend_check->isChecked());
@@ -10957,7 +8177,7 @@ void AnalysisView::updateEffectsPlot()
 	auto bt_x = focal_is_numeric ? backTransformFor(focal_unit, focal_qname) : BackTransform();
 	auto bt_y = backTransformFor(m.response_unit, resp_name);
 	m_effects_scale_box->setVisible(bt_x || bt_y);
-	const bool original = m_effects_scale_box->isVisible() && m_effects_scale->currentIndex() == 1;
+	const bool original = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
 	QString x_label = focal_is_numeric ? withUnit(focal_qname, qstr(focal_unit.unit)) : focal_qname;
 	QString y_label = tr("Predicted ") + withUnit(resp_name, qstr(m.response_unit.unit));
 	if (original)
@@ -11041,6 +8261,29 @@ void AnalysisView::updateEffectsPlot()
 
 	bool show_ci = m_effects_show_ci_check->isChecked();
 	bool show_legend = m_effects_show_legend_check->isChecked();
+
+	// The predictions drawn, for plot() in scripts: one row per point of each curve.
+	{
+		auto &tab = m_effects_table;
+		if (has_by) { tab.headers << QString::fromUtf8(by_name.data(), (int) by_name.size()); tab.key_count = 1; }
+		else if (re_active) { tab.headers << QString::fromUtf8(re_group_name.data(), (int) re_group_name.size()); tab.key_count = 1; }
+		tab.headers << x_label;
+		if (!focal_is_numeric) tab.key_count++;
+		tab.headers << QStringLiteral("Fit") << QStringLiteral("CI lower") << QStringLiteral("CI upper");
+		for (auto &cv : curves)
+		{
+			for (size_t i = 0; i < cv.x.size(); i++)
+			{
+				QStringList row;
+				if (has_by || re_active) row << cv.label;
+				if (focal_is_numeric) row << QString::number(cv.x[i], 'g', 10);
+				else row << (i < level_labels.size() ? level_labels[i] : QString::number(cv.x[i]));
+				row << QString::number(cv.fit[i], 'g', 10) << QString::number(cv.ci_lower[i], 'g', 10)
+				    << QString::number(cv.ci_upper[i], 'g', 10);
+				tab.rows.push_back(row);
+			}
+		}
+	}
 
 	m_effects_plot->setEffectsPlotData(
 		std::move(curves),

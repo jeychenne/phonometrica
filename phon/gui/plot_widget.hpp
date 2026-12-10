@@ -158,6 +158,12 @@ public:
 	                      bool show_ellipsoids = false, double ellipsoid_scale = 0);
 	/// Back to the initial view of a 3D scatter plot.
 	void resetView3D();
+	// Set the view of the 3D scatter: yaw (turn about the vertical axis) and pitch (tilt), in radians.
+	void setView3D(double yaw, double pitch);
+	double yaw3D() const { return m_s3_yaw; }
+	double pitch3D() const { return m_s3_pitch; }
+	static constexpr double defaultYaw3D() { return S3_YAW; }
+	static constexpr double defaultPitch3D() { return S3_PITCH; }
 
 	/// Whether histograms draw their bars (default) or only their density
 	/// curves (see setDensityCurves), kept until changed. Without bars, the
@@ -440,6 +446,7 @@ public:
 	void setXLabel(const QString &label);
 	void setYLabel(const QString &label);
 	const QString &xLabel() const { return m_x_label; }
+	const QString &title() const { return m_title; }
 	const QString &yLabel() const { return m_y_label; }
 
 	/// Box-plot summary statistics for one cluster (or one (cluster, secondary)
@@ -657,6 +664,10 @@ public:
 	void savePNG(const QString &path);
 	void savePDF(const QString &path);
 	void saveSVG(const QString &path);
+
+	/// Draw the plot on `painter` over a w × h area (in the painter's logical units), with the white background
+	/// of exported figures whatever the interface theme. For figures written by scripts.
+	void renderForExport(QPainter &painter, int w, int h);
 
 	QSize sizeHint() const override { return {500, 400}; }
 

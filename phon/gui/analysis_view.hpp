@@ -49,6 +49,8 @@
 #include <phon/gui/checkable_combo_box.hpp>
 #include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_trajectory.hpp>
+#include <phon/gui/explore_plot.hpp>
+#include <phon/gui/model_plot.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
@@ -76,9 +78,34 @@ public:
 	Handle<Analysis> analysis() const { return m_analysis; }
 
 	// Pages of the right panel that other parts of the application open.
-	enum class Page { Summary, Comparison, Exploration };
+	enum class Page { Summary, Comparison, Exploration, Effects, Diagnostics };
 
 	void setActiveTab(Page page);
+
+	// The plot of the Explore tab, as a spec (see explore_plot.hpp).
+	ExploreSpec exploreSpec() const;
+
+	// Set the choices of the Explore tab to those of `spec` and draw its plot. Columns that the data does not have
+	// are left empty.
+	void setExploreSpec(const ExploreSpec &spec);
+
+	// The script that draws the plot of the Explore, Effects or Diagnostics tab: the data, the model (fitted again)
+	// and the plot() call, then view(). Empty if the tab has no plot. copyPlotScript() puts it on the clipboard.
+	QString plotScript(Page page) const;
+	void copyPlotScript(Page page);
+
+	// The plot of the Effects tab (kind Effects) or of the Diagnostics tab of the current model, as a spec.
+	ModelPlotSpec effectsSpec() const;
+	ModelPlotSpec diagnosticsSpec() const;
+
+	// Select the model at `index` and draw the plot of `spec` in its tab. Returns why it cannot be drawn (a predictor
+	// that the model does not have, a plot that does not apply to it...), or an empty string.
+	QString setModelPlotSpec(int index, const ModelPlotSpec &spec);
+
+	// The widget in which a model plot of this kind is drawn, and the numbers behind it: the predictions of an
+	// effects plot, the tests of the scaled residuals. Empty if the tab draws nothing.
+	PlotWidget *modelPlotWidget(ModelPlotSpec::Kind kind) const;
+	const ExploreSummary &modelPlotSummary(ModelPlotSpec::Kind kind) const;
 
 	QString label() const override;
 	String path() const override;
@@ -401,6 +428,13 @@ private:
 	QWidget *m_summary_tab = nullptr;
 	QWidget *m_comparison_tab = nullptr;
 	QWidget *m_eda_tab = nullptr;
+	QWidget *m_effects_tab = nullptr;
+	QWidget *m_diag_tab = nullptr;
+	// The numbers behind the Effects and Diagnostics plots (see modelPlotSummary).
+	ExploreSummary m_effects_table;
+	ExploreSummary m_diag_table;
+	// The label of a plot of the Diagnostics tab in its Plot menu.
+	QString diagnosticPlotName(ModelPlotSpec::Kind kind) const;
 	QPlainTextEdit *m_summary = nullptr;
 	QStackedWidget *m_summary_stack = nullptr;
 	ReportView *m_summary_report = nullptr;
@@ -461,31 +495,8 @@ private:
 	// constrain which variable slots are required (validation at render time,
 	// not at column-population time — see updateEdaPlot). Each new plot type
 	// adds one enum entry plus its own row in updateEdaPlot's dispatch.
-	enum class EdaPlotType
-	{
-		Auto = 0,
-		Histogram,
-		BarChart,
-		BoxPlot,
-		Scatter,
-		FormantChart,
-		Heatmap,
-		Proportion,
-		Trajectory,
-		Means
-	};
+	using EdaPlotType = ExplorePlotType;
 	EdaPlotType currentEdaPlotType() const;
-	// The variable combos as the EDA plot and summary read them. A boxplot of a single variable can be requested
-	// through either X or Y; when only Y is set, it is read as X, so the plot and summary only handle "X alone".
-	// edaYCombo() returns nullptr in that case.
-	QComboBox *edaXCombo() const;
-	QComboBox *edaYCombo() const;
-	// True if every non-missing value of the column is 0 or 1.
-	bool isColumnBinary(const String &col_name) const;
-	// Whether X and Y are numeric as the given plot type uses them: a numeric column holding only 0s and 1s is read
-	// as categorical in the slots where the plot type needs a categorical variable.
-	void edaNumericTypes(EdaPlotType ptype, const String &x_name, bool has_y, const String &y_name,
-	                     bool &x_numeric, bool &y_numeric) const;
 	QLabel *m_eda_plot_type_label = nullptr;
 	QComboBox *m_eda_plot_type_combo = nullptr;
 	EdaPlotType m_last_eda_plot_type = EdaPlotType::Auto;
@@ -494,39 +505,11 @@ private:
 	// plot type and the selected variables don't fit. Cleared on successful
 	// render.
 	void setEdaHint(const QString &msg);
+	// Show the choices of the strip that apply to the current plot (see ExploreControls).
+	void applyEdaControls(const ExploreControls &ctl);
+	// A plotter for the current choices of the tab.
+	ExplorePlotter edaPlotter();
 
-	// Data behind the Trajectory plot and its summary (see eda_trajectory.hpp), from the X (time) and Y values and
-	// the Group, Facet, Series and alignment choices. Rows without a Group or Facet value are left out, as in the
-	// other plots; the levels are in first-seen order.
-	struct EdaTrajectoryData
-	{
-		eda::TrajectoryResult result;
-		std::vector<QString> facet_levels;
-		std::vector<QString> group_levels;
-	};
-	// `xn` and `yn` give the time and the value of a row as numbers (NaN if missing).
-	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
-	                                         const std::function<double(intptr_t)> &yn,
-	                                         intptr_t g_col, intptr_t f_col) const;
-	// Data behind a bar chart and its summary (see eda_bars.hpp): counts of X's levels, or with `yn` (Y as numbers, at
-	// full precision), means of Y for
-	// each level of X, by Group and Facet. Rows without a value for X, Group or Facet (or Y, for means) are left
-	// out; the levels are in first-seen order.
-	struct EdaBarData
-	{
-		eda::BarResult result;
-		std::vector<QString> categories;
-		std::vector<QString> facet_levels;
-		std::vector<QString> group_levels;
-	};
-	EdaBarData computeEdaBars(const std::function<String(intptr_t)> &xc, const std::function<double(intptr_t)> *yn,
-	                          intptr_t g_col, intptr_t f_col) const;
-	eda::ErrorBar edaErrorBar() const;
-	// What the error bars show, for the caption of the plot and the docs ("95% confidence intervals", ...).
-	QString edaErrorBarCaption() const;
-
-	// Label of the time axis of the Trajectory plot, which depends on the alignment.
-	QString edaTrajectoryTimeLabel(const QString &x_name) const;
 
 	// Per-plot customization captured from the toolbar's Customize dialog.
 	// Empty strings / unset optionals / 0 mean "use computed defaults"; any
@@ -535,32 +518,7 @@ private:
 	// plot type changes (variable changes leave it alone — labels you wrote
 	// for the data you're looking at usually still apply after, say, picking
 	// a different Group column).
-	struct EdaCustomization
-	{
-		QString title;
-		QString x_label;
-		QString y_label;
-		std::optional<double> x_min;
-		std::optional<double> x_max;
-		std::optional<double> y_min;
-		std::optional<double> y_max;
-		int facet_ncols = 0;        // 0 = auto (default cap of 4)
-
-		bool isEmpty() const
-		{
-			return title.isEmpty() && x_label.isEmpty() && y_label.isEmpty()
-			    && !x_min.has_value() && !x_max.has_value()
-			    && !y_min.has_value() && !y_max.has_value()
-			    && facet_ncols == 0;
-		}
-		void clear()
-		{
-			title.clear(); x_label.clear(); y_label.clear();
-			x_min.reset(); x_max.reset();
-			y_min.reset(); y_max.reset();
-			facet_ncols = 0;
-		}
-	};
+	using EdaCustomization = ExploreCustomization;
 	EdaCustomization m_eda_customization;
 
 	QComboBox *m_eda_y_combo = nullptr;
@@ -584,8 +542,6 @@ private:
 	// Histogram: bars, bars with density curves, or density curves only.
 	QLabel *m_eda_hist_show_label = nullptr;
 	QComboBox *m_eda_hist_show_combo = nullptr;
-	bool edaDensityWanted() const;   // density curves are drawn (with or without bars)
-	bool edaDensityOnly() const;     // density curves without bars
 	QLabel *m_eda_bw_label = nullptr;
 	QSlider *m_eda_bw_slider = nullptr;
 	QDoubleSpinBox *m_eda_bw_spin = nullptr;
@@ -632,13 +588,9 @@ private:
 	QComboBox *m_eda_z_combo = nullptr;
 	QLabel *m_eda_scale_label = nullptr;
 	QComboBox *m_eda_scale_combo = nullptr;
-	enum class FormantScale { Hz, Bark, Erb };
-	enum class FormantPair { F1F2, F2F3, F1F2F3 };
-	FormantPair edaFormantPair() const;
-	// The scale of the frequencies of a formant chart; Hz for the other plots.
-	FormantScale edaFormantScale() const;
 	// Rename the X/Y/Z slots after the formants of the chosen pair, and pick the columns F1, F2, F3 if they exist.
 	void applyFormantPair(bool select_columns);
+	FormantPair edaFormantPair() const;
 	QCheckBox *m_eda_loess_check = nullptr;
 	QLabel *m_eda_span_label = nullptr;
 	QDoubleSpinBox *m_eda_span_spin = nullptr;

@@ -91,6 +91,7 @@
 #include <phon/gui/conc/voice_quality_query_editor.hpp>
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/plot_script.hpp>
 #include <phon/gui/batch_save_dialog.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
@@ -4436,7 +4437,7 @@ void MainWindow::openDataset(Handle<Dataset> ds)
 	auto *view = new DatasetView(ds);
 
 	connect(view, &DatasetView::requestAnalysis,
-		this, static_cast<void (MainWindow::*)(Handle<DataTable>)>(&MainWindow::openAnalysis));
+		this, static_cast<AnalysisView *(MainWindow::*)(Handle<DataTable>)>(&MainWindow::openAnalysis));
 
 	connect(view, &DatasetView::datasetCreated,
 		this, &MainWindow::openDataset);
@@ -4551,7 +4552,7 @@ void MainWindow::openConcordance(Handle<Concordance> conc)
 	});
 
 	connect(view, &ConcordanceView::requestAnalysis,
-		this, static_cast<void (MainWindow::*)(Handle<DataTable>)>(&MainWindow::openAnalysis));
+		this, static_cast<AnalysisView *(MainWindow::*)(Handle<DataTable>)>(&MainWindow::openAnalysis));
 
 	connect(view, &ConcordanceView::concordanceCreated,
 		this, &MainWindow::openConcordance);
@@ -4565,21 +4566,75 @@ void MainWindow::openConcordance(Handle<Concordance> conc)
 		m_recovery->update();
 }
 
-void MainWindow::openAnalysis(Handle<DataTable> source)
+AnalysisView *MainWindow::openAnalysis(Handle<DataTable> source)
 {
 	auto analysis = Handle<Analysis>::make(nullptr, std::move(source));
-	auto *view = new AnalysisView(std::move(analysis));
-	connect(view, &AnalysisView::requestOpenSourceRow,
-	        this, &MainWindow::revealSourceRow);
-	addViewTab(view);
+	return openAnalysis(std::move(analysis));
 }
 
-void MainWindow::openAnalysis(Handle<Analysis> analysis)
+AnalysisView *MainWindow::openAnalysis(Handle<Analysis> analysis)
 {
 	auto *view = new AnalysisView(std::move(analysis));
 	connect(view, &AnalysisView::requestOpenSourceRow,
 	        this, &MainWindow::revealSourceRow);
 	addViewTab(view);
+	return view;
+}
+
+void MainWindow::viewScriptPlot(const ScriptPlot &plot)
+{
+	if (!plot.data)
+		throw std::runtime_error("view(): the plot has no data");
+
+	if (plot.is_model_plot)
+	{
+		// A new analysis holding the model, opened on the plot's tab. It only shows a model fitted by the script, so
+		// closing it asks nothing until the user changes it.
+		auto analysis = Handle<Analysis>::make(nullptr, plot.data);
+		analysis->add_model(*plot.model);
+		analysis->set_unmodified();
+		auto *view = openAnalysis(analysis);
+		QString message = view->setModelPlotSpec(0, plot.model_spec);
+		if (!message.isEmpty())
+			throw std::runtime_error("view(): " + message.toStdString());
+		auto *w = view->modelPlotWidget(plot.model_spec.kind);
+		const auto &c = plot.model_spec.custom;
+		if (!c.title.isEmpty()) w->setTitle(c.title);
+		if (!c.x_label.isEmpty()) w->setXLabel(c.x_label);
+		if (!c.y_label.isEmpty()) w->setYLabel(c.y_label);
+		if (c.x_min && c.x_max) w->setForcedXRange(*c.x_min, *c.x_max);
+		if (c.y_min && c.y_max) w->setForcedYRange(*c.y_min, *c.y_max);
+		view->setActiveTab(plot.model_spec.isEffects() ? AnalysisView::Page::Effects : AnalysisView::Page::Diagnostics);
+		return;
+	}
+
+	// Reuse an analysis of the same data that has no model and no file (such as one opened by an earlier view()), so
+	// that a script that shows several plots does not open a tab for each.
+	AnalysisView *target = nullptr;
+	for (int i = 0; i < m_viewer->count() && !target; i++)
+	{
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel) continue;
+		for (auto *v : panel->views())
+		{
+			auto *av = qobject_cast<AnalysisView *>(v);
+			if (av && av->analysis()->source().get() == plot.data.get() && av->analysis()->model_count() == 0
+			    && !av->analysis()->has_path())
+			{
+				target = av;
+				m_viewer->setCurrentIndex(i);
+				break;
+			}
+		}
+	}
+	if (!target)
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, plot.data);
+		analysis->set_unmodified();
+		target = openAnalysis(analysis);
+	}
+	target->setActiveTab(AnalysisView::Page::Exploration);
+	target->setExploreSpec(plot.spec);
 }
 
 void MainWindow::revealSourceRow(Handle<DataTable> source, intptr_t source_row)
@@ -4818,6 +4873,9 @@ void MainWindow::setShellFunctions()
 
 	// ── Figures of sounds and annotations ──
 	registerSignalFigureFunctions(rt);
+
+	// ── Plots of data and models: plot(), view(), export_figure() ──
+	registerPlotFunctions(rt, [this](const ScriptPlot &plot) { viewScriptPlot(plot); });
 
 	// ── Message dialogs ──
 

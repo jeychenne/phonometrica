@@ -269,6 +269,23 @@ Release notes
   a live preview, and saved as PDF, SVG, PNG or TIFF files or copied to the clipboard. See :ref:`figure-export`.
 - New ``export_figure()`` script function to make the same figures from scripts, for instance for a whole corpus.
 
+**Plotting in scripts**
+
+- New ``plot()`` script function, which draws the plots of the analysis view in scripts: every plot of the Explore tab
+  (``plot("F1 ~ F2", ds, "formant", group = "vowel", ellipses = true)``), and the effects and diagnostic plots of a
+  model fitted with ``fit()`` (``plot(m, ds, term = "time", by = "vowel")``). It works as ``fit()`` does: a formula, a
+  data table, a kind and options, which have the names of the choices of the tabs and are checked strictly. The
+  ``Plot`` it returns is shown with ``view()``, in an analysis view where it can be explored further, written to a PDF,
+  SVG, PNG or TIFF file with ``export_figure()``, and its numbers (the summary table of the Explore tab, the predictions
+  of an effects plot) are in its ``summary`` field. See :ref:`plotting`.
+- **Copy as script**, in the **Save as** menu of the Explore, Effects and Diagnostics tabs, gives the script that draws
+  the plot on screen.
+- New ``create_dataset()`` script function, which makes a dataset of columns computed in a script, for instance to plot
+  them.
+- Saving a project no longer fails with *Cannot save a file with an empty path* when it holds datasets made by a
+  script (results of ``predict()`` or ``filter()``), which exist in memory only. They are not saved with the project:
+  write them with ``to_csv()`` to keep them.
+
 **Scripting**
 
 - Named arguments to built-in functions work again, as in 0.9: they are collected into a ``Table`` passed as the

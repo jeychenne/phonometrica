@@ -909,6 +909,15 @@ if(WITH_APPLICATION)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # plot() in scripts draws the plots of the analysis view's tabs, and Copy as script gives a script that draws them
+    # again (see tools/test_plot_script.cpp).
+    if(WITH_GUI)
+        add_executable(test_plot_script tools/test_plot_script.cpp)
+        target_link_libraries(test_plot_script PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME plot_script COMMAND test_plot_script ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see
     # tools/test_sound_view.cpp).
     if(WITH_GUI)

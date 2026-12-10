@@ -20,6 +20,7 @@ throwaway profile and checks the probe's result file:
 test/gui/run_smoke_formants.sh build/phonometrica
 test/gui/run_smoke_script_debug.sh build/phonometrica
 test/gui/run_smoke_figure.sh build/phonometrica
+test/gui/run_smoke_plot.sh build/phonometrica
 ```
 
 `run_smoke_script_debug.sh` covers the other reason a check has to

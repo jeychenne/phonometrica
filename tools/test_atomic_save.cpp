@@ -36,6 +36,7 @@
 #include <phon/utils/xml.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/annotation_data.hpp>
+#include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 
@@ -431,6 +432,32 @@ static void test_documents(const fs::path &dir)
 	check(only(dir, {}), "no temporary file remains after the document tests");
 }
 
+// Documents that exist only in memory, such as the datasets that predict() and filter() add to the project in scripts,
+// have no file: saving the project must neither fail because of them nor write them into the project file, which
+// could not load them again. They stay in the project until it is closed.
+static void test_in_memory_documents(const fs::path &dir)
+{
+	auto *project = Project::get();
+	auto ds = Dataset::create_empty(2);
+	ds->add_numeric_column(String("x"), { 1.0, 2.0 });
+	ds->set_label(String("predict(model)"), false);
+	project->data()->append(ds, false);
+	check(project->modified() || ds->modified(), "a dataset in memory is unsaved");
+
+	auto project_path = dir / "memory.phon-project";
+	std::string error;
+	try { project->save(str(project_path)); }
+	catch (std::exception &e) { error = e.what(); }
+	check(error.empty() && fs::exists(project_path),
+	      "a project holding a dataset in memory only is saved" + (error.empty() ? "" : " (" + error + ")"));
+	std::string saved = fs::exists(project_path) ? slurp(project_path) : std::string();
+	check(saved.find("Dataset") == std::string::npos, "the dataset in memory is not written into the project file");
+	check(project->get_datasets().size() == 1, "the dataset in memory stays in the project");
+
+	ds->detach(false);
+	fs::remove(project_path);
+}
+
 int main(int argc, char **argv)
 {
 	Runtime rt;
@@ -465,6 +492,7 @@ int main(int argc, char **argv)
 #endif
 		test_writers(dir);
 		test_documents(dir);
+		test_in_memory_documents(dir);
 	}
 	catch (std::exception &e)
 	{

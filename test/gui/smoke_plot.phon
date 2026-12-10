@@ -1,0 +1,196 @@
+# =====================================================================
+# smoke_plot.phon — offscreen GUI smoke test for plot(), the Plot
+# values it returns, summarize(), view(), export_figure() on plots and
+# create_dataset().
+# =====================================================================
+# Draws every kind of data plot and several model plots, checks their
+# fields and summaries, writes them in each file format, and checks that
+# invalid formulas, kinds and options raise errors. The inputs are CSV
+# files of test/data.
+#
+# plot() and view() are GUI natives, so this must run through the GUI.
+# Use the driver, which installs this script in a throwaway profile's
+# Scripts directory and runs the app offscreen:
+#
+#     test/gui/run_smoke_plot.sh <path-to-phonometrica-binary>
+#
+# The driver substitutes __BASE__ below and greps the result file for
+# "ALL OK".
+# =====================================================================
+
+var base = "__BASE__"
+var f = open_file(base & "/probe_result.txt", "w")
+var failures = 0
+
+local function check(f, ok, what)
+    if ok then
+        write_line(f, "PASS " & what)
+        return 0
+    end
+    write_line(f, "FAIL " & what)
+    return 1
+end
+
+# The message of the error raised by plot(formula, data, kind, options), or "" if there is none.
+local function plot_error(formula, data, kind, options)
+    try
+        plot(formula, data, kind, options)
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+local function model_plot_error(m, data, kind, options)
+    try
+        plot(m, data, kind, options)
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+local function starts_with(s, prefix)
+    return left(s, len(prefix)) == prefix
+end
+
+try
+    var vowels = load(base & "/gaussian_f1.csv")
+    var schwa = load(base & "/binomial_schwa.csv")
+    var gam = load(base & "/gam_test.csv")
+
+    # ── Data plots: each kind, its fields and its summary ──
+    var h = plot("~ f1", vowels, "histogram", bins = 12)
+    failures = failures + check(f, h.kind == "histogram", "histogram kind (got {h.kind})")
+    failures = failures + check(f, h.nobs == vowels.nrow and h.missing == 0, "histogram nobs {h.nobs} of {vowels.nrow}")
+    failures = failures + check(f, h.formula == "~ f1", "formula field")
+    failures = failures + check(f, h.summary.nrow == 1, "histogram summary has one row (got {h.summary.nrow})")
+    failures = failures + check(f, get_column(h.summary, "N")[1] == vowels.nrow, "histogram summary N is a number")
+
+    var a = plot("f1 ~ vowel", vowels)
+    failures = failures + check(f, a.kind == "boxplot", "auto chooses a boxplot for numeric ~ categorical (got {a.kind})")
+
+    var m1 = plot("f1 ~ vowel", vowels, "means", group = "gender", error_bars = "se")
+    failures = failures + check(f, m1.kind == "means", "means kind")
+    failures = failures + check(f, m1.summary.nrow > 1, "means summary has a row per vowel and gender ({m1.summary.nrow})")
+    failures = failures + check(f, m1.xlab == "vowel", "x label (got {m1.xlab})")
+    summarize(m1)
+
+    var b = plot("~ vowel", vowels, "bar", group = "gender", bars = "fill", title = "Vowels by gender")
+    failures = failures + check(f, b.title == "Vowels by gender", "title option (got {b.title})")
+    var hm = plot("vowel ~ gender", vowels, "heatmap", facet = "speaker", columns = 3)
+    failures = failures + check(f, hm.kind == "heatmap", "heatmap")
+    var pr = plot("realized ~ position", schwa, "proportion", group = "style")
+    failures = failures + check(f, pr.kind == "proportion", "proportion plot of a 0/1 variable")
+    var bx = plot("f1 ~ vowel", vowels, "boxplot", points = true, violins = true, means = true)
+    failures = failures + check(f, bx.kind == "boxplot", "boxplot with overlays")
+    var bx1 = plot("~ f1", vowels, "boxplot")
+    failures = failures + check(f, bx1.kind == "boxplot", "boxplot of a single variable")
+    var sc = plot("y_gauss ~ duration", gam, "scatter", group = "vowel", loess = true, span = 0.5, ylim = [200, 1000])
+    failures = failures + check(f, sc.kind == "scatter" and sc.nobs == gam.nrow, "scatter with LOESS")
+
+    # Formant charts and trajectories, on data made by create_dataset().
+    var fd = create_dataset(["F1", "F2", "F3", "vowel"], [[300, 320, 650, 700, 310, 680], [2200, 2300, 1200, 1300, 800, 1250], [2900, 3000, 2500, 2600, 2400, 2550], ["i", "i", "a", "a", "u", "a"]], "formants")
+    failures = failures + check(f, fd.nrow == 6 and fd.ncol == 4, "create_dataset: 6 rows and 4 columns")
+    failures = failures + check(f, get_column_type(fd, 1) == "numeric" or get_column_type(fd, 1) == "number", "create_dataset: a List of numbers is numeric (got {get_column_type(fd, 1)})")
+    var fc = plot("F1 ~ F2", fd, "formant", group = "vowel", means = true, ellipses = true, level = 0.9, scale = "bark")
+    failures = failures + check(f, fc.kind == "formant", "formant chart")
+    failures = failures + check(f, find(fc.xlab, "Bark") > 0, "formant chart in Bark (x label {fc.xlab})")
+    var f3 = plot("F1 ~ F2 + F3", fd, "formant", group = "vowel", rotation = [40, 25])
+    failures = failures + check(f, f3.kind == "formant", "3D formant chart")
+    var t = create_dataset(["time", "f0", "token", "tone"], [[0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1], [100, 120, 110, 140, 130, 100, 105, 125, 115], ["a", "a", "a", "b", "b", "b", "c", "c", "c"], ["H", "H", "H", "L", "L", "L", "H", "H", "H"]])
+    var tr = plot("f0 ~ time", t, "trajectory", series = "token", group = "tone", align = "normalized", line = "median")
+    failures = failures + check(f, tr.kind == "trajectory", "trajectory")
+
+    # ── Files ──
+    export_figure(fc, base & "/fc.pdf")
+    var pdf = open_file(base & "/fc.pdf", "r")
+    var magic = read_line(pdf)
+    close(pdf)
+    failures = failures + check(f, left(magic, 5) == "%PDF-", "plot PDF starts with %PDF-")
+    export_figure(m1, base & "/m1.svg", width = 12, height = 8)
+    failures = failures + check(f, exists(base & "/m1.svg"), "plot SVG written")
+    export_figure(sc, base & "/sc.png", dpi = 150, title = "y by duration")
+    failures = failures + check(f, exists(base & "/sc.png"), "plot PNG written")
+    export_figure(f3, base & "/f3.tiff")
+    failures = failures + check(f, exists(base & "/f3.tiff"), "3D chart TIFF written")
+    var export_bad = ""
+    try
+        export_figure(sc, base & "/bad.png", colour = false)
+    catch e
+        export_bad = e.message
+    end
+    failures = failures + check(f, find(export_bad, "unknown option") > 0, "export_figure: unknown option for a plot raises ({export_bad})")
+
+    # ── Errors ──
+    var e = plot_error("f1 ~ vowel", vowels, "histogram", {})
+    failures = failures + check(f, find(e, "single variable") > 0, "histogram with two sides raises ({e})")
+    e = plot_error("~ vowel", vowels, "histogram", {})
+    failures = failures + check(f, find(e, "Histogram needs a numeric X") > 0, "histogram of a categorical variable raises the Explore hint ({e})")
+    e = plot_error("~ f1", vowels, "histogram", { "ellipses": true })
+    failures = failures + check(f, find(e, "does not apply to a histogram") > 0, "option of another kind raises ({e})")
+    e = plot_error("~ f1", vowels, "histogram", { "grup": "vowel" })
+    failures = failures + check(f, find(e, "unknown option \"grup\"") > 0, "unknown option raises ({e})")
+    e = plot_error("~ F4", vowels, "histogram", {})
+    failures = failures + check(f, find(e, "no column \"F4\"") > 0, "unknown column raises ({e})")
+    e = plot_error("~ f1", vowels, "pie", {})
+    failures = failures + check(f, find(e, "unknown kind") > 0, "unknown kind raises ({e})")
+    e = plot_error("y_gauss ~ duration", gam, "scatter", { "style": "vowel" })
+    failures = failures + check(f, find(e, "needs \"group\"") > 0, "style without group raises ({e})")
+    e = plot_error("~ f1", vowels, "auto", { "ellipses": true })
+    failures = failures + check(f, find(e, "the kind that \"auto\" chose") > 0, "option that does not apply to the kind auto chose raises ({e})")
+    e = plot_error("f1 ~ vowel + gender", vowels, "means", {})
+    failures = failures + check(f, find(e, "3D formant chart") > 0, "a + outside the 3D formant chart raises ({e})")
+    e = plot_error("f1 ~ ", vowels, "means", {})
+    failures = failures + check(f, find(e, "invalid formula") > 0, "invalid formula raises ({e})")
+
+    # ── Model plots ──
+    var m = fit("f1 ~ vowel + gender + (1|speaker)", vowels)
+    var ef = plot(m, vowels)
+    failures = failures + check(f, ef.kind == "effects", "model plot defaults to effects")
+    failures = failures + check(f, ef.summary.nrow > 0 and get_header(ef.summary, ef.summary.ncol) == "CI upper", "effects summary holds the predictions")
+    var ev = plot(m, vowels, term = "vowel")
+    var ef2 = plot(m, vowels, term = "vowel", by = "gender")
+    failures = failures + check(f, ef2.summary.nrow == 2 * ev.summary.nrow, "effects by gender: one curve per gender ({ef2.summary.nrow} rows, {ev.summary.nrow} without by)")
+    var ef3 = plot(m, vowels, term = "vowel", re_form = "speaker", levels = ["spk01", "spk02"])
+    failures = failures + check(f, ef3.summary.nrow == 2 * ev.summary.nrow, "effects per speaker for two speakers ({ef3.summary.nrow})")
+    var q = plot(m, vowels, "scaled_qq")
+    failures = failures + check(f, q.kind == "scaled_qq" and q.summary.nrow == 3, "scaled Q-Q with its three tests")
+    var rs = plot(m, vowels, "residuals", title = "Residuals")
+    failures = failures + check(f, rs.title == "Residuals", "model plot title option")
+    export_figure(ef2, base & "/effects.pdf")
+    failures = failures + check(f, exists(base & "/effects.pdf"), "effects PDF written")
+    export_figure(q, base & "/qq.png")
+    failures = failures + check(f, exists(base & "/qq.png"), "Q-Q PNG written")
+    e = model_plot_error(m, vowels, "effects", { "term": "duration" })
+    failures = failures + check(f, find(e, "not a predictor") > 0, "unknown predictor raises ({e})")
+    e = model_plot_error(m, vowels, "ppc", {})
+    failures = failures + check(f, find(e, "Bayesian") > 0, "posterior predictive check of a frequentist model raises ({e})")
+    e = model_plot_error(m, gam, "effects", {})
+    failures = failures + check(f, find(e, "not fitted on this data") > 0, "model plot on other data raises ({e})")
+    var g = fit("y_gauss ~ vowel + s(duration, by=vowel)", gam)
+    var acf = plot(g, gam, "acf")
+    failures = failures + check(f, acf.kind == "acf", "residual ACF of a GAM")
+    var gs = plot(g, gam, term = "duration", by = "vowel")
+    failures = failures + check(f, gs.summary.nrow > 0, "GAM effects of a by-factor smooth")
+
+    # ── view() ──
+    view(sc)
+    view(m1)
+    view(ef2)
+    failures = failures + check(f, true, "view() of data and model plots")
+
+    # Save (to the throwaway work dir) and close so the project is not left modified: closeEvent's save prompt is a
+    # modal dialog, which would hang the offscreen smoke quit forever.
+    phon.project.save(base & "/smoke_project.phon-project")
+    phon.project.close()
+
+    if failures == 0 then
+        write_line(f, "ALL OK")
+    else
+        write_line(f, "{failures} FAILURES")
+    end
+catch e
+    write_line(f, "ERROR: {e.message}")
+end
+close(f)

@@ -211,9 +211,11 @@ void Directory::save_content()
 	{
 		if (file->is<Document>() && file->modified())
 		{
+			// A document without a file (such as a dataset made by predict() or filter() in a script) lives in
+			// memory only: there is nowhere to save it.
 			auto vf = static_cast<Document*>(file.get());
-			assert(vf->has_path());
-			vf->save();
+			if (vf->has_path())
+				vf->save();
 		}
 		else if (file->is<Directory>())
         {
@@ -515,6 +517,11 @@ void Document::set_description(String value, bool mutate)
 
 void Document::to_xml(xml_node root)
 {
+	// A document in memory only (see Directory::save_content) is not part of the saved project: it could not be
+	// loaded again from an empty path.
+	if (!has_path())
+		return;
+
 	auto node = root.append_child("Document");
 	auto cls_attr = node.append_attribute("class");
 	cls_attr.set_value(class_name().data());

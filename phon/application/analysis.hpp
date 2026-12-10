@@ -83,6 +83,13 @@ public:
 	const stats::Model &model(int index) const { return m_models[index]; }
 	stats::Model &model(int index) { return m_models[index]; }
 
+	// Add a model fitted elsewhere (e.g. by fit() in a script) on the source data. Returns its index (0-based).
+	int add_model(stats::Model model);
+
+	// Consider the analysis saved as it is: one opened only to show data or a model fitted elsewhere (view() in
+	// scripts) has nothing to save until the user changes it.
+	void set_unmodified() { m_modified = false; m_content_modified = false; }
+
 	// Remove a model by index.
 	void remove_model(int index);
 

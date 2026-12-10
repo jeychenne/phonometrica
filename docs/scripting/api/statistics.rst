@@ -526,7 +526,8 @@ following cases:
 
 For visualizing predictions interactively, use the **Effects** tab in the analysis view
 (see :ref:`analysis-view`); it calls into ``predict()`` internally, including for
-conditional per-group prediction.
+conditional per-group prediction. In a script, :func:`plot` draws the same plots:
+``plot(m, data, term = "time", by = "vowel")`` (see :ref:`plotting`).
 
 
 Diagnostics

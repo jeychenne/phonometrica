@@ -354,6 +354,14 @@ void PlotWidget::resetView3D()
 	update();
 }
 
+void PlotWidget::setView3D(double yaw, double pitch)
+{
+	m_s3_yaw = yaw;
+	m_s3_pitch = std::clamp(pitch, -1.5, 1.5);
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 {
 	if (m_s3_groups.empty()) return;
@@ -5899,6 +5907,12 @@ void PlotWidget::savePDF(const QString &path)
 	painter.scale(s, s);
 	renderPlot(painter, w, h);
 	painter.end();
+}
+
+void PlotWidget::renderForExport(QPainter &painter, int w, int h)
+{
+	PaletteScope palette(plotPalette(false));
+	renderPlot(painter, w, h);
 }
 
 void PlotWidget::saveSVG(const QString &path)

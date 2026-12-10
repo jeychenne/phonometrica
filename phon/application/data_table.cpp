@@ -2128,6 +2128,92 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 
+	// ── create_dataset(names, columns [, label]) ───────────────
+	//
+	// A new dataset from columns computed in a script: `names` is a List of column names, `columns` a List of the
+	// same length whose elements are Arrays (numeric columns) or Lists (numeric if every element is a number, text
+	// otherwise), all of the same length. The dataset is added to the project's Data folder, in memory only.
+
+	auto create_dataset = [](Isolate &iso, const List &names, const List &columns, const String &label) -> Handle<Dataset> {
+		return guarded(iso, [&] {
+			if (names.size() != columns.size())
+				throw error("create_dataset: % names for % columns", names.size(), columns.size());
+			if (names.size() == 0)
+				throw error("create_dataset: a dataset needs at least one column");
+
+			std::vector<String> headers;
+			for (intptr_t j = 1; j <= names.size(); j++)
+			{
+				Variant v = names.get(j);
+				if (!v.is<String>()) throw error("create_dataset: column names must be strings");
+				String name = v.to<String>();
+				if (name.empty()) throw error("create_dataset: column % has no name", j);
+				for (auto &h : headers)
+					if (h == name) throw error("create_dataset: two columns are named \"%\"", name);
+				headers.push_back(name);
+			}
+
+			// Each column as numbers or as text.
+			struct Column { bool numeric = true; std::vector<double> numbers; std::vector<String> texts; };
+			std::vector<Column> cols;
+			intptr_t nrow = -1;
+			for (intptr_t j = 1; j <= columns.size(); j++)
+			{
+				Variant v = columns.get(j);
+				Column col;
+				if (v.is<List>())
+				{
+					List list = v.to<List>();
+					for (intptr_t i = 1; i <= list.size(); i++)
+					{
+						Variant x = list.get(i);
+						col.texts.push_back(stringify(x.value()));
+						if (col.numeric)
+						{
+							try { col.numbers.push_back(x.to<double>()); }
+							catch (std::exception &) { col.numeric = false; }
+							if (col.numeric && (x.is<String>() || x.is<bool>())) col.numeric = false;
+						}
+					}
+				}
+				else
+				{
+					if (!v.is<NumArray>())
+						throw error("create_dataset: column \"%\" must be an Array or a List", headers[size_t(j - 1)]);
+					NumArray flat = v.to<NumArray>().contiguous();
+					const double *d = flat.data() + flat.offset();
+					col.numbers.assign(d, d + flat.size());
+				}
+				intptr_t n = col.numeric ? (intptr_t) col.numbers.size() : (intptr_t) col.texts.size();
+				if (nrow >= 0 && n != nrow)
+					throw error("create_dataset: column \"%\" has % values, but column \"%\" has %",
+					            headers[size_t(j - 1)], n, headers[0], nrow);
+				nrow = n;
+				cols.push_back(std::move(col));
+			}
+
+			auto ds = Dataset::create_empty(nrow);
+			for (size_t j = 0; j < cols.size(); j++)
+			{
+				if (cols[j].numeric) ds->add_numeric_column(headers[j], cols[j].numbers);
+				else ds->add_text_column(headers[j], cols[j].texts);
+			}
+			// Added to the project's Data folder, as the results of predict() and filter() are. It lives in memory: the
+			// project does not save it (write it with to_csv() to keep it).
+			ds->set_label(label, false);
+			Project::get()->data()->append(ds, false);
+			Project::updated();
+			return ds;
+		});
+	};
+	rt.add_function("create_dataset", [create_dataset](Isolate &iso, const List &names, const List &columns) -> Handle<Dataset> {
+		return create_dataset(iso, names, columns, String("create_dataset"));
+	});
+	rt.add_function("create_dataset", [create_dataset](Isolate &iso, const List &names, const List &columns,
+	                                                   const String &label) -> Handle<Dataset> {
+		return create_dataset(iso, names, columns, label);
+	});
+
 	// ── CSV export ──────────────────────────────────────────────
 
 	rt.add_function("to_csv", [](Isolate &iso, DataTable &table, const String &path) {
