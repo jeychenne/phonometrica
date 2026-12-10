@@ -195,11 +195,16 @@ Tagger::Lexicon Tagger::parse_lexicon(const std::vector<std::string> &lines, con
 std::string Tagger::lemma_rule(const std::string &token, const std::string &upos, const std::string &predicted,
                                const std::function<float(int)> &score) const
 {
-	if (m_lexicon.empty())
+	if (m_lexicon.empty() && m_fallback.empty())
 		return predicted;
-	auto it = m_lexicon.find(alignment::utf8_lower(token) + '\t' + upos);
+	auto key = alignment::utf8_lower(token) + '\t' + upos;
+	auto it = m_lexicon.find(key);
 	if (it == m_lexicon.end())
-		return predicted;
+	{
+		it = m_fallback.find(key);
+		if (it == m_fallback.end())
+			return predicted;
+	}
 	auto &rules = it->second;
 	const LexiconRule *best = &rules.front();
 	if (score)
@@ -292,6 +297,7 @@ void Tagger::prepare(const Options &opts)
 		m_feats = enc->strings("tagger.feats");
 		m_lemma_rules = enc->strings("tagger.lemma_rules");
 		m_lexicon = parse_lexicon(enc->strings("tagger.lexicon"), m_lemma_rules);
+		m_fallback = parse_lexicon(enc->strings("tagger.lexicon.fallback"), m_lemma_rules);
 		int rows = 0, cols = 0;
 		auto load = [&](const char *name, std::vector<float> &w, std::vector<float> &b, size_t n) {
 			w = enc->matrix(std::string("head.") + name + ".weight", &rows, &cols);

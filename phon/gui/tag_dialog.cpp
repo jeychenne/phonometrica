@@ -41,7 +41,8 @@
 namespace phonometrica {
 
 // Where "Download..." fetches the French model from: the release run of tools/train_tagger.py (CamemBERTv2 fine-tuned
-// on UD_French-Rhapsodie and UD_French-ParisStories, train and dev) converted with tools/convert_tagger.py --type f16,
+// on UD_French-Rhapsodie and UD_French-ParisStories, train and dev, with a lexicon of lemmas from these and a
+// fallback one from UD_French-GSD) converted with tools/convert_tagger.py --type f16,
 // as an asset of a release of github.com/jeychenne/models. If the file is replaced, update TAGGER_MODEL_SIZE and
 // TAGGER_MODEL_SHA256 too (sha256sum), and preferably publish it under a new tag so that older versions of
 // Phonometrica still find the file they expect. Empty: no download location, the button is disabled. The environment
@@ -49,8 +50,8 @@ namespace phonometrica {
 // file of the right size already in the models folder is used without downloading anything.
 static const char *TAGGER_MODEL_URL =
 	"https://github.com/jeychenne/models/releases/download/tagger-v1/tagger-fr-camembertv2-v1-f16.gguf";
-static constexpr qint64 TAGGER_MODEL_SIZE = 224271936;
-static const char *TAGGER_MODEL_SHA256 = "a1e911b83cd9fb904c4f54bc280cd5c92575aff85847229eab5c59e0217385a6";
+static constexpr qint64 TAGGER_MODEL_SIZE = 225033760;
+static const char *TAGGER_MODEL_SHA256 = "04b354b317f7a8d7fad6f22f38c8f9d4bb947ae34f813b554c85ed413e43b485";
 
 static QString qstr(const String &s) { return QString::fromUtf8(s.data(), int(s.size())); }
 static String pstr(const QString &s) { return String(s.toUtf8().constData()); }
@@ -77,8 +78,11 @@ DownloadableModel TagDialog::frenchModel()
 		"licence, https://huggingface.co/almanach/camembertv2-base) fine-tuned by the Phonometrica project\n"
 		"(https://github.com/jeychenne/phonometrica) on the spoken French treebanks UD_French-Rhapsodie and\n"
 		"UD_French-ParisStories of Universal Dependencies (CC BY-SA 4.0), to predict the part of speech, the lemma\n"
-		"and the morphological features of words. Its weights were converted to the GGUF format, stored as 16-bit\n"
-		"floating-point numbers, by tools/convert_tagger.py from Phonometrica's source code.");
+		"and the morphological features of words. For lemmas, it includes a list of the words of these treebanks and\n"
+		"of the written French treebank UD_French-GSD of Universal Dependencies (CC BY-SA 4.0; McDonald et al. 2013,\n"
+		"\"Universal Dependency Annotation for Multilingual Parsing\", ACL 2013) with their lemmas. Its weights were\n"
+		"converted to the GGUF format, stored as 16-bit floating-point numbers, by tools/convert_tagger.py from\n"
+		"Phonometrica's source code.");
 	m.licence_resource = QStringLiteral(":/licenses/CC-BY-SA-4.0.txt");
 	return m;
 }
@@ -215,7 +219,8 @@ TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) 
 		auto *model_hint = new QLabel(
 			tr("<small>Download... fetches the French model: "
 			   "<a href=\"https://huggingface.co/almanach/camembertv2-base\">CamemBERTv2</a> fine-tuned on the spoken "
-			   "French treebanks Rhapsodie and ParisStories (%1CC BY-SA 4.0 license, saved next to the model). "
+			   "French treebanks Rhapsodie and ParisStories, with lemmas from these and the written treebank GSD "
+			   "(%1CC BY-SA 4.0 license, saved next to the model). "
 			   "It is stored in your user data folder and only needs to be downloaded once.</small>").arg(size), this);
 		model_hint->setTextFormat(Qt::RichText);
 		model_hint->setOpenExternalLinks(true);

@@ -79,7 +79,8 @@ public:
 
 	// Lemma rules of the forms of the training data, keyed by "<lowercased form>\t<UPOS>": the most frequent first.
 	// A token whose form and predicted UPOS are in the lexicon takes the most frequent rule (ties: the highest score of
-	// the lemma output layer); the others take the rule predicted by the model.
+	// the lemma output layer); the others are looked up in the same way in the fallback lexicon (from written French),
+	// and only then take the rule predicted by the model.
 	struct LexiconRule
 	{
 		std::string rule;
@@ -129,7 +130,8 @@ public:
 	// are the model's lemma rules. Malformed lines are skipped.
 	static Lexicon parse_lexicon(const std::vector<std::string> &lines, const std::vector<std::string> &rules);
 
-	// Lemma rule of a token whose UPOS is `upos`: from the lexicon if it has (token, upos), else `predicted`.
+	// Lemma rule of a token whose UPOS is `upos`: from the lexicon if it has (token, upos), else from the fallback
+	// lexicon if it has it, else `predicted`.
 	// `score(index)` gives the score of a lemma rule of the model, to break ties in the lexicon.
 	std::string lemma_rule(const std::string &token, const std::string &upos, const std::string &predicted,
 	                       const std::function<float(int)> &score = {}) const;
@@ -149,6 +151,8 @@ public:
 	void set_labeler(Labeler labeler) { m_labeler = std::move(labeler); }
 	const Lexicon &lexicon() const { return m_lexicon; }
 	void set_lexicon(Lexicon lexicon) { m_lexicon = std::move(lexicon); }
+	const Lexicon &fallback_lexicon() const { return m_fallback; }
+	void set_fallback_lexicon(Lexicon lexicon) { m_fallback = std::move(lexicon); }
 
 	// Label inventories and metadata of the loaded model.
 	const std::vector<std::string> &upos_labels() const { return m_upos; }
@@ -161,7 +165,7 @@ private:
 	std::unique_ptr<TextEncoder> m_encoder;
 	String m_model_path;
 	Rules m_rules;
-	Lexicon m_lexicon;
+	Lexicon m_lexicon, m_fallback;
 	Labeler m_labeler;
 	std::vector<std::string> m_upos, m_feats, m_lemma_rules;
 	std::vector<float> m_upos_w, m_upos_b, m_feats_w, m_feats_b, m_lemma_w, m_lemma_b;

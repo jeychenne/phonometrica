@@ -476,9 +476,13 @@ al. 2024, MIT license), a language model trained on French text, fine-tuned by t
 project on two treebanks of spoken French from Universal Dependencies, `Rhapsodie
 <https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories
 <https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words of
-transcribed speech, CC BY-SA 4.0 license). The model is distributed under the Creative Commons
-Attribution-ShareAlike 4.0 license: the file ``tagger-fr-camembertv2-v1-f16-LICENSE.txt`` saved
-next to it contains the license and the source of the model. It is converted from the trained
+transcribed speech, CC BY-SA 4.0 license). For lemmas, it also has a list of the words of
+the written French treebank `GSD <https://universaldependencies.org/treebanks/fr_gsd/>`_ (about
+400,000 words of news, blogs, reviews and Wikipedia, CC BY-SA 4.0 license) with their lemmas,
+which it uses for words that do not occur in the spoken treebanks. The model is distributed under
+the Creative Commons Attribution-ShareAlike 4.0 license: the file
+``tagger-fr-camembertv2-v1-f16-LICENSE.txt`` saved next to it contains the license and the source
+of the model. It is converted from the trained
 network by the script ``tools/convert_tagger.py`` of Phonometrica's source code, and trained
 by ``tools/train_tagger.py``.
 
@@ -496,10 +500,11 @@ Limits
 - Words are used as they are written, capital letters included. Corpus markup (*xx*,
   ``<laugh>``, speaker codes) is tagged like any other word: remove it first if you can.
 - The lemmas are less reliable than the parts of speech (see below). A word that occurs in the
-  training data with the same part of speech gets the lemma it has there. For other words the
-  tagger works out the lemma from the ending of the word, and for irregular verbs and feminine
-  adjectives it can produce forms that are not words (*prenez* → *prener*). Check them before
-  relying on them.
+  training data with the same part of speech gets the lemma it has there, and so does, failing
+  that, a word of the written treebank GSD (proper nouns, numbers and foreign words excepted).
+  For other words the tagger works out the lemma from the ending of the word, and for irregular
+  verbs and feminine adjectives it can produce forms that are not words (*paraissent* →
+  *paraisser*). Check them before relying on them.
 
 Accuracy
 ~~~~~~~~
@@ -510,8 +515,8 @@ share of words (or parts of words) that receive the right label is:
 =====================  ==========  ==========  ==========
 Test set               UPOS        Lemma       Features
 =====================  ==========  ==========  ==========
-Rhapsodie              98.4%       97.9%       94.8%
-ParisStories           98.4%       98.9%       94.5%
+Rhapsodie              98.4%       98.7%       94.8%
+ParisStories           98.4%       99.2%       94.5%
 =====================  ==========  ==========  ==========
 
 The most frequent errors on parts of speech are between ``VERB`` and ``AUX`` (*être* and

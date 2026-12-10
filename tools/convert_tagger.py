@@ -15,7 +15,8 @@
 For a checkpoint written before the lexicon existed, give the splits it was trained on and the scores measured with
 the lexicon (tools/tagger_reference.py):
 
-    ... --data ~/Data/tagger-spike/ud --lexicon rhap:train rhap:dev ps:train ps:dev --results REFDIR/scores.json
+    ... --data ~/Data/tagger-spike/ud --lexicon rhap:train rhap:dev ps:train ps:dev \\
+        --fallback gsd:train gsd:dev gsd:test --results REFDIR/scores.json
 
 --type sets the storage type of the large matrices (embeddings and transformer layers): f32 or f16. Biases,
 normalisation weights and the three output layers are always stored in f32.
@@ -41,6 +42,8 @@ step):
     (form in lower case, rules most frequent first): a token whose form and predicted UPOS are listed takes the lemma
     of the most frequent rule, the lemma head's scores breaking ties; tagger.lexicon.format says so in the file.
     Optional: without it, lemmas come from the lemma head
+    tagger.lexicon.fallback: the same for a written treebank (UD_French-GSD), looked up for the tokens that
+    tagger.lexicon lacks, before the lemma head; tagger.lexicon.fallback.source names its data. Optional
     tagger.window_length, tagger.window_stride, tagger.max_subwords
     tagger.tokenizer.elisions (elided forms split after the apostrophe: "l'"), tagger.tokenizer.enclitics (forms
     split before the hyphen: "-ce"), tagger.tokenizer.exceptions ("word<TAB>token token...", lower case)
@@ -82,6 +85,8 @@ def main():
     ap.add_argument('--data', default='~/Data/tagger-spike/ud', help='treebanks, for --lexicon')
     ap.add_argument('--lexicon', nargs='+', help='build the lexicon from these splits (the training splits)')
     ap.add_argument('--no-lexicon', action='store_true', help='store no lexicon')
+    ap.add_argument('--fallback', nargs='+', help='build the fallback lexicon from these splits (gsd:train...)')
+    ap.add_argument('--no-fallback', action='store_true', help='store no fallback lexicon')
     ap.add_argument('--results', help='scores.json of tools/tagger_reference.py, replacing the checkpoint\'s scores')
     args = ap.parse_args()
 
@@ -92,7 +97,9 @@ def main():
 
     ck = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     sd, meta = ck['state_dict'], ck['meta']
-    lexicon = load_trainer().checkpoint_lexicon(meta, args.data, args.lexicon, args.no_lexicon)
+    tt = load_trainer()
+    lexicon = tt.checkpoint_lexicon(meta, args.data, args.lexicon, args.no_lexicon)
+    fallback, fallback_source = tt.checkpoint_fallback(meta, args.data, args.fallback, none=args.no_fallback)
     results = meta['results']
     if args.results:
         results = json.load(open(args.results))
@@ -172,7 +179,8 @@ def main():
     w.add_string('tagger.language', meta['language'])
     w.add_string('tagger.version', args.version)
     w.add_string('tagger.source', '%s (%s)' % (meta['encoder'], meta['encoder_url']))
-    w.add_string('tagger.training_data', meta['training_data'])
+    w.add_string('tagger.training_data', meta['training_data'] + (
+        '; fallback lexicon of lemmas: %s' % fallback_source if fallback is not None else ''))
     w.add_string('tagger.accuracy', '\n'.join(
         '%s: UPOS %.2f, features %.2f, lemma %.2f' % (k, v['upos'], v['feats'], v['lemma'])
         for k, v in sorted(results.items())))
@@ -186,7 +194,11 @@ def main():
         w.add_string('tagger.lexicon.format', 'form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...], form in lower '
                      'case, rules most frequent first: a token whose form and predicted UPOS are listed takes the '
                      'most frequent rule (ties: the highest score of the lemma output layer) instead of the predicted '
-                     'one')
+                     'one; tagger.lexicon.fallback, same format, is looked up for the tokens that tagger.lexicon '
+                     'lacks')
+    if fallback is not None:
+        w.add_array('tagger.lexicon.fallback', fallback.to_lines())
+        w.add_string('tagger.lexicon.fallback.source', fallback_source)
     w.add_uint32('tagger.window_length', meta['window_length'])
     w.add_uint32('tagger.window_stride', meta['window_stride'])
     w.add_uint32('tagger.max_subwords', meta['max_subwords'])
@@ -237,6 +249,7 @@ def main():
     w.write_tensors_to_file()
     w.close()
     print('lexicon: %s' % ('none' if lexicon is None else '%d (form, UPOS) pairs' % len(lexicon)))
+    print('fallback lexicon: %s' % ('none' if fallback is None else '%d pairs, %s' % (len(fallback), fallback_source)))
     print('wrote %s (%.1fM parameters, large matrices in %s, %d bytes)' % (args.output, n_params / 1e6, args.type,
                                                                           os.path.getsize(args.output)))
 

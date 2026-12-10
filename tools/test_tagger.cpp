@@ -165,6 +165,24 @@ int main()
 		      "lexicon: the score breaks ties");
 		check(lemma("sommes", "VERB", "L2:er") == "sommer", "lexicon: another UPOS takes the predicted rule");
 		check(lemma("prenez", "VERB", "L2:dre") == "prendre", "lexicon: an unknown form takes the predicted rule");
+
+		// Fallback lexicon (written French): only for pairs the lexicon lacks, before the predicted rule.
+		tagger.set_fallback_lexicon(Tagger::parse_lexicon({ "suiviez\tVERB\tL4:vre\t2", "preniez\tVERB\tL3:dre\t3",
+		                                                    "avions\tVERB\tL4:oir\t9", "gentilles\tADJ\tL3:\t5",
+		                                                    "sommes\tAUX\tL6:sommer\t1", "nouvelles\tADJ\tL4:au\t2\tL1:\t2" },
+		                                                  model_rules));
+		check(lemma("suiviez", "VERB", "L2:er") == "suivre", "fallback: suiviez/VERB -> suivre");
+		check(lemma("Preniez", "VERB", "L2:re") == "prendre", "fallback: Preniez/VERB -> prendre (lower case)");
+		check(lemma("avions", "VERB", "L3:oir") == "avoir", "fallback: avions/VERB -> avoir");
+		check(lemma("gentilles", "ADJ", "L2:") == "gentil", "fallback: gentilles/ADJ -> gentil");
+		check(lemma("sommes", "AUX", "L2:") == "être", "fallback: the lexicon comes first");
+		check(lemma("avions", "NOUN", "L1:") == "avion", "fallback: another UPOS takes the predicted rule");
+		check(lemma("nouvelles", "ADJ", "K0:", [](int r) { return r == 2 ? 1.f : 0.f; }) == "nouvelle",
+		      "fallback: the score breaks ties");
+		Tagger only_fallback;
+		only_fallback.set_fallback_lexicon(tagger.fallback_lexicon());
+		check(Tagger::apply_lemma_rule(only_fallback.lemma_rule("avions", "VERB", "L1:"), "avions") == "avoir",
+		      "fallback without a lexicon");
 	}
 
 	// Windows: 96 tokens every 64; a token is labelled by the window where it is furthest from the edges.

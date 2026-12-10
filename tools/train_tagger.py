@@ -28,7 +28,8 @@ file.
 A lemma rule turns a form into its lemma: "<case><k>:<suffix>" lowercases the form (case L) or keeps it (case K),
 removes its k last characters and appends the suffix. Rules seen fewer than --min-rule times in the training data are
 replaced by the identity rule "K0:". The rules of the training forms are kept in a lexicon (class Lexicon), which gives
-the lemma of the forms it knows; the rule predicted by the model is only used for the others.
+the lemma of the forms it knows; for the others, a fallback lexicon from a written treebank (UD_French-GSD, all
+splits; --fallback), and only then the rule predicted by the model.
 
 Writes to --out:
     model.pt        state dict and metadata (label inventories, lexicon, tokenisation rules, settings), read by
@@ -54,6 +55,14 @@ import time
 
 TREEBANKS = {"rhap": "rhapsodie/fr_rhapsodie", "ps": "parisstories/fr_parisstories"}
 TREEBANK_NAMES = {"rhap": "UD_French-Rhapsodie", "ps": "UD_French-ParisStories"}
+
+# Written treebank used only for the fallback lexicon of lemmas (--fallback): never for training, tokenisation rules or
+# evaluation. Its classes whose lemma conventions or capitals differ from those of the spoken treebanks are left out:
+# PROPN (sentence-initial and other capitals are lowercased: Y -> y), NUM (3 -> 3, not trois), X and SYM (foreign
+# words, symbols); on the pairs found in both, the other classes agree on 98 to 100 % of the lemmas.
+FALLBACK_TREEBANKS = {"gsd": "gsd/fr_gsd"}
+FALLBACK_TREEBANK_NAMES = {"gsd": "UD_French-GSD"}
+FALLBACK_EXCLUDED_UPOS = {"PROPN", "NUM", "X", "SYM"}
 
 # Tokenisation rules that the train and dev parts of the treebanks do not attest but that follow the same pattern as
 # forms they do: an elided conjunction, the enclitic pronouns and adverbs of French (the data has some of them after
@@ -221,7 +230,8 @@ def apply_rule(rule, form):
 class Lexicon:
     """The lemma rules of the forms of the training data: (lowercased form, UPOS) -> [(rule, count), ...], most
     frequent first (ties: rule order). A token whose form and predicted UPOS are in the lexicon takes the lemma of its
-    most frequent rule, the lemma head's scores breaking ties; other tokens take the rule predicted by the head. Keys
+    most frequent rule, the lemma head's scores breaking ties; other tokens look in the fallback lexicon (written
+    French, see --fallback) the same way, then take the rule predicted by the head (lexicon_rule()). Keys
     are at the level of the tokens (du: ADP+DET -> L1:e+le), as the lemma head. Stored in the model file as lines
     "form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...]" (Tagger::parse_lexicon() in
     phon/application/tagger.cpp)."""
@@ -230,9 +240,12 @@ class Lexicon:
         self.entries = entries or {}
 
     @staticmethod
-    def build(tokens):
+    def build(tokens, excluded_upos=()):
+        """Lexicon of `tokens`; tokens one of whose UPOS (joint labels: any part) is in `excluded_upos` are left out."""
         counts = collections.defaultdict(collections.Counter)
         for t in tokens:
+            if excluded_upos and any(u in excluded_upos for u in t["upos"].split("+")):
+                continue
             counts[(phon_lower(t["form"]), t["upos"])][lemma_rule(t["form"], t["lemma"])] += 1
         return Lexicon({k: sorted(c.items(), key=lambda x: (-x[1], x[0])) for k, c in counts.items()})
 
@@ -269,6 +282,32 @@ class Lexicon:
         return len(self.entries)
 
 
+def lexicon_rule(lexicons, form, upos, score=None):
+    """The rule of the first lexicon (not None) that has (form, upos), or None."""
+    for lex in lexicons:
+        if lex is not None:
+            r = lex.rule(form, upos, score)
+            if r is not None:
+                return r
+    return None
+
+
+def fallback_lexicon(data, splits):
+    """Fallback lexicon from the given splits of FALLBACK_TREEBANKS ("gsd:train"...), without the excluded classes."""
+    return Lexicon.build((t for spec in splits for s in load_split(data, spec) for t in s["tokens"]),
+                         FALLBACK_EXCLUDED_UPOS)
+
+
+def fallback_source(splits, version):
+    names = collections.OrderedDict()
+    for spec in splits:
+        tb, split = spec.split(":")
+        names.setdefault(FALLBACK_TREEBANK_NAMES[tb], []).append(split)
+    return "%s (%s), CC BY-SA 4.0; UPOS other than %s" % (
+        ", ".join("%s %s" % (k, ", ".join(v)) for k, v in names.items()), version,
+        ", ".join(sorted(FALLBACK_EXCLUDED_UPOS)))
+
+
 def checkpoint_lexicon(meta, data, splits, none=False):
     """The lexicon of a checkpoint (meta["lexicon"]), or one built from the given splits of the treebanks (for
     checkpoints written before the lexicon existed: give their training splits). None with none=True."""
@@ -281,6 +320,21 @@ def checkpoint_lexicon(meta, data, splits, none=False):
         return Lexicon.from_lines(meta["lexicon"])
     raise SystemExit("the checkpoint has no lexicon: give the splits it was trained on (--lexicon rhap:train ...) or "
                      "--no-lexicon")
+
+
+FALLBACK_VERSION = "UD master, commit 7110d46 of 2026-11-10, downloaded 2026-12-09"
+
+
+def checkpoint_fallback(meta, data, splits, version=FALLBACK_VERSION, none=False):
+    """(fallback lexicon, its source) of a checkpoint, or built from the given splits of FALLBACK_TREEBANKS;
+    (None, None) if there is none."""
+    if none:
+        return None, None
+    if splits:
+        return fallback_lexicon(data, splits), fallback_source(splits, version)
+    if meta.get("fallback_lexicon"):
+        return Lexicon.from_lines(meta["fallback_lexicon"]), meta["fallback_source"]
+    return None, None
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -349,7 +403,8 @@ def read_conllu(path):
 
 def load_split(data, spec):
     tb, split = spec.split(":")
-    return read_conllu(os.path.join(data, "%s-ud-%s.conllu" % (TREEBANKS[tb], split)))
+    path = TREEBANKS.get(tb) or FALLBACK_TREEBANKS[tb]
+    return read_conllu(os.path.join(os.path.expanduser(data), "%s-ud-%s.conllu" % (path, split)))
 
 
 def streams(sentences, prefix=""):
@@ -593,9 +648,10 @@ def build_labels(docs, min_rule):
     return labels, sum(n for r, n in rules.items() if r not in labels.rule_ix)
 
 
-def predict(model, subwords, labels, docs, args, ids, logits_out=None, lexicon=None):
+def predict(model, subwords, labels, docs, args, ids, logits_out=None, lexicon=None, fallback=None):
     """Labels for every token of `docs`: {doc: [(upos, feats, lemma), ...]}. With logits_out (a dict), also stores
-    the logits of each token there. With a lexicon, the lemma of a token in it comes from the lexicon."""
+    the logits of each token there. With a lexicon (and a fallback lexicon), the lemma of a token in it comes from the
+    lexicon."""
     import torch
     model.eval()
     out = {}
@@ -619,10 +675,11 @@ def predict(model, subwords, labels, docs, args, ids, logits_out=None, lexicon=N
                         j = i - a
                         r = labels.rules[int(l[k, j].argmax())]
                         pu = labels.upos[int(u[k, j].argmax())]
-                        if lexicon is not None:
+                        if lexicon is not None or fallback is not None:
                             scores = l[k, j]
-                            r = lexicon.rule(forms[i], pu, lambda x: (float(scores[labels.rule_ix[x]])
-                                                                     if x in labels.rule_ix else None)) or r
+                            r = lexicon_rule((lexicon, fallback), forms[i], pu,
+                                             lambda x: (float(scores[labels.rule_ix[x]])
+                                                        if x in labels.rule_ix else None)) or r
                         res[i] = (pu, labels.feats[int(f[k, j].argmax())], apply_rule(r, forms[i]))
                         if lg is not None:
                             lg[i] = (u[k, j].tolist(), f[k, j].tolist(), l[k, j].tolist())
@@ -694,7 +751,8 @@ def write_tests(out, tokenizer, all_sentences, eval_sets):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", required=True, help="folder with rhapsodie/ and parisstories/ (UD CoNLL-U files)")
+    ap.add_argument("--data", required=True,
+                    help="folder with rhapsodie/, parisstories/ and, for --fallback, gsd/ (UD CoNLL-U files)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--train", nargs="+", default=["rhap:train", "ps:train"])
     ap.add_argument("--eval", nargs="*", default=["rhap:dev", "rhap:test", "ps:dev", "ps:test"])
@@ -711,6 +769,9 @@ def main():
     ap.add_argument("--min-rule", type=int, default=2)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--ud-version", default="UD master, downloaded 2026-12-09")
+    ap.add_argument("--fallback", nargs="*", default=["gsd:train", "gsd:dev", "gsd:test"],
+                    help="splits of the written treebank for the fallback lexicon of lemmas (none: no fallback)")
+    ap.add_argument("--fallback-version", default=FALLBACK_VERSION)
     ap.add_argument("--rules-only", action="store_true")
     ap.add_argument("--write-tests", action="store_true", help="write the test files to OUT/test")
     ap.add_argument("--limit", type=int, default=0, help="keep only this many training windows (smoke test)")
@@ -769,11 +830,12 @@ def main():
     evals = {name: streams(sents) for name, sents in eval_sets.items()}
     labels, dropped = build_labels(train, args.min_rule)
     lexicon = Lexicon.build(t for toks in train.values() for t in toks)
+    fallback = fallback_lexicon(data, args.fallback) if args.fallback else None
     n_train = sum(len(t) for t in train.values())
     log("train: %d recordings, %d tokens; %d UPOS labels, %d feature labels, %d lemma rules (%d tokens with a rare "
         "rule mapped to the identity)" % (len(train), n_train, len(labels.upos), len(labels.feats), len(labels.rules),
                                           dropped))
-    log("lexicon: %d (form, UPOS) pairs" % len(lexicon))
+    log("lexicon: %d (form, UPOS) pairs; fallback lexicon: %s" % (len(lexicon), len(fallback) if fallback else "none"))
     log("eval: " + ", ".join("%s %d" % (k, sum(len(t) for t in v.values())) for k, v in evals.items()))
 
     encoder = AutoModel.from_pretrained(args.model, add_pooling_layer=False)
@@ -840,12 +902,12 @@ def main():
                                                                     (time.time() - t0) / step))
         if (epoch + 1) % 2 == 0 and epoch + 1 < args.epochs and not args.limit and "rhap_dev" in evals:
             r = score(evals["rhap_dev"], predict(model, subwords, labels, evals["rhap_dev"], args, ids,
-                                                 lexicon=lexicon))
+                                                 lexicon=lexicon, fallback=fallback))
             log("epoch %d rhap_dev upos %.3f feats %.3f lemma %.3f" % (epoch + 1, r["upos"], r["feats"], r["lemma"]))
 
     results = {"args": vars(args), "train_seconds": round(time.time() - t0), "train_tokens": n_train}
     for name, docs in evals.items():
-        r = score(docs, predict(model, subwords, labels, docs, args, ids, lexicon=lexicon))
+        r = score(docs, predict(model, subwords, labels, docs, args, ids, lexicon=lexicon, fallback=fallback))
         results[name] = r
         log(name, json.dumps(r, ensure_ascii=False))
     with open(os.path.join(args.out, "results.json"), "w", encoding="utf-8") as f:
@@ -858,6 +920,8 @@ def main():
         "training_data": "%s (%s)" % (", ".join(sorted({TREEBANK_NAMES[s.split(':')[0]] + " " + s.split(':')[1]
                                                          for s in args.train})), args.ud_version),
         "upos": labels.upos, "feats": labels.feats, "lemma_rules": labels.rules, "lexicon": lexicon.to_lines(),
+        "fallback_lexicon": fallback.to_lines() if fallback else None,
+        "fallback_source": fallback_source(args.fallback, args.fallback_version) if fallback else None,
         "tokenizer_rules": rules.to_json(),
         "window_length": args.eval_length, "window_stride": args.eval_stride, "max_subwords": args.max_subwords,
         "results": {k: {m: v[m] for m in ("upos", "feats", "lemma")} for k, v in results.items() if k in evals},

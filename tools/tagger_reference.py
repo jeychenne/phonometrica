@@ -10,7 +10,7 @@
 """Reference labels and scores from PyTorch, to check the C++ part-of-speech tagger (development tool).
 
     python -I tools/tagger_reference.py runs/validation/model.pt ~/Data/tagger-spike/ud OUTDIR rhap:test [ps:test]
-        [--lexicon rhap:train ps:train | --no-lexicon]
+        [--lexicon rhap:train ps:train | --no-lexicon] [--fallback gsd:train gsd:dev gsd:test | --no-fallback]
 
 For each treebank split, runs the checkpoint of tools/train_tagger.py on the tokens of each recording (the treebank's
 tokens, punctuation removed, in windows as the C++ tagger cuts them) and writes OUTDIR/NAME.tsv (a line "D<TAB>doc"
@@ -18,7 +18,8 @@ per recording, then "T<TAB>form<TAB>upos<TAB>feats<TAB>lemma" per token), OUTDIR
 token: UPOS, features, lemma rules, in the order of the model file's labels), OUTDIR/index.txt (one NAME per line)
 and OUTDIR/scores.json (accuracy per split, for tools/convert_tagger.py --results). tools/test_tagger_parity.cpp reads
 these files. Lemmas come from the checkpoint's lexicon (see Lexicon in tools/train_tagger.py); for a checkpoint
-written before the lexicon existed, --lexicon builds it from the splits it was trained on.
+written before the lexicon existed, --lexicon builds it from the splits it was trained on, and --fallback builds the
+fallback lexicon.
 """
 
 import argparse
@@ -48,6 +49,8 @@ def main():
     ap.add_argument('--batch', type=int, default=8)
     ap.add_argument('--lexicon', nargs='+', help='build the lexicon from these splits (the training splits)')
     ap.add_argument('--no-lexicon', action='store_true', help='lemmas from the lemma head only')
+    ap.add_argument('--fallback', nargs='+', help='build the fallback lexicon from these splits (gsd:train...)')
+    ap.add_argument('--no-fallback', action='store_true', help='no fallback lexicon')
     args = ap.parse_args()
 
     import torch
@@ -64,7 +67,9 @@ def main():
     model.eval()
     labels = tt.Labels(meta['upos'], meta['feats'], meta['lemma_rules'])
     lexicon = tt.checkpoint_lexicon(meta, args.data, args.lexicon, args.no_lexicon)
-    print('lexicon: %s' % ('none' if lexicon is None else '%d (form, UPOS) pairs' % len(lexicon)))
+    fallback, source = tt.checkpoint_fallback(meta, args.data, args.fallback, none=args.no_fallback)
+    print('lexicon: %s; fallback: %s' % ('none' if lexicon is None else '%d (form, UPOS) pairs' % len(lexicon),
+                                         'none' if fallback is None else '%d pairs, %s' % (len(fallback), source)))
     subwords = tt.SubwordCache(tokenizer, meta['max_subwords'])
     ids = (tokenizer.cls_token_id, tokenizer.sep_token_id, tokenizer.pad_token_id)
 
@@ -80,7 +85,7 @@ def main():
         name = split.replace(':', '_')
         docs = tt.streams(tt.load_split(os.path.expanduser(args.data), split))
         logits = {}
-        pred = tt.predict(model, subwords, labels, docs, Settings, ids, logits, lexicon)
+        pred = tt.predict(model, subwords, labels, docs, Settings, ids, logits, lexicon, fallback)
         r = tt.score(docs, pred)
         scores[name] = {m: r[m] for m in ('upos', 'feats', 'lemma')}
         print('%s: %d tokens, UPOS %.3f, features %.3f, lemma %.3f' % (name, r['tokens'], r['upos'], r['feats'],
