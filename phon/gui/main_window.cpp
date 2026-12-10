@@ -469,7 +469,12 @@ QMenu *MainWindow::createWindowMenu()
 	menu->addAction(m_info_dock->toggleViewAction());
 
 	menu->addSeparator();
-	menu->addAction(tr("Maximize viewer"), QKeySequence(tr("Ctrl+Up")), this, &MainWindow::onMaximizeViewer);
+	// Checkable: ticked while every panel is hidden, whichever way they were hidden.
+	m_maximize_action = menu->addAction(tr("Maximize viewer"), QKeySequence(tr("Ctrl+Up")), this, &MainWindow::onMaximizeViewer);
+	m_maximize_action->setCheckable(true);
+	for (auto *dock : {m_project_dock, m_console_dock, m_info_dock})
+		connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::updateMaximizeAction);
+	updateMaximizeAction();
 	menu->addSeparator();
 	menu->addAction(tr("Restore default layout"), QKeySequence(tr("Ctrl+Shift+Up")), this, &MainWindow::onRestoreDefaultLayout);
 
@@ -618,6 +623,9 @@ void MainWindow::createCentralWidget()
 	});
 
 	connect(m_viewer, &QTabWidget::currentChanged, this, &MainWindow::onActiveTabChanged);
+
+	// Double-clicking a tab (or the empty part of the tab bar) maximizes the viewer or restores the panels.
+	connect(m_viewer, &QTabWidget::tabBarDoubleClicked, this, [this](int) { onMaximizeViewer(); });
 
 	auto *start_view = new StartView(this);
 	m_viewer->addTab(start_view, tr("Start"));
@@ -844,42 +852,48 @@ void MainWindow::createPanelToggles()
 {
 	// Right end of the menu bar: command palette field, record button and three buttons that show or hide the side
 	// panels.
-	// With a native menu bar (macOS) corner widgets are not shown; the Window menu has the same entries.
+	// With a native menu bar (macOS), the buttons go to the right end of the viewer's tab bar instead, without the
+	// search field (see below).
 	auto *corner = new QWidget(this);
 	auto *layout = new QHBoxLayout(corner);
 	layout->setContentsMargins(0, 0, 6, 0);
 	layout->setSpacing(2);
 
-	// Search field look-alike that opens the command palette.
-	auto *search = new QPushButton(corner);
-	search->setObjectName(QStringLiteral("paletteButton"));
-	search->setFocusPolicy(Qt::NoFocus);
-	search->setCursor(Qt::PointingHandCursor);
-	search->setToolTip(tr("Search commands and files (%1)")
-	                   .arg(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText)));
+	// Search field look-alike that opens the command palette. With a native menu bar it is left out: the palette is
+	// reached from the Window menu or with Ctrl+K (Cmd+K on macOS), as is customary there.
+	const bool native_menu_bar = menuBar()->isNativeMenuBar();
+	if (!native_menu_bar)
 	{
-		auto *row = new QHBoxLayout(search);
-		row->setContentsMargins(8, 0, 6, 0);
-		row->setSpacing(6);
-		auto *icon = new QLabel(search);
-		icon->setPixmap(Theme::icon(QStringLiteral(":/icons/search.svg")).pixmap(QSize(13, 13), devicePixelRatioF()));
-		auto *text = new QLabel(tr("Search commands and files"), search);
-		Theme::setTone(text, TextTone::Hint);
-		auto *key = new QLabel(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText), search);
-		key->setObjectName(QStringLiteral("kbd"));
-		key->setFont(SignalPainter::monoFont(10.5));
-		row->addWidget(icon);
-		row->addWidget(text);
-		row->addStretch();
-		row->addWidget(key);
-		// The labels let clicks through to the button.
-		for (auto *label : {icon, text, key})
-			label->setAttribute(Qt::WA_TransparentForMouseEvents);
+		auto *search = new QPushButton(corner);
+		search->setObjectName(QStringLiteral("paletteButton"));
+		search->setFocusPolicy(Qt::NoFocus);
+		search->setCursor(Qt::PointingHandCursor);
+		search->setToolTip(tr("Search commands and files (%1)")
+		                   .arg(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText)));
+		{
+			auto *row = new QHBoxLayout(search);
+			row->setContentsMargins(8, 0, 6, 0);
+			row->setSpacing(6);
+			auto *icon = new QLabel(search);
+			icon->setPixmap(Theme::icon(QStringLiteral(":/icons/search.svg")).pixmap(QSize(13, 13), devicePixelRatioF()));
+			auto *text = new QLabel(tr("Search commands and files"), search);
+			Theme::setTone(text, TextTone::Hint);
+			auto *key = new QLabel(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText), search);
+			key->setObjectName(QStringLiteral("kbd"));
+			key->setFont(SignalPainter::monoFont(10.5));
+			row->addWidget(icon);
+			row->addWidget(text);
+			row->addStretch();
+			row->addWidget(key);
+			// The labels let clicks through to the button.
+			for (auto *label : {icon, text, key})
+				label->setAttribute(Qt::WA_TransparentForMouseEvents);
+		}
+		search->setFixedSize(280, 26);
+		connect(search, &QPushButton::clicked, this, &MainWindow::showCommandPalette);
+		layout->addWidget(search);
+		layout->addSpacing(10);
 	}
-	search->setFixedSize(280, 26);
-	connect(search, &QPushButton::clicked, this, &MainWindow::showCommandPalette);
-	layout->addWidget(search);
-	layout->addSpacing(10);
 
 	// Record a sound (same as File > Record sound...).
 	{
@@ -917,7 +931,18 @@ void MainWindow::createPanelToggles()
 	addToggle(m_console_dock, QStringLiteral(":/icons/panel-bottom.svg"), tr("Show or hide the tools panel"));
 	addToggle(m_info_dock, QStringLiteral(":/icons/panel-right.svg"), tr("Show or hide the information panel"));
 
-	menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
+	// A native menu bar (macOS, or a global menu on Linux) does not show corner widgets: put them at the right end of
+	// the viewer's tab bar instead. The top margin matches the tabs' (see QTabWidget#viewer QTabBar::tab), so that the
+	// buttons are centred on them.
+	if (native_menu_bar)
+	{
+		layout->setContentsMargins(8, 6, 8, 0);
+		m_viewer->setCornerWidget(corner, Qt::TopRightCorner);
+	}
+	else
+	{
+		menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
+	}
 }
 
 void MainWindow::createStatusBar()
@@ -2122,18 +2147,50 @@ void MainWindow::setPendingArgvPaths(const QStringList &paths)
 
 void MainWindow::onMaximizeViewer()
 {
-	m_project_dock->hide();
-	m_console_dock->hide();
-	m_info_dock->hide();
+	// If any panel is open (including one opened by hand while the viewer was maximized), hide them all and remember
+	// which ones were open. Otherwise, show the remembered panels again, or all of them if the panels were hidden by
+	// hand rather than by maximizing.
+	const QList<QDockWidget *> docks{m_project_dock, m_console_dock, m_info_dock};
+	QList<QDockWidget *> visible;
+	for (auto *dock : docks)
+	{
+		if (!dock->isHidden())
+			visible.append(dock);
+	}
+
+	if (!visible.isEmpty())
+	{
+		m_docks_before_maximize = visible;
+		for (auto *dock : visible)
+			dock->hide();
+	}
+	else
+	{
+		const auto to_show = m_docks_before_maximize.isEmpty() ? docks : m_docks_before_maximize;
+		m_docks_before_maximize.clear();
+		for (auto *dock : to_show)
+			dock->show();
+	}
+	updateMaximizeAction();
+}
+
+void MainWindow::updateMaximizeAction()
+{
+	if (!m_maximize_action)
+		return;
+	// visibilityChanged is also emitted when a tabbed dock is merely covered: use the real state.
+	m_maximize_action->setChecked(m_project_dock->isHidden() && m_console_dock->isHidden() && m_info_dock->isHidden());
 }
 
 void MainWindow::onRestoreDefaultLayout()
 {
 	// Show all docks and restore to the layout captured at construction.
+	m_docks_before_maximize.clear();
 	m_project_dock->show();
 	m_console_dock->show();
 	m_info_dock->show();
 	QMainWindow::restoreState(m_default_state);
+	updateMaximizeAction();
 }
 
 void MainWindow::onQuit()

@@ -11,8 +11,11 @@ Release notes
   The interface uses the Inter font, and the console, the Output panel and the script editor share one code font
   (JetBrains Mono, at the size of the interface text), which can be changed in the preferences.
 - The main window has been redesigned: document tabs with an icon for each kind of file, panels with compact title
-  bars, buttons in the menu bar to show or hide the project panel, the Tools panel and the inspector, and a button to
-  record a sound. Every view has the same toolbar layout and height. Phonometrica also has a new icon.
+  bars, buttons in the menu bar (on macOS, on the right of the document tabs) to show or hide the project panel, the
+  Tools panel and the inspector, and a button to record a sound. Every view has the same toolbar layout and height.
+  Phonometrica also has a new icon.
+- ``Window > Maximize viewer`` (``Ctrl+Up``) is now a toggle: pressed again, it shows the panels that were open.
+  Double-clicking a document tab does the same.
 - New **command palette** (``Ctrl+K``, or the search field in the menu bar): type a few letters to find and run any
   command of the menus or of the current view, or to open a file of the project. See :ref:`command-palette`.
 - New **inspector** panel, on the right, with three tabs. **Selection** shows the selected event of an annotation,

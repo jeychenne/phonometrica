@@ -37,11 +37,17 @@ The main window is divided into several areas:
   as such. To remove a project from the list (the project itself is not deleted), hover over it and click the cross
   on its right; ``File > Recent projects > Clear recent projects`` empties the list. When the window is narrow, the two columns are shown one below the other.
 
-All panels can be shown or hidden with the buttons on the right of the menu bar or via the **Window** menu. You can
-also resize and rearrange them by dragging their borders.
+All panels can be shown or hidden with the buttons on the right of the menu bar (on macOS, on the right of the
+document tabs) or via the **Window** menu. You can also resize and rearrange them by dragging their borders.
 
-The search field in the menu bar opens the **command palette** (``Ctrl+K``), which finds any command or file of the
-project from a few letters of its name. See :ref:`command-palette`.
+To give all the space to the viewer, choose ``Window > Maximize viewer`` (``Ctrl+Up``, ``Cmd+Up`` on macOS) or
+double-click a document tab: every panel is hidden. Do it again to show the panels that were open. If you open a panel
+while the viewer is maximized, the next ``Ctrl+Up`` hides all the panels again. ``Window > Restore default layout``
+shows every panel at its original place and size.
+
+The search field in the menu bar opens the **command palette** (``Ctrl+K``, ``Cmd+K`` on macOS), which finds any
+command or file of the project from a few letters of its name. On macOS, there is no search field: use the shortcut or
+``Window > Command palette...``. See :ref:`command-palette`.
 
 
 Typical workflow

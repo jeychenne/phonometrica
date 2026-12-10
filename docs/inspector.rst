@@ -12,8 +12,9 @@ lets you edit them, in three tabs:
 - **File**: the information and the properties (metadata) of a file.
 - **Signal**: the settings of the spectrogram, pitch, formant and intensity analyses.
 
-To show or hide the inspector, click the right panel button in the menu bar, or use ``Window > Inspector``. The panel
-can be resized, moved to the left side of the window, or detached like the other panels.
+To show or hide the inspector, click the right panel button in the menu bar (on macOS, on the right of the document
+tabs), or use ``Window > Inspector``. The panel can be resized, moved to the left side of the window, or detached like
+the other panels.
 
 .. figure:: img/inspector_selection.png
    :width: 320px

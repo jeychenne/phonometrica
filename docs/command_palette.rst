@@ -7,7 +7,7 @@ The **command palette** lets you run any command, or open any file of the projec
 name, without looking for it in the menus.
 
 To open it, press ``Ctrl+K`` (``Cmd+K`` on macOS), click the search field in the menu bar (*Search commands and
-files*), or choose ``Window > Command palette...``.
+files*; not on macOS), or choose ``Window > Command palette...``.
 
 .. figure:: img/command_palette.png
    :width: 560px

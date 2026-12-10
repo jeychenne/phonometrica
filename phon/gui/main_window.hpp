@@ -202,8 +202,9 @@ private slots:
 	void onEscapeCurrentView();
 
 	// Window menu
-	void onMaximizeViewer();
+	void onMaximizeViewer();   // toggles between all panels hidden and the panels that were open
 	void onRestoreDefaultLayout();
+	void updateMaximizeAction();
 
 	// Tab management
 	void onActiveTabChanged(int index);
@@ -431,6 +432,11 @@ private:
 
 	// Default dock layout state, captured at construction before restoreWindowState().
 	QByteArray m_default_state;
+
+	// Window > Maximize viewer (checked while every panel is hidden), and the panels it hid, shown again when the
+	// viewer is restored.
+	QAction *m_maximize_action = nullptr;
+	QList<QDockWidget *> m_docks_before_maximize;
 
 	// File paths from cold-start argv waiting to be opened once the event loop
 	// is running. Drained by a queued openPaths() invocation scheduled in
