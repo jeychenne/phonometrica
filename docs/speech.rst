@@ -495,9 +495,11 @@ Limits
   ``~`` (*recons~*); written otherwise, they may get the tag of a complete word.
 - Words are used as they are written, capital letters included. Corpus markup (*xx*,
   ``<laugh>``, speaker codes) is tagged like any other word: remove it first if you can.
-- The lemmas are less reliable than the parts of speech (see below), especially for irregular
-  verbs and for feminine adjectives, for which the tagger can produce forms that are not words.
-  Check them before relying on them.
+- The lemmas are less reliable than the parts of speech (see below). A word that occurs in the
+  training data with the same part of speech gets the lemma it has there. For other words the
+  tagger works out the lemma from the ending of the word, and for irregular verbs and feminine
+  adjectives it can produce forms that are not words (*prenez* → *prener*). Check them before
+  relying on them.
 
 Accuracy
 ~~~~~~~~
@@ -508,8 +510,8 @@ share of words (or parts of words) that receive the right label is:
 =====================  ==========  ==========  ==========
 Test set               UPOS        Lemma       Features
 =====================  ==========  ==========  ==========
-Rhapsodie              98.4%       97.0%       94.8%
-ParisStories           98.4%       98.4%       94.5%
+Rhapsodie              98.4%       97.9%       94.8%
+ParisStories           98.4%       98.9%       94.5%
 =====================  ==========  ==========  ==========
 
 The most frequent errors on parts of speech are between ``VERB`` and ``AUX`` (*être* and

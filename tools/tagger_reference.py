@@ -10,16 +10,20 @@
 """Reference labels and scores from PyTorch, to check the C++ part-of-speech tagger (development tool).
 
     python -I tools/tagger_reference.py runs/validation/model.pt ~/Data/tagger-spike/ud OUTDIR rhap:test [ps:test]
+        [--lexicon rhap:train ps:train | --no-lexicon]
 
 For each treebank split, runs the checkpoint of tools/train_tagger.py on the tokens of each recording (the treebank's
 tokens, punctuation removed, in windows as the C++ tagger cuts them) and writes OUTDIR/NAME.tsv (a line "D<TAB>doc"
 per recording, then "T<TAB>form<TAB>upos<TAB>feats<TAB>lemma" per token), OUTDIR/NAME.logits (float32 scores, per
-token: UPOS, features, lemma rules, in the order of the model file's labels) and OUTDIR/index.txt (one NAME per line).
-tools/test_tagger_parity.cpp reads these files.
+token: UPOS, features, lemma rules, in the order of the model file's labels), OUTDIR/index.txt (one NAME per line)
+and OUTDIR/scores.json (accuracy per split, for tools/convert_tagger.py --results). tools/test_tagger_parity.cpp reads
+these files. Lemmas come from the checkpoint's lexicon (see Lexicon in tools/train_tagger.py); for a checkpoint
+written before the lexicon existed, --lexicon builds it from the splits it was trained on.
 """
 
 import argparse
 import importlib.util
+import json
 import os
 import sys
 
@@ -42,6 +46,8 @@ def main():
     ap.add_argument('splits', nargs='+', help='e.g. rhap:test')
     ap.add_argument('--threads', type=int, default=8)
     ap.add_argument('--batch', type=int, default=8)
+    ap.add_argument('--lexicon', nargs='+', help='build the lexicon from these splits (the training splits)')
+    ap.add_argument('--no-lexicon', action='store_true', help='lemmas from the lemma head only')
     args = ap.parse_args()
 
     import torch
@@ -57,6 +63,8 @@ def main():
     model.load_state_dict(ck['state_dict'])
     model.eval()
     labels = tt.Labels(meta['upos'], meta['feats'], meta['lemma_rules'])
+    lexicon = tt.checkpoint_lexicon(meta, args.data, args.lexicon, args.no_lexicon)
+    print('lexicon: %s' % ('none' if lexicon is None else '%d (form, UPOS) pairs' % len(lexicon)))
     subwords = tt.SubwordCache(tokenizer, meta['max_subwords'])
     ids = (tokenizer.cls_token_id, tokenizer.sep_token_id, tokenizer.pad_token_id)
 
@@ -67,13 +75,14 @@ def main():
         batch = args.batch
 
     os.makedirs(args.out, exist_ok=True)
-    names = []
+    names, scores = [], {}
     for split in args.splits:
         name = split.replace(':', '_')
         docs = tt.streams(tt.load_split(os.path.expanduser(args.data), split))
         logits = {}
-        pred = tt.predict(model, subwords, labels, docs, Settings, ids, logits)
+        pred = tt.predict(model, subwords, labels, docs, Settings, ids, logits, lexicon)
         r = tt.score(docs, pred)
+        scores[name] = {m: r[m] for m in ('upos', 'feats', 'lemma')}
         print('%s: %d tokens, UPOS %.3f, features %.3f, lemma %.3f' % (name, r['tokens'], r['upos'], r['feats'],
                                                                          r['lemma']))
         with open(os.path.join(args.out, name + '.tsv'), 'w', encoding='utf-8') as f, \
@@ -86,6 +95,8 @@ def main():
         names.append(name)
     with open(os.path.join(args.out, 'index.txt'), 'w') as f:
         f.write('\n'.join(names) + '\n')
+    with open(os.path.join(args.out, 'scores.json'), 'w') as f:
+        json.dump(scores, f, indent=1)
 
 
 if __name__ == '__main__':

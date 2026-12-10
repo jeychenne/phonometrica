@@ -77,6 +77,17 @@ public:
 		std::unordered_map<std::string, std::vector<std::string>> exceptions;
 	};
 
+	// Lemma rules of the forms of the training data, keyed by "<lowercased form>\t<UPOS>": the most frequent first.
+	// A token whose form and predicted UPOS are in the lexicon takes the most frequent rule (ties: the highest score of
+	// the lemma output layer); the others take the rule predicted by the model.
+	struct LexiconRule
+	{
+		std::string rule;
+		int count = 0;
+		int index = -1;   // in lemma_rules(), -1 if the model does not have this rule
+	};
+	using Lexicon = std::unordered_map<std::string, std::vector<LexiconRule>>;
+
 	// Replaces the model in tests: labels for a stream of tokens.
 	using Labeler = std::function<std::vector<Labels>(const std::vector<std::string> &tokens)>;
 
@@ -114,6 +125,15 @@ public:
 	// characters and append the suffix.
 	static std::string apply_lemma_rule(const std::string &rule, const std::string &form);
 
+	// Lexicon from the lines of the model file ("form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...]"); `rules`
+	// are the model's lemma rules. Malformed lines are skipped.
+	static Lexicon parse_lexicon(const std::vector<std::string> &lines, const std::vector<std::string> &rules);
+
+	// Lemma rule of a token whose UPOS is `upos`: from the lexicon if it has (token, upos), else `predicted`.
+	// `score(index)` gives the score of a lemma rule of the model, to break ties in the lexicon.
+	std::string lemma_rule(const std::string &token, const std::string &upos, const std::string &predicted,
+	                       const std::function<float(int)> &score = {}) const;
+
 	// Join the labels of the tokens of a word with '+'.
 	static std::string join(const std::vector<std::string> &parts);
 
@@ -127,6 +147,8 @@ public:
 	const Rules &rules() const { return m_rules; }
 	void set_rules(Rules rules) { m_rules = std::move(rules); }
 	void set_labeler(Labeler labeler) { m_labeler = std::move(labeler); }
+	const Lexicon &lexicon() const { return m_lexicon; }
+	void set_lexicon(Lexicon lexicon) { m_lexicon = std::move(lexicon); }
 
 	// Label inventories and metadata of the loaded model.
 	const std::vector<std::string> &upos_labels() const { return m_upos; }
@@ -139,6 +161,7 @@ private:
 	std::unique_ptr<TextEncoder> m_encoder;
 	String m_model_path;
 	Rules m_rules;
+	Lexicon m_lexicon;
 	Labeler m_labeler;
 	std::vector<std::string> m_upos, m_feats, m_lemma_rules;
 	std::vector<float> m_upos_w, m_upos_b, m_feats_w, m_feats_b, m_lemma_w, m_lemma_b;

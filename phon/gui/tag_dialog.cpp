@@ -49,8 +49,8 @@ namespace phonometrica {
 // file of the right size already in the models folder is used without downloading anything.
 static const char *TAGGER_MODEL_URL =
 	"https://github.com/jeychenne/models/releases/download/tagger-v1/tagger-fr-camembertv2-v1-f16.gguf";
-static constexpr qint64 TAGGER_MODEL_SIZE = 224124416;
-static const char *TAGGER_MODEL_SHA256 = "7a2da4f47c8951b81eff19b57f6134e8e3b25a64b2f5bf9a5d1273c1e92577e8";
+static constexpr qint64 TAGGER_MODEL_SIZE = 224271936;
+static const char *TAGGER_MODEL_SHA256 = "a1e911b83cd9fb904c4f54bc280cd5c92575aff85847229eab5c59e0217385a6";
 
 static QString qstr(const String &s) { return QString::fromUtf8(s.data(), int(s.size())); }
 static String pstr(const QString &s) { return String(s.toUtf8().constData()); }

@@ -15,8 +15,8 @@
  *                                                                                                                     *
  * Created: 09/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: see header. tokenize(), windows(), owners() and apply_lemma_rule() mirror tools/train_tagger.py; keep    *
- * them in step.                                                                                                       *
+ * Purpose: see header. tokenize(), windows(), owners(), apply_lemma_rule() and lemma_rule() mirror                    *
+ * tools/train_tagger.py (lemma_rule(): class Lexicon); keep them in step.                                             *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -156,6 +156,67 @@ std::string Tagger::apply_lemma_rule(const std::string &rule, const std::string 
 	return encode(f) + rule.substr(colon + 1);
 }
 
+Tagger::Lexicon Tagger::parse_lexicon(const std::vector<std::string> &lines, const std::vector<std::string> &rules)
+{
+	std::unordered_map<std::string, int> index;
+	for (size_t i = 0; i < rules.size(); i++) index.emplace(rules[i], int(i));
+	Lexicon lexicon;
+	for (auto &line : lines)
+	{
+		std::vector<std::string> fields;
+		size_t pos = 0;
+		while (true)
+		{
+			auto tab = line.find('\t', pos);
+			fields.push_back(line.substr(pos, tab == std::string::npos ? std::string::npos : tab - pos));
+			if (tab == std::string::npos) break;
+			pos = tab + 1;
+		}
+		if (fields.size() < 4 || fields.size() % 2 != 0 || fields[0].empty() || fields[1].empty())
+			continue;
+		std::vector<LexiconRule> entry;
+		for (size_t i = 2; i + 1 < fields.size(); i += 2)
+		{
+			LexiconRule r;
+			r.rule = fields[i];
+			try { r.count = std::stoi(fields[i + 1]); }
+			catch (...) { entry.clear(); break; }
+			auto it = index.find(r.rule);
+			r.index = it == index.end() ? -1 : it->second;
+			entry.push_back(std::move(r));
+		}
+		if (entry.empty()) continue;
+		std::stable_sort(entry.begin(), entry.end(), [](const LexiconRule &a, const LexiconRule &b) { return a.count > b.count; });
+		lexicon[fields[0] + '\t' + fields[1]] = std::move(entry);
+	}
+	return lexicon;
+}
+
+std::string Tagger::lemma_rule(const std::string &token, const std::string &upos, const std::string &predicted,
+                               const std::function<float(int)> &score) const
+{
+	if (m_lexicon.empty())
+		return predicted;
+	auto it = m_lexicon.find(alignment::utf8_lower(token) + '\t' + upos);
+	if (it == m_lexicon.end())
+		return predicted;
+	auto &rules = it->second;
+	const LexiconRule *best = &rules.front();
+	if (score)
+	{
+		bool scored = false;
+		float best_score = 0;
+		for (auto &r : rules)
+		{
+			if (r.count < rules.front().count) break;
+			if (r.index < 0) continue;
+			float s = score(r.index);
+			if (!scored || s > best_score) { best = &r; best_score = s; scored = true; }
+		}
+	}
+	return best->rule;
+}
+
 std::string Tagger::join(const std::vector<std::string> &parts)
 {
 	std::string out;
@@ -230,6 +291,7 @@ void Tagger::prepare(const Options &opts)
 		m_upos = enc->strings("tagger.upos");
 		m_feats = enc->strings("tagger.feats");
 		m_lemma_rules = enc->strings("tagger.lemma_rules");
+		m_lexicon = parse_lexicon(enc->strings("tagger.lexicon"), m_lemma_rules);
 		int rows = 0, cols = 0;
 		auto load = [&](const char *name, std::vector<float> &w, std::vector<float> &b, size_t n) {
 			w = enc->matrix(std::string("head.") + name + ".weight", &rows, &cols);
@@ -332,7 +394,13 @@ std::vector<Tagger::Labels> Tagger::label(const std::vector<std::string> &tokens
 			auto l = argmax(m_lemma_w, m_lemma_b, x, dim, s ? s + m_upos.size() + m_feats.size() : nullptr);
 			out[i].upos = m_upos[u];
 			out[i].feats = m_feats[f];
-			out[i].lemma = apply_lemma_rule(m_lemma_rules[l], tokens[i]);
+			auto score = [&](int r) {
+				const float *row = m_lemma_w.data() + size_t(r) * size_t(dim);
+				double v = m_lemma_b[size_t(r)];
+				for (int k = 0; k < dim; k++) v += double(row[k]) * double(x[k]);
+				return float(v);
+			};
+			out[i].lemma = apply_lemma_rule(lemma_rule(tokens[i], out[i].upos, m_lemma_rules[l], score), tokens[i]);
 			if (logits) (*logits)[i] = scores;
 		}
 		if (progress) progress(int(100 * (w + 1) / wins.size()));

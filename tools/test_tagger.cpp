@@ -23,6 +23,7 @@
  ***********************************************************************************************************************/
 
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 #include <phon/application/pronunciation.hpp>
@@ -135,6 +136,36 @@ int main()
 	check(Tagger::apply_lemma_rule("K5:x", "ab") == "x", "lemma rule removing more characters than the form has");
 	check(Tagger::apply_lemma_rule("bogus", "ab") == "ab", "invalid lemma rule leaves the form");
 	check(Tagger::join({ "DET", "NOUN" }) == "DET+NOUN" && Tagger::join({ "ADP+DET" }) == "ADP+DET", "join labels");
+
+	// Lexicon: the lemma of a training form comes from its most frequent rule (entries as in the French model).
+	{
+		std::vector<std::string> model_rules = { "K0:", "L0:", "L1:", "L4:être", "L1:vre", "L6:être" };
+		auto lexicon = Tagger::parse_lexicon({ "sommes\tAUX\tL6:être\t4", "faudrait\tVERB\tL6:lloir\t2",
+		                                       "suivez\tVERB\tL2:re\t1", "nouvelle\tADJ\tL3:au\t3",
+		                                       "suis\tVERB\tL4:être\t6\tL1:vre\t1", "amie\tNOUN\tL0:\t4\tL1:\t4",
+		                                       "malformed\tNOUN\tL0:", "du\tADP+DET\tL1:e+le\t50" }, model_rules);
+		check(lexicon.size() == 7, "lexicon: 7 entries, the malformed line skipped");
+		check(lexicon.at("suis\tVERB")[1].index == 4 && lexicon.at("suivez\tVERB")[0].index == -1,
+		      "lexicon: rules indexed in the model's rules, -1 for unknown ones");
+		Tagger tagger;
+		tagger.set_lexicon(lexicon);
+		auto lemma = [&](const char *form, const char *upos, const char *predicted, std::function<float(int)> score = {}) {
+			return Tagger::apply_lemma_rule(tagger.lemma_rule(form, upos, predicted, score), form);
+		};
+		check(lemma("sommes", "AUX", "L2:") == "être", "lexicon: sommes/AUX -> être, not the predicted soêtre");
+		check(lemma("faudrait", "VERB", "L4:voir") == "falloir", "lexicon: faudrait/VERB -> falloir");
+		check(lemma("suivez", "VERB", "L2:er") == "suivre", "lexicon: suivez/VERB -> suivre (a rule the model lacks)");
+		check(lemma("nouvelle", "ADJ", "L1:") == "nouveau", "lexicon: nouvelle/ADJ -> nouveau");
+		check(lemma("Sommes", "AUX", "K0:") == "être", "lexicon: the form is looked up in lower case");
+		check(lemma("du", "ADP+DET", "K0:") == "de+le", "lexicon: joint labels");
+		check(lemma("suis", "VERB", "L1:vre", [](int r) { return r == 4 ? 10.f : 0.f; }) == "être",
+		      "lexicon: the most frequent rule wins over a higher score");
+		check(lemma("amie", "NOUN", "K0:", [](int r) { return r == 2 ? 1.f : 0.f; }) == "ami" &&
+		      lemma("amie", "NOUN", "K0:", [](int r) { return r == 1 ? 1.f : 0.f; }) == "amie",
+		      "lexicon: the score breaks ties");
+		check(lemma("sommes", "VERB", "L2:er") == "sommer", "lexicon: another UPOS takes the predicted rule");
+		check(lemma("prenez", "VERB", "L2:dre") == "prendre", "lexicon: an unknown form takes the predicted rule");
+	}
 
 	// Windows: 96 tokens every 64; a token is labelled by the window where it is furthest from the edges.
 	{

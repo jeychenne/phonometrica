@@ -27,10 +27,11 @@ file.
 
 A lemma rule turns a form into its lemma: "<case><k>:<suffix>" lowercases the form (case L) or keeps it (case K),
 removes its k last characters and appends the suffix. Rules seen fewer than --min-rule times in the training data are
-replaced by the identity rule "K0:".
+replaced by the identity rule "K0:". The rules of the training forms are kept in a lexicon (class Lexicon), which gives
+the lemma of the forms it knows; the rule predicted by the model is only used for the others.
 
 Writes to --out:
-    model.pt        state dict and metadata (label inventories, tokenisation rules, settings), read by
+    model.pt        state dict and metadata (label inventories, lexicon, tokenisation rules, settings), read by
                     tools/convert_tagger.py and tools/tagger_reference.py
     results.json    accuracy per evaluation set (UPOS, features and lemma, per token, punctuation excluded)
     test/           test data for the C++ side (see --write-tests): roundtrip.tsv (sentence text and gold tokens of
@@ -215,6 +216,71 @@ def apply_rule(rule, form):
     f = phon_lower(form) if case == "L" else form
     k = int(k)
     return (f[:len(f) - k] if k <= len(f) else "") + suffix
+
+
+class Lexicon:
+    """The lemma rules of the forms of the training data: (lowercased form, UPOS) -> [(rule, count), ...], most
+    frequent first (ties: rule order). A token whose form and predicted UPOS are in the lexicon takes the lemma of its
+    most frequent rule, the lemma head's scores breaking ties; other tokens take the rule predicted by the head. Keys
+    are at the level of the tokens (du: ADP+DET -> L1:e+le), as the lemma head. Stored in the model file as lines
+    "form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...]" (Tagger::parse_lexicon() in
+    phon/application/tagger.cpp)."""
+
+    def __init__(self, entries=None):
+        self.entries = entries or {}
+
+    @staticmethod
+    def build(tokens):
+        counts = collections.defaultdict(collections.Counter)
+        for t in tokens:
+            counts[(phon_lower(t["form"]), t["upos"])][lemma_rule(t["form"], t["lemma"])] += 1
+        return Lexicon({k: sorted(c.items(), key=lambda x: (-x[1], x[0])) for k, c in counts.items()})
+
+    def rule(self, form, upos, score=None):
+        """The rule of (form, upos), or None if the lexicon does not have it. `score(rule)` gives the lemma head's
+        score of a rule (None for a rule outside its inventory) to break ties between the most frequent rules."""
+        cands = self.entries.get((phon_lower(form), upos))
+        if not cands:
+            return None
+        best = cands[0]
+        if score is not None:
+            best_score = None
+            for r, n in cands:
+                if n < cands[0][1]:
+                    break
+                s = score(r)
+                if s is not None and (best_score is None or s > best_score):
+                    best, best_score = (r, n), s
+        return best[0]
+
+    def to_lines(self):
+        return ["%s\t%s\t%s" % (f, u, "\t".join("%s\t%d" % rc for rc in self.entries[(f, u)]))
+                for f, u in sorted(self.entries)]
+
+    @staticmethod
+    def from_lines(lines):
+        entries = {}
+        for line in lines:
+            c = line.split("\t")
+            entries[(c[0], c[1])] = [(c[i], int(c[i + 1])) for i in range(2, len(c) - 1, 2)]
+        return Lexicon(entries)
+
+    def __len__(self):
+        return len(self.entries)
+
+
+def checkpoint_lexicon(meta, data, splits, none=False):
+    """The lexicon of a checkpoint (meta["lexicon"]), or one built from the given splits of the treebanks (for
+    checkpoints written before the lexicon existed: give their training splits). None with none=True."""
+    if none:
+        return None
+    if splits:
+        return Lexicon.build(t for spec in splits for s in load_split(os.path.expanduser(data), spec)
+                             for t in s["tokens"])
+    if "lexicon" in meta:
+        return Lexicon.from_lines(meta["lexicon"])
+    raise SystemExit("the checkpoint has no lexicon: give the splits it was trained on (--lexicon rhap:train ...) or "
+                     "--no-lexicon")
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -527,9 +593,9 @@ def build_labels(docs, min_rule):
     return labels, sum(n for r, n in rules.items() if r not in labels.rule_ix)
 
 
-def predict(model, subwords, labels, docs, args, ids, logits_out=None):
+def predict(model, subwords, labels, docs, args, ids, logits_out=None, lexicon=None):
     """Labels for every token of `docs`: {doc: [(upos, feats, lemma), ...]}. With logits_out (a dict), also stores
-    the logits of each token there."""
+    the logits of each token there. With a lexicon, the lemma of a token in it comes from the lexicon."""
     import torch
     model.eval()
     out = {}
@@ -552,8 +618,12 @@ def predict(model, subwords, labels, docs, args, ids, logits_out=None):
                             continue
                         j = i - a
                         r = labels.rules[int(l[k, j].argmax())]
-                        res[i] = (labels.upos[int(u[k, j].argmax())], labels.feats[int(f[k, j].argmax())],
-                                  apply_rule(r, forms[i]))
+                        pu = labels.upos[int(u[k, j].argmax())]
+                        if lexicon is not None:
+                            scores = l[k, j]
+                            r = lexicon.rule(forms[i], pu, lambda x: (float(scores[labels.rule_ix[x]])
+                                                                     if x in labels.rule_ix else None)) or r
+                        res[i] = (pu, labels.feats[int(f[k, j].argmax())], apply_rule(r, forms[i]))
                         if lg is not None:
                             lg[i] = (u[k, j].tolist(), f[k, j].tolist(), l[k, j].tolist())
             out[name] = res
@@ -698,10 +768,12 @@ def main():
         train.update(streams(loaded[spec], spec.split(":")[0] + ":"))
     evals = {name: streams(sents) for name, sents in eval_sets.items()}
     labels, dropped = build_labels(train, args.min_rule)
+    lexicon = Lexicon.build(t for toks in train.values() for t in toks)
     n_train = sum(len(t) for t in train.values())
     log("train: %d recordings, %d tokens; %d UPOS labels, %d feature labels, %d lemma rules (%d tokens with a rare "
         "rule mapped to the identity)" % (len(train), n_train, len(labels.upos), len(labels.feats), len(labels.rules),
                                           dropped))
+    log("lexicon: %d (form, UPOS) pairs" % len(lexicon))
     log("eval: " + ", ".join("%s %d" % (k, sum(len(t) for t in v.values())) for k, v in evals.items()))
 
     encoder = AutoModel.from_pretrained(args.model, add_pooling_layer=False)
@@ -767,12 +839,13 @@ def main():
                                                                     running / (s // args.batch + 1),
                                                                     (time.time() - t0) / step))
         if (epoch + 1) % 2 == 0 and epoch + 1 < args.epochs and not args.limit and "rhap_dev" in evals:
-            r = score(evals["rhap_dev"], predict(model, subwords, labels, evals["rhap_dev"], args, ids))
+            r = score(evals["rhap_dev"], predict(model, subwords, labels, evals["rhap_dev"], args, ids,
+                                                 lexicon=lexicon))
             log("epoch %d rhap_dev upos %.3f feats %.3f lemma %.3f" % (epoch + 1, r["upos"], r["feats"], r["lemma"]))
 
     results = {"args": vars(args), "train_seconds": round(time.time() - t0), "train_tokens": n_train}
     for name, docs in evals.items():
-        r = score(docs, predict(model, subwords, labels, docs, args, ids))
+        r = score(docs, predict(model, subwords, labels, docs, args, ids, lexicon=lexicon))
         results[name] = r
         log(name, json.dumps(r, ensure_ascii=False))
     with open(os.path.join(args.out, "results.json"), "w", encoding="utf-8") as f:
@@ -784,7 +857,7 @@ def main():
         "language": "fr",
         "training_data": "%s (%s)" % (", ".join(sorted({TREEBANK_NAMES[s.split(':')[0]] + " " + s.split(':')[1]
                                                          for s in args.train})), args.ud_version),
-        "upos": labels.upos, "feats": labels.feats, "lemma_rules": labels.rules,
+        "upos": labels.upos, "feats": labels.feats, "lemma_rules": labels.rules, "lexicon": lexicon.to_lines(),
         "tokenizer_rules": rules.to_json(),
         "window_length": args.eval_length, "window_stride": args.eval_stride, "max_subwords": args.max_subwords,
         "results": {k: {m: v[m] for m in ("upos", "feats", "lemma")} for k, v in results.items() if k in evals},

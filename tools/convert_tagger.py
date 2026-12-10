@@ -12,6 +12,11 @@
 
     python -I tools/convert_tagger.py runs/release/model.pt tagger-fr-camembertv2-v1-f16.gguf --type f16
 
+For a checkpoint written before the lexicon existed, give the splits it was trained on and the scores measured with
+the lexicon (tools/tagger_reference.py):
+
+    ... --data ~/Data/tagger-spike/ud --lexicon rhap:train rhap:dev ps:train ps:dev --results REFDIR/scores.json
+
 --type sets the storage type of the large matrices (embeddings and transformer layers): f32 or f16. Biases,
 normalisation weights and the three output layers are always stored in f32.
 
@@ -32,6 +37,10 @@ step):
     tagger.upos, tagger.feats, tagger.lemma_rules: label inventories, in the order of the output layers. A lemma
     rule "<case><k>:<suffix>" lowercases the form (case L) or keeps it (K), removes its k last characters and
     appends the suffix; tagger.lemma_rules.format says so in the file
+    tagger.lexicon: the lemma rules of the training forms, "form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...]"
+    (form in lower case, rules most frequent first): a token whose form and predicted UPOS are listed takes the lemma
+    of the most frequent rule, the lemma head's scores breaking ties; tagger.lexicon.format says so in the file.
+    Optional: without it, lemmas come from the lemma head
     tagger.window_length, tagger.window_stride, tagger.max_subwords
     tagger.tokenizer.elisions (elided forms split after the apostrophe: "l'"), tagger.tokenizer.enclitics (forms
     split before the hyphen: "-ce"), tagger.tokenizer.exceptions ("word<TAB>token token...", lower case)
@@ -40,6 +49,7 @@ attn.o, norm1, ff.in, ff.out, norm2}.{weight,bias}, head.{upos,feats,lemma}.{wei
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -53,6 +63,14 @@ def onig_to_pcre2(pattern):
     return re.sub(r"\\u([0-9A-Fa-f]{4})", r"\\x{\1}", pattern)
 
 
+def load_trainer():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'train_tagger.py')
+    spec = importlib.util.spec_from_file_location('train_tagger', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('checkpoint', help='model.pt written by tools/train_tagger.py')
@@ -61,6 +79,10 @@ def main():
     ap.add_argument('--name', default='tagger-fr-camembertv2-v1')
     ap.add_argument('--version', default='1')
     ap.add_argument('--license', default='cc-by-sa-4.0', help='licence of the model, stored in the file')
+    ap.add_argument('--data', default='~/Data/tagger-spike/ud', help='treebanks, for --lexicon')
+    ap.add_argument('--lexicon', nargs='+', help='build the lexicon from these splits (the training splits)')
+    ap.add_argument('--no-lexicon', action='store_true', help='store no lexicon')
+    ap.add_argument('--results', help='scores.json of tools/tagger_reference.py, replacing the checkpoint\'s scores')
     args = ap.parse_args()
 
     import torch
@@ -70,6 +92,12 @@ def main():
 
     ck = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     sd, meta = ck['state_dict'], ck['meta']
+    lexicon = load_trainer().checkpoint_lexicon(meta, args.data, args.lexicon, args.no_lexicon)
+    results = meta['results']
+    if args.results:
+        results = json.load(open(args.results))
+        if set(results) != set(meta['results']):
+            sys.exit('--results has the sets %s, the checkpoint %s' % (sorted(results), sorted(meta['results'])))
     cfg = AutoConfig.from_pretrained(meta['encoder'])
     if cfg.model_type not in ('roberta', 'bert', 'camembert'):
         sys.exit('unsupported encoder: %s' % cfg.model_type)
@@ -147,12 +175,18 @@ def main():
     w.add_string('tagger.training_data', meta['training_data'])
     w.add_string('tagger.accuracy', '\n'.join(
         '%s: UPOS %.2f, features %.2f, lemma %.2f' % (k, v['upos'], v['feats'], v['lemma'])
-        for k, v in sorted(meta['results'].items())))
+        for k, v in sorted(results.items())))
     w.add_array('tagger.upos', meta['upos'])
     w.add_array('tagger.feats', meta['feats'])
     w.add_array('tagger.lemma_rules', meta['lemma_rules'])
     w.add_string('tagger.lemma_rules.format', '<case><k>:<suffix>: lowercase the form (case L) or keep it (K), '
                  'remove its k last characters (Unicode code points), append the suffix')
+    if lexicon is not None:
+        w.add_array('tagger.lexicon', lexicon.to_lines())
+        w.add_string('tagger.lexicon.format', 'form<TAB>UPOS<TAB>rule<TAB>count[<TAB>rule<TAB>count...], form in lower '
+                     'case, rules most frequent first: a token whose form and predicted UPOS are listed takes the '
+                     'most frequent rule (ties: the highest score of the lemma output layer) instead of the predicted '
+                     'one')
     w.add_uint32('tagger.window_length', meta['window_length'])
     w.add_uint32('tagger.window_stride', meta['window_stride'])
     w.add_uint32('tagger.max_subwords', meta['max_subwords'])
@@ -202,6 +236,7 @@ def main():
     w.write_kv_data_to_file()
     w.write_tensors_to_file()
     w.close()
+    print('lexicon: %s' % ('none' if lexicon is None else '%d (form, UPOS) pairs' % len(lexicon)))
     print('wrote %s (%.1fM parameters, large matrices in %s, %d bytes)' % (args.output, n_params / 1e6, args.type,
                                                                           os.path.getsize(args.output)))
 
