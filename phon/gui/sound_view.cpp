@@ -66,6 +66,7 @@
 #include <phon/gui/theme/toolbar_kit.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/signal_figure_dialog.hpp>
+#include <phon/gui/process_sound_dialog.hpp>
 
 // Filled glyphs: they sit on the round accent Play button.
 static constexpr const char *PLAY_ICON = ":/icons/play-filled.svg";
@@ -820,6 +821,13 @@ void SoundView::createToolBar()
 	m_sound_actions << m_zero_crossing_action;
 
 	more_menu->addSeparator();
+
+	// Process sound: new files derived from the sound (the same commands as in Speech > Process sound).
+	auto *process_menu = more_menu->addMenu(Theme::icon(QStringLiteral(":/icons/waves.svg")), tr("Process sound"));
+	fillProcessMenu(process_menu, this, [this]() {
+		return (m_sound && m_sound->has_path()) ? std::vector<Handle<Sound>>{ m_sound } : std::vector<Handle<Sound>>{};
+	}, (m_sound && m_sound->is_mono()) ? tr("Not available: the sound is already mono") : QString());
+	m_sound_actions << process_menu->menuAction() << process_menu->actions();
 
 	auto *figure_action = more_menu->addAction(Theme::icon(":/icons/image.svg"), tr("Export figure..."));
 	figure_action->setToolTip(tr("Make a publication figure of the signal (and annotation): PDF, SVG, PNG or TIFF "

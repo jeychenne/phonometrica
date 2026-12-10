@@ -238,7 +238,6 @@ if(WITH_APPLICATION)
         phon/third_party/Snack/*.cc
         phon/third_party/swipe/*.c
         phon/third_party/swipe/*.cpp
-        phon/third_party/FIR-filter-class/filt.cpp
         phon/third_party/world/*.cc
     )
 
@@ -869,6 +868,14 @@ if(WITH_APPLICATION)
     target_compile_definitions(test_harmonics PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME harmonics COMMAND test_harmonics)
 
+    # Headless test of sound processing: FIR filter design and streaming convolution, process_sound (mono, channel
+    # extraction, resampling, filtering, clipping, cancellation) and the script functions (see
+    # tools/test_sound_processing.cpp and test/sound/test_sound_processing.phon).
+    add_executable(test_sound_processing tools/test_sound_processing.cpp)
+    target_link_libraries(test_sound_processing PRIVATE phon-app phon_engine)
+    target_compile_definitions(test_sound_processing PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME sound_processing COMMAND test_sound_processing)
+
     # Headless test of the script editor's symbol index (see tools/test_script_index.cpp). The indexer only needs
     # the engine's parser, so its source is compiled in directly rather than linking the whole GUI library.
     add_executable(test_script_index tools/test_script_index.cpp phon/gui/script_index.cpp)
@@ -908,6 +915,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_sound_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME sound_view COMMAND test_sound_view ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(sound_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Process sound dialog: the section of each command, mono sounds, refused filters, output names (see
+    # tools/test_process_sound_dialog.cpp).
+    if(WITH_GUI)
+        add_executable(test_process_sound_dialog tools/test_process_sound_dialog.cpp)
+        target_link_libraries(test_process_sound_dialog PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME process_sound_dialog COMMAND test_process_sound_dialog)
+        set_tests_properties(process_sound_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Signal tab of the inspector: typed values are pending until Enter or Apply, Reset to defaults applies (see

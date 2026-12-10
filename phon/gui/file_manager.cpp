@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
 #include <QHeaderView>
@@ -38,7 +39,7 @@
 #include <phon/gui/project_model.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
 #include <phon/gui/extract_slice_dialog.hpp>
-#include <phon/gui/convert_sound_dialog.hpp>
+#include <phon/gui/process_sound_dialog.hpp>
 #include <phon/gui/merge_annotations_dialog.hpp>
 #include <phon/gui/concatenate_annotations_dialog.hpp>
 #include <phon/gui/concatenate_sounds_dialog.hpp>
@@ -1527,32 +1528,28 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 				refresh();
 			});
 
-			menu.addAction(tr("Convert..."), [this, snd]() {
-				ConvertSoundDialog dlg(this, snd);
-				if (dlg.exec() != QDialog::Accepted)
-					return;
+			// Process: resample, convert to mono, filter or convert the format, through the same dialog. It applies to
+			// every selected sound when several are selected.
+			std::vector<Handle<Sound>> targets;
+			bool clicked_selected = false;
+			for (auto &pi : m_tree->selectionModel()->selectedIndexes())
+			{
+				auto *s = dynamic_cast<Sound *>(m_model->elementFromIndex(toSource(pi)));
+				if (!s || !s->has_path()) continue;
+				if (std::none_of(targets.begin(), targets.end(), [s](auto &t) { return t.get() == s; }))
+					targets.emplace_back(s);
+				if (s == snd) clicked_selected = true;
+			}
+			if (!clicked_selected)
+				targets = { Handle<Sound>(snd) };
 
-				auto out_path = dlg.outputPath();
-				if (out_path.empty())
-					return;
+			bool any_multichannel = false;
+			for (auto &t : targets) any_multichannel |= (t->nchannel() > 1);
 
-				Handle<Sound> staged;
-				try {
-					staged = convert_sound(*snd, out_path,
-					                       dlg.outputFormat(),
-					                       dlg.targetSampleRate());
-				}
-				catch (std::exception &e) {
-					QMessageBox::warning(this, tr("Convert sound"),
-						QString::fromUtf8(e.what()));
-					return;
-				}
-
-				auto *parent_dir = snd->parent();
-				if (!parent_dir) parent_dir = m_project->corpus().get();
-				register_staged_sound(m_project, staged, Handle<Directory>(parent_dir));
-				refresh();
-			});
+			auto *process_menu = menu.addMenu(targets.size() > 1 ? tr("Process %1 sounds").arg(targets.size())
+			                                                     : tr("Process sound"));
+			fillProcessMenu(process_menu, this, [targets]() { return targets; },
+			                any_multichannel ? QString() : tr("Not available: already mono"));
 		}
 	}
 

@@ -145,6 +145,21 @@ Release notes
   and intensity plots to adjust it, as the edges of the visible window in the wave bar.
 - ``Zoom to selection`` shows exactly the selection again, without the small margin added on each side.
 
+**Resampling, conversion to mono and filters**
+
+- New **Process sound** dialog to resample a sound, convert it to mono (average of the channels, or one channel), filter
+  it (low-pass, high-pass, band-pass, band-stop) or convert its format, one step or several at once. The result is
+  written to a new file, added to the project next to its source. Its commands (Resample, Convert to mono, Filter,
+  Convert format) are in a **Process sound** submenu of the ``Speech`` menu, of the "…" menu of sound and annotation
+  views, and of the context menu of sounds in the project tree, where several sounds can be processed at once. It
+  replaces the ``Convert...`` dialog. See :ref:`process-sound`.
+- The filters are linear-phase FIR filters (Kaiser window), applied by fast convolution, whose delay is compensated:
+  the filtered sound stays aligned with the source and its annotations. The dialog shows the response of the filter.
+- New script functions ``resample``, ``convert_to_mono``, ``extract_channel``, ``low_pass_filter``,
+  ``high_pass_filter``, ``band_pass_filter`` and ``band_stop_filter``.
+- Converting a sound no longer turns samples beyond full scale into loud clicks: they are clipped, and the dialog
+  reports how many were.
+
 **Playback speed**
 
 - Sounds can be played more slowly (down to 50%) or faster (up to 150%) without changing the pitch, for instance to

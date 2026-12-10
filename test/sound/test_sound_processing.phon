@@ -1,0 +1,83 @@
+# =====================================================================
+# test_sound_processing.phon — script-level checks of resample,
+# convert_to_mono, extract_channel and the four filter functions.
+# =====================================================================
+# Run by tools/test_sound_processing.cpp (ctest target
+# "sound_processing"), which writes the synthetic sound and injects
+# these globals before running this file:
+#
+#   stereo    2 s at 44.1 kHz: a 440 Hz sine on the left, 3000 Hz on
+#             the right, both at amplitude 0.4
+#   out_dir   a scratch folder for the output files
+#
+# The accuracy of the filters is tested in C++; this file checks the
+# functions, their arguments and their errors.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+print("==== channels ====")
+var mono = convert_to_mono(stereo, "{out_dir}/script_mono.wav")
+assert(mono.nchannel == 1, "convert_to_mono gives one channel")
+assert(mono.sample_rate == 44100, "convert_to_mono keeps the sample rate")
+assert(abs(mono.duration - stereo.duration) < 1e-9, "convert_to_mono keeps the duration")
+var right = extract_channel(stereo, "{out_dir}/script_right.flac", 2)
+assert(right.nchannel == 1, "extract_channel gives one channel")
+var caught = false
+try
+    extract_channel(stereo, "{out_dir}/script_bad.wav", 3)
+catch e
+    caught = true
+end
+assert(caught, "a channel that does not exist is an error")
+
+print("==== sample rate ====")
+var low = resample(stereo, "{out_dir}/script_16k.wav", 16000)
+assert(low.sample_rate == 16000, "resample changes the sample rate")
+assert(low.nchannel == 2, "resample keeps the channels")
+assert(abs(low.duration - stereo.duration) < 1 / 16000, "resample keeps the duration")
+caught = false
+try
+    resample(stereo, "{out_dir}/script_bad.wav", 0)
+catch e
+    caught = true
+end
+assert(caught, "a null sample rate is an error")
+
+print("==== filters ====")
+var lp = low_pass_filter(stereo, "{out_dir}/script_lp.wav", 1000)
+assert(lp.nchannel == 2 and abs(lp.duration - stereo.duration) < 1e-9, "low_pass_filter keeps channels and duration")
+# The 3000 Hz sine on the right is removed: the level at 3000 Hz falls by far more than 60 dB.
+var before = get_spectral_level(stereo, 2, 0.9, 1.1, 3000)
+var after = get_spectral_level(lp, 2, 0.9, 1.1, 3000)
+print("level at 3000 Hz: {before} dB before, {after} dB after")
+assert(before - after > 60, "low_pass_filter removes what lies above the cutoff")
+var hp = high_pass_filter(stereo, "{out_dir}/script_hp.wav", 1000, {"transition": 200, "attenuation": 60})
+assert(get_spectral_level(stereo, 1, 0.9, 1.1, 440) - get_spectral_level(hp, 1, 0.9, 1.1, 440) > 50, "high_pass_filter with options")
+var bp = band_pass_filter(stereo, "{out_dir}/script_bp.wav", 300, 600, transition = 50)
+assert(get_spectral_level(stereo, 1, 0.9, 1.1, 440) - get_spectral_level(bp, 1, 0.9, 1.1, 440) < 0.1, "band_pass_filter keeps the band, named options")
+var bs = band_stop_filter(stereo, "{out_dir}/script_bs.wav", 2500, 3500)
+assert(get_spectral_level(stereo, 2, 0.9, 1.1, 3000) - get_spectral_level(bs, 2, 0.9, 1.1, 3000) > 60, "band_stop_filter removes the band")
+caught = false
+try
+    low_pass_filter(stereo, "{out_dir}/script_bad.wav", 30000)
+catch e
+    caught = true
+end
+assert(caught, "a cutoff above the Nyquist frequency is an error")
+caught = false
+try
+    low_pass_filter(stereo, "{out_dir}/script_bad.wav", 1000, {"transtion": 50})
+catch e
+    caught = true
+end
+assert(caught, "an unknown option is an error")
+caught = false
+try
+    band_pass_filter(stereo, "{out_dir}/script_bad.wav", 600, 300)
+catch e
+    caught = true
+end
+assert(caught, "an inverted band is an error")
+
+print("sound processing: all script tests passed")

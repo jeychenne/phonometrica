@@ -24,9 +24,13 @@
 #ifndef PHONOMETRICA_ANNOTATION_OPS_HPP
 #define PHONOMETRICA_ANNOTATION_OPS_HPP
 
+#include <functional>
 #include <span>
+#include <stdexcept>
+#include <vector>
 #include <phon/application/annotation.hpp>
 #include <phon/application/sound.hpp>
+#include <phon/analysis/fir_filter.hpp>
 
 namespace phonometrica {
 
@@ -163,23 +167,89 @@ concatenate_sounds(std::span<const Handle<Sound>> sources,
 
 
 // Convert `src` to a new sound file at `out_path`, in the chosen `format`,
-// optionally resampling to `target_sample_rate`. Channel count is preserved.
-// Each channel is resampled independently (r8brain CDSPResampler24) to keep
-// the resampler state per-channel.
-//
-// `target_sample_rate <= 0`, or equal to the source's sample rate, means
-// "no resampling" — frames are streamed directly. Otherwise the expected
-// output frame count is precomputed and the loop drains the resampler tail
-// with zero-padding once the input is exhausted (matching the convention
-// used by the standalone resample() helper).
-//
-// Data is streamed through libsndfile; the source's full sample buffer is
-// not loaded into memory.
+// optionally resampling to `target_sample_rate` (<= 0 or the source's rate:
+// no resampling). Channel count is preserved. Same as process_sound() with
+// only a sample rate.
 Handle<Sound>
 convert_sound(Sound &src,
               const String &out_path,
               Sound::Format format,
               int target_sample_rate = 0);
+
+
+// What process_sound() does to a sound, in this order: mix or pick the
+// channels, filter, change the sample rate.
+struct SoundProcessing
+{
+	enum class Channels
+	{
+		Keep,       // keep every channel
+		Average,    // mono: the mean of all the channels
+		Select      // mono: one channel (`channel`)
+	};
+
+	Channels channels = Channels::Keep;
+
+	// Channel kept by Channels::Select, from 1.
+	int channel = 1;
+
+	// Filters applied one after the other. They run at the lower of the two
+	// sample rates (before resampling up, after resampling down), so their
+	// frequencies must lie below the Nyquist frequency of both.
+	std::vector<speech::FilterSpec> filters;
+
+	// New sample rate (Hz); 0 keeps the source's.
+	int sample_rate = 0;
+
+	// Called now and then with the fraction of the work done (0 to 1). If it
+	// returns false, the work stops, the output file is removed and
+	// process_sound throws ProcessingCancelled.
+	std::function<bool(double)> progress;
+
+	// Whether this changes anything apart from the file format.
+	bool changes_signal(int source_rate) const;
+};
+
+
+// What process_sound() found while writing.
+struct SoundProcessingReport
+{
+	// Peak absolute value of the output (1 = full scale).
+	double peak = 0;
+
+	// Samples beyond full scale, clipped to it. Always 0 for floating-point
+	// output, which can hold values beyond full scale.
+	intptr_t clipped_samples = 0;
+};
+
+
+struct ProcessingCancelled : std::runtime_error
+{
+	ProcessingCancelled() : std::runtime_error("Processing cancelled") { }
+};
+
+
+// Process `src` (see SoundProcessing) into a new sound file at `out_path`, in
+// the chosen format. The bit depth of the source is kept when the format
+// allows it.
+//
+// Filters are linear-phase FIR filters whose delay is compensated, and the
+// resampler (r8brain) compensates its own: the output covers exactly the same
+// time span as the source, so annotations of the source stay aligned with it.
+// Samples beyond full scale are clipped when the output is integer PCM (the
+// report counts them). Data is streamed: the source is not loaded in memory.
+// On failure or cancellation the output file is removed.
+Handle<Sound>
+process_sound(Sound &src,
+              const String &out_path,
+              Sound::Format format,
+              const SoundProcessing &processing,
+              SoundProcessingReport *report = nullptr);
+
+
+// Short description of the processing for a file name, e.g.
+// "16k_mono_bp80-8000"; empty if nothing changes.
+String processing_suffix(const SoundProcessing &processing, int source_rate);
 
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -442,9 +442,12 @@ To extract voice quality measures systematically from a corpus, use a voice qual
 Sound file operations
 ---------------------
 
-Phonometrica lets you transform sound files as files: pulling out a time range, and concatenating
-several sounds end-to-end. Both operations produce a **new** sound file on disk and add it to the
-current project. They are accessible from the context menu in the file manager.
+Phonometrica lets you transform sound files as files: pulling out a time range, concatenating
+several sounds end-to-end, and processing them (resampling, conversion to mono, filtering, conversion
+to another format). These operations produce a **new** sound file on disk and add it to the current
+project; the source is never modified. They are accessible from the context menu in the file manager,
+and processing is also available from ``Speech > Process sound`` and from the "…" menu of sound and
+annotation views.
 
 Extract slice
 ~~~~~~~~~~~~~
@@ -471,11 +474,85 @@ inputs to a common rate is a separate step you need to do beforehand (a future v
 resample-on-concatenate). The output keeps the common rate and channel count, with the chosen
 container format. Data is streamed frame by frame so the cost is linear in the total duration.
 
+.. _process-sound:
+
+Processing sounds: resampling, mono, filters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Resampling, conversion to mono, filtering and format conversion share one dialog, **Process sound**. It is opened by
+the commands of a **Process sound** submenu (**Resample...**, **Convert to mono...**, **Filter...**,
+**Convert format...**); each command ticks the matching section of the dialog, and you can tick the others to do
+several things at once (e.g. resample to 16 kHz, convert to mono and filter in one go). The submenu is in three places:
+
+- ``Speech > Process sound`` processes the sound of the current view, or lets you choose a sound of the project;
+- the "…" (more commands) menu in the toolbar of sound and annotation views processes the sound of the view;
+- right-clicking a sound in the file manager processes that sound. If you select several sounds, they are all
+  processed with the same settings, and you choose the folder in which the new files are written.
+
+The command palette (``Ctrl+K``) finds them too: type "filter", "mono" or "resample".
+
+The new files are named after their source and the processing, e.g. ``speaker_16k_mono_bp80-8000.wav`` (16 kHz,
+mono, band-pass 80–8000 Hz), and are added to the project in the folder of their source. The bit depth of the source is
+kept when the output format allows it.
+
+The dialog has three sections:
+
+**Channels**
+   Mixes all the channels into one (their average), or keeps only one of them. This section is disabled when the sound
+   is already mono.
+
+**Filter**
+   Applies a **low-pass** (keep the frequencies below the cutoff), **high-pass** (keep those above it), **band-pass**
+   (keep those inside a band) or **band-stop** filter (remove those inside a band). Typical uses are a high-pass filter
+   at 50–80 Hz to remove rumble, a band-stop filter around 50 or 60 Hz to remove mains hum, or a low-pass filter before
+   measurements that should ignore high frequencies. A plot shows the response of the filter as you change the
+   settings: its gain in dB, on a logarithmic frequency axis, with the cutoff frequencies and the required attenuation
+   as dashed lines.
+
+   - The **cutoff frequency** lies in the middle of the transition band, where the gain is -6 dB (half the amplitude).
+   - The **transition width** is the width of the band over which the gain goes from the passband to the stopband. By
+     default it is 100 Hz (Praat's default smoothing for its band filters), narrowed when needed so that it fits (for a
+     50 Hz high-pass filter, it is 50 Hz). A narrower band gives a sharper filter, but a longer one.
+   - The **stopband attenuation** is the minimum attenuation, in dB, of the frequencies that are removed (80 dB by
+     default; a 16-bit recording has a dynamic range of about 96 dB).
+
+**Sample rate**
+   Changes the sample rate, with the same high-quality resampler (r8brain) that Phonometrica uses for its analyses.
+   Lowering the sample rate removes everything above the new Nyquist frequency (half the sample rate) first, so that
+   nothing is aliased.
+
+The processed sound covers exactly the same time span as the source, with the same number of samples (or the
+corresponding number at the new sample rate): the filters and the resampler do not delay the signal, so annotations of
+the source remain aligned with the processed sound and can be bound to it.
+
+Filters run at the lower of the two sample rates: before resampling when the sample rate goes up, after it when it
+goes down. Their frequencies must therefore lie below the Nyquist frequency of the new sample rate; the dialog tells
+you when they do not.
+
+Filtering can make some peaks higher than they were in the source (removing a strong low-frequency component, for
+instance, or the ringing of a sharp filter). If the result goes beyond full scale, the samples are clipped and
+Phonometrica tells you how many were affected. When the source is a 32-bit floating-point WAV file and the output is
+WAV, the output keeps these samples instead.
+
+How the filters work
+^^^^^^^^^^^^^^^^^^^^
+
+The filters are linear-phase FIR (finite impulse response) filters designed with the Kaiser window method
+[OPP2010]_: the number of taps and the shape of the window follow from the transition width and the attenuation.
+Linear phase means that all the frequencies are delayed by the same amount, which Phonometrica compensates exactly:
+the filtered signal is neither delayed nor distorted in time, unlike with the recursive (IIR) filters such as
+Butterworth filters that some programs use, which shift the frequencies near the cutoff by different amounts and blur
+transients such as bursts. The filters are applied by fast convolution (FFT), so that even very sharp filters, with
+tens of thousands of taps, are fast. The signal is taken to be silent outside the file: the first and last few
+milliseconds (half the length of the filter, which the dialog shows) are a mix of the signal and this silence.
+
 
 References
 ----------
 
 .. [BOE1993] Boersma, Paul. 1993. Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound. *Proceedings of the Institute of Phonetic Sciences, University of Amsterdam* 17. 97–110.
+
+.. [OPP2010] Oppenheim, Alan V. & Ronald W. Schafer. 2010. *Discrete-time signal processing*, 3rd edn. Upper Saddle River, NJ: Pearson. (Section 7.6, the Kaiser window filter design method.)
 
 .. [HAN1997] Hanson, Helen M. 1997. Glottal characteristics of female speakers: Acoustic correlates. *Journal of the Acoustical Society of America* 101(1). 466–481.
 

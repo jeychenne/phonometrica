@@ -1609,6 +1609,117 @@ void Sound::initialize(Runtime &rt)
 			return 0;
 		});
 	});
+
+	// ── Processing: sample rate, channels, filters ──────────────────────
+	//
+	// Each function writes a new file at `out_path` (format from its
+	// extension) and returns it as a Sound, which is not added to the
+	// project. See process_sound() in annotation_ops.hpp.
+	//
+	//   resample(sound, out_path, rate)
+	//   convert_to_mono(sound, out_path)            mean of the channels
+	//   extract_channel(sound, out_path, channel)   one channel, from 1
+	//   low_pass_filter(sound, out_path, cutoff [, options])
+	//   high_pass_filter(sound, out_path, cutoff [, options])
+	//   band_pass_filter(sound, out_path, f1, f2 [, options])
+	//   band_stop_filter(sound, out_path, f1, f2 [, options])
+	//
+	// Filter options: "transition" (width of the transition band in Hz;
+	// default 100 Hz, narrowed to fit) and "attenuation" (in the stopband,
+	// in dB; default 80).
+
+	auto run_processing = [](Sound &sound, const String &out_path, const SoundProcessing &processing) -> Handle<Sound> {
+		auto fmt = sound_format_from_path(out_path);
+		return process_sound(sound, out_path, fmt, processing);
+	};
+
+	rt.add_function("resample", [run_processing](Isolate &iso, Sound &sound, const String &out_path, double rate) -> Handle<Sound> {
+		return guarded(iso, [&] {
+			if (!(rate > 0) || rate != std::floor(rate) || rate > 1e6) {
+				throw error("[Argument error] Sample rate must be a positive integer, got %", rate);
+			}
+			SoundProcessing processing;
+			processing.sample_rate = int(rate);
+			return run_processing(sound, out_path, processing);
+		});
+	});
+
+	rt.add_function("convert_to_mono", [run_processing](Isolate &iso, Sound &sound, const String &out_path) -> Handle<Sound> {
+		return guarded(iso, [&] {
+			SoundProcessing processing;
+			processing.channels = SoundProcessing::Channels::Average;
+			return run_processing(sound, out_path, processing);
+		});
+	});
+
+	rt.add_function("extract_channel", [run_processing](Isolate &iso, Sound &sound, const String &out_path, intptr_t channel) -> Handle<Sound> {
+		return guarded(iso, [&] {
+			SoundProcessing processing;
+			processing.channels = SoundProcessing::Channels::Select;
+			processing.channel = int(std::clamp<intptr_t>(channel, -1, 1 << 20));
+			return run_processing(sound, out_path, processing);
+		});
+	});
+
+	auto parse_filter_options = [option_key](Isolate &iso, const Table &tab, speech::FilterSpec &spec, const char *what) {
+		List keys = tab.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			const String key = option_key(iso, k, what);
+			Variant v = tab.get(k);
+			if      (key == "transition")  { spec.transition  = v.to<double>(); }
+			else if (key == "attenuation") { spec.attenuation = v.to<double>(); }
+			else {
+				iso.raise(String::format("[Value error] %s options: unknown key \"%s\". "
+				                         "Supported keys: \"transition\", \"attenuation\".", what, key.data()), 0);
+			}
+		}
+	};
+
+	auto add_filter_function = [&rt, run_processing, parse_filter_options](const char *name, speech::FilterType type) {
+		const bool band = (type == speech::FilterType::BandPass || type == speech::FilterType::BandStop);
+		auto filter = [run_processing, type](Sound &sound, const String &out_path, double f1, double f2,
+		                                     const speech::FilterSpec &options) {
+			speech::FilterSpec spec = options;
+			spec.type = type;
+			spec.f1 = f1;
+			spec.f2 = f2;
+			SoundProcessing processing;
+			processing.filters.push_back(spec);
+			return run_processing(sound, out_path, processing);
+		};
+
+		if (band)
+		{
+			rt.add_function(name, [filter](Isolate &iso, Sound &sound, const String &out_path, double f1, double f2) -> Handle<Sound> {
+				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, speech::FilterSpec()); });
+			});
+			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, const String &out_path,
+			                                                           double f1, double f2, const Table &opts) -> Handle<Sound> {
+				speech::FilterSpec options;
+				parse_filter_options(iso, opts, options, name);
+				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, options); });
+			});
+		}
+		else
+		{
+			rt.add_function(name, [filter](Isolate &iso, Sound &sound, const String &out_path, double cutoff) -> Handle<Sound> {
+				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, speech::FilterSpec()); });
+			});
+			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, const String &out_path,
+			                                                           double cutoff, const Table &opts) -> Handle<Sound> {
+				speech::FilterSpec options;
+				parse_filter_options(iso, opts, options, name);
+				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, options); });
+			});
+		}
+	};
+
+	add_filter_function("low_pass_filter", speech::FilterType::LowPass);
+	add_filter_function("high_pass_filter", speech::FilterType::HighPass);
+	add_filter_function("band_pass_filter", speech::FilterType::BandPass);
+	add_filter_function("band_stop_filter", speech::FilterType::BandStop);
 }
 
 double Sound::max_value() const

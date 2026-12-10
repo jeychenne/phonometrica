@@ -101,6 +101,7 @@
 #include <phon/gui/tagging_worker.hpp>
 #include <phon/gui/alignment_worker.hpp>
 #include <phon/gui/find_silences_dialog.hpp>
+#include <phon/gui/process_sound_dialog.hpp>
 #include <phon/gui/record_sound_dialog.hpp>
 #include <phon/gui/transcription_worker.hpp>
 #include <phon/application/bookmark.hpp>
@@ -389,6 +390,18 @@ QMenu *MainWindow::createSpeechMenu()
 	auto *menu = new QMenu(tr("&Speech"), this);
 
 	menu->addAction(tr("Record sound..."), this, &MainWindow::onRecordSound);
+
+	menu->addSeparator();
+
+	// Process sound: the sound of the current view, or one chosen in the dialog. Sound views (in their "…" menu) and
+	// the project tree offer the same submenu.
+	auto *process_menu = menu->addMenu(tr("Process sound"));
+	fillProcessMenu(process_menu, this, [this]() {
+		std::vector<Handle<Sound>> sounds;
+		if (auto *view = dynamic_cast<SoundView *>(currentView()); view && view->hasSound() && view->sound()->has_path())
+			sounds.push_back(view->sound());
+		return sounds;
+	});
 
 	menu->addSeparator();
 

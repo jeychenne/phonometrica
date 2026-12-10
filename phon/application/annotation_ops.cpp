@@ -731,13 +731,140 @@ concatenate_sounds(std::span<const Handle<Sound>> sources,
 	return Handle<Sound>::make(nullptr, out_path);
 }
 
-
 Handle<Sound>
 convert_sound(Sound &src,
               const String &out_path,
               Sound::Format format,
               int target_sample_rate)
 {
+	SoundProcessing processing;
+	processing.sample_rate = target_sample_rate;
+	return process_sound(src, out_path, format, processing);
+}
+
+
+bool SoundProcessing::changes_signal(int source_rate) const
+{
+	return channels != Channels::Keep || !filters.empty() || (sample_rate > 0 && sample_rate != source_rate);
+}
+
+
+namespace {
+
+// One output channel: filters before resampling (when upsampling), the resampler, filters after it (when
+// downsampling). Each stage keeps its own state, so the channels are independent.
+class ChannelChain
+{
+public:
+
+	ChannelChain(const std::vector<double> &kernel, bool filter_first, int src_rate, int out_rate)
+	{
+		if (!kernel.empty())
+		{
+			(filter_first ? m_pre : m_post) = std::make_unique<speech::FirConvolver>(kernel);
+		}
+		if (src_rate != out_rate)
+		{
+			m_ratio = double(out_rate) / double(src_rate);
+			m_resampler = std::make_unique<Resampler>(double(src_rate), double(out_rate), IO_BUFFER_FRAMES);
+			m_zeros.assign(IO_BUFFER_FRAMES, 0.0);
+		}
+	}
+
+	// Process `in` (consumed), and append the output to `out`. With `last`, flush every stage.
+	void process(std::vector<double> &in, std::vector<double> &out, bool last)
+	{
+		std::vector<double> *x = &in;
+
+		if (m_pre)
+		{
+			m_tmp1.clear();
+			m_pre->push(x->data(), intptr_t(x->size()), m_tmp1);
+			if (last) m_pre->finish(m_tmp1);
+			x = &m_tmp1;
+		}
+
+		if (m_resampler)
+		{
+			m_tmp2.clear();
+			resample(*x, m_tmp2, last);
+			x = &m_tmp2;
+		}
+
+		if (m_post)
+		{
+			m_tmp3.clear();
+			m_post->push(x->data(), intptr_t(x->size()), m_tmp3);
+			if (last) m_post->finish(m_tmp3);
+			x = &m_tmp3;
+		}
+
+		out.insert(out.end(), x->begin(), x->end());
+	}
+
+private:
+
+	void resample(std::vector<double> &in, std::vector<double> &out, bool last)
+	{
+		// r8brain takes at most IO_BUFFER_FRAMES samples per call.
+		for (size_t i = 0; i < in.size(); i += IO_BUFFER_FRAMES)
+		{
+			auto n = std::min<size_t>(IO_BUFFER_FRAMES, in.size() - i);
+			feed(in.data() + i, int(n), out);
+			m_in_count += intptr_t(n);
+		}
+
+		if (last)
+		{
+			// The resampler's output lags behind its input: feed it silence until it has produced the whole signal,
+			// then drop the excess (the same convention as the standalone resample()).
+			auto expected = intptr_t(std::ceil(double(m_in_count) * m_ratio));
+			while (m_out_count < expected)
+				feed(m_zeros.data(), IO_BUFFER_FRAMES, out);
+			auto excess = std::min<intptr_t>(m_out_count - expected, intptr_t(out.size()));
+			out.resize(out.size() - size_t(excess));
+			m_out_count -= excess;
+		}
+	}
+
+	void feed(double *in, int n, std::vector<double> &out)
+	{
+		double *result = nullptr;
+		int count = m_resampler->process(in, n, result);
+		out.insert(out.end(), result, result + count);
+		m_out_count += count;
+	}
+
+	std::unique_ptr<speech::FirConvolver> m_pre, m_post;
+	std::unique_ptr<Resampler> m_resampler;
+	double m_ratio = 1;
+	intptr_t m_in_count = 0, m_out_count = 0;
+	std::vector<double> m_tmp1, m_tmp2, m_tmp3, m_zeros;
+};
+
+String rate_tag(int rate)
+{
+	if (rate % 1000 == 0)
+		return String::format("%dk", rate / 1000);
+	if (rate % 10 == 0)
+		return String::format("%gk", double(rate) / 1000);
+	return String::format("%d", rate);
+}
+
+} // namespace
+
+
+Handle<Sound>
+process_sound(Sound &src,
+              const String &out_path,
+              Sound::Format format,
+              const SoundProcessing &processing,
+              SoundProcessingReport *report)
+{
+	if (src.has_path() && out_path == src.path()) {
+		throw error("[Argument error] Cannot write the processed sound over its source: %", out_path);
+	}
+
 	auto reader = open_reader(src.path());
 	if (!reader) {
 		throw error("[I/O error] Cannot open sound file for reading: %", src.path());
@@ -746,7 +873,7 @@ convert_sound(Sound &src,
 	int channels    = reader.channels();
 	int src_rate    = reader.samplerate();
 	int src_subtype = reader.format() & SF_FORMAT_SUBMASK;
-	int out_rate    = (target_sample_rate > 0) ? target_sample_rate : src_rate;
+	int out_rate    = (processing.sample_rate > 0) ? processing.sample_rate : src_rate;
 
 	if (channels <= 0) {
 		throw error("[I/O error] Source file reports invalid channel count (%)",
@@ -757,8 +884,23 @@ convert_sound(Sound &src,
 		            intptr_t(out_rate));
 	}
 
+	using Channels = SoundProcessing::Channels;
+	if (processing.channels == Channels::Select &&
+	    (processing.channel < 1 || processing.channel > channels)) {
+		throw error("[Argument error] Channel % does not exist: the sound has % channel(s)",
+		            intptr_t(processing.channel), intptr_t(channels));
+	}
+	const int out_channels = (processing.channels == Channels::Keep) ? channels : 1;
+
+	// Filters run at the lower of the two rates, so they are designed (and their frequencies checked) for it.
+	const bool filter_first = (out_rate >= src_rate);
+	const int filter_rate = filter_first ? src_rate : out_rate;
+	std::vector<double> kernel = speech::design_filters(
+		std::span<const speech::FilterSpec>(processing.filters.data(), processing.filters.size()), double(filter_rate));
+
 	int subtype    = pick_subtype_for_convert(format, src_subtype);
 	int out_format = static_cast<int>(format) | subtype;
+	const bool float_output = (subtype == SF_FORMAT_FLOAT || subtype == SF_FORMAT_DOUBLE);
 
 	// Verify libsndfile can actually write this combination. This catches
 	// cases where the build's libsndfile knows about a major format (so the
@@ -766,142 +908,190 @@ convert_sound(Sound &src,
 	// the chosen subtype is invalid for the major format.
 	SF_INFO check_info {};
 	check_info.format     = out_format;
-	check_info.channels   = channels;
+	check_info.channels   = out_channels;
 	check_info.samplerate = out_rate;
 	if (!sf_format_check(&check_info)) {
 		throw error("[I/O error] libsndfile cannot write this format/subtype/channels/"
 		            "sample-rate combination for \"%\" (channels=%, rate=%). The format may "
 		            "not be enabled in this libsndfile build.",
-		            out_path, intptr_t(channels), intptr_t(out_rate));
-	}
-
-	auto writer = open_writer(out_path, out_format, channels, out_rate);
-	if (!writer) {
-		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %",
-		            out_path, String(writer.strError()));
+		            out_path, intptr_t(out_channels), intptr_t(out_rate));
 	}
 
 	if (reader.seek(0, SEEK_SET) < 0) {
 		throw error("[I/O error] Failed to seek to start of source file: %", src.path());
 	}
 
-	intptr_t total_in_frames = (intptr_t) reader.frames();
-
-	if (out_rate == src_rate)
-	{
-		// Fast path: no resampling. Stream interleaved float frames straight
-		// through libsndfile, which handles sample-format conversion on its
-		// own (e.g. PCM_16 source -> PCM_24 sink).
-		std::vector<float> buf((size_t) IO_BUFFER_FRAMES * channels);
-		intptr_t frames_left = total_in_frames;
-		while (frames_left > 0)
-		{
-			auto to_read = std::min<intptr_t>(IO_BUFFER_FRAMES, frames_left);
-			auto got = reader.readf(buf.data(), to_read);
-			if (got <= 0) break;
-			writer.writef(buf.data(), got);
-			frames_left -= got;
-		}
+	auto writer = open_writer(out_path, out_format, out_channels, out_rate);
+	if (!writer) {
+		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %",
+		            out_path, String(writer.strError()));
 	}
-	else
-	{
-		// Resampling path. r8brain's CDSPResampler24 is stateful, so we keep
-		// one instance per channel (mono and stereo share the same code).
-		// Each .process() call on a given channel returns the same number of
-		// output samples as the other channels for the same input length
-		// (r8brain is deterministic given equal rate ratios), so we track a
-		// single out_frames count.
-		//
-		// The output pointer returned by process() points into r8brain's
-		// internal scratch buffer; we copy out of it before the next call.
-		std::vector<std::unique_ptr<Resampler>> resamplers;
-		resamplers.reserve((size_t) channels);
-		for (int c = 0; c < channels; ++c) {
-			resamplers.emplace_back(std::make_unique<Resampler>(
-				(double) src_rate, (double) out_rate, IO_BUFFER_FRAMES));
-		}
+	// Without this, libsndfile wraps samples beyond full scale around when it converts them to integers, which turns
+	// a slight overshoot into a loud click.
+	writer.command(SFC_SET_CLIPPING, nullptr, SF_TRUE);
 
-		std::vector<std::vector<double>> chan_in(
-			(size_t) channels,
-			std::vector<double>((size_t) IO_BUFFER_FRAMES, 0.0));
-		std::vector<double *> chan_out((size_t) channels, nullptr);
-		std::vector<double>  in_interleaved((size_t) IO_BUFFER_FRAMES * channels, 0.0);
-		std::vector<double>  out_interleaved;
+	SoundProcessingReport stats;
+	const intptr_t total_in_frames = (intptr_t) reader.frames();
 
-		// Expected output frame count, rounded up. Once the source is
-		// exhausted, we pad with zeros to drain the resampler tail (the same
-		// trick the standalone resample() helper uses).
-		intptr_t out_frames_remaining = (intptr_t) std::ceil(
-			(double) total_in_frames * (double) out_rate / (double) src_rate);
-		bool input_done = false;
-
-		while (out_frames_remaining > 0)
+	auto scan = [&](const double *y, size_t n) {
+		for (size_t i = 0; i < n; i++)
 		{
-			int feed_frames = IO_BUFFER_FRAMES;
-			if (!input_done)
+			double a = std::abs(y[i]);
+			if (a > stats.peak) stats.peak = a;
+			if (a > 1.0 && !float_output) stats.clipped_samples++;
+		}
+	};
+
+	try
+	{
+		std::vector<double> in_interleaved((size_t) IO_BUFFER_FRAMES * channels);
+		std::vector<double> out_interleaved;
+
+		if (!processing.changes_signal(src_rate))
+		{
+			// Format conversion only: stream the frames straight through libsndfile, which converts the sample format
+			// on its own (e.g. PCM_16 source -> PCM_24 sink).
+			intptr_t done = 0;
+			while (done < total_in_frames)
 			{
 				auto got = reader.readf(in_interleaved.data(), IO_BUFFER_FRAMES);
-				if (got <= 0) {
-					input_done = true;
-					std::fill(in_interleaved.begin(), in_interleaved.end(), 0.0);
-				}
-				else {
-					feed_frames = (int) got;
-					// Zero the tail of the buffer in case of a short read,
-					// so the deinterleave loop doesn't read stale samples
-					// past the end.
-					if (feed_frames < IO_BUFFER_FRAMES) {
-						std::fill(
-							in_interleaved.begin() + (size_t) feed_frames * channels,
-							in_interleaved.end(), 0.0);
-					}
-				}
+				if (got <= 0) break;
+				scan(in_interleaved.data(), size_t(got * channels));
+				writer.writef(in_interleaved.data(), got);
+				done += got;
+				if (processing.progress && !processing.progress(double(done) / double(total_in_frames)))
+					throw ProcessingCancelled();
 			}
-			// When input_done, in_interleaved is already zeroed.
-
-			// Deinterleave into per-channel buffers.
-			for (int c = 0; c < channels; ++c) {
-				auto &dst = chan_in[(size_t) c];
-				for (int f = 0; f < feed_frames; ++f) {
-					dst[(size_t) f] = in_interleaved[(size_t) f * channels + c];
-				}
-			}
-
-			// Resample each channel. n is identical across channels (see comment
-			// above on r8brain determinism).
-			intptr_t out_frames = 0;
-			for (int c = 0; c < channels; ++c) {
-				double *out_ptr = nullptr;
-				intptr_t n = resamplers[(size_t) c]->process(
-					chan_in[(size_t) c].data(), feed_frames, out_ptr);
-				chan_out[(size_t) c] = out_ptr;
-				out_frames = n;
-			}
-
-			if (out_frames > out_frames_remaining) {
-				out_frames = out_frames_remaining;
-			}
-
-			if (out_frames > 0)
-			{
-				// Re-interleave into a single buffer and write.
-				out_interleaved.resize((size_t) out_frames * channels);
-				for (int c = 0; c < channels; ++c) {
-					const double *src_ch = chan_out[(size_t) c];
-					for (intptr_t f = 0; f < out_frames; ++f) {
-						out_interleaved[(size_t) f * channels + c] = src_ch[f];
-					}
-				}
-				writer.writef(out_interleaved.data(), out_frames);
-			}
-
-			out_frames_remaining -= out_frames;
 		}
+		else
+		{
+			std::vector<std::unique_ptr<ChannelChain>> chains;
+			for (int c = 0; c < out_channels; ++c)
+				chains.push_back(std::make_unique<ChannelChain>(kernel, filter_first, src_rate, out_rate));
+
+			std::vector<std::vector<double>> chan_in((size_t) out_channels), chan_out((size_t) out_channels);
+			intptr_t done = 0;
+			bool last = false;
+
+			while (!last)
+			{
+				auto got = reader.readf(in_interleaved.data(), IO_BUFFER_FRAMES);
+				if (got < 0) got = 0;
+				done += got;
+				last = (got == 0 || done >= total_in_frames);
+
+				// Mix or pick the channels.
+				for (int c = 0; c < out_channels; ++c)
+					chan_in[(size_t) c].resize((size_t) got);
+
+				for (intptr_t f = 0; f < got; ++f)
+				{
+					const double *frame = in_interleaved.data() + f * channels;
+					switch (processing.channels)
+					{
+						case Channels::Keep:
+							for (int c = 0; c < channels; ++c)
+								chan_in[(size_t) c][(size_t) f] = frame[c];
+							break;
+						case Channels::Average:
+						{
+							double sum = 0;
+							for (int c = 0; c < channels; ++c) sum += frame[c];
+							chan_in[0][(size_t) f] = sum / channels;
+							break;
+						}
+						case Channels::Select:
+							chan_in[0][(size_t) f] = frame[processing.channel - 1];
+							break;
+					}
+				}
+
+				size_t out_frames = SIZE_MAX;
+				for (int c = 0; c < out_channels; ++c)
+				{
+					chan_out[(size_t) c].clear();
+					chains[(size_t) c]->process(chan_in[(size_t) c], chan_out[(size_t) c], last);
+					out_frames = std::min(out_frames, chan_out[(size_t) c].size());
+				}
+
+				// Every channel goes through identical stages with the same number of samples, so they produce the same
+				// number of samples.
+				if (out_frames > 0)
+				{
+					out_interleaved.resize(out_frames * (size_t) out_channels);
+					for (int c = 0; c < out_channels; ++c)
+					{
+						const double *y = chan_out[(size_t) c].data();
+						for (size_t f = 0; f < out_frames; ++f)
+							out_interleaved[f * (size_t) out_channels + (size_t) c] = y[f];
+					}
+					scan(out_interleaved.data(), out_interleaved.size());
+					writer.writef(out_interleaved.data(), (sf_count_t) out_frames);
+				}
+
+				if (processing.progress && !processing.progress(std::min(1.0, double(done) / double(total_in_frames))))
+					throw ProcessingCancelled();
+			}
+		}
+	}
+	catch (...)
+	{
+		writer = SndfileHandle();
+		filesystem::remove_file(out_path);
+		throw;
 	}
 
 	writer = SndfileHandle();  // flush via RAII
 
+	if (report) *report = stats;
+
 	return Handle<Sound>::make(nullptr, out_path);
+}
+
+
+String processing_suffix(const SoundProcessing &processing, int source_rate)
+{
+	String suffix;
+	auto add = [&](const String &part) {
+		if (!suffix.empty()) suffix.append("_");
+		suffix.append(part);
+	};
+
+	if (processing.sample_rate > 0 && processing.sample_rate != source_rate)
+		add(rate_tag(processing.sample_rate));
+
+	switch (processing.channels)
+	{
+		case SoundProcessing::Channels::Keep:
+			break;
+		case SoundProcessing::Channels::Average:
+			add("mono");
+			break;
+		case SoundProcessing::Channels::Select:
+			add(String::format("ch%d", processing.channel));
+			break;
+	}
+
+	for (auto &f : processing.filters)
+	{
+		switch (f.type)
+		{
+			case speech::FilterType::LowPass:
+				add(String::format("lp%g", f.f1));
+				break;
+			case speech::FilterType::HighPass:
+				add(String::format("hp%g", f.f1));
+				break;
+			case speech::FilterType::BandPass:
+				add(String::format("bp%g-%g", f.f1, f.f2));
+				break;
+			case speech::FilterType::BandStop:
+				add(String::format("bs%g-%g", f.f1, f.f2));
+				break;
+		}
+	}
+
+	return suffix;
 }
 
 

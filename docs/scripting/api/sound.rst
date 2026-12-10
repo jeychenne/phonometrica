@@ -120,6 +120,66 @@ Examples::
 
 ------------
 
+.. function:: resample(sound as Sound, path as String, sample_rate as Number)
+
+Writes ``sound`` to ``path`` at another sample rate (in Hz) and returns the new ``Sound``. The format follows the
+extension of ``path``. Unlike ``convert``, it returns the new sound, and the channels are kept. The resampler (r8brain)
+does not delay the signal: the new sound has the same duration as the source.
+
+------------
+
+.. function:: convert_to_mono(sound as Sound, path as String)
+
+Writes the average of the channels of ``sound`` to ``path`` and returns the new, mono, ``Sound``.
+
+------------
+
+.. function:: extract_channel(sound as Sound, path as String, channel as Integer)
+
+Writes channel ``channel`` (from 1) of ``sound`` to ``path`` and returns the new, mono, ``Sound``. It is an error if
+the channel does not exist.
+
+------------
+
+.. function:: low_pass_filter(sound as Sound, path as String, cutoff as Number [, options as Table])
+.. function:: high_pass_filter(sound as Sound, path as String, cutoff as Number [, options as Table])
+.. function:: band_pass_filter(sound as Sound, path as String, f1 as Number, f2 as Number [, options as Table])
+.. function:: band_stop_filter(sound as Sound, path as String, f1 as Number, f2 as Number [, options as Table])
+
+Filters ``sound`` and writes the result to ``path`` (in the format given by its extension), and returns the new
+``Sound``. A low-pass filter keeps the frequencies below ``cutoff`` and a high-pass filter those above it; a band-pass
+filter keeps the frequencies between ``f1`` and ``f2`` and a band-stop filter removes them. Frequencies are in Hz and
+must lie between 0 and the Nyquist frequency (half the sample rate).
+
+The filters are linear-phase FIR filters (Kaiser window method) whose delay is compensated: the filtered sound is
+aligned with the source and has the same duration (see :ref:`process-sound`). A cutoff frequency is the middle of the
+transition band, where the gain is -6 dB. ``options`` (or named arguments) may contain:
+
+- ``transition``: the width of the transition band(s), in Hz. By default 100 Hz, or less if that does not fit (e.g.
+  50 Hz for a high-pass filter at 50 Hz). Narrower bands give sharper, longer filters.
+- ``attenuation``: the minimum attenuation of the stopband(s), in dB (default: 80, between 20 and 150).
+
+Samples beyond full scale after filtering are clipped (unless the output is a floating-point WAV file).
+
+Examples::
+
+   var s = get_current_sound()
+
+   # Remove rumble below 60 Hz.
+   var clean = high_pass_filter(s, "/tmp/clean.wav", 60)
+
+   # Keep the telephone band, with sharper edges.
+   var phone = band_pass_filter(s, "/tmp/phone.wav", 300, 3400, transition = 50)
+
+   # Remove 50 Hz mains hum.
+   var no_hum = band_stop_filter(s, "/tmp/no_hum.wav", 48, 52, {"transition": 2})
+
+   # Prepare a recording for forced alignment: 16 kHz, mono.
+   var mono = convert_to_mono(s, "/tmp/mono.wav")
+   var ready = resample(mono, "/tmp/mono_16k.wav", 16000)
+
+------------
+
 
 Acoustic measurement
 --------------------
