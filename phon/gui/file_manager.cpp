@@ -40,6 +40,7 @@
 #include <phon/gui/extract_layers_dialog.hpp>
 #include <phon/gui/extract_slice_dialog.hpp>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/anonymize_dialog.hpp>
 #include <phon/gui/merge_annotations_dialog.hpp>
 #include <phon/gui/concatenate_annotations_dialog.hpp>
 #include <phon/gui/concatenate_sounds_dialog.hpp>
@@ -1491,6 +1492,33 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 
 				refresh();
 			});
+
+			// "Anonymize..." — every selected annotation bound to a sound (or the one clicked): copies of the sound
+			// and annotation in which labelled intervals are hidden.
+			std::vector<Handle<Annotation>> targets;
+			bool clicked_selected = false;
+			for (auto &pi : m_tree->selectionModel()->selectedIndexes())
+			{
+				auto *a = dynamic_cast<Annotation *>(m_model->elementFromIndex(toSource(pi)));
+				if (!a || !a->has_path()) continue;
+				if (std::none_of(targets.begin(), targets.end(), [a](auto &t) { return t.get() == a; }))
+					targets.emplace_back(a);
+				if (a == annot) clicked_selected = true;
+			}
+			if (!clicked_selected)
+				targets = { Handle<Annotation>(annot) };
+			bool any_sound = std::any_of(targets.begin(), targets.end(), [](auto &t) { return t->has_sound(); });
+
+			auto *anonymize = menu.addAction(targets.size() > 1 ? tr("Anonymize %1 annotations...").arg(targets.size())
+			                                                    : tr("Anonymize..."), [this, targets]() {
+				anonymizeAnnotations(this, targets);
+				refresh();
+			});
+			if (!any_sound)
+			{
+				anonymize->setEnabled(false);
+				anonymize->setToolTip(tr("Not available: the annotation is not bound to a sound"));
+			}
 			menu.addSeparator();
 		}
 	}

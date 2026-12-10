@@ -162,6 +162,20 @@ Release notes
   ``high_pass_filter``, ``band_pass_filter`` and ``band_stop_filter``.
 - Converting a sound no longer turns samples beyond full scale into loud clicks: they are clipped, and the dialog
   reports how many were.
+- New **Change amplitude...** command in the Process sound submenu: change the level by a number of decibels, or scale
+  the peak (dB relative to full scale) or the average intensity (in dB, as Praat's ``Scale intensity...``), e.g. to
+  give stimuli the same loudness. New script functions ``change_level``, ``scale_peak`` and ``scale_intensity``.
+
+**Anonymization**
+
+- New **Anonymize...** command, in the "…" menu of sound and annotation views, in the ``Speech`` menu and in the context
+  menu of annotations in the project tree: it hides parts of a recording, such as names, by writing a copy of the sound
+  (named with ``_anon``) in which they are replaced by silence, a tone ("beep"), a formula of time and of the original
+  signal, or the low-pass filtered signal (muffled speech, which keeps the melody and rhythm), with short fades to
+  avoid clicks. The parts are the selection, or the intervals of a layer whose label matches (any label, a given text,
+  a substring or a regular expression), which also works on a batch of annotations. A copy of the annotation bound to
+  the new sound is written too, in which the labels of the anonymized parts can be replaced. See :ref:`anonymize`.
+- Formulas (the **Transform** dialog of datasets and the anonymization formulas) now have ``sin``, ``cos`` and ``tan``.
 
 **Playback speed**
 

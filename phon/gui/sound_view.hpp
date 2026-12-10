@@ -77,6 +77,9 @@ public:
 	// they span, and the commands that need the sound (playback, plots, measurements, figures) are disabled.
 	bool hasSound() const { return bool(m_sound); }
 
+	// Open the Anonymize dialog for this sound, with the selection and (in an annotation view) the focused layer.
+	void anonymize() { onAnonymize(); }
+
 	// One-line description of the sound, e.g. "maison_01.wav · 16 kHz · mono · 12.40 s".
 	QString soundSummary() const;
 
@@ -166,6 +169,9 @@ protected:
 	// The annotation shown with the sound, if any.
 	virtual Handle<Annotation> figureAnnotation() const;
 
+	// The focused layer of the annotation (0-based), or -1 (offered first by Anonymize).
+	virtual intptr_t currentLayerIndex() const { return -1; }
+
 	// Subclass hook: AnnotationView creates an anchor on the focused layer.
 	// Called when the user Ctrl+Clicks on a sound widget.
 	virtual void onAnchorRequested(double /*time*/) {}
@@ -191,6 +197,7 @@ private slots:
 	void onToggleGlottalPulses(bool checked);
 	void onVoiceReport();
 	void onExportFigure();
+	void onAnonymize();
 	void onSelectWindow();
 
 	// Move the cursor (point selection) to the nearest zero crossing, or both edges of a span selection to theirs.

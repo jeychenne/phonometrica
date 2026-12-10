@@ -443,11 +443,11 @@ Sound file operations
 ---------------------
 
 Phonometrica lets you transform sound files as files: pulling out a time range, concatenating
-several sounds end-to-end, and processing them (resampling, conversion to mono, filtering, conversion
-to another format). These operations produce a **new** sound file on disk and add it to the current
+several sounds end-to-end, and processing them (resampling, conversion to mono, filtering, change of
+amplitude, conversion to another format). These operations produce a **new** sound file on disk and add it to the current
 project; the source is never modified. They are accessible from the context menu in the file manager,
 and processing is also available from ``Speech > Process sound`` and from the "…" menu of sound and
-annotation views.
+annotation views. To hide parts of a recording, such as names, see :ref:`anonymize`.
 
 Extract slice
 ~~~~~~~~~~~~~
@@ -476,12 +476,12 @@ container format. Data is streamed frame by frame so the cost is linear in the t
 
 .. _process-sound:
 
-Processing sounds: resampling, mono, filters
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Processing sounds: resampling, mono, filters, amplitude
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Resampling, conversion to mono, filtering and format conversion share one dialog, **Process sound**. It is opened by
-the commands of a **Process sound** submenu (**Resample...**, **Convert to mono...**, **Filter...**,
-**Convert format...**); each command ticks the matching section of the dialog, and you can tick the others to do
+Resampling, conversion to mono, filtering, change of amplitude and format conversion share one dialog,
+**Process sound**. It is opened by the commands of a **Process sound** submenu (**Resample...**,
+**Convert to mono...**, **Filter...**, **Change amplitude...**, **Convert format...**); each command ticks the matching section of the dialog, and you can tick the others to do
 several things at once (e.g. resample to 16 kHz, convert to mono and filter in one go). The submenu is in three places:
 
 - ``Speech > Process sound`` processes the sound of the current view, or lets you choose a sound of the project;
@@ -489,13 +489,13 @@ several things at once (e.g. resample to 16 kHz, convert to mono and filter in o
 - right-clicking a sound in the file manager processes that sound. If you select several sounds, they are all
   processed with the same settings, and you choose the folder in which the new files are written.
 
-The command palette (``Ctrl+K``) finds them too: type "filter", "mono" or "resample".
+The command palette (``Ctrl+K``) finds them too: type "filter", "mono", "amplitude" or "resample".
 
 The new files are named after their source and the processing, e.g. ``speaker_16k_mono_bp80-8000.wav`` (16 kHz,
 mono, band-pass 80–8000 Hz), and are added to the project in the folder of their source. The bit depth of the source is
 kept when the output format allows it.
 
-The dialog has three sections:
+The dialog has four sections, applied in this order:
 
 **Channels**
    Mixes all the channels into one (their average), or keeps only one of them. This section is disabled when the sound
@@ -521,6 +521,21 @@ The dialog has three sections:
    Lowering the sample rate removes everything above the new Nyquist frequency (half the sample rate) first, so that
    nothing is aliased.
 
+**Amplitude**
+   Makes the sound louder or softer, in one of three ways:
+
+   - **Change the level by** a number of decibels: +6 dB doubles the amplitude, -6 dB halves it.
+   - **Scale the peak to** a level in dB relative to full scale (dB FS): the highest sample of the result reaches it.
+     -1 dB FS (an amplitude of 0.89) leaves a little headroom; this is Praat's ``Scale peak...``.
+   - **Scale the intensity to** a level in dB, as Praat's ``Scale intensity...`` does: the average intensity of the
+     result, computed from the mean of the squared samples of all the channels with the samples taken to be in
+     pascals (relative to 2·10⁻⁵ Pa), is set to that value. This gives several sounds the same loudness, e.g. 70 dB
+     for perception experiments.
+
+   The level is measured on the result of the other steps (after mixing, filtering and resampling), which takes a
+   second pass over the sound. Raising the level can push peaks beyond full scale: see below. The files are named
+   e.g. ``speaker_+6dB.wav``, ``speaker_peak-1dB.wav`` or ``speaker_int70dB.wav``.
+
 The processed sound covers exactly the same time span as the source, with the same number of samples (or the
 corresponding number at the new sample rate): the filters and the resampler do not delay the signal, so annotations of
 the source remain aligned with the processed sound and can be bound to it.
@@ -530,7 +545,7 @@ goes down. Their frequencies must therefore lie below the Nyquist frequency of t
 you when they do not.
 
 Filtering can make some peaks higher than they were in the source (removing a strong low-frequency component, for
-instance, or the ringing of a sharp filter). If the result goes beyond full scale, the samples are clipped and
+instance, or the ringing of a sharp filter), and so can raising the level. If the result goes beyond full scale, the samples are clipped and
 Phonometrica tells you how many were affected. When the source is a 32-bit floating-point WAV file and the output is
 WAV, the output keeps these samples instead.
 

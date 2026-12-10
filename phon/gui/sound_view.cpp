@@ -67,6 +67,7 @@
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/signal_figure_dialog.hpp>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/anonymize_dialog.hpp>
 
 // Filled glyphs: they sit on the round accent Play button.
 static constexpr const char *PLAY_ICON = ":/icons/play-filled.svg";
@@ -829,6 +830,12 @@ void SoundView::createToolBar()
 	}, (m_sound && m_sound->is_mono()) ? tr("Not available: the sound is already mono") : QString());
 	m_sound_actions << process_menu->menuAction() << process_menu->actions();
 
+	auto *anonymize_action = more_menu->addAction(Theme::icon(QStringLiteral(":/icons/eye-off.svg")), tr("Anonymize..."));
+	anonymize_action->setToolTip(tr("Write a copy of the sound (and annotation) in which the selection, or the "
+	                                "intervals with a given label, are silenced, bleeped or muffled"));
+	connect(anonymize_action, &QAction::triggered, this, &SoundView::onAnonymize);
+	m_sound_actions << anonymize_action;
+
 	auto *figure_action = more_menu->addAction(Theme::icon(":/icons/image.svg"), tr("Export figure..."));
 	figure_action->setToolTip(tr("Make a publication figure of the signal (and annotation): PDF, SVG, PNG or TIFF "
 	                             "(Ctrl+Shift+E)"));
@@ -1242,6 +1249,17 @@ void SoundView::fillFigureSpec(SignalFigureSpec &spec) const
 Handle<Annotation> SoundView::figureAnnotation() const
 {
 	return Handle<Annotation>();
+}
+
+void SoundView::onAnonymize()
+{
+	TimeSpan selection;
+	if (m_model->hasSpanSelection())
+	{
+		selection.start = m_model->selectionStart();
+		selection.end = m_model->selectionEnd();
+	}
+	anonymizeFromView(this, m_sound, figureAnnotation(), selection, currentLayerIndex());
 }
 
 void SoundView::onExportFigure()

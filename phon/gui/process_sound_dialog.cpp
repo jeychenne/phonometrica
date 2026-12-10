@@ -129,6 +129,8 @@ struct LastSettings
 	double attenuation = 80;
 	int rate = 16000;
 	int format = int(Sound::Format::WAV);
+	int gain_mode = int(GainSpec::Mode::Decibels);
+	double gain_db = 6, peak_db = -1, intensity = 70;
 };
 
 LastSettings last_settings;
@@ -286,6 +288,7 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	buildChannelSection(layout);
 	buildFilterSection(layout);
 	buildRateSection(layout);
+	buildGainSection(layout);
 	buildOutputSection(layout);
 
 	m_summary = new QLabel(this);
@@ -322,14 +325,17 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	m_plot->setVisible(op == Operation::Filter);
 	m_filter_info->setVisible(op == Operation::Filter);
 	m_rate_group->setChecked(op == Operation::Resample);
+	m_gain_group->setChecked(op == Operation::Amplitude);
 
 	onSoundsChanged();
 	onFilterTypeChanged();
+	onGainModeChanged();
 
 	switch (op)
 	{
 		case Operation::Filter:   m_f1_spin->setFocus(); break;
 		case Operation::Resample: m_rate_combo->setFocus(); break;
+		case Operation::Amplitude: m_gain_spin->setFocus(); break;
 		default: break;
 	}
 }
@@ -507,6 +513,96 @@ void ProcessSoundDialog::buildRateSection(QVBoxLayout *layout)
 	layout->addWidget(m_rate_group);
 }
 
+void ProcessSoundDialog::buildGainSection(QVBoxLayout *layout)
+{
+	m_gain_group = new QGroupBox(tr("Amplitude"), this);
+	m_gain_group->setCheckable(true);
+	m_gain_group->setObjectName(QStringLiteral("gain"));
+	auto *box = new QVBoxLayout(m_gain_group);
+	auto *row = new QHBoxLayout;
+
+	m_gain_mode = new QComboBox(m_gain_group);
+	m_gain_mode->setObjectName(QStringLiteral("gainMode"));
+	m_gain_mode->addItem(tr("Change the level by"), int(GainSpec::Mode::Decibels));
+	m_gain_mode->addItem(tr("Scale the peak to"), int(GainSpec::Mode::Peak));
+	m_gain_mode->addItem(tr("Scale the intensity to"), int(GainSpec::Mode::Intensity));
+	m_gain_mode->setCurrentIndex(std::max(0, m_gain_mode->findData(last_settings.gain_mode)));
+	row->addWidget(m_gain_mode);
+
+	m_gain_spin = new QDoubleSpinBox(m_gain_group);
+	m_gain_spin->setObjectName(QStringLiteral("gainValue"));
+	m_gain_spin->setDecimals(1);
+	m_gain_spin->setSingleStep(1);
+	m_gain_spin->setKeyboardTracking(false);
+	row->addWidget(m_gain_spin);
+	row->addStretch();
+	box->addLayout(row);
+
+	m_gain_info = new QLabel(m_gain_group);
+	m_gain_info->setObjectName(QStringLiteral("gainInfo"));
+	m_gain_info->setWordWrap(true);
+	m_gain_info->setForegroundRole(QPalette::PlaceholderText);
+	box->addWidget(m_gain_info);
+
+	connect(m_gain_group, &QGroupBox::toggled, this, [this](bool) { refresh(); });
+	connect(m_gain_mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+		onGainModeChanged();
+	});
+	connect(m_gain_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+		// Each mode remembers its own value.
+		switch (GainSpec::Mode(m_gain_mode->currentData().toInt()))
+		{
+			case GainSpec::Mode::Decibels:  last_settings.gain_db = value; break;
+			case GainSpec::Mode::Peak:      last_settings.peak_db = value; break;
+			case GainSpec::Mode::Intensity: last_settings.intensity = value; break;
+			default: break;
+		}
+		refresh();
+	});
+
+	layout->addWidget(m_gain_group);
+}
+
+void ProcessSoundDialog::onGainModeChanged()
+{
+	QSignalBlocker block(m_gain_spin);
+	switch (GainSpec::Mode(m_gain_mode->currentData().toInt()))
+	{
+		case GainSpec::Mode::Peak:
+			m_gain_spin->setRange(-60, 0);
+			m_gain_spin->setSuffix(tr(" dB FS"));
+			m_gain_spin->setValue(last_settings.peak_db);
+			m_gain_info->setText(tr("The highest sample of the result reaches this level (0 dB FS is full scale; "
+			                        "-1 dB leaves a little headroom)."));
+			break;
+		case GainSpec::Mode::Intensity:
+			m_gain_spin->setRange(0, 120);
+			m_gain_spin->setSuffix(tr(" dB"));
+			m_gain_spin->setValue(last_settings.intensity);
+			m_gain_info->setText(tr("Average intensity, as Praat measures it (the samples taken as pascals, relative "
+			                        "to 2·10⁻⁵ Pa). Use it to give several sounds the same loudness; high targets may "
+			                        "clip."));
+			break;
+		default:
+			m_gain_spin->setRange(-60, 60);
+			m_gain_spin->setSuffix(tr(" dB"));
+			m_gain_spin->setValue(last_settings.gain_db);
+			m_gain_info->setText(tr("+6 dB doubles the amplitude, -6 dB halves it."));
+			break;
+	}
+	refresh();
+}
+
+GainSpec ProcessSoundDialog::gainSpec() const
+{
+	GainSpec gain;
+	gain.mode = GainSpec::Mode(m_gain_mode->currentData().toInt());
+	gain.value = m_gain_spin->value();
+	if (gain.mode == GainSpec::Mode::Peak)
+		gain.value = std::pow(10.0, gain.value / 20);
+	return gain;
+}
+
 void ProcessSoundDialog::buildOutputSection(QVBoxLayout *layout)
 {
 	auto *group = new QGroupBox(tr("Output"), this);
@@ -620,6 +716,8 @@ SoundProcessing ProcessSoundDialog::processing() const
 		int rate = m_rate_combo->currentText().toInt(&ok);
 		p.sample_rate = ok ? rate : 0;
 	}
+	if (m_gain_group->isChecked())
+		p.gain = gainSpec();
 	return p;
 }
 
@@ -796,6 +894,20 @@ void ProcessSoundDialog::refresh()
 		for (auto &spec : p.filters) steps << QString::fromStdString(speech::describe_filter(spec));
 		int rate = targetRate(*first);
 		if (rate != first->sample_rate()) steps << tr("resample");
+		switch (p.gain.mode)
+		{
+			case GainSpec::Mode::Decibels:
+				steps << tr("change the level by %1 dB").arg(QString::asprintf("%+g", p.gain.value));
+				break;
+			case GainSpec::Mode::Peak:
+				steps << tr("scale the peak to %1 dB FS").arg(m_gain_spin->value(), 0, 'g', 4);
+				break;
+			case GainSpec::Mode::Intensity:
+				steps << tr("scale the intensity to %1 dB").arg(p.gain.value, 0, 'g', 4);
+				break;
+			default:
+				break;
+		}
 		QString what = steps.isEmpty() ? tr("format conversion only") : steps.join(QStringLiteral(", "));
 		auto summary = tr("%1 %2 → %3 %4 (%5)").arg(rateText(first->sample_rate()), channelText(first->nchannel()),
 		                                           rateText(rate), channelText(nc), what);
@@ -864,6 +976,7 @@ void ProcessSoundDialog::rememberSettings() const
 	int rate = m_rate_combo->currentText().toInt(&ok);
 	if (ok) last_settings.rate = rate;
 	last_settings.format = m_format_combo->currentData().toInt();
+	last_settings.gain_mode = m_gain_mode->currentData().toInt();
 }
 
 
@@ -888,6 +1001,9 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
 	                 QObject::tr("Write a copy of the sound with the channels averaged, or only one of them"), Op::Mono);
 	add(QObject::tr("Filter..."),
 	    QObject::tr("Write a filtered copy of the sound: low-pass, high-pass, band-pass or band-stop"), Op::Filter);
+	add(QObject::tr("Change amplitude..."),
+	    QObject::tr("Write a copy of the sound louder or softer: by a number of decibels, or scaled to a peak or an "
+	                "intensity"), Op::Amplitude);
 	menu->addSeparator();
 	add(QObject::tr("Convert format..."), QObject::tr("Write a copy of the sound in another file format"), Op::Convert);
 
@@ -896,6 +1012,93 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
 		mono->setEnabled(false);
 		mono->setToolTip(mono_reason);
 	}
+}
+
+
+bool runInBackground(QWidget *parent, const QString &title, size_t count, std::function<QString(size_t)> label,
+                     std::function<void(size_t, const std::function<bool(double)> &)> work)
+{
+	if (count == 0)
+		return true;
+
+	// The work runs on a thread of its own; this thread shows the progress and lets the user cancel. The progress
+	// dialog is application-modal, so the project cannot change in the meantime.
+	std::atomic<double> fraction { 0 };
+	std::atomic<size_t> current { 0 };
+	std::atomic<bool> cancel { false }, done { false };
+	bool cancelled = false;
+
+	std::thread worker([&]() {
+		for (size_t i = 0; i < count && !cancel; i++)
+		{
+			current = i;
+			auto progress = [&, i](double f) {
+				fraction = (double(i) + f) / double(count);
+				return !cancel.load();
+			};
+			try
+			{
+				work(i, progress);
+			}
+			catch (ProcessingCancelled &)
+			{
+				break;
+			}
+			catch (...)
+			{
+				// `work` reports its own errors: nothing may escape the thread.
+			}
+		}
+		done = true;
+	});
+
+	QProgressDialog progress(QObject::tr("Processing..."), QObject::tr("Cancel"), 0, 1000, parent);
+	progress.setWindowTitle(title);
+	progress.setWindowModality(Qt::ApplicationModal);
+	progress.setMinimumWidth(420);
+	progress.setAutoClose(false);
+	progress.setAutoReset(false);
+	QObject::connect(&progress, &QProgressDialog::canceled, [&]() {
+		cancel = true;
+		cancelled = true;
+	});
+
+	QEventLoop loop;
+	QTimer timer;
+	timer.setInterval(50);
+	QObject::connect(&timer, &QTimer::timeout, [&]() {
+		if (done)
+		{
+			loop.quit();
+			return;
+		}
+		// A modal progress dialog processes events in setValue(), user input included: leave it alone until shown.
+		if (!progress.isVisible())
+			return;
+		size_t i = current;
+		progress.setLabelText(count == 1
+			? QObject::tr("Processing %1...").arg(label(0))
+			: QObject::tr("Processing %1 (%2 of %3)...").arg(label(i)).arg(i + 1).arg(count));
+		progress.setValue(int(fraction * 1000));
+	});
+	timer.start();
+
+	// Short jobs finish before the progress dialog would be worth showing: wait a moment without letting the user
+	// act, then show it.
+	QApplication::setOverrideCursor(Qt::WaitCursor);
+	QTimer::singleShot(400, &loop, &QEventLoop::quit);
+	loop.exec(QEventLoop::ExcludeUserInputEvents);
+	QApplication::restoreOverrideCursor();
+	if (!done)
+	{
+		progress.show();
+		loop.exec();
+	}
+	timer.stop();
+	worker.join();
+	progress.close();
+
+	return !cancelled;
 }
 
 
@@ -930,84 +1133,24 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 	const auto processing = dlg.processing();
 	const auto format = dlg.outputFormat();
 
-	// The work runs on a thread of its own; this thread shows the progress and lets the user cancel. Only the
-	// source's path is read from the Sound objects, and the progress dialog is application-modal, so the project
-	// cannot change in the meantime.
-	std::atomic<double> fraction { 0 };
-	std::atomic<int> current { 0 };
-	std::atomic<bool> cancel { false }, done { false };
-	bool cancelled = false;
-
-	std::thread worker([&]() {
-		for (size_t i = 0; i < jobs.size() && !cancel; i++)
-		{
-			current = int(i);
+	bool cancelled = !runInBackground(parent, QObject::tr("Process sound"), jobs.size(),
+		[&](size_t i) { return soundName(*jobs[i].source); },
+		[&](size_t i, const std::function<bool(double)> &progress) {
 			auto p = processing;
-			p.progress = [&, i](double f) {
-				fraction = (double(i) + f) / double(jobs.size());
-				return !cancel.load();
-			};
+			p.progress = progress;
 			try
 			{
 				jobs[i].result = process_sound(*jobs[i].source, jobs[i].out_path, format, p, &jobs[i].report);
 			}
 			catch (ProcessingCancelled &)
 			{
-				break;
+				throw;
 			}
 			catch (std::exception &e)
 			{
 				jobs[i].error = QString::fromUtf8(e.what());
 			}
-		}
-		done = true;
-	});
-
-	QProgressDialog progress(QObject::tr("Processing..."), QObject::tr("Cancel"), 0, 1000, parent);
-	progress.setWindowTitle(QObject::tr("Process sound"));
-	progress.setWindowModality(Qt::ApplicationModal);
-	progress.setMinimumWidth(420);
-	progress.setAutoClose(false);
-	progress.setAutoReset(false);
-	QObject::connect(&progress, &QProgressDialog::canceled, [&]() {
-		cancel = true;
-		cancelled = true;
-	});
-
-	QEventLoop loop;
-	QTimer timer;
-	timer.setInterval(50);
-	QObject::connect(&timer, &QTimer::timeout, [&]() {
-		if (done)
-		{
-			loop.quit();
-			return;
-		}
-		// A modal progress dialog processes events in setValue(), user input included: leave it alone until shown.
-		if (!progress.isVisible())
-			return;
-		int i = current;
-		progress.setLabelText(jobs.size() == 1
-			? QObject::tr("Processing %1...").arg(soundName(*jobs[0].source))
-			: QObject::tr("Processing %1 (%2 of %3)...").arg(soundName(*jobs[size_t(i)].source)).arg(i + 1).arg(jobs.size()));
-		progress.setValue(int(fraction * 1000));
-	});
-	timer.start();
-
-	// Short jobs finish before the progress dialog would be worth showing: wait a moment without letting the user
-	// act, then show it.
-	QApplication::setOverrideCursor(Qt::WaitCursor);
-	QTimer::singleShot(400, &loop, &QEventLoop::quit);
-	loop.exec(QEventLoop::ExcludeUserInputEvents);
-	QApplication::restoreOverrideCursor();
-	if (!done)
-	{
-		progress.show();
-		loop.exec();
-	}
-	timer.stop();
-	worker.join();
-	progress.close();
+		});
 
 	// Add the new files to the project, next to their source.
 	int count = 0;
@@ -1047,9 +1190,9 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 	if (!clipped.isEmpty())
 	{
 		QMessageBox::warning(parent, QObject::tr("Process sound"),
-			QObject::tr("The processed signal went beyond full scale and was clipped:\n\n%1\n\nFiltering can make "
-			            "peaks higher than in the source. Lower the level of the source if the clipping is "
-			            "audible.").arg(clipped.join(QStringLiteral("\n"))));
+			QObject::tr("The processed signal went beyond full scale and was clipped:\n\n%1\n\nFiltering or raising "
+			            "the level can make peaks higher than in the source. Choose a lower level (Change amplitude) "
+			            "if the clipping is audible.").arg(clipped.join(QStringLiteral("\n"))));
 	}
 	if (cancelled && count < int(jobs.size()) && errors.isEmpty() && count > 0)
 	{

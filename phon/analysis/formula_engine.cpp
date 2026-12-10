@@ -39,6 +39,7 @@ namespace phonometrica {
 static constexpr double PI = 3.14159265358979323846;
 static constexpr double E  = 2.71828182845904523536;
 static constexpr double NAN_VAL = std::numeric_limits<double>::quiet_NaN();
+static constexpr double ZERO = 0.0;
 
 // ── Lexer ──────────────────────────────────────────────────
 
@@ -192,7 +193,20 @@ FormulaEngine::NodePtr FormulaEngine::pPrimary(Lex &L)
 		// Not followed by '(' → variable or constant.
 		if (L.tok != Tok::LPar)
 		{
-			if (name == "x")
+			if (L.vars)
+			{
+				for (size_t i = 0; i < L.vars->size(); i++)
+				{
+					if ((*L.vars)[i] == name)
+					{
+						auto n = std::make_unique<Node>();
+						n->kind = Node::Kind::Var;
+						n->var = int(i);
+						return n;
+					}
+				}
+			}
+			else if (name == "x")
 			{
 				auto n = std::make_unique<Node>();
 				n->kind = Node::Kind::Var;
@@ -291,12 +305,15 @@ FormulaEngine::Func FormulaEngine::lookupFunc(const std::string &name)
 	if (name == "mel")   return Func::Mel;
 	if (name == "st")    return Func::St;
 	if (name == "pow")   return Func::Pow;
+	if (name == "sin")   return Func::Sin;
+	if (name == "cos")   return Func::Cos;
+	if (name == "tan")   return Func::Tan;
 	throw std::runtime_error("unknown function: '" + name + "'");
 }
 
 // ── Evaluator ──────────────────────────────────────────────
 
-double FormulaEngine::eval(const Node *n, double x)
+double FormulaEngine::eval(const Node *n, const double *x)
 {
 	switch (n->kind)
 	{
@@ -304,7 +321,7 @@ double FormulaEngine::eval(const Node *n, double x)
 		return n->num;
 
 	case Node::Kind::Var:
-		return x;
+		return x[n->var];
 
 	case Node::Kind::Neg:
 		return -eval(n->left.get(), x);
@@ -347,6 +364,9 @@ double FormulaEngine::eval(const Node *n, double x)
 		// Semitones: st(x) = 12·log₂(x/100), st(x, ref) = 12·log₂(x/ref)
 		case Func::St:    return (a > 0 && b > 0) ? 12.0 * std::log2(a / b) : NAN_VAL;
 		case Func::Pow:   return std::pow(a, b);
+		case Func::Sin:   return std::sin(a);
+		case Func::Cos:   return std::cos(a);
+		case Func::Tan:   return std::tan(a);
 		default:          return NAN_VAL;
 		}
 	}
@@ -388,6 +408,7 @@ bool FormulaEngine::invertible(const Node *n)
 		switch (n->func)
 		{
 		case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
+		case Func::Sin: case Func::Cos: case Func::Tan:
 			return false;
 		case Func::St:
 			return l == 1 && invertible(n->left.get());
@@ -414,7 +435,7 @@ double FormulaEngine::invert(const Node *n, double y)
 	{
 		const bool var_left = count_vars(n->left.get()) == 1;
 		const Node *v = var_left ? n->left.get() : n->right.get();
-		const double c = eval(var_left ? n->right.get() : n->left.get(), 0.0);
+		const double c = eval(var_left ? n->right.get() : n->left.get(), &ZERO);
 		double target = NAN_VAL;
 		switch (n->op)
 		{
@@ -433,7 +454,7 @@ double FormulaEngine::invert(const Node *n, double y)
 	case Node::Kind::Call:
 	{
 		const bool var_left = count_vars(n->left.get()) == 1;
-		const double b = (n->right && var_left) ? eval(n->right.get(), 0.0) : 0.0;
+		const double b = (n->right && var_left) ? eval(n->right.get(), &ZERO) : 0.0;
 		double a = NAN_VAL;
 		switch (n->func)
 		{
@@ -455,7 +476,7 @@ double FormulaEngine::invert(const Node *n, double y)
 			if (var_left) a = (b == 0.0) ? NAN_VAL : std::pow(y, 1.0 / b);
 			else
 			{
-				double base = eval(n->left.get(), 0.0);
+				double base = eval(n->left.get(), &ZERO);
 				return (base > 0 && base != 1.0 && y > 0) ? invert(n->right.get(), std::log(y) / std::log(base)) : NAN_VAL;
 			}
 			break;
@@ -498,6 +519,8 @@ std::string FormulaEngine::transformed_unit(const std::string &formula, const st
 		case Func::St:   return "st";
 		case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
 			return unit;
+		case Func::Sin: case Func::Cos: case Func::Tan:
+			return std::string();
 		case Func::Pow:
 			if (is_num(root->right.get()) && !unit.empty())
 			{
@@ -561,11 +584,22 @@ std::string FormulaEngine::transformed_unit(const std::string &formula, const st
 
 void FormulaEngine::parse(const std::string &formula)
 {
+	parse_with(formula, nullptr);
+}
+
+void FormulaEngine::parse(const std::string &formula, const std::vector<std::string> &variables)
+{
+	parse_with(formula, &variables);
+}
+
+void FormulaEngine::parse_with(const std::string &formula, const std::vector<std::string> *variables)
+{
 	if (formula.empty()) {
 		throw std::runtime_error("empty formula");
 	}
 
 	Lex L;
+	L.vars = variables;
 	L.cur = formula.c_str();
 	L.end = L.cur + formula.size();
 	L.next();
@@ -580,7 +614,13 @@ void FormulaEngine::parse(const std::string &formula)
 double FormulaEngine::evaluate(double x) const
 {
 	if (!m_root) return NAN_VAL;
-	return eval(m_root.get(), x);
+	return eval(m_root.get(), &x);
+}
+
+double FormulaEngine::evaluate(std::span<const double> values) const
+{
+	if (!m_root) return NAN_VAL;
+	return eval(m_root.get(), values.data());
 }
 
 std::string FormulaEngine::validate(const std::string &formula)
@@ -588,6 +628,18 @@ std::string FormulaEngine::validate(const std::string &formula)
 	try {
 		FormulaEngine engine;
 		engine.parse(formula);
+		return {};
+	}
+	catch (const std::runtime_error &e) {
+		return e.what();
+	}
+}
+
+std::string FormulaEngine::validate(const std::string &formula, const std::vector<std::string> &variables)
+{
+	try {
+		FormulaEngine engine;
+		engine.parse(formula, variables);
 		return {};
 	}
 	catch (const std::runtime_error &e) {

@@ -71,6 +71,8 @@ The following general-purpose mathematical functions are available:
      - Round down to the nearest integer.
    * - ``ceil(x)``
      - Round up to the nearest integer.
+   * - ``sin(x)``, ``cos(x)``, ``tan(x)``
+     - Trigonometric functions (*x* in radians). Formulas that use them cannot be back-transformed.
 
 
 Phonetic scale functions

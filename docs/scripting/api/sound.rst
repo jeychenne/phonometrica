@@ -180,6 +180,26 @@ Examples::
 
 ------------
 
+.. function:: change_level(sound as Sound, path as String, db as Number)
+.. function:: scale_peak(sound as Sound, path as String, peak as Number)
+.. function:: scale_intensity(sound as Sound, path as String, db as Number)
+
+Write a louder or softer copy of ``sound`` to ``path`` (in the format given by its extension) and return the new
+``Sound``. ``change_level`` multiplies the signal by 10\ :sup:`db/20` (+6 dB doubles the amplitude). ``scale_peak``
+scales it so that its highest absolute sample is ``peak`` (1 is full scale; Praat's ``Scale peak...``).
+``scale_intensity`` scales it so that its average intensity is ``db`` dB, as Praat's ``Scale intensity...`` reckons
+it: the mean of the squared samples of all the channels, relative to (2·10⁻⁵)². Samples beyond full scale are
+clipped (unless the output is a floating-point WAV file). See :ref:`process-sound`.
+
+Examples::
+
+   var s = get_current_sound()
+   var louder = change_level(s, "/tmp/louder.wav", 6)
+   var normalized = scale_peak(s, "/tmp/normalized.wav", 0.99)
+   var stimulus = scale_intensity(s, "/tmp/stimulus.wav", 70)
+
+------------
+
 
 Acoustic measurement
 --------------------

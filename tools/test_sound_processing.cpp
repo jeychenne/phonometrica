@@ -24,6 +24,9 @@
  *     with its input (no delay) and of the same length;                                                               *
  *   * process_sound on synthetic stereo files: mixing to mono, picking a channel, resampling down and up, filtering   *
  *     (sines that must be kept are kept in phase, the others removed), clipping, cancellation, errors;               *
+ *   * the gain stage of process_sound: change of level, peak and intensity scaling (measured after the other steps);  *
+ *   * anonymize_sound (silence, tone, formula, low-pass; ramps; merged spans), find_labelled_spans and                *
+ *     anonymize_annotation on a TextGrid;                                                                             *
  *   * the script functions, by running test/sound/test_sound_processing.phon with the sounds injected as globals.    *
  *                                                                                                                     *
  **********************************************************************************************************************/
@@ -40,7 +43,9 @@
 #include <vector>
 #include <sndfile.hh>
 #include <phon/runtime.hpp>
+#include <fstream>
 #include <phon/application/annotation_ops.hpp>
+#include <phon/application/annotation.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
@@ -392,6 +397,235 @@ static void test_clipping(const fs::path &dir)
 	      "32-bit float output keeps the overshoot, nothing clipped");
 }
 
+static void test_gain(const fs::path &dir, Handle<Sound> stereo)
+{
+	std::printf("── gain ──\n");
+	const double quantum = 2.0 / 32768;
+	auto out = [&](const char *name) { return String((dir / name).string().c_str()); };
+	auto wav = Sound::Format::WAV;
+	auto left = read_channel(stereo->path(), 1), right = read_channel(stereo->path(), 2);
+
+	SoundProcessing p;
+	p.gain = { GainSpec::Mode::Decibels, 6 };
+	auto louder = process_sound(*stereo, out("louder.wav"), wav, p);
+	auto x = read_channel(louder->path(), 1);
+	const double k = std::pow(10.0, 6.0 / 20);
+	double err = 0;
+	for (size_t i = 0; i < x.size(); i++) err = std::max(err, std::abs(x[i] - k * left[i]));
+	check(x.size() == left.size() && err <= 2 * quantum, "+6 dB multiplies the samples by 1.995");
+	check(processing_suffix(p, 44100) == "+6dB", "suffix of a change of level: " + std::string(processing_suffix(p, 44100).data()));
+
+	p.gain = { GainSpec::Mode::Peak, 0.9 };
+	double last = 0;
+	bool monotonic = true;
+	p.progress = [&](double f) { monotonic &= (f >= last); last = f; return true; };
+	auto peak = process_sound(*stereo, out("peak.wav"), wav, p);
+	x = read_channel(peak->path(), 1);
+	auto y = read_channel(peak->path(), 2);
+	double m = 0;
+	for (size_t i = 0; i < x.size(); i++) m = std::max({ m, std::abs(x[i]), std::abs(y[i]) });
+	check_near(m, 0.9, 2 * quantum, "peak scaled to 0.9");
+	check(monotonic && std::abs(last - 1) < 1e-12, "two passes: progress goes up to 1");
+
+	p = {};
+	p.gain = { GainSpec::Mode::Intensity, 70 };
+	auto soft = process_sound(*stereo, out("soft.wav"), wav, p);
+	x = read_channel(soft->path(), 1);
+	y = read_channel(soft->path(), 2);
+	double sum2 = 0;
+	for (size_t i = 0; i < x.size(); i++) sum2 += x[i] * x[i] + y[i] * y[i];
+	check_near(intensity_db(sum2 / double(2 * x.size())), 70, 0.01, "intensity scaled to 70 dB");
+
+	// Measured after the other steps: the mean of two sines of 0.4 has a peak below 0.8, scaled to 0.5.
+	p.channels = SoundProcessing::Channels::Average;
+	p.sample_rate = 16000;
+	p.gain = { GainSpec::Mode::Peak, 0.5 };
+	auto mono = process_sound(*stereo, out("mono_peak.wav"), wav, p);
+	int r = 0;
+	x = read_channel(mono->path(), 1, &r);
+	m = 0;
+	for (double v : x) m = std::max(m, std::abs(v));
+	check(r == 16000, "gain with resampling: 16 kHz");
+	check_near(m, 0.5, 2 * quantum, "peak measured after mixing and resampling");
+
+	p = {};
+	p.gain = { GainSpec::Mode::Peak, 0 };
+	check(throws([&] { process_sound(*stereo, out("bad.wav"), wav, p); }), "a null peak is an error");
+	p.gain = { GainSpec::Mode::Decibels, 300 };
+	check(throws([&] { process_sound(*stereo, out("bad.wav"), wav, p); }), "+300 dB is an error");
+	check_near(GainSpec { GainSpec::Mode::Peak, 0.5 }.factor(0, 0), 1, 0, "silence is left alone");
+}
+
+static void test_anonymize(const fs::path &dir, Handle<Sound> stereo)
+{
+	std::printf("── anonymize_sound ──\n");
+	using Method = AnonymizationSpec::Method;
+	const double rate = 44100, quantum = 2.0 / 32768;
+	auto out = [&](const char *name) { return String((dir / name).string().c_str()); };
+	auto wav = Sound::Format::WAV;
+	auto left = read_channel(stereo->path(), 1), right = read_channel(stereo->path(), 2);
+
+	// normalize_spans: sorted, clipped, empty ones dropped, overlapping and close ones merged.
+	TimeSpan raw[] = { { 1, 1.2 }, { 0.5, 1.1 }, { 3, 3 }, { 1.205, 1.5 }, { 1.9, 5 } };
+	auto norm = normalize_spans(raw, 2.0, 0.01);
+	check(norm.size() == 2 && norm[0].start == 0.5 && norm[0].end == 1.5 && norm[1].start == 1.9 && norm[1].end == 2.0,
+	      "normalize_spans sorts, clips, drops and merges");
+
+	// Silence over [0.5, 0.7] with 10 ms ramps outside it.
+	TimeSpan spans[] = { { 0.5, 0.7 } };
+	AnonymizationSpec spec;
+	spec.method = Method::Silence;
+	spec.ramp = 0.01;
+	auto silent = anonymize_sound(*stereo, spans, spec, out("anon_silence.wav"), wav);
+	int r = 0, nc = 0;
+	auto x = read_channel(silent->path(), 1, &r, &nc);
+	auto y = read_channel(silent->path(), 2);
+	check(r == 44100 && nc == 2 && x.size() == left.size(), "same rate, channels and length");
+	double inside = 0, outside = 0;
+	for (size_t i = 0; i < x.size(); i++)
+	{
+		double t = double(i) / rate;
+		if (t >= 0.5 && t <= 0.7) inside = std::max({ inside, std::abs(x[i]), std::abs(y[i]) });
+		else if (t < 0.49 || t > 0.71) outside = std::max({ outside, std::abs(x[i] - left[i]), std::abs(y[i] - right[i]) });
+	}
+	check(inside == 0, "silence: the span is all zeros");
+	check(outside <= quantum, "silence: the signal outside the span and its ramps is untouched");
+	size_t n = 22050 - 100;   // 100 samples before the span, within the ramp
+	double w = 0.5 - 0.5 * std::cos(M_PI * (double(n) / rate - 0.49) / 0.01);
+	check_near(x[n], (1 - w) * left[n], quantum, "silence: raised-cosine ramp before the span");
+
+	// Tone at -20 dB FS.
+	spec.method = Method::Tone;
+	spec.tone_frequency = 1000;
+	spec.tone_level = -20;
+	auto tone = anonymize_sound(*stereo, spans, spec, out("anon_tone.wav"), wav);
+	x = read_channel(tone->path(), 1);
+	y = read_channel(tone->path(), 2);
+	double err = 0;
+	for (size_t i = 22050; i <= 30870; i++)
+	{
+		double expected = 0.1 * std::sin(2 * M_PI * 1000 * double(i) / rate);
+		err = std::max({ err, std::abs(x[i] - expected), std::abs(y[i] - expected) });
+	}
+	check(err <= quantum, "tone: a 1000 Hz sine of amplitude 0.1 in both channels");
+
+	// Formulas of x and t.
+	spec.method = Method::Formula;
+	spec.formula = "0.25 * x";
+	auto scaled = anonymize_sound(*stereo, spans, spec, out("anon_formula_x.wav"), wav);
+	x = read_channel(scaled->path(), 2);
+	err = 0;
+	for (size_t i = 22050; i <= 30870; i++) err = std::max(err, std::abs(x[i] - 0.25 * right[i]));
+	check(err <= quantum, "formula of x: 0.25 * x");
+	spec.formula = "0.2 * sin(2*pi*250*t)";
+	auto sine = anonymize_sound(*stereo, spans, spec, out("anon_formula_t.wav"), wav);
+	x = read_channel(sine->path(), 1);
+	err = 0;
+	for (size_t i = 22050; i <= 30870; i++) err = std::max(err, std::abs(x[i] - 0.2 * std::sin(2 * M_PI * 250 * double(i) / rate)));
+	check(err <= quantum, "formula of t: 0.2 * sin(2*pi*250*t)");
+
+	// Low-pass at 1000 Hz over [0.5, 1.0]: 440 Hz (left) stays, 3000 Hz (right) goes.
+	TimeSpan long_span[] = { { 0.5, 1.0 } };
+	spec.method = Method::LowPass;
+	spec.cutoff = 1000;
+	auto muffled = anonymize_sound(*stereo, long_span, spec, out("anon_lowpass.wav"), wav);
+	x = read_channel(muffled->path(), 1);
+	y = read_channel(muffled->path(), 2);
+	double kept = 0, removed = 0;
+	for (size_t i = size_t(0.55 * rate); i < size_t(0.95 * rate); i++)
+	{
+		kept = std::max(kept, std::abs(x[i] - left[i]));
+		removed = std::max(removed, std::abs(y[i]));
+	}
+	check(kept <= 2 * quantum, "low-pass: the 440 Hz sine is kept, in phase");
+	check(removed < 1e-3, "low-pass: the 3000 Hz sine is removed");
+	outside = 0;
+	for (size_t i = 0; i < y.size(); i++)
+	{
+		double t = double(i) / rate;
+		if (t < 0.49 || t > 1.01) outside = std::max(outside, std::abs(y[i] - right[i]));
+	}
+	check(outside <= quantum, "low-pass: the signal outside the span is untouched");
+
+	// Errors and cancellation.
+	spec.method = Method::Tone;
+	spec.tone_frequency = 30000;
+	check(throws([&] { anonymize_sound(*stereo, spans, spec, out("bad.wav"), wav); }), "a tone above the Nyquist frequency is an error");
+	spec.method = Method::Formula;
+	spec.formula = "sin(2*pi*y)";
+	check(throws([&] { anonymize_sound(*stereo, spans, spec, out("bad.wav"), wav); }), "an unknown variable is an error");
+	spec.method = Method::Silence;
+	check(throws([&] { anonymize_sound(*stereo, spans, spec, stereo->path(), wav); }), "writing over the source is an error");
+	int calls = 0;
+	bool cancelled = false;
+	try { anonymize_sound(*stereo, spans, spec, out("cancel.wav"), wav, [&](double) { return ++calls < 3; }); }
+	catch (ProcessingCancelled &) { cancelled = true; }
+	check(cancelled && !fs::exists(dir / "cancel.wav"), "cancelling stops and removes the file");
+	check(parse_anonymization_method("low-pass") == Method::LowPass && parse_anonymization_method("beep") == Method::Tone &&
+	      throws([] { parse_anonymization_method("blur"); }), "method names");
+
+	std::printf("── labelled spans and annotation ──\n");
+	auto tg_path = dir / "anon.TextGrid";
+	{
+		std::ofstream tg(tg_path);
+		tg << "File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\nxmin = 0\nxmax = 2\ntiers? <exists>\nsize = 4\nitem []:\n";
+		auto tier = [&](int index, const char *name, std::vector<std::tuple<double,double,const char*>> iv) {
+			tg << "    item [" << index << "]:\n        class = \"IntervalTier\"\n        name = \"" << name
+			   << "\"\n        xmin = 0\n        xmax = 2\n        intervals: size = " << iv.size() << "\n";
+			for (size_t i = 0; i < iv.size(); i++)
+				tg << "        intervals [" << i + 1 << "]:\n            xmin = " << std::get<0>(iv[i]) << "\n            xmax = "
+				   << std::get<1>(iv[i]) << "\n            text = \"" << std::get<2>(iv[i]) << "\"\n";
+		};
+		tier(1, "words", { { 0, 0.5, "hello" }, { 0.5, 0.7, "Julien" }, { 0.7, 1.2, "from" }, { 1.2, 1.5, "Sherbrooke" }, { 1.5, 2, "" } });
+		tier(2, "anon", { { 0, 0.5, "" }, { 0.5, 0.7, "x" }, { 0.7, 1.2, " " }, { 1.2, 1.5, "x" }, { 1.5, 2, "" } });
+		tier(3, "sentence", { { 0, 1, "hello Julien" }, { 1, 2, "from Sherbrooke" } });
+		tg << "    item [4]:\n        class = \"TextTier\"\n        name = \"tones\"\n        xmin = 0\n        xmax = 2\n"
+		      "        points: size = 2\n        points [1]:\n            number = 0.6\n            mark = \"H*\"\n"
+		      "        points [2]:\n            number = 1.8\n            mark = \"L%\"\n";
+	}
+	auto annot = Handle<Annotation>::make(nullptr, String(tg_path.string().c_str()));
+	annot->open();
+	check(annot->layer_count() == 4, "test TextGrid read");
+
+	auto marks = find_labelled_spans(*annot, 1, LabelMatch::NonEmpty, "");
+	check(marks.size() == 2 && marks[0].start == 0.5 && marks[1].end == 1.5, "non-empty labels (blank ones excluded)");
+	check(find_labelled_spans(*annot, 1, LabelMatch::Equals, "x").size() == 2, "labels equal to x");
+	check(find_labelled_spans(*annot, 0, LabelMatch::Contains, "brook").size() == 1, "labels containing brook");
+	check(find_labelled_spans(*annot, 0, LabelMatch::Regex, "^[A-Z]").size() == 2, "labels matching ^[A-Z]");
+	check(find_labelled_spans(*annot, 0, LabelMatch::Equals, "julien").empty(), "matching is case-sensitive");
+	check(throws([&] { find_labelled_spans(*annot, 3, LabelMatch::NonEmpty, ""); }), "an instant layer is an error");
+	check(throws([&] { find_labelled_spans(*annot, 7, LabelMatch::NonEmpty, ""); }), "a missing layer is an error");
+	check(throws([&] { find_labelled_spans(*annot, 0, LabelMatch::Regex, "("); }), "an invalid pattern is an error");
+
+	auto labels = [](const String &path, intptr_t layer) {
+		auto a = Handle<Annotation>::make(nullptr, path);
+		a->open();
+		std::vector<std::string> list;
+		for (auto &ev : a->layers()[layer].events) list.emplace_back(ev.text.data(), size_t(ev.text.size()));
+		return list;
+	};
+
+	intptr_t masked = 0;
+	auto masked_copy = anonymize_annotation(*annot, marks, LabelMasking::Inside, "xxx", 1, out("anon_inside.TextGrid"),
+	                                   Annotation::Type::Undefined, &masked);
+	check(masked_copy->is_textgrid() && masked == 3, "inside: Julien, Sherbrooke and H* replaced (" + std::to_string(masked) + ")");
+	auto words = labels(out("anon_inside.TextGrid"), 0);
+	check(words.size() == 5 && words[0] == "hello" && words[1] == "xxx" && words[3] == "xxx" && words[4].empty(),
+	      "inside: the words of the parts are replaced, the others and empty labels are kept");
+	check(labels(out("anon_inside.TextGrid"), 1)[1] == "x", "the layer of the marks is kept as it is");
+	check(labels(out("anon_inside.TextGrid"), 2)[0] == "hello Julien", "inside: a longer interval is kept");
+	check(labels(out("anon_inside.TextGrid"), 3)[0] == "xxx", "inside: an instant in a part is replaced");
+
+	anonymize_annotation(*annot, marks, LabelMasking::Overlapping, "", -1, out("anon_overlap.TextGrid"),
+	                     Annotation::Type::Undefined, &masked);
+	check(masked == 7, "overlapping, every layer: 7 labels replaced (" + std::to_string(masked) + ")");
+	check(labels(out("anon_overlap.TextGrid"), 2)[1].empty(), "overlapping: a longer interval is replaced");
+
+	anonymize_annotation(*annot, marks, LabelMasking::Keep, "xxx", 1, out("anon_keep.TextGrid"),
+	                     Annotation::Type::Undefined, &masked);
+	check(masked == 0 && labels(out("anon_keep.TextGrid"), 0)[1] == "Julien", "keep: nothing replaced");
+}
+
 int main(int argc, char **argv)
 {
 	try
@@ -424,6 +658,8 @@ int main(int argc, char **argv)
 
 		test_process(dir, stereo);
 		test_clipping(dir);
+		test_gain(dir, stereo);
+		test_anonymize(dir, stereo);
 
 		std::printf("── script functions ──\n");
 		rt.add_global("stereo", Variant::make(stereo));

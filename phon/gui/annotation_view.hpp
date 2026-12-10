@@ -194,6 +194,7 @@ protected:
 	void onAnchorRequested(double time) override;
 	void fillFigureSpec(SignalFigureSpec &spec) const override;
 	Handle<Annotation> figureAnnotation() const override { return m_annot; }
+	intptr_t currentLayerIndex() const override { return focusedLayerIndex(); }
 
 private slots:
 

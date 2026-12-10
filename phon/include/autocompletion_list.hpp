@@ -1,7 +1,7 @@
 static const char *autocompletion_list =
 	"abs acos add_column add_instant add_interval add_property alert Analysis and "
 	"Annotation append Array as asin ask assert atan atan2 bark_to_hertz bind_to_sound "
-	"Bookmark Boolean break cast catch ceil Channel char class clear clear_console "
+	"Bookmark Boolean break cast catch ceil change_level Channel char class clear clear_console "
 	"clear_layer close collect_garbage compare concatenate_annotations "
 	"concatenate_sounds Concordance const contains continue convert convert_to_mono cos count debug "
 	"connect create_dialog create_directory create_layer create_progress_dialog "
@@ -36,7 +36,7 @@ static const char *autocompletion_list =
 	"receive ref Regex remove remove_at remove_directory remove_events "
 	"remove_file remove_first remove_interval remove_last remove_layer remove_path "
 	"remove_property rename repeat replace resample return reverse rewind right round rtrim "
-	"sample save save_file_dialog Script seek semitones_to_hertz send Set set_beta_phi "
+	"sample save save_file_dialog scale_intensity scale_peak Script seek semitones_to_hertz send Set set_beta_phi "
 	"SIGNAL_ANNOTATION_IMPORTED SIGNAL_ANNOTATION_LOADED SIGNAL_DATASET_LOADED "
 	"SIGNAL_PROJECT_LOADED SIGNAL_SCRIPT_LOADED SIGNAL_SOUND_IMPORTED SIGNAL_SOUND_LOADED "
 	"set_cell set_current_directory set_event_text set_fixed set_layer_label set_lkj "

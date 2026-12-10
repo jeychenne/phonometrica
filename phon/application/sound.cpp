@@ -1610,7 +1610,7 @@ void Sound::initialize(Runtime &rt)
 		});
 	});
 
-	// ── Processing: sample rate, channels, filters ──────────────────────
+	// ── Processing: sample rate, channels, filters, amplitude ───────────
 	//
 	// Each function writes a new file at `out_path` (format from its
 	// extension) and returns it as a Sound, which is not added to the
@@ -1720,6 +1720,26 @@ void Sound::initialize(Runtime &rt)
 	add_filter_function("high_pass_filter", speech::FilterType::HighPass);
 	add_filter_function("band_pass_filter", speech::FilterType::BandPass);
 	add_filter_function("band_stop_filter", speech::FilterType::BandStop);
+
+	// ── Amplitude ───────────────────────────────────────────────────────
+	//
+	//   change_level(sound, out_path, db)          multiply by 10^(db/20)
+	//   scale_peak(sound, out_path, peak)          peak absolute value (1 = full scale)
+	//   scale_intensity(sound, out_path, db)       intensity in dB, as in Praat
+
+	auto add_gain_function = [&rt, run_processing](const char *name, GainSpec::Mode mode) {
+		rt.add_function(name, [run_processing, mode](Isolate &iso, Sound &sound, const String &out_path, double value) -> Handle<Sound> {
+			return guarded(iso, [&] {
+				SoundProcessing processing;
+				processing.gain.mode = mode;
+				processing.gain.value = value;
+				return run_processing(sound, out_path, processing);
+			});
+		});
+	};
+	add_gain_function("change_level", GainSpec::Mode::Decibels);
+	add_gain_function("scale_peak", GainSpec::Mode::Peak);
+	add_gain_function("scale_intensity", GainSpec::Mode::Intensity);
 }
 
 double Sound::max_value() const

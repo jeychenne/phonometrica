@@ -295,7 +295,8 @@ from the context menu in the file manager when one or more annotations are selec
 inherits the source's properties, description, and (where it still applies) sound binding; for
 multi-source operations, properties from later inputs override earlier ones on category collision.
 By default, the result keeps the source's format (native ``.phon-annot`` or Praat TextGrid); when the
-sources disagree, a format selector appears in the dialog.
+sources disagree, a format selector appears in the dialog. To hide parts of a recording and of its annotation, such as
+names, see :ref:`anonymize`.
 
 Duplicate
 ~~~~~~~~~

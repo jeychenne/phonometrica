@@ -17,7 +17,9 @@
  *                                                                                                                     *
  * Purpose: the Process sound dialog: each command opens it with its own section ticked, mono sounds cannot be mixed   *
  * to mono, the settings become a SoundProcessing, impossible filters are refused with a message, the output names     *
- * describe the processing. With PHON_SCREENSHOT_DIR set, saves pictures of the dialog there.                          *
+ * describe the processing; the amplitude section. The Anonymize dialog: the selection or labelled intervals, the     *
+ * method, the names of the copies, and the whole command, whose copies are added to the project and bound. With       *
+ * PHON_SCREENSHOT_DIR set, saves pictures of the dialogs there.                                                       *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_process_sound_dialog                                                          *
  *                                                                                                                     *
@@ -26,6 +28,7 @@
 #include <clocale>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <QApplication>
 #include <QComboBox>
@@ -42,6 +45,10 @@
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/anonymize_dialog.hpp>
+#include <phon/application/annotation.hpp>
+#include <QListWidget>
+#include <QRadioButton>
 #include <phon/gui/sound_view.hpp>
 #include <QMenu>
 #include <QToolButton>
@@ -111,6 +118,29 @@ int main(int argc, char **argv)
 	auto stereo = make_sound(dir / "speaker.wav", 2, 44100);
 	auto mono = make_sound(dir / "mono.wav", 1, 16000);
 	using Op = ProcessSoundDialog::Operation;
+
+	{
+		ProcessSoundDialog dlg(nullptr, { stereo }, Op::Amplitude);
+		dlg.show();
+		check(child<QGroupBox>(dlg, "gain")->isChecked() && !child<QGroupBox>(dlg, "filter")->isChecked(),
+		      "Change amplitude ticks the amplitude section only");
+		auto *mode = child<QComboBox>(dlg, "gainMode");
+		auto *value = child<QDoubleSpinBox>(dlg, "gainValue");
+		mode->setCurrentIndex(mode->findData(int(GainSpec::Mode::Decibels)));
+		value->setValue(6);
+		auto p = dlg.processing();
+		check(p.gain.mode == GainSpec::Mode::Decibels && p.gain.value == 6, "processing: +6 dB");
+		check(child<QLineEdit>(dlg, "path")->text().endsWith(QStringLiteral("speaker_+6dB.wav")), "suggested name: speaker_+6dB.wav");
+		mode->setCurrentIndex(mode->findData(int(GainSpec::Mode::Peak)));
+		value->setValue(-1);
+		p = dlg.processing();
+		check(p.gain.mode == GainSpec::Mode::Peak && std::abs(p.gain.value - 0.8913) < 1e-4, "peak at -1 dB FS is 0.891");
+		check(child<QLabel>(dlg, "summary")->text().contains(QStringLiteral("scale the peak")), "the summary says it");
+		check(child<QLineEdit>(dlg, "path")->text().endsWith(QStringLiteral("speaker_peak-1dB.wav")), "suggested name: speaker_peak-1dB.wav");
+		mode->setCurrentIndex(mode->findData(int(GainSpec::Mode::Decibels)));
+		check(value->value() == 6, "each mode keeps its own value");
+		screenshot(dlg, "amplitude.png");
+	}
 
 	{
 		ProcessSoundDialog dlg(nullptr, { stereo }, Op::Mono);
@@ -241,6 +271,169 @@ int main(int argc, char **argv)
 		check(files.find(String(expected.string().c_str())) != files.end(), "and adds it to the project");
 		SndfileHandle in(expected.string().c_str());
 		check(in.channels() == 1 && in.samplerate() == 16000, "16 kHz mono");
+	}
+
+	// ── Anonymize ──
+	auto click = [](QDialog *dlg, const QString &text) {
+		for (auto *b : dlg->findChildren<QPushButton *>())
+			if (b->text() == text) { b->click(); return true; }
+		return false;
+	};
+	auto ok_button = [](QDialog &dlg) -> QPushButton * {
+		for (auto *b : dlg.findChildren<QPushButton *>())
+			if (b->text() == QStringLiteral("Anonymize")) return b;
+		return nullptr;
+	};
+
+	{
+		// A sound alone, with a selection.
+		AnonymizeDialog dlg(nullptr, AnonymizeItem { stereo, {} }, TimeSpan { 0.1, 0.2 }, -1);
+		dlg.show();
+		wait();
+		check(dlg.useSelection() && child<QRadioButton>(dlg, "useSelection")->isChecked(), "anonymize: the selection is offered first");
+		QString problem;
+		auto spans = dlg.spans(AnonymizeItem { stereo, {} }, nullptr, &problem);
+		check(spans.size() == 1 && spans[0].start == 0.1 && spans[0].end == 0.2, "anonymize: the parts are the selection");
+		check(!child<QGroupBox>(dlg, "annotation"), "anonymize: no annotation section without an annotation");
+		check(child<QLabel>(dlg, "names")->text().contains(QStringLiteral("speaker_anon.wav")),
+		      "anonymize: the copy is speaker_anon.wav (" + child<QLabel>(dlg, "names")->text().toStdString() + ")");
+		check(ok_button(dlg) && ok_button(dlg)->isEnabled(), "anonymize: the button is enabled");
+		auto *method = child<QComboBox>(dlg, "method");
+		method->setCurrentIndex(method->findData(int(AnonymizationSpec::Method::Formula)));
+		child<QLineEdit>(dlg, "formula")->setText(QStringLiteral("0.1 * sin(2*pi*f*t)"));
+		wait();
+		auto error = child<QLabel>(dlg, "error")->text();
+		check(error.contains(QStringLiteral("formula")) && !ok_button(dlg)->isEnabled(),
+		      "anonymize: an invalid formula is refused (" + error.toStdString() + ")");
+		child<QLineEdit>(dlg, "formula")->setText(QStringLiteral("0.1 * sin(2*pi*440*t)"));
+		wait();
+		check(ok_button(dlg)->isEnabled() && dlg.spec().formula == "0.1 * sin(2*pi*440*t)", "anonymize: a valid formula");
+		screenshot(dlg, "anonymize_selection.png");
+	}
+
+	{
+		AnonymizeDialog dlg(nullptr, AnonymizeItem { stereo, {} }, TimeSpan(), -1);
+		dlg.show();
+		wait();
+		check(!ok_button(dlg)->isEnabled() && !child<QLabel>(dlg, "error")->text().isEmpty(),
+		      "anonymize: nothing to do without a selection or an annotation");
+	}
+
+	// An annotation bound to the sound, with a layer that marks the parts.
+	auto write_textgrid = [&](const fs::path &path, bool with_marks) {
+		std::ofstream tg(path);
+		tg << "File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\nxmin = 0\nxmax = 0.5\ntiers? <exists>\nsize = "
+		   << (with_marks ? 2 : 1) << "\nitem []:\n"
+		   << "    item [1]:\n        class = \"IntervalTier\"\n        name = \"words\"\n        xmin = 0\n        xmax = 0.5\n"
+		      "        intervals: size = 3\n"
+		      "        intervals [1]:\n            xmin = 0\n            xmax = 0.1\n            text = \"I'm\"\n"
+		      "        intervals [2]:\n            xmin = 0.1\n            xmax = 0.3\n            text = \"Julien\"\n"
+		      "        intervals [3]:\n            xmin = 0.3\n            xmax = 0.5\n            text = \"\"\n";
+		if (with_marks)
+			tg << "    item [2]:\n        class = \"IntervalTier\"\n        name = \"anon\"\n        xmin = 0\n        xmax = 0.5\n"
+			      "        intervals: size = 3\n"
+			      "        intervals [1]:\n            xmin = 0\n            xmax = 0.1\n            text = \"\"\n"
+			      "        intervals [2]:\n            xmin = 0.1\n            xmax = 0.3\n            text = \"name\"\n"
+			      "        intervals [3]:\n            xmin = 0.3\n            xmax = 0.5\n            text = \"\"\n";
+	};
+	write_textgrid(dir / "speaker.TextGrid", true);
+	auto annot = Handle<Annotation>::make(nullptr, String((dir / "speaker.TextGrid").string().c_str()));
+	annot->open();
+	annot->set_sound(stereo, false);
+	auto other_sound = make_sound(dir / "other.wav", 1, 16000);
+	write_textgrid(dir / "other.TextGrid", false);
+	auto other = Handle<Annotation>::make(nullptr, String((dir / "other.TextGrid").string().c_str()));
+	other->open();
+	other->set_sound(other_sound, false);
+
+	{
+		AnonymizeDialog dlg(nullptr, AnonymizeItem { stereo, annot }, TimeSpan(), 0);
+		dlg.show();
+		wait();
+		auto *layer = child<QComboBox>(dlg, "layer");
+		check(!dlg.useSelection() && child<QRadioButton>(dlg, "useLayer")->isChecked(), "anonymize: no selection, labelled intervals");
+		check(layer && layer->currentText().endsWith(QStringLiteral("anon")), "anonymize: the layer named anon is chosen (" +
+		      (layer ? layer->currentText().toStdString() : std::string()) + ")");
+		intptr_t index = -1;
+		auto spans = dlg.spans(AnonymizeItem { stereo, annot }, &index, nullptr);
+		check(index == 1 && spans.size() == 1 && spans[0].start == 0.1 && spans[0].end == 0.3, "anonymize: one part, 0.1-0.3 s");
+		check(child<QLabel>(dlg, "parts")->text().startsWith(QStringLiteral("1 part")), "anonymize: the parts are counted");
+		check(child<QGroupBox>(dlg, "annotation") && dlg.writeAnnotation(), "anonymize: a copy of the annotation by default");
+		check(child<QLabel>(dlg, "names")->text().contains(QStringLiteral("speaker_anon.TextGrid")), "anonymize: and its name");
+		screenshot(dlg, "anonymize_layer.png");
+
+		auto *match = child<QComboBox>(dlg, "match");
+		match->setCurrentIndex(match->findData(int(LabelMatch::Equals)));
+		child<QLineEdit>(dlg, "pattern")->setText(QStringLiteral("zzz"));
+		wait();
+		check(!ok_button(dlg)->isEnabled() && child<QLabel>(dlg, "error")->text().contains(QStringLiteral("no label matches")),
+		      "anonymize: no matching label, nothing to do");
+		match->setCurrentIndex(match->findData(int(LabelMatch::NonEmpty)));
+	}
+
+	{
+		AnonymizeDialog dlg(nullptr, { AnonymizeItem { stereo, annot }, AnonymizeItem { other_sound, other } });
+		dlg.show();
+		wait();
+		auto parts = child<QLabel>(dlg, "parts")->text();
+		check(parts.contains(QStringLiteral("in 1 file.")) && parts.contains(QStringLiteral("other.TextGrid")),
+		      "anonymize, batch: the file without the layer is skipped (" + parts.toStdString() + ")");
+		check(ok_button(dlg)->isEnabled(), "anonymize, batch: the other is anonymized");
+		child<QListWidget>(dlg, "files")->item(0)->setCheckState(Qt::Unchecked);
+		wait();
+		check(!ok_button(dlg)->isEnabled(), "anonymize, batch: unticking the only file with parts leaves nothing to do");
+		screenshot(dlg, "anonymize_batch.png");
+	}
+
+	// The whole command: copies written, added to the project and bound.
+	{
+		QTimer::singleShot(200, [&]() {
+			if (auto *dlg = qobject_cast<AnonymizeDialog *>(QApplication::activeModalWidget()))
+			{
+				auto *method = dlg->findChild<QComboBox *>(QStringLiteral("method"));
+				method->setCurrentIndex(method->findData(int(AnonymizationSpec::Method::Silence)));
+				wait();
+				click(dlg, QStringLiteral("Anonymize"));
+			}
+			// The summary that follows.
+			QTimer::singleShot(400, [&]() {
+				if (auto *box = QApplication::activeModalWidget(); box && !qobject_cast<AnonymizeDialog *>(box))
+					box->close();
+			});
+		});
+		int count = anonymizeFromView(nullptr, stereo, annot, TimeSpan(), 1);
+		auto sound_path = dir / "speaker_anon.wav", annot_path = dir / "speaker_anon.TextGrid";
+		check(count == 1 && fs::exists(sound_path) && fs::exists(annot_path), "anonymizeFromView writes both copies");
+		auto &files = Project::get()->files();
+		auto it = files.find(String(annot_path.string().c_str()));
+		auto *copy = (it != files.end()) ? dynamic_cast<Annotation *>(it->second.get()) : nullptr;
+		check(copy && files.find(String(sound_path.string().c_str())) != files.end(), "and adds them to the project");
+		check(copy && copy->has_sound() && copy->sound()->path() == String(sound_path.string().c_str()),
+		      "the copy of the annotation is bound to the copy of the sound");
+		if (copy)
+		{
+			copy->open();
+			check(copy->get_event(0, 1).text == "xxx" && copy->get_event(1, 1).text == "name",
+			      "the word is replaced, the mark is kept");
+		}
+		SndfileHandle in(sound_path.string().c_str());
+		std::vector<double> frames(size_t(in.frames()) * 2);
+		in.readf(frames.data(), in.frames());
+		check(frames[size_t(0.2 * 44100) * 2] == 0 && std::abs(frames[size_t(0.4 * 44100) * 2] - 0.1) < 1e-3,
+		      "silence inside the part, the signal elsewhere");
+	}
+
+	// The "…" menu of sound views offers Anonymize.
+	{
+		SoundView view(stereo);
+		view.show();
+		QApplication::processEvents();
+		QAction *anonymize = nullptr;
+		for (auto *b : view.findChildren<QToolButton *>())
+			if (b->toolTip() == QStringLiteral("More commands") && b->menu())
+				for (auto *a : b->menu()->actions())
+					if (a->text() == QStringLiteral("Anonymize...")) anonymize = a;
+		check(anonymize && anonymize->isEnabled(), "sound view: More > Anonymize...");
 	}
 
 	fs::remove_all(dir);

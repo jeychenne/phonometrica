@@ -22,13 +22,16 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <vector>
 #include <sndfile.hh>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/resampler.hpp>
+#include <phon/analysis/formula_engine.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/error.hpp>
+#include <phon/regex.hpp>
 
 namespace phonometrica {
 
@@ -745,7 +748,31 @@ convert_sound(Sound &src,
 
 bool SoundProcessing::changes_signal(int source_rate) const
 {
-	return channels != Channels::Keep || !filters.empty() || (sample_rate > 0 && sample_rate != source_rate);
+	return channels != Channels::Keep || !filters.empty() || (sample_rate > 0 && sample_rate != source_rate) ||
+	       gain.active();
+}
+
+
+double intensity_db(double mean_square)
+{
+	return 10 * std::log10(mean_square / 4e-10);
+}
+
+
+double GainSpec::factor(double peak, double mean_square) const
+{
+	switch (mode)
+	{
+		case Mode::None:
+			return 1;
+		case Mode::Decibels:
+			return std::pow(10.0, value / 20);
+		case Mode::Peak:
+			return peak > 0 ? value / peak : 1.0;
+		case Mode::Intensity:
+			return mean_square > 0 ? std::sqrt(4e-10 * std::pow(10.0, value / 10) / mean_square) : 1.0;
+	}
+	return 1;
 }
 
 
@@ -842,6 +869,30 @@ private:
 	std::vector<double> m_tmp1, m_tmp2, m_tmp3, m_zeros;
 };
 
+void validate_gain(const GainSpec &gain)
+{
+	if (!std::isfinite(gain.value)) {
+		throw error("[Argument error] Invalid level: %", gain.value);
+	}
+	switch (gain.mode)
+	{
+		case GainSpec::Mode::Decibels:
+			if (std::abs(gain.value) > 200)
+				throw error("[Argument error] The change of level must be between -200 and 200 dB, got %", gain.value);
+			break;
+		case GainSpec::Mode::Peak:
+			if (!(gain.value > 0) || gain.value > 100)
+				throw error("[Argument error] The peak must be positive (1 = full scale), got %", gain.value);
+			break;
+		case GainSpec::Mode::Intensity:
+			if (gain.value < -50 || gain.value > 200)
+				throw error("[Argument error] The intensity must be between -50 and 200 dB, got %", gain.value);
+			break;
+		default:
+			break;
+	}
+}
+
 String rate_tag(int rate)
 {
 	if (rate % 1000 == 0)
@@ -891,6 +942,8 @@ process_sound(Sound &src,
 		            intptr_t(processing.channel), intptr_t(channels));
 	}
 	const int out_channels = (processing.channels == Channels::Keep) ? channels : 1;
+
+	validate_gain(processing.gain);
 
 	// Filters run at the lower of the two rates, so they are designed (and their frequencies checked) for it.
 	const bool filter_first = (out_rate >= src_rate);
@@ -942,15 +995,91 @@ process_sound(Sound &src,
 		}
 	};
 
-	try
-	{
+	// Run the source through the pipeline (channels, filters, resampler), handing the interleaved output to `sink`.
+	// Progress goes from `p0` to `p0 + dp`.
+	auto run_pipeline = [&](const std::function<void(double *, size_t)> &sink, double p0, double dp) {
+		if (reader.seek(0, SEEK_SET) < 0) {
+			throw error("[I/O error] Failed to seek to start of source file: %", src.path());
+		}
+
 		std::vector<double> in_interleaved((size_t) IO_BUFFER_FRAMES * channels);
 		std::vector<double> out_interleaved;
+		std::vector<std::unique_ptr<ChannelChain>> chains;
+		for (int c = 0; c < out_channels; ++c)
+			chains.push_back(std::make_unique<ChannelChain>(kernel, filter_first, src_rate, out_rate));
 
+		std::vector<std::vector<double>> chan_in((size_t) out_channels), chan_out((size_t) out_channels);
+		intptr_t done = 0;
+		bool last = false;
+
+		while (!last)
+		{
+			auto got = reader.readf(in_interleaved.data(), IO_BUFFER_FRAMES);
+			if (got < 0) got = 0;
+			done += got;
+			last = (got == 0 || done >= total_in_frames);
+
+			// Mix or pick the channels.
+			for (int c = 0; c < out_channels; ++c)
+				chan_in[(size_t) c].resize((size_t) got);
+
+			for (intptr_t f = 0; f < got; ++f)
+			{
+				const double *frame = in_interleaved.data() + f * channels;
+				switch (processing.channels)
+				{
+					case Channels::Keep:
+						for (int c = 0; c < channels; ++c)
+							chan_in[(size_t) c][(size_t) f] = frame[c];
+						break;
+					case Channels::Average:
+					{
+						double sum = 0;
+						for (int c = 0; c < channels; ++c) sum += frame[c];
+						chan_in[0][(size_t) f] = sum / channels;
+						break;
+					}
+					case Channels::Select:
+						chan_in[0][(size_t) f] = frame[processing.channel - 1];
+						break;
+				}
+			}
+
+			size_t out_frames = SIZE_MAX;
+			for (int c = 0; c < out_channels; ++c)
+			{
+				chan_out[(size_t) c].clear();
+				chains[(size_t) c]->process(chan_in[(size_t) c], chan_out[(size_t) c], last);
+				out_frames = std::min(out_frames, chan_out[(size_t) c].size());
+			}
+
+			// Every channel goes through identical stages with the same number of samples, so they produce the same
+			// number of samples.
+			if (out_frames > 0)
+			{
+				out_interleaved.resize(out_frames * (size_t) out_channels);
+				for (int c = 0; c < out_channels; ++c)
+				{
+					const double *y = chan_out[(size_t) c].data();
+					for (size_t f = 0; f < out_frames; ++f)
+						out_interleaved[f * (size_t) out_channels + (size_t) c] = y[f];
+				}
+				sink(out_interleaved.data(), out_frames);
+			}
+
+			double fraction = total_in_frames > 0 ? std::min(1.0, double(done) / double(total_in_frames)) : 1.0;
+			if (processing.progress && !processing.progress(p0 + dp * fraction))
+				throw ProcessingCancelled();
+		}
+	};
+
+	try
+	{
 		if (!processing.changes_signal(src_rate))
 		{
 			// Format conversion only: stream the frames straight through libsndfile, which converts the sample format
 			// on its own (e.g. PCM_16 source -> PCM_24 sink).
+			std::vector<double> in_interleaved((size_t) IO_BUFFER_FRAMES * channels);
 			intptr_t done = 0;
 			while (done < total_in_frames)
 			{
@@ -965,73 +1094,39 @@ process_sound(Sound &src,
 		}
 		else
 		{
-			std::vector<std::unique_ptr<ChannelChain>> chains;
-			for (int c = 0; c < out_channels; ++c)
-				chains.push_back(std::make_unique<ChannelChain>(kernel, filter_first, src_rate, out_rate));
-
-			std::vector<std::vector<double>> chan_in((size_t) out_channels), chan_out((size_t) out_channels);
-			intptr_t done = 0;
-			bool last = false;
-
-			while (!last)
+			// Scaling the peak or the intensity needs the processed signal's: a first pass measures it.
+			double factor = 1;
+			double p0 = 0;
+			if (processing.gain.needs_measurement())
 			{
-				auto got = reader.readf(in_interleaved.data(), IO_BUFFER_FRAMES);
-				if (got < 0) got = 0;
-				done += got;
-				last = (got == 0 || done >= total_in_frames);
-
-				// Mix or pick the channels.
-				for (int c = 0; c < out_channels; ++c)
-					chan_in[(size_t) c].resize((size_t) got);
-
-				for (intptr_t f = 0; f < got; ++f)
-				{
-					const double *frame = in_interleaved.data() + f * channels;
-					switch (processing.channels)
+				double peak = 0, sum2 = 0;
+				intptr_t count = 0;
+				run_pipeline([&](double *y, size_t frames) {
+					size_t n = frames * (size_t) out_channels;
+					for (size_t i = 0; i < n; i++)
 					{
-						case Channels::Keep:
-							for (int c = 0; c < channels; ++c)
-								chan_in[(size_t) c][(size_t) f] = frame[c];
-							break;
-						case Channels::Average:
-						{
-							double sum = 0;
-							for (int c = 0; c < channels; ++c) sum += frame[c];
-							chan_in[0][(size_t) f] = sum / channels;
-							break;
-						}
-						case Channels::Select:
-							chan_in[0][(size_t) f] = frame[processing.channel - 1];
-							break;
+						peak = std::max(peak, std::abs(y[i]));
+						sum2 += y[i] * y[i];
 					}
-				}
-
-				size_t out_frames = SIZE_MAX;
-				for (int c = 0; c < out_channels; ++c)
-				{
-					chan_out[(size_t) c].clear();
-					chains[(size_t) c]->process(chan_in[(size_t) c], chan_out[(size_t) c], last);
-					out_frames = std::min(out_frames, chan_out[(size_t) c].size());
-				}
-
-				// Every channel goes through identical stages with the same number of samples, so they produce the same
-				// number of samples.
-				if (out_frames > 0)
-				{
-					out_interleaved.resize(out_frames * (size_t) out_channels);
-					for (int c = 0; c < out_channels; ++c)
-					{
-						const double *y = chan_out[(size_t) c].data();
-						for (size_t f = 0; f < out_frames; ++f)
-							out_interleaved[f * (size_t) out_channels + (size_t) c] = y[f];
-					}
-					scan(out_interleaved.data(), out_interleaved.size());
-					writer.writef(out_interleaved.data(), (sf_count_t) out_frames);
-				}
-
-				if (processing.progress && !processing.progress(std::min(1.0, double(done) / double(total_in_frames))))
-					throw ProcessingCancelled();
+					count += intptr_t(n);
+				}, 0, 0.5);
+				factor = processing.gain.factor(peak, count > 0 ? sum2 / double(count) : 0.0);
+				p0 = 0.5;
 			}
+			else if (processing.gain.active())
+			{
+				factor = processing.gain.factor(0, 0);
+			}
+
+			run_pipeline([&](double *y, size_t frames) {
+				size_t n = frames * (size_t) out_channels;
+				if (factor != 1)
+				{
+					for (size_t i = 0; i < n; i++) y[i] *= factor;
+				}
+				scan(y, n);
+				writer.writef(y, (sf_count_t) frames);
+			}, p0, 1 - p0);
 		}
 	}
 	catch (...)
@@ -1091,7 +1186,450 @@ String processing_suffix(const SoundProcessing &processing, int source_rate)
 		}
 	}
 
+	switch (processing.gain.mode)
+	{
+		case GainSpec::Mode::None:
+			break;
+		case GainSpec::Mode::Decibels:
+			add(String::format("%+gdB", processing.gain.value));
+			break;
+		case GainSpec::Mode::Peak:
+			// In dB, as the GUI shows it: "peak-1dB".
+			add(String::format("peak%gdB", std::round(200 * std::log10(processing.gain.value)) / 10));
+			break;
+		case GainSpec::Mode::Intensity:
+			add(String::format("int%gdB", processing.gain.value));
+			break;
+	}
+
 	return suffix;
+}
+
+
+//======================================================================================================================
+//  Anonymization
+//======================================================================================================================
+
+
+const char *anonymization_method_name(AnonymizationSpec::Method method)
+{
+	switch (method)
+	{
+		case AnonymizationSpec::Method::Silence: return "silence";
+		case AnonymizationSpec::Method::Tone:    return "tone";
+		case AnonymizationSpec::Method::Formula: return "formula";
+		case AnonymizationSpec::Method::LowPass: return "low-pass";
+	}
+	return "silence";
+}
+
+
+AnonymizationSpec::Method parse_anonymization_method(const String &name)
+{
+	String key = name;
+	key.trim();
+	if (key == "silence") return AnonymizationSpec::Method::Silence;
+	if (key == "tone" || key == "beep") return AnonymizationSpec::Method::Tone;
+	if (key == "formula") return AnonymizationSpec::Method::Formula;
+	if (key == "low-pass" || key == "lowpass" || key == "low_pass") return AnonymizationSpec::Method::LowPass;
+	throw error("[Argument error] Unknown anonymization method \"%\": expected \"silence\", \"tone\", \"formula\" "
+	            "or \"low-pass\"", name);
+}
+
+
+namespace {
+
+speech::FilterSpec anonymization_filter(const AnonymizationSpec &spec)
+{
+	speech::FilterSpec filter;
+	filter.type = speech::FilterType::LowPass;
+	filter.f1 = spec.cutoff;
+	return filter;
+}
+
+const std::vector<std::string> &formula_variables()
+{
+	static const std::vector<std::string> vars { "t", "x" };
+	return vars;
+}
+
+} // namespace
+
+
+void validate_anonymization(const AnonymizationSpec &spec, int sample_rate)
+{
+	if (!(spec.ramp >= 0) || spec.ramp > 1) {
+		throw error("[Argument error] The ramp must be between 0 and 1 second, got %", spec.ramp);
+	}
+	switch (spec.method)
+	{
+		case AnonymizationSpec::Method::Silence:
+			break;
+		case AnonymizationSpec::Method::Tone:
+			if (!(spec.tone_frequency > 0) || spec.tone_frequency >= sample_rate / 2.0) {
+				throw error("[Argument error] The frequency of the tone must be between 0 and % Hz (the Nyquist "
+				            "frequency), got %", sample_rate / 2.0, spec.tone_frequency);
+			}
+			if (!std::isfinite(spec.tone_level) || spec.tone_level > 0) {
+				throw error("[Argument error] The level of the tone must be at most 0 dB (full scale), got %",
+				            spec.tone_level);
+			}
+			break;
+		case AnonymizationSpec::Method::Formula:
+		{
+			auto msg = FormulaEngine::validate(std::string(spec.formula.data(), size_t(spec.formula.size())),
+			                                   formula_variables());
+			if (!msg.empty()) {
+				throw error("[Argument error] Invalid formula: %", String(msg.data(), intptr_t(msg.size())));
+			}
+			break;
+		}
+		case AnonymizationSpec::Method::LowPass:
+			speech::validate_filter(anonymization_filter(spec), sample_rate);
+			break;
+	}
+}
+
+
+std::vector<TimeSpan> normalize_spans(std::span<const TimeSpan> spans, double duration, double gap)
+{
+	std::vector<TimeSpan> list;
+	for (auto span : spans)
+	{
+		if (!std::isfinite(span.start) || !std::isfinite(span.end)) continue;
+		if (span.start > span.end) std::swap(span.start, span.end);
+		span.start = std::max(span.start, 0.0);
+		if (duration > 0) span.end = std::min(span.end, duration);
+		if (span.end <= span.start) continue;
+		list.push_back(span);
+	}
+	std::sort(list.begin(), list.end(), [](auto &a, auto &b) { return a.start < b.start; });
+
+	std::vector<TimeSpan> merged;
+	for (auto &span : list)
+	{
+		if (!merged.empty() && span.start <= merged.back().end + gap)
+			merged.back().end = std::max(merged.back().end, span.end);
+		else
+			merged.push_back(span);
+	}
+	return merged;
+}
+
+
+Handle<Sound>
+anonymize_sound(Sound &src,
+                std::span<const TimeSpan> spans,
+                const AnonymizationSpec &spec,
+                const String &out_path,
+                Sound::Format format,
+                const std::function<bool(double)> &progress,
+                SoundProcessingReport *report)
+{
+	using Method = AnonymizationSpec::Method;
+
+	if (src.has_path() && out_path == src.path()) {
+		throw error("[Argument error] Cannot write the anonymized sound over its source: %", out_path);
+	}
+
+	auto reader = open_reader(src.path());
+	if (!reader) {
+		throw error("[I/O error] Cannot open sound file for reading: %", src.path());
+	}
+
+	const int channels = reader.channels();
+	const int rate = reader.samplerate();
+	const intptr_t total_frames = (intptr_t) reader.frames();
+	if (channels <= 0 || rate <= 0) {
+		throw error("[I/O error] Invalid sound file: %", src.path());
+	}
+
+	validate_anonymization(spec, rate);
+
+	// Spans whose ramps would overlap are merged: the signal between them is replaced too (at most 2 ramps long).
+	const double ramp = spec.ramp;
+	const auto list = normalize_spans(spans, double(total_frames) / rate, 2 * ramp);
+
+	int subtype = pick_subtype_for_convert(format, reader.format() & SF_FORMAT_SUBMASK);
+	int out_format = static_cast<int>(format) | subtype;
+	const bool float_output = (subtype == SF_FORMAT_FLOAT || subtype == SF_FORMAT_DOUBLE);
+
+	SF_INFO check_info {};
+	check_info.format = out_format;
+	check_info.channels = channels;
+	check_info.samplerate = rate;
+	if (!sf_format_check(&check_info)) {
+		throw error("[I/O error] libsndfile cannot write this format for \"%\" (channels=%, rate=%)",
+		            out_path, intptr_t(channels), intptr_t(rate));
+	}
+
+	FormulaEngine formula;
+	if (spec.method == Method::Formula) {
+		formula.parse(std::string(spec.formula.data(), size_t(spec.formula.size())), formula_variables());
+	}
+	const double tone_amplitude = std::pow(10.0, spec.tone_level / 20);
+	const double two_pi_f = 2 * std::numbers::pi * spec.tone_frequency;
+
+	// Low-pass: each channel goes through a (delay-compensated) filter, and the original samples wait for their
+	// filtered counterpart.
+	std::vector<std::unique_ptr<speech::FirConvolver>> filters;
+	if (spec.method == Method::LowPass)
+	{
+		auto kernel = speech::design_filter(anonymization_filter(spec), rate);
+		for (int c = 0; c < channels; c++)
+			filters.push_back(std::make_unique<speech::FirConvolver>(kernel));
+	}
+
+	// Weight of the replacement at time t: 1 inside a span, raised-cosine ramps outside it, 0 elsewhere. `k` follows
+	// the spans as time goes forward.
+	size_t k = 0;
+	auto weight = [&](double t) -> double {
+		while (k < list.size() && t > list[k].end + ramp) k++;
+		if (k == list.size()) return 0;
+		auto &span = list[k];
+		if (t >= span.start && t <= span.end) return 1;
+		if (ramp > 0)
+		{
+			if (t < span.start && t > span.start - ramp)
+				return 0.5 - 0.5 * std::cos(std::numbers::pi * (t - (span.start - ramp)) / ramp);
+			if (t > span.end && t < span.end + ramp)
+				return 0.5 + 0.5 * std::cos(std::numbers::pi * (t - span.end) / ramp);
+		}
+		return 0;
+	};
+
+	auto writer = open_writer(out_path, out_format, channels, rate);
+	if (!writer) {
+		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %", out_path, String(writer.strError()));
+	}
+	writer.command(SFC_SET_CLIPPING, nullptr, SF_TRUE);
+
+	SoundProcessingReport stats;
+
+	try
+	{
+		std::vector<double> in((size_t) IO_BUFFER_FRAMES * channels), out;
+		std::vector<std::vector<double>> pending((size_t) channels), filtered((size_t) channels);
+		intptr_t read = 0, written = 0;
+		bool last = false;
+
+		while (!last)
+		{
+			auto got = reader.readf(in.data(), IO_BUFFER_FRAMES);
+			if (got < 0) got = 0;
+			read += got;
+			last = (got == 0 || read >= total_frames);
+
+			// Original samples per channel (waiting for the filter, if any), and their replacements.
+			for (int c = 0; c < channels; c++)
+			{
+				auto &x = pending[(size_t) c];
+				size_t from = x.size();
+				x.resize(from + size_t(got));
+				for (intptr_t f = 0; f < got; f++)
+					x[from + size_t(f)] = in[size_t(f * channels + c)];
+
+				if (!filters.empty())
+				{
+					filters[(size_t) c]->push(x.data() + from, intptr_t(got), filtered[(size_t) c]);
+					if (last) filters[(size_t) c]->finish(filtered[(size_t) c]);
+				}
+			}
+
+			// Frames ready: all those read, or with a filter those it has delivered (the same for every channel).
+			size_t ready = filters.empty() ? pending[0].size() : filtered[0].size();
+			if (ready > 0)
+			{
+				out.resize(ready * (size_t) channels);
+				for (size_t f = 0; f < ready; f++)
+				{
+					const double t = double(written + intptr_t(f)) / rate;
+					const double w = list.empty() ? 0.0 : weight(t);
+					for (int c = 0; c < channels; c++)
+					{
+						double x = pending[(size_t) c][f];
+						double y = x;
+						if (w > 0)
+						{
+							double r = 0;
+							switch (spec.method)
+							{
+								case Method::Silence:
+									break;
+								case Method::Tone:
+									r = tone_amplitude * std::sin(two_pi_f * t);
+									break;
+								case Method::Formula:
+								{
+									double vars[2] = { t, x };
+									r = formula.evaluate(std::span<const double>(vars, 2));
+									if (!std::isfinite(r)) r = 0;
+									break;
+								}
+								case Method::LowPass:
+									r = filtered[(size_t) c][f];
+									break;
+							}
+							y = x + w * (r - x);
+						}
+						out[f * (size_t) channels + (size_t) c] = y;
+					}
+				}
+
+				for (size_t i = 0; i < out.size(); i++)
+				{
+					double a = std::abs(out[i]);
+					if (a > stats.peak) stats.peak = a;
+					if (a > 1.0 && !float_output) stats.clipped_samples++;
+				}
+				writer.writef(out.data(), (sf_count_t) ready);
+				written += intptr_t(ready);
+
+				for (int c = 0; c < channels; c++)
+				{
+					auto &x = pending[(size_t) c];
+					x.erase(x.begin(), x.begin() + std::ptrdiff_t(ready));
+					if (!filters.empty())
+					{
+						auto &y = filtered[(size_t) c];
+						y.erase(y.begin(), y.begin() + std::ptrdiff_t(ready));
+					}
+				}
+			}
+
+			if (progress && !progress(total_frames > 0 ? std::min(1.0, double(read) / double(total_frames)) : 1.0))
+				throw ProcessingCancelled();
+		}
+	}
+	catch (...)
+	{
+		writer = SndfileHandle();
+		filesystem::remove_file(out_path);
+		throw;
+	}
+
+	writer = SndfileHandle();
+	if (report) *report = stats;
+
+	return Handle<Sound>::make(nullptr, out_path);
+}
+
+
+std::vector<TimeSpan>
+find_labelled_spans(const Annotation &annot, intptr_t layer_index, LabelMatch match, const String &pattern)
+{
+	if (layer_index < 0 || layer_index >= annot.layer_count()) {
+		throw error("[Argument error] Layer % does not exist: the annotation has % layer(s)",
+		            layer_index + 1, annot.layer_count());
+	}
+	if (annot.layer_has_instants(layer_index)) {
+		throw error("[Argument error] Layer % (\"%\") has instants, not intervals", layer_index + 1,
+		            annot.get_layer_label(layer_index));
+	}
+
+	std::unique_ptr<Regex> re;
+	if (match == LabelMatch::Regex)
+	{
+		try {
+			re = std::make_unique<Regex>(pattern);
+		}
+		catch (std::exception &e) {
+			throw error("[Argument error] Invalid regular expression \"%\": %", pattern, String(e.what()));
+		}
+	}
+
+	String needle = pattern;
+	needle.trim();
+
+	std::vector<TimeSpan> spans;
+	for (auto &ev : annot.layers()[layer_index].events)
+	{
+		String text = ev.text;
+		text.trim();
+		bool ok = false;
+		switch (match)
+		{
+			case LabelMatch::NonEmpty: ok = !text.empty(); break;
+			case LabelMatch::Equals:   ok = (text == needle); break;
+			case LabelMatch::Contains: ok = !needle.empty() && text.contains(needle); break;
+			case LabelMatch::Regex:    ok = re->match(ev.text).has_match(); break;
+		}
+		if (ok && ev.end > ev.start)
+			spans.push_back({ ev.start, ev.end });
+	}
+	return spans;
+}
+
+
+Handle<Annotation>
+anonymize_annotation(Annotation &src,
+                     std::span<const TimeSpan> spans,
+                     LabelMasking masking,
+                     const String &replacement,
+                     intptr_t keep_layer,
+                     const String &out_path,
+                     Annotation::Type output_format,
+                     intptr_t *masked)
+{
+	src.open();
+
+	auto list = normalize_spans(spans);
+	// Boundaries that coincide up to rounding (e.g. a mark copied from another layer) count as the same.
+	const double eps = 1e-6;
+
+	auto hit = [&](const Event &ev) {
+		for (auto &span : list)
+		{
+			if (span.start > ev.end + eps) break;
+			if (ev.is_instant())
+			{
+				if (ev.start >= span.start - eps && ev.start <= span.end + eps) return true;
+			}
+			else if (masking == LabelMasking::Inside)
+			{
+				if (ev.start >= span.start - eps && ev.end <= span.end + eps) return true;
+			}
+			else if (ev.start < span.end - eps && ev.end > span.start + eps)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	auto result = Handle<Annotation>::make();
+	intptr_t count = 0;
+	intptr_t index = 0;
+	for (auto &layer : src.layers())
+	{
+		Layer copy = layer.duplicate(layer.label);
+		if (masking != LabelMasking::Keep && index != keep_layer)
+		{
+			for (auto &ev : copy.events)
+			{
+				String text = ev.text;
+				text.trim();
+				if (!text.empty() && hit(ev))
+				{
+					ev.text = replacement;
+					count++;
+				}
+			}
+		}
+		result->append_layer(std::move(copy));
+		index++;
+	}
+
+	overlay_properties(*result, src);
+	if (!src.description().empty()) {
+		result->set_description(src.description(), false);
+	}
+
+	auto fallback = src.is_textgrid() ? Annotation::Type::TextGrid : Annotation::Type::Native;
+	write_in_format(*result, out_path, resolve_format(output_format, fallback));
+
+	if (masked) *masked = count;
+	return result;
 }
 
 

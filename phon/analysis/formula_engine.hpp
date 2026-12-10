@@ -33,7 +33,9 @@
 #define PHONOMETRICA_FORMULA_ENGINE_HPP
 
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace phonometrica {
 
@@ -46,9 +48,17 @@ public:
 	/// Throws std::runtime_error on syntax errors.
 	void parse(const std::string &formula);
 
+	/// Parse a formula of several variables, named in `variables` (e.g. {"t", "x"}): evaluate them with
+	/// evaluate(values), whose values come in the same order. invertible(), inverse() and transformed_unit() are
+	/// meant for formulas of x only.
+	void parse(const std::string &formula, const std::vector<std::string> &variables);
+
 	/// Evaluate the parsed formula for a given value of x.
 	/// Returns NaN for domain errors (e.g. log of a negative number).
 	double evaluate(double x) const;
+
+	/// Evaluate a formula parsed with variable names, given their values in the same order.
+	double evaluate(std::span<const double> values) const;
 
 	/// True if the formula can be undone: x appears once, and only through invertible operations (log, exp, sqrt,
 	/// powers, bark, erb, mel, st, + − × ÷), not through abs, round, floor or ceil.
@@ -65,6 +75,7 @@ public:
 	/// Validate a formula without keeping the result.
 	/// Returns an empty string on success, or an error message on failure.
 	static std::string validate(const std::string &formula);
+	static std::string validate(const std::string &formula, const std::vector<std::string> &variables);
 
 private:
 
@@ -73,7 +84,7 @@ private:
 
 	enum class Func {
 		Log, Log10, Log2, Sqrt, Abs, Exp, Round, Floor, Ceil,
-		Bark, Erb, Mel, St, Pow
+		Bark, Erb, Mel, St, Pow, Sin, Cos, Tan
 	};
 
 	struct Node {
@@ -82,6 +93,7 @@ private:
 		double num = 0;
 		char op = 0;
 		Func func = Func::Log;
+		int var = 0;          // index of the variable (Kind::Var)
 		NodePtr left, right;
 	};
 
@@ -93,9 +105,12 @@ private:
 		Tok tok = Tok::End;
 		double num = 0;
 		std::string id;
+		const std::vector<std::string> *vars = nullptr;   // variable names; null: x only
 
 		void next();
 	};
+
+	void parse_with(const std::string &formula, const std::vector<std::string> *variables);
 
 	static NodePtr pExpr(Lex &L);
 	static NodePtr pTerm(Lex &L);
@@ -103,7 +118,7 @@ private:
 	static NodePtr pPower(Lex &L);
 	static NodePtr pPrimary(Lex &L);
 
-	static double eval(const Node *n, double x);
+	static double eval(const Node *n, const double *x);
 	static int count_vars(const Node *n);
 	static bool invertible(const Node *n);
 	static double invert(const Node *n, double y);

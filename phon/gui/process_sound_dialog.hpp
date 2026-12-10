@@ -15,10 +15,11 @@
  *                                                                                                                     *
  * Created: 09/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: the Process sound dialog (convert the format, mix to mono or keep one channel, filter, resample one or     *
- * several sounds into new files), and processSounds(), which shows it, runs the work with a progress dialog and adds  *
- * the new files to the project. Every entry point (Speech menu, project tree, sound view) goes through it; each one   *
- * opens the dialog with its own section ticked.                                                                       *
+ * Purpose: the Process sound dialog (convert the format, mix to mono or keep one channel, filter, resample, change   *
+ * the amplitude of one or several sounds into new files), and processSounds(), which shows it, runs the work with a   *
+ * progress dialog and adds the new files to the project. Every entry point (Speech menu, project tree, sound view)    *
+ * goes through it; each one opens the dialog with its own section ticked. runInBackground() runs such work for other  *
+ * dialogs too (anonymization).                                                                                        *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -59,7 +60,8 @@ public:
 		Convert,    // change the file format only
 		Resample,
 		Mono,
-		Filter
+		Filter,
+		Amplitude
 	};
 
 	// `sounds` may be empty: the dialog then lets the user choose one of the project's sounds.
@@ -80,10 +82,12 @@ private:
 	void buildChannelSection(class QVBoxLayout *layout);
 	void buildFilterSection(class QVBoxLayout *layout);
 	void buildRateSection(class QVBoxLayout *layout);
+	void buildGainSection(class QVBoxLayout *layout);
 	void buildOutputSection(class QVBoxLayout *layout);
 
 	void onSoundsChanged();
 	void onFilterTypeChanged();
+	void onGainModeChanged();
 	void onBrowse();
 
 	// Recompute everything that depends on the settings: validation, summary, suggested paths.
@@ -97,6 +101,7 @@ private:
 	Sound *firstSound() const;
 	int targetRate(const Sound &sound) const;
 	speech::FilterSpec filterSpec() const;
+	GainSpec gainSpec() const;
 	String suggestedName(const Sound &sound) const;
 	void rememberSettings() const;
 
@@ -126,6 +131,11 @@ private:
 	QGroupBox *m_rate_group = nullptr;
 	QComboBox *m_rate_combo = nullptr;
 
+	QGroupBox *m_gain_group = nullptr;
+	QComboBox *m_gain_mode = nullptr;
+	QDoubleSpinBox *m_gain_spin = nullptr;
+	QLabel *m_gain_info = nullptr;
+
 	QLabel *m_path_label = nullptr;
 	QLineEdit *m_path_edit = nullptr;
 	QPushButton *m_browse_button = nullptr;
@@ -141,7 +151,8 @@ private:
 };
 
 
-// Fill `menu` with the processing commands (Resample, Convert to mono, Filter, Convert format), which open the dialog
+// Fill `menu` with the processing commands (Resample, Convert to mono, Filter, Change amplitude, Convert format), which
+// open the dialog
 // on the sounds `sounds()` returns when triggered (an empty list lets the user choose one). `mono_reason`, when not
 // empty, disables Convert to mono and says why. Used by the Speech menu, the "…" menu of sound views and the context
 // menu of the project tree, so that the three offer the same commands.
@@ -152,6 +163,15 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
 // background with a progress dialog, and add the new files to the project, in the folder of their source. Reports
 // errors and clipping. Returns the number of sounds processed.
 int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSoundDialog::Operation op);
+
+// Run `work(i, progress)` for i = 0 … count-1 on a thread of its own, while this thread shows a progress dialog
+// titled `title` that lets the user cancel (it only appears if the work takes more than a moment). `label(i)` says
+// what job i is about. `progress(f)` takes the fraction of job i done and returns false once the user has cancelled:
+// the job should then stop, e.g. by throwing ProcessingCancelled, which ends the run. Exceptions other than that one
+// must be caught by `work`. Returns false if the user cancelled. The dialog is application-modal: the project cannot
+// change in the meantime, but `work` must not touch the GUI.
+bool runInBackground(QWidget *parent, const QString &title, size_t count, std::function<QString(size_t)> label,
+                     std::function<void(size_t, const std::function<bool(double)> &)> work);
 
 } // namespace phonometrica
 

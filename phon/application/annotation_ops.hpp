@@ -177,8 +177,36 @@ convert_sound(Sound &src,
               int target_sample_rate = 0);
 
 
+// A change of level, the last step of process_sound().
+struct GainSpec
+{
+	enum class Mode
+	{
+		None,
+		Decibels,   // multiply the signal by 10^(value/20)
+		Peak,       // scale it so that its peak absolute value is `value` (linear, 1 = full scale)
+		Intensity   // scale it so that its intensity is `value` dB, as Praat reckons it: the mean of the squared
+		            // samples (over all the channels) relative to (2·10⁻⁵)², i.e. the samples taken to be in pascals
+	};
+
+	Mode mode = Mode::None;
+	double value = 0;
+
+	bool active() const { return mode != Mode::None; }
+
+	// Whether the factor depends on the signal (Peak, Intensity), which then has to be measured first.
+	bool needs_measurement() const { return mode == Mode::Peak || mode == Mode::Intensity; }
+
+	// The factor that brings a signal with this peak and mean square to the target. 1 if the signal is silent.
+	double factor(double peak, double mean_square) const;
+};
+
+// Intensity in dB of a signal with this mean square, as Praat reckons it (see GainSpec::Mode::Intensity).
+double intensity_db(double mean_square);
+
+
 // What process_sound() does to a sound, in this order: mix or pick the
-// channels, filter, change the sample rate.
+// channels, filter, change the sample rate, change the level.
 struct SoundProcessing
 {
 	enum class Channels
@@ -200,6 +228,10 @@ struct SoundProcessing
 
 	// New sample rate (Hz); 0 keeps the source's.
 	int sample_rate = 0;
+
+	// Change of level, applied last. Scaling the peak or the intensity measures the processed signal first, which
+	// takes a second pass over the data.
+	GainSpec gain;
 
 	// Called now and then with the fraction of the work done (0 to 1). If it
 	// returns false, the work stops, the output file is removed and
@@ -250,6 +282,111 @@ process_sound(Sound &src,
 // Short description of the processing for a file name, e.g.
 // "16k_mono_bp80-8000"; empty if nothing changes.
 String processing_suffix(const SoundProcessing &processing, int source_rate);
+
+
+//----------------------------------------------------------------------------------------------------------------------
+//  Anonymization
+//----------------------------------------------------------------------------------------------------------------------
+
+
+// A stretch of time, in seconds.
+struct TimeSpan
+{
+	double start = 0;
+	double end = 0;
+};
+
+
+// How anonymize_sound() replaces the signal inside the spans.
+struct AnonymizationSpec
+{
+	enum class Method
+	{
+		Silence,    // zero
+		Tone,       // a sine wave ("beep")
+		Formula,    // a formula of t (time in seconds from the start of the sound) and x (the original sample)
+		LowPass     // the signal low-pass filtered: pitch, rhythm and loudness remain, the words do not
+	};
+
+	Method method = Method::Silence;
+
+	// Tone: frequency (Hz) and amplitude (dB relative to full scale, the sine's peak).
+	double tone_frequency = 1000;
+	double tone_level = -20;
+
+	// Formula: an expression of t and x (see FormulaEngine), e.g. "0.1 * sin(2*pi*440*t)".
+	String formula;
+
+	// LowPass: cutoff frequency (Hz). The transition band and attenuation are the defaults of speech::FilterSpec.
+	double cutoff = 400;
+
+	// Duration (s) of the raised-cosine ramps between the original signal and the replacement. They lie outside the
+	// spans, so that the whole of each span is replaced; 0 switches abruptly (and may click).
+	double ramp = 0.005;
+};
+
+// Name of a method, as used in scripts ("silence", "tone", "formula", "low-pass"), and the reverse (throws on an
+// unknown name).
+const char *anonymization_method_name(AnonymizationSpec::Method method);
+AnonymizationSpec::Method parse_anonymization_method(const String &name);
+
+// Check a specification for a sound at this sample rate: throws a phonometrica::error for the user otherwise.
+void validate_anonymization(const AnonymizationSpec &spec, int sample_rate);
+
+// Sort the spans, drop empty ones, clip them to [0, duration] (if duration > 0) and merge those that overlap or are
+// closer than `gap` seconds.
+std::vector<TimeSpan> normalize_spans(std::span<const TimeSpan> spans, double duration = 0, double gap = 0);
+
+
+// Write a copy of `src` in which the signal inside `spans` is replaced as `spec` says, in every channel. The
+// sample rate, channels and (when the format allows it) bit depth are kept, and so is the signal outside the spans
+// and their ramps. Streams the data; `progress` and `report` work as in process_sound(). On failure or cancellation
+// the output file is removed.
+Handle<Sound>
+anonymize_sound(Sound &src,
+                std::span<const TimeSpan> spans,
+                const AnonymizationSpec &spec,
+                const String &out_path,
+                Sound::Format format,
+                const std::function<bool(double)> &progress = {},
+                SoundProcessingReport *report = nullptr);
+
+
+// How labels are chosen for anonymize_labels() and find_labelled_spans().
+enum class LabelMatch
+{
+	NonEmpty,   // any label that is not empty (or only white space)
+	Equals,
+	Contains,
+	Regex       // PCRE2 pattern, searched for anywhere in the label
+};
+
+// The intervals of layer `layer_index` (0-based) whose label matches, as spans. Throws if the layer does not exist,
+// is an instant layer, or (with LabelMatch::Regex) if the pattern is not valid.
+std::vector<TimeSpan>
+find_labelled_spans(const Annotation &annot, intptr_t layer_index, LabelMatch match, const String &pattern);
+
+// What happens to the labels of the events that fall in the anonymized spans, in anonymize_annotation().
+enum class LabelMasking
+{
+	Keep,          // keep them
+	Inside,        // replace the labels of the events that lie entirely inside a span
+	Overlapping    // replace the labels of the events that overlap a span, even partly
+};
+
+// Write a copy of `src` at `out_path` in which the labels of the events within `spans` (see LabelMasking) are
+// replaced by `replacement`, except in layer `keep_layer` (0-based; -1 for none), which usually holds the marks that
+// gave the spans. The copy is not bound to a sound: the caller binds it to the anonymized one. Returns the number of
+// labels replaced in `masked` if it is not null.
+Handle<Annotation>
+anonymize_annotation(Annotation &src,
+                     std::span<const TimeSpan> spans,
+                     LabelMasking masking,
+                     const String &replacement,
+                     intptr_t keep_layer,
+                     const String &out_path,
+                     Annotation::Type output_format = Annotation::Type::Undefined,
+                     intptr_t *masked = nullptr);
 
 
 //----------------------------------------------------------------------------------------------------------------------

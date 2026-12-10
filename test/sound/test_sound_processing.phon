@@ -1,6 +1,7 @@
 # =====================================================================
 # test_sound_processing.phon — script-level checks of resample,
-# convert_to_mono, extract_channel and the four filter functions.
+# convert_to_mono, extract_channel, the four filter functions and the
+# three amplitude functions.
 # =====================================================================
 # Run by tools/test_sound_processing.cpp (ctest target
 # "sound_processing"), which writes the synthetic sound and injects
@@ -79,5 +80,23 @@ catch e
     caught = true
 end
 assert(caught, "an inverted band is an error")
+
+print("==== amplitude ====")
+# Both sines have amplitude 0.4: peak 0.4, intensity 10 log10(0.08 / 4e-10) = 83.01 dB.
+var level0 = get_spectral_level(stereo, 1, 0.9, 1.1, 440)
+var louder = change_level(stereo, "{out_dir}/script_louder.wav", 6)
+assert(louder.nchannel == 2 and abs(louder.duration - stereo.duration) < 1e-9, "change_level keeps channels and duration")
+assert(abs(get_spectral_level(louder, 1, 0.9, 1.1, 440) - level0 - 6) < 0.05, "change_level raises the level by 6 dB")
+var peak = scale_peak(stereo, "{out_dir}/script_peak.wav", 0.2)
+assert(abs(get_spectral_level(peak, 1, 0.9, 1.1, 440) - level0 + 6.02) < 0.05, "scale_peak halves a peak of 0.4")
+var softer = scale_intensity(stereo, "{out_dir}/script_70dB.wav", 70)
+assert(abs(get_spectral_level(softer, 1, 0.9, 1.1, 440) - level0 + 13.01) < 0.05, "scale_intensity brings 83 dB to 70 dB")
+caught = false
+try
+    scale_peak(stereo, "{out_dir}/script_bad.wav", 0)
+catch e
+    caught = true
+end
+assert(caught, "a null peak is an error")
 
 print("sound processing: all script tests passed")

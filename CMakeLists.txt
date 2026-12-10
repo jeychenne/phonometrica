@@ -412,6 +412,7 @@ if(WITH_GUI)
         icons/file-bookmarked.svg
         icons/layers.svg
         icons/waves.svg
+        icons/eye-off.svg
         icons/play.svg
         icons/pause.svg
         icons/square.svg

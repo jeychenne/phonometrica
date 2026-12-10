@@ -102,6 +102,7 @@
 #include <phon/gui/alignment_worker.hpp>
 #include <phon/gui/find_silences_dialog.hpp>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/anonymize_dialog.hpp>
 #include <phon/gui/record_sound_dialog.hpp>
 #include <phon/gui/transcription_worker.hpp>
 #include <phon/application/bookmark.hpp>
@@ -401,6 +402,14 @@ QMenu *MainWindow::createSpeechMenu()
 		if (auto *view = dynamic_cast<SoundView *>(currentView()); view && view->hasSound() && view->sound()->has_path())
 			sounds.push_back(view->sound());
 		return sounds;
+	});
+
+	// Anonymize: the sound of the current view (with its selection), or a batch of the project's annotations.
+	menu->addAction(tr("Anonymize..."), this, [this]() {
+		if (auto *view = dynamic_cast<SoundView *>(currentView()); view && view->hasSound() && view->sound()->has_path())
+			view->anonymize();
+		else
+			anonymizeAnnotations(this, {});
 	});
 
 	menu->addSeparator();
