@@ -6,7 +6,9 @@
 #
 # Regression test: a GAM whose nu ended on a bound reported it as an
 # estimate, with well_identified = true and no warning. Checks:
-#   * interior (d07): nu and sigma as mgcv, not flagged;
+#   * interior (d07, d08, d18): nu and sigma as mgcv, not flagged, and a
+#     REML criterion no higher than mgcv's (d08, d18 stopped on the
+#     plateau towards lambda -> infinity, 0.4 above mgcv's minimum);
 #   * on a bound (d22 upper, heavy lower): nu on that bound, converged
 #     (the criterion does not fall inwards), well_identified = false and
 #     a warning naming the bound; sigma as mgcv on the lower bound (on
@@ -17,7 +19,7 @@ import stat_assert
 
 var REF = resolve_sibling("reference_student_gam_nu_bound.json")
 var refs = load_reference(REF)["models"]
-var names = ["d07", "d22", "heavy"]
+var names = ["d07", "d08", "d18", "d22", "heavy"]
 
 start_section("STUDENT-T GAM: NU ON THE BOUNDS")
 
@@ -35,6 +37,11 @@ for k = 1 to len(names) do
         if r["bound"] == "interior" then
             check(tag & " nu", m.nu, r["nu_mgcv"], 1e-3, 0.0)
             check(tag & " sigma", m.sigma, r["sigma_mgcv"], 1e-3, 0.0)
+            if m.smoothing_score <= r["reml_mgcv"] + 1e-4 then
+                record_pass()
+            else
+                record_fail(tag & ": REML criterion " & m.smoothing_score & " above mgcv's " & r["reml_mgcv"] & " (log10 lambda = " & m.smooth_log_lambda[1] & ")")
+            end
             if m.well_identified and not contains(m.warning, "bound of the model") then
                 record_pass()
             else

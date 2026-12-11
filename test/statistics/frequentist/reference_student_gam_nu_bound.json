@@ -8,6 +8,23 @@
       "formula": "y ~ s(x)",
       "nu_mgcv": 3.02072214134092,
       "sigma_mgcv": 29.2619919480038,
+      "reml_mgcv": 2053.167102403,
+      "bound": "interior"
+    },
+    "d08": {
+      "file": "student_nu_bound/d08.csv",
+      "formula": "y ~ s(x)",
+      "nu_mgcv": 2.61052411950336,
+      "sigma_mgcv": 33.0476763709839,
+      "reml_mgcv": 2125.54684947888,
+      "bound": "interior"
+    },
+    "d18": {
+      "file": "student_nu_bound/d18.csv",
+      "formula": "y ~ s(x)",
+      "nu_mgcv": 4.12049476785278,
+      "sigma_mgcv": 28.7174239318343,
+      "reml_mgcv": 2007.73372201191,
       "bound": "interior"
     },
     "d22": {
@@ -15,6 +32,7 @@
       "formula": "y ~ s(x)",
       "nu_mgcv": 67860.507131058,
       "sigma_mgcv": 33.3814743606576,
+      "reml_mgcv": 1965.47205627105,
       "bound": "upper"
     },
     "heavy": {
@@ -22,6 +40,7 @@
       "formula": "y ~ s(x)",
       "nu_mgcv": 2.00001982690683,
       "sigma_mgcv": 46.6320597818561,
+      "reml_mgcv": 1828.33856378503,
       "bound": "lower"
     }
   }

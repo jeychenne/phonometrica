@@ -4047,14 +4047,13 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		if (progress && step % 5 == 0) progress(std::min(step, total_steps), total_steps);
 	};
 
-	if (!lambda_fixed && K > 0)
-	{
-		// Step 1: a common λ for all blocks, log10(λ) ∈ [−5, 12] (see
-		// penalized_lm for the range), swept from the smoothest end so that
-		// each fit starts from its neighbour's (and from a near-linear,
-		// well-conditioned fit at the start).
+	// Step 1: a common λ for all blocks, log10(λ) ∈ [−5, 12] (see
+	// penalized_lm for the range), swept from the smoothest end so that
+	// each fit starts from its neighbour's (and from a near-linear,
+	// well-conditioned fit at the start). True if it improved on `best`.
+	auto sweep_common_lambda = [&]() -> bool {
 		PirlsFit prev;
-		bool have_prev = false;
+		bool have_prev = false, improved = false;
 		for (int g = 48; g >= -20; g--)
 		{
 			std::vector<double> ll(K, 0.25 * g);
@@ -4067,8 +4066,15 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 				best = f;
 				log_lambda = ll;
 				have_best = true;
+				improved = true;
 			}
 		}
+		return improved;
+	};
+
+	if (!lambda_fixed && K > 0)
+	{
+		sweep_common_lambda();
 	}
 	else
 	{
@@ -4081,6 +4087,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	// steps of 0.25; θ: ±2 on the log scale in steps of 0.25) then a fine pass
 	// (±0.25 in steps of 0.05). A single smooth with no extra parameter only
 	// needs the fine pass around the grid optimum.
+	auto coordinate_search = [&]() {
 	for (int cycle = 0; have_best && n_coord > 0 && cycle < max_cycles; cycle++)
 	{
 		double max_change = 0;
@@ -4138,6 +4145,22 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			max_change = std::max(max_change, std::abs(get() - cycle_start));
 		}
 		if (max_change < 0.05) break;
+	}
+	};
+	coordinate_search();
+	// Step 2b (extended families): the sweep of step 1 was made at the
+	// starting values of the extra parameters (θ from the moments, Student's
+	// ν = 5), which can be far from their estimates. Where the criterion
+	// has a plateau towards λ → ∞ (a smooth reduced to its null space, its
+	// value then constant to 1e-6) and the sweep at those values preferred
+	// it, the coordinate search, which moves λ by at most 3.5 decades at a
+	// time, cannot leave it even when the criterion is lower at a moderate
+	// λ once θ is estimated (Student t y ~ s(x): log10(λ) 12 instead of
+	// 0.7, REML criterion 0.4 higher than mgcv's). So the sweep is made
+	// again at the estimated θ, and the search resumed if it found better.
+	if (n_theta > 0 && !lambda_fixed && K > 0 && have_best)
+	{
+		if (sweep_common_lambda()) coordinate_search();
 	}
 	// Step 3: Nelder–Mead polish over all coordinates jointly. The extra
 	// parameters are often strongly correlated with each other (σ and ν for
