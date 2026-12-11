@@ -136,11 +136,14 @@ public:
 	// in any DataTable-based format (Concordance XML, Dataset CSV). "nan"
 	// is the canonical write form (same representation as the scripting
 	// engine's string conversion). Read is permissive: empty cells and
-	// the tokens "nan", "NaN", "NA", "undefined" are all treated as NaN.
+	// the tokens "nan", "NaN", "NA", "undefined", "--undefined--" (Praat)
+	// are all treated as NaN.
 
 	/// True if `cell` is a recognised missing-value sentinel (empty, "nan",
-	/// "NaN", "NA", "undefined"). Used for column-type auto-detection and
-	/// to distinguish "numeric missing" from "parse error".
+	/// "NaN", "NA", "undefined", "--undefined--"). Used for column-type
+	/// auto-detection, to distinguish "numeric missing" from "parse error",
+	/// and by the model-fitting code (fitting.cpp) to drop incomplete rows:
+	/// this is the single list of missing-value tokens.
 	static bool is_missing_value_token(std::string_view cell);
 
 	/// Parse a cell as a finite double or NaN. Never throws: an unparseable

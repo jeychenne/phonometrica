@@ -43,6 +43,7 @@
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/prior.hpp>
 
 #include "printers.hpp"
@@ -182,6 +183,7 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 		else if (key == "reference_levels" && reference_levels)
 		{
 			*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
+			opts.strict_reference_levels = true;
 		}
 		else
 		{
@@ -859,6 +861,53 @@ void register_predict(Runtime &rt)
 	                });
 }
 
+// emmeans(model, factor) and emtrends(model, factor, variable) -> Dataset.
+// The application's natives print their table; headless, where they serve the
+// validation suites, they return it instead, one row per level of the factor:
+// "Level", then on the link scale "Estimate", "SE", "Lower", "Upper" (95%),
+// then "Response" (the estimate on the response scale; equal to Estimate for
+// trends and identity links) and "df" (infinite for z-based intervals).
+Handle<Dataset> emm_dataset(const stats::EMMResult &emm)
+{
+	auto ds = Handle<Dataset>::make();
+	intptr_t k = emm.levels.size();
+	ds->set_row_count(k);
+	ds->add_text_column(String("Level"), emm.levels);
+	ds->add_numeric_column(String("Estimate"), emm.emmean_link.data(), k);
+	ds->add_numeric_column(String("SE"), emm.se_link.data(), k);
+	ds->add_numeric_column(String("Lower"), emm.lower_link.data(), k);
+	ds->add_numeric_column(String("Upper"), emm.upper_link.data(), k);
+	ds->add_numeric_column(String("Response"), emm.emmean.data(), k);
+	Array<double> df(k, emm.df);
+	ds->add_numeric_column(String("df"), df.data(), k);
+	return ds;
+}
+
+void register_emmeans(Runtime &rt)
+{
+	rt.add_function("emmeans", [](Isolate &iso, const stats::Model &model, const String &factor) -> Handle<Dataset> {
+		try
+		{
+			return emm_dataset(stats::emmeans(model, factor));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+	rt.add_function("emtrends", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                               const String &var) -> Handle<Dataset> {
+		try
+		{
+			return emm_dataset(stats::emtrends(model, factor, var));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+}
+
 void register_bindings(Runtime &rt)
 {
 	register_classes(rt);
@@ -868,6 +917,7 @@ void register_bindings(Runtime &rt)
 	register_model_fields(rt);
 	register_export(rt);
 	register_predict(rt);
+	register_emmeans(rt);
 }
 
 } // namespace phonometrica::stats_host

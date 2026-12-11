@@ -168,6 +168,19 @@ QString referenceLevel(const stats::Model &m, const QString &variable)
 	return {};
 }
 
+// True when the main effect of a factor is coded by one indicator column per
+// level (a formula without intercept, such as y ~ 0 + vowel): its columns are
+// then the means of the levels, not contrasts with a reference level.
+bool mainEffectIsIndicator(const stats::Model &m, const QString &variable)
+{
+	QString ref = referenceLevel(m, variable);
+	if (ref.isEmpty()) return false;
+	QString col = variable + QLatin1Char('[') + ref + QLatin1Char(']');
+	for (intptr_t j = 0; j < m.coef_names.size(); j++)
+		if (qs(m.coef_names[j]) == col) return true;
+	return false;
+}
+
 // "vowel" + "i vs a" for "vowel[i]"; "vowel × context" + "i, coronal" for an interaction.
 struct TermLabel
 {
@@ -237,7 +250,8 @@ TermLabel termLabel(const stats::Model &m, const QString &name)
 		if (!levels.isEmpty())
 		{
 			QString ref = referenceLevel(m, names.first());
-			t.sub = ref.isEmpty() ? levels.first() : tr("%1 vs %2").arg(levels.first(), ref);
+			t.sub = ref.isEmpty() || mainEffectIsIndicator(m, names.first()) ? levels.first()
+			                                                                    : tr("%1 vs %2").arg(levels.first(), ref);
 		}
 		else
 		{
@@ -625,7 +639,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		for (intptr_t i = 0; i < m.variable_info.size(); i++)
 		{
 			auto &vi = m.variable_info[i];
-			if (!vi.numeric && !vi.levels.empty())
+			if (!vi.numeric && !vi.levels.empty() && !mainEffectIsIndicator(m, qs(vi.name)))
 				refs << qs(vi.name) + QLatin1Char(' ') + qs(vi.levels[0]);
 		}
 		if (!refs.isEmpty())

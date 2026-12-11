@@ -27,9 +27,9 @@
  *   factor levels   every categorical variable gets factor(..., levels = ...) with Phonometrica's order, which puts    *
  *                   a user-set reference level first.                                                                 *
  *   contrasts       options(contrasts = ...) is reset, in case the user's .Rprofile changed it.                       *
- *   coding          R codes a factor with one dummy per level when a formula is not hierarchical (e.g. f:g without   *
- *                   g, or no intercept); Phonometrica always uses treatment contrasts. Such models are refused (see   *
- *                   coding_blocker) rather than exported with a parameterization that cannot match.                   *
+ *   coding          Phonometrica codes factors by R's own margin rule (full_dummy_coding, formula.hpp), so a formula  *
+ *                   without an intercept or without its lower-order terms has the same columns in both programs;    *
+ *                   compute_names derives the expected names with the same rule.                                      *
  *   method          REML/ML is always written out.                                                                    *
  *   Student t       glmmTMB's t_family diverges on a Hz-scale response, so the script fits a standardized response    *
  *                   and transforms back (exact for a location-scale family).                                          *
@@ -84,7 +84,8 @@ std::string str(const String &s)
 
 bool is_missing_cell(const String &cell)
 {
-	return cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA";
+	// The fitting code's list (DataTable::is_missing_value_token).
+	return DataTable::is_missing_value_token(cell.view());
 }
 
 // Parse a cell exactly as fitting.cpp does (String::to_float, finite only).
@@ -224,177 +225,6 @@ std::vector<std::string> split_group(const String &group, bool synthetic)
 
 
 // ─────────────────────────────────────────────────────────────────────
-// Factor coding: does R parameterize the formula the way Phonometrica does?
-// ─────────────────────────────────────────────────────────────────────
-
-// One model-formula context: the fixed part, or the left-hand side of one
-// random term. `phon_full` gives, per term, whether Phonometrica codes a
-// categorical main effect with one dummy per level (true only for main-effect
-// slopes of a random term without intercept; see build_grouping).
-struct CodingContext
-{
-	String where;                       // "the fixed effects" or "the random term (0 + a | g)"
-	bool intercept = true;
-	std::vector<std::vector<std::string>> terms;
-	bool phon_full_main_effects = false;
-};
-
-// Emulates R's TermCode (src/library/stats/src/model.c): terms are taken in
-// order of increasing degree; a factor in a term is coded by contrasts if the
-// term with that factor removed is present (the empty term counts as present),
-// and by one dummy per level otherwise. Without an intercept, the first factor
-// found is switched to dummy coding. Returns an empty string if R and
-// Phonometrica agree, otherwise a user-facing explanation.
-template<class IsCategorical>
-std::string coding_mismatch(const CodingContext &ctx, IsCategorical is_categorical)
-{
-	auto as_set = [](const std::vector<std::string> &t) { return std::set<std::string>(t.begin(), t.end()); };
-
-	std::vector<size_t> order(ctx.terms.size());
-	for (size_t i = 0; i < order.size(); i++) order[i] = i;
-	std::stable_sort(order.begin(), order.end(),
-	                 [&](size_t a, size_t b) { return ctx.terms[a].size() < ctx.terms[b].size(); });
-
-	std::set<std::set<std::string>> present;
-	for (auto &t : ctx.terms) present.insert(as_set(t));
-
-	bool first_factor_pending = !ctx.intercept;
-
-	for (size_t oi : order)
-	{
-		const auto &term = ctx.terms[oi];
-		for (const auto &v : term)
-		{
-			if (!is_categorical(v)) continue;
-
-			bool r_full;
-			std::string why;
-			if (first_factor_pending)
-			{
-				r_full = true;
-				first_factor_pending = false;
-				why = "there is no intercept";
-			}
-			else
-			{
-				auto rest = as_set(term);
-				rest.erase(v);
-				r_full = !rest.empty() && present.find(rest) == present.end();
-				if (r_full)
-				{
-					std::string missing;
-					for (auto &r : rest)
-					{
-						if (!missing.empty()) missing += ":";
-						missing += r;
-					}
-					why = "the lower-order term '" + missing + "' is absent";
-				}
-			}
-
-			bool phon_full = ctx.phon_full_main_effects && term.size() == 1;
-
-			if (r_full != phon_full)
-			{
-				std::string tname;
-				for (auto &x : term)
-				{
-					if (!tname.empty()) tname += ":";
-					tname += x;
-				}
-				if (r_full)
-				{
-					return "In " + str(ctx.where) + ", R would code the factor '" + v + "' in the term '" + tname +
-					       "' with one dummy variable per level, because " + why +
-					       ", whereas Phonometrica uses treatment contrasts. The two fits would be "
-					       "parameterized differently and could not be compared. Make the formula "
-					       "hierarchical (include every lower-order term, and the intercept) to export it.";
-				}
-				return "In " + str(ctx.where) + ", Phonometrica codes every categorical slope with one "
-				       "dummy per level, but R would use treatment contrasts for '" + v +
-				       "' because only the first factor of a term without intercept gets full coding. "
-				       "Use a separate random term for each categorical slope to export this model.";
-			}
-		}
-	}
-	return std::string();
-}
-
-std::vector<CodingContext> coding_contexts(const Formula &f)
-{
-	std::vector<CodingContext> out;
-
-	CodingContext fixed;
-	fixed.where = "the fixed effects";
-	fixed.intercept = f.intercept;
-	for (auto &t : f.fixed)
-	{
-		std::vector<std::string> vars;
-		for (auto &v : t.variables) vars.push_back(str(v));
-		fixed.terms.push_back(std::move(vars));
-	}
-	out.push_back(std::move(fixed));
-
-	for (auto &rt : f.random)
-	{
-		CodingContext c;
-		c.where = String("the random term ");
-		c.where.append(rt.to_string());
-		c.intercept = rt.intercept;
-		c.phon_full_main_effects = !rt.intercept;
-		for (auto &t : rt.slopes)
-		{
-			std::vector<std::string> vars;
-			for (auto &v : t.variables) vars.push_back(str(v));
-			c.terms.push_back(std::move(vars));
-		}
-		out.push_back(std::move(c));
-	}
-	return out;
-}
-
-template<class IsCategorical>
-std::string formula_coding_blocker(const Formula &f, IsCategorical is_categorical)
-{
-	for (auto &ctx : coding_contexts(f))
-	{
-		auto msg = coding_mismatch(ctx, is_categorical);
-		if (!msg.empty()) return msg;
-	}
-	return std::string();
-}
-
-// Categorical-ness from the model's own metadata (no data needed), for the
-// GUI tooltip. variable_info covers fixed-effects predictors; a variable that
-// only appears as a random slope is categorical iff the engine produced
-// "var[level]" term names for it.
-bool model_says_categorical(const Model &m, const std::string &v)
-{
-	for (auto &vi : m.variable_info)
-		if (str(vi.name) == v) return !vi.numeric;
-
-	std::string prefix = v + "[";
-	auto matches = [&](const String &name) {
-		std::string n = str(name);
-		size_t start = 0;
-		for (size_t i = 0; i <= n.size(); i++)
-		{
-			if (i == n.size() || n[i] == ':')
-			{
-				if (n.compare(start, prefix.size(), prefix) == 0) return true;
-				start = i + 1;
-			}
-		}
-		return false;
-	};
-	for (auto &g : m.random_effects)
-		for (auto &t : g.term_names)
-			if (matches(t)) return true;
-	return false;
-}
-
-
-// ─────────────────────────────────────────────────────────────────────
 // Family dispatch
 // ─────────────────────────────────────────────────────────────────────
 
@@ -509,12 +339,15 @@ struct NamedColumn
 
 // Columns of one term, in the engine's order (build_interaction: the first
 // component varies slowest). `full_rank` mirrors expand_variable's flag.
-std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, bool full_rank)
+// The columns of one term; full[i] says whether factor i is coded by one
+// indicator per level (true) or by treatment contrasts.
+std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, const std::vector<bool> &full)
 {
 	std::vector<NamedColumn> result{{"", ""}};
 	bool first = true;
-	for (auto *v : vars)
+	for (size_t i = 0; i < vars.size(); i++)
 	{
+		const VarDesc *v = vars[i];
 		std::vector<NamedColumn> one;
 		if (v->numeric)
 		{
@@ -522,7 +355,7 @@ std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, 
 		}
 		else
 		{
-			for (size_t k = full_rank ? 0 : 1; k < v->levels.size(); k++)
+			for (size_t k = full[i] ? 0 : 1; k < v->levels.size(); k++)
 				one.push_back({v->name + "[" + v->levels[k] + "]", v->rname + v->levels[k]});
 		}
 		std::vector<NamedColumn> crossed;
@@ -595,13 +428,22 @@ void compute_names(Plan &plan)
 	plan.re_terms.clear();
 	plan.re_labels.clear();
 	plan.smooths.clear();
+	// Factors are coded by R's margin rule, as at fit time (full_dummy_coding).
+	auto is_factor = [&](const String &v) {
+		auto *d = plan.var(str(v));
+		return d && !d->numeric;
+	};
+	auto add_terms = [&](const Array<FixedTerm> &terms, bool intercept, std::vector<NamedColumn> &out) {
+		auto coding = full_dummy_coding(terms, intercept, is_factor);
+		for (intptr_t i = 0; i < terms.size(); i++)
+		{
+			std::vector<const VarDesc *> comps;
+			for (auto &v : terms[i].variables) comps.push_back(plan.var(str(v)));
+			for (auto &c : term_columns(comps, coding[(size_t) i])) out.push_back(c);
+		}
+	};
 	if (f.intercept) plan.fixed.push_back({"Intercept", "(Intercept)"});
-	for (auto &t : f.fixed)
-	{
-		std::vector<const VarDesc *> comps;
-		for (auto &v : t.variables) comps.push_back(plan.var(str(v)));
-		for (auto &c : term_columns(comps, false)) plan.fixed.push_back(c);
-	}
+	add_terms(f.fixed, f.intercept, plan.fixed);
 	// mgcv labels a smooth "s(x)", "s(x):g<level>" for a level of a by-factor and
 	// "s(g):x" for a numeric by-variable (a random slope with bs = "re").
 	// A tensor product smooth is "te(x,z)" (or "ti(x,z)") in mgcv, its
@@ -634,13 +476,7 @@ void compute_names(Plan &plan)
 		const auto &rt = f.random[k];
 		std::vector<NamedColumn> cols;
 		if (rt.intercept) cols.push_back({"Intercept", "(Intercept)"});
-		for (auto &t : rt.slopes)
-		{
-			std::vector<const VarDesc *> comps;
-			for (auto &v : t.variables) comps.push_back(plan.var(str(v)));
-			bool full = t.variables.size() == 1 && !rt.intercept;
-			for (auto &c : term_columns(comps, full)) cols.push_back(c);
-		}
+		add_terms(rt.slopes, rt.intercept, cols);
 		plan.re_terms.push_back(std::move(cols));
 		plan.re_labels.push_back(k < plan.model->random_effects.size()
 		                         ? str(plan.model->random_effects[k].group_name) : str(rt.group));
@@ -777,13 +613,6 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 			fail("The variable '" + v->name + "' no longer has the type or levels it had when the model was fitted." +
 			     stale_data_hint);
 	}
-
-	// ── Coding check with the authoritative, data-derived types ──────
-	auto categorical = [&](const std::string &name) {
-		auto *v = plan.var(name);
-		return v && !v->numeric;
-	};
-	if (auto msg = formula_coding_blocker(f, categorical); !msg.empty()) fail(msg);
 
 	// ── Coefficient and random-effect term names ─────────────────────
 	if (static_cast<intptr_t>(f.random.size()) != model.random_effects.size())
@@ -1976,9 +1805,6 @@ String r_export_blocker(const Model &model)
 	if (model.has_smooth_terms() && model.smooth_log_lambda.size() != model.smooth_lambda_count())
 		return "This model was saved by an older version of Phonometrica that did not record its smoothing "
 		       "parameters. Refit it to export it to R.";
-
-	auto msg = formula_coding_blocker(f, [&](const std::string &v) { return model_says_categorical(model, v); });
-	if (!msg.empty()) return String(msg.c_str());
 
 	return String();
 }

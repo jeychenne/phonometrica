@@ -32,6 +32,8 @@
 #include <random>
 #include <vector>
 #include <map>
+#include <set>
+#include <cstdio>
 #include <boost/math/distributions/normal.hpp>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/regression.hpp>
@@ -57,13 +59,25 @@ struct DesignColumn
 };
 
 // A variable expanded into its design columns.
-// Continuous: one column.  Categorical: k-1 dummy columns (treatment contrasts).
+// Continuous: one column. Categorical: one indicator column per level, the
+// reference level first; a term uses all of them (indicator coding) or all
+// but the first (treatment contrasts), as full_dummy_coding() decides.
 struct ExpandedVariable
 {
 	std::vector<DesignColumn> columns;
 	bool numeric = true;
 	Array<String> levels; // sorted levels for categorical variables (empty for numeric)
+	double mean = 0;      // numeric only: mean over the rows used
 };
+
+// The columns a variable contributes to a term: the variable itself if it is
+// numeric, its k indicator columns if `full`, its k - 1 treatment contrasts
+// (the reference level left out) otherwise.
+static std::vector<DesignColumn> coded_columns(const ExpandedVariable &ev, bool full)
+{
+	if (ev.numeric || full) return ev.columns;
+	return std::vector<DesignColumn>(ev.columns.begin() + 1, ev.columns.end());
+}
 
 
 // =====================================================================
@@ -102,15 +116,26 @@ static bool try_get_number(const DataTable &data, intptr_t row, intptr_t col, do
 	return false;
 }
 
+// Whether a cell is one of the missing-value tokens. The list is the table's
+// (DataTable::is_missing_value_token: empty, NA, nan, NaN, undefined and
+// Praat's --undefined--), so that a column the table shows as numeric is
+// numeric here too.
+static bool is_missing_cell(const String &cell)
+{
+	return DataTable::is_missing_value_token(cell.view());
+}
+
 // Determine whether a column is numeric.
 // A column is numeric if every non-missing cell parses as a finite double.
-// Returns false (categorical) if any non-missing cell fails to parse.
+// Returns false (categorical) if any non-missing cell fails to parse. Cells
+// that parse as a non-finite number (inf, 1e999) are refused earlier, in
+// check_column_values().
 static bool is_numeric_column(const DataTable &data, intptr_t col, const std::vector<intptr_t> &rows)
 {
 	for (intptr_t row : rows)
 	{
 		String cell = data.get_cell(row, col);
-		if (cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA") continue;
+		if (is_missing_cell(cell)) continue;
 
 		bool ok = false;
 		double val = cell.to_float(&ok);
@@ -137,8 +162,7 @@ static std::vector<intptr_t> find_complete_rows(const DataTable &data,
 		bool complete = true;
 		for (intptr_t col : col_indices)
 		{
-			String cell = data.get_cell(i, col);
-			if (cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA")
+			if (is_missing_cell(data.get_cell(i, col)))
 			{
 				complete = false;
 				break;
@@ -150,6 +174,126 @@ static std::vector<intptr_t> find_complete_rows(const DataTable &data,
 	}
 
 	return rows;
+}
+
+
+// =====================================================================
+// Checks on the values of a column
+// =====================================================================
+
+// What the non-missing cells of a column are, over the rows used.
+struct ColumnValues
+{
+	intptr_t n_number = 0;      // finite numbers
+	intptr_t n_text = 0;        // cells that are not numbers
+	intptr_t n_comma = 0;       // text cells that are numbers written with a decimal comma
+	std::map<std::string, intptr_t> nonfinite; // inf, -inf, 1e999, NAN...: count per token
+	std::map<std::string, intptr_t> text;      // text cells: count per value
+
+	intptr_t n_nonfinite() const
+	{
+		intptr_t k = 0;
+		for (auto &kv : nonfinite) k += kv.second;
+		return k;
+	}
+};
+
+static ColumnValues column_values(const DataTable &data, intptr_t col, const std::vector<intptr_t> &rows)
+{
+	ColumnValues cv;
+	for (intptr_t row : rows)
+	{
+		String cell = data.get_cell(row, col);
+		if (is_missing_cell(cell)) continue;
+		bool ok = false;
+		double val = cell.to_float(&ok);
+		std::string key(cell.data(), cell.size());
+		if (ok && std::isfinite(val)) {
+			cv.n_number++;
+		}
+		else if (ok) {
+			cv.nonfinite[key]++;
+		}
+		else
+		{
+			cv.n_text++;
+			cv.text[key]++;
+			auto comma = key.find(',');
+			if (comma != std::string::npos && key.find(',', comma + 1) == std::string::npos)
+			{
+				std::string dotted = key;
+				dotted[comma] = '.';
+				char *end = nullptr;
+				double v = std::strtod(dotted.c_str(), &end);
+				if (end == dotted.c_str() + dotted.size() && std::isfinite(v)) cv.n_comma++;
+			}
+		}
+	}
+	return cv;
+}
+
+// "'a' (3 rows), 'b' (1 row)": the most frequent values first, at most `max`.
+static std::string list_values(const std::map<std::string, intptr_t> &counts, size_t max = 5)
+{
+	std::vector<std::pair<std::string, intptr_t>> v(counts.begin(), counts.end());
+	std::stable_sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.second > b.second; });
+	std::string out;
+	for (size_t i = 0; i < v.size() && i < max; i++)
+	{
+		if (i > 0) out += ", ";
+		out += "'" + v[i].first + "' (" + std::to_string(v[i].second) + (v[i].second == 1 ? " row)" : " rows)");
+	}
+	if (v.size() > max) out += ", ...";
+	return out;
+}
+
+// Refuse the values of a column that would silently change the model:
+//   - a non-finite number (inf, -inf, 1e999, NAN) in a column that is
+//     otherwise numeric: it is neither a number a model can use nor a
+//     missing value;
+//   - a column that is categorical only because a few of its cells are not
+//     numbers (at least 90% of its non-missing cells are numbers): most
+//     likely a missing-value token the table does not know ("n/a", "-",
+//     "null"), which would otherwise turn a covariate into a factor, or
+//     numbers with a decimal comma. A reference level given for the column
+//     says that it is meant to be categorical, and lifts this check.
+// `what` names the role of the column ("predictor", "response", "offset"...).
+static void check_column_values(const DataTable &data, intptr_t col, const std::vector<intptr_t> &rows,
+                                const char *what, bool categorical_intended)
+{
+	auto cv = column_values(data, col, rows);
+	String name = data.get_header(col);
+	intptr_t n = cv.n_number + cv.n_text + cv.n_nonfinite();
+	if (n == 0) return;
+
+	if (cv.n_text == 0 && !cv.nonfinite.empty())
+	{
+		intptr_t k = cv.n_nonfinite();
+		throw error("Column '%' (%) contains % in % of the rows used: a model needs finite numbers. Replace "
+		            "these cells with NA if the values are missing, or with finite numbers",
+		            name, what, String(("the non-finite value" + std::string(cv.nonfinite.size() > 1 ? "s " : " ")
+		                                + list_values(cv.nonfinite)).c_str()), k);
+	}
+	if (cv.n_text == 0 || categorical_intended) return;
+
+	if (cv.n_comma >= 0.9 * double(n))
+	{
+		throw error("Column '%' (%) looks like numbers written with a decimal comma (%): numbers must use a "
+		            "decimal point (1.5, not 1,5). Convert the column, or set a reference level for it if it is "
+		            "meant to be categorical",
+		            name, what, String(list_values(cv.text, 3).c_str()));
+	}
+	intptr_t numbers = cv.n_number + cv.n_nonfinite();
+	if (numbers >= 0.9 * double(n))
+	{
+		throw error("Column '%' (%) would be treated as categorical because % of its % non-missing cells are "
+		            "not numbers: %. If these cells are missing values, replace them with NA or leave them "
+		            "empty (the missing-value tokens are an empty cell, NA, nan, NaN, undefined and "
+		            "--undefined--); if they are mistakes, correct them. If '%' is meant to be categorical, set a "
+		            "reference level for it (option \"reference_levels\", or the menu of the analysis view) and "
+		            "it will be used as a factor",
+		            name, what, cv.n_text, n, String(list_values(cv.text).c_str()), name);
+	}
 }
 
 
@@ -226,11 +370,12 @@ static String lookup_reference(const String &name, const std::map<String, String
 }
 
 
-// Expand a single variable into design columns.
+// Expand a single variable into design columns: the column itself if it is
+// numeric, one indicator column per level (reference first) if it is
+// categorical. Which of them a term uses is decided by coded_columns().
 static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
                                          const std::vector<intptr_t> &rows,
-                                         const std::map<String, String> &reference_levels,
-                                         bool full_rank = false)
+                                         const std::map<String, String> &reference_levels)
 {
 	ExpandedVariable ev;
 	String name = data.get_header(col);
@@ -242,15 +387,13 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 		DesignColumn dc;
 		dc.name = name;
 		dc.values = extract_numeric(data, col, rows);
+		double sum = 0.0;
+		for (double v : dc.values) sum += v;
+		ev.mean = dc.values.empty() ? 0.0 : sum / double(dc.values.size());
 		ev.columns.push_back(std::move(dc));
 	}
 	else
 	{
-		// Categorical.
-		// full_rank=false (default): treatment contrasts, k-1 dummies (reference level omitted).
-		// full_rank=true: cell-means coding, k dummies (all levels included).
-		// The full_rank form is used for (0 + factor | group) random effects,
-		// where there is no intercept to absorb the reference level.
 		ev.numeric = false;
 		ev.levels = extract_levels(data, col, rows, lookup_reference(name, reference_levels));
 
@@ -258,8 +401,7 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 			throw error("Categorical variable '%' has fewer than 2 levels", name);
 		}
 
-		intptr_t start_level = full_rank ? 0 : 1;
-		for (intptr_t k = start_level; k < ev.levels.size(); k++)
+		for (intptr_t k = 0; k < ev.levels.size(); k++)
 		{
 			DesignColumn dc;
 			dc.name = name;
@@ -287,18 +429,18 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 // Interaction expansion
 // =====================================================================
 
-// Build design columns for an interaction term (a:b or a:b:c).
-// This takes the cross product of columns from each component variable.
-static std::vector<DesignColumn> build_interaction(const std::vector<ExpandedVariable> &components,
+// Build design columns for an interaction term (a:b or a:b:c): the products
+// of the columns of its components, the last component varying fastest.
+static std::vector<DesignColumn> build_interaction(const std::vector<std::vector<DesignColumn>> &components,
                                                     size_t n_rows)
 {
 	// Start with the columns from the first component.
-	std::vector<DesignColumn> result = components[0].columns;
+	std::vector<DesignColumn> result = components[0];
 
 	// Successively cross with each additional component.
 	for (size_t c = 1; c < components.size(); c++)
 	{
-		auto &next = components[c].columns;
+		auto &next = components[c];
 		std::vector<DesignColumn> crossed;
 
 		for (auto &left : result)
@@ -322,6 +464,34 @@ static std::vector<DesignColumn> build_interaction(const std::vector<ExpandedVar
 	}
 
 	return result;
+}
+
+// The columns of a list of terms (the fixed part, or the left-hand side of a
+// random term), with the coding of each factor given by R's margin rule.
+// `expanded` maps each variable to its expansion.
+template<class Lookup>
+static std::vector<DesignColumn> build_term_columns(const Array<FixedTerm> &terms, bool intercept, Lookup expanded,
+                                                    size_t n)
+{
+	auto coding = full_dummy_coding(terms, intercept,
+	                                [&](const String &v) { return !expanded(v).numeric; });
+	std::vector<DesignColumn> out;
+	for (intptr_t i = 0; i < terms.size(); i++)
+	{
+		auto &ft = terms[i];
+		std::vector<std::vector<DesignColumn>> components;
+		for (intptr_t j = 0; j < ft.variables.size(); j++)
+			components.push_back(coded_columns(expanded(ft.variables[j]), coding[(size_t) i][(size_t) j]));
+		if (components.size() == 1)
+		{
+			for (auto &dc : components[0]) out.push_back(std::move(dc));
+		}
+		else
+		{
+			for (auto &dc : build_interaction(components, n)) out.push_back(std::move(dc));
+		}
+	}
+	return out;
 }
 
 
@@ -388,34 +558,12 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 		all_columns.push_back(std::move(dc));
 	}
 
-	// Fixed-effects terms
-	for (intptr_t i = 0; i < formula.fixed.size(); i++)
-	{
-		auto &ft = formula.fixed[i];
-
-		if (ft.variables.size() == 1)
-		{
-			// Main effect: directly use the expanded columns.
-			std::string key(ft.variables[0].data(), ft.variables[0].size());
-			auto &ev = var_exp_map[key];
-			for (auto &dc : ev.columns) {
-				all_columns.push_back(dc);
-			}
-		}
-		else
-		{
-			// Interaction: cross-product of component columns.
-			std::vector<ExpandedVariable> components;
-			for (intptr_t j = 0; j < ft.variables.size(); j++)
-			{
-				std::string key(ft.variables[j].data(), ft.variables[j].size());
-				components.push_back(var_exp_map[key]);
-			}
-			auto interaction_cols = build_interaction(components, n);
-			for (auto &dc : interaction_cols) {
-				all_columns.push_back(std::move(dc));
-			}
-		}
+	// Fixed-effects terms, each factor coded as R's model.matrix codes it.
+	auto lookup = [&](const String &name) -> const ExpandedVariable & {
+		return var_exp_map[std::string(name.data(), name.size())];
+	};
+	for (auto &dc : build_term_columns(formula.fixed, formula.intercept, lookup, n)) {
+		all_columns.push_back(std::move(dc));
 	}
 
 	// ── Response variable ────────────────────────────────────────────
@@ -499,10 +647,388 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 		vi.name = String(kv.first);
 		vi.numeric = kv.second.numeric;
 		vi.levels = kv.second.levels;
+		vi.mean = kv.second.numeric ? kv.second.mean : std::numeric_limits<double>::quiet_NaN();
 		dm.variable_info.append(std::move(vi));
 	}
 
 	return dm;
+}
+
+
+// =====================================================================
+// Rank of a design matrix
+// =====================================================================
+
+// Columns that are linear combinations of other columns.
+struct RankResult
+{
+	intptr_t rank = 0;
+	// Aliased columns: each is a combination of columns that come before it
+	// (the coefficients R reports as NA), in column order.
+	std::vector<intptr_t> aliased;
+	// For each aliased column, the combination: (earlier column, coefficient)
+	// in the units of X. Empty for a column that is zero in every row.
+	std::vector<std::vector<std::pair<intptr_t, double>>> combination;
+};
+
+// R's tolerance for lm.fit and glm.fit (dqrdc2): a column whose norm, once
+// the columns before it are projected out, is below 1e-7 times its own norm
+// is aliased.
+static constexpr double rank_tolerance = 1e-7;
+
+// The rank of X, tested on its columns scaled to unit length (so that the
+// test measures collinearity, not units), with R's rule: the columns are
+// taken in order and a column is aliased when it is (to the tolerance) a
+// combination of the columns kept before it. A Householder QR without
+// pivoting settles the usual full-rank case; the aliased columns of a
+// deficient matrix are then found one at a time (Gram-Schmidt with
+// reorthogonalization), which also gives their combinations.
+static RankResult design_rank(const Eigen::Ref<const Eigen::MatrixXd> &X)
+{
+	const intptr_t n = X.rows(), p = X.cols();
+	RankResult res;
+	if (p == 0) return res;
+
+	Eigen::VectorXd norms(p);
+	bool any_zero = false;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		norms[j] = X.col(j).norm();
+		if (!(norms[j] > 0) || !std::isfinite(norms[j])) any_zero = true;
+	}
+
+	if (!any_zero && n >= p)
+	{
+		Eigen::MatrixXd A = X * norms.cwiseInverse().asDiagonal();
+		Eigen::HouseholderQR<Eigen::MatrixXd> qr(A);
+		const auto &R = qr.matrixQR();
+		bool full = true;
+		for (intptr_t j = 0; j < p && full; j++)
+			full = std::abs(R(j, j)) >= rank_tolerance;
+		if (full)
+		{
+			res.rank = p;
+			return res;
+		}
+	}
+
+	const intptr_t qmax = std::min(n, p);
+	Eigen::MatrixXd Q(n, qmax);
+	Eigen::MatrixXd Rk = Eigen::MatrixXd::Zero(qmax, qmax);
+	std::vector<intptr_t> kept;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		if (!(norms[j] > 0) || !std::isfinite(norms[j]))
+		{
+			res.aliased.push_back(j);
+			res.combination.emplace_back();
+			continue;
+		}
+		const intptr_t r = (intptr_t) kept.size();
+		Eigen::VectorXd v = X.col(j) / norms[j];
+		Eigen::VectorXd c = Eigen::VectorXd::Zero(r);
+		for (int pass = 0; pass < 2 && r > 0; pass++)
+		{
+			Eigen::VectorXd d = Q.leftCols(r).transpose() * v;
+			v -= Q.leftCols(r) * d;
+			c += d;
+		}
+		double rn = v.norm();
+		if (rn < rank_tolerance || r >= qmax)
+		{
+			Eigen::VectorXd b = Rk.topLeftCorner(r, r).triangularView<Eigen::Upper>().solve(c);
+			std::vector<std::pair<intptr_t, double>> comb;
+			for (intptr_t i = 0; i < r; i++)
+				comb.emplace_back(kept[(size_t) i], b[i] * norms[j] / norms[kept[(size_t) i]]);
+			res.aliased.push_back(j);
+			res.combination.push_back(std::move(comb));
+		}
+		else
+		{
+			Q.col(r) = v / rn;
+			Rk.block(0, r, r, 1) = c;
+			Rk(r, r) = rn;
+			kept.push_back(j);
+		}
+	}
+	res.rank = (intptr_t) kept.size();
+	return res;
+}
+
+static std::string str_of(const String &s)
+{
+	return std::string(s.data(), (size_t) s.size());
+}
+
+static std::string format_number(double v)
+{
+	char buf[32];
+	std::snprintf(buf, sizeof buf, "%.4g", v);
+	return buf;
+}
+
+// "lin = 3*Intercept + 2*x1", or "zero is 0 in every row used".
+static std::string describe_alias(const RankResult &rr, size_t k, const std::vector<std::string> &names)
+{
+	const std::string &name = names[(size_t) rr.aliased[k]];
+	const auto &comb = rr.combination[k];
+	double big = 0;
+	for (auto &t : comb) big = std::max(big, std::abs(t.second));
+	std::string out = "'" + name + "'";
+	if (comb.empty() || big == 0) return out + " is 0 in every row used";
+	out += " = ";
+	int shown = 0, total = 0;
+	for (auto &t : comb)
+	{
+		if (std::abs(t.second) <= 1e-8 * big) continue;
+		total++;
+		if (shown == 6) continue;
+		double c = t.second;
+		bool neg = c < 0;
+		if (shown > 0) out += neg ? " - " : " + ";
+		else if (neg) out += "-";
+		double a = std::abs(c);
+		std::string num = format_number(a);
+		if (num != "1") out += num + "*";
+		out += names[(size_t) t.first];
+		shown++;
+	}
+	if (total > shown) out += " + ... (" + std::to_string(total - shown) + " more)";
+	return out;
+}
+
+static std::string format_lines(const RankResult &rr, const std::vector<std::string> &names)
+{
+	std::string out;
+	size_t max = 8;
+	for (size_t k = 0; k < rr.aliased.size() && k < max; k++)
+		out += "\n  - " + describe_alias(rr, k, names);
+	if (rr.aliased.size() > max)
+		out += "\n  - ... and " + std::to_string(rr.aliased.size() - max) + " more";
+	return out;
+}
+
+
+// The fixed-effects design must have full column rank: a rank-deficient
+// design stops the fit with an error that names the aliased columns, how
+// each is a combination of the others, the likely cause, and (for a formula
+// that is not hierarchical) versions of the model that can be estimated. No
+// column is dropped. Checked before any engine runs, for every family and
+// for the fixed part of mixed models and GAMs.
+static void check_fixed_rank(const DesignMatrix &dm, const DataTable &data, const Formula &formula,
+                             const std::vector<intptr_t> &rows, const String &family,
+                             const std::map<String, String> &reference_levels)
+{
+	const intptr_t n = dm.nobs, p = dm.ncol;
+	if (p == 0) return;
+	Eigen::Map<const Eigen::MatrixXd> X(dm.X.data(), n, p);
+	auto rr = design_rank(X);
+	if (rr.rank == p) return;
+
+	std::vector<std::string> names;
+	for (intptr_t j = 0; j < p; j++) names.push_back(str_of(dm.coef_names[j]));
+
+	auto info = [&](const String &v) -> const Model::VariableInfo * {
+		for (intptr_t i = 0; i < dm.variable_info.size(); i++)
+			if (dm.variable_info[i].name == v) return &dm.variable_info[i];
+		return nullptr;
+	};
+	auto is_factor = [&](const String &v) {
+		auto *vi = info(v);
+		return vi && !vi->numeric;
+	};
+	auto cell_of = [&](intptr_t row, const String &v) {
+		return data.get_cell(row, find_column(data, v));
+	};
+
+	std::vector<std::string> causes;
+
+	// Empty cells of the interactions of factors.
+	for (intptr_t t = 0; t < formula.fixed.size(); t++)
+	{
+		Array<String> factors;
+		for (intptr_t v = 0; v < formula.fixed[t].variables.size(); v++)
+			if (is_factor(formula.fixed[t].variables[v])) factors.append(formula.fixed[t].variables[v]);
+		if (factors.size() < 2) continue;
+		double ncells = 1;
+		for (intptr_t f = 0; f < factors.size(); f++) ncells *= (double) info(factors[f])->levels.size();
+		if (ncells > 1e5) continue;
+		std::set<std::vector<std::string>> seen;
+		for (intptr_t r : rows)
+		{
+			std::vector<std::string> key;
+			for (intptr_t f = 0; f < factors.size(); f++) key.push_back(str_of(cell_of(r, factors[f])));
+			seen.insert(std::move(key));
+		}
+		if ((double) seen.size() >= ncells) continue;
+		// List the first empty cells, in level order.
+		std::vector<std::string> empty;
+		std::vector<intptr_t> idx((size_t) factors.size(), 0);
+		intptr_t nempty = (intptr_t) ncells - (intptr_t) seen.size();
+		while (true)
+		{
+			std::vector<std::string> key;
+			for (intptr_t f = 0; f < factors.size(); f++) key.push_back(str_of(info(factors[f])->levels[idx[(size_t) f]]));
+			if (!seen.count(key) && empty.size() < 3)
+			{
+				std::string c;
+				for (intptr_t f = 0; f < factors.size(); f++)
+					c += std::string(f ? ", " : "") + str_of(factors[f]) + " = " + key[(size_t) f];
+				empty.push_back(c);
+			}
+			intptr_t f = factors.size() - 1;
+			while (f >= 0 && ++idx[(size_t) f] == info(factors[f])->levels.size()) idx[(size_t) f--] = 0;
+			if (f < 0) break;
+		}
+		std::string label;
+		for (intptr_t f = 0; f < factors.size(); f++) label += std::string(f ? " x " : "") + str_of(factors[f]);
+		std::string c = std::to_string(nempty) + (nempty == 1 ? " cell" : " cells") + " of " + label +
+		                (nempty == 1 ? " has" : " have") + " no observation (";
+		for (size_t e = 0; e < empty.size(); e++) c += (e ? "; " : "") + empty[e];
+		if ((intptr_t) empty.size() < nempty) c += "; ...";
+		causes.push_back(c + "), so the interaction cannot be estimated for " + (nempty == 1 ? "it" : "them") +
+		                 ": merge or drop levels, or leave the interaction out");
+	}
+
+	// A factor nested in another: each level of g occurs with one level of a.
+	Array<String> fvars;
+	for (intptr_t t = 0; t < formula.fixed.size(); t++)
+		for (intptr_t v = 0; v < formula.fixed[t].variables.size(); v++)
+		{
+			const String &x = formula.fixed[t].variables[v];
+			bool dup = false;
+			for (intptr_t k = 0; k < fvars.size(); k++) dup = dup || fvars[k] == x;
+			if (!dup) fvars.append(x);
+		}
+	for (intptr_t i = 0; i < fvars.size(); i++)
+	{
+		for (intptr_t j = 0; j < fvars.size(); j++)
+		{
+			if (i == j || !is_factor(fvars[i]) || !is_factor(fvars[j])) continue;
+			const String &g = fvars[i], &a = fvars[j];
+			std::map<std::string, std::string> parent;
+			bool nested = true;
+			for (intptr_t r : rows)
+			{
+				auto kg = str_of(cell_of(r, g)), ka = str_of(cell_of(r, a));
+				auto it = parent.find(kg);
+				if (it == parent.end()) parent[kg] = ka;
+				else if (it->second != ka) { nested = false; break; }
+			}
+			if (!nested) continue;
+			if (info(g)->levels.size() == info(a)->levels.size())
+			{
+				if (i < j)
+					causes.push_back("'" + str_of(g) + "' and '" + str_of(a) + "' are the same classification of the "
+					                 "rows under two names: keep one of them");
+			}
+			else
+				causes.push_back("each level of '" + str_of(g) + "' occurs with a single level of '" + str_of(a) +
+				                 "' ('" + str_of(g) + "' is nested in '" + str_of(a) + "'), so the effect of '" +
+				                 str_of(a) + "' is part of that of '" + str_of(g) + "': if '" + str_of(g) +
+				                 "' is a grouping variable such as speaker or word, use it as a random effect, (1 | " +
+				                 str_of(g) + ")");
+		}
+	}
+
+	// A covariate that does not vary.
+	for (intptr_t i = 0; i < fvars.size(); i++)
+	{
+		auto *vi = info(fvars[i]);
+		if (!vi || !vi->numeric) continue;
+		intptr_t col = find_column(data, fvars[i]);
+		double first = 0;
+		bool constant = true, have = false;
+		for (intptr_t r : rows)
+		{
+			double v = data.get_number(r, col);
+			if (!have) { first = v; have = true; }
+			else if (v != first) { constant = false; break; }
+		}
+		if (have && constant)
+			causes.push_back("'" + str_of(fvars[i]) + "' has the same value (" + format_number(first) +
+			                 ") in every row used, so it carries no information" +
+			                 (formula.intercept ? " beyond the intercept" : ""));
+	}
+
+	// Two columns that are copies or multiples of each other.
+	for (size_t k = 0; k < rr.aliased.size(); k++)
+	{
+		auto &comb = rr.combination[k];
+		int nz = 0;
+		intptr_t other = -1;
+		double big = 0;
+		for (auto &t : comb) big = std::max(big, std::abs(t.second));
+		for (auto &t : comb)
+			if (std::abs(t.second) > 1e-8 * big) { nz++; other = t.first; }
+		if (nz == 1 && names[(size_t) other] != "Intercept")
+			causes.push_back("'" + names[(size_t) rr.aliased[k]] + "' and '" + names[(size_t) other] +
+			                 "' carry the same information (one is a multiple of the other): keep one of them");
+	}
+
+	// A formula that is not hierarchical, and estimable versions of it.
+	auto closure = hierarchical_closure(formula.fixed);
+	std::vector<std::string> versions;
+	if (closure.size() != formula.fixed.size())
+	{
+		std::string missing;
+		for (intptr_t i = 0; i < closure.size(); i++)
+		{
+			bool present = false;
+			for (intptr_t j = 0; j < formula.fixed.size(); j++) present = present || formula.fixed[j] == closure[i];
+			if (!present) missing += (missing.empty() ? "" : ", ") + str_of(closure[i].to_string());
+		}
+		causes.push_back("the formula is not hierarchical (it lacks the lower-order terms " + missing +
+		                 "), so the columns of an interaction, which then have one indicator per cell, overlap "
+		                 "with the other terms" + std::string(formula.intercept ? " or with the intercept" : ""));
+
+		auto estimable = [&](const Formula &alt) {
+			try
+			{
+				auto adm = build_design_matrix(data, alt, rows, family, reference_levels);
+				if (adm.nobs <= adm.ncol) return false;
+				Eigen::Map<const Eigen::MatrixXd> AX(adm.X.data(), adm.nobs, adm.ncol);
+				return design_rank(AX).rank == adm.ncol;
+			}
+			catch (...)
+			{
+				return false;
+			}
+		};
+		if (formula.intercept)
+		{
+			Formula alt = formula;
+			alt.intercept = false;
+			if (estimable(alt)) versions.push_back(str_of(alt.to_string()));
+		}
+		Formula alt = formula;
+		alt.fixed = closure;
+		if (estimable(alt)) versions.push_back(str_of(alt.to_string()));
+	}
+
+	std::string msg = "The fixed effects cannot all be estimated: the design matrix has " + std::to_string(p) +
+	                  " columns but rank " + std::to_string(rr.rank) + ", so " + std::to_string(p - rr.rank) +
+	                  (p - rr.rank == 1 ? " coefficient is" : " coefficients are") +
+	                  " not determined by the data (R would report " + (p - rr.rank == 1 ? "it" : "them") +
+	                  " as NA). These columns are combinations of the others:" + format_lines(rr, names);
+	if (causes.empty())
+		msg += "\nLikely cause: two or more predictors carry the same information (one is a sum or a multiple "
+		       "of others): remove the redundant one.";
+	else
+	{
+		msg += causes.size() == 1 ? "\nLikely cause: " : "\nLikely causes:";
+		if (causes.size() == 1) msg += causes[0] + ".";
+		else
+			for (auto &c : causes) msg += "\n  - " + c + ".";
+	}
+	if (!versions.empty())
+	{
+		msg += "\nThe model can be estimated if it is written ";
+		for (size_t i = 0; i < versions.size(); i++)
+			msg += std::string(i ? " or " : "") + versions[i];
+		msg += ".";
+	}
+	throw error(msg);
 }
 
 
@@ -630,9 +1156,11 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 
 	// ── Z design matrix ──────────────────────────────────────────────
 	//
-	// Collect design columns: intercept first (if present), then expanded
-	// slope variables. Categorical slopes are expanded into treatment
-	// contrasts (k−1 dummy columns), exactly as for fixed effects.
+	// Collect design columns: intercept first (if present), then the slope
+	// terms. Factors are coded as in the fixed part, by R's margin rule
+	// applied to the left-hand side of the bar with its own intercept (as
+	// lme4 does with model.matrix): (1 + a | g) has k - 1 contrasts for a,
+	// (0 + a | g) one column per level.
 
 	size_t n = rows.size();
 	std::vector<std::vector<double>> z_columns;
@@ -643,58 +1171,56 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 		z_columns.push_back(std::vector<double>(n, 1.0));
 	}
 
+	std::map<std::string, ExpandedVariable> slope_vars;
 	for (intptr_t s = 0; s < rt.slopes.size(); s++)
 	{
-		const auto &st = rt.slopes[s];
-
-		if (st.variables.size() == 1)
+		for (intptr_t v = 0; v < rt.slopes[s].variables.size(); v++)
 		{
-			// Main-effect slope.
-			intptr_t scol = find_column(data, st.variables[0]);
+			const String &name = rt.slopes[s].variables[v];
+			std::string key(name.data(), name.size());
+			if (slope_vars.count(key)) continue;
+			intptr_t scol = find_column(data, name);
 			if (scol < 0) {
-				throw error("Slope variable '%' not found in data", st.variables[0]);
+				throw error("Slope variable '%' not found in data", name);
 			}
-
-			auto ev = expand_variable(data, scol, rows, reference_levels, !rt.intercept);
-			for (auto &dc : ev.columns)
-			{
-				gi.term_names.append(dc.name);
-				z_columns.push_back(std::move(dc.values));
-			}
+			slope_vars[key] = expand_variable(data, scol, rows, reference_levels);
 		}
-		else
-		{
-			// Interaction slope: cross-product of treatment-coded components,
-			// mirroring the fixed-side build_design_matrix logic. Components
-			// are always treatment-coded for interactions, regardless of
-			// whether a random intercept is included — the (0 + a:b | g)
-			// "cell-means" form would need different handling and is not
-			// currently supported.
-			std::vector<ExpandedVariable> components;
-			components.reserve(st.variables.size());
-
-			for (intptr_t v = 0; v < st.variables.size(); v++)
-			{
-				intptr_t vcol = find_column(data, st.variables[v]);
-				if (vcol < 0) {
-					throw error("Slope variable '%' not found in data", st.variables[v]);
-				}
-				components.push_back(expand_variable(data, vcol, rows, reference_levels, /*full_rank=*/false));
-			}
-
-			auto interaction_cols = build_interaction(components, n);
-			for (auto &dc : interaction_cols)
-			{
-				gi.term_names.append(dc.name);
-				z_columns.push_back(std::move(dc.values));
-			}
-		}
+	}
+	auto lookup = [&](const String &name) -> const ExpandedVariable & {
+		return slope_vars[std::string(name.data(), name.size())];
+	};
+	for (auto &dc : build_term_columns(rt.slopes, rt.intercept, lookup, n))
+	{
+		gi.term_names.append(dc.name);
+		z_columns.push_back(std::move(dc.values));
 	}
 
 	gi.nterms = (intptr_t)z_columns.size();
 
 	if (gi.nterms == 0) {
 		throw error("Random-effects term for '%' has no terms (no intercept and no slopes)", rt.group);
+	}
+
+	// The columns of one random term must be linearly independent, or its
+	// covariance matrix is not identified.
+	{
+		Eigen::MatrixXd Zt((Eigen::Index) n, (Eigen::Index) gi.nterms);
+		for (intptr_t t = 0; t < gi.nterms; t++)
+			for (size_t i = 0; i < n; i++) Zt((Eigen::Index) i, t) = z_columns[(size_t) t][i];
+		auto rr = design_rank(Zt);
+		if (rr.rank < gi.nterms)
+		{
+			std::vector<std::string> names;
+			for (intptr_t t = 0; t < gi.term_names.size(); t++) names.push_back(str_of(gi.term_names[t]));
+			std::string msg = "In the random-effects term " + str_of(rt.to_string()) + ", the " +
+			                  std::to_string(gi.nterms) + " columns have rank " + std::to_string(rr.rank) +
+			                  ": some of them are combinations of the others, so their variances cannot be "
+			                  "estimated:" + format_lines(rr, names) +
+			                  "\nWrite the term so that every column carries information of its own: for an "
+			                  "interaction without its lower-order terms, remove the intercept (0 + a:b | g) or add "
+			                  "the lower-order terms (1 + a*b | g); otherwise remove the redundant variable.";
+			throw error(msg);
+		}
 	}
 
 	// Soft warning for high-dimensional random-effects blocks. The covariance
@@ -1088,6 +1614,134 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		}
 	}
 
+	// ── Values of the columns ────────────────────────────────────────
+	//
+	// A non-finite number, or a few stray text cells in a numeric column,
+	// would otherwise turn a covariate into a factor or reach the engines.
+	// Grouping factors and by-variables are categorical whatever their
+	// cells, so they are not checked.
+	{
+		std::vector<intptr_t> checked;
+		auto check = [&](const String &name, const char *what) {
+			intptr_t col = find_column(data, name);
+			if (col < 0 || std::find(checked.begin(), checked.end(), col) != checked.end()) return;
+			checked.push_back(col);
+			check_column_values(data, col, rows, what, reference_levels.count(name) > 0);
+		};
+		if (formula.has_offset())
+		{
+			intptr_t off_col = find_column(data, formula.offset);
+			auto cv = column_values(data, off_col, rows);
+			if (cv.n_text > 0)
+			{
+				throw error("The offset '%' must be a numeric column, but % of the rows used contain text (%)",
+				            formula.offset, cv.n_text, String(list_values(cv.text, 3).c_str()));
+			}
+			check(formula.offset, "the offset");
+		}
+		check(formula.response, "the response");
+		for (intptr_t i = 0; i < formula.fixed.size(); i++)
+			for (intptr_t j = 0; j < formula.fixed[i].variables.size(); j++)
+				check(formula.fixed[i].variables[j], "a predictor");
+		for (intptr_t i = 0; i < formula.random.size(); i++)
+			for (intptr_t j = 0; j < formula.random[i].slopes.size(); j++)
+				for (intptr_t v = 0; v < formula.random[i].slopes[j].variables.size(); v++)
+					check(formula.random[i].slopes[j].variables[v], "a random slope");
+		for (intptr_t i = 0; i < formula.smooth.size(); i++)
+		{
+			if (formula.smooth[i].basis == "re") continue;
+			auto cov = formula.smooth[i].covariates();
+			for (intptr_t v = 0; v < cov.size(); v++) check(cov[v], "a smooth term");
+		}
+	}
+
+	// ── Reference levels ─────────────────────────────────────────────
+	//
+	// A reference level must be a level of a categorical variable among the
+	// rows the model uses; otherwise the contrasts would silently be taken
+	// against another level. With strict validation (the scripting fit()),
+	// an entry for a variable that is not a categorical variable of the
+	// formula is an error too; the analysis view shares its reference levels
+	// among all its models, so it ignores those.
+	{
+		const bool strict = opts && opts->strict_reference_levels;
+		for (auto &kv : reference_levels)
+		{
+			const String &var = kv.first;
+			const String &level = kv.second;
+			bool factor_role = false, grouping = false, other = false;
+			for (intptr_t i = 0; i < formula.fixed.size(); i++)
+				factor_role = factor_role || formula.fixed[i].contains(var);
+			for (intptr_t i = 0; i < formula.random.size(); i++)
+			{
+				auto &rt = formula.random[i];
+				for (intptr_t j = 0; j < rt.slopes.size(); j++)
+					factor_role = factor_role || rt.slopes[j].contains(var);
+				Formula tmp;
+				tmp.random.append(rt);
+				auto vars = tmp.all_variables();
+				for (intptr_t j = 0; j < vars.size(); j++) grouping = grouping || vars[j] == var;
+			}
+			for (intptr_t i = 0; i < formula.smooth.size(); i++)
+			{
+				auto &st = formula.smooth[i];
+				if (st.by == var || (st.basis == "re" && st.variable == var)) factor_role = true;
+				auto cov = st.covariates();
+				for (intptr_t j = 0; j < cov.size(); j++) other = other || cov[j] == var;
+			}
+			if (var == formula.response)
+			{
+				if (family == "binomial") factor_role = true;
+				else other = true;
+			}
+			if (formula.offset == var) other = true;
+
+			if (!factor_role)
+			{
+				if (!strict) continue;
+				if (grouping)
+					throw error("reference_levels: '%' is a grouping factor of the random effects; reference levels "
+					            "apply to the categorical predictors of a model (and to a binomial response given "
+					            "as text)", var);
+				if (other)
+					throw error("reference_levels: '%' is not a categorical variable of this model (reference "
+					            "levels apply to categorical predictors, and to a binomial response given as text)",
+					            var);
+				throw error("reference_levels: '%' is not a variable of the formula %", var, formula.to_string());
+			}
+
+			intptr_t col = find_column(data, var);
+			if (col < 0) continue; // reported elsewhere
+			if (is_numeric_column(data, col, rows))
+			{
+				if (!strict) continue;
+				throw error("reference_levels: '%' is numeric (every cell is a number), so it is a covariate and has "
+				            "no reference level", var);
+			}
+			bool found = false;
+			for (intptr_t r : rows)
+			{
+				if (data.get_cell(r, col) == level) { found = true; break; }
+			}
+			if (!found)
+			{
+				bool in_table = false;
+				for (intptr_t r = 0; r < data.row_count() && !in_table; r++)
+					in_table = data.get_cell(r, col) == level;
+				auto levels = extract_levels(data, col, rows);
+				std::string list;
+				for (intptr_t k = 0; k < levels.size() && k < 12; k++)
+					list += (k ? ", " : "") + std::string(levels[k].data(), (size_t) levels[k].size());
+				if (levels.size() > 12) list += ", ...";
+				throw error("reference_levels: '%' is not a level of '%' in the rows used by this model%. Its levels "
+				            "are: %", level, var,
+				            in_table ? " (it occurs only in rows that are left out because a variable of the model "
+				                       "is missing there)" : "",
+				            String(list.c_str()));
+			}
+		}
+	}
+
 	// ── Build design matrix ──────────────────────────────────────────
 
 	auto dm = build_design_matrix(data, formula, rows, family, reference_levels);
@@ -1095,6 +1749,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	if (dm.nobs <= dm.ncol) {
 		throw error("Not enough complete observations (% rows, % parameters)", dm.nobs, dm.ncol);
 	}
+
+	// Rank of the fixed-effects design (before smooth bases are added).
+	check_fixed_rank(dm, data, formula, rows, family, reference_levels);
 
 	// Validate response range for beta regression.
 	if (family == "beta")

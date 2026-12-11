@@ -198,6 +198,23 @@ static intptr_t find_numeric_main_column(const std::vector<ParsedCoef> &parsed,
 }
 
 
+// The mean of a numeric covariate, its value in the reference grid: the mean
+// of its main-effect column if the model has one (bit-for-bit what earlier
+// versions used), else the mean recorded at fit time. A covariate that only
+// appears in interactions (y ~ a + a:x) has no main-effect column, and the
+// mean of an interaction column (x times an indicator) is not the mean of x.
+// Models saved before the mean was recorded fall back to that column mean.
+static double covariate_mean(const Model &model, const std::vector<ParsedCoef> &parsed, const std::string &variable,
+                             intptr_t p, const std::vector<double> &col_means, intptr_t j)
+{
+	intptr_t main_col = find_numeric_main_column(parsed, variable, p);
+	if (main_col >= 0) return col_means[main_col];
+	auto *vi = find_var_info(model, variable);
+	if (vi && vi->numeric && std::isfinite(vi->mean)) return vi->mean;
+	return col_means[j];
+}
+
+
 // ── Core L-matrix builder for EMMs ──────────────────────────────────
 //
 // Builds a K × p L-matrix for the target factor, with an optional "by" factor
@@ -280,15 +297,8 @@ static Eigen::MatrixXd build_emm_L_matrix(
 				}
 				else
 				{
-					// Numeric covariate: use its main-effect column mean.
-					intptr_t main_col = find_numeric_main_column(parsed, comp.variable, p);
-					if (main_col >= 0) {
-						value *= col_means[main_col];
-					}
-					else {
-						// Variable not found as a main effect; use this column's mean.
-						value *= col_means[j];
-					}
+					// Numeric covariate: its mean (the reference grid of emmeans).
+					value *= covariate_mean(model, parsed, comp.variable, p, col_means, j);
 				}
 			}
 
@@ -819,13 +829,8 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 				}
 				else
 				{
-					// Other numeric covariate: use its main-effect column mean.
-					intptr_t main_col = find_numeric_main_column(parsed, comp.variable, p);
-					if (main_col >= 0) {
-						value *= col_means[main_col];
-					} else {
-						value *= col_means[j];
-					}
+					// Other numeric covariate: its mean.
+					value *= covariate_mean(model, parsed, comp.variable, p, col_means, j);
 				}
 			}
 

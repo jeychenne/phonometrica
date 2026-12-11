@@ -1,0 +1,88 @@
+# =====================================================================
+# test_data_checks.phon — missing-value tokens, columns that are numeric
+# but for a few cells, reference levels and offsets
+# (reference_data_checks.json, from gen_reference_data_checks.R).
+#
+# Regression test for audit findings A2-F5, A2-F8 and A2-F11:
+#   * the missing-value tokens are the table's (empty, NA, nan, NaN,
+#     undefined, --undefined--): rows with them are left out, as R's
+#     na.omit does with NA;
+#   * a non-finite number (inf, 1e999, NAN) is an error that names the
+#     column and the number of rows;
+#   * a column that is categorical only because at most 10% of its cells
+#     are not numbers is an error that lists them, unless a reference
+#     level is given for it, which makes it a factor;
+#   * reference_levels entries that match no variable, a numeric
+#     variable, or no level of the rows used are errors;
+#   * an offset-only model keeps its offset in the stored formula, and a
+#     text column given as offset is refused at once.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_data_checks.json"))
+var cases = REF["cases"]
+
+var tags = ["M2_x_NA", "M2_x_nan", "M2_x_NaN", "M2_x_undefined", "M2_x___undefined__", "M2_x_na", "M2_x_N_A", "M2_x_NAN", "M2_x_qmark", "M2_x_dash", "M2_x_null", "M2_x_inf", "M2_x__inf", "M2_x_Inf", "M2_x_1e999", "M3_y_NA", "M3_y_nan", "M3_y_NaN", "M3_y_undefined", "M3_y___undefined__", "M3_y_na", "M3_y_N_A", "M3_y_NAN", "M3_y_qmark", "M3_y_dash", "M3_y_null", "M3_y_inf", "M3_y__inf", "M3_y_Inf", "M3_y_1e999", "M2b_undefined", "M2b___undefined__", "M2b_inf", "M2b_n_a", "M4_decimal_comma", "L4_mixed_codes", "N1_numeric_labels", "N1_numeric_labels_ref", "L1_ref", "L1_ref_missing", "L1_ref_badvar", "L1_ref_numeric", "L6_ref_lost", "O3_offset_only", "O4_text_offset"]
+
+start_section("DATA CHECKS (A2-F5, A2-F8, A2-F11)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = cases[tag]
+    if r == null then
+        record_fail(tag & ": no reference")
+        continue
+    end
+    var d = load(resolve_data_path(r["data"]))
+    var opts = {}
+    if r["refs"] != null then
+        opts["reference_levels"] = r["refs"]
+    end
+    if r["error"] != null then
+        try
+            var m = fit(r["formula"], d, r["family"], opts)
+            record_fail(tag & ": fitted (n = " & m.nobs & ", columns " & to_json(m.coef_names) & "); an error was expected")
+        catch e
+            var fragments = r["error"]
+            for k = 1 to len(fragments) do
+                if contains(e.message, fragments[k]) then
+                    record_pass()
+                else
+                    record_fail(tag & ": the error does not contain '" & fragments[k] & "': " & e.message)
+                end
+            end
+            if contains(e.message, "boost") then
+                record_fail(tag & ": the error mentions boost: " & e.message)
+            else
+                record_pass()
+            end
+        end
+    else
+        try
+            var m = fit(r["formula"], d, r["family"], opts)
+            check_int(tag & " nobs", m.nobs, r["nobs"])
+            check_int(tag & " number of columns", len(m.coef_names), len(r["coef"]))
+            var b = get_coef(m)
+            if len(b) == len(r["coef"]) then
+                for k = 1 to len(b) do
+                    check(tag & " coef " & k, b[k], r["coef"][k], 0.00000001, 0.0)
+                    check(tag & " se " & k, m.se[k], r["se"][k], 0.000001, 0.0)
+                end
+            end
+            if r["stored_formula"] != null then
+                if m.formula == r["stored_formula"] then
+                    record_pass()
+                else
+                    record_fail(tag & ": stored formula '" & m.formula & "', expected '" & r["stored_formula"] & "'")
+                end
+                var m2 = fit(m.formula, d)
+                check(tag & " refit from the stored formula", m2.loglik, m.loglik, 0.0, 0.000000001)
+            end
+        catch e
+            record_fail(tag & ": fit() threw exception: " & e.message)
+        end
+    end
+end
+
+end_section()

@@ -176,14 +176,18 @@ reference were fixed in the same pass, and nu is now skipped only past
 
 ### Audit regression tests (not in the M1–M5 shape)
 
-Two tests check fixes of the 2026-12 audit of the engine against
-references that are not a glmmTMB fit of the same model, because the
-point is to compare with the exact maximum likelihood:
+These tests check fixes of the 2026-12 audit of the engine against
+references that are not a glmmTMB fit of the same model (the exact
+maximum likelihood, or R's reading of a formula):
 
 | Test | Generator | Data | What it tests |
 |------|-----------|------|---------------|
 | `test_student_nu_bound.phon` | `gen_reference_student_nu_bound.R` | `student_nu_bound/*.csv` (9 simulated `y ~ x` datasets) | Student t near and on the bounds of nu = [2, 1000] against direct ML with `dt()` (finding A1-F1): log-likelihood within 1e-4 of the constrained maximum, and nu on a bound flagged (`well_identified = false`, warning) |
 | `test_beta_mixed_ml.phon` | `gen_reference_beta_mixed_ml.R` | `beta_mixed_ml/{a,b}.csv` (`y ~ x + (1\|s)`, phi = 15 and 2) | Beta mixed models against the exact ML by adaptive Gauss-Hermite quadrature and glmmTMB (finding A1-F2): estimates, phi, SD, and the Laplace log-likelihood |
+| `test_design_coding.phon` | `gen_reference_design_coding.R` | `design_coding/{coding,grid}.csv` | Coding of factors by R's margin rule (finding A2-F1): the formulas without an intercept or lower-order terms of the audit (`y ~ 0 + a`, `y ~ a + a:x`, `y ~ x:a`...) against `lm`, `glm` and `lmer` (columns by name, coefficients, SE, RSS, df, log-likelihood); the rank-deficient ones (`y ~ a:b`) refused with an estimable alternative; `predict()` against `predict(se.fit = TRUE)`; `emmeans()` and `emtrends()` against the emmeans package (headless they return a dataset) |
+| `test_formula_parser.phon` | `gen_reference_formula_parser.R` | `formula_parser/data.csv` | The formula algebra as R reads it (findings A2-F4, A3a-F10): `x * z:s`, `a:b` = `b:a`, `x:x` = `x`, `+ 1` after `- 1`, against `lm` on the same string; numbers other than 0 and 1, the response as predictor, parentheses, functions, `/`, `-` and `\|\|` refused with a named message |
+| `test_rank_deficiency.phon` | `gen_reference_rank_deficiency.R` | `rank_deficiency/<family>.csv` | Rank-deficient designs (finding A2-F2), the cases of the audit's `check_rank` in six families plus mixed, GAM and random-term cases: an error naming every column R reports as NA and the cause, never a Boost message; a nearly collinear full-rank design fitted as `lm` |
+| `test_data_checks.phon` | `gen_reference_data_checks.R` | `data_checks/*.csv` | Missing-value tokens and non-finite numbers in a predictor or the response (A2-F5), a column numeric but for a few cells (refused, or a factor with a reference level), `reference_levels` errors (A2-F8), offset-only models and text offsets (A2-F11) |
 
 The Bayesian counterpart of the first is
 `../bayesian/test_student_nu_bound.phon`, whose generator computes the

@@ -143,6 +143,41 @@ Release notes
   marked as not well identified.
 - A mixed model that cannot be fitted at all now says so in terms of the random-effects structure; frequentist fits
   were told about priors, which they do not have.
+- **Results change for formulas without an intercept or without their lower-order terms**, such as ``y ~ 0 + vowel``,
+  ``y ~ vowel:gender``, ``y ~ vowel + vowel:duration``, ``y ~ duration:vowel`` or ``y ~ vowel + vowel:context``. A factor
+  used to be coded by treatment contrasts (one column per level except the reference level) whatever the rest of the
+  formula, so these formulas were fitted as another model than the one written: in ``y ~ 0 + vowel`` the mean of the
+  reference vowel was forced to 0, in ``y ~ vowel + vowel:duration`` the reference vowel had no slope, and the fitted
+  values, likelihood and tests depended on which level was the reference. Factors are now coded as in R (the margin
+  rule): a factor gets one column per level when the term without it is not in the model, so ``y ~ 0 + vowel`` has one
+  mean per vowel and ``y ~ vowel + vowel:duration`` one slope per vowel, and these models are the ones R fits.
+  Predictions, estimated marginal means and trends, the export to R (which used to refuse these formulas), mixed
+  models, GAMs and Bayesian fits follow. Models that are hierarchical and have an intercept are not affected: their
+  design matrix is the same as before, to the bit. See :ref:`how-a-formula-is-read`.
+- **Rank-deficient models are refused** with a message that names the coefficients that cannot be estimated, shows
+  how their columns depend on the others and gives the likely cause: an empty cell of an interaction (a vowel that
+  never occurs in one context), a factor nested in another, a constant or duplicated predictor, or a formula that is
+  not hierarchical (for ``y ~ vowel:gender`` it suggests ``y ~ 0 + vowel:gender`` or ``y ~ vowel * gender``). Such
+  models used to stop with an obscure message about a Boost distribution, or worse, came back as converged with
+  standard errors in the millions. R fits them and reports the redundant coefficients as ``NA``; Phonometrica asks for
+  a model in which every coefficient can be estimated.
+- **Formulas are read as R reads them**, or refused with a message: ``:`` binds more tightly than ``*`` (``x * z:s`` is
+  ``x + z:s + x:z:s``, not the crossing of the three variables), ``a:b`` and ``b:a`` are one term and ``x:x`` is ``x``,
+  ``+ 1`` after ``0 +`` or ``- 1`` restores the intercept, and ``y ~ -1 + x`` and ``y ~ x - 0`` are accepted. Numbers
+  other than 0 and 1 (``y ~ 2 + x``, which was silently read as ``y ~ x``), the response on the right-hand side,
+  functions such as ``log(x)``, parentheses around fixed terms and lme4's ``||`` are refused with a message that says
+  how to write the model; a random term such as ``(2 | speaker)`` was silently read as ``(1 | speaker)``.
+- **Missing values**: Praat's ``--undefined--`` is now a missing value everywhere (it already was ``undefined``), so a
+  table exported from Praat no longer turns a numeric column into a categorical one. In a model, a non-finite number
+  (``inf``) is an error that names the column, and a column that would be categorical only because a few of its cells
+  are not numbers (``n/a``, ``-``, a typing error) is an error that lists them; setting a reference level for such a
+  column makes it a factor if that is what you want. Before, the column silently became a factor, with the token
+  sometimes as its reference level.
+- A **reference level** that does not exist in the rows the model uses is an error, which says which levels there are;
+  in scripts, so is a reference level for a variable that is not a categorical variable of the formula. Such entries
+  used to be ignored, giving contrasts against another level than the one asked for.
+- A model with an **offset** and no predictor (``y ~ offset(z)``) keeps its offset in the formula it stores (it used to
+  be stored as ``y ~ 1``), and a text column given as offset is refused at once.
 - Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
 - Fixed: analyses of a concordance used its measurements rounded as displayed (to the nearest hertz by default), not
   the values that were measured. Models, predictions, the Explore tab (plots and summaries), effect plots, exports to

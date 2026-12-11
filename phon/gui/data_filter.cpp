@@ -32,7 +32,7 @@ enum class CellKind
 {
 	Number,   // a number (possibly infinite)
 	Text,     // anything else that is not missing
-	Missing   // an empty cell, or a missing-value token ("nan", "NaN", "NA", "undefined")
+	Missing   // an empty cell, or a missing-value token ("nan", "NaN", "NA", "undefined", "--undefined--")
 };
 
 static bool is_missing_text(const QString &text)

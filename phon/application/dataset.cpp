@@ -284,7 +284,7 @@ void Dataset::read_from_csv(std::string_view sep)
         for (intptr_t i = 0; i < nrow; i++)
         {
             auto &val = text_col->get(i);
-            // Missing-value sentinels (empty, "nan", "NaN", "NA", "undefined") are
+            // Missing-value sentinels (empty, "nan", "NaN", "NA", "undefined", "--undefined--") are
             // compatible with a Numeric column but not with Boolean.
             if (is_missing_value_token(val.view()))
             {

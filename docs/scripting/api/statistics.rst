@@ -58,6 +58,16 @@ point for model fitting in Phonometrica.
 ``DataTable`` object (a concordance or dataset). ``family`` is an optional string specifying the
 distributional family; the default is ``"gaussian"``.
 
+The formula is read as R reads it, and factors are coded as in R's ``model.matrix``: in a
+formula without an intercept or without the lower-order terms of an interaction, a factor
+gets one column per level where R gives it one (``y ~ 0 + vowel`` has one coefficient per
+vowel, ``vowel[a]``, ``vowel[i]``...). A column is numeric if every non-missing cell is a
+number and categorical otherwise; the missing values are an empty cell, ``NA``, ``nan``,
+``NaN``, ``undefined`` and ``--undefined--``. A model whose coefficients are not all
+determined by the data (an empty cell of an interaction, a factor nested in another, a
+duplicated predictor...) raises an error that names them. See *How a formula is read* in the
+chapter on statistical analysis for the rules.
+
 Supported families:
 
 * ``"gaussian"``: linear regression / LMM (identity link)
@@ -109,9 +119,14 @@ Currently supported options:
   reserved keyword in the scripting engine.
 * ``reference_levels`` (table): the reference level of categorical variables, as a table
   mapping variable names to levels, e.g. ``{ "vowel": "u" }``. Variables not listed use
-  the first level in alphabetical order. This is the scripting counterpart of setting a
-  reference level in the analysis view; it applies to fixed effects, random slopes and a
-  binary text response (whose reference level is coded 0).
+  their first level in the order of the character codes (uppercase before lowercase, ``10``
+  before ``2``). This is the scripting counterpart of setting a reference level in the
+  analysis view; it applies to fixed effects, random slopes, by-variables of smooths and a
+  binary text response (whose reference level is coded 0). An entry for a variable that is
+  not a categorical variable of the formula, or a level that does not occur in the rows the
+  model uses, raises an error. Giving a reference level for a column that is numeric except
+  for a few cells makes it a factor (without one, such a column is refused, because the
+  cells that are not numbers are usually missing-value codes or mistakes).
 
 Validation is strict: any unknown key, or any unrecognized value, raises an error rather
 than being silently ignored (a typo like ``"RELM"`` should not silently demote a fit to ML).
@@ -181,8 +196,8 @@ comparison.
 .. function:: r_export_blocker(model)
 
 Returns an empty string if :func:`export_r` can export ``model``, and otherwise the
-reason it cannot (e.g. a Bayesian fit, or a formula that R would parameterize
-differently).
+reason it cannot (e.g. a Bayesian fit, or a model saved by a version that did not record
+its rows).
 
 ------------
 
@@ -746,6 +761,10 @@ Array of response residuals (observed − fitted) from the model.
 
 List of fixed-effect coefficient names (e.g. ``"Intercept"``, ``"vowel[i]"``), in the same
 order as the arrays returned by :func:`get_coef` and the ``se``, ``stat`` and ``p`` fields.
+The terms come in the order of the formula; ``vowel[i]`` is the column of level ``i``
+(a contrast with the reference level, or the indicator of the level when the factor is coded
+by one column per level, as in ``y ~ 0 + vowel``) and ``vowel[i]:gender[M]`` a column of
+their interaction.
 
 .. attribute:: se
 

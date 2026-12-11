@@ -195,6 +195,10 @@ struct Model
 		bool numeric = true;       // true for continuous, false for categorical
 		Array<String> levels;      // categorical only: all levels, reference first; empty for numeric
 		UnitInfo unit;             // numeric only: unit and origin
+		// numeric only: mean over the rows used (the value of the covariate in
+		// the reference grid of estimated marginal means). NaN when unknown
+		// (categorical, or a model saved before it was recorded).
+		double mean = std::numeric_limits<double>::quiet_NaN();
 	};
 	Array<VariableInfo> variable_info;
 

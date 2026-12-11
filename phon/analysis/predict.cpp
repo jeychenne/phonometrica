@@ -159,9 +159,10 @@ static intptr_t parametric_end_of(const Model &model)
 
 // Outcome of expanding a single new-data row's contribution to one variable.
 // 'numeric' rows produce a single (name="<var>", value=x) entry.
-// 'categorical' rows produce one entry per non-reference level: every dummy
-// is 0 except the dummy matching the cell, which is 1.0. If the cell is
-// the reference level, all dummies are 0. If the cell is unseen, ok=false.
+// 'categorical' rows produce one entry per level (reference first): every
+// dummy is 0 except the dummy matching the cell, which is 1.0. A term that
+// codes the variable by treatment contrasts skips the first one. If the cell
+// is unseen, ok=false.
 struct ExpandedRowVar
 {
 	bool ok = true;
@@ -187,9 +188,10 @@ expand_row_variable(const DataTable &data, intptr_t row, intptr_t col,
 	{
 		out.numeric = true;
 		double x = 0;
-		// try_parse_double-like behaviour: if parse fails or cell is empty,
-		// flag the row as unpredictable. Caller emits NaN.
-		if (cell.empty()) {
+		// try_parse_double-like behaviour: if parse fails or cell is missing
+		// (a missing-value token of the table), flag the row as
+		// unpredictable. Caller emits NaN.
+		if (DataTable::is_missing_value_token(cell.view())) {
 			out.ok = false;
 			out.error = String("missing value");
 			return out;
@@ -230,7 +232,7 @@ expand_row_variable(const DataTable &data, intptr_t row, intptr_t col,
 	}
 
 	// Reference level is at position 0 in vi.levels (extract_levels guarantees).
-	// Dummies are columns named "<var>[<lev>]" for lev in vi.levels[1..].
+	// Dummies are columns named "<var>[<lev>]" for every level.
 	intptr_t found_index = -1;      // 0-based; -1 means "not in levels"
 	for (intptr_t k = 0; k < vi.levels.size(); k++)
 	{
@@ -249,7 +251,9 @@ expand_row_variable(const DataTable &data, intptr_t row, intptr_t col,
 		return out;
 	}
 
-	for (intptr_t k = 1; k < vi.levels.size(); k++)
+	// One indicator per level, reference first: a term uses all of them or
+	// all but the first, as the margin rule decides (see build_param_row).
+	for (intptr_t k = 0; k < vi.levels.size(); k++)
 	{
 		String name = vi.name;
 		name.append("[");
@@ -333,82 +337,68 @@ static bool build_param_row(const DataTable &newdata, intptr_t row,
 		return &cache[key];
 	};
 
+	// The coding of each factor in each term, as at fit time (R's margin
+	// rule, full_dummy_coding): k indicator columns, or k - 1 contrasts.
+	auto coding = full_dummy_coding(formula.fixed, formula.intercept, [&](const String &v) {
+		auto *vi = find_variable_info(model, v);
+		return vi && !vi->numeric;
+	});
+
 	for (intptr_t i = 0; i < formula.fixed.size(); i++)
 	{
 		auto &ft = formula.fixed[i];
 
-		if (ft.variables.size() == 1)
+		// Collect the per-variable column-name + value pairs, then take the
+		// cartesian product to build the interaction columns. This must match
+		// build_interaction()'s naming and ordering exactly.
+		struct Component { Array<String> names; std::vector<double> vals; };
+		std::vector<Component> comps;
+		for (intptr_t j = 0; j < ft.variables.size(); j++)
 		{
-			auto *exp = get_expansion(ft.variables[0]);
+			auto *exp = get_expansion(ft.variables[j]);
 			if (!exp->ok) { row_error = exp->error; return false; }
-
+			Component c;
 			if (exp->numeric)
 			{
-				if (!put(ft.variables[0], exp->numeric_value)) return false;
+				c.names.append(ft.variables[j]);
+				c.vals.push_back(exp->numeric_value);
 			}
 			else
 			{
-				for (intptr_t k = 0; k < exp->dummy_names.size(); k++)
+				intptr_t from = coding[(size_t) i][(size_t) j] ? 0 : 1;
+				for (intptr_t k = from; k < exp->dummy_names.size(); k++)
 				{
-					if (!put(exp->dummy_names[k], exp->dummy_values[(size_t) k]))
-						return false;
+					c.names.append(exp->dummy_names[k]);
+					c.vals.push_back(exp->dummy_values[(size_t) k]);
 				}
 			}
+			comps.push_back(std::move(c));
 		}
-		else
+		// Cartesian product, mirroring build_interaction in fitting.cpp.
+		Array<String> result_names = comps[0].names;
+		std::vector<double> result_vals = comps[0].vals;
+		for (size_t c = 1; c < comps.size(); c++)
 		{
-			// Interaction: compute cross products.
-			// Collect the per-variable column-name + value pairs, then take
-			// the cartesian product to build the interaction columns. This
-			// must match build_interaction()'s naming and ordering exactly.
-			struct Component { Array<String> names; std::vector<double> vals; };
-			std::vector<Component> comps;
-			for (intptr_t j = 0; j < ft.variables.size(); j++)
+			Array<String> new_names;
+			std::vector<double> new_vals;
+			for (intptr_t li = 0; li < result_names.size(); li++)
 			{
-				auto *exp = get_expansion(ft.variables[j]);
-				if (!exp->ok) { row_error = exp->error; return false; }
-				Component c;
-				if (exp->numeric)
+				for (intptr_t ri = 0; ri < comps[c].names.size(); ri++)
 				{
-					c.names.append(ft.variables[j]);
-					c.vals.push_back(exp->numeric_value);
+					String name = result_names[li];
+					name.append(":");
+					name.append(comps[c].names[ri]);
+					new_names.append(std::move(name));
+					new_vals.push_back(result_vals[(size_t) li]
+					                   * comps[c].vals[(size_t) ri]);
 				}
-				else
-				{
-					for (intptr_t k = 0; k < exp->dummy_names.size(); k++)
-					{
-						c.names.append(exp->dummy_names[k]);
-						c.vals.push_back(exp->dummy_values[(size_t) k]);
-					}
-				}
-				comps.push_back(std::move(c));
 			}
-			// Cartesian product, mirroring build_interaction in fitting.cpp.
-			Array<String> result_names = comps[0].names;
-			std::vector<double> result_vals = comps[0].vals;
-			for (size_t c = 1; c < comps.size(); c++)
-			{
-				Array<String> new_names;
-				std::vector<double> new_vals;
-				for (intptr_t li = 0; li < result_names.size(); li++)
-				{
-					for (intptr_t ri = 0; ri < comps[c].names.size(); ri++)
-					{
-						String name = result_names[li];
-						name.append(":");
-						name.append(comps[c].names[ri]);
-						new_names.append(std::move(name));
-						new_vals.push_back(result_vals[(size_t) li]
-						                   * comps[c].vals[(size_t) ri]);
-					}
-				}
-				result_names = std::move(new_names);
-				result_vals = std::move(new_vals);
-			}
-			for (intptr_t k = 0; k < result_names.size(); k++)
-			{
-				if (!put(result_names[k], result_vals[(size_t) k])) return false;
-			}
+			result_names = std::move(new_names);
+			result_vals = std::move(new_vals);
+		}
+		for (intptr_t k = 0; k < result_names.size(); k++)
+		{
+			if (!put(result_names[k], result_vals[(size_t) k])) return false;
 		}
 	}
 
@@ -434,7 +424,7 @@ static bool parse_numeric_cell(const DataTable &data, intptr_t row, intptr_t col
                                String &row_error, const char *what)
 {
 	String cell = data.get_cell(row, col);
-	if (cell.empty()) {
+	if (DataTable::is_missing_value_token(cell.view())) {
 		row_error = String::format("missing value (%s)", what);
 		return false;
 	}

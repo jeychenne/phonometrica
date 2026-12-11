@@ -1,0 +1,63 @@
+# =====================================================================
+# test_rank_deficiency.phon — rank-deficient designs stop with an error
+# that names the aliased columns and the likely cause
+# (reference_rank_deficiency.json, from gen_reference_rank_deficiency.R).
+#
+# Regression test for audit finding A2-F2. Before the fix these designs
+# gave the text of a Boost exception ("Random variate x is nan"), or a
+# converged fit with standard errors of 1e6. Now, for every family and
+# for the fixed part of mixed models and GAMs, the rank of X is tested
+# (columns scaled to unit length, R's tolerance 1e-7) before any engine
+# runs; the error names every column R reports as NA and the cause, and
+# never mentions Boost. A random term whose columns are dependent is
+# refused likewise. A nearly collinear design of full rank is fitted as
+# lm() fits it.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_rank_deficiency.json"))
+var cases = REF["cases"]
+
+var tags = ["gaussian_dup", "gaussian_lin", "gaussian_sum", "gaussian_const", "gaussian_zero", "gaussian_empty_cell", "gaussian_nested", "gaussian_near", "gaussian_order", "binomial_dup", "binomial_lin", "binomial_sum", "binomial_const", "binomial_zero", "binomial_empty_cell", "binomial_nested", "binomial_near", "binomial_order", "poisson_dup", "poisson_lin", "poisson_sum", "poisson_const", "poisson_zero", "poisson_empty_cell", "poisson_nested", "poisson_near", "poisson_order", "negbin_dup", "negbin_empty_cell", "beta_dup", "beta_empty_cell", "student_dup", "student_empty_cell", "mixed_dup", "mixed_empty", "gam_nested", "random_dup"]
+
+start_section("RANK DEFICIENCY (A2-F2)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = cases[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, r["family"])
+        record_fail(tag & " (" & r["formula"] & "): fitted (" & len(m.coef_names) & " columns, converged = " & m.converged & "); an error naming " & to_json(r["aliased"]) & " was expected")
+    catch e
+        var fragments = r["error"]
+        for k = 1 to len(fragments) do
+            if contains(e.message, fragments[k]) then
+                record_pass()
+            else
+                record_fail(tag & ": the error does not contain '" & fragments[k] & "': " & e.message)
+            end
+        end
+        if contains(e.message, "boost") then
+            record_fail(tag & ": the error mentions boost: " & e.message)
+        else
+            record_pass()
+        end
+    end
+end
+
+# Nearly collinear, full rank: fitted, finite, as lm().
+var ok = REF["near_ok"]
+try
+    var m = fit(ok["formula"], load(resolve_data_path(ok["data"])), ok["family"])
+    var b = get_coef(m)
+    for k = 1 to len(ok["coef"]) do
+        check("near_ok coef " & k, b[k], ok["coef"][k], 0.00001, 0.0)
+        check("near_ok se " & k, m.se[k], ok["se"][k], 0.00001, 0.0)
+    end
+catch e
+    record_fail("near_ok (" & ok["formula"] & "): fit() threw exception: " & e.message)
+end
+
+end_section()

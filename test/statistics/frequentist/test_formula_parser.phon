@@ -1,0 +1,68 @@
+# =====================================================================
+# test_formula_parser.phon — formulas the parser used to read in another
+# way than R, against R's terms.formula
+# (reference_formula_parser.json, from gen_reference_formula_parser.R).
+#
+# Regression test for audit findings A2-F4 and A3a-F10. Each formula is
+# either fitted exactly as lm() fits the same string (number of columns,
+# residual sum of squares, fitted values), or refused with a message
+# that names the problem. Fitted formulas are also refitted from the
+# formula the model stores, which must denote the same model.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_formula_parser.json"))
+var data = load(resolve_data_path(REF["data"]))
+var cases = REF["cases"]
+
+var tags = ["f11", "f12", "f13", "f23", "f24", "f25", "f26", "f28", "f29", "f30", "f31", "f32", "f64", "f65", "f79", "f80", "f81", "p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08", "p09", "q01", "q02", "q03", "q04", "r01", "r02", "r03", "r04", "r05"]
+
+start_section("FORMULA PARSER (A2-F4, A3a-F10)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = cases[tag]
+    if r["error"] != null then
+        try
+            var m = fit(r["formula"], data)
+            record_fail(tag & " (" & r["formula"] & "): accepted and read as '" & m.formula & "'; an error was expected")
+        catch e
+            var fragments = r["error"]
+            for k = 1 to len(fragments) do
+                if contains(e.message, fragments[k]) then
+                    record_pass()
+                else
+                    record_fail(tag & " (" & r["formula"] & "): the error does not contain '" & fragments[k] & "': " & e.message)
+                end
+            end
+            if contains(e.message, "boost") then
+                record_fail(tag & ": the error mentions boost: " & e.message)
+            else
+                record_pass()
+            end
+        end
+    else
+        try
+            var m = fit(r["formula"], data)
+            check_int(tag & " (" & r["formula"] & ") number of columns", len(m.coef_names), r["ncol"])
+            check(tag & " residual SS", m.rse * m.rse * m.df, r["rss"], 0.000000001, 0.0)
+            var worst = 0.0
+            var f = m.fitted
+            for k = 1 to len(r["fitted"]) do
+                var dk = abs(f[k] - r["fitted"][k])
+                if dk > worst then
+                    worst = dk
+                end
+            end
+            check(tag & " max |fitted - R|", worst, 0.0, 0.0, 0.00000001)
+            # The stored formula denotes the same model.
+            var m2 = fit(m.formula, data)
+            check(tag & " refit from '" & m.formula & "'", m2.loglik, m.loglik, 0.0, 0.000000001)
+        catch e
+            record_fail(tag & " (" & r["formula"] & "): fit() threw exception: " & e.message)
+        end
+    end
+end
+
+end_section()

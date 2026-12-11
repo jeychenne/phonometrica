@@ -30,9 +30,18 @@
 
 namespace phonometrica {
 
+bool DataTable::is_missing_value_token(std::string_view cell)
+{
+	// The application's list (phon/application/data_table.cpp), which the
+	// fitting code uses: "--undefined--" is what Praat writes for a
+	// measurement it could not make.
+	return cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA" || cell == "undefined" ||
+	       cell == "--undefined--";
+}
+
 static bool is_missing_cell(const String &cell)
 {
-	return cell.empty() || cell == "nan" || cell == "NaN" || cell == "NA";
+	return DataTable::is_missing_value_token(cell.view());
 }
 
 DataTable::DataTable(String path, String separator) : m_path(std::move(path))
@@ -120,7 +129,7 @@ void DataTable::add_numeric_column(const String &name, const double *values, int
 double DataTable::get_number(intptr_t i, intptr_t j) const
 {
 	const String &cell = m_rows.at(i).at(j);
-	if (is_missing_cell(cell) || cell == "undefined")
+	if (is_missing_cell(cell))
 		return std::nan("");
 	bool ok = false;
 	double val = cell.to_float(&ok);

@@ -1,0 +1,502 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "cases": {
+    "gaussian_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "gaussian_lin": {
+      "formula": "y ~ x1 + lin",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "lin"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'lin'",
+        "'lin' = 3*Intercept + 2*x1"
+      ]
+    },
+    "gaussian_sum": {
+      "formula": "y ~ x1 + x2 + sum12",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "sum12"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'sum12'",
+        "'sum12' = x1 + x2"
+      ]
+    },
+    "gaussian_const": {
+      "formula": "y ~ x1 + const",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "const"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'const'",
+        "has the same value (5) in every row used"
+      ]
+    },
+    "gaussian_zero": {
+      "formula": "y ~ x1 + zero",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "zero"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'zero'",
+        "'zero' is 0 in every row used"
+      ]
+    },
+    "gaussian_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "gaussian_nested": {
+      "formula": "y ~ a + g",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "g[p2]",
+        "g[t2]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'g[p2]'",
+        "'g[t2]'",
+        "'g' is nested in 'a'"
+      ]
+    },
+    "gaussian_near": {
+      "formula": "y ~ x1 + near",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "near"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'near'",
+        "'near' = "
+      ]
+    },
+    "gaussian_order": {
+      "formula": "y ~ dup + x1",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "x1"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'x1'",
+        "carry the same information"
+      ]
+    },
+    "binomial_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "binomial_lin": {
+      "formula": "y ~ x1 + lin",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "lin"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'lin'",
+        "'lin' = 3*Intercept + 2*x1"
+      ]
+    },
+    "binomial_sum": {
+      "formula": "y ~ x1 + x2 + sum12",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "sum12"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'sum12'",
+        "'sum12' = x1 + x2"
+      ]
+    },
+    "binomial_const": {
+      "formula": "y ~ x1 + const",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "const"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'const'",
+        "has the same value (5) in every row used"
+      ]
+    },
+    "binomial_zero": {
+      "formula": "y ~ x1 + zero",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "zero"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'zero'",
+        "'zero' is 0 in every row used"
+      ]
+    },
+    "binomial_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "binomial_nested": {
+      "formula": "y ~ a + g",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "g[p2]",
+        "g[t2]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'g[p2]'",
+        "'g[t2]'",
+        "'g' is nested in 'a'"
+      ]
+    },
+    "binomial_near": {
+      "formula": "y ~ x1 + near",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "near"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'near'",
+        "'near' = "
+      ]
+    },
+    "binomial_order": {
+      "formula": "y ~ dup + x1",
+      "family": "binomial",
+      "data": "rank_deficiency/binomial.csv",
+      "aliased": [
+        "x1"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'x1'",
+        "carry the same information"
+      ]
+    },
+    "poisson_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "poisson_lin": {
+      "formula": "y ~ x1 + lin",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "lin"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'lin'",
+        "'lin' = 3*Intercept + 2*x1"
+      ]
+    },
+    "poisson_sum": {
+      "formula": "y ~ x1 + x2 + sum12",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "sum12"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'sum12'",
+        "'sum12' = x1 + x2"
+      ]
+    },
+    "poisson_const": {
+      "formula": "y ~ x1 + const",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "const"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'const'",
+        "has the same value (5) in every row used"
+      ]
+    },
+    "poisson_zero": {
+      "formula": "y ~ x1 + zero",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "zero"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'zero'",
+        "'zero' is 0 in every row used"
+      ]
+    },
+    "poisson_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "poisson_nested": {
+      "formula": "y ~ a + g",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "g[p2]",
+        "g[t2]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'g[p2]'",
+        "'g[t2]'",
+        "'g' is nested in 'a'"
+      ]
+    },
+    "poisson_near": {
+      "formula": "y ~ x1 + near",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "near"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'near'",
+        "'near' = "
+      ]
+    },
+    "poisson_order": {
+      "formula": "y ~ dup + x1",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "x1"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'x1'",
+        "carry the same information"
+      ]
+    },
+    "negbin_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "negbin",
+      "data": "rank_deficiency/negbin.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "negbin_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "negbin",
+      "data": "rank_deficiency/negbin.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "beta_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "beta",
+      "data": "rank_deficiency/beta.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "beta_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "beta",
+      "data": "rank_deficiency/beta.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "student_dup": {
+      "formula": "y ~ x1 + dup",
+      "family": "student",
+      "data": "rank_deficiency/student.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "student_empty_cell": {
+      "formula": "y ~ a * b_empty",
+      "family": "student",
+      "data": "rank_deficiency/student.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "mixed_dup": {
+      "formula": "y ~ x1 + dup + (1 | s)",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'dup'",
+        "carry the same information"
+      ]
+    },
+    "mixed_empty": {
+      "formula": "y ~ a * b_empty + (1 | s)",
+      "family": "poisson",
+      "data": "rank_deficiency/poisson.csv",
+      "aliased": [
+        "a[t]:b_empty[m]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'a[t]:b_empty[m]'",
+        "cell of a x b_empty has no observation (a = t, b_empty = m)"
+      ]
+    },
+    "gam_nested": {
+      "formula": "y ~ a + g + s(x2)",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "g[p2]",
+        "g[t2]"
+      ],
+      "error": [
+        "cannot all be estimated",
+        "'g[p2]'",
+        "'g[t2]'",
+        "'g' is nested in 'a'"
+      ]
+    },
+    "random_dup": {
+      "formula": "y ~ x1 + (1 + x1 + dup | s)",
+      "family": "gaussian",
+      "data": "rank_deficiency/gaussian.csv",
+      "aliased": [
+        "dup"
+      ],
+      "error": [
+        "In the random-effects term",
+        "'dup'"
+      ]
+    }
+  },
+  "near_ok": {
+    "formula": "y ~ x1 + near4",
+    "family": "gaussian",
+    "data": "rank_deficiency/gaussian.csv",
+    "coef": [11.6648925182767, 1588.19021344993, -1586.36273096152],
+    "se": [0.118954163002053, 1164.20007069429, 1164.21684036939],
+    "kappa": 20423.8559221621
+  }
+}

@@ -75,6 +75,16 @@ import test_mixed_units
 import test_mixed_singular
 import test_mixed_sentinels
 
+# Regression tests of the audit findings A2-F1, F2, F4, F5, F8, F11 and
+# A3a-F10 (formula and design matrix: R's coding of factors in formulas
+# without intercept or lower-order terms, rank-deficient designs, the
+# formula algebra, missing-value tokens, reference levels, offsets),
+# against lm, glm, lme4 and emmeans.
+import test_design_coding
+import test_formula_parser
+import test_rank_deficiency
+import test_data_checks
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

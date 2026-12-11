@@ -779,6 +779,7 @@ void Analysis::write()
 				add_data_node(vn, "Name", vi.name);
 				add_data_node(vn, "Numeric", vi.numeric ? "true" : "false");
 				if (!vi.unit.unit.empty()) add_data_node(vn, "Unit", vi.unit.unit);
+				if (vi.numeric && std::isfinite(vi.mean)) add_data_node(vn, "Mean", String::format("%.17g", vi.mean));
 				if (vi.unit.transformed())
 				{
 					add_data_node(vn, "OriginSource", vi.unit.source);
@@ -1209,6 +1210,12 @@ void Analysis::load()
 								else if (vfn == "Numeric")  vi.numeric = (str(vft) == str("true"));
 								else if (vfn == "Levels")   vi.levels = parse_csv_strings(vft);
 								else if (vfn == "Unit")     vi.unit.unit = vft;
+								else if (vfn == "Mean")
+								{
+									bool ok = false;
+									double v = String(vft).to_float(&ok);
+									if (ok) vi.mean = v;
+								}
 								else if (vfn == "OriginSource") vi.unit.source = vft;
 								else if (vfn == "OriginExpression") vi.unit.expression = vft;
 								else if (vfn == "OriginUnit") vi.unit.source_unit = vft;

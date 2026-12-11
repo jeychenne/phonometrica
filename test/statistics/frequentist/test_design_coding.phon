@@ -1,0 +1,196 @@
+# =====================================================================
+# test_design_coding.phon — coding of factors in formulas without an
+# intercept or without their lower-order terms, against R
+# (reference_design_coding.json, from gen_reference_design_coding.R).
+#
+# Regression test for audit findings A2-F1 and A2-F2. Phonometrica
+# coded every factor by k - 1 treatment contrasts whatever the rest of
+# the formula, so y ~ 0 + a, y ~ a + a:x, y ~ x:a, y ~ a + a:b ... were
+# fitted as another model than R's (the reference level of y ~ 0 + a was
+# predicted to be 0). Factors are now coded by R's margin rule.
+#
+# Checks:
+#   * lm, glm (binomial, Poisson) and lmer (ML) fits: number and names
+#     of the columns, coefficients and standard errors looked up by name,
+#     residual sum of squares and df, log-likelihood;
+#   * formulas whose R matrix is rank deficient (y ~ a:b,
+#     y ~ a + b + a:b:g) stop with an error that names an aliased column
+#     and an estimable way to write the model;
+#   * predict() on a grid against R's predict(se.fit = TRUE);
+#   * emmeans() and emtrends() against the emmeans package.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_design_coding.json"))
+var data = load(resolve_data_path(REF["data"]))
+var grid = load(resolve_data_path(REF["grid"]))
+var refs = REF["models"]
+
+function index_of(names as List, name as String)
+    for i = 1 to len(names) do
+        if names[i] == name then
+            return i
+        end
+    end
+    return 0
+end
+
+var fitted_models = {}
+
+function check_model(tag as String, r as Object)
+    var m = null
+    try
+        m = fit(r["formula"], data, r["family"])
+    catch e
+        record_fail(tag & " (" & r["formula"] & "): fit() threw exception: " & e.message)
+        return
+    end
+    fitted_models[tag] = m
+    var names = m.coef_names
+    check_int(tag & " number of columns", len(names), r["ncol"])
+    var rtol_coef = 0.0000001
+    var rtol_se = 0.000001
+    if r["engine"] == "glm" then
+        rtol_se = 0.00001
+    end
+    if r["engine"] == "lmer" then
+        rtol_coef = 0.00005
+        rtol_se = 0.001
+    end
+    var b = get_coef(m)
+    var expected = r["names"]
+    for k = 1 to len(expected) do
+        var nm = expected[k]
+        var j = index_of(names, nm)
+        if j == 0 then
+            record_fail(tag & ": no column '" & nm & "' (columns: " & to_json(names) & ")")
+        else
+            check(tag & " coef " & nm, b[j], r["coef"][nm], rtol_coef, 0.0000001)
+            check(tag & " se " & nm, m.se[j], r["se"][nm], rtol_se, 0.0)
+        end
+    end
+    if r["engine"] == "lm" then
+        check(tag & " residual SS", m.rse * m.rse * m.df, r["rss"], 0.000000001, 0.0)
+        check_int(tag & " residual df", m.df, r["df"])
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.000001)
+    else
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.00001)
+    end
+end
+
+function check_refused(tag as String, r as Object)
+    try
+        var m = fit(r["formula"], data, r["family"])
+        record_fail(tag & " (" & r["formula"] & "): fitted with " & len(m.coef_names) & " columns; R's matrix has " & r["r_ncol"] & " columns of rank " & r["r_rank"] & ", an error was expected")
+    catch e
+        var fragments = r["error"]
+        for k = 1 to len(fragments) do
+            if contains(e.message, fragments[k]) then
+                record_pass()
+            else
+                record_fail(tag & ": the error does not contain '" & fragments[k] & "': " & e.message)
+            end
+        end
+        if contains(e.message, "boost") then
+            record_fail(tag & ": the error mentions boost: " & e.message)
+        else
+            record_pass()
+        end
+    end
+end
+
+start_section("DESIGN CODING (A2-F1, A2-F2)")
+
+var tags = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L6b", "L10b", "L11", "L12", "L13", "B1", "B2", "P1", "P2", "M1", "M2"]
+for i = 1 to len(tags) do
+    var r = refs[tags[i]]
+    if r["error"] != null then
+        check_refused(tags[i], r)
+    else
+        check_model(tags[i], r)
+    end
+end
+
+# Predictions on the grid (link scale = response scale here).
+var ptags = ["L1", "L9", "L6b"]
+for i = 1 to len(ptags) do
+    var tag = ptags[i]
+    var r = REF["predictions"][tag]
+    var m = fitted_models[tag]
+    if m == null then
+        record_fail("predict " & tag & ": model not fitted")
+        continue
+    end
+    try
+        var p = predict(m, grid, {"bare": true})
+        var fits = get_column(p, "Fit")
+        var ses = get_column(p, "SE fit")
+        check_int("predict " & tag & " rows", len(fits), len(r["fit"]))
+        for k = 1 to len(r["fit"]) do
+            check("predict " & tag & " fit[" & k & "]", fits[k], r["fit"][k], 0.0000001, 0.0)
+            check("predict " & tag & " se[" & k & "]", ses[k], r["se"][k], 0.000001, 0.0)
+        end
+    catch e
+        record_fail("predict " & tag & ": " & e.message)
+    end
+end
+
+# Estimated marginal means.
+var etags = ["L1_a", "L9_a", "L6b_a", "L6b_b", "L5_b", "B2_a"]
+for i = 1 to len(etags) do
+    var tag = etags[i]
+    var r = REF["emmeans"][tag]
+    var m = fitted_models[r["model"]]
+    if m == null then
+        record_fail("emmeans " & tag & ": model not fitted")
+        continue
+    end
+    try
+        var e = emmeans(m, r["factor"])
+        var lev = get_column(e, "Level")
+        var est = get_column(e, "Estimate")
+        var se = get_column(e, "SE")
+        for k = 1 to len(r["levels"]) do
+            var j = index_of(lev, r["levels"][k])
+            if j == 0 then
+                record_fail("emmeans " & tag & ": no level " & r["levels"][k])
+            else
+                check("emmeans " & tag & " " & r["levels"][k], est[j], r["emmean"][k], 0.0000001, 0.0)
+                check("emmeans " & tag & " SE " & r["levels"][k], se[j], r["se"][k], 0.00001, 0.0)
+            end
+        end
+        if r["df"] != null then
+            check_int("emmeans " & tag & " df", get_column(e, "df")[1], r["df"])
+        end
+    catch e
+        record_fail("emmeans " & tag & ": " & e.message)
+    end
+end
+
+# Trends of x by level of a.
+var ttags = ["L9_x", "L8_x"]
+for i = 1 to len(ttags) do
+    var tag = ttags[i]
+    var r = REF["emtrends"][tag]
+    var m = fitted_models[r["model"]]
+    if m == null then
+        record_fail("emtrends " & tag & ": model not fitted")
+        continue
+    end
+    try
+        var e = emtrends(m, r["factor"], r["var"])
+        var lev = get_column(e, "Level")
+        var est = get_column(e, "Estimate")
+        var se = get_column(e, "SE")
+        for k = 1 to len(r["levels"]) do
+            var j = index_of(lev, r["levels"][k])
+            check("emtrends " & tag & " " & r["levels"][k], est[j], r["trend"][k], 0.0000001, 0.0)
+            check("emtrends " & tag & " SE " & r["levels"][k], se[j], r["se"][k], 0.00001, 0.0)
+        end
+    catch e
+        record_fail("emtrends " & tag & ": " & e.message)
+    end
+end
+
+end_section()

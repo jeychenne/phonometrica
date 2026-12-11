@@ -34,9 +34,11 @@
 #     AR.start): series from an id column, a start column, none (ρ
 #     estimated), and rows re-sorted by a time column.
 #
+#   - formulas without an intercept or without their lower-order terms
+#     (factors coded by R's margin rule, audit finding A2-F1).
+#
 # Negative cases are checked here directly: r_export_blocker() must
-# refuse Bayesian fits and non-hierarchical formulas, and export_r()
-# must raise on them.
+# refuse Bayesian fits, and export_r() must raise on them.
 # =====================================================================
 
 import stat_assert
@@ -175,6 +177,17 @@ var refs_sl = {"study phase": "late (5-9)"}
 export_case("odd_slope_numeric", fit("Reaction ~ 'days since start' + (1 + 'days since start' | Subject)", sl), sl, {})
 export_case("odd_slope_categorical", fit("Reaction ~ 'days since start' + (1 + 'study phase' | Subject)", sl, "gaussian", {"reference_levels": refs_sl}), sl, {"reference_levels": refs_sl})
 
+# ── Formulas without an intercept or lower-order terms (A2-F1) ──────
+# Factors are coded by R's margin rule, so these are the models R fits for
+# the same formulas, and the export must reproduce them.
+export_case("no_intercept", fit("f1 ~ 0 + vowel + gender", gf1), gf1, {})
+export_case("cell_means", fit("f1 ~ 0 + vowel:gender", gf1), gf1, {})
+export_case("mixed_no_intercept", fit("f1 ~ 0 + vowel + gender + (1 | speaker)", gf1), gf1, {})
+export_case("slope_per_level", fit("Reaction ~ 'study phase' + 'study phase':Days + (1 | Subject)", sl), sl, {})
+export_case("slope_by_level_only", fit("Reaction ~ Days:'study phase'", sl), sl, {})
+export_case("binomial_no_intercept", fit("realized ~ 0 + position + style", schwa, "binomial"), schwa, {})
+export_case("poisson_nested", fit("count ~ task + task:age", disfl, "poisson"), disfl, {})
+
 # ── GAMs (mgcv::gam) ─────────────────────────────────────────────────
 # Datasets and models from test/statistics/frequentist/test_gam.phon.
 var gam = load(data_path("gam_test.csv"))
@@ -280,8 +293,23 @@ end
 
 # ── Negative cases ───────────────────────────────────────────────────
 expect_blocked("bayesian", fit("f1 ~ vowel + gender", gf1, "gaussian", Prior()), gf1, "Bayesian")
-expect_blocked("non_hierarchical", fit("f1 ~ vowel:gender", gf1), gf1, "hierarchical")
-expect_blocked("no_intercept", fit("f1 ~ 0 + vowel + gender", gf1), gf1, "no intercept")
+# Until audit finding A2-F1 was fixed, these two were refused here because
+# Phonometrica coded every factor by treatment contrasts and R did not. It
+# now codes factors as R does (margin rule), so formulas without an
+# intercept or without their lower-order terms are exported (above, under
+# "Formulas without an intercept or lower-order terms"); f1 ~ vowel:gender
+# has a rank-deficient design in both programs (R reports one coefficient
+# as NA), which fit() refuses, naming the estimable ways to write it.
+try
+    var m = fit("f1 ~ vowel:gender", gf1)
+    record_fail("non_hierarchical: fit() should refuse the rank-deficient design of f1 ~ vowel:gender")
+catch e
+    if contains(e.message, "f1 ~ 0 + vowel:gender") then
+        record_pass()
+    else
+        record_fail("non_hierarchical: unexpected error: " & e.message)
+    end
+end
 
 end_section()
 report()

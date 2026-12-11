@@ -129,6 +129,14 @@ struct FitOptions
 
 	// AR(1) residuals, for Gaussian GAMs only (mgcv's bam(rho, AR.start)).
 	ArSpec ar;
+
+	// Reference levels given for this fit alone (the "reference_levels"
+	// option of the scripting fit()): an entry for a variable that is not a
+	// categorical variable of the formula is then an error. When false (the
+	// analysis view, whose reference levels are shared by all the models of
+	// an analysis), such entries are ignored. A level that is not among the
+	// rows used is an error either way.
+	bool strict_reference_levels = false;
 };
 
 // Internal helper: per-start initialization overrides supplied by the

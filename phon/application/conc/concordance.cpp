@@ -1531,7 +1531,7 @@ void Concordance::set_cell(intptr_t i, intptr_t j, const String &value)
 		}
 
 		// All other aux types are numeric. Empty string or a missing-value
-		// token ("nan", "NaN", "NA", "undefined") => NaN.
+		// token ("nan", "NaN", "NA", "undefined", "--undefined--") => NaN.
 		if (mi >= col.num_data.size()) {
 			throw error("Row % out of bounds for aux numeric column", i);
 		}

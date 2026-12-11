@@ -38,14 +38,126 @@ namespace phonometrica::stats {
 // FixedTerm
 // =====================================================================
 
+bool FixedTerm::contains(const String &name) const
+{
+	for (intptr_t i = 0; i < variables.size(); i++)
+	{
+		if (variables[i] == name) return true;
+	}
+	return false;
+}
+
+// A term is a set of variables: a:b and b:a are the same term (the parser
+// never stores a variable twice in a term, so equal sizes and inclusion mean
+// equal sets).
 bool FixedTerm::operator==(const FixedTerm &other) const
 {
 	if (variables.size() != other.variables.size()) return false;
 	for (intptr_t i = 0; i < variables.size(); i++)
 	{
-		if (variables[i] != other.variables[i]) return false;
+		if (!other.contains(variables[i])) return false;
 	}
 	return true;
+}
+
+
+// =====================================================================
+// Coding of categorical variables (margin rule)
+// =====================================================================
+
+std::vector<std::vector<bool>> full_dummy_coding(const Array<FixedTerm> &terms, bool intercept,
+                                                 const std::function<bool(const String &)> &is_factor)
+{
+	const intptr_t nt = terms.size();
+	std::vector<std::vector<bool>> full((size_t) nt);
+	for (intptr_t t = 0; t < nt; t++) full[(size_t) t].assign((size_t) terms[t].variables.size(), false);
+
+	// R's order of the terms (terms.formula, keep.order = FALSE): by
+	// increasing number of variables, in order of appearance within one order.
+	std::vector<intptr_t> order((size_t) nt);
+	for (intptr_t t = 0; t < nt; t++) order[(size_t) t] = t;
+	std::stable_sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
+		return terms[a].variables.size() < terms[b].variables.size();
+	});
+
+	// TermCode: factor f of term T is coded by contrasts if T without f is
+	// empty, or is contained in a term that comes before T in that order;
+	// otherwise by one indicator column per level.
+	for (size_t r = 0; r < order.size(); r++)
+	{
+		const FixedTerm &term = terms[order[r]];
+		for (intptr_t v = 0; v < term.variables.size(); v++)
+		{
+			if (!is_factor(term.variables[v])) continue;
+			if (term.variables.size() == 1) continue; // empty margin
+			bool contained = false;
+			for (size_t q = 0; q < r && !contained; q++)
+			{
+				const FixedTerm &prev = terms[order[q]];
+				bool all = true;
+				for (intptr_t w = 0; w < term.variables.size() && all; w++)
+				{
+					if (w == v) continue;
+					all = prev.contains(term.variables[w]);
+				}
+				contained = all;
+			}
+			if (!contained) full[(size_t) order[r]][(size_t) v] = true;
+		}
+	}
+
+	// model.matrix: without an intercept, the first factor of the first term
+	// (in R's order) that contains a factor gets indicator columns.
+	if (!intercept)
+	{
+		for (size_t r = 0; r < order.size(); r++)
+		{
+			const FixedTerm &term = terms[order[r]];
+			bool done = false;
+			for (intptr_t v = 0; v < term.variables.size(); v++)
+			{
+				if (is_factor(term.variables[v]))
+				{
+					full[(size_t) order[r]][(size_t) v] = true;
+					done = true;
+					break;
+				}
+			}
+			if (done) break;
+		}
+	}
+
+	return full;
+}
+
+
+Array<FixedTerm> hierarchical_closure(const Array<FixedTerm> &terms)
+{
+	Array<FixedTerm> out;
+	auto add = [&](const FixedTerm &t) {
+		for (intptr_t i = 0; i < out.size(); i++)
+			if (out[i] == t) return;
+		out.append(t);
+	};
+	for (intptr_t i = 0; i < terms.size(); i++)
+	{
+		const auto &vars = terms[i].variables;
+		intptr_t n = vars.size();
+		if (n > 20) { add(terms[i]); continue; }
+		// Every non-empty subset, in the order a*b*c expands: a, b, a:b, c, ...
+		for (intptr_t mask = 1; mask < (intptr_t(1) << n); mask++)
+		{
+			FixedTerm t;
+			for (intptr_t bit = 0; bit < n; bit++)
+				if (mask & (intptr_t(1) << bit)) t.variables.append(vars[bit]);
+			add(t);
+		}
+	}
+	// Lower orders first, so that the result reads naturally.
+	std::stable_sort(out.begin(), out.end(), [](const FixedTerm &a, const FixedTerm &b) {
+		return a.variables.size() < b.variables.size();
+	});
+	return out;
 }
 
 // Quote a variable name if it contains any character outside the formula
@@ -463,8 +575,15 @@ String Formula::to_string(NameQuoter quote_name) const
 
 	if (!has_terms)
 	{
-		// Intercept-only model: emit explicit "1" (or "0" if intercept was removed).
+		// Intercept-only model: emit explicit "1" (or "0" if intercept was
+		// removed), followed by the offset if there is one.
 		result.append(intercept ? "1" : "0");
+		if (!offset.empty())
+		{
+			result.append(" + offset(");
+			result.append(quote_name(offset));
+			result.append(")");
+		}
 		return result;
 	}
 
@@ -800,18 +919,29 @@ public:
 		Formula f;
 
 		// Response
+		if (m_current.type == TokenType::Tilde) {
+			throw error("The formula has no response: write it before '~' (e.g. F1 ~ vowel)");
+		}
 		expect(TokenType::Name, "Expected response variable name");
 		f.response = m_current.text;
 		advance();
 
 		// Tilde
+		if (m_current.type == TokenType::LParen) {
+			throw error("The response must be a column name: functions such as %() are not supported in "
+			            "formulas. Compute the transformed variable as a new column of the table", f.response);
+		}
 		expect(TokenType::Tilde, "Expected '~' after response variable");
 		advance();
 
 		// Right-hand side
 		parse_rhs(f);
 
-		expect(TokenType::End, "Unexpected token after formula");
+		if (m_current.type != TokenType::End) {
+			throw unexpected_token("in formula");
+		}
+
+		check_response_not_predictor(f);
 
 		return f;
 	}
@@ -830,174 +960,278 @@ private:
 		}
 	}
 
-	// Check if a fixed term already exists in the formula.
-	static bool has_term(const Formula &f, const FixedTerm &term)
+	// An error for the current token, with a hint for the constructs that R
+	// accepts and Phonometrica does not.
+	std::runtime_error unexpected_token(const char *where)
 	{
-		for (intptr_t i = 0; i < f.fixed.size(); i++)
+		switch (m_current.type)
 		{
-			if (f.fixed[i] == term) return true;
+		case TokenType::End:
+			return error("Incomplete formula: a term is missing at the end");
+		case TokenType::Slash:
+			return error("'/' (nesting) is not supported in the fixed part of a formula: write a + a:b "
+			             "instead of a/b");
+		case TokenType::Pipe:
+			return error("'|' can only appear inside a random-effects term in parentheses, e.g. (1 | speaker)");
+		case TokenType::Name:
+			return error("Unexpected name '%' %: terms are separated by '+' (put a name that contains spaces "
+			             "in quotes, e.g. 'my var')", m_current.text, where);
+		case TokenType::Number:
+			return error("Unexpected number '%' %", m_current.text, where);
+		case TokenType::LParen:
+			return error("Unexpected '(' %: parentheses are only used for random-effects terms such as "
+			             "(1 | speaker)", where);
+		default:
+			return error("Unexpected '%' %", m_current.text, where);
 		}
+	}
+
+	// R's terms.formula drops the response from the right-hand side (with a
+	// warning); a model of a variable on itself is always a mistake, so refuse.
+	static void check_response_not_predictor(const Formula &f)
+	{
+		auto refuse = [&](const char *where) {
+			throw error("The response '%' also appears on the right-hand side of the formula (%): a variable "
+			            "cannot be a predictor of itself", f.response, where);
+		};
+		for (intptr_t i = 0; i < f.fixed.size(); i++)
+			if (f.fixed[i].contains(f.response)) refuse("fixed effects");
+		for (intptr_t i = 0; i < f.smooth.size(); i++)
+		{
+			auto cov = f.smooth[i].covariates();
+			for (intptr_t j = 0; j < cov.size(); j++)
+				if (cov[j] == f.response) refuse("smooth term");
+			if (f.smooth[i].by == f.response) refuse("smooth term");
+		}
+		for (intptr_t i = 0; i < f.random.size(); i++)
+		{
+			auto &rt = f.random[i];
+			for (intptr_t j = 0; j < rt.slopes.size(); j++)
+				if (rt.slopes[j].contains(f.response)) refuse("random effects");
+			Formula tmp;
+			tmp.random.append(rt);
+			auto vars = tmp.all_variables();
+			for (intptr_t j = 0; j < vars.size(); j++)
+				if (vars[j] == f.response) refuse("random effects");
+		}
+		if (f.offset == f.response) refuse("offset");
+	}
+
+	// Add a fixed term unless the same term (as a set of variables) is
+	// already there: duplicates are merged, as in R.
+	static void add_term(Array<FixedTerm> &terms, FixedTerm term)
+	{
+		for (intptr_t i = 0; i < terms.size(); i++)
+		{
+			if (terms[i] == term) return;
+		}
+		terms.append(std::move(term));
+	}
+
+	// A number in a formula must be 0 or 1, written as such ("00" and "2"
+	// are refused: R reports "invalid model formula" for them).
+	static bool is_intercept_literal(const Token &tok, bool *one)
+	{
+		if (tok.type != TokenType::Number) return false;
+		if (tok.text == "0") { *one = false; return true; }
+		if (tok.text == "1") { *one = true; return true; }
 		return false;
 	}
 
-	// Add a fixed term if not already present.
-	static void add_term(Formula &f, FixedTerm term)
-	{
-		if (!has_term(f, term)) {
-			f.fixed.append(std::move(term));
-		}
-	}
-
-	// rhs := rhs_element (('+' | '-') rhs_element)*
+	// rhs := ['-'] element (('+' | '-') element)*
+	//
+	// The intercept follows R: '+ 1' and '- 0' put it in, '+ 0' and '- 1'
+	// take it out, and the last one written wins (y ~ 0 + x + 1 has an
+	// intercept). Removing any other term with '-' is not supported.
 	void parse_rhs(Formula &f)
 	{
-		parse_rhs_element(f);
-
-		while (m_current.type == TokenType::Plus || m_current.type == TokenType::Minus)
+		bool first = true;
+		while (true)
 		{
-			bool adding = (m_current.type == TokenType::Plus);
-			advance();
-
-			if (!adding)
+			bool negative = false;
+			if (first)
 			{
-				// "- 1" removes the intercept
-				if (m_current.type == TokenType::Number && m_current.value == 1)
+				if (m_current.type == TokenType::End) {
+					throw error("Incomplete formula: no term after '~'");
+				}
+				if (m_current.type == TokenType::Minus)
 				{
-					f.intercept = false;
+					negative = true;
 					advance();
-					continue;
 				}
-				else
+				else if (m_current.type == TokenType::Plus)
 				{
-					throw error("Only '- 1' (remove intercept) is supported after '-' in formula");
+					throw error("A formula cannot start with '+' after '~'");
 				}
 			}
-
-			// "+ 0" also removes the intercept
-			if (m_current.type == TokenType::Number && m_current.value == 0)
+			else
 			{
-				f.intercept = false;
-				advance();
-				continue;
+				if (m_current.type == TokenType::Plus) {
+					advance();
+				}
+				else if (m_current.type == TokenType::Minus) {
+					negative = true;
+					advance();
+				}
+				else {
+					break;
+				}
 			}
+			first = false;
 
-			parse_rhs_element(f);
+			if (m_current.type == TokenType::Plus || m_current.type == TokenType::Minus) {
+				throw error("Two operators in a row ('%' after '%') in formula", m_current.text, negative ? "-" : "+");
+			}
+			if (m_current.type == TokenType::End) {
+				throw error("Incomplete formula: a term is missing after '%'", negative ? "-" : "+");
+			}
+			parse_rhs_element(f, negative);
 		}
 	}
 
-	// rhs_element := random_term | intercept_control | fixed_term_with_interactions
-	void parse_rhs_element(Formula &f)
+	// rhs_element := '0' | '1' | random_term | smooth_term | offset_term | product
+	void parse_rhs_element(Formula &f, bool negative)
 	{
-		// Intercept control at the very start: "0 + ..." or "1 + ..."
 		if (m_current.type == TokenType::Number)
 		{
-			if (m_current.value == 0) {
-				f.intercept = false;
+			bool one = false;
+			if (!is_intercept_literal(m_current, &one)) {
+				throw error("'%' is not a valid term: the only numbers allowed in a formula are 0 and 1, "
+				            "which remove or keep the intercept", m_current.text);
 			}
-			// "1" is a no-op (intercept is the default)
+			String text = m_current.text;
 			advance();
+			if (m_current.type == TokenType::Star || m_current.type == TokenType::Colon) {
+				throw error("'%' cannot be part of an interaction: 0 and 1 only remove or keep the intercept",
+				            text);
+			}
+			// + 1, - 0: intercept; + 0, - 1: no intercept.
+			f.intercept = (one != negative);
 			return;
+		}
+
+		if (negative)
+		{
+			throw error("Removing a term with '-' is not supported: write the formula without it (only "
+			            "'- 1', which removes the intercept, and '- 0' are allowed)");
 		}
 
 		// Random effects: (...)
 		if (m_current.type == TokenType::LParen)
 		{
 			parse_random_term(f);
+			if (m_current.type == TokenType::Star || m_current.type == TokenType::Colon) {
+				throw error("A random-effects term in parentheses cannot be part of an interaction or a "
+				            "product ('%' after ')')", m_current.text);
+			}
 			return;
 		}
 
-		// Fixed effects term, possibly with * or :
-		parse_fixed_term(f);
-	}
-
-	// Helper: given the first variable name (already consumed), continue
-	// parsing a chain "a", "a:b:c", or "a*b*c" and expand * to the set of
-	// all subsets (lme4 semantics on both fixed and random sides).
-	// Returns one FixedTerm per resulting expanded term.
-	Array<FixedTerm> expand_term_chain(const String &first)
-	{
-		Array<String> vars;
-		vars.append(first);
-		bool has_star = false;
-
-		while (m_current.type == TokenType::Star || m_current.type == TokenType::Colon)
-		{
-			if (m_current.type == TokenType::Star) {
-				has_star = true;
-			}
-			advance();
-
-			expect(TokenType::Name, "Expected variable name after '*' or ':'");
-			vars.append(m_current.text);
-			advance();
+		if (m_current.type != TokenType::Name) {
+			throw unexpected_token("where a term is expected");
 		}
-
-		Array<FixedTerm> result;
-
-		if (vars.size() == 1)
-		{
-			result.append(FixedTerm(vars[0]));
-		}
-		else if (has_star)
-		{
-			// "a * b" expands to "a + b + a:b"
-			// "a * b * c" expands to "a + b + c + a:b + a:c + b:c + a:b:c"
-			intptr_t n = vars.size();
-			intptr_t total = (1 << n); // 2^n subsets
-
-			for (intptr_t mask = 1; mask < total; mask++)
-			{
-				FixedTerm t;
-				for (intptr_t bit = 0; bit < n; bit++)
-				{
-					if (mask & (1 << bit)) {
-						t.variables.append(vars[bit]);
-					}
-				}
-				result.append(std::move(t));
-			}
-		}
-		else
-		{
-			// Pure colon interaction: "a:b:c" — just the interaction, no main effects
-			FixedTerm t;
-			for (intptr_t i = 0; i < vars.size(); i++) {
-				t.variables.append(vars[i]);
-			}
-			result.append(std::move(t));
-		}
-
-		return result;
-	}
-
-	// fixed_term := name (('*' | ':') name)*
-	// Special case: if name is "s" and followed by '(', parse as smooth term.
-	// "a * b" expands to: a, b, a:b
-	// "a : b" is just the interaction: a:b
-	void parse_fixed_term(Formula &f)
-	{
-		expect(TokenType::Name, "Expected variable name");
 		String first = m_current.text;
 		advance();
 
-		// Detect smooth term: s(...) or te(...)
+		// Smooth term: s(...), te(...), ti(...)
 		if ((first == "s" || first == "te" || first == "ti") && m_current.type == TokenType::LParen)
 		{
 			parse_smooth_term(f, first);
+			reject_product_after_call(first);
 			return;
 		}
 
-		// Detect offset term: offset(column_name)
+		// Offset term: offset(column_name)
 		if (first == "offset" && m_current.type == TokenType::LParen)
 		{
 			parse_offset_term(f);
+			reject_product_after_call(first);
 			return;
 		}
 
-		auto terms = expand_term_chain(first);
+		auto terms = parse_product(first);
 		for (intptr_t i = 0; i < terms.size(); i++) {
-			add_term(f, std::move(terms[i]));
+			add_term(f.fixed, std::move(terms[i]));
 		}
+	}
+
+	void reject_product_after_call(const String &name)
+	{
+		if (m_current.type == TokenType::Star || m_current.type == TokenType::Colon) {
+			throw error("%() cannot be part of an interaction or a product ('%' after it)", name, m_current.text);
+		}
+	}
+
+	// A name followed by '(' that is not s(), te(), ti() or offset().
+	void reject_function_call(const String &name)
+	{
+		if (m_current.type == TokenType::LParen) {
+			throw error("Functions such as %() are not supported in formulas: compute the transformed "
+			            "variable as a new column of the table", name);
+		}
+	}
+
+	// interaction := name (':' name)*
+	// A set of variables: a repeated variable counts once (x:x is x).
+	// Precondition: `first` has been consumed as a Name.
+	FixedTerm parse_interaction(const String &first)
+	{
+		reject_function_call(first);
+		FixedTerm t(first);
+		while (m_current.type == TokenType::Colon)
+		{
+			advance();
+			if (m_current.type == TokenType::Number) {
+				throw error("'%' cannot be part of an interaction: 0 and 1 only remove or keep the intercept",
+				            m_current.text);
+			}
+			if (m_current.type != TokenType::Name) {
+				throw unexpected_token("after ':'");
+			}
+			String name = m_current.text;
+			advance();
+			reject_function_call(name);
+			if (!t.contains(name)) t.variables.append(name);
+		}
+		return t;
+	}
+
+	// product := interaction ('*' interaction)*
+	// ':' binds tighter than '*', and A * B = A + B + A:B, applied from left
+	// to right:  a*b*c → a, b, a:b, c, a:c, b:c, a:b:c;  x * z:s → x, z:s, x:z:s.
+	// Precondition: `first` has been consumed as a Name.
+	Array<FixedTerm> parse_product(const String &first)
+	{
+		Array<FixedTerm> acc;
+		acc.append(parse_interaction(first));
+
+		while (m_current.type == TokenType::Star)
+		{
+			advance();
+			if (m_current.type == TokenType::Number) {
+				throw error("'%' cannot be part of a product: 0 and 1 only remove or keep the intercept",
+				            m_current.text);
+			}
+			if (m_current.type != TokenType::Name) {
+				throw unexpected_token("after '*'");
+			}
+			String name = m_current.text;
+			advance();
+			FixedTerm rhs = parse_interaction(name);
+
+			Array<FixedTerm> out = acc;
+			add_term(out, rhs);
+			for (intptr_t i = 0; i < acc.size(); i++)
+			{
+				FixedTerm u = acc[i];
+				for (intptr_t j = 0; j < rhs.variables.size(); j++)
+					if (!u.contains(rhs.variables[j])) u.variables.append(rhs.variables[j]);
+				add_term(out, std::move(u));
+			}
+			acc = std::move(out);
+		}
+
+		return acc;
 	}
 
 	// smooth_term := 's' '(' name [',' option]* ')'
@@ -1258,53 +1492,117 @@ private:
 		RandomTerm rt;
 		rt.intercept = true;
 
-		// Helper to dedupe: append a slope only if not already present.
-		auto add_slope_unique = [&rt](FixedTerm &&t)
-		{
-			for (intptr_t i = 0; i < rt.slopes.size(); i++) {
-				if (rt.slopes[i] == t) return;
-			}
-			rt.slopes.append(std::move(t));
+		// The left-hand side of the bar: 0, 1 and products of variables,
+		// separated by '+' (or '- 1' / '- 0'), with the same algebra as the
+		// fixed part: a*b expands, ':' binds tighter, duplicates merge, and
+		// the last 0/1 written decides the intercept.
+		auto parentheses_error = [&]() {
+			return error("Parentheses are only used for random-effects terms, such as (1 | speaker) or "
+			             "(1 + x | speaker), and this one has no '|'. Grouping terms in parentheses, as in "
+			             "(a + b) * c or (a + b + c)^2, is not supported: write the terms out (a*c + b*c)");
 		};
-
-		while (m_current.type != TokenType::Pipe)
+		bool first_elem = true;
+		while (true)
 		{
+			bool negative = false;
+			if (!first_elem)
+			{
+				if (m_current.type == TokenType::Pipe) break;
+				if (m_current.type == TokenType::RParen) throw parentheses_error();
+				if (m_current.type == TokenType::Plus) advance();
+				else if (m_current.type == TokenType::Minus) { negative = true; advance(); }
+				else if (m_current.type == TokenType::End)
+					throw error("Unexpected end of formula inside a random-effects term: ')' is missing");
+				else
+					throw error("Unexpected '%' inside a random-effects term: the terms before '|' are separated "
+					            "by '+'", m_current.text);
+			}
+			else if (m_current.type == TokenType::Minus)
+			{
+				negative = true;
+				advance();
+			}
+			first_elem = false;
+
 			if (m_current.type == TokenType::Number)
 			{
-				if (m_current.value == 0) {
-					rt.intercept = false;
+				bool one = false;
+				if (!is_intercept_literal(m_current, &one)) {
+					throw error("A random-effects term may contain 0, 1 and variable names; found '%'",
+					            m_current.text);
 				}
-				// "1" is a no-op (intercept is the default)
+				String text = m_current.text;
 				advance();
+				if (m_current.type == TokenType::Star || m_current.type == TokenType::Colon) {
+					throw error("'%' cannot be part of an interaction in a random-effects term", text);
+				}
+				rt.intercept = (one != negative);
+			}
+			else if (negative)
+			{
+				throw error("Removing a term with '-' is not supported in a random-effects term (only '- 1' "
+				            "and '- 0' are allowed)");
 			}
 			else if (m_current.type == TokenType::Name)
 			{
 				String first = m_current.text;
 				advance();
-
-				auto terms = expand_term_chain(first);
+				auto terms = parse_product(first);
 				for (intptr_t i = 0; i < terms.size(); i++) {
-					add_slope_unique(std::move(terms[i]));
+					add_term(rt.slopes, std::move(terms[i]));
 				}
 			}
 			else if (m_current.type == TokenType::End)
 			{
-				throw error("Unexpected end of formula inside random effects term");
+				throw error("Unexpected end of formula inside a random-effects term: ')' is missing");
+			}
+			else if (m_current.type == TokenType::RParen || m_current.type == TokenType::Pipe)
+			{
+				if (m_current.type == TokenType::RParen) throw parentheses_error();
+				throw error("A random-effects term needs at least 1 (an intercept) or a variable before '|'");
+			}
+			else if (m_current.type == TokenType::LParen)
+			{
+				throw error("Unexpected '(' inside a random-effects term: parentheses cannot be nested");
 			}
 			else
 			{
-				throw error("Unexpected token '%' inside random effects term", m_current.text);
-			}
-
-			// Optional '+' separator between elements
-			if (m_current.type == TokenType::Plus) {
-				advance();
+				throw error("Unexpected '%' inside a random-effects term", m_current.text);
 			}
 		}
 
 		// Pipe separator
 		expect(TokenType::Pipe, "Expected '|' in random effects term");
 		advance();
+
+		// lme4's double bar (uncorrelated effects) is not supported: say how
+		// to write the same model.
+		if (m_current.type == TokenType::Pipe)
+		{
+			advance();
+			String g = m_current.type == TokenType::Name ? quote_name(m_current.text) : String("g");
+			String eq;
+			bool any = false;
+			if (rt.intercept)
+			{
+				eq.append("(1 | ");
+				eq.append(g);
+				eq.append(")");
+				any = true;
+			}
+			for (intptr_t i = 0; i < rt.slopes.size(); i++)
+			{
+				if (any) eq.append(" + ");
+				eq.append("(0 + ");
+				eq.append(rt.slopes[i].to_string());
+				eq.append(" | ");
+				eq.append(g);
+				eq.append(")");
+				any = true;
+			}
+			throw error("'||' (uncorrelated random effects) is not supported: write one term per effect, "
+			            "e.g. % for an uncorrelated intercept and slope", eq);
+		}
 
 		// Grouping factor — first name is required.
 		expect(TokenType::Name, "Expected grouping variable name after '|'");

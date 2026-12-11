@@ -1,0 +1,679 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "cases": {
+    "M2_x_NA": {
+      "data": "data_checks/M2_x_NA.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M3_y_NA": {
+      "data": "data_checks/M3_y_NA.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M2_x_nan": {
+      "data": "data_checks/M2_x_nan.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M3_y_nan": {
+      "data": "data_checks/M3_y_nan.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M2_x_NaN": {
+      "data": "data_checks/M2_x_NaN.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M3_y_NaN": {
+      "data": "data_checks/M3_y_NaN.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M2_x_undefined": {
+      "data": "data_checks/M2_x_undefined.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M3_y_undefined": {
+      "data": "data_checks/M3_y_undefined.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M2_x___undefined__": {
+      "data": "data_checks/M2_x___undefined__.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M3_y___undefined__": {
+      "data": "data_checks/M3_y___undefined__.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        4.09616771907054,
+        1.47121584304305,
+        0.839928785131722,
+        2.10327788644514
+      ],
+      "se": [
+        0.13052538079853,
+        0.0796379099525183,
+        0.182408086445311,
+        0.185458043638086
+      ]
+    },
+    "M2_x_na": {
+      "data": "data_checks/M2_x_na.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'na' (2 rows)",
+        "reference level"
+      ]
+    },
+    "M3_y_na": {
+      "data": "data_checks/M3_y_na.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "would be treated as categorical",
+        "'na' (2 rows)"
+      ]
+    },
+    "M2_x_N_A": {
+      "data": "data_checks/M2_x_N_A.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'N/A' (2 rows)",
+        "reference level"
+      ]
+    },
+    "M3_y_N_A": {
+      "data": "data_checks/M3_y_N_A.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "would be treated as categorical",
+        "'N/A' (2 rows)"
+      ]
+    },
+    "M2_x_NAN": {
+      "data": "data_checks/M2_x_NAN.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value",
+        "'NAN' (2 rows)",
+        "in 2 of the rows"
+      ]
+    },
+    "M3_y_NAN": {
+      "data": "data_checks/M3_y_NAN.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "non-finite value",
+        "'NAN' (2 rows)"
+      ]
+    },
+    "M2_x_qmark": {
+      "data": "data_checks/M2_x_qmark.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'?' (2 rows)",
+        "reference level"
+      ]
+    },
+    "M3_y_qmark": {
+      "data": "data_checks/M3_y_qmark.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "would be treated as categorical",
+        "'?' (2 rows)"
+      ]
+    },
+    "M2_x_dash": {
+      "data": "data_checks/M2_x_dash.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'-' (2 rows)",
+        "reference level"
+      ]
+    },
+    "M3_y_dash": {
+      "data": "data_checks/M3_y_dash.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "would be treated as categorical",
+        "'-' (2 rows)"
+      ]
+    },
+    "M2_x_null": {
+      "data": "data_checks/M2_x_null.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'null' (2 rows)",
+        "reference level"
+      ]
+    },
+    "M3_y_null": {
+      "data": "data_checks/M3_y_null.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "would be treated as categorical",
+        "'null' (2 rows)"
+      ]
+    },
+    "M2_x_inf": {
+      "data": "data_checks/M2_x_inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value",
+        "'inf' (2 rows)",
+        "in 2 of the rows"
+      ]
+    },
+    "M3_y_inf": {
+      "data": "data_checks/M3_y_inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "non-finite value",
+        "'inf' (2 rows)"
+      ]
+    },
+    "M2_x__inf": {
+      "data": "data_checks/M2_x__inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value",
+        "'-inf' (2 rows)",
+        "in 2 of the rows"
+      ]
+    },
+    "M3_y__inf": {
+      "data": "data_checks/M3_y__inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "non-finite value",
+        "'-inf' (2 rows)"
+      ]
+    },
+    "M2_x_Inf": {
+      "data": "data_checks/M2_x_Inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value",
+        "'Inf' (2 rows)",
+        "in 2 of the rows"
+      ]
+    },
+    "M3_y_Inf": {
+      "data": "data_checks/M3_y_Inf.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "non-finite value",
+        "'Inf' (2 rows)"
+      ]
+    },
+    "M2_x_1e999": {
+      "data": "data_checks/M2_x_1e999.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value",
+        "'1e999' (2 rows)",
+        "in 2 of the rows"
+      ]
+    },
+    "M3_y_1e999": {
+      "data": "data_checks/M3_y_1e999.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'y' (the response)",
+        "non-finite value",
+        "'1e999' (2 rows)"
+      ]
+    },
+    "M2b_undefined": {
+      "data": "data_checks/M2b_undefined.csv",
+      "formula": "y ~ x",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        3.05195053202374,
+        0.8244956210354
+      ],
+      "se": [
+        0.193926480422149,
+        0.0502352350598185
+      ]
+    },
+    "M2b___undefined__": {
+      "data": "data_checks/M2b___undefined__.csv",
+      "formula": "y ~ x",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 82,
+      "coef": [
+        3.05195053202374,
+        0.8244956210354
+      ],
+      "se": [
+        0.193926480422149,
+        0.0502352350598185
+      ]
+    },
+    "M2b_inf": {
+      "data": "data_checks/M2b_inf.csv",
+      "formula": "y ~ x",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "non-finite value"
+      ]
+    },
+    "M2b_n_a": {
+      "data": "data_checks/M2b_n_a.csv",
+      "formula": "y ~ x",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "would be treated as categorical",
+        "'n/a' (2 rows)"
+      ]
+    },
+    "M4_decimal_comma": {
+      "data": "data_checks/M4_decimal_comma.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'x'",
+        "decimal comma"
+      ]
+    },
+    "L4_mixed_codes": {
+      "data": "data_checks/L4_mixed_codes.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 84,
+      "coef": [
+        4.17023316849613,
+        1.47572353783073,
+        1.51122107634962,
+        0.883948924506716,
+        3.04465594543979
+      ],
+      "se": [
+        0.158183705758617,
+        0.0840374938889097,
+        0.220196250886992,
+        0.224905861938422,
+        0.222867807909569
+      ]
+    },
+    "N1_numeric_labels": {
+      "data": "data_checks/N1_numeric_labels.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "Column 'g'",
+        "1 of its 84 non-missing cells are not numbers",
+        "'x' (1 row)",
+        "reference level"
+      ]
+    },
+    "N1_numeric_labels_ref": {
+      "data": "data_checks/N1_numeric_labels_ref.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "g": "1"
+      },
+      "nobs": 84,
+      "coef": [
+        4.40178876927073,
+        1.51904479294665,
+        8.33283840323787,
+        9.36102004873893,
+        10.9337557057961,
+        11.5799687211968,
+        12.2853697887188,
+        14.2552562696032,
+        15.1218730810511,
+        15.535811571981,
+        16.9026259453421,
+        17.7066297929466,
+        0.00425831391800566,
+        18.2496456047554,
+        1.56092159557138,
+        3.204111586818,
+        3.25438821889131,
+        4.3170306089833,
+        18.9854042795885,
+        6.39594918678191,
+        7.3954358902218,
+        5.59659909850395
+      ],
+      "se": [
+        0.281368492828304,
+        0.0839664554597976,
+        0.425719363958283,
+        0.419394547177217,
+        0.41947815427916,
+        0.419606274324062,
+        0.42361939688283,
+        0.418954745716527,
+        0.432261416287529,
+        0.41961705340928,
+        0.42182007814101,
+        0.42726003417514,
+        0.409124635675303,
+        0.420704918595931,
+        0.396743787231734,
+        0.395673336728438,
+        0.419667230872048,
+        0.423163545093911,
+        0.456097472911174,
+        0.420676127103867,
+        0.419762246625081,
+        0.684755853395247
+      ]
+    },
+    "L1_ref": {
+      "data": "data_checks/L1_ref.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "g": "é"
+      },
+      "nobs": 84,
+      "coef": [
+        7.87343048111633,
+        1.5809127965003,
+        -2.95128001145737,
+        -1.11357294375161,
+        1.08601971868033,
+        -2.35432245884208,
+        -3.88714323052791,
+        2.00690932721755
+      ],
+      "se": [
+        0.22539043522613,
+        0.0906281231926389,
+        0.32106866553685,
+        0.317863254984007,
+        0.317346970503672,
+        0.317941917386547,
+        0.319184829777893,
+        0.319026880341064
+      ]
+    },
+    "L1_ref_missing": {
+      "data": "data_checks/L1_ref_missing.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "g": "nosuch"
+      },
+      "error": [
+        "reference_levels",
+        "'nosuch' is not a level of 'g'",
+        "A, B, Z, a, b, z, é"
+      ]
+    },
+    "L1_ref_badvar": {
+      "data": "data_checks/L1_ref_badvar.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "nosuch": "a"
+      },
+      "error": [
+        "reference_levels",
+        "'nosuch' is not a variable of the formula"
+      ]
+    },
+    "L1_ref_numeric": {
+      "data": "data_checks/L1_ref_numeric.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "x": "1"
+      },
+      "error": [
+        "reference_levels",
+        "'x' is numeric"
+      ]
+    },
+    "L6_ref_lost": {
+      "data": "data_checks/L6_ref_lost.csv",
+      "formula": "y ~ x + g",
+      "family": "gaussian",
+      "refs": {
+        "g": "q"
+      },
+      "error": [
+        "reference_levels",
+        "'q' is not a level of 'g'",
+        "only in rows that are left out"
+      ]
+    },
+    "O3_offset_only": {
+      "data": "data_checks/O3_offset_only.csv",
+      "formula": "y ~ offset(o)",
+      "family": "gaussian",
+      "refs": null,
+      "nobs": 84,
+      "coef": [
+        5.13943095238095
+      ],
+      "se": [
+        0.180045468200544
+      ],
+      "stored_formula": "y ~ 1 + offset(o)"
+    },
+    "O4_text_offset": {
+      "data": "data_checks/O4_text_offset.csv",
+      "formula": "y ~ x + offset(g)",
+      "family": "gaussian",
+      "refs": null,
+      "error": [
+        "offset 'g' must be a numeric column"
+      ]
+    }
+  }
+}

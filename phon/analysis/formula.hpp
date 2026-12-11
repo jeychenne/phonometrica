@@ -31,6 +31,8 @@
 #define PHONOMETRICA_FORMULA_HPP
 
 #include <algorithm>
+#include <functional>
+#include <vector>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
 
@@ -57,6 +59,10 @@ using NameQuoter = String (*)(const String &);
 // A single fixed-effects term, also reused as a random-slope term.
 // Simple term:      variables = {"vowel"}
 // Interaction term: variables = {"vowel", "context"}  (represents vowel:context)
+// A term is a set of variables, as in R: the parser never stores a variable
+// twice (x:x is x) and two terms with the same variables in another order are
+// the same term (a:b is b:a). The order of `variables` is the order in which
+// they were first written; it gives the names of the design columns.
 struct FixedTerm
 {
 	Array<String> variables;
@@ -66,7 +72,10 @@ struct FixedTerm
 	// Convenience constructor for a single-variable (main-effect) term.
 	explicit FixedTerm(const String &name) { variables.append(name); }
 
+	// Set equality: a:b == b:a.
 	bool operator==(const FixedTerm &other) const;
+
+	bool contains(const String &name) const;
 
 	// True if this is an interaction (two or more variables).
 	bool is_interaction() const { return variables.size() > 1; }
@@ -75,6 +84,30 @@ struct FixedTerm
 	String to_string() const;
 	String to_string(NameQuoter quote) const;
 };
+
+
+// How each categorical variable of each term is coded in the design matrix:
+// result[t][v] is true when variable v of terms[t] is coded by one indicator
+// column per level, false when it is coded by treatment contrasts (k - 1
+// columns, the reference level left out). Numeric variables are always false.
+// This is R's rule (Chambers & Hastie 1992, sec. 2.4.1; TermCode in R's
+// model.c, and model.matrix for formulas without an intercept), so that the
+// columns span the space R's model.matrix spans for the same formula:
+//   - terms are taken in R's order (by number of variables, then as written);
+//   - a factor f of a term T is coded by contrasts if T without f is empty
+//     (the intercept) or is contained in a term that comes earlier in that
+//     order, and by indicator columns otherwise;
+//   - without an intercept, the first factor of the first term containing a
+//     factor is coded by indicator columns.
+// For a hierarchical formula with an intercept every factor is coded by
+// contrasts. Used for the fixed part, for each random term (with its own
+// intercept flag), for prediction and for the export to R.
+std::vector<std::vector<bool>> full_dummy_coding(const Array<FixedTerm> &terms, bool intercept,
+                                                 const std::function<bool(const String &)> &is_factor);
+
+// The terms together with all their lower-order terms (a:b:c → a, b, c, a:b,
+// a:c, b:c, a:b:c), lower orders first. Used to suggest an estimable formula.
+Array<FixedTerm> hierarchical_closure(const Array<FixedTerm> &terms);
 
 
 // A smooth term: s(variable) or s(variable, k=15) or s(variable, by=factor),
@@ -182,8 +215,12 @@ struct Formula
 	// Supported syntax:
 	//   response ~ term + term + ...
 	//   a * b  expands to  a + b + a:b
-	//   a : b  is an interaction
-	//   - 1  or  + 0  removes the intercept
+	//   a : b  is an interaction; ':' binds tighter than '*', so
+	//          x * z:s is x + z:s + x:z:s (as R's terms.formula)
+	//   a:b and b:a are one term, x:x is x, repeated terms are merged
+	//   0 or - 1 removes the intercept, 1 or - 0 puts it back (the last one
+	//          written wins, as in R); no other number is accepted
+	//   offset(z)                 offset column
 	//   s(x)                      smooth of x (default k=10, bs="cr")
 	//   s(x, k=15)                smooth of x with 15 knots
 	//   te(x, z)                  tensor product smooth of x and z (k=5 per margin)
@@ -197,7 +234,10 @@ struct Formula
 	//   (1 | g1:g2)               nested RE over observed (g1, g2) pairs
 	//   (1 | g1/g2)               sugar for (1 | g1) + (1 | g1:g2)
 	//   (1 | g1/g2/g3)            sugar for (1|g1) + (1|g1:g2) + (1|g1:g2:g3)
-	// Throws on parse error.
+	// Throws on parse error, and on what R reads differently or that is not
+	// supported: parentheses other than a random term, '/', '^', functions,
+	// removal of a term with '-', numbers other than 0 and 1, '||', and the
+	// response on the right-hand side.
 	static Formula parse(const String &text);
 
 	// Reconstruct the formula as a string.

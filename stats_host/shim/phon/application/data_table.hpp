@@ -30,6 +30,7 @@
 #ifndef PHONOMETRICA_HEADLESS_DATA_TABLE_HPP
 #define PHONOMETRICA_HEADLESS_DATA_TABLE_HPP
 
+#include <string_view>
 #include <phon/array.hpp>
 #include <phon/string.hpp>
 
@@ -76,6 +77,10 @@ public:
 	// Real-API parity: headless tables have no row series (only long-layout
 	// concordances do), so AR(1) GAMs default to one series.
 	intptr_t row_series(intptr_t) const { return -1; }
+
+	// Real-API parity: the missing-value tokens (empty, "nan", "NaN", "NA",
+	// "undefined", "--undefined--"), shared with the fitting code.
+	static bool is_missing_value_token(std::string_view cell);
 
 	// Lazy-load parity with the real Document API: data is already in memory.
 	void open() {}

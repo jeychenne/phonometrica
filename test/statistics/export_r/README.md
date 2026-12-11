@@ -15,7 +15,7 @@ on each run).
 
 | File | Role |
 |---|---|
-| `test_export_r.phon` | Fits one model per case and exports it to `out/<case>/`. Also checks that Bayesian fits and non-hierarchical formulas are refused. |
+| `test_export_r.phon` | Fits one model per case and exports it to `out/<case>/`, including formulas without an intercept or without their lower-order terms (factors are coded as in R). Also checks that Bayesian fits are refused, and that a rank-deficient formula is refused by `fit()`. |
 | `check_export.R` | Runs one `fit.R` as a user would and fails unless every comparison row, for every model, is `ok` (or `flat`, an unidentified GAM smoothing parameter) and every R fit converged. |
 | `run_export_r.sh` | Runs both halves. |
 

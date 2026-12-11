@@ -367,11 +367,13 @@ intptr_t DataTable::find_column(const String &name) const
 
 bool DataTable::is_missing_value_token(std::string_view cell)
 {
+	// "--undefined--" is what Praat writes for a measurement it could not make.
 	return cell.empty()
 	    || cell == "nan"
 	    || cell == "NaN"
 	    || cell == "NA"
-	    || cell == "undefined";
+	    || cell == "undefined"
+	    || cell == "--undefined--";
 }
 
 double DataTable::parse_numeric_cell(std::string_view cell)
@@ -1181,6 +1183,7 @@ void DataTable::initialize(Runtime &rt)
 			else if (key == "reference_levels" && reference_levels)
 			{
 				*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
+				opts.strict_reference_levels = true;
 			}
 			else
 			{
