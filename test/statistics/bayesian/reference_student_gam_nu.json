@@ -1,0 +1,76 @@
+{
+  "description": "Student t, y ~ s(x), default priors: posterior of nu (Stan, NUTS) in the model as Phonometrica defines it; nu_mode_lm = posterior mode of nu in y ~ x",
+  "engine": "stan",
+  "generated_at": "2026-12-11 08:09:24",
+  "R_version": "R version 4.5.0 (2025-04-11)",
+  "rstan_version": "2.32.7",
+  "mgcv_version": "1.9.3",
+  "sampling": {
+    "chains": 4,
+    "iter": 6000,
+    "warmup": 1500,
+    "seed": 42
+  },
+  "models": {
+    "d07": {
+      "file": "student_nu_bound/d07.csv",
+      "formula": "y ~ s(x)",
+      "nu_mean": 3.27332900824929,
+      "nu_sd": 0.559666535142035,
+      "nu_lower": 2.36812380065257,
+      "nu_upper": 4.5591879396501,
+      "sigma_mean": 29.8719876434085,
+      "sigma_sd": 1.86889279165405,
+      "nu_mode_lm": 3.1570003275359,
+      "bound": "interior",
+      "divergent": 1,
+      "max_rhat": 1.00033064795088,
+      "min_n_eff": 8404.32599243037
+    },
+    "d04": {
+      "file": "student_nu_bound/d04.csv",
+      "formula": "y ~ s(x)",
+      "nu_mean": 3.23035528286108,
+      "nu_sd": 0.566331762674002,
+      "nu_lower": 2.31848521979821,
+      "nu_upper": 4.51894777802884,
+      "sigma_mean": 28.4009243953512,
+      "sigma_sd": 1.82223558845933,
+      "nu_mode_lm": 3.20716734355432,
+      "bound": "interior",
+      "divergent": 0,
+      "max_rhat": 1.00063092318951,
+      "min_n_eff": 5149.43448854737
+    },
+    "d22": {
+      "file": "student_nu_bound/d22.csv",
+      "formula": "y ~ s(x)",
+      "nu_mean": 30.7159393819268,
+      "nu_sd": 14.3284501959261,
+      "nu_lower": 11.4177983281513,
+      "nu_upper": 66.4348465247492,
+      "sigma_mean": 32.3029362254351,
+      "sigma_sd": 1.30016743007013,
+      "nu_mode_lm": 28.6584560797596,
+      "bound": "interior",
+      "divergent": 1,
+      "max_rhat": 1.00010396683601,
+      "min_n_eff": 6986.63472468915
+    },
+    "heavy": {
+      "file": "student_nu_bound/heavy.csv",
+      "formula": "y ~ s(x)",
+      "nu_mean": 2.03221683444391,
+      "nu_sd": 0.0324073500246124,
+      "nu_lower": 2.00090668081938,
+      "nu_upper": 2.12071122716303,
+      "sigma_mean": 47.5070185093519,
+      "sigma_sd": 3.42644924327654,
+      "nu_mode_lm": 2,
+      "bound": "lower",
+      "divergent": 0,
+      "max_rhat": 1.0008693235785,
+      "min_n_eff": 5133.64370674855
+    }
+  }
+}

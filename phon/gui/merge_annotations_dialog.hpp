@@ -34,6 +34,8 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QButtonGroup>
+#include <QTreeWidget>
+#include <vector>
 #include <phon/application/annotation.hpp>
 
 namespace phonometrica {
@@ -53,6 +55,9 @@ public:
 
 	// All non-base candidates, in their original order.
 	QList<Annotation *> otherAnnotations() const;
+
+	// The layers of `annot` (0-based) that the user ticked, in order. All of them are ticked by default.
+	std::vector<intptr_t> selectedLayers(const Annotation *annot) const;
 
 	// Absolute output path.
 	String outputPath() const;
@@ -76,6 +81,7 @@ private:
 	QButtonGroup *m_base_group;
 	QList<QRadioButton *> m_base_radios;
 	QLabel *m_duration_label;
+	QTreeWidget *m_layer_tree;
 	QLabel *m_warning_label;
 
 	QLineEdit *m_path_edit;

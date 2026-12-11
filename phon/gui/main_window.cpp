@@ -709,6 +709,15 @@ void MainWindow::createDockWidgets()
 
 	connect(m_file_manager, &FileManager::elanImportRequested, this, &MainWindow::importElanFiles);
 	connect(m_file_manager, &FileManager::locateMissingRequested, this, &MainWindow::showMissingFiles);
+	connect(m_file_manager, &FileManager::transcribeRequested, this, [this](Sound *sound) {
+		transcribe(Handle<Sound>(sound));
+	});
+	connect(m_file_manager, &FileManager::findSilencesRequested, this, [this](Sound *sound) {
+		findSilences(Handle<Sound>(sound));
+	});
+	connect(m_file_manager, &FileManager::tagRequested, this, &MainWindow::tagTranscriptions);
+	connect(m_file_manager, &FileManager::phonetizeRequested, this, &MainWindow::phonetizeTranscriptions);
+	connect(m_file_manager, &FileManager::alignRequested, this, &MainWindow::alignTranscriptions);
 	connect(m_file_manager, &FileManager::scriptRunRequested, this, [this](const QString &path) {
 		m_console->runScript(path);
 	});
@@ -3119,7 +3128,12 @@ void MainWindow::onRecordSound()
 
 void MainWindow::onFindSilences()
 {
-	if (Project::get()->get_sounds().empty())
+	findSilences({});
+}
+
+void MainWindow::findSilences(const Handle<Sound> &preset)
+{
+	if (!preset && Project::get()->get_sounds().empty())
 	{
 		QMessageBox::warning(this, tr("Find silences"),
 			tr("There are no sound files in the project. Please add a sound file first."));
@@ -3127,6 +3141,7 @@ void MainWindow::onFindSilences()
 	}
 
 	FindSilencesDialog dlg(this);
+	if (preset) dlg.setSound(preset);
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
@@ -3243,7 +3258,12 @@ void MainWindow::onFindSilences()
 
 void MainWindow::onTranscribe()
 {
-	if (Project::get()->get_sounds().empty())
+	transcribe({});
+}
+
+void MainWindow::transcribe(const Handle<Sound> &preset)
+{
+	if (!preset && Project::get()->get_sounds().empty())
 	{
 		QMessageBox::warning(this, tr("Transcribe audio"),
 			tr("There are no sound files in the project. Please add a sound file first."));
@@ -3251,6 +3271,7 @@ void MainWindow::onTranscribe()
 	}
 
 	TranscribeDialog dlg(this);
+	if (preset) dlg.setSound(preset);
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
@@ -3352,8 +3373,21 @@ void MainWindow::onTranscribe()
 
 void MainWindow::onPhonetizeTranscriptions()
 {
+	phonetizeTranscriptions({});
+}
+
+void MainWindow::phonetizeTranscriptions(const QList<Annotation *> &preset)
+{
 	const QString title = tr("Phonetize transcriptions");
+	// Annotations chosen in the file manager are loaded first, so that the dialog lists their layers.
+	Array<Handle<Annotation>> preselected;
+	for (auto *a : preset)
+	{
+		try { a->open(); } catch (...) { }
+		preselected.append(Handle<Annotation>(a));
+	}
 	PhonetizeDialog dlg(this);
+	if (!preselected.empty()) dlg.preselectAnnotations(preselected);
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
@@ -3435,8 +3469,21 @@ void MainWindow::onPhonetizeTranscriptions()
 
 void MainWindow::onTagTranscriptions()
 {
+	tagTranscriptions({});
+}
+
+void MainWindow::tagTranscriptions(const QList<Annotation *> &preset)
+{
 	const QString title = tr("Tag transcriptions");
+	// Annotations chosen in the file manager are loaded first, so that the dialog lists their layers.
+	Array<Handle<Annotation>> preselected;
+	for (auto *a : preset)
+	{
+		try { a->open(); } catch (...) { }
+		preselected.append(Handle<Annotation>(a));
+	}
 	TagDialog dlg(this);
+	if (!preselected.empty()) dlg.preselectAnnotations(preselected);
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
@@ -3529,8 +3576,21 @@ void MainWindow::onTagTranscriptions()
 
 void MainWindow::onAlignTranscriptions()
 {
+	alignTranscriptions({});
+}
+
+void MainWindow::alignTranscriptions(const QList<Annotation *> &preset)
+{
 	const QString title = tr("Align transcriptions");
+	// Annotations chosen in the file manager are loaded first, so that the dialog lists their layers.
+	Array<Handle<Annotation>> preselected;
+	for (auto *a : preset)
+	{
+		try { a->open(); } catch (...) { }
+		preselected.append(Handle<Annotation>(a));
+	}
 	AlignDialog dlg(this);
+	if (!preselected.empty()) dlg.preselectAnnotations(preselected);
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
@@ -4747,6 +4807,11 @@ AnnotationView *MainWindow::createAnnotationView(const Handle<Annotation> &annot
 
 	// "Save as": show the new annotation in place of this view. Deferred, because the view is still running saveAs()
 	// when it emits the signal.
+	connect(view, &AnnotationView::extractLayersRequested, this, [this](Annotation *annot, intptr_t layer) {
+		std::vector<intptr_t> preselect;
+		if (layer >= 0) preselect.push_back(layer);
+		m_file_manager->extractLayers(annot, preselect);
+	});
 	connect(view, &AnnotationView::savedAs, this, [this, view](const Handle<Annotation> &copy) {
 		QTimer::singleShot(0, this, [this, view, copy]() { replaceAnnotationView(view, copy); });
 	});

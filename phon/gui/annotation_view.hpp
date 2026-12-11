@@ -102,6 +102,10 @@ signals:
 	// (asynchronously: this view is still running saveAs()).
 	void savedAs(const Handle<Annotation> &copy);
 
+	// The user asked to write some layers of the annotation to a new annotation file (with `layer`, 0-based,
+	// preselected, or all of them if it is -1). The receiver asks where, and adds the new file to the project.
+	void extractLayersRequested(Annotation *annot, intptr_t layer);
+
 public:
 
 	// Fill events of a layer with texts (0-based indices), as one undoable step.
@@ -138,6 +142,13 @@ public:
 	// and build a concordance of the labels that do not follow it if the user asks for one (concordanceBuilt).
 	void validateLayer(intptr_t index);
 	void duplicateLayerWithPrompt(intptr_t index);
+
+	// Merge a layer (0-based, or -1) with another layer chosen in a dialog: the merged layer is added after the last
+	// layer, as one undoable step.
+	void mergeLayersWithPrompt(intptr_t index);
+
+	// Write some layers to a new annotation file (see extractLayersRequested); the annotation must have been saved.
+	void extractLayersWithPrompt(intptr_t index);
 	void clearLayerLabels(intptr_t index);
 	void removeLayerWithUndo(intptr_t index);
 

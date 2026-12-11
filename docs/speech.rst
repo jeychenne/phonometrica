@@ -19,6 +19,11 @@ enrich annotations. It contains these commands:
 - **Anonymize**, which hides parts of recordings, such as names, by writing copies of the
   sounds and annotations in which they are silenced, bleeped or muffled (see :ref:`anonymize`).
 
+The commands that work on a sound (**Find silences** and **Transcribe audio**) are also in the
+**Speech** submenu of a sound's context menu in the file manager, where they open with that sound
+selected. Likewise, the **Speech** submenu of an annotation's context menu tags, phonetizes or
+aligns the annotations selected in the file manager.
+
 The first two tools produce a new annotation that is opened in a new tab in the viewer. The
 annotation is bound to the source sound but is not saved yet. The first time you save it
 (``Ctrl+S``), Phonometrica asks where to save it, suggesting a file named after the sound

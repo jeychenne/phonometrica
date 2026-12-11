@@ -142,6 +142,27 @@ clear, move, hide or remove that layer directly, whether or not it is the layer 
 when there are many layers. ``Show only this layer`` hides all the other layers. Hidden layers remain in the annotation: use
 ``Show all layers`` in the same menu, or ``Select visible layers``, to show them again. Renaming, duplicating, clearing, moving and removing a layer can be undone.
 
+.. _merge-layers:
+
+Merging and extracting layers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``Merge layers...`` in the layer menu |layer| (or ``Merge with another layer...`` in a layer's own menu) combines two layers into a new layer,
+added after the last one; the two layers are left as they are, and the merge can be undone. This is useful, for instance, to gather the turns of
+two speakers transcribed on separate layers, or two parts of a recording annotated on different layers. Both layers must have intervals, or
+both instants.
+
+For interval layers, only labelled intervals count: where only one of the layers has a labelled interval, the new layer has that interval. When
+labelled intervals of the two layers overlap, you can either **keep every boundary**, in which case the overlapping intervals are cut where either
+of them starts or ends and each piece gets the labels of the intervals that cover it, or **fuse** them into a single interval that spans them all.
+The labels of overlapping intervals are joined with the **separator** (a space by default); two identical labels on the same stretch are kept
+once. The rest of the time is filled with empty intervals, so that two layers covering the whole recording give a layer covering the whole
+recording. For instant layers, the new layer has the instants of both layers, and instants at the same time are fused into one.
+
+``Extract layers to a new annotation...`` in the layer menu (or ``Extract to a new annotation...`` in a layer's own menu) writes some of the
+layers, including your unsaved changes, to a new annotation file which is added to the project; see :ref:`extract-layers`. The same
+operations are available in scripts, with ``merge_layers()`` and ``extract_layers()``.
+
 
 .. _validate-labels:
 
@@ -293,9 +314,11 @@ to a sub-interval, merging compatible annotations, and concatenating them end-to
 operations produce a **new** file on disk and add it to the current project. They are accessible
 from the context menu in the file manager when one or more annotations are selected. Each operation
 inherits the source's properties, description, and (where it still applies) sound binding; for
-multi-source operations, properties from later inputs override earlier ones on category collision.
+multi-source operations, the result has the properties of all the inputs, and when two inputs give a different value
+to the same category, the value of the first one (the base, for a merge) is kept.
 By default, the result keeps the source's format (native ``.phon-annot`` or Praat TextGrid); when the
-sources disagree, a format selector appears in the dialog. To hide parts of a recording and of its annotation, such as
+sources disagree, a format selector appears in the dialog. The format always matches the extension of the file name: choosing a
+format changes the extension, and typing a name ending in ``.phon-annot`` or ``.TextGrid`` selects that format. To hide parts of a recording and of its annotation, such as
 names, see :ref:`anonymize`.
 
 Duplicate
@@ -305,6 +328,8 @@ Right-click an annotation and choose **Duplicate**. A copy is created next to th
 suffix ``_copy``, in the same format, with the same properties, description, and sound binding.
 This is the fastest way to fork an annotation before destructive edits.
 
+.. _extract-layers:
+
 Extract layers
 ~~~~~~~~~~~~~~
 
@@ -312,7 +337,8 @@ When you want only a subset of an annotation's layers (for example, the phone an
 from a richer annotation), right-click and choose **Extract layers...**. The dialog lists every
 layer with its label and kind (intervals vs. instants); check the ones you want. The selected
 layers are copied into a new annotation in display order. The sound binding is inherited because
-the duration is unchanged.
+the duration is unchanged. The same command is in the layer menu of an open annotation, where it
+includes your unsaved changes (see :ref:`merge-layers`).
 
 Extract slice
 ~~~~~~~~~~~~~
@@ -338,9 +364,11 @@ Merge annotations
 
 When two or more annotations cover the same time range with different layers (for example, one
 annotation has phones and words, another adds POS tags), you can combine them into a single
-annotation. Multi-select the annotations in the file manager, right-click, and choose
-**Merge annotations...**. The dialog lets you pick one as the **base** (its sound binding and
-description are inherited); the layers of the others are appended after the base's. All sources
+annotation. Multi-select the annotations in the file manager (``Ctrl``-click, or ``Cmd``-click on macOS),
+right-click, and choose **Merge annotations...**. The dialog lets you pick one as the **base** (its sound binding and
+description are inherited); the layers of the others are appended after the base's. Under **Layers**, each annotation
+is listed with its layers, all ticked: untick the layers you don't want in the new annotation, for example to take the
+corrected layers from the annotation of each person who worked on the file. All sources
 must have the same effective duration within 1 ms — the bound sound's duration if available,
 otherwise the maximum event end time. Any annotation that doesn't match the base is listed in
 red and the operation is blocked until you cancel and resolve the mismatch.

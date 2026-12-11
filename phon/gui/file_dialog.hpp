@@ -24,9 +24,13 @@
 #ifndef PHONOMETRICA_FILE_DIALOG_HPP
 #define PHONOMETRICA_FILE_DIALOG_HPP
 
+#include <QComboBox>
 #include <QFileDialog>
+#include <QLineEdit>
 #include <QStringList>
 #include <QWidget>
+#include <phon/application/annotation.hpp>
+#include <phon/application/constants.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/string.hpp>
 
@@ -54,6 +58,45 @@ inline void setLastDirectory(const QString &path)
         auto bytes = path.toUtf8();
         Settings::set_last_directory(String(bytes.constData(), bytes.size()));
     }
+}
+
+// ── Annotation output format ──────────────────────────────────────────────────
+
+// The extension of an annotation file decides its format when it is read back, so a dialog that writes an annotation
+// keeps its format combo (whose items carry an Annotation::Type as data) and its path field in step.
+// Put the extension of the format chosen in `format` on the path in `path`, if it has an annotation extension.
+inline void applyAnnotationFormatToPath(QLineEdit *path, QComboBox *format)
+{
+    auto text = path->text();
+    bool textgrid = format->currentData().toInt() == int(Annotation::Type::TextGrid);
+    QString ext = textgrid ? QStringLiteral(".TextGrid") : QStringLiteral(PHON_EXT_ANNOTATION);
+    for (auto known : { QStringLiteral(PHON_EXT_ANNOTATION), QStringLiteral(".TextGrid") })
+    {
+        if (text.endsWith(known, Qt::CaseInsensitive))
+        {
+            auto swapped = text.left(text.size() - known.size()) + ext;
+            if (swapped != text) path->setText(swapped);
+            return;
+        }
+    }
+}
+
+// Choosing a format changes the extension of the path; typing a path with an annotation extension selects its format.
+inline void syncAnnotationFormat(QLineEdit *path, QComboBox *format)
+{
+    QObject::connect(format, &QComboBox::currentIndexChanged, path, [path, format]() {
+        applyAnnotationFormatToPath(path, format);
+    });
+    QObject::connect(path, &QLineEdit::textChanged, format, [format](const QString &text) {
+        Annotation::Type type = Annotation::Type::Undefined;
+        if (text.endsWith(QStringLiteral(PHON_EXT_ANNOTATION), Qt::CaseInsensitive))
+            type = Annotation::Type::Native;
+        else if (text.endsWith(QStringLiteral(".TextGrid"), Qt::CaseInsensitive))
+            type = Annotation::Type::TextGrid;
+        int index = format->findData(int(type));
+        if (type != Annotation::Type::Undefined && index >= 0 && index != format->currentIndex())
+            format->setCurrentIndex(index);
+    });
 }
 
 // ── Wrappers ──────────────────────────────────────────────────────────────────

@@ -352,6 +352,13 @@ void TranscribeDialog::onDownloadModel(const DownloadableModel &model)
 	QSettings().setValue("transcribe/model_path", m_model_edit->text());
 }
 
+void TranscribeDialog::setSound(const Handle<Sound> &sound)
+{
+	for (intptr_t i = 0; i < m_sounds.size(); i++)
+		if (m_sounds[i].get() == sound.get())
+			m_sound_combo->setCurrentIndex(int(i));
+}
+
 Handle<Sound> TranscribeDialog::sound() const
 {
 	int idx = m_sound_combo->currentIndex();

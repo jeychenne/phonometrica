@@ -24,12 +24,32 @@
 #define PHONOMETRICA_TRANSCRIBER_HPP
 
 #include <functional>
+#include <vector>
 #include <phon/string.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/speech_detector.hpp>
 
 namespace phonometrica {
+
+// A text token of whisper's output (special tokens left out): the index of the whisper segment it belongs to, its text
+// (a leading space marks the start of a word) and its times in seconds.
+struct TranscriptToken
+{
+	int segment;
+	String text;
+	double start, end;
+};
+
+struct TranscriptWord
+{
+	double start, end;
+	String text;
+};
+
+// Group whisper's tokens into words, in order. A token starts a new word if its text starts with a space or if it is
+// the first token of a segment; punctuation-only tokens are appended to the previous word. The words are trimmed.
+Array<TranscriptWord> group_tokens_into_words(const std::vector<TranscriptToken> &tokens);
 
 class Transcriber final
 {

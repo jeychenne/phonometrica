@@ -1,0 +1,143 @@
+# =====================================================================
+# test_merge_layers.phon — merge_layers() on interval and instant
+# layers, in both overlap modes.
+# =====================================================================
+# Run by the ctest target "merge_layers" as
+#
+#   phonometrica -r test/sound/test_merge_layers.phon
+#
+# from the source directory.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var annot = new_annotation()
+
+# Layer 1: "a" on [1, 2], empty around it.
+create_layer(annot, 1, "A", false)
+add_interval(annot, 1, 0, 1, "")
+add_interval(annot, 1, 1, 2, "a")
+add_interval(annot, 1, 2, 3, "")
+
+# Layer 2: "b" on [1.5, 2.5], overlapping "a".
+create_layer(annot, 2, "B", false)
+add_interval(annot, 2, 0, 1.5, "")
+add_interval(annot, 2, 1.5, 2.5, "b")
+add_interval(annot, 2, 2.5, 3, "")
+
+# Layer 3: "x" on [0, 1], next to "a" without overlapping it.
+create_layer(annot, 3, "C", false)
+add_interval(annot, 3, 0, 1, "x")
+add_interval(annot, 3, 1, 3, "")
+
+# Layer 4: "a" on [1, 2], the same interval as on layer 1.
+create_layer(annot, 4, "D", false)
+add_interval(annot, 4, 0, 1, "")
+add_interval(annot, 4, 1, 2, "a")
+add_interval(annot, 4, 2, 3, "")
+
+# Layers 5 and 6: instants.
+create_layer(annot, 5, "P", true)
+add_instant(annot, 5, 0.5, "p")
+add_instant(annot, 5, 1.0, "q")
+create_layer(annot, 6, "Q", true)
+add_instant(annot, 6, 1.0, "r")
+add_instant(annot, 6, 2.0, "s")
+
+# --- 1. Overlap, all boundaries kept (default) ---
+merge_layers(annot, 1, 2, "split")
+var n = get_layer_count(annot)
+assert(get_layer_label(annot, n) == "split", "T1: the merged layer is appended")
+assert(get_event_count(annot, n) == 5, "T1: 5 intervals, got " & get_event_count(annot, n))
+assert(get_event_text(annot, n, 1) == "" and get_event_end(annot, n, 1) == 1, "T1: leading empty interval")
+assert(get_event_text(annot, n, 2) == "a" and get_event_end(annot, n, 2) == 1.5, "T1: a alone")
+assert(get_event_text(annot, n, 3) == "a b" and get_event_end(annot, n, 3) == 2, "T1: overlap labelled 'a b'")
+assert(get_event_text(annot, n, 4) == "b" and get_event_end(annot, n, 4) == 2.5, "T1: b alone")
+assert(get_event_text(annot, n, 5) == "" and get_event_end(annot, n, 5) == 3, "T1: trailing empty interval")
+
+# --- 2. Overlap, fused, with a separator ---
+merge_layers(annot, 1, 2, "fuse", " | ", true)
+n = get_layer_count(annot)
+assert(get_event_count(annot, n) == 3, "T2: 3 intervals, got " & get_event_count(annot, n))
+assert(get_event_start(annot, n, 2) == 1 and get_event_end(annot, n, 2) == 2.5, "T2: fused interval spans [1, 2.5]")
+assert(get_event_text(annot, n, 2) == "a | b", "T2: fused label, got " & get_event_text(annot, n, 2))
+
+# --- 3. No overlap: both modes agree ---
+merge_layers(annot, 1, 3, "disjoint")
+n = get_layer_count(annot)
+assert(get_event_count(annot, n) == 3, "T3: 3 intervals, got " & get_event_count(annot, n))
+assert(get_event_text(annot, n, 1) == "x" and get_event_text(annot, n, 2) == "a" and get_event_text(annot, n, 3) == "", "T3: x, a, empty")
+merge_layers(annot, 1, 3, "disjoint fused", " ", true)
+n = get_layer_count(annot)
+assert(get_event_count(annot, n) == 3, "T3: fused, 3 intervals, got " & get_event_count(annot, n))
+
+# --- 4. The same interval on both layers is kept once ---
+merge_layers(annot, 1, 4, "same")
+n = get_layer_count(annot)
+assert(get_event_count(annot, n) == 3 and get_event_text(annot, n, 2) == "a", "T4: split mode keeps 'a' once")
+merge_layers(annot, 1, 4, "same fused", " ", true)
+n = get_layer_count(annot)
+assert(get_event_count(annot, n) == 3 and get_event_text(annot, n, 2) == "a", "T4: fuse mode keeps 'a' once")
+
+# --- 5. Instants: union, coincident instants fused ---
+merge_layers(annot, 5, 6, "points", "+")
+n = get_layer_count(annot)
+assert(layer_has_instants(annot, n), "T5: an instant layer")
+assert(get_event_count(annot, n) == 3, "T5: 3 instants, got " & get_event_count(annot, n))
+assert(get_event_text(annot, n, 2) == "q+r" and get_event_start(annot, n, 2) == 1, "T5: instants at 1 s fused")
+
+# --- 6. The sources are untouched ---
+assert(get_event_count(annot, 1) == 3 and get_event_count(annot, 2) == 3, "T6: sources unchanged")
+
+# --- 7. Intervals and instants cannot be merged ---
+var caught = false
+try
+    merge_layers(annot, 1, 5, "mixed")
+catch e
+    caught = true
+end
+assert(caught, "T7: merging an interval layer with an instant layer is an error")
+
+# --- 8. Some layers of two annotations merged into a new annotation ---
+var other = new_annotation()
+create_layer(other, 1, "A", false)
+add_interval(other, 1, 0, 3, "e")
+create_layer(other, 2, "F", true)
+add_instant(other, 2, 1.5, "f")
+var out = get_temp_directory() & "/phon_test_merge_annotations.phon-annot"
+var merged = merge_annotations(annot, [other], [[1, 3], [1]], out)
+assert(get_layer_count(merged) == 3, "T8: 3 layers kept, got " & get_layer_count(merged))
+assert(get_layer_label(merged, 1) == "A" and get_layer_label(merged, 2) == "C", "T8: the base's layers come first, in the order given")
+assert(get_layer_label(merged, 3) == "A (2)", "T8: a label already used is made unique, got " & get_layer_label(merged, 3))
+assert(get_event_text(merged, 3, 1) == "e", "T8: the other annotation's layer is copied")
+var reloaded = load(out)
+assert(get_layer_count(reloaded) == 3, "T8: the new annotation is written to disk")
+caught = false
+try
+    merge_annotations(annot, [other], [[], []], out)
+catch e
+    caught = true
+end
+assert(caught, "T8: merging no layer at all is an error")
+
+# --- 9. The extension decides the format of the file written ---
+var tg_path = get_temp_directory() & "/phon_test_merge_base.TextGrid"
+write_as_textgrid(other, tg_path)
+var tg = load(tg_path)
+var native_out = get_temp_directory() & "/phon_test_merge_native.phon-annot"
+merge_annotations(tg, [annot], native_out)
+var native_back = load(native_out)
+assert(get_layer_count(native_back) == 2 + get_layer_count(annot), "T9: a TextGrid base merged into a .phon-annot file can be read back")
+var bare = merge_annotations(tg, [annot], get_temp_directory() & "/phon_test_merge_bare")
+assert(ends_with(bare.path, ".TextGrid"), "T9: a path without extension gets the format's extension, got " & bare.path)
+
+# --- 10. Properties: the first annotation wins when two have the same category ---
+add_property(annot, "speaker", "A")
+add_property(annot, "task", "reading")
+add_property(other, "speaker", "B")
+add_property(other, "age", 25)
+var with_props = merge_annotations(annot, [other], [[1], [1]], out)
+assert(get_property(with_props, "speaker") == "A", "T10: the base's value wins, got " & get_property(with_props, "speaker"))
+assert(get_property(with_props, "task") == "reading" and get_property(with_props, "age") == 25, "T10: the other properties of both are kept")
+
+print("merge layers: all tests passed")

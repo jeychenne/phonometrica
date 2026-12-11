@@ -1,0 +1,85 @@
+# =====================================================================
+# test_student_gam_nu.phon — posterior of nu in Bayesian Student-t GAMs
+# y ~ s(x) with the default priors, against Stan
+# (reference_student_gam_nu.json, from gen_reference_student_gam_nu.R;
+# data in test/data/student_nu_bound/, whose true mean is linear in x).
+#
+# Regression test. The posterior of nu was a near point mass in these
+# GAMs, while the same data as y ~ x gave a proper one:
+#   * d07, d04, d22: the penalty beta' S_lambda beta was rounding error
+#     times lambda ~ 1e12 (the smooth is in its null space), so the
+#     log-posterior of the hyperparameters jumped by tens of units from
+#     one point to the next; SD of nu 0.0015 (d07), 0.018 (d04), and an
+#     interval that missed the posterior mode;
+#   * heavy (t_1.2 errors): nu clamped to [2, 1000] where the posterior is
+#     evaluated left it flat below log 2, the mode was found there, and
+#     the interval was [2, 2] (SD 7e-7).
+#
+# Checks, for every dataset:
+#   * the posterior SD of nu is positive and the 95% interval is not
+#     degenerate;
+#   * mean, SD and both ends of the interval of nu agree with Stan
+#     (tolerances relative to Stan's interval width: the approximations
+#     of the hyperparameter posterior are not exact);
+#   * the interval contains the posterior mode of nu in y ~ x (the truth
+#     is linear) when that mode is interior; on the lower bound (heavy),
+#     the interval starts just above 2.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_student_gam_nu.json")
+var refs = load_reference(REF)["models"]
+var names = ["d07", "d04", "d22", "heavy"]
+
+start_section("BAYESIAN STUDENT-T GAM: POSTERIOR OF NU")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "student", Prior())
+        var idx = 0
+        for i = 1 to len(m.hyper_names) do
+            if m.hyper_names[i] == "nu(student)" then
+                idx = i
+            end
+        end
+        if idx == 0 then
+            record_fail(tag & ": no nu(student) hyperparameter summary")
+        else
+            var nu_mean = m.hyper_posterior_mean[idx]
+            var sd = m.hyper_posterior_sd[idx]
+            var lo = m.hyper_ci_lower[idx]
+            var hi = m.hyper_ci_upper[idx]
+            var width = r["nu_upper"] - r["nu_lower"]
+            if sd > 0 and hi - lo > 0.25 * width then
+                record_pass()
+            else
+                record_fail(tag & ": degenerate posterior of nu: mean {nu_mean}, sd {sd}, interval [{lo}, {hi}]")
+            end
+            check(tag & " nu: posterior mean", nu_mean, r["nu_mean"], 0.0, 0.1 * width)
+            check(tag & " nu: posterior SD", sd, r["nu_sd"], 0.0, 0.1 * width)
+            check(tag & " nu: 2.5% quantile", lo, r["nu_lower"], 0.0, 0.1 * width)
+            check(tag & " nu: 97.5% quantile", hi, r["nu_upper"], 0.0, 0.15 * width)
+            if r["bound"] == "interior" then
+                if lo <= r["nu_mode_lm"] and r["nu_mode_lm"] <= hi then
+                    record_pass()
+                else
+                    record_fail(tag & ": posterior mode of nu in y ~ x (" & r["nu_mode_lm"] & ") outside the interval [{lo}, {hi}]")
+                end
+            else
+                if lo >= 2.0 and lo - 2.0 <= 0.02 * (hi - 2.0) then
+                    record_pass()
+                else
+                    record_fail(tag & ": interval [{lo}, {hi}] does not start at the bound nu = 2")
+                end
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

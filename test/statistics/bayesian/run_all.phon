@@ -49,6 +49,7 @@ import test_highdim
 
 # Bayesian GAMs (brms/Stan-referenced).
 import test_gam
+import test_student_gam_nu
 
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.

@@ -27,6 +27,7 @@
 #include <QGroupBox>
 #include <phon/gui/extract_layers_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
+#include <algorithm>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/utils/file_system.hpp>
@@ -91,6 +92,7 @@ ExtractLayersDialog::ExtractLayersDialog(QWidget *parent, Annotation &source) :
 	connect(m_format_combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
 	        this, &ExtractLayersDialog::onFormatChanged);
 	out_form->addRow(tr("Format:"), m_format_combo);
+	syncAnnotationFormat(m_path_edit, m_format_combo);
 
 	layout->addWidget(out_group);
 
@@ -103,6 +105,18 @@ ExtractLayersDialog::ExtractLayersDialog(QWidget *parent, Annotation &source) :
 
 	// Initial path suggestion (sibling of source).
 	rebuildSuggestedPath();
+	refreshOkEnabled();
+}
+
+void ExtractLayersDialog::checkOnly(const std::vector<intptr_t> &layers)
+{
+	for (int i = 0; i < m_layers_list->count(); ++i)
+	{
+		auto *item = m_layers_list->item(i);
+		auto index = intptr_t(item->data(Qt::UserRole).toLongLong());
+		bool on = std::find(layers.begin(), layers.end(), index) != layers.end();
+		item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+	}
 	refreshOkEnabled();
 }
 

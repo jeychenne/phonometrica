@@ -40,6 +40,9 @@ public:
 
 	explicit FindSilencesDialog(QWidget *parent);
 
+	// Select `sound` in the list of the project's sounds.
+	void setSound(const Handle<Sound> &sound);
+
 	// The sound selected by the user (valid after exec() returns Accepted).
 	Handle<Sound> sound() const;
 

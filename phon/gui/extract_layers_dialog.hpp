@@ -43,6 +43,9 @@ public:
 	// layer list is available.
 	ExtractLayersDialog(QWidget *parent, Annotation &source);
 
+	// Tick only the given layers (0-based), instead of all of them.
+	void checkOnly(const std::vector<intptr_t> &layers);
+
 	// 0-based layer indices selected by the user, in display order. Empty if
 	// nothing is selected.
 	std::vector<intptr_t> selectedLayers() const;

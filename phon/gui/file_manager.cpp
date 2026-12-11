@@ -87,6 +87,25 @@ Document *project_document_for(Project *proj, const String &disk_path)
 	return it->second.get();
 }
 
+// Add the file written by an operation to the project. Reading it can fail (the file is read again when it is added):
+// the error is reported rather than let through, since the callers run in Qt slots, where an exception would abort
+// the application. Returns false on failure; the file stays on disk.
+bool add_staged_file(Project *proj, const String &disk_path, const Handle<Directory> &parent)
+{
+	try
+	{
+		proj->add_file(String(disk_path), parent, FileType::CorpusFile, true);
+		return true;
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(QApplication::activeWindow(), QObject::tr("Add file to project"),
+			QObject::tr("The new file was written to\n%1\nbut it could not be added to the project:\n%2")
+				.arg(QString::fromUtf8(disk_path.data(), int(disk_path.size())), QString::fromUtf8(e.what())));
+		return false;
+	}
+}
+
 // Copy properties/description/sound binding from `staged` onto the project's
 // in-memory document `target`. Safe to call regardless of underlying format.
 void copy_annotation_metadata(const Annotation &staged, Annotation &target)
@@ -110,7 +129,7 @@ Annotation *register_staged_annotation(Project *proj,
                                        const Handle<Directory> &parent)
 {
 	String disk_path = staged->path();
-	proj->add_file(String(staged->path()), parent, FileType::CorpusFile, true);
+	if (!add_staged_file(proj, disk_path, parent)) return nullptr;
 	auto *doc = project_document_for(proj, disk_path);
 	auto *new_annot = dynamic_cast<Annotation *>(doc);
 	if (new_annot) {
@@ -128,7 +147,7 @@ Sound *register_staged_sound(Project *proj,
                              const Handle<Directory> &parent)
 {
 	String disk_path = staged->path();
-	proj->add_file(String(staged->path()), parent, FileType::CorpusFile, true);
+	if (!add_staged_file(proj, disk_path, parent)) return nullptr;
 	auto *doc = project_document_for(proj, disk_path);
 	auto *new_snd = dynamic_cast<Sound *>(doc);
 	if (new_snd) {
@@ -787,15 +806,20 @@ void FileManager::onContextMenu(const QPoint &pos)
 					if (!base || others_qlist.isEmpty() || out_path.empty())
 						return;
 
-					// Wrap others in Handles for the span-of-Handle API.
+					// Wrap others in Handles for the span-of-Handle API, with the layers ticked in each (base first).
 					std::vector<Handle<Annotation>> others;
 					others.reserve(others_qlist.size());
-					for (auto *a : others_qlist) others.emplace_back(a);
+					std::vector<std::vector<intptr_t>> layers{ dlg.selectedLayers(base) };
+					for (auto *a : others_qlist) {
+						others.emplace_back(a);
+						layers.push_back(dlg.selectedLayers(a));
+					}
 
 					Handle<Annotation> staged;
 					try {
 						staged = merge_annotations(*base,
 							std::span<const Handle<Annotation>>(others.data(), others.size()),
+							std::span<const std::vector<intptr_t>>(layers.data(), layers.size()),
 							out_path, out_format);
 					}
 					catch (std::exception &e) {
@@ -1379,41 +1403,7 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 			// "Extract layers..." — opens a dialog to pick which layers to
 			// keep, the output path, and (if the user wants to convert
 			// formats) the on-disk format.
-			menu.addAction(tr("Extract layers..."), [this, annot]() {
-				try { annot->open(); }
-				catch (std::exception &e) {
-					QMessageBox::warning(this, tr("Extract layers"),
-						QString::fromUtf8(e.what()));
-					return;
-				}
-
-				ExtractLayersDialog dlg(this, *annot);
-				if (dlg.exec() != QDialog::Accepted)
-					return;
-
-				auto indices = dlg.selectedLayers();
-				auto out_path = dlg.outputPath();
-				auto out_format = dlg.outputFormat();
-				if (indices.empty() || out_path.empty())
-					return;
-
-				Handle<Annotation> staged;
-				try {
-					staged = extract_layers(*annot,
-						std::span<const intptr_t>(indices.data(), indices.size()),
-						out_path, out_format);
-				}
-				catch (std::exception &e) {
-					QMessageBox::warning(this, tr("Extract layers"),
-						QString::fromUtf8(e.what()));
-					return;
-				}
-
-				auto *parent_dir = annot->parent();
-				if (!parent_dir) parent_dir = m_project->corpus().get();
-				register_staged_annotation(m_project, staged, Handle<Directory>(parent_dir));
-				refresh();
-			});
+			menu.addAction(tr("Extract layers..."), [this, annot]() { extractLayers(annot); });
 
 			// "Extract slice..." — opens a dialog to pick a time range and,
 			// when the annotation has a bound sound, whether to slice the
@@ -1519,6 +1509,26 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 				anonymize->setEnabled(false);
 				anonymize->setToolTip(tr("Not available: the annotation is not bound to a sound"));
 			}
+
+			// Speech: the commands of the Speech menu that work on annotations, for the same annotations.
+			QList<Annotation *> speech_targets;
+			for (auto &t : targets) speech_targets.append(t.get());
+			auto *speech_menu = menu.addMenu(tr("Speech"));
+			speech_menu->setToolTipsVisible(true);
+			speech_menu->addAction(tr("Tag transcriptions..."), this, [this, speech_targets]() {
+				emit tagRequested(speech_targets);
+			});
+			speech_menu->addAction(tr("Phonetize transcriptions..."), this, [this, speech_targets]() {
+				emit phonetizeRequested(speech_targets);
+			});
+			auto *align = speech_menu->addAction(tr("Align transcriptions..."), this, [this, speech_targets]() {
+				emit alignRequested(speech_targets);
+			});
+			if (!any_sound)
+			{
+				align->setEnabled(false);
+				align->setToolTip(tr("Not available: the annotation is not bound to a sound"));
+			}
 			menu.addSeparator();
 		}
 	}
@@ -1578,6 +1588,11 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 			                                                     : tr("Process sound"));
 			fillProcessMenu(process_menu, this, [targets]() { return targets; },
 			                any_multichannel ? QString() : tr("Not available: already mono"));
+
+			// Speech: the commands of the Speech menu that work on a sound, for the sound that was clicked.
+			auto *speech_menu = menu.addMenu(tr("Speech"));
+			speech_menu->addAction(tr("Transcribe audio..."), this, [this, snd]() { emit transcribeRequested(snd); });
+			speech_menu->addAction(tr("Find silences..."), this, [this, snd]() { emit findSilencesRequested(snd); });
 		}
 	}
 
@@ -1797,6 +1812,41 @@ void FileManager::renameElement(const QModelIndex &sourceIndex)
 	auto proxyIndex = toProxy(sourceIndex);
 	if (proxyIndex.isValid())
 		m_tree->edit(proxyIndex);
+}
+
+void FileManager::extractLayers(Annotation *annot, const std::vector<intptr_t> &preselect)
+{
+	try { annot->open(); }
+	catch (std::exception &e) {
+		QMessageBox::warning(this, tr("Extract layers"), QString::fromUtf8(e.what()));
+		return;
+	}
+
+	ExtractLayersDialog dlg(this, *annot);
+	if (!preselect.empty())
+		dlg.checkOnly(preselect);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	auto indices = dlg.selectedLayers();
+	auto out_path = dlg.outputPath();
+	auto out_format = dlg.outputFormat();
+	if (indices.empty() || out_path.empty())
+		return;
+
+	Handle<Annotation> staged;
+	try {
+		staged = extract_layers(*annot, std::span<const intptr_t>(indices.data(), indices.size()), out_path, out_format);
+	}
+	catch (std::exception &e) {
+		QMessageBox::warning(this, tr("Extract layers"), QString::fromUtf8(e.what()));
+		return;
+	}
+
+	auto *parent_dir = annot->parent();
+	if (!parent_dir) parent_dir = m_project->corpus().get();
+	register_staged_annotation(m_project, staged, Handle<Directory>(parent_dir));
+	refresh();
 }
 
 void FileManager::exportToElan(QWidget *parent, Annotation *annot)

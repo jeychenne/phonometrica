@@ -296,6 +296,32 @@ void Annotation::initialize(Runtime &rt)
 		auto k = layer_index(iso, annot, new_index);
 		guarded(iso, [&] { annot.move_layer(i, k); return 0; });
 	});
+	// merge_layers(annot, layer1, layer2, name [, separator [, fuse_overlaps]]): the merged layer is appended.
+	auto merge = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
+	                           const String &separator, bool fuse) {
+		annot.open();
+		auto i = layer_index(iso, annot, layer1);
+		auto j = layer_index(iso, annot, layer2);
+		auto mode = fuse ? LayerMergeMode::FuseOverlaps : LayerMergeMode::SplitOverlaps;
+		guarded(iso, [&] {
+			annot.append_layer(merge_layers(annot.layers()[i], annot.layers()[j], name, mode, separator));
+			return 0;
+		});
+	};
+	rt.add_function("merge_layers",
+	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name) {
+		merge(iso, annot, layer1, layer2, name, String(" "), false);
+	});
+	rt.add_function("merge_layers",
+	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
+	                        const String &separator) {
+		merge(iso, annot, layer1, layer2, name, separator, false);
+	});
+	rt.add_function("merge_layers",
+	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
+	                        const String &separator, bool fuse_overlaps) {
+		merge(iso, annot, layer1, layer2, name, separator, fuse_overlaps);
+	});
 	rt.add_function("layer_has_instants", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) -> bool {
 		return annot.layer_has_instants(layer_index(iso, annot, index));
 	});
@@ -367,6 +393,36 @@ void Annotation::initialize(Runtime &rt)
 		auto others = to_annotations(iso, items);
 		return guarded(iso, [&] {
 			return merge_annotations(base, std::span<const Handle<Annotation>>(others.data(), others.size()), path);
+		});
+	});
+	// merge_annotations(base, others, layers, path): `layers` has one list of (1-based) layer indices per annotation,
+	// base first.
+	rt.add_function("merge_annotations",
+	                [to_annotations](Isolate &iso, Annotation &base, const List &items, const List &selection,
+	                                 const String &path) -> Handle<Annotation> {
+		auto others = to_annotations(iso, items);
+		base.open();
+		for (auto &h : others) guarded(iso, [&] { h->open(); return 0; });
+		std::vector<Annotation *> inputs{ &base };
+		for (auto &h : others) inputs.push_back(h.get());
+		if (selection.size() != intptr_t(inputs.size())) {
+			iso.raise(String::format("[Argument error] Expected %ld layer lists (one per annotation, base first), got %ld",
+			                         (long) inputs.size(), (long) selection.size()), 0);
+		}
+		std::vector<std::vector<intptr_t>> layers(inputs.size());
+		for (intptr_t n = 1; n <= selection.size(); n++) {
+			auto &annot = *inputs[size_t(n - 1)];
+			auto indices = guarded(iso, [&] { return selection.get(n).to<List>(); });
+			for (intptr_t m = 1; m <= indices.size(); m++) {
+				guarded(iso, [&] {
+					layers[size_t(n - 1)].push_back(index_from_script(indices.get(m).to<intptr_t>(), annot.layer_count()));
+					return 0;
+				});
+			}
+		}
+		return guarded(iso, [&] {
+			return merge_annotations(base, std::span<const Handle<Annotation>>(others.data(), others.size()),
+			                         std::span<const std::vector<intptr_t>>(layers.data(), layers.size()), path);
 		});
 	});
 	// extract_annotation_slice(annot, t1, t2, [clip_partial,] out_path) — clip_partial defaults true

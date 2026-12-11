@@ -21,11 +21,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <vector>
 #include <sndfile.hh>
 #include <phon/application/annotation_ops.hpp>
+#include <phon/application/constants.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/resampler.hpp>
 #include <phon/analysis/formula_engine.hpp>
@@ -149,20 +151,41 @@ Annotation::Type resolve_format(Annotation::Type requested, Annotation::Type fal
 
 // Write `annot` to disk in the given format, then set its path so that its
 // in-memory type matches what's on disk.
+//
+// The type of an annotation is deduced from its extension when it is read back
+// (and when it is added to a project), so the extension decides: a path ending
+// in .phon-annot is written in the native format and one ending in .TextGrid as
+// a TextGrid, whatever `format` says. A TextGrid written under a .phon-annot name
+// could not be opened again. Any other path gets the extension of `format`.
 void write_in_format(Annotation &annot, const String &out_path, Annotation::Type format)
 {
+	String path = out_path;
+	auto ext = filesystem::ext(path, true);
+	if (ext == PHON_EXT_ANNOTATION) {
+		format = Annotation::Type::Native;
+	}
+	else if (ext == ".textgrid") {
+		format = Annotation::Type::TextGrid;
+	}
+	else if (format == Annotation::Type::Native) {
+		path.append(PHON_EXT_ANNOTATION);
+	}
+	else if (format == Annotation::Type::TextGrid) {
+		path.append(".TextGrid");
+	}
+
 	switch (format)
 	{
 		case Annotation::Type::Native:
-			annot.write_as_native(out_path);
+			annot.write_as_native(path);
 			break;
 		case Annotation::Type::TextGrid:
-			annot.write_as_textgrid(out_path);
+			annot.write_as_textgrid(path);
 			break;
 		default:
 			throw error("Cannot write annotation: unsupported output format");
 	}
-	annot.set_path(out_path, false);
+	annot.set_path(path, false);
 }
 
 
@@ -411,9 +434,199 @@ extract_layers(Annotation &src,
 }
 
 
+namespace {
+
+// Boundaries closer than this (in seconds) are the same boundary: two layers aligned by hand or by different tools
+// rarely agree to the last bit, and a sliver of a microsecond would be invisible in the editor.
+constexpr double LAYER_MERGE_EPSILON = 1e-6;
+
+// The labels of two events covering the same stretch: one of them if the other is empty or they are the same.
+String join_two_labels(const String &a, const String &b, const String &separator)
+{
+	if (a.empty() || a == b) return b;
+	if (b.empty()) return a;
+	String result(a);
+	result.append(separator);
+	result.append(b);
+	return result;
+}
+
+bool same_event(const Event &a, const Event &b)
+{
+	return std::abs(a.start - b.start) <= LAYER_MERGE_EPSILON && std::abs(a.end - b.end) <= LAYER_MERGE_EPSILON &&
+	       a.text == b.text;
+}
+
+// Labelled intervals of `layer`, in time order.
+std::vector<Event> labelled_intervals(const Layer &layer)
+{
+	std::vector<Event> result;
+	for (const auto &ev : layer.events)
+		if (!ev.text.empty()) result.push_back(ev);
+	std::stable_sort(result.begin(), result.end(), [](const Event &x, const Event &y) { return x.start < y.start; });
+	return result;
+}
+
+// Cut the labelled intervals of both layers at every boundary, labelling each piece with the labels covering it.
+std::vector<Event> split_overlaps(const std::vector<Event> &a, const std::vector<Event> &b, const String &separator)
+{
+	std::vector<double> bounds;
+	for (auto *events : { &a, &b })
+		for (const auto &ev : *events)
+		{
+			bounds.push_back(ev.start);
+			bounds.push_back(ev.end);
+		}
+	std::sort(bounds.begin(), bounds.end());
+	std::vector<double> unique_bounds;
+	for (double t : bounds)
+		if (unique_bounds.empty() || t - unique_bounds.back() > LAYER_MERGE_EPSILON) unique_bounds.push_back(t);
+
+	// Both lists are in time order and the pieces too, so one cursor per layer finds the interval covering a piece.
+	auto covering = [](const std::vector<Event> &events, size_t &cursor, double time) -> const String * {
+		while (cursor < events.size() && events[cursor].end <= time) cursor++;
+		if (cursor < events.size() && events[cursor].start <= time) return &events[cursor].text;
+		return nullptr;
+	};
+
+	std::vector<Event> result;
+	size_t ia = 0, ib = 0;
+	for (size_t k = 0; k + 1 < unique_bounds.size(); k++)
+	{
+		double start = unique_bounds[k], end = unique_bounds[k + 1];
+		double mid = (start + end) / 2;
+		auto *la = covering(a, ia, mid);
+		auto *lb = covering(b, ib, mid);
+		if (!la && !lb) continue; // a gap in both layers
+		String text = (la && lb) ? join_two_labels(*la, *lb, separator) : String(la ? *la : *lb);
+		result.push_back(Event{ start, end, std::move(text) });
+	}
+
+	return result;
+}
+
+// Fuse the labelled intervals of both layers that overlap into intervals spanning them.
+std::vector<Event> fuse_overlaps(const std::vector<Event> &a, const std::vector<Event> &b, const String &separator)
+{
+	std::vector<Event> all(a);
+	all.insert(all.end(), b.begin(), b.end());
+	// The first layer comes first when two intervals start together.
+	std::stable_sort(all.begin(), all.end(), [](const Event &x, const Event &y) { return x.start < y.start; });
+
+	std::vector<Event> result;
+	std::vector<Event> group; // the intervals fused into result.back(), to drop exact duplicates
+	for (const auto &ev : all)
+	{
+		if (!result.empty() && ev.start < result.back().end - LAYER_MERGE_EPSILON)
+		{
+			auto &last = result.back();
+			if (std::none_of(group.begin(), group.end(), [&ev](const Event &g) { return same_event(g, ev); }))
+			{
+				last.text.append(separator);
+				last.text.append(ev.text);
+				group.push_back(ev);
+			}
+			last.end = std::max(last.end, ev.end);
+		}
+		else
+		{
+			result.push_back(ev);
+			group = { ev };
+		}
+	}
+
+	return result;
+}
+
+} // namespace
+
+
+Layer
+merge_layers(const Layer &first, const Layer &second, const String &label, LayerMergeMode mode,
+             const String &separator)
+{
+	if (first.has_instants != second.has_instants) {
+		throw error("[Argument error] Cannot merge an interval layer with an instant layer");
+	}
+
+	Layer result(label, first.has_instants);
+
+	if (first.has_instants)
+	{
+		std::vector<Event> all;
+		for (auto *layer : { &first, &second })
+			for (const auto &ev : layer->events) all.push_back(ev);
+		std::stable_sort(all.begin(), all.end(), [](const Event &x, const Event &y) { return x.start < y.start; });
+
+		for (const auto &ev : all)
+		{
+			if (!result.events.empty() && ev.start - result.events.back().start <= LAYER_MERGE_EPSILON)
+			{
+				auto &last = result.events.back();
+				last.text = join_two_labels(last.text, ev.text, separator);
+			}
+			else
+			{
+				result.events.append(ev);
+			}
+		}
+
+		return result;
+	}
+
+	// The extent of the result: from the earliest to the latest boundary of either layer, empty intervals included.
+	double t0 = std::numeric_limits<double>::infinity(), t1 = -t0;
+	for (auto *layer : { &first, &second })
+		for (const auto &ev : layer->events)
+		{
+			t0 = std::min(t0, ev.start);
+			t1 = std::max(t1, ev.end);
+		}
+	if (t0 >= t1) {
+		return result;
+	}
+
+	auto a = labelled_intervals(first);
+	auto b = labelled_intervals(second);
+	auto merged = (mode == LayerMergeMode::FuseOverlaps) ? fuse_overlaps(a, b, separator)
+	                                                     : split_overlaps(a, b, separator);
+
+	// Fill the gaps with empty intervals so that the layer has no holes.
+	double cursor = t0;
+	for (auto &ev : merged)
+	{
+		if (ev.start - cursor > LAYER_MERGE_EPSILON)
+			result.events.append(Event{ cursor, ev.start, String() });
+		else
+			ev.start = cursor; // snap a boundary that is within the tolerance
+		result.events.append(ev);
+		cursor = ev.end;
+	}
+	if (t1 - cursor > LAYER_MERGE_EPSILON)
+		result.events.append(Event{ cursor, t1, String() });
+	else if (!result.events.empty())
+		result.events.back().end = std::max(result.events.back().end, t1);
+
+	return result;
+}
+
+
 Handle<Annotation>
 merge_annotations(Annotation &base,
                   std::span<const Handle<Annotation>> others,
+                  const String &out_path,
+                  Annotation::Type output_format,
+                  double duration_tolerance)
+{
+	return merge_annotations(base, others, std::span<const std::vector<intptr_t>>(), out_path, output_format,
+	                         duration_tolerance);
+}
+
+
+Handle<Annotation>
+merge_annotations(Annotation &base,
+                  std::span<const Handle<Annotation>> others,
+                  std::span<const std::vector<intptr_t>> layers,
                   const String &out_path,
                   Annotation::Type output_format,
                   double duration_tolerance)
@@ -433,24 +646,52 @@ merge_annotations(Annotation &base,
 		}
 	}
 
+	// The inputs in order (base first), and the layers to keep from each: all of them when no selection is given.
+	std::vector<Annotation *> inputs{ &base };
+	for (auto &h : others) inputs.push_back(h.get());
+	std::vector<std::vector<intptr_t>> kept(inputs.size());
+	if (layers.empty())
+	{
+		for (size_t k = 0; k < inputs.size(); k++)
+			for (intptr_t i = 0; i < inputs[k]->layer_count(); i++) kept[k].push_back(i);
+	}
+	else
+	{
+		if (layers.size() != inputs.size()) {
+			throw error("[Argument error] % layer selection(s) given for % annotation(s)",
+			            intptr_t(layers.size()), intptr_t(inputs.size()));
+		}
+		size_t total = 0;
+		for (size_t k = 0; k < inputs.size(); k++)
+		{
+			kept[k] = layers[k];
+			if (!kept[k].empty()) validate_layer_indices(kept[k], inputs[k]->layer_count());
+			total += kept[k].size();
+		}
+		if (total == 0) {
+			throw error("[Argument error] No layer selected for the merged annotation");
+		}
+	}
+
 	auto result = Handle<Annotation>::make();
 
-	// Layers: base first, then each "other".
-	for (auto &layer : base.layers()) {
-		result->append_layer(layer.duplicate(layer.label));
-	}
-	for (auto &h : others) {
-		for (auto &layer : h->layers()) {
-			auto label = disambiguate_label(result->layers(), layer.label);
+	// Layers: base first, then each "other". The labels of the others' layers are made unique.
+	for (size_t k = 0; k < inputs.size(); k++)
+	{
+		for (intptr_t i : kept[k])
+		{
+			auto &layer = inputs[k]->layers()[i];
+			auto label = (k == 0) ? layer.label : disambiguate_label(result->layers(), layer.label);
 			result->append_layer(layer.duplicate(label));
 		}
 	}
 
-	// Properties: base then overlay each subsequent (last writer wins by category).
-	overlay_properties(*result, base);
-	for (auto &h : others) {
-		overlay_properties(*result, *h);
+	// Properties: those of every input, the first one winning when two inputs have a property of the same category
+	// (base first, then the others in order). Overlaying wins by category, so the inputs are applied in reverse order.
+	for (auto it = others.rbegin(); it != others.rend(); ++it) {
+		overlay_properties(*result, **it);
 	}
+	overlay_properties(*result, base);
 
 	// Description from base.
 	if (!base.description().empty()) {
@@ -593,11 +834,12 @@ concatenate_annotations(std::span<const Handle<Annotation>> sources,
 		result->append_layer(std::move(out_layer));
 	}
 
-	// Properties: first then overlay each subsequent.
-	overlay_properties(*result, first);
-	for (size_t i = 1; i < sources.size(); ++i) {
+	// Properties: those of every source, the first one winning on category collision (as in merge_annotations).
+	// Overlaying wins by category, so the sources are applied in reverse order.
+	for (size_t i = sources.size(); i-- > 1; ) {
 		overlay_properties(*result, *sources[i]);
 	}
+	overlay_properties(*result, first);
 
 	if (!first.description().empty()) {
 		result->set_description(first.description(), false);

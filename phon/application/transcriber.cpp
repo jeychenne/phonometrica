@@ -19,12 +19,12 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
+#include <cctype>
 #include <phon/application/transcriber.hpp>
 
 #if PHON_WITH_WHISPER
 
-#include <algorithm>
-#include <cctype>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -173,11 +173,8 @@ static Layer layer_from_segments(whisper_context *ctx, double duration, const St
 // get an empty text. `regions` must be sorted and non-overlapping.
 static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vector<SpeechDetector::Region> &regions)
 {
-	struct Word { double start, end; String text; };
-	Array<Word> words;
-
-	// Group tokens into words: a token whose text starts with a space starts a new word.
 	// Token times are mapped back to the original timeline by whisper (10 ms units).
+	std::vector<TranscriptToken> tokens;
 	const whisper_token eot = whisper_token_eot(ctx);
 	const int n_seg = whisper_full_n_segments(ctx);
 
@@ -192,34 +189,11 @@ static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vect
 			const char *txt = whisper_full_get_token_text(ctx, i, j);
 			if (!txt || !*txt) continue;
 
-			double t0 = whisper_full_get_token_t0(ctx, i, j) / 100.0;
-			double t1 = whisper_full_get_token_t1(ctx, i, j) / 100.0;
-
-			// Punctuation-only tokens (e.g. " ?" in French, which whisper writes with a leading
-			// space) belong to the previous word, and their times are not reliable.
-			bool punctuation = true;
-			for (const char *c = txt; *c; c++)
-			{
-				auto u = static_cast<unsigned char>(*c);
-				if (u >= 0x80 || std::isalnum(u)) { punctuation = false; break; }
-			}
-
-			if (punctuation && !words.empty())
-			{
-				words.last().text.append(txt);
-			}
-			else if (txt[0] == ' ' || words.empty())
-			{
-				words.append(Word{ t0, t1, String(txt) });
-			}
-			else
-			{
-				auto &w = words.last();
-				w.end = std::max(w.end, t1);
-				w.text.append(txt);
-			}
+			tokens.push_back(TranscriptToken{ i, String(txt), whisper_full_get_token_t0(ctx, i, j) / 100.0,
+			                                  whisper_full_get_token_t1(ctx, i, j) / 100.0 });
 		}
 	}
+	auto words = group_tokens_into_words(tokens);
 
 	Array<String> texts(intptr_t(regions.size()), String());
 	if (regions.empty())
@@ -227,8 +201,6 @@ static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vect
 
 	for (auto &w : words)
 	{
-		w.text.rtrim();
-		w.text.ltrim();
 		if (w.text.empty()) continue;
 
 		const double mid = (w.start + w.end) / 2;
@@ -496,3 +468,60 @@ Layer Transcriber::transcribe(Sound &, const Options &, ProgressCallback)
 } // namespace phonometrica
 
 #endif // PHON_WITH_WHISPER
+
+
+// Grouping whisper's tokens into words needs no model: it is compiled in every build, so that it can be tested.
+
+namespace phonometrica {
+
+Array<TranscriptWord> group_tokens_into_words(const std::vector<TranscriptToken> &tokens)
+{
+	Array<TranscriptWord> words;
+	int segment = -1;
+
+	for (auto &tok : tokens)
+	{
+		const char *txt = tok.text.data();
+		if (tok.text.empty()) continue;
+
+		// Punctuation-only tokens (e.g. " ?" in French, which whisper writes with a leading
+		// space) belong to the previous word, and their times are not reliable.
+		bool punctuation = true;
+		for (const char *c = txt; *c; c++)
+		{
+			auto u = static_cast<unsigned char>(*c);
+			if (u >= 0x80 || std::isalnum(u)) { punctuation = false; break; }
+		}
+
+		// Whisper's segments end at word boundaries, but some models (e.g. fine-tuned ones) start a
+		// segment with a token that has no leading space: the first token of a segment still starts a
+		// new word, or it would be glued to the last word of the previous segment ("euh" + "qui").
+		const bool new_segment = (tok.segment != segment);
+		segment = tok.segment;
+
+		if (punctuation && !words.empty())
+		{
+			words.last().text.append(txt);
+		}
+		else if (txt[0] == ' ' || new_segment || words.empty())
+		{
+			words.append(TranscriptWord{ tok.start, tok.end, tok.text });
+		}
+		else
+		{
+			auto &w = words.last();
+			w.end = std::max(w.end, tok.end);
+			w.text.append(txt);
+		}
+	}
+
+	for (auto &w : words)
+	{
+		w.text.rtrim();
+		w.text.ltrim();
+	}
+
+	return words;
+}
+
+} // namespace phonometrica

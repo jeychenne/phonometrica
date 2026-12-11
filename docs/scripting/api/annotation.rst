@@ -189,6 +189,32 @@ Example::
 
 ------------
 
+.. function:: merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String [, separator as String [, fuse_overlaps as Boolean]])
+
+Merges two layers of ``annot`` into a new layer called ``name``, which is added after the last layer. The source
+layers are left as they are. Both layers must have intervals, or both instants.
+
+For interval layers, only labelled intervals count: where only one of the layers has a labelled interval, the new layer
+has that interval. Where labelled intervals of both layers overlap, there are two ways of merging them:
+
+* by default, every boundary of both layers is kept: the overlapping intervals are cut where either of them starts or
+  ends, and each piece gets the labels of the intervals that cover it;
+* if ``fuse_overlaps`` is ``true``, the overlapping intervals are fused into a single interval that spans them all.
+
+The labels of overlapping intervals are joined with ``separator`` (a space by default); two identical labels on the same
+stretch are kept once. The rest of the time, from the earliest to the latest boundary of either layer, is filled with
+empty intervals.
+
+For instant layers, the new layer has the instants of both layers; instants at the same time become one instant, whose
+labels are joined with ``separator``.
+
+Example::
+
+   # Two speakers transcribed on layers 1 and 2: one layer with the turns of both
+   merge_layers(annot, 1, 2, "turns", " | ")
+
+------------
+
 .. function:: layer_has_instants(annot as Annotation, index as Integer)
 
 Returns ``true`` if the layer contains point events (instants), ``false`` if it contains intervals.
@@ -224,10 +250,11 @@ These functions produce a **new** annotation file on disk and return a fresh ``A
 They do not modify the source, and they do not add the result to the current project — call
 ``phon.project.add_file(path)`` if you want the new file in the project. Properties, description, and (where
 the operation preserves it) sound binding are inherited from the source; for multi-source
-operations, property collisions are resolved by last-input-wins.
+operations, property collisions are resolved in favour of the first input (the base, for ``merge_annotations``).
 
 The on-disk format of the result is inferred from the output path's extension (``.phon-annot`` →
-native, ``.TextGrid`` → Praat TextGrid).
+native, ``.TextGrid`` → Praat TextGrid). A path with neither extension gets the extension of the source's format (the
+base's, for ``merge_annotations``): the ``path`` field of the returned annotation gives the file's actual name.
 
 
 .. function:: duplicate_annotation(annot as Annotation, path as String)
@@ -250,6 +277,7 @@ For example, to extract only the first and third layers::
 ------------
 
 .. function:: merge_annotations(base as Annotation, others as List, path as String)
+.. function:: merge_annotations(base as Annotation, others as List, layers as List, path as String)
 
 Builds a new annotation at ``path`` whose layers are the layers of ``base`` followed by the layers
 of each annotation in ``others`` (in list order). All annotations must have the same effective
@@ -257,6 +285,13 @@ duration within 1 ms (the bound sound's duration if available, otherwise the max
 time). The sound binding and description are inherited from ``base``. Layer-label collisions in
 the output are disambiguated by appending ``" (2)"``, ``" (3)"``, and so on. Returns the new
 ``Annotation``.
+
+To keep only some layers, pass ``layers``: a list with one list of layer indices per annotation, ``base`` first and then
+the annotations of ``others`` in order. The layers are put in the new annotation in the order given. A list may be
+empty, but at least one layer must be kept. For example, to take the first layer of ``a`` and the second and third
+layers of ``b``::
+
+    var merged = merge_annotations(a, [b], [[1], [2, 3]], "/tmp/merged.phon-annot")
 
 ------------
 

@@ -66,6 +66,35 @@ extract_layers(Annotation &src,
                Annotation::Type output_format = Annotation::Type::Undefined);
 
 
+// How merge_layers treats labelled events that overlap in time.
+enum class LayerMergeMode
+{
+	// Keep every boundary of both layers: overlapping intervals are cut where either of them starts or ends, and
+	// each piece gets the labels of the intervals that cover it.
+	SplitOverlaps,
+
+	// Fuse intervals that overlap into a single interval spanning them all, labelled with their labels in time order.
+	FuseOverlaps
+};
+
+
+// Merge two layers of the same kind into a new layer called `label`; the sources are not modified.
+//
+// Interval layers: only labelled intervals count. Where only one layer has a labelled interval, the result has that
+// interval; where both do, overlaps are handled according to `mode`, and labels are joined with `separator` (two
+// identical labels on the same stretch are kept once). The time not covered by any labelled interval is filled with
+// empty intervals, from the earliest to the latest boundary of either layer, so that two layers covering the whole
+// sound give a layer covering the whole sound.
+//
+// Instant layers: the result has the instants of both layers; instants at the same time are fused into one instant,
+// whose labels are joined with `separator`. `mode` does not apply.
+//
+// Throws if one layer has intervals and the other instants.
+Layer
+merge_layers(const Layer &first, const Layer &second, const String &label,
+             LayerMergeMode mode = LayerMergeMode::SplitOverlaps, const String &separator = String(" "));
+
+
 // Merge `base`'s layers with the layers of every annotation in `others`. All
 // inputs must have the same duration within `tolerance`. Duration is defined
 // as the bound sound's duration when the annotation has a sound binding, and
@@ -76,12 +105,25 @@ extract_layers(Annotation &src,
 // appending " (2)", " (3)", … to the duplicate.
 //
 // Sound binding is inherited from `base`. Properties: every property of every
-// input is copied into the result; on category collision, the later input
-// wins (i.e. the value from `others[k]` overrides `others[j]` for j < k, and
-// any of those override `base`). Description is taken from `base`.
+// input is copied into the result; on category collision, the first input
+// wins (`base` overrides all the others, and `others[j]` overrides `others[k]`
+// for j < k). Description is taken from `base`.
 Handle<Annotation>
 merge_annotations(Annotation &base,
                   std::span<const Handle<Annotation>> others,
+                  const String &out_path,
+                  Annotation::Type output_format = Annotation::Type::Undefined,
+                  double duration_tolerance = DEFAULT_DURATION_TOLERANCE);
+
+
+// Same as above, keeping only some layers of each annotation. `layers` has one entry per input, `base` first and then
+// `others` in order: the 0-based indices of the layers to keep from that input, in the order they are wanted. An entry
+// may be empty (the annotation contributes no layer, though its properties are still merged), but at least one layer
+// must be kept overall. The duration check applies to every input.
+Handle<Annotation>
+merge_annotations(Annotation &base,
+                  std::span<const Handle<Annotation>> others,
+                  std::span<const std::vector<intptr_t>> layers,
                   const String &out_path,
                   Annotation::Type output_format = Annotation::Type::Undefined,
                   double duration_tolerance = DEFAULT_DURATION_TOLERANCE);
@@ -128,7 +170,7 @@ extract_annotation_slice(Annotation &src,
 // Sound binding is NOT inherited (the result spans multiple sounds). Callers
 // that want a bound result should call `concatenate_sounds` and bind manually.
 // Properties: every property of every input is copied into the result; on
-// category collision, the later source wins. Description from `sources[0]`.
+// category collision, the earlier source wins. Description from `sources[0]`.
 Handle<Annotation>
 concatenate_annotations(std::span<const Handle<Annotation>> sources,
                         std::span<const double> durations,

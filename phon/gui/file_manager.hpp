@@ -31,6 +31,7 @@
 #include <QSortFilterProxyModel>
 #include <QVBoxLayout>
 #include <unordered_set>
+#include <vector>
 
 namespace phonometrica {
 
@@ -73,6 +74,7 @@ private:
 
 
 class Annotation;
+class Sound;
 class Directory;
 class MissingFile;
 
@@ -115,6 +117,10 @@ public:
 	// Export an annotation to an ELAN file, asking where to save it (with the sound it is bound to as media).
 	static void exportToElan(QWidget *parent, Annotation *annot);
 
+	// Write some layers of an annotation to a new annotation file, chosen in a dialog, and add it to the project next
+	// to the annotation. `preselect` gives the 0-based layers ticked in the dialog (all of them if it is empty).
+	void extractLayers(Annotation *annot, const std::vector<intptr_t> &preselect = {});
+
 signals:
 
 	// Emitted when the user requests to open a document (double-click or context menu).
@@ -144,6 +150,14 @@ signals:
 
 	// A missing file was double-clicked, or "Locate..." was chosen in its context menu.
 	void locateMissingRequested(MissingFile *file);
+
+	// Commands of the Speech menu chosen in the context menu of sounds or annotations: the receiver runs them on the
+	// given files (preselected in their dialog).
+	void transcribeRequested(Sound *sound);
+	void findSilencesRequested(Sound *sound);
+	void tagRequested(QList<Annotation *> annots);
+	void phonetizeRequested(QList<Annotation *> annots);
+	void alignRequested(QList<Annotation *> annots);
 
 protected:
 

@@ -90,6 +90,23 @@ Release notes
 - Fixed: a pitch measured near the start or end of a voiced stretch (``Get pitch``, pitch queries, :func:`get_pitch`)
   could be far too low, because it was interpolated between a voiced frame and an unvoiced one (taken as 0 Hz). As in
   Praat, a pitch is now either the voice's or unvoiced.
+- New ``Merge layers...`` command in the layer menu of annotations (and ``Merge with another layer...`` in each
+  layer's menu): it combines two layers into a new one, keeping every boundary of overlapping intervals or fusing
+  them. ``Extract layers to a new annotation...`` is now in the layer menu too. See :ref:`merge-layers`.
+- **Merge annotations...** (in the file manager, with several annotations selected) lets you choose which layers of
+  each annotation go into the new annotation. The ``merge_annotations`` script function takes the same choice as an
+  optional list of layers for each annotation.
+- When annotations are merged or concatenated, the new annotation has the properties of all of them, and the first
+  annotation (the base, for a merge) wins when two of them give a different value to the same category; the last one
+  used to win.
+- Fixed: with **Transcribe audio** split at pauses, a word that starts a new segment of the model's output could be glued
+  to the previous word (e.g. *euhqui*), with some models such as Whisper models fine-tuned on French.
+- Fixed: the operations on annotation files in the file manager (merge, concatenate, extract layers or a slice) could
+  write a Praat TextGrid under a ``.phon-annot`` name when the format chosen did not match the file name, and
+  Phonometrica then crashed while adding the file to the project. The format now always follows the extension of the
+  file name, and a file that cannot be added to the project is reported instead.
+- The context menu of sounds and annotations in the file manager has a **Speech** submenu: **Transcribe audio** and
+  **Find silences** for a sound, **Tag**, **Phonetize** and **Align transcriptions** for the selected annotations.
 
 **Statistical analysis**
 
@@ -292,6 +309,7 @@ Release notes
   function's last argument, so ``get_pitch(snd, 1, 0.5, min_pitch = 80)`` is the same as
   ``get_pitch(snd, 1, 0.5, { "min_pitch": 80 })``. Since the new scripting engine of 0.9.8, such calls raised an error.
 - New ``move_layer`` script function, which moves a layer of an annotation to another position.
+- New ``merge_layers`` script function, which merges two layers of an annotation into a new layer.
 - Scripts run from the command line (``phonometrica script.phon``) can use the analysis functions that take their
   default parameters from the preferences, such as ``get_intensity``, ``get_formants`` and ``get_pitch``: they used
   to crash Phonometrica. The preferences are read but never written in this mode.

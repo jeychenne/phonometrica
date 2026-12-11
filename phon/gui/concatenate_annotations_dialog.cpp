@@ -133,6 +133,7 @@ ConcatenateAnnotationsDialog::ConcatenateAnnotationsDialog(QWidget *parent,
 	connect(m_format_combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
 	        this, &ConcatenateAnnotationsDialog::onFormatChanged);
 	out_form->addRow(tr("Format:"), m_format_combo);
+	syncAnnotationFormat(m_path_edit, m_format_combo);
 
 	layout->addWidget(out_group);
 

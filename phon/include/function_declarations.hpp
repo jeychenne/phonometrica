@@ -615,8 +615,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "extract_layers",  {
 		"extract_layers(annot as Annotation, layers as List, path as String)\nCreates a new annotation at `path` containing only the given layers (a list of indices)."
 	}},
+	{ "merge_layers",  {
+		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String)\nAppends a layer called `name` that merges the labelled events of two layers.\002",
+		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, separator as String)\nMerges two layers, joining the labels of overlapping events with `separator`.\001\002",
+		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, separator as String, fuse_overlaps as Boolean)\nMerges two layers; if `fuse_overlaps` is true, overlapping intervals are fused into one instead of being cut at every boundary.\001"
+	}},
 	{ "merge_annotations",  {
-		"merge_annotations(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`."
+		"merge_annotations(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.\002",
+		"merge_annotations(base as Annotation, others as List, layers as List, path as String)\nMerges some layers of `base` and of the annotations in `others`: `layers` has one list of layer indices per annotation, base first.\001"
 	}},
 	{ "extract_annotation_slice",  {
 		"extract_annotation_slice(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",

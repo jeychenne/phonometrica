@@ -385,6 +385,18 @@ intptr_t TagDialog::sourceLayer() const
 	return m_layer_indices[size_t(m_layer_combo->currentIndex())];
 }
 
+void TagDialog::preselectAnnotations(const Array<Handle<Annotation>> &annots)
+{
+	if (!m_annot_list) return;
+	for (int i = 0; i < m_annot_list->count(); i++)
+	{
+		bool on = false;
+		for (auto &a : annots)
+			if (a.get() == m_candidates[i].get()) on = true;
+		m_annot_list->item(i)->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+	}
+}
+
 Array<Handle<Annotation>> TagDialog::selectedAnnotations() const
 {
 	Array<Handle<Annotation>> result;

@@ -29,7 +29,7 @@ static const char *autocompletion_list =
 	"insert Integer IntensityQuery intersect is is_directory is_document is_empty "
 	"is_sorted join join_path keys last launch_browser layer_has_instants left len List "
 	"list_directory local log log10 log2 low_pass_filter ltrim Match match max mean mel_to_hertz "
-	"merge_annotations method min mod Model move_layer nativize ncol ndim new_annotation not Note "
+	"merge_annotations merge_layers method min mod Model move_layer nativize ncol ndim new_annotation not Note "
 	"nrow null Number Object ones open open_directory_dialog open_file open_file_dialog "
 	"open_files_dialog or parallel_map pattern phon PI PitchQuery Plot plot polish pop predict "
 	"prepend print Prior PriorSpec Query random read read_file read_line read_lines "

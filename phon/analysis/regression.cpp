@@ -1290,6 +1290,23 @@ struct PenaltySet
 		return Sl;
 	}
 
+	// β'S_λβ = Σ_m λ_m ‖E_m β_m‖², from the square roots. Not as β'(S_λβ):
+	// for a smooth close to its null space (λ near 1e12, β nearly in the
+	// null space) that quadratic form is rounding error of order
+	// 1e-16 λ ‖S‖ ‖β‖², tens of log-likelihood units for a response in
+	// the thousands, and of either sign; a sum of squares has no such
+	// cancellation.
+	double quad(const std::vector<double> &ll, const Eigen::VectorXd &beta) const
+	{
+		double v = 0;
+		for (size_t m = 0; m < penalties.size(); m++)
+		{
+			auto &pm = penalties[m];
+			v += std::pow(10.0, ll[m]) * (pm.E * beta.segment(pm.col_start, pm.col_count)).squaredNorm();
+		}
+		return v;
+	}
+
 	// log|S_λ|₊ for log10(λ) values ll.
 	double log_pdet(const std::vector<double> &ll) const
 	{
@@ -2175,12 +2192,27 @@ using HyperBetaPrior = std::function<double(const Eigen::VectorXd &phi, const Ei
 // The posterior mode of the hyperparameters and the Gaussian approximation
 // around it: Σ = H⁻¹ for the Hessian H of the negative log posterior, and
 // T = V Λ^{-1/2} (H = V Λ V'), which maps standardised coordinates z to φ.
+//
+// on_bound: the mode is on a bound of the box it was searched in (see
+// hyper_find_mode). Each coordinate on a bound is then decoupled from the
+// others in H, so that it is an axis of its own (a column of T along that
+// coordinate only) and the other axes leave it at its bound.
 struct HyperMode
 {
 	Eigen::VectorXd phi;
 	double nlp = std::numeric_limits<double>::infinity();
 	Eigen::VectorXd eigenvalues;
 	Eigen::MatrixXd T, Sigma;
+	bool on_bound = false;
+};
+
+// Bounds of the hyperparameters on the scale they are searched on; a
+// coordinate whose bounds are infinite is free. Empty vectors: no bounds.
+struct HyperBox
+{
+	Eigen::VectorXd lower, upper;
+
+	bool empty() const { return lower.size() == 0; }
 };
 
 // Above this many hyperparameters only the diagonal of the Hessian is
@@ -2197,27 +2229,52 @@ static constexpr double HYPER_MIN_CURVATURE = 1.0 / 25.0;
 // derivatives, no longer than 2 in any coordinate (a factor e² on the
 // hyperparameter), until the step is a small fraction of a posterior
 // standard deviation. If they stall, or end where a curvature had to be
-// clamped (a kink where a smoothing parameter is clamped; a plateau, such as
-// Student's ν at its upper bound, where the REML estimate sits when the data
-// are Gaussian), a Nelder–Mead pass, which needs no derivatives, then Newton
-// again. The last Hessian is the one of the Gaussian approximation.
+// clamped (a kink where a smoothing parameter is clamped; a plateau), a
+// Nelder–Mead pass, which needs no derivatives, then Newton again. The last
+// Hessian is the one of the Gaussian approximation.
+//
+// With a box (Student's log ν, whose model is restricted to [2, 1000]),
+// f is +∞ outside it, and the search stays inside: the finite-difference
+// stencil is moved inside near a bound (the gradient at the point itself is
+// then extrapolated to first order), steps are projected onto the box, and
+// a coordinate on a bound whose gradient points outwards is held there
+// (projected Newton). Without the box the posterior was flat beyond the
+// bounds, where the family is evaluated at the clamped ν (audit A1-F1 in
+// its GAM form): a search that stepped there stopped on the plateau with a
+// clamped curvature, and the posterior of ν came out as a point mass.
 static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorXd &)> &f, const Eigen::VectorXd &start,
-                                 double h)
+                                 double h, const HyperBox &box = HyperBox())
 {
 	using namespace Eigen;
 	const intptr_t d = start.size();
+	const bool boxed = !box.empty();
+	auto project = [&](VectorXd x) -> VectorXd {
+		if (boxed) x = x.cwiseMax(box.lower).cwiseMin(box.upper);
+		return x;
+	};
 	HyperMode mode;
-	mode.phi = start;
-	mode.nlp = f(start);
+	mode.phi = project(start);
+	mode.nlp = f(mode.phi);
 	if (!std::isfinite(mode.nlp))
 		throw error("Bayesian GAM: the posterior density of the hyperparameters is not finite at the REML estimate");
 
 	const bool full = d <= HYPER_FULL_HESSIAN_MAX;
 	MatrixXd H = MatrixXd::Zero(d, d);
 	VectorXd g = VectorXd::Zero(d);
+	std::vector<bool> active((size_t) d, false);
 	bool clamped = false;
 	auto derivatives = [&]() {
-		const VectorXd x = mode.phi;
+		// Centre of the stencil: the point, or near a bound the nearest point
+		// a step h inside it.
+		VectorXd x = mode.phi;
+		double fx = mode.nlp;
+		if (boxed)
+		{
+			for (intptr_t j = 0; j < d; j++)
+				if (box.upper[j] - box.lower[j] > 2.0 * h)
+					x[j] = std::clamp(x[j], box.lower[j] + h, box.upper[j] - h);
+			if (x != mode.phi) fx = f(x);
+		}
 		H.setZero();
 		for (intptr_t j = 0; j < d; j++)
 		{
@@ -2226,29 +2283,64 @@ static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorX
 			xm[j] -= h;
 			double fp = f(xp), fm = f(xm);
 			g[j] = (fp - fm) / (2.0 * h);
-			H(j, j) = (fp - 2.0 * mode.nlp + fm) / (h * h);
+			H(j, j) = (fp - 2.0 * fx + fm) / (h * h);
 		}
-		if (!full) return;
+		if (full)
+		{
+			for (intptr_t j = 0; j < d; j++)
+			{
+				for (intptr_t k = j + 1; k < d; k++)
+				{
+					VectorXd xpp = x, xpm = x, xmp = x, xmm = x;
+					xpp[j] += h; xpp[k] += h;
+					xpm[j] += h; xpm[k] -= h;
+					xmp[j] -= h; xmp[k] += h;
+					xmm[j] -= h; xmm[k] -= h;
+					H(j, k) = H(k, j) = (f(xpp) - f(xpm) - f(xmp) + f(xmm)) / (4.0 * h * h);
+				}
+			}
+		}
+		if (x != mode.phi) g += H * (mode.phi - x);
+		// Coordinates held on a bound: those whose gradient points out of the box.
 		for (intptr_t j = 0; j < d; j++)
 		{
-			for (intptr_t k = j + 1; k < d; k++)
-			{
-				VectorXd xpp = x, xpm = x, xmp = x, xmm = x;
-				xpp[j] += h; xpp[k] += h;
-				xpm[j] += h; xpm[k] -= h;
-				xmp[j] -= h; xmp[k] += h;
-				xmm[j] -= h; xmm[k] -= h;
-				H(j, k) = H(k, j) = (f(xpp) - f(xpm) - f(xmp) + f(xmm)) / (4.0 * h * h);
-			}
+			active[j] = boxed && ((mode.phi[j] <= box.lower[j] && g[j] > 0) ||
+			                      (mode.phi[j] >= box.upper[j] && g[j] < 0));
 		}
 	};
 	// Gaussian approximation at the current point; false if H is unusable.
+	// A coordinate held on a bound is decoupled from the others: it is an
+	// axis of T of its own (exactly, not through an eigensolver, so that the
+	// other axes do not move it off its bound by rounding).
 	auto decompose = [&]() -> bool {
 		if (!H.allFinite() || !g.allFinite()) return false;
-		SelfAdjointEigenSolver<MatrixXd> es(H);
-		clamped = es.eigenvalues().minCoeff() < HYPER_MIN_CURVATURE;
-		mode.eigenvalues = es.eigenvalues().cwiseMax(HYPER_MIN_CURVATURE);
-		mode.T = es.eigenvectors() * mode.eigenvalues.cwiseSqrt().cwiseInverse().asDiagonal();
+		std::vector<intptr_t> fr, on;
+		for (intptr_t j = 0; j < d; j++) (active[j] ? on : fr).push_back(j);
+		mode.on_bound = !on.empty();
+		mode.eigenvalues.resize(d);
+		mode.T = MatrixXd::Zero(d, d);
+		clamped = false;
+		const intptr_t nf = (intptr_t) fr.size();
+		if (nf > 0)
+		{
+			MatrixXd Hf(nf, nf);
+			for (intptr_t a = 0; a < nf; a++)
+				for (intptr_t b = 0; b < nf; b++) Hf(a, b) = H(fr[a], fr[b]);
+			SelfAdjointEigenSolver<MatrixXd> es(Hf);
+			clamped = es.eigenvalues().minCoeff() < HYPER_MIN_CURVATURE;
+			VectorXd ev = es.eigenvalues().cwiseMax(HYPER_MIN_CURVATURE);
+			for (intptr_t a = 0; a < nf; a++)
+			{
+				mode.eigenvalues[a] = ev[a];
+				for (intptr_t b = 0; b < nf; b++) mode.T(fr[b], a) = es.eigenvectors()(b, a) * (1.0 / std::sqrt(ev[a]));
+			}
+		}
+		for (size_t a = 0; a < on.size(); a++)
+		{
+			const intptr_t j = on[a], c = nf + (intptr_t) a;
+			mode.eigenvalues[c] = std::max(H(j, j), HYPER_MIN_CURVATURE);
+			mode.T(j, c) = 1.0 / std::sqrt(mode.eigenvalues[c]);
+		}
 		mode.Sigma = mode.T * mode.T.transpose();
 		return true;
 	};
@@ -2261,6 +2353,7 @@ static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorX
 			derivatives();
 			if (!decompose()) return false;
 			VectorXd step = -(mode.Sigma * g);
+			for (intptr_t j = 0; j < d; j++) if (active[j]) step[j] = 0.0;
 			// Length of the step in posterior standard deviations.
 			if (std::sqrt(std::max(0.0, -g.dot(step))) < 0.02) return !clamped;
 			double longest = step.cwiseAbs().maxCoeff();
@@ -2268,7 +2361,7 @@ static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorX
 			bool moved = false;
 			for (int half = 0; half < 8 && !moved; half++, step *= 0.5)
 			{
-				VectorXd x = mode.phi + step;
+				VectorXd x = project(mode.phi + step);
 				double v = f(x);
 				if (std::isfinite(v) && v < mode.nlp)
 				{
@@ -2314,7 +2407,11 @@ struct AxisDensity
 	// of `step` on each side of 0 until the log density has dropped by `drop`
 	// (or |z| reaches zmax, or it stops being finite). False if nothing usable
 	// was found on either side.
-	bool tabulate(const std::function<double(double)> &logdens, double step_, double drop, double zmax)
+	//
+	// one_sided: one side may be empty (the mode is on a bound of the
+	// support and this axis leaves it): the density then starts at 0.
+	bool tabulate(const std::function<double(double)> &logdens, double step_, double drop, double zmax,
+	              bool one_sided = false)
 	{
 		step = step_;
 		std::vector<double> left, right;
@@ -2329,7 +2426,7 @@ struct AxisDensity
 				if (lp < -drop) break;
 			}
 		}
-		if (left.empty() || right.empty()) return false;
+		if (one_sided ? (left.empty() && right.empty()) : (left.empty() || right.empty())) return false;
 		pdf.assign(left.rbegin(), left.rend());
 		pdf.push_back(1.0);
 		pdf.insert(pdf.end(), right.begin(), right.end());
@@ -2479,7 +2576,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	for (intptr_t j = 0; j < d; j++)
 	{
 		auto logdens = [&](double z) { return mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp; };
-		if (!axes[j].tabulate(logdens, 0.25, 10.0, 15.0))
+		if (!axes[j].tabulate(logdens, 0.25, 10.0, 15.0, mode.on_bound))
 		{
 			// Unusable slice: fall back on the Gaussian approximation.
 			axes[j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
@@ -3773,7 +3870,6 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	auto pirls = [&](const Family &F, const std::vector<double> &ll_lambda, const VectorXd &eta0,
 	                 const VectorXd &mu0, const VectorXd &beta0, bool have_beta0) -> PirlsFit
 	{
-		MatrixXd Sl = build_S(ll_lambda);
 		PirlsFit f;
 		f.eta = eta0;
 		f.mu = mu0;
@@ -3807,7 +3903,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 				eta_new = Xm * beta_new;
 				mu_new = F.linkinv(full_eta(eta_new));
 				dev_new = -2.0 * F.loglik(ym, mu_new);
-				pdev_new = dev_new + beta_new.dot(Sl * beta_new) + (pr ? pr->quad(beta_new) : 0.0);
+				pdev_new = dev_new + pen.quad(ll_lambda, beta_new) + (pr ? pr->quad(beta_new) : 0.0);
 				bool bad = !std::isfinite(pdev_new) ||
 				           (have_beta && pdev_new > pdev_prev + 1e-7 * (0.1 + std::abs(pdev_prev)));
 				if (!bad || !have_beta) break;
@@ -3892,7 +3988,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			// likelihood has their precision in H (through stacked_qr) and
 			//   + ½ Σ_j ((β̂_j − μ_j)/s_j)² + Σ_j log s_j,
 			// and the flat-prior dimension M_p loses one per prior.
-			f.score = -f.ll + 0.5 * f.beta.dot(Sl * f.beta) + 0.5 * ldH
+			f.score = -f.ll + 0.5 * pen.quad(ll_lambda, f.beta) + 0.5 * ldH
 			          - 0.5 * ldS - 0.5 * M_flat * std::log(2.0 * M_PI);
 			if (pr) f.score += 0.5 * pr->quad(f.beta) + pr->log_sd_sum;
 		}
@@ -4096,10 +4192,17 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 				lp += priors->variance_components.log_density(std::exp(phi[m])) + phi[m];
 			}
 			for (intptr_t j = 0; j < n_theta; j++) lt[j] = phi[K + j];
+			// Student t: the model has ν in [2, 1000], so the posterior
+			// density is zero outside (hyper_find_mode searches inside these
+			// bounds; draws of hyper_integrate outside them get no weight).
+			// Evaluated at the clamped ν, as before, the density was flat
+			// beyond the bounds instead, and a mode found there made the
+			// posterior of ν a point mass.
+			if (fam.name == "student" && (lt[1] < LOG_NU_MIN || lt[1] > LOG_NU_MAX)) return pt;
 			Family F = make_family(lt);
 			// Priors of the extra parameters, with the Jacobian of the log.
 			// Student t: σ takes the residual prior, as in the mixed-model
-			// engine, and ν is clamped to its support as there.
+			// engine.
 			if (fam.name == "negbin") lp += priors->negbin_theta.log_density(F.theta) + lt[0];
 			if (fam.name == "beta") lp += priors->beta_phi.log_density(F.phi) + lt[0];
 			if (fam.name == "student")
@@ -4142,9 +4245,18 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		for (intptr_t m = 0; m < K; m++) start[m] = std::log(ref_sd[m]) - 0.5 * M_LN10 * log_lambda[m];
 		for (intptr_t j = 0; j < n_theta; j++) start[K + j] = log_theta[j];
 		// The REML search leaves log ν free beyond its bounds, where nothing
-		// changes any more: start inside them.
-		if (fam.name == "student") start[K + 1] = std::clamp(start[K + 1], std::log(NU_MIN), std::log(NU_MAX));
-		hyper_mode = hyper_find_mode([&](const VectorXd &phi) { return hyper_eval(phi, false).nlp; }, start, 0.02);
+		// changes any more: start inside them, and search inside them.
+		HyperBox box;
+		if (fam.name == "student")
+		{
+			const double inf = std::numeric_limits<double>::infinity();
+			box.lower = VectorXd::Constant(K + n_theta, -inf);
+			box.upper = VectorXd::Constant(K + n_theta, inf);
+			box.lower[K + 1] = LOG_NU_MIN;
+			box.upper[K + 1] = LOG_NU_MAX;
+			start[K + 1] = std::clamp(start[K + 1], LOG_NU_MIN, LOG_NU_MAX);
+		}
+		hyper_mode = hyper_find_mode([&](const VectorXd &phi) { return hyper_eval(phi, false).nlp; }, start, 0.02, box);
 
 		// The model is reported at the mode.
 		for (intptr_t m = 0; m < K; m++)
@@ -4313,20 +4425,19 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		if (fam.name == "student") { add("sigma(student)", 1e-10, inf); add("nu(student)", NU_MIN, NU_MAX); }
 
 		// log p(β | φ) + constant = −½ β'S_λβ − ½ Σ_j ((β_j − μ_j)/s_j)², with
-		// S_λ kept for as long as φ stays the same (it is asked for one
-		// component at a time).
+		// the λ of φ kept for as long as φ stays the same (it is asked for
+		// one component at a time). β'S_λβ as a sum of squares: see
+		// PenaltySet::quad.
 		VectorXd cached_phi;
-		MatrixXd cached_S;
+		std::vector<double> cached_ll(K);
 		HyperBetaPrior beta_prior = [&](const VectorXd &phi, const VectorXd &b) -> double {
 			if (cached_phi.size() != phi.size() || cached_phi != phi)
 			{
-				std::vector<double> ll(K);
 				for (intptr_t m = 0; m < K; m++)
-					ll[m] = std::clamp(2.0 * (std::log(ref_sd[m]) - phi[m]) / M_LN10, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
-				cached_S = build_S(ll);
+					cached_ll[m] = std::clamp(2.0 * (std::log(ref_sd[m]) - phi[m]) / M_LN10, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
 				cached_phi = phi;
 			}
-			return -0.5 * b.dot(cached_S * b) - 0.5 * prior_rows.quad(b);
+			return -0.5 * pen.quad(cached_ll, b) - 0.5 * prior_rows.quad(b);
 		};
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, beta_prior);
 	}

@@ -164,6 +164,14 @@ private slots:
 	void onPhonetizeTranscriptions();
 	void onTagTranscriptions();
 
+	// The Speech commands with the files to preselect in their dialog (chosen in the file manager); with none, the
+	// dialog offers every sound or annotation of the project.
+	void findSilences(const Handle<Sound> &preset);
+	void transcribe(const Handle<Sound> &preset);
+	void alignTranscriptions(const QList<Annotation *> &preset);
+	void phonetizeTranscriptions(const QList<Annotation *> &preset);
+	void tagTranscriptions(const QList<Annotation *> &preset);
+
 	// Analysis menu (data analysis / visualization)
 	void onAnalyzeData();
 	void onVisualizeData();

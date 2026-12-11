@@ -63,6 +63,10 @@
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
+#include <phon/gui/merge_layers_dialog.hpp>
+#include <phon/gui/extract_layers_dialog.hpp>
+#include <QComboBox>
+#include <QLineEdit>
 #include <phon/gui/time_axis_widget.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/time_model.hpp>
@@ -462,6 +466,33 @@ int main(int argc, char **argv)
 		QApplication::processEvents();
 		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words), "duplicating a layer can be undone");
 
+		// Merge: the dialog offers the next layer of the same kind (the copy, not the instant layer in between).
+		// Merging the words with a copy of them gives the words again, in a new layer after the last one.
+		view.submit(std::make_unique<DuplicateLayerCommand>(&view, 0, 2));
+		QApplication::processEvents();
+		intptr_t merge_first = -1, merge_second = -1;
+		QTimer::singleShot(200, &view, [&view, &merge_first, &merge_second] {
+			if (auto *dialog = view.findChild<MergeLayersDialog *>()) {
+				merge_first = dialog->firstLayer();
+				merge_second = dialog->secondLayer();
+				dialog->accept();
+			}
+		});
+		choose(QStringLiteral("Merge with another layer..."));
+		click_button(0);
+		check(merge_first == 0 && merge_second == 2, "the merge dialog pairs the layer with the next layer of its kind");
+		{
+			Layer expected = words.duplicate(String("words + words"));
+			check(doc->layer_count() == 4 && same_layer(doc->layers()[3], expected),
+			      "merging a layer with a copy of it adds the same events in a new layer");
+		}
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 3, "merging layers can be undone");
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 2, "the copy is removed again");
+
 		// Clear labels.
 		choose(QStringLiteral("Clear labels"));
 		click_button(1);
@@ -585,6 +616,26 @@ int main(int argc, char **argv)
 		view.undo();
 		check(doc->layer_count() == 2 && same_layer(doc->layers()[0], words) && same_layer(doc->layers()[1], tones),
 		      "removing a layer from its menu can be undone");
+	}
+
+	// ── Output dialogs: the format and the extension of the path stay in step ──────────────────────────────────────
+
+	{
+		// The annotation is a TextGrid, so the dialog starts with that format and a .TextGrid path.
+		ExtractLayersDialog dlg(nullptr, *annot);
+		auto *path = dlg.findChild<QLineEdit *>();
+		auto *format = dlg.findChild<QComboBox *>();
+		check(path && format && dlg.outputFormat() == Annotation::Type::TextGrid
+		      && path->text().endsWith(QStringLiteral(".TextGrid")), "extract layers starts with the source's format");
+		if (path && format)
+		{
+			format->setCurrentIndex(format->findData(int(Annotation::Type::Native)));
+			check(path->text().endsWith(QStringLiteral(".phon-annot")), "choosing a format changes the extension");
+			path->setText(QStringLiteral("/tmp/mine.TextGrid"));
+			check(dlg.outputFormat() == Annotation::Type::TextGrid, "typing a .TextGrid path selects the TextGrid format");
+			path->setText(QStringLiteral("/tmp/mine.phon-annot"));
+			check(dlg.outputFormat() == Annotation::Type::Native, "typing a .phon-annot path selects the native format");
+		}
 	}
 
 	// ── Time axis: the selection band plays the selection ──────────────────────────────────────────────────────────

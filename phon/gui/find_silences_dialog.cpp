@@ -150,6 +150,13 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 		m_layer_edit->setText(saved_layer);
 }
 
+void FindSilencesDialog::setSound(const Handle<Sound> &sound)
+{
+	for (intptr_t i = 0; i < m_sounds.size(); i++)
+		if (m_sounds[i].get() == sound.get())
+			m_sound_combo->setCurrentIndex(int(i));
+}
+
 Handle<Sound> FindSilencesDialog::sound() const
 {
 	int idx = m_sound_combo->currentIndex();

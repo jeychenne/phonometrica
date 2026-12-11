@@ -42,6 +42,8 @@
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/new_layer_dialog.hpp>
+#include <phon/gui/merge_layers_dialog.hpp>
+#include <phon/application/annotation_ops.hpp>
 #include <phon/gui/fill_layer_dialog.hpp>
 #include <phon/gui/layer_visibility_dialog.hpp>
 #include <phon/gui/bookmark_editor.hpp>
@@ -277,6 +279,11 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Duplicate selected layer"), this, &AnnotationView::onDuplicateLayer);
 	layer_menu->addAction(tr("Rename selected layer"), this, &AnnotationView::onRenameLayer);
 	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
+	layer_menu->addSeparator();
+	layer_menu->addAction(tr("Merge layers..."), this, [this]() { mergeLayersWithPrompt(focusedLayerIndex()); });
+	layer_menu->addAction(tr("Extract layers to a new annotation..."), this, [this]() {
+		extractLayersWithPrompt(focusedLayerIndex());
+	});
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
 	// In the order of the workflow: alignment can copy the tags onto the aligned words.
@@ -931,6 +938,44 @@ void AnnotationView::duplicateLayerWithPrompt(intptr_t index)
 	}
 }
 
+void AnnotationView::mergeLayersWithPrompt(intptr_t index)
+{
+	const QString title = tr("Merge layers");
+	if (m_annot->layer_count() < 2)
+	{
+		QMessageBox::warning(this, title, tr("The annotation needs at least two layers."));
+		return;
+	}
+
+	MergeLayersDialog dlg(this, *m_annot, index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	Layer merged;
+	try
+	{
+		merged = merge_layers(m_annot->layers()[dlg.firstLayer()], m_annot->layers()[dlg.secondLayer()],
+		                      dlg.layerName(), dlg.mode(), dlg.separator());
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, title, QString::fromUtf8(e.what()));
+		return;
+	}
+	appendLayers({ std::move(merged) });
+}
+
+void AnnotationView::extractLayersWithPrompt(intptr_t index)
+{
+	if (!m_annot->has_path())
+	{
+		QMessageBox::warning(this, tr("Extract layers"),
+			tr("Save the annotation first: the new annotation is written next to it."));
+		return;
+	}
+	emit extractLayersRequested(m_annot.get(), index);
+}
+
 void AnnotationView::onRenameLayer()
 {
 	int index = focusedLayerIndex();
@@ -981,6 +1026,14 @@ void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
 	});
 	menu.addAction(tr("Validate labels..."), this, [this, target] {
 		if (target) validateLayer(target->layerIndex());
+	});
+	menu.addSeparator();
+	auto *merge = menu.addAction(tr("Merge with another layer..."), this, [this, target] {
+		if (target) mergeLayersWithPrompt(target->layerIndex());
+	});
+	merge->setEnabled(m_annot->layer_count() > 1);
+	menu.addAction(tr("Extract to a new annotation..."), this, [this, target] {
+		if (target) extractLayersWithPrompt(target->layerIndex());
 	});
 	menu.addSeparator();
 

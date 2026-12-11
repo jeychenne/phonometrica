@@ -55,6 +55,9 @@ public:
 
 	// Batch mode: the chosen annotations and the name of the layer to convert in each.
 	Array<Handle<Annotation>> selectedAnnotations() const;
+
+	// Batch mode: tick only the given annotations in the list.
+	void preselectAnnotations(const Array<Handle<Annotation>> &annots);
 	String sourceLayerName() const;
 	bool saveAnnotations() const;
 

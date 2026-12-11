@@ -822,6 +822,11 @@ if(WITH_APPLICATION)
     target_link_libraries(test_elan PRIVATE phon-app phon_engine)
     add_test(NAME elan COMMAND test_elan)
 
+    # Headless test of the grouping of whisper's tokens into words (see tools/test_transcriber_words.cpp).
+    add_executable(test_transcriber_words tools/test_transcriber_words.cpp)
+    target_link_libraries(test_transcriber_words PRIVATE phon-app phon_engine)
+    add_test(NAME transcriber_words COMMAND test_transcriber_words)
+
     # Headless test of atomic saves: documents, exports and settings are written to a temporary file and renamed over
     # the original, and every failure is reported (see tools/test_atomic_save.cpp).
     add_executable(test_atomic_save tools/test_atomic_save.cpp)
@@ -850,6 +855,15 @@ if(WITH_APPLICATION)
         set_tests_properties(script_mode PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
                              PASS_REGULAR_EXPRESSION "script mode: all tests passed")
+    endif()
+
+    # merge_layers() on interval and instant layers (see test/sound/test_merge_layers.phon).
+    if(WITH_GUI)
+        add_test(NAME merge_layers COMMAND phonometrica -r test/sound/test_merge_layers.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(merge_layers PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "merge layers: all tests passed")
     endif()
 
     # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).

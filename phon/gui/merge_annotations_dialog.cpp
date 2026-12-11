@@ -47,7 +47,9 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 
 	// The intro wraps to the dialog's width: on a single line, it would be cut off.
 	auto *intro = new QLabel(tr("Pick the base annotation. Its sound binding, description and format "
-		   "are inherited. Layers from the other annotations are appended."), this);
+		   "are inherited. The layers you tick are put in the new annotation, those of the base first. The new "
+		   "annotation has the properties of all the annotations; when two of them give a different value to the "
+		   "same category, the base's value is kept."), this);
 	intro->setWordWrap(true);
 	layout->addWidget(intro);
 
@@ -86,6 +88,36 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 	scroll->setMaximumHeight(200);
 	layout->addWidget(scroll);
 
+	// The layers to keep, under each annotation. Ticking an annotation ticks all its layers.
+	auto *layers_group = new QGroupBox(tr("Layers"), this);
+	auto *layers_inner = new QVBoxLayout(layers_group);
+	m_layer_tree = new QTreeWidget(layers_group);
+	m_layer_tree->setHeaderHidden(true);
+	m_layer_tree->setRootIsDecorated(true);
+	m_layer_tree->setMinimumHeight(160);
+	for (auto *a : m_candidates)
+	{
+		auto lbl = a->browser_label();
+		auto *top = new QTreeWidgetItem(m_layer_tree, { QString::fromUtf8(lbl.data(), (int) lbl.size()) });
+		top->setFlags(top->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
+		for (intptr_t i = 0; i < a->layer_count(); ++i)
+		{
+			auto label = a->get_layer_label(i);
+			QString name = QString::fromUtf8(label.data(), (int) label.size());
+			if (name.isEmpty()) name = tr("(unnamed)");
+			auto kind = a->layer_has_instants(i) ? tr("instants") : tr("intervals");
+			auto *item = new QTreeWidgetItem(top, { tr("%1. %2  —  %3").arg(i + 1).arg(name, kind) });
+			item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+			item->setCheckState(0, Qt::Checked);
+			item->setData(0, Qt::UserRole, qint64(i));
+		}
+		if (a->layer_count() == 0) top->setCheckState(0, Qt::Unchecked);
+		top->setExpanded(true);
+	}
+	connect(m_layer_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *, int) { refreshOkEnabled(); });
+	layers_inner->addWidget(m_layer_tree);
+	layout->addWidget(layers_group, 1);
+
 	// Duration warning (hidden when compatible).
 	m_warning_label = new QLabel(this);
 	Theme::setTone(m_warning_label, TextTone::Error);
@@ -118,6 +150,7 @@ MergeAnnotationsDialog::MergeAnnotationsDialog(QWidget *parent,
 	connect(m_format_combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
 	        this, &MergeAnnotationsDialog::onFormatChanged);
 	out_form->addRow(tr("Format:"), m_format_combo);
+	syncAnnotationFormat(m_path_edit, m_format_combo);
 
 	layout->addWidget(out_group);
 
@@ -150,6 +183,21 @@ QList<Annotation *> MergeAnnotationsDialog::otherAnnotations() const
 	return others;
 }
 
+std::vector<intptr_t> MergeAnnotationsDialog::selectedLayers(const Annotation *annot) const
+{
+	std::vector<intptr_t> result;
+	int k = m_candidates.indexOf(const_cast<Annotation *>(annot));
+	if (k < 0) return result;
+	auto *top = m_layer_tree->topLevelItem(k);
+	for (int i = 0; i < top->childCount(); ++i)
+	{
+		auto *item = top->child(i);
+		if (item->checkState(0) == Qt::Checked)
+			result.push_back(intptr_t(item->data(0, Qt::UserRole).toLongLong()));
+	}
+	return result;
+}
+
 String MergeAnnotationsDialog::outputPath() const
 {
 	auto bytes = m_path_edit->text().toUtf8();
@@ -174,6 +222,8 @@ void MergeAnnotationsDialog::onBaseChanged()
 	m_format_combo->blockSignals(blocked);
 
 	rebuildSuggestedPath();
+	// A path kept from the previous base (typed by the user) takes the format too.
+	applyAnnotationFormatToPath(m_path_edit, m_format_combo);
 	refreshDurationWarning();
 	refreshOkEnabled();
 }
@@ -292,7 +342,10 @@ void MergeAnnotationsDialog::rebuildSuggestedPath()
 void MergeAnnotationsDialog::refreshOkEnabled()
 {
 	bool path_ok = !m_path_edit->text().trimmed().isEmpty();
-	m_ok_button->setEnabled(path_ok && m_durations_compatible && baseAnnotation() != nullptr);
+	bool any_layer = false;
+	for (auto *a : m_candidates)
+		if (!selectedLayers(a).empty()) any_layer = true;
+	m_ok_button->setEnabled(path_ok && any_layer && m_durations_compatible && baseAnnotation() != nullptr);
 }
 
 } // namespace phonometrica
