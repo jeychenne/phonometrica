@@ -50,6 +50,7 @@
 #include <optional>
 #include <random>
 #include <boost/math/distributions/normal.hpp>
+#include <boost/math/distributions/students_t.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <phon/third_party/LBFGSpp/LBFGS.h>
 #include <phon/third_party/LBFGSpp/LBFGSB.h>
@@ -1684,7 +1685,7 @@ static ProfiledResult solve_gaussian_lambda(
 	res.beta = A * sol.head(p);
 	const Eigen::VectorXd v = sol.tail(J);
 	if (vcov_beta)
-		*vcov_beta = A * ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim)).topLeftCorner(p, p) * A.transpose();
+		*vcov_beta = A * ldlt.solve(Eigen::MatrixXd::Identity(sdim, p)).topRows(p) * A.transpose();
 
 	// u = Λ v, level by level.
 	res.u.resize(J);
@@ -2738,12 +2739,13 @@ struct PirlsObjective
 		// solve_pirls computes res.laplace_nll using IRLS / Fisher-info
 		// weights for both the inner û solve AND the outer ½ log|H_uu|.
 		// For canonical-link exponential-family models (Gaussian,
-		// Poisson with log link, NB with log link, binomial with logit
-		// link), w_PIRLS coincides with the observed Hessian at the
-		// score-equation root, so the Laplace approximation is correct
-		// as computed.  (The beta family, not an exponential family
-		// either, has its own observed weights, applied inside
-		// solve_pirls / solve_u_given_beta: Family::observed_weights.)
+		// Poisson with log link, binomial with logit link), w_PIRLS
+		// coincides with the observed Hessian, so the Laplace
+		// approximation is correct as computed.  (The negative binomial,
+		// whose log link is not canonical, and the beta family, not an
+		// exponential family, have their own observed weights, applied
+		// inside solve_pirls / solve_u_given_beta:
+		// Family::observed_weights; audit A3b-F3.)
 		// For Student-t — which is not an exponential
 		// family — w_PIRLS differs from the observed Hessian at every
 		// observation, even at the mode, by the (νσ²−r²) factor in the
@@ -5216,10 +5218,11 @@ static GridPointResult eval_pirls_grid_point(
 	// observed Hessian — it's the score-equation linearization weight
 	// PIRLS iterates with, chosen so that w·(z − μ) reproduces the score
 	// for an identity link. For canonical-link exponential-family models
-	// (Gaussian, Poisson with log link, NB with log link, binomial with
-	// logit link), w_PIRLS coincides with the observed Hessian at the
-	// score-equation root, so the Laplace approximation is correct as
-	// computed by solve_pirls. For Student-t — which is not an exponential
+	// (Gaussian, Poisson with log link, binomial with logit link), w_PIRLS
+	// coincides with the observed Hessian, so the Laplace approximation is
+	// correct as computed by solve_pirls. (The negative binomial with log
+	// link is not canonical: it has its own observed weights,
+	// Family::observed_weights, audit A3b-F3.) For Student-t — which is not an exponential
 	// family — w_PIRLS differs from the observed Hessian
 	//
 	//   w_obs = (ν+1)(νσ² − r²) / (νσ² + r²)²
@@ -8587,6 +8590,245 @@ static void no_re_bayesian_laplace(
 }
 
 
+// =====================================================================
+// Satterthwaite degrees of freedom (Gaussian mixed models)
+// =====================================================================
+//
+// (Audit A3a-F4.) The Wald statistic of a contrast lᵀβ of a Gaussian mixed
+// model is referred to a t distribution whose degrees of freedom are those
+// of Satterthwaite's approximation, as lmerTest computes them (Kuznetsova,
+// Brockhoff & Christensen 2017, J. Stat. Softw. 82(13), sec. 3):
+//
+//     df = 2 (lᵀ C l)² / (gᵀ A g),   g_k = lᵀ (∂C/∂ϑ_k) l,
+//
+// where ϑ are the variance parameters, C(ϑ) = (Xᵀ V(ϑ)⁻¹ X)⁻¹ is the
+// covariance of β̂ as a function of them, and A = 2 H⁻¹ the asymptotic
+// covariance of ϑ̂, H the Hessian of the deviance (−2 ℓ, or −2 ℓ_R under
+// REML) in ϑ. Here H is that of the NLL (half the deviance), so A = H⁻¹.
+//
+// Coordinates. At an interior maximum the df does not depend on the
+// parameterisation of ϑ. lmerTest uses lme4's (θ, σ): θ the entries of the
+// lower Cholesky factor of D_g / σ², on the user's columns of Z. Here the
+// same form is used, but on the columns the fit works on (centred and scaled
+// inside a term with an intercept, see re_T), so that the coordinates do not
+// depend on the units or the zero of a slope predictor and the finite
+// differences are equally accurate in every unit:
+//
+//     ϑ = ( L̃_g(r, c) / σ  for every group g and r ≥ c,   σ / σ̂ ).
+//
+// The map from these to lme4's θ is linear for terms without a centred
+// intercept, and linear to first order otherwise wherever the Cholesky
+// factor is a smooth function of D (in particular at the boundary of a zero
+// variance or a correlation of ±1 in the last row), so that the result is
+// lmerTest's there too.
+//
+// Boundary (singular) fits. In lmerTest's coordinates a diagonal entry of θ
+// that is zero (a zero variance, or a correlation of ±1 in that row) is a
+// direction in which the deviance and C are even functions: C does not
+// change to first order and the direction drops out of gᵀAg. The fit here
+// stops on the bound of its optimiser box instead, a correlation of
+// 1 − 3e-8 or an SD of e⁻²⁰ times its start, where that diagonal is small
+// but not zero (2.4e-4 of the row for |ω| = 9). For the derivatives, such a
+// diagonal (below 1e-3 of the norm of its row, the threshold of the
+// singular-fit check) is set to zero, and a row whose effect is below 1e-4
+// of the residual SD to zeros: the point is then exactly on the boundary,
+// as lmerTest's is, and the estimates move by less than the fit's own
+// tolerance.
+//
+// A Hessian that is not positive definite. lmerTest inverts H through its
+// eigen-decomposition, keeping the eigenvalues above 1e-8 (a Moore–Penrose
+// inverse), and warns about the eigenvalues it drops (below −1e-8: "Model
+// failed to converge"; within ±1e-8: "may not have converged"). The same is
+// done here, in these (well-scaled) coordinates, and the warning is put in
+// the model's `warning`.
+//
+// Derivatives: central differences with Richardson extrapolation over two
+// step sizes (relative steps of 1e-2 and 5e-3 of each coordinate's scale) on
+// the exact Gaussian objective (solve_gaussian_lambda), which is a smooth
+// function computed in closed form: the truncation error is O(h⁴), about
+// 1e-8 relative, far below the 0.5 % to which the result is checked against
+// lmerTest (numDeriv's Richardson extrapolation, four step sizes).
+struct SatterthwaiteSetup
+{
+	bool ok = false;
+	Eigen::MatrixXd A;                    // k × k: asymptotic covariance of ϑ̂
+	std::vector<Eigen::MatrixXd> jac;     // k matrices p × p: ∂C/∂ϑ_k
+	intptr_t n_negative = 0;              // eigenvalues of H below −tol
+	intptr_t n_zero = 0;                  // eigenvalues of H within ±tol
+	String warning;
+};
+
+static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd> &L_hat, double sigma2_hat,
+                                              const Eigen::Map<Matrix<double>> &Xm,
+                                              const Eigen::Map<ColVector<double>> &ym,
+                                              const GroupLayout &lay, intptr_t n, intptr_t p,
+                                              const Eigen::VectorXd *off_ptr, bool reml)
+{
+	SatterthwaiteSetup out;
+	const intptr_t G = lay.G;
+	const double sigma_hat = std::sqrt(sigma2_hat);
+	if (!(std::isfinite(sigma_hat) && sigma_hat > 0)) return out;
+
+	// The point: ϑ̂, with boundary entries put on the boundary (see above).
+	std::vector<Eigen::MatrixXd> L0 = L_hat;
+	intptr_t k = 1;
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		k += q * (q + 1) / 2;
+		for (intptr_t r = 0; r < q; r++)
+		{
+			const double row = L0[g].row(r).head(r + 1).norm();
+			if (!(row >= 1e-4 * sigma_hat))
+				L0[g].row(r).head(r + 1).setZero();
+			else if (std::abs(L0[g](r, r)) < 1e-3 * row)
+				L0[g](r, r) = 0.0;
+		}
+	}
+	Eigen::VectorXd x0(k), scale(k);
+	{
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t r = 0; r < q; r++)
+			{
+				const double row = L0[g].row(r).head(r + 1).norm() / sigma_hat;
+				for (intptr_t c = 0; c <= r; c++, pos++)
+				{
+					x0[pos] = L0[g](r, c) / sigma_hat;
+					// The natural scale of an entry is the SD of its row (in
+					// units of σ); a row at zero gets that of the other rows
+					// of its term, or 1.
+					scale[pos] = row;
+				}
+			}
+		}
+		// Rows at zero: the largest row of the same term, or 1.
+		pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g], m = q * (q + 1) / 2;
+			const double big = scale.segment(pos, m).maxCoeff();
+			for (intptr_t i = pos; i < pos + m; i++)
+				if (!(scale[i] > 1e-3 * big)) scale[i] = (big > 0) ? big : 1.0;
+			pos += m;
+		}
+		x0[k - 1] = 1.0;
+		scale[k - 1] = 1.0;
+	}
+
+	auto unpack = [&](const Eigen::VectorXd &x, std::vector<Eigen::MatrixXd> &L, double &sig) {
+		sig = sigma_hat * x[k - 1];
+		L.resize(G);
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			L[g] = Eigen::MatrixXd::Zero(q, q);
+			for (intptr_t r = 0; r < q; r++)
+				for (intptr_t c = 0; c <= r; c++) L[g](r, c) = x[pos++] * sig;
+		}
+	};
+	// The NLL (half the deviance) at x, and C(x) if asked for.
+	auto nll = [&](const Eigen::VectorXd &x, Eigen::MatrixXd *C = nullptr) -> double {
+		std::vector<Eigen::MatrixXd> L;
+		double sig;
+		unpack(x, L, sig);
+		if (!(sig > 0)) return std::numeric_limits<double>::quiet_NaN();
+		return solve_gaussian_lambda(L, sig * sig, Xm, ym, lay, n, p, nullptr, nullptr, off_ptr, reml, C).laplace_nll;
+	};
+
+	// Richardson extrapolation of central differences over steps h and h/2:
+	// D = (4 D(h/2) − D(h)) / 3.
+	constexpr double REL_STEP = 1e-2;
+	const double f0 = nll(x0);
+	if (!std::isfinite(f0)) return out;
+
+	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(k, k);
+	std::vector<Eigen::MatrixXd> J(k, Eigen::MatrixXd::Zero(p, p));
+	for (int level = 0; level < 2; level++)
+	{
+		const double w = (level == 0) ? -1.0 / 3.0 : 4.0 / 3.0;
+		const double fac = (level == 0) ? 1.0 : 0.5;
+		Eigen::VectorXd h = REL_STEP * fac * scale;
+		std::vector<double> fp(k), fm(k);
+		for (intptr_t a = 0; a < k; a++)
+		{
+			Eigen::VectorXd xp = x0, xm = x0;
+			xp[a] += h[a];
+			xm[a] -= h[a];
+			Eigen::MatrixXd Cp, Cm;
+			fp[a] = nll(xp, &Cp);
+			fm[a] = nll(xm, &Cm);
+			H(a, a) += w * (fp[a] - 2.0 * f0 + fm[a]) / (h[a] * h[a]);
+			J[a] += w * (Cp - Cm) / (2.0 * h[a]);
+		}
+		for (intptr_t a = 0; a < k; a++)
+		{
+			for (intptr_t b = a + 1; b < k; b++)
+			{
+				Eigen::VectorXd xpp = x0, xpm = x0, xmp = x0, xmm = x0;
+				xpp[a] += h[a]; xpp[b] += h[b];
+				xpm[a] += h[a]; xpm[b] -= h[b];
+				xmp[a] -= h[a]; xmp[b] += h[b];
+				xmm[a] -= h[a]; xmm[b] -= h[b];
+				const double v = (nll(xpp) - nll(xpm) - nll(xmp) + nll(xmm)) / (4.0 * h[a] * h[b]);
+				H(a, b) += w * v;
+			}
+		}
+	}
+	for (intptr_t a = 0; a < k; a++)
+		for (intptr_t b = a + 1; b < k; b++) H(b, a) = H(a, b);
+	if (!H.allFinite()) return out;
+	for (auto &M : J)
+	{
+		if (!M.allFinite()) return out;
+		M = 0.5 * (M + M.transpose());
+	}
+
+	// A = H⁻¹ through the eigenvalues above the tolerance, as lmerTest does
+	// (its cut is 1e-8 on its deviance Hessian; here H is half a deviance
+	// Hessian, in coordinates of the same order of magnitude: σ/σ̂ and SDs in
+	// units of σ on columns of unit RMS).
+	constexpr double TOL = 0.5e-8;
+	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
+	if (eig.info() != Eigen::Success) return out;
+	const Eigen::VectorXd ev = eig.eigenvalues();
+	Eigen::MatrixXd Ainv = Eigen::MatrixXd::Zero(k, k);
+	for (intptr_t a = 0; a < k; a++)
+	{
+		if (ev[a] > TOL)
+			Ainv += eig.eigenvectors().col(a) * eig.eigenvectors().col(a).transpose() / ev[a];
+		else if (ev[a] < -TOL)
+			out.n_negative++;
+		else
+			out.n_zero++;
+	}
+
+	out.A = Ainv;
+	out.jac = std::move(J);
+	out.ok = true;
+	if (out.n_negative > 0 || out.n_zero > 0)
+	{
+		String parts;
+		if (out.n_negative > 0)
+			parts = String::format("%d negative", (int) out.n_negative);
+		if (out.n_zero > 0)
+		{
+			if (!parts.empty()) parts.append(String(" and "));
+			parts.append(String::format("%d near-zero", (int) out.n_zero));
+		}
+		out.warning = String::format(
+			"The Hessian of the %s in the variance parameters has %s eigenvalue(s): as lmerTest does, the "
+			"Satterthwaite degrees of freedom were computed with its generalized inverse, which ignores the "
+			"uncertainty of the variance parameters in those directions; the degrees of freedom and p-values "
+			"may be too large.", reml ? "REML criterion" : "log-likelihood", parts.data());
+	}
+	return out;
+}
+
+
 } // anonymous namespace
 
 
@@ -9464,6 +9706,19 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					phase2_warm_u = std::move(joint_obj.last_u);
 				}
 			}
+			else if (is_nb && !(std::exp(theta[n_chol]) <= 1e8))
+			{
+				// θ ran off in Phase 1: the counts are not overdispersed and
+				// the likelihood rises towards the Poisson limit (audit A1-F3,
+				// not bounded yet). With the observed weights of the Laplace
+				// log-determinant (A3b-F3) it runs further than with the
+				// expected ones, to where the NB2 log-density cannot be
+				// evaluated accurately, and Phase 2 could not start there (the
+				// fit ended in an error). Such a fit is reported as not
+				// converged, with a log-likelihood of NaN (see below): Phase 2
+				// is skipped, β̂ is Phase 1's.
+				beta_hat = p1_pirls.beta;
+			}
 			else
 			{
 				// Build Phase 2 parameter vector: [β, θ]
@@ -9684,7 +9939,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// For Student t: W = diag(w_i) with custom IWLS weights.
 	// For non-Gaussian: W = diag(w_i) with w_i = (dμ/dη)²/V(μ).
 	// The top-left p×p block of C⁻¹ is the conditional covariance
-	// of β̂.  This is what lme4/glmmTMB report.
+	// of β̂ given the variance parameters. For Gaussian models it is the
+	// covariance of the GLS estimate that lme4 and lmerTest report; for the
+	// other families it is glmer's vcov(use.hessian = FALSE), not what
+	// glmmTMB or glmer by default report, and it is replaced below by the
+	// joint-Hessian covariance (audit A3b-F2), being kept only as the
+	// fallback when that Hessian is not positive definite.
 
 	Eigen::MatrixXd vcov;
 
@@ -9945,34 +10205,49 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	// ── Full Laplace vcov for random-slope non-Gaussian models ─────────
+	// ── Full Laplace vcov for non-Gaussian mixed models ───────────────
 	//
-	// The Henderson conditional vcov Var(β̂ | θ̂) computed above matches
-	// lme4 and agrees with glmmTMB to high precision for random-intercept-
-	// only models: H_uu = Z'WZ + D⁻¹ is dominated by D⁻¹ when Z is a
-	// group-indicator matrix, so the Laplace correction ½ log|H_uu(β)|
-	// is essentially β-independent and the Henderson formula captures
-	// the full marginal Hessian of β.
+	// (Audit A3b-F2.) The Henderson covariance computed above is Var(β̂ | θ̂),
+	// the covariance given the variance (and dispersion) parameters: it is
+	// lme4's vcov(use.hessian = FALSE). In a GLMM β̂ and the variance
+	// parameters are correlated (in a logistic random-intercept model the
+	// intercept and σ_u, through the attenuation of marginal effects), and
+	// the covariance of the estimates is the β block of the inverse of the
+	// Hessian of the Laplace log-likelihood in all the parameters: what
+	// glmmTMB reports (TMB's sdreport) and glmer by default (use.hessian =
+	// TRUE). The conditional covariance was up to 15 % smaller, for random-
+	// intercept models as for random-slope ones. That joint Hessian is
+	// therefore computed for every non-Gaussian mixed model (frequentist),
+	// by finite differences of LaplaceJointObjective (the Phase 2
+	// objective, which includes ½ log|H_uu|) at the converged φ̂ = (β̂, θ̂),
+	// inverted, and its top-left p×p block extracted.
 	//
-	// For random-slope models the working weights W = μ(1−μ) vary within
-	// group, making H_uu genuinely β-dependent.  The full Laplace
-	// marginal Hessian then has additional β-block contributions that
-	// Henderson misses, and Henderson underestimates Var(β̂) — notably
-	// for the intercept when the random intercept and slope are
-	// correlated.  glmmTMB reports the full Laplace vcov by inverting
-	// TMB's joint (β, θ) Hessian; we do the same by finite-differencing
-	// LaplaceJointObjective (the Phase 2 objective, which already
-	// includes ½ log|H_uu|) at the converged φ̂ = (β̂, θ̂), inverting,
-	// and extracting the top-left p×p block.
+	// Boundary (singular) fits. A variance on the lower bound of the
+	// optimiser's box or a correlation on its bound (|ρ| = 1 − 3e-8) is a
+	// parameter on the boundary of the parameter space; the observed
+	// information of the estimates is then that of the constrained problem,
+	// in the other parameters with those held where they are (as for ν on
+	// a bound). These coordinates are left out of the Hessian (with the
+	// correlations of an effect whose variance is zero, which are not
+	// defined). In these coordinates the Hessian is well conditioned, so
+	// that the result does not depend on the units or the zero of the
+	// predictors; with every coordinate kept, the flat directions of the
+	// boundary made the inverse, and the slope SE of a singular logistic
+	// fit, depend on rounding (0.1604 against 0.1537 for the same model
+	// with z and 120 + 30 z). For a zero variance of an intercept-only
+	// term and for a correlation of ±1 this is the β block of the inverse
+	// Hessian of glmer's deviance in (θ, β) with the zero Cholesky entry
+	// held at 0 (lme4's coordinates are even functions of that entry, so
+	// its direction drops out of the β block), and agrees with glmmTMB's
+	// (bin_7201 of test_glmm_vcov: 0.12656 against 0.12658 and 0.12619);
+	// glmer's own vcov() at such a fit is its conditional covariance.
 	//
-	// We skip this pass for Gaussian (Henderson is exact: no log-det
-	// correction) and for intercept-only models of the other families
-	// (H_uu is β-free in practice). Student t always takes it (see the
-	// condition below): with only the Henderson block, SEs were 1-4%
-	// below glmmTMB's on heavy-tailed data.  We also
-	// fall back to the Henderson vcov if the FD Hessian is numerically
-	// indefinite — rare, but can occur at quasi-singular random-slope
-	// fits where the variance component is at the boundary.
+	// Gaussian models: the Henderson covariance is the covariance of the
+	// GLS estimate, which is the one lme4 and lmerTest report. When the
+	// joint Hessian is not positive definite, the Henderson covariance is
+	// kept and the reason is put in the model's warning (it is too small).
+	// Bayesian fits keep their former rule (random slopes only), which the
+	// grid integration replaces anyway.
 	bool has_random_slopes = false;
 	for (intptr_t g = 0; g < G; g++) {
 		if (lay.q[g] > 1) { has_random_slopes = true; break; }
@@ -10067,12 +10342,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	// Student t (frequentist): the full Laplace vcov even for random-
-	// intercept-only models, because its observation weights depend on
-	// the residuals and hence on β, so ½ log|H_uu| is not β-free.
-	const bool student_full_vcov = fam.name == "student" && !priors;
-	if (!is_gaussian && (fam.name == "student" ? student_full_vcov : has_random_slopes) && G > 0
-	    && saved_theta.size() > 0)
+	// Every frequentist non-Gaussian mixed model (see above); for Bayesian
+	// fits, the former rule: random slopes, Student t excluded.
+	const bool joint_vcov = !is_gaussian && G > 0 && saved_theta.size() > 0
+	                        && (!priors || (fam.name != "student" && has_random_slopes));
+	String vcov_warning;
+	if (joint_vcov)
 	{
 		intptr_t D_p2 = p + saved_theta.size();
 
@@ -10083,13 +10358,6 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			phi_hat[p + i] = saved_theta[i];
 		}
 
-		// ── Regularized Hessian for SE computation ─────────────────
-		// When the joint (β, θ) Hessian inverts cleanly, use its
-		// top-left p×p block as the fixed-effect vcov; otherwise fall
-		// back silently to the Henderson conditional vcov already in
-		// `vcov`.  Numerical failures here are unrelated to the
-		// structural identifiability test above — they reflect FD
-		// noise on the outer Hessian, not model mis-specification.
 		LaplaceJointObjective joint_obj_vc{fam, Xm, ym, lay, n, p,
 		                                    saved_n_chol, priors, coef_names, off_ptr};
 		joint_obj_vc.last_u = final_inner.u;
@@ -10101,13 +10369,73 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		// in a coefficient per Hz is 0.3 SD of the predictor), then carried
 		// back: θ = origin + J θ̃ with J constant, so H_θ⁻¹ = J H̃⁻¹ Jᵀ.
 		FramedObjective<LaplaceJointObjective> framed_vc{joint_obj_vc, joint_frame};
-		Eigen::MatrixXd H_full = compute_fd_hessian(framed_vc, joint_frame.to_opt(phi_hat), 1e-3,
-		                                            &joint_frame.box);
-		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_full);
-		if (ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
+		const Eigen::VectorXd t_hat = joint_frame.to_opt(phi_hat);
+
+		// Boundary coordinates (frequentist fits): held where they are.
+		std::vector<char> held(D_p2, 0);
+		intptr_t n_held = 0;
+		if (!priors)
 		{
-			Eigen::MatrixXd Hinv = ldlt_full.solve(
-				Eigen::MatrixXd::Identity(D_p2, D_p2));
+			constexpr double ON_BOUND = 1e-6;
+			for (intptr_t g = 0; g < G; g++)
+			{
+				const intptr_t pos = joint_frame.group_pos[g], qg = joint_frame.group_q[g];
+				std::vector<char> zero_var(qg, 0);
+				for (intptr_t t = 0; t < qg; t++)
+				{
+					const intptr_t k = pos + t;
+					if (t_hat[k] <= joint_frame.box.lo[k] + ON_BOUND) { zero_var[t] = 1; held[k] = 1; }
+				}
+				// ω of the stick-breaking factor, in the order (i, j), j < i.
+				intptr_t w = 0;
+				for (intptr_t i = 1; i < qg; i++)
+				{
+					for (intptr_t j = 0; j < i; j++, w++)
+					{
+						const intptr_t k = joint_frame.omega[g][w];
+						if (zero_var[i] || zero_var[j] || std::abs(t_hat[k]) >= OMEGA_BOX - ON_BOUND) held[k] = 1;
+					}
+				}
+			}
+			for (intptr_t k = 0; k < D_p2; k++) n_held += held[k];
+		}
+		std::vector<intptr_t> free_idx;
+		for (intptr_t k = 0; k < D_p2; k++) if (!held[k]) free_idx.push_back(k);
+		const intptr_t nf = (intptr_t) free_idx.size();
+
+		// The objective in the free coordinates, the others held at t̂.
+		struct HeldObjective
+		{
+			const FramedObjective<LaplaceJointObjective> &f;
+			const Eigen::VectorXd &base;
+			const std::vector<intptr_t> &idx;
+			double eval(const Eigen::VectorXd &x) const
+			{
+				Eigen::VectorXd t = base;
+				for (size_t a = 0; a < idx.size(); a++) t[idx[a]] = x[(intptr_t) a];
+				return f.eval(t);
+			}
+		};
+		HeldObjective held_obj{framed_vc, t_hat, free_idx};
+		Eigen::VectorXd x_hat(nf);
+		Box box_free;
+		box_free.lo.resize(nf);
+		box_free.hi.resize(nf);
+		for (intptr_t a = 0; a < nf; a++)
+		{
+			x_hat[a] = t_hat[free_idx[a]];
+			box_free.lo[a] = joint_frame.box.lo[free_idx[a]];
+			box_free.hi[a] = joint_frame.box.hi[free_idx[a]];
+		}
+		Eigen::MatrixXd H_free = compute_fd_hessian(held_obj, x_hat, 1e-3, &box_free);
+		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_free);
+		bool joint_ok = false;
+		if (H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
+		{
+			Eigen::MatrixXd Hinv_free = ldlt_full.solve(Eigen::MatrixXd::Identity(nf, nf));
+			Eigen::MatrixXd Hinv = Eigen::MatrixXd::Zero(D_p2, D_p2);
+			for (intptr_t a = 0; a < nf; a++)
+				for (intptr_t c = 0; c < nf; c++) Hinv(free_idx[a], free_idx[c]) = Hinv_free(a, c);
 			const Eigen::MatrixXd J = joint_frame.jacobian();
 			Hinv = J * Hinv * J.transpose();
 			if (Hinv.allFinite())
@@ -10118,10 +10446,23 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					double v = vcov_full(i, i);
 					if (!std::isfinite(v) || v <= 0) { ok = false; break; }
 				}
-				if (ok) vcov = std::move(vcov_full);
+				if (ok)
+				{
+					vcov = std::move(vcov_full);
+					joint_ok = true;
+				}
 			}
 		}
-		// else: keep the Henderson vcov already in `vcov`.
+		// Otherwise the Henderson covariance computed above is kept, and the
+		// model says so (never silently: audit A3b-F2).
+		if (!joint_ok && !priors)
+		{
+			vcov_warning = String(
+				"The Hessian of the log-likelihood in all the parameters is not positive definite at the "
+				"estimates, so the standard errors of the fixed effects are computed given the variance "
+				"parameters (the conditional covariance, lme4's vcov(use.hessian = FALSE)): they do not take "
+				"the uncertainty of the variance parameters into account and are too small.");
+		}
 	}
 
 	// ── Build the Model ─────────────────────────────────────────────
@@ -10145,6 +10486,52 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	boost::math::normal_distribution<double> normal;
 
+	// Store full variance-covariance matrix of fixed effects
+	{
+		model.vcov = Array<double>(p, p, 0.0);
+		for (intptr_t i = 0; i < p; i++) {
+			for (intptr_t j = 0; j < p; j++) {
+				model.vcov(i, j) = vcov(i, j);
+			}
+		}
+	}
+
+	// ── Reference distribution of the Wald tests ─────────────────
+	//
+	// (Audit A3a-F4.) Gaussian mixed models (frequentist): a t distribution
+	// with Satterthwaite's degrees of freedom, as lmerTest (see
+	// satterthwaite_setup). Every other mixed model, and the models of the
+	// other families without random effects that this engine fits: the
+	// standard normal (Wald z), as glmmTMB and glmer; coef_df is then +∞.
+	const bool use_satterthwaite = is_gaussian && G > 0 && !priors;
+	String satt_warning;
+	if (use_satterthwaite)
+	{
+		SatterthwaiteSetup satt;
+		if (!invalid_end && beta_hat.allFinite())
+			satt = satterthwaite_setup(L_final, sigma2, Xm, ym, lay, n, p, off_ptr, reml_active);
+		if (satt.ok)
+		{
+			const intptr_t k = satt.A.rows();
+			model.satt_varpar = Array<double>(k, k, 0.0);
+			for (intptr_t a = 0; a < k; a++)
+				for (intptr_t b = 0; b < k; b++) model.satt_varpar(a, b) = satt.A(a, b);
+			model.satt_jacobian = Array<double>(p * p, k, 0.0);
+			for (intptr_t a = 0; a < k; a++)
+				for (intptr_t i = 0; i < p; i++)
+					for (intptr_t j = 0; j < p; j++) model.satt_jacobian(i * p + j, a) = satt.jac[a](i, j);
+			satt_warning = satt.warning;
+		}
+		else
+		{
+			satt_warning = String("The Satterthwaite degrees of freedom could not be computed (the log-likelihood "
+			                      "or its derivatives in the variance parameters are not available at the estimates), "
+			                      "so no p-values are given for the fixed effects.");
+		}
+	}
+	model.nfixed = p;
+	model.coef_df = Array<double>(p, std::numeric_limits<double>::infinity());
+
 	for (intptr_t i = 0; i < p; i++)
 	{
 		model.beta[i] = beta_hat[i];
@@ -10155,25 +10542,38 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		{
 			model.se[i] = std::sqrt(var_i);
 			model.stat[i] = model.beta[i] / model.se[i];
-			model.p[i] = 2.0 * (1.0 - boost::math::cdf(normal, std::abs(model.stat[i])));
+			if (use_satterthwaite)
+			{
+				// NaN when it cannot be computed: then so is the p-value
+				// (a df that was not computed is never used).
+				std::vector<double> e((size_t) p, 0.0);
+				e[(size_t) i] = 1.0;
+				const double df = model.satterthwaite_df(e.data());
+				model.coef_df[i] = df;
+				if (std::isfinite(df) && df > 0)
+				{
+					boost::math::students_t_distribution<double> tdist(df);
+					model.p[i] = 2.0 * boost::math::cdf(boost::math::complement(tdist, std::abs(model.stat[i])));
+				}
+				else
+				{
+					model.p[i] = std::numeric_limits<double>::quiet_NaN();
+				}
+			}
+			else
+			{
+				model.p[i] = 2.0 * (1.0 - boost::math::cdf(normal, std::abs(model.stat[i])));
+			}
 		}
 		else
 		{
 			model.se[i] = std::numeric_limits<double>::quiet_NaN();
 			model.stat[i] = std::numeric_limits<double>::quiet_NaN();
 			model.p[i] = std::numeric_limits<double>::quiet_NaN();
+			if (use_satterthwaite) model.coef_df[i] = std::numeric_limits<double>::quiet_NaN();
 		}
 	}
-
-	// Store full variance-covariance matrix of fixed effects
-	{
-		model.vcov = Array<double>(p, p, 0.0);
-		for (intptr_t i = 0; i < p; i++) {
-			for (intptr_t j = 0; j < p; j++) {
-				model.vcov(i, j) = vcov(i, j);
-			}
-		}
-	}
+	if (priors) model.coef_df = Array<double>();
 
 	model.fitted = Array<double>(n, 0.0);
 	model.residuals = Array<double>(n, 0.0);
@@ -10332,11 +10732,15 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	}
 	else if (!final_inner.laplace_method.empty())
 	{
-		// Beta: solve_u_given_beta already used the observed information
+		// Beta, negative binomial: solve_u_given_beta already used the observed information
 		// (or its Fisher fallback) in ½ log|H_uu|; just report which.
 		model.laplace_method = final_inner.laplace_method;
 	}
 
+	// The method is recorded before the information criteria are computed,
+	// so that they never depend on the order of these statements (audit
+	// A3a-F5; nparams() counts the fixed effects under ML and REML alike).
+	model.method = reml_active ? Method::REML : Method::ML;
 	model.compute_information_criteria();
 
 	model.niter = niter;
@@ -10492,6 +10896,22 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
+	// Satterthwaite's df: a Hessian that was not positive definite, or no
+	// df at all (see satterthwaite_setup).
+	if (!satt_warning.empty())
+	{
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(satt_warning);
+	}
+	// Non-Gaussian: the joint Hessian was not positive definite and the
+	// conditional covariance was kept (see the full Laplace vcov above).
+	if (!vcov_warning.empty())
+	{
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(vcov_warning);
+		model.well_identified = false;
+	}
+
 	// ── Non-convergence ─────────────────────────────────────────────
 	//
 	// A fit that did not converge always says why (audit A3b-F5).
@@ -10508,8 +10928,6 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		model.fit_warning.append(msg);
 	}
 
-	// Record the actual estimation method used (after any REML→ML coercion).
-	model.method = reml_active ? Method::REML : Method::ML;
 
 	// Surface a warning if REML was requested but not used. The warning is
 	// prepended so it appears even when an identifiability warning is also
@@ -10667,7 +11085,7 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 	if (n_starts == 1) {
 		return mixed_model(y, X, groups, fam, progress,
 		                    priors, coef_names, max_iter, offset, nullptr,
-		                    opts.method);
+		                    opts.method.value_or(Method::ML));
 	}
 
 	// ── Perturbation table for Student-t ─────────────────────────────
@@ -10712,7 +11130,7 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 			                       (k == 0) ? progress : nullptr,
 			                       priors, coef_names, max_iter, offset,
 			                       k == 0 ? nullptr : &ov,
-			                       opts.method);
+			                       opts.method.value_or(Method::ML));
 			if (m.converged && std::isfinite(m.loglik)) {
 				results[k].model = std::move(m);
 				results[k].loglik = results[k].model.loglik;
@@ -10921,6 +11339,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 	// ── Build D_inv and log_det_Dg per group ────────────────────────
 	std::vector<Eigen::MatrixXd> D_inv(G);
 	std::vector<double> log_det_Dg(G);
+	std::vector<Eigen::MatrixXd> L_user(G);   // Cholesky factor of each Σ_g (for REML)
 
 	for (intptr_t g = 0; g < G; g++)
 	{
@@ -10977,6 +11396,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 			return res;
 		}
 		Eigen::MatrixXd L = llt.matrixL();
+		L_user[g] = L;
 		Eigen::MatrixXd Linv = L.triangularView<Eigen::Lower>().solve(
 			Eigen::MatrixXd::Identity(qg, qg));
 		D_inv[g] = Linv.transpose() * Linv;
@@ -11028,10 +11448,58 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		return res;
 	}
 
+	// ── REML (Gaussian): the REML criterion ──────────────────────────
+	//
+	// (Audit A3a-F6.) The REML criterion is a function of the variance
+	// parameters alone: β is the GLS estimate and u the conditional modes at
+	// those parameters, so neither may be overridden. They are computed
+	// here (solve_gaussian_lambda, the fit's own objective), and the REML
+	// term ½ log|XᵀV⁻¹X| − (p/2) log 2π is the difference between its REML
+	// and ML values there; the components below are then evaluated at
+	// (β̂, û) as for an ML fit.
+	const bool reml_eval = is_gaussian && model.method == Method::REML && G > 0;
+	double reml_term = 0.0;
+	if (reml_eval)
+	{
+		if (ov.beta || ov.u)
+		{
+			res.error = "The model was fitted by REML, whose criterion does not depend on the fixed effects or the "
+			            "random effects: evaluate() computes them at the variance parameters given, and they cannot "
+			            "be overridden (refit the model with fit_method = \"ML\" to evaluate the likelihood at given "
+			            "fixed effects).";
+			return res;
+		}
+		Eigen::VectorXd off_vec;
+		const Eigen::VectorXd *off_p = nullptr;
+		if (!model.offset.empty())
+		{
+			off_vec = Eigen::Map<const Eigen::VectorXd>(model.offset.data(), model.offset.size());
+			off_p = &off_vec;
+		}
+		auto pr_reml = solve_gaussian_lambda(L_user, sigma2_gauss, Xm, ym, lay, n, p, nullptr, nullptr, off_p, true);
+		auto pr_ml = solve_gaussian_lambda(L_user, sigma2_gauss, Xm, ym, lay, n, p, nullptr, nullptr, off_p, false);
+		reml_term = pr_reml.laplace_nll - pr_ml.laplace_nll;
+		beta = pr_ml.beta;
+		res.u_refit = true;
+	}
+
 	// ── Determine û ──────────────────────────────────────────────────
 	Eigen::VectorXd u(J_total);
 
-	if (ov.refit_u)
+	if (reml_eval)
+	{
+		// The conditional modes at (β̂, θ): the u block of the system solved
+		// above (the same solve, in the Λ form).
+		Eigen::VectorXd off_vec;
+		const Eigen::VectorXd *off_p = nullptr;
+		if (!model.offset.empty())
+		{
+			off_vec = Eigen::Map<const Eigen::VectorXd>(model.offset.data(), model.offset.size());
+			off_p = &off_vec;
+		}
+		u = solve_gaussian_lambda(L_user, sigma2_gauss, Xm, ym, lay, n, p, nullptr, nullptr, off_p, false).u;
+	}
+	else if (ov.refit_u)
 	{
 		// PIRLS from u=0 at the supplied (β, θ).
 		ProfiledResult pr = solve_u_given_beta(D_inv, log_det_Dg, fam,
@@ -11150,10 +11618,23 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		                      : String("fisher_info");
 	}
 	else if (fam.observed_weights && J_total > 0) {
-		// Beta: observed information, Fisher fallback (as solve_pirls).
+		// Beta, negative binomial: observed information, Fisher fallback (as
+		// solve_pirls). The negative binomial has no custom weights: its
+		// Fisher weight is (dμ/dη)²/V.
+		Eigen::VectorXd w_fisher(n);
+		if (fam.custom_weights) {
+			w_fisher = fam.custom_weights(ym, mu);
+		} else {
+			Eigen::VectorXd V  = fam.variance(mu);
+			Eigen::VectorXd me = fam.mu_eta(mu);
+			for (intptr_t i = 0; i < n; i++) {
+				double v = std::max(V[i], 1e-10);
+				double d = std::max(me[i], 1e-10);
+				w_fisher[i] = d * d / v;
+			}
+		}
 		LaplaceMethod method;
-		double log_det = full_log_det_H_hybrid(fam.observed_weights(ym, mu),
-		                                       fam.custom_weights(ym, mu),
+		double log_det = full_log_det_H_hybrid(fam.observed_weights(ym, mu), w_fisher,
 		                                       D_inv, lay, n, method);
 		half_log_det_Huu = 0.5 * log_det;
 		res.laplace_method = (method == LaplaceMethod::Exact)
@@ -11183,9 +11664,10 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 	double const_term = -0.5 * J_total * std::log(2.0 * M_PI);
 
 	// ── Assemble ─────────────────────────────────────────────────────
-	double laplace_nll = cond_nll + prior_nll + half_log_det_Huu + const_term;
+	double laplace_nll = cond_nll + prior_nll + half_log_det_Huu + const_term + reml_term;
 
 	res.ok           = true;
+	res.reml_term    = reml_term;
 	res.cond_nll     = cond_nll;
 	res.prior_nll    = prior_nll;
 	res.log_det_Huu  = half_log_det_Huu;

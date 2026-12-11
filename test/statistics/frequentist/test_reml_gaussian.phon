@@ -14,12 +14,12 @@ print("")
 
 var d1 = load(join_path(ROOT, "test/data/gaussian_f1.csv"))
 
-print("--- ML (default) ---")
-var m1_ml = fit("f1 ~ gender + (1 | speaker)", d1)
+print("--- ML ---")
+var m1_ml = fit("f1 ~ gender + (1 | speaker)", d1, {"fit_method": "ML"})
 summarize(m1_ml)
 print("")
 
-print("--- REML (opt-in) ---")
+print("--- REML (the default for Gaussian mixed models) ---")
 var m1_reml = fit("f1 ~ gender + (1 | speaker)", d1, {"fit_method": "REML"})
 summarize(m1_reml)
 print("")
@@ -30,33 +30,34 @@ print("")
 
 var d2 = load(join_path(ROOT, "test/data/sleepstudy.tsv"))
 
-print("--- ML (default) ---")
-var m2_ml = fit("Reaction ~ Days + (1 + Days | Subject)", d2)
+print("--- ML ---")
+var m2_ml = fit("Reaction ~ Days + (1 + Days | Subject)", d2, {"fit_method": "ML"})
 summarize(m2_ml)
 print("")
 
-print("--- REML (opt-in) ---")
+print("--- REML (the default for Gaussian mixed models) ---")
 var m2_reml = fit("Reaction ~ Days + (1 + Days | Subject)", d2, {"fit_method": "REML"})
 summarize(m2_reml)
 print("")
 
-# ── Guard checks: anova_compare must error on bad REML usage ────────────────
-print("=== Guard check 1: mixing ML and REML in compare() must throw ===")
+# ── Comparisons involving REML fits (audit A3a-F4) ──────────────────────────
+# An ML fit and a REML fit, or REML fits whose fixed effects differ, are
+# compared after the REML fits are refitted by ML, as lme4's anova() does;
+# the output says so (see test_mixed_reml_default for the asserted values).
+print("=== Comparison 1: an ML and a REML fit: the REML fit is refitted by ML ===")
 try
     compare(m1_ml, m1_reml)
-    print("FAIL: expected an error for mixed ML/REML comparison")
 catch e
-    print("OK: " & e.message)
+    print("FAIL: " & e.message)
 end
 print("")
 
-print("=== Guard check 2: REML compare with different fixed effects must throw ===")
+print("=== Comparison 2: REML fits with different fixed effects: refitted by ML ===")
 var m1_reml_alt = fit("f1 ~ 1 + (1 | speaker)", d1, {"fit_method": "REML"})
 try
     compare(m1_reml_alt, m1_reml)
-    print("FAIL: expected an error for REML with different fixed effects")
 catch e
-    print("OK: " & e.message)
+    print("FAIL: " & e.message)
 end
 print("")
 

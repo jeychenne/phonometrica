@@ -310,6 +310,52 @@ static Eigen::MatrixXd build_emm_L_matrix(
 }
 
 
+// ── Reference distribution of a linear function of β ───────────────
+//
+// (Audit A3a-F4.) The df of the t reference of lᵀβ, by Model::contrast_df:
+// Satterthwaite's for Gaussian mixed models (as emmeans with
+// lmer.df = "satterthwaite"), the residual df for linear models, +∞ (the
+// standard normal) for the other models; NaN when it cannot be computed.
+static double linear_function_df(const Model &model, const Eigen::Ref<const Eigen::RowVectorXd> &l)
+{
+	if (model.is_bayesian()) return std::numeric_limits<double>::infinity();
+	Eigen::VectorXd v = l.transpose();
+	return model.contrast_df(v.data());
+}
+
+// The two-sided critical value of a 1 − alpha interval: t with df, the
+// standard normal for df = +∞, NaN for a df that could not be computed.
+static double critical_value(double df, double alpha)
+{
+	if (std::isnan(df) || df <= 0) return std::numeric_limits<double>::quiet_NaN();
+	if (std::isfinite(df))
+		return boost::math::quantile(boost::math::students_t_distribution<double>(df), 1.0 - alpha / 2.0);
+	return boost::math::quantile(boost::math::normal_distribution<double>(), 1.0 - alpha / 2.0);
+}
+
+// The df shown in headings: the smallest finite df, +∞ if all are, NaN if
+// none could be computed.
+static double summary_df(const Array<double> &dfs)
+{
+	double best = std::numeric_limits<double>::infinity();
+	bool any = false;
+	for (intptr_t i = 0; i < dfs.size(); i++)
+	{
+		if (std::isnan(dfs[i])) continue;
+		any = true;
+		best = std::min(best, dfs[i]);
+	}
+	return any ? best : std::numeric_limits<double>::quiet_NaN();
+}
+
+static Array<double> matrix_to_array(const Eigen::MatrixXd &M)
+{
+	Array<double> a(M.rows(), M.cols(), 0.0);
+	for (intptr_t i = 0; i < M.rows(); i++)
+		for (intptr_t j = 0; j < M.cols(); j++) a(i, j) = M(i, j);
+	return a;
+}
+
 // ── Core EMM computation from an L-matrix ───────────────────────────
 //
 // Given an L-matrix, model, and target info, compute the EMMResult.
@@ -338,27 +384,17 @@ static EMMResult compute_emm_from_L(
 		se_link[i] = std::sqrt(std::max(V_eta(i, i), 0.0));
 	}
 
-	// Degrees of freedom and critical value.
-	double df = std::numeric_limits<double>::infinity();
-	if (model.is_gaussian() && !model.has_random_effects()) {
-		df = model.df_residual;
-	}
-
+	// Degrees of freedom and critical value, row by row.
 	double alpha = 1.0 - conf_level;
-	double crit;
-	if (std::isfinite(df) && df > 0) {
-		boost::math::students_t_distribution<double> tdist(df);
-		crit = boost::math::quantile(tdist, 1.0 - alpha / 2.0);
-	}
-	else {
-		boost::math::normal_distribution<double> ndist;
-		crit = boost::math::quantile(ndist, 1.0 - alpha / 2.0);
-	}
+	Array<double> dfs(K, 0.0);
+	for (intptr_t i = 0; i < K; i++) dfs[i] = linear_function_df(model, L.row(i));
 
 	// Populate result.
 	EMMResult result;
 	result.factor = factor;
-	result.df = df;
+	result.dfs = dfs;
+	result.df = summary_df(dfs);
+	result.L = matrix_to_array(L);
 	result.levels = target_info->levels;
 	result.is_bayesian = model.is_bayesian();
 
@@ -395,6 +431,7 @@ static EMMResult compute_emm_from_L(
 
 	for (intptr_t i = 0; i < K; i++)
 	{
+		const double crit = critical_value(dfs[i], alpha);
 		result.emmean_link[i] = emm_link[i];
 		result.se_link[i]     = se_link[i];
 		result.lower_link[i]  = emm_link[i] - crit * se_link[i];
@@ -585,12 +622,25 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 
 	bool bayesian = emm.is_bayesian;
 
-	// Bayesian contrasts always use the Gaussian posterior (infinite df).
-	double df = bayesian ? std::numeric_limits<double>::infinity() : emm.df;
+	// The linear functions of the EMMs, for the df of each contrast.
+	const bool have_L = emm.L.ndim() == 2 && emm.L.nrow() == K && emm.L.ncol() == model.nfixed;
+	Eigen::MatrixXd Lm;
+	if (have_L)
+	{
+		Lm.resize(K, model.nfixed);
+		for (intptr_t i = 0; i < K; i++)
+			for (intptr_t j = 0; j < model.nfixed; j++) Lm(i, j) = emm.L(i, j);
+	}
+	auto contrast_df = [&](intptr_t i, intptr_t j) -> double {
+		// Bayesian contrasts always use the Gaussian posterior (infinite df).
+		if (bayesian) return std::numeric_limits<double>::infinity();
+		if (have_L) return linear_function_df(model, Lm.row(i) - Lm.row(j));
+		return emm.df;
+	};
 
 	ContrastResult result;
 	result.adjustment = bayesian ? "none" : adjustment;
-	result.df = df;
+	result.dfs = Array<double>(npairs, 0.0);
 	result.is_bayesian = bayesian;
 
 	result.label    = Array<String>(npairs, String());
@@ -626,6 +676,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			// Test statistic (posterior z-score for Bayesian, t or z for frequentist).
 			double stat = (se > 0) ? delta / se : 0.0;
 			result.stat[idx] = stat;
+			result.dfs[idx] = contrast_df(i, j);
 
 			if (bayesian)
 			{
@@ -637,11 +688,16 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			}
 			else
 			{
-				// Raw p-value (two-sided).
+				// Raw p-value (two-sided); NaN for a df that could not be
+				// computed.
+				const double df = result.dfs[idx];
 				double p_raw;
-				if (std::isfinite(df) && df > 0) {
+				if (std::isnan(df) || df <= 0) {
+					p_raw = std::numeric_limits<double>::quiet_NaN();
+				}
+				else if (std::isfinite(df)) {
 					boost::math::students_t_distribution<double> tdist(df);
-					p_raw = 2.0 * (1.0 - boost::math::cdf(tdist, std::abs(stat)));
+					p_raw = 2.0 * boost::math::cdf(boost::math::complement(tdist, std::abs(stat)));
 				}
 				else {
 					p_raw = 2.0 * (1.0 - boost::math::cdf(ndist, std::abs(stat)));
@@ -652,6 +708,8 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			idx++;
 		}
 	}
+
+	result.df = summary_df(result.dfs);
 
 	// ── P-value adjustment (frequentist only) ──────────────────────
 	//
@@ -677,8 +735,13 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			// Build an index array sorted by raw p-value.
 			std::vector<intptr_t> order(npairs);
 			std::iota(order.begin(), order.end(), 0);
+			// (A p-value of NaN, whose df could not be computed, sorts last
+			// and stays NaN.)
+			auto key = [&](intptr_t a) {
+				return std::isnan(result.p_value[a]) ? std::numeric_limits<double>::infinity() : result.p_value[a];
+			};
 			std::sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
-				return result.p_value[a] < result.p_value[b];
+				return key(a) < key(b);
 			});
 
 			// Adjust in sorted order.
@@ -852,23 +915,11 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 		se[i] = std::sqrt(std::max(V_eta(i, i), 0.0));
 	}
 
-	// ── Degrees of freedom and critical value ───────────────────────
-
-	double df = std::numeric_limits<double>::infinity();
-	if (model.is_gaussian() && !model.has_random_effects()) {
-		df = model.df_residual;
-	}
+	// ── Degrees of freedom and critical value, row by row ───────────
 
 	double alpha = 1.0 - conf_level;
-	double crit;
-	if (std::isfinite(df) && df > 0) {
-		boost::math::students_t_distribution<double> tdist(df);
-		crit = boost::math::quantile(tdist, 1.0 - alpha / 2.0);
-	}
-	else {
-		boost::math::normal_distribution<double> ndist;
-		crit = boost::math::quantile(ndist, 1.0 - alpha / 2.0);
-	}
+	Array<double> dfs(K, 0.0);
+	for (intptr_t i = 0; i < K; i++) dfs[i] = linear_function_df(model, L.row(i));
 
 	// ── Populate result ─────────────────────────────────────────────
 	//
@@ -879,7 +930,9 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 
 	EMMResult result;
 	result.factor = factor;
-	result.df = df;
+	result.dfs = dfs;
+	result.df = summary_df(dfs);
+	result.L = matrix_to_array(L);
 	result.levels = target_info->levels;
 	result.is_bayesian = model.is_bayesian();
 
@@ -902,6 +955,7 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 
 	for (intptr_t i = 0; i < K; i++)
 	{
+		const double crit = critical_value(dfs[i], alpha);
 		result.emmean_link[i] = trends[i];
 		result.se_link[i]     = se[i];
 		result.lower_link[i]  = trends[i] - crit * se[i];

@@ -582,16 +582,35 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 	else
 	{
 		// ── Frequentist summary ─────────────────────────────────
-		const char *stat_label = (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value";
+		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's
+		// df, shown in a df column as lmerTest does; the other families against the
+		// standard normal (z). The tables of models without random effects are unchanged.
+		const bool mixed_re = m.has_random_effects();
+		const bool df_col = mixed_re && m.is_gaussian();
+		const char *stat_label = mixed_re ? (m.is_gaussian() ? "t value" : "z value")
+		                                  : ((m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value");
+		const char *p_label = (mixed_re && !m.is_gaussian()) ? "Pr(>|z|)" : "Pr(>|t|)";
+		auto df_text = [&](intptr_t i) -> std::string {
+			const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
+			if (!std::isfinite(df)) return "NA";
+			char b[32];
+			snprintf(b, sizeof(b), "%.2f", df);
+			return b;
+		};
 		rt.printf("Fixed effects:\n");
 
 		int name_w = summary_column_width(m.coef_names, 24);
 		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
 
-		rt.printf((lbl_fmt + " %12s %12s %12s %12s\n").c_str(),
-		          "", "Estimate", "Std.Error", stat_label, "Pr(>|t|)");
+		if (df_col)
+			rt.printf((lbl_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
+			          "", "Estimate", "Std.Error", "df", stat_label, p_label);
+		else
+			rt.printf((lbl_fmt + " %12s %12s %12s %12s\n").c_str(),
+			          "", "Estimate", "Std.Error", stat_label, p_label);
 
 		std::string row_fmt = lbl_fmt + " %12.4f %12.4f %12.3f %12s%s\n";
+		std::string row_fmt_df = lbl_fmt + " %12.4f %12.4f %8s %12.3f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
@@ -606,8 +625,12 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			else if (m.p[i] < 0.05) stars = " *";
 			else if (m.p[i] < 0.1) stars = " .";
 
-			rt.printf(row_fmt.c_str(),
-			          name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
+			if (df_col)
+				rt.printf(row_fmt_df.c_str(),
+				          name, m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
+			else
+				rt.printf(row_fmt.c_str(),
+				          name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
 		}
 
 		rt.printf("---\n");
@@ -1445,6 +1468,8 @@ void DataTable::initialize(Runtime &rt)
 			// ── Frequentist comparison ─────────────────────────────
 			auto result = stats::anova_compare(models);
 
+			for (auto &note : result.notes)
+				rt.printf("Note: %s\n", note.data());
 			for (auto &w : result.warnings)
 				rt.printf("Warning: %s\n", w.data());
 
@@ -1477,7 +1502,7 @@ void DataTable::initialize(Runtime &rt)
 	//   (beta / Sigma / sigma / nu / theta_nb / phi / u / refit_u).
 	// Returns a Table:
 	//   { loglik, laplace_nll, cond_nll, prior_nll, log_det_Huu,
-	//     const_term, u, u_refit }
+	//     const_term, reml_term, u, u_refit }
 
 	auto build_eval_table = [key](Isolate &iso, const stats::EvaluationResult &result) -> Table {
 		if (!result.ok) {
@@ -1490,6 +1515,7 @@ void DataTable::initialize(Runtime &rt)
 		out.set(key("prior_nll"),   Variant::make(result.prior_nll));
 		out.set(key("log_det_Huu"), Variant::make(result.log_det_Huu));
 		out.set(key("const_term"),  Variant::make(result.const_term));
+		out.set(key("reml_term"),   Variant::make(result.reml_term));
 		out.set(key("u_refit"),     Variant::make(result.u_refit));
 		out.set(key("laplace_method"), Variant::make(result.laplace_method));
 
@@ -2240,23 +2266,36 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Estimated marginal means ────────────────────────────────
 
-	auto print_emm_table = [&rt](const stats::EMMResult &emm, const char *value_header) {
-		rt.printf("%-16s %12s %10s %12s %12s\n", "Level", value_header, "SE", "lower.CL", "upper.CL");
+	// The df of a row: "Inf" for the standard normal (as R's emmeans prints
+	// it), "NA" where Satterthwaite's could not be computed.
+	auto format_df = [](double df) -> std::string {
+		if (std::isnan(df)) return "NA";
+		if (std::isinf(df)) return "Inf";
+		char buf[32];
+		snprintf(buf, sizeof(buf), "%.2f", df);
+		return buf;
+	};
+	auto print_emm_table = [&rt, format_df](const stats::EMMResult &emm, const char *value_header) {
+		rt.printf("%-16s %12s %10s %8s %12s %12s\n", "Level", value_header, "SE", "df", "lower.CL", "upper.CL");
 		for (intptr_t i = 0; i < emm.levels.size(); i++) {
-			rt.printf("%-16s %12.4f %10.4f %12.4f %12.4f\n",
-			          emm.levels[i].data(), emm.emmean[i], emm.se[i],
+			double df = (i < emm.dfs.size()) ? emm.dfs[i] : emm.df;
+			rt.printf("%-16s %12.4f %10.4f %8s %12.4f %12.4f\n",
+			          emm.levels[i].data(), emm.emmean[i], emm.se[i], format_df(df).c_str(),
 			          emm.lower_ci[i], emm.upper_ci[i]);
 		}
 		rt.printf("\n");
 	};
-	auto print_contrasts = [&rt, format_p](const Model &model, const stats::EMMResult &emm,
-	                                       const String &adjustment, const char *what) {
+	auto print_contrasts = [&rt, format_p, format_df](const Model &model, const stats::EMMResult &emm,
+	                                                  const String &adjustment, const char *what) {
 		auto contrasts = stats::pairwise_contrasts(emm, model, adjustment);
 		rt.printf("Pairwise contrasts%s (p-value adjustment: %s):\n\n", what, adjustment.data());
-		rt.printf("%-24s %12s %10s %10s %12s\n", "Contrast", "estimate", "SE", "z/t", "p.value");
+		// t against the df of each row, or z against the standard normal.
+		const char *stat = std::isinf(contrasts.df) ? "z.ratio" : "t.ratio";
+		rt.printf("%-24s %12s %10s %8s %10s %12s\n", "Contrast", "estimate", "SE", "df", stat, "p.value");
 		for (intptr_t i = 0; i < contrasts.label.size(); i++) {
-			rt.printf("%-24s %12.4f %10.4f %10.4f %12s\n",
-			          contrasts.label[i].data(), contrasts.estimate[i], contrasts.se[i],
+			double df = (i < contrasts.dfs.size()) ? contrasts.dfs[i] : contrasts.df;
+			rt.printf("%-24s %12.4f %10.4f %8s %10.4f %12s\n",
+			          contrasts.label[i].data(), contrasts.estimate[i], contrasts.se[i], format_df(df).c_str(),
 			          contrasts.stat[i], format_p(contrasts.p_value[i]).c_str());
 		}
 		rt.printf("\n");
@@ -2492,6 +2531,11 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_field<Model>("se", [](const Model &m) { return to_numarray(m.se); });
 	rt.add_field<Model>("stat", [](const Model &m) { return to_numarray(m.stat); });
 	rt.add_field<Model>("p", [](const Model &m) { return to_numarray(m.p); });
+	// The df of the reference distribution of each coefficient's test (see
+	// Model::coef_df): Satterthwaite's for Gaussian mixed models, n - p for
+	// linear models, n - edf for Gaussian GAMs, inf for z tests; NaN where it
+	// could not be computed. Empty for Bayesian fits.
+	rt.add_field<Model>("coef_df", [](const Model &m) { return to_numarray(m.coef_df); });
 	// Names: coefficients and (Bayesian) hyperparameters.
 	rt.add_field<Model>("coef_names", [string_list](const Model &m) { return string_list(m.coef_names); });
 	rt.add_field<Model>("hyper_names", [string_list](const Model &m) { return string_list(m.hyper_names); });

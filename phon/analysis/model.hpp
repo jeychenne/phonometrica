@@ -154,6 +154,80 @@ struct Model
 	Array<double> stat;        // test statistics (t-values for Gaussian, z-values for GLM)
 	Array<double> p;           // p-values
 
+	// Degrees of freedom of the reference distribution of each coefficient's
+	// test (frequentist fits; empty for Bayesian fits):
+	//   - linear models: the residual df n − p (t test);
+	//   - Gaussian GAMs: n − edf for the parametric terms (t test), NaN for
+	//     the basis coefficients of smooths (not tested one by one);
+	//   - Gaussian mixed models: Satterthwaite's df (t test), as lmerTest;
+	//     NaN where it could not be computed (the p-value is then NaN too);
+	//   - every other model: +∞, the Wald test against the standard normal.
+	Array<double> coef_df;
+
+	// Satterthwaite's approximation for Gaussian mixed models (Kuznetsova,
+	// Brockhoff & Christensen 2017, the method of lmerTest). With ϑ the k
+	// variance parameters, C(ϑ) = Cov(β̂) as a function of them and A the
+	// asymptotic covariance of ϑ̂, the df of a contrast l is
+	//     2 (lᵀCl)² / (gᵀAg),   g_k = lᵀ (∂C/∂ϑ_k) l.
+	// satt_jacobian is p² × k (column k: ∂C/∂ϑ_k, a symmetric p × p matrix),
+	// satt_varpar is A (k × k). Empty when not available (other models, or models saved
+	// before they were recorded).
+	Array<double> satt_jacobian;
+	Array<double> satt_varpar;
+
+	bool has_satterthwaite() const
+	{
+		return satt_varpar.ndim() == 2 && satt_jacobian.ndim() == 2 && satt_jacobian.ncol() == satt_varpar.nrow()
+		       && satt_jacobian.nrow() == nfixed * nfixed && satt_varpar.nrow() > 0;
+	}
+
+	// Satterthwaite's df of the contrast lᵀβ (length nfixed); NaN when the
+	// model has no Satterthwaite information or the df cannot be computed.
+	double satterthwaite_df(const double *l) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		if (!has_satterthwaite() || vcov.empty()) return nan;
+		const intptr_t p = nfixed, k = satt_varpar.nrow();
+		auto qform = [&](const double *M) {
+			double s = 0.0;
+			for (intptr_t a = 0; a < p; a++)
+				for (intptr_t b = 0; b < p; b++) s += l[a] * M[a * p + b] * l[b];
+			return s;
+		};
+		const double var_con = qform(vcov.data());
+		std::vector<double> g((size_t) k);
+		for (intptr_t r = 0; r < k; r++) g[(size_t) r] = qform(satt_jacobian.data() + r * p * p);
+		double denom = 0.0;
+		for (intptr_t a = 0; a < k; a++)
+			for (intptr_t b = 0; b < k; b++) denom += g[(size_t) a] * satt_varpar.data()[a * k + b] * g[(size_t) b];
+		const double df = 2.0 * var_con * var_con / denom;
+		return (std::isfinite(var_con) && var_con > 0 && denom > 0 && std::isfinite(df)) ? df : nan;
+	}
+
+	// The df of the reference distribution of a contrast lᵀβ, by the rule of
+	// coef_df: Satterthwaite's for Gaussian mixed models, the residual df of
+	// a linear model, +∞ (standard normal) otherwise; NaN when it cannot be
+	// computed. `l` has length nfixed.
+	double contrast_df(const double *l) const
+	{
+		if (is_bayesian()) return std::numeric_limits<double>::infinity();
+		if (is_gaussian() && has_random_effects())
+		{
+			// A model saved before the df were recorded was tested against the
+			// standard normal: keep that reference for it.
+			if (!has_satterthwaite() && coef_df.empty()) return std::numeric_limits<double>::infinity();
+			return satterthwaite_df(l);
+		}
+		if (is_gaussian() && smooth_terms.empty() && !has_random_effects()) return (double) df_residual;
+		if (is_gaussian() && !smooth_terms.empty() && coef_df.size() > 0)
+		{
+			// Gaussian GAM: n − edf, the same for every parametric coefficient.
+			for (intptr_t j = 0; j < coef_df.size(); j++)
+				if (std::isfinite(coef_df[j])) return coef_df[j];
+		}
+		return std::numeric_limits<double>::infinity();
+	}
+
 	// ---- Bayesian posterior (populated only when estimation == Bayesian) ----
 	// For fixed effects: posterior summaries from the (mixture-of-)Gaussian(s) approximation.
 	Array<double> posterior_mean;   // posterior mean for each fixed-effect coefficient
@@ -173,7 +247,11 @@ struct Model
 
 	// ---- Variance-covariance matrix of fixed-effect coefficients ----
 	// nfixed × nfixed matrix (2D Array). For OLS: σ²(X'X)⁻¹; for GLMs: (X'WX)⁻¹;
-	// for mixed models: conditional Var(β̂ | θ̂) from the Henderson inverse.
+	// for Gaussian mixed models: Var(β̂ | θ̂) of the GLS estimate (lme4's and
+	// lmerTest's); for the other mixed models: the β block of the inverse
+	// Hessian of the Laplace log-likelihood in all the parameters (glmmTMB's),
+	// or, when that Hessian is not positive definite, Var(β̂ | θ̂) from the
+	// Henderson inverse, with a warning (audit A3b-F2).
 	// Populated by the fitting routines; empty if the model was loaded from file
 	// without vcov or constructed directly.
 	Array<double> vcov;
@@ -302,10 +380,10 @@ struct Model
 	// The optimizer can still report "converged" in these cases because
 	// the prior-regularized objective has a well-defined mode; the flag
 	// is the principled warning that the mode is not information-rich.
-	// When false, standard errors fall back to the Henderson conditional
-	// vcov (still a useful lower bound) and should be interpreted with
-	// caution.  Empty `fit_warning` is invariant when `well_identified`
-	// is true.
+	// It is also false for a boundary (singular) fit, and for a non-Gaussian
+	// mixed model whose joint Hessian was not positive definite, whose
+	// standard errors then fall back to the Henderson conditional vcov (a
+	// lower bound), with a warning.
 	bool well_identified = true;
 	String fit_warning;        // human-readable explanation when well_identified is false
 
@@ -326,9 +404,11 @@ struct Model
 	// the resulting H_uu is not numerically PD. Recorded for
 	// reproducibility — different methods yield different reported
 	// log-likelihoods (typically within ~10–20 units on real data).
-	// Set for Student-t models and for beta models with random effects
-	// (beta: "exact" is the observed information φ²m²[ψ′(a)+ψ′(b)] −
-	// φ(y*−μ*)m(1−2μ), "fisher_info" its expectation); empty for the other
+	// Set for Student-t models and for beta and negative binomial models
+	// with random effects (beta: "exact" is the observed information
+	// φ²m²[ψ′(a)+ψ′(b)] − φ(y*−μ*)m(1−2μ), "fisher_info" its expectation;
+	// negative binomial: θμ(y+θ)/(μ+θ)², always "exact" since it is
+	// positive, against θμ/(μ+θ), audit A3b-F3); empty for the other
 	// families, whose log-determinant has a single weight form.
 	String laplace_method;
 
@@ -559,15 +639,17 @@ struct Model
 	// Number of estimated parameters (for AIC/BIC).
 	// Fixed-effects parameters + dispersion (if Gaussian, NB, or Beta) + variance components.
 	//
-	// Under REML, the fixed-effects parameters are "integrated out" of the restricted
-	// likelihood, so they should not be counted. lme4 follows this convention: AIC/BIC
-	// from a REML fit count only the variance components and the residual scale. We do
-	// the same. (REML AIC/BIC are still inappropriate for comparing models with
-	// different fixed-effects designs — see anova_compare for the enforcement.)
+	// The fixed effects are counted under REML too: this is lme4's convention
+	// (the `df` of logLik() of a REML fit is p + the covariance parameters + 1,
+	// and AIC and BIC use it), so that AIC − deviance = 2 × nparams() for every
+	// fit (audit A3a-F5). REML criteria are comparable only between models with
+	// the same fixed effects, where the count of p cancels anyway; see
+	// anova_compare. GAMs keep their former count (none under REML): their AIC
+	// is computed from the effective degrees of freedom, not from nparams().
 	intptr_t nparams() const
 	{
 		intptr_t k = 0;
-		if (method == Method::ML) k += nfixed;  // fixed effects only counted under ML
+		if (method == Method::ML || smooth_terms.empty()) k += nfixed;
 		if (is_gaussian()) k += 1; // residual variance
 		if (is_negbin()) k += 1;   // overdispersion θ
 		if (is_beta()) k += 1;     // precision φ

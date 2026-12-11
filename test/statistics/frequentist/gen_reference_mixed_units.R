@@ -36,10 +36,11 @@
 #              x on unit scale and as 120 + 30 x. Reference: glmmTMB on
 #              the unit scale, carried over to x = 120 + 30 z. Three
 #              logistic datasets (the family where the fits collapsed),
-#              one of each other family. For the negative binomial the
-#              reference is lme4::glmer.nb: Phonometrica's Laplace log-
-#              determinant uses the expected weights, as glmer.nb does
-#              and glmmTMB does not (audit A3b-F3).
+#              one of each other family. glmmTMB is the reference for the
+#              negative binomial too (nbinom2): since audit A3b-F3,
+#              Phonometrica's Laplace log-determinant uses the observed
+#              weights, as glmmTMB does (glmer.nb, the earlier reference,
+#              uses the expected ones).
 # `singular` records whether lme4 says the fit is on the boundary
 # (isSingular): the ML fit of the crossed design is (a correlation
 # matrix of rank 2), and the test expects the boundary warning there.
@@ -181,13 +182,6 @@ for (nm in names(cases)) {
     write_tsv(data.frame(y = dd$y, x = c0 + s0 * dd$z, speaker = dd$speaker), sprintf("%s_raw.tsv", nm))
     b <- unname(fixef(f)$cond); V <- as.matrix(vcov(f)$cond); D <- VarCorr(f)$cond$speaker
     attr(D, "stddev") <- NULL; attr(D, "correlation") <- NULL; D <- as.matrix(D)
-    if (fam == "negbin") {
-        # Like-for-like reference: glmer.nb (expected weights in the
-        # Laplace log-determinant, as Phonometrica; audit A3b-F3).
-        f <- suppressMessages(glmer.nb(y ~ z + (1 + z | speaker), dd,
-                                        control = glmerControl(optimizer = "bobyqa", optCtrl = list(rhoend = 1e-10, maxfun = 1e5))))
-        b <- unname(fixef(f)); V <- as.matrix(vcov(f)); D <- cov_list_lmer(f)$speaker
-    }
     Dr <- T2 %*% D %*% t(T2); Vr <- T2 %*% V %*% t(T2)
     base <- list(family = fam, method = "ML", formula = "y ~ x + (1 + x | speaker)", seed = seed, singular = FALSE)
     models[[paste0(nm, "_unit")]] <- c(base, list(file = sprintf("mixed_units/%s_unit.tsv", nm),

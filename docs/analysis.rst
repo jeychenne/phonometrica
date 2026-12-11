@@ -657,8 +657,10 @@ right of the tab's bar:
   - **Fixed effects**: a table with readable term names (``vowel  i vs a`` rather than ``vowel[i]``, with the
     reference levels given once in the caption), the estimate, its 95% interval, an **effect plot** that shows each
     estimate and its interval on a common axis (the vertical line is zero, i.e. no effect), the standard error, the
-    test statistic, and the *p*-value as a colored chip (highlighted when *p* < .05). Non-significant effects are shown
-    in gray. Hover over a value for more detail.
+    test statistic (*t* or *z*, see `Tests of the fixed effects`_), for Gaussian mixed models the degrees of freedom of
+    the *t* test, and the *p*-value as a colored chip (highlighted when *p* < .05). The intervals use the same
+    reference as the test: the *t* quantile with the coefficient's degrees of freedom, or ±1.96 standard errors for a
+    *z* test. Non-significant effects are shown in gray. Hover over a value for more detail.
   - **Smooth terms**, **random effects** (for random intercepts, the share of the variance due to each grouping
     factor and to the residual), and, for Bayesian models, **hyperparameters** and **priors**.
   - A warning banner with the warnings of the fit, whenever there are any: non-convergence (with its reason), a
@@ -667,8 +669,10 @@ right of the tab's bar:
 
 - **R-style text**: the classic plain-text summary, similar to R's ``summary()``:
 
-  - **Coefficient table**: estimated coefficients, standard errors, test statistics (*t*-values
-    for Gaussian models, *z*-values for GLMs), and *p*-values with significance codes.
+  - **Coefficient table**: estimated coefficients, standard errors, test statistics, and *p*-values with
+    significance codes. The headings name the reference distribution: ``t value`` and ``Pr(>|t|)`` with a ``df``
+    column for Gaussian mixed models, ``z value`` and ``Pr(>|z|)`` for the other mixed models (see `Tests of the
+    fixed effects`_). For models without random effects, *t*-values for Gaussian models and *z*-values for GLMs.
   - **Goodness of fit**: AIC, BIC, and log-likelihood.
   - **Gaussian models**: residual standard error, R², and adjusted R².
   - **Smooth terms** (GAM): a separate table showing effective degrees of freedom (EDF),
@@ -788,7 +792,9 @@ The **Pairwise contrasts** card shows all pairwise differences between levels, w
 - a bar showing the difference and its (unadjusted) interval on a common axis; the vertical line is zero, i.e. no
   difference.
 - **SE**: the standard error of the contrast, accounting for the covariance between EMMs.
-- **t** or **z**: the Wald test statistic (t for Gaussian fixed-effects models, z for GLMs and mixed models).
+- **t** or **z**: the Wald test statistic: *t* for Gaussian models, with the residual degrees of freedom for a model
+  without random effects and Satterthwaite's degrees of freedom of each contrast for a mixed model (as ``emmeans``
+  with ``lmer.df = "satterthwaite"``); *z* for GLMs and the other mixed models.
 - **p**: the *p*-value after adjustment for multiple comparisons.
 
 Significant contrasts (*p* < .05) are shown in bold, with a filled mark and their *p*-value highlighted. The text
@@ -808,7 +814,10 @@ and covariance matrix :math:`\mathbf{V}`, the EMM for each level is a linear fun
 
    \mathrm{SE} = \sqrt{\mathrm{diag}(\mathbf{L}\,\mathbf{V}\,\mathbf{L}^{\top})},
 
-and confidence intervals use the appropriate :math:`t` or :math:`z` quantiles.
+and confidence intervals use the appropriate :math:`t` or :math:`z` quantiles: for a Gaussian mixed model, the
+:math:`t` quantile with Satterthwaite's degrees of freedom of that row's linear function
+:math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (see `Tests of the fixed effects`_), so that each EMM, contrast and trend
+has its own degrees of freedom; for a linear model, the residual degrees of freedom; :math:`z` otherwise.
 
 For generalized linear models, response-scale standard errors are computed via the
 delta method, and confidence intervals use endpoint back-transformation through the
@@ -818,9 +827,68 @@ inverse link function.
 
    EMMs for mixed-effects models use the fixed-effects coefficients only. Random effects
    integrate out to zero at the population level and do not contribute to the EMMs.
-   The covariance matrix is the conditional variance
-   :math:`\mathrm{Var}(\hat{\boldsymbol{\beta}} \mid \hat{\boldsymbol{\theta}})` from the
-   Henderson system, which is the same quantity reported by lme4 and glmmTMB in R.
+   The covariance matrix is that of the model's coefficients (see `Tests of the fixed effects`_):
+   for a Gaussian mixed model, the covariance of the GLS estimate given the variance parameters
+   (lme4's and lmerTest's); for the other mixed models, the :math:`\boldsymbol{\beta}` block of the
+   inverse Hessian of the Laplace log-likelihood in all the parameters (glmmTMB's).
+
+
+Tests of the fixed effects
+--------------------------
+
+Each fixed-effect coefficient is tested with a Wald statistic, its estimate divided by its standard error. What that
+statistic is compared with depends on the model:
+
+- **Linear models** (Gaussian, no random effects): a :math:`t` distribution with :math:`n - p` degrees of freedom,
+  as R's ``lm``.
+- **Gaussian mixed models**: a :math:`t` distribution with **Satterthwaite's degrees of freedom**, one per
+  coefficient, computed as lmerTest does (Kuznetsova, Brockhoff & Christensen 2017). For a linear function
+  :math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (a coefficient, a marginal mean, a contrast, a trend),
+
+  .. math::
+
+     \mathrm{df} = \frac{2\,(\mathbf{l}^{\top}\mathbf{C}\,\mathbf{l})^2}{\mathbf{g}^{\top}\mathbf{A}\,\mathbf{g}},
+     \qquad g_k = \mathbf{l}^{\top}\,\frac{\partial \mathbf{C}}{\partial \vartheta_k}\,\mathbf{l},
+
+  where :math:`\mathbf{C}(\boldsymbol{\vartheta})` is the covariance of :math:`\hat{\boldsymbol{\beta}}` as a
+  function of the variance parameters :math:`\boldsymbol{\vartheta}` (the relative Cholesky factors of the
+  random-effects covariance matrices and the residual SD) and :math:`\mathbf{A}` is the asymptotic covariance of
+  :math:`\hat{\boldsymbol{\vartheta}}`, twice the inverse of the Hessian of the deviance (of the REML criterion for a
+  REML fit). The derivatives are taken by finite differences with Richardson extrapolation, on the columns the fit
+  works on (centred and scaled), so that the result is the same whatever the units of the predictors; they agree with
+  lmerTest's to about five significant digits. With few speakers or items the reference matters: with 12 speakers
+  and a predictor that varies between them, a *z* test of a true null hypothesis rejects it in 7 to 10 % of datasets
+  at the 5 % level, Satterthwaite's *t* test in 5 %.
+
+  **Boundary (singular) fits.** At a variance of zero or a correlation of ±1, lmerTest's coordinates (the entries
+  of the Cholesky factor) make the deviance an even function of the entry that is zero, which then drops out of the
+  computation; Phonometrica puts its estimate exactly on the boundary for the computation and does the same, so that
+  its degrees of freedom are lmerTest's there too. When the Hessian in :math:`\boldsymbol{\vartheta}` has
+  eigenvalues that are not clearly positive (below :math:`10^{-8}`), lmerTest inverts it through its positive
+  eigenvalues alone and warns; Phonometrica does the same and puts the warning in the model's ``warning``: the
+  uncertainty of the variance parameters along those directions is then ignored, and the degrees of freedom may be
+  too large. When the degrees of freedom cannot be computed at all, the *p*-value is not given (NaN), and the
+  warning says so.
+- **Every other model** (GLMs, and the binomial, Poisson, negative binomial, beta and Student *t* mixed models): the
+  standard normal distribution (a Wald *z* test), as glmmTMB and ``glmer``. Degrees of freedom for these models
+  are not defined in the same way; with few groups, the *z* test is somewhat anti-conservative.
+
+The degrees of freedom of each coefficient are in the model's ``coef_df`` (scripting): the values above, and
+:math:`+\infty` for a *z* test.
+
+**Standard errors of non-Gaussian mixed models.** The covariance of the fixed effects is the
+:math:`\boldsymbol{\beta}` block of the inverse of the Hessian of the Laplace log-likelihood in all the parameters
+(fixed effects, variance parameters and the family's dispersion parameters), which is what glmmTMB reports and
+``glmer`` by default. It takes into account the uncertainty of the variance parameters, which in a GLMM are
+correlated with the fixed effects: the covariance given the variance parameters (``glmer``'s
+``use.hessian = FALSE``) is up to 15 % smaller for a random-intercept logistic model with few observations per
+speaker. At a boundary fit (a variance of zero or a correlation of ±1), the parameters on the boundary are held
+where they are, and the covariance is that of the other parameters: it agrees with glmmTMB's and with the inverse
+Hessian of ``glmer``'s deviance with the boundary entry held at zero (``glmer``'s own ``vcov()`` is then its
+conditional covariance, which is smaller), and it is the same whatever the units of the predictors. If that Hessian is not positive definite, the covariance given the variance parameters is used
+instead, which is too small; the model is then marked as not well identified and its ``warning`` says so. For
+Gaussian mixed models the covariance of the GLS estimate given the variance parameters is the one lme4 and lmerTest
+report.
 
 
 Model comparison
@@ -870,21 +938,21 @@ computed (Df = 0). The table shows ``--`` for these pairs.
 
 .. note::
 
-   **REML restrictions.** Comparing models with **Compare** enforces two hard rules when
-   REML fits are involved:
+   **REML fits** (REML is the default for Gaussian mixed models). The REML criteria of two
+   models are comparable only when the models have the same **fixed effects**: with
+   different fixed effects they are likelihoods of different transformed data, and an ML
+   log-likelihood is on another scale again. So:
 
-   - Models fitted with different methods (one ML, one REML) cannot be compared at all —
-     their log-likelihoods are not on the same scale. Refit with a consistent method.
-   - REML-fitted models can only be compared to each other when they share the same
-     **fixed-effects** design. Different fixed-effects designs would mean the two REML
-     log-likelihoods are densities of different transformed datasets, which makes the
-     comparison meaningless. To compare fixed-effects structures, refit all candidate
-     models with ML.
-
-   Both restrictions produce a clear error message with the recommended corrective action
-   rather than silently ignoring the issue. Comparing REML models that differ *only* in
-   their random-effects structure (same fixed effects) is allowed and is in fact the
-   canonical use case for REML LRTs.
+   - REML fits whose fixed effects are the same (models that differ in their random effects
+     only) are compared by their REML criteria, and the comparison says so.
+   - When the fixed effects differ, or when REML and ML fits are compared together, every
+     REML fit is **refitted by maximum likelihood** for the comparison, as lme4's
+     ``anova()`` does ("refitting model(s) with ML (instead of REML)"). The table then shows
+     the ML fits, and a note names the models that were refitted; the models themselves are
+     not changed.
+   - A model loaded from a saved analysis does not keep the data it was fitted on, so it
+     cannot be refitted there: the comparison then stops with a message asking to refit it
+     with maximum likelihood.
 
 
 Effects plots
@@ -1572,9 +1640,13 @@ intercepts) and ``s(group, by=x, bs=re)`` terms (random slopes).
    dispersion parameters. In mixed-effects models, the random effects (speaker adjustments,
    item adjustments, etc.) are high-dimensional latent variables that must be integrated out
    of the likelihood. The Laplace approximation finds the most likely configuration of these
-   latent variables and approximates the integral with a Gaussian centered at that peak. For
-   Gaussian models, this approximation is exact; for non-Gaussian families, it is highly
-   accurate in practice.
+   latent variables and approximates the integral with a Gaussian centered at that peak, whose
+   curvature is that of the log-likelihood at the peak (the *observed* information, as in
+   glmmTMB; lme4's ``glmer.nb`` uses the expected one for the negative binomial). For
+   Gaussian models, this approximation is exact; for non-Gaussian families it is accurate when
+   groups have many observations, and less so for binary responses with few observations per
+   group, where the variance components (and with them the fixed effects) are somewhat
+   attenuated — a property of the Laplace approximation shared by ``glmer`` and glmmTMB.
 
    Families with an additional dispersion parameter — negative binomial (θ), beta (φ),
    and Student *t* (σ, ν) — are always fitted through this unified engine, even without
@@ -1672,11 +1744,10 @@ Frequentist estimation method (ML/REML)
 ---------------------------------------
 
 For frequentist Gaussian linear mixed models, Phonometrica offers a choice between
-**maximum likelihood (ML)** and **restricted maximum likelihood (REML)**. ML is the default
-and applies to all model types. REML is an opt-in alternative for Gaussian models with at
-least one random-effects term — for other models without smooth terms (non-Gaussian
-families, fixed-effects-only Gaussian models), REML is silently coerced to ML and a note is
-attached to the model.
+**maximum likelihood (ML)** and **restricted maximum likelihood (REML)**. **REML is the
+default for Gaussian mixed models**, as in lme4 and lmerTest; ML is the method of every other
+model without smooth terms. A request for REML for one of those (non-Gaussian families,
+fixed-effects-only Gaussian models) is coerced to ML, and a note is attached to the model.
 
 GAMs are the exception: for a model with smooth terms, REML selects the smoothing parameters
 instead of GCV/UBRE, whatever the family (see `Smoothing parameters`_).
@@ -1684,10 +1755,11 @@ Negative binomial, beta and Student *t* GAMs always use it. Bayesian GAMs start 
 REML fit and then integrate over the smoothing parameters
 (see `Smooth terms in Bayesian models`_).
 
-To switch a fit to REML, open the **Fitting options** popup (|settings|) next to the
-**Fit** button and select **REML** in the **Method** dropdown. The dropdown is enabled when
-the current family is Gaussian and the formula contains a random-effects term, and for any
-formula with smooth terms, where its choices read **GCV / UBRE** and **REML**. For negative
+To choose the method, open the **Fitting options** popup (|settings|) next to the
+**Fit** button and use the **Method** dropdown. The dropdown is enabled when the current
+family is Gaussian and the formula contains a random-effects term, where it starts on
+**Restricted maximum likelihood**, and for any formula with smooth terms, where its choices
+read **GCV / UBRE** and **REML** and it starts on GCV / UBRE. For negative
 binomial, beta and Student *t* GAMs it shows REML, greyed out, since these always use it. In
 any other configuration it is greyed out with a tooltip explaining why.
 
@@ -1700,23 +1772,28 @@ the variance estimates downward in small samples. REML estimates the variance co
 from a likelihood that has the fixed effects projected out, removing this bias. The
 practical implications:
 
-- **Fixed-effects estimates** :math:`\hat{\beta}` are *identical* under ML and REML. The
-  difference lives entirely in the variance components and, through them, the standard
-  errors of the fixed effects.
-- **Standard errors and confidence intervals for fixed effects** are typically slightly
-  larger under REML, reflecting the corrected variance estimates. This matters most when
-  the number of random-effects groups (e.g. speakers) is small.
-- REML is the **default in lme4** and `glmmTMB <https://CRAN.R-project.org/package=glmmTMB>`_;
-  choosing REML in Phonometrica gives results that match these R packages numerically (to
-  several decimal places on typical datasets).
-- ML is the right choice when **comparing models with different fixed effects** via likelihood
-  ratio tests, AIC, or BIC. REML log-likelihoods from models with different fixed-effects
-  designs are not on the same scale and cannot be compared — Phonometrica enforces this
-  with an error if you try (see `Model comparison`_ below).
+- **Fixed-effects estimates** :math:`\hat{\beta}` are the same under ML and REML in balanced
+  designs (in general they differ slightly, through the variance components). The difference
+  lives mostly in the variance components and, through them, the standard errors of the fixed
+  effects.
+- **Standard errors and confidence intervals for fixed effects** are larger under REML,
+  reflecting the corrected variance estimates. This matters most when the number of
+  random-effects groups (e.g. speakers) is small: with 12 speakers and a predictor that varies
+  between them, the ML variance of the speaker means is too small by a factor of about
+  12/10. This is why REML is the default, and why the Satterthwaite *t* tests (see `Tests of
+  the fixed effects`_) are computed on the REML fit, as lmerTest's are.
+- REML is the **default in lme4** and lmerTest; Phonometrica's REML fits match them
+  numerically.
+- ML is needed to **compare models with different fixed effects** by likelihood ratio tests,
+  AIC or BIC: REML criteria from models with different fixed effects are not on the same
+  scale. **Compare** refits REML fits by ML for such comparisons, as lme4's ``anova()``
+  does (see `Model comparison`_ below).
 
-A practical workflow: fit candidate models with ML to compare fixed-effects structures
-(via AIC/BIC or LRT), then refit the final model with REML for the variance-component
-estimates and the fixed-effects standard errors you report.
+**AIC and BIC of a REML fit** are computed from the REML criterion, with the fixed effects
+counted among the parameters (lme4's convention: the number of parameters is that of the
+fixed effects, plus the covariance parameters, plus the residual SD, under ML and REML
+alike). They are comparable only between REML fits with the same fixed effects; to compare
+fixed effects by AIC or BIC, use ML fits (or let **Compare** refit them).
 
 Output and reproducibility
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1724,15 +1801,15 @@ Output and reproducibility
 REML fits are identified on the **Estimation** line of the model summary ("restricted maximum
 likelihood", or "smoothing parameters by REML" for GAMs), and the choice is
 saved with the model. The **Refit** button on the model panel preserves the original
-method, so a REML model stays REML after a refit.
+method, so a REML model stays REML after a refit, and an ML model stays ML.
 
 In scripting, the method is selected via the ``fit_method`` option in the third argument
 of ``fit()``:
 
 .. code:: phon
 
-   var m_ml = fit("f1 ~ gender + (1|speaker)", ds)
-   var m_reml = fit("f1 ~ gender + (1|speaker)", ds, { "fit_method": "REML" })
+   var m_reml = fit("f1 ~ gender + (1|speaker)", ds)                      # REML, the default
+   var m_ml = fit("f1 ~ gender + (1|speaker)", ds, { "fit_method": "ML" })
 
 The option key is ``fit_method`` rather than the more natural ``method`` because the
 latter is a reserved keyword in the scripting engine. See the scripting API documentation
@@ -1791,9 +1868,15 @@ any, with smooth terms         none, ``bs=re``   ``mgcv::gam()``
 ``glmmTMB`` is used for the negative binomial, beta and Student-t families even without
 random effects, because Phonometrica fits every family with a dispersion parameter by the
 same method as its mixed models. ``glmmTMB`` is then the like-for-like comparison, whereas
-``MASS::glm.nb`` or ``betareg`` would not be. The scripts need ``glmmTMB`` 1.1.8 or later.
+``MASS::glm.nb`` or ``betareg`` would not be. For negative binomial mixed models it is also
+the like-for-like comparison of the criterion itself: both use the observed curvature of the
+log-likelihood in the Laplace approximation, whereas ``lme4::glmer.nb`` uses the expected one
+(its estimates differ noticeably when there are few observations per group and θ is small). The scripts need ``glmmTMB`` 1.1.8 or later.
 Mixed models are always fitted with the method Phonometrica used (ML or REML), whatever R's
-default.
+default. For a Gaussian mixed model the script also fits the model with ``lmerTest::lmer()``
+(if lmerTest is installed), prints its coefficient table, whose *t* tests use Satterthwaite's
+degrees of freedom as Phonometrica's do, and compares those degrees of freedom with
+Phonometrica's (``df`` in the comparison table): glmmTMB's own summary uses *z* tests.
 
 Models with smooth terms (GAMs) are fitted with ``mgcv::gam()`` (``mgcv`` 1.9 or later, which
 comes with R), with the families ``gaussian()``, ``poisson()``, ``binomial()``, ``nb()``,
@@ -1871,8 +1954,9 @@ nothing about the conclusions.
   digits.
 * Mixed models, and the negative binomial, beta and Student-t families, are fitted by
   numerical optimization in both programs, so small differences are normal. Coefficients
-  and standard errors should agree to several significant digits. Log-likelihoods for
-  non-Gaussian mixed models may differ in the second decimal. Random-effect standard
+  and standard errors should agree to three or four significant digits (the standard errors
+  of non-Gaussian mixed models come from a finite-difference Hessian in both programs).
+  Log-likelihoods for non-Gaussian mixed models agree to about :math:`10^{-4}`. Random-effect standard
   deviations are the most sensitive quantity.
 * For a GAM, the comparison covers the parametric coefficients and their standard errors,
   the effective degrees of freedom (EDF) and log10(smoothing parameter) of each smooth (one

@@ -87,19 +87,19 @@ start_section("EXPORT TO R")
 # ── Gaussian ─────────────────────────────────────────────────────────
 var gf1 = load(data_path("gaussian_f1.csv"))
 export_case("gaussian_lm", fit("f1 ~ vowel * gender", gf1), gf1, {})
-export_case("gaussian_mixed", fit("f1 ~ vowel * gender + (1 | speaker) + (1 | word)", gf1), gf1, {})
+export_case("gaussian_mixed", fit("f1 ~ vowel * gender + (1 | speaker) + (1 | word)", gf1, {"fit_method": "ML"}), gf1, {})
 
 # Random slopes, ML and REML. gaussian_f1.csv is simulated without by-speaker
 # vowel slopes, so (1 + vowel | speaker) sits on the boundary there and R does
 # not converge; sleepstudy has well-identified slopes. Subject holds
 # numeric-looking codes (308, 309, ...) that must be read as strings.
 var sleep = load(data_path("sleepstudy.tsv"))
-export_case("gaussian_slopes", fit("Reaction ~ Days + (1 + Days | Subject)", sleep), sleep, {})
+export_case("gaussian_slopes", fit("Reaction ~ Days + (1 + Days | Subject)", sleep, {"fit_method": "ML"}), sleep, {})
 export_case("gaussian_reml", fit("Reaction ~ Days + (1 + Days | Subject)", sleep, {"fit_method": "REML"}), sleep, {})
 
 # Nested groups via slash sugar -> (1|school) + (1|classroom:school).
 var nested = load(data_path("nested_synthetic.csv"))
-export_case("gaussian_nested", fit("y ~ program + (1 | school/classroom)", nested), nested, {})
+export_case("gaussian_nested", fit("y ~ program + (1 | school/classroom)", nested, {"fit_method": "ML"}), nested, {})
 
 # ── Binomial ─────────────────────────────────────────────────────────
 var schwa = load(data_path("binomial_schwa.csv"))
@@ -155,7 +155,7 @@ var odd = load(data_path("gaussian_f1.csv"))
 add_column(odd, get_column(odd, "f1"), "F1 (Hz)")
 add_column(odd, get_column(odd, "vowel"), "voyelle prononcée")
 var refs_odd = {"voyelle prononcée": "u", "gender": "M"}
-export_case("odd_names_and_reference_levels", fit("'F1 (Hz)' ~ 'voyelle prononcée' * gender + (1 | speaker)", odd, "gaussian", {"reference_levels": refs_odd}), odd, {"reference_levels": refs_odd})
+export_case("odd_names_and_reference_levels", fit("'F1 (Hz)' ~ 'voyelle prononcée' * gender + (1 | speaker)", odd, "gaussian", {"reference_levels": refs_odd, "fit_method": "ML"}), odd, {"reference_levels": refs_odd})
 
 # Random slope on a non-syntactic, categorical variable that appears ONLY as a
 # random slope (so its reference level must come from reference_levels, not
@@ -174,16 +174,16 @@ end
 add_column(sl, phase, "study phase")
 add_column(sl, days, "days since start")
 var refs_sl = {"study phase": "late (5-9)"}
-export_case("odd_slope_numeric", fit("Reaction ~ 'days since start' + (1 + 'days since start' | Subject)", sl), sl, {})
-export_case("odd_slope_categorical", fit("Reaction ~ 'days since start' + (1 + 'study phase' | Subject)", sl, "gaussian", {"reference_levels": refs_sl}), sl, {"reference_levels": refs_sl})
+export_case("odd_slope_numeric", fit("Reaction ~ 'days since start' + (1 + 'days since start' | Subject)", sl, {"fit_method": "ML"}), sl, {})
+export_case("odd_slope_categorical", fit("Reaction ~ 'days since start' + (1 + 'study phase' | Subject)", sl, "gaussian", {"reference_levels": refs_sl, "fit_method": "ML"}), sl, {"reference_levels": refs_sl})
 
 # ── Formulas without an intercept or lower-order terms (A2-F1) ──────
 # Factors are coded by R's margin rule, so these are the models R fits for
 # the same formulas, and the export must reproduce them.
 export_case("no_intercept", fit("f1 ~ 0 + vowel + gender", gf1), gf1, {})
 export_case("cell_means", fit("f1 ~ 0 + vowel:gender", gf1), gf1, {})
-export_case("mixed_no_intercept", fit("f1 ~ 0 + vowel + gender + (1 | speaker)", gf1), gf1, {})
-export_case("slope_per_level", fit("Reaction ~ 'study phase' + 'study phase':Days + (1 | Subject)", sl), sl, {})
+export_case("mixed_no_intercept", fit("f1 ~ 0 + vowel + gender + (1 | speaker)", gf1, {"fit_method": "ML"}), gf1, {})
+export_case("slope_per_level", fit("Reaction ~ 'study phase' + 'study phase':Days + (1 | Subject)", sl, {"fit_method": "ML"}), sl, {})
 export_case("slope_by_level_only", fit("Reaction ~ Days:'study phase'", sl), sl, {})
 export_case("binomial_no_intercept", fit("realized ~ 0 + position + style", schwa, "binomial"), schwa, {})
 export_case("poisson_nested", fit("count ~ task + task:age", disfl, "poisson"), disfl, {})
@@ -277,8 +277,8 @@ for i = 1 to multi.nrow do
 end
 add_column(multi, f2, "f2")
 add_column(multi, ctx, "ctx")
-var ma = fit("f1 ~ vowel + ctx + (1 | speaker)", multi)
-var mb = fit("f2 ~ vowel + ctx + (1 | speaker)", multi)
+var ma = fit("f1 ~ vowel + ctx + (1 | speaker)", multi, {"fit_method": "ML"})
+var mb = fit("f2 ~ vowel + ctx + (1 | speaker)", multi, {"fit_method": "ML"})
 var mc = fit("f1 ~ vowel * gender", multi)
 var md = fit("f1 ~ vowel", multi, "gaussian", Prior())
 # A GAM alongside glmmTMB models: mgcv attaches nlme, which must not get in

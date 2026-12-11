@@ -384,6 +384,7 @@ private:
 	QSpinBox *m_max_iter_spin = nullptr;
 	QComboBox *m_default_est_combo = nullptr;
 	QComboBox *m_method_combo = nullptr;          // ML / REML (Gaussian LMMs only)
+	int m_method_mode = 0;                        // what the method row applies to: 0 nothing, 1 LMM, 2 GAM
 	QLabel *m_method_label = nullptr;             // its form-row label, hidden when N/A
 	// AR(1) residuals panel for Gaussian GAMs (mgcv's bam(rho, AR.start)).
 	QComboBox *m_ar_mode_combo = nullptr;         // none / fixed rho / estimated rho

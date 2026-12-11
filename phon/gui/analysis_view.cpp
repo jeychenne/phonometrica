@@ -642,30 +642,17 @@ void AnalysisView::setupUi()
 	// ML/REML abbreviations, which were judged cryptic for users
 	// unfamiliar with the literature.
 	//
-	// Default: ML is ALWAYS the initial selection. The choice is not
-	// persisted across sessions or even across fits within a single
-	// session — REML must be re-selected for each fit that wants it.
-	// This is intentional: REML is opt-in per-fit because it has
-	// narrow applicability (Gaussian LMMs only, fixed effects must
-	// match across compared models), and a persisted REML preference
-	// would silently apply to fresh LMM fits where ML is the safer
-	// default. Refits of existing models read the method from the
-	// model itself (Analysis::refit), not from this combo, so dropping
-	// persistence doesn't break the refit workflow.
+	// Default (audit A3a-F4): restricted maximum likelihood for Gaussian
+	// LMMs, as lme4 and lmerTest; GCV/UBRE for GAMs, as mgcv. The default
+	// is set whenever the row starts to apply to another kind of model (see
+	// updateMethodVisibility); a choice made by the user stands until then.
+	// It is not persisted across sessions: refits of existing models read
+	// the method from the model itself (Analysis::refit), not from this
+	// combo.
 	m_method_combo = new QComboBox;
 	m_method_combo->addItem(tr("Maximum likelihood"), QStringLiteral("ML"));
 	m_method_combo->addItem(tr("Restricted maximum likelihood"), QStringLiteral("REML"));
-	m_method_combo->setItemData(0, tr("Maximum likelihood (default for Gaussian LMMs)."),
-	                            Qt::ToolTipRole);
-	m_method_combo->setItemData(1, tr("Restricted maximum likelihood: gives unbiased\n"
-	                                   "variance-component estimates and matches lme4's\n"
-	                                   "default. Cannot be used to compare models with\n"
-	                                   "different fixed effects (refit with maximum\n"
-	                                   "likelihood for that)."),
-	                            Qt::ToolTipRole);
-	// Index 0 (ML) is implicitly current after the first addItem; no
-	// explicit setCurrentIndex needed, and no Settings load — see
-	// rationale above.
+	// The tooltips and the default selection are set by updateMethodVisibility.
 	m_method_label = optionLabel(tr("Method"));
 	m_method_label->setToolTip(tr("Estimation method of Gaussian linear mixed models, and smoothing parameter "
 	                              "selection of GAMs"));
@@ -2576,20 +2563,17 @@ void AnalysisView::onFit()
 
 		int max_iter = m_max_iter_spin->value();
 
-		// Build FitOptions from the GUI. Currently only `method` (ML/REML)
-		// is exposed in the UI. The struct is passed only when the user
-		// has selected REML AND the Method row is enabled (i.e. the choice
-		// is applicable — Gaussian LMM, or a GAM). Otherwise pass nullptr so
-		// Analysis::fit() falls through to the legacy path. If REML is
-		// selected but inapplicable, we still pass it through — the engine
-		// records a fit_warning so the user knows REML was requested but
-		// not honoured.
+		// Build FitOptions from the GUI: `method` (ML/REML) and the AR(1)
+		// residuals. The method shown is passed whenever the Method row is
+		// enabled (a Gaussian LMM, or a GAM): ML must be stated, since the
+		// engine's default for Gaussian LMMs is REML. Otherwise nullptr, and
+		// Analysis::fit() uses the engine's defaults.
 		stats::FitOptions fit_opts;
 		const stats::FitOptions *opts_ptr = nullptr;
-		if (m_method_combo && m_method_combo->isEnabled()
-		    && m_method_combo->currentData().toString() == QStringLiteral("REML"))
+		if (m_method_combo && m_method_combo->isEnabled())
 		{
-			fit_opts.method = stats::Method::REML;
+			fit_opts.method = (m_method_combo->currentData().toString() == QStringLiteral("REML"))
+			                  ? stats::Method::REML : stats::Method::ML;
 			opts_ptr = &fit_opts;
 		}
 
@@ -3570,6 +3554,15 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 	text += QStringLiteral("---\nSignif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
 	text += QStringLiteral("Note: a significant test favours the more complex model (named first).\n");
+
+	// ── Notes (models refitted by ML for the comparison) ─────────────
+
+	for (auto &note : result.notes)
+	{
+		text += QStringLiteral("\nNote: ");
+		text += QString::fromUtf8(note.data(), (int)note.size());
+		text += QStringLiteral("\n");
+	}
 
 	// ── Warnings (if any) ────────────────────────────────────────────
 
@@ -6611,6 +6604,8 @@ QString AnalysisView::plotScript(Page page) const
 		else
 		{
 			if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
+			// REML is the default of Gaussian mixed models: an ML fit must say so.
+			else if (m.is_gaussian() && m.has_random_effects()) fit_args << QStringLiteral("fit_method = \"ML\"");
 			const auto &refs = m_analysis->reference_levels();
 			if (!refs.empty())
 			{
@@ -8590,12 +8585,31 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	}
 	else
 	{
-		const char *stat_label = (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value";
+		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's
+		// df, shown in a df column as lmerTest does; the other families against the
+		// standard normal (z). The tables of models without random effects are unchanged.
+		const bool mixed_re = m.has_random_effects();
+		const bool df_col = mixed_re && m.is_gaussian();
+		const char *stat_label = mixed_re ? (m.is_gaussian() ? "t value" : "z value")
+		                                  : ((m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value");
+		const char *p_label = (mixed_re && !m.is_gaussian()) ? "Pr(>|z|)" : "Pr(>|t|)";
+		auto df_text = [&](intptr_t i) -> std::string {
+			const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
+			if (!std::isfinite(df)) return "NA";
+			char b[32];
+			snprintf(b, sizeof(b), "%.2f", df);
+			return b;
+		};
 		text += QStringLiteral("Fixed effects:\n");
-		text += QString::asprintf((hdr_fmt + " %12s %12s %12s %12s\n").c_str(),
-		                           "", "Estimate", "Std.Error", stat_label, "Pr(>|t|)");
+		if (df_col)
+			text += QString::asprintf((hdr_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
+			                           "", "Estimate", "Std.Error", "df", stat_label, p_label);
+		else
+			text += QString::asprintf((hdr_fmt + " %12s %12s %12s %12s\n").c_str(),
+			                           "", "Estimate", "Std.Error", stat_label, p_label);
 
 		std::string row_fmt = name_fmt + " %12.4f %12.4f %12.3f %12s%s\n";
+		std::string row_fmt_df = name_fmt + " %12.4f %12.4f %8s %12.3f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
@@ -8612,8 +8626,12 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 			else if (m.p[i] < 0.05) stars = " *";
 			else if (m.p[i] < 0.1) stars = " .";
 
-			text += QString::asprintf(row_fmt.c_str(),
-			                           name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
+			if (df_col)
+				text += QString::asprintf(row_fmt_df.c_str(),
+				                           name, m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
+			else
+				text += QString::asprintf(row_fmt.c_str(),
+				                           name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
 		}
 
 		text += QStringLiteral("---\n");
@@ -9706,13 +9724,15 @@ void AnalysisView::updateMethodVisibility()
 	{
 		m_method_combo->setItemText(0, tr("Maximum likelihood"));
 		m_method_combo->setItemText(1, tr("Restricted maximum likelihood"));
-		m_method_combo->setItemData(0, tr("Maximum likelihood (default for Gaussian LMMs)."),
+		m_method_combo->setItemData(0, tr("Maximum likelihood: variance components are biased\n"
+		                                   "downwards with few speakers or items. Models compared\n"
+		                                   "with each other are refitted by ML anyway when their\n"
+		                                   "fixed effects differ."),
 		                            Qt::ToolTipRole);
-		m_method_combo->setItemData(1, tr("Restricted maximum likelihood: gives unbiased\n"
-		                                   "variance-component estimates and matches lme4's\n"
-		                                   "default. Cannot be used to compare models with\n"
-		                                   "different fixed effects (refit with maximum\n"
-		                                   "likelihood for that)."),
+		m_method_combo->setItemData(1, tr("Restricted maximum likelihood (default for Gaussian\n"
+		                                   "mixed models, as lme4): unbiased variance components\n"
+		                                   "in balanced designs; fixed effects are tested with\n"
+		                                   "Satterthwaite's degrees of freedom on this fit."),
 		                            Qt::ToolTipRole);
 	}
 
@@ -9726,10 +9746,21 @@ void AnalysisView::updateMethodVisibility()
 		m_method_label->setEnabled(false);
 		m_method_combo->setToolTip(reason);
 		m_method_label->setToolTip(reason);
+		m_method_mode = 3;
 		return;
 	}
 
 	bool applicable = has_smooth || (is_gaussian && has_re);
+	// The default of the kind of model the row now applies to: REML for a
+	// Gaussian LMM, GCV/UBRE for a GAM. A choice of the user's stands while
+	// the row applies to the same kind of model.
+	const int mode = has_smooth ? 2 : (applicable ? 1 : 0);
+	if (mode != m_method_mode)
+	{
+		if (mode == 1) m_method_combo->setCurrentIndex(1);
+		else if (mode == 2) m_method_combo->setCurrentIndex(0);
+		m_method_mode = mode;
+	}
 	m_method_combo->setEnabled(applicable);
 	m_method_label->setEnabled(applicable);
 	if (applicable) {

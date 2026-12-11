@@ -1,0 +1,98 @@
+# =====================================================================
+# test_mixed_reml_default.phon — REML as the default method of Gaussian
+# mixed models; the number of parameters and the information criteria of
+# a REML fit; evaluate() on a REML fit; the comparison of REML fits
+# (reference_mixed_reml_default.json, from
+# gen_reference_mixed_reml_default.R: lme4 on sleepstudy).
+#
+# Regression test for audit findings A3a-F4 (REML default, comparisons
+# made safe by refitting by ML as lme4's anova() does), A3a-F5 (npar of a
+# REML fit 2 and 4 instead of 4 and 6, while AIC counted the fixed
+# effects) and A3a-F6 (evaluate() returned the ML log-likelihood at the
+# REML estimates: -875.998524 instead of -871.814136).
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_mixed_reml_default.json"))
+var d = load(resolve_data_path(REF["file"]))
+var refs = REF["models"]
+
+start_section("REML DEFAULT, PARAMETER COUNT, evaluate() AND COMPARISONS OF REML FITS (A3a-F4, F5, F6)")
+
+# ── Default method: REML for a Gaussian mixed model, ML otherwise ──────
+var m_default = fit("Reaction ~ Days + (1 + Days | Subject)", d)
+if m_default.fit_method == "REML" then
+    record_pass()
+else
+    record_fail("default fit_method of a Gaussian mixed model is " & m_default.fit_method & ", expected REML")
+end
+check("default fit = REML fit: loglik", m_default.loglik, refs["m2_REML"]["loglik"], 0.0, 0.00001)
+if m_default.warning == "" then
+    record_pass()
+else
+    record_fail("default fit: unexpected warning '" & m_default.warning & "'")
+end
+var db = load(resolve_data_path("glmm_vcov/binomial_few.tsv"))
+var m_bin = fit("y ~ x + (1 | s)", db, "binomial")
+if m_bin.fit_method == "ML" and m_bin.warning == "" then
+    record_pass()
+else
+    record_fail("binomial mixed model: fit_method " & m_bin.fit_method & ", warning '" & m_bin.warning & "' (expected ML, no warning)")
+end
+var m_lm = fit("Reaction ~ Days", d)
+if m_lm.fit_method == "ML" and m_lm.warning == "" then
+    record_pass()
+else
+    record_fail("linear model: fit_method " & m_lm.fit_method & ", warning '" & m_lm.warning & "' (expected ML, no warning)")
+end
+
+# ── Every model by REML and by ML: log-likelihood, AIC, BIC, evaluate() ──
+var fitted = {}
+var tags = ["m0_REML", "m0_ML", "m1_REML", "m1_ML", "m2_REML", "m2_ML"]
+for k = 1 to len(tags) do
+    var tag = tags[k]
+    var r = refs[tag]
+    var m = fit(r["formula"], d, {"fit_method": r["method"]})
+    fitted[tag] = m
+    check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.00001)
+    check(tag & " AIC", m.aic, r["aic"], 0.0, 0.00002)
+    check(tag & " BIC", m.bic, r["bic"], 0.0, 0.00002)
+    # A3a-F5: AIC - deviance = 2 npar, with lme4's npar (fixed effects counted).
+    check(tag & " (AIC - deviance) / 2 = lme4's npar", (m.aic - m.deviance) / 2, r["npar"], 0.0, 0.000000001)
+    # A3a-F6: evaluate() at the fitted point gives the model's log-likelihood.
+    var e = evaluate(m)
+    check(tag & " evaluate()['loglik'] = loglik", e["loglik"], m.loglik, 0.0, 0.00000001)
+end
+
+# ── Comparisons ────────────────────────────────────────────────────────
+var comps = ["same_fixed_reml", "different_fixed_reml", "ml_and_reml"]
+for k = 1 to len(comps) do
+    var tag = comps[k]
+    var c = REF["comparisons"][tag]
+    try
+        var t = compare_table(fitted[c["a"]], fitted[c["b"]])
+        var npar = get_column(t, "npar")
+        var ll = get_column(t, "logLik")
+        var aic = get_column(t, "AIC")
+        var bic = get_column(t, "BIC")
+        for j = 1 to 2 do
+            check_int(tag & " npar " & j, npar[j], c["npar"][j])
+            check(tag & " logLik " & j, ll[j], c["loglik"][j], 0.0, 0.00002)
+            check(tag & " AIC " & j, aic[j], c["aic"][j], 0.0, 0.00004)
+            check(tag & " BIC " & j, bic[j], c["bic"][j], 0.0, 0.00004)
+        end
+        check(tag & " Chisq", get_column(t, "Chisq")[2], c["chisq"], 0.0, 0.00004)
+        check_int(tag & " df", get_column(t, "df")[2], c["df"])
+        var note = get_column(t, "Note")[1]
+        if c["refit"] == contains(note, "refitted by maximum likelihood") then
+            record_pass()
+        else
+            record_fail(tag & ": note '" & note & "', refit expected: " & c["refit"])
+        end
+    catch e
+        record_fail(tag & ": compare threw: " & e.message)
+    end
+end
+
+end_section()

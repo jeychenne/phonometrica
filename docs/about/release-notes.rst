@@ -143,6 +143,45 @@ Release notes
   marked as not well identified.
 - A mixed model that cannot be fitted at all now says so in terms of the random-effects structure; frequentist fits
   were told about priors, which they do not have.
+- **Gaussian mixed models are fitted by REML by default** (restricted maximum likelihood), as in lme4 and lmerTest;
+  ML was the default. With few speakers or items, ML underestimates the variance components (with 12 speakers and a
+  predictor that varies between them, the variance of the speaker means by about a sixth), which makes the tests of
+  the fixed effects too liberal; REML does not. Variance components, standard errors and log-likelihoods of these
+  models therefore change; the fixed-effect estimates hardly do. To keep ML, choose **Maximum likelihood** in the
+  **Method** option of the fitting options, or pass ``{"fit_method": "ML"}`` to ``fit()``. Models without random
+  effects, non-Gaussian models and GAMs are not affected. Comparing REML fits whose fixed effects differ (or REML
+  and ML fits) is not meaningful: **Compare** and ``compare()`` now refit them by ML for the comparison, as lme4's
+  ``anova()`` does, and say so (they used to refuse); REML fits with the same fixed effects are compared by their
+  REML criteria. A refit keeps the method of the model, and models in saved analyses keep theirs.
+- **The fixed effects of Gaussian mixed models are tested with t tests on Satterthwaite's degrees of freedom**, as
+  lmerTest does (and as phoneticians usually report), instead of against the standard normal distribution. The
+  coefficient table has a ``df`` column, and its headings say which reference is used (``t value``/``Pr(>|t|)``, or
+  ``z value``/``Pr(>|z|)`` for non-Gaussian mixed models, which keep the *z* test of glmmTMB and ``glmer``). With few
+  speakers the *z* test rejected a true null hypothesis far too often: in 9 % of datasets at the 5 % level with 12
+  speakers and a between-speaker predictor (7 % with REML), against 5 % for the *t* test. The intervals of the
+  report, the estimated marginal means, contrasts and trends of these models use the same degrees of freedom (one per
+  row, as ``emmeans`` with ``lmer.df = "satterthwaite"``). Scripts can read them in ``m.coef_df``. *p*-values of
+  Gaussian mixed models are therefore larger than before, sometimes much larger with few speakers or items.
+- **Larger standard errors for non-Gaussian mixed models with random intercepts only** (binomial, Poisson, negative
+  binomial, beta): their covariance was computed given the variance parameters, which ignores the uncertainty of the
+  variance parameters, correlated in these models with the fixed effects; standard errors were up to 15 % too small
+  (logistic models with few observations per speaker). Every non-Gaussian mixed model now has the covariance of
+  glmmTMB and ``glmer`` (from the Hessian of the log-likelihood in all the parameters), as models with random slopes
+  already had; when that Hessian cannot be used, the model says so in its warning instead of falling back silently.
+  Estimates and log-likelihoods do not change.
+- **Negative binomial mixed models** now use the curvature of the log-likelihood itself (the observed information) in
+  the Laplace approximation, as glmmTMB does, instead of its expectation (as ``lme4::glmer.nb``). The two agree when
+  speakers have many observations; with few observations per speaker and strong overdispersion, the estimates were
+  those of another criterion than the documented one (an intercept 0.7 standard errors away from glmmTMB's on 60
+  speakers × 4 observations), and confidence intervals covered the true value too rarely. Estimates and
+  log-likelihoods of these models change, most with few observations per group.
+- The **number of parameters** of a REML fit shown by **Compare** and in the report now counts the fixed effects, as
+  lme4 does and as the AIC and BIC always did (it used to leave them out, so that AIC − deviance was not twice the
+  number of parameters shown). ``evaluate()`` on a REML fit now returns the REML criterion, as ``m.loglik`` (it
+  returned the ML log-likelihood at the REML estimates).
+- The **export to R** fits Gaussian mixed models with lmerTest as well, prints its *t* tests and compares their
+  degrees of freedom with Phonometrica's; negative binomial mixed models are compared with glmmTMB as before, which
+  is now the same criterion.
 - **Results change for formulas without an intercept or without their lower-order terms**, such as ``y ~ 0 + vowel``,
   ``y ~ vowel:gender``, ``y ~ vowel + vowel:duration``, ``y ~ duration:vowel`` or ``y ~ vowel + vowel:context``. A factor
   used to be coded by treatment contrasts (one column per level except the reference level) whatever the rest of the

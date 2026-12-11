@@ -12,7 +12,7 @@
 #
 # Checks, for every fit:
 #   * log-likelihood against the reference (lme4 with tight tolerances:
-#     1e-5; glmmTMB: 1e-4; glmer.nb for the negative binomial: 1e-3);
+#     1e-5; glmmTMB, the negative binomial included since A3b-F3: 1e-4);
 #   * coefficients within 1% of an SE, SEs and random-effect SDs;
 #   * converged = true; no warning, except the boundary-fit warning
 #     where lme4 finds the fit singular (the crossed design under ML);
@@ -50,8 +50,6 @@ for k = 1 to len(names) do
         var gaussian = r["family"] == "gaussian"
         if gaussian then
             check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.00001)
-        elsif r["family"] == "negbin" then
-            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.001)
         else
             check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
         end
@@ -63,11 +61,6 @@ for k = 1 to len(names) do
         if not gaussian then
             tol_se = 0.01
             tol_sd = 0.01
-        end
-        if r["family"] == "negbin" then
-            # glmer.nb's SEs are conditional on theta; Phonometrica's come
-            # from the joint Hessian (audit A3b-F2, out of scope here).
-            tol_se = 0.05
         end
         for j = 1 to len(r["coef"]) do
             check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.01 * rse[j])

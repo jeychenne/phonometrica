@@ -1,0 +1,111 @@
+# =====================================================================
+# test_glmm_vcov.phon — standard errors of the fixed effects of
+# non-Gaussian mixed models, and the Laplace criterion of negative
+# binomial mixed models (reference_glmm_vcov.json, from
+# gen_reference_glmm_vcov.R: glmmTMB 1.1.13, and lme4's glmer for a
+# boundary fit).
+#
+# Regression test for audit findings A3b-F2 and A3b-F3:
+#   * the covariance of the fixed effects is the beta block of the inverse
+#     Hessian of the Laplace log-likelihood in all the parameters, for
+#     random-intercept models too (it was the conditional covariance given
+#     the variance parameters: SE of x on binomial_few 0.19376 against
+#     glmmTMB's 0.22854), and never falls back silently;
+#   * negative binomial mixed models use the observed weights in the
+#     Laplace log-determinant (nb_ri_theta05: log-likelihood -536.0586,
+#     intercept 0.98157, against -536.6726 and 0.87989).
+#
+# Checks, for every fit:
+#   * log-likelihood (1e-4), coefficients (1 % of an SE), SEs (0.5 %);
+#   * z statistics and p-values from the standard normal (coef_df = inf);
+#   * with x as 120 + 30 x: the same log-likelihood and SEs that transform
+#     exactly (the reference is the unit-scale fit carried over);
+#   * a boundary (singular) logistic fit: the same SEs in both units
+#     (0.1 %; 1.8 % apart before), glmmTMB's (0.5 %) and the constrained
+#     information of glmer's deviance (1 %); glmer's own vcov() there is
+#     the conditional covariance, not a reference;
+#   * no warning on these well-identified fits.
+# =====================================================================
+
+import stat_assert
+
+# A relative tolerance on |expected| itself (check() scales rtol by
+# max(|expected|, 1), which is an absolute tolerance for SEs below 1).
+function check_rel(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+var REF = load_reference(resolve_sibling("reference_glmm_vcov.json"))
+var refs = REF["models"]
+
+var names = ["binomial_few", "binomial_few_raw", "poisson_few", "poisson_few_raw", "negbin_few", "negbin_few_raw", "beta_few", "beta_few_raw", "bin_crossed_small", "bin_crossed_small_raw", "bin_slope", "bin_slope_raw", "pois_slope", "pois_slope_raw", "nb_slope", "nb_slope_raw", "beta_slope", "nb_ri_theta05", "nb_ri_theta05_raw", "nb_crossed", "nb_crossed_slope"]
+
+start_section("GLMM STANDARD ERRORS FROM THE JOINT HESSIAN (A3b-F2) AND NEGATIVE BINOMIAL CRITERION (A3b-F3)")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, r["family"])
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        var b = get_coef(m)
+        var se = m.se
+        var z = m.stat
+        var p = m.p
+        var df = m.coef_df
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.01 * r["se"][j])
+            check_rel(tag & " se " & j, se[j], r["se"][j], 0.005)
+            check_rel(tag & " z " & j, z[j], b[j] / se[j], 0.0000001)
+            check(tag & " p " & j, p[j], r["p"][j], 0.0, 0.001)
+            if df[j] > 1e300 then
+                record_pass()
+            else
+                record_fail(tag & ": coef_df " & j & " is " & df[j] & ", expected inf (z test)")
+            end
+        end
+        if m.warning == "" and m.well_identified then
+            record_pass()
+        else
+            record_fail(tag & ": unexpected warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# The audit's regression values.
+var d05 = load(resolve_data_path(refs["nb_ri_theta05"]["file"]))
+var m05 = fit("y ~ x + (1 | speaker)", d05, "negbin")
+check("nb_ri_theta05: log-likelihood (audit: -536.0586)", m05.loglik, -536.0586, 0.0, 0.0001)
+check("nb_ri_theta05: intercept (audit: 0.98157)", get_coef(m05)[1], 0.98157, 0.0, 0.00005)
+var dbf = load(resolve_data_path(refs["binomial_few"]["file"]))
+var mbf = fit("y ~ x + (1 | s)", dbf, "binomial")
+check_rel("binomial_few: SE of x (audit: 0.2285 +- 0.5 %)", mbf.se[2], 0.2285, 0.005)
+
+# A boundary fit in two units: the same model, the same standard errors.
+var su = REF["singular"]["bin_7201_unit"]
+var sr = REF["singular"]["bin_7201_raw"]
+try
+    var mu = fit(su["formula"], load(resolve_data_path(su["file"])), "binomial")
+    var mr = fit(sr["formula"], load(resolve_data_path(sr["file"])), "binomial")
+    # Before the fix: 0.1604 against 30 x 0.1537 x 30^-1 (4 % apart). The two
+    # fits stop at slightly different points of the boundary (each within
+    # the optimiser's tolerance), hence 1e-3 rather than rounding.
+    check_rel("bin_7201: SE of the slope, unit = 30 x raw", mu.se[2], 30 * mr.se[2], 0.001)
+    for j = 1 to 2 do
+        check_rel("bin_7201_unit: SE " & j & " against glmmTMB", mu.se[j], su["se_glmmtmb"][j], 0.005)
+        check_rel("bin_7201_raw: SE " & j & " against glmmTMB", mr.se[j], sr["se_glmmtmb"][j], 0.005)
+        check_rel("bin_7201_unit: SE " & j & " against the constrained information", mu.se[j], su["se_constrained"][j], 0.01)
+    end
+    if contains(mu.warning, "Boundary (singular) fit") and contains(mr.warning, "Boundary (singular) fit") then
+        record_pass()
+    else
+        record_fail("bin_7201: boundary fit not flagged")
+    end
+catch e
+    record_fail("bin_7201: fit() threw exception: " & e.message)
+end
+
+end_section()

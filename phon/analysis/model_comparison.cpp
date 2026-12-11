@@ -34,6 +34,7 @@
 #include <string>
 #include <boost/math/distributions/chi_squared.hpp>
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/mixed_model.hpp>
 
 namespace phonometrica::stats {
 
@@ -181,6 +182,49 @@ static bool check_same_response(const std::vector<const Model *> &models, std::v
 }
 
 
+// Whether a REML fit can be refitted by ML from the data stored with it: a
+// frequentist Gaussian mixed model fitted in this session (its response,
+// design matrix and random-effects designs are not all saved with an
+// analysis).
+static bool can_refit_ml(const Model &m)
+{
+	if (!m.is_gaussian() || !m.has_random_effects() || !m.is_frequentist()) return false;
+	if (m.y.size() != m.nobs || m.X.ndim() != 2 || m.X.nrow() != m.nobs || m.X.ncol() != m.nfixed) return false;
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+	{
+		const auto &re = m.random_effects[g];
+		if ((intptr_t) re.indices.size() != m.nobs || (intptr_t) re.Z_design.size() != m.nobs * re.nterms
+		    || re.nlevels < 2)
+			return false;
+	}
+	return true;
+}
+
+// The same model fitted by ML (from the data and design stored with the fit).
+static Model refit_ml(const Model &m)
+{
+	std::vector<GroupingInfo> groups;
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+	{
+		const auto &re = m.random_effects[g];
+		GroupingInfo gi;
+		gi.name = re.group_name;
+		gi.levels = re.level_names;
+		gi.indices = re.indices;
+		gi.nlevels = re.nlevels;
+		gi.nterms = re.nterms;
+		gi.term_names = re.term_names;
+		gi.Z_design = re.Z_design;
+		groups.push_back(std::move(gi));
+	}
+	Model r = mixed_model(m.y, m.X, groups, Family::gaussian(), nullptr, nullptr, &m.coef_names, 200, m.offset,
+	                      nullptr, Method::ML);
+	r.formula = m.formula;
+	r.label = m.label;
+	r.coef_names = m.coef_names;
+	return r;
+}
+
 AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels)
 {
@@ -197,45 +241,74 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			            "Use bayesian_compare() for Bayesian models");
 	}
 
-	// REML guards: ML and REML log-likelihoods are not on the same scale,
-	// and REML log-likelihoods between models with different fixed-effects
-	// designs are not comparable either (the "restriction" depends on X,
-	// so each model's REML log-likelihood is the density of a different
-	// transformed dataset). We enforce both with hard errors — issuing a
-	// warning is too easy to overlook, and the corrective action is a
-	// simple refit with method="ML".
+	// Display labels of the models (1-based), for the messages below.
+	std::vector<int> lbl0(models.size());
+	for (size_t i = 0; i < models.size(); i++)
+		lbl0[i] = (labels.size() == models.size()) ? labels[i] + 1 : (int) i + 1;
+
+	// REML fits (audit A3a-F4). ML and REML log-likelihoods are not on the
+	// same scale, and REML criteria of models whose fixed effects differ are
+	// not comparable either (the "restriction" depends on X: each REML
+	// criterion is the likelihood of a different transformed dataset). A set
+	// of REML fits with the same fixed effects is compared by its REML
+	// criteria, which is valid (and is what comparing random-effects
+	// structures by REML means). Otherwise every REML fit is refitted by ML,
+	// as lme4's anova() does by default ("refitting model(s) with ML (instead
+	// of REML)"), and the comparison is made on the ML fits.
+	std::vector<Model> refits;
+	refits.reserve(models.size());
+	std::vector<const Model *> use = models;
 	{
 		int n_ml = 0, n_reml = 0;
 		for (size_t i = 0; i < models.size(); i++) {
 			if (models[i]->method == Method::REML) n_reml++;
 			else n_ml++;
 		}
-		if (n_ml > 0 && n_reml > 0) {
-			throw error("Cannot compare models fitted with different methods (ML and REML). "
-			            "ML and REML log-likelihoods are not on the same scale. "
-			            "Refit all models with the same method (typically ML for fixed-effects comparison).");
-		}
-		if (n_reml > 0)
+		bool refit = n_ml > 0 && n_reml > 0;
+		if (n_reml > 0 && !refit)
 		{
-			// All-REML set: ensure fixed effects are identical across models.
-			// We compare every model to the first; if any fixed-effects design
-			// differs, REML LRT/AIC/BIC are not valid.
+			// All-REML set: are the fixed effects identical across models?
 			auto first_formula = Formula::parse(models[0]->formula);
-			for (size_t i = 1; i < models.size(); i++) {
+			for (size_t i = 1; i < models.size() && !refit; i++) {
 				auto fi = Formula::parse(models[i]->formula);
 				bool same_fixed = (first_formula.intercept == fi.intercept)
 				                  && (first_formula.fixed.size() == fi.fixed.size())
 				                  && fixed_terms_subset(first_formula.fixed, fi.fixed)
 				                  && fixed_terms_subset(fi.fixed, first_formula.fixed);
-				if (!same_fixed) {
-					throw error("Cannot compare REML-fitted models with different fixed-effects designs. "
-					            "REML log-likelihoods depend on the fixed-effects design and are not "
-					            "comparable across models that differ in their fixed effects. "
-					            "Refit all models with method=\"ML\" to compare fixed effects, or restrict "
-					            "the comparison to models with identical fixed effects (differing only in "
-					            "random-effects structure).");
-				}
+				if (!same_fixed) refit = true;
 			}
+		}
+		if (refit)
+		{
+			std::string which;
+			for (size_t i = 0; i < models.size(); i++)
+			{
+				if (models[i]->method != Method::REML) continue;
+				const Model &m = *models[i];
+				if (!can_refit_ml(m))
+				{
+					throw error("Model % was fitted by restricted maximum likelihood (REML), and REML criteria cannot "
+					            "be compared between models whose fixed effects differ, nor with maximum-likelihood "
+					            "fits. It cannot be refitted by ML here because its data are not stored with it (a "
+					            "model loaded from a saved analysis): refit it with fit_method = \"ML\" (in the "
+					            "analysis view: Maximum likelihood) and compare again.", lbl0[i]);
+				}
+				refits.push_back(refit_ml(m));
+				use[i] = &refits.back();
+				if (!which.empty()) which += ", ";
+				which += std::to_string(lbl0[i]);
+			}
+			const bool several = which.find(',') != std::string::npos;
+			result.notes.push_back(String(("Model" + std::string(several ? "s " : " ") + which + (several ? " were" : " was")
+				+ " fitted by restricted maximum likelihood (REML) and " + (several ? "were" : "was")
+				+ " refitted by maximum likelihood (ML) for this comparison, as lme4's anova() does: REML criteria "
+				  "are not comparable between models whose fixed effects differ, nor with ML log-likelihoods. The "
+				  "table shows the ML fits; the models themselves are unchanged.").c_str()));
+		}
+		else if (n_reml > 0)
+		{
+			result.notes.push_back(String("The models were fitted by restricted maximum likelihood (REML) and have the "
+			                              "same fixed effects: they are compared by their REML criteria."));
 		}
 	}
 
@@ -257,21 +330,21 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	std::iota(order.begin(), order.end(), 0);
 	std::sort(order.begin(), order.end(), [&](int a, int b)
 	{
-		if (models[a]->nparams() != models[b]->nparams())
-			return models[a]->nparams() < models[b]->nparams();
-		return models[a]->loglik < models[b]->loglik;
+		if (use[a]->nparams() != use[b]->nparams())
+			return use[a]->nparams() < use[b]->nparams();
+		return use[a]->loglik < use[b]->loglik;
 	});
 
 	// ── Pre-flight checks ────────────────────────────────────────────
 
-	const auto *first = models[order[0]];
+	const auto *first = use[order[0]];
 
-	result.same_response = check_same_response(models, result.warnings);
+	result.same_response = check_same_response(use, result.warnings);
 
 	// Same number of observations?
 	for (size_t i = 1; i < order.size(); i++)
 	{
-		const auto *m = models[order[i]];
+		const auto *m = use[order[i]];
 		if (m->nobs != first->nobs)
 		{
 			result.warnings.push_back(
@@ -284,7 +357,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	// Same family?
 	for (size_t i = 1; i < order.size(); i++)
 	{
-		const auto *m = models[order[i]];
+		const auto *m = use[order[i]];
 		if (m->family != first->family)
 		{
 			result.warnings.push_back(
@@ -301,7 +374,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 
 	for (size_t i = 0; i < order.size(); i++)
 	{
-		const auto *m = models[order[i]];
+		const auto *m = use[order[i]];
 		auto &row = result.rows[i];
 
 		row.original_index = order[i];
@@ -318,8 +391,8 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	{
 		for (size_t j = i + 1; j < order.size(); j++)
 		{
-			const auto *ma = models[order[i]]; // simpler (or same complexity)
-			const auto *mb = models[order[j]]; // more complex (or same complexity)
+			const auto *ma = use[order[i]]; // simpler (or same complexity)
+			const auto *mb = use[order[j]]; // more complex (or same complexity)
 
 			AnovaPair pair;
 			pair.index_a = (int)i;

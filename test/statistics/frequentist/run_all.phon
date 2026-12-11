@@ -85,6 +85,16 @@ import test_formula_parser
 import test_rank_deficiency
 import test_data_checks
 
+# Regression tests of the audit findings A3a-F4, F5, F6 and A3b-F2, F3
+# (inference in mixed models: Satterthwaite t tests and the REML default
+# of Gaussian mixed models, the parameter count and evaluate() of REML
+# fits, comparisons of REML fits, joint-Hessian standard errors of GLMMs,
+# observed weights of negative binomial mixed models), against lmerTest,
+# emmeans, lme4 and glmmTMB.
+import test_mixed_satterthwaite
+import test_mixed_reml_default
+import test_glmm_vcov
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

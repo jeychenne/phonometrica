@@ -989,6 +989,9 @@ std::vector<EstRow> make_estimates(const Plan &plan)
 		auto key = canon_key(plan.fixed[i].r);
 		rows.push_back({"fixed", plan.fixed[i].phon, key, "estimate", m.beta[i]});
 		rows.push_back({"fixed", plan.fixed[i].phon, key, "se", m.se[i]});
+		// Gaussian mixed models: the Satterthwaite df of the t test (lmerTest's in R).
+		if (m.is_gaussian() && m.has_random_effects() && (intptr_t) i < m.coef_df.size())
+			rows.push_back({"fixed", plan.fixed[i].phon, key, "df", m.coef_df[i]});
 	}
 	for (size_t k = 0; k < plan.re_terms.size(); k++)
 	{
@@ -1189,7 +1192,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 
 	std::string r_formula = str(plan.r_formula.to_r_string());
 	const bool compare = opts.include_comparison;
-	std::string beta_e, se_e, sd_e = "numeric(0)", disp_e = "numeric(0)", fit_e, conv_e, tol_e, smooth_e;
+	std::string beta_e, se_e, sd_e = "numeric(0)", disp_e = "numeric(0)", fit_e, conv_e, tol_e, smooth_e, df_e;
 
 	if (plan.student_scaled)
 	{
@@ -1358,6 +1361,24 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		out += "print(summary(" + mod + "))\n";
 		beta_e = "fixef(" + mod + ")$cond";
 		se_e = "sqrt(diag(vcov(" + mod + ")$cond))";
+		if (mixed && m.family == "gaussian")
+		{
+			// Phonometrica's tests of a Gaussian mixed model: t on Satterthwaite's df.
+			const std::string tmod = mod + "_t";
+			out += "# Phonometrica tests the fixed effects of a Gaussian mixed model with t tests on\n";
+			out += "# Satterthwaite's degrees of freedom, as lmerTest does (glmmTMB's summary above uses\n";
+			out += "# z tests). The same model fitted by lme4 with lmerTest gives those tests:\n";
+			out += "if (requireNamespace(\"lmerTest\", quietly = TRUE)) {\n";
+			out += "    " + tmod + " <- lmerTest::lmer(" + r_formula + ", data = " + df + ", REML = " +
+			       (m.method == Method::REML ? "TRUE" : "FALSE") + ")\n";
+			out += "    print(coef(summary(" + tmod + ")))\n";
+			out += "    .df" + idx + " <- coef(summary(" + tmod + "))[, \"df\"]\n";
+			out += "} else {\n";
+			out += "    message(\"Install lmerTest to compare the degrees of freedom of the t tests.\")\n";
+			out += "    .df" + idx + " <- NULL\n";
+			out += "}\n";
+			df_e = ".df" + idx;
+		}
 		if (m.family == "gaussian") disp_e = "c(sigma = sigma(" + mod + "))";
 		else if (m.family == "negbin") disp_e = "c(theta = sigma(" + mod + "))";
 		else if (m.family == "beta") disp_e = "c(phi = sigma(" + mod + "))";
@@ -1394,6 +1415,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 	out += "    disp = " + disp_e + ",\n";
 	out += "    fit = " + fit_e + ",\n";
 	if (!smooth_e.empty()) out += "    smooth = " + smooth_e + ",\n";
+	if (!df_e.empty()) out += "    df = " + df_e + ",\n";
 	out += "    tol = " + tol_e + ", converged = " + conv_e + ",\n";
 	out += "    weak = " + note + ")\n";
 	return out;
@@ -1512,7 +1534,8 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 		out += ".tol_laplace <- c(estimate = 5e-3, se = 5e-3, sd = 5e-2, sigma = 1e-2, theta = 2e-2,\n";
 		out += "                  phi = 1e-2, nu = 2e-2, nobs = 0, loglik = 1e-3, aic = 1e-3, bic = 1e-3)\n";
 		out += ".tol_mixed <- c(estimate = 2e-2, se = 2e-2, sd = 1e-1, sigma = 2e-2, theta = 5e-2,\n";
-		out += "                phi = 2e-2, nu = 5e-2, nobs = 0, loglik = 1e-3, aic = 1e-3, bic = 1e-3)\n";
+		out += "                phi = 2e-2, nu = 5e-2, nobs = 0, loglik = 1e-3, aic = 1e-3, bic = 1e-3,\n";
+		out += "                df = 2e-2)\n";
 		out += "# An estimate also agrees if it differs by at most 2% of its standard error: a\n";
 		out += "# coefficient close to zero can differ by much more than 2% of its value while the\n";
 		out += "# two programs agree on everything that matters for inference.\n";
@@ -1552,7 +1575,7 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 			out += "}\n\n";
 		}
 		out += ".compare <- function(model, label, beta, se, sd, disp, fit, tol, converged, weak = NULL,\n";
-		out += "                     smooth = NULL) {\n";
+		out += "                     smooth = NULL, df = NULL) {\n";
 		out += "    r <- rbind(\n";
 		out += "        data.frame(key = .canon(names(beta)), quantity = \"estimate\", R = unname(beta)),\n";
 		out += "        data.frame(key = .canon(names(se)), quantity = \"se\", R = unname(se)),\n";
@@ -1561,6 +1584,8 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 		out += "        data.frame(key = rep(\"dispersion\", length(disp)), quantity = as.character(names(disp)),\n";
 		out += "                   R = unname(disp)),\n";
 		out += "        data.frame(key = \"fit\", quantity = names(fit), R = unname(fit)))\n";
+		out += "    if (!is.null(df))\n";
+		out += "        r <- rbind(r, data.frame(key = .canon(names(df)), quantity = \"df\", R = unname(df)))\n";
 		out += "    if (!is.null(smooth))\n";
 		out += "        r <- rbind(r, data.frame(key = smooth$key, quantity = \"edf\", R = smooth$edf),\n";
 		out += "                   data.frame(key = smooth$key, quantity = \"log10_sp\", R = smooth$log10_sp))\n";

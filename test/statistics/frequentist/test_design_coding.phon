@@ -41,7 +41,10 @@ var fitted_models = {}
 function check_model(tag as String, r as Object)
     var m = null
     try
-        m = fit(r["formula"], data, r["family"])
+        # The references are ML fits (lme4 with REML = FALSE for the mixed
+        # models): the method is stated, since REML is the default of
+        # Gaussian mixed models (audit A3a-F4).
+        m = fit(r["formula"], data, r["family"], {"fit_method": "ML"})
     catch e
         record_fail(tag & " (" & r["formula"] & "): fit() threw exception: " & e.message)
         return

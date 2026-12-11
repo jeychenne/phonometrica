@@ -3534,6 +3534,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	// t-statistics and p-values for parametric terms only.
 	boost::math::students_t tdist(std::max(1.0, (double)n - edf_total));
+	// The df of each coefficient's test (Model::coef_df): n − edf for the
+	// parametric terms, none for the basis coefficients of the smooths.
+	model.coef_df = Array<double>(p, std::numeric_limits<double>::quiet_NaN());
+	for (intptr_t j = 0; j < n_parametric; j++) model.coef_df[j] = std::max(1.0, (double)n - edf_total);
 	for (intptr_t j = 0; j < n_parametric; j++)
 	{
 		if (model.se[j] > 0)
@@ -4411,6 +4415,10 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	// z-statistics and p-values for parametric terms
 	boost::math::chi_squared chisq_dist(1);
+	// Model::coef_df: +∞ (Wald z) for the parametric terms, none for the
+	// basis coefficients of the smooths.
+	model.coef_df = Array<double>(p, std::numeric_limits<double>::quiet_NaN());
+	for (intptr_t j = 0; j < n_parametric; j++) model.coef_df[j] = std::numeric_limits<double>::infinity();
 	for (intptr_t j = 0; j < n_parametric; j++)
 	{
 		if (model.se[j] > 0)

@@ -129,7 +129,10 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 	if (bayesian) {
 		model = stats::fit(*m_source, formula, family, existing.priors,
 		                    m_reference_levels, std::move(progress), max_iter);
-	} else if (existing.method == stats::Method::REML || existing.has_ar()) {
+	} else if (existing.method == stats::Method::REML || existing.has_ar()
+	           || (existing.has_random_effects() && existing.is_gaussian())) {
+		// A Gaussian mixed model fitted by ML is refitted by ML: the default
+		// of fit() for these models is REML (audit A3a-F4).
 		// AR(1) residuals: refit with the same series specification, and
 		// re-estimate ρ if it was estimated.
 		stats::FitOptions opts;
@@ -761,6 +764,16 @@ void Analysis::write()
 			add_data_node(mn, "Vcov", doubles_to_string(m.vcov));
 		}
 
+		// Degrees of freedom of the coefficient tests, and Satterthwaite's
+		// information for the df of any contrast (Gaussian mixed models).
+		if (!m.coef_df.empty())
+			add_data_node(mn, "CoefDf", doubles_to_string(m.coef_df));
+		if (m.has_satterthwaite())
+		{
+			add_data_node(mn, "SattVarpar", doubles_to_string(m.satt_varpar));
+			add_data_node(mn, "SattJacobian", doubles_to_string(m.satt_jacobian));
+		}
+
 		// Column means of design matrix (for EMMs after reload)
 		if (m.has_col_means())
 		{
@@ -1180,6 +1193,31 @@ void Analysis::load()
 							for (intptr_t k = 0; k < flat.size(); k++) {
 								m.vcov.data()[k] = flat[k];
 							}
+						}
+					}
+					else if (name == "CoefDf")
+					{
+						auto flat = parse_doubles(text);
+						if (m.nfixed > 0 && flat.size() == m.nfixed) m.coef_df = flat;
+					}
+					else if (name == "SattVarpar")
+					{
+						auto flat = parse_doubles(text);
+						intptr_t k = (intptr_t) std::llround(std::sqrt((double) flat.size()));
+						if (k > 0 && k * k == flat.size())
+						{
+							m.satt_varpar = Array<double>(k, k, 0.0);
+							for (intptr_t i = 0; i < flat.size(); i++) m.satt_varpar.data()[i] = flat[i];
+						}
+					}
+					else if (name == "SattJacobian")
+					{
+						auto flat = parse_doubles(text);
+						const intptr_t pp = m.nfixed * m.nfixed;
+						if (pp > 0 && flat.size() > 0 && flat.size() % pp == 0)
+						{
+							m.satt_jacobian = Array<double>(pp, flat.size() / pp, 0.0);
+							for (intptr_t i = 0; i < flat.size(); i++) m.satt_jacobian.data()[i] = flat[i];
 						}
 					}
 					else if (name == "ColMeans")

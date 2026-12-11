@@ -506,6 +506,18 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			boost::math::students_t_distribution<double> dist(double(m.df_residual));
 			crit = boost::math::quantile(dist, 0.975);
 		}
+		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's df, one per
+		// coefficient, and their intervals use that t quantile; the other families with the standard
+		// normal (z).
+		const bool mixed_t = !bayes && m.has_random_effects() && m.is_gaussian();
+		if (!bayes && m.has_random_effects()) t_dist = mixed_t;
+		auto crit_of = [&](intptr_t i) -> double {
+			if (!mixed_t) return crit;
+			const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
+			if (std::isnan(df) || df <= 0) return m.coef_df.empty() ? crit : std::nan("");   // a model saved before: z
+			if (std::isinf(df)) return 1.959963985;
+			return boost::math::quantile(boost::math::students_t_distribution<double>(df), 0.975);
+		};
 		double maxabs = 0;
 		for (intptr_t i = 0; i < nf; i++)
 		{
@@ -521,8 +533,8 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			{
 				est[i] = m.beta[i];
 				err[i] = m.se[i];
-				lo[i] = est[i] - crit * err[i];
-				hi[i] = est[i] + crit * err[i];
+				lo[i] = est[i] - crit_of(i) * err[i];
+				hi[i] = est[i] + crit_of(i) * err[i];
 				sig[i] = i < m.p.size() && m.p[i] < 0.05;
 			}
 			if (std::isfinite(est[i])) maxabs = std::max(maxabs, std::abs(est[i]));
@@ -543,6 +555,9 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		cols.push_back({bayes ? tr("SD") : tr("SE"), 1.0, K::Number, right, bayes ? tr("Posterior standard deviation") : tr("Standard error")});
 		if (!bayes)
 			cols.push_back({t_dist ? QStringLiteral("t") : QStringLiteral("z"), 1.0, K::Number, right, tr("Test statistic")});
+		if (mixed_t)
+			cols.push_back({QStringLiteral("df"), 0.9, K::Number, right,
+			                tr("Degrees of freedom of the t test (Satterthwaite's approximation, as lmerTest)")});
 		cols.push_back({bayes ? QStringLiteral("pd") : QStringLiteral("p"), 1.1, K::Chip, right,
 		                bayes ? tr("Probability of direction: the posterior probability that the effect has the sign of its median. "
 		                           "97.5% corresponds to a two-sided p of .05.")
@@ -603,6 +618,15 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 				st.text = i < m.stat.size() ? num(m.stat[i], 2) : QString();
 				st.tone = sec;
 				row.push_back(st);
+			}
+			if (mixed_t)
+			{
+				TableBlock::Cell dfc;
+				const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
+				dfc.text = std::isfinite(df) ? num(df, 1) : QStringLiteral("–");
+				if (std::isfinite(df)) dfc.tip = QString::number(df, 'g', 6);
+				dfc.tone = sec;
+				row.push_back(dfc);
 			}
 			TableBlock::Cell pc;
 			if (bayes)
@@ -948,6 +972,14 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 	const int n = int(result.rows.size());
 	if (n < 2) return blocks;
 	addComparisonHeading(blocks, models, result.warnings);
+	if (!result.notes.empty())
+	{
+		// How the comparison was made (REML fits refitted by ML for it).
+		QStringList text;
+		for (auto &note : result.notes) text << qs(note);
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("How the models are compared"),
+		                                               text.join(QStringLiteral("\n\n"))));
+	}
 
 	// Per model (original index): criteria.
 	std::vector<double> aic(models.size()), bic(models.size()), ll(models.size());
@@ -1448,16 +1480,17 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 	if (npairs > 0)
 	{
 		const auto &first = groups.front().contrasts;
-		const bool t_dist = std::isfinite(first.df) && first.df > 0;
-		// Unadjusted intervals of the differences, for the plot: estimate ± critical value × SE.
-		double crit = 0;
-		{
-			double alpha = 1 - spec.conf_level;
-			if (t_dist)
-				crit = boost::math::quantile(boost::math::students_t(first.df), 1 - alpha / 2);
-			else
-				crit = boost::math::quantile(boost::math::normal(), 1 - alpha / 2);
-		}
+		const bool t_dist = !std::isinf(first.df);
+		// Unadjusted intervals of the differences, for the plot: estimate ± critical value × SE, the
+		// critical value of each row's reference (t with its df: Satterthwaite's for Gaussian mixed
+		// models; the standard normal for df = ∞).
+		const double alpha = 1 - spec.conf_level;
+		auto crit_of = [&](const stats::ContrastResult &c, intptr_t i) -> double {
+			const double df = i < c.dfs.size() ? c.dfs[i] : c.df;
+			if (std::isnan(df) || df <= 0) return std::nan("");
+			if (std::isfinite(df)) return boost::math::quantile(boost::math::students_t(df), 1 - alpha / 2);
+			return boost::math::quantile(boost::math::normal(), 1 - alpha / 2);
+		};
 
 		double maxabs = 0, lo_all = 0, hi_all = 0;
 		for (auto &g : groups)
@@ -1465,7 +1498,8 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 			for (intptr_t i = 0; i < g.contrasts.estimate.size(); i++)
 			{
 				double e = g.contrasts.estimate[i], se = g.contrasts.se[i];
-				if (!std::isfinite(e) || !std::isfinite(se)) continue;
+				const double crit = crit_of(g.contrasts, i);
+				if (!std::isfinite(e) || !std::isfinite(se) || !std::isfinite(crit)) continue;
 				maxabs = std::max(maxabs, std::abs(e));
 				lo_all = std::min(lo_all, e - crit * se);
 				hi_all = std::max(hi_all, e + crit * se);
@@ -1509,7 +1543,8 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 				est.tip = QString::number(c.estimate[i], 'g', 10);
 				row.push_back(est);
 				TableBlock::Cell forest;
-				if (std::isfinite(c.estimate[i]) && std::isfinite(c.se[i]))
+				const double crit = crit_of(c, i);
+				if (std::isfinite(c.estimate[i]) && std::isfinite(c.se[i]) && std::isfinite(crit))
 				{
 					forest.has_mark = true;
 					forest.estimate = c.estimate[i];

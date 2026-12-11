@@ -231,16 +231,35 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 	else
 	{
 		// ── Frequentist summary ─────────────────────────────────
-		const char *stat_label = (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value";
+		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's
+		// df, shown in a df column as lmerTest does; the other families against the
+		// standard normal (z). The tables of models without random effects are unchanged.
+		const bool mixed_re = m.has_random_effects();
+		const bool df_col = mixed_re && m.is_gaussian();
+		const char *stat_label = mixed_re ? (m.is_gaussian() ? "t value" : "z value")
+		                                  : ((m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value");
+		const char *p_label = (mixed_re && !m.is_gaussian()) ? "Pr(>|z|)" : "Pr(>|t|)";
+		auto df_text = [&](intptr_t i) -> std::string {
+			const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
+			if (!std::isfinite(df)) return "NA";
+			char b[32];
+			snprintf(b, sizeof(b), "%.2f", df);
+			return b;
+		};
 		emit(iso, "Fixed effects:\n");
 
 		int name_w = summary_column_width(m.coef_names, 24);
 		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
 
-		emit(iso, (lbl_fmt + " %12s %12s %12s %12s\n").c_str(),
-		          "", "Estimate", "Std.Error", stat_label, "Pr(>|t|)");
+		if (df_col)
+			emit(iso, (lbl_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
+			          "", "Estimate", "Std.Error", "df", stat_label, p_label);
+		else
+			emit(iso, (lbl_fmt + " %12s %12s %12s %12s\n").c_str(),
+			          "", "Estimate", "Std.Error", stat_label, p_label);
 
 		std::string row_fmt = lbl_fmt + " %12.4f %12.4f %12.3f %12s%s\n";
+		std::string row_fmt_df = lbl_fmt + " %12.4f %12.4f %8s %12.3f %12s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
@@ -255,8 +274,12 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 			else if (m.p[i] < 0.05) stars = " *";
 			else if (m.p[i] < 0.1) stars = " .";
 
-			emit(iso, row_fmt.c_str(),
-			          name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
+			if (df_col)
+				emit(iso, row_fmt_df.c_str(),
+				          name, m.beta[i], m.se[i], df_text(i).c_str(), m.stat[i], pbuf, stars);
+			else
+				emit(iso, row_fmt.c_str(),
+				          name, m.beta[i], m.se[i], m.stat[i], pbuf, stars);
 		}
 
 		emit(iso, "---\n");
@@ -588,6 +611,8 @@ void print_model_comparison(Isolate &iso, const stats::Model &m1, const stats::M
 		// ── Frequentist comparison ─────────────────────────────
 		auto result = stats::anova_compare(models);
 
+		for (auto &note : result.notes)
+			emit(iso, "Note: %s\n", note.data());
 		for (auto &w : result.warnings)
 			emit(iso, "Warning: %s\n", w.data());
 

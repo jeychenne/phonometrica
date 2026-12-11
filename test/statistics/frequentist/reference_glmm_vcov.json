@@ -1,0 +1,254 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "packages": {
+    "glmmTMB": "1.1.13",
+    "lme4": "1.1.38"
+  },
+  "models": {
+    "binomial_few": {
+      "file": "glmm_vcov/binomial_few.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "binomial",
+      "loglik": -172.423415561235,
+      "coef": [-0.242313178166465, 1.54456515663672],
+      "se": [0.198283931835035, 0.228539314374379],
+      "p": [0.221688148759032, 1.39502604620147e-11],
+      "theta": {},
+      "phi": {}
+    },
+    "binomial_few_raw": {
+      "file": "glmm_vcov/binomial_few_raw.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "binomial",
+      "loglik": -172.423415561235,
+      "coef": [-6.42057380471336, 0.0514855052212241],
+      "se": [0.938814270087105, 0.00761797714581265],
+      "p": [7.97342436524605e-12, 1.39502604620147e-11],
+      "partner": "binomial_few"
+    },
+    "poisson_few": {
+      "file": "glmm_vcov/poisson_few.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "poisson",
+      "loglik": -689.38893334114,
+      "coef": [1.0966937591605, 0.4593740999819],
+      "se": [0.0847563411524951, 0.0350143712258371],
+      "p": [2.6982892739632e-38, 2.54316099456068e-39],
+      "theta": {},
+      "phi": {}
+    },
+    "poisson_few_raw": {
+      "file": "glmm_vcov/poisson_few_raw.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "poisson",
+      "loglik": -689.38893334114,
+      "coef": [-0.7408026407671, 0.0153124699993967],
+      "se": [0.173524837890258, 0.0011671457075279],
+      "p": [1.96223952781747e-05, 2.54316099456068e-39],
+      "partner": "poisson_few"
+    },
+    "negbin_few": {
+      "file": "glmm_vcov/negbin_few.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "negbin",
+      "loglik": -735.755006684672,
+      "coef": [0.999564577375712, 0.404684456132238],
+      "se": [0.0973286647307909, 0.0643268326263162],
+      "p": [9.62129543790395e-25, 3.1528987230869e-10],
+      "theta": 1.41795970033006,
+      "phi": {}
+    },
+    "negbin_few_raw": {
+      "file": "glmm_vcov/negbin_few_raw.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "negbin",
+      "loglik": -735.755006684672,
+      "coef": [-0.619173247153239, 0.0134894818710746],
+      "se": [0.282974033060072, 0.00214422775421054],
+      "p": [0.0286628940171498, 3.15289872308688e-10],
+      "partner": "negbin_few"
+    },
+    "beta_few": {
+      "file": "glmm_vcov/beta_few.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "beta",
+      "loglik": 148.086132570851,
+      "coef": [-0.911235019025309, 0.468524934300995],
+      "se": [0.0870423920331174, 0.0533000793991874],
+      "p": [1.20074488853892e-25, 1.49130079402606e-18],
+      "theta": {},
+      "phi": 5.45847773238637
+    },
+    "beta_few_raw": {
+      "file": "glmm_vcov/beta_few_raw.tsv",
+      "formula": "y ~ x + (1 | s)",
+      "family": "beta",
+      "loglik": 148.086132570851,
+      "coef": [-2.78533475622929, 0.0156174978100332],
+      "se": [0.237894185346374, 0.00177666931330625],
+      "p": [1.1558358369245e-31, 1.49130079402606e-18],
+      "partner": "beta_few"
+    },
+    "bin_crossed_small": {
+      "file": "glmm_vcov/bin_crossed_small.tsv",
+      "formula": "y ~ x + (1 | speaker) + (1 | item)",
+      "family": "binomial",
+      "loglik": -70.4249050951497,
+      "coef": [-0.727959954244549, 0.581613217912115],
+      "se": [0.552153810681889, 0.257565758853182],
+      "p": [0.18736955645416, 0.0239384630276759],
+      "theta": {},
+      "phi": {}
+    },
+    "bin_crossed_small_raw": {
+      "file": "glmm_vcov/bin_crossed_small_raw.tsv",
+      "formula": "y ~ x + (1 | speaker) + (1 | item)",
+      "family": "binomial",
+      "loglik": -70.4249050951497,
+      "coef": [-3.05441282589301, 0.0193871072637372],
+      "se": [1.22952075487784, 0.00858552529510605],
+      "p": [0.0129831779318889, 0.0239384630276759],
+      "partner": "bin_crossed_small"
+    },
+    "bin_slope": {
+      "file": "glmm_vcov/bin_slope.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "loglik": -481.129258846488,
+      "coef": [-0.546443499569772, 0.76765980292505],
+      "se": [0.122359606496291, 0.0932715725327284],
+      "p": [7.97397502782379e-06, 1.86631869669416e-16],
+      "theta": {},
+      "phi": {}
+    },
+    "bin_slope_raw": {
+      "file": "glmm_vcov/bin_slope_raw.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "loglik": -481.129258846488,
+      "coef": [-3.61708271126997, 0.0255886600975017],
+      "se": [0.418167411133798, 0.00310905241775761],
+      "p": [5.15700509705033e-18, 1.86631869669416e-16],
+      "partner": "bin_slope"
+    },
+    "pois_slope": {
+      "file": "glmm_vcov/pois_slope.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "poisson",
+      "loglik": -713.954453085234,
+      "coef": [0.45507325574154, 0.80336713469407],
+      "se": [0.155388414736999, 0.0672423526279667],
+      "p": [0.00340472942665523, 6.70380233138609e-33],
+      "theta": {},
+      "phi": {}
+    },
+    "pois_slope_raw": {
+      "file": "glmm_vcov/pois_slope_raw.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "poisson",
+      "loglik": -713.954453085234,
+      "coef": [-2.75839528303474, 0.0267789044898023],
+      "se": [0.29017764541714, 0.00224141175426556],
+      "p": [1.98354411344187e-21, 6.70380233138609e-33],
+      "partner": "pois_slope"
+    },
+    "nb_slope": {
+      "file": "glmm_vcov/nb_slope.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "negbin",
+      "loglik": -1088.14614791738,
+      "coef": [0.948466506771701, 0.481609733494734],
+      "se": [0.141803739434942, 0.0704061251027222],
+      "p": [2.25337205787424e-11, 7.89435848005071e-12],
+      "theta": 2.29550796524224,
+      "phi": {}
+    },
+    "nb_slope_raw": {
+      "file": "glmm_vcov/nb_slope_raw.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "negbin",
+      "loglik": -1088.14614791738,
+      "coef": [-0.977972427207235, 0.0160536577831578],
+      "se": [0.288805464814573, 0.00234687083675741],
+      "p": [0.000708504022457426, 7.89435848005066e-12],
+      "partner": "nb_slope"
+    },
+    "beta_slope": {
+      "file": "mixed_units/beta_unit.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "beta",
+      "loglik": 234.578371305758,
+      "coef": [-0.576665510109996, 0.504184387868903],
+      "se": [0.132485398075453, 0.0835699366214794],
+      "p": [1.34488157129032e-05, 1.60860454004781e-09],
+      "theta": {},
+      "phi": 7.3680610789681
+    },
+    "nb_ri_theta05": {
+      "file": "glmm_vcov/nb_ri_theta05.tsv",
+      "formula": "y ~ x + (1 | speaker)",
+      "family": "negbin",
+      "loglik": -536.058606537989,
+      "coef": [0.981574034587876, 0.704299244714888],
+      "se": [0.149811386808142, 0.111726703397544],
+      "p": [5.67466002047287e-11, 2.90494771985274e-10],
+      "theta": 0.474206230857182,
+      "phi": {}
+    },
+    "nb_ri_theta05_raw": {
+      "file": "glmm_vcov/nb_ri_theta05_raw.tsv",
+      "formula": "y ~ x + (1 | speaker)",
+      "family": "negbin",
+      "loglik": -536.058606537989,
+      "coef": [-1.83562294427168, 0.0234766414904963],
+      "se": [0.480405258590149, 0.00372422344658481],
+      "p": [0.00013291787780263, 2.90494771985274e-10],
+      "partner": "nb_ri_theta05"
+    },
+    "nb_crossed": {
+      "file": "glmm_vcov/nb_crossed.tsv",
+      "formula": "y ~ x + (1 | speaker) + (1 | item)",
+      "family": "negbin",
+      "loglik": -1173.46976839497,
+      "coef": [1.14951919920812, 0.459118880118306],
+      "se": [0.206226570324256, 0.0514745769731666],
+      "p": [2.48870493220341e-08, 4.69105934167575e-19],
+      "theta": 1.53590630448081,
+      "phi": {}
+    },
+    "nb_crossed_slope": {
+      "file": "glmm_vcov/nb_crossed_slope.tsv",
+      "formula": "y ~ x + (1 + x | speaker) + (1 | item)",
+      "family": "negbin",
+      "loglik": -1581.20688624985,
+      "coef": [1.39648283075298, 0.4134866045313],
+      "se": [0.152677481647216, 0.0736807432329125],
+      "p": [5.87429889983875e-20, 2.00154106995164e-08],
+      "theta": 0.927501572473346,
+      "phi": {}
+    }
+  },
+  "singular": {
+    "bin_7201_unit": {
+      "file": "mixed_singular/bin_7201_unit.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "singular": true,
+      "se_glmmtmb": [0.183952449651836, 0.126582899651122],
+      "se_constrained": [0.18370003105883, 0.126185451765193],
+      "se_glmer": [0.182265918779558, 0.124406205642399],
+      "loglik": -306.048518949399
+    },
+    "bin_7201_raw": {
+      "file": "mixed_singular/bin_7201_raw.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "singular": true,
+      "se_glmmtmb": [0.46272309601408, 0.00421942998837074],
+      "se_constrained": [0.461229386858885, 0.00420618172550645],
+      "se_glmer": [0.454184454562548, 0.00414687352141331],
+      "loglik": -306.048518949399
+    }
+  }
+}

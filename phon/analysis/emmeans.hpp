@@ -69,9 +69,19 @@ struct EMMResult
 	// Stored for use by pairwise_contrasts().
 	Array<double> cov_link;
 
-	// Degrees of freedom: finite for Gaussian fixed-effects models (residual df),
-	// infinite for GLMs and mixed models (Wald z-tests).
+	// Degrees of freedom of each row's reference distribution (Model::
+	// contrast_df): the residual df for Gaussian fixed-effects models,
+	// Satterthwaite's df of the row's linear function for Gaussian mixed
+	// models (NaN where it cannot be computed), +∞ (standard normal) for
+	// GLMs and the other mixed models.
+	Array<double> dfs;
+
+	// The smallest of the finite dfs (+∞ if there is none, NaN if every
+	// row's df is NaN): which reference the table uses, for headings.
 	double df = std::numeric_limits<double>::infinity();
+
+	// The rows of the linear functions of β (K × p), for the df of contrasts.
+	Array<double> L;
 
 	// True if the source model used Bayesian estimation.
 	// When set, CIs are credible intervals and contrasts report pd instead of p-values.
@@ -88,7 +98,8 @@ struct ContrastResult
 	Array<double> stat;          // z or t statistics
 	Array<double> p_value;       // adjusted p-values (frequentist) or pd (Bayesian)
 	String adjustment;           // adjustment method: "none", "bonferroni", "holm"
-	double df = std::numeric_limits<double>::infinity();
+	Array<double> dfs;           // df of each contrast (see EMMResult::dfs)
+	double df = std::numeric_limits<double>::infinity();   // as EMMResult::df
 
 	// True if the source model used Bayesian estimation.
 	// When set, p_value contains probability of direction (pd), not p-values,

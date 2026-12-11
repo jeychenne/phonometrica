@@ -415,7 +415,11 @@ function fit_and_check(tag as String, formula as String, data as Object, family 
     var model = null
     try
         if family == "gaussian" then
-            model = fit(formula, data)
+            # The references are ML fits (glmmTMB with REML = FALSE): the
+            # method is stated, since REML is the default of Gaussian mixed
+            # models (audit A3a-F4). ML is also what a model without random
+            # effects is fitted by.
+            model = fit(formula, data, {"fit_method": "ML"})
         else
             model = fit(formula, data, family)
         end

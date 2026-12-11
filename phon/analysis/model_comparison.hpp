@@ -71,6 +71,10 @@ struct AnovaResult
 	// Each entry is a human-readable sentence.
 	std::vector<String> warnings;
 
+	// Notes on how the comparison was made (e.g. models fitted by REML that
+	// were refitted by ML for it), one sentence each.
+	std::vector<String> notes;
+
 	// False when the models predict different responses: nothing about them can then be compared.
 	bool same_response = true;
 
@@ -90,6 +94,15 @@ struct AnovaResult
 //   - All models must have the same number of observations.
 //   - All models should use the same distributional family.
 //   - Models should be nested for the LRT to be valid.
+//
+// REML fits (audit A3a-F4: REML is the default for Gaussian mixed models).
+// Their criteria are comparable only between models with the same fixed
+// effects: a set of REML fits whose fixed effects are the same is compared
+// by its REML criteria. Otherwise (fixed effects that differ, or REML and ML
+// fits together) every REML fit is refitted by ML from the data stored with
+// it, as lme4's anova() does, the table shows the ML fits, and a note says
+// so; a REML fit whose data are not stored (loaded from a saved analysis)
+// makes the comparison an error that tells the user to refit it with ML.
 //
 // The models vector must contain at least 2 entries.
 // The optional `labels` vector provides 0-based model indices for display in

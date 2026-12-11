@@ -103,20 +103,23 @@ Example::
 
 .. function:: fit(formula, data [, family], options)
 
-Fits a frequentist model with additional fitting options supplied as a ``Table`` argument.
-This overload is the way to opt into **REML** (restricted maximum likelihood) for Gaussian
-linear mixed models, and the API entry point for any future fit-time option.
+Fits a frequentist model with additional fitting options supplied as a ``Table`` argument:
+the estimation method of Gaussian linear mixed models (REML, the default, or ML), reference
+levels, and the AR(1) residuals of Gaussian GAMs.
 
 ``options`` is a ``Table`` of key/value pairs, written as a table literal such as
 ``{ "fit_method": "REML" }``.
 
 Currently supported options:
 
-* ``fit_method`` (string): ``"ML"`` (the default) or ``"REML"``. REML applies only to
-  Gaussian models with at least one random-effects term; for all other configurations
-  it is silently coerced to ML and the model carries a note explaining why. The key is
-  named ``fit_method`` rather than the more natural ``method`` because the latter is a
-  reserved keyword in the scripting engine.
+* ``fit_method`` (string): ``"ML"`` or ``"REML"``. Without it, a Gaussian model with at
+  least one random-effects term is fitted by **REML** (the default since version 1.0, as in
+  lme4 and lmerTest: its variance components are not biased downwards with few speakers or
+  items, and the Satterthwaite *t* tests of the fixed effects are computed on it), and every
+  other model by ML (GAMs: GCV/UBRE). REML asked for a model it does not apply to is fitted
+  by ML, and the model carries a note explaining why. The key is named ``fit_method``
+  rather than the more natural ``method`` because the latter is a reserved keyword in the
+  scripting engine.
 * ``reference_levels`` (table): the reference level of categorical variables, as a table
   mapping variable names to levels, e.g. ``{ "vowel": "u" }``. Variables not listed use
   their first level in the order of the character codes (uppercase before lowercase, ``10``
@@ -131,24 +134,22 @@ Currently supported options:
 Validation is strict: any unknown key, or any unrecognized value, raises an error rather
 than being silently ignored (a typo like ``"RELM"`` should not silently demote a fit to ML).
 
-When ML and REML are both meaningful for your modelling goals, the typical workflow is to
-fit candidate models with ML to compare their fixed-effects structures (via AIC/BIC or
-likelihood-ratio tests), then refit the final model with REML for the variance-component
-estimates and the fixed-effects standard errors you report. See the *Analysis* user
-documentation for the rationale.
+Models with different fixed effects are compared by ML: :func:`compare` refits REML fits
+by ML for such a comparison, as lme4's ``anova()`` does. The REML fit is the one to report.
+See the *Analysis* user documentation for the rationale.
 
 Example::
 
    var ds = load("my_data.csv")
 
    # Same model fitted with both methods
-   var m_ml   = fit("f1 ~ gender + (1|speaker)", ds)
-   var m_reml = fit("f1 ~ gender + (1|speaker)", ds, { "fit_method": "REML" })
+   var m_reml = fit("f1 ~ gender + (1|speaker)", ds)                      # REML, the default
+   var m_ml   = fit("f1 ~ gender + (1|speaker)", ds, { "fit_method": "ML" })
 
    # With an explicit family
-   var m_reml2 = fit("y ~ x + (1|g)", ds, "gaussian", { "fit_method": "REML" })
+   var m_ml2 = fit("y ~ x + (1|g)", ds, "gaussian", { "fit_method": "ML" })
 
-   summarize(m_reml)   # shows a "Method: REML" line in the header
+   summarize(m_reml)   # "Estimation: Frequentist (restricted maximum likelihood)"
 
 ------------
 
@@ -284,26 +285,29 @@ The models should be nested (one should be a special case of the other).
 standard errors), Pareto *k* diagnostic summaries, and log Bayes factors. Cannot be mixed
 with frequentist models.
 
-**REML restrictions**: two hard rules apply when REML-fitted models are involved.
-Comparing an ML-fitted model to a REML-fitted model raises an error — their
-log-likelihoods are not on the same scale. Comparing two REML-fitted models with
-different fixed-effects designs also raises an error: REML log-likelihoods depend on the
-fixed-effects design, so they are not comparable across models that differ in their fixed
-effects. Comparing REML-fitted models that share the same fixed-effects design but differ
-in their random-effects structure is allowed and is the canonical use case for REML
-likelihood-ratio tests. The error messages name the corrective action (typically: refit
-all candidate models with ML).
+**REML fits** (the default for Gaussian mixed models). Two REML fits with the same fixed
+effects (models that differ in their random effects only) are compared by their REML
+criteria. When the fixed effects differ, or when an ML fit and a REML fit are compared,
+every REML fit is refitted by ML for the comparison, as lme4's ``anova()`` does: REML
+criteria are not comparable between models whose fixed effects differ, nor with ML
+log-likelihoods. A note printed above the table says which of these was done; the table
+then shows the ML fits, and the models themselves are not changed. A model loaded from a
+saved analysis cannot be refitted (its data are not stored with it): such a comparison
+raises an error that asks for a refit with ``{ "fit_method": "ML" }``.
+
+The number of parameters (``npar``) counts the fixed effects under REML as under ML (lme4's
+convention), and is the one used in the AIC and BIC: AIC − deviance = 2 npar.
 
 Example::
 
    var m1 = fit("f1 ~ vowel + (1|speaker)", ds)
    var m2 = fit("f1 ~ vowel + gender + (1|speaker)", ds)
-   compare(m1, m2)
+   compare(m1, m2)   # REML fits with different fixed effects: refitted by ML
 
-   # REML comparison restricted to same fixed effects:
-   var m3 = fit("f1 ~ vowel + (1|speaker)", ds, { "fit_method": "REML" })
-   var m4 = fit("f1 ~ vowel + (1|speaker) + (1|word)", ds, { "fit_method": "REML" })
-   compare(m3, m4)   # OK: same fixed effects, different RE structure
+   # Same fixed effects, different random effects: compared by REML
+   var m3 = fit("f1 ~ vowel + (1|speaker)", ds)
+   var m4 = fit("f1 ~ vowel + (1|speaker) + (1|word)", ds)
+   compare(m3, m4)
 
 ------------
 
@@ -333,6 +337,12 @@ factors balanced and numeric covariates held at their observed means.
 
 If ``adjustment`` is provided (``"holm"``, ``"bonferroni"``, or ``"none"``), pairwise contrasts
 between all levels of the factor are computed and printed as well.
+
+Each row has its own degrees of freedom (``df`` column): for a Gaussian mixed model,
+Satterthwaite's for that marginal mean or contrast (as ``emmeans`` with
+``lmer.df = "satterthwaite"``), and the intervals and *p*-values use the *t* distribution with
+them; the residual degrees of freedom for a linear model; ``Inf`` (the standard normal, a *z*
+test) for the other models.
 
 For **Bayesian models**, the EMM table reports credible intervals instead of confidence
 intervals, and the contrast table reports the probability of direction (pd) instead of
@@ -592,13 +602,21 @@ values) and ``refit_u`` (a ``Boolean``; if true, the random effects are re-optim
 supplied parameters).
 
 Returns a ``Table`` with the keys ``loglik``, ``laplace_nll``, ``cond_nll``, ``prior_nll``,
-``log_det_Huu``, ``const_term``, ``u_refit``, ``laplace_method`` and ``u``.
+``log_det_Huu``, ``const_term``, ``reml_term``, ``u_refit``, ``laplace_method`` and ``u``.
+
+For a Gaussian model fitted by **REML**, ``loglik`` is the REML criterion, as ``m.loglik``:
+``reml_term`` (:math:`\tfrac12 \log|X^\top V^{-1} X| - \tfrac p2 \log 2\pi` on the
+negative log-likelihood, 0 for ML fits) is then added to the other terms, which are computed at
+the GLS estimate of the fixed effects and the conditional modes at the variance parameters
+given. The REML criterion does not depend on the fixed effects or the random effects, so the
+overrides ``beta`` and ``u`` are refused for such a model (refit it with
+``{ "fit_method": "ML" }`` to evaluate the likelihood at given fixed effects).
 
 Example::
 
    var m = fit("f1 ~ vowel + (1|speaker)", ds)
    var ev = evaluate(m)
-   print(ev["loglik"])   # matches m.loglik
+   print(ev["loglik"])   # matches m.loglik (the REML criterion: the fit is by REML)
 
 ------------
 
@@ -682,7 +700,25 @@ Residual standard error (Gaussian only).
 
 .. attribute:: df
 
-Residual degrees of freedom.
+Residual degrees of freedom, :math:`n - p` (for GAMs, rounded :math:`n -` EDF). It is the
+reference of the tests of linear models only; see ``coef_df``.
+
+.. attribute:: coef_df
+
+Array of the degrees of freedom of the reference distribution of each coefficient's test,
+in the order of ``coef_names``:
+
+- linear models (Gaussian, no random effects): the residual degrees of freedom
+  :math:`n - p` (*t* test);
+- Gaussian GAMs: :math:`n -` EDF for the parametric coefficients (*t* test), NaN for the basis
+  coefficients of the smooths;
+- Gaussian mixed models: Satterthwaite's degrees of freedom of each coefficient, as lmerTest
+  computes them (*t* test); NaN where they could not be computed, and then the *p*-value is
+  NaN too (the ``warning`` says why);
+- every other frequentist model (GLMs, non-Gaussian GAMs and mixed models, the negative
+  binomial, beta and Student *t* families): ``inf``, the standard normal (*z* test).
+
+Empty for Bayesian fits.
 
 .. attribute:: theta
 
@@ -726,7 +762,10 @@ was detected (each one sets it to false and comes with a ``warning``):
   estimated as zero, or a correlation between random effects of :math:`\pm 1` (more generally,
   a covariance matrix of the random effects of a grouping factor that is singular);
 - a random slope for a predictor that is constant within every level of its grouping factor;
-- a Student *t* :math:`\nu` on a bound of [2, 1000].
+- a Student *t* :math:`\nu` on a bound of [2, 1000];
+- for a non-Gaussian mixed model, a Hessian of the log-likelihood in all the parameters that
+  is not positive definite at the estimates: the standard errors are then those given the
+  variance parameters, which are too small (the ``warning`` says so).
 
 Other forms of weak identification are not detected: for example, the variance of a grouping
 factor that is also entered as a fixed effect is not identified by the data, but such a fit is not
@@ -777,7 +816,8 @@ Array of test statistics (z or t values) of the fixed-effect coefficients.
 
 .. attribute:: p
 
-Array of *p*-values of the fixed-effect coefficients.
+Array of *p*-values of the fixed-effect coefficients, from the distribution given by
+``coef_df`` (*t* with those degrees of freedom, or the standard normal).
 
 .. attribute:: ranef_names
 
@@ -795,9 +835,9 @@ Available on all models.
 
 .. attribute:: fit_method
 
-A string indicating which frequentist method was used: ``"ML"`` (the default) or
-``"REML"``. REML applies only to Gaussian linear mixed models; for all other fits this
-is ``"ML"``. For Bayesian fits, this returns ``"ML"`` (the engine uses ML internally to
+A string indicating which frequentist method was used: ``"ML"`` or ``"REML"``. REML applies
+only to Gaussian linear mixed models, and is their default; for all other fits this is
+``"ML"`` (for GAMs, ``"REML"`` when the smoothing parameters were selected by REML). For Bayesian fits, this returns ``"ML"`` (the engine uses ML internally to
 locate the posterior mode), so use ``estimation`` to distinguish Bayesian from
 frequentist fits.
 

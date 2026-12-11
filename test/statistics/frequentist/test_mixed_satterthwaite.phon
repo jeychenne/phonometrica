@@ -1,0 +1,159 @@
+# =====================================================================
+# test_mixed_satterthwaite.phon — t tests of the fixed effects of
+# Gaussian mixed models on Satterthwaite's degrees of freedom
+# (reference_mixed_satterthwaite.json, from
+# gen_reference_mixed_satterthwaite.R: lmerTest 3.1-3 and emmeans with
+# lmer.df = "satterthwaite").
+#
+# Regression test for audit finding A3a-F4. The fixed effects were
+# tested against the standard normal distribution (p 0.0375 under REML,
+# 0.0247 under ML on the audit's dataset, where lmerTest gives 10.52 df
+# and p 0.0628), and the GUI intervals and the marginal means used the
+# same reference.
+#
+# Checks, for every fit (the method is stated, ML or REML):
+#   * coefficients, SEs and the log-likelihood against lme4;
+#   * the df of every coefficient within 0.5 % of lmerTest's, the
+#     t statistic, and the p-value within 1e-3 (absolute);
+#   * the df column (coef_df) is what the p-value was computed with;
+#   * the same df for a duration in seconds and in milliseconds;
+#   * boundary (singular) fits: lmerTest's df (see the manual);
+#   * marginal means, pairwise contrasts and trends against emmeans:
+#     estimates, SEs, df (0.5 %) and p-values (1e-3).
+# =====================================================================
+
+import stat_assert
+
+# A relative tolerance on |expected| itself (check() scales rtol by
+# max(|expected|, 1), which is an absolute tolerance for SEs below 1).
+function check_rel(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+var REF = load_reference(resolve_sibling("reference_mixed_satterthwaite.json"))
+var refs = REF["models"]
+
+var names = ["sleep_ML", "sleep_REML", "between_ML", "between_REML", "crossed12", "crossed30", "cov3", "dur_s", "dur_ms", "sing_speaker", "sing_corr"]
+
+start_section("SATTERTHWAITE DEGREES OF FREEDOM (A3a-F4)")
+
+var fitted = {}
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, {"fit_method": r["method"]})
+        fitted[tag] = m
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        var b = get_coef(m)
+        var se = m.se
+        var t = m.stat
+        var p = m.p
+        var df = m.coef_df
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.001 * r["se"][j])
+            check_rel(tag & " se " & j, se[j], r["se"][j], 0.001)
+            check_rel(tag & " df " & j, df[j], r["df"][j], 0.005)
+            check_rel(tag & " t " & j, t[j], r["t"][j], 0.002)
+            check(tag & " p " & j, p[j], r["p"][j], 0.0, 0.001)
+        end
+        if m.fit_method == r["method"] then
+            record_pass()
+        else
+            record_fail(tag & ": fit_method " & m.fit_method & ", expected " & r["method"])
+        end
+        if r["singular"] then
+            if contains(m.warning, "Boundary (singular) fit") then
+                record_pass()
+            else
+                record_fail(tag & ": boundary fit not flagged (warning: '" & m.warning & "')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# The df of a predictor in seconds and in milliseconds: the same model.
+if contains(fitted, "dur_s") and contains(fitted, "dur_ms") then
+    var a = fitted["dur_s"].coef_df
+    var c = fitted["dur_ms"].coef_df
+    for j = 1 to len(a) do
+        check_rel("df in seconds = df in milliseconds, coef " & j, a[j], c[j], 0.000001)
+    end
+else
+    record_fail("dur_s / dur_ms: not fitted")
+end
+
+# The audit's regression values: REML, df 10.52 +- 0.05, p 0.0628 +- 0.0005.
+if contains(fitted, "between_REML") then
+    var m = fitted["between_REML"]
+    check("between_REML: df of x (audit: 10.52)", m.coef_df[2], 10.52, 0.0, 0.05)
+    check("between_REML: p of x (audit: 0.0628)", m.p[2], 0.0628, 0.0, 0.0005)
+end
+
+end_section()
+
+start_section("MARGINAL MEANS, CONTRASTS AND TRENDS WITH SATTERTHWAITE DF (A3a-F4)")
+
+var etags = ["cov3_vowel", "crossed12_g", "crossed12_w_by_g"]
+for k = 1 to len(etags) do
+    var tag = etags[k]
+    var r = REF["emmeans"][tag]
+    if not contains(fitted, r["model"]) then
+        record_fail("emmeans " & tag & ": model not fitted")
+    else
+        var m = fitted[r["model"]]
+        try
+            var e = null
+            var c = null
+            if contains(r, "var") then
+                e = emtrends(m, r["factor"], r["var"])
+                c = pairwise_trends(m, r["factor"], r["var"], "none")
+            else
+                e = emmeans(m, r["factor"])
+                c = pairwise(m, r["factor"], "none")
+            end
+            var lev = get_column(e, "Level")
+            var est = get_column(e, "Estimate")
+            var se = get_column(e, "SE")
+            var lo = get_column(e, "Lower")
+            var hi = get_column(e, "Upper")
+            var df = get_column(e, "df")
+            var re = r["emm"]
+            for j = 1 to len(re["levels"]) do
+                if lev[j] != re["levels"][j] then
+                    record_fail(tag & ": level " & j & " is " & lev[j] & ", expected " & re["levels"][j])
+                end
+                check(tag & " " & re["levels"][j] & " estimate", est[j], re["estimate"][j], 0.0, 0.001 * re["se"][j])
+                check_rel(tag & " " & re["levels"][j] & " SE", se[j], re["se"][j], 0.001)
+                check_rel(tag & " " & re["levels"][j] & " df", df[j], re["df"][j], 0.005)
+                check(tag & " " & re["levels"][j] & " lower", lo[j], re["lower"][j], 0.0, 0.005 * re["se"][j])
+                check(tag & " " & re["levels"][j] & " upper", hi[j], re["upper"][j], 0.0, 0.005 * re["se"][j])
+            end
+            var rc = r["contrasts"]
+            var clab = get_column(c, "Contrast")
+            var cest = get_column(c, "Estimate")
+            var cse = get_column(c, "SE")
+            var cdf = get_column(c, "df")
+            var cst = get_column(c, "Stat")
+            var cp = get_column(c, "p")
+            for j = 1 to len(rc["labels"]) do
+                if clab[j] != rc["labels"][j] then
+                    record_fail(tag & ": contrast " & j & " is " & clab[j] & ", expected " & rc["labels"][j])
+                end
+                check(tag & " " & rc["labels"][j] & " estimate", cest[j], rc["estimate"][j], 0.0, 0.001 * rc["se"][j])
+                check_rel(tag & " " & rc["labels"][j] & " SE", cse[j], rc["se"][j], 0.001)
+                check_rel(tag & " " & rc["labels"][j] & " df", cdf[j], rc["df"][j], 0.005)
+                check_rel(tag & " " & rc["labels"][j] & " t", cst[j], rc["t"][j], 0.002)
+                check(tag & " " & rc["labels"][j] & " p", cp[j], rc["p"][j], 0.0, 0.001)
+            end
+        catch err
+            record_fail("emmeans " & tag & ": " & err.message)
+        end
+    end
+end
+
+end_section()

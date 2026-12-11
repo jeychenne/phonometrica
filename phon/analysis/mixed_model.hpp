@@ -20,8 +20,8 @@
  * This is a unified engine: the same code path handles Gaussian, binomial, Poisson, and negative binomial families    *
  * with one or more random-effects terms (intercepts and/or slopes, crossed or nested). The only family-dependent      *
  * piece is the conditional log-likelihood and its derivatives, supplied by the Family struct.                         *
- * Estimation is by maximum likelihood (ML). REML is supported as an opt-in for Gaussian LMMs via      *
- * FitOptions.method; see prior.hpp for the Method enum.                                                              *
+ * Estimation is by maximum likelihood (ML), or by REML for Gaussian LMMs (their default in fit(); FitOptions.method).  *
+ * Fixed effects of Gaussian LMMs are tested on Satterthwaite's df (lmerTest's method), the others with Wald z.        *
  *                                                                                                                     *
  * Algorithm references (all published mathematical specifications, no GPL code):                                      *
  *   - Breslow & Clayton (1993). Approximate inference in generalized linear mixed models. JASA 88(421).               *
@@ -43,6 +43,7 @@
 #define PHONOMETRICA_MIXED_MODEL_HPP
 
 #include <vector>
+#include <optional>
 #include <functional>
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/family.hpp>
@@ -122,10 +123,14 @@ struct FitOptions
 	// ML optimum on heavy-tailed data. Set to false only for diagnosis.
 	bool phase2_student = true;
 
-	// Frequentist estimation method. Only meaningful for Gaussian LMMs;
-	// for all other paths, REML is silently coerced to ML with a
-	// fit_warning. Default is ML.
-	Method method = Method::ML;
+	// Frequentist estimation method, when the user chose one. Unset: the
+	// default of the kind of model, which fit() resolves: REML for Gaussian
+	// mixed models (audit A3a-F4: the variance components are then unbiased
+	// in balanced designs, and the Satterthwaite df of lmerTest are computed
+	// on a REML fit), the smoothing criterion's default for GAMs (GCV or
+	// UBRE), ML for everything else. REML asked for a model it does not
+	// apply to is coerced to ML with a fit_warning.
+	std::optional<Method> method;
 
 	// AR(1) residuals, for Gaussian GAMs only (mgcv's bam(rho, AR.start)).
 	ArSpec ar;
@@ -236,7 +241,10 @@ struct EvaluationOverrides
 };
 
 // Components of the Laplace approximation to the marginal NLL.
-//   laplace_nll = cond_nll + prior_nll + log_det_Huu + const_term
+//   laplace_nll = cond_nll + prior_nll + log_det_Huu + const_term + reml_term
+// For a Gaussian model fitted by REML, laplace_nll is the negative REML
+// criterion: β and u are then the GLS estimate and the conditional modes at
+// the (possibly overridden) variance parameters, and may not be overridden.
 struct EvaluationResult
 {
 	bool ok = false;             // false if model state is incomplete or invalid
@@ -246,6 +254,11 @@ struct EvaluationResult
 	double prior_nll = 0;        // -log p(û | θ)
 	double log_det_Huu = 0;      // ½ log|H_uu|
 	double const_term = 0;       // -½ J_total log(2π)
+	// REML fits (Gaussian): ½ log|XᵀV⁻¹X| − (p/2) log 2π, the term that
+	// turns the Laplace NLL (exact for the Gaussian model) at the GLS β̂ into
+	// the REML criterion, so that −laplace_nll equals the model's loglik
+	// (audit A3a-F6). 0 for ML fits.
+	double reml_term = 0;
 	Array<double> u_used;        // the û actually used (refit or supplied)
 	bool u_refit = false;        // true if PIRLS was re-run from u = 0
 

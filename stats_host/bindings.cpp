@@ -44,6 +44,8 @@
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/mixed_model.hpp>
+#include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/prior.hpp>
 
 #include "printers.hpp"
@@ -594,6 +596,11 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("se", [](const Model &m) { return to_numarray(m.se); });
 	rt.add_field<Model>("stat", [](const Model &m) { return to_numarray(m.stat); });
 	rt.add_field<Model>("p", [](const Model &m) { return to_numarray(m.p); });
+	// The df of the reference distribution of each coefficient's test (see
+	// Model::coef_df): Satterthwaite's for Gaussian mixed models, n - p for
+	// linear models, n - edf for Gaussian GAMs, inf for z tests; NaN where it
+	// could not be computed. Empty for Bayesian fits.
+	rt.add_field<Model>("coef_df", [](const Model &m) { return to_numarray(m.coef_df); });
 	rt.add_field<Model>("coef_names", [](const Model &m) { return to_string_list(m.coef_names); });
 	rt.add_field<Model>("hyper_names",
 	                    [](const Model &m) { return to_string_list(m.hyper_names); });
@@ -879,7 +886,28 @@ Handle<Dataset> emm_dataset(const stats::EMMResult &emm)
 	ds->add_numeric_column(String("Upper"), emm.upper_link.data(), k);
 	ds->add_numeric_column(String("Response"), emm.emmean.data(), k);
 	Array<double> df(k, emm.df);
+	for (intptr_t i = 0; i < k && i < emm.dfs.size(); i++) df[i] = emm.dfs[i];
 	ds->add_numeric_column(String("df"), df.data(), k);
+	return ds;
+}
+
+// pairwise(model, factor, adjustment) and pairwise_trends(model, factor,
+// variable, adjustment) -> Dataset: the pairwise contrasts of the EMMs (or
+// of the trends), one row per pair: "Contrast", "Estimate", "SE", "df"
+// (infinite for z tests), "Stat" and "p" (adjusted by `adjustment`).
+Handle<Dataset> contrast_dataset(const stats::ContrastResult &con)
+{
+	auto ds = Handle<Dataset>::make();
+	intptr_t k = con.label.size();
+	ds->set_row_count(k);
+	ds->add_text_column(String("Contrast"), con.label);
+	ds->add_numeric_column(String("Estimate"), con.estimate.data(), k);
+	ds->add_numeric_column(String("SE"), con.se.data(), k);
+	Array<double> df(k, con.df);
+	for (intptr_t i = 0; i < k && i < con.dfs.size(); i++) df[i] = con.dfs[i];
+	ds->add_numeric_column(String("df"), df.data(), k);
+	ds->add_numeric_column(String("Stat"), con.stat.data(), k);
+	ds->add_numeric_column(String("p"), con.p_value.data(), k);
 	return ds;
 }
 
@@ -906,6 +934,117 @@ void register_emmeans(Runtime &rt)
 			raise_from(iso, e);
 		}
 	});
+	rt.add_function("pairwise", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                               const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			return contrast_dataset(stats::pairwise_contrasts(stats::emmeans(model, factor), model, adjustment));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+	rt.add_function("pairwise_trends", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                                      const String &var, const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			return contrast_dataset(stats::pairwise_contrasts(stats::emtrends(model, factor, var), model, adjustment));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+}
+
+// evaluate(model) -> Table: the Laplace NLL and its components at the
+// fitted point (the application's evaluate() without overrides), for the
+// validation suites: { loglik, laplace_nll, cond_nll, prior_nll,
+// log_det_Huu, const_term, reml_term }.
+void register_evaluate(Runtime &rt)
+{
+	rt.add_function("evaluate", [](Isolate &iso, const stats::Model &model) -> Table {
+		stats::EvaluationOverrides ov;
+		stats::EvaluationResult result;
+		try
+		{
+			result = stats::evaluate_at(model, ov);
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		if (!result.ok) iso.raise(String::format("evaluate(): %s", result.error.data()), 0);
+		auto key = [](const char *k) { return Variant::make(String(k)); };
+		Table out;
+		out.set(key("loglik"), Variant::make(-result.laplace_nll));
+		out.set(key("laplace_nll"), Variant::make(result.laplace_nll));
+		out.set(key("cond_nll"), Variant::make(result.cond_nll));
+		out.set(key("prior_nll"), Variant::make(result.prior_nll));
+		out.set(key("log_det_Huu"), Variant::make(result.log_det_Huu));
+		out.set(key("const_term"), Variant::make(result.const_term));
+		out.set(key("reml_term"), Variant::make(result.reml_term));
+		return out;
+	});
+}
+
+// compare_table(m1, m2) -> Dataset: the frequentist comparison that
+// compare() prints, for the validation suites. One row per model, sorted by
+// number of parameters: "Model" (1 or 2), "npar", "logLik", "AIC", "BIC",
+// "deviance"; on the second row "Chisq", "df" and "p" of the likelihood
+// ratio test (NaN on the first); "Note": the comparison's notes (e.g. REML
+// fits refitted by ML), joined.
+void register_compare_table(Runtime &rt)
+{
+	rt.add_function("compare_table", [](Isolate &iso, const stats::Model &m1, const stats::Model &m2) -> Handle<Dataset> {
+		try
+		{
+			std::vector<const stats::Model *> models = { &m1, &m2 };
+			auto result = stats::anova_compare(models);
+			const intptr_t k = (intptr_t) result.rows.size();
+			const double nan = std::numeric_limits<double>::quiet_NaN();
+			Array<double> idx(k, 0.0), npar(k, 0.0), ll(k, 0.0), aic(k, 0.0), bic(k, 0.0), dev(k, 0.0);
+			Array<double> chisq(k, nan), df(k, nan), p(k, nan);
+			Array<String> note(k, String());
+			String notes;
+			for (auto &n : result.notes) { if (!notes.empty()) notes.append(String(" ")); notes.append(n); }
+			for (intptr_t i = 0; i < k; i++)
+			{
+				auto &r = result.rows[(size_t) i];
+				idx[i] = r.original_index + 1;
+				npar[i] = (double) r.npar;
+				ll[i] = r.loglik;
+				aic[i] = r.aic;
+				bic[i] = r.bic;
+				dev[i] = r.deviance;
+				note[i] = notes;
+			}
+			for (auto &pr : result.pairs)
+			{
+				chisq[pr.index_b] = pr.chisq;
+				df[pr.index_b] = (double) pr.df_diff;
+				p[pr.index_b] = pr.p_value;
+			}
+			auto ds = Handle<Dataset>::make();
+			ds->set_row_count(k);
+			ds->add_numeric_column(String("Model"), idx.data(), k);
+			ds->add_numeric_column(String("npar"), npar.data(), k);
+			ds->add_numeric_column(String("logLik"), ll.data(), k);
+			ds->add_numeric_column(String("AIC"), aic.data(), k);
+			ds->add_numeric_column(String("BIC"), bic.data(), k);
+			ds->add_numeric_column(String("deviance"), dev.data(), k);
+			ds->add_numeric_column(String("Chisq"), chisq.data(), k);
+			ds->add_numeric_column(String("df"), df.data(), k);
+			ds->add_numeric_column(String("p"), p.data(), k);
+			ds->add_text_column(String("Note"), note);
+			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
 }
 
 void register_bindings(Runtime &rt)
@@ -918,6 +1057,8 @@ void register_bindings(Runtime &rt)
 	register_export(rt);
 	register_predict(rt);
 	register_emmeans(rt);
+	register_evaluate(rt);
+	register_compare_table(rt);
 }
 
 } // namespace phonometrica::stats_host

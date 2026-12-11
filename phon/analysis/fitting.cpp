@@ -2181,6 +2181,10 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		// other families fall through to a single fit. See the wrapper
 		// in mixed_model.cpp for the perturbation strategy.
 		FitOptions effective_opts = opts ? *opts : FitOptions{};
+		// Default method: REML for a frequentist Gaussian mixed model (audit
+		// A3a-F4), ML otherwise. An explicit choice is kept as it is.
+		if (!effective_opts.method)
+			effective_opts.method = (family == "gaussian" && !priors) ? Method::REML : Method::ML;
 		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
 		                                priors, &dm.coef_names, max_iter, off,
 		                                effective_opts);
@@ -2239,6 +2243,20 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			model.fit_warning = std::move(warn);
 		}
 	}
+
+	// ── Degrees of freedom of the coefficient tests (Model::coef_df) ──
+	//
+	// Set by the engines that use a t reference (Gaussian mixed models:
+	// Satterthwaite; GAMs: n − edf); here, for the others: the residual df
+	// of a linear model, +∞ (standard normal) for every other frequentist
+	// fit. Bayesian fits have no tests.
+	if (model.coef_df.empty() && !model.is_bayesian() && model.nfixed > 0)
+	{
+		const bool linear = (model.family == "gaussian") && !model.has_random_effects() && model.smooth_terms.empty();
+		model.coef_df = Array<double>(model.nfixed, linear ? (double) model.df_residual
+		                                                    : std::numeric_limits<double>::infinity());
+	}
+	if (model.is_bayesian()) model.coef_df = Array<double>();
 
 	// ── Attach metadata ──────────────────────────────────────────────
 
@@ -2618,6 +2636,7 @@ static void bayesian_summaries(Model &model, const PriorSpec &priors)
 
 	model.estimation = Estimation::Bayesian;
 	model.priors = priors;
+	model.coef_df = Array<double>();   // no tests in a Bayesian fit
 }
 
 

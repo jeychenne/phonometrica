@@ -119,7 +119,8 @@ struct Family
 	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> score_eta;
 
 	// Optional observed information in η, −∂²ℓ_i/∂η_i², for the Laplace
-	// log-determinant (beta).  Can be negative for single observations; the
+	// log-determinant (beta, negative binomial).  Can be negative for single
+	// observations (beta); the
 	// engine uses it when Z'W_obs Z + D⁻¹ is positive definite and falls back
 	// to custom_weights otherwise.  Student t has its own observed-weight path
 	// (student_laplace_weights) and leaves this unset.
@@ -894,6 +895,25 @@ inline Family Family::negbin(double theta)
 	f.loglik_d3 = [theta](const ColVector<double> &y, const ColVector<double> &mu,
 	                       const ColVector<double> &eta) {
 		return d3_detail::negbin_d3(y, mu, eta, theta);
+	};
+	// Observed information in η, for the Laplace log-determinant (audit
+	// A3b-F3): with ℓ = y log μ − (y + θ) log(μ + θ) + const and μ = e^η,
+	// −∂²ℓ/∂η² = θ μ (y + θ) / (μ + θ)². The log link is not the canonical
+	// link of the negative binomial, so this differs from the Fisher weight
+	// θ μ / (μ + θ) that PIRLS iterates with (its expectation); it is
+	// positive for every y ≥ 0. The Laplace approximation needs the
+	// curvature at the mode, as glmmTMB (TMB) computes it; lme4's glmer.nb
+	// uses the Fisher weight.
+	f.observed_weights = [theta](const ColVector<double> &y, const ColVector<double> &mu) {
+		ColVector<double> w(mu.size());
+		for (Eigen::Index i = 0; i < mu.size(); i++)
+		{
+			// m · θ/(m + θ) · (y + θ)/(m + θ): no overflow for large θ (the
+			// Poisson limit, where both ratios tend to 1).
+			const double m = std::max(mu[i], 1e-10);
+			w[i] = m * (theta / (m + theta)) * ((y[i] + theta) / (m + theta));
+		}
+		return w;
 	};
 	return f;
 }

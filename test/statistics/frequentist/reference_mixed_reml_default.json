@@ -1,0 +1,96 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "packages": {
+    "lme4": "1.1.38"
+  },
+  "file": "mixed_satterthwaite/sleepstudy.tsv",
+  "models": {
+    "m0_REML": {
+      "formula": "Reaction ~ 1 + (1 + Days | Subject)",
+      "method": "REML",
+      "loglik": -884.922451929349,
+      "npar": 5,
+      "aic": 1779.8449038587,
+      "bic": 1795.80968811315
+    },
+    "m0_ML": {
+      "formula": "Reaction ~ 1 + (1 + Days | Subject)",
+      "method": "ML",
+      "loglik": -887.737940980538,
+      "npar": 5,
+      "aic": 1785.47588196108,
+      "bic": 1801.44066621553
+    },
+    "m1_REML": {
+      "formula": "Reaction ~ Days + (1 | Subject)",
+      "method": "REML",
+      "loglik": -893.23254269746,
+      "npar": 4,
+      "aic": 1794.46508539492,
+      "bic": 1807.23691279848
+    },
+    "m1_ML": {
+      "formula": "Reaction ~ Days + (1 | Subject)",
+      "method": "ML",
+      "loglik": -897.039321502613,
+      "npar": 4,
+      "aic": 1802.07864300523,
+      "bic": 1814.85047040879
+    },
+    "m2_REML": {
+      "formula": "Reaction ~ Days + (1 + Days | Subject)",
+      "method": "REML",
+      "loglik": -871.814135979246,
+      "npar": 6,
+      "aic": 1755.62827195849,
+      "bic": 1774.78601306383
+    },
+    "m2_ML": {
+      "formula": "Reaction ~ Days + (1 + Days | Subject)",
+      "method": "ML",
+      "loglik": -875.969672231599,
+      "npar": 6,
+      "aic": 1763.9393444632,
+      "bic": 1783.09708556854
+    }
+  },
+  "comparisons": {
+    "same_fixed_reml": {
+      "a": "m1_REML",
+      "b": "m2_REML",
+      "refit": false,
+      "npar": [4, 6],
+      "loglik": [-893.23254269746, -871.814135979246],
+      "aic": [1794.46508539492, 1755.62827195849],
+      "bic": [1807.23691279848, 1774.78601306383],
+      "chisq": 42.8368134364298,
+      "df": 2,
+      "p": 4.99004142696301e-10
+    },
+    "different_fixed_reml": {
+      "a": "m0_REML",
+      "b": "m2_REML",
+      "refit": true,
+      "npar": [5, 6],
+      "loglik": [-887.737940980538, -875.9696722316],
+      "aic": [1785.47588196108, 1763.9393444632],
+      "bic": [1801.44066621553, 1783.09708556854],
+      "chisq": 23.5365374978751,
+      "df": 1,
+      "p": 1.22563995719111e-06
+    },
+    "ml_and_reml": {
+      "a": "m1_REML",
+      "b": "m2_ML",
+      "refit": true,
+      "npar": [4, 6],
+      "loglik": [-897.039321502613, -875.969672231599],
+      "aic": [1802.07864300523, 1763.9393444632],
+      "bic": [1814.85047040879, 1783.09708556854],
+      "chisq": 42.1392985420282,
+      "df": 2,
+      "p": 7.07241254718822e-10
+    }
+  }
+}
