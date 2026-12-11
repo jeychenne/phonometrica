@@ -77,22 +77,29 @@ The options are named arguments, or a ``Table`` (see :ref:`named arguments <name
 
 **Options of each kind**:
 
-* histogram: ``bins`` (0 = automatic, the default), ``show`` (``"bars"``, ``"bars+density"`` or ``"density"``),
-  ``smoothing`` (the bandwidth factor of the density curves, 1 by default).
-* bar: ``bars`` (``"dodge"``, ``"stack"`` or ``"fill"``: the layout of bars of counts with a group), ``error_bars``
-  (bars of means: ``"ci"``, the default, ``"se"``, ``"sd"`` or ``"none"``).
+* histogram: ``bins`` (a whole number from 0 to 200; 0 = automatic, the default), ``show`` (``"bars"``, the default,
+  ``"bars+density"`` or ``"density"``), ``smoothing`` (the bandwidth factor of the density curves, from 0.1 to 5; 1 by
+  default, Silverman's rule). ``smoothing`` needs density curves: ``show = "density"`` or ``show = "bars+density"``.
+* bar: ``bars`` (``"dodge"``, the default, ``"stack"`` or ``"fill"``: the layout of bars of counts, so only with a
+  formula ``"~ x"`` and a ``group``), ``error_bars`` (only for bars of means, ``"y ~ x"``: ``"ci"``, the default,
+  ``"se"``, ``"sd"`` or ``"none"``).
 * means: ``error_bars``.
-* boxplot: ``means``, ``points``, ``violins`` (Booleans).
-* scatter: ``regression``, ``loess`` (Booleans), ``span`` (of the LOESS curve, 0.75 by default), ``means``,
-  ``ellipses`` (Booleans), ``level`` (of the ellipses, 0.68 by default), ``reverse`` (reverse both axes).
-* formant: ``means``, ``ellipses``, ``level`` (0.95 by default), ``scale`` (``"hertz"``, ``"bark"`` or ``"erb"``),
-  ``rotation`` (3D chart: ``[azimuth, elevation]`` in degrees).
-* trajectory: ``bins`` (time bins of the mean; 0 = automatic), ``align`` (``"none"``, ``"onset"`` or ``"normalized"``),
-  ``tracks``, ``smooth`` (Booleans, ``true`` by default), ``line`` (``"mean"``, ``"median"`` or ``"none"``).
+* boxplot: ``means``, ``points``, ``violins`` (Booleans, ``false`` by default).
+* scatter: ``regression``, ``loess`` (Booleans, ``false`` by default), ``span`` (the fraction of the points in each
+  local fit of the LOESS curve, from 0.1 to 1; 0.75 by default; needs ``loess = true``), ``means``, ``ellipses``
+  (Booleans, ``false`` by default), ``level`` (the confidence level of the ellipses, from 0.5 to 0.99; 0.68 by
+  default), ``reverse`` (reverse both axes, as in a formant chart; ``false`` by default).
+* formant: ``means``, ``ellipses`` (ellipsoids in 3D), ``level`` (0.95 by default), ``scale`` (``"hertz"``, the
+  default, ``"bark"`` or ``"erb"``), ``rotation`` (the view of the 3D chart only: ``[azimuth, elevation]`` in degrees;
+  about ``[31.5, 20]`` by default).
+* trajectory: ``bins`` (the time bins of the mean, from 0 to 200; 0 = automatic), ``align`` (``"none"``, the default,
+  ``"onset"`` or ``"normalized"``), ``tracks``, ``smooth`` (Booleans, ``true`` by default), ``line`` (``"mean"``, the
+  default, ``"median"`` or ``"none"``). ``align`` and ``tracks`` have no effect without tracks (a ``series``, or a
+  concordance in long layout).
 
 **Title and axes** (all kinds; the **Customize** dialog of the tab): ``title``, ``xlab``, ``ylab``, ``xlim`` and
-``ylim`` (two numbers, e.g. ``[200, 1000]``), ``columns`` (the number of panels per row of a faceted plot; 0 =
-automatic).
+``ylim`` (two different numbers, in either order, e.g. ``[200, 1000]``; a ``List`` or an ``Array``), ``columns`` (the
+number of panels per row of a faceted plot, from 0 to 8; 0 = automatic, at most 4 per row).
 
 Options are checked strictly: an unknown option, an option that does not apply to the kind of plot, or a value of the
 wrong type raises an error, as do variables that do not suit the kind (``"Histogram needs a numeric X."``, the hint of
@@ -145,7 +152,7 @@ Options of effects plots, which use the names of :func:`predict` where it has th
 * ``re_form``: a random-effects grouping factor (or the factor of a random-effect smooth): one curve per level,
   including its random effects (the **per** choice of the tab). ``"none"`` (the default) gives the population-level
   prediction. Cannot be used with ``by``.
-* ``levels``: the levels of ``re_form`` to draw (all by default).
+* ``levels``: a ``List`` of the levels of ``re_form`` to draw (all by default). Needs ``re_form``.
 * ``intervals``, ``legend``: Booleans. By default, intervals are drawn for population-level curves and not for one
   curve per group.
 * ``scale``: ``"model"`` (the default) or ``"original"``, to undo the transformation of a transformed response or
@@ -216,16 +223,26 @@ unless you save them.
 
 .. function:: export_figure(plot as Plot, path as String [, options as Table])
 
-Writes a plot to the file ``path``, whose extension gives the format: ``.pdf``, ``.svg``, ``.png`` or ``.tiff``, as for
-sounds (see :func:`export_figure`). Options:
+Writes a plot to the file ``path``, whose extension gives the format: ``.pdf``, ``.svg``, ``.png``, or ``.tif`` and
+``.tiff``, as for sounds (see :func:`export_figure`). The figure has a white background. Options:
 
-* ``width``, ``height`` (numbers): the size of the figure, in centimetres (default: 16 × 10). The text of the plot is
-  11 pt.
-* ``dpi`` (number): the resolution of PNG and TIFF files (default: 300).
+* ``width``, ``height`` (numbers): the size of the figure, in centimetres, from 2 to 100 (default: 16 × 10). The plot is
+  laid out at that size, with its text at 11 pt: a smaller figure has larger text relative to it.
+* ``dpi`` (number): the resolution of PNG and TIFF files, from 72 to 2400 (default: 300).
 * ``title`` (string): a title instead of the plot's.
+
+Sizes and resolutions outside these ranges are brought within them. Any other option raises an error: unlike figures
+of sounds, plots have no ``font``, ``font_size`` or ``colour`` option. The plot is drawn again from its data when it is
+written, so a data table edited since :func:`plot` gives the edited values.
 
 ------------
 
 .. function:: summarize(plot as Plot)
 
-Prints the plot's title and its summary table (see the ``summary`` field).
+Prints the plot's title and its summary table (see the ``summary`` field) to the console, one line per row, with the
+key columns (facet, group, level...) aligned to the left and the statistics to the right. A plot without a summary
+(e.g. a residuals plot) prints ``(no summary for this plot)``.
+
+Example::
+
+   summarize(plot("f1 ~ vowel", ds, "means", group = "gender"))

@@ -731,6 +731,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_spectrum",  {
 		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nComputes an FFT spectrum from the sound between `t1` and `t2` and returns a Spectrum object."
 	}},
+	{ "export_figure",  {
+		"export_figure(sound as Sound, path as String)\nWrites a figure of the sound (waveform and spectrogram) to a PDF, SVG, PNG or TIFF file.\002",
+		"export_figure(sound as Sound, path as String, options as Table)\nWrites a figure of the sound with options (panels, t1, t2, width, height...).\001\002",
+		"export_figure(annot as Annotation, path as String)\nWrites a figure of the annotation and its sound to a PDF, SVG, PNG or TIFF file.\001\002",
+		"export_figure(annot as Annotation, path as String, options as Table)\nWrites a figure of the annotation with options (layers, panels, t1, t2...).\001\002",
+		"export_figure(plot as Plot, path as String)\nWrites a plot to a PDF, SVG, PNG or TIFF file (16 x 10 cm).\001\002",
+		"export_figure(plot as Plot, path as String, options as Table)\nWrites a plot with options: width, height (cm), dpi, title.\001"
+	}},
 	{ "get_spectral_moments",  {
 		"get_spectral_moments(sound as Sound, channel as Integer, time as Number,\n                     window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (centre of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\"."
 	}},
@@ -765,6 +773,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"filter(table as DataTable, expression as String)\nReturns a new dataset containing only the rows that match the filter expression.\002",
 		"filter(table as DataTable, expression as String, label as String)\nReturns a filtered dataset with the given label.\001"
 	}},
+	{ "create_dataset",  {
+		"create_dataset(names as List, columns as List)\nReturns a new dataset whose columns are named `names` and hold `columns` (Arrays, or Lists\nof numbers or text, all of the same length). It is added to the project in memory only.\002",
+		"create_dataset(names as List, columns as List, label as String)\nThe same, shown with the label `label`.\001"
+	}},
 
 	// ── Statistical modeling ────────────────────────────────────
 	{ "fit",  {
@@ -776,7 +788,21 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec)\nFits a Bayesian model with the specified family using INLA-style approximate inference.\001"
 	}},
 	{ "summarize",  {
-		"summarize(model as Model)\nPrints a detailed summary of the fitted model."
+		"summarize(model as Model)\nPrints a detailed summary of the fitted model.\002",
+		"summarize(plot as Plot)\nPrints the title and the summary table of a plot (see its `summary` field).\001"
+	}},
+	{ "plot",  {
+		"plot(formula as String, data as DataTable)\nReturns a plot of the data, of the kind that the types of the variables call for (as Auto in the Explore tab).\002",
+		"plot(formula as String, data as DataTable, kind as String)\nReturns a plot of the data: kind is \"auto\", \"histogram\", \"bar\", \"means\", \"proportion\", \"boxplot\", \"scatter\", \"heatmap\", \"formant\" or \"trajectory\".\001\002",
+		"plot(formula as String, data as DataTable, options as Table)\nReturns a plot of the data with options, usually given as named arguments: plot(\"f1 ~ vowel\", ds, group = \"gender\").\001\002",
+		"plot(formula as String, data as DataTable, kind as String, options as Table)\nReturns a plot of the data of the given kind, with options: plot(\"F1 ~ F2\", ds, \"formant\", group = \"vowel\", ellipses = true).\001\002",
+		"plot(model as Model, data as DataTable)\nReturns the effects plot of a model fitted on `data`.\001\002",
+		"plot(model as Model, data as DataTable, kind as String)\nReturns a plot of a model: kind is \"effects\", \"residuals\", \"qq\", \"scaled_residuals\", \"scaled_qq\", \"acf\", \"ppc\" or \"posterior\".\001\002",
+		"plot(model as Model, data as DataTable, options as Table)\nReturns the effects plot of a model, with options: term, by, re_form, levels, intervals, legend, scale.\001\002",
+		"plot(model as Model, data as DataTable, kind as String, options as Table)\nReturns a plot of a model of the given kind, with options.\001"
+	}},
+	{ "view",  {
+		"view(plot as Plot)\nShows a plot: a plot of data in the Explore tab of an analysis of its data,\na plot of a model in the Effects or Diagnostics tab of a new analysis."
 	}},
 	{ "get_coef",  {
 		"get_coef(model as Model)\nReturns the coefficient table of the fitted model as an Array."
