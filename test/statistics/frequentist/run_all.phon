@@ -58,6 +58,7 @@ import test_gam
 import test_gam_predict
 import test_gam_ar
 import test_gam_te
+import test_gam_reml_scale
 import test_nested
 
 # Regression tests of the audit findings A1-F1 (Student-t nu stopping on

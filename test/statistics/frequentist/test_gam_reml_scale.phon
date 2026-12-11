@@ -1,0 +1,48 @@
+# =====================================================================
+# test_gam_reml_scale.phon — REML scale of Gaussian GAMs whose smooth is
+# in its penalty null space (reference_gam_reml_scale.json, from
+# gen_reference_gam_reml_scale.R; data in test/data/student_nu_bound/).
+#
+# Regression test: beta' S_lambda beta in the REML scale was a quadratic
+# form, rounding error times lambda ~ 1e12 here (-31 on d07), and the
+# residual SE was off by up to 1.6e-5 relative. The truth is linear, so
+# lambda goes to its cap and the reference is exact: the residual SE of
+# lm(y ~ x), and SE sigma / sqrt(n) for the intercept.
+#
+# Checks, for every dataset: REML was used; log10(lambda) is near its
+# cap (else the reference does not apply); residual SE and intercept SE
+# to 1e-8 relative.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_gam_reml_scale.json")
+var refs = load_reference(REF)["models"]
+var names = ["d07", "d22"]
+
+start_section("GAUSSIAN GAM: REML SCALE IN THE PENALTY NULL SPACE")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "gaussian", {"fit_method": "REML"})
+        if m.fit_method == "REML" then
+            record_pass()
+        else
+            record_fail(tag & ": fit_method is " & m.fit_method & ", expected REML")
+        end
+        if m.smooth_log_lambda[1] >= 11.0 then
+            record_pass()
+        else
+            record_fail(tag & ": log10(lambda) = " & m.smooth_log_lambda[1] & ", not at its cap: the reference does not apply")
+        end
+        check(tag & " residual SE", m.rse, r["sigma"], 1e-8, 0.0)
+        check(tag & " intercept SE", m.se[1], r["se_intercept"], 1e-8, 0.0)
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

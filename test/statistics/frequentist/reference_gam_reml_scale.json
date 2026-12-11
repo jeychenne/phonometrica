@@ -1,0 +1,20 @@
+{
+  "description": "Gaussian GAM y ~ s(x), REML, linear truth: lambda at its cap, where the REML scale equals the residual SE of lm(y ~ x)",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "models": {
+    "d07": {
+      "file": "student_nu_bound/d07.csv",
+      "formula": "y ~ s(x)",
+      "nobs": 400,
+      "sigma": 48.6076336813559,
+      "se_intercept": 2.43038168406779
+    },
+    "d22": {
+      "file": "student_nu_bound/d22.csv",
+      "formula": "y ~ s(x)",
+      "nobs": 400,
+      "sigma": 33.3819505168452,
+      "se_intercept": 1.66909752584226
+    }
+  }
+}

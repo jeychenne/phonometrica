@@ -3494,8 +3494,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// because the off-diagonal blocks of (X'X + S)⁻¹ propagate the smooth
 	// uncertainty into the parametric SEs.
 	// Scale: RSS/(n − τ) under GCV; under REML the REML estimate
-	// (RSS + β̂'S_λβ̂)/(n − M_p), as mgcv's sig2 for method = "REML".
-	double sigma2 = reml ? (rss + beta_vec.dot(S_final * beta_vec)) / n_minus_Mp
+	// (RSS + β̂'S_λβ̂)/(n − M_p), as mgcv's sig2 for method = "REML", with
+	// β̂'S_λβ̂ as a sum of squares (see PenaltySet::quad: as a quadratic
+	// form it is rounding error times λ when λ is near 1e12).
+	double sigma2 = reml ? (rss + pen.quad(log_lambda, beta_vec)) / n_minus_Mp
 	                     : rss / ((double)n - edf_total);
 	if (bayes) sigma2 = sigma_mode * sigma_mode;
 	if (sigma2 <= 0) sigma2 = 1e-10;
