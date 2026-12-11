@@ -174,6 +174,21 @@ for `t_family`, so the reference shipped with no `nu` field and
 reference were fixed in the same pass, and nu is now skipped only past
 `NU_COMPARISON_CUTOFF = 1000`, which is the engine's own clamp.
 
+### Audit regression tests (not in the M1–M5 shape)
+
+Two tests check fixes of the 2026-12 audit of the engine against
+references that are not a glmmTMB fit of the same model, because the
+point is to compare with the exact maximum likelihood:
+
+| Test | Generator | Data | What it tests |
+|------|-----------|------|---------------|
+| `test_student_nu_bound.phon` | `gen_reference_student_nu_bound.R` | `student_nu_bound/*.csv` (9 simulated `y ~ x` datasets) | Student t near and on the bounds of nu = [2, 1000] against direct ML with `dt()` (finding A1-F1): log-likelihood within 1e-4 of the constrained maximum, and nu on a bound flagged (`well_identified = false`, warning) |
+| `test_beta_mixed_ml.phon` | `gen_reference_beta_mixed_ml.R` | `beta_mixed_ml/{a,b}.csv` (`y ~ x + (1\|s)`, phi = 15 and 2) | Beta mixed models against the exact ML by adaptive Gauss-Hermite quadrature and glmmTMB (finding A1-F2): estimates, phi, SD, and the Laplace log-likelihood |
+
+The Bayesian counterpart of the first is
+`../bayesian/test_student_nu_bound.phon`, whose generator computes the
+posterior mode of the default model directly from the same data.
+
 ## Engine choice and dual references
 
 For most families a single reference engine suffices: well-behaved

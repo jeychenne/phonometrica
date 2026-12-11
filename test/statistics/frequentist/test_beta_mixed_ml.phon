@@ -1,0 +1,63 @@
+# =====================================================================
+# test_beta_mixed_ml.phon — beta random-intercept models against the
+# exact maximum-likelihood fit (adaptive Gauss–Hermite quadrature) and
+# glmmTMB (reference_beta_mixed_ml.json, from gen_reference_beta_mixed_ml.R;
+# data in test/data/beta_mixed_ml/).
+#
+# Regression test for audit finding A1-F2. The inner solver built the
+# weight and working response of the beta family from V(μ) and dμ/dη,
+# i.e. those of a quasi-likelihood, so a beta mixed model was not fitted
+# by the Laplace approximation of its marginal likelihood. On dataset b
+# (φ ≈ 2) the intercept was 0.64 SE off, the random-effect SD 16 % too
+# small, and the reported log-likelihood 1.03 above glmmTMB's.
+#
+# Checks, for both datasets (y ~ x + (1|s), 30 groups of 20):
+#   * fixed effects within 0.01 SE of the exact ML (glmmTMB: 0.0012 SE);
+#   * φ within 0.2 % and SD(intercept | s) within 0.5 % (glmmTMB: 0.02 %
+#     and 0.18 %);
+#   * log-likelihood equal to glmmTMB's, which is the maximum of the same
+#     Laplace approximation of the beta model, within 2e-3;
+#   * standard errors: Phonometrica's come from the expected information
+#     (Henderson matrix with the Fisher weights, extended by φ), the
+#     exact ones and glmmTMB's from the observed information; they
+#     differ by up to 5 % at φ ≈ 2 (slope of dataset b), hence the
+#     tolerance of 6 %, while the intercept agrees to 1 %.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_beta_mixed_ml.json")
+var refs = load_reference(REF)["models"]
+var names = ["a", "b"]
+
+start_section("BETA MIXED MODELS, EXACT ML (A1-F2)")
+
+for k = 1 to len(names) do
+    var tag = "beta_mixed_" & names[k]
+    var r = refs[names[k]]
+    var ml = r["ml"]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "beta")
+        var b = get_coef(m)
+        for j = 1 to 2 do
+            var se = ml["se"][j]
+            check(tag & " coef[" & j & "] (in SE units)", (b[j] - ml["coef"][j]) / se, 0.0, 0.0, 0.01)
+        end
+        check(tag & " phi / exact phi", m.phi / ml["phi"], 1.0, 0.0, 0.002)
+        check(tag & " sd(Intercept|s) / exact sd", m.ranef_sd[1] / ml["ranef_sd"], 1.0, 0.0, 0.005)
+        check(tag & " loglik (Laplace, = glmmTMB)", m.loglik, r["glmmTMB"]["loglik"], 0.0, 0.002)
+        # Ratios to the exact SE (check() floors its relative scale at 1).
+        check(tag & " se[1] / exact se[1]", m.se[1] / ml["se"][1], 1.0, 0.0, 0.02)
+        check(tag & " se[2] / exact se[2]", m.se[2] / ml["se"][2], 1.0, 0.0, 0.06)
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": converged = false")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

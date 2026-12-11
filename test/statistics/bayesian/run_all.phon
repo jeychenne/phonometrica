@@ -40,6 +40,7 @@ import test_negbin
 import test_negbin_owls
 import test_beta
 import test_student
+import test_student_nu_bound
 import test_real_schwa
 
 # Mixed models with more than six hyperparameters (fractional

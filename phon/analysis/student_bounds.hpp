@@ -60,6 +60,19 @@ namespace phonometrica::stats {
 // yet constexpr in C++20).  Used by CCD grid construction and log-space
 // prior integration.
 //
+// How the bounds are enforced. ν is optimised as log ν. The objectives
+// evaluate the family at clamp(exp(log ν), NU_MIN, NU_MAX), so that any
+// log ν outside [LOG_NU_MIN, LOG_NU_MAX] — a grid point, a posterior draw —
+// still gives a finite value; but the objective is then exactly flat in
+// that coordinate, and an optimiser that steps there sees a zero gradient
+// and stops on the bound while the likelihood still rises inside it
+// (audit A1-F1: ν̂ = 2 reported as converged, and in Bayesian fits a
+// posterior of ν collapsed to a point). The outer optimisers of the mixed
+// engine are therefore given the bounds as a box on log ν
+// (mixed_model.cpp, struct Box): they never evaluate outside it, and they
+// stop on a bound only when the objective decreases outwards. A final
+// estimate on a bound is flagged (warning, well_identified = false).
+//
 // ALL ν-clamping sites in the engine MUST use these bounds:
 //
 //   - mixed_model.cpp: ~17 std::clamp(std::exp(theta[...]), NU_MIN, NU_MAX)

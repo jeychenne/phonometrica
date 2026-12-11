@@ -1,0 +1,47 @@
+{
+  "description": "Beta random-intercept models: exact maximum likelihood (adaptive Gauss-Hermite quadrature, 61 nodes) and glmmTMB beta_family (audit A1-F2)",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "glmmTMB_version": "1.1.13",
+  "models": {
+    "a": {
+      "file": "beta_mixed_ml/a.csv",
+      "formula": "y ~ x + (1|s)",
+      "coef_names": ["(Intercept)", "x"],
+      "ml": {
+        "coef": [0.266660574943638, 0.646228232262013],
+        "se": [0.125562318485126, 0.0224158075726727],
+        "phi": 16.6425431935455,
+        "ranef_sd": 0.677774100318617,
+        "loglik_exact": 455.461620227406,
+        "laplace_at_ml": 455.403808392008
+      },
+      "glmmTMB": {
+        "coef": [0.266648702007736, 0.64624453407036],
+        "se": [0.125540666524878, 0.0224143266261007],
+        "phi": 16.6448899624014,
+        "ranef_sd": 0.677656291920197,
+        "loglik": 455.403812448768
+      }
+    },
+    "b": {
+      "file": "beta_mixed_ml/b.csv",
+      "formula": "y ~ x + (1|s)",
+      "coef_names": ["(Intercept)", "x"],
+      "ml": {
+        "coef": [-2.03899173982821, 0.396007012026453],
+        "se": [0.132090825091377, 0.0495362339953244],
+        "phi": 2.10719837213643,
+        "ranef_sd": 0.62220309208851,
+        "loglik_exact": 1810.72576992513,
+        "laplace_at_ml": 1810.62829462143
+      },
+      "glmmTMB": {
+        "coef": [-2.03884174470516, 0.395994030904],
+        "se": [0.131913098113585, 0.0495370186220509],
+        "phi": 2.10689831642431,
+        "ranef_sd": 0.621092980653333,
+        "loglik": 1810.62836351955
+      }
+    }
+  }
+}

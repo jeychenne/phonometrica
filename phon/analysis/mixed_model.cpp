@@ -52,6 +52,7 @@
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <phon/third_party/LBFGSpp/LBFGS.h>
+#include <phon/third_party/LBFGSpp/LBFGSB.h>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/regression.hpp>
 #include <phon/analysis/waic.hpp>
@@ -131,6 +132,10 @@ struct ProfiledResult
 	Eigen::VectorXd u;
 	Eigen::VectorXd mu;
 	double laplace_nll;
+	// Families with observed_weights (beta): whether ½ log|H_uu| used the
+	// observed information ("exact") or fell back to the Fisher weights
+	// ("fisher_info"). Empty otherwise.
+	String laplace_method;
 };
 
 
@@ -773,11 +778,15 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 //       second moment, well-defined IRLS weights). NU_MIN enforces that.
 //
 //   (2) When the user picks UniformPrior{NU_MIN, NU_MAX} for student_nu,
-//       the prior returns a -1e30 hard barrier outside support. Without
-//       clamping, L-BFGS central-difference gradient stencils straddle
-//       the boundary and produce -1e30-vs-finite differences that abort
-//       multi-start. The clamp saturates the prior contribution at the
-//       boundary so the optimizer sees a flat region instead of a cliff.
+//       the prior returns a -1e30 hard barrier outside support. Grid
+//       points and slice points outside the box must not hit that cliff.
+//
+// The clamp makes the objective flat in log ν outside the box, and a flat
+// region stops a gradient-based optimiser (audit A1-F1). The outer
+// optimisers therefore never go there: they are given the box on log ν
+// (struct Box, student_nu_box) and keep their finite-difference stencils
+// inside it, so for them the clamp is a no-op. It still matters for the
+// CCD grid and the ν slice, whose points can fall outside the box.
 //
 // With the default GammaPrior the prior is continuous and bounded
 // everywhere on (0, ∞), so (2) doesn't bite, but the clamp is still
@@ -1107,6 +1116,142 @@ static double full_log_det_H(const Eigen::VectorXd &w,
 
 enum class LaplaceMethod { Exact, FisherInfo };
 
+// log|Z'WZ + D⁻¹| for weights w that may be negative for single
+// observations (observed information of a non-canonical family). Returns
+// nullopt when the matrix is not numerically positive definite, so that the
+// caller can fall back to a weight form that always gives a PD matrix.
+static std::optional<double> try_full_log_det_H(
+    const Eigen::VectorXd &w,
+    const std::vector<Eigen::MatrixXd> &D_inv,
+    const GroupLayout &lay,
+    intptr_t n)
+{
+	intptr_t J = lay.J_total;
+	// Single-group fast path
+	if (lay.G == 1) {
+		intptr_t qg = lay.q[0];
+		auto &idx = *lay.group_indices[0];
+		std::vector<Eigen::MatrixXd> blocks(lay.J[0], D_inv[0]);
+
+		for (intptr_t i = 0; i < n; i++) {
+			intptr_t j = idx[i];
+			for (intptr_t t1 = 0; t1 < qg; t1++) {
+				double wz1 = w[i] * lay.Z(0, i, t1);
+				for (intptr_t t2 = t1; t2 < qg; t2++) {
+					double val = wz1 * lay.Z(0, i, t2);
+					blocks[j](t1, t2) += val;
+					if (t1 != t2) blocks[j](t2, t1) += val;
+				}
+			}
+		}
+
+		double ld = 0;
+		for (intptr_t j = 0; j < lay.J[0]; j++) {
+			if (qg == 1) {
+				double d = blocks[j](0, 0);
+				if (!(d > 0) || !std::isfinite(d)) return std::nullopt;
+				ld += std::log(d);
+			} else {
+				Eigen::LDLT<Eigen::MatrixXd> ldlt(blocks[j]);
+				if (ldlt.info() != Eigen::Success) return std::nullopt;
+				Eigen::VectorXd D = ldlt.vectorD();
+				double max_d = D.array().abs().maxCoeff();
+				double tol = 1e-12 * std::max(max_d, 1.0);
+				for (intptr_t k = 0; k < D.size(); k++) {
+					if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
+				}
+				ld += D.array().log().sum();
+			}
+		}
+		return ld;
+	}
+
+	// General path: assemble full J × J matrix
+	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(J, J);
+	for (intptr_t g = 0; g < lay.G; g++) {
+		intptr_t qg = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++) {
+			intptr_t base = lay.offset[g] + j * qg;
+			for (intptr_t t1 = 0; t1 < qg; t1++) {
+				for (intptr_t t2 = 0; t2 < qg; t2++) {
+					H(base + t1, base + t2) = D_inv[g](t1, t2);
+				}
+			}
+		}
+	}
+	for (intptr_t i = 0; i < n; i++) {
+		for (intptr_t g1 = 0; g1 < lay.G; g1++) {
+			intptr_t qg1 = lay.q[g1];
+			intptr_t base1 = lay.offset[g1] + (*lay.group_indices[g1])[i] * qg1;
+			for (intptr_t t1 = 0; t1 < qg1; t1++) {
+				double wz1 = w[i] * lay.Z(g1, i, t1);
+				for (intptr_t g2 = 0; g2 < lay.G; g2++) {
+					intptr_t qg2 = lay.q[g2];
+					intptr_t base2 = lay.offset[g2] + (*lay.group_indices[g2])[i] * qg2;
+					for (intptr_t t2 = 0; t2 < qg2; t2++) {
+						H(base1 + t1, base2 + t2) += wz1 * lay.Z(g2, i, t2);
+					}
+				}
+			}
+		}
+	}
+
+	Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
+	if (ldlt.info() != Eigen::Success) return std::nullopt;
+	Eigen::VectorXd D = ldlt.vectorD();
+	double max_d = D.array().abs().maxCoeff();
+	double tol = 1e-12 * std::max(max_d, 1.0);
+	for (intptr_t k = 0; k < D.size(); k++) {
+		if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
+	}
+	return D.array().log().sum();
+}
+
+
+// Generic hybrid Laplace log-determinant: the observed information when
+// Z'W_obs Z + D⁻¹ is positive definite, else the Fisher weights (always PD
+// since they are non-negative). Used by the beta family, whose inner loop
+// iterates with Fisher weights but whose Laplace approximation needs the
+// curvature of the log-likelihood itself at the mode.
+static double full_log_det_H_hybrid(
+    const Eigen::VectorXd &w_obs,
+    const Eigen::VectorXd &w_fisher,
+    const std::vector<Eigen::MatrixXd> &D_inv,
+    const GroupLayout &lay,
+    intptr_t n,
+    LaplaceMethod &out_method)
+{
+	out_method = LaplaceMethod::Exact;
+	if (lay.J_total == 0) return 0.0;
+	std::optional<double> exact;
+	if (lay.G == 1)
+	{
+		exact = try_full_log_det_H(w_obs, D_inv, lay, n);   // block-diagonal fast path
+	}
+	else
+	{
+		// Crossed factors: sparse LDLᵀ as in full_log_det_H (the dense
+		// J × J path of try_full_log_det_H is O(J³)). Without pivoting,
+		// H is PD exactly when every pivot is positive.
+		Eigen::SparseMatrix<double> H = build_full_H_sparse(w_obs, D_inv, lay, n);
+		Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt;
+		ldlt.compute(H);
+		if (ldlt.info() == Eigen::Success)
+		{
+			Eigen::VectorXd D = ldlt.vectorD();
+			double tol = 1e-12 * std::max(D.cwiseAbs().maxCoeff(), 1.0);
+			bool pd = true;
+			for (intptr_t k = 0; k < D.size() && pd; k++)
+				pd = (D[k] > tol) && std::isfinite(D[k]);
+			if (pd) exact = D.array().log().sum();
+		}
+	}
+	if (exact.has_value()) return *exact;
+	out_method = LaplaceMethod::FisherInfo;
+	return full_log_det_H(w_fisher, D_inv, lay, n);
+}
+
+
 static double student_full_log_det_H_hybrid(
     const Eigen::VectorXd &y,
     const Eigen::VectorXd &mu,
@@ -1131,87 +1276,8 @@ static double student_full_log_det_H_hybrid(
 		w_exact[i] = (nu + 1.0) * (nu_sigma2 - r2) / (denom * denom);
 	}
 
-	// Try the exact form. Mirrors full_log_det_H structure but inlined
-	// here so we can detect non-PD and fall back atomically.
 	auto try_with_weights = [&](const Eigen::VectorXd &w) -> std::optional<double> {
-		// Single-group fast path
-		if (lay.G == 1) {
-			intptr_t qg = lay.q[0];
-			auto &idx = *lay.group_indices[0];
-			std::vector<Eigen::MatrixXd> blocks(lay.J[0], D_inv[0]);
-
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t j = idx[i];
-				for (intptr_t t1 = 0; t1 < qg; t1++) {
-					double wz1 = w[i] * lay.Z(0, i, t1);
-					for (intptr_t t2 = t1; t2 < qg; t2++) {
-						double val = wz1 * lay.Z(0, i, t2);
-						blocks[j](t1, t2) += val;
-						if (t1 != t2) blocks[j](t2, t1) += val;
-					}
-				}
-			}
-
-			double ld = 0;
-			for (intptr_t j = 0; j < lay.J[0]; j++) {
-				if (qg == 1) {
-					double d = blocks[j](0, 0);
-					if (!(d > 0) || !std::isfinite(d)) return std::nullopt;
-					ld += std::log(d);
-				} else {
-					Eigen::LDLT<Eigen::MatrixXd> ldlt(blocks[j]);
-					if (ldlt.info() != Eigen::Success) return std::nullopt;
-					Eigen::VectorXd D = ldlt.vectorD();
-					double max_d = D.array().abs().maxCoeff();
-					double tol = 1e-12 * std::max(max_d, 1.0);
-					for (intptr_t k = 0; k < D.size(); k++) {
-						if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
-					}
-					ld += D.array().log().sum();
-				}
-			}
-			return ld;
-		}
-
-		// General path: assemble full J × J matrix
-		Eigen::MatrixXd H = Eigen::MatrixXd::Zero(J, J);
-		for (intptr_t g = 0; g < lay.G; g++) {
-			intptr_t qg = lay.q[g];
-			for (intptr_t j = 0; j < lay.J[g]; j++) {
-				intptr_t base = lay.offset[g] + j * qg;
-				for (intptr_t t1 = 0; t1 < qg; t1++) {
-					for (intptr_t t2 = 0; t2 < qg; t2++) {
-						H(base + t1, base + t2) = D_inv[g](t1, t2);
-					}
-				}
-			}
-		}
-		for (intptr_t i = 0; i < n; i++) {
-			for (intptr_t g1 = 0; g1 < lay.G; g1++) {
-				intptr_t qg1 = lay.q[g1];
-				intptr_t base1 = lay.offset[g1] + (*lay.group_indices[g1])[i] * qg1;
-				for (intptr_t t1 = 0; t1 < qg1; t1++) {
-					double wz1 = w[i] * lay.Z(g1, i, t1);
-					for (intptr_t g2 = 0; g2 < lay.G; g2++) {
-						intptr_t qg2 = lay.q[g2];
-						intptr_t base2 = lay.offset[g2] + (*lay.group_indices[g2])[i] * qg2;
-						for (intptr_t t2 = 0; t2 < qg2; t2++) {
-							H(base1 + t1, base2 + t2) += wz1 * lay.Z(g2, i, t2);
-						}
-					}
-				}
-			}
-		}
-
-		Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
-		if (ldlt.info() != Eigen::Success) return std::nullopt;
-		Eigen::VectorXd D = ldlt.vectorD();
-		double max_d = D.array().abs().maxCoeff();
-		double tol = 1e-12 * std::max(max_d, 1.0);
-		for (intptr_t k = 0; k < D.size(); k++) {
-			if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
-		}
-		return D.array().log().sum();
+		return try_full_log_det_H(w, D_inv, lay, n);
 	};
 
 	auto exact_result = try_with_weights(w_exact);
@@ -1615,7 +1681,20 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		// z_i on the Xβ+Zu scale (offset excluded) so the Henderson solve
 		// recovers β without absorbing the offset.
 		Eigen::VectorXd w(n), z(n);
-		if (fam.custom_weights)
+		if (fam.custom_weights && fam.score_eta)
+		{
+			// Beta: Fisher scoring on the family's own log-likelihood,
+			// z = η + (∂ℓ/∂η) / w, so that the fixed point solves its
+			// score equations (see Family::score_eta).
+			w = fam.custom_weights(ym, mu);
+			Eigen::VectorXd sc = fam.score_eta(ym, mu);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				w[i] = std::max(w[i], 1e-10);
+				z[i] = eta[i] + sc[i] / w[i];
+			}
+		}
+		else if (fam.custom_weights)
 		{
 			w = fam.custom_weights(ym, mu);
 			Eigen::VectorXd me = fam.mu_eta(mu);
@@ -1873,7 +1952,22 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			w_final[i] = d * d / v;
 		}
 	}
-	double log_det_Huu = full_log_det_H(w_final, D_inv, lay, n);
+	double log_det_Huu;
+	if (fam.observed_weights)
+	{
+		// Beta: the Laplace approximation needs the curvature of the
+		// log-likelihood at the mode (observed information), with the
+		// Fisher weights as the fallback when that H_uu is not PD.
+		LaplaceMethod method;
+		log_det_Huu = full_log_det_H_hybrid(fam.observed_weights(ym, res.mu), w_final,
+		                                     D_inv, lay, n, method);
+		if (J > 0)
+			res.laplace_method = (method == LaplaceMethod::Exact) ? String("exact") : String("fisher_info");
+	}
+	else
+	{
+		log_det_Huu = full_log_det_H(w_final, D_inv, lay, n);
+	}
 
 	res.laplace_nll = cond_nll + prior_nll + 0.5 * log_det_Huu
 	                  - 0.5 * J * std::log(2.0 * M_PI);
@@ -2043,7 +2137,20 @@ static ProfiledResult solve_u_given_beta(
 		// Working weights and residual r = z - Xβ
 		Eigen::VectorXd w(n), r(n);
 		bool bad = false;
-		if (fam.custom_weights)
+		if (fam.custom_weights && fam.score_eta)
+		{
+			// Beta: Fisher scoring on the family's own log-likelihood
+			// (working residual = score / Fisher weight), as in solve_pirls.
+			w = fam.custom_weights(ym, mu);
+			Eigen::VectorXd sc = fam.score_eta(ym, mu);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				w[i] = std::max(w[i], 1e-10);
+				r[i] = eta[i] - Xbeta[i] + sc[i] / w[i];
+				if (!std::isfinite(r[i]) || !std::isfinite(w[i])) bad = true;
+			}
+		}
+		else if (fam.custom_weights)
 		{
 			w = fam.custom_weights(ym, mu);
 			Eigen::VectorXd me = fam.mu_eta(mu);
@@ -2256,7 +2363,21 @@ static ProfiledResult solve_u_given_beta(
 			w_f[i] = d * d / v;
 		}
 	}
-	double log_det_Huu = full_log_det_H(w_f, D_inv, lay, n);
+	double log_det_Huu;
+	if (fam.observed_weights)
+	{
+		// Beta: observed information at the mode, Fisher fallback (see
+		// the same block in solve_pirls).
+		LaplaceMethod method;
+		log_det_Huu = full_log_det_H_hybrid(fam.observed_weights(ym, res.mu), w_f,
+		                                     D_inv, lay, n, method);
+		if (J > 0)
+			res.laplace_method = (method == LaplaceMethod::Exact) ? String("exact") : String("fisher_info");
+	}
+	else
+	{
+		log_det_Huu = full_log_det_H(w_f, D_inv, lay, n);
+	}
 	double half_log_det_Huu = 0.5 * log_det_Huu;
 	double minus_half_J_log_2pi = -0.5 * J * std::log(2.0 * M_PI);
 
@@ -2393,13 +2514,10 @@ struct PirlsObjective
 			// CCD reweighting consistent with this MAP.
 			//
 			// ν is clamped to [NU_MIN, NU_MAX] before the prior call to match the
-			// existing family-evaluation clamp pattern. Without this clamp,
-			// L-BFGS central-difference gradients straddle the prior
-			// support boundary and produce -1e30-vs-finite stencils that
-			// abort multi-start. With clamping, the prior contribution
-			// saturates at log(200) outside support — no cliff — and the
-			// optimizer converges cleanly to the boundary when the data
-			// want ν > 200.
+			// existing family-evaluation clamp pattern. The optimisers that
+			// call this objective are box-constrained on log ν (see Box)
+			// and never evaluate it outside [log NU_MIN, log NU_MAX], where
+			// the clamp would make it flat; inside, the clamp is a no-op.
 			if (fam.name == "student")
 			{
 				double sigma_t = std::exp(theta[n_chol]);
@@ -2417,7 +2535,10 @@ struct PirlsObjective
 		// Poisson with log link, NB with log link, binomial with logit
 		// link), w_PIRLS coincides with the observed Hessian at the
 		// score-equation root, so the Laplace approximation is correct
-		// as computed.  For Student-t — which is not an exponential
+		// as computed.  (The beta family, not an exponential family
+		// either, has its own observed weights, applied inside
+		// solve_pirls / solve_u_given_beta: Family::observed_weights.)
+		// For Student-t — which is not an exponential
 		// family — w_PIRLS differs from the observed Hessian at every
 		// observation, even at the mode, by the (νσ²−r²) factor in the
 		// numerator.  Without correction, the surface the outer L-BFGS
@@ -2579,10 +2700,11 @@ struct LaplaceJointObjective
 			// be computed under the same objective.
 			//
 			// ν is clamped to [NU_MIN, NU_MAX] for the same reason as Site 1 —
-			// see the comment there. The clamp also keeps the FD
-			// Hessian well-defined when saved_theta lands at or near
-			// the boundary (the post-fit no-RE path computes H via
-			// central differences with h=1e-3).
+			// see the comment there. When saved_theta lies on or near a
+			// bound, the FD Hessians computed on this objective (post-fit
+			// no-RE path, h=1e-3; full-Laplace vcov) move their stencil
+			// inside the box (compute_fd_hessian with a Box), so they never
+			// mix the flat clamped region into the curvature.
 			if (fam.name == "student")
 			{
 				double sigma_t = std::exp(phi[p + n_chol]);
@@ -2646,6 +2768,62 @@ struct LaplaceJointObjective
 //
 // The Objective type must provide: double eval(const Eigen::VectorXd &) const
 
+// ---------------------------------------------------------------------
+// Box constraints on outer parameters
+// ---------------------------------------------------------------------
+//
+// Student-t ν is optimised as log ν and restricted to [NU_MIN, NU_MAX]
+// (student_bounds.hpp). The objectives evaluate the family at
+// clamp(exp(log ν), NU_MIN, NU_MAX), so outside the box they are exactly
+// flat in that coordinate: an unconstrained optimiser whose iterate lands
+// there sees a zero gradient and stops, reporting convergence on the
+// bound while the likelihood still rises inside it (audit A1-F1). The
+// bound is therefore given to the optimisers instead: iterates are
+// projected onto the box, finite-difference stencils are moved inside it
+// (no point outside is ever evaluated), and a coordinate on a bound is
+// held there only while the gradient points out of the box (projected
+// gradient). A point on a bound is then accepted only when the one-sided
+// derivative says that the objective decreases outwards.
+//
+// Unbounded coordinates have lo = −∞, hi = +∞; a null Box* means no
+// constraint at all, and every optimiser then runs exactly as before.
+struct Box
+{
+	Eigen::VectorXd lo, hi;
+
+	bool bounded(intptr_t j) const { return std::isfinite(lo[j]) || std::isfinite(hi[j]); }
+
+	Eigen::VectorXd project(const Eigen::VectorXd &x) const { return x.cwiseMax(lo).cwiseMin(hi); }
+
+	// Centre of a central-difference stencil of half-width h along
+	// coordinate j that keeps both points inside the box.
+	double fd_centre(intptr_t j, double x, double h) const
+	{
+		double a = lo[j] + h, b = hi[j] - h;
+		if (a > b) return 0.5 * (lo[j] + hi[j]);
+		return std::clamp(x, a, b);
+	}
+
+	// Coordinate j is on a bound and the gradient g of the objective
+	// (which is minimised) points out of the box.
+	bool active(intptr_t j, double x, double g) const
+	{
+		return (x <= lo[j] && g > 0) || (x >= hi[j] && g < 0);
+	}
+};
+
+// Box with log ν (coordinate nu_index) restricted to [log NU_MIN, log NU_MAX].
+static Box student_nu_box(intptr_t dim, intptr_t nu_index)
+{
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	Box b;
+	b.lo = Eigen::VectorXd::Constant(dim, -inf);
+	b.hi = Eigen::VectorXd::Constant(dim, inf);
+	b.lo[nu_index] = LOG_NU_MIN;
+	b.hi[nu_index] = LOG_NU_MAX;
+	return b;
+}
+
 struct NewtonResult
 {
 	Eigen::VectorXd theta;
@@ -2661,12 +2839,14 @@ static NewtonResult newton_optimize(const Objective &obj,
                                      int max_iter = 200,
                                      double grad_tol = 1e-8,
                                      FittingCallback progress = nullptr,
-                                     double h_scale_hint = 0)
+                                     double h_scale_hint = 0,
+                                     const Box *box = nullptr)
 {
 	intptr_t dim = theta.size();
 	NewtonResult res;
 	res.converged = false;
 	res.optimizer = "newton";
+	if (box) theta = box->project(theta);
 	res.fx = obj.eval(theta);
 	int stall_count = 0;
 
@@ -2686,12 +2866,22 @@ static NewtonResult newton_optimize(const Objective &obj,
 
 		double f0 = res.fx;
 
-		// Per-dimension step sizes, forward/backward function values
+		// Per-dimension step sizes, forward/backward function values.
+		// The stencil is centred on θ, except that with a box a bounded
+		// coordinate within h of its bound is centred inside (gradient
+		// and Hessian then come from a point O(h) away, which is all an
+		// optimiser needs, and nothing outside the box is evaluated).
 		std::vector<double> h(dim), fp(dim), fm(dim);
+		Eigen::VectorXd centre = theta;
 		for (intptr_t j = 0; j < dim; j++)
 		{
 			h[j] = h_scale * std::max(std::abs(theta[j]), 1.0);
-			Eigen::VectorXd tp = theta, tm = theta;
+			if (box && box->bounded(j)) centre[j] = box->fd_centre(j, theta[j], h[j]);
+		}
+		const double fc = (centre == theta) ? f0 : obj.eval(centre);
+		for (intptr_t j = 0; j < dim; j++)
+		{
+			Eigen::VectorXd tp = centre, tm = centre;
 			tp[j] += h[j];
 			tm[j] -= h[j];
 			fp[j] = obj.eval(tp);
@@ -2704,7 +2894,7 @@ static NewtonResult newton_optimize(const Objective &obj,
 		for (intptr_t j = 0; j < dim; j++)
 		{
 			grad[j] = (fp[j] - fm[j]) / (2.0 * h[j]);
-			H(j, j) = (fp[j] - 2.0 * f0 + fm[j]) / (h[j] * h[j]);
+			H(j, j) = (fp[j] - 2.0 * fc + fm[j]) / (h[j] * h[j]);
 		}
 
 		// Off-diagonal: H_{jk} = (f++ − f+− − f−+ + f−−) / (4 h_j h_k)
@@ -2712,7 +2902,7 @@ static NewtonResult newton_optimize(const Objective &obj,
 		{
 			for (intptr_t k = j + 1; k < dim; k++)
 			{
-				Eigen::VectorXd tpp = theta, tpm = theta, tmp = theta, tmm = theta;
+				Eigen::VectorXd tpp = centre, tpm = centre, tmp = centre, tmm = centre;
 				tpp[j] += h[j]; tpp[k] += h[k];
 				tpm[j] += h[j]; tpm[k] -= h[k];
 				tmp[j] -= h[j]; tmp[k] += h[k];
@@ -2731,12 +2921,19 @@ static NewtonResult newton_optimize(const Objective &obj,
 		// space (log σ → −∞, i.e. σ → 0); the gradient there doesn't
 		// converge to 0 because the optimum is at −∞ on the log scale.
 		// Convergence is checked only on the free (interior) parameters.
+		// With a box, a coordinate held on its bound (gradient pointing
+		// outwards) is excluded likewise: the projected gradient is zero
+		// there.
+		std::vector<bool> held(dim, false);
+		if (box)
+			for (intptr_t j = 0; j < dim; j++)
+				held[j] = box->active(j, theta[j], grad[j]);
 		{
 			double grad_norm_free = 0;
 			for (intptr_t j = 0; j < dim; j++)
 			{
 				bool at_boundary = (theta[j] < -10.0 && grad[j] > 0);
-				if (!at_boundary) {
+				if (!at_boundary && !held[j]) {
 					grad_norm_free += grad[j] * grad[j];
 				}
 			}
@@ -2772,11 +2969,26 @@ static NewtonResult newton_optimize(const Objective &obj,
 		// only when an eigenvalue falls 8 orders of magnitude below the
 		// largest (genuinely degenerate or noise-driven), leaving well-
 		// scaled directions untouched.
+		// Held coordinates do not move: the step is the Newton step of the
+		// free coordinates (their rows and columns are replaced by the
+		// identity, with a zero gradient).
+		Eigen::VectorXd grad_free = grad;
+		if (box)
+		{
+			for (intptr_t j = 0; j < dim; j++)
+			{
+				if (!held[j]) continue;
+				H.row(j).setZero();
+				H.col(j).setZero();
+				H(j, j) = 1.0;
+				grad_free[j] = 0.0;
+			}
+		}
 		Eigen::VectorXd step;
 		{
 			Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
 			if (ldlt.info() == Eigen::Success && ldlt.isPositive()) {
-				step = -ldlt.solve(grad);
+				step = -ldlt.solve(grad_free);
 			} else {
 				Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
 				if (eig.info() == Eigen::Success)
@@ -2788,7 +3000,7 @@ static NewtonResult newton_optimize(const Objective &obj,
 					for (intptr_t j = 0; j < evals.size(); j++) {
 						if (evals[j] < floor_val) evals[j] = floor_val;
 					}
-					Eigen::VectorXd g_rot = V.transpose() * grad;
+					Eigen::VectorXd g_rot = V.transpose() * grad_free;
 					Eigen::VectorXd s_rot = -g_rot.array() / evals.array();
 					step = V * s_rot;
 				}
@@ -2796,26 +3008,30 @@ static NewtonResult newton_optimize(const Objective &obj,
 				{
 					// Eigendecomposition failed (extreme pathology); fall
 					// back to steepest descent as a last resort.
-					step = -grad * (1.0 / grad.norm());
+					step = -grad_free * (1.0 / grad_free.norm());
 				}
 			}
 		}
 
 		// ── Backtracking line search (Armijo) ────────────────────
 		double alpha = 1.0;
-		double slope = grad.dot(step);
+		double slope = grad_free.dot(step);
 
 		// If slope ≥ 0 the step is not a descent direction
 		if (slope >= 0) {
-			step = -grad * (1.0 / grad.norm());
-			slope = grad.dot(step);
+			step = -grad_free * (1.0 / grad_free.norm());
+			slope = grad_free.dot(step);
 		}
 
 		for (int ls = 0; ls < 30; ls++)
 		{
 			Eigen::VectorXd theta_new = theta + alpha * step;
+			// With a box: projected step, and the sufficient decrease is
+			// measured along the step actually taken.
+			if (box) theta_new = box->project(theta_new);
+			double expected = box ? grad.dot(theta_new - theta) : alpha * slope;
 			double fx_new = obj.eval(theta_new);
-			if (fx_new <= f0 + 1e-4 * alpha * slope)
+			if (fx_new <= f0 + 1e-4 * expected)
 			{
 				theta = theta_new;
 				res.fx = fx_new;
@@ -2826,6 +3042,7 @@ static NewtonResult newton_optimize(const Objective &obj,
 			{
 				// Line search stalled — accept current best
 				theta = theta + alpha * step;
+				if (box) theta = box->project(theta);
 				res.fx = obj.eval(theta);
 			}
 		}
@@ -2887,9 +3104,10 @@ class LBfgsFdWrapper
 {
 public:
 	LBfgsFdWrapper(const Objective &obj, double h_scale,
-	               FittingCallback progress, int max_iter)
+	               FittingCallback progress, int max_iter,
+	               const Box *box = nullptr)
 		: obj_(obj), h_scale_(h_scale),
-		  progress_(progress), max_iter_(max_iter) {}
+		  progress_(progress), max_iter_(max_iter), box_(box) {}
 
 	double operator()(const Eigen::VectorXd &theta, Eigen::VectorXd &grad)
 	{
@@ -2899,8 +3117,12 @@ public:
 		{
 			double h = h_scale_ * std::max(std::abs(theta[j]), 1.0);
 			Eigen::VectorXd tp = theta, tm = theta;
-			tp[j] += h;
-			tm[j] -= h;
+			// With a box, a bounded coordinate's stencil is moved inside
+			// it (see Box): the one-sided information is what L-BFGS-B
+			// needs to decide whether to leave the bound.
+			double c = (box_ && box_->bounded(j)) ? box_->fd_centre(j, theta[j], h) : theta[j];
+			tp[j] = c + h;
+			tm[j] = c - h;
 			grad[j] = (obj_.eval(tp) - obj_.eval(tm)) / (2.0 * h);
 		}
 		// Progress reporting: LBFGSpp has no per-iteration callback, so we
@@ -2925,6 +3147,7 @@ private:
 	double h_scale_;
 	FittingCallback progress_;
 	int max_iter_;
+	const Box *box_;
 	int call_count_ = 0;
 };
 
@@ -2934,7 +3157,8 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
                                     int max_iter,
                                     double grad_tol,
                                     FittingCallback progress,
-                                    double h_scale_hint)
+                                    double h_scale_hint,
+                                    const Box *box = nullptr)
 {
 	NewtonResult res;
 	res.converged = false;
@@ -2967,14 +3191,32 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 	param.max_iterations = max_iter;
 	param.m = 10;  // memory size (history length)
 
-	LBFGSpp::LBFGSSolver<double> solver(param);
-	LBfgsFdWrapper<Objective> wrapper(obj, h_scale, progress, max_iter);
+	LBfgsFdWrapper<Objective> wrapper(obj, h_scale, progress, max_iter, box);
 
 	double fx = 0.0;
 	int niter = 0;
 	bool threw = false;
 	try {
-		niter = solver.minimize(wrapper, theta, fx);
+		if (box)
+		{
+			// Bounded problem (Student-t log ν): L-BFGS-B, which projects
+			// onto the box and stops on the projected gradient, with the
+			// same stopping rules as the unbounded solver below.
+			LBFGSpp::LBFGSBParam<double> bparam;
+			bparam.epsilon = param.epsilon;
+			bparam.past = param.past;
+			bparam.delta = param.delta;
+			bparam.max_iterations = param.max_iterations;
+			bparam.m = param.m;
+			LBFGSpp::LBFGSBSolver<double> bsolver(bparam);
+			theta = box->project(theta);
+			niter = bsolver.minimize(wrapper, theta, fx, box->lo, box->hi);
+		}
+		else
+		{
+			LBFGSpp::LBFGSSolver<double> solver(param);
+			niter = solver.minimize(wrapper, theta, fx);
+		}
 		if (niter < 1) niter = 1;
 		res.converged = (niter < max_iter);
 	}
@@ -3034,10 +3276,18 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 			Eigen::VectorXd tp = theta, tm = theta;
 			tp[j] += h;
 			tm[j] -= h;
+			if (box)
+			{
+				// Probe only inside the box: a decrease beyond a bound is
+				// not a descent direction of the constrained problem.
+				tp = box->project(tp);
+				tm = box->project(tm);
+			}
 			double fp = obj.eval(tp);
 			double fm = obj.eval(tm);
-			grad[j] = (fp - fm) / (2.0 * h);
-			if (fp < f0 - descent_tol || fm < f0 - descent_tol) {
+			grad[j] = (fp - fm) / (box ? std::max(tp[j] - tm[j], 1e-300) : 2.0 * h);
+			if ((tp[j] != theta[j] && fp < f0 - descent_tol)
+			    || (tm[j] != theta[j] && fm < f0 - descent_tol)) {
 				found_descent = true;
 			}
 		}
@@ -3108,13 +3358,14 @@ static NewtonResult robust_optimize(const Objective &obj,
                                      int max_iter = 200,
                                      double grad_tol = 1e-8,
                                      FittingCallback progress = nullptr,
-                                     double h_scale_hint = 0)
+                                     double h_scale_hint = 0,
+                                     const Box *box = nullptr)
 {
 	constexpr intptr_t LBFGS_THRESHOLD = 2;
 	if (theta.size() > LBFGS_THRESHOLD) {
-		return lbfgs_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint);
+		return lbfgs_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint, box);
 	}
-	return newton_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint);
+	return newton_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint, box);
 }
 
 
@@ -3315,18 +3566,29 @@ static intptr_t sanitise_grid_points(
 
 
 // Finite-difference Hessian of an objective at a given point.
+//
+// With a box (Student-t log ν), a bounded coordinate within h of its bound
+// is evaluated at a stencil centre moved inside the box, so the Hessian
+// never mixes the flat (clamped) region outside it with the objective
+// inside; at an interior point the stencil, and the result, are unchanged.
 template<typename Objective>
 static Eigen::MatrixXd compute_fd_hessian(const Objective &obj,
-                                            const Eigen::VectorXd &theta,
-                                            double h_scale = 1e-4)
+                                            const Eigen::VectorXd &theta_at,
+                                            double h_scale = 1e-4,
+                                            const Box *box = nullptr)
 {
-	intptr_t dim = theta.size();
-	double f0 = obj.eval(theta);
-
+	intptr_t dim = theta_at.size();
 	std::vector<double> h(dim), fp(dim), fm(dim);
+	Eigen::VectorXd theta = theta_at;
 	for (intptr_t j = 0; j < dim; j++)
 	{
-		h[j] = h_scale * std::max(std::abs(theta[j]), 1.0);
+		h[j] = h_scale * std::max(std::abs(theta_at[j]), 1.0);
+		if (box && box->bounded(j)) theta[j] = box->fd_centre(j, theta_at[j], h[j]);
+	}
+	double f0 = obj.eval(theta);
+
+	for (intptr_t j = 0; j < dim; j++)
+	{
 		Eigen::VectorXd tp = theta, tm = theta;
 		tp[j] += h[j];
 		tm[j] -= h[j];
@@ -3909,10 +4171,10 @@ static GridPointResult eval_pirls_grid_point(
 		// Beta: expected Fisher info weight for Var(β|θ).
 		// I_ββ = φ² · X' diag(w_i) X,
 		//   w_i = [μ_i(1-μ_i)]² · [ψ'(μ_i φ) + ψ'((1-μ_i) φ)]
-		// The IRLS quasi-weight μ(1-μ)(1+φ) used during estimation
-		// under-estimates I_ββ when μ is far from 0.5 (Ferrari &
-		// Cribari-Neto 2004, eq. 5). Using the true Fisher info weight
-		// here aligns Var(β|θ) with glmmTMB's vcov block.
+		// This is also the weight the inner solver iterates with
+		// (Family::beta custom_weights); the generic weight
+		// (dμ/dη)²/V = μ(1-μ)(1+φ) would under-estimate I_ββ when μ is
+		// far from 0.5 (Ferrari & Cribari-Neto 2004, eq. 5).
 		double phi_b = std::exp(theta[n_chol]);
 		double phi_sq = phi_b * phi_b;
 		for (intptr_t i = 0; i < n; i++)
@@ -4044,36 +4306,18 @@ static GridPointResult eval_pirls_grid_point(
 	//
 	// Weight choice: we need the *IRLS* weight (what solve_pirls
 	// iterated with), because the Laplace approximation to u | β, θ
-	// is centered on PIRLS's converged mode.  For binomial/Poisson/
-	// negbin/Student, the w_gp above is already the IRLS weight
-	// (d²/v from the default branch at lines ~2489-2503 or family-
-	// specific via custom_weights).  For the **beta** family, w_gp
-	// uses Fisher information weights to match glmmTMB's vcov block
-	// (see lines ~2469-2487) — those are NOT the IRLS weights, so we
-	// recompute them here specifically for the WAIC u-sampling path.
-	// The β vcov stored in gpr.vcov_beta remains unchanged.
+	// is centered on PIRLS's converged mode.  For every family the w_gp
+	// above is that weight: d²/v from the default branch, or the
+	// family's custom_weights (Student t: the EM weight; beta: the
+	// Fisher information φ²m²[ψ′(μφ) + ψ′((1−μ)φ)], with which
+	// solve_pirls now iterates — it used to iterate with the
+	// quasi-likelihood weight μ(1−μ)(1+φ), which this block then had to
+	// recompute).
 	//
 	// η̂ is reconstructed from (β̂, û) to match PIRLS's offset-excluded
 	// convention (see solve_pirls for why offset is excluded here).
 
-	if (fam.name == "beta")
-	{
-		// Beta IRLS weight: w_i = μ_i(1−μ_i)(1+φ) for logit link.
-		// This matches solve_pirls's d²/v calculation for beta
-		// (d = μ(1−μ), v = μ(1−μ)/(1+φ)).
-		double phi_b = std::exp(theta[n_chol]);
-		double one_plus_phi = 1.0 + phi_b;
-		gpr.working_weights = Eigen::VectorXd(n);
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double mi = std::clamp(res.mu[i], 1e-10, 1.0 - 1e-10);
-			gpr.working_weights[i] = mi * (1.0 - mi) * one_plus_phi;
-		}
-	}
-	else
-	{
-		gpr.working_weights = w_gp;
-	}
+	gpr.working_weights = w_gp;
 
 	// ── Working response for IRLS / Fisher Laplace u-sampling ──────
 	//
@@ -4098,6 +4342,16 @@ static GridPointResult eval_pirls_grid_point(
 		}
 	}
 
+	if (fam_gp.score_eta)
+	{
+		// Beta: z = η̂ + (∂ℓ/∂η)/w, the working response solve_pirls
+		// iterates with, so that M⁻¹Z'W(z − Xβ̂) = û at the mode.
+		Eigen::VectorXd sc = fam_gp.score_eta(ym, res.mu);
+		gpr.working_response = Eigen::VectorXd(n);
+		for (intptr_t i = 0; i < n; i++)
+			gpr.working_response[i] = eta_hat[i] + sc[i] / std::max(w_gp[i], 1e-10);
+	}
+	else
 	{
 		Eigen::VectorXd me_z = fam_gp.mu_eta(res.mu);
 		gpr.working_response = Eigen::VectorXd(n);
@@ -6251,7 +6505,11 @@ static void inla_grid_integrate_pirls(
 	}
 
 	// ── 1. Hessian at the mode ───────────────────────────────────
-	Eigen::MatrixXd H = compute_fd_hessian(obj, theta_star);
+	// Student t: keep the stencil inside the box of log ν (a mode on a
+	// bound would otherwise mix the clamped, flat region into H).
+	std::optional<Box> nu_box;
+	if (fam.name == "student") nu_box = student_nu_box(d, n_chol + 1);
+	Eigen::MatrixXd H = compute_fd_hessian(obj, theta_star, 1e-4, nu_box ? &*nu_box : nullptr);
 
 	// ── 2. Eigendecomposition H = V Λ V' ─────────────────────────
 	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
@@ -7019,7 +7277,10 @@ static void no_re_bayesian_laplace(
 	LaplaceJointObjective joint_obj{fam, Xm, ym, lay, n, p,
 	                                 saved_n_chol, priors, coef_names, off_ptr};
 
-	Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj, phi_hat, 1e-3);
+	std::optional<Box> nu_box;
+	if (fam.name == "student") nu_box = student_nu_box(D, p + saved_n_chol + 1);
+	Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj, phi_hat, 1e-3,
+	                                            nu_box ? &*nu_box : nullptr);
 	Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_full);
 	if (ldlt_full.info() != Eigen::Success || !ldlt_full.isPositive())
 	{
@@ -7837,8 +8098,14 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			pirls_h_scale  = 1e-4;
 		}
 
+		// Student t: log ν is box-constrained (see Box); the other
+		// coordinates are free.
+		std::optional<Box> nu_box1;
+		if (is_student) nu_box1 = student_nu_box(theta.size(), n_chol + 1);
+
 		auto newton_res = robust_optimize(pirls_obj, theta, max_iter,
-		                                   pirls_grad_tol, progress, pirls_h_scale);
+		                                   pirls_grad_tol, progress, pirls_h_scale,
+		                                   nu_box1 ? &*nu_box1 : nullptr);
 		theta = newton_res.theta;
 		niter = newton_res.niter;
 		converged = newton_res.converged;
@@ -7925,11 +8192,13 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					double phase2_grad_tol = 1e-7;
 					double phase2_h_scale  = 1e-3;
 
+					Box nu_box2 = student_nu_box(outer_dim2, p + n_chol + 1);
+
 					try
 					{
 						auto res2 = robust_optimize(joint_obj, phi2, max_iter,
 						                             phase2_grad_tol, progress,
-						                             phase2_h_scale);
+						                             phase2_h_scale, &nu_box2);
 
 						if (res2.converged && std::isfinite(res2.theta[0]))
 						{
@@ -8115,6 +8384,49 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		final_inner.u = std::move(pirls_final.u);
 		final_inner.mu = std::move(pirls_final.mu);
 		final_inner.laplace_nll = pirls_final.laplace_nll;
+		final_inner.laplace_method = std::move(pirls_final.laplace_method);
+	}
+
+	// ── Student t: ν on a bound ─────────────────────────────────────
+	//
+	// The optimisers hold log ν on a bound of [log NU_MIN, log NU_MAX]
+	// only while the objective decreases outwards (see Box). This checks
+	// it once more at the final estimate, on the objective the estimates
+	// come from (Phase 2's, with the priors if any): if moving log ν
+	// inwards lowers it, the fit has stopped on the bound with the
+	// likelihood (or posterior) still rising inside, which is not a
+	// solution — it is reported as not converged, so that the multistart
+	// wrapper discards that start (audit A1-F1). Otherwise the estimate
+	// genuinely lies on the bound: ν is then not estimated, which the
+	// warning set below says and well_identified records.
+	int nu_on_bound = 0;   // −1: on NU_MIN, +1: on NU_MAX
+	bool nu_bound_not_optimal = false;
+	if (fam.name == "student" && saved_theta.size() > saved_n_chol + 1)
+	{
+		const double lnu = saved_theta[saved_n_chol + 1];
+		constexpr double on_bound_tol = 1e-6;
+		if (lnu <= LOG_NU_MIN + on_bound_tol) nu_on_bound = -1;
+		else if (lnu >= LOG_NU_MAX - on_bound_tol) nu_on_bound = +1;
+
+		if (nu_on_bound != 0)
+		{
+			intptr_t D2 = p + saved_theta.size();
+			Eigen::VectorXd phi_b(D2);
+			phi_b.head(p) = beta_hat;
+			phi_b.tail(saved_theta.size()) = saved_theta;
+			LaplaceJointObjective chk{fam, Xm, ym, lay, n, p, saved_n_chol, priors, coef_names, off_ptr};
+			chk.last_u = final_inner.u;
+			const double f_b = chk.eval(phi_b);
+			Eigen::VectorXd phi_in = phi_b;
+			phi_in[p + saved_n_chol + 1] = (nu_on_bound < 0 ? LOG_NU_MIN : LOG_NU_MAX) - nu_on_bound * 1e-3;
+			const double f_in = chk.eval(phi_in);
+			if (std::isfinite(f_b) && std::isfinite(f_in)
+			    && f_in < f_b - 1e-8 * std::max(1.0, std::abs(f_b)))
+			{
+				nu_bound_not_optimal = true;
+				converged = false;
+			}
+		}
 	}
 
 	// ── Standard errors ─────────────────────────────────────────────
@@ -8142,10 +8454,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			// Beta: expected Fisher info weight for Var(β|θ).
 			// I_ββ = φ² · X' diag(w_i) X,
 			//   w_i = [μ_i(1-μ_i)]² · [ψ'(μ_i φ) + ψ'((1-μ_i) φ)]
-			// The IRLS quasi-weight μ(1-μ)(1+φ) used during estimation
-			// under-estimates I_ββ when μ is far from 0.5 (Ferrari &
-			// Cribari-Neto 2004, eq. 5). Using the true Fisher info weight
-			// here aligns Var(β|θ) with glmmTMB's vcov block.
+			// This is also the weight the inner solver iterates with
+			// (Family::beta custom_weights); the generic weight
+			// (dμ/dη)²/V = μ(1-μ)(1+φ) would under-estimate I_ββ when μ
+			// is far from 0.5 (Ferrari & Cribari-Neto 2004, eq. 5). It is
+			// the expected information: glmmTMB's vcov uses the observed
+			// one, and the two differ by a few per cent at small φ.
 			double phi_b = fam_used.phi;
 			double phi_sq = phi_b * phi_b;
 			for (intptr_t i = 0; i < n; i++)
@@ -8530,7 +8844,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		                                    saved_n_chol, priors, coef_names, off_ptr};
 		joint_obj_vc.last_u = final_inner.u;
 
-		Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj_vc, phi_hat, 1e-3);
+		std::optional<Box> nu_box_vc;
+		if (fam.name == "student") nu_box_vc = student_nu_box(D_p2, p + saved_n_chol + 1);
+		Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj_vc, phi_hat, 1e-3,
+		                                            nu_box_vc ? &*nu_box_vc : nullptr);
 		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_full);
 		if (ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
 		{
@@ -8730,6 +9047,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		                        ? String("exact")
 		                        : String("fisher_info");
 	}
+	else if (!final_inner.laplace_method.empty())
+	{
+		// Beta: solve_u_given_beta already used the observed information
+		// (or its Fisher fallback) in ½ log|H_uu|; just report which.
+		model.laplace_method = final_inner.laplace_method;
+	}
 
 	model.compute_information_criteria();
 
@@ -8738,6 +9061,37 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	model.optimizer = optimizer_used;
 	model.well_identified = well_identified_flag;
 	model.fit_warning = identifiability_msg;
+
+	// Student t with ν on a bound (see the check before the standard
+	// errors): ν is not estimated there.
+	if (nu_on_bound != 0)
+	{
+		model.well_identified = false;
+		String msg;
+		if (nu_bound_not_optimal)
+		{
+			msg = String::format(
+				"The fit stopped on the bound nu = %g although the likelihood still increases "
+				"inside it: the estimates are not a maximum and the fit is reported as not converged.",
+				nu_on_bound < 0 ? NU_MIN : NU_MAX);
+		}
+		else if (nu_on_bound < 0)
+		{
+			msg = String::format(
+				"The degrees of freedom are at the lower bound of the model (nu = %g): the residuals "
+				"have heavier tails than a Student t with finite variance allows, so nu is not "
+				"estimated and the scale sigma is inflated to compensate.", NU_MIN);
+		}
+		else
+		{
+			msg = String::format(
+				"The degrees of freedom are at the upper bound of the model (nu = %g): the residuals "
+				"show no evidence of tails heavier than Gaussian, so nu is not estimated and the "
+				"model is in effect a Gaussian regression.", NU_MAX);
+		}
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
 
 	// Record the actual estimation method used (after any REML→ML coercion).
 	model.method = reml_active ? Method::REML : Method::ML;
@@ -8863,6 +9217,13 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 // Diagnostic: if multiple starts converge to *different* basins (Laplace
 // NLL spread > 0.01), or if any start fails, a summary is appended to
 // model.fit_warning.
+//
+// A start that ends with ν on a bound of [NU_MIN, NU_MAX] while the
+// objective still decreases inwards is reported by mixed_model() as not
+// converged, and is therefore a failed start here, not a basin. (Before
+// the optimisers were given the bounds on log ν, such starts stopped on
+// the flat clamped region below log 2 and showed up as a second "basin"
+// whose log-likelihood was the profile at ν = 2: audit A1-F1.)
 
 Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
                               const std::vector<GroupingInfo> &groups, const Family &fam,
@@ -9373,8 +9734,19 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		                      ? String("exact")
 		                      : String("fisher_info");
 	}
+	else if (fam.observed_weights && J_total > 0) {
+		// Beta: observed information, Fisher fallback (as solve_pirls).
+		LaplaceMethod method;
+		double log_det = full_log_det_H_hybrid(fam.observed_weights(ym, mu),
+		                                       fam.custom_weights(ym, mu),
+		                                       D_inv, lay, n, method);
+		half_log_det_Huu = 0.5 * log_det;
+		res.laplace_method = (method == LaplaceMethod::Exact)
+		                      ? String("exact")
+		                      : String("fisher_info");
+	}
 	else {
-		// Non-Student: use the standard IRLS-style weights as before.
+		// Other families: the IRLS weights are the observed information.
 		Eigen::VectorXd w_final(n);
 		if (is_gaussian) {
 			w_final.setConstant(1.0 / sigma2_gauss);

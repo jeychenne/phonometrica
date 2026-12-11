@@ -305,7 +305,7 @@ struct Model
 	bool well_identified = true;
 	String fit_warning;        // human-readable explanation when well_identified is false
 
-	// ---- Student-t Laplace method ----
+	// ---- Laplace method (Student t, beta) ----
 	// Records which Hessian formula was used in the Laplace correction
 	// at convergence. Two options:
 	//   "exact"        — w_exact = (ν+1)(νσ²−r²)/(νσ²+r²)² per observation,
@@ -322,7 +322,10 @@ struct Model
 	// the resulting H_uu is not numerically PD. Recorded for
 	// reproducibility — different methods yield different reported
 	// log-likelihoods (typically within ~10–20 units on real data).
-	// Empty for non-Student families (no choice involved).
+	// Set for Student-t models and for beta models with random effects
+	// (beta: "exact" is the observed information φ²m²[ψ′(a)+ψ′(b)] −
+	// φ(y*−μ*)m(1−2μ), "fisher_info" its expectation); empty for the other
+	// families, whose log-determinant has a single weight form.
 	String laplace_method;
 
 	// ---- Prior-scale diagnostic (Bayesian only) ----

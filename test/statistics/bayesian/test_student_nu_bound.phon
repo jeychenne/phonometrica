@@ -1,0 +1,93 @@
+# =====================================================================
+# test_student_nu_bound.phon — Bayesian Student-t fits (default priors)
+# near and on the bounds of nu = [2, 1000], against the posterior mode of
+# the documented model (reference_student_nu_bound.json, from
+# gen_reference_student_nu_bound.R; data in test/data/student_nu_bound/).
+#
+# Regression test for audit finding A1-F1 in its Bayesian form. The
+# log-posterior was flat in log nu below log 2 (family, prior and
+# Jacobian all evaluated at the clamped nu); a mode-finder that stepped
+# there reported the posterior of nu as a point mass: mean 2, SD 0,
+# interval [2, 2] (d04, d07, d08, d10).
+#
+# Checks, for every dataset:
+#   * the mode of (sigma, nu) agrees with the directly computed posterior
+#     mode of the documented model;
+#   * the posterior SD of nu is positive and the 95% interval is not
+#     degenerate (and contains the mode when it is interior);
+#   * a mode on the lower bound (heavy) is flagged (well_identified =
+#     false, warning naming the bound), and its equal-tailed interval
+#     starts just above 2.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_student_nu_bound.json")
+var refs = load_reference(REF)["models"]
+var names = ["d01", "d03", "d04", "d07", "d08", "d10", "d18", "d22", "heavy"]
+
+start_section("BAYESIAN STUDENT-T NU BOUNDS (A1-F1)")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "student", Prior())
+        check(tag & " nu (mode)", m.nu, r["nu_mode"], 0.01, 0.0)
+        check(tag & " sigma (mode)", m.sigma, r["sigma_mode"], 0.005, 0.0)
+        var idx = 0
+        for i = 1 to len(m.hyper_names) do
+            if m.hyper_names[i] == "nu(student)" then
+                idx = i
+            end
+        end
+        if idx == 0 then
+            record_fail(tag & ": no nu(student) hyperparameter summary")
+        else
+            var sd = m.hyper_posterior_sd[idx]
+            var lo = m.hyper_ci_lower[idx]
+            var hi = m.hyper_ci_upper[idx]
+            if sd > 0 and hi > lo then
+                record_pass()
+            else
+                record_fail(tag & ": degenerate posterior of nu: mean {m.hyper_posterior_mean[idx]}, sd {sd}, interval [{lo}, {hi}]")
+            end
+            if r["bound"] == "interior" then
+                if lo <= r["nu_mode"] and r["nu_mode"] <= hi then
+                    record_pass()
+                else
+                    record_fail(tag & ": posterior mode " & r["nu_mode"] & " outside the interval [{lo}, {hi}]")
+                end
+            else
+                # Mode on the lower bound: the posterior decreases away
+                # from nu = 2, so the equal-tailed interval starts just
+                # above 2 (its lowest 2.5% of mass is excluded), within a
+                # small fraction of its width.
+                if lo >= 2.0 and lo - 2.0 <= 0.02 * (hi - 2.0) then
+                    record_pass()
+                else
+                    record_fail(tag & ": interval [{lo}, {hi}] does not start at the bound nu = 2")
+                end
+            end
+        end
+        if r["bound"] == "interior" then
+            if m.well_identified and not contains(m.warning, "bound of the model") then
+                record_pass()
+            else
+                record_fail(tag & ": interior nu flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        else
+            var expected = r["bound"] & " bound of the model"
+            if not m.well_identified and contains(m.warning, expected) then
+                record_pass()
+            else
+                record_fail(tag & ": nu on the " & r["bound"] & " bound not flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

@@ -1431,7 +1431,10 @@ Phonometrica's statistical engine supports the following model families:
   indistinguishable from a Gaussian. A :math:`\nu` reported at or very near 1000 is therefore a
   clamp rather than an estimate, and means the data carry essentially no information about tail
   weight; fitting the same model with the **Continuous** (Gaussian) outcome is the more honest
-  choice in that case.
+  choice in that case. Whenever :math:`\nu` ends on either bound, the fitted model says so in its
+  warning and is marked as not well identified: :math:`\nu` is then not estimated. At the lower
+  bound the residuals have heavier tails than the model allows, and :math:`\sigma` is inflated to
+  compensate.
   Select **Continuous (robust)** in the Outcome dropdown to use this family, or pass ``"student"`` to
   the ``fit()`` scripting function.
 - **GAM**: generalized additive models with penalized regression splines, including by-variable

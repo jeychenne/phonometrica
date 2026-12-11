@@ -679,7 +679,9 @@ Scale parameter (Student *t* only; 0 otherwise).
 
 .. attribute:: nu
 
-Degrees of freedom (Student *t* only; 0 otherwise).
+Degrees of freedom (Student *t* only; 0 otherwise). It is restricted to [2, 1000]; an estimate on
+either bound is not an estimate of :math:`\nu`, and the model then has ``well_identified`` set to
+false and a ``warning`` that says which bound was reached.
 
 .. attribute:: converged
 
@@ -696,7 +698,8 @@ Name of the optimizer that produced the fit (e.g. ``"newton"``).
 .. attribute:: well_identified
 
 Boolean indicating whether the fit is well identified (no degenerate variance components
-or boundary estimates were detected).
+or boundary estimates were detected, including a Student *t* :math:`\nu` on a bound of
+[2, 1000]).
 
 .. attribute:: warning
 

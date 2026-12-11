@@ -1,0 +1,96 @@
+{
+  "description": "Student t, y ~ x: maximum likelihood with nu restricted to [2, 1000], by direct maximisation of sum(dt()) (audit A1-F1)",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "models": {
+    "d01": {
+      "file": "student_nu_bound/d01.csv",
+      "formula": "y ~ x",
+      "nu": 3.50498171809417,
+      "nu_unconstrained": 3.50498171809417,
+      "bound": "interior",
+      "sigma": 29.8217209113777,
+      "coef": [1499.76942971724, 101.465921292871],
+      "loglik": -2046.27191742351
+    },
+    "d03": {
+      "file": "student_nu_bound/d03.csv",
+      "formula": "y ~ x",
+      "nu": 2.41625620582709,
+      "nu_unconstrained": 2.41625620582709,
+      "bound": "interior",
+      "sigma": 26.5441002899473,
+      "coef": [1501.26154626342, 101.371599562517],
+      "loglik": -2056.83842248715
+    },
+    "d04": {
+      "file": "student_nu_bound/d04.csv",
+      "formula": "y ~ x",
+      "nu": 3.05064319971223,
+      "nu_unconstrained": 3.05064319971223,
+      "bound": "interior",
+      "sigma": 28.2613037998857,
+      "coef": [1499.21424827642, 100.022587807125],
+      "loglik": -2043.53402463224
+    },
+    "d07": {
+      "file": "student_nu_bound/d07.csv",
+      "formula": "y ~ x",
+      "nu": 3.00540908693671,
+      "nu_unconstrained": 3.00540908693671,
+      "bound": "interior",
+      "sigma": 29.1341979825945,
+      "coef": [1497.77275861536, 101.221625008519],
+      "loglik": -2057.89029047643
+    },
+    "d08": {
+      "file": "student_nu_bound/d08.csv",
+      "formula": "y ~ x",
+      "nu": 2.60491115552349,
+      "nu_unconstrained": 2.60491115552349,
+      "bound": "interior",
+      "sigma": 33.0165926458695,
+      "coef": [1496.8627628734, 100.676806424017],
+      "loglik": -2130.70147604511
+    },
+    "d10": {
+      "file": "student_nu_bound/d10.csv",
+      "formula": "y ~ x",
+      "nu": 3.25555264611788,
+      "nu_unconstrained": 3.25555264611788,
+      "bound": "interior",
+      "sigma": 28.9749572170744,
+      "coef": [1497.57115164933, 101.947884466266],
+      "loglik": -2044.38339558969
+    },
+    "d18": {
+      "file": "student_nu_bound/d18.csv",
+      "formula": "y ~ x",
+      "nu": 4.16246443785299,
+      "nu_unconstrained": 4.16246443785299,
+      "bound": "interior",
+      "sigma": 28.8069548473873,
+      "coef": [1499.73523757497, 101.980968809896],
+      "loglik": -2012.69657499177
+    },
+    "d22": {
+      "file": "student_nu_bound/d22.csv",
+      "formula": "y ~ x",
+      "nu": 1000,
+      "nu_unconstrained": 99999.9665678975,
+      "bound": "upper",
+      "sigma": 33.2665595828538,
+      "coef": [1497.26836382361, 101.545188593394],
+      "loglik": -1969.78727817369
+    },
+    "heavy": {
+      "file": "student_nu_bound/heavy.csv",
+      "formula": "y ~ x",
+      "nu": 2,
+      "nu_unconstrained": 0.942378097636845,
+      "bound": "lower",
+      "sigma": 46.3209841090562,
+      "coef": [1504.2649218442, 102.496665247326],
+      "loglik": -1834.08932034737
+    }
+  }
+}

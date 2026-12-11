@@ -102,11 +102,28 @@ struct Family
 	// Returns the vector of signed deviance residuals.
 	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> deviance_residuals;
 
-	// Optional custom IWLS weights for non-standard families (e.g. Student t).
+	// Optional custom IWLS weights for non-standard families (Student t, beta).
 	// Takes (y, mu) and returns per-observation weights.  When set, replaces
 	// the standard (dμ/dη)² / V(μ) weight computation in PIRLS.
-	// Student t:  w_i = (ν + 1) / (ν σ² + (y_i − μ_i)²).
+	// Student t:  w_i = (ν + 1) / (ν σ² + (y_i − μ_i)²)  (EM/IRLS weight).
+	// Beta:       w_i = φ² [μ(1−μ)]² [ψ′(μφ) + ψ′((1−μ)φ)]  (Fisher information in η).
 	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> custom_weights;
+
+	// Optional score in η, ∂ℓ_i/∂η_i, for families that are not exponential
+	// dispersion families in μ (beta).  When set, the PIRLS working response
+	// is z = η + score / w, with w = custom_weights, so that the fixed point
+	// of the iteration solves the score equations of the family itself.
+	// When unset, z = η + (y − μ)/(dμ/dη), which is the score divided by the
+	// weight only for exponential dispersion families (and for Student t,
+	// whose EM weight times the residual is its score).
+	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> score_eta;
+
+	// Optional observed information in η, −∂²ℓ_i/∂η_i², for the Laplace
+	// log-determinant (beta).  Can be negative for single observations; the
+	// engine uses it when Z'W_obs Z + D⁻¹ is positive definite and falls back
+	// to custom_weights otherwise.  Student t has its own observed-weight path
+	// (student_laplace_weights) and leaves this unset.
+	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> observed_weights;
 
 	// Third derivative of per-observation log-likelihood w.r.t. linear predictor η.
 	// Returns ℓ'''(η_i) for each observation.  Used by the simplified Laplace
@@ -480,8 +497,18 @@ inline double profile_negbin_theta(const ColVector<double> &y,
 // The logit link (η = log(μ/(1-μ))) is the standard link for beta regression.
 // dμ/dη = μ(1-μ), same as binomial logit.
 //
-// IWLS working weights: w_i = (dμ/dη)² / V(μ) = μ(1-μ)(1+φ) = φ · μ(1-μ).
-// (Since V(μ) = μ(1-μ)/(1+φ) and (dμ/dη)² = [μ(1-μ)]².)
+// The beta family is not an exponential dispersion family in μ, so the
+// generic IWLS quantities (dμ/dη)²/V(μ) = (1+φ)μ(1−μ) and (y − μ)/(dμ/dη)
+// are those of a quasi-likelihood with variance function μ(1−μ), not of
+// this log-likelihood.  The family therefore carries its own (see
+// beta_eta_derivs): with m = μ(1−μ), a = μφ, b = (1−μ)φ,
+// y* = log(y/(1−y)) and μ* = ψ(a) − ψ(b),
+//
+//   score     ∂ℓ/∂η        = φ (y* − μ*) m
+//   Fisher    E[−∂²ℓ/∂η²]  = φ² m² [ψ′(a) + ψ′(b)]            (IWLS weight)
+//   observed  −∂²ℓ/∂η²     = φ² m² [ψ′(a) + ψ′(b)] − φ (y* − μ*) m (1 − 2μ)
+//
+// (E[y*] = μ*, so the Fisher weight is the expectation of the observed one.)
 //
 // Mathematical reference:
 //   Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling
@@ -503,6 +530,41 @@ inline double beta_loglik(const ColVector<double> &y, const ColVector<double> &m
 		      + (a - 1.0) * std::log(yi) + (b - 1.0) * std::log(1.0 - yi);
 	}
 	return ll;
+}
+
+// Score, Fisher weight and observed weight of the beta log-likelihood on the
+// logit scale (see the block comment above).  μ and y are clamped to
+// [1e-10, 1 − 1e-10] exactly as in beta_loglik, so that the score is the
+// derivative of the log-likelihood the engine evaluates.  Any of the three
+// output pointers may be null.
+//
+// The outer optimisers can try values of φ for which μφ or (1 − μ)φ
+// underflows to 0 (log φ → −∞) or overflows; ψ and ψ′ then return a
+// non-finite value instead of throwing, as lgamma does in beta_loglik, and
+// the inner solvers reject the point as they do a non-finite log-likelihood.
+inline void beta_eta_derivs(const ColVector<double> &y, const ColVector<double> &mu, double phi,
+                            ColVector<double> *score, ColVector<double> *fisher, ColVector<double> *observed)
+{
+	namespace bp = boost::math::policies;
+	using nothrow = bp::policy<bp::domain_error<bp::ignore_error>, bp::pole_error<bp::ignore_error>,
+	                           bp::overflow_error<bp::ignore_error>, bp::evaluation_error<bp::ignore_error>>;
+	const nothrow pol;
+	intptr_t n = y.size();
+	if (score) score->resize(n);
+	if (fisher) fisher->resize(n);
+	if (observed) observed->resize(n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
+		double yi = std::clamp(y[i], 1e-10, 1.0 - 1e-10);
+		double a = mi * phi, b = (1.0 - mi) * phi, m = mi * (1.0 - mi);
+		double dl_dmu = phi * (std::log(yi) - std::log1p(-yi)
+		                       - boost::math::digamma(a, pol) + boost::math::digamma(b, pol));
+		double w = phi * phi * m * m * (boost::math::trigamma(a, pol) + boost::math::trigamma(b, pol));
+		if (score) (*score)[i] = dl_dmu * m;
+		if (fisher) (*fisher)[i] = w;
+		if (observed) (*observed)[i] = w - dl_dmu * m * (1.0 - 2.0 * mi);
+	}
 }
 
 inline ColVector<double> beta_variance(const ColVector<double> &mu, double phi)
@@ -861,6 +923,23 @@ inline Family Family::beta(double phi)
 	f.loglik_d3 = [phi](const ColVector<double> &y, const ColVector<double> &mu,
 	                     const ColVector<double> &eta) {
 		return d3_detail::beta_d3(y, mu, eta, phi);
+	};
+	// Inner-loop quantities of the beta log-likelihood itself (not the
+	// quasi-likelihood ones that variance and mu_eta would give).
+	f.custom_weights = [phi](const ColVector<double> &y, const ColVector<double> &mu) {
+		ColVector<double> w;
+		detail::beta_eta_derivs(y, mu, phi, nullptr, &w, nullptr);
+		return w;
+	};
+	f.score_eta = [phi](const ColVector<double> &y, const ColVector<double> &mu) {
+		ColVector<double> s;
+		detail::beta_eta_derivs(y, mu, phi, &s, nullptr, nullptr);
+		return s;
+	};
+	f.observed_weights = [phi](const ColVector<double> &y, const ColVector<double> &mu) {
+		ColVector<double> w;
+		detail::beta_eta_derivs(y, mu, phi, nullptr, nullptr, &w);
+		return w;
 	};
 	return f;
 }

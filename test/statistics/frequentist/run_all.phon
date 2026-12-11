@@ -60,6 +60,12 @@ import test_gam_ar
 import test_gam_te
 import test_nested
 
+# Regression tests of the audit findings A1-F1 (Student-t nu stopping on
+# its clamp) and A1-F2 (beta mixed models fitted with quasi-likelihood
+# IRLS quantities), against direct / quadrature maximum likelihood.
+import test_student_nu_bound
+import test_beta_mixed_ml
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

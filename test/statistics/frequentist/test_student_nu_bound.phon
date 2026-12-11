@@ -1,0 +1,65 @@
+# =====================================================================
+# test_student_nu_bound.phon — Student-t fits near and on the bounds of
+# nu = [2, 1000], against direct maximum likelihood
+# (reference_student_nu_bound.json, from gen_reference_student_nu_bound.R).
+#
+# Regression test for audit finding A1-F1. nu is optimised as log nu
+# and the family is evaluated at clamp(nu, 2, 1000), so the objective is
+# flat below log 2 and above log 1000. Before the optimisers were given
+# the bounds, a fit whose iterate stepped onto that plateau stopped there
+# and reported nu = 2 as converged, with the log-likelihood 1.8 to 3.9
+# below the maximum (d04, d07, d08), and with no warning.
+#
+# Checks, for every dataset (y ~ x, n = 400 or 300):
+#   * log-likelihood within 1e-4 of the maximum over nu in [2, 1000];
+#   * nu, sigma and the slope close to the maximum-likelihood values;
+#   * nu on a bound (d22: upper, its likelihood rises up to nu = inf;
+#     heavy: lower, t_1.2 errors) is flagged: well_identified = false
+#     and a warning naming the bound; an interior nu is not flagged.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_student_nu_bound.json")
+var refs = load_reference(REF)["models"]
+var names = ["d01", "d03", "d04", "d07", "d08", "d10", "d18", "d22", "heavy"]
+
+start_section("STUDENT-T NU BOUNDS (A1-F1)")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "student")
+        var b = get_coef(m)
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        check(tag & " nu", m.nu, r["nu"], 0.005, 0.0)
+        check(tag & " sigma", m.sigma, r["sigma"], 0.001, 0.0)
+        check(tag & " intercept", b[1], r["coef"][1], 0.0, 0.05)
+        check(tag & " slope", b[2], r["coef"][2], 0.0, 0.05)
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": converged = false")
+        end
+        if r["bound"] == "interior" then
+            if m.well_identified and not contains(m.warning, "bound of the model") then
+                record_pass()
+            else
+                record_fail(tag & ": interior nu flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        else
+            var expected = r["bound"] & " bound of the model"
+            if not m.well_identified and contains(m.warning, expected) then
+                record_pass()
+            else
+                record_fail(tag & ": nu on the " & r["bound"] & " bound not flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()
