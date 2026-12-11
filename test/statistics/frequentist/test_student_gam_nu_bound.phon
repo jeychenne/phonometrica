@@ -1,0 +1,63 @@
+# =====================================================================
+# test_student_gam_nu_bound.phon — Student-t GAMs y ~ s(x) (REML) with
+# nu inside and on the bounds [2, 1000] of the model, against mgcv
+# (reference_student_gam_nu_bound.json, from
+# gen_reference_student_gam_nu_bound.R; data in test/data/student_nu_bound/).
+#
+# Regression test: a GAM whose nu ended on a bound reported it as an
+# estimate, with well_identified = true and no warning. Checks:
+#   * interior (d07): nu and sigma as mgcv, not flagged;
+#   * on a bound (d22 upper, heavy lower): nu on that bound, converged
+#     (the criterion does not fall inwards), well_identified = false and
+#     a warning naming the bound; sigma as mgcv on the lower bound (on
+#     the upper one mgcv's nu is unbounded, another model).
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_student_gam_nu_bound.json")
+var refs = load_reference(REF)["models"]
+var names = ["d07", "d22", "heavy"]
+
+start_section("STUDENT-T GAM: NU ON THE BOUNDS")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "student")
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": not converged (warning = '{m.warning}')")
+        end
+        if r["bound"] == "interior" then
+            check(tag & " nu", m.nu, r["nu_mgcv"], 1e-3, 0.0)
+            check(tag & " sigma", m.sigma, r["sigma_mgcv"], 1e-3, 0.0)
+            if m.well_identified and not contains(m.warning, "bound of the model") then
+                record_pass()
+            else
+                record_fail(tag & ": interior nu flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        else
+            var expected_nu = 2.0
+            if r["bound"] == "upper" then
+                expected_nu = 1000.0
+            else
+                check(tag & " sigma", m.sigma, r["sigma_mgcv"], 1e-3, 0.0)
+            end
+            check(tag & " nu (on the bound)", m.nu, expected_nu, 1e-9, 0.0)
+            var expected = r["bound"] & " bound of the model"
+            if not m.well_identified and contains(m.warning, expected) then
+                record_pass()
+            else
+                record_fail(tag & ": nu on the " & r["bound"] & " bound not flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

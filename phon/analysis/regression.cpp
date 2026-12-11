@@ -4111,6 +4111,14 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 					std::vector<double> ll = log_lambda, lt = log_theta;
 					if (is_theta) {
 						lt[idx] = center + off_g;
+						// Student t: log ν stays in [log 2, log 1000], where
+						// the family is not clamped (beyond, the criterion is
+						// flat and the search could stop there: audit A1-F1).
+						if (fam.name == "student" && idx == 1)
+						{
+							lt[idx] = std::clamp(lt[idx], LOG_NU_MIN, LOG_NU_MAX);
+							if (lt[idx] == log_theta[idx]) continue;
+						}
 					} else {
 						ll[idx] = std::clamp(center + off_g, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
 						if (ll[idx] == log_lambda[idx]) continue;
@@ -4143,6 +4151,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			std::vector<double> ll = log_lambda, lt = log_theta;
 			for (intptr_t j = 0; j < nl; j++) ll[j] = std::clamp(x[j], LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
 			for (intptr_t j = 0; j < n_theta; j++) lt[j] = x[nl + j];
+			if (fam.name == "student") lt[1] = std::clamp(lt[1], LOG_NU_MIN, LOG_NU_MAX);
 			Family F = make_family(lt);
 			PirlsFit f = pirls(F, ll, best.eta, best.mu, best.beta, true);
 			tick();
@@ -4271,6 +4280,27 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		if (have_best) anchor = best;
 	}
 
+	// Student t with ν on a bound of the model (−1 lower, +1 upper), as in
+	// the mixed-model engine: ν is not estimated there. A frequentist
+	// estimate on a bound is checked one-sidedly: if moving log ν inwards
+	// lowers the criterion, the search stopped short of the optimum and the
+	// fit is reported as not converged. (The Bayesian mode search holds a
+	// coordinate on a bound only when its gradient points outwards.)
+	int nu_on_bound = 0;
+	bool nu_bound_not_optimal = false;
+	if (fam.name == "student" && have_best)
+	{
+		if (log_theta[1] <= LOG_NU_MIN) nu_on_bound = -1;
+		else if (log_theta[1] >= LOG_NU_MAX) nu_on_bound = 1;
+		if (nu_on_bound != 0 && !bayes)
+		{
+			std::vector<double> lt = log_theta;
+			lt[1] -= 1e-3 * (double) nu_on_bound;
+			PirlsFit f = pirls(make_family(lt), log_lambda, best.eta, best.mu, best.beta, true);
+			nu_bound_not_optimal = std::isfinite(f.score) && f.score < best.score - 1e-8 * (1.0 + std::abs(best.score));
+		}
+	}
+
 	// Final fit at the selected λ (and θ), warm-started from the best
 	// candidate, so the reported β, μ, convergence flag and iteration count
 	// are those of a complete P-IRLS run at exactly these values.
@@ -4391,8 +4421,37 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	model.bic = -2.0 * model.loglik + std::log((double)n) * df_model;
 	model.deviance = -2.0 * model.loglik;
 	model.niter = iter;
-	model.converged = converged;
+	model.converged = converged && !nu_bound_not_optimal;
 	model.method = reml ? Method::REML : Method::ML;
+	if (nu_on_bound != 0)
+	{
+		// Same wording as the mixed-model engine.
+		model.well_identified = false;
+		String msg;
+		if (nu_bound_not_optimal)
+		{
+			msg = String::format(
+				"The fit stopped on the bound nu = %g although the likelihood still increases "
+				"inside it: the estimates are not a maximum and the fit is reported as not converged.",
+				nu_on_bound < 0 ? NU_MIN : NU_MAX);
+		}
+		else if (nu_on_bound < 0)
+		{
+			msg = String::format(
+				"The degrees of freedom are at the lower bound of the model (nu = %g): the residuals "
+				"have heavier tails than a Student t with finite variance allows, so nu is not "
+				"estimated and the scale sigma is inflated to compensate.", NU_MIN);
+		}
+		else
+		{
+			msg = String::format(
+				"The degrees of freedom are at the upper bound of the model (nu = %g): the residuals "
+				"show no evidence of tails heavier than Gaussian, so nu is not estimated and the "
+				"model is in effect a Gaussian regression.", NU_MAX);
+		}
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
 	model.smooth_terms = std::move(smooth_results);
 	// REML criterion at the optimum (the negative Laplace REML
 	// log-likelihood, with the extra parameters at their estimates), as

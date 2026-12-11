@@ -1,0 +1,28 @@
+{
+  "description": "Student t GAM y ~ s(x), REML: nu inside or on the bounds [2, 1000], from mgcv scat(min.df = 2)",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "mgcv_version": "1.9.3",
+  "models": {
+    "d07": {
+      "file": "student_nu_bound/d07.csv",
+      "formula": "y ~ s(x)",
+      "nu_mgcv": 3.02072214134092,
+      "sigma_mgcv": 29.2619919480038,
+      "bound": "interior"
+    },
+    "d22": {
+      "file": "student_nu_bound/d22.csv",
+      "formula": "y ~ s(x)",
+      "nu_mgcv": 67860.507131058,
+      "sigma_mgcv": 33.3814743606576,
+      "bound": "upper"
+    },
+    "heavy": {
+      "file": "student_nu_bound/heavy.csv",
+      "formula": "y ~ s(x)",
+      "nu_mgcv": 2.00001982690683,
+      "sigma_mgcv": 46.6320597818561,
+      "bound": "lower"
+    }
+  }
+}

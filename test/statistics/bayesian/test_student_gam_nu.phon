@@ -23,7 +23,9 @@
 #     of the hyperparameter posterior are not exact);
 #   * the interval contains the posterior mode of nu in y ~ x (the truth
 #     is linear) when that mode is interior; on the lower bound (heavy),
-#     the interval starts just above 2.
+#     the interval starts just above 2;
+#   * a mode on the bound (heavy) is flagged (well_identified = false,
+#     warning naming the bound), an interior one is not.
 # =====================================================================
 
 import stat_assert
@@ -75,6 +77,20 @@ for k = 1 to len(names) do
                 else
                     record_fail(tag & ": interval [{lo}, {hi}] does not start at the bound nu = 2")
                 end
+            end
+        end
+        if r["bound"] == "interior" then
+            if m.well_identified and not contains(m.warning, "bound of the model") then
+                record_pass()
+            else
+                record_fail(tag & ": interior nu flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
+            end
+        else
+            var expected = r["bound"] & " bound of the model"
+            if not m.well_identified and contains(m.warning, expected) then
+                record_pass()
+            else
+                record_fail(tag & ": nu on the " & r["bound"] & " bound not flagged (well_identified = {m.well_identified}, warning = '{m.warning}')")
             end
         end
     catch e
