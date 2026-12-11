@@ -43,6 +43,10 @@ import test_student
 import test_student_nu_bound
 import test_real_schwa
 
+# Regression test of audit finding A3a-F1 (random slopes for predictors
+# in seconds and Hz), brms-referenced.
+import test_mixed_units
+
 # Mixed models with more than six hyperparameters (fractional
 # factorial branch of the hyperparameter grid).
 import test_highdim

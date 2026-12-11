@@ -1,0 +1,81 @@
+# =====================================================================
+# test_mixed_singular.phon — boundary (singular) mixed-model fits
+# (reference_mixed_singular.json, from gen_reference_mixed_singular.R:
+# lme4 with tight tolerances).
+#
+# Regression test for audit findings A3a-F2, A3a-F3 and A3b-F5. On the
+# boundary of the parameter space (a variance of zero, a correlation of
+# +-1) the engine stopped with an error that blamed priors (A3a-F2), or
+# stopped short of the maximum and reported convergence (A3a-F3 e), or
+# reached it and said nothing: well_identified = true, empty warning.
+#
+# Checks, for every fit:
+#   * a model is returned, with converged = true;
+#   * its log-likelihood is not more than 1e-4 below lme4's (nor more
+#     than 1e-3 above: glmer, from its default start, is sometimes 1e-4
+#     short of the maximum);
+#   * the coefficients agree with lme4's;
+#   * the warning says "Boundary (singular) fit" and names every grouping
+#     factor lme4 finds singular; well_identified is false (the manual
+#     defines it as "no degenerate variance components or boundary
+#     estimates were detected").
+# The fits of test_mixed_units, interior ones, check the converse: no
+# warning where lme4 finds no boundary.
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_mixed_singular.json")
+var refs = load_reference(REF)["models"]
+var names = ["zero_slope_013_ML", "zero_slope_013_REML", "fac_cross_054_ML", "fac_cross_054_REML", "edge_slope_ML", "edge_two_ML", "bin_sd0", "bin_slope_sd0", "bin_7201_unit", "bin_7201_raw"]
+
+start_section("BOUNDARY (SINGULAR) FITS (A3a-F2, A3a-F3, A3b-F5)")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = null
+        if r["family"] == "gaussian" then
+            m = fit(r["formula"], d, {"fit_method": r["method"]})
+        else
+            m = fit(r["formula"], d, r["family"])
+        end
+        if m.loglik >= r["loglik"] - 0.0001 and m.loglik <= r["loglik"] + 0.001 then
+            record_pass()
+        else
+            record_fail(tag & ": loglik " & m.loglik & ", lme4 " & r["loglik"] & " (difference " & (m.loglik - r["loglik"]) & ")")
+        end
+        var b = get_coef(m)
+        var atol = 0.002
+        if r["family"] != "gaussian" then
+            atol = 0.005
+        end
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, atol * max(1.0, abs(r["coef"][j])))
+        end
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": converged = false (warning: '" & m.warning & "')")
+        end
+        if contains(m.warning, "Boundary (singular) fit") and not m.well_identified then
+            record_pass()
+        else
+            record_fail(tag & ": boundary fit not flagged (well_identified = " & m.well_identified & ", warning: '" & m.warning & "')")
+        end
+        var groups = r["singular_groups"]
+        for j = 1 to len(groups) do
+            if contains(m.warning, "by '" & groups[j] & "'") then
+                record_pass()
+            else
+                record_fail(tag & ": the warning does not name '" & groups[j] & "' (warning: '" & m.warning & "')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

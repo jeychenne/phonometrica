@@ -479,14 +479,17 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 			emit(iso, "WARNING: did not converge after %d iterations%s\n", m.niter, opt_suffix);
 	}
 
-	// Identifiability diagnostic.  Independent of the optimizer's
-	// convergence flag: a model can converge to a well-defined mode
-	// of the prior-regularized objective while still being weakly
-	// identified by the data (flat joint Hessian, pinned variance
-	// component, etc.).  Only printed when the fit set the flag.
-	if (!m.well_identified && !m.fit_warning.empty())
+	// Warnings of the fit (identifiability, boundary (singular) fit,
+	// non-convergence, a Student-t nu on a bound, REML coerced to ML,
+	// multistart summary...): printed whenever there are any, one per
+	// line, as in data_table.cpp (audit A3b-F5).
+	if (!m.fit_warning.empty())
 	{
-		emit(iso, "Note: %s\n", m.fit_warning.data());
+		for (auto &line : m.fit_warning.split("\n"))
+		{
+			if (!line.empty())
+				emit(iso, "Warning: %s\n", line.data());
+		}
 	}
 
 	// Prior-scale diagnostic (Bayesian only).  Separate from the

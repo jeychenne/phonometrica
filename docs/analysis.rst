@@ -463,6 +463,35 @@ order you typed.
 You can combine fixed effects with smooth terms, or fixed effects with random effects.
 To combine smooth terms with grouping structure, use ``s(group, bs=re)`` (see above).
 
+**Units of a random-slope predictor.** A random slope can be fitted on a predictor in any unit:
+duration in seconds or in milliseconds, frequency in Hz or kHz, centred or not. The fit is the same
+model in every unit: the log-likelihood is the same (for REML, up to the constant that the unit of
+a fixed-effect column adds to the criterion, as in lme4), and the slope, its standard error and the
+standard deviation of the random slope scale with the unit. Internally, a frequentist fit is
+computed on centred and scaled random-effect columns and carried back exactly; a Bayesian fit, whose
+priors are stated on the user's columns, is only rescaled, which leaves its posterior unchanged.
+
+**Boundary (singular) fits.** With few speakers or items, the maximum of the likelihood is often
+on the boundary of the parameter space: a random-effect standard deviation estimated as zero, or a
+correlation between random effects of :math:`\pm 1`. The fit is then still a maximum of the
+likelihood, but a simpler random-effects structure describes the data as well, and the parameters
+of the effects concerned (for instance the correlation of a slope whose variance is zero) are not
+determined. As in lme4 ("boundary (singular) fit"), Phonometrica fits the model and attaches a
+warning that names the effects concerned; the model is marked as not well identified
+(``well_identified`` in scripts). A random-effect standard deviation counts as zero when its effect
+is below :math:`10^{-4}` of the residual standard deviation (Gaussian and Student *t* models) or of
+1 on the scale of the linear predictor (other families); unlike lme4's test, this does not depend
+on the unit of a slope predictor. Removing the effect named in the warning (or the correlation, by
+writing the slope in a separate term: ``(1 | speaker) + (0 + x | speaker)``) gives a model with the
+same likelihood. The check is made for frequentist fits.
+
+**Convergence.** A mixed model is reported as converged when restarting the optimizer from the
+point where it stopped no longer improves the log-likelihood (by more than :math:`10^{-8}` times its
+magnitude); near the boundary of the parameter space the fit is also polished in the
+parameterisation lme4 uses (the Cholesky factor of each covariance matrix), where the boundary can
+be reached. A fit that did not converge is returned with a warning that says why. Every warning of
+a fit is shown in the summary, in the report and in scripts (``model.warning``).
+
 
 Columns panel
 -------------
@@ -543,7 +572,9 @@ right of the tab's bar:
     in gray. Hover over a value for more detail.
   - **Smooth terms**, **random effects** (for random intercepts, the share of the variance due to each grouping
     factor and to the residual), and, for Bayesian models, **hyperparameters** and **priors**.
-  - A warning banner when the fit did not converge or is not well identified.
+  - A warning banner with the warnings of the fit, whenever there are any: non-convergence (with its reason), a
+    boundary (singular) fit, a random slope that the design does not identify, a Student *t* :math:`\nu` on a
+    bound, a request for REML that was fitted by ML, the summary of a multistart fit.
 
 - **R-style text**: the classic plain-text summary, similar to R's ``summary()``:
 
@@ -2034,23 +2065,52 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    **Optimizer dispatch.** The outer optimization over variance parameters
    uses Newton's method with a finite-difference Hessian (Levenberg–Marquardt
    damping applied when the Hessian becomes indefinite) for small-dimensional
-   problems, and limited-memory BFGS (Liu & Nocedal 1989) for everything else.
-   The threshold is set at outer dimension 4: random-intercept-only models
-   with one or two grouping factors stay with Newton, while anything with
-   random slopes or multiple crossed random intercepts switches to L-BFGS.
-   Newton's quadratic convergence is preferred on trivial, well-conditioned
-   surfaces; L-BFGS's secant-based curvature estimate is preferred on the
-   curved ridges typical of larger models (e.g. a between-cluster fixed
-   effect partially aliased with the corresponding random intercept).
+   problems, and limited-memory BFGS (Liu & Nocedal 1989; L-BFGS-B, with
+   bounds) for everything else. Newton is used up to outer dimension 2 (for
+   instance a Gaussian model with one random intercept: its standard
+   deviation and the residual one); anything larger, which includes every
+   model with random slopes or with crossed random intercepts and the joint
+   phase of non-Gaussian models, uses L-BFGS-B.
+
+   The variance parameters are the logarithms of the standard deviations and,
+   for correlated effects, an unconstrained transform of the correlations.
+   Frequentist fits are computed on transformed random-effect columns: in a
+   term with an intercept, the other columns are centred and divided by
+   their standard deviation; in a term without one, they are divided by
+   their root mean square. This is an exact reparameterisation of the
+   random effects of the term (the covariance matrix and the conditional
+   modes are carried back before they are reported), and it makes the fit
+   independent of the units of a slope predictor and of where its zero
+   lies. Bayesian fits, whose priors are stated on the covariance of the
+   user's columns, are only rescaled, which leaves their posterior
+   unchanged. In the joint phase of non-Gaussian models, the optimizer's
+   coordinates for the fixed effects are those of the centred and scaled
+   columns of the design matrix (the design matrix itself is unchanged).
+   Starting values, finite-difference steps and the path of the optimizer
+   are then the same whatever the units of the predictors. The likelihood of
+   a Gaussian mixed model is computed as lme4 computes it (through the
+   Cholesky factor of each covariance matrix rather than its inverse), which
+   keeps it accurate when a covariance matrix is close to singular, as it
+   is at a boundary fit. The parameters are kept in
+   a wide box (standard deviations between :math:`2 \times 10^{-9}` and
+   :math:`3 \times 10^{6}` times their starting value, correlations within
+   :math:`\pm (1 - 3 \times 10^{-8})`, and the correlation matrix of a
+   grouping factor with a determinant of at least :math:`10^{-8}` in
+   non-Gaussian models, whose likelihood is computed through the inverse of
+   the covariance matrix and loses its accuracy closer to a singular one).
+   Points at which the objective cannot be evaluated are rejected by the
+   line search.
 
    Both optimizers minimize the same Laplace-approximated marginal negative
-   log-likelihood to the same tolerance (:math:`10^{-8}` on the gradient norm), with a
-   secondary function-value convergence criterion for L-BFGS. Log-likelihood
-   values agree across optimizers to within numerical noise (:math:`\sim 10^{-10}`),
-   far below the threshold at which AIC differences or likelihood-ratio
-   statistics are meaningful. The optimizer used for each fit is reported in
-   the model summary (**Converged in N iterations (Newton)** or
-   **(L-BFGS)**) and is accessible from scripts as ``model.optimizer``.
+   log-likelihood. Whatever their own stopping rule, the fit is then checked:
+   the optimizer is restarted from its stopping point until a restart gains
+   no more than :math:`10^{-8}(1 + |f|)`; a standard deviation that collapsed far
+   below its start is restarted from it; near the boundary, the fit is
+   polished in Cholesky coordinates, with an escape along directions of
+   negative curvature, and boundary estimates are moved onto the boundary
+   when that does not lower the likelihood. The optimizer used for each fit
+   is reported in the model summary (**Converged in N iterations (Newton)**
+   or **(L-BFGS)**) and is accessible from scripts as ``model.optimizer``.
 
 For mixed-effects models, the posterior is then refined via **grid integration** over the
 hyperparameters :math:`\boldsymbol{\theta}` (variance component SDs, dispersion parameters).

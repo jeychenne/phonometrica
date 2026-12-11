@@ -1543,6 +1543,215 @@ static ProfiledResult solve_gaussian_henderson(
 // θ = (chol_1, ..., chol_G, log σ)
 // dim = Σ q_g(q_g+1)/2 + 1
 
+// The optimiser's coordinates for β in the joint (β, θ) objective of the
+// non-Gaussian Phase 2: β = A β̃ with X A the columns of X centred and
+// divided by their SD (if X has a column of ones; otherwise only divided
+// by their root mean square). X itself is not changed: this only makes
+// the optimiser's coordinates independent of the units and of the zero of
+// the predictors. Without it, an intercept and the coefficient of a
+// predictor whose zero lies far from the data (x = 1e4 + 30 z) are almost
+// collinear coordinates (condition number ~ (c/s)²), and L-BFGS stopped
+// 0.05 log-likelihood units short with a finite-difference covariance
+// that was wrong by orders of magnitude.
+static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
+{
+	const intptr_t n = Xm.rows(), p = Xm.cols();
+	Eigen::MatrixXd A = Eigen::MatrixXd::Identity(p, p);
+	intptr_t icpt = -1;
+	for (intptr_t j = 0; j < p && icpt < 0; j++)
+		if ((Xm.col(j).array() == 1.0).all()) icpt = j;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		if (j == icpt) continue;
+		const double m = (icpt >= 0) ? Xm.col(j).mean() : 0.0;
+		const double sd = std::sqrt((Xm.col(j).array() - m).square().sum() / (double) std::max<intptr_t>(n, 1));
+		if (!(std::isfinite(sd) && sd > 0.0)) continue;
+		A(j, j) = 1.0 / sd;
+		if (icpt >= 0) A(icpt, j) = -m / sd;
+	}
+	return A;
+}
+
+// Gaussian joint mode and Laplace NLL (exact for the Gaussian model), in
+// the parameterisation of lme4: u = Λ v per level, Λ the lower Cholesky
+// factor of D_g. The system is
+//
+//     [ X'X/σ²     X'ZΛ/σ²          ] [β]   [ X'y/σ²  ]
+//     [ Λ'Z'X/σ²   Λ'Z'ZΛ/σ² + I    ] [v] = [ Λ'Z'y/σ² ]
+//
+// and the NLL is the same function as solve_gaussian_henderson's, but its
+// terms are combined before they are computed: ½ log|D| + ½ log|Z'Z/σ² + D⁻¹|
+// = ½ log|Λ'Z'ZΛ/σ² + I| and u'D⁻¹u = v'v. (Audit A3a-F3.) In the form of
+// solve_gaussian_henderson, D⁻¹ is formed, and near a singular D the two
+// log-determinants are huge and of opposite sign: their sum lost all
+// accuracy (0.59 log-likelihood units at a 3 × 3 covariance of
+// determinant 3e-15, in the optimiser's favour), so that the boundary,
+// where the maximum lies in a singular fit, could not be approached. Here
+// the matrix is well conditioned whatever D. With priors (Bayesian mode
+// finding) the fixed-effect prior enters as in solve_gaussian_henderson.
+// `vcov_beta`, if given, receives the β block of the inverse system, which
+// is Var(β̂ | θ) (the same block as with u, since only the u block of the
+// system is transformed).
+//
+// Without priors, the system is also solved for β̃ = A⁻¹β on the centred
+// and scaled columns of X, X A (centred_beta_map), and carried back: β =
+// A β̃, Var(β̂) = A Var(β̃) Aᵀ, log|X'V⁻¹X| = log|Aᵀ X'V⁻¹X A| − 2 log|det A|.
+// This is exact, and keeps the REML term accurate when a predictor's zero
+// is far from its data (x = 1000 + Days / 100: 1.6e-5 off otherwise).
+static ProfiledResult solve_gaussian_lambda(
+	const std::vector<Eigen::MatrixXd> &L,     // lower Cholesky factor of each D_g
+	double sigma2,
+	const Eigen::Map<Matrix<double>> &Xm,
+	const Eigen::Map<ColVector<double>> &ym,
+	const GroupLayout &lay,
+	intptr_t n, intptr_t p,
+	const PriorSpec *priors = nullptr,
+	const Array<String> *coef_names = nullptr,
+	const Eigen::VectorXd *off_ptr = nullptr,
+	bool use_reml = false,
+	Eigen::MatrixXd *vcov_beta = nullptr)
+{
+	ProfiledResult res;
+	const intptr_t G = lay.G;
+	const intptr_t J = lay.J_total;
+	const intptr_t sdim = p + J;
+	const double inv_sigma2 = 1.0 / sigma2;
+
+	Eigen::VectorXd y_work = ym;
+	if (off_ptr) y_work -= *off_ptr;
+
+	const Eigen::MatrixXd A = (priors && coef_names) ? Eigen::MatrixXd::Identity(p, p)
+	                                                  : centred_beta_map(Xm);
+	const Eigen::MatrixXd Xt = Xm * A;
+
+	// Row i of the random-effects design in v coordinates: for each group,
+	// the q_g values (Z_i Λ_g), at the level of observation i.
+	std::vector<Eigen::VectorXd> zl(G);
+	for (intptr_t g = 0; g < G; g++) zl[g].resize(lay.q[g]);
+
+	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(sdim, sdim);
+	Eigen::VectorXd rhs = Eigen::VectorXd::Zero(sdim);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const double wy = inv_sigma2 * y_work[i];
+		for (intptr_t j1 = 0; j1 < p; j1++)
+		{
+			rhs[j1] += Xt(i, j1) * wy;
+			const double wx = Xt(i, j1) * inv_sigma2;
+			for (intptr_t j2 = j1; j2 < p; j2++) H(j1, j2) += wx * Xt(i, j2);
+		}
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t c = 0; c < q; c++)
+			{
+				double v = 0.0;
+				for (intptr_t r = c; r < q; r++) v += lay.Z(g, i, r) * L[g](r, c);
+				zl[g][c] = v;
+			}
+		}
+		for (intptr_t g1 = 0; g1 < G; g1++)
+		{
+			const intptr_t q1 = lay.q[g1];
+			const intptr_t b1 = p + lay.offset[g1] + (*lay.group_indices[g1])[i] * q1;
+			for (intptr_t t1 = 0; t1 < q1; t1++)
+			{
+				const double wz = inv_sigma2 * zl[g1][t1];
+				rhs[b1 + t1] += y_work[i] * wz;
+				for (intptr_t j = 0; j < p; j++) H(j, b1 + t1) += Xt(i, j) * wz;
+				for (intptr_t t2 = t1; t2 < q1; t2++) H(b1 + t1, b1 + t2) += wz * zl[g1][t2];
+				for (intptr_t g2 = g1 + 1; g2 < G; g2++)
+				{
+					const intptr_t q2 = lay.q[g2];
+					const intptr_t b2 = p + lay.offset[g2] + (*lay.group_indices[g2])[i] * q2;
+					for (intptr_t t2 = 0; t2 < q2; t2++)
+					{
+						const intptr_t a = std::min(b1 + t1, b2 + t2), b = std::max(b1 + t1, b2 + t2);
+						H(a, b) += wz * zl[g2][t2];
+					}
+				}
+			}
+		}
+	}
+	for (intptr_t k = p; k < sdim; k++) H(k, k) += 1.0;
+	H.triangularView<Eigen::StrictlyLower>() = H.transpose().triangularView<Eigen::StrictlyLower>();
+
+	if (priors && coef_names)
+		add_fixed_prior_to_henderson(H, rhs, *priors, *coef_names, p);
+
+	Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
+	const Eigen::VectorXd sol = ldlt.solve(rhs);
+	res.beta = A * sol.head(p);
+	const Eigen::VectorXd v = sol.tail(J);
+	if (vcov_beta)
+		*vcov_beta = A * ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim)).topLeftCorner(p, p) * A.transpose();
+
+	// u = Λ v, level by level.
+	res.u.resize(J);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			res.u.segment(base, q) = L[g].triangularView<Eigen::Lower>() * v.segment(base, q);
+		}
+	}
+
+	Eigen::VectorXd eta = Xm * res.beta;
+	add_offset(eta, off_ptr);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const auto &idx = *lay.group_indices[g];
+		const intptr_t q = lay.q[g];
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const intptr_t base = lay.offset[g] + idx[i] * q;
+			for (intptr_t t = 0; t < q; t++) eta[i] += lay.Z(g, i, t) * res.u[base + t];
+		}
+	}
+	res.mu = eta;   // identity link
+
+	const double rss = (ym - res.mu).squaredNorm();
+	const double cond_nll = rss / (2.0 * sigma2) + 0.5 * n * std::log(2.0 * M_PI * sigma2);
+
+	// ½ log|Λ'Z'ZΛ/σ² + I| from the v block alone.
+	Eigen::LLT<Eigen::MatrixXd> llt_vv(H.bottomRightCorner(J, J));
+	double log_det_vv = 0.0;
+	if (llt_vv.info() == Eigen::Success)
+	{
+		const auto &Lvv = llt_vv.matrixLLT();
+		for (intptr_t k = 0; k < J; k++) log_det_vv += 2.0 * std::log(Lvv(k, k));
+	}
+	else
+	{
+		log_det_vv = std::numeric_limits<double>::quiet_NaN();
+	}
+
+	// The Gaussian constants of the u prior and of the Laplace term cancel
+	// (J/2 log 2π each).
+	res.laplace_nll = cond_nll + 0.5 * v.squaredNorm() + 0.5 * log_det_vv;
+
+	if (use_reml)
+	{
+		// log|X'V⁻¹X| = log|H_full| − log|H_vv| (the Schur complement of the
+		// v block, the same as that of the u block).
+		double log_det_full = 0.0;
+		const Eigen::VectorXd dd = ldlt.vectorD();
+		for (intptr_t k = 0; k < dd.size(); k++) log_det_full += std::log(std::max(dd[k], 1e-300));
+		double log_det_A = 0.0;   // A is triangular
+		for (intptr_t j = 0; j < p; j++) log_det_A += std::log(std::abs(A(j, j)));
+		res.laplace_nll += 0.5 * (log_det_full - log_det_vv) - log_det_A - 0.5 * double(p) * std::log(2.0 * M_PI);
+	}
+
+	if (priors && coef_names)
+		res.laplace_nll += fixed_prior_nll(res.beta, *priors, *coef_names, p);
+
+	if (!std::isfinite(res.laplace_nll)) res.laplace_nll = std::numeric_limits<double>::infinity();
+	return res;
+}
+
+
 struct GaussianCholObjective
 {
 	const Eigen::Map<Matrix<double>> &Xm;
@@ -1557,34 +1766,31 @@ struct GaussianCholObjective
 
 	double eval(const Eigen::VectorXd &theta) const
 	{
-		std::vector<Eigen::MatrixXd> D_inv(lay.G);
-		std::vector<double> log_det_Dg(lay.G);
+		std::vector<Eigen::MatrixXd> L(lay.G);
 		intptr_t chol_pos = 0;
 
 		for (intptr_t g = 0; g < lay.G; g++)
 		{
 			intptr_t qg = lay.q[g];
-			Eigen::MatrixXd L = unpack_cholesky(theta.data() + chol_pos, qg);
-			D_inv[g] = cholesky_to_precision(L);
-			log_det_Dg[g] = log_det_D(theta.data() + chol_pos, qg);
+			L[g] = unpack_cholesky(theta.data() + chol_pos, qg);
 			chol_pos += n_chol_params(qg);
 		}
 		double sigma2 = std::exp(2.0 * theta[n_chol]);
 
-		// Henderson includes the fixed-effect prior (shifts β̂ to MAP).
-		// REML correction (when use_reml) is applied inside solve_gaussian_henderson.
-		double nll = solve_gaussian_henderson(D_inv, log_det_Dg, sigma2,
-		                                       Xm, ym, lay, n, p,
-		                                       priors, coef_names, off_ptr,
-		                                       use_reml).laplace_nll;
+		// The system includes the fixed-effect prior (shifts β̂ to MAP).
+		// REML correction (when use_reml) is applied inside the solve, which
+		// is computed in lme4's form (solve_gaussian_lambda: accurate however
+		// close to singular D is).
+		double nll = solve_gaussian_lambda(L, sigma2, Xm, ym, lay, n, p,
+		                                   priors, coef_names, off_ptr,
+		                                   use_reml).laplace_nll;
 
 		// Variance-component and residual priors.
 		if (priors)
 		{
-			// D_cov[g] = D_inv[g]⁻¹ (small matrix, at most q×q).
 			std::vector<Eigen::MatrixXd> D_cov(lay.G);
 			for (intptr_t g = 0; g < lay.G; g++)
-				D_cov[g] = D_inv[g].inverse();
+				D_cov[g] = L[g] * L[g].transpose();
 
 			nll -= variance_prior_log_density(D_cov, *priors, lay);
 			nll -= residual_prior_log_density(std::sqrt(sigma2), *priors);
@@ -2824,6 +3030,27 @@ static Box student_nu_box(intptr_t dim, intptr_t nu_index)
 	return b;
 }
 
+// Objective values at or above this are rejected points, not values: the
+// inner solvers return 1e10 (solve_pirls) or 1e30 (solve_u_given_beta,
+// LaplaceJointObjective, the prior barriers) when they cannot evaluate a
+// point, and the grid code gives zero weight to anything above 1e9. Such a
+// value, or a non-finite one, must never be accepted by an optimiser nor
+// leave it as a result (audit A3b-F4).
+constexpr double OBJECTIVE_REJECT = 1e9;
+
+static inline bool objective_valid(double f)
+{
+	return std::isfinite(f) && f < OBJECTIVE_REJECT;
+}
+
+// Thrown by the optimisers when not even the starting point can be
+// evaluated. mixed_model() turns it into a message that fits the kind of
+// fit (frequentist or Bayesian).
+struct OptimizerFailure : std::runtime_error
+{
+	using std::runtime_error::runtime_error;
+};
+
 struct NewtonResult
 {
 	Eigen::VectorXd theta;
@@ -2848,6 +3075,8 @@ static NewtonResult newton_optimize(const Objective &obj,
 	res.optimizer = "newton";
 	if (box) theta = box->project(theta);
 	res.fx = obj.eval(theta);
+	if (!theta.allFinite() || !objective_valid(res.fx))
+		throw OptimizerFailure("the objective cannot be evaluated at the starting point");
 	int stall_count = 0;
 
 	// Finite-difference step scale.  When h_scale_hint > 0, use it directly
@@ -2886,6 +3115,13 @@ static NewtonResult newton_optimize(const Objective &obj,
 			tm[j] -= h[j];
 			fp[j] = obj.eval(tp);
 			fm[j] = obj.eval(tm);
+			// A neighbour that cannot be evaluated is replaced by the
+			// linear extrapolation from the other side (one-sided gradient,
+			// no curvature), or by the centre if neither side is usable.
+			const bool vp = objective_valid(fp[j]), vm = objective_valid(fm[j]);
+			if (!vp && vm) fp[j] = 2.0 * fc - fm[j];
+			else if (vp && !vm) fm[j] = 2.0 * fc - fp[j];
+			else if (!vp && !vm) fp[j] = fm[j] = fc;
 		}
 
 		Eigen::VectorXd grad(dim);
@@ -2911,6 +3147,8 @@ static NewtonResult newton_optimize(const Objective &obj,
 				double val = (obj.eval(tpp) - obj.eval(tpm)
 				              - obj.eval(tmp) + obj.eval(tmm))
 				             / (4.0 * h[j] * h[k]);
+				if (!std::isfinite(val) || std::abs(val) * h[j] * h[k] >= OBJECTIVE_REJECT)
+					val = 0.0;   // a corner could not be evaluated
 				H(j, k) = val;
 				H(k, j) = val;
 			}
@@ -3040,10 +3278,16 @@ static NewtonResult newton_optimize(const Objective &obj,
 			alpha *= 0.5;
 			if (ls == 29)
 			{
-				// Line search stalled — accept current best
-				theta = theta + alpha * step;
-				if (box) theta = box->project(theta);
-				res.fx = obj.eval(theta);
+				// Line search stalled — accept current best, unless the
+				// objective cannot be evaluated there (then stay put).
+				Eigen::VectorXd theta_try = theta + alpha * step;
+				if (box) theta_try = box->project(theta_try);
+				const double f_try = obj.eval(theta_try);
+				if (theta_try.allFinite() && objective_valid(f_try))
+				{
+					theta = theta_try;
+					res.fx = f_try;
+				}
 			}
 		}
 
@@ -3111,7 +3355,27 @@ public:
 
 	double operator()(const Eigen::VectorXd &theta, Eigen::VectorXd &grad)
 	{
+		// A point that cannot be evaluated is a failed trial step: +∞ makes
+		// both line searches (Nocedal-Wright, Moré-Thuente) backtrack. A NaN
+		// would not (every comparison with it is false, so it passes the
+		// sufficient-decrease test) and was how iterates became NaN
+		// (audit A3a-F2).
+		if (!theta.allFinite())
+		{
+			grad.setZero();
+			return std::numeric_limits<double>::infinity();
+		}
 		double f0 = obj_.eval(theta);
+		if (!objective_valid(f0))
+		{
+			grad.setZero();
+			return std::numeric_limits<double>::infinity();
+		}
+		if (f0 < best_f_)
+		{
+			best_f_ = f0;
+			best_x_ = theta;
+		}
 		intptr_t dim = theta.size();
 		for (intptr_t j = 0; j < dim; j++)
 		{
@@ -3123,7 +3387,16 @@ public:
 			double c = (box_ && box_->bounded(j)) ? box_->fd_centre(j, theta[j], h) : theta[j];
 			tp[j] = c + h;
 			tm[j] = c - h;
-			grad[j] = (obj_.eval(tp) - obj_.eval(tm)) / (2.0 * h);
+			const double fp = obj_.eval(tp), fm = obj_.eval(tm);
+			const bool vp = objective_valid(fp), vm = objective_valid(fm);
+			if (vp && vm)
+				grad[j] = (fp - fm) / (2.0 * h);
+			else if (vp && tp[j] != theta[j])
+				grad[j] = (fp - f0) / (tp[j] - theta[j]);
+			else if (vm && tm[j] != theta[j])
+				grad[j] = (f0 - fm) / (theta[j] - tm[j]);
+			else
+				grad[j] = 0.0;   // no usable neighbour on either side
 		}
 		// Progress reporting: LBFGSpp has no per-iteration callback, so we
 		// fire progress from inside the functor.  Each call corresponds to
@@ -3142,6 +3415,11 @@ public:
 
 	int call_count() const { return call_count_; }
 
+	// Lowest valid objective value seen at a point where the gradient was
+	// taken (every iterate and every line-search trial), and that point.
+	double best_f() const { return best_f_; }
+	const Eigen::VectorXd &best_x() const { return best_x_; }
+
 private:
 	const Objective &obj_;
 	double h_scale_;
@@ -3149,6 +3427,8 @@ private:
 	int max_iter_;
 	const Box *box_;
 	int call_count_ = 0;
+	double best_f_ = std::numeric_limits<double>::infinity();
+	Eigen::VectorXd best_x_;
 };
 
 template<typename Objective>
@@ -3193,6 +3473,14 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 
 	LBfgsFdWrapper<Objective> wrapper(obj, h_scale, progress, max_iter, box);
 
+	// The starting point must be valid: the line searches need a finite
+	// f(x0) to compare trial points with.
+	{
+		Eigen::VectorXd x0 = box ? box->project(theta) : theta;
+		if (!x0.allFinite() || !objective_valid(obj.eval(x0)))
+			throw OptimizerFailure("the objective cannot be evaluated at the starting point");
+	}
+
 	double fx = 0.0;
 	int niter = 0;
 	bool threw = false;
@@ -3230,6 +3518,21 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 		// at coordinate perturbations of size h_scale.  If no perturbation
 		// decreases f beyond the noise floor, declare convergence.
 		threw = true;
+	}
+
+	// The result is the best valid point the optimiser evaluated. After
+	// an exception, LBFGSpp leaves x at the last trial point of the failed
+	// line search, which may be a rejected one (audit A3b-F4: a fit
+	// returned with the rejection value 1e30 as its objective); and a
+	// trial point can be lower than the last accepted iterate.
+	if (wrapper.best_x().size() == theta.size())
+	{
+		const bool final_ok = theta.allFinite() && objective_valid(fx);
+		if (threw || !final_ok || wrapper.best_f() < fx)
+		{
+			theta = wrapper.best_x();
+			fx = wrapper.best_f();
+		}
 	}
 
 	if (threw)
@@ -3310,20 +3613,15 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 	// propagates to saved_theta and first surfaces at INLA grid
 	// integration, where the user-facing error misleadingly blames the
 	// random-effects structure.  Fail loud here instead.
-	if (!theta.allFinite() || !std::isfinite(fx))
+	// Since the result is the best valid point evaluated (above), this can
+	// only fire if no valid point was evaluated at all. The message for the
+	// user is written by mixed_model(), which knows whether priors are
+	// involved (audit A3a-F2: frequentist fits were told about priors).
+	if (!theta.allFinite() || !objective_valid(fx))
 	{
-		throw error(
-			"L-BFGS optimizer produced non-finite state after % iteration(s) "
-			"(θ all-finite: %; f(θ) finite: %). This typically indicates a "
-			"numerically unstable combination of priors or data — most commonly "
-			"very wide fixed-effect priors interacting with weakly-identified "
-			"random-effect variance components. If the same model fits under "
-			"the frequentist engine, the issue is in the prior specification. "
-			"Compile with -DPHON_INLA_BAYES_DIAG=1 and rerun to see the full "
-			"pre- and post-optimizer state.",
-			(int) niter,
-			theta.allFinite() ? "yes" : "no",
-			std::isfinite(fx) ? "yes" : "no");
+		throw OptimizerFailure(String::format(
+			"L-BFGS ended on a point where the objective cannot be evaluated "
+			"after %d iteration(s)", (int) niter).data());
 	}
 
 	res.theta = theta;
@@ -3366,6 +3664,826 @@ static NewtonResult robust_optimize(const Objective &obj,
 		return lbfgs_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint, box);
 	}
 	return newton_optimize(obj, theta, max_iter, grad_tol, progress, h_scale_hint, box);
+}
+
+
+// =====================================================================
+// Coordinates of the outer optimisation
+// =====================================================================
+//
+// (Audit A3a-F1, A3b-F1.) A random slope for x enters the model as
+// x_i · b_j, b_j ~ N(0, σ_x²). Measuring x in other units, x' = x/k,
+// gives the same model with σ' = kσ, that is τ' = τ + log k for the
+// log-SD τ of that column: the likelihood as a function of (τ, ω) is
+// only translated. The optimisers, however, were not translation-
+// invariant: the starting SD of a slope ignored the scale of its column,
+// and the finite-difference steps grew with |τ|. With x in hundreds of
+// days or in seconds, the start was several units of log SD below the
+// optimum, on a plateau where the correlation is not identified, and the
+// fit failed or stopped far from the maximum.
+//
+// The optimisers therefore work in coordinates in which every random-
+// effect column is on a common scale: for the τ of term t of group g,
+//
+//     τ̃ = τ + log s_gt,        s_gt = root mean square of the column,
+//
+// which is the log SD of the effect of a column divided by its RMS. This
+// is a pure translation, so the objective, and with it the posterior of
+// a Bayesian fit (whose priors are on the user's scale), is the same
+// function: nothing in the model changes, only where the optimiser
+// starts, how it steps, and where its box lies. Starting values, finite-
+// difference steps and the box are then the same in every unit, and so
+// is the whole path of the optimiser. The ω (correlations) are
+// dimensionless and unchanged.
+//
+// In the joint (β, θ) objective of the non-Gaussian Phase 2, β_j is
+// multiplied by the largest absolute value of its column of X, so that a
+// coefficient per Hz and one per kHz are the same optimiser coordinate.
+// X itself is not rescaled: β̂, its covariance and the REML criterion are
+// computed on the user's columns as before.
+//
+// A box keeps τ̃ within [start − 20, start + 15] (an SD between 2e-9 and
+// 3e6 times its start) and |ω| ≤ 9 (|ρ| ≤ 1 − 3e-8): tanh saturates to
+// ±1 for |ω| above about 19, which made the covariance matrix singular
+// and the objective non-finite (audit A3a-F2). A variance at zero or a
+// correlation of ±1 is reached on the bound, to well within any
+// tolerance on the likelihood.
+struct OuterFrame
+{
+	Eigen::VectorXd origin;      // θ = origin + θ̃ ⊙ inv_scale
+	Eigen::VectorXd scale;       // θ̃ = (θ − origin) ⊙ scale
+	Eigen::VectorXd inv_scale;
+	Box box;                     // in θ̃ coordinates
+	std::vector<intptr_t> tau;   // θ̃ indices of the log SDs
+	std::vector<intptr_t> tau_group;            // group of each entry of `tau`
+	std::vector<std::vector<intptr_t>> omega;   // θ̃ indices of the ω of each group
+	Eigen::VectorXd tau_start;   // reference start of each τ̃ (indexed like θ̃; NaN elsewhere)
+	std::vector<intptr_t> group_pos;   // θ̃ index of the first τ of each group
+	std::vector<intptr_t> group_q;     // number of terms of each group
+	// Lower limit of log det R for the correlation matrix of every group
+	// (see correlations_ok); −∞ for none.
+	double min_log_det_R = -std::numeric_limits<double>::infinity();
+	// Optional linear map of the leading β coordinates: β = beta_map · β̃
+	// (empty: β = β̃ ⊙ inv_scale, as for the other coordinates).
+	Eigen::MatrixXd beta_map, beta_map_inv;
+
+	Eigen::VectorXd to_opt(const Eigen::VectorXd &theta) const
+	{
+		Eigen::VectorXd t = (theta - origin).cwiseProduct(scale);
+		if (beta_map.size() > 0)
+			t.head(beta_map.rows()) = beta_map_inv * theta.head(beta_map.rows());
+		return t;
+	}
+
+	Eigen::VectorXd from_opt(const Eigen::VectorXd &t) const
+	{
+		Eigen::VectorXd theta = origin + t.cwiseProduct(inv_scale);
+		if (beta_map.size() > 0)
+			theta.head(beta_map.rows()) = beta_map * t.head(beta_map.rows());
+		return theta;
+	}
+
+	// Whether the correlation matrix R of every group has a determinant of
+	// at least exp(min_log_det_R): 1e-8 for the objectives that invert D
+	// (the non-Gaussian ones), no limit for the Gaussian one, which is
+	// computed in lme4's form (solve_gaussian_lambda). det R is the
+	// product, over the rows of its stick-breaking factor, of the fraction
+	// of each row's variance that the earlier rows leave (the product of its
+	// 1 − z²). Closer to a singular R, an objective that inverts D is no
+	// longer accurate: on a 3 × 3 term with two rows on the bound of the box
+	// (det R = 3e-15, an eigenvalue of 1e-16 relative), it reported a
+	// log-likelihood 0.59 above its true value, which lme4 gives at the same
+	// point. Points beyond the limit are not evaluated there (see
+	// FramedObjective::eval). The limit admits the box of a 2 × 2 term
+	// (|ρ| ≤ 1 − 3e-8) and lies far beyond the singular-fit threshold (an
+	// eigenvalue of 1e-6).
+	bool correlations_ok(const Eigen::VectorXd &t) const
+	{
+		if (!std::isfinite(min_log_det_R)) return true;
+		const double log_min_det = min_log_det_R;
+		for (size_t g = 0; g < group_pos.size(); g++)
+		{
+			double log_det = 0.0;
+			for (intptr_t k : omega[g])
+			{
+				const double c = std::cosh(t[k]);
+				log_det -= 2.0 * std::log(c);   // log(1 − tanh²) = −2 log cosh, without cancellation
+			}
+			if (!(log_det >= log_min_det)) return false;
+		}
+		return true;
+	}
+
+	// The radial projection of t onto the limit of correlations_ok: the ω
+	// of every group whose det R is below 1e-8 are scaled down by the
+	// factor that brings it to 1e-8 (log det R decreases with that factor,
+	// so a bisection finds it).
+	Eigen::VectorXd project_correlations(const Eigen::VectorXd &t) const
+	{
+		const double log_min_det = min_log_det_R;
+		Eigen::VectorXd p = t;
+		for (size_t g = 0; g < group_pos.size(); g++)
+		{
+			auto log_det = [&](double a) {
+				double ld = 0.0;
+				for (intptr_t k : omega[g]) ld -= 2.0 * std::log(std::cosh(a * t[k]));
+				return ld;
+			};
+			if (log_det(1.0) >= log_min_det) continue;
+			double lo = 0.0, hi = 1.0;   // log_det(lo) ≥ limit > log_det(hi)
+			for (int it = 0; it < 60; it++)
+			{
+				const double mid = 0.5 * (lo + hi);
+				if (log_det(mid) >= log_min_det) lo = mid; else hi = mid;
+			}
+			for (intptr_t k : omega[g]) p[k] = lo * t[k];
+		}
+		return p;
+	}
+
+	// ∂θ/∂θ̃ (constant): to carry a Hessian or its inverse back to θ.
+	Eigen::MatrixXd jacobian() const
+	{
+		Eigen::MatrixXd J = inv_scale.asDiagonal();
+		if (beta_map.size() > 0)
+			J.topLeftCorner(beta_map.rows(), beta_map.cols()) = beta_map;
+		return J;
+	}
+};
+
+static constexpr double TAU_BOX_BELOW = 20.0;
+static constexpr double TAU_BOX_ABOVE = 15.0;
+static constexpr double OMEGA_BOX = 9.0;
+
+// Root mean square of every random-effect design column (1 for a column
+// of zeros, which cannot occur in a valid design).
+static std::vector<std::vector<double>> z_column_rms(const GroupLayout &lay)
+{
+	std::vector<std::vector<double>> s(lay.G);
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		s[g].assign(lay.q[g], 0.0);
+		for (intptr_t i = 0; i < lay.n_obs; i++)
+			for (intptr_t t = 0; t < lay.q[g]; t++)
+				s[g][t] += lay.Z(g, i, t) * lay.Z(g, i, t);
+		for (intptr_t t = 0; t < lay.q[g]; t++)
+		{
+			double v = std::sqrt(s[g][t] / std::max<intptr_t>(lay.n_obs, 1));
+			s[g][t] = (std::isfinite(v) && v > 0) ? v : 1.0;
+		}
+	}
+	return s;
+}
+
+// Frame for an outer vector laid out as [β (beta_scale.size() entries),
+// Cholesky parameters of every group, n_extra further parameters].
+// `tau_start_user` gives, in the user's θ coordinates, the reference
+// start of every Cholesky parameter (only its τ entries are used).
+static OuterFrame make_outer_frame(const GroupLayout &lay,
+                                   const std::vector<std::vector<double>> &z_rms,
+                                   const Eigen::VectorXd &beta_scale,
+                                   const Eigen::VectorXd &tau_start_user,
+                                   intptr_t n_extra)
+{
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	const intptr_t pb = beta_scale.size();
+	const intptr_t n_chol = total_chol_params(lay);
+	const intptr_t dim = pb + n_chol + n_extra;
+
+	OuterFrame fr;
+	fr.origin = Eigen::VectorXd::Zero(dim);
+	fr.scale = Eigen::VectorXd::Ones(dim);
+	fr.box.lo = Eigen::VectorXd::Constant(dim, -inf);
+	fr.box.hi = Eigen::VectorXd::Constant(dim, inf);
+	fr.tau_start = Eigen::VectorXd::Constant(dim, std::numeric_limits<double>::quiet_NaN());
+	fr.omega.resize(lay.G);
+
+	for (intptr_t j = 0; j < pb; j++)
+	{
+		const double s = beta_scale[j];
+		fr.scale[j] = (std::isfinite(s) && s > 0) ? s : 1.0;
+	}
+
+	intptr_t pos = 0;
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		const intptr_t qg = lay.q[g];
+		fr.group_pos.push_back(pb + pos);
+		fr.group_q.push_back(qg);
+		for (intptr_t t = 0; t < qg; t++)
+		{
+			const intptr_t k = pb + pos + t;
+			fr.origin[k] = -std::log(z_rms[g][t]);
+			const double start = tau_start_user[pos + t] + std::log(z_rms[g][t]);
+			fr.tau_start[k] = start;
+			fr.box.lo[k] = start - TAU_BOX_BELOW;
+			fr.box.hi[k] = start + TAU_BOX_ABOVE;
+			fr.tau.push_back(k);
+			fr.tau_group.push_back(g);
+		}
+		for (intptr_t k = pb + pos + qg; k < pb + pos + n_chol_params(qg); k++)
+		{
+			fr.box.lo[k] = -OMEGA_BOX;
+			fr.box.hi[k] = OMEGA_BOX;
+			fr.omega[g].push_back(k);
+		}
+		pos += n_chol_params(qg);
+	}
+	fr.inv_scale = fr.scale.cwiseInverse();
+	return fr;
+}
+
+// The objective seen in the optimiser's coordinates.
+template<typename Objective>
+struct FramedObjective
+{
+	const Objective &base;
+	const OuterFrame &frame;
+
+	// Beyond the limit of correlations_ok, the objective is that of the
+	// projection onto the limit plus the squared distance to it: continuous,
+	// and with its minimum on the limit, so that the optimisers can approach
+	// the boundary and move along it (a wall of +∞ there stopped them short
+	// of it, up to 5e-3 below the maximum).
+	double eval(const Eigen::VectorXd &t) const
+	{
+		if (frame.correlations_ok(t)) return base.eval(frame.from_opt(t));
+		const Eigen::VectorXd p = frame.project_correlations(t);
+		const double f = base.eval(frame.from_opt(p));
+		return objective_valid(f) ? f + (t - p).squaredNorm() : f;
+	}
+};
+
+
+// The objective in Cholesky coordinates, for the last stage of a fit near
+// the boundary (see checked_optimize, rule 3). For every group, the
+// covariance matrix of the effects of the scaled columns, D̃ = L̃ L̃ᵀ, is
+// given by the entries of its lower Cholesky factor, each row divided by
+// a scale (the larger of the SD of that row where the stage starts and of
+// its start in the fit): c_ti = L̃_ti / scale_t. The diagonal is bounded
+// below and the other entries are free, as in lme4's parameterisation: a
+// variance of zero and a correlation of ±1 are then at a finite distance,
+// on a smooth surface, where in (τ, ω) they are at infinity behind a
+// gradient that vanishes exponentially. The other coordinates are those
+// of θ̃.
+//
+// The bound of the diagonal is 1e-6 of the row's scale for the Gaussian
+// objective, and 1e-3 (with the determinant limit of correlations_ok
+// applied in eval) for the objectives that invert D, whose accuracy is
+// lost near a singular D (values wrong by whole units, in the
+// optimiser's favour, were found there).
+template<typename Objective>
+struct CholeskyCoords
+{
+	const Objective &obj;      // in θ̃ coordinates
+	const OuterFrame &fr;
+	Eigen::VectorXd row_scale; // indexed like θ̃ (used at the τ indices)
+
+	// 1e-3 with a determinant limit (the objectives that invert D); 1e-6
+	// for the Gaussian one, accurate however close to singular D is.
+	double DIAG_MIN = 1e-3;
+
+	CholeskyCoords(const Objective &o, const OuterFrame &f, const Eigen::VectorXd &t_at)
+		: obj(o), fr(f), row_scale(Eigen::VectorXd::Ones(t_at.size()))
+	{
+		if (!std::isfinite(fr.min_log_det_R)) DIAG_MIN = 1e-6;
+		for (intptr_t k : fr.tau)
+			row_scale[k] = std::exp(std::max(t_at[k], fr.tau_start[k]));
+	}
+
+	Eigen::VectorXd to_chol(const Eigen::VectorXd &t) const
+	{
+		Eigen::VectorXd c = t;
+		for (size_t g = 0; g < fr.group_pos.size(); g++)
+		{
+			const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+			Eigen::MatrixXd L = unpack_cholesky(t.data() + pos, q);
+			intptr_t k = pos;
+			for (intptr_t r = 0; r < q; r++)
+				for (intptr_t col = 0; col <= r; col++)
+					c[k++] = L(r, col) / row_scale[pos + r];
+		}
+		return c;
+	}
+
+	Eigen::VectorXd from_chol(const Eigen::VectorXd &c) const
+	{
+		Eigen::VectorXd t = c;
+		for (size_t g = 0; g < fr.group_pos.size(); g++)
+		{
+			const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+			Eigen::MatrixXd L = Eigen::MatrixXd::Zero(q, q);
+			intptr_t k = pos;
+			for (intptr_t r = 0; r < q; r++)
+				for (intptr_t col = 0; col <= r; col++)
+					L(r, col) = c[k++] * row_scale[pos + r];
+			pack_chol_to_theta(L, t.data() + pos, q);
+		}
+		return t;
+	}
+
+	Box box() const
+	{
+		Box b = fr.box;
+		for (size_t g = 0; g < fr.group_pos.size(); g++)
+		{
+			const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+			intptr_t k = pos;
+			for (intptr_t r = 0; r < q; r++)
+			{
+				for (intptr_t col = 0; col <= r; col++, k++)
+				{
+					b.lo[k] = (col == r) ? DIAG_MIN : -std::numeric_limits<double>::infinity();
+					b.hi[k] = std::numeric_limits<double>::infinity();
+				}
+			}
+		}
+		return b;
+	}
+
+	// The limit det R ≥ 1e-8 of OuterFrame::correlations_ok, in these
+	// coordinates. det R is the product over the rows i ≥ 1 of the fraction
+	// rem_i = c_ii² / Σ_j≤i c_ij² of each row's variance that the earlier
+	// rows leave. Below the limit, the rows with the smallest fractions are
+	// raised, one at a time, just enough for the product to reach it (at a
+	// boundary maximum typically one row is near zero and the others are
+	// not); the point is evaluated there, plus the squared distance to it
+	// (continuous, minimum on the limit), so that the polish can move along
+	// the boundary.
+	double eval(const Eigen::VectorXd &c) const
+	{
+		if (!std::isfinite(fr.min_log_det_R)) return obj.eval(from_chol(c));
+		const double log_min_det = fr.min_log_det_R + 1e-9;
+		Eigen::VectorXd cp = c;
+		for (size_t g = 0; g < fr.group_pos.size(); g++)
+		{
+			const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+			if (q < 2) continue;
+			std::vector<intptr_t> diag(q);
+			std::vector<double> off2(q, 0.0), lrem(q, 0.0);
+			intptr_t k = pos;
+			for (intptr_t r = 0; r < q; r++)
+			{
+				for (intptr_t col = 0; col < r; col++, k++) off2[r] += cp[k] * cp[k];
+				diag[r] = k++;
+				const double d2 = cp[diag[r]] * cp[diag[r]];
+				lrem[r] = (r == 0) ? 0.0 : std::log(d2 / (d2 + off2[r]));
+			}
+			for (int pass = 0; pass < q; pass++)
+			{
+				double total = 0.0;
+				for (intptr_t r = 1; r < q; r++) total += lrem[r];
+				if (!(total < log_min_det)) break;
+				intptr_t worst = 1;
+				for (intptr_t r = 2; r < q; r++) if (lrem[r] < lrem[worst]) worst = r;
+				// Raise the worst row to what the limit needs, at most to half
+				// its variance (then the next one is raised).
+				const double need = std::min(lrem[worst] + (log_min_det - total), std::log(0.5));
+				const double r_need = std::exp(need);
+				cp[diag[worst]] = std::sqrt(r_need / (1.0 - r_need) * off2[worst]);
+				lrem[worst] = need;
+			}
+		}
+		const double f = obj.eval(from_chol(cp));
+		return objective_valid(f) ? f + (c - cp).squaredNorm() : f;
+	}
+};
+
+
+// =====================================================================
+// Checked optimisation and the convergence rule
+// =====================================================================
+//
+// (Audit A3a-F2, A3a-F3, A3b-F1, A3b-F4, A3b-F5.) What the optimisers
+// report about themselves was not reliable in either direction: L-BFGS
+// stopped on the "objective unchanged over 3 iterations" rule on the
+// plateau that leads to a boundary (fits 0.025 below the maximum flagged
+// converged), stopped with an SD collapsed to 1e-12 where the gradient in
+// log SD vanishes (the logistic fits of A3b-F1, flagged converged), and
+// flagged as not converged fits that were at the optimum. A single rule
+// now decides, after every exit path of the optimiser:
+//
+//   1. The optimiser is restarted from its stopping point with its memory
+//      cleared until a restart improves the objective by no more than
+//      1e-8 (1 + |f|) (at most four restarts). The fit is converged only
+//      if the last restart gained no more than that. A restart from a
+//      true optimum ends at once; from a plateau it moves on.
+//   2. An SD that ended below 10 % of its start is suspect (its gradient
+//      in log SD vanishes as it goes to zero): the optimiser is restarted
+//      with that SD at a third of its start and the others at their
+//      estimates, and the better of the two optima is kept. If the SD
+//      falls back, it is a boundary estimate.
+//   3. Near the boundary (an SD below 10 % of its start, or a correlation
+//      beyond ±0.99), the fit is polished in Cholesky coordinates, where
+//      the boundary is at a finite distance (see CholeskyCoords), with an
+//      escape from saddle points along directions of negative curvature;
+//      the result is kept if it is better. In (τ, ω) the optimiser can be
+//      stuck in a corner of the boundary that is not the maximum (audit
+//      A3a-F3 e: 0.0248 below lme4's, flagged converged).
+//   4. Then an SD below 10 % of its start, or a correlation beyond
+//      ±0.99, is moved onto its bound if the objective is not worse
+//      there, so that a boundary estimate is reported as one (and
+//      detected as a singular fit) rather than left on the way to it.
+//
+// If the optimiser fails at its start (OptimizerFailure), it is tried
+// once more from a perturbed start before the failure is reported.
+
+struct CheckedResult
+{
+	NewtonResult res;          // in θ̃ coordinates
+	int niter = 0;             // iterations of all runs
+	bool converged = false;
+	String why_not;            // reason when not converged
+};
+
+template<typename Objective>
+static CheckedResult checked_optimize(const Objective &obj,    // in θ̃ coordinates
+                                      const OuterFrame &fr,
+                                      Eigen::VectorXd x0,
+                                      int max_iter, double grad_tol,
+                                      FittingCallback progress,
+                                      double h_scale_hint)
+{
+	CheckedResult out;
+	auto gain_tol = [](double f) { return 1e-8 * (1.0 + std::abs(f)); };
+	auto run = [&](const Eigen::VectorXd &x) {
+		NewtonResult r = robust_optimize(obj, fr.box.project(x), max_iter, grad_tol,
+		                                 progress, h_scale_hint, &fr.box);
+		out.niter += r.niter;
+		return r;
+	};
+
+	// Restart from the stopping point until no gain (rule 1). Returns the
+	// best point; sets `ok` to whether the last restart gained nothing.
+	auto settle = [&](NewtonResult r, bool &ok) {
+		ok = false;
+		for (int k = 0; k < 4; k++)
+		{
+			NewtonResult r2;
+			try { r2 = run(r.theta); }
+			catch (const OptimizerFailure &) { return r; }
+			const bool better = objective_valid(r2.fx) && r2.theta.allFinite() && r2.fx < r.fx;
+			const double gain = better ? r.fx - r2.fx : 0.0;
+			if (better)
+			{
+				const char *opt = r.optimizer;
+				r = std::move(r2);
+				if (!*r.optimizer) r.optimizer = opt;
+			}
+			if (gain <= gain_tol(r.fx))
+			{
+				ok = true;
+				return r;
+			}
+		}
+		return r;
+	};
+
+	NewtonResult first;
+	try
+	{
+		first = run(x0);
+	}
+	catch (const OptimizerFailure &)
+	{
+		// Once more from a perturbed start: every SD a factor e below its
+		// start, correlations at zero.
+		Eigen::VectorXd x1 = x0;
+		for (intptr_t k : fr.tau) x1[k] = fr.tau_start[k] - 1.0;
+		for (auto &om : fr.omega)
+			for (intptr_t k : om) x1[k] = 0.0;
+		first = run(x1);   // a second failure propagates
+	}
+
+	bool ok = false;
+	NewtonResult best = settle(first, ok);
+	bool best_ok = ok;
+
+	// Rule 2: small SDs. Near zero the objective is linear in the
+	// variance, so that its gradient in log SD vanishes like SD²: an SD
+	// that overshot below its optimum cannot come back (audit A3b-F1, SDs
+	// of 1e-12; and on the boundary datasets of A3a, an item SD of 0.005
+	// where the maximum is at 0.05). Each SD that ended below 10 % of its
+	// start is restarted from a third of it, the others at their estimates,
+	// and the better optimum is kept; then all of them at once from their
+	// start, correlations at 0. An SD that falls back is a boundary
+	// estimate.
+	{
+		auto restart_from = [&](const Eigen::VectorXd &xr) {
+			try
+			{
+				bool ok2 = false;
+				NewtonResult alt = settle(run(xr), ok2);
+				if (objective_valid(alt.fx) && alt.fx < best.fx - gain_tol(best.fx))
+				{
+					best = std::move(alt);
+					best_ok = ok2;
+				}
+			}
+			catch (const OptimizerFailure &) {}
+		};
+		std::vector<size_t> small;
+		for (size_t m = 0; m < fr.tau.size(); m++)
+			if (best.theta[fr.tau[m]] < fr.tau_start[fr.tau[m]] - 2.3) small.push_back(m);
+		for (size_t m : small)
+		{
+			const intptr_t k = fr.tau[m];
+			if (!(best.theta[k] < fr.tau_start[k] - 2.3)) continue;
+			Eigen::VectorXd xr = best.theta;
+			xr[k] = fr.tau_start[k] - 1.1;
+			restart_from(xr);
+		}
+		if (small.size() > 1)
+		{
+			Eigen::VectorXd xr = best.theta;
+			bool any = false;
+			for (size_t m : small)
+			{
+				const intptr_t k = fr.tau[m];
+				if (!(best.theta[k] < fr.tau_start[k] - 2.3)) continue;
+				xr[k] = fr.tau_start[k];
+				for (intptr_t w : fr.omega[fr.tau_group[m]]) xr[w] = 0.0;
+				any = true;
+			}
+			if (any) restart_from(xr);
+		}
+	}
+
+	// Rule 3: near the boundary (an SD below 10 % of its start, or a
+	// correlation beyond ±0.99), polish in Cholesky coordinates (see
+	// CholeskyCoords), then settle again in θ̃. Kept if better.
+	{
+		bool near = false;
+		for (intptr_t k : fr.tau) near |= best.theta[k] < fr.tau_start[k] - 2.3;
+		for (auto &om : fr.omega)
+			for (intptr_t k : om) near |= std::abs(best.theta[k]) > 2.65;
+		if (near && !fr.group_pos.empty())
+		{
+			CholeskyCoords<Objective> cc(obj, fr, best.theta);
+			const Box cbox = cc.box();
+			try
+			{
+				// Restart until no gain, in Cholesky coordinates.
+				auto settle_c = [&](Eigen::VectorXd c, double &fc) {
+					for (int k = 0; k < 5 && objective_valid(fc); k++)
+					{
+						NewtonResult rc = robust_optimize(cc, c, max_iter, grad_tol, progress, h_scale_hint, &cbox);
+						out.niter += rc.niter;
+						const bool better = objective_valid(rc.fx) && rc.theta.allFinite() && rc.fx < fc;
+						const double gain = better ? fc - rc.fx : 0.0;
+						if (better) { c = rc.theta; fc = rc.fx; }
+						if (gain <= gain_tol(fc)) break;
+					}
+					return c;
+				};
+				Eigen::VectorXd c = cbox.project(cc.to_chol(best.theta));
+				double fc = cc.eval(c);
+				c = settle_c(c, fc);
+
+				// A second, independent run in these coordinates, from the
+				// start of the fit (lme4 too optimises from a start): on a flat
+				// boundary ridge the polish above can end on another point
+				// of the boundary than the maximum (an over-parameterised
+				// 3 × 3 term on 6 groups: 3e-4 below lme4). The better one is
+				// kept.
+				// A third, from lme4's kind of start: within each group,
+				// every SD equal to that of its leading term (lme4 starts
+				// from a relative covariance factor equal to the identity),
+				// correlations 0. On some boundary datasets both runs above
+				// end in a rank-1 corner (all correlations +1, an SD near 0)
+				// 5e-3 below the maximum, which is of rank 2.
+				Eigen::VectorXd x_eq = fr.box.project(x0);
+				for (size_t g = 0; g < fr.group_pos.size(); g++)
+				{
+					const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+					for (intptr_t t = 1; t < q; t++) x_eq[pos + t] = x_eq[pos];
+					for (intptr_t k : fr.omega[g]) x_eq[k] = 0.0;
+				}
+				for (const Eigen::VectorXd &xs : {Eigen::VectorXd(fr.box.project(x0)), fr.box.project(x_eq)})
+				{
+					Eigen::VectorXd c0 = cbox.project(cc.to_chol(xs));
+					double f0 = cc.eval(c0);
+					if (objective_valid(f0))
+					{
+						c0 = settle_c(c0, f0);
+						if (objective_valid(f0) && f0 < fc - gain_tol(fc))
+						{
+							c = c0;
+							fc = f0;
+						}
+					}
+				}
+
+				// Saddles. A boundary point of this kind is often a
+				// stationary point that is not a minimum: the objective is
+				// even in the sign of the Cholesky entries that the
+				// singular covariance matrix has lost, so their gradient is
+				// zero there, and the way down is along a direction of
+				// negative curvature (audit A3a-F3 e, and its ML twin, 3.6e-4
+				// below lme4's maximum). The Hessian over the Cholesky
+				// entries of the groups near the boundary is taken by finite
+				// differences, and the optimiser restarted along every
+				// direction of negative curvature, both ways.
+				std::vector<intptr_t> K;
+				for (size_t g = 0; g < fr.group_pos.size(); g++)
+				{
+					bool near_g = false;
+					const intptr_t pos = fr.group_pos[g], q = fr.group_q[g];
+					for (intptr_t t = 0; t < q; t++)
+						near_g |= best.theta[pos + t] < fr.tau_start[pos + t] - 2.3;
+					for (intptr_t k : fr.omega[g]) near_g |= std::abs(best.theta[k]) > 2.65;
+					if (near_g && q > 1)
+						for (intptr_t k = pos; k < pos + n_chol_params(q); k++) K.push_back(k);
+				}
+				for (int round = 0; round < 2 && !K.empty() && objective_valid(fc); round++)
+				{
+					struct Sub
+					{
+						const CholeskyCoords<Objective> &cc;
+						const Eigen::VectorXd &base;
+						const std::vector<intptr_t> &K;
+						double eval(const Eigen::VectorXd &v) const
+						{
+							Eigen::VectorXd x = base;
+							for (size_t j = 0; j < K.size(); j++) x[K[j]] = v[j];
+							return cc.eval(x);
+						}
+					};
+					const Eigen::VectorXd base = c;
+					Sub sub{cc, base, K};
+					Eigen::VectorXd v0(K.size());
+					Box sbox;
+					sbox.lo.resize(K.size());
+					sbox.hi.resize(K.size());
+					for (size_t j = 0; j < K.size(); j++)
+					{
+						v0[j] = c[K[j]];
+						sbox.lo[j] = cbox.lo[K[j]];
+						sbox.hi[j] = cbox.hi[K[j]];
+					}
+					Eigen::MatrixXd H = compute_fd_hessian(sub, v0, 1e-3, &sbox);
+					if (!H.allFinite()) break;
+					Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
+					if (eig.info() != Eigen::Success) break;
+					const double scale = std::max(1.0, eig.eigenvalues().cwiseAbs().maxCoeff());
+					bool improved = false;
+					for (intptr_t e = 0; e < eig.eigenvalues().size(); e++)
+					{
+						if (!(eig.eigenvalues()[e] < -1e-6 * scale)) continue;
+						for (double sign : {1.0, -1.0})
+						{
+							Eigen::VectorXd c2 = c;
+							for (size_t j = 0; j < K.size(); j++)
+								c2[K[j]] += sign * 0.2 * eig.eigenvectors()(j, e);
+							c2 = cbox.project(c2);
+							double f2 = cc.eval(c2);
+							if (!objective_valid(f2)) continue;
+							c2 = settle_c(c2, f2);
+							if (objective_valid(f2) && f2 < fc - gain_tol(fc))
+							{
+								c = c2;
+								fc = f2;
+								improved = true;
+							}
+						}
+					}
+					if (!improved) break;
+				}
+
+				Eigen::VectorXd t = fr.box.project(cc.from_chol(c));
+				const double ft = obj.eval(t);
+				if (objective_valid(ft) && ft < best.fx - gain_tol(best.fx))
+				{
+					NewtonResult rs = best;
+					rs.theta = t;
+					rs.fx = ft;
+					bool ok5 = false;
+					best = settle(rs, ok5);
+					best_ok = ok5;
+				}
+			}
+			catch (const OptimizerFailure &) {}
+		}
+	}
+
+	// Rule 4: an SD below 10 % of its start is tried on its lower bound, a
+	// stick-breaking factor beyond ±0.99 on its bound (that of the box, or
+	// the one det R ≥ 1e-8 sets, see correlations_ok). The
+	// optimiser settles from there, and the result replaces the best point
+	// if the objective is not higher by more than the tolerance, so that a
+	// boundary estimate is reported as one (and detected as a singular fit)
+	// rather than left on the way to it, where the gradient in log SD or in
+	// ω vanishes. A move that costs more than one unit is not tried.
+	auto try_on_bound = [&](const Eigen::VectorXd &x) {
+		const double f = obj.eval(x);
+		if (!objective_valid(f) || !(f <= best.fx + 1.0)) return;
+		try
+		{
+			NewtonResult rs = best;
+			rs.theta = x;
+			rs.fx = f;
+			bool ok3 = false;
+			NewtonResult alt = settle(rs, ok3);
+			if (objective_valid(alt.fx) && alt.theta.allFinite() && alt.fx <= best.fx + gain_tol(best.fx))
+			{
+				best = std::move(alt);
+				best_ok = ok3;
+			}
+		}
+		catch (const OptimizerFailure &) {}
+	};
+	for (intptr_t k : fr.tau)
+	{
+		if (best.theta[k] < fr.tau_start[k] - 2.3 && best.theta[k] > fr.box.lo[k])
+		{
+			Eigen::VectorXd xs = best.theta;
+			xs[k] = fr.box.lo[k];
+			try_on_bound(xs);
+		}
+	}
+	for (auto &om : fr.omega)
+	{
+		for (intptr_t k : om)
+		{
+			if (!(std::abs(best.theta[k]) > 2.65)) continue;
+			// The bound of ω_k: the box, or the largest |ω_k| for which the
+			// correlation matrix keeps det R ≥ 1e-8 (see correlations_ok),
+			// whichever is reached first.
+			double rest = 0.0;   // log det R without the factor of ω_k
+			for (intptr_t w : om)
+				if (w != k) rest -= 2.0 * std::log(std::cosh(best.theta[w]));
+			double w_max = OMEGA_BOX;
+			if (std::isfinite(fr.min_log_det_R))
+			{
+				const double cosh_max = std::exp(0.5 * (rest - fr.min_log_det_R));
+				w_max = std::min(w_max, (cosh_max > 1.0) ? std::acosh(cosh_max) * (1.0 - 1e-9) : 0.0);
+			}
+			if (!(std::abs(best.theta[k]) < w_max)) continue;
+			Eigen::VectorXd xs = best.theta;
+			xs[k] = best.theta[k] > 0 ? w_max : -w_max;
+			try_on_bound(xs);
+		}
+	}
+
+	out.res = std::move(best);
+	out.converged = best_ok && objective_valid(out.res.fx) && out.res.theta.allFinite();
+	if (!out.converged)
+	{
+		if (!objective_valid(out.res.fx) || !out.res.theta.allFinite())
+			out.why_not = "the optimizer ended on a point where the likelihood cannot be evaluated";
+		else
+			out.why_not = "the likelihood was still increasing when the optimizer stopped (four restarts from "
+			              "the stopping point each improved it)";
+	}
+	return out;
+}
+
+// The error raised when the optimiser cannot even start, after the retry
+// from a perturbed start. A frequentist fit has no priors and must not be
+// told about them (audit A3a-F2).
+[[noreturn]] static void throw_fit_failure(bool bayesian, const OptimizerFailure &e)
+{
+	if (bayesian)
+	{
+		throw error(
+			"The model could not be fitted: the posterior cannot be evaluated at the points the optimizer "
+			"tried, from two starting points (%). This typically indicates a numerically unstable combination "
+			"of priors and data, most commonly very wide fixed-effect priors interacting with weakly identified "
+			"random-effect variance components. If the same model fits under the frequentist engine, the issue "
+			"is in the prior specification.", e.what());
+	}
+	throw error(
+		"The model could not be fitted: the likelihood cannot be evaluated at the points the optimizer tried, "
+		"from two starting points (%). This happens when the random-effects structure asks more of the data "
+		"than they can support, for instance a correlation between random effects or a variance that the "
+		"design does not identify. Simplifying the random-effects structure (removing a random slope or a "
+		"correlation) usually helps.", e.what());
+}
+
+// Checked optimisation of an objective given in the user's coordinates,
+// through a frame. Returns θ in the user's coordinates; `converged` is the
+// verdict of the convergence rule, and `why_not` receives its reason.
+template<typename Objective>
+static NewtonResult run_checked(const FramedObjective<Objective> &fobj, const OuterFrame &fr,
+                                const Eigen::VectorXd &theta_user, int max_iter, double grad_tol,
+                                FittingCallback progress, double h_scale_hint, bool bayesian,
+                                String *why_not)
+{
+	CheckedResult cr;
+	try
+	{
+		cr = checked_optimize(fobj, fr, fr.to_opt(theta_user), max_iter, grad_tol, progress, h_scale_hint);
+	}
+	catch (const OptimizerFailure &e)
+	{
+		throw_fit_failure(bayesian, e);
+	}
+	NewtonResult r = std::move(cr.res);
+	r.theta = fr.from_opt(r.theta);
+	r.niter = std::max(cr.niter, 1);
+	r.converged = cr.converged;
+	if (why_not) *why_not = cr.converged ? String() : cr.why_not;
+	return r;
 }
 
 
@@ -7547,6 +8665,66 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	auto lay = GroupLayout::build(groups);
 	intptr_t G = lay.G;
 
+	// ── Random-effect columns as the fit sees them ─────────────────
+	//
+	// (Audit A3a-F1, A3b-F1.) A random term with an intercept and a slope
+	// for x has an unstructured covariance, so measuring x as c + s·x gives
+	// the same model; but the parameters in which it is fitted are not the
+	// same. The scale s is a translation of the log SDs, which the
+	// optimiser's coordinates absorb (OuterFrame). The shift c is not: the
+	// random intercept is the effect at x = 0, and when 0 is far from the
+	// data (F2 in Hz, a duration of 1000 + 0.01 x), it is almost a multiple
+	// of the slope, the correlation of the two is ±(1 − 1e-10), and the
+	// covariance matrix is numerically singular: the fit stopped tens of
+	// units below the maximum.
+	//
+	// Frequentist fits are therefore computed on transformed columns: in a
+	// term with an intercept, every other column is centred and divided by
+	// its SD; in a term without one, every column is divided by its root
+	// mean square. With z̃ = z T, i.e. u = T ũ for the effects of a level,
+	// T upper triangular, this is an exact reparameterisation of the random
+	// effects of each term: the likelihood, its Laplace approximation, β̂ and
+	// the covariance of β̂ are unchanged, and the covariance matrix and the
+	// conditional modes are carried back, D = T D̃ Tᵀ and u = T ũ, before
+	// they are reported. Bayesian fits are not transformed: their priors are
+	// stated on the covariance parameters of the user's columns, and only the
+	// pure rescaling of the optimiser's coordinates, which leaves the
+	// posterior unchanged, applies to them.
+	std::vector<Eigen::MatrixXd> re_T(G);       // u = T ũ, per group
+	std::vector<bool> re_centred(G, false);     // the intercept was moved to the mean of the slopes
+	std::vector<std::vector<double>> z_fit(G);  // transformed Z_design, row-major
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		re_T[g] = Eigen::MatrixXd::Identity(q, q);
+		if (priors) continue;
+		const std::vector<double> &Z = groups[g].Z_design;
+		bool icpt = q >= 2;
+		for (intptr_t i = 0; i < n && icpt; i++) icpt = (Z[i * q] == 1.0);
+		z_fit[g] = Z;
+		for (intptr_t t = icpt ? 1 : 0; t < q; t++)
+		{
+			double m = 0.0;
+			if (icpt)
+			{
+				for (intptr_t i = 0; i < n; i++) m += Z[i * q + t];
+				m /= (double) n;
+			}
+			double ss = 0.0;
+			for (intptr_t i = 0; i < n; i++) ss += (Z[i * q + t] - m) * (Z[i * q + t] - m);
+			const double sd = std::sqrt(ss / (double) n);
+			if (!(std::isfinite(sd) && sd > 0.0)) continue;   // a constant column: left as it is
+			for (intptr_t i = 0; i < n; i++) z_fit[g][i * q + t] = (Z[i * q + t] - m) / sd;
+			re_T[g](t, t) = 1.0 / sd;
+			if (icpt && m != 0.0)
+			{
+				re_T[g](0, t) = -m / sd;
+				re_centred[g] = true;
+			}
+		}
+		lay.Z_data[g] = z_fit[g].data();
+	}
+
 	Eigen::Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
 	Eigen::Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
 
@@ -7583,6 +8761,13 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		phi[i] = fe.beta[i];
 	}
 
+	// Scale of every random-effect column (see OuterFrame) and the floor of
+	// a starting variance: on the link scale for non-Gaussian families, a
+	// fraction of the residual variance for Gaussian ones (an absolute
+	// floor of 1e-4 made the start depend on the unit of the response).
+	const std::vector<std::vector<double>> z_rms = z_column_rms(lay);
+	double start_var_floor = 1e-4;
+
 	if (is_gaussian)
 	{
 		// OLS residuals → per-factor ANOVA variance decomposition.
@@ -7591,6 +8776,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			resid[i] = fe.residuals[i];
 		}
 		double total_var = resid.squaredNorm() / std::max(n - p, (intptr_t)1);
+		if (std::isfinite(total_var) && total_var > 0) start_var_floor = 1e-4 * total_var;
 
 		double sum_sigma2_u = 0;
 		for (intptr_t g = 0; g < G; g++)
@@ -7637,6 +8823,33 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
+	// Starting (τ, ω) of every group: the leading term of a group starts at
+	// the ANOVA variance of its grouping factor, every further term at a
+	// tenth of it, the correlations at 0. Variances are those of the effect
+	// of a column divided by its root mean square (see OuterFrame): the
+	// start of a slope SD is then the same in every unit of its predictor.
+	// (It used to be a tenth of the intercept variance in units of y per
+	// unit of x: audit A3a-F1, A3b-F1.) For an intercept column the RMS is
+	// 1 and the start is what it was.
+	auto initial_chol = [&](double *theta_chol) {
+		intptr_t chol_pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			intptr_t qg = lay.q[g];
+			intptr_t np = n_chol_params(qg);
+			for (intptr_t i = 0; i < np; i++) theta_chol[chol_pos + i] = 0.0;
+			double s2_init = std::exp(2.0 * phi[p + g]);
+			for (intptr_t t = 0; t < qg; t++) {
+				double var_init = (t == 0) ? s2_init : s2_init * 0.1;
+				theta_chol[chol_pos + t] = 0.5 * std::log(std::max(var_init, start_var_floor))
+				                           - std::log(z_rms[g][t]);
+			}
+			chol_pos += np;
+		}
+	};
+	Eigen::VectorXd chol_start(total_chol_params(lay));
+	initial_chol(chol_start.data());
+
 	// ── Outer optimisation ──────────────────────────────────────────
 	//
 	// Gaussian:     β is profiled out — Newton's method searches only over
@@ -7655,9 +8868,13 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	Eigen::VectorXd sigma2_u(G);
 	std::vector<Eigen::MatrixXd> D_inv_final;  // converged prior precision matrices (for SE computation)
 	std::vector<double> log_det_Dg_final;       // converged log|D_g| values
+	std::vector<Eigen::MatrixXd> D_final;       // converged D_g = L Lᵀ (not inverted back from D_inv_final)
+	std::vector<Eigen::MatrixXd> L_final;       // and its Cholesky factor
+	Eigen::MatrixXd vcov_gauss;                 // Var(β̂ | θ̂) of a Gaussian fit (solve_gaussian_lambda)
 	double sigma2 = 0;
 	int niter = 0;
 	bool converged = true;
+	String nonconv_reason;  // why the fit is not converged (convergence rule, see checked_optimize)
 	String optimizer_used;  // "newton" or "lbfgs" — records whichever optimizer
 	                        // produced the final reported estimates (for non-Gaussian
 	                        // models with Phase 2, this is the Phase 2 optimizer).
@@ -7683,6 +8900,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// Gaussian (no PIRLS) and for paths that skip Phase 2.
 	Eigen::VectorXd phase2_warm_u;
 
+	// Optimiser coordinates of the joint (β, θ) objective (non-Gaussian
+	// families); set in the non-Gaussian branch.
+	OuterFrame joint_frame;
+
 	if (is_gaussian)
 	{
 		intptr_t n_chol = total_chol_params(lay);
@@ -7699,21 +8920,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		// (tanh(0) = 0).
 		Eigen::VectorXd theta(outer_dim_gauss);
 		theta.setZero();
-		{
-			intptr_t chol_pos = 0;
-			for (intptr_t g = 0; g < G; g++)
-			{
-				intptr_t qg = lay.q[g];
-				intptr_t np = n_chol_params(qg);
-				double s2_init = std::exp(2.0 * phi[p + g]);
-				for (intptr_t t = 0; t < qg; t++) {
-					double var_init = (t == 0) ? s2_init : s2_init * 0.1;
-					theta[chol_pos + t] = 0.5 * std::log(std::max(var_init, 1e-4));
-				}
-				chol_pos += np;
-			}
-		}
+		theta.head(n_chol) = chol_start;
 		theta[n_chol] = phi[p + G]; // log σ
+
+		// Optimiser coordinates (see OuterFrame); log σ is left free.
+		const OuterFrame frame = make_outer_frame(lay, z_rms, Eigen::VectorXd(), chol_start, 1);
+		FramedObjective<GaussianCholObjective> framed_obj{gauss_obj, frame};
 
 #if defined(PHON_INLA_BAYES_DIAG)
 		// ── PHON_INLA_BAYES_DIAG: Bayesian mode-finding (pre) ────────
@@ -7837,7 +9049,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		NewtonResult newton_res;
 #if defined(PHON_INLA_BAYES_DIAG)
 		try {
-			newton_res = robust_optimize(gauss_obj, theta, max_iter, 1e-8, progress);
+			newton_res = run_checked(framed_obj, frame, theta, max_iter, 1e-8, progress, 0, priors != nullptr, &nonconv_reason);
 		}
 		catch (const std::exception &e)
 		{
@@ -7851,7 +9063,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			throw;
 		}
 #else
-		newton_res = robust_optimize(gauss_obj, theta, max_iter, 1e-8, progress);
+		newton_res = run_checked(framed_obj, frame, theta, max_iter, 1e-8, progress, 0, priors != nullptr, &nonconv_reason);
 #endif
 		theta = newton_res.theta;
 		niter = newton_res.niter;
@@ -7894,15 +9106,18 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				D_inv_final[g] = cholesky_to_precision(L);
 				log_det_Dg_final[g] = log_det_D(theta.data() + chol_pos, qg);
 				sigma2_u[g] = D(0, 0);
+				D_final.push_back(D);
+				L_final.push_back(L);
 				chol_pos += n_chol_params(qg);
 			}
 		}
 		sigma2 = std::exp(2.0 * theta[n_chol]);
 
-		auto final_gauss = solve_gaussian_henderson(D_inv_final, log_det_Dg_final, sigma2,
-		                                             Xm, ym, lay, n, p,
-		                                             priors, coef_names, off_ptr,
-		                                             reml_active);
+		// The same computation as the objective (solve_gaussian_lambda),
+		// which also gives Var(β̂ | θ̂) accurately near a singular D.
+		auto final_gauss = solve_gaussian_lambda(L_final, sigma2, Xm, ym, lay, n, p,
+		                                         priors, coef_names, off_ptr,
+		                                         reml_active, &vcov_gauss);
 		beta_hat = final_gauss.beta;
 
 		// Save for INLA grid integration (after Model is built).
@@ -7961,27 +9176,26 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 						L_phys(r, c) = re.cov_chol[pack_idx];
 					}
 				}
+				// The Poisson fit reports the covariance of the user's
+				// columns; this fit works on the transformed ones (re_T):
+				// D̃ = T⁻¹ D T⁻ᵀ.
+				if (!re_T[g].isIdentity())
+				{
+					Eigen::MatrixXd Ti = re_T[g].triangularView<Eigen::Upper>().solve(
+						Eigen::MatrixXd::Identity(qg, qg));
+					Eigen::MatrixXd Dt = Ti * L_phys * L_phys.transpose() * Ti.transpose();
+					Eigen::LLT<Eigen::MatrixXd> llt_t(Dt);
+					if (llt_t.info() == Eigen::Success) L_phys = llt_t.matrixL();
+				}
 				pack_chol_to_theta(L_phys, theta.data() + chol_pos, qg);
 				chol_pos += np;
 			}
 		}
 		else
 		{
-			// Standard initialization: ANOVA variance decomposition.
-			// (τ, ω) layout: first q entries log σ_t, rest zero (no corr).
-			intptr_t chol_pos = 0;
-			for (intptr_t g = 0; g < G; g++)
-			{
-				intptr_t qg = lay.q[g];
-				intptr_t np = n_chol_params(qg);
-				for (intptr_t i = 0; i < np; i++) theta[chol_pos + i] = 0.0;
-				double s2_init = std::exp(2.0 * phi[p + g]);
-				for (intptr_t t = 0; t < qg; t++) {
-					double var_init = (t == 0) ? s2_init : s2_init * 0.1;
-					theta[chol_pos + t] = 0.5 * std::log(std::max(var_init, 1e-4));
-				}
-				chol_pos += np;
-			}
+			// Standard initialization: ANOVA variance decomposition
+			// (see initial_chol).
+			theta.head(n_chol) = chol_start;
 		}
 
 		if (is_nb)
@@ -8098,18 +9312,38 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			pirls_h_scale  = 1e-4;
 		}
 
-		// Student t: log ν is box-constrained (see Box); the other
-		// coordinates are free.
-		std::optional<Box> nu_box1;
-		if (is_student) nu_box1 = student_nu_box(theta.size(), n_chol + 1);
+		// Optimiser coordinates (see OuterFrame). Student t: log ν is also
+		// box-constrained (see Box); the other dispersion parameters are free.
+		OuterFrame frame1 = make_outer_frame(lay, z_rms, Eigen::VectorXd(), chol_start, n_disp);
+		frame1.min_log_det_R = std::log(1e-8);   // PIRLS inverts D (see correlations_ok)
+		if (is_student)
+		{
+			frame1.box.lo[n_chol + 1] = LOG_NU_MIN;
+			frame1.box.hi[n_chol + 1] = LOG_NU_MAX;
+		}
+		FramedObjective<PirlsObjective> framed_pirls{pirls_obj, frame1};
 
-		auto newton_res = robust_optimize(pirls_obj, theta, max_iter,
-		                                   pirls_grad_tol, progress, pirls_h_scale,
-		                                   nu_box1 ? &*nu_box1 : nullptr);
+		auto newton_res = run_checked(framed_pirls, frame1, theta, max_iter,
+		                              pirls_grad_tol, progress, pirls_h_scale,
+		                              priors != nullptr, &nonconv_reason);
 		theta = newton_res.theta;
 		niter = newton_res.niter;
 		converged = newton_res.converged;
 		optimizer_used = newton_res.optimizer;
+
+		// Coordinates of the joint (β, θ) objective of Phase 2 and of the
+		// full-Laplace covariance below: β through the centred and scaled
+		// columns of X (centred_beta_map), θ as in Phase 1.
+		joint_frame = make_outer_frame(lay, z_rms, Eigen::VectorXd::Ones(p), chol_start, n_disp);
+		joint_frame.min_log_det_R = std::log(1e-8);
+		joint_frame.beta_map = centred_beta_map(Xm);
+		joint_frame.beta_map_inv = joint_frame.beta_map.triangularView<Eigen::Upper>().solve(
+			Eigen::MatrixXd::Identity(p, p));
+		if (is_student)
+		{
+			joint_frame.box.lo[p + n_chol + 1] = LOG_NU_MIN;
+			joint_frame.box.hi[p + n_chol + 1] = LOG_NU_MAX;
+		}
 
 		// ── Phase 2: joint (β, θ) optimization ─────────────────
 		// For non-Gaussian, the Laplace log-det depends on β through
@@ -8192,20 +9426,24 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					double phase2_grad_tol = 1e-7;
 					double phase2_h_scale  = 1e-3;
 
-					Box nu_box2 = student_nu_box(outer_dim2, p + n_chol + 1);
+					// Optimiser coordinates: joint_frame (β scaled by its
+					// column, τ shifted, log ν boxed; see OuterFrame).
+					FramedObjective<LaplaceJointObjective> framed_joint{joint_obj, joint_frame};
 
 					try
 					{
-						auto res2 = robust_optimize(joint_obj, phi2, max_iter,
-						                             phase2_grad_tol, progress,
-						                             phase2_h_scale, &nu_box2);
+						String why_not2;
+						auto res2 = run_checked(framed_joint, joint_frame, phi2, max_iter,
+						                        phase2_grad_tol, progress, phase2_h_scale,
+						                        priors != nullptr, &why_not2);
 
-						if (res2.converged && std::isfinite(res2.theta[0]))
+						if (res2.converged && res2.theta.allFinite())
 						{
 							beta_hat = res2.theta.head(p);
 							theta = Eigen::VectorXd(res2.theta.tail(theta.size()));
 							niter += res2.niter;
 							converged = res2.converged;
+							nonconv_reason = why_not2;
 							optimizer_used = res2.optimizer;
 						}
 						else
@@ -8237,59 +9475,28 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				LaplaceJointObjective joint_obj{fam, Xm, ym, lay, n, p, n_chol, priors, coef_names, off_ptr};
 				joint_obj.last_u = std::move(p1_pirls.u);
 
-				// ── Per-coordinate FD scaling for β coords ──────────
-				// The default rule h_j = h_scale × max(|β_j|, 1) is
+				// ── Optimiser coordinates (joint_frame, see OuterFrame) ──
+				// The default FD rule h_j = h_scale × max(|β_j|, 1) is
 				// adequate when predictors X_·j are O(1), but breaks
 				// when columns span several orders of magnitude (e.g.
 				// formant frequencies in Hz where |X| ≈ 3000 produces
-				// ∂³f/∂β_j³ ~ Σ X_ij³ ~ 10¹¹ for binomial logit). The
-				// resulting FD truncation (h²/6)·∂³f swamps the
-				// gradient signal at the optimum. Just shrinking
-				// h_scale uniformly doesn't help — truncation drops
-				// O(h²) but signal drops O(h), and arithmetic noise
-				// rises O(1/h).
-				//
-				// We rescale each β coord by its column-max-abs so
-				// that all β coords become roughly O(1) in the rescaled
-				// parameterization. The existing h_scale rule then
-				// produces well-conditioned FD steps regardless of
-				// predictor units. θ coords pass through unchanged
-				// (scale = 1) — the log-Cholesky and log-dispersion
-				// parameterizations already give O(1) magnitude.
-				//
-				// Column-max ≈ 1/SE for binomial GLMMs (where SE ≈
-				// 1/(sqrt(n)·||X_j||_RMS·sqrt(p̄(1−p̄)))), so this is
-				// a cheap proxy for the principled choice of scaling
-				// each coord by its posterior precision.
-				Eigen::VectorXd scale = Eigen::VectorXd::Ones(outer_dim2);
-				for (intptr_t j = 0; j < p; j++)
-				{
-					double col_max = Xm.col(j).cwiseAbs().maxCoeff();
-					scale[j] = std::max(col_max, 1.0);
-				}
-				Eigen::VectorXd inv_scale = scale.cwiseInverse();
-
-				// Wrapper: optimizer works in scaled coords; we map
-				// back inside eval (one cwiseProduct per call, cheap
-				// vs. the inner PIRLS solve) and at the end.
-				struct ScaledJoint
-				{
-					const LaplaceJointObjective &base;
-					const Eigen::VectorXd &inv_scale;
-					double eval(const Eigen::VectorXd &phi_s) const
-					{
-						return base.eval(phi_s.cwiseProduct(inv_scale));
-					}
-				};
-				ScaledJoint scaled_obj{joint_obj, inv_scale};
-				Eigen::VectorXd phi2_scaled = phi2.cwiseProduct(scale);
+				// ∂³f/∂β_j³ ~ Σ X_ij³ ~ 10¹¹ for binomial logit), and
+				// L-BFGS itself is not invariant to the scaling of its
+				// coordinates. The β coordinates are therefore those of the
+				// centred and scaled columns of X (centred_beta_map), so that
+				// the path of the optimiser is the same in every unit of a
+				// predictor and wherever its zero lies. (They used to be β
+				// times max(col_max, 1), which left columns of small numbers
+				// -- seconds, proportions -- unscaled, and an intercept
+				// almost collinear with a predictor far from zero.) θ coords
+				// are shifted as in Phase 1.
+				FramedObjective<LaplaceJointObjective> framed_joint{joint_obj, joint_frame};
 
 				// Phase 2 outer dimension p + n_chol + n_disp is effectively
 				// always > 3, so robust_optimize routes this to L-BFGS.
-				auto res2 = robust_optimize(scaled_obj, phi2_scaled, max_iter, 1e-8, progress, 1e-2);
-
-				// Unscale converged estimate back to original coords.
-				Eigen::VectorXd phi2_final = res2.theta.cwiseProduct(inv_scale);
+				auto res2 = run_checked(framed_joint, joint_frame, phi2, max_iter, 1e-8, progress, 1e-2,
+				                        priors != nullptr, &nonconv_reason);
+				const Eigen::VectorXd &phi2_final = res2.theta;
 
 				// Update β and θ from Phase 2
 				beta_hat = phi2_final.head(p);
@@ -8318,6 +9525,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				Eigen::MatrixXd D = cholesky_to_cov(L);
 				D_inv_final[g] = cholesky_to_precision(L);
 				log_det_Dg_final[g] = log_det_D(theta.data() + chol_pos, qg);
+				D_final.push_back(D);
+				L_final.push_back(L);
 				// For backward compat, store the intercept variance in sigma2_u
 				sigma2_u[g] = D(0, 0);
 				chol_pos += np;
@@ -8362,10 +9571,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	if (is_gaussian)
 	{
-		auto gauss_final = solve_gaussian_henderson(D_inv_final, log_det_Dg_final, sigma2,
-		                                            Xm, ym, lay, n, p,
-		                                            priors, coef_names, off_ptr,
-		                                            reml_active);
+		auto gauss_final = solve_gaussian_lambda(L_final, sigma2, Xm, ym, lay, n, p,
+		                                         priors, coef_names, off_ptr, reml_active);
 		final_inner.u = std::move(gauss_final.u);
 		final_inner.mu = std::move(gauss_final.mu);
 		final_inner.laplace_nll = gauss_final.laplace_nll;
@@ -8385,6 +9592,45 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		final_inner.mu = std::move(pirls_final.mu);
 		final_inner.laplace_nll = pirls_final.laplace_nll;
 		final_inner.laplace_method = std::move(pirls_final.laplace_method);
+	}
+
+	// ── An end on a point that cannot be evaluated ─────────────────
+	//
+	// The optimisers return the best valid point they evaluated, so this
+	// should not happen; but the final report solve is a separate
+	// computation, and a fit must never leave here with a rejection value
+	// (1e10, 1e30) or a NaN as its log-likelihood and be called converged
+	// (audit A3b-F4). Such an end is reported as not converged, and its
+	// log-likelihood as NaN.
+	//
+	// The negative binomial is a case of its own: when the counts are not
+	// overdispersed, the likelihood increases with θ all the way to the
+	// Poisson limit, θ runs off, and beyond about 1e8 the NB2 log-density
+	// is computed with an error above 3e-7 per observation (audit A1-F3),
+	// so that the optimiser ends up following rounding noise, to values
+	// far above the supremum. Bounding θ is A1-F3's fix; until then such
+	// an end is reported as one where the likelihood cannot be evaluated.
+	constexpr double NB_THETA_ACCURATE = 1e8;
+	const bool nb_theta_diverged = (fam.name == "negbin") && !(fam_used.theta <= NB_THETA_ACCURATE);
+	const bool invalid_end = !objective_valid(final_inner.laplace_nll)
+	                         || !beta_hat.allFinite()
+	                         || (saved_theta.size() > 0 && !saved_theta.allFinite())
+	                         || !final_inner.mu.allFinite()
+	                         || nb_theta_diverged;
+	if (nb_theta_diverged)
+	{
+		converged = false;
+		nonconv_reason = String::format(
+			"the dispersion parameter theta ran off to %g: the counts show no overdispersion, the likelihood "
+			"increases towards that of the Poisson model, and at such values of theta the negative binomial "
+			"log-likelihood cannot be computed accurately (it is reported as NaN). A Poisson model is the "
+			"appropriate one for these data", fam_used.theta);
+	}
+	else if (invalid_end)
+	{
+		converged = false;
+		nonconv_reason = "the likelihood cannot be evaluated at the point where the optimizer stopped, so the "
+		                 "log-likelihood, the information criteria and some standard errors are not available";
 	}
 
 	// ── Student t: ν on a bound ─────────────────────────────────────
@@ -8622,6 +9868,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 		Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
 		vcov = Cinv.topLeftCorner(p, p);
+		// Gaussian (frequentist): the same block from the system in lme4's
+		// form, accurate near a singular D (see solve_gaussian_lambda).
+		if (is_gaussian && !priors && vcov_gauss.rows() == p && vcov_gauss.allFinite())
+			vcov = vcov_gauss;
 
 		// ── Beta: profile φ out by extending C with a φ row/column ──────
 		//
@@ -8844,15 +10094,22 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		                                    saved_n_chol, priors, coef_names, off_ptr};
 		joint_obj_vc.last_u = final_inner.u;
 
-		std::optional<Box> nu_box_vc;
-		if (fam.name == "student") nu_box_vc = student_nu_box(D_p2, p + saved_n_chol + 1);
-		Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj_vc, phi_hat, 1e-3,
-		                                            nu_box_vc ? &*nu_box_vc : nullptr);
+		// The Hessian is taken in the optimiser's coordinates (joint_frame:
+		// β through the centred and scaled columns of X, τ shifted, the box
+		// of Phase 2), so that its steps are on the scale it is computed on
+		// whatever the units of the predictors (audit A3b-F1: a step of 1e-3
+		// in a coefficient per Hz is 0.3 SD of the predictor), then carried
+		// back: θ = origin + J θ̃ with J constant, so H_θ⁻¹ = J H̃⁻¹ Jᵀ.
+		FramedObjective<LaplaceJointObjective> framed_vc{joint_obj_vc, joint_frame};
+		Eigen::MatrixXd H_full = compute_fd_hessian(framed_vc, joint_frame.to_opt(phi_hat), 1e-3,
+		                                            &joint_frame.box);
 		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_full);
 		if (ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
 		{
 			Eigen::MatrixXd Hinv = ldlt_full.solve(
 				Eigen::MatrixXd::Identity(D_p2, D_p2));
+			const Eigen::MatrixXd J = joint_frame.jacobian();
+			Hinv = J * Hinv * J.transpose();
 			if (Hinv.allFinite())
 			{
 				Eigen::MatrixXd vcov_full = Hinv.topLeftCorner(p, p);
@@ -8892,9 +10149,20 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	{
 		model.beta[i] = beta_hat[i];
 		double var_i = vcov(i, i);
-		model.se[i] = (var_i > 0) ? std::sqrt(var_i) : 0.0;
-		model.stat[i] = (model.se[i] > 0) ? model.beta[i] / model.se[i] : 0.0;
-		model.p[i] = 2.0 * (1.0 - boost::math::cdf(normal, std::abs(model.stat[i])));
+		// A variance that cannot be computed gives an SE, a statistic and a
+		// p-value of NaN, not 0, 0 and 1 (audit A3b-F4).
+		if (std::isfinite(var_i) && var_i > 0 && std::isfinite(model.beta[i]))
+		{
+			model.se[i] = std::sqrt(var_i);
+			model.stat[i] = model.beta[i] / model.se[i];
+			model.p[i] = 2.0 * (1.0 - boost::math::cdf(normal, std::abs(model.stat[i])));
+		}
+		else
+		{
+			model.se[i] = std::numeric_limits<double>::quiet_NaN();
+			model.stat[i] = std::numeric_limits<double>::quiet_NaN();
+			model.p[i] = std::numeric_limits<double>::quiet_NaN();
+		}
 	}
 
 	// Store full variance-covariance matrix of fixed effects
@@ -8944,8 +10212,9 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		Eigen::MatrixXd D_g;
 		if (!D_inv_final.empty())
 		{
-			// Invert D_inv to get D (small matrix, at most q × q)
-			D_g = D_inv_final[g].inverse();
+			// Invert D_inv to get D (small matrix, at most q × q), and carry
+			// it back to the user's columns: D = T D̃ Tᵀ (see re_T).
+			D_g = re_T[g] * D_final[g] * re_T[g].transpose();
 		}
 		else
 		{
@@ -8959,8 +10228,20 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			reg.variance.append(D_g(t, t));
 		}
 
-		// Cholesky factor (packed lower triangle) for the covariance display
+		// Cholesky factor (packed lower triangle) for the covariance display.
+		// A covariance carried back from transformed columns can be
+		// numerically singular (a correlation of ±(1 − 1e-10) when the
+		// predictor's zero is far from the data); the factor is then taken
+		// from a matrix whose eigenvalues are floored at 1e-14 of the largest.
 		Eigen::LLT<Eigen::MatrixXd> llt(D_g);
+		if (llt.info() != Eigen::Success)
+		{
+			Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(D_g);
+			Eigen::VectorXd ev = eig.eigenvalues();
+			const double floor_ev = 1e-14 * std::max(ev.cwiseAbs().maxCoeff(), 1e-300);
+			ev = ev.cwiseMax(floor_ev);
+			llt.compute(eig.eigenvectors() * ev.asDiagonal() * eig.eigenvectors().transpose());
+		}
 		Eigen::MatrixXd L_out = llt.matrixL();
 		for (intptr_t r = 0; r < qg; r++) {
 			for (intptr_t c = 0; c <= r; c++) {
@@ -8968,10 +10249,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			}
 		}
 
-		// Conditional modes: u[j*q + t] for each level j and term t
+		// Conditional modes: u[j*q + t] for each level j and term t, carried
+		// back to the user's columns: u = T ũ (see re_T).
 		for (intptr_t j = 0; j < lay.J[g]; j++) {
+			Eigen::VectorXd uj = re_T[g] * final_inner.u.segment(lay.offset[g] + j * qg, qg);
 			for (intptr_t t = 0; t < qg; t++) {
-				reg.conditional_modes.append(final_inner.u[lay.offset[g] + j * qg + t]);
+				reg.conditional_modes.append(uj[t]);
 			}
 		}
 
@@ -8984,7 +10267,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		model.random_effects.append(std::move(reg));
 	}
 
-	model.loglik = -final_inner.laplace_nll;
+	model.loglik = invalid_end ? std::numeric_limits<double>::quiet_NaN() : -final_inner.laplace_nll;
 
 	// ── Student-t Laplace correction: hybrid exact / Fisher-info ──
 	//
@@ -9089,6 +10372,138 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				"show no evidence of tails heavier than Gaussian, so nu is not estimated and the "
 				"model is in effect a Gaussian regression.", NU_MAX);
 		}
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
+
+	// ── Boundary (singular) fits ────────────────────────────────────
+	//
+	// (Audit A3a-F3, A3b-F5.) The maximum of the likelihood is on the
+	// boundary of the parameter space with positive probability: a variance
+	// of zero, or a correlation of ±1 (more generally, a covariance matrix
+	// of a grouping factor that is singular). The likelihood is well
+	// defined there and the fit is a valid one, but a simpler random-
+	// effects structure describes the data as well, and the parameters
+	// along the boundary (e.g. the correlation of a zero-variance effect)
+	// are not determined. lme4 reports such a fit with the message
+	// "boundary (singular) fit"; so does this check, which is made for
+	// frequentist fits only (a posterior mode is not on a boundary).
+	//
+	// An SD is taken as zero when the effect of its column, SD × RMS of
+	// the column (of the centred and scaled column the fit works on, see
+	// re_T), is below 1e-4 of the residual SD (Gaussian, Student t) or of 1
+	// on the link scale (other families): unlike lme4's test on the SD
+	// itself, this depends neither on the unit of a slope predictor nor on
+	// where its zero lies. A correlation matrix is singular when its
+	// smallest eigenvalue is below 1e-6 (|ρ| > 1 − 5e-7 for two effects).
+	// The optimiser moves boundary estimates onto the bounds of its box
+	// (checked_optimize, rule 4), far beyond both thresholds.
+	if (!priors && G > 0 && !invalid_end)
+	{
+		const double ref_sd = is_gaussian ? std::sqrt(sigma2)
+		                    : (fam.name == "student") ? fam_used.sigma : 1.0;
+		String sing;
+		auto add = [&](const String &part) {
+			sing.append(sing.empty() ? String("") : String("; "));
+			sing.append(part);
+		};
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const auto &re = model.random_effects[g];
+			const intptr_t qg = lay.q[g];
+			auto term = [&](intptr_t t) {
+				return (t < re.term_names.size()) ? re.term_names[t] : String("term");
+			};
+			// The test is made on the covariance of the columns the fit
+			// works on (see re_T: centred and scaled), so that it depends
+			// neither on the unit of a slope predictor nor on where its zero
+			// lies; the effects are named in the user's terms.
+			const Eigen::MatrixXd &D_t = D_final[g];
+			std::vector<intptr_t> live;   // terms whose SD is not zero
+			for (intptr_t t = 0; t < qg; t++)
+			{
+				const double effect = std::sqrt(std::max(D_t(t, t), 0.0)) * z_rms[g][t];
+				if (effect >= 1e-4 * ref_sd)
+				{
+					live.push_back(t);
+				}
+				else if (t == 0 && re_centred[g])
+				{
+					// The intercept of a centred term is the effect at the mean
+					// of the slope predictors: it is the user's intercept that
+					// is then a linear function of the slopes.
+					add(String::format("the random intercept by '%s' is a linear function of its random slopes "
+					                   "(its variance at the mean of the slope predictors is estimated as zero)",
+					                   re.group_name.data()));
+				}
+				else
+				{
+					add(String::format("the standard deviation of the random effect '%s' by '%s' is estimated as zero",
+					                   term(t).data(), re.group_name.data()));
+				}
+			}
+			if (live.size() < 2) continue;
+
+			const intptr_t m = (intptr_t) live.size();
+			Eigen::MatrixXd R(m, m);
+			for (intptr_t a = 0; a < m; a++)
+				for (intptr_t b = 0; b < m; b++)
+					R(a, b) = D_t(live[a], live[b]) / std::sqrt(D_t(live[a], live[a]) * D_t(live[b], live[b]));
+			Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(R, Eigen::EigenvaluesOnly);
+			if (eig.info() != Eigen::Success || !(eig.eigenvalues().minCoeff() >= 1e-6))
+			{
+				// Named pairs: the correlations the user sees (of the
+				// reported covariance matrix) that are ±1.
+				const Eigen::MatrixXd &D_u = re_T[g] * D_t * re_T[g].transpose();
+				bool named = false;
+				for (intptr_t a = 0; a < m; a++)
+				{
+					for (intptr_t b = a + 1; b < m; b++)
+					{
+						const double rho_u = D_u(live[a], live[b]) / std::sqrt(D_u(live[a], live[a]) * D_u(live[b], live[b]));
+						if (std::abs(rho_u) > 0.9999)
+						{
+							add(String::format("the correlation between the random effects '%s' and '%s' by '%s' is estimated as %s1",
+							                   term(live[a]).data(), term(live[b]).data(), re.group_name.data(),
+							                   rho_u > 0 ? "+" : "-"));
+							named = true;
+						}
+					}
+				}
+				if (!named)
+				{
+					add(String::format("the correlation matrix of the random effects by '%s' is singular (the random "
+					                   "effects are linearly dependent)", re.group_name.data()));
+				}
+			}
+		}
+		if (!sing.empty())
+		{
+			String msg("Boundary (singular) fit: ");
+			msg.append(sing);
+			msg.append(String(". The maximum of the likelihood lies on the boundary of the parameter space: a simpler "
+			                  "random-effects structure fits the data as well, and the parameters of the effects named "
+			                  "here are not determined by the data."));
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(msg);
+			// The manual defines well_identified as "no degenerate variance
+			// components or boundary estimates were detected".
+			model.well_identified = false;
+		}
+	}
+
+	// ── Non-convergence ─────────────────────────────────────────────
+	//
+	// A fit that did not converge always says why (audit A3b-F5).
+	// (A Student-t fit stopped on a bound of ν with the likelihood still
+	// increasing inside already says so above.)
+	if (!converged && !nu_bound_not_optimal)
+	{
+		String msg("The optimizer did not converge: ");
+		msg.append(nonconv_reason.empty()
+		           ? String("it stopped before reaching a maximum of the likelihood")
+		           : nonconv_reason);
+		msg.append(String(". The estimates are those of the best point found and may be unreliable."));
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}

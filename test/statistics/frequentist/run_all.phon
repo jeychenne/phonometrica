@@ -68,6 +68,13 @@ import test_nested
 import test_student_nu_bound
 import test_beta_mixed_ml
 
+# Regression tests of the audit findings A3a-F1/F2/F3 and A3b-F1/F4/F5
+# (mixed models: random slopes in any unit, boundary (singular) fits,
+# no rejection value as a result), against lme4 and glmmTMB.
+import test_mixed_units
+import test_mixed_singular
+import test_mixed_sentinels
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

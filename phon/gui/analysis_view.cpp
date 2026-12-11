@@ -8952,14 +8952,16 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	}
 
 	// ── Diagnostic warnings ──────────────────────────────────────
-	// Identifiability warning (fit_warning): set by the fitting engine
-	// when the outer Hessian is ill-conditioned, e.g. for a random slope
-	// aliased with its intercept.  Independent of the convergence flag.
-	if (!m.well_identified && !m.fit_warning.empty())
+	// Warnings of the fit (fit_warning): identifiability, boundary
+	// (singular) fit, non-convergence, nu on a bound, REML coerced to ML,
+	// multistart summary. Printed whenever there are any, one per line
+	// (they used to be printed only when well_identified was false).
+	if (!m.fit_warning.empty())
 	{
-		text += QStringLiteral("\nNote: ");
-		text += QString::fromUtf8(m.fit_warning.data(), (int)m.fit_warning.size());
 		text += QStringLiteral("\n");
+		const QString all = QString::fromUtf8(m.fit_warning.data(), (int)m.fit_warning.size());
+		for (const QString &line : all.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+			text += QStringLiteral("Warning: ") + line + QStringLiteral("\n");
 	}
 
 	// Prior-scale warning (prior_warning): set by the Bayesian fit when

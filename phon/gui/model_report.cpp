@@ -410,10 +410,16 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 
 	// ── Warnings ──
 	QStringList warnings;
-	if (m.niter > 0 && !m.converged)
+	// Every warning of the fit is shown, whether or not well_identified is
+	// false (audit A3b-F5). A mixed model that did not converge says why in
+	// its warning; the generic sentence is kept for fits that carry none.
+	if (m.niter > 0 && !m.converged && m.fit_warning.empty())
 		warnings << tr("The optimizer stopped after %1 iterations without converging: the estimates may be unreliable.").arg(m.niter);
-	if (!m.well_identified && !m.fit_warning.empty())
-		warnings << qs(m.fit_warning);
+	if (!m.fit_warning.empty())
+	{
+		for (const QString &line : qs(m.fit_warning).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+			warnings << line;
+	}
 	if (!m.prior_warning.empty())
 		warnings << qs(m.prior_warning);
 	if (!warnings.isEmpty())

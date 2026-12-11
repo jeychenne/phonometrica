@@ -1,0 +1,110 @@
+# =====================================================================
+# test_mixed_units.phon — mixed models with random slopes whose
+# predictor is measured in different units (reference_mixed_units.json,
+# from gen_reference_mixed_units.R: lme4 and glmmTMB).
+#
+# Regression test for audit findings A3a-F1 and A3b-F1. The starting
+# value of a random-slope SD ignored the scale of the slope column:
+# sleepstudy with Days/100 ended 4.43 log-likelihood units below lme4
+# (ML) or in an error (REML, Days/1000), and a logistic model with
+# x = 120 + 30 z stopped with the slope SD at 1e-12, reported as
+# converged.
+#
+# Checks, for every fit:
+#   * log-likelihood against the reference (lme4 with tight tolerances:
+#     1e-5; glmmTMB: 1e-4; glmer.nb for the negative binomial: 1e-3);
+#   * coefficients within 1% of an SE, SEs and random-effect SDs;
+#   * converged = true; no warning, except the boundary-fit warning
+#     where lme4 finds the fit singular (the crossed design under ML);
+#   * the invariance itself: the log-likelihood of a fit in other units
+#     equals that of the unit-scale fit to 1e-5, after the exact shift of
+#     the REML criterion (-log|det A| for X_raw = X_unit A).
+# =====================================================================
+
+import stat_assert
+
+var REF = resolve_sibling("reference_mixed_units.json")
+var refs = load_reference(REF)["models"]
+
+# Each fit, then the fit its log-likelihood is compared with (same model
+# in other units).
+var names = ["sleep_Days_ML", "sleep_Days100_ML", "sleep_Days1000_ML", "sleep_Days_REML", "sleep_Days100_REML", "sleep_Days1000_REML", "crossed_unit_ML", "crossed_raw_ML", "crossed_unit_REML", "crossed_raw_REML", "bin_2_unit", "bin_2_raw", "bin_3_unit", "bin_3_raw", "bin_4_unit", "bin_4_raw", "pois_unit", "pois_raw", "beta_unit", "beta_raw", "student_unit", "student_raw", "negbin_unit", "negbin_raw"]
+var partner = ["", "sleep_Days_ML", "sleep_Days_ML", "", "sleep_Days_REML", "sleep_Days_REML", "", "crossed_unit_ML", "", "crossed_unit_REML", "", "bin_2_unit", "", "bin_3_unit", "", "bin_4_unit", "", "pois_unit", "", "beta_unit", "", "student_unit", "", "negbin_unit"]
+
+start_section("RANDOM SLOPES IN OTHER UNITS (A3a-F1, A3b-F1)")
+
+var loglik_of = {}
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = null
+        if r["family"] == "gaussian" then
+            m = fit(r["formula"], d, {"fit_method": r["method"]})
+        else
+            m = fit(r["formula"], d, r["family"])
+        end
+        loglik_of[tag] = m.loglik
+        var gaussian = r["family"] == "gaussian"
+        if gaussian then
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.00001)
+        elsif r["family"] == "negbin" then
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.001)
+        else
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        end
+        var b = get_coef(m)
+        var se = m.se
+        var rse = r["se"]
+        var tol_se = 0.002
+        var tol_sd = 0.002
+        if not gaussian then
+            tol_se = 0.01
+            tol_sd = 0.01
+        end
+        if r["family"] == "negbin" then
+            # glmer.nb's SEs are conditional on theta; Phonometrica's come
+            # from the joint Hessian (audit A3b-F2, out of scope here).
+            tol_se = 0.05
+        end
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.01 * rse[j])
+            check(tag & " se " & j, se[j], rse[j], tol_se, 0.0)
+        end
+        var sd = m.ranef_sd
+        for j = 1 to len(r["ranef_sd"]) do
+            check(tag & " ranef_sd " & j, sd[j], r["ranef_sd"][j], tol_sd, 0.0)
+        end
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": converged = false (warning: '" & m.warning & "')")
+        end
+        if r["singular"] then
+            if contains(m.warning, "Boundary (singular) fit") and not m.well_identified then
+                record_pass()
+            else
+                record_fail(tag & ": boundary fit not flagged (warning: '" & m.warning & "')")
+            end
+        elsif m.warning == "" then
+            record_pass()
+        else
+            record_fail(tag & ": unexpected warning '" & m.warning & "'")
+        end
+        var other = partner[k]
+        if other != "" then
+            if contains(loglik_of, other) then
+                var expected_shift = r["loglik"] - refs[other]["loglik"]
+                check(tag & " loglik - loglik(" & other & ")", m.loglik - loglik_of[other], expected_shift, 0.0, 0.00001)
+            else
+                record_fail(tag & ": no fit of " & other & " to compare with")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

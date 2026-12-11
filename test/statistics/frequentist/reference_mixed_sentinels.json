@@ -1,0 +1,63 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "lme4": "1.1.38",
+  "glmmTMB": "1.1.13",
+  "models": {
+    "bin_f2_20": {
+      "file": "mixed_sentinels/bin_f2_20.tsv",
+      "family": "binomial",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "kind": "reference",
+      "singular": true,
+      "loglik": -293.375159864724,
+      "coef": [-2.42717987197742, 0.00140083756968028],
+      "se": [0.578538743237341, 0.000437703105107284],
+      "ranef_sd": [0.274821245043131, 0.00101296481120039],
+      "tol_loglik": 0.0001,
+      "tol_se": 0.05,
+      "tol_sd": 0.01
+    },
+    "beta_nan": {
+      "file": "mixed_sentinels/beta_crossed_25.tsv",
+      "family": "beta",
+      "formula": "y ~ cond + (1 | speaker) + (1 | item)",
+      "kind": "reference",
+      "loglik": 192.676422568855,
+      "coef": [-1.3503709969604, 0.342180228773784],
+      "se": [0.137342137082441, 0.105060608307404],
+      "ranef_sd": [0.420414857495405, 0.314790979222439],
+      "singular": false,
+      "tol_loglik": 0.001,
+      "tol_se": 0.05,
+      "tol_sd": 0.02
+    },
+    "nb_pois_2": {
+      "file": "mixed_sentinels/nb_pois_2.tsv",
+      "family": "negbin",
+      "formula": "y ~ x + (1 | speaker)",
+      "kind": "poisson_limit",
+      "loglik_poisson": -1154.19764600321,
+      "coef_poisson": [0.99435871674991, 0.443902626904963],
+      "sd_poisson": 0.594798436792866
+    },
+    "nb_under_1": {
+      "file": "mixed_sentinels/nb_under_1.tsv",
+      "family": "negbin",
+      "formula": "y ~ x + (1 | speaker)",
+      "kind": "poisson_limit",
+      "loglik_poisson": -1198.51978614085,
+      "coef_poisson": [1.41791634824806, 0.26129566322384],
+      "sd_poisson": 0.515239534879018
+    },
+    "nb_under_5": {
+      "file": "mixed_sentinels/nb_under_5.tsv",
+      "family": "negbin",
+      "formula": "y ~ x + (1 | speaker)",
+      "kind": "poisson_limit",
+      "loglik_poisson": -1188.88997128366,
+      "coef_poisson": [1.3427600763683, 0.287982426101169],
+      "sd_poisson": 0.360091192621686
+    }
+  }
+}

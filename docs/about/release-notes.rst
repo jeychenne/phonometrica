@@ -128,6 +128,21 @@ Release notes
   what each model adds, and result tabs in the style of the Tools panel. The **EDA** tab is now called **Explore**.
 - *p*-values close to .05 are shown with enough digits not to be rounded to the other side of the threshold (``.04997``
   rather than ``.050``).
+- Mixed models with a **random slope** now give the same fit whatever the units of the predictor: duration in seconds
+  or milliseconds, frequency in Hz or kHz, centred or not. A slope predictor measured in small numbers (seconds, kHz,
+  ``Days / 100``) used to end far from the maximum of the likelihood or in an error; a logistic model with a predictor
+  such as duration in milliseconds stopped with the variance of the slope at zero while reporting convergence.
+- **Boundary (singular) fits** of mixed models (a random-effect standard deviation estimated as zero, or a correlation
+  of ±1) are reached and reported with a warning that names the effects concerned, as lme4 does; the model is marked
+  as not well identified. They used to look like any other fit, and could stop short of the maximum.
+- Whether a mixed model **converged** is now decided by one rule, whatever the way the optimizer stopped, and a fit
+  that did not converge always says why. A fit can no longer be returned with an invalid log-likelihood (-1e30 or NaN),
+  standard errors of 0 and *p*-values of 1 as converged; a standard error that cannot be computed is reported as NaN.
+- **Every warning** of a fit is now shown in the report and in the R-style summary (``Warning:`` lines). Warnings such
+  as "REML requested but fit used ML" or the summary of a multistart fit used to be shown only when the model was
+  marked as not well identified.
+- A mixed model that cannot be fitted at all now says so in terms of the random-effects structure; frequentist fits
+  were told about priors, which they do not have.
 - Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
 - Fixed: analyses of a concordance used its measurements rounded as displayed (to the nearest hertz by default), not
   the values that were measured. Models, predictions, the Explore tab (plots and summaries), effect plots, exports to

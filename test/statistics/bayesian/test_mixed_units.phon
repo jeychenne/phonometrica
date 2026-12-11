@@ -1,0 +1,76 @@
+# =====================================================================
+# test_mixed_units.phon — Bayesian Gaussian mixed model with random
+# slopes for predictors in seconds and in Hz
+# (reference_mixed_units.json, from gen_reference_mixed_units.R: brms).
+#
+# Regression test for audit finding A3a-F1 in its Bayesian form: the
+# mode-finder shares the optimiser of the frequentist fits, whose start
+# ignored the scale of the slope columns; on this design (x1 a duration
+# in seconds, x2 a frequency in Hz, both centred) it stopped with
+# "L-BFGS optimizer produced non-finite state" and no posterior.
+# The optimiser now works on columns brought to a common scale, which is
+# a translation of the log-SD coordinates: the posterior, whose priors
+# are on the user's scale, is unchanged.
+#
+# What is asserted: a posterior is returned, converged, with finite
+# summaries of the fixed effects and of the random-effect SDs, and the
+# posterior means of the fixed effects lie within the 95 % credible
+# intervals of brms.
+#
+# What is not asserted: the hyperparameters. The posterior of this model
+# is bimodal (with the default priors, which are tight for slopes in
+# units of y per second, either the speakers or the items carry the
+# variance of the x1 slope; brms: SD of the speaker slope 254, 95 %
+# interval [2.4, 975]), which the Gaussian approximation over the
+# hyperparameters cannot represent. That is a limit of the approximation,
+# outside the scope of this test (noted for the audit of the Bayesian
+# engine); the comparison with brms is printed as notes.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var DATA = resolve_data_path("mixed_units/crossed_seconds_hz.tsv")
+var REF  = resolve_sibling("reference_mixed_units.json")
+
+var r = load_reference(REF)["models"]["crossed_seconds_hz"]
+var d = load(DATA)
+
+start_section("BAYESIAN RANDOM SLOPES IN SECONDS AND HZ (A3a-F1)")
+
+var tag = "crossed_seconds_hz"
+try
+    var m = fit(r["formula"], d, Prior())
+    if m.converged then
+        record_pass()
+    else
+        record_fail(tag & ": converged = false (warning: '" & m.warning & "')")
+    end
+    var b = get_coef(m)
+    var fx = r["fixef"]
+    for j = 1 to len(b) do
+        if b[j] == b[j] and b[j] > -1e300 and b[j] < 1e300 then
+            record_pass()
+        else
+            record_fail(tag & ": posterior mean of coefficient " & j & " is " & b[j])
+        end
+        if b[j] >= fx["ci_lower"][j] and b[j] <= fx["ci_upper"][j] then
+            record_pass()
+        else
+            record_fail(tag & ": posterior mean of " & fx["names"][j] & " = " & b[j] & ", outside brms's 95 % interval [" & fx["ci_lower"][j] & ", " & fx["ci_upper"][j] & "]")
+        end
+        record_note(tag & " " & fx["names"][j] & ": " & b[j] & " (brms " & fx["post_mean"][j] & ")")
+    end
+    var sd = m.ranef_sd
+    for j = 1 to len(sd) do
+        if sd[j] == sd[j] and sd[j] > 0 and sd[j] < 1e300 then
+            record_pass()
+        else
+            record_fail(tag & ": random-effect SD " & j & " is " & sd[j])
+        end
+    end
+catch e
+    record_fail(tag & ": fit() threw exception: " & e.message)
+end
+
+end_section()

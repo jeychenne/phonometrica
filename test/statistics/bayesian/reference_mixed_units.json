@@ -1,0 +1,52 @@
+{
+  "family": "gaussian",
+  "dataset": "mixed_units/crossed_seconds_hz.tsv",
+  "engine": "brms",
+  "generated_at": "2026-12-11 12:05:58 EST",
+  "R_version": "R version 4.5.0 (2025-04-11)",
+  "brms_version": "2.22.0",
+  "rstan_version": "2.32.7",
+  "sampling": {
+    "iter": 12000,
+    "warmup": 3000,
+    "chains": 4,
+    "seed": 42,
+    "adapt_delta": 0.95
+  },
+  "prior_spec": {
+    "note": "Auto-scaled defaults matching Phonometrica's scale_default_priors(): intercept ~ N(mean(y_link), 2.5*sd(y_link)); slopes ~ N(0, 2.5*sd(y_link)); sd ~ PC(2.5*sd(y_link), 0.05) i.e. exponential(-log(0.05)/scale); sigma ~ same (Gaussian/Student); shape ~ Gamma(1, 0.01) (NB); phi ~ Gamma(1, 0.01) (Beta); nu ~ Gamma(2, 0.1) truncated to nu >= 2 (Student); cor ~ LKJ(1)."
+  },
+  "models": {
+    "crossed_seconds_hz": {
+      "formula": "y ~ x1 + x2 + (1 + x1 + x2 | speaker) + (1 + x1 | item)",
+      "engine": "brms",
+      "family": "gaussian",
+      "converged": true,
+      "fit": {
+        "nobs": 320,
+        "waic": 3024.760040660881,
+        "p_waic": 57.448950341474,
+        "se_waic": 25.157219434106,
+        "loo_ic": 3031.642758089067,
+        "p_loo": 60.890309055567,
+        "se_loo": 25.685564579686,
+        "max_pareto_k": 0.7641155948956
+      },
+      "fixef": {
+        "names": ["Intercept", "x1", "x2"],
+        "post_mean": [497.074197673712, 425.158904563087, -0.05755705277294],
+        "post_sd": [11.016409434738, 127.57347331977, 0.01238992619742],
+        "ci_lower": [473.610214908209, 174.747325315256, -0.08581873243146],
+        "ci_upper": [517.44315749881, 675.223093184481, -0.03486088384971],
+        "pd": [1, 0.9996666666667, 0.9995277777778]
+      },
+      "hyper": {
+        "names": ["sd(Intercept|item)", "sd(x1|item)", "sd(Intercept|speaker)", "sd(x1|speaker)", "sd(x2|speaker)", "sd(residual)"],
+        "post_mean": [11.80542816119, 484.122932749748, 20.358291959011, 254.295376340763, 0.02996193244372, 24.618897137873],
+        "post_sd": [3.153731648502, 279.214574549039, 4.183316933698, 275.295482268297, 0.009942580301073, 1.179269320644],
+        "ci_lower": [6.925460682137, 5.054211849596, 13.893001361412, 2.398909935352, 0.01275283205507, 22.431770646652],
+        "ci_upper": [19.234121900503, 870.198601774197, 30.108871285738, 825.623800256285, 0.05194193033117, 27.061966403091]
+      }
+    }
+  }
+}

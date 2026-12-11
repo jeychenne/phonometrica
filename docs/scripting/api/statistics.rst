@@ -635,7 +635,11 @@ Bayesian Information Criterion.
 
 .. attribute:: loglik
 
-Log-likelihood at convergence.
+Log-likelihood at convergence. For mixed models with a non-Gaussian family it is the Laplace
+approximation of the marginal log-likelihood. It is NaN (and ``converged`` false, with a
+``warning`` saying why) when the likelihood cannot be evaluated at the point where the optimizer
+stopped, for instance a negative binomial fit whose dispersion parameter :math:`\theta` ran off
+to infinity on counts that are not overdispersed.
 
 .. attribute:: deviance
 
@@ -685,7 +689,10 @@ false and a ``warning`` that says which bound was reached.
 
 .. attribute:: converged
 
-Boolean indicating whether the optimizer converged.
+Boolean indicating whether the optimizer converged. For mixed models the same rule is applied
+however the optimizer stopped: the fit is converged when restarting the optimizer from the point
+where it stopped no longer improves the log-likelihood by more than :math:`10^{-8}` times its
+magnitude. A fit that did not converge always has a ``warning`` that says why.
 
 .. attribute:: niter
 
@@ -697,14 +704,30 @@ Name of the optimizer that produced the fit (e.g. ``"newton"``).
 
 .. attribute:: well_identified
 
-Boolean indicating whether the fit is well identified (no degenerate variance components
-or boundary estimates were detected, including a Student *t* :math:`\nu` on a bound of
-[2, 1000]).
+Boolean indicating whether the fit is well identified, that is, whether none of the following
+was detected (each one sets it to false and comes with a ``warning``):
+
+- a boundary (singular) fit of a frequentist mixed model: a random-effect standard deviation
+  estimated as zero, or a correlation between random effects of :math:`\pm 1` (more generally,
+  a covariance matrix of the random effects of a grouping factor that is singular);
+- a random slope for a predictor that is constant within every level of its grouping factor;
+- a Student *t* :math:`\nu` on a bound of [2, 1000].
+
+Other forms of weak identification are not detected: for example, the variance of a grouping
+factor that is also entered as a fixed effect is not identified by the data, but such a fit is not
+flagged.
 
 .. attribute:: warning
 
 A warning string describing potential problems detected during fitting, or an empty
-string if there were none.
+string if there were none. Several warnings are separated by newlines. They include a boundary
+(singular) fit, which names the random effects concerned ("the standard deviation of the random
+effect 'x' by 'speaker' is estimated as zero", "the correlation between the random effects
+'Intercept' and 'x' by 'speaker' is estimated as +1"); non-convergence, with its reason; the
+structural and Student *t* conditions listed under ``well_identified``; a request for REML that was
+fitted by ML; and the summary of a multistart fit. As in lme4, a boundary fit is a warning, not a
+failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
+fits the data as well. :func:`summarize` prints every warning.
 
 .. attribute:: prior_warning
 
@@ -726,7 +749,8 @@ order as the arrays returned by :func:`get_coef` and the ``se``, ``stat`` and ``
 
 .. attribute:: se
 
-Array of standard errors of the fixed-effect coefficients.
+Array of standard errors of the fixed-effect coefficients. A standard error that cannot be
+computed is NaN, and so are its statistic and *p*-value.
 
 .. attribute:: stat
 

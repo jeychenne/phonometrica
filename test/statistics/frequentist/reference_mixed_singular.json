@@ -1,0 +1,97 @@
+{
+  "generated": "2026-12-11",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "lme4": "1.1.38",
+  "models": {
+    "zero_slope_013_ML": {
+      "file": "mixed_singular/zero_slope_013.tsv",
+      "formula": "y ~ x + (1 + x | g)",
+      "family": "gaussian",
+      "method": "ML",
+      "loglik": -185.711538307491,
+      "coef": [0.796775137712538, 0.543166146807999],
+      "singular_groups": ["g"]
+    },
+    "fac_cross_054_ML": {
+      "file": "mixed_singular/fac_cross_054.tsv",
+      "formula": "y ~ f + (1 + f | s) + (1 | i)",
+      "family": "gaussian",
+      "method": "ML",
+      "loglik": -194.542447496495,
+      "coef": [10.3420700000001, 0.0902974999999508, 0.359117499999928],
+      "singular_groups": ["i", "s"]
+    },
+    "zero_slope_013_REML": {
+      "file": "mixed_singular/zero_slope_013.tsv",
+      "formula": "y ~ x + (1 + x | g)",
+      "family": "gaussian",
+      "method": "REML",
+      "loglik": -187.708535353721,
+      "coef": [0.796657113117934, 0.544369951026327],
+      "singular_groups": ["g"]
+    },
+    "fac_cross_054_REML": {
+      "file": "mixed_singular/fac_cross_054.tsv",
+      "formula": "y ~ f + (1 + f | s) + (1 | i)",
+      "family": "gaussian",
+      "method": "REML",
+      "loglik": -195.727687917745,
+      "coef": [10.3420700000001, 0.0902974999999542, 0.359117499999939],
+      "singular_groups": ["i", "s"]
+    },
+    "edge_slope_ML": {
+      "file": "mixed_singular/edge_base.tsv",
+      "formula": "y ~ x + (1 + x | g)",
+      "family": "gaussian",
+      "method": "ML",
+      "loglik": -154.384225891352,
+      "coef": [4.88566626053096, 0.334521574571133],
+      "singular_groups": ["g"]
+    },
+    "edge_two_ML": {
+      "file": "mixed_singular/edge_base.tsv",
+      "formula": "y ~ x + (1 | two)",
+      "family": "gaussian",
+      "method": "ML",
+      "loglik": -169.947384721682,
+      "coef": [4.87938275388312, 0.244777113486816],
+      "singular_groups": ["two"]
+    },
+    "bin_sd0": {
+      "file": "mixed_singular/bin_sd0.tsv",
+      "formula": "y ~ x + (1 | speaker)",
+      "family": "binomial",
+      "method": "ML",
+      "loglik": -191.861906868669,
+      "coef": [0.302621506058024, 0.657389515244934],
+      "singular_groups": ["speaker"]
+    },
+    "bin_slope_sd0": {
+      "file": "mixed_singular/bin_slope_sd0.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "method": "ML",
+      "loglik": -378.211616018397,
+      "coef": [0.199097712183087, 0.599764892596688],
+      "singular_groups": ["speaker"]
+    },
+    "bin_7201_unit": {
+      "file": "mixed_singular/bin_7201_unit.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "method": "ML",
+      "loglik": -306.048518949399,
+      "coef": [-0.503306048683531, 0.523204025678848],
+      "singular_groups": ["speaker"]
+    },
+    "bin_7201_raw": {
+      "file": "mixed_singular/bin_7201_raw.tsv",
+      "formula": "y ~ x + (1 + x | speaker)",
+      "family": "binomial",
+      "method": "ML",
+      "loglik": -306.048518949399,
+      "coef": [-2.59612215139892, 0.0174401341892949],
+      "singular_groups": ["speaker"]
+    }
+  }
+}

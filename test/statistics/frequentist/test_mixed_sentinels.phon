@@ -1,0 +1,123 @@
+# =====================================================================
+# test_mixed_sentinels.phon — mixed-model fits that used to end on an
+# invalid point and be reported as converged
+# (reference_mixed_sentinels.json, from gen_reference_mixed_sentinels.R:
+# glmer and glmmTMB).
+#
+# Regression test for audit finding A3b-F4. The rejection value of the
+# inner solvers (1e30) could be where the optimiser stopped, and was then
+# reported as the log-likelihood with SEs of 0, p-values of 1 and
+# converged = true (bin_f2_20, nb_pois_2, nb_under_1); a beta fit was
+# returned with a NaN log-likelihood (beta_nan); a negative binomial fit
+# with its random-intercept SD collapsed to 2e-55, 112 log-likelihood
+# units below the Poisson mixed fit it nests, as converged (nb_under_5).
+#
+# Checks:
+#   * no fit leaves with a rejection value: the log-likelihood is finite
+#     and above -1e9, or NaN in a fit reported as not converged;
+#   * no SE of 0: every SE is positive, or NaN together with its p-value;
+#   * bin_f2_20, beta_nan: log-likelihood, coefficients, SEs and SDs
+#     against the reference, converged = true, and the boundary-fit
+#     warning exactly where the reference is a boundary fit;
+#   * nb_*: the supremum of the likelihood is the Poisson mixed fit
+#     (theta -> Inf). Reaching it is audit A1-F3 (not fixed here): a fit
+#     reported as converged must be within 0.01 of it with a random-
+#     intercept SD that has not collapsed; otherwise it must say that it
+#     did not converge.
+# =====================================================================
+
+import stat_assert
+
+function is_nan(x)
+    return x != x
+end
+
+var REF = resolve_sibling("reference_mixed_sentinels.json")
+var refs = load_reference(REF)["models"]
+var names = ["bin_f2_20", "beta_nan", "nb_pois_2", "nb_under_1", "nb_under_5"]
+
+start_section("NO SENTINEL VALUES AS RESULTS (A3b-F4)")
+
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, r["family"])
+
+        # No rejection value as log-likelihood.
+        if is_nan(m.loglik) then
+            if m.converged then
+                record_fail(tag & ": NaN log-likelihood with converged = true")
+            else
+                record_pass()
+            end
+        elsif m.loglik > -1e9 and m.loglik < 1e9 then
+            record_pass()
+        else
+            record_fail(tag & ": log-likelihood " & m.loglik & " is a rejection value")
+        end
+
+        # No SE of 0 / p of 1.
+        var se = m.se
+        var pv = m.p
+        for j = 1 to len(se) do
+            if is_nan(se[j]) then
+                if is_nan(pv[j]) then
+                    record_pass()
+                else
+                    record_fail(tag & ": SE " & j & " is NaN but its p-value is " & pv[j])
+                end
+            elsif se[j] > 0 then
+                record_pass()
+            else
+                record_fail(tag & ": SE " & j & " = " & se[j] & " (p = " & pv[j] & ")")
+            end
+        end
+
+        if r["kind"] == "reference" then
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, r["tol_loglik"])
+            var b = get_coef(m)
+            for j = 1 to len(r["coef"]) do
+                check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.02 * r["se"][j])
+                check(tag & " se " & j, se[j], r["se"][j], r["tol_se"], 0.0)
+            end
+            var sd = m.ranef_sd
+            for j = 1 to len(r["ranef_sd"]) do
+                check(tag & " ranef_sd " & j, sd[j], r["ranef_sd"][j], r["tol_sd"], 0.0)
+            end
+            if m.converged then
+                record_pass()
+            else
+                record_fail(tag & ": converged = false (warning: '" & m.warning & "')")
+            end
+            var flagged = contains(m.warning, "Boundary (singular) fit")
+            if flagged == r["singular"] then
+                record_pass()
+            else
+                record_fail(tag & ": boundary-fit warning is " & flagged & ", expected " & r["singular"] & " (warning: '" & m.warning & "')")
+            end
+        else
+            var sd1 = m.ranef_sd[1]
+            if m.converged then
+                check(tag & " loglik (Poisson limit)", m.loglik, r["loglik_poisson"], 0.0, 0.01)
+                if sd1 > 0.5 * r["sd_poisson"] then
+                    record_pass()
+                else
+                    record_fail(tag & ": converged with the speaker SD at " & sd1 & " (Poisson mixed fit: " & r["sd_poisson"] & ")")
+                end
+            else
+                if contains(m.warning, "did not converge") then
+                    record_pass()
+                else
+                    record_fail(tag & ": not converged and no warning saying so (warning: '" & m.warning & "')")
+                end
+                record_note(tag & ": not converged (theta = " & m.theta & ", loglik = " & m.loglik & "; Poisson limit " & r["loglik_poisson"] & "; audit A1-F3)")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()
