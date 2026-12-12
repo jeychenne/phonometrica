@@ -1,0 +1,15 @@
+# =====================================================================
+# timing_guard_mixed.phon — runs test_mixed_timing.phon on its own and
+# fails on any failed check. Registered with ctest as stats_mixed_timing,
+# with a time limit (CMakeLists.txt): the two fits of a random intercept
+# for 4,000 words took minutes before the fix of audit finding A3a-F8
+# (dense factorisation at every evaluation), about a second after. Run
+# by hand with
+#     phon_stats -I test/statistics/lib test/statistics/frequentist/timing_guard_mixed.phon
+# =====================================================================
+
+import stat_assert
+import test_mixed_timing
+
+report()
+assert(stat_assert.n_failed == 0, "Gaussian mixed model with 4,000 levels: " & stat_assert.n_failed & " failure(s)")

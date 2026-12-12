@@ -69,7 +69,10 @@ duplicated predictor...) raises an error that names them. See *How a formula is 
 chapter on statistical analysis for the rules. A frequentist model without random effects or
 smooths whose response has no finite maximum-likelihood estimate at all raises an error too: a
 binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0.
-For every model, frequentist or Bayesian, a response outside the support of its family raises an
+A Gaussian mixed model whose response has no residual variation (a response that is constant,
+or constant within the levels of a grouping factor, or that the random intercept and slopes of
+a grouping factor reproduce exactly within each of its levels) has no maximum of the likelihood
+and raises an error that says so: "The residual variance is zero: ...". For every model, frequentist or Bayesian, a response outside the support of its family raises an
 error that names the column, the number of offending rows and the first of them (with its row
 in the data): a binomial response other than 0 and 1, a negative or non-integer count, a beta
 response of 0 or 1 or outside (0, 1).
@@ -807,7 +810,10 @@ and no coefficient moved by more than :math:`10^{-8}` times the sum of its magni
 standard error (both independent of the units of the predictors); at most 200 iterations. For mixed models the same rule is applied
 however the optimizer stopped: the fit is converged when restarting the optimizer from the point
 where it stopped no longer improves the log-likelihood by more than :math:`10^{-8}` times its
-magnitude. A fit that did not converge always has a ``warning`` that says why.
+magnitude. A Gaussian mixed model whose residual standard deviation is so small relative to the
+standard deviations of its random effects that its fixed effects cannot be computed accurately in
+double precision (fewer than four significant digits left in their information matrix) is not
+converged either. A fit that did not converge always has a ``warning`` that says why.
 
 .. attribute:: niter
 
@@ -827,6 +833,9 @@ was detected (each one sets it to false and comes with a ``warning``):
   a covariance matrix of the random effects of a grouping factor that is singular);
 - a random slope for a predictor that is constant within every level of its grouping factor;
 - a Student *t* :math:`\nu` on a bound of [2, 1000];
+- a Gaussian mixed model whose fixed effects cannot be computed accurately because its residual
+  standard deviation is tiny relative to the standard deviations of its random effects (see
+  ``converged``);
 - a negative binomial :math:`\theta` on its upper bound, :math:`10^6` (frequentist fits): the
   counts show no evidence of overdispersion (see ``theta``);
 - separated data in a binomial model, or, in a Poisson or negative binomial model, coefficients
@@ -852,7 +861,7 @@ the coefficient g[t] cannot be estimated ...", which names every coefficient tha
 estimated and says that the others are valid); a negative binomial :math:`\theta` on its upper
 bound ("the counts show no evidence of overdispersion, so theta is not estimated ... at most 1 + ..."); beta responses within :math:`10^{-8}` of 0 or 1 ("5 of the 300 responses are within 1e-8
 of 0 or 1 ..."); standard errors that could not be computed;
-and an essentially perfect fit of a linear model (every residual zero). As in lme4, a boundary fit is a warning, not a
+an essentially perfect fit of a linear model (a residual variance below :math:`10^{-30}` times the mean square of the fitted values, R's rule: the standard errors, tests and log-likelihood are then not meaningful); and, for a Gaussian mixed model, fixed effects that cannot be computed accurately because the residual standard deviation is tiny (see ``converged``). As in lme4, a boundary fit is a warning, not a
 failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
 fits the data as well. :func:`summarize` prints every warning.
 

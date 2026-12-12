@@ -408,8 +408,18 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 				"Group", "Variance", "Std.Dev.", "Levels");
 		}
 
-		std::string grp_row  = grp_fmt + " %12.4f %12.4f %8ld\n";
-		std::string term_row = "  " + term_fmt + " %12.4f %12.4f %8s";
+		std::string grp_row  = grp_fmt + " %12s %12s %8ld\n";
+		std::string term_row = "  " + term_fmt + " %12s %12s %8s";
+		// A variance or SD that is not zero but below 1e-4 would print as
+		// 0.0000: it is printed with 4 significant digits instead (audit
+		// A3b-F7), so that a tiny estimate (a boundary fit, which the
+		// warning below names) is not shown as an exact zero.
+		auto re_num = [](double v) -> std::string {
+			char b[32];
+			if (v != 0 && std::isfinite(v) && std::abs(v) < 1e-4) snprintf(b, sizeof(b), "%.4g", v);
+			else snprintf(b, sizeof(b), "%.4f", v);
+			return b;
+		};
 
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)
 		{
@@ -422,12 +432,12 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 
 				if (t == 0) {
 					emit(iso, grp_row.c_str(),
-						re.group_name.data(), var, sd, (long)re.nlevels);
+						re.group_name.data(), re_num(var).c_str(), re_num(sd).c_str(), (long)re.nlevels);
 				} else {
 					// Indented term name, blank Levels slot, then one corr per
 					// previous term in the same group.
 					emit(iso, term_row.c_str(),
-						re.term_names[t].data(), var, sd, "");
+						re.term_names[t].data(), re_num(var).c_str(), re_num(sd).c_str(), "");
 					for (intptr_t s = 0; s < t; s++) {
 						double var_s = (s < re.variance.size()) ? re.variance[s] : 0.0;
 						double denom = std::sqrt(std::max(var_s, 1e-30)
@@ -441,8 +451,8 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 		}
 
 		if (m.is_gaussian()) {
-			std::string res_fmt = grp_fmt + " %12.4f %12.4f\n";
-			emit(iso, res_fmt.c_str(), "Residual", m.rse * m.rse, m.rse);
+			std::string res_fmt = grp_fmt + " %12s %12s\n";
+			emit(iso, res_fmt.c_str(), "Residual", re_num(m.rse * m.rse).c_str(), re_num(m.rse).c_str());
 		}
 		emit(iso, "\n");
 	}

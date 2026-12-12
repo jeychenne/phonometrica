@@ -1,0 +1,25 @@
+{
+  "generator": "gen_reference_mixed_pirls_units.R",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "lme4_version": "1.1.38",
+  "models": {
+    "pois": {
+      "file": "mixed_pirls_units/pois.tsv",
+      "formula": "y ~ x_s + (1 | speaker)",
+      "family": "poisson",
+      "loglik": -1389.8501419209,
+      "coef": [0.992367553423421, 3.91973828302924],
+      "se": [0.0927036259542207, 0.241935799143823],
+      "ranef_sd": [0.42938010390296]
+    },
+    "bin": {
+      "file": "mixed_pirls_units/bin.tsv",
+      "formula": "y ~ x_s + (1 | speaker)",
+      "family": "binomial",
+      "loglik": -619.628163566146,
+      "coef": [-1.00347503020598, 5.3864607315553],
+      "se": [0.254275807515831, 1.01294551530823],
+      "ranef_sd": [1.03958178488084]
+    }
+  }
+}

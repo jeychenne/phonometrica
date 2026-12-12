@@ -1,0 +1,106 @@
+{
+  "generator": "gen_reference_mixed_small_residual.R",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "models": {
+    "ladder_1e2_ML": {
+      "file": "mixed_small_residual/ladder_1e2.tsv",
+      "ratio": 0.01,
+      "method": "ML",
+      "coef": 9.82264293584815,
+      "se": 0.317032410045786,
+      "sd_g": 1.00253466607301,
+      "sigma": 0.00993315565971305,
+      "loglik": 105.455553453212
+    },
+    "ladder_1e2_REML": {
+      "file": "mixed_small_residual/ladder_1e2.tsv",
+      "ratio": 0.01,
+      "method": "REML",
+      "coef": 9.82264293584815,
+      "se": 0.334181502612376,
+      "sd_g": 1.05676536343996,
+      "sigma": 0.00993315565971305,
+      "loglik": 105.251618395517
+    },
+    "ladder_1e3_ML": {
+      "file": "mixed_small_residual/ladder_1e3.tsv",
+      "ratio": 0.001,
+      "method": "ML",
+      "coef": 9.82177691465098,
+      "se": 0.317099828276224,
+      "sd_g": 1.00275760460489,
+      "sigma": 0.000993315565971313,
+      "loglik": 197.556830858409
+    },
+    "ladder_1e3_REML": {
+      "file": "mixed_small_residual/ladder_1e3.tsv",
+      "ratio": 0.001,
+      "method": "REML",
+      "coef": 9.82177691465098,
+      "se": 0.334252567667045,
+      "sd_g": 1.05699933424055,
+      "sigma": 0.000993315565971313,
+      "loglik": 197.353108432171
+    },
+    "ladder_1e4_ML": {
+      "file": "mixed_small_residual/ladder_1e4.tsv",
+      "ratio": 0.0001,
+      "method": "ML",
+      "coef": 9.82169031253126,
+      "se": 0.317106829113361,
+      "sd_g": 1.00277984060807,
+      "sigma": 9.93315565969829e-05,
+      "loglik": 289.660013803597
+    },
+    "ladder_1e4_REML": {
+      "file": "mixed_small_residual/ladder_1e4.tsv",
+      "ratio": 0.0001,
+      "method": "REML",
+      "coef": 9.82169031253126,
+      "se": 0.334259947197338,
+      "sd_g": 1.05702276277775,
+      "sigma": 9.93315565969829e-05,
+      "loglik": 289.456313454822
+    },
+    "ladder_1e5_ML": {
+      "file": "mixed_small_residual/ladder_1e5.tsv",
+      "ratio": 1e-05,
+      "method": "ML",
+      "coef": 9.82168165231929,
+      "se": 0.317107531786591,
+      "sd_g": 1.00278206363003,
+      "sigma": 9.93315565984394e-06,
+      "loglik": 381.763395363916
+    },
+    "ladder_1e5_REML": {
+      "file": "mixed_small_residual/ladder_1e5.tsv",
+      "ratio": 1e-05,
+      "method": "REML",
+      "coef": 9.82168165231929,
+      "se": 0.334260687879957,
+      "sd_g": 1.05702510594597,
+      "sigma": 9.93315565984394e-06,
+      "loglik": 381.559697231027
+    },
+    "ladder_1e6_ML": {
+      "file": "mixed_small_residual/ladder_1e6.tsv",
+      "ratio": 1e-06,
+      "method": "ML",
+      "coef": 9.82168078629809,
+      "se": 0.317107602079809,
+      "sd_g": 1.00278228592644,
+      "sigma": 9.93315565977603e-07,
+      "loglik": 473.866796867252
+    },
+    "ladder_1e6_REML": {
+      "file": "mixed_small_residual/ladder_1e6.tsv",
+      "ratio": 1e-06,
+      "method": "REML",
+      "coef": 9.82168078629809,
+      "se": 0.334260761975514,
+      "sd_g": 1.05702534026594,
+      "sigma": 9.93315565977603e-07,
+      "loglik": 473.663098956033
+    }
+  }
+}

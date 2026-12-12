@@ -1,0 +1,14 @@
+{
+  "generator": "gen_reference_gam_small_p.R",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "mgcv_version": "1.9.3",
+  "file": "gam_small_p/poisson.tsv",
+  "formula": "y ~ x + s(t, bs=cr, k=10)",
+  "family": "poisson",
+  "method": "REML",
+  "coef": [1.98637918230426, 0.41220201097106],
+  "se": [0.0209139921558259, 0.0164148332300814],
+  "z": [94.9784798380027, 25.1115564315128],
+  "p": [0, 3.7191518085447e-139],
+  "log10_p": [-1960.94180511314, -138.429556094223]
+}

@@ -1,0 +1,70 @@
+# =====================================================================
+# test_mixed_pirls_units.phon — Poisson and logistic mixed models whose
+# predictor is given in seconds and in microseconds
+# (reference_mixed_pirls_units.json, from
+# gen_reference_mixed_pirls_units.R: lme4 1.1-38, glmer, Laplace).
+#
+# Regression test for the stopping rule of the inner iteration of the
+# non-Gaussian mixed engine (solve_pirls, solve_u_given_beta), which was
+# an absolute change of the coefficients (1e-8, 1e-10): the weakness of
+# audit finding A2-F3. It is now the Newton decrement in units of the
+# standard errors, which does not depend on the units of the predictors.
+#
+# Checks, for every model: in seconds, the log-likelihood against lme4
+# (1e-4), coefficients within 1 % of an SE and SEs and SDs within 0.5 %;
+# in microseconds, the same log-likelihood as in seconds (1e-6), the
+# intercept and its SE, the coefficient of x and its SE times 1e6, and the
+# SDs (the slope SD times 1e6), within 1e-4 of an SE or relative.
+# =====================================================================
+
+import stat_assert
+
+var PU = load_reference(resolve_sibling("reference_mixed_pirls_units.json"))["models"]
+
+function check_rel_pu(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+start_section("INNER ITERATION OF NON-GAUSSIAN MIXED MODELS IN OTHER UNITS (A2-F3)")
+
+var pu_tags = ["pois", "bin"]
+var pu_forms_us = ["y ~ x_us + (1 | speaker)", "y ~ x_us + (1 | speaker)"]
+
+for k = 1 to len(pu_tags) do
+    var tag = pu_tags[k]
+    var r = PU[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var ms = fit(r["formula"], d, r["family"])
+        var mu = fit(pu_forms_us[k], d, r["family"])
+        check(tag & " loglik (s)", ms.loglik, r["loglik"], 0.0, 0.0001)
+        var bs = get_coef(ms)
+        var bu = get_coef(mu)
+        for j = 1 to 2 do
+            check(tag & " coef " & j & " (s)", bs[j], r["coef"][j], 0.0, 0.01 * r["se"][j])
+            check_rel_pu(tag & " se " & j & " (s)", ms.se[j], r["se"][j], 0.005)
+        end
+        for j = 1 to len(r["ranef_sd"]) do
+            check_rel_pu(tag & " sd " & j & " (s)", ms.ranef_sd[j], r["ranef_sd"][j], 0.005)
+        end
+        if ms.converged and mu.converged then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & ms.converged & " (s), " & mu.converged & " (us)")
+        end
+        # The same model in microseconds.
+        check(tag & " loglik us = s", mu.loglik, ms.loglik, 0.0, 0.000001)
+        check(tag & " intercept us = s", bu[1], bs[1], 0.0, 0.0001 * ms.se[1])
+        check_rel_pu(tag & " se intercept us = s", mu.se[1], ms.se[1], 0.0001)
+        check(tag & " coef x us = s / 1e6", bu[2] * 1000000, bs[2], 0.0, 0.0001 * ms.se[2])
+        check_rel_pu(tag & " se x us = s / 1e6", mu.se[2] * 1000000, ms.se[2], 0.0001)
+        check_rel_pu(tag & " sd 1 us = s", mu.ranef_sd[1], ms.ranef_sd[1], 0.0001)
+        if len(r["ranef_sd"]) > 1 then
+            check_rel_pu(tag & " sd 2 us = s / 1e6", mu.ranef_sd[2] * 1000000, ms.ranef_sd[2], 0.0001)
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

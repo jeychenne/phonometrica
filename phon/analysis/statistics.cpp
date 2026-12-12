@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/distributions/fisher_f.hpp>
@@ -266,7 +267,8 @@ std::tuple<double,double,double> chi2_test(const Array<double> &data)
 	}
 	auto df = (nrow - 1) * (ncol - 1);
 	boost::math::chi_squared dist(df);
-	auto p = 1 - boost::math::cdf(dist, chi2);
+	// Upper tail computed directly: 1 − cdf is 0 below about 1e-16.
+	auto p = boost::math::cdf(boost::math::complement(dist, chi2));
 
 	return { chi2, df, p };
 }
@@ -296,19 +298,21 @@ double t_statistic2(const Array<double> &x, const Array<double> &y, bool pooled)
     return (mu1 - mu2) / std_err;
 }
 
+// Tails computed directly (1 − cdf is 0 below about 1e-16); the two-sided
+// p-value is twice the tail beyond |t| (it was twice cdf(t), which exceeds 1
+// for t > 0).
 static double compute_ttest(double t, double df, Alternative alt)
 {
     boost::math::students_t dist(df);
-    auto prob = cdf(dist, t);
 
     switch (alt)
     {
     	case Alternative::Greater:
-    		return 1 - prob;
+    		return cdf(complement(dist, t));
     	case Alternative::Less:
-    		return prob;
+    		return cdf(dist, t);
     	default:
-    		return 2 * prob;
+    		return std::min(1.0, 2 * cdf(complement(dist, std::abs(t))));
     }
 }
 
@@ -373,6 +377,9 @@ std::tuple<double,double,double,double> f_test(const Array<double> &x, const Arr
 
 	switch (alt)
 	{
+		// P(F' ≥ F) = P(1/F' ≤ 1/F), with 1/F' ~ F(df2, df1): the upper
+		// tail without 1 − cdf. Two-sided: twice the smaller tail (it was
+		// 2 P(F' ≤ F), which exceeds 1 when F is above the median).
 		case Alternative::Greater:
 			p = compute_f_test(1./F, df2, df1);
 			break;
@@ -380,8 +387,7 @@ std::tuple<double,double,double,double> f_test(const Array<double> &x, const Arr
 			p = compute_f_test(F, df1, df2);
 			break;
 		default:
-			p = compute_f_test(F, df1, df2);
-			p += 1 - compute_f_test(1./F, df2, df1);
+			p = std::min(1.0, 2 * std::min(compute_f_test(F, df1, df2), compute_f_test(1./F, df2, df1)));
 			break;
 	}
 

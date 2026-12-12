@@ -212,7 +212,7 @@ static double outlier_test(int n_outliers, intptr_t n, int nsim)
 
 	double pval;
 	if (n_outliers >= expected)
-		pval = (n_outliers > 0) ? (1.0 - boost::math::cdf(binom, n_outliers - 1)) : 1.0;
+		pval = (n_outliers > 0) ? boost::math::cdf(boost::math::complement(binom, n_outliers - 1)) : 1.0;   // P(X ≥ k), upper tail
 	else
 		pval = boost::math::cdf(binom, n_outliers);
 

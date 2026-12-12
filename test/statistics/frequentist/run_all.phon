@@ -117,6 +117,30 @@ import test_response_support
 import test_beta_near_bound
 import test_logit_extreme_eta
 
+# Regression tests of the audit findings A3a-F7 and F8 and of the leftovers
+# of fix batch 4 (Gaussian mixed models with thousands of random effects,
+# a residual SD far below the group SD and responses without residual
+# variation; the stopping rule of the inner iteration of non-Gaussian
+# mixed models in other units; p-values far below 1e-16 for the
+# parametric terms of GAMs), against lme4, lmerTest, the closed form of
+# the one-way model and mgcv. The time of the 4,000-level fit is guarded
+# by ctest (stats_mixed_timing).
+import test_mixed_large
+import test_mixed_timing
+import test_mixed_small_residual
+import test_mixed_pirls_units
+import test_gam_small_p
+
+# Regression test of the audit finding A1-F6 (Student t on the lower bound
+# of nu, a modelling choice, flagged in the fixed and mixed engines; GAMs
+# in test_student_gam_nu_bound), against direct ML and glmmTMB.
+import test_student_nu_lower
+
+# Regression test of the audit findings A1-F11 and A3b-F7 (texts of
+# warnings: an essentially perfect linear fit, a random slope for a
+# predictor constant within its grouping factor, healthy Student-t fits).
+import test_fit_messages
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

@@ -1765,11 +1765,15 @@ Phonometrica's statistical engine supports the following model families:
   meaningful departure from normality.
   The engine fits Student-t models from multiple starting values for :math:`\nu` (covering the
   heavy-tailed-to-near-Gaussian range) and keeps the best converged fit, so users do not need to specify
-  initial values for :math:`\nu` or :math:`\sigma`. :math:`\nu` is constrained to the interval
-  [2, 1000]: the lower bound is a hard mathematical constraint (the Student-t variance
-  :math:`\sigma^2 \nu / (\nu - 2)` is undefined at :math:`\nu \leq 2`), while the upper bound is a
-  numerical convenience, since a Student-t with :math:`\nu` in the hundreds is already
-  indistinguishable from a Gaussian. A :math:`\nu` reported at or very near 1000 is therefore a
+  initial values for :math:`\nu` or :math:`\sigma`. :math:`\nu` is restricted to the interval
+  [2, 1000]. The lower bound is a modelling choice: it keeps the residual variance,
+  :math:`\sigma^2 \nu / (\nu - 2)`, finite. The likelihood itself is defined for every
+  :math:`\nu > 0` (glmmTMB's ``t_family`` allows any :math:`\nu > 0`, brms's ``student`` any
+  :math:`\nu > 1`), so on data with heavier tails than a Student t with 2 degrees of freedom the
+  estimates are the maximum of the likelihood under the restriction, not the unrestricted
+  maximum. The upper bound is a numerical
+  convenience, since a Student-t with :math:`\nu` in the hundreds is already indistinguishable
+  from a Gaussian. A :math:`\nu` reported at or very near 1000 is therefore a
   clamp rather than an estimate, and means the data carry essentially no information about tail
   weight; fitting the same model with the **Continuous** (Gaussian) outcome is the more honest
   choice in that case. Whenever :math:`\nu` ends on either bound, the fitted model says so in its
@@ -1797,9 +1801,15 @@ intercepts) and ``s(group, by=x, bs=re)`` terms (random slopes).
    curvature is that of the log-likelihood at the peak (the *observed* information, as in
    glmmTMB; lme4's ``glmer.nb`` uses the expected one for the negative binomial). For
    Gaussian models, this approximation is exact; for non-Gaussian families it is accurate when
-   groups have many observations, and less so for binary responses with few observations per
-   group, where the variance components (and with them the fixed effects) are somewhat
-   attenuated — a property of the Laplace approximation shared by ``glmer`` and glmmTMB.
+   groups have many observations, and weaker for binary responses with few observations per
+   group and a large variance between groups. In simulations of a logistic model with a random
+   intercept by speaker (true SD 1.5) and a predictor within speakers, the estimated SD was on
+   average about 5.5 % too small with 4 observations per speaker and about 2.5 % with 20. The
+   fixed effects are attenuated with it (pulled towards zero on the logit scale), though less:
+   in the same simulations the slope was about 1 % smaller than with adaptive quadrature, within
+   the noise of the simulation. This is a property of the Laplace approximation, shared by
+   ``glmer`` and glmmTMB; ``glmer`` with ``nAGQ`` > 1 (adaptive quadrature) reduces it for a
+   single random intercept.
 
    Families with an additional dispersion parameter — negative binomial (θ), beta (φ),
    and Student *t* (σ, ν) — are always fitted through this unified engine, even without
@@ -1925,17 +1935,20 @@ the variance estimates downward in small samples. REML estimates the variance co
 from a likelihood that has the fixed effects projected out, removing this bias. The
 practical implications:
 
-- **Fixed-effects estimates** :math:`\hat{\beta}` are the same under ML and REML in balanced
-  designs (in general they differ slightly, through the variance components). The difference
-  lives mostly in the variance components and, through them, the standard errors of the fixed
-  effects.
+- **Fixed-effects estimates** :math:`\hat{\beta}`: under REML they are those of generalized
+  least squares at the REML variance estimates; they equal the ML ones only for balanced data,
+  and usually differ in the third or fourth digit (on the unbalanced speaker × word data of the
+  validation, the coefficient of duration is 452.035 under ML and 452.674 under REML, in lme4
+  and in Phonometrica). The difference lives mostly in the variance components and, through
+  them, the standard errors of the fixed effects.
 - **Standard errors and confidence intervals for fixed effects** are larger under REML,
   reflecting the corrected variance estimates. This matters most when the number of
   random-effects groups (e.g. speakers) is small: with 12 speakers and a predictor that varies
   between them, the ML variance of the speaker means is too small by a factor of about
   12/10. This is why REML is the default, and why the Satterthwaite *t* tests (see `Tests of
   the fixed effects`_) are computed on the REML fit, as lmerTest's are.
-- REML is the **default in lme4** and lmerTest; Phonometrica's REML fits match them
+- REML is the **default in lme4 and nlme** (and in lmerTest, which fits through lme4);
+  glmmTMB's default is ML (``REML = FALSE``). Phonometrica's REML fits match lme4's
   numerically.
 - ML is needed to **compare models with different fixed effects** by likelihood ratio tests,
   AIC or BIC: REML criteria from models with different fixed effects are not on the same
@@ -2020,11 +2033,19 @@ any, with smooth terms         none, ``bs=re``   ``mgcv::gam()``
 
 ``glmmTMB`` is used for the negative binomial, beta and Student-t families even without
 random effects, because Phonometrica fits every family with a dispersion parameter by the
-same method as its mixed models. ``glmmTMB`` is then the like-for-like comparison, whereas
-``MASS::glm.nb`` or ``betareg`` would not be. For negative binomial mixed models it is also
-the like-for-like comparison of the criterion itself: both use the observed curvature of the
-log-likelihood in the Laplace approximation, whereas ``lme4::glmer.nb`` uses the expected one
-(its estimates differ noticeably when there are few observations per group and θ is small). The scripts need ``glmmTMB`` 1.1.8 or later.
+same method as its mixed models. For the estimates and the log-likelihood of these families
+without random effects, ``glmmTMB``, ``MASS::glm.nb`` and ``betareg`` give the same
+maximum-likelihood fit. Their standard errors differ by convention: Phonometrica's are those of
+``glm.nb`` (negative binomial: the expected information given :math:`\theta`) and ``betareg``
+(beta: the joint expected information), and for Student *t* the observed information given
+:math:`\sigma` and :math:`\nu`, while glmmTMB's come from the joint observed information, and
+differ from them by up to about 1 % (more in small samples, see the table under `Models without
+random effects`_). For mixed models of these families, and for binomial and Poisson mixed models,
+glmmTMB is the like-for-like comparison of the standard errors too (both take them from the
+Hessian of the Laplace log-likelihood in all the parameters), and, for negative binomial mixed
+models, of the criterion itself: both use the observed curvature of the log-likelihood in the
+Laplace approximation, whereas ``lme4::glmer.nb`` uses the expected one (its estimates differ
+noticeably when there are few observations per group and θ is small). The scripts need ``glmmTMB`` 1.1.8 or later.
 Mixed models are always fitted with the method Phonometrica used (ML or REML), whatever R's
 default. For a Gaussian mixed model the script also fits the model with ``lmerTest::lmer()``
 (if lmerTest is installed), prints its coefficient table, whose *t* tests use Satterthwaite's
@@ -2108,7 +2129,10 @@ nothing about the conclusions.
 * Mixed models, and the negative binomial, beta and Student-t families, are fitted by
   numerical optimization in both programs, so small differences are normal. Coefficients
   and standard errors should agree to three or four significant digits (the standard errors
-  of non-Gaussian mixed models come from a finite-difference Hessian in both programs).
+  of non-Gaussian mixed models come from a finite-difference Hessian in both programs), except
+  the standard errors of the negative binomial, beta and Student-t families without random
+  effects, which glmmTMB computes from another information matrix (they differ by up to about
+  1 %; see above).
   Log-likelihoods for non-Gaussian mixed models agree to about :math:`10^{-4}`. Random-effect standard
   deviations are the most sensitive quantity.
 * For a GAM, the comparison covers the parametric coefficients and their standard errors,
@@ -2196,8 +2220,9 @@ measurement scale (Hz, bark, semitones, milliseconds, etc.):
 - **Residual SD** (Gaussian family): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
   and beta :math:`\varphi`.
-- **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu`, restricted to
-  the interval [2, 1000] (prior mean 20).
+- **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu` (mean 20),
+  restricted to the interval [2, 1000], within which the posterior of :math:`\nu` is computed (the
+  mean of the prior restricted to the interval is 20.3).
 
 Here :math:`y_{\text{link}}` denotes the response on the link scale (identity for Gaussian/Student,
 logit for binomial/beta, log for Poisson/NB). The priors are broad enough that they have
@@ -2418,11 +2443,50 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    coordinates for the fixed effects are those of the centred and scaled
    columns of the design matrix (the design matrix itself is unchanged).
    Starting values, finite-difference steps and the path of the optimizer
-   are then the same whatever the units of the predictors. The likelihood of
-   a Gaussian mixed model is computed as lme4 computes it (through the
-   Cholesky factor of each covariance matrix rather than its inverse), which
-   keeps it accurate when a covariance matrix is close to singular, as it
-   is at a boundary fit. The parameters are kept in
+   are then the same whatever the units of the predictors.
+
+   The likelihood of a Gaussian mixed model is computed as lme4 computes it:
+   through the Cholesky factor of each covariance matrix rather than its
+   inverse, which keeps it accurate when a covariance matrix is close to
+   singular, as it is at a boundary fit, and with the fixed effects
+   eliminated through the system of the random effects (lme4's
+   :math:`\mathbf{L}`, :math:`\mathbf{R}_{ZX}` and :math:`\mathbf{R}_X`).
+   The cross-products of the data are accumulated once per fit, and the
+   matrix of the random effects, which is sparse (block diagonal for one
+   grouping factor; for crossed factors, only the pairs of levels that share
+   observations are coupled), is factorized sparsely at each evaluation, the
+   grouping factor with the most levels first. For one grouping factor, or
+   for a large factor crossed with a smaller one (words with speakers), the
+   cost of an evaluation grows with the number of random effects, not with
+   its cube: a fit with a random intercept for 10,000 words (50,000
+   observations) takes under a second, and 200,000 observations of 500
+   speakers crossed with 400 items, with a random slope, about 20 seconds.
+   The covariance of the fixed effects comes from the same factorization.
+   What stays expensive is two grouping factors that both have thousands of
+   levels and are crossed at random (every word heard by a different set of
+   listeners): once the larger is eliminated, the levels of the other are
+   all coupled to each other, and the cost of an evaluation grows with the
+   cube of their number. With 5,000 words crossed with 4,500 listeners
+   (40,000 observations) one fit takes about 20 minutes (lme4: about 30),
+   and needs 0.2 GB for the coupled levels; the time is multiplied by about
+   8 each time the smaller factor doubles. Phonometrica chooses between a
+   dense and a sparse factorization of the coupled levels from the
+   predicted cost of each, so that a second factor whose levels stay
+   loosely coupled (each word in one or two phrases) remains fast. Only the residuals are recomputed from the data at each
+   evaluation, as in lme4: computing their sum of squares from the
+   cross-products would lose its digits when the residual variance is small.
+   When the residual standard deviation is extremely small relative to the
+   standard deviations of the random effects (below about :math:`10^{-5}` of
+   them with a few observations per level), the information about the fixed
+   effects is the difference of two nearly equal quantities and loses its
+   digits in double precision (lme4 computes it in the same way): when fewer
+   than four significant digits remain, the fit is reported as not converged
+   and its warning says why. A response that the random effects of one
+   grouping factor reproduce exactly (constant within its levels, or constant)
+   has no residual variance, and the likelihood no maximum: ``fit()`` stops
+   with an error that says so.
+
+   The parameters are kept in
    a wide box (standard deviations between :math:`2 \times 10^{-9}` and
    :math:`3 \times 10^{6}` times their starting value, correlations within
    :math:`\pm (1 - 3 \times 10^{-8})`, and the correlation matrix of a
@@ -2433,13 +2497,38 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    line search.
 
    Both optimizers minimize the same Laplace-approximated marginal negative
-   log-likelihood. Whatever their own stopping rule, the fit is then checked:
+   log-likelihood. Newton stops when the gradient (by finite differences, in
+   the optimizer's coordinates) is below :math:`10^{-8}` (:math:`10^{-7}` in
+   the joint phase of Student-t models), or when the objective has changed
+   by less than :math:`10^{-10}` in each of five iterations; L-BFGS when the
+   gradient is below the same tolerance times the larger of 1 and the norm
+   of the coordinates, or when the objective has decreased by less than
+   :math:`10^{-8}` over three iterations. These changes of the objective
+   are in log-likelihood units, whatever the size of the data, except that
+   they are never asked to be smaller than the rounding level of the
+   log-likelihood, :math:`10^{-12}` times its magnitude. (They used to be
+   relative to the magnitude of the log-likelihood, which grows with the
+   number of observations: with 30,000 observations a fit could stop
+   :math:`3 \times 10^{-5}` below the maximum.) For non-Gaussian models, each
+   evaluation of the objective first finds the conditional modes of the
+   random effects (and, in the first phase, the fixed effects) by penalized
+   iteratively reweighted least squares, with step halving; this inner
+   iteration stops when its Newton step is below :math:`10^{-8}` standard
+   errors in every coefficient (:math:`10^{-10}` for the random effects
+   alone), measured by the Newton decrement, which does not depend on the
+   units of the predictors or of the response, or when that step has
+   stopped shrinking below :math:`10^{-6}` (rounding), and after 100
+   iterations at most. Whatever their own stopping rule, the fit is then checked:
    the optimizer is restarted from its stopping point until a restart gains
-   no more than :math:`10^{-8}(1 + |f|)`; a standard deviation that collapsed far
+   no more than :math:`10^{-7}` in log-likelihood (or the rounding level);
+   a standard deviation that collapsed far
    below its start is restarted from it; near the boundary, the fit is
    polished in Cholesky coordinates, with an escape along directions of
    negative curvature, and boundary estimates are moved onto the boundary
-   when that does not lower the likelihood. The optimizer used for each fit
+   when that does not lower the likelihood. In the validation, the
+   log-likelihoods reached were within about :math:`10^{-7}` of the maximum
+   (lme4, glmmTMB, closed forms), from a few hundred to 200,000
+   observations. The optimizer used for each fit
    is reported in the model summary (**Converged in N iterations (Newton)**
    or **(L-BFGS)**) and is accessible from scripts as ``model.optimizer``.
 

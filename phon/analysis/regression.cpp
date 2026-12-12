@@ -403,9 +403,28 @@ Model lm(const Array<double> &y, const Array<double> &X, const Array<double> &of
 	if (!bad.empty())
 		add_fit_warning(model, "the standard errors of coefficients " + index_list(bad)
 		                       + " could not be computed: the design matrix is numerically singular");
-	else if (!(rv > 0))
-		add_fit_warning(model, "essentially perfect fit: every residual is zero, so the standard errors are 0 and "
-		                       "the tests are not meaningful");
+	else
+	{
+		// R's rule (summary.lm): the residual variance is zero to machine
+		// precision when it is below 1e-30 (mean(f)² + var(f)), f the fitted
+		// values without the offset (audit A1-F11). The fit is kept: its
+		// coefficients are the exact solution, but the standard errors, the
+		// tests and the log-likelihood (of a Gaussian with a variance of
+		// zero) are not meaningful.
+		double fm = 0.0, fv = 0.0;
+		for (intptr_t i = 0; i < n; i++) fm += model.fitted[i] - (offset.empty() ? 0.0 : offset[i]);
+		fm /= (double) n;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double d = model.fitted[i] - (offset.empty() ? 0.0 : offset[i]) - fm;
+			fv += d * d;
+		}
+		fv /= (double) std::max<intptr_t>(n - 1, 1);
+		if (!(static_cast<double>(rv) >= 1e-30 * (fm * fm + fv)))
+			add_fit_warning(model, "essentially perfect fit: the residual variance is zero to machine precision (the "
+			                       "response is an exact linear function of the predictors), so the standard errors, "
+			                       "the tests and the log-likelihood are not meaningful");
+	}
 
 	// R² on the response minus the offset (audit A2-F10), with the centred total
 	// sum of squares whether or not the formula has an intercept (so that y ~ 0 + a
@@ -945,470 +964,6 @@ Model poisson(const Array<double> &y, const Array<double> &X, bool robust, int m
               const Array<double> &offset)
 {
 	return glm(y, X, Family::poisson(), robust, max_iter, offset);
-}
-
-
-// =====================================================================
-// Negative binomial regression (IWLS + alternating θ profile)
-// =====================================================================
-//
-// Algorithm (following MASS::glm.nb):
-//   1. Initialize θ from method-of-moments: Var(y)/mean(y) ≈ 1 + mean(y)/θ
-//   2. Outer loop:
-//      a. Given θ, fit β via IWLS with NB working weights
-//      b. Given μ = exp(Xβ), update θ by Newton on the NB profile log-likelihood
-//   3. Converge when both β and θ stabilise
-//
-// The IWLS uses the correct non-canonical weights for the log link:
-//   w_i = μ_i θ / (θ + μ_i)      (not V(μ) = μ + μ²/θ)
-//   z_i = η_i + (y_i − μ_i) / μ_i
-//
-// Mathematical references:
-//   Lawless (1987). Negative binomial and mixed Poisson regression. Can J Stat 15(3).
-//   Venables & Ripley (2002). Modern Applied Statistics with S. §7.4.
-
-Model negbin(const Array<double> &y, const Array<double> &X, int max_iter, const Array<double> &offset)
-{
-	validate_inputs(y, X);
-
-	intptr_t n = X.nrow();
-	intptr_t p = X.ncol();
-
-	Eigen::Map<Matrix<double>> Xm(const_cast<double*>(X.data()), n, p);
-	Eigen::Map<ColVector<double>> ym(const_cast<double*>(y.data()), n);
-
-	// Map offset (may be empty).
-	bool has_off = !offset.empty();
-	Eigen::Map<const Eigen::VectorXd> off(
-		has_off ? offset.data() : nullptr, has_off ? n : 0);
-
-	// ── Initial θ from method-of-moments ─────────────────────────────
-
-	double ybar = ym.mean();
-	double yvar = (ym.array() - ybar).square().sum() / (n - 1);
-	double theta;
-	if (yvar > ybar) {
-		theta = ybar * ybar / (yvar - ybar);
-	} else {
-		theta = 10.0;
-	}
-	theta = std::clamp(theta, 0.01, 1e6);
-
-	// ── Initial β from Poisson GLM ──────────────────────────────────
-
-	Eigen::VectorXd beta = Eigen::VectorXd::Zero(p);
-	{
-		auto pois = glm(y, X, Family::poisson(), false, 50, offset);
-		for (intptr_t j = 0; j < p; j++) {
-			beta[j] = pois.beta[j];
-		}
-	}
-
-	int outer_iter = 0;
-	bool converged = false;
-
-	for (int iter = 0; iter < max_iter; iter++)
-	{
-		Eigen::VectorXd beta_old = beta;
-		double theta_old = theta;
-
-		// ── (a) IWLS for β given θ ───────────────────────────────────
-
-		for (int iwls = 0; iwls < 50; iwls++)
-		{
-			Eigen::VectorXd eta_xb = Xm * beta;
-			Eigen::VectorXd eta = eta_xb;
-			if (has_off) eta += off;
-			Eigen::VectorXd mu = eta.array().exp().matrix();
-
-			Eigen::VectorXd w(n), z(n);
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double mi = std::max(mu[i], 1e-10);
-				w[i] = mi * theta / (theta + mi);
-				// Working response on the Xβ scale (without offset)
-				z[i] = eta_xb[i] + (ym[i] - mi) / mi;
-			}
-
-			Eigen::MatrixXd XtWX = Xm.transpose() * w.asDiagonal() * Xm;
-			Eigen::VectorXd XtWz = Xm.transpose() * (w.array() * z.array()).matrix();
-
-			Eigen::LDLT<Eigen::MatrixXd> ldlt(XtWX);
-			Eigen::VectorXd beta_new = ldlt.solve(XtWz);
-
-			double max_change = (beta_new - beta).cwiseAbs().maxCoeff();
-			beta = beta_new;
-
-			if (max_change < 1e-8) break;
-		}
-
-		// ── (b) Update θ given β ─────────────────────────────────────
-
-		Eigen::VectorXd eta = Xm * beta;
-		if (has_off) eta += off;
-		Eigen::VectorXd mu = eta.array().exp().matrix();
-
-		for (int newton = 0; newton < 20; newton++)
-		{
-			double score = 0, info = 0;
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double yi = ym[i];
-				double mi = std::max(mu[i], 1e-10);
-				double tpm = theta + mi;
-
-				score += boost::math::digamma(yi + theta) - boost::math::digamma(theta)
-				         + std::log(theta / tpm) + 1.0 - (yi + theta) / tpm;
-
-				info += -boost::math::trigamma(yi + theta) + boost::math::trigamma(theta)
-				        - 1.0 / theta + 2.0 / tpm - (yi + theta) / (tpm * tpm);
-			}
-
-			// Newton step: Δθ = score / info (info = observed Fisher information = -d²ℓ/dθ²)
-			// Working on θ directly with clamping for positivity.
-			if (std::abs(info) < 1e-15) break;
-			double step = score / info;
-			// Clamp step to avoid wild jumps
-			step = std::clamp(step, -theta * 0.5, theta * 2.0);
-			double theta_new = theta + step;
-			theta_new = std::max(theta_new, 0.001);
-			theta = theta_new;
-
-			if (std::abs(step) < 1e-6 * theta) break;
-		}
-
-		outer_iter = iter + 1;
-
-		// ── Convergence check ────────────────────────────────────────
-		double beta_change = (beta - beta_old).cwiseAbs().maxCoeff();
-		double theta_change = std::abs(theta - theta_old);
-
-		if (beta_change < 1e-6 && theta_change < 1e-6 * theta)
-		{
-			converged = true;
-			break;
-		}
-	}
-
-	// ── Build the model ──────────────────────────────────────────────
-
-	auto fam = Family::negbin(theta);
-
-	Model model;
-	model.family = "negbin";
-	model.link = "log";
-	model.theta = theta;
-	store_matrices(model, y, X);
-	if (has_off) model.offset = offset;
-
-	model.beta = Array<double>(p, 0.0);
-	for (intptr_t j = 0; j < p; j++) {
-		model.beta[j] = beta[j];
-	}
-
-	// Fitted values
-	model.compute_fitted(fam.linkinv);
-
-	// Log-likelihood
-	Eigen::Map<ColVector<double>> mu_eig(model.fitted.data(), n);
-	model.loglik = fam.loglik(ym, mu_eig);
-	model.compute_information_criteria();
-
-	// Covariance: (X'WX)⁻¹ with NB working weights
-	{
-		Eigen::VectorXd eta_cov = Xm * beta;
-		if (has_off) eta_cov += off;
-		Eigen::VectorXd mu_vec = eta_cov.array().exp().matrix();
-		Eigen::VectorXd w(n);
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double mi = std::max(mu_vec[i], 1e-10);
-			w[i] = mi * theta / (theta + mi);
-		}
-		Eigen::MatrixXd XtWX = Xm.transpose() * w.asDiagonal() * Xm;
-		Eigen::MatrixXd cov = XtWX.inverse();
-
-		// Store full variance-covariance matrix
-		store_vcov(model, cov);
-
-		model.se = Array<double>(p, 0.0);
-		model.stat = Array<double>(p, 0.0);
-		model.p = Array<double>(p, 0.0);
-
-		for (intptr_t i = 0; i < p; i++)
-		{
-			model.se[i] = std::sqrt(std::max(cov(i, i), 0.0));
-			model.stat[i] = (model.se[i] > 0) ? model.beta[i] / model.se[i] : 0.0;
-			model.p[i] = (model.se[i] > 0) ? two_sided_p(model.stat[i], std::numeric_limits<double>::infinity()) : 1.0;
-		}
-	}
-
-	model.niter = outer_iter;
-	model.converged = converged;
-
-	return model;
-}
-
-
-// =====================================================================
-// Beta regression (IWLS + alternating φ profile)
-// =====================================================================
-//
-// Algorithm (following betareg, Ferrari & Cribari-Neto 2004):
-//   1. Initialize φ from method-of-moments: Var(y) = μ̄(1-μ̄)/(1+φ)
-//   2. Outer loop:
-//      a. Given φ, fit β via IWLS with beta working weights
-//      b. Given μ = logistic(Xβ), update φ by Newton on the profile log-likelihood
-//   3. Converge when both β and φ stabilise
-//
-// The logit link gives the same inverse link / dμ/dη as binomial:
-//   w_i = μ_i(1-μ_i)(1+φ) = φ · μ_i(1-μ_i)
-//   z_i = η_i + (y_i − μ_i) / [μ_i(1 − μ_i)]
-//
-// Mathematical references:
-//   Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling
-//   rates and proportions. J. Applied Statistics, 31(7), 799–815.
-//   Smithson, M. & Verkuilen, J. (2006). A better lemon squeezer? Maximum-
-//   likelihood regression with beta-distributed dependent variables.
-//   Psychological Methods, 11(1), 54–71.
-
-Model beta_regression(const Array<double> &y, const Array<double> &X, int max_iter,
-                      const Array<double> &offset)
-{
-	validate_inputs(y, X);
-
-	intptr_t n = X.nrow();
-	intptr_t p = X.ncol();
-
-	Eigen::Map<Matrix<double>> Xm(const_cast<double*>(X.data()), n, p);
-	Eigen::Map<ColVector<double>> ym(const_cast<double*>(y.data()), n);
-
-	// Map offset (may be empty).
-	bool has_off = !offset.empty();
-	Eigen::Map<const Eigen::VectorXd> off(
-		has_off ? offset.data() : nullptr, has_off ? n : 0);
-
-	// ── Validate response ────────────────────────────────────────────
-	for (intptr_t i = 0; i < n; i++)
-	{
-		if (ym[i] <= 0.0 || ym[i] >= 1.0) {
-			throw error("Beta regression requires response values strictly in (0, 1); "
-			            "found y = % at observation %", ym[i], i + 1);
-		}
-	}
-
-	// ── Initial φ from method-of-moments ─────────────────────────────
-
-	double ybar = ym.mean();
-	double yvar = (ym.array() - ybar).square().sum() / (n - 1);
-	double phi;
-	if (yvar > 0 && yvar < ybar * (1.0 - ybar)) {
-		phi = ybar * (1.0 - ybar) / yvar - 1.0;
-	} else {
-		phi = 10.0;
-	}
-	phi = std::clamp(phi, 0.1, 1e6);
-
-	// ── Initial β from logistic regression ──────────────────────────
-
-	Eigen::VectorXd beta = Eigen::VectorXd::Zero(p);
-	{
-		auto logit_fit = glm(y, X, Family::binomial(), false, 50, offset);
-		for (intptr_t j = 0; j < p; j++) {
-			beta[j] = logit_fit.beta[j];
-		}
-	}
-
-	// ── Outer loop: alternate IWLS for β and Newton for φ ────────────
-
-	int outer_iter = 0;
-	bool converged = false;
-
-	for (int iter = 0; iter < max_iter; iter++)
-	{
-		Eigen::VectorXd beta_old = beta;
-		double phi_old = phi;
-
-		// ── (a) IWLS for β given φ ───────────────────────────────────
-
-		for (int iwls = 0; iwls < 50; iwls++)
-		{
-			Eigen::VectorXd eta_xb = Xm * beta;
-			Eigen::VectorXd eta = eta_xb;
-			if (has_off) eta += off;
-			Eigen::VectorXd mu = (1.0 / (1.0 + (-eta.array()).exp())).matrix();
-
-			Eigen::VectorXd w(n), z(n);
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-				double mu1m = mi * (1.0 - mi);
-				w[i] = mu1m * (1.0 + phi);
-				// Working response on the Xβ scale (without offset)
-				z[i] = eta_xb[i] + (ym[i] - mi) / mu1m;
-			}
-
-			Eigen::MatrixXd XtWX = Xm.transpose() * w.asDiagonal() * Xm;
-			Eigen::VectorXd XtWz = Xm.transpose() * (w.array() * z.array()).matrix();
-
-			Eigen::LDLT<Eigen::MatrixXd> ldlt(XtWX);
-			Eigen::VectorXd beta_new = ldlt.solve(XtWz);
-
-			double max_change = (beta_new - beta).cwiseAbs().maxCoeff();
-			beta = beta_new;
-
-			if (max_change < 1e-8) break;
-		}
-
-		// ── (b) Update φ given β ─────────────────────────────────────
-
-		Eigen::VectorXd eta = Xm * beta;
-		if (has_off) eta += off;
-		Eigen::VectorXd mu = (1.0 / (1.0 + (-eta.array()).exp())).matrix();
-
-		for (int newton = 0; newton < 30; newton++)
-		{
-			double score = 0, info = 0;
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-				double yi = std::clamp(ym[i], 1e-10, 1.0 - 1e-10);
-				double a = mi * phi;           // shape1
-				double b = (1.0 - mi) * phi;   // shape2
-
-				score += boost::math::digamma(phi) - mi * boost::math::digamma(a)
-				         - (1.0 - mi) * boost::math::digamma(b)
-				         + mi * std::log(yi) + (1.0 - mi) * std::log(1.0 - yi);
-
-				info += -boost::math::trigamma(phi) + mi * mi * boost::math::trigamma(a)
-				        + (1.0 - mi) * (1.0 - mi) * boost::math::trigamma(b);
-			}
-
-			// Newton step: Δφ = score / info  (info = −d²ℓ/dφ²)
-			if (std::abs(info) < 1e-15) break;
-			double step = score / info;
-			step = std::clamp(step, -phi * 0.5, phi * 2.0);
-			double phi_new = phi + step;
-			phi_new = std::max(phi_new, 0.01);
-			phi = phi_new;
-
-			if (std::abs(step) < 1e-6 * phi) break;
-		}
-
-		outer_iter = iter + 1;
-
-		// ── Convergence check ────────────────────────────────────────
-		double beta_change = (beta - beta_old).cwiseAbs().maxCoeff();
-		double phi_change = std::abs(phi - phi_old);
-
-		if (beta_change < 1e-6 && phi_change < 1e-6 * phi)
-		{
-			converged = true;
-			break;
-		}
-	}
-
-	// ── Build the model ──────────────────────────────────────────────
-
-	auto fam = Family::beta(phi);
-
-	Model model;
-	model.family = "beta";
-	model.link = "logit";
-	model.phi = phi;
-	store_matrices(model, y, X);
-	if (has_off) model.offset = offset;
-
-	model.beta = Array<double>(p, 0.0);
-	for (intptr_t j = 0; j < p; j++) {
-		model.beta[j] = beta[j];
-	}
-
-	// Fitted values
-	model.compute_fitted(fam.linkinv);
-
-	// Log-likelihood
-	Eigen::Map<ColVector<double>> mu_eig(model.fitted.data(), n);
-	model.loglik = fam.loglik(ym, mu_eig);
-	model.compute_information_criteria();
-
-	// ── Covariance from expected Fisher information, profiled over φ ──────
-	//
-	// Under the Ferrari–Cribari parameterisation with the logit link, the
-	// expected information blocks are (Ferrari & Cribari-Neto 2004, eqs. 5–7):
-	//
-	//   K_ββ   = φ² · X' · diag(w_i) · X
-	//            w_i = [μ_i(1-μ_i)]² · [ψ'(μ_i φ) + ψ'((1-μ_i) φ)]
-	//
-	//   K_βφ_j = Σ_i X_{ij} · μ_i(1-μ_i) · φ ·
-	//            [μ_i ψ'(μ_i φ) − (1-μ_i) ψ'((1-μ_i) φ)]
-	//
-	//   K_φφ   = Σ_i [μ_i² ψ'(μ_i φ) + (1-μ_i)² ψ'((1-μ_i) φ) − ψ'(φ)]
-	//
-	// Profiled variance of β̂ (accounting for φ uncertainty at the MLE):
-	//
-	//   Cov(β̂) = [K_ββ − K_βφ K_φφ⁻¹ K_βφ']⁻¹
-	//
-	// The IRLS working weight μ(1-μ)(1+φ) used during estimation is the
-	// quasi-likelihood weight; it equals K_ββ only in the φ → ∞ limit and
-	// under-estimates the ML Fisher information elsewhere — notably when μ
-	// is far from 0.5, where the trigamma factor dominates.
-	//
-	// Matches glmmTMB's vcov (which computes the observed information by AD
-	// of the exact beta log-likelihood).
-	{
-		Eigen::VectorXd eta_cov = Xm * beta;
-		if (has_off) eta_cov += off;
-		Eigen::VectorXd mu_vec = (1.0 / (1.0 + (-eta_cov).array().exp())).matrix();
-
-		Eigen::VectorXd w_bb(n);     // diagonal for K_ββ (without φ² factor)
-		Eigen::VectorXd c_bphi(n);   // column for K_βφ = X' · c_bphi
-		double K_ff = 0.0;            // scalar K_φφ
-		double tri_phi = boost::math::trigamma(phi);
-
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double mi = std::clamp(mu_vec[i], 1e-10, 1.0 - 1e-10);
-			double mu1m = mi * (1.0 - mi);
-			double a = mi * phi;
-			double b = (1.0 - mi) * phi;
-			double tri_a = boost::math::trigamma(a);
-			double tri_b = boost::math::trigamma(b);
-
-			w_bb[i]   = mu1m * mu1m * (tri_a + tri_b);
-			c_bphi[i] = mu1m * phi * (mi * tri_a - (1.0 - mi) * tri_b);
-			K_ff     += mi * mi * tri_a + (1.0 - mi) * (1.0 - mi) * tri_b - tri_phi;
-		}
-
-		Eigen::MatrixXd K_bb = phi * phi * (Xm.transpose() * w_bb.asDiagonal() * Xm);
-		Eigen::VectorXd K_bf = Xm.transpose() * c_bphi;
-
-		// Profile out φ: I_β = K_ββ − K_βφ K_φφ⁻¹ K_φβ
-		Eigen::MatrixXd I_profile = K_bb;
-		if (K_ff > 1e-15) {
-			I_profile.noalias() -= (K_bf * K_bf.transpose()) / K_ff;
-		}
-
-		Eigen::MatrixXd cov = I_profile.inverse();
-
-		store_vcov(model, cov);
-
-		model.se = Array<double>(p, 0.0);
-		model.stat = Array<double>(p, 0.0);
-		model.p = Array<double>(p, 0.0);
-
-		for (intptr_t i = 0; i < p; i++)
-		{
-			model.se[i] = std::sqrt(std::max(cov(i, i), 0.0));
-			model.stat[i] = (model.se[i] > 0) ? model.beta[i] / model.se[i] : 0.0;
-			model.p[i] = (model.se[i] > 0) ? two_sided_p(model.stat[i], std::numeric_limits<double>::infinity()) : 1.0;
-		}
-	}
-
-	model.niter = outer_iter;
-	model.converged = converged;
-
-	return model;
 }
 
 
@@ -4807,8 +4362,8 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		model.se[j] = std::sqrt(std::max(Vb(j, j), 0.0));
 	}
 
-	// z-statistics and p-values for parametric terms
-	boost::math::chi_squared chisq_dist(1);
+	// z-statistics and p-values for parametric terms (Wald z, two-sided,
+	// from the upper tail: 1 − cdf of the χ²₁ was 0 below about 1e-16).
 	// Model::coef_df: +∞ (Wald z) for the parametric terms, none for the
 	// basis coefficients of the smooths.
 	model.coef_df = Array<double>(p, std::numeric_limits<double>::quiet_NaN());
@@ -4818,8 +4373,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		if (model.se[j] > 0)
 		{
 			model.stat[j] = model.beta[j] / model.se[j];
-			double wald = model.stat[j] * model.stat[j];
-			model.p[j] = 1.0 - boost::math::cdf(chisq_dist, wald);
+			model.p[j] = two_sided_p(model.stat[j], std::numeric_limits<double>::infinity());
 		}
 	}
 

@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/family.hpp>
+#include <phon/analysis/student_bounds.hpp>
 
 namespace phonometrica::stats {
 
@@ -100,7 +101,7 @@ inline double pointwise_loglik_student(double y, double mu, double sigma, double
 	double r = y - mu;
 	double log_const = std::lgamma(0.5 * (nu + 1.0)) - std::lgamma(0.5 * nu)
 	                   - 0.5 * std::log(nu * M_PI * sigma * sigma);
-	return log_const - 0.5 * (nu + 1.0) * std::log(1.0 + r * r / (nu * sigma * sigma));
+	return log_const - 0.5 * (nu + 1.0) * std::log1p(r * r / (nu * sigma * sigma));
 }
 
 
@@ -119,7 +120,7 @@ inline double pointwise_loglik(double y, double mu, const Model &m)
 	if (m.family == "beta")
 		return pointwise_loglik_beta(y, mu, std::max(m.phi, 1e-10));
 	if (m.family == "student")
-		return pointwise_loglik_student(y, mu, std::max(m.sigma, 1e-10), std::max(m.nu, 1.01));
+		return pointwise_loglik_student(y, mu, std::max(m.sigma, 1e-10), std::max(m.nu, NU_MIN));
 	return 0.0;
 }
 
@@ -139,7 +140,7 @@ inline double pointwise_loglik(double y, double mu, const String &family,
 	if (family == "beta")
 		return pointwise_loglik_beta(y, mu, std::max(disp[0], 1e-10));
 	if (family == "student")
-		return pointwise_loglik_student(y, mu, std::max(disp[0], 1e-10), std::max(disp[1], 1.01));
+		return pointwise_loglik_student(y, mu, std::max(disp[0], 1e-10), std::max(disp[1], NU_MIN));
 	return 0.0;
 }
 

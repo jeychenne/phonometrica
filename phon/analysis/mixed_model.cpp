@@ -17,15 +17,17 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
- * The outer optimization over variance parameters dispatches between Newton's method (for trivial                     *
- * random-intercept-only models with outer dimension ≤ 3) and L-BFGS (for anything else, including                     *
- * random-slope models and non-Gaussian Phase 2).  Newton uses a finite-difference Hessian with                        *
- * Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking line search.                        *
- * For Gaussian LMMs, β is profiled out and the objective is evaluated by a single Henderson solve.                    *
- * For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2 then re-optimizes (β, θ)                      *
- * jointly with u profiled out, matching the strategy used by lme4 / glmmTMB.  The random-effects                      *
- * covariance D_g is parameterized via its lower Cholesky factor (log-Cholesky diagonal,                               *
- * unconstrained off-diagonal).                                                                                        *
+ * The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one        *
+ * random intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with     *
+ * finite-difference derivatives, inside checked_optimize (restarts, boundary rules).  Newton uses a                   *
+ * finite-difference Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking.     *
+ * For Gaussian LMMs, β is profiled out and the objective is evaluated in lme4's form (u = Λv) by one sparse solve     *
+ * (GaussianSystem: cross-products accumulated once per fit, the random-effects block factorised sparsely, β           *
+ * eliminated through its Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2    *
+ * then re-optimizes (β, θ) jointly with u profiled out, matching the strategy used by lme4 / glmmTMB.  The            *
+ * random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the            *
+ * correlation matrix R, the stick-breaking transform of Stan (z = tanh ω) of its Cholesky factor (see the (τ, ω)      *
+ * section below); the optimiser works on these coordinates translated and rescaled (OuterFrame).                      *
  *                                                                                                                     *
  * Mathematical references:                                                                                            *
  *   Breslow & Clayton (1993). Approximate inference in generalized linear mixed models.                               *
@@ -48,6 +50,10 @@
 #include <cstdio>
 #include <algorithm>
 #include <optional>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <unordered_map>
 #include <random>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
@@ -826,8 +832,9 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 // NU_MIN, NU_MAX) before calling student_nu_prior_log_density, matching
 // the existing family-evaluation clamp pattern. Two reasons:
 //
-//   (1) The Student-t family itself is only well-posed for ν ≥ 2 (finite
-//       second moment, well-defined IRLS weights). NU_MIN enforces that.
+//   (1) The model restricts ν to [NU_MIN, NU_MAX] = [2, 1000], so that the
+//       residual variance is finite (a modelling choice: the density and the
+//       IRLS weights are defined for every ν > 0; student_bounds.hpp).
 //
 //   (2) When the user picks UniformPrior{NU_MIN, NU_MAX} for student_nu,
 //       the prior returns a -1e30 hard barrier outside support. Grid
@@ -979,7 +986,10 @@ static Eigen::SparseMatrix<double> build_full_H_sparse(
 //   H = [ X'WX        X'WZ           ]   (top-left p × p block dense)
 //       [ Z'WX    Z'WZ + D⁻¹         ]   (bottom-right J × J block sparse)
 // as a (p+J) × (p+J) sparse matrix.  Used by solve_pirls (Phase 1 main
-// optimizer for non-Gaussian GLMMs) and solve_gaussian_henderson.
+// optimizer for non-Gaussian GLMMs). The Gaussian objective does not build
+// it: it uses GaussianSystem (the system in lme4's form, with the
+// cross-products accumulated once per fit); solve_gaussian_henderson, which
+// the Bayesian grid integration still calls, builds a dense matrix.
 //
 // For the schwa benchmark (p≈6, J=1256), the dense build was the dominant
 // cost of every PIRLS iteration (~250 ms × tens of inner iterations × tens
@@ -1358,6 +1368,13 @@ static double student_full_log_det_H_hybrid(
 // generalized Z design matrix.  Supports random slopes via the
 // Cholesky-parameterized D_g for each grouping factor.
 //
+// Used only by the Bayesian grid integration (inla_grid_integrate_gaussian
+// and its diagnostics): it builds and factorises a dense (p + J) × (p + J)
+// matrix at every call, and forms D⁻¹. The objective, the final solve, the
+// covariance, the Satterthwaite derivatives and evaluate() of Gaussian mixed
+// models use GaussianSystem (lme4's form, sparse) instead (audit A3a-F3,
+// A3a-F8).
+//
 // The Henderson system for Gaussian is linear, so no PIRLS iteration
 // is needed — a single solve gives the exact (β̂, û) for given θ.
 
@@ -1624,32 +1641,862 @@ static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
 	return A;
 }
 
-// Gaussian joint mode and Laplace NLL (exact for the Gaussian model), in
+// =====================================================================
+// Gaussian mixed model: the system in lme4's form, sparse
+// =====================================================================
+//
+// The Gaussian joint mode and NLL (exact for this model) are computed in
 // the parameterisation of lme4: u = Λ v per level, Λ the lower Cholesky
 // factor of D_g. The system is
 //
 //     [ X'X/σ²     X'ZΛ/σ²          ] [β]   [ X'y/σ²  ]
 //     [ Λ'Z'X/σ²   Λ'Z'ZΛ/σ² + I    ] [v] = [ Λ'Z'y/σ² ]
 //
-// and the NLL is the same function as solve_gaussian_henderson's, but its
-// terms are combined before they are computed: ½ log|D| + ½ log|Z'Z/σ² + D⁻¹|
-// = ½ log|Λ'Z'ZΛ/σ² + I| and u'D⁻¹u = v'v. (Audit A3a-F3.) In the form of
-// solve_gaussian_henderson, D⁻¹ is formed, and near a singular D the two
-// log-determinants are huge and of opposite sign: their sum lost all
-// accuracy (0.59 log-likelihood units at a 3 × 3 covariance of
-// determinant 3e-15, in the optimiser's favour), so that the boundary,
-// where the maximum lies in a singular fit, could not be approached. Here
-// the matrix is well conditioned whatever D. With priors (Bayesian mode
-// finding) the fixed-effect prior enters as in solve_gaussian_henderson.
-// `vcov_beta`, if given, receives the β block of the inverse system, which
-// is Var(β̂ | θ) (the same block as with u, since only the u block of the
-// system is transformed).
+// and the NLL is
 //
-// Without priors, the system is also solved for β̃ = A⁻¹β on the centred
-// and scaled columns of X, X A (centred_beta_map), and carried back: β =
-// A β̃, Var(β̂) = A Var(β̃) Aᵀ, log|X'V⁻¹X| = log|Aᵀ X'V⁻¹X A| − 2 log|det A|.
-// This is exact, and keeps the REML term accurate when a predictor's zero
-// is far from its data (x = 1000 + Days / 100: 1.6e-5 off otherwise).
+//     ‖y − Xβ̂ − ZΛv̂‖²/(2σ²) + (n/2) log 2πσ² + ½ v̂'v̂ + ½ log|Λ'Z'ZΛ/σ² + I|,
+//
+// to which REML adds ½ log|X'V⁻¹X| − (p/2) log 2π. In this form the terms
+// ½ log|D| + ½ log|Z'Z/σ² + D⁻¹| and u'D⁻¹u of the Henderson form are
+// combined before they are computed (audit A3a-F3): D⁻¹ is never formed, and
+// the matrix is well conditioned whatever D, including at the boundary.
+// With priors (Bayesian mode finding) the fixed-effect prior is added to the
+// β block and its right-hand side, as in solve_gaussian_henderson.
+//
+// How it is computed (audit A3a-F8). Everything that does not depend on the
+// parameters, X'X, Z'X, Z'Z, X'y and Z'y (with the offset subtracted from y
+// and X replaced by X A, below), is accumulated once per fit, when the
+// GaussianSystem is built. Z'Z is stored by blocks: one q × q block per level
+// of each grouping factor, and one block per pair of levels of two grouping
+// factors that share observations. At each evaluation:
+//
+//   1. the v block K = Λ'Z'ZΛ/σ² + I is formed block by block from Z'Z and
+//      factorised, K = P' L L' P (P a permutation);
+//   2. RZX = L⁻¹ P Λ'Z'X/σ² and r = L⁻¹ P Λ'Z'y/σ² (lme4's RZX);
+//   3. β is eliminated through the Schur complement of K, the p × p matrix
+//      S = X'X/σ² − RZX'RZX = X'V⁻¹X (lme4's RX'RX), and β̃ = S⁻¹ (X'y/σ² −
+//      RZX'r); then v = P' L'⁻¹ (r − RZX β̃);
+//   4. log|K| and log|S| come from the two factors; Var(β̂ | θ) = S⁻¹ (the β
+//      block of the inverse of the whole system is the inverse of the Schur
+//      complement of its v block): no inverse of a matrix of size J is formed;
+//   5. the residuals y − Xβ̂ − ZΛv̂ are formed from the data (one pass over the
+//      observations, O(n (p + Σ q_g)), the only per-observation work). The
+//      residual sum of squares could be computed from the cross-products,
+//      y'y − 2 b'rhs + b'Hb, but that is a difference of numbers of the size
+//      of y'y, which loses all its digits when the residual variance is small
+//      relative to the variance of y (audit A3a-F7); lme4 also computes it
+//      from the residuals.
+//
+// The factorisation of K. K is sparse: for one grouping factor it is block
+// diagonal, and two crossed factors couple only the pairs of levels that
+// share observations. Its pattern does not change between evaluations, so
+// the structure is analysed once, when the GaussianSystem is built. The
+// grouping factor with the most random effects, g*, is eliminated first: its
+// blocks are diagonal, and are factorised level by level. What remains, the
+// random effects of the other grouping factors (J_R of them, usually the
+// speakers when g* is the words), is coupled through g*: its Schur
+// complement E − F F' (F = B L*'⁻¹, B the coupling blocks) is dense in
+// general, and is formed and factorised as a dense matrix, with BLAS-3
+// products when F is dense enough. This is the order a fill-reducing
+// ordering would choose (minimum degree eliminates the level of the
+// grouping factor with the most levels first), with dense arithmetic where
+// the fill is dense. When the coupling of the other factors stays sparse
+// after g* is eliminated, or when the dense remainder would be too large
+// for memory, K is instead factorised by a sparse LDL' (Eigen's
+// SimplicialLDLT) with an approximate minimum degree ordering, its symbolic
+// analysis also done once per fit; the choice is made from the predicted
+// cost of each (see the constructor). Both give the same numbers to
+// rounding (the environment variable PHON_GAUSSIAN_FACTOR=sparse or =block
+// forces one of them, for testing).
+//
+// Without priors, the system is solved for β̃ = A⁻¹β on the centred and
+// scaled columns of X, X A (centred_beta_map), and carried back: β = A β̃,
+// Var(β̂) = A S⁻¹ Aᵀ, log|X'V⁻¹X| = log|S| − 2 log|det A|. This is exact, and
+// keeps the REML term accurate when a predictor's zero is far from its data.
+//
+// Accuracy. S is the difference of two matrices that are nearly equal when
+// the residual variance is small relative to the random-effects variances:
+// X'X/σ² and RZX'RZX are then both about (variance of the random effects /
+// σ²) times larger than S, and S keeps about −log10(ε κ) correct digits, κ
+// the largest ratio of a diagonal entry of X'X/σ² to the same entry of S
+// (lme4 computes RX in the same way, with the same loss). `cancellation`,
+// if given, receives ε κ, the relative accuracy of S, so that the fit can say
+// when its fixed effects cannot be computed accurately; and an S that is not
+// positive definite (all digits lost) is an invalid point.
+
+// The choice of factorisation (see GaussianSystem's constructor): below
+// GAUSS_DENSE_REMAINDER_SMALL effects the dense remainder is always cheap;
+// above, the sparse LDL' is taken when its symbolic analysis predicts at
+// least GAUSS_DENSE_SPEEDUP times fewer operations, or when the dense
+// remainder would need more than GAUSS_DENSE_REMAINDER_BYTES.
+static constexpr intptr_t GAUSS_DENSE_REMAINDER_SMALL = 1000;
+static constexpr double GAUSS_DENSE_SPEEDUP = 5.0;
+static constexpr double GAUSS_DENSE_REMAINDER_BYTES = 2e9;
+
+// In-place lower Cholesky factor of a small SPD block (column-major q × q;
+// the lower part is read and overwritten). False if it is not PD.
+static bool small_cholesky(double *a, intptr_t q)
+{
+	for (intptr_t j = 0; j < q; j++)
+	{
+		double d = a[j + j * q];
+		for (intptr_t k = 0; k < j; k++) d -= a[j + k * q] * a[j + k * q];
+		if (!(d > 0.0 && std::isfinite(d))) return false;
+		d = std::sqrt(d);
+		a[j + j * q] = d;
+		for (intptr_t i = j + 1; i < q; i++)
+		{
+			double s = a[i + j * q];
+			for (intptr_t k = 0; k < j; k++) s -= a[i + k * q] * a[j + k * q];
+			a[i + j * q] = s / d;
+		}
+	}
+	return true;
+}
+
+// x ← L⁻¹ x, for a small lower factor l (column-major q × q) and a vector x
+// of stride inc.
+static void small_lsolve(const double *l, intptr_t q, double *x, intptr_t inc)
+{
+	for (intptr_t i = 0; i < q; i++)
+	{
+		double s = x[i * inc];
+		for (intptr_t k = 0; k < i; k++) s -= l[i + k * q] * x[k * inc];
+		x[i * inc] = s / l[i + i * q];
+	}
+}
+
+// x ← L'⁻¹ x.
+static void small_ltsolve(const double *l, intptr_t q, double *x, intptr_t inc)
+{
+	for (intptr_t i = q - 1; i >= 0; i--)
+	{
+		double s = x[i * inc];
+		for (intptr_t k = i + 1; k < q; k++) s -= l[k + i * q] * x[k * inc];
+		x[i * inc] = s / l[i + i * q];
+	}
+}
+
+// out = s · La' B Lb (qa × qb, column-major with leading dimension ld_out),
+// for lower triangular La (qa × qa), Lb (qb × qb) and B (qa × qb, column-major).
+// tmp: qa × qb scratch.
+static void lambda_sandwich(const double *La, intptr_t qa, const double *B, const double *Lb, intptr_t qb,
+                            double s, double *out, intptr_t ld_out, double *tmp)
+{
+	for (intptr_t c = 0; c < qb; c++)
+		for (intptr_t r = 0; r < qa; r++)
+		{
+			double acc = 0.0;
+			for (intptr_t k = c; k < qb; k++) acc += B[r + k * qa] * Lb[k + c * qb];
+			tmp[r + c * qa] = acc;
+		}
+	for (intptr_t c = 0; c < qb; c++)
+		for (intptr_t r = 0; r < qa; r++)
+		{
+			double acc = 0.0;
+			for (intptr_t k = r; k < qa; k++) acc += La[k + r * qa] * tmp[k + c * qa];
+			out[r + c * ld_out] = s * acc;
+		}
+}
+
+class GaussianSystem
+{
+public:
+	GaussianSystem(const Eigen::Map<Matrix<double>> &Xm, const Eigen::Map<ColVector<double>> &ym,
+	               const GroupLayout &layout, intptr_t n_obs, intptr_t n_fixed, const Eigen::VectorXd *off,
+	               bool scale_beta);
+
+	// The mode, the NLL and, if asked for, Var(β̂ | θ) and the relative
+	// accuracy of S (see above) at Λ (one lower factor per group) and σ².
+	ProfiledResult solve(const std::vector<Eigen::MatrixXd> &L, double sigma2,
+	                     const PriorSpec *priors = nullptr, const Array<String> *coef_names = nullptr,
+	                     bool use_reml = false, Eigen::MatrixXd *vcov_beta = nullptr,
+	                     double *cancellation = nullptr);
+
+private:
+	// The blocks of Z'Z between the levels of two grouping factors g1 < g2
+	// that share observations: for pair k, levels j1[k] and j2[k], and the
+	// q2 × q1 block Σ z^(g2) z^(g1)' at B[k q1 q2].
+	struct CrossSet
+	{
+		intptr_t g1, g2;
+		std::vector<intptr_t> j1, j2;
+		std::vector<double> B;
+	};
+	// A block of F: a level of the other grouping factor g (R-local rows r0
+	// to r0 + qg) coupled to a level of g*, through pair `pair` of `set`.
+	struct Link
+	{
+		intptr_t r0, qg, g, set, pair;
+		bool gs_first;   // g* is the set's g1 (B is qg × q*), else its g2 (B is q* × qg)
+	};
+
+	const Eigen::Map<Matrix<double>> &Xm;
+	GroupLayout lay;
+	const Eigen::VectorXd *off_ptr;
+	intptr_t n, p, G, J, qmax = 1;
+	Eigen::VectorXd y_work;            // y − offset
+	Eigen::MatrixXd A;                 // β = A β̃
+	double log_det_A = 0.0;
+	Eigen::MatrixXd XtX;               // (X A)'(X A)
+	Eigen::VectorXd Xty;               // (X A)' y_work
+	Eigen::MatrixXd ZtXy;              // J × (p + 1): Z'[X A, y_work]
+	std::vector<std::vector<double>> diagB;   // per group: J_g blocks q × q of Z'Z
+	std::vector<CrossSet> cross;
+	std::vector<intptr_t> pos;         // natural index of v → its row in the factor's order
+
+	bool block = true;
+	// Block elimination of g* (see above).
+	intptr_t gs = 0, nls = 0, qs = 1, Js = 0, JR = 0;
+	std::vector<intptr_t> roff;        // R-local offset of each group (unused for g*)
+	std::vector<std::vector<Link>> links;     // per level of g*, by increasing r0
+	std::vector<intptr_t> frow;        // per level of g*: first row of its F block (nls + 1 entries)
+	std::vector<intptr_t> frow_r;      // R-local row of every row of F
+	std::vector<double> ld;            // factors of the blocks of g* (nls × qs²)
+	std::vector<double> fval;          // the F blocks: level j at frow[j] qs, (rows × qs), column-major
+	bool dense_F = false;
+	Eigen::MatrixXd Fd;                // F as a dense J_R × J* matrix (dense_F)
+	Eigen::MatrixXd SR;                // E − F F', overwritten by its lower factor
+	// Sparse LDL' of the whole of K.
+	Eigen::SparseMatrix<double> Hs;
+	std::vector<std::vector<intptr_t>> diag_at;   // per group: J_g × q² positions in Hs (−1 above the diagonal)
+	std::vector<std::vector<intptr_t>> cross_at;  // per cross set: the position of every value of B
+	std::unique_ptr<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>> sldlt;
+	Eigen::VectorXd d_isqrt;
+
+	void setup_block();
+	void setup_sparse();
+	bool factor(const std::vector<Eigen::MatrixXd> &L, double inv_s2, double &log_det);
+	void forward(Eigen::MatrixXd &M) const;    // M ← L⁻¹ M  (M in the factor's order)
+	void backward(Eigen::MatrixXd &M) const;   // M ← L'⁻¹ M
+};
+
+GaussianSystem::GaussianSystem(const Eigen::Map<Matrix<double>> &Xm_, const Eigen::Map<ColVector<double>> &ym,
+                               const GroupLayout &layout, intptr_t n_obs, intptr_t n_fixed,
+                               const Eigen::VectorXd *off, bool scale_beta)
+	: Xm(Xm_), lay(layout), off_ptr(off), n(n_obs), p(n_fixed), G(layout.G), J(layout.J_total)
+{
+	y_work = ym;
+	if (off_ptr) y_work -= *off_ptr;
+	A = scale_beta ? centred_beta_map(Xm) : Eigen::MatrixXd::Identity(p, p);
+	for (intptr_t j = 0; j < p; j++) log_det_A += std::log(std::abs(A(j, j)));   // A is triangular
+	const Eigen::MatrixXd Xt = Xm * A;
+	XtX = Xt.transpose() * Xt;
+	Xty = Xt.transpose() * y_work;
+	for (intptr_t g = 0; g < G; g++) qmax = std::max(qmax, lay.q[g]);
+
+	ZtXy = Eigen::MatrixXd::Zero(J, p + 1);
+	diagB.resize(G);
+	for (intptr_t g = 0; g < G; g++) diagB[g].assign((size_t) (lay.J[g] * lay.q[g] * lay.q[g]), 0.0);
+	std::vector<std::unordered_map<int64_t, intptr_t>> pair_index;
+	for (intptr_t g1 = 0; g1 < G; g1++)
+		for (intptr_t g2 = g1 + 1; g2 < G; g2++)
+		{
+			CrossSet cs;
+			cs.g1 = g1;
+			cs.g2 = g2;
+			cross.push_back(std::move(cs));
+			pair_index.emplace_back();
+			pair_index.back().reserve((size_t) std::min<intptr_t>(n, lay.J[g1] * lay.J[g2]));
+		}
+
+	std::vector<intptr_t> lvl(G);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			lvl[g] = (*lay.group_indices[g])[i];
+			const intptr_t base = lay.offset[g] + lvl[g] * q;
+			const double *z = lay.Z_data[g] + i * q;
+			for (intptr_t t = 0; t < q; t++)
+			{
+				for (intptr_t c = 0; c < p; c++) ZtXy(base + t, c) += z[t] * Xt(i, c);
+				ZtXy(base + t, p) += z[t] * y_work[i];
+			}
+			double *b = diagB[g].data() + lvl[g] * q * q;
+			for (intptr_t c = 0; c < q; c++)
+				for (intptr_t r = 0; r < q; r++) b[r + c * q] += z[r] * z[c];
+		}
+		intptr_t s = 0;
+		for (intptr_t g1 = 0; g1 < G; g1++)
+			for (intptr_t g2 = g1 + 1; g2 < G; g2++, s++)
+			{
+				CrossSet &cs = cross[s];
+				const intptr_t q1 = lay.q[g1], q2 = lay.q[g2];
+				const int64_t key = (int64_t) lvl[g1] * (int64_t) lay.J[g2] + (int64_t) lvl[g2];
+				auto it = pair_index[s].find(key);
+				intptr_t k;
+				if (it == pair_index[s].end())
+				{
+					k = (intptr_t) cs.j1.size();
+					pair_index[s].emplace(key, k);
+					cs.j1.push_back(lvl[g1]);
+					cs.j2.push_back(lvl[g2]);
+					cs.B.resize(cs.B.size() + (size_t) (q1 * q2), 0.0);
+				}
+				else
+				{
+					k = it->second;
+				}
+				const double *z1 = lay.Z_data[g1] + i * q1, *z2 = lay.Z_data[g2] + i * q2;
+				double *b = cs.B.data() + k * q1 * q2;
+				for (intptr_t c = 0; c < q1; c++)
+					for (intptr_t r = 0; r < q2; r++) b[r + c * q2] += z2[r] * z1[c];
+			}
+	}
+
+	// g*: the grouping factor with the most random effects.
+	for (intptr_t g = 1; g < G; g++)
+		if (lay.J[g] * lay.q[g] > lay.J[gs] * lay.q[gs]) gs = g;
+	if (G > 0)
+	{
+		nls = lay.J[gs];
+		qs = lay.q[gs];
+		Js = nls * qs;
+	}
+	JR = J - Js;
+
+	// Which factorisation (see above). The dense remainder costs about
+	// J_R³/3 operations per evaluation plus the updates by the blocks of F,
+	// and J_R² doubles of memory; the sparse LDL' costs Σ c_j² operations,
+	// c_j the number of entries of column j of its factor, which the
+	// symbolic analysis gives before anything is computed. Dense arithmetic
+	// runs several times faster than the simplicial factorisation (16 against
+	// 2.4 Gflop/s on 5,000 words crossed at random with 4,500 listeners, whose
+	// sparse factor fills in to 8.7 million entries, almost the dense
+	// triangle: 1.9 s against 12.8 s per evaluation), so the sparse path is
+	// taken only when it needs at least GAUSS_DENSE_SPEEDUP times fewer
+	// operations (a remainder whose coupling stays sparse after g* is
+	// eliminated), or when the dense remainder would exceed
+	// GAUSS_DENSE_REMAINDER_BYTES of memory.
+	static const std::string forced = [] {
+		const char *e = std::getenv("PHON_GAUSSIAN_FACTOR");
+		return std::string(e ? e : "");
+	}();
+	block = true;
+	if (G > 0 && forced == "sparse")
+	{
+		block = false;
+	}
+	else if (G > 0 && forced != "block" && JR > GAUSS_DENSE_REMAINDER_SMALL)
+	{
+		const double bytes = 8.0 * double(JR) * double(JR);
+		setup_sparse();
+		const auto &Lm = sldlt->matrixL().nestedExpression();
+		double sparse_ops = 0.0;
+		bool have_counts = (Lm.outerSize() == J && Lm.outerIndexPtr()[J] > 0);
+		for (intptr_t j = 0; have_counts && j < J; j++)
+		{
+			const double c = double(Lm.outerIndexPtr()[j + 1] - Lm.outerIndexPtr()[j]);
+			sparse_ops += c * c;
+		}
+		// The updates by F: per level of g*, rows² × q* (an upper bound when
+		// F is dense, where they are a BLAS-3 product).
+		double f_ops = 0.0;
+		std::vector<intptr_t> rows_per_level((size_t) nls, 0);
+		for (const CrossSet &cs : cross)
+		{
+			if (cs.g1 != gs && cs.g2 != gs) continue;
+			const bool first = (cs.g1 == gs);
+			const intptr_t qg = lay.q[first ? cs.g2 : cs.g1];
+			for (size_t k = 0; k < cs.j1.size(); k++) rows_per_level[(size_t) (first ? cs.j1[k] : cs.j2[k])] += qg;
+		}
+		for (intptr_t r : rows_per_level) f_ops += double(r) * double(r) * double(qs);
+		const double block_ops = double(JR) * double(JR) * double(JR) / 3.0 + f_ops;
+		const bool fits = bytes <= GAUSS_DENSE_REMAINDER_BYTES;
+		block = fits && !(have_counts && GAUSS_DENSE_SPEEDUP * sparse_ops < block_ops);
+		if (block)
+		{
+			// Release what the sparse analysis allocated.
+			sldlt.reset();
+			Hs = Eigen::SparseMatrix<double>();
+			diag_at.clear();
+			cross_at.clear();
+		}
+		else
+		{
+			return;   // setup_sparse() has been done
+		}
+	}
+	if (block) setup_block();
+	else setup_sparse();
+}
+
+void GaussianSystem::setup_block()
+{
+	pos.resize(J);
+	roff.assign(G, -1);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t size = lay.J[g] * lay.q[g];
+		if (g == gs)
+		{
+			for (intptr_t k = 0; k < size; k++) pos[lay.offset[g] + k] = k;
+		}
+		else
+		{
+			roff[g] = lay.offset[g] - (g > gs ? Js : 0);
+			for (intptr_t k = 0; k < size; k++) pos[lay.offset[g] + k] = Js + roff[g] + k;
+		}
+	}
+	ld.assign((size_t) (nls * qs * qs), 0.0);
+	if (JR == 0) return;
+
+	links.assign(nls, {});
+	for (intptr_t s = 0; s < (intptr_t) cross.size(); s++)
+	{
+		const CrossSet &cs = cross[s];
+		if (cs.g1 != gs && cs.g2 != gs) continue;
+		const bool first = (cs.g1 == gs);
+		const intptr_t g = first ? cs.g2 : cs.g1;
+		for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+		{
+			const intptr_t js = first ? cs.j1[k] : cs.j2[k];
+			const intptr_t j = first ? cs.j2[k] : cs.j1[k];
+			links[js].push_back(Link{roff[g] + j * lay.q[g], lay.q[g], g, s, k, first});
+		}
+	}
+	frow.assign(nls + 1, 0);
+	for (intptr_t j = 0; j < nls; j++)
+	{
+		std::sort(links[j].begin(), links[j].end(), [](const Link &a, const Link &b) { return a.r0 < b.r0; });
+		intptr_t rows = 0;
+		for (const Link &lk : links[j]) rows += lk.qg;
+		frow[j + 1] = frow[j] + rows;
+	}
+	frow_r.resize(frow[nls]);
+	for (intptr_t j = 0; j < nls; j++)
+	{
+		intptr_t r = frow[j];
+		for (const Link &lk : links[j])
+			for (intptr_t t = 0; t < lk.qg; t++) frow_r[r++] = lk.r0 + t;
+	}
+	fval.assign((size_t) (frow[nls] * qs), 0.0);
+	// F densely when it is dense enough for BLAS-3 products to pay (crossed
+	// designs in which most levels of the two factors meet) and small enough.
+	const double nnz = double(frow[nls]) * double(qs), full = double(JR) * double(Js);
+	dense_F = (nnz >= 0.05 * full) && (full <= 2e7);
+	if (dense_F) Fd.resize(JR, Js);
+	SR.resize(JR, JR);
+}
+
+void GaussianSystem::setup_sparse()
+{
+	std::vector<Eigen::Triplet<double>> trip;
+	size_t cap = 0;
+	for (intptr_t g = 0; g < G; g++) cap += (size_t) (lay.J[g] * lay.q[g] * (lay.q[g] + 1) / 2);
+	for (const CrossSet &cs : cross) cap += cs.B.size();
+	trip.reserve(cap);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t c = 0; c < q; c++)
+				for (intptr_t r = c; r < q; r++) trip.emplace_back(base + r, base + c, r == c ? 1.0 : 0.0);
+		}
+	}
+	for (const CrossSet &cs : cross)
+	{
+		const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+		for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+		{
+			const intptr_t b1 = lay.offset[cs.g1] + cs.j1[k] * q1, b2 = lay.offset[cs.g2] + cs.j2[k] * q2;
+			for (intptr_t c = 0; c < q1; c++)
+				for (intptr_t r = 0; r < q2; r++) trip.emplace_back(b2 + r, b1 + c, 0.0);
+		}
+	}
+	Hs.resize(J, J);
+	Hs.setFromTriplets(trip.begin(), trip.end());
+	Hs.makeCompressed();
+	auto at = [&](intptr_t r, intptr_t c) -> intptr_t {
+		const int *beg = Hs.innerIndexPtr() + Hs.outerIndexPtr()[c];
+		const int *end = Hs.innerIndexPtr() + Hs.outerIndexPtr()[c + 1];
+		const int *it = std::lower_bound(beg, end, (int) r);
+		return (intptr_t) (it - Hs.innerIndexPtr());
+	};
+	diag_at.resize(G);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		diag_at[g].assign((size_t) (lay.J[g] * q * q), -1);
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t c = 0; c < q; c++)
+				for (intptr_t r = c; r < q; r++) diag_at[g][j * q * q + r + c * q] = at(base + r, base + c);
+		}
+	}
+	cross_at.resize(cross.size());
+	for (size_t s = 0; s < cross.size(); s++)
+	{
+		const CrossSet &cs = cross[s];
+		const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+		cross_at[s].resize(cs.B.size());
+		for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+		{
+			const intptr_t b1 = lay.offset[cs.g1] + cs.j1[k] * q1, b2 = lay.offset[cs.g2] + cs.j2[k] * q2;
+			for (intptr_t c = 0; c < q1; c++)
+				for (intptr_t r = 0; r < q2; r++) cross_at[s][k * q1 * q2 + r + c * q2] = at(b2 + r, b1 + c);
+		}
+	}
+	sldlt = std::make_unique<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>>();
+	sldlt->analyzePattern(Hs);
+	pos.resize(J);
+	const auto &P = sldlt->permutationP();
+	for (intptr_t i = 0; i < J; i++) pos[i] = (P.size() == J) ? (intptr_t) P.indices()[i] : i;
+}
+
+bool GaussianSystem::factor(const std::vector<Eigen::MatrixXd> &L, double inv_s2, double &log_det)
+{
+	log_det = 0.0;
+	std::vector<double> tmp((size_t) (qmax * qmax)), blk((size_t) (qmax * qmax));
+	if (!block)
+	{
+		double *vals = Hs.valuePtr();
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t j = 0; j < lay.J[g]; j++)
+			{
+				lambda_sandwich(L[g].data(), q, diagB[g].data() + j * q * q, L[g].data(), q, inv_s2, blk.data(), q,
+				                tmp.data());
+				for (intptr_t c = 0; c < q; c++)
+				{
+					blk[c + c * q] += 1.0;
+					for (intptr_t r = c; r < q; r++) vals[diag_at[g][j * q * q + r + c * q]] = blk[r + c * q];
+				}
+			}
+		}
+		for (size_t s = 0; s < cross.size(); s++)
+		{
+			const CrossSet &cs = cross[s];
+			const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+			for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+			{
+				lambda_sandwich(L[cs.g2].data(), q2, cs.B.data() + k * q1 * q2, L[cs.g1].data(), q1, inv_s2,
+				                blk.data(), q2, tmp.data());
+				for (intptr_t m = 0; m < q1 * q2; m++) vals[cross_at[s][k * q1 * q2 + m]] = blk[m];
+			}
+		}
+		sldlt->factorize(Hs);
+		if (sldlt->info() != Eigen::Success) return false;
+		const Eigen::VectorXd &D = sldlt->vectorD();
+		d_isqrt.resize(J);
+		for (intptr_t k = 0; k < J; k++)
+		{
+			if (!(D[k] > 0.0 && std::isfinite(D[k]))) return false;
+			log_det += std::log(D[k]);
+			d_isqrt[k] = 1.0 / std::sqrt(D[k]);
+		}
+		return true;
+	}
+
+	// The blocks of g*.
+	const double *Ls = (G > 0) ? L[gs].data() : nullptr;
+	for (intptr_t j = 0; j < nls; j++)
+	{
+		double *a = ld.data() + j * qs * qs;
+		lambda_sandwich(Ls, qs, diagB[gs].data() + j * qs * qs, Ls, qs, inv_s2, a, qs, tmp.data());
+		for (intptr_t t = 0; t < qs; t++) a[t + t * qs] += 1.0;
+		if (!small_cholesky(a, qs)) return false;
+		for (intptr_t t = 0; t < qs; t++) log_det += 2.0 * std::log(a[t + t * qs]);
+	}
+	if (JR == 0) return true;
+
+	// F = B L*'⁻¹, level by level of g*.
+	for (intptr_t j = 0; j < nls; j++)
+	{
+		const intptr_t nrow = frow[j + 1] - frow[j];
+		if (nrow == 0) continue;
+		double *Fj = fval.data() + frow[j] * qs;
+		intptr_t r = 0;
+		for (const Link &lk : links[j])
+		{
+			const CrossSet &cs = cross[lk.set];
+			const double *B = cs.B.data() + lk.pair * lay.q[cs.g1] * lay.q[cs.g2];
+			if (lk.gs_first)
+			{
+				lambda_sandwich(L[lk.g].data(), lk.qg, B, Ls, qs, inv_s2, Fj + r, nrow, tmp.data());
+			}
+			else
+			{
+				lambda_sandwich(Ls, qs, B, L[lk.g].data(), lk.qg, inv_s2, blk.data(), qs, tmp.data());
+				for (intptr_t c = 0; c < qs; c++)
+					for (intptr_t rr = 0; rr < lk.qg; rr++) Fj[r + rr + c * nrow] = blk[c + rr * qs];
+			}
+			r += lk.qg;
+		}
+		const double *lj = ld.data() + j * qs * qs;
+		for (intptr_t rr = 0; rr < nrow; rr++) small_lsolve(lj, qs, Fj + rr, nrow);
+	}
+
+	// E: the blocks of the other grouping factors (lower triangle).
+	SR.setZero();
+	for (intptr_t g = 0; g < G; g++)
+	{
+		if (g == gs) continue;
+		const intptr_t q = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t r0 = roff[g] + j * q;
+			lambda_sandwich(L[g].data(), q, diagB[g].data() + j * q * q, L[g].data(), q, inv_s2, &SR(r0, r0), JR,
+			                tmp.data());
+			for (intptr_t t = 0; t < q; t++) SR(r0 + t, r0 + t) += 1.0;
+		}
+	}
+	for (const CrossSet &cs : cross)
+	{
+		if (cs.g1 == gs || cs.g2 == gs) continue;
+		const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+		for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+		{
+			const intptr_t r2 = roff[cs.g2] + cs.j2[k] * q2, r1 = roff[cs.g1] + cs.j1[k] * q1;   // r2 > r1
+			lambda_sandwich(L[cs.g2].data(), q2, cs.B.data() + k * q1 * q2, L[cs.g1].data(), q1, inv_s2,
+			                &SR(r2, r1), JR, tmp.data());
+		}
+	}
+
+	// E − F F'.
+	if (dense_F)
+	{
+		Fd.setZero();
+		for (intptr_t j = 0; j < nls; j++)
+		{
+			const intptr_t nrow = frow[j + 1] - frow[j];
+			const double *Fj = fval.data() + frow[j] * qs;
+			for (intptr_t c = 0; c < qs; c++)
+				for (intptr_t rr = 0; rr < nrow; rr++) Fd(frow_r[frow[j] + rr], j * qs + c) = Fj[rr + c * nrow];
+		}
+		SR.selfadjointView<Eigen::Lower>().rankUpdate(Fd, -1.0);
+	}
+	else
+	{
+		for (intptr_t j = 0; j < nls; j++)
+		{
+			const intptr_t nrow = frow[j + 1] - frow[j];
+			const double *Fj = fval.data() + frow[j] * qs;
+			const intptr_t *rows = frow_r.data() + frow[j];
+			for (intptr_t a = 0; a < nrow; a++)
+				for (intptr_t b = 0; b <= a; b++)
+				{
+					double acc = 0.0;
+					for (intptr_t c = 0; c < qs; c++) acc += Fj[a + c * nrow] * Fj[b + c * nrow];
+					SR(rows[a], rows[b]) -= acc;
+				}
+		}
+	}
+
+	Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>, Eigen::Lower> llt(SR);
+	if (llt.info() != Eigen::Success) return false;
+	for (intptr_t k = 0; k < JR; k++)
+	{
+		const double d = SR(k, k);
+		if (!(d > 0.0 && std::isfinite(d))) return false;
+		log_det += 2.0 * std::log(d);
+	}
+	return true;
+}
+
+void GaussianSystem::forward(Eigen::MatrixXd &M) const
+{
+	const intptr_t k = M.cols();
+	if (!block)
+	{
+		sldlt->matrixL().solveInPlace(M);
+		M.array().colwise() *= d_isqrt.array();
+		return;
+	}
+	for (intptr_t j = 0; j < nls; j++)
+		for (intptr_t c = 0; c < k; c++) small_lsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
+	if (JR == 0) return;
+	auto MR = M.bottomRows(JR);
+	if (dense_F)
+	{
+		MR.noalias() -= Fd * M.topRows(Js);
+	}
+	else
+	{
+		for (intptr_t j = 0; j < nls; j++)
+		{
+			const intptr_t nrow = frow[j + 1] - frow[j];
+			const double *Fj = fval.data() + frow[j] * qs;
+			const intptr_t *rows = frow_r.data() + frow[j];
+			for (intptr_t c = 0; c < k; c++)
+				for (intptr_t rr = 0; rr < nrow; rr++)
+				{
+					double acc = 0.0;
+					for (intptr_t t = 0; t < qs; t++) acc += Fj[rr + t * nrow] * M(j * qs + t, c);
+					MR(rows[rr], c) -= acc;
+				}
+		}
+	}
+	SR.triangularView<Eigen::Lower>().solveInPlace(MR);
+}
+
+void GaussianSystem::backward(Eigen::MatrixXd &M) const
+{
+	const intptr_t k = M.cols();
+	if (!block)
+	{
+		M.array().colwise() *= d_isqrt.array();
+		sldlt->matrixU().solveInPlace(M);
+		return;
+	}
+	if (JR > 0)
+	{
+		auto MR = M.bottomRows(JR);
+		SR.triangularView<Eigen::Lower>().transpose().solveInPlace(MR);
+		if (dense_F)
+		{
+			M.topRows(Js).noalias() -= Fd.transpose() * MR;
+		}
+		else
+		{
+			for (intptr_t j = 0; j < nls; j++)
+			{
+				const intptr_t nrow = frow[j + 1] - frow[j];
+				const double *Fj = fval.data() + frow[j] * qs;
+				const intptr_t *rows = frow_r.data() + frow[j];
+				for (intptr_t c = 0; c < k; c++)
+					for (intptr_t t = 0; t < qs; t++)
+					{
+						double acc = 0.0;
+						for (intptr_t rr = 0; rr < nrow; rr++) acc += Fj[rr + t * nrow] * MR(rows[rr], c);
+						M(j * qs + t, c) -= acc;
+					}
+			}
+		}
+	}
+	for (intptr_t j = 0; j < nls; j++)
+		for (intptr_t c = 0; c < k; c++) small_ltsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
+}
+
+ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, double sigma2,
+                                     const PriorSpec *priors, const Array<String> *coef_names,
+                                     bool use_reml, Eigen::MatrixXd *vcov_beta, double *cancellation)
+{
+	ProfiledResult res;
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	auto fail = [&]() {
+		res.beta = Eigen::VectorXd::Constant(p, nan);
+		res.u = Eigen::VectorXd::Constant(J, nan);
+		res.mu = Eigen::VectorXd::Constant(n, nan);
+		res.laplace_nll = std::numeric_limits<double>::infinity();
+		if (vcov_beta) *vcov_beta = Eigen::MatrixXd::Constant(p, p, nan);
+		if (cancellation) *cancellation = std::numeric_limits<double>::infinity();
+		return res;
+	};
+	const double inv_s2 = 1.0 / sigma2;
+	if (!(std::isfinite(inv_s2) && inv_s2 > 0.0)) return fail();
+	for (intptr_t g = 0; g < G; g++)
+		if (!L[g].allFinite()) return fail();
+
+	double log_det_vv = 0.0;
+	if (!factor(L, inv_s2, log_det_vv)) return fail();
+
+	// [Λ'Z'X A, Λ'Z'y]/σ² in the factor's order, then RZX and r.
+	Eigen::MatrixXd M(J, p + 1);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		const double *Lg = L[g].data();
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t t = 0; t < q; t++)
+			{
+				const intptr_t row = pos[base + t];
+				for (intptr_t c = 0; c <= p; c++)
+				{
+					double acc = 0.0;
+					for (intptr_t r = t; r < q; r++) acc += Lg[r + t * q] * ZtXy(base + r, c);
+					M(row, c) = inv_s2 * acc;
+				}
+			}
+		}
+	}
+	forward(M);
+
+	Eigen::MatrixXd S = inv_s2 * XtX;
+	S.noalias() -= M.leftCols(p).transpose() * M.leftCols(p);
+	Eigen::VectorXd rb = inv_s2 * Xty;
+	rb.noalias() -= M.leftCols(p).transpose() * M.col(p);
+	if (cancellation)
+	{
+		double kappa = 1.0;
+		for (intptr_t j = 0; j < p; j++)
+			kappa = (S(j, j) > 0.0) ? std::max(kappa, inv_s2 * XtX(j, j) / S(j, j))
+			                        : std::numeric_limits<double>::infinity();
+		*cancellation = std::numeric_limits<double>::epsilon() * kappa;
+	}
+	if (priors && coef_names) add_fixed_prior_to_henderson(S, rb, *priors, *coef_names, p);
+
+	// S = X'V⁻¹X is positive definite: if its factor fails, all its digits
+	// were lost (see above), and the point cannot be evaluated.
+	Eigen::LLT<Eigen::MatrixXd> llt_s(S);
+	if (llt_s.info() != Eigen::Success) return fail();
+	double log_det_s = 0.0;
+	for (intptr_t j = 0; j < p; j++) log_det_s += 2.0 * std::log(llt_s.matrixLLT()(j, j));
+	const Eigen::VectorXd bt = llt_s.solve(rb);
+	res.beta = A * bt;
+	if (vcov_beta) *vcov_beta = A * llt_s.solve(Eigen::MatrixXd::Identity(p, p)) * A.transpose();
+
+	Eigen::MatrixXd vv = M.col(p);
+	vv.noalias() -= M.leftCols(p) * bt;
+	backward(vv);
+
+	// u = Λ v, level by level; v'v.
+	res.u.resize(J);
+	double vtv = 0.0;
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t r = 0; r < q; r++)
+			{
+				double acc = 0.0;
+				for (intptr_t c = 0; c <= r; c++) acc += L[g](r, c) * vv(pos[base + c], 0);
+				res.u[base + r] = acc;
+			}
+			for (intptr_t t = 0; t < q; t++) vtv += vv(pos[base + t], 0) * vv(pos[base + t], 0);
+		}
+	}
+
+	// The fitted values without the offset, and the residuals y − offset − fit.
+	Eigen::VectorXd fit = Xm * res.beta;
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const auto &idx = *lay.group_indices[g];
+		const intptr_t q = lay.q[g];
+		const double *Z = lay.Z_data[g];
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const intptr_t base = lay.offset[g] + idx[i] * q;
+			for (intptr_t t = 0; t < q; t++) fit[i] += Z[i * q + t] * res.u[base + t];
+		}
+	}
+	const double rss = (y_work - fit).squaredNorm();
+	add_offset(fit, off_ptr);
+	res.mu = std::move(fit);   // identity link
+
+	const double cond_nll = rss / (2.0 * sigma2) + 0.5 * n * std::log(2.0 * M_PI * sigma2);
+	// The Gaussian constants of the u prior and of the Laplace term cancel
+	// (J/2 log 2π each).
+	res.laplace_nll = cond_nll + 0.5 * vtv + 0.5 * log_det_vv;
+	if (use_reml) res.laplace_nll += 0.5 * log_det_s - log_det_A - 0.5 * double(p) * std::log(2.0 * M_PI);
+	if (priors && coef_names) res.laplace_nll += fixed_prior_nll(res.beta, *priors, *coef_names, p);
+	if (!std::isfinite(res.laplace_nll)) res.laplace_nll = std::numeric_limits<double>::infinity();
+	return res;
+}
+
+// One solve at Λ and σ² (see GaussianSystem). Callers that evaluate the
+// objective many times (the optimiser, Satterthwaite's derivatives) keep a
+// GaussianSystem instead, which accumulates the cross-products once.
 static ProfiledResult solve_gaussian_lambda(
 	const std::vector<Eigen::MatrixXd> &L,     // lower Cholesky factor of each D_g
 	double sigma2,
@@ -1661,146 +2508,11 @@ static ProfiledResult solve_gaussian_lambda(
 	const Array<String> *coef_names = nullptr,
 	const Eigen::VectorXd *off_ptr = nullptr,
 	bool use_reml = false,
-	Eigen::MatrixXd *vcov_beta = nullptr)
+	Eigen::MatrixXd *vcov_beta = nullptr,
+	double *cancellation = nullptr)
 {
-	ProfiledResult res;
-	const intptr_t G = lay.G;
-	const intptr_t J = lay.J_total;
-	const intptr_t sdim = p + J;
-	const double inv_sigma2 = 1.0 / sigma2;
-
-	Eigen::VectorXd y_work = ym;
-	if (off_ptr) y_work -= *off_ptr;
-
-	const Eigen::MatrixXd A = (priors && coef_names) ? Eigen::MatrixXd::Identity(p, p)
-	                                                  : centred_beta_map(Xm);
-	const Eigen::MatrixXd Xt = Xm * A;
-
-	// Row i of the random-effects design in v coordinates: for each group,
-	// the q_g values (Z_i Λ_g), at the level of observation i.
-	std::vector<Eigen::VectorXd> zl(G);
-	for (intptr_t g = 0; g < G; g++) zl[g].resize(lay.q[g]);
-
-	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(sdim, sdim);
-	Eigen::VectorXd rhs = Eigen::VectorXd::Zero(sdim);
-	for (intptr_t i = 0; i < n; i++)
-	{
-		const double wy = inv_sigma2 * y_work[i];
-		for (intptr_t j1 = 0; j1 < p; j1++)
-		{
-			rhs[j1] += Xt(i, j1) * wy;
-			const double wx = Xt(i, j1) * inv_sigma2;
-			for (intptr_t j2 = j1; j2 < p; j2++) H(j1, j2) += wx * Xt(i, j2);
-		}
-		for (intptr_t g = 0; g < G; g++)
-		{
-			const intptr_t q = lay.q[g];
-			for (intptr_t c = 0; c < q; c++)
-			{
-				double v = 0.0;
-				for (intptr_t r = c; r < q; r++) v += lay.Z(g, i, r) * L[g](r, c);
-				zl[g][c] = v;
-			}
-		}
-		for (intptr_t g1 = 0; g1 < G; g1++)
-		{
-			const intptr_t q1 = lay.q[g1];
-			const intptr_t b1 = p + lay.offset[g1] + (*lay.group_indices[g1])[i] * q1;
-			for (intptr_t t1 = 0; t1 < q1; t1++)
-			{
-				const double wz = inv_sigma2 * zl[g1][t1];
-				rhs[b1 + t1] += y_work[i] * wz;
-				for (intptr_t j = 0; j < p; j++) H(j, b1 + t1) += Xt(i, j) * wz;
-				for (intptr_t t2 = t1; t2 < q1; t2++) H(b1 + t1, b1 + t2) += wz * zl[g1][t2];
-				for (intptr_t g2 = g1 + 1; g2 < G; g2++)
-				{
-					const intptr_t q2 = lay.q[g2];
-					const intptr_t b2 = p + lay.offset[g2] + (*lay.group_indices[g2])[i] * q2;
-					for (intptr_t t2 = 0; t2 < q2; t2++)
-					{
-						const intptr_t a = std::min(b1 + t1, b2 + t2), b = std::max(b1 + t1, b2 + t2);
-						H(a, b) += wz * zl[g2][t2];
-					}
-				}
-			}
-		}
-	}
-	for (intptr_t k = p; k < sdim; k++) H(k, k) += 1.0;
-	H.triangularView<Eigen::StrictlyLower>() = H.transpose().triangularView<Eigen::StrictlyLower>();
-
-	if (priors && coef_names)
-		add_fixed_prior_to_henderson(H, rhs, *priors, *coef_names, p);
-
-	Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
-	const Eigen::VectorXd sol = ldlt.solve(rhs);
-	res.beta = A * sol.head(p);
-	const Eigen::VectorXd v = sol.tail(J);
-	if (vcov_beta)
-		*vcov_beta = A * ldlt.solve(Eigen::MatrixXd::Identity(sdim, p)).topRows(p) * A.transpose();
-
-	// u = Λ v, level by level.
-	res.u.resize(J);
-	for (intptr_t g = 0; g < G; g++)
-	{
-		const intptr_t q = lay.q[g];
-		for (intptr_t j = 0; j < lay.J[g]; j++)
-		{
-			const intptr_t base = lay.offset[g] + j * q;
-			res.u.segment(base, q) = L[g].triangularView<Eigen::Lower>() * v.segment(base, q);
-		}
-	}
-
-	Eigen::VectorXd eta = Xm * res.beta;
-	add_offset(eta, off_ptr);
-	for (intptr_t g = 0; g < G; g++)
-	{
-		const auto &idx = *lay.group_indices[g];
-		const intptr_t q = lay.q[g];
-		for (intptr_t i = 0; i < n; i++)
-		{
-			const intptr_t base = lay.offset[g] + idx[i] * q;
-			for (intptr_t t = 0; t < q; t++) eta[i] += lay.Z(g, i, t) * res.u[base + t];
-		}
-	}
-	res.mu = eta;   // identity link
-
-	const double rss = (ym - res.mu).squaredNorm();
-	const double cond_nll = rss / (2.0 * sigma2) + 0.5 * n * std::log(2.0 * M_PI * sigma2);
-
-	// ½ log|Λ'Z'ZΛ/σ² + I| from the v block alone.
-	Eigen::LLT<Eigen::MatrixXd> llt_vv(H.bottomRightCorner(J, J));
-	double log_det_vv = 0.0;
-	if (llt_vv.info() == Eigen::Success)
-	{
-		const auto &Lvv = llt_vv.matrixLLT();
-		for (intptr_t k = 0; k < J; k++) log_det_vv += 2.0 * std::log(Lvv(k, k));
-	}
-	else
-	{
-		log_det_vv = std::numeric_limits<double>::quiet_NaN();
-	}
-
-	// The Gaussian constants of the u prior and of the Laplace term cancel
-	// (J/2 log 2π each).
-	res.laplace_nll = cond_nll + 0.5 * v.squaredNorm() + 0.5 * log_det_vv;
-
-	if (use_reml)
-	{
-		// log|X'V⁻¹X| = log|H_full| − log|H_vv| (the Schur complement of the
-		// v block, the same as that of the u block).
-		double log_det_full = 0.0;
-		const Eigen::VectorXd dd = ldlt.vectorD();
-		for (intptr_t k = 0; k < dd.size(); k++) log_det_full += std::log(std::max(dd[k], 1e-300));
-		double log_det_A = 0.0;   // A is triangular
-		for (intptr_t j = 0; j < p; j++) log_det_A += std::log(std::abs(A(j, j)));
-		res.laplace_nll += 0.5 * (log_det_full - log_det_vv) - log_det_A - 0.5 * double(p) * std::log(2.0 * M_PI);
-	}
-
-	if (priors && coef_names)
-		res.laplace_nll += fixed_prior_nll(res.beta, *priors, *coef_names, p);
-
-	if (!std::isfinite(res.laplace_nll)) res.laplace_nll = std::numeric_limits<double>::infinity();
-	return res;
+	GaussianSystem sys(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
+	return sys.solve(L, sigma2, priors, coef_names, use_reml, vcov_beta, cancellation);
 }
 
 
@@ -1815,6 +2527,9 @@ struct GaussianCholObjective
 	const Array<String> *coef_names;
 	const Eigen::VectorXd *off_ptr = nullptr;
 	bool use_reml = false;
+	// The cross-products of the data, accumulated at the first evaluation
+	// and shared by the copies of this objective (see GaussianSystem).
+	mutable std::shared_ptr<GaussianSystem> sys;
 
 	double eval(const Eigen::VectorXd &theta) const
 	{
@@ -1831,11 +2546,10 @@ struct GaussianCholObjective
 
 		// The system includes the fixed-effect prior (shifts β̂ to MAP).
 		// REML correction (when use_reml) is applied inside the solve, which
-		// is computed in lme4's form (solve_gaussian_lambda: accurate however
-		// close to singular D is).
-		double nll = solve_gaussian_lambda(L, sigma2, Xm, ym, lay, n, p,
-		                                   priors, coef_names, off_ptr,
-		                                   use_reml).laplace_nll;
+		// is computed in lme4's form (GaussianSystem: accurate however close
+		// to singular D is).
+		if (!sys) sys = std::make_shared<GaussianSystem>(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
+		double nll = sys->solve(L, sigma2, priors, coef_names, use_reml).laplace_nll;
 
 		// Variance-component and residual priors.
 		if (priors)
@@ -1867,6 +2581,13 @@ struct GaussianCholObjective
 // The Henderson system is (p + J_total) × (p + J_total) and is solved
 // directly by Eigen's LDLT.  For random intercepts in typical phonetics
 // models this is at most a few hundred × a few hundred — negligible cost.
+
+// Stopping rule of the inner Newton iterations (solve_pirls,
+// solve_u_given_beta): the Newton decrement in units of the standard errors,
+// with a floor for rounding (see solve_pirls).
+static constexpr double PIRLS_STEP_TOL = 1e-8;
+static constexpr double PIRLS_FLOOR_TOL = 1e-6;
+static constexpr double U_STEP_TOL = 1e-10;
 
 static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
                                    const std::vector<double> &log_det_Dg,
@@ -1913,6 +2634,7 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	// reusing it gives a further ≈1.9× speedup on top of dense → sparse.
 	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt_p1;
 	bool ldlt_p1_analyzed = false;
+	double prev_decrement = std::numeric_limits<double>::infinity();
 
 	for (int pirls_iter = 0; pirls_iter < 100; pirls_iter++)
 	{
@@ -2052,11 +2774,15 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		Eigen::VectorXd d_beta = beta_proposed - res.beta;
 		Eigen::VectorXd d_u = (J > 0) ? Eigen::VectorXd(u_proposed - res.u)
 		                              : Eigen::VectorXd();
-		double max_change_full = d_beta.cwiseAbs().maxCoeff();
-		if (J > 0) {
-			max_change_full = std::max(max_change_full,
-			                            d_u.cwiseAbs().maxCoeff());
-		}
+		// Newton decrement of the full step d = (Δβ, Δu): ‖d‖_H = √(d'Hd).
+		// For every coefficient, |d_j| ≤ ‖d‖_H · √((H⁻¹)_jj), the step
+		// measured in units of its (conditional) standard error; ‖d‖_H is
+		// unchanged when a predictor, a random-effect column or the
+		// response is rescaled (see the convergence rule below).
+		Eigen::VectorXd d_full(sdim);
+		d_full.head(p) = d_beta;
+		if (J > 0) d_full.tail(J) = d_u;
+		const double decrement = std::sqrt(std::max(0.0, d_full.dot(H.selfadjointView<Eigen::Lower>() * d_full)));
 
 		double alpha = 1.0;
 		int halvings = 0;
@@ -2107,9 +2833,9 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		if (diag_pirls_on) {
 			std::fprintf(stderr,
 			    "[pirls_diag] iter=%d alpha=%.6g halvings=%d "
-			    "dev_curr=%.6f dev_try=%.6f max_change=%.6g accepted=%d\n",
+			    "dev_curr=%.6f dev_try=%.6f decrement=%.6g accepted=%d\n",
 			    pirls_iter, alpha, halvings,
-			    dev_curr, dev_try, max_change_full, (int)accepted);
+			    dev_curr, dev_try, decrement, (int)accepted);
 		}
 
 		if (!accepted) {
@@ -2125,14 +2851,26 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		res.u = u_try;
 		dev_curr = dev_try;
 
-		// Convergence: small full proposed Newton direction.
+		// Convergence (scale invariant, as glm(): audit A2-F3): the full
+		// proposed Newton step is below 1e-8 standard errors in every
+		// coefficient, ‖d‖_H < 1e-8 (see the decrement above). The rule
+		// used to be max_j |d_j| < 1e-8, an absolute tolerance: with a
+		// predictor in units 1e6 times smaller its coefficient is 1e6 times
+		// larger, and the rounding noise of the step could stay above 1e-8;
+		// with tiny coefficients it was met at once. Rounding also puts a
+		// floor under ‖d‖_H (about κ(H)·ε times the size of the coefficients
+		// in SE units): when the decrement has stopped falling (it is not
+		// below half its previous value) while it is below 1e-6, that floor
+		// is reached and the iteration stops as well, as glm() does.
 		// With the generous acceptance slack above, α<1 only
 		// triggers on genuine overshoot — where d itself is
 		// non-small, so this test won't fire anyway. Requiring
 		// α=1 here as well would block convergence in the edge
 		// case of a single late halving event whose accepted
 		// (β, u) IS at the MAP but whose α happens to be 0.5.
-		if (max_change_full < 1e-8) break;
+		const bool at_floor = decrement < PIRLS_FLOOR_TOL && !(decrement < 0.5 * prev_decrement);
+		if (decrement < PIRLS_STEP_TOL || at_floor) break;
+		prev_decrement = decrement;
 		if (pirls_iter == 99) break;
 	}
 
@@ -2361,6 +3099,7 @@ static ProfiledResult solve_u_given_beta(
 	double f_old = 0;
 	bool have_f_old = eval_f(res.u, f_old);
 
+	double prev_decrement_u = std::numeric_limits<double>::infinity();
 	for (int iter = 0; iter < 100; iter++)
 	{
 		n_iter_done = iter + 1;
@@ -2422,6 +3161,7 @@ static ProfiledResult solve_u_given_beta(
 		if (bad) break;
 
 		Eigen::VectorXd u_new(J);
+		double decrement2 = 0.0;   // d'H_uu d of the full Newton step d
 
 		if (G == 1)
 		{
@@ -2457,6 +3197,13 @@ static ProfiledResult solve_u_given_beta(
 				} else {
 					u_new.segment(base, qg) = blocks[j].ldlt().solve(rhs_v[j]);
 				}
+			}
+			decrement2 = 0.0;
+			for (intptr_t j = 0; j < Jg; j++)
+			{
+				const Eigen::VectorXd dj = u_new.segment(lay.offset[0] + j * qg, qg)
+				                           - res.u.segment(lay.offset[0] + j * qg, qg);
+				decrement2 += dj.dot(blocks[j] * dj);
 			}
 		}
 		else
@@ -2499,6 +3246,8 @@ static ProfiledResult solve_u_given_beta(
 				Eigen::MatrixXd Hd = Eigen::MatrixXd(H);
 				u_new = Eigen::LDLT<Eigen::MatrixXd>(Hd).solve(rhs);
 			}
+			const Eigen::VectorXd du = u_new - res.u;
+			decrement2 = du.dot(H.selfadjointView<Eigen::Lower>() * du);
 		}
 
 		// ── Step-halving on the true (non-quadratic) objective ──
@@ -2536,7 +3285,7 @@ static ProfiledResult solve_u_given_beta(
 		n_halvings_total += halvings_this_iter;
 		if (!accepted) n_fallbacks++;
 
-		double max_change = (u_accept - res.u).cwiseAbs().maxCoeff();
+		const double decrement = std::sqrt(std::max(0.0, decrement2));
 		res.u = std::move(u_accept);
 		if (accepted) {
 			f_old = f_accept;
@@ -2545,8 +3294,15 @@ static ProfiledResult solve_u_given_beta(
 			// f_old from the new u so future iterations have a reference.
 			have_f_old = eval_f(res.u, f_old);
 		}
-		if (!std::isfinite(max_change)) break;
-		if (max_change < 1e-10) break;
+		// Convergence: the Newton decrement of u given β, in units of the
+		// conditional standard errors of u, below 1e-10 (it was the absolute
+		// change max_j |Δu_j| < 1e-10, which depends on the units of the
+		// random-effect columns and of the response), or stopped falling
+		// below 1e-6 (rounding floor), as in solve_pirls.
+		if (!std::isfinite(decrement)) break;
+		const bool at_floor = decrement < PIRLS_FLOOR_TOL && !(decrement < 0.5 * prev_decrement_u);
+		if (decrement < U_STEP_TOL || at_floor) break;
+		prev_decrement_u = decrement;
 	}
 	} // if (J > 0)
 
@@ -3077,6 +3833,20 @@ static inline bool objective_valid(double f)
 	return std::isfinite(f) && f < OBJECTIVE_REJECT;
 }
 
+// The smallest change of an objective f (a negative log-likelihood, in
+// log-likelihood units) that the optimisers treat as real: `abs_tol`, or
+// the rounding level of f, 1e-12 |f|, when that is larger. A difference of
+// log-likelihoods is an absolute quantity: the tolerances used to be
+// relative to |f| (1e-8 |f| for restarts and descent probes, 1e-10 |f| for
+// the L-BFGS function-change rule), which grows with the number of
+// observations: with 30,000 observations (|f| = 46,000) a crossed
+// random-intercept fit stopped 2.7e-5 below the maximum, its speaker SD
+// 8e-4 too small, reported as converged. Only the floor is relative.
+static inline double objective_tol(double f, double abs_tol)
+{
+	return std::max(abs_tol, 1e-12 * std::abs(f));
+}
+
 // Thrown by the optimisers when not even the starting point can be
 // evaluated. mixed_model() turns it into a message that fits the kind of
 // fit (frequentist or Bayesian).
@@ -3112,6 +3882,7 @@ static NewtonResult newton_optimize(const Objective &obj,
 	if (!theta.allFinite() || !objective_valid(res.fx))
 		throw OptimizerFailure("the objective cannot be evaluated at the starting point");
 	int stall_count = 0;
+	int noise_count = 0;
 
 	// Finite-difference step scale.  When h_scale_hint > 0, use it directly
 	// (the caller knows the noise floor of the objective).  Otherwise, use
@@ -3326,11 +4097,14 @@ static NewtonResult newton_optimize(const Objective &obj,
 		}
 
 		// ── Function-value stall detection ───────────────────────
-		// If the nll hasn't changed meaningfully in 5 consecutive
-		// iterations, declare convergence.  The 1e-8 relative tolerance
-		// matches the gradient tolerance and ensures the optimizer
-		// continues refining as long as meaningful progress is possible.
-		if (std::abs(res.fx - f0) < 1e-8 * (1.0 + std::abs(f0)))
+		// If the nll hasn't decreased meaningfully in 5 consecutive
+		// iterations, declare convergence: by more than 1e-10 in
+		// log-likelihood units (or its rounding level, objective_tol; it was
+		// a change of 1e-8 (1 + |f|), which grows with n). An iteration that
+		// moves the objective up or down by its noise (an objective known to
+		// fewer digits, as when the residual variance is tiny) counts as no
+		// decrease, so that such a fit stops rather than run to max_iter.
+		if (f0 - res.fx < objective_tol(f0, 1e-10))
 		{
 			stall_count++;
 			if (stall_count >= 5)
@@ -3344,6 +4118,26 @@ static NewtonResult newton_optimize(const Objective &obj,
 		else
 		{
 			stall_count = 0;
+		}
+		// An objective known to fewer digits than that (noise above 1e-10,
+		// as when the residual variance is tiny) never satisfies the rule
+		// above: Newton then moves in its noise until max_iter. Newton
+		// converges quadratically, so twenty consecutive changes each below
+		// 1e-8 (1 + |f|) are noise, not progress, and it stops too (the fit
+		// is then judged by checked_optimize's restart rule).
+		if (std::abs(f0 - res.fx) < 1e-8 * (1.0 + std::abs(f0)))
+		{
+			if (++noise_count >= 20)
+			{
+				res.converged = true;
+				res.theta = theta;
+				res.niter = iter;
+				return res;
+			}
+		}
+		else
+		{
+			noise_count = 0;
 		}
 
 		// Report progress.
@@ -3492,15 +4286,18 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 	// ΔAIC > 2).
 	param.epsilon = grad_tol;
 
-	// Secondary stopping criterion: relative function-value change over
-	// `past` iterations.  At very tight gradient tolerances the line search
+	// Secondary stopping criterion: function-value change over `past`
+	// iterations.  At very tight gradient tolerances the line search
 	// can fail because sufficient-decrease is unachievable given the
 	// floating-point resolution of the objective (~1e-14 relative).  The
 	// function-value criterion handles this case: if the objective hasn't
-	// changed meaningfully over 3 consecutive iterations, we're at the
-	// optimum regardless of what the gradient norm says.
+	// changed by more than 1e-8 in log-likelihood units (or its rounding
+	// level, objective_tol) over 3 consecutive iterations, we're at the
+	// optimum regardless of what the gradient norm says. LBFGSpp's test is
+	// relative to max(|f|, 1), so delta is set below from f at the start.
+	// (It was 1e-10 relative: 4.6e-6 in log-likelihood at |f| = 46,000,
+	// where L-BFGS was still gaining 2.7e-5.)
 	param.past = 3;
-	param.delta = 1e-10;
 
 	param.max_iterations = max_iter;
 	param.m = 10;  // memory size (history length)
@@ -3511,8 +4308,10 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 	// f(x0) to compare trial points with.
 	{
 		Eigen::VectorXd x0 = box ? box->project(theta) : theta;
-		if (!x0.allFinite() || !objective_valid(obj.eval(x0)))
+		const double f_start = x0.allFinite() ? obj.eval(x0) : std::numeric_limits<double>::quiet_NaN();
+		if (!objective_valid(f_start))
 			throw OptimizerFailure("the objective cannot be evaluated at the starting point");
+		param.delta = objective_tol(f_start, 1e-8) / std::max(1.0, std::abs(f_start));
 	}
 
 	double fx = 0.0;
@@ -3597,15 +4396,16 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 		//       reference implementation to 4 decimal places.
 		//
 		// Convergence is declared if EITHER test passes.  False-positive
-		// rate is limited by the descent_tol threshold (1e-8 relative);
+		// rate is limited by the descent_tol threshold (1e-9 in
+		// log-likelihood units, or the rounding level of f: objective_tol;
+		// it was 1e-8 |f|, which let fits with |f| ~ 5e4 stop 3e-5 short);
 		// false-negative rate (missing genuine convergence) is nearly
 		// zero because line-search exceptions almost always fire at or
 		// within a few FD steps of the optimum.
 		intptr_t dim = theta.size();
 		double f0 = obj.eval(theta);
 		Eigen::VectorXd grad(dim);
-		double fref = std::max(std::abs(f0), 1.0);
-		double descent_tol = 1e-8 * fref;
+		double descent_tol = objective_tol(f0, 1e-9);
 		bool found_descent = false;
 		for (intptr_t j = 0; j < dim; j++)
 		{
@@ -4099,7 +4899,9 @@ struct CholeskyCoords
 //
 //   1. The optimiser is restarted from its stopping point with its memory
 //      cleared until a restart improves the objective by no more than
-//      1e-8 (1 + |f|) (at most four restarts). The fit is converged only
+//      1e-7 in log-likelihood units, or the rounding level of f
+//      (objective_tol) (at most four restarts). (It was 1e-8 (1 + |f|),
+//      which grows with the number of observations.) The fit is converged only
 //      if the last restart gained no more than that. A restart from a
 //      true optimum ends at once; from a plateau it moves on.
 //   2. An SD that ended below 10 % of its start is suspect (its gradient
@@ -4139,7 +4941,7 @@ static CheckedResult checked_optimize(const Objective &obj,    // in θ̃ coordi
                                       double h_scale_hint)
 {
 	CheckedResult out;
-	auto gain_tol = [](double f) { return 1e-8 * (1.0 + std::abs(f)); };
+	auto gain_tol = [](double f) { return objective_tol(f, 1e-7); };
 	auto run = [&](const Eigen::VectorXd &x) {
 		NewtonResult r = robust_optimize(obj, fr.box.project(x), max_iter, grad_tol,
 		                                 progress, h_scale_hint, &fr.box);
@@ -8767,12 +9569,13 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 		}
 	};
 	// The NLL (half the deviance) at x, and C(x) if asked for.
+	GaussianSystem sys(Xm, ym, lay, n, p, off_ptr, true);
 	auto nll = [&](const Eigen::VectorXd &x, Eigen::MatrixXd *C = nullptr) -> double {
 		std::vector<Eigen::MatrixXd> L;
 		double sig;
 		unpack(x, L, sig);
 		if (!(sig > 0)) return std::numeric_limits<double>::quiet_NaN();
-		return solve_gaussian_lambda(L, sig * sig, Xm, ym, lay, n, p, nullptr, nullptr, off_ptr, reml, C).laplace_nll;
+		return sys.solve(L, sig * sig, nullptr, nullptr, reml, C).laplace_nll;
 	};
 
 	// Richardson extrapolation of central differences over steps h and h/2:
@@ -8942,6 +9745,71 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	auto lay = GroupLayout::build(groups);
 	intptr_t G = lay.G;
+
+	// ── Gaussian: a response without residual variation ────────────
+	//
+	// (Audit A3a-F7.) If the response is constant, or reproduced exactly
+	// within every level of a grouping factor by that factor's random-effect
+	// terms (constant within the levels, for a random intercept), while some
+	// level has more observations than terms, the residual variance is zero:
+	// the likelihood increases without bound as σ → 0 and has no maximum.
+	// The fit used to return a model of NaN, or nonsense reported as
+	// converged; it is an error that names the cause. (A response that is an
+	// exact function of the fixed effects and of the random effects of
+	// several factors together is not detected here: the fit then loses the
+	// digits of the fixed effects, which is detected after it, see below.)
+	if (is_gaussian && n > 0)
+	{
+		Eigen::VectorXd yr = Eigen::Map<const Eigen::VectorXd>(y.data(), n);
+		if (!offset.empty()) yr -= Eigen::Map<const Eigen::VectorXd>(offset.data(), n);
+		const double scale = yr.squaredNorm();
+		const double tol = 1e-24 * scale;
+		const double ybar = yr.mean();
+		if ((yr.array() - ybar).square().sum() <= tol)
+		{
+			throw error("The residual variance is zero: the response % constant, so the likelihood has no "
+			            "maximum (it increases without bound as the residual standard deviation goes to zero).",
+			            offset.empty() ? "is" : "minus the offset is");
+		}
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g], J_g = lay.J[g];
+			const auto &idx = *lay.group_indices[g];
+			std::vector<std::vector<intptr_t>> rows((size_t) J_g);
+			for (intptr_t i = 0; i < n; i++) rows[(size_t) idx[i]].push_back(i);
+			double rss = 0.0;
+			intptr_t df = 0;
+			for (intptr_t j = 0; j < J_g && rss <= tol; j++)
+			{
+				const intptr_t m = (intptr_t) rows[(size_t) j].size();
+				if (m == 0) continue;
+				Eigen::MatrixXd Zj(m, q);
+				Eigen::VectorXd yj(m);
+				for (intptr_t a = 0; a < m; a++)
+				{
+					const intptr_t i = rows[(size_t) j][(size_t) a];
+					for (intptr_t c = 0; c < q; c++) Zj(a, c) = lay.Z(g, i, c);
+					yj[a] = yr[i];
+				}
+				Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(Zj);
+				qr.setThreshold(1e-10);
+				const Eigen::VectorXd b = qr.solve(yj);
+				rss += (yj - Zj * b).squaredNorm();
+				df += m - qr.rank();
+			}
+			if (df > 0 && rss <= tol)
+			{
+				if (q == 1 && groups[g].term_names.size() == 1 && groups[g].term_names[0] == "Intercept")
+					throw error("The residual variance is zero: the response is constant within the levels of '%', "
+					            "so the likelihood has no maximum (it increases without bound as the residual standard "
+					            "deviation goes to zero).", groups[g].name);
+				throw error("The residual variance is zero: within each level of '%', the response is an exact "
+				            "linear function of the terms of its random effects, so the likelihood has no maximum (it "
+				            "increases without bound as the residual standard deviation goes to zero).",
+				            groups[g].name);
+			}
+		}
+	}
 
 	// ── Random-effect columns as the fit sees them ─────────────────
 	//
@@ -9130,17 +9998,25 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	// ── Outer optimisation ──────────────────────────────────────────
 	//
-	// Gaussian:     β is profiled out — Newton's method searches only over
-	//               θ = (chol_1..G, log σ), dimension = Σ q_g(q_g+1)/2 + 1.
-	//               For each θ, the joint mode (β̂, û) is found by
-	//               solve_gaussian_henderson (one linear solve).  This matches
-	//               the profiling strategy used by lme4 / glmmTMB internally.
+	// Gaussian:     β is profiled out: the optimiser searches only over
+	//               θ = (τ, ω of every group, log σ), dimension
+	//               Σ q_g(q_g+1)/2 + 1 (σ is a parameter, not profiled out as
+	//               in lme4; the maximum is the same). For each θ the joint
+	//               mode (β̂, û) and the NLL come from one sparse solve
+	//               (GaussianSystem: β eliminated through the Schur
+	//               complement of the random-effects block, as lme4 does).
 	//
-	// Non-Gaussian: Phase 1 — Newton over θ only, with β profiled out via PIRLS.
-	//               Phase 2 — Newton over (β, θ) jointly, with u profiled out via
+	// Non-Gaussian: Phase 1 — over θ only, with β profiled out via PIRLS.
+	//               Phase 2 — over (β, θ) jointly, with u profiled out via
 	//               u-only IRLS.  Phase 2 is needed because the Laplace log-det
-	//               depends on β through the working weights.  Student-t skips
-	//               Phase 2 (σ–ν correlation makes the joint Hessian ill-conditioned).
+	//               depends on β through the working weights.  Student t runs
+	//               Phase 2 too (see below; FitOptions.phase2_student).
+	//
+	// Every stage goes through run_checked (checked_optimize): Newton with a
+	// finite-difference Hessian when the outer dimension is at most 2 (one
+	// random intercept), L-BFGS with a finite-difference gradient otherwise
+	// (Phase 2 always: β is in it), with the restart and boundary rules of
+	// checked_optimize.
 
 	Eigen::VectorXd beta_hat;
 	Eigen::VectorXd sigma2_u(G);
@@ -9149,6 +10025,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	std::vector<Eigen::MatrixXd> D_final;       // converged D_g = L Lᵀ (not inverted back from D_inv_final)
 	std::vector<Eigen::MatrixXd> L_final;       // and its Cholesky factor
 	Eigen::MatrixXd vcov_gauss;                 // Var(β̂ | θ̂) of a Gaussian fit (solve_gaussian_lambda)
+	double gauss_cancel = 0.0;                  // relative accuracy of X'V⁻¹X at the end (GaussianSystem)
 	double sigma2 = 0;
 	int niter = 0;
 	bool converged = true;
@@ -9395,7 +10272,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		// which also gives Var(β̂ | θ̂) accurately near a singular D.
 		auto final_gauss = solve_gaussian_lambda(L_final, sigma2, Xm, ym, lay, n, p,
 		                                         priors, coef_names, off_ptr,
-		                                         reml_active, &vcov_gauss);
+		                                         reml_active, &vcov_gauss, &gauss_cancel);
 		beta_hat = final_gauss.beta;
 
 		// Save for INLA grid integration (after Model is built).
@@ -9903,8 +10780,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	// ── Final result at converged estimates ──────────────────────────
 	//
-	// Gaussian:     one final Henderson solve at the converged (D_inv, σ²) —
-	//               exact because the Gaussian Henderson system is linear.
+	// Gaussian:     one final solve at the converged (Λ, σ²) (GaussianSystem) —
+	//               exact because the Gaussian system is linear.
 	// Non-Gaussian: one final u-only IRLS at the converged β̂ — this preserves
 	//               the Phase 2 β̂ without modifying it, while refining û.
 
@@ -9960,6 +10837,34 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		                 "log-likelihood, the information criteria and some standard errors are not available";
 	}
 
+	// ── Gaussian: fixed effects that cannot be computed accurately ──
+	//
+	// (Audit A3a-F7.) When the residual SD is tiny relative to the SDs of
+	// the random effects, X'V⁻¹X is the difference of two matrices that
+	// agree to all but a few of their digits (see GaussianSystem), and the
+	// fixed effects, their standard errors and the REML criterion keep
+	// only those digits; the objective is then noisy, and the optimiser can
+	// stop anywhere in the noise, even above the maximum. With a residual SD
+	// of 1e-5 of the group SD (10 groups of 5) about 5 digits remain and the
+	// fit agrees with the closed form; at 1e-6 about 3 remain, and it does
+	// not. Below 4 digits the fit is not called converged, and says why.
+	bool gauss_digits_lost = false;
+	if (is_gaussian && !priors && !invalid_end && !(gauss_cancel <= 1e-4))
+	{
+		gauss_digits_lost = true;
+		converged = false;
+		const int digits = std::isfinite(gauss_cancel) ? std::max(0, (int) std::floor(-std::log10(gauss_cancel))) : 0;
+		const String left = (digits >= 1) ? String::format("about %d significant digit%s remain%s", digits,
+		                                                     digits > 1 ? "s" : "", digits > 1 ? "" : "s")
+		                                  : String("no significant digit remains");
+		nonconv_reason = String::format(
+			"the residual standard deviation (%.3g) is so small relative to the standard deviations of the random "
+			"effects that the fixed effects cannot be computed accurately in double precision (%s in their "
+			"information matrix), so the fixed effects, their standard errors and the log-likelihood may be wrong; "
+			"check whether the response is (nearly) an exact function of the fixed and random effects",
+			std::sqrt(sigma2), left.data());
+	}
+
 	// ── Student t: ν on a bound ─────────────────────────────────────
 	//
 	// The optimisers hold log ν on a bound of [log NU_MIN, log NU_MAX]
@@ -9994,7 +10899,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			phi_in[p + saved_n_chol + 1] = (nu_on_bound < 0 ? LOG_NU_MIN : LOG_NU_MAX) - nu_on_bound * 1e-3;
 			const double f_in = chk.eval(phi_in);
 			if (std::isfinite(f_b) && std::isfinite(f_in)
-			    && f_in < f_b - 1e-8 * std::max(1.0, std::abs(f_b)))
+			    && f_in < f_b - objective_tol(f_b, 1e-8))
 			{
 				nu_bound_not_optimal = true;
 				converged = false;
@@ -10025,7 +10930,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		phi_in[p + saved_n_chol] = LOG_NB_THETA_MAX - 1e-3;
 		const double f_in = chk.eval(phi_in);
 		if (std::isfinite(f_b) && std::isfinite(f_in)
-		    && f_in < f_b - 1e-8 * std::max(1.0, std::abs(f_b)))
+		    && f_in < f_b - objective_tol(f_b, 1e-8))
 		{
 			theta_bound_not_optimal = true;
 			converged = false;
@@ -10050,6 +10955,17 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	Eigen::MatrixXd vcov;
 
+	// Gaussian (frequentist): Var(β̂ | θ̂) is S⁻¹ from the final solve (the
+	// Schur complement of the v block, see GaussianSystem), accurate near a
+	// singular D; no matrix of the size of the random effects is formed
+	// (audit A3a-F8). NaN, with a NaN SE for every coefficient, if the final
+	// solve failed.
+	if (is_gaussian && !priors)
+	{
+		vcov = (vcov_gauss.rows() == p) ? vcov_gauss
+		                               : Eigen::MatrixXd::Constant(p, p, std::numeric_limits<double>::quiet_NaN());
+	}
+	else
 	{
 		const bool student_observed_info = (fam_used.name == "student") && !priors;
 		Eigen::VectorXd w_se(n);
@@ -10226,10 +11142,6 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 		Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
 		vcov = Cinv.topLeftCorner(p, p);
-		// Gaussian (frequentist): the same block from the system in lme4's
-		// form, accurate near a singular D (see solve_gaussian_lambda).
-		if (is_gaussian && !priors && vcov_gauss.rows() == p && vcov_gauss.allFinite())
-			vcov = vcov_gauss;
 
 		// ── Beta: profile φ out by extending C with a φ row/column ──────
 		//
@@ -10365,15 +11277,16 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// a given speaker has the same `age` value, so the random slope
 	// `u_age` enters the linear predictor only through `u_age · age_i`
 	// with constant age_i, which is aliased with the random intercept
-	// `u_0i`.  The data therefore contains no curvature information
-	// about σ²_age or its correlation with σ²_0, and the posterior mode
-	// is determined entirely by the priors on those hyperparameters.
-	//
-	// glmmTMB catches this case by returning NA for logLik because its
-	// unregularized Hessian is singular.  Phonometrica's weakly-
-	// informative priors make the regularized objective smooth, so the
-	// optimizer reports convergence; without an explicit diagnostic,
-	// the user has no signal that the fit is non-informative in that
+	// `u_0i`.  The data therefore contain no information about σ²_age or
+	// its correlation with σ²_0 beyond that about the variance of
+	// u_0i + u_age · age_i: the likelihood is flat along a ridge, and a
+	// frequentist fit stops at some point of it (other programs may stop
+	// at another, with the same log-likelihood: −232.909803 in
+	// Phonometrica, glmer and glmmTMB on the audit's dataset, with
+	// different covariance parameters, audit A3b-F7); in a Bayesian fit
+	// the position along the ridge is set by the priors. The optimizer
+	// reports convergence either way; without an explicit diagnostic, the
+	// user has no signal that the fit is non-informative in that
 	// direction.
 	//
 	// This structural test inspects the design directly: for each
@@ -10421,20 +11334,19 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				if (constant_within_all_levels)
 				{
 					well_identified_flag = false;
-					identifiability_msg = String(
-						"A random-slope predictor is constant within "
-						"every level of its grouping factor, so the "
-						"corresponding variance component is not "
-						"identified by the data (the random slope is "
-						"aliased with the random intercept). The "
-						"reported mode is sustained by prior "
-						"regularization alone; glmmTMB would typically "
-						"return NA for this fit. Consider removing the "
-						"random slope or moving the predictor to a finer "
-						"grouping factor. Parameter estimates and "
-						"standard errors along that direction are "
-						"prior-driven and should be interpreted with "
-						"caution.");
+					const String term = (t < (intptr_t) groups[g].term_names.size()) ? groups[g].term_names[t]
+					                                                                  : String("slope");
+					identifiability_msg = String::format(
+						"The random slope '%s' by '%s' is for a predictor that is constant within every "
+						"level of '%s', so it cannot be told apart from the random intercept: the variance "
+						"of the random slope and its correlation with the intercept are not identified by "
+						"the data. %s Remove the random slope, or give it a grouping factor within whose "
+						"levels the predictor varies.",
+						term.data(), groups[g].name.data(), groups[g].name.data(),
+						priors ? "Their estimates are set by their priors alone."
+						       : "The likelihood is the same all along a ridge of their values, and the "
+						         "estimates reported are one point of it (other programs may report another "
+						         "with the same log-likelihood).");
 				}
 			}
 		}
@@ -10849,6 +11761,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	model.optimizer = optimizer_used;
 	model.well_identified = well_identified_flag;
 	model.fit_warning = identifiability_msg;
+	if (gauss_digits_lost) model.well_identified = false;
 
 	// Student t with ν on a bound (see the check before the standard
 	// errors): ν is not estimated there.
@@ -11336,9 +12249,13 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	// Attach diagnostic summary if relevant.
-	bool emit_summary = (n_basins > 1) || (n_succ < n_starts)
-	                    || opts.report_starts || polish_attempted;
+	// Attach the diagnostic summary when it says something about the fit:
+	// several distinct maxima, or when asked for (report_starts, polish).
+	// Starts that did not converge (for instance one that stopped on a bound
+	// of ν with the likelihood still rising inside, audit A1-F1) are not a
+	// problem of the selected fit, and a healthy fit has no warning (audit
+	// A1-F11).
+	bool emit_summary = (n_basins > 1) || opts.report_starts || polish_attempted;
 	if (emit_summary) {
 		String msg;
 		msg.append(String::format(

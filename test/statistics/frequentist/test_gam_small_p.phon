@@ -1,0 +1,39 @@
+# =====================================================================
+# test_gam_small_p.phon — the p-value of a parametric coefficient of a
+# Poisson GAM near 4e-139 (reference_gam_small_p.json, from
+# gen_reference_gam_small_p.R: mgcv, method = "REML").
+#
+# Regression test: the p-values of the parametric terms of GAMs fitted
+# by P-IRLS were 1 - cdf of a chi-squared variable, hence 0 below about
+# 1e-16 (the weakness of audit finding A2-F13, fixed for models without
+# smooths by fix batch 4). They are now computed from the upper tail.
+#
+# Checks: the coefficient and SE of x against mgcv (1e-4 relative), the
+# z statistic (1e-3 absolute), and the p-value within 0.1 % of mgcv's
+# (3.72e-139; a relative error of 0.1 % in p is an error of 4e-5 in z).
+# =====================================================================
+
+import stat_assert
+
+var GSP = load_reference(resolve_sibling("reference_gam_small_p.json"))
+
+start_section("SMALL P-VALUES OF THE PARAMETRIC TERMS OF GAMs")
+
+try
+    var d = load(resolve_data_path(GSP["file"]))
+    var m = fit(GSP["formula"], d, GSP["family"], {"fit_method": GSP["method"]})
+    var b = get_coef(m)
+    check("gam small p: coef x", b[2], GSP["coef"][2], 0.0, 0.0001 * abs(GSP["coef"][2]))
+    check("gam small p: se x", m.se[2], GSP["se"][2], 0.0, 0.0001 * GSP["se"][2])
+    check("gam small p: z x", m.stat[2], GSP["z"][2], 0.0, 0.001)
+    if m.p[2] > 0 then
+        record_pass()
+    else
+        record_fail("gam small p: p-value of x is " & m.p[2] & ", expected " & GSP["p"][2])
+    end
+    check("gam small p: p x", m.p[2], GSP["p"][2], 0.0, 0.001 * GSP["p"][2])
+catch e
+    record_fail("gam small p: fit() threw exception: " & e.message)
+end
+
+end_section()

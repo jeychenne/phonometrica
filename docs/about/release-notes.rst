@@ -277,8 +277,43 @@ Release notes
 - **Small p-values** are no longer rounded to 0: they are computed from the upper tail of the distribution, and keep
   their accuracy down to about 10⁻³⁰⁰ (they were 0 below about 10⁻¹⁶). This matters for ``log(m.p)`` and for
   corrections for multiple comparisons in scripts; the summary still shows "< 0.001". The same holds for mixed models,
-  marginal means and the likelihood ratio tests of model comparisons. A *p*-value that cannot be computed is NaN, with
-  a warning that says why, never the text of an internal error.
+  marginal means, the likelihood ratio tests of model comparisons, the parametric terms of GAMs and the outlier test
+  of the scaled residuals. A *p*-value that cannot be computed is NaN, with a warning that says why, never the text of
+  an internal error.
+- **Gaussian mixed models with many random effects are much faster.** A random intercept for 5,000 words (25,000
+  observations) took 7 minutes and now takes 0.2 seconds; with 10,000 words the fit did not finish in 25 minutes and
+  now takes 0.4 seconds, in 35 MB of memory; a model with crossed speakers and items and a random slope by speaker on
+  200,000 observations takes 26 seconds instead of 4 minutes (lme4: about 30 seconds). The data are summarized once
+  per fit and the random effects are handled as a sparse system, as lme4 does; the results are the same to rounding.
+  The tests of the fixed effects (Satterthwaite's degrees of freedom), **Compare** and ``evaluate()`` benefit as well.
+  Two factors that both have thousands of levels and are crossed at random remain slow (5,000 words crossed with
+  4,500 listeners: about 20 minutes, against about 30 for lme4); the manual explains why.
+- The optimizer of mixed models no longer stops short on large data sets. Its stopping rules were relative to the
+  size of the log-likelihood, which grows with the number of observations: with 30,000 observations a fit could stop
+  3 × 10⁻⁵ below the maximum, a random-effect standard deviation off in the fourth digit, and be reported as
+  converged. They are now in log-likelihood units (within 10⁻⁷ of the maximum), with a floor at the rounding level of
+  the log-likelihood.
+- Gaussian mixed models whose **residual standard deviation is tiny** compared with that of the random effects are
+  fitted correctly down to a ratio of about 10⁻⁵ (with 10 groups of 5 observations, a REML fit used to return an
+  intercept of 0 and a log-likelihood above the maximum, reported as converged). Below that, the fixed effects cannot
+  be computed accurately in double precision, and the fit is reported as not converged, with a warning that says why.
+  A response **without residual variation** (constant, or constant within the levels of a grouping factor, or
+  reproduced exactly by the random intercept and slopes of a factor) stops the fit with an error, "The residual
+  variance is zero: ...": the likelihood has no maximum. Such a fit used to return a model of NaN, or nonsense.
+- The inner iterations of non-Gaussian mixed models (binomial, Poisson, negative binomial, beta, Student *t*) stop on a
+  rule that does not depend on the units of the predictors or of the response (the size of the step in standard
+  errors), as ``glm`` fits already did. Ordinary fits change only in the last digits.
+- In the random-effects table of the summary and of the report, a variance or standard deviation that is not zero but
+  very small is shown with significant digits (``2.054e-10``), no longer as ``0.0000``; the warning about a boundary
+  fit, which comes with it, names the effects concerned.
+- A random slope for a predictor that is constant within the levels of its grouping factor (a between-speaker
+  predictor with a random slope by speaker) gets a clearer warning, which names the term and the factor; frequentist
+  fits were told about priors, which they do not have.
+- A linear model whose response is an exact linear function of the predictors warns "essentially perfect fit" by R's
+  rule (residual variance below 10⁻³⁰ times the mean square of the fitted values), which says that its standard
+  errors, tests and log-likelihood are not meaningful; the warning used to need residuals of exactly zero.
+- Student *t* models no longer put the summary of their multiple starts in the ``warning`` when some starts did not
+  converge but the fit is sound; it is given when several distinct maxima were found.
 - The coefficient tables of models without random effects name the reference distribution of their tests: ``t value``
   and ``Pr(>|t|)`` for Gaussian models, ``z value`` and ``Pr(>|z|)`` for the others. Student *t* models were labelled
   ``t value`` although their *p*-values come from the normal distribution, and the other families ``Pr(>|t|)``. The

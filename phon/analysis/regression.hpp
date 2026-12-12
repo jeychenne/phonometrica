@@ -69,33 +69,13 @@ Model poisson(const Array<double> &y, const Array<double> &X, bool robust,
               int max_iter = 200, const Array<double> &offset = Array<double>());
 
 
-//! Fits a negative binomial regression model via IWLS with alternating
-//! profile likelihood for the overdispersion parameter θ.
-//! \param y a count response vector.
-//! \param X an N by M design matrix (first column is the intercept).
-//! \param max_iter maximum number of outer iterations.
-//! \return a Model with negbin family diagnostics (theta stored in Model::theta).
-Model negbin(const Array<double> &y, const Array<double> &X,
-             int max_iter = 50, const Array<double> &offset = Array<double>());
-
-
-//! Fits a beta regression model via IWLS with alternating profile likelihood
-//! for the precision parameter φ (Ferrari & Cribari-Neto, 2004).
-//! Response y must be strictly in (0, 1).
-//! \param y a proportion response vector in (0, 1).
-//! \param X an N by M design matrix (first column is the intercept).
-//! \param max_iter maximum number of outer iterations.
-//! \return a Model with beta family diagnostics (phi stored in Model::phi).
-Model beta_regression(const Array<double> &y, const Array<double> &X,
-                      int max_iter = 50, const Array<double> &offset = Array<double>());
-
-
 //! Generic GLM fitting by iteratively reweighted least squares (IRLS, Fisher
 //! scoring) with a specified family; each weighted least-squares step is solved by
 //! a QR factorisation of √W X with scaled columns, and the iteration stops on a
 //! scale-invariant rule (see regression.cpp, audit A2-F3).
 //! This is the unified entry point that logit() and poisson() delegate to.
-//! Not suitable for negative binomial or beta (use negbin()/beta_regression() instead).
+//! Not suitable for the negative binomial or beta families, which are fitted by the
+//! Laplace engine (mixed_model.cpp) with or without random effects.
 //! \param y response vector.
 //! \param X design matrix.
 //! \param fam the GLM family (binomial, poisson, etc.).

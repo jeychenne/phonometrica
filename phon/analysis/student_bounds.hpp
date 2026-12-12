@@ -35,11 +35,17 @@ namespace phonometrica::stats {
 // Numerical clamp on Student-t degrees of freedom ν
 // =====================================================================
 //
-// Lower bound (NU_MIN = 2). Hard mathematical constraint: the Student-t
-// variance is σ² · ν / (ν − 2), undefined for ν ≤ 2.  Values below 2 also
-// break the IRLS working-weight derivation used by the PIRLS solver and
-// the Fisher-information-based Laplace approximation.  Cannot be relaxed
-// without redesigning the engine's Student-t treatment.
+// Lower bound (NU_MIN = 2). A modelling choice, not a mathematical
+// constraint: ν is restricted to [2, 1000] so that the residual variance,
+// σ² ν/(ν − 2), is finite. The likelihood itself is defined for every
+// ν > 0, and so are the quantities the engine computes from it: the IRLS
+// weight (ν + 1)/(νσ² + r²), the observed information and the expected
+// information (ν + 1)/((ν + 3)σ²) (glmmTMB's t_family only requires ν > 0,
+// brms's student ν > 1). When the data have heavier tails than t₂ the
+// estimate is the constrained maximum, on ν = 2, with the scale σ inflated
+// to compensate; the fit then says so (a warning distinct from that of the
+// upper bound, and well_identified = false), in every engine (audit
+// A1-F6). Allowing ν < 2 would only need NU_MIN to change here.
 //
 // Upper bound (NU_MAX = 1000). Numerical convenience: as ν → ∞ the
 // Student-t converges to Gaussian, so any sufficiently large value is

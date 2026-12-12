@@ -811,6 +811,15 @@ if(TARGET phon_stats)
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/timing_guard_lm.phon)
     set_tests_properties(stats_lm_timing PROPERTIES TIMEOUT 20)
 
+    # Timing guard of Gaussian mixed models with many random effects (audit A3a-F8): a random intercept for 4,000
+    # words (20,000 observations), fitted under ML and REML, took minutes when a dense matrix of the size of the
+    # random effects was factorised at every evaluation of the objective, and takes about a second now (see
+    # test/statistics/frequentist/test_mixed_timing.phon, which also checks the estimates against lme4).
+    add_test(NAME stats_mixed_timing
+             COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
+                     ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/timing_guard_mixed.phon)
+    set_tests_properties(stats_mixed_timing PROPERTIES TIMEOUT 30)
+
     # Pointwise functions of the statistical families against high-precision references (audit A1-F3, A1-F7, A1-F8;
     # tools/test_family_numerics.cpp).
     add_test(NAME family_numerics

@@ -1,0 +1,28 @@
+{
+  "generator": "gen_reference_student_nu_lower.R",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "glmmTMB_version": "1.1.13",
+  "models": {
+    "fixed": {
+      "file": "student_nu_lower/student_nu_1.2.tsv",
+      "formula": "y ~ x",
+      "nu": 2,
+      "coef": [1501.57199722705, 102.288819410982],
+      "sigma": 40.9730637894896,
+      "loglik": -1790.06044607891,
+      "nu_unconstrained": 1.01059399402257,
+      "loglik_unconstrained": -1769.26869263732
+    },
+    "mixed": {
+      "file": "student_nu_lower/mixed_nu_lower.tsv",
+      "formula": "y ~ x + (1 | speaker)",
+      "nu": 2,
+      "coef": [14.8883154737738, 1.03366675162048],
+      "sigma": 0.420494455406741,
+      "loglik": -413.187657181583,
+      "ranef_sd": [0.353615541329165],
+      "nu_unconstrained": 1.1432827702054,
+      "loglik_unconstrained": -400.689668999476
+    }
+  }
+}

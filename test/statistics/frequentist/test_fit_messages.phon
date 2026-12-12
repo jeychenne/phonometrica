@@ -1,0 +1,72 @@
+# =====================================================================
+# test_fit_messages.phon — warnings and messages of fits
+# (reference_fit_messages.json, from gen_reference_fit_messages.R).
+#
+# Regression tests for audit findings A1-F11 (items 4 and 5) and A3b-F7
+# (item 1):
+#   * a linear model whose response is an exact linear function of the
+#     predictor warns "essentially perfect fit" (R's rule in summary.lm:
+#     residual variance below 1e-30 (mean(f)^2 + var(f))) and keeps the
+#     fit; with a residual SD of 1e-6 it does not warn (nor does R);
+#   * a random slope for a predictor that is constant within the levels
+#     of its grouping factor: the message names the term and the factor,
+#     says that the likelihood is flat along a ridge and mentions no
+#     prior (a frequentist fit) and no other program's behaviour;
+#   * healthy Student-t fits have no warning (the multi-start summary is
+#     not put in the warning).
+# =====================================================================
+
+import stat_assert
+
+var FM = load_reference(resolve_sibling("reference_fit_messages.json"))
+
+start_section("WARNINGS AND MESSAGES (A1-F11, A3b-F7)")
+
+try
+    var mp = fit("y ~ x", load(resolve_data_path(FM["perfect"]["file"])))
+    check("perfect fit: intercept", get_coef(mp)[1], 3, 0.0, 1e-9)
+    check("perfect fit: slope", get_coef(mp)[2], 2, 0.0, 1e-9)
+    if contains(mp.warning, "essentially perfect fit") and contains(mp.warning, "not meaningful") then
+        record_pass()
+    else
+        record_fail("perfect fit: no warning ('" & mp.warning & "')")
+    end
+    var mn = fit("y ~ x", load(resolve_data_path(FM["near"]["file"])))
+    check("near-perfect fit: slope", get_coef(mn)[2], FM["near"]["coef"][2], 0.0, 1e-9)
+    if mn.warning == "" then
+        record_pass()
+    else
+        record_fail("near-perfect fit: unexpected warning '" & mn.warning & "'")
+    end
+catch e
+    record_fail("perfect fit: fit() threw exception: " & e.message)
+end
+
+try
+    var b = load(resolve_data_path("mixed_satterthwaite/between.tsv"))
+    var mb = fit("y ~ x + (1 + x | speaker)", b, {"fit_method": "ML"})
+    var w = mb.warning
+    if not mb.well_identified and contains(w, "'x' by 'speaker'") and contains(w, "ridge") and not contains(w, "prior") and not contains(w, "glmmTMB") then
+        record_pass()
+    else
+        record_fail("between-speaker random slope: well_identified " & mb.well_identified & ", warning '" & w & "'")
+    end
+catch e
+    record_fail("between-speaker random slope: fit() threw exception: " & e.message)
+end
+
+var healthy = ["d01", "d04", "d07", "d18"]
+for k = 1 to len(healthy) do
+    try
+        var ms = fit("y ~ x", load(resolve_data_path("student_nu_bound/" & healthy[k] & ".csv")), "student")
+        if ms.converged and ms.well_identified and ms.warning == "" then
+            record_pass()
+        else
+            record_fail("student " & healthy[k] & ": converged " & ms.converged & ", warning '" & ms.warning & "'")
+        end
+    catch e
+        record_fail("student " & healthy[k] & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

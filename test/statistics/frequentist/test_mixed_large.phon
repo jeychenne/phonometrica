@@ -1,0 +1,83 @@
+# =====================================================================
+# test_mixed_large.phon — Gaussian mixed models with many random
+# effects (reference_mixed_large.json, from gen_reference_mixed_large.R:
+# lme4 1.1-38 and lmerTest 3.1-3).
+#
+# Regression test for audit finding A3a-F8. The Gaussian objective
+# assembled and factorised a dense matrix of the size of the number of
+# random effects at every evaluation, and the covariance of the fixed
+# effects came from a dense inverse of the same matrix: a random
+# intercept for 5,000 words took 7 minutes. The cross-products are now
+# accumulated once per fit and the random-effects block is factorised
+# sparsely (GaussianSystem in mixed_model.cpp). The model of the ctest
+# timing guard (4,000 words) is in test_mixed_timing.phon.
+#
+# Models, each under ML and REML: 2,000 words with a word-level
+# covariate (Satterthwaite df near J - 2); speakers x items with a
+# random slope by speaker; two correlated random slopes; words read by
+# speakers drawn at random (sparse coupling of the two factors); words
+# in overlapping phrases (the sparse LDL' is chosen); 6,000 Zipf-like
+# words crossed with 40 speakers, 30,000 observations, where the
+# optimiser used to stop 2.7e-5 below the maximum under ML (its stopping
+# rules were relative to |log-likelihood|): there the log-likelihood
+# must not be more than 1e-7 below lme4's and the SDs within 1e-4.
+#
+# Checks, for every fit: the log-likelihood (1e-4), coefficients within
+# 0.1 % of an SE, SEs and random-effect SDs (0.1 %), Satterthwaite df
+# (0.5 %) and p-values (1e-3) against lmerTest; the method; converged,
+# no warning.
+# =====================================================================
+
+import stat_assert
+
+function check_rel_large(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+var LARGE = load_reference(resolve_sibling("reference_mixed_large.json"))["models"]
+
+var large_names = ["words2000_ML", "words2000_REML", "crossed_ML", "crossed_REML", "slopes2_ML", "slopes2_REML", "words_speakers_ML", "words_speakers_REML", "words_phrases_ML", "words_phrases_REML", "zipf_ML", "zipf_REML"]
+
+start_section("GAUSSIAN MIXED MODELS WITH MANY RANDOM EFFECTS (A3a-F8)")
+
+for k = 1 to len(large_names) do
+    var tag = large_names[k]
+    var r = LARGE[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, {"fit_method": r["method"]})
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.001 * r["se"][j])
+            check_rel_large(tag & " se " & j, m.se[j], r["se"][j], 0.001)
+            check_rel_large(tag & " df " & j, m.coef_df[j], r["df"][j], 0.005)
+            check(tag & " p " & j, m.p[j], r["p"][j], 0.0, 0.001)
+        end
+        var sd = m.ranef_sd
+        check_int(tag & " number of SDs", len(sd), len(r["ranef_sd"]))
+        if starts_with(tag, "zipf") then
+            # Within 1e-7 of lme4's maximum (not below it by more), SDs to 1e-4.
+            if m.loglik >= r["loglik"] - 0.0000001 then
+                record_pass()
+            else
+                record_fail(tag & ": log-likelihood " & m.loglik & " is " & (r["loglik"] - m.loglik) & " below lme4's maximum")
+            end
+            for j = 1 to len(r["ranef_sd"]) do
+                check_rel_large(tag & " sd (1e-4) " & j, sd[j], r["ranef_sd"][j], 0.0001)
+            end
+        end
+        for j = 1 to len(r["ranef_sd"]) do
+            check_rel_large(tag & " sd " & j, sd[j], r["ranef_sd"][j], 0.001)
+        end
+        if m.fit_method == r["method"] and m.converged and m.warning == "" then
+            record_pass()
+        else
+            record_fail(tag & ": fit_method " & m.fit_method & ", converged " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

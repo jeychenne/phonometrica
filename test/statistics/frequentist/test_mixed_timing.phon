@@ -1,0 +1,48 @@
+# =====================================================================
+# test_mixed_timing.phon — a random intercept for 4,000 words (20,000
+# observations), under ML and REML (reference_mixed_large.json, from
+# gen_reference_mixed_large.R: lme4 1.1-38 and lmerTest 3.1-3).
+#
+# Regression test for audit finding A3a-F8: the Gaussian objective
+# factorised a dense 4,000 x 4,000 matrix at every evaluation (5,000
+# words: 7 minutes for one fit). It takes well under a second now. This
+# file checks the estimates against lme4; the time is guarded by ctest
+# (stats_mixed_timing runs timing_guard_mixed.phon, which imports this
+# file, with a time limit), since phon scripts have no clock.
+# =====================================================================
+
+import stat_assert
+
+var TREF = load_reference(resolve_sibling("reference_mixed_large.json"))["models"]
+
+start_section("RANDOM INTERCEPT FOR 4,000 WORDS (A3a-F8)")
+
+var timing_data = load(resolve_data_path(TREF["words4000_ML"]["file"]))
+var timing_methods = ["ML", "REML"]
+for k = 1 to 2 do
+    var fm = timing_methods[k]
+    var tag = "words4000_" & fm
+    var r = TREF[tag]
+    try
+        var m = fit(r["formula"], timing_data, {"fit_method": fm})
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.001 * r["se"][j])
+            check(tag & " se " & j, m.se[j], r["se"][j], 0.0, 0.001 * r["se"][j])
+            check(tag & " df " & j, m.coef_df[j], r["df"][j], 0.0, 0.005 * r["df"][j])
+        end
+        for j = 1 to len(r["ranef_sd"]) do
+            check(tag & " sd " & j, m.ranef_sd[j], r["ranef_sd"][j], 0.0, 0.001 * r["ranef_sd"][j])
+        end
+        if m.converged and m.warning == "" then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

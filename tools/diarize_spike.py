@@ -212,7 +212,7 @@ def ahc(e, k):
     return fcluster(z, k, 'maxclust') - 1
 
 
-def spectral(e, k):
+def spectral(e, k, deterministic=False):
     """Spectral clustering of the cosine affinity, pruned to the p nearest neighbours of each row (binarised and
     symmetrised); p chosen as in NME-SC (Park et al. 2019) with the eigengap at the known k."""
     from sklearn.cluster import KMeans
@@ -235,7 +235,78 @@ def spectral(e, k):
         if best is None or ratio < best[0]:
             best = (ratio, v[:, :k])
     vec = best[1]
+    if deterministic == 'fp':
+        return kmeans_fp(vec, k)
+    if deterministic:
+        return kmeans_pp(vec, k, seed=int(deterministic))
     return KMeans(k, n_init=10, random_state=0).fit_predict(vec)
+
+
+def lloyd(x, c, iters=100):
+    labels = None
+    for _ in range(iters):
+        new = np.argmin(((x[:, None, :] - c[None, :, :]) ** 2).sum(axis=2), axis=1)
+        if labels is not None and (new == labels).all():
+            break
+        labels = new
+        for j in range(len(c)):
+            if (labels == j).any():
+                c[j] = x[labels == j].mean(axis=0)
+    return labels, float(((x - c[labels]) ** 2).sum())
+
+
+def kmeans_pp(x, k, seed, n_init=10):
+    """k-means++ seeding with a fixed generator, n_init starts, lowest inertia kept (as scikit-learn, own generator)."""
+    rng = np.random.default_rng(seed)
+    best = None
+    for _ in range(n_init):
+        c = [x[rng.integers(len(x))]]
+        d = ((x - c[0]) ** 2).sum(axis=1)
+        for _ in range(1, k):
+            i = int(rng.choice(len(x), p=d / d.sum())) if d.sum() > 0 else int(rng.integers(len(x)))
+            c.append(x[i])
+            d = np.minimum(d, ((x - x[i]) ** 2).sum(axis=1))
+        labels, inertia = lloyd(x, np.array(c))
+        if best is None or inertia < best[0]:
+            best = (inertia, labels)
+    return best[1]
+
+
+def capped(e, k, cap):
+    """Spectral clustering of at most cap evenly spaced windows; every window then goes to the nearest centroid
+    (cosine) of those clusters. Windows of the sample keep their label."""
+    n = len(e)
+    if n <= cap:
+        return spectral(e, k, 1)
+    idx = np.unique(np.round(np.linspace(0, n - 1, cap)).astype(int))
+    sub = spectral(e[idx], k, 1)
+    c = np.array([e[idx][sub == j].mean(axis=0) if (sub == j).any() else np.zeros(e.shape[1]) for j in range(k)])
+    c /= np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-9)
+    labels = np.argmax(e @ c.T, axis=1)
+    labels[idx] = sub
+    return labels
+
+
+def kmeans_fp(x, k, iters=100):
+    """Lloyd's k-means seeded deterministically: the first point, then repeatedly the point farthest from the chosen
+    centres (what the C++ will do)."""
+    centres = [x[0]]
+    d = ((x - x[0]) ** 2).sum(axis=1)
+    for _ in range(1, k):
+        i = int(np.argmax(d))
+        centres.append(x[i])
+        d = np.minimum(d, ((x - x[i]) ** 2).sum(axis=1))
+    c = np.array(centres)
+    labels = None
+    for _ in range(iters):
+        new = np.argmin(((x[:, None, :] - c[None, :, :]) ** 2).sum(axis=2), axis=1)
+        if labels is not None and (new == labels).all():
+            break
+        labels = new
+        for j in range(k):
+            if (labels == j).any():
+                c[j] = x[labels == j].mean(axis=0)
+    return labels
 
 
 CLUSTERINGS = {
@@ -243,6 +314,12 @@ CLUSTERINGS = {
     'ahc-raw': ahc,
     'sc': lambda e, k: refine(e, spectral(e, k), k),
     'sc-raw': spectral,
+    'sc-fp': lambda e, k: spectral(e, k, 'fp'),
+    'sc-pp1': lambda e, k: spectral(e, k, 1),
+    'sc-cap1000': lambda e, k: capped(e, k, 1000),
+    'sc-cap2000': lambda e, k: capped(e, k, 2000),
+    'sc-cap300': lambda e, k: capped(e, k, 300),
+    'sc-pp2': lambda e, k: spectral(e, k, 2),
 }
 
 

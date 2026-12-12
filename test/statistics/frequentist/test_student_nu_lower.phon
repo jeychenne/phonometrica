@@ -1,0 +1,55 @@
+# =====================================================================
+# test_student_nu_lower.phon — Student-t fits whose maximum over
+# nu in [2, 1000] lies on the lower bound (reference_student_nu_lower.json,
+# from gen_reference_student_nu_lower.R: direct ML and glmmTMB with nu
+# fixed at 2).
+#
+# Regression test for audit finding A1-F6: nu is restricted to [2, 1000]
+# so that the residual variance is finite (a modelling choice; the
+# likelihood is defined for every nu > 0). On data with heavier tails
+# than t_2 the fit is the constrained maximum, on nu = 2, with the scale
+# inflated to compensate, and it must say so: a warning that names the
+# lower bound (distinct from that of the upper bound) and
+# well_identified = false. The fixed-effects case is the audit's
+# reproducer (nu = 2, sigma 40.97, log-likelihood -1790.0604); GAMs are
+# covered by test_student_gam_nu_bound.phon.
+#
+# Checks: nu = 2, the log-likelihood (1e-4), coefficients, sigma and the
+# random-intercept SD (1e-3 relative) at the constrained maximum,
+# converged, the lower-bound warning and well_identified = false.
+# =====================================================================
+
+import stat_assert
+
+var NUL = load_reference(resolve_sibling("reference_student_nu_lower.json"))["models"]
+
+start_section("STUDENT T ON THE LOWER BOUND OF NU (A1-F6)")
+
+var nul_tags = ["fixed", "mixed"]
+for k = 1 to len(nul_tags) do
+    var tag = nul_tags[k]
+    var r = NUL[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d, "student")
+        check(tag & " nu", m.nu, 2, 0.0, 0.000001)
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.001 * abs(r["coef"][j]))
+        end
+        check(tag & " sigma", m.sigma, r["sigma"], 0.0, 0.001 * r["sigma"])
+        if contains(r, "ranef_sd") then
+            check(tag & " sd", m.ranef_sd[1], r["ranef_sd"][1], 0.0, 0.001 * r["ranef_sd"][1])
+        end
+        if m.converged and not m.well_identified and contains(m.warning, "lower bound of the model") and contains(m.warning, "heavier tails") and contains(m.warning, "inflated") and not contains(m.warning, "upper bound") then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", well_identified " & m.well_identified & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

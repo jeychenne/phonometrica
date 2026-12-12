@@ -740,6 +740,12 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			for (intptr_t t = 0; t < m.random_effects[g].variance.size(); t++)
 				maxsd = std::max(maxsd, std::sqrt(std::max(0.0, m.random_effects[g].variance[t])));
 		const int sd_dec = decimalsFor(maxsd);
+		// An SD that is not zero but would round to zero at sd_dec decimals is
+		// shown with 3 significant digits (audit A3b-F7): a boundary fit,
+		// named by the warning, is then not shown as an exact zero.
+		auto sd_text = [sd_dec](double sd) {
+			return (sd > 0 && sd < 0.5 * std::pow(10.0, -sd_dec)) ? QString::number(sd, 'g', 3) : num(sd, sd_dec);
+		};
 
 		std::vector<ShareBlock::Item> items;
 		QStringList correlations;
@@ -761,11 +767,11 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 				{
 					item.share = var / total;
 					item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
-					item.note = tr("of the variance · SD %1").arg(num(sd, sd_dec)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
+					item.note = tr("of the variance · SD %1").arg(sd_text(sd)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
 				}
 				else
 				{
-					item.value = num(sd, sd_dec);
+					item.value = sd_text(sd);
 					item.note = estimate_unit.isEmpty() ? tr("standard deviation") : tr("standard deviation, in %1").arg(estimate_unit);
 				}
 				items.push_back(item);
@@ -796,11 +802,11 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			{
 				item.share = m.rse * m.rse / total;
 				item.value = QString::number(std::round(item.share * 100)) + QLatin1Char('%');
-				item.note = tr("of the variance · SD %1").arg(num(m.rse, sd_dec)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
+				item.note = tr("of the variance · SD %1").arg(sd_text(m.rse)) + (estimate_unit.isEmpty() ? QString() : QLatin1Char(' ') + estimate_unit);
 			}
 			else
 			{
-				item.value = num(m.rse, sd_dec);
+				item.value = sd_text(m.rse);
 				item.note = estimate_unit.isEmpty() ? tr("standard deviation") : tr("standard deviation, in %1").arg(estimate_unit);
 			}
 			items.push_back(item);

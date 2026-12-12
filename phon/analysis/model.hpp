@@ -379,7 +379,7 @@ struct Model
 
 	// ---- Student t regression specific ----
 	double sigma = 0;          // Student t scale parameter (σ > 0); 0 for other families
-	double nu = 0;             // Student t degrees of freedom (ν > 0); 0 for other families
+	double nu = 0;             // Student t degrees of freedom, in [2, 1000] (student_bounds.hpp); 0 for other families
 
 	// ---- Convergence (iterative methods) ----
 	int niter = 0;             // number of iterations (0 for OLS)

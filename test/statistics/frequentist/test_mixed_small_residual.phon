@@ -1,0 +1,121 @@
+# =====================================================================
+# test_mixed_small_residual.phon — a residual SD far below the group SD,
+# and responses without residual variation
+# (reference_mixed_small_residual.json, from
+# gen_reference_mixed_small_residual.R: the closed form of the balanced
+# one-way model).
+#
+# Regression test for audit finding A3a-F7. With 10 groups of 5 and a
+# residual SD of 1e-5 of the group SD, the REML fit returned an
+# intercept of 0 with an SE of NaN and a log-likelihood about 300 units
+# above the maximum, reported as converged; a response constant within
+# groups gave a "converged" model of nonsense.
+#
+# Checks:
+#   * residual SD 1e-2 ... 1e-5 of the group SD, ML and REML: converged,
+#     intercept within 0.1 % of its SE, SE, group SD and residual SD
+#     within 0.2 %, log-likelihood within 1e-4 of the closed form;
+#   * 1e-6: either the same, or not converged with a warning that says
+#     the fixed effects cannot be computed accurately;
+#   * no SE is ever 0;
+#   * a response constant within the levels of the grouping factor, a
+#     constant response, and a response that the random intercept and
+#     slope reproduce exactly within every level: errors that say the
+#     residual variance is zero;
+#   * a response that is exactly speaker + item: an error, or not
+#     converged with that warning.
+# =====================================================================
+
+import stat_assert
+
+var SMALLRES = load_reference(resolve_sibling("reference_mixed_small_residual.json"))["models"]
+
+function check_rel_sr(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+start_section("SMALL AND ZERO RESIDUAL VARIANCE (A3a-F7)")
+
+var sr_names = ["ladder_1e2_ML", "ladder_1e2_REML", "ladder_1e3_ML", "ladder_1e3_REML", "ladder_1e4_ML", "ladder_1e4_REML", "ladder_1e5_ML", "ladder_1e5_REML", "ladder_1e6_ML", "ladder_1e6_REML"]
+var accuracy_warning = "cannot be computed accurately"
+
+for k = 1 to len(sr_names) do
+    var tag = sr_names[k]
+    var r = SMALLRES[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit("y ~ 1 + (1 | g)", d, {"fit_method": r["method"]})
+        var b = get_coef(m)
+        if m.se[1] == 0 then
+            record_fail(tag & ": SE of 0")
+        else
+            record_pass()
+        end
+        if r["ratio"] >= 0.00001 or m.converged then
+            if m.converged then
+                record_pass()
+            else
+                record_fail(tag & ": not converged (warning '" & m.warning & "')")
+            end
+            check(tag & " intercept", b[1], r["coef"], 0.0, 0.001 * r["se"])
+            check_rel_sr(tag & " se", m.se[1], r["se"], 0.002)
+            check_rel_sr(tag & " sd(g)", m.ranef_sd[1], r["sd_g"], 0.002)
+            check_rel_sr(tag & " sigma", m.ranef_sd[2], r["sigma"], 0.002)
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        else
+            if contains(m.warning, accuracy_warning) and not m.well_identified then
+                record_pass()
+            else
+                record_fail(tag & ": not converged without the accuracy warning ('" & m.warning & "')")
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# Responses without residual variation: errors.
+var deg_files = ["zero_within.tsv", "constant.tsv", "slope_exact.tsv"]
+var deg_forms = ["y ~ 1 + (1 | g)", "y ~ 1 + (1 | g)", "y ~ x + (1 + x | g)"]
+var deg_texts = ["the response is constant within the levels of 'g'", "the response is constant", "within each level of 'g', the response is an exact linear function"]
+for k = 1 to len(deg_files) do
+    var d = load(resolve_data_path("mixed_small_residual/" & deg_files[k]))
+    var fms = ["ML", "REML"]
+    for j = 1 to 2 do
+        var tag = deg_files[k] & " " & fms[j]
+        try
+            var m = fit(deg_forms[k], d, {"fit_method": fms[j]})
+            record_fail(tag & ": no error (loglik " & m.loglik & ", converged " & m.converged & ")")
+        catch e
+            if contains(e.message, "The residual variance is zero") and contains(e.message, deg_texts[k]) then
+                record_pass()
+            else
+                record_fail(tag & ": unexpected error: " & e.message)
+            end
+        end
+    end
+end
+
+# speaker + item, exactly: not detected before the fit; the fit loses
+# the digits of the fixed effects and says so.
+var dx = load(resolve_data_path("mixed_small_residual/crossed_exact.tsv"))
+var fms_x = ["ML", "REML"]
+for j = 1 to 2 do
+    var tag = "crossed_exact " & fms_x[j]
+    try
+        var m = fit("y ~ 1 + (1 | speaker) + (1 | item)", dx, {"fit_method": fms_x[j]})
+        if not m.converged and contains(m.warning, accuracy_warning) and m.se[1] != 0 then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", SE " & m.se[1] & ", warning '" & m.warning & "'")
+        end
+    catch e
+        if contains(e.message, "The residual variance is zero") then
+            record_pass()
+        else
+            record_fail(tag & ": unexpected error: " & e.message)
+        end
+    end
+end
+
+end_section()

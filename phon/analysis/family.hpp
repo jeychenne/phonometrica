@@ -72,7 +72,9 @@ struct Family
 	// Unused (0) for other families.
 	double sigma = 0;
 
-	// Degrees-of-freedom parameter for Student t regression (ν > 0).
+	// Degrees-of-freedom parameter for Student t regression. The density is
+	// defined for every ν > 0; the model restricts ν to [NU_MIN, NU_MAX] =
+	// [2, 1000] so that the residual variance is finite (student_bounds.hpp).
 	// Controls tail heaviness; ν → ∞ reduces to Gaussian.
 	// Unused (0) for other families.
 	double nu = 0;
@@ -103,6 +105,9 @@ struct Family
 
 	// Deviance residuals: d(y, μ)
 	// Returns the vector of signed deviance residuals.
+	// Signed deviance residuals (R's residuals(type = "deviance")), for the residual and null
+	// deviances (regression.cpp). Not set for the beta and Student t families, which have no
+	// residual deviance in R's sense.
 	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> deviance_residuals;
 
 	// Optional custom IWLS weights for non-standard families (Student t, beta).
@@ -565,116 +570,6 @@ inline ColVector<double> negbin_deviance_residuals(const ColVector<double> &y, c
 	return dr;
 }
 
-// --- Profile θ (NB dispersion) given (y, μ) ---
-//
-// At a fixed mean structure, the NB conditional log-likelihood
-//
-//   log L(θ) = Σ_i [lgamma(y_i + θ) − lgamma(θ) − lgamma(y_i + 1)
-//                  + θ log(θ/(θ+μ_i)) + y_i log(μ_i/(θ+μ_i))]
-//
-// has a unique finite maximiser only when the data are overdispersed
-// (Var(y) > E[y]); otherwise log L is monotone increasing in θ toward
-// the Poisson-limit asymptote and the iteration is driven to the upper
-// clamp 1e6.  This matches MASS::glm.nb's behaviour.
-//
-// Score and Hessian:
-//   dL/dθ   = Σ [ψ(y_i+θ) − ψ(θ) + log(θ/(θ+μ_i)) + (μ_i − y_i)/(θ+μ_i)]
-//   d²L/dθ² = Σ [ψ'(y_i+θ) − ψ'(θ) + μ_i/(θ(θ+μ_i)) + (y_i − μ_i)/(θ+μ_i)²]
-//
-// We work in the unconstrained τ = log θ parameterisation:
-//   S(τ) = θ · dL/dθ
-//   H(τ) = θ² · d²L/dθ² + θ · dL/dθ
-//
-// **Critical numerical note.** Past the maximiser, the NB log-lik approaches
-// the Poisson asymptote from above; the τ-space Hessian flips sign there
-// (the function becomes locally convex even though it's still decreasing).
-// A pure Newton step on dL/dθ = 0 in this region inverts and walks θ off to
-// the upper clamp.  We protect against this with a sign-of-curvature check
-// (use Newton when H_τ < 0, gradient ascent otherwise) followed by a
-// backtracking line search that only accepts steps which actually increase L.
-// Without these guards the iteration is unsafe when initialised far above
-// the optimum.  Validated against MASS::glm.nb on overdispersed synthetic
-// data (n = 1000): converges to MASS's reference θ to ~10 digits from any
-// reasonable starting value.
-//
-// `theta_init` is typically the previous iteration's θ (warm start) or a
-// method-of-moments estimate ŷ²/(Var(y) − ŷ).
-inline double profile_negbin_theta(const ColVector<double> &y,
-                                    const ColVector<double> &mu,
-                                    double theta_init,
-                                    int max_iter = 50,
-                                    double tol = 1e-9)
-{
-	constexpr double THETA_LOW  = 1e-3;
-	constexpr double THETA_HIGH = 1e6;
-
-	double theta = std::clamp(theta_init, THETA_LOW, THETA_HIGH);
-	double L = negbin_loglik(y, mu, theta);
-	const intptr_t n = y.size();
-
-	for (int it = 0; it < max_iter; it++)
-	{
-		const double psi_t  = boost::math::digamma(theta);
-		const double psip_t = boost::math::trigamma(theta);
-
-		double dL_dt = 0;
-		double d2L_dt2 = 0;
-
-		for (intptr_t i = 0; i < n; i++)
-		{
-			const double yi = y[i];
-			const double mi = std::max(mu[i], 1e-10);
-			const double tm = theta + mi;
-
-			dL_dt   += boost::math::digamma(yi + theta) - psi_t
-			         + std::log(theta / tm)
-			         + (mi - yi) / tm;
-
-			d2L_dt2 += boost::math::trigamma(yi + theta) - psip_t
-			         + mi / (theta * tm)
-			         + (yi - mi) / (tm * tm);
-		}
-
-		const double S_tau = theta * dL_dt;
-		const double H_tau = theta * theta * d2L_dt2 + theta * dL_dt;
-
-		if (std::abs(S_tau) < tol) break;
-
-		// Newton when locally concave (right sign for a maximum); fall
-		// back to gradient ascent otherwise.  See header comment above
-		// for why this matters past the maximum.
-		double step;
-		if (std::isfinite(H_tau) && H_tau < 0)
-		{
-			step = -S_tau / H_tau;
-			step = std::clamp(step, -2.0, 2.0);
-		}
-		else
-		{
-			step = (S_tau > 0) ? +0.5 : -0.5;
-		}
-
-		// Backtracking line search: only accept a step that increases L.
-		const double tau = std::log(theta);
-		double theta_new = theta;
-		double L_new = L;
-		for (int bt = 0; bt < 25; bt++)
-		{
-			theta_new = std::clamp(std::exp(tau + step), THETA_LOW, THETA_HIGH);
-			L_new = negbin_loglik(y, mu, theta_new);
-			if (std::isfinite(L_new) && L_new > L) break;
-			step *= 0.5;
-			if (std::abs(step) < 1e-13) break;
-		}
-
-		if (!std::isfinite(L_new) || L_new <= L) break;  // line search exhausted
-		theta = theta_new;
-		L = L_new;
-	}
-
-	return theta;
-}
-
 // --- Beta (logit link, Ferrari & Cribari-Neto 2004 parameterisation) ---
 //
 // y ~ Beta(μφ, (1-μ)φ)  where φ > 0 is the precision parameter.
@@ -772,38 +667,12 @@ inline ColVector<double> beta_variance(const ColVector<double> &mu, double phi)
 	return (mu.array() * (1.0 - mu.array()) / (1.0 + phi)).matrix();
 }
 
-inline ColVector<double> beta_deviance_residuals(const ColVector<double> &y, const ColVector<double> &mu, double phi)
-{
-	// Signed deviance residuals:
-	//   d_i = sign(y_i - μ_i) * sqrt(2 * [loglik_sat_i - loglik_i])
-	// where the saturated model has μ = y.
-	intptr_t n = y.size();
-	ColVector<double> dr(n);
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-		double yi = y[i];
-
-		// Saturated: μ = y
-		double a_sat = yi * phi, b_sat = (1.0 - yi) * phi;
-		double ll_sat = std::lgamma(phi) - std::lgamma(a_sat) - std::lgamma(b_sat)
-		                + (a_sat - 1.0) * std::log(yi) + (b_sat - 1.0) * std::log(1.0 - yi);
-
-		// Fitted
-		double a_fit = mi * phi, b_fit = (1.0 - mi) * phi;
-		double ll_fit = std::lgamma(phi) - std::lgamma(a_fit) - std::lgamma(b_fit)
-		                + (a_fit - 1.0) * std::log(yi) + (b_fit - 1.0) * std::log(1.0 - yi);
-
-		double d = 2.0 * (ll_sat - ll_fit);
-		dr[i] = (yi >= mi ? 1.0 : -1.0) * std::sqrt(std::max(d, 0.0));
-	}
-	return dr;
-}
-
 // --- Student t (identity link, location-scale regression) ---
 //
 // y ~ t(μ, σ, ν)  where μ is the location (mean for ν > 1),
-// σ > 0 is the scale, and ν > 0 is the degrees of freedom.
+// σ > 0 is the scale, and ν is the degrees of freedom: the density is
+// defined for every ν > 0, and the model restricts ν to [2, 1000] so that
+// the variance is finite (student_bounds.hpp).
 //
 // E[Y] = μ (for ν > 1),  Var(Y) = σ² ν/(ν−2) (for ν > 2)
 //
@@ -812,8 +681,14 @@ inline ColVector<double> beta_deviance_residuals(const ColVector<double> &y, con
 //
 // Identity link (η = μ): same as Gaussian.
 //
-// IWLS weights (Fisher scoring for the location parameter):
+// IRLS weights of the EM algorithm for the location (Lange, Little & Taylor
+// 1989), used by the inner iterations:
 //   w_i = (ν + 1) / (ν σ² + (y_i − μ_i)²)
+// They are not the Fisher-scoring weights, which are the same for every
+// observation, (ν + 1)/((ν + 3) σ²) (the expected information), nor the
+// observed information, (ν + 1)(νσ² − r_i²)/(νσ² + r_i²)²; the Laplace
+// approximation and the standard errors use the observed information, with
+// the expected one as fallback (mixed_model.cpp).
 //
 // These are observation-dependent and downweight outliers: when ν → ∞,
 // w_i → 1/σ² (Gaussian); when ν is small, large residuals get much
@@ -835,7 +710,7 @@ inline double student_loglik(const ColVector<double> &y, const ColVector<double>
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double r = y[i] - mu[i];
-		ll += log_const - 0.5 * (nu + 1.0) * std::log(1.0 + r * r / (nu * sigma * sigma));
+		ll += log_const - 0.5 * (nu + 1.0) * std::log1p(r * r / (nu * sigma * sigma));
 	}
 	return ll;
 }
@@ -884,24 +759,6 @@ inline ColVector<double> student_laplace_weights(const ColVector<double> &y, con
 		w[i] = (nu + 1.0) * (nu_sigma2 - r2) / (denom * denom);
 	}
 	return w;
-}
-
-inline ColVector<double> student_deviance_residuals(const ColVector<double> &y, const ColVector<double> &mu,
-                                                  double sigma, double nu)
-{
-	// Signed deviance residuals: d_i = sign(y_i − μ_i) · sqrt(2 (ll_sat − ll_fit))
-	// The saturated model has μ = y (ll_sat_i = log_const, since log(1 + 0) = 0).
-	intptr_t n = y.size();
-	ColVector<double> dr(n);
-	double sigma2 = sigma * sigma;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double r = y[i] - mu[i];
-		// ll_sat_i - ll_fit_i = (ν+1)/2 · log(1 + r²/(νσ²))
-		double d = (nu + 1.0) * std::log(1.0 + r * r / (nu * sigma2));
-		dr[i] = (r >= 0 ? 1.0 : -1.0) * std::sqrt(std::max(d, 0.0));
-	}
-	return dr;
 }
 
 } // namespace detail
@@ -1154,9 +1011,6 @@ inline Family Family::beta(double phi)
 	f.variance = [phi](const ColVector<double> &mu) {
 		return detail::beta_variance(mu, phi);
 	};
-	f.deviance_residuals = [phi](const ColVector<double> &y, const ColVector<double> &mu) {
-		return detail::beta_deviance_residuals(y, mu, phi);
-	};
 	f.loglik_d3 = [phi](const ColVector<double> &y, const ColVector<double> &mu,
 	                     const ColVector<double> &eta) {
 		return d3_detail::beta_d3(y, mu, eta, phi);
@@ -1200,9 +1054,6 @@ inline Family Family::student(double sigma, double nu)
 	// Capture σ and ν by value in lambdas.
 	f.loglik = [sigma, nu](const ColVector<double> &y, const ColVector<double> &mu) {
 		return detail::student_loglik(y, mu, sigma, nu);
-	};
-	f.deviance_residuals = [sigma, nu](const ColVector<double> &y, const ColVector<double> &mu) {
-		return detail::student_deviance_residuals(y, mu, sigma, nu);
 	};
 	f.custom_weights = [sigma, nu](const ColVector<double> &y, const ColVector<double> &mu) {
 		return detail::student_weights(y, mu, sigma, nu);

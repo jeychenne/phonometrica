@@ -1,0 +1,14 @@
+{
+  "generator": "gen_reference_fit_messages.R",
+  "r_version": "R version 4.5.0 (2025-04-11)",
+  "perfect": {
+    "file": "fit_messages/perfect.tsv",
+    "coef": [3, 2],
+    "r_warns": true
+  },
+  "near": {
+    "file": "fit_messages/near.tsv",
+    "coef": [3.00000013353184, 2.00000000979403],
+    "r_warns": false
+  }
+}
