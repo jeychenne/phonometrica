@@ -22,9 +22,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <vector>
 #include <Eigen/Core>
 #include <boost/math/distributions/normal.hpp>
+#include <boost/math/distributions/students_t.hpp>
 
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/formula.hpp>
@@ -79,10 +81,23 @@ static String validate_scope(const Model &model, const PredictOptions &opts)
 			                      std::string(opts.re_smooths.data(), opts.re_smooths.size()).c_str());
 		}
 	}
+	if (opts.re_form != "none" && !model.has_random_effects())
+	{
+		// (Audit A7-F13.) Accepting it silently returned the population-level
+		// prediction as if it were conditional.
+		String msg = String::format("re_form = \"%s\" applies to models with random effects, and this model has "
+		                            "none: use re_form = \"none\" (the default).",
+		                            std::string(opts.re_form.data(), opts.re_form.size()).c_str());
+		bool re_smooth = false;
+		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
+			if (model.smooth_terms[i].basis_data.type == "re" || model.smooth_terms[i].basis == "re") re_smooth = true;
+		if (re_smooth) msg.append(" Its random-effect smooths s(g, bs = \"re\") are selected with re_smooths.");
+		return msg;
+	}
 	if (opts.type != "ci") {
-		return String("currently supports type=\"ci\" only. "
-		              "Prediction intervals (\"pi\", \"both\") will be added "
-		              "in a future release.");
+		return String("supports type=\"ci\" only (the interval of the mean): "
+		              "prediction intervals for a new observation (\"pi\", \"both\") "
+		              "are not available.");
 	}
 	if (opts.scale != "response" && opts.scale != "link") {
 		return String("scale must be either \"response\" or \"link\".");
@@ -128,7 +143,10 @@ static const Model::VariableInfo *find_variable_info(const Model &model, const S
 
 // Build a coefficient-name → coefficient-index (0-based) lookup over the
 // parametric block of the design matrix. Smooth columns are excluded —
-// their placement is found via SmoothResult::col_start instead.
+// their placement is found via SmoothResult::col_start instead. Used only to
+// find the fixed column of each random term of a conditional prediction
+// (resolve_re_groups), by equality of names built the same way on both
+// sides; no name is split or parsed.
 static std::map<std::string, intptr_t>
 build_coef_index(const Model &model, intptr_t parametric_end)
 {
@@ -157,251 +175,84 @@ static intptr_t parametric_end_of(const Model &model)
 }
 
 
-// Outcome of expanding a single new-data row's contribution to one variable.
-// 'numeric' rows produce a single (name="<var>", value=x) entry.
-// 'categorical' rows produce one entry per level (reference first): every
-// dummy is 0 except the dummy matching the cell, which is 1.0. A term that
-// codes the variable by treatment contrasts skips the first one. If the cell
-// is unseen, ok=false.
-struct ExpandedRowVar
+// The value of one variable of the fixed part in one row of new data, read
+// from its cell with the stored VariableInfo: the number of a numeric
+// variable, the indicator of the cell's level for a factor. False (with
+// `error` set) for a missing value, a non-number in a numeric column, or a
+// level not seen at fit time: the caller emits NaN for the row.
+static bool read_row_value(const DataTable &data, intptr_t row, intptr_t col,
+                           const Model::VariableInfo &vi, DesignLayout::Value &out, String &error)
 {
-	bool ok = true;
-	String error;     // populated when ok=false
-	bool numeric = true;
-	double numeric_value = 0.0;        // numeric only
-	Array<String> dummy_names;          // categorical only: name of each dummy column
-	std::vector<double> dummy_values;   // categorical only: 0/1 entries, parallel to dummy_names
-};
-
-
-// Expand a variable for one new-data row, using saved VariableInfo.
-// Errors: cell is empty, cell fails numeric parse for a numeric variable,
-// cell value is unseen for a categorical variable.
-static ExpandedRowVar
-expand_row_variable(const DataTable &data, intptr_t row, intptr_t col,
-                    const Model::VariableInfo &vi)
-{
-	ExpandedRowVar out;
 	String cell = data.get_cell(row, col);
 
 	if (vi.numeric)
 	{
-		out.numeric = true;
-		double x = 0;
-		// try_parse_double-like behaviour: if parse fails or cell is missing
-		// (a missing-value token of the table), flag the row as
-		// unpredictable. Caller emits NaN.
+		// A missing-value token of the table, a failed or partial parse
+		// ("1.5abc"): the row cannot be predicted.
 		if (DataTable::is_missing_value_token(cell.view())) {
-			out.ok = false;
-			out.error = String("missing value");
-			return out;
+			error = String("missing value");
+			return false;
 		}
+		double x = 0;
 		try
 		{
 			std::string s(cell.data(), cell.size());
 			size_t pos = 0;
 			x = std::stod(s, &pos);
-			// Reject "1.5abc" — partial parses are not OK for numeric predictors.
 			while (pos < s.size() && std::isspace((unsigned char) s[pos])) pos++;
 			if (pos != s.size()) {
-				out.ok = false;
-				out.error = String("non-numeric value");
-				return out;
+				error = String("non-numeric value");
+				return false;
 			}
 		}
 		catch (...)
 		{
-			out.ok = false;
-			out.error = String("non-numeric value");
-			return out;
+			error = String("non-numeric value");
+			return false;
 		}
-		// The text validates the cell; the value is read at full precision (a concordance rounds its cells for
-		// display).
+		// The text validates the cell; the value is read at full precision (a
+		// concordance rounds its cells for display).
 		double exact = data.get_number(row, col);
-		out.numeric_value = std::isnan(exact) ? x : exact;
-		return out;
+		out.x = std::isnan(exact) ? x : exact;
+		out.w.clear();
+		return true;
 	}
 
-	// Categorical.
-	out.numeric = false;
-	if (vi.levels.size() < 2) {
-		// Should not happen — fit-time check would have rejected.
-		out.ok = false;
-		out.error = String("variable has fewer than 2 levels");
-		return out;
-	}
-
-	// Reference level is at position 0 in vi.levels (extract_levels guarantees).
-	// Dummies are columns named "<var>[<lev>]" for every level.
-	intptr_t found_index = -1;      // 0-based; -1 means "not in levels"
+	// Categorical: one indicator per level, reference first; the layout
+	// takes all of them or all but the first, as the margin rule decides.
+	intptr_t found = -1;
 	for (intptr_t k = 0; k < vi.levels.size(); k++)
 	{
-		if (cell == vi.levels[k]) {
-			found_index = k;
-			break;
-		}
+		if (cell == vi.levels[k]) { found = k; break; }
 	}
-	if (found_index < 0)
+	if (found < 0)
 	{
-		out.ok = false;
-		out.error = String::format(
-			"unseen level '%s' for variable '%s' (allow_new_levels is not yet supported)",
-			std::string(cell.data(), cell.size()).c_str(),
-			std::string(vi.name.data(), vi.name.size()).c_str());
-		return out;
+		error = String::format("unseen level '%s' for variable '%s'",
+		                       std::string(cell.data(), cell.size()).c_str(),
+		                       std::string(vi.name.data(), vi.name.size()).c_str());
+		return false;
 	}
-
-	// One indicator per level, reference first: a term uses all of them or
-	// all but the first, as the margin rule decides (see build_param_row).
-	for (intptr_t k = 0; k < vi.levels.size(); k++)
-	{
-		String name = vi.name;
-		name.append("[");
-		name.append(vi.levels[k]);
-		name.append("]");
-		out.dummy_names.append(std::move(name));
-		out.dummy_values.push_back(found_index == k ? 1.0 : 0.0);
-	}
-	return out;
+	out.w.assign((size_t) vi.levels.size(), 0.0);
+	out.w[(size_t) found] = 1.0;
+	return true;
 }
 
 
-// Build the parametric portion of x_row for one row of newdata, in the
-// coefficient ordering implied by model.coef_names. Returns false if
-// any predictor in the formula could not be evaluated for this row;
-// the caller emits NaN for the row.
-//
-// On success, x_row[0..parametric_end) is populated (intercept + main
-// effects + interactions, every coefficient name in the parametric block
-// is touched exactly once).
-static bool build_param_row(const DataTable &newdata, intptr_t row,
-                            const Formula &formula,
-                            const Model &model,
-                            const std::map<std::string, intptr_t> &coef_idx,
-                            const std::map<String, intptr_t> &col_idx,
-                            std::vector<double> &x_row,
-                            String &row_error)
+// Build the parametric portion of x_row for one row of newdata through the
+// design layout (no coefficient name is looked up). `var_col` gives the
+// newdata column of each variable of the layout. Returns false if a
+// predictor could not be evaluated for this row; the caller emits NaN.
+static bool build_param_row(const DataTable &newdata, intptr_t row, const DesignLayout &layout,
+                            const std::vector<intptr_t> &var_col, std::vector<DesignLayout::Value> &values,
+                            std::vector<double> &x_row, String &row_error)
 {
-	auto put = [&](const String &name, double value) -> bool
+	values.resize((size_t) layout.nvars());
+	for (intptr_t v = 0; v < layout.nvars(); v++)
 	{
-		auto it = coef_idx.find(std::string(name.data(), name.size()));
-		if (it == coef_idx.end())
-		{
-			// A name we built doesn't appear in model.coef_names. This
-			// would mean the variable_info / formula and the saved beta
-			// are out of sync — a hard logic error, surface clearly.
-			row_error = String::format(
-				"internal: predicted column '%s' not present in model "
-				"coefficient names", std::string(name.data(), name.size()).c_str());
+		if (!read_row_value(newdata, row, var_col[(size_t) v], layout.info(v), values[(size_t) v], row_error))
 			return false;
-		}
-		x_row[(size_t) it->second] = value;
-		return true;
-	};
-
-	// Intercept
-	if (formula.intercept) {
-		if (!put(String("Intercept"), 1.0)) return false;
 	}
-
-	// Cache expansions per variable (an interaction may reference the
-	// same variable twice; we still only expand it once). Keyed by
-	// variable name, value is the expansion.
-	std::map<std::string, ExpandedRowVar> cache;
-	auto get_expansion = [&](const String &var_name) -> ExpandedRowVar *
-	{
-		std::string key(var_name.data(), var_name.size());
-		auto cit = cache.find(key);
-		if (cit != cache.end()) return &cit->second;
-
-		auto colit = col_idx.find(var_name);
-		if (colit == col_idx.end()) {
-			ExpandedRowVar bad;
-			bad.ok = false;
-			bad.error = String::format("variable '%s' not present in newdata",
-				std::string(var_name.data(), var_name.size()).c_str());
-			cache[key] = std::move(bad);
-			return &cache[key];
-		}
-		auto vi = find_variable_info(model, var_name);
-		if (!vi) {
-			ExpandedRowVar bad;
-			bad.ok = false;
-			bad.error = String::format(
-				"internal: variable '%s' has no saved VariableInfo",
-				std::string(var_name.data(), var_name.size()).c_str());
-			cache[key] = std::move(bad);
-			return &cache[key];
-		}
-		cache[key] = expand_row_variable(newdata, row, colit->second, *vi);
-		return &cache[key];
-	};
-
-	// The coding of each factor in each term, as at fit time (R's margin
-	// rule, full_dummy_coding): k indicator columns, or k - 1 contrasts.
-	auto coding = full_dummy_coding(formula.fixed, formula.intercept, [&](const String &v) {
-		auto *vi = find_variable_info(model, v);
-		return vi && !vi->numeric;
-	});
-
-	for (intptr_t i = 0; i < formula.fixed.size(); i++)
-	{
-		auto &ft = formula.fixed[i];
-
-		// Collect the per-variable column-name + value pairs, then take the
-		// cartesian product to build the interaction columns. This must match
-		// build_interaction()'s naming and ordering exactly.
-		struct Component { Array<String> names; std::vector<double> vals; };
-		std::vector<Component> comps;
-		for (intptr_t j = 0; j < ft.variables.size(); j++)
-		{
-			auto *exp = get_expansion(ft.variables[j]);
-			if (!exp->ok) { row_error = exp->error; return false; }
-			Component c;
-			if (exp->numeric)
-			{
-				c.names.append(ft.variables[j]);
-				c.vals.push_back(exp->numeric_value);
-			}
-			else
-			{
-				intptr_t from = coding[(size_t) i][(size_t) j] ? 0 : 1;
-				for (intptr_t k = from; k < exp->dummy_names.size(); k++)
-				{
-					c.names.append(exp->dummy_names[k]);
-					c.vals.push_back(exp->dummy_values[(size_t) k]);
-				}
-			}
-			comps.push_back(std::move(c));
-		}
-		// Cartesian product, mirroring build_interaction in fitting.cpp.
-		Array<String> result_names = comps[0].names;
-		std::vector<double> result_vals = comps[0].vals;
-		for (size_t c = 1; c < comps.size(); c++)
-		{
-			Array<String> new_names;
-			std::vector<double> new_vals;
-			for (intptr_t li = 0; li < result_names.size(); li++)
-			{
-				for (intptr_t ri = 0; ri < comps[c].names.size(); ri++)
-				{
-					String name = result_names[li];
-					name.append(":");
-					name.append(comps[c].names[ri]);
-					new_names.append(std::move(name));
-					new_vals.push_back(result_vals[(size_t) li]
-					                   * comps[c].vals[(size_t) ri]);
-				}
-			}
-			result_names = std::move(new_names);
-			result_vals = std::move(new_vals);
-		}
-		for (intptr_t k = 0; k < result_names.size(); k++)
-		{
-			if (!put(result_names[k], result_vals[(size_t) k])) return false;
-		}
-	}
-
+	layout.row(values, x_row.data());
 	return true;
 }
 
@@ -617,11 +468,26 @@ static double linkinv_scalar(const String &family, double eta)
 
 // ─── CI assembly on link scale ───────────────────────────────────────
 
-// Given fit on link scale and SE on link scale, fill ci_lower/ci_upper.
-// Endpoints transform via the (monotone) inverse link if scale="response".
+// The df of the reference distribution of the interval of a prediction
+// whose parametric design row is x (length model.nfixed): the rule of the
+// marginal means (audit A7-F5), Model::contrast_df: n − p for a Gaussian
+// model without random effects, Satterthwaite's df of x'β for a Gaussian
+// mixed model, n − edf for a Gaussian model with smooth terms, +∞ (the
+// standard normal) otherwise and for Bayesian fits. NaN when Satterthwaite's
+// df cannot be computed (the interval is then NaN, as in the marginal means).
+static double prediction_df(const Model &model, const double *x)
+{
+	return model.contrast_df(x);
+}
+
+// Given fit on link scale, SE on link scale and the df of each row, fill
+// ci_lower/ci_upper with the t quantile on that df (the standard normal for
+// df = +∞). Endpoints transform via the (monotone) inverse link if
+// scale="response".
 static void assemble_ci(const Model &model, const PredictOptions &opts,
                         const std::vector<double> &eta,
                         const std::vector<double> &se,
+                        const std::vector<double> &df,
                         PredictResult &out)
 {
 	intptr_t n = (intptr_t) eta.size();
@@ -630,9 +496,20 @@ static void assemble_ci(const Model &model, const PredictOptions &opts,
 	out.ci_lower = Array<double>(n, 0.0);
 	out.ci_upper = Array<double>(n, 0.0);
 
-	// Two-sided z-quantile for the requested coverage.
-	boost::math::normal N(0.0, 1.0);
-	double z = boost::math::quantile(N, 0.5 + 0.5 * opts.ci_level);
+	const double p_upper = 0.5 + 0.5 * opts.ci_level;
+	const double z = boost::math::quantile(boost::math::normal(0.0, 1.0), p_upper);
+	// Rows usually share their df (every model but Gaussian mixed ones).
+	double last_df = std::numeric_limits<double>::infinity(), last_q = z;
+	auto quantile = [&](double d) -> double {
+		if (std::isnan(d) || d <= 0) return std::numeric_limits<double>::quiet_NaN();
+		if (!std::isfinite(d)) return z;
+		if (d != last_df)
+		{
+			last_df = d;
+			last_q = boost::math::quantile(boost::math::students_t(d), p_upper);
+		}
+		return last_q;
+	};
 
 	bool resp = (opts.scale == "response");
 
@@ -650,8 +527,9 @@ static void assemble_ci(const Model &model, const PredictOptions &opts,
 			continue;
 		}
 
-		double lo_link = eta_i - z * se_i;
-		double hi_link = eta_i + z * se_i;
+		const double q = (size_t) i < df.size() ? quantile(df[(size_t) i]) : z;
+		double lo_link = eta_i - q * se_i;
+		double hi_link = eta_i + q * se_i;
 
 		if (resp)
 		{
@@ -846,11 +724,19 @@ SmoothTermKey smooth_term_key(const Model::SmoothResult &sm)
 	key.variable = sm.variable;
 	if (!sm.by.empty() && !key.random_effect)
 	{
-		// By-factor slice: fitting.cpp labels it "<x>:<level>". Variable names
-		// are formula identifiers and cannot contain ':', so the first ':'
-		// separates them even when the level itself contains one.
+		// By-factor slice: fitting.cpp labels it "<x>:<level>", and the basis
+		// records x itself. The label is split after x: a level may contain
+		// ':' ("i:"), and so may a quoted covariate name ('a:b'). Models saved
+		// before x was recorded fall back to the first ':', right for any
+		// level, wrong only for a covariate whose name contains ':'.
 		intptr_t pos = -1;
-		for (intptr_t i = 0; i < (intptr_t) sm.variable.size(); i++)
+		const String &x = sm.basis_data.variable;
+		if (!x.empty() && x.size() < sm.variable.size() && std::string_view(sm.variable.data(), (size_t) x.size()) ==
+		    std::string_view(x.data(), (size_t) x.size()) && sm.variable.data()[x.size()] == ':')
+		{
+			pos = x.size();
+		}
+		for (intptr_t i = 0; pos < 0 && i < (intptr_t) sm.variable.size(); i++)
 		{
 			if (sm.variable.data()[i] == ':') { pos = i; break; }
 		}
@@ -911,13 +797,13 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 
 	if (model.X.ncol() != p) {
 		out.error = String::format(
-			"predict(): design matrix has %d columns but model has %d coefficients",
+			"the design matrix has %d columns but the model has %d coefficients",
 			(int) model.X.ncol(), (int) p);
 		return out;
 	}
 	if (model.fitted.size() != n) {
 		out.error = String::format(
-			"predict(): model.X has %d rows but model.fitted has %d entries",
+			"the design matrix has %d rows but the model has %d fitted values",
 			(int) n, (int) model.fitted.size());
 		return out;
 	}
@@ -949,7 +835,7 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 			auto &re = model.random_effects[spec.group_idx];
 			if ((intptr_t) re.indices.size() != n) {
 				out.error = String::format(
-					"predict(): conditional prediction at training rows is "
+					"conditional prediction at training rows is "
 					"unavailable for group '%s' because per-row level indices "
 					"are not persisted across save/load. Call predict(model, "
 					"source_data, opts) instead, passing the original dataset.",
@@ -959,8 +845,30 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 		}
 	}
 
+	// The offset at the rows of the fit (audit A7-F3): predict(model) is then
+	// the fitted values, as in R. A model saved before the offset was
+	// recorded cannot be predicted at its rows.
+	bool has_offset = false;
+	try
+	{
+		has_offset = !model.formula.empty() && Formula::parse(model.formula).has_offset();
+	}
+	catch (std::exception &e)
+	{
+		out.error = String::format("could not parse the model's formula: %s", e.what());
+		return out;
+	}
+	if (has_offset && model.offset.size() != n)
+	{
+		out.error = String("the values of the offset at the rows of the fit are not available (the model was saved by "
+		                   "an earlier version): call predict(model, newdata) with the data the model was fitted on, "
+		                   "or refit the model.");
+		return out;
+	}
+
 	std::vector<double> eta((size_t) n, 0.0);
 	std::vector<double> se((size_t) n, 0.0);
+	std::vector<double> df((size_t) n, std::numeric_limits<double>::infinity());
 
 	Eigen::Map<const Eigen::MatrixXd> Xmap(model.X.data(), n, p);
 
@@ -997,11 +905,14 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 			eta_row += zu;
 		}
 
+		if (has_offset) eta_row += model.offset[i];
+
 		eta[(size_t) i] = eta_row;
 		se[(size_t) i] = (q > 0) ? std::sqrt(q) : 0.0;
+		df[(size_t) i] = prediction_df(model, xi.data());
 	}
 
-	assemble_ci(model, opts, eta, se, out);
+	assemble_ci(model, opts, eta, se, df, out);
 	out.ok = true;
 	return out;
 }
@@ -1039,7 +950,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	}
 	catch (std::exception &e)
 	{
-		out.error = String::format("predict(): could not parse model formula: %s", e.what());
+		out.error = String::format("could not parse the model's formula: %s", e.what());
 		return out;
 	}
 
@@ -1067,7 +978,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		{
 			if (require_col(ft.variables[j]) < 0) {
 				out.error = String::format(
-					"predict(): newdata is missing required column '%s'",
+					"newdata is missing required column '%s'",
 					std::string(ft.variables[j].data(), ft.variables[j].size()).c_str());
 				return out;
 			}
@@ -1084,7 +995,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		{
 			if (require_col(cov[c]) < 0) {
 				out.error = String::format(
-					"predict(): newdata is missing required column '%s' (smooth)",
+					"newdata is missing required column '%s' (smooth)",
 					std::string(cov[c].data(), cov[c].size()).c_str());
 				return out;
 			}
@@ -1092,15 +1003,40 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		auto &by = formula.smooth[i].by;
 		if (!by.empty() && require_col(by) < 0) {
 			out.error = String::format(
-				"predict(): newdata is missing required column '%s' (smooth by-variable)",
+				"newdata is missing required column '%s' (smooth by-variable)",
 				std::string(by.data(), by.size()).c_str());
 			return out;
 		}
 	}
 
+	// The offset column (audit A7-F3): required, as a predictor is.
+	intptr_t offset_col = -1;
+	if (formula.has_offset())
+	{
+		offset_col = require_col(formula.offset);
+		if (offset_col < 0) {
+			out.error = String::format("newdata is missing the offset column '%s'",
+			                           std::string(formula.offset.data(), formula.offset.size()).c_str());
+			return out;
+		}
+	}
+
 	intptr_t p = model.beta.size();
-	intptr_t parametric_end = parametric_end_of(model);
-	auto coef_idx = build_coef_index(model, parametric_end);
+
+	// The parametric columns, rebuilt from the design (no coefficient name is
+	// parsed), and the newdata column of each variable.
+	std::unique_ptr<DesignLayout> layout;
+	try
+	{
+		layout = std::make_unique<DesignLayout>(model);
+	}
+	catch (std::exception &e)
+	{
+		out.error = String(e.what());
+		return out;
+	}
+	std::vector<intptr_t> var_col((size_t) layout->nvars(), -1);
+	for (intptr_t v = 0; v < layout->nvars(); v++) var_col[(size_t) v] = require_col(layout->info(v).name);
 
 	auto V = vcov_view(model, p);
 	auto beta = beta_view(model);
@@ -1122,15 +1058,29 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	std::vector<double> eta((size_t) n_new, std::nan(""));
 	std::vector<double> se((size_t) n_new, std::nan(""));
 
+	std::vector<double> df((size_t) n_new, std::nan(""));
+
 	std::vector<double> x_row;
+	std::vector<DesignLayout::Value> values;
 
 	for (intptr_t row = 0; row < n_new; row++)
 	{
 		x_row.assign((size_t) p, 0.0);
 		String row_error;
 
-		bool ok = build_param_row(newdata, row, formula, model, coef_idx, col_idx,
-		                          x_row, row_error);
+		bool ok = build_param_row(newdata, row, *layout, var_col, values, x_row, row_error);
+		double offset_value = 0.0;
+		if (ok && offset_col >= 0)
+		{
+			// A missing or non-numeric offset makes the row unpredictable, as a
+			// predictor does.
+			DesignLayout::Value ov;
+			Model::VariableInfo oi;
+			oi.name = formula.offset;
+			oi.numeric = true;
+			ok = read_row_value(newdata, row, offset_col, oi, ov, row_error);
+			offset_value = ov.x;
+		}
 		if (ok && !model.smooth_terms.empty()) {
 			ok = build_smooth_row(newdata, row, model, opts, col_idx, x_row, row_error);
 		}
@@ -1188,13 +1138,225 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 			continue;
 		}
 
-		eta[(size_t) row] = eta_row;
+		eta[(size_t) row] = eta_row + offset_value;
 		se[(size_t) row] = (q > 0) ? std::sqrt(q) : 0.0;
+		df[(size_t) row] = prediction_df(model, x_row.data());
 	}
 
-	assemble_ci(model, opts, eta, se, out);
+	assemble_ci(model, opts, eta, se, df, out);
 	out.ok = true;
 	return out;
+}
+
+// =====================================================================
+// DesignLayout
+// =====================================================================
+
+DesignLayout::DesignLayout(const Model &model)
+{
+	if (model.formula.empty()) throw error("The model has no formula stored");
+	Formula formula;
+	try
+	{
+		formula = Formula::parse(model.formula);
+	}
+	catch (std::exception &e)
+	{
+		throw error("Could not parse the model's formula: %", e.what());
+	}
+	m_intercept = formula.intercept;
+
+	// The variables of the fixed terms, in order of first appearance.
+	auto var_index = [&](const String &name) -> intptr_t {
+		for (size_t v = 0; v < m_info.size(); v++)
+			if (m_info[v]->name == name) return (intptr_t) v;
+		auto *vi = find_variable_info(model, name);
+		if (!vi) {
+			throw error("The model has no stored information on the variable '%' of its formula: refit the model",
+			            name);
+		}
+		if (!vi->numeric && vi->levels.size() < 2)
+			throw error("The stored levels of the factor '%' are incomplete: refit the model", name);
+		m_info.push_back(vi);
+		return (intptr_t) m_info.size() - 1;
+	};
+	for (intptr_t i = 0; i < formula.fixed.size(); i++)
+		for (intptr_t j = 0; j < formula.fixed[i].variables.size(); j++) var_index(formula.fixed[i].variables[j]);
+
+	auto coding = full_dummy_coding(formula.fixed, formula.intercept, [&](const String &v) {
+		auto *vi = find_variable_info(model, v);
+		return vi && !vi->numeric;
+	});
+
+	// The columns, and their names built as fitting.cpp builds them, for
+	// the consistency check below.
+	Array<String> names;
+	intptr_t col = 0;
+	if (m_intercept)
+	{
+		names.append(String("Intercept"));
+		col = 1;
+	}
+	for (intptr_t i = 0; i < formula.fixed.size(); i++)
+	{
+		auto &ft = formula.fixed[i];
+		Term term;
+		term.col_start = col;
+		Array<String> term_names;
+		term_names.append(String());
+		for (intptr_t j = 0; j < ft.variables.size(); j++)
+		{
+			intptr_t v = var_index(ft.variables[j]);
+			term.vars.push_back(v);
+			const bool full = coding[(size_t) i][(size_t) j];
+			term.full.push_back(full);
+			auto &vi = *m_info[(size_t) v];
+			Array<String> comp;
+			if (vi.numeric)
+			{
+				comp.append(vi.name);
+			}
+			else
+			{
+				for (intptr_t k = full ? 0 : 1; k < vi.levels.size(); k++)
+				{
+					String n = vi.name;
+					n.append("[");
+					n.append(vi.levels[k]);
+					n.append("]");
+					comp.append(std::move(n));
+				}
+			}
+			Array<String> crossed;
+			for (intptr_t a = 0; a < term_names.size(); a++)
+			{
+				for (intptr_t b = 0; b < comp.size(); b++)
+				{
+					String n = term_names[a];
+					if (j > 0) n.append(":");
+					n.append(comp[b]);
+					crossed.append(std::move(n));
+				}
+			}
+			term_names = std::move(crossed);
+		}
+		term.ncol = term_names.size();
+		col += term.ncol;
+		for (intptr_t k = 0; k < term_names.size(); k++) names.append(term_names[k]);
+		m_terms.push_back(std::move(term));
+	}
+	m_ncol = col;
+
+	intptr_t parametric = parametric_end_of(model);
+	if (model.nfixed > 0 && model.nfixed < parametric) parametric = model.nfixed;
+	if (m_ncol != parametric || model.coef_names.size() < m_ncol)
+	{
+		throw error("The formula of the model gives % parametric columns, but the model has %: refit the model",
+		            m_ncol, parametric);
+	}
+	for (intptr_t j = 0; j < m_ncol; j++)
+	{
+		if (names[j] != model.coef_names[j])
+		{
+			throw error("Column % of the model is '%', but its formula gives '%' there (the model may have been saved "
+			            "by an earlier version): refit the model", j + 1, model.coef_names[j], names[j]);
+		}
+	}
+}
+
+
+intptr_t DesignLayout::index_of(const String &name) const
+{
+	for (size_t v = 0; v < m_info.size(); v++)
+		if (m_info[v]->name == name) return (intptr_t) v;
+	return -1;
+}
+
+
+intptr_t DesignLayout::main_effect_column(intptr_t v) const
+{
+	if (v < 0 || !m_info[(size_t) v]->numeric) return -1;
+	for (auto &t : m_terms)
+		if (t.vars.size() == 1 && t.vars[0] == v) return t.col_start;
+	return -1;
+}
+
+
+bool DesignLayout::interacts(intptr_t a, intptr_t b) const
+{
+	for (auto &t : m_terms)
+	{
+		bool has_a = std::find(t.vars.begin(), t.vars.end(), a) != t.vars.end();
+		bool has_b = std::find(t.vars.begin(), t.vars.end(), b) != t.vars.end();
+		if (has_a && has_b && (a == b || t.vars.size() > 1)) return true;
+	}
+	return false;
+}
+
+
+void DesignLayout::row(const std::vector<Value> &values, double *out, intptr_t deriv) const
+{
+	intptr_t col = 0;
+	if (m_intercept) out[col++] = (deriv >= 0) ? 0.0 : 1.0;
+
+	std::vector<double> acc, next;
+	for (auto &t : m_terms)
+	{
+		const bool involves = deriv < 0 || std::find(t.vars.begin(), t.vars.end(), deriv) != t.vars.end();
+		if (!involves)
+		{
+			for (intptr_t k = 0; k < t.ncol; k++) out[col + k] = 0.0;
+			col += t.ncol;
+			continue;
+		}
+		// Products of the components, the first varying slowest, as
+		// build_interaction() in fitting.cpp.
+		for (size_t j = 0; j < t.vars.size(); j++)
+		{
+			const intptr_t v = t.vars[j];
+			auto &vi = *m_info[(size_t) v];
+			auto &val = values[(size_t) v];
+			next.clear();
+			if (vi.numeric)
+			{
+				const double c = (v == deriv) ? 1.0 : val.x;
+				if (j == 0) next.push_back(c);
+				else for (double a : acc) next.push_back(a * c);
+			}
+			else
+			{
+				const size_t from = t.full[j] ? 0 : 1;
+				if (j == 0)
+				{
+					for (size_t k = from; k < val.w.size(); k++) next.push_back(val.w[k]);
+				}
+				else
+				{
+					for (double a : acc)
+						for (size_t k = from; k < val.w.size(); k++) next.push_back(a * val.w[k]);
+				}
+			}
+			acc.swap(next);
+		}
+		for (intptr_t k = 0; k < t.ncol; k++) out[col + k] = acc[(size_t) k];
+		col += t.ncol;
+	}
+}
+
+
+double offset_reference_value(const Model &model)
+{
+	if (model.formula.empty() || !Formula::parse(model.formula).has_offset())
+		return std::numeric_limits<double>::quiet_NaN();
+	if (std::isfinite(model.offset_mean)) return model.offset_mean;
+	if (model.offset.size() > 0)
+	{
+		double sum = 0.0;
+		for (intptr_t i = 0; i < model.offset.size(); i++) sum += model.offset[i];
+		return sum / double(model.offset.size());
+	}
+	throw error("The values of the offset of this model were not saved (the analysis was saved by an earlier version): "
+	            "refit the model");
 }
 
 } // namespace phonometrica::stats

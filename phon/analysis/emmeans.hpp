@@ -18,10 +18,16 @@
  * Purpose: estimated marginal means (EMMs) and pairwise contrasts for post-hoc analysis of fitted models.             *
  *          Conceptually similar to the emmeans package in R.                                                          *
  *                                                                                                                     *
- *          EMMs are population-averaged predictions at each level of a target factor, with other categorical          *
- *          factors balanced (equal weights across levels) and numeric covariates held at their observed means.        *
- *          For GLMs and mixed models, results are computed on the link scale and back-transformed to the              *
- *          response scale via the inverse link (delta method for SEs, endpoint transformation for CIs).               *
+ *          EMMs are predictions at each level of a target factor, averaged with equal weights over the levels of      *
+ *          the other factors, with every numeric covariate held at its mean over the rows used in the fit (a          *
+ *          covariate with two distinct values too, where emmeans keeps both values) and the offset, if any, at its    *
+ *          mean. For a mixed model only the fixed effects enter: the prediction for a speaker (item) whose random     *
+ *          effects are zero. Results are computed on the link scale; on the response scale of a non-identity link     *
+ *          h(L beta) is the mean of that typical speaker, not the average of the speakers' means (emmeans' bias.adjust *
+ *          has no counterpart). Back-transformation: delta method for SEs, endpoint transformation for intervals.     *
+ *                                                                                                                     *
+ *          The rows of the reference grid are built from the design of the fit (DesignLayout, predict.hpp), never     *
+ *          from the coefficient names (audit A7-F1).                                                                  *
  *                                                                                                                     *
  *          Mathematical reference:                                                                                    *
  *            Searle, Speed & Milliken (1980). Population marginal means in the linear model:                          *
@@ -86,6 +92,17 @@ struct EMMResult
 	// True if the source model used Bayesian estimation.
 	// When set, CIs are credible intervals and contrasts report pd instead of p-values.
 	bool is_bayesian = false;
+
+	// Trends (emtrends): the covariate whose slopes these are; empty for means.
+	// Trends are on the link scale and never back-transformed.
+	String trend;
+
+	// The offset (audit A7-F3): the means are at the mean of the offset over
+	// the rows used in the fit, as emmeans' default; offset_value is that mean,
+	// already added to the link-scale means. Empty name and NaN for a model
+	// without offset, and for trends, which do not depend on it.
+	String offset_name;
+	double offset_value = std::numeric_limits<double>::quiet_NaN();
 };
 
 
@@ -105,6 +122,13 @@ struct ContrastResult
 	// When set, p_value contains probability of direction (pd), not p-values,
 	// and no multiplicity adjustment is applied.
 	bool is_bayesian = false;
+
+	// Contrasts that are 0 by construction: the two levels have the same
+	// linear function of the coefficients (slopes of a covariate that does
+	// not interact with the factor). Their statistic, p and pd are NaN, as in
+	// R, and `note` says why; they are left out of the adjustment's family.
+	std::vector<bool> identical;
+	String note;
 };
 
 
@@ -113,6 +137,7 @@ struct ByEMMResult
 {
 	String factor;               // target factor, e.g. "Voyelle"
 	String by_factor;            // conditioning factor, e.g. "Condition"
+	String trend;                // emtrends_by: the covariate of the slopes; empty for means
 	Array<String> by_levels;     // levels of the by-factor in order
 
 	// One EMMResult and one ContrastResult per by-level.
@@ -123,9 +148,9 @@ struct ByEMMResult
 
 //! Compute estimated marginal means for a single categorical factor.
 //!
-//! The EMMs are population-averaged predictions at each level of the target factor,
-//! with other categorical factors balanced (equal weights across levels) and numeric
-//! covariates held at their means in the data.
+//! The EMMs are predictions at each level of the target factor, with the other
+//! categorical factors balanced (equal weights across levels), numeric covariates
+//! held at their means in the data and the offset, if any, at its mean.
 //!
 //! For models with smooth terms (GAMs), only the parametric component is used;
 //! smooth terms are not evaluated at a reference point.
@@ -150,10 +175,12 @@ EMMResult emmeans(const Model &model, const String &factor, double conf_level = 
 //! Standard errors account for the covariance between EMMs.
 //! P-values are adjusted for multiple comparisons using the specified method.
 //!
-//! Supported adjustment methods:
+//! Supported adjustment methods (names are not case-sensitive):
 //!   - "none":       no adjustment (raw p-values).
 //!   - "bonferroni": multiply each p-value by the number of tests.
 //!   - "holm":       Holm's step-down procedure (default; uniformly more powerful than Bonferroni).
+//! The family is the set of contrasts of one call: with emmeans_by() and
+//! emtrends_by(), the contrasts within one level of the conditioning factor.
 //!
 //! \param emm         the EMMs from which to compute contrasts (from emmeans()).
 //! \param model       the fitted model (used for df only).
@@ -209,6 +236,27 @@ ByEMMResult emmeans_by(const Model &model, const String &factor, const String &b
 //! Throws if factor or var are not found, if factor is numeric, or if var is categorical.
 EMMResult emtrends(const Model &model, const String &factor, const String &var,
                    double conf_level = 0.95);
+
+
+//! Slopes of `var` at each level of `factor`, within each level of a
+//! conditioning factor `by_factor`, with their pairwise contrasts (the
+//! adjustment applied within each level of by_factor, as in emmeans_by()):
+//! R's emtrends(model, pairwise ~ factor | by_factor, var = "var").
+ByEMMResult emtrends_by(const Model &model, const String &factor, const String &var, const String &by_factor,
+                        const String &adjustment = "holm", double conf_level = 0.95);
+
+
+//! The warning to repeat above the post hoc tables and predictions of a fit
+//! whose standard errors may not be meaningful (audit A7-F10): the fit is
+//! not well identified (separation, a boundary fit, a likelihood flat along
+//! a ridge...), did not converge, or has a standard error that is not a
+//! number. Empty for a healthy fit. The tables are computed all the same.
+String posthoc_fit_warning(const Model &model);
+
+
+//! The adjustment method in canonical form ("none", "bonferroni", "holm"),
+//! whatever the case of `adjustment`; throws for an unknown method.
+String canonical_adjustment(const String &adjustment);
 
 } // namespace phonometrica::stats
 

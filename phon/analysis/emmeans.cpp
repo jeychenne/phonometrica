@@ -35,6 +35,9 @@
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/predict.hpp>
+#include <phon/analysis/formula.hpp>
+#include <cctype>
 #include <phon/utils/matrix.hpp>
 
 namespace phonometrica::stats {
@@ -44,73 +47,6 @@ namespace phonometrica::stats {
 // =====================================================================
 
 namespace {
-
-// A parsed component of a coefficient name.
-// E.g. "vowel[i]" → {variable="vowel", level="i"}
-//      "duration" → {variable="duration", level=""}
-struct CoefComponent
-{
-	std::string variable;
-	std::string level;  // empty for numeric
-	bool is_categorical() const { return !level.empty(); }
-};
-
-
-// Parse a coefficient name into its interaction components.
-// "vowel[i]:context[CC]" → [{vowel, i}, {context, CC}]
-// "Intercept" → returns empty vector (special-cased by caller)
-static std::vector<CoefComponent> parse_coef_name(const String &name)
-{
-	std::string s(name.data(), name.size());
-	std::vector<CoefComponent> result;
-
-	// Split on ':'
-	size_t pos = 0;
-	while (pos < s.size())
-	{
-		size_t colon = s.find(':', pos);
-		std::string part;
-		if (colon == std::string::npos) {
-			part = s.substr(pos);
-			pos = s.size();
-		}
-		else {
-			part = s.substr(pos, colon - pos);
-			pos = colon + 1;
-		}
-
-		CoefComponent c;
-		auto bracket = part.find('[');
-		if (bracket != std::string::npos)
-		{
-			c.variable = part.substr(0, bracket);
-			// Extract level: strip '[' and ']'
-			c.level = part.substr(bracket + 1, part.size() - bracket - 2);
-		}
-		else
-		{
-			c.variable = part;
-		}
-		result.push_back(std::move(c));
-	}
-
-	return result;
-}
-
-
-// Find a VariableInfo by name. Returns nullptr if not found.
-static const Model::VariableInfo *find_var_info(const Model &model, const std::string &name)
-{
-	for (intptr_t i = 0; i < model.variable_info.size(); i++)
-	{
-		auto &vi = model.variable_info[i];
-		if (std::string(vi.name.data(), vi.name.size()) == name) {
-			return &vi;
-		}
-	}
-	return nullptr;
-}
-
 
 // Get column means for the first p columns of the design matrix.
 // Uses precomputed col_means if available (e.g. after loading a saved analysis),
@@ -129,8 +65,7 @@ static std::vector<double> get_column_means(const Model &model, intptr_t p)
 
 	// Fall back to computing from the design matrix.
 	if (model.X.empty()) {
-		throw error("Model has no design matrix or stored column means (required for EMMs). "
-		            "Please re-fit the model.");
+		return {};
 	}
 
 	intptr_t n = model.nobs;
@@ -149,165 +84,130 @@ static std::vector<double> get_column_means(const Model &model, intptr_t p)
 }
 
 
-// Metadata for a parsed coefficient column, precomputed once per model.
-struct ParsedCoef
+// The checks shared by every post hoc function: a covariance, and stored
+// information on the variables (absent only from an intercept-only or
+// offset-only model, which has no factor).
+static void check_model(const Model &model, const char *what)
 {
-	std::vector<CoefComponent> components;
-	bool is_intercept = false;
-};
-
-
-// Preparse the first p coefficient names.
-static std::vector<ParsedCoef> preparse_coefs(const Model &model, intptr_t p)
-{
-	std::vector<ParsedCoef> parsed(p);
-
-	for (intptr_t j = 0; j < p; j++)
-	{
-		auto &name = model.coef_names[j];
-		std::string s(name.data(), name.size());
-
-		if (s == "Intercept") {
-			parsed[j].is_intercept = true;
-		}
-		else {
-			parsed[j].components = parse_coef_name(name);
-		}
+	if (!model.has_vcov()) {
+		throw error("The model has no variance-covariance matrix (required for %)", what);
 	}
-
-	return parsed;
-}
-
-
-// Find the column index (0-based) of a numeric variable's main-effect column.
-// Returns -1 if not found.
-static intptr_t find_numeric_main_column(const std::vector<ParsedCoef> &parsed,
-                                         const std::string &variable, intptr_t p)
-{
-	for (intptr_t k = 0; k < p; k++)
-	{
-		auto &pc = parsed[k];
-		if (!pc.is_intercept && pc.components.size() == 1 &&
-		    !pc.components[0].is_categorical() &&
-		    pc.components[0].variable == variable)
-		{
-			return k;
-		}
+	if (!model.has_variable_info()) {
+		throw error("The model has no predictor: % compare the levels of a categorical predictor (a factor), and "
+		            "this model has none", what);
 	}
-	return -1;
 }
 
 
-// The mean of a numeric covariate, its value in the reference grid: the mean
-// of its main-effect column if the model has one (bit-for-bit what earlier
-// versions used), else the mean recorded at fit time. A covariate that only
-// appears in interactions (y ~ a + a:x) has no main-effect column, and the
-// mean of an interaction column (x times an indicator) is not the mean of x.
-// Models saved before the mean was recorded fall back to that column mean.
-static double covariate_mean(const Model &model, const std::vector<ParsedCoef> &parsed, const std::string &variable,
-                             intptr_t p, const std::vector<double> &col_means, intptr_t j)
+// The index of a factor in the layout, with the errors of the post hoc
+// functions.
+static intptr_t factor_index(const DesignLayout &layout, const String &name, const char *role)
 {
-	intptr_t main_col = find_numeric_main_column(parsed, variable, p);
-	if (main_col >= 0) return col_means[main_col];
-	auto *vi = find_var_info(model, variable);
-	if (vi && vi->numeric && std::isfinite(vi->mean)) return vi->mean;
-	return col_means[j];
+	intptr_t v = layout.index_of(name);
+	if (v < 0) {
+		throw error("Variable '%' is not a predictor of the fixed part of the model", name);
+	}
+	auto &vi = layout.info(v);
+	if (vi.numeric) {
+		throw error("Variable '%' is numeric; % a categorical factor", name, role);
+	}
+	if (vi.levels.size() < 2) {
+		throw error("Variable '%' has fewer than 2 levels", name);
+	}
+	return v;
 }
 
 
-// ── Core L-matrix builder for EMMs ──────────────────────────────────
-//
-// Builds a K × p L-matrix for the target factor, with an optional "by" factor
-// fixed to a specific level. When by_factor_key is non-empty, that factor
-// gets indicator treatment (fixed to by_level) instead of balanced weights.
-//
-// This is the shared core of emmeans() and emmeans_by().
-
-static Eigen::MatrixXd build_emm_L_matrix(
-	const Model &model,
-	const std::string &factor_key,
-	const Model::VariableInfo *target_info,
-	intptr_t K,
-	intptr_t p,
-	const std::vector<ParsedCoef> &parsed,
-	const std::vector<double> &col_means,
-	const std::string &by_factor_key = {},
-	const std::string &by_level = {})
+// The reference grid of one model: the design layout, and the value of
+// every variable at the grid's centre (numeric covariates at their means,
+// factors averaged with equal weights over their levels).
+struct ReferenceGrid
 {
-	Eigen::MatrixXd L = Eigen::MatrixXd::Zero(K, p);
+	const Model &model;
+	DesignLayout layout;
+	intptr_t p;
+	std::vector<DesignLayout::Value> centre;
 
-	for (intptr_t lv = 0; lv < K; lv++)
+	explicit ReferenceGrid(const Model &m) : model(m), layout(m), p(m.nfixed)
 	{
-		std::string target_level(target_info->levels[lv].data(),
-		                         target_info->levels[lv].size());
-
-		for (intptr_t j = 0; j < p; j++)
+		if (p != layout.ncol()) {
+			throw error("The model has % fixed-effect coefficients but its formula gives %: refit the model", p,
+			            layout.ncol());
+		}
+		std::vector<double> col_means;
+		bool col_means_read = false;
+		centre.resize((size_t) layout.nvars());
+		for (intptr_t v = 0; v < layout.nvars(); v++)
 		{
-			auto &pc = parsed[j];
-
-			if (pc.is_intercept) {
-				L(lv, j) = 1.0;
-				continue;
-			}
-			if (pc.components.empty()) {
-				continue;
-			}
-
-			// Compute contribution as product of component contributions.
-			double value = 1.0;
-
-			for (auto &comp : pc.components)
+			auto &vi = layout.info(v);
+			auto &val = centre[(size_t) v];
+			if (!vi.numeric)
 			{
-				if (comp.variable == factor_key)
-				{
-					// Target factor: indicator for this level.
-					if (comp.is_categorical())
-					{
-						value *= (comp.level == target_level) ? 1.0 : 0.0;
-					}
-					else
-					{
-						// Numeric variable with the same name as the factor (shouldn't happen).
-						value *= col_means[j];
-					}
-				}
-				else if (!by_factor_key.empty() && comp.variable == by_factor_key)
-				{
-					// By-factor: fix to the specified level (indicator, not balanced).
-					if (comp.is_categorical())
-					{
-						value *= (comp.level == by_level) ? 1.0 : 0.0;
-					}
-					else
-					{
-						value *= col_means[j];
-					}
-				}
-				else if (comp.is_categorical())
-				{
-					// Other categorical factor: balanced average over its levels.
-					auto *other_info = find_var_info(model, comp.variable);
-					if (other_info && !other_info->numeric) {
-						value *= 1.0 / other_info->levels.size();
-					}
-					else {
-						// Fallback: use column mean.
-						value *= col_means[j];
-					}
-				}
-				else
-				{
-					// Numeric covariate: its mean (the reference grid of emmeans).
-					value *= covariate_mean(model, parsed, comp.variable, p, col_means, j);
-				}
+				// Balanced: the average over the levels, with equal weights.
+				val.w.assign((size_t) vi.levels.size(), 1.0 / double(vi.levels.size()));
+				continue;
 			}
-
-			L(lv, j) = value;
+			// The mean of a numeric covariate: the mean of its main-effect
+			// column if the formula has one (bit-for-bit what earlier versions
+			// used), else the mean recorded at fit time (a covariate that only
+			// appears in interactions, y ~ a + a:x).
+			val.x = std::numeric_limits<double>::quiet_NaN();
+			intptr_t j = layout.main_effect_column(v);
+			if (j >= 0)
+			{
+				if (!col_means_read)
+				{
+					col_means = get_column_means(model, p);
+					col_means_read = true;
+				}
+				if ((intptr_t) col_means.size() > j) val.x = col_means[(size_t) j];
+			}
+			if (std::isnan(val.x)) val.x = vi.mean;
 		}
 	}
 
-	return L;
-}
+	// The value of numeric covariate v, or an error if it was not recorded
+	// (a model saved by an earlier version).
+	void require_covariates(intptr_t except) const
+	{
+		for (intptr_t v = 0; v < layout.nvars(); v++)
+		{
+			if (v == except || !layout.info(v).numeric) continue;
+			if (std::isnan(centre[(size_t) v].x)) {
+				throw error("The mean of the covariate '%' was not saved with this model (an earlier version): refit "
+				            "the model", layout.info(v).name);
+			}
+		}
+	}
+
+	// The K × p rows of the grid for each level of `target`: the other
+	// factors balanced, `by` (if ≥ 0) fixed at its level `by_level`. With
+	// deriv ≥ 0, the rows of the derivative with respect to that numeric
+	// variable (trends).
+	Eigen::MatrixXd rows(intptr_t target, intptr_t by, intptr_t by_level, intptr_t deriv) const
+	{
+		require_covariates(deriv);
+		auto values = centre;
+		if (by >= 0)
+		{
+			auto &w = values[(size_t) by].w;
+			std::fill(w.begin(), w.end(), 0.0);
+			w[(size_t) by_level] = 1.0;
+		}
+		const intptr_t K = layout.info(target).levels.size();
+		Eigen::MatrixXd L(K, p);
+		std::vector<double> row((size_t) p);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			auto &w = values[(size_t) target].w;
+			std::fill(w.begin(), w.end(), 0.0);
+			w[(size_t) k] = 1.0;
+			layout.row(values, row.data(), deriv);
+			for (intptr_t j = 0; j < p; j++) L(k, j) = row[(size_t) j];
+		}
+		return L;
+	}
+};
 
 
 // ── Reference distribution of a linear function of β ───────────────
@@ -358,21 +258,26 @@ static Array<double> matrix_to_array(const Eigen::MatrixXd &M)
 
 // ── Core EMM computation from an L-matrix ───────────────────────────
 //
-// Given an L-matrix, model, and target info, compute the EMMResult.
-// Shared by emmeans() and emmeans_by().
+// Given an L-matrix (the rows of the reference grid), compute the EMMResult.
+// For means (trend empty), `offset` (NaN if none) is added on the link
+// scale; trends are left on the link scale and never back-transformed.
 
 static EMMResult compute_emm_from_L(
 	const Model &model,
 	const String &factor,
-	const Model::VariableInfo *target_info,
+	const Model::VariableInfo &target_info,
 	const Eigen::MatrixXd &L,
-	intptr_t K,
-	intptr_t p,
-	double conf_level)
+	double conf_level,
+	const String &trend,
+	double offset)
 {
+	const intptr_t K = L.rows(), p = L.cols();
+
 	// Compute EMMs on link scale.
 	Eigen::Map<const ColVector<double>> beta(model.beta.data(), p);
 	Eigen::VectorXd emm_link = L * beta;
+	const bool add_offset = trend.empty() && std::isfinite(offset);
+	if (add_offset) emm_link.array() += offset;
 
 	// V_eta = L V L'  (covariance of link-scale EMMs)
 	Eigen::Map<const Matrix<double>> V_full(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
@@ -395,8 +300,14 @@ static EMMResult compute_emm_from_L(
 	result.dfs = dfs;
 	result.df = summary_df(dfs);
 	result.L = matrix_to_array(L);
-	result.levels = target_info->levels;
+	result.levels = target_info.levels;
 	result.is_bayesian = model.is_bayesian();
+	result.trend = trend;
+	if (add_offset)
+	{
+		result.offset_name = Formula::parse(model.formula).offset;
+		result.offset_value = offset;
+	}
 
 	result.emmean_link = Array<double>(K, 0.0);
 	result.se_link     = Array<double>(K, 0.0);
@@ -415,7 +326,9 @@ static EMMResult compute_emm_from_L(
 		}
 	}
 
-	bool is_identity = (model.link == "identity");
+	// Trends are always on the link scale (R's emtrends convention); means
+	// of a non-identity link are back-transformed.
+	bool is_identity = (model.link == "identity") || !trend.empty();
 
 	// Get the family for inverse-link transformation.
 	Family fam = Family::from_name(model.family);
@@ -468,7 +381,58 @@ static EMMResult compute_emm_from_L(
 	return result;
 }
 
+
+// The checks of a trend variable.
+static intptr_t trend_index(const DesignLayout &layout, const String &var)
+{
+	intptr_t v = layout.index_of(var);
+	if (v < 0) {
+		throw error("Variable '%' is not a predictor of the fixed part of the model", var);
+	}
+	if (!layout.info(v).numeric) {
+		throw error("Variable '%' is categorical; emtrends requires a numeric variable", var);
+	}
+	return v;
+}
+
 } // anonymous namespace
+
+
+// =====================================================================
+// Shared entry points
+// =====================================================================
+
+String canonical_adjustment(const String &adjustment)
+{
+	std::string adj(adjustment.data(), adjustment.size());
+	for (auto &c : adj) c = (char) std::tolower((unsigned char) c);
+	if (adj != "none" && adj != "bonferroni" && adj != "holm") {
+		throw error("Unsupported p-value adjustment method: '%'. Use \"none\", \"bonferroni\", or \"holm\"",
+		            adjustment);
+	}
+	return String(adj);
+}
+
+
+String posthoc_fit_warning(const Model &model)
+{
+	bool nan_se = false;
+	const intptr_t p = std::min<intptr_t>(model.nfixed, model.se.size());
+	for (intptr_t j = 0; j < p; j++)
+		if (std::isnan(model.se[j])) nan_se = true;
+	if (model.well_identified && model.converged && !nan_se) return String();
+
+	String w = model.fit_warning;
+	if (w.empty())
+	{
+		if (!model.converged) w = String("the fit did not converge.");
+		else if (nan_se) w = String("some standard errors of the fit could not be computed.");
+		else w = String("the model is not well identified by the data.");
+	}
+	String out("Warning (from the fit, it applies to these results): ");
+	out.append(w);
+	return out;
+}
 
 
 // =====================================================================
@@ -477,122 +441,82 @@ static EMMResult compute_emm_from_L(
 
 EMMResult emmeans(const Model &model, const String &factor, double conf_level)
 {
-	if (!model.has_vcov()) {
-		throw error("Model has no variance-covariance matrix (required for EMMs)");
-	}
-	if (!model.has_variable_info()) {
-		throw error("Model has no variable metadata (required for EMMs)");
-	}
-
-	// Find the target factor in variable_info.
-	std::string factor_key(factor.data(), factor.size());
-	const Model::VariableInfo *target_info = find_var_info(model, factor_key);
-
-	if (!target_info) {
-		throw error("Variable '%' not found in model", factor);
-	}
-	if (target_info->numeric) {
-		throw error("Variable '%' is numeric; EMMs require a categorical factor", factor);
-	}
-	if (target_info->levels.size() < 2) {
-		throw error("Variable '%' has fewer than 2 levels", factor);
-	}
-
-	intptr_t K = target_info->levels.size();  // total levels including reference
-	intptr_t p = model.nfixed;                // parametric coefficients only
-
-	// Precompute column means (for numeric covariates).
-	auto col_means = get_column_means(model, p);
-
-	// Preparse coefficient names.
-	auto parsed = preparse_coefs(model, p);
-
-	// Build L-matrix (no by-factor).
-	auto L = build_emm_L_matrix(model, factor_key, target_info, K, p,
-	                            parsed, col_means);
-
-	// Compute EMMs.
-	return compute_emm_from_L(model, factor, target_info, L, K, p, conf_level);
+	check_model(model, "marginal means");
+	ReferenceGrid grid(model);
+	intptr_t target = factor_index(grid.layout, factor, "EMMs require");
+	auto L = grid.rows(target, -1, 0, -1);
+	return compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, String(),
+	                          offset_reference_value(model));
 }
 
 
 // =====================================================================
-// emmeans_by()
+// emmeans_by() and emtrends_by()
 // =====================================================================
 
-ByEMMResult emmeans_by(const Model &model, const String &factor, const String &by_factor,
-                       const String &adjustment, double conf_level)
+static ByEMMResult grid_by(const Model &model, const String &factor, const String &var, const String &by_factor,
+                           const String &adjustment, double conf_level)
 {
-	if (!model.has_vcov()) {
-		throw error("Model has no variance-covariance matrix (required for EMMs)");
+	const bool trend = !var.empty();
+	check_model(model, trend ? "trends" : "marginal means");
+	ReferenceGrid grid(model);
+	intptr_t target = factor_index(grid.layout, factor, trend ? "emtrends requires" : "EMMs require");
+	intptr_t by = grid.layout.index_of(by_factor);
+	if (by < 0) {
+		throw error("Variable '%' is not a predictor of the fixed part of the model", by_factor);
 	}
-	if (!model.has_variable_info()) {
-		throw error("Model has no variable metadata (required for EMMs)");
-	}
-
-	// Validate target factor.
-	std::string factor_key(factor.data(), factor.size());
-	const Model::VariableInfo *target_info = find_var_info(model, factor_key);
-
-	if (!target_info) {
-		throw error("Variable '%' not found in model", factor);
-	}
-	if (target_info->numeric) {
-		throw error("Variable '%' is numeric; EMMs require a categorical factor", factor);
-	}
-	if (target_info->levels.size() < 2) {
-		throw error("Variable '%' has fewer than 2 levels", factor);
-	}
-
-	// Validate by-factor.
-	std::string by_key(by_factor.data(), by_factor.size());
-	const Model::VariableInfo *by_info = find_var_info(model, by_key);
-
-	if (!by_info) {
-		throw error("Variable '%' not found in model", by_factor);
-	}
-	if (by_info->numeric) {
+	if (grid.layout.info(by).numeric) {
 		throw error("By-variable '%' is numeric; it must be categorical", by_factor);
 	}
-	if (by_info->levels.size() < 2) {
+	if (grid.layout.info(by).levels.size() < 2) {
 		throw error("By-variable '%' has fewer than 2 levels", by_factor);
 	}
-	if (by_key == factor_key) {
+	if (by == target) {
 		throw error("Factor and by-factor must be different variables");
 	}
+	intptr_t deriv = trend ? trend_index(grid.layout, var) : -1;
+	String adj = canonical_adjustment(adjustment);
+	const double offset = trend ? std::numeric_limits<double>::quiet_NaN() : offset_reference_value(model);
 
-	intptr_t K = target_info->levels.size();
-	intptr_t p = model.nfixed;
-	intptr_t B = by_info->levels.size();
-
-	auto col_means = get_column_means(model, p);
-	auto parsed = preparse_coefs(model, p);
+	auto &by_info = grid.layout.info(by);
+	const intptr_t B = by_info.levels.size();
 
 	ByEMMResult result;
 	result.factor = factor;
 	result.by_factor = by_factor;
-	result.by_levels = by_info->levels;
+	result.trend = var;
+	result.by_levels = by_info.levels;
 	result.emms = Array<EMMResult>(B, EMMResult());
 	result.contrasts = Array<ContrastResult>(B, ContrastResult());
 
 	for (intptr_t b = 0; b < B; b++)
 	{
-		std::string by_level(by_info->levels[b].data(),
-		                     by_info->levels[b].size());
-
-		// Build L-matrix with by-factor fixed to this level.
-		auto L = build_emm_L_matrix(model, factor_key, target_info, K, p,
-		                            parsed, col_means, by_key, by_level);
-
-		// Compute EMMs and contrasts.
-		auto emm = compute_emm_from_L(model, factor, target_info, L, K, p, conf_level);
-		auto con = pairwise_contrasts(emm, model, adjustment);
+		// The rows with the by-factor fixed to this level; the contrasts,
+		// and their adjustment, within it.
+		auto L = grid.rows(target, by, b, deriv);
+		auto emm = compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, var, offset);
+		auto con = pairwise_contrasts(emm, model, adj);
 
 		result.emms[b] = std::move(emm);
 		result.contrasts[b] = std::move(con);
 	}
 
 	return result;
+}
+
+
+ByEMMResult emmeans_by(const Model &model, const String &factor, const String &by_factor,
+                       const String &adjustment, double conf_level)
+{
+	return grid_by(model, factor, String(), by_factor, adjustment, conf_level);
+}
+
+
+ByEMMResult emtrends_by(const Model &model, const String &factor, const String &var, const String &by_factor,
+                        const String &adjustment, double conf_level)
+{
+	if (var.empty()) throw error("emtrends_by() needs a numeric variable");
+	return grid_by(model, factor, var, by_factor, adjustment, conf_level);
 }
 
 
@@ -610,12 +534,9 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 		throw error("Need at least 2 levels for pairwise contrasts");
 	}
 
-	// Validate adjustment method.
-	std::string adj(adjustment.data(), adjustment.size());
-	if (adj != "none" && adj != "bonferroni" && adj != "holm") {
-		throw error("Unsupported p-value adjustment method: '%'. Use \"none\", \"bonferroni\", or \"holm\"",
-		            adjustment);
-	}
+	// Validate the adjustment method (any case: "Holm" is "holm").
+	String canon = canonical_adjustment(adjustment);
+	std::string adj(canon.data(), canon.size());
 
 	// Recover the link-scale covariance matrix.
 	Eigen::Map<const Matrix<double>> V_eta(emm.cov_link.data(), K, K);
@@ -637,11 +558,18 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 		if (have_L) return linear_function_df(model, Lm.row(i) - Lm.row(j));
 		return emm.df;
 	};
+	// Two levels with the same linear function: the contrast is 0 by
+	// construction (audit A7-F13: it was printed with p = 1 or pd 0.5 from
+	// 0/0).
+	auto same_function = [&](intptr_t i, intptr_t j) -> bool {
+		return have_L && (Lm.row(i) - Lm.row(j)).cwiseAbs().maxCoeff() == 0.0;
+	};
 
 	ContrastResult result;
-	result.adjustment = bayesian ? "none" : adjustment;
+	result.adjustment = bayesian ? String("none") : canon;
 	result.dfs = Array<double>(npairs, 0.0);
 	result.is_bayesian = bayesian;
+	result.identical.assign((size_t) npairs, false);
 
 	result.label    = Array<String>(npairs, String());
 	result.estimate = Array<double>(npairs, 0.0);
@@ -650,6 +578,8 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 	result.p_value  = Array<double>(npairs, 0.0);
 
 	boost::math::normal_distribution<double> ndist;
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	intptr_t nidentical = 0;
 
 	// Compute all pairwise contrasts: δ_ij = EMM_i − EMM_j (link scale).
 	intptr_t idx = 0;
@@ -673,6 +603,19 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			double se = std::sqrt(std::max(var_delta, 0.0));
 			result.se[idx] = se;
 
+			if (same_function(i, j))
+			{
+				result.identical[(size_t) idx] = true;
+				result.estimate[idx] = 0.0;
+				result.se[idx] = 0.0;
+				result.stat[idx] = nan;
+				result.dfs[idx] = contrast_df(i, j);
+				result.p_value[idx] = nan;
+				nidentical++;
+				idx++;
+				continue;
+			}
+
 			// Test statistic (posterior z-score for Bayesian, t or z for frequentist).
 			double stat = (se > 0) ? delta / se : 0.0;
 			result.stat[idx] = stat;
@@ -693,7 +636,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 				const double df = result.dfs[idx];
 				double p_raw;
 				if (std::isnan(df) || df <= 0) {
-					p_raw = std::numeric_limits<double>::quiet_NaN();
+					p_raw = nan;
 				}
 				else if (std::isfinite(df)) {
 					boost::math::students_t_distribution<double> tdist(df);
@@ -710,49 +653,69 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 	}
 
 	result.df = summary_df(result.dfs);
+	if (nidentical > 0)
+	{
+		if (!emm.trend.empty())
+		{
+			result.note = String::format(
+				"%s: the slope of '%s' is the same at these levels of '%s' by construction (the model has no "
+				"interaction of '%s' with '%s'), so the contrast is 0 and has no test.",
+				nidentical == npairs ? "Every contrast" : "Some contrasts", emm.trend.data(), emm.factor.data(),
+				emm.factor.data(), emm.trend.data());
+		}
+		else
+		{
+			result.note = String::format(
+				"%s: the two levels have the same linear function of the coefficients, so the contrast is 0 by "
+				"construction and has no test.", nidentical == npairs ? "Every contrast" : "Some contrasts");
+		}
+	}
 
 	// ── P-value adjustment (frequentist only) ──────────────────────
 	//
 	// Multiplicity adjustment does not apply to Bayesian pd values,
-	// which are posterior probabilities rather than error rates.
+	// which are posterior probabilities rather than error rates. Contrasts
+	// that are 0 by construction are not tests and are not counted.
 
 	if (!bayesian)
 	{
+		const intptr_t m = npairs - nidentical;
 		if (adj == "bonferroni")
 		{
 			for (intptr_t i = 0; i < npairs; i++) {
-				result.p_value[i] = std::min(result.p_value[i] * npairs, 1.0);
+				result.p_value[i] = std::min(result.p_value[i] * m, 1.0);
 			}
 		}
 		else if (adj == "holm")
 		{
 			// Holm's step-down procedure:
 			//   1. Sort p-values ascending.
-			//   2. Multiply p[k] by (m - k + 1) where m = npairs.
+			//   2. Multiply p[k] by (m - k + 1) where m = number of tests.
 			//   3. Enforce monotonicity (each adjusted p >= previous adjusted p).
 			//   4. Cap at 1.0.
 
-			// Build an index array sorted by raw p-value.
-			std::vector<intptr_t> order(npairs);
-			std::iota(order.begin(), order.end(), 0);
+			// Build an index array sorted by raw p-value, tests only.
+			std::vector<intptr_t> order;
+			for (intptr_t k = 0; k < npairs; k++)
+				if (!result.identical[(size_t) k]) order.push_back(k);
 			// (A p-value of NaN, whose df could not be computed, sorts last
 			// and stays NaN.)
 			auto key = [&](intptr_t a) {
 				return std::isnan(result.p_value[a]) ? std::numeric_limits<double>::infinity() : result.p_value[a];
 			};
-			std::sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
+			std::stable_sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
 				return key(a) < key(b);
 			});
 
 			// Adjust in sorted order.
-			std::vector<double> adjusted(npairs);
-			for (intptr_t k = 0; k < npairs; k++)
+			std::vector<double> adjusted(order.size());
+			for (size_t k = 0; k < order.size(); k++)
 			{
-				adjusted[k] = result.p_value[order[k]] * (npairs - k);
+				adjusted[k] = result.p_value[order[k]] * double(m - (intptr_t) k);
 			}
 
 			// Enforce monotonicity: p_adj[k] = max(p_adj[k], p_adj[k-1])
-			for (intptr_t k = 1; k < npairs; k++)
+			for (size_t k = 1; k < adjusted.size(); k++)
 			{
 				if (adjusted[k] < adjusted[k - 1]) {
 					adjusted[k] = adjusted[k - 1];
@@ -760,7 +723,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 			}
 
 			// Write back in original order, capping at 1.0.
-			for (intptr_t k = 0; k < npairs; k++) {
+			for (size_t k = 0; k < order.size(); k++) {
 				result.p_value[order[k]] = std::min(adjusted[k], 1.0);
 			}
 		}
@@ -774,201 +737,24 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 // =====================================================================
 // emtrends()
 // =====================================================================
+//
+// The slope of the linear predictor in `var` at each level of `factor`:
+// the derivative of the grid row with respect to var (DesignLayout::row
+// with deriv): 0 for the columns that do not involve var, and in those that
+// do, var's factor replaced by 1 and the other variables at their grid
+// values (an indicator for the target factor, equal weights for the other
+// factors, means for the other covariates).
 
 EMMResult emtrends(const Model &model, const String &factor, const String &var,
                    double conf_level)
 {
-	if (!model.has_vcov()) {
-		throw error("Model has no variance-covariance matrix (required for emtrends)");
-	}
-	if (!model.has_variable_info()) {
-		throw error("Model has no variable metadata (required for emtrends)");
-	}
-
-	// Validate the factor (must be categorical).
-	std::string factor_key(factor.data(), factor.size());
-	const Model::VariableInfo *target_info = find_var_info(model, factor_key);
-
-	if (!target_info) {
-		throw error("Variable '%' not found in model", factor);
-	}
-	if (target_info->numeric) {
-		throw error("Variable '%' is numeric; emtrends requires a categorical factor", factor);
-	}
-	if (target_info->levels.size() < 2) {
-		throw error("Variable '%' has fewer than 2 levels", factor);
-	}
-
-	// Validate the trend variable (must be numeric).
-	std::string var_key(var.data(), var.size());
-	const Model::VariableInfo *var_info = find_var_info(model, var_key);
-
-	if (!var_info) {
-		throw error("Variable '%' not found in model", var);
-	}
-	if (!var_info->numeric) {
-		throw error("Variable '%' is categorical; emtrends requires a numeric variable", var);
-	}
-
-	intptr_t K = target_info->levels.size();
-	intptr_t p = model.nfixed;
-
-	auto col_means = get_column_means(model, p);
-	auto parsed = preparse_coefs(model, p);
-
-	// ── Build the L matrix for slopes ───────────────────────────────
-	//
-	// The L matrix for emtrends is constructed by differentiating the linear
-	// predictor η with respect to the trend variable x:
-	//   dη/dx = sum_j (dX_j/dx) * β_j
-	//
-	// For each coefficient column j:
-	//   - If j does not involve the trend variable: dX_j/dx = 0.
-	//   - If j involves the trend variable:
-	//     * The trend variable's own contribution is 1 (derivative of x w.r.t. x).
-	//     * Other components in the interaction contribute as in emmeans:
-	//       indicators for the target factor, balanced weights for other factors,
-	//       and column means for other numeric variables.
-
-	Eigen::MatrixXd L = Eigen::MatrixXd::Zero(K, p);
-
-	for (intptr_t lv = 0; lv < K; lv++)
-	{
-		std::string target_level(target_info->levels[lv].data(),
-		                         target_info->levels[lv].size());
-
-		for (intptr_t j = 0; j < p; j++)
-		{
-			auto &pc = parsed[j];
-
-			if (pc.is_intercept || pc.components.empty()) {
-				continue; // Intercept: dη/dx = 0
-			}
-
-			// Check whether this column involves the trend variable.
-			bool involves_trend = false;
-			for (auto &comp : pc.components)
-			{
-				if (comp.variable == var_key && !comp.is_categorical()) {
-					involves_trend = true;
-					break;
-				}
-			}
-
-			if (!involves_trend) {
-				continue; // Column does not involve the trend variable.
-			}
-
-			// This column involves the trend variable.
-			// Compute the product of contributions from all NON-trend components.
-			// The trend variable's own contribution is 1 (derivative).
-			double value = 1.0;
-
-			for (auto &comp : pc.components)
-			{
-				if (comp.variable == var_key)
-				{
-					// Trend variable itself: derivative = 1.
-					// (value *= 1.0, no-op)
-					continue;
-				}
-
-				if (comp.variable == factor_key)
-				{
-					// Target factor: indicator for this level.
-					if (comp.is_categorical()) {
-						value *= (comp.level == target_level) ? 1.0 : 0.0;
-					}
-				}
-				else if (comp.is_categorical())
-				{
-					// Other categorical factor: balanced average.
-					auto *other_info = find_var_info(model, comp.variable);
-					if (other_info && !other_info->numeric) {
-						value *= 1.0 / other_info->levels.size();
-					} else {
-						value *= col_means[j];
-					}
-				}
-				else
-				{
-					// Other numeric covariate: its mean.
-					value *= covariate_mean(model, parsed, comp.variable, p, col_means, j);
-				}
-			}
-
-			L(lv, j) = value;
-		}
-	}
-
-	// ── Compute slopes and SEs on the link scale ────────────────────
-
-	Eigen::Map<const ColVector<double>> beta(model.beta.data(), p);
-	Eigen::VectorXd trends = L * beta;
-
-	Eigen::Map<const Matrix<double>> V_full(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
-	auto V = V_full.topLeftCorner(p, p);
-	Eigen::MatrixXd V_eta = L * V * L.transpose();
-
-	Eigen::VectorXd se(K);
-	for (intptr_t i = 0; i < K; i++) {
-		se[i] = std::sqrt(std::max(V_eta(i, i), 0.0));
-	}
-
-	// ── Degrees of freedom and critical value, row by row ───────────
-
-	double alpha = 1.0 - conf_level;
-	Array<double> dfs(K, 0.0);
-	for (intptr_t i = 0; i < K; i++) dfs[i] = linear_function_df(model, L.row(i));
-
-	// ── Populate result ─────────────────────────────────────────────
-	//
-	// Trends are always on the link scale. For identity link, this IS the
-	// response scale. For non-identity links, these are slopes of the linear
-	// predictor (e.g. change in log-odds per unit x for logit).
-	// We do not back-transform trends, following R's emtrends() convention.
-
-	EMMResult result;
-	result.factor = factor;
-	result.dfs = dfs;
-	result.df = summary_df(dfs);
-	result.L = matrix_to_array(L);
-	result.levels = target_info->levels;
-	result.is_bayesian = model.is_bayesian();
-
-	result.emmean_link = Array<double>(K, 0.0);
-	result.se_link     = Array<double>(K, 0.0);
-	result.lower_link  = Array<double>(K, 0.0);
-	result.upper_link  = Array<double>(K, 0.0);
-	result.emmean      = Array<double>(K, 0.0);
-	result.se          = Array<double>(K, 0.0);
-	result.lower_ci    = Array<double>(K, 0.0);
-	result.upper_ci    = Array<double>(K, 0.0);
-
-	// Store link-scale covariance for pairwise_contrasts().
-	result.cov_link = Array<double>(K, K, 0.0);
-	for (intptr_t i = 0; i < K; i++) {
-		for (intptr_t j = 0; j < K; j++) {
-			result.cov_link(i, j) = V_eta(i, j);
-		}
-	}
-
-	for (intptr_t i = 0; i < K; i++)
-	{
-		const double crit = critical_value(dfs[i], alpha);
-		result.emmean_link[i] = trends[i];
-		result.se_link[i]     = se[i];
-		result.lower_link[i]  = trends[i] - crit * se[i];
-		result.upper_link[i]  = trends[i] + crit * se[i];
-
-		// No back-transformation for trends.
-		result.emmean[i]    = trends[i];
-		result.se[i]        = se[i];
-		result.lower_ci[i]  = result.lower_link[i];
-		result.upper_ci[i]  = result.upper_link[i];
-	}
-
-	return result;
+	check_model(model, "trends");
+	ReferenceGrid grid(model);
+	intptr_t target = factor_index(grid.layout, factor, "emtrends requires");
+	intptr_t deriv = trend_index(grid.layout, var);
+	auto L = grid.rows(target, -1, 0, deriv);
+	return compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, var,
+	                          std::numeric_limits<double>::quiet_NaN());
 }
 
 

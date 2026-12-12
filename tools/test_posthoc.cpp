@@ -1,0 +1,286 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2026 Julien Eychenne                                                                                  *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 12/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: test of the Post-hoc tab and of post hoc results after a save and reload of an analysis. Runs offscreen on *
+ * the files of test/data/posthoc (gen_reference_posthoc.R), given as the first argument.                             *
+ *                                                                                                                     *
+ *  - Audit A7-F4: with "within" and "slopes of" both set, the tab showed the marginal means under the headings of     *
+ *    slopes. Its tables must now hold the slopes of x within each level of b (R's emtrends(~ a | b, var = "x")),     *
+ *    headed "Slope", and the marginal means headed "EMM" when "slopes of" is cleared.                                *
+ *  - Audit A7-F1, F3: marginal means, contrasts and trends of a model reloaded from its analysis file equal those    *
+ *    before the save, for level labels with ':', '[', ']', '*', ',', spaces, a leading digit and IPA characters; the  *
+ *    offset survives the save (predict(model) at the rows of the fit is still the fitted values).                    *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <clocale>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <phon/runtime.hpp>
+#include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/predict.hpp>
+#include <phon/application/analysis.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/gui/analysis_view.hpp>
+#include <phon/utils/file_system.hpp>
+
+using namespace phonometrica;
+
+static int g_failures = 0;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-100s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition) g_failures++;
+}
+
+static bool select(QComboBox *combo, const QString &text)
+{
+	int i = combo ? combo->findText(text) : -1;
+	if (i < 0) return false;
+	combo->setCurrentIndex(i);
+	return true;
+}
+
+static int column_of(QTableWidget *t, const QString &header)
+{
+	for (int c = 0; c < t->columnCount(); c++)
+		if (t->horizontalHeaderItem(c) && t->horizontalHeaderItem(c)->text() == header) return c;
+	return -1;
+}
+
+static QString cell(QTableWidget *t, int r, int c)
+{
+	auto *item = t->item(r, c);
+	return item ? item->text() : QString();
+}
+
+// Two results of the engine, value for value (bit for bit: a reload must not change anything).
+static bool same(const Array<double> &a, const Array<double> &b)
+{
+	if (a.size() != b.size()) return false;
+	for (intptr_t i = 0; i < a.size(); i++)
+	{
+		if (std::isnan(a[i]) && std::isnan(b[i])) continue;
+		if (a[i] != b[i]) return false;
+	}
+	return true;
+}
+
+static bool same(const stats::EMMResult &a, const stats::EMMResult &b)
+{
+	if (a.levels.size() != b.levels.size()) return false;
+	for (intptr_t i = 0; i < a.levels.size(); i++)
+		if (a.levels[i] != b.levels[i]) return false;
+	return same(a.emmean, b.emmean) && same(a.se, b.se) && same(a.lower_ci, b.lower_ci) && same(a.upper_ci, b.upper_ci) &&
+	       same(a.dfs, b.dfs) && same(a.emmean_link, b.emmean_link);
+}
+
+static bool same(const stats::ContrastResult &a, const stats::ContrastResult &b)
+{
+	return a.label.size() == b.label.size() && same(a.estimate, b.estimate) && same(a.se, b.se) &&
+	       same(a.p_value, b.p_value) && same(a.dfs, b.dfs);
+}
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+	std::setlocale(LC_NUMERIC, "C");
+	if (argc < 2)
+	{
+		std::fprintf(stderr, "usage: %s <test/data directory>\n", argv[0]);
+		return 2;
+	}
+	const String data_dir(QDir(QString::fromLocal8Bit(argv[1])).absolutePath().toUtf8().constData());
+
+	Runtime rt;
+	{
+		// Preferences come from an empty phon.settings, not from the user's profile (see test_annotation_view.cpp).
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Project::preinitialize(rt);
+	Project::create(rt);
+	Project::initialize(rt);
+	Settings::initialize(&rt, String(argv[0]));
+
+	auto *project = Project::get();
+	auto open = [&](const char *name) -> Handle<DataTable> {
+		String path = project->import_file(filesystem::join(data_dir, name));
+		for (auto &ds : project->get_datasets())
+			if (ds->path() == path) { ds->open(); return Handle<DataTable>(ds.get()); }
+		std::fprintf(stderr, "cannot open %s\n", name);
+		std::exit(2);
+	};
+
+	// ── A7-F4: "within" and "slopes of" in the Post-hoc tab ──────────────────────────────────────────────────────────
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, open("posthoc/by_trend.csv"));
+		analysis->fit("y ~ a * b * x");
+		AnalysisView view(analysis);
+		auto *factor = view.findChild<QComboBox *>(QStringLiteral("posthocFactor"));
+		auto *by = view.findChild<QComboBox *>(QStringLiteral("posthocBy"));
+		auto *trend = view.findChild<QComboBox *>(QStringLiteral("posthocTrend"));
+		auto *means = view.findChild<QTableWidget *>(QStringLiteral("posthocMeans"));
+		auto *contrasts = view.findChild<QTableWidget *>(QStringLiteral("posthocContrasts"));
+		check(factor && by && trend && means && contrasts, "the Post-hoc controls and tables are there");
+		if (factor && by && trend && means && contrasts)
+		{
+			check(select(factor, "a") && select(by, "b") && select(trend, "x"), "Compare a, within b, slopes of x");
+			// R: emtrends(lm(y ~ a * b * x), ~ a | b, var = "x") (gen_reference_posthoc.R).
+			const double r_slopes[6] = {0.016867061830989, 0.0450430883294311, -0.0299937800816549,
+			                            0.0128022326784122, 0.0536409117848644, -0.0158214862861341};
+			int col = column_of(means, QStringLiteral("Slope"));
+			check(col >= 0, "the table of the tab is headed \"Slope\"");
+			check(means->rowCount() == 6, "six slopes (three levels of a in each of two levels of b)");
+			bool ok = col >= 0 && means->rowCount() == 6;
+			for (int r = 0; ok && r < 6; r++)
+				ok = cell(means, r, col) == QString::asprintf("%.4f", r_slopes[r]);
+			check(ok, "the slopes are R's emtrends(~ a | b, var = \"x\"), not the marginal means");
+			// The contrasts of the slopes, within each level of b, by the engine function the tab calls.
+			auto expected = stats::emtrends_by(analysis->model(0), "a", "x", "b", "holm", 0.95);
+			int ccol = column_of(contrasts, QStringLiteral("Estimate"));
+			bool cok = ccol >= 0 && contrasts->rowCount() == 6;
+			for (int r = 0; cok && r < 6; r++)
+				cok = cell(contrasts, r, ccol) == QString::asprintf("%.4f", expected.contrasts[r / 3].estimate[r % 3]);
+			check(cok, "the contrasts are those of the slopes, within each level of b");
+			check(column_of(contrasts, QStringLiteral("t value")) >= 0, "the contrasts are headed t value");
+
+			// Clearing "slopes of" gives the marginal means within b, headed EMM.
+			trend->setCurrentIndex(0);
+			int mcol = column_of(means, QStringLiteral("EMM"));
+			auto emm = stats::emmeans_by(analysis->model(0), "a", "b", "holm", 0.95);
+			check(mcol >= 0 && means->rowCount() == 6 && cell(means, 0, mcol) == QString::asprintf("%.4f", emm.emms[0].emmean[0]),
+			      "without slopes: the marginal means within b, headed EMM");
+			check(column_of(means, QStringLiteral("Slope")) < 0, "without slopes: no column headed Slope");
+		}
+	}
+
+	// ── A7-F1, F3: post hoc results after a save and a reload ────────────────────────────────────────────────────────
+	{
+		QTemporaryDir tmp;
+		check(tmp.isValid(), "a temporary folder");
+		auto source = open("posthoc/labels.csv");
+		auto analysis = Handle<Analysis>::make(nullptr, source);
+		analysis->fit("f1 ~ w * sp + x");
+		analysis->fit("f1 ~ v * x");
+		analysis->fit("f1 ~ w + x + (1 | spk)");
+		analysis->fit("yb ~ w + x", "binomial");
+		struct Before
+		{
+			stats::EMMResult emm, trend;
+			stats::ContrastResult con, tcon;
+		};
+		const char *factor[4] = {"w", "v", "w", "w"};
+		std::vector<Before> before;
+		for (int i = 0; i < 4; i++)
+		{
+			auto &m = analysis->model(i);
+			Before b;
+			b.emm = stats::emmeans(m, factor[i]);
+			b.con = stats::pairwise_contrasts(b.emm, m, "holm");
+			if (i < 2)
+			{
+				b.trend = stats::emtrends(m, factor[i], "x");
+				b.tcon = stats::pairwise_contrasts(b.trend, m, "holm");
+			}
+			before.push_back(std::move(b));
+		}
+
+		auto offsets = Handle<Analysis>::make(nullptr, open("posthoc/offset.csv"));
+		offsets->fit("n_pauses ~ style + offset(log_dur)", "poisson");
+		auto off_emm = stats::emmeans(offsets->model(0), "style");
+
+		String path(QDir(tmp.path()).filePath(QStringLiteral("labels.phon-analysis")).toUtf8().constData());
+		String off_path(QDir(tmp.path()).filePath(QStringLiteral("offset.phon-analysis")).toUtf8().constData());
+		analysis->write_recovery_copy(path);
+		offsets->write_recovery_copy(off_path);
+
+		auto reloaded = Handle<Analysis>::make(nullptr, path);
+		bool loaded = true;
+		try
+		{
+			reloaded->open();
+		}
+		catch (std::exception &e)
+		{
+			std::printf("  %s\n", e.what());
+			loaded = false;
+		}
+		check(loaded && reloaded->model_count() == 4, "the analysis is reloaded with its four models");
+		if (loaded && reloaded->model_count() == 4)
+		{
+			const char *what[4] = {"f1 ~ w * sp + x", "f1 ~ v * x", "f1 ~ w + x + (1 | spk)", "yb ~ w + x (binomial)"};
+			for (int i = 0; i < 4; i++)
+			{
+				auto &m = reloaded->model(i);
+				try
+				{
+					auto emm = stats::emmeans(m, factor[i]);
+					check(same(emm, before[i].emm), std::string(what[i]) + ": marginal means after reload = before");
+					check(same(stats::pairwise_contrasts(emm, m, "holm"), before[i].con),
+					      std::string(what[i]) + ": contrasts after reload = before");
+					if (i < 2)
+					{
+						auto t = stats::emtrends(m, factor[i], "x");
+						check(same(t, before[i].trend), std::string(what[i]) + ": trends after reload = before");
+						check(same(stats::pairwise_contrasts(t, m, "holm"), before[i].tcon),
+						      std::string(what[i]) + ": contrasts of trends after reload = before");
+					}
+				}
+				catch (std::exception &e)
+				{
+					check(false, std::string(what[i]) + ": post hoc after reload fails: " + e.what());
+				}
+			}
+			// The level with a comma is one level after the reload.
+			bool comma = false;
+			for (auto &lev : before[0].emm.levels) comma = comma || lev == "a,b";
+			check(comma && reloaded->model(0).coef_names == analysis->model(0).coef_names,
+			      "a level with a comma survives the reload (coefficient names unchanged)");
+		}
+
+		auto off_reloaded = Handle<Analysis>::make(nullptr, off_path);
+		try
+		{
+			off_reloaded->open();
+			auto &m = off_reloaded->model(0);
+			check(same(stats::emmeans(m, "style"), off_emm), "offset: marginal means after reload = before");
+			stats::PredictOptions opts;
+			auto p = stats::predict_at_training(m, opts);
+			bool ok = p.ok && p.fit.size() == m.fitted.size();
+			for (intptr_t i = 0; ok && i < p.fit.size(); i++)
+				ok = std::abs(p.fit[i] - m.fitted[i]) <= 1e-12 * m.fitted[i];
+			check(ok, "offset: predict(model) after reload = the fitted values" + (p.ok ? std::string() : " (" + std::string(p.error.data()) + ")"));
+		}
+		catch (std::exception &e)
+		{
+			check(false, std::string("offset: reload fails: ") + e.what());
+		}
+	}
+
+	std::printf("\n%s\n", g_failures == 0 ? "All tests passed." : (std::to_string(g_failures) + " test(s) FAILED.").c_str());
+	return g_failures == 0 ? 0 : 1;
+}

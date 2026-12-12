@@ -292,6 +292,11 @@ struct Model
 	Array<double> fitted;      // fitted values (conditional on random effects if present)
 	Array<double> residuals;   // response residuals (y - fitted)
 	Array<double> offset;      // offset vector (added to η before linkinv); empty if no offset
+	// Mean of the offset over the rows used in the fit: the value of the
+	// offset in the reference grid of marginal means and effect plots (audit
+	// A7-F3). NaN if the model has no offset (or was saved before it was
+	// recorded).
+	double offset_mean = std::numeric_limits<double>::quiet_NaN();
 
 	// ---- Source-table row indices ----
 	// 0-based indices into the original DataTable for the complete cases used

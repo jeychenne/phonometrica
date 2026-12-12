@@ -37,6 +37,7 @@
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/export_r.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
 #include <phon/analysis/statistics.hpp>
@@ -1897,6 +1898,15 @@ void DataTable::initialize(Runtime &rt)
 		ds.add_numeric_column(String("CI upper"), hi);
 	};
 
+	// The fit's warning, printed with a prediction of a fit whose standard
+	// errors may not be meaningful (audit A7-F10).
+	auto print_fit_warning = [](Isolate &iso, const Model &model) {
+		String w = stats::posthoc_fit_warning(model);
+		if (w.empty()) return;
+		w.append("\n");
+		iso.write_output(std::string_view(w.data(), (size_t) w.size()));
+	};
+
 	auto register_result_dataset = [](Handle<Dataset> ds, const String &label)
 	{
 		ds->set_label(label, false);
@@ -1906,11 +1916,12 @@ void DataTable::initialize(Runtime &rt)
 	};
 
 	rt.add_function("predict",
-	                [append_prediction_columns, register_result_dataset](Isolate &iso, const Model &model) -> Handle<Dataset> {
+	                [append_prediction_columns, register_result_dataset, print_fit_warning](Isolate &iso, const Model &model) -> Handle<Dataset> {
 		return guarded(iso, [&] {
 			stats::PredictOptions opts;
 			auto result = stats::predict_at_training(model, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
+			print_fit_warning(iso, model);
 
 			auto ds = Dataset::create_empty(result.fit.size());
 			append_prediction_columns(*ds, result);
@@ -1918,12 +1929,13 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("predict",
-	                [append_prediction_columns, register_result_dataset](Isolate &iso, const Model &model,
+	                [append_prediction_columns, register_result_dataset, print_fit_warning](Isolate &iso, const Model &model,
 	                                                                     Dataset &newdata) -> Handle<Dataset> {
 		return guarded(iso, [&] {
 			stats::PredictOptions opts;
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
+			print_fit_warning(iso, model);
 
 			// bare=false (default): clone newdata to echo all input columns,
 			// then append predictions. The copy constructor leaves m_loaded
@@ -1936,12 +1948,13 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("predict",
-	                [build_predict_options, append_prediction_columns, register_result_dataset]
+	                [build_predict_options, append_prediction_columns, register_result_dataset, print_fit_warning]
 	                (Isolate &iso, const Model &model, Dataset &newdata, const Table &opts_tbl) -> Handle<Dataset> {
 		return guarded(iso, [&] {
 			auto opts = build_predict_options(opts_tbl);
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
+			print_fit_warning(iso, model);
 
 			Handle<Dataset> ds;
 			if (opts.bare) {
@@ -2282,77 +2295,44 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Estimated marginal means ────────────────────────────────
 
-	// The df of a row: "Inf" for the standard normal (as R's emmeans prints
-	// it), "NA" where Satterthwaite's could not be computed.
-	auto format_df = [](double df) -> std::string {
-		if (std::isnan(df)) return "NA";
-		if (std::isinf(df)) return "Inf";
-		char buf[32];
-		snprintf(buf, sizeof(buf), "%.2f", df);
-		return buf;
-	};
-	auto print_emm_table = [&rt, format_df](const stats::EMMResult &emm, const char *value_header) {
-		rt.printf("%-16s %12s %10s %8s %12s %12s\n", "Level", value_header, "SE", "df", "lower.CL", "upper.CL");
-		for (intptr_t i = 0; i < emm.levels.size(); i++) {
-			double df = (i < emm.dfs.size()) ? emm.dfs[i] : emm.df;
-			rt.printf("%-16s %12.4f %10.4f %8s %12.4f %12.4f\n",
-			          emm.levels[i].data(), emm.emmean[i], emm.se[i], format_df(df).c_str(),
-			          emm.lower_ci[i], emm.upper_ci[i]);
+	// The tables are formatted by posthoc_text.cpp, which the statistics host
+	// shares (so that its validation suites test the printed headings).
+	auto print_emm = [&rt](const Model &model, const stats::EMMResult &emm, const String *adjustment) {
+		auto text = stats::format_emm_text(model, emm);
+		rt.printf("%s", text.data());
+		if (adjustment)
+		{
+			auto contrasts = stats::pairwise_contrasts(emm, model, *adjustment);
+			auto ctext = stats::format_contrast_text(model, emm, contrasts);
+			rt.printf("%s", ctext.data());
 		}
-		rt.printf("\n");
-	};
-	auto print_contrasts = [&rt, format_p, format_df](const Model &model, const stats::EMMResult &emm,
-	                                                  const String &adjustment, const char *what) {
-		auto contrasts = stats::pairwise_contrasts(emm, model, adjustment);
-		rt.printf("Pairwise contrasts%s (p-value adjustment: %s):\n\n", what, adjustment.data());
-		// t against the df of each row, or z against the standard normal.
-		const char *stat = std::isinf(contrasts.df) ? "z.ratio" : "t.ratio";
-		rt.printf("%-24s %12s %10s %8s %10s %12s\n", "Contrast", "estimate", "SE", "df", stat, "p.value");
-		for (intptr_t i = 0; i < contrasts.label.size(); i++) {
-			double df = (i < contrasts.dfs.size()) ? contrasts.dfs[i] : contrasts.df;
-			rt.printf("%-24s %12.4f %10.4f %8s %10.4f %12s\n",
-			          contrasts.label[i].data(), contrasts.estimate[i], contrasts.se[i], format_df(df).c_str(),
-			          contrasts.stat[i], format_p(contrasts.p_value[i]).c_str());
-		}
-		rt.printf("\n");
 	};
 
-	rt.add_function("emmeans", [&rt, print_emm_table](Isolate &iso, const Model &model, const String &factor) {
+	rt.add_function("emmeans", [print_emm](Isolate &iso, const Model &model, const String &factor) {
 		guarded(iso, [&] {
-			auto emm = stats::emmeans(model, factor);
-			rt.printf("\nEstimated marginal means for '%s':\n\n", factor.data());
-			print_emm_table(emm, "emmean");
+			print_emm(model, stats::emmeans(model, factor), nullptr);
 			return 0;
 		});
 	});
 	rt.add_function("emmeans",
-	                [&rt, print_emm_table, print_contrasts](Isolate &iso, const Model &model, const String &factor,
-	                                                        const String &adjustment) {
+	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &adjustment) {
 		guarded(iso, [&] {
-			auto emm = stats::emmeans(model, factor);
-			rt.printf("\nEstimated marginal means for '%s':\n\n", factor.data());
-			print_emm_table(emm, "emmean");
-			print_contrasts(model, emm, adjustment, "");
+			print_emm(model, stats::emmeans(model, factor), &adjustment);
 			return 0;
 		});
 	});
 	rt.add_function("emtrends",
-	                [&rt, print_emm_table](Isolate &iso, const Model &model, const String &factor, const String &var) {
+	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &var) {
 		guarded(iso, [&] {
-			auto emm = stats::emtrends(model, factor, var);
-			rt.printf("\nEstimated trends for '%s' by '%s':\n\n", var.data(), factor.data());
-			print_emm_table(emm, "trend");
+			print_emm(model, stats::emtrends(model, factor, var), nullptr);
 			return 0;
 		});
 	});
 	rt.add_function("emtrends",
-	                [&rt, print_emm_table, print_contrasts](Isolate &iso, const Model &model, const String &factor,
-	                                                        const String &var, const String &adjustment) {
+	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &var,
+	                            const String &adjustment) {
 		guarded(iso, [&] {
-			auto emm = stats::emtrends(model, factor, var);
-			rt.printf("\nEstimated trends for '%s' by '%s':\n\n", var.data(), factor.data());
-			print_emm_table(emm, "trend");
-			print_contrasts(model, emm, adjustment, " of trends");
+			print_emm(model, stats::emtrends(model, factor, var), &adjustment);
 			return 0;
 		});
 	});

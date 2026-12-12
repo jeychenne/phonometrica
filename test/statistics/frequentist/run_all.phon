@@ -141,6 +141,13 @@ import test_student_nu_lower
 # predictor constant within its grouping factor, healthy Student-t fits).
 import test_fit_messages
 
+# Regression tests of the audit findings A7-F1, F3, F4, F5, F10 and F13
+# (post hoc tests and prediction: level labels with ':' and other
+# characters, slopes within a factor, offsets in predict() and in the
+# marginal means, the quantile of the intervals of predict(), warnings,
+# messages and headings), against emmeans, lm, glm and lmerTest.
+import test_posthoc
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

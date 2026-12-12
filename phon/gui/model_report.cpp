@@ -26,6 +26,7 @@
 #include <QLocale>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/prior.hpp>
 #include <phon/gui/model_report.hpp>
@@ -1345,6 +1346,15 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 	if (groups.empty())
 		return blocks;
 
+	// The fit's warning, when its standard errors may not be meaningful (audit A7-F10): the tables are shown, the
+	// warning above them.
+	{
+		const String w = stats::posthoc_fit_warning(m);
+		if (!w.empty())
+			blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("The fit carries a warning"),
+			                                               qs(m.fit_warning.empty() ? w : m.fit_warning)));
+	}
+
 	// ── Headline tiles ──
 	{
 		std::vector<TilesBlock::Tile> tiles;
@@ -1380,7 +1390,9 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 		{
 			adj.value = spec.adjustment == QLatin1String("holm") ? tr("Holm")
 			            : spec.adjustment == QLatin1String("bonferroni") ? tr("Bonferroni") : tr("None");
-			adj.note = spec.adjustment == QLatin1String("none") ? tr("p values not adjusted") : tr("for multiple comparisons");
+			// With a "within" factor the family of the adjustment is each level of it (as emmeans' by groups).
+			adj.note = spec.adjustment == QLatin1String("none") ? tr("p values not adjusted")
+			           : by ? tr("within each level of %1").arg(spec.by) : tr("for multiple comparisons");
 		}
 		tiles.push_back(adj);
 		blocks.push_back(std::make_unique<TilesBlock>(std::move(tiles)));
@@ -1467,7 +1479,11 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 		table->setAxis(axis_lo, axis_hi, niceTicks(axis_lo, axis_hi), (trend || !identity) ? QString() : response_unit);
 
 		QStringList caption;
-		if (trend)
+		if (trend && !identity)
+			// Slopes of a GLM are on the link scale, never back-transformed (audit A7-F13).
+			caption << tr("Change in the linear predictor of %1 (%2) per unit of %3, at each level of %4")
+			               .arg(response(m), scale, spec.trend, spec.factor);
+		else if (trend)
 			caption << tr("Change in %1 per unit of %2, at each level of %3").arg(response(m), spec.trend, spec.factor);
 		else if (!response_unit.isEmpty())
 			caption << tr("Predicted %1, in %2").arg(response(m), response_unit);
@@ -1476,6 +1492,10 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 		if (!identity && !trend)
 			caption << tr("on the response scale");
 		caption << tr("averaged over the other factors");
+		// The offset is held at its mean, as emmeans does (audit A7-F3).
+		if (!trend && !groups.empty() && std::isfinite(groups.front().emm.offset_value))
+			caption << tr("at the mean of the offset %1 (%2)")
+			               .arg(qs(groups.front().emm.offset_name), QString::number(groups.front().emm.offset_value, 'g', 4));
 		caption << (bayes ? tr("%1% credible intervals").arg(conf) : tr("%1% confidence intervals").arg(conf));
 
 		std::vector<ReportBlockPtr> children;
@@ -1487,8 +1507,21 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 	// ── Pairwise contrasts ──
 	if (npairs > 0)
 	{
-		const auto &first = groups.front().contrasts;
-		const bool t_dist = !std::isinf(first.df);
+		// t if any contrast of any group is referred to a t distribution (a
+		// finite df, or a Satterthwaite df that could not be computed), z if
+		// every one is referred to the standard normal (audit A7-F13: the
+		// heading used to follow the first group only).
+		bool t_dist = false;
+		QString zero_note;
+		for (auto &g : groups)
+		{
+			for (intptr_t i = 0; i < g.contrasts.label.size(); i++)
+			{
+				const double df = i < g.contrasts.dfs.size() ? g.contrasts.dfs[i] : g.contrasts.df;
+				if (!std::isinf(df)) t_dist = true;
+			}
+			if (!g.contrasts.note.empty()) zero_note = qs(g.contrasts.note);
+		}
 		// Unadjusted intervals of the differences, for the plot: estimate ± critical value × SE, the
 		// critical value of each row's reference (t with its df: Satterthwaite's for Gaussian mixed
 		// models; the standard normal for df = ∞).
@@ -1592,7 +1625,7 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 
 		QStringList caption;
 		if (trend)
-			caption << tr("Differences between slopes");
+			caption << (identity ? tr("Differences between slopes") : tr("Differences between slopes on the %1").arg(scale));
 		else if (!identity)
 			caption << tr("Differences on the %1").arg(scale);
 		else if (!response_unit.isEmpty())
@@ -1608,11 +1641,16 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 		else
 			caption << tr("p values not adjusted for multiple comparisons");
 		caption << tr("unadjusted %1% intervals").arg(conf);
+		if (by && !bayes && spec.adjustment != QLatin1String("none"))
+			caption << tr("adjusted within each level of %1").arg(spec.by);
 
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::move(table));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Pairwise contrasts"), caption.join(QStringLiteral(" · ")),
 		                                             std::move(children)));
+		// Contrasts that are 0 by construction (slopes of a covariate that does not interact with the factor).
+		if (!zero_note.isEmpty())
+			blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Contrasts without a test"), zero_note));
 	}
 
 	return blocks;

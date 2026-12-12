@@ -1,0 +1,94 @@
+# =====================================================================
+# test_posthoc.phon — post hoc tables and predictions of Bayesian fits.
+#
+# Regression tests for audit findings A7-F2 and A7-F3:
+#   * F2: the script's tables of a Bayesian fit printed the probability
+#     of direction under "p.value", with "(p-value adjustment: holm)".
+#     The text (the application's emmeans() and emtrends() print it,
+#     emmeans_text() returns it here) heads the columns pd, lower.CrI and
+#     upper.CrI, says that no adjustment applies to pd and has no
+#     p.value; the statistics host names the column of the contrasts
+#     "pd". Contrasts of slopes identical by construction have no pd.
+#   * F3: predict() adds the offset in the Bayesian engines too: at the
+#     rows of the fit it is linkinv(x'b + offset) with b the posterior
+#     mean, and it reads the offset column of new data.
+# No external reference: the properties are internal (the coefficient
+# table gives the posterior mean; the fitted values of a Bayesian fit
+# are those of the posterior mode).
+# =====================================================================
+
+import stat_assert
+
+function expect_text(tag as String, text as String, wanted as String, present as Object)
+    if contains(text, wanted) == present then
+        record_pass()
+    else
+        if present then
+            record_fail(tag & ": the text does not contain '" & wanted & "':\n" & text)
+        else
+            record_fail(tag & ": the text contains '" & wanted & "':\n" & text)
+        end
+    end
+end
+
+start_section("BAYESIAN POST HOC TABLES (A7-F2, F3)")
+
+var dl = load(resolve_data_path("posthoc/labels.csv"))
+
+try
+    var m = fit("f1 ~ v + x", dl, "gaussian", Prior())
+    var txt = emmeans_text(m, "v", "holm")
+    expect_text("bayes text: pd column", txt, " pd", true)
+    expect_text("bayes text: lower.CrI", txt, "lower.CrI", true)
+    expect_text("bayes text: upper.CrI", txt, "upper.CrI", true)
+    expect_text("bayes text: no p.value", txt, "p.value", false)
+    expect_text("bayes text: no adjustment line", txt, "adjustment: holm", false)
+    expect_text("bayes text: no lower.CL", txt, "lower.CL", false)
+    expect_text("bayes text: pd not adjusted", txt, "no adjustment applies to pd", true)
+    var c = pairwise(m, "v", "holm")
+    var pd = get_column(c, "pd")
+    for k = 1 to len(pd) do
+        if pd[k] >= 0.5 and pd[k] <= 1 then
+            record_pass()
+        else
+            record_fail("bayes pd " & k & " is " & pd[k])
+        end
+    end
+    try
+        var p = get_column(c, "p")
+        record_fail("bayes contrasts have a column p")
+    catch e2
+        record_pass()
+    end
+    # Identical slopes: no pd from 0/0.
+    var tt = emtrends_text(m, "v", "x", "holm")
+    expect_text("bayes identical slopes: note", tt, "no interaction of 'v' with 'x'", true)
+    expect_text("bayes identical slopes: no 0.5000", tt, "0.5000", false)
+catch e
+    record_fail("bayes text: " & e.message)
+end
+
+try
+    var d = load(resolve_data_path("posthoc/offset.csv"))
+    var m = fit("n_pauses ~ style + offset(log_dur)", d, "poisson", Prior())
+    var p = get_column(predict(m), "Fit")
+    var b = get_coef(m)
+    var st = get_column(d, "style")
+    var off = get_column(d, "log_dur")
+    for k = 1 to len(p) do
+        var eta = b[1] + off[k]
+        if st[k] == "spont" then
+            eta = eta + b[2]
+        end
+        check("bayes predict(m) with offset " & k, p[k], exp(eta), 1e-10, 0.0)
+    end
+    var nd = load(resolve_data_path("posthoc/offset_new.csv"))
+    var pn = get_column(predict(m, nd, {"bare": true}), "Fit")
+    var on = get_column(nd, "log_dur")
+    check("bayes predict(newdata) with offset", pn[3], exp(b[1] + on[3]), 1e-10, 0.0)
+    expect_text("bayes emmeans: offset line", emmeans_text(m, "style"), "mean of the offset 'log_dur'", true)
+catch e
+    record_fail("bayes offset: " & e.message)
+end
+
+end_section()

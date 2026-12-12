@@ -732,9 +732,12 @@ Below it, the choices read like a sentence:
 
 - **Compare**: the categorical variable whose levels are compared.
 - **within**: a second factor, to compare the levels of the first one separately at each level of this one (e.g. the
-  vowels within each gender). Leave as "(None)" to average over the other factors.
+  vowels within each gender). Leave as "(None)" to average over the other factors. The adjustment for multiple
+  comparisons is then applied within each level of this factor: each level is a family of its own, as with a ``by``
+  factor in emmeans (the **Pairs** tile counts the pairs of all the levels).
 - **slopes of**: a numeric variable, to compare its slope at each level of the factor (emtrends mode, see below).
-  Leave as "(None)" for estimated marginal means.
+  Leave as "(None)" for estimated marginal means. With a **within** factor too, the slopes are compared at each level
+  of the factor within each level of the **within** factor.
 - **Adjustment**: the method used to correct *p*-values for multiple comparisons:
 
   - *Holm* (default): Holm's step-down procedure. Uniformly more powerful than Bonferroni
@@ -746,15 +749,37 @@ Below it, the choices read like a sentence:
 
 The results are shown as a report. Its heading names the comparison (e.g. *Comparisons of vowel*, with the model),
 the corresponding ``emmeans`` specification, and how many pairs differ. Tiles below it give the number of levels, the
-number of pairs, how many of them are significant, and the adjustment.
+number of pairs, how many of them are significant, and the adjustment. If the fit carries a warning that makes its
+standard errors doubtful (a model that is not well identified by the data, separated data, a fit that did not
+converge, a standard error that could not be computed), the report repeats it above the tables; the tables are
+computed all the same.
+
+The levels come in the order Phonometrica gives them: the reference level first, then the others in the order of
+their character codes (uppercase before lowercase, IPA characters after the Latin alphabet). A contrast "a − b" is
+the mean of *a* minus the mean of *b*. R orders the levels of a factor by the rules of the language of the computer,
+so R may print the same contrast as "b − a", with the opposite sign.
 
 Estimated marginal means
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-EMMs are population-averaged predictions at each level of the target factor. Other categorical
-factors in the model are balanced (equal weight across their levels), and numeric covariates
-are held at their observed means. This ensures that the estimated means are not biased by
+EMMs are predictions of the model at each level of the target factor. Other categorical
+factors in the model are balanced (equal weight across their levels), numeric covariates
+are held at their means over the rows used in the fit, and the offset, if the model has one, is held at its mean
+(as emmeans does; the caption gives its value). This ensures that the estimated means are not biased by
 unequal sample sizes or covariate imbalances.
+
+Some conventions differ from those of emmeans, and matter when comparing results:
+
+- A numeric predictor with only two distinct values (a 0/1 code, say) is held at its mean, like any other numeric
+  predictor. emmeans puts both values in the grid and averages over them, which amounts to its value halfway between
+  the two. To compare with emmeans, call it with ``cov.keep = 0``, or code the predictor as a factor in both programs.
+- In ``y ~ a + a:b`` the grid crosses every level of *a* with every level of *b*. emmeans treats *b* as nested in *a*
+  and averages it within each level of *a*; ``nesting = NULL`` in emmeans gives Phonometrica's values.
+- A polynomial in a covariate is fitted with a computed column, since functions are not allowed in formulas (for
+  example a column ``x2`` holding the square of ``x``). The post hoc functions treat that column as a covariate of its
+  own: they hold it at its own mean (the mean of the squares, not the square of the mean), and the slopes of ``x``
+  are those of its linear term alone. Marginal means and slopes are therefore not meaningful for a covariate that
+  also enters the model through a computed column.
 
 The **Estimated marginal means** card lists, for each level of the factor (and of the **within** factor, if any):
 
@@ -773,7 +798,8 @@ Emtrends mode
 
 When a numeric variable is selected in **slopes of**, the tab switches to
 *emtrends* mode. Instead of estimated marginal means, it computes the slope (trend) of
-the selected continuous variable at each level of the factor.
+the selected continuous variable at each level of the factor, and, with a **within** factor, at each level of the
+factor within each level of that factor (``emtrends(~ a | b, var = "x")``).
 
 This is useful for testing whether a continuous effect differs across groups. For example,
 with the model ``F2 ~ frequency * group``, comparing "group" with slopes of "frequency"
@@ -783,7 +809,10 @@ whether these slopes differ significantly.
 Trends are reported on the link scale. For Gaussian models with identity link, these are
 the response-scale slopes (e.g. Hz per unit of frequency). For models with a log or logit
 link, they represent the change in the linear predictor per unit of the trend variable
-(e.g. change in log-odds per unit of frequency for logistic regression).
+(e.g. change in log-odds per unit of frequency for logistic regression); the caption says so.
+
+If the model has no interaction of the factor with the variable (``F2 ~ frequency + group``), the slope is the same
+at every level by construction: the contrasts are 0 and have no test (their *p*-value is shown as NA, with a note).
 
 Pairwise contrasts
 ~~~~~~~~~~~~~~~~~~
@@ -797,7 +826,9 @@ The **Pairwise contrasts** card shows all pairwise differences between levels, w
 - **SE**: the standard error of the contrast, accounting for the covariance between EMMs.
 - **t** or **z**: the Wald test statistic: *t* for Gaussian models, with the residual degrees of freedom for a model
   without random effects and Satterthwaite's degrees of freedom of each contrast for a mixed model (as ``emmeans``
-  with ``lmer.df = "satterthwaite"``); *z* for GLMs and the other mixed models.
+  with ``lmer.df = "satterthwaite"``; emmeans' own default for ``lmer`` fits is Kenward and Roger's method, which gives
+  other degrees of freedom and, for a fit by maximum likelihood, larger standard errors); *z* for GLMs and the other
+  mixed models.
 - **p**: the *p*-value after adjustment for multiple comparisons.
 
 Significant contrasts (*p* < .05) are shown in bold, with a filled mark and their *p*-value highlighted. The text
@@ -828,8 +859,11 @@ inverse link function.
 
 .. note::
 
-   EMMs for mixed-effects models use the fixed-effects coefficients only. Random effects
-   integrate out to zero at the population level and do not contribute to the EMMs.
+   EMMs for mixed-effects models use the fixed-effects coefficients only: they are the predictions for a speaker
+   (or item) whose random effects are zero. On the link scale this is also the average over the speakers. On the
+   response scale of a model with a non-identity link (logistic, Poisson...) it is not: the back-transformed mean of
+   the typical speaker differs from the average of the speakers' means, and Phonometrica has no counterpart of
+   emmeans' ``bias.adjust``.
    The covariance matrix is that of the model's coefficients (see `Tests of the fixed effects`_):
    for a Gaussian mixed model, the covariance of the GLS estimate given the variance parameters
    (lme4's and lmerTest's); for the other mixed models, the :math:`\boldsymbol{\beta}` block of the
@@ -1111,6 +1145,8 @@ Computing the effect of one predictor requires a choice for every other predicto
 model. A small italic caption under the plot title spells out what that choice is:
 
 - **Numeric predictors** are held at their *observed mean* in your data.
+- The **offset**, if the model has one, is held at its mean over the rows of the fit, as in the marginal means; the
+  caption gives its value.
 - **Categorical predictors** are held at their *reference level* — the level that the model's
   intercept is built around (the first level in the order of the character codes, uppercase before lowercase, unless
   you chose another one as reference). This matches what
@@ -1157,6 +1193,15 @@ The interpretation of the interval depends on the model:
   priors.
 
 The caption under the title flags which interpretation applies.
+
+The interval is the estimate plus or minus a quantile times its standard error, computed on the link scale and
+back-transformed for a model with a non-identity link. The quantile is that of the estimated marginal means (see
+`Post-hoc tab`_), point by point: Student's *t* with :math:`n - p` degrees of freedom for a Gaussian model without
+random effects, with Satterthwaite's degrees of freedom of that point's prediction for a Gaussian mixed model, with
+:math:`n -` EDF degrees of freedom for a Gaussian model with smooth terms, and the standard normal distribution for the
+other families and for Bayesian models. With few speakers, the *t* quantile of a Gaussian mixed model can be much
+larger than 1.96: with 6 speakers in two groups, the interval of a group mean is 1.4 times as wide as with the
+normal quantile.
 
 Mixed-effects models
 ~~~~~~~~~~~~~~~~~~~~
@@ -2697,6 +2742,9 @@ pairwise contrasts using posterior-based inference:
 - **No multiplicity adjustment** is applied, because pd is not a *p*-value and the
   family-wise error rate framework does not apply in the Bayesian context. The Adjustment
   dropdown is grayed out.
+
+The script functions ``emmeans()`` and ``emtrends()`` print the same quantities: their tables of a Bayesian model
+have the columns ``SD``, ``lower.CrI``, ``upper.CrI`` and ``pd``, and say that no adjustment applies to pd.
 
 
 Diagnostics tab (Bayesian mode)

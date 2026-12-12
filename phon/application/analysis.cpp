@@ -534,6 +534,46 @@ Array<String> parse_csv_strings(const char *text)
 	return result;
 }
 
+// Write a list of strings (coefficient names, levels...): comma-separated
+// text, as files have always held them, unless one of them contains a comma
+// or is empty, which that form cannot hold (a level "a,b" would come back as
+// two levels): then one <Item> per string, with format="items" on the node.
+// Files without such a label are unchanged.
+void add_string_list(xml_node parent, const char *name, const Array<String> &arr)
+{
+	bool plain = true;
+	for (intptr_t i = 0; i < arr.size(); i++)
+	{
+		std::string_view v(arr[i].data(), (size_t) arr[i].size());
+		if (v.empty() || v.find(',') != std::string_view::npos) plain = false;
+	}
+	if (plain)
+	{
+		add_data_node(parent, name, strings_to_csv(arr));
+		return;
+	}
+	auto node = parent.append_child(name);
+	node.append_attribute("format").set_value("items");
+	for (intptr_t i = 0; i < arr.size(); i++)
+	{
+		auto item = node.append_child("Item");
+		item.append_child(node_pcdata).set_value(arr[i].data());
+	}
+}
+
+// Read a list written by add_string_list (either form).
+Array<String> read_string_list(xml_node node)
+{
+	if (std::string_view(node.attribute("format").as_string()) == "items")
+	{
+		Array<String> result;
+		for (auto item = node.first_child(); item; item = item.next_sibling())
+			if (std::string_view(item.name()) == "Item") result.append(String(item.text().get()));
+		return result;
+	}
+	return parse_csv_strings(node.text().get());
+}
+
 } // anonymous namespace
 
 
@@ -582,7 +622,7 @@ void Analysis::write()
 		add_data_node(mn, "Nobs", String::convert(m.nobs));
 		add_data_node(mn, "Nfixed", String::convert(m.nfixed));
 
-		add_data_node(mn, "CoefNames", strings_to_csv(m.coef_names));
+		add_string_list(mn, "CoefNames", m.coef_names);
 		add_data_node(mn, "Beta", doubles_to_string(m.beta));
 		add_data_node(mn, "Se", doubles_to_string(m.se));
 		add_data_node(mn, "Stat", doubles_to_string(m.stat));
@@ -592,6 +632,13 @@ void Analysis::write()
 		add_data_node(mn, "Y", doubles_to_string(m.y));
 		if (!m.source_rows.empty())
 			add_data_node(mn, "SourceRows", intptrs_to_string(m.source_rows));
+		// The offset at the rows of the fit, and its mean (the value of the
+		// offset in marginal means and effect plots), so that predict(model)
+		// and the post hoc tables of a reloaded model add it (audit A7-F3).
+		if (!m.offset.empty())
+			add_data_node(mn, "Offset", doubles_to_string(m.offset));
+		if (std::isfinite(m.offset_mean))
+			add_data_node(mn, "OffsetMean", format_scalar(m.offset_mean));
 
 		// Fixed-effects design matrix. Saving X lets the reload path reach
 		// residual diagnostics through the same Eigen X·β + offset pipeline
@@ -674,7 +721,7 @@ void Analysis::write()
 			add_data_node(mn, "ResponseOriginUnit", m.response_unit.source_unit);
 		}
 		if (!m.response_levels.empty()) {
-			add_data_node(mn, "ResponseLevels", strings_to_csv(m.response_levels));
+			add_string_list(mn, "ResponseLevels", m.response_levels);
 		}
 
 		// Random effects
@@ -687,8 +734,8 @@ void Analysis::write()
 				auto &re = m.random_effects[g];
 				auto gn = re_node.append_child("Group");
 				add_data_node(gn, "Name", re.group_name);
-				add_data_node(gn, "TermNames", strings_to_csv(re.term_names));
-				add_data_node(gn, "LevelNames", strings_to_csv(re.level_names));
+				add_string_list(gn, "TermNames", re.term_names);
+				add_string_list(gn, "LevelNames", re.level_names);
 				add_data_node(gn, "Nlevels", String::convert(re.nlevels));
 				add_data_node(gn, "Nterms", String::convert(re.nterms));
 				add_data_node(gn, "Variance", doubles_to_string(re.variance));
@@ -734,6 +781,11 @@ void Analysis::write()
 				if (!bd.type.empty())
 				{
 					add_data_node(sn, "BasisType", bd.type);
+					// The covariate (the term's label "x:level" of a by-factor
+					// slice is Variable), so that the label is split at the
+					// right place on reload.
+					if (!bd.variable.empty() && bd.variable != sm.variable)
+						add_data_node(sn, "BasisVariable", bd.variable);
 					add_data_node(sn, "BasisKEff", String::convert(bd.k_eff));
 					add_data_node(sn, "BasisPenaltyRank", String::convert(bd.penalty_rank));
 					add_data_node(sn, "BasisNullDim", String::convert(bd.null_dim));
@@ -744,7 +796,7 @@ void Analysis::write()
 					if (bd.Z_absorb.size() > 0)
 						add_data_node(sn, "BasisZAbsorb", doubles_to_string(bd.Z_absorb));
 					if (bd.levels.size() > 0)
-						add_data_node(sn, "BasisLevels", strings_to_csv(bd.levels));
+						add_string_list(sn, "BasisLevels", bd.levels);
 					// te(), ti(): the cr basis of each margin, in order, with
 					// its own centring constraint for ti() (k × (k − 1)).
 					for (auto &mg : bd.margins)
@@ -803,7 +855,7 @@ void Analysis::write()
 					add_data_node(vn, "OriginUnit", vi.unit.source_unit);
 				}
 				if (!vi.numeric && !vi.levels.empty()) {
-					add_data_node(vn, "Levels", strings_to_csv(vi.levels));
+					add_string_list(vn, "Levels", vi.levels);
 				}
 			}
 		}
@@ -820,7 +872,7 @@ void Analysis::write()
 
 			if (!m.hyper_names.empty())
 			{
-				add_data_node(mn, "HyperNames", strings_to_csv(m.hyper_names));
+				add_string_list(mn, "HyperNames", m.hyper_names);
 				add_data_node(mn, "HyperPosteriorMean", doubles_to_string(m.hyper_posterior_mean));
 				add_data_node(mn, "HyperPosteriorSd", doubles_to_string(m.hyper_posterior_sd));
 				add_data_node(mn, "HyperCiLower", doubles_to_string(m.hyper_ci_lower));
@@ -928,7 +980,7 @@ void Analysis::load()
 					else if (name == "Link")     m.link = text;
 					else if (name == "Nobs")     m.nobs = String(text).to_int();
 					else if (name == "Nfixed")   m.nfixed = String(text).to_int();
-					else if (name == "CoefNames") m.coef_names = parse_csv_strings(text);
+					else if (name == "CoefNames") m.coef_names = read_string_list(field);
 					else if (name == "Beta")     m.beta = parse_doubles(text);
 					else if (name == "Se")       m.se = parse_doubles(text);
 					else if (name == "Stat")     m.stat = parse_doubles(text);
@@ -937,6 +989,8 @@ void Analysis::load()
 					else if (name == "Residuals") m.residuals = parse_doubles(text);
 					else if (name == "Y")        m.y = parse_doubles(text);
 					else if (name == "SourceRows") m.source_rows = parse_intptrs(text);
+					else if (name == "Offset")   m.offset = parse_doubles(text);
+					else if (name == "OffsetMean") m.offset_mean = parse_double_safe(text);
 					else if (name == "X")
 					{
 						auto nrow_attr = field.attribute("nrow");
@@ -1004,7 +1058,7 @@ void Analysis::load()
 							else if (afn == "Starts")       m.ar_starts = parse_intptrs(aft);
 						}
 					}
-					else if (name == "ResponseLevels") m.response_levels = parse_csv_strings(text);
+					else if (name == "ResponseLevels") m.response_levels = read_string_list(field);
 					else if (name == "ResponseUnit") m.response_unit.unit = text;
 					else if (name == "ResponseOriginSource") m.response_unit.source = text;
 					else if (name == "ResponseOriginExpression") m.response_unit.expression = text;
@@ -1023,8 +1077,8 @@ void Analysis::load()
 								auto gft = gf.text().get();
 
 								if (gfn == "Name")               re.group_name = gft;
-								else if (gfn == "TermNames")      re.term_names = parse_csv_strings(gft);
-								else if (gfn == "LevelNames")     re.level_names = parse_csv_strings(gft);
+								else if (gfn == "TermNames")      re.term_names = read_string_list(gf);
+								else if (gfn == "LevelNames")     re.level_names = read_string_list(gf);
 								else if (gfn == "Nlevels")         re.nlevels = String(gft).to_int();
 								else if (gfn == "Nterms")          re.nterms  = String(gft).to_int();
 								else if (gfn == "Variance")        re.variance = parse_doubles(gft);
@@ -1075,7 +1129,7 @@ void Analysis::load()
 							Array<double> flat_zabsorb;
 							Array<String> bd_levels;
 							std::vector<stats::SmoothBasis> bd_margins;
-							String bd_type;
+							String bd_type, bd_variable;
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
 							intptr_t bd_null_dim = 0;
@@ -1097,13 +1151,14 @@ void Analysis::load()
 								else if (sfn == "ColStart")  sm.col_start = String(sft).to_int();
 								else if (sfn == "ColCount")  sm.col_count = String(sft).to_int();
 								else if (sfn == "BasisType")        { bd_type = sft; have_basis_data = true; }
+								else if (sfn == "BasisVariable")    bd_variable = sft;
 								else if (sfn == "BasisKEff")        bd_k_eff = String(sft).to_int();
 								else if (sfn == "BasisPenaltyRank") bd_penalty_rank = String(sft).to_int();
 								else if (sfn == "BasisNullDim")     bd_null_dim = String(sft).to_int();
 								else if (sfn == "BasisKnots")       flat_knots = parse_doubles(sft);
 								else if (sfn == "BasisFDeriv2")     flat_fderiv2 = parse_doubles(sft);
 								else if (sfn == "BasisZAbsorb")     flat_zabsorb = parse_doubles(sft);
-								else if (sfn == "BasisLevels")      bd_levels = parse_csv_strings(sft);
+								else if (sfn == "BasisLevels")      bd_levels = read_string_list(sf);
 								else if (sfn == "BasisMargin")
 								{
 									// One margin of a te() or ti() term: a cr basis,
@@ -1148,7 +1203,7 @@ void Analysis::load()
 							{
 								auto &bd = sm.basis_data;
 								bd.type = bd_type;
-								bd.variable = sm.variable;
+								bd.variable = bd_variable.empty() ? sm.variable : bd_variable;
 								bd.k = sm.k;
 								bd.k_eff = bd_k_eff;
 								bd.penalty_rank = bd_penalty_rank;
@@ -1252,7 +1307,7 @@ void Analysis::load()
 
 								if (vfn == "Name")         vi.name = vft;
 								else if (vfn == "Numeric")  vi.numeric = (str(vft) == str("true"));
-								else if (vfn == "Levels")   vi.levels = parse_csv_strings(vft);
+								else if (vfn == "Levels")   vi.levels = read_string_list(vf);
 								else if (vfn == "Unit")     vi.unit.unit = vft;
 								else if (vfn == "Mean")
 								{
@@ -1278,7 +1333,7 @@ void Analysis::load()
 					else if (name == "CiLower")         m.ci_lower = parse_doubles(text);
 					else if (name == "CiUpper")         m.ci_upper = parse_doubles(text);
 					else if (name == "Pd")              m.pd = parse_doubles(text);
-					else if (name == "HyperNames")      m.hyper_names = parse_csv_strings(text);
+					else if (name == "HyperNames")      m.hyper_names = read_string_list(field);
 					else if (name == "HyperPosteriorMean") m.hyper_posterior_mean = parse_doubles(text);
 					else if (name == "HyperPosteriorSd")   m.hyper_posterior_sd = parse_doubles(text);
 					else if (name == "HyperCiLower")       m.hyper_ci_lower = parse_doubles(text);

@@ -20,28 +20,36 @@
  *                                                                                                                     *
  *          Supported scope:                                                                                           *
  *            - Fixed-effects models, all six families.                                                                *
- *            - Mixed-effects models: population-level prediction (re_form = "none", default).                         *
- *              Conditional prediction (re_form = "all", using BLUPs) is deferred.                                     *
+ *            - Mixed-effects models: population-level prediction (re_form = "none", default), or conditional on the   *
+ *              conditional modes of every grouping factor (re_form = "all") or of one (re_form = "<group>").         *
  *            - GAM smooths via persisted basis_data. By-factor smooths s(x, by=f): each level's block is the shared   *
  *              basis at x for rows of that level, zeros otherwise (an unseen level of f cannot be predicted).         *
  *              Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"): always included, as in mgcv; an unseen   *
  *              level of g gives the population-level prediction (random effect = 0), as predict.gam does.            *
+ *            - The offset, if the formula has one: its value in the row (the stored values at the rows of the fit,   *
+ *              the offset column of newdata otherwise) is added to the linear predictor, as R's predict() does.      *
  *            - Both Frequentist and Bayesian estimation. For Bayesian models, the same X·β / x'Vx arithmetic          *
  *              produces posterior mean and posterior SD because model.beta and model.vcov are populated with          *
  *              the posterior mean and posterior covariance (set by bayesian_adjust / mixture summaries). The          *
  *              "CI" interval is interpreted as a credible interval; the column names ("Fit", "SE fit", "CI lower",   *
  *              "CI upper") stay the same so script consumers don't need to branch on estimation type.                 *
- *            - Confidence/credible intervals only (no prediction intervals yet).                                      *
+ *            - Confidence/credible intervals only (no prediction intervals for new observations).                     *
+ *                                                                                                                     *
+ *          Quantile of the intervals (audit A7-F5): that of the estimated marginal means, row by row: t on n - p df  *
+ *          for a Gaussian model without random effects, t on Satterthwaite's df of the row's linear function for a  *
+ *          Gaussian mixed model, t on n - edf for a Gaussian model with smooth terms, the standard normal otherwise   *
+ *          (Model::contrast_df).                                                                                      *
  *                                                                                                                     *
  *          Documented refusals (clear errors when invoked):                                                           *
- *            - re_form = "all" on a mixed-effects model: conditional prediction not yet implemented.                  *
- *            - type = "pi" or "both": prediction intervals deferred to a later release.                               *
+ *            - type = "pi" or "both": prediction intervals are not available.                                         *
+ *            - re_form other than "none" on a model without random effects.                                          *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_PREDICT_HPP
 #define PHONOMETRICA_PREDICT_HPP
 
+#include <vector>
 #include <phon/array.hpp>
 #include <phon/string.hpp>
 #include <phon/analysis/model.hpp>
@@ -54,7 +62,7 @@ namespace stats {
 
 struct PredictOptions
 {
-	String type = "ci";          // "ci" only for now ("pi"/"both" deferred)
+	String type = "ci";          // "ci" only: prediction intervals ("pi", "both") are not available
 	String scale = "response";   // "response" | "link"
 	bool   bare = false;         // if true, drop echoed input columns
 	double ci_level = 0.95;      // coverage probability for the CI
@@ -63,7 +71,11 @@ struct PredictOptions
 	//   "none" (default) — population-level prediction: η = X·β with u=0.
 	//                      Variance from V_β alone. Matches what
 	//                      ggpredict / predict.glmmTMB(re.form = NA) return.
-	//   "all"            — conditional on the BLUPs: deferred. Will refuse.
+	//   "all"            — conditional on the conditional modes (BLUPs) of
+	//                      every grouping factor: η = X·β + Z·û.
+	//   "<group>"        — conditional on the modes of that grouping factor
+	//                      only. The SE is sqrt(x'V_β x) in every case.
+	// Anything but "none" on a model without random effects is refused.
 	String re_form = "none";
 
 	// GAM random-effect smooths s(g, bs="re") [and s(g, by=z, bs="re")]:
@@ -78,7 +90,8 @@ struct PredictOptions
 	//   "<g>"           — only the re smooths whose grouping factor is g.
 	String re_smooths = "all";
 
-	// allow_new_levels: deferred (mixed-effects path is refused regardless)
+	// A level of a grouping factor not seen at fit time gives a row of NaN
+	// (there is no allow_new_levels option).
 };
 
 struct PredictResult
@@ -124,16 +137,95 @@ struct SmoothTermKey
 
 SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);
 
-// Predict at training rows. Uses model.fitted, model.X, and model.vcov directly.
-// Available only in the same session that fit the model: model.X is not
-// persisted to .phon-analysis, so predict_at_training() returns an error
-// after a save/reload round trip. Use predict_at(model, newdata, opts) instead.
+// Predict at training rows, from model.X, model.offset and model.vcov.
+// model.X and model.offset are saved in .phon-analysis files (models saved
+// before the offset was recorded need predict_at(model, newdata, opts)); the
+// per-row levels of the grouping factors are not, so conditional prediction
+// at the rows of a reloaded model needs predict_at with the source data.
 PredictResult predict_at_training(const Model &model, const PredictOptions &opts);
 
 // Predict at new data rows. Replays the design (categorical lookup against
 // saved variable_info, smooth basis evaluation against saved basis_data).
+// The offset column, if the model has one, must be in newdata.
 PredictResult predict_at(const Model &model, const DataTable &newdata,
                          const PredictOptions &opts);
+
+
+// ─── The parametric design row ───────────────────────────────────────
+//
+// The columns of the parametric part of a fitted model's design matrix, in
+// the order of the fit (fitting.cpp, build_design_matrix): the intercept,
+// then each fixed term as written, a factor coded by one indicator column
+// per level or by treatment contrasts as R's margin rule decides
+// (full_dummy_coding), an interaction as the products of the columns of its
+// variables, the last variable varying fastest. The layout is rebuilt from
+// the formula and the levels stored in the model; no coefficient name is
+// read to locate a column or to recover a factor or a level (audit A7-F1:
+// splitting names on ':' and '[' misread levels such as "i:" or "CV:C").
+// The constructor checks that the layout has the model's number of
+// parametric columns and produces the model's own coefficient names (a
+// consistency check by equality), and throws otherwise.
+//
+// Used by predict() for new data and by the reference grids of the
+// estimated marginal means, contrasts and trends (emmeans.cpp).
+class DesignLayout
+{
+public:
+	explicit DesignLayout(const Model &model);
+
+	// The value of a variable at one point of the design: a number for a
+	// numeric variable; for a factor, a weight for each of its levels
+	// (VariableInfo::levels, reference first): an indicator for an
+	// observation, 1/k for each level to average over the factor with equal
+	// weights (the reference grid of marginal means).
+	struct Value
+	{
+		double x = 0;
+		std::vector<double> w;
+	};
+
+	intptr_t ncol() const { return m_ncol; }
+	bool has_intercept() const { return m_intercept; }
+
+	// The variables of the fixed terms, in order of first appearance, with
+	// their stored information.
+	intptr_t nvars() const { return (intptr_t) m_info.size(); }
+	const Model::VariableInfo &info(intptr_t v) const { return *m_info[(size_t) v]; }
+	// Index of a variable of the fixed part, -1 if there is none by that name.
+	intptr_t index_of(const String &name) const;
+	// The column of the term made of the numeric variable v alone, -1 if the
+	// formula has no such term.
+	intptr_t main_effect_column(intptr_t v) const;
+	// True if some term contains both variables (or the single variable a
+	// with b == a).
+	bool interacts(intptr_t a, intptr_t b) const;
+
+	// The row at the given values (one per variable, in the order of
+	// info()). With deriv >= 0 (the index of a numeric variable), the
+	// derivative of the row with respect to that variable instead: 0 in the
+	// columns that do not involve it, and its own factor replaced by 1.
+	void row(const std::vector<Value> &values, double *out, intptr_t deriv = -1) const;
+
+private:
+	struct Term
+	{
+		std::vector<intptr_t> vars;  // indices into m_info
+		std::vector<bool> full;      // factor coded by k indicator columns (true) or k - 1 contrasts
+		intptr_t col_start = 0;
+		intptr_t ncol = 0;
+	};
+	bool m_intercept = false;
+	std::vector<Term> m_terms;
+	std::vector<const Model::VariableInfo *> m_info;
+	intptr_t m_ncol = 0;
+};
+
+
+// The offset of a model in the reference grid of marginal means and effect
+// plots: the mean of the offset over the rows used in the fit, as emmeans
+// holds it by default. NaN if the model has no offset; throws if it has one
+// whose values were not saved (a model saved by an earlier version).
+double offset_reference_value(const Model &model);
 
 } // namespace stats
 } // namespace phonometrica

@@ -1,0 +1,4 @@
+style	dur	log_dur
+read	10	2.302585
+spont	10	
+read	60	4.094345

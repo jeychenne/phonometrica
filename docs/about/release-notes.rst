@@ -318,6 +318,42 @@ Release notes
   and ``Pr(>|t|)`` for Gaussian models, ``z value`` and ``Pr(>|z|)`` for the others. Student *t* models were labelled
   ``t value`` although their *p*-values come from the normal distribution, and the other families ``Pr(>|t|)``. The
   intervals of the report of a Student *t* model now use the normal quantile, as its tests do.
+- Fixed: **marginal means, contrasts and trends were wrong for a factor with a level containing a colon**, such as the
+  SAMPA vowels ``i:`` and ``u:`` or a syllable type ``CV:C``, with no message: those levels got the mean of the
+  reference level and contrasts of 0 with *p* = 1, and the means of the other factors of the model were wrong too. The
+  reference grid is now built from the design of the model, never from the names of its coefficients, so that any
+  label works (colons, brackets, commas, spaces, IPA characters...), in scripts and in the Post-hoc tab, also for
+  models reloaded from an analysis file. Lists of labels that contain a comma are now saved without being split.
+- Fixed: **predict() and the marginal means left the offset out.** ``predict(model)`` now returns the fitted values of
+  a model with an offset (such as ``offset(log_dur)`` for counts per utterance of different durations), and
+  ``predict(model, newdata)`` reads the offset column of ``newdata`` (an error if it is missing, NaN for a row whose
+  offset is missing). Marginal means and effect plots hold the offset at its mean, as emmeans does, and say so with
+  its value; contrasts and trends do not depend on it. The offset is saved with the analysis.
+- Fixed: in the Post-hoc tab, choosing both a **within** factor and **slopes of** a variable showed the marginal means
+  under the headings of slopes. The tab now shows the slopes of the variable at each level of the factor within each
+  level of the other one (``emtrends(~ a | b, var = x)``), with their contrasts adjusted within each level.
+- The **intervals of predict() and of effect plots** use the same quantile as the marginal means: *t* with
+  :math:`n - p` degrees of freedom for Gaussian models without random effects, Satterthwaite's degrees of freedom of
+  each point for Gaussian mixed models, :math:`n -` EDF for Gaussian models with smooths, the normal quantile
+  otherwise. They used the normal quantile for every model, which made them too narrow with few observations or few
+  speakers (by 15 % with 8 residual degrees of freedom, by 30 % with 6 speakers). At the point of a marginal mean,
+  ``predict()`` now gives the interval of ``emmeans()``.
+- Fixed: for a Bayesian model, the tables printed by ``emmeans()`` and ``emtrends()`` in scripts showed the probability
+  of direction under "p.value", with "p-value adjustment: holm". They now head the columns ``pd``, ``lower.CrI`` and
+  ``upper.CrI``, give the credible interval of each contrast, and say that no adjustment applies to pd, as the
+  Post-hoc tab does.
+- The post hoc tables (scripts and Post-hoc tab) and ``predict()`` repeat the fit's warning when its standard errors
+  may not be meaningful (a model not well identified, separated data, a fit that did not converge); they were printed
+  without a message.
+- Contrasts of slopes that are equal by construction (a model without the interaction of the factor and the variable)
+  are no longer tested: they are 0, their *p*-value (or pd) is NA, and a note says why. They were shown with
+  *p* = 1 (pd 0.5).
+- Messages and headings of post hoc tables: script output says on which scale the means, the contrasts and the slopes
+  of a model with a non-identity link are; the Post-hoc tab says that the slopes of such a model are on the link
+  scale; the heading *t* or *z* of contrasts within a factor looks at every level of it, not only the first;
+  adjustment names may be written in any case (``"Holm"``); ``re_form`` other than ``"none"`` on a model without
+  random effects is an error instead of being ignored; an intercept-only model gets a message that says it has no
+  factor; a missing column of ``newdata`` no longer prints "predict(): predict():".
 - Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
 - Fixed: analyses of a concordance used its measurements rounded as displayed (to the nearest hertz by default), not
   the values that were measured. Models, predictions, the Explore tab (plots and summaries), effect plots, exports to

@@ -958,6 +958,15 @@ if(WITH_APPLICATION)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # Post-hoc tab and post hoc results after a reload: "within" with "slopes of" shows slopes (audit A7-F4);
+    # odd level labels and offsets survive a save (A7-F1, F3) (see tools/test_posthoc.cpp).
+    if(WITH_GUI)
+        add_executable(test_posthoc tools/test_posthoc.cpp)
+        target_link_libraries(test_posthoc PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME posthoc COMMAND test_posthoc ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(posthoc PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see
     # tools/test_sound_view.cpp).
     if(WITH_GUI)

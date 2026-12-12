@@ -2286,6 +2286,17 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		model = glm(dm.y, dm.X, fam, false, max_iter, off);
 	}
 
+	// The offset at the rows used, and its mean: the value of the offset in
+	// the reference grid of marginal means and effect plots (audit A7-F3),
+	// as emmeans holds it by default. Every engine adds the offset to η.
+	if (formula.has_offset() && off.size() == dm.nobs && dm.nobs > 0)
+	{
+		if (model.offset.empty()) model.offset = off;
+		double sum = 0.0;
+		for (intptr_t i = 0; i < off.size(); i++) sum += off[i];
+		model.offset_mean = sum / double(off.size());
+	}
+
 	// ── REML-coercion warning for non-LMM paths that bypass mixed_model() ──
 	//
 	// mixed_model() already records this warning when REML is requested

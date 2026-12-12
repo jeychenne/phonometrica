@@ -1,0 +1,549 @@
+# =====================================================================
+# test_posthoc.phon — marginal means, contrasts, trends and predictions
+# (reference_posthoc.json, from gen_reference_posthoc.R).
+#
+# Regression tests for audit findings A7-F1, F3, F4, F5, F10 and F13:
+#   * F1: level labels with ':' (SAMPA "i:", "CV:C"), '[', ']', '*', ',',
+#     spaces, a leading digit, IPA characters, and a level that is the
+#     name of another variable ("x"): marginal means, contrasts and trends
+#     against emmeans in linear, mixed and logistic models; the mean of a
+#     level at the covariate means equals predict() at that point.
+#   * F4: slopes within a factor (emtrends_by, the Post-hoc tab's
+#     "within" with "slopes of") against emtrends(~ a | b, var = "x").
+#   * F3: offsets: predict(m) is the fitted values (Poisson, Gaussian,
+#     offset-only, mixed, with a smooth); predict(m, newdata) reads the
+#     offset column (missing column: error; missing cell: NaN row);
+#     marginal means at the mean offset, as emmeans.
+#   * F5: the interval of predict() has the quantile of the marginal
+#     means: t on n - p, Satterthwaite's df (ML and REML), n - edf.
+#   * F10, F13: the fit's warning above the tables of a separated fit;
+#     messages; slopes identical by construction; scale lines; t or z;
+#     adjustment names in any case.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_posthoc.json"))
+
+function not_a_number(x)
+    return x != x
+end
+
+# The rows of a marginal-means table (host columns on the link scale)
+# against a reference (levels, estimate, se, lower, upper, df; -1 = Inf).
+function check_emm(tag as String, e as Object, r as Object, rtol as Number)
+    var lev = get_column(e, "Level")
+    var est = get_column(e, "Estimate")
+    var se = get_column(e, "SE")
+    var lo = get_column(e, "Lower")
+    var hi = get_column(e, "Upper")
+    var df = get_column(e, "df")
+    if len(lev) != len(r["levels"]) then
+        record_fail(tag & ": " & len(lev) & " levels, expected " & len(r["levels"]))
+        return null
+    end
+    for k = 1 to len(lev) do
+        if lev[k] == r["levels"][k] then
+            record_pass()
+        else
+            record_fail(tag & ": level " & k & " is '" & lev[k] & "', expected '" & r["levels"][k] & "'")
+        end
+        check(tag & " " & lev[k], est[k], r["estimate"][k], rtol, 0.0)
+        check(tag & " SE " & lev[k], se[k], r["se"][k], rtol * 100, 0.0)
+        check(tag & " lower " & lev[k], lo[k], r["lower"][k], rtol * 100, 0.0)
+        check(tag & " upper " & lev[k], hi[k], r["upper"][k], rtol * 100, 0.0)
+        if r["df"][k] < 0 then
+            if to_float(df[k]) > 1e300 then
+                record_pass()
+            else
+                record_fail(tag & " df " & lev[k] & ": " & df[k] & ", expected Inf")
+            end
+        else
+            check(tag & " df " & lev[k], df[k], r["df"][k], 0.0001, 0.0)
+        end
+        if contains(r, "response") then
+            check(tag & " response " & lev[k], get_column(e, "Response")[k], r["response"][k], rtol, 0.0)
+        end
+    end
+end
+
+# Trends: the same columns, reference keys estimate/se/lower/upper/df.
+# Pairwise contrasts, pair by pair in grid order.
+function check_pairs(tag as String, c as Object, r as Object, rtol as Number)
+    var est = get_column(c, "Estimate")
+    var se = get_column(c, "SE")
+    var st = get_column(c, "Stat")
+    var p = get_column(c, "p")
+    if len(est) != len(r["estimate"]) then
+        record_fail(tag & ": " & len(est) & " contrasts, expected " & len(r["estimate"]))
+        return null
+    end
+    for k = 1 to len(est) do
+        check(tag & " estimate " & k, est[k], r["estimate"][k], rtol, 1e-9)
+        check(tag & " SE " & k, se[k], r["se"][k], rtol * 100, 0.0)
+        check(tag & " stat " & k, st[k], r["stat"][k], rtol * 100, 1e-9)
+        check_pvalue(tag & " p " & k, p[k], r["p"][k], rtol * 1000)
+    end
+end
+
+function expect_error(tag as String, msg as String, wanted as String)
+    if contains(msg, wanted) then
+        record_pass()
+    else
+        record_fail(tag & ": message '" & msg & "' does not contain '" & wanted & "'")
+    end
+end
+
+function expect_text(tag as String, text as String, wanted as String, present as Object)
+    if contains(text, wanted) == present then
+        record_pass()
+    else
+        if present then
+            record_fail(tag & ": the text does not contain '" & wanted & "':\n" & text)
+        else
+            record_fail(tag & ": the text contains '" & wanted & "':\n" & text)
+        end
+    end
+end
+
+
+# ── A7-F1: level labels ───────────────────────────────────────────────
+start_section("POST HOC: LEVEL LABELS (A7-F1)")
+
+var LB = REF["labels"]
+var dl = load(resolve_data_path(LB["data"]))
+var opts_reml = {"fit_method": "REML"}
+
+try
+    var r = LB["colon"]
+    var m = fit(r["formula"], dl)
+    check_emm("colon emm v", emmeans(m, "v"), r["emm_v"], 1e-10)
+    check_pairs("colon pairs v", pairwise(m, "v", "none"), r["pairs_v"], 1e-10)
+catch e
+    record_fail("colon: " & e.message)
+end
+
+try
+    var r = LB["colon_int"]
+    var m = fit(r["formula"], dl)
+    check_emm("colon_int emm v", emmeans(m, "v"), r["emm_v"], 1e-10)
+    check_emm("colon_int emm sp", emmeans(m, "sp"), r["emm_sp"], 1e-10)
+    check_pairs("colon_int pairs v", pairwise(m, "v", "holm"), r["pairs_v"], 1e-10)
+    check_pairs("colon_int pairs sp", pairwise(m, "sp", "none"), r["pairs_sp"], 1e-10)
+catch e
+    record_fail("colon_int: " & e.message)
+end
+
+try
+    var r = LB["colon_slope"]
+    var m = fit(r["formula"], dl)
+    check_emm("colon_slope emm v", emmeans(m, "v"), r["emm_v"], 1e-10)
+    var t = emtrends(m, "v", "x")
+    var tr = r["trend_v"]
+    for k = 1 to len(tr["levels"]) do
+        check("colon_slope trend " & tr["levels"][k], get_column(t, "Estimate")[k], tr["estimate"][k], 1e-9, 0.0)
+        check("colon_slope trend SE " & tr["levels"][k], get_column(t, "SE")[k], tr["se"][k], 1e-8, 0.0)
+        check("colon_slope trend lower " & tr["levels"][k], get_column(t, "Lower")[k], tr["lower"][k], 1e-8, 0.0)
+    end
+    check_pairs("colon_slope pairs of trends", pairwise_trends(m, "v", "x", "holm"), r["pairs_trend"], 1e-9)
+catch e
+    record_fail("colon_slope: " & e.message)
+end
+
+try
+    var r = LB["weird"]
+    var m = fit(r["formula"], dl)
+    check_emm("weird emm w", emmeans(m, "w"), r["emm_w"], 1e-10)
+    check_emm("weird emm sp", emmeans(m, "sp"), r["emm_sp"], 1e-10)
+    check_pairs("weird pairs w", pairwise(m, "w", "holm"), r["pairs_w"], 1e-10)
+catch e
+    record_fail("weird: " & e.message)
+end
+
+try
+    var r = LB["weird_slope"]
+    var m = fit(r["formula"], dl)
+    var t = emtrends(m, "w", "x")
+    var tr = r["trend_w"]
+    for k = 1 to len(tr["levels"]) do
+        check("weird_slope trend " & tr["levels"][k], get_column(t, "Estimate")[k], tr["estimate"][k], 1e-9, 0.0)
+        check("weird_slope trend SE " & tr["levels"][k], get_column(t, "SE")[k], tr["se"][k], 1e-8, 0.0)
+    end
+    check_pairs("weird_slope pairs of trends", pairwise_trends(m, "w", "x", "bonferroni"), r["pairs_trend"], 1e-9)
+    check_emm("weird_slope emm v", emmeans(m, "v"), r["emm_v"], 1e-10)
+catch e
+    record_fail("weird_slope: " & e.message)
+end
+
+try
+    var r = LB["weird_mixed"]
+    var m = fit(r["formula"], dl, opts_reml)
+    check_emm("weird_mixed emm w", emmeans(m, "w"), r["emm_w"], 1e-6)
+    check_pairs("weird_mixed pairs w", pairwise(m, "w", "bonferroni"), r["pairs_w"], 1e-6)
+catch e
+    record_fail("weird_mixed: " & e.message)
+end
+
+try
+    var r = LB["weird_bin"]
+    var m = fit(r["formula"], dl, "binomial")
+    check_emm("weird_bin emm w", emmeans(m, "w"), r["emm_w"], 1e-7)
+    check_pairs("weird_bin pairs w", pairwise(m, "w", "none"), r["pairs_w"], 1e-7)
+catch e
+    record_fail("weird_bin: " & e.message)
+end
+
+# The mean of each level at the mean of x is predict() at that point,
+# interval included (one factor: no averaging over other factors).
+try
+    var m = fit("f1 ~ w + x", dl)
+    var e = emmeans(m, "w")
+    var p = predict(m, load(resolve_data_path(LB["new"])), {"bare": true})
+    var lev = get_column(e, "Level")
+    for k = 1 to len(lev) do
+        check("identity emm = predict " & lev[k], get_column(p, "Fit")[k], get_column(e, "Response")[k], 1e-12, 0.0)
+        check("identity SE " & lev[k], get_column(p, "SE fit")[k], get_column(e, "SE")[k], 1e-10, 0.0)
+        check("identity lower " & lev[k], get_column(p, "CI lower")[k], get_column(e, "Lower")[k], 1e-12, 0.0)
+        check("identity upper " & lev[k], get_column(p, "CI upper")[k], get_column(e, "Upper")[k], 1e-12, 0.0)
+    end
+catch e
+    record_fail("identity: " & e.message)
+end
+
+end_section()
+
+
+# ── A7-F4: slopes within a factor ────────────────────────────────────
+start_section("POST HOC: SLOPES WITHIN A FACTOR (A7-F4)")
+
+var BT = REF["by_trend"]
+var db = load(resolve_data_path(BT["data"]))
+
+function check_by(tag as String, e as Object, c as Object, r as Object, rtol as Number)
+    var by = get_column(e, "By")
+    var lev = get_column(e, "Level")
+    var est = get_column(e, "Estimate")
+    var se = get_column(e, "SE")
+    var lo = get_column(e, "Lower")
+    if len(est) != len(r["estimate"]) then
+        record_fail(tag & ": " & len(est) & " rows, expected " & len(r["estimate"]))
+        return null
+    end
+    for k = 1 to len(est) do
+        if by[k] == r["by"][k] and lev[k] == r["level"][k] then
+            record_pass()
+        else
+            record_fail(tag & ": row " & k & " is " & by[k] & "/" & lev[k] & ", expected " & r["by"][k] & "/" & r["level"][k])
+        end
+        check(tag & " " & by[k] & " " & lev[k], est[k], r["estimate"][k], rtol, 0.0)
+        check(tag & " SE " & by[k] & " " & lev[k], se[k], r["se"][k], rtol * 100, 0.0)
+        check(tag & " lower " & by[k] & " " & lev[k], lo[k], r["lower"][k], rtol * 100, 0.0)
+    end
+    var cby = get_column(c, "By")
+    var cest = get_column(c, "Estimate")
+    var cse = get_column(c, "SE")
+    var cst = get_column(c, "Stat")
+    var cp = get_column(c, "p")
+    for k = 1 to len(cest) do
+        if cby[k] == r["pairs_by"][k] then
+            record_pass()
+        else
+            record_fail(tag & ": contrast " & k & " in " & cby[k] & ", expected " & r["pairs_by"][k])
+        end
+        check(tag & " contrast " & k, cest[k], r["pairs_estimate"][k], rtol, 1e-12)
+        check(tag & " contrast SE " & k, cse[k], r["pairs_se"][k], rtol * 100, 0.0)
+        check(tag & " contrast stat " & k, cst[k], r["pairs_stat"][k], rtol * 100, 0.0)
+        check_pvalue(tag & " contrast p " & k, cp[k], r["pairs_p"][k], rtol * 1000)
+    end
+end
+
+try
+    var m = fit(BT["formula"], db)
+    check_by("emtrends_by", emtrends_by(m, "a", "x", "b", "holm"), pairwise_trends_by(m, "a", "x", "b", "holm"), BT["trends"], 1e-9)
+    check_by("emmeans_by", emmeans_by(m, "a", "b", "holm"), pairwise_by(m, "a", "b", "holm"), BT["means"], 1e-10)
+    # The slopes are not the means (what the tab used to show).
+    var t = get_column(emtrends_by(m, "a", "x", "b", "holm"), "Estimate")
+    var e = get_column(emmeans_by(m, "a", "b", "holm"), "Estimate")
+    if abs(t[1] - e[1]) > 0.5 then
+        record_pass()
+    else
+        record_fail("emtrends_by returned the marginal means")
+    end
+catch e
+    record_fail("by_trend: " & e.message)
+end
+
+try
+    var m = fit(BT["pois_formula"], db, "poisson")
+    check_by("emtrends_by poisson", emtrends_by(m, "a", "x", "b", "bonferroni"), pairwise_trends_by(m, "a", "x", "b", "bonferroni"), BT["pois_trends"], 1e-7)
+catch e
+    record_fail("by_trend poisson: " & e.message)
+end
+
+end_section()
+
+
+# ── A7-F3: offsets ───────────────────────────────────────────────────
+start_section("POST HOC: OFFSETS (A7-F3)")
+
+var OF = REF["offset"]
+var dof = load(resolve_data_path(OF["data"]))
+var nof = load(resolve_data_path(OF["new"]))
+
+function check_vector(tag as String, actual as Object, expected as Object, rtol as Number)
+    if len(actual) != len(expected) then
+        record_fail(tag & ": " & len(actual) & " values, expected " & len(expected))
+        return null
+    end
+    for k = 1 to len(actual) do
+        check(tag & " " & k, actual[k], expected[k], rtol, 0.0)
+    end
+end
+
+try
+    var r = OF["pois"]
+    var m = fit(r["formula"], dof, "poisson")
+    check_vector("poisson predict(m) = fitted", get_column(predict(m), "Fit"), m.fitted, 1e-12)
+    check_vector("poisson fitted = glm", m.fitted, r["fitted"], 1e-8)
+    check_vector("poisson predict(newdata)", get_column(predict(m, nof, {"bare": true}), "Fit"), r["new_response"], 1e-8)
+    check_vector("poisson predict(newdata) link", get_column(predict(m, nof, {"bare": true, "scale": "link"}), "Fit"), r["new_link"], 1e-8)
+    check_emm("poisson emm style (offset at its mean)", emmeans(m, "style"), r["emm"], 1e-8)
+    check_pairs("poisson pairs style", pairwise(m, "style", "none"), r["pairs"], 1e-8)
+    var txt = emmeans_text(m, "style")
+    expect_text("poisson text: offset line", txt, "mean of the offset 'log_dur'", true)
+    # The offset column of new data.
+    try
+        var p = predict(m, load(resolve_data_path(OF["nocol"])))
+        record_fail("predict without the offset column did not fail")
+    catch e2
+        expect_error("missing offset column", e2.message, "newdata is missing the offset column 'log_dur'")
+    end
+    var pm = get_column(predict(m, load(resolve_data_path(OF["missing"])), {"bare": true}), "Fit")
+    check("missing offset cell: row 1", pm[1], r["new_response"][1], 1e-6, 0.0)
+    if not_a_number(pm[2]) then
+        record_pass()
+    else
+        record_fail("missing offset cell: row 2 is " & pm[2] & ", expected NaN")
+    end
+catch e
+    record_fail("offset poisson: " & e.message)
+end
+
+try
+    var r = OF["gauss"]
+    var m = fit(r["formula"], dof)
+    check_vector("gaussian predict(m) = fitted", get_column(predict(m), "Fit"), m.fitted, 1e-12)
+    check_vector("gaussian fitted = lm", m.fitted, r["fitted"], 1e-10)
+    check_vector("gaussian predict(newdata)", get_column(predict(m, nof, {"bare": true}), "Fit"), r["new_response"], 1e-10)
+    check_emm("gaussian emm style (offset at its mean)", emmeans(m, "style"), r["emm"], 1e-10)
+catch e
+    record_fail("offset gaussian: " & e.message)
+end
+
+try
+    var r = OF["only"]
+    var m = fit(r["formula"], dof, "poisson")
+    check_vector("offset-only predict(m) = fitted", get_column(predict(m), "Fit"), m.fitted, 1e-12)
+    check_vector("offset-only fitted = glm", m.fitted, r["fitted"], 1e-8)
+    check_vector("offset-only predict(newdata)", get_column(predict(m, nof, {"bare": true}), "Fit"), r["new_response"], 1e-8)
+catch e
+    record_fail("offset only: " & e.message)
+end
+
+try
+    var m = fit(OF["mixed_formula"], dof, "poisson")
+    check_vector("mixed: predict(data, re_form all) = fitted", get_column(predict(m, dof, {"bare": true, "re_form": "all"}), "Fit"), m.fitted, 1e-9)
+catch e
+    record_fail("offset mixed: " & e.message)
+end
+
+try
+    var m = fit(OF["gam_formula"], dof)
+    check_vector("smooth: predict(m) = fitted", get_column(predict(m), "Fit"), m.fitted, 1e-10)
+    check_vector("smooth: predict(data) = fitted", get_column(predict(m, dof, {"bare": true}), "Fit"), m.fitted, 1e-10)
+catch e
+    record_fail("offset smooth: " & e.message)
+end
+
+end_section()
+
+
+# ── A7-F5: the quantile of the intervals of predict() ────────────────
+start_section("POST HOC: INTERVALS OF PREDICT (A7-F5)")
+
+var IV = REF["interval"]
+
+try
+    var r = IV["lm"]
+    var m = fit(r["formula"], load(resolve_data_path(r["data"])))
+    var nd = load(resolve_data_path(r["new"]))
+    var p = predict(m, nd, {"bare": true})
+    check_vector("lm predict fit", get_column(p, "Fit"), r["fit"], 1e-12)
+    check_vector("lm predict lower (t on n - p)", get_column(p, "CI lower"), r["lower"], 1e-12)
+    check_vector("lm predict upper (t on n - p)", get_column(p, "CI upper"), r["upper"], 1e-12)
+    var p80 = predict(m, nd, {"bare": true, "ci_level": 0.8})
+    check_vector("lm predict lower 80%", get_column(p80, "CI lower"), r["lower80"], 1e-12)
+    check_vector("lm predict upper 80%", get_column(p80, "CI upper"), r["upper80"], 1e-12)
+    var e = emmeans(m, "a")
+    check_vector("lm predict lower = emmeans", get_column(p, "CI lower"), get_column(e, "Lower"), 1e-12)
+catch e
+    record_fail("interval lm: " & e.message)
+end
+
+var methods = ["REML", "ML"]
+for i = 1 to 2 do
+    var r = IV["lmm"]
+    var rr = r["reml"]
+    if i == 2 then
+        rr = r["ml"]
+    end
+    try
+        var m = fit(r["formula"], load(resolve_data_path(r["data"])), {"fit_method": methods[i]})
+        var p = predict(m, load(resolve_data_path(r["new"])), {"bare": true})
+        check_vector("lmm " & methods[i] & " predict lower (Satterthwaite)", get_column(p, "CI lower"), rr["lower"], 1e-5)
+        check_vector("lmm " & methods[i] & " predict upper (Satterthwaite)", get_column(p, "CI upper"), rr["upper"], 1e-5)
+        var e = emmeans(m, "grp")
+        check_vector("lmm " & methods[i] & " predict lower = emmeans", get_column(p, "CI lower"), get_column(e, "Lower"), 1e-12)
+        check_vector("lmm " & methods[i] & " predict upper = emmeans", get_column(p, "CI upper"), get_column(e, "Upper"), 1e-12)
+    catch e
+        record_fail("interval lmm " & methods[i] & ": " & e.message)
+    end
+end
+
+# A model with a smooth: t on n - edf. The marginal means leave the smooth
+# out (A7-F7), so their estimate differs from the prediction at the mean of
+# x; the quantile, (upper - lower) / (2 SE), is the same.
+try
+    var m = fit("y ~ a + s(x)", db)
+    var p = predict(m, load(resolve_data_path("posthoc/interval_gam_new.csv")), {"bare": true})
+    var e = emmeans(m, "a")
+    for k = 1 to 3 do
+        var qp = (get_column(p, "CI upper")[k] - get_column(p, "CI lower")[k]) / (2 * get_column(p, "SE fit")[k])
+        var qe = (get_column(e, "Upper")[k] - get_column(e, "Lower")[k]) / (2 * get_column(e, "SE")[k])
+        check("smooth: quantile of predict = quantile of emmeans " & k, qp, qe, 1e-12, 0.0)
+        if qp > 1.9601 then
+            record_pass()
+        else
+            record_fail("smooth: the quantile " & qp & " is the normal one")
+        end
+    end
+catch e
+    record_fail("interval smooth: " & e.message)
+end
+
+end_section()
+
+
+# ── A7-F10, F13: warnings, messages, headings ────────────────────────
+start_section("POST HOC: WARNINGS AND MESSAGES (A7-F10, F13)")
+
+# F10: the fit's warning above the tables of a separated fit.
+try
+    var ms = fit("y ~ x + g", load(resolve_data_path("glm_separation/bin_level.csv")), "binomial")
+    var txt = emmeans_text(ms, "g", "holm")
+    expect_text("separation: warning above the tables", txt, "Warning (from the fit", true)
+    expect_text("separation: the fit's own words", txt, "separated", true)
+    # A healthy fit has none.
+    var mh = fit("f1 ~ v + x", dl)
+    expect_text("healthy fit: no warning", emmeans_text(mh, "v", "holm"), "Warning", false)
+catch e
+    record_fail("separation: " & e.message)
+end
+
+# F13.1: one "predict():" prefix.
+try
+    var m = fit("f1 ~ v + sp + x", dl)
+    var p = predict(m, load(resolve_data_path(LB["new"])))
+    record_fail("predict with a missing column did not fail")
+catch e
+    expect_error("missing column", e.message, "newdata is missing required column")
+    if contains(e.message, "predict(): predict()") then
+        record_fail("doubled prefix: " & e.message)
+    else
+        record_pass()
+    end
+end
+
+# F13.2: a model without a factor.
+try
+    var e = emmeans(fit("f1 ~ 1", dl), "v")
+    record_fail("emmeans of an intercept-only model did not fail")
+catch e
+    expect_error("no factor", e.message, "has no predictor")
+end
+
+# F13.3: re_form other than "none" on a model without random effects.
+try
+    var p = predict(fit("f1 ~ v + x", dl), load(resolve_data_path(LB["new"])), {"re_form": "all"})
+    record_fail("re_form = all on a model without random effects did not fail")
+catch e
+    expect_error("re_form all", e.message, "applies to models with random effects")
+end
+
+# F13.4: slopes identical by construction: no test, a note.
+try
+    var m = fit("f1 ~ v + x", dl)
+    var c = pairwise_trends(m, "v", "x", "holm")
+    var p = get_column(c, "p")
+    var st = get_column(c, "Stat")
+    for k = 1 to len(p) do
+        if not_a_number(p[k]) and not_a_number(st[k]) and get_column(c, "Estimate")[k] == 0 then
+            record_pass()
+        else
+            record_fail("identical slopes: contrast " & k & " has p " & p[k] & ", statistic " & st[k])
+        end
+    end
+    var txt = emtrends_text(m, "v", "x", "holm")
+    expect_text("identical slopes: note", txt, "no interaction of 'v' with 'x'", true)
+    expect_text("identical slopes: no p = 1", txt, "1.0000", false)
+    # With the interaction, the slopes are tested.
+    var mi = fit("f1 ~ v * x", dl)
+    var pi = get_column(pairwise_trends(mi, "v", "x", "holm"), "p")
+    if not not_a_number(pi[1]) then
+        record_pass()
+    else
+        record_fail("slopes of a model with the interaction are not tested")
+    end
+catch e
+    record_fail("identical slopes: " & e.message)
+end
+
+# F13.5: the scale of the means and of the contrasts of a GLM; t or z.
+try
+    var mb = fit("yb ~ w + x", dl, "binomial")
+    var txt = emmeans_text(mb, "w", "none")
+    expect_text("glm text: response scale", txt, "Means on the response scale", true)
+    expect_text("glm text: contrasts on the logit scale", txt, "Differences on the logit (log-odds) scale", true)
+    expect_text("glm text: z", txt, "z.ratio", true)
+    var ml = fit("f1 ~ w + x", dl)
+    var tl = emmeans_text(ml, "w", "none")
+    expect_text("lm text: t", tl, "t.ratio", true)
+    expect_text("lm text: no scale line", tl, "Means on the response scale", false)
+    expect_text("glm trends: link scale", emtrends_text(mb, "w", "x"), "Slopes on the logit (log-odds) scale", true)
+catch e
+    record_fail("scale lines: " & e.message)
+end
+
+# F13.8: adjustment names in any case.
+try
+    var m = fit("f1 ~ v + x", dl)
+    var a = get_column(pairwise(m, "v", "Holm"), "p")
+    var b = get_column(pairwise(m, "v", "holm"), "p")
+    var c = get_column(pairwise(m, "v", "BONFERRONI"), "p")
+    var d = get_column(pairwise(m, "v", "bonferroni"), "p")
+    for k = 1 to len(a) do
+        check("Holm = holm " & k, a[k], b[k], 0.0, 0.0)
+        check("BONFERRONI = bonferroni " & k, c[k], d[k], 0.0, 0.0)
+    end
+    expect_text("adjustment printed in canonical form", emmeans_text(m, "v", "Holm"), "p-value adjustment: holm", true)
+    try
+        var x = pairwise(m, "v", "tukey")
+        record_fail("unknown adjustment accepted")
+    catch e2
+        expect_error("unknown adjustment", e2.message, "Unsupported p-value adjustment method")
+    end
+catch e
+    record_fail("adjustment names: " & e.message)
+end
+
+end_section()

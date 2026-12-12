@@ -347,11 +347,21 @@ Post-hoc analysis
 .. function:: emmeans(model, factor [, adjustment])
 
 Computes and prints estimated marginal means (EMMs) for the given categorical factor.
-EMMs are population-averaged predictions at each level of the factor, with other categorical
-factors balanced and numeric covariates held at their observed means.
+EMMs are the model's predictions at each level of the factor, with other categorical
+factors balanced, numeric covariates held at their means over the rows used in the fit and the offset, if the model
+has one, at its mean (as emmeans does by default; a line under the title gives its value). See the Post-hoc tab in
+the manual for the conventions that differ from emmeans' (numeric predictors with two values, nesting, polynomials).
 
-If ``adjustment`` is provided (``"holm"``, ``"bonferroni"``, or ``"none"``), pairwise contrasts
-between all levels of the factor are computed and printed as well.
+If ``adjustment`` is provided (``"holm"``, ``"bonferroni"``, or ``"none"``, in any case: ``"Holm"`` is ``"holm"``),
+pairwise contrasts between all levels of the factor are computed and printed as well.
+
+For a model with a non-identity link (logistic, Poisson...), the means are printed on the response scale, with
+intervals back-transformed from the link scale, and the contrasts are differences on the link scale (log odds, or
+logarithms of ratios of means); lines above the tables say so.
+
+If the fit carries a warning that makes its standard errors doubtful (a model not well identified by the data,
+separated data, a fit that did not converge, a standard error that could not be computed), the warning is printed
+above the tables.
 
 Each row has its own degrees of freedom (``df`` column): for a Gaussian mixed model,
 Satterthwaite's for that marginal mean or contrast (as ``emmeans`` with
@@ -359,10 +369,11 @@ Satterthwaite's for that marginal mean or contrast (as ``emmeans`` with
 them; the residual degrees of freedom for a linear model; ``Inf`` (the standard normal, a *z*
 test) for the other models.
 
-For **Bayesian models**, the EMM table reports credible intervals instead of confidence
-intervals, and the contrast table reports the probability of direction (pd) instead of
-adjusted *p*-values. Multiplicity adjustment is not applied to pd values; the ``adjustment``
-argument is ignored.
+For **Bayesian models**, the EMM table reports posterior SDs and credible intervals (columns ``SD``, ``lower.CrI``,
+``upper.CrI``) instead of confidence intervals, and the contrast table reports the credible interval of each contrast
+and its probability of direction (column ``pd``) instead of adjusted *p*-values. pd is the posterior probability that
+the contrast has the sign of its estimate, between 0.5 and 1; it is not a *p*-value. Multiplicity adjustment does not
+apply to pd values, and the table says so; the ``adjustment`` argument only asks for the contrasts.
 
 Example::
 
@@ -377,8 +388,10 @@ Estimates the slope (trend) of a continuous variable at each level of a categori
 useful when the model includes an interaction between a numeric covariate and a factor (e.g.
 ``f2 ~ frequency * group``).
 
-Results are reported on the link scale. If ``adjustment`` is provided, pairwise contrasts
-of the slopes across factor levels are computed and printed.
+Results are reported on the link scale (a line says which for a model with a non-identity link). If
+``adjustment`` is provided, pairwise contrasts of the slopes across factor levels are computed and printed. If the
+model has no interaction of the factor with the variable, the slopes are equal by construction: the contrasts are 0,
+their statistic and *p*-value are ``NA``, and a note says why.
 
 Example::
 
@@ -404,11 +417,19 @@ The result has one row per observation in the original data and four columns:
   by the inverse link, so for non-identity-link models the interval is asymmetric on the
   response scale.
 
-This call relies on the design matrix that was built when ``model`` was fit. The design
-matrix is **not persisted** in ``.phon-analysis`` files (it can be many megabytes for large
-datasets), so ``predict(model)`` is only available in the same session in which the model
-was fit. After saving and reloading a project, call ``predict(model, data)`` instead — see
-the next overload.
+The interval is the estimate plus or minus a quantile times ``SE fit``, with the quantile of the estimated marginal
+means, row by row: Student's *t* with :math:`n - p` degrees of freedom for a Gaussian model without random effects,
+with Satterthwaite's degrees of freedom of that row's prediction for a Gaussian mixed model, with :math:`n -` EDF
+degrees of freedom for a Gaussian model with smooth terms; the standard normal quantile for the other families and for
+Bayesian models. At the point of a marginal mean, ``predict()`` gives the interval of ``emmeans()``.
+
+If the formula has an offset (``offset(log_dur)``), its value in each row is added to the linear predictor, as R's
+``predict()`` does, so that ``predict(model)`` returns the fitted values (``model.fitted``) of a model without random
+effects.
+
+This call relies on the design matrix and the offset of the rows of the fit, which are saved with the analysis.
+Models saved by earlier versions have no saved offset: call ``predict(model, data)`` with the data the model was
+fitted on instead — see the next overload.
 
 Example::
 
@@ -425,17 +446,17 @@ Example::
 Returns a ``Dataset`` of model predictions at the rows of ``newdata``. The result echoes all
 of ``newdata``'s columns, followed by the four prediction columns described above.
 
-``newdata`` must contain a column for every predictor in the model formula. Other columns are
-copied through unchanged. This is the form to use after saving and reloading a project, or
+``newdata`` must contain a column for every predictor in the model formula, and the offset column if the formula has
+an offset (its value in each row is added to the linear predictor). Other columns are copied through unchanged. This is the form to use after saving and reloading a project, or
 to predict on a held-out dataset.
 
 If a row in ``newdata`` cannot be predicted — for example, the value of a categorical
 predictor is a level that was not seen at fit time, or a cell in a numeric predictor is
-empty or non-numeric — the four prediction columns get ``NaN`` for that row, while the
-echoed columns are passed through normally.
+empty or non-numeric, and so is the cell of the offset — the four prediction columns get ``NaN`` for that row,
+while the echoed columns are passed through normally.
 
 Errors are raised (no ``NaN`` fallback) for structural problems: a predictor column missing
-from ``newdata``, an unparseable formula, or a model type that is not yet supported (see
+(or the offset column) from ``newdata``, an unparseable formula, or a model type that is not yet supported (see
 **Limitations** below).
 
 Example::
@@ -451,9 +472,8 @@ Example::
 
 As above, but with an ``options`` table that controls the output. All fields are optional:
 
-* ``type`` (``String``, default ``"ci"``): the kind of interval to compute. Currently only
-  ``"ci"`` is supported. ``"pi"`` (prediction intervals for a new observation, including
-  residual variance) and ``"both"`` will be added in a future release.
+* ``type`` (``String``, default ``"ci"``): the kind of interval to compute. Only ``"ci"``, the interval of the
+  mean, is available: there are no prediction intervals for a new observation (``"pi"``, ``"both"``).
 * ``scale`` (``String``, default ``"response"``): the scale of ``Fit`` and the CI bounds.
   ``"response"`` returns predictions on the natural response scale (probabilities for
   binomial, counts for Poisson, etc.). ``"link"`` returns them on the linear-predictor
@@ -461,7 +481,8 @@ As above, but with an ``options`` table that controls the output. All fields are
 * ``bare`` (``Boolean``, default ``false``): if ``true``, drop the echoed columns of
   ``newdata`` and return only the four prediction columns.
 * ``ci_level`` (``Number``, default ``0.95``): coverage probability for the confidence /
-  credible interval. Must be strictly between 0 and 1.
+  credible interval. Must be strictly between 0 and 1. The quantile is chosen as described
+  under ``predict(model)``.
 * ``re_form`` (``String``, default ``"none"``): how to handle random effects in mixed
   models.
 
@@ -531,7 +552,9 @@ conditional mean including the BLUP contribution per group. With a non-default
 the response scale matches ``model.fitted`` at training rows.
 
 **GAMs.** Smooth terms are evaluated at the new values exactly as mgcv's ``predict.gam``
-does (validated against it to better than 1e-6 relative, standard errors included). Outside
+does. At the same smoothing parameters the two programs give the same predictions and standard errors to rounding;
+with the smoothing parameters each program estimates by REML, they agree to about 1e-4 relative for the predictions
+and 5e-5 for the standard errors (the two REML optima differ by that much). Outside
 the range of the data, cubic regression splines continue linearly. For a by-factor smooth
 ``s(x, by=group)``, each row gets the curve of its own level of ``group``; a level that was
 not seen at fit time cannot be predicted (``NaN``). Random-effect smooths are controlled by
@@ -558,7 +581,8 @@ does not need to branch on estimation type — the interpretation comes from the
 **Limitations.** The function refuses cleanly, with an explanatory error message, in the
 following cases:
 
-* ``opts["type"] = "pi"`` or ``"both"``: prediction intervals are not yet implemented.
+* ``opts["type"] = "pi"`` or ``"both"``: prediction intervals are not available.
+* ``opts["re_form"]`` set to anything other than ``"none"`` for a model without random effects.
 * ``opts["re_form"]`` set to anything other than ``"none"``, ``"all"``, or the name of a
   random-effects group present in the fitted model.
 * ``opts["re_smooths"]`` set to anything other than ``"all"``, ``"none"``, or the grouping

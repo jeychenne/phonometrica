@@ -92,6 +92,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/formula.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -1313,15 +1314,18 @@ void AnalysisView::setupUi()
 	};
 
 	m_posthoc_factor_combo = new QComboBox;
+	m_posthoc_factor_combo->setObjectName(QStringLiteral("posthocFactor"));   // object names: for tools/test_posthoc.cpp
 	m_posthoc_factor_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_posthoc_factor_combo->setToolTip(tr("The factor whose levels are compared"));
 	addControl(tr("Compare"), m_posthoc_factor_combo, false);
 	m_posthoc_by_combo = new QComboBox;
+	m_posthoc_by_combo->setObjectName(QStringLiteral("posthocBy"));
 	m_posthoc_by_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_posthoc_by_combo->setToolTip(tr("Condition pairwise contrasts on each level of this factor.\n"
 	                                  "Leave as \"(None)\" to marginalize over all other factors."));
 	addControl(tr("within"), m_posthoc_by_combo);
 	m_posthoc_trend_combo = new QComboBox;
+	m_posthoc_trend_combo->setObjectName(QStringLiteral("posthocTrend"));
 	m_posthoc_trend_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_posthoc_trend_combo->setToolTip(tr("Select a numeric variable to estimate its slope at each level of the factor (emtrends).\n"
 	                                     "Leave as \"(None)\" for estimated marginal means."));
@@ -1348,8 +1352,10 @@ void AnalysisView::setupUi()
 
 	// The tables hold the results for Copy and Save as (text and LaTeX); the report shows them.
 	m_posthoc_emm_table = new QTableWidget(posthoc_widget);
+	m_posthoc_emm_table->setObjectName(QStringLiteral("posthocMeans"));
 	m_posthoc_emm_table->hide();
 	m_posthoc_contrast_table = new QTableWidget(posthoc_widget);
+	m_posthoc_contrast_table->setObjectName(QStringLiteral("posthocContrasts"));
 	m_posthoc_contrast_table->hide();
 
 	m_right_tabs->addTab(posthoc_widget, tr("Post-hoc"));
@@ -1677,7 +1683,8 @@ void AnalysisView::setupUi()
 	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr(
 		"Model-implied effect of a focal predictor with confidence or "
 		"credible intervals. Other categorical predictors held at their "
-		"reference level; other numeric predictors at their observed mean. "
+		"reference level; other numeric predictors at their observed mean; the "
+		"offset, if any, at its mean. "
 		"Mixed-effects models: population-level prediction (random effects "
 		"set to zero). Bayesian models: posterior mean and credible interval."));
 
@@ -7306,6 +7313,20 @@ static Array<String> re_smooth_levels(const stats::Model &m, const String &g)
 	return Array<String>();
 }
 
+// The offset of a model in the grid of an effect plot: a column at the mean
+// of the offset over the rows of the fit, as emmeans holds it (audit A7-F3).
+// Returns the words for the caption, empty for a model without an offset.
+// Throws if the offset's values were not saved with the model.
+static QString addOffsetColumn(const stats::Model &m, Dataset &grid, intptr_t n_rows)
+{
+	const double v = stats::offset_reference_value(m);
+	if (std::isnan(v)) return {};
+	const String name = stats::Formula::parse(m.formula).offset;
+	if (grid.find_column(name) < 0) grid.add_numeric_column(name, std::vector<double>((size_t) n_rows, v));
+	return AnalysisView::tr("offset %1 at its mean (%2)")
+	    .arg(QString::fromUtf8(name.data(), (int) name.size()), QString::number(v, 'g', 4));
+}
+
 static bool has_re_smooths(const stats::Model &m)
 {
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
@@ -7865,6 +7886,16 @@ void AnalysisView::updateEffectsPlot()
 			if (sgrid->find_column(key.by) >= 0) continue;
 			sgrid->add_text_column(key.by, std::vector<String>((size_t) n_rows_s, by_smooth_levels(m, key.by)[0]));
 		}
+		QString soffset;
+		try
+		{
+			soffset = addOffsetColumn(m, *sgrid, n_rows_s);
+		}
+		catch (std::exception &e)
+		{
+			show_message(QString::fromUtf8(e.what()));
+			return;
+		}
 		sgrid->mark_loaded();
 
 		stats::PredictOptions sopts;
@@ -7949,6 +7980,7 @@ void AnalysisView::updateEffectsPlot()
 			: (smixed ? tr("Population-level prediction (random effects = 0)") : tr("Predicted mean"));
 		scaption += tr("; contour lines and colour on the same scale; dots: observed data; "
 		               "other categoricals at reference level, numerics at mean");
+		if (!soffset.isEmpty()) scaption += QStringLiteral("; ") + soffset;
 
 		if (original && bt_z)
 			scaption += bt_z.isLog() ? tr("; back-transformed from %1: geometric means").arg(qstr(m.response_unit.unit))
@@ -8101,6 +8133,16 @@ void AnalysisView::updateEffectsPlot()
 		std::vector<String> vals((size_t) n_rows, by_smooth_levels(m, key.by)[0]);
 		grid->add_text_column(key.by, vals);
 	}
+	QString offset_text;
+	try
+	{
+		offset_text = addOffsetColumn(m, *grid, n_rows);
+	}
+	catch (std::exception &e)
+	{
+		show_message(QString::fromUtf8(e.what()));
+		return;
+	}
 	grid->mark_loaded();
 
 	// ── Run predict ─────────────────────────────────────────────────
@@ -8240,6 +8282,7 @@ void AnalysisView::updateEffectsPlot()
 		caption = tr("Other categorical predictors at reference level; "
 		             "numerics at mean");
 	}
+	if (!offset_text.isEmpty()) caption += QStringLiteral("; ") + offset_text;
 
 	std::vector<QString> level_labels;
 	if (!focal_is_numeric) {
@@ -9011,6 +9054,8 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 
 static QString formatPValue(double p)
 {
+	if (std::isnan(p))
+		return QStringLiteral("NA");
 	if (p < 0.001)
 		return QStringLiteral("< 0.001");
 	if (p < 0.01)
@@ -9030,6 +9075,8 @@ static QString formatSignificance(double p)
 // Format a probability of direction (pd) value for Bayesian contrasts.
 static QString formatPd(double pd)
 {
+	if (std::isnan(pd))
+		return QStringLiteral("NA");
 	if (pd >= 0.99995)
 		return QStringLiteral("1.0000");
 	return QString::asprintf("%.4f", pd);
@@ -9292,7 +9339,8 @@ void AnalysisView::updatePostHoc()
 				se_item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
 				m_posthoc_contrast_table->setItem(row, by_offset + 2, se_item);
 
-				auto *stat_item = new QTableWidgetItem(QString::asprintf("%.3f", contrasts.stat[i]));
+				auto *stat_item = new QTableWidgetItem(std::isnan(contrasts.stat[i])
+					? QStringLiteral("NA") : QString::asprintf("%.3f", contrasts.stat[i]));
 				stat_item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
 				m_posthoc_contrast_table->setItem(row, by_offset + 3, stat_item);
 
@@ -9317,24 +9365,51 @@ void AnalysisView::updatePostHoc()
 			}
 		};
 
+		// The heading of the statistic: z if every contrast is referred to
+		// the standard normal (df = +∞), t otherwise (a finite df, or a
+		// Satterthwaite df that could not be computed); over every group, not
+		// only the first (audit A7-F13).
+		auto statHeader = [this](const std::vector<const stats::ContrastResult *> &cs) {
+			bool z = true;
+			for (auto *c : cs)
+			{
+				for (intptr_t i = 0; i < c->label.size(); i++)
+				{
+					const double df = i < c->dfs.size() ? c->dfs[i] : c->df;
+					if (!std::isinf(df)) z = false;
+				}
+			}
+			return z ? tr("z value") : tr("t value");
+		};
+
 		if (by_mode)
 		{
-			// ── By-factor mode: EMMs at each level of by-factor ──
+			// ── By-factor mode: EMMs (or slopes, audit A7-F4) at each level of the by-factor ──
 			String by_factor(by_qstr.toUtf8().constData());
-			auto by_result = stats::emmeans_by(model, factor, by_factor, adjustment, conf_level);
+			stats::ByEMMResult by_result;
+			if (trend_mode)
+			{
+				String trend_var(trend_var_qstr.toUtf8().constData());
+				by_result = stats::emtrends_by(model, factor, trend_var, by_factor, adjustment, conf_level);
+			}
+			else
+			{
+				by_result = stats::emmeans_by(model, factor, by_factor, adjustment, conf_level);
+			}
 
 			intptr_t B = by_result.by_levels.size();
 
 			int total_emm_rows = 0;
 			int total_con_rows = 0;
+			std::vector<const stats::ContrastResult *> all_contrasts;
 			for (intptr_t b = 0; b < B; b++) {
 				total_emm_rows += (int)by_result.emms[b].levels.size();
 				total_con_rows += (int)by_result.contrasts[b].label.size();
+				all_contrasts.push_back(&by_result.contrasts[b]);
 			}
 
 			if (B > 0) {
-				stat_header = (std::isfinite(by_result.contrasts[0].df) && by_result.contrasts[0].df > 0)
-				              ? tr("t value") : tr("z value");
+				stat_header = statHeader(all_contrasts);
 				con_headers[stat_header_col] = stat_header;
 			}
 
@@ -9375,8 +9450,7 @@ void AnalysisView::updatePostHoc()
 
 			auto contrasts = stats::pairwise_contrasts(emm, model, adjustment);
 
-			stat_header = (std::isfinite(contrasts.df) && contrasts.df > 0)
-			              ? tr("t value") : tr("z value");
+			stat_header = statHeader({&contrasts});
 			con_headers[stat_header_col] = stat_header;
 
 			intptr_t K = emm.levels.size();
@@ -9427,7 +9501,9 @@ QString AnalysisView::postHocText() const
 	QString text;
 
 	// EMM table
-	text += tr("Estimated Marginal Means") + QStringLiteral("\n");
+	// Slopes (emtrends) are not means.
+	const bool slopes = m_posthoc_trend_combo->currentIndex() > 0;
+	text += (slopes ? tr("Slopes") : tr("Estimated Marginal Means")) + QStringLiteral("\n");
 	for (int c = 0; c < m_posthoc_emm_table->columnCount(); c++) {
 		if (c > 0) text += QStringLiteral("\t");
 		text += m_posthoc_emm_table->horizontalHeaderItem(c)->text();
@@ -9536,7 +9612,8 @@ QString AnalysisView::postHocLatex() const
 	if (m_posthoc_emm_table->rowCount() == 0) return {};
 
 	QString text;
-	text += tableToLatex(m_posthoc_emm_table, tr("Estimated Marginal Means"));
+	text += tableToLatex(m_posthoc_emm_table, m_posthoc_trend_combo->currentIndex() > 0 ? tr("Slopes")
+	                                                                                  : tr("Estimated Marginal Means"));
 
 	if (m_posthoc_contrast_table->rowCount() > 0) {
 		text += QStringLiteral("\n");

@@ -44,6 +44,7 @@
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/prior.hpp>
@@ -835,11 +836,22 @@ stats::PredictOptions parse_predict_options(Isolate &iso, const Table &tab)
 	return opts;
 }
 
-Handle<Dataset> prediction_dataset(Isolate &iso, const stats::PredictResult &result,
+// The fit's warning, printed above a table of a fit whose standard errors
+// may not be meaningful (audit A7-F10).
+static void print_fit_warning(Isolate &iso, const stats::Model &model)
+{
+	String w = stats::posthoc_fit_warning(model);
+	if (w.empty()) return;
+	w.append("\n");
+	iso.write_output(std::string_view(w.data(), (size_t) w.size()));
+}
+
+Handle<Dataset> prediction_dataset(Isolate &iso, const stats::Model &model, const stats::PredictResult &result,
                                    const DataTable *echo)
 {
 	if (!result.ok)
 		iso.raise(String::format("predict(): %s", result.error.data()), 0);
+	print_fit_warning(iso, model);
 	auto ds = echo ? Handle<Dataset>::make(*echo) : Handle<Dataset>::make();
 	if (!echo)
 		ds->set_row_count(result.fit.size());
@@ -855,19 +867,19 @@ void register_predict(Runtime &rt)
 {
 	rt.add_function("predict", [](Isolate &iso, const stats::Model &model) -> Handle<Dataset> {
 		stats::PredictOptions opts;
-		return prediction_dataset(iso, stats::predict_at_training(model, opts), nullptr);
+		return prediction_dataset(iso, model, stats::predict_at_training(model, opts), nullptr);
 	});
 	rt.add_function("predict",
 	                [](Isolate &iso, const stats::Model &model, DataTable &newdata) -> Handle<Dataset> {
 		                stats::PredictOptions opts;
-		                return prediction_dataset(iso, stats::predict_at(model, newdata, opts), &newdata);
+		                return prediction_dataset(iso, model, stats::predict_at(model, newdata, opts), &newdata);
 	                });
 	rt.add_function("predict",
 	                [](Isolate &iso, const stats::Model &model, DataTable &newdata,
 	                   const Table &options) -> Handle<Dataset> {
 		                auto opts = parse_predict_options(iso, options);
 		                auto result = stats::predict_at(model, newdata, opts);
-		                return prediction_dataset(iso, result, opts.bare ? nullptr : &newdata);
+		                return prediction_dataset(iso, model, result, opts.bare ? nullptr : &newdata);
 	                });
 }
 
@@ -876,28 +888,37 @@ void register_predict(Runtime &rt)
 // validation suites, they return it instead, one row per level of the factor:
 // "Level", then on the link scale "Estimate", "SE", "Lower", "Upper" (95%),
 // then "Response" (the estimate on the response scale; equal to Estimate for
-// trends and identity links) and "df" (infinite for z-based intervals).
+// trends and identity links) and "df" (infinite for z-based intervals). The
+// "_by" variants (emmeans_by, emtrends_by: the Post-hoc tab's "within")
+// start with a column "By", the level of the conditioning factor.
+static void add_emm_rows(Dataset &ds, const stats::EMMResult &emm)
+{
+	intptr_t k = emm.levels.size();
+	ds.add_text_column(String("Level"), emm.levels);
+	ds.add_numeric_column(String("Estimate"), emm.emmean_link.data(), k);
+	ds.add_numeric_column(String("SE"), emm.se_link.data(), k);
+	ds.add_numeric_column(String("Lower"), emm.lower_link.data(), k);
+	ds.add_numeric_column(String("Upper"), emm.upper_link.data(), k);
+	ds.add_numeric_column(String("Response"), emm.emmean.data(), k);
+	Array<double> df(k, emm.df);
+	for (intptr_t i = 0; i < k && i < emm.dfs.size(); i++) df[i] = emm.dfs[i];
+	ds.add_numeric_column(String("df"), df.data(), k);
+}
+
 Handle<Dataset> emm_dataset(const stats::EMMResult &emm)
 {
 	auto ds = Handle<Dataset>::make();
-	intptr_t k = emm.levels.size();
-	ds->set_row_count(k);
-	ds->add_text_column(String("Level"), emm.levels);
-	ds->add_numeric_column(String("Estimate"), emm.emmean_link.data(), k);
-	ds->add_numeric_column(String("SE"), emm.se_link.data(), k);
-	ds->add_numeric_column(String("Lower"), emm.lower_link.data(), k);
-	ds->add_numeric_column(String("Upper"), emm.upper_link.data(), k);
-	ds->add_numeric_column(String("Response"), emm.emmean.data(), k);
-	Array<double> df(k, emm.df);
-	for (intptr_t i = 0; i < k && i < emm.dfs.size(); i++) df[i] = emm.dfs[i];
-	ds->add_numeric_column(String("df"), df.data(), k);
+	ds->set_row_count(emm.levels.size());
+	add_emm_rows(*ds, emm);
 	return ds;
 }
 
 // pairwise(model, factor, adjustment) and pairwise_trends(model, factor,
 // variable, adjustment) -> Dataset: the pairwise contrasts of the EMMs (or
 // of the trends), one row per pair: "Contrast", "Estimate", "SE", "df"
-// (infinite for z tests), "Stat" and "p" (adjusted by `adjustment`).
+// (infinite for z tests), "Stat" and "p" (adjusted by `adjustment`). For a
+// Bayesian fit the last column is "pd", the probability of direction, which
+// is not a p-value and is never adjusted (audit A7-F2).
 Handle<Dataset> contrast_dataset(const stats::ContrastResult &con)
 {
 	auto ds = Handle<Dataset>::make();
@@ -910,7 +931,70 @@ Handle<Dataset> contrast_dataset(const stats::ContrastResult &con)
 	for (intptr_t i = 0; i < k && i < con.dfs.size(); i++) df[i] = con.dfs[i];
 	ds->add_numeric_column(String("df"), df.data(), k);
 	ds->add_numeric_column(String("Stat"), con.stat.data(), k);
-	ds->add_numeric_column(String("p"), con.p_value.data(), k);
+	ds->add_numeric_column(String(con.is_bayesian ? "pd" : "p"), con.p_value.data(), k);
+	return ds;
+}
+
+// The means (or trends) of emmeans_by()/emtrends_by(), stacked by level of the
+// conditioning factor.
+static Handle<Dataset> by_emm_dataset(const stats::ByEMMResult &by)
+{
+	Array<String> by_col, level;
+	std::vector<double> cols[6];
+	for (intptr_t b = 0; b < by.emms.size(); b++)
+	{
+		auto &e = by.emms[b];
+		for (intptr_t i = 0; i < e.levels.size(); i++)
+		{
+			by_col.append(by.by_levels[b]);
+			level.append(e.levels[i]);
+			cols[0].push_back(e.emmean_link[i]);
+			cols[1].push_back(e.se_link[i]);
+			cols[2].push_back(e.lower_link[i]);
+			cols[3].push_back(e.upper_link[i]);
+			cols[4].push_back(e.emmean[i]);
+			cols[5].push_back(i < e.dfs.size() ? e.dfs[i] : e.df);
+		}
+	}
+	auto ds = Handle<Dataset>::make();
+	intptr_t n = level.size();
+	ds->set_row_count(n);
+	ds->add_text_column(String("By"), by_col);
+	ds->add_text_column(String("Level"), level);
+	const char *names[6] = {"Estimate", "SE", "Lower", "Upper", "Response", "df"};
+	for (int c = 0; c < 6; c++) ds->add_numeric_column(String(names[c]), cols[c].data(), n);
+	return ds;
+}
+
+// The contrasts of emmeans_by()/emtrends_by(), stacked by level of the
+// conditioning factor (the adjustment is applied within each level).
+static Handle<Dataset> by_contrast_dataset(const stats::ByEMMResult &by)
+{
+	Array<String> by_col, label;
+	std::vector<double> cols[5];
+	bool bayes = false;
+	for (intptr_t b = 0; b < by.contrasts.size(); b++)
+	{
+		auto &c = by.contrasts[b];
+		bayes = bayes || c.is_bayesian;
+		for (intptr_t i = 0; i < c.label.size(); i++)
+		{
+			by_col.append(by.by_levels[b]);
+			label.append(c.label[i]);
+			cols[0].push_back(c.estimate[i]);
+			cols[1].push_back(c.se[i]);
+			cols[2].push_back(i < c.dfs.size() ? c.dfs[i] : c.df);
+			cols[3].push_back(c.stat[i]);
+			cols[4].push_back(c.p_value[i]);
+		}
+	}
+	auto ds = Handle<Dataset>::make();
+	intptr_t n = label.size();
+	ds->set_row_count(n);
+	ds->add_text_column(String("By"), by_col);
+	ds->add_text_column(String("Contrast"), label);
+	const char *names[5] = {"Estimate", "SE", "df", "Stat", bayes ? "pd" : "p"};
+	for (int c = 0; c < 5; c++) ds->add_numeric_column(String(names[c]), cols[c].data(), n);
 	return ds;
 }
 
@@ -919,7 +1003,9 @@ void register_emmeans(Runtime &rt)
 	rt.add_function("emmeans", [](Isolate &iso, const stats::Model &model, const String &factor) -> Handle<Dataset> {
 		try
 		{
-			return emm_dataset(stats::emmeans(model, factor));
+			auto ds = emm_dataset(stats::emmeans(model, factor));
+			print_fit_warning(iso, model);
+			return ds;
 		}
 		catch (std::exception &e)
 		{
@@ -930,7 +1016,9 @@ void register_emmeans(Runtime &rt)
 	                               const String &var) -> Handle<Dataset> {
 		try
 		{
-			return emm_dataset(stats::emtrends(model, factor, var));
+			auto ds = emm_dataset(stats::emtrends(model, factor, var));
+			print_fit_warning(iso, model);
+			return ds;
 		}
 		catch (std::exception &e)
 		{
@@ -941,7 +1029,9 @@ void register_emmeans(Runtime &rt)
 	                               const String &adjustment) -> Handle<Dataset> {
 		try
 		{
-			return contrast_dataset(stats::pairwise_contrasts(stats::emmeans(model, factor), model, adjustment));
+			auto ds = contrast_dataset(stats::pairwise_contrasts(stats::emmeans(model, factor), model, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
 		}
 		catch (std::exception &e)
 		{
@@ -952,12 +1042,100 @@ void register_emmeans(Runtime &rt)
 	                                      const String &var, const String &adjustment) -> Handle<Dataset> {
 		try
 		{
-			return contrast_dataset(stats::pairwise_contrasts(stats::emtrends(model, factor, var), model, adjustment));
+			auto ds = contrast_dataset(stats::pairwise_contrasts(stats::emtrends(model, factor, var), model, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
 		}
 		catch (std::exception &e)
 		{
 			raise_from(iso, e);
 		}
+	});
+
+	// The Post-hoc tab's "within" factor: emmeans_by(model, factor, by,
+	// adjustment) and pairwise_by(...) give the means and the contrasts;
+	// emtrends_by(model, factor, var, by, adjustment) and
+	// pairwise_trends_by(...) the slopes of var and their contrasts.
+	rt.add_function("emmeans_by", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                                 const String &by, const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			auto ds = by_emm_dataset(stats::emmeans_by(model, factor, by, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+	rt.add_function("pairwise_by", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                                  const String &by, const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			auto ds = by_contrast_dataset(stats::emmeans_by(model, factor, by, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+	rt.add_function("emtrends_by", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                                  const String &var, const String &by, const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			auto ds = by_emm_dataset(stats::emtrends_by(model, factor, var, by, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+	rt.add_function("pairwise_trends_by", [](Isolate &iso, const stats::Model &model, const String &factor,
+	                                         const String &var, const String &by,
+	                                         const String &adjustment) -> Handle<Dataset> {
+		try
+		{
+			auto ds = by_contrast_dataset(stats::emtrends_by(model, factor, var, by, adjustment));
+			print_fit_warning(iso, model);
+			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+
+	// emmeans_text(model, factor [, adjustment]) and emtrends_text(model,
+	// factor, var [, adjustment]) -> String: the text the application's
+	// emmeans() and emtrends() print (posthoc_text.cpp), for the suites.
+	auto text = [](const stats::Model &model, const stats::EMMResult &emm, const String *adjustment) {
+		String out = stats::format_emm_text(model, emm);
+		if (adjustment) out.append(stats::format_contrast_text(model, emm, stats::pairwise_contrasts(emm, model, *adjustment)));
+		return out;
+	};
+	rt.add_function("emmeans_text", [text](Isolate &iso, const stats::Model &model, const String &factor) -> String {
+		try { return text(model, stats::emmeans(model, factor), nullptr); }
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+	rt.add_function("emmeans_text", [text](Isolate &iso, const stats::Model &model, const String &factor,
+	                                       const String &adjustment) -> String {
+		try { return text(model, stats::emmeans(model, factor), &adjustment); }
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+	rt.add_function("emtrends_text", [text](Isolate &iso, const stats::Model &model, const String &factor,
+	                                        const String &var) -> String {
+		try { return text(model, stats::emtrends(model, factor, var), nullptr); }
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+	rt.add_function("emtrends_text", [text](Isolate &iso, const stats::Model &model, const String &factor,
+	                                        const String &var, const String &adjustment) -> String {
+		try { return text(model, stats::emtrends(model, factor, var), &adjustment); }
+		catch (std::exception &e) { raise_from(iso, e); }
 	});
 }
 

@@ -59,6 +59,11 @@ import test_student_gam_nu
 # engine as by the frequentist ones (audit A1-F4).
 import test_response_support
 
+# Post hoc tables and predictions of Bayesian fits: pd, credible
+# intervals, no adjustment in the printed tables; the offset in predict()
+# (audit A7-F2, F3).
+import test_posthoc
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla
