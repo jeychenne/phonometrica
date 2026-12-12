@@ -27,7 +27,11 @@
  *          has no counterpart). Back-transformation: delta method for SEs, endpoint transformation for intervals.     *
  *                                                                                                                     *
  *          The rows of the reference grid are built from the design of the fit (DesignLayout, predict.hpp), never     *
- *          from the coefficient names (audit A7-F1).                                                                  *
+ *          from the coefficient names (audit A7-F1). In a model with smooth terms each row also carries the basis of  *
+ *          every smooth at the grid point (its covariates at their means, a by-factor slice weighted by its level in   *
+ *          the row, random-effect smooths left out), as emmeans does on a gam, and the slope of a covariate of a      *
+ *          smooth is the smooth's derivative there (audit A7-F7). Bayesian fits take the interval and pd of each mean, *
+ *          contrast and slope from the posterior the coefficient table summarises (posthoc_linear_posterior, A7-F9).  *
  *                                                                                                                     *
  *          Mathematical reference:                                                                                    *
  *            Searle, Speed & Milliken (1980). Population marginal means in the linear model:                          *
@@ -103,6 +107,14 @@ struct EMMResult
 	// without offset, and for trends, which do not depend on it.
 	String offset_name;
 	double offset_value = std::numeric_limits<double>::quiet_NaN();
+
+	// The level of the intervals.
+	double conf_level = 0.95;
+
+	// Bayesian fits whose posterior form was not saved (an analysis saved by
+	// an earlier version): the intervals are a normal approximation, and this
+	// says so; empty otherwise (audit A7-F9).
+	String posterior_note;
 };
 
 
@@ -122,6 +134,13 @@ struct ContrastResult
 	// When set, p_value contains probability of direction (pd), not p-values,
 	// and no multiplicity adjustment is applied.
 	bool is_bayesian = false;
+
+	// Bayesian fits: the credible interval of each contrast, at the level of
+	// the marginal means, from the posterior of the coefficient table
+	// (posthoc_linear_posterior); empty for frequentist fits. See
+	// EMMResult::posterior_note.
+	Array<double> lower, upper;
+	String posterior_note;
 
 	// Contrasts that are 0 by construction: the two levels have the same
 	// linear function of the coefficients (slopes of a covariate that does
@@ -152,8 +171,11 @@ struct ByEMMResult
 //! categorical factors balanced (equal weights across levels), numeric covariates
 //! held at their means in the data and the offset, if any, at its mean.
 //!
-//! For models with smooth terms (GAMs), only the parametric component is used;
-//! smooth terms are not evaluated at a reference point.
+//! For models with smooth terms (GAMs), every smooth is evaluated at the grid
+//! point: its covariates at their means over the rows used, a by-factor slice
+//! weighted by the weight of its level, random-effect smooths left out (as
+//! predict() with re_smooths = "none"); the mean of a level is predict() at
+//! that level and the covariate means (audit A7-F7).
 //!
 //! Preconditions:
 //!   - model.has_vcov() must be true.
@@ -214,6 +236,10 @@ ByEMMResult emmeans_by(const Model &model, const String &factor, const String &b
 //! (e.g. F2 ~ frequency * group), emtrends estimates the effect of the covariate
 //! (dη/dx) at each level of the factor, marginalizing over other variables as in emmeans.
 //!
+//! The variable may be a covariate of a smooth term: its slope is then the
+//! derivative of the smooth at the grid point (central differences combined
+//! by Richardson's extrapolation, exact for the cubic pieces of the basis).
+//!
 //! Results are always reported on the link scale (e.g. for logistic regression,
 //! the trends are changes in log-odds per unit of the covariate). For Gaussian models
 //! with identity link, link-scale and response-scale are identical.
@@ -244,6 +270,40 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 //! R's emtrends(model, pairwise ~ factor | by_factor, var = "var").
 ByEMMResult emtrends_by(const Model &model, const String &factor, const String &var, const String &by_factor,
                         const String &adjustment = "holm", double conf_level = 0.95);
+
+
+//! The posterior of a linear function l'β of a Bayesian fit (audit A7-F9),
+//! summarised as the coefficient table summarises each β_j, from the
+//! posterior form the fit recorded (Model::posterior):
+//!   - "gaussian": N(l'β, l'Vl): interval l'β ± z SD, pd Φ(|l'β|/SD);
+//!   - "mixture": Σ_k w_k N(l'm_k, l'S_k l): the equal-tailed interval from
+//!     the quantiles of the mixture (found by bisection, as the table), pd
+//!     from its CDF at 0 with the Edgeworth correction of the table's pd for
+//!     non-Gaussian mixed models (from the third cumulants of each
+//!     component, stored for models with at most 30 fixed effects; beyond,
+//!     pd has no skewness term), the CDF moved and rescaled to the table's mean and SD
+//!     where the table does so (Bayesian GAMs).
+//! For l the unit vector of β_j these are the table's numbers. The mean is
+//! l'β and the SD sqrt(l'Vl) (model.beta and model.vcov) in every case.
+//! When the form was not recorded (an analysis saved by an earlier
+//! version), or the mixture does not cover the coefficients that l uses, the
+//! normal approximation is returned with `approximate` set. `l` has `len`
+//! entries (nfixed, or every coefficient for a model with smooth terms).
+struct LinearPosterior
+{
+	double mean = std::numeric_limits<double>::quiet_NaN();
+	double sd = std::numeric_limits<double>::quiet_NaN();
+	double lower = std::numeric_limits<double>::quiet_NaN();
+	double upper = std::numeric_limits<double>::quiet_NaN();
+	double pd = std::numeric_limits<double>::quiet_NaN();
+	bool mixture = false;
+	bool approximate = false;
+};
+LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level = 0.95);
+
+//! The note of a table whose intervals had to fall back to the normal
+//! approximation (see LinearPosterior::approximate).
+String posterior_approximation_note();
 
 
 //! The warning to repeat above the post hoc tables and predictions of a fit

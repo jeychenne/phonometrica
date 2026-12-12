@@ -148,6 +148,15 @@ import test_fit_messages
 # messages and headings), against emmeans, lm, glm and lmerTest.
 import test_posthoc
 
+# Regression tests of the audit findings A7-F6 and A7-F11 (conditional
+# prediction of mixed models: the standard error and interval of the
+# prediction, against Henderson's equations at lme4's and glmmTMB's
+# estimates; the random-effects rows of new data, against lme4) and A7-F7
+# (marginal means, contrasts and trends of models with smooth terms,
+# against mgcv and emmeans).
+import test_conditional_predict
+import test_posthoc_smooth
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

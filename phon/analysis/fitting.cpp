@@ -1036,6 +1036,17 @@ static void check_fixed_rank(const DesignMatrix &dm, const DataTable &data, cons
 // Grouping factor construction
 // =====================================================================
 
+// The mean of a covariate over the rows used (the value of a smooth's
+// covariate in the reference grid of marginal means, audit A7-F7).
+static double vector_mean(const std::vector<double> &x)
+{
+	if (x.empty()) return std::numeric_limits<double>::quiet_NaN();
+	double sum = 0.0;
+	for (double v : x) sum += v;
+	return sum / double(x.size());
+}
+
+
 // Build a GroupingInfo from a RandomTerm and the DataTable.
 // Expands slope variables into treatment-coded design columns (same logic as fixed effects).
 // The Z_design matrix is n_obs × nterms, row-major.
@@ -1971,6 +1982,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 					basis.variable = st.variable;
 					for (intptr_t m = 0; m < st.margins.size(); m++) {
 						basis.margins[(size_t) m].variable = st.margins[m];
+						basis.margins[(size_t) m].mean = vector_mean(x_vals[(size_t) m]);
 					}
 				}
 				else
@@ -1980,6 +1992,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 					}
 					auto x_vals = extract_numeric(data, scol, rows);
 					basis = build_cr_basis(x_vals, st.k);
+					basis.mean = vector_mean(x_vals);
 				}
 
 				if (st.has_by())
@@ -2426,6 +2439,36 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	model.response_levels = std::move(dm.response_levels);
 	model.variable_info = std::move(dm.variable_info);
 
+	// The variables of random slopes that are not in the fixed part (audit
+	// A7-F11): conditional prediction at new data builds the random-effects
+	// row of an observation from them, as the fit built Z.
+	for (intptr_t r = 0; r < formula.random.size(); r++)
+	{
+		auto &rt = formula.random[r];
+		for (intptr_t s = 0; s < rt.slopes.size(); s++)
+		{
+			for (intptr_t v = 0; v < rt.slopes[s].variables.size(); v++)
+			{
+				const String &name = rt.slopes[s].variables[v];
+				bool known = false;
+				for (intptr_t i = 0; i < model.variable_info.size() && !known; i++)
+					known = (model.variable_info[i].name == name);
+				for (intptr_t i = 0; i < model.random_variable_info.size() && !known; i++)
+					known = (model.random_variable_info[i].name == name);
+				if (known) continue;
+				intptr_t col = find_column(data, name);
+				if (col < 0) continue;
+				auto ev = expand_variable(data, col, rows, reference_levels);
+				Model::VariableInfo vi;
+				vi.name = name;
+				vi.numeric = ev.numeric;
+				vi.levels = ev.levels;
+				vi.mean = ev.numeric ? ev.mean : std::numeric_limits<double>::quiet_NaN();
+				model.random_variable_info.append(std::move(vi));
+			}
+		}
+	}
+
 	// Units of the response and of the numeric predictors, as they are in the data now.
 	auto unit_of = [&data](const String &name) {
 		UnitInfo info;
@@ -2677,6 +2720,9 @@ static void bayesian_summaries(Model &model, const PriorSpec &priors)
 			model.pd[j] = 1.0;
 		}
 	}
+	// The table describes N(beta, vcov) (audit A7-F9).
+	model.posterior = PosteriorForm();
+	model.posterior.kind = "gaussian";
 
 	// Update se/stat for compatibility with existing display code.
 	for (intptr_t j = 0; j < p; j++)

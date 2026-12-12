@@ -21,7 +21,9 @@
  *          Supported scope:                                                                                           *
  *            - Fixed-effects models, all six families.                                                                *
  *            - Mixed-effects models: population-level prediction (re_form = "none", default), or conditional on the   *
- *              conditional modes of every grouping factor (re_form = "all") or of one (re_form = "<group>").         *
+ *              conditional modes of every grouping factor (re_form = "all") or of one (re_form = "<group>"; the      *
+ *              others at 0), with the prediction-error variance of the conditional prediction as its variance       *
+ *              (audit A7-F6) and the random-effects row of new data built from the random terms (A7-F11).            *
  *            - GAM smooths via persisted basis_data. By-factor smooths s(x, by=f): each level's block is the shared   *
  *              basis at x for rows of that level, zeros otherwise (an unseen level of f cannot be predicted).         *
  *              Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"): always included, as in mgcv; an unseen   *
@@ -30,15 +32,17 @@
  *              the offset column of newdata otherwise) is added to the linear predictor, as R's predict() does.      *
  *            - Both Frequentist and Bayesian estimation. For Bayesian models, the same X·β / x'Vx arithmetic          *
  *              produces posterior mean and posterior SD because model.beta and model.vcov are populated with          *
- *              the posterior mean and posterior covariance (set by bayesian_adjust / mixture summaries). The          *
- *              "CI" interval is interpreted as a credible interval; the column names ("Fit", "SE fit", "CI lower",   *
- *              "CI upper") stay the same so script consumers don't need to branch on estimation type.                 *
+ *              the posterior mean and posterior covariance. The interval is a credible interval from the posterior    *
+ *              the coefficient table summarises (posthoc_linear_posterior, audit A7-F9); conditional predictions      *
+ *              and models saved without their posterior use the normal approximation. The column names ("Fit",       *
+ *              "SE fit", "CI lower", "CI upper") stay the same.                                                       *
  *            - Confidence/credible intervals only (no prediction intervals for new observations).                     *
  *                                                                                                                     *
  *          Quantile of the intervals (audit A7-F5): that of the estimated marginal means, row by row: t on n - p df  *
  *          for a Gaussian model without random effects, t on Satterthwaite's df of the row's linear function for a  *
  *          Gaussian mixed model, t on n - edf for a Gaussian model with smooth terms, the standard normal otherwise   *
- *          (Model::contrast_df).                                                                                      *
+ *          (Model::contrast_df). A conditional prediction of a Gaussian mixed model: t on Satterthwaite's df of its  *
+ *          prediction-error variance (A7-F6).                                                                         *
  *                                                                                                                     *
  *          Documented refusals (clear errors when invoked):                                                           *
  *            - type = "pi" or "both": prediction intervals are not available.                                         *
@@ -53,6 +57,7 @@
 #include <phon/array.hpp>
 #include <phon/string.hpp>
 #include <phon/analysis/model.hpp>
+#include <phon/analysis/formula.hpp>
 
 namespace phonometrica {
 
@@ -74,7 +79,15 @@ struct PredictOptions
 	//   "all"            — conditional on the conditional modes (BLUPs) of
 	//                      every grouping factor: η = X·β + Z·û.
 	//   "<group>"        — conditional on the modes of that grouping factor
-	//                      only. The SE is sqrt(x'V_β x) in every case.
+	//                      only; the others are set to 0 (a typical item).
+	// The SE of a conditional prediction is the square root of its
+	// prediction-error variance, Var(x'β̂ + z'û − x'β − z'u), from the joint
+	// system of the fixed and random effects at the estimated variance
+	// parameters (conditional_prediction_variance, mixed_model.hpp); its
+	// interval uses t on Satterthwaite's df of that variance for frequentist
+	// Gaussian models, the standard normal otherwise (audit A7-F6). The
+	// random-effects row of each observation is built from the random terms
+	// of the fit (DesignLayout(model, group), audit A7-F11).
 	// Anything but "none" on a model without random effects is refused.
 	String re_form = "none";
 
@@ -90,8 +103,9 @@ struct PredictOptions
 	//   "<g>"           — only the re smooths whose grouping factor is g.
 	String re_smooths = "all";
 
-	// A level of a grouping factor not seen at fit time gives a row of NaN
-	// (there is no allow_new_levels option).
+	// With re_form other than "none", a level of an included grouping factor
+	// not seen at fit time gives a row of NaN (there is no allow_new_levels
+	// option).
 };
 
 struct PredictResult
@@ -137,11 +151,11 @@ struct SmoothTermKey
 
 SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);
 
-// Predict at training rows, from model.X, model.offset and model.vcov.
-// model.X and model.offset are saved in .phon-analysis files (models saved
-// before the offset was recorded need predict_at(model, newdata, opts)); the
-// per-row levels of the grouping factors are not, so conditional prediction
-// at the rows of a reloaded model needs predict_at with the source data.
+// Predict at training rows, from model.X, model.offset and model.vcov, and
+// for conditional prediction the per-row levels and random-effects design
+// of every grouping factor. All of them are saved in .phon-analysis files
+// (models saved before the offset was recorded need predict_at(model,
+// newdata, opts)).
 PredictResult predict_at_training(const Model &model, const PredictOptions &opts);
 
 // Predict at new data rows. Replays the design (categorical lookup against
@@ -172,6 +186,16 @@ class DesignLayout
 {
 public:
 	explicit DesignLayout(const Model &model);
+
+	// The columns of the random-effects design of grouping factor `group`
+	// (model.random_effects[group], made from the random term at the same
+	// position in the formula), built in the same way from the term's
+	// intercept and slopes, as the fit builds them (audit A7-F11): a slope
+	// with no fixed counterpart, a factor slope coded by contrasts or by one
+	// column per level, an interaction. The variables are looked up in
+	// variable_info, then in random_variable_info. The names it builds must
+	// equal the group's term_names; it throws otherwise.
+	DesignLayout(const Model &model, intptr_t group);
 
 	// The value of a variable at one point of the design: a number for a
 	// numeric variable; for a factor, a weight for each of its levels
@@ -207,6 +231,10 @@ public:
 	void row(const std::vector<Value> &values, double *out, intptr_t deriv = -1) const;
 
 private:
+	// Build the layout of `terms` (with an intercept column first if
+	// `intercept`); the names of the columns are returned for the check.
+	Array<String> build(const Model &model, const Array<FixedTerm> &terms, bool intercept);
+
 	struct Term
 	{
 		std::vector<intptr_t> vars;  // indices into m_info

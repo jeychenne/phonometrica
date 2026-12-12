@@ -21,6 +21,9 @@
  *  - Audit A7-F4: with "within" and "slopes of" both set, the tab showed the marginal means under the headings of     *
  *    slopes. Its tables must now hold the slopes of x within each level of b (R's emtrends(~ a | b, var = "x")),     *
  *    headed "Slope", and the marginal means headed "EMM" when "slopes of" is cleared.                                *
+ *  - Audit A7-F6, F7, F9, F11: conditional predictions (random slopes without a fixed counterpart, crossed groups),   *
+ *    post hoc results of a GAM and of Bayesian fits (their posterior mixture) are the same after a save and reload;  *
+ *    a Bayesian model without its saved posterior falls back to the normal approximation, with a note.             *
  *  - Audit A7-F1, F3: marginal means, contrasts and trends of a model reloaded from its analysis file equal those    *
  *    before the save, for level labels with ':', '[', ']', '*', ',', spaces, a leading digit and IPA characters; the  *
  *    offset survives the save (predict(model) at the rows of the fit is still the fitted values).                    *
@@ -39,6 +42,7 @@
 #include <phon/runtime.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/mixed_model.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -278,6 +282,129 @@ int main(int argc, char **argv)
 		catch (std::exception &e)
 		{
 			check(false, std::string("offset: reload fails: ") + e.what());
+		}
+	}
+
+	// ── A7-F6, F7, F9, F11: conditional prediction, smooths and Bayesian posteriors after a save and a reload ──────
+	{
+		QTemporaryDir tmp;
+		auto same_pred = [](const stats::PredictResult &a, const stats::PredictResult &b) {
+			return a.ok && b.ok && same(a.fit, b.fit) && same(a.se_fit, b.se_fit) && same(a.ci_lower, b.ci_lower) &&
+			       same(a.ci_upper, b.ci_upper);
+		};
+		auto same_con = [](const stats::ContrastResult &a, const stats::ContrastResult &b) {
+			return same(a, b) && same(a.lower, b.lower) && same(a.upper, b.upper) && a.posterior_note == b.posterior_note;
+		};
+
+		// Conditional prediction (F6, F11): a random slope without a fixed counterpart, a factor slope without one,
+		// crossed groups. Before the save: at the rows of the fit, the fitted values, and the SE of each row equal
+		// to that of the same row given as new data.
+		auto cdata = open("conditional_predict/d.csv");
+		auto cnew = open("conditional_predict/new.csv");
+		auto cond = Handle<Analysis>::make(nullptr, cdata);
+		stats::FitOptions reml;
+		reml.method = stats::Method::REML;
+		const char *cformula[3] = {"y ~ a + (1 + x | speaker)", "y ~ a + x + (1 + b | speaker)",
+		                           "y ~ a + x + (1 | speaker) + (1 | item)"};
+		for (auto f : cformula) cond->fit(f, "gaussian", nullptr, nullptr, 200, &reml);
+		stats::PredictOptions all;
+		all.re_form = "all";
+		all.bare = true;
+		std::vector<stats::PredictResult> cbefore, tbefore;
+		for (int i = 0; i < 3; i++)
+		{
+			auto &m = cond->model(i);
+			cbefore.push_back(stats::predict_at(m, *cnew, all));
+			tbefore.push_back(stats::predict_at_training(m, all));
+			auto pd = stats::predict_at(m, *cdata, all);
+			bool ok = tbefore.back().ok && pd.ok && tbefore.back().fit.size() == m.fitted.size();
+			for (intptr_t r = 0; ok && r < m.fitted.size(); r++)
+				ok = std::abs(tbefore.back().fit[r] - m.fitted[r]) <= 1e-9 &&
+				     std::abs(tbefore.back().se_fit[r] - pd.se_fit[r]) <= 1e-12 * pd.se_fit[r];
+			check(ok, std::string(cformula[i]) + ": at the rows of the fit, the fitted values and the SEs of new data");
+		}
+
+		// Models with smooths (F7) and Bayesian fits (F9): a by-factor GAM, a Bayesian binomial mixed model (a
+		// mixture with skewness terms), a Bayesian GAM (a rescaled mixture), a Bayesian linear model (Gaussian).
+		auto sdata = open("posthoc_smooth/d.csv");
+		auto smooth = Handle<Analysis>::make(nullptr, sdata);
+		stats::PriorSpec prior;
+		smooth->fit("y ~ a + s(x, by=a, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
+		smooth->fit("yb ~ a + x + (1 | speaker)", "binomial", nullptr, &prior);
+		smooth->fit("y ~ a + s(x, bs=cr, k=8)", "gaussian", nullptr, &prior);
+		smooth->fit("y ~ a + x", "gaussian", nullptr, &prior);
+		const char *sname[4] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model"};
+		std::vector<stats::EMMResult> semm, strend;
+		std::vector<stats::ContrastResult> scon;
+		for (int i = 0; i < 4; i++)
+		{
+			auto &m = smooth->model(i);
+			semm.push_back(stats::emmeans(m, "a"));
+			scon.push_back(stats::pairwise_contrasts(semm.back(), m, "none"));
+			strend.push_back(stats::emtrends(m, "a", "x"));
+		}
+		check(smooth->model(1).posterior.kind == "mixture" && !smooth->model(1).posterior.skew.empty(),
+		      "Bayesian binomial mixed model: a mixture with its skewness terms");
+		check(smooth->model(2).posterior.kind == "mixture" && smooth->model(2).posterior.rescaled,
+		      "Bayesian GAM: a rescaled mixture");
+		check(smooth->model(3).posterior.kind == "gaussian", "Bayesian linear model: a Gaussian posterior");
+
+		String cpath(QDir(tmp.path()).filePath(QStringLiteral("conditional.phon-analysis")).toUtf8().constData());
+		String spath(QDir(tmp.path()).filePath(QStringLiteral("smooth.phon-analysis")).toUtf8().constData());
+		cond->write_recovery_copy(cpath);
+		smooth->write_recovery_copy(spath);
+
+		auto creload = Handle<Analysis>::make(nullptr, cpath);
+		try
+		{
+			creload->open();
+			check(creload->model_count() == 3, "conditional: the analysis is reloaded with its three models");
+			for (int i = 0; i < 3 && i < creload->model_count(); i++)
+			{
+				auto &m = creload->model(i);
+				check(same_pred(stats::predict_at(m, *cnew, all), cbefore[(size_t) i]),
+				      std::string(cformula[i]) + ": conditional predictions of new data after reload = before");
+				check(same_pred(stats::predict_at_training(m, all), tbefore[(size_t) i]),
+				      std::string(cformula[i]) + ": conditional predictions at the rows of the fit after reload = before");
+			}
+		}
+		catch (std::exception &e)
+		{
+			check(false, std::string("conditional: reload fails: ") + e.what());
+		}
+
+		auto sreload = Handle<Analysis>::make(nullptr, spath);
+		try
+		{
+			sreload->open();
+			check(sreload->model_count() == 4, "smooth and Bayesian: the analysis is reloaded with its four models");
+			for (int i = 0; i < 4 && i < sreload->model_count(); i++)
+			{
+				auto &m = sreload->model(i);
+				auto emm = stats::emmeans(m, "a");
+				check(same(emm, semm[(size_t) i]) && emm.posterior_note.empty(),
+				      std::string(sname[i]) + ": marginal means after reload = before");
+				check(same_con(stats::pairwise_contrasts(emm, m, "none"), scon[(size_t) i]),
+				      std::string(sname[i]) + ": contrasts (pd, credible intervals) after reload = before");
+				check(same(stats::emtrends(m, "a", "x"), strend[(size_t) i]),
+				      std::string(sname[i]) + ": trends after reload = before");
+			}
+			// A Bayesian model saved without its posterior (an earlier version): the normal approximation, said.
+			if (sreload->model_count() == 4)
+			{
+				auto m = sreload->model(1);
+				m.posterior = stats::PosteriorForm();
+				auto emm = stats::emmeans(m, "a");
+				auto con = stats::pairwise_contrasts(emm, m, "none");
+				bool normal = !emm.posterior_note.empty() && !con.posterior_note.empty();
+				for (intptr_t k = 0; normal && k < con.label.size(); k++)
+					normal = std::abs(con.p_value[k] - 0.5 * std::erfc(-std::abs(con.estimate[k] / con.se[k]) / std::sqrt(2.0))) < 1e-12;
+				check(normal, "a Bayesian model without its saved posterior: the normal approximation, with a note");
+			}
+		}
+		catch (std::exception &e)
+		{
+			check(false, std::string("smooth and Bayesian: reload fails: ") + e.what());
 		}
 	}
 

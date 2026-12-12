@@ -115,7 +115,11 @@ String format_emm_text(const Model &model, const EMMResult &emm)
 		out += fmt("Means at the mean of the offset '%s' over the rows of the fit (%.4g).\n",
 		           str(emm.offset_name).c_str(), emm.offset_value);
 	}
-	if (bayes) out += "Posterior means, posterior SDs and credible intervals.\n";
+	if (bayes)
+	{
+		out += "Posterior means, posterior SDs and credible intervals.\n";
+		if (!emm.posterior_note.empty()) out += str(emm.posterior_note) + "\n";
+	}
 	out += "\n";
 
 	const char *value_header = trend ? "trend" : "emmean";
@@ -177,14 +181,19 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 
 	if (con.is_bayesian)
 	{
+		// The credible interval of each contrast from the posterior of the
+		// coefficient table (audit A7-F9); the normal approximation only for a
+		// result that does not carry it.
 		const double z = boost::math::quantile(boost::math::normal(), 0.5 + 0.5 * conf_level);
+		if (!con.posterior_note.empty()) out += str(con.posterior_note) + "\n";
 		out += fmt("%-24s %12s %10s %12s %12s %8s\n", "Contrast", "estimate", "SD", "lower.CrI", "upper.CrI", "pd");
 		for (intptr_t i = 0; i < con.label.size(); i++)
 		{
 			const bool zero = (size_t) i < con.identical.size() && con.identical[(size_t) i];
 			const double nan = std::nan("");
-			double lo = zero ? nan : con.estimate[i] - z * con.se[i];
-			double hi = zero ? nan : con.estimate[i] + z * con.se[i];
+			const bool stored = i < con.lower.size() && i < con.upper.size();
+			double lo = zero ? nan : stored ? con.lower[i] : con.estimate[i] - z * con.se[i];
+			double hi = zero ? nan : stored ? con.upper[i] : con.estimate[i] + z * con.se[i];
 			out += fmt("%-24s %12s %10s %12s %12s %8s\n", str(con.label[i]).c_str(), number(con.estimate[i]).c_str(),
 			           number(con.se[i]).c_str(), number(lo).c_str(), number(hi).c_str(),
 			           number(con.p_value[i]).c_str());

@@ -373,7 +373,16 @@ For **Bayesian models**, the EMM table reports posterior SDs and credible interv
 ``upper.CrI``) instead of confidence intervals, and the contrast table reports the credible interval of each contrast
 and its probability of direction (column ``pd``) instead of adjusted *p*-values. pd is the posterior probability that
 the contrast has the sign of its estimate, between 0.5 and 1; it is not a *p*-value. Multiplicity adjustment does not
-apply to pd values, and the table says so; the ``adjustment`` argument only asks for the contrasts.
+apply to pd values, and the table says so; the ``adjustment`` argument only asks for the contrasts. Intervals and pd
+come from the posterior the coefficient table summarises (a mixture over the hyperparameters for mixed models and
+models with smooth terms): the contrast of a level with the reference level has exactly the credible interval and pd
+of that level's coefficient. For a model saved by an earlier version, whose posterior was not saved, they are a normal
+approximation, and a line above the tables says so (see the Post-hoc tab in the manual).
+
+For a model with **smooth terms**, the means are predictions with each smooth evaluated at the means of its
+covariates (a by-factor smooth ``s(x, by = f)`` with the curve of each level of *f*, random-effect smooths left out),
+as emmeans does on a ``gam``: the mean of a level equals ``predict()`` at that level and the covariate means with
+``re_smooths = "none"``.
 
 Example::
 
@@ -392,6 +401,10 @@ Results are reported on the link scale (a line says which for a model with a non
 ``adjustment`` is provided, pairwise contrasts of the slopes across factor levels are computed and printed. If the
 model has no interaction of the factor with the variable, the slopes are equal by construction: the contrasts are 0,
 their statistic and *p*-value are ``NA``, and a note says why.
+
+``variable`` may be a covariate of a smooth term (``s(x)``, ``s(x, by = f)``, ``te(x, z)``): its slope is then the
+derivative of the smooth at the mean of the covariate (the other covariates of a ``te()`` at their means), plus its
+linear term if the formula also has one.
 
 Example::
 
@@ -421,7 +434,8 @@ The interval is the estimate plus or minus a quantile times ``SE fit``, with the
 means, row by row: Student's *t* with :math:`n - p` degrees of freedom for a Gaussian model without random effects,
 with Satterthwaite's degrees of freedom of that row's prediction for a Gaussian mixed model, with :math:`n -` EDF
 degrees of freedom for a Gaussian model with smooth terms; the standard normal quantile for the other families and for
-Bayesian models. At the point of a marginal mean, ``predict()`` gives the interval of ``emmeans()``.
+Bayesian models (see below for their credible intervals). At the point of a marginal mean, ``predict()`` gives the
+interval of ``emmeans()``.
 
 If the formula has an offset (``offset(log_dur)``), its value in each row is added to the linear predictor, as R's
 ``predict()`` does, so that ``predict(model)`` returns the fitted values (``model.fitted``) of a model without random
@@ -492,15 +506,29 @@ As above, but with an ``options`` table that controls the output. All fields are
   - ``"all"``: **conditional prediction**, summing the BLUPs across all random-effects
     groups present in the model. ``η = X·β + Σ_g Z_g·u_g``.
   - A specific group name (e.g. ``"speaker"``): conditional on that group only, with
-    other random-effects groups set to ``u = 0``. This is how the **Effects** tab's
-    ``Random`` drop-down builds per-speaker curves.
+    other random-effects groups set to ``u = 0``: the mean of that speaker for a typical
+    item, whose effect is 0. This is how the **Effects** tab's ``Random`` drop-down builds
+    per-speaker curves.
 
-  For conditional prediction, ``newdata`` must contain a column named after the grouping
-  factor with values matching the levels seen at fit time. Rows whose grouping cell is
-  empty or names a level not present in the fitted model get ``NaN`` for that row's
-  prediction. The standard error treats the BLUPs as fixed (matching ``lme4``'s
-  ``predict.merMod`` default behaviour); a future release will add an option to propagate
-  ``u`` uncertainty into the interval.
+  For conditional prediction, ``newdata`` must contain the columns of the grouping factor
+  (both columns of a nested factor such as ``speaker/session``) with values matching the
+  levels seen at fit time, and those of the variables of the random terms (a random slope
+  ``(1 + x | speaker)`` needs ``x`` even if the formula has no fixed ``x``). Rows whose grouping
+  cell is empty or names a level not present in the fitted model get ``NaN`` for that row's
+  prediction.
+
+  The standard error of a conditional prediction is the square root of its
+  prediction-error variance, :math:`\mathrm{Var}(x'\hat\beta + z'\hat u - x'\beta - z'u)`, from
+  Henderson's mixed-model equations of the whole fit at the estimated variance parameters (for
+  families other than Gaussian, the Hessian of the penalised log-likelihood at the fit, and the
+  covariance of the coefficient table for the fixed effects): it is the uncertainty of the
+  prediction as an estimate of that speaker's mean, which combines the uncertainty of the fixed
+  effects with that of the speaker's random effect. For a model with one grouping factor it is
+  ``lme4``'s ``predict(se.fit = TRUE)``. The interval uses Student's *t* with Satterthwaite's
+  degrees of freedom of that variance for a Gaussian model, the standard normal otherwise. It
+  does not include the uncertainty of the variance parameters in the random effects (``glmmTMB``
+  adds it), so it is somewhat too narrow with few speakers or few observations per speaker: see
+  "What conditional prediction means precisely" in the manual.
 * ``re_smooths`` (``String``, default ``"all"``): which random-effect smooths
   (``s(g, bs=re)`` and ``s(g, by=x, bs=re)``) of a GAM contribute to the prediction.
 
@@ -572,11 +600,17 @@ Example (by-factor smooth)::
    opts["re_smooths"] = "none"
    var p = predict(m, ds, opts)
 
-**Bayesian models.** The same arithmetic produces the posterior mean of the predicted value
-and the posterior SD, because for Bayesian fits ``model.beta`` and ``model.vcov`` hold the
+**Bayesian models.** ``Fit`` and ``SE fit`` are the posterior mean of the predicted value
+and its posterior SD, because for Bayesian fits ``model.beta`` and ``model.vcov`` hold the
 posterior mean and posterior covariance respectively. The ``CI lower`` and ``CI upper``
-columns are then 95% **credible intervals**. The column names stay the same so script code
-does not need to branch on estimation type — the interpretation comes from the model.
+columns are then **credible intervals** taken from the posterior that the coefficient table
+summarises (equal-tailed quantiles of the mixture over the hyperparameters for mixed models and
+models with smooth terms), so that the prediction at the reference levels with the covariates at
+0 has exactly the interval of the intercept. Two exceptions use the normal approximation (the
+posterior mean plus or minus a normal quantile times the posterior SD): conditional predictions
+(``re_form`` other than ``"none"``), and models saved by an earlier version, whose posterior was
+not saved. The column names stay the same so script code does not need to branch on estimation
+type — the interpretation comes from the model.
 
 **Limitations.** The function refuses cleanly, with an explanatory error message, in the
 following cases:

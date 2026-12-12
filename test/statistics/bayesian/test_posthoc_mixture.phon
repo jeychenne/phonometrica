@@ -1,0 +1,117 @@
+# =====================================================================
+# test_posthoc_mixture.phon — the posterior of the post hoc tables and
+# predictions of Bayesian fits.
+#
+# Regression tests for audit finding A7-F9: marginal means, contrasts,
+# trends and predict() of a Bayesian fit used the posterior mean ± z
+# posterior SD and pd = Phi(|mean/SD|), where the coefficient table takes
+# its interval and pd from the posterior of the fit (a mixture over the
+# hyperparameters for mixed models and GAMs, with an Edgeworth correction
+# of pd for non-Gaussian mixed models, a mixture moved and rescaled for
+# GAMs). They now take them from the same posterior, so that, exactly
+# (to rounding):
+#   * the contrast of a level with the reference level has the interval
+#     and pd of that level's coefficient (sign reversed: "k - p" is -b_p);
+#   * predict() at the reference level with the covariates at 0 has the
+#     interval of the intercept;
+# for every Bayesian engine: a linear model and a negative binomial model
+# (Gaussian posteriors), Gaussian, binomial and Poisson mixed models
+# (mixtures; the binomial and Poisson ones with the skewness correction of
+# pd), Gaussian and binomial GAMs (rescaled mixtures). Means on the
+# response scale are the inverse link of the link-scale endpoints, and the
+# mean of a level of a Bayesian GAM is predict() at the covariate mean
+# (audit A7-F7). No external reference: the properties are internal.
+# Data: test/data/posthoc_smooth (gen_reference_posthoc_smooth.R).
+# =====================================================================
+
+import stat_assert
+
+var D = load(resolve_data_path("posthoc_smooth/d.csv"))
+var REF0 = load(resolve_data_path("posthoc_smooth/ref0.csv"))
+
+function mx_index(names as Object, name as String)
+    for j = 1 to len(names) do
+        if names[j] == name then
+            return j
+        end
+    end
+    return 0
+end
+
+# The contrasts "k - p" and "k - t" against the coefficients a[p], a[t].
+function mx_check_contrasts(tag as String, m as Object)
+    var c = pairwise(m, "a", "none")
+    var lab = get_column(c, "Contrast")
+    var pd = get_column(c, "pd")
+    var lo = get_column(c, "Lower")
+    var hi = get_column(c, "Upper")
+    var names = m.coef_names
+    for lv in ["p", "t"] do
+        var j = mx_index(names, "a[" & lv & "]")
+        var k = mx_index(lab, "k - " & lv)
+        if j == 0 or k == 0 then
+            record_fail(tag & ": no coefficient or contrast for level " & lv)
+        else
+            var sd = m.posterior_sd[j]
+            check(tag & " pd k - " & lv & " = pd of a[" & lv & "]", pd[k], m.pd[j], 1e-12, 1e-13)
+            check(tag & " lower k - " & lv & " = -upper of a[" & lv & "]", lo[k], 0.0 - m.ci_upper[j], 1e-12, 1e-12 * sd)
+            check(tag & " upper k - " & lv & " = -lower of a[" & lv & "]", hi[k], 0.0 - m.ci_lower[j], 1e-12, 1e-12 * sd)
+        end
+    end
+end
+
+# predict() at a = k with the covariates at 0: the intercept's interval.
+function mx_check_intercept(tag as String, m as Object)
+    var p = predict(m, REF0, {"scale": "link", "bare": true})
+    var sd = m.posterior_sd[1]
+    check(tag & " predict at the reference = intercept", get_column(p, "Fit")[1], m.posterior_mean[1], 1e-12, 1e-12 * sd)
+    check(tag & " predict lower = intercept lower", get_column(p, "CI lower")[1], m.ci_lower[1], 1e-12, 1e-12 * sd)
+    check(tag & " predict upper = intercept upper", get_column(p, "CI upper")[1], m.ci_upper[1], 1e-12, 1e-12 * sd)
+end
+
+start_section("BAYESIAN POST HOC: THE POSTERIOR OF THE COEFFICIENT TABLE (A7-F9)")
+
+var cases = [
+    ["linear", "y ~ a + x", "gaussian", true],
+    ["negbin", "yc ~ a + x", "negbin", true],
+    ["gaussian mixed", "y ~ a + x + (1 | speaker)", "gaussian", true],
+    ["binomial mixed", "yb ~ a + x + (1 | speaker)", "binomial", true],
+    ["poisson mixed", "yc ~ a + x + (1 | speaker)", "poisson", true],
+    ["gaussian GAM", "y ~ a + s(x, bs=cr, k=8)", "gaussian", false],
+    ["binomial GAM", "yb ~ a + s(x, bs=cr, k=8)", "binomial", false]
+]
+
+for cs in cases do
+    var tag = cs[1]
+    try
+        var m = fit(cs[2], D, cs[3], Prior())
+        mx_check_contrasts(tag, m)
+        if cs[4] then
+            mx_check_intercept(tag, m)
+        end
+        # Response scale: the inverse link of the link-scale endpoints.
+        var e = emmeans(m, "a")
+        var est = get_column(e, "Estimate")
+        var lo = get_column(e, "Lower")
+        var resp = get_column(e, "Response")
+        if cs[3] == "binomial" then
+            for k = 1 to len(est) do
+                check(tag & " response = inverse logit " & k, resp[k], 1.0 / (1.0 + exp(0.0 - est[k])), 1e-12, 0.0)
+            end
+        end
+        if not cs[4] then
+            # GAM: the mean of a level is predict() at the mean of x.
+            var nd = load(resolve_data_path("posthoc_smooth/grid_G1.csv"))
+            var p = predict(m, nd, {"scale": "link", "re_smooths": "none", "bare": true})
+            for k = 1 to len(est) do
+                check(tag & " mean = predict " & k, get_column(p, "Fit")[k], est[k], 1e-12, 1e-12)
+                check(tag & " lower = predict lower " & k, get_column(p, "CI lower")[k], lo[k], 1e-10, 1e-12)
+                check(tag & " upper = predict upper " & k, get_column(p, "CI upper")[k], get_column(e, "Upper")[k], 1e-10, 1e-12)
+            end
+        end
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+end_section()

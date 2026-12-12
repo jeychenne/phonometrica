@@ -2777,6 +2777,28 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	}
 	store_vcov(model, post_var);
 
+	// The mixture the table summarises, for the post hoc functions and
+	// predict() (audit A7-F9): the components of positive weight, over every
+	// coefficient (the basis coefficients of the smooths included), and the
+	// table's mean and covariance (model.beta, model.vcov) to which its CDF is
+	// moved and rescaled (`rescaled`).
+	{
+		PosteriorForm pf;
+		pf.kind = "mixture";
+		pf.rescaled = true;
+		pf.dim = p;
+		for (intptr_t k = 0; k < N; k++)
+		{
+			if (w[k] <= 0) continue;
+			pf.ncomp++;
+			pf.weight.push_back(w[k]);
+			for (intptr_t j = 0; j < p; j++) pf.mean.push_back(means[k][j]);
+			for (intptr_t c = 0; c < p; c++)
+				for (intptr_t r = 0; r < p; r++) pf.cov.push_back(pts[k].vcov(r, c));
+		}
+		model.posterior = std::move(pf);
+	}
+
 	// ── Marginal posterior of each hyperparameter ────────────────
 	//
 	// From the weighted sample: mean and SD of the hyperparameter itself

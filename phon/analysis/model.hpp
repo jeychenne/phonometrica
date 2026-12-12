@@ -82,6 +82,52 @@ struct RandomEffectGroup
 };
 
 
+// The posterior of the coefficients of a Bayesian fit, in the form the
+// coefficient table summarises it (audit A7-F9), so that marginal means,
+// contrasts, trends and predictions get the interval and pd of a linear
+// function l'β from the same distribution (posthoc_linear_posterior,
+// emmeans.hpp). Saved with an analysis.
+struct PosteriorForm
+{
+	// "" : not recorded (a frequentist fit, or a Bayesian analysis saved by an
+	//      earlier version: the post hoc functions then fall back to the
+	//      normal approximation N(l'β, l'Vl) and say so);
+	// "gaussian": the posterior is N(beta, vcov) (fixed-effects fits and
+	//      Laplace fits without integration over hyperparameters): the table's
+	//      interval is mean ± z SD and its pd Φ(|mean|/SD);
+	// "mixture": Σ_k w_k N(m_k, S_k), one component per point of the
+	//      integration grid of the hyperparameters; the table's interval is
+	//      equal-tailed, from the quantiles of the mixture, and its pd from the
+	//      mixture CDF at 0. Where the table's mean and variance differ from
+	//      the mixture's (the corrections of Bayesian GAMs), the CDF of the
+	//      mixture is moved and rescaled to them, as the table does.
+	String kind;
+	intptr_t ncomp = 0;          // number of components
+	intptr_t dim = 0;            // number of coefficients covered (the first `dim` of beta)
+	std::vector<double> weight;  // ncomp normalised weights
+	std::vector<double> mean;    // ncomp × dim: the mean of component k at k·dim
+	std::vector<double> cov;     // ncomp × dim × dim: the covariance of component k at k·dim², column-major
+	// Non-Gaussian mixed models: the third cumulants of each component (the
+	// skewness of its Laplace approximation, which the table's pd corrects
+	// by an Edgeworth term): per component the symmetric dim × dim × dim
+	// tensor, packed (entries a ≤ b ≤ c in lexicographic order, count
+	// dim (dim + 1)(dim + 2)/6). Empty when the components are Gaussian, or
+	// when dim is too large for it to be stored (the pd of a linear function
+	// then has no skewness correction).
+	std::vector<double> skew;
+	// The table's CDF of β_j is that of the mixture moved to the table's mean
+	// and rescaled to its SD (Bayesian GAMs, whose table corrects the mixture
+	// by importance sampling): F(x) = F_mix(m_mix + (x − m) / s), s the ratio
+	// of the SDs. False when the table's mean and covariance are the
+	// mixture's (the CDF of the mixture is then used as it is).
+	bool rescaled = false;
+
+	bool recorded() const { return !kind.empty(); }
+	bool is_mixture() const { return kind == "mixture" && ncomp > 0 && dim > 0; }
+	static intptr_t skew_size(intptr_t d) { return d * (d + 1) * (d + 2) / 6; }
+};
+
+
 // Summary of grid integration results for posterior draws (PPC, WAIC).
 // Populated at fit time by inla_grid_integrate_gaussian / inla_grid_integrate_pirls.
 // Not serialised — used only during the fitting session.
@@ -246,6 +292,12 @@ struct Model
 	Array<double> ci_upper;        // upper bound of 95% credible interval
 	Array<double> pd;              // probability of direction: max(P(β>0), P(β<0))
 
+	// The posterior of the coefficients that the coefficient table describes,
+	// for the post hoc functions and predict() (audit A7-F9): marginal means,
+	// contrasts, trends and predictions take the interval and pd of any linear
+	// function l'β from it, as the coefficient table does for each β_j.
+	PosteriorForm posterior;
+
 	// For hyperparameters (variance component SDs, dispersion, etc.)
 	Array<String> hyper_names;
 	Array<double> hyper_posterior_mean;
@@ -287,6 +339,14 @@ struct Model
 		double mean = std::numeric_limits<double>::quiet_NaN();
 	};
 	Array<VariableInfo> variable_info;
+
+	// The variables of random slopes that are not in the fixed part, with the
+	// same information (audit A7-F11): (1 + x | speaker) without a fixed x,
+	// (1 + a | speaker) without a fixed a. Conditional prediction at new data
+	// builds the random-effects row of each observation from them. Empty for
+	// models without such slopes, and for models saved before they were
+	// recorded.
+	Array<VariableInfo> random_variable_info;
 
 	// ---- Predictions and residuals ----
 	Array<double> fitted;      // fitted values (conditional on random effects if present)

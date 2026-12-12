@@ -273,6 +273,45 @@ struct EvaluationResult
 // Compute Laplace NLL components at a user-supplied parameter point.
 EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov);
 
+
+//─────────────────────────────────────────────────────────────────────
+// Conditional prediction (audit A7-F6): the prediction-error variance of
+// x'β̂ + z'û as a prediction of x'β + z'u,
+//
+//     Var(x'β̂ + z'û − x'β − z'u) = [x z] C⁻¹ [x z]',
+//
+// C the joint system of the fixed effects and of every random effect of the
+// fit, at the estimated variance parameters (see the definition in the .cpp).
+//─────────────────────────────────────────────────────────────────────
+
+// The rows to predict: for row i, the parametric row x_i (length nfixed) and,
+// for each grouping factor g of the fit, the 0-based level of the row
+// (−1 if the group does not enter the prediction: its z is then 0) and the
+// row z_ig of its random-effects design on the user's columns (q_g values).
+struct ConditionalRows
+{
+	Eigen::MatrixXd X;                          // m × nfixed
+	std::vector<std::vector<intptr_t>> level;   // per group: m levels, −1 = left out
+	std::vector<Eigen::MatrixXd> Z;             // per group: m × q_g
+};
+
+struct ConditionalVariance
+{
+	bool ok = false;
+	String error;
+	std::vector<double> pev;   // m prediction-error variances (link scale)
+	std::vector<double> df;    // m df of the t reference (+∞: standard normal; NaN: not computable)
+	String method;             // how the variance was computed, for the documentation of the result
+};
+
+// The prediction-error variances of the rows, and the df of their t
+// reference: Satterthwaite's df of the prediction-error variance for a
+// frequentist Gaussian model (as for a fixed-effect contrast, with the
+// derivatives of the prediction-error variance in the variance parameters),
+// +∞ otherwise. Needs the design of the fit (model.X and the indices and
+// Z_design of every group, which are saved with an analysis).
+ConditionalVariance conditional_prediction_variance(const Model &model, const ConditionalRows &rows);
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_MIXED_MODEL_HPP

@@ -1,0 +1,158 @@
+# =====================================================================
+# test_posthoc_smooth.phon — marginal means, contrasts and trends of
+# models with smooth terms (reference_posthoc_smooth.json, from
+# gen_reference_posthoc_smooth.R: mgcv and emmeans, both fitted by REML).
+#
+# Regression tests for audit finding A7-F7: each grid row carries the
+# basis of every smooth at the grid point (the covariates at their means,
+# a by-factor slice weighted by its level in the row, random-effect
+# smooths left out), as emmeans does on a gam; the slope of a covariate of
+# a smooth is the smooth's derivative at the grid point. The tolerances
+# are those of two REML optima, whose smoothing parameters differ by about
+# 4e-4 in log10: observed 2e-5 relative on means and contrasts, 3e-4 on
+# slopes, which differentiate the smooth (refitted by mgcv at
+# Phonometrica's smoothing parameters, the means agree to 1e-15 and the
+# slopes to 1e-12). The mean of each level is predict() at that level and
+# the covariate means with re_smooths = "none", to rounding.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_posthoc_smooth.json"))
+var D = load(resolve_data_path(REF["data"]))
+var REML = {"fit_method": "REML"}
+
+function sm_check_emm(tag as String, e as Object, r as Object, rtol as Number, atol as Number)
+    var lev = get_column(e, "Level")
+    var est = get_column(e, "Estimate")
+    var se = get_column(e, "SE")
+    var lo = get_column(e, "Lower")
+    var hi = get_column(e, "Upper")
+    var df = get_column(e, "df")
+    if len(lev) != len(r["levels"]) then
+        record_fail(tag & ": " & len(lev) & " levels, expected " & len(r["levels"]))
+        return null
+    end
+    for k = 1 to len(lev) do
+        if lev[k] == r["levels"][k] then
+            record_pass()
+        else
+            record_fail(tag & ": level " & k & " is '" & lev[k] & "', expected '" & r["levels"][k] & "'")
+        end
+        check(tag & " " & lev[k], est[k], r["estimate"][k], rtol, atol)
+        check(tag & " SE " & lev[k], se[k], r["se"][k], rtol * 10, atol)
+        check(tag & " lower " & lev[k], lo[k], r["lower"][k], rtol * 10, atol * 10)
+        check(tag & " upper " & lev[k], hi[k], r["upper"][k], rtol * 10, atol * 10)
+        if r["df"][k] < 0 then
+            if to_float(df[k]) > 1e300 then
+                record_pass()
+            else
+                record_fail(tag & " df " & lev[k] & ": " & df[k] & ", expected Inf")
+            end
+        else
+            check(tag & " df " & lev[k], df[k], r["df"][k], 1e-4, 0.0)
+        end
+    end
+end
+
+function sm_check_pairs(tag as String, c as Object, r as Object, rtol as Number, atol as Number)
+    var est = get_column(c, "Estimate")
+    var se = get_column(c, "SE")
+    var p = get_column(c, "p")
+    if len(est) != len(r["estimate"]) then
+        record_fail(tag & ": " & len(est) & " contrasts, expected " & len(r["estimate"]))
+        return null
+    end
+    for k = 1 to len(est) do
+        check(tag & " estimate " & k, est[k], r["estimate"][k], rtol, atol)
+        check(tag & " SE " & k, se[k], r["se"][k], rtol * 10, atol)
+        check_pvalue(tag & " p " & k, p[k], r["p"][k], rtol * 100)
+    end
+end
+
+# The mean of each level = predict() at (level, covariate means) with
+# re_smooths = "none": estimate, SE and interval, to rounding.
+function sm_check_identity(tag as String, m as Object, e as Object, grid as String)
+    var nd = load(resolve_data_path(grid))
+    var p = predict(m, nd, {"scale": "link", "re_smooths": "none", "bare": true})
+    var est = get_column(e, "Estimate")
+    for k = 1 to len(est) do
+        check(tag & " mean = predict " & k, get_column(p, "Fit")[k], est[k], 1e-12, 1e-12)
+        check(tag & " SE = predict SE " & k, get_column(p, "SE fit")[k], get_column(e, "SE")[k], 1e-10, 0.0)
+        check(tag & " lower = predict lower " & k, get_column(p, "CI lower")[k], get_column(e, "Lower")[k], 1e-10, 1e-12)
+        check(tag & " upper = predict upper " & k, get_column(p, "CI upper")[k], get_column(e, "Upper")[k], 1e-10, 1e-12)
+    end
+end
+
+start_section("POST HOC: MODELS WITH SMOOTH TERMS (A7-F7)")
+
+try
+    var r = REF["G1"]
+    var m = fit(r["formula"], D, REML)
+    var e = emmeans(m, "a")
+    sm_check_emm("G1 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    sm_check_pairs("G1 pairs a", pairwise(m, "a", "none"), r["pairs_a"], 1e-4, 1e-5)
+    sm_check_emm("G1 trend x", emtrends(m, "a", "x"), r["trend_x"], 1e-3, 1e-4)
+    sm_check_identity("G1", m, e, r["newdata"])
+catch e
+    record_fail("G1: " & e.message)
+end
+
+try
+    var r = REF["G2"]
+    var m = fit(r["formula"], D, REML)
+    var e = emmeans(m, "a")
+    sm_check_emm("G2 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    sm_check_pairs("G2 pairs a", pairwise(m, "a", "holm"), r["pairs_a"], 1e-4, 1e-5)
+    sm_check_emm("G2 trend x", emtrends(m, "a", "x"), r["trend_x"], 1e-3, 1e-4)
+    sm_check_pairs("G2 pairs of trends", pairwise_trends(m, "a", "x", "none"), r["pairs_trend"], 1e-3, 1e-4)
+    sm_check_identity("G2", m, e, r["newdata"])
+catch e
+    record_fail("G2: " & e.message)
+end
+
+try
+    var r = REF["G3"]
+    var m = fit(r["formula"], D, REML)
+    var e = emmeans(m, "a")
+    sm_check_emm("G3 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    sm_check_identity("G3", m, e, r["newdata"])
+catch e
+    record_fail("G3: " & e.message)
+end
+
+try
+    var r = REF["G4"]
+    var m = fit(r["formula"], D, "binomial", REML)
+    var e = emmeans(m, "a")
+    sm_check_emm("G4 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    sm_check_pairs("G4 pairs a", pairwise(m, "a", "none"), r["pairs_a"], 1e-4, 1e-5)
+    sm_check_identity("G4", m, e, r["newdata"])
+catch e
+    record_fail("G4: " & e.message)
+end
+
+try
+    var r = REF["G5"]
+    var m = fit(r["formula"], D, REML)
+    var e = emmeans(m, "a")
+    sm_check_emm("G5 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    sm_check_pairs("G5 pairs a", pairwise(m, "a", "none"), r["pairs_a"], 1e-4, 1e-5)
+    sm_check_emm("G5 trend x", emtrends(m, "a", "x"), r["trend_x"], 1e-3, 1e-4)
+    sm_check_emm("G5 trend z", emtrends(m, "a", "z"), r["trend_z"], 1e-4, 1e-5)
+    sm_check_identity("G5", m, e, r["newdata"])
+catch e
+    record_fail("G5: " & e.message)
+end
+
+try
+    var r = REF["G6"]
+    var m = fit(r["formula"], D, REML)
+    sm_check_emm("G6 emm b", emmeans(m, "b"), r["emm_b"], 1e-4, 1e-5)
+    sm_check_pairs("G6 pairs b", pairwise(m, "b", "none"), r["pairs_b"], 1e-4, 1e-5)
+    sm_check_emm("G6 emm a", emmeans(m, "a"), r["emm_a"], 1e-4, 1e-5)
+catch e
+    record_fail("G6: " & e.message)
+end
+
+end_section()

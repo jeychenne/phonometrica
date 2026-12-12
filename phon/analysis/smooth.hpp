@@ -44,6 +44,7 @@
 #ifndef PHONOMETRICA_SMOOTH_HPP
 #define PHONOMETRICA_SMOOTH_HPP
 
+#include <limits>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
@@ -117,6 +118,13 @@ struct SmoothBasis
 	// constrained (Z_absorb empty, k_eff = Π (k_i − 1)). Empty for
 	// one-dimensional bases.
 	std::vector<SmoothBasis> margins;
+
+	// Mean of the covariate over the rows used in the fit ("cr" bases, and
+	// each margin of a tensor product): the value at which marginal means,
+	// contrasts and trends evaluate the smooth (audit A7-F7), as emmeans does
+	// on a gam. NaN when unknown (other bases, or a model saved before it
+	// was recorded).
+	double mean = std::numeric_limits<double>::quiet_NaN();
 
 	bool is_tensor() const { return type == "te" || type == "ti"; }
 

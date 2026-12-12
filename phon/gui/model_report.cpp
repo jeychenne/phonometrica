@@ -1354,6 +1354,11 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 			blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("The fit carries a warning"),
 			                                               qs(m.fit_warning.empty() ? w : m.fit_warning)));
 	}
+	// A Bayesian fit whose posterior was not saved (an earlier version): the
+	// intervals approximate (audit A7-F9).
+	if (bayes && !groups.front().emm.posterior_note.empty())
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Normal approximation"),
+		                                               qs(groups.front().emm.posterior_note)));
 
 	// ── Headline tiles ──
 	{
@@ -1533,17 +1538,34 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 			return boost::math::quantile(boost::math::normal(), 1 - alpha / 2);
 		};
 
+		// The interval of row i: for a Bayesian fit, the credible interval the
+		// engine took from the posterior of the coefficient table (audit
+		// A7-F9), as the scripts print it.
+		auto bounds_of = [&](const stats::ContrastResult &c, intptr_t i, double &lo, double &hi) -> bool {
+			const double e = c.estimate[i], se = c.se[i];
+			if (c.is_bayesian && i < c.lower.size() && i < c.upper.size())
+			{
+				lo = c.lower[i];
+				hi = c.upper[i];
+				return std::isfinite(e) && std::isfinite(lo) && std::isfinite(hi);
+			}
+			const double crit = crit_of(c, i);
+			if (!std::isfinite(e) || !std::isfinite(se) || !std::isfinite(crit)) return false;
+			lo = e - crit * se;
+			hi = e + crit * se;
+			return true;
+		};
+
 		double maxabs = 0, lo_all = 0, hi_all = 0;
 		for (auto &g : groups)
 		{
 			for (intptr_t i = 0; i < g.contrasts.estimate.size(); i++)
 			{
-				double e = g.contrasts.estimate[i], se = g.contrasts.se[i];
-				const double crit = crit_of(g.contrasts, i);
-				if (!std::isfinite(e) || !std::isfinite(se) || !std::isfinite(crit)) continue;
-				maxabs = std::max(maxabs, std::abs(e));
-				lo_all = std::min(lo_all, e - crit * se);
-				hi_all = std::max(hi_all, e + crit * se);
+				double lo, hi;
+				if (!bounds_of(g.contrasts, i, lo, hi)) continue;
+				maxabs = std::max(maxabs, std::abs(g.contrasts.estimate[i]));
+				lo_all = std::min(lo_all, lo);
+				hi_all = std::max(hi_all, hi);
 			}
 		}
 		const int dec = decimalsFor(maxabs);
@@ -1584,13 +1606,13 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 				est.tip = QString::number(c.estimate[i], 'g', 10);
 				row.push_back(est);
 				TableBlock::Cell forest;
-				const double crit = crit_of(c, i);
-				if (std::isfinite(c.estimate[i]) && std::isfinite(c.se[i]) && std::isfinite(crit))
+				double lo_i, hi_i;
+				if (bounds_of(c, i, lo_i, hi_i))
 				{
 					forest.has_mark = true;
 					forest.estimate = c.estimate[i];
-					forest.lower = c.estimate[i] - crit * c.se[i];
-					forest.upper = c.estimate[i] + crit * c.se[i];
+					forest.lower = lo_i;
+					forest.upper = hi_i;
 					forest.filled = sig;
 				}
 				row.push_back(forest);

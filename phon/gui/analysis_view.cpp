@@ -9137,6 +9137,20 @@ void AnalysisView::populatePostHocFactors()
 			m_posthoc_trend_combo->addItem(qname);
 		}
 	}
+	// The covariates of smooth terms (not in variable_info): their slopes are
+	// the derivatives of the smooths at the grid point (audit A7-F7).
+	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+	{
+		auto key = stats::smooth_term_key(m.smooth_terms[i]);
+		if (key.random_effect) continue;
+		auto cov = key.covariates();
+		for (intptr_t c = 0; c < cov.size(); c++)
+		{
+			auto qname = QString::fromUtf8(cov[c].data(), (int) cov[c].size());
+			if (!qname.isEmpty() && m_posthoc_trend_combo->findText(qname) < 0)
+				m_posthoc_trend_combo->addItem(qname);
+		}
+	}
 
 	m_posthoc_factor_combo->blockSignals(false);
 	m_posthoc_by_combo->blockSignals(false);

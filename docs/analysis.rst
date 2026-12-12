@@ -398,7 +398,8 @@ significance test of ``mgcv``'s ``summary.gam``: Wood's (2013a) test for splines
 the other families.
 
 Smooths work with the rest of the engine: Bayesian priors, posterior predictive checks,
-WAIC/LOO comparison, EMMs at fixed x-values and prediction at new x-values. They cannot yet
+WAIC/LOO comparison, estimated marginal means, their contrasts and slopes (the smooths evaluated at the means of
+their covariates, see `Estimated marginal means`_) and prediction at new x-values. They cannot yet
 be combined with ``(1|group)`` random effects in the same formula (see the note above on
 ``bs=re``).
 
@@ -767,6 +768,19 @@ factors in the model are balanced (equal weight across their levels), numeric co
 are held at their means over the rows used in the fit, and the offset, if the model has one, is held at its mean
 (as emmeans does; the caption gives its value). This ensures that the estimated means are not biased by
 unequal sample sizes or covariate imbalances.
+
+In a model with smooth terms the smooths are evaluated at the same point, as emmeans does on a ``gam``: the
+covariate of ``s(x)`` at its mean (both covariates of ``te(x, z)`` or ``ti(x, z)`` at their means), a smooth
+``s(x, by = f)`` with the curve of the level of *f* of the mean (averaged with equal weights over the levels of *f*
+when the means average over *f*), and the random-effect smooths ``s(g, bs = "re")`` left out (a typical speaker, as
+``predict()`` with ``re_smooths = "none"``). The mean of a level is then exactly ``predict()`` at that level and the
+covariate means, and the contrasts of ``y ~ a + s(x, by = a)`` are the differences between the curves of the levels
+at the mean of *x*. The slope of a covariate of a smooth (**slopes of**) is the derivative of the smooth at the mean
+of the covariate. Against mgcv and emmeans fitted by REML, the means agree to about 2e-5 relative and the slopes to
+3e-4, the difference between the smoothing parameters of the two programs; at the same smoothing parameters they
+agree to rounding. (emmeans' ``emtrends()`` uses a forward difference whose error is of the order of its step: call
+it with a small ``delta.var`` to compare.) The degrees of freedom are those of the coefficients, :math:`n -` EDF, for
+a Gaussian model.
 
 Some conventions differ from those of emmeans, and matter when comparing results:
 
@@ -1257,8 +1271,38 @@ computes the predicted value as ``X·β + Z·u``, where ``Z·u`` is the speaker'
 from the fitted BLUPs (Best Linear Unbiased Predictors — the model's estimate of how this
 particular speaker deviates from the population mean). This is the same calculation that
 ``lme4``'s ``predict.merMod`` and ``glmmTMB``'s ``predict(re.form = NULL)`` perform by
-default. The uncertainty interval treats the BLUPs as fixed and reflects only fixed-effect
-uncertainty, matching those packages' default behaviour.
+default.
+
+*What is predicted.* The curve of a speaker estimates that speaker's mean: :math:`x'\beta + z'u` with the speaker's
+own random effects. When the model has other grouping factors that the curve does not use (items, say, when the
+curve is per speaker), their effects are set to 0: the curve is the mean of that speaker for a *typical* item, one
+whose effect is 0, not the average over items drawn at random (whose variance would then widen the interval).
+
+*The interval.* The uncertainty of a speaker's curve is that of its error as an estimate of the speaker's mean,
+:math:`x'(\hat\beta - \beta) + z'(\hat u - u)`, whose variance is :math:`[x\ z]\, C^{-1} [x\ z]'`, with
+:math:`C` the matrix of Henderson's mixed-model equations of the whole fit (fixed effects and every random effect)
+at the estimated variance parameters. It combines the uncertainty of the fixed effects with that of the speaker's
+own random effect: a speaker with many observations has a narrow interval (the speaker's data determine the
+speaker's mean), a speaker with few has a wide one (the between-speaker variance then dominates). For a model with
+one grouping factor this is the standard error of ``lme4``'s ``predict(se.fit = TRUE)``. For a Gaussian model the
+interval uses Student's *t* with Satterthwaite's degrees of freedom of that variance (the uncertainty of the variance
+parameters enters through them, as for a contrast of fixed effects); for the other families, the standard normal,
+with :math:`C` the Hessian of the penalised log-likelihood in the fixed and random effects at the fit (the matrix
+whose inverse glmmTMB uses for its random effects), and the covariance of the fixed effects of the coefficient table.
+
+What the interval does not include: the uncertainty of the variance parameters is not carried into the speaker's
+random effect itself (as in ``lme4``, unlike ``glmmTMB``'s ``predict(se.fit = TRUE)``, which adds it: on the
+binomial, Poisson, negative binomial and beta random-intercept models checked, glmmTMB's standard errors of
+conditional predictions were up to 5 % larger). The interval is
+therefore somewhat too narrow when the grouping factor has few levels or few observations per level. In simulations
+of a speaker's true mean (95 % intervals, REML), the interval covered it in 94.0 % of 2,000 replicates with 40
+speakers of 2 observations each, 94.3 % with 10 speakers of 30, 95.1 % (95.1 % with the item left out) with 20
+speakers crossed with 15 items; the normal quantile gave 93.0 %, 94.3 % and 94.9 %. When a speaker's variance is
+estimated close to zero from very few observations per speaker, Satterthwaite's degrees of freedom can be very small
+and the interval very wide (in 0.2 % of the replicates with 2 observations per speaker the degrees of freedom were
+below 2), which reflects how poorly such a variance is known. For a Bayesian model the interval is the normal
+approximation, the posterior mean plus or minus a normal quantile times the square root of that variance at the
+posterior estimates.
 
 For a model with a **random intercept only** (e.g. ``f1 ~ vowel + (1|speaker)``), the
 per-speaker curves are vertically translated copies of each other — they have the same
@@ -2736,9 +2780,19 @@ pairwise contrasts using posterior-based inference:
 - **CrI** (credible intervals) replace confidence intervals in the marginal means.
 - **pd** (probability of direction) replaces adjusted *p*-values in the contrasts; a contrast counts as credible
   when its pd is at least 97.5%.
-  For each pairwise contrast,
-  :math:`\mathrm{pd} = \Phi\!\bigl(|\hat{\delta}/\mathrm{SE}|\bigr)`, where :math:`\hat{\delta}`
-  is the posterior mean of the contrast and SE is its posterior standard deviation.
+- Intervals and pd come from the same posterior as the coefficient table: each mean, contrast or slope is a linear
+  function :math:`l'\beta` of the coefficients, and its posterior is that of the coefficient table applied to it.
+  For a model whose posterior is a mixture over its hyperparameters (mixed models, models with smooth terms), that
+  is the mixture :math:`\sum_k w_k\, \mathcal{N}(l'm_k, l'S_k l)`: the credible interval is equal-tailed, from the
+  quantiles of the mixture, and pd is the posterior probability that :math:`l'\beta` has the sign of its estimate,
+  from the CDF of the mixture at 0 (with the same skewness correction as the coefficient table for non-Gaussian
+  mixed models with at most 30 fixed effects, and the same correction of the mixture as the coefficient table for
+  models with smooth terms). For
+  a fixed-effects model the posterior is Gaussian: the interval is the posterior mean plus or minus a normal
+  quantile times the posterior SD, and :math:`\mathrm{pd} = \Phi\!\bigl(|\hat{\delta}/\mathrm{SD}|\bigr)`.
+  The contrast of a level with the reference level therefore has exactly the credible interval and pd of that
+  level's coefficient. The posterior is saved with the analysis; a model saved by an earlier version, without it,
+  falls back to the normal approximation, and the tab says so.
 - **No multiplicity adjustment** is applied, because pd is not a *p*-value and the
   family-wise error rate framework does not apply in the Bayesian context. The Adjustment
   dropdown is grayed out.

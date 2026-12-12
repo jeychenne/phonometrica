@@ -64,6 +64,11 @@ import test_response_support
 # (audit A7-F2, F3).
 import test_posthoc
 
+# The interval and pd of marginal means, contrasts and predictions from the
+# posterior the coefficient table summarises, for every Bayesian engine
+# (audit A7-F9).
+import test_posthoc_mixture
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla

@@ -1,0 +1,150 @@
+# =====================================================================
+# test_conditional_predict.phon — conditional prediction of mixed models
+# (reference_conditional_predict.json, from
+# gen_reference_conditional_predict.R).
+#
+# Regression tests for audit findings A7-F6 and A7-F11:
+#   * F6: the SE of a conditional prediction (re_form = "all" or a group)
+#     is the square root of its prediction-error variance from Henderson's
+#     equations (random intercept, random slope, crossed speakers and
+#     items, a single group of a crossed model), its interval t on
+#     Satterthwaite's df of that variance; logistic random intercept
+#     against the same computation at glmmTMB's estimates (m'Vm +
+#     z'H_uu^-1 z); population-level predictions keep sqrt(x'Vx); a
+#     speaker not seen at fit time gives NaN.
+#   * F11: the random-effects row of new data built from the random terms
+#     (nested group, random slopes without a fixed counterpart, numeric
+#     and factor, a model without a fixed intercept, a slope without a
+#     random intercept), against lme4's conditional predictions; and at
+#     the rows of the fit, predict(m, data, re_form = "all") is the
+#     fitted values.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_conditional_predict.json"))
+var D = load(resolve_data_path(REF["data"]))
+var ND = load(resolve_data_path(REF["newdata"]))
+var REML = {"fit_method": "REML"}
+
+function not_a_number(x)
+    return x != x
+end
+
+# Rows 1-6 of the new data are known speakers; row 7 is a speaker not seen
+# at fit time (NaN for any re_form but "none").
+function check_cond(tag as String, p as Object, r as Object, rtol_fit as Number, rtol_se as Number)
+    var fit = get_column(p, "Fit")
+    var se = get_column(p, "SE fit")
+    var lo = get_column(p, "CI lower")
+    var hi = get_column(p, "CI upper")
+    for k = 1 to 6 do
+        check(tag & " fit " & k, fit[k], r["fit"][k], rtol_fit, rtol_fit * 0.1)
+        check(tag & " SE " & k, se[k], r["se"][k], rtol_se, 0.0)
+        if contains(r, "lower") then
+            check(tag & " lower " & k, lo[k], r["lower"][k], rtol_se, 1e-6)
+            check(tag & " upper " & k, hi[k], r["upper"][k], rtol_se, 1e-6)
+        end
+    end
+    if not_a_number(fit[7]) and not_a_number(se[7]) then
+        record_pass()
+    else
+        record_fail(tag & ": the unseen speaker gives " & fit[7] & ", SE " & se[7] & ", expected NaN")
+    end
+end
+
+start_section("CONDITIONAL PREDICTION: STANDARD ERROR (A7-F6)")
+
+try
+    var r = REF["ri"]
+    var m = fit(r["formula"], D, REML)
+    check_cond("ri all", predict(m, ND, {"re_form": "all", "bare": true}), r["all"], 1e-6, 1e-5)
+    check_cond("ri speaker", predict(m, ND, {"re_form": "speaker", "bare": true}), r["all"], 1e-6, 1e-5)
+    # Population level: the SE of x'b, as before.
+    var pn = predict(m, ND, {"bare": true})
+    for k = 1 to 6 do
+        check("ri none SE " & k, get_column(pn, "SE fit")[k], r["none_se"][k], 1e-5, 0.0)
+    end
+catch e
+    record_fail("ri: " & e.message)
+end
+
+try
+    var r = REF["rs"]
+    var m = fit(r["formula"], D, REML)
+    check_cond("rs all", predict(m, ND, {"re_form": "all", "bare": true}), r["all"], 1e-5, 1e-4)
+catch e
+    record_fail("rs: " & e.message)
+end
+
+try
+    var r = REF["crossed"]
+    var m = fit(r["formula"], D, REML)
+    check_cond("crossed all", predict(m, ND, {"re_form": "all", "bare": true}), r["all"], 1e-5, 1e-4)
+    check_cond("crossed speaker", predict(m, ND, {"re_form": "speaker", "bare": true}), r["speaker"], 1e-5, 1e-4)
+    var pi = predict(m, ND, {"re_form": "item", "bare": true})
+    for k = 1 to 6 do
+        check("crossed item fit " & k, get_column(pi, "Fit")[k], r["item"]["fit"][k], 1e-5, 1e-9)
+        check("crossed item SE " & k, get_column(pi, "SE fit")[k], r["item"]["se"][k], 1e-4, 0.0)
+    end
+    # At the rows of the fit: the fitted values.
+    var pt = predict(m, D, {"re_form": "all", "bare": true})
+    var fitted = m.fitted
+    var worst = 0.0
+    for k = 1 to len(fitted) do
+        worst = max(worst, abs(get_column(pt, "Fit")[k] - fitted[k]))
+    end
+    check("crossed predict(m, data, all) = fitted", worst, 0.0, 0.0, 1e-9)
+catch e
+    record_fail("crossed: " & e.message)
+end
+
+# Logistic random intercept: the same computation at glmmTMB's estimates
+# (the variance of the random effect taken as known). glmmTMB's own
+# se.fit is larger by the uncertainty of that variance (not tested).
+try
+    var r = REF["bin"]
+    var m = fit(r["formula"], D, "binomial")
+    check("bin loglik", m.loglik, r["loglik"], 1e-7, 0.0)
+    var p = predict(m, ND, {"re_form": "all", "scale": "link", "bare": true})
+    check_cond("bin all", p, r, 1e-3, 2e-4)
+catch e
+    record_fail("bin: " & e.message)
+end
+
+start_section("CONDITIONAL PREDICTION: RANDOM-EFFECTS ROWS OF NEW DATA (A7-F11)")
+
+var F11 = REF["f11"]
+for nm in ["nested", "slope_nofix", "factor_slope_nofix", "no_intercept", "slope_only"] do
+    try
+        var r = F11[nm]
+        var m = fit(r["formula"], D, REML)
+        check(nm & " loglik", m.loglik, r["loglik"], 1e-8, 0.0)
+        var p = predict(m, ND, {"re_form": "all", "bare": true})
+        check_cond(nm, p, r, 1e-5, 2e-4)
+        var pt = predict(m, D, {"re_form": "all", "bare": true})
+        var worst = 0.0
+        for k = 1 to len(m.fitted) do
+            worst = max(worst, abs(get_column(pt, "Fit")[k] - m.fitted[k]))
+        end
+        check(nm & " predict(m, data, all) = fitted", worst, 0.0, 0.0, 1e-9)
+    catch e
+        record_fail(nm & ": " & e.message)
+    end
+end
+
+# A missing column of a nested group is named in the error.
+try
+    var m = fit(F11["nested"]["formula"], D, REML)
+    var nd2 = load(resolve_data_path("conditional_predict/new_nosess.csv"))
+    predict(m, nd2, {"re_form": "all"})
+    record_fail("nested without sess: no error")
+catch e
+    if contains(e.message, "sess") then
+        record_pass()
+    else
+        record_fail("nested without sess: " & e.message)
+    end
+end
+
+end_section()

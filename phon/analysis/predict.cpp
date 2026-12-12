@@ -32,6 +32,8 @@
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/family.hpp>
 #include <phon/analysis/smooth.hpp>
+#include <phon/analysis/mixed_model.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/error.hpp>
 
@@ -48,17 +50,20 @@ namespace {
 //
 // Bayesian models are supported via the same arithmetic as Frequentist:
 // model.beta and model.vcov hold the posterior mean and posterior
-// covariance (set by bayesian_adjust / mixture summaries / etc.), so
-// `η = X·β` and `SE² = x'·V·x` already produce the posterior mean of η
-// and its posterior SD under the Gaussian/Laplace approximation. The
-// resulting "CI" interval is a 95% credible interval (or whatever
-// ci_level requests). This matches what INLA / brms posterior_interval
-// return under the same Gaussian marginal-posterior assumption.
+// covariance, so `η = X·β` and `SE² = x'·V·x` are the posterior mean of η
+// and its posterior SD. The interval is the credible interval of x'β from
+// the posterior the coefficient table summarises (posthoc_linear_posterior:
+// the quantiles of the mixture over the hyperparameters for mixed models
+// and GAMs, audit A7-F9); conditional predictions, and models saved
+// without their posterior, use the normal approximation.
 //
 // Mixed-effects models are supported with re_form set to:
 //   - "none"        : population-level prediction (u = 0). Default.
 //   - "all"         : sum BLUPs across all random-effects groups present.
-//   - "<group>"     : use BLUPs for the named group only; others stay at u=0.
+//   - "<group>"     : use BLUPs for the named group only; others stay at u=0
+//                     (a typical level of the others).
+// The SE of a conditional prediction is the square root of its
+// prediction-error variance (conditional_se, audit A7-F6).
 // The set of valid group-name values depends on the model and is therefore
 // validated inside predict_at_training / predict_at, not here.
 static String validate_scope(const Model &model, const PredictOptions &opts)
@@ -138,25 +143,6 @@ static const Model::VariableInfo *find_variable_info(const Model &model, const S
 		}
 	}
 	return nullptr;
-}
-
-
-// Build a coefficient-name → coefficient-index (0-based) lookup over the
-// parametric block of the design matrix. Smooth columns are excluded —
-// their placement is found via SmoothResult::col_start instead. Used only to
-// find the fixed column of each random term of a conditional prediction
-// (resolve_re_groups), by equality of names built the same way on both
-// sides; no name is split or parsed.
-static std::map<std::string, intptr_t>
-build_coef_index(const Model &model, intptr_t parametric_end)
-{
-	std::map<std::string, intptr_t> idx;
-	for (intptr_t j = 0; j < parametric_end; j++)
-	{
-		auto &n = model.coef_names[j];
-		idx[std::string(n.data(), n.size())] = j;
-	}
-	return idx;
 }
 
 
@@ -484,11 +470,18 @@ static double prediction_df(const Model &model, const double *x)
 // ci_lower/ci_upper with the t quantile on that df (the standard normal for
 // df = +∞). Endpoints transform via the (monotone) inverse link if
 // scale="response".
+//
+// Bayesian fits (audit A7-F9): `bounds` holds, for each row, the link-scale
+// interval taken from the posterior of the coefficient table
+// (posthoc_linear_posterior); a row whose bounds are NaN (a conditional
+// prediction, which has no stored posterior form) gets the normal
+// approximation fit ± z SE.
 static void assemble_ci(const Model &model, const PredictOptions &opts,
                         const std::vector<double> &eta,
                         const std::vector<double> &se,
                         const std::vector<double> &df,
-                        PredictResult &out)
+                        PredictResult &out,
+                        const std::vector<std::pair<double, double>> *bounds = nullptr)
 {
 	intptr_t n = (intptr_t) eta.size();
 	out.fit = Array<double>(n, 0.0);
@@ -530,6 +523,11 @@ static void assemble_ci(const Model &model, const PredictOptions &opts,
 		const double q = (size_t) i < df.size() ? quantile(df[(size_t) i]) : z;
 		double lo_link = eta_i - q * se_i;
 		double hi_link = eta_i + q * se_i;
+		if (bounds && (size_t) i < bounds->size() && !std::isnan((*bounds)[(size_t) i].first))
+		{
+			lo_link = (*bounds)[(size_t) i].first;
+			hi_link = (*bounds)[(size_t) i].second;
+		}
 
 		if (resp)
 		{
@@ -570,26 +568,30 @@ vcov_view(const Model &model, intptr_t p)
 
 // ─── Random-effects (conditional prediction) ─────────────────────────
 //
-// One spec per resolved random-effects group. The Z·u contribution for a
-// row in `newdata` is: sum_t  x_row[term_x_col[t]] * conditional_modes[L*nterms + t]
-// where L is the row's level index in this group's level_names. For the
-// "Intercept" random term, the matching x_row entry is always 1.0 (column
-// 0), so the formula above handles intercepts uniformly with slopes.
+// One spec per grouping factor that enters the prediction. The Z·u term of
+// a row is z'u_L, z the row of the group's random-effects design and L the
+// row's level: at the rows of the fit, the stored design and level indices;
+// for new data, z is built from the random term of the formula
+// (DesignLayout(model, g), audit A7-F11: a slope with no fixed counterpart,
+// a model without a fixed intercept, a factor slope) and L from the cells of
+// the grouping column, or of its columns joined by ':' for a nested group
+// g1:g2 (as the fit builds it).
 struct REGroupSpec
 {
-	intptr_t group_idx = 0;          // 0-based index into model.random_effects
-	intptr_t newdata_col = -1;       // 0-based column index of the grouping factor in newdata (-1 if N/A)
-	std::map<String, intptr_t> level_idx;   // level name → 0-based row in conditional_modes
-	std::vector<intptr_t> term_x_col;       // 0-based X column for each random term
+	intptr_t group_idx = 0;                  // 0-based index into model.random_effects
+	std::vector<intptr_t> group_cols;        // newdata columns of the grouping factor (several for g1:g2)
+	std::map<String, intptr_t> level_idx;    // level name → 0-based row in conditional_modes
+	std::shared_ptr<DesignLayout> layout;    // new data: the group's random-effects design
+	std::vector<intptr_t> var_col;           // new data: newdata column of each variable of the layout
 	intptr_t nterms = 0;
 };
 
 
 // Parse opts.re_form against model.random_effects. On success, fills `specs`
 // (empty for "none" / no random effects) and returns true. On failure sets
-// `error_message` and returns false. `col_idx` may be empty when called from
-// predict_at_training (where the lookup is by saved per-row index instead
-// of a newdata column).
+// `error_message` and returns false. `col_idx` is null when called from
+// predict_at_training (where the stored design is used instead of a newdata
+// column).
 //
 // We accept three values for opts.re_form:
 //   "none"  → empty specs (population-level)
@@ -612,19 +614,15 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 			wanted.push_back(g);
 		}
 	} else {
-		intptr_t found = -1;
 		for (intptr_t g = 0; g < model.random_effects.size(); g++) {
-			if (model.random_effects[g].group_name == opts.re_form) {
-				found = g; break;
-			}
+			if (model.random_effects[g].group_name == opts.re_form) wanted.push_back(g);
 		}
-		if (found < 0) {
+		if (wanted.empty()) {
 			std::string valid = "\"none\", \"all\"";
 			for (intptr_t g = 0; g < model.random_effects.size(); g++) {
-				valid += ", \"";
-				valid += std::string(model.random_effects[g].group_name.data(),
-				                     (size_t) model.random_effects[g].group_name.size());
-				valid += "\"";
+				std::string v = "\"" + std::string(model.random_effects[g].group_name.data(),
+				                                    (size_t) model.random_effects[g].group_name.size()) + "\"";
+				if (valid.find(v) == std::string::npos) valid += ", " + v;
 			}
 			error_message = String::format(
 				"re_form must be one of %s. Got \"%s\".",
@@ -632,12 +630,27 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 				std::string(opts.re_form.data(), (size_t) opts.re_form.size()).c_str());
 			return false;
 		}
-		wanted.push_back(found);
 	}
 
-	// Build the parametric coef-name → X column index map.
-	intptr_t parametric_end = parametric_end_of(model);
-	auto coef_idx = build_coef_index(model, parametric_end);
+	Formula formula;
+	if (col_idx)
+	{
+		try
+		{
+			formula = Formula::parse(model.formula);
+		}
+		catch (std::exception &e)
+		{
+			error_message = String::format("could not parse the model's formula: %s", e.what());
+			return false;
+		}
+		if (formula.random.size() != model.random_effects.size())
+		{
+			error_message = String("the random-effects terms of the formula do not match those of the fit: refit the "
+			                       "model.");
+			return false;
+		}
+	}
 
 	for (intptr_t g : wanted)
 	{
@@ -646,55 +659,13 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 		spec.group_idx = g;
 		spec.nterms = re.nterms;
 
-		// Locate grouping-column in newdata when we have a column map.
-		if (col_idx) {
-			auto it = col_idx->find(re.group_name);
-			if (it == col_idx->end()) {
-				error_message = String::format(
-					"newdata is missing the random-effects grouping column '%s'.",
-					std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str());
-				return false;
-			}
-			spec.newdata_col = it->second;
-		}
-
-		// level name → 0-based row
-		for (intptr_t l = 0; l < re.level_names.size(); l++) {
-			spec.level_idx[re.level_names[l]] = l;
-		}
-
-		// Each random term must match a fixed-effect coefficient name (the
-		// random side reuses the fixed-side expand_variable / build_interaction
-		// machinery, so the name strings agree exactly when the random term
-		// has a fixed-effect counterpart).
-		spec.term_x_col.reserve((size_t) re.term_names.size());
-		for (intptr_t t = 0; t < re.term_names.size(); t++) {
-			std::string tname(re.term_names[t].data(), (size_t) re.term_names[t].size());
-			auto it_c = coef_idx.find(tname);
-			if (it_c == coef_idx.end()) {
-				error_message = String::format(
-					"random-effects term '%s' (in group '%s') has no matching "
-					"fixed-effect coefficient. Conditional prediction currently "
-					"requires every random term to correspond to a fixed-effect "
-					"column. This will be relaxed in a future release.",
-					tname.c_str(),
-					std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str());
-				return false;
-			}
-			spec.term_x_col.push_back(it_c->second);
-		}
-
 		// Refuse cleanly if BLUPs are not populated on this group, or if
-		// nlevels / nterms are inconsistent with the BLUP block size. The
-		// load path derives nterms / nlevels from term_names / level_names
-		// when the file lacks those integer fields, so this check should
-		// only fire on a genuinely broken model — not on an older save
-		// file that's just missing the redundant <Nterms>/<Nlevels> tags.
+		// nlevels / nterms are inconsistent with the BLUP block size.
 		if (re.nterms <= 0 || re.nlevels <= 0
 		    || re.conditional_modes.size() != re.nlevels * re.nterms)
 		{
 			error_message = String::format(
-				"random-effects group '%s' has no usable BLUPs "
+				"random-effects group '%s' has no usable conditional modes "
 				"(conditional_modes.size = %d, nlevels = %d, nterms = %d; "
 				"expected %d). The model may not have been fully fitted, "
 				"or the saved file is corrupt. Refit the model.",
@@ -706,9 +677,140 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 			return false;
 		}
 
+		// level name → 0-based row
+		for (intptr_t l = 0; l < re.level_names.size(); l++) {
+			spec.level_idx[re.level_names[l]] = l;
+		}
+
+		if (col_idx)
+		{
+			// The column(s) of the grouping factor: g1:g2 (a nested factor, or
+			// the interaction of two) is made of its components, as the fit
+			// makes it (fitting.cpp, build_grouping).
+			auto &rt = formula.random[g];
+			std::vector<String> comps;
+			if (rt.is_synthetic_group)
+			{
+				intptr_t start = 0, n = rt.group.size();
+				const char *gd = rt.group.data();
+				for (intptr_t i = 0; i <= n; i++)
+				{
+					if (i == n || gd[i] == ':')
+					{
+						comps.emplace_back(gd + start, i - start);
+						start = i + 1;
+					}
+				}
+			}
+			else
+			{
+				comps.push_back(rt.group);
+			}
+			for (auto &c : comps)
+			{
+				auto it = col_idx->find(c);
+				if (it == col_idx->end()) {
+					if (comps.size() > 1)
+						error_message = String::format(
+							"newdata is missing the column '%s' of the grouping factor '%s'.",
+							std::string(c.data(), (size_t) c.size()).c_str(),
+							std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str());
+					else
+						error_message = String::format(
+							"newdata is missing the random-effects grouping column '%s'.",
+							std::string(c.data(), (size_t) c.size()).c_str());
+					return false;
+				}
+				spec.group_cols.push_back(it->second);
+			}
+
+			// The random-effects design of the group, and the newdata column
+			// of each of its variables.
+			try
+			{
+				spec.layout = std::make_shared<DesignLayout>(model, g);
+			}
+			catch (std::exception &e)
+			{
+				error_message = String(e.what());
+				return false;
+			}
+			for (intptr_t v = 0; v < spec.layout->nvars(); v++)
+			{
+				auto &name = spec.layout->info(v).name;
+				auto it = col_idx->find(name);
+				if (it == col_idx->end()) {
+					error_message = String::format(
+						"newdata is missing the column '%s' of the random-effects term of '%s'.",
+						std::string(name.data(), (size_t) name.size()).c_str(),
+						std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str());
+					return false;
+				}
+				spec.var_col.push_back(it->second);
+			}
+		}
+
 		specs.push_back(std::move(spec));
 	}
 
+	return true;
+}
+
+
+// The level and random-effects row of one row of new data for one group:
+// false if a cell is missing, or the level was not seen at fit time (the
+// row is then NaN).
+static bool re_row(const DataTable &newdata, intptr_t row, const REGroupSpec &spec, intptr_t &level,
+                   std::vector<DesignLayout::Value> &values, std::vector<double> &z)
+{
+	String key;
+	for (size_t k = 0; k < spec.group_cols.size(); k++)
+	{
+		String cell = newdata.get_cell(row, spec.group_cols[k]);
+		if (cell.empty()) return false;
+		if (k > 0) key.append(":");
+		key.append(cell);
+	}
+	auto it = spec.level_idx.find(key);
+	if (it == spec.level_idx.end()) return false;
+	level = it->second;
+	values.resize((size_t) spec.layout->nvars());
+	String row_error;
+	for (intptr_t v = 0; v < spec.layout->nvars(); v++)
+	{
+		if (!read_row_value(newdata, row, spec.var_col[(size_t) v], spec.layout->info(v), values[(size_t) v],
+		                    row_error))
+			return false;
+	}
+	z.assign((size_t) spec.nterms, 0.0);
+	spec.layout->row(values, z.data());
+	return true;
+}
+
+
+// The SE and df of the conditional predictions of the rows `idx` (audit
+// A7-F6): the square root of the prediction-error variance and the df of its
+// reference (see conditional_prediction_variance). `X` holds the parametric
+// row of each, `level` and `Z` their level and random-effects row in each
+// group of the fit (−1 for the groups left out). False, with `error`, if it
+// cannot be computed.
+static bool conditional_se(const Model &model, const std::vector<intptr_t> &idx, ConditionalRows &rows,
+                           std::vector<double> &se, std::vector<double> &df, String &error)
+{
+	if (idx.empty()) return true;
+	auto cv = conditional_prediction_variance(model, rows);
+	if (!cv.ok)
+	{
+		error = String::format("the standard error of a conditional prediction cannot be computed: %s.",
+		                       cv.error.data());
+		return false;
+	}
+	for (size_t i = 0; i < idx.size(); i++)
+	{
+		const double v = cv.pev[i];
+		se[(size_t) idx[i]] = (v > 0) ? std::sqrt(v) : (v == 0 ? 0.0 : std::numeric_limits<double>::quiet_NaN());
+		df[(size_t) idx[i]] = cv.df[i];
+	}
 	return true;
 }
 
@@ -815,12 +917,10 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 	auto V = vcov_view(model, p);
 	auto beta = beta_view(model);
 
-	// Resolve random-effects groups for conditional prediction. For
-	// training-row prediction the per-row level lookup uses the saved
-	// `indices` vector populated at fit time (NOT the newdata cell, since
-	// we have no DataTable here). `indices` is not serialised: a model
-	// loaded from file has empty `indices` and conditional prediction
-	// needs to be done via predict(model, source_data) instead.
+	// Resolve random-effects groups for conditional prediction. At the rows
+	// of the fit, the level and the random-effects design of each row are
+	// the stored `indices` and `Z_design` (saved with an analysis; they are
+	// rebuilt on reload for analyses saved before they were).
 	std::vector<REGroupSpec> re_specs;
 	{
 		String re_err;
@@ -833,12 +933,13 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 	{
 		for (auto &spec : re_specs) {
 			auto &re = model.random_effects[spec.group_idx];
-			if ((intptr_t) re.indices.size() != n) {
+			if ((intptr_t) re.indices.size() != n || (intptr_t) re.Z_design.size() != n * re.nterms) {
 				out.error = String::format(
-					"conditional prediction at training rows is "
-					"unavailable for group '%s' because per-row level indices "
-					"are not persisted across save/load. Call predict(model, "
-					"source_data, opts) instead, passing the original dataset.",
+					"conditional prediction at the rows of the fit needs the "
+					"level of each row in the group '%s', which this model does "
+					"not have (an analysis saved by an earlier version): call "
+					"predict(model, data) with the data the model was fitted on, "
+					"or refit the model.",
 					std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str());
 				return out;
 			}
@@ -882,6 +983,25 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 			excluded_cols.push_back(sm.col_start + j);
 	}
 
+	// Bayesian fits: the interval of each population-level row from the
+	// posterior of the coefficient table (audit A7-F9).
+	const bool bayes = model.is_bayesian();
+	std::vector<std::pair<double, double>> bounds(bayes ? (size_t) n : 0,
+	                                              { std::nan(""), std::nan("") });
+
+	// Conditional prediction: the rows, for their prediction-error variance.
+	const bool conditional = !re_specs.empty();
+	ConditionalRows crows;
+	std::vector<intptr_t> cidx;
+	if (conditional)
+	{
+		const intptr_t G = model.random_effects.size();
+		crows.X.resize(n, p);
+		crows.level.assign((size_t) G, std::vector<intptr_t>((size_t) n, -1));
+		crows.Z.resize((size_t) G);
+		for (intptr_t g = 0; g < G; g++) crows.Z[(size_t) g] = Eigen::MatrixXd::Zero(n, model.random_effects[g].nterms);
+	}
+
 	for (intptr_t i = 0; i < n; i++)
 	{
 		// .row(i) returns a row expression; .transpose() makes it a column
@@ -889,30 +1009,55 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 		Eigen::VectorXd xi = Xmap.row(i).transpose();
 		for (intptr_t c : excluded_cols) xi[c] = 0.0;
 		double eta_row = xi.dot(beta);
-		double q = xi.dot(V * xi);
 
-		// Conditional prediction: add Σ_g  z_i(g)' · u_blup(g, level_i(g)).
-		// Same formula as in predict_at — only the level lookup differs
-		// (saved indices vs newdata cell).
+		// Conditional prediction: add Σ_g z_i(g)' u(g, level_i(g)), with the
+		// stored random-effects design and level of the row (the same as
+		// predict_at at the rows of the fit).
 		for (auto &spec : re_specs) {
 			auto &re = model.random_effects[spec.group_idx];
 			intptr_t L = re.indices[(size_t) i];  // 0-based already
 			double zu = 0.0;
 			for (intptr_t t = 0; t < spec.nterms; t++) {
-				intptr_t xc = spec.term_x_col[(size_t) t];
-				zu += xi[xc] * re.conditional_modes[L * spec.nterms + t];
+				const double z = re.Z_design[(size_t) (i * spec.nterms + t)];
+				zu += z * re.conditional_modes[L * spec.nterms + t];
+				crows.Z[(size_t) spec.group_idx](i, t) = z;
 			}
+			crows.level[(size_t) spec.group_idx][(size_t) i] = L;
 			eta_row += zu;
 		}
 
 		if (has_offset) eta_row += model.offset[i];
 
 		eta[(size_t) i] = eta_row;
-		se[(size_t) i] = (q > 0) ? std::sqrt(q) : 0.0;
-		df[(size_t) i] = prediction_df(model, xi.data());
+		if (conditional)
+		{
+			crows.X.row(i) = xi.head(p).transpose();
+			cidx.push_back(i);
+		}
+		else
+		{
+			double q = xi.dot(V * xi);
+			se[(size_t) i] = (q > 0) ? std::sqrt(q) : 0.0;
+			df[(size_t) i] = prediction_df(model, xi.data());
+			if (bayes)
+			{
+				auto lp = posthoc_linear_posterior(model, xi.data(), p, opts.ci_level);
+				const double off = has_offset ? model.offset[i] : 0.0;
+				bounds[(size_t) i] = { lp.lower + off, lp.upper + off };
+			}
+		}
+	}
+	if (conditional)
+	{
+		String err;
+		if (!conditional_se(model, cidx, crows, se, df, err))
+		{
+			out.error = err;
+			return out;
+		}
 	}
 
-	assemble_ci(model, opts, eta, se, df, out);
+	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr);
 	out.ok = true;
 	return out;
 }
@@ -1063,6 +1208,22 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	std::vector<double> x_row;
 	std::vector<DesignLayout::Value> values;
 
+	// Bayesian fits: the interval of each population-level row from the
+	// posterior of the coefficient table (audit A7-F9).
+	const bool bayes = model.is_bayesian();
+	std::vector<std::pair<double, double>> bounds(bayes ? (size_t) n_new : 0,
+	                                              { std::nan(""), std::nan("") });
+
+	// Conditional prediction: the rows that can be predicted, for their
+	// prediction-error variance (per group: the levels and z rows, row-major).
+	const bool conditional = !re_specs.empty();
+	std::vector<intptr_t> cidx;
+	std::vector<double> crow_x;
+	std::vector<std::vector<intptr_t>> crow_level((size_t) model.random_effects.size());
+	std::vector<std::vector<double>> crow_z((size_t) model.random_effects.size());
+	std::vector<DesignLayout::Value> re_values;
+	std::vector<double> z_row;
+
 	for (intptr_t row = 0; row < n_new; row++)
 	{
 		x_row.assign((size_t) p, 0.0);
@@ -1086,16 +1247,12 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		}
 		if (!ok)
 		{
-			// Per-row failures (missing values, unseen levels for the
-			// allow_new_levels=false default, non-numeric cells in numeric
-			// predictors) emit NaN. Hard structural errors (missing columns,
-			// unparseable formula) were caught above and returned eagerly.
-			//
-			// Note: an unseen level here is a per-row event, not a structural
-			// one — the column exists, but this row has a value not seen at
-			// fit time. The current behaviour is to NaN it out per the
-			// "allow_new_levels=false default" policy. A future release will
-			// expose allow_new_levels=true to set u=0 for the unseen level.
+			// Per-row failures (missing values, unseen levels, non-numeric
+			// cells in numeric predictors) emit NaN. Hard structural errors
+			// (missing columns, unparseable formula) were caught above and
+			// returned eagerly. An unseen level here is a per-row event, not a
+			// structural one: the column exists, but this row has a value not
+			// seen at fit time.
 			eta[(size_t) row] = std::nan("");
 			se[(size_t) row] = std::nan("");
 			continue;
@@ -1103,47 +1260,91 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 
 		Eigen::Map<const Eigen::VectorXd> xv(x_row.data(), p);
 		double eta_row = xv.dot(beta);
-		double q = xv.dot(V * xv);
 
-		// Add Σ_g  z_row(g)' · u_blup(g, level_for_this_row)  to η.
-		// SE is unchanged: under conditional prediction we treat u as fixed
-		// at the BLUP, matching lme4's predict.merMod / glmmTMB's
-		// predict(re.form=NULL) defaults — both ignore u uncertainty in the
-		// SE calculation. A future release may add a "type=both" mode that
-		// propagates u uncertainty via the joint vcov V_{β,u}.
+		// Conditional prediction: add Σ_g z_row(g)' u(g, level of the row),
+		// z_row(g) built from the group's random term (audit A7-F11). A
+		// missing cell or a level not seen at fit time gives NaN.
 		bool re_ok = true;
 		for (auto &spec : re_specs)
 		{
 			auto &re = model.random_effects[spec.group_idx];
-
-			// Look up the row's grouping cell. Empty / unseen → NaN this row.
-			String cell = newdata.get_cell(row, spec.newdata_col);
-			if (cell.empty()) { re_ok = false; break; }
-			auto it_l = spec.level_idx.find(cell);
-			if (it_l == spec.level_idx.end()) { re_ok = false; break; }
-			intptr_t L = it_l->second;
-
-			// Σ_t  x_row[term_x_col[t]] · conditional_modes[L*nterms + t]
+			intptr_t L = -1;
+			if (!re_row(newdata, row, spec, L, re_values, z_row)) { re_ok = false; break; }
 			double zu = 0.0;
-			for (intptr_t t = 0; t < spec.nterms; t++) {
-				intptr_t xc = spec.term_x_col[(size_t) t];
-				zu += x_row[(size_t) xc]
-				      * re.conditional_modes[L * spec.nterms + t];
-			}
+			for (intptr_t t = 0; t < spec.nterms; t++) zu += z_row[(size_t) t] * re.conditional_modes[L * spec.nterms + t];
 			eta_row += zu;
+			if (conditional)
+			{
+				crow_level[(size_t) spec.group_idx].push_back(L);
+				crow_z[(size_t) spec.group_idx].insert(crow_z[(size_t) spec.group_idx].end(), z_row.begin(), z_row.end());
+			}
 		}
 		if (!re_ok) {
+			// Undo the entries of the groups already read for this row.
+			for (auto &spec : re_specs)
+			{
+				auto &lv = crow_level[(size_t) spec.group_idx];
+				if ((intptr_t) lv.size() > (intptr_t) cidx.size())
+				{
+					lv.pop_back();
+					auto &zz = crow_z[(size_t) spec.group_idx];
+					zz.resize(zz.size() - (size_t) spec.nterms);
+				}
+			}
 			eta[(size_t) row] = std::nan("");
 			se[(size_t) row] = std::nan("");
 			continue;
 		}
 
 		eta[(size_t) row] = eta_row + offset_value;
-		se[(size_t) row] = (q > 0) ? std::sqrt(q) : 0.0;
-		df[(size_t) row] = prediction_df(model, x_row.data());
+		if (conditional)
+		{
+			cidx.push_back(row);
+			crow_x.insert(crow_x.end(), x_row.begin(), x_row.begin() + model.nfixed);
+		}
+		else
+		{
+			double q = xv.dot(V * xv);
+			se[(size_t) row] = (q > 0) ? std::sqrt(q) : 0.0;
+			df[(size_t) row] = prediction_df(model, x_row.data());
+			if (bayes)
+			{
+				auto lp = posthoc_linear_posterior(model, x_row.data(), p, opts.ci_level);
+				bounds[(size_t) row] = { lp.lower + offset_value, lp.upper + offset_value };
+			}
+		}
 	}
 
-	assemble_ci(model, opts, eta, se, df, out);
+	if (conditional)
+	{
+		// The rows that could be predicted, for their prediction-error
+		// variance (audit A7-F6); the groups left out by re_form have level
+		// −1 and z = 0.
+		const intptr_t G = model.random_effects.size(), m = (intptr_t) cidx.size(), pf = model.nfixed;
+		ConditionalRows crows;
+		crows.X.resize(m, pf);
+		for (intptr_t i = 0; i < m; i++)
+			for (intptr_t j = 0; j < pf; j++) crows.X(i, j) = crow_x[(size_t) (i * pf + j)];
+		crows.level.assign((size_t) G, std::vector<intptr_t>((size_t) m, -1));
+		crows.Z.resize((size_t) G);
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = model.random_effects[g].nterms;
+			crows.Z[(size_t) g] = Eigen::MatrixXd::Zero(m, q);
+			if (crow_level[(size_t) g].empty()) continue;
+			crows.level[(size_t) g] = crow_level[(size_t) g];
+			for (intptr_t i = 0; i < m; i++)
+				for (intptr_t t = 0; t < q; t++) crows.Z[(size_t) g](i, t) = crow_z[(size_t) g][(size_t) (i * q + t)];
+		}
+		String err;
+		if (!conditional_se(model, cidx, crows, se, df, err))
+		{
+			out.error = err;
+			return out;
+		}
+	}
+
+	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr);
 	out.ok = true;
 	return out;
 }
@@ -1164,13 +1365,71 @@ DesignLayout::DesignLayout(const Model &model)
 	{
 		throw error("Could not parse the model's formula: %", e.what());
 	}
-	m_intercept = formula.intercept;
+	auto names = build(model, formula.fixed, formula.intercept);
 
-	// The variables of the fixed terms, in order of first appearance.
+	intptr_t parametric = parametric_end_of(model);
+	if (model.nfixed > 0 && model.nfixed < parametric) parametric = model.nfixed;
+	if (m_ncol != parametric || model.coef_names.size() < m_ncol)
+	{
+		throw error("The formula of the model gives % parametric columns, but the model has %: refit the model",
+		            m_ncol, parametric);
+	}
+	for (intptr_t j = 0; j < m_ncol; j++)
+	{
+		if (names[j] != model.coef_names[j])
+		{
+			throw error("Column % of the model is '%', but its formula gives '%' there (the model may have been saved "
+			            "by an earlier version): refit the model", j + 1, model.coef_names[j], names[j]);
+		}
+	}
+}
+
+
+DesignLayout::DesignLayout(const Model &model, intptr_t group)
+{
+	if (model.formula.empty()) throw error("The model has no formula stored");
+	Formula formula;
+	try
+	{
+		formula = Formula::parse(model.formula);
+	}
+	catch (std::exception &e)
+	{
+		throw error("Could not parse the model's formula: %", e.what());
+	}
+	if (group < 0 || group >= model.random_effects.size() || formula.random.size() != model.random_effects.size())
+	{
+		throw error("The random-effects terms of the formula do not match those of the fit: refit the model");
+	}
+	auto &rt = formula.random[group];
+	auto &re = model.random_effects[group];
+	auto names = build(model, rt.slopes, rt.intercept);
+	bool same = (names.size() == re.term_names.size()) && (m_ncol == re.nterms);
+	for (intptr_t j = 0; same && j < names.size(); j++) same = (names[j] == re.term_names[j]);
+	if (!same)
+	{
+		throw error("The random-effects term % of the formula does not give the columns of the fit (the model may have "
+		            "been saved by an earlier version): refit the model", rt.to_string());
+	}
+}
+
+
+Array<String> DesignLayout::build(const Model &model, const Array<FixedTerm> &terms, bool intercept)
+{
+	m_intercept = intercept;
+
+	// The variables of the terms, in order of first appearance: those of the
+	// fixed part, then those recorded for random slopes alone.
+	auto lookup = [&](const String &name) -> const Model::VariableInfo * {
+		if (auto *vi = find_variable_info(model, name)) return vi;
+		for (intptr_t i = 0; i < model.random_variable_info.size(); i++)
+			if (model.random_variable_info[i].name == name) return &model.random_variable_info[i];
+		return nullptr;
+	};
 	auto var_index = [&](const String &name) -> intptr_t {
 		for (size_t v = 0; v < m_info.size(); v++)
 			if (m_info[v]->name == name) return (intptr_t) v;
-		auto *vi = find_variable_info(model, name);
+		auto *vi = lookup(name);
 		if (!vi) {
 			throw error("The model has no stored information on the variable '%' of its formula: refit the model",
 			            name);
@@ -1180,16 +1439,16 @@ DesignLayout::DesignLayout(const Model &model)
 		m_info.push_back(vi);
 		return (intptr_t) m_info.size() - 1;
 	};
-	for (intptr_t i = 0; i < formula.fixed.size(); i++)
-		for (intptr_t j = 0; j < formula.fixed[i].variables.size(); j++) var_index(formula.fixed[i].variables[j]);
+	for (intptr_t i = 0; i < terms.size(); i++)
+		for (intptr_t j = 0; j < terms[i].variables.size(); j++) var_index(terms[i].variables[j]);
 
-	auto coding = full_dummy_coding(formula.fixed, formula.intercept, [&](const String &v) {
-		auto *vi = find_variable_info(model, v);
+	auto coding = full_dummy_coding(terms, intercept, [&](const String &v) {
+		auto *vi = lookup(v);
 		return vi && !vi->numeric;
 	});
 
 	// The columns, and their names built as fitting.cpp builds them, for
-	// the consistency check below.
+	// the consistency check of the caller.
 	Array<String> names;
 	intptr_t col = 0;
 	if (m_intercept)
@@ -1197,9 +1456,9 @@ DesignLayout::DesignLayout(const Model &model)
 		names.append(String("Intercept"));
 		col = 1;
 	}
-	for (intptr_t i = 0; i < formula.fixed.size(); i++)
+	for (intptr_t i = 0; i < terms.size(); i++)
 	{
-		auto &ft = formula.fixed[i];
+		auto &ft = terms[i];
 		Term term;
 		term.col_start = col;
 		Array<String> term_names;
@@ -1246,22 +1505,7 @@ DesignLayout::DesignLayout(const Model &model)
 		m_terms.push_back(std::move(term));
 	}
 	m_ncol = col;
-
-	intptr_t parametric = parametric_end_of(model);
-	if (model.nfixed > 0 && model.nfixed < parametric) parametric = model.nfixed;
-	if (m_ncol != parametric || model.coef_names.size() < m_ncol)
-	{
-		throw error("The formula of the model gives % parametric columns, but the model has %: refit the model",
-		            m_ncol, parametric);
-	}
-	for (intptr_t j = 0; j < m_ncol; j++)
-	{
-		if (names[j] != model.coef_names[j])
-		{
-			throw error("Column % of the model is '%', but its formula gives '%' there (the model may have been saved "
-			            "by an earlier version): refit the model", j + 1, model.coef_names[j], names[j]);
-		}
-	}
+	return names;
 }
 
 

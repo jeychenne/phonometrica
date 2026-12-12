@@ -917,8 +917,9 @@ Handle<Dataset> emm_dataset(const stats::EMMResult &emm)
 // variable, adjustment) -> Dataset: the pairwise contrasts of the EMMs (or
 // of the trends), one row per pair: "Contrast", "Estimate", "SE", "df"
 // (infinite for z tests), "Stat" and "p" (adjusted by `adjustment`). For a
-// Bayesian fit the last column is "pd", the probability of direction, which
-// is not a p-value and is never adjusted (audit A7-F2).
+// Bayesian fit the column "p" is "pd", the probability of direction, which
+// is not a p-value and is never adjusted (audit A7-F2), followed by "Lower"
+// and "Upper", the credible interval of the contrast (audit A7-F9).
 Handle<Dataset> contrast_dataset(const stats::ContrastResult &con)
 {
 	auto ds = Handle<Dataset>::make();
@@ -932,6 +933,13 @@ Handle<Dataset> contrast_dataset(const stats::ContrastResult &con)
 	ds->add_numeric_column(String("df"), df.data(), k);
 	ds->add_numeric_column(String("Stat"), con.stat.data(), k);
 	ds->add_numeric_column(String(con.is_bayesian ? "pd" : "p"), con.p_value.data(), k);
+	// Bayesian fits: the credible interval of each contrast, from the
+	// posterior of the coefficient table (audit A7-F9).
+	if (con.is_bayesian && con.lower.size() == k && con.upper.size() == k)
+	{
+		ds->add_numeric_column(String("Lower"), con.lower.data(), k);
+		ds->add_numeric_column(String("Upper"), con.upper.data(), k);
+	}
 	return ds;
 }
 

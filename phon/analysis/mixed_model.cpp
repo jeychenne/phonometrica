@@ -1799,6 +1799,43 @@ static void lambda_sandwich(const double *La, intptr_t qa, const double *B, cons
 		}
 }
 
+// The working columns of one random-effects term (re_T in mixed_model(),
+// where the reason is given): in a term with an intercept (q ≥ 2, first
+// column all 1), every other column centred at its mean and scaled to unit
+// RMS, the intercept then standing at the mean of the slopes; in a term
+// without, every column scaled to unit RMS. A constant column is left as it
+// is. u = T ũ. Shared by the fit and by conditional prediction, which must
+// work in the same coordinates (Satterthwaite's df, audit A7-F6).
+static void working_columns(const std::vector<double> &Z, intptr_t n, intptr_t q, Eigen::MatrixXd &T,
+                            std::vector<double> &z_fit, bool &centred)
+{
+	T = Eigen::MatrixXd::Identity(q, q);
+	centred = false;
+	bool icpt = q >= 2;
+	for (intptr_t i = 0; i < n && icpt; i++) icpt = (Z[i * q] == 1.0);
+	z_fit = Z;
+	for (intptr_t t = icpt ? 1 : 0; t < q; t++)
+	{
+		double m = 0.0;
+		if (icpt)
+		{
+			for (intptr_t i = 0; i < n; i++) m += Z[i * q + t];
+			m /= (double) n;
+		}
+		double ss = 0.0;
+		for (intptr_t i = 0; i < n; i++) ss += (Z[i * q + t] - m) * (Z[i * q + t] - m);
+		const double sd = std::sqrt(ss / (double) n);
+		if (!(std::isfinite(sd) && sd > 0.0)) continue;   // a constant column: left as it is
+		for (intptr_t i = 0; i < n; i++) z_fit[i * q + t] = (Z[i * q + t] - m) / sd;
+		T(t, t) = 1.0 / sd;
+		if (icpt && m != 0.0)
+		{
+			T(0, t) = -m / sd;
+			centred = true;
+		}
+	}
+}
+
 class GaussianSystem
 {
 public:
@@ -1812,6 +1849,23 @@ public:
 	                     const PriorSpec *priors = nullptr, const Array<String> *coef_names = nullptr,
 	                     bool use_reml = false, Eigen::MatrixXd *vcov_beta = nullptr,
 	                     double *cancellation = nullptr);
+
+	// Prediction-error variances of conditional predictions (audit A7-F6),
+	// by solves with the factor of the system at Λ and σ², without forming
+	// its inverse. Column i of Xr (p × m) is the parametric row x_i of a
+	// prediction, column i of Cz (J × m, in the natural order of the random
+	// effects) is Λ'z_i, z_i its random-effects row (zero for the groups
+	// that do not enter it). With H the system above (in (β, v), u = Λv) and
+	// c_i = [x_i; Λ'z_i], the variance is c_i' H⁻¹ c_i, computed through the
+	// Schur complement of the v block: with w = L⁻¹ P Λ'z_i and RZX as in
+	// solve(),
+	//     c_i' H⁻¹ c_i = m_i' S⁻¹ m_i + w'w,   m_i = x_i − RZX' w
+	// (in the coordinates β̃ of the system, x̃ = A'x). If V is given (p × p,
+	// in the user's coordinates of β), it replaces S⁻¹ (see
+	// conditional_prediction_variance). False if the system cannot be
+	// factorised there.
+	bool prediction_error(const std::vector<Eigen::MatrixXd> &L, double sigma2, const Eigen::MatrixXd &Xr,
+	                      const Eigen::MatrixXd &Cz, const Eigen::MatrixXd *V, Eigen::VectorXd &pev);
 
 private:
 	// The blocks of Z'Z between the levels of two grouping factors g1 < g2
@@ -2492,6 +2546,65 @@ ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, doub
 	if (priors && coef_names) res.laplace_nll += fixed_prior_nll(res.beta, *priors, *coef_names, p);
 	if (!std::isfinite(res.laplace_nll)) res.laplace_nll = std::numeric_limits<double>::infinity();
 	return res;
+}
+
+bool GaussianSystem::prediction_error(const std::vector<Eigen::MatrixXd> &L, double sigma2, const Eigen::MatrixXd &Xr,
+                                      const Eigen::MatrixXd &Cz, const Eigen::MatrixXd *V, Eigen::VectorXd &pev)
+{
+	const double inv_s2 = 1.0 / sigma2;
+	if (!(std::isfinite(inv_s2) && inv_s2 > 0.0)) return false;
+	for (intptr_t g = 0; g < G; g++)
+		if (!L[g].allFinite()) return false;
+	double log_det_vv = 0.0;
+	if (!factor(L, inv_s2, log_det_vv)) return false;
+
+	// RZX = L⁻¹ P Λ'Z'X A/σ², as in solve().
+	Eigen::MatrixXd M(J, p);
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t q = lay.q[g];
+		const double *Lg = L[g].data();
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t t = 0; t < q; t++)
+			{
+				const intptr_t row = pos[base + t];
+				for (intptr_t c = 0; c < p; c++)
+				{
+					double acc = 0.0;
+					for (intptr_t r = t; r < q; r++) acc += Lg[r + t * q] * ZtXy(base + r, c);
+					M(row, c) = inv_s2 * acc;
+				}
+			}
+		}
+	}
+	forward(M);
+
+	const intptr_t m = Xr.cols();
+	Eigen::MatrixXd W(J, m);
+	for (intptr_t i = 0; i < J; i++) W.row(pos[i]) = Cz.row(i);
+	forward(W);
+	Eigen::MatrixXd mt = A.transpose() * Xr;
+	mt.noalias() -= M.transpose() * W;
+	pev = W.colwise().squaredNorm().transpose();
+	if (V)
+	{
+		// Back to the user's coordinates of β: m = A'⁻¹ m̃.
+		const Eigen::MatrixXd mo = A.transpose().partialPivLu().solve(mt);
+		const Eigen::MatrixXd Vm = (*V) * mo;
+		for (intptr_t i = 0; i < m; i++) pev[i] += mo.col(i).dot(Vm.col(i));
+	}
+	else
+	{
+		Eigen::MatrixXd S = inv_s2 * XtX;
+		S.noalias() -= M.transpose() * M;
+		Eigen::LLT<Eigen::MatrixXd> llt_s(S);
+		if (llt_s.info() != Eigen::Success) return false;
+		const Eigen::MatrixXd Y = llt_s.matrixL().solve(mt);
+		pev += Y.colwise().squaredNorm().transpose();
+	}
+	return pev.allFinite();
 }
 
 // One solve at Λ and σ² (see GaussianSystem). Callers that evaluate the
@@ -5342,6 +5455,11 @@ static NewtonResult run_checked(const FramedObjective<Objective> &fobj, const Ou
 // 1 + 2d + 2N points (N = smallest power of two ≥ d + 1) beyond; see
 // build_ccd_points.
 
+// The largest number of fixed effects for which a grid point keeps its
+// third-cumulant tensor (sla_T): (p³ + 3p² + 2p)/6 entries, 4,960 for 30, and
+// n of those sums of products per point.
+static constexpr intptr_t SKEW_TENSOR_MAX_DIM = 30;
+
 struct GridPointResult
 {
 	Eigen::VectorXd beta;        // conditional mode β̂(θ)
@@ -5401,6 +5519,15 @@ struct GridPointResult
 	// Gaussian families: ℓ'''(η) ≡ 0 ⇒ sla_S = 0; populated as zeros for
 	// code symmetry, same as sla_delta.
 	Eigen::VectorXd sla_S;
+	// The whole third-cumulant tensor of the β block at this grid point,
+	//   T_abc = Σ_i ℓ‴(η̂_i) SW(i, a) SW(i, b) SW(i, c),
+	// packed (a ≤ b ≤ c, PosteriorForm::skew), so that the post hoc
+	// functions can give a linear function l'β the same Edgeworth correction
+	// of pd as the coefficient table gives β_j (T_jjj = sla_S_j): its third
+	// cumulant is Σ T_abc l_a l_b l_c (audit A7-F9). Non-Gaussian PIRLS grid
+	// points with at most SKEW_TENSOR_MAX_DIM coefficients only; empty
+	// otherwise.
+	Eigen::VectorXd sla_T;
 	// Populated only for non-Gaussian PIRLS grid points; empty otherwise.
 	// Used by compute_grid_waic to sample u from its Laplace-approximate
 	// conditional posterior u|β,θ,y, matching the Gaussian closed-form path.
@@ -6473,6 +6600,22 @@ static GridPointResult eval_pirls_grid_point(
 			}
 			gpr.sla_S[j] = acc;
 		}
+
+		// The packed tensor (see sla_T), with the same products in the same
+		// order as sla_S on its diagonal.
+		if (p <= SKEW_TENSOR_MAX_DIM)
+		{
+			gpr.sla_T = Eigen::VectorXd::Zero(PosteriorForm::skew_size(p));
+			intptr_t pos = 0;
+			for (intptr_t a = 0; a < p; a++)
+				for (intptr_t b = a; b < p; b++)
+					for (intptr_t c = b; c < p; c++, pos++)
+					{
+						double acc = 0.0;
+						for (intptr_t i = 0; i < n; i++) acc += ell3[i] * SW(i, a) * SW(i, b) * SW(i, c);
+						gpr.sla_T[pos] = acc;
+					}
+		}
 	}
 
 	return gpr;
@@ -7435,6 +7578,41 @@ static void write_fisher_z_hyper(Model &model, intptr_t idx,
 
 // Main INLA grid integration for Gaussian LMMs.
 // Populates the Model's posterior fields with mixture-based estimates.
+// The mixture the coefficient table of a grid-integrated fit summarises
+// (audit A7-F9): one component per grid point, its weight, its mean (with
+// the SLA shift) and covariance, and for non-Gaussian fits the third
+// cumulants of its β block (sla_T), so that the post hoc functions and
+// predict() take the interval and pd of any linear function of β from the
+// same distribution (posthoc_linear_posterior, emmeans.cpp).
+static void record_grid_mixture(Model &model, const std::vector<double> &w,
+                                const std::vector<Eigen::VectorXd> &means,
+                                const std::vector<GridPointResult> &results, intptr_t n_grid, intptr_t p)
+{
+	PosteriorForm pf;
+	pf.kind = "mixture";
+	pf.ncomp = n_grid;
+	pf.dim = p;
+	pf.weight.assign(w.begin(), w.begin() + n_grid);
+	pf.mean.resize((size_t) (n_grid * p));
+	pf.cov.resize((size_t) (n_grid * p * p));
+	bool skew = true;
+	for (intptr_t k = 0; k < n_grid; k++)
+	{
+		for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (k * p + j)] = means[k][j];
+		for (intptr_t c = 0; c < p; c++)
+			for (intptr_t r = 0; r < p; r++) pf.cov[(size_t) (k * p * p + c * p + r)] = results[k].vcov_beta(r, c);
+		if (results[k].sla_T.size() != PosteriorForm::skew_size(p)) skew = false;
+	}
+	if (skew)
+	{
+		const intptr_t T = PosteriorForm::skew_size(p);
+		pf.skew.resize((size_t) (n_grid * T));
+		for (intptr_t k = 0; k < n_grid; k++)
+			for (intptr_t t = 0; t < T; t++) pf.skew[(size_t) (k * T + t)] = results[k].sla_T[t];
+	}
+	model.posterior = std::move(pf);
+}
+
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -8231,6 +8409,7 @@ static void inla_grid_integrate_gaussian(
 			model.vcov(i, j) = mix_var(i, j);
 		}
 	}
+	record_grid_mixture(model, w, sla_beta, results, n_grid, p);
 
 	// ── 8. Hyperparameter posteriors ─────────────────────────────
 	//
@@ -8864,6 +9043,7 @@ static void inla_grid_integrate_pirls(
 			model.vcov(i, j) = mix_var(i, j);
 		}
 	}
+	record_grid_mixture(model, w, sla_beta, results, n_grid, p);
 
 	// ── 8. Hyperparameter posteriors ─────────────────────────────
 	//
@@ -9259,6 +9439,10 @@ static void no_re_bayesian_laplace(
 	bool ok_vcov = vcov_beta.allFinite();
 	for (intptr_t j = 0; ok_vcov && j < p; j++)
 		if (vcov_beta(j, j) <= 0) ok_vcov = false;
+	// The table below describes N(β̂, vcov) when vcov is this covariance
+	// (audit A7-F9); otherwise the post hoc functions say they approximate.
+	model.posterior = PosteriorForm();
+	if (ok_vcov) model.posterior.kind = "gaussian";
 	if (ok_vcov)
 	{
 		for (intptr_t i = 0; i < p; i++)
@@ -9486,6 +9670,86 @@ static void no_re_bayesian_laplace(
 // function computed in closed form: the truncation error is O(h⁴), about
 // 1e-8 relative, far below the 0.5 % to which the result is checked against
 // lmerTest (numDeriv's Richardson extrapolation, four step sizes).
+// The coordinates ϑ of satterthwaite_setup (see above), shared with the
+// Satterthwaite df of conditional predictions (audit A7-F6), whose
+// derivatives must be taken in the coordinates of the stored asymptotic
+// covariance: ϑ = (L̃_g(r, c)/σ for every group g and r ≥ c, σ/σ̂), L̃_g the
+// lower Cholesky factor of the covariance of the working columns. x0 is the
+// estimate with its boundary entries put on the boundary, scale the natural
+// scale of each coordinate for the finite differences.
+struct SattCoords
+{
+	intptr_t G = 0, k = 1;
+	std::vector<intptr_t> q;
+	double sigma_hat = 0;
+	Eigen::VectorXd x0, scale;
+
+	SattCoords(const std::vector<Eigen::MatrixXd> &L_hat, double sigma_hat_, const std::vector<intptr_t> &q_)
+		: G((intptr_t) q_.size()), q(q_), sigma_hat(sigma_hat_)
+	{
+		std::vector<Eigen::MatrixXd> L0 = L_hat;
+		k = 1;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t qg = q[g];
+			k += qg * (qg + 1) / 2;
+			for (intptr_t r = 0; r < qg; r++)
+			{
+				const double row = L0[g].row(r).head(r + 1).norm();
+				if (!(row >= 1e-4 * sigma_hat))
+					L0[g].row(r).head(r + 1).setZero();
+				else if (std::abs(L0[g](r, r)) < 1e-3 * row)
+					L0[g](r, r) = 0.0;
+			}
+		}
+		x0.resize(k);
+		scale.resize(k);
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t qg = q[g];
+			for (intptr_t r = 0; r < qg; r++)
+			{
+				const double row = L0[g].row(r).head(r + 1).norm() / sigma_hat;
+				for (intptr_t c = 0; c <= r; c++, pos++)
+				{
+					x0[pos] = L0[g](r, c) / sigma_hat;
+					// The natural scale of an entry is the SD of its row (in
+					// units of σ); a row at zero gets that of the other rows
+					// of its term, or 1.
+					scale[pos] = row;
+				}
+			}
+		}
+		// Rows at zero: the largest row of the same term, or 1.
+		pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t qg = q[g], m = qg * (qg + 1) / 2;
+			const double big = scale.segment(pos, m).maxCoeff();
+			for (intptr_t i = pos; i < pos + m; i++)
+				if (!(scale[i] > 1e-3 * big)) scale[i] = (big > 0) ? big : 1.0;
+			pos += m;
+		}
+		x0[k - 1] = 1.0;
+		scale[k - 1] = 1.0;
+	}
+
+	void unpack(const Eigen::VectorXd &x, std::vector<Eigen::MatrixXd> &L, double &sig) const
+	{
+		sig = sigma_hat * x[k - 1];
+		L.resize(G);
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t qg = q[g];
+			L[g] = Eigen::MatrixXd::Zero(qg, qg);
+			for (intptr_t r = 0; r < qg; r++)
+				for (intptr_t c = 0; c <= r; c++) L[g](r, c) = x[pos++] * sig;
+		}
+	}
+};
+
 struct SatterthwaiteSetup
 {
 	bool ok = false;
@@ -9507,67 +9771,12 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 	const double sigma_hat = std::sqrt(sigma2_hat);
 	if (!(std::isfinite(sigma_hat) && sigma_hat > 0)) return out;
 
-	// The point: ϑ̂, with boundary entries put on the boundary (see above).
-	std::vector<Eigen::MatrixXd> L0 = L_hat;
-	intptr_t k = 1;
-	for (intptr_t g = 0; g < G; g++)
-	{
-		const intptr_t q = lay.q[g];
-		k += q * (q + 1) / 2;
-		for (intptr_t r = 0; r < q; r++)
-		{
-			const double row = L0[g].row(r).head(r + 1).norm();
-			if (!(row >= 1e-4 * sigma_hat))
-				L0[g].row(r).head(r + 1).setZero();
-			else if (std::abs(L0[g](r, r)) < 1e-3 * row)
-				L0[g](r, r) = 0.0;
-		}
-	}
-	Eigen::VectorXd x0(k), scale(k);
-	{
-		intptr_t pos = 0;
-		for (intptr_t g = 0; g < G; g++)
-		{
-			const intptr_t q = lay.q[g];
-			for (intptr_t r = 0; r < q; r++)
-			{
-				const double row = L0[g].row(r).head(r + 1).norm() / sigma_hat;
-				for (intptr_t c = 0; c <= r; c++, pos++)
-				{
-					x0[pos] = L0[g](r, c) / sigma_hat;
-					// The natural scale of an entry is the SD of its row (in
-					// units of σ); a row at zero gets that of the other rows
-					// of its term, or 1.
-					scale[pos] = row;
-				}
-			}
-		}
-		// Rows at zero: the largest row of the same term, or 1.
-		pos = 0;
-		for (intptr_t g = 0; g < G; g++)
-		{
-			const intptr_t q = lay.q[g], m = q * (q + 1) / 2;
-			const double big = scale.segment(pos, m).maxCoeff();
-			for (intptr_t i = pos; i < pos + m; i++)
-				if (!(scale[i] > 1e-3 * big)) scale[i] = (big > 0) ? big : 1.0;
-			pos += m;
-		}
-		x0[k - 1] = 1.0;
-		scale[k - 1] = 1.0;
-	}
-
-	auto unpack = [&](const Eigen::VectorXd &x, std::vector<Eigen::MatrixXd> &L, double &sig) {
-		sig = sigma_hat * x[k - 1];
-		L.resize(G);
-		intptr_t pos = 0;
-		for (intptr_t g = 0; g < G; g++)
-		{
-			const intptr_t q = lay.q[g];
-			L[g] = Eigen::MatrixXd::Zero(q, q);
-			for (intptr_t r = 0; r < q; r++)
-				for (intptr_t c = 0; c <= r; c++) L[g](r, c) = x[pos++] * sig;
-		}
-	};
+	// The point ϑ̂, with boundary entries put on the boundary (see above), and
+	// the scale of each coordinate.
+	SattCoords co(L_hat, sigma_hat, lay.q);
+	const intptr_t k = co.k;
+	const Eigen::VectorXd &x0 = co.x0, &scale = co.scale;
+	auto unpack = [&](const Eigen::VectorXd &x, std::vector<Eigen::MatrixXd> &L, double &sig) { co.unpack(x, L, sig); };
 	// The NLL (half the deviance) at x, and C(x) if asked for.
 	GaussianSystem sys(Xm, ym, lay, n, p, off_ptr, true);
 	auto nll = [&](const Eigen::VectorXd &x, Eigen::MatrixXd *C = nullptr) -> double {
@@ -9844,30 +10053,9 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		const intptr_t q = lay.q[g];
 		re_T[g] = Eigen::MatrixXd::Identity(q, q);
 		if (priors) continue;
-		const std::vector<double> &Z = groups[g].Z_design;
-		bool icpt = q >= 2;
-		for (intptr_t i = 0; i < n && icpt; i++) icpt = (Z[i * q] == 1.0);
-		z_fit[g] = Z;
-		for (intptr_t t = icpt ? 1 : 0; t < q; t++)
-		{
-			double m = 0.0;
-			if (icpt)
-			{
-				for (intptr_t i = 0; i < n; i++) m += Z[i * q + t];
-				m /= (double) n;
-			}
-			double ss = 0.0;
-			for (intptr_t i = 0; i < n; i++) ss += (Z[i * q + t] - m) * (Z[i * q + t] - m);
-			const double sd = std::sqrt(ss / (double) n);
-			if (!(std::isfinite(sd) && sd > 0.0)) continue;   // a constant column: left as it is
-			for (intptr_t i = 0; i < n; i++) z_fit[g][i * q + t] = (Z[i * q + t] - m) / sd;
-			re_T[g](t, t) = 1.0 / sd;
-			if (icpt && m != 0.0)
-			{
-				re_T[g](0, t) = -m / sd;
-				re_centred[g] = true;
-			}
-		}
+		bool centred = false;
+		working_columns(groups[g].Z_design, n, q, re_T[g], z_fit[g], centred);
+		re_centred[g] = centred;
 		lay.Z_data[g] = z_fit[g].data();
 	}
 
@@ -12701,6 +12889,362 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 	}
 
 	return res;
+}
+
+
+
+// =====================================================================
+// Conditional prediction: the prediction-error variance (audit A7-F6)
+// =====================================================================
+//
+// What is predicted. A row with parametric row x and random-effects row z
+// (the row's levels of the grouping factors that enter the prediction, zero
+// for those that re_form leaves out) is predicted by x'β̂ + z'û, a prediction
+// of x'β + z'u: the mean of that speaker (and item), and with a partial
+// re_form the mean of that speaker for a typical item, whose effect is 0 (not
+// the mean over random items, whose variance would then be added). Its error
+// x'(β̂ − β) + z'(û − u) has variance
+//
+//     [x z] C⁻¹ [x z]'
+//
+// (Henderson 1975, Biometrics 31, 423–447), C the coefficient matrix of the
+// mixed-model equations of the whole fit, every grouping factor included,
+// at the estimated variance parameters:
+//
+//   - Gaussian: C = [X'X/σ², X'Z/σ²; Z'X/σ², Z'Z/σ² + G⁻¹], σ² included. Its
+//     inverse is the joint covariance of β̂ − β and û − u; the variance agrees
+//     with lme4's predict(se.fit = TRUE) for one grouping factor (lme4 is not
+//     a reference for crossed factors, audit A7).
+//   - Other families: the Hessian of the penalised negative log-likelihood
+//     −log p(y | β, u) + ½ u'G⁻¹u in (β, u) at the fit's β̂ and û, which is
+//     the same matrix with the weights W of the fit's Laplace approximation in
+//     place of 1/σ² (the observed information: the IRLS weights of the
+//     binomial and Poisson, θμ(y + θ)/(μ + θ)² for the negative binomial, the
+//     observed weights of beta and Student-t fits whose Laplace approximation
+//     used them, the Fisher weights otherwise) — the matrix whose inverse
+//     glmmTMB's sdreport() gives for the random effects.
+//
+// Computation: through the Schur complement of the random-effects block,
+//
+//     [x z] C⁻¹ [x z]' = m' Var(β̂) m + z' D⁻¹ z,   m = x − B' D⁻¹ z,
+//
+// with D the random-effects block of C and B the block between the random
+// and the fixed effects, by solves with the factor of D (GaussianSystem, in
+// the form u = Λv, which stays well conditioned at a boundary). For a
+// Gaussian model Var(β̂) is the inverse of the Schur complement of D,
+// Var(β̂ | θ̂), the covariance of the coefficient table. For the other
+// families it is the covariance of the coefficient table, the inverse
+// Hessian of the Laplace log-likelihood in all the parameters (audit
+// A3b-F2), and for Bayesian fits the posterior covariance; in each case a
+// prediction without random effects (z = 0) has the variance x'Var(β̂)x of
+// the population-level prediction.
+//
+// What it does not include. The variance parameters are taken as known:
+// their uncertainty is not propagated into û (glmmTMB's sdreport() adds that
+// term for non-Gaussian models; lme4 does not), so the interval is somewhat
+// too narrow when the grouping factors have few levels or few observations
+// per level. For frequentist Gaussian models the t reference with
+// Satterthwaite's df of the prediction-error variance (below) partly makes
+// up for it.
+//
+// Reference distribution. Frequentist Gaussian models: t with Satterthwaite's
+// df of the prediction-error variance PEV(ϑ) as a function of the variance
+// parameters ϑ, 2 PEV² / (g'Ag), g = ∂PEV/∂ϑ, A the asymptotic covariance of
+// ϑ̂ stored by the fit (satterthwaite_setup, whose coordinates and finite
+// differences are used here: SattCoords), as for a fixed-effect contrast
+// (SAS's Satterthwaite df for an estimate that involves random effects). In
+// the coverage study of the audit's designs this reference covered the
+// speaker's true mean 0.940 (40 speakers × 2 observations), 0.943 (10 × 30)
+// and 0.945–0.951 (crossed speakers and items), against 0.930, 0.943 and
+// 0.942–0.949 for the normal and 0.941, 0.973 and 0.956–0.958 for the df of
+// x'β̂. Other models: the standard normal.
+
+namespace {
+
+// The lower factor L with L L' = D of a covariance matrix that may be
+// singular (a zero variance, a correlation of ±1): a pivot that is not
+// positive leaves a zero column.
+static Eigen::MatrixXd psd_lower_factor(const Eigen::MatrixXd &D)
+{
+	const intptr_t q = D.rows();
+	Eigen::MatrixXd L = Eigen::MatrixXd::Zero(q, q);
+	double big = 0.0;
+	for (intptr_t j = 0; j < q; j++) big = std::max(big, std::abs(D(j, j)));
+	for (intptr_t j = 0; j < q; j++)
+	{
+		double d = D(j, j);
+		for (intptr_t k = 0; k < j; k++) d -= L(j, k) * L(j, k);
+		if (!(d > 1e-14 * big)) continue;
+		L(j, j) = std::sqrt(d);
+		for (intptr_t i = j + 1; i < q; i++)
+		{
+			double s = D(i, j);
+			for (intptr_t k = 0; k < j; k++) s -= L(i, k) * L(j, k);
+			L(i, j) = s / L(j, j);
+		}
+	}
+	return L;
+}
+
+} // anonymous namespace
+
+
+ConditionalVariance conditional_prediction_variance(const Model &model, const ConditionalRows &rows)
+{
+	ConditionalVariance out;
+	const intptr_t G = model.random_effects.size(), n = model.nobs, p = model.nfixed, m = rows.X.rows();
+	auto fail = [&](const char *msg) {
+		out.error = String(msg);
+		return out;
+	};
+	if (G == 0) return fail("the model has no random effects");
+	if (model.X.ndim() != 2 || model.X.nrow() != n || model.X.ncol() != p || n == 0)
+		return fail("the design of the fit is not available: refit the model");
+	if (rows.X.cols() != p || (intptr_t) rows.level.size() != G || (intptr_t) rows.Z.size() != G)
+		return fail("internal error: the rows to predict do not match the model");
+	if (!model.has_vcov() || model.vcov.nrow() < p) return fail("the model has no covariance of its coefficients");
+
+	GroupLayout lay;
+	lay.G = G;
+	lay.J_total = 0;
+	lay.J.resize(G);
+	lay.q.resize(G);
+	lay.offset.resize(G);
+	lay.group_indices.resize(G);
+	lay.Z_data.resize(G);
+	lay.n_obs = n;
+	for (intptr_t g = 0; g < G; g++)
+	{
+		auto &re = model.random_effects[g];
+		const intptr_t q = re.nterms;
+		if ((intptr_t) re.indices.size() != n || (intptr_t) re.Z_design.size() != n * q || q <= 0
+		    || re.cov_chol.size() != q * (q + 1) / 2 || re.conditional_modes.size() != re.nlevels * q)
+			return fail("the random-effects design of the fit is not available: refit the model");
+		if (rows.level[g].size() != (size_t) m || rows.Z[g].rows() != m || rows.Z[g].cols() != q)
+			return fail("internal error: the rows to predict do not match the model");
+		lay.offset[g] = lay.J_total;
+		lay.J[g] = re.nlevels;
+		lay.q[g] = q;
+		lay.J_total += re.nlevels * q;
+		lay.group_indices[g] = &re.indices;
+	}
+	const intptr_t J = lay.J_total;
+	out.pev.assign((size_t) m, std::numeric_limits<double>::quiet_NaN());
+	out.df.assign((size_t) m, std::numeric_limits<double>::infinity());
+	if (m == 0)
+	{
+		out.ok = true;
+		return out;
+	}
+
+	const bool gaussian = model.is_gaussian();
+	const bool freq_gauss = gaussian && !model.is_bayesian();
+	Eigen::Map<const Eigen::MatrixXd> X0(model.X.data(), n, p);
+
+	// The weights of the joint Hessian: 1/σ² (Gaussian), else those of the
+	// fit's Laplace approximation at (β̂, û) (see above), as evaluate_at().
+	double sigma2 = 1.0;
+	Eigen::VectorXd sw;   // √w, non-Gaussian models only
+	if (gaussian)
+	{
+		sigma2 = model.rse * model.rse;
+		if (!(std::isfinite(sigma2) && sigma2 > 0)) return fail("the residual variance of the fit is not available");
+	}
+	else
+	{
+		Family fam;
+		if (model.family == "binomial") fam = Family::binomial();
+		else if (model.family == "poisson") fam = Family::poisson();
+		else if (model.family == "negbin") fam = Family::negbin(model.theta);
+		else if (model.family == "beta") fam = Family::beta(model.phi);
+		else if (model.family == "student") fam = Family::student(model.sigma, model.nu);
+		else return fail("conditional prediction is not available for this family");
+		if (model.y.size() != n) return fail("the response of the fit is not available: refit the model");
+		Eigen::Map<const Eigen::VectorXd> ym(model.y.data(), n);
+		Eigen::Map<const Eigen::VectorXd> beta(model.beta.data(), p);
+		Eigen::VectorXd eta = X0 * beta;
+		if (model.offset.size() == n) eta += Eigen::Map<const Eigen::VectorXd>(model.offset.data(), n);
+		for (intptr_t g = 0; g < G; g++)
+		{
+			auto &re = model.random_effects[g];
+			const intptr_t q = lay.q[g];
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const intptr_t base = re.indices[(size_t) i] * q;
+				for (intptr_t t = 0; t < q; t++) eta[i] += re.Z_design[(size_t) (i * q + t)] * re.conditional_modes[base + t];
+			}
+		}
+		Eigen::VectorXd mu = !clamps_eta(fam) ? fam.linkinv(eta) : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
+		Eigen::VectorXd w(n);
+		const bool fisher = (model.laplace_method == "fisher_info");
+		bool done = false;
+		if (fam.name == "student" && !fisher)
+		{
+			// Exact Student-t weights (ν+1)(νσ² − r²)/(νσ² + r²)², if none
+			// is negative.
+			const double s2nu = model.nu * model.sigma * model.sigma;
+			done = true;
+			for (intptr_t i = 0; i < n && done; i++)
+			{
+				const double r2 = (ym[i] - mu[i]) * (ym[i] - mu[i]);
+				const double den = s2nu + r2;
+				w[i] = (model.nu + 1.0) * (s2nu - r2) / (den * den);
+				if (!(w[i] >= 0)) done = false;
+			}
+		}
+		else if (fam.observed_weights && !fisher)
+		{
+			w = fam.observed_weights(ym, mu);
+			done = (w.array() >= 0).all() && w.allFinite();
+		}
+		if (!done)
+		{
+			if (fam.custom_weights) w = fam.custom_weights(ym, mu);
+			else glm_working(fam, ym, eta, mu, w, nullptr);
+		}
+		if (!w.allFinite() || (w.array() < 0).any()) return fail("the weights of the fit could not be computed");
+		sw = w.cwiseSqrt();
+	}
+
+	// The columns: the fit's working columns for a frequentist Gaussian model
+	// (whose Satterthwaite coordinates are taken on them), the user's
+	// otherwise; weighted by √w for the other families.
+	std::vector<Eigen::MatrixXd> T(G);
+	std::vector<std::vector<double>> zc(G);
+	std::vector<Eigen::MatrixXd> Lt(G);   // lower factor of the covariance of the columns used
+	for (intptr_t g = 0; g < G; g++)
+	{
+		auto &re = model.random_effects[g];
+		const intptr_t q = lay.q[g];
+		Eigen::MatrixXd Lu = Eigen::MatrixXd::Zero(q, q);
+		for (intptr_t r = 0; r < q; r++)
+			for (intptr_t c = 0; c <= r; c++) Lu(r, c) = re.cov_chol[r * (r + 1) / 2 + c];
+		if (freq_gauss)
+		{
+			bool centred = false;
+			working_columns(re.Z_design, n, q, T[g], zc[g], centred);
+			const Eigen::MatrixXd Ti = T[g].partialPivLu().solve(Eigen::MatrixXd::Identity(q, q));
+			const Eigen::MatrixXd Dt = Ti * (Lu * Lu.transpose()) * Ti.transpose();
+			Lt[g] = psd_lower_factor(0.5 * (Dt + Dt.transpose()));
+		}
+		else
+		{
+			T[g] = Eigen::MatrixXd::Identity(q, q);
+			zc[g] = re.Z_design;
+			if (sw.size() == n)
+				for (intptr_t i = 0; i < n; i++)
+					for (intptr_t t = 0; t < q; t++) zc[g][(size_t) (i * q + t)] *= sw[i];
+			Lt[g] = Lu;
+		}
+		lay.Z_data[g] = zc[g].data();
+	}
+	Matrix<double> Xw;
+	if (sw.size() == n) Xw = sw.asDiagonal() * X0;
+	else Xw = X0;
+	Eigen::Map<Matrix<double>> Xm(Xw.data(), n, p);
+	Eigen::VectorXd yzero = Eigen::VectorXd::Zero(n);
+	Eigen::Map<ColVector<double>> ym(yzero.data(), n);
+	GaussianSystem sys(Xm, ym, lay, n, p, nullptr, freq_gauss);
+
+	Eigen::MatrixXd V;
+	if (!freq_gauss)
+	{
+		Eigen::Map<const Eigen::MatrixXd> Vf(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
+		V = Vf.topLeftCorner(p, p);
+	}
+
+	// The prediction-error variances of rows [r0, r0 + mc) at the factors L
+	// (columns used) and σ².
+	auto pev_at = [&](const std::vector<Eigen::MatrixXd> &L, double s2, intptr_t r0, intptr_t mc,
+	                  Eigen::VectorXd &pev) -> bool {
+		Eigen::MatrixXd Xr = rows.X.block(r0, 0, mc, p).transpose();
+		Eigen::MatrixXd Cz = Eigen::MatrixXd::Zero(J, mc);
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			const Eigen::MatrixXd LT = L[g].transpose() * T[g].transpose();   // z on the user's columns → Λ'T'z
+			for (intptr_t i = 0; i < mc; i++)
+			{
+				const intptr_t lv = rows.level[g][(size_t) (r0 + i)];
+				if (lv < 0) continue;
+				if (lv >= lay.J[g]) return false;
+				Cz.block(lay.offset[g] + lv * q, i, q, 1) = LT * rows.Z[g].row(r0 + i).transpose();
+			}
+		}
+		return sys.prediction_error(L, s2, Xr, Cz, freq_gauss ? nullptr : &V, pev);
+	};
+
+	// Satterthwaite's df (frequentist Gaussian models with the information).
+	const bool satt = freq_gauss && model.has_satterthwaite();
+	std::unique_ptr<SattCoords> co;
+	Eigen::MatrixXd A;
+	if (satt)
+	{
+		co = std::make_unique<SattCoords>(Lt, std::sqrt(sigma2), lay.q);
+		const intptr_t k = model.satt_varpar.nrow();
+		if (k != co->k) return fail("the Satterthwaite information of the fit does not match its random effects");
+		A.resize(k, k);
+		for (intptr_t a = 0; a < k; a++)
+			for (intptr_t b = 0; b < k; b++) A(a, b) = model.satt_varpar.data()[a * k + b];
+	}
+	const double df_default = freq_gauss ? (model.coef_df.empty() ? std::numeric_limits<double>::infinity()
+	                                                             : std::numeric_limits<double>::quiet_NaN())
+	                                     : std::numeric_limits<double>::infinity();
+
+	constexpr intptr_t CHUNK = 256;
+	for (intptr_t r0 = 0; r0 < m; r0 += CHUNK)
+	{
+		const intptr_t mc = std::min(CHUNK, m - r0);
+		Eigen::VectorXd pev;
+		if (!pev_at(Lt, sigma2, r0, mc, pev)) return fail("the mixed-model equations could not be solved at the estimates");
+		for (intptr_t i = 0; i < mc; i++)
+		{
+			out.pev[(size_t) (r0 + i)] = pev[i];
+			out.df[(size_t) (r0 + i)] = df_default;
+		}
+		if (!satt) continue;
+
+		// Richardson extrapolation of central differences over the steps h
+		// and h/2 of satterthwaite_setup: g = (4 D(h/2) − D(h)) / 3.
+		constexpr double REL_STEP = 1e-2;
+		const intptr_t k = co->k;
+		Eigen::MatrixXd grad = Eigen::MatrixXd::Zero(k, mc);
+		bool ok = true;
+		for (int level = 0; level < 2 && ok; level++)
+		{
+			const double wgt = (level == 0) ? -1.0 / 3.0 : 4.0 / 3.0;
+			const double fac = (level == 0) ? 1.0 : 0.5;
+			for (intptr_t a = 0; a < k && ok; a++)
+			{
+				const double h = REL_STEP * fac * co->scale[a];
+				Eigen::VectorXd xp = co->x0, xm = co->x0;
+				xp[a] += h;
+				xm[a] -= h;
+				std::vector<Eigen::MatrixXd> Lp, Lm;
+				double sp, sm;
+				co->unpack(xp, Lp, sp);
+				co->unpack(xm, Lm, sm);
+				Eigen::VectorXd fp, fm;
+				ok = sp > 0 && sm > 0 && pev_at(Lp, sp * sp, r0, mc, fp) && pev_at(Lm, sm * sm, r0, mc, fm);
+				if (ok) grad.row(a) += wgt * ((fp - fm) / (2.0 * h)).transpose();
+			}
+		}
+		for (intptr_t i = 0; i < mc; i++)
+		{
+			double df = std::numeric_limits<double>::quiet_NaN();
+			if (ok)
+			{
+				const double den = grad.col(i).dot(A * grad.col(i));
+				const double v = pev[i];
+				const double d = 2.0 * v * v / den;
+				if (std::isfinite(v) && v > 0 && den > 0 && std::isfinite(d)) df = d;
+			}
+			out.df[(size_t) (r0 + i)] = df;
+		}
+	}
+	out.method = freq_gauss ? String("Henderson") : String("joint Hessian");
+	out.ok = true;
+	return out;
 }
 
 } // namespace phonometrica::stats

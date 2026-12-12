@@ -348,6 +348,33 @@ Release notes
 - Contrasts of slopes that are equal by construction (a model without the interaction of the factor and the variable)
   are no longer tested: they are 0, their *p*-value (or pd) is NA, and a note says why. They were shown with
   *p* = 1 (pd 0.5).
+- Fixed: the **interval of a conditional prediction** (``predict()`` with ``re_form = "all"`` or a group name, and the
+  per-speaker curves of effect plots) was that of the fixed effects alone, as if the speaker's random effect were
+  known exactly: far too narrow for a speaker with few observations (it covered the speaker's true mean in 47 % of
+  simulated samples with 2 observations per speaker), too wide for one with many (99.5 % with 30). Its standard error
+  is now the square root of the prediction-error variance of the speaker's mean, from Henderson's mixed-model
+  equations of the whole fit (the Hessian of the penalised likelihood for families other than Gaussian), as
+  ``lme4``'s ``predict(se.fit = TRUE)`` for one grouping factor, computed by solves for models with thousands of
+  levels; Gaussian models use *t* with Satterthwaite's degrees of freedom of that variance. The intervals now cover
+  the speaker's mean in 93 % to 95 % of simulated samples. With one grouping factor of several (``re_form =
+  "speaker"``), the prediction is the mean of the speaker for a typical item. The interval does not include the
+  uncertainty of the variance parameters in the random effects; the manual says what this means for small samples.
+- Fixed: conditional prediction failed for a **nested grouping factor** (``(1 | speaker/session)``), for a **random
+  slope without a fixed counterpart** (``y ~ a + (1 + x | speaker)``) and for a model **without a fixed intercept**. The
+  random-effects row of each new observation is now built from the random terms of the model, as in the fit,
+  factor slopes included.
+- Fixed: **marginal means, contrasts and trends of models with smooth terms** left the smooths out: the "means" of
+  ``y ~ a + s(x)`` were not at the mean of *x*, and the contrasts of ``y ~ a + s(x, by = a)`` were wrong. Each smooth
+  is now evaluated at the means of its covariates, the curve of each level for a by-factor smooth, as emmeans does on
+  a ``gam`` (random-effect smooths are left out); the slope of a covariate of a smooth is the derivative of the
+  smooth. Reloaded models with smooth terms keep the covariance of all their coefficients and the degrees of freedom
+  of their tests (they were dropped on reload, so that marginal means and predictions failed, or used the normal
+  quantile).
+- Fixed: for a **Bayesian** model, the credible intervals and pd of marginal means, contrasts, trends and
+  ``predict()`` used a normal approximation, while the coefficient table takes them from the posterior mixture over
+  the hyperparameters. They now come from the same posterior: the contrast of a level with the reference level has
+  exactly the interval and pd of its coefficient. The posterior is saved with the analysis. Script tables of
+  contrasts get the credible interval of each contrast from it.
 - Messages and headings of post hoc tables: script output says on which scale the means, the contrasts and the slopes
   of a model with a non-identity link are; the Post-hoc tab says that the slopes of such a model are on the link
   scale; the heading *t* or *z* of contrasts within a factor looks at every level of it, not only the first;

@@ -291,6 +291,11 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		model.beta[j] = beta_post[j];
 	}
 
+	// The coefficient table describes N(beta, vcov): so do the post hoc
+	// functions and predict() for any linear function of β (audit A7-F9).
+	model.posterior = PosteriorForm();
+	model.posterior.kind = "gaussian";
+
 	// Recompute se/stat from posterior (these are now posterior SD / posterior z-score).
 	// We keep se and stat populated for compatibility with existing display code,
 	// but they represent posterior SD and posterior mean / posterior SD, not

@@ -48,6 +48,8 @@ namespace phonometrica::stats {
 
 namespace {
 
+static double nan_init() { return std::numeric_limits<double>::quiet_NaN(); }
+
 // Get column means for the first p columns of the design matrix.
 // Uses precomputed col_means if available (e.g. after loading a saved analysis),
 // otherwise computes from model.X.
@@ -121,18 +123,38 @@ static intptr_t factor_index(const DesignLayout &layout, const String &name, con
 // The reference grid of one model: the design layout, and the value of
 // every variable at the grid's centre (numeric covariates at their means,
 // factors averaged with equal weights over their levels).
+//
+// Smooth terms (audit A7-F7). A grid row covers every coefficient: the
+// parametric columns, then each smooth's basis evaluated at the grid point,
+// as predict() builds a row with re_smooths = "none": the covariates of the
+// smooth at their means over the rows used in the fit (both covariates of a
+// te() or ti()), a by-factor slice s(x, by = f) weighted by the weight of
+// its level of f in the row (an indicator for the level of the row, 1/k when
+// f is averaged over), random-effect smooths s(g, bs = "re") left out (0, a
+// typical speaker). emmeans on a gam does the same (mgcv's predict.gam on
+// the grid). For a trend of x, the derivative of the row in x: the basis
+// differentiated where the smooth involves x, 0 elsewhere.
 struct ReferenceGrid
 {
 	const Model &model;
 	DesignLayout layout;
-	intptr_t p;
+	intptr_t p;          // parametric columns
+	intptr_t P;          // every coefficient (p + the basis columns of the smooths)
 	std::vector<DesignLayout::Value> centre;
 
-	explicit ReferenceGrid(const Model &m) : model(m), layout(m), p(m.nfixed)
+	explicit ReferenceGrid(const Model &m) : model(m), layout(m), p(m.nfixed), P(m.nfixed)
 	{
 		if (p != layout.ncol()) {
 			throw error("The model has % fixed-effect coefficients but its formula gives %: refit the model", p,
 			            layout.ncol());
+		}
+		if (model.has_smooth_terms())
+		{
+			P = model.beta.size();
+			if (model.vcov.ndim() != 2 || model.vcov.nrow() < P || model.vcov.ncol() < P) {
+				throw error("The covariance of the coefficients of the smooth terms of this model was not saved (an "
+				            "earlier version): refit the model");
+			}
 		}
 		std::vector<double> col_means;
 		bool col_means_read = false;
@@ -180,13 +202,125 @@ struct ReferenceGrid
 		}
 	}
 
-	// The K × p rows of the grid for each level of `target`: the other
-	// factors balanced, `by` (if ≥ 0) fixed at its level `by_level`. With
-	// deriv ≥ 0, the rows of the derivative with respect to that numeric
-	// variable (trends).
-	Eigen::MatrixXd rows(intptr_t target, intptr_t by, intptr_t by_level, intptr_t deriv) const
+	// True if `var` is a covariate of a smooth term (not of a random-effect
+	// smooth).
+	bool smooth_covariate(const String &var) const
 	{
-		require_covariates(deriv);
+		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
+		{
+			auto key = smooth_term_key(model.smooth_terms[i]);
+			if (key.random_effect) continue;
+			auto cov = key.covariates();
+			for (intptr_t c = 0; c < cov.size(); c++)
+				if (cov[c] == var) return true;
+		}
+		return false;
+	}
+
+	// The basis columns of the smooths in one grid row (out has P entries;
+	// the parametric part is not touched), at the factor weights `values`.
+	// With `deriv` non-empty, the derivative in that covariate.
+	void smooth_row(const std::vector<DesignLayout::Value> &values, const String &deriv, double *out) const
+	{
+		for (intptr_t j = p; j < P; j++) out[j] = 0.0;
+		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
+		{
+			auto &sm = model.smooth_terms[i];
+			auto &bd = sm.basis_data;
+			auto key = smooth_term_key(sm);
+			if (key.random_effect) continue;   // a typical speaker: 0
+			if (bd.type.empty()) {
+				throw error("The smooth term s(%) of this model has no saved basis (an earlier version): refit the "
+				            "model", key.variable);
+			}
+
+			// The weight of a by-factor slice: that of its level in the row.
+			double w = 1.0;
+			if (key.is_by_factor())
+			{
+				intptr_t vb = layout.index_of(key.by);
+				if (vb >= 0 && !layout.info(vb).numeric)
+				{
+					auto &levels = layout.info(vb).levels;
+					w = 0.0;
+					for (intptr_t k = 0; k < levels.size(); k++)
+						if (levels[k] == key.level) w = values[(size_t) vb].w[(size_t) k];
+				}
+				else
+				{
+					// The by-factor is not in the parametric part: its levels
+					// are averaged over with equal weights.
+					intptr_t nslices = 0;
+					for (intptr_t k = 0; k < model.smooth_terms.size(); k++)
+					{
+						auto other = smooth_term_key(model.smooth_terms[k]);
+						if (!other.random_effect && other.by == key.by && other.variable == key.variable) nslices++;
+					}
+					w = 1.0 / double(std::max<intptr_t>(nslices, 1));
+				}
+			}
+			if (w == 0.0) continue;
+
+			// The covariates at their means.
+			auto cov = key.covariates();
+			std::vector<std::vector<double>> x(cov.size());
+			std::vector<const SmoothBasis *> margin(cov.size());
+			intptr_t dc = -1;
+			for (intptr_t c = 0; c < cov.size(); c++)
+			{
+				margin[(size_t) c] = bd.margins.empty() ? &bd : &bd.margins[(size_t) c];
+				const double xm = margin[(size_t) c]->mean;
+				if (!std::isfinite(xm)) {
+					throw error("The mean of the covariate '%' of a smooth term was not saved with this model (an "
+					            "earlier version): refit the model", cov[c]);
+				}
+				x[(size_t) c] = { xm };
+				if (!deriv.empty() && cov[c] == deriv) dc = c;
+			}
+			if (!deriv.empty() && dc < 0) continue;   // the smooth does not involve the covariate
+
+			const intptr_t kc = sm.col_count;
+			if (dc < 0)
+			{
+				Array<double> B = bd.predict(x);
+				for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] = w * B(0, j);
+				continue;
+			}
+
+			// The derivative of the basis in covariate dc: central differences
+			// over the steps h and h/2, combined by Richardson's extrapolation,
+			// (4 D(h/2) − D(h)) / 3. The basis is a cubic spline in each
+			// covariate, a cubic polynomial between two knots, on which this is
+			// exact up to rounding; h is 1e-4 of the range of the knots, so that
+			// only a knot closer than h to the mean, where the third derivative
+			// jumps, adds an error, of order h² times that jump.
+			auto &kn = margin[(size_t) dc]->knots;
+			double range = (kn.size() >= 2) ? (kn[kn.size() - 1] - kn[0]) : 0.0;
+			if (!(range > 0)) range = std::max(1.0, std::abs(x[(size_t) dc][0]));
+			const double h0 = 1e-4 * range;
+			auto central = [&](double h) {
+				auto xp = x, xm = x;
+				xp[(size_t) dc][0] += h;
+				xm[(size_t) dc][0] -= h;
+				Array<double> Bp = bd.predict(xp), Bm = bd.predict(xm);
+				std::vector<double> d((size_t) kc);
+				for (intptr_t j = 0; j < kc; j++) d[(size_t) j] = (Bp(0, j) - Bm(0, j)) / (2.0 * h);
+				return d;
+			};
+			auto d1 = central(h0), d2 = central(0.5 * h0);
+			for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] = w * (4.0 * d2[(size_t) j] - d1[(size_t) j]) / 3.0;
+		}
+	}
+
+	// The K × P rows of the grid for each level of `target`: the other
+	// factors balanced, `by` (if ≥ 0) fixed at its level `by_level`. With
+	// `deriv` non-empty, the rows of the derivative with respect to that
+	// numeric variable (trends): it may be a variable of the parametric part,
+	// of a smooth, or of both.
+	Eigen::MatrixXd rows(intptr_t target, intptr_t by, intptr_t by_level, const String &deriv) const
+	{
+		const intptr_t dv = deriv.empty() ? -1 : layout.index_of(deriv);
+		require_covariates(dv);
 		auto values = centre;
 		if (by >= 0)
 		{
@@ -195,15 +329,19 @@ struct ReferenceGrid
 			w[(size_t) by_level] = 1.0;
 		}
 		const intptr_t K = layout.info(target).levels.size();
-		Eigen::MatrixXd L(K, p);
-		std::vector<double> row((size_t) p);
+		Eigen::MatrixXd L(K, P);
+		std::vector<double> row((size_t) P, 0.0);
 		for (intptr_t k = 0; k < K; k++)
 		{
 			auto &w = values[(size_t) target].w;
 			std::fill(w.begin(), w.end(), 0.0);
 			w[(size_t) k] = 1.0;
-			layout.row(values, row.data(), deriv);
-			for (intptr_t j = 0; j < p; j++) L(k, j) = row[(size_t) j];
+			if (!deriv.empty() && dv < 0)
+				std::fill(row.begin(), row.begin() + p, 0.0);   // only in smooths: no parametric slope
+			else
+				layout.row(values, row.data(), dv);
+			if (P > p) smooth_row(values, deriv, row.data());
+			for (intptr_t j = 0; j < P; j++) L(k, j) = row[(size_t) j];
 		}
 		return L;
 	}
@@ -303,6 +441,7 @@ static EMMResult compute_emm_from_L(
 	result.levels = target_info.levels;
 	result.is_bayesian = model.is_bayesian();
 	result.trend = trend;
+	result.conf_level = conf_level;
 	if (add_offset)
 	{
 		result.offset_name = Formula::parse(model.formula).offset;
@@ -342,6 +481,7 @@ static EMMResult compute_emm_from_L(
 		fam = Family::student(model.sigma, model.nu);
 	}
 
+	std::vector<double> lrow((size_t) p);
 	for (intptr_t i = 0; i < K; i++)
 	{
 		const double crit = critical_value(dfs[i], alpha);
@@ -349,6 +489,17 @@ static EMMResult compute_emm_from_L(
 		result.se_link[i]     = se_link[i];
 		result.lower_link[i]  = emm_link[i] - crit * se_link[i];
 		result.upper_link[i]  = emm_link[i] + crit * se_link[i];
+		if (result.is_bayesian)
+		{
+			// The credible interval of the coefficient table's posterior
+			// (audit A7-F9), shifted by the offset for means.
+			for (intptr_t j = 0; j < p; j++) lrow[(size_t) j] = L(i, j);
+			auto lp = posthoc_linear_posterior(model, lrow.data(), p, conf_level);
+			const double shift = add_offset ? offset : 0.0;
+			result.lower_link[i] = lp.lower + shift;
+			result.upper_link[i] = lp.upper + shift;
+			if (lp.approximate) result.posterior_note = posterior_approximation_note();
+		}
 
 		if (is_identity)
 		{
@@ -382,20 +533,164 @@ static EMMResult compute_emm_from_L(
 }
 
 
-// The checks of a trend variable.
-static intptr_t trend_index(const DesignLayout &layout, const String &var)
+// The checks of a trend variable: a numeric variable of the parametric
+// part, or a covariate of a smooth term (audit A7-F7).
+static void trend_check(const ReferenceGrid &grid, const String &var)
 {
-	intptr_t v = layout.index_of(var);
-	if (v < 0) {
-		throw error("Variable '%' is not a predictor of the fixed part of the model", var);
-	}
-	if (!layout.info(v).numeric) {
+	intptr_t v = grid.layout.index_of(var);
+	if (v >= 0 && !grid.layout.info(v).numeric) {
 		throw error("Variable '%' is categorical; emtrends requires a numeric variable", var);
 	}
-	return v;
+	if (v < 0 && !grid.smooth_covariate(var)) {
+		throw error("Variable '%' is not a predictor of the fixed part of the model", var);
+	}
 }
 
 } // anonymous namespace
+
+
+// =====================================================================
+// The posterior of a linear function (audit A7-F9)
+// =====================================================================
+
+String posterior_approximation_note()
+{
+	return String("The credible intervals and pd of this table use a normal approximation of the posterior (its mean "
+	              "and covariance): the posterior of the coefficients was not saved with this model (an analysis "
+	              "saved by an earlier version), so they can differ slightly from the coefficient table. Refit the "
+	              "model to compute them from the same posterior as the coefficient table.");
+}
+
+
+LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level)
+{
+	LinearPosterior r;
+	const intptr_t nv = std::min<intptr_t>(len, std::min<intptr_t>(model.beta.size(), model.vcov.nrow()));
+	if (nv < len)
+	{
+		for (intptr_t j = nv; j < len; j++)
+			if (l[j] != 0.0) return r;
+	}
+	const intptr_t ld = model.vcov.nrow();
+	const double *V = model.vcov.data();
+	double mean = 0.0, var = 0.0;
+	for (intptr_t j = 0; j < nv; j++) mean += l[j] * model.beta[j];
+	for (intptr_t a = 0; a < nv; a++)
+	{
+		if (l[a] == 0.0) continue;
+		for (intptr_t b = 0; b < nv; b++) var += l[a] * V[a + b * ld] * l[b];
+	}
+	r.mean = mean;
+	r.sd = (var > 0) ? std::sqrt(var) : 0.0;
+
+	// The 95 % interval of the coefficient table uses these constants.
+	const bool c95 = (conf_level == 0.95);
+	const double q_lo = c95 ? 0.025 : 0.5 * (1.0 - conf_level);
+	const double q_hi = c95 ? 0.975 : 1.0 - 0.5 * (1.0 - conf_level);
+	boost::math::normal_distribution<double> normal;
+
+	const auto &pf = model.posterior;
+	bool use_mix = pf.is_mixture();
+	for (intptr_t j = pf.dim; use_mix && j < len; j++)
+		if (l[j] != 0.0) use_mix = false;
+	if (!use_mix)
+	{
+		// N(l'β, l'Vl): the table of a Gaussian posterior, or the fallback.
+		const double z = boost::math::quantile(normal, q_hi);
+		r.lower = mean - z * r.sd;
+		r.upper = mean + z * r.sd;
+		r.pd = (r.sd > 0) ? boost::math::cdf(normal, std::abs(mean) / r.sd) : 1.0;
+		r.approximate = (pf.kind != "gaussian");
+		return r;
+	}
+
+	// The components N(l'm_k, l'S_k l) and the moments of the mixture, in the
+	// order of the fit's own sums.
+	const intptr_t K = pf.ncomp, d = pf.dim, dl = std::min(len, d);
+	std::vector<double> mk((size_t) K), vk((size_t) K);
+	double mix_mean = 0.0;
+	for (intptr_t k = 0; k < K; k++)
+	{
+		const double *m = pf.mean.data() + k * d;
+		const double *S = pf.cov.data() + k * d * d;
+		double a = 0.0, v = 0.0;
+		for (intptr_t j = 0; j < dl; j++) a += l[j] * m[j];
+		for (intptr_t i = 0; i < dl; i++)
+		{
+			if (l[i] == 0.0) continue;
+			for (intptr_t j = 0; j < dl; j++) v += l[i] * S[i + j * d] * l[j];
+		}
+		mk[(size_t) k] = a;
+		vk[(size_t) k] = v;
+		mix_mean += pf.weight[(size_t) k] * a;
+	}
+	double mix_var = 0.0;
+	for (intptr_t k = 0; k < K; k++)
+	{
+		const double diff = mk[(size_t) k] - mix_mean;
+		mix_var += pf.weight[(size_t) k] * (vk[(size_t) k] + diff * diff);
+	}
+	const double stretch = (mix_var > 0 && var > 0) ? std::sqrt(var / mix_var) : 1.0;
+	auto cdf = [&](double x) -> double {
+		const double xm = pf.rescaled ? mix_mean + (x - mean) / stretch : x;
+		double c = 0.0;
+		for (intptr_t k = 0; k < K; k++)
+		{
+			const double sd_k = std::sqrt(std::max(vk[(size_t) k], 1e-20));
+			c += pf.weight[(size_t) k] * boost::math::cdf(normal, (xm - mk[(size_t) k]) / sd_k);
+		}
+		return c;
+	};
+	auto quantile = [&](double q) -> double {
+		const double sd_b = std::sqrt(std::max(var, 1e-20));
+		double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
+		for (int it = 0; it < 60; it++)
+		{
+			const double mid = 0.5 * (lo + hi);
+			if (cdf(mid) < q) lo = mid;
+			else hi = mid;
+		}
+		return 0.5 * (lo + hi);
+	};
+	r.lower = quantile(q_lo);
+	r.upper = quantile(q_hi);
+	const double p_positive = 1.0 - cdf(0.0);
+	double pd = (mean >= 0) ? p_positive : 1.0 - p_positive;
+
+	// The Edgeworth correction of the table's pd (non-Gaussian mixed models):
+	// the third cumulant of l'β in component k is Σ T_abc l_a l_b l_c.
+	const intptr_t T = PosteriorForm::skew_size(d);
+	if (!pf.skew.empty() && (intptr_t) pf.skew.size() == K * T)
+	{
+		double correction = 0.0;
+		for (intptr_t k = 0; k < K; k++)
+		{
+			const double *t = pf.skew.data() + k * T;
+			double S3 = 0.0;
+			intptr_t pos = 0;
+			for (intptr_t a = 0; a < d; a++)
+				for (intptr_t b = a; b < d; b++)
+					for (intptr_t c = b; c < d; c++, pos++)
+					{
+						const double la = a < dl ? l[a] : 0.0, lb = b < dl ? l[b] : 0.0, lc = c < dl ? l[c] : 0.0;
+						if (la == 0.0 || lb == 0.0 || lc == 0.0) continue;
+						const double mult = (a == b && b == c) ? 1.0 : (a == b || b == c) ? 3.0 : 6.0;
+						S3 += mult * t[pos] * la * lb * lc;
+					}
+			if (S3 == 0.0) continue;
+			const double var_k = vk[(size_t) k];
+			if (var_k <= 0) continue;
+			const double sd_k = std::sqrt(var_k);
+			const double z = mk[(size_t) k] / sd_k;
+			const double phi_z = std::exp(-0.5 * z * z) / std::sqrt(2.0 * M_PI);
+			correction += pf.weight[(size_t) k] * (S3 / (6.0 * sd_k * sd_k * sd_k)) * phi_z * (z * z - 1.0);
+		}
+		pd += (mean >= 0) ? correction : -correction;
+	}
+	r.pd = std::clamp(pd, 0.0, 1.0);
+	r.mixture = true;
+	return r;
+}
 
 
 // =====================================================================
@@ -444,7 +739,7 @@ EMMResult emmeans(const Model &model, const String &factor, double conf_level)
 	check_model(model, "marginal means");
 	ReferenceGrid grid(model);
 	intptr_t target = factor_index(grid.layout, factor, "EMMs require");
-	auto L = grid.rows(target, -1, 0, -1);
+	auto L = grid.rows(target, -1, 0, String());
 	return compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, String(),
 	                          offset_reference_value(model));
 }
@@ -474,7 +769,7 @@ static ByEMMResult grid_by(const Model &model, const String &factor, const Strin
 	if (by == target) {
 		throw error("Factor and by-factor must be different variables");
 	}
-	intptr_t deriv = trend ? trend_index(grid.layout, var) : -1;
+	if (trend) trend_check(grid, var);
 	String adj = canonical_adjustment(adjustment);
 	const double offset = trend ? std::numeric_limits<double>::quiet_NaN() : offset_reference_value(model);
 
@@ -493,7 +788,7 @@ static ByEMMResult grid_by(const Model &model, const String &factor, const Strin
 	{
 		// The rows with the by-factor fixed to this level; the contrasts,
 		// and their adjustment, within it.
-		auto L = grid.rows(target, by, b, deriv);
+		auto L = grid.rows(target, by, b, var);
 		auto emm = compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, var, offset);
 		auto con = pairwise_contrasts(emm, model, adj);
 
@@ -544,13 +839,15 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 	bool bayesian = emm.is_bayesian;
 
 	// The linear functions of the EMMs, for the df of each contrast.
-	const bool have_L = emm.L.ndim() == 2 && emm.L.nrow() == K && emm.L.ncol() == model.nfixed;
+	// (K × nfixed, or K × every coefficient for a model with smooth terms.)
+	const bool have_L = emm.L.ndim() == 2 && emm.L.nrow() == K
+	                    && (emm.L.ncol() == model.nfixed || emm.L.ncol() == model.beta.size());
 	Eigen::MatrixXd Lm;
 	if (have_L)
 	{
-		Lm.resize(K, model.nfixed);
+		Lm.resize(K, emm.L.ncol());
 		for (intptr_t i = 0; i < K; i++)
-			for (intptr_t j = 0; j < model.nfixed; j++) Lm(i, j) = emm.L(i, j);
+			for (intptr_t j = 0; j < emm.L.ncol(); j++) Lm(i, j) = emm.L(i, j);
 	}
 	auto contrast_df = [&](intptr_t i, intptr_t j) -> double {
 		// Bayesian contrasts always use the Gaussian posterior (infinite df).
@@ -572,6 +869,11 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 	result.identical.assign((size_t) npairs, false);
 
 	result.label    = Array<String>(npairs, String());
+	if (bayesian)
+	{
+		result.lower = Array<double>(npairs, nan_init());
+		result.upper = Array<double>(npairs, nan_init());
+	}
 	result.estimate = Array<double>(npairs, 0.0);
 	result.se       = Array<double>(npairs, 0.0);
 	result.stat     = Array<double>(npairs, 0.0);
@@ -611,6 +913,11 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 				result.stat[idx] = nan;
 				result.dfs[idx] = contrast_df(i, j);
 				result.p_value[idx] = nan;
+				if (bayesian)
+				{
+					result.lower[idx] = 0.0;
+					result.upper[idx] = 0.0;
+				}
 				nidentical++;
 				idx++;
 				continue;
@@ -623,11 +930,31 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 
 			if (bayesian)
 			{
-				// Probability of direction: pd = Φ(|δ/σ|).
-				// This is the posterior probability that the contrast has the same
-				// sign as the point estimate, ranging from 0.5 (no evidence) to 1.0.
-				double pd = boost::math::cdf(ndist, std::abs(stat));
-				result.p_value[idx] = pd;
+				// Probability of direction, the posterior probability that the
+				// contrast has the sign of its estimate (0.5 to 1), and the
+				// credible interval, from the posterior the coefficient table
+				// summarises (audit A7-F9): for the contrast of a level with the
+				// reference level, those of its coefficient.
+				if (have_L)
+				{
+					std::vector<double> l((size_t) Lm.cols());
+					for (intptr_t c = 0; c < Lm.cols(); c++) l[(size_t) c] = Lm(i, c) - Lm(j, c);
+					auto lp = posthoc_linear_posterior(model, l.data(), Lm.cols(), emm.conf_level);
+					result.p_value[idx] = lp.pd;
+					result.lower[idx] = lp.lower;
+					result.upper[idx] = lp.upper;
+					if (lp.approximate) result.posterior_note = posterior_approximation_note();
+				}
+				else
+				{
+					// No linear functions (cannot happen for results of this
+					// file): the normal approximation.
+					const double z = boost::math::quantile(ndist, 1.0 - 0.5 * (1.0 - emm.conf_level));
+					result.p_value[idx] = boost::math::cdf(ndist, std::abs(stat));
+					result.lower[idx] = delta - z * se;
+					result.upper[idx] = delta + z * se;
+					result.posterior_note = posterior_approximation_note();
+				}
 			}
 			else
 			{
@@ -653,6 +980,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 	}
 
 	result.df = summary_df(result.dfs);
+	if (bayesian && emm.posterior_note.size() > 0) result.posterior_note = emm.posterior_note;
 	if (nidentical > 0)
 	{
 		if (!emm.trend.empty())
@@ -751,8 +1079,8 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 	check_model(model, "trends");
 	ReferenceGrid grid(model);
 	intptr_t target = factor_index(grid.layout, factor, "emtrends requires");
-	intptr_t deriv = trend_index(grid.layout, var);
-	auto L = grid.rows(target, -1, 0, deriv);
+	trend_check(grid, var);
+	auto L = grid.rows(target, -1, 0, var);
 	return compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, var,
 	                          std::numeric_limits<double>::quiet_NaN());
 }

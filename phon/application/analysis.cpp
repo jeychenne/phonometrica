@@ -797,6 +797,8 @@ void Analysis::write()
 						add_data_node(sn, "BasisZAbsorb", doubles_to_string(bd.Z_absorb));
 					if (bd.levels.size() > 0)
 						add_string_list(sn, "BasisLevels", bd.levels);
+					if (std::isfinite(bd.mean))
+						add_data_node(sn, "BasisMean", String::format("%.17g", bd.mean));
 					// te(), ti(): the cr basis of each margin, in order, with
 					// its own centring constraint for ti() (k × (k − 1)).
 					for (auto &mg : bd.margins)
@@ -808,6 +810,8 @@ void Analysis::write()
 						add_data_node(mn_node, "FDeriv2", doubles_to_string(mg.F_deriv2));
 						if (mg.Z_absorb.size() > 0)
 							add_data_node(mn_node, "ZAbsorb", doubles_to_string(mg.Z_absorb));
+						if (std::isfinite(mg.mean))
+							add_data_node(mn_node, "Mean", String::format("%.17g", mg.mean));
 					}
 				}
 			}
@@ -835,14 +839,17 @@ void Analysis::write()
 			add_data_node(mn, "ColMeans", doubles_to_string(m.col_means));
 		}
 
-		// Variable metadata for post-hoc analysis
-		if (m.has_variable_info())
+		// Variable metadata for post-hoc analysis, and of the variables of
+		// random slopes that are not in the fixed part (conditional
+		// prediction, audit A7-F11)
+		auto write_variables = [&](const char *node_name, const Array<stats::Model::VariableInfo> &infos)
 		{
-			auto vi_node = mn.append_child("VariableInfo");
+			if (infos.empty()) return;
+			auto vi_node = mn.append_child(node_name);
 
-			for (intptr_t i = 0; i < m.variable_info.size(); i++)
+			for (intptr_t i = 0; i < infos.size(); i++)
 			{
-				auto &vi = m.variable_info[i];
+				auto &vi = infos[i];
 				auto vn = vi_node.append_child("Var");
 				add_data_node(vn, "Name", vi.name);
 				add_data_node(vn, "Numeric", vi.numeric ? "true" : "false");
@@ -858,7 +865,9 @@ void Analysis::write()
 					add_string_list(vn, "Levels", vi.levels);
 				}
 			}
-		}
+		};
+		write_variables("VariableInfo", m.variable_info);
+		write_variables("RandomVariableInfo", m.random_variable_info);
 
 		// Estimation method and Bayesian posterior
 		if (m.is_bayesian())
@@ -869,6 +878,25 @@ void Analysis::write()
 			add_data_node(mn, "CiLower", doubles_to_string(m.ci_lower));
 			add_data_node(mn, "CiUpper", doubles_to_string(m.ci_upper));
 			add_data_node(mn, "Pd", doubles_to_string(m.pd));
+
+			// The posterior form the coefficient table summarises, for the post
+			// hoc functions and predict() (audit A7-F9).
+			if (m.posterior.recorded())
+			{
+				auto pf_node = mn.append_child("Posterior");
+				auto &pf = m.posterior;
+				add_data_node(pf_node, "Kind", pf.kind);
+				if (pf.is_mixture())
+				{
+					add_data_node(pf_node, "Components", String::convert(pf.ncomp));
+					add_data_node(pf_node, "Dim", String::convert(pf.dim));
+					add_data_node(pf_node, "Rescaled", pf.rescaled ? "true" : "false");
+					add_data_node(pf_node, "Weights", doubles_to_string(pf.weight));
+					add_data_node(pf_node, "Means", doubles_to_string(pf.mean));
+					add_data_node(pf_node, "Covariances", doubles_to_string(pf.cov));
+					if (!pf.skew.empty()) add_data_node(pf_node, "Skew", doubles_to_string(pf.skew));
+				}
+			}
 
 			if (!m.hyper_names.empty())
 			{
@@ -1130,6 +1158,7 @@ void Analysis::load()
 							Array<String> bd_levels;
 							std::vector<stats::SmoothBasis> bd_margins;
 							String bd_type, bd_variable;
+							double bd_mean = std::numeric_limits<double>::quiet_NaN();
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
 							intptr_t bd_null_dim = 0;
@@ -1159,6 +1188,7 @@ void Analysis::load()
 								else if (sfn == "BasisFDeriv2")     flat_fderiv2 = parse_doubles(sft);
 								else if (sfn == "BasisZAbsorb")     flat_zabsorb = parse_doubles(sft);
 								else if (sfn == "BasisLevels")      bd_levels = read_string_list(sf);
+								else if (sfn == "BasisMean")        bd_mean = parse_double_safe(sft);
 								else if (sfn == "BasisMargin")
 								{
 									// One margin of a te() or ti() term: a cr basis,
@@ -1175,6 +1205,7 @@ void Analysis::load()
 										else if (mfn == "Knots")   knots = parse_doubles(mft);
 										else if (mfn == "FDeriv2") fderiv2 = parse_doubles(mft);
 										else if (mfn == "ZAbsorb") zabsorb = parse_doubles(mft);
+										else if (mfn == "Mean")    mg.mean = parse_double_safe(mft);
 									}
 									mg.k_eff = mg.k;
 									if (mg.k > 1 && zabsorb.size() == mg.k * (mg.k - 1))
@@ -1232,6 +1263,7 @@ void Analysis::load()
 
 								// Levels: re-basis only.
 								bd.levels = bd_levels;
+								bd.mean = bd_mean;
 
 								// Margins: te() and ti() only (sm.k is then Π k_i,
 								// the row count of a te()'s Z_absorb; a ti() has
@@ -1247,10 +1279,22 @@ void Analysis::load()
 					else if (name == "Vcov")
 					{
 						auto flat = parse_doubles(text);
-						// Reconstruct as nfixed × nfixed 2D array.
-						if (m.nfixed > 0 && flat.size() == m.nfixed * m.nfixed)
+						// Reconstruct as a square 2D array: nfixed × nfixed, or
+						// for a model with smooth terms, whose nfixed counts the
+						// parametric coefficients only, P × P over all of them
+						// (it was dropped on reload before, so that marginal
+						// means and predict() of a reloaded GAM had no
+						// covariance).
+						intptr_t dim = 0;
+						if (m.nfixed > 0 && flat.size() == m.nfixed * m.nfixed) dim = m.nfixed;
+						else
 						{
-							m.vcov = Array<double>(m.nfixed, m.nfixed, 0.0);
+							intptr_t r = (intptr_t) std::llround(std::sqrt((double) flat.size()));
+							if (r > m.nfixed && r * r == flat.size()) dim = r;
+						}
+						if (dim > 0)
+						{
+							m.vcov = Array<double>(dim, dim, 0.0);
 							for (intptr_t k = 0; k < flat.size(); k++) {
 								m.vcov.data()[k] = flat[k];
 							}
@@ -1259,7 +1303,12 @@ void Analysis::load()
 					else if (name == "CoefDf")
 					{
 						auto flat = parse_doubles(text);
-						if (m.nfixed > 0 && flat.size() == m.nfixed) m.coef_df = flat;
+						// nfixed entries, or for a model with smooth terms one per
+						// coefficient (NaN for the basis coefficients), whose
+						// nfixed counts the parametric ones only: those were
+						// dropped on reload, and the marginal means of a reloaded
+						// Gaussian GAM used the normal quantile instead of n − edf.
+						if (m.nfixed > 0 && flat.size() >= m.nfixed) m.coef_df = flat;
 					}
 					else if (name == "SattVarpar")
 					{
@@ -1292,8 +1341,9 @@ void Analysis::load()
 							}
 						}
 					}
-					else if (name == "VariableInfo")
+					else if (name == "VariableInfo" || name == "RandomVariableInfo")
 					{
+						auto &infos = (name == "VariableInfo") ? m.variable_info : m.random_variable_info;
 						for (auto vn = field.first_child(); vn; vn = vn.next_sibling())
 						{
 							if (vn.name() != str("Var")) continue;
@@ -1320,7 +1370,7 @@ void Analysis::load()
 								else if (vfn == "OriginUnit") vi.unit.source_unit = vft;
 							}
 
-							m.variable_info.append(std::move(vi));
+							infos.append(std::move(vi));
 						}
 					}
 					else if (name == "Estimation")
@@ -1333,6 +1383,32 @@ void Analysis::load()
 					else if (name == "CiLower")         m.ci_lower = parse_doubles(text);
 					else if (name == "CiUpper")         m.ci_upper = parse_doubles(text);
 					else if (name == "Pd")              m.pd = parse_doubles(text);
+					else if (name == "Posterior")
+					{
+						stats::PosteriorForm pf;
+						for (auto pn = field.first_child(); pn; pn = pn.next_sibling())
+						{
+							auto pfn = str(pn.name());
+							auto pft = pn.text().get();
+							if (pfn == "Kind")             pf.kind = pft;
+							else if (pfn == "Components")  pf.ncomp = String(pft).to_int();
+							else if (pfn == "Dim")         pf.dim = String(pft).to_int();
+							else if (pfn == "Rescaled")    pf.rescaled = (str(pft) == str("true"));
+							else if (pfn == "Weights")     pf.weight = parse_doubles_vector(pft);
+							else if (pfn == "Means")       pf.mean = parse_doubles_vector(pft);
+							else if (pfn == "Covariances") pf.cov = parse_doubles_vector(pft);
+							else if (pfn == "Skew")        pf.skew = parse_doubles_vector(pft);
+						}
+						// A mixture whose arrays do not have their sizes is not
+						// used (the post hoc functions then say they approximate).
+						if (pf.kind == "mixture"
+						    && ((intptr_t) pf.weight.size() != pf.ncomp || (intptr_t) pf.mean.size() != pf.ncomp * pf.dim
+						        || (intptr_t) pf.cov.size() != pf.ncomp * pf.dim * pf.dim
+						        || (!pf.skew.empty()
+						            && (intptr_t) pf.skew.size() != pf.ncomp * stats::PosteriorForm::skew_size(pf.dim))))
+							pf = stats::PosteriorForm();
+						m.posterior = std::move(pf);
+					}
 					else if (name == "HyperNames")      m.hyper_names = read_string_list(field);
 					else if (name == "HyperPosteriorMean") m.hyper_posterior_mean = parse_doubles(text);
 					else if (name == "HyperPosteriorSd")   m.hyper_posterior_sd = parse_doubles(text);
