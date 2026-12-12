@@ -1,0 +1,167 @@
+# =====================================================================
+# test_term_order.phon — post hoc tests and prediction of models whose
+# terms are written in any order.
+#
+# Regression test. The formula a model stores (model.formula) is parsed
+# again to rebuild the design of the fit (DesignLayout, predict.cpp) for
+# predict(), emmeans(), emtrends() and pairwise(). The stored formula used
+# to gather a, b and a:b into "a * b" wherever they stood, so that
+#     y ~ a + x + grp + a:x    was stored as    y ~ a * x + grp
+# and the rebuilt design had the columns of a:x before those of grp, or
+# the variables of an interaction in another order (x + a + x:a stored as
+# a * x): the post hoc layer refused the model ("Column 5 of the model is
+# 'grp[young]', but its formula gives 'a[p]:x' there ... refit the
+# model"). Each formula below is fitted as written and compared with the
+# same model written in the usual order: marginal means, contrasts,
+# trends and predictions must be the same numbers. The stored formula
+# must give back the same columns, in the same order. Cases: a main effect
+# between the main effects and their interaction, a covariate before a
+# factor, x:a for a:x, an interaction before its main effects, factor by
+# factor, three-way interactions, no intercept, Poisson and logistic
+# GLMs, the parametric part of a GAM, Gaussian and Poisson mixed models,
+# random slopes in another order. Data: test/data/posthoc/term_order.csv
+# (synthetic: 12 speakers, a 3-level factor a, a 2-level factor grp
+# between speakers, a 2-level factor b within speakers, a covariate x,
+# a Gaussian response y, a count, a binary response hi).
+# =====================================================================
+
+import stat_assert
+
+var d = load(resolve_data_path("posthoc/term_order.csv"))
+
+# The columns of two tables, value by value; a text column must match exactly.
+function same_columns(tag as String, t1 as Object, t2 as Object, cols as List, rtol as Number)
+    for c = 1 to len(cols) do
+        var v1 = get_column(t1, cols[c])
+        var v2 = get_column(t2, cols[c])
+        if len(v1) != len(v2) then
+            record_fail(tag & " " & cols[c] & ": " & len(v1) & " values, expected " & len(v2))
+        else
+            for k = 1 to len(v1) do
+                check(tag & " " & cols[c] & " " & k, v1[k], v2[k], rtol, 1e-10)
+            end
+        end
+    end
+end
+
+function same_labels(tag as String, t1 as Object, t2 as Object, col as String)
+    var v1 = get_column(t1, col)
+    var v2 = get_column(t2, col)
+    if len(v1) != len(v2) then
+        record_fail(tag & " " & col & ": " & len(v1) & " rows, expected " & len(v2))
+        return null
+    end
+    for k = 1 to len(v1) do
+        if v1[k] == v2[k] then
+            record_pass()
+        else
+            record_fail(tag & " " & col & " " & k & ": '" & v1[k] & "', expected '" & v2[k] & "'")
+        end
+    end
+end
+
+# Refitting from the stored formula gives the same columns in the same order.
+function check_stored_formula(tag as String, m as Object, family as String)
+    var m2 = fit(m.formula, d, family)
+    var n1 = m.coef_names
+    var n2 = m2.coef_names
+    if len(n1) != len(n2) then
+        record_fail(tag & ": refit from '" & m.formula & "' has " & len(n2) & " columns, expected " & len(n1))
+        return null
+    end
+    for k = 1 to len(n1) do
+        if n1[k] == n2[k] then
+            record_pass()
+        else
+            record_fail(tag & ": refit from '" & m.formula & "' has '" & n2[k] & "' in column " & k & ", expected '" & n1[k] & "'")
+        end
+    end
+end
+
+var EST = ["Estimate", "SE", "Lower", "Upper"]
+
+# The model written in another order against the reference order: the
+# marginal means and pairwise contrasts of each factor, the trends of the
+# covariate trend within the first factor (none if trend is ""), and the
+# predictions at the rows of the data.
+function compare_models(tag as String, f as String, fref as String, family as String, factors as List, trend as String, rtol as Number)
+    try
+        var m = fit(f, d, family)
+        var mr = fit(fref, d, family)
+        check(tag & " loglik", m.loglik, mr.loglik, rtol, 0.0)
+        check_stored_formula(tag, m, family)
+        for i = 1 to len(factors) do
+            var e = emmeans(m, factors[i])
+            var er = emmeans(mr, factors[i])
+            same_labels(tag & " emm " & factors[i], e, er, "Level")
+            same_columns(tag & " emm " & factors[i], e, er, EST, rtol)
+            var c = pairwise(m, factors[i], "holm")
+            var cr = pairwise(mr, factors[i], "holm")
+            same_columns(tag & " pairs " & factors[i], c, cr, ["Estimate", "SE", "p"], rtol)
+        end
+        if trend != "" then
+            var t = emtrends(m, factors[1], trend)
+            var tr = emtrends(mr, factors[1], trend)
+            same_labels(tag & " trend", t, tr, "Level")
+            same_columns(tag & " trend", t, tr, EST, rtol)
+        end
+        var p = predict(m, d, {"bare": true})
+        var pr = predict(mr, d, {"bare": true})
+        same_columns(tag & " predict(m, data)", p, pr, ["Fit", "SE fit", "CI lower", "CI upper"], rtol)
+    catch e
+        record_fail(tag & " (" & f & "): " & e.message)
+    end
+end
+
+start_section("TERMS IN ANY ORDER (post hoc layer)")
+
+# A main effect between the main effects and their interaction.
+compare_models("later main effect", "y ~ a + x + grp + a:x", "y ~ a * x + grp", "gaussian", ["a", "grp"], "x", 1e-9)
+# Covariate first, interaction with its variables in another order.
+compare_models("x first", "y ~ x + a + x:a", "y ~ a * x", "gaussian", ["a"], "x", 1e-9)
+compare_models("x:a", "y ~ a + x + x:a", "y ~ a * x", "gaussian", ["a"], "x", 1e-9)
+# The interaction before its main effects.
+compare_models("interaction first", "y ~ a:x + a + x", "y ~ a * x", "gaussian", ["a"], "x", 1e-9)
+# Two factors, with the covariate between them and their interaction.
+compare_models("factor by factor", "y ~ a + grp + x + grp:a", "y ~ a * grp + x", "gaussian", ["a", "grp"], "x", 1e-9)
+# Three-way interaction, terms scrambled.
+compare_models("three-way", "y ~ grp:x:a + x + a:grp + grp + a + x:a + grp:x", "y ~ a * x * grp", "gaussian", ["a", "grp"], "x", 1e-9)
+compare_models("three-way, two-way terms after", "y ~ a + x + grp + a:x:grp + a:x + a:grp + x:grp", "y ~ a * x * grp", "gaussian", ["a", "grp"], "x", 1e-9)
+# Without an intercept (every level of a has its own column).
+compare_models("no intercept", "y ~ 0 + a + x + grp + a:x", "y ~ 0 + a * x + grp", "gaussian", ["a", "grp"], "x", 1e-9)
+compare_models("no intercept, x first", "y ~ 0 + x + a + x:a", "y ~ 0 + a * x", "gaussian", ["a"], "x", 1e-9)
+# GLMs.
+compare_models("poisson", "count ~ a + x + grp + a:x", "count ~ a * x + grp", "poisson", ["a", "grp"], "x", 1e-7)
+compare_models("logistic", "hi ~ a + grp + x + grp:a", "hi ~ a * grp + x", "binomial", ["a", "grp"], "x", 1e-7)
+# The parametric part of a GAM.
+compare_models("gam", "y ~ a + b + grp + a:b + s(x)", "y ~ a * b + grp + s(x)", "gaussian", ["a", "b", "grp"], "", 1e-6)
+# Mixed models: the same with a random intercept.
+compare_models("mixed", "y ~ a + x + grp + a:x + (1 | speaker)", "y ~ a * x + grp + (1 | speaker)", "gaussian", ["a", "grp"], "x", 1e-6)
+compare_models("mixed poisson", "count ~ a + x + grp + a:x + (1 | speaker)", "count ~ a * x + grp + (1 | speaker)", "poisson", ["a", "grp"], "x", 1e-5)
+
+# Random slopes in another order: the random-effects design of new data
+# (DesignLayout(model, group)) is rebuilt from the stored random term.
+# At the rows of the fit, the conditional prediction is the fitted value.
+var slope_formulas = ["y ~ a + b * x + (1 + b + x + x:b | speaker)", "y ~ a + b * x + (1 + x:b + b + x | speaker)", "y ~ a + x + grp + a:x + (1 + x | speaker)"]
+for i = 1 to len(slope_formulas) do
+    var f = slope_formulas[i]
+    try
+        var m = fit(f, d)
+        check_stored_formula("random slopes " & i, m, "gaussian")
+        var p = get_column(predict(m, d, {"re_form": "all", "bare": true}), "Fit")
+        var worst = 0.0
+        for k = 1 to len(p) do
+            var dk = abs(p[k] - m.fitted[k])
+            if dk > worst then
+                worst = dk
+            end
+        end
+        check("random slopes " & i & " (" & f & ") predict(m, data, all) = fitted", worst, 0.0, 0.0, 1e-8)
+        var e = emmeans(m, "a")
+        record_pass()
+    catch e
+        record_fail("random slopes " & i & " (" & f & "): " & e.message)
+    end
+end
+
+end_section()

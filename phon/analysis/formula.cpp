@@ -269,13 +269,19 @@ String FixedTerm::to_string(NameQuoter quote) const
 }
 
 
-// Helper: append a list of FixedTerms to `result`, collapsing any pattern
-// where the singletons {a} and {b} appear together with the two-way
-// interaction {a, b} back into the compact "a * b" form. Two-way collapse
-// only; three-way and higher interactions stay in colon notation, matching
-// the conservative policy documented in Formula::to_string. Used by both
-// the fixed-effects serialiser and the random-slope serialiser so that
-// `a*b` round-trips identically in both contexts.
+// Helper: append a list of FixedTerms to `result`, writing the singletons
+// {a} and {b} followed at once by the interaction a:b (variables in that
+// order) as the compact "a * b", which the parser expands back into the
+// same three terms in the same order. Nothing else is collapsed: the fit
+// builds the columns of the design in the order of the terms and of the
+// variables within an interaction, and the stored formula (model.formula)
+// is parsed again to rebuild that design (DesignLayout, predict.cpp), so
+// parsing what this writes must give the terms exactly as they were, in
+// the same order. Collapsing a + x + g + a:x into a * x + g, or
+// x + a + a:x (or a + x + x:a) into a * x, reorders the columns. Three-way
+// and higher interactions stay in colon notation. Used by both the
+// fixed-effects serialiser and the random-slope serialiser, so that `a*b`
+// round-trips identically in both contexts.
 //
 // `need_plus`: in/out. If true on entry, emits " + " before the first
 // term. Set to true on exit if any terms were emitted.
@@ -285,94 +291,21 @@ static void append_term_array(String &result,
                               NameQuoter quote_name = phonometrica::stats::quote_name)
 {
 	const intptr_t n = terms.size();
-	Array<bool> consumed;
-	for (intptr_t i = 0; i < n; i++)
-		consumed.append(false);
-
-	auto find_singleton = [&](const String &v) -> intptr_t {
-		for (intptr_t k = 0; k < n; k++) {
-			if (consumed[k]) continue;
-			const auto &t = terms[k];
-			if (t.variables.size() == 1 && t.variables[0] == v)
-				return k;
-		}
-		return -1;
-	};
-
 	for (intptr_t i = 0; i < n; i++)
 	{
-		if (consumed[i]) continue;
-		const auto &term = terms[i];
-
-		// Pattern A: singleton {a}; look ahead for an interaction {a, b}
-		// whose other singleton {b} is also present.
-		if (term.variables.size() == 1)
-		{
-			const String &a = term.variables[0];
-			intptr_t collapse_pair_idx = -1;
-			intptr_t collapse_singleton_idx = -1;
-			String b_var;
-
-			for (intptr_t k = 0; k < n; k++)
-			{
-				if (k == i || consumed[k]) continue;
-				const auto &t = terms[k];
-				if (t.variables.size() != 2) continue;
-				if (t.variables[0] == a) {
-					b_var = t.variables[1];
-				} else if (t.variables[1] == a) {
-					b_var = t.variables[0];
-				} else {
-					continue;
-				}
-				intptr_t s = find_singleton(b_var);
-				if (s != -1) {
-					collapse_pair_idx = k;
-					collapse_singleton_idx = s;
-					break;
-				}
-			}
-
-			if (collapse_pair_idx != -1)
-			{
-				if (need_plus) result.append(" + ");
-				result.append(quote_name(a));
-				result.append(" * ");
-				result.append(quote_name(b_var));
-				need_plus = true;
-				consumed[i] = true;
-				consumed[collapse_pair_idx] = true;
-				consumed[collapse_singleton_idx] = true;
-				continue;
-			}
-		}
-		// Pattern B: interaction {a, b}; look for both singletons.
-		else if (term.variables.size() == 2)
-		{
-			const String &a = term.variables[0];
-			const String &b = term.variables[1];
-			intptr_t sa = find_singleton(a);
-			intptr_t sb = find_singleton(b);
-			if (sa != -1 && sb != -1)
-			{
-				if (need_plus) result.append(" + ");
-				result.append(quote_name(a));
-				result.append(" * ");
-				result.append(quote_name(b));
-				need_plus = true;
-				consumed[i] = true;
-				consumed[sa] = true;
-				consumed[sb] = true;
-				continue;
-			}
-		}
-
-		// Default: emit this term as-is (lone singleton, lone interaction,
-		// or any higher-order term).
 		if (need_plus) result.append(" + ");
-		result.append(term.to_string(quote_name));
 		need_plus = true;
-		consumed[i] = true;
+		if (i + 2 < n && terms[i].variables.size() == 1 && terms[i + 1].variables.size() == 1 &&
+		    terms[i + 2].variables.size() == 2 && terms[i + 2].variables[0] == terms[i].variables[0] &&
+		    terms[i + 2].variables[1] == terms[i + 1].variables[0])
+		{
+			result.append(quote_name(terms[i].variables[0]));
+			result.append(" * ");
+			result.append(quote_name(terms[i + 1].variables[0]));
+			i += 2;
+			continue;
+		}
+		result.append(terms[i].to_string(quote_name));
 	}
 }
 
@@ -594,17 +527,15 @@ String Formula::to_string(NameQuoter quote_name) const
 
 	bool need_plus = false;
 
-	// Walk the fixed-effects array, collapsing any pattern where a two-way
-	// interaction {a, b} is accompanied by both singletons {a} and {b} into
-	// "a * b". The * notation is only used when all three terms are present
-	// so that we never silently introduce or drop main effects:
-	//   a + b + a:b   →  a * b
-	//   a + b         →  a + b      (no a:b, no collapse)
-	//   a:b           →  a:b        (no main effects, no collapse)
-	// Three-way and higher interactions stay as colon notation (collapsing
-	// is conservative on purpose). The same logic is applied to random-slope
-	// arrays in RandomTerm::to_string via the shared `append_term_array`
-	// helper, so `a*b` round-trips identically in both contexts.
+	// The fixed terms in their order, a + b + a:b written next to each
+	// other as "a * b" (append_term_array): parsing the result gives the
+	// same terms in the same order, which the fit and DesignLayout rely on.
+	//   a + b + a:b       →  a * b
+	//   a + x + g + a:x   →  a + x + g + a:x   (not adjacent: no collapse)
+	//   a + b + b:a       →  a + b + b:a       (other variable order)
+	//   a:b               →  a:b
+	// Three-way and higher interactions stay as colon notation. The same
+	// logic is applied to random-slope arrays in RandomTerm::to_string.
 	append_term_array(result, fixed, need_plus, quote_name);
 
 	for (intptr_t i = 0; i < smooth.size(); i++)

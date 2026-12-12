@@ -1,0 +1,356 @@
+# =====================================================================
+# test_student_mixed_se.phon — standard errors of the fixed effects of
+# Student-t mixed models (reference_student_mixed_se.json, from
+# gen_reference_student_mixed_se.R: glmmTMB 1.1.13), and the same
+# covariance against the engine's own Laplace log-likelihood
+# differentiated here, without R.
+#
+# Regression test for audit finding A7-F8: the covariance is the beta
+# block of the inverse Hessian of the Laplace log-likelihood in all the
+# parameters. The finite-difference Hessian was taken of an objective
+# whose inner solve for the random effects stopped at a Newton decrement
+# of 1e-6 (an EM-type iteration converging slowly at small nu), and the
+# standard errors were up to 41 % too large on the audit's dataset (SE
+# of a[p]:x 3.265 against 2.311, of x 1.854 against 1.471).
+#
+# Checks:
+#   * against glmmTMB, five fits (the audit's dataset, nu-hat = 2.45;
+#     simulated data with nu-hat = 2.23, 5.0, 27.9; a random slope with
+#     nu-hat = 4.0): log-likelihood (1e-4), nu (0.5 %), coefficients (1 %
+#     of an SE), SEs (0.1 %; the two programs agree within 2e-5 and
+#     glmmTMB's own SEs agree with numDeriv's Hessian of its objective
+#     within 4e-5; the SEs were 0.4 % to 55 % off before the fix),
+#     converged, no warning;
+#   * the same fits in other units of the response (follow-up to A7-F8):
+#     the audit's dataset in kHz and in mHz and the random-slope model
+#     with y * 1e6 and x * 100 against glmmTMB's fits in the original
+#     units (log-likelihood plus n log c, nu, coefficients and SEs divided
+#     by their unit factor, at the tolerances above); and, without R, the
+#     same against the engine's own fit in the original units, with and
+#     without random effects (1e-6 in the log-likelihood, 1e-5 in nu,
+#     1e-4 SE in the coefficients, 1e-4 in the SEs; measured 1e-11, 1e-8,
+#     1e-7 and 3e-7). The optimiser used to take its steps in the units of
+#     the response: in kHz the fit stopped 2.7e-4 below the maximum, in
+#     mHz 0.028, and with y * 1e6 the random-slope model stopped 7.4 below
+#     it with nu = 6.14 instead of 4.02 (105 of these 131 checks failed);
+#   * against the engine itself, three random-intercept fits (the audit's
+#     dataset, the same in kHz, nu-hat = 2.23): evaluate() at the fitted
+#     point gives the reported log-likelihood (1e-9 relative), and the beta
+#     block of the inverse of a Hessian of -evaluate(model, overrides)
+#     .loglik, with the conditional modes solved again at every point,
+#     in the coordinates (beta, log SD of the speakers, log sigma, log nu)
+#     and by central differences with Richardson's extrapolation (steps of
+#     0.1 and 0.05 of each SE, 0.02 and 0.01 in the log coordinates), gives
+#     the reported SEs (5e-4). In kHz the step of the old difference was
+#     0.7 of an SE, and the SE of x was 2.8 % too small;
+#   * the conditional prediction (re_form = "all") of three speakers of the
+#     audit's dataset: fit (1e-3 of an SE) and SE (0.1 %) against the
+#     prediction-error variance computed in R at glmmTMB's estimates with
+#     the observed information of the t log-likelihood, the matrix of the
+#     Laplace approximation (34 of its 180 weights are negative; the
+#     working weights used in their place gave SEs up to 18 % too small).
+# =====================================================================
+
+import stat_assert
+
+function check_rel(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+var REF = load_reference(resolve_sibling("reference_student_mixed_se.json"))
+var refs = REF["models"]
+
+start_section("STUDENT-T MIXED MODELS: STANDARD ERRORS AGAINST GLMMTMB (A7-F8)")
+
+var names = ["audit", "nu22", "nu5", "nu30", "slope"]
+for k = 1 to len(names) do
+    var tag = names[k]
+    var r = refs[tag]
+    var d = load(resolve_data_path("student_mixed_se/" & r["file"]))
+    try
+        var m = fit(r["formula"], d, "student")
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.0001)
+        check_rel(tag & " nu", m.nu, r["nu"], 0.005)
+        var b = get_coef(m)
+        var se = m.se
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.01 * r["se"][j])
+            check_rel(tag & " se " & j, se[j], r["se"][j], 0.001)
+        end
+        if m.converged and m.warning == "" then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()
+
+
+# ── The same fits in other units ────────────────────────────────────
+
+# Factor by which coefficient j of y ~ a + x + grp + a:x is multiplied
+# when y is multiplied by c and x by k (x, a[p]:x and a[t]:x are
+# coefficients 4, 6 and 7).
+function unit_factor(j as Number, c as Number, k as Number)
+    if j == 4 or j == 6 or j == 7 then
+        return c / k
+    end
+    return c
+end
+
+# A fit to y * c and x * k against the fit m0 to y and x: log-likelihood
+# plus n log c, nu, coefficients and SEs divided by their unit factor.
+function check_equivariant(tag as String, m as Object, m0 as Object, n as Number, c as Number, k as Number)
+    check(tag & ": log-likelihood + n log c", m.loglik + n * log(c), m0.loglik, 0.0, 0.000001)
+    check_rel(tag & ": nu", m.nu, m0.nu, 0.00001)
+    var b = get_coef(m)
+    var b0 = get_coef(m0)
+    for j = 1 to len(b0) do
+        var f = unit_factor(j, c, k)
+        check(tag & ": coef " & j, b[j] / f, b0[j], 0.0, 0.0001 * m0.se[j])
+        check_rel(tag & ": se " & j, m.se[j] / f, m0.se[j], 0.0001)
+    end
+end
+
+start_section("STUDENT-T MODELS: THE SAME FIT IN EVERY UNIT OF THE RESPONSE (A7-F8, FOLLOW-UP)")
+
+# Against glmmTMB's fit of the same data in their original units: the
+# audit's dataset in kHz and in mHz, the random-slope model with y * 1e6
+# and x * 100. Before the fix the optimiser took its steps in the units
+# of the response: these fits stopped 2.7e-4, 0.028 and 7.4 below the
+# maximum (nu = 6.14 instead of 4.02 for the last), with no warning.
+var scaled = [["audit_khz.tsv", "audit", 0.001, 1, 180], ["audit_mhz.tsv", "audit", 1000, 1, 180], ["slope_scaled.tsv", "slope", 1000000, 100, 400]]
+for k = 1 to len(scaled) do
+    var sc = scaled[k]
+    var tag = sc[1]
+    var r = refs[sc[2]]
+    var c = sc[3]
+    var kx = sc[4]
+    var d = load(resolve_data_path("student_mixed_se/" & tag))
+    try
+        var m = fit(r["formula"], d, "student")
+        check(tag & " loglik + n log c (glmmTMB)", m.loglik + sc[5] * log(c), r["loglik"], 0.0, 0.0001)
+        check_rel(tag & " nu (glmmTMB)", m.nu, r["nu"], 0.005)
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            var f = unit_factor(j, c, kx)
+            check(tag & " coef " & j & " (glmmTMB)", b[j] / f, r["coef"][j], 0.0, 0.01 * r["se"][j])
+            check_rel(tag & " se " & j & " (glmmTMB)", m.se[j] / f, r["se"][j], 0.001)
+        end
+        if m.converged and m.warning == "" then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# Against the engine's own fit in the original units (no R): with and
+# without random effects. Measured: 1e-11 in the log-likelihood, 1e-7 SE
+# in the coefficients and 3e-7 in the SEs; before the fix the fits in kHz
+# were 2.7e-4 (mixed) and 2.2e-5 (no random effects) below the fit in Hz.
+try
+    var da = load(resolve_data_path("student_mixed_se/audit.tsv"))
+    var dk = load(resolve_data_path("student_mixed_se/audit_khz.tsv"))
+    var dm = load(resolve_data_path("student_mixed_se/audit_mhz.tsv"))
+    var fm = "y ~ a + x + grp + a:x + (1 | speaker)"
+    var m0 = fit(fm, da, "student")
+    check_equivariant("mixed, kHz", fit(fm, dk, "student"), m0, 180, 0.001, 1)
+    check_equivariant("mixed, mHz", fit(fm, dm, "student"), m0, 180, 1000, 1)
+    var fl = "y ~ a + x + grp + a:x"
+    var l0 = fit(fl, da, "student")
+    check_equivariant("no random effects, kHz", fit(fl, dk, "student"), l0, 180, 0.001, 1)
+    check_equivariant("no random effects, mHz", fit(fl, dm, "student"), l0, 180, 1000, 1)
+    var fs = refs["slope"]["formula"]
+    var s0 = fit(fs, load(resolve_data_path("student_mixed_se/slope.tsv")), "student")
+    check_equivariant("random slope, y * 1e6, x * 100", fit(fs, load(resolve_data_path("student_mixed_se/slope_scaled.tsv")), "student"), s0, 400, 1000000, 100)
+catch e
+    record_fail("fits in other units: threw exception: " & e.message)
+end
+
+end_section()
+
+
+# ── The covariance against the engine's own Hessian ─────────────────
+
+# Inverse of a symmetric positive definite matrix (Gauss-Jordan with
+# partial pivoting); null if a pivot is not positive.
+function invert(A as Object, n as Number)
+    var M = zeros(n, 2 * n)
+    for i = 1 to n do
+        for j = 1 to n do
+            M[i, j] = A[i, j]
+        end
+        M[i, n + i] = 1.0
+    end
+    for c = 1 to n do
+        var piv = c
+        for i = c + 1 to n do
+            if abs(M[i, c]) > abs(M[piv, c]) then
+                piv = i
+            end
+        end
+        if not (abs(M[piv, c]) > 0) then
+            return null
+        end
+        if piv != c then
+            for j = 1 to 2 * n do
+                var tmp = M[c, j]
+                M[c, j] = M[piv, j]
+                M[piv, j] = tmp
+            end
+        end
+        var pv = M[c, c]
+        for j = 1 to 2 * n do
+            M[c, j] = M[c, j] / pv
+        end
+        for i = 1 to n do
+            if i != c then
+                var f = M[i, c]
+                if f != 0 then
+                    for j = 1 to 2 * n do
+                        M[i, j] = M[i, j] - f * M[c, j]
+                    end
+                end
+            end
+        end
+    end
+    var R = zeros(n, n)
+    for i = 1 to n do
+        for j = 1 to n do
+            R[i, j] = M[i, n + j]
+        end
+    end
+    return R
+end
+
+# Negative Laplace log-likelihood at x = (beta, log SD, log sigma, log nu),
+# the conditional modes solved again at that point.
+function nll_at(m as Object, x as Object, p as Number)
+    var beta = []
+    for j = 1 to p do
+        append(beta, x[j])
+    end
+    var S = zeros(1, 1)
+    S[1, 1] = exp(2 * x[p + 1])
+    var ov = {"beta": beta, "Sigma": [S], "sigma": exp(x[p + 2]), "nu": exp(x[p + 3]), "refit_u": true}
+    return -evaluate(m, ov)["loglik"]
+end
+
+# Hessian by central differences with steps h (vector), Richardson's
+# extrapolation over h and h/2.
+function fd_hessian(m as Object, x0 as Object, h as Object, p as Number, scale as Number)
+    var n = p + 3
+    var H = zeros(n, n)
+    var f0 = nll_at(m, x0, p)
+    for a = 1 to n do
+        for c = a to n do
+            var ha = h[a] * scale
+            var hc = h[c] * scale
+            var v = 0
+            if a == c then
+                var xp = x0
+                var xm = x0
+                xp[a] = x0[a] + ha
+                xm[a] = x0[a] - ha
+                v = (nll_at(m, xp, p) - 2 * f0 + nll_at(m, xm, p)) / (ha * ha)
+            else
+                var xpp = x0
+                var xpm = x0
+                var xmp = x0
+                var xmm = x0
+                xpp[a] = x0[a] + ha
+                xpp[c] = x0[c] + hc
+                xpm[a] = x0[a] + ha
+                xpm[c] = x0[c] - hc
+                xmp[a] = x0[a] - ha
+                xmp[c] = x0[c] + hc
+                xmm[a] = x0[a] - ha
+                xmm[c] = x0[c] - hc
+                v = (nll_at(m, xpp, p) - nll_at(m, xpm, p) - nll_at(m, xmp, p) + nll_at(m, xmm, p)) / (4 * ha * hc)
+            end
+            H[a, c] = v
+            H[c, a] = v
+        end
+    end
+    return H
+end
+
+start_section("STUDENT-T MIXED MODELS: COVARIANCE AGAINST THE ENGINE'S OWN HESSIAN (A7-F8)")
+
+var own = ["audit.tsv", "audit_khz.tsv", "nu22.tsv"]
+for k = 1 to len(own) do
+    var tag = own[k]
+    var d = load(resolve_data_path("student_mixed_se/" & tag))
+    try
+        var m = fit("y ~ a + x + grp + a:x + (1 | speaker)", d, "student")
+        check_rel(tag & ": evaluate() = reported log-likelihood", evaluate(m)["loglik"], m.loglik, 0.000000001)
+        var b = get_coef(m)
+        var p = len(b)
+        var n = p + 3
+        var x0 = zeros(n)
+        var h = zeros(n)
+        for j = 1 to p do
+            x0[j] = b[j]
+            h[j] = 0.1 * m.se[j]
+        end
+        x0[p + 1] = log(m.ranef_sd[1])
+        x0[p + 2] = log(m.sigma)
+        x0[p + 3] = log(m.nu)
+        for j = p + 1 to n do
+            h[j] = 0.02
+        end
+        check_rel(tag & ": refitted modes give the reported log-likelihood", -nll_at(m, x0, p), m.loglik, 0.000000001)
+        var H1 = fd_hessian(m, x0, h, p, 1.0)
+        var H2 = fd_hessian(m, x0, h, p, 0.5)
+        var HR = zeros(n, n)
+        for a = 1 to n do
+            for c = 1 to n do
+                HR[a, c] = (4 * H2[a, c] - H1[a, c]) / 3
+            end
+        end
+        var V = invert(HR, n)
+        if V == null then
+            record_fail(tag & ": the Hessian of the engine's log-likelihood is singular")
+        else
+            for j = 1 to p do
+                if V[j, j] > 0 then
+                    check_rel(tag & ": SE " & j & " = inverse Hessian of the engine's log-likelihood", m.se[j], sqrt(V[j, j]), 0.0005)
+                else
+                    record_fail(tag & ": the inverse Hessian is not positive definite (diagonal " & j & ")")
+                end
+            end
+        end
+    catch e
+        record_fail(tag & ": threw exception: " & e.message)
+    end
+end
+
+end_section()
+
+
+start_section("STUDENT-T MIXED MODELS: CONDITIONAL PREDICTION WITH THE OBSERVED INFORMATION (A7-F8)")
+
+var cr = REF["conditional"]
+try
+    var dc = load(resolve_data_path("student_mixed_se/audit.tsv"))
+    var nd = load(resolve_data_path("student_mixed_se/" & cr["file"]))
+    var mc = fit(cr["formula"], dc, "student")
+    var pc = predict(mc, nd, {"re_form": "all", "bare": true})
+    var fc = get_column(pc, "Fit")
+    var sc = get_column(pc, "SE fit")
+    for k = 1 to len(cr["se"]) do
+        check("conditional fit " & k, fc[k], cr["fit"][k], 0.0, 0.001 * cr["se"][k])
+        check_rel("conditional SE " & k, sc[k], cr["se"][k], 0.001)
+    end
+catch e
+    record_fail("conditional prediction: threw exception: " & e.message)
+end
+
+end_section()

@@ -1150,11 +1150,17 @@ void register_emmeans(Runtime &rt)
 // evaluate(model) -> Table: the Laplace NLL and its components at the
 // fitted point (the application's evaluate() without overrides), for the
 // validation suites: { loglik, laplace_nll, cond_nll, prior_nll,
-// log_det_Huu, const_term, reml_term }.
+// log_det_Huu, const_term, reml_term, laplace_method }.
+// evaluate(model, overrides) -> Table: the same at another point, as the
+// application's evaluate(model, table): keys "beta" (List), "Sigma" (List
+// of q × q arrays, one per grouping factor), "sigma", "nu", "theta_nb",
+// "phi" (numbers) and "refit_u" (the conditional modes solved again at that
+// point). Used by test_student_mixed_se.phon to differentiate the Laplace
+// log-likelihood independently of the fit (audit A7-F8).
 void register_evaluate(Runtime &rt)
 {
-	rt.add_function("evaluate", [](Isolate &iso, const stats::Model &model) -> Table {
-		stats::EvaluationOverrides ov;
+	auto key = [](const char *k) { return Variant::make(String(k)); };
+	auto run = [key](Isolate &iso, const stats::Model &model, const stats::EvaluationOverrides &ov) -> Table {
 		stats::EvaluationResult result;
 		try
 		{
@@ -1165,7 +1171,6 @@ void register_evaluate(Runtime &rt)
 			raise_from(iso, e);
 		}
 		if (!result.ok) iso.raise(String::format("evaluate(): %s", result.error.data()), 0);
-		auto key = [](const char *k) { return Variant::make(String(k)); };
 		Table out;
 		out.set(key("loglik"), Variant::make(-result.laplace_nll));
 		out.set(key("laplace_nll"), Variant::make(result.laplace_nll));
@@ -1174,7 +1179,51 @@ void register_evaluate(Runtime &rt)
 		out.set(key("log_det_Huu"), Variant::make(result.log_det_Huu));
 		out.set(key("const_term"), Variant::make(result.const_term));
 		out.set(key("reml_term"), Variant::make(result.reml_term));
+		out.set(key("laplace_method"), Variant::make(result.laplace_method));
 		return out;
+	};
+	rt.add_function("evaluate", [run](Isolate &iso, const stats::Model &model) -> Table {
+		stats::EvaluationOverrides ov;
+		return run(iso, model, ov);
+	});
+	rt.add_function("evaluate", [run, key](Isolate &iso, const stats::Model &model, const Table &table) -> Table {
+		Array<double> beta_arr;
+		std::vector<Array<double>> sigma_vec;
+		stats::EvaluationOverrides ov;
+		try
+		{
+			if (auto v = table.get(key("beta")); !v.is_null())
+			{
+				auto lst = v.to<List>();
+				beta_arr = Array<double>(lst.size(), 0.0);
+				for (intptr_t k = 1; k <= lst.size(); k++) beta_arr[k - 1] = lst.get(k).to<double>();
+				ov.beta = &beta_arr;
+			}
+			if (auto v = table.get(key("Sigma")); !v.is_null())
+			{
+				auto lst = v.to<List>();
+				for (intptr_t k = 1; k <= lst.size(); k++)
+				{
+					NumArray flat = lst.get(k).to<NumArray>().contiguous();
+					const double *src = flat.data() + flat.offset();
+					Array<double> a = (flat.rank() == 2) ? Array<double>(flat.dim(0), flat.dim(1), 0.0)
+					                                     : Array<double>(flat.size(), 0.0);
+					for (intptr_t i = 0; i < flat.size(); i++) a[i] = src[i];
+					sigma_vec.push_back(std::move(a));
+				}
+				ov.Sigma = &sigma_vec;
+			}
+			if (auto v = table.get(key("sigma")); !v.is_null()) { ov.has_sigma = true; ov.sigma_val = v.to<double>(); }
+			if (auto v = table.get(key("nu")); !v.is_null()) { ov.has_nu = true; ov.nu_val = v.to<double>(); }
+			if (auto v = table.get(key("theta_nb")); !v.is_null()) { ov.has_theta_nb = true; ov.theta_nb_val = v.to<double>(); }
+			if (auto v = table.get(key("phi")); !v.is_null()) { ov.has_phi = true; ov.phi_val = v.to<double>(); }
+			if (auto v = table.get(key("refit_u")); !v.is_null()) ov.refit_u = v.to<bool>();
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		return run(iso, model, ov);
 	});
 }
 

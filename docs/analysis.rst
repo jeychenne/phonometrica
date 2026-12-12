@@ -946,6 +946,23 @@ instead, which is too small; the model is then marked as not well identified and
 Gaussian mixed models the covariance of the GLS estimate given the variance parameters is the one lme4 and lmerTest
 report.
 
+The Hessian is computed by finite differences of the Laplace log-likelihood, which must therefore be computed to
+full precision at every point. The random effects at each point are found by Newton's method on the observed
+information of the family (the matrix of the Laplace approximation), which converges to rounding in a few steps.
+For the Student *t*, the negative binomial and the beta families this replaces the iteration on the working weights
+of the fit, which converges slowly for the Student *t* with few degrees of freedom: it used to stop with an error of
+a few :math:`10^{-7}` in the log-likelihood, enough to make the standard errors of a Student-*t* mixed model up to
+40 % too large. The step along each fixed effect is 1 % of its standard error given the other parameters, so that the
+result does not depend on the units of the response; the other parameters (logarithms of standard deviations and
+dispersions, correlations; for the Student *t*, the logarithms of :math:`\sigma` and of the standard deviations are
+taken relative to the scale of the response, see "Optimizer dispatch") are moved by :math:`10^{-3}` of their value (at least
+:math:`10^{-3}`). For Student-*t* mixed models with :math:`\hat\nu` from 2.2 to 28, with a random intercept or a
+random slope, the standard errors agree with glmmTMB's within :math:`2 \cdot 10^{-5}` (relative). The observed
+information of the Student *t* is negative for an observation far in the tail; where that makes the matrix of a
+speaker's random effects indefinite, the Laplace approximation uses the working weights of the fit for it instead.
+If the approximation changes from one form to the other between the points at which the Hessian is computed, the
+log-likelihood is not smooth there, and the model's ``warning`` says that the standard errors may be inaccurate.
+
 
 Models without random effects
 -----------------------------
@@ -1289,11 +1306,13 @@ interval uses Student's *t* with Satterthwaite's degrees of freedom of that vari
 parameters enters through them, as for a contrast of fixed effects); for the other families, the standard normal,
 with :math:`C` the Hessian of the penalised log-likelihood in the fixed and random effects at the fit (the matrix
 whose inverse glmmTMB uses for its random effects), and the covariance of the fixed effects of the coefficient table.
+That Hessian uses the observed information of the family, as the Laplace approximation of the fit does, also when
+some of its weights are negative (the Student *t*'s, for observations far in the tails).
 
 What the interval does not include: the uncertainty of the variance parameters is not carried into the speaker's
 random effect itself (as in ``lme4``, unlike ``glmmTMB``'s ``predict(se.fit = TRUE)``, which adds it: on the
 binomial, Poisson, negative binomial and beta random-intercept models checked, glmmTMB's standard errors of
-conditional predictions were up to 5 % larger). The interval is
+conditional predictions were up to 5 % larger, and up to 1 % on a Student-*t* model). The interval is
 therefore somewhat too narrow when the grouping factor has few levels or few observations per level. In simulations
 of a speaker's true mean (95 % intervals, REML), the interval covered it in 94.0 % of 2,000 replicates with 40
 speakers of 2 observations each, 94.3 % with 10 speakers of 30, 95.1 % (95.1 % with the item left out) with 20
@@ -2534,6 +2553,27 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    Starting values, finite-difference steps and the path of the optimizer
    are then the same whatever the units of the predictors.
 
+   The Student *t* is a model of location and scale, like the Gaussian
+   model, and its fit is also the same whatever the unit of the response.
+   The optimizer measures the fixed effects in units of the scale of the
+   response (1.4826 times the median absolute deviation of the residuals of
+   the least-squares fit), and the logarithms of the standard deviations of
+   the random effects and of :math:`\sigma` from the logarithm of that
+   scale; the starting values and their lower limits are set relative to it,
+   and the test of whether the matrix of the Laplace approximation is
+   positive definite is relative to the size of that matrix. A response
+   multiplied by :math:`c` then gives the same fit: the log-likelihood lower
+   by :math:`n \log c`, :math:`\hat\nu` unchanged, and the estimates and
+   their standard errors multiplied by :math:`c`, to within
+   :math:`10^{-11}` in the log-likelihood and :math:`10^{-7}` standard
+   errors in the estimates on the models checked, with and without random
+   effects. The optimizer used to take its steps in the units of the
+   response. Fitted in kHz rather than in Hz, a model stopped
+   :math:`3 \times 10^{-4}` below the maximum of its log-likelihood; with
+   the response multiplied by 1000 it stopped 0.03 below it, and a model
+   with a random slope and the response multiplied by a million stopped 7
+   below it (:math:`\hat\nu` = 6.1 instead of 4.0), all without a warning.
+
    The likelihood of a Gaussian mixed model is computed as lme4 computes it:
    through the Cholesky factor of each covariance matrix rather than its
    inverse, which keeps it accurate when a covariance matrix is close to
@@ -2601,13 +2641,18 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    :math:`3 \times 10^{-5}` below the maximum.) For non-Gaussian models, each
    evaluation of the objective first finds the conditional modes of the
    random effects (and, in the first phase, the fixed effects) by penalized
-   iteratively reweighted least squares, with step halving; this inner
-   iteration stops when its Newton step is below :math:`10^{-8}` standard
-   errors in every coefficient (:math:`10^{-10}` for the random effects
-   alone), measured by the Newton decrement, which does not depend on the
-   units of the predictors or of the response, or when that step has
-   stopped shrinking below :math:`10^{-6}` (rounding), and after 100
-   iterations at most. Whatever their own stopping rule, the fit is then checked:
+   iteratively reweighted least squares, with step halving (when the fixed
+   effects are held, as in the second phase, the steps for the random
+   effects of Student-*t*, negative binomial and beta models are Newton's,
+   on the observed information, wherever it is positive definite: the
+   working weights of these families are not the curvature of the
+   log-likelihood, and the iteration they define converges only linearly);
+   this inner iteration stops when its Newton step is below
+   :math:`10^{-8}` standard errors in every coefficient (:math:`10^{-10}`
+   for the random effects alone), measured by the Newton decrement, which
+   does not depend on the units of the predictors or of the response, or
+   when that step has stopped shrinking below :math:`10^{-6}` (rounding),
+   and after 100 iterations at most. Whatever their own stopping rule, the fit is then checked:
    the optimizer is restarted from its stopping point until a restart gains
    no more than :math:`10^{-7}` in log-likelihood (or the rounding level);
    a standard deviation that collapsed far

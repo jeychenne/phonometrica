@@ -359,6 +359,36 @@ Release notes
   the speaker's mean in 93 % to 95 % of simulated samples. With one grouping factor of several (``re_form =
   "speaker"``), the prediction is the mean of the speaker for a typical item. The interval does not include the
   uncertainty of the variance parameters in the random effects; the manual says what this means for small samples.
+- Fixed: the **standard errors of Student-t mixed models** were too large when the degrees of freedom were small, by
+  up to 40 % for some coefficients (slopes most), although the estimates were right. They come from the curvature of
+  the log-likelihood, measured numerically, and the random effects at each point where it was measured were computed
+  by an iteration that converges slowly for the Student *t* and stopped before full precision. The random effects are
+  now computed by Newton's method, to full precision, for the Student-*t*, negative binomial and beta families, and
+  the curvature is measured with steps proportional to each coefficient's standard error, so that it no longer
+  depends on the units of the response. The standard errors now agree with glmmTMB's to within 0.002 % on the
+  models checked; those of negative binomial and beta mixed models move by less than 0.1 %. Where the Laplace
+  approximation changes form close to the estimates (an observation far in the tail of the *t* distribution), the
+  model now warns that its standard errors may be inaccurate.
+- Fixed: a **Student-t model fitted to a response in other units** could stop short of the maximum of its
+  likelihood, without a warning. The optimizer took its steps in the units of the response, and its starting values
+  had lower limits in those units too. The same model fitted in kHz rather than in Hz stopped
+  :math:`3 \times 10^{-4}` below the maximum, with estimates up to 0.02 standard errors away. With the response
+  multiplied by 1000 it stopped 0.03 below it, with estimates up to 0.14 standard errors away. A model with a random
+  slope and the response multiplied by a million stopped 7 below it, with :math:`\hat\nu` = 6.1 instead of 4.0.
+  Models without random effects were affected too, less. The fit is now the same in every unit of the response: the
+  log-likelihood is lower by :math:`n \log c` for a response multiplied by :math:`c`, and the estimates and standard
+  errors are multiplied by :math:`c`, to within :math:`10^{-11}` and :math:`10^{-7}` standard errors.
+- Fixed: the interval of a **conditional prediction of a Student-t mixed model** was too narrow, by up to 18 % in an
+  example, whenever an observation lay far in the tail of the *t* distribution: it was computed with the
+  working weights of the fit instead of the curvature of the log-likelihood that the fit itself uses. It now agrees
+  with glmmTMB's to within 1 % (glmmTMB's also includes the uncertainty of the variance parameters).
+- Fixed: marginal means, contrasts, trends and predictions refused a model whose formula did not list its terms in
+  the usual order, for instance ``y ~ a + x + grp + a:x`` (an interaction written after another main effect),
+  ``y ~ a + x + x:a`` or ``y ~ a:x + a + x``, and asked for the model to be refitted, which did not help. The formula
+  that a model stores, which these tools read to rebuild its design, gathered ``a``, ``x`` and ``a:x`` into ``a * x``
+  wherever they stood, and so put the columns in another order than the fit. It now keeps the terms in the order of
+  the fit, and the formula shown for such a model keeps the order in which you wrote its terms. The fits themselves
+  were not affected. A model saved by an earlier version with such a formula must be refitted.
 - Fixed: conditional prediction failed for a **nested grouping factor** (``(1 | speaker/session)``), for a **random
   slope without a fixed counterpart** (``y ~ a + (1 + x | speaker)``) and for a model **without a fixed intercept**. The
   random-effects row of each new observation is now built from the random terms of the model, as in the fit,

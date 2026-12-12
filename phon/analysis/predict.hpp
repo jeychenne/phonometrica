@@ -173,7 +173,10 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 // per level or by treatment contrasts as R's margin rule decides
 // (full_dummy_coding), an interaction as the products of the columns of its
 // variables, the last variable varying fastest. The layout is rebuilt from
-// the formula and the levels stored in the model; no coefficient name is
+// the formula and the levels stored in the model (model.formula, which
+// Formula::to_string writes so that parsing it gives back the terms of the
+// fit in their order and the variables of each interaction in theirs, for
+// terms written in any order); no coefficient name is
 // read to locate a column or to recover a factor or a level (audit A7-F1:
 // splitting names on ':' and '[' misread levels such as "i:" or "CV:C").
 // The constructor checks that the layout has the model's number of

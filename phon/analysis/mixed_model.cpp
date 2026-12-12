@@ -24,10 +24,13 @@
  * For Gaussian LMMs, β is profiled out and the objective is evaluated in lme4's form (u = Λv) by one sparse solve     *
  * (GaussianSystem: cross-products accumulated once per fit, the random-effects block factorised sparsely, β           *
  * eliminated through its Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2    *
- * then re-optimizes (β, θ) jointly with u profiled out, matching the strategy used by lme4 / glmmTMB.  The            *
+ * then re-optimizes (β, θ) jointly with u profiled out, matching the strategy used by lme4 / glmmTMB (u found by      *
+ * Newton's method on the observed information, so that the Laplace objective, and the finite-difference Hessian of    *
+ * the covariance taken from it, are accurate to rounding; see solve_u_given_beta).  The                               *
  * random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the            *
  * correlation matrix R, the stick-breaking transform of Stan (z = tanh ω) of its Cholesky factor (see the (τ, ω)      *
- * section below); the optimiser works on these coordinates translated and rescaled (OuterFrame).                      *
+ * section below); the optimiser works on these coordinates translated and rescaled (OuterFrame), for the Student t    *
+ * relative to the scale of the response as well, so that its fit is the same in every unit (apply_response_scale).    *
  *                                                                                                                     *
  * Mathematical references:                                                                                            *
  *   Breslow & Clayton (1993). Approximate inference in generalized linear mixed models.                               *
@@ -1218,7 +1221,7 @@ static std::optional<double> try_full_log_det_H(
 				if (ldlt.info() != Eigen::Success) return std::nullopt;
 				Eigen::VectorXd D = ldlt.vectorD();
 				double max_d = D.array().abs().maxCoeff();
-				double tol = 1e-12 * std::max(max_d, 1.0);
+				double tol = 1e-12 * max_d;   // relative: H is in the units of the response for the Student t
 				for (intptr_t k = 0; k < D.size(); k++) {
 					if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
 				}
@@ -1262,7 +1265,7 @@ static std::optional<double> try_full_log_det_H(
 	if (ldlt.info() != Eigen::Success) return std::nullopt;
 	Eigen::VectorXd D = ldlt.vectorD();
 	double max_d = D.array().abs().maxCoeff();
-	double tol = 1e-12 * std::max(max_d, 1.0);
+	double tol = 1e-12 * max_d;   // relative: H is in the units of the response for the Student t
 	for (intptr_t k = 0; k < D.size(); k++) {
 		if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
 	}
@@ -1301,7 +1304,7 @@ static double full_log_det_H_hybrid(
 		if (ldlt.info() == Eigen::Success)
 		{
 			Eigen::VectorXd D = ldlt.vectorD();
-			double tol = 1e-12 * std::max(D.cwiseAbs().maxCoeff(), 1.0);
+			double tol = 1e-12 * D.cwiseAbs().maxCoeff();   // relative, as above
 			bool pd = true;
 			for (intptr_t k = 0; k < D.size() && pd; k++)
 				pd = (D[k] > tol) && std::isfinite(D[k]);
@@ -3234,8 +3237,9 @@ static ProfiledResult solve_u_given_beta(
 		    ? fam.linkinv(eta)
 		    : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
 
-		// Working weights and residual r = z - Xβ
-		Eigen::VectorXd w(n), r(n);
+		// Working weights and residual r = z - Xβ, and the score
+		// sc_i = ∂ℓ_i/∂η_i (= w_i (r_i − (Zu)_i) in every branch).
+		Eigen::VectorXd w(n), r(n), score(n);
 		bool bad = false;
 		if (fam.custom_weights && fam.score_eta)
 		{
@@ -3247,6 +3251,7 @@ static ProfiledResult solve_u_given_beta(
 			{
 				w[i] = std::max(w[i], 1e-10);
 				r[i] = eta[i] - Xbeta[i] + sc[i] / w[i];
+				score[i] = sc[i];
 				if (!std::isfinite(r[i]) || !std::isfinite(w[i])) bad = true;
 			}
 		}
@@ -3258,6 +3263,7 @@ static ProfiledResult solve_u_given_beta(
 			{
 				double d = std::max(me[i], 1e-10);
 				r[i] = eta[i] - Xbeta[i] + (ym[i] - mu[i]) / d;
+				score[i] = w[i] * (ym[i] - mu[i]) / d;
 				if (!std::isfinite(r[i]) || !std::isfinite(w[i])) bad = true;
 			}
 		}
@@ -3268,10 +3274,47 @@ static ProfiledResult solve_u_given_beta(
 			for (intptr_t i = 0; i < n; i++)
 			{
 				r[i] = eta[i] - Xbeta[i] + zr[i];
+				score[i] = w[i] * zr[i];
 				if (!std::isfinite(r[i]) || !std::isfinite(w[i])) bad = true;
 			}
 		}
 		if (bad) break;
+
+		// Newton steps (audit A7-F8). The working weights w are the Fisher
+		// information (negative binomial, beta) or the weights of the EM
+		// algorithm of the t distribution (Student t), not the curvature
+		// of the log-likelihood: the iteration they define converges only
+		// linearly, for the Student t at small ν at a rate above ½, and then
+		// stopped on the floor rule below with a decrement of 1e-6, which
+		// left an error of a few 1e-7 in the Laplace objective. The finite-
+		// difference Hessian of the covariance (and the gradient of the
+		// joint optimisation) differentiate that objective, so the noise
+		// became errors of the size of the curvature itself (standard errors
+		// 40 % too large on the audit's dataset). For these families the
+		// step is therefore Newton's, with the observed information
+		// W_obs = −∂²ℓ/∂η² (the weights of the Laplace log-determinant):
+		//   (Z'W_obs Z + D⁻¹) u_new = Z'(W_obs Zu + score),
+		// wherever that matrix is positive definite (per level when there
+		// is one grouping factor, as a whole otherwise), and the step of
+		// the working weights elsewhere (the Student-t observed weight is
+		// negative for |r| > σ√ν). Both are descent directions, and the
+		// step-halving below keeps the iteration monotone. Newton's step
+		// converges quadratically, so the iteration ends on the decrement
+		// rule, at rounding. Binomial and Poisson models with their
+		// canonical links have w = W_obs already and are unchanged.
+		Eigen::VectorXd w_obs;
+		bool use_obs = false;
+		if (fam.name == "student")
+		{
+			w_obs = detail::student_laplace_weights(ym, mu, fam.sigma, fam.nu);
+			use_obs = true;
+		}
+		else if (fam.observed_weights)
+		{
+			w_obs = fam.observed_weights(ym, mu);
+			use_obs = true;
+		}
+		if (use_obs && !(w_obs.allFinite() && score.allFinite())) use_obs = false;
 
 		Eigen::VectorXd u_new(J);
 		double decrement2 = 0.0;   // d'H_uu d of the full Newton step d
@@ -3311,12 +3354,48 @@ static ProfiledResult solve_u_given_beta(
 					u_new.segment(base, qg) = blocks[j].ldlt().solve(rhs_v[j]);
 				}
 			}
+			// Newton's step, level by level where the observed block is PD.
+			std::vector<char> newton_level;
+			std::vector<Eigen::MatrixXd> blocks_o;
+			if (use_obs)
+			{
+				blocks_o.assign(Jg, D_inv[0]);
+				std::vector<Eigen::VectorXd> rhs_o(Jg, Eigen::VectorXd::Zero(qg));
+				for (intptr_t i = 0; i < n; i++)
+				{
+					const intptr_t j = idx[i];
+					const double zu = eta[i] - Xbeta[i];
+					for (intptr_t t1 = 0; t1 < qg; t1++)
+					{
+						const double z1 = lay.Z(0, i, t1);
+						const double wz1 = w_obs[i] * z1;
+						rhs_o[j][t1] += wz1 * zu + score[i] * z1;
+						for (intptr_t t2 = t1; t2 < qg; t2++)
+						{
+							const double val = wz1 * lay.Z(0, i, t2);
+							blocks_o[j](t1, t2) += val;
+							if (t1 != t2) blocks_o[j](t2, t1) += val;
+						}
+					}
+				}
+				newton_level.assign(Jg, 0);
+				for (intptr_t j = 0; j < Jg; j++)
+				{
+					const intptr_t base = lay.offset[0] + j * qg;
+					Eigen::LLT<Eigen::MatrixXd> llt(blocks_o[j]);
+					if (llt.info() != Eigen::Success) continue;
+					const Eigen::VectorXd uj = llt.solve(rhs_o[j]);
+					if (!uj.allFinite()) continue;
+					u_new.segment(base, qg) = uj;
+					newton_level[j] = 1;
+				}
+			}
 			decrement2 = 0.0;
 			for (intptr_t j = 0; j < Jg; j++)
 			{
 				const Eigen::VectorXd dj = u_new.segment(lay.offset[0] + j * qg, qg)
 				                           - res.u.segment(lay.offset[0] + j * qg, qg);
-				decrement2 += dj.dot(blocks[j] * dj);
+				decrement2 += dj.dot((use_obs && newton_level[j] ? blocks_o[j] : blocks[j]) * dj);
 			}
 		}
 		else
@@ -3328,39 +3407,90 @@ static ProfiledResult solve_u_given_beta(
 			// full_log_det_H for consistency). For the schwa benchmark
 			// (J=1256, ~1% nnz) this is ~50× faster than dense LDLT and
 			// reduces a single PIRLS iteration from ~250 ms to ~6 ms.
-			Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+			Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> &ldlt = ldlt_u;
 
-			Eigen::VectorXd rhs = Eigen::VectorXd::Zero(J);
-			for (intptr_t i = 0; i < n; i++)
+			// Newton's step on the whole system when the observed matrix is
+			// PD (every pivot of the unpivoted LDLᵀ positive); the step of
+			// the working weights otherwise. Both matrices have the pattern
+			// of Z'Z + D⁻¹ (every entry is emitted), analysed once.
+			bool newton_ok = false;
+			if (use_obs)
 			{
-				for (intptr_t g1 = 0; g1 < G; g1++)
+				Eigen::SparseMatrix<double> Ho = build_full_H_sparse(w_obs, D_inv, lay, n);
+				Eigen::VectorXd rhs_o = Eigen::VectorXd::Zero(J);
+				for (intptr_t i = 0; i < n; i++)
 				{
-					intptr_t j1 = (*lay.group_indices[g1])[i];
-					intptr_t q1 = lay.q[g1];
-					intptr_t base1 = lay.offset[g1] + j1 * q1;
-
-					for (intptr_t t = 0; t < q1; t++)
-						rhs[base1 + t] += w[i] * lay.Z(g1, i, t) * r[i];
+					const double zu = eta[i] - Xbeta[i];
+					for (intptr_t g1 = 0; g1 < G; g1++)
+					{
+						intptr_t j1 = (*lay.group_indices[g1])[i];
+						intptr_t q1 = lay.q[g1];
+						intptr_t base1 = lay.offset[g1] + j1 * q1;
+						for (intptr_t t = 0; t < q1; t++)
+							rhs_o[base1 + t] += (w_obs[i] * zu + score[i]) * lay.Z(g1, i, t);
+					}
+				}
+				if (!ldlt_u_analyzed) {
+					ldlt.analyzePattern(Ho);
+					ldlt_u_analyzed = true;
+				}
+				ldlt.factorize(Ho);
+				if (ldlt.info() == Eigen::Success)
+				{
+					const Eigen::VectorXd Dv = ldlt.vectorD();
+					// Relative to the largest pivot (the matrix is in the
+					// units of the response for the Student t).
+					const double tol = 1e-12 * Dv.cwiseAbs().maxCoeff();
+					bool pd = true;
+					for (intptr_t k = 0; k < Dv.size() && pd; k++) pd = (Dv[k] > tol) && std::isfinite(Dv[k]);
+					if (pd)
+					{
+						u_new = ldlt.solve(rhs_o);
+						if (u_new.allFinite())
+						{
+							const Eigen::VectorXd du = u_new - res.u;
+							decrement2 = du.dot(Ho.selfadjointView<Eigen::Lower>() * du);
+							newton_ok = true;
+						}
+					}
 				}
 			}
 
-			Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> &ldlt = ldlt_u;
-			if (!ldlt_u_analyzed) {
-				ldlt.analyzePattern(H);
-				ldlt_u_analyzed = true;
+			if (!newton_ok)
+			{
+				Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+
+				Eigen::VectorXd rhs = Eigen::VectorXd::Zero(J);
+				for (intptr_t i = 0; i < n; i++)
+				{
+					for (intptr_t g1 = 0; g1 < G; g1++)
+					{
+						intptr_t j1 = (*lay.group_indices[g1])[i];
+						intptr_t q1 = lay.q[g1];
+						intptr_t base1 = lay.offset[g1] + j1 * q1;
+
+						for (intptr_t t = 0; t < q1; t++)
+							rhs[base1 + t] += w[i] * lay.Z(g1, i, t) * r[i];
+					}
+				}
+
+				if (!ldlt_u_analyzed) {
+					ldlt.analyzePattern(H);
+					ldlt_u_analyzed = true;
+				}
+				ldlt.factorize(H);
+				if (ldlt.info() == Eigen::Success) {
+					u_new = ldlt.solve(rhs);
+				} else {
+					// Fallback: dense LDLT (Bunch-Kaufman pivoting) for
+					// indefinite or near-singular H. Should be unreachable
+					// on standard families.
+					Eigen::MatrixXd Hd = Eigen::MatrixXd(H);
+					u_new = Eigen::LDLT<Eigen::MatrixXd>(Hd).solve(rhs);
+				}
+				const Eigen::VectorXd du = u_new - res.u;
+				decrement2 = du.dot(H.selfadjointView<Eigen::Lower>() * du);
 			}
-			ldlt.factorize(H);
-			if (ldlt.info() == Eigen::Success) {
-				u_new = ldlt.solve(rhs);
-			} else {
-				// Fallback: dense LDLT (Bunch-Kaufman pivoting) for
-				// indefinite or near-singular H. Should be unreachable
-				// on standard families.
-				Eigen::MatrixXd Hd = Eigen::MatrixXd(H);
-				u_new = Eigen::LDLT<Eigen::MatrixXd>(Hd).solve(rhs);
-			}
-			const Eigen::VectorXd du = u_new - res.u;
-			decrement2 = du.dot(H.selfadjointView<Eigen::Lower>() * du);
 		}
 
 		// ── Step-halving on the true (non-quadratic) objective ──
@@ -3735,6 +3865,12 @@ struct LaplaceJointObjective
 	const Eigen::VectorXd *off_ptr = nullptr;
 
 	mutable Eigen::VectorXd last_u;
+	// Evaluations whose Laplace log-determinant used the observed
+	// information, and the working weights as the fallback when the
+	// observed matrix was not positive definite (Student t, beta): a
+	// switch between the two among the points of a finite-difference
+	// Hessian makes the function differentiated discontinuous.
+	mutable long n_laplace_exact = 0, n_laplace_fallback = 0;
 
 	double eval(const Eigen::VectorXd &phi) const
 	{
@@ -3779,6 +3915,8 @@ struct LaplaceJointObjective
 		{
 			last_u = std::move(res.u);
 			nll = res.laplace_nll;
+			if (res.laplace_method == "exact") n_laplace_exact++;
+			else if (res.laplace_method == "fisher_info") n_laplace_fallback++;
 		}
 		else
 		{
@@ -3855,6 +3993,7 @@ struct LaplaceJointObjective
 			LaplaceMethod method;
 			double log_det_hybrid = student_full_log_det_H_hybrid(
 			    ym, res.mu, sigma_t, nu_t, D_inv, lay, n, method);
+			if (method == LaplaceMethod::Exact) n_laplace_exact++; else n_laplace_fallback++;
 
 			nll += 0.5 * (log_det_hybrid - log_det_irls);
 		}
@@ -4840,6 +4979,44 @@ static OuterFrame make_outer_frame(const GroupLayout &lay,
 	return fr;
 }
 
+// The optimiser's coordinates of a model of location and scale (Student t)
+// in units of the scale s of the response (student_scale): β/s for the
+// leading `pb` coordinates (through beta_map if the frame has one), and
+// log SD − log s for the log SDs of the random effects and for log σ, at
+// `log_sigma_index` (their starts and boxes move with them). The
+// coordinates of a response multiplied by c are then those of the
+// original response, and so are the finite-difference steps, the stopping
+// rules and the descent probe of the optimiser, which are all taken in
+// them (audit A7-F8, follow-up: without it, the steps were fixed in the
+// units of the response, 0.5 SE in β for a response in kHz, and the fit
+// stopped short of the maximum). Call after beta_map is set.
+static void apply_response_scale(OuterFrame &fr, intptr_t pb, intptr_t log_sigma_index, double s)
+{
+	if (!(std::isfinite(s) && s > 0.0) || s == 1.0) return;
+	const double ls = std::log(s);
+	if (fr.beta_map.size() > 0)
+	{
+		fr.beta_map *= s;
+		fr.beta_map_inv /= s;
+	}
+	else
+	{
+		for (intptr_t j = 0; j < pb; j++)
+		{
+			fr.scale[j] /= s;
+			fr.inv_scale[j] *= s;
+		}
+	}
+	for (intptr_t k : fr.tau)
+	{
+		fr.origin[k] += ls;
+		fr.tau_start[k] -= ls;
+		fr.box.lo[k] -= ls;
+		fr.box.hi[k] -= ls;
+	}
+	if (log_sigma_index >= 0) fr.origin[log_sigma_index] += ls;
+}
+
 // The objective seen in the optimiser's coordinates.
 template<typename Objective>
 struct FramedObjective
@@ -5653,17 +5830,16 @@ static intptr_t sanitise_grid_points(
 // never mixes the flat (clamped) region outside it with the objective
 // inside; at an interior point the stencil, and the result, are unchanged.
 template<typename Objective>
-static Eigen::MatrixXd compute_fd_hessian(const Objective &obj,
-                                            const Eigen::VectorXd &theta_at,
-                                            double h_scale = 1e-4,
-                                            const Box *box = nullptr)
+static Eigen::MatrixXd compute_fd_hessian_steps(const Objective &obj,
+                                                  const Eigen::VectorXd &theta_at,
+                                                  const std::vector<double> &h,
+                                                  const Box *box = nullptr)
 {
 	intptr_t dim = theta_at.size();
-	std::vector<double> h(dim), fp(dim), fm(dim);
+	std::vector<double> fp(dim), fm(dim);
 	Eigen::VectorXd theta = theta_at;
 	for (intptr_t j = 0; j < dim; j++)
 	{
-		h[j] = h_scale * std::max(std::abs(theta_at[j]), 1.0);
 		if (box && box->bounded(j)) theta[j] = box->fd_centre(j, theta_at[j], h[j]);
 	}
 	double f0 = obj.eval(theta);
@@ -5700,6 +5876,69 @@ static Eigen::MatrixXd compute_fd_hessian(const Objective &obj,
 		}
 	}
 	return H;
+}
+
+// The same with the steps h_j = h_scale · max(|θ_j|, 1).
+template<typename Objective>
+static Eigen::MatrixXd compute_fd_hessian(const Objective &obj,
+                                            const Eigen::VectorXd &theta_at,
+                                            double h_scale = 1e-4,
+                                            const Box *box = nullptr)
+{
+	std::vector<double> h(theta_at.size());
+	for (intptr_t j = 0; j < theta_at.size(); j++) h[j] = h_scale * std::max(std::abs(theta_at[j]), 1.0);
+	return compute_fd_hessian_steps(obj, theta_at, h, box);
+}
+
+// Finite-difference Hessian with the steps of the first n_scaled
+// coordinates set by the curvature (audit A7-F8): a pilot second difference
+// along each of them at the step 1e-3 · max(|θ_j|, 1) estimates H_jj, and
+// the Hessian is then taken with h_j = rel / √H_jj, a fixed fraction of the
+// standard error of θ_j given the others. These are the coordinates whose
+// scale is that of the data (the fixed effects: in the units of the
+// response for an identity link), where the step of 1e-3 · max(|θ_j|, 1)
+// depends on the units: for a coefficient of a model whose response is in
+// kHz it was 0.7 of its standard error (second differences biased by 2 %),
+// and for a coefficient near zero of a response in large units a tiny
+// fraction of it (rounding amplified). The other coordinates (logarithms
+// of SDs and dispersions, correlations through tanh) keep that step: they
+// do not depend on units, and along a weakly identified variance a fraction
+// of its large standard error would reach far into the region where the
+// log-likelihood is not quadratic (a near-singular logistic random-slope
+// fit moved 0.8 % away from glmmTMB). Where the pilot curvature is not
+// positive the pilot step is kept; on a bounded coordinate the step is at
+// most a quarter of the width of the box.
+template<typename Objective>
+static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
+                                                   const Eigen::VectorXd &theta_at,
+                                                   double rel,
+                                                   intptr_t n_scaled,
+                                                   const Box *box = nullptr)
+{
+	const intptr_t dim = theta_at.size();
+	std::vector<double> h(dim);
+	Eigen::VectorXd centre = theta_at;
+	for (intptr_t j = 0; j < dim; j++)
+	{
+		h[j] = 1e-3 * std::max(std::abs(theta_at[j]), 1.0);
+		if (box && box->bounded(j)) centre[j] = box->fd_centre(j, theta_at[j], h[j]);
+	}
+	const double f0 = obj.eval(centre);
+	for (intptr_t j = 0; j < std::min(n_scaled, dim); j++)
+	{
+		Eigen::VectorXd tp = centre, tm = centre;
+		tp[j] += h[j];
+		tm[j] -= h[j];
+		const double hjj = (obj.eval(tp) - 2.0 * f0 + obj.eval(tm)) / (h[j] * h[j]);
+		if (std::isfinite(hjj) && hjj > 0)
+		{
+			double hs = rel / std::sqrt(hjj);
+			if (box && std::isfinite(box->lo[j]) && std::isfinite(box->hi[j]))
+				hs = std::min(hs, 0.25 * (box->hi[j] - box->lo[j]));
+			if (std::isfinite(hs) && hs > 0) h[j] = hs;
+		}
+	}
+	return compute_fd_hessian_steps(obj, theta_at, h, box);
 }
 
 
@@ -10102,6 +10341,42 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	const std::vector<std::vector<double>> z_rms = z_column_rms(lay);
 	double start_var_floor = 1e-4;
 
+	// Student t: the scale of the response, 1.4826 times the MAD of the OLS
+	// residuals (their root mean square if more than half of them are
+	// equal). The model is one of location and scale, like the Gaussian
+	// one: β, the SDs of the random effects and σ are in the units of the
+	// response, and a response multiplied by c gives the same fit with
+	// these multiplied by c. The starting values, their floors and the
+	// optimiser's coordinates (apply_response_scale) are therefore taken
+	// relative to this scale, so that the whole fit is the same in every
+	// unit of the response (audit A7-F8, follow-up). It used to start from
+	// absolute floors (σ ≥ 0.01, a variance ≥ 0.01) and to optimise β and
+	// log σ in the units of the response: with a response in kHz the fit
+	// stopped 2e-4 below the maximum, and with one in mHz 0.2 below it.
+	double student_scale = 1.0;
+	if (fam.name == "student")
+	{
+		std::vector<double> r(n);
+		for (intptr_t i = 0; i < n; i++) r[i] = fe.residuals[i];
+		double s = 0.0;
+		if (n > 0)
+		{
+			std::nth_element(r.begin(), r.begin() + n / 2, r.end());
+			const double med = r[n / 2];
+			for (auto &v : r) v = std::abs(v - med);
+			std::nth_element(r.begin(), r.begin() + n / 2, r.end());
+			s = 1.4826 * r[n / 2];
+		}
+		if (!(std::isfinite(s) && s > 0.0))
+		{
+			double ss = 0.0;
+			for (intptr_t i = 0; i < n; i++) ss += fe.residuals[i] * fe.residuals[i];
+			s = std::sqrt(ss / std::max<intptr_t>(n, 1));
+		}
+		if (std::isfinite(s) && s > 0.0) student_scale = s;
+		start_var_floor = 1e-4 * student_scale * student_scale;
+	}
+
 	if (is_gaussian)
 	{
 		// OLS residuals → per-factor ANOVA variance decomposition.
@@ -10152,7 +10427,9 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			                                      groups[g].nlevels, n);
 			// Floor at a small positive value; no upper clamp — large random
 			// effects (complete separation within groups) are common in logistic models.
-			s2 = std::max(s2, 0.01);
+			// Student t: in the units of the response (student_scale is 1
+			// for the other families).
+			s2 = std::max(s2, 0.01 * student_scale * student_scale);
 			phi[p + g] = 0.5 * std::log(s2);
 		}
 	}
@@ -10588,20 +10865,9 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			// variance decomposition and is invariant to the number of grouping
 			// factors and the magnitude of their variance components.
 
-			Eigen::VectorXd ols_resid(n);
-			for (intptr_t i = 0; i < n; i++) {
-				ols_resid[i] = fe.residuals[i];
-			}
-			// MAD = median(|r − median(r)|), × 1.4826 for Gaussian consistency.
-			std::vector<double> abs_dev(n);
-			std::nth_element(ols_resid.data(), ols_resid.data() + n / 2, ols_resid.data() + n);
-			double median_r = ols_resid[n / 2];
-			for (intptr_t i = 0; i < n; i++) {
-				abs_dev[i] = std::abs(ols_resid[i] - median_r);
-			}
-			std::nth_element(abs_dev.data(), abs_dev.data() + n / 2, abs_dev.data() + n);
-			double mad = abs_dev[n / 2];
-			double sigma_total = std::max(mad * 1.4826, 0.01);
+			// MAD × 1.4826 (Gaussian consistency) of the OLS residuals:
+			// student_scale, computed above.
+			double sigma_total = student_scale;
 			double var_total = sigma_total * sigma_total;
 
 			// Subtract the ANOVA-based RE variance contributions.
@@ -10617,7 +10883,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			constexpr double nu_init_default = 5.0;
 			double nu_init = nu_init_default;
 			double sigma2_init = var_resid * (nu_init - 2.0) / nu_init;
-			double sigma_init = std::sqrt(std::max(sigma2_init, 1e-4));
+			// (The floors are relative to the scale of the response, see
+			// student_scale; they were 1e-4 and 1e-3 in its units.)
+			const double var_floor = 1e-4 * var_total;
+			double sigma_init = std::sqrt(std::max(sigma2_init, var_floor));
 
 			// Apply multi-start overrides if supplied (Student only).
 			if (init_overrides) {
@@ -10627,11 +10896,11 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					// using the supplied ν, unless σ was *also* overridden.
 					if (!init_overrides->has_sigma_init) {
 						sigma2_init = var_resid * (nu_init - 2.0) / nu_init;
-						sigma_init = std::sqrt(std::max(sigma2_init, 1e-4));
+						sigma_init = std::sqrt(std::max(sigma2_init, var_floor));
 					}
 				}
 				if (init_overrides->has_sigma_init) {
-					sigma_init = std::max(init_overrides->sigma_init, 1e-3);
+					sigma_init = std::max(init_overrides->sigma_init, 1e-3 * sigma_total);
 				}
 			}
 
@@ -10663,6 +10932,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		{
 			frame1.box.lo[n_chol + 1] = LOG_NU_MIN;
 			frame1.box.hi[n_chol + 1] = LOG_NU_MAX;
+			apply_response_scale(frame1, 0, n_chol, student_scale);
 		}
 		// Negative binomial, frequentist: log θ ≤ log NB_THETA_MAX (audit
 		// A1-F3). When the counts are not overdispersed, the likelihood rises
@@ -10693,6 +10963,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		{
 			joint_frame.box.lo[p + n_chol + 1] = LOG_NU_MIN;
 			joint_frame.box.hi[p + n_chol + 1] = LOG_NU_MAX;
+			apply_response_scale(joint_frame, p, p + n_chol, student_scale);
 		}
 		if (nb_bounded) joint_frame.box.hi[p + n_chol] = LOG_NB_THETA_MAX;
 
@@ -11629,7 +11900,19 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			box_free.lo[a] = joint_frame.box.lo[free_idx[a]];
 			box_free.hi[a] = joint_frame.box.hi[free_idx[a]];
 		}
-		Eigen::MatrixXd H_free = compute_fd_hessian(held_obj, x_hat, 1e-3, &box_free);
+		// Steps of 1 % of the conditional standard error of each fixed
+		// effect, 1e-3 · max(|t|, 1) for the other coordinates
+		// (compute_fd_hessian_scaled; audit A7-F8). The objective is
+		// computed to rounding (Newton's steps in solve_u_given_beta), so
+		// that the second differences are not dominated by the error of
+		// the inner solve: on the audit's Student-t model, SEs agree within
+		// 1e-5 with steps of 0.3 % and 0.1 % and with Richardson's
+		// extrapolation, and with glmmTMB's within 2e-5.
+		joint_obj_vc.n_laplace_exact = joint_obj_vc.n_laplace_fallback = 0;
+		intptr_t n_beta_free = 0;
+		for (intptr_t a = 0; a < nf; a++) if (free_idx[a] < p) n_beta_free++;
+		Eigen::MatrixXd H_free = compute_fd_hessian_scaled(held_obj, x_hat, 1e-2, n_beta_free, &box_free);
+		const bool laplace_switched = joint_obj_vc.n_laplace_exact > 0 && joint_obj_vc.n_laplace_fallback > 0;
 		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_free);
 		bool joint_ok = false;
 		if (H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
@@ -11657,6 +11940,17 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 		// Otherwise the Henderson covariance computed above is kept, and the
 		// model says so (never silently: audit A3b-F2).
+		if (joint_ok && laplace_switched && !priors)
+		{
+			// The function differentiated is not smooth there: say so.
+			vcov_warning = String(
+				"The Laplace approximation of the log-likelihood uses the observed information of the random "
+				"effects where it is positive definite and the working weights of the fit elsewhere, and it "
+				"changed from one to the other close to the estimates (an observation far in the tail of the "
+				"distribution makes the observed information of its level indefinite): the log-likelihood is "
+				"not smooth there, and the standard errors of the fixed effects, computed from its curvature, "
+				"may be inaccurate.");
+		}
 		if (!joint_ok && !priors)
 		{
 			vcov_warning = String(
@@ -13045,6 +13339,9 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 	// fit's Laplace approximation at (β̂, û) (see above), as evaluate_at().
 	double sigma2 = 1.0;
 	Eigen::VectorXd sw;   // √w, non-Gaussian models only
+	// The observed information when some of its weights are negative (see
+	// below); empty otherwise.
+	Eigen::VectorXd w_signed;
 	if (gaussian)
 	{
 		sigma2 = model.rse * model.rse;
@@ -13080,22 +13377,29 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 		bool done = false;
 		if (fam.name == "student" && !fisher)
 		{
-			// Exact Student-t weights (ν+1)(νσ² − r²)/(νσ² + r²)², if none
-			// is negative.
-			const double s2nu = model.nu * model.sigma * model.sigma;
-			done = true;
-			for (intptr_t i = 0; i < n && done; i++)
-			{
-				const double r2 = (ym[i] - mu[i]) * (ym[i] - mu[i]);
-				const double den = s2nu + r2;
-				w[i] = (model.nu + 1.0) * (s2nu - r2) / (den * den);
-				if (!(w[i] >= 0)) done = false;
-			}
+			// Exact Student-t weights (ν+1)(νσ² − r²)/(νσ² + r²)².
+			w = detail::student_laplace_weights(ym, mu, model.sigma, model.nu);
+			done = w.allFinite();
 		}
 		else if (fam.observed_weights && !fisher)
 		{
 			w = fam.observed_weights(ym, mu);
-			done = (w.array() >= 0).all() && w.allFinite();
+			done = w.allFinite();
+		}
+		// Observed weights with negative entries (the Student-t weight for
+		// |r| > σ√ν, the beta weight in the tails): the system cannot be
+		// formed from √w-weighted columns, and is formed directly below
+		// (audit A7-F8). The fit's Laplace approximation used this matrix
+		// (laplace_method "exact": it was positive definite there); the
+		// working weights, which batch 8 used in its place, are larger for
+		// every outlier and gave prediction-error variances up to a third
+		// too small (SEs 18 % below glmmTMB's on the audit's Student-t
+		// model, against 1 % with the observed information). They remain
+		// the fallback if that matrix is not positive definite here.
+		if (done && (w.array() < 0).any())
+		{
+			w_signed = w;
+			done = false;
 		}
 		if (!done)
 		{
@@ -13153,6 +13457,60 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 		V = Vf.topLeftCorner(p, p);
 	}
 
+	// Signed weights (non-Gaussian models only, user's columns: T = I): the
+	// random-effects block in the form u = Λv, K = Λ'Z'WZΛ + I, factorised
+	// directly (sparse LDLᵀ; positive definite if every pivot is), and
+	// B = X'WZΛ. Then, for a row (x, z) with c = Λ'z, y = K⁻¹c and
+	// m = x − By: PEV = c'y + m'Vm, the same quantity as
+	// GaussianSystem::prediction_error computes from weighted columns.
+	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> k_ldlt;
+	Eigen::MatrixXd B_signed;
+	bool signed_ok = false;
+	if (w_signed.size() == n)
+	{
+		std::vector<std::vector<double>> zt(G);
+		std::vector<Eigen::MatrixXd> I_q(G);
+		GroupLayout lay_t = lay;
+		for (intptr_t g = 0; g < G; g++)
+		{
+			auto &re = model.random_effects[g];
+			const intptr_t q = lay.q[g];
+			zt[g].assign((size_t) (n * q), 0.0);
+			for (intptr_t i = 0; i < n; i++)
+				for (intptr_t t = 0; t < q; t++)
+				{
+					double v = 0.0;
+					for (intptr_t r = t; r < q; r++) v += re.Z_design[(size_t) (i * q + r)] * Lt[g](r, t);
+					zt[g][(size_t) (i * q + t)] = v;
+				}
+			lay_t.Z_data[g] = zt[g].data();
+			I_q[g] = Eigen::MatrixXd::Identity(q, q);
+		}
+		Eigen::SparseMatrix<double> K = build_full_H_sparse(w_signed, I_q, lay_t, n);
+		k_ldlt.compute(K);
+		if (k_ldlt.info() == Eigen::Success)
+		{
+			const Eigen::VectorXd Dv = k_ldlt.vectorD();
+			signed_ok = true;
+			for (intptr_t k = 0; k < Dv.size() && signed_ok; k++) signed_ok = std::isfinite(Dv[k]) && Dv[k] > 1e-12;
+		}
+		if (signed_ok)
+		{
+			B_signed = Eigen::MatrixXd::Zero(p, J);
+			for (intptr_t i = 0; i < n; i++)
+				for (intptr_t g = 0; g < G; g++)
+				{
+					const intptr_t q = lay.q[g];
+					const intptr_t base = lay.offset[g] + model.random_effects[g].indices[(size_t) i] * q;
+					for (intptr_t t = 0; t < q; t++)
+					{
+						const double wz = w_signed[i] * zt[g][(size_t) (i * q + t)];
+						for (intptr_t j = 0; j < p; j++) B_signed(j, base + t) += X0(i, j) * wz;
+					}
+				}
+		}
+	}
+
 	// The prediction-error variances of rows [r0, r0 + mc) at the factors L
 	// (columns used) and σ².
 	auto pev_at = [&](const std::vector<Eigen::MatrixXd> &L, double s2, intptr_t r0, intptr_t mc,
@@ -13170,6 +13528,14 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 				if (lv >= lay.J[g]) return false;
 				Cz.block(lay.offset[g] + lv * q, i, q, 1) = LT * rows.Z[g].row(r0 + i).transpose();
 			}
+		}
+		if (signed_ok)
+		{
+			const Eigen::MatrixXd Y = k_ldlt.solve(Cz);
+			const Eigen::MatrixXd M = Xr - B_signed * Y;
+			pev.resize(mc);
+			for (intptr_t i = 0; i < mc; i++) pev[i] = Cz.col(i).dot(Y.col(i)) + M.col(i).dot(V * M.col(i));
+			return pev.allFinite();
 		}
 		return sys.prediction_error(L, s2, Xr, Cz, freq_gauss ? nullptr : &V, pev);
 	};

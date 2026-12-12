@@ -136,6 +136,12 @@ import test_gam_small_p
 # in test_student_gam_nu_bound), against direct ML and glmmTMB.
 import test_student_nu_lower
 
+# Regression test of the audit finding A7-F8 (standard errors of Student-t
+# mixed models: the Hessian of a Laplace objective computed to rounding),
+# against glmmTMB and against the engine's own log-likelihood
+# differentiated in the script.
+import test_student_mixed_se
+
 # Regression test of the audit findings A1-F11 and A3b-F7 (texts of
 # warnings: an essentially perfect linear fit, a random slope for a
 # predictor constant within its grouping factor, healthy Student-t fits).
@@ -156,6 +162,12 @@ import test_posthoc
 # against mgcv and emmeans).
 import test_conditional_predict
 import test_posthoc_smooth
+
+# Regression test of the post hoc layer for formulas whose terms are not
+# written in the usual order (y ~ a + x + grp + a:x, x:a, an interaction
+# before its main effects, scrambled three-way terms, random slopes): the
+# stored formula must give back the columns of the fit in their order.
+import test_term_order
 
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
