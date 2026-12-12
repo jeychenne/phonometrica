@@ -42,3 +42,15 @@ target_include_directories(phon_stats BEFORE PRIVATE
 
 target_link_libraries(phon_stats PRIVATE phon_engine)
 set_target_properties(phon_stats PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
+# ctest case family_numerics (audit A1-F3, A1-F7, A1-F8): the pointwise functions of phon/analysis/family.hpp against
+# high-precision references (test/data/family_numerics, from test/statistics/frequentist/gen_reference_family_numerics.R).
+# Excluded from a plain build; the test build_test_binaries builds it (see the top-level CMakeLists.txt).
+add_executable(test_family_numerics EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_family_numerics.cpp)
+target_include_directories(test_family_numerics BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/shim
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/phon/third_party
+)
+target_link_libraries(test_family_numerics PRIVATE phon_engine)
+set_target_properties(test_family_numerics PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

@@ -125,6 +125,53 @@ struct GroupLayout
 };
 
 
+// IRLS weight w and working residual (z − η) = score/w of the families
+// without custom weights (binomial, Poisson, negative binomial), with the
+// floor 1e-10 that every inner solver puts on dμ/dη and V(μ):
+// w = d²/v, z − η = (y − μ)/d, d = max(dμ/dη, 1e-10), v = max(V, 1e-10).
+// The binomial family computes y − μ and dμ/dη = V(μ) from η (audit A1-F7),
+// accurately for every η: then w = d and z − η = (y − μ)/d, the same
+// expressions. `eta` is the full linear predictor (with the offset) at which
+// `mu` = g⁻¹(η) was computed; `zres` may be null.
+static void glm_working(const Family &fam, const Eigen::VectorXd &y, const Eigen::VectorXd &eta,
+                        const Eigen::VectorXd &mu, Eigen::VectorXd &w, Eigen::VectorXd *zres)
+{
+	const intptr_t n = y.size();
+	w.resize(n);
+	if (zres) zres->resize(n);
+	if (fam.derivs_eta)
+	{
+		Eigen::VectorXd sc, me;
+		fam.derivs_eta(y, eta, &sc, &me);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double d = std::max(me[i], 1e-10);
+			w[i] = d;
+			if (zres) (*zres)[i] = sc[i] / d;
+		}
+		return;
+	}
+	Eigen::VectorXd V = fam.variance(mu);
+	Eigen::VectorXd me = fam.mu_eta(mu);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const double v = std::max(V[i], 1e-10);
+		const double d = std::max(me[i], 1e-10);
+		w[i] = d * d / v;
+		if (zres) (*zres)[i] = (y[i] - mu[i]) / d;
+	}
+}
+
+// Whether the inner solvers evaluate the family at η clamped to [−30, 30]:
+// for the log and logit links of the families computed from μ, so that
+// exp(η) cannot overflow. Not for the identity link, nor for the binomial,
+// whose quantities are computed from η and are accurate for every η (audit
+// A1-F7: one treatment of extreme η in every fitting path, none).
+static bool clamps_eta(const Family &fam)
+{
+	return fam.link_name != "identity" && !fam.loglik_eta;
+}
+
 // Result of an inner solve (β̂, û, μ̂) plus the Laplace-approximated NLL.
 // Returned by solve_gaussian_henderson, solve_pirls, and solve_u_given_beta.
 struct ProfiledResult
@@ -132,6 +179,10 @@ struct ProfiledResult
 	Eigen::VectorXd beta;
 	Eigen::VectorXd u;
 	Eigen::VectorXd mu;
+	// η = Xβ̂ + Zû + offset at which mu was computed (solve_pirls and
+	// solve_u_given_beta; empty otherwise), for the quantities computed from
+	// η (binomial, Family::derivs_eta).
+	Eigen::VectorXd eta;
 	double laplace_nll;
 	// Families with observed_weights (beta): whether ½ log|H_uu| used the
 	// observed information ("exact") or fell back to the Fisher weights
@@ -592,7 +643,7 @@ static double penalized_deviance_for_ls(
 	add_offset(eta, off_ptr);
 
 	Eigen::VectorXd mu = fam.linkinv(eta);
-	double dev = -fam.loglik(ym, mu);
+	double dev = -fam.loglik_at(ym, eta, mu);
 	if (!std::isfinite(dev))
 		return std::numeric_limits<double>::infinity();
 
@@ -1913,15 +1964,10 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		}
 		else
 		{
-			Eigen::VectorXd V = fam.variance(mu);
-			Eigen::VectorXd me = fam.mu_eta(mu);
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double v = std::max(V[i], 1e-10);
-				double d = std::max(me[i], 1e-10);
-				w[i] = d * d / v;  // generalized IWLS weight
-				z[i] = eta[i] + (ym[i] - mu[i]) / d;
-			}
+			// Generalized IWLS weight and working response (glm_working).
+			Eigen::VectorXd zr;
+			glm_working(fam, ym, eta_full, mu, w, &zr);
+			z = eta + zr;
 		}
 
 		// ── Henderson system ────────────────────────────────────
@@ -2106,6 +2152,7 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		}
 	}
 	res.mu = fam.linkinv(eta);
+	res.eta = eta;
 
 	// On step-halving exhaustion the last accepted (β, u) may be far
 	// from the joint MAP and the Henderson weight matrix poorly
@@ -2122,7 +2169,7 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	}
 
 	// ── Laplace nll ─────────────────────────────────────────────────
-	double cond_nll = -fam.loglik(ym, res.mu);
+	double cond_nll = -fam.loglik_at(ym, eta, res.mu);
 
 	// Prior: Σ_g Σ_j [ u_{gj}' D_g⁻¹ u_{gj} / 2 + q_g/2 log(2π) + 1/2 log|D_g| ]
 	double prior_nll = 0;
@@ -2151,13 +2198,7 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	}
 	else
 	{
-		Eigen::VectorXd V_final = fam.variance(res.mu);
-		Eigen::VectorXd me_final = fam.mu_eta(res.mu);
-		for (intptr_t i = 0; i < n; i++) {
-			double v = std::max(V_final[i], 1e-10);
-			double d = std::max(me_final[i], 1e-10);
-			w_final[i] = d * d / v;
-		}
+		glm_working(fam, ym, eta, res.mu, w_final, nullptr);
 	}
 	double log_det_Huu;
 	if (fam.observed_weights)
@@ -2293,10 +2334,10 @@ static ProfiledResult solve_u_given_beta(
 					eta_e[i] += lay.Z(g, i, t) * u_eval[base + t];
 			}
 		}
-		Eigen::VectorXd mu_e = (fam.link_name == "identity")
+		Eigen::VectorXd mu_e = !clamps_eta(fam)
 		    ? fam.linkinv(eta_e)
 		    : fam.linkinv(eta_e.cwiseMax(-30.0).cwiseMin(30.0));
-		double cond = -fam.loglik(ym, mu_e);
+		double cond = -fam.loglik_at(ym, eta_e, mu_e);
 		if (!std::isfinite(cond)) return false;
 
 		double prior_q = 0;
@@ -2337,7 +2378,7 @@ static ProfiledResult solve_u_given_beta(
 			}
 		}
 
-		Eigen::VectorXd mu = (fam.link_name == "identity")
+		Eigen::VectorXd mu = !clamps_eta(fam)
 		    ? fam.linkinv(eta)
 		    : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
 
@@ -2370,14 +2411,11 @@ static ProfiledResult solve_u_given_beta(
 		}
 		else
 		{
-			Eigen::VectorXd V = fam.variance(mu);
-			Eigen::VectorXd me = fam.mu_eta(mu);
+			Eigen::VectorXd zr;
+			glm_working(fam, ym, eta, mu, w, &zr);
 			for (intptr_t i = 0; i < n; i++)
 			{
-				double v = std::max(V[i], 1e-10);
-				double d = std::max(me[i], 1e-10);
-				w[i] = d * d / v;
-				r[i] = eta[i] - Xbeta[i] + (ym[i] - mu[i]) / d;
+				r[i] = eta[i] - Xbeta[i] + zr[i];
 				if (!std::isfinite(r[i]) || !std::isfinite(w[i])) bad = true;
 			}
 		}
@@ -2525,12 +2563,13 @@ static ProfiledResult solve_u_given_beta(
 				eta_f[i] += lay.Z(g, i, t) * res.u[base + t];
 		}
 	}
-	res.mu = (fam.link_name == "identity")
+	res.mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta_f)
 	    : fam.linkinv(eta_f.cwiseMax(-30.0).cwiseMin(30.0));
+	res.eta = eta_f;
 
 	// ── Laplace NLL ──
-	double cond_nll = -fam.loglik(ym, res.mu);
+	double cond_nll = -fam.loglik_at(ym, eta_f, res.mu);
 	if (!std::isfinite(cond_nll)) {
 		res.laplace_nll = 1e30;
 		return res;
@@ -2561,14 +2600,7 @@ static ProfiledResult solve_u_given_beta(
 	}
 	else
 	{
-		Eigen::VectorXd V_f = fam.variance(res.mu);
-		Eigen::VectorXd me_f = fam.mu_eta(res.mu);
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double v = std::max(V_f[i], 1e-10);
-			double d = std::max(me_f[i], 1e-10);
-			w_f[i] = d * d / v;
-		}
+		glm_working(fam, ym, eta_f, res.mu, w_f, nullptr);
 	}
 	double log_det_Huu;
 	if (fam.observed_weights)
@@ -5276,7 +5308,9 @@ static GridPointResult eval_pirls_grid_point(
 	gpr.neg_log_posterior = nll;
 
 	// ── Conditional Var(β|θ) from Henderson inverse ──────────────
-	// Working weights from the converged μ̂.
+	// Working weights from the converged μ̂ (and η̂, with the offset, which
+	// solve_pirls returns with it, for the binomial: see glm_working).
+	const Eigen::VectorXd eta_full_gp = res.eta.size() == n ? res.eta : Eigen::VectorXd(fam.link(res.mu));
 	Eigen::VectorXd w_gp(n);
 	Family fam_gp = fam;
 	if (fam.name == "negbin")
@@ -5313,14 +5347,7 @@ static GridPointResult eval_pirls_grid_point(
 	}
 	else
 	{
-		Eigen::VectorXd V_gp = fam_gp.variance(res.mu);
-		Eigen::VectorXd me_gp = fam_gp.mu_eta(res.mu);
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double v = std::max(V_gp[i], 1e-10);
-			double d = std::max(me_gp[i], 1e-10);
-			w_gp[i] = d * d / v;
-		}
+		glm_working(fam_gp, ym, eta_full_gp, res.mu, w_gp, nullptr);
 	}
 
 	intptr_t J = lay.J_total;
@@ -5472,6 +5499,13 @@ static GridPointResult eval_pirls_grid_point(
 		for (intptr_t i = 0; i < n; i++)
 			gpr.working_response[i] = eta_hat[i] + sc[i] / std::max(w_gp[i], 1e-10);
 	}
+	else if (fam_gp.derivs_eta)
+	{
+		// Binomial: (y − μ)/max(dμ/dη, 1e-10) from η (see glm_working).
+		Eigen::VectorXd w_z, zr;
+		glm_working(fam_gp, ym, eta_full_gp, res.mu, w_z, &zr);
+		gpr.working_response = eta_hat + zr;
+	}
 	else
 	{
 		Eigen::VectorXd me_z = fam_gp.mu_eta(res.mu);
@@ -5582,8 +5616,10 @@ static GridPointResult eval_pirls_grid_point(
 	gpr.sla_S     = Eigen::VectorXd::Zero(p);
 	if (fam_gp.loglik_d3)
 	{
-		// η̂ on the full linear-predictor scale (offset folded in by link).
-		Eigen::VectorXd eta_hat_full = fam_gp.link(res.mu);
+		// η̂ on the full linear-predictor scale, with the offset (the
+		// binomial's ℓ''' is computed from η, accurately for every η; the
+		// other families' from μ).
+		const Eigen::VectorXd &eta_hat_full = eta_full_gp;
 		Eigen::VectorXd ell3 = fam_gp.loglik_d3(ym, res.mu, eta_hat_full);
 
 		// Augmented design W = (X | Z), materialised row-by-row.
@@ -9563,6 +9599,13 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			frame1.box.lo[n_chol + 1] = LOG_NU_MIN;
 			frame1.box.hi[n_chol + 1] = LOG_NU_MAX;
 		}
+		// Negative binomial, frequentist: log θ ≤ log NB_THETA_MAX (audit
+		// A1-F3). When the counts are not overdispersed, the likelihood rises
+		// towards the Poisson limit and θ̂ is infinite: the fit then stops on
+		// the bound, a fit of the Poisson limit, reported as such below. A
+		// Bayesian fit has a prior on θ, which keeps it finite.
+		const bool nb_bounded = is_nb && !priors;
+		if (nb_bounded) frame1.box.hi[n_chol] = LOG_NB_THETA_MAX;
 		FramedObjective<PirlsObjective> framed_pirls{pirls_obj, frame1};
 
 		auto newton_res = run_checked(framed_pirls, frame1, theta, max_iter,
@@ -9586,6 +9629,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			joint_frame.box.lo[p + n_chol + 1] = LOG_NU_MIN;
 			joint_frame.box.hi[p + n_chol + 1] = LOG_NU_MAX;
 		}
+		if (nb_bounded) joint_frame.box.hi[p + n_chol] = LOG_NB_THETA_MAX;
 
 		// ── Phase 2: joint (β, θ) optimization ─────────────────
 		// For non-Gaussian, the Laplace log-det depends on β through
@@ -9706,19 +9750,6 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					phase2_warm_u = std::move(joint_obj.last_u);
 				}
 			}
-			else if (is_nb && !(std::exp(theta[n_chol]) <= 1e8))
-			{
-				// θ ran off in Phase 1: the counts are not overdispersed and
-				// the likelihood rises towards the Poisson limit (audit A1-F3,
-				// not bounded yet). With the observed weights of the Laplace
-				// log-determinant (A3b-F3) it runs further than with the
-				// expected ones, to where the NB2 log-density cannot be
-				// evaluated accurately, and Phase 2 could not start there (the
-				// fit ended in an error). Such a fit is reported as not
-				// converged, with a log-likelihood of NaN (see below): Phase 2
-				// is skipped, β̂ is Phase 1's.
-				beta_hat = p1_pirls.beta;
-			}
 			else
 			{
 				// Build Phase 2 parameter vector: [β, θ]
@@ -9760,6 +9791,61 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				converged = res2.converged;
 				optimizer_used = res2.optimizer;  // Phase 2 produces the final estimates;
 				                                   // its optimizer is the one to report.
+
+				// ── Negative binomial: the Poisson limit (frequentist) ──
+				//
+				// When the counts are not overdispersed the log-likelihood
+				// increases with θ up to the bound NB_THETA_MAX, but so slowly
+				// (a slope of order 1e-4 in log θ near 1e6) that the optimiser
+				// can stop on its tolerance anywhere from about 1e4 to the
+				// bound. Whether the fit is one of the Poisson limit is
+				// therefore decided by one rule (audit A1-F3; the same in
+				// penalized_glm): the objective is evaluated at θ = NB_THETA_MAX
+				// with the other parameters held at their estimates; if it is
+				// not higher than at θ̂ (to 1e-10 relative), θ is put on the
+				// bound and the other parameters are estimated again with θ
+				// held there. A genuine interior maximum at a large θ (mild
+				// overdispersion) has a lower objective at θ̂ and is kept.
+				if (nb_bounded && theta[n_chol] < LOG_NB_THETA_MAX)
+				{
+					Eigen::VectorXd phi_hat(p + theta.size());
+					phi_hat.head(p) = beta_hat;
+					phi_hat.tail(theta.size()) = theta;
+					Eigen::VectorXd phi_b = phi_hat;
+					phi_b[p + n_chol] = LOG_NB_THETA_MAX;
+					const double f_hat = joint_obj.eval(phi_hat);
+					const double f_b = joint_obj.eval(phi_b);
+					if (objective_valid(f_hat) && objective_valid(f_b)
+					    && f_b <= f_hat + 1e-10 * std::max(1.0, std::abs(f_hat)))
+					{
+						OuterFrame held = joint_frame;
+						held.box.lo[p + n_chol] = LOG_NB_THETA_MAX;
+						FramedObjective<LaplaceJointObjective> framed_held{joint_obj, held};
+						String why_held;
+						Eigen::VectorXd phi_new = phi_b;
+						bool conv_new = converged;
+						try
+						{
+							auto res3 = run_checked(framed_held, held, phi_b, max_iter, 1e-8, progress, 1e-2,
+							                        false, &why_held);
+							const double f3 = res3.theta.allFinite() ? joint_obj.eval(res3.theta)
+							                                         : std::numeric_limits<double>::infinity();
+							if (objective_valid(f3) && f3 <= f_b)
+							{
+								phi_new = res3.theta;
+								niter += res3.niter;
+								conv_new = res3.converged;
+								if (!conv_new) nonconv_reason = why_held;
+							}
+						}
+						catch (std::exception &) { }   // keep the other parameters held
+						phi_new[p + n_chol] = LOG_NB_THETA_MAX;
+						beta_hat = phi_new.head(p);
+						theta = Eigen::VectorXd(phi_new.tail(theta.size()));
+						converged = conv_new;
+						joint_obj.eval(phi_new);   // warm û at the new point
+					}
+				}
 
 				// Preserve the warm-started û from joint_obj before it
 				// goes out of scope, for use in the final call.
@@ -9858,30 +9944,16 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// (audit A3b-F4). Such an end is reported as not converged, and its
 	// log-likelihood as NaN.
 	//
-	// The negative binomial is a case of its own: when the counts are not
-	// overdispersed, the likelihood increases with θ all the way to the
-	// Poisson limit, θ runs off, and beyond about 1e8 the NB2 log-density
-	// is computed with an error above 3e-7 per observation (audit A1-F3),
-	// so that the optimiser ends up following rounding noise, to values
-	// far above the supremum. Bounding θ is A1-F3's fix; until then such
-	// an end is reported as one where the likelihood cannot be evaluated.
-	constexpr double NB_THETA_ACCURATE = 1e8;
-	const bool nb_theta_diverged = (fam.name == "negbin") && !(fam_used.theta <= NB_THETA_ACCURATE);
+	// (The negative binomial used to be a case of its own: when the counts
+	// are not overdispersed θ ran off, to where the NB2 log-density could not
+	// be evaluated accurately, and such fits were reported here as invalid.
+	// The density is now accurate for every θ and the frequentist fits bound
+	// θ: audit A1-F3, and the check after this one.)
 	const bool invalid_end = !objective_valid(final_inner.laplace_nll)
 	                         || !beta_hat.allFinite()
 	                         || (saved_theta.size() > 0 && !saved_theta.allFinite())
-	                         || !final_inner.mu.allFinite()
-	                         || nb_theta_diverged;
-	if (nb_theta_diverged)
-	{
-		converged = false;
-		nonconv_reason = String::format(
-			"the dispersion parameter theta ran off to %g: the counts show no overdispersion, the likelihood "
-			"increases towards that of the Poisson model, and at such values of theta the negative binomial "
-			"log-likelihood cannot be computed accurately (it is reported as NaN). A Poisson model is the "
-			"appropriate one for these data", fam_used.theta);
-	}
-	else if (invalid_end)
+	                         || !final_inner.mu.allFinite();
+	if (invalid_end)
 	{
 		converged = false;
 		nonconv_reason = "the likelihood cannot be evaluated at the point where the optimizer stopped, so the "
@@ -9927,6 +9999,36 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				nu_bound_not_optimal = true;
 				converged = false;
 			}
+		}
+	}
+
+	// ── Negative binomial: θ on its upper bound (frequentist) ──────
+	//
+	// The same check for θ ≤ NB_THETA_MAX (audit A1-F3). On the bound with
+	// the objective decreasing inwards, the fit is a valid fit of the Poisson
+	// limit (the counts show no overdispersion): it is converged, θ is not
+	// estimated, and the warning below says so. A lower objective just
+	// inside the bound means the optimiser stopped short: not converged.
+	bool theta_on_bound = false, theta_bound_not_optimal = false;
+	if (fam.name == "negbin" && !priors && saved_theta.size() > saved_n_chol
+	    && saved_theta[saved_n_chol] >= LOG_NB_THETA_MAX - 1e-6)
+	{
+		theta_on_bound = true;
+		intptr_t D2 = p + saved_theta.size();
+		Eigen::VectorXd phi_b(D2);
+		phi_b.head(p) = beta_hat;
+		phi_b.tail(saved_theta.size()) = saved_theta;
+		LaplaceJointObjective chk{fam, Xm, ym, lay, n, p, saved_n_chol, priors, coef_names, off_ptr};
+		chk.last_u = final_inner.u;
+		const double f_b = chk.eval(phi_b);
+		Eigen::VectorXd phi_in = phi_b;
+		phi_in[p + saved_n_chol] = LOG_NB_THETA_MAX - 1e-3;
+		const double f_in = chk.eval(phi_in);
+		if (std::isfinite(f_b) && std::isfinite(f_in)
+		    && f_in < f_b - 1e-8 * std::max(1.0, std::abs(f_b)))
+		{
+			theta_bound_not_optimal = true;
+			converged = false;
 		}
 	}
 
@@ -9997,13 +10099,9 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 		else
 		{
-			Eigen::VectorXd V_se = fam_used.variance(final_inner.mu);
-			Eigen::VectorXd me_se = fam_used.mu_eta(final_inner.mu);
-			for (intptr_t i = 0; i < n; i++) {
-				double v = std::max(V_se[i], 1e-10);
-				double d = std::max(me_se[i], 1e-10);
-				w_se[i] = d * d / v;
-			}
+			const Eigen::VectorXd eta_se = final_inner.eta.size() == n ? final_inner.eta
+			                                                         : Eigen::VectorXd(fam_used.link(final_inner.mu));
+			glm_working(fam_used, ym, eta_se, final_inner.mu, w_se, nullptr);
 		}
 
 		intptr_t J = lay.J_total;
@@ -10397,6 +10495,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					}
 				}
 			}
+			// Negative binomial θ on its upper bound (a fit of the Poisson
+			// limit, where the likelihood is flat in log θ): held, so that
+			// the covariance is that of the Poisson-limit model.
+			if (theta_on_bound) held[p + saved_n_chol] = 1;
 			for (intptr_t k = 0; k < D_p2; k++) n_held += held[k];
 		}
 		std::vector<intptr_t> free_idx;
@@ -10775,6 +10877,21 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				"show no evidence of tails heavier than Gaussian, so nu is not estimated and the "
 				"model is in effect a Gaussian regression.", NU_MAX);
 		}
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
+
+	// Negative binomial with θ on its upper bound (see the check before the
+	// standard errors): a fit of the Poisson limit.
+	if (theta_on_bound)
+	{
+		model.well_identified = false;
+		String msg = theta_bound_not_optimal
+		    ? String::format("The fit stopped on the bound theta = %g although the likelihood still increases inside "
+		                     "it: the estimates are not a maximum and the fit is reported as not converged.",
+		                     NB_THETA_MAX)
+		    : negbin_theta_bound_warning(model.fitted.size() > 0
+		                                 ? *std::max_element(model.fitted.begin(), model.fitted.end()) : 0.0);
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}
@@ -11568,7 +11685,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 			}
 		}
 	}
-	Eigen::VectorXd mu = (fam.link_name == "identity")
+	Eigen::VectorXd mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta)
 	    : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
 
@@ -11579,7 +11696,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		cond_nll = rss / (2.0 * sigma2_gauss)
 		           + 0.5 * n * std::log(2.0 * M_PI * sigma2_gauss);
 	} else {
-		cond_nll = -fam.loglik(ym, mu);
+		cond_nll = -fam.loglik_at(ym, eta, mu);
 	}
 
 	// ── prior_nll = -log p(û | θ) ───────────────────────────────────
@@ -11624,13 +11741,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		if (fam.custom_weights) {
 			w_fisher = fam.custom_weights(ym, mu);
 		} else {
-			Eigen::VectorXd V  = fam.variance(mu);
-			Eigen::VectorXd me = fam.mu_eta(mu);
-			for (intptr_t i = 0; i < n; i++) {
-				double v = std::max(V[i], 1e-10);
-				double d = std::max(me[i], 1e-10);
-				w_fisher[i] = d * d / v;
-			}
+			glm_working(fam, ym, eta, mu, w_fisher, nullptr);
 		}
 		LaplaceMethod method;
 		double log_det = full_log_det_H_hybrid(fam.observed_weights(ym, mu), w_fisher,
@@ -11648,13 +11759,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 		} else if (fam.custom_weights) {
 			w_final = fam.custom_weights(ym, mu);
 		} else {
-			Eigen::VectorXd V  = fam.variance(mu);
-			Eigen::VectorXd me = fam.mu_eta(mu);
-			for (intptr_t i = 0; i < n; i++) {
-				double v = std::max(V[i], 1e-10);
-				double d = std::max(me[i], 1e-10);
-				w_final[i] = d * d / v;
-			}
+			glm_working(fam, ym, eta, mu, w_final, nullptr);
 		}
 		half_log_det_Huu = 0.5 * full_log_det_H(w_final, D_inv, lay, n);
 	}

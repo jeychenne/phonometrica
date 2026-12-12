@@ -1,0 +1,90 @@
+{
+  "cases": {
+    "bin_012": {
+      "data": "response_support/bin_012.csv",
+      "family": "binomial",
+      "rule": "must be 0 or 1",
+      "n_bad": 3,
+      "first": "2",
+      "row": 7,
+      "R": "error: y values must be 0 <= y <= 1"
+    },
+    "bin_fractions": {
+      "data": "response_support/bin_fractions.csv",
+      "family": "binomial",
+      "rule": "must be 0 or 1",
+      "n_bad": 30,
+      "first": "0.5",
+      "row": 5,
+      "R": "fits with 1 warning(s), the first: non-integer #successes in a binomial glm!"
+    },
+    "pois_negative": {
+      "data": "response_support/pois_negative.csv",
+      "family": "poisson",
+      "rule": "must be a count",
+      "n_bad": 2,
+      "first": "-1",
+      "row": 12,
+      "R": "error: negative values not allowed for the 'Poisson' family"
+    },
+    "pois_noninteger": {
+      "data": "response_support/pois_noninteger.csv",
+      "family": "poisson",
+      "rule": "must be a count",
+      "n_bad": 3,
+      "first": "7.5",
+      "row": 3,
+      "R": "fits with 3 warning(s), the first: non-integer x = 7.500000"
+    },
+    "negbin_negative": {
+      "data": "response_support/negbin_negative.csv",
+      "family": "negbin",
+      "rule": "must be a count",
+      "n_bad": 1,
+      "first": "-2",
+      "row": 40,
+      "R": "error: negative values not allowed for the 'Poisson' family"
+    },
+    "negbin_noninteger": {
+      "data": "response_support/negbin_noninteger.csv",
+      "family": "negbin",
+      "rule": "must be a count",
+      "n_bad": 300,
+      "first": "1.25",
+      "row": 1,
+      "R": "fits with 302 warning(s), the first: non-integer x = 1.250000"
+    },
+    "beta_bounds": {
+      "data": "response_support/beta_bounds.csv",
+      "family": "beta",
+      "rule": "strictly between 0 and 1",
+      "n_bad": 2,
+      "first": "0",
+      "row": 8,
+      "R": "error: y values must be 0 < y < 1"
+    }
+  },
+  "valid": {
+    "bin_text": {
+      "data": "response_support/bin_text.csv",
+      "family": "binomial",
+      "coef": [0.0932346347215904, 0.797460634120855],
+      "loglik": -186.604581072404
+    },
+    "pois_near_integer": {
+      "data": "response_support/pois_near_integer.csv",
+      "family": "poisson",
+      "coef": [0.98505642154255, 0.432907296941323],
+      "loglik": -547.431235975173
+    }
+  },
+  "formulas": {
+    "fixed": "score ~ x",
+    "mixed": "score ~ x + (1|g)",
+    "gam": "score ~ s(x, bs=cr, k=5)"
+  },
+  "meta": {
+    "R_version": "R version 4.5.0 (2025-04-11)",
+    "generated": "2026-12-11 20:05:41 EST"
+  }
+}

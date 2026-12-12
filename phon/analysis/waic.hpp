@@ -44,6 +44,7 @@
 #include <vector>
 #include <algorithm>
 #include <phon/analysis/model.hpp>
+#include <phon/analysis/family.hpp>
 
 namespace phonometrica::stats {
 
@@ -80,23 +81,17 @@ inline double pointwise_loglik_poisson(double y, double mu)
 }
 
 // Negative binomial (NB2): log f(y | mu, theta)
+// (The density of family.hpp, accurate for every θ: audit A1-F3.)
 inline double pointwise_loglik_negbin(double y, double mu, double theta)
 {
-	mu = std::max(mu, 1e-10);
-	return std::lgamma(y + theta) - std::lgamma(theta) - std::lgamma(y + 1.0)
-	       + theta * std::log(theta / (theta + mu))
-	       + y * std::log(mu / (theta + mu));
+	return detail::negbin_logpdf(y, std::max(mu, 1e-10), theta);
 }
 
-// Beta: log f(y | mu, phi)
+// Beta: log f(y | mu, phi), as in family.hpp (μ clamped to [1e-10, 1 − 1e-10],
+// y used as it is: audit A1-F5).
 inline double pointwise_loglik_beta(double y, double mu, double phi)
 {
-	mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
-	y = std::clamp(y, 1e-10, 1.0 - 1e-10);
-	double a = mu * phi;
-	double b = (1.0 - mu) * phi;
-	return std::lgamma(phi) - std::lgamma(a) - std::lgamma(b)
-	       + (a - 1.0) * std::log(y) + (b - 1.0) * std::log(1.0 - y);
+	return detail::beta_logpdf(y, mu, phi);
 }
 
 // Student t: log f(y | mu, sigma, nu)

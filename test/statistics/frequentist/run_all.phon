@@ -106,6 +106,17 @@ import test_glm_separation
 import test_glm_deviance
 import test_lm_timing
 
+# Regression tests of the audit findings A1-F3, F4, F5 and F7 (families:
+# negative binomial at the Poisson limit with theta bounded, fixed, mixed
+# and GAM; responses outside the support of the family; beta responses
+# near 0 or 1; logistic regression with |eta| > 25), against glm,
+# glmmTMB, mgcv and direct maximum likelihood. The pointwise numerics
+# (A1-F3, F7, F8) are checked by the ctest case family_numerics.
+import test_negbin_poisson_limit
+import test_response_support
+import test_beta_near_bound
+import test_logit_extreme_eta
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

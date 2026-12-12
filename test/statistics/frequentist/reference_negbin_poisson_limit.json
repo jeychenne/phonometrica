@@ -1,0 +1,176 @@
+{
+  "theta_max": 1000000,
+  "fixed": {
+    "fixed_01": {
+      "data": "negbin_poisson_limit/fixed_01.csv",
+      "formula": "y ~ x",
+      "kind": "poisson",
+      "coef": [1.54912951696714, 0.397828384231558],
+      "loglik": -640.539730199087,
+      "loglik_poisson": -640.539649440052,
+      "daic": 2.00016151806949,
+      "max_mu": 13.0020058877674,
+      "factor": "1.3e-05"
+    },
+    "fixed_02": {
+      "data": "negbin_poisson_limit/fixed_02.csv",
+      "formula": "y ~ x",
+      "kind": "poisson",
+      "coef": [1.51152472618844, 0.337584525661187],
+      "loglik": -629.776679717873,
+      "loglik_poisson": -629.776552627239,
+      "daic": 2.00025418126734,
+      "max_mu": 11.972596013499,
+      "factor": "1.2e-05"
+    },
+    "fixed_10": {
+      "data": "negbin_poisson_limit/fixed_10.csv",
+      "formula": "y ~ x",
+      "kind": "poisson",
+      "coef": [1.49972733663115, 0.411518409665699],
+      "loglik": -628.56599998728,
+      "loglik_poisson": -628.565906242981,
+      "daic": 2.00018748859657,
+      "max_mu": 13.282189481259,
+      "factor": "1.3e-05"
+    },
+    "fixed_21": {
+      "data": "negbin_poisson_limit/fixed_21.csv",
+      "formula": "y ~ x",
+      "kind": "underdispersed",
+      "coef": [1.8154853600357, 0.156095711597924],
+      "loglik": -617.514740093887,
+      "loglik_poisson": -617.514237785147,
+      "daic": 2.00100461747888,
+      "max_mu": 8.78753973485507,
+      "factor": "8.8e-06"
+    },
+    "fixed_22": {
+      "data": "negbin_poisson_limit/fixed_22.csv",
+      "formula": "y ~ x",
+      "kind": "underdispersed",
+      "coef": [1.75877678410521, 0.176338420667013],
+      "loglik": -616.668961335252,
+      "loglik_poisson": -616.66851547915,
+      "daic": 2.0008917122052,
+      "max_mu": 8.8526722011539,
+      "factor": "8.9e-06"
+    },
+    "fixed_23": {
+      "data": "negbin_poisson_limit/fixed_23.csv",
+      "formula": "y ~ x",
+      "kind": "underdispersed",
+      "coef": [1.76394337711178, 0.158803603241521],
+      "loglik": -615.007118708788,
+      "loglik_poisson": -615.006672672618,
+      "daic": 2.00089207233964,
+      "max_mu": 9.20407386056038,
+      "factor": "9.2e-06"
+    },
+    "fixed_large_mean": {
+      "data": "negbin_poisson_limit/fixed_large_mean.csv",
+      "formula": "y ~ x",
+      "kind": "poisson, large means",
+      "coef": [7.00119078515403, 0.300530298773105],
+      "loglik": -1457.78972963317,
+      "loglik_poisson": -1457.77305961605,
+      "daic": 2.0333400342306,
+      "max_mu": 2433.93725235366,
+      "factor": "0.0024"
+    }
+  },
+  "mixed": {
+    "mixed_pois_1": {
+      "data": "negbin_poisson_limit/mixed_pois_1.csv",
+      "formula": "y ~ x + (1|speaker)",
+      "kind": "pois",
+      "coef": [1.04675724974728, 0.522875874217621],
+      "sd": 0.829821457004221,
+      "loglik": -1180.74626674746,
+      "loglik_poisson": -1180.74614063402,
+      "sd_poisson": 0.829821551608205
+    },
+    "mixed_pois_2": {
+      "data": "negbin_poisson_limit/mixed_pois_2.csv",
+      "formula": "y ~ x + (1|speaker)",
+      "kind": "pois",
+      "coef": [0.994358859580916, 0.443902562508545],
+      "sd": 0.594798343378218,
+      "loglik": -1154.19776577783,
+      "loglik_poisson": -1154.19764600321,
+      "sd_poisson": 0.594798436792866
+    },
+    "mixed_under_1": {
+      "data": "negbin_poisson_limit/mixed_under_1.csv",
+      "formula": "y ~ x + (1|speaker)",
+      "kind": "under",
+      "coef": [1.41791635252053, 0.261295767154576],
+      "sd": 0.515239526193499,
+      "loglik": -1198.52045376094,
+      "loglik_poisson": -1198.51978614085,
+      "sd_poisson": 0.515239534879018
+    },
+    "mixed_under_5": {
+      "data": "negbin_poisson_limit/mixed_under_5.csv",
+      "formula": "y ~ x + (1|speaker)",
+      "kind": "under",
+      "coef": [1.34276005185359, 0.287982577979384],
+      "sd": 0.360091207459896,
+      "loglik": -1188.89045023757,
+      "loglik_poisson": -1188.88997128366,
+      "sd_poisson": 0.360091192621686
+    }
+  },
+  "gam": {
+    "gam_pois": {
+      "data": "negbin_poisson_limit/gam_pois.csv",
+      "formula": "y ~ s(x, bs=cr, k=10)",
+      "coef": [1.01428163290479, 0.42421626760051, 0.957429481621919, 0.899231723673658, 0.43852040691153, -0.28171376227392, -0.93977286728565, -0.973234563827539, -0.641515392131736, -0.175385031261798],
+      "edf": 6.31893856216038,
+      "loglik": -554.950848393142,
+      "loglik_poisson": -554.950814098705,
+      "mgcv_theta_unbounded": 205858.570283959
+    }
+  },
+  "controls": {
+    "control_03": {
+      "data": "negbin_poisson_limit/control_03.csv",
+      "formula": "y ~ x",
+      "coef": [1.5042934495006, 0.377497372872002],
+      "theta": 32.7619145887679,
+      "loglik": -662.035882566009,
+      "loglik_at_bound": -663.843389906009
+    },
+    "control_09": {
+      "data": "negbin_poisson_limit/control_09.csv",
+      "formula": "y ~ x",
+      "coef": [1.51920546850016, 0.412442977961178],
+      "theta": 2586.18276822776,
+      "loglik": -649.520436755203,
+      "loglik_at_bound": -649.52071230795
+    },
+    "control_large_theta": {
+      "data": "negbin_poisson_limit/control_large_theta.csv",
+      "formula": "y ~ x",
+      "coef": [6.49610220020956, 0.300882998535478],
+      "theta": 19277.7180091075,
+      "loglik": -2343.05815268668,
+      "loglik_at_bound": -2343.23185845893
+    },
+    "control_very_large_theta": {
+      "data": "negbin_poisson_limit/control_very_large_theta.csv",
+      "formula": "y ~ x",
+      "coef": [6.49713849375969, 0.300486805116127],
+      "theta": 82753.9323971495,
+      "loglik": -2342.31804378024,
+      "loglik_at_bound": -2342.32566453124
+    }
+  },
+  "meta": {
+    "R_version": "R version 4.5.0 (2025-04-11)",
+    "MASS": "7.3.65",
+    "glmmTMB": "1.1.13",
+    "mgcv": "1.9.3",
+    "generated": "2026-12-11 21:05:02 EST"
+  }
+}

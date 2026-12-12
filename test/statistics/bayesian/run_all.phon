@@ -55,6 +55,10 @@ import test_highdim
 import test_gam
 import test_student_gam_nu
 
+# Responses outside the support of the family, refused by every Bayesian
+# engine as by the frequentist ones (audit A1-F4).
+import test_response_support
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla

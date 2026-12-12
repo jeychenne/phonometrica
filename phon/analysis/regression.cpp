@@ -517,13 +517,16 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 		Eigen::VectorXd eta = Xm * b;
 		if (has_off) eta += off_eig;
 		Eigen::VectorXd mu = fam.linkinv(eta);
-		double d = -fam.loglik(ym, mu);
+		double d = -fam.loglik_at(ym, eta, mu);
 		return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
 	};
 	// Residual deviance (R's deviance()) at an iterate, for the convergence rule.
+	// Bernoulli: −2ℓ (the saturated log-likelihood is 0), from η, so that it is
+	// accurate for every η (audit A1-F7).
 	auto deviance_at = [&](const Eigen::VectorXd &b) -> double {
 		Eigen::VectorXd eta = Xm * b;
 		if (has_off) eta += off_eig;
+		if (fam.loglik_eta) return -2.0 * fam.loglik_eta(ym, eta);
 		Eigen::VectorXd mu = fam.linkinv(eta);
 		return fam.deviance_residuals(ym, mu).squaredNorm();
 	};
@@ -573,8 +576,19 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 		Eigen::VectorXd eta = Xm * beta;
 		if (has_off) eta += off_eig;
 		Eigen::VectorXd mu = fam.linkinv(eta);
-		Eigen::VectorXd mu_eta_v = fam.mu_eta(mu);
-		Eigen::VectorXd V = fam.variance(mu);
+		Eigen::VectorXd mu_eta_v, V, resid;
+		if (fam.derivs_eta)
+		{
+			// Binomial: y − μ and dμ/dη = V(μ) from η (audit A1-F7).
+			fam.derivs_eta(ym, eta, &resid, &mu_eta_v);
+			V = mu_eta_v;
+		}
+		else
+		{
+			mu_eta_v = fam.mu_eta(mu);
+			V = fam.variance(mu);
+			resid = ym - mu;
+		}
 
 		Eigen::VectorXd sw(n), r(n);
 		for (intptr_t i = 0; i < n; i++)
@@ -587,13 +601,27 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 			// r would be ±∞ from y/0. We zero the contribution of
 			// degenerate observations and let step-halving / next
 			// iteration correct.
-			if (std::abs(me) < 1e-15 || v < 1e-30) {
+			//
+			// Binomial (quantities from η, audit A1-F7): the weight is
+			// floored at 1e-15 instead, and the score y − μ kept, so that
+			// w·r is the score of every observation. A misclassified
+			// observation at |η| > 34.5 has a score of ±1, which zeroing
+			// would drop from the step: the iteration would then converge
+			// to a point that is not the maximum. (The inner solvers of the
+			// mixed-model and GAM paths floor the weight in the same way, at
+			// 1e-10.) Correctly classified observations there have a score
+			// below 1e-15, and contribute nothing either way.
+			if (fam.derivs_eta && std::abs(me) < 1e-15) {
+				sw[i] = std::sqrt(1e-15);
+				r[i] = resid[i] / 1e-15;
+			}
+			else if (std::abs(me) < 1e-15 || v < 1e-30) {
 				sw[i] = 0;
 				r[i] = 0;
 			}
 			else {
 				sw[i] = std::abs(me) / std::sqrt(v);
-				r[i] = (ym[i] - mu[i]) / me;
+				r[i] = resid[i] / me;
 			}
 		}
 
@@ -681,18 +709,29 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 		Eigen::VectorXd eta = Xm * beta;
 		if (has_off) eta += off_eig;
 		Eigen::VectorXd mu = fam.linkinv(eta);
-		Eigen::VectorXd mu_eta_v = fam.mu_eta(mu);
-		Eigen::VectorXd V = fam.variance(mu);
-		Eigen::VectorXd sw(n);
-		for (intptr_t i = 0; i < n; i++)
+		Eigen::VectorXd sw(n), resid;
+		if (fam.derivs_eta)
 		{
-			const double w = mu_eta_v[i] * mu_eta_v[i] / V[i];
-			sw[i] = (std::isfinite(w) && w > 0) ? std::sqrt(w) : 0.0;
+			Eigen::VectorXd w;
+			fam.derivs_eta(ym, eta, &resid, &w);
+			for (intptr_t i = 0; i < n; i++)
+				sw[i] = (std::isfinite(w[i]) && w[i] > 0) ? std::sqrt(w[i]) : 0.0;
+		}
+		else
+		{
+			Eigen::VectorXd mu_eta_v = fam.mu_eta(mu);
+			Eigen::VectorXd V = fam.variance(mu);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const double w = mu_eta_v[i] * mu_eta_v[i] / V[i];
+				sw[i] = (std::isfinite(w) && w > 0) ? std::sqrt(w) : 0.0;
+			}
+			resid = ym - mu;
 		}
 		cov = scaled_least_squares(Xm, &sw, Eigen::VectorXd::Zero(n), true).cov;
 		if (robust)
 		{
-			Eigen::VectorXd e2 = (ym - mu).array().square().matrix();
+			Eigen::VectorXd e2 = resid.array().square().matrix();
 			Eigen::MatrixXd meat = Xm.transpose() * e2.asDiagonal() * Xm;
 			cov = (cov * meat * cov).eval();
 		}
@@ -705,7 +744,11 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 	// ── Fitted values, log-likelihood, information criteria ──
 	model.compute_fitted(fam.linkinv);
 	Eigen::Map<ColVector<double>> mu_eig(model.fitted.data(), n);
-	model.loglik = fam.loglik(ym, mu_eig);
+	{
+		Eigen::VectorXd eta = Xm * beta;
+		if (has_off) eta += off_eig;
+		model.loglik = fam.loglik_at(ym, eta, mu_eig);
+	}
 	model.compute_information_criteria();
 	model.df_residual = n - m;   // audit A2-F9 (was left at 0)
 
@@ -810,6 +853,7 @@ double residual_deviance(const Array<double> &y, const Array<double> &fitted, co
 	Eigen::Map<const ColVector<double>> ym(y.data(), y.size());
 	Eigen::Map<const ColVector<double>> mu(fitted.data(), fitted.size());
 	return fam.deviance_residuals(ym, mu).squaredNorm();
+
 }
 
 double null_deviance(const Array<double> &y, const Array<double> &offset, const Family &fam, bool intercept)
@@ -844,8 +888,9 @@ double null_deviance(const Array<double> &y, const Array<double> &offset, const 
 		else mu0 = (ym.array() + 0.1).matrix();
 		double a = (fam.link(mu0) - o).mean();
 		auto ll = [&](double aa) {
-			Eigen::VectorXd m = fam.linkinv((o.array() + aa).matrix());
-			double v = fam.loglik(ym, m);
+			Eigen::VectorXd e = (o.array() + aa).matrix();
+			Eigen::VectorXd m = fam.linkinv(e);
+			double v = fam.loglik_at(ym, e, m);
 			return std::isfinite(v) ? v : -std::numeric_limits<double>::infinity();
 		};
 		double ll_curr = ll(a);
@@ -874,6 +919,7 @@ double null_deviance(const Array<double> &y, const Array<double> &offset, const 
 			if (done) break;
 		}
 		mu = fam.linkinv((o.array() + a).matrix());
+		if (fam.loglik_eta) return -2.0 * fam.loglik_eta(ym, (o.array() + a).matrix());
 	}
 	return fam.deviance_residuals(ym, mu).squaredNorm();
 }
@@ -3938,8 +3984,12 @@ struct EtaDerivs
 	Eigen::VectorXd d1, w_iter, w_obs, w_exp;
 };
 
-static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen::VectorXd &mu, EtaDerivs &o)
+static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen::VectorXd &mu,
+                       const Eigen::VectorXd &eta, EtaDerivs &o)
 {
+	// Binomial: score and weight from η, accurate for every η (audit A1-F7).
+	Eigen::VectorXd bin_score, bin_w;
+	if (fam.derivs_eta) fam.derivs_eta(y, eta, &bin_score, &bin_w);
 	intptr_t n = y.size();
 	o.d1.resize(n);
 	o.w_iter.resize(n);
@@ -3956,7 +4006,7 @@ static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen:
 		}
 		else if (f == "binomial")
 		{
-			d1 = yi - m;  wi = wo = m * (1.0 - m);
+			d1 = bin_score[i];  wi = wo = bin_w[i];
 		}
 		else if (f == "negbin")
 		{
@@ -3969,7 +4019,7 @@ static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen:
 		{
 			double phi = fam.phi;
 			m = std::clamp(m, 1e-10, 1.0 - 1e-10);
-			double yc = std::clamp(yi, 1e-10, 1.0 - 1e-10);
+			double yc = yi;   // not clamped (audit A1-F5); μ is, as in Family::beta
 			double a = m * phi, b = (1.0 - m) * phi, g1 = m * (1.0 - m);
 			double dl_dmu = phi * (std::log(yc) - std::log1p(-yc)
 			                       - boost::math::digamma(a) + boost::math::digamma(b));
@@ -4145,6 +4195,9 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		log_theta.push_back(std::log(5.0));
 	}
 	const intptr_t n_theta = (intptr_t) log_theta.size();
+	// Frequentist negative binomial: log θ ≤ LOG_NB_THETA_MAX (see NB_THETA_MAX).
+	// A Bayesian fit keeps θ free: its prior keeps it finite.
+	const bool nb_bounded = fam.name == "negbin" && !bayes;
 
 	auto make_family = [&](const std::vector<double> &lt) -> Family {
 		if (fam.name == "negbin") return Family::negbin(std::exp(lt[0]));
@@ -4187,7 +4240,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 		for (f.iter = 0; f.iter < pirls_max_iter; f.iter++)
 		{
-			eta_derivs(F, ym, f.mu, dv);
+			eta_derivs(F, ym, f.mu, full_eta(f.eta), dv);
 			z = f.eta + (dv.d1.array() / dv.w_iter.array()).matrix();
 			// β = argmin ‖√w ∘ (z − Xβ)‖² + β'S_λβ, by QR (see stacked_qr):
 			// the P-IRLS weights are positive.
@@ -4207,7 +4260,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			{
 				eta_new = Xm * beta_new;
 				mu_new = F.linkinv(full_eta(eta_new));
-				dev_new = -2.0 * F.loglik(ym, mu_new);
+				dev_new = -2.0 * F.loglik_at(ym, full_eta(eta_new), mu_new);
 				pdev_new = dev_new + pen.quad(ll_lambda, beta_new) + (pr ? pr->quad(beta_new) : 0.0);
 				bool bad = !std::isfinite(pdev_new) ||
 				           (have_beta && pdev_new > pdev_prev + 1e-7 * (0.1 + std::abs(pdev_prev)));
@@ -4239,7 +4292,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		}
 
 		// Score the converged fit.
-		eta_derivs(F, ym, f.mu, dv);
+		eta_derivs(F, ym, f.mu, full_eta(f.eta), dv);
 		if (reml)
 		{
 			// log|X'W_obs X + S_λ| without forming it (see stacked_qr). The
@@ -4429,6 +4482,14 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 							lt[idx] = std::clamp(lt[idx], LOG_NU_MIN, LOG_NU_MAX);
 							if (lt[idx] == log_theta[idx]) continue;
 						}
+						// Negative binomial (frequentist): θ ≤ NB_THETA_MAX
+						// (audit A1-F3; the likelihood rises towards the
+						// Poisson limit when the counts are not overdispersed).
+						if (nb_bounded && idx == 0)
+						{
+							lt[idx] = std::min(lt[idx], LOG_NB_THETA_MAX);
+							if (lt[idx] == log_theta[idx]) continue;
+						}
 					} else {
 						ll[idx] = std::clamp(center + off_g, LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
 						if (ll[idx] == log_lambda[idx]) continue;
@@ -4478,6 +4539,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 			for (intptr_t j = 0; j < nl; j++) ll[j] = std::clamp(x[j], LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
 			for (intptr_t j = 0; j < n_theta; j++) lt[j] = x[nl + j];
 			if (fam.name == "student") lt[1] = std::clamp(lt[1], LOG_NU_MIN, LOG_NU_MAX);
+			if (nb_bounded) lt[0] = std::min(lt[0], LOG_NB_THETA_MAX);
 			Family F = make_family(lt);
 			PirlsFit f = pirls(F, ll, best.eta, best.mu, best.beta, true);
 			tick();
@@ -4627,6 +4689,39 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
+	// Negative binomial with θ on its upper bound (frequentist), checked in
+	// the same way: on the bound with the criterion still decreasing inwards
+	// is a fit of the Poisson limit (the counts are not overdispersed); a
+	// lower criterion just inside means the search stopped short.
+	//
+	// The Poisson-limit rule of the mixed-model engine (see mixed_model.cpp,
+	// after Phase 2): the criterion is flat in log θ near the bound, so the
+	// search can stop short of it; if the criterion at θ = NB_THETA_MAX, with
+	// λ held (β re-estimated by P-IRLS), is not higher than at θ̂ (to 1e-10
+	// relative), θ is put on the bound.
+	if (nb_bounded && have_best && log_theta[0] < LOG_NB_THETA_MAX)
+	{
+		std::vector<double> lt = log_theta;
+		lt[0] = LOG_NB_THETA_MAX;
+		Family F = make_family(lt);
+		PirlsFit f = pirls(F, log_lambda, best.eta, best.mu, best.beta, true);
+		if (std::isfinite(f.score) && f.score <= best.score + 1e-10 * std::max(1.0, std::abs(best.score)))
+		{
+			best = f;
+			log_theta = lt;
+			fam_cur = F;
+		}
+	}
+	bool theta_on_bound = false, theta_bound_not_optimal = false;
+	if (nb_bounded && have_best && log_theta[0] >= LOG_NB_THETA_MAX - 1e-9)
+	{
+		theta_on_bound = true;
+		std::vector<double> lt = log_theta;
+		lt[0] = LOG_NB_THETA_MAX - 1e-3;
+		PirlsFit f = pirls(make_family(lt), log_lambda, best.eta, best.mu, best.beta, true);
+		theta_bound_not_optimal = std::isfinite(f.score) && f.score < best.score - 1e-8 * (1.0 + std::abs(best.score));
+	}
+
 	// Final fit at the selected λ (and θ), warm-started from the best
 	// candidate, so the reported β, μ, convergence flag and iteration count
 	// are those of a complete P-IRLS run at exactly these values.
@@ -4650,7 +4745,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	// weights are positive, so X'W_exp X + S_λ is positive definite.
 
 	EtaDerivs dv;
-	eta_derivs(fam_cur, ym, mu, dv);
+	eta_derivs(fam_cur, ym, mu, full_eta(final_fit.eta), dv);
 	MatrixXd XtWX = Xm.transpose() * dv.w_exp.asDiagonal() * Xm;
 	// (X'WX + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ from the QR factor (see stacked_qr), not by
 	// solving the normal equations, which are ill-conditioned when a λ is
@@ -4746,12 +4841,23 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 
 	model.nobs = n;
 	model.nfixed = p;
-	model.loglik = fam_cur.loglik(ym, mu);
+	model.loglik = fam_cur.loglik_at(ym, full_eta(final_fit.eta), mu);
 	model.aic = -2.0 * model.loglik + 2.0 * df_model;
 	model.bic = -2.0 * model.loglik + std::log((double)n) * df_model;
 	model.deviance = -2.0 * model.loglik;
 	model.niter = iter;
-	model.converged = converged && !nu_bound_not_optimal;
+	model.converged = converged && !nu_bound_not_optimal && !theta_bound_not_optimal;
+	if (theta_on_bound)
+	{
+		model.well_identified = false;
+		String msg = theta_bound_not_optimal
+		    ? String::format("The fit stopped on the bound theta = %g although the likelihood still increases inside "
+		                     "it: the estimates are not a maximum and the fit is reported as not converged.",
+		                     NB_THETA_MAX)
+		    : negbin_theta_bound_warning(mu.size() > 0 ? mu.maxCoeff() : 0.0);
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
 	model.method = reml ? Method::REML : Method::ML;
 	if (nu_on_bound != 0)
 	{

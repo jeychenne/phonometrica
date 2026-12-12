@@ -1,0 +1,66 @@
+# =====================================================================
+# test_logit_extreme_eta.phon — logistic regression with fitted linear
+# predictors beyond ±25, on both codings of the response
+# (reference_logit_extreme_eta.json, from gen_reference_logit_extreme_eta.R).
+#
+# Regression test for audit finding A1-F7. The Bernoulli log-likelihood
+# used to clamp μ to [1e-10, 1 − 1e-10] (|η| ≤ 23.03): with two
+# misclassified observations at η ≈ ±31, the reported log-likelihood was
+# off by about 16, and dμ/dη, formed from μ, was not the same for the two
+# codings of the response. Now every quantity is computed from η: the
+# fit, its standard errors and its log-likelihood equal the reference
+# computed in η, for the response coded y, 1 − y and as text, and for a
+# random-intercept model (glmmTMB).
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_logit_extreme_eta.json"))
+var d = load(resolve_data_path(REF["data"]))
+
+start_section("LOGISTIC REGRESSION WITH |ETA| > 25 (A1-F7)")
+
+var fixed = REF["fixed"]
+for tag in keys(fixed) do
+    var r = fixed[tag]
+    try
+        var m = fit(r["formula"], d, "binomial")
+        check(tag & " loglik (in eta)", m.loglik, r["loglik"], 0.0, 1e-8)
+        check(tag & " residual deviance = -2 loglik", m.residual_deviance, -2 * r["loglik"], 0.0, 2e-8)
+        var b = get_coef(m)
+        var rc = coerce_to_list(r["coef"])
+        var rs = coerce_to_list(r["se"])
+        for k = 1 to len(rc) do
+            check(tag & " coef " & k, b[k], rc[k], 1e-7, 0.0)
+            check(tag & " se " & k, m.se[k], rs[k], 1e-6, 0.0)
+        end
+        if m.converged and len(m.warning) == 0 then
+            record_pass()
+        else
+            record_fail(tag & ": converged = " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+var mixed = REF["mixed"]
+for tag in keys(mixed) do
+    var r = mixed[tag]
+    try
+        var m = fit(r["formula"], d, "binomial")
+        check(tag & " mixed loglik", m.loglik, r["loglik"], 0.0, 1e-5)
+        var b = get_coef(m)
+        var rc = coerce_to_list(r["coef"])
+        var rs = coerce_to_list(r["se"])
+        for k = 1 to len(rc) do
+            check(tag & " mixed coef " & k, b[k], rc[k], 1e-4, 0.0)
+            check(tag & " mixed se " & k, m.se[k], rs[k], 2e-3, 0.0)
+        end
+        check(tag & " mixed SD(g)", m.ranef_sd[1], r["sd"], 1e-3, 0.0)
+    catch e
+        record_fail(tag & " (mixed): fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

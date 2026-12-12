@@ -24,7 +24,8 @@
 #     (0.1 %; 1.8 % apart before), glmmTMB's (0.5 %) and the constrained
 #     information of glmer's deviance (1 %); glmer's own vcov() there is
 #     the conditional covariance, not a reference;
-#   * no warning on these well-identified fits.
+#   * no warning on these well-identified fits (except, since fix batch 5,
+#     the warning of beta_few about a response within 1e-8 of 0).
 # =====================================================================
 
 import stat_assert
@@ -65,7 +66,19 @@ for k = 1 to len(names) do
                 record_fail(tag & ": coef_df " & j & " is " & df[j] & ", expected inf (z test)")
             end
         end
-        if m.warning == "" and m.well_identified then
+        # beta_few has one response of 9.6e-10, within 1e-8 of 0: since fix
+        # batch 5 (audit A1-F5) the fit says so in its warning, and only that
+        # (the fit itself is unchanged: that response was above the old clamp
+        # of 1e-10).
+        var expected_warning = ""
+        if tag == "beta_few" or tag == "beta_few_raw" then
+            expected_warning = "1 of the 329 responses are within 1e-8 of 0 or 1"
+        end
+        var warning_ok = m.warning == ""
+        if expected_warning != "" then
+            warning_ok = contains(m.warning, expected_warning) and not contains(m.warning, "\n")
+        end
+        if warning_ok and m.well_identified then
             record_pass()
         else
             record_fail(tag & ": unexpected warning '" & m.warning & "'")

@@ -1753,16 +1753,65 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	// Rank of the fixed-effects design (before smooth bases are added).
 	check_fixed_rank(dm, data, formula, rows, family, reference_levels);
 
-	// Validate response range for beta regression.
-	if (family == "beta")
+	// ── The response must lie in the support of the family ─────────
+	//
+	// Checked once, here, for every engine (frequentist and Bayesian, with or
+	// without random effects or smooths). Audit A1-F4: a binomial response
+	// coded 0/1/2 or as proportions, and negative or fractional counts, used
+	// to be fitted without a message, some with converged = true.
+	//   binomial: 0 or 1 (a text response with two levels is coded 0/1 by
+	//             build_design_matrix and passes); proportions and aggregated
+	//             counts (successes out of several trials) are not supported;
+	//   Poisson, negative binomial: non-negative integers (R only warns for
+	//             non-integers; the rule here is stricter on purpose). A value
+	//             within 1e-7 of an integer (R's tolerance, R_nonint) is taken
+	//             as that integer;
+	//   beta:     strictly between 0 and 1. The data are not altered (audit
+	//             A1-F5); responses within 1e-8 of 0 or 1 are allowed, with a
+	//             warning added to the fit below, since they dominate it.
+	intptr_t beta_near_bound = 0;
 	{
-		for (intptr_t i = 0; i < dm.nobs; i++)
-		{
-			double yi = dm.y[i];
-			if (yi <= 0.0 || yi >= 1.0) {
-				throw error("Beta regression requires response values strictly in (0, 1); "
-				            "found y = % at observation %", yi, i + 1);
+		auto num = [](double v) { return String::format("%.15g", v); };
+		auto refuse = [&](auto bad, const char *rule, const char *extra) {
+			intptr_t count = 0, first = -1;
+			for (intptr_t i = 0; i < dm.nobs; i++)
+			{
+				if (bad(dm.y[i]))
+				{
+					if (first < 0) first = i;
+					count++;
+				}
 			}
+			if (count == 0) return;
+			String msg = String::format("The response '%s' of a %s model must be %s: %ld of the %ld observations used "
+			                            "are not (the first is %s, in row %ld of the data).%s",
+			                            formula.response.data(), family == "binomial" ? "binomial"
+			                                                    : family == "poisson" ? "Poisson"
+			                                                    : family == "negbin" ? "negative binomial" : "beta",
+			                            rule, (long) count, (long) dm.nobs, num(dm.y[first]).data(),
+			                            (long) (rows[first] + 1), extra);
+			throw error(msg);
+		};
+		if (family == "binomial")
+		{
+			refuse([](double v) { return v != 0.0 && v != 1.0; }, "0 or 1 (or a text variable with two values)",
+			       " Proportions and aggregated counts (numbers of successes out of several trials) are not "
+			       "supported: give one row per trial, with a response of 0 or 1.");
+		}
+		else if (family == "poisson" || family == "negbin")
+		{
+			refuse([](double v) { return !(v >= 0); }, "a count (a non-negative integer)", "");
+			refuse([](double v) { return std::abs(v - std::round(v)) > 1e-7 * std::max(1.0, std::abs(v)); },
+			       "a count (a non-negative integer)", "");
+			for (intptr_t i = 0; i < dm.nobs; i++) dm.y[i] = std::round(dm.y[i]);
+		}
+		else if (family == "beta")
+		{
+			refuse([](double v) { return !(v > 0.0 && v < 1.0); }, "strictly between 0 and 1",
+			       " Values of exactly 0 or 1 have no density under the beta distribution; a common remedy is to "
+			       "compress the data, (y(n - 1) + 0.5)/n for n observations (Smithson & Verkuilen 2006).");
+			for (intptr_t i = 0; i < dm.nobs; i++)
+				if (dm.y[i] < 1e-8 || dm.y[i] > 1.0 - 1e-8) beta_near_bound++;
 		}
 	}
 
@@ -2283,7 +2332,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	{
 		Family fam_d = family == "negbin" ? Family::negbin(model.theta)
 		             : family == "gaussian" ? Family::gaussian() : Family::from_name(family);
-		model.residual_deviance = residual_deviance(dm.y, model.fitted, fam_d);
+		// Bernoulli: the saturated log-likelihood is 0, so the residual deviance
+		// is −2ℓ, which the engine computes from η, accurately for every η
+		// (audit A1-F7); from the fitted probabilities it could not be where
+		// 1 − μ is not representable.
+		model.residual_deviance = family == "binomial" ? -2.0 * model.loglik
+		                                               : residual_deviance(dm.y, model.fitted, fam_d);
 		model.null_deviance = null_deviance(dm.y, off, fam_d, formula.intercept);
 		model.df_null = std::isnan(model.null_deviance) ? 0 : model.nobs - (formula.intercept ? 1 : 0);
 
@@ -2324,6 +2378,20 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
 			model.well_identified = false;
 		}
+	}
+
+	// Beta responses within 1e-8 of a bound (see the validation above): the
+	// fit is that of the data as given, but log y or log(1 − y) is then large
+	// and these observations dominate the likelihood.
+	if (beta_near_bound > 0)
+	{
+		String msg = String::format(
+			"%ld of the %ld responses are within 1e-8 of 0 or 1: the fit uses them as they are, but their "
+			"log(y) or log(1 - y) is large, so that these observations dominate the likelihood and the estimates. "
+			"Check that they are not 0 or 1 recorded with rounding; if they are, a common remedy is to compress "
+			"the data, (y(n - 1) + 0.5)/n for n observations.", (long) beta_near_bound, (long) dm.nobs);
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
 	}
 
 	// ── Degrees of freedom of the coefficient tests (Model::coef_df) ──
@@ -2524,6 +2592,8 @@ static void scale_default_priors(PriorSpec &priors,
 		priors.residual.param2 = 0.05;    // alpha
 	}
 }
+
+
 
 
 // =====================================================================

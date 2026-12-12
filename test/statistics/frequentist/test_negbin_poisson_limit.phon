@@ -1,0 +1,215 @@
+# =====================================================================
+# test_negbin_poisson_limit.phon — negative binomial models of counts
+# that are not overdispersed (reference_negbin_poisson_limit.json, from
+# gen_reference_negbin_poisson_limit.R).
+#
+# Regression test for audit finding A1-F3. Before the fix, θ ran off on
+# such data (to 5e10–6e16 for fixed effects, 1e12–1e14 for GAMs), where
+# the NB2 log-density was inaccurate: the reported log-likelihoods were
+# far above or below the supremum, or −1e30 with converged = true, and
+# mixed models came back not converged with a NaN log-likelihood. Now θ
+# is bounded by 1e6 in the frequentist fits, and a fit whose
+# log-likelihood is not lower at the bound than at its θ̂ is put on it: a
+# converged fit of the Poisson limit, with a warning. Checked:
+#   * θ = 1e6, converged, well_identified = false, the warning says that
+#     there is no evidence of overdispersion, that θ is at its upper limit,
+#     and by how much the variance exceeds the Poisson variance;
+#   * fixed effects: the reported log-likelihood equals Σ log f(y; θ̂, μ̂)
+#     at Phonometrica's own fitted means (computed here with log1p series,
+#     exact at θ = 1e6), within 1e-6; it does not exceed the Poisson
+#     maximum; AIC(NB) − AIC(Poisson) = 2 + 2(ℓ_Poisson − ℓ_NB(1e6)) as R
+#     computes it (glm and direct maximisation at θ = 1e6), within 1e-6:
+#     2.0002 to 2.0010 here, and 2.033 for counts with means up to 2400;
+#   * random intercept (glmmTMB with θ fixed at 1e6) and GAM (mgcv with
+#     nb(theta = 1e6)): the log-likelihood at θ = 1e6, never above the
+#     Poisson fit for the mixed models;
+#   * controls whose maximum is at a finite θ, from 33 to 8.3e4 (the last
+#     only 0.008 above the bound): θ̂ and the log-likelihood of direct
+#     maximum likelihood, no bound warning.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_negbin_poisson_limit.json"))
+var THETA_MAX = REF["theta_max"]
+
+function check_bound_fit(tag as String, m as Object)
+    check(tag & " theta on the bound", m.theta, THETA_MAX, 1e-12, 0.0)
+    if m.converged then
+        record_pass()
+    else
+        record_fail(tag & ": not converged; warning: " & m.warning)
+    end
+    if m.well_identified then
+        record_fail(tag & ": well_identified should be false on the bound")
+    else
+        record_pass()
+    end
+    if contains(m.warning, "no evidence of overdispersion") and contains(m.warning, "at its upper limit") and contains(m.warning, "exceeds the Poisson variance") then
+        record_pass()
+    else
+        record_fail(tag & ": the warning does not say that theta is at its upper limit: '" & m.warning & "'")
+    end
+end
+
+# log(1 + x): its series for |x| < 0.01 (the language has no log1p).
+function log1p_series(x as Number)
+    if abs(x) >= 0.01 then
+        return log(1 + x)
+    end
+    var term = x
+    var s = 0
+    for k = 1 to 40 do
+        s = s + term / k
+        term = -term * x
+    end
+    return s
+end
+
+# log y!: a sum of logs below 20, Stirling's series above (error < 1e-13).
+function log_factorial(y as Number)
+    if y < 20 then
+        var a = 0
+        for k = 2 to y do
+            a = a + log(k)
+        end
+        return a
+    end
+    return (y + 0.5) * log(y) - y + 0.918938533204672741780329736406 + 1 / (12 * y) - 1 / (360 * y * y * y) + 1 / (1260 * y * y * y * y * y)
+end
+
+# Σ log f(y_i; θ, μ_i) of NB2 for a large θ (y, μ ≪ θ), without cancellation:
+#   log f = Σ_{k<y} log1p(k/θ) − log y! − θ log1p(μ/θ) + y log μ − y log1p(μ/θ),
+# with Σ_{k<y} log1p(k/θ) = S1/θ − S2/(2θ²) + S3/(3θ³) − S4/(4θ⁴) + S5/(5θ⁵),
+# S_j = Σ_{k<y} k^j (the next term is below 1e-11 for y ≤ 3000, θ = 1e6).
+function nb_loglik_large_theta(y as Object, mu as Object, theta as Number)
+    var total = 0
+    for i = 1 to len(y) do
+        var yi = y[i]
+        var n = yi - 1
+        var s1 = n * (n + 1) / 2
+        var s2 = n * (n + 1) * (2 * n + 1) / 6
+        var s3 = s1 * s1
+        var s4 = n * (n + 1) * (2 * n + 1) * (3 * n * n + 3 * n - 1) / 30
+        var s5 = n * n * (n + 1) * (n + 1) * (2 * n * n + 2 * n - 1) / 12
+        var a = s1 / theta - s2 / (2 * theta * theta) + s3 / (3 * theta * theta * theta) - s4 / (4 * theta * theta * theta * theta) + s5 / (5 * theta * theta * theta * theta * theta)
+        if yi == 0 then
+            a = 0
+        end
+        var l1 = log1p_series(mu[i] / theta)
+        total = total + a - log_factorial(yi) - theta * l1 + yi * log(mu[i]) - yi * l1
+    end
+    return total
+end
+
+start_section("NEGATIVE BINOMIAL AT THE POISSON LIMIT (A1-F3)")
+
+# ── Fixed effects ──────────────────────────────────────────────────
+var fixed = REF["fixed"]
+for tag in keys(fixed) do
+    var r = fixed[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, "negbin")
+        var mp = fit(r["formula"], d, "poisson")
+        check_bound_fit(tag, m)
+        # The identity at Phonometrica's own estimates.
+        check(tag & " loglik = sum log f(y; theta, mu)", m.loglik, nb_loglik_large_theta(get_column(d, "y"), m.fitted, m.theta), 0.0, 1e-6)
+        check(tag & " loglik (NB2 at theta = 1e6, R)", m.loglik, r["loglik"], 0.0, 1e-6)
+        if m.loglik <= mp.loglik then
+            record_pass()
+        else
+            record_fail(tag & ": NB loglik " & m.loglik & " above the Poisson maximum " & mp.loglik)
+        end
+        check(tag & " Poisson loglik", mp.loglik, r["loglik_poisson"], 0.0, 1e-8)
+        check(tag & " AIC(NB) - AIC(Poisson)", m.aic - mp.aic, r["daic"], 0.0, 1e-6)
+        var factor = "at most 1 + " & r["factor"]
+        if contains(m.warning, factor) then
+            record_pass()
+        else
+            record_fail(tag & ": the warning does not contain '" & factor & "': " & m.warning)
+        end
+        var b = get_coef(m)
+        var rc = coerce_to_list(r["coef"])
+        for k = 1 to len(rc) do
+            check(tag & " coef " & k, b[k], rc[k], 1e-6, 1e-8)
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# Controls: a maximum at a finite θ, kept (direct maximum likelihood), with
+# no bound warning. The profile is very flat at large θ (control_09 is only
+# 2.8e-4 above the bound, control_very_large_theta 0.008), hence the
+# tolerance on θ̂; the log-likelihood is checked to 1e-6.
+var controls = REF["controls"]
+for tag in keys(controls) do
+    var r = controls[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, "negbin")
+        check(tag & " theta (interior)", m.theta, r["theta"], 0.05, 0.0)
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 1e-6)
+        if m.converged and m.well_identified and not contains(m.warning, "upper limit") then
+            record_pass()
+        else
+            record_fail(tag & ": flagged or not converged (converged " & m.converged & "): '" & m.warning & "'")
+        end
+        var b = get_coef(m)
+        var rcc = coerce_to_list(r["coef"])
+        for k = 1 to len(rcc) do
+            check(tag & " coef " & k, b[k], rcc[k], 1e-4, 0.0)
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# ── Random intercept (Laplace) ─────────────────────────────────────
+var mixed = REF["mixed"]
+for tag in keys(mixed) do
+    var r = mixed[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, "negbin")
+        var mp = fit(r["formula"], d, "poisson")
+        check_bound_fit(tag, m)
+        # glmmTMB with θ fixed at 1e6, same Laplace approximation (observed
+        # information).
+        check(tag & " loglik (NB2 at theta = 1e6)", m.loglik, r["loglik"], 0.0, 1e-5)
+        check(tag & " Poisson loglik", mp.loglik, r["loglik_poisson"], 0.0, 1e-5)
+        if m.loglik <= mp.loglik + 1e-6 then
+            record_pass()
+        else
+            record_fail(tag & ": NB loglik " & m.loglik & " above the Poisson mixed fit " & mp.loglik)
+        end
+        var b = get_coef(m)
+        var rcm = coerce_to_list(r["coef"])
+        for k = 1 to len(rcm) do
+            check(tag & " coef " & k, b[k], rcm[k], 1e-4, 1e-6)
+        end
+        check(tag & " SD(speaker)", m.ranef_sd[1], r["sd"], 1e-3, 0.0)
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# ── GAM (REML, θ estimated jointly with λ) ─────────────────────────
+var rg = REF["gam"]["gam_pois"]
+var dg = load(resolve_data_path(rg["data"]))
+try
+    var mg = fit(rg["formula"], dg, "negbin")
+    check_bound_fit("gam_pois", mg)
+    # mgcv with θ fixed at 1e6.
+    check("gam_pois loglik (NB2 at theta = 1e6)", mg.loglik, rg["loglik"], 1e-6, 0.0)
+    var bg = get_coef(mg)
+    var rgc = coerce_to_list(rg["coef"])
+    for k = 1 to len(rgc) do
+        check("gam_pois coef " & k, bg[k], rgc[k], 1e-3, 1e-4)
+    end
+catch e
+    record_fail("gam_pois: fit() threw exception: " & e.message)
+end
+
+end_section()

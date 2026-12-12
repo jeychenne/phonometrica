@@ -243,6 +243,34 @@ Release notes
   and ``df.null`` for Gaussian, binomial, Poisson and negative binomial models without random effects, and the
   R-style summary of the last three prints them. The field ``deviance`` keeps its value, −2 × log-likelihood, which
   the manual wrongly called the residual deviance.
+- **Negative binomial models of counts that are not overdispersed** are now fitted correctly. Their dispersion parameter
+  :math:`\theta` has no finite estimate on such counts (the likelihood keeps increasing towards the Poisson model), and
+  it used to run off to values (10¹⁰ to 10¹⁶) at which the negative binomial density was computed inaccurately: the
+  reported log-likelihood could be far above or below the right value, so that the negative binomial model could beat
+  the Poisson model by hundreds of AIC units, or be −10³⁰ with the fit called converged; mixed models came back not
+  converged, with no log-likelihood. :math:`\theta` is now at most 10⁶ in frequentist fits (models without random
+  effects, mixed models and GAMs). A fit whose log-likelihood is not lower at that limit than where the optimizer
+  stopped is put on it (the likelihood is very flat there), while a genuine maximum at a large :math:`\theta` is kept. A
+  fit on the limit is converged, marked as not well identified, and says that the counts show no evidence of
+  overdispersion and by how much its variance still exceeds the Poisson variance. The density is now computed
+  accurately for every :math:`\theta`, as R does, in every model.
+- **Responses outside the support of the family** are refused, by every model, frequentist or Bayesian: a binomial
+  response must be 0 or 1 (or text with two values), counts (Poisson, negative binomial) must be non-negative
+  integers. The error names the column, the number of offending rows and the first of them. A logistic regression on a
+  response coded 0/1/2, or on proportions, used to be fitted without a message, as were negative or fractional counts
+  (some with a log-likelihood of −∞ or −10³⁰).
+- **Beta responses very close to 0 or 1** are used as they are: they used to be replaced by 10⁻¹⁰ (or 1 − 10⁻¹⁰) inside
+  the likelihood, without a message, so that the fit was that of altered data (five responses of 10⁻¹⁴ moved the
+  estimates by half a standard error). A warning now says how many responses are within 10⁻⁸ of 0 or 1, since such
+  values dominate the fit. Fits whose responses are farther from the bounds do not change.
+- **Logistic regressions with fitted probabilities very close to 0 or 1** have exact log-likelihoods: the probabilities
+  used to be clamped to [10⁻¹⁰, 1 − 10⁻¹⁰], so that an observation misclassified with a linear predictor beyond ±23
+  counted for less than it should (by 8 log-likelihood units at ±31), and the two codings of the response were not
+  treated alike. The log-likelihood and the quantities the fitting algorithms use are now computed from the linear
+  predictor, in every model. Ordinary fits change only in the last digits.
+- The skewness correction of **Bayesian beta models** uses the exact third derivative of the log-likelihood instead of
+  a numerical one that could be inaccurate (by 10⁻³ relative or more, and anything at all far from the mean). On the
+  models of the test suite the posterior means move by less than 10⁻⁴ of their posterior standard deviation.
 - **R² with an offset** is computed on the response minus the offset, as in R (it ignored the offset). Without an
   intercept, R² keeps the centred total sum of squares, so that ``y ~ 0 + vowel`` and ``y ~ vowel`` (the same model)
   have the same R²; the manual says how this differs from R.

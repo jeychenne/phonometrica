@@ -1,0 +1,60 @@
+# =====================================================================
+# test_beta_near_bound.phon — beta regression with responses very close
+# to 0 or 1 (reference_beta_near_bound.json, from
+# gen_reference_beta_near_bound.R).
+#
+# Regression test for audit finding A1-F5. Before the fix, y was clamped
+# to [1e-10, 1 − 1e-10] inside the likelihood, so five responses at 1e-14
+# or 1e-30 gave the fit of the data with 1e-10 in their place, without a
+# message. Now the data are used as given: the fit is the maximum-
+# likelihood fit (direct ML on dbeta), and a warning gives the number of
+# responses within 1e-8 of a bound. A data set whose responses are all
+# farther than 1e-8 from the bounds has no warning.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_beta_near_bound.json"))
+
+start_section("BETA RESPONSES NEAR 0 OR 1 (A1-F5)")
+
+for tag in keys(REF) do
+    var r = REF[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, "beta")
+        var b = get_coef(m)
+        var rc = coerce_to_list(r["coef"])
+        var rs = coerce_to_list(r["se"])
+        # Laplace engine with no random effect: converged to its optimiser's
+        # tolerance (the audit measured 4e-4 SE for beta fits, V14).
+        for k = 1 to len(rc) do
+            check(tag & " coef " & k, b[k], rc[k], 0.0, 1e-3 * rs[k])
+        end
+        check(tag & " phi", m.phi, r["phi"], 1e-4, 0.0)
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 1e-5)
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": not converged")
+        end
+        if r["warn"] then
+            var w = r["n_near"] & " of the 300 responses are within 1e-8 of 0 or 1"
+            if contains(m.warning, w) and contains(m.warning, "dominate") then
+                record_pass()
+            else
+                record_fail(tag & ": the warning does not contain '" & w & "': '" & m.warning & "'")
+            end
+        else
+            if contains(m.warning, "within 1e-8") then
+                record_fail(tag & ": unexpected warning: " & m.warning)
+            else
+                record_pass()
+            end
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

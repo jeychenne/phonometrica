@@ -1,0 +1,46 @@
+# =====================================================================
+# test_response_support.phon (Bayesian) — responses outside the support
+# of the binomial, Poisson, negative binomial and beta families, fitted
+# with priors (the reference and data of
+# ../frequentist/test_response_support.phon, from
+# ../frequentist/gen_reference_response_support.R).
+#
+# Regression test for audit finding A1-F4. The response is validated once
+# in fit(), for every engine: the Bayesian fixed-effects, mixed-model and
+# GAM paths refuse the same data, with the same message, as the
+# frequentist ones (before the fix they fitted them without a message).
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("../frequentist/reference_response_support.json"))
+var cases = REF["cases"]
+var formulas = REF["formulas"]
+var engines = ["fixed", "mixed", "gam"]
+
+start_section("RESPONSE OUTSIDE THE SUPPORT OF THE FAMILY, BAYESIAN (A1-F4)")
+
+for tag in keys(cases) do
+    var r = cases[tag]
+    var d = load(resolve_data_path(r["data"]))
+    for e = 1 to len(engines) do
+        var label = tag & " (Bayesian " & engines[e] & ")"
+        try
+            var m = fit(formulas[engines[e]], d, r["family"], Prior())
+            record_fail(label & ": fitted (converged = " & m.converged & "); an error was expected")
+        catch err
+            var msg = err.message
+            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used",
+                         "(the first is " & r["first"] & ", in row " & r["row"] & " of the data)"]
+            for k = 1 to len(parts) do
+                if contains(msg, parts[k]) then
+                    record_pass()
+                else
+                    record_fail(label & ": the error does not contain '" & parts[k] & "': " & msg)
+                end
+            end
+        end
+    end
+end
+
+end_section()

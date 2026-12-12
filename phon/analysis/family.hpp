@@ -32,9 +32,12 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <boost/math/special_functions/digamma.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
+#include <boost/math/special_functions/polygamma.hpp>
+#include <cfloat>
 #include <phon/string.hpp>
 #include <phon/utils/matrix.hpp>
 #include <phon/analysis/student_bounds.hpp>
@@ -126,6 +129,32 @@ struct Family
 	// (student_laplace_weights) and leaves this unset.
 	std::function<ColVector<double>(const ColVector<double> &y, const ColVector<double> &mu)> observed_weights;
 
+	// Optional log-likelihood and inner-loop quantities computed from η rather
+	// than from μ = g⁻¹(η) (binomial). For the logit link, μ and 1 − μ cannot
+	// both be represented accurately once |η| is large (1 − μ is formed as
+	// 1 − 1/(1 + e^{−η}), which loses every digit beyond η ≈ 36.7), so the
+	// Bernoulli log-likelihood, its score y − μ and its weight dμ/dη are
+	// computed from η in forms that are accurate for every η, and no clamp is
+	// put on μ or on η (audit A1-F7). The engines call loglik_at() and
+	// working_at() below, which use these when they are set and the μ-based
+	// functions otherwise, so that every fitting path (IRLS, both phases of
+	// the mixed-model engine, the GAM and Bayesian paths) evaluates the same
+	// function in the same way.
+	//   loglik_eta(y, η):              Σ ℓ_i
+	//   derivs_eta(y, η, score, w):    score_i = ∂ℓ_i/∂η_i = y_i − μ_i,
+	//                                  w_i = −∂²ℓ_i/∂η_i² = dμ/dη (Fisher and
+	//                                  observed information: canonical link)
+	std::function<double(const ColVector<double> &y, const ColVector<double> &eta)> loglik_eta;
+	std::function<void(const ColVector<double> &y, const ColVector<double> &eta,
+	                   ColVector<double> *score, ColVector<double> *weight)> derivs_eta;
+
+	// Log-likelihood at η (μ = g⁻¹(η) given as well): loglik_eta when the
+	// family has it, loglik(y, μ) otherwise.
+	double loglik_at(const ColVector<double> &y, const ColVector<double> &eta, const ColVector<double> &mu) const
+	{
+		return loglik_eta ? loglik_eta(y, eta) : loglik(y, mu);
+	}
+
 	// Third derivative of per-observation log-likelihood w.r.t. linear predictor η.
 	// Returns ℓ'''(η_i) for each observation.  Used by the simplified Laplace
 	// correction (Tierney-Kadane skewness adjustment) in INLA grid integration.
@@ -168,6 +197,34 @@ struct Family
 // ---------------------------------------------------------------------------
 // Inline implementations of family-specific functions
 // ---------------------------------------------------------------------------
+
+// Upper bound on θ in the frequentist fits (mixed_model.cpp, the Laplace
+// engine of the models with and without random effects, both phases; and
+// penalized_glm for GAMs). When the counts are not overdispersed the NB2
+// likelihood increases with θ all the way to the Poisson limit and θ̂ is
+// infinite; the fit then stops on this bound, which is a fit of the Poisson
+// limit: it is reported as converged, with a warning and well_identified =
+// false (audit A1-F3). At θ = 1e6 the NB2 variance μ + μ²/θ differs from the
+// Poisson variance by μ/1e6. The Bayesian fits keep θ unbounded: its prior
+// keeps it finite.
+inline constexpr double NB_THETA_MAX = 1e6;
+inline const double LOG_NB_THETA_MAX = std::log(NB_THETA_MAX);
+
+// Warning of a frequentist negative binomial fit whose θ̂ is on NB_THETA_MAX
+// (the same wording in every engine). `max_mu` is the largest fitted mean:
+// at θ = NB_THETA_MAX the variance μ + μ²/θ exceeds the Poisson variance μ by
+// the factor 1 + μ/θ, which is negligible for counts of a few units but not
+// for means of 1e3 or more, so the warning gives it rather than calling the
+// model the Poisson one.
+inline String negbin_theta_bound_warning(double max_mu)
+{
+	return String::format(
+		"The dispersion parameter theta is at its upper limit (theta = %g): the counts show no evidence of "
+		"overdispersion, so theta is not estimated. At this value the variance mu + mu^2/theta exceeds the "
+		"Poisson variance mu by a factor of at most 1 + %.2g (at the largest fitted mean, %.4g); the fit is that "
+		"close to a Poisson fit, and a Poisson model is the natural alternative.",
+		NB_THETA_MAX, max_mu / NB_THETA_MAX, max_mu);
+}
 
 namespace detail {
 
@@ -226,11 +283,64 @@ inline ColVector<double> binomial_link(const ColVector<double> &mu)
 	return (clamped / (1.0 - clamped)).log();
 }
 
+// log(1 + e^x), accurate for every x (no overflow, no loss for x ≪ 0).
+inline double log1pexp(double x)
+{
+	return x > 0 ? x + std::log1p(std::exp(-x)) : std::log1p(std::exp(x));
+}
+
+// Bernoulli log-likelihood from μ: Σ y log μ + (1 − y) log(1 − μ), with no
+// clamp. Exact where μ and 1 − μ are representable, which is not the case
+// once |η| is large: the engines evaluate the binomial log-likelihood from η
+// (binomial_loglik_eta, through Family::loglik_at); this form is kept for
+// callers that only have μ.
 inline double binomial_loglik(const ColVector<double> &y, const ColVector<double> &mu)
 {
-	// sum( y*log(μ) + (1-y)*log(1-μ) )
-	auto clamped = mu.array().max(1e-10).min(1.0 - 1e-10);
-	return (y.array() * clamped.log() + (1.0 - y.array()) * (1.0 - clamped).log()).sum();
+	double ll = 0;
+	for (intptr_t i = 0; i < y.size(); i++)
+	{
+		const double yi = y[i], mi = mu[i];
+		if (yi != 0) ll += yi * std::log(mi);
+		if (yi != 1) ll += (1.0 - yi) * std::log1p(-mi);
+	}
+	return ll;
+}
+
+// Bernoulli log-likelihood from η (logit link):
+//   ℓ = y log μ + (1 − y) log(1 − μ),  log μ = −log(1 + e^{−η}),  log(1 − μ) = −log(1 + e^{η}),
+// accurate for every η (audit A1-F7).
+inline double binomial_loglik_eta(const ColVector<double> &y, const ColVector<double> &eta)
+{
+	double ll = 0;
+	for (intptr_t i = 0; i < y.size(); i++)
+	{
+		const double yi = y[i], e = eta[i];
+		if (yi != 0) ll -= yi * log1pexp(-e);
+		if (yi != 1) ll -= (1.0 - yi) * log1pexp(e);
+	}
+	return ll;
+}
+
+// Score y − μ and weight dμ/dη = μ(1 − μ) of the Bernoulli log-likelihood,
+// from η: with t = e^{−|η|}, dμ/dη = t/(1 + t)², and of μ and 1 − μ the one
+// that is below ½ is t/(1 + t), the other 1/(1 + t). Both are accurate for
+// every η (μ(1 − μ) formed from μ loses precision from η ≈ 20 and is 0 from
+// η ≈ 36.8, for positive η only).
+inline void binomial_derivs_eta(const ColVector<double> &y, const ColVector<double> &eta,
+                                ColVector<double> *score, ColVector<double> *weight)
+{
+	const intptr_t n = y.size();
+	if (score) score->resize(n);
+	if (weight) weight->resize(n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const double e = eta[i];
+		const double t = std::exp(-std::abs(e));
+		const double small = t / (1.0 + t), large = 1.0 / (1.0 + t);
+		const double mu = e >= 0 ? large : small, one_minus_mu = e >= 0 ? small : large;
+		if (score) (*score)[i] = y[i] * one_minus_mu - (1.0 - y[i]) * mu;
+		if (weight) (*weight)[i] = small * large;
+	}
 }
 
 inline ColVector<double> binomial_variance(const ColVector<double> &mu)
@@ -332,18 +442,95 @@ inline ColVector<double> negbin_link(const ColVector<double> &mu)
 	return mu.array().max(1e-10).log(); // same as Poisson
 }
 
+// Terms of Loader's saddle-point expansions (Loader 2000, "Fast and accurate
+// computation of binomial probabilities"; R's nmath stirlerr.c, bd0.c), used
+// to evaluate the NB2 log-density accurately for every θ.
+//
+// stirlerr(n) = log Γ(n + 1) − (n + ½) log n + n − ½ log 2π, the error of
+// Stirling's formula, for n > 0.
+inline double stirlerr(double n)
+{
+	constexpr double LN_SQRT_2PI = 0.918938533204672741780329736406;
+	if (n <= 15.0)
+		return std::lgamma(n + 1.0) - (n + 0.5) * std::log(n) + n - LN_SQRT_2PI;
+	constexpr double S0 = 1.0 / 12.0, S1 = 1.0 / 360.0, S2 = 1.0 / 1260.0, S3 = 1.0 / 1680.0, S4 = 1.0 / 1188.0;
+	const double nn = n * n;
+	if (n > 500) return (S0 - S1 / nn) / n;
+	if (n > 80) return (S0 - (S1 - S2 / nn) / nn) / n;
+	if (n > 35) return (S0 - (S1 - (S2 - S3 / nn) / nn) / nn) / n;
+	return (S0 - (S1 - (S2 - (S3 - S4 / nn) / nn) / nn) / nn) / n;
+}
+
+// bd0(x, M) = x log(x/M) + M − x ≥ 0, the deviance term, with d = x − M given
+// by the caller in a form computed without cancellation. When x and M are
+// close, a series in v = d/(x + M) (R's bd0) avoids the cancellation of
+// x log(x/M) against x − M.
+inline double bd0(double x, double M, double d)
+{
+	if (std::abs(d) < 0.1 * (x + M))
+	{
+		double v = d / (x + M);
+		double s = d * v;
+		if (std::abs(s) < DBL_MIN) return s;
+		double ej = 2.0 * x * v;
+		v *= v;
+		for (int j = 1; j < 1000; j++)
+		{
+			ej *= v;
+			const double s1 = s + ej / (double) (2 * j + 1);
+			if (s1 == s) return s1;
+			s = s1;
+		}
+		return s;
+	}
+	return x * std::log(x / M) - d;
+}
+
+// NB2 log-density of one observation, log f(y; μ, θ) = log Γ(y + θ) − log Γ(θ)
+// − log Γ(y + 1) + θ log(θ/(θ + μ)) + y log(μ/(θ + μ)), accurate for every
+// θ > 0 (audit A1-F3). Written as written above, the gamma terms are a
+// difference of numbers of size θ log θ, which loses ε·θ log θ (about 1e-4
+// at θ = 1e10, of order 1 at θ = 1e14), and θ log(θ/(θ + μ)) → −μ needs
+// log1p. Instead, with n = y + θ and the binomial form of the density
+// (y + θ trials, θ "successes" of probability θ/(θ + μ); as R's dnbinom_mu,
+// which goes through dbinom_raw):
+//
+//   log f = stirlerr(n) − stirlerr(θ) − stirlerr(y) − bd0(θ, nθ/(θ + μ))
+//           − bd0(y, nμ/(θ + μ)) − ½ log(1 + y/θ) − ½ log(2πy),     y > 0,
+//   log f = −θ log(1 + μ/θ),                                          y = 0,
+//
+// where the two deviations θ − nθ/(θ + μ) = θ(μ − y)/(θ + μ) and its
+// opposite are computed in that form, so that nothing cancels for large θ:
+// the expression tends to the Poisson log-density −stirlerr(y) − bd0(y, μ) −
+// ½ log 2πy, which is used at θ = ∞. (R's own dnbinom switches to an
+// approximation that drops the μ²/2θ term when y < 1e-10 θ, which is off by
+// up to 5e-3 there; this form needs no switch.) Absolute error below 1e-12
+// for θ from 1e-3 to 1e15 and y, μ up to 1e6, against 300-bit arithmetic.
+inline double negbin_logpdf(double y, double mu, double theta)
+{
+	constexpr double LN_2PI = 1.83787706640934548356065947281;
+	if (!(theta < std::numeric_limits<double>::infinity()))
+	{
+		// Poisson limit.
+		if (y == 0) return -mu;
+		return -stirlerr(y) - bd0(y, mu, y - mu) - 0.5 * (LN_2PI + std::log(y));
+	}
+	if (y == 0)
+		return theta < mu ? theta * std::log(theta / (theta + mu)) : -theta * std::log1p(mu / theta);
+	const double n = y + theta, r = theta + mu;
+	const double d = theta * ((mu - y) / r);          // θ − nθ/(θ + μ) = −(y − nμ/(θ + μ))
+	const double m_theta = theta * (n / r);          // nθ/(θ + μ)
+	const double m_y = mu * (n / r);                 // nμ/(θ + μ)
+	return stirlerr(n) - stirlerr(theta) - stirlerr(y) - bd0(theta, m_theta, d) - bd0(y, m_y, -d)
+	       - 0.5 * std::log1p(y / theta) - 0.5 * (LN_2PI + std::log(y));
+}
+
 inline double negbin_loglik(const ColVector<double> &y, const ColVector<double> &mu, double theta)
 {
 	intptr_t n = y.size();
 	double ll = 0;
 	for (intptr_t i = 0; i < n; i++)
-	{
-		double yi = y[i];
-		double mi = std::max(mu[i], 1e-10);
-		ll += std::lgamma(yi + theta) - std::lgamma(theta) - std::lgamma(yi + 1.0)
-		      + theta * std::log(theta / (theta + mi))
-		      + yi * std::log(mi / (theta + mi));
-	}
+		ll += negbin_logpdf(y[i], std::max(mu[i], 1e-10), theta);
 	return ll;
 }
 
@@ -370,7 +557,9 @@ inline ColVector<double> negbin_deviance_residuals(const ColVector<double> &y, c
 		if (yi > 0) {
 			d += yi * std::log(yi / mi);
 		}
-		d -= (yi + theta) * std::log((yi + theta) / (mi + theta));
+		// (y + θ) log((y + θ)/(μ + θ)), with log1p so that it stays accurate
+		// for large θ (it tends to y − μ).
+		d -= (yi + theta) * std::log1p((yi - mi) / (mi + theta));
 		dr[i] = (yi >= mi ? 1.0 : -1.0) * std::sqrt(std::max(2.0 * d, 0.0));
 	}
 	return dr;
@@ -517,27 +706,36 @@ inline double profile_negbin_theta(const ColVector<double> &y,
 
 // Link and inverse link are the same as binomial logit.
 
+// The response enters through log y and log(1 − y) of the data as given
+// (as betareg and glmmTMB do): every y strictly between 0 and 1 is accepted
+// (fit() refuses 0 and 1, and warns when some responses are within 1e-8 of a
+// bound), and y is not clamped (audit A1-F5: it used to be clamped to
+// [1e-10, 1 − 1e-10], so that the fit was that of altered data). μ is
+// clamped to [1e-10, 1 − 1e-10], here and in the derivatives below, so that
+// the shapes μφ and (1 − μ)φ stay positive.
+inline double beta_logpdf(double y, double mu, double phi)
+{
+	const double mi = std::clamp(mu, 1e-10, 1.0 - 1e-10);
+	const double a = mi * phi;           // shape1
+	const double b = (1.0 - mi) * phi;   // shape2
+	return std::lgamma(phi) - std::lgamma(a) - std::lgamma(b)
+	       + (a - 1.0) * std::log(y) + (b - 1.0) * std::log(1.0 - y);
+}
+
 inline double beta_loglik(const ColVector<double> &y, const ColVector<double> &mu, double phi)
 {
 	intptr_t n = y.size();
 	double ll = 0;
 	for (intptr_t i = 0; i < n; i++)
-	{
-		double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-		double yi = std::clamp(y[i], 1e-10, 1.0 - 1e-10);
-		double a = mi * phi;           // shape1
-		double b = (1.0 - mi) * phi;   // shape2
-		ll += std::lgamma(phi) - std::lgamma(a) - std::lgamma(b)
-		      + (a - 1.0) * std::log(yi) + (b - 1.0) * std::log(1.0 - yi);
-	}
+		ll += beta_logpdf(y[i], mu[i], phi);
 	return ll;
 }
 
 // Score, Fisher weight and observed weight of the beta log-likelihood on the
-// logit scale (see the block comment above).  μ and y are clamped to
+// logit scale (see the block comment above).  μ is clamped to
 // [1e-10, 1 − 1e-10] exactly as in beta_loglik, so that the score is the
-// derivative of the log-likelihood the engine evaluates.  Any of the three
-// output pointers may be null.
+// derivative of the log-likelihood the engine evaluates; y is not clamped.
+// Any of the three output pointers may be null.
 //
 // The outer optimisers can try values of φ for which μφ or (1 − μ)φ
 // underflows to 0 (log φ → −∞) or overflows; ψ and ψ′ then return a
@@ -557,7 +755,7 @@ inline void beta_eta_derivs(const ColVector<double> &y, const ColVector<double> 
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-		double yi = std::clamp(y[i], 1e-10, 1.0 - 1e-10);
+		double yi = y[i];
 		double a = mi * phi, b = (1.0 - mi) * phi, m = mi * (1.0 - mi);
 		double dl_dmu = phi * (std::log(yi) - std::log1p(-yi)
 		                       - boost::math::digamma(a, pol) + boost::math::digamma(b, pol));
@@ -584,7 +782,7 @@ inline ColVector<double> beta_deviance_residuals(const ColVector<double> &y, con
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double mi = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-		double yi = std::clamp(y[i], 1e-10, 1.0 - 1e-10);
+		double yi = y[i];
 
 		// Saturated: μ = y
 		double a_sat = yi * phi, b_sat = (1.0 - yi) * phi;
@@ -729,16 +927,19 @@ inline ColVector<double> poisson_d3(const ColVector<double> &y, const ColVector<
 	return -mu;
 }
 
-// Binomial (logit link): ℓ'''(η) = -μ(1-μ)(1-2μ).
-inline ColVector<double> binomial_d3(const ColVector<double> &y, const ColVector<double> &mu,
+// Binomial (logit link): ℓ'''(η) = −μ(1−μ)(1−2μ), computed from η (audit
+// A1-F7): μ(1 − μ) = dμ/dη as in binomial_derivs_eta and 1 − 2μ = −tanh(η/2),
+// accurate for every η, with no clamp.
+inline ColVector<double> binomial_d3(const ColVector<double> &y, const ColVector<double> & /*mu*/,
                                    const ColVector<double> &eta)
 {
 	intptr_t n = y.size();
 	ColVector<double> d3(n);
 	for (intptr_t i = 0; i < n; i++)
 	{
-		double m = std::clamp(mu[i], 1e-10, 1.0 - 1e-10);
-		d3[i] = -m * (1.0 - m) * (1.0 - 2.0 * m);
+		const double t = std::exp(-std::abs(eta[i]));
+		const double w = (t / (1.0 + t)) * (1.0 / (1.0 + t));
+		d3[i] = w * std::tanh(0.5 * eta[i]);
 	}
 	return d3;
 }
@@ -754,46 +955,60 @@ inline ColVector<double> negbin_d3(const ColVector<double> &y, const ColVector<d
 	ColVector<double> d3(n);
 	for (intptr_t i = 0; i < n; i++)
 	{
+		// As a product of ratios, which do not overflow for large θ (the
+		// Poisson limit, where the value tends to −μ).
 		double m = std::max(mu[i], 1e-10);
 		double mt = m + theta;
-		d3[i] = -theta * m * (theta + y[i]) * (theta - m) / (mt * mt * mt);
+		d3[i] = -m * (theta / mt) * ((theta + y[i]) / mt) * ((theta - m) / mt);
 	}
 	return d3;
 }
 
-// Beta (logit link): per-observation numerical third derivative via
-// central differences on the per-observation log-likelihood.
+// Beta (logit link): closed form of ℓ'''(η) (audit A1-F8; it used to be a
+// third central difference with h = 1e-4, whose rounding error is of order
+// 2e-4·|ℓ|). With m = μ(1 − μ), a = μφ, b = (1 − μ)φ, y* = log(y/(1 − y)),
+// μ* = ψ(a) − ψ(b), and dμ/dη = m, dm/dη = m(1 − 2μ):
 //
-// ℓ_i(η) = lgamma(φ) − lgamma(μφ) − lgamma((1−μ)φ)
-//         + (μφ−1)log(y_i) + ((1−μ)φ−1)log(1−y_i)
-// where μ = 1/(1+exp(−η)).
-inline ColVector<double> beta_d3(const ColVector<double> &y, const ColVector<double> &mu,
+//   ℓ'''(η) = φ m [(1 − 2μ)² − 2m] (y* − μ*) − 3φ² m² (1 − 2μ) [ψ′(a) + ψ′(b)]
+//             − φ³ m³ [ψ″(a) − ψ″(b)].
+//
+// μ = g⁻¹(η), clamped as in beta_loglik (μ is not read from `mu`: it is
+// recomputed from η, see below); y is not clamped. ψ, ψ′, ψ″ return a
+// non-finite value instead of throwing where the shapes underflow, as in
+// beta_eta_derivs.
+inline ColVector<double> beta_d3(const ColVector<double> &y, const ColVector<double> & /*mu*/,
                                const ColVector<double> &eta, double phi)
 {
+	namespace bp = boost::math::policies;
+	using nothrow = bp::policy<bp::domain_error<bp::ignore_error>, bp::pole_error<bp::ignore_error>,
+	                           bp::overflow_error<bp::ignore_error>, bp::evaluation_error<bp::ignore_error>>;
+	const nothrow pol;
 	intptr_t n = y.size();
 	ColVector<double> d3(n);
-	double h = 1e-4;
-	double inv_2h3 = 1.0 / (2.0 * h * h * h);
-
-	auto per_obs_ll = [phi](double yi, double eta_i) -> double
-	{
-		double mu_i = 1.0 / (1.0 + std::exp(-eta_i));
-		mu_i = std::clamp(mu_i, 1e-10, 1.0 - 1e-10);
-		yi = std::clamp(yi, 1e-10, 1.0 - 1e-10);
-		double a = mu_i * phi;
-		double b = (1.0 - mu_i) * phi;
-		return std::lgamma(phi) - std::lgamma(a) - std::lgamma(b)
-		       + (a - 1.0) * std::log(yi) + (b - 1.0) * std::log(1.0 - yi);
-	};
-
 	for (intptr_t i = 0; i < n; i++)
 	{
-		double e = eta[i];
-		double f_p2 = per_obs_ll(y[i], e + 2.0 * h);
-		double f_p1 = per_obs_ll(y[i], e + h);
-		double f_m1 = per_obs_ll(y[i], e - h);
-		double f_m2 = per_obs_ll(y[i], e - 2.0 * h);
-		d3[i] = (f_p2 - 2.0 * f_p1 + 2.0 * f_m1 - f_m2) * inv_2h3;
+		// μ and 1 − μ from η, each accurate (as for the binomial: 1 − μ
+		// formed from μ loses relative precision as η grows), then clamped
+		// to [1e-10, 1 − 1e-10] as in beta_loglik.
+		const double t = std::exp(-std::abs(eta[i]));
+		double lo = t / (1.0 + t), hi = 1.0 / (1.0 + t);
+		if (lo < 1e-10) { lo = 1e-10; hi = 1.0 - 1e-10; }
+		const double mi = eta[i] >= 0 ? hi : lo, mi1 = eta[i] >= 0 ? lo : hi;
+		const double yi = y[i];
+		const double a = mi * phi, b = mi1 * phi, m = mi * mi1, c = mi1 - mi;
+		// The polygamma functions at a + 1 and b + 1: with ψ(x) = ψ(x + 1) − 1/x,
+		// ψ′(x) = ψ′(x + 1) + 1/x², ψ″(x) = ψ″(x + 1) − 2/x³, the terms in 1/a
+		// and 1/b of the formula above add up to exactly −2m(1 − 2μ); written
+		// that way, nothing of size 1/a or 1/b has to cancel when a shape is
+		// small (μ near 0 or 1, or a small φ).
+		const double resid = (std::log(yi) - std::log1p(-yi))
+		                     - (boost::math::digamma(a + 1.0, pol) - boost::math::digamma(b + 1.0, pol));
+		const double psi1 = boost::math::trigamma(a + 1.0, pol) + boost::math::trigamma(b + 1.0, pol);
+		const double psi2 = boost::math::polygamma(2, a + 1.0, pol) - boost::math::polygamma(2, b + 1.0, pol);
+		d3[i] = phi * m * (c * c - 2.0 * m) * resid
+		        - 3.0 * phi * phi * m * m * c * psi1
+		        - phi * phi * phi * m * m * m * psi2
+		        - 2.0 * m * c;
 	}
 	return d3;
 }
@@ -853,6 +1068,8 @@ inline Family Family::binomial()
 	f.mu_eta = detail::binomial_mu_eta;
 	f.deviance_residuals = detail::binomial_deviance_residuals;
 	f.loglik_d3 = d3_detail::binomial_d3;
+	f.loglik_eta = detail::binomial_loglik_eta;
+	f.derivs_eta = detail::binomial_derivs_eta;
 	return f;
 }
 

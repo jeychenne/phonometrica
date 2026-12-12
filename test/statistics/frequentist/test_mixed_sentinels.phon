@@ -20,10 +20,11 @@
 #     against the reference, converged = true, and the boundary-fit
 #     warning exactly where the reference is a boundary fit;
 #   * nb_*: the supremum of the likelihood is the Poisson mixed fit
-#     (theta -> Inf). Reaching it is audit A1-F3 (not fixed here): a fit
-#     reported as converged must be within 0.01 of it with a random-
-#     intercept SD that has not collapsed; otherwise it must say that it
-#     did not converge.
+#     (theta -> Inf). Reaching it is audit A1-F3: a fit reported as
+#     converged must be within 0.01 of it with a random-intercept SD that
+#     has not collapsed; otherwise it must say that it did not converge.
+#     (Since fix batch 5, theta is bounded by 1e6 and these fits stop on
+#     the bound, converged: see test_negbin_poisson_limit.phon.)
 # =====================================================================
 
 import stat_assert

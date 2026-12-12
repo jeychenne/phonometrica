@@ -797,7 +797,7 @@ add_test(NAME version COMMAND test_version)
 # phon_test_binaries; see also phon/engine/CMakeLists.txt).
 add_test(NAME build_test_binaries
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
-                 --target test_version phon_unit_tests phon_repl)
+                 --target test_version phon_unit_tests phon_repl test_family_numerics)
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
@@ -810,6 +810,12 @@ if(TARGET phon_stats)
              COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/timing_guard_lm.phon)
     set_tests_properties(stats_lm_timing PROPERTIES TIMEOUT 20)
+
+    # Pointwise functions of the statistical families against high-precision references (audit A1-F3, A1-F7, A1-F8;
+    # tools/test_family_numerics.cpp).
+    add_test(NAME family_numerics
+             COMMAND test_family_numerics ${CMAKE_CURRENT_SOURCE_DIR}/test/data/family_numerics)
+    set_tests_properties(family_numerics PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 endif()
 
 ####################

@@ -69,16 +69,24 @@ duplicated predictor...) raises an error that names them. See *How a formula is 
 chapter on statistical analysis for the rules. A frequentist model without random effects or
 smooths whose response has no finite maximum-likelihood estimate at all raises an error too: a
 binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0.
+For every model, frequentist or Bayesian, a response outside the support of its family raises an
+error that names the column, the number of offending rows and the first of them (with its row
+in the data): a binomial response other than 0 and 1, a negative or non-integer count, a beta
+response of 0 or 1 or outside (0, 1).
 Separated data are fitted, with a ``warning`` that names the coefficients that cannot be
 estimated (see *Models without random effects* in that chapter).
 
 Supported families:
 
 * ``"gaussian"``: linear regression / LMM (identity link)
-* ``"binomial"``: logistic regression / logistic GLMM (logit link)
-* ``"poisson"``: Poisson regression / Poisson GLMM (log link)
-* ``"negbin"``: negative binomial regression / NB GLMM (log link)
-* ``"beta"``: beta regression / beta GLMM (logit link), for proportions in (0, 1)
+* ``"binomial"``: logistic regression / logistic GLMM (logit link). The response is 0 or 1, or a
+  text variable with two values; proportions and aggregated counts are not supported.
+* ``"poisson"``: Poisson regression / Poisson GLMM (log link). The response is a non-negative
+  integer (a value within :math:`10^{-7}` of an integer is taken as that integer).
+* ``"negbin"``: negative binomial regression / NB GLMM (log link). The response is a count, as for
+  ``"poisson"``. In frequentist fits :math:`\theta` is at most :math:`10^6` (see ``theta``).
+* ``"beta"``: beta regression / beta GLMM (logit link), for proportions strictly between 0 and 1.
+  Values are used as they are; a ``warning`` says how many are within :math:`10^{-8}` of 0 or 1.
 * ``"student"``: Student *t* regression / *t* mixed model (identity link), for continuous
   outcomes with heavy-tailed residuals (e.g. formant measurements with tracking errors).
   The scale parameter σ and the degrees-of-freedom parameter ν are estimated jointly
@@ -675,8 +683,8 @@ Bayesian Information Criterion.
 Log-likelihood at convergence. For mixed models with a non-Gaussian family it is the Laplace
 approximation of the marginal log-likelihood. It is NaN (and ``converged`` false, with a
 ``warning`` saying why) when the likelihood cannot be evaluated at the point where the optimizer
-stopped, for instance a negative binomial fit whose dispersion parameter :math:`\theta` ran off
-to infinity on counts that are not overdispersed.
+stopped. (A negative binomial fit of counts that are not overdispersed used to be such a case,
+with :math:`\theta` running off to infinity; :math:`\theta` is now bounded, see ``theta``.)
 
 .. attribute:: deviance
 
@@ -765,7 +773,16 @@ Empty for Bayesian fits.
 
 .. attribute:: theta
 
-Overdispersion parameter (negative binomial only; 0 otherwise).
+Dispersion parameter of the negative binomial (the ``size`` of R's ``dnbinom``, ``sigma()`` of a
+glmmTMB ``nbinom2`` fit: the variance is :math:`\mu + \mu^2/\theta`, so that a larger
+:math:`\theta` means less overdispersion); 0 for the other families. In frequentist fits it is at
+most :math:`10^6`; a fit that stops below it is moved to it when its log-likelihood is not lower
+there (see *Supported model types* in the chapter on statistical analysis). An estimate on that
+bound means that the counts show no evidence of overdispersion: the fit is converged, its
+log-likelihood is the negative binomial one at :math:`\theta = 10^6`, ``well_identified`` is false,
+and ``warning`` says so and gives the factor :math:`1 + \mu/\theta` by which the variance still
+exceeds the Poisson variance at the largest fitted mean (negligible for small counts; the Poisson
+model is then the natural alternative).
 
 .. attribute:: phi
 
@@ -810,6 +827,8 @@ was detected (each one sets it to false and comes with a ``warning``):
   a covariance matrix of the random effects of a grouping factor that is singular);
 - a random slope for a predictor that is constant within every level of its grouping factor;
 - a Student *t* :math:`\nu` on a bound of [2, 1000];
+- a negative binomial :math:`\theta` on its upper bound, :math:`10^6` (frequentist fits): the
+  counts show no evidence of overdispersion (see ``theta``);
 - separated data in a binomial model, or, in a Poisson or negative binomial model, coefficients
   that describe only observations whose response is 0 (see ``warning``);
 - for a non-Gaussian mixed model, a Hessian of the log-likelihood in all the parameters that
@@ -830,7 +849,9 @@ effect 'x' by 'speaker' is estimated as zero", "the correlation between the rand
 structural and Student *t* conditions listed under ``well_identified``; a request for REML that was
 fitted by ML; the summary of a multistart fit; separated data ("the data are separated: ...
 the coefficient g[t] cannot be estimated ...", which names every coefficient that cannot be
-estimated and says that the others are valid); standard errors that could not be computed;
+estimated and says that the others are valid); a negative binomial :math:`\theta` on its upper
+bound ("the counts show no evidence of overdispersion, so theta is not estimated ... at most 1 + ..."); beta responses within :math:`10^{-8}` of 0 or 1 ("5 of the 300 responses are within 1e-8
+of 0 or 1 ..."); standard errors that could not be computed;
 and an essentially perfect fit of a linear model (every residual zero). As in lme4, a boundary fit is a warning, not a
 failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
 fits the data as well. :func:`summarize` prints every warning.

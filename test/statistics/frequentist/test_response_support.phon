@@ -1,0 +1,69 @@
+# =====================================================================
+# test_response_support.phon — responses outside the support of the
+# binomial, Poisson, negative binomial and beta families
+# (reference_response_support.json, from gen_reference_response_support.R).
+#
+# Regression test for audit finding A1-F4. Before the fix, a binomial
+# response coded 0/1/2 or as proportions, and negative or fractional
+# counts, were fitted without a message (some with converged = true). Now
+# fit() refuses them, for every engine (fixed effects, random effects,
+# smooths; the Bayesian engines in ../bayesian/test_response_support.phon),
+# with an error that names the column, the number of offending rows and
+# the first offending value and its row. A two-level text response of a
+# binomial model, and counts within 1e-9 of an integer, keep working.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_response_support.json"))
+var cases = REF["cases"]
+var formulas = REF["formulas"]
+var engines = ["fixed", "mixed", "gam"]
+
+start_section("RESPONSE OUTSIDE THE SUPPORT OF THE FAMILY (A1-F4)")
+
+for tag in keys(cases) do
+    var r = cases[tag]
+    var d = load(resolve_data_path(r["data"]))
+    for e = 1 to len(engines) do
+        var label = tag & " (" & engines[e] & ")"
+        try
+            var m = fit(formulas[engines[e]], d, r["family"])
+            record_fail(label & ": fitted (converged = " & m.converged & ", loglik " & m.loglik & "); an error was expected")
+        catch err
+            var msg = err.message
+            var parts = ["The response 'score' of a", r["rule"], r["n_bad"] & " of the 300 observations used",
+                         "(the first is " & r["first"] & ", in row " & r["row"] & " of the data)"]
+            if r["family"] == "binomial" then
+                append(parts, "Proportions and aggregated counts")
+            end
+            for k = 1 to len(parts) do
+                if contains(msg, parts[k]) then
+                    record_pass()
+                else
+                    record_fail(label & ": the error does not contain '" & parts[k] & "': " & msg)
+                end
+            end
+        end
+    end
+end
+
+# Valid responses.
+var valid = REF["valid"]
+for tag in keys(valid) do
+    var r = valid[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(formulas["fixed"], d, r["family"])
+        check(tag & " loglik", m.loglik, r["loglik"], 1e-10, 0.0)
+        var b = get_coef(m)
+        var rc = coerce_to_list(r["coef"])
+        for k = 1 to len(rc) do
+            check(tag & " coef " & k, b[k], rc[k], 1e-8, 0.0)
+        end
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+    end
+end
+
+end_section()

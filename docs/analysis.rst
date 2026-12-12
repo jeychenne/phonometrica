@@ -919,9 +919,14 @@ linearly dependent and the model is refused (see *How a formula is read*). IRLS 
 residual deviance has changed by less than :math:`10^{-8}` of its magnitude (R's ``glm`` rule) and no coefficient has
 moved by more than :math:`10^{-8}` times the sum of its magnitude and its standard error (or, once the steps no longer
 shrink because of rounding, :math:`10^{-6}`); both are independent of the units of the predictors. After 200
-iterations the fit is returned as not converged, with a warning that says why. The negative binomial, beta and Student
-*t* families are fitted by maximum likelihood in all their parameters (see the note on the Laplace approximation under
-`Supported model types`_).
+iterations the fit is returned as not converged, with a warning that says why. For a binomial model, the
+log-likelihood, the working weights and residuals are computed from the linear predictor :math:`\eta` (see
+`Supported model types`_), and an observation whose weight :math:`\mu(1 - \mu)` falls below :math:`10^{-15}`
+(:math:`|\eta| > 34.5`) keeps its contribution to the score with its weight floored there, so that a misclassified
+observation far from the decision boundary still pulls on the estimates; the other engines (mixed models, GAMs) floor
+the weight in the same way, at :math:`10^{-10}`, and none of them clamps :math:`\eta` or :math:`\mu`. The negative
+binomial, beta and Student *t* families are fitted by maximum likelihood in all their parameters (see the note on the
+Laplace approximation under `Supported model types`_).
 
 **Separation.** When a combination of predictors separates the two outcomes of a binomial response (complete or
 quasi-complete separation: for instance every response is 1 in one level of a factor), the maximum-likelihood estimate
@@ -1698,13 +1703,59 @@ Supported model types
 Phonometrica's statistical engine supports the following model families:
 
 - **Gaussian** (identity link): linear regression and linear mixed models (LMM).
-- **Binomial** (logit link): logistic regression and logistic mixed models.
-- **Poisson** (log link): Poisson regression and Poisson mixed models.
-- **Negative binomial** (log link, NB2 parameterization): for overdispersed count data.
+- **Binomial** (logit link): logistic regression and logistic mixed models. The response is
+  binary: a numeric variable whose values are 0 and 1, or a text variable with two values (the
+  first in alphabetical order, or the reference level you choose, is coded 0). Any other value
+  stops the fit with an error that names the column, the number of offending rows and the first
+  of them: proportions and aggregated counts (a number of successes out of several trials) are
+  not supported; give one row per trial instead. The log-likelihood and the quantities the
+  fitting algorithms use are computed from the linear predictor :math:`\eta` in forms that are
+  accurate for every :math:`\eta` (:math:`\log \mu = -\log(1 + e^{-\eta})`, and so on), so
+  that a fitted probability that is numerically 0 or 1 still counts with its exact
+  log-likelihood, whichever way the response is coded.
+- **Poisson** (log link): Poisson regression and Poisson mixed models. The response is a count:
+  a non-negative integer. A negative or non-integer value stops the fit with an error (R refuses
+  negative values and only warns for non-integer ones; the stricter rule is deliberate: a
+  non-integer response is not a count). A value within :math:`10^{-7}` of an integer, R's
+  tolerance, is taken as that integer.
+- **Negative binomial** (log link, NB2 parameterization): for overdispersed count data. The
+  response is a count, as for the Poisson family. The variance is :math:`\mu + \mu^2/\theta`, so
+  that the model tends to the Poisson model as the dispersion parameter :math:`\theta` grows.
+  When the counts are not overdispersed (Poisson or underdispersed data), the likelihood keeps
+  increasing with :math:`\theta` and has no finite maximum; :math:`\theta` is therefore
+  bounded above by :math:`10^6` in frequentist fits (with or without random effects or smooths).
+  Near the bound the likelihood is so flat in :math:`\theta` that an optimizer can stop anywhere
+  from about :math:`10^4` to :math:`10^6`, so the decision is made by one rule, the same for
+  models with and without random effects and for GAMs: when the fit stops at
+  :math:`\hat\theta < 10^6`, the log-likelihood (for a GAM, its REML criterion) is evaluated at
+  :math:`\theta = 10^6` with the other parameters held at their estimates; if it is not lower
+  there, :math:`\theta` is set to :math:`10^6` and the other parameters are estimated again with
+  :math:`\theta` held there (for a GAM, at the same smoothing parameters). A genuine maximum at a
+  large but finite :math:`\theta` (mild overdispersion) is kept as it is. A fit on the bound is a
+  valid fit of the Poisson limit: it is reported as converged, with the negative binomial
+  log-likelihood at :math:`\theta = 10^6`, and marked as not well identified (:math:`\theta` is
+  not estimated); its warning says that the counts show no evidence of overdispersion, that
+  :math:`\theta` is at its upper limit, and by what factor, :math:`1 + \mu/\theta` at the largest
+  fitted mean, the variance then still exceeds the Poisson variance. For counts of a few units the
+  fit is the Poisson fit to about :math:`10^{-5}` and its log-likelihood is below the Poisson one
+  by about :math:`10^{-4}` (AIC about 2 higher, for the extra parameter); with means in the
+  thousands the difference is visible (0.017 log-likelihood units for means up to 2400). The
+  Poisson model is the natural alternative. Bayesian fits are not bounded: the prior on :math:`\theta` keeps it
+  finite. The negative binomial density is evaluated accurately for every :math:`\theta` (with
+  Loader's saddle-point terms, as R's ``dnbinom``), so the log-likelihoods of fits with a large
+  :math:`\theta` are exact as well.
 - **Beta** (logit link): for response variables that are proportions strictly between 0 and 1,
   such as voicing ratios, vowel-to-vowel coarticulation indices, or any measure expressed as a
   rate or proportion. The precision parameter φ is estimated jointly with the regression
-  coefficients; higher φ indicates less variability around the mean proportion.
+  coefficients; higher φ indicates less variability around the mean proportion. A response of
+  exactly 0 or 1 has no density under the beta distribution and stops the fit with an error (the
+  usual remedy is to compress the data, :math:`(y(n - 1) + 0.5)/n` for :math:`n` observations;
+  Smithson & Verkuilen 2006). Every value strictly between 0 and 1 is used as it is, through
+  :math:`\log y` and :math:`\log(1 - y)`, as ``betareg`` and glmmTMB do. Values very close to a
+  bound make these logarithms large, and a few such observations can then dominate the
+  likelihood and the estimates: when some responses are within :math:`10^{-8}` of 0 or 1, the
+  fit says how many in its warning. Check that they are not zeros or ones recorded with
+  rounding.
 - **Student t** (identity link): robust regression and robust mixed models for continuous
   outcomes with heavy-tailed residuals. Useful when more observations are in the tails than would be expected
   under a Gaussian model. The model estimates two additional parameters: a scale parameter :math:`\sigma`
@@ -2843,6 +2894,8 @@ References
   differentiation and Laplace approximation. *Journal of Statistical Software*, 70(5), 1–21.
 - Lange, K.L., Little, R.J.A. & Taylor, J.M.G. (1989). Robust statistical modeling using
   the *t* distribution. *Journal of the American Statistical Association*, 84(408), 881–896.
+- Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
+  Bell Laboratories.
 - Lenth, R.V. (2016). Least-squares means: the R package lsmeans.
   *Journal of Statistical Software*, 69(1), 1–33.
 - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining
@@ -2857,6 +2910,8 @@ References
 - Simpson, D., Rue, H., Riebler, A., Martins, T.G. & Sørbye, S.H. (2017). Penalising model
   component complexity: a principled, practical approach to constructing priors. *Statistical
   Science*, 32(1), 1–28.
+- Smithson, M. & Verkuilen, J. (2006). A better lemon squeezer? Maximum-likelihood regression
+  with beta-distributed dependent variables. *Psychological Methods*, 11(1), 54–71.
 - Sørbye, S.H. & Rue, H. (2014). Scaling intrinsic Gaussian Markov random field priors in
   spatial modelling. *Spatial Statistics*, 8, 39–51.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
