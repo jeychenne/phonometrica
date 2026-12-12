@@ -30,6 +30,7 @@
 #ifndef PHONOMETRICA_MODEL_HPP
 #define PHONOMETRICA_MODEL_HPP
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -44,6 +45,13 @@
 #include <phon/analysis/smooth.hpp>
 
 namespace phonometrica::stats {
+
+// Two-sided p-value of a test statistic against Student's t with df degrees of
+// freedom, or against the standard normal when df is +∞. Computed from the upper
+// tail (Boost's complement), so that it does not underflow to 0 where 1 − cdf
+// would (audit A2-F13). NaN for a NaN statistic or a df that is NaN or not
+// positive; 0 for an infinite statistic. Never throws. Defined in regression.cpp.
+double two_sided_p(double stat, double df);
 
 // A single grouping factor in a mixed-effects model.
 // For example, (1 + vowel | speaker) produces one RandomEffectGroup with
@@ -304,7 +312,19 @@ struct Model
 	double loglik = 0;         // log-likelihood at convergence
 	double aic = 0;            // Akaike information criterion
 	double bic = 0;            // Bayesian information criterion
-	double deviance = 0;       // residual deviance (-2 * loglik for GLMs)
+	double deviance = 0;       // −2 × log-likelihood (every model; not R's deviance(): see residual_deviance)
+
+	// Residual and null deviance of frequentist fixed-effects models (no random
+	// effects, no smooths), as R's deviance() and null.deviance (audit A2-F9,
+	// A1-F9): Gaussian, binomial, Poisson and negative binomial (at θ̂, as
+	// MASS::glm.nb). The null model is the intercept-only model, with the offset
+	// if there is one, or η = offset when the formula has no intercept, as in R;
+	// df_null is n − 1 or n accordingly. NaN (and df_null 0) for the beta and
+	// Student-t families, which have no saturated model in the GLM sense, and for
+	// mixed models, GAMs and Bayesian fits.
+	double residual_deviance = std::numeric_limits<double>::quiet_NaN();
+	double null_deviance = std::numeric_limits<double>::quiet_NaN();
+	intptr_t df_null = 0;
 
 	// ---- Bayesian model comparison ----
 	// Laplace-approximated log marginal likelihood: log p(y | M).
@@ -578,6 +598,26 @@ struct Model
 	bool is_student() const { return family == "student"; }
 
 	bool is_bayesian() const { return estimation == Estimation::Bayesian; }
+
+	// Whether the coefficient tests of a frequentist fit refer the statistic to
+	// Student's t (Gaussian linear models, Gaussian GAMs and Gaussian mixed
+	// models) rather than the standard normal (every other family, the Student-t
+	// one included), as recorded in coef_df; for a model saved before coef_df
+	// was recorded, from the family. Decides the "t value"/"z value" headings
+	// (audit A2-F13).
+	bool coef_tests_use_t() const
+	{
+		if (is_bayesian()) return false;
+		if (has_random_effects()) return is_gaussian();
+		const intptr_t k = std::min<intptr_t>(nfixed, coef_df.size());
+		if (k > 0)
+		{
+			for (intptr_t j = 0; j < k; j++)
+				if (std::isfinite(coef_df[j])) return true;
+			return false;
+		}
+		return is_gaussian();
+	}
 
 	bool is_frequentist() const { return estimation == Estimation::Frequentist; }
 

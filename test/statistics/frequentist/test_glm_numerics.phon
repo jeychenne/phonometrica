@@ -1,0 +1,151 @@
+# =====================================================================
+# test_glm_numerics.phon — numerics of fixed-effects models: IRLS
+# convergence and solver, the covariance of the Gaussian fit, p-values
+# that do not underflow (reference_glm_numerics.json, from
+# gen_reference_glm_numerics.R).
+#
+# Regression test for audit findings A2-F3, A2-F6 and A2-F13 item 1.
+# Before the fix: the uncentred year models were "not converged after
+# 200 iterations"; the no-intercept Poisson model on a predictor of
+# order 1e9 or 1e12 stopped after one iteration, 11 SE from the
+# maximum; in the collinearity sweep the GLMs were flagged as not
+# converged from κ ≈ 2e4 and lost accuracy as κ², the Gaussian standard
+# errors as κ² too (6e-4 at κ = 2e6); two predictors on scales 1e-12
+# and 1e12 were fitted wrongly by 100 %; p-values below 1e-16 were 0.
+# Now each weighted least-squares step is solved by QR on scaled
+# columns, IRLS stops on a scale-invariant rule, and p-values come from
+# the upper tail.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_glm_numerics.json"))
+
+function check_fit_vs(tag as String, m as Object, r as Object, rtol_coef as Number, rtol_se as Number)
+    var b = get_coef(m)
+    if len(b) != len(r["coef"]) then
+        record_fail(tag & ": " & len(b) & " coefficients, expected " & len(r["coef"]))
+        return false
+    end
+    for k = 1 to len(b) do
+        check(tag & " coef " & k, b[k], r["coef"][k], rtol_coef, 0.0)
+        check(tag & " se " & k, m.se[k], r["se"][k], rtol_se, 0.0)
+    end
+    return true
+end
+
+start_section("GLM NUMERICS (A2-F3, A2-F6, A2-F13)")
+
+# ── 1. Year of birth and its square, not centred ────────────────────
+var year = load(resolve_data_path("glm_numerics/year.csv"))
+var fams = ["gaussian", "binomial", "poisson"]
+for i = 1 to len(fams) do
+    var r = REF["year"][fams[i]]
+    var tag = "year " & fams[i]
+    try
+        var m = fit(r["formula"], year, r["family"])
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": not converged after " & m.niter & " iterations")
+        end
+        if m.niter <= 10 then
+            record_pass()
+        else
+            record_fail(tag & ": " & m.niter & " iterations (a handful expected)")
+        end
+        check_fit_vs(tag, m, r, 1e-8, 1e-7)
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# ── 2. Collinearity sweep x2 = x1 + δ z ─────────────────────────────
+var near = load(resolve_data_path("glm_numerics/near.csv"))
+var deltas = ["d2", "d3", "d4", "d5", "d6", "d7", "d8"]
+for i = 1 to len(fams) do
+    for j = 1 to len(deltas) do
+        var key = fams[i] & "_" & deltas[j]
+        var r = REF["near"][key]
+        var tag = "near " & key & " (kappa " & round(r["kappa"]) & ")"
+        try
+            var m = fit(r["formula"], near, r["family"])
+            if r["refused"] then
+                record_fail(tag & ": fitted, but the design is rank deficient at R's tolerance and must be refused")
+            else
+                if m.converged then
+                    record_pass()
+                else
+                    record_fail(tag & ": not converged after " & m.niter & " iterations")
+                end
+                # Gaussian: 1e-8 up to kappa = 2e6; 1e-6 for the GLMs and at kappa = 1e7.
+                var tol = 1e-6
+                if fams[i] == "gaussian" and deltas[j] != "d7" then
+                    tol = 1e-8
+                end
+                check_fit_vs(tag, m, r, tol, tol)
+            end
+        catch e
+            if r["refused"] and contains(e.message, "cannot all be estimated") then
+                record_pass()
+            else
+                record_fail(tag & ": fit() threw exception: " & e.message)
+            end
+        end
+    end
+end
+
+# ── 3. Poisson model without intercept, predictor in units of 1e9 and 1e12 ──
+var noint = load(resolve_data_path("glm_numerics/noint.csv"))
+var rn = REF["noint"]
+var rn_coef = coerce_to_list(rn["coef"])[1]
+var rn_se = coerce_to_list(rn["se"])[1]
+var cols = ["x_s9", "x_s12"]
+var mult = [1e9, 1e12]
+for i = 1 to len(cols) do
+    var tag = "noint poisson " & cols[i]
+    try
+        var m = fit("yp ~ 0 + " & cols[i], noint, "poisson")
+        if m.converged then
+            record_pass()
+        else
+            record_fail(tag & ": not converged")
+        end
+        # within 1e-6 SE of the fit on the unscaled predictor
+        check(tag & " coef (in SE)", get_coef(m)[1] * mult[i] / rn_se, rn_coef / rn_se, 0.0, 1e-6)
+        check(tag & " se", m.se[1] * mult[i], rn_se, 1e-7, 0.0)
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+# ── 4. Two predictors on scales 1e-12 and 1e12 (Gaussian) ───────────
+var sc = load(resolve_data_path("glm_numerics/scales.csv"))
+try
+    var m = fit(REF["scales"]["formula"], sc, "gaussian")
+    check_fit_vs("scales 1e-12/1e12", m, REF["scales"], 1e-10, 1e-10)
+catch e
+    record_fail("scales 1e-12/1e12: fit() threw exception: " & e.message)
+end
+
+# ── 5. p-values below 1e-100, on the log scale ──────────────────────
+var pv = load(resolve_data_path("glm_numerics/pvalues.csv"))
+var pkeys = ["pvalue_t", "pvalue_z"]
+for i = 1 to len(pkeys) do
+    var r = REF[pkeys[i]]
+    var tag = pkeys[i] & " (" & r["formula"] & ")"
+    try
+        var m = fit(r["formula"], pv, r["family"])
+        var k = r["index"]
+        check(tag & " statistic", m.stat[k], r["stat"], 1e-8, 0.0)
+        if m.p[k] > 0 then
+            check(tag & " log p", log(m.p[k]), r["log_p"], 1e-8, 0.0)
+        else
+            record_fail(tag & ": p-value is " & m.p[k] & ", expected exp(" & r["log_p"] & ")")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

@@ -144,6 +144,195 @@ static void store_vcov(Model &model, const Eigen::MatrixXd &cov)
 }
 
 // =====================================================================
+// p-values, warnings
+// =====================================================================
+
+double two_sided_p(double stat, double df)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	if (std::isnan(stat) || std::isnan(df) || !(df > 0)) return nan;
+	const double a = std::abs(stat);
+	if (std::isinf(a)) return 0.0;
+	try
+	{
+		if (std::isinf(df))
+			return 2.0 * boost::math::cdf(boost::math::complement(boost::math::normal_distribution<double>(), a));
+		return 2.0 * boost::math::cdf(boost::math::complement(boost::math::students_t_distribution<double>(df), a));
+	}
+	catch (...)
+	{
+		return nan;
+	}
+}
+
+// Appends a line to the fit's warning text.
+static void add_fit_warning(Model &model, const std::string &text)
+{
+	if (!model.fit_warning.empty()) model.fit_warning.append("\n");
+	model.fit_warning.append(String(text.data(), (intptr_t) text.size()));
+}
+
+// Standard errors, statistics and two-sided p-values from the covariance of the
+// coefficients (scaled by `dispersion`); df is the degrees of freedom of the
+// reference t distribution, +∞ for the standard normal. A variance that is not
+// finite and positive gives an SE, a statistic and a p-value of NaN, and the
+// returned list names those coefficients by index (empty if none).
+static std::vector<intptr_t> coefficient_tests(Model &model, const Eigen::MatrixXd &cov, double df)
+{
+	const intptr_t m = model.beta.size();
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	std::vector<intptr_t> bad;
+	model.se = Array<double>(m, 0.0);
+	model.stat = Array<double>(m, 0.0);
+	model.p = Array<double>(m, 0.0);
+	for (intptr_t i = 0; i < m; i++)
+	{
+		const double v = cov(i, i);
+		if (std::isfinite(v) && v >= 0 && std::isfinite(model.beta[i]))
+		{
+			model.se[i] = std::sqrt(v);
+			model.stat[i] = model.beta[i] / model.se[i];   // ±∞ (p = 0) or NaN when SE = 0
+			model.p[i] = two_sided_p(model.stat[i], df);
+		}
+		else
+		{
+			model.se[i] = model.stat[i] = model.p[i] = nan;
+			bad.push_back(i);
+		}
+	}
+	return bad;
+}
+
+static std::string index_list(const std::vector<intptr_t> &idx)
+{
+	std::string s;
+	for (size_t k = 0; k < idx.size(); k++)
+	{
+		if (k) s += ", ";
+		s += "#" + std::to_string(idx[k] + 1);
+	}
+	return s;
+}
+
+
+// =====================================================================
+// Least squares on scaled columns (audit A2-F3, A2-F6, A2-F14)
+// =====================================================================
+//
+// min_d ‖sw ∘ (r − X d)‖² (sw = √w; unit weights when sw is null) is solved by
+// a Householder QR factorisation of A = (sw ∘ X) S⁻¹, where S is the diagonal of
+// the Euclidean norms of the columns of sw ∘ X, so that every column of A has
+// unit length. The factorisation then depends on the collinearity of the
+// columns and not on their units: a column in units of 1e−12 next to one in
+// units of 1e12 is as harmless as two columns in the same units, and the
+// accuracy lost is about log10 κ(A) digits, where the normal equations lose
+// twice as many (Golub & Van Loan 2013, sec. 5.3–5.4). With A = QR,
+//   d = S⁻¹ R⁻¹ (Qᵀ (sw ∘ r))_{1..p},   (XᵀWX)⁻¹ = S⁻¹ R⁻¹ R⁻ᵀ S⁻¹.
+// If a diagonal entry of R is negligible (a column that is zero once weighted,
+// as when the weights of a separated level vanish, or one that is numerically a
+// combination of the others), a column-pivoted QR is used instead: the
+// coefficients outside its numerical rank get a zero step and a NaN variance.
+struct ScaledLs
+{
+	Eigen::VectorXd solution;   // d
+	Eigen::VectorXd sd;         // √diag((XᵀWX)⁻¹), NaN outside the rank
+	Eigen::MatrixXd cov;        // (XᵀWX)⁻¹, if requested (NaN rows/columns outside the rank)
+	intptr_t rank = 0;
+};
+
+static ScaledLs scaled_least_squares(const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::VectorXd *sw,
+                                     const Eigen::VectorXd &r, bool want_cov)
+{
+	using namespace Eigen;
+	const intptr_t n = X.rows(), p = X.cols();
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	// Relative size of a diagonal entry of R (columns of unit length) below which
+	// the column is taken as dependent on the previous ones.
+	constexpr double rank_tol = 1e-12;
+
+	VectorXd s(p);
+	auto make_scaled = [&]() {
+		MatrixXd A = sw ? MatrixXd(sw->asDiagonal() * X) : MatrixXd(X);
+		for (intptr_t j = 0; j < p; j++)
+		{
+			const double nj = A.col(j).norm();
+			s[j] = (nj > 0 && std::isfinite(nj)) ? nj : 1.0;
+			A.col(j) /= s[j];
+		}
+		return A;
+	};
+	const VectorXd b = sw ? VectorXd(sw->cwiseProduct(r)) : VectorXd(r);
+
+	ScaledLs out;
+	out.solution = VectorXd::Zero(p);
+	out.sd = VectorXd::Constant(p, nan);
+	if (want_cov) out.cov = MatrixXd::Constant(p, p, nan);
+
+	MatrixXd R;                 // rank × rank, upper triangular, columns in the order of perm
+	VectorXd qtb;               // (Qᵀ b)_{1..rank}
+	std::vector<intptr_t> perm((size_t) p);
+	std::iota(perm.begin(), perm.end(), intptr_t(0));
+	intptr_t rank = 0;
+
+	MatrixXd A = make_scaled();
+	bool plain = n >= p && A.allFinite() && b.allFinite();
+	if (plain)
+	{
+		HouseholderQR<Ref<MatrixXd>> qr(A);   // in place: A now holds the factor
+		double dmin = std::numeric_limits<double>::infinity();
+		for (intptr_t j = 0; j < p; j++) dmin = std::min(dmin, std::abs(qr.matrixQR()(j, j)));
+		if (dmin > rank_tol && std::isfinite(dmin))
+		{
+			R = qr.matrixQR().topRows(p).triangularView<Upper>();
+			qtb = (qr.householderQ().adjoint() * b).head(p);
+			rank = p;
+		}
+		else
+		{
+			plain = false;
+		}
+	}
+	if (!plain)
+	{
+		A = make_scaled();
+		if (!A.allFinite() || !b.allFinite())
+		{
+			out.solution.setConstant(nan);
+			return out;
+		}
+		ColPivHouseholderQR<MatrixXd> qr(A);
+		qr.setThreshold(rank_tol);
+		rank = qr.rank();
+		R = qr.matrixR().topLeftCorner(rank, rank).triangularView<Upper>();
+		qtb = (qr.householderQ().adjoint() * b).head(rank);
+		for (intptr_t k = 0; k < p; k++) perm[(size_t) k] = qr.colsPermutation().indices()[k];
+	}
+	out.rank = rank;
+	if (rank == 0) return out;
+
+	const VectorXd dt = R.triangularView<Upper>().solve(qtb);
+	const MatrixXd Rinv = R.triangularView<Upper>().solve(MatrixXd::Identity(rank, rank));
+	for (intptr_t k = 0; k < rank; k++)
+	{
+		const intptr_t j = perm[(size_t) k];
+		out.solution[j] = dt[k] / s[j];
+		out.sd[j] = Rinv.row(k).norm() / s[j];
+	}
+	if (want_cov)
+	{
+		const MatrixXd C = Rinv * Rinv.transpose();
+		for (intptr_t a = 0; a < rank; a++)
+			for (intptr_t c = 0; c < rank; c++)
+			{
+				const intptr_t i = perm[(size_t) a], j = perm[(size_t) c];
+				out.cov(i, j) = C(a, c) / (s[i] * s[j]);
+			}
+	}
+	return out;
+}
+
+
+// =====================================================================
 // Linear model (OLS)
 // =====================================================================
 
@@ -170,13 +359,14 @@ Model lm(const Array<double> &y, const Array<double> &X, const Array<double> &of
 		y_work -= off;
 	}
 
-	// Solve via SVD
-	model.beta = Array<double>(m, 0.0);
+	// One QR factorisation of X with scaled columns gives the coefficients and
+	// (XᵀX)⁻¹ (audit A2-F6, A2-F14: the covariance used to come from an explicit
+	// inverse of XᵀX, evaluated again for every coefficient, and the SVD was
+	// taken on unscaled columns).
 	Map<Matrix<double>> X1(const_cast<double*>(X.data()), n, m);
-	Map<ColVector<double>> b1(model.beta.data(), m);
-
-	BDCSVD<Matrix<double>, ComputeThinU | ComputeThinV> svd(X1);
-	b1 = svd.solve(y_work);
+	const ScaledLs ls = scaled_least_squares(X1, nullptr, y_work, true);
+	model.beta = Array<double>(m, 0.0);
+	for (intptr_t j = 0; j < m; j++) model.beta[j] = ls.solution[j];
 
 	// Fitted values and residuals
 	model.fitted = Array<double>(n, 0.0);
@@ -206,37 +396,34 @@ Model lm(const Array<double> &y, const Array<double> &X, const Array<double> &of
 	auto rv = sse / df;
 	model.rse = sqrt(static_cast<double>(rv));
 
-	// Standard errors, t-values, p-values
-	auto var = (X1.transpose() * X1).inverse();
-	model.se = Array<double>(m, 0.0);
-	model.stat = Array<double>(m, 0.0);
-	model.p = Array<double>(m, 0.0);
+	// Covariance σ̂²(XᵀX)⁻¹; t tests on n − p df.
+	const MatrixXd cov = static_cast<double>(rv) * ls.cov;
+	store_vcov(model, cov);
+	auto bad = coefficient_tests(model, cov, double(df));
+	if (!bad.empty())
+		add_fit_warning(model, "the standard errors of coefficients " + index_list(bad)
+		                       + " could not be computed: the design matrix is numerically singular");
+	else if (!(rv > 0))
+		add_fit_warning(model, "essentially perfect fit: every residual is zero, so the standard errors are 0 and "
+		                       "the tests are not meaningful");
 
-	boost::math::students_t_distribution<double> dist(df);
-
-	for (intptr_t i = 0; i < m; i++)
-	{
-		model.se[i] = sqrt(rv * var(i, i));
-		model.stat[i] = model.beta[i] / model.se[i];
-		model.p[i] = 2 * (1 - cdf(dist, std::abs(model.stat[i])));
-	}
-
-	// Store full variance-covariance matrix: σ²(X'X)⁻¹
-	store_vcov(model, static_cast<double>(rv) * var);
-
-	// R²
-	double ybar = mean(y);
+	// R² on the response minus the offset (audit A2-F10), with the centred total
+	// sum of squares whether or not the formula has an intercept (so that y ~ 0 + a
+	// and y ~ a, the same model, have the same R²; without an intercept and
+	// without a factor, R² can then be negative: the model fits worse than a
+	// constant). Adjusted R² = 1 − [RSS/(n − p)] / [TSS/(n − 1)], p the number of
+	// coefficients.
+	double ybar = y_work.mean();
 	long double ssr = 0.0;
 	long double sst = 0.0;
 
 	for (intptr_t i = 0; i < n; i++)
 	{
 		ssr += model.residuals[i] * model.residuals[i];
-		sst += (y[i] - ybar) * (y[i] - ybar);
+		sst += (y_work[i] - ybar) * (y_work[i] - ybar);
 	}
 	model.r2 = 1 - double(ssr / sst);
-	int np = (int)(m - 1); // number of predictors (excluding intercept)
-	model.adj_r2 = 1 - (1 - model.r2) * (double(n - 1) / (n - np - 1));
+	model.adj_r2 = 1 - (1 - model.r2) * (double(n - 1) / double(n - m));
 
 	// Log-likelihood (Gaussian profile log-likelihood)
 	Map<ColVector<double>> y_eig(const_cast<double*>(y.data()), n);
@@ -253,65 +440,8 @@ Model lm(const Array<double> &y, const Array<double> &X, const Array<double> &of
 
 
 // =====================================================================
-// Generalized linear model (L-BFGS)
+// Generalized linear model (IRLS)
 // =====================================================================
-
-// Compute cost (negative log-likelihood / n) and gradient for L-BFGS.
-// The gradient X'(μ-y)/n is exact for canonical links (identity, logit, log).
-// Model-based covariance: (X'WX)^{-1}
-static Matrix<double> glm_covariance(const Array<double> &X, const Family &fam,
-                                      const Eigen::VectorXd &beta,
-                                      const Array<double> &offset)
-{
-	intptr_t n = X.nrow();
-	intptr_t m = X.ncol();
-
-	Eigen::Map<Matrix<double>> Xm(const_cast<double*>(X.data()), n, m);
-
-	ColVector<double> eta = Xm * beta;
-	if (!offset.empty()) {
-		Eigen::Map<const ColVector<double>> off(offset.data(), n);
-		eta += off;
-	}
-	ColVector<double> mu = fam.linkinv(eta);
-	ColVector<double> W = fam.variance(mu);
-
-	return (Xm.transpose() * W.asDiagonal() * Xm).inverse();
-}
-
-
-// Sandwich (robust) covariance: (X'WX)^{-1} X'diag(e²)X (X'WX)^{-1}
-static Matrix<double> glm_robust_covariance(const Array<double> &y, const Array<double> &X,
-                                             const Family &fam, const Eigen::VectorXd &beta,
-                                             const Array<double> &offset)
-{
-	intptr_t n = X.nrow();
-	intptr_t m = X.ncol();
-
-	Eigen::Map<Matrix<double>> Xm(const_cast<double*>(X.data()), n, m);
-	Eigen::Map<ColVector<double>> ym(const_cast<double*>(y.data()), n);
-
-	ColVector<double> eta = Xm * beta;
-	if (!offset.empty()) {
-		Eigen::Map<const ColVector<double>> off(offset.data(), n);
-		eta += off;
-	}
-	ColVector<double> mu = fam.linkinv(eta);
-	ColVector<double> W = fam.variance(mu);
-
-	ColVector<double> e2(n);
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double e = ym[i] - mu[i];
-		e2[i] = e * e;
-	}
-
-	auto XT = Xm.transpose();
-	auto bread = (XT * W.asDiagonal() * Xm).inverse();
-
-	return bread * (XT * e2.asDiagonal() * Xm) * bread;
-}
-
 
 Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, bool robust, int max_iter,
           const Array<double> &offset)
@@ -346,31 +476,22 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 
 	// ── R-style data-informed initialization ────────────────────────
 	//
-	// The previous L-BFGS path cold-started at β=0, which combined
-	// with L-BFGS's quasi-Newton Hessian approximation makes the
-	// solver sensitive to predictor magnitude ratios (lowbwt with
-	// AGE≈25, LWT≈130 hits max_iterations without converging).
-	//
-	// IRLS itself is scale-invariant (the Hessian X'WX rescales
-	// with X), so the predictor-magnitude problem goes away. But
-	// we follow R's `mustart` idiom anyway: start from a data-
-	// informed μ, take its link-scale, then regress on X to get
-	// β₀. Reduces typical IRLS iteration count by 1–2 and matches
-	// what users debugging against stats::glm() expect.
+	// We follow R's `mustart` idiom: start from a data-informed μ, take
+	// its link-scale, then regress on X to get β₀. Reduces typical IRLS
+	// iteration count by 1–2 and matches what users debugging against
+	// stats::glm() expect.
 	//
 	//   Gaussian: μ_start = y                       (identity link)
 	//   Binomial: μ_start = (y + 0.5) / 2           (avoids 0/1 boundary)
 	//   Poisson:  μ_start = y + 0.1                 (avoids log(0))
 	//
-	// Falls back to β=0 if X'X is singular (perfectly collinear
-	// predictors); IRLS will then either converge from β=0 or fail
-	// the singular-X'WX check below.
+	// Falls back to β=0 if that regression cannot be solved.
 	//
 	// custom_weights families (Student-t) and dispersion-parameter
-	// families (NB, Beta) never reach glm() — they route through
-	// mixed_model_multistart in fit_impl (see fitting.cpp:1378
-	// "routes through mixed_model_multistart() with empty groups").
-	// So we only handle canonical-link families here.
+	// families (NB, Beta) never reach glm() from fit() — they route
+	// through mixed_model_multistart in fit_impl (with empty groups),
+	// which calls glm() only for its starting values. So we only handle
+	// canonical-link families here.
 	Eigen::VectorXd mu_start(n);
 	if (fam.name == "binomial") {
 		for (intptr_t i = 0; i < n; i++) mu_start[i] = (ym[i] + 0.5) / 2.0;
@@ -385,50 +506,65 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 	Eigen::VectorXd eta_start = fam.link(mu_start);
 	if (has_off) eta_start -= off_eig;
 
-	Eigen::VectorXd beta;
-	{
-		Eigen::MatrixXd XtX = Xm.transpose() * Xm;
-		Eigen::VectorXd XtEta = Xm.transpose() * eta_start;
-		Eigen::LDLT<Eigen::MatrixXd> ldlt(XtX);
-		if (ldlt.info() == Eigen::Success) {
-			beta = ldlt.solve(XtEta);
-		}
-		else {
-			beta = Eigen::VectorXd::Zero(m);
-		}
-	}
+	Eigen::VectorXd beta = scaled_least_squares(Xm, nullptr, eta_start, false).solution;
+	if (!beta.allFinite()) beta = Eigen::VectorXd::Zero(m);
 
-	// ── Deviance at current iterate (for the line search) ──────────
-	// Frequentist GLM: just −loglik. No β prior, no random-effect
-	// prior. +∞ on any non-finite intermediate (e.g. μ saturating
-	// → log 0 in loglik) so the step-halver treats overflow
-	// identically to a rejected step.
-	auto deviance_at = [&](const Eigen::VectorXd &b) -> double {
+	// ── Negative log-likelihood at an iterate (for the line search) ──
+	// +∞ on any non-finite intermediate (e.g. μ saturating → log 0 in
+	// loglik) so the step-halver treats overflow identically to a
+	// rejected step.
+	auto nll_at = [&](const Eigen::VectorXd &b) -> double {
 		Eigen::VectorXd eta = Xm * b;
 		if (has_off) eta += off_eig;
 		Eigen::VectorXd mu = fam.linkinv(eta);
 		double d = -fam.loglik(ym, mu);
 		return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
 	};
-	double dev_curr = deviance_at(beta);
+	// Residual deviance (R's deviance()) at an iterate, for the convergence rule.
+	auto deviance_at = [&](const Eigen::VectorXd &b) -> double {
+		Eigen::VectorXd eta = Xm * b;
+		if (has_off) eta += off_eig;
+		Eigen::VectorXd mu = fam.linkinv(eta);
+		return fam.deviance_residuals(ym, mu).squaredNorm();
+	};
+	double nll_curr = nll_at(beta);
 
 	// ── IRLS with step-halving ────────────────────────────────────
 	// One outer iteration:
 	//   * compute η = Xβ + offset, μ = linkinv(η)
 	//   * w_i  = (dμ/dη)² / V(μ)                  [IRLS weight]
-	//   * z_i  = (η − offset)_i + (y_i − μ_i) / (dμ/dη)_i   [working response, β-space]
-	//   * solve  (X'WX) β_proposed = X'Wz         [Newton step]
-	//   * line-search (β + α·(β_proposed − β)), α ∈ {1, 0.5, …, 2⁻¹⁰}
-	//   * accept on finite, non-catastrophic deviance change
+	//   * r_i  = (y_i − μ_i) / (dμ/dη)_i          [working residual]
+	//   * d = argmin ‖√w ∘ (r − X d)‖², by QR of √W X with columns
+	//     scaled to unit length (scaled_least_squares): the Fisher-scoring
+	//     (Newton, for these canonical links) step, solved without forming
+	//     XᵀWX, so that the digits lost grow as κ(X), not κ(X)² (A2-F3)
+	//   * line-search β + α·d, α ∈ {1, 0.5, …, 2⁻¹⁰}, accepting a finite
+	//     deviance that does not go up by more than a small slack
 	//
-	// Step-halving uses the same acceptance machinery as solve_pirls
-	// (see mixed_model.cpp). Generous slack absorbs FP-noise + Newton
-	// quadratic-approximation oscillation near a flat optimum;
-	// catastrophic overshoot (μ saturating → loglik = ±Inf) is caught
-	// by the std::isfinite check in deviance_at and triggers halving.
+	// Convergence (scale invariant, audit A2-F3): after a full step,
+	//     |D − D_old| / (|D| + 0.1) < 1e−8        (R's glm.fit rule, D the
+	//                                               residual deviance), and
+	//     s = max_j |d_j| / (|β_j| + SE_j) < 1e−8 (the step is small against
+	//                                               the coefficient and its SE)
+	// Both quantities are unchanged when a predictor or the coefficients are
+	// rescaled. The second keeps the accuracy of the estimates: Fisher scoring
+	// converges quadratically for these links, so the error left is far below
+	// 1e−8 SE. Rounding puts a floor under s, near κ(X)·ε relative to the SE
+	// (5e−11 at κ = 2e6, n = 300): if s has stopped decreasing (it did not fall
+	// below half its previous value) while it is below 1e−6, the iteration has
+	// reached that floor and stops as well. The rule used to be
+	// max_j |d_j| < 1e−8, an absolute tolerance that could not be met when the
+	// coefficients are large (rounding noise above 1e−8) and was met at once
+	// when they are tiny.
 	constexpr int MAX_HALVINGS = 10;
+	constexpr double DEV_TOL = 1e-8;
+	constexpr double STEP_TOL = 1e-8;
+	constexpr double STEP_FLOOR_TOL = 1e-6;
+	double prev_step_crit = std::numeric_limits<double>::infinity();
 	int niter = 0;
 	bool converged = false;
+	std::string stop_reason;
+	double dev_curr = deviance_at(beta);
 
 	for (int iter = 0; iter < max_iter; iter++)
 	{
@@ -440,62 +576,59 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 		Eigen::VectorXd mu_eta_v = fam.mu_eta(mu);
 		Eigen::VectorXd V = fam.variance(mu);
 
-		Eigen::VectorXd w(n), z(n);
+		Eigen::VectorXd sw(n), r(n);
 		for (intptr_t i = 0; i < n; i++)
 		{
 			double me = mu_eta_v[i];
 			double v = V[i];
 			// μ_η and V both → 0 at the boundary of μ's support
 			// (binomial μ=0/1; Poisson μ=0). For canonical-link
-			// families the algebraic limit of w·z is finite, but
-			// the intermediate z would be ±∞ from y/0. We zero
-			// the contribution of degenerate observations and let
-			// step-halving / next iteration correct.
+			// families the algebraic limit of w·r is finite, but
+			// r would be ±∞ from y/0. We zero the contribution of
+			// degenerate observations and let step-halving / next
+			// iteration correct.
 			if (std::abs(me) < 1e-15 || v < 1e-30) {
-				w[i] = 0;
-				z[i] = eta[i] - (has_off ? off_eig[i] : 0.0);
+				sw[i] = 0;
+				r[i] = 0;
 			}
 			else {
-				w[i] = (me * me) / v;
-				z[i] = eta[i] - (has_off ? off_eig[i] : 0.0)
-				     + (ym[i] - mu[i]) / me;
+				sw[i] = std::abs(me) / std::sqrt(v);
+				r[i] = (ym[i] - mu[i]) / me;
 			}
 		}
 
-		Eigen::MatrixXd XtWX = Xm.transpose() * w.asDiagonal() * Xm;
-		Eigen::VectorXd XtWz = Xm.transpose() * (w.array() * z.array()).matrix();
-
-		Eigen::LDLT<Eigen::MatrixXd> ldlt(XtWX);
-		if (ldlt.info() != Eigen::Success) {
-			// X'WX singular — perfect/quasi-separation or exact
-			// collinearity. R's glm() reports "did not converge"
-			// here; we do the same and return β at the last
-			// accepted iterate. The caller decides what to do
-			// (typically: report converged=false, refuse to use
-			// SEs, suggest dropping a predictor).
+		const ScaledLs ls = scaled_least_squares(Xm, &sw, r, false);
+		const Eigen::VectorXd &d_beta = ls.solution;
+		if (!d_beta.allFinite())
+		{
+			stop_reason = "the weighted least-squares step could not be computed";
 			converged = false;
 			break;
 		}
-		Eigen::VectorXd beta_proposed = ldlt.solve(XtWz);
 
-		Eigen::VectorXd d_beta = beta_proposed - beta;
-		double max_change_full = d_beta.cwiseAbs().maxCoeff();
+		// Size of the step against the scale of each coefficient.
+		double step_crit = 0;
+		for (intptr_t j = 0; j < m; j++)
+		{
+			if (!std::isfinite(ls.sd[j])) continue;   // outside the numerical rank: no step
+			step_crit = std::max(step_crit, std::abs(d_beta[j]) / (std::abs(beta[j] + d_beta[j]) + ls.sd[j]));
+		}
 
 		// ── Step-halving line search ────────────────────────────
 		double alpha = 1.0;
 		int halvings = 0;
 		bool accepted = false;
 		Eigen::VectorXd beta_try;
-		double dev_try = 0;
+		double nll_try = 0;
 		for (; halvings <= MAX_HALVINGS; halvings++)
 		{
 			beta_try = beta + alpha * d_beta;
-			dev_try = deviance_at(beta_try);
+			nll_try = nll_at(beta_try);
 			constexpr double LS_TOL_ABS = 1e-3;
 			constexpr double LS_TOL_REL = 1e-6;
 			double ls_slack = std::max(LS_TOL_ABS,
-			                            LS_TOL_REL * std::abs(dev_curr));
-			if (std::isfinite(dev_try) && (dev_try - dev_curr) < ls_slack)
+			                            LS_TOL_REL * std::abs(nll_curr));
+			if (std::isfinite(nll_try) && (nll_try - nll_curr) < ls_slack)
 			{
 				accepted = true;
 				break;
@@ -503,26 +636,30 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 			alpha *= 0.5;
 		}
 
-		if (diag_irls_on) {
-			std::fprintf(stderr,
-			    "[irls_diag] iter=%d alpha=%.6g halvings=%d "
-			    "dev_curr=%.6f dev_try=%.6f max_change=%.6g accepted=%d\n",
-			    iter, alpha, halvings, dev_curr, dev_try,
-			    max_change_full, (int)accepted);
-		}
-
 		if (!accepted) {
 			// 10 halvings exhausted — solver stuck. β stays at
-			// the last accepted iterate. Same propagation as the
-			// singular-X'WX branch above.
+			// the last accepted iterate.
+			stop_reason = "step halving could not find a step that does not increase the deviance";
 			converged = false;
 			break;
 		}
 
 		beta = beta_try;
-		dev_curr = dev_try;
+		nll_curr = nll_try;
+		const double dev_new = deviance_at(beta);
+		const double dev_crit = std::abs(dev_new - dev_curr) / (std::abs(dev_new) + 0.1);
+		dev_curr = dev_new;
 
-		if (max_change_full < 1e-8) {
+		if (diag_irls_on) {
+			std::fprintf(stderr,
+			    "[irls_diag] iter=%d alpha=%.6g halvings=%d "
+			    "deviance=%.12g dev_crit=%.3g step_crit=%.3g rank=%ld\n",
+			    iter, alpha, halvings, dev_curr, dev_crit, step_crit, (long) ls.rank);
+		}
+
+		const bool at_floor = step_crit < STEP_FLOOR_TOL && step_crit > 0.5 * prev_step_crit;
+		prev_step_crit = halvings == 0 ? step_crit : std::numeric_limits<double>::infinity();
+		if (halvings == 0 && dev_crit < DEV_TOL && (step_crit < STEP_TOL || at_floor)) {
 			converged = true;
 			break;
 		}
@@ -536,44 +673,210 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 	std::copy(beta.data(), beta.data() + m, model.beta.data());
 
 	// ── Variance-covariance matrix ──
-	Matrix<double> cov;
-	if (robust) {
-		cov = glm_robust_covariance(y, X, fam, beta, offset);
+	// (XᵀŴX)⁻¹ at the final estimate, from the QR factor of √Ŵ X with scaled
+	// columns (expected information; equal to the observed information for
+	// these canonical links); with `robust`, the sandwich estimator.
+	Eigen::MatrixXd cov;
+	{
+		Eigen::VectorXd eta = Xm * beta;
+		if (has_off) eta += off_eig;
+		Eigen::VectorXd mu = fam.linkinv(eta);
+		Eigen::VectorXd mu_eta_v = fam.mu_eta(mu);
+		Eigen::VectorXd V = fam.variance(mu);
+		Eigen::VectorXd sw(n);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double w = mu_eta_v[i] * mu_eta_v[i] / V[i];
+			sw[i] = (std::isfinite(w) && w > 0) ? std::sqrt(w) : 0.0;
+		}
+		cov = scaled_least_squares(Xm, &sw, Eigen::VectorXd::Zero(n), true).cov;
+		if (robust)
+		{
+			Eigen::VectorXd e2 = (ym - mu).array().square().matrix();
+			Eigen::MatrixXd meat = Xm.transpose() * e2.asDiagonal() * Xm;
+			cov = (cov * meat * cov).eval();
+		}
 	}
-	else {
-		cov = glm_covariance(X, fam, beta, offset);
-	}
-
 	store_vcov(model, cov);
 
-	// ── Standard errors, Wald statistics, p-values ──
-	model.se = Array<double>(m, 0.0);
-	for (intptr_t i = 0; i < m; i++) {
-		model.se[i] = sqrt(cov(i, i));
-	}
-
-	model.stat = Array<double>(m, 0.0);
-	for (intptr_t i = 0; i < m; i++) {
-		model.stat[i] = model.beta[i] / model.se[i];
-	}
-
-	boost::math::chi_squared dist(1);
-	model.p = Array<double>(m, 0.0);
-	for (intptr_t i = 0; i < m; i++)
-	{
-		auto wald = (model.beta[i] * model.beta[i]) / cov(i, i);
-		model.p[i] = 1 - boost::math::cdf(dist, wald);
-	}
+	// ── Standard errors, Wald statistics (z), p-values ──
+	auto bad = coefficient_tests(model, cov, std::numeric_limits<double>::infinity());
 
 	// ── Fitted values, log-likelihood, information criteria ──
 	model.compute_fitted(fam.linkinv);
 	Eigen::Map<ColVector<double>> mu_eig(model.fitted.data(), n);
 	model.loglik = fam.loglik(ym, mu_eig);
 	model.compute_information_criteria();
+	model.df_residual = n - m;   // audit A2-F9 (was left at 0)
+
+	// A fit that did not converge always says so, and why (audit A2-F7).
+	if (!converged)
+	{
+		std::string why = stop_reason.empty() ? "the iteration limit was reached" : stop_reason;
+		add_fit_warning(model, "the IRLS algorithm did not converge after " + std::to_string(niter)
+		                       + " iterations (" + why + "): the estimates may not be the maximum-likelihood ones");
+	}
+	if (!bad.empty())
+		add_fit_warning(model, "the standard errors of coefficients " + index_list(bad)
+		                       + " could not be computed: the information matrix XᵀWX is numerically singular "
+		                         "(weights that vanish, as with separated data)");
 
 	return model;
 }
 
+
+// =====================================================================
+// Separation, residual and null deviance (audit A2-F7, A2-F9)
+// =====================================================================
+
+std::vector<intptr_t> separated_coefficients(const Array<double> &y, const Array<double> &X,
+                                             const Array<double> &fitted, const String &family,
+                                             intptr_t *n_boundary)
+{
+	using namespace Eigen;
+	std::vector<intptr_t> out;
+	if (n_boundary) *n_boundary = 0;
+	const intptr_t n = X.nrow(), p = X.ncol();
+	if (n == 0 || p == 0 || y.size() != n || fitted.size() != n) return out;
+	const bool binomial = family == "binomial";
+	const bool counts = family == "poisson" || family == "negbin";
+	if (!binomial && !counts) return out;
+
+	double ybar = 0;
+	for (intptr_t i = 0; i < n; i++) ybar += y[i];
+	ybar /= double(n);
+	const double tol = 1e-8;
+	const double count_tol = tol * std::max(1.0, ybar);
+
+	std::vector<intptr_t> keep;
+	intptr_t nb = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const double mu = fitted[i];
+		bool boundary = false;
+		if (binomial)
+			boundary = (y[i] == 1 && 1.0 - mu < tol) || (y[i] == 0 && mu < tol);
+		else
+			boundary = y[i] == 0 && mu < count_tol;
+		if (boundary) nb++;
+		else keep.push_back(i);
+	}
+	if (n_boundary) *n_boundary = nb;
+	if (nb == 0) return out;
+
+	// Design of the rows off the boundary, columns scaled to unit length (zero
+	// columns stay zero); its null space gives the directions along which the
+	// likelihood can still increase.
+	const intptr_t nk = (intptr_t) keep.size();
+	if (nk == 0)
+	{
+		// Complete separation: no row constrains any coefficient.
+		for (intptr_t j = 0; j < p; j++) out.push_back(j);
+		return out;
+	}
+	MatrixXd B(nk, p);
+	for (intptr_t a = 0; a < nk; a++)
+		for (intptr_t j = 0; j < p; j++) B(a, j) = X(keep[(size_t) a], j);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double nj = B.col(j).norm();
+		if (nj > 0 && std::isfinite(nj)) B.col(j) /= nj;
+	}
+	MatrixXd small = B;
+	if (nk > p)
+	{
+		HouseholderQR<MatrixXd> qr(B);
+		small = qr.matrixQR().topRows(p).triangularView<Upper>();
+	}
+	JacobiSVD<MatrixXd> svd(small, ComputeFullV);
+	const VectorXd &sv = svd.singularValues();
+	const double smax = sv.size() > 0 ? sv[0] : 0.0;
+	std::vector<intptr_t> null_cols;
+	for (intptr_t k = 0; k < p; k++)
+		if (k >= sv.size() || !(sv[k] > 1e-7 * smax)) null_cols.push_back(k);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		double proj = 0;
+		for (auto k : null_cols) proj += svd.matrixV()(j, k) * svd.matrixV()(j, k);
+		if (proj > 1e-6) out.push_back(j);
+	}
+	return out;
+}
+
+double residual_deviance(const Array<double> &y, const Array<double> &fitted, const Family &fam)
+{
+	if (fam.name == "beta" || fam.name == "student" || !fam.deviance_residuals || y.size() != fitted.size())
+		return std::numeric_limits<double>::quiet_NaN();
+	Eigen::Map<const ColVector<double>> ym(y.data(), y.size());
+	Eigen::Map<const ColVector<double>> mu(fitted.data(), fitted.size());
+	return fam.deviance_residuals(ym, mu).squaredNorm();
+}
+
+double null_deviance(const Array<double> &y, const Array<double> &offset, const Family &fam, bool intercept)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	if (fam.name == "beta" || fam.name == "student" || !fam.deviance_residuals) return nan;
+	const intptr_t n = y.size();
+	if (n == 0) return nan;
+	const bool has_off = !offset.empty();
+	Eigen::Map<const ColVector<double>> ym(y.data(), n);
+	Eigen::VectorXd o = has_off ? Eigen::VectorXd(Eigen::Map<const ColVector<double>>(offset.data(), n))
+	                            : Eigen::VectorXd::Zero(n);
+	Eigen::VectorXd mu;
+	if (!intercept)
+	{
+		mu = fam.linkinv(o);
+	}
+	else if (!has_off)
+	{
+		mu = Eigen::VectorXd::Constant(n, ym.mean());
+	}
+	else if (fam.name == "gaussian")
+	{
+		mu = o.array() + (ym - o).mean();
+	}
+	else
+	{
+		// Intercept-only model with an offset: Fisher scoring on the intercept a,
+		// η = a + o, with step halving on the log-likelihood.
+		Eigen::VectorXd mu0 = Eigen::VectorXd::Constant(n, ym.mean());
+		if (fam.name == "binomial") mu0 = ((ym.array() + 0.5) / 2.0).matrix();
+		else mu0 = (ym.array() + 0.1).matrix();
+		double a = (fam.link(mu0) - o).mean();
+		auto ll = [&](double aa) {
+			Eigen::VectorXd m = fam.linkinv((o.array() + aa).matrix());
+			double v = fam.loglik(ym, m);
+			return std::isfinite(v) ? v : -std::numeric_limits<double>::infinity();
+		};
+		double ll_curr = ll(a);
+		for (int it = 0; it < 100; it++)
+		{
+			Eigen::VectorXd m = fam.linkinv((o.array() + a).matrix());
+			Eigen::VectorXd me = fam.mu_eta(m), V = fam.variance(m);
+			double score = 0, info = 0;
+			for (intptr_t i = 0; i < n; i++)
+			{
+				if (!(V[i] > 0)) continue;
+				score += (ym[i] - m[i]) * me[i] / V[i];
+				info += me[i] * me[i] / V[i];
+			}
+			if (!(info > 0) || !std::isfinite(score)) break;
+			double step = score / info, t = 1.0, a_new = a, ll_new = ll_curr;
+			for (int h = 0; h < 30; h++, t *= 0.5)
+			{
+				a_new = a + t * step;
+				ll_new = ll(a_new);
+				if (ll_new >= ll_curr - 1e-12 * std::abs(ll_curr)) break;
+			}
+			const bool done = std::abs(a_new - a) < 1e-12 * (1.0 + std::abs(a));
+			a = a_new;
+			ll_curr = ll_new;
+			if (done) break;
+		}
+		mu = fam.linkinv((o.array() + a).matrix());
+	}
+	return fam.deviance_residuals(ym, mu).squaredNorm();
+}
 
 // =====================================================================
 // Convenience wrappers
@@ -786,13 +1089,11 @@ Model negbin(const Array<double> &y, const Array<double> &X, int max_iter, const
 		model.stat = Array<double>(p, 0.0);
 		model.p = Array<double>(p, 0.0);
 
-		boost::math::chi_squared dist(1);
 		for (intptr_t i = 0; i < p; i++)
 		{
 			model.se[i] = std::sqrt(std::max(cov(i, i), 0.0));
 			model.stat[i] = (model.se[i] > 0) ? model.beta[i] / model.se[i] : 0.0;
-			double wald = model.stat[i] * model.stat[i];
-			model.p[i] = 1.0 - boost::math::cdf(dist, wald);
+			model.p[i] = (model.se[i] > 0) ? two_sided_p(model.stat[i], std::numeric_limits<double>::infinity()) : 1.0;
 		}
 	}
 
@@ -1050,13 +1351,11 @@ Model beta_regression(const Array<double> &y, const Array<double> &X, int max_it
 		model.stat = Array<double>(p, 0.0);
 		model.p = Array<double>(p, 0.0);
 
-		boost::math::chi_squared dist(1);
 		for (intptr_t i = 0; i < p; i++)
 		{
 			model.se[i] = std::sqrt(std::max(cov(i, i), 0.0));
 			model.stat[i] = (model.se[i] > 0) ? model.beta[i] / model.se[i] : 0.0;
-			double wald = model.stat[i] * model.stat[i];
-			model.p[i] = 1.0 - boost::math::cdf(dist, wald);
+			model.p[i] = (model.se[i] > 0) ? two_sided_p(model.stat[i], std::numeric_limits<double>::infinity()) : 1.0;
 		}
 	}
 

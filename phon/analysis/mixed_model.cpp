@@ -10484,7 +10484,6 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	model.stat = Array<double>(p, 0.0);
 	model.p = Array<double>(p, 0.0);
 
-	boost::math::normal_distribution<double> normal;
 
 	// Store full variance-covariance matrix of fixed effects
 	{
@@ -10562,7 +10561,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			}
 			else
 			{
-				model.p[i] = 2.0 * (1.0 - boost::math::cdf(normal, std::abs(model.stat[i])));
+				model.p[i] = two_sided_p(model.stat[i], std::numeric_limits<double>::infinity());
 			}
 		}
 		else

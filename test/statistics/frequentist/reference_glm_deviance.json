@@ -1,0 +1,170 @@
+{
+  "gauss": {
+    "family": "gaussian",
+    "formula": "yg ~ x + z",
+    "has_deviance": true,
+    "df": 297,
+    "df_null": 299,
+    "residual_deviance": 1371.89400063361,
+    "null_deviance": 4913.35391846837,
+    "minus2loglik": 1307.41264141228,
+    "r2": 0.72078258081981,
+    "adj_r2": 0.718902328838798
+  },
+  "gauss_offset": {
+    "family": "gaussian",
+    "formula": "yg ~ x + offset(o)",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 299,
+    "residual_deviance": 1998.96877852511,
+    "null_deviance": 4808.97967944437,
+    "minus2loglik": 1420.34439227546,
+    "r2": 0.584325800529049,
+    "adj_r2": 0.582930920665053
+  },
+  "gauss_off_only": {
+    "family": "gaussian",
+    "formula": "yg ~ offset(o)",
+    "has_deviance": true,
+    "df": 299,
+    "df_null": 299,
+    "residual_deviance": 4808.97967944437,
+    "null_deviance": 4808.97967944437,
+    "minus2loglik": 1683.7004422487,
+    "r2": 0,
+    "adj_r2": 0
+  },
+  "gauss_noint": {
+    "family": "gaussian",
+    "formula": "yg ~ 0 + x + z",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 300,
+    "residual_deviance": 28749.6263973504,
+    "null_deviance": 34151.96120375,
+    "minus2loglik": 2220.14239290583,
+    "r2": -4.85132414119121,
+    "adj_r2": -4.87095945710125,
+    "r2_R_uncentred": 0.158185199794805
+  },
+  "gauss_factor": {
+    "family": "gaussian",
+    "formula": "yg ~ a",
+    "has_deviance": true,
+    "df": 297,
+    "df_null": 299,
+    "residual_deviance": 4607.91451400158,
+    "null_deviance": 4913.35391846837,
+    "minus2loglik": 1670.88757269235,
+    "r2": 0.0621651542989203,
+    "adj_r2": 0.0558497681325831
+  },
+  "gauss_factor0": {
+    "family": "gaussian",
+    "formula": "yg ~ 0 + a",
+    "has_deviance": true,
+    "df": 297,
+    "df_null": 300,
+    "residual_deviance": 4607.91451400158,
+    "null_deviance": 34151.96120375,
+    "minus2loglik": 1670.88757269235,
+    "r2": 0.0621651542989203,
+    "adj_r2": 0.0558497681325831,
+    "r2_R_uncentred": 0.865076137604197
+  },
+  "bin": {
+    "family": "binomial",
+    "formula": "yb ~ x * z",
+    "has_deviance": true,
+    "df": 296,
+    "df_null": 299,
+    "residual_deviance": 350.539980135413,
+    "null_deviance": 415.674949711489,
+    "minus2loglik": 350.539980135413
+  },
+  "bin_offset": {
+    "family": "binomial",
+    "formula": "yb ~ x + z + offset(o)",
+    "has_deviance": true,
+    "df": 297,
+    "df_null": 299,
+    "residual_deviance": 330.483766892714,
+    "null_deviance": 394.697538061274,
+    "minus2loglik": 330.483766892714
+  },
+  "bin_noint": {
+    "family": "binomial",
+    "formula": "yb ~ 0 + x + z",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 300,
+    "residual_deviance": 350.597923800334,
+    "null_deviance": 415.888308335967,
+    "minus2loglik": 350.597923800334
+  },
+  "pois_offset": {
+    "family": "poisson",
+    "formula": "yp ~ x + offset(lexpo)",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 299,
+    "residual_deviance": 295.163966802411,
+    "null_deviance": 430.269712246649,
+    "minus2loglik": 1142.69667225302
+  },
+  "pois_noint": {
+    "family": "poisson",
+    "formula": "yp ~ 0 + x + lexpo",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 300,
+    "residual_deviance": 357.113391913205,
+    "null_deviance": 2462.89214208951,
+    "minus2loglik": 1204.64609736381
+  },
+  "pois_factor": {
+    "family": "poisson",
+    "formula": "yp ~ a + x",
+    "has_deviance": true,
+    "df": 296,
+    "df_null": 299,
+    "residual_deviance": 727.060453073413,
+    "null_deviance": 846.216988596094,
+    "minus2loglik": 1574.59315852402
+  },
+  "negbin": {
+    "family": "negbin",
+    "formula": "ynb ~ x + a",
+    "has_deviance": true,
+    "df": 296,
+    "df_null": 299,
+    "residual_deviance": 333.890666767028,
+    "null_deviance": 388.260976590581,
+    "minus2loglik": 1361.22168419997,
+    "theta": 1.58408119022282
+  },
+  "negbin_offset": {
+    "family": "negbin",
+    "formula": "ynbo ~ x + offset(lexpo)",
+    "has_deviance": true,
+    "df": 298,
+    "df_null": 299,
+    "residual_deviance": 320.36349317533,
+    "null_deviance": 368.880942577607,
+    "minus2loglik": 1372.6099616907,
+    "theta": 2.11760271124784
+  },
+  "beta": {
+    "family": "beta",
+    "formula": "ybeta ~ x + z",
+    "df": 297,
+    "has_deviance": false
+  },
+  "student": {
+    "family": "student",
+    "formula": "yt ~ x + z",
+    "df": 297,
+    "has_deviance": false
+  }
+}

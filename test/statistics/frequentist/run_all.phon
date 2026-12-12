@@ -95,6 +95,17 @@ import test_mixed_satterthwaite
 import test_mixed_reml_default
 import test_glmm_vcov
 
+# Regression tests of the audit findings A2-F3, F6, F7, F9, F10, F13, F14
+# and A1-F9 (fixed-effects models: IRLS convergence and solver, the
+# covariance of the Gaussian fit and its cost, separation, residual df,
+# residual and null deviance, R² with an offset, small p-values),
+# against glm, lm and glm.nb. The time of the p = 401 fit is guarded by
+# ctest (stats_lm_timing).
+import test_glm_numerics
+import test_glm_separation
+import test_glm_deviance
+import test_lm_timing
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

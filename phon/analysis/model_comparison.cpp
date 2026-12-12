@@ -450,7 +450,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				if (pair.chisq < 0) pair.chisq = 0; // clamp numerical noise
 
 				boost::math::chi_squared_distribution<double> dist(static_cast<double>(pair.df_diff));
-				pair.p_value = 1.0 - boost::math::cdf(dist, pair.chisq);
+				pair.p_value = boost::math::cdf(boost::math::complement(dist, pair.chisq));   // upper tail: no underflow to 0 (A2-F13)
 			}
 			else
 			{

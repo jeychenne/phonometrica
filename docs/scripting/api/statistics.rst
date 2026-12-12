@@ -66,7 +66,11 @@ number and categorical otherwise; the missing values are an empty cell, ``NA``, 
 ``NaN``, ``undefined`` and ``--undefined--``. A model whose coefficients are not all
 determined by the data (an empty cell of an interaction, a factor nested in another, a
 duplicated predictor...) raises an error that names them. See *How a formula is read* in the
-chapter on statistical analysis for the rules.
+chapter on statistical analysis for the rules. A frequentist model without random effects or
+smooths whose response has no finite maximum-likelihood estimate at all raises an error too: a
+binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0.
+Separated data are fitted, with a ``warning`` that names the coefficients that cannot be
+estimated (see *Models without random effects* in that chapter).
 
 Supported families:
 
@@ -676,15 +680,53 @@ to infinity on counts that are not overdispersed.
 
 .. attribute:: deviance
 
-Residual deviance.
+:math:`-2` times the log-likelihood (``loglik``), for every model; it is what model
+comparison uses. It is *not* R's ``deviance()`` except for a binary (binomial) response,
+whose saturated log-likelihood is 0: for the residual deviance, see ``residual_deviance``.
+
+.. attribute:: residual_deviance
+
+Residual deviance of a frequentist model without random effects or smooths, as R's
+``deviance()``: the residual sum of squares for a Gaussian model, :math:`2\sum[y\log(y/\mu)
+- (y - \mu)]` for a Poisson model, :math:`-2` times the log-likelihood for a binomial
+(binary) model, and for a negative binomial model the deviance at the estimated
+:math:`\theta`, as ``MASS::glm.nb``. NaN for the beta and Student *t* families (they have
+no saturated model in the sense of generalized linear models, and R's ``betareg`` and
+glmmTMB do not report one), for mixed models, GAMs and Bayesian fits.
+
+.. attribute:: null_deviance
+
+Deviance of the null model, as R's ``null.deviance``: the model with the intercept alone
+(and the offset, if there is one: the null model is then fitted by itself) when the formula
+has an intercept, and the model :math:`\eta` = offset (:math:`\eta = 0` without offset)
+when it has none, as in R, even when the formula without intercept is the same model as one
+with an intercept (``y ~ 0 + a``). A negative binomial null model has the :math:`\theta` of
+the fitted model, as ``glm.nb``. NaN where ``residual_deviance`` is. With
+``residual_deviance``, it gives a likelihood-ratio test of the model against the null model
+(:math:`\chi^2` on ``df_null - df`` degrees of freedom, for the binomial and Poisson
+families) or a deviance-based pseudo-R², :math:`1 -` ``residual_deviance`` / ``null_deviance``.
+
+.. attribute:: df_null
+
+Degrees of freedom of the null model, as R's ``df.null``: :math:`n - 1` with an intercept,
+:math:`n` without; 0 where ``null_deviance`` is NaN.
 
 .. attribute:: r2
 
-R² (Gaussian fixed-effects models only).
+R² (Gaussian fixed-effects models only), :math:`1 - \mathrm{RSS}/\mathrm{TSS}`, both sums of
+squares computed on the response minus the offset, if there is one. The total sum of
+squares is always centred, :math:`\sum (y_i - o_i - \overline{y - o})^2`, whether or not the
+formula has an intercept, so that ``y ~ 0 + a`` and ``y ~ a`` (the same model) have the same
+R². R uses the uncentred sum :math:`\sum (y_i - o_i)^2` for a formula without intercept: its
+R² is then larger, and not comparable with that of a model with an intercept. A model without
+intercept and without a factor that can stand for it can have a negative R² (it fits worse
+than a constant).
 
 .. attribute:: adj_r2
 
-Adjusted R² (Gaussian fixed-effects models only).
+Adjusted R² (Gaussian fixed-effects models only),
+:math:`1 - [\mathrm{RSS}/(n - p)] / [\mathrm{TSS}/(n - 1)]`, with :math:`p` the number of
+coefficients and the total sum of squares of ``r2``.
 
 .. attribute:: r2_marginal
 
@@ -700,8 +742,9 @@ Residual standard error (Gaussian only).
 
 .. attribute:: df
 
-Residual degrees of freedom, :math:`n - p` (for GAMs, rounded :math:`n -` EDF). It is the
-reference of the tests of linear models only; see ``coef_df``.
+Residual degrees of freedom, :math:`n - p` for every family, as R's ``df.residual`` (for
+GAMs, rounded :math:`n -` EDF; for mixed models, :math:`n - p` too, as lme4 reports for
+GLMMs). It is the reference of the tests of linear models only; see ``coef_df``.
 
 .. attribute:: coef_df
 
@@ -740,7 +783,11 @@ false and a ``warning`` that says which bound was reached.
 
 .. attribute:: converged
 
-Boolean indicating whether the optimizer converged. For mixed models the same rule is applied
+Boolean indicating whether the optimizer converged. Binomial and Poisson models without random
+effects are fitted by iteratively reweighted least squares (IRLS), which is converged when, after
+a full step, the residual deviance changed by less than :math:`10^{-8}` of its magnitude (R's rule)
+and no coefficient moved by more than :math:`10^{-8}` times the sum of its magnitude and its
+standard error (both independent of the units of the predictors); at most 200 iterations. For mixed models the same rule is applied
 however the optimizer stopped: the fit is converged when restarting the optimizer from the point
 where it stopped no longer improves the log-likelihood by more than :math:`10^{-8}` times its
 magnitude. A fit that did not converge always has a ``warning`` that says why.
@@ -763,6 +810,8 @@ was detected (each one sets it to false and comes with a ``warning``):
   a covariance matrix of the random effects of a grouping factor that is singular);
 - a random slope for a predictor that is constant within every level of its grouping factor;
 - a Student *t* :math:`\nu` on a bound of [2, 1000];
+- separated data in a binomial model, or, in a Poisson or negative binomial model, coefficients
+  that describe only observations whose response is 0 (see ``warning``);
 - for a non-Gaussian mixed model, a Hessian of the log-likelihood in all the parameters that
   is not positive definite at the estimates: the standard errors are then those given the
   variance parameters, which are too small (the ``warning`` says so).
@@ -779,7 +828,10 @@ string if there were none. Several warnings are separated by newlines. They incl
 effect 'x' by 'speaker' is estimated as zero", "the correlation between the random effects
 'Intercept' and 'x' by 'speaker' is estimated as +1"); non-convergence, with its reason; the
 structural and Student *t* conditions listed under ``well_identified``; a request for REML that was
-fitted by ML; and the summary of a multistart fit. As in lme4, a boundary fit is a warning, not a
+fitted by ML; the summary of a multistart fit; separated data ("the data are separated: ...
+the coefficient g[t] cannot be estimated ...", which names every coefficient that cannot be
+estimated and says that the others are valid); standard errors that could not be computed;
+and an essentially perfect fit of a linear model (every residual zero). As in lme4, a boundary fit is a warning, not a
 failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
 fits the data as well. :func:`summarize` prints every warning.
 
@@ -817,7 +869,10 @@ Array of test statistics (z or t values) of the fixed-effect coefficients.
 .. attribute:: p
 
 Array of *p*-values of the fixed-effect coefficients, from the distribution given by
-``coef_df`` (*t* with those degrees of freedom, or the standard normal).
+``coef_df`` (*t* with those degrees of freedom, or the standard normal). They are computed
+from the upper tail of the distribution, so that small values keep their accuracy down to
+about :math:`10^{-300}` (they used to be 0 below about :math:`10^{-16}`): ``log(m.p[k])``
+and multiplicity corrections are meaningful.
 
 .. attribute:: ranef_names
 

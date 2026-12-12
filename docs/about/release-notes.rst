@@ -217,6 +217,44 @@ Release notes
   used to be ignored, giving contrasts against another level than the one asked for.
 - A model with an **offset** and no predictor (``y ~ offset(z)``) keeps its offset in the formula it stores (it used to
   be stored as ``y ~ 1``), and a text column given as offset is refused at once.
+- **Logistic and Poisson regressions** (models without random effects) are fitted in a way that does not depend on
+  the units of the predictors. Each step of the fit is now solved by a QR factorization on columns scaled to unit
+  length instead of the normal equations, and the fit stops on a rule that does not depend on the units either (R's
+  relative change of the deviance, and a change of each coefficient small against its own size and standard error)
+  instead of an absolute change of the coefficients. A model on an uncentred year of birth and its square, which was
+  right but reported as "did not converge after 200 iterations", now converges in 4 or 5 iterations; a model without
+  intercept on a predictor of order 10⁹ (a frequency in mHz, a duration in ns...) is no longer stopped after one
+  iteration far from the maximum (11 standard errors); with correlated predictors the estimates are as accurate as
+  R's up to the point where the predictors are refused as linearly dependent. Results of ordinary models change only
+  in the last digits.
+- **Linear models** take their standard errors from the same factorization as their coefficients, on scaled columns:
+  they used to come from an explicit inverse of XᵀX (errors of 6·10⁻⁴ with strongly correlated predictors, 100 % with
+  two predictors whose units differ by 10²⁴) computed again for every coefficient, so that a model with 400
+  coefficients and 20 000 observations took 113 s; it now takes about a second.
+- **Separated data** are diagnosed: when a predictor separates the two outcomes of a logistic regression (for instance,
+  every response is 1 in one level of a factor), or every count of a level is 0 in a Poisson or negative binomial
+  model, the model comes with a warning that names the coefficients that cannot be estimated (their estimates and
+  standard errors are meaningless) and says that the other coefficients are valid; it is marked as not well
+  identified. Such fits used to come back without any message (the negative binomial one even as converged). A response
+  that is constant (a single outcome, or counts that are all 0) is now an error. A fit that did not converge always
+  says why.
+- **Residual degrees of freedom, deviance**: ``df`` is now :math:`n - p` for logistic and Poisson regressions too (it
+  was 0). New fields ``residual_deviance``, ``null_deviance`` and ``df_null`` give R's ``deviance()``, ``null.deviance``
+  and ``df.null`` for Gaussian, binomial, Poisson and negative binomial models without random effects, and the
+  R-style summary of the last three prints them. The field ``deviance`` keeps its value, −2 × log-likelihood, which
+  the manual wrongly called the residual deviance.
+- **R² with an offset** is computed on the response minus the offset, as in R (it ignored the offset). Without an
+  intercept, R² keeps the centred total sum of squares, so that ``y ~ 0 + vowel`` and ``y ~ vowel`` (the same model)
+  have the same R²; the manual says how this differs from R.
+- **Small p-values** are no longer rounded to 0: they are computed from the upper tail of the distribution, and keep
+  their accuracy down to about 10⁻³⁰⁰ (they were 0 below about 10⁻¹⁶). This matters for ``log(m.p)`` and for
+  corrections for multiple comparisons in scripts; the summary still shows "< 0.001". The same holds for mixed models,
+  marginal means and the likelihood ratio tests of model comparisons. A *p*-value that cannot be computed is NaN, with
+  a warning that says why, never the text of an internal error.
+- The coefficient tables of models without random effects name the reference distribution of their tests: ``t value``
+  and ``Pr(>|t|)`` for Gaussian models, ``z value`` and ``Pr(>|z|)`` for the others. Student *t* models were labelled
+  ``t value`` although their *p*-values come from the normal distribution, and the other families ``Pr(>|t|)``. The
+  intervals of the report of a Student *t* model now use the normal quantile, as its tests do.
 - Fixed: **Visualize data...** opened the new analysis on its Effects tab instead of its exploratory plots.
 - Fixed: analyses of a concordance used its measurements rounded as displayed (to the nearest hertz by default), not
   the values that were measured. Models, predictions, the Explore tab (plots and summaries), effect plots, exports to

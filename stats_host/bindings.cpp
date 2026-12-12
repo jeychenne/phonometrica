@@ -542,6 +542,9 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("bic", [](const Model &m) { return m.bic; });
 	rt.add_field<Model>("loglik", [](const Model &m) { return m.loglik; });
 	rt.add_field<Model>("deviance", [](const Model &m) { return m.deviance; });
+	rt.add_field<Model>("residual_deviance", [](const Model &m) { return m.residual_deviance; });
+	rt.add_field<Model>("null_deviance", [](const Model &m) { return m.null_deviance; });
+	rt.add_field<Model>("df_null", [](const Model &m) { return m.df_null; });
 	rt.add_field<Model>("r2", [](const Model &m) { return m.r2; });
 	rt.add_field<Model>("adj_r2", [](const Model &m) { return m.adj_r2; });
 	rt.add_field<Model>("r2_marginal", [](const Model &m) { return m.r2_marginal; });

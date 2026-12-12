@@ -1,0 +1,108 @@
+{
+  "bin_complete": {
+    "family": "binomial",
+    "formula": "y ~ x",
+    "data": "glm_separation/bin_complete.csv",
+    "separated": ["Intercept", "x"],
+    "all": true,
+    "nowarn": false
+  },
+  "bin_quasi": {
+    "family": "binomial",
+    "formula": "y ~ x",
+    "data": "glm_separation/bin_quasi.csv",
+    "separated": ["x"],
+    "all": false,
+    "nowarn": false,
+    "keep": ["Intercept"],
+    "coef": [-0],
+    "se": [0.816496580927726]
+  },
+  "bin_level": {
+    "family": "binomial",
+    "formula": "y ~ x + g",
+    "data": "glm_separation/bin_level.csv",
+    "separated": ["g[t]"],
+    "all": false,
+    "nowarn": false,
+    "keep": ["Intercept", "x", "g[p]"],
+    "coef": [0.278799594967107, 0.777241440958055, 0.185394557480812],
+    "se": [0.241707728416319, 0.19429023295975, 0.338812870690067]
+  },
+  "bin_cell": {
+    "family": "binomial",
+    "formula": "y ~ x + g * h",
+    "data": "glm_separation/bin_cell.csv",
+    "separated": ["g[t]:h[m]"],
+    "all": false,
+    "nowarn": false,
+    "keep": ["Intercept", "x", "g[p]", "g[t]", "h[m]", "g[p]:h[m]"],
+    "coef": [0.600151695533931, 0.868918278467009, 0.146726079568205, -0.679954073883533, -0.603692609183471, 0.0980739295018731],
+    "se": [0.348184399827825, 0.18015585365686, 0.489506404849467, 0.494656174526428, 0.485528836591627, 0.689502083699372]
+  },
+  "bin_all_one": {
+    "family": "binomial",
+    "formula": "y ~ x",
+    "data": "glm_separation/bin_all_one.csv",
+    "error": "is constant",
+    "all": false,
+    "nowarn": false
+  },
+  "bin_all_zero_int": {
+    "family": "binomial",
+    "formula": "y ~ 1",
+    "data": "glm_separation/bin_all_zero_int.csv",
+    "error": "is constant",
+    "all": false,
+    "nowarn": false
+  },
+  "bin_one_miss": {
+    "family": "binomial",
+    "formula": "y ~ x",
+    "data": "glm_separation/bin_one_miss.csv",
+    "all": false,
+    "nowarn": true,
+    "keep": ["Intercept", "x"],
+    "coef": [0.126764507490219, 7.22201917684963],
+    "se": [0.283488792155726, 1.15436011128009]
+  },
+  "pois_zero_level": {
+    "family": "poisson",
+    "formula": "y ~ x + g",
+    "data": "glm_separation/pois_zero_level.csv",
+    "separated": ["g[t]"],
+    "all": false,
+    "nowarn": false,
+    "keep": ["Intercept", "x", "g[p]"],
+    "coef": [0.464399119197358, 0.376961911226286, -0.0578242652384738],
+    "se": [0.0897193866263053, 0.0575935703309809, 0.127197639359728]
+  },
+  "pois_all_zero": {
+    "family": "poisson",
+    "formula": "y ~ x",
+    "data": "glm_separation/pois_all_zero.csv",
+    "error": "is 0 in every one",
+    "all": false,
+    "nowarn": false
+  },
+  "negbin_zero_level": {
+    "family": "negbin",
+    "formula": "y ~ x + g",
+    "data": "glm_separation/negbin_zero_level.csv",
+    "separated": ["g[t]"],
+    "all": false,
+    "nowarn": false,
+    "keep": ["Intercept", "x", "g[p]"],
+    "coef": [0.897829370263553, 0.396995513422439, -0.017579332799327],
+    "se": [0.114283667937064, 0.0776231427218364, 0.161532654907874],
+    "theta": 1.68419007346902
+  },
+  "negbin_all_zero": {
+    "family": "negbin",
+    "formula": "y ~ x",
+    "data": "glm_separation/negbin_all_zero.csv",
+    "error": "is 0 in every one",
+    "all": false,
+    "nowarn": false
+  }
+}

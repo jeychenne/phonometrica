@@ -670,11 +670,14 @@ right of the tab's bar:
 - **R-style text**: the classic plain-text summary, similar to R's ``summary()``:
 
   - **Coefficient table**: estimated coefficients, standard errors, test statistics, and *p*-values with
-    significance codes. The headings name the reference distribution: ``t value`` and ``Pr(>|t|)`` with a ``df``
-    column for Gaussian mixed models, ``z value`` and ``Pr(>|z|)`` for the other mixed models (see `Tests of the
-    fixed effects`_). For models without random effects, *t*-values for Gaussian models and *z*-values for GLMs.
+    significance codes. The headings name the reference distribution of the tests (see `Tests of the fixed
+    effects`_): ``t value`` and ``Pr(>|t|)`` for Gaussian models (linear models, Gaussian GAMs, and Gaussian mixed
+    models, these with a ``df`` column), ``z value`` and ``Pr(>|z|)`` for every other family, the Student *t*
+    included.
   - **Goodness of fit**: AIC, BIC, and log-likelihood.
-  - **Gaussian models**: residual standard error, R², and adjusted R².
+  - **Gaussian models**: residual standard error, R², and adjusted R² (see `Models without random effects`_).
+  - **Binomial, Poisson and negative binomial models without random effects**: the null deviance and the residual
+    deviance with their degrees of freedom, as R's ``summary.glm``.
   - **Smooth terms** (GAM): a separate table showing effective degrees of freedom (EDF),
     reference degrees of freedom, test statistic (*F* for Gaussian models, χ² for the other
     families), and approximate *p*-value for each smooth, computed as in mgcv's ``summary.gam``
@@ -840,7 +843,7 @@ Each fixed-effect coefficient is tested with a Wald statistic, its estimate divi
 statistic is compared with depends on the model:
 
 - **Linear models** (Gaussian, no random effects): a :math:`t` distribution with :math:`n - p` degrees of freedom,
-  as R's ``lm``.
+  as R's ``lm``. Gaussian GAMs: :math:`n -` EDF degrees of freedom, as mgcv.
 - **Gaussian mixed models**: a :math:`t` distribution with **Satterthwaite's degrees of freedom**, one per
   coefficient, computed as lmerTest does (Kuznetsova, Brockhoff & Christensen 2017). For a linear function
   :math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (a coefficient, a marginal mean, a contrast, a trend),
@@ -869,12 +872,17 @@ statistic is compared with depends on the model:
   uncertainty of the variance parameters along those directions is then ignored, and the degrees of freedom may be
   too large. When the degrees of freedom cannot be computed at all, the *p*-value is not given (NaN), and the
   warning says so.
-- **Every other model** (GLMs, and the binomial, Poisson, negative binomial, beta and Student *t* mixed models): the
-  standard normal distribution (a Wald *z* test), as glmmTMB and ``glmer``. Degrees of freedom for these models
-  are not defined in the same way; with few groups, the *z* test is somewhat anti-conservative.
+- **Every other model** (the binomial, Poisson, negative binomial, beta and Student *t* families, with or without
+  random effects): the standard normal distribution (a Wald *z* test), as R's ``glm``, ``glm.nb``, ``betareg``,
+  glmmTMB and ``glmer``. This holds for the Student *t* family too: its location is estimated with the scale
+  :math:`\sigma` and the degrees of freedom :math:`\nu`, and the statistic is referred to the normal distribution,
+  as in glmmTMB. Degrees of freedom for these models are not defined in the same way; with few observations or few
+  groups, the *z* test is somewhat anti-conservative.
 
 The degrees of freedom of each coefficient are in the model's ``coef_df`` (scripting): the values above, and
-:math:`+\infty` for a *z* test.
+:math:`+\infty` for a *z* test. The *p*-values are computed from the upper tail of the reference distribution, so
+that a very small *p*-value keeps its accuracy down to about :math:`10^{-300}` (the summary shows "< 0.001"; the
+value itself is in the model's ``p``).
 
 **Standard errors of non-Gaussian mixed models.** The covariance of the fixed effects is the
 :math:`\boldsymbol{\beta}` block of the inverse of the Hessian of the Laplace log-likelihood in all the parameters
@@ -889,6 +897,99 @@ conditional covariance, which is smaller), and it is the same whatever the units
 instead, which is too small; the model is then marked as not well identified and its ``warning`` says so. For
 Gaussian mixed models the covariance of the GLS estimate given the variance parameters is the one lme4 and lmerTest
 report.
+
+
+Models without random effects
+-----------------------------
+
+This section describes how models without random effects or smooth terms are fitted and what they report; see
+`Tests of the fixed effects`_ for their tests.
+
+**Fitting.** A Gaussian model is fitted by least squares through a QR factorization of the design matrix whose columns
+are first scaled to unit length, and the covariance of the coefficients, :math:`\hat\sigma^2 (\mathbf{X}^{\top}
+\mathbf{X})^{-1}`, is taken from the same factorization. Binomial (logit link) and Poisson (log link) models are
+fitted by iteratively reweighted least squares (IRLS, Fisher scoring), started as R starts them; each step is a
+weighted least-squares problem solved in the same way, without forming :math:`\mathbf{X}^{\top}\mathbf{W}
+\mathbf{X}`, and a step that would increase the deviance is halved. Scaling the columns makes the results
+independent of the units of the predictors (a duration in seconds or in milliseconds, a year of birth that is not
+centred, two predictors whose scales differ by :math:`10^{24}`), and the QR factorization loses about half as many
+digits as the normal equations when predictors are correlated: estimates and standard errors are as accurate as R's
+up to a condition number of the (scaled) design matrix of about :math:`10^{7}`, beyond which the columns are taken as
+linearly dependent and the model is refused (see *How a formula is read*). IRLS stops when, after a full step, the
+residual deviance has changed by less than :math:`10^{-8}` of its magnitude (R's ``glm`` rule) and no coefficient has
+moved by more than :math:`10^{-8}` times the sum of its magnitude and its standard error (or, once the steps no longer
+shrink because of rounding, :math:`10^{-6}`); both are independent of the units of the predictors. After 200
+iterations the fit is returned as not converged, with a warning that says why. The negative binomial, beta and Student
+*t* families are fitted by maximum likelihood in all their parameters (see the note on the Laplace approximation under
+`Supported model types`_).
+
+**Separation.** When a combination of predictors separates the two outcomes of a binomial response (complete or
+quasi-complete separation: for instance every response is 1 in one level of a factor), the maximum-likelihood estimate
+does not exist: some coefficients keep growing, towards :math:`\pm\infty`, while the likelihood keeps increasing
+towards a finite limit (Albert & Anderson 1984). The same happens in a Poisson or negative binomial model when every
+count is 0 in a level, or in a cell of an interaction, that some coefficient describes on its own. Phonometrica
+detects this after the fit, from the observations whose fitted value equals their response (to within
+:math:`10^{-8}`) and from the design: the model is returned with a warning, "the data are separated", that names every
+coefficient that cannot be estimated (their estimates, of the order of 30 on the scale of the link, their huge
+standard errors and their *p*-values near 1 are meaningless), says that the other coefficients are valid (they are
+those of the fit without the separated observations), and marks the model as not well identified. A response that is
+constant (a binomial response with a single outcome, counts that are all 0) has no estimate at all and stops the fit
+with an error. R fits these models too, with a warning ("fitted probabilities numerically 0 or 1 occurred") for a
+binomial response only, and sometimes without one.
+
+**Degrees of freedom and deviance.** The residual degrees of freedom (``df`` in scripts) are :math:`n - p` for every
+family. The field ``deviance`` is :math:`-2` times the log-likelihood, for every model: it is what model comparison
+uses, and it is R's ``deviance()`` only for a binary response. The residual deviance and the deviance of the null
+model, as R reports them, are in ``residual_deviance`` and ``null_deviance`` (with ``df_null``) for Gaussian (the
+residual sum of squares), binomial, Poisson and negative binomial models (at the estimated :math:`\theta`, as
+``MASS::glm.nb``). The null model has the intercept alone, with the offset if there is one, or, when the formula has no
+intercept, the offset alone (:math:`\eta = 0` without offset), as in R. The beta and Student *t* families have no
+deviance in this sense (no saturated model), and their fields are NaN.
+
+**R².** For a Gaussian model, R² = 1 − RSS/TSS and adjusted R² = 1 − [RSS/(n − p)] / [TSS/(n − 1)], with both sums
+of squares computed on the response minus the offset, if there is one (as R does). The total sum of squares TSS is
+always centred, :math:`\sum (y_i - o_i - \overline{y - o})^2`, also for a formula without intercept, so that
+``y ~ 0 + vowel`` and ``y ~ vowel``, which are the same model, have the same R²; R uses the uncentred sum
+:math:`\sum (y_i - o_i)^2` for a formula without intercept, which gives a larger value that cannot be compared with
+that of a model with an intercept. A model that has neither an intercept nor a factor that can stand for it can
+therefore have a negative R²: it fits worse than a constant.
+
+**Standard errors and reference distributions, family by family.** The standard errors of the coefficients come from
+the inverse of an information matrix; which one is a convention that differs between programs, and matters in small
+samples (the two conventions below cover the true value equally often in simulations, about 92–94 % for a nominal
+95 % at n = 40, as Wald intervals with a normal quantile do).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 58 20
+
+   * - Family (no random effects)
+     - Covariance of the coefficients
+     - Test (reference)
+   * - Gaussian
+     - :math:`\hat\sigma^2(\mathbf{X}^{\top}\mathbf{X})^{-1}`, with :math:`\hat\sigma^2` = RSS/(n − p) (R's ``lm``)
+     - *t* on :math:`n - p` df (``lm``)
+   * - Binomial (logit), Poisson (log)
+     - :math:`(\mathbf{X}^{\top}\hat{\mathbf{W}}\mathbf{X})^{-1}` at the estimate: the expected information, equal to
+       the observed one for these links (R's ``glm``, which uses the weights of its last iteration, agrees to about
+       :math:`10^{-8}`)
+     - *z* (``glm``)
+   * - Negative binomial (NB2, log)
+     - expected information of :math:`\boldsymbol\beta` given :math:`\hat\theta`, with weights
+       :math:`\mu\theta/(\mu + \theta)`: ``MASS::glm.nb``'s; glmmTMB uses the joint observed information, which
+       differs by up to 5 % at n = 40
+     - *z* (``glm.nb``)
+   * - Beta (logit, mean–precision)
+     - joint expected information in :math:`(\boldsymbol\beta, \phi)` (Ferrari & Cribari-Neto 2004): ``betareg``'s;
+       glmmTMB's joint observed information gives values up to 19 % larger at n = 40
+     - *z* (``betareg``)
+   * - Student *t* (identity)
+     - observed information of :math:`\boldsymbol\beta` given :math:`(\hat\sigma, \hat\nu)`; glmmTMB uses the joint
+       observed information
+     - *z* (glmmTMB)
+
+No standard error is reported for :math:`\theta`, :math:`\phi`, :math:`\sigma` or :math:`\nu`, and no overall
+*F* test for Gaussian models. For mixed models, see `Tests of the fixed effects`_.
 
 
 Model comparison
@@ -1006,7 +1107,8 @@ model. A small italic caption under the plot title spells out what that choice i
 
 - **Numeric predictors** are held at their *observed mean* in your data.
 - **Categorical predictors** are held at their *reference level* — the level that the model's
-  intercept is built around (typically the first level alphabetically). This matches what
+  intercept is built around (the first level in the order of the character codes, uppercase before lowercase, unless
+  you chose another one as reference). This matches what
   R's ``ggpredict`` does by default.
 
 These choices are deterministic from the model and the data: if you re-fit on the same data
@@ -2710,6 +2812,8 @@ bounded continuous measures.
 References
 ----------
 
+- Albert, A. & Anderson, J.A. (1984). On the existence of maximum likelihood estimates in
+  logistic regression models. *Biometrika*, 71(1), 1–10.
 - Bates, D., Mächler, M., Bolker, B. & Walker, S. (2015). Fitting linear mixed-effects
   models using lme4. *Journal of Statistical Software*, 67(1), 1–48.
 - Brooks, M.E., Kristensen, K., van Benthem, K.J., Magnusson, A., Berg, C.W., Nielsen, A.,

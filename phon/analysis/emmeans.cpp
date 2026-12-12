@@ -700,7 +700,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 					p_raw = 2.0 * boost::math::cdf(boost::math::complement(tdist, std::abs(stat)));
 				}
 				else {
-					p_raw = 2.0 * (1.0 - boost::math::cdf(ndist, std::abs(stat)));
+					p_raw = two_sided_p(stat, std::numeric_limits<double>::infinity());
 				}
 				result.p_value[idx] = p_raw;
 			}

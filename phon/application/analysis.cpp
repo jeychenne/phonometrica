@@ -614,6 +614,9 @@ void Analysis::write()
 		add_data_node(mn, "AIC", format_scalar(m.aic));
 		add_data_node(mn, "BIC", format_scalar(m.bic));
 		add_data_node(mn, "Deviance", format_scalar(m.deviance));
+		add_data_node(mn, "ResidualDeviance", format_scalar(m.residual_deviance));
+		add_data_node(mn, "NullDeviance", format_scalar(m.null_deviance));
+		add_data_node(mn, "DfNull", String::convert(m.df_null));
 		add_data_node(mn, "LogMarginal", format_scalar(m.log_marginal));
 		add_data_node(mn, "WAIC", format_scalar(m.waic));
 		add_data_node(mn, "PWAIC", format_scalar(m.p_waic));
@@ -955,6 +958,9 @@ void Analysis::load()
 					else if (name == "AIC")      m.aic = parse_double_safe(text);
 					else if (name == "BIC")      m.bic = parse_double_safe(text);
 					else if (name == "Deviance") m.deviance = parse_double_safe(text);
+					else if (name == "ResidualDeviance") m.residual_deviance = parse_double_safe(text);
+					else if (name == "NullDeviance") m.null_deviance = parse_double_safe(text);
+					else if (name == "DfNull")   m.df_null = String(text).to_int();
 					else if (name == "LogMarginal") m.log_marginal = parse_double_safe(text);
 					else if (name == "WAIC")     m.waic = parse_double_safe(text);
 					else if (name == "PWAIC")    m.p_waic = parse_double_safe(text);

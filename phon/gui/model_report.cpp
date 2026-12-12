@@ -500,7 +500,9 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		std::vector<double> est(nf), lo(nf), hi(nf), err(nf);
 		std::vector<bool> sig(nf);
 		double crit = 1.959963985;
-		bool t_dist = !bayes && (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty()));
+		// t for the models whose tests use Student's t (Gaussian), z (and normal
+		// quantiles) for the others, the Student-t family included (audit A2-F13).
+		bool t_dist = m.coef_tests_use_t();
 		if (t_dist && !m.has_random_effects() && m.df_residual > 0)
 		{
 			boost::math::students_t_distribution<double> dist(double(m.df_residual));

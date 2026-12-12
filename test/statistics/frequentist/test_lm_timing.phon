@@ -1,0 +1,49 @@
+# =====================================================================
+# test_lm_timing.phon — a Gaussian linear model with 401 coefficients
+# and 20000 observations (reference_lm_timing.json, from
+# gen_reference_lm_timing.R).
+#
+# Regression test for audit finding A2-F14: the covariance of the
+# Gaussian fit was recomputed once per coefficient (an Eigen expression
+# kept by `auto`), about n·p³ operations: 113 s for this model. It now
+# comes from the QR factor of the scaled design (a few seconds). This
+# file checks the estimates against R's lm(); the time is guarded by
+# ctest (stats_lm_timing runs timing_guard_lm.phon, which imports this
+# file, with a time limit), since phon scripts have no clock.
+# =====================================================================
+
+import stat_assert
+
+var LREF = load_reference(resolve_sibling("reference_lm_timing.json"))
+
+start_section("GAUSSIAN FIT WITH p = 401 (A2-F14)")
+
+try
+    var wide = load(resolve_data_path("lm_timing/wide.csv"))
+    var m = fit(LREF["formula"], wide, LREF["family"])
+    check_int("p401 nobs", m.nobs, LREF["nobs"])
+    check_int("p401 number of coefficients", len(m.coef_names), len(LREF["names"]))
+    var b = get_coef(m)
+    var names = LREF["names"]
+    for k = 1 to len(m.coef_names) do
+        var j = 0
+        for c = 1 to len(names) do
+            if names[c] == m.coef_names[k] then
+                j = c
+            end
+        end
+        if j == 0 then
+            record_fail("p401: coefficient " & m.coef_names[k] & " not in the reference")
+        else
+            check("p401 coef " & m.coef_names[k], b[k], LREF["coef"][j], 1e-9, 0.0)
+            check("p401 se " & m.coef_names[k], m.se[k], LREF["se"][j], 1e-9, 0.0)
+        end
+    end
+    check("p401 rse", m.rse, LREF["sigma"], 1e-10, 0.0)
+    check("p401 r2", m.r2, LREF["r2"], 1e-10, 0.0)
+    check("p401 loglik", m.loglik, LREF["loglik"], 1e-10, 0.0)
+catch e
+    record_fail("p401: fit() threw exception: " & e.message)
+end
+
+end_section()

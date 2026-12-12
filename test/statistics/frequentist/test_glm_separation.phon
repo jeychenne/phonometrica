@@ -1,0 +1,108 @@
+# =====================================================================
+# test_glm_separation.phon — separated data and constant responses in
+# binomial, Poisson and negative binomial models
+# (reference_glm_separation.json, from gen_reference_glm_separation.R).
+#
+# Regression test for audit finding A2-F7. Before the fix, separated
+# fits came back with an empty `warning` (the negative binomial one as
+# converged, with a coefficient of −28.9) and a constant response was
+# fitted with an intercept of ±35. Now:
+#   * the warning says that the data are separated and names every
+#     coefficient that cannot be estimated (all of them under complete
+#     separation);
+#   * the other coefficients equal those of the fit without the
+#     separated rows (R's glm / glm.nb on those rows);
+#   * a constant response is an error;
+#   * a nearly separated data set whose MLE exists has no warning.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_glm_separation.json"))
+
+var tags = ["bin_complete", "bin_quasi", "bin_level", "bin_cell", "bin_all_one", "bin_all_zero_int", "bin_one_miss", "pois_zero_level", "pois_all_zero", "negbin_zero_level", "negbin_all_zero"]
+
+start_section("SEPARATION (A2-F7)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = REF[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, r["family"])
+        if contains(r, "error") then
+            record_fail(tag & ": fitted (" & len(get_coef(m)) & " coefficients, warning '" & m.warning & "'); an error containing '" & r["error"] & "' was expected")
+        else
+            # The warning.
+            if r["nowarn"] then
+                if len(m.warning) == 0 then
+                    record_pass()
+                else
+                    record_fail(tag & ": unexpected warning: " & m.warning)
+                end
+            else
+                if contains(m.warning, "separat") then
+                    record_pass()
+                else
+                    record_fail(tag & ": the warning does not say the data are separated: '" & m.warning & "'")
+                end
+                var sep = coerce_to_list(r["separated"])
+                for k = 1 to len(sep) do
+                    if contains(m.warning, sep[k]) then
+                        record_pass()
+                    else
+                        record_fail(tag & ": the warning does not name " & sep[k] & ": '" & m.warning & "'")
+                    end
+                end
+                if r["all"] then
+                    if contains(m.warning, "none of the coefficients") then
+                        record_pass()
+                    else
+                        record_fail(tag & ": the warning should say that no coefficient can be estimated: '" & m.warning & "'")
+                    end
+                end
+            end
+            # The coefficients that are estimable: those of the fit without the separated rows.
+            if contains(r, "keep") then
+                var keep = coerce_to_list(r["keep"])
+                var rc = coerce_to_list(r["coef"])
+                var rs = coerce_to_list(r["se"])
+                var b = get_coef(m)
+                # IRLS (binomial, Poisson) stops with the separated rows' fitted values
+                # within ~1e-13 of the response: their effect on the others is below
+                # 1e-8 relative. The negative binomial fit (Laplace engine with no random
+                # effect) is converged to its optimiser's tolerance; bin_one_miss is
+                # compared with R's glm, itself converged to only 1e-8 or so there.
+                var tol = 1e-8
+                if r["family"] == "negbin" or tag == "bin_one_miss" then
+                    tol = 1e-6
+                end
+                for k = 1 to len(keep) do
+                    var j = 0
+                    for c = 1 to len(m.coef_names) do
+                        if m.coef_names[c] == keep[k] then
+                            j = c
+                        end
+                    end
+                    if j == 0 then
+                        record_fail(tag & ": coefficient " & keep[k] & " not found in " & to_json(m.coef_names))
+                    else
+                        check(tag & " " & keep[k], b[j], rc[k], tol, 0.0)
+                        check(tag & " se " & keep[k], m.se[j], rs[k], tol, 0.0)
+                    end
+                end
+                if contains(r, "theta") then
+                    check(tag & " theta", m.theta, r["theta"], 1e-4, 0.0)
+                end
+            end
+        end
+    catch e
+        if contains(r, "error") and contains(e.message, r["error"]) then
+            record_pass()
+        else
+            record_fail(tag & ": fit() threw exception: " & e.message)
+        end
+    end
+end
+
+end_section()

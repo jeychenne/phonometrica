@@ -2077,6 +2077,31 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		dm.coef_names = std::move(aug_names);
 	}
 
+	// ── A constant response (audit A2-F7) ───────────────────────────
+	// A binomial response with a single outcome, or counts that are all 0, have
+	// no finite maximum-likelihood estimate whatever the predictors: the
+	// intercept goes to ±∞. Frequentist fixed-effects models stop here with an
+	// error that says so (they used to return an intercept of ±35 and no message).
+	if (!priors && !formula.has_random_effects() && !formula.has_smooth_terms() && dm.y.size() > 0)
+	{
+		const intptr_t ny = dm.y.size();
+		bool constant = true;
+		for (intptr_t i = 1; i < ny && constant; i++) constant = dm.y[i] == dm.y[0];
+		if (family == "binomial" && constant)
+		{
+			String value = dm.response_levels.size() == 2 ? dm.response_levels[dm.y[0] == 1 ? 1 : 0]
+			                                              : String::format("%g", dm.y[0]);
+			throw error("The response '%' is constant (every one of the % observations used is %): a binomial model "
+			            "needs both outcomes; its intercept would be infinite", formula.response, ny, value);
+		}
+		if ((family == "poisson" || family == "negbin") && constant && dm.y[0] == 0)
+		{
+			throw error("The response '%' is 0 in every one of the % observations used: a % model cannot be fitted "
+			            "(its intercept would be minus infinity)", formula.response, ny,
+			            family == "poisson" ? "Poisson" : "negative binomial");
+		}
+	}
+
 	// ── Fit the model ────────────────────────────────────────────────
 
 	Model model;
@@ -2241,6 +2266,63 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			model.fit_warning = std::move(warn);
 		} else {
 			model.fit_warning = std::move(warn);
+		}
+	}
+
+	// ── Residual and null deviance, separation (fixed-effects models) ──
+	//
+	// Audit A2-F9: R's deviance() and null.deviance, for the families that
+	// have them (Gaussian, binomial, Poisson, negative binomial at θ̂); NaN
+	// for beta and Student t. Audit A2-F7: separated data (binomial) and
+	// counts that are all 0 where some coefficients act alone, diagnosed on
+	// the fitted values and the design, whichever engine fitted the model
+	// (IRLS for binomial and Poisson, the Laplace engine with no random
+	// effect for the negative binomial).
+	if (!priors && !model.is_bayesian() && !model.has_random_effects() && model.smooth_terms.empty()
+	    && model.fitted.size() == dm.y.size())
+	{
+		Family fam_d = family == "negbin" ? Family::negbin(model.theta)
+		             : family == "gaussian" ? Family::gaussian() : Family::from_name(family);
+		model.residual_deviance = residual_deviance(dm.y, model.fitted, fam_d);
+		model.null_deviance = null_deviance(dm.y, off, fam_d, formula.intercept);
+		model.df_null = std::isnan(model.null_deviance) ? 0 : model.nobs - (formula.intercept ? 1 : 0);
+
+		intptr_t n_boundary = 0;
+		auto sep = separated_coefficients(dm.y, dm.X, model.fitted, family, &n_boundary);
+		if (!sep.empty())
+		{
+			std::string names;
+			for (size_t k = 0; k < sep.size(); k++)
+			{
+				if (k) names += (k + 1 == sep.size()) ? " and " : ", ";
+				const intptr_t j = sep[k];
+				names += j < dm.coef_names.size() ? std::string(dm.coef_names[j].data()) : "#" + std::to_string(j + 1);
+			}
+			const bool all = (intptr_t) sep.size() == dm.X.ncol();
+			const bool plural = sep.size() > 1;
+			std::string msg;
+			if (family == "binomial")
+				msg = "the data are separated: the fitted probability of " + std::to_string(n_boundary)
+				      + " observations is numerically 0 or 1, equal to their response";
+			else
+				msg = "the response is 0 in every observation of a part of the data that some coefficients describe on "
+				      "their own (the analogue of separation for counts): the fitted count of "
+				      + std::to_string(n_boundary) + " observations is numerically 0";
+			if (all)
+				msg += "; none of the coefficients (" + names + ") can be estimated: the likelihood keeps increasing "
+				       "as they go to infinity, so the estimates, standard errors and tests are meaningless";
+			else if (plural)
+				msg += "; the coefficients " + names + " cannot be estimated: the likelihood keeps increasing as they "
+				       "go to infinity, so their estimates, standard errors and tests are meaningless. The other "
+				       "coefficients are valid: they are those of the fit without these observations";
+			else
+				msg += "; the coefficient " + names + " cannot be estimated: the likelihood keeps increasing as it "
+				       "goes to infinity, so its estimate, standard error and test are meaningless. The other "
+				       "coefficients are valid: they are those of the fit without these observations";
+			msg += ".";
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
+			model.well_identified = false;
 		}
 	}
 
@@ -2866,6 +2948,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 
 	// Post-fit diagnostic: flag suspected prior-scale mismatch for identity-link fits.
 	check_prior_scale_mismatch(model, data, formula, family);
+
 
 	return model;
 }

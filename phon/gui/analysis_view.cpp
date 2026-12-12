@@ -6828,7 +6828,7 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 		tex += QStringLiteral("\\begin{tabular}{lrrrr}\n");
 		tex += QStringLiteral("\\hline\n");
 
-		const char *stat_label = (m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "$t$" : "$z$";
+		const char *stat_label = m.coef_tests_use_t() ? "$t$" : "$z$";   // audit A2-F13
 		tex += QStringLiteral(" & Estimate & Std.~Error & %1 & $p$ \\\\\n")
 			.arg(QString::fromUtf8(stat_label));
 		tex += QStringLiteral("\\hline\n");
@@ -8585,14 +8585,14 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	}
 	else
 	{
-		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's
-		// df, shown in a df column as lmerTest does; the other families against the
-		// standard normal (z). The tables of models without random effects are unchanged.
-		const bool mixed_re = m.has_random_effects();
-		const bool df_col = mixed_re && m.is_gaussian();
-		const char *stat_label = mixed_re ? (m.is_gaussian() ? "t value" : "z value")
-		                                  : ((m.is_gaussian() || (m.is_student() && m.smooth_terms.empty())) ? "t value" : "z value");
-		const char *p_label = (mixed_re && !m.is_gaussian()) ? "Pr(>|z|)" : "Pr(>|t|)";
+		// The headings name the reference distribution of the tests (audit
+		// A3a-F4, A2-F13): t for Gaussian linear models, Gaussian GAMs and
+		// Gaussian mixed models (these with Satterthwaite's df in a df column,
+		// as lmerTest), z for every other family, the Student t included.
+		const bool df_col = m.has_random_effects() && m.is_gaussian();
+		const bool use_t = m.coef_tests_use_t();
+		const char *stat_label = use_t ? "t value" : "z value";
+		const char *p_label = use_t ? "Pr(>|t|)" : "Pr(>|z|)";
 		auto df_text = [&](intptr_t i) -> std::string {
 			const double df = i < m.coef_df.size() ? m.coef_df[i] : std::nan("");
 			if (!std::isfinite(df)) return "NA";
@@ -8615,7 +8615,9 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		{
 			const char *name = (i < m.coef_names.size()) ? m.coef_names[i].data() : "?";
 			char pbuf[16];
-			if (m.p[i] < 0.001)
+			if (std::isnan(m.p[i]))
+				snprintf(pbuf, sizeof(pbuf), "NA");
+			else if (m.p[i] < 0.001)
 				snprintf(pbuf, sizeof(pbuf), "< 0.001");
 			else
 				snprintf(pbuf, sizeof(pbuf), "%.4f", m.p[i]);
@@ -8919,6 +8921,12 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		text += QString::asprintf("Residual standard error: %.4f on %ld degrees of freedom\n",
 		                           m.rse, (long)m.df_residual);
 		text += QString::asprintf("R-squared: %.4f, Adjusted R-squared: %.4f\n", m.r2, m.adj_r2);
+	}
+	else if (!m.is_bayesian() && !m.has_smooth_terms() && std::isfinite(m.residual_deviance))
+	{
+		text += QString::asprintf("Null deviance: %.4f on %ld degrees of freedom\n", m.null_deviance, (long)m.df_null);
+		text += QString::asprintf("Residual deviance: %.4f on %ld degrees of freedom\n",
+		                           m.residual_deviance, (long)m.df_residual);
 	}
 
 	// ── Goodness of fit ────────────────────────────────────────────

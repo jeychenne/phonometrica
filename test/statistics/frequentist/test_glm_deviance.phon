@@ -1,0 +1,65 @@
+# =====================================================================
+# test_glm_deviance.phon — residual df, residual and null deviance,
+# −2 log-likelihood and R² of fixed-effects models
+# (reference_glm_deviance.json, from gen_reference_glm_deviance.R).
+#
+# Regression test for audit findings A2-F9, A1-F9 and A2-F10. Before
+# the fix `df` was 0 for binomial and Poisson fits, the fields
+# residual_deviance, null_deviance and df_null did not exist, and R²
+# ignored the offset. Now:
+#   * df = n − p for every family (R's df.residual);
+#   * deviance = −2 log-likelihood for every family (unchanged, now
+#     documented as such);
+#   * residual_deviance and null_deviance are R's deviance() and
+#     null.deviance (glm; glm.nb at θ̂), the null model keeping the
+#     offset; df_null is R's df.null; both deviances are NaN for beta
+#     and Student t;
+#   * R² and adjusted R² are computed on y − offset; without intercept
+#     the total sum of squares is centred (Phonometrica's convention).
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_glm_deviance.json"))
+var data = load(resolve_data_path("glm_deviance/data.csv"))
+
+var tags = ["gauss", "gauss_offset", "gauss_off_only", "gauss_noint", "gauss_factor", "gauss_factor0", "bin", "bin_offset", "bin_noint", "pois_offset", "pois_noint", "pois_factor", "negbin", "negbin_offset", "beta", "student"]
+
+start_section("DF, DEVIANCES AND R2 (A2-F9, A1-F9, A2-F10)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = REF[tag]
+    try
+        var m = fit(r["formula"], data, r["family"])
+        check_int(tag & " df", m.df, r["df"])
+        check_int(tag & " df = nobs - p", m.df, m.nobs - len(m.coef_names))
+        check(tag & " deviance = -2 loglik", m.deviance, -2 * m.loglik, 1e-12, 0.0)
+        if contains(r, "r2") then
+            check(tag & " r2", m.r2, r["r2"], 1e-10, 1e-12)
+            check(tag & " adj_r2", m.adj_r2, r["adj_r2"], 1e-10, 1e-12)
+        end
+        # Negative binomial: θ̂ is the Laplace engine's, converged to its optimiser's
+        # tolerance (glm.nb's to 1e-12): deviances compared to 1e-5.
+        var tol = 1e-9
+        if r["family"] == "negbin" then
+            tol = 1e-5
+        end
+        if r["has_deviance"] then
+            check(tag & " -2 loglik vs R", m.deviance, r["minus2loglik"], tol, 0.0)
+            check(tag & " residual_deviance", m.residual_deviance, r["residual_deviance"], tol, 0.0)
+            check(tag & " null_deviance", m.null_deviance, r["null_deviance"], tol, 0.0)
+            check_int(tag & " df_null", m.df_null, r["df_null"])
+        else
+            if m.residual_deviance != m.residual_deviance and m.null_deviance != m.null_deviance then
+                record_pass()
+            else
+                record_fail(tag & ": residual_deviance " & m.residual_deviance & ", null_deviance " & m.null_deviance & " (NaN expected: no deviance for this family)")
+            end
+        end
+    catch e
+        record_fail(tag & ": " & e.message)
+    end
+end
+
+end_section()

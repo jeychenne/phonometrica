@@ -801,6 +801,17 @@ add_test(NAME build_test_binaries
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
+# Timing guard of the Gaussian linear model (audit A2-F14): a fit with n = 20000 and p = 401 took 113 s when the
+# covariance was recomputed once per coefficient, and takes about a second now (see
+# test/statistics/frequentist/test_lm_timing.phon, which also checks the estimates against R). Phon scripts have no
+# clock, so the limit is ctest's.
+if(TARGET phon_stats)
+    add_test(NAME stats_lm_timing
+             COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
+                     ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/timing_guard_lm.phon)
+    set_tests_properties(stats_lm_timing PROPERTIES TIMEOUT 20)
+endif()
+
 ####################
 ##  QUERY TEST    ##
 ####################
