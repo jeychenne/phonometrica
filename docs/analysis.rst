@@ -1399,7 +1399,18 @@ between four plot types:
 - **Normal Q-Q**: compares residual quantiles to theoretical normal quantiles. Points close
   to the diagonal indicate normally distributed residuals.
 - **Scaled Residuals vs Fitted**: uses simulation-based scaled residuals (see below), which
-  should be uniformly distributed between 0 and 1 regardless of the model family.
+  should be uniformly distributed between 0 and 1 regardless of the model family. They are
+  plotted against the ranks of the predictions, scaled to (0, 1). For a mixed model, or a
+  model with random-effect smooths ``s(g, bs = "re")``, the predictions are the
+  *fixed-effects predictions*, without the random effects, as in DHARMa: the residuals are
+  computed with the random effects drawn afresh (see below), and against predictions that
+  contain the estimated random effects they would rise from left to right even for a
+  correct model. Three solid lines join the 0.25, 0.5 and 0.75 quantiles of the residuals
+  in bins of equal count along the x-axis (from 3 bins of 10 residuals at *n* = 30 to
+  20 bins from *n* = 1,600 on; no lines below 30 residuals); under a correct model they
+  stay close to the dashed lines at 0.25, 0.5 and 0.75. A curved or tilted median line
+  suggests a wrong mean structure (a missing term or interaction, a wrong link), which the
+  tests below do not detect.
 - **Scaled Residuals Q-Q**: a Q-Q plot of the scaled residuals against the uniform distribution.
 - **Residual ACF** (frequentist GAMs): the autocorrelation function of the residuals in the
   order they were fitted, at lags 0 to 10 log\ :sub:`10`\ (*n*), with the ±1.96/√\ *n* bounds
@@ -1438,13 +1449,16 @@ Phonometrica computes scaled residuals using a procedure inspired by the DHARMa 
 1. For each of 1000 replicates, a new response vector is simulated from the fitted model.
    For mixed-effects models, the simulation is *unconditional* (marginal): fresh random effects
    are drawn from :math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})` for each replicate,
-   rather than conditioning on the estimated BLUPs.
-   This is important because BLUPs are functions of the observed data — they absorb part of the
-   residual noise via shrinkage — so conditioning on them would produce a predictive distribution
-   that is systematically too narrow, resulting in underdispersed PIT residuals and inflated
-   KS statistics (false positives). If the random-effects design information is unavailable
-   (e.g. a model loaded from a file), Phonometrica falls back to conditional simulation using
-   the fitted values directly.
+   rather than conditioning on the estimated BLUPs. A random-effect smooth ``s(g, bs = "re")``
+   is simulated in the same way, its coefficients drawn from the normal distribution with the
+   variance its smoothing parameter implies (the residual variance divided by the smoothing
+   parameter for a Gaussian model, the inverse of the smoothing parameter for the other
+   families), so that ``s(g, bs = "re")`` and ``(1 | g)`` give the same kind of residuals.
+   Each residual thus places the observation in its distribution over all speakers (or
+   other groups), not within its own group, and the residuals of one group share that
+   group's random effect and are correlated; the tests below take this into account.
+   If the random-effects design is missing (a model saved by an earlier version), the
+   residuals are not computed and you are asked to refit the model.
 2. For each observation, the observed value is ranked among its 1000 simulated counterparts.
    An observation that falls in the middle of the simulated range receives a residual near
    0.5; one that falls near the edge receives a residual close to 0 or 1.
@@ -1457,17 +1471,37 @@ When a scaled residual plot is shown, three cards below the plot give the result
 shows the test's statistic, its *p*-value, and a short verdict, marked in green when the test finds nothing wrong
 and in amber when it is significant (*p* < .05). Hover over a card for a reminder of what the test checks.
 
-- **Uniformity** (Kolmogorov–Smirnov test): tests whether the scaled residuals follow a uniform
-  distribution. A significant result (small *p*-value) suggests that the model does not
-  adequately describe the data.
+- **Uniformity** (Kolmogorov–Smirnov distance): the largest distance between the
+  distribution of the scaled residuals and the uniform distribution, evaluated at the
+  points 0, 1/1000, ..., 1 (for a continuous response, whose residuals lie on those points,
+  this is the usual Kolmogorov–Smirnov statistic). A significant result (small *p*-value)
+  suggests that the model does not adequately describe the data.
 - **Dispersion**: compares the observed variance of the residuals to the theoretical
   variance of a uniform distribution (1/12). Values greater than 1 suggest overdispersion
   (more variability than the model predicts), while values less than 1 suggest
   underdispersion.
 - **Outliers**: counts how many residuals fall in the extreme tails (below 1/1001 or
-  above 1000/1001 for 1000 simulations). Under a correct model, the expected number of outliers
-  is approximately :math:`n \cdot 2/1001`, where :math:`n` is the number of observations. A
-  significant excess of outliers may indicate influential observations or model misfit.
+  above 1000/1001 for 1000 simulations). For a continuous response the expected number is
+  :math:`n \cdot 2/1001`, where :math:`n` is the number of observations; for counts it is
+  somewhat higher. The test is two-sided: the verdict says *More than expected* (which may
+  indicate influential observations or model misfit) or *Fewer than expected* (the model
+  predicts a wider spread than the data show).
+
+The *p*-values of the uniformity and outlier tests are *Monte Carlo* *p*-values: each simulated
+response vector is scored exactly as the observed one (its residuals are its ranks among the
+other simulated vectors and the observed one, and its distance and outlier count are computed
+from them), and the *p*-value is the proportion of the 1000 simulated vectors whose statistic
+is at least as extreme as the observed one, counting the observed vector itself
+(:math:`(1 + k)/1001`): a distance at least as large, or a number of outliers at least as rare among the
+simulated data sets as the observed number (the two-sided rule of R's ``binom.test``). The
+tests therefore take into account what Kolmogorov's distribution and the binomial distribution
+would ignore: the correlation of the residuals of one group under unconditional simulation
+(with large groups, those tests reject a correct mixed model in a third to a half of data
+sets), the discreteness of counts, and the grid of the residuals. They do not account for the
+estimation of the parameters from the observed data, which makes the observed residuals fit the
+model better than simulated ones: both tests are *conservative*, often very much so (well under
+5 % of correct models are flagged). A significant result is good evidence of misfit; a
+non-significant one is weak evidence that the model is right.
 
 .. note::
 
@@ -1475,9 +1509,11 @@ and in amber when it is significant (*p* < .05). Hover over a card for a reminde
    replicates, the tests have limited precision and their *p*-values may fluctuate across
    runs. A single borderline-significant result should not be cause for concern. Instead,
    look at the overall picture: do all three tests agree? Does the Q-Q plot show a clear
-   pattern? A well-specified model will typically show non-significant results on all three
-   tests, a dispersion ratio close to 1, and a Q-Q plot with points falling along the
-   diagonal.
+   pattern? Do the quantile lines of the plot against the predictions stay flat? A
+   well-specified model will typically show non-significant results on all three tests, a
+   dispersion ratio close to 1, and a Q-Q plot with points falling along the diagonal; the
+   converse does not hold, since the tests are conservative and do not look at the mean
+   structure.
 
 .. note::
 
@@ -1495,10 +1531,16 @@ and in amber when it is significant (*p* < .05). Hover over a card for a reminde
      (holding BLUPs fixed), pass ``re.form = NULL`` — but note that Phonometrica does *not* use
      conditional simulation by default.
 
-   Because of differences in random number generators and the limited number of simulation
-   replicates, individual test statistics and *p*-values are not expected to match exactly
-   between Phonometrica and R. They should, however, lead to the same qualitative
-   conclusions.
+   The residuals, the Kolmogorov–Smirnov statistic (for a continuous response), the dispersion
+   test and the number of outliers (as ``testOutliers`` with ``type = "binomial"`` counts them)
+   are those DHARMa 0.4 computes, but the *p*-values of the uniformity and outlier tests are not:
+   DHARMa refers the statistic to Kolmogorov's distribution and the count of outliers to a
+   binomial distribution, both of which assume independent residuals, where Phonometrica uses
+   the simulated data sets (see above). For a mixed model with large groups DHARMa's two tests
+   may therefore be significant where Phonometrica's are not. Phonometrica's x-axis of the plot
+   against the predictions is DHARMa's (the fixed-effects predictions, ranked). Because of
+   differences in random number generators and the limited number of simulation replicates,
+   individual statistics are not expected to match exactly between Phonometrica and R.
 
 The **Export** button saves the current diagnostic plot to a file (PNG, PDF, or SVG).
 

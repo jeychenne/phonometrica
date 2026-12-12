@@ -169,6 +169,14 @@ import test_posthoc_smooth
 # stored formula must give back the columns of the fit in their order.
 import test_term_order
 
+# Regression tests of the audit findings A8-F1, F2, F3, F5, F7 and F13
+# (simulation-based scaled residuals: residuals unchanged and equal to
+# DHARMa's rule, statistics against DHARMa 0.4.7 on the engine's own
+# simulations, Monte Carlo tests among the simulated data sets, the x axis
+# of the plot, random-effect smooths simulated as random effects). The
+# calibration of the tests is a ctest (stats_scaled_residuals_calibration).
+import test_scaled_residuals
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

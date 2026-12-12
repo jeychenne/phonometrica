@@ -636,14 +636,18 @@ Diagnostics
 Computes simulation-based residual diagnostics similar to the DHARMa package in R [HAR2022]_ and prints the results.
 (This function was named ``test_residuals`` in the old engine.) Three tests are performed:
 
-* **Uniformity test** (Kolmogorov-Smirnov): tests whether the scaled residuals follow a uniform
+* **Uniformity test** (Kolmogorov-Smirnov distance): tests whether the scaled residuals follow a uniform
   distribution, as expected if the model is correctly specified.
 * **Dispersion test**: checks for over- or under-dispersion by comparing the observed variance
   of the scaled residuals to its expected value.
-* **Outlier test**: counts observations whose response falls entirely outside the simulated range.
+* **Outlier test**: counts observations whose response falls entirely outside the simulated range, and says
+  whether there are more or fewer than expected when the difference is significant.
 
-For **frequentist models**, the simulations are drawn from the fitted model (conditional
-simulation with 1000 replicates).
+For **frequentist models**, the simulations are drawn from the fitted model (1000 replicates, with the random effects
+of mixed models drawn afresh for each). The *p*-values of the uniformity and outlier tests are Monte Carlo *p*-values:
+the observed statistic is compared with the statistics of the simulated data sets, each scored as the observed one
+(see "Scaled residuals" in :ref:`analysis-view`). They take the correlation of the residuals within groups and
+the discreteness of counts into account, and they are conservative.
 
 For **Bayesian models**, the same DHARMa-style diagnostics are used: scaled residuals are
 computed from the marginal predictive distribution at the posterior mean (with random effects

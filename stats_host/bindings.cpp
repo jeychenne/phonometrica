@@ -48,6 +48,7 @@
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/prior.hpp>
+#include <phon/analysis/scaled_residuals.hpp>
 
 #include "printers.hpp"
 
@@ -1285,6 +1286,105 @@ void register_compare_table(Runtime &rt)
 	});
 }
 
+// scaled_residuals(model) -> Table, scaled_residuals(model, options) -> Table: the simulation-based scaled residuals
+// and their tests (phon/analysis/scaled_residuals.hpp), as the Diagnostics tab and dharma() compute them, for the
+// validation suites. Options: "nsim" (number of simulated data sets, default 1000), "seed" (default 42),
+// "simulations" (true: also return the simulated responses as an n x nsim array). Keys of the result:
+//   residuals, fixed_predictions, fitted (the fitted values of the model): arrays of n values;
+//   random_effects_redrawn (true when fixed_predictions leave out random effects redrawn in the simulations);
+//   nsim, seed;
+//   ks_statistic, ks_p, ks_direction (""): the uniformity test (Monte Carlo);
+//   ks_statistic_classical, ks_p_classical: ks.test's statistic and its asymptotic p-value (comparison only);
+//   dispersion_ratio, dispersion_p, dispersion_direction ("over" for a ratio above 1, "under" below, "" at 1);
+//   outliers, outliers_p, outliers_expected, outliers_direction ("more", "fewer" or ""): the outlier test (Monte
+//   Carlo; expected = mean count over the simulated data sets); outliers_p_binomial: binom.test (comparison only);
+//   ks_reference, outlier_reference: the statistics of the nsim simulated data sets;
+//   simulations (with the option): n x nsim array, row i the simulations of observation i.
+void register_scaled_residuals(Runtime &rt)
+{
+	auto key = [](const char *k) { return Variant::make(String(k)); };
+	auto run = [key](Isolate &iso, const stats::Model &model, const stats::ScaledResidualOptions &opt) -> Table {
+		stats::ScaledResidualResult r;
+		try
+		{
+			r = stats::compute_scaled_residuals(model, opt);
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		const intptr_t n = r.residuals.size();
+		Table out;
+		out.set(key("residuals"), Variant::make(to_numarray(r.residuals)));
+		out.set(key("fixed_predictions"), Variant::make(to_numarray(r.fixed_predictions)));
+		out.set(key("fitted"), Variant::make(to_numarray(model.fitted)));
+		out.set(key("random_effects_redrawn"), Variant::make(r.random_effects_redrawn));
+		out.set(key("nsim"), Variant::make(int64_t(r.nsim)));
+		out.set(key("seed"), Variant::make(int64_t(r.seed)));
+		out.set(key("ks_statistic"), Variant::make(r.ks_statistic));
+		out.set(key("ks_p"), Variant::make(r.ks_pvalue));
+		out.set(key("ks_direction"), Variant::make(String()));
+		out.set(key("ks_statistic_classical"), Variant::make(r.ks_statistic_classical));
+		out.set(key("ks_p_classical"), Variant::make(r.ks_pvalue_classical));
+		out.set(key("dispersion_ratio"), Variant::make(r.dispersion_ratio));
+		out.set(key("dispersion_p"), Variant::make(r.dispersion_pvalue));
+		out.set(key("dispersion_direction"),
+		        Variant::make(String(r.dispersion_ratio > 1 ? "over" : r.dispersion_ratio < 1 ? "under" : "")));
+		out.set(key("outliers"), Variant::make(int64_t(r.n_outliers)));
+		out.set(key("outliers_p"), Variant::make(r.outlier_pvalue));
+		out.set(key("outliers_expected"), Variant::make(r.outliers_expected));
+		out.set(key("outliers_direction"),
+		        Variant::make(String(r.outlier_direction > 0 ? "more" : r.outlier_direction < 0 ? "fewer" : "")));
+		out.set(key("outliers_p_binomial"), Variant::make(r.outlier_pvalue_binomial));
+		NumArray ks_ref = NumArray::make_1d((intptr_t) r.ks_reference.size());
+		NumArray out_ref = NumArray::make_1d((intptr_t) r.outlier_reference.size());
+		double *kd = ks_ref.detach(), *od = out_ref.detach();
+		for (size_t s = 0; s < r.ks_reference.size(); s++) { kd[s] = r.ks_reference[s]; od[s] = r.outlier_reference[s]; }
+		out.set(key("ks_reference"), Variant::make(std::move(ks_ref)));
+		out.set(key("outlier_reference"), Variant::make(std::move(out_ref)));
+		if (!r.simulations.empty())
+		{
+			NumArray sims = NumArray::make_2d(n, r.nsim);
+			double *d = sims.detach();
+			// NumArray is column-major: element (i, s) at s * n + i.
+			for (intptr_t i = 0; i < n; i++)
+				for (int s = 0; s < r.nsim; s++)
+					d[(size_t) s * n + i] = r.simulations[(size_t) i * r.nsim + s];
+			out.set(key("simulations"), Variant::make(std::move(sims)));
+		}
+		return out;
+	};
+	rt.add_function("scaled_residuals", [run](Isolate &iso, const stats::Model &model) -> Table {
+		return run(iso, model, stats::ScaledResidualOptions());
+	});
+	rt.add_function("scaled_residuals", [run, key](Isolate &iso, const stats::Model &model, const Table &table) -> Table {
+		stats::ScaledResidualOptions opt;
+		try
+		{
+			if (auto v = table.get(key("nsim")); !v.is_null())
+			{
+				double x = v.to<double>();
+				if (!(x >= 2 && x <= 5000) || x != std::floor(x))
+					throw std::runtime_error("scaled_residuals(): \"nsim\" must be an integer between 2 and 5000");
+				opt.nsim = (int) x;
+			}
+			if (auto v = table.get(key("seed")); !v.is_null())
+			{
+				double x = v.to<double>();
+				if (!(x >= 0 && x <= 4294967295.0) || x != std::floor(x))
+					throw std::runtime_error("scaled_residuals(): \"seed\" must be an integer between 0 and 4294967295");
+				opt.seed = (unsigned int) x;
+			}
+			if (auto v = table.get(key("simulations")); !v.is_null()) opt.keep_simulations = v.to<bool>();
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		return run(iso, model, opt);
+	});
+}
+
 void register_bindings(Runtime &rt)
 {
 	register_classes(rt);
@@ -1297,6 +1397,7 @@ void register_bindings(Runtime &rt)
 	register_emmeans(rt);
 	register_evaluate(rt);
 	register_compare_table(rt);
+	register_scaled_residuals(rt);
 }
 
 } // namespace phonometrica::stats_host

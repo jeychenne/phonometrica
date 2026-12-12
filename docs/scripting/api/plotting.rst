@@ -137,7 +137,7 @@ kind                    plot
 ``"effects"``           effect of a predictor, the others held fixed
 ``"residuals"``         residuals against fitted values
 ``"qq"``                normal Q-Q plot of the residuals
-``"scaled_residuals"``  scaled (simulation-based) residuals against fitted values
+``"scaled_residuals"``  scaled (simulation-based) residuals against the ranks of the predictions
 ``"scaled_qq"``         Q-Q plot of the scaled residuals against the uniform
 ``"acf"``               autocorrelation of the residuals (frequentist GAMs)
 ``"ppc"``               posterior predictive check (Bayesian models)

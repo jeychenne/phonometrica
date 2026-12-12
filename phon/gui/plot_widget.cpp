@@ -184,6 +184,7 @@ void PlotWidget::setData(std::vector<double> x, std::vector<double> y,
 	m_mode = Mode::Scatter;
 	m_x = std::move(x);
 	m_y = std::move(y);
+	m_guide_lines.clear();
 	m_point_labels = std::move(point_labels);
 	m_source_rows = std::move(source_rows);
 	m_x_label = x_label;
@@ -764,6 +765,13 @@ void PlotWidget::drawLoess(QPainter &p, const eda::LoessCurve &curve, QColor col
 	p.drawPolyline(line);
 	p.setPen(QPen(color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 	p.drawPolyline(line);
+}
+
+void PlotWidget::setGuideLines(std::vector<GuideLine> lines)
+{
+	m_guide_lines = std::move(lines);
+	m_cache_valid = false;
+	update();
 }
 
 void PlotWidget::setBoxOverlays(bool points, bool violins)
@@ -1411,6 +1419,7 @@ void PlotWidget::setFacetEffectsShared(std::vector<QString> level_labels,
 void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
+	m_guide_lines.clear();
 	m_s3_groups.clear();
 	m_x.clear();
 	m_loess_single_done = false;
@@ -2129,6 +2138,30 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	// LOESS smoother, over the points.
 	if (m_loess_on)
 		drawLoess(p, loessOf(m_x, m_y, m_loess_single, m_loess_single_done), pal().regline, dataToX, dataToY);
+	// Guide lines: horizontal references (dashed, thin, in the colour of the reference line), then polylines over
+	// the points in the colour of the axes, with a halo, so that they stay visible over dense points.
+	for (const auto &g : m_guide_lines)
+	{
+		if (!g.x.empty() || g.y.size() != 1) continue;
+		double y = dataToY(g.y[0]);
+		p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
+		p.drawLine(QPointF(left, y), QPointF(right, y));
+	}
+	for (const auto &g : m_guide_lines)
+	{
+		if (g.x.size() < 2 || g.x.size() != g.y.size()) continue;
+		QPolygonF line;
+		for (size_t i = 0; i < g.x.size(); i++)
+			line << QPointF(dataToX(g.x[i]), dataToY(g.y[i]));
+		const double w = g.emphasis ? 2.6 : 1.8;
+		QColor halo = pal().background;
+		halo.setAlpha(200);
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(halo, w + 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		p.drawPolyline(line);
+		p.setPen(QPen(pal().axis, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		p.drawPolyline(line);
+	}
 	p.setClipping(false);
 }
 

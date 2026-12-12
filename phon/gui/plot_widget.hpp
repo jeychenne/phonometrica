@@ -386,6 +386,18 @@ public:
 	                    const QString &caption = QString(),
 	                    bool show_colorbar = true);
 
+	/// Lines over a scatter plot, cleared by the next setData() or clear(): the binned quantile lines of the plot
+	/// of the scaled residuals against the predictions. A line with points (x, y in data coordinates) is drawn
+	/// solid over the points, thicker when `emphasis` is set (the median); a line with an empty x and a single y
+	/// is a horizontal reference across the plot, drawn thin and dashed (an expected quantile).
+	struct GuideLine
+	{
+		std::vector<double> x;
+		std::vector<double> y;
+		bool emphasis = false;
+	};
+	void setGuideLines(std::vector<GuideLine> lines);
+
 	/// Set (or clear) an OLS regression line to overlay on scatter plots.
 	/// The line is y = intercept + slope * x, and r2 is displayed as an annotation.
 	void setRegressionLine(double intercept, double slope, double r2);
@@ -764,6 +776,9 @@ private:
 	RefLine m_ref_line = RefLine::None;
 	bool m_reverse_x = false;
 	bool m_reverse_y = false;
+
+	// Guide lines over a scatter plot (setGuideLines)
+	std::vector<GuideLine> m_guide_lines;
 
 	// Regression line overlay (scatter only)
 	bool m_show_regression = false;

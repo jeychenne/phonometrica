@@ -1,0 +1,453 @@
+# =====================================================================
+# test_scaled_residuals.phon — simulation-based scaled residuals and
+# their tests (reference_scaled_residuals.json, from
+# gen_reference_scaled_residuals.R; data in test/data/scaled_residuals).
+#
+# Regression tests for audit findings A8-F1, F2, F3, F5, F7 and F13:
+#   * the residuals of eleven models (six families, mixed models, a GAM,
+#     an offset) are those the engine gave before the tests were changed,
+#     bit for bit, and follow DHARMa's rule on the engine's simulations;
+#   * the K-S statistic, the dispersion test, the outlier count and its
+#     binomial p-value equal DHARMa 0.4.7's on the same simulations;
+#   * the uniformity and outlier p-values are Monte Carlo p-values among
+#     the simulated data sets (recomputed in R from the same simulations
+#     for the continuous responses), the outlier test two-sided as
+#     binom.test, with a direction (F1, F3, F7, F13);
+#   * options: seed, number of simulations, blocks of observations;
+#   * F2: the x axis of the plot is the fixed-effects prediction;
+#   * F5: s(g, bs = "re") is simulated as (1 | g) is.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_scaled_residuals.json"))
+var DATA = resolve_data_path(REF["data_dir"])
+
+function fit_model(r as Object)
+    var d = load(join_path(DATA, r["data"]))
+    if r["method"] == "-" then
+        return fit(r["formula"], d, r["family"])
+    end
+    return fit(r["formula"], d, r["family"], {"fit_method": r["method"]})
+end
+
+function is_tied(r as Object, i as Number)
+    var tied = coerce_to_list(r["tied"])
+    for k = 1 to len(tied) do
+        if tied[k] == i then
+            return true
+        end
+    end
+    return false
+end
+
+# Pearson correlation of two arrays of the same length.
+function correlation(a as Object, b as Object)
+    var n = len(a)
+    var ma = 0
+    var mb = 0
+    for i = 1 to n do
+        ma = ma + a[i]
+        mb = mb + b[i]
+    end
+    ma = ma / n
+    mb = mb / n
+    var sab = 0
+    var saa = 0
+    var sbb = 0
+    for i = 1 to n do
+        sab = sab + (a[i] - ma) * (b[i] - mb)
+        saa = saa + (a[i] - ma) * (a[i] - ma)
+        sbb = sbb + (b[i] - mb) * (b[i] - mb)
+    end
+    return sab / sqrt(saa * sbb)
+end
+
+# Ranks (average rank for ties), as the plot computes its x axis.
+function ranks(v as Object)
+    var n = len(v)
+    var out = zeros(n)
+    for i = 1 to n do
+        var below = 0
+        var equal = 0
+        for j = 1 to n do
+            if v[j] < v[i] then
+                below = below + 1
+            elsif v[j] == v[i] then
+                equal = equal + 1
+            end
+        end
+        out[i] = below + (equal + 1) / 2
+    end
+    return out
+end
+
+start_section("SCALED RESIDUALS: UNCHANGED, DHARMA'S RULE (A8)")
+
+for tag in keys(REF["models"]) do
+    var r = REF["models"][tag]
+    try
+        var m = fit_model(r)
+        var t = scaled_residuals(m)
+        var res = t["residuals"]
+        check_int(tag & " n", len(res), len(r["residuals"]))
+        var bad = 0
+        var rule = 0
+        for i = 1 to len(res) do
+            if res[i] != to_float(r["residuals"][i]) then
+                bad = bad + 1
+            end
+            # DHARMa (getQuantile, method = "PIT"): the proportion below when no simulation equals y_i, otherwise
+            # inside [proportion below, proportion at most y_i] (bounds clamped as the engine clamps).
+            var lo = max(r["lower"][i], 1e-10)
+            var hi = min(r["upper"][i], 1 - 1e-10)
+            if is_tied(r, i) then
+                if res[i] < lo or res[i] > hi then
+                    rule = rule + 1
+                end
+            elsif res[i] != lo and res[i] != min(lo, 1 - 1e-10) then
+                rule = rule + 1
+            end
+        end
+        check_int(tag & ": residuals differing from the stored ones", bad, 0)
+        check_int(tag & ": residuals outside DHARMa's rule", rule, 0)
+    catch e
+        record_fail(tag & ": " & e.message)
+    end
+end
+
+start_section("SCALED RESIDUALS: STATISTICS AGAINST DHARMA 0.4.7 ON THE SAME SIMULATIONS (A8-F3, F7)")
+
+for tag in keys(REF["models"]) do
+    var r = REF["models"][tag]
+    try
+        var m = fit_model(r)
+        var t = scaled_residuals(m)
+        # ks.test's statistic; for residuals on the grid (no ties) it is also the statistic of the test.
+        check(tag & " K-S D (ks.test)", t["ks_statistic_classical"], r["ks_D"], 1e-12, 1e-14)
+        if len(coerce_to_list(r["tied"])) == 0 then
+            check(tag & " K-S D of the test", t["ks_statistic"], r["ks_D"], 1e-12, 1e-14)
+        elsif t["ks_statistic"] > t["ks_statistic_classical"] + 1e-15 or t["ks_statistic"] < t["ks_statistic_classical"] - 1.5 / t["nsim"] - 1 / m.nobs then
+            record_fail(tag & ": K-S distance at the grid points " & t["ks_statistic"] & " not within [D - 1/m - 1/n, D], D = " & t["ks_statistic_classical"])
+        else
+            record_pass()
+        end
+        check(tag & " dispersion ratio", t["dispersion_ratio"], r["dispersion_ratio"], 1e-9, 0)
+        check(tag & " dispersion p", t["dispersion_p"], r["dispersion_p"], 0, 1e-12)
+        check_int(tag & " outliers", t["outliers"], r["outliers"])
+        check(tag & " outliers p (binom.test)", t["outliers_p_binomial"], r["outliers_p_binomial"], 1e-9, 1e-15)
+    catch e
+        record_fail(tag & ": " & e.message)
+    end
+end
+
+start_section("SCALED RESIDUALS: MONTE CARLO TESTS (A8-F1, F3, F7, F13)")
+
+for tag in keys(REF["models"]) do
+    var r = REF["models"][tag]
+    try
+        var m = fit_model(r)
+        var t = scaled_residuals(m)
+        var nsim = t["nsim"]
+        check_int(tag & " nsim", nsim, 1000)
+        check_int(tag & " seed", t["seed"], 42)
+        # The p-values from the reference distributions the function returns.
+        var ks_ref = t["ks_reference"]
+        var out_ref = t["outlier_reference"]
+        check_int(tag & " size of the K-S reference", len(ks_ref), nsim)
+        var ge = 0
+        var o_ge = 0
+        var o_le = 0
+        var o_sum = 0
+        for s = 1 to nsim do
+            if ks_ref[s] >= t["ks_statistic"] then
+                ge = ge + 1
+            end
+            if out_ref[s] >= t["outliers"] then
+                o_ge = o_ge + 1
+            end
+            if out_ref[s] <= t["outliers"] then
+                o_le = o_le + 1
+            end
+            o_sum = o_sum + out_ref[s]
+        end
+        check(tag & " K-S Monte Carlo p", t["ks_p"], (1 + ge) / (nsim + 1), 0, 1e-15)
+        var p_more = (1 + o_ge) / (nsim + 1)
+        var p_fewer = (1 + o_le) / (nsim + 1)
+        # Two-sided as binom.test: the data sets whose count is no more frequent among the nsim + 1 than the observed.
+        # (Keys as strings: the observed count is an integer, the reference an array of floats.)
+        var freq = {}
+        var key0 = "" & round(t["outliers"])
+        freq[key0] = 1
+        for s = 1 to nsim do
+            var c = "" & round(out_ref[s])
+            if contains(freq, c) then
+                freq[c] = freq[c] + 1
+            else
+                freq[c] = 1
+            end
+        end
+        var rare = 0
+        for s = 1 to nsim do
+            if freq["" & round(out_ref[s])] <= freq[key0] then
+                rare = rare + 1
+            end
+        end
+        check(tag & " outliers Monte Carlo p", t["outliers_p"], (1 + rare) / (nsim + 1), 0, 1e-15)
+        check(tag & " outliers expected", t["outliers_expected"], o_sum / nsim, 1e-12, 0)
+        var dir = ""
+        if p_more < p_fewer then
+            dir = "more"
+        elsif p_fewer < p_more then
+            dir = "fewer"
+        end
+        if t["outliers_direction"] == dir then
+            record_pass()
+        else
+            record_fail(tag & ": outlier direction " & t["outliers_direction"] & ", expected " & dir)
+        end
+        # Continuous responses: the same p-values recomputed in R from the same simulations.
+        if contains(r, "mc_ks_p") then
+            check(tag & " K-S Monte Carlo p (R)", t["ks_p"], r["mc_ks_p"], 0, 1e-12)
+            check(tag & " outliers Monte Carlo p (R)", t["outliers_p"], r["mc_outliers_p"], 0, 1e-12)
+            check(tag & " outliers expected (R)", t["outliers_expected"], r["mc_outliers_expected"], 1e-12, 0)
+        end
+    catch e
+        record_fail(tag & ": " & e.message)
+    end
+end
+
+start_section("SCALED RESIDUALS: OPTIONS AND BLOCKS")
+
+try
+    var m = fit_model(REF["models"]["pois_mixed"])
+    var t0 = scaled_residuals(m)
+    var t1 = scaled_residuals(m, {"seed": 42, "nsim": 1000})
+    var t2 = scaled_residuals(m, {"seed": 7})
+    var t3 = scaled_residuals(m, {"nsim": 200})
+    var same = 0
+    var differ2 = 0
+    for i = 1 to m.nobs do
+        if t0["residuals"][i] == t1["residuals"][i] then
+            same = same + 1
+        end
+        if t0["residuals"][i] != t2["residuals"][i] then
+            differ2 = differ2 + 1
+        end
+    end
+    check_int("default options = seed 42 and 1000 simulations", same, m.nobs)
+    if differ2 > m.nobs / 2 then
+        record_pass()
+    else
+        record_fail("another seed changes only " & differ2 & " residuals")
+    end
+    check_int("nsim option", t3["nsim"], 200)
+    check_int("seed option", t2["seed"], 7)
+    check_int("size of the reference with 200 simulations", len(t3["outlier_reference"]), 200)
+catch e
+    record_fail("options: " & e.message)
+end
+
+# 3,000 observations with 5,000 simulations are ranked in blocks of about 800 observations, the simulated responses of
+# the later blocks drawn again from the generator of each simulation; keeping the simulations takes one block.
+try
+    var d = load(join_path(DATA, "uniform_errors.tsv"))
+    var m = fit("y ~ x", d, "gaussian")
+    var a = scaled_residuals(m, {"nsim": 5000})
+    var b = scaled_residuals(m, {"nsim": 5000, "simulations": true})
+    var bad = 0
+    for i = 1 to m.nobs do
+        if a["residuals"][i] != b["residuals"][i] then
+            bad = bad + 1
+        end
+    end
+    check_int("blocks: residuals equal to those of a single block", bad, 0)
+    check("blocks: K-S p", a["ks_p"], b["ks_p"], 0, 0)
+    check("blocks: outliers p", a["outliers_p"], b["outliers_p"], 0, 0)
+    check("blocks: dispersion ratio", a["dispersion_ratio"], b["dispersion_ratio"], 0, 0)
+    check_int("simulations: rows", nrow(b["simulations"]), m.nobs)
+    check_int("simulations: columns", ncol(b["simulations"]), 5000)
+catch e
+    record_fail("blocks: " & e.message)
+end
+
+var bad_options = [{"nsim": 1}, {"nsim": 6000}, {"nsim": 10.5}, {"seed": -1}]
+for opt in bad_options do
+    try
+        var m = fit_model(REF["models"]["lm"])
+        var t = scaled_residuals(m, opt)
+        record_fail("invalid options accepted: " & to_json(opt))
+    catch e
+        record_pass()
+    end
+end
+
+start_section("SCALED RESIDUALS: OUTLIER TEST BY DIRECTION (A8-F3)")
+
+try
+    # Uniform errors fitted as Gaussian: no observation outside its simulations, where a correct model gives about
+    # 6 (2 n / 1001): significantly fewer.
+    var m = fit("y ~ x", load(join_path(DATA, "uniform_errors.tsv")), "gaussian")
+    var t = scaled_residuals(m)
+    check_int("uniform errors: outliers", t["outliers"], 0)
+    if t["outliers_p"] < 0.05 and t["outliers_direction"] == "fewer" then
+        record_pass()
+    else
+        record_fail("uniform errors: p " & t["outliers_p"] & ", direction " & t["outliers_direction"])
+    end
+    # Eight gross errors among 500: significantly more.
+    var m2 = fit("y ~ x", load(join_path(DATA, "gross_errors.tsv")), "gaussian")
+    var t2 = scaled_residuals(m2)
+    if t2["outliers"] >= 8 and t2["outliers_p"] < 0.05 and t2["outliers_direction"] == "more" then
+        record_pass()
+    else
+        record_fail("gross errors: " & t2["outliers"] & " outliers, p " & t2["outliers_p"] & ", direction " & t2["outliers_direction"])
+    end
+catch e
+    record_fail("outlier direction: " & e.message)
+end
+
+start_section("SCALED RESIDUALS: X AXIS OF THE PLOT (A8-F2)")
+
+try
+    # A correct random-intercept model with ICC 0.8 (20 speakers x 30 tokens). The residuals are computed with the
+    # speakers' effects drawn afresh: against the fixed-effects predictions they show no trend; against the fitted
+    # values, which contain the estimated effects, their correlation is about the square root of the ICC.
+    var d = load(join_path(DATA, "lmm_icc80.tsv"))
+    var m = fit("y ~ x + (1 | g)", d, "gaussian", {"fit_method": "REML"})
+    var t = scaled_residuals(m)
+    var b = get_coef(m)
+    var x = get_column(d, "x")
+    var fp = t["fixed_predictions"]
+    var worst = 0
+    for i = 1 to m.nobs do
+        worst = max(worst, abs(fp[i] - (b[1] + b[2] * x[i])))
+    end
+    check("fixed-effects predictions = b0 + b1 x", worst, 0, 0, 1e-9)
+    var r_fixed = correlation(t["residuals"], ranks(fp))
+    var r_fitted = correlation(t["residuals"], ranks(t["fitted"]))
+    if abs(r_fixed) < 0.15 then
+        record_pass()
+    else
+        record_fail("correlation of the residuals with the ranks of the x axis: " & r_fixed & " (correct model: about 0)")
+    end
+    if r_fitted > 0.5 then
+        record_pass()
+    else
+        record_fail("correlation with the ranks of the fitted values: " & r_fitted & " (expected large)")
+    end
+    if t["random_effects_redrawn"] then
+        record_pass()
+    else
+        record_fail("random_effects_redrawn is false for a mixed model")
+    end
+    # Without random effects the x axis keeps the fitted values.
+    var m2 = fit_model(REF["models"]["lm"])
+    var t2 = scaled_residuals(m2)
+    var same = 0
+    for i = 1 to m2.nobs do
+        if t2["fixed_predictions"][i] == t2["fitted"][i] then
+            same = same + 1
+        end
+    end
+    check_int("model without random effects: x axis = fitted values", same, m2.nobs)
+    if not t2["random_effects_redrawn"] then
+        record_pass()
+    else
+        record_fail("random_effects_redrawn is true for a linear model")
+    end
+catch e
+    record_fail("x axis: " & e.message)
+end
+
+start_section("SCALED RESIDUALS: RANDOM-EFFECT SMOOTHS (A8-F5)")
+
+# The same data fitted as (1 | g) and as s(g, bs = "re") (REML): the smooth is now simulated as the random effect.
+# Before, it was simulated around its fitted effects: its residuals differed from those of (1 | g) by up to 0.75, and
+# the speakers' mean residuals hardly varied (SD 0.01 against 0.25).
+# Gaussian: with the same seed both forms draw the same random numbers and the fits agree to the last digits, so the
+# residuals agree to within 0.005. Poisson: the smooth's REML and the mixed model's Laplace likelihood give variances
+# of 0.49 and 0.48 and the Poisson sampler then consumes the random numbers differently, so the residuals are
+# compared on average: over 20 seeds, observation by observation (Monte Carlo SE of a difference about 0.02), and by
+# the spread of the speakers' mean residuals.
+
+function speaker_sd(res as Object, g as Object)
+    var sums = {}
+    var counts = {}
+    for i = 1 to len(res) do
+        var k = g[i]
+        if contains(sums, k) then
+            sums[k] = sums[k] + res[i]
+            counts[k] = counts[k] + 1
+        else
+            sums[k] = res[i]
+            counts[k] = 1
+        end
+    end
+    var means = []
+    for k in keys(sums) do
+        append(means, sums[k] / counts[k])
+    end
+    var mu = 0
+    for v in means do
+        mu = mu + v
+    end
+    mu = mu / len(means)
+    var ss = 0
+    for v in means do
+        ss = ss + (v - mu) * (v - mu)
+    end
+    return sqrt(ss / (len(means) - 1))
+end
+
+function compare_forms(file as String, family as String, nseeds as Number, tol as Number)
+    var d = load(join_path(DATA, file))
+    var g = get_column(d, "g")
+    var m1 = fit("y ~ x + (1 | g)", d, family, {"fit_method": "REML"})
+    var m2 = fit("y ~ x + s(g, bs=\"re\")", d, family, {"fit_method": "REML"})
+    var n = m1.nobs
+    var s1 = zeros(n)
+    var s2 = zeros(n)
+    var t1 = null
+    var t2 = null
+    for k = 1 to nseeds do
+        t1 = scaled_residuals(m1, {"seed": 41 + k})
+        t2 = scaled_residuals(m2, {"seed": 41 + k})
+        for i = 1 to n do
+            s1[i] = s1[i] + t1["residuals"][i]
+            s2[i] = s2[i] + t2["residuals"][i]
+        end
+    end
+    var worst = 0
+    for i = 1 to n do
+        worst = max(worst, abs(s1[i] - s2[i]) / nseeds)
+    end
+    check(file & ": largest difference of the mean residuals of the two forms", worst, 0, 0, tol)
+    var sd1 = speaker_sd(t1["residuals"], g)
+    var sd2 = speaker_sd(t2["residuals"], g)
+    if sd2 > 0.8 * sd1 and sd2 < 1.25 * sd1 then
+        record_pass()
+    else
+        record_fail(file & ": SD of the speakers' mean residuals " & sd2 & " (smooth) against " & sd1 & " ((1 | g))")
+    end
+    check(file & ": dispersion ratio of the smooth form", t2["dispersion_ratio"], t1["dispersion_ratio"], 0, 0.05)
+    var fp_worst = 0
+    for i = 1 to n do
+        fp_worst = max(fp_worst, abs(t1["fixed_predictions"][i] - t2["fixed_predictions"][i]) / max(1, abs(t1["fixed_predictions"][i])))
+    end
+    check(file & ": fixed-effects predictions of the two forms", fp_worst, 0, 0, 0.02)
+    if t2["random_effects_redrawn"] then
+        record_pass()
+    else
+        record_fail(file & ": random_effects_redrawn is false for s(g, bs = \"re\")")
+    end
+end
+
+try
+    compare_forms("lmm_icc80.tsv", "gaussian", 1, 0.005)
+    compare_forms("pois_icc.tsv", "poisson", 20, 0.1)
+catch e
+    record_fail("random-effect smooths: " & e.message)
+end
+
+end_section()

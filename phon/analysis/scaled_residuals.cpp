@@ -34,16 +34,13 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 #include <algorithm>
 #include <stdexcept>
 #include <boost/math/distributions/binomial.hpp>
-#include <boost/math/distributions/normal.hpp>
-#include <boost/math/distributions/poisson.hpp>
-#include <boost/math/distributions/negative_binomial.hpp>
-#include <boost/math/distributions/beta.hpp>
-#include <boost/math/distributions/students_t.hpp>
 #include <Eigen/Dense>
 #include <phon/analysis/scaled_residuals.hpp>
 #include <phon/utils/matrix.hpp>
@@ -52,7 +49,8 @@ namespace phonometrica::stats {
 namespace {
 
 // =====================================================================
-// Kolmogorov-Smirnov test against U(0,1)
+// Kolmogorov-Smirnov test against U(0,1), as R's ks.test with the
+// asymptotic p-value (kept for comparison: ks_*_classical)
 // =====================================================================
 
 static std::pair<double, double> ks_test_uniform(const double *data, intptr_t n)
@@ -103,132 +101,88 @@ static std::pair<double, double> ks_test_uniform(const double *data, intptr_t n)
 //   p = getP(simulated, observed, alternative = "two.sided")
 //
 // The test statistic is the variance of the raw residuals (y - fitted) on
-// the response scale, normalised by the total variance of all simulated
-// responses.  Under a correctly specified model, observed and simulated
-// replicates share the same distribution, so T_obs should lie within the
-// empirical distribution {T_k}.  Over-dispersion → T_obs > most T_k.
+// the response scale. The normaliser expectedVar is common to the observed
+// and the simulated spreads, so it changes neither their order nor the
+// reported ratio: the comparisons below are made on the unnormalised
+// variances (DHARMa returns 1 and 1 when expectedVar is 0, i.e. when every
+// simulated response is the same; so does this function).
 //
 // The p-value is computed on the empirical distribution of T_k using
 // DHARMa's getP() convention for "two.sided":
 //   p = min(2 * min(P(T_k >= T_obs), P(T_k <= T_obs)), 1)
-// where P is estimated by relative frequency across the NSIM replicates.
+// where P is estimated by relative frequency across the m replicates.
 //
-// Parameters:
-//   y_obs:        observed response, length n
-//   fitted:       response-scale conditional predictions (Xβ̂ + Zb̂), length n
-//   sim_y:        simulated responses, layout sim_y[i * nsim + s]
-//   n:            number of observations
-//   nsim:         number of simulations
+// T_sim_unnorm[s] = var(y_sim_s - fitted) (divisor n - 1), computed by the
+// caller simulation by simulation; T_obs_unnorm the same for y.
 //
-// Returns (ratio, p_value) where ratio = var(y_obs - fitted) / mean_k[T_k_unnorm]
-// (with T_k_unnorm = var(y_sim_k - fitted)); the normaliser in the statistic
-// itself cancels, but the reported ratio is expressed relative to the mean
-// simulated spread for interpretability (DHARMa reports ratioObsSim likewise).
+// Returns (ratio, p_value) where ratio = T_obs_unnorm / mean_s[T_sim_unnorm]
+// (DHARMa reports ratioObsSim likewise).
 
-static std::pair<double, double> dharma_dispersion_test(const double *y_obs,
-                                                         const double *fitted,
-                                                         const double *sim_y,
-                                                         intptr_t n, int nsim)
+static std::pair<double, double> dharma_dispersion_test(double T_obs_unnorm, const std::vector<double> &T_sim_unnorm,
+                                                         bool degenerate, intptr_t n)
 {
-	if (n < 2 || nsim < 2) return {1.0, 1.0};
+	int nsim = (int) T_sim_unnorm.size();
+	if (n < 2 || nsim < 2 || degenerate) return {1.0, 1.0};
 
-	// ── expectedVar: variance of all simulated responses (flattened) ──
-	// Matches DHARMa's sd(simulatedResponse)^2 — uses the sample variance
-	// of the n * nsim flattened matrix, divisor (n*nsim - 1).
-	double grand_sum = 0;
-	intptr_t N_total = n * (intptr_t)nsim;
-	for (intptr_t k = 0; k < N_total; k++) grand_sum += sim_y[k];
-	double grand_mean = grand_sum / double(N_total);
-	double grand_ss = 0;
-	for (intptr_t k = 0; k < N_total; k++) {
-		double d = sim_y[k] - grand_mean;
-		grand_ss += d * d;
-	}
-	double expected_var = grand_ss / double(N_total - 1);
-	if (expected_var <= 0) return {1.0, 1.0};  // degenerate (e.g. all zeros)
-
-	// ── spread(y_obs) ────────────────────────────────────────────────
-	double obs_sum = 0;
-	for (intptr_t i = 0; i < n; i++) obs_sum += (y_obs[i] - fitted[i]);
-	double obs_mean = obs_sum / double(n);
-	double obs_ss = 0;
-	for (intptr_t i = 0; i < n; i++) {
-		double d = (y_obs[i] - fitted[i]) - obs_mean;
-		obs_ss += d * d;
-	}
-	double T_obs_unnorm = obs_ss / double(n - 1);
-	double T_obs = T_obs_unnorm / expected_var;
-
-	// ── spread(sim_y[,k]) for each k ─────────────────────────────────
-	std::vector<double> T_sim((size_t)nsim);
 	double mean_T_sim_unnorm = 0;
-	for (int s = 0; s < nsim; s++) {
-		double s_sum = 0;
-		for (intptr_t i = 0; i < n; i++)
-			s_sum += (sim_y[i * nsim + s] - fitted[i]);
-		double s_mean = s_sum / double(n);
-		double s_ss = 0;
-		for (intptr_t i = 0; i < n; i++) {
-			double d = (sim_y[i * nsim + s] - fitted[i]) - s_mean;
-			s_ss += d * d;
-		}
-		double T_s_unnorm = s_ss / double(n - 1);
-		T_sim[s] = T_s_unnorm / expected_var;
-		mean_T_sim_unnorm += T_s_unnorm;
-	}
+	for (int s = 0; s < nsim; s++) mean_T_sim_unnorm += T_sim_unnorm[s];
 	mean_T_sim_unnorm /= double(nsim);
 
 	// ── Two-sided empirical p-value (DHARMa getP convention) ─────────
 	int count_ge = 0, count_le = 0;
 	for (int s = 0; s < nsim; s++) {
-		if (T_sim[s] >= T_obs) count_ge++;
-		if (T_sim[s] <= T_obs) count_le++;
+		if (T_sim_unnorm[s] >= T_obs_unnorm) count_ge++;
+		if (T_sim_unnorm[s] <= T_obs_unnorm) count_le++;
 	}
 	double p_ge = double(count_ge) / double(nsim);
 	double p_le = double(count_le) / double(nsim);
 	double pval = std::min(2.0 * std::min(p_ge, p_le), 1.0);
 
-	// ── Reported ratio: var(y_obs - fitted) / mean_k[var(y_sim_k - fitted)] ──
-	// Matches DHARMa's ratioObsSim = observed / mean(simulated) statistic.
 	double ratio = (mean_T_sim_unnorm > 0) ? (T_obs_unnorm / mean_T_sim_unnorm) : 1.0;
 
 	return {ratio, pval};
 }
 
 // =====================================================================
-// Outlier test
+// Binomial test of the outlier count (kept for comparison only)
 // =====================================================================
 
-// Two-sided exact binomial test.
-// Under H0, each observation has probability p0 = 2/(nsim+1) of being an outlier.
-static double outlier_test(int n_outliers, intptr_t n, int nsim)
+// R's binom.test(k, n, p0, alternative = "two.sided"): the sum of the
+// probabilities of all counts no more probable than k (relative tolerance
+// 1e-7), p0 = 2/(m + 1).
+static double outlier_test_binomial(int k, intptr_t n, int nsim)
 {
 	if (n <= 0 || nsim <= 0) return 1.0;
-
-	double p0 = 2.0 / (nsim + 1);
-	double expected = n * p0;
-
+	const double p0 = 2.0 / (nsim + 1);
 	boost::math::binomial_distribution<double> binom(double(n), p0);
-
-	double pval;
-	if (n_outliers >= expected)
-		pval = (n_outliers > 0) ? boost::math::cdf(boost::math::complement(binom, n_outliers - 1)) : 1.0;   // P(X ≥ k), upper tail
+	const double mean = double(n) * p0;
+	const double d = boost::math::pdf(binom, double(k)) * (1 + 1e-7);
+	if (double(k) == mean) return 1.0;
+	double p;
+	if (double(k) < mean)
+	{
+		// Counts above the mean no more probable than k: the pmf decreases from ceil(mean) on, so they form a tail
+		// [first, n]; find first by bisection.
+		intptr_t lo = (intptr_t) std::ceil(mean), hi = n + 1;
+		while (lo < hi) {
+			intptr_t mid = lo + (hi - lo) / 2;
+			if (boost::math::pdf(binom, double(mid)) <= d) hi = mid; else lo = mid + 1;
+		}
+		double upper = (lo <= n) ? boost::math::cdf(boost::math::complement(binom, double(lo - 1))) : 0.0;
+		p = boost::math::cdf(binom, double(k)) + upper;
+	}
 	else
-		pval = boost::math::cdf(binom, n_outliers);
-
-	return std::min(2.0 * pval, 1.0);
-}
-
-// =====================================================================
-// Diagnostics (KS only — dispersion is computed inside compute_simulation
-// where the full sim_y matrix is in scope)
-// =====================================================================
-
-static void run_diagnostics(ScaledResidualResult &result, intptr_t n)
-{
-	auto [D, ks_p] = ks_test_uniform(result.residuals.data(), n);
-	result.ks_statistic = D;
-	result.ks_pvalue = ks_p;
+	{
+		// Counts below the mean no more probable than k: [0, last], the pmf increasing up to floor(mean).
+		intptr_t lo = -1, hi = (intptr_t) std::floor(mean);
+		while (lo < hi) {
+			intptr_t mid = lo + (hi - lo + 1) / 2;
+			if (boost::math::pdf(binom, double(mid)) <= d) lo = mid; else hi = mid - 1;
+		}
+		double lower = (lo >= 0) ? boost::math::cdf(binom, double(lo)) : 0.0;
+		p = lower + boost::math::cdf(boost::math::complement(binom, double(k - 1)));
+	}
+	return std::min(1.0, p);
 }
 
 
@@ -316,49 +270,147 @@ static double simulate_one(double mu, const String &family,
 
 
 // =====================================================================
+// Scores of one response vector (see the header): the grid histogram of
+// its residuals, from which the K-S distance at the grid points follows,
+// and its outlier count.
+// =====================================================================
+
+// Sorts the m simulated values of one observation with their indices (least significant digit radix sort on the
+// order-preserving 64-bit image of the doubles, skipping the digits all values share). Equal doubles have equal
+// keys (-0 is mapped to +0 first), so runs of equal keys are runs of equal values.
+struct ValueSorter
+{
+	std::vector<std::pair<uint64_t, int>> a, b;
+	std::vector<uint32_t> count;
+
+	explicit ValueSorter(int m) : a((size_t) m), b((size_t) m), count(256) { }
+
+	static uint64_t key(double v)
+	{
+		if (v == 0) v = 0.0;   // -0 == +0
+		uint64_t u;
+		std::memcpy(&u, &v, sizeof u);
+		return (u & 0x8000000000000000ull) ? ~u : (u | 0x8000000000000000ull);
+	}
+
+	const std::vector<std::pair<uint64_t, int>> &sort(const double *c, int m)
+	{
+		for (int s = 0; s < m; s++) a[(size_t) s] = { key(c[s]), s };
+		for (int shift = 0; shift < 64; shift += 8)
+		{
+			std::fill(count.begin(), count.end(), 0);
+			for (int s = 0; s < m; s++) count[(a[(size_t) s].first >> shift) & 0xff]++;
+			if (count[(a[0].first >> shift) & 0xff] == (uint32_t) m) continue;   // all share this digit
+			uint32_t pos = 0;
+			for (auto &c_k : count) { uint32_t t = c_k; c_k = pos; pos += t; }
+			for (int s = 0; s < m; s++) b[count[(a[(size_t) s].first >> shift) & 0xff]++] = a[(size_t) s];
+			a.swap(b);
+		}
+		return a;
+	}
+};
+
+struct GridScorer
+{
+	int nsim = 0;
+	std::vector<double> grid;     // g_k = clamp(k/m, 1e-10, 1 - 1e-10), k = 0..m: where residuals on the grid lie
+	double outlier_lo = 0, outlier_hi = 1;
+
+	explicit GridScorer(int m) : nsim(m), grid((size_t) m + 1)
+	{
+		for (int k = 0; k <= m; k++) grid[(size_t) k] = std::clamp(double(k) / double(m), 1e-10, 1.0 - 1e-10);
+		outlier_lo = 1.0 / (m + 1);
+		outlier_hi = 1.0 - outlier_lo;
+	}
+
+	// Cell of a residual r: k with g_k <= r < g_{k+1} (k = m: r = g_m); on_grid when r == g_k.
+	int cell(double r, bool &on_grid) const
+	{
+		int k = (int) std::floor(r * nsim);
+		k = std::clamp(k, 0, nsim);
+		while (k > 0 && r < grid[(size_t) k]) k--;
+		while (k < nsim && r >= grid[(size_t) k + 1]) k++;
+		on_grid = (r == grid[(size_t) k]);
+		return k;
+	}
+
+	bool is_outlier(double r) const { return r < outlier_lo || r > outlier_hi; }
+
+	// K-S distance at the grid points from the counts of one vector: on[k] residuals equal to g_k, between[k]
+	// strictly between g_k and g_{k+1}; Fn[F] = double(F) / n, F = 0..n. At every grid point g_k, with F- the
+	// residuals below g_k and F+ those at most g_k, the candidates are F+/n - g_k and g_k - F-/n. For residuals that
+	// all lie on the grid this is, operation for operation, the statistic of ks_test_uniform. A grid point with no
+	// residual on it nor in the cells on either side is skipped: there F- = F+ equal F+ at g_{k-1} and F- at
+	// g_{k+1}, so its candidates are below theirs and cannot change the maximum.
+	double distance(const uint32_t *on, const uint32_t *between, const std::vector<double> &Fn) const
+	{
+		double d_plus = 0, d_minus = 0;
+		size_t F = 0;   // residuals below g_k
+		for (int k = 0; k <= nsim; k++)
+		{
+			if (on[k] == 0 && between[k] == 0 && (k == 0 || between[k - 1] == 0)) continue;
+			const double gk = grid[(size_t) k];
+			d_minus = std::max(d_minus, gk - Fn[F]);
+			F += on[k];
+			d_plus = std::max(d_plus, Fn[F] - gk);
+			F += between[k];
+		}
+		return std::max(d_plus, d_minus);
+	}
+};
+
+
+// =====================================================================
+// Random effects redrawn in the simulations
+// =====================================================================
+
+// One grouping factor of a (... | g) term, or one random-effect smooth s(g, bs = "re"), whose coefficients are
+// drawn afresh for every simulation: b_j = L z_j, z_j ~ N(0, I), for every level j.
+struct GroupChol
+{
+	intptr_t nterms = 1;
+	intptr_t nlevels = 0;
+	Eigen::MatrixXd L;                        // nterms × nterms Cholesky factor
+	const intptr_t *indices = nullptr;        // per-obs level index [0, nlevels)
+	const double *Z_design = nullptr;         // n × nterms, row-major
+	intptr_t offset = 0;                      // position of the group's draws in a simulation's vector of draws
+	std::vector<intptr_t> own_indices;        // storage for random-effect smooths
+	std::vector<double> own_Z;
+};
+
+static bool is_re_smooth(const Model::SmoothResult &sm)
+{
+	return sm.basis == "re" || sm.basis_data.type == "re";
+}
+
+static const char *refit_message =
+	"Residual diagnostics are not available for this model. "
+	"The random-effects design info needed for unconditional "
+	"simulation is missing — this typically indicates the "
+	"model was loaded from a save file written before this "
+	"information was serialised. Please refit the model to "
+	"enable residual diagnostics.";
+
+
+// =====================================================================
 // Simulation engine
 // =====================================================================
 
-static constexpr int NSIM = 1000;
-static constexpr unsigned int SEED = 42;
-
-
-static ScaledResidualResult compute_simulation(const Model &m)
+static ScaledResidualResult compute_simulation(const Model &m, const ScaledResidualOptions &opt)
 {
-	intptr_t n = m.nobs;
-
-	// Simulation strategy: UNCONDITIONAL (marginal) simulation for mixed models.
-	//
-	// DHARMa with glmmTMB uses unconditional simulation by default: TMB's
-	// simulate() re-draws random effects from N(0, Σ̂) for each replicate,
-	// rather than conditioning on the estimated BLUPs.  This is critical
-	// because BLUPs are functions of y (they absorb part of the residual
-	// noise), so conditioning on them produces a predictive distribution
-	// that is systematically too narrow relative to the actual marginal
-	// distribution of y.  The result is overdispersed PIT residuals and
-	// inflated KS statistics — false positives in model diagnostics.
-	//
-	// The unconditional path requires the RE design info (Z_design, indices,
-	// cov_chol) that is populated at fit time and serialised to disk.  When
-	// this info is missing — which can happen for models loaded from save
-	// files written before it was serialised — we throw rather than fall
-	// back to the conditional path; see "Determine simulation mode" below.
+	const intptr_t n = m.nobs;
+	const int NSIM = opt.nsim;
 
 	// ── Determine simulation mode ───────────────────────────────────
 	//
-	// Mixed models require unconditional simulation: random effects are
-	// re-drawn from N(0, ΣL') for each replicate, rather than conditioning
-	// on the estimated BLUPs. Conditioning on BLUPs would systematically
-	// underestimate residual variance (BLUPs absorb part of the noise) and
-	// inflate the KS statistic, producing false positives. The unconditional
-	// path requires the RE design info (Z_design, indices, cov_chol) that
-	// is populated at fit time and serialised to disk.
-	//
-	// If a model has random effects but the design info is missing — which
-	// typically indicates the model was loaded from a save file written
-	// before this information was serialised — we refuse to compute
-	// residuals rather than silently produce biased numbers via a
-	// conditional fallback. The user is asked to refit the model.
+	// Random effects are simulated unconditionally: they are re-drawn for
+	// every simulated data set (see the header). For (... | g) terms this
+	// needs the random-effects design (Z_design, indices, cov_chol) that is
+	// populated at fit time and saved with the model; for random-effect
+	// smooths s(g, bs = "re"), the columns of the smooth in X and its
+	// smoothing parameter. If they are missing (a model loaded from a file
+	// written before they were saved), the residuals are refused rather than
+	// computed by another kind of simulation, and the user is asked to refit.
 
 	bool use_unconditional = false;
 	if (m.has_random_effects() && !m.beta.empty() && !m.fitted.empty())
@@ -368,28 +420,26 @@ static ScaledResidualResult compute_simulation(const Model &m)
 			const auto &re = m.random_effects[g];
 			if (re.indices.empty() || re.Z_design.empty() || re.cov_chol.empty()
 			    || re.conditional_modes.empty()) {
-				throw std::runtime_error(
-					"Residual diagnostics are not available for this model. "
-					"The random-effects design info needed for unconditional "
-					"simulation is missing — this typically indicates the "
-					"model was loaded from a save file written before this "
-					"information was serialised. Please refit the model to "
-					"enable residual diagnostics.");
+				throw std::runtime_error(refit_message);
 			}
 		}
 		use_unconditional = true;
 	}
 
-	// ── Precompute fixed-effects linear predictor and Cholesky factors ──
-	std::vector<double> eta_fixed;   // Xβ̂ on the link scale (no BLUPs)
+	std::vector<intptr_t> re_smooths;
+	for (intptr_t t = 0; t < m.smooth_terms.size(); t++)
+		if (is_re_smooth(m.smooth_terms[t])) re_smooths.push_back(t);
+	const bool redraw_smooths = !re_smooths.empty() && !m.beta.empty();
+	if (redraw_smooths)
+	{
+		if (m.X.empty() || m.X.ndim() != 2 || m.X.nrow() != n || m.X.ncol() != m.beta.size()
+		    || m.smooth_log_lambda.size() != m.smooth_lambda_count())
+			throw std::runtime_error(refit_message);
+	}
+	const bool unconditional = use_unconditional || redraw_smooths;
 
-	struct GroupChol {
-		intptr_t nterms;
-		intptr_t nlevels;
-		Eigen::MatrixXd L;                        // nterms × nterms Cholesky factor
-		const std::vector<intptr_t> *indices;      // per-obs level index [0, nlevels)
-		const std::vector<double> *Z_design;       // n × nterms, row-major
-	};
+	// ── Fixed-effects linear predictor and Cholesky factors ─────────
+	std::vector<double> eta_fixed;   // Xβ̂ + offset on the link scale (no random effects)
 	std::vector<GroupChol> group_chols;
 
 	if (use_unconditional)
@@ -421,9 +471,6 @@ static ScaledResidualResult compute_simulation(const Model &m)
 			// saved fitted values minus the BLUP contribution:
 			//   η_full     = link(fitted)            (fitted = linkinv(Xβ + offset + Zu_BLUP))
 			//   η_fixed    = η_full − Z·u_BLUP      (= Xβ + offset; offset already in fitted)
-			// This produces numerically the same η_fixed as the standard path
-			// for any cleanly fitted model, and is the default path for models
-			// loaded from disk.
 			for (intptr_t i = 0; i < n; i++)
 			{
 				double eta_full_i = link_fn(m.fitted[i], m.family);
@@ -458,152 +505,72 @@ static ScaledResidualResult compute_simulation(const Model &m)
 					idx++;
 				}
 			}
-			gc.indices = &re.indices;
-			gc.Z_design = &re.Z_design;
+			gc.indices = re.indices.data();
+			gc.Z_design = re.Z_design.data();
 			group_chols.push_back(std::move(gc));
 		}
 	}
-
-	// ── Dispersion parameters ───────────────────────────────────────
-	double disp0 = 0, disp1 = 0;
-	if (m.family == "gaussian")       disp0 = std::max(m.rse, 1e-10);
-	else if (m.family == "negbin")    disp0 = std::max(m.theta, 1e-10);
-	else if (m.family == "beta")      disp0 = std::max(m.phi, 1e-10);
-	else if (m.family == "student") {
-		disp0 = std::max(m.sigma, 1e-10);
-		disp1 = std::max(m.nu, 1.01);
-	}
-
-	// ── Simulation loop ─────────────────────────────────────────────
-	std::vector<double> sim_y(n * NSIM);
-	std::mt19937 rng(SEED);
-	std::normal_distribution<double> std_normal(0.0, 1.0);
-
-	for (int s = 0; s < NSIM; s++)
+	else if (redraw_smooths)
 	{
-		// For unconditional simulation: draw fresh random effects for each group.
-		// b_g ~ N(0, L_g L_g') for each level j of each group g.
-		std::vector<std::vector<double>> group_b;
-		if (use_unconditional)
+		// Random-effect smooths: η_fixed = Xβ̂ + offset without the columns of
+		// the s(g, bs = "re") terms. Each such term has an identity penalty
+		// with smoothing parameter λ (S_scale = 1), so its coefficients have
+		// the prior N(0, scale/λ) that the fitter's Bayesian covariance
+		// implies (Vp = scale (X'WX + S_λ)⁻¹: scale = σ̂² for Gaussian fits,
+		// 1 for the others, whose dispersion parameters are in the
+		// likelihood): the variance of the random effect, as mgcv's
+		// gam.vcomp gives it. Its basis is an indicator (or a numeric
+		// by-variable) of the level: one non-zero column per row.
+		eta_fixed.resize(n);
+		const intptr_t p = m.beta.size();
+		std::vector<char> drop((size_t) p, 0);
+		for (intptr_t t : re_smooths)
 		{
-			group_b.resize(group_chols.size());
-			for (size_t g = 0; g < group_chols.size(); g++)
-			{
-				auto &gc = group_chols[g];
-				group_b[g].resize(gc.nlevels * gc.nterms);
-				for (intptr_t j = 0; j < gc.nlevels; j++)
-				{
-					// Draw z ~ N(0, I), then b_j = L * z.
-					if (gc.nterms == 1)
-					{
-						// Scalar RE: avoid Eigen overhead.
-						group_b[g][j] = gc.L(0, 0) * std_normal(rng);
-					}
-					else
-					{
-						Eigen::VectorXd z(gc.nterms);
-						for (intptr_t t = 0; t < gc.nterms; t++)
-							z[t] = std_normal(rng);
-						Eigen::VectorXd b_j = gc.L * z;
-						for (intptr_t t = 0; t < gc.nterms; t++)
-							group_b[g][j * gc.nterms + t] = b_j[t];
-					}
-				}
-			}
+			const auto &sm = m.smooth_terms[t];
+			for (intptr_t c = sm.col_start; c < sm.col_start + sm.col_count; c++) drop[(size_t) c] = 1;
 		}
-
+		const double *X = m.X.data();   // column-major n × p
 		for (intptr_t i = 0; i < n; i++)
 		{
-			double mu_i;
-			if (use_unconditional)
-			{
-				// η_i = Xβ̂_i + Σ_g z_{g,i}' b_{g,level(i)}
-				double eta_i = eta_fixed[i];
-				for (size_t g = 0; g < group_chols.size(); g++)
-				{
-					auto &gc = group_chols[g];
-					intptr_t j = (*gc.indices)[i];
-					if (gc.nterms == 1)
-					{
-						double z_val = (*gc.Z_design)[i];
-						eta_i += z_val * group_b[g][j];
-					}
-					else
-					{
-						for (intptr_t t = 0; t < gc.nterms; t++)
-						{
-							double z_val = (*gc.Z_design)[i * gc.nterms + t];
-							eta_i += z_val * group_b[g][j * gc.nterms + t];
-						}
-					}
-				}
-				mu_i = linkinv_fn(eta_i, m.family);
-			}
-			else
-			{
-				// Conditional fallback: use fitted values (Xβ̂ + Zb̂) directly.
-				mu_i = m.fitted[i];
-			}
-
-			sim_y[i * NSIM + s] = simulate_one(mu_i, m.family, disp0, disp1, rng);
+			double e = 0;
+			for (intptr_t c = 0; c < p; c++)
+				if (!drop[(size_t) c]) e += X[c * n + i] * m.beta[c];
+			if (!m.offset.empty()) e += m.offset[i];
+			eta_fixed[i] = e;
 		}
-	}
-
-	// ── Rank observed y among simulated values (PIT) ────────────────
-	ScaledResidualResult result;
-	result.residuals.resize(n);
-
-	// DHARMa outlier thresholds: residuals in the extreme tails of U(0,1).
-	// Under H0, P(U < lo) + P(U > hi) = 2/(nsim+1) per observation.
-	const double outlier_lo = 1.0 / (NSIM + 1);
-	const double outlier_hi = 1.0 - outlier_lo;
-	int n_outliers = 0;
-
-	std::uniform_real_distribution<double> unif01(0.0, 1.0);
-
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double y_obs = m.y[i];
-		int count_below = 0;
-		int count_equal = 0;
-
-		for (int s = 0; s < NSIM; s++)
+		const double scale = (m.family == "gaussian") ? m.rse * m.rse : 1.0;
+		for (intptr_t t : re_smooths)
 		{
-			double y_s = sim_y[i * NSIM + s];
-			if (y_s < y_obs)
-				count_below++;
-			else if (y_s == y_obs)
-				count_equal++;
+			const auto &sm = m.smooth_terms[t];
+			const double log10_lambda = m.smooth_log_lambda[m.smooth_lambda_offset(t)];
+			const double variance = scale / std::pow(10.0, log10_lambda);
+			GroupChol gc;
+			gc.nterms = 1;
+			gc.nlevels = sm.col_count;
+			gc.L = Eigen::MatrixXd::Constant(1, 1, std::sqrt(std::max(variance, 0.0)));
+			gc.own_indices.assign((size_t) n, 0);
+			gc.own_Z.assign((size_t) n, 0.0);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				for (intptr_t j = 0; j < sm.col_count; j++)
+				{
+					double v = X[(sm.col_start + j) * n + i];
+					if (v != 0) { gc.own_indices[(size_t) i] = j; gc.own_Z[(size_t) i] = v; break; }
+				}
+			}
+			group_chols.push_back(std::move(gc));
 		}
-
-		// DHARMa getQuantile (method = "PIT") convention: randomize only
-		// when ties exist for this observation (count_equal > 0).
-		// lower        = count_below / NSIM
-		// lowerOrEqual = (count_below + count_equal) / NSIM
-		// if ties: scaled residual ~ U(lower, lowerOrEqual); else = lower.
-		// This is tie-driven rather than family-driven, which matches DHARMa
-		// and correctly handles Gaussian fits to low-precision (rounded) data.
-		double pit;
-		if (count_equal > 0) {
-			double jitter = unif01(rng);
-			pit = (double(count_below) + jitter * double(count_equal)) / double(NSIM);
-		} else {
-			pit = double(count_below) / double(NSIM);
+		for (auto &gc : group_chols)
+		{
+			gc.indices = gc.own_indices.data();
+			gc.Z_design = gc.own_Z.data();
 		}
-		pit = std::clamp(pit, 1e-10, 1.0 - 1e-10);
-		result.residuals[i] = pit;
-
-		// Outlier: scaled residual in the extreme tails.
-		if (pit < outlier_lo || pit > outlier_hi)
-			n_outliers++;
 	}
 
-	result.n_outliers = n_outliers;
-	result.outlier_pvalue = outlier_test(n_outliers, n, NSIM);
+	intptr_t n_draws = 0;   // random-effect coefficients drawn per simulation
+	for (auto &gc : group_chols) { gc.offset = n_draws; n_draws += gc.nlevels * gc.nterms; }
 
-	run_diagnostics(result, n);
-
-	// ── Dispersion test (DHARMa simulation-based) ───────────────────
+	// ── Reference of the dispersion test, fixed-effects predictions ──
 	//
 	// DHARMa's spread statistic, var(y - fitted) / expectedVar, uses the
 	// MARGINAL fit as the reference (predict(re.form = ~0) in DHARMa's
@@ -615,28 +582,24 @@ static ScaledResidualResult compute_simulation(const Model &m)
 	// does not subtract any quantity that was fitted to y:
 	//
 	//   var(y_obs - Xβ̂)     ≈ var(Zu_true) + σ²   (no dof bias)
-	//   var(sim_k  - Xβ̂)    ≈ var(Zu) + σ²       (under either conditional
-	//                                              or unconditional simulation,
-	//                                              because var(Zb̂) ≈ var(Zu))
+	//   var(sim_k  - Xβ̂)    ≈ var(Zu) + σ²       (unconditional simulation)
 	//
-	// Both match ≈ 1 under a correctly specified model.  A further benefit:
-	// this works directly with the existing unconditional sim_y — no separate
-	// conditional simulation pass is required.
+	// Both match ≈ 1 under a correctly specified model. The same holds for
+	// random-effect smooths, which are simulated unconditionally too: their
+	// reference leaves them out.
 	//
 	// Implementation note: for non-identity links, linkinv(Xβ̂) is not the true
 	// marginal mean (Jensen's inequality); DHARMa uses the same approximation,
 	// so we match their convention for consistency.
+	//
+	// The same values (response scale) are the fixed-effects predictions,
+	// whose ranks are the x axis of the plot against the predictions (as
+	// DHARMa's, predict(type = "response", re.form = ~0)). For models without
+	// random effects that axis keeps the fitted values.
 
-	std::vector<double> y_obs_vec(n), fitted_marginal(n);
-	for (intptr_t i = 0; i < n; i++) y_obs_vec[i] = m.y[i];
-
-	if (use_unconditional)
+	std::vector<double> fitted_marginal(n);
+	if (unconditional)
 	{
-		// Mixed model: eta_fixed has already been computed by the simulation
-		// precompute step — either as X·β + offset (freshly-fit, X populated)
-		// or as link(fitted) − Z·u_BLUP (reloaded, X not serialised). Both
-		// give the marginal linear predictor, so linkinv is the right
-		// reference for the dispersion test in either case.
 		for (intptr_t i = 0; i < n; i++)
 			fitted_marginal[i] = linkinv_fn(eta_fixed[i], m.family);
 	}
@@ -657,14 +620,305 @@ static ScaledResidualResult compute_simulation(const Model &m)
 	else
 	{
 		// Fixed-effects model loaded from disk: m.fitted = linkinv(X·β + offset)
-		// already, so it IS the marginal fit (no BLUPs to subtract because
-		// there are no random effects).
+		// already.
 		for (intptr_t i = 0; i < n; i++)
 			fitted_marginal[i] = m.fitted[i];
 	}
 
-	auto [disp_ratio, disp_p] = dharma_dispersion_test(
-		y_obs_vec.data(), fitted_marginal.data(), sim_y.data(), n, NSIM);
+	ScaledResidualResult result;
+	result.nsim = NSIM;
+	result.seed = opt.seed;
+	result.random_effects_redrawn = unconditional;
+	result.residuals.resize(n);
+	result.fixed_predictions.resize(n);
+	for (intptr_t i = 0; i < n; i++)
+		result.fixed_predictions[i] = unconditional ? fitted_marginal[i] : m.fitted[i];
+
+	// ── Dispersion parameters ───────────────────────────────────────
+	double disp0 = 0, disp1 = 0;
+	if (m.family == "gaussian")       disp0 = std::max(m.rse, 1e-10);
+	else if (m.family == "negbin")    disp0 = std::max(m.theta, 1e-10);
+	else if (m.family == "beta")      disp0 = std::max(m.phi, 1e-10);
+	else if (m.family == "student") {
+		disp0 = std::max(m.sigma, 1e-10);
+		disp1 = std::max(m.nu, 1.01);
+	}
+
+	// Mean of observation i in a simulation whose random-effect draws are b.
+	auto mean_of = [&](intptr_t i, const double *b) -> double {
+		if (!unconditional) return m.fitted[i];
+		// η_i = Xβ̂_i + Σ_g z_{g,i}' b_{g,level(i)}
+		double eta_i = eta_fixed[i];
+		for (const auto &gc : group_chols)
+		{
+			intptr_t j = gc.indices[i];
+			const double *bg = b + gc.offset;
+			if (gc.nterms == 1)
+			{
+				double z_val = gc.Z_design[i];
+				eta_i += z_val * bg[j];
+			}
+			else
+			{
+				for (intptr_t t = 0; t < gc.nterms; t++)
+				{
+					double z_val = gc.Z_design[i * gc.nterms + t];
+					eta_i += z_val * bg[j * gc.nterms + t];
+				}
+			}
+		}
+		return linkinv_fn(eta_i, m.family);
+	};
+
+	// ── Blocks of observations ──────────────────────────────────────
+	//
+	// The simulated responses are drawn simulation by simulation, in the
+	// order that defines the residuals (one generator, seed opt.seed: for
+	// each simulation the random effects, then observations 1..n). Ranking
+	// needs them observation by observation, so they are kept for one block
+	// of B observations at a time (B × m values). Pass 1 draws everything
+	// once: it keeps the first block, the dispersion statistic of each
+	// simulated vector, the random-effect draws of each simulation and the
+	// state of the generator of each simulation at the start of the second
+	// block. Pass 2 ranks block by block, drawing the values of the later
+	// blocks again from those states (same generator, same draws).
+	const size_t block_bytes = size_t(32) << 20;
+	intptr_t B = std::max<intptr_t>(1, intptr_t(block_bytes / (sizeof(double) * (size_t) NSIM)));
+	if (opt.keep_simulations || B >= n) B = n;
+	const bool multi = B < n;
+
+	std::vector<double> buf((size_t) B * (size_t) NSIM);       // buf[(i - i0) * m + s]
+	std::vector<std::mt19937> live;                            // generator of simulation s at the start of the next block
+	std::vector<double> draws;                                 // random-effect draws, simulation s at s * n_draws
+	if (multi) {
+		live.resize((size_t) NSIM);
+		draws.resize((size_t) NSIM * (size_t) n_draws);
+	}
+
+	std::vector<double> T_sim_unnorm((size_t) NSIM);
+	std::vector<double> col((size_t) n);
+	double sim_min = INFINITY, sim_max = -INFINITY;
+
+	// ── Pass 1: simulation loop ─────────────────────────────────────
+	std::mt19937 rng(opt.seed);
+	std::normal_distribution<double> std_normal(0.0, 1.0);
+	std::vector<double> b_s((size_t) n_draws);
+
+	for (int s = 0; s < NSIM; s++)
+	{
+		// For unconditional simulation: draw fresh random effects for each group.
+		// b_g ~ N(0, L_g L_g') for each level j of each group g.
+		for (auto &gc : group_chols)
+		{
+			double *bg = b_s.data() + gc.offset;
+			for (intptr_t j = 0; j < gc.nlevels; j++)
+			{
+				// Draw z ~ N(0, I), then b_j = L * z.
+				if (gc.nterms == 1)
+				{
+					bg[j] = gc.L(0, 0) * std_normal(rng);
+				}
+				else
+				{
+					Eigen::VectorXd z(gc.nterms);
+					for (intptr_t t = 0; t < gc.nterms; t++)
+						z[t] = std_normal(rng);
+					Eigen::VectorXd b_j = gc.L * z;
+					for (intptr_t t = 0; t < gc.nterms; t++)
+						bg[j * gc.nterms + t] = b_j[t];
+				}
+			}
+		}
+		if (multi && n_draws > 0)
+			std::copy(b_s.begin(), b_s.end(), draws.begin() + (ptrdiff_t) s * n_draws);
+
+		for (intptr_t i = 0; i < n; i++)
+		{
+			if (multi && i == B) live[(size_t) s] = rng;
+			double v = simulate_one(mean_of(i, b_s.data()), m.family, disp0, disp1, rng);
+			col[(size_t) i] = v;
+			if (i < B) buf[(size_t) i * NSIM + s] = v;
+		}
+
+		// Dispersion statistic of simulated vector s (DHARMa's spread, unnormalised).
+		double s_sum = 0;
+		for (intptr_t i = 0; i < n; i++)
+			s_sum += (col[(size_t) i] - fitted_marginal[i]);
+		double s_mean = s_sum / double(n);
+		double s_ss = 0;
+		for (intptr_t i = 0; i < n; i++) {
+			double d = (col[(size_t) i] - fitted_marginal[i]) - s_mean;
+			s_ss += d * d;
+			sim_min = std::min(sim_min, col[(size_t) i]);
+			sim_max = std::max(sim_max, col[(size_t) i]);
+		}
+		T_sim_unnorm[(size_t) s] = s_ss / double(n - 1);
+	}
+
+	if (opt.keep_simulations) result.simulations = buf;
+
+	// ── Pass 2: rank, block by block ────────────────────────────────
+	//
+	// Observed vector: the residual of observation i is the rank of y_i
+	// among its m simulations (DHARMa getQuantile, method = "PIT"), the
+	// jitter of tied residuals drawn from the same generator after the
+	// simulations, observation by observation.
+	// Simulated vector s: the rank of its value among the m - 1 other
+	// simulations and y_i, the same rule, the jitter drawn from a second
+	// generator.
+	const GridScorer scorer(NSIM);
+	const size_t G = (size_t) NSIM + 1;
+	std::vector<uint32_t> on_sim((size_t) NSIM * G, 0), between_sim((size_t) NSIM * G, 0);
+	std::vector<uint32_t> on_obs(G, 0), between_obs(G, 0);
+	std::vector<int> out_sim((size_t) NSIM, 0);
+	int n_outliers = 0;
+
+	std::uniform_real_distribution<double> unif01(0.0, 1.0);
+	std::seed_seq ref_seed{ opt.seed, 0x5ca1ed5u };
+	std::mt19937 rng_ref(ref_seed);
+	ValueSorter sorter(NSIM);
+	std::vector<double> Fn((size_t) n + 1);
+	for (intptr_t F = 0; F <= n; F++) Fn[(size_t) F] = double(F) / n;
+
+	for (intptr_t i0 = 0; i0 < n; i0 += B)
+	{
+		const intptr_t i1 = std::min(n, i0 + B);
+		if (i0 > 0)
+		{
+			for (int s = 0; s < NSIM; s++)
+			{
+				std::mt19937 &g = live[(size_t) s];
+				const double *b = draws.data() + (ptrdiff_t) s * n_draws;
+				for (intptr_t i = i0; i < i1; i++)
+					buf[(size_t)(i - i0) * NSIM + s] = simulate_one(mean_of(i, b), m.family, disp0, disp1, g);
+			}
+		}
+
+		for (intptr_t i = i0; i < i1; i++)
+		{
+			const double *c = buf.data() + (size_t)(i - i0) * NSIM;
+			const double y_obs = m.y[i];
+
+			// Observed residual.
+			int count_below = 0;
+			int count_equal = 0;
+			for (int s = 0; s < NSIM; s++)
+			{
+				double y_s = c[s];
+				if (y_s < y_obs)
+					count_below++;
+				else if (y_s == y_obs)
+					count_equal++;
+			}
+			// DHARMa getQuantile (method = "PIT") convention: randomize only
+			// when ties exist for this observation (count_equal > 0).
+			// lower        = count_below / NSIM
+			// lowerOrEqual = (count_below + count_equal) / NSIM
+			// if ties: scaled residual ~ U(lower, lowerOrEqual); else = lower.
+			double pit;
+			if (count_equal > 0) {
+				double jitter = unif01(rng);
+				pit = (double(count_below) + jitter * double(count_equal)) / double(NSIM);
+			} else {
+				pit = double(count_below) / double(NSIM);
+			}
+			pit = std::clamp(pit, 1e-10, 1.0 - 1e-10);
+			result.residuals[i] = pit;
+			bool on_grid = true;
+			int k = (count_equal > 0) ? scorer.cell(pit, on_grid) : count_below;
+			(on_grid ? on_obs : between_obs)[(size_t) k]++;
+			if (scorer.is_outlier(pit)) n_outliers++;
+
+			// Residuals of the simulated vectors at observation i.
+			const auto &sorted = sorter.sort(c, NSIM);
+			for (int a = 0; a < NSIM; )
+			{
+				const uint64_t key = sorted[(size_t) a].first;
+				const double v = c[sorted[(size_t) a].second];
+				int b = a + 1;
+				while (b < NSIM && sorted[(size_t) b].first == key) b++;
+				const int below = a + (y_obs < v ? 1 : 0);
+				const int equal = (b - a - 1) + (y_obs == v ? 1 : 0);
+				for (int t = a; t < b; t++)
+				{
+					const int s = sorted[(size_t) t].second;
+					double r;
+					int ks = below;
+					on_grid = true;
+					if (equal > 0) {
+						double jitter = unif01(rng_ref);
+						r = (double(below) + jitter * double(equal)) / double(NSIM);
+						r = std::clamp(r, 1e-10, 1.0 - 1e-10);
+						ks = scorer.cell(r, on_grid);
+					} else {
+						r = std::clamp(double(below) / double(NSIM), 1e-10, 1.0 - 1e-10);
+					}
+					(on_grid ? on_sim : between_sim)[(size_t) s * G + (size_t) ks]++;
+					if (scorer.is_outlier(r)) out_sim[(size_t) s]++;
+				}
+				a = b;
+			}
+		}
+	}
+
+	// ── Monte Carlo tests ───────────────────────────────────────────
+	result.ks_statistic = scorer.distance(on_obs.data(), between_obs.data(), Fn);
+	result.ks_reference.resize((size_t) NSIM);
+	int ks_ge = 0;
+	for (int s = 0; s < NSIM; s++)
+	{
+		double d = scorer.distance(on_sim.data() + (size_t) s * G, between_sim.data() + (size_t) s * G, Fn);
+		result.ks_reference[(size_t) s] = d;
+		if (d >= result.ks_statistic) ks_ge++;
+	}
+	result.ks_pvalue = double(1 + ks_ge) / double(NSIM + 1);
+
+	result.n_outliers = n_outliers;
+	result.outlier_reference = out_sim;
+	int out_ge = 0, out_le = 0;
+	double out_sum = 0;
+	for (int s = 0; s < NSIM; s++)
+	{
+		if (out_sim[(size_t) s] >= n_outliers) out_ge++;
+		if (out_sim[(size_t) s] <= n_outliers) out_le++;
+		out_sum += out_sim[(size_t) s];
+	}
+	const double p_more = double(1 + out_ge) / double(NSIM + 1);
+	const double p_fewer = double(1 + out_le) / double(NSIM + 1);
+	// Two-sided p-value as R's binom.test computes it, on the distribution of the counts over the m + 1 data sets:
+	// the proportion of them whose count is no more frequent among them than the observed count (not twice the
+	// smaller tail, which doubles the p-value when no count on the other side is as rare: audit A8-F3).
+	{
+		int max_count = n_outliers;
+		for (int c : out_sim) max_count = std::max(max_count, c);
+		std::vector<int> freq((size_t) max_count + 1, 0);
+		freq[(size_t) n_outliers]++;
+		for (int c : out_sim) freq[(size_t) c]++;
+		const int f0 = freq[(size_t) n_outliers];
+		int rare = 0;
+		for (int c : out_sim) if (freq[(size_t) c] <= f0) rare++;
+		result.outlier_pvalue = double(1 + rare) / double(NSIM + 1);
+	}
+	result.outlier_direction = (p_more < p_fewer) ? 1 : (p_fewer < p_more) ? -1 : 0;
+	result.outliers_expected = out_sum / NSIM;
+
+	// ── Classical tests, for comparison ─────────────────────────────
+	auto [D, ks_p] = ks_test_uniform(result.residuals.data(), n);
+	result.ks_statistic_classical = D;
+	result.ks_pvalue_classical = ks_p;
+	result.outlier_pvalue_binomial = outlier_test_binomial(n_outliers, n, NSIM);
+
+	// ── Dispersion test (DHARMa simulation-based) ───────────────────
+	double obs_sum = 0;
+	for (intptr_t i = 0; i < n; i++) obs_sum += (m.y[i] - fitted_marginal[i]);
+	double obs_mean = obs_sum / double(n);
+	double obs_ss = 0;
+	for (intptr_t i = 0; i < n; i++) {
+		double d = (m.y[i] - fitted_marginal[i]) - obs_mean;
+		obs_ss += d * d;
+	}
+	double T_obs_unnorm = n > 1 ? obs_ss / double(n - 1) : 0.0;
+	auto [disp_ratio, disp_p] = dharma_dispersion_test(T_obs_unnorm, T_sim_unnorm, !(sim_min < sim_max), n);
 	result.dispersion_ratio = disp_ratio;
 	result.dispersion_pvalue = disp_p;
 
@@ -678,20 +932,21 @@ static ScaledResidualResult compute_simulation(const Model &m)
 // Public API
 // =====================================================================
 
-ScaledResidualResult compute_scaled_residuals(const Model &m)
+ScaledResidualResult compute_scaled_residuals(const Model &m, const ScaledResidualOptions &options)
 {
 	if (m.nobs == 0 || m.y.empty() || m.fitted.empty())
 		throw std::runtime_error("Model has no data for scaled residual computation.");
+	if (options.nsim < 2 || options.nsim > 5000)
+		throw std::runtime_error("The number of simulations of the scaled residuals must be between 2 and 5000.");
 
 	// Bayesian and frequentist models share the same DHARMa-style residual
-	// diagnostics: simulation-based KS, dispersion and outlier tests on the
-	// marginal scaled residuals.  Earlier versions added a posterior predictive
-	// layer for Bayesian fits, but the conditional-PIT-with-frozen-BLUP test
-	// statistic it used carried a built-in upward bias on KS that produced
-	// false positives even when the marginal residuals were clean (see the
-	// documentation comment in compute_simulation).  We now report the same
-	// frequentist diagnostics regardless of estimation method.
-	return compute_simulation(m);
+	// diagnostics (Bayesian fits are simulated at the posterior mean).
+	return compute_simulation(m, options);
+}
+
+ScaledResidualResult compute_scaled_residuals(const Model &m)
+{
+	return compute_scaled_residuals(m, ScaledResidualOptions());
 }
 
 } // namespace phonometrica::stats

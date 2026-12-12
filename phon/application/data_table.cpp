@@ -2344,16 +2344,21 @@ void DataTable::initialize(Runtime &rt)
 			auto result = stats::compute_scaled_residuals(model);
 
 			rt.printf("\nDHARMa-style simulation-based residual diagnostics\n");
-			rt.printf("==================================================\n\n");
-			rt.printf("Uniformity test (KS test against U(0,1)):\n");
-			rt.printf("  statistic = %.4f,  p-value = %s\n\n",
+			rt.printf("==================================================\n");
+			rt.printf("%d simulated data sets (seed %u); the p-values of the uniformity and outlier tests are\n"
+			          "Monte Carlo p-values among the simulated data sets.\n\n", result.nsim, result.seed);
+			rt.printf("Uniformity test (Kolmogorov-Smirnov distance from U(0,1)):\n");
+			rt.printf("  D = %.4f,  p-value = %s\n\n",
 			          result.ks_statistic, format_p(result.ks_pvalue).c_str());
 			rt.printf("Dispersion test:\n");
 			rt.printf("  ratio = %.4f,  p-value = %s\n\n",
 			          result.dispersion_ratio, format_p(result.dispersion_pvalue).c_str());
 			rt.printf("Outlier test:\n");
-			rt.printf("  n = %d,  p-value = %s\n\n",
-			          result.n_outliers, format_p(result.outlier_pvalue).c_str());
+			const char *verdict = (result.outlier_pvalue < 0.05 && result.outlier_direction != 0)
+			                      ? (result.outlier_direction > 0 ? "  (more than expected)" : "  (fewer than expected)")
+			                      : "";
+			rt.printf("  outliers = %d (%.1f expected),  p-value = %s%s\n\n",
+			          result.n_outliers, result.outliers_expected, format_p(result.outlier_pvalue).c_str(), verdict);
 			return 0;
 		});
 	});

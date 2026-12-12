@@ -820,6 +820,14 @@ if(TARGET phon_stats)
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/timing_guard_mixed.phon)
     set_tests_properties(stats_mixed_timing PROPERTIES TIMEOUT 30)
 
+    # Calibration of the tests of the scaled residuals under correct mixed models with large groups (audit A8-F1,
+    # F13): the uniformity and outlier tests must reject fewer than 10 % of 300 Gaussian and 150 Poisson data sets
+    # (the earlier p-values rejected 56 % and 33 %). About 35 s in a Release build.
+    add_test(NAME stats_scaled_residuals_calibration
+             COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
+                     ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/calibration_scaled_residuals.phon)
+    set_tests_properties(stats_scaled_residuals_calibration PROPERTIES TIMEOUT 120)
+
     # Pointwise functions of the statistical families against high-precision references (audit A1-F3, A1-F7, A1-F8;
     # tools/test_family_numerics.cpp).
     add_test(NAME family_numerics

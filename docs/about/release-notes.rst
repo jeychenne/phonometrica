@@ -405,6 +405,33 @@ Release notes
   the hyperparameters. They now come from the same posterior: the contrast of a level with the reference level has
   exactly the interval and pd of its coefficient. The posterior is saved with the analysis. Script tables of
   contrasts get the credible interval of each contrast from it.
+- Fixed: the **tests of the scaled residuals** (Diagnostics tab and ``dharma()``) rejected correct mixed models with
+  large groups: with 6 speakers of 100 tokens each and most of the variance between speakers, the uniformity test
+  said "The residuals are not uniform" for 53 % of correct models, and with 50 speakers of 200 tokens the uniformity
+  and outlier tests did so for about 30 %. The residuals of one speaker share its random effect, which is drawn
+  afresh in each simulation, and the tests treated them as independent. They also flagged correct Poisson models
+  with many observations (70 % at 100,000 counts) because random tie breaking makes "outliers" more frequent for
+  counts. Both tests now compare the observed statistic with its values in the 1,000 simulated data sets, each
+  scored exactly as the observed one (Monte Carlo *p*-values), which takes the correlation within groups, counts
+  and ties into account: correct models are flagged in at most 3 % of data sets in every design checked. The
+  tests are conservative, and a non-significant result is weak evidence that the model is right; the manual says
+  what they can and cannot detect. The outlier test is two-sided and its card says "More than expected" or "Fewer
+  than expected" (it said "More than expected" for a significant deficit), and its *p*-value is no longer doubled
+  where the binomial test's was not.
+- Fixed: the plot **Scaled Residuals vs Fitted** of a mixed model rose from left to right even for a correct model,
+  because the residuals, computed with the random effects drawn afresh, were plotted against fitted values that
+  contain the estimated random effects. The x-axis is now the rank of the fixed-effects predictions, as in DHARMa,
+  and is labelled so; models without random effects keep their plot. The plot also shows the 0.25, 0.5 and 0.75
+  quantiles of the residuals in bins along the x-axis, with the values a correct model gives: a curved median shows
+  a wrong mean structure (a missing quadratic term, for example), which the tests do not detect.
+- Fixed: a random effect written as a smooth, ``s(speaker, bs = "re")``, was simulated with its estimated effects
+  held fixed, while ``(1 | speaker)`` draws them afresh, so the two forms of the same model gave different scaled
+  residuals and tests, and the dispersion test reported "Underdispersion" for correct models with many speakers. The
+  smooth is now simulated as the random effect it is, from the variance its smoothing parameter implies, and the
+  two forms give the same residuals.
+- The scaled residuals use much less memory, about 50 MB instead of about 800 MB for 100,000 observations, but take
+  about twice as long to compute (8 to 9 s instead of 4 s for 100,000 observations; under a tenth of a second for a
+  few hundred), since each simulated data set is now scored as the observed one.
 - Messages and headings of post hoc tables: script output says on which scale the means, the contrasts and the slopes
   of a model with a non-identity link are; the Post-hoc tab says that the slopes of such a model are on the link
   scale; the heading *t* or *z* of contrasts within a factor looks at every level of it, not only the first;

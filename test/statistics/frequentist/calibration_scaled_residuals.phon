@@ -1,0 +1,121 @@
+# =====================================================================
+# calibration_scaled_residuals.phon — calibration of the tests of the
+# scaled residuals under correct models (audit A8-F1, F13). Run by ctest
+# (stats_scaled_residuals_calibration); phon scripts have no clock, so
+# the time limit is ctest's.
+#
+# Two designs where the earlier tests rejected correct models far too
+# often, because the residuals of one speaker share its random effect,
+# drawn afresh in every simulation:
+#   * Gaussian, 6 speakers x 100 tokens, ICC 0.8 (sigma_b = 20,
+#     sigma = 10), y ~ x + (1 | g) fitted by REML: the Kolmogorov
+#     p-value rejected 53 % of these correct models (audit; 167 of the
+#     300 data sets here);
+#   * Poisson counts (ties), 6 speakers x 100 tokens, log-scale speaker
+#     SD 0.8, y ~ x + (1 | g).
+#     The earlier p-values rejected 33 % of them (49 of the 150 here).
+# 300 Gaussian and 150 Poisson data sets (the Poisson mixed fits take most
+# of the time), drawn with a fixed seed by a Park-Miller generator (the
+# script's random() cannot be seeded). The uniformity and outlier tests
+# must reject fewer than 10 % of them at the 5 % level: for a test whose
+# size is at most 5 %, P(at least 10 % rejections) is below 0.001 with
+# 300 data sets and below 0.01 with 150, so a valid test fails this check
+# by chance very rarely; the tests are in fact conservative (no rejection
+# is usual). The earlier p-values fail it (56 % and 33 %).
+# =====================================================================
+
+var STATE = 20261212
+
+function unif()
+    STATE = STATE * 16807
+    STATE = STATE - floor(STATE / 2147483647) * 2147483647
+    return STATE / 2147483647
+end
+
+function normal()
+    return sqrt(-2 * log(unif())) * cos(2 * PI * unif())
+end
+
+function poisson(lambda as Number)
+    var L = exp(-lambda)
+    var k = 0
+    var p = unif()
+    while p > L do
+        k = k + 1
+        p = p * unif()
+    end
+    return k
+end
+
+var J = 6
+var NJ = 100
+var N = J * NJ
+
+# The predictor and the speakers, written once and loaded as a table to which each replicate adds its response.
+var path = join_path(get_temp_directory(), "phon_calibration_scaled_residuals.tsv")
+var f = open_file(path, "w")
+write_line(f, "x\tg")
+var x = zeros(N)
+for j = 1 to J do
+    for r = 1 to NJ do
+        var i = (j - 1) * NJ + r
+        x[i] = normal()
+        write_line(f, x[i] & "\ts" & j)
+    end
+end
+close(f)
+
+function run_design(name as String, family as String, fit_method as String, REPS as Number)
+    var d = load(path)
+    var ks = 0
+    var out = 0
+    var failed = 0
+    for k = 1 to REPS do
+        var y = zeros(N)
+        var b = zeros(J)
+        for j = 1 to J do
+            if family == "gaussian" then
+                b[j] = 20 * normal()
+            else
+                b[j] = 0.8 * normal()
+            end
+        end
+        for j = 1 to J do
+            for r = 1 to NJ do
+                var i = (j - 1) * NJ + r
+                if family == "gaussian" then
+                    y[i] = 100 + 10 * x[i] + b[j] + 10 * normal()
+                else
+                    y[i] = poisson(exp(1 + 0.3 * x[i] + b[j]))
+                end
+            end
+        end
+        var col = "y" & k
+        add_column(d, y, col)
+        try
+            var m = null
+            if fit_method == "-" then
+                m = fit(col & " ~ x + (1 | g)", d, family)
+            else
+                m = fit(col & " ~ x + (1 | g)", d, family, {"fit_method": fit_method})
+            end
+            var t = scaled_residuals(m)
+            if t["ks_p"] < 0.05 then
+                ks = ks + 1
+            end
+            if t["outliers_p"] < 0.05 then
+                out = out + 1
+            end
+        catch e
+            failed = failed + 1
+        end
+    end
+    print(name & ": " & REPS & " correct models, " & failed & " not fitted; uniformity test rejects " & ks & ", outlier test " & out)
+    assert(failed <= REPS / 20, name & ": " & failed & " fits failed")
+    assert(ks < 0.1 * REPS, name & ": the uniformity test rejects " & ks & " of " & REPS & " correct models")
+    assert(out < 0.1 * REPS, name & ": the outlier test rejects " & out & " of " & REPS & " correct models")
+end
+
+run_design("Gaussian, 6 speakers x 100 tokens, ICC 0.8", "gaussian", "REML", 300)
+run_design("Poisson, 6 speakers x 100 tokens, speaker SD 0.8", "poisson", "-", 150)
+remove_file(path)

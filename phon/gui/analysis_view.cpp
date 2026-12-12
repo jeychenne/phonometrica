@@ -1476,14 +1476,14 @@ void AnalysisView::setupUi()
 		return tc;
 	};
 	m_test_uniformity = makeTestCard(tr("Uniformity"),
-		tr("Kolmogorov–Smirnov test: are the scaled residuals uniformly distributed between 0 and 1, "
-		   "as they should be if the model is correct?"));
+		tr("Kolmogorov–Smirnov distance between the scaled residuals and the uniform distribution between 0 and 1, "
+		   "compared with its values in data sets simulated from the model."));
 	m_test_dispersion = makeTestCard(tr("Dispersion"),
 		tr("Is the spread of the residuals the one the model expects? A ratio above 1 indicates overdispersion, "
 		   "below 1 underdispersion."));
 	m_test_outliers = makeTestCard(tr("Outliers"),
-		tr("Observations outside the range of all the simulated values, compared with how many are expected "
-		   "by chance."));
+		tr("Observations outside the range of all the simulated values, compared with their number in data sets "
+		   "simulated from the model."));
 	tests_layout->addWidget(m_test_cards);
 	m_test_results_group->setVisible(false);
 	diag_layout->addWidget(m_test_results_group);
@@ -4898,6 +4898,56 @@ const stats::ScaledResidualResult *AnalysisView::ensureScaledResiduals(const sta
 	}
 }
 
+// Binned quantile lines of the plot of the scaled residuals against the predictions: the residuals, ordered by
+// their x value, are cut into k bins of (nearly) equal count, and the empirical 0.25, 0.5 and 0.75 quantiles of each
+// bin (R's default, type 7) are joined at the mean x of the bin. Under a correct model the three lines lie near
+// 0.25, 0.5 and 0.75 (drawn dashed); a curved or tilted median shows a wrong mean structure, which the tests do not
+// detect. k = round(sqrt(n) / 2) between 3 and 20 (bins of about 2 sqrt(n) residuals: 10 at n = 30, 20 at
+// n = 100, 80 or more from n = 1,600 on, where k reaches 20); no lines below n = 30.
+static std::vector<PlotWidget::GuideLine> scaledResidualQuantileLines(const std::vector<double> &x,
+                                                                      const std::vector<double> &y)
+{
+	std::vector<PlotWidget::GuideLine> lines;
+	const intptr_t n = (intptr_t) std::min(x.size(), y.size());
+	for (double q : { 0.25, 0.75 })
+	{
+		PlotWidget::GuideLine g;
+		g.y = { q };
+		lines.push_back(std::move(g));
+	}
+	if (n < 30) return lines;
+	const intptr_t k = std::clamp<intptr_t>(std::lround(std::sqrt(double(n)) / 2.0), 3, 20);
+	std::vector<intptr_t> order((size_t) n);
+	std::iota(order.begin(), order.end(), 0);
+	std::stable_sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) { return x[a] < x[b]; });
+	PlotWidget::GuideLine lo, mid, hi;
+	mid.emphasis = true;
+	std::vector<double> v;
+	for (intptr_t b = 0; b < k; b++)
+	{
+		const intptr_t i0 = b * n / k, i1 = (b + 1) * n / k;
+		if (i1 <= i0) continue;
+		v.clear();
+		double xs = 0;
+		for (intptr_t i = i0; i < i1; i++) { v.push_back(y[order[i]]); xs += x[order[i]]; }
+		std::sort(v.begin(), v.end());
+		auto quantile = [&](double p) {
+			double h = (double(v.size()) - 1) * p;
+			size_t j = (size_t) std::floor(h);
+			if (j + 1 >= v.size()) return v.back();
+			return v[j] + (h - double(j)) * (v[j + 1] - v[j]);
+		};
+		const double xm = xs / double(i1 - i0);
+		lo.x.push_back(xm); lo.y.push_back(quantile(0.25));
+		mid.x.push_back(xm); mid.y.push_back(quantile(0.5));
+		hi.x.push_back(xm); hi.y.push_back(quantile(0.75));
+	}
+	lines.push_back(std::move(lo));
+	lines.push_back(std::move(hi));
+	lines.push_back(std::move(mid));
+	return lines;
+}
+
 void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 {
 	auto *sr = ensureScaledResiduals(m);
@@ -4908,13 +4958,19 @@ void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 
 	intptr_t n = m.nobs;
 
-	// Rank-transform fitted values to [0, 1], matching DHARMa's default
-	// x-axis ("Model predictions, rank transformed").  This spreads
-	// observations evenly across the x-axis, making patterns visible
-	// even when fitted values cluster.
+	// Rank-transform the predictions to [0, 1], as DHARMa's x-axis ("Model
+	// predictions, rank transformed"). This spreads observations evenly
+	// across the x-axis, making patterns visible even when predictions
+	// cluster. The predictions are the fixed-effects predictions
+	// (sr->fixed_predictions): for a mixed model, or a model with
+	// s(g, bs = "re") terms, they leave out the random effects, which the
+	// simulations redraw, as DHARMa's predict(re.form = ~0). Against the
+	// fitted values, which contain the estimated random effects, the
+	// residuals of a correct mixed model would rise with x (audit A8-F2).
+	// For other models they are the fitted values.
 	std::vector<double> fitted(n), y(n);
 	for (intptr_t i = 0; i < n; i++) {
-		fitted[i] = m.fitted[i];
+		fitted[i] = sr->fixed_predictions[i];
 		y[i] = sr->residuals[i];
 	}
 
@@ -4951,11 +5007,15 @@ void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 			rows.push_back(m.source_rows[(size_t) k]);
 	}
 
+	auto lines = scaledResidualQuantileLines(x, y);
 	m_plot->setData(std::move(x), std::move(y),
-	                tr("Model predictions (rank transformed)"), tr("Scaled residual"),
+	                sr->random_effects_redrawn ? tr("Fixed-effects predictions (rank transformed)")
+	                                           : tr("Model predictions (rank transformed)"),
+	                tr("Scaled residual"),
 	                tr("Scaled Residuals vs Predicted"),
 	                PlotWidget::RefLine::HorizontalAtHalf,
 	                false, false, {}, std::move(rows));
+	m_plot->setGuideLines(std::move(lines));
 	m_plot->setFixedYTicks({0.0, 0.25, 0.50, 0.75, 1.0});
 
 	updateTestResults(*sr);
@@ -5337,8 +5397,11 @@ void AnalysisView::updateTestResults(const stats::ScaledResidualResult &sr)
 
 	m_test_outliers.value->setText(sr.n_outliers == 1 ? tr("1 outlier") : tr("%1 outliers").arg(sr.n_outliers));
 	m_test_outliers.p->setText(p_text(sr.outlier_pvalue));
-	bool outliers_ok = !(sr.outlier_pvalue < 0.05);
-	setVerdict(m_test_outliers, outliers_ok, outliers_ok ? tr("No more than expected by chance") : tr("More than expected"));
+	// Two-sided test: the verdict says in which direction the count departs from the simulated data sets.
+	bool outliers_ok = !(sr.outlier_pvalue < 0.05) || sr.outlier_direction == 0;
+	setVerdict(m_test_outliers, outliers_ok,
+	           outliers_ok ? tr("As expected by the model")
+	           : sr.outlier_direction > 0 ? tr("More than expected") : tr("Fewer than expected"));
 
 	m_test_message->setVisible(false);
 	m_test_cards->setVisible(true);
