@@ -16,10 +16,11 @@
  * Created: 05/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: the rich-text editor of research notes. The text is laid out as a page: a column of a readable width,      *
- * starting at the left, with spacing between paragraphs and headings. Notes follow the theme: the font, the text      *
- * colour and the background are never stored in a note nor taken from pasted text, only its structure (headings,      *
- * lists, bold, links, inline code...). It also handles checklists (click the box to tick it) and links (Ctrl+click to *
- * open them).                                                                                                         *
+ * starting at the left, with spacing between paragraphs and headings. Notes are stored in Markdown (notes written by  *
+ * Phonometrica 0.9, in HTML, are still read), so only what Markdown can say is kept: headings, lists and checklists,  *
+ * bold, italic, strikethrough, links, inline code, code blocks, block quotes and thematic breaks. Notes follow the    *
+ * theme: fonts and colours are never stored nor taken from pasted text. It also handles checklists (click the box to  *
+ * tick it) and links (Ctrl+click to open them).                                                                       *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -47,14 +48,19 @@ public:
 	// The weight of bold text (semibold, see note_editor.cpp).
 	static int boldWeight();
 
-	// Load a note. Fonts, sizes and colours stored in it (older notes pin the font they were written in) are dropped,
-	// and the spacing of the blocks is set. The document is then unmodified, with no undo history.
-	void loadHtml(const QString &html);
+	// Load a note: Markdown, or the HTML of a note written by Phonometrica 0.9. Fonts, sizes and colours of older notes
+	// are dropped, and the spacing of the blocks is set. The document is then unmodified, with no undo history.
+	void load(const QString &text);
 
-	// The note as HTML, without the font of the page (so that the note follows the theme when it is reopened).
-	QString saveHtml() const;
+	// The note in Markdown.
+	QString saveMarkdown() const;
 
-	// Block style of the current block (or the selected blocks): 0 for normal text, 1 to 3 for a heading.
+	// What the loaded note holds that the editor cannot keep ("tables", "images"...): empty for most notes. Saving such
+	// a note simplifies those parts (see NoteView, which opens it read-only).
+	const QStringList &unsupportedFeatures() const { return m_unsupported; }
+
+	// Block style of the current block (or the selected blocks): 0 for normal text, 1 to 6 for a heading (the toolbar
+	// offers 1 to 3; 4 to 6 come from Markdown written elsewhere and look like 3).
 	void setHeading(int level);
 
 	ListKind currentListKind() const;
@@ -78,8 +84,8 @@ public:
 	// inserted as the text of the link.
 	void setLink(const QString &url);
 
-	// Give the links the accent colour of the current theme (after a change of theme). The note is not marked
-	// as modified.
+	// Give the links and the code blocks the colours of the current theme (after a change of theme). The note is not
+	// marked as modified.
 	void recolorLinks();
 
 	// True while recolorLinks() changes the document: those changes are not edits of the note.
@@ -95,6 +101,7 @@ protected:
 	void resizeEvent(QResizeEvent *e) override;
 	bool event(QEvent *e) override;
 	bool viewportEvent(QEvent *e) override;
+	void paintEvent(QPaintEvent *e) override;
 	void keyPressEvent(QKeyEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
@@ -117,6 +124,7 @@ private:
 	QList<QTextBlock> selectedBlocks() const;
 
 	QString m_pressed_link;
+	QStringList m_unsupported;
 	bool m_restyling = false;
 };
 

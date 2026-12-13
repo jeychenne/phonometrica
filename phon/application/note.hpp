@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 06/04/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Research note stored as an HTML fragment (.phon-note).                                                     *
+ * Purpose: Research note, stored in Markdown (.md, or .phon-note; notes written before 1.0 hold HTML).               *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

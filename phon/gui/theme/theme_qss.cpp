@@ -669,8 +669,9 @@ QWidget#filterBar {
 	background: ${Chrome};
 	border-bottom: 1px solid ${Border};
 }
-/* An annotation without a sound: the strip in place of the overview, which says so and offers to bind one. */
-QWidget#noSoundBar {
+/* An annotation without a sound: the strip in place of the overview, which says so and offers to bind one. A note
+   whose Markdown the editor cannot keep: the strip above the page, which says so and offers to edit it anyway. */
+QWidget#noSoundBar, QWidget#noteReadOnlyBar {
 	background: ${Chrome};
 	border-bottom: 1px solid ${Border};
 }

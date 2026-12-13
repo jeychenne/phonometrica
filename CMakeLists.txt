@@ -78,6 +78,10 @@ set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "" FORCE)
 set(PCRE2_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(phon/third_party/pcre2 EXCLUDE_FROM_ALL)
 
+# --- cmark-gfm (vendored, static) ------------------------------------------------------------------
+# The Markdown parser behind phon/utils/markdown.hpp (research notes). Only that header includes it.
+add_subdirectory(phon/third_party/cmark-gfm EXCLUDE_FROM_ALL)
+
 # --- Scripting engine (phon/engine) ----------------------------------------------------------------
 # The engine lived in a sibling repository until roadmap A8; it is now part of this repository, with
 # its history preserved (git subtree). Application targets link phon_engine and reach its headers as
@@ -355,6 +359,7 @@ if(WITH_GUI)
     set_property(TARGET phon-gui PROPERTY POSITION_INDEPENDENT_CODE ON)
 
     target_link_libraries(phon-gui PRIVATE phon-app Qt6::Widgets Qt6::Svg Qt6::PrintSupport Qt6::Network ${QSCINTILLA_LIBRARIES})
+    target_link_libraries(phon-gui PRIVATE cmark_gfm)
 
     if(WIN32)
         target_compile_definitions(phon-gui PRIVATE QSCINTILLA_DLL)
@@ -893,6 +898,11 @@ if(WITH_APPLICATION)
     target_link_libraries(test_textgrid PRIVATE phon-app phon_engine)
     add_test(NAME textgrid COMMAND test_textgrid ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
 
+    # The Markdown layer: parsing, canonical writing, escaping (see tools/test_markdown.cpp).
+    add_executable(test_markdown tools/test_markdown.cpp)
+    target_link_libraries(test_markdown PRIVATE phon_engine cmark_gfm)
+    add_test(NAME markdown COMMAND test_markdown)
+
     # Headless test of the relinking of missing files (see tools/test_relink.cpp).
     add_executable(test_relink tools/test_relink.cpp)
     target_link_libraries(test_relink PRIVATE phon-app phon_engine)
@@ -974,6 +984,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_annotation_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME annotation_view COMMAND test_annotation_view)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Research notes in Markdown through the note editor (see tools/test_note_markdown.cpp).
+    if(WITH_GUI)
+        add_executable(test_note_markdown tools/test_note_markdown.cpp)
+        target_link_libraries(test_note_markdown PRIVATE phon-gui phon-app phon_engine cmark_gfm Qt6::Widgets)
+        add_test(NAME note_markdown COMMAND test_note_markdown)
+        set_tests_properties(note_markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # plot() in scripts draws the plots of the analysis view's tabs, and Copy as script gives a script that draws them

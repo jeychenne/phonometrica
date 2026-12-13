@@ -4,6 +4,18 @@ Release notes
 1.0.0 (25/12/2026)
 ~~~~~~~~~~~~~~~~~~
 
+**Research notes in Markdown**
+
+- Notes are now stored in Markdown (CommonMark, with GitHub's extensions for strikethrough and checklists), in ``.md``
+  files that any text editor can open and that compare cleanly line by line. The editor is unchanged: the formatting
+  is still applied with the toolbar. See :ref:`notes-markdown`.
+- Notes written by earlier versions (HTML in ``.phon-note`` files) are still opened, and saved in Markdown the next
+  time they are saved, under the same name. Underlining is not kept, because Markdown cannot store it, and the
+  **Underline** button is gone. A note saved by 1.0 is shown as plain Markdown text by Phonometrica 0.9.
+- Markdown files written with other editors can be added to the Notes folder. Code blocks, block quotes, horizontal
+  lines and headings of levels 4 to 6 are shown and kept. A note with tables, images, HTML, footnotes or list items
+  of several paragraphs opens read-only, and **Edit anyway...** says what saving it would simplify.
+
 **A new interface**
 
 - Phonometrica has a new, modern interface, with a **dark** and a **light** theme. By default it follows your system's

@@ -25,6 +25,7 @@
 
 #include <QToolBar>
 #include <QComboBox>
+#include <QLabel>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QAction>
@@ -63,16 +64,16 @@ public:
 
 	Handle<Note> note() const { return m_note; }
 
-	// Crash recovery: the note as HTML, and replacing it with a recovered version (the note is then modified).
-	QString html() const;
-	void restoreHtml(const QString &html);
+	// Crash recovery: the note in Markdown, and replacing it with a recovered version (Markdown, or the HTML of a
+	// copy made by Phonometrica 0.9; the note is then modified).
+	QString content() const;
+	void restoreContent(const QString &text);
 
 private slots:
 
 	void onModification();
 	void onBold();
 	void onItalic();
-	void onUnderline();
 	void onStrikethrough();
 	void onLink();
 	void onHeadingChanged(int index);
@@ -86,6 +87,11 @@ private:
 
 	void setupUi();
 	void updateFormatActions();
+
+	// A note with Markdown that the editor cannot keep (tables, images...) is read-only, with a bar that says why and
+	// offers to edit it anyway.
+	void updateReadOnlyBar();
+	void editAnyway();
 
 	// Find the next match of the search bar's text after the cursor (wrapping around) and select it. `quiet` leaves
 	// out the "not found" message.
@@ -101,13 +107,14 @@ private:
 
 	NoteEditor *m_editor = nullptr;
 	SearchBar *m_searchbar = nullptr;
+	QWidget *m_read_only_bar = nullptr;
+	QLabel *m_read_only_text = nullptr;
 	QToolBar *m_toolbar = nullptr;
 	QComboBox *m_heading_combo = nullptr;
 
 	QAction *m_save_action = nullptr;
 	QAction *m_bold_action = nullptr;
 	QAction *m_italic_action = nullptr;
-	QAction *m_underline_action = nullptr;
 	QAction *m_strike_action = nullptr;
 	QAction *m_code_action = nullptr;
 	QAction *m_bullet_action = nullptr;

@@ -25,6 +25,9 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QTextDocument>
+#include <QAbstractTextDocumentLayout>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QTextBlock>
@@ -32,6 +35,7 @@
 #include <QTextList>
 #include <QToolTip>
 #include <phon/gui/note_editor.hpp>
+#include <phon/gui/note_markdown.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -45,6 +49,12 @@ static constexpr int PAGE_LEFT = 20;
 
 // Size of the text of a note, in pixels (headings are larger, see setCharacters).
 static constexpr int TEXT_SIZE = 14;
+
+// Indentation of a block quote, per level.
+static constexpr int QUOTE_INDENT = 24;
+
+// Space above and below a code block (its lines have none between them).
+static constexpr int CODE_MARGIN = 6;
 
 // Spacing of a block: paragraphs are separated by a blank of about half a line, headings have more space above than
 // below (they belong to what follows), list items are close together.
@@ -61,10 +71,11 @@ static void setSpacing(QTextBlockFormat &fmt, int heading, bool in_list)
 {
 	if (heading > 0)
 	{
+		// Headings 4 to 6 (from Markdown written elsewhere) look like heading 3.
 		static const int top[] = { 0, 22, 18, 14 };
 		static const int bottom[] = { 0, 8, 6, 4 };
-		fmt.setTopMargin(top[heading]);
-		fmt.setBottomMargin(bottom[heading]);
+		fmt.setTopMargin(top[std::min(heading, 3)]);
+		fmt.setBottomMargin(bottom[std::min(heading, 3)]);
 		fmt.setLineHeight(115, QTextBlockFormat::ProportionalHeight);
 	}
 	else if (in_list)
@@ -139,12 +150,13 @@ static void setLinkFormat(QTextCharFormat &fmt, const QString &url)
 	}
 }
 
-// Headings are bold and larger than the text: +3, +2 and +1 steps of 20 % (as Qt reads <h1> to <h3>).
+// Headings are bold and larger than the text: +3, +2 and +1 steps of 20 % (as Qt reads <h1> to <h3>); headings 4 to 6
+// look like heading 3.
 static void setHeadingCharacters(QTextCharFormat &fmt, int heading)
 {
 	if (heading > 0)
 	{
-		fmt.setProperty(QTextFormat::FontSizeAdjustment, 4 - heading);
+		fmt.setProperty(QTextFormat::FontSizeAdjustment, std::max(1, 4 - heading));
 		fmt.setFontWeight(BOLD);
 	}
 	else
@@ -153,15 +165,17 @@ static void setHeadingCharacters(QTextCharFormat &fmt, int heading)
 	}
 }
 
-// What is kept of a character format: bold, italic, underline, strikethrough, super- and subscript, small capitals,
-// links and inline code. The font, its size and the colours come from the theme.
+// What is kept of a character format is what Markdown can say: bold, italic, strikethrough, links and inline code.
+// Underline (except on links, which the editor underlines), super- and subscript and small capitals go, so that the
+// page shows what is saved. The font, its size and the colours come from the theme.
 static QTextCharFormat cleanFormat(QTextCharFormat fmt, int heading)
 {
 	bool code = isCodeFormat(fmt);
 	for (int property : { QTextFormat::FontPointSize, QTextFormat::FontPixelSize, QTextFormat::FontSizeAdjustment,
 	                      QTextFormat::FontLetterSpacing, QTextFormat::FontLetterSpacingType,
 	                      QTextFormat::FontWordSpacing, QTextFormat::FontStretch, QTextFormat::TextUnderlineColor,
-	                      QTextFormat::TextOutline })
+	                      QTextFormat::TextOutline, QTextFormat::FontUnderline, QTextFormat::TextUnderlineStyle,
+	                      QTextFormat::TextVerticalAlignment, QTextFormat::FontCapitalization })
 	{
 		fmt.clearProperty(property);
 	}
@@ -218,6 +232,46 @@ static void changeCharacters(QTextCursor cursor, const std::function<void(QTextC
 }
 
 
+// The block format of a line of a code block: no space between the lines of the block, space around it, the background
+// of cards. It depends on whether the lines before and after belong to a code block.
+static void setCodeLineFormat(QTextBlockFormat &bf, const QTextBlock &block)
+{
+	bool code_before = block.previous().isValid() && note_markdown::isCodeBlock(block.previous().blockFormat());
+	bool code_after = block.next().isValid() && note_markdown::isCodeBlock(block.next().blockFormat());
+	bf.setTopMargin(code_before ? 0 : CODE_MARGIN);
+	bf.setBottomMargin(code_after ? 0 : CODE_MARGIN);
+	// With extra line height, the background would leave a gap between the lines.
+	bf.setLineHeight(100, QTextBlockFormat::SingleHeight);
+	bf.setNonBreakableLines(true);
+	bf.setBackground(Theme::color(ThemeRole::Raised));
+}
+
+// Restyle the lines of code around `block` (after Enter in a code block, the spacing of the lines depends on their
+// neighbours).
+static void updateCodeLines(const QTextBlock &block)
+{
+	for (QTextBlock b : { block.previous(), block, block.next() })
+	{
+		if (!b.isValid() || !note_markdown::isCodeBlock(b.blockFormat()))
+			continue;
+		QTextBlockFormat bf = b.blockFormat();
+		setCodeLineFormat(bf, b);
+		QTextCursor cursor(b);
+		cursor.joinPreviousEditBlock();
+		cursor.setBlockFormat(bf);
+		cursor.endEditBlock();
+	}
+}
+
+static void clearCodeBlock(QTextBlockFormat &bf)
+{
+	bf.clearProperty(QTextFormat::BlockCodeFence);
+	bf.clearProperty(QTextFormat::BlockCodeLanguage);
+	bf.setNonBreakableLines(false);
+	bf.clearBackground();
+}
+
+
 NoteEditor::NoteEditor(QWidget *parent) :
 	QTextEdit(parent)
 {
@@ -237,9 +291,21 @@ NoteEditor::NoteEditor(QWidget *parent) :
 	viewport()->setMouseTracking(true);
 }
 
-void NoteEditor::loadHtml(const QString &html)
+void NoteEditor::load(const QString &text)
 {
-	setHtml(html);
+	m_unsupported.clear();
+	if (note_markdown::isLegacyHtml(text))
+	{
+		// A note written by Phonometrica 0.9: it is saved in Markdown next time.
+		setHtml(text);
+	}
+	else
+	{
+		QByteArray bytes = text.toUtf8();
+		auto tree = markdown::parse(std::string_view(bytes.constData(), size_t(bytes.size())));
+		m_unsupported = note_markdown::unsupportedFeatures(tree);
+		note_markdown::toDocument(tree, document());
+	}
 	document()->setDocumentMargin(DOCUMENT_MARGIN);
 	normalize(document());
 	document()->clearUndoRedoStacks();
@@ -247,20 +313,10 @@ void NoteEditor::loadHtml(const QString &html)
 	moveCursor(QTextCursor::Start);
 }
 
-QString NoteEditor::saveHtml() const
+QString NoteEditor::saveMarkdown() const
 {
-	// Qt writes the document's font on <body>: drop the family and the size, which belong to the theme.
-	QString html = toHtml();
-	static const QRegularExpression body(QStringLiteral("<body style=\"([^\"]*)\""));
-	auto match = body.match(html);
-	if (match.hasMatch())
-	{
-		QString style = match.captured(1);
-		static const QRegularExpression font(QStringLiteral("\\s*font-(family|size):[^;]*;"));
-		style.remove(font);
-		html.replace(match.capturedStart(1), match.capturedLength(1), style);
-	}
-	return html;
+	auto text = markdown::write(note_markdown::fromDocument(document()));
+	return QString::fromUtf8(text.data(), int(text.size()));
 }
 
 void NoteEditor::normalize(QTextDocument *doc) const
@@ -268,30 +324,63 @@ void NoteEditor::normalize(QTextDocument *doc) const
 	QTextCursor edit(doc);
 	edit.beginEditBlock();
 
+	auto clean = [](const QTextCharFormat &fmt, const QTextBlock &block) {
+		bool code = note_markdown::isCodeBlock(block.blockFormat());
+		QTextCharFormat result = cleanFormat(fmt, code ? 0 : std::clamp(block.blockFormat().headingLevel(), 0, 6));
+		if (code)
+			setCodeFormat(result, true);
+		return result;
+	};
+
 	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
 	{
 		QTextBlockFormat bf = block.blockFormat();
-		int heading = std::clamp(bf.headingLevel(), 0, 3);
+		bool code = note_markdown::isCodeBlock(bf);
+		int heading = code ? 0 : std::clamp(bf.headingLevel(), 0, 6);
 		bf.setHeadingLevel(heading);
 		bf.clearBackground();
 		bf.clearProperty(QTextFormat::TextIndent);
 		setSpacing(bf, heading, block.textList() != nullptr);
+		// Indentation is only kept for block quotes (pasted text may bring other margins).
+		int quote = note_markdown::quoteLevel(bf);
+		bf.setLeftMargin(quote > 0 ? quote * QUOTE_INDENT : 0);
+		bf.setRightMargin(0);
+		if (code)
+			setCodeLineFormat(bf, block);
 		QTextCursor cursor(block);
 		cursor.setBlockFormat(bf);
-		cursor.setBlockCharFormat(cleanFormat(block.charFormat(), heading));
 	}
+
+	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+		QTextCursor(block).setBlockCharFormat(clean(block.charFormat(), block));
 
 	QTextCursor all(doc);
 	all.select(QTextCursor::Document);
-	changeCharacters(all, [](QTextCharFormat &fmt, const QTextBlock &block) {
-		fmt = cleanFormat(fmt, std::clamp(block.blockFormat().headingLevel(), 0, 3));
-	});
+	changeCharacters(all, [&clean](QTextCharFormat &fmt, const QTextBlock &block) { fmt = clean(fmt, block); });
 
 	edit.endEditBlock();
 }
 
 void NoteEditor::recolorLinks()
 {
+	bool modified = document()->isModified();
+	m_restyling = true;
+
+	// The background of code blocks.
+	QColor code_background = Theme::color(ThemeRole::Raised);
+	for (QTextBlock block = document()->begin(); block.isValid(); block = block.next())
+	{
+		QTextBlockFormat bf = block.blockFormat();
+		if (note_markdown::isCodeBlock(bf) && bf.background().color() != code_background)
+		{
+			bf.setBackground(code_background);
+			QTextCursor(block).setBlockFormat(bf);
+		}
+	}
+
+	document()->setModified(modified);
+	m_restyling = false;
+
 	// Only the links whose colour is not the theme's.
 	QColor colour = Theme::color(ThemeRole::AccentInk);
 	bool stale = false;
@@ -310,7 +399,6 @@ void NoteEditor::recolorLinks()
 	if (!stale)
 		return;
 
-	bool modified = document()->isModified();
 	m_restyling = true;
 	QTextCursor all(document());
 	all.select(QTextCursor::Document);
@@ -369,6 +457,33 @@ bool NoteEditor::event(QEvent *e)
 	return QTextEdit::event(e);
 }
 
+void NoteEditor::paintEvent(QPaintEvent *e)
+{
+	QTextEdit::paintEvent(e);
+
+	// Block quotes: a bar left of the text, one per level.
+	QPainter painter(viewport());
+	painter.setPen(QPen(Theme::color(ThemeRole::BorderStrong), 2));
+	auto *layout = document()->documentLayout();
+	QPointF offset(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
+	for (QTextBlock block = document()->begin(); block.isValid(); block = block.next())
+	{
+		int level = note_markdown::quoteLevel(block.blockFormat());
+		if (level <= 0)
+			continue;
+		QRectF r = layout->blockBoundingRect(block).translated(offset);
+		if (r.top() > e->rect().bottom())
+			break;
+		if (r.bottom() < e->rect().top())
+			continue;
+		for (int k = 0; k < level; k++)
+		{
+			qreal x = r.left() + k * QUOTE_INDENT + 7;
+			painter.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()));
+		}
+	}
+}
+
 bool NoteEditor::viewportEvent(QEvent *e)
 {
 	// The address of a link, and how to open it.
@@ -393,6 +508,12 @@ bool NoteEditor::viewportEvent(QEvent *e)
 
 void NoteEditor::keyPressEvent(QKeyEvent *e)
 {
+	if (isReadOnly())
+	{
+		QTextEdit::keyPressEvent(e);
+		return;
+	}
+
 	bool enter = (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier);
 	if (enter)
 	{
@@ -408,7 +529,28 @@ void NoteEditor::keyPressEvent(QKeyEvent *e)
 			return;
 		}
 
+		// Enter on an empty line of a code block ends the block: the line becomes normal text.
+		if (note_markdown::isCodeBlock(cursor.blockFormat()) && cursor.block().text().isEmpty() && !cursor.hasSelection())
+		{
+			QTextBlockFormat bf = cursor.blockFormat();
+			clearCodeBlock(bf);
+			setSpacing(bf, 0, false);
+			cursor.beginEditBlock();
+			cursor.setBlockFormat(bf);
+			QTextCharFormat cf;
+			cursor.setBlockCharFormat(cf);
+			cursor.endEditBlock();
+			setTextCursor(cursor);
+			setCurrentCharFormat(cf);
+			updateCodeLines(cursor.block());
+			return;
+		}
+
 		QTextEdit::keyPressEvent(e);
+
+		// A new line of a code block: the spacing of the lines depends on their neighbours.
+		if (note_markdown::isCodeBlock(textCursor().blockFormat()))
+			updateCodeLines(textCursor().block());
 
 		// A new item of a checklist is not ticked (Qt copies the format of the item where Enter was pressed).
 		cursor = textCursor();
@@ -447,7 +589,7 @@ void NoteEditor::mousePressEvent(QMouseEvent *e)
 	if (e->button() == Qt::LeftButton)
 	{
 		// A click on the box of a checklist item ticks it or unticks it.
-		QTextBlock box = checkboxAt(pos);
+		QTextBlock box = isReadOnly() ? QTextBlock() : checkboxAt(pos);
 		if (box.isValid())
 		{
 			QTextBlockFormat bf = box.blockFormat();
@@ -484,7 +626,7 @@ void NoteEditor::mouseReleaseEvent(QMouseEvent *e)
 void NoteEditor::mouseMoveEvent(QMouseEvent *e)
 {
 	QPoint pos = e->position().toPoint();
-	bool hand = checkboxAt(pos).isValid() || ((e->modifiers() & Qt::ControlModifier) && !anchorAt(pos).isEmpty());
+	bool hand = (!isReadOnly() && checkboxAt(pos).isValid()) || ((e->modifiers() & Qt::ControlModifier) && !anchorAt(pos).isEmpty());
 	viewport()->setCursor(hand ? Qt::PointingHandCursor : Qt::IBeamCursor);
 	QTextEdit::mouseMoveEvent(e);
 }
@@ -527,12 +669,15 @@ QList<QTextBlock> NoteEditor::selectedBlocks() const
 
 void NoteEditor::setHeading(int level)
 {
-	level = std::clamp(level, 0, 3);
+	level = std::clamp(level, 0, 6);
 	QTextCursor edit = textCursor();
 	edit.beginEditBlock();
 	for (const auto &block : selectedBlocks())
 	{
 		QTextBlockFormat bf = block.blockFormat();
+		bool was_code = note_markdown::isCodeBlock(bf);
+		if (was_code)
+			clearCodeBlock(bf);
 		bf.setHeadingLevel(level);
 		setSpacing(bf, level, block.textList() != nullptr);
 		QTextCursor cursor(block);
@@ -542,14 +687,20 @@ void NoteEditor::setHeading(int level)
 		setHeadingCharacters(cf, level);
 		if (level == 0)
 			cf.setFontWeight(QFont::Normal);
+		if (was_code)
+			setCodeFormat(cf, false);
 		cursor.setBlockCharFormat(cf);
 
 		cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-		changeCharacters(cursor, [level](QTextCharFormat &fmt, const QTextBlock &) {
+		changeCharacters(cursor, [level, was_code](QTextCharFormat &fmt, const QTextBlock &) {
 			setHeadingCharacters(fmt, level);
 			if (level == 0)
 				fmt.setFontWeight(QFont::Normal);
+			if (was_code)
+				setCodeFormat(fmt, false);
 		});
+		if (was_code)
+			updateCodeLines(block);
 	}
 	edit.endEditBlock();
 

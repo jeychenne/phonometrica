@@ -287,9 +287,9 @@ void RecoveryManager::update()
 				}
 				else if (auto *nv = qobject_cast<NoteView *>(view))
 				{
-					text = nv->html();
+					text = nv->content();
 					kind = QStringLiteral("note");
-					ext = QStringLiteral(".phon-note");
+					ext = QStringLiteral(".md");
 					path = nv->note()->path();
 					label = nv->note()->label();
 				}

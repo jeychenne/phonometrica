@@ -171,8 +171,6 @@ Note editor
      - Bold
    * - ``Ctrl+I``
      - Italic
-   * - ``Ctrl+U``
-     - Underline
    * - ``Ctrl+Shift+X``
      - Strikethrough
    * - ``Ctrl+E``

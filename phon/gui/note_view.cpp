@@ -20,6 +20,9 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
 #include <QVBoxLayout>
 #include <QTimer>
 #include <QDesktopServices>
@@ -49,14 +52,15 @@ NoteView::NoteView(const Handle<Note> &note, QWidget *parent) :
 	setupUi();
 
 	// Load existing content (a new note is an empty page, laid out the same way).
-	QString html;
+	QString text;
 	if (m_note->has_path())
 	{
 		m_note->open();
 		auto &content = m_note->content();
-		html = QString::fromUtf8(content.data(), (int) content.size());
+		text = QString::fromUtf8(content.data(), (int) content.size());
 	}
-	m_editor->loadHtml(html);
+	m_editor->load(text);
+	updateReadOnlyBar();
 
 	connect(m_editor->document(), &QTextDocument::contentsChanged, this, &NoteView::onModification);
 	connect(m_editor, &QTextEdit::currentCharFormatChanged, this, &NoteView::onCurrentCharFormatChanged);
@@ -121,9 +125,6 @@ void NoteView::setupUi()
 	connect(m_bold_action, &QAction::triggered, this, &NoteView::onBold);
 	m_italic_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/italic.svg"), tr("Italic"), QKeySequence::Italic);
 	connect(m_italic_action, &QAction::triggered, this, &NoteView::onItalic);
-	m_underline_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/underline.svg"), tr("Underline"),
-	                                     QKeySequence::Underline);
-	connect(m_underline_action, &QAction::triggered, this, &NoteView::onUnderline);
 	m_strike_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/strikethrough.svg"), tr("Strikethrough"),
 	                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X));
 	connect(m_strike_action, &QAction::triggered, this, &NoteView::onStrikethrough);
@@ -173,9 +174,31 @@ void NoteView::setupUi()
 	// ── Right: Help ──
 	ToolbarKit::addSpacer(m_toolbar);
 	auto *help_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), tr("Help"));
+	help_action->setProperty("help", true);
 	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(helpAnchor(), this); });
 
 	layout->addWidget(m_toolbar);
+
+	// ── Read-only bar (Markdown that the editor cannot keep) ──
+
+	m_read_only_bar = new QWidget(this);
+	m_read_only_bar->setObjectName(QStringLiteral("noteReadOnlyBar"));
+	m_read_only_bar->setAttribute(Qt::WA_StyledBackground);
+	auto *row = new QHBoxLayout(m_read_only_bar);
+	row->setContentsMargins(14, 7, 14, 7);
+	row->setSpacing(10);
+	auto *icon = new QLabel(m_read_only_bar);
+	icon->setPixmap(Theme::icon(QStringLiteral(":/icons/info.svg"), ThemeRole::Emphasis).pixmap(16, 16));
+	row->addWidget(icon);
+	m_read_only_text = new QLabel(m_read_only_bar);
+	m_read_only_text->setWordWrap(true);
+	Theme::setTone(m_read_only_text, TextTone::Hint);
+	row->addWidget(m_read_only_text, 1);
+	auto *edit_button = new QPushButton(tr("Edit anyway..."), m_read_only_bar);
+	connect(edit_button, &QPushButton::clicked, this, &NoteView::editAnyway);
+	row->addWidget(edit_button);
+	m_read_only_bar->hide();
+	layout->addWidget(m_read_only_bar);
 
 	// ── Editor ──
 
@@ -224,19 +247,26 @@ bool NoteView::save()
 
 	if (firstSave)
 	{
+		// Notes are Markdown files; .phon-note (the extension of notes before 1.0) is still offered.
 		auto path = getSaveFileName(this, tr("Save note as..."),
-			tr("Research note (*%1)").arg(QStringLiteral(PHON_EXT_NOTE)),
-			defaultSaveName(m_note->label(), QStringLiteral(PHON_EXT_NOTE)));
+			tr("Markdown note (*%1);;Phonometrica note (*%2)").arg(QStringLiteral(PHON_EXT_MARKDOWN),
+			                                                       QStringLiteral(PHON_EXT_NOTE)),
+			defaultSaveName(m_note->label(), QStringLiteral(PHON_EXT_MARKDOWN)));
 
 		if (path.isEmpty())
 			return false;
+		if (!path.endsWith(QLatin1String(PHON_EXT_MARKDOWN), Qt::CaseInsensitive) &&
+		    !path.endsWith(QLatin1String(PHON_EXT_NOTE), Qt::CaseInsensitive))
+		{
+			path += QLatin1String(PHON_EXT_MARKDOWN);
+		}
 
 		auto bytes = path.toUtf8();
 		m_note->set_path(String(bytes.constData(), bytes.size()), false);
 	}
 
-	auto html = m_editor->saveHtml().toUtf8();
-	m_note->set_content(String(html.constData(), html.size()), true);
+	auto text = m_editor->saveMarkdown().toUtf8();
+	m_note->set_content(String(text.constData(), text.size()), true);
 	try
 	{
 		m_note->save();
@@ -270,16 +300,63 @@ void NoteView::discardChanges()
 	m_note->discard_changes();
 }
 
-QString NoteView::html() const
+QString NoteView::content() const
 {
-	return m_editor->saveHtml();
+	return m_editor->saveMarkdown();
 }
 
-void NoteView::restoreHtml(const QString &html)
+void NoteView::restoreContent(const QString &text)
 {
-	m_editor->loadHtml(html);
+	m_editor->load(text);
+	updateReadOnlyBar();
 	m_editor->document()->setModified(true);
 	onModification();
+}
+
+void NoteView::updateReadOnlyBar()
+{
+	const QStringList &unsupported = m_editor->unsupportedFeatures();
+	bool read_only = !unsupported.isEmpty();
+	if (read_only)
+	{
+		m_read_only_text->setText(tr("This note uses Markdown that the editor cannot keep (%1). It is shown read-only, "
+		                             "so that saving it does not change those parts.")
+		                          .arg(unsupported.join(QStringLiteral(", "))));
+	}
+	m_read_only_bar->setVisible(read_only);
+	m_editor->setReadOnly(read_only);
+	m_editor->setTextInteractionFlags(read_only ? Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard |
+	                                              Qt::LinksAccessibleByMouse
+	                                            : Qt::TextEditorInteraction);
+	for (auto *action : m_toolbar->actions())
+	{
+		if (action->property("help").toBool())
+			continue;
+		action->setEnabled(!read_only && action != m_save_action);
+	}
+	m_heading_combo->setEnabled(!read_only);
+	if (!read_only)
+		m_save_action->setEnabled(isModified());
+}
+
+void NoteView::editAnyway()
+{
+	auto reply = QMessageBox::question(this, tr("Edit anyway"),
+		tr("If you edit and save this note, these parts will be simplified: %1. Tables become lines of text, images "
+		   "keep only their description, HTML is kept as plain text, and list items keep their first paragraph as an "
+		   "item and the rest as separate paragraphs.\n\nDo you want to edit the note anyway?")
+			.arg(m_editor->unsupportedFeatures().join(QStringLiteral(", "))),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+	if (reply != QMessageBox::Yes)
+		return;
+
+	m_read_only_bar->hide();
+	m_editor->setReadOnly(false);
+	m_editor->setTextInteractionFlags(Qt::TextEditorInteraction);
+	for (auto *action : m_toolbar->actions())
+		action->setEnabled(action != m_save_action || isModified());
+	m_heading_combo->setEnabled(true);
+	m_editor->setFocus();
 }
 
 void NoteView::find()
@@ -341,13 +418,6 @@ void NoteView::onItalic()
 	m_editor->mergeCurrentCharFormat(fmt);
 }
 
-void NoteView::onUnderline()
-{
-	QTextCharFormat fmt;
-	fmt.setFontUnderline(m_underline_action->isChecked());
-	m_editor->mergeCurrentCharFormat(fmt);
-}
-
 void NoteView::onStrikethrough()
 {
 	QTextCharFormat fmt;
@@ -398,7 +468,6 @@ void NoteView::updateFormatActions()
 	auto fmt = m_editor->currentCharFormat();
 	m_bold_action->setChecked(fmt.fontWeight() >= NoteEditor::boldWeight());
 	m_italic_action->setChecked(fmt.fontItalic());
-	m_underline_action->setChecked(fmt.fontUnderline() && !fmt.isAnchor());
 	m_strike_action->setChecked(fmt.fontStrikeOut());
 	m_code_action->setChecked(m_editor->isCode());
 

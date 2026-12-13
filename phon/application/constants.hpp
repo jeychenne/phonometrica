@@ -7,6 +7,7 @@
 #define PHON_EXT_CONCORDANCE  ".phon-conc"
 #define PHON_EXT_ANALYSIS     ".phon-analysis"
 #define PHON_EXT_SCRIPT       ".phon"
-#define PHON_EXT_NOTE         ".phon-note"
+#define PHON_EXT_NOTE         ".phon-note"     // research notes before 1.0 (still read and written)
+#define PHON_EXT_MARKDOWN     ".md"            // research notes
 
 #endif // PHONOMETRICA_CONSTANTS_HPP

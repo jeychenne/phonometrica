@@ -2533,7 +2533,7 @@ int MainWindow::restoreSession(const RecoveredSession &session, QStringList &fai
 				if (auto *sv = script ? qobject_cast<ScriptView *>(view) : nullptr)
 					sv->restoreText(text);
 				else if (auto *nv = script ? nullptr : qobject_cast<NoteView *>(view))
-					nv->restoreHtml(text);
+					nv->restoreContent(text);
 				else
 					throw std::runtime_error("the file could not be opened");
 			}

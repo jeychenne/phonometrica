@@ -52,3 +52,22 @@ reapplying.
 **Fix:** <what changed, with a reapply command if possible>
 **Upstream:** <link to issue/PR, or "none filed">
 ```
+
+## cmark-gfm
+
+### `extensions/tasklist.c` — task items in block quotes, and `[x]` later on the line
+
+`open_tasklist_item` is rewritten (the rest of the file is unchanged). Upstream had two bugs:
+
+1. **A task item is checked if `[x]` appears anywhere on its line.** `- [ ] compare with [x]` was read as checked: the
+   state was set with `strstr(input, "[x]") || strstr(input, "[X]")`, which searches the whole rest of the line. In a
+   research note, an unticked item that mentions `[x]` (a transcription, or code) came back ticked after a reload.
+2. **No task items in block quotes.** The box was found by matching the whole line from its start against
+   `spacechar* marker spacechar+ "[ ]"`, so `> - [ ] x` (or `1. - [ ] x`) was an ordinary item whose text starts with
+   `[ ]`.
+
+**Fix:** match the box at the parser's current position (right after the list marker), only when the item has no
+content yet and the box is not indented code; read the state from the matched box. `[X]` is accepted, as the comment
+upstream intended (its regular expression only accepted `[x]`). Present in 0.29.0.gfm.14 (the vendored version);
+check whether upstream has fixed it before dropping the patch on an upgrade. Covered by `tools/test_markdown.cpp`
+("a task item mentioning [x] stays unchecked", "task items in a block quote", and the random documents).

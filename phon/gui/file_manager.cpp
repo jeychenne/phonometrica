@@ -1671,7 +1671,7 @@ void FileManager::addFilesToDirectory(const QModelIndex &sourceParent)
 	}
 	else if (dir->toplevel() == m_project->notes().get())
 	{
-		filter = tr("Research notes (*.phon-note);;All files (*)");
+		filter = tr("Research notes (*.md *.phon-note);;All files (*)");
 	}
 
 	auto files = getOpenFileNames(this, tr("Add files"), filter);

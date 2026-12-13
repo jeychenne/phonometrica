@@ -1182,7 +1182,7 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 		p->append(vfile);
         //emit_signal(script_loaded, Handle<Handle<Script>>::make(std::move(script)));
 	}
-	else if (ext == PHON_EXT_NOTE)
+	else if (ext == PHON_EXT_NOTE || ext == PHON_EXT_MARKDOWN)
 	{
 		Directory *p = m_notes.get();
 
