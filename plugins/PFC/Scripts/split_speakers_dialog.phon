@@ -1,0 +1,127 @@
+########################################################################################################################
+# Copyright (C) 2026 Julien Eychenne                                                                                   #
+#                                                                                                                      #
+# License: GPL3+                                                                                                       #
+#                                                                                                                      #
+# Created: 12/12/2026                                                                                                  #
+#                                                                                                                      #
+# Purpose: Split a PFC transcription layer into one text layer per participant (dialog, "Split speakers" action).      #
+#                                                                                                                      #
+########################################################################################################################
+
+
+# Adds one interval layer per participant to an annotation, named after the participant's code, with the same intervals
+# as the transcription layer: each holds the words its participant says in each interval, without the codes and the
+# angle brackets of overlaps. See pfc_split_speakers.phon for how the transcription is read.
+#
+# If an annotation is open in the current view, the layers are added to it and it is not saved: the view shows them
+# once the script is done, and they can be undone or saved like any other change. Otherwise, the script asks for an
+# annotation file and for the file to write the result to.
+#
+# This script needs the graphical interface. To run the same thing from the command line, use split_speakers.phon.
+
+import pfc_split_speakers
+
+
+# Ask for the layer and the codes, and for the output file if 'with_output' is true. Returns the dialog's result, or
+# null if the user cancelled it.
+local function ask(annot as Annotation, name as String, with_output as Boolean)
+	var src = transcription_layer(annot)
+	if src == 0 then
+		throw Error("\"{name}\" has no interval layer")
+	end
+	var labels = []
+	for i = 1 to annot.nlayer do
+		append(labels, get_layer_label(annot, i))
+	end
+	var codes = []
+	var described = []
+	for pair in speaker_codes(annot, src) do
+		append(codes, pair[1])
+		append(described, "{pair[1]} ({pair[2]})")
+	end
+	var found = "No speaker codes found in layer \"{labels[src]}\"."
+	if not is_empty(described) then
+		found = "Codes in layer \"{labels[src]}\" (number of turns): " & join(described, ", ")
+	end
+
+	var items = [
+		{ "type": "label", "text": "Annotation: " & name },
+		{ "type": "spacing", "size": 6 },
+		{ "type": "label", "text": "Layer with the transcription:" },
+		{ "type": "combo_box", "name": "layer", "values": labels, "default": src },
+		{ "type": "spacing", "size": 6 },
+		{ "type": "label", "text": "Participant codes, separated by spaces (one new layer per code; the text of other codes is left out):" },
+		{ "type": "field", "name": "codes", "default": join(codes, " ") },
+		{ "type": "label", "text": found }
+	]
+	if with_output then
+		append(items, { "type": "spacing", "size": 6 })
+		append(items, { "type": "label", "text": "Write the result to (a .TextGrid or .phon-annot file):" })
+		append(items, { "type": "file_selector", "name": "output", "title": "Save the result as...", "save": true, "filter": "Annotations (*.TextGrid *.phon-annot)" })
+	end
+	return create_dialog({ "title": "Split speakers", "width": 650, "items": items })
+end
+
+# The codes typed by the user, separated by spaces or commas.
+local function parse_codes(text as String)
+	var s = text
+	replace(s, ",", " ")
+	var codes = []
+	for code in split(s, " ") do
+		if not is_empty(code) then
+			append(codes, code)
+		end
+	end
+	return codes
+end
+
+# Show the report in a window.
+local function show_report(first_line as String, report as List)
+	var path = get_temp_name() & ".txt"
+	var f = File(path, "w")
+	write_line(f, first_line)
+	write_line(f, "")
+	for line in report do
+		write_line(f, line)
+	end
+	close(f)
+	view_text(path, "Split speakers")
+	remove_file(path)
+end
+
+local function run()
+	var annot = get_current_annotation()
+	if annot then
+		var name = get_base_name(annot.path)
+		var choice = ask(annot, name, false)
+		if choice == null then
+			return
+		end
+		var report = split_speakers(annot, choice["layer"], parse_codes(choice["codes"]))
+		show_report("Layers added to \"{name}\" (not saved).", report)
+	else
+		var input = open_file_dialog("Select the annotation to split...")
+		if input == null then
+			return
+		end
+		phon.project.add_file(input)
+		var source = get_annotation(input)
+		if source == null then
+			throw Error("\"{input}\" is not an annotation")
+		end
+		var choice = ask(source, get_base_name(input), true)
+		if choice == null then
+			return
+		end
+		var output = choice["output"]
+		var report = split_speakers_file(input, choice["layer"], parse_codes(choice["codes"]), output)
+		show_report("Layers written to \"{output}\".", report)
+	end
+end
+
+try
+	run()
+catch e
+	alert(e.message, "Split speakers")
+end
