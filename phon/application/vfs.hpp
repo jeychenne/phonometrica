@@ -354,6 +354,12 @@ public:
 	virtual void metadata_to_xml(xml_node meta_node);
 	virtual void metadata_from_xml(xml_node meta_node);
 
+	// Read metadata that a project file written before 1.0 stored for a document that now keeps its metadata in its
+	// own file (native annotations and notes). It is added to what the document read from its file, as Phonometrica
+	// did then; if that changes anything, the document is marked modified, so that its next save writes the metadata
+	// into the file (and the project file stops storing it).
+	virtual void merge_project_metadata(xml_node meta_node);
+
 	// Whether to_xml should emit a <Metadata> child node. The default checks for
 	// properties or description; subclasses like Annotation override this to also
 	// return true when a sound file is bound.

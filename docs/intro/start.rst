@@ -135,7 +135,8 @@ outside the project (or is on a drive that is not connected, or the project is o
 cannot find it when it opens the project.
 
 Such files stay in the project: they are shown in grey in the project panel, with a broken link icon, in the folder
-where they were, and their properties and description are kept. When you open the project, Phonometrica says how many
+where they were, and their properties and description are kept (those of native annotations and notes are in the files
+themselves, and come back when the files are found). When you open the project, Phonometrica says how many
 files were not found and offers to locate them. You can also choose ``File > Locate missing files...``, or double-click a
 missing file.
 
@@ -184,6 +185,13 @@ In addition to properties, each file can be annotated with a
 **description**, a free-form string which can be used to store any kind of
 information, and which is also exposed to the search engine to filter
 files.
+
+**Where metadata is stored.** Native annotations (``.phon-annot``) and research notes keep their properties and
+description in the file itself, so that they travel with it: a file copied to another project, or shared with a
+colleague, keeps its metadata. Notes store it as YAML front matter, which other Markdown editors understand too (see
+:ref:`notes-markdown`). For the other files (sounds, TextGrids, scripts, datasets...), whose formats have no room for
+it, the metadata is stored in the project file. Projects saved by versions before 1.0 also stored the metadata of
+native annotations and notes in the project file: it is moved into the files the next time you save the project.
 
 
 .. _import-metadata:

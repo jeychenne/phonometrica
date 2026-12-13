@@ -114,6 +114,26 @@ not change the file. Characters that would otherwise be read as formatting are e
 left as they are. Empty paragraphs are not kept: Markdown separates paragraphs with a blank line, and has no way to
 store an empty one.
 
+**Metadata.** The properties and the description of a note (see :ref:`properties <properties>`) are stored at the top
+of the note, as YAML front matter: a block between two lines of three dashes, which Pandoc, Quarto, Obsidian and many
+other programs use for the same purpose (GitHub shows it as a table). For example::
+
+    ---
+    description: Outliers found in the second session
+    Speaker: F03
+    Age: 34
+    ---
+
+    # Outliers
+    ...
+
+The editor does not show this block: properties are edited in the inspector, as for any other file. Values that are
+not quoted are read as numbers (``34``) or Booleans (``true``, ``false``) when they look like one, and as text
+otherwise; a quoted value (``"34"``) is always text. A value whose type differs from the type of its category in the
+project is not read as a property. Other entries of the front matter, such as lists of tags written by another program,
+are not properties either, but they are kept when Phonometrica saves the note, and so is any entry whose value did not
+change.
+
 **Markdown written elsewhere.** Notes written with another editor can use a few things that the toolbar does not offer:
 code blocks, block quotes, horizontal lines and headings of levels 4 to 6. They are shown and kept when the note is
 saved. In a code block, ``Enter`` starts a new line of code, and ``Enter`` on an empty line ends the block. Some

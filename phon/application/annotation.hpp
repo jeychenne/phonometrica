@@ -179,6 +179,8 @@ public:
 
 	bool needs_metadata_node() const override;
 
+	void merge_project_metadata(xml_node meta_node) override;
+
 protected:
 
 	void read_from_native();
@@ -207,6 +209,9 @@ private:
 	double m_textgrid_xmax = std::nan("");
 
 	Type m_type = Undefined;
+
+	// The path of the bound sound as metadata stored it (see merge_project_metadata).
+	String m_stored_sound;
 
 	bool m_modified = false;
 };

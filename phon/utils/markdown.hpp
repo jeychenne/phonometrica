@@ -36,6 +36,8 @@
  * Known limitation of Markdown itself: emphasis that starts or ends with punctuation in the middle of a word          *
  * (a**(b)**c) cannot be written so that it reads back as emphasis.                                                    *
  *                                                                                                                     *
+ * Metadata (YAML front matter) is handled by phon/utils/front_matter.hpp: parse() skips it, write() does not write it.*
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_MARKDOWN_HPP
@@ -50,6 +52,7 @@
 #include <string_view>
 #include <vector>
 #include <phon/string.hpp>
+#include <phon/utils/front_matter.hpp>
 
 #include <cmark-gfm.h>
 #include <cmark-gfm-extension_api.h>
@@ -232,11 +235,15 @@ inline void collect_text(cmark_node *n, std::string &out)
 // Nesting deeper than this is not converted (its text is kept): it protects the stack against pathological input.
 constexpr int max_depth = 200;
 
-inline Node convert(cmark_node *n, int depth)
+inline Node convert(cmark_node *n, int depth, int line_offset)
 {
 	Node node;
 	node.begin = { cmark_node_get_start_line(n), cmark_node_get_start_column(n) };
 	node.end = { cmark_node_get_end_line(n), cmark_node_get_end_column(n) };
+	if (node.begin.line > 0)
+		node.begin.line += line_offset;
+	if (node.end.line > 0)
+		node.end.line += line_offset;
 
 	switch (cmark_node_get_type(n))
 	{
@@ -335,7 +342,7 @@ inline Node convert(cmark_node *n, int depth)
 	}
 
 	for (cmark_node *c = cmark_node_first_child(n); c; c = cmark_node_next(c))
-		node.children.push_back(convert(c, depth + 1));
+		node.children.push_back(convert(c, depth + 1, line_offset));
 
 	return node;
 }
@@ -1387,8 +1394,16 @@ private:
 // ── Interface ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // Parse a Markdown document (CommonMark with the GitHub extensions selected in `options`). Invalid UTF-8 is replaced.
-inline Node parse(Substring markdown, const ParseOptions &options = {})
+// A front matter block is skipped (see front_matter.hpp); source positions still count the lines from the top of the
+// text.
+inline Node parse(Substring text, const ParseOptions &options = {})
 {
+	std::string_view markdown;
+	split_front_matter(text, &markdown);
+	int line_offset = 0;
+	for (const char *p = text.data(); p < markdown.data(); p++)
+		line_offset += *p == '\n';
+
 	detail::ensure_extensions_registered();
 
 	int flags = CMARK_OPT_VALIDATE_UTF8 | CMARK_OPT_STRIKETHROUGH_DOUBLE_TILDE;
@@ -1411,7 +1426,7 @@ inline Node parse(Substring markdown, const ParseOptions &options = {})
 	if (!root)
 		return Node(NodeType::Document);
 
-	return detail::convert(root.get(), 0);
+	return detail::convert(root.get(), 0, line_offset);
 }
 
 // Bring a document to the form that write() produces (see canonicalize_inlines): writing it and parsing the result

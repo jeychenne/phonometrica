@@ -24,6 +24,10 @@ Phonometrica follows as references without including any of their code.
      - Boost contributors
      - BSL-1.0
      - `boost.org <https://www.boost.org>`_
+   * - cmark-gfm
+     - John MacFarlane, GitHub and contributors
+     - BSD-2-Clause
+     - `github.com/github/cmark-gfm <https://github.com/github/cmark-gfm>`_
    * - CppAD
      - Brad Bell and contributors
      - EPL-2.0 / GPL-2+

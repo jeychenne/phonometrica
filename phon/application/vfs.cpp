@@ -673,6 +673,15 @@ void Document::metadata_from_xml(xml_node meta_node)
 	}
 }
 
+void Document::merge_project_metadata(xml_node meta_node)
+{
+	auto properties = m_properties;
+	auto description = m_description;
+	metadata_from_xml(meta_node);
+	if (m_properties != properties || m_description != description)
+		m_metadata_modified = true;
+}
+
 Property Document::parse_property(xml_node prop_node, const std::type_info &type)
 {
 	static std::string_view category_tag = "Category";

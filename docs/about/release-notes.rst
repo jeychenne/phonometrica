@@ -12,9 +12,21 @@ Release notes
 - Notes written by earlier versions (HTML in ``.phon-note`` files) are still opened, and saved in Markdown the next
   time they are saved, under the same name. Underlining is not kept, because Markdown cannot store it, and the
   **Underline** button is gone. A note saved by 1.0 is shown as plain Markdown text by Phonometrica 0.9.
+- The properties and the description of a note are stored in the note itself, as YAML front matter (the block of
+  metadata at the top of a Markdown file that Pandoc, Quarto and Obsidian use too), so that they travel with it. Other
+  entries of the front matter are kept. Notes' properties used to be lost when the project was reopened.
 - Markdown files written with other editors can be added to the Notes folder. Code blocks, block quotes, horizontal
   lines and headings of levels 4 to 6 are shown and kept. A note with tables, images, HTML, footnotes or list items
   of several paragraphs opens read-only, and **Edit anyway...** says what saving it would simplify.
+
+**Metadata of native annotations**
+
+- Native annotations (``.phon-annot``) keep their metadata (properties, description, sound file) in their own file
+  only; the project file no longer stores a copy. A change of metadata alone is now saved in the annotation file: until
+  now it was only saved in the project, so the two copies could differ, and a property removed from an annotation
+  could come back when the project was reopened. Projects saved by earlier versions are read as before, and the
+  metadata they hold moves into the annotation files the next time the project is saved. TextGrids, whose format has
+  no room for metadata, still keep it in the project file.
 
 **A new interface**
 

@@ -488,7 +488,8 @@ bool Annotation::modified() const
 
 bool Annotation::content_modified() const
 {
-	return m_modified || Document::content_modified();
+	// A native annotation keeps its metadata (properties, description, bound sound) in its own file.
+	return m_modified || Document::content_modified() || (is_native() && m_metadata_modified);
 }
 
 String Annotation::left_context(intptr_t layer, intptr_t event, intptr_t offset, intptr_t length, const String &separator) const
@@ -560,9 +561,19 @@ void Annotation::metadata_to_xml(xml_node meta_node)
 
 bool Annotation::needs_metadata_node() const
 {
-	// Annotations always need a metadata node if they have a bound sound,
-	// so that the binding is persisted in the project file.
+	// A native annotation keeps its metadata in its own file: the project file does not store it. Other annotations
+	// (TextGrids) cannot, so the project stores it, including the bound sound.
+	if (is_native())
+		return false;
 	return Document::needs_metadata_node() || has_sound();
+}
+
+void Annotation::merge_project_metadata(xml_node meta_node)
+{
+	String sound = m_stored_sound;
+	Document::merge_project_metadata(meta_node);
+	if (m_stored_sound != sound)
+		m_metadata_modified = true;
 }
 
 void Annotation::write_as_native(const String &path)
@@ -659,6 +670,8 @@ void Annotation::metadata_from_xml(xml_node meta_node)
 	{
 		if (node.name() == sound_tag)
 		{
+			m_stored_sound = node.text().get();
+
 			// Don't import the sound file here — it's already in the corpus (or will be
 			// once loading finishes). Instead, record the binding so that bind_annotations()
 			// can resolve it after the entire corpus is loaded.

@@ -19,7 +19,8 @@
  *  1. the canonical form written for Markdown read from elsewhere;                                                    *
  *  2. escaping: text full of syntax characters is written so that it reads back unchanged;                            *
  *  3. idempotence: writing what was written gives the same text, and the same tree;                                   *
- *  4. random documents: writing and parsing any tree gives the same tree back (the parser checks the writer).         *
+ *  4. random documents: writing and parsing any tree gives the same tree back (the parser checks the writer);        *
+ *  5. front matter (YAML metadata at the top of a document): reading, keeping what is not understood, quoting.        *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -293,6 +294,58 @@ static void test_idempotence()
 }
 
 
+// ── 5. Front matter ────────────────────────────────────────────────────────────────────────────────────────────────
+
+static void test_front_matter()
+{
+	std::printf("\n== Front matter\n");
+	using md::FrontMatterEntry;
+	std::string_view body;
+
+	auto fm = md::split_front_matter("---\ntitle: A note\nage: 34\nq: \"x: y\"\ntags: [a, b]\nlist:\n  - a\n  - b\n"
+	                                 "# comment\n---\n\n# Text\n", &body);
+	check(fm.present && fm.entries.size() == 6, "entries are read");
+	check(fm.entries.size() == 6 && fm.entries[0].kind == FrontMatterEntry::Kind::Plain && str(fm.entries[0].key) == "title"
+	      && str(fm.entries[0].value) == "A note", "a plain value");
+	check(fm.entries.size() == 6 && fm.entries[2].kind == FrontMatterEntry::Kind::Quoted && str(fm.entries[2].value) == "x: y",
+	      "a quoted value");
+	check(fm.entries.size() == 6 && fm.entries[3].kind == FrontMatterEntry::Kind::Raw && str(fm.entries[3].key) == "tags",
+	      "a flow list is kept raw");
+	check(fm.entries.size() == 6 && fm.entries[4].kind == FrontMatterEntry::Kind::Raw &&
+	      str(fm.entries[4].source) == "list:\n  - a\n  - b", "a block list is kept raw, with its lines");
+	check(fm.entries.size() == 6 && fm.entries[5].key.empty() && str(fm.entries[5].source) == "# comment", "a comment is kept");
+	check(body == "# Text\n", "the body starts after the front matter and its blank line");
+
+	md::split_front_matter("---\nnot closed\n", &body);
+	check(body == "---\nnot closed\n", "without a closing line, there is no front matter");
+	check(!md::split_front_matter("\n---\na: 1\n---\n").present, "not at the very top: no front matter");
+	auto crlf = md::split_front_matter("\xEF\xBB\xBF---\r\na: 1\r\n...\r\nText\r\n", &body);
+	check(crlf.present && crlf.entries.size() == 1 && str(crlf.entries[0].value) == "1" && body == "Text\r\n",
+	      "a byte order mark, CRLF and ... as the closing line");
+	auto escapes = md::split_front_matter("---\na: \"tab\\there\\nline \\u00E9\"\nb: 'it''s'\n---\n");
+	check(escapes.entries.size() == 2 && str(escapes.entries[0].value) == "tab\there\nline \xC3\xA9"
+	      && str(escapes.entries[1].value) == "it's", "escapes in quoted values");
+
+	auto yaml = [](const char *s) { return str(md::yaml_text(s)); };
+	check(yaml("F03") == "F03" && yaml("ɛ̃ et ʁ") == "ɛ̃ et ʁ" && yaml("a b") == "a b", "plain texts stay plain");
+	check(yaml("34") == "\"34\"" && yaml("true") == "\"true\"" && yaml("no") == "\"no\"" && yaml("null") == "\"null\"",
+	      "texts that YAML would read as something else are quoted");
+	check(yaml("a: b") == "\"a: b\"" && yaml("#x") == "\"#x\"" && yaml("") == "\"\"" && yaml(" x") == "\" x\"" &&
+	      yaml("2026-12-13") == "\"2026-12-13\"" && yaml("- x") == "\"- x\"", "and texts with YAML syntax");
+	check(yaml("a\"b\nc") == "\"a\\\"b\\nc\"", "quotes and new lines are escaped");
+	for (const char *s : { "34", "a: b", "a\"b\nc", "it's", "\\", "  ", "x #y", "[a]" })
+	{
+		auto back = md::split_front_matter("---\nk: " + std::string(md::yaml_text(s).view()) + "\n---\n");
+		check(back.entries.size() == 1 && back.entries[0].is_scalar() && str(back.entries[0].value) == s,
+		      std::string("\"") + s + "\" reads back");
+	}
+
+	Node d = md::parse("---\ntitle: x\n---\n\n# Heading\n");
+	check(d.children.size() == 1 && d.children[0].type == NodeType::Heading, "parse() skips the front matter");
+	check(d.children.size() == 1 && d.children[0].begin.line == 5, "source lines count from the top of the file");
+}
+
+
 // ── 4. Random documents ────────────────────────────────────────────────────────────────────────────────────────────
 
 class Generator
@@ -544,6 +597,7 @@ int main(int argc, char **argv)
 	test_canonical_form();
 	test_escaping();
 	test_idempotence();
+	test_front_matter();
 	test_random_documents();
 
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);

@@ -903,6 +903,12 @@ if(WITH_APPLICATION)
     target_link_libraries(test_markdown PRIVATE phon_engine cmark_gfm)
     add_test(NAME markdown COMMAND test_markdown)
 
+    # Where metadata is stored: notes' front matter, native annotations' own files, the project file for the others
+    # (see tools/test_file_metadata.cpp).
+    add_executable(test_file_metadata tools/test_file_metadata.cpp)
+    target_link_libraries(test_file_metadata PRIVATE phon-app phon_engine)
+    add_test(NAME file_metadata COMMAND test_file_metadata)
+
     # Headless test of the relinking of missing files (see tools/test_relink.cpp).
     add_executable(test_relink tools/test_relink.cpp)
     target_link_libraries(test_relink PRIVATE phon-app phon_engine)

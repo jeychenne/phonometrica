@@ -359,10 +359,17 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 					throw error("Invalid Document type: %", cls);
 				}
 
-				// Read inline metadata from the project file.
+				// Read inline metadata from the project file. A native annotation keeps its metadata in its own file
+				// (read when it was created): projects written before 1.0 stored it here too, and what is only here
+				// moves to the annotation file at the next save.
 				auto meta_child = node.child("Metadata");
-				if (meta_child) {
-					vfile->metadata_from_xml(meta_child);
+				if (meta_child)
+				{
+					auto *annot = dynamic_cast<Annotation *>(vfile.get());
+					if (annot && annot->is_native())
+						annot->merge_project_metadata(meta_child);
+					else
+						vfile->metadata_from_xml(meta_child);
 				}
 
 				register_file(vfile->path(), vfile);
@@ -739,7 +746,11 @@ void Project::parse_notes(xml_node root, Directory *folder)
 
 			try
 			{
+				// A note keeps its metadata in its front matter (read when it was created). Projects written before 1.0
+				// stored it here: it moves to the note at the next save.
 				auto note = Handle<Note>::make(folder, std::move(path));
+				if (auto meta_child = node.child("Metadata"))
+					note->merge_project_metadata(meta_child);
 				folder->append(note, false);
 				register_file(note->path(), note);
 			}
