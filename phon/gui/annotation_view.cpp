@@ -653,6 +653,24 @@ void AnnotationView::appendLayers(std::vector<Layer> layers)
 		submit(std::make_unique<AppendLayersCommand>(this, std::move(layers)));
 }
 
+intptr_t AnnotationView::adoptNewLayers()
+{
+	const intptr_t shown = intptr_t(m_layers.size());
+	const intptr_t count = m_annot->layer_count();
+	if (count <= shown)
+		return 0;
+
+	// Take the new layers out of the annotation and append them again through the undo stack, which creates their
+	// widgets: the view then shows them, and undo removes them.
+	std::vector<Layer> layers;
+	for (intptr_t i = shown; i < count; i++)
+		layers.push_back(m_annot->layers()[i]);
+	for (intptr_t i = count - 1; i >= shown; i--)
+		m_annot->remove_layer(i);
+	appendLayers(std::move(layers));
+	return count - shown;
+}
+
 void AnnotationView::onPhonetizeLayer()
 {
 	const QString title = tr("Phonetize transcription");

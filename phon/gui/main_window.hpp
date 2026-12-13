@@ -254,6 +254,9 @@ private:
 	// Icon of each document tab (by type of view), in the accent colour on the current tab.
 	void refreshTabIcons();
 
+	// After a script run: let every annotation view show the layers the script appended to its annotation.
+	void adoptScriptLayers();
+
 	// File details of the current view in the status bar (e.g. sample rate and duration of a sound).
 	void updateStatusDetails();
 

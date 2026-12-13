@@ -418,7 +418,8 @@ Release notes
   what they can and cannot detect. The outlier test is two-sided and its card says "More than expected" or "Fewer
   than expected" (it said "More than expected" for a significant deficit), and its *p*-value is no longer doubled
   where the binomial test's was not.
-- Fixed: the plot **Scaled Residuals vs Fitted** of a mixed model rose from left to right even for a correct model,
+- Fixed: the plot **Scaled Residuals vs Predicted** (formerly *Scaled Residuals vs Fitted*; the menu and the title
+  of the plot now have the same name) of a mixed model rose from left to right even for a correct model,
   because the residuals, computed with the random effects drawn afresh, were plotted against fitted values that
   contain the estimated random effects. The x-axis is now the rank of the fixed-effects predictions, as in DHARMa,
   and is labelled so; models without random effects keep their plot. The plot also shows the 0.25, 0.5 and 0.75
@@ -429,9 +430,48 @@ Release notes
   residuals and tests, and the dispersion test reported "Underdispersion" for correct models with many speakers. The
   smooth is now simulated as the random effect it is, from the variance its smoothing parameter implies, and the
   two forms give the same residuals.
-- The scaled residuals use much less memory, about 50 MB instead of about 800 MB for 100,000 observations, but take
-  about twice as long to compute (8 to 9 s instead of 4 s for 100,000 observations; under a tenth of a second for a
-  few hundred), since each simulated data set is now scored as the observed one.
+- The scaled residuals use much less memory, about 50 MB instead of about 800 MB for 100,000 observations, and are
+  computed faster, on several processor cores and in the background: the Diagnostics tab says that they are being
+  computed and stays responsive, and a result that arrives after you have moved to another model is discarded
+  (100,000 observations: about 0.6 s on six cores, 3 to 4 s on one, against 4 s before; each simulated data set is
+  now scored as the observed one).
+- **The scaled residuals change once in this version**: the simulated responses come from samplers written in
+  Phonometrica instead of those of the C++ standard library, whose draws differ between GCC, Clang and Microsoft's
+  compiler, so the same seed now gives the same simulations on every platform (the results may still differ in rare
+  cases, since the fitted parameters and some mathematical functions can differ in their last digits). The residuals
+  of a given model are therefore not those of earlier versions; they are the same on average, and the tests behave
+  as before. Also fixed: with a fixed seed, observation *i* of every data set of the same size received the same
+  random number to break ties, which made the outlier test of 0/1 responses far more conservative than intended
+  (0.03 outliers on average where 0.40 are expected); these random numbers now also depend on the data.
+- The seed and the number of simulations of the scaled residuals can be set in scripts: ``dharma(m, {"seed": 7,
+  "nsim": 2000})``, and the options ``seed`` and ``nsim`` of ``plot(m, d, "scaled_residuals")`` and ``"scaled_qq"``.
+  The Diagnostics tab keeps 1000 simulations and the seed 42.
+- The **dispersion test** of the scaled residuals no longer gives a verdict for Gaussian, Student *t*, beta and
+  negative binomial models: their scale parameter is estimated from the same residuals, so the test cannot detect
+  over- or underdispersion (for a Gaussian linear model its ratio is the same for every data set of a given size,
+  whatever the data), nor for 0/1 responses, whose variance is fixed by their mean (a logistic model that leaves out
+  a large speaker effect was never flagged). The card shows the ratio and says why there is no verdict; ``dharma()``
+  prints the same note. For Poisson models, the only family with a verdict, the observed variance is now corrected
+  for the coefficients estimated from the data (by the hat values of the fit; for mixed models and GAMs by
+  (n - 1)/(n - p)): a correct Poisson model with a factor of 200 levels and 1,000 observations was reported as
+  underdispersed in 96 % of data sets.
+- With too many estimated coefficients for the number of observations, the tests of the scaled residuals reject
+  correct models too often (the observed residuals come from a fit that absorbed the coefficients, the simulated ones
+  are not refitted): with a factor of 200 levels and 5 observations per level, the uniformity test rejected 37 % of
+  correct Poisson models. The uniformity and outlier cards now show a note instead of a verdict when p/√n is above 3
+  (p the estimated coefficients that the simulations do not redraw, n the observations), the dispersion card when
+  there are fewer than 5 observations per coefficient; the statistic and p-value are still shown, and dharma()
+  prints the same note. The manual describes the test
+  as it is computed (the variance of the raw residuals, not of the scaled residuals).
+- The Diagnostics tab shows the fit's warning above the cards of the residual tests when the fit did not converge
+  or is not well identified (separated data, a boundary fit, a parameter on a bound), as the Post-hoc tab does, and
+  ``dharma()`` prints it. For a model that fits the data exactly (residual standard deviation zero), the scaled
+  residuals are not defined: a message replaces the plot and the cards (they said "The residuals are not uniform"
+  and "Underdispersion").
+- The message for a mixed model saved by an earlier version without its random-effects design is shorter, and the
+  manual, the scripting reference and the source say that the scaled residuals are derived from the R package DHARMa
+  0.4.7 (GPL-3), which DHARMa version and options reproduce them, and that the *p*-values of the uniformity and
+  outlier tests are not DHARMa's.
 - Messages and headings of post hoc tables: script output says on which scale the means, the contrasts and the slopes
   of a model with a non-identity link are; the Post-hoc tab says that the slopes of such a model are on the link
   scale; the heading *t* or *z* of contrasts within a factor looks at every level of it, not only the first;

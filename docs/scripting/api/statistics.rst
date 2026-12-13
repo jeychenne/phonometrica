@@ -632,33 +632,58 @@ Diagnostics
 -----------
 
 .. function:: dharma(model)
+              dharma(model, options as Table)
 
-Computes simulation-based residual diagnostics similar to the DHARMa package in R [HAR2022]_ and prints the results.
-(This function was named ``test_residuals`` in the old engine.) Three tests are performed:
+Computes the simulation-based scaled residuals of ``model`` and their three tests, as the **Diagnostics** tab shows
+them (see "Scaled residuals" in :ref:`analysis-view`), and prints the results. The residuals are derived from the
+R package DHARMa, version 0.4.7 [HAR2024]_. (This function was named ``test_residuals`` in the old engine.) The
+function belongs to the application: it is not available in the statistics host used by the validation suites.
+When the fit carries a warning (it did not converge, or it is not well identified), the warning is printed first.
+Three tests are performed:
 
 * **Uniformity test** (Kolmogorov-Smirnov distance): tests whether the scaled residuals follow a uniform
   distribution, as expected if the model is correctly specified.
-* **Dispersion test**: checks for over- or under-dispersion by comparing the observed variance
-  of the scaled residuals to its expected value.
-* **Outlier test**: counts observations whose response falls entirely outside the simulated range, and says
-  whether there are more or fewer than expected when the difference is significant.
+* **Dispersion test**: compares the variance of the raw residuals (the response minus the fixed-effects
+  predictions) with the same variance in the simulated data sets (DHARMa's ``testDispersion``); a ratio above 1
+  suggests overdispersion, below 1 underdispersion. It is informative for Poisson models only, and their observed
+  variance is corrected for the coefficients estimated from the data (by the hat values of the fit, or by
+  (*n* - 1)/(*n* - *p*) for mixed models and GAMs; the uncorrected ratio is printed too). For Gaussian, Student *t*, beta and negative binomial models the scale parameter
+  is estimated from the same residuals, and for 0/1 responses the variance is fixed by the mean, so the ratio and
+  *p*-value are printed with a note instead of a verdict.
+* With too many estimated coefficients for the number of observations (*p*/√\ *n* above 3 for the uniformity and
+  outlier tests, fewer than 5 observations per coefficient for the dispersion test; *p* counts the coefficients the
+  simulations do not redraw), a test is printed with the note "Too many estimated coefficients (*p*) for the number
+  of observations (*n*) for this test to be reliable" and no verdict (see "Scaled residuals" in
+  :ref:`analysis-view`).
+* **Outlier test**: counts the scaled residuals below 1/(*m* + 1) or above *m*/(*m* + 1), *m* the number of
+  simulations (for a continuous response, the observations that lie below or above all their simulated values; for
+  counts and 0/1 responses, randomized residuals that fall in those tails), and says whether there are more or fewer
+  than expected when the difference is significant.
 
-For **frequentist models**, the simulations are drawn from the fitted model (1000 replicates, with the random effects
-of mixed models drawn afresh for each). The *p*-values of the uniformity and outlier tests are Monte Carlo *p*-values:
-the observed statistic is compared with the statistics of the simulated data sets, each scored as the observed one
-(see "Scaled residuals" in :ref:`analysis-view`). They take the correlation of the residuals within groups and
-the discreteness of counts into account, and they are conservative.
+The responses are simulated from the fitted model (1000 simulated data sets by default, with the random effects of
+mixed models drawn afresh for each: *unconditional* simulation). The *p*-values of the uniformity and outlier tests
+are Monte Carlo *p*-values: the observed statistic is compared with the statistics of the simulated data sets, each
+scored as the observed one. They take the correlation of the residuals within groups and the discreteness of counts
+into account, and they are conservative.
 
-For **Bayesian models**, the same DHARMa-style diagnostics are used: scaled residuals are
-computed from the marginal predictive distribution at the posterior mean (with random effects
-re-drawn from their estimated covariance for mixed-effects models), and the reported
-*p*-values are frequentist p-values from the simulation reference distribution. The
-interpretation is the same as for frequentist fits.
+For **Bayesian models**, the responses are simulated at the posterior mean (with random effects redrawn from their
+estimated covariance for mixed-effects models), so that the posterior uncertainty is not reflected; the reported
+*p*-values are frequentist *p*-values from the simulated data sets, and their interpretation is the same as for
+frequentist fits.
+
+``options`` may contain:
+
+* ``"nsim"``: the number of simulated data sets, an integer from 2 to 5000 (default 1000);
+* ``"seed"``: the seed of the simulations, an integer from 0 to 4294967295 (default 42).
+
+With the same seed and number of simulations, the same model always gives the same residuals and tests. Running the
+function with a few other seeds shows how much a borderline *p*-value owes to the simulations.
 
 Example::
 
    var m = fit("count ~ condition + (1|subject)", ds, "poisson")
    dharma(m)
+   dharma(m, {"seed": 7, "nsim": 2000})
 
 
 Advanced diagnostics
@@ -1323,4 +1348,4 @@ Example::
 References
 ----------
 
-.. [HAR2022] Hartig, Florian. 2022. DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed) Regression Models. R package. https://CRAN.R-project.org/package=DHARMa.
+.. [HAR2024] Hartig, Florian. 2024. DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed) Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa.

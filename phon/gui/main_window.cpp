@@ -741,6 +741,9 @@ void MainWindow::createDockWidgets()
 	m_console = new Console(m_runtime, tools_stack);
 	m_output = new OutputPanel(tools_stack);
 
+	// Code run from the console, the Run script menu or a plugin action may have added layers to an open annotation.
+	connect(m_console, &Console::codeExecuted, this, &MainWindow::adoptScriptLayers);
+
 	// A line of an error trace was clicked: show it in its script, opening the script if needed.
 	connect(m_console, &Console::locationActivated, this, [this](const QString &file, int line) {
 		auto findView = [this, &file]() -> std::pair<int, ScriptView *> {
@@ -2854,6 +2857,26 @@ void MainWindow::showCurrentDocumentInfo()
 	}
 }
 
+void MainWindow::adoptScriptLayers()
+{
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel)
+			continue;
+		for (auto *v : panel->views())
+		{
+			if (auto *av = qobject_cast<AnnotationView *>(v))
+			{
+				auto count = av->adoptNewLayers();
+				if (count > 0 && std::getenv("PHON_GUI_SMOKE"))
+					std::fprintf(stderr, "[script] %ld layer(s) added to the view of %s\n", long(count),
+					             av->annotation()->path().data());
+			}
+		}
+	}
+}
+
 void MainWindow::refreshTabIcons()
 {
 	auto iconPath = [](QWidget *page) -> QString {
@@ -4482,7 +4505,10 @@ void MainWindow::openScript(const Handle<Script> &script)
 {
 	auto *view = new ScriptView(m_runtime, m_console, script);
 	// A progress dialog the script opened must not outlive the run (a stopped script never closes it).
-	connect(view, &ScriptView::scriptFinished, this, [this]() { m_script_progress.reset(); });
+	connect(view, &ScriptView::scriptFinished, this, [this]() {
+		m_script_progress.reset();
+		adoptScriptLayers();
+	});
 	addViewTab(view);
 }
 
@@ -5046,6 +5072,13 @@ void MainWindow::setShellFunctions()
 
 	rt.add_function("view_text", [this, qstr](Isolate &iso, const String &path, const String &title) {
 		auto content = guarded(iso, [&] { return File::read_all(path); });
+
+		// Smoke mode: a modal dialog would hang the run, since nobody can close it offscreen.
+		if (std::getenv("PHON_GUI_SMOKE"))
+		{
+			std::fprintf(stderr, "[view_text] %s\n%s\n", title.data(), content.data());
+			return;
+		}
 
 		auto *dlg = new QDialog(this);
 		dlg->setWindowTitle(qstr(title));

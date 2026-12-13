@@ -47,6 +47,7 @@
 #include <QTreeView>
 #include <QLineEdit>
 #include <QAction>
+#include <QMenu>
 #include <phon/application/settings.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
@@ -439,6 +440,30 @@ int main(int argc, char **argv)
 				QTimer::singleShot(2500, &window, [&window]() {
 					if (auto *view = window.findChild<ScriptView *>())
 						view->execute();
+				});
+			}
+			// PHON_GUI_ACTION=<text> triggers the menu action with that text, such as a plugin's action (after
+			// PHON_GUI_OPEN has opened its file).
+			if (const char *name = std::getenv("PHON_GUI_ACTION"))
+			{
+				QString text = QString::fromLocal8Bit(name);
+				QTimer::singleShot(3000, &window, [&window, text]() {
+					// Plugin menus have no parent widget: look in every menu, not only in the window's children.
+					QList<QAction *> actions = window.findChildren<QAction *>();
+					for (auto *widget : QApplication::allWidgets())
+					{
+						if (auto *menu = qobject_cast<QMenu *>(widget))
+							actions += menu->actions();
+					}
+					for (auto *action : actions)
+					{
+						if (action->text() == text)
+						{
+							action->trigger();
+							return;
+						}
+					}
+					std::fprintf(stderr, "[smoke] no action called \"%s\"\n", text.toUtf8().constData());
 				});
 			}
 			// PHON_GUI_PALETTE=<text> opens the command palette and types <text> into it.

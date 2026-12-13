@@ -673,6 +673,11 @@ public:
 	void clear();
 	bool hasData() const;
 
+	/// Clear the plot and show a short message in its place (for instance while its data are being computed). The
+	/// next clear() or set*() removes it.
+	void showMessage(const QString &text);
+	QString message() const { return m_message; }
+
 	void savePNG(const QString &path);
 	void savePDF(const QString &path);
 	void saveSVG(const QString &path);
@@ -779,6 +784,9 @@ private:
 
 	// Guide lines over a scatter plot (setGuideLines)
 	std::vector<GuideLine> m_guide_lines;
+
+	// Message drawn in place of an empty plot (showMessage).
+	QString m_message;
 
 	// Regression line overlay (scatter only)
 	bool m_show_regression = false;

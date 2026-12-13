@@ -618,6 +618,43 @@ int main(int argc, char **argv)
 		      "removing a layer from its menu can be undone");
 	}
 
+	// ── Layers that a script appends to an annotation open in a view ────────────────────────────────────────────────
+
+	{
+		String script_path = filesystem::join(dir, "script_layers.TextGrid");
+		write_textgrid(script_path);
+		auto doc = Handle<Annotation>::make(nullptr, script_path);
+		AnnotationView view(doc);
+		view.resize(1000, 600);
+		const Layer words = doc->layers()[0];
+		const Layer tones = doc->layers()[1];
+		check(view.adoptNewLayers() == 0, "a view with all its layers adopts nothing");
+
+		// What the script natives do (duplicate_layer, set_layer_label, set_event_text), behind the view's back.
+		doc->duplicate_layer(0, 2);
+		doc->set_layer_label(2, "E");
+		doc->duplicate_layer(0, 3);
+		doc->set_layer_label(3, "AB");
+		check(view.findChildren<LayerWidget *>().size() == 2, "the view does not know about the new layers yet");
+
+		check(view.adoptNewLayers() == 2, "the view adopts the two layers the script appended");
+		QApplication::processEvents();
+		check(doc->layer_count() == 4 && view.findChildren<LayerWidget *>().size() == 4, "the new layers are displayed");
+		check(doc->get_layer_label(2) == "E" && doc->get_layer_label(3) == "AB" && same_layer(doc->layers()[0], words)
+		      && same_layer(doc->layers()[1], tones), "the layers keep their order and contents");
+		check(view.isModified(), "the annotation is modified, not saved");
+		check(view.adoptNewLayers() == 0, "adopting again does nothing");
+
+		view.undo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 2 && view.findChildren<LayerWidget *>().size() == 2,
+		      "one undo removes the layers added by the script");
+		view.redo();
+		QApplication::processEvents();
+		check(doc->layer_count() == 4 && doc->get_layer_label(3) == "AB" && view.findChildren<LayerWidget *>().size() == 4,
+		      "redo adds them again");
+	}
+
 	// ── Output dialogs: the format and the extension of the path stay in step ──────────────────────────────────────
 
 	{

@@ -1416,9 +1416,18 @@ void PlotWidget::setFacetEffectsShared(std::vector<QString> level_labels,
 }
 
 
+void PlotWidget::showMessage(const QString &text)
+{
+	clear();
+	m_message = text;
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
+	m_message.clear();
 	m_guide_lines.clear();
 	m_s3_groups.clear();
 	m_x.clear();
@@ -5657,6 +5666,11 @@ void PlotWidget::rebuildCache()
 	QPainter painter(&m_cache);
 	if (m_mode == Mode::Empty) {
 		m_cache.fill(pal().background);
+		if (!m_message.isEmpty())
+		{
+			painter.setPen(pal().muted);
+			painter.drawText(QRect(0, 0, w, h), Qt::AlignCenter | Qt::TextWordWrap, m_message);
+		}
 	} else {
 		renderPlot(painter, w, h);
 	}

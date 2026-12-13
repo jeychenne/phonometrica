@@ -2339,28 +2339,89 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── DHARMa-style diagnostics ────────────────────────────────
 
-	rt.add_function("dharma", [&rt, format_p](Isolate &iso, const Model &model) {
+	// dharma(model [, options]): the simulation-based scaled residuals and their tests (scaled_residuals.hpp), as
+	// the Diagnostics tab shows them. Options: "nsim" (2 to 5000, default 1000), "seed" (0 to 4294967295, default 42).
+	auto dharma = [&rt, format_p](Isolate &iso, const Model &model, const stats::ScaledResidualOptions &options) {
 		guarded(iso, [&] {
-			auto result = stats::compute_scaled_residuals(model);
+			auto result = stats::compute_scaled_residuals(model, options);
 
-			rt.printf("\nDHARMa-style simulation-based residual diagnostics\n");
-			rt.printf("==================================================\n");
+			rt.printf("\nSimulation-based scaled residuals (derived from DHARMa 0.4.7)\n");
+			rt.printf("=============================================================\n");
+			const String warning = stats::posthoc_fit_warning(model);
+			if (!warning.empty()) rt.printf("%s\n\n", warning.data());
 			rt.printf("%d simulated data sets (seed %u); the p-values of the uniformity and outlier tests are\n"
 			          "Monte Carlo p-values among the simulated data sets.\n\n", result.nsim, result.seed);
+			const std::string too_few = stats::too_many_coefficients_note(result.coefficients, double(model.nobs));
 			rt.printf("Uniformity test (Kolmogorov-Smirnov distance from U(0,1)):\n");
-			rt.printf("  D = %.4f,  p-value = %s\n\n",
-			          result.ks_statistic, format_p(result.ks_pvalue).c_str());
-			rt.printf("Dispersion test:\n");
-			rt.printf("  ratio = %.4f,  p-value = %s\n\n",
-			          result.dispersion_ratio, format_p(result.dispersion_pvalue).c_str());
+			rt.printf("  D = %.4f,  p-value = %s\n", result.ks_statistic, format_p(result.ks_pvalue).c_str());
+			if (!result.ks_reliable) rt.printf("  %s No verdict.\n", too_few.c_str());
+			rt.printf("\n");
+			rt.printf("Dispersion test (variance of the raw residuals, observed / simulated):\n");
+			if (result.dispersion_informative)
+			{
+				const char *verdict = !(result.dispersion_pvalue < 0.05) || !result.dispersion_reliable ? ""
+				                      : result.dispersion_ratio > 1 ? "  (overdispersion)" : "  (underdispersion)";
+				rt.printf("  ratio = %.4f,  p-value = %s%s\n",
+				          result.dispersion_ratio, format_p(result.dispersion_pvalue).c_str(), verdict);
+				if (result.dispersion_corrected)
+					rt.printf("  The observed variance is corrected for the coefficients estimated from the data "
+					          "(times %.4f); uncorrected ratio %.4f.\n", result.dispersion_correction,
+					          result.dispersion_ratio_raw);
+				if (!result.dispersion_reliable) rt.printf("  %s No verdict.\n", too_few.c_str());
+				rt.printf("\n");
+			}
+			else
+			{
+				rt.printf("  ratio = %.4f,  p-value = %s\n  %s\n\n", result.dispersion_ratio,
+				          format_p(result.dispersion_pvalue).c_str(), stats::dispersion_not_informative_note(model.family));
+			}
 			rt.printf("Outlier test:\n");
-			const char *verdict = (result.outlier_pvalue < 0.05 && result.outlier_direction != 0)
+			const char *verdict = (result.outlier_pvalue < 0.05 && result.outlier_direction != 0 && result.outliers_reliable)
 			                      ? (result.outlier_direction > 0 ? "  (more than expected)" : "  (fewer than expected)")
 			                      : "";
-			rt.printf("  outliers = %d (%.1f expected),  p-value = %s%s\n\n",
+			rt.printf("  outliers = %d (%.1f expected),  p-value = %s%s\n",
 			          result.n_outliers, result.outliers_expected, format_p(result.outlier_pvalue).c_str(), verdict);
+			if (!result.outliers_reliable) rt.printf("  %s No verdict.\n", too_few.c_str());
+			rt.printf("\n");
 			return 0;
 		});
+	};
+	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model) {
+		dharma(iso, model, stats::ScaledResidualOptions());
+	});
+	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model, const Table &options) {
+		stats::ScaledResidualOptions opt;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String();
+			const Variant v = options.get(k);
+			double x = std::nan("");
+			if (!v.is<bool>())
+			{
+				try { x = v.to<double>(); } catch (std::exception &) { }   // not a number: x stays NaN, refused below
+			}
+			if (key == "nsim")
+			{
+				if (!(x >= 2 && x <= 5000) || x != std::floor(x))
+					iso.raise(String("[Value error] dharma() options: \"nsim\" must be an integer between 2 and 5000."), 0);
+				opt.nsim = (int) x;
+			}
+			else if (key == "seed")
+			{
+				if (!(x >= 0 && x <= 4294967295.0) || x != std::floor(x))
+					iso.raise(String("[Value error] dharma() options: \"seed\" must be an integer between 0 and "
+					                 "4294967295."), 0);
+				opt.seed = (unsigned int) x;
+			}
+			else
+			{
+				iso.raise(String::format("[Value error] dharma() options: unknown key \"%s\". Supported keys: "
+				                         "\"nsim\", \"seed\".", key.data()), 0);
+			}
+		}
+		dharma(iso, model, opt);
 	});
 
 	// ── Array statistics ────────────────────────────────────────

@@ -137,7 +137,8 @@ kind                    plot
 ``"effects"``           effect of a predictor, the others held fixed
 ``"residuals"``         residuals against fitted values
 ``"qq"``                normal Q-Q plot of the residuals
-``"scaled_residuals"``  scaled (simulation-based) residuals against the ranks of the predictions
+``"scaled_residuals"``  scaled (simulation-based) residuals against the ranks of the predictions (the plot
+                        **Scaled Residuals vs Predicted**)
 ``"scaled_qq"``         Q-Q plot of the scaled residuals against the uniform
 ``"acf"``               autocorrelation of the residuals (frequentist GAMs)
 ``"ppc"``               posterior predictive check (Bayesian models)
@@ -158,8 +159,10 @@ Options of effects plots, which use the names of :func:`predict` where it has th
 * ``scale``: ``"model"`` (the default) or ``"original"``, to undo the transformation of a transformed response or
   predictor (e.g. ``log(duration)``).
 
-``"posterior"`` takes ``coefficients``, the list of the coefficients to draw. All model plots take ``title``,
-``xlab``, ``ylab``, ``xlim`` and ``ylim``.
+``"posterior"`` takes ``coefficients``, the list of the coefficients to draw. ``"scaled_residuals"`` and
+``"scaled_qq"`` take ``nsim``, the number of simulated data sets (an integer from 2 to 5000, 1000 by default), and
+``seed``, the seed of the simulations (an integer from 0 to 4294967295, 42 by default), as :func:`dharma`. All model
+plots take ``title``, ``xlab``, ``ylab``, ``xlim`` and ``ylim``.
 
 Example::
 
@@ -204,7 +207,8 @@ The title and the axis labels, as drawn.
 
 The numbers behind the plot, as a ``Dataset``: the **Summary** table of the Explore tab (counts, means and confidence
 intervals, quartiles, the central track of trajectories...), the predictions drawn in an effects plot (``Fit``, ``CI
-lower``, ``CI upper``, the same columns as :func:`predict`), or the tests of the scaled residuals. Statistics are
+lower``, ``CI upper``, the same columns as :func:`predict`), or the tests of the scaled residuals (for a family whose
+dispersion test is not informative, its row is labelled so: see :func:`dharma`). Statistics are
 numeric columns, with missing values where the statistic cannot be computed. The dataset is not added to the project.
 
 

@@ -242,6 +242,12 @@ if(WITH_APPLICATION)
     )
 
     add_library(phon-app STATIC ${APP_SOURCES} ${VENDOR_APP_SOURCES} ${UTILS_SOURCES})
+    # The samplers and the simulation of the scaled residuals are computed without fused multiply-adds, so that a
+    # seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in stats_host).
+    if(NOT MSVC)
+        set_source_files_properties(phon/analysis/sampling.cpp phon/analysis/scaled_residuals.cpp
+                                    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
     set_property(TARGET phon-app PROPERTY POSITION_INDEPENDENT_CODE ON)
     target_link_libraries(phon-app PUBLIC phon_engine)
 
@@ -797,7 +803,7 @@ add_test(NAME version COMMAND test_version)
 # phon_test_binaries; see also phon/engine/CMakeLists.txt).
 add_test(NAME build_test_binaries
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
-                 --target test_version phon_unit_tests phon_repl test_family_numerics)
+                 --target test_version phon_unit_tests phon_repl test_family_numerics test_sampling)
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
@@ -827,6 +833,11 @@ if(TARGET phon_stats)
              COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/calibration_scaled_residuals.phon)
     set_tests_properties(stats_scaled_residuals_calibration PROPERTIES TIMEOUT 120)
+
+    # Random streams and samplers of the scaled residuals (audit A8-F10; tools/test_sampling.cpp): fixed draws, so
+    # that a change of algorithm or of platform behaviour is seen, and moments.
+    add_test(NAME sampling_streams COMMAND test_sampling)
+    set_tests_properties(sampling_streams PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
     # Pointwise functions of the statistical families against high-precision references (audit A1-F3, A1-F7, A1-F8;
     # tools/test_family_numerics.cpp).
@@ -964,6 +975,16 @@ if(WITH_APPLICATION)
         target_link_libraries(test_plot_script PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME plot_script COMMAND test_plot_script ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
+    # Scaled residuals of the Diagnostics tab computed in the background: stale results discarded, no crash when the
+    # model is refitted or removed or the view closed; the warning of a flagged fit (audit A8-F8, F9; see
+    # tools/test_scaled_residuals_view.cpp).
+    if(WITH_GUI)
+        add_executable(test_scaled_residuals_view tools/test_scaled_residuals_view.cpp)
+        target_link_libraries(test_scaled_residuals_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME scaled_residuals_view COMMAND test_scaled_residuals_view ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(scaled_residuals_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
     # Post-hoc tab and post hoc results after a reload: "within" with "slopes of" shows slopes (audit A7-F4);

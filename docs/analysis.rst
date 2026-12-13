@@ -1391,16 +1391,17 @@ Diagnostics tab
 
 The Diagnostics tab helps you check whether the model's assumptions are met. Its bar has the **Plot** menu on the
 left, and on the right **Save as** (the plot as a PNG image, a PDF or an SVG file, or **Copy as script**: a script
-that draws it with :func:`plot`) and **Detach** (the plot in a resizable window). The **Plot** menu lets you choose
-between four plot types:
+that draws it with :func:`plot`) and **Detach** (the plot in a resizable window). The **Plot** menu offers four plots
+for every model, a fifth for frequentist GAMs and two more for Bayesian models:
 
 - **Residuals vs Fitted**: plots raw residuals against fitted values. Look for random scatter
   around zero; patterns (e.g. a funnel shape) suggest violated assumptions.
 - **Normal Q-Q**: compares residual quantiles to theoretical normal quantiles. Points close
   to the diagonal indicate normally distributed residuals.
-- **Scaled Residuals vs Fitted**: uses simulation-based scaled residuals (see below), which
+- **Scaled Residuals vs Predicted**: uses simulation-based scaled residuals (see below), which
   should be uniformly distributed between 0 and 1 regardless of the model family. They are
-  plotted against the ranks of the predictions, scaled to (0, 1). For a mixed model, or a
+  plotted against the *ranks* of the predictions, scaled to (0, 1) (the x-axis is labelled
+  "rank transformed"), so that the points are spread evenly along it. For a mixed model, or a
   model with random-effect smooths ``s(g, bs = "re")``, the predictions are the
   *fixed-effects predictions*, without the random effects, as in DHARMa: the residuals are
   computed with the random effects drawn afresh (see below), and against predictions that
@@ -1418,8 +1419,8 @@ between four plot types:
   residuals, which should stay within the bounds; for a model without, a large value at
   lag 1 suggests refitting with AR(1) residuals (see `Autocorrelated residuals: AR(1)`_).
 
-When a Bayesian model is selected, two additional plot types — *Posterior Predictive Check*
-and *Posterior Densities* — appear in the drop-down. Both are described in
+When a Bayesian model is selected, two additional plot types, *Posterior Predictive Check*
+and *Posterior Densities*, appear in the menu. Both are described in
 `Diagnostics tab (Bayesian mode)`_ below.
 
 As in the Explore tab, the points in the four residual / Q-Q plots are linked to the source
@@ -1439,17 +1440,19 @@ non-Gaussian models: their expected distribution depends on the response family 
 fitted values, so it is hard to tell whether an unusual pattern reflects a genuine model
 problem or is simply an artefact of the distributional shape. Simulation-based *scaled
 residuals* solve this problem by comparing each observed value to a set of values simulated
-from the fitted model. Under a correctly specified model, the scaled residuals are uniformly
-distributed between 0 and 1 regardless of the family, which makes them easy to interpret
-visually and with formal tests.
+from the fitted model. Under a correctly specified model, each scaled residual is
+approximately uniformly distributed between 0 and 1 regardless of the family, which makes
+them easy to interpret visually and with formal tests.
 
-Phonometrica computes scaled residuals using a procedure inspired by the DHARMa package in R
-(Hartig, 2020). The steps are as follows:
+Phonometrica computes scaled residuals with code derived from the R package DHARMa, version
+0.4.7 (Hartig, 2024), distributed under the GNU General Public License version 3 or later,
+like Phonometrica. The steps are as follows:
 
-1. For each of 1000 replicates, a new response vector is simulated from the fitted model.
-   For mixed-effects models, the simulation is *unconditional* (marginal): fresh random effects
-   are drawn from :math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})` for each replicate,
-   rather than conditioning on the estimated BLUPs. A random-effect smooth ``s(g, bs = "re")``
+1. 1000 response vectors are simulated from the fitted model, at its estimates (for a
+   Bayesian model, at the posterior mean). For mixed-effects models, the simulation is
+   *unconditional* (marginal): fresh random effects are drawn from
+   :math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})` for each simulated vector,
+   rather than holding the estimated random effects fixed. A random-effect smooth ``s(g, bs = "re")``
    is simulated in the same way, its coefficients drawn from the normal distribution with the
    variance its smoothing parameter implies (the residual variance divided by the smoothing
    parameter for a Gaussian model, the inverse of the smoothing parameter for the other
@@ -1459,30 +1462,72 @@ Phonometrica computes scaled residuals using a procedure inspired by the DHARMa 
    group's random effect and are correlated; the tests below take this into account.
    If the random-effects design is missing (a model saved by an earlier version), the
    residuals are not computed and you are asked to refit the model.
-2. For each observation, the observed value is ranked among its 1000 simulated counterparts.
-   An observation that falls in the middle of the simulated range receives a residual near
-   0.5; one that falls near the edge receives a residual close to 0 or 1.
-3. For discrete response families (Binomial, Poisson, Negative binomial), a small random
-   jitter is applied to break ties, following the *randomized quantile residuals* approach
-   of Dunn & Smyth (1996). This ensures that the residuals are continuous and uniformly
-   distributed even for discrete data.
+2. For each observation, the residual is the proportion of its 1000 simulated values that lie
+   below the observed value. An observation that falls in the middle of the simulated range
+   receives a residual near 0.5; one that falls near the edge receives a residual close to 0
+   or 1. For a continuous response the residuals are therefore multiples of 1/1000.
+3. When some simulated values are *equal* to the observed value, which happens for counts and
+   0/1 responses (practically never for a continuous response, however it was rounded), the
+   residual is drawn at random between the proportion of simulated values below the observed
+   value and the proportion below or equal to it, following the *randomized quantile
+   residuals* of Dunn & Smyth (1996). This interval is the whole probability the model gives
+   to the observed value: for a 0/1 response, most of the interval from 0 to 1. The
+   residuals of a correct model are then uniformly distributed even for discrete data.
+
+The simulations use a fixed seed (42): the same model always gives the same residuals and the
+same tests. The seed and the number of simulations can be changed in scripts (see
+:func:`dharma` and the ``"seed"`` and ``"nsim"`` options of :func:`plot`), which shows how much
+a borderline result owes to the draw. The random numbers come from samplers written in
+Phonometrica (not from the C++ standard library), so that the same seed gives the same draws on
+every platform; the results may still differ in rare cases between platforms, because the
+fitted parameters and some mathematical functions can differ in their last digits. For large
+data sets the residuals are computed in the background, on several processor cores: the tab
+says so while they are being computed and stays responsive.
 
 When a scaled residual plot is shown, three cards below the plot give the results of three formal tests: each
 shows the test's statistic, its *p*-value, and a short verdict, marked in green when the test finds nothing wrong
-and in amber when it is significant (*p* < .05). Hover over a card for a reminder of what the test checks.
+and in amber when it is significant (*p* < .05). Hover over a card for a reminder of what the test checks. When the
+fit carries a warning (it did not converge, or it is not well identified: separated data, a boundary fit, a
+parameter on a bound), the warning is shown above the cards, as in the Post-hoc tab. When the model fits the data
+exactly (a residual standard deviation of zero), the scaled residuals are not defined, and a message replaces the
+plot and the cards.
 
 - **Uniformity** (Kolmogorov–Smirnov distance): the largest distance between the
   distribution of the scaled residuals and the uniform distribution, evaluated at the
   points 0, 1/1000, ..., 1 (for a continuous response, whose residuals lie on those points,
   this is the usual Kolmogorov–Smirnov statistic). A significant result (small *p*-value)
   suggests that the model does not adequately describe the data.
-- **Dispersion**: compares the observed variance of the residuals to the theoretical
-  variance of a uniform distribution (1/12). Values greater than 1 suggest overdispersion
-  (more variability than the model predicts), while values less than 1 suggest
-  underdispersion.
+- **Dispersion**: DHARMa's dispersion test. It compares the variance of the raw residuals
+  (the observed response minus the fixed-effects predictions) with the same variance in the
+  simulated data sets; the statistic is the ratio of the observed variance to their mean
+  variance, and the *p*-value is two-sided, from their distribution. A ratio above 1 suggests
+  overdispersion (more variability than the model predicts), below 1 underdispersion. The
+  test is informative for Poisson models only, whose variance is fixed by their mean. For
+  Gaussian, Student *t*, beta and negative binomial models the scale parameter
+  (:math:`\sigma`, :math:`\varphi`, :math:`\theta`) is estimated from the same residuals and
+  absorbs any excess or lack of spread, so the ratio stays close to its expected value whatever
+  the data (in a Gaussian linear model it is the same number for every data set of a given
+  size). For 0/1 responses the variance is fixed by the mean, and the spread of the raw
+  residuals says nothing about dispersion: in simulations, a logistic model that leaves out a
+  large speaker effect is flagged no more often than the correct model (never). For these
+  families the card shows the ratio without a verdict, and says why. For Poisson models the
+  observed variance is corrected for the coefficients estimated from the same data, which
+  make the residuals less variable than the simulated responses. For a model without random
+  effects or smooth terms it is multiplied by
+  :math:`\sum_i \hat\mu_i / (\sum_i \hat\mu_i - \sum_i \hat\mu_i h_{ii})`, where
+  :math:`h_{ii}` are the hat values of the fit (the expected sum of squared raw residuals is
+  about :math:`\sum_i \hat\mu_i (1 - h_{ii})`); for a mixed model or a GAM by
+  :math:`(n - 1)/(n - p)`, where :math:`p` is the number of estimated coefficients that the
+  simulations do not redraw (see below). The card says that the ratio is corrected; ``dharma()``
+  also prints the uncorrected one, which is DHARMa's. Without the correction, a correct Poisson
+  model with a factor of 200 levels and 1,000 observations was reported as underdispersed in
+  96 % of simulated data sets.
 - **Outliers**: counts how many residuals fall in the extreme tails (below 1/1001 or
-  above 1000/1001 for 1000 simulations). For a continuous response the expected number is
-  :math:`n \cdot 2/1001`, where :math:`n` is the number of observations; for counts it is
+  above 1000/1001 for 1000 simulations). For a continuous response these are the observations
+  that lie below or above all their simulated values, and the expected number is
+  :math:`n \cdot 2/1001`, where :math:`n` is the number of observations. For counts and 0/1
+  responses an "outlier" is a randomized residual (step 3) that happens to fall in those tails,
+  without the observation leaving the range of its simulations, and the expected number is
   somewhat higher. The test is two-sided: the verdict says *More than expected* (which may
   indicate influential observations or model misfit) or *Fewer than expected* (the model
   predicts a wider spread than the data show).
@@ -1499,50 +1544,66 @@ would ignore: the correlation of the residuals of one group under unconditional 
 (with large groups, those tests reject a correct mixed model in a third to a half of data
 sets), the discreteness of counts, and the grid of the residuals. They do not account for the
 estimation of the parameters from the observed data, which makes the observed residuals fit the
-model better than simulated ones: both tests are *conservative*, often very much so (well under
-5 % of correct models are flagged). A significant result is good evidence of misfit; a
-non-significant one is weak evidence that the model is right.
+model better than simulated ones: both tests are usually *conservative*, often very much so
+(well under 5 % of correct models are flagged). A significant result is good evidence of misfit;
+a non-significant one is weak evidence that the model is right.
+
+**Too many estimated coefficients.** The observed residuals come from a fit that has absorbed the
+:math:`p` coefficients estimated from the data (a factor with many levels, many covariates); the
+simulated responses are not refitted, so their residuals do not show that. With many coefficients
+for the number of observations the observed residuals are then too concentrated around 0.5, and
+correct models are rejected too often. In simulations of correct models the false rejections of
+the uniformity and outlier tests grew with :math:`p/\sqrt{n}`, not with the number of
+observations per coefficient: at most 3 % of correct models with :math:`p/\sqrt{n} \le 3`, for
+:math:`p` from 26 to 501, but 16 % to 89 % for Gaussian and Poisson models with
+:math:`p/\sqrt{n}` above 5.8 (a Poisson model with a factor of 200 levels and 5 observations per
+level: 37 %; with 500 levels and 20 observations per level, :math:`p/\sqrt{n} = 5`: 21 %). The corrected dispersion test of a Poisson model needs at least 5 observations per
+coefficient. :math:`p` counts the estimated coefficients that the simulations do not redraw: the
+fixed effects (those of a mixed model; its random effects are redrawn), and for a model with smooth
+terms the parametric coefficients plus the effective degrees of freedom of the smooths other than
+random-effect smooths. When :math:`p/\sqrt{n} > 3`, the uniformity and outlier cards, and when
+:math:`n/p < 5` the dispersion card, show their statistic and *p*-value with the note "Too many
+estimated coefficients (*p*) for the number of observations (*n*) for this test to be reliable"
+instead of a verdict. Logistic models were not affected in the simulations, but the same rule
+applies to them, for simplicity. A refit of the model for each simulated data set would give valid
+*p*-values in these cases; it is not done.
 
 .. note::
 
-   **Interpreting the tests.** Because the residuals are based on only 1000 simulation
-   replicates, the tests have limited precision and their *p*-values may fluctuate across
-   runs. A single borderline-significant result should not be cause for concern. Instead,
-   look at the overall picture: do all three tests agree? Does the Q-Q plot show a clear
-   pattern? Do the quantile lines of the plot against the predictions stay flat? A
-   well-specified model will typically show non-significant results on all three tests, a
-   dispersion ratio close to 1, and a Q-Q plot with points falling along the diagonal; the
-   converse does not hold, since the tests are conservative and do not look at the mean
-   structure.
+   **Interpreting the tests.** The tests have limited precision, and with another seed a
+   borderline *p*-value may fall on the other side of .05. A single borderline-significant
+   result should not be cause for concern. Instead, look at the overall picture: do the
+   tests agree? Does the Q-Q plot show a clear pattern? Do the quantile lines of the plot
+   against the predictions stay flat? A model without random effects, or with small groups,
+   will typically show non-significant tests and a Q-Q plot with points along the diagonal
+   when it is well specified; the converse does not hold, since the tests are conservative and
+   do not look at the mean structure, and the dispersion test of a Gaussian, Student *t*, beta or
+   negative binomial model cannot detect anything.
 
 .. note::
 
-   **Comparison with R.** Phonometrica's scaled residuals use unconditional (marginal) simulation
-   for mixed-effects models: random effects are re-drawn from
-   :math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})` for each replicate. In R,
-   the DHARMa package computes scaled residuals via ``simulateResiduals()``, which calls the
-   model's ``simulate()`` method. The default behaviour depends on the package used to fit the
-   model:
-
-   - **glmmTMB**: ``simulate()`` draws new random effects by default (unconditional simulation),
-     which matches Phonometrica's approach. Results should be directly comparable.
-   - **lme4** (``lmer``/``glmer``): by default, ``simulate()`` also draws new random effects
-     (unconditional). This matches Phonometrica. If you want to force conditional simulation in R
-     (holding BLUPs fixed), pass ``re.form = NULL`` — but note that Phonometrica does *not* use
-     conditional simulation by default.
+   **Comparison with R.** Phonometrica's residuals are those of DHARMa 0.4.7's
+   ``simulateResiduals()`` with ``n = 1000`` (DHARMa's default is 250), ``refit = FALSE`` and
+   unconditional simulation of the random effects, which is what ``simulate()`` does by default
+   for models fitted with lme4 (``lmer``/``glmer``) and glmmTMB. DHARMa 0.5.0 and later simulate
+   *conditionally* by default (holding the estimated random effects fixed); with those versions,
+   pass ``simulateREs = "unconditional"`` to compare. With lme4, ``re.form = NULL`` also gives
+   conditional simulation, which Phonometrica does not use.
 
    The residuals, the Kolmogorov–Smirnov statistic (for a continuous response), the dispersion
-   test and the number of outliers (as ``testOutliers`` with ``type = "binomial"`` counts them)
-   are those DHARMa 0.4 computes, but the *p*-values of the uniformity and outlier tests are not:
+   test (``testDispersion()``, its default ``type = "DHARMa"``) and the number of outliers (as
+   ``testOutliers()`` with ``type = "binomial"`` counts them) are those DHARMa 0.4.7 computes from
+   the same simulations. The *p*-values of the uniformity and outlier tests are not DHARMa's:
    DHARMa refers the statistic to Kolmogorov's distribution and the count of outliers to a
-   binomial distribution, both of which assume independent residuals, where Phonometrica uses
-   the simulated data sets (see above). For a mixed model with large groups DHARMa's two tests
-   may therefore be significant where Phonometrica's are not. Phonometrica's x-axis of the plot
-   against the predictions is DHARMa's (the fixed-effects predictions, ranked). Because of
-   differences in random number generators and the limited number of simulation replicates,
-   individual statistics are not expected to match exactly between Phonometrica and R.
+   binomial distribution (or, by default for counts with up to 500 observations, to a
+   bootstrap), which assume independent residuals, where Phonometrica uses the simulated data
+   sets (see above). For a mixed model with large groups DHARMa's two tests may therefore be
+   significant where Phonometrica's are not. Phonometrica's x-axis of the plot against the
+   predictions is DHARMa's (the fixed-effects predictions, ranked). The random number generators
+   differ, so individual residuals and statistics are not expected to match between Phonometrica
+   and R; they agree on average over seeds.
 
-The **Export** button saves the current diagnostic plot to a file (PNG, PDF, or SVG).
+The **Save as** button saves the current diagnostic plot to a file (PNG, PDF, or SVG).
 
 
 Explore tab
@@ -2892,10 +2953,11 @@ Diagnostics tab (Bayesian mode)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The four plot types described in the main `Diagnostics tab`_ section work the same
-way for Bayesian models — the simulation-based scaled residuals, KS test, dispersion
-test, and outlier test all use the same DHARMa-style procedure regardless of how the
-model was fit. The residual tests below the plot report frequentist *p*-values from the
-simulation reference distribution; their interpretation is the same as in the
+way for Bayesian models: the simulation-based scaled residuals and their three tests use the
+same procedure regardless of how the model was fit. For a Bayesian model the responses are
+simulated at the posterior mean of the parameters, so the residuals do not reflect the
+uncertainty of the posterior. The residual tests below the plot report frequentist
+*p*-values from the simulated data sets; their interpretation is the same as in the
 frequentist case.
 
 For Bayesian models, two extra plot types appear in the drop-down:
@@ -3121,9 +3183,11 @@ by multiple speakers, along with metadata columns for *vowel*, *gender*, and *sp
    The Summary tab displays the fixed-effects coefficients, the random-effects variance, and
    goodness-of-fit statistics.
 
-5. **Check diagnostics**: switch to the **Diagnostics** tab and select *Scaled Residuals vs Fitted*.
-   The points should be scattered uniformly between 0 and 1 with no pattern. Check the residual
-   tests below the plot: all three should be non-significant if the model is well-specified.
+5. **Check diagnostics**: switch to the **Diagnostics** tab and select *Scaled Residuals vs Predicted*.
+   The points should be scattered uniformly between 0 and 1 with no pattern, and the three
+   quantile lines should stay flat. Check the residual tests below the plot: the uniformity and
+   outlier tests should be non-significant if the model is well specified (the dispersion card
+   has no verdict for a Gaussian model).
 
 6. **Post-hoc comparisons**: switch to the **Post-hoc** tab and compare *vowel*. The first card shows the
    estimated marginal mean of F1 for each vowel; the second shows all pairwise contrasts with Holm-adjusted
@@ -3164,8 +3228,8 @@ References
   for Bayesian models. *Statistics and Computing*, 24(6), 997–1016.
 - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model
   fitness via realized discrepancies. *Statistica Sinica*, 6(4), 733–760.
-- Hartig, F. (2020). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed)
-  regression models. R package. https://CRAN.R-project.org/package=DHARMa
+- Hartig, F. (2024). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed)
+  regression models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure.
   *Scandinavian Journal of Statistics*, 6(2), 65–70.
 - Kristensen, K., Nielsen, A., Berg, C.W., Skaug, H. & Bell, B.M. (2016). TMB: Automatic

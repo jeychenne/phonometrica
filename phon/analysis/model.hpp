@@ -75,7 +75,8 @@ struct RandomEffectGroup
 	// that residual diagnostics on a reloaded model produce the same
 	// unconditional simulation as a freshly-fit one. If empty (e.g. model
 	// loaded from a save file written before these fields were serialised),
-	// the diagnostic code falls back to the conditional path.
+	// the scaled residuals are refused and the user is asked to refit
+	// (scaled_residuals.cpp).
 	intptr_t nterms = 1;                    // q_g: number of random terms per level
 	std::vector<intptr_t> indices;           // n_obs: per-observation level index [0, nlevels)
 	std::vector<double> Z_design;            // n_obs × nterms, row-major

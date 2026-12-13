@@ -38,7 +38,7 @@ struct ModelPlotSpec
 		Effects,
 		Residuals,          // Residuals vs Fitted
 		QQ,                 // Normal Q-Q
-		ScaledResiduals,    // Scaled Residuals vs Fitted
+		ScaledResiduals,    // Scaled Residuals vs Predicted
 		ScaledQQ,           // Scaled Residuals Q-Q
 		ACF,                // Residual ACF (frequentist GAMs)
 		PPC,                // Posterior Predictive Check (Bayesian)
@@ -64,6 +64,10 @@ struct ModelPlotSpec
 
 	// Posterior densities: the coefficients drawn (empty: the tab's default).
 	QStringList coefficients;
+
+	// Scaled residuals: the number of simulated data sets and the seed (unset: 1000 and 42, as in the tab).
+	std::optional<int> nsim;
+	std::optional<unsigned int> seed;
 
 	// Title, axis labels and axis ranges, applied over the tab's.
 	ExploreCustomization custom;

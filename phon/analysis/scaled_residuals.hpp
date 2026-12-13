@@ -2,11 +2,13 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
- * Portions of this file (scaled-residual construction, randomized PIT, and simulation-based tests for uniformity,     *
- * dispersion, and outliers) are derived from the DHARMa R package, whose authors are Florian Hartig, Lukas Lohse,     *
- * Melina de Souza Leite, and Cosmina Werneke.  DHARMa is distributed under the GPL-3 license, and those portions are  *
- * included here under the same terms.  Reference: Hartig, F. et al. DHARMa: Residual Diagnostics for Hierarchical     *
- * (Multi-Level / Mixed) Regression Models. https://CRAN.R-project.org/package=DHARMa                                  *
+ * Portions of this file (the construction of the scaled residuals, the randomised PIT and the dispersion test) are    *
+ * derived from the R package DHARMa, version 0.4.7, by Florian Hartig (author and maintainer) with contributions      *
+ * by Lukas Lohse and Melina de Souza Leite: Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical          *
+ * (Multi-Level / Mixed) Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa.        *
+ * DHARMa is distributed under the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions   *
+ * are included here under the same terms. The two Monte Carlo tests described below (uniformity, outliers) are not    *
+ * DHARMa's.                                                                                                           *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
@@ -21,21 +23,26 @@
  *                                                                                                                     *
  * Created: 31/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: DHARMa-style scaled residuals for model diagnostics.                                                       *
+ * Purpose: simulation-based scaled (quantile) residuals and their tests, derived from DHARMa 0.4.7.                   *
  *                                                                                                                     *
- * Residuals (as DHARMa 0.4.7, simulateResiduals with method = "PIT", refit = FALSE):                                  *
- *   - m response vectors (default 1000, seed 42) are simulated from the fitted model at the estimates.                *
+ * Residuals (as DHARMa 0.4.7, simulateResiduals with method = "PIT", refit = FALSE, unconditional simulation):        *
+ *   - m response vectors (default 1000; seed 42 by default; both can be set, see ScaledResidualOptions) are simulated *
+ *     from the fitted model at the estimates; for a Bayesian fit at the posterior mean, so that no posterior          *
+ *     uncertainty enters the simulations.                                                                             *
  *   - Random effects are simulated UNCONDITIONALLY: for (... | g) terms and for random-effect smooths                 *
  *     s(g, bs = "re") alike, the coefficients of every level are drawn afresh for every simulation, from              *
  *     N(0, Sigma-hat) for (... | g) terms and from N(0, scale / lambda) for s(g, bs = "re") (the variance its         *
  *     smoothing parameter implies: scale = residual variance for Gaussian fits, 1 otherwise). This is DHARMa's        *
- *     simulateREs = "unconditional" (the default of DHARMa 0.4.x with lme4 and glmmTMB; DHARMa >= 0.5.0               *
- *     defaults to conditional simulation). The random-effects design must be stored with the model; when it is        *
+ *     simulateREs = "unconditional" (the default of DHARMa 0.4.x with lme4 and glmmTMB; DHARMa 0.5.0 and later        *
+ *     simulate conditionally by default). The random-effects design must be stored with the model; when it is         *
  *     missing (a file saved by an earlier version) the residuals are refused and the user is asked to refit.          *
- *   - The residual of observation i is the proportion of its m simulations below y_i; when some simulations           *
- *     equal y_i, a value drawn uniformly between the proportion below and the proportion below or equal               *
- *     (randomised PIT, driven by ties, not by the family). Residuals of continuous responses therefore lie on         *
- *     the grid 0, 1/m, ..., 1.                                                                                        *
+ *   - The residual of observation i is the proportion of its m simulations below y_i. When some simulations equal     *
+ *     y_i, it is drawn uniformly between the proportion below and the proportion below or equal (randomised PIT).     *
+ *     The rule is driven by ties, not by the family: ties occur for counts and 0/1 responses, practically never for   *
+ *     continuous ones (a simulated value does not equal an observed value, however the observations were rounded).    *
+ *     The interval is the whole simulated probability of the observed value: for a 0/1 response, most of (0, 1).      *
+ *     Residuals of continuous responses lie on the grid 0, 1/m, ..., 1. All residuals are clamped to                  *
+ *     [1e-10, 1 - 1e-10].                                                                                             *
  *                                                                                                                     *
  * Under a correct model each residual is approximately uniform on (0, 1), but the residuals are NOT n independent     *
  * uniforms: they share the estimation error, and with unconditional simulation the residuals of one group share       *
@@ -66,27 +73,68 @@
  *                 one) applied to the simulated distribution of the count; f is a symmetric function of the           *
  *                 m + 1 counts, so the argument holds for it as for T                                                 *
  * satisfy P(p <= alpha) <= alpha (ties among the statistics are counted against the observed vector, which is         *
- * conservative). The observed data were used to estimate the parameters, so under a correct model y fits the          *
+ * conservative; the K-S statistics are compared exactly, as the integers n m T, so that every tie is counted). The    *
+ * observed data were used to estimate the parameters, so under a correct model y fits the                             *
  * estimates better than the simulations do and both tests are conservative (often far below their level); no refit    *
  * is done. The direction of the outlier test is "more" when p_more = (1 + #{O_s >= O_0}) / (m + 1) is below           *
  * p_fewer = (1 + #{O_s <= O_0}) / (m + 1), "fewer" when p_fewer is below p_more.                                      *
  * The classical p-values (Kolmogorov's limit distribution of the statistic of ks.test, R's two-sided binom.test of    *
  * the outlier count against 2/(m + 1)) are kept in the result for comparison only.                                    *
  *                                                                                                                     *
- * Dispersion test (unchanged): DHARMa's testDispersion(type = "DHARMa", refit = FALSE): the variance of y minus the   *
- * fixed-effects prediction against its distribution over the simulated vectors.                                       *
+ * Dispersion test: DHARMa's testDispersion(type = "DHARMa", refit = FALSE). The statistic is the variance of the raw  *
+ * residuals y - r, r the fixed-effects predictions (the fitted values without the random effects; for a model         *
+ * without random effects, the fitted values), divided by its mean over the simulated vectors (var(y*_s - r)); the     *
+ * p-value is 2 min(P(T_s >= T_0), P(T_s <= T_0)) over the simulated vectors. It is not a test of the scaled           *
+ * residuals. It can only detect over- or underdispersion for the Poisson family, whose variance is fixed by the mean. *
+ * For the Gaussian, negative binomial, beta and Student t families the scale (sigma, theta, phi) is estimated from    *
+ * the same residuals and absorbs any excess or lack of spread: in a Gaussian linear model var(y - X beta-hat) =       *
+ * sigma-hat^2 (n - p) / (n - 1) exactly, whatever the data. For 0/1 responses the variance is fixed by the mean, so   *
+ * var(y - r) carries no information about dispersion (a speaker effect of SD 1 left out of a logistic model is        *
+ * rejected no more often than the correct model: 0.0 % of 500 data sets, fix batch 12). The ratio and p-value are     *
+ * still returned for these families, with dispersion_informative = false, and no verdict should be drawn from them.   *
+ * For the Poisson family the observed variance is corrected for the coefficients estimated from y: the reference r    *
+ * was fitted to y, not to the simulated responses, so without a correction a correct Poisson model with few           *
+ * observations per coefficient was reported as underdispersed (audit A8-F6). For a GLM without smooths or random      *
+ * effects the factor is sum(mu) / (sum(mu) - sum(mu_i h_ii)), h the hat matrix of the fit; otherwise (n - 1)/(n - p), *
+ * p the coefficients that the simulations do not redraw. DHARMa's uncorrected values are kept (dispersion_ratio_raw). *
  *                                                                                                                     *
- * Memory: the simulated responses are generated simulation by simulation (the order of the draws that defines the     *
- * residuals), and ranked observation by observation in blocks: one generator state per simulation is kept and the     *
- * blocks after the first are drawn again from those states. Memory is O(n + m^2 + m q + block), q the number of       *
- * random-effect coefficients, not O(n m).                                                                             *
+ * Too many coefficients (audit A8-F14). The observed residuals come from a fit that absorbed p coefficients, the      *
+ * simulated ones are not refitted: with many coefficients for the number of observations the observed residuals are   *
+ * too concentrated around 0.5 and correct models are rejected too often. In simulations of correct models (fix batch  *
+ * 12) the false rejections of the uniformity and outlier tests grew with p / sqrt(n), not with n / p: at most 2.7 %   *
+ * with p / sqrt(n) <= 3, 16 to 89 % above 5.8 (Gaussian and Poisson; logistic models unaffected). The tests are       *
+ * computed all the same, but flagged as not reliable when p / sqrt(n) > 3 (uniformity, outliers) or n / p < 5         *
+ * (corrected Poisson dispersion); the interface then shows a note instead of a verdict. A refit for each simulated    *
+ * data set would give valid p-values; it is not done.                                                                 *
+ *                                                                                                                     *
+ * Random numbers (sampling.hpp: samplers written out on std::mt19937_64, so that the draws do not depend on the C++   *
+ * standard library; what is and is not guaranteed across platforms is stated there). Each stream is seeded from the   *
+ * seed and its role (stream_key):                                                                                     *
+ *   - the responses of observation i in simulations 1, ..., m: one stream per observation;                            *
+ *   - the random-effect coefficients of simulation s: one stream per simulation;                                      *
+ *   - the uniform draws of the tied residuals at observation i (the observed vector's first, then those of the        *
+ *     simulated vectors in the order of their values): one stream per observation, seeded from the seed AND a hash    *
+ *     of the observed response, so that different data sets analysed with the same seed receive independent draws.    *
+ *     (With one stream for everything, observation i of every data set of the same size and family received the       *
+ *     same draw, which made the outlier count of 0/1 responses far below its expectation over data sets.) Ties occur  *
+ *     for counts and 0/1 responses, whose values have no unit: the residuals still do not depend on the unit of the   *
+ *     response.                                                                                                       *
+ * Every number thus depends on its observation, its simulation and the seed, not on the order of computation: the     *
+ * observations are simulated and ranked in blocks, in parallel, and sums over observations are accumulated block by   *
+ * block in a fixed order, so the result does not depend on the number of threads. The simulated vectors are           *
+ * independent draws from the fitted model whatever the order in which their values are generated, so the              *
+ * construction above holds unchanged.                                                                                 *
+ *                                                                                                                     *
+ * Memory: O(B m + m^2 + m q), B = 32 MB / (8 m) observations per block (4194 at m = 1000), q the number of            *
+ * random-effect coefficients; not O(n m).                                                                             *
  *                                                                                                                     *
  * Family support: "binomial" is assumed to be Bernoulli (n_trials = 1).                                               *
  *                                                                                                                     *
  * References:                                                                                                         *
- *   - Dunn, P.K. & Smyth, G.K. (1996). Randomized quantile residuals. JCGS 5(3), 236-244.                             *
- *   - Hartig, F. et al. DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed) Regression Models.        *
- *   - Davison, A.C. & Hinkley, D.V. (1997). Bootstrap Methods and their Application, ch. 4 (Monte Carlo tests).       *
+ *   - Dunn, P. K. & Smyth, G. K. (1996). Randomized quantile residuals. JCGS 5(3), 236-244.                           *
+ *   - Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed) Regression Models.       *
+ *     R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa                                              *
+ *   - Davison, A. C. & Hinkley, D. V. (1997). Bootstrap Methods and their Application, ch. 4 (Monte Carlo tests).     *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -101,6 +149,10 @@
 #ifndef PHONOMETRICA_SCALED_RESIDUALS_HPP
 #define PHONOMETRICA_SCALED_RESIDUALS_HPP
 
+#include <atomic>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include <phon/array.hpp>
 #include <phon/analysis/model.hpp>
@@ -109,9 +161,18 @@ namespace phonometrica::stats {
 
 struct ScaledResidualOptions
 {
-	int nsim = 1000;              // number of simulated data sets m (2 to 5000)
-	unsigned int seed = 42;       // seed of the simulations
+	int nsim = 1000;               // number of simulated data sets m (2 to 5000)
+	unsigned int seed = 42;        // seed of the simulations
 	bool keep_simulations = false; // return the n x m simulated responses (tests; memory n x m)
+	int threads = 0;               // threads used (0: the number of processors, at most 8); no effect on the result
+	// When set and true, the computation stops at the next block of observations and throws
+	// ScaledResidualsCancelled (the interface sets it when the result is no longer wanted).
+	const std::atomic<bool> *cancel = nullptr;
+};
+
+struct ScaledResidualsCancelled : std::runtime_error
+{
+	ScaledResidualsCancelled() : std::runtime_error("The computation of the scaled residuals was cancelled.") { }
 };
 
 struct ScaledResidualResult
@@ -138,15 +199,50 @@ struct ScaledResidualResult
 	double ks_pvalue = 1;
 
 	// For comparison only: the statistic of R's ks.test(residuals, "punif") and its asymptotic Kolmogorov p-value,
-	// which assumes independent residuals and known parameters (what this function reported before).
+	// which assumes independent residuals and known parameters.
 	double ks_statistic_classical = 0;
 	double ks_pvalue_classical = 1;
 
-	// DHARMa simulation-based dispersion test.
-	// ratio = var(y_obs - fitted) / mean_k[var(y_sim_k - fitted)], fitted = fixed_predictions for models with
-	// random effects, X beta + offset otherwise. The p-value is DHARMa's two-sided Monte Carlo p-value.
+	// DHARMa's simulation-based dispersion test (see the header): ratio = var(y - r) / mean_s var(y*_s - r), r the
+	// fixed-effects predictions, and its two-sided p-value among the simulated data sets. Informative only for the
+	// Poisson family (dispersion_informative): for the others the scale is estimated from the same residuals, or (0/1
+	// responses) the variance is fixed by the mean, and the test cannot detect over- or underdispersion.
+	//
+	// For the Poisson family the observed variance is corrected for the coefficients estimated from the same data,
+	// which make y - r less variable than the simulated responses (whose reference was not fitted to them): it is
+	// multiplied by dispersion_correction (audit A8-F6). For a Poisson GLM without smooths or random effects the
+	// correction is exact to first order, sum(mu) / (sum(mu) - sum(mu_i h_ii)), h the hat matrix of the fit
+	// (h_ii = mu_i x_i' (X'WX)^-1 x_i, W = diag(mu)): E sum (y_i - mu-hat_i)^2 is about sum mu_i (1 - h_ii). For
+	// mixed models and models with smooths it is (n - 1)/(n - p), p = `coefficients`. Without it a correct Poisson
+	// model with few observations per coefficient was reported as underdispersed. For the other families the ratio
+	// and p-value are DHARMa's, uncorrected (dispersion_correction 1). dispersion_ratio_raw and dispersion_pvalue_raw
+	// are DHARMa's for every family.
 	double dispersion_ratio = 1;
 	double dispersion_pvalue = 1;
+	double dispersion_ratio_raw = 1;
+	double dispersion_pvalue_raw = 1;
+	bool dispersion_informative = false;
+	bool dispersion_corrected = false;
+	double dispersion_correction = 1;
+	std::string dispersion_correction_method;   // "leverage", "coefficients" or empty
+
+	// Estimated coefficients that the simulations do not redraw: the fixed effects (all columns of X for a model
+	// without smooths, the fixed-effects block for a mixed model); for a model with smooths, the parametric
+	// columns plus the effective degrees of freedom of the smooths other than s(g, bs = "re"). Fitted models
+	// have no aliased columns (the fit refuses them). obs_per_coefficient = n / coefficients.
+	double coefficients = 0;
+	double obs_per_coefficient = 0;
+
+	// False when there are too many estimated coefficients for the number of observations for the test to be
+	// reliable: the observed residuals come from a fit that absorbed p coefficients, the simulated ones do not (no
+	// refit), and correct models are then rejected too often (audit A8-F14). Rules (residual_test_reliable): the
+	// uniformity and outlier tests need p / sqrt(n) <= 3, the dispersion test n / p >= its threshold. The
+	// statistic and p-value are computed all the same; no verdict should be drawn. guard_note is the sentence that
+	// replaces the verdicts (empty when every test is reliable).
+	bool ks_reliable = true;
+	bool outliers_reliable = true;
+	bool dispersion_reliable = true;
+	std::string guard_note;
 
 	// Outliers: residuals below 1/(m + 1) or above m/(m + 1). Two-sided Monte Carlo p-value among the simulated data
 	// sets (the counts no more frequent than the observed one, as binom.test; see the header); outliers_expected is
@@ -169,11 +265,45 @@ struct ScaledResidualResult
 	std::vector<double> simulations;
 };
 
-// Compute DHARMa-style simulation-based scaled residuals and their tests for a fitted model (frequentist or
-// Bayesian: Bayesian fits are simulated at the posterior mean). Throws std::runtime_error when the residuals
-// cannot be computed (no data, a random-effects design missing from an old file, invalid options).
+// Everything the simulation reads, copied from a model by prepare_scaled_residuals: the computation itself
+// (compute_scaled_residuals on an input) reads no field of the model, so it can run in another thread while the model
+// is refitted, removed or moved.
+struct ScaledResidualInput;
+
+// Checks that the residuals can be computed and copies what they need. Throws std::runtime_error with a message for
+// the user when they cannot be computed: no data, invalid options, a random-effects design missing from a file saved
+// by an earlier version, or a fit whose residual scale is zero (an essentially perfect fit, for which the scaled
+// residuals are not defined).
+std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model &m,
+                                                                    const ScaledResidualOptions &options);
+
+// Computes DHARMa-style simulation-based scaled residuals and their tests. Throws ScaledResidualsCancelled when
+// options.cancel is set during the computation.
+ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &input);
+
+// prepare_scaled_residuals and compute_scaled_residuals in one call.
 ScaledResidualResult compute_scaled_residuals(const Model &m, const ScaledResidualOptions &options);
 ScaledResidualResult compute_scaled_residuals(const Model &m);
+
+// True for the families whose dispersion test can detect over- or underdispersion: the Poisson family only (for
+// 0/1 responses the variance is fixed by the mean, and for the other families the scale is estimated).
+bool dispersion_test_informative(const String &family);
+
+// Whether a test is reliable with p estimated coefficients (not redrawn) and n observations (see
+// ScaledResidualResult::ks_reliable). Chosen from simulations of correct models (hand-over note of fix batch 12):
+// the false rejections of the uniformity and outlier tests grow with p / sqrt(n), not with n / p (at most 2.7 % of
+// correct models with p / sqrt(n) <= 3 in every design, 16 to 89 % above 5.8); those of the corrected Poisson
+// dispersion test with n / p.
+enum class ResidualTest { Uniformity, Outliers, Dispersion };
+constexpr double max_coefficients_per_sqrt_n = 3.0;
+double min_obs_per_coefficient_dispersion();
+bool residual_test_reliable(ResidualTest test, double n, double p);
+
+// The sentence that replaces the verdict of a test that is not reliable.
+std::string too_many_coefficients_note(double p, double n);
+
+// The sentence that replaces the verdict of the dispersion test for the other families.
+const char *dispersion_not_informative_note(const String &family);
 
 } // namespace phonometrica::stats
 

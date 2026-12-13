@@ -573,6 +573,8 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"intervals\"", "\"legend\"",
 		                         "\"scale\"" } + supported;
 	if (posterior) supported.prepend(QStringLiteral("\"coefficients\""));
+	const bool scaled = (kind == ModelPlotSpec::Kind::ScaledResiduals || kind == ModelPlotSpec::Kind::ScaledQQ);
+	if (scaled) supported = QStringList{ "\"nsim\"", "\"seed\"" } + supported;
 	const QString kind_name = QLatin1String(modelKindName(kind));
 
 	List keys = options->keys();
@@ -602,6 +604,19 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 		else if (effects && key == "legend") spec.legend = r.boolean(v);
 		else if (effects && key == "scale") spec.original_scale = (r.choice(v, { "model", "original" }) == "original");
 		else if (posterior && key == "coefficients") spec.coefficients = r.strings(v);
+		else if (scaled && key == "nsim")
+		{
+			const double x = r.number(v);
+			if (!(x >= 2 && x <= 5000) || x != std::floor(x)) r.bad(QStringLiteral("an integer between 2 and 5000"));
+			spec.nsim = (int) x;
+		}
+		else if (scaled && key == "seed")
+		{
+			const double x = r.number(v);
+			if (!(x >= 0 && x <= 4294967295.0) || x != std::floor(x))
+				r.bad(QStringLiteral("an integer between 0 and 4294967295"));
+			spec.seed = (unsigned int) x;
+		}
 		else
 		{
 			fail(iso, QStringLiteral("unknown option \"%1\". Options of a model plot of kind \"%2\": %3")
@@ -1124,6 +1139,8 @@ QString modelPlotSpecToScript(const ModelPlotSpec &spec, const QString &model, c
 		for (auto &c : spec.coefficients) coefs << literal(c);
 		args << QStringLiteral("coefficients = [%1]").arg(coefs.join(QStringLiteral(", ")));
 	}
+	if (spec.nsim) args << QStringLiteral("nsim = %1").arg(*spec.nsim);
+	if (spec.seed) args << QStringLiteral("seed = %1").arg(*spec.seed);
 	appendCustomization(args, spec.custom);
 	return QStringLiteral("plot(%1)").arg(args.join(QStringLiteral(", ")));
 }

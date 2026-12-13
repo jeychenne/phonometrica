@@ -93,6 +93,7 @@
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/formula.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -285,10 +286,19 @@ AnalysisView::AnalysisView(Handle<Analysis> analysis, QWidget *parent) :
 {
 	m_analysis->open();
 	m_check_icon = Theme::icon(QStringLiteral(":/icons/check.svg"), ThemeRole::AccentInk);
+	m_residuals_task = new BackgroundTask(this);
 	setupUi();
 	populateColumns();
 	populateModelList();
 	updateFitEnabled();
+}
+
+AnalysisView::~AnalysisView()
+{
+	// The computation reads only its own copy of the model's data (stats::prepare_scaled_residuals), so it does not
+	// need the view; it is cancelled so that closing the tab does not wait for it.
+	if (m_residuals_cancel) m_residuals_cancel->store(true);
+	m_residuals_task->wait();
 }
 
 QString AnalysisView::baseLabel() const
@@ -1076,6 +1086,7 @@ void AnalysisView::setupUi()
 	auto [model_group, model_layout] = section(tr("Models"), m_model_count);
 	m_model_list = new QListWidget;
 	m_model_list->setObjectName(QStringLiteral("analysisList"));
+	m_model_list->setProperty("modelList", true);   // for tools/test_scaled_residuals_view.cpp
 	m_model_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_model_list->setFrameShape(QFrame::NoFrame);
 	m_model_list->setMouseTracking(true);
@@ -1380,10 +1391,11 @@ void AnalysisView::setupUi()
 	Theme::setTone(plot_label, TextTone::Hint);
 	diag_top->addWidget(plot_label);
 	m_plot_type_combo = new QComboBox;
+	m_plot_type_combo->setObjectName(QStringLiteral("diagnosticPlot"));   // object names: for tools/test_scaled_residuals_view.cpp
 	m_plot_type_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_plot_type_combo->addItem(tr("Residuals vs Fitted"));
 	m_plot_type_combo->addItem(tr("Normal Q-Q"));
-	m_plot_type_combo->addItem(tr("Scaled Residuals vs Fitted"));
+	m_plot_type_combo->addItem(tr("Scaled Residuals vs Predicted"));
 	m_plot_type_combo->addItem(tr("Scaled Residuals Q-Q"));
 	// "Posterior Predictive Check" and "Posterior Densities" are appended
 	// dynamically in updateDiagnosticPlot() when a Bayesian model is selected,
@@ -1436,6 +1448,7 @@ void AnalysisView::setupUi()
 	tests_layout->setSpacing(6);
 
 	m_test_message = new QLabel;
+	m_test_message->setObjectName(QStringLiteral("diagnosticMessage"));
 	m_test_message->setWordWrap(true);
 	m_test_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	tests_layout->addWidget(m_test_message);
@@ -1479,11 +1492,17 @@ void AnalysisView::setupUi()
 		tr("Kolmogorov–Smirnov distance between the scaled residuals and the uniform distribution between 0 and 1, "
 		   "compared with its values in data sets simulated from the model."));
 	m_test_dispersion = makeTestCard(tr("Dispersion"),
-		tr("Is the spread of the residuals the one the model expects? A ratio above 1 indicates overdispersion, "
-		   "below 1 underdispersion."));
+		tr("Variance of the raw residuals around the fixed-effects predictions, divided by its mean in data sets "
+		   "simulated from the model. A ratio above 1 indicates overdispersion, below 1 underdispersion. "
+		   "Informative for Poisson models only: for the other families the scale parameter is estimated from the "
+		   "same residuals, or the variance is fixed by the mean (0/1 responses). For Poisson models the observed "
+		   "variance is corrected for the number of estimated coefficients."));
 	m_test_outliers = makeTestCard(tr("Outliers"),
-		tr("Observations outside the range of all the simulated values, compared with their number in data sets "
-		   "simulated from the model."));
+		tr("Scaled residuals below 1/1001 or above 1000/1001 (for a continuous response, observations outside the "
+		   "range of all their simulated values), compared with their number in data sets simulated from the "
+		   "model."));
+	m_test_dispersion.verdict->setObjectName(QStringLiteral("dispersionVerdict"));
+	m_test_cards->setObjectName(QStringLiteral("diagnosticCards"));
 	tests_layout->addWidget(m_test_cards);
 	m_test_results_group->setVisible(false);
 	diag_layout->addWidget(m_test_results_group);
@@ -2696,8 +2715,7 @@ void AnalysisView::onRefitModel(int row)
 		// currently shown. Otherwise leave the GUI untouched — right-click
 		// is a contextual action and must not steal display state.
 		if (m_current_model == row) {
-			m_scaled_residuals.reset();
-			m_scaled_residuals_model = -1;
+			invalidateScaledResiduals();
 			m_ppc.reset();
 			m_ppc_model = -1;
 			displayModel(row);
@@ -2937,8 +2955,7 @@ void AnalysisView::onModelSelected(int row)
 	if (row >= 0 && row < m_analysis->model_count())
 	{
 		m_current_model = row;
-		m_scaled_residuals.reset();
-		m_scaled_residuals_model = -1;
+		invalidateScaledResiduals();
 		m_ppc.reset();
 		m_ppc_model = -1;
 		displayModel(row);
@@ -3035,8 +3052,7 @@ void AnalysisView::onDeleteModel()
 	m_compare_button->setEnabled(m_analysis->model_count() >= 2);
 	updateExportRButton();
 	clearComparison();
-	m_scaled_residuals.reset();
-	m_scaled_residuals_model = -1;
+	invalidateScaledResiduals();
 	m_ppc.reset();
 	m_ppc_model = -1;
 
@@ -4674,7 +4690,7 @@ void AnalysisView::updateDiagnosticPlot()
 	const QString plot_text = m_plot_type_combo->currentText();
 	const bool is_ppc       = (plot_text == tr("Posterior Predictive Check"));
 	const bool is_post_dens = (plot_text == tr("Posterior Densities"));
-	const bool is_scaled    = (plot_text == tr("Scaled Residuals vs Fitted"))
+	const bool is_scaled    = (plot_text == tr("Scaled Residuals vs Predicted"))
 	                       || (plot_text == tr("Scaled Residuals Q-Q"));
 
 	// The predictor selector is relevant only for the posterior-densities plot
@@ -4691,7 +4707,7 @@ void AnalysisView::updateDiagnosticPlot()
 		plotResidualsVsFitted(m);
 	else if (plot_text == tr("Normal Q-Q"))
 		plotQQ(m);
-	else if (plot_text == tr("Scaled Residuals vs Fitted"))
+	else if (plot_text == tr("Scaled Residuals vs Predicted"))
 		plotScaledResidualsVsFitted(m);
 	else if (plot_text == tr("Scaled Residuals Q-Q"))
 		plotScaledResidualQQ(m);
@@ -4864,38 +4880,140 @@ void AnalysisView::plotQQ(const stats::Model &m)
 	m_plot->clearFixedYTicks();
 }
 
-const stats::ScaledResidualResult *AnalysisView::ensureScaledResiduals(const stats::Model &m)
+static bool sameResidualOptions(const stats::ScaledResidualOptions &a, const stats::ScaledResidualOptions &b)
 {
-	// Cache hit: this model has already been processed for the current
-	// session. Return the cached result if computation succeeded, or
-	// nullptr if it failed previously — the failure reason was recorded
-	// in m_scaled_residuals_error and will be shown inline in the
-	// scaled-residual plot views.
-	if (m_scaled_residuals_model == m_current_model)
+	return a.nsim == b.nsim && a.seed == b.seed;
+}
+
+const stats::ScaledResidualResult *AnalysisView::ensureScaledResiduals(const stats::Model &m,
+                                                                       const stats::ScaledResidualOptions &options)
+{
+	// Cache hit: this model has already been processed with these options. Return the result if the computation
+	// succeeded, or null if it failed: the reason is in m_scaled_residuals_error and is shown in the plot views.
+	if (m_scaled_residuals_model == m_current_model && sameResidualOptions(m_scaled_residuals_options, options))
 		return m_scaled_residuals ? &*m_scaled_residuals : nullptr;
 
-	if (m.nobs == 0 || m.y.empty() || m.fitted.empty())
-	{
-		m_scaled_residuals.reset();
-		m_scaled_residuals_model = m_current_model;
-		m_scaled_residuals_error = tr("Residual diagnostics are not available: this model carries no fitted data.");
-		return nullptr;
-	}
-
+	m_scaled_residuals_options = options;
+	m_scaled_residuals_model = m_current_model;
 	try
 	{
-		m_scaled_residuals = stats::compute_scaled_residuals(m);
-		m_scaled_residuals_model = m_current_model;
+		m_scaled_residuals = stats::compute_scaled_residuals(m, options);
 		m_scaled_residuals_error.clear();
 		return &*m_scaled_residuals;
 	}
 	catch (std::exception &e)
 	{
 		m_scaled_residuals.reset();
-		m_scaled_residuals_model = m_current_model;
 		m_scaled_residuals_error = QString::fromUtf8(e.what());
 		return nullptr;
 	}
+}
+
+const stats::ScaledResidualResult *AnalysisView::requestScaledResiduals(const stats::Model &m, bool *failed)
+{
+	*failed = false;
+	const stats::ScaledResidualOptions defaults = m_display_residual_options;
+	if (m_scaled_residuals_model == m_current_model && sameResidualOptions(m_scaled_residuals_options, defaults))
+	{
+		*failed = !m_scaled_residuals;
+		return m_scaled_residuals ? &*m_scaled_residuals : nullptr;
+	}
+
+	const QString computing = tr("Computing the scaled residuals\u2026");
+	if (m_residuals_pending == m_residuals_generation)
+	{
+		// Already being computed for this model.
+		m_plot->showMessage(computing);
+		showDiagnosticNote(computing);
+		return nullptr;
+	}
+
+	// The data the computation needs are copied here, in the interface thread: the worker reads nothing of the model,
+	// which may be refitted, removed or moved (the list of models is a vector) while it runs.
+	auto cancel = std::make_shared<std::atomic<bool>>(false);
+	stats::ScaledResidualOptions options = defaults;
+	options.cancel = cancel.get();
+	std::shared_ptr<const stats::ScaledResidualInput> input;
+	try
+	{
+		input = stats::prepare_scaled_residuals(m, options);
+	}
+	catch (std::exception &e)
+	{
+		m_scaled_residuals.reset();
+		m_scaled_residuals_model = m_current_model;
+		m_scaled_residuals_options = defaults;
+		m_scaled_residuals_error = QString::fromUtf8(e.what());
+		*failed = true;
+		return nullptr;
+	}
+
+	if (m_residuals_cancel) m_residuals_cancel->store(true);   // an earlier request, if it is still running
+	m_residuals_cancel = cancel;
+	const int generation = m_residuals_generation;
+	m_residuals_pending = generation;
+	m_plot->showMessage(computing);
+	showDiagnosticNote(computing);
+
+	struct Outcome
+	{
+		std::optional<stats::ScaledResidualResult> result;
+		QString error;
+	};
+	auto outcome = std::make_shared<Outcome>();
+	m_residuals_task->run(
+		[input, cancel, outcome]() {
+			// `cancel` is captured to keep the flag that input->opt.cancel points to alive.
+			try
+			{
+				outcome->result = stats::compute_scaled_residuals(*input);
+			}
+			catch (stats::ScaledResidualsCancelled &)
+			{
+			}
+			catch (std::exception &e)
+			{
+				outcome->error = QString::fromUtf8(e.what());
+			}
+		},
+		[this, generation, outcome]() {
+			// A result computed for an earlier state of the view (another model, a model since refitted or removed)
+			// is discarded.
+			if (generation != m_residuals_generation) return;
+			m_residuals_pending = -1;
+			if (!outcome->result && outcome->error.isEmpty()) return;   // cancelled
+			m_scaled_residuals_model = m_current_model;
+			m_scaled_residuals_options = m_display_residual_options;
+			m_scaled_residuals = std::move(outcome->result);
+			m_scaled_residuals_error = outcome->error;
+			updateDiagnosticPlot();
+		});
+	return nullptr;
+}
+
+void AnalysisView::invalidateScaledResiduals()
+{
+	m_scaled_residuals.reset();
+	m_scaled_residuals_model = -1;
+	m_scaled_residuals_error.clear();
+	m_residuals_generation++;
+	m_residuals_pending = -1;
+	if (m_residuals_cancel)
+	{
+		m_residuals_cancel->store(true);
+		m_residuals_cancel.reset();
+	}
+}
+
+bool AnalysisView::scaledResidualsPending() const
+{
+	return m_residuals_pending >= 0 && m_residuals_pending == m_residuals_generation;
+}
+
+const stats::ScaledResidualResult *AnalysisView::currentScaledResiduals() const
+{
+	if (m_scaled_residuals_model != m_current_model || m_current_model < 0) return nullptr;
+	return m_scaled_residuals ? &*m_scaled_residuals : nullptr;
 }
 
 // Binned quantile lines of the plot of the scaled residuals against the predictions: the residuals, ordered by
@@ -4950,9 +5068,10 @@ static std::vector<PlotWidget::GuideLine> scaledResidualQuantileLines(const std:
 
 void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 {
-	auto *sr = ensureScaledResiduals(m);
+	bool failed = false;
+	auto *sr = requestScaledResiduals(m, &failed);
 	if (!sr) {
-		showResidualUnavailable();
+		if (failed) showResidualUnavailable();
 		return;
 	}
 
@@ -5018,14 +5137,15 @@ void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 	m_plot->setGuideLines(std::move(lines));
 	m_plot->setFixedYTicks({0.0, 0.25, 0.50, 0.75, 1.0});
 
-	updateTestResults(*sr);
+	updateTestResults(m, *sr);
 }
 
 void AnalysisView::plotScaledResidualQQ(const stats::Model &m)
 {
-	auto *sr = ensureScaledResiduals(m);
+	bool failed = false;
+	auto *sr = requestScaledResiduals(m, &failed);
 	if (!sr) {
-		showResidualUnavailable();
+		if (failed) showResidualUnavailable();
 		return;
 	}
 
@@ -5064,7 +5184,7 @@ void AnalysisView::plotScaledResidualQQ(const stats::Model &m)
 	                false, false, {}, std::move(rows));
 	m_plot->setFixedYTicks({0.0, 0.25, 0.50, 0.75, 1.0});
 
-	updateTestResults(*sr);
+	updateTestResults(m, *sr);
 }
 
 
@@ -5351,7 +5471,7 @@ void AnalysisView::plotPosteriorPredictiveCheck(const stats::Model &m)
 }
 
 
-void AnalysisView::updateTestResults(const stats::ScaledResidualResult &sr)
+void AnalysisView::updateTestResults(const stats::Model &m, const stats::ScaledResidualResult &sr)
 {
 	static const QLocale english(QLocale::English);
 	auto number = [](double v, int decimals) {
@@ -5380,30 +5500,76 @@ void AnalysisView::updateTestResults(const stats::ScaledResidualResult &sr)
 		m_diag_table.rows.push_back({ test, stat, QString::number(value, 'g', 10), QString::number(p, 'g', 10) });
 	};
 	add_test(tr("Uniformity (KS)"), QStringLiteral("D"), sr.ks_statistic, sr.ks_pvalue);
-	add_test(tr("Dispersion"), tr("ratio"), sr.dispersion_ratio, sr.dispersion_pvalue);
+	add_test(sr.dispersion_informative ? tr("Dispersion") : tr("Dispersion (not informative for this family)"),
+	         tr("ratio"), sr.dispersion_ratio, sr.dispersion_pvalue);
 	add_test(tr("Outliers"), tr("count"), double(sr.n_outliers), sr.outlier_pvalue);
 
 	m_test_uniformity.value->setText(QStringLiteral("D = ") + number(sr.ks_statistic, 3));
 	m_test_uniformity.p->setText(p_text(sr.ks_pvalue));
+	// Too many estimated coefficients for the number of observations for a test (audit A8-F14): its statistic and
+	// p-value are shown, with a note in place of the verdict.
+	const QString too_few = QString::fromStdString(stats::too_many_coefficients_note(sr.coefficients, double(m.nobs)));
+	auto setUnreliable = [&too_few](TestCard &tc) {
+		tc.verdict->setText(too_few);
+		Theme::setTone(tc.verdict, TextTone::Hint);
+	};
 	bool uniform = !(sr.ks_pvalue < 0.05);
-	setVerdict(m_test_uniformity, uniform, uniform ? tr("No evidence of misfit") : tr("The residuals are not uniform"));
+	if (sr.ks_reliable)
+		setVerdict(m_test_uniformity, uniform, uniform ? tr("No evidence of misfit") : tr("The residuals are not uniform"));
+	else
+		setUnreliable(m_test_uniformity);
 
 	m_test_dispersion.value->setText(tr("ratio = %1").arg(number(sr.dispersion_ratio, 2)));
-	m_test_dispersion.p->setText(p_text(sr.dispersion_pvalue));
-	bool dispersion_ok = !(sr.dispersion_pvalue < 0.05);
-	setVerdict(m_test_dispersion, dispersion_ok,
-	           dispersion_ok ? tr("As expected by the model")
-	           : sr.dispersion_ratio > 1.0 ? tr("Overdispersion") : tr("Underdispersion"));
+	if (sr.dispersion_informative)
+	{
+		m_test_dispersion.p->setText(p_text(sr.dispersion_pvalue));
+		bool dispersion_ok = !(sr.dispersion_pvalue < 0.05);
+		if (!sr.dispersion_reliable)
+			setUnreliable(m_test_dispersion);
+		else
+			setVerdict(m_test_dispersion, dispersion_ok,
+			           dispersion_ok ? tr("As expected by the model")
+			           : sr.dispersion_ratio > 1.0 ? tr("Overdispersion") : tr("Underdispersion"));
+		// Poisson: the observed variance is corrected for the coefficients estimated from the same data (A8-F6).
+		if (sr.dispersion_corrected)
+			m_test_dispersion.verdict->setText(m_test_dispersion.verdict->text() + QLatin1Char(' ') +
+				(sr.dispersion_reliable ? tr("(ratio corrected for the estimated coefficients)")
+				                        : tr("The ratio is corrected for the estimated coefficients.")));
+	}
+	else
+	{
+		// Gaussian, negative binomial, beta and Student t: the scale is estimated from the same residuals, so the
+		// ratio stays near its expected value whatever the data (audit A8-F4). No verdict.
+		m_test_dispersion.p->clear();
+		m_test_dispersion.verdict->setText(QString::fromUtf8(stats::dispersion_not_informative_note(m.family)));
+		Theme::setTone(m_test_dispersion.verdict, TextTone::Hint);
+	}
 
 	m_test_outliers.value->setText(sr.n_outliers == 1 ? tr("1 outlier") : tr("%1 outliers").arg(sr.n_outliers));
 	m_test_outliers.p->setText(p_text(sr.outlier_pvalue));
 	// Two-sided test: the verdict says in which direction the count departs from the simulated data sets.
 	bool outliers_ok = !(sr.outlier_pvalue < 0.05) || sr.outlier_direction == 0;
-	setVerdict(m_test_outliers, outliers_ok,
-	           outliers_ok ? tr("As expected by the model")
-	           : sr.outlier_direction > 0 ? tr("More than expected") : tr("Fewer than expected"));
+	if (sr.outliers_reliable)
+		setVerdict(m_test_outliers, outliers_ok,
+		           outliers_ok ? tr("As expected by the model")
+		           : sr.outlier_direction > 0 ? tr("More than expected") : tr("Fewer than expected"));
+	else
+		setUnreliable(m_test_outliers);
 
-	m_test_message->setVisible(false);
+	// The fit's warning above the cards, when the fit is flagged (not converged, not well identified: separation, a
+	// boundary fit, nu on a bound...), as above the post hoc tables (audit A8-F9).
+	const String w = stats::posthoc_fit_warning(m);
+	if (!w.empty())
+	{
+		const String &text = m.fit_warning.empty() ? w : m.fit_warning;
+		m_test_message->setText(tr("The fit carries a warning: %1").arg(QString::fromUtf8(text.data(), (int) text.size())));
+		Theme::setTone(m_test_message, TextTone::Warning);
+		m_test_message->setVisible(true);
+	}
+	else
+	{
+		m_test_message->setVisible(false);
+	}
 	m_test_cards->setVisible(true);
 	m_test_results_group->setVisible(true);
 }
@@ -6441,7 +6607,7 @@ QString AnalysisView::diagnosticPlotName(ModelPlotSpec::Kind kind) const
 	{
 	case ModelPlotSpec::Kind::Residuals:       return tr("Residuals vs Fitted");
 	case ModelPlotSpec::Kind::QQ:              return tr("Normal Q-Q");
-	case ModelPlotSpec::Kind::ScaledResiduals: return tr("Scaled Residuals vs Fitted");
+	case ModelPlotSpec::Kind::ScaledResiduals: return tr("Scaled Residuals vs Predicted");
 	case ModelPlotSpec::Kind::ScaledQQ:        return tr("Scaled Residuals Q-Q");
 	case ModelPlotSpec::Kind::ACF:             return tr("Residual ACF");
 	case ModelPlotSpec::Kind::PPC:             return tr("Posterior Predictive Check");
@@ -6524,6 +6690,16 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 			return tr("This plot is not available for this model.");
 		}
 		select(m_plot_type_combo, name);
+		if (spec.kind == ModelPlotSpec::Kind::ScaledResiduals || spec.kind == ModelPlotSpec::Kind::ScaledQQ)
+		{
+			// A script's plot is drawn now, with the script's options: the residuals are computed here rather than
+			// in the background.
+			stats::ScaledResidualOptions options;
+			if (spec.nsim) options.nsim = *spec.nsim;
+			if (spec.seed) options.seed = *spec.seed;
+			m_display_residual_options = options;
+			ensureScaledResiduals(m_analysis->model(index), options);
+		}
 		updateDiagnosticPlot();
 		if (spec.kind == ModelPlotSpec::Kind::Posterior && !spec.coefficients.isEmpty())
 		{
@@ -10077,9 +10253,11 @@ void AnalysisView::onAddToData()
 		return;
 	}
 
-	// Probe scaled-residual availability cheaply by attempting to compute it
-	// now — the result is cached on m_scaled_residuals via ensureScaledResiduals
-	// so the subsequent call on accept is free.
+	// The scaled residuals, computed now (in this thread) unless the
+	// Diagnostics tab already has them: the same values as its plot (same
+	// seed and number of simulations). The result is cached on
+	// m_scaled_residuals, so the call on accept is free; null when they cannot
+	// be computed for this model.
 	const stats::ScaledResidualResult *pre_sr = ensureScaledResiduals(m);
 	bool scaled_available = (pre_sr != nullptr) && !pre_sr->residuals.empty();
 

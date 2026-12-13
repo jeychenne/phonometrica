@@ -1288,14 +1288,28 @@ void register_compare_table(Runtime &rt)
 
 // scaled_residuals(model) -> Table, scaled_residuals(model, options) -> Table: the simulation-based scaled residuals
 // and their tests (phon/analysis/scaled_residuals.hpp), as the Diagnostics tab and dharma() compute them, for the
-// validation suites. Options: "nsim" (number of simulated data sets, default 1000), "seed" (default 42),
-// "simulations" (true: also return the simulated responses as an n x nsim array). Keys of the result:
+// validation suites. Options: "nsim" (number of simulated data sets, 2 to 5000, default 1000), "seed" (0 to
+// 4294967295, default 42), "simulations" (true: also return the simulated responses as an n x nsim array), "threads"
+// (1 to 64; the result does not depend on it). Keys of the result:
 //   residuals, fixed_predictions, fitted (the fitted values of the model): arrays of n values;
 //   random_effects_redrawn (true when fixed_predictions leave out random effects redrawn in the simulations);
 //   nsim, seed;
 //   ks_statistic, ks_p, ks_direction (""): the uniformity test (Monte Carlo);
 //   ks_statistic_classical, ks_p_classical: ks.test's statistic and its asymptotic p-value (comparison only);
-//   dispersion_ratio, dispersion_p, dispersion_direction ("over" for a ratio above 1, "under" below, "" at 1);
+//   dispersion_ratio, dispersion_p (for the Poisson family corrected for the estimated coefficients: the observed
+//   variance times dispersion_correction, by the hat matrix of a GLM (dispersion_correction_method "leverage") or
+//   (n - 1)/(n - p) for mixed models and GAMs ("coefficients"); dispersion_corrected then true),
+//   dispersion_ratio_raw, dispersion_p_raw (DHARMa's, uncorrected, every family), coefficients (p: estimated
+//   coefficients not redrawn), obs_per_coefficient (n / p),
+//   ks_reliable, outliers_reliable, dispersion_reliable (false when the test is not reliable with this many
+//   coefficients: p / sqrt(n) above 3 for the first two, n / p below the dispersion threshold; the statistic and
+//   p-value are returned unchanged, but no verdict should be drawn), guard_note (why, the sentence that replaces
+//   the verdicts; "" when every test is reliable),
+//   dispersion_informative (true for the Poisson family only),
+//   dispersion_direction ("over" for a ratio above 1, "under" below, "" at 1 or when the test is not informative:
+//   for the other families the scale is estimated from the same residuals);
+//   fit_warning: the warning of a fit that is flagged (not converged, not well identified...), as above the post hoc
+//   tables and the residual tests of the Diagnostics tab ("" for a healthy fit);
 //   outliers, outliers_p, outliers_expected, outliers_direction ("more", "fewer" or ""): the outlier test (Monte
 //   Carlo; expected = mean count over the simulated data sets); outliers_p_binomial: binom.test (comparison only);
 //   ks_reference, outlier_reference: the statistics of the nsim simulated data sets;
@@ -1328,8 +1342,22 @@ void register_scaled_residuals(Runtime &rt)
 		out.set(key("ks_p_classical"), Variant::make(r.ks_pvalue_classical));
 		out.set(key("dispersion_ratio"), Variant::make(r.dispersion_ratio));
 		out.set(key("dispersion_p"), Variant::make(r.dispersion_pvalue));
+		out.set(key("dispersion_informative"), Variant::make(r.dispersion_informative));
+		out.set(key("dispersion_corrected"), Variant::make(r.dispersion_corrected));
+		out.set(key("dispersion_correction"), Variant::make(r.dispersion_correction));
+		out.set(key("dispersion_correction_method"), Variant::make(String(r.dispersion_correction_method.c_str())));
+		out.set(key("guard_note"), Variant::make(String(r.guard_note.c_str())));
+		out.set(key("dispersion_ratio_raw"), Variant::make(r.dispersion_ratio_raw));
+		out.set(key("dispersion_p_raw"), Variant::make(r.dispersion_pvalue_raw));
+		out.set(key("coefficients"), Variant::make(r.coefficients));
+		out.set(key("obs_per_coefficient"), Variant::make(r.obs_per_coefficient));
+		out.set(key("ks_reliable"), Variant::make(r.ks_reliable));
+		out.set(key("outliers_reliable"), Variant::make(r.outliers_reliable));
+		out.set(key("dispersion_reliable"), Variant::make(r.dispersion_reliable));
 		out.set(key("dispersion_direction"),
-		        Variant::make(String(r.dispersion_ratio > 1 ? "over" : r.dispersion_ratio < 1 ? "under" : "")));
+		        Variant::make(String(!r.dispersion_informative ? "" : r.dispersion_ratio > 1 ? "over"
+		                                                    : r.dispersion_ratio < 1 ? "under" : "")));
+		out.set(key("fit_warning"), Variant::make(stats::posthoc_fit_warning(model)));
 		out.set(key("outliers"), Variant::make(int64_t(r.n_outliers)));
 		out.set(key("outliers_p"), Variant::make(r.outlier_pvalue));
 		out.set(key("outliers_expected"), Variant::make(r.outliers_expected));
@@ -1359,6 +1387,17 @@ void register_scaled_residuals(Runtime &rt)
 	});
 	rt.add_function("scaled_residuals", [run, key](Isolate &iso, const stats::Model &model, const Table &table) -> Table {
 		stats::ScaledResidualOptions opt;
+		List keys = table.keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			Variant k = keys.get(i);
+			String name = k.is<String>() ? k.to<String>() : String();
+			if (name != "nsim" && name != "seed" && name != "simulations" && name != "threads")
+				iso.raise(String::format("[Value error] scaled_residuals() options: unknown key \"%s\". "
+				                         "Supported keys: \"nsim\", \"seed\", \"simulations\", \"threads\".",
+				                         name.data()),
+				          0);
+		}
 		try
 		{
 			if (auto v = table.get(key("nsim")); !v.is_null())
@@ -1376,6 +1415,13 @@ void register_scaled_residuals(Runtime &rt)
 				opt.seed = (unsigned int) x;
 			}
 			if (auto v = table.get(key("simulations")); !v.is_null()) opt.keep_simulations = v.to<bool>();
+			if (auto v = table.get(key("threads")); !v.is_null())
+			{
+				double x = v.to<double>();
+				if (!(x >= 1 && x <= 64) || x != std::floor(x))
+					throw std::runtime_error("scaled_residuals(): \"threads\" must be an integer between 1 and 64");
+				opt.threads = (int) x;
+			}
 		}
 		catch (std::exception &e)
 		{

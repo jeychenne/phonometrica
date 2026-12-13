@@ -46,6 +46,11 @@ annotation. If the object exists but is not an annotation, an error is thrown.
 .. function:: get_current_annotation()
 
 Return the ``Annotation`` object loaded in the current view, or ``null`` if the current view is not an annotation view.
+This function is only available in the graphical interface.
+
+A script can change the annotation of a view directly. Layers that it adds after the last layer (with ``create_layer``,
+``duplicate_layer``, ``merge_layers``, ``tag_layer``, ``align``...) appear in the view when the script ends, as one change
+that can be undone. The annotation is not saved: save it from the view, or call ``save``.
 
 
 ------------

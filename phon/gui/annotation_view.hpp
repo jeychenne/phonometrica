@@ -175,6 +175,11 @@ public:
 	// Append layers as one undoable step.
 	void appendLayers(std::vector<Layer> layers);
 
+	// Show the layers that a script appended to the annotation behind the view's back (with create_layer,
+	// duplicate_layer, tag_layer...), as one undoable step. Called by the main window after every script run.
+	// Returns the number of layers adopted. Only layers added after the last layer shown are picked up.
+	intptr_t adoptNewLayers();
+
 	// Open the forced-alignment dialog for the given layer (0-based, or -1 for the focused one).
 	void showAlignDialog(intptr_t layer_index = -1);
 

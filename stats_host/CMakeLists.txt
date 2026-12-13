@@ -32,6 +32,7 @@ add_executable(phon_stats
     ${CMAKE_SOURCE_DIR}/phon/analysis/emmeans.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/posthoc_text.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/scaled_residuals.cpp
+    ${CMAKE_SOURCE_DIR}/phon/analysis/sampling.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/matrix.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/atomic_file.cpp
 )
@@ -43,6 +44,13 @@ target_include_directories(phon_stats BEFORE PRIVATE
 )
 
 target_link_libraries(phon_stats PRIVATE phon_engine)
+# The samplers and the simulation of the scaled residuals are computed without fused multiply-adds, so that a seed
+# gives the same draws on every processor (phon/analysis/sampling.hpp; the same flags in the top-level CMakeLists.txt).
+if(NOT MSVC)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/phon/analysis/sampling.cpp
+                                ${CMAKE_SOURCE_DIR}/phon/analysis/scaled_residuals.cpp
+                                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 set_target_properties(phon_stats PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 # ctest case family_numerics (audit A1-F3, A1-F7, A1-F8): the pointwise functions of phon/analysis/family.hpp against
@@ -56,3 +64,10 @@ target_include_directories(test_family_numerics BEFORE PRIVATE
 )
 target_link_libraries(test_family_numerics PRIVATE phon_engine)
 set_target_properties(test_family_numerics PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
+# ctest case sampling_streams (audit A8-F10): the random streams and samplers of phon/analysis/sampling.hpp (fixed
+# draws, moments, the standard's value of std::mt19937_64). Excluded from a plain build; build_test_binaries builds it.
+add_executable(test_sampling EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_sampling.cpp
+               ${CMAKE_SOURCE_DIR}/phon/analysis/sampling.cpp)
+target_include_directories(test_sampling BEFORE PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties(test_sampling PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

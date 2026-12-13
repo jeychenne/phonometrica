@@ -44,6 +44,9 @@
 #include <QTextEdit>
 #include <QIcon>
 #include <QAction>
+#include <atomic>
+#include <memory>
+#include <phon/gui/background_task.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
@@ -74,6 +77,9 @@ public:
 
 	// Open a new analysis from a data source (no path yet).
 	explicit AnalysisView(Handle<Analysis> analysis, QWidget *parent = nullptr);
+
+	// Cancels and waits for the computation of the scaled residuals, if one is running.
+	~AnalysisView() override;
 
 	Handle<Analysis> analysis() const { return m_analysis; }
 
@@ -106,6 +112,12 @@ public:
 	// effects plot, the tests of the scaled residuals. Empty if the tab draws nothing.
 	PlotWidget *modelPlotWidget(ModelPlotSpec::Kind kind) const;
 	const ExploreSummary &modelPlotSummary(ModelPlotSpec::Kind kind) const;
+
+	// The scaled residuals of the Diagnostics tab are computed in the background (audit A8-F8): true while a
+	// computation for the current model is running, and the residuals of the current model once they are known
+	// (null otherwise, or when they cannot be computed). For tools/test_scaled_residuals_view.cpp.
+	bool scaledResidualsPending() const;
+	const stats::ScaledResidualResult *currentScaledResiduals() const;
 
 	QString label() const override;
 	String path() const override;
@@ -263,9 +275,20 @@ private:
 	void plotScaledResidualQQ(const stats::Model &m);
 	void plotPosteriorDensities(const stats::Model &m);
 	void plotPosteriorPredictiveCheck(const stats::Model &m);
-	const stats::ScaledResidualResult *ensureScaledResiduals(const stats::Model &m);
+	// The scaled residuals of the current model, computed now if they are not known (Add to data, the Explore tab,
+	// plots drawn by scripts, with the options of the script's plot). Null when they cannot be computed
+	// (m_scaled_residuals_error says why).
+	const stats::ScaledResidualResult *ensureScaledResiduals(const stats::Model &m,
+	                                                         const stats::ScaledResidualOptions &options = {});
+	// For the plots of the Diagnostics tab: the scaled residuals of the current model if they are known; otherwise
+	// starts computing them in the background, shows that they are being computed, and returns null (the tab is
+	// drawn again when they arrive). Also null when they cannot be computed (*failed is then set).
+	const stats::ScaledResidualResult *requestScaledResiduals(const stats::Model &m, bool *failed);
+	// Forget the scaled residuals of the current model and cancel their computation (model changed, refitted or
+	// removed): a result that arrives later is discarded.
+	void invalidateScaledResiduals();
 	const stats::PosteriorPredictiveResult *ensurePosteriorPredictive(const stats::Model &m);
-	void updateTestResults(const stats::ScaledResidualResult &sr);
+	void updateTestResults(const stats::Model &m, const stats::ScaledResidualResult &sr);
 	void clearTestResults();
 	// Inline replacement for the old modal "could not compute residuals"
 	// popup. Confined to plotScaledResiduals* views — clears the plot and
@@ -358,9 +381,20 @@ private:
 	Handle<Analysis> m_analysis;
 	int m_current_model = -1;
 
-	// Scaled residual cache (lazy, invalidated on model change).
+	// Scaled residual cache (lazy, invalidated on model change), and the options it was computed with.
 	int m_scaled_residuals_model = -1;
 	std::optional<stats::ScaledResidualResult> m_scaled_residuals;
+	stats::ScaledResidualOptions m_scaled_residuals_options;
+	// The options of the residuals the Diagnostics tab shows: the defaults, or those of a script's plot
+	// (setModelPlotSpec).
+	stats::ScaledResidualOptions m_display_residual_options;
+	// The computation in the background: the generation of the cache (incremented by invalidateScaledResiduals; a
+	// result computed for an earlier generation is discarded), the generation being computed (-1: none), and the
+	// flag that cancels it.
+	BackgroundTask *m_residuals_task = nullptr;
+	int m_residuals_generation = 0;
+	int m_residuals_pending = -1;
+	std::shared_ptr<std::atomic<bool>> m_residuals_cancel;
 	// When residual computation fails, this carries the explanation that
 	// is shown inline in the scaled-residual plot views (no modal popup).
 	QString m_scaled_residuals_error;

@@ -5,11 +5,13 @@
 # =====================================================================
 # Run:    Rscript --vanilla gen_reference_scaled_residuals.R <path to phon_stats>
 #
-# Regression tests for audit findings A8-F1, F2, F3, F5, F7 and F13
-# (methods-paper audit, 2026-12-12). The residuals are DHARMa's
-# (simulateResiduals, method = "PIT", unconditional simulation of the
-# random effects); their tests are now Monte Carlo tests among the
-# simulated data sets (see the header of scaled_residuals.hpp).
+# Regression tests for audit findings A8-F1 to F13 (methods-paper audit,
+# 2026-12-12). The residuals are DHARMa's (simulateResiduals, method =
+# "PIT", unconditional simulation of the random effects); their tests are
+# Monte Carlo tests among the simulated data sets (see the header of
+# scaled_residuals.hpp). The simulated responses come from the samplers of
+# phon/analysis/sampling.hpp (fix batch 12), which give the same draws
+# with every C++ standard library.
 #
 # What this script does:
 #   1. writes the data sets to test/data/scaled_residuals/;
@@ -31,9 +33,10 @@
 #      two-sided as binom.test: the data sets whose count is no more
 #      frequent among the m + 1 than the observed count;
 #   5. writes reference_scaled_residuals.json: the residuals of the
-#      "unchanged" models at 17 digits (the engine before and after batch
-#      11 of the audit fixes give the same residuals bit for bit: the test
-#      passes on both), and the values of 3 and 4.
+#      models at 17 digits (they changed once, in fix batch 12, when the
+#      samplers of the C++ standard library were replaced; the test of
+#      their mean over seeds is in the hand-over note of that batch), and
+#      the values of 3 and 4.
 #
 # The residuals stored are the engine's (they define the regression
 # test); everything compared with them comes from DHARMa or from the
@@ -80,6 +83,19 @@ w(data.frame(y = rpois(J2 * n2, exp(1 + 0.3 * x2 + rnorm(J2, 0, 0.5)[rep(1:J2, e
 n3 <- 3000; x3 <- round(rnorm(n3), 4); w(data.frame(y = 1 + x3 + runif(n3, -1, 1), x = x3), "uniform_errors.tsv")
 n4 <- 500; x4 <- round(rnorm(n4), 4); y4 <- 1 + x4 + rnorm(n4); y4[c(50, 150, 250, 350, 450, 60, 160, 260)] <- y4[c(50, 150, 250, 350, 450, 60, 160, 260)] + 8
 w(data.frame(y = y4, x = x4), "gross_errors.tsv")
+# F9 (written after the others, so that the data above do not change): a separated logistic fit (x > 0 gives 1),
+# a response that is an exact linear function of x (residual variance zero), and the linear model's data in another
+# unit (kHz: the residuals do not change).
+n5 <- 60; x5 <- round(rnorm(n5), 4); w(data.frame(y = as.integer(x5 > 0), x = x5), "separated.tsv")
+w(data.frame(y = 3 + 2 * x5, x = x5), "perfect.tsv")
+lm_d <- read.delim(file.path(out_dir, "lm.tsv")); lm_d$y <- lm_d$y / 1000; w(lm_d, "lm_khz.tsv")
+# F14 (guard of the tests with few observations per coefficient): a correct Poisson model with a factor of 40 levels
+# and 5 observations per level (41 coefficients, n/p = 4.9).
+g6 <- factor(sprintf("g%02d", rep(1:40, each = 5))); x6 <- round(rnorm(200), 4)
+w(data.frame(y = rpois(200, exp(0.5 + 0.3 * x6 + rnorm(40, 0, 0.5)[as.integer(g6)])), x = x6, g = g6), "pois_many.tsv")
+# ... and one with 45 levels and 4 observations per level (46 coefficients, n = 180: p / sqrt(n) = 3.43).
+g7 <- factor(sprintf("g%02d", rep(1:45, each = 4))); x7 <- round(rnorm(180), 4)
+w(data.frame(y = rpois(180, exp(0.5 + 0.3 * x7 + rnorm(45, 0, 0.5)[as.integer(g7)])), x = x7, g = g7), "pois_dense.tsv")
 
 models <- list(
   lm = list(data = "lm.tsv", formula = "y ~ x + f", family = "gaussian", method = "-"),
@@ -93,7 +109,11 @@ models <- list(
                            family = "gaussian", method = "REML"),
   pois_mixed = list(data = "pois_mixed.tsv", formula = "y ~ x + (1 | g)", family = "poisson", method = "-"),
   logit_mixed = list(data = "logit_mixed.tsv", formula = "y ~ x + (1 | g)", family = "binomial", method = "-"),
-  gam = list(data = "gam.tsv", formula = "y ~ s(x)", family = "gaussian", method = "-")
+  gam = list(data = "gam.tsv", formula = "y ~ s(x)", family = "gaussian", method = "-"),
+  # Equal K-S statistics among the simulated vectors (12 equal to the observed one at seed 42): the p-value counts
+  # them all (they are compared as integers). ks_ties.tsv is not written by this script: it is the data set of the
+  # main session's check of fix batch 12 (a Gaussian linear model, n = 300), kept as it is.
+  ks_ties = list(data = "ks_ties.tsv", formula = "y ~ x", family = "gaussian", method = "-")
 )
 
 # ── 2. The engine's residuals and simulations ───────────────────────
@@ -142,6 +162,9 @@ parse_model <- function(tag) {
 # ── 3, 4. DHARMa and the Monte Carlo reference on the same simulations ─
 m_sim <- 1000
 grid_D <- function(u) { u <- sort(u); n <- length(u); max(c((1:n) / n - u, u - (0:(n - 1)) / n)) }
+# The same statistic times n m, exactly, from the ranks j (residual j/m, end points 0 and 1): the engine compares
+# these integers, so that equal statistics are ties whatever the rounding of the doubles.
+int_D <- function(j, m) { j <- sort(j); n <- length(j); i <- seq_len(n); max(c(i * m - j * n, j * n - (i - 1) * m)) }
 ref <- list(nsim = m_sim, seed = 42, data_dir = "scaled_residuals", models = list())
 for (tag in names(models)) {
   mdl <- models[[tag]]; e <- parse_model(tag)
@@ -165,8 +188,11 @@ for (tag in names(models)) {
     R <- t(apply(A, 1, rank, ties.method = "first")) - 1           # rank among the m others
     U <- pmin(pmax(R / m_sim, 1e-10), 1 - 1e-10)
     stopifnot(all(abs(U[, 1] - pmin(pmax(e$res, 1e-10), 1 - 1e-10)) == 0))
-    for (k in 1:(m_sim + 1)) { D[k] <- grid_D(U[, k]); O[k] <- sum(U[, k] < 1 / (m_sim + 1) | U[, k] > 1 - 1 / (m_sim + 1)) }
-    r$mc_ks_p <- (1 + sum(D[-1] >= D[1])) / (m_sim + 1)
+    Dn <- numeric(m_sim + 1)
+    for (k in 1:(m_sim + 1)) { D[k] <- grid_D(U[, k]); Dn[k] <- int_D(R[, k], m_sim)
+                               O[k] <- sum(U[, k] < 1 / (m_sim + 1) | U[, k] > 1 - 1 / (m_sim + 1)) }
+    r$mc_ks_p <- (1 + sum(Dn[-1] >= Dn[1])) / (m_sim + 1)
+    r$mc_ks_ties <- sum(Dn[-1] == Dn[1])
     freq <- table(O); f <- as.vector(freq[as.character(O)])          # frequency of each count among the m + 1
     r$mc_outliers_p <- (1 + sum(f[-1] <= f[1])) / (m_sim + 1)        # binom.test's two-sided rule
     r$mc_outliers_expected <- mean(O[-1])
@@ -174,6 +200,12 @@ for (tag in names(models)) {
   }
   ref$models[[tag]] <- r
 }
+# The correction of the observed spread of a Poisson GLM (A8-F6): sum(mu) / (sum(mu) - sum(mu * h)), h the hat
+# values of the same model fitted by glm().
+lev <- function(f, file) { d <- read.delim(file.path(out_dir, file)); fit <- glm(f, poisson, d)
+  mu <- fitted(fit); h <- hatvalues(fit); sum(mu) / (sum(mu) - sum(mu * h)) }
+ref$leverage_correction <- list(pois_offset = lev(y ~ x + offset(log_e), "pois_offset.tsv"),
+                                pois_many = lev(y ~ x + g, "pois_many.tsv"))
 ref$generated <- sprintf("R %s, DHARMa %s, %s", getRversion(), packageVersion("DHARMa"), Sys.Date())
 writeLines(toJSON(ref, auto_unbox = TRUE, digits = NA, pretty = TRUE),
            file.path(here, "reference_scaled_residuals.json"))

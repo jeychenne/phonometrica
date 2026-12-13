@@ -31,7 +31,7 @@ acoustic analysis, and statistical modeling into a single workflow. The main fea
      units carried through to your analyses.
    * **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized
      additive models (GAMs), estimated by maximum likelihood or Bayesian inference, with post-hoc tests, diagnostics and
-     effect plots. Models are validated against R, and any analysis can be exported to R. See :ref:`analysis-view`.
+     effect plots. Models are validated against R, and frequentist analyses can be exported to R. See :ref:`analysis-view`.
    * **Publication-quality figures**: export waveforms, spectrograms, pitch and intensity tracks with their annotations,
      at print size, as PDF, SVG, PNG or TIFF, along with the plots of your analyses.
    * **A modern interface**: light and dark themes, an inspector that shows the details and measurements of what you
