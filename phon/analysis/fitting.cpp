@@ -2954,6 +2954,27 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				       " be estimated: the likelihood keeps increasing as some of their coefficients go to infinity, so "
 				       "their estimates, standard errors and tests are meaningless, and those of the other terms "
 				       "should not be trusted either.";
+			// On separated data the smoothing criterion can keep decreasing as a
+			// smoothing parameter goes to its lower bound (the fit chases the
+			// infinite coefficients), and the smoothing parameter means nothing:
+			// the warning that the search stopped on the lower bound
+			// (check_lambda_bounds) is dropped, so that the separation message
+			// stands alone (and first).
+			{
+				std::string kept, w = str_of(model.fit_warning);
+				size_t pos = 0;
+				while (pos <= w.size())
+				{
+					size_t nl = w.find('\n', pos);
+					std::string line = w.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+					const bool lower_bound = line.rfind("The smoothing parameter", 0) == 0
+					                         && line.find("stopped on the lower bound of the search") != std::string::npos;
+					if (!lower_bound && !line.empty()) kept += (kept.empty() ? "" : "\n") + line;
+					if (nl == std::string::npos) break;
+					pos = nl + 1;
+				}
+				model.fit_warning = String(kept.data(), (intptr_t) kept.size());
+			}
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
 			model.well_identified = false;

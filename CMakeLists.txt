@@ -864,10 +864,11 @@ if(WITH_APPLICATION)
 
     # Smoothing-parameter search of GAMs (see tools/test_smoothing_search.cpp): the analytic derivatives of every
     # criterion against finite differences, and the Newton search against the derivative-free search it replaced
-    # (no higher criterion), on simulated data with spline, tensor product and random smooths. About 10 s.
+    # (no higher criterion), on simulated data with spline, tensor product and random smooths, and on the stress data of
+    # test/data/smoothing_search. About 40 s.
     add_executable(test_smoothing_search tools/test_smoothing_search.cpp)
     target_link_libraries(test_smoothing_search PRIVATE phon-app phon_engine)
-    add_test(NAME smoothing_search COMMAND test_smoothing_search)
+    add_test(NAME smoothing_search COMMAND test_smoothing_search ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
     set_tests_properties(smoothing_search PROPERTIES TIMEOUT 300)
 
     # Headless test of the import of CSV columns into a concordance (see tools/test_column_import.cpp).

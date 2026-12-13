@@ -729,15 +729,16 @@ Release notes
   the scaled residuals redraw it; the **Effects** tab shows the curves of chosen speakers under **Random**; saved
   analyses, **Export to R**, AR(1) residuals, every family and Bayesian GAMs support them. At the same smoothing
   parameters the fit is mgcv's to rounding. See :ref:`the manual <random-smooths>`.
-- GAMs select their **smoothing parameters much faster**, by Newton's method on the derivatives of the criterion
-  (REML, GCV or UBRE) with respect to the smoothing parameters, as ``mgcv`` does, instead of a search that needed
-  thousands of evaluations of the criterion when a model has many smoothing parameters (each random smooth has
-  three). The results are those of the previous search, to its precision: the criterion reached is the same or
-  lower on every model tested, and the smoothing parameters differ only in their last digits or along directions
-  where the criterion is flat. A Gaussian model with random smooths of the size of Wieling's (2018) final model
-  (31,000 observations, 1,240 coefficients, 16 smoothing parameters) now takes about 35 seconds instead of
-  25 minutes, and half the memory; a binomial model with random smooths for 20 speakers about 6 seconds instead of
-  2 minutes. Small models are faster too.
+- GAMs with **random smooths fit much faster**. The smoothing parameters are refined by Newton's method on the
+  derivatives of the criterion (REML, GCV or UBRE), as ``mgcv`` does, within a search that still explores the whole
+  range of every smoothing parameter, and the computations use the structure of random smooths and random effects
+  (each observation involves the coefficients of one speaker only). The results are those of the previous search,
+  to its precision: the criterion reached is the same or lower on every model tested, including small and noisy
+  data, and the smoothing parameters differ only in their last digits or along directions where the criterion is
+  flat. A Gaussian model with random smooths of the size of Wieling's (2018) final model (31,000 observations,
+  1,240 coefficients, 16 smoothing parameters) now takes about a minute and a half instead of 25 minutes, and half
+  the memory; a binomial model with random smooths for 20 speakers about 15 seconds instead of 2 minutes. Other
+  models are as fast as before or faster.
 - New **numeric by-variables** on splines, ``s(x, by=z)``: the term *z*·*f*\ (*x*), mgcv's varying-coefficient
   term, not centred. With *z* coded 0/1 it is the **binary difference smooth** of the GAM tutorials
   (``s(Time) + s(Time, by=IsTenth)``), which carries the difference between two groups in height and in shape. See

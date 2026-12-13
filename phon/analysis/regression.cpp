@@ -94,6 +94,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <random>
@@ -3378,6 +3379,316 @@ static void check_penalized_fit(double edf_total, intptr_t p, const Array<Model:
 	}
 }
 
+// ── Block structure of random smooths ──────────────────────────────
+//
+// A random smooth s(x, g, bs=fs) (and a random effect s(g, bs=re)) gives each
+// level of g its own columns, and a row of X has non-zero entries only in the
+// columns of its own level: X'X restricted to the term is block diagonal, one
+// block of K columns per level. With these columns first, the triangular
+// factor of X is block-arrow shaped: a K × K triangle per level, the coupling
+// of each level with the other columns, and a triangle for the other columns
+// (the "rest"); and the penalties of these terms are diagonal. Both QR
+// factorisations of the fit can then be made level by level: a small QR of
+// each level's rows on its own K columns, whose leftover rows (on the rest
+// columns only) are stacked with the rows of the rest and factorised once.
+// The result is the same factor (Householder transformations are orthogonal
+// whatever their order), at a fraction of the cost when the levels hold most
+// of the columns: about 2nK(K + p_r) + 2n p_r² operations for X instead of
+// 2np², and much less than the dense stacked QR of [R; √λ₁E₁; ...] at each λ.
+//
+// Several such terms can be grouped only if no row touches two of them (a
+// random smooth by a factor, s(x, g, by=w, bs=fs), gives two ranges whose
+// rows are disjoint; a random smooth of speakers and one of words cross):
+// the largest terms are taken first, and a term whose rows meet those of a
+// term already taken stays with the rest.
+struct BlockPlan
+{
+	bool active = false;
+	intptr_t p = 0, pF = 0, pR = 0;        // all columns, grouped columns (first), the rest
+	std::vector<intptr_t> perm;            // new column → old column
+	std::vector<intptr_t> inv;             // old column → new column
+	std::vector<intptr_t> gstart, gsize;   // the groups, in the new order: [gstart, gstart + gsize)
+	std::vector<int> row_group;            // row of X → its group, or −1 (no grouped column)
+	std::vector<char> pen_grouped;         // penalty m acts on grouped columns (it is then diagonal)
+};
+
+static bool penalty_is_diagonal(const Eigen::MatrixXd &S)
+{
+	return (S - Eigen::MatrixXd(S.diagonal().asDiagonal())).cwiseAbs().maxCoeff() == 0.0 && S.diagonal().minCoeff() >= 0.0;
+}
+
+static BlockPlan make_block_plan(const Eigen::Ref<const Eigen::MatrixXd> &X, const PenaltySet &pen)
+{
+	BlockPlan bp;
+	const intptr_t n = X.rows(), p = X.cols();
+	std::vector<size_t> cand;
+	for (size_t b = 0; b < pen.blocks.size(); b++)
+	{
+		auto &blk = pen.blocks[b];
+		bool diag = blk.count > 0;
+		for (intptr_t m = blk.first; m < blk.first + blk.count && diag; m++) diag = penalty_is_diagonal(pen.penalties[(size_t) m].S);
+		if (diag) cand.push_back(b);
+	}
+	if (cand.empty()) return bp;
+	std::stable_sort(cand.begin(), cand.end(), [&](size_t a, size_t b) {
+		return pen.penalties[(size_t) pen.blocks[a].first].col_count > pen.penalties[(size_t) pen.blocks[b].first].col_count;
+	});
+	std::vector<int> row_group((size_t) n, -1);
+	std::vector<std::vector<intptr_t>> groups;   // old columns of each group
+	std::vector<char> block_taken(pen.blocks.size(), 0);
+	for (size_t b : cand)
+	{
+		auto &pm = pen.penalties[(size_t) pen.blocks[b].first];
+		const intptr_t cs = pm.col_start, cc = pm.col_count;
+		std::vector<intptr_t> parent((size_t) cc);
+		std::iota(parent.begin(), parent.end(), 0);
+		std::function<intptr_t(intptr_t)> find = [&](intptr_t a) {
+			while (parent[(size_t) a] != a) a = parent[(size_t) a] = parent[(size_t) parent[(size_t) a]];
+			return a;
+		};
+		std::vector<intptr_t> row_first((size_t) n, -1);
+		bool conflict = false;
+		for (intptr_t i = 0; i < n && !conflict; i++)
+		{
+			for (intptr_t c = 0; c < cc; c++)
+			{
+				if (X(i, cs + c) == 0.0) continue;
+				if (row_group[(size_t) i] >= 0) { conflict = true; break; }
+				if (row_first[(size_t) i] < 0) row_first[(size_t) i] = c;
+				else parent[(size_t) find(c)] = find(row_first[(size_t) i]);
+			}
+		}
+		if (conflict) continue;
+		std::map<intptr_t, std::vector<intptr_t>> comp;
+		for (intptr_t c = 0; c < cc; c++) comp[find(c)].push_back(cs + c);
+		bool small = true;
+		for (auto &kv : comp) small = small && kv.second.size() <= 64;
+		if (!small) continue;
+		std::map<intptr_t, int> id;
+		for (auto &kv : comp)
+		{
+			id[kv.first] = (int) groups.size();
+			groups.push_back(kv.second);
+		}
+		for (intptr_t i = 0; i < n; i++)
+			if (row_first[(size_t) i] >= 0) row_group[(size_t) i] = id[find(row_first[(size_t) i])];
+		block_taken[b] = 1;
+	}
+	intptr_t pF = 0;
+	for (auto &g : groups) pF += (intptr_t) g.size();
+	// Only worth it when the groups hold a good part of the columns.
+	if (pF < 50 || 4 * pF < p) return bp;
+	bp.p = p;
+	bp.pF = pF;
+	bp.pR = p - pF;
+	std::vector<char> grouped((size_t) p, 0);
+	for (auto &g : groups)
+	{
+		bp.gstart.push_back((intptr_t) bp.perm.size());
+		bp.gsize.push_back((intptr_t) g.size());
+		for (intptr_t c : g) { bp.perm.push_back(c); grouped[(size_t) c] = 1; }
+	}
+	for (intptr_t c = 0; c < p; c++) if (!grouped[(size_t) c]) bp.perm.push_back(c);
+	bp.inv.assign((size_t) p, 0);
+	for (intptr_t j = 0; j < p; j++) bp.inv[(size_t) bp.perm[(size_t) j]] = j;
+	bp.row_group = std::move(row_group);
+	bp.pen_grouped.assign((size_t) pen.size(), 0);
+	for (size_t b = 0; b < pen.blocks.size(); b++)
+		if (block_taken[b])
+			for (intptr_t m = pen.blocks[b].first; m < pen.blocks[b].first + pen.blocks[b].count; m++) bp.pen_grouped[(size_t) m] = 1;
+	bp.active = true;
+	return bp;
+}
+
+// Rows of a tall least-squares problem on q columns, factorised in chunks:
+// R (at most q rows, upper triangular) and Q'z of the rows added, and the sum
+// of squares r0 of the part of z outside the column space.
+struct TallAccumulator
+{
+	intptr_t q = 0, chunk = 0, used = 0;
+	Eigen::MatrixXd R, buf;
+	Eigen::VectorXd f, bz;
+	double r0 = 0;
+
+	explicit TallAccumulator(intptr_t q_) : q(q_), chunk(std::max<intptr_t>(4 * q_, 1024))
+	{
+		R.resize(0, q);
+		f.resize(0);
+		buf.resize(chunk, q);
+		bz.resize(chunk);
+	}
+	void flush()
+	{
+		using namespace Eigen;
+		if (used == 0) return;
+		const intptr_t m = R.rows();
+		MatrixXd M(m + used, q);
+		VectorXd rhs(m + used);
+		M.topRows(m) = R;
+		M.bottomRows(used) = buf.topRows(used);
+		rhs.head(m) = f;
+		rhs.tail(used) = bz.head(used);
+		HouseholderQR<MatrixXd> qr(M);
+		const intptr_t k = std::min(m + used, q);
+		VectorXd t = qr.householderQ().adjoint() * rhs;
+		R = qr.matrixQR().topRows(k).triangularView<Upper>();
+		f = t.head(k);
+		r0 += t.tail(m + used - k).squaredNorm();
+		used = 0;
+	}
+	template <class Rows, class Rhs> void add(const Rows &rows, const Rhs &rhs)
+	{
+		for (intptr_t i = 0; i < rows.rows(); i++)
+		{
+			if (used == chunk) flush();
+			buf.row(used) = rows.row(i);
+			bz[used] = rhs[i];
+			used++;
+		}
+	}
+	void add_row(const Eigen::Ref<const Eigen::RowVectorXd> &row, double rhs)
+	{
+		if (used == chunk) flush();
+		buf.row(used) = row;
+		bz[used] = rhs;
+		used++;
+	}
+};
+
+// QR of √W X (sw = √w, or empty for unit weights) by the block plan: Rp (p × p,
+// upper triangular, in the plan's column order) and fp = (Q'(sw ∘ z))_{1..p},
+// r0 the rest of the sum of squares; R0 = Rp with its columns put back in the
+// original order (R0'R0 = X'WX; R0 is not triangular), which is what the
+// dense code (stacked_qr and the derivatives) takes. A group with fewer rows
+// than columns leaves rows of zeros in Rp.
+static void grouped_tall_qr(const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::VectorXd &sw, const Eigen::VectorXd *z,
+                            const BlockPlan &bp, Eigen::MatrixXd &R0, Eigen::VectorXd *f, double *r0,
+                            Eigen::MatrixXd *Rp_out = nullptr, Eigen::VectorXd *fp_out = nullptr)
+{
+	using namespace Eigen;
+	const intptr_t n = X.rows(), p = bp.p, pF = bp.pF, pR = bp.pR;
+	const intptr_t ng = (intptr_t) bp.gstart.size();
+	std::vector<std::vector<intptr_t>> rows((size_t) ng);
+	std::vector<intptr_t> rest_rows;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const int g = bp.row_group[(size_t) i];
+		(g >= 0 ? rows[(size_t) g] : rest_rows).push_back(i);
+	}
+	auto weight = [&](intptr_t i) { return sw.size() > 0 ? sw[i] : 1.0; };
+	MatrixXd Rp = MatrixXd::Zero(p, p);
+	VectorXd fp = VectorXd::Zero(p);
+	TallAccumulator acc(pR);
+	for (intptr_t g = 0; g < ng; g++)
+	{
+		const intptr_t k = bp.gsize[(size_t) g], gs = bp.gstart[(size_t) g], m = (intptr_t) rows[(size_t) g].size();
+		if (m == 0) continue;
+		MatrixXd L(m, k), Rt(m, pR);
+		VectorXd rhs = VectorXd::Zero(m);
+		for (intptr_t r = 0; r < m; r++)
+		{
+			const intptr_t i = rows[(size_t) g][(size_t) r];
+			const double wi = weight(i);
+			for (intptr_t c = 0; c < k; c++) L(r, c) = wi * X(i, bp.perm[(size_t) (gs + c)]);
+			for (intptr_t c = 0; c < pR; c++) Rt(r, c) = wi * X(i, bp.perm[(size_t) (pF + c)]);
+			if (z) rhs[r] = wi * (*z)[i];
+		}
+		HouseholderQR<MatrixXd> qr(L);
+		const intptr_t kk = std::min(m, k);
+		MatrixXd QtR = qr.householderQ().adjoint() * Rt;
+		VectorXd Qtz = qr.householderQ().adjoint() * rhs;
+		Rp.block(gs, gs, kk, k) = qr.matrixQR().topRows(kk).triangularView<Upper>();
+		Rp.block(gs, pF, kk, pR) = QtR.topRows(kk);
+		fp.segment(gs, kk) = Qtz.head(kk);
+		if (m > kk) acc.add(QtR.bottomRows(m - kk), Qtz.tail(m - kk));
+	}
+	RowVectorXd row(pR);
+	for (intptr_t i : rest_rows)
+	{
+		const double wi = weight(i);
+		for (intptr_t c = 0; c < pR; c++) row[c] = wi * X(i, bp.perm[(size_t) (pF + c)]);
+		acc.add_row(row, z ? wi * (*z)[i] : 0.0);
+	}
+	acc.flush();
+	const intptr_t kr = acc.R.rows();
+	Rp.block(pF, pF, kr, pR) = acc.R;
+	fp.segment(pF, kr) = acc.f;
+	R0.resize(p, p);
+	for (intptr_t j = 0; j < p; j++) R0.col(bp.perm[(size_t) j]) = Rp.col(j);
+	if (f) *f = fp;
+	if (r0) *r0 = acc.r0;
+	if (Rp_out) *Rp_out = std::move(Rp);
+	if (fp_out) *fp_out = std::move(fp);
+}
+
+// log|R'R + S_λ| and D = r0 + ‖tail of Q̃'[f; 0]‖² of the stacked problem
+// [R; √λ₁E₁; ...] at log10(λ) values ll, by the block plan (Rp, fp from
+// grouped_tall_qr), without the dense p × p factorisation. False if the
+// factor is singular.
+static bool grouped_stacked_value(const Eigen::MatrixXd &Rp, const Eigen::VectorXd &fp, double r0, const PenaltySet &pen,
+                                  const std::vector<double> &ll, const BlockPlan &bp, double &ldH, double &D)
+{
+	using namespace Eigen;
+	const intptr_t pF = bp.pF, pR = bp.pR;
+	VectorXd w = VectorXd::Zero(pF);
+	for (intptr_t m = 0; m < pen.size(); m++)
+	{
+		if (!bp.pen_grouped[(size_t) m]) continue;
+		auto &pm = pen.penalties[(size_t) m];
+		const double lam = std::pow(10.0, ll[(size_t) m]);
+		for (intptr_t c = 0; c < pm.col_count; c++) w[bp.inv[(size_t) (pm.col_start + c)]] += lam * pm.S(c, c);
+	}
+	ldH = 0;
+	TallAccumulator acc(pR);
+	for (size_t g = 0; g < bp.gstart.size(); g++)
+	{
+		const intptr_t k = bp.gsize[g], gs = bp.gstart[g];
+		intptr_t q = 0;
+		for (intptr_t c = 0; c < k; c++) if (w[gs + c] > 0) q++;
+		MatrixXd L = MatrixXd::Zero(k + q, k), Rt = MatrixXd::Zero(k + q, pR);
+		VectorXd rhs = VectorXd::Zero(k + q);
+		L.topRows(k) = Rp.block(gs, gs, k, k);
+		Rt.topRows(k) = Rp.block(gs, pF, k, pR);
+		rhs.head(k) = fp.segment(gs, k);
+		intptr_t r = k;
+		for (intptr_t c = 0; c < k; c++) if (w[gs + c] > 0) L(r++, c) = std::sqrt(w[gs + c]);
+		HouseholderQR<MatrixXd> qr(L);
+		for (intptr_t c = 0; c < k; c++)
+		{
+			const double d = std::abs(qr.matrixQR()(c, c));
+			if (!(d > 0)) return false;
+			ldH += 2.0 * std::log(d);
+		}
+		MatrixXd QtR = qr.householderQ().adjoint() * Rt;
+		VectorXd Qtz = qr.householderQ().adjoint() * rhs;
+		if (q > 0) acc.add(QtR.bottomRows(q), Qtz.tail(q));
+	}
+	acc.add(Rp.block(pF, pF, pR, pR), fp.tail(pR));
+	RowVectorXd row(pR);
+	for (intptr_t m = 0; m < pen.size(); m++)
+	{
+		if (bp.pen_grouped[(size_t) m]) continue;
+		auto &pm = pen.penalties[(size_t) m];
+		const double s = std::sqrt(std::pow(10.0, ll[(size_t) m]));
+		for (intptr_t e = 0; e < pm.E.rows(); e++)
+		{
+			row.setZero();
+			for (intptr_t c = 0; c < pm.col_count; c++) row[bp.inv[(size_t) (pm.col_start + c)] - pF] = s * pm.E(e, c);
+			acc.add_row(row, 0.0);
+		}
+	}
+	acc.flush();
+	if (acc.R.rows() < pR) return false;
+	for (intptr_t c = 0; c < pR; c++)
+	{
+		const double d = std::abs(acc.R(c, c));
+		if (!(d > 0)) return false;
+		ldH += 2.0 * std::log(d);
+	}
+	D = r0 + acc.r0;
+	return true;
+}
+
 // ── Derivative-based smoothing-parameter search ─────────────────────
 //
 // The smoothing parameters of a GAM were selected by a derivative-free
@@ -3389,9 +3700,17 @@ static void check_penalized_fit(double edf_total, intptr_t p, const Array<Model:
 // The search now uses the derivatives of the criterion with respect to the
 // log smoothing parameters, which follow from the same factorisation
 // (Wood 2011, JRSS-B 73(1), §3 and Appendix B; Wood 2004, JASA 99(467) for
-// GCV), in a Newton iteration with bounds (newton_box_search). The old
-// search is kept: it is the fallback when the Newton iteration fails, and
-// the diagnostic environment variable PHON_DIAG_SMOOTH_SEARCH selects it:
+// GCV), in a Newton iteration with bounds (newton_box_search), inside a
+// global search that keeps the exploration of the old one on coarse grids
+// (coordinate cycles from a common λ, and after every Newton convergence an
+// escape test: every coordinate swept over its whole range, pair moves
+// within a term, a fine sweep near the point; the search ends when the
+// escape test finds nothing lower). The many evaluations of the criterion
+// these take are made cheap by the block structure of random smooths
+// (BlockPlan) where there are any. The old search is kept: it is the
+// fallback when the Newton iteration fails (the lower of the two results is
+// kept), and the diagnostic environment variable PHON_DIAG_SMOOTH_SEARCH
+// selects it:
 //
 //   PHON_DIAG_SMOOTH_SEARCH=old      the derivative-free search only (as
 //                                    before this change)
@@ -3474,8 +3793,10 @@ struct NewtonOutcome
 // quadratic model predicts, ½ g'H̃⁻¹g, is below `ftol`, or when neither the
 // Newton step (halved down to 1e-12) nor a step of ±0.1 or ±0.01 in any free
 // coordinate lowers the criterion (a minimum to the precision of its
-// evaluation, where the gradient is rounding noise). Not converged after
-// max_iter iterations or if the criterion cannot be evaluated.
+// evaluation, where the gradient is rounding noise), or when five iterations
+// together have lowered it by less than ten times `ftol` (stalled in a flat
+// region). Not converged after max_iter iterations or if the criterion cannot
+// be evaluated.
 static NewtonOutcome newton_box_search(const std::function<CriterionPoint(const Eigen::VectorXd &)> &fgh,
                                        const std::function<double(const Eigen::VectorXd &)> &fval,
                                        Eigen::VectorXd &x, double &v, const Eigen::VectorXd &lo,
@@ -3491,10 +3812,22 @@ static NewtonOutcome newton_box_search(const std::function<CriterionPoint(const 
 	CriterionPoint cp = fgh(x);
 	if (!cp.ok || !std::isfinite(cp.v)) return out;
 	v = cp.v;
+	std::vector<double> history;
 	for (int it = 0; it < max_iter; it++)
 	{
 		out.iterations = it + 1;
 		if (tick) tick();
+		// Stalled: five iterations have lowered the criterion by less than ten
+		// times the tolerance together (a flat region where the gradient is
+		// rounding noise and the steps make no progress). The coordinate sweeps
+		// that follow every convergence are the test that nothing better lies
+		// elsewhere.
+		history.push_back(v);
+		if (history.size() > 5 && history[history.size() - 6] - v < 10.0 * ftol_of(v))
+		{
+			out.converged = true;
+			return out;
+		}
 		std::vector<intptr_t> fr;
 		for (intptr_t i = 0; i < d; i++)
 		{
@@ -3619,6 +3952,214 @@ static NewtonOutcome newton_box_search(const std::function<CriterionPoint(const 
 		}
 	}
 	return out;
+}
+
+// The global part of the search: each coordinate in turn is tried at every
+// value of its grid (for a smoothing parameter, every decade of the whole
+// range of the search, bounds included; for an extra parameter, steps around
+// its current value), the others held, and moved to the best value if the
+// criterion is lower there (Gauss–Seidel: later coordinates are swept from
+// the point the earlier ones moved to). True if a coordinate moved.
+//
+// The Newton iteration only finds the minimum of the basin it starts in, and
+// a coordinate held on a bound (the criterion flat along it, its gradient
+// zero to rounding) is never moved again by it. A sweep after each Newton
+// convergence is the escape test: the search ends only when no coordinate,
+// anywhere on its range, lowers the criterion. This is the exploration that
+// the cycles of one-dimensional grid searches of the old search made (over
+// ±3.5 decades around the current value; here over the whole range), and it
+// also takes a smoothing parameter along which the criterion keeps
+// decreasing, however slowly, to the bound, as that search did (any lower
+// point is taken).
+// Grids for coordinate_sweep. Coarse: every decade of [LOG_LAMBDA_MIN,
+// LOG_LAMBDA_MAX] for a smoothing parameter. Fine: steps of 0.25 within ±2
+// decades of the current value (about the resolution of the old search's
+// coarse pass), which finds narrow dips of the criterion that a decade grid
+// steps over (a binomial fit near separation had one 0.15 decade wide). Extra
+// parameters (n_lambda onwards): ±0.5, ±1, ±2 around the current value, then
+// steps of 0.25 within ±2, inside their bounds.
+static std::vector<std::vector<double>> sweep_grids(const Eigen::VectorXd &x, intptr_t n_lambda, const Eigen::VectorXd &lo,
+                                                    const Eigen::VectorXd &hi, bool fine)
+{
+	std::vector<std::vector<double>> grids((size_t) x.size());
+	for (intptr_t j = 0; j < x.size(); j++)
+	{
+		auto &gr = grids[(size_t) j];
+		if (j < n_lambda && !fine)
+			for (int g = (int) LOG_LAMBDA_MIN; g <= (int) LOG_LAMBDA_MAX; g++) gr.push_back((double) g);
+		else if (j < n_lambda)
+			for (int g = -8; g <= 8; g++) gr.push_back(std::clamp(x[j] + 0.25 * g, lo[j], hi[j]));
+		else if (!fine)
+			for (double o : {-2.0, -1.0, -0.5, 0.5, 1.0, 2.0}) gr.push_back(std::clamp(x[j] + o, lo[j], hi[j]));
+		else
+			for (int g = -8; g <= 8; g++) gr.push_back(std::clamp(x[j] + 0.25 * g, lo[j], hi[j]));
+		std::sort(gr.begin(), gr.end());
+		gr.erase(std::unique(gr.begin(), gr.end()), gr.end());
+	}
+	return grids;
+}
+
+// Golden-section search of coordinate j of x over [a, b] (the others held), 8
+// steps; returns the lowest value seen and sets *at to where it was seen
+// (x[j] itself is not evaluated). Used around the best point of a grid: a dip
+// of the criterion narrower than the grid step (binomial fits near
+// separation have dips 0.15 to 0.3 decade wide) is then found when a grid
+// point lies on its flank.
+static double golden_refine(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd x, intptr_t j,
+                            double a, double b, double *at)
+{
+	const double r = 0.5 * (std::sqrt(5.0) - 1.0);
+	double best = std::numeric_limits<double>::infinity();
+	auto f = [&](double t) {
+		x[j] = t;
+		const double vt = fval(x);
+		if (vt < best) { best = vt; *at = t; }
+		return vt;
+	};
+	double c = b - r * (b - a), d = a + r * (b - a), fc = f(c), fd = f(d);
+	for (int it = 0; it < 6; it++)
+	{
+		if (fc < fd) { b = d; d = c; fd = fc; c = b - r * (b - a); fc = f(c); }
+		else { a = c; c = d; fc = fd; d = a + r * (b - a); fd = f(d); }
+	}
+	return best;
+}
+
+// Gauss–Seidel cycles from the starting point, before any Newton step, as the
+// old search made them: each coordinate searched within ±3.5 of its current
+// value (steps of 0.5) with the others held, until no coordinate moves by
+// 0.25 or more in a cycle (at most `max_cycles`). The Newton iteration alone,
+// from a common λ, can settle in another basin than these cycles lead to (in
+// a te() or ti() term the margins can trade roles: two minima that no move of
+// one coordinate connects).
+static void coordinate_cycles(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
+                              intptr_t n_lambda, const Eigen::VectorXd &lo, const Eigen::VectorXd &hi, int max_cycles);
+
+static bool coordinate_sweep(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
+                             const std::vector<std::vector<double>> &grids, const std::function<void()> &tick,
+                             double refine = 0.0, double min_gain = 0.0)
+{
+	bool moved = false;
+	for (intptr_t j = 0; j < x.size(); j++)
+	{
+		double best_v = v, best_x = x[j];
+		double grid_v = std::numeric_limits<double>::infinity(), grid_x = x[j];
+		for (double g : grids[(size_t) j])
+		{
+			if (std::abs(g - x[j]) < 1e-9) continue;
+			Eigen::VectorXd xt = x;
+			xt[j] = g;
+			const double vt = fval(xt);
+			if (tick) tick();
+			if (vt < grid_v) { grid_v = vt; grid_x = g; }
+		}
+		if (grid_v < best_v) { best_v = grid_v; best_x = grid_x; }
+		// With `refine`, a golden-section search within ±refine of the best grid
+		// point (other than the current value), whether or not it is lower.
+		if (refine > 0 && std::isfinite(grid_v) && !grids[(size_t) j].empty())
+		{
+			const double lo = *std::min_element(grids[(size_t) j].begin(), grids[(size_t) j].end());
+			const double hi = *std::max_element(grids[(size_t) j].begin(), grids[(size_t) j].end());
+			double t = grid_x;
+			const double vr = golden_refine(fval, x, j, std::max(grid_x - refine, lo), std::min(grid_x + refine, hi), &t);
+			if (vr < best_v) { best_v = vr; best_x = t; }
+		}
+		if (best_v < v - min_gain)
+		{
+			x[j] = best_x;
+			v = best_v;
+			moved = true;
+		}
+	}
+	return moved;
+}
+
+// Moves within a term that has several smoothing parameters (a random smooth:
+// wiggliness and two ridges; a te() or ti() term: one per margin): one of
+// them is put on a bound and another is tried at every decade of the range
+// and at its current value, then refined by a golden-section search within
+// half a decade of the best of these, the rest held. Such terms can split their variance between components in
+// more than one way, and the minima are then not connected by moving one
+// coordinate at a time (a random smooth with the variance on one ridge or on
+// the other; a ti() term wiggly along x or along z): a single-coordinate sweep
+// does not see the other minimum, this move does. True if a move lowered the
+// criterion. `blocks`: the [first, first + count) coordinate ranges of the
+// terms.
+static bool block_pair_sweep(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
+                             const std::vector<std::pair<intptr_t, intptr_t>> &blocks, double min_gain)
+{
+	bool moved = false;
+	for (auto &b : blocks)
+	{
+		if (b.second < 2) continue;
+		for (intptr_t i = b.first; i < b.first + b.second; i++)
+			for (double bound : {LOG_LAMBDA_MAX, LOG_LAMBDA_MIN})
+			{
+				if (std::abs(x[i] - bound) < 1e-9) continue;
+				for (intptr_t j = b.first; j < b.first + b.second; j++)
+				{
+					if (j == i) continue;
+					double best_v = v, best_x = x[j];
+					std::vector<double> grid;
+					for (int g = (int) LOG_LAMBDA_MIN; g <= (int) LOG_LAMBDA_MAX; g++) grid.push_back((double) g);
+					grid.push_back(x[j]);
+					double grid_v = std::numeric_limits<double>::infinity(), grid_x = x[j];
+					for (double gv : grid)
+					{
+						Eigen::VectorXd xt = x;
+						xt[i] = bound;
+						xt[j] = gv;
+						const double vt = fval(xt);
+						if (vt < grid_v) { grid_v = vt; grid_x = gv; }
+					}
+					if (grid_v < best_v) { best_v = grid_v; best_x = grid_x; }
+					{
+						Eigen::VectorXd xt = x;
+						xt[i] = bound;
+						double t = grid_x;
+						const double vr = golden_refine(fval, xt, j, std::max(grid_x - 0.5, (double) LOG_LAMBDA_MIN),
+						                                std::min(grid_x + 0.5, (double) LOG_LAMBDA_MAX), &t);
+						if (vr < best_v) { best_v = vr; best_x = t; }
+					}
+					if (best_v < v - min_gain)
+					{
+						x[i] = bound;
+						x[j] = best_x;
+						v = best_v;
+						moved = true;
+					}
+				}
+			}
+	}
+	return moved;
+}
+
+static void coordinate_cycles(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
+                              intptr_t n_lambda, const Eigen::VectorXd &lo, const Eigen::VectorXd &hi, int max_cycles)
+{
+	for (int cycle = 0; cycle < max_cycles; cycle++)
+	{
+		const Eigen::VectorXd x0 = x;
+		std::vector<std::vector<double>> grids((size_t) x.size());
+		for (intptr_t j = 0; j < x.size(); j++)
+		{
+			const int reach = j < n_lambda ? 7 : 4;   // ±3.5 for log10 λ, ±2 for an extra parameter
+			for (int g = -reach; g <= reach; g++) grids[(size_t) j].push_back(std::clamp(x[j] + 0.5 * g, lo[j], hi[j]));
+		}
+		// The grids are centred on the values at the start of the cycle; a
+		// coordinate is searched around its value when its turn comes.
+		for (intptr_t j = 0; j < x.size(); j++)
+		{
+			const int reach = j < n_lambda ? 7 : 4;
+			auto &gr = grids[(size_t) j];
+			gr.clear();
+			for (int g = -reach; g <= reach; g++) gr.push_back(std::clamp(x[j] + 0.5 * g, lo[j], hi[j]));
+			std::vector<std::vector<double>> one((size_t) x.size());
+			one[(size_t) j] = gr;
+			coordinate_sweep(fval, x, v, one, nullptr);
+		}
+		if ((x - x0).cwiseAbs().maxCoeff() < 0.25) break;
+	}
 }
 
 // Square roots F_m (F_m'F_m = Sr_m, on the block's range space) of the
@@ -3820,7 +4361,7 @@ static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::Ve
 	if (gcv)
 	{
 		o.rss = r0 + (f0 - R0 * o.beta).squaredNorm();
-		o.tau = (R0.triangularView<Upper>() * Rinv).squaredNorm();
+		o.tau = (R0 * Rinv).squaredNorm();   // R0 need not be triangular (BlockPlan)
 		MatrixXd B = -(Rinv * W);   // b_k = −H⁻¹u_k = −R̃⁻¹(R̃⁻ᵀu_k)
 		VectorXd s = U.rowwise().sum();
 		VectorXd h = Rinv * (Rinv.transpose() * s);
@@ -3831,7 +4372,7 @@ static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::Ve
 			V.col(m).segment(pm.col_start, pm.col_count) =
 			    lam[(size_t) m] * (pm.E.transpose() * (pm.E * h.segment(pm.col_start, pm.col_count)));
 		}
-		MatrixXd RB = R0.triangularView<Upper>() * B;
+		MatrixXd RB = R0 * B;
 		VectorXd sb = B.transpose() * s;
 		MatrixXd VB = V.transpose() * B;   // (m, k) = v_m'b_k
 		o.rss1 = -2.0 * sb;
@@ -4036,8 +4577,16 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// A large design (more than 4 million entries, 32 MB) is factorised by
 	// blocks of rows (blocked_qr), which needs no copy of it. A Bayesian fit
 	// keeps the factorisation it had.
+	// With random smooths or random effects that hold a good part of the
+	// columns, by their block structure (BlockPlan); a Bayesian fit keeps the
+	// factorisation it had.
+	const BlockPlan bplan = bayes ? BlockPlan() : make_block_plan(Xw, pen);
+	MatrixXd Rp;   // the plan's triangular factor (in its column order)
+	VectorXd fp;
 	const bool large_design = !bayes && (double) n * (double) p > 4e6 && n > 8 * p;
-	if (large_design)
+	if (bplan.active)
+		grouped_tall_qr(Xw, VectorXd(), &yw, bplan, R0, &f0, &r0, &Rp, &fp);
+	else if (large_design)
 		blocked_qr(Xw, yw, R0, f0, r0);
 	else
 		weighted_qr(Xw, VectorXd(), &yw, R0, &f0, &r0);
@@ -4069,6 +4618,17 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		n_score++;
 		const intptr_t rows = qr_rows;
 		if (rows < p) return 1e30;
+		if (bplan.active && reml)
+		{
+			// The same criterion by the block structure (grouped_stacked_value).
+			double ldM = 0, D = 0;
+			if (!grouped_stacked_value(Rp, fp, r0, pen, ll, bplan, ldM, D)) return 1e30;
+			const double phi = D / n_minus_Mp;
+			if (!(phi > 0) || n_minus_Mp <= 0) return 1e30;
+			const double ldS = pen.log_pdet(ll);
+			if (!std::isfinite(ldS)) return 1e30;
+			return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS - ar_logdet;
+		}
 		VectorXd z;
 		HouseholderQR<MatrixXd> qr = factor(ll, z);
 		auto Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
@@ -4218,9 +4778,14 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	};
 
-	// The Newton search (see "Derivative-based smoothing-parameter search"):
-	// from the best common λ on a grid of whole decades, Newton steps with the
-	// analytic gradient and Hessian of the criterion (gaussian_derivs). The
+	// The search (see "Derivative-based smoothing-parameter search"): the best
+	// common λ on a grid of whole decades; coordinate cycles from there
+	// (coordinate_cycles); then rounds of Newton steps with the analytic
+	// gradient and Hessian of the criterion (gaussian_derivs) followed by the
+	// escape test (a sweep of every coordinate over every decade of its range,
+	// the pair moves within terms of several smoothing parameters, a fine
+	// sweep near the current point: coordinate_sweep, block_pair_sweep), until
+	// the escape test finds nothing lower. The
 	// REML criterion with the scale profiled out,
 	//   V = N/2 (1 + log(2π D/N)) + ½ log|H| − ½ log|S_λ|₊,  N = n − M_p,
 	// has ∂V/∂ρ_m = N D_m/(2D) + ½ ∂_m log|H| − ½ ∂_m log|S_λ|₊ and
@@ -4236,11 +4801,12 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// stops depends on the tolerance. The derivative-free search went on to
 	// the bound of the search in such cases (any grid point with a lower
 	// value was taken), and what is reported depends on it: the note on a
-	// zero variance, the check of the bounds, well_identified. So, as that
-	// search did, each smoothing parameter is then tried on the bound towards
-	// which the criterion decreases, and kept there if the criterion is lower;
-	// the Newton iteration is resumed after any such move.
+	// zero variance, the check of the bounds, well_identified. The sweeps of
+	// the escape test include the bounds and take any lower point, as that
+	// search did, so such a smoothing parameter ends on the bound too.
 	const std::vector<MatrixXd> penalty_roots = range_space_roots(pen);
+	std::vector<std::pair<intptr_t, intptr_t>> term_blocks;
+	for (auto &b : pen.blocks) term_blocks.emplace_back(b.first, b.count);
 	int n_derivs = 0, newton_iterations = 0;
 	auto gauss_point = [&](const VectorXd &x) -> CriterionPoint {
 		CriterionPoint c;
@@ -4273,6 +4839,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			                + 2.0 * gd.tau2 / denom + 2.0 * gd.tau1 * gd.tau1.transpose() / (denom * denom));
 		}
 		c.H = 0.5 * (c.H + c.H.transpose()).eval();
+		// With a block plan, the value of the search is the grouped one (the same
+		// to rounding): every comparison of the search is then between values
+		// computed the same way.
+		if (bplan.active && reml) c.v = score(ll);
 		c.ok = std::isfinite(c.v) && c.g.allFinite() && c.H.allFinite();
 		return c;
 	};
@@ -4293,26 +4863,23 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		if (!std::isfinite(v) || v >= 1e30) return false;
 		VectorXd x = VectorXd::Constant(K, common);
 		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		coordinate_cycles(gauss_value, x, v, K, lo, hi, 6);
 		auto ftol_of = [&](double val) { return reml ? 1e-12 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
 		int it_total = 0;
 		auto tick = [&]() { newton_iterations++; if (progress) progress(std::min(++it_total, 99), 100); };
-		for (int round = 0; round < 6; round++)
+		// Newton, then the coarse sweep, until the sweep finds nothing better;
+		// then the fine sweep, and if it finds better, again from the start.
+		bool settled = false;
+		for (int round = 0; round < 16 && !settled; round++)
 		{
 			NewtonOutcome r = newton_box_search(gauss_point, gauss_value, x, v, lo, hi, ftol_of, 200, tick);
 			if (!r.converged) return false;
-			CriterionPoint c = gauss_point(x);
-			if (!c.ok) return false;
-			bool moved = false;
-			for (intptr_t j = 0; j < K; j++)
-			{
-				VectorXd xt = x;
-				if (c.g[j] <= 0 && x[j] < LOG_LAMBDA_MAX) xt[j] = LOG_LAMBDA_MAX;
-				else if (c.g[j] > 0 && x[j] > LOG_LAMBDA_MIN) xt[j] = LOG_LAMBDA_MIN;
-				else continue;
-				const double vt = gauss_value(xt);
-				if (vt < v) { x = xt; v = vt; moved = true; }
-			}
-			if (!moved) break;
+			if (coordinate_sweep(gauss_value, x, v, sweep_grids(x, K, lo, hi, false), nullptr)) continue;
+			// The escape moves count only if they gain more than rounding (else
+			// flat stretches would start round after round).
+			const double gain = 1e-11 * (1.0 + std::abs(v));
+			if (block_pair_sweep(gauss_value, x, v, term_blocks, gain)) continue;
+			settled = !coordinate_sweep(gauss_value, x, v, sweep_grids(x, K, lo, hi, true), nullptr, 0.25, gain);
 		}
 		for (intptr_t j = 0; j < K; j++) log_lambda[j] = x[j];
 		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
@@ -4361,8 +4928,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			}
 			else if (!ok)
 			{
+				// Fallback: the old search, keeping whichever point is lower (the
+				// Newton iteration may have failed after improving on it).
+				const std::vector<double> ll_new = log_lambda;
+				const double v_new = score(ll_new);
 				std::fill(log_lambda.begin(), log_lambda.end(), 0.0);
 				old_search();
+				if (std::isfinite(v_new) && v_new < score(log_lambda)) log_lambda = ll_new;
 			}
 		}
 	}
@@ -4800,6 +5372,16 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	intptr_t K = pen.size();
 	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd { return pen.build(ll, p); };
 	const double M_p = (double) (p - pen.rank);
+
+	// QR factorisations of √W X: by the block structure of random smooths and
+	// random effects when they hold a good part of the columns (BlockPlan; the
+	// factor is then R'R = X'WX without being triangular, which stacked_qr and
+	// the derivatives accept). A Bayesian fit keeps the dense factorisation.
+	const BlockPlan gplan = priors ? BlockPlan() : make_block_plan(Xm, pen);
+	auto design_qr = [&](const VectorXd &sw, const VectorXd *z, MatrixXd &R, VectorXd *f) {
+		if (gplan.active) grouped_tall_qr(Xm, sw, z, gplan, R, f, nullptr);
+		else weighted_qr(Xm, sw, z, R, f);
+	};
 	if (M_p_out) *M_p_out = M_p;
 
 	// ── Selection criterion ──────────────────────────────────────
@@ -4916,7 +5498,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			VectorXd sw = dv.w_iter.cwiseMax(0.0).cwiseSqrt();
 			MatrixXd Rw;
 			VectorXd fw, tw;
-			weighted_qr(Xm, sw, &z, Rw, &fw);
+			design_qr(sw, &z, Rw, &fw);
 			HouseholderQR<MatrixXd> qr;
 			if (!stacked_qr(Rw, pen, ll_lambda, qr, &fw, &tw, pr)) return f;
 			VectorXd beta_new = qr.matrixQR().topRows(p).triangularView<Upper>().solve(tw.head(p));
@@ -4976,7 +5558,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			{
 				VectorXd wp = dv.w_obs.cwiseMax(0.0);
 				MatrixXd Ro;
-				weighted_qr(Xm, VectorXd(wp.cwiseSqrt()), nullptr, Ro);
+				design_qr(VectorXd(wp.cwiseSqrt()), nullptr, Ro, nullptr);
 				HouseholderQR<MatrixXd> qr;
 				if (stacked_qr(Ro, pen, ll_lambda, qr, nullptr, nullptr, pr))
 				{
@@ -5023,7 +5605,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		{
 			// τ = tr((X'WX + S_λ)⁻¹ X'WX) = ‖R R̃⁻¹‖²_F (see stacked_qr).
 			MatrixXd Rw;
-			weighted_qr(Xm, VectorXd(dv.w_iter.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+			design_qr(VectorXd(dv.w_iter.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw, nullptr);
 			HouseholderQR<MatrixXd> qr;
 			if (!stacked_qr(Rw, pen, ll_lambda, qr)) return f;
 			MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
@@ -5260,11 +5842,14 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	// differentiated numerically (steps of 0.001 on their log scale, three
 	// points per parameter, one more for the pair σ, ν), and so are their
 	// rows of the Hessian (from the analytic λ-gradients at those points).
-	// After convergence, the smoothing parameters are tried on the bounds as
-	// in penalized_lm (flat directions); the extended families then sweep a
-	// common λ again at the estimated extra parameters, as the old search
-	// does (step 2b), and resume the Newton iteration if it found better.
+	// The global part of the search is that of penalized_lm (coordinate cycles
+	// from the common start, then rounds of Newton and the escape test; the
+	// extra parameters are swept around their values); the extended families
+	// then sweep a common λ again at the estimated extra parameters, as the
+	// old search does (step 2b), and resume if it found better.
 	const std::vector<MatrixXd> glm_roots = range_space_roots(pen);
+	std::vector<std::pair<intptr_t, intptr_t>> term_blocks;
+	for (auto &b : pen.blocks) term_blocks.emplace_back(b.first, b.count);
 	const intptr_t d_all = K + n_theta;
 	VectorXd lo_all(d_all), hi_all(d_all);
 	for (intptr_t j = 0; j < K; j++) { lo_all[j] = LOG_LAMBDA_MIN; hi_all[j] = LOG_LAMBDA_MAX; }
@@ -5322,7 +5907,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		else
 		{
 			MatrixXd Rw;
-			weighted_qr(Xm, VectorXd(w.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+			design_qr(VectorXd(w.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw, nullptr);
 			HouseholderQR<MatrixXd> qr;
 			if (!stacked_qr(Rw, pen, ll, qr)) return false;
 			MatrixXd Rinv = MatrixXd(qr.matrixQR().topRows(p).triangularView<Upper>())
@@ -5518,32 +6103,31 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			check_criterion_derivatives(crit, glm_point, glm_value, current_x(), 1e-3);
 			derivative_check_log().back().hessian_exact = false;
 		}
-		for (int sweep = 0; sweep < 2; sweep++)
 		{
 			VectorXd x = current_x();
 			double v = best.score;
-			for (int round = 0; round < 6; round++)
+			coordinate_cycles(glm_value, x, v, K, lo_all, hi_all, 6);
+		}
+		for (int sweep = 0; sweep < 2; sweep++)
+		{
+			bool settled = false;
+			for (int round = 0; round < 16 && !settled; round++)
 			{
+				VectorXd x = current_x();
+				double v = best.score;
 				NewtonOutcome r = newton_box_search(glm_point, glm_value, x, v, lo_all, hi_all, ftol_of, 100, ntick);
 				if (!r.converged) return false;
 				// The best fit seen may be a point of a difference: continue from it.
 				x = current_x();
 				v = best.score;
-				CriterionPoint c = glm_point(x);
-				if (!c.ok) return false;
+				if (coordinate_sweep(glm_value, x, v, sweep_grids(x, K, lo_all, hi_all, false), nullptr)) continue;
 				x = current_x();
 				v = best.score;
-				bool moved = false;
-				for (intptr_t j = 0; j < K; j++)
-				{
-					VectorXd xt = x;
-					if (c.g[j] <= 0 && x[j] < LOG_LAMBDA_MAX) xt[j] = LOG_LAMBDA_MAX;
-					else if (c.g[j] > 0 && x[j] > LOG_LAMBDA_MIN) xt[j] = LOG_LAMBDA_MIN;
-					else continue;
-					const double vt = glm_value(xt);
-					if (std::isfinite(vt) && vt < v) { x = current_x(); v = best.score; moved = true; }
-				}
-				if (!moved) break;
+				const double gain = 1e-11 * (1.0 + std::abs(v));
+				if (block_pair_sweep(glm_value, x, v, term_blocks, gain)) continue;
+				x = current_x();
+				v = best.score;
+				settled = !coordinate_sweep(glm_value, x, v, sweep_grids(x, K, lo_all, hi_all, true), nullptr, 0.25, gain);
 			}
 			if (n_theta == 0 || !sweep_common_lambda(4)) break;
 		}
@@ -5616,8 +6200,22 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		}
 		else if (!ok)
 		{
+			// Fallback: the old search, keeping whichever fit is lower (the Newton
+			// iteration may have failed after improving on it).
+			PirlsFit best_new = best;
+			const std::vector<double> ll_new = log_lambda, lt_new = log_theta;
+			const Family fam_new = fam_cur;
+			const bool have_new = have_best;
 			reset();
 			old_glm_search();
+			if (have_new && (!have_best || best_new.score < best.score))
+			{
+				best = best_new;
+				log_lambda = ll_new;
+				log_theta = lt_new;
+				fam_cur = fam_new;
+				have_best = true;
+			}
 		}
 	}
 
@@ -5816,7 +6414,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	MatrixXd Minv;
 	{
 		MatrixXd Rw;
-		weighted_qr(Xm, VectorXd(dv.w_exp.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+		design_qr(VectorXd(dv.w_exp.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw, nullptr);
 		HouseholderQR<MatrixXd> qr;
 		if (stacked_qr(Rw, pen, log_lambda, qr, nullptr, nullptr, pr))
 		{

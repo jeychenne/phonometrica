@@ -515,13 +515,15 @@ search, its variance is estimated as zero, and the fit carries the note of rando
 Random smooths are available for every family, with GCV/UBRE or REML, with AR(1) residuals, and in
 Bayesian GAMs. They add many coefficients (*k* per speaker) and three smoothing parameters per term. The
 smoothing parameters are selected by Newton's method on the derivatives of the criterion, as in ``mgcv``,
-so that the models of the tutorials remain practical: on one processor, a Gaussian model with 12,600
-observations and 440 coefficients takes about 2 seconds (``mgcv``'s ``gam()``: 95 seconds), with 860
-coefficients and 8 smoothing parameters about 6 seconds (``gam()``: 8 minutes), and with 31,000
-observations, 1,240 coefficients and 16 smoothing parameters, the size of Wieling's (2018) final model,
-about 35 seconds and 0.8 GB of memory (``gam()``: more than half an hour; ``bam()``: 1 minute); a binomial
-model with 6,000 observations and 220 coefficients takes about 6 seconds (``gam()``: 10 seconds). Bayesian
-GAMs take longer.
+within a search that explores the whole range of each smoothing parameter, and the computations use the
+structure of the random smooths (each row involves the coefficients of one speaker only), so that the
+models of the tutorials remain practical: on one processor, a Gaussian model with 12,600 observations and
+440 coefficients takes about 1 second (``mgcv``'s ``gam()``: 95 seconds), with 860 coefficients and 8
+smoothing parameters about 3 seconds (``gam()``: 8 minutes), and with 31,000 observations, 1,240
+coefficients and 16 smoothing parameters, the size of Wieling's (2018) final model, about a minute and a
+half and 0.8 GB of memory (``gam()``: more than half an hour; ``bam()``: 1 minute); a binomial model with
+6,000 observations and 220 coefficients takes about 15 seconds (``gam()``: 10 seconds). Bayesian GAMs take
+longer.
 
 .. _tensor-smooths:
 

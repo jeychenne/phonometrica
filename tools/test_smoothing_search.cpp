@@ -26,7 +26,7 @@
  *   2. that the Newton search ends at a criterion no higher than the old search's (PHON_DIAG_SMOOTH_SEARCH=old), to   *
  *      1e-9 relative, on the same models.                                                                             *
  *                                                                                                                     *
- * Usage: test_smoothing_search                                                                                        *
+ * Usage: test_smoothing_search [path-to-test/data]                                                                    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -34,7 +34,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -138,9 +141,98 @@ Model run(const Case &c, const Design &d, const std::vector<intptr_t> &ar_starts
 	return penalized_glm(*c.y, d.X, f, d.n_parametric, d.ranges, nullptr, 50, Array<double>(), c.reml);
 }
 
+// A tab-separated file with a header: numeric columns and string columns.
+struct Table
+{
+	std::map<std::string, std::vector<double>> num;
+	std::map<std::string, std::vector<std::string>> str;
+	intptr_t n = 0;
+};
+
+Table read_tsv(const std::string &path)
+{
+	Table t;
+	std::ifstream in(path);
+	std::string line;
+	if (!std::getline(in, line)) return t;
+	std::vector<std::string> head;
+	{
+		std::stringstream ss(line);
+		std::string h;
+		while (std::getline(ss, h, '\t')) head.push_back(h);
+	}
+	std::vector<std::vector<std::string>> cols(head.size());
+	while (std::getline(in, line))
+	{
+		std::stringstream ss(line);
+		std::string v;
+		for (size_t j = 0; j < head.size() && std::getline(ss, v, '\t'); j++) cols[j].push_back(v);
+		t.n++;
+	}
+	for (size_t j = 0; j < head.size(); j++)
+	{
+		bool numeric = true;
+		std::vector<double> x;
+		for (auto &v : cols[j])
+		{
+			char *end = nullptr;
+			double d = std::strtod(v.c_str(), &end);
+			if (end == v.c_str() || *end) { numeric = false; break; }
+			x.push_back(d);
+		}
+		if (numeric) t.num[head[j]] = x;
+		else t.str[head[j]] = cols[j];
+	}
+	return t;
+}
+
+// Levels (sorted) and per-row index of a string column.
+void levels_of(const std::vector<std::string> &v, Array<String> &levels, std::vector<intptr_t> &idx)
+{
+	std::vector<std::string> u = v;
+	std::sort(u.begin(), u.end());
+	u.erase(std::unique(u.begin(), u.end()), u.end());
+	levels = Array<String>((intptr_t) u.size(), String());
+	for (size_t k = 0; k < u.size(); k++) levels[(intptr_t) k] = String(u[k].c_str());
+	idx.clear();
+	for (auto &s : v) idx.push_back(std::lower_bound(u.begin(), u.end(), s) - u.begin());
+}
+
+// The design of a formula made of terms "s(x)", "s(z)", "te(x,z)", "ti(x,z)", "fs(x,spk,K)", "re(spk)" (intercept
+// first).
+Design design_of(const Table &t, const std::vector<std::string> &terms)
+{
+	std::vector<std::vector<double>> cols;
+	cols.emplace_back((size_t) t.n, 1.0);
+	Design d;
+	Array<String> lv;
+	std::vector<intptr_t> idx;
+	for (auto &term : terms)
+	{
+		if (term == "s(x)") add_basis(cols, d.ranges, build_cr_basis(t.num.at("x"), 10), "s(x)");
+		else if (term == "s(z)") add_basis(cols, d.ranges, build_cr_basis(t.num.at("z"), 10), "s(z)");
+		else if (term == "te(x,z)") add_basis(cols, d.ranges, build_te_basis({t.num.at("x"), t.num.at("z")}, {5, 5}), "te(x,z)");
+		else if (term == "ti(x,z)") add_basis(cols, d.ranges, build_ti_basis({t.num.at("x"), t.num.at("z")}, {5, 5}), "ti(x,z)");
+		else if (term.rfind("fs(x,spk,", 0) == 0)
+		{
+			levels_of(t.str.at("spk"), lv, idx);
+			add_basis(cols, d.ranges, build_fs_basis(t.num.at("x"), lv, idx, std::stol(term.substr(9))), "s(x, spk, bs=fs)", "spk");
+		}
+		else if (term == "re(spk)")
+		{
+			levels_of(t.str.at("spk"), lv, idx);
+			add_basis(cols, d.ranges, build_re_basis(lv, idx, t.n), "s(spk, bs=re)");
+		}
+	}
+	d.X = Array<double>(t.n, (intptr_t) cols.size(), 0.0);
+	for (size_t j = 0; j < cols.size(); j++)
+		for (intptr_t i = 0; i < t.n; i++) d.X(i, (intptr_t) j) = cols[j][(size_t) i];
+	return d;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
 	// ── Data: 12 speakers × 50 points, a curve per speaker ────────────
 	std::mt19937_64 rng(20261213);
@@ -252,6 +344,62 @@ int main()
 		}
 		std::printf("%-26s new - old criterion %+.2e, max |fitted difference| / sd %.1e\n", c.name.c_str(), vn - vo,
 		            dfit / std::sqrt(sd));
+	}
+
+	// ── Stress data (test/data/smoothing_search): small, noisy data where a Newton search from a common λ stops in a
+	// worse local minimum or on the plateau at the upper bound, a narrow dip of a binomial criterion, two components of a
+	// random smooth that can trade their variance. The search must end no higher than the old search.
+	if (argc > 1)
+	{
+		const std::string dir = std::string(argv[1]) + "/smoothing_search/";
+		struct Stress { const char *file, *response, *family; bool reml; std::vector<std::string> terms; };
+		std::vector<Stress> stress = {
+			{"st09.tsv", "y", "gaussian", true, {"s(x)", "fs(x,spk,4)"}},
+			{"st11.tsv", "y", "gaussian", true, {"s(x)", "fs(x,spk,4)"}},
+			{"st11.tsv", "bin", "binomial", true, {"s(x)", "re(spk)"}},
+			{"st07.tsv", "bin", "binomial", true, {"s(x)", "re(spk)"}},
+			{"st09.tsv", "y", "gaussian", true, {"s(x)", "s(z)", "ti(x,z)"}},
+			{"sx03.tsv", "bin", "binomial", false, {"te(x,z)"}},
+			{"sx13.tsv", "y", "gaussian", false, {"fs(x,spk,5)", "s(z)"}},
+			{"sx13.tsv", "cnt", "poisson", true, {"s(x)", "fs(x,spk,4)"}},
+		};
+		for (auto &st : stress)
+		{
+			const Table t = read_tsv(dir + st.file);
+			if (t.n == 0) { expect(false, std::string("cannot read ") + dir + st.file); continue; }
+			Design dd;
+			try { dd = design_of(t, st.terms); }
+			catch (std::exception &e) { expect(false, std::string(st.file) + ": " + e.what()); continue; }
+			Array<double> y(t.n, 0.0);
+			for (intptr_t i = 0; i < t.n; i++) y[i] = t.num.at(st.response)[(size_t) i];
+			std::string name = std::string(st.file) + " " + st.response + " ~";
+			for (auto &term : st.terms) name += " " + term;
+			name += std::string(" (") + st.family + (st.reml ? " REML)" : (std::string(st.family) == "gaussian" ? " GCV)" : " UBRE)"));
+			Case c{name, st.family, st.reml, false, 0, &y};
+			auto criterion = [&](const Model &m) {
+				if (c.reml || c.family == "gaussian") return m.smoothing_score;
+				double tau = (double) dd.n_parametric;
+				for (intptr_t k = 0; k < m.smooth_terms.size(); k++) tau += m.smooth_terms[k].edf;
+				return -2.0 * m.loglik / (double) t.n + 2.0 * tau / (double) t.n - 1.0;
+			};
+			try
+			{
+				set_env("PHON_DIAG_SMOOTH_SEARCH", "new");
+				Model mn = run(c, dd, {});
+				set_env("PHON_DIAG_SMOOTH_SEARCH", "old");
+				Model mo = run(c, dd, {});
+				set_env("PHON_DIAG_SMOOTH_SEARCH", nullptr);
+				const double vn = criterion(mn), vo = criterion(mo);
+				char buf[512];
+				std::snprintf(buf, sizeof buf, "%s: Newton criterion %.12g, old %.12g", name.c_str(), vn, vo);
+				expect(std::isfinite(vn) && vn <= vo + 1e-9 * std::max(1.0, std::abs(vo)), buf);
+				std::printf("%-58s new - old criterion %+.2e\n", name.c_str(), vn - vo);
+			}
+			catch (std::exception &e)
+			{
+				expect(false, name + ": " + e.what());
+			}
+		}
 	}
 
 	std::printf("%d checks, %d failures\n", checks, failures);
