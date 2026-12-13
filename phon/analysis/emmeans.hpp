@@ -16,7 +16,8 @@
  * Created: 05/04/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: estimated marginal means (EMMs) and pairwise contrasts for post-hoc analysis of fitted models.             *
- *          Conceptually similar to the emmeans package in R.                                                          *
+ *          Reimplements the method and conventions of the R package emmeans (Russell V. Lenth; GNU GPL version        *
+ *          2 or 3), validated against emmeans 1.10.7.                                                                 *
  *                                                                                                                     *
  *          EMMs are predictions at each level of a target factor, averaged with equal weights over the levels of      *
  *          the other factors, with every numeric covariate held at its mean over the rows used in the fit (a          *

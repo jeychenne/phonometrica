@@ -17,6 +17,13 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: reimplements the method and conventions of the R package emmeans (Russell V. Lenth; GNU GPL version        *
+ * 2 or 3; Lenth 2016; Searle, Speed & Milliken 1980): the reference grid, the marginal means and their                *
+ * back-transformation, the pairwise contrasts with their labels and order; validated against emmeans 1.10.7. Trends   *
+ * use the analytic derivative of the design row (Richardson extrapolation for smooths), not emtrends' forward         *
+ * difference. Degrees of freedom of mixed models are Phonometrica's own Satterthwaite df (see mixed_model.cpp). See   *
+ * emmeans.hpp.                                                                                                        *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *

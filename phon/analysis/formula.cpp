@@ -17,6 +17,10 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: random-effects terms follow the formula syntax of the R package lme4 (Douglas Bates, Martin Mächler, Ben   *
+ * Bolker, Steven Walker; GNU GPL version 2 or later; Bates et al. 2015) and its conventions for the names of nested   *
+ * grouping factors; the parser is Phonometrica's own (a recursive-descent parser, which refuses ||).                  *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *

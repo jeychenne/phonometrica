@@ -486,6 +486,12 @@ Release notes
   those of earlier versions. Exporting a concordance to CSV now also writes the full values.
 - Fixed: merging two datasets added the columns of the second one as text, even its numeric and logical columns.
   They now keep their type, as well as their unit and how they were computed.
+- The documentation and the source code now credit every program that the statistical engine follows, with its
+  authors and licence: code translated or adapted from R's **mgcv**, **lmerTest**, **DHARMa** and R itself, and from
+  NumPy, is credited with its copyright notice, and the packages that served as references for methods or results
+  (lme4, emmeans, loo, INLA, glmmTMB, TMB, brms, MASS) are listed separately. The acknowledgements say which method comes
+  from which publication, and the manual asks you to cite them when you report the results. The title of the output of
+  ``dharma()`` now says which parts follow DHARMa.
 
 **Column units**
 

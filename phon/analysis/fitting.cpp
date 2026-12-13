@@ -17,6 +17,23 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits. The construction of the smooth terms of GAMs reimplements the conventions of mgcv's smoothCon (R package   *
+ * mgcv, version 1.9-3, by Simon N. Wood; Copyright (C) Simon N. Wood; GNU GPL version 2 or later): by-variables, the  *
+ * use of the penalty scaling, random-effect smooths and the labels of the terms; one rule is taken from its source,   *
+ * the constancy test of a numeric by-variable (sd > mean · eps · 1000). See the note before fit() and                 *
+ * docs/about/acknowledgements.rst. The checks of the response and of the design follow R's conventions (R Core Team): *
+ * the integer test of R_nonint, the rank rule of lm.fit. Random-effects terms are coded as R's model.matrix codes     *
+ * them. The default priors of Bayesian fits (scale_default_priors) are Phonometrica's own data-dependent weakly       *
+ * informative priors, with PC priors on standard deviations (Simpson et al. 2017); they are not those of brms (see    *
+ * the comment there).                                                                                                 *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Gelman, A., Jakulin, A., Pittau, M. G. & Su, Y.-S. (2008). A weakly informative default prior distribution for  *
+ *     logistic and other regression models. Annals of Applied Statistics 2(4), 1360-1383.                             *
+ *   - Simpson, D., Rue, H., Riebler, A., Martins, T. G. & Sørbye, S. H. (2017). Penalising model component            *
+ *     complexity: a principled, practical approach to constructing priors. Statistical Science 32(1), 1-28.           *
+ *   - Wood, S. N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). Chapman and Hall/CRC.        *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -1336,11 +1353,13 @@ static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
 // =====================================================================
 
 // Generalized additive models. The construction of the smooth terms in fit_impl reimplements parts of the R package
-// mgcv (Copyright (C) Simon N. Wood; GNU GPL version 2 or later; https://CRAN.R-project.org/package=mgcv), with its
-// publications, documentation and source code as the reference: by-variables as smoothCon builds them (one centred
-// block per level of a factor; no block for the first level of an ordered factor, which difference smooths
-// reproduce; an uncentred block for a numeric variable), the penalty scaling (scale.penalty), random-effect smooths,
-// and the labels of the terms. See docs/about/acknowledgements.rst.
+// mgcv, version 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version 2 or later;
+// https://CRAN.R-project.org/package=mgcv), with its publications, documentation and source code as the reference:
+// by-variables as smoothCon builds them (one centred block per level of a factor; no block for the first level of an
+// ordered factor, which difference smooths reproduce; an uncentred block for a numeric variable, with smoothCon's
+// constancy test, sd > mean·ε·1000, taken from its source), the use of the penalty scaling (scale.penalty),
+// random-effect smooths, and the labels of the terms. Difference smooths and the profile of the AR(1) ρ are
+// Phonometrica's own. See docs/about/acknowledgements.rst.
 
 // ── Difference smooths ───────────────────────────────────────────────
 //
@@ -1640,7 +1659,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		}
 		if (family != "gaussian") {
 			throw error("AR(1) residuals are only available for the Gaussian family (got '%'). "
-			            "mgcv's bam() also ignores rho for non-Gaussian models", family);
+			            "mgcv's bam() also ignores rho for non-Gaussian models, except with discrete = TRUE", family);
 		}
 		if (!formula.has_smooth_terms()) {
 			throw error("AR(1) residuals are only available for GAMs (formulas with at least one s() term)");
@@ -1883,8 +1902,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	//             counts (successes out of several trials) are not supported;
 	//   Poisson, negative binomial: non-negative integers (R only warns for
 	//             non-integers; the rule here is stricter on purpose). A value
-	//             within 1e-7 of an integer (R's tolerance, R_nonint) is taken
-	//             as that integer;
+	//             within 1e-7·max(1, |x|) of an integer (R's relative
+	//             tolerance, R_nonint) is taken as that integer;
 	//   beta:     strictly between 0 and 1. The data are not altered (audit
 	//             A1-F5); responses within 1e-8 of 0 or 1 are allowed, with a
 	//             warning added to the fit below, since they dominate it.
@@ -2228,8 +2247,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		// then on the same scale as mgcv's log10(m$sp). By-factor slices are
 		// copies of one basis and so share the factors, as in mgcv (the scale
 		// is fixed before the by-split). Random-effect smooths (bs="re") keep
-		// S_scale = 1: mgcv does not rescale them either (S.scale is 1 for
-		// "re" terms).
+		// S_scale = 1: mgcv computes the factor for them too, but on the basis
+		// before the by-variable is applied, where it equals 1 (indicator
+		// columns, identity penalty), so that S.scale is 1 for "re" terms.
 		for (auto &sl : smooth_slices)
 		{
 			auto &sb = sl.basis;
@@ -2925,13 +2945,18 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 
 
 // =====================================================================
-// Data-dependent default priors (à la brms)
+// Data-dependent default priors
 // =====================================================================
 //
 // When auto-scale flags are set (the user didn't override that prior),
 // replace the constructor defaults with priors scaled to the response.
 //
-// Following brms (Bürkner 2017):
+// Data-dependent weakly informative priors: Normal priors with scale 2.5 ×
+// SD of the response on the link scale (in the spirit of the autoscaled
+// priors of Gelman et al. 2008 and rstanarm), floored at 2.5 (brms's default
+// scale), and PC priors on standard deviations (Simpson et al. 2017). These
+// are not brms's defaults (Student t(3) with scale max(2.5, MAD) on the
+// intercept, flat priors on coefficients, half Student t(3) on SDs):
 //   Fixed effects:
 //     Intercept: N(mean(y), 2.5 × sd(y_link))
 //     Slopes:    N(0,       2.5 × sd(y_link))

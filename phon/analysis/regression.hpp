@@ -17,6 +17,11 @@
  *                                                                                                                     *
  * Purpose: regression models (linear and generalized linear).                                                         *
  *                                                                                                                     *
+ * Credits: the generalized additive models declared here reimplement parts of the R package mgcv, version 1.9-3, by   *
+ * Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL version 2 or later); some routines are translated or adapted    *
+ * from its source. The GLM fit follows the conventions of R's stats package (R Core Team). See the header of          *
+ * regression.cpp, which names each routine and its relation to its source.                                            *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -116,9 +121,11 @@ double residual_deviance(const Array<double> &y, const Array<double> &fitted, co
 double null_deviance(const Array<double> &y, const Array<double> &offset, const Family &fam, bool intercept);
 
 
-// Generalized additive models: penalized_lm and penalized_glm reimplement parts of the R package mgcv (Copyright (C)
-// Simon N. Wood; GNU GPL version 2 or later; https://CRAN.R-project.org/package=mgcv), with its publications,
-// documentation and source code as the reference (gam, gam.fit3, bam, summary.gam). See regression.cpp and
+// Generalized additive models: penalized_lm and penalized_glm reimplement parts of the R package mgcv, version 1.9-3
+// (Copyright (C) Simon N. Wood; GNU GPL version 2 or later; https://CRAN.R-project.org/package=mgcv), with its
+// publications, documentation and source code as the reference (gam, gam.fit3, bam, summary.gam); the test of a
+// spline smooth is translated from mgcv's testStat, and the test of a random-effect smooth, the loop of smooth tests
+// and the AR(1) transform are adapted from its source. See the header of regression.cpp and
 // docs/about/acknowledgements.rst.
 
 //! A range of columns belonging to one smooth term in the augmented design matrix,

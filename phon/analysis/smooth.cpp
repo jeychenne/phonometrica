@@ -17,13 +17,24 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
- * mgcv: the bases of this file reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version  *
- * 2 or later; https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source *
- * code as the reference: the cubic regression spline basis (smooth.construct.cr.smooth.spec, place.knots), the sum-   *
- * to-zero constraint and the penalty scaling of smoothCon (scale.penalty), the uncentred basis of a numeric by-       *
- * variable (smoothCon), tensor products te() and ti() (smooth.construct.tensor.smooth.spec, tensor.prod.model.matrix; *
- * Wood 2006), random-effect smooths (smooth.construct.re.smooth.spec) and the evaluation at new data                  *
- * (Predict.matrix). See docs/about/acknowledgements.rst.                                                              *
+ * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
+ * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
+ * https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the *
+ * reference. Two parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,      *
+ * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
+ * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
+ * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the penalty scaling   *
+ * (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement   *
+ * the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; Wood 2017)  *
+ * with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and linear       *
+ * extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon), the       *
+ * uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec) and   *
+ * the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See     *
+ * docs/about/acknowledgements.rst.                                                                                    *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.      *
+ *     Biometrics 62(4), 1025-1036.                                                                                    *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -340,7 +351,8 @@ static ConstraintResult absorb_constraint(const Matrix<double> &B_raw,
 
 // Row-wise Kronecker product of the margins' bases (each n × k_i): row r of
 // the result is B_1[r, :] ⊗ ... ⊗ B_d[r, :], the last margin's index varying
-// fastest (mgcv's tensor.prod.model.matrix).
+// fastest (mgcv's tensor.prod.model.matrix). Adapted from mgcv 1.9-3
+// (Copyright (C) Simon N. Wood; GNU GPL version 2 or later; see the header).
 static Matrix<double> row_kronecker(const std::vector<Matrix<double>> &B)
 {
 	intptr_t n = B.front().rows();
@@ -373,7 +385,10 @@ static Matrix<double> constraint_null_space(const Matrix<double> &B_raw)
 
 
 // mgcv's scale.penalty factor ‖B_raw‖∞² / ‖S‖₁ (see build_cr_basis), 1 if
-// either norm is zero.
+// either norm is zero. Translated from the scale.penalty block of smoothCon
+// (R/smooth.r) of mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version 2
+// or later; see the header): the same norms and ratio, applied at the same
+// stage (the raw full-data basis, before the constraint and the by-variable).
 static double penalty_scale(const Matrix<double> &B_raw, const Matrix<double> &S)
 {
 	double max_row_sum = B_raw.rows() > 0 ? B_raw.cwiseAbs().rowwise().sum().maxCoeff() : 0.0;
@@ -573,6 +588,10 @@ Array<double> SmoothBasis::predict(const std::vector<double> &x_new) const
 
 // te() and ti() differ only in where the sum-to-zero constraint goes: on
 // the tensor product (te), or on each margin before the product (ti).
+// Adapted from smooth.construct.tensor.smooth.spec, tensor.prod.model.matrix
+// and tensor.prod.penalties of mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU
+// GPL version 2 or later; see the header): the same order of steps (margins,
+// row Kronecker product, penalties S_i ⊗ I, the constraint of ti or of te).
 static SmoothBasis build_tensor_basis(const std::vector<std::vector<double>> &x, const std::vector<intptr_t> &k,
                                       bool interaction)
 {
@@ -716,7 +735,8 @@ Array<double> SmoothBasis::predict(const std::vector<std::vector<double>> &x_new
 	}
 	// Each margin's raw basis, centred with its own constraint for ti(); then
 	// the row-wise product, constrained as a whole for te() (mgcv's
-	// Predict.matrix.tensor.smooth, then PredictMat).
+	// Predict.matrix.tensor.smooth, then PredictMat; adapted from mgcv 1.9-3,
+	// Copyright (C) Simon N. Wood, GNU GPL version 2 or later, see the header).
 	std::vector<Matrix<double>> B(margins.size());
 	for (size_t i = 0; i < margins.size(); i++)
 	{

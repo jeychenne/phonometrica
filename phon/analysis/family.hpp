@@ -17,6 +17,23 @@
  *                                                                                                                     *
  * Purpose: GLM family abstraction (link function, inverse link, log-likelihood, variance function).                   *
  *                                                                                                                     *
+ * Credits. stirlerr and bd0 are translated from R's mathematical library nmath (stirlerr.c, as in R before version    *
+ * 4.4, and bd0.c), and negbin_logpdf is adapted from R's dnbinom_mu and dbinom_raw (nmath dnbinom.c, dbinom.c): code  *
+ * by Catherine Loader, merged into R by the R Core Team (Copyright (C) 2000 The R Core Team; GNU General Public       *
+ * License version 2 or later; https://www.r-project.org). They are included here under the GNU GPL version 3 or       *
+ * later, which that licence allows (Loader 2000). The parameterisations of the families (NB2; beta in mean and        *
+ * precision, Ferrari & Cribari-Neto 2004; Student t with log nu) are the documented ones of glmmTMB and brms, against *
+ * which the fits are validated (glmmTMB 1.1.13, brms 2.22.0); no code of either is used. The negative binomial theta  *
+ * is validated against MASS 7.3-65 (glm.nb).                                                                          *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report, Bell              *
+ *     Laboratories.                                                                                                   *
+ *   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of    *
+ *     Applied Statistics 31(7), 799-815.                                                                              *
+ *   - Lange, K. L., Little, R. J. A. & Taylor, J. M. G. (1989). Robust statistical modeling using the t distribution. *
+ *     Journal of the American Statistical Association 84(408), 881-896.                                               *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -448,8 +465,11 @@ inline ColVector<double> negbin_link(const ColVector<double> &mu)
 }
 
 // Terms of Loader's saddle-point expansions (Loader 2000, "Fast and accurate
-// computation of binomial probabilities"; R's nmath stirlerr.c, bd0.c), used
-// to evaluate the NB2 log-density accurately for every θ.
+// computation of binomial probabilities"), used to evaluate the NB2
+// log-density accurately for every θ. stirlerr and bd0 are translated from
+// R's nmath (stirlerr.c as in R before 4.4, and bd0.c; Catherine Loader;
+// Copyright (C) 2000 The R Core Team; GNU GPL version 2 or later; see the
+// header); negbin_logpdf below is adapted from R's dnbinom_mu/dbinom_raw.
 //
 // stirlerr(n) = log Γ(n + 1) − (n + ½) log n + n − ½ log 2π, the error of
 // Stirling's formula, for n > 0.
@@ -497,8 +517,9 @@ inline double bd0(double x, double M, double d)
 // difference of numbers of size θ log θ, which loses ε·θ log θ (about 1e-4
 // at θ = 1e10, of order 1 at θ = 1e14), and θ log(θ/(θ + μ)) → −μ needs
 // log1p. Instead, with n = y + θ and the binomial form of the density
-// (y + θ trials, θ "successes" of probability θ/(θ + μ); as R's dnbinom_mu,
-// which goes through dbinom_raw):
+// (y + θ trials, θ "successes" of probability θ/(θ + μ); adapted from R's
+// dnbinom_mu, which goes through dbinom_raw (nmath; Catherine Loader, R Core
+// Team; GNU GPL version 2 or later), rearranged without cancellation):
 //
 //   log f = stirlerr(n) − stirlerr(θ) − stirlerr(y) − bd0(θ, nθ/(θ + μ))
 //           − bd0(y, nμ/(θ + μ)) − ½ log(1 + y/θ) − ½ log(2πy),     y > 0,

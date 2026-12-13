@@ -17,6 +17,51 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * mgcv. The generalized additive models of this file (penalized_lm, penalized_glm and their helpers) reimplement      *
+ * parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU General Public       *
+ * License version 2 or later, "GPL (>= 2)"; https://CRAN.R-project.org/package=mgcv). Four routines are translated or *
+ * adapted from mgcv's source, and are included here under the GNU GPL version 3 or later, which mgcv's licence        *
+ * allows:                                                                                                             *
+ *                                                                                                                     *
+ *   - wood_test_stat is translated, statement by statement, from testStat (R/mgcv.r; Wood 2013a), with a factor of    *
+ *     the smooth's block of X'WX in place of the QR factor of its columns and Imhof's method in place of Davies'      *
+ *     algorithm;                                                                                                      *
+ *   - random_effect_test is adapted from reTest and recov (Wood 2013b): the tail of reTest is translated, the two     *
+ *     branches of recov are redone with a Schur complement;                                                           *
+ *   - smooth_term_tests is adapted from the loop over the smooth terms of summary.gam (with the edf1 of               *
+ *     gam.fit3.post.proc);                                                                                            *
+ *   - the AR(1) transform of penalized_lm and its log-determinant correction of the REML score and the AIC are        *
+ *     adapted from bam.fit and bam (R/bam.r).                                                                         *
+ *                                                                                                                     *
+ * The rest of the GAM code reimplements the methods of gam, gam.fit3 and magic and of the extended families nb, betar *
+ * and scat from Wood's publications (Wood 2004, 2011; Wood, Pya & Säfken 2016), with mgcv's source consulted for      *
+ * conventions (sigma^2 under REML, the score reported, the expected-weight covariance and EDF of the extended         *
+ * families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and thresholds; the   *
+ * smoothing-parameter searches are Phonometrica's own; psum_chisq evaluates the probability of psum.chisq by Imhof's  *
+ * method (Imhof 1961). Results are validated against mgcv 1.9-3. See the comments at each routine and                 *
+ * docs/about/acknowledgements.rst.                                                                                    *
+ *                                                                                                                     *
+ * R and MASS. The GLM fit (glm) uses the conventions of R's stats package (R Core Team; GPL-2 | GPL-3): the starting  *
+ * values of the binomial and Poisson families (initialize), the convergence rule and step halving of glm.fit, the     *
+ * perfect-fit rule of summary.lm; the algorithms are Phonometrica's own (McCullagh & Nelder 1989). The negative       *
+ * binomial is validated against MASS 7.3-65 (glm.nb; Brian Ripley and Bill Venables; GPL-2 | GPL-3; Venables & Ripley *
+ * 2002).                                                                                                              *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Imhof, J. P. (1961). Computing the distribution of quadratic forms in normal variables. Biometrika 48(3/4),     *
+ *     419-426.                                                                                                        *
+ *   - McCullagh, P. & Nelder, J. A. (1989). Generalized Linear Models (2nd ed.). Chapman and Hall.                    *
+ *   - Venables, W. N. & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.                   *
+ *   - Wood, S. N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized additive       *
+ *     models. Journal of the American Statistical Association 99(467), 673-686.                                       *
+ *   - Wood, S. N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation of             *
+ *     semiparametric generalized linear models. Journal of the Royal Statistical Society, Series B 73(1), 3-36.       *
+ *   - Wood, S. N. (2013a). On p-values for smooth components of an extended generalized additive model. Biometrika    *
+ *     100(1), 221-228.                                                                                                *
+ *   - Wood, S. N. (2013b). A simple test for random effects in regression models. Biometrika 100(4), 1005-1010.       *
+ *   - Wood, S. N., Pya, N. & Säfken, B. (2016). Smoothing parameter and model selection for general smooth models.    *
+ *     Journal of the American Statistical Association 111(516), 1548-1563.                                            *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -495,10 +540,11 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 
 	// ── R-style data-informed initialization ────────────────────────
 	//
-	// We follow R's `mustart` idiom: start from a data-informed μ, take
-	// its link-scale, then regress on X to get β₀. Reduces typical IRLS
-	// iteration count by 1–2 and matches what users debugging against
-	// stats::glm() expect.
+	// We use R's `mustart` values (those of the stats families'
+	// initialize), with a first step of our own: start from the
+	// data-informed μ, take its link-scale, then regress on X to get β₀.
+	// Reduces typical IRLS iteration count by 1–2 and matches what users
+	// debugging against stats::glm() expect.
 	//
 	//   Gaussian: μ_start = y                       (identity link)
 	//   Binomial: μ_start = (y + 0.5) / 2           (avoids 0/1 boundary)
@@ -972,13 +1018,16 @@ Model poisson(const Array<double> &y, const Array<double> &X, bool robust, int m
 // =====================================================================
 //
 // Generalized additive models (penalized_lm, penalized_glm and their helpers, to the end of this file). These
-// methods reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version 2 or later;
-// https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as
-// the reference: smoothing-parameter selection by GCV/UBRE and by (Laplace) REML as gam(method = "GCV.Cp" / "REML")
-// (Wood 2011), the P-IRLS of gam.fit3 with its step halving, the expected-weight covariance and EDF of the extended
-// families (nb, betar, scat), the AR(1) residuals of bam() (bam.fit, AR.resid), and the tests of summary.gam:
-// wood_test_stat follows testStat (Wood 2013a) and random_effect_test follows reTest with recov (Wood 2013b),
-// statement by statement; psum_chisq evaluates the same probability as psum.chisq by another method (Imhof). See
+// methods reimplement parts of the R package mgcv, version 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version 2 or
+// later; https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code
+// as the reference: smoothing-parameter selection by GCV/UBRE and by (Laplace) REML as gam(method = "GCV.Cp" /
+// "REML") (Wood 2011), a P-IRLS with step halving as in gam.fit3 (own weights, convergence rule and thresholds), the
+// expected-weight covariance and EDF of the extended families (nb, betar, scat), the AR(1) residuals of bam()
+// (bam.fit, AR.resid), and the tests of summary.gam. Four routines are taken from mgcv's source (see the header):
+// wood_test_stat is translated from testStat (Wood 2013a), statement by statement; random_effect_test is adapted
+// from reTest with recov (Wood 2013b): the reTest part translated, recov's linear algebra redone with a Schur
+// complement; smooth_term_tests is adapted from the loop of summary.gam; the AR(1) transform of penalized_lm is
+// adapted from bam.fit. psum_chisq evaluates the same probability as psum.chisq by another method (Imhof). See
 // docs/about/acknowledgements.rst.
 
 // Search range for log10(λ), shared by the GAM engines. With penalties
@@ -1566,6 +1615,9 @@ struct SmoothTest
 };
 
 // mgcv's testStat(p, X, V, rank, type = 0, res.df): Wood (2013a).
+//   Translated from testStat (R/mgcv.r) of mgcv 1.9-3 (Copyright (C) Simon N.
+//   Wood; GNU GPL version 2 or later), statement by statement and with its
+//   variable names; see the header of this file.
 //   beta_s: the smooth's coefficients; Rt: any k×k factor with Rt'Rt equal
 //   to the smooth's block of X'WX (mgcv: R factor of the QR of those columns
 //   of the model's R); V: the smooth's block of Vp; rank: min(k, edf1);
@@ -1686,6 +1738,10 @@ static Eigen::MatrixXd submatrix(const Eigen::MatrixXd &A, const std::vector<int
 	return B;
 }
 
+// Adapted from reTest and recov of mgcv 1.9-3 (Copyright (C) Simon N. Wood;
+// GNU GPL version 2 or later; see the header): the statistic, the eigenvalues
+// and the two psum.chisq calls of reTest are translated; recov's two branches
+// are followed in order, with the linear algebra redone (Schur complement).
 // mgcv's reTest(b, m) (with recov()): Wood (2013b). The other random-effect
 // smooths are integrated out, i.e. treated as part of the error, and the
 // test statistic is β_m' (Rm'Rm) β_m / σ², with Rm'Rm the Schur complement
@@ -1801,7 +1857,11 @@ static SmoothTest random_effect_test(intptr_t m, const std::vector<SmoothColumnR
 	return res;
 }
 
-// Per-smooth EDF and significance test, as mgcv's summary.gam.
+// Per-smooth EDF and significance test, as mgcv's summary.gam. Adapted from
+// the loop over the smooth terms of summary.gam and the edf1 of
+// gam.fit3.post.proc, mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version
+// 2 or later; see the header); the choice between the two tests is made here
+// on the basis type ("re").
 //   F_infl: (X'WX + S_λ)⁻¹ X'WX, whose diagonal gives the EDF;
 //   Vp: Bayesian covariance; sig2: scale (1 if fixed);
 //   est_scale: Gaussian (F test against res_df = n − Σ edf) or not (χ²).
@@ -3235,12 +3295,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	// ── AR(1) residuals (mgcv's bam(rho, AR.start)) ─────────────
 	//
-	// Acknowledgement: this is a C++ reimplementation of the AR(1) model of
-	// mgcv's bam(), by Simon N. Wood (R package mgcv, GPL-2 or later;
-	// https://CRAN.R-project.org/package=mgcv), read in mgcv 1.9-3: the row
-	// weights of bam.fit() (leading diagonal ld = 1/√(1 − ρ²), sub-diagonal
-	// −ρ·ld, reset to 1 and 0 at each AR.start, applied with rwMatrix()) and
-	// the log-determinant correction bam() makes to its REML score and AIC.
+	// Acknowledgement: this is adapted from the AR(1) model of mgcv's bam(),
+	// by Simon N. Wood (R package mgcv, Copyright (C) Simon N. Wood, GPL-2 or
+	// later; https://CRAN.R-project.org/package=mgcv), read in mgcv 1.9-3
+	// (R/bam.r): the row weights of bam.fit() (leading diagonal
+	// ld = 1/√(1 − ρ²), sub-diagonal −ρ·ld, reset to 1 and 0 at each
+	// AR.start, applied there with rwMatrix(), here by a direct recurrence)
+	// and the log-determinant correction bam() makes to its REML score and AIC.
 	//
 	// With e ~ AR(1), Cov(e) = σ² C, and the transform L with L'L = C⁻¹
 	// keeps the first row of each series and maps every later row to
@@ -3843,8 +3904,11 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	bool has_off = !offset.empty();
 	Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
 
-	// Initialize μ via family-specific mustart, mirroring mgcv's
-	// family$initialize.  This avoids degenerate eta (e.g. log(0) = −∞
+	// Initialize μ via family-specific mustart: for Poisson and binomial the
+	// values of R's stats families' initialize (which mgcv's gam uses too);
+	// the starts of the negative binomial, beta and Student t, here and
+	// below, are Phonometrica's own and differ from those of mgcv's nb, betar
+	// and scat.  This avoids degenerate eta (e.g. log(0) = −∞
 	// for Poisson when y has zeros, or logit(0/1) = ±∞ for binomial),
 	// which otherwise produce zero-weighted observations in the first
 	// PIRLS step and make convergence both slow and prone to landing
@@ -3853,12 +3917,13 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	VectorXd mu(n);
 	if (fam.name == "poisson")
 	{
-		// mgcv: mustart = y + 0.1
+		// R's poisson()$initialize (used by mgcv too): mustart = y + 0.1
 		for (intptr_t i = 0; i < n; i++) mu[i] = ym[i] + 0.1;
 	}
 	else if (fam.name == "binomial")
 	{
-		// mgcv: mustart = (y + 0.5) / 2 (works for 0/1-coded y)
+		// R's binomial()$initialize (used by mgcv too): mustart = (y + 0.5) / 2
+		// (works for 0/1-coded y)
 		for (intptr_t i = 0; i < n; i++) mu[i] = (ym[i] + 0.5) / 2.0;
 	}
 	else if (fam.name == "negbin")

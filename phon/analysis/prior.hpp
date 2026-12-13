@@ -22,11 +22,22 @@
  * only standard arithmetic operators and, where needed, unqualified calls to log() — ADL finds CppAD::log for         *
  * AD<double>, and the using-declaration provides std::log for plain double.                                           *
  *                                                                                                                     *
+ * Credits: the priors are written from the publications below. The PC prior on a standard deviation is the            *
+ * exponential prior of Simpson et al. (2017), as in R-INLA's inla.pc.dprec (R-INLA: Håvard Rue, Finn Lindgren, Elias  *
+ * Teixeira Krainski; MIT); the Gamma(2, 0.1) prior of the Student t's nu is the documented default of brms            *
+ * (Paul-Christian Bürkner; GPL-2), taken from Juárez & Steel (2010); the LKJ prior on correlation matrices is that of *
+ * Lewandowski, Kurowicka & Joe (2009). No code of R-INLA or brms is used.                                             *
+ *                                                                                                                     *
  * References:                                                                                                         *
- *   Simpson, Rue, Riebler, Martino & Sørbye (2017). Penalising model component complexity: a principled,              *
+ *   Simpson, Rue, Riebler, Martins & Sørbye (2017). Penalising model component complexity: a principled,              *
  *     practical approach to constructing priors. Statistical Science 32(1).                                           *
  *   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated       *
  *     nested Laplace approximations. JRSS-B 71(2).                                                                    *
+ *   Juárez, M. A. & Steel, M. F. J. (2010). Model-based clustering of non-Gaussian panel data based on skew-t         *
+ *     distributions. Journal of Business & Economic Statistics 28(1), 52–66.                                          *
+ *   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion     *
+ *     method. Journal of Multivariate Analysis 100(9), 1989–2001.                                                     *
+ *   Bürkner (2017). brms: An R package for Bayesian multilevel models using Stan. JSS 80(1), 1–28.                    *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -231,8 +242,9 @@ struct UniformPrior
 //     Mode at (a-1)/b = 10, mean at a/b = 20, with a finite tail that
 //     decays at large ν.  Pulls the log-space posterior back from large
 //     ν, producing finite posterior moments even on ν-insensitive data.
-//     This is brms's default, and the reference values in Phon's
-//     Bayesian Student-t test suite are generated against this prior.
+//     This is brms's documented default (from Juárez & Steel 2010), and
+//     the reference values in Phon's Bayesian Student-t test suite are
+//     generated against this prior.
 //
 // Phon defaults to GammaPrior{2.0, 0.1} for parity with brms.  Users who
 // genuinely want flat-on-ν can assign a UniformPrior to the same field.
@@ -353,7 +365,8 @@ struct PriorSpec
 	GammaPrior beta_phi;
 
 	// Student-t ν (degrees of freedom): variant prior over Uniform | Gamma.
-	// Default: Gamma(2.0, 0.1) — matches brms's default and the reference
+	// Default: Gamma(2.0, 0.1) — matches brms's documented default (Juárez &
+	// Steel 2010) and the reference
 	// values in the Bayesian Student-t validation suite.  Mode at 10, mean
 	// at 20, with a finite tail; on ν-insensitive (near-Gaussian) data this
 	// produces a finite posterior rather than pegging at the NU_MAX clamp
@@ -371,7 +384,10 @@ struct PriorSpec
 
 	// ---- Auto-scaling flags ----
 	// When true, the corresponding prior is replaced at fit time by a
-	// data-scaled weakly informative default (à la brms). User calls to
+	// data-scaled weakly informative default (Normal priors with scale
+	// 2.5 × SD of the response on the link scale, floored at 2.5, and PC
+	// priors on standard deviations; not brms's defaults: see
+	// scale_default_priors in fitting.cpp). User calls to
 	// set_fixed() / set_variance() / set_residual() clear the flag.
 	bool fixed_auto = true;
 	bool variance_auto = true;

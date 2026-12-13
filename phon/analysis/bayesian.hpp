@@ -38,6 +38,12 @@
  *   Tierney, L. & Kadane, J. B. (1986). Accurate approximations for posterior                                         *
  *     moments and marginal densities. JASA 81(393).                                                                   *
  *                                                                                                                     *
+ * Credits: reimplements, from the publications above, the method of integrated nested Laplace approximations of       *
+ * R-INLA (Håvard Rue, Finn Lindgren, Elias Teixeira Krainski; MIT), with PC priors (Simpson et al. 2017; see          *
+ * prior.hpp). Validated against INLA 25.10.19 and against brms 2.22.0 (Paul-Christian Bürkner; GPL-2; Bürkner 2017),  *
+ * whose MCMC results serve as the reference; no code of R-INLA or brms is used. The names of the variance parameters, *
+ * sd(term|group) and sd(residual), follow brms's printed names.                                                       *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *

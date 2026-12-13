@@ -27,6 +27,10 @@
  *     using leave-one-out cross-validation and WAIC. Statistics and Computing 27(5),                                  *
  *     1413-1432.                                                                                                      *
  *                                                                                                                     *
+ * Credits: the formulas of the publications above (lppd, p_WAIC as the variance of the pointwise log-likelihood, SE = *
+ * sqrt(n var)); validated against the R package loo, version 2.8.0 (Aki Vehtari, Jonah Gabry et al.; GNU GPL version  *
+ * 3 or later), whose code is not used.                                                                                *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *

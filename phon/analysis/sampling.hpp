@@ -18,6 +18,12 @@
  * Purpose: random streams and samplers of the response distributions, written out so that a seed gives the same       *
  *          draws whatever the C++ standard library (see below).                                                       *
  *                                                                                                                     *
+ * Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's    *
+ * random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:       *
+ * Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's          *
+ * copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are    *
+ * written from the publications cited.                                                                                *
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_SAMPLING_HPP
@@ -121,8 +127,9 @@ private:
 	bool m_has_spare = false;
 };
 
-// log Gamma(x), x > 0: Stirling's series after shifting x to at least 7 (as NumPy's random_loggam), relative
-// accuracy about 1e-15. log_gamma_fn(k + 1) = log(k!).
+// log Gamma(x), x > 0: Stirling's series after shifting x to at least 7, relative accuracy about 1e-15.
+// log_gamma_fn(k + 1) = log(k!). Adapted from NumPy's random_loggam (3-Clause BSD License; see the header and
+// BSD-NumPy.txt).
 double log_gamma_fn(double x);
 
 } // namespace phonometrica::stats

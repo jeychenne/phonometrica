@@ -17,6 +17,10 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: the likelihood-ratio comparison of mixed models follows the conventions of lme4's anova() (lme4: Douglas   *
+ * Bates, Martin Mächler, Ben Bolker, Steven Walker; GNU GPL version 2 or later), with a different rule for refitting  *
+ * REML fits (see anova_compare); validated against lme4 1.1-38.                                                       *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -253,8 +257,10 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	// of REML fits with the same fixed effects is compared by its REML
 	// criteria, which is valid (and is what comparing random-effects
 	// structures by REML means). Otherwise every REML fit is refitted by ML,
-	// as lme4's anova() does by default ("refitting model(s) with ML (instead
-	// of REML)"), and the comparison is made on the ML fits.
+	// and the comparison is made on the ML fits. (lme4's anova() refits every
+	// REML fit by default, with the message "refitting model(s) with ML
+	// (instead of REML)", also when the fixed effects are the same;
+	// Phonometrica refits only when they differ.)
 	std::vector<Model> refits;
 	refits.reserve(models.size());
 	std::vector<const Model *> use = models;

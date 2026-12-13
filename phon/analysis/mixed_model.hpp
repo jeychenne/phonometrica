@@ -23,11 +23,19 @@
  * Estimation is by maximum likelihood (ML), or by REML for Gaussian LMMs (their default in fit(); FitOptions.method).  *
  * Fixed effects of Gaussian LMMs are tested on Satterthwaite's df (lmerTest's method), the others with Wald z.        *
  *                                                                                                                     *
- * Algorithm references (all published mathematical specifications, no GPL code):                                      *
+ * Algorithm references: the publications below. Satterthwaite's degrees of freedom are adapted from lmerTest (GNU GPL *
+ * version 2 or later; as_lmerModLT, contest1D; see model.hpp and satterthwaite_setup in mixed_model.cpp); the other   *
+ * routines were written from the publications, with lme4, lmerTest and glmmTMB consulted for conventions and used for *
+ * validation (lme4 1.1-38, lmerTest 3.1-3, glmmTMB 1.1.13). No code of glmmTMB or TMB is used. See the header of      *
+ * mixed_model.cpp.                                                                                                    *
  *   - Breslow & Clayton (1993). Approximate inference in generalized linear mixed models. JASA 88(421).               *
  *   - Kristensen et al. (2016). TMB: Automatic Differentiation and Laplace Approximation. JSS 70(5).                  *
  *   - Bates et al. (2015). Fitting Linear Mixed-Effects Models Using lme4. JSS 67(1).                                 *
  *   - Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.                 *
+ *   - Henderson (1975). Best linear unbiased estimation and prediction under a selection model. Biometrics 31(2).     *
+ *   - Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models. JSS 82(13). *
+ *   - Stan Development Team. Stan Reference Manual, "Cholesky factors of correlation matrices" (stick-breaking        *
+ *     transform).                                                                                                     *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *

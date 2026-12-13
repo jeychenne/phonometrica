@@ -17,6 +17,12 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: predictions follow the conventions of R's predict.lm and predict.glm (the offset; R Core Team; GNU GPL     *
+ * version 2 or 3) and, for smooth terms, those of Predict.matrix in the R package mgcv (version 1.9-3, by Simon N.    *
+ * Wood; GNU GPL version 2 or later); the rows of the reference grid of marginal means follow the conventions of the R *
+ * package emmeans (Russell V. Lenth; GNU GPL version 2 or 3). Validated against R, mgcv 1.9-3, lme4 1.1-38 and        *
+ * emmeans 1.10.7.                                                                                                     *
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <algorithm>

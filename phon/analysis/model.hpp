@@ -17,6 +17,30 @@
  *                                                                                                                     *
  * Purpose: unified statistical model class for fixed-effects and (eventually) mixed-effects models.                   *
  *                                                                                                                     *
+ * Credits. Satterthwaite's degrees of freedom of a contrast (Model::satterthwaite_df) are adapted from the R package  *
+ * lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold  *
+ * its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";                                         *
+ * https://CRAN.R-project.org/package=lmerTest): the Satterthwaite branch of contest1D.lmerModLmerTest and its qform   *
+ * helper; the stored satt_jacobian and satt_varpar correspond to lmerTest's Jac_list and vcov_varpar (Kuznetsova,     *
+ * Brockhoff & Christensen 2017). The normalized residuals of AR(1) GAMs (compute_ar_residuals) are adapted from       *
+ * AR.resid of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL version 2 or  *
+ * later). Both are included here under the GNU GPL version 3 or later, which those licences allow. The pseudo-R² of   *
+ * mixed models (compute_pseudo_r2) implements the published formulas of Nakagawa & Schielzeth (2013), Johnson (2014)  *
+ * and Nakagawa, Johnson & Schielzeth (2017).                                                                          *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of    *
+ *     Applied Statistics 31(7), 799-815.                                                                              *
+ *   - Johnson, P. C. D. (2014). Extension of Nakagawa & Schielzeth's R2GLMM to random slopes models. Methods in       *
+ *     Ecology and Evolution 5(9), 944-946.                                                                            *
+ *   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed        *
+ *     effects models. Journal of Statistical Software 82(13), 1-26.                                                   *
+ *   - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining R2 from generalized linear      *
+ *     mixed-effects models. Methods in Ecology and Evolution 4(2), 133-142.                                           *
+ *   - Nakagawa, S., Johnson, P. C. D. & Schielzeth, H. (2017). The coefficient of determination R2 and intra-class    *
+ *     correlation coefficient from generalized linear mixed-effects models revisited and expanded. Journal of the     *
+ *     Royal Society Interface 14(134), 20170213.                                                                      *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -238,6 +262,10 @@ struct Model
 
 	// Satterthwaite's df of the contrast lᵀβ (length nfixed); NaN when the
 	// model has no Satterthwaite information or the df cannot be computed.
+	// Adapted from the Satterthwaite branch of contest1D.lmerModLmerTest and
+	// its qform helper in lmerTest 3.1-3 (Alexandra Kuznetsova, Per Bruun
+	// Brockhoff, Rune Haubo Bojesen Christensen; GNU GPL version 2 or later;
+	// see the header): the same four steps, with NaN guards added.
 	double satterthwaite_df(const double *l) const
 	{
 		const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -599,8 +627,10 @@ struct Model
 	// `ar_starts` lists the 0-based observation indices (in fitting order)
 	// where a series starts; `ar_residuals` are the "normalized" residuals,
 	// the raw residuals passed through the AR(1) transform (mgcv's std.rsd,
-	// itsadug's resid_gam), which should show no autocorrelation if ρ is
-	// right. Fitted values and `residuals` stay on the original scale.
+	// computed by AR.resid; itsadug's resid_gam differs by a factor
+	// √(1 − ρ²) and drops the first observation of each series), which
+	// should show no autocorrelation if ρ is right. Fitted values and
+	// `residuals` stay on the original scale.
 	ArSpec ar;
 	std::vector<intptr_t> ar_starts;
 	Array<double> ar_residuals;
@@ -635,8 +665,9 @@ struct Model
 	}
 
 	// Recompute ar_residuals from residuals, ar.rho and ar_starts.
-	// Reimplements mgcv's AR.resid() (Simon N. Wood, mgcv, GPL-2 or later),
-	// which bam() stores as std.rsd.
+	// Adapted from mgcv's AR.resid() (mgcv 1.9-3, Copyright (C) Simon N. Wood,
+	// GNU GPL version 2 or later; see the header), which bam() stores as
+	// std.rsd.
 	void compute_ar_residuals()
 	{
 		ar_residuals = Array<double>();
@@ -817,7 +848,9 @@ struct Model
 			residuals[i] = ym[i] - mu[i];
 		}
 	}
-	// Compute Nakagawa & Schielzeth (2013) pseudo-R² for mixed models.
+	// Compute Nakagawa & Schielzeth (2013) pseudo-R² for mixed models, with
+	// random slopes as in Johnson (2014) and the observation-level variances
+	// of Nakagawa, Johnson & Schielzeth (2017).
 	// Stores results in r2_marginal and r2_conditional.
 	// No-op (leaves NaN) for fixed-effects-only models or if X/beta are empty.
 	void compute_pseudo_r2()
@@ -897,8 +930,9 @@ struct Model
 		}
 		else if (is_beta())
 		{
-			// Beta with logit link: distribution-specific variance uses the
-			// trigamma-based formula from Nakagawa et al. (2017).
+			// Beta with logit link: the distribution-specific variance is the
+			// variance of logit(Y) for a beta variable (Ferrari & Cribari-Neto
+			// 2004):
 			// σ²_d = trigamma(μ̄φ) + trigamma((1-μ̄)φ)
 			// where μ̄ = logistic(mean(η)) is the mean predicted proportion.
 			double mu_bar = 1.0 / (1.0 + std::exp(-mean_eta));

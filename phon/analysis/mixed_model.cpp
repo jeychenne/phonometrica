@@ -17,20 +17,47 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
- * The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one        *
- * random intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with     *
- * finite-difference derivatives, inside checked_optimize (restarts, boundary rules).  Newton uses a                   *
- * finite-difference Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking.     *
- * For Gaussian LMMs, β is profiled out and the objective is evaluated in lme4's form (u = Λv) by one sparse solve     *
- * (GaussianSystem: cross-products accumulated once per fit, the random-effects block factorised sparsely, β           *
- * eliminated through its Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2    *
- * then re-optimizes (β, θ) jointly with u profiled out, matching the strategy used by lme4 / glmmTMB (u found by      *
- * Newton's method on the observed information, so that the Laplace objective, and the finite-difference Hessian of    *
- * the covariance taken from it, are accurate to rounding; see solve_u_given_beta).  The                               *
+ * The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one random *
+ * intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with            *
+ * finite-difference derivatives, inside checked_optimize (restarts, boundary rules).  Newton uses a finite-difference *
+ * Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking. For Gaussian LMMs, β  *
+ * is profiled out and the objective is evaluated in the form of Bates et al. (2015) (u = Λv, with Λ the absolute      *
+ * Cholesky factor and σ² not profiled out, where lme4's Λ is relative to σ) by one sparse solve (GaussianSystem:      *
+ * cross-products accumulated once per fit, the random-effects block factorised sparsely, β eliminated through its     *
+ * Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2 then re-optimizes (β, θ)  *
+ * jointly with u profiled out, matching the two-stage strategy of lme4's glmer, whose nAGQ = 0 step corresponds to    *
+ * Phase 1 (u is found by Newton's method on the observed information, so that the Laplace objective, and the          *
+ * finite-difference Hessian of the covariance taken from it, are accurate to rounding; see solve_u_given_beta).  The  *
  * random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the            *
- * correlation matrix R, the stick-breaking transform of Stan (z = tanh ω) of its Cholesky factor (see the (τ, ω)      *
- * section below); the optimiser works on these coordinates translated and rescaled (OuterFrame), for the Student t    *
- * relative to the scale of the response as well, so that its fit is the same in every unit (apply_response_scale).    *
+ * correlation matrix R, the stick-breaking transform documented in the Stan Reference Manual (z = tanh ω) of its      *
+ * Cholesky factor (see the (τ, ω) section below); the optimiser works on these coordinates translated and rescaled    *
+ * (OuterFrame), for the Student t relative to the scale of the response as well, so that its fit is the same in every *
+ * unit (apply_response_scale).                                                                                        *
+ *                                                                                                                     *
+ * Credits. Satterthwaite's degrees of freedom (satterthwaite_setup, with SattCoords) are adapted from the R package   *
+ * lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold  *
+ * its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";                                         *
+ * https://CRAN.R-project.org/package=lmerTest): the Hessian of the deviance in (θ, σ) at the estimate, its inversion  *
+ * through the eigen-decomposition (a Moore-Penrose inverse over the positive eigenvalues), the warnings about         *
+ * negative and near-zero eigenvalues and the Jacobian of Cov(β̂) follow as_lmerModLT, devfun_vp and get_covbeta. They *
+ * are included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The coordinates (on the    *
+ * working columns, with boundary snapping), the finite-difference scheme (two Richardson levels, not numDeriv's) and  *
+ * the wording of the warning are Phonometrica's own; the df of conditional predictions apply the same method          *
+ * (Kuznetsova, Brockhoff & Christensen 2017) to the prediction-error variance.                                        *
+ *                                                                                                                     *
+ * Other packages. The rest of this file was written from the publications below. It reimplements the method of lme4   *
+ * (Douglas Bates, Martin Mächler, Ben Bolker, Steven Walker; GNU GPL version 2 or later): the Gaussian objective in   *
+ * the form of Bates et al. (2015), with Λ the absolute Cholesky factor and σ² not profiled; the singular-fit          *
+ * convention (the tolerance of isSingular and the phrase "boundary (singular) fit"); the two-stage strategy of glmer; *
+ * validated against lme4 1.1-38. The Laplace approximation, the inner Newton steps, the log-determinants and the      *
+ * finite-difference covariances are Phonometrica's own; non-Gaussian and Student t fits are validated against glmmTMB *
+ * 1.1.13 (Mollie Brooks et al.; AGPL-3) and its documented parameterisations; no code of glmmTMB or of TMB            *
+ * (Kristensen et al. 2016) is used. The approximate Bayesian inference reimplements the method of Rue, Martino &      *
+ * Chopin (2009) and Tierney & Kadane (1986), that of R-INLA (Håvard Rue, Finn Lindgren, Elias Teixeira Krainski;      *
+ * MIT), from the publications; it is validated against INLA 25.10.19 and brms 2.22.0 (Paul-Christian Bürkner; GPL-2), *
+ * whose code is not used. The prior on correlation matrices (variance_prior_log_density) is the LKJ density           *
+ * (Lewandowski, Kurowicka & Joe 2009) on the Cholesky factor, with the Jacobian of the stick-breaking transform, as   *
+ * the Stan Reference Manual documents them.                                                                           *
  *                                                                                                                     *
  * Mathematical references:                                                                                            *
  *   Breslow & Clayton (1993). Approximate inference in generalized linear mixed models.                               *
@@ -38,6 +65,22 @@
  *   Bates, Mächler, Bolker & Walker (2015). Fitting linear mixed-effects models using lme4.                           *
  *       JSS 67(1), 1–48.                                                                                              *
  *   Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.                   *
+ *   Henderson (1975). Best linear unbiased estimation and prediction under a selection model.                         *
+ *       Biometrics 31(2), 423–447.                                                                                    *
+ *   Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models.               *
+ *       JSS 82(13), 1–26.                                                                                             *
+ *   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated       *
+ *       nested Laplace approximations. JRSS-B 71(2), 319–392.                                                         *
+ *   Tierney & Kadane (1986). Accurate approximations for posterior moments and marginal densities.                    *
+ *       JASA 81(393), 82–86.                                                                                          *
+ *   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion     *
+ *       method. Journal of Multivariate Analysis 100(9), 1989–2001.                                                   *
+ *   Stan Development Team. Stan Reference Manual, section "Cholesky factors of correlation matrices".                 *
+ *       https://mc-stan.org/docs/reference-manual/                                                                    *
+ *   Kristensen, Nielsen, Berg, Skaug & Bell (2016). TMB: automatic differentiation and Laplace approximation.         *
+ *       JSS 70(5), 1–21.                                                                                              *
+ *   Brooks et al. (2017). glmmTMB balances speed and flexibility among packages for zero-inflated generalized linear  *
+ *       mixed modeling. The R Journal 9(2), 378–400.                                                                  *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -254,7 +297,8 @@ static intptr_t chol_offset(const GroupLayout &lay, intptr_t g)
 //                 ω_0, ω_1, ..., ω_{q(q-1)/2 - 1} ]      // stickbreaking
 //
 // where τ_t = log σ_t and ω parameterizes L_R via Stan's stickbreaking
-// transform: traverse the lower-triangle of L_R row by row in (i, j)
+// transform (as the Stan Reference Manual documents it, "Cholesky factors of
+// correlation matrices"): traverse the lower-triangle of L_R row by row in (i, j)
 // order, set z_{i,j} = tanh(ω_k), then
 //
 //     L_R[i, j] = z_{i,j} · sqrt(1 − Σ_{k<j} L_R[i, k]²)        (j < i)
@@ -707,7 +751,10 @@ static double penalized_deviance_for_ls(
 // (where L_R[0,0]=1) and at i=q-1 (where the exponent is zero); inner
 // rows (1 ≤ i ≤ q-2) contribute (q-i-1)·log L_R[i,i].
 //
-// This formula matches the prior brms/Stan apply when configured with
+// This is the LKJ density (Lewandowski, Kurowicka & Joe 2009) on the
+// Cholesky factor with the Jacobian of the stick-breaking transform, as the
+// Stan Reference Manual documents them ("Cholesky factors of correlation
+// matrices"); it matches the prior brms/Stan apply when configured with
 // independent SD priors and lkj_corr_cholesky(η). Verified against
 // finite-difference Jacobians for the stickbreaking transform up to q=5.
 static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_cov,
@@ -756,7 +803,7 @@ static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_c
 		if (qg < 2) continue;
 
 		// ── LKJ-Cholesky density on L_R ──────────────────────────────
-		// Stan's formula (1-indexed k=1..q): exponent = q − k + 2η − 2.
+		// Stan's formula (Stan Reference Manual; 1-indexed k=1..q): exponent = q − k + 2η − 2.
 		// In 0-indexed i = k−1, that's q − i − 1 + 2(η − 1).
 		// L_R[0,0] = 1 always so the i=0 contribution vanishes.
 		// For η = 1 and i = q-1 the exponent is also 0.
@@ -1649,8 +1696,9 @@ static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
 // =====================================================================
 //
 // The Gaussian joint mode and NLL (exact for this model) are computed in
-// the parameterisation of lme4: u = Λ v per level, Λ the lower Cholesky
-// factor of D_g. The system is
+// the form of Bates et al. (2015), with Λ the absolute factor and σ² not
+// profiled: u = Λ v per level, Λ the lower Cholesky factor of D_g (lme4's
+// Λ is relative to σ, D = σ²ΛΛ', and lme4 profiles σ out). The system is
 //
 //     [ X'X/σ²     X'ZΛ/σ²          ] [β]   [ X'y/σ²  ]
 //     [ Λ'Z'X/σ²   Λ'Z'ZΛ/σ² + I    ] [v] = [ Λ'Z'y/σ² ]
@@ -1675,9 +1723,11 @@ static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
 //
 //   1. the v block K = Λ'Z'ZΛ/σ² + I is formed block by block from Z'Z and
 //      factorised, K = P' L L' P (P a permutation);
-//   2. RZX = L⁻¹ P Λ'Z'X/σ² and r = L⁻¹ P Λ'Z'y/σ² (lme4's RZX);
+//   2. RZX = L⁻¹ P Λ'Z'X/σ² and r = L⁻¹ P Λ'Z'y/σ² (lme4's RZX, up to a
+//      factor 1/σ);
 //   3. β is eliminated through the Schur complement of K, the p × p matrix
-//      S = X'X/σ² − RZX'RZX = X'V⁻¹X (lme4's RX'RX), and β̃ = S⁻¹ (X'y/σ² −
+//      S = X'X/σ² − RZX'RZX = X'V⁻¹X (lme4's RX'RX, up to a factor 1/σ²),
+//      and β̃ = S⁻¹ (X'y/σ² −
 //      RZX'r); then v = P' L'⁻¹ (r − RZX β̃);
 //   4. log|K| and log|S| come from the two factors; Var(β̂ | θ) = S⁻¹ (the β
 //      block of the inverse of the whole system is the inverse of the Schur
@@ -4010,9 +4060,10 @@ struct LaplaceJointObjective
 // For small outer dimensions (typically 2–10 parameters in phonetics
 // models) full Newton (exact Hessian via finite differences of the
 // objective, Armijo backtracking) converges in 5–15 iterations to
-// machine precision.  This is what nlminb (the default optimizer in
-// glmmTMB/lme4) does — L-BFGS is designed for thousands of parameters
-// and is unreliable for these low-dimensional surfaces.
+// machine precision.  (nlminb, the default optimizer of glmmTMB, is not a
+// full Newton method: it is the PORT quasi-Newton routine with bounds.)
+// L-BFGS is designed for thousands of parameters and is unreliable for
+// these low-dimensional surfaces.
 //
 // The Objective type must provide: double eval(const Eigen::VectorXd &) const
 
@@ -5045,7 +5096,8 @@ struct FramedObjective
 // given by the entries of its lower Cholesky factor, each row divided by
 // a scale (the larger of the SD of that row where the stage starts and of
 // its start in the fit): c_ti = L̃_ti / scale_t. The diagonal is bounded
-// below and the other entries are free, as in lme4's parameterisation: a
+// below and the other entries are free, similar to lme4's parameterisation
+// (with Phonometrica's own scaling and bounds): a
 // variance of zero and a correlation of ±1 are then at a finite distance,
 // on a smooth surface, where in (τ, ω) they are at infinity behind a
 // gradient that vanishes exponentially. The other coordinates are those
@@ -5948,9 +6000,10 @@ static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
 // The centre weight of the moment-matching rule is 1 − d/δ² (see
 // ccd_base_weights), so a fixed δ = 3 would drive it to zero at d = 9 and
 // negative beyond. Growing δ as 1.1·√d — just outside the radius √d where a
-// d-dimensional standard normal concentrates, the same f₀ = 1.1 scaling
-// R-INLA uses for its CCD — keeps the centre weight at 1 − 1/1.21 ≈ 0.17
-// for every d ≥ 8. For d ≤ 7, 1.1·√d < 3 and δ stays at exactly 3, so the
+// d-dimensional standard normal concentrates, the f₀ = 1.1 scaling that Rue,
+// Martino & Chopin (2009) discuss for the CCD design — keeps the centre
+// weight at 1 − 1/1.21 ≈ 0.17 for every d ≥ 8. For d ≤ 7, 1.1·√d < 3 and δ
+// stays at exactly 3, so the
 // designs validated against brms (d ≤ 6) are unchanged.
 static double ccd_radius(intptr_t d)
 {
@@ -9857,8 +9910,11 @@ static void no_re_bayesian_laplace(
 //
 // (Audit A3a-F4.) The Wald statistic of a contrast lᵀβ of a Gaussian mixed
 // model is referred to a t distribution whose degrees of freedom are those
-// of Satterthwaite's approximation, as lmerTest computes them (Kuznetsova,
-// Brockhoff & Christensen 2017, J. Stat. Softw. 82(13), sec. 3):
+// of Satterthwaite's approximation, adapted from lmerTest's as_lmerModLT
+// (lmerTest 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune
+// Haubo Bojesen Christensen; GNU GPL version 2 or later; see the header;
+// method: Kuznetsova, Brockhoff & Christensen 2017, J. Stat. Softw. 82(13),
+// sec. 3):
 //
 //     df = 2 (lᵀ C l)² / (gᵀ A g),   g_k = lᵀ (∂C/∂ϑ_k) l,
 //
@@ -9896,12 +9952,13 @@ static void no_re_bayesian_laplace(
 // as lmerTest's is, and the estimates move by less than the fit's own
 // tolerance.
 //
-// A Hessian that is not positive definite. lmerTest inverts H through its
-// eigen-decomposition, keeping the eigenvalues above 1e-8 (a Moore–Penrose
-// inverse), and warns about the eigenvalues it drops (below −1e-8: "Model
-// failed to converge"; within ±1e-8: "may not have converged"). The same is
-// done here, in these (well-scaled) coordinates, and the warning is put in
-// the model's `warning`.
+// A Hessian that is not positive definite. lmerTest's implementation
+// (as_lmerModLT) inverts H through its eigen-decomposition, keeping the
+// eigenvalues above 1e-8 (a Moore–Penrose inverse), and warns about the
+// eigenvalues it drops (below −1e-8: "Model failed to converge"; within
+// ±1e-8: "may not have converged"). The same is done here, in these
+// (well-scaled) coordinates, and the warning is put in the model's
+// `warning`.
 //
 // Derivatives: central differences with Richardson extrapolation over two
 // step sizes (relative steps of 1e-2 and 5e-3 of each coordinate's scale) on
@@ -9999,6 +10056,9 @@ struct SatterthwaiteSetup
 	String warning;
 };
 
+// Adapted from as_lmerModLT, devfun_vp and get_covbeta of lmerTest 3.1-3
+// (Kuznetsova, Brockhoff & Christensen; GNU GPL version 2 or later; see the
+// header and the section comment above).
 static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd> &L_hat, double sigma2_hat,
                                               const Eigen::Map<Matrix<double>> &Xm,
                                               const Eigen::Map<ColVector<double>> &ym,
@@ -12307,9 +12367,10 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// An SD is taken as zero when the effect of its column, SD × RMS of
 	// the column (of the centred and scaled column the fit works on, see
 	// re_T), is below 1e-4 of the residual SD (Gaussian, Student t) or of 1
-	// on the link scale (other families): unlike lme4's test on the SD
-	// itself, this depends neither on the unit of a slope predictor nor on
-	// where its zero lies. A correlation matrix is singular when its
+	// on the link scale (other families): unlike lme4's isSingular, which
+	// tests the diagonal of the relative factor θ (SD/σ for a scalar term),
+	// this depends neither on the unit of a slope predictor nor on where its
+	// zero lies. A correlation matrix is singular when its
 	// smallest eigenvalue is below 1e-6 (|ρ| > 1 − 5e-7 for two effects).
 	// The optimiser moves boundary estimates onto the bounds of its box
 	// (checked_optimize, rule 4), far beyond both thresholds.
@@ -13540,7 +13601,9 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 		return sys.prediction_error(L, s2, Xr, Cz, freq_gauss ? nullptr : &V, pev);
 	};
 
-	// Satterthwaite's df (frequentist Gaussian models with the information).
+	// Satterthwaite's df (frequentist Gaussian models with the information):
+	// the method of Kuznetsova, Brockhoff & Christensen (2017) applied to the
+	// prediction-error variance, in the coordinates of satterthwaite_setup.
 	const bool satt = freq_gauss && model.has_satterthwaite();
 	std::unique_ptr<SattCoords> co;
 	Eigen::MatrixXd A;

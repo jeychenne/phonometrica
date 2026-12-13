@@ -2,13 +2,16 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
- * Portions of this file (the construction of the scaled residuals, the randomised PIT and the dispersion test) are    *
- * derived from the R package DHARMa, version 0.4.7, by Florian Hartig (author and maintainer) with contributions      *
- * by Lukas Lohse and Melina de Souza Leite: Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical          *
- * (Multi-Level / Mixed) Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa.        *
- * DHARMa is distributed under the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions   *
- * are included here under the same terms. The two Monte Carlo tests described below (uniformity, outliers) are not    *
- * DHARMa's.                                                                                                           *
+ * Portions of this file (the observed randomised PIT residual, after getQuantile with method = "PIT", and the         *
+ * dispersion test, after testDispersion and getP) are adapted from the R package DHARMa, version 0.4.7, by Florian    *
+ * Hartig (author and maintainer) with contributions by Lukas Lohse and Melina de Souza Leite (Copyright (C) Florian   *
+ * Hartig and contributors): Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed)    *
+ * Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under  *
+ * the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the   *
+ * same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's. *
+ * The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package       *
+ * stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo     *
+ * tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.                                  *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
@@ -23,18 +26,20 @@
  *                                                                                                                     *
  * Created: 31/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: simulation-based scaled (quantile) residuals and their tests, derived from DHARMa 0.4.7.                   *
+ * Purpose: simulation-based scaled (quantile) residuals and their tests; the residuals and the dispersion test after  *
+ * DHARMa 0.4.7, the uniformity and outlier tests Monte Carlo tests of Phonometrica's own.                             *
  *                                                                                                                     *
  * Residuals (as DHARMa 0.4.7, simulateResiduals with method = "PIT", refit = FALSE, unconditional simulation):        *
  *   - m response vectors (default 1000; seed 42 by default; both can be set, see ScaledResidualOptions) are simulated *
  *     from the fitted model at the estimates; for a Bayesian fit at the posterior mean, so that no posterior          *
  *     uncertainty enters the simulations.                                                                             *
- *   - Random effects are simulated UNCONDITIONALLY: for (... | g) terms and for random-effect smooths                 *
- *     s(g, bs = "re") alike, the coefficients of every level are drawn afresh for every simulation, from              *
- *     N(0, Sigma-hat) for (... | g) terms and from N(0, scale / lambda) for s(g, bs = "re") (the variance its         *
- *     smoothing parameter implies: scale = residual variance for Gaussian fits, 1 otherwise). This is DHARMa's        *
- *     simulateREs = "unconditional" (the default of DHARMa 0.4.x with lme4 and glmmTMB; DHARMa 0.5.0 and later        *
- *     simulate conditionally by default). The random-effects design must be stored with the model; when it is         *
+ *   - Random effects are simulated UNCONDITIONALLY: for (... | g) terms and for random-effect smooths s(g, bs = "re") *
+ *     alike, the coefficients of every level are drawn afresh for every simulation, from N(0, Sigma-hat) for          *
+ *     (... | g) terms and from N(0, scale / lambda) for s(g, bs = "re") (the variance its smoothing parameter         *
+ *     implies: scale = residual variance for Gaussian fits, 1 otherwise). For (... | g) terms this is what DHARMa     *
+ *     0.4.7 obtains from the simulate() defaults of lme4 and glmmTMB (DHARMa has no samplers of its own; DHARMa 0.5.0 *
+ *     and later simulate conditionally by default). Redrawing s(g, bs = "re") is Phonometrica's extension: for a gam  *
+ *     DHARMa conditions on the fitted smooths. The random-effects design must be stored with the model; when it is    *
  *     missing (a file saved by an earlier version) the residuals are refused and the user is asked to refit.          *
  *   - The residual of observation i is the proportion of its m simulations below y_i. When some simulations equal     *
  *     y_i, it is drawn uniformly between the proportion below and the proportion below or equal (randomised PIT).     *
@@ -183,7 +188,8 @@ struct ScaledResidualResult
 	// Fixed-effects prediction of each observation on the response scale: the inverse link of X beta + offset,
 	// without the random effects ((... | g) terms and s(g, bs = "re") smooths), which are redrawn in the
 	// simulations. For models without random effects, the fitted values. The x axis of the plot of the scaled
-	// residuals against the predictions is the rank of these values (as DHARMa's).
+	// residuals against the predictions is the rank of these values (as DHARMa's plot, but the average ranks are
+	// divided by n + 1 where DHARMa divides them by the largest rank).
 	Array<double> fixed_predictions;
 
 	// True when the model has random effects that were simulated unconditionally (fixed_predictions then leave

@@ -79,7 +79,7 @@ ref_model <- function(r_formula, formula, rho, method, ar = TRUE) {
               scale = round(sqrt(m$sig2), 6))
   if (method == "REML") fit$score <- round(as.numeric(m$gcv.ubre + bam_reml_shift(r_formula)), 5)
   else fit$aic <- round(AIC(m), 4)
-  # Normalized residuals (itsadug's resid_gam, mgcv's std.rsd): first five
+  # Normalized residuals (mgcv's std.rsd, computed by AR.resid): first five
   # and the lag-1 autocorrelation, which should be near 0.
   fit$std_rsd_head <- I(round(m$std.rsd[1:5], 6))
   fit$std_rsd_acf1 <- round(acf(m$std.rsd, plot = FALSE)$acf[2], 6)

@@ -2333,8 +2333,8 @@ void DataTable::initialize(Runtime &rt)
 		guarded(iso, [&] {
 			auto result = stats::compute_scaled_residuals(model, options);
 
-			rt.printf("\nSimulation-based scaled residuals (derived from DHARMa 0.4.7)\n");
-			rt.printf("=============================================================\n");
+			rt.printf("\nSimulation-based scaled residuals (residuals and dispersion test after DHARMa 0.4.7)\n");
+			rt.printf("====================================================================================\n");
 			const String warning = stats::posthoc_fit_warning(model);
 			if (!warning.empty()) rt.printf("%s\n\n", warning.data());
 			rt.printf("%d simulated data sets (seed %u); the p-values of the uniformity and outlier tests are\n"

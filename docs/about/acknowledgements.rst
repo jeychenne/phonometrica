@@ -5,9 +5,12 @@ Acknowledgements
 Libraries
 ---------
 
-Phonometrica uses (parts of) the following open source libraries, sometimes with modifications. Fast Track and mgcv
-are not included as code: Phonometrica reimplements some of their methods. See :ref:`ack-methods` below for the
-parts adapted from Praat, Fast Track and mgcv.
+Phonometrica uses (parts of) the following open source libraries, sometimes with modifications. Fast Track is not
+included as code: Phonometrica reimplements its method. mgcv, lmerTest, DHARMa, R and NumPy are not included as
+libraries either: some of their routines are translated or adapted in Phonometrica's own source files, which carry
+their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the parts
+adapted from Praat, Fast Track, mgcv, lmerTest, DHARMa, R and NumPy, and :ref:`ack-references` for the programs that
+Phonometrica follows as references without including any of their code.
 
 .. list-table::
    :widths: 18 34 16 32
@@ -25,6 +28,10 @@ parts adapted from Praat, Fast Track and mgcv.
      - Brad Bell and contributors
      - EPL-2.0 / GPL-2+
      - `coin-or.github.io/CppAD <https://coin-or.github.io/CppAD/>`_
+   * - DHARMa
+     - Florian Hartig, with contributions by Lukas Lohse and Melina de Souza Leite
+     - GPL-3+
+     - `CRAN.R-project.org/package=DHARMa <https://CRAN.R-project.org/package=DHARMa>`_
    * - Eigen
      - Benoît Jacob, Gaël Guennebaud and contributors
      - MPL-2.0
@@ -45,6 +52,10 @@ parts adapted from Praat, Fast Track and mgcv.
      - Yixuan Qiu, based on work by Naoaki Okazaki
      - MIT
      - `lbfgspp.statr.me <https://lbfgspp.statr.me/>`_
+   * - lmerTest
+     - Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen
+     - GPL-2+
+     - `CRAN.R-project.org/package=lmerTest <https://CRAN.R-project.org/package=lmerTest>`_
    * - Lucide icons
      - Lucide contributors
      - ISC
@@ -53,6 +64,10 @@ parts adapted from Praat, Fast Track and mgcv.
      - Simon N. Wood
      - GPL-2+
      - `CRAN.R-project.org/package=mgcv <https://CRAN.R-project.org/package=mgcv>`_
+   * - NumPy
+     - NumPy Developers (``numpy.random``: Kevin Sheppard)
+     - BSD-3-Clause
+     - `numpy.org <https://numpy.org>`_
    * - PCRE2
      - Philip Hazel
      - BSD
@@ -77,6 +92,10 @@ parts adapted from Praat, Fast Track and mgcv.
      - The Qt Company
      - LGPL-3 / GPL-2+
      - `qt.io <https://www.qt.io/>`_
+   * - R
+     - R Core Team (saddle-point code of nmath: Catherine Loader)
+     - GPL-2 / GPL-3 (nmath: GPL-2+)
+     - `r-project.org <https://www.r-project.org>`_
    * - r8brain-free-src
      - Aleksey Vaneev
      - MIT
@@ -110,6 +129,73 @@ parts adapted from Praat, Fast Track and mgcv.
      - Public domain
      - `github.com/kuba--/zip <https://github.com/kuba--/zip>`_
 
+.. _ack-references:
+
+Reference implementations
+-------------------------
+
+The following programs are **not included** in Phonometrica, in whole or in part. Phonometrica reimplements some of
+their methods from the publications (with the program's documentation or source consulted for conventions and
+default values), uses some of their documented default values or conventions, or compares its results with theirs in
+its validation suite. No code of theirs is used. The versions are those of the validation suite.
+
+.. list-table::
+   :widths: 16 30 14 40
+   :header-rows: 1
+
+   * - Program
+     - Authors
+     - License
+     - Role
+   * - `brms <https://CRAN.R-project.org/package=brms>`_ 2.22.0
+     - Paul-Christian Bürkner
+     - GPL-2
+     - Validated against (Bayesian models); documented default value: the Gamma(2, 0.1) prior on the degrees of
+       freedom of the Student *t* (Juárez & Steel 2010)
+   * - `emmeans <https://CRAN.R-project.org/package=emmeans>`_ 1.10.7
+     - Russell V. Lenth
+     - GPL-2 / GPL-3
+     - Method and conventions reimplemented (estimated marginal means, contrasts; Searle, Speed & Milliken 1980; Lenth
+       2016); validated against
+   * - `glmmTMB <https://CRAN.R-project.org/package=glmmTMB>`_ 1.1.13
+     - Mollie Brooks, Ben Bolker, Kasper Kristensen, Martin Maechler, Arni Magnusson, Hans Skaug, Anders Nielsen,
+       Casper Berg and Koen van Bentham
+     - AGPL-3
+     - Validated against (mixed models of the non-Gaussian families and of the Student *t*), with its documented
+       parameterisations of the families
+   * - `INLA <https://www.r-inla.org>`_ 25.10.19
+     - Håvard Rue, Finn Lindgren and Elias Teixeira Krainski
+     - MIT
+     - Method reimplemented from the publications (Rue, Martino & Chopin 2009; PC priors, Simpson et al. 2017);
+       validated against
+   * - `itsadug <https://CRAN.R-project.org/package=itsadug>`_ 2.4.1
+     - Jacolien van Rij, Martijn Wieling and R. Harald Baayen (contributor: Hedderik van Rijn)
+     - GPL-2+
+     - Terminology ("normalized residuals")
+   * - `lme4 <https://CRAN.R-project.org/package=lme4>`_ 1.1-38
+     - Douglas Bates, Martin Mächler, Ben Bolker and Steven Walker
+     - GPL-2+
+     - Method reimplemented (Gaussian mixed models, Bates et al. 2015); conventions (formula syntax of random
+       effects, singular fits, two-stage fit of non-Gaussian mixed models); validated against
+   * - `loo <https://CRAN.R-project.org/package=loo>`_ 2.8.0
+     - Aki Vehtari, Jonah Gabry, Måns Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew Gelman
+     - GPL-3+
+     - Method reimplemented from the publications (WAIC, PSIS-LOO; another estimator of the Pareto shape); validated
+       against
+   * - `MASS <https://CRAN.R-project.org/package=MASS>`_ 7.3-65
+     - Brian Ripley and Bill Venables
+     - GPL-2 / GPL-3
+     - Validated against (negative binomial regression)
+   * - `Stan Reference Manual <https://mc-stan.org/docs/reference-manual/>`_
+     - Stan Development Team
+     - CC BY (manual)
+     - Documented transform and density reimplemented (the stick-breaking transform of the Cholesky factor of a
+       correlation matrix, the LKJ density)
+   * - `TMB <https://CRAN.R-project.org/package=TMB>`_ 1.9.18
+     - Kasper Kristensen
+     - GPL-2
+     - Validated against, through glmmTMB
+
 Notes
 -----
 
@@ -128,20 +214,22 @@ procedure of Fast Track (Barreda 2021, *Linguistics Vanguard* 7(1), https://doi.
 
 Phonometrica's generalized additive models are a C++ reimplementation of parts of mgcv, by Simon N. Wood, distributed
 under the GNU General Public License version 2 or later. They were written from Wood's publications, mgcv's
-documentation and its source code, which several routines follow closely. The parts reimplemented are:
+documentation and its source code (version 1.9-3); some routines are translated or adapted from that source (see
+below). The parts reimplemented are:
 
-- the cubic regression spline basis of ``s(x, bs = "cr")`` (``smooth.construct.cr.smooth.spec``), with mgcv's knot
-  placement (``place.knots``) and linear extrapolation beyond the outer knots (as ``Predict.matrix.cr.smooth``), its
-  sum-to-zero identifiability constraint and the penalty scaling of ``smoothCon`` (``scale.penalty``), so that smoothing parameters are on mgcv's
-  scale (Wood 2017, §5.3);
+- the cubic regression spline basis of ``s(x, bs = "cr")`` (``smooth.construct.cr.smooth.spec``), with its default
+  knots at quantiles of the unique covariate values (the same knots as ``place.knots``) and linear extrapolation
+  beyond the outer knots (as mgcv's C routine ``crspl``), its sum-to-zero identifiability constraint and the penalty
+  scaling of ``smoothCon`` (``scale.penalty``), so that smoothing parameters are on mgcv's scale (Wood 2017, §5.3);
 - ``by`` variables as ``smoothCon`` builds them: one centred smooth per level of a factor; no smooth for the first
   level of an ordered factor, which Phonometrica's difference smooths reproduce; an uncentred smooth for a numeric
   variable (the varying-coefficient term);
 - tensor product smooths ``te()`` and tensor product interactions ``ti()`` (``smooth.construct.tensor.smooth.spec``,
   ``tensor.prod.model.matrix``; Wood 2006; Wood 2017, §5.6);
 - random-effect smooths ``s(g, bs = "re")`` and ``s(g, by = x, bs = "re")`` (``smooth.construct.re.smooth.spec``);
-- the penalized iteratively re-weighted least squares fit with step halving of ``gam.fit3``, and smoothing-parameter
-  selection by GCV or UBRE (``method = "GCV.Cp"``) and by REML, Laplace-approximate for non-Gaussian families
+- a penalized iteratively re-weighted least squares fit with step halving as in ``gam.fit3`` (with Phonometrica's own
+  weights, convergence rule and thresholds), and smoothing-parameter selection by GCV or UBRE (``method =
+  "GCV.Cp"``) and by REML, Laplace-approximate for non-Gaussian families
   (``method = "REML"``; Wood 2011), scored on the converged fit as mgcv's outer iteration;
 - for the negative binomial, beta and Student *t* GAMs, the joint estimation of the family's extra parameter with the
   smoothing parameters by Laplace REML, and the covariance matrix and effective degrees of freedom computed from the
@@ -155,11 +243,15 @@ documentation and its source code, which several routines follow closely. The pa
   of the REML score and of the AIC, and the normalized residuals of ``AR.resid``;
 - the evaluation of the smooths at new data of ``predict.gam`` (``Predict.matrix``), and mgcv's labels of the terms.
 
-No mgcv source code is copied: the routines named above were written with it as the reference, and three of them are
-adapted from it step by step — the test of a spline smooth (``testStat``), the test of a random-effect smooth
-(``reTest``) and the AR(1) transform (``bam.fit``, ``AR.resid``). mgcv's licence (GPL-2 or later) is compatible with
-Phonometrica's (GPL-3 or later). The results are validated against mgcv 1.9-3 in Phonometrica's test suite. If you
-report a GAM fitted with Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
+How the code relates to mgcv's source: the test of a spline smooth (``wood_test_stat``) is a line-by-line C++
+translation of mgcv's ``testStat``; the test of a random-effect smooth (``reTest``, ``recov``), the loop of smooth
+tests (``summary.gam``), the tensor-product constructor (``smooth.construct.tensor.smooth.spec``) and the AR(1)
+transform (``bam.fit``, ``AR.resid``) are adapted from mgcv's source; the penalty scaling (``scale.penalty``) and the
+test of a constant numeric by-variable are taken from ``smoothCon``; the other routines were written with the source
+as the reference. These parts are included under the terms of the GNU GPL version 3 or later, which mgcv's licence
+(GPL-2 or later) allows, and the source files concerned carry mgcv's copyright notice (Copyright (C) Simon N. Wood).
+The results are validated against mgcv 1.9-3 in Phonometrica's test suite. If you report a GAM fitted with
+Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
 
 - Wood, S.N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation of semiparametric
   generalized linear models. *Journal of the Royal Statistical Society, Series B*, 73(1), 3–36.
@@ -168,10 +260,124 @@ report a GAM fitted with Phonometrica, please cite Wood (2017) or Wood (2011) al
 The other works named above are listed in the references of :doc:`../analysis` (Wood 2006, Wood 2013a, 2013b, Wood,
 Pya & Säfken 2016).
 
-The Residual ACF diagnostic plot uses the definition and defaults of R's ``acf()`` (R Core Team, GPL-2+, see
-`r-project.org <https://www.r-project.org>`_). The "normalized residuals" of AR(1) GAMs follow the terminology of the
-itsadug package, by Jacolien van Rij, Martijn Wieling, R. Harald Baayen and Hedderik van Rijn (GPL-2+), see
-`CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_; no itsadug code is used.
+The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
+package, by Jacolien van Rij, Martijn Wieling and R. Harald Baayen, with Hedderik van Rijn as contributor (GPL-2+),
+see `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_. itsadug's ``resid_gam()``
+differs from them by a factor :math:`\sqrt{1 - \rho^2}` and drops the first observation of each series; no itsadug
+code is used. Wieling (2018) presents AR(1) GAMs for phonetic data.
+
+Satterthwaite's degrees of freedom for the tests of Gaussian mixed models are adapted from the R package lmerTest,
+version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen (GPL-2 or later): the
+degrees of freedom of a linear function of the coefficients follow the Satterthwaite branch of ``contest1D``, and the
+Hessian of the deviance in the variance parameters, its inversion through the eigen-decomposition and the warnings
+about eigenvalues that are not clearly positive follow ``as_lmerModLT``. The coordinates, the finite differences
+(Phonometrica's own two-step Richardson scheme, where lmerTest uses numDeriv) and the wording of the warnings are
+Phonometrica's own, and the same method gives the degrees of freedom of conditional predictions. The results are
+validated against lmerTest 3.1-3. If you report Satterthwaite tests computed by Phonometrica, please cite:
+
+- Kuznetsova, A., Brockhoff, P.B. & Christensen, R.H.B. (2017). lmerTest package: tests in linear mixed effects
+  models. *Journal of Statistical Software*, 82(13), 1–26.
+
+The simulation-based scaled residuals are adapted in part from the R package DHARMa, version 0.4.7, by Florian Hartig,
+with contributions by Lukas Lohse and Melina de Souza Leite (GPL-3 or later): the randomized PIT residual
+(``getQuantile``) and the dispersion test (``testDispersion``, ``getP``). DHARMa's definition of outliers and its plot
+of the residuals against the ranked predictions are followed as conventions. The rest is Phonometrica's own: DHARMa
+has no samplers of its own (it calls the ``simulate()`` method of each model), whereas Phonometrica simulates the
+responses and the random effects itself; its uniformity and outlier tests are Monte Carlo tests over the simulated
+data sets (Davison & Hinkley 1997), where DHARMa refers its statistics to the Kolmogorov–Smirnov and binomial
+distributions. If you report scaled residuals computed by Phonometrica, please cite:
+
+- Dunn, P.K. & Smyth, G.K. (1996). Randomized quantile residuals. *Journal of Computational and Graphical
+  Statistics*, 5(3), 236–244.
+- Hartig, F. (2024). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed) regression models. R package
+  version 0.4.7. https://CRAN.R-project.org/package=DHARMa
+
+Some routines are translated or adapted from R itself (R Core Team, see `r-project.org <https://www.r-project.org>`_):
+``stirlerr`` and ``bd0``, the terms of Catherine Loader's saddle-point expansions, are translated from R's
+mathematical library nmath (``stirlerr.c``, ``bd0.c``; Copyright (C) 2000 The R Core Team; GPL-2 or later), and the
+log-density of the negative binomial is adapted from R's ``dnbinom_mu`` and ``dbinom_raw``; the two-sided *p*-value of
+the binomial test of the outlier count, kept for comparison with DHARMa, is adapted from R's ``binom.test`` (GPL-2 or
+GPL-3). The GLM fit uses R's conventions (the starting values of ``binomial()`` and ``poisson()``, the convergence rule
+of ``glm.fit``, the perfect-fit rule of ``summary.lm``) on Phonometrica's own algorithms (McCullagh & Nelder 1989), and
+the Residual ACF diagnostic plot uses the definition and defaults of R's ``acf()``. The saddle-point method is that of
+Loader (2000); please cite it if you report how the negative binomial log-likelihood is computed:
+
+- Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report, Bell Laboratories.
+
+The Poisson sampler of the scaled residuals (the PTRS algorithm of Hörmann 1993, for means of 10 or more) and the
+log-gamma function of the samplers are adapted from NumPy's ``random_poisson_ptrs`` and ``random_loggam``, which are
+distributed under the 3-Clause BSD License. NumPy's notices, which its licence requires to be kept, are reproduced in
+``phon/analysis/BSD-NumPy.txt`` and here:
+
+.. code-block:: text
+
+    NumPy: Copyright (c) 2005-2025, NumPy Developers. All rights reserved.
+    numpy.random: Copyright (c) 2019 Kevin Sheppard. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice,
+       this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its contributors
+       may be used to endorse or promote products derived from this software
+       without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+    THE POSSIBILITY OF SUCH DAMAGE.
+
+The code translated or adapted from mgcv, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa (GPL-3
+or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
+BSD License allows its inclusion provided that its notice is kept.
+
+Gaussian mixed models reimplement the method of lme4 (Douglas Bates, Martin Mächler, Ben Bolker and Steven Walker;
+GPL-2 or later): the likelihood is evaluated in the form of Bates, Mächler, Bolker & Walker (2015), with the absolute
+Cholesky factor of each covariance matrix and the residual variance not profiled out. Phonometrica also follows lme4's
+formula syntax for random effects, its convention for boundary (singular) fits and the two-stage strategy of
+``glmer`` for the other families, and is validated against lme4 1.1-38; the code is Phonometrica's own. Estimated
+marginal means and their contrasts reimplement the method and conventions of emmeans (Russell V. Lenth; GPL-2 or
+GPL-3), validated against emmeans 1.10.7. The pseudo-R² of mixed models implements the formulas of Nakagawa &
+Schielzeth (2013), with random slopes as in Johnson (2014) and the observation-level variances of Nakagawa, Johnson &
+Schielzeth (2017). If you report these results, please cite Bates et al. (2015) for mixed models, Searle, Speed &
+Milliken (1980) or Lenth (2016) for marginal means, and Nakagawa & Schielzeth (2013) for the pseudo-R².
+
+Bayesian estimation reimplements, from the publications, the integrated nested Laplace approximation of Rue, Martino &
+Chopin (2009), with the simplified Laplace correction of Tierney & Kadane (1986): this is the method of R-INLA (Håvard
+Rue, Finn Lindgren and Elias Teixeira Krainski; MIT), against which it is validated, but no R-INLA code is used. The
+default priors on standard deviations are penalized complexity priors (Simpson et al. 2017); the prior on correlation
+matrices is the LKJ distribution (Lewandowski, Kurowicka & Joe 2009), computed on the Cholesky factor with the
+stick-breaking transform as the Stan Reference Manual documents them (Stan Development Team); the Gamma(2, 0.1) prior
+on the degrees of freedom of the Student *t* is the documented default of brms (Juárez & Steel 2010). Phonometrica's
+other default priors are its own, not those of brms. If you report a Bayesian model fitted with Phonometrica, please
+cite Rue, Martino & Chopin (2009) and, for the default priors, Simpson et al. (2017).
+
+WAIC and PSIS-LOO follow Gelman, Hwang & Vehtari (2014) and Vehtari, Gelman & Gabry (2017), the methods of the loo
+package (Aki Vehtari, Jonah Gabry and others; GPL-3 or later), against which they are validated. The shape of the
+generalized Pareto distribution is estimated by the method of Hosking & Wallis (1987), where loo uses another
+estimator, so that the Pareto *k* values may differ from loo's; no loo code is used. If you report WAIC or LOO,
+please cite Vehtari, Gelman & Gabry (2017).
+
+glmmTMB (Brooks et al. 2017), TMB (Kristensen et al. 2016) and brms (Bürkner 2017) served only as references for
+results: Phonometrica's mixed models of the non-Gaussian families and of the Student *t*, and its Bayesian models, are
+validated against them, and Phonometrica uses their documented parameterisations and, for brms, one documented default
+value; no code of glmmTMB, TMB or brms is used. The negative binomial is also validated against MASS (Venables &
+Ripley 2002).
+
+The works named in this section are listed in the references of :doc:`../analysis`.
 
 Development
 ~~~~~~~~~~~
@@ -183,8 +389,8 @@ Portions of the statistical estimation logic — including negative binomial reg
 generalized additive models, DHARMa-style residual diagnostics, estimated marginal means, approximate Bayesian
 inference (INLA-style), WAIC, and PSIS-LOO — were developed with the assistance of Claude Opus 4.6 and later versions
 (Anthropic), based on published statistical literature and reference R implementations. All AI-assisted logic was
-manually audited, refactored, and validated against reference R packages (glmmTMB, mgcv, emmeans, MuMIn, DHARMa, loo,
-brms) to ensure mathematical accuracy and implementation integrity.
+manually audited, refactored, and validated against reference R packages (lme4, lmerTest, glmmTMB, mgcv, emmeans,
+DHARMa, loo, MASS, INLA, brms) to ensure mathematical accuracy and implementation integrity.
 
 We are grateful to JetBrains for providing us with a non-commercial license of their
 `C++ editor <https://www.jetbrains.com/clion/>`_.

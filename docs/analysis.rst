@@ -565,8 +565,9 @@ are independent. The log-likelihood, and the REML score, include the log-determi
 transform, :math:`(n - \text{number of series}) \cdot (-\tfrac12 \log(1 - \rho^2))`.
 Fitted values, predictions, EMMs and effects plots are on the original scale. The model keeps
 both the raw residuals and the **normalized residuals** (the residuals passed through the same
-transform: ``mgcv``'s ``std.rsd``, ``itsadug``'s ``resid_gam()``), which should show no
-autocorrelation if ρ is right.
+transform: ``mgcv``'s ``std.rsd``, as ``AR.resid()`` computes them; ``itsadug``'s ``resid_gam()``
+differs by a factor :math:`\sqrt{1 - \rho^2}` and drops the first observation of each series),
+which should show no autocorrelation if ρ is right.
 
 **Setting it up.** When the formula has a smooth term, the family is Gaussian and the
 estimation frequentist, an **AR(1) residuals** header appears under the formula bar, like the
@@ -823,7 +824,8 @@ right of the tab's bar:
     (Wood 2013a for splines, Wood 2013b for ``bs=re`` terms).
   - **Random effects** (mixed models): variance and standard deviation for each random term,
     plus the covariance structure (correlations between random slopes).
-  - **Pseudo R²** (mixed models): Nakagawa & Schielzeth (2013) marginal and conditional R².
+  - **Pseudo R²** (mixed models): Nakagawa & Schielzeth (2013) marginal and conditional R², with random slopes
+    as in Johnson (2014) and the distribution-specific variances of Nakagawa, Johnson & Schielzeth (2017).
     The marginal R² measures the proportion of variance explained by fixed effects alone;
     the conditional R² measures the proportion explained by both fixed and random effects.
     Computed for all families (Gaussian, Binomial, Poisson, Negative binomial, Student *t*)
@@ -1031,7 +1033,8 @@ statistic is compared with depends on the model:
 - **Linear models** (Gaussian, no random effects): a :math:`t` distribution with :math:`n - p` degrees of freedom,
   as R's ``lm``. Gaussian GAMs: :math:`n -` EDF degrees of freedom, as mgcv.
 - **Gaussian mixed models**: a :math:`t` distribution with **Satterthwaite's degrees of freedom**, one per
-  coefficient, computed as lmerTest does (Kuznetsova, Brockhoff & Christensen 2017). For a linear function
+  coefficient, computed as lmerTest does (Kuznetsova, Brockhoff & Christensen 2017; the code is adapted from
+  lmerTest's, see :doc:`about/acknowledgements`). For a linear function
   :math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (a coefficient, a marginal mean, a contrast, a trend),
 
   .. math::
@@ -1437,7 +1440,7 @@ whose effect is 0, not the average over items drawn at random (whose variance wo
 
 *The interval.* The uncertainty of a speaker's curve is that of its error as an estimate of the speaker's mean,
 :math:`x'(\hat\beta - \beta) + z'(\hat u - u)`, whose variance is :math:`[x\ z]\, C^{-1} [x\ z]'`, with
-:math:`C` the matrix of Henderson's mixed-model equations of the whole fit (fixed effects and every random effect)
+:math:`C` the matrix of Henderson's mixed-model equations (Henderson, 1975) of the whole fit (fixed effects and every random effect)
 at the estimated variance parameters. It combines the uncertainty of the fixed effects with that of the speaker's
 own random effect: a speaker with many observations has a narrow interval (the speaker's data determine the
 speaker's mean), a speaker with few has a wide one (the between-speaker variance then dominates). For a model with
@@ -1584,9 +1587,11 @@ from the fitted model. Under a correctly specified model, each scaled residual i
 approximately uniformly distributed between 0 and 1 regardless of the family, which makes
 them easy to interpret visually and with formal tests.
 
-Phonometrica computes scaled residuals with code derived from the R package DHARMa, version
-0.4.7 (Hartig, 2024), distributed under the GNU General Public License version 3 or later,
-like Phonometrica. The steps are as follows:
+Phonometrica computes scaled residuals with code partly adapted from the R package DHARMa,
+version 0.4.7 (Hartig, 2024), distributed under the GNU General Public License version 3 or
+later, like Phonometrica: the residuals and the dispersion test follow DHARMa, while the
+samplers and the Monte Carlo tests of uniformity and outliers are Phonometrica's own (see
+:doc:`about/acknowledgements`). The steps are as follows:
 
 1. 1000 response vectors are simulated from the fitted model, at its estimates (for a
    Bayesian model, at the posterior mean). For mixed-effects models, the simulation is
@@ -1672,7 +1677,8 @@ plot and the cards.
   indicate influential observations or model misfit) or *Fewer than expected* (the model
   predicts a wider spread than the data show).
 
-The *p*-values of the uniformity and outlier tests are *Monte Carlo* *p*-values: each simulated
+The *p*-values of the uniformity and outlier tests are *Monte Carlo* *p*-values (Davison &
+Hinkley 1997, ch. 4): each simulated
 response vector is scored exactly as the observed one (its residuals are its ranks among the
 other simulated vectors and the observed one, and its distance and outlier count are computed
 from them), and the *p*-value is the proportion of the 1000 simulated vectors whose statistic
@@ -2555,8 +2561,11 @@ Priors
 ~~~~~~
 
 Bayesian estimation requires prior distributions for the model parameters. Phonometrica uses
-**data-dependent weakly informative defaults** following the approach of
-`brms <https://CRAN.R-project.org/package=brms>`_ (Bürkner, 2017). These defaults are scaled
+**data-dependent weakly informative defaults** of its own: normal priors whose scale is 2.5 times
+the standard deviation of the response on the link scale (in the spirit of Gelman, Jakulin,
+Pittau & Su, 2008), never below 2.5, the default scale of
+`brms <https://CRAN.R-project.org/package=brms>`_ (Bürkner, 2017), and penalized complexity
+priors on standard deviations. They are not brms's defaults. These defaults are scaled
 to the response variable so that they are genuinely weakly informative regardless of the
 measurement scale (Hz, bark, semitones, milliseconds, etc.):
 
@@ -2571,7 +2580,8 @@ measurement scale (Hz, bark, semitones, milliseconds, etc.):
 - **Residual SD** (Gaussian family): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
   and beta :math:`\varphi`.
-- **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu` (mean 20),
+- **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu` (mean 20; the
+  default of brms, from Juárez & Steel, 2010),
   restricted to the interval [2, 1000], within which the posterior of :math:`\nu` is computed (the
   mean of the prior restricted to the interval is 20.3).
 
@@ -3026,7 +3036,9 @@ frequentist test statistics:
   at each observation, averaged over the posterior.
   :math:`\mathrm{WAIC} = -2 \cdot \mathrm{LPPD} + 2 \cdot p_{\text{WAIC}}`.
 - **LOO-IC** (leave-one-out information criterion): an alternative to WAIC based on Pareto
-  Smoothed Importance Sampling (PSIS-LOO; Vehtari, Gelman & Gabry, 2017). Like WAIC, lower
+  Smoothed Importance Sampling (PSIS-LOO; Vehtari, Gelman & Gabry, 2017; Phonometrica estimates
+  the shape of the generalized Pareto distribution by the method of Hosking & Wallis, 1987,
+  where the R package loo uses another estimator). Like WAIC, lower
   LOO-IC indicates better predictive performance. LOO-IC is reported with its standard error
   (SE) and the effective number of parameters (:math:`p_{\text{LOO}}`). LOO-IC is generally
   preferred over WAIC because it provides per-observation Pareto :math:`k` diagnostics (see
@@ -3358,6 +3370,8 @@ References
 - Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A. & Liu, J. (2013). A nondegenerate
   penalized likelihood estimator for variance parameters in multilevel models.
   *Psychometrika*, 78(4), 685–709.
+- Davison, A.C. & Hinkley, D.V. (1997). *Bootstrap Methods and their Application*. Cambridge
+  University Press.
 - Dunn, P.K. & Smyth, G.K. (1996). Randomized quantile residuals. *Journal of
   Computational and Graphical Statistics*, 5(3), 236–244.
 - Ferrari, S.L.P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and
@@ -3366,23 +3380,44 @@ References
   *Bayesian Analysis*, 1(3), 515–534.
 - Gelman, A., Hwang, J. & Vehtari, A. (2014). Understanding predictive information criteria
   for Bayesian models. *Statistics and Computing*, 24(6), 997–1016.
+- Gelman, A., Jakulin, A., Pittau, M.G. & Su, Y.-S. (2008). A weakly informative default prior
+  distribution for logistic and other regression models. *The Annals of Applied Statistics*,
+  2(4), 1360–1383.
 - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model
   fitness via realized discrepancies. *Statistica Sinica*, 6(4), 733–760.
 - Hartig, F. (2024). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed)
   regression models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa
+- Henderson, C.R. (1975). Best linear unbiased estimation and prediction under a selection
+  model. *Biometrics*, 31(2), 423–447.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure.
   *Scandinavian Journal of Statistics*, 6(2), 65–70.
+- Hörmann, W. (1993). The transformed rejection method for generating Poisson random
+  variables. *Insurance: Mathematics and Economics*, 12(1), 39–45.
+- Hosking, J.R.M. & Wallis, J.R. (1987). Parameter and quantile estimation for the generalized
+  Pareto distribution. *Technometrics*, 29(3), 339–349.
+- Johnson, P.C.D. (2014). Extension of Nakagawa & Schielzeth's R²GLMM to random slopes models.
+  *Methods in Ecology and Evolution*, 5(9), 944–946.
+- Juárez, M.A. & Steel, M.F.J. (2010). Model-based clustering of non-Gaussian panel data based
+  on skew-*t* distributions. *Journal of Business & Economic Statistics*, 28(1), 52–66.
 - Kristensen, K., Nielsen, A., Berg, C.W., Skaug, H. & Bell, B.M. (2016). TMB: Automatic
   differentiation and Laplace approximation. *Journal of Statistical Software*, 70(5), 1–21.
+- Kuznetsova, A., Brockhoff, P.B. & Christensen, R.H.B. (2017). lmerTest package: tests in
+  linear mixed effects models. *Journal of Statistical Software*, 82(13), 1–26.
 - Lange, K.L., Little, R.J.A. & Taylor, J.M.G. (1989). Robust statistical modeling using
   the *t* distribution. *Journal of the American Statistical Association*, 84(408), 881–896.
 - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
   Bell Laboratories.
 - Lenth, R.V. (2016). Least-squares means: the R package lsmeans.
   *Journal of Statistical Software*, 69(1), 1–33.
+- Lewandowski, D., Kurowicka, D. & Joe, H. (2009). Generating random correlation matrices based
+  on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- McCullagh, P. & Nelder, J.A. (1989). *Generalized Linear Models* (2nd ed.). Chapman and Hall.
 - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining
   R² from generalized linear mixed-effects models. *Methods in Ecology and Evolution*,
   4(2), 133–142.
+- Nakagawa, S., Johnson, P.C.D. & Schielzeth, H. (2017). The coefficient of determination R² and
+  intra-class correlation coefficient from generalized linear mixed-effects models revisited
+  and expanded. *Journal of the Royal Society Interface*, 14(134), 20170213.
 - Rue, H., Martino, S. & Chopin, N. (2009). Approximate Bayesian inference for latent
   Gaussian models by using integrated nested Laplace approximations. *Journal of the Royal
   Statistical Society: Series B*, 71(2), 319–392.
@@ -3400,10 +3435,13 @@ References
   practical introduction. arXiv:1703.05339.
 - Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling strategies for dynamic
   speech analysis. *Journal of Phonetics*, 84, 101017.
+- Stan Development Team. *Stan Reference Manual*, section "Cholesky factors of correlation
+  matrices". https://mc-stan.org/docs/reference-manual/
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using
   leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
+- Venables, W.N. & Ripley, B.D. (2002). *Modern Applied Statistics with S* (4th ed.). Springer.
 - Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely
   applicable information criterion in singular learning theory. *Journal of Machine Learning
   Research*, 11, 3571–3594.

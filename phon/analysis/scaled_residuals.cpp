@@ -2,13 +2,16 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
- * Portions of this file (the construction of the scaled residuals, the randomised PIT and the dispersion test) are    *
- * derived from the R package DHARMa, version 0.4.7, by Florian Hartig (author and maintainer) with contributions      *
- * by Lukas Lohse and Melina de Souza Leite: Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical          *
- * (Multi-Level / Mixed) Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa.        *
- * DHARMa is distributed under the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions   *
- * are included here under the same terms. The two Monte Carlo tests described below (uniformity, outliers) are not    *
- * DHARMa's.                                                                                                           *
+ * Portions of this file (the observed randomised PIT residual, after getQuantile with method = "PIT", and the         *
+ * dispersion test, after testDispersion and getP) are adapted from the R package DHARMa, version 0.4.7, by Florian    *
+ * Hartig (author and maintainer) with contributions by Lukas Lohse and Melina de Souza Leite (Copyright (C) Florian   *
+ * Hartig and contributors): Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed)    *
+ * Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under  *
+ * the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the   *
+ * same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's. *
+ * The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package       *
+ * stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo     *
+ * tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.                                  *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
@@ -100,7 +103,9 @@ static std::pair<double, double> ks_test_uniform(const double *data, intptr_t n)
 // Dispersion test (DHARMa simulation-based)
 // =====================================================================
 //
-// Derived from DHARMa::testDispersion(type = "DHARMa", refit = FALSE):
+// Adapted from DHARMa::testDispersion(type = "DHARMa", refit = FALSE) and
+// getP, DHARMa 0.4.7 (Florian Hartig; GNU GPL version 3 or later; see the
+// header):
 //   expectedVar <- sd(simulatedResponse)^2
 //   spread <- function(x) var(x - fittedPredictedResponse) / expectedVar
 //   observed  = spread(observedResponse)
@@ -111,8 +116,9 @@ static std::pair<double, double> ks_test_uniform(const double *data, intptr_t n)
 // the response scale. The normaliser expectedVar is common to the observed
 // and the simulated spreads, so it changes neither their order nor the
 // reported ratio: the comparisons below are made on the unnormalised
-// variances (DHARMa returns 1 and 1 when expectedVar is 0, i.e. when every
-// simulated response is the same; so does this function).
+// variances. When expectedVar is 0, i.e. when every simulated response is
+// the same, DHARMa returns p = 1 and a ratio of NaN; this function returns 1
+// for both.
 //
 // The p-value is computed on the empirical distribution of T_k using
 // DHARMa's getP() convention for "two.sided":
@@ -156,7 +162,11 @@ static std::pair<double, double> dharma_dispersion_test(double T_obs_unnorm, con
 
 // R's binom.test(k, n, p0, alternative = "two.sided"): the sum of the
 // probabilities of all counts no more probable than k (relative tolerance
-// 1e-7), p0 = 2/(m + 1).
+// 1e-7), p0 = 2/(m + 1). Adapted from binom.test of R 4.5.0 (package stats;
+// R Core Team; GNU GPL version 2 or 3): its steps for the two-sided p-value
+// (the tolerance 1 + 1e-7, the case k equal to the mean, the near and far
+// tails); the null probability and the number of trials are DHARMa's
+// (testOutliers, type = "binomial").
 static double outlier_test_binomial(int k, intptr_t n, int nsim)
 {
 	if (n <= 0 || nsim <= 0) return 1.0;
@@ -683,9 +693,10 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 
 	// ── Reference of the dispersion test, fixed-effects predictions ──
 	//
-	// DHARMa's spread statistic, var(y - fitted) / expectedVar, uses the MARGINAL fit as the reference
-	// (predict(re.form = ~0) in DHARMa's getFitted.default), NOT the conditional fit Xβ̂ + Zb̂. Using the conditional
-	// fit introduces a degrees-of-freedom bias: var(y_obs - (Xβ̂+Zb̂)) is systematically smaller than σ² because the
+	// DHARMa's spread statistic, var(y - fitted) / expectedVar, uses the MARGINAL fit as the reference for lme4 and
+	// glmmTMB fits (predict(re.form = ~0) in DHARMa's getFitted.default), NOT the conditional fit Xβ̂ + Zb̂. Using
+	// the conditional fit introduces a degrees-of-freedom bias: var(y_obs - (Xβ̂+Zb̂)) is systematically smaller than
+	// σ² because the
 	// conditional modes absorb part of the residual noise (the familiar (n - edf)/(n - 1) shrinkage of the sample
 	// residual variance). The marginal reference avoids this because it does not subtract any quantity that was
 	// fitted to y by the random effects:
@@ -694,12 +705,13 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 	//   var(sim_k  - Xβ̂)    ≈ var(Zu) + σ²       (unconditional simulation)
 	//
 	// The same holds for random-effect smooths, which are simulated unconditionally too: their reference leaves them
-	// out. For non-identity links, linkinv(Xβ̂) is not the marginal mean (Jensen's inequality); DHARMa uses the same
+	// out. This is Phonometrica's choice, not DHARMa's: for a gam, DHARMa's getFitted.gam keeps the smooths. For
+	// non-identity links, linkinv(Xβ̂) is not the marginal mean (Jensen's inequality); DHARMa uses the same
 	// approximation.
 	//
 	// The same values (response scale) are the fixed-effects predictions, whose ranks are the x axis of the plot
-	// against the predictions (as DHARMa's, predict(type = "response", re.form = ~0)). For models without random
-	// effects that axis keeps the fitted values.
+	// against the predictions (as DHARMa's for lme4 and glmmTMB fits, predict(type = "response", re.form = ~0)). For
+	// models without random effects that axis keeps the fitted values.
 	in->reference.resize((size_t) n);
 	if (in->unconditional)
 	{
@@ -981,7 +993,8 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 				if (in.opt.keep_simulations)
 					std::copy(c, c + NSIM, result.simulations.begin() + (ptrdiff_t)((size_t) i * NSIM));
 
-				// Observed residual: the rank of y_i among its m simulations (DHARMa getQuantile, method = "PIT"):
+				// Observed residual: the rank of y_i among its m simulations (adapted from DHARMa 0.4.7's getQuantile,
+				// method = "PIT"; see the header):
 				// lower = below / m, lowerOrEqual = (below + equal) / m; with ties, a uniform draw between the two.
 				RandomStream ties(stream_key(in.ties_seed, STREAM_TIES, (uint64_t) i));
 				const double y_obs = in.y[(size_t) i];

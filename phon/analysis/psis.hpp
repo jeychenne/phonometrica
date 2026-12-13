@@ -25,6 +25,12 @@
  *     the generalized Pareto distribution. Technometrics 29(3), 339-349.                                              *
  *     (L-moment GPD estimator)                                                                                        *
  *                                                                                                                     *
+ * Credits: PSIS-LOO reimplements the method of the R package loo (Aki Vehtari, Jonah Gabry, Måns Magnusson, Yuling    *
+ * Yao, Paul-Christian Bürkner, Topi Paananen, Andrew Gelman; GNU GPL version 3 or later) from the publications above, *
+ * with a different estimator of the generalized Pareto shape: the probability-weighted-moment (L-moment) estimator of *
+ * Hosking & Wallis (1987), where loo uses an empirical-Bayes estimator with a weak prior. The tail length min(S/5, 3  *
+ * sqrt(S)) is that of Vehtari, Gelman & Gabry (2017). Validated against loo 2.8.0; no code of loo is used.            *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *

@@ -17,6 +17,9 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: the layout of the tables is Phonometrica's own; the display of infinite degrees of freedom as "Inf"        *
+ * follows the R package emmeans (Russell V. Lenth; GNU GPL version 2 or 3).                                           *
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <cmath>

@@ -31,13 +31,24 @@
  *   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.                            *
  *       Statistical Science, 11(2), 89–121.                                                                          *
  *                                                                                                                     *
- * mgcv: the bases of this file reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version  *
- * 2 or later; https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source *
- * code as the reference: the cubic regression spline basis (smooth.construct.cr.smooth.spec, place.knots), the sum-   *
- * to-zero constraint and the penalty scaling of smoothCon (scale.penalty), the uncentred basis of a numeric by-       *
- * variable (smoothCon), tensor products te() and ti() (smooth.construct.tensor.smooth.spec, tensor.prod.model.matrix; *
- * Wood 2006), random-effect smooths (smooth.construct.re.smooth.spec) and the evaluation at new data                  *
- * (Predict.matrix). See docs/about/acknowledgements.rst.                                                              *
+ * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
+ * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
+ * https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the *
+ * reference. Two parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,      *
+ * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
+ * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
+ * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the penalty scaling   *
+ * (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement   *
+ * the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; Wood 2017)  *
+ * with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and linear       *
+ * extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon), the       *
+ * uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec) and   *
+ * the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See     *
+ * docs/about/acknowledgements.rst.                                                                                    *
+ *                                                                                                                     *
+ * References (in addition to those above):                                                                            *
+ *   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.      *
+ *     Biometrics 62(4), 1025-1036.                                                                                    *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -94,7 +105,9 @@ struct SmoothBasis
 	// The fitter multiplies S[m] by this factor so that λ is on mgcv's scale
 	// and log10(λ) can be compared with log10(m$sp) directly. By-factor
 	// smooths share the factors of the full-data basis, as in mgcv. 1 for
-	// "re" bases, which mgcv does not rescale.
+	// "re" bases: mgcv computes the factor for them too, on the basis before
+	// the by-variable is applied, where it equals 1 (indicator columns,
+	// identity penalty).
 	std::vector<double> S_scale;
 
 	// Internal: k × k matrix F mapping knot values to second derivatives at knots.

@@ -4766,8 +4766,10 @@ void AnalysisView::plotResidualsVsFitted(const stats::Model &m)
 // definition and defaults of R's stats::acf() (R Core Team, GPL-2 or later;
 // the formula is reimplemented, no R code is used): lags 0 … 10 log10(n),
 // and the ±1.96/√n white-noise bounds of plot.acf(). For a
-// model with AR(1) residuals, the normalized residuals (mgcv's std.rsd,
-// itsadug's resid_gam) are used: if ρ is right they show no autocorrelation.
+// model with AR(1) residuals, the normalized residuals (mgcv's std.rsd, as
+// AR.resid computes them; itsadug's resid_gam differs by a factor √(1 − ρ²)
+// and drops the first observation of each series) are used: if ρ is right
+// they show no autocorrelation.
 // Without AR(1), a large lag-1 value suggests refitting with AR(1)
 // residuals, with that value as a first guess for ρ.
 void AnalysisView::plotResidualACF(const stats::Model &m)
@@ -5021,7 +5023,8 @@ const stats::ScaledResidualResult *AnalysisView::currentScaledResiduals() const
 // bin (R's default, type 7) are joined at the mean x of the bin. Under a correct model the three lines lie near
 // 0.25, 0.5 and 0.75 (drawn dashed); a curved or tilted median shows a wrong mean structure, which the tests do not
 // detect. k = round(sqrt(n) / 2) between 3 and 20 (bins of about 2 sqrt(n) residuals: 10 at n = 30, 20 at
-// n = 100, 80 or more from n = 1,600 on, where k reaches 20); no lines below n = 30.
+// n = 100, 80 or more from n = 1,600 on, where k reaches 20); no lines below n = 30. DHARMa draws quantile
+// regressions (qgam) here and tests them; these binned quantiles are Phonometrica's simpler substitute, with no test.
 static std::vector<PlotWidget::GuideLine> scaledResidualQuantileLines(const std::vector<double> &x,
                                                                       const std::vector<double> &y)
 {
@@ -5078,12 +5081,16 @@ void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 	intptr_t n = m.nobs;
 
 	// Rank-transform the predictions to [0, 1], as DHARMa's x-axis ("Model
-	// predictions, rank transformed"). This spreads observations evenly
-	// across the x-axis, making patterns visible even when predictions
-	// cluster. The predictions are the fixed-effects predictions
-	// (sr->fixed_predictions): for a mixed model, or a model with
+	// predictions, rank transformed"; the convention of DHARMa 0.4.7's
+	// plotResiduals(rank = TRUE), by Florian Hartig, GPL >= 3; the average
+	// ranks are divided here by n + 1, by DHARMa by the largest rank). This
+	// spreads observations evenly across the x-axis, making patterns visible
+	// even when predictions cluster. The predictions are the fixed-effects
+	// predictions (sr->fixed_predictions): for a mixed model, or a model with
 	// s(g, bs = "re") terms, they leave out the random effects, which the
-	// simulations redraw, as DHARMa's predict(re.form = ~0). Against the
+	// simulations redraw, as DHARMa's predict(re.form = ~0) for lme4 and
+	// glmmTMB fits (for s(g, bs = "re") this is Phonometrica's choice:
+	// DHARMa's getFitted.gam keeps the smooths of a gam). Against the
 	// fitted values, which contain the estimated random effects, the
 	// residuals of a correct mixed model would rise with x (audit A8-F2).
 	// For other models they are the fitted values.
@@ -8725,7 +8732,8 @@ static std::optional<NakagawaR2> compute_nakagawa_r2(const stats::Model &m)
 	}
 	else if (m.is_beta())
 	{
-		// Beta with logit link: trigamma-based formula (Nakagawa et al. 2017).
+		// Beta with logit link: the variance of logit(Y) for a beta variable
+		// (Ferrari & Cribari-Neto 2004).
 		// σ²_d = trigamma(μ̄φ) + trigamma((1-μ̄)φ)
 		double mu_bar = 1.0 / (1.0 + std::exp(-mean_eta));
 		mu_bar = std::clamp(mu_bar, 1e-6, 1.0 - 1e-6);

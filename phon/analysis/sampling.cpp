@@ -17,6 +17,12 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's    *
+ * random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:       *
+ * Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's          *
+ * copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are    *
+ * written from the publications cited.                                                                                *
+ *                                                                                                                     *
  * References:                                                                                                         *
  *   - Marsaglia, G. & Bray, T. A. (1964). A convenient method for generating normal variables. SIAM Review 6(3),      *
  *     260-264.                                                                                                        *
@@ -154,7 +160,8 @@ double RandomStream::poisson(double mu)
 		return k;
 	}
 
-	// PTRS: transformed rejection with a squeeze (Hoermann 1993, algorithm PTRS, as in NumPy).
+	// PTRS: transformed rejection with a squeeze (Hoermann 1993, algorithm PTRS), adapted from NumPy's
+	// random_poisson_ptrs (3-Clause BSD License; see the header and BSD-NumPy.txt).
 	if (mu > 1e17) mu = 1e17;
 	const double slam = std::sqrt(mu);
 	const double loglam = std::log(mu);
