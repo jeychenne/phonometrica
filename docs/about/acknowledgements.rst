@@ -237,8 +237,15 @@ below). The parts reimplemented are:
 - for the negative binomial, beta and Student *t* GAMs, the joint estimation of the family's extra parameter with the
   smoothing parameters by Laplace REML, and the covariance matrix and effective degrees of freedom computed from the
   expected weights at convergence, as mgcv's extended families ``nb()``, ``betar()`` and ``scat()`` do (Wood, Pya &
-  Säfken 2016); the search itself is Phonometrica's own (a grid and coordinate search refined by Nelder–Mead, where
-  mgcv uses Newton's method), validated against mgcv;
+  Säfken 2016); the search itself is Phonometrica's own (see the next item), validated against mgcv;
+- the selection of the smoothing parameters by Newton's method on the derivatives of the criterion with respect to
+  the log smoothing parameters, as mgcv's outer iteration does: for the Gaussian family the exact gradient and
+  Hessian of the REML and GCV criteria from one QR factorisation, with the stable derivatives of
+  :math:`\log|S_\lambda|_+` (Wood 2004; Wood 2011, §3 and Appendix B), and for the other families the exact gradient
+  of the Laplace REML and UBRE criteria with an approximate Hessian. Phonometrica's Newton iteration (the step
+  control, the bounds, the treatment of directions where the criterion is flat) and its fallback, the earlier grid
+  and coordinate search refined by Nelder–Mead, are its own; no code of mgcv's ``gam.outer``, ``newton`` or
+  ``gam.fit3`` was translated;
 - the significance tests of smooth terms of ``summary.gam``: the test of a spline smooth of ``testStat`` (Wood 2013a)
   and the test of a random-effect smooth of ``reTest`` with ``recov`` (Wood 2013b), and the reference distribution of
   ``psum.chisq``, which Phonometrica evaluates by Imhof's method where mgcv uses Davies' algorithm;
@@ -261,8 +268,8 @@ Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
   generalized linear models. *Journal of the Royal Statistical Society, Series B*, 73(1), 3–36.
 - Wood, S.N. (2017). *Generalized Additive Models: An Introduction with R* (2nd ed.). Chapman and Hall/CRC.
 
-The other works named above are listed in the references of :doc:`../analysis` (Wood 2006, Wood 2013a, 2013b, Wood,
-Pya & Säfken 2016).
+The other works named above are listed in the references of :doc:`../analysis` (Wood 2004, Wood 2006, Wood 2013a,
+2013b, Wood, Pya & Säfken 2016).
 
 The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
 package, by Jacolien van Rij, Martijn Wieling and R. Harald Baayen, with Hedderik van Rijn as contributor (GPL-2+),

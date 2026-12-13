@@ -513,10 +513,15 @@ search, its variance is estimated as zero, and the fit carries the note of rando
 (see below). Saved analyses keep everything that prediction needs.
 
 Random smooths are available for every family, with GCV/UBRE or REML, with AR(1) residuals, and in
-Bayesian GAMs. They add many coefficients (*k* per speaker), and large models take time to fit: on one
-processor, a Gaussian model with 12,600 observations and 440 coefficients takes about 15 seconds, with 860
-coefficients about 3 minutes, and with 31,000 observations, 1,240 coefficients and 16 smoothing parameters
-about 25 minutes; non-Gaussian families are slower. ``mgcv``'s ``bam()`` is much faster on such models.
+Bayesian GAMs. They add many coefficients (*k* per speaker) and three smoothing parameters per term. The
+smoothing parameters are selected by Newton's method on the derivatives of the criterion, as in ``mgcv``,
+so that the models of the tutorials remain practical: on one processor, a Gaussian model with 12,600
+observations and 440 coefficients takes about 2 seconds (``mgcv``'s ``gam()``: 95 seconds), with 860
+coefficients and 8 smoothing parameters about 6 seconds (``gam()``: 8 minutes), and with 31,000
+observations, 1,240 coefficients and 16 smoothing parameters, the size of Wieling's (2018) final model,
+about 35 seconds and 0.8 GB of memory (``gam()``: more than half an hour; ``bam()``: 1 minute); a binomial
+model with 6,000 observations and 220 coefficients takes about 6 seconds (``gam()``: 10 seconds). Bayesian
+GAMs take longer.
 
 .. _tensor-smooths:
 
@@ -735,9 +740,11 @@ differences remain:
 
 - When the selection criterion is nearly flat — most often for one level of a by-factor
   smooth — the two programs can settle on different smoothing parameters, and so report a
-  different EDF and test for that smooth. Phonometrica searches a grid of values before
-  refining, whereas ``mgcv`` follows a Newton search from its starting point; in the cases
-  examined during validation, Phonometrica's choice had the lower criterion value.
+  different EDF and test for that smooth. Both programs use a Newton search, but Phonometrica
+  starts it from the best common smoothing parameter on a grid, and moves a smoothing
+  parameter along which the criterion still decreases, however slowly, to the bound of the
+  search; in the cases examined during validation, Phonometrica's choice had the lower
+  criterion value.
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
 
 Difference smooths (``g + s(x) + s(x, by=g)``) correspond to ``mgcv``'s ``by`` smooths of an
@@ -3549,6 +3556,8 @@ References
 - Wieling, M. (2018). Analyzing dynamic phonetic data using generalized additive mixed modeling:
   a tutorial focusing on articulatory differences between L1 and L2 speakers of English.
   *Journal of Phonetics*, 70, 86–116.
+- Wood, S.N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized
+  additive models. *Journal of the American Statistical Association*, 99(467), 673–686.
 - Wood, S.N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive
   mixed models. *Biometrics*, 62(4), 1025–1036.
 - Wood, S.N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation

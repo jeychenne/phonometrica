@@ -35,6 +35,7 @@
 #ifndef PHONOMETRICA_REGRESSION_HPP
 #define PHONOMETRICA_REGRESSION_HPP
 
+#include <string>
 #include <vector>
 #include <functional>
 #include <phon/analysis/model.hpp>
@@ -224,6 +225,27 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     bool reml = false,
                     const PriorSpec *priors = nullptr,
                     const Array<String> *coef_names = nullptr);
+
+
+//! Diagnostics of the smoothing-parameter search (tests only). With the environment variable
+//! PHON_DIAG_SMOOTH_DERIVS=1, penalized_lm and penalized_glm compare the analytic derivatives of their criterion with
+//! respect to log10(λ) (and the extra parameters) with central differences of the criterion, at the start and at the
+//! end of the search, and record the largest discrepancies here (also printed on stderr). See regression.cpp,
+//! "Derivative-based smoothing-parameter search", and tools/test_smoothing_search.cpp.
+struct SmoothingDerivativeCheck
+{
+	std::string criterion;     // "REML", "GCV", "Laplace REML", "UBRE"
+	int dimension = 0;         // number of coordinates
+	double value = 0;          // criterion at the point checked
+	double gradient_error = 0; // max |analytic − finite difference|
+	double gradient_scale = 0; // max |gradient|
+	double hessian_error = 0;  // max |analytic (or approximate) − difference of the analytic gradient|
+	double hessian_scale = 0;  // max |Hessian|
+	bool hessian_exact = true; // false: the search uses an approximation of the Hessian (non-Gaussian families)
+};
+
+const std::vector<SmoothingDerivativeCheck> &smoothing_derivative_checks();
+void clear_smoothing_derivative_checks();
 
 } // namespace phonometrica::stats
 

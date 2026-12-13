@@ -47,11 +47,11 @@ write.table(nd, file.path("..", "..", "data", "gam_newdata.csv"), sep = "\t",
 # Phonometrica's log10(λ), one per smoothing parameter (per level for
 # the by-factor smooth), in model.smooth_log_lambda order.
 LOG10_SP <- list(
-  M4  = c(3.0955792401236, 12, 3.62122772542403),
-  M6  = 0.53515625,
-  M7  = c(0.535078886268821, 12),
-  M8  = c(3.72289220830426, 0.267342512123287),
-  M12 = 0.9921875
+  M4  = c(3.09557425122515, 12, 3.62122847203868),
+  M6  = 0.535085568121183,
+  M7  = c(0.535078922064038, 12),
+  M8  = c(3.72260636668463, 0.267334330308165),
+  M12 = 0.992224763530066
 )
 
 ref_predict <- function(tag, r_formula, formula, family = gaussian()) {

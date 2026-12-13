@@ -37,8 +37,12 @@
  * and scat from Wood's publications (Wood 2004, 2011; Wood, Pya & Säfken 2016), with mgcv's source consulted for      *
  * conventions (sigma^2 under REML, the score reported, the expected-weight covariance and EDF of the extended         *
  * families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and thresholds; the   *
- * smoothing-parameter searches are Phonometrica's own; psum_chisq evaluates the probability of psum.chisq by Imhof's  *
- * method (Imhof 1961). Results are validated against mgcv 1.9-3. See the comments at each routine and                 *
+ * smoothing-parameter searches are Phonometrica's own: a Newton iteration on the derivatives of the criteria with     *
+ * respect to the log smoothing parameters, which follow Wood (2004, 2011) (newton_box_search, gaussian_derivs,        *
+ * log_pdet_derivs and the Newton searches of penalized_lm and penalized_glm_core; no code of mgcv's gam.outer, newton *
+ * or gam.fit3 was translated), with the earlier derivative-free search as its fallback; psum_chisq evaluates the      *
+ * probability of psum.chisq by Imhof's method (Imhof 1961). Results are validated against mgcv 1.9-3. See the         *
+ * comments at each routine and                                                                                        *
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
  * R and MASS. The GLM fit (glm) uses the conventions of R's stats package (R Core Team; GPL-2 | GPL-3): the starting  *
@@ -51,6 +55,7 @@
  *   - Imhof, J. P. (1961). Computing the distribution of quadratic forms in normal variables. Biometrika 48(3/4),     *
  *     419-426.                                                                                                        *
  *   - McCullagh, P. & Nelder, J. A. (1989). Generalized Linear Models (2nd ed.). Chapman and Hall.                    *
+ *   - Nocedal, J. & Wright, S. J. (2006). Numerical Optimization (2nd ed.). Springer.                                 *
  *   - Venables, W. N. & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.                   *
  *   - Wood, S. N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized additive       *
  *     models. Journal of the American Statistical Association 99(467), 673-686.                                       *
@@ -85,6 +90,7 @@
 #include <phon/analysis/psis.hpp>
 #include <phon/utils/matrix.hpp>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -1443,18 +1449,51 @@ static PenaltySet make_penalty_set(const std::vector<SmoothColumnRange> &smooth_
 
 // QR of √W X (sw = √w, or empty for unit weights): R (min(n, p) × p, upper
 // triangular), and for a response z, f = (Q' sw ∘ z)_{1..min(n,p)} and r0.
-static void weighted_qr(const Eigen::MatrixXd &X, const Eigen::VectorXd &sw, const Eigen::VectorXd *z,
+static void weighted_qr(const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::VectorXd &sw, const Eigen::VectorXd *z,
                         Eigen::MatrixXd &R, Eigen::VectorXd *f = nullptr, double *r0 = nullptr)
 {
 	using namespace Eigen;
 	const intptr_t n = X.rows(), p = X.cols(), m0 = std::min(n, p);
-	HouseholderQR<MatrixXd> qr(sw.size() > 0 ? MatrixXd(sw.asDiagonal() * X) : X);
+	HouseholderQR<MatrixXd> qr(sw.size() > 0 ? MatrixXd(sw.asDiagonal() * X) : MatrixXd(X));
 	R = qr.matrixQR().topRows(m0).triangularView<Upper>();
 	if (z && f)
 	{
 		VectorXd qtz = qr.householderQ().adjoint() * (sw.size() > 0 ? VectorXd(sw.cwiseProduct(*z)) : *z);
 		*f = qtz.head(m0);
 		if (r0) *r0 = qtz.tail(n - m0).squaredNorm();
+	}
+}
+
+// The same for unit weights and a tall X (n > p), by blocks of rows: the R
+// of [R_prev; X_block] for successive blocks of 4p rows (at least 1024) is
+// the R of X (up to signs of its rows, which change neither R'R, f'f nor
+// any quantity derived from them), and f and r0 are carried along. Only a
+// block is copied at a time, not the whole n × p matrix, at the price of
+// about 15 % more operations. For large designs (penalized_lm).
+static void blocked_qr(const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::VectorXd &z, Eigen::MatrixXd &R,
+                       Eigen::VectorXd &f, double &r0)
+{
+	using namespace Eigen;
+	const intptr_t n = X.rows(), p = X.cols();
+	const intptr_t block = std::max<intptr_t>(4 * p, 1024);
+	R.resize(0, p);
+	f.resize(0);
+	r0 = 0;
+	for (intptr_t i0 = 0; i0 < n; i0 += block)
+	{
+		const intptr_t c = std::min(block, n - i0), m = R.rows();
+		MatrixXd M(m + c, p);
+		VectorXd rhs(m + c);
+		M.topRows(m) = R;
+		M.bottomRows(c) = X.middleRows(i0, c);
+		rhs.head(m) = f;
+		rhs.tail(c) = z.segment(i0, c);
+		HouseholderQR<MatrixXd> qr(M);
+		const intptr_t k = std::min(m + c, p);
+		VectorXd t = qr.householderQ().adjoint() * rhs;
+		R = qr.matrixQR().topRows(k).triangularView<Upper>();
+		f = t.head(k);
+		r0 += t.tail(m + c - k).squaredNorm();
 	}
 }
 
@@ -3339,6 +3378,538 @@ static void check_penalized_fit(double edf_total, intptr_t p, const Array<Model:
 	}
 }
 
+// ── Derivative-based smoothing-parameter search ─────────────────────
+//
+// The smoothing parameters of a GAM were selected by a derivative-free
+// search: a common λ on a grid, cycles of one-dimensional grid searches,
+// then a Nelder–Mead polish (`old search` below). It needs thousands of
+// evaluations of the criterion when there are many smoothing parameters
+// (random smooths s(x, g, bs=fs) have three each), each a QR factorisation
+// of [R; √λ_1 E_1; ...] (or a whole P-IRLS fit outside the Gaussian family).
+// The search now uses the derivatives of the criterion with respect to the
+// log smoothing parameters, which follow from the same factorisation
+// (Wood 2011, JRSS-B 73(1), §3 and Appendix B; Wood 2004, JASA 99(467) for
+// GCV), in a Newton iteration with bounds (newton_box_search). The old
+// search is kept: it is the fallback when the Newton iteration fails, and
+// the diagnostic environment variable PHON_DIAG_SMOOTH_SEARCH selects it:
+//
+//   PHON_DIAG_SMOOTH_SEARCH=old      the derivative-free search only (as
+//                                    before this change)
+//   PHON_DIAG_SMOOTH_SEARCH=compare  both searches; their criterion values,
+//                                    smoothing parameters, evaluation counts
+//                                    and times are printed on stderr, and
+//                                    the lower criterion is kept
+//   PHON_DIAG_SMOOTH_DERIVS=1        the analytic derivatives are compared
+//                                    with central differences of the
+//                                    criterion at the start of the search and
+//                                    at its end (stderr, and
+//                                    smoothing_derivative_checks())
+//
+// Bayesian GAMs keep the old search for their starting point (the REML
+// estimate), so that they are not affected.
+
+enum class SmoothSearch { newton, old, compare };
+
+static SmoothSearch read_diag_smooth_search()
+{
+	const char *env = std::getenv("PHON_DIAG_SMOOTH_SEARCH");
+	if (!env || !*env) return SmoothSearch::newton;
+	std::string s(env);
+	if (s == "old") return SmoothSearch::old;
+	if (s == "compare") return SmoothSearch::compare;
+	if (s != "new")
+		std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH] unknown value '%s' (old, new or compare); using new.\n", env);
+	return SmoothSearch::newton;
+}
+
+static bool read_diag_smooth_derivs()
+{
+	const char *env = std::getenv("PHON_DIAG_SMOOTH_DERIVS");
+	return env && *env && std::string(env) != "0";
+}
+
+static std::vector<SmoothingDerivativeCheck> &derivative_check_log()
+{
+	static std::vector<SmoothingDerivativeCheck> log;
+	return log;
+}
+
+const std::vector<SmoothingDerivativeCheck> &smoothing_derivative_checks() { return derivative_check_log(); }
+
+void clear_smoothing_derivative_checks() { derivative_check_log().clear(); }
+
+static double seconds_since(std::chrono::steady_clock::time_point t0)
+{
+	return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// A criterion value with its gradient and Hessian (or an approximation of
+// the Hessian) with respect to log10(λ) (and the extra parameters).
+struct CriterionPoint
+{
+	bool ok = false;
+	double v = std::numeric_limits<double>::infinity();
+	Eigen::VectorXd g;
+	Eigen::MatrixXd H;
+};
+
+struct NewtonOutcome
+{
+	bool converged = false;
+	int iterations = 0;
+};
+
+// Newton minimisation of a criterion over the box lo ≤ x ≤ hi, from x (with
+// value v = fgh(x).v); x and v receive the best point. fgh gives the value,
+// gradient and Hessian, fval the value alone (for step halving).
+//
+// At each iteration a coordinate on a bound whose gradient points outwards
+// is held there; on the others, the Newton step uses the eigendecomposition
+// of the Hessian with each eigenvalue replaced by its absolute value, and by
+// at least 1e-8 times the largest (a standard way of making a Newton step a
+// descent direction where the criterion is not convex or is flat; Nocedal &
+// Wright 2006, §3.4). A step is at most `max_step` in any
+// coordinate (three decades of λ), is projected on the box, and is halved
+// until the criterion decreases. Converged when the decrease that the
+// quadratic model predicts, ½ g'H̃⁻¹g, is below `ftol`, or when neither the
+// Newton step (halved down to 1e-12) nor a step of ±0.1 or ±0.01 in any free
+// coordinate lowers the criterion (a minimum to the precision of its
+// evaluation, where the gradient is rounding noise). Not converged after
+// max_iter iterations or if the criterion cannot be evaluated.
+static NewtonOutcome newton_box_search(const std::function<CriterionPoint(const Eigen::VectorXd &)> &fgh,
+                                       const std::function<double(const Eigen::VectorXd &)> &fval,
+                                       Eigen::VectorXd &x, double &v, const Eigen::VectorXd &lo,
+                                       const Eigen::VectorXd &hi, const std::function<double(double)> &ftol_of,
+                                       int max_iter, const std::function<void()> &tick, double max_step = 3.0)
+{
+	using namespace Eigen;
+	NewtonOutcome out;
+	const intptr_t d = x.size();
+	const double bound_eps = 1e-9;
+	const char *trace_env = std::getenv("PHON_DIAG_SMOOTH_STATS");
+	const bool trace = trace_env && std::string(trace_env) == "2";
+	CriterionPoint cp = fgh(x);
+	if (!cp.ok || !std::isfinite(cp.v)) return out;
+	v = cp.v;
+	for (int it = 0; it < max_iter; it++)
+	{
+		out.iterations = it + 1;
+		if (tick) tick();
+		std::vector<intptr_t> fr;
+		for (intptr_t i = 0; i < d; i++)
+		{
+			const bool held_lo = x[i] <= lo[i] + bound_eps && cp.g[i] > 0;
+			const bool held_hi = x[i] >= hi[i] - bound_eps && cp.g[i] < 0;
+			if (!held_lo && !held_hi) fr.push_back(i);
+		}
+		if (fr.empty())
+		{
+			out.converged = true;
+			return out;
+		}
+		const intptr_t nf = (intptr_t) fr.size();
+		VectorXd gf(nf);
+		MatrixXd Hf(nf, nf);
+		for (intptr_t a = 0; a < nf; a++)
+		{
+			gf[a] = cp.g[fr[(size_t) a]];
+			for (intptr_t b = 0; b < nf; b++) Hf(a, b) = cp.H(fr[(size_t) a], fr[(size_t) b]);
+		}
+		if (!gf.allFinite() || !Hf.allFinite()) return out;
+		SelfAdjointEigenSolver<MatrixXd> es(0.5 * (Hf + Hf.transpose()));
+		VectorXd ev = es.eigenvalues().cwiseAbs();
+		const double emax = ev.size() > 0 ? ev.maxCoeff() : 0.0;
+		const double floor = std::max(1e-8 * emax, 1e-30);
+		for (intptr_t a = 0; a < nf; a++) ev[a] = std::max(ev[a], floor);
+		VectorXd ug = es.eigenvectors().transpose() * gf;
+		VectorXd df = -(es.eigenvectors() * ug.cwiseQuotient(ev));
+		const double decrement = 0.5 * ug.cwiseAbs2().cwiseQuotient(ev).sum();
+		const double ftol = ftol_of(v);
+		if (trace)
+		{
+			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] Newton %d: V = %.15g, predicted decrease %.3g, %ld free, x =", it, v,
+			             decrement, (long) nf);
+			for (intptr_t i = 0; i < d; i++) std::fprintf(stderr, " %.5f", x[i]);
+			std::fprintf(stderr, ", g =");
+			for (intptr_t i = 0; i < d; i++) std::fprintf(stderr, " %.3g", cp.g[i]);
+			std::fprintf(stderr, "\n");
+		}
+		if (decrement < ftol)
+		{
+			out.converged = true;
+			return out;
+		}
+		const double big = df.cwiseAbs().maxCoeff();
+		if (big > max_step) df *= max_step / big;
+
+		VectorXd dir = VectorXd::Zero(d);
+		for (intptr_t a = 0; a < nf; a++) dir[fr[(size_t) a]] = df[a];
+		bool moved = false;
+		double t = 1.0;
+		for (int half = 0; half < 40; half++, t *= 0.5)
+		{
+			VectorXd xn = (x + t * dir).cwiseMax(lo).cwiseMin(hi);
+			if ((xn - x).cwiseAbs().maxCoeff() < 1e-12) break;
+			if (half == 0)
+			{
+				CriterionPoint cn = fgh(xn);
+				if (cn.ok && cn.v < v)
+				{
+					x = xn;
+					v = cn.v;
+					cp = std::move(cn);
+					moved = true;
+					break;
+				}
+			}
+			else
+			{
+				const double vn = fval(xn);
+				if (vn < v)
+				{
+					CriterionPoint cn = fgh(xn);
+					if (!cn.ok) break;
+					x = xn;
+					v = cn.v;
+					cp = std::move(cn);
+					moved = true;
+					break;
+				}
+			}
+		}
+		if (!moved && decrement >= 1e3 * ftol)
+		{
+			// No Newton step lowers the criterion although the quadratic
+			// model predicts a decrease: where the criterion is flat to the
+			// precision of its evaluation (a P-IRLS fit is converged to about
+			// 1e-7 relative for the Poisson and binomial families), its
+			// gradient is rounding noise. Try each free coordinate a little
+			// on either side; if none of these lowers the criterion either,
+			// this is a minimum to that precision.
+			for (double delta : {0.1, -0.1, 0.01, -0.01})
+			{
+				for (intptr_t a = 0; a < nf && !moved; a++)
+				{
+					VectorXd xn = x;
+					xn[fr[(size_t) a]] = std::clamp(xn[fr[(size_t) a]] + delta, lo[fr[(size_t) a]], hi[fr[(size_t) a]]);
+					if (xn == x) continue;
+					const double vn = fval(xn);
+					if (vn < v)
+					{
+						CriterionPoint cn = fgh(xn);
+						if (!cn.ok) continue;
+						x = xn;
+						v = cn.v;
+						cp = std::move(cn);
+						moved = true;
+					}
+				}
+				if (moved) break;
+			}
+			if (moved) continue;
+			out.converged = true;
+			return out;
+		}
+		if (!moved)
+		{
+			// No step lowers the criterion: a minimum to rounding (the
+			// quadratic model agrees).
+			out.converged = true;
+			return out;
+		}
+	}
+	return out;
+}
+
+// Square roots F_m (F_m'F_m = Sr_m, on the block's range space) of the
+// penalties of each block with several non-diagonal penalties (tensor
+// product smooths), for the derivatives of log|S_λ|₊.
+static std::vector<Eigen::MatrixXd> range_space_roots(const PenaltySet &pen)
+{
+	using namespace Eigen;
+	std::vector<MatrixXd> F((size_t) pen.size());
+	for (auto &b : pen.blocks)
+	{
+		if (b.count < 2 || b.diagonal || b.rank == 0) continue;
+		for (intptr_t m = b.first; m < b.first + b.count; m++)
+		{
+			const MatrixXd &Sr = pen.penalties[(size_t) m].Sr;
+			SelfAdjointEigenSolver<MatrixXd> es(0.5 * (Sr + Sr.transpose()));
+			auto ev = es.eigenvalues();
+			const double tol = (ev.size() > 0) ? std::max(ev.maxCoeff(), 0.0) * 1e-12 : 0.0;
+			std::vector<intptr_t> pos;
+			for (intptr_t i = 0; i < ev.size(); i++) if (ev[i] > tol) pos.push_back(i);
+			F[(size_t) m].resize((intptr_t) pos.size(), Sr.cols());
+			for (size_t j = 0; j < pos.size(); j++)
+				F[(size_t) m].row((intptr_t) j) = std::sqrt(ev[pos[j]]) * es.eigenvectors().col(pos[j]).transpose();
+		}
+	}
+	return F;
+}
+
+// First and second derivatives of log|S_λ|₊ with respect to ρ_m = ln λ_m.
+// One penalty: rank(S) and 0. Diagonal penalties (random smooths): from the
+// diagonal s_i = Σ_m λ_m d_mi, ∂/∂ρ_m = Σ_i λ_m d_mi / s_i. Several
+// penalties: ∂/∂ρ_m = λ_m tr(S_b⁻¹S_m) and
+// ∂²/∂ρ_m∂ρ_k = δ_mk λ_m tr(S_b⁻¹S_m) − λ_mλ_k tr(S_b⁻¹S_m S_b⁻¹S_k), on the
+// range space, with S_b = R_b'R_b from the QR factorisation of the stacked
+// roots [√λ_1 F_1; √λ_2 F_2; ...]: as for X'X + S_λ, the sum is not formed,
+// so that λ_m of very different magnitudes keep their precision (the
+// problem stable_log_det solves for the value; Wood 2011, Appendix B).
+static void log_pdet_derivs(const PenaltySet &pen, const std::vector<Eigen::MatrixXd> &F,
+                            const std::vector<double> &lam, Eigen::VectorXd &d1, Eigen::MatrixXd &d2)
+{
+	using namespace Eigen;
+	const intptr_t K = pen.size();
+	d1 = VectorXd::Zero(K);
+	d2 = MatrixXd::Zero(K, K);
+	for (auto &b : pen.blocks)
+	{
+		if (b.rank == 0) continue;
+		if (b.count == 1)
+		{
+			d1[b.first] = (double) b.rank;
+			continue;
+		}
+		if (b.diagonal)
+		{
+			const intptr_t q = pen.penalties[(size_t) b.first].col_count;
+			VectorXd a(b.count);
+			for (intptr_t i = 0; i < q; i++)
+			{
+				double s = 0, ref = 0;
+				for (intptr_t m = 0; m < b.count; m++)
+				{
+					const double dm = pen.penalties[(size_t) (b.first + m)].d[i];
+					s += lam[(size_t) (b.first + m)] * dm;
+					ref += dm;
+				}
+				if (!(ref > 0) || !(s > 0)) continue;
+				for (intptr_t m = 0; m < b.count; m++)
+					a[m] = lam[(size_t) (b.first + m)] * pen.penalties[(size_t) (b.first + m)].d[i] / s;
+				for (intptr_t m = 0; m < b.count; m++)
+				{
+					d1[b.first + m] += a[m];
+					d2(b.first + m, b.first + m) += a[m];
+					for (intptr_t k = 0; k < b.count; k++) d2(b.first + m, b.first + k) -= a[m] * a[k];
+				}
+			}
+			continue;
+		}
+		intptr_t rows = 0, q = 0;
+		for (intptr_t m = b.first; m < b.first + b.count; m++)
+		{
+			rows += F[(size_t) m].rows();
+			q = F[(size_t) m].cols();
+		}
+		if (rows < q || q == 0) continue;
+		MatrixXd G(rows, q);
+		intptr_t r = 0;
+		for (intptr_t m = b.first; m < b.first + b.count; m++)
+		{
+			G.middleRows(r, F[(size_t) m].rows()) = std::sqrt(lam[(size_t) m]) * F[(size_t) m];
+			r += F[(size_t) m].rows();
+		}
+		HouseholderQR<MatrixXd> qr(G);
+		MatrixXd Rb = qr.matrixQR().topRows(q).triangularView<Upper>();
+		MatrixXd Rb_inv = Rb.triangularView<Upper>().solve(MatrixXd::Identity(q, q));
+		std::vector<MatrixXd> B((size_t) b.count);
+		for (intptr_t m = 0; m < b.count; m++)
+		{
+			B[(size_t) m] = F[(size_t) (b.first + m)] * Rb_inv;
+			d1[b.first + m] = lam[(size_t) (b.first + m)] * B[(size_t) m].squaredNorm();
+		}
+		for (intptr_t m = 0; m < b.count; m++)
+		{
+			d2(b.first + m, b.first + m) += d1[b.first + m];
+			for (intptr_t k = 0; k < b.count; k++)
+				d2(b.first + m, b.first + k) -= lam[(size_t) (b.first + m)] * lam[(size_t) (b.first + k)] *
+				                                 (B[(size_t) m] * B[(size_t) k].transpose()).squaredNorm();
+		}
+	}
+}
+
+// The pieces of the Gaussian criteria and their derivatives with respect to
+// ρ_m = ln λ_m, at log10(λ) values ll, for the penalized least-squares
+// problem min ‖Q'z − Rβ‖² + r0 + β'S_λβ with R̃'R̃ = R'R + S_λ = H from
+// stacked_qr (Wood 2011, §3.1 and Appendix B, for the REML terms; Wood
+// 2004, §3, for GCV):
+//
+//   D = ‖z − Xβ̂‖² + β̂'S_λβ̂ (penalized residual sum of squares):
+//     D_m = λ_m β̂'S_mβ̂ (β̂ minimises D),
+//     D_mk = δ_mk D_m − 2 u_m'H⁻¹u_k,  u_m = λ_m S_m β̂ (∂β̂/∂ρ_m = −H⁻¹u_m);
+//   log|H|:
+//     ∂_m = λ_m tr(H⁻¹S_m) = λ_m ‖A_m‖²_F,  A_m = E_m R̃⁻¹ (E_m'E_m = S_m),
+//     ∂_mk = δ_mk ∂_m − λ_mλ_k ‖A_m A_k'‖²_F;
+//   log|S_λ|₊: log_pdet_derivs;
+//   GCV only: RSS = ‖z − Xβ̂‖² and τ = tr(H⁻¹R'R) = p − Σ_m λ_m tr(H⁻¹S_m):
+//     RSS_k = −2 s'b_k,  s = S_λβ̂ = X'(z − Xβ̂),  b_k = ∂β̂/∂ρ_k = −H⁻¹u_k,
+//     RSS_km = 2 (Rb_m)'(Rb_k) − 2 s'b_km,
+//       s'b_km = δ_km s'b_k − v_m'b_k − v_k'b_m,  v_m = λ_m S_m H⁻¹s,
+//     τ_k = −λ_k (tr(H⁻¹S_k) − Σ_m λ_m tr(H⁻¹S_kH⁻¹S_m)),
+//     τ_km = δ_km τ_k + 2λ_kλ_m (tr(H⁻¹S_kH⁻¹S_m) − Σ_j λ_j tr(H⁻¹S_mH⁻¹S_kH⁻¹S_j)),
+//   with every trace taken on the blocks of G = A A' (A = [A_1; A_2; ...]):
+//   tr(H⁻¹S_mH⁻¹S_k) = ‖G_mk‖²_F and Σ_j λ_j tr(...S_j) = Σ (G_mk ∘ (GΛG)_mk).
+struct GaussianDerivs
+{
+	bool ok = false;
+	double D = 0, ldH = 0, rss = 0, tau = 0;
+	Eigen::VectorXd D1, H1, S1, rss1, tau1;
+	Eigen::MatrixXd D2, H2, S2, rss2, tau2;
+	Eigen::VectorXd beta;
+};
+
+static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::VectorXd &f0, double r0,
+                                      const PenaltySet &pen, const std::vector<Eigen::MatrixXd> &F,
+                                      const std::vector<double> &ll, bool gcv)
+{
+	using namespace Eigen;
+	GaussianDerivs o;
+	const intptr_t p = R0.cols(), K = pen.size();
+	HouseholderQR<MatrixXd> qr;
+	VectorXd z;
+	if (!stacked_qr(R0, pen, ll, qr, &f0, &z)) return o;
+	for (intptr_t i = 0; i < p; i++)
+	{
+		const double d = std::abs(qr.matrixQR()(i, i));
+		if (!(d > 0)) return o;
+		o.ldH += 2.0 * std::log(d);
+	}
+	o.D = r0 + z.tail(z.size() - p).squaredNorm();
+	MatrixXd Rinv = MatrixXd(qr.matrixQR().topRows(p).triangularView<Upper>())
+	                    .triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+	o.beta = Rinv * z.head(p);
+	std::vector<double> lam((size_t) K);
+	for (intptr_t m = 0; m < K; m++) lam[(size_t) m] = std::pow(10.0, ll[(size_t) m]);
+
+	std::vector<intptr_t> off((size_t) K + 1, 0);
+	for (intptr_t m = 0; m < K; m++) off[(size_t) m + 1] = off[(size_t) m] + pen.penalties[(size_t) m].E.rows();
+	const intptr_t rtot = off[(size_t) K];
+	MatrixXd A(rtot, p);
+	VectorXd row_lam(rtot);
+	MatrixXd U = MatrixXd::Zero(p, K), W(p, K);
+	o.D1.resize(K);
+	o.H1.resize(K);
+	for (intptr_t m = 0; m < K; m++)
+	{
+		auto &pm = pen.penalties[(size_t) m];
+		const intptr_t cs = pm.col_start, cc = pm.col_count, rm = pm.E.rows();
+		VectorXd e = pm.E * o.beta.segment(cs, cc);
+		o.D1[m] = lam[(size_t) m] * e.squaredNorm();
+		U.col(m).segment(cs, cc) = lam[(size_t) m] * (pm.E.transpose() * e);
+		W.col(m) = Rinv.middleRows(cs, cc).transpose() * U.col(m).segment(cs, cc);
+		A.middleRows(off[(size_t) m], rm) = pm.E * Rinv.middleRows(cs, cc);
+		row_lam.segment(off[(size_t) m], rm).setConstant(lam[(size_t) m]);
+		o.H1[m] = lam[(size_t) m] * A.middleRows(off[(size_t) m], rm).squaredNorm();
+	}
+	MatrixXd G = MatrixXd::Zero(rtot, rtot);
+	G.selfadjointView<Lower>().rankUpdate(A);
+	G = G.selfadjointView<Lower>();
+	MatrixXd G2(K, K);
+	for (intptr_t m = 0; m < K; m++)
+		for (intptr_t k = 0; k < K; k++)
+			G2(m, k) = G.block(off[(size_t) m], off[(size_t) k], off[(size_t) m + 1] - off[(size_t) m],
+			                   off[(size_t) k + 1] - off[(size_t) k]).squaredNorm();
+	MatrixXd LL(K, K);
+	for (intptr_t m = 0; m < K; m++)
+		for (intptr_t k = 0; k < K; k++) LL(m, k) = lam[(size_t) m] * lam[(size_t) k];
+	o.D2 = MatrixXd(o.D1.asDiagonal()) - 2.0 * W.transpose() * W;
+	o.H2 = MatrixXd(o.H1.asDiagonal()) - LL.cwiseProduct(G2);
+	log_pdet_derivs(pen, F, lam, o.S1, o.S2);
+
+	if (gcv)
+	{
+		o.rss = r0 + (f0 - R0 * o.beta).squaredNorm();
+		o.tau = (R0.triangularView<Upper>() * Rinv).squaredNorm();
+		MatrixXd B = -(Rinv * W);   // b_k = −H⁻¹u_k = −R̃⁻¹(R̃⁻ᵀu_k)
+		VectorXd s = U.rowwise().sum();
+		VectorXd h = Rinv * (Rinv.transpose() * s);
+		MatrixXd V = MatrixXd::Zero(p, K);
+		for (intptr_t m = 0; m < K; m++)
+		{
+			auto &pm = pen.penalties[(size_t) m];
+			V.col(m).segment(pm.col_start, pm.col_count) =
+			    lam[(size_t) m] * (pm.E.transpose() * (pm.E * h.segment(pm.col_start, pm.col_count)));
+		}
+		MatrixXd RB = R0.triangularView<Upper>() * B;
+		VectorXd sb = B.transpose() * s;
+		MatrixXd VB = V.transpose() * B;   // (m, k) = v_m'b_k
+		o.rss1 = -2.0 * sb;
+		o.rss2 = 2.0 * RB.transpose() * RB + 2.0 * (VB + VB.transpose());
+		for (intptr_t k = 0; k < K; k++) o.rss2(k, k) -= 2.0 * sb[k];
+		MatrixXd Q = (G * row_lam.asDiagonal()) * G;
+		o.tau1.resize(K);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			double t = A.middleRows(off[(size_t) k], off[(size_t) k + 1] - off[(size_t) k]).squaredNorm();
+			for (intptr_t m = 0; m < K; m++) t -= lam[(size_t) m] * G2(k, m);
+			o.tau1[k] = -lam[(size_t) k] * t;
+		}
+		o.tau2.resize(K, K);
+		for (intptr_t k = 0; k < K; k++)
+			for (intptr_t m = 0; m < K; m++)
+			{
+				const intptr_t rk = off[(size_t) k + 1] - off[(size_t) k], rm = off[(size_t) m + 1] - off[(size_t) m];
+				const double t3 = G.block(off[(size_t) m], off[(size_t) k], rm, rk)
+				                      .cwiseProduct(Q.block(off[(size_t) m], off[(size_t) k], rm, rk)).sum();
+				o.tau2(k, m) = (k == m ? o.tau1[k] : 0.0) + 2.0 * LL(k, m) * (G2(k, m) - t3);
+			}
+	}
+	o.ok = o.D1.allFinite() && o.H1.allFinite() && o.D2.allFinite() && o.H2.allFinite();
+	return o;
+}
+
+// Central-difference check of an analytic gradient and Hessian (log10
+// units) against the criterion values: the largest error of each relative
+// to the largest entry, recorded and printed (PHON_DIAG_SMOOTH_DERIVS).
+static void check_criterion_derivatives(const char *what, const std::function<CriterionPoint(const Eigen::VectorXd &)> &fgh,
+                                        const std::function<double(const Eigen::VectorXd &)> &fval,
+                                        const Eigen::VectorXd &x, double h = 1e-4)
+{
+	using namespace Eigen;
+	CriterionPoint c = fgh(x);
+	if (!c.ok) return;
+	const intptr_t d = x.size();
+	VectorXd gfd(d);
+	MatrixXd Hfd(d, d);
+	for (intptr_t i = 0; i < d; i++)
+	{
+		VectorXd xp = x, xm = x;
+		xp[i] += h;
+		xm[i] -= h;
+		gfd[i] = (fval(xp) - fval(xm)) / (2.0 * h);
+		// The Hessian from differences of the analytic gradient (the
+		// gradient has been checked against the values just above).
+		const double hh = 1e-3;
+		VectorXd xp2 = x, xm2 = x;
+		xp2[i] += hh;
+		xm2[i] -= hh;
+		CriterionPoint cp = fgh(xp2), cm = fgh(xm2);
+		if (cp.ok && cm.ok) Hfd.col(i) = (cp.g - cm.g) / (2.0 * hh);
+		else Hfd.col(i).setConstant(std::numeric_limits<double>::quiet_NaN());
+	}
+	SmoothingDerivativeCheck rec;
+	rec.criterion = what;
+	rec.dimension = (int) d;
+	rec.gradient_scale = std::max(c.g.cwiseAbs().maxCoeff(), gfd.cwiseAbs().maxCoeff());
+	rec.gradient_error = (c.g - gfd).cwiseAbs().maxCoeff();
+	MatrixXd Hs = 0.5 * (Hfd + Hfd.transpose());
+	rec.hessian_scale = std::max(c.H.cwiseAbs().maxCoeff(), Hs.cwiseAbs().maxCoeff());
+	rec.hessian_error = (c.H - Hs).cwiseAbs().maxCoeff();
+	rec.value = c.v;
+	derivative_check_log().push_back(rec);
+	std::fprintf(stderr, "[PHON_DIAG_SMOOTH_DERIVS] %s, %ld coordinates, V = %.10g: gradient max |analytic − FD| = %.3g "
+	             "(max |g| %.3g); Hessian max error %.3g (max |H| %.3g)\n",
+	             what, (long) d, c.v, rec.gradient_error, rec.gradient_scale, rec.hessian_error, rec.hessian_scale);
+	std::fprintf(stderr, "[PHON_DIAG_SMOOTH_DERIVS]   x:");
+	for (intptr_t i = 0; i < d; i++) std::fprintf(stderr, " %.4f", x[i]);
+	std::fprintf(stderr, "\n[PHON_DIAG_SMOOTH_DERIVS]   analytic g:");
+	for (intptr_t i = 0; i < d; i++) std::fprintf(stderr, " %.6g", c.g[i]);
+	std::fprintf(stderr, "\n[PHON_DIAG_SMOOTH_DERIVS]   differences:");
+	for (intptr_t i = 0; i < d; i++) std::fprintf(stderr, " %.6g", gfd[i]);
+	std::fprintf(stderr, "\n");
+}
+
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
@@ -3399,14 +3970,15 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// ld = 1/√(1 − ρ²), is added to the log-likelihood and subtracted from
 	// the REML score (mgcv's bam does the same to m$gcv.ubre and the AIC).
 	// Xw, yw are the working (transformed) design and response; without AR
-	// they are X and y − offset.
+	// they are X (not copied) and y − offset.
 	const bool has_ar = ar_rho != 0.0;
 	std::vector<char> ar_start(n, 0);
 	double ar_logdet = 0;
-	MatrixXd Xw = Xm;
+	MatrixXd Xw_ar;
 	VectorXd yw = ym_work;
 	if (has_ar)
 	{
+		Xw_ar = Xm;
 		ar_start[0] = 1;
 		for (auto i : ar_starts) if (i >= 0 && i < n) ar_start[i] = 1;
 		intptr_t n_series = 0;
@@ -3416,14 +3988,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		for (intptr_t i = n - 1; i > 0; i--)
 		{
 			if (ar_start[i]) continue;
-			Xw.row(i) = (Xw.row(i) - ar_rho * Xw.row(i - 1)) * ld;
+			Xw_ar.row(i) = (Xw_ar.row(i) - ar_rho * Xw_ar.row(i - 1)) * ld;
 			yw[i] = (yw[i] - ar_rho * yw[i - 1]) * ld;
 		}
 		ar_logdet = (double) (n - n_series) * std::log(ld);
 	}
 
-	MatrixXd XtX = Xw.transpose() * Xw;
-	VectorXd Xty = Xw.transpose() * yw;
+	const Eigen::Ref<const MatrixXd> Xw = has_ar ? Eigen::Ref<const MatrixXd>(Xw_ar) : Eigen::Ref<const MatrixXd>(Xm);
 
 	// ── Per-penalty λ optimization ───────────────────────────────
 	//
@@ -3462,7 +4033,26 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	MatrixXd R0;
 	VectorXd f0;
 	double r0 = 0;
-	weighted_qr(Xw, VectorXd(), &yw, R0, &f0, &r0);
+	// A large design (more than 4 million entries, 32 MB) is factorised by
+	// blocks of rows (blocked_qr), which needs no copy of it. A Bayesian fit
+	// keeps the factorisation it had.
+	const bool large_design = !bayes && (double) n * (double) p > 4e6 && n > 8 * p;
+	if (large_design)
+		blocked_qr(Xw, yw, R0, f0, r0);
+	else
+		weighted_qr(Xw, VectorXd(), &yw, R0, &f0, &r0);
+	// X'X (of the working model) for the EDF and the tests: R'R, a product of
+	// p × p triangular matrices, rather than the n × p product (the same
+	// matrix to rounding); a Bayesian fit keeps the n × p product.
+	MatrixXd XtX;
+	if (bayes)
+		XtX = Xw.transpose() * Xw;
+	else
+	{
+		XtX = MatrixXd::Zero(p, p);
+		XtX.selfadjointView<Lower>().rankUpdate(R0.transpose());
+		XtX = XtX.selfadjointView<Lower>();
+	}
 	intptr_t extra_rows = 0;
 	for (auto &pm : pen.penalties) extra_rows += pm.E.rows();
 
@@ -3474,7 +4064,9 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		return qr;
 	};
 
+	int n_score = 0;   // evaluations of the criterion (PHON_DIAG_SMOOTH_SEARCH=compare)
 	auto score = [&](const std::vector<double> &ll) -> double {
+		n_score++;
 		const intptr_t rows = qr_rows;
 		if (rows < p) return 1e30;
 		VectorXd z;
@@ -3523,8 +4115,11 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	if (!gcv_overridden)
-	{
+	// The derivative-free search (the only one before the derivative-based
+	// search was added; see "Derivative-based smoothing-parameter search"):
+	// the fallback of the Newton search, the search of Bayesian fits (whose
+	// starting point stays as it was), and PHON_DIAG_SMOOTH_SEARCH=old.
+	auto old_search = [&]() {
 	// Step 1: Initialize with a common λ.
 	//
 	// The penalties are scaled as in mgcv (scale.penalty), on which the optimal
@@ -3621,7 +4216,156 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	if (progress) progress(total_steps, total_steps);
 
-	} // end if (!gcv_overridden)
+	};
+
+	// The Newton search (see "Derivative-based smoothing-parameter search"):
+	// from the best common λ on a grid of whole decades, Newton steps with the
+	// analytic gradient and Hessian of the criterion (gaussian_derivs). The
+	// REML criterion with the scale profiled out,
+	//   V = N/2 (1 + log(2π D/N)) + ½ log|H| − ½ log|S_λ|₊,  N = n − M_p,
+	// has ∂V/∂ρ_m = N D_m/(2D) + ½ ∂_m log|H| − ½ ∂_m log|S_λ|₊ and
+	//   ∂²V/∂ρ_m∂ρ_k = N/2 (D_mk/D − D_m D_k/D²) + ½ ∂_mk log|H| − ½ ∂_mk log|S_λ|₊;
+	// GCV, V = n RSS/(n − τ)², has ∂V/∂ρ_k = V a_k, a_k = RSS_k/RSS + 2τ_k/(n − τ), and
+	//   ∂²V/∂ρ_k∂ρ_m = V a_k a_m + V (RSS_km/RSS − RSS_k RSS_m/RSS² + 2τ_km/(n − τ) + 2τ_kτ_m/(n − τ)²)
+	// (ρ = ln λ; the search is in log10 λ, hence the factors ln 10).
+	//
+	// Flat directions. Where the criterion keeps decreasing, ever more slowly,
+	// as a smoothing parameter grows (a term reduced to its null space; a
+	// random-effect or random smooth whose variance is zero), the Newton
+	// iteration stops once the remaining decrease is negligible, and where it
+	// stops depends on the tolerance. The derivative-free search went on to
+	// the bound of the search in such cases (any grid point with a lower
+	// value was taken), and what is reported depends on it: the note on a
+	// zero variance, the check of the bounds, well_identified. So, as that
+	// search did, each smoothing parameter is then tried on the bound towards
+	// which the criterion decreases, and kept there if the criterion is lower;
+	// the Newton iteration is resumed after any such move.
+	const std::vector<MatrixXd> penalty_roots = range_space_roots(pen);
+	int n_derivs = 0, newton_iterations = 0;
+	auto gauss_point = [&](const VectorXd &x) -> CriterionPoint {
+		CriterionPoint c;
+		n_score++;
+		n_derivs++;
+		std::vector<double> ll(x.data(), x.data() + K);
+		GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, penalty_roots, ll, !reml);
+		if (!gd.ok) return c;
+		const double L1 = M_LN10, L2 = M_LN10 * M_LN10;
+		if (reml)
+		{
+			const double phi = gd.D / n_minus_Mp;
+			if (!(phi > 0) || n_minus_Mp <= 0) return c;
+			const double ldS = pen.log_pdet(ll);
+			if (!std::isfinite(ldS)) return c;
+			const double N = n_minus_Mp, D = gd.D;
+			c.v = 0.5 * N * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * gd.ldH - 0.5 * ldS - ar_logdet;
+			c.g = L1 * (0.5 * N / D * gd.D1 + 0.5 * gd.H1 - 0.5 * gd.S1);
+			c.H = L2 * (0.5 * N * (gd.D2 / D - gd.D1 * gd.D1.transpose() / (D * D)) + 0.5 * gd.H2 - 0.5 * gd.S2);
+		}
+		else
+		{
+			const double denom = (double) n - gd.tau;
+			if (!(denom > 0.5) || !(gd.rss > 0)) return c;
+			const double V = (double) n * gd.rss / (denom * denom);
+			VectorXd a = gd.rss1 / gd.rss + 2.0 * gd.tau1 / denom;
+			c.v = V;
+			c.g = L1 * V * a;
+			c.H = L2 * V * (a * a.transpose() + gd.rss2 / gd.rss - gd.rss1 * gd.rss1.transpose() / (gd.rss * gd.rss)
+			                + 2.0 * gd.tau2 / denom + 2.0 * gd.tau1 * gd.tau1.transpose() / (denom * denom));
+		}
+		c.H = 0.5 * (c.H + c.H.transpose()).eval();
+		c.ok = std::isfinite(c.v) && c.g.allFinite() && c.H.allFinite();
+		return c;
+	};
+	auto gauss_value = [&](const VectorXd &x) -> double {
+		std::vector<double> ll(x.data(), x.data() + K);
+		return score(ll);
+	};
+	const bool diag_derivs = read_diag_smooth_derivs();
+	auto newton_search = [&]() -> bool {
+		const VectorXd lo = VectorXd::Constant(K, LOG_LAMBDA_MIN), hi = VectorXd::Constant(K, LOG_LAMBDA_MAX);
+		double v = std::numeric_limits<double>::infinity(), common = 0;
+		for (int g = -5; g <= 12; g++)
+		{
+			std::vector<double> ll(K, (double) g);
+			const double s = score(ll);
+			if (s < v) { v = s; common = (double) g; }
+		}
+		if (!std::isfinite(v) || v >= 1e30) return false;
+		VectorXd x = VectorXd::Constant(K, common);
+		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		auto ftol_of = [&](double val) { return reml ? 1e-12 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
+		int it_total = 0;
+		auto tick = [&]() { newton_iterations++; if (progress) progress(std::min(++it_total, 99), 100); };
+		for (int round = 0; round < 6; round++)
+		{
+			NewtonOutcome r = newton_box_search(gauss_point, gauss_value, x, v, lo, hi, ftol_of, 200, tick);
+			if (!r.converged) return false;
+			CriterionPoint c = gauss_point(x);
+			if (!c.ok) return false;
+			bool moved = false;
+			for (intptr_t j = 0; j < K; j++)
+			{
+				VectorXd xt = x;
+				if (c.g[j] <= 0 && x[j] < LOG_LAMBDA_MAX) xt[j] = LOG_LAMBDA_MAX;
+				else if (c.g[j] > 0 && x[j] > LOG_LAMBDA_MIN) xt[j] = LOG_LAMBDA_MIN;
+				else continue;
+				const double vt = gauss_value(xt);
+				if (vt < v) { x = xt; v = vt; moved = true; }
+			}
+			if (!moved) break;
+		}
+		for (intptr_t j = 0; j < K; j++) log_lambda[j] = x[j];
+		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		return true;
+	};
+
+	if (!gcv_overridden && K > 0)
+	{
+		const SmoothSearch mode = bayes ? SmoothSearch::old : read_diag_smooth_search();
+		if (mode == SmoothSearch::old)
+			old_search();
+		else
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			const int e0 = n_score;
+			const bool ok = newton_search();
+			if (progress) progress(100, 100);
+			if (std::getenv("PHON_DIAG_SMOOTH_STATS"))
+				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] gaussian %s p=%ld K=%ld: %s, %d criterion evaluations, "
+				             "%d Newton iterations, %d with derivatives, %.2f s\n", reml ? "REML" : "GCV", (long) p,
+				             (long) K, ok ? "converged" : "failed", n_score - e0, newton_iterations, n_derivs,
+				             seconds_since(t0));
+			if (mode == SmoothSearch::compare)
+			{
+				const double t_new = seconds_since(t0);
+				const int e_new = n_score - e0;
+				const std::vector<double> ll_new = log_lambda;
+				const double v_new = ok ? score(ll_new) : std::numeric_limits<double>::infinity();
+				const auto t1 = std::chrono::steady_clock::now();
+				const int e1 = n_score;
+				std::fill(log_lambda.begin(), log_lambda.end(), 0.0);
+				old_search();
+				const double t_old = seconds_since(t1);
+				const int e_old = n_score - e1;
+				const double v_old = score(log_lambda);
+				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH] gaussian %s n=%ld p=%ld K=%ld: new %s V=%.12g (%d evaluations, "
+				             "%.2f s); old V=%.12g (%d evaluations, %.2f s); new - old = %.3g\n",
+				             reml ? "REML" : "GCV", (long) n, (long) p, (long) K, ok ? "converged" : "FAILED", v_new,
+				             e_new, t_new, v_old, e_old, t_old, v_new - v_old);
+				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH]   log10(lambda) new:");
+				for (double v : ll_new) std::fprintf(stderr, " %.4f", v);
+				std::fprintf(stderr, "\n[PHON_DIAG_SMOOTH_SEARCH]   log10(lambda) old:");
+				for (double v : log_lambda) std::fprintf(stderr, " %.4f", v);
+				std::fprintf(stderr, "\n");
+				if (ok && v_new <= v_old) log_lambda = ll_new;
+			}
+			else if (!ok)
+			{
+				std::fill(log_lambda.begin(), log_lambda.end(), 0.0);
+				old_search();
+			}
+		}
+	}
 
 	// ── Bayesian fit: posterior mode of the hyperparameters ──────
 	//
@@ -4333,10 +5077,11 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	// penalized_lm for the range), swept from the smoothest end so that
 	// each fit starts from its neighbour's (and from a near-linear,
 	// well-conditioned fit at the start). True if it improved on `best`.
-	auto sweep_common_lambda = [&]() -> bool {
+	// (stride: in quarter decades; the Newton search sweeps whole decades.)
+	auto sweep_common_lambda = [&](int stride) -> bool {
 		PirlsFit prev;
 		bool have_prev = false, improved = false;
-		for (int g = 48; g >= -20; g--)
+		for (int g = 48; g >= -20; g -= stride)
 		{
 			std::vector<double> ll(K, 0.25 * g);
 			PirlsFit f = have_prev ? pirls(fam_cur, ll, prev.eta, prev.mu, prev.beta, true)
@@ -4353,16 +5098,6 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		}
 		return improved;
 	};
-
-	if (!lambda_fixed && K > 0)
-	{
-		sweep_common_lambda();
-	}
-	else
-	{
-		best = pirls(fam_cur, log_lambda, eta_start, mu_start, VectorXd::Zero(p), false);
-		have_best = std::isfinite(best.score);
-	}
 
 	// Step 2: coordinate search, one coordinate at a time with the others
 	// held fixed (as in penalized_lm): a coarse pass (λ: ±3.5 decades in
@@ -4437,51 +5172,453 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		if (max_change < 0.05) break;
 	}
 	};
-	coordinate_search();
-	// Step 2b (extended families): the sweep of step 1 was made at the
-	// starting values of the extra parameters (θ from the moments, Student's
-	// ν = 5), which can be far from their estimates. Where the criterion
-	// has a plateau towards λ → ∞ (a smooth reduced to its null space, its
-	// value then constant to 1e-6) and the sweep at those values preferred
-	// it, the coordinate search, which moves λ by at most 3.5 decades at a
-	// time, cannot leave it even when the criterion is lower at a moderate
-	// λ once θ is estimated (Student t y ~ s(x): log10(λ) 12 instead of
-	// 0.7, REML criterion 0.4 higher than mgcv's). So the sweep is made
-	// again at the estimated θ, and the search resumed if it found better.
-	if (n_theta > 0 && !lambda_fixed && K > 0 && have_best)
+	// The derivative-free search (the only one before the derivative-based
+	// search was added; see "Derivative-based smoothing-parameter search"):
+	// the fallback of the Newton search, the search of Bayesian fits and of
+	// fits with λ fixed by PHON_DIAG_FIXED_LOG_LAMBDA, and
+	// PHON_DIAG_SMOOTH_SEARCH=old. Step 1 comes first.
+	auto old_glm_search = [&]() {
+		if (!lambda_fixed && K > 0)
+		{
+			sweep_common_lambda(1);
+		}
+		else
+		{
+			best = pirls(fam_cur, log_lambda, eta_start, mu_start, VectorXd::Zero(p), false);
+			have_best = std::isfinite(best.score);
+		}
+		coordinate_search();
+		// Step 2b (extended families): the sweep of step 1 was made at the
+		// starting values of the extra parameters (θ from the moments, Student's
+		// ν = 5), which can be far from their estimates. Where the criterion
+		// has a plateau towards λ → ∞ (a smooth reduced to its null space, its
+		// value then constant to 1e-6) and the sweep at those values preferred
+		// it, the coordinate search, which moves λ by at most 3.5 decades at a
+		// time, cannot leave it even when the criterion is lower at a moderate
+		// λ once θ is estimated (Student t y ~ s(x): log10(λ) 12 instead of
+		// 0.7, REML criterion 0.4 higher than mgcv's). So the sweep is made
+		// again at the estimated θ, and the search resumed if it found better.
+		if (n_theta > 0 && !lambda_fixed && K > 0 && have_best)
+		{
+			if (sweep_common_lambda(1)) coordinate_search();
+		}
+		// Step 3: Nelder–Mead polish over all coordinates jointly. The extra
+		// parameters are often strongly correlated with each other (σ and ν for
+		// Student t) or with λ, which one-at-a-time search approaches only
+		// slowly; the simplex settles the joint optimum well below the
+		// coordinate search's 0.05 resolution.
+		if (have_best && n_coord > 0)
+		{
+			const intptr_t nl = lambda_fixed ? 0 : K;
+			auto eval = [&](const VectorXd &x) -> double {
+				std::vector<double> ll = log_lambda, lt = log_theta;
+				for (intptr_t j = 0; j < nl; j++) ll[j] = std::clamp(x[j], LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
+				for (intptr_t j = 0; j < n_theta; j++) lt[j] = x[nl + j];
+				if (fam.name == "student") lt[1] = std::clamp(lt[1], LOG_NU_MIN, LOG_NU_MAX);
+				if (nb_bounded) lt[0] = std::min(lt[0], LOG_NB_THETA_MAX);
+				Family F = make_family(lt);
+				PirlsFit f = pirls(F, ll, best.eta, best.mu, best.beta, true);
+				tick();
+				if (f.score < best.score)
+				{
+					best = f;
+					log_lambda = ll;
+					log_theta = lt;
+					fam_cur = F;
+				}
+				return f.score;
+			};
+			VectorXd x0(n_coord);
+			for (intptr_t j = 0; j < nl; j++) x0[j] = log_lambda[j];
+			for (intptr_t j = 0; j < n_theta; j++) x0[nl + j] = log_theta[j];
+			nelder_mead(eval, x0, best.score, 0.1);
+		}
+
+	};
+
+	// ── Newton search (see "Derivative-based smoothing-parameter search") ──
+	//
+	// Coordinates x = (log10 λ_1, ..., log10 λ_K, the extra parameters). Each
+	// evaluation is a P-IRLS fit warm-started from the best fit so far.
+	//
+	// Gradient with respect to ρ_k = ln λ_k, at the converged fit β̂ (which
+	// solves X'∂ℓ/∂η = S_λβ̂, so that ∂β̂/∂ρ_k = b_k = −H⁻¹u_k, u_k = λ_k S_kβ̂,
+	// H = X'WX + S_λ; Wood 2011, §3.2, for the Laplace approximation):
+	//   Laplace REML, V = −ℓ(β̂) + ½β̂'S_λβ̂ + ½ log|X'W_obs X + S_λ| − ½ log|S_λ|₊:
+	//     ∂V/∂ρ_k = ½ λ_k β̂'S_kβ̂ + ½ λ_k tr(H⁻¹S_k) + ½ Σ_i w'_i (Xb_k)_i h_i − ½ ∂_k log|S_λ|₊,
+	//     with W = W_obs, h_i = x_i'H⁻¹x_i and w'_i = ∂w_i/∂η_i;
+	//   UBRE, V = D/n + 2τ/n − 1, τ = tr(H⁻¹X'WX) = p − tr(H⁻¹S_λ), W = W_iter:
+	//     ∂D/∂ρ_k = −2 (S_λβ̂)'b_k,
+	//     ∂τ/∂ρ_k = Σ_i w'_i (Xb_k)_i q_i − λ_k tr(H⁻¹S_kH⁻¹X'WX),  q_i = x_i'H⁻¹S_λH⁻¹x_i.
+	// The derivative w'_i of each weight is taken by a central difference of
+	// that weight in η_i (eta_derivs, so that it is exactly the weight the
+	// criterion uses, with its clamps). The Hessian is approximated by that of
+	// the same criterion with the weights held fixed (the formulas of
+	// gaussian_derivs, from H⁻¹): exact for the Gaussian family, and close
+	// near the optimum otherwise; the step control of newton_box_search does
+	// not need more. The extra parameters (log θ; log φ; log σ, log ν) are
+	// differentiated numerically (steps of 0.001 on their log scale, three
+	// points per parameter, one more for the pair σ, ν), and so are their
+	// rows of the Hessian (from the analytic λ-gradients at those points).
+	// After convergence, the smoothing parameters are tried on the bounds as
+	// in penalized_lm (flat directions); the extended families then sweep a
+	// common λ again at the estimated extra parameters, as the old search
+	// does (step 2b), and resume the Newton iteration if it found better.
+	const std::vector<MatrixXd> glm_roots = range_space_roots(pen);
+	const intptr_t d_all = K + n_theta;
+	VectorXd lo_all(d_all), hi_all(d_all);
+	for (intptr_t j = 0; j < K; j++) { lo_all[j] = LOG_LAMBDA_MIN; hi_all[j] = LOG_LAMBDA_MAX; }
+	for (intptr_t j = 0; j < n_theta; j++)
 	{
-		if (sweep_common_lambda()) coordinate_search();
+		lo_all[K + j] = -std::numeric_limits<double>::infinity();
+		hi_all[K + j] = std::numeric_limits<double>::infinity();
 	}
-	// Step 3: Nelder–Mead polish over all coordinates jointly. The extra
-	// parameters are often strongly correlated with each other (σ and ν for
-	// Student t) or with λ, which one-at-a-time search approaches only
-	// slowly; the simplex settles the joint optimum well below the
-	// coordinate search's 0.05 resolution.
-	if (have_best && n_coord > 0)
-	{
-		const intptr_t nl = lambda_fixed ? 0 : K;
-		auto eval = [&](const VectorXd &x) -> double {
-			std::vector<double> ll = log_lambda, lt = log_theta;
-			for (intptr_t j = 0; j < nl; j++) ll[j] = std::clamp(x[j], LOG_LAMBDA_MIN, LOG_LAMBDA_MAX);
-			for (intptr_t j = 0; j < n_theta; j++) lt[j] = x[nl + j];
-			if (fam.name == "student") lt[1] = std::clamp(lt[1], LOG_NU_MIN, LOG_NU_MAX);
-			if (nb_bounded) lt[0] = std::min(lt[0], LOG_NB_THETA_MAX);
-			Family F = make_family(lt);
-			PirlsFit f = pirls(F, ll, best.eta, best.mu, best.beta, true);
-			tick();
-			if (f.score < best.score)
+	if (fam.name == "student") { lo_all[K + 1] = LOG_NU_MIN; hi_all[K + 1] = LOG_NU_MAX; }
+	if (nb_bounded) hi_all[K] = LOG_NB_THETA_MAX;
+	int glm_evals = 0, glm_derivs = 0, glm_newton_it = 0;
+
+	auto glm_fit_at = [&](const VectorXd &x, bool cov) -> PirlsFit {
+		std::vector<double> ll(x.data(), x.data() + K), lt(x.data() + K, x.data() + d_all);
+		Family F = make_family(lt);
+		want_cov = cov && reml;
+		PirlsFit f = have_best ? pirls(F, ll, best.eta, best.mu, best.beta, true)
+		                       : pirls(F, ll, eta_start, mu_start, VectorXd::Zero(p), false);
+		want_cov = false;
+		glm_evals++;
+		tick();
+		if (f.score < best.score)
+		{
+			best = f;
+			log_lambda = ll;
+			log_theta = lt;
+			fam_cur = F;
+			have_best = true;
+		}
+		return f;
+	};
+
+	// Analytic gradient (log10 units) of the criterion with respect to
+	// log10 λ at the fit f, and the fixed-weight approximation of its Hessian.
+	auto glm_lambda_derivs = [&](const PirlsFit &f, const VectorXd &x, VectorXd &g, MatrixXd &Hs) -> bool {
+		std::vector<double> ll(x.data(), x.data() + K), lt(x.data() + K, x.data() + d_all);
+		const Family F = make_family(lt);
+		EtaDerivs dv, dp, dm;
+		eta_derivs(F, ym, f.mu, full_eta(f.eta), dv);
+		const VectorXd &w = reml ? dv.w_obs : dv.w_iter;
+		VectorXd delta(n);
+		for (intptr_t i = 0; i < n; i++) delta[i] = 1e-5 * (1.0 + std::abs(f.eta[i]));
+		VectorXd ep = f.eta + delta, em = f.eta - delta;
+		eta_derivs(F, ym, F.linkinv(full_eta(ep)), full_eta(ep), dp);
+		eta_derivs(F, ym, F.linkinv(full_eta(em)), full_eta(em), dm);
+		VectorXd dw = reml ? VectorXd((dp.w_obs - dm.w_obs).cwiseQuotient(2.0 * delta))
+		                   : VectorXd((dp.w_iter - dm.w_iter).cwiseQuotient(2.0 * delta));
+		if (!dw.allFinite()) return false;
+		MatrixXd Hinv, XtWX;
+		if (reml)
+		{
+			if (f.cov.rows() != p) return false;
+			Hinv = f.cov;
+		}
+		else
+		{
+			MatrixXd Rw;
+			weighted_qr(Xm, VectorXd(w.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw);
+			HouseholderQR<MatrixXd> qr;
+			if (!stacked_qr(Rw, pen, ll, qr)) return false;
+			MatrixXd Rinv = MatrixXd(qr.matrixQR().topRows(p).triangularView<Upper>())
+			                    .triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+			Hinv = Rinv * Rinv.transpose();
+			XtWX = Rw.transpose() * Rw;
+		}
+		std::vector<double> lam((size_t) K);
+		for (intptr_t m = 0; m < K; m++) lam[(size_t) m] = std::pow(10.0, ll[(size_t) m]);
+		std::vector<intptr_t> off((size_t) K + 1, 0);
+		for (intptr_t m = 0; m < K; m++) off[(size_t) m + 1] = off[(size_t) m] + pen.penalties[(size_t) m].E.rows();
+		const intptr_t rtot = off[(size_t) K];
+		MatrixXd U = MatrixXd::Zero(p, K);
+		VectorXd D1(K);
+		for (intptr_t m = 0; m < K; m++)
+		{
+			auto &pm = pen.penalties[(size_t) m];
+			VectorXd e = pm.E * f.beta.segment(pm.col_start, pm.col_count);
+			D1[m] = lam[(size_t) m] * e.squaredNorm();
+			U.col(m).segment(pm.col_start, pm.col_count) = lam[(size_t) m] * (pm.E.transpose() * e);
+		}
+		MatrixXd B = -(Hinv * U);
+		MatrixXd XB = Xm * B;
+		// G = E H⁻¹ E' (E = [E_1; E_2; ...]): tr(H⁻¹S_mH⁻¹S_k) = ‖G_mk‖²_F.
+		MatrixXd G(rtot, rtot);
+		for (intptr_t m = 0; m < K; m++)
+		{
+			auto &pm = pen.penalties[(size_t) m];
+			MatrixXd EH = pm.E * Hinv.middleRows(pm.col_start, pm.col_count);
+			for (intptr_t k = 0; k < K; k++)
 			{
-				best = f;
-				log_lambda = ll;
-				log_theta = lt;
-				fam_cur = F;
+				auto &pk = pen.penalties[(size_t) k];
+				G.block(off[(size_t) m], off[(size_t) k], pm.E.rows(), pk.E.rows()) =
+				    EH.middleCols(pk.col_start, pk.col_count) * pk.E.transpose();
 			}
-			return f.score;
+		}
+		VectorXd trG(K);
+		MatrixXd G2(K, K), LL(K, K);
+		for (intptr_t m = 0; m < K; m++)
+		{
+			const intptr_t rm = off[(size_t) m + 1] - off[(size_t) m];
+			trG[m] = G.block(off[(size_t) m], off[(size_t) m], rm, rm).trace();
+			for (intptr_t k = 0; k < K; k++)
+			{
+				G2(m, k) = G.block(off[(size_t) m], off[(size_t) k], rm, off[(size_t) k + 1] - off[(size_t) k]).squaredNorm();
+				LL(m, k) = lam[(size_t) m] * lam[(size_t) k];
+			}
+		}
+		VectorXd S1;
+		MatrixXd S2;
+		log_pdet_derivs(pen, glm_roots, lam, S1, S2);
+		VectorXd gr(K);
+		MatrixXd Hr(K, K);
+		if (reml)
+		{
+			VectorXd h = (Xm * Hinv).cwiseProduct(Xm).rowwise().sum();
+			VectorXd hw = h.cwiseProduct(dw);
+			for (intptr_t k = 0; k < K; k++)
+				gr[k] = 0.5 * D1[k] + 0.5 * (lam[(size_t) k] * trG[k] + XB.col(k).dot(hw)) - 0.5 * S1[k];
+			Hr = 0.5 * (MatrixXd(D1.asDiagonal()) - 2.0 * U.transpose() * Hinv * U)
+			     + 0.5 * (MatrixXd(VectorXd(VectorXd::Map(lam.data(), K).cwiseProduct(trG)).asDiagonal()) - LL.cwiseProduct(G2))
+			     - 0.5 * S2;
+		}
+		else
+		{
+			VectorXd s = U.rowwise().sum();
+			MatrixXd SH = MatrixXd::Zero(p, p);
+			for (intptr_t m = 0; m < K; m++)
+			{
+				auto &pm = pen.penalties[(size_t) m];
+				SH.middleRows(pm.col_start, pm.col_count) += lam[(size_t) m] * (pm.S * Hinv.middleRows(pm.col_start, pm.col_count));
+			}
+			MatrixXd Mq = Hinv * SH;   // H⁻¹S_λH⁻¹
+			VectorXd q = (Xm * Mq).cwiseProduct(Xm).rowwise().sum();
+			VectorXd qw = q.cwiseProduct(dw);
+			VectorXd sb = B.transpose() * s;
+			VectorXd tau_fix(K);
+			for (intptr_t k = 0; k < K; k++)
+			{
+				double t = trG[k];
+				for (intptr_t m = 0; m < K; m++) t -= lam[(size_t) m] * G2(k, m);
+				tau_fix[k] = -lam[(size_t) k] * t;
+				gr[k] = (-2.0 * sb[k] + 2.0 * (XB.col(k).dot(qw) + tau_fix[k])) / (double) n;
+			}
+			VectorXd hs = Hinv * s;
+			MatrixXd V = MatrixXd::Zero(p, K);
+			for (intptr_t m = 0; m < K; m++)
+			{
+				auto &pm = pen.penalties[(size_t) m];
+				V.col(m).segment(pm.col_start, pm.col_count) =
+				    lam[(size_t) m] * (pm.S * hs.segment(pm.col_start, pm.col_count));
+			}
+			MatrixXd VB = V.transpose() * B;
+			MatrixXd D2 = 2.0 * B.transpose() * XtWX * B + 2.0 * (VB + VB.transpose());
+			for (intptr_t k = 0; k < K; k++) D2(k, k) -= 2.0 * sb[k];
+			VectorXd row_lam(rtot);
+			for (intptr_t m = 0; m < K; m++) row_lam.segment(off[(size_t) m], off[(size_t) m + 1] - off[(size_t) m]).setConstant(lam[(size_t) m]);
+			MatrixXd Q = (G * row_lam.asDiagonal()) * G;
+			MatrixXd T2(K, K);
+			for (intptr_t k = 0; k < K; k++)
+				for (intptr_t m = 0; m < K; m++)
+				{
+					const intptr_t rk = off[(size_t) k + 1] - off[(size_t) k], rm = off[(size_t) m + 1] - off[(size_t) m];
+					const double t3 = G.block(off[(size_t) m], off[(size_t) k], rm, rk)
+					                      .cwiseProduct(Q.block(off[(size_t) m], off[(size_t) k], rm, rk)).sum();
+					T2(k, m) = (k == m ? tau_fix[k] : 0.0) + 2.0 * LL(k, m) * (G2(k, m) - t3);
+				}
+			Hr = (D2 + 2.0 * T2) / (double) n;
+		}
+		g = M_LN10 * gr;
+		Hs = M_LN10 * M_LN10 * 0.5 * (Hr + Hr.transpose());
+		glm_derivs++;
+		return g.allFinite() && Hs.allFinite();
+	};
+
+	auto glm_point = [&](const VectorXd &x) -> CriterionPoint {
+		CriterionPoint c;
+		PirlsFit f0 = glm_fit_at(x, true);
+		if (!std::isfinite(f0.score)) return c;
+		VectorXd gl;
+		MatrixXd Hl;
+		if (!glm_lambda_derivs(f0, x, gl, Hl)) return c;
+		c.v = f0.score;
+		c.g = VectorXd::Zero(d_all);
+		c.H = MatrixXd::Zero(d_all, d_all);
+		c.g.head(K) = gl;
+		c.H.topLeftCorner(K, K) = Hl;
+		const double h = 1e-3;
+		std::vector<double> step((size_t) n_theta);
+		for (intptr_t j = 0; j < n_theta; j++)
+		{
+			// Three points a < b < c, with x at one of them, inside the bounds.
+			const intptr_t jj = K + j;
+			double o[3] = {-h, 0.0, h};
+			if (x[jj] + h > hi_all[jj]) { o[0] = -2 * h; o[1] = -h; o[2] = 0.0; }
+			else if (x[jj] - h < lo_all[jj]) { o[0] = 0.0; o[1] = h; o[2] = 2 * h; }
+			double fv[3];
+			VectorXd gv[3];
+			for (int k = 0; k < 3; k++)
+			{
+				if (o[k] == 0.0) { fv[k] = c.v; gv[k] = gl; continue; }
+				VectorXd xk = x;
+				xk[jj] += o[k];
+				PirlsFit fk = glm_fit_at(xk, true);
+				MatrixXd Hk;
+				if (!std::isfinite(fk.score) || !glm_lambda_derivs(fk, xk, gv[k], Hk)) return c;
+				fv[k] = fk.score;
+			}
+			// Derivatives at x of the parabola through the three points.
+			const double x0 = 0.0, a = o[0], b = o[1], cc = o[2];
+			const double la = ((x0 - b) + (x0 - cc)) / ((a - b) * (a - cc));
+			const double lb = ((x0 - a) + (x0 - cc)) / ((b - a) * (b - cc));
+			const double lc = ((x0 - a) + (x0 - b)) / ((cc - a) * (cc - b));
+			const double qa = 2.0 / ((a - b) * (a - cc)), qb = 2.0 / ((b - a) * (b - cc)), qc = 2.0 / ((cc - a) * (cc - b));
+			c.g[jj] = la * fv[0] + lb * fv[1] + lc * fv[2];
+			c.H(jj, jj) = qa * fv[0] + qb * fv[1] + qc * fv[2];
+			VectorXd cross = la * gv[0] + lb * gv[1] + lc * gv[2];
+			c.H.block(0, jj, K, 1) = cross;
+			c.H.block(jj, 0, 1, K) = cross.transpose();
+			step[(size_t) j] = (o[2] == 0.0) ? -h : h;
+		}
+		if (n_theta == 2)
+		{
+			VectorXd x1 = x, x2 = x, x12 = x;
+			x1[K] += step[0];
+			x2[K + 1] += step[1];
+			x12[K] += step[0];
+			x12[K + 1] += step[1];
+			const double v1 = glm_fit_at(x1, false).score, v2 = glm_fit_at(x2, false).score,
+			             v12 = glm_fit_at(x12, false).score;
+			if (!std::isfinite(v1) || !std::isfinite(v2) || !std::isfinite(v12)) return c;
+			c.H(K, K + 1) = c.H(K + 1, K) = (v12 - v1 - v2 + c.v) / (step[0] * step[1]);
+		}
+		c.ok = std::isfinite(c.v) && c.g.allFinite() && c.H.allFinite();
+		return c;
+	};
+	auto glm_value = [&](const VectorXd &x) -> double { return glm_fit_at(x, false).score; };
+	auto current_x = [&]() {
+		VectorXd x(d_all);
+		for (intptr_t j = 0; j < K; j++) x[j] = log_lambda[(size_t) j];
+		for (intptr_t j = 0; j < n_theta; j++) x[K + j] = log_theta[(size_t) j];
+		return x;
+	};
+	const bool glm_diag_derivs = read_diag_smooth_derivs();
+	auto glm_newton = [&]() -> bool {
+		sweep_common_lambda(4);
+		if (!have_best) return false;
+		auto ftol_of = [&](double val) { return 1e-12 * (1.0 + std::abs(val)); };
+		auto ntick = [&]() { glm_newton_it++; };
+		const char *crit = reml ? "Laplace REML" : "UBRE";
+		if (glm_diag_derivs)
+		{
+			check_criterion_derivatives(crit, glm_point, glm_value, current_x(), 1e-3);
+			derivative_check_log().back().hessian_exact = false;
+		}
+		for (int sweep = 0; sweep < 2; sweep++)
+		{
+			VectorXd x = current_x();
+			double v = best.score;
+			for (int round = 0; round < 6; round++)
+			{
+				NewtonOutcome r = newton_box_search(glm_point, glm_value, x, v, lo_all, hi_all, ftol_of, 100, ntick);
+				if (!r.converged) return false;
+				// The best fit seen may be a point of a difference: continue from it.
+				x = current_x();
+				v = best.score;
+				CriterionPoint c = glm_point(x);
+				if (!c.ok) return false;
+				x = current_x();
+				v = best.score;
+				bool moved = false;
+				for (intptr_t j = 0; j < K; j++)
+				{
+					VectorXd xt = x;
+					if (c.g[j] <= 0 && x[j] < LOG_LAMBDA_MAX) xt[j] = LOG_LAMBDA_MAX;
+					else if (c.g[j] > 0 && x[j] > LOG_LAMBDA_MIN) xt[j] = LOG_LAMBDA_MIN;
+					else continue;
+					const double vt = glm_value(xt);
+					if (std::isfinite(vt) && vt < v) { x = current_x(); v = best.score; moved = true; }
+				}
+				if (!moved) break;
+			}
+			if (n_theta == 0 || !sweep_common_lambda(4)) break;
+		}
+		if (glm_diag_derivs)
+		{
+			check_criterion_derivatives(crit, glm_point, glm_value, current_x(), 1e-3);
+			derivative_check_log().back().hessian_exact = false;
+		}
+		return true;
+	};
+
+	const SmoothSearch glm_mode = (bayes || lambda_fixed || K == 0) ? SmoothSearch::old : read_diag_smooth_search();
+	if (glm_mode == SmoothSearch::old)
+		old_glm_search();
+	else
+	{
+		// The starting state, for the fallback and for the comparison.
+		const std::vector<double> theta0 = log_theta;
+		const Family fam0 = fam_cur;
+		auto reset = [&]() {
+			best = PirlsFit();
+			best.eta = eta_start;
+			best.mu = mu_start;
+			best.beta = VectorXd::Zero(p);
+			have_best = false;
+			log_lambda.assign(K, 0.0);
+			log_theta = theta0;
+			fam_cur = fam0;
 		};
-		VectorXd x0(n_coord);
-		for (intptr_t j = 0; j < nl; j++) x0[j] = log_lambda[j];
-		for (intptr_t j = 0; j < n_theta; j++) x0[nl + j] = log_theta[j];
-		nelder_mead(eval, x0, best.score, 0.1);
+		const auto t0 = std::chrono::steady_clock::now();
+		const bool ok = glm_newton();
+		if (std::getenv("PHON_DIAG_SMOOTH_STATS"))
+			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] %s %s p=%ld K=%ld: %s, %d P-IRLS fits, %d Newton iterations, "
+			             "%d gradients, %.2f s\n", std::string(fam.name.data(), (size_t) fam.name.size()).c_str(),
+			             reml ? "REML" : "UBRE", (long) p, (long) K, ok ? "converged" : "failed", glm_evals,
+			             glm_newton_it, glm_derivs, seconds_since(t0));
+		if (glm_mode == SmoothSearch::compare)
+		{
+			const double t_new = seconds_since(t0);
+			const int e_new = glm_evals;
+			PirlsFit best_new = best;
+			const std::vector<double> ll_new = log_lambda, lt_new = log_theta;
+			const Family fam_new = fam_cur;
+			const bool have_new = have_best;
+			reset();
+			const auto t1 = std::chrono::steady_clock::now();
+			const int s0 = step;
+			old_glm_search();
+			const double t_old = seconds_since(t1);
+			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH] %s %s n=%ld p=%ld K=%ld: new %s V=%.12g (%d fits, %.2f s); "
+			             "old V=%.12g (%d fits, %.2f s); new - old = %.3g\n",
+			             std::string(fam.name.data(), (size_t) fam.name.size()).c_str(), reml ? "REML" : "UBRE",
+			             (long) n, (long) p, (long) K, ok ? "converged" : "FAILED", best_new.score, e_new, t_new,
+			             best.score, step - s0, t_old, best_new.score - best.score);
+			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH]   new:");
+			for (double v : ll_new) std::fprintf(stderr, " %.4f", v);
+			for (double v : lt_new) std::fprintf(stderr, " | %.5f", v);
+			std::fprintf(stderr, "\n[PHON_DIAG_SMOOTH_SEARCH]   old:");
+			for (double v : log_lambda) std::fprintf(stderr, " %.4f", v);
+			for (double v : log_theta) std::fprintf(stderr, " | %.5f", v);
+			std::fprintf(stderr, "\n");
+			if (ok && have_new && best_new.score <= best.score)
+			{
+				best = best_new;
+				log_lambda = ll_new;
+				log_theta = lt_new;
+				fam_cur = fam_new;
+				have_best = true;
+			}
+		}
+		else if (!ok)
+		{
+			reset();
+			old_glm_search();
+		}
 	}
 
 	if (progress) progress(total_steps, total_steps);

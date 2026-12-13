@@ -176,12 +176,14 @@ end_section()
 
 start_section("GAM guards: identified models unchanged, aliased designs refused")
 var e = gg_data("edge.tsv")
-# Log-likelihoods of the audit's check_edge.R (GCV), as before the batch.
+# Log-likelihoods of the audit's check_edge.R (GCV), as before the batch. Updated with the Newton search of the
+# smoothing parameters (batch 13b, stage 2): the derivative-free search gave -1438.186266 and -1478.435654, at GCV
+# scores higher by 3.5e-7 and 5.7e-7 (982.8174549 and 1259.4806787); the λ moved by 1e-4 in log10.
 var mi1 = fit("y ~ g + s(x, by=g)", e)
-check("g + s(x, by=g): log-likelihood as before", mi1.loglik, -1438.186266, 0.0, 0.000001)
+check("g + s(x, by=g): log-likelihood as before", mi1.loglik, -1438.186511, 0.0, 0.000001)
 gg_true("g + s(x, by=g): no difference smooth", mi1.smooth_names[1] == "s(x:a):g")
 var mi2 = fit("y ~ s(x, by=g)", e)
-check("s(x, by=g): log-likelihood as before", mi2.loglik, -1478.435654, 0.0, 0.000001)
+check("s(x, by=g): log-likelihood as before", mi2.loglik, -1478.435835, 0.0, 0.000001)
 gg_refused("x + s(x)", "y ~ x + s(x)", e, "gaussian", "'x' is already part of s(x)")
 gg_refused("x + s(x, by=g)", "y ~ g + x + s(x, by=g)", e, "gaussian", "'x' is already part of s(x, by=g)")
 gg_refused("z + te(x, z)", "y ~ z + te(x, z)", e, "gaussian", "'z' is already part of te(x, z)")
