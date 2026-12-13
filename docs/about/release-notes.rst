@@ -694,6 +694,17 @@ Release notes
   predictions and marginal means give every level its curve, and **Export to R** writes the ordered factor. A second
   ``by``-factor smooth of the same variable is a set of difference smooths too, as in Wieling's (2018)
   ``Lang + ENTenth + s(Time, by=Lang) + s(Time, by=ENTenth)``. See :ref:`the manual <difference-smooths>`.
+- New **random smooths**, ``s(time, speaker, bs=fs)``: a curve of *time* for each speaker, shrunk as a random effect,
+  with three variance components (the wiggliness of the curves, and a random intercept and slope). They are mgcv's
+  factor-smooth interaction on the cubic regression spline basis (``bs = "fs", xt = "cr"``), which the GAM tutorials
+  for phoneticians use for speakers and words: Sóskuthy (2021) shows that without them the tests of the smooths that
+  compare groups of trajectories have type I error rates far above 5 %. mgcv's spelling is accepted (``bs="fs"``,
+  the variables in either order, ``xt="cr"``, ``m=``, which has no effect on this basis, with a note), as are ``by``
+  factors and random reference/difference smooths (``s(time, speaker, bs=fs) + s(time, speaker, by=vowel,
+  bs=fs)``). Predictions include the speaker's curve unless ``re_smooths = "none"``; marginal means leave it out;
+  the scaled residuals redraw it; the **Effects** tab shows the curves of chosen speakers under **Random**; saved
+  analyses, **Export to R**, AR(1) residuals, every family and Bayesian GAMs support them. At the same smoothing
+  parameters the fit is mgcv's to rounding. See :ref:`the manual <random-smooths>`.
 - New **numeric by-variables** on splines, ``s(x, by=z)``: the term *z*·*f*\ (*x*), mgcv's varying-coefficient
   term, not centred. With *z* coded 0/1 it is the **binary difference smooth** of the GAM tutorials
   (``s(Time) + s(Time, by=IsTenth)``), which carries the difference between two groups in height and in shape. See

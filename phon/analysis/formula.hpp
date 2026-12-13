@@ -127,10 +127,19 @@ struct SmoothTerm
 	intptr_t k = 10;           // basis dimension (number of knots, default 10); unused for te()
 	Array<String> margins;     // te(): margin covariates, in formula order (empty for s())
 	Array<intptr_t> margin_k;  // te(): basis dimension of each margin (default 5, as mgcv)
+	// Random smooth s(x, g, bs=fs) (mgcv's factor-smooth interaction): the
+	// grouping factor g, `variable` being the numeric covariate x. The parser
+	// keeps the two variables in the order written; fit() puts the numeric one
+	// in `variable` (mgcv accepts either order). Empty for other terms.
+	String factor;
+	// The m= of an fs term, as written (0 if absent). It has no effect on the
+	// cubic regression spline basis, as in mgcv with xt = "cr"; fit() notes it.
+	intptr_t m = 0;
 
 	bool operator==(const SmoothTerm &other) const
 	{
 		return variable == other.variable && by == other.by && basis == other.basis && k == other.k
+		       && factor == other.factor && m == other.m
 		       && std::equal(margins.begin(), margins.end(), other.margins.begin(), other.margins.end())
 		       && std::equal(margin_k.begin(), margin_k.end(), other.margin_k.begin(), other.margin_k.end());
 	}
@@ -138,6 +147,9 @@ struct SmoothTerm
 	bool has_by() const { return !by.empty(); }
 
 	bool is_tensor() const { return basis == "te" || basis == "ti"; }
+
+	// A random smooth s(x, g, bs=fs).
+	bool is_factor_smooth() const { return basis == "fs"; }
 
 	// Opening of the term: "s(", "te(" or "ti(".
 	String head() const { return is_tensor() ? basis + "(" : String("s("); }
@@ -156,6 +168,7 @@ struct SmoothTerm
 	//   s(duration, by=vowel)    → s(duration, by = vowel, bs = "cr", k = 10)
 	//   s(speaker, bs=re)        → s(speaker, bs = "re")
 	//   s(speaker, by=x, bs=re)  → s(speaker, by = x, bs = "re")
+	//   s(time, spk, bs=fs, k=5) → s(time, spk, bs = "fs", xt = "cr", k = 5)
 	//   te(duration, age)        → te(duration, age, bs = "cr", k = c(5, 5))
 	//   ti(duration, age)        → ti(duration, age, bs = "cr", k = c(5, 5))
 	// With these, mgcv builds the same basis, constraint and penalty (scaled
@@ -226,6 +239,8 @@ struct Formula
 	//   te(x, z)                  tensor product smooth of x and z (k=5 per margin)
 	//   te(x, z, k=c(5, 8))       ... with a basis dimension per margin
 	//   ti(x, z)                  interaction of x and z only (with s(x) + s(z))
+	//   s(x, g, bs=fs)            random smooth: a curve of x per level of the factor g
+	//                             (also bs="fs", xt=cr, m=1, k=, by=; either order of x, g)
 	//   (1 | group)               random intercept
 	//   (1 + slope | group)       random intercept + slope
 	//   (0 + slope | group)       random slope only (no intercept)

@@ -54,6 +54,12 @@ Cases that are there on purpose, because nothing else would catch them:
   is Wieling's (2018) m9.ord (a complete `s(x, by=Lang)` and difference smooths
   by `ENT` and `NLT`, each ordered by the script); `gam_binary_by` his m9.bin,
   with numeric 0/1 by-variables (smooths not centred, as mgcv's).
+  `gam_random_smooth`, `gam_random_smooth_pair` and `gam_random_smooth_poisson`
+  have random smooths, written `s(t, spk, bs = "fs", xt = "cr", k = 5)` (mgcv's
+  default basis for `fs` is `tp`); the pair has the random difference smooths
+  `s(t, spk, by = c.ord, ...)`, with the ordered copy of `c`. A random smooth has
+  three smoothing parameters (`#sp2` and `#sp3` are the ridges of its straight
+  lines, compared in increasing order: their order in mgcv depends on rounding).
 - `multi_model_rows_and_skip`: several models in one export, fitted on
   different rows (a column missing in some rows), with a factor level that
   only occurs in rows one model does not use (so its block must drop it), and

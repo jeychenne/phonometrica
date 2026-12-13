@@ -575,6 +575,21 @@ struct Model
 		// slopes s(g, by=z, bs=re), whose basis is "re").
 		bool by_numeric = false;
 
+		// A random smooth s(x, g, bs=fs) (basis "fs", mgcv's factor-smooth
+		// interaction on the cr basis): the grouping factor g, `variable`
+		// being the covariate x (with ":level" for the slice of a by-factor
+		// level, as other by-factor smooths). Three smoothing parameters:
+		// the wiggliness of the curves and the two ridges on their straight
+		// lines. Empty for every other smooth.
+		String factor;
+
+		bool is_factor_smooth() const { return basis == "fs"; }
+
+		// A random-effect smooth: s(g, bs=re) or a random smooth s(x, g, bs=fs).
+		// Left out of marginal means and population curves, redrawn in scaled
+		// residuals, tested with mgcv's reTest.
+		bool is_random_smooth() const { return basis == "re" || basis_data.type == "re" || basis == "fs"; }
+
 		bool is_tensor() const { return basis == "te" || basis == "ti"; }
 
 		// Opening of the term's label: "te(" or "ti(" for a tensor product smooth, "s(" otherwise.

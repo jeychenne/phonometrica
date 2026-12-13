@@ -1400,7 +1400,7 @@ static std::vector<String> difference_smooth_references(const Formula &formula, 
 	std::vector<String> refs((size_t) formula.smooth.size());
 	auto same_vars = [](const SmoothTerm &a, const SmoothTerm &b) {
 		auto ca = a.covariates(), cb = b.covariates();
-		if (ca.size() != cb.size()) return false;
+		if (ca.size() != cb.size() || a.factor != b.factor) return false;
 		for (intptr_t i = 0; i < ca.size(); i++)
 			if (ca[i] != cb[i]) return false;
 		return true;
@@ -1438,6 +1438,27 @@ static std::vector<String> difference_smooth_references(const Formula &formula, 
 // for a smooth with a numeric by-variable z.
 static String smooth_slice_label(const SmoothTerm &st, const String &level, const String &difference_from)
 {
+	if (st.is_factor_smooth())
+	{
+		// A random smooth: s(x, g, bs=fs), with ":h[a]" for the slice of level
+		// a of a by-factor h and ":h[b-a]" for a difference (see
+		// smooth_term_label in predict.cpp).
+		String l("s(");
+		l.append(st.variable);
+		l.append(", ");
+		l.append(st.factor);
+		l.append(", bs=fs)");
+		if (!level.empty())
+		{
+			l.append(":");
+			l.append(st.by);
+			l.append("[");
+			l.append(level);
+			if (!difference_from.empty()) { l.append("-"); l.append(difference_from); }
+			l.append("]");
+		}
+		return l;
+	}
 	String l(st.head());
 	l.append(st.variable);
 	if (!difference_from.empty())
@@ -1462,13 +1483,45 @@ static String smooth_slice_label(const SmoothTerm &st, const String &level, cons
 	return l;
 }
 
-static Model fit_impl(const DataTable &data, const Formula &formula, const String &family,
+// Random smooths s(x, g, bs=fs): mgcv accepts the numeric variable and the
+// factor in either order. The parser keeps the order written; here the
+// numeric one is put first (SmoothTerm::variable, the factor in `factor`),
+// from the cells of the table (missing cells ignored), so that the rest of
+// the fit, the formula saved with the model and its consumers see one
+// order. A term with two numeric or two categorical variables is refused.
+static Formula order_factor_smooths(const Formula &formula, const DataTable &data)
+{
+	Formula f = formula;
+	std::vector<intptr_t> all_rows((size_t) data.row_count());
+	std::iota(all_rows.begin(), all_rows.end(), 0);
+	for (intptr_t i = 0; i < f.smooth.size(); i++)
+	{
+		auto &st = f.smooth[i];
+		if (!st.is_factor_smooth()) continue;
+		intptr_t a = find_column(data, st.variable), b = find_column(data, st.factor);
+		if (a < 0) throw error("Smooth variable '%' not found in data", st.variable);
+		if (b < 0) throw error("Smooth variable '%' not found in data", st.factor);
+		bool na = is_numeric_column(data, a, all_rows), nb = is_numeric_column(data, b, all_rows);
+		if (na && nb)
+			throw error("The random smooth % needs a numeric variable and a categorical one (the grouping factor), "
+			            "but '%' and '%' are both numeric. If one of them identifies groups (speakers, words), code "
+			            "its levels as text", st.to_string(), st.variable, st.factor);
+		if (!na && !nb)
+			throw error("The random smooth % needs a numeric variable (the covariate of the curves) and a categorical "
+			            "one, but '%' and '%' are both categorical", st.to_string(), st.variable, st.factor);
+		if (!na) std::swap(st.variable, st.factor);
+	}
+	return f;
+}
+
+static Model fit_impl(const DataTable &data, const Formula &formula_in, const String &family,
                        const std::map<String, String> &reference_levels,
                        FittingCallback progress,
                        const PriorSpec *priors,
                        int max_iter,
                        const FitOptions *opts = nullptr)
 {
+	const Formula formula = order_factor_smooths(formula_in, data);
 	if (formula.response.empty()) {
 		throw error("Formula has no response variable");
 	}
@@ -1610,6 +1663,17 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			if (!found) {
 				all_col_indices.push_back(scol);
 			}
+		}
+
+		// The grouping factor of a random smooth.
+		if (formula.smooth[i].is_factor_smooth())
+		{
+			intptr_t gcol = find_column(data, formula.smooth[i].factor);
+			if (gcol < 0) {
+				throw error("Smooth variable '%' not found in data", formula.smooth[i].factor);
+			}
+			if (std::find(all_col_indices.begin(), all_col_indices.end(), gcol) == all_col_indices.end())
+				all_col_indices.push_back(gcol);
 		}
 
 		// Also collect the by-variable if present.
@@ -1823,7 +1887,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			for (intptr_t i = 0; i < formula.smooth.size(); i++)
 			{
 				auto &st = formula.smooth[i];
-				if (st.by == var || (st.basis == "re" && st.variable == var)) factor_role = true;
+				if (st.by == var || (st.basis == "re" && st.variable == var) || st.factor == var) factor_role = true;
 				auto cov = st.covariates();
 				for (intptr_t j = 0; j < cov.size(); j++) other = other || cov[j] == var;
 			}
@@ -2010,7 +2074,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			{
 				if (i == j) continue;
 				auto &a = formula.smooth[i], &b = formula.smooth[j];
-				if (a.basis != "te" || b.basis == "re" || (b.basis == "te" && j < i)) continue;
+				if (a.basis != "te" || b.basis == "re" || b.basis == "fs" || (b.basis == "te" && j < i)) continue;
 				// te(x, z) with its difference smooths te(x, z, by=g).
 				if (!diff_ref[(size_t) i].empty() || !diff_ref[(size_t) j].empty()) continue;
 				auto ca = a.covariates(), cb = b.covariates();
@@ -2092,6 +2156,80 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				slice.smooth_index = si;
 				slice.basis = std::move(basis);
 				smooth_slices.push_back(std::move(slice));
+			}
+			else if (st.is_factor_smooth())
+			{
+				// ── Random smooth s(x, g, bs=fs) ─────────────────────
+				// mgcv's factor-smooth interaction on the cr basis (see
+				// build_fs_basis): a curve of x per level of g, built on all
+				// the rows; with a by-factor h, one masked copy per level of h
+				// (the same basis, penalties and scale, as smoothCon applies the
+				// by-variable after the construction), without the reference
+				// level for a set of difference smooths.
+				if (!is_numeric_column(data, scol, rows)) {
+					throw error("Smooth variable '%' must be numeric", st.variable);
+				}
+				intptr_t gcol = find_column(data, st.factor);
+				auto x_vals = extract_numeric(data, scol, rows);
+				// Levels in byte order, as mgcv's (no reference level: the
+				// levels play symmetric parts).
+				auto glevels = extract_levels(data, gcol, rows, String());
+				std::map<String, intptr_t> gindex;
+				for (intptr_t lv = 0; lv < glevels.size(); lv++) gindex[glevels[lv]] = lv;
+				std::vector<intptr_t> idx;
+				idx.reserve(rows.size());
+				for (intptr_t row : rows) idx.push_back(gindex.at(data.get_cell(row, gcol)));
+				if (glevels.size() < 2) {
+					throw error("The grouping factor '%' of the random smooth % has a single level in the rows used",
+					            st.factor, st.to_string());
+				}
+				auto basis = build_fs_basis(x_vals, glevels, idx, st.k);
+				basis.variable = st.variable;
+
+				auto next_col = [&]() {
+					intptr_t c = n_parametric;
+					for (auto &prev : smooth_slices) c += prev.col_count;
+					return c;
+				};
+				if (st.has_by())
+				{
+					intptr_t bcol = find_column(data, st.by);
+					if (is_numeric_column(data, bcol, rows)) {
+						throw error("A numeric by-variable is not available for random smooths (in %): use a factor, "
+						            "which gives one random smooth per level", st.to_string());
+					}
+					auto levels = extract_levels(data, bcol, rows, lookup_reference(st.by, reference_levels));
+					std::vector<String> by_vals;
+					by_vals.reserve(rows.size());
+					for (intptr_t row : rows) by_vals.push_back(data.get_cell(row, bcol));
+					const String &omit = diff_ref[(size_t) si];
+					for (intptr_t lv = 0; lv < levels.size(); lv++)
+					{
+						if (!omit.empty() && levels[lv] == omit) continue;
+						SmoothSlice slice;
+						slice.difference_from = omit;
+						slice.basis = basis;
+						for (intptr_t i = 0; i < (intptr_t) rows.size(); i++)
+						{
+							if (by_vals[(size_t) i] == levels[lv]) continue;
+							for (intptr_t j = 0; j < basis.k_eff; j++) slice.basis.B(i, j) = 0.0;
+						}
+						slice.col_start = next_col();
+						slice.col_count = basis.k_eff;
+						slice.smooth_index = si;
+						slice.level = levels[lv];
+						smooth_slices.push_back(std::move(slice));
+					}
+				}
+				else
+				{
+					SmoothSlice slice;
+					slice.col_start = next_col();
+					slice.col_count = basis.k_eff;
+					slice.smooth_index = si;
+					slice.basis = std::move(basis);
+					smooth_slices.push_back(std::move(slice));
+				}
 			}
 			else
 			{
@@ -2294,7 +2432,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				for (intptr_t i = 0; i < formula.smooth.size(); i++)
 				{
 					auto &st = formula.smooth[i];
-					if (st.basis == "re" || st.basis == "ti") continue;
+					// A random smooth has no unpenalised part (its straight lines are
+					// shrunk by its own ridges), so x + s(x, g, bs=fs) is identified.
+					if (st.basis == "re" || st.basis == "ti" || st.basis == "fs") continue;
 					// z·f(x) with a numeric z does not contain the straight line in x.
 					if (st.has_by() && is_numeric_column(data, find_column(data, st.by), rows)) continue;
 					auto cov = st.covariates();
@@ -2440,7 +2580,25 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				// by-factor smooth; a difference smooth's and a numeric-by
 				// smooth's are spelled as their label, s(x):g[b-a].1, s(x):z.1.
 				String name;
-				if (!sl.difference_from.empty() || sl.by_numeric)
+				if (st.is_factor_smooth())
+				{
+					// mgcv's s(x,g).1, with :h[a] or :h[b-a] for a by-level.
+					name = "s(";
+					name.append(st.variable);
+					name.append(",");
+					name.append(st.factor);
+					name.append(")");
+					if (!sl.level.empty())
+					{
+						name.append(":");
+						name.append(st.by);
+						name.append("[");
+						name.append(sl.level);
+						if (!sl.difference_from.empty()) { name.append("-"); name.append(sl.difference_from); }
+						name.append("]");
+					}
+				}
+				else if (!sl.difference_from.empty() || sl.by_numeric)
 					name = sl.label;   // s(x):g[b-a].1, s(x):z.1 (mgcv's name for a numeric by)
 				else
 				{
@@ -2539,6 +2697,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				scr.variable.append(sl.level);
 			}
 			scr.basis = st.basis;
+			scr.factor = st.factor;
 			scr.label = sl.label;
 			scr.difference_from = sl.difference_from;
 			scr.by_numeric = sl.by_numeric;
@@ -2594,6 +2753,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				model.smooth_terms[i].basis_data = std::move(sb);
 				model.smooth_terms[i].difference_from = smooth_slices[i].difference_from;
 				model.smooth_terms[i].by_numeric = smooth_slices[i].by_numeric;
+				model.smooth_terms[i].factor = formula.smooth[smooth_slices[i].smooth_index].factor;
 			}
 		}
 	}
@@ -2810,7 +2970,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		std::vector<String> missing;
 		for (auto &sl : smooth_slices)
 		{
-			if (sl.difference_from.empty()) continue;
+			// (Random smooths are not centred: their differences carry their own heights.)
+			if (sl.difference_from.empty() || formula.smooth[sl.smooth_index].is_factor_smooth()) continue;
 			const String &g = formula.smooth[sl.smooth_index].by;
 			bool main = false;
 			for (intptr_t t = 0; t < formula.fixed.size() && !main; t++)
@@ -2826,6 +2987,52 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				g.data(), g.data(), g.data(), g.data());
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(msg);
+		}
+	}
+
+	// ── Random smooths: notes ────────────────────────────────────────
+	// m= has no effect on the cubic regression spline basis (as in mgcv with
+	// xt = "cr": the cr basis has a fixed second-derivative penalty); it is
+	// accepted so that formulas written for mgcv's default thin plate basis
+	// (m = 1, Wieling 2018; Soskuthy 2021) can be used as they are. And
+	// s(g, bs=re) next to a random smooth of the same g duplicates the
+	// random intercept that the random smooth already contains (s(g, by=x,
+	// bs=re), the random slope in x); mgcv fits such a model as written, and
+	// so does Phonometrica, with a note.
+	if (formula.has_smooth_terms())
+	{
+		auto note = [&](const String &msg) {
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(msg);
+		};
+		for (intptr_t i = 0; i < formula.smooth.size(); i++)
+		{
+			auto &st = formula.smooth[i];
+			if (!st.is_factor_smooth()) continue;
+			if (st.m > 0)
+			{
+				String term = st.to_string();
+				note(String::format("The option m=%ld of the random smooth %s has no effect: its curves use the cubic "
+				                    "regression spline basis, whose penalty is always on the second derivative, so that "
+				                    "the straight line of each curve is left to two ridges, a random intercept and a "
+				                    "random slope. In mgcv, m=1 changes the default thin plate basis (xt=\"tp\"), not "
+				                    "the cubic one (xt=\"cr\"), which is what Phonometrica fits.", (long) st.m, term.data()));
+			}
+			for (intptr_t j = 0; j < formula.smooth.size(); j++)
+			{
+				auto &re = formula.smooth[j];
+				if (re.basis != "re" || re.variable != st.factor) continue;
+				if (re.has_by() && re.by != st.variable) continue;
+				String reterm = re.to_string(), term = st.to_string();
+				const char *what = re.has_by() ? "random slope" : "random intercept";
+				note(String::format("%s duplicates the %s that the random smooth %s already contains: the curve of each "
+				                    "level of '%s' includes a random intercept and a random slope in '%s' (the straight "
+				                    "line that its wiggliness penalty leaves to two ridges, each with its own variance). "
+				                    "The model is fitted as written, as mgcv does, but the variance of the %s is then "
+				                    "shared between the two terms, and neither term's is interpretable on its own. Remove "
+				                    "%s unless this is intended.", reterm.data(), what, term.data(), st.factor.data(),
+				                    st.variable.data(), what, reterm.data()));
+			}
 		}
 	}
 

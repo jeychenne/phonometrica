@@ -468,6 +468,13 @@ void compute_names(Plan &plan)
 		}
 		std::string head = str(st.head());
 		std::string p = head + xname + ")", r = head + xrname + ")";
+		if (st.is_factor_smooth())
+		{
+			// A random smooth: "s(x, g, bs=fs)" in Phonometrica, "s(x,g)" in mgcv.
+			const VarDesc *g = plan.var(str(st.factor));
+			p = "s(" + xname + ", " + g->name + ", bs=fs)";
+			r = "s(" + xrname + "," + g->rname + ")";
+		}
 		const VarDesc *by = st.has_by() ? plan.var(str(st.by)) : nullptr;
 		if (!by)
 			plan.smooths.push_back({p, r, xname});
@@ -483,7 +490,7 @@ void compute_names(Plan &plan)
 			std::string ref;
 			for (auto &sm : plan.model->smooth_terms)
 			{
-				if (!sm.is_difference() || sm.by != st.by) continue;
+				if (!sm.is_difference() || sm.by != st.by || sm.factor != st.factor) continue;
 				auto key = smooth_term_key(sm);
 				if (str(key.variable) == xname && std::string(sm.label_head()) == head) ref = str(sm.difference_from);
 			}
@@ -567,6 +574,7 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 	for (auto &st : f.smooth)
 	{
 		for (auto &v : st.covariates()) add_predictor(v);
+		if (st.is_factor_smooth()) add_predictor(st.factor);   // a random smooth's grouping factor
 		if (st.has_by()) add_predictor(st.by);
 	}
 	for (auto &rt : f.random)
@@ -899,6 +907,7 @@ void apply_aliases(Export &ex)
 					for (auto &name : st.margins) rename_one(name);
 				else
 					rename_one(st.variable);
+				if (st.is_factor_smooth()) rename_one(st.factor);
 				if (st.has_by()) rename_one(st.by);
 			}
 			if (plan.r_formula.has_offset()) rename_one(plan.r_formula.offset);
@@ -1060,7 +1069,16 @@ std::vector<EstRow> make_estimates(const Plan &plan)
 		for (intptr_t j = 0; j < m.smooth_terms[i].n_penalties; j++)
 		{
 			std::string suffix = j == 0 ? "" : "#sp" + std::to_string(j + 1);
-			rows.push_back({"smooth", sm.phon + suffix, sm.r + suffix, "log10_sp", m.smooth_log_lambda[off + j]});
+			double v = m.smooth_log_lambda[off + j];
+			// A random smooth: the ridges of its two straight-line directions in
+			// increasing order, as .smooths() in fit.R gives them (which of the two
+			// mgcv lists first depends on the rounding of two zero eigenvalues).
+			if (m.smooth_terms[i].is_factor_smooth() && m.smooth_terms[i].n_penalties == 3 && j >= 1)
+			{
+				double a = m.smooth_log_lambda[off + 1], b = m.smooth_log_lambda[off + 2];
+				v = (j == 1) ? std::min(a, b) : std::max(a, b);
+			}
+			rows.push_back({"smooth", sm.phon + suffix, sm.r + suffix, "log10_sp", v});
 		}
 	}
 	if (m.family == "gaussian")
@@ -1618,6 +1636,9 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 			out += ".smooths <- function(m) {\n";
 			out += "    do.call(rbind, lapply(m$smooth, function(s) {\n";
 			out += "        sp <- log10(m$sp[s$first.sp:s$last.sp])\n";
+			out += "        # bs = \"fs\": the two ridges of the straight lines in increasing order (their order in mgcv\n";
+			out += "        # depends on the rounding of two zero eigenvalues).\n";
+			out += "        if (inherits(s, \"fs.interaction\") && length(sp) == 3) sp[2:3] <- sort(sp[2:3])\n";
 			out += "        edf <- sum(m$edf[s$first.para:s$last.para])\n";
 			out += "        key <- c(s$label, if (length(sp) > 1) paste0(s$label, \"#sp\", 2:length(sp)))\n";
 			out += "        flat <- edf - as.numeric(s$null.space.dim) < 0.01 | sp > 8\n";

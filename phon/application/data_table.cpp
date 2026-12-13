@@ -2644,8 +2644,10 @@ void DataTable::initialize(Runtime &rt)
 			auto &sm = m.smooth_terms[i];
 			// A difference smooth is spelled as in the summary and its
 			// coefficients, s(x):g[b-a] (stats::smooth_term_label).
-			String label = sm.is_difference() ? stats::smooth_term_label(sm) : String(sm.label_head());
-			if (!sm.is_difference())
+			// A random smooth too: s(x, g, bs=fs).
+			const bool by_label = sm.is_difference() || sm.is_factor_smooth();
+			String label = by_label ? stats::smooth_term_label(sm) : String(sm.label_head());
+			if (!by_label)
 			{
 				label.append(sm.variable);
 				if (!sm.by.empty()) { label.append(Substring("):")); label.append(sm.by); }

@@ -377,6 +377,11 @@ String SmoothTerm::to_string() const
 
 	String result("s(");
 	result.append(quote_name(variable));
+	if (is_factor_smooth())
+	{
+		result.append(", ");
+		result.append(quote_name(factor));
+	}
 	if (!by.empty())
 	{
 		result.append(", by=");
@@ -391,6 +396,11 @@ String SmoothTerm::to_string() const
 	{
 		result.append(", k=");
 		result.append(std::to_string(k));
+	}
+	if (is_factor_smooth() && m > 0)
+	{
+		result.append(", m=");
+		result.append(std::to_string(m));
 	}
 	result.append(")");
 	return result;
@@ -423,6 +433,11 @@ String SmoothTerm::to_r_string() const
 
 	String result("s(");
 	result.append(r_quote_name(variable));
+	if (is_factor_smooth())
+	{
+		result.append(", ");
+		result.append(r_quote_name(factor));
+	}
 	if (!by.empty())
 	{
 		result.append(", by = ");
@@ -431,6 +446,10 @@ String SmoothTerm::to_r_string() const
 	result.append(", bs = \"");
 	result.append(basis);
 	result.append("\"");
+	// The curves of a random smooth on the cubic regression spline basis
+	// (mgcv's default for "fs" is "tp"). m is left out: it has no effect
+	// with xt = "cr".
+	if (is_factor_smooth()) result.append(", xt = \"cr\"");
 	// mgcv ignores k for "re" (the dimension is the number of levels).
 	if (basis != "re")
 	{
@@ -596,6 +615,10 @@ Array<String> Formula::all_variables() const
 		auto cov = smooth[i].covariates();
 		for (intptr_t j = 0; j < cov.size(); j++) {
 			add_unique(cov[j]);
+		}
+		// The grouping factor of a random smooth s(x, g, bs=fs).
+		if (smooth[i].is_factor_smooth()) {
+			add_unique(smooth[i].factor);
 		}
 		if (!smooth[i].by.empty()) {
 			add_unique(smooth[i].by);
@@ -1172,7 +1195,8 @@ private:
 	// smooth_term := 's' '(' name [',' option]* ')'
 	//               | 'te' '(' name (',' name)+ [',' option]* ')'
 	// option := 'k' '=' number | 'k' '=' 'c' '(' number (',' number)* ')'
-	//         | 'by' '=' name | 'bs' '=' name
+	//         | 'by' '=' name | 'bs' '=' name | 'm' '=' number | 'xt' '=' name
+	// (s() takes a second variable, and m and xt, only with bs=fs.)
 	//
 	// Examples:
 	//   s(duration)                → SmoothTerm{"duration", "", "cr", 10}
@@ -1180,6 +1204,8 @@ private:
 	//   s(duration, by=speaker)    → SmoothTerm{"duration", "speaker", "cr", 10}
 	//   s(speaker, bs=re)          → SmoothTerm{"speaker", "", "re", 10}
 	//   s(duration, by=speaker, k=15)
+	//   s(time, speaker, bs=fs, k=5, m=1, xt=cr)
+	//                              → random smooth, variable "time", factor "speaker"
 	//   te(duration, age)          → margins {duration, age}, k = 5 each
 	//   te(duration, age, k=c(5, 8), by=vowel)
 	//
@@ -1216,6 +1242,8 @@ private:
 		advance();
 		Array<intptr_t> ks;
 		bool seen_option = false;
+		bool m_given = false;
+		String xt;
 
 		auto read_k = [&](const String &text, double value) -> intptr_t {
 			intptr_t k = (intptr_t) value;
@@ -1243,9 +1271,11 @@ private:
 
 			if (m_current.type != TokenType::Equals)
 			{
-				if (!tensor) {
-					throw error("s() takes a single variable (got '%' after '%'): use te(%, %) for a tensor "
-					            "product smooth", option, vars[0], vars[0], option);
+				// s() takes a second variable only as a random smooth s(x, g, bs=fs),
+				// which is checked once the options have been read.
+				if (!tensor && vars.size() >= 2) {
+					throw error("s() takes at most two variables, and two only for a random smooth "
+					            "s(x, g, bs=fs) (got '%' after '%' and '%')", option, vars[0], vars[1]);
 				}
 				if (seen_option) {
 					throw error("Variable '%' after an option inside %: put the variables first", option, fn_s);
@@ -1303,16 +1333,34 @@ private:
 				}
 				else
 				{
-					if (bs != "cr" && bs != "re") {
-						throw error("Unknown basis type '%' (supported: cr, re)", bs);
+					if (bs != "cr" && bs != "re" && bs != "fs") {
+						throw error("Unknown basis type '%' (supported: cr, re, fs)", bs);
 					}
 					st.basis = bs;
 				}
 				advance();
 			}
+			else if (option == "m" && !tensor)
+			{
+				// mgcv's penalty order. Accepted for random smooths only, where it
+				// has no effect on the cubic basis (checked below).
+				expect(TokenType::Number, "Expected an integer value for m= inside s()");
+				st.m = std::max<intptr_t>(1, (intptr_t) m_current.value);
+				m_given = true;
+				advance();
+			}
+			else if (option == "xt" && !tensor)
+			{
+				// The basis of the curves of a random smooth: mgcv's xt = "cr".
+				// Only the cubic regression spline is available.
+				expect(TokenType::Name, "Expected a basis name for xt= inside s() (xt=cr)");
+				xt = m_current.text;
+				advance();
+			}
 			else
 			{
-				throw error("Unknown smooth term option '%' (supported: k, by, bs)", option);
+				throw error("Unknown smooth term option '%' (supported: k, by, bs%)", option,
+				            tensor ? "" : ", and m, xt for a random smooth s(x, g, bs=fs)");
 			}
 		}
 
@@ -1355,13 +1403,46 @@ private:
 		{
 			st.variable = vars[0];
 			if (!ks.empty()) st.k = ks[0];
+			if (st.is_factor_smooth())
+			{
+				// mgcv's s(x, g, bs = "fs"): a numeric variable and a factor, in
+				// either order (fit() tells them apart from the data).
+				if (vars.size() != 2) {
+					throw error("A random smooth needs a numeric variable and a factor: s(x, g, bs=fs) (got s(%, "
+					            "bs=fs))", vars[0]);
+				}
+				if (vars[0] == vars[1]) {
+					throw error("Variable '%' appears twice in s()", vars[0]);
+				}
+				st.factor = vars[1];
+				if (!xt.empty() && xt != "cr") {
+					throw error("Unknown basis '%' for the curves of the random smooth s(%, %, bs=fs): only the cubic "
+					            "regression spline is available (xt=cr). mgcv's default for bs=\"fs\" is the thin plate "
+					            "spline (xt=\"tp\"), which Phonometrica does not have", xt, vars[0], vars[1]);
+				}
+			}
+			else
+			{
+				if (vars.size() > 1) {
+					throw error("s() takes a single variable (got '%' after '%'): use te(%, %) for a tensor "
+					            "product smooth, or s(%, %, bs=fs) for a random smooth (a curve per level of a "
+					            "factor)", vars[1], vars[0], vars[0], vars[1], vars[0], vars[1]);
+				}
+				if (m_given) {
+					throw error("The option m= is accepted only for a random smooth s(x, g, bs=fs) (where it has no "
+					            "effect: the cubic regression spline has a fixed penalty order)");
+				}
+				if (!xt.empty()) {
+					throw error("The option xt= is accepted only for a random smooth s(x, g, bs=fs), as xt=cr");
+				}
+			}
 		}
 
 		// Check for duplicate smooth on the same variable+by+basis combination.
 		for (intptr_t i = 0; i < f.smooth.size(); i++)
 		{
 			if (f.smooth[i].variable == st.variable && f.smooth[i].by == st.by
-			    && f.smooth[i].basis == st.basis)
+			    && f.smooth[i].basis == st.basis && f.smooth[i].factor == st.factor)
 			{
 				throw error("Duplicate smooth term for variable '%'", st.variable);
 			}

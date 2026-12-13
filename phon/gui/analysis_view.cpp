@@ -4239,7 +4239,7 @@ void AnalysisView::addTensorTerm(const QString &x, const QString &z, const QStri
 	for (intptr_t i = parsed->smooth.size() - 1; i >= 0; i--)
 	{
 		auto &st = parsed->smooth[i];
-		if (st.basis == "re") continue;
+		if (st.basis == "re" || st.is_factor_smooth()) continue;
 		auto cov = st.covariates();
 		bool touches = has(cov, xs) || has(cov, zs);
 		bool drop = false;
@@ -4273,7 +4273,8 @@ void AnalysisView::addTensorTerm(const QString &x, const QString &z, const QStri
 			for (intptr_t i = 0; i < parsed->smooth.size(); i++)
 			{
 				auto &st = parsed->smooth[i];
-				if (!st.is_tensor() && st.basis != "re" && st.variable == v && st.by == bys) present = true;
+				if (!st.is_tensor() && st.basis != "re" && !st.is_factor_smooth() && st.variable == v && st.by == bys)
+					present = true;
 			}
 			if (!present)
 			{
@@ -4520,8 +4521,9 @@ void AnalysisView::removeFromFormula(const QString &name)
 		auto cov = parsed->smooth[i].covariates();
 		bool mentions = false;
 		for (intptr_t v = 0; v < cov.size(); v++) mentions = mentions || cov[v] == name_s;
+		mentions = mentions || parsed->smooth[i].factor == name_s;   // the factor of a random smooth
 		if (mentions) {
-			// s(x), or a te()/ti() with x among its variables.
+			// s(x), or a te()/ti() with x among its variables, or s(x, g, bs=fs) for x or g.
 			parsed->smooth.remove_at(i);
 		}
 		else if (parsed->smooth[i].by == name_s) {
@@ -7551,14 +7553,15 @@ static String by_factor_of(const stats::Model &m, const String &x)
 	return String();
 }
 
-// Random-effect smooths s(g, bs=re): the fitted levels of g, or empty if
-// `g` is not the grouping factor of any.
+// Random-effect smooths s(g, bs=re) and random smooths s(x, g, bs=fs): the
+// fitted levels of g, or empty if `g` is not the grouping factor of any.
 static Array<String> re_smooth_levels(const stats::Model &m, const String &g)
 {
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto &sm = m.smooth_terms[i];
 		if (sm.basis_data.type == "re" && sm.variable == g) return sm.basis_data.levels;
+		if (sm.basis_data.type == "fs" && sm.factor == g) return sm.basis_data.levels;
 	}
 	return Array<String>();
 }
@@ -7580,7 +7583,7 @@ static QString addOffsetColumn(const stats::Model &m, Dataset &grid, intptr_t n_
 static bool has_re_smooths(const stats::Model &m)
 {
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
-		if (stats::smooth_term_key(m.smooth_terms[i]).random_effect) return true;
+		if (stats::smooth_term_key(m.smooth_terms[i]).is_random()) return true;
 	return false;
 }
 
@@ -7726,12 +7729,15 @@ void AnalysisView::populateEffectsFocalCombo()
 		auto qname = QString::fromUtf8(re.group_name.data(), (int) re.group_name.size());
 		m_effects_re_combo->addItem(qname);
 	}
-	// GAM random-effect smooths s(g, bs=re): their grouping factors.
+	// GAM random-effect smooths s(g, bs=re) and random smooths s(x, g, bs=fs):
+	// their grouping factors (for a random smooth, the curves of the chosen
+	// levels of g: population curve plus the level's random curve).
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		if (!key.random_effect) continue;
-		auto qname = QString::fromUtf8(key.variable.data(), (int) key.variable.size());
+		if (!key.is_random()) continue;
+		const String &gname = key.factor_smooth ? key.factor : key.variable;
+		auto qname = QString::fromUtf8(gname.data(), (int) gname.size());
 		if (m_effects_re_combo->findText(qname) < 0)
 			m_effects_re_combo->addItem(qname);
 	}
@@ -8383,6 +8389,17 @@ void AnalysisView::updateEffectsPlot()
 		// The numeric by-variable z of s(x, by=z): at its mean, as emmeans holds it.
 		if (key.by_numeric && grid->find_column(key.by) < 0)
 			grid->add_numeric_column(key.by, std::vector<double>((size_t) n_rows, m.smooth_terms[i].basis_data.by_mean));
+		// The by-factor h of a random smooth s(x, g, by=h, bs=fs) that is not a
+		// parametric term: at its reference level (that of the difference
+		// smooths) or else the first level with a slice. It only matters when
+		// the curves of the levels of g are shown.
+		if (key.is_factor_smooth_slice() && key.by != focal_name && !(has_by && key.by == by_name)
+		    && grid->find_column(key.by) < 0)
+		{
+			const String &lv = key.difference_from.empty() ? key.level : key.difference_from;
+			grid->add_text_column(key.by, std::vector<String>((size_t) n_rows, lv));
+			continue;
+		}
 		if (!key.is_by_factor() || key.by == focal_name) continue;
 		if (has_by && key.by == by_name) continue;
 		if (grid->find_column(key.by) >= 0) continue;
@@ -9388,7 +9405,7 @@ void AnalysisView::populatePostHocFactors()
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		if (key.random_effect) continue;
+		if (key.is_random()) continue;
 		auto cov = key.covariates();
 		for (intptr_t c = 0; c < cov.size(); c++)
 		{

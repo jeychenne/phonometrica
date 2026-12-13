@@ -187,6 +187,13 @@ import test_scaled_residuals
 # against mgcv 1.9-3 and the engine's own fits.
 import test_gam_guards
 
+# Random smooths s(x, g, bs=fs) (fix batch 13b): mgcv's factor-smooth
+# interaction on the cubic regression spline basis, against mgcv 1.9-3
+# (Gaussian with AR(1), Poisson, binomial, Student t; GCV and REML), and
+# their spelling, refusals, notes, prediction, marginal means, scaled
+# residuals and Bayesian fit.
+import test_gam_fs
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

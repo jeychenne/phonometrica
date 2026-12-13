@@ -81,9 +81,11 @@ static String validate_scope(const Model &model, const PredictOptions &opts)
 		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
 		{
 			auto &sm = model.smooth_terms[i];
-			if (sm.basis_data.type != "re" && sm.basis != "re") continue;
-			if (sm.variable == opts.re_smooths) found = true;
-			std::string g(sm.variable.data(), sm.variable.size());
+			if (!sm.is_random_smooth()) continue;
+			// s(g, bs=re) by its grouping factor; a random smooth s(x, g, bs=fs) too.
+			const String &gname = sm.is_factor_smooth() ? sm.factor : sm.variable;
+			if (gname == opts.re_smooths) found = true;
+			std::string g(gname.data(), gname.size());
 			if (valid.find("\"" + g + "\"") == std::string::npos)
 				valid += ", \"" + g + "\"";
 		}
@@ -101,8 +103,9 @@ static String validate_scope(const Model &model, const PredictOptions &opts)
 		                            std::string(opts.re_form.data(), opts.re_form.size()).c_str());
 		bool re_smooth = false;
 		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
-			if (model.smooth_terms[i].basis_data.type == "re" || model.smooth_terms[i].basis == "re") re_smooth = true;
-		if (re_smooth) msg.append(" Its random-effect smooths s(g, bs = \"re\") are selected with re_smooths.");
+			if (model.smooth_terms[i].is_random_smooth()) re_smooth = true;
+		if (re_smooth) msg.append(" Its random-effect smooths (s(g, bs = \"re\"), s(x, g, bs = \"fs\")) are selected with "
+		                          "re_smooths.");
 		return msg;
 	}
 	if (opts.type != "ci") {
@@ -250,13 +253,14 @@ static bool build_param_row(const DataTable &newdata, intptr_t row, const Design
 
 
 // Whether a smooth term contributes under opts.re_smooths: always for
-// non-"re" smooths; for s(g, bs="re") per the option.
+// smooths that are not random effects; for s(g, bs="re") and the random
+// smooths s(x, g, bs=fs) per the option (by their grouping factor g).
 static bool smooth_included(const Model::SmoothResult &sm, const PredictOptions &opts)
 {
-	if (sm.basis_data.type != "re" && sm.basis != "re") return true;
+	if (!sm.is_random_smooth()) return true;
 	if (opts.re_smooths == "all") return true;
 	if (opts.re_smooths == "none") return false;
-	return sm.variable == opts.re_smooths;
+	return (sm.is_factor_smooth() ? sm.factor : sm.variable) == opts.re_smooths;
 }
 
 
@@ -348,6 +352,44 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 			return false;
 		}
 
+		if (bd.type == "fs")
+		{
+			// A random smooth s(x, g, bs=fs) [, by=h]: the curve of the row's
+			// level of g at x (mgcv's Predict.matrix.fs.interaction), zero
+			// for a level of g not seen in the fit (the population curve),
+			// and for the slice of a by-factor level, zero unless the row has
+			// that level of h.
+			if (key.is_factor_smooth_slice())
+			{
+				intptr_t hcol;
+				if (!column_of(sm.by, hcol)) return false;
+				String hl = newdata.get_cell(row, hcol);
+				if (hl.empty()) {
+					row_error = String("missing value (by-factor)");
+					return false;
+				}
+				if (hl != key.level) continue;   // another level of h (or its reference level): zero
+			}
+			intptr_t gcol, xcol;
+			if (!column_of(sm.factor, gcol) || !column_of(key.variable, xcol)) return false;
+			String cell = newdata.get_cell(row, gcol);
+			if (cell.empty()) {
+				row_error = String("missing value (grouping factor of a random smooth)");
+				return false;
+			}
+			double xv = 0;
+			if (!parse_numeric_cell(newdata, row, xcol, xv, row_error, "smooth predictor"))
+				return false;
+			intptr_t lv = -1;
+			for (intptr_t j = 0; j < bd.levels.size(); j++)
+				if (bd.levels[j] == cell) { lv = j; break; }
+			if (lv < 0) continue;   // unseen level: the block stays at zero
+			Array<double> B_row = bd.predict_factor_smooth({ xv }, { lv });
+			for (intptr_t j = 0; j < sm.col_count && j < B_row.ncol(); j++)
+				x_row[(size_t)(sm.col_start + j)] = B_row(0, j);
+			continue;
+		}
+
 		if (bd.type == "re")
 		{
 			intptr_t gcol;
@@ -392,7 +434,7 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 				for (intptr_t k = 0; k < model.smooth_terms.size() && !known; k++)
 				{
 					auto &other = model.smooth_terms[k];
-					if (other.by != sm.by || other.basis_data.type == "re") continue;
+					if (other.by != sm.by || other.basis_data.type == "re" || other.is_factor_smooth()) continue;
 					auto okey = smooth_term_key(other);
 					known = (okey.variable == key.variable && okey.level == level);
 					// The reference level of difference smooths has no slice:
@@ -840,6 +882,26 @@ static bool conditional_se(const Model &model, const std::vector<intptr_t> &idx,
 String smooth_term_label(const Model::SmoothResult &sm)
 {
 	auto key = smooth_term_key(sm);
+	if (sm.is_factor_smooth())
+	{
+		// s(x, g, bs=fs); s(x, g, bs=fs):h[a] for the slice of level a of a
+		// by-factor h, s(x, g, bs=fs):h[b-a] for a difference.
+		String l("s(");
+		l.append(key.variable);
+		l.append(", ");
+		l.append(sm.factor);
+		l.append(", bs=fs)");
+		if (!key.level.empty())
+		{
+			l.append(":");
+			l.append(sm.by);
+			l.append("[");
+			l.append(key.level);
+			if (sm.is_difference()) { l.append("-"); l.append(sm.difference_from); }
+			l.append("]");
+		}
+		return l;
+	}
 	String l(sm.label_head());
 	if (sm.is_difference() && key.is_by_factor())
 	{
@@ -873,9 +935,23 @@ String difference_smooth_note(const Model &model)
 		if (!sm.is_difference()) continue;
 		auto key = smooth_term_key(sm);
 		std::string id = std::string(sm.label_head()) + std::string(key.variable.data(), (size_t) key.variable.size()) +
+		                 "|" + std::string(sm.factor.data(), (size_t) sm.factor.size()) +
 		                 "|" + std::string(sm.by.data(), (size_t) sm.by.size());
 		if (std::find(done.begin(), done.end(), id) != done.end()) continue;
 		done.push_back(id);
+		if (sm.is_factor_smooth())
+		{
+			// Random reference/difference smooths (Soskuthy 2021):
+			// s(x, g, bs=fs) + s(x, g, by=h, bs=fs).
+			String fs = String::format("s(%s, %s, bs=fs)", key.variable.data(), sm.factor.data());
+			String s = String::format("%s:%s[l-%s]: the random curves (one per level of '%s') of level l of '%s' minus "
+			                          "those of the reference level '%s' (the curves of '%s' are %s).", fs.data(),
+			                          sm.by.data(), sm.difference_from.data(), sm.factor.data(), sm.by.data(),
+			                          sm.difference_from.data(), sm.difference_from.data(), fs.data());
+			if (!out.empty()) out.append(" ");
+			out.append(s);
+			continue;
+		}
 		String head(sm.label_head());
 		head.append(key.variable);
 		// The complete smooth of the same variable: the one without by, or
@@ -885,7 +961,7 @@ String difference_smooth_note(const Model &model)
 		{
 			auto &o = model.smooth_terms[k];
 			auto ok = smooth_term_key(o);
-			if (o.is_difference() || ok.random_effect || ok.by_numeric || ok.variable != key.variable ||
+			if (o.is_difference() || ok.random_effect || ok.factor_smooth || ok.by_numeric || ok.variable != key.variable ||
 			    std::string(o.label_head()) != std::string(sm.label_head()))
 				continue;
 			complete = head;
@@ -917,8 +993,10 @@ SmoothTermKey smooth_term_key(const Model::SmoothResult &sm)
 	key.difference_from = sm.difference_from;
 	key.by_numeric = sm.by_numeric;
 	key.random_effect = (sm.basis == "re" || sm.basis_data.type == "re");
+	key.factor_smooth = sm.is_factor_smooth();
+	key.factor = sm.factor;
 	key.variable = sm.variable;
-	if (!sm.by.empty() && !key.random_effect && !key.by_numeric)
+	if (!sm.by.empty() && (!key.random_effect || key.factor_smooth) && !key.by_numeric)
 	{
 		// By-factor slice: fitting.cpp labels it "<x>:<level>", and the basis
 		// records x itself. The label is split after x: a level may contain
@@ -1226,10 +1304,12 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	for (intptr_t i = 0; i < formula.smooth.size(); i++)
 	{
 		auto &st = formula.smooth[i];
-		if (st.basis == "re" && (opts.re_smooths == "none"
-		    || (opts.re_smooths != "all" && opts.re_smooths != st.variable)))
+		const String &gname = st.is_factor_smooth() ? st.factor : st.variable;
+		if ((st.basis == "re" || st.is_factor_smooth()) && (opts.re_smooths == "none"
+		    || (opts.re_smooths != "all" && opts.re_smooths != gname)))
 			continue; // excluded: its columns are not needed
 		auto cov = st.covariates();
+		if (st.is_factor_smooth()) cov.append(st.factor);
 		for (intptr_t c = 0; c < cov.size(); c++)
 		{
 			if (require_col(cov[c]) < 0) {

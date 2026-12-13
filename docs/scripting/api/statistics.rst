@@ -70,7 +70,9 @@ duplicated predictor...) raises an error that names them. So does a GAM whose sm
 smooths...), with the exception of difference smooths: with ``s(x)`` and ``s(x, by=g)`` in the same
 formula, or two ``by``-factor smooths of *x*, the later ``by`` smooth leaves out the reference level
 of its factor and describes the differences from the complete curve (see *Difference smooths* and
-*Numeric by-variables* in the chapter on statistical analysis). See *How a formula is read* in the
+*Numeric by-variables* in the chapter on statistical analysis). A random smooth ``s(x, g, bs=fs)`` (a
+curve of *x* per level of the factor *g*, mgcv's factor-smooth interaction with ``xt = "cr"``) has no
+unpenalized part and combines with ``x``, ``g`` and ``s(x)`` (see *Random smooths*). See *How a formula is read* in the
 chapter on statistical analysis for the rules. A frequentist model without random effects whose
 response has no finite maximum-likelihood estimate at all raises an error too: a
 binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0;
@@ -536,7 +538,10 @@ As above, but with an ``options`` table that controls the output. All fields are
   adds it), so it is somewhat too narrow with few speakers or few observations per speaker: see
   "What conditional prediction means precisely" in the manual.
 * ``re_smooths`` (``String``, default ``"all"``): which random-effect smooths
-  (``s(g, bs=re)`` and ``s(g, by=x, bs=re)``) of a GAM contribute to the prediction.
+  (``s(g, bs=re)`` and ``s(g, by=x, bs=re)``) and random smooths (``s(x, g, bs=fs)``) of a GAM
+  contribute to the prediction, named by their grouping factor ``g``. A random smooth gives the
+  row the curve of its level of ``g`` (zero, the population curve, for a level not seen at fit
+  time, where mgcv returns ``NA``).
 
   - ``"all"`` (default): all of them, as mgcv's ``predict.gam`` does. Each row gets the
     random intercept (and slope) of its level of ``g``. A level that was not seen at fit
@@ -1079,7 +1084,10 @@ Number of smooth terms in the model (0 if none).
 
 List of smooth-term labels (e.g. ``"s(time)"``; ``"s(time:a):vowel"`` for level *a* of a by-factor
 smooth; ``"s(time):vowel[i-a]"`` for the difference smooth of level *i* from the reference level
-*a*, in ``F2 ~ vowel + s(time) + s(time, by=vowel)``; ``"s(time):z"`` for a numeric by-variable *z*).
+*a*, in ``F2 ~ vowel + s(time) + s(time, by=vowel)``; ``"s(time):z"`` for a numeric by-variable *z*;
+``"s(time, speaker, bs=fs)"`` for a random smooth, with ``":vowel[i]"`` for the level of a ``by``-factor
+and ``":vowel[i-a]"`` for a random difference smooth). The coefficients of a random smooth are named
+``s(time,speaker).1``, ... (with the same suffixes), as in mgcv.
 
 .. attribute:: smooth_edf
 
@@ -1096,7 +1104,9 @@ Array of approximate *p*-values, one per smooth term.
 .. attribute:: smooth_log_lambda
 
 Array of log10 smoothing parameters, one per smooth term, except that a tensor product
-smooth ``te()`` or ``ti()`` has one per margin (in the order of its variables). They are on
+smooth ``te()`` or ``ti()`` has one per margin (in the order of its variables), and a random smooth
+``s(x, g, bs=fs)`` three: the wiggliness of its curves, then the ridges of the two directions of
+their straight lines (see *Random smooths* in the chapter on statistical analysis). They are on
 ``mgcv``'s scale (``log10(m$sp)``) for the response as given, the Student-*t* family included (its
 fit is made on a rescaled response and carried back, so that it is the same model in every unit:
 multiplying the response by *c* shifts these values by :math:`-2 \log_{10} c`).
@@ -1331,7 +1341,9 @@ List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"sd(residual)
 Bayesian GAM has one for the standard deviation of each smooth: ``"sd(s(x))"``,
 ``"sd(s(x:a))"`` for level ``a`` of a by-factor smooth, ``"sd(s(x):g[b-a])"`` for a difference
 smooth, ``"sd(s(x):z)"`` for a numeric by-variable, ``"sd(te(x*z))[x]"`` for each
-variable of a tensor product smooth, and ``"sd(Intercept|g)"`` for ``s(g, bs=re)``.
+variable of a tensor product smooth, ``"sd(Intercept|g)"`` for ``s(g, bs=re)``, and
+``"sd(s(x|g))[1]"`` to ``"[3]"`` for a random smooth ``s(x, g, bs=fs)`` (the wiggliness of the curves,
+then the two straight-line directions).
 
 .. attribute:: hyper_posterior_mean
 

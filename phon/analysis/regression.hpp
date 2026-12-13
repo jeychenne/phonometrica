@@ -150,6 +150,7 @@ struct SmoothColumnRange
 	String label;         // the term's label in messages, e.g. "s(x)" (built from the fields above if empty)
 	String difference_from; // difference smooths: the reference level of `by` (label s(x):g[b-a]); empty otherwise
 	bool by_numeric = false; // spline smooth with a numeric by-variable, s(x, by=z) (label s(x):z)
+	String factor;        // random smooth s(x, g, bs=fs) (basis "fs"): the grouping factor g; empty otherwise
 };
 
 

@@ -227,6 +227,9 @@ below). The parts reimplemented are:
 - tensor product smooths ``te()`` and tensor product interactions ``ti()`` (``smooth.construct.tensor.smooth.spec``,
   ``tensor.prod.model.matrix``; Wood 2006; Wood 2017, §5.6);
 - random-effect smooths ``s(g, bs = "re")`` and ``s(g, by = x, bs = "re")`` (``smooth.construct.re.smooth.spec``);
+- random smooths, the factor-smooth interaction ``s(x, g, bs = "fs", xt = "cr")``
+  (``smooth.construct.fs.smooth.spec`` with ``nat.param``, and ``Predict.matrix.fs.interaction``): a curve per level
+  of a factor, in the parameterisation where its three penalties are diagonal;
 - a penalized iteratively re-weighted least squares fit with step halving as in ``gam.fit3`` (with Phonometrica's own
   weights, convergence rule and thresholds), and smoothing-parameter selection by GCV or UBRE (``method =
   "GCV.Cp"``) and by REML, Laplace-approximate for non-Gaussian families
@@ -246,7 +249,8 @@ below). The parts reimplemented are:
 How the code relates to mgcv's source: the test of a spline smooth (``wood_test_stat``) is a line-by-line C++
 translation of mgcv's ``testStat``; the test of a random-effect smooth (``reTest``, ``recov``), the loop of smooth
 tests (``summary.gam``), the tensor-product constructor (``smooth.construct.tensor.smooth.spec``) and the AR(1)
-transform (``bam.fit``, ``AR.resid``) are adapted from mgcv's source; the penalty scaling (``scale.penalty``) and the
+transform (``bam.fit``, ``AR.resid``) and the random-smooth constructor (``smooth.construct.fs.smooth.spec``,
+``nat.param``, ``Predict.matrix.fs.interaction``) are adapted from mgcv's source; the penalty scaling (``scale.penalty``) and the
 test of a constant numeric by-variable are taken from ``smoothCon``; the other routines were written with the source
 as the reference. These parts are included under the terms of the GNU GPL version 3 or later, which mgcv's licence
 (GPL-2 or later) allows, and the source files concerned carry mgcv's copyright notice (Copyright (C) Simon N. Wood).

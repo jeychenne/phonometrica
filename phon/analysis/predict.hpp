@@ -26,8 +26,9 @@
  *              (audit A7-F6) and the random-effects row of new data built from the random terms (A7-F11).            *
  *            - GAM smooths via persisted basis_data. By-factor smooths s(x, by=f): each level's block is the shared   *
  *              basis at x for rows of that level, zeros otherwise (an unseen level of f cannot be predicted).         *
- *              Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"): always included, as in mgcv; an unseen   *
- *              level of g gives the population-level prediction (random effect = 0), as predict.gam does.            *
+ *              Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"), and random smooths s(x, g, bs="fs"):     *
+ *              included by default, as in mgcv (re_smooths selects them); an unseen level of g gives the            *
+ *              population-level prediction (random effect or curve = 0), as predict.gam does.                       *
  *            - The offset, if the formula has one: its value in the row (the stored values at the rows of the fit,   *
  *              the offset column of newdata otherwise) is added to the linear predictor, as R's predict() does.      *
  *            - Both Frequentist and Bayesian estimation. For Bayesian models, the same X·β / x'Vx arithmetic          *
@@ -91,7 +92,8 @@ struct PredictOptions
 	// Anything but "none" on a model without random effects is refused.
 	String re_form = "none";
 
-	// GAM random-effect smooths s(g, bs="re") [and s(g, by=z, bs="re")]:
+	// GAM random-effect smooths s(g, bs="re") [and s(g, by=z, bs="re")], and
+	// random smooths s(x, g, bs=fs), named by their grouping factor g:
 	// which ones contribute to the prediction.
 	//   "all" (default) — all of them, as mgcv's predict.gam does. A row
 	//                     whose level of g was not seen at fit time gets a
@@ -137,8 +139,17 @@ struct SmoothTermKey
 	String difference_from;     // difference smooths: the reference level of `by`, which has no slice
 	bool random_effect = false; // bs="re"
 	bool by_numeric = false;    // spline smooth with a numeric by-variable s(x, by=z): the term z·f(x)
+	// A random smooth s(x, g, bs=fs): `variable` is x, `factor` is g, and for the
+	// slice of a by-factor level, `by` and `level` are set as for other
+	// by-factor smooths. It is a random effect, not a by-factor smooth of x:
+	// is_by_factor() is false, and population curves leave it out.
+	bool factor_smooth = false;
+	String factor;
 
-	bool is_by_factor() const { return !by.empty() && !random_effect && !by_numeric; }
+	bool is_by_factor() const { return !by.empty() && !random_effect && !by_numeric && !factor_smooth; }
+	bool is_factor_smooth_slice() const { return factor_smooth && !by.empty(); }
+	// Any random-effect smooth (s(g, bs=re) or s(x, g, bs=fs)).
+	bool is_random() const { return random_effect || factor_smooth; }
 	bool is_difference() const { return !difference_from.empty(); }
 
 	// The numeric covariates of a spline smooth: the margins of a te(), the
@@ -160,7 +171,8 @@ SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);
 // level a, as its coefficients (s(x):g[b-a].1, ...). A smooth with a numeric
 // by-variable z is "s(x):z", as mgcv labels it. Otherwise "s(x)",
 // "s(x:a)" for the slice of level a of an ordinary by-factor smooth,
-// "s(g, bs=re)", "s(g):z" for a random slope, "te(x,z)".
+// "s(g, bs=re)", "s(g):z" for a random slope, "te(x,z)", "s(x, g, bs=fs)" for a
+// random smooth (":h[a]" or ":h[b-a]" appended for the slice of a by-factor level).
 String smooth_term_label(const Model::SmoothResult &sm);
 
 // The line that summaries print under the table of smooth terms of a model

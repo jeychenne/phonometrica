@@ -231,6 +231,12 @@ export_case("gam_difference_reference", fit("y_count ~ vowel + s(duration, k=8) 
 var wl = load(data_path("gam_guards/tutorial_models.tsv"))
 export_case("gam_difference_other_factors", fit("y ~ Lang + ENT + NLT + s(x, by=Lang) + s(x, by=ENT) + s(x, by=NLT, k=20)", wl, "gaussian", reml), wl, {})
 export_case("gam_binary_by", fit("y ~ Lang + s(x, by=Lang) + s(x, by=isENT) + s(x, by=isNLT, k=20)", wl, "gaussian", reml), wl, {})
+# Random smooths s(x, g, bs=fs) (fix batch 13b): mgcv's s(x, g, bs = "fs", xt = "cr"), with a difference smooth
+# (Wieling's m5), and the random reference/difference pair (the script orders c for the by-factor random smooth).
+var tj = load(data_path("gam_fs/traj.tsv"))
+export_case("gam_random_smooth", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", tj, "gaussian", reml), tj, {})
+export_case("gam_random_smooth_pair", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, spk, by=c, bs=fs, k=5)", tj, "gaussian", reml), tj, {})
+export_case("gam_random_smooth_poisson", fit("cnt ~ c + s(t) + s(t, spk, bs=fs, k=5)", tj, "poisson", reml), tj, {})
 # Non-syntactic names in the response, a smooth, a by-factor (with a user-set
 # reference level), a bs=re grouping variable and its numeric by-variable: the
 # script must alias them all. Two models, because with the by-factor smooth and

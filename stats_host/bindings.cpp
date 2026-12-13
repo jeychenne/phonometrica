@@ -665,7 +665,8 @@ void register_model_fields(Runtime &rt)
 			auto &sm = m.smooth_terms[i];
 			// A difference smooth is spelled as in the summary and its
 			// coefficients, s(x):g[b-a] (stats::smooth_term_label).
-			if (sm.is_difference())
+			// A random smooth too: s(x, g, bs=fs).
+			if (sm.is_difference() || sm.is_factor_smooth())
 			{
 				items.append(Variant::make(stats::smooth_term_label(sm)));
 				continue;

@@ -702,6 +702,12 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			QString sub = sm.is_difference()
 			    ? tr("difference from %1 = %2").arg(qs(sm.by), qs(sm.difference_from))
 			    : (sm.basis != "re" && !sm.by.empty()) ? tr("by %1").arg(qs(sm.by)) : QString();
+			// A random smooth: a curve per level of its grouping factor, tested as a random effect.
+			if (sm.is_factor_smooth())
+			{
+				QString what = tr("random curves, one per level of %1").arg(qs(sm.factor));
+				sub = sub.isEmpty() ? what : what + QStringLiteral("; ") + sub;
+			}
 			const bool s_sig = sm.p_value < 0.05;
 			const ReportTone sec = s_sig ? ReportTone::Normal : ReportTone::Dim;
 			TableBlock::Row row(5);

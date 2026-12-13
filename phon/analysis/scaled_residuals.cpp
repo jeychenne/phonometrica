@@ -426,9 +426,10 @@ struct GroupDraw
 	intptr_t offset = 0;                // position of the group's coefficients among those of a simulation
 };
 
+// s(g, bs = "re") and the random smooths s(x, g, bs = "fs").
 static bool is_re_smooth(const Model::SmoothResult &sm)
 {
-	return sm.basis == "re" || sm.basis_data.type == "re";
+	return sm.is_random_smooth();
 }
 
 static const char *refit_message =
@@ -670,6 +671,49 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		for (intptr_t t : re_smooths)
 		{
 			const auto &sm = m.smooth_terms[t];
+			if (sm.is_factor_smooth())
+			{
+				// A random smooth s(x, g, bs = "fs"): K coefficients per level of g
+				// (k_eff = K J), whose three penalties are diagonal (build_fs_basis):
+				// the wiggliness on the first K − 2, a ridge on each of the last two.
+				// Coefficient t of a level has the prior N(0, scale / (λ_m d_m)),
+				// with λ_m the smoothing parameter of its penalty and d_m the
+				// diagonal of that penalty once scaled: each of the three variance
+				// components is redrawn from its own smoothing parameter, and the
+				// curve of each level is drawn afresh. Its row of X is the level's
+				// block (zero for the rows of other levels of a by-factor).
+				const auto &bd = sm.basis_data;
+				const intptr_t K = bd.k;
+				if (K < 3 || bd.penalty_diag.size() != 3 || sm.col_count % K != 0)
+					throw std::runtime_error(refit_message);
+				const intptr_t off = m.smooth_lambda_offset(t);
+				GroupDraw gd;
+				gd.nterms = K;
+				gd.nlevels = sm.col_count / K;
+				gd.L = Eigen::MatrixXd::Zero(K, K);
+				for (intptr_t c = 0; c < K; c++)
+				{
+					const intptr_t pm = (c < K - 2) ? 0 : (c == K - 2 ? 1 : 2);
+					const double prec = std::pow(10.0, m.smooth_log_lambda[off + pm]) * bd.penalty_diag[(size_t) pm];
+					gd.L(c, c) = prec > 0 ? std::sqrt(scale / prec) : 0.0;
+				}
+				gd.indices.assign((size_t) n, 0);
+				gd.Z.assign((size_t) (n * K), 0.0);
+				for (intptr_t i = 0; i < n; i++)
+				{
+					for (intptr_t j = 0; j < gd.nlevels; j++)
+					{
+						bool nz = false;
+						for (intptr_t c = 0; c < K && !nz; c++) nz = X[(sm.col_start + j * K + c) * n + i] != 0;
+						if (!nz) continue;
+						gd.indices[(size_t) i] = j;
+						for (intptr_t c = 0; c < K; c++) gd.Z[(size_t) (i * K + c)] = X[(sm.col_start + j * K + c) * n + i];
+						break;
+					}
+				}
+				in->groups.push_back(std::move(gd));
+				continue;
+			}
 			const double log10_lambda = m.smooth_log_lambda[m.smooth_lambda_offset(t)];
 			const double variance = scale / std::pow(10.0, log10_lambda);
 			GroupDraw gd;

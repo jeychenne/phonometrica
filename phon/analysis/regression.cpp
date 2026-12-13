@@ -1224,12 +1224,18 @@ struct PenaltySet
 		Eigen::MatrixXd S;    // col_count × col_count
 		Eigen::MatrixXd Sr;   // U' S U on the block's range space (several penalties only)
 		Eigen::MatrixXd E;    // rank(S) × col_count square root: E'E = S
+		Eigen::VectorXd d;    // diagonal of S, when every penalty of the block is diagonal
 	};
 	struct Block
 	{
 		intptr_t first = 0, count = 0; // its penalties: [first, first + count)
 		intptr_t rank = 0;
 		double logdet = 0;    // log|S|₊ (single penalty only)
+		// Every penalty of the block is diagonal (a random smooth s(x, g,
+		// bs=fs)): Σ_m λ_m S_m is diagonal and its log pseudo-determinant is
+		// the sum of the logs of its positive entries, with no
+		// eigendecomposition at each evaluation.
+		bool diagonal = false;
 	};
 	std::vector<Penalty> penalties;
 	std::vector<Block> blocks;
@@ -1278,6 +1284,25 @@ struct PenaltySet
 				continue;
 			}
 			if (b.rank == 0) continue;
+			if (b.diagonal)
+			{
+				const intptr_t q = penalties[b.first].col_count;
+				for (intptr_t i = 0; i < q; i++)
+				{
+					double sum = 0, ref = 0;
+					for (intptr_t m = b.first; m < b.first + b.count; m++)
+					{
+						sum += std::pow(10.0, ll[m]) * penalties[m].d[i];
+						ref += penalties[m].d[i];
+					}
+					if (ref > 0)
+					{
+						if (!(sum > 0)) return -std::numeric_limits<double>::infinity();
+						v += std::log(sum);
+					}
+				}
+				continue;
+			}
 			std::vector<Eigen::MatrixXd> Sr;
 			std::vector<double> lam;
 			for (intptr_t m = b.first; m < b.first + b.count; m++)
@@ -1316,6 +1341,17 @@ static PenaltySet make_penalty_set(const std::vector<SmoothColumnRange> &smooth_
 			pm.col_count = sr.col_count;
 			pm.S = Map<const MatrixXd>(S.data(), sr.col_count, sr.col_count);
 			S_sum += pm.S;
+			if ((pm.S - MatrixXd(pm.S.diagonal().asDiagonal())).cwiseAbs().maxCoeff() == 0.0
+			    && pm.S.diagonal().minCoeff() >= 0.0)
+			{
+				// A diagonal penalty (random smooths): E has one row √s_ii e_i'
+				// per positive entry.
+				std::vector<intptr_t> pos;
+				for (intptr_t i = 0; i < sr.col_count; i++) if (pm.S(i, i) > 0) pos.push_back(i);
+				pm.E = MatrixXd::Zero((intptr_t) pos.size(), sr.col_count);
+				for (size_t j = 0; j < pos.size(); j++) pm.E((intptr_t) j, pos[j]) = std::sqrt(pm.S(pos[j], pos[j]));
+			}
+			else
 			{
 				// Square root E (E'E = S) from the positive eigenvalues.
 				SelfAdjointEigenSolver<MatrixXd> ep(0.5 * (pm.S + pm.S.transpose()));
@@ -1328,6 +1364,30 @@ static PenaltySet make_penalty_set(const std::vector<SmoothColumnRange> &smooth_
 					pm.E.row((intptr_t) j) = std::sqrt(ev[pos[j]]) * ep.eigenvectors().col(pos[j]).transpose();
 			}
 			ps.penalties.push_back(std::move(pm));
+		}
+
+		// Several penalties that are all diagonal (a random smooth): the rank is
+		// the number of positive entries of their sum, and log|S_λ|₊ is
+		// computed from the diagonals at each λ (PenaltySet::log_pdet).
+		if (b.count > 1)
+		{
+			b.diagonal = true;
+			for (intptr_t m = b.first; m < b.first + b.count && b.diagonal; m++)
+			{
+				auto &S = ps.penalties[m].S;
+				b.diagonal = (S - MatrixXd(S.diagonal().asDiagonal())).cwiseAbs().maxCoeff() == 0.0
+				             && S.diagonal().minCoeff() >= 0.0;
+			}
+			if (b.diagonal)
+			{
+				for (intptr_t m = b.first; m < b.first + b.count; m++)
+					ps.penalties[m].d = ps.penalties[m].S.diagonal();
+				b.rank = 0;
+				for (intptr_t i = 0; i < sr.col_count; i++) if (S_sum(i, i) > 0) b.rank++;
+				ps.rank += b.rank;
+				ps.blocks.push_back(b);
+				continue;
+			}
 		}
 
 		// Rank (and, for a single penalty, log|S|₊) at λ = 1.
@@ -1861,7 +1921,7 @@ static SmoothTest random_effect_test(intptr_t m, const std::vector<SmoothColumnR
 // the loop over the smooth terms of summary.gam and the edf1 of
 // gam.fit3.post.proc, mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version
 // 2 or later; see the header); the choice between the two tests is made here
-// on the basis type ("re").
+// on the basis type ("re" and "fs": no unpenalised null space).
 //   F_infl: (X'WX + S_λ)⁻¹ X'WX, whose diagonal gives the EDF;
 //   Vp: Bayesian covariance; sig2: scale (1 if fixed);
 //   est_scale: Gaussian (F test against res_df = n − Σ edf) or not (χ²).
@@ -1883,6 +1943,7 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 		sm.col_start = sr.col_start;
 		sm.col_count = sr.col_count;
 		sm.n_penalties = (intptr_t) sr.penalties.size();
+		sm.factor = sr.factor;
 
 		// edf = Σ diag(F); edf1 = Σ (2F − F²)_jj, the alternative EDF that
 		// sets the rank of the test (mgcv's edf1).
@@ -1895,7 +1956,10 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 		}
 
 		SmoothTest t;
-		if (sr.basis == "re")
+		// mgcv's summary.gam uses reTest for every smooth without an
+		// unpenalised null space (null.space.dim == 0): s(g, bs=re) and the
+		// random smooths s(x, g, bs=fs).
+		if (sr.basis == "re" || sr.basis == "fs")
 		{
 			t = random_effect_test((intptr_t) i, ranges, beta, Vp, XtWX, S_lambda, sig2, est_scale, res_df);
 		}
@@ -2111,6 +2175,23 @@ static std::vector<HyperCoord> smooth_sd_coords(const std::vector<SmoothColumnRa
 			if (sr.basis == "re")
 			{
 				name = "sd(" + (sr.by.empty() ? std::string("Intercept") : text(sr.by)) + "|" + text(sr.variable) + ")";
+			}
+			else if (sr.basis == "fs")
+			{
+				// A random smooth: sd(s(x|g))[1] for the wiggliness of the
+				// curves, [2] and [3] for the two straight-line directions
+				// (mgcv's smoothing parameters s(x,g)1, 2, 3); with ":h[a]" or
+				// ":h[b-a]" for the slice of a by-factor level.
+				std::string x = text(sr.variable), suffix;
+				auto colon = x.find(':');
+				if (!sr.by.empty() && colon != std::string::npos)
+				{
+					std::string level = x.substr(colon + 1);
+					x = x.substr(0, colon);
+					suffix = ":" + text(sr.by) + "[" + level +
+					         (sr.difference_from.empty() ? std::string() : "-" + text(sr.difference_from)) + "]";
+				}
+				name = "sd(s(" + x + "|" + text(sr.factor) + ")" + suffix + ")[" + std::to_string(m + 1) + "]";
 			}
 			else if ((!sr.difference_from.empty() || sr.by_numeric) && !sr.label.empty())
 			{
@@ -3102,7 +3183,13 @@ static String range_label(const SmoothColumnRange &sr)
 	if (!sr.label.empty()) return sr.label;
 	String l(sr.basis == "te" ? "te(" : sr.basis == "ti" ? "ti(" : "s(");
 	l.append(sr.variable);
-	if (sr.basis == "re")
+	if (sr.basis == "fs")
+	{
+		l.append(", ");
+		l.append(sr.factor);
+		l.append(", bs=fs)");
+	}
+	else if (sr.basis == "re")
 	{
 		if (sr.by.empty()) l.append(", bs=re)");
 		else { l.append("):"); l.append(sr.by); }
@@ -3203,7 +3290,8 @@ static void check_lambda_bounds(Model &model, const std::vector<SmoothColumnRang
 				cut.push_back(name);
 			}
 		}
-		if (sr.basis == "re" && all_upper) zero.emplace_back(lab.data(), (size_t) lab.size());
+		// A random smooth (bs=fs) has three variances: zero when all three are.
+		if ((sr.basis == "re" || sr.basis == "fs") && all_upper) zero.emplace_back(lab.data(), (size_t) lab.size());
 	}
 	if (!cut.empty())
 	{

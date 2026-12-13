@@ -34,16 +34,18 @@
  * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
  * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
  * https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the *
- * reference. Two parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,      *
+ * reference. Three parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,    *
  * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
  * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
- * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the penalty scaling   *
- * (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement   *
- * the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; Wood 2017)  *
- * with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and linear       *
- * extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon), the       *
- * uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec) and   *
- * the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See     *
+ * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of    *
+ * random smooths s(x, g, bs = "fs", xt = "cr") (build_fs_basis, SmoothBasis::predict_factor_smooth) is adapted from   *
+ * smooth.construct.fs.smooth.spec, nat.param (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty      *
+ * scaling (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts       *
+ * reimplement the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; *
+ * Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and   *
+ * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
+ * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
+ * and the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See *
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
  * References (in addition to those above):                                                                            *
@@ -155,6 +157,26 @@ struct SmoothBasis
 
 	bool is_tensor() const { return type == "te" || type == "ti"; }
 
+	// Random smooth s(x, g, bs=fs) (type "fs"): k is the dimension of the
+	// curve of one level (K), k_eff = K × J for the J levels in `levels`,
+	// knots and F_deriv2 are those of the uncentred cr basis of x, and
+	// Z_absorb holds the K × K reparameterisation P (a level's block of
+	// columns is the raw cr basis times P; see build_fs_basis). The three
+	// penalties are the wiggliness and the two ridges on the null space.
+	bool is_factor_smooth() const { return type == "fs"; }
+
+	// Random smooth: the value on the diagonal of each of its three penalties
+	// once scaled by S_scale (the same for every level and coefficient that the
+	// penalty touches): the prior precision of the coefficients per unit of
+	// smoothing parameter, scale·(λ_m · penalty_diag[m])⁻¹ being their
+	// variance. Saved with the model (scaled residuals redraw the term).
+	std::vector<double> penalty_diag;
+
+	// Evaluate a random smooth at new data: x and the index of the row's level
+	// in `levels` (−1 for a level not seen in the fit, which gets zeros).
+	// Returns an n_new × k_eff matrix.
+	Array<double> predict_factor_smooth(const std::vector<double> &x_new, const std::vector<intptr_t> &level_new) const;
+
 	// Evaluate the constrained basis at new x-values (for prediction and plotting).
 	// Returns an n_new × k_eff matrix. One-dimensional bases only.
 	Array<double> predict(const std::vector<double> &x_new) const;
@@ -232,6 +254,25 @@ SmoothBasis build_ti_basis(const std::vector<std::vector<double>> &x, const std:
 // \return a fully constructed SmoothBasis
 // SmoothBasis build_ps_basis(const std::vector<double> &x, intptr_t k = 10, int m = 3, int d = 2);
 // TODO: implement after cr is validated.
+
+
+// Construct a random smooth s(x, g, bs = "fs", xt = "cr", k = K), mgcv's
+// factor-smooth interaction on the cubic regression spline basis
+// (smooth.construct.fs.smooth.spec with nat.param): a curve of x for each
+// level of g, without identifiability constraint, in a parameterisation
+// where its three penalties are diagonal: the wiggliness (rank K − 2 per
+// level) and a ridge on each of the two directions of the penalty's null
+// space (the straight lines), i.e. random curves with a random intercept and
+// slope, one variance each, shared by the levels. See smooth.cpp for the
+// construction and for the rotation of the null space, which follows what
+// mgcv's eigen() gives.
+//
+// \param x            covariate values (all the rows of the fit)
+// \param levels       sorted unique levels of g
+// \param level_index  per-observation index into levels (0-based)
+// \param k            dimension of each level's curve (≥ 3)
+SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &levels,
+                           const std::vector<intptr_t> &level_index, intptr_t k = 10);
 
 
 // Construct a random-effect ("re") basis for a categorical grouping factor.

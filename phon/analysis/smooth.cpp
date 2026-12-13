@@ -20,16 +20,18 @@
  * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
  * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
  * https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the *
- * reference. Two parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,      *
+ * reference. Three parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,    *
  * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
  * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
- * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the penalty scaling   *
- * (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement   *
- * the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; Wood 2017)  *
- * with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and linear       *
- * extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon), the       *
- * uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec) and   *
- * the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See     *
+ * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of    *
+ * random smooths s(x, g, bs = "fs", xt = "cr") (build_fs_basis, SmoothBasis::predict_factor_smooth) is adapted from   *
+ * smooth.construct.fs.smooth.spec, nat.param (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty      *
+ * scaling (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts       *
+ * reimplement the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; *
+ * Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and   *
+ * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
+ * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
+ * and the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See *
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
  * References:                                                                                                         *
@@ -409,6 +411,13 @@ static Array<double> to_array(const Matrix<double> &M)
 }
 
 
+static double vector_mean_local(const std::vector<double> &x)
+{
+	double s = 0.0;
+	for (double v : x) s += v;
+	return x.empty() ? std::numeric_limits<double>::quiet_NaN() : s / double(x.size());
+}
+
 // Unconstrained "cr" basis of one margin evaluated at x (n × k).
 static Matrix<double> evaluate_margin(const SmoothBasis &mg, const std::vector<double> &x)
 {
@@ -550,6 +559,9 @@ Array<double> SmoothBasis::predict(const std::vector<double> &x_new) const
 
 	if (is_tensor()) {
 		throw error("Tensor product smooth takes % covariates (got 1)", (intptr_t) margins.size());
+	}
+	if (type == "fs") {
+		throw error("Internal error: a random smooth is evaluated with predict_factor_smooth");
 	}
 
 	intptr_t n_new = (intptr_t)x_new.size();
@@ -755,6 +767,207 @@ Array<double> SmoothBasis::predict(const std::vector<std::vector<double>> &x_new
 	if (Z_absorb.size() == 0) return to_array(T);
 	Map<const Matrix<double>> Z(Z_absorb.data(), k, k_eff);
 	return to_array(T * Z);
+}
+
+
+// =====================================================================
+// Random smooth (bs="fs", xt="cr"): mgcv's factor-smooth interaction
+// =====================================================================
+//
+// Adapted from smooth.construct.fs.smooth.spec and nat.param (type 1, with
+// unit.fnorm) of mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version 2 or
+// later; see the header): the same steps, written anew with Eigen. The null
+// space of the penalty is taken in the rotation that mgcv's eigen() returns
+// for it (see below), which mgcv's source does not state: it was established
+// by comparison with smoothCon on many designs.
+//
+//   1. The uncentred "cr" basis of x on all the rows of the fit, B (n × K),
+//      with its penalty S (rank K − 2, null space: the straight lines).
+//   2. B = QR; the eigenvectors of R⁻ᵀSR⁻¹ give a basis of the curves in
+//      which the penalty is diagonal: the K − 2 directions of its range,
+//      each divided by the square root of its eigenvalue (so that the
+//      wiggliness penalty becomes the identity there), and two directions
+//      of its null space. P (K × K) maps the new coefficients to the raw
+//      ones (values at the knots): X = B P.
+//   3. unit.fnorm: the range columns of X are scaled together to a mean
+//      square of 1 (the wiggliness penalty becomes D·I, D the square of
+//      that factor), and so are the two null-space columns.
+//   4. Each level of g gets its own copy of the K columns, zero outside its
+//      rows, and there are three penalties, each the same on every level:
+//      the wiggliness D·I on the range part, and a ridge on each of the two
+//      null-space columns. No identifiability constraint.
+//   5. scale.penalty: S_scale = ‖X‖∞² / ‖S‖₁ for each of the three.
+//
+// The null space of R⁻ᵀSR⁻¹ is two-dimensional, and the two ridges make the
+// model depend on which orthogonal pair of directions spans it: mgcv takes
+// what LAPACK's eigen() returns for its two zero eigenvalues. In exact
+// arithmetic the tridiagonal reduction behind eigen() starts from the first
+// coordinate, so one of these eigenvectors is the projection of e₁ on the
+// null space; in terms of curves, the least-squares straight line through
+// the first column of B (the cardinal function of the lowest knot) over the
+// data, the other being the straight line orthogonal to it over the data.
+// This is what smoothCon gives to rounding (checked on regular and
+// irregular x, k = 5 to 10, after permuting the rows). Which of the two
+// comes first (the second or the third smoothing parameter of mgcv) depends
+// on the rounding of two eigenvalues near zero; here it is always the
+// projection of e₁ first. The fit does not depend on that order.
+SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &levels,
+                           const std::vector<intptr_t> &level_index, intptr_t k)
+{
+	using namespace Eigen;
+
+	if (k < 3) {
+		throw error("Cubic regression spline requires k >= 3 (got %)", k);
+	}
+	const intptr_t n = (intptr_t) x.size();
+	const intptr_t J = levels.size();
+	if (n == 0 || J == 0) {
+		throw error("Cannot build a random smooth from empty data");
+	}
+	if ((intptr_t) level_index.size() != n) {
+		throw error("Random smooth: one level per observation expected");
+	}
+
+	auto knots_vec = place_knots_at_quantiles(x, k);
+	auto cm = build_cr_matrices(knots_vec);
+	Matrix<double> B = evaluate_cr_basis(x, knots_vec, cm.F);   // n × K
+
+	// 2. B = QR; RSR = R⁻ᵀ S R⁻¹.
+	HouseholderQR<Matrix<double>> qr(B);
+	Matrix<double> R = qr.matrixQR().topRows(k).triangularView<Upper>();
+	for (intptr_t i = 0; i < k; i++)
+	{
+		if (!(std::abs(R(i, i)) > 1e-12 * std::abs(R(0, 0)))) {
+			throw error("The basis of the random smooth is rank deficient (too few distinct values of the "
+			            "covariate for k = %)", k);
+		}
+	}
+	auto Rt = R.transpose().triangularView<Lower>();
+	Matrix<double> A = Rt.solve(cm.S);                       // R⁻ᵀ S
+	Matrix<double> RSR = Rt.solve(Matrix<double>(A.transpose())).transpose();   // R⁻ᵀ S R⁻¹
+	RSR = 0.5 * (RSR + RSR.transpose()).eval();
+	SelfAdjointEigenSolver<Matrix<double>> es(RSR);
+	const intptr_t r = k - 2;   // rank of the cr penalty
+
+	// Range part, by decreasing eigenvalue (mgcv's order): columns e_i / √d_i.
+	Matrix<double> C(k, k);     // in Q coordinates: X = Q C
+	for (intptr_t j = 0; j < r; j++)
+	{
+		intptr_t e = k - 1 - j;
+		double d = es.eigenvalues()[e];
+		if (!(d > 0)) throw error("Random smooth: the penalty of the cubic basis is not positive semi-definite");
+		C.col(j) = es.eigenvectors().col(e) / std::sqrt(d);
+	}
+
+	// Null space, exactly: the raw coefficients of the straight lines 1 and x
+	// are 1 and the knots (the cr basis reproduces them), R times those in Q
+	// coordinates. Orthonormal basis U (k × 2) of that plane; the first
+	// direction is the projection of e₁ on it, the second its orthogonal
+	// complement in the plane.
+	{
+		Matrix<double> L(k, 2);
+		for (intptr_t i = 0; i < k; i++) { L(i, 0) = 1.0; L(i, 1) = knots_vec[(size_t) i]; }
+		Matrix<double> Nq = R * L;
+		HouseholderQR<Matrix<double>> qn(Nq);
+		Matrix<double> U = qn.householderQ() * Matrix<double>::Identity(k, 2);
+		Vector2d a(U(0, 0), U(0, 1));   // U' e₁
+		double na = a.norm();
+		Vector2d u1 = (na > 1e-10) ? Vector2d(a / na) : Vector2d(1.0, 0.0);
+		Vector2d u2(-u1[1], u1[0]);
+		C.col(r) = U * u1;
+		C.col(r + 1) = U * u2;
+	}
+
+	// P = R⁻¹ C, X = B P.
+	auto Ru = R.triangularView<Upper>();
+	Matrix<double> P = Ru.solve(C);
+	Matrix<double> Xb = B * P;
+
+	// 3. unit.fnorm.
+	double D = 1.0;
+	{
+		double ms = Xb.leftCols(r).squaredNorm() / double(n * r);
+		double scale = 1.0 / std::sqrt(ms);
+		Xb.leftCols(r) *= scale;
+		P.leftCols(r) *= scale;
+		D = scale * scale;
+		double msn = Xb.rightCols(2).squaredNorm() / double(n * 2);
+		double scalef = 1.0 / std::sqrt(msn);
+		Xb.rightCols(2) *= scalef;
+		P.rightCols(2) *= scalef;
+	}
+
+	SmoothBasis sb;
+	sb.type = "fs";
+	sb.k = k;
+	sb.k_eff = k * J;
+	sb.penalty_rank = r * J;
+	sb.null_dim = 0;
+	sb.levels = levels;
+	sb.knots = Array<double>(k, 0.0);
+	for (intptr_t i = 0; i < k; i++) sb.knots[i] = knots_vec[(size_t) i];
+	sb.F_deriv2 = to_array(cm.F);
+	sb.Z_absorb = to_array(P);   // the reparameterisation P (k × k): a level's block is B_raw P
+
+	// 4. Basis: each row in its level's block.
+	sb.B = Array<double>(n, sb.k_eff, 0.0);
+	double max_row_sum = 0.0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		intptr_t l = level_index[(size_t) i];
+		if (l < 0 || l >= J) throw error("Random smooth: level index out of range");
+		double rs = 0.0;
+		for (intptr_t j = 0; j < k; j++)
+		{
+			sb.B(i, l * k + j) = Xb(i, j);
+			rs += std::abs(Xb(i, j));
+		}
+		max_row_sum = std::max(max_row_sum, rs);
+	}
+
+	// Penalties: wiggliness, then the ridges on the two null-space columns.
+	for (int m = 0; m < 3; m++)
+	{
+		Array<double> S(sb.k_eff, sb.k_eff, 0.0);
+		for (intptr_t l = 0; l < J; l++)
+		{
+			if (m == 0) {
+				for (intptr_t j = 0; j < r; j++) S(l * k + j, l * k + j) = D;
+			}
+			else {
+				S(l * k + r + m - 1, l * k + r + m - 1) = 1.0;
+			}
+		}
+		sb.S.push_back(std::move(S));
+		// 5. scale.penalty: ‖X‖∞² / ‖S‖₁ (‖S‖₁ = D or 1, the matrices being diagonal).
+		double norm1 = (m == 0) ? D : 1.0;
+		sb.S_scale.push_back(max_row_sum > 0.0 ? max_row_sum * max_row_sum / norm1 : 1.0);
+		sb.penalty_diag.push_back(norm1 * sb.S_scale.back());
+	}
+	sb.mean = vector_mean_local(x);
+	return sb;
+}
+
+
+Array<double> SmoothBasis::predict_factor_smooth(const std::vector<double> &x_new,
+                                                 const std::vector<intptr_t> &level_new) const
+{
+	using namespace Eigen;
+	if (type != "fs") throw error("Internal error: not a random smooth basis");
+	const intptr_t n = (intptr_t) x_new.size();
+	Array<double> out(n, k_eff, 0.0);
+	if (n == 0) return out;
+	Matrix<double> Braw = evaluate_margin(*this, x_new);   // n × k (the raw cr basis)
+	Map<const Matrix<double>> P(Z_absorb.data(), k, k);
+	Matrix<double> Xb = Braw * P;
+	const intptr_t J = k > 0 ? k_eff / k : 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		intptr_t l = level_new[(size_t) i];
+		if (l < 0 || l >= J) continue;   // a level not seen in the fit: zero
+		for (intptr_t j = 0; j < k; j++) out(i, l * k + j) = Xb(i, j);
+	}
+	return out;
 }
 
 

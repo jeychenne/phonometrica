@@ -43,6 +43,7 @@
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/mixed_model.hpp>
+#include <phon/analysis/scaled_residuals.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -337,11 +338,17 @@ int main(int argc, char **argv)
 		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, by=a, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
 		// A numeric by-variable (z·f(x), not centred), fix batch 13.
 		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, by=z, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
-		const char *sname[6] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model",
-		                        "difference smooths", "numeric by-variable"};
+		// Random smooths s(x, g, bs=fs) (fix batch 13b): frequentist (REML), with a pair of random reference and
+		// difference smooths, and Bayesian.
+		smooth->fit("y ~ a + b + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, k=5) + s(x, speaker, by=b, bs=fs, k=5)", "gaussian",
+		            nullptr, nullptr, 200, &reml);
+		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, k=5)", "gaussian", nullptr, &prior);
+		const int NS = 8;
+		const char *sname[NS] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model",
+		                         "difference smooths", "numeric by-variable", "random smooths", "Bayesian random smooth"};
 		std::vector<stats::EMMResult> semm, strend;
 		std::vector<stats::ContrastResult> scon;
-		for (int i = 0; i < 6; i++)
+		for (int i = 0; i < NS; i++)
 		{
 			auto &m = smooth->model(i);
 			semm.push_back(stats::emmeans(m, "a"));
@@ -360,6 +367,28 @@ int main(int argc, char **argv)
 		stats::PredictOptions sopts;
 		auto dbefore = stats::predict_at(smooth->model(4), *sdata, sopts);
 		auto nbefore = stats::predict_at(smooth->model(5), *sdata, sopts);
+		stats::PredictOptions snone;
+		snone.re_smooths = "none";
+		std::vector<stats::PredictResult> fbefore, fnone;
+		stats::ScaledResidualOptions sropt;
+		sropt.nsim = 100;
+		sropt.seed = 11;
+		auto srbefore = stats::compute_scaled_residuals(smooth->model(6), sropt);
+		for (int i = 6; i < 8; i++)
+		{
+			auto &m = smooth->model(i);
+			fbefore.push_back(stats::predict_at(m, *sdata, sopts));
+			fnone.push_back(stats::predict_at(m, *sdata, snone));
+		}
+		{
+			auto &m = smooth->model(6);
+			bool ok = m.smooth_terms.size() == 3 && m.smooth_terms[1].is_factor_smooth() &&
+			          m.smooth_terms[2].is_difference() && m.smooth_terms[1].factor == "speaker" &&
+			          m.smooth_lambda_count() == 7 && fbefore[0].ok && fbefore[0].fit.size() == m.fitted.size();
+			for (intptr_t r = 0; ok && r < fbefore[0].fit.size(); r++)
+				ok = std::abs(fbefore[0].fit[r] - m.fitted[r]) <= 1e-9 * (1.0 + std::abs(m.fitted[r]));
+			check(ok, "random smooths: three smoothing parameters each, and predict() of the data of the fit = the fitted values");
+		}
 		{
 			auto &m = smooth->model(5);
 			bool ok = m.smooth_terms.size() == 2 && m.smooth_terms[1].by_numeric && nbefore.ok &&
@@ -403,9 +432,37 @@ int main(int argc, char **argv)
 		try
 		{
 			sreload->open();
-			check(sreload->model_count() == 6, "smooth and Bayesian: the analysis is reloaded with its six models");
-			if (sreload->model_count() == 6)
+			check(sreload->model_count() == NS, "smooth and Bayesian: the analysis is reloaded with its eight models");
+			if (sreload->model_count() == NS)
 			{
+				for (int i = 6; i < 8; i++)
+				{
+					auto &m = sreload->model(i), &m0 = smooth->model(i);
+					bool same_terms = m.smooth_terms.size() == m0.smooth_terms.size() &&
+					                  same(m.smooth_log_lambda, m0.smooth_log_lambda);
+					for (intptr_t k = 0; same_terms && k < m.smooth_terms.size(); k++)
+						same_terms = m.smooth_terms[k].factor == m0.smooth_terms[k].factor &&
+						             m.smooth_terms[k].n_penalties == m0.smooth_terms[k].n_penalties &&
+						             m.smooth_terms[k].basis_data.penalty_diag == m0.smooth_terms[k].basis_data.penalty_diag;
+					check(same_terms, std::string(sname[i]) + ": the grouping factor, the three smoothing parameters and the "
+					                  "penalties survive the reload");
+					check(same_pred(stats::predict_at(m, *sdata, sopts), fbefore[(size_t) (i - 6)]),
+					      std::string(sname[i]) + ": predictions with the random curves (and their SEs) after reload = before");
+					check(same_pred(stats::predict_at(m, *sdata, snone), fnone[(size_t) (i - 6)]),
+					      std::string(sname[i]) + ": population predictions (re_smooths = none) after reload = before");
+				}
+				// The scaled residuals redraw the random smooths from their three smoothing parameters, which
+				// are saved with the model.
+				try
+				{
+					auto srafter = stats::compute_scaled_residuals(sreload->model(6), sropt);
+					check(srbefore.random_effects_redrawn && same(srafter.residuals, srbefore.residuals),
+					      "random smooths: scaled residuals (the random smooths redrawn) after reload = before");
+				}
+				catch (std::exception &e)
+				{
+					check(false, std::string("random smooths: scaled residuals after reload fail: ") + e.what());
+				}
 				check(sreload->model(5).smooth_terms[1].by_numeric &&
 				      sreload->model(5).smooth_terms[1].basis_data.by_mean == smooth->model(5).smooth_terms[1].basis_data.by_mean,
 				      "numeric by-variable: the flag and the mean of z survive the reload");
@@ -419,7 +476,7 @@ int main(int argc, char **argv)
 				check(same_pred(stats::predict_at(m, *sdata, sopts), dbefore),
 				      "difference smooths: predictions (and their SEs) after reload = before");
 			}
-			for (int i = 0; i < 6 && i < sreload->model_count(); i++)
+			for (int i = 0; i < NS && i < sreload->model_count(); i++)
 			{
 				auto &m = sreload->model(i);
 				auto emm = stats::emmeans(m, "a");
@@ -431,7 +488,7 @@ int main(int argc, char **argv)
 				      std::string(sname[i]) + ": trends after reload = before");
 			}
 			// A Bayesian model saved without its posterior (an earlier version): the normal approximation, said.
-			if (sreload->model_count() == 6)
+			if (sreload->model_count() == NS)
 			{
 				auto m = sreload->model(1);
 				m.posterior = stats::PosteriorForm();

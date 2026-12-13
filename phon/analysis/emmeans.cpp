@@ -137,8 +137,8 @@ static intptr_t factor_index(const DesignLayout &layout, const String &name, con
 // smooth at their means over the rows used in the fit (both covariates of a
 // te() or ti()), a by-factor slice s(x, by = f) weighted by the weight of
 // its level of f in the row (an indicator for the level of the row, 1/k when
-// f is averaged over), random-effect smooths s(g, bs = "re") left out (0, a
-// typical speaker). emmeans on a gam does the same (mgcv's predict.gam on
+// f is averaged over), random-effect smooths s(g, bs = "re") and random
+// smooths s(x, g, bs = "fs") left out (0, a typical speaker). emmeans on a gam does the same (mgcv's predict.gam on
 // the grid). For a trend of x, the derivative of the row in x: the basis
 // differentiated where the smooth involves x, 0 elsewhere.
 struct ReferenceGrid
@@ -216,7 +216,7 @@ struct ReferenceGrid
 		for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
 		{
 			auto key = smooth_term_key(model.smooth_terms[i]);
-			if (key.random_effect) continue;
+			if (key.is_random()) continue;
 			auto cov = key.covariates();
 			for (intptr_t c = 0; c < cov.size(); c++)
 				if (cov[c] == var) return true;
@@ -235,7 +235,7 @@ struct ReferenceGrid
 			auto &sm = model.smooth_terms[i];
 			auto &bd = sm.basis_data;
 			auto key = smooth_term_key(sm);
-			if (key.random_effect) continue;   // a typical speaker: 0
+			if (key.is_random()) continue;   // a typical speaker: 0 (s(g, bs=re), s(x, g, bs=fs))
 			if (bd.type.empty()) {
 				throw error("The smooth term s(%) of this model has no saved basis (an earlier version): refit the "
 				            "model", key.variable);
@@ -263,7 +263,7 @@ struct ReferenceGrid
 					for (intptr_t k = 0; k < model.smooth_terms.size(); k++)
 					{
 						auto other = smooth_term_key(model.smooth_terms[k]);
-						if (!other.random_effect && other.by == key.by && other.variable == key.variable) nslices++;
+						if (!other.is_random() && other.by == key.by && other.variable == key.variable) nslices++;
 					}
 					w = 1.0 / double(std::max<intptr_t>(nslices, 1));
 				}

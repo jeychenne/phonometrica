@@ -639,6 +639,10 @@ void Analysis::write()
 			add_data_node(mn, "Offset", doubles_to_string(m.offset));
 		if (std::isfinite(m.offset_mean))
 			add_data_node(mn, "OffsetMean", format_scalar(m.offset_mean));
+		// GAMs: log10(λ) of every penalty (scaled residuals redraw the random-effect smooths from them; Export to R
+		// compares them with mgcv's). Not saved before fix batch 13b, although model.hpp said it was.
+		if (!m.smooth_log_lambda.empty())
+			add_data_node(mn, "SmoothLogLambda", doubles_to_string(m.smooth_log_lambda));
 
 		// Fixed-effects design matrix. Saving X lets the reload path reach
 		// residual diagnostics through the same Eigen X·β + offset pipeline
@@ -772,6 +776,9 @@ void Analysis::write()
 				// Spline smooth with a numeric by-variable s(x, by=z).
 				if (sm.by_numeric)
 					add_data_node(sn, "ByNumeric", String("true"));
+				// Random smooth s(x, g, bs=fs): the grouping factor g.
+				if (!sm.factor.empty())
+					add_data_node(sn, "Factor", sm.factor);
 				add_data_node(sn, "Basis", sm.basis);
 				add_data_node(sn, "K", String::convert(sm.k));
 				add_data_node(sn, "Edf", format_scalar(sm.edf));
@@ -808,6 +815,13 @@ void Analysis::write()
 						add_data_node(sn, "BasisMean", String::format("%.17g", bd.mean));
 					if (std::isfinite(bd.by_mean))
 						add_data_node(sn, "BasisByMean", String::format("%.17g", bd.by_mean));
+					// Random smooth: the diagonal of its three scaled penalties.
+					if (!bd.penalty_diag.empty())
+					{
+						Array<double> pd;
+						for (double v : bd.penalty_diag) pd.append(v);
+						add_data_node(sn, "BasisPenaltyDiag", doubles_to_string(pd));
+					}
 					// te(), ti(): the cr basis of each margin, in order, with
 					// its own centring constraint for ti() (k × (k − 1)).
 					for (auto &mg : bd.margins)
@@ -1028,6 +1042,7 @@ void Analysis::load()
 					else if (name == "SourceRows") m.source_rows = parse_intptrs(text);
 					else if (name == "Offset")   m.offset = parse_doubles(text);
 					else if (name == "OffsetMean") m.offset_mean = parse_double_safe(text);
+					else if (name == "SmoothLogLambda") m.smooth_log_lambda = parse_doubles(text);
 					else if (name == "X")
 					{
 						auto nrow_attr = field.attribute("nrow");
@@ -1169,6 +1184,7 @@ void Analysis::load()
 							String bd_type, bd_variable;
 							double bd_mean = std::numeric_limits<double>::quiet_NaN();
 							double bd_by_mean = std::numeric_limits<double>::quiet_NaN();
+							Array<double> bd_penalty_diag;
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
 							intptr_t bd_null_dim = 0;
@@ -1183,6 +1199,7 @@ void Analysis::load()
 								else if (sfn == "By")        sm.by = sft;
 								else if (sfn == "DifferenceFrom") sm.difference_from = sft;
 								else if (sfn == "ByNumeric") sm.by_numeric = String(sft) == "true";
+								else if (sfn == "Factor")    sm.factor = sft;
 								else if (sfn == "Basis")     sm.basis = sft;
 								else if (sfn == "K")         sm.k = String(sft).to_int();
 								else if (sfn == "Edf")       sm.edf = parse_double_safe(sft);
@@ -1202,6 +1219,7 @@ void Analysis::load()
 								else if (sfn == "BasisLevels")      bd_levels = read_string_list(sf);
 								else if (sfn == "BasisMean")        bd_mean = parse_double_safe(sft);
 								else if (sfn == "BasisByMean")      bd_by_mean = parse_double_safe(sft);
+								else if (sfn == "BasisPenaltyDiag") bd_penalty_diag = parse_doubles(sft);
 								else if (sfn == "BasisMargin")
 								{
 									// One margin of a te() or ti() term: a cr basis,
@@ -1265,8 +1283,15 @@ void Analysis::load()
 										bd.F_deriv2.data()[kk] = flat_fderiv2[kk];
 								}
 
-								// Z_absorb: k × k_eff
-								if (sm.k > 0 && bd_k_eff > 0
+								// Z_absorb: k × k_eff; for a random smooth (bs=fs),
+								// its reparameterisation P, k × k.
+								if (bd_type == "fs" && sm.k > 0 && flat_zabsorb.size() == sm.k * sm.k)
+								{
+									bd.Z_absorb = Array<double>(sm.k, sm.k, 0.0);
+									for (intptr_t kk = 0; kk < flat_zabsorb.size(); kk++)
+										bd.Z_absorb.data()[kk] = flat_zabsorb[kk];
+								}
+								else if (sm.k > 0 && bd_k_eff > 0
 								    && flat_zabsorb.size() == sm.k * bd_k_eff)
 								{
 									bd.Z_absorb = Array<double>(sm.k, bd_k_eff, 0.0);
@@ -1274,10 +1299,12 @@ void Analysis::load()
 										bd.Z_absorb.data()[kk] = flat_zabsorb[kk];
 								}
 
-								// Levels: re-basis only.
+								// Levels: re and fs bases only.
 								bd.levels = bd_levels;
 								bd.mean = bd_mean;
 								bd.by_mean = bd_by_mean;
+								for (intptr_t kk = 0; kk < bd_penalty_diag.size(); kk++)
+									bd.penalty_diag.push_back(bd_penalty_diag[kk]);
 
 								// Margins: te() and ti() only (sm.k is then Π k_i,
 								// the row count of a te()'s Z_absorb; a ti() has
@@ -1286,6 +1313,9 @@ void Analysis::load()
 							}
 							if (sm.is_tensor())
 								sm.n_penalties = std::max<intptr_t>(1, (intptr_t) sm.basis_data.margins.size());
+							// A random smooth: the wiggliness and the two ridges.
+							if (sm.is_factor_smooth())
+								sm.n_penalties = 3;
 
 							m.smooth_terms.append(std::move(sm));
 						}
