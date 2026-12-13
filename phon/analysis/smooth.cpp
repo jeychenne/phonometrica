@@ -17,6 +17,14 @@
  *                                                                                                                     *
  * Purpose: see header.                                                                                                *
  *                                                                                                                     *
+ * mgcv: the bases of this file reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version  *
+ * 2 or later; https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source *
+ * code as the reference: the cubic regression spline basis (smooth.construct.cr.smooth.spec, place.knots), the sum-   *
+ * to-zero constraint and the penalty scaling of smoothCon (scale.penalty), the uncentred basis of a numeric by-       *
+ * variable (smoothCon), tensor products te() and ti() (smooth.construct.tensor.smooth.spec, tensor.prod.model.matrix; *
+ * Wood 2006), random-effect smooths (smooth.construct.re.smooth.spec) and the evaluation at new data                  *
+ * (Predict.matrix). See docs/about/acknowledgements.rst.                                                              *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -402,7 +410,7 @@ static Matrix<double> evaluate_margin(const SmoothBasis &mg, const std::vector<d
 // Public: build_cr_basis
 // =====================================================================
 
-SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k)
+SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k, bool centred)
 {
 	using namespace Eigen;
 
@@ -429,7 +437,14 @@ SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k)
 
 	// ── Absorb identifiability constraint ────────────────────────────
 
-	auto absorbed = absorb_constraint(B_raw, cm.S);
+	ConstraintResult absorbed;
+	if (centred) absorbed = absorb_constraint(B_raw, cm.S);
+	else
+	{
+		absorbed.B = B_raw;
+		absorbed.S = cm.S;
+		absorbed.Z = Matrix<double>::Identity(k, k);
+	}
 
 	// ── Penalty scale (mgcv scale.penalty) ───────────────────────────
 	//
@@ -455,9 +470,9 @@ SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k)
 	sb.type = "cr";
 	sb.S_scale.push_back((max_col_sum > 0.0 && max_row_sum > 0.0) ? max_row_sum * max_row_sum / max_col_sum : 1.0);
 	sb.k = k;
-	sb.k_eff = k - 1;
+	sb.k_eff = centred ? k - 1 : k;
 	sb.penalty_rank = k - 2;
-	sb.null_dim = 2;  // penalty null space: constant + linear
+	sb.null_dim = 2;  // penalty null space: constant + linear (before the constraint)
 
 	// Copy knots to Array.
 	sb.knots = Array<double>(k, 0.0);

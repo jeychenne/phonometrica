@@ -180,6 +180,13 @@ import test_term_order
 # (sampling_streams).
 import test_scaled_residuals
 
+# Regression tests of the audit findings A4-F1, F2, F3 and F11 item 2 (GAMs:
+# difference smooths y ~ g + s(x) + s(x, by=g) and aliased smooths refused;
+# Student-t GAMs in any unit of the response; separated, constant and
+# all-zero responses; smoothing parameters on a bound of the search),
+# against mgcv 1.9-3 and the engine's own fits.
+import test_gam_guards
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

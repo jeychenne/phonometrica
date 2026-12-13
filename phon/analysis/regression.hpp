@@ -116,6 +116,11 @@ double residual_deviance(const Array<double> &y, const Array<double> &fitted, co
 double null_deviance(const Array<double> &y, const Array<double> &offset, const Family &fam, bool intercept);
 
 
+// Generalized additive models: penalized_lm and penalized_glm reimplement parts of the R package mgcv (Copyright (C)
+// Simon N. Wood; GNU GPL version 2 or later; https://CRAN.R-project.org/package=mgcv), with its publications,
+// documentation and source code as the reference (gam, gam.fit3, bam, summary.gam). See regression.cpp and
+// docs/about/acknowledgements.rst.
+
 //! A range of columns belonging to one smooth term in the augmented design matrix,
 //! with the penalties acting on them.
 //!
@@ -135,6 +140,9 @@ struct SmoothColumnRange
 	intptr_t k;           // original basis dimension
 	std::vector<Array<double>> penalties; // col_count × col_count each, one λ each
 	std::vector<String> margins; // te(), ti(): margin covariates, in penalty order (labels only)
+	String label;         // the term's label in messages, e.g. "s(x)" (built from the fields above if empty)
+	String difference_from; // difference smooths: the reference level of `by` (label s(x):g[b-a]); empty otherwise
+	bool by_numeric = false; // spline smooth with a numeric by-variable, s(x, by=z) (label s(x):z)
 };
 
 
@@ -158,6 +166,8 @@ struct SmoothColumnRange
 //!        residuals.
 //! \param coef_names names of the parametric coefficients (the leading columns
 //!        of X), to look up per-coefficient priors.
+//! The smoothing parameters on a bound of the search are checked as in
+//! penalized_glm, and a degenerate fit throws.
 //! \return a fitted Model with per-smooth EDF and test statistics in smooth_terms.
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    intptr_t n_parametric,
@@ -177,7 +187,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 //! by REML (Laplace approximate marginal likelihood). Negative binomial,
 //! beta and Student t always use REML, as mgcv does for its extended
 //! families, with their extra parameters (θ; φ; σ and ν) estimated jointly
-//! with λ. Each candidate is scored on the converged P-IRLS fit.
+//! with λ. Each candidate is scored on the converged P-IRLS fit. A
+//! frequentist Student-t GAM is fitted on the response divided by a robust
+//! scale and carried back, so that it is the same model in every unit of the
+//! response (see regression.cpp, penalized_glm). A smoothing parameter on the
+//! lower bound of the search with the criterion still decreasing and the fit
+//! still moving sets a warning (not well identified); a random-effect smooth on the upper bound
+//! a note. A fit whose EDF or criterion is degenerate throws.
 //!
 //! \param y response vector.
 //! \param X augmented design matrix (parametric + smooth basis columns).

@@ -333,10 +333,15 @@ int main(int argc, char **argv)
 		smooth->fit("yb ~ a + x + (1 | speaker)", "binomial", nullptr, &prior);
 		smooth->fit("y ~ a + s(x, bs=cr, k=8)", "gaussian", nullptr, &prior);
 		smooth->fit("y ~ a + x", "gaussian", nullptr, &prior);
-		const char *sname[4] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model"};
+		// Difference smooths (audit A4-F1, fix batch 13): no block for the reference level of a.
+		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, by=a, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
+		// A numeric by-variable (z·f(x), not centred), fix batch 13.
+		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, by=z, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
+		const char *sname[6] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model",
+		                        "difference smooths", "numeric by-variable"};
 		std::vector<stats::EMMResult> semm, strend;
 		std::vector<stats::ContrastResult> scon;
-		for (int i = 0; i < 4; i++)
+		for (int i = 0; i < 6; i++)
 		{
 			auto &m = smooth->model(i);
 			semm.push_back(stats::emmeans(m, "a"));
@@ -348,6 +353,27 @@ int main(int argc, char **argv)
 		check(smooth->model(2).posterior.kind == "mixture" && smooth->model(2).posterior.rescaled,
 		      "Bayesian GAM: a rescaled mixture");
 		check(smooth->model(3).posterior.kind == "gaussian", "Bayesian linear model: a Gaussian posterior");
+		bool diff = smooth->model(4).smooth_terms.size() >= 2 && !smooth->model(4).smooth_terms[0].is_difference();
+		for (intptr_t k = 1; diff && k < smooth->model(4).smooth_terms.size(); k++)
+			diff = smooth->model(4).smooth_terms[k].is_difference();
+		check(diff, "difference smooths: s(x) and one difference smooth per level of a but the reference level");
+		stats::PredictOptions sopts;
+		auto dbefore = stats::predict_at(smooth->model(4), *sdata, sopts);
+		auto nbefore = stats::predict_at(smooth->model(5), *sdata, sopts);
+		{
+			auto &m = smooth->model(5);
+			bool ok = m.smooth_terms.size() == 2 && m.smooth_terms[1].by_numeric && nbefore.ok &&
+			          nbefore.fit.size() == m.fitted.size();
+			for (intptr_t r = 0; ok && r < nbefore.fit.size(); r++)
+				ok = std::abs(nbefore.fit[r] - m.fitted[r]) <= 1e-9 * (1.0 + std::abs(m.fitted[r]));
+			check(ok, "numeric by-variable: predict() of the data of the fit = the fitted values");
+		}
+		{
+			bool ok = dbefore.ok && dbefore.fit.size() == smooth->model(4).fitted.size();
+			for (intptr_t r = 0; ok && r < dbefore.fit.size(); r++)
+				ok = std::abs(dbefore.fit[r] - smooth->model(4).fitted[r]) <= 1e-9 * (1.0 + std::abs(smooth->model(4).fitted[r]));
+			check(ok, "difference smooths: predict() of the data of the fit = the fitted values (every level, the reference included)");
+		}
 
 		String cpath(QDir(tmp.path()).filePath(QStringLiteral("conditional.phon-analysis")).toUtf8().constData());
 		String spath(QDir(tmp.path()).filePath(QStringLiteral("smooth.phon-analysis")).toUtf8().constData());
@@ -377,8 +403,23 @@ int main(int argc, char **argv)
 		try
 		{
 			sreload->open();
-			check(sreload->model_count() == 4, "smooth and Bayesian: the analysis is reloaded with its four models");
-			for (int i = 0; i < 4 && i < sreload->model_count(); i++)
+			check(sreload->model_count() == 6, "smooth and Bayesian: the analysis is reloaded with its six models");
+			if (sreload->model_count() == 6)
+			{
+				check(sreload->model(5).smooth_terms[1].by_numeric &&
+				      sreload->model(5).smooth_terms[1].basis_data.by_mean == smooth->model(5).smooth_terms[1].basis_data.by_mean,
+				      "numeric by-variable: the flag and the mean of z survive the reload");
+				check(same_pred(stats::predict_at(sreload->model(5), *sdata, sopts), nbefore),
+				      "numeric by-variable: predictions (and their SEs) after reload = before");
+				auto &m = sreload->model(4);
+				bool same_ref = m.smooth_terms.size() == smooth->model(4).smooth_terms.size();
+				for (intptr_t k = 0; same_ref && k < m.smooth_terms.size(); k++)
+					same_ref = m.smooth_terms[k].difference_from == smooth->model(4).smooth_terms[k].difference_from;
+				check(same_ref, "difference smooths: the reference level of each difference smooth survives the reload");
+				check(same_pred(stats::predict_at(m, *sdata, sopts), dbefore),
+				      "difference smooths: predictions (and their SEs) after reload = before");
+			}
+			for (int i = 0; i < 6 && i < sreload->model_count(); i++)
 			{
 				auto &m = sreload->model(i);
 				auto emm = stats::emmeans(m, "a");
@@ -390,7 +431,7 @@ int main(int argc, char **argv)
 				      std::string(sname[i]) + ": trends after reload = before");
 			}
 			// A Bayesian model saved without its posterior (an earlier version): the normal approximation, said.
-			if (sreload->model_count() == 4)
+			if (sreload->model_count() == 6)
 			{
 				auto m = sreload->model(1);
 				m.posterior = stats::PosteriorForm();

@@ -532,6 +532,20 @@ struct Model
 		intptr_t col_start = 0; // 0-based starting column in X for this smooth's basis
 		intptr_t col_count = 0; // number of basis columns
 		intptr_t n_penalties = 1; // smoothing parameters (one per margin for te() and ti())
+		// Difference smooths (y ~ g + s(x) + s(x, by=g), fitting.cpp): the
+		// reference level of the by-factor, whose curve is the smooth without
+		// by; this slice is the difference between the curve of its own level
+		// and that one. Empty for every other smooth.
+		String difference_from;
+
+		bool is_difference() const { return !difference_from.empty(); }
+
+		// A spline smooth with a numeric by-variable, s(x, by=z): the term
+		// z·f(x) (mgcv's varying-coefficient term; with z coded 0/1, a binary
+		// difference smooth). `by` is z; one block of columns, not centred
+		// unless z is constant. False for every other smooth (and for random
+		// slopes s(g, by=z, bs=re), whose basis is "re").
+		bool by_numeric = false;
 
 		bool is_tensor() const { return basis == "te" || basis == "ti"; }
 

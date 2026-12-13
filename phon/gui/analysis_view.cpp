@@ -7292,18 +7292,8 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
 			auto &sm = m.smooth_terms[i];
-			QString var_q = QString::fromUtf8(sm.variable.data(), (int)sm.variable.size());
-			QString label;
-			if (sm.basis == "re") {
-				if (!sm.by.empty()) {
-					QString by_q = QString::fromUtf8(sm.by.data(), (int)sm.by.size());
-					label = QStringLiteral("s(%1):%2").arg(var_q, by_q);
-				} else {
-					label = QStringLiteral("s(%1, bs=re)").arg(var_q);
-				}
-			} else {
-				label = QString::fromLatin1(sm.label_head()) + var_q + QStringLiteral(")");
-			}
+			const String lab = stats::smooth_term_label(sm);
+			QString label = QString::fromUtf8(lab.data(), (int) lab.size());
 			label.replace('_', QStringLiteral("\\_"));
 
 			QString pval;
@@ -7521,6 +7511,20 @@ static Array<String> by_smooth_levels(const stats::Model &m, const String &f)
 		for (intptr_t k = 0; k < levels.size(); k++)
 			if (levels[k] == key.level) { seen = true; break; }
 		if (!seen) levels.append(key.level);
+		// Difference smooths have no slice for the reference level: it comes first.
+		if (key.is_difference())
+		{
+			bool have_ref = false;
+			for (intptr_t k = 0; k < levels.size(); k++)
+				if (levels[k] == key.difference_from) { have_ref = true; break; }
+			if (!have_ref)
+			{
+				Array<String> with_ref;
+				with_ref.append(key.difference_from);
+				for (intptr_t k = 0; k < levels.size(); k++) with_ref.append(levels[k]);
+				levels = std::move(with_ref);
+			}
+		}
 	}
 	return levels;
 }
@@ -8121,6 +8125,9 @@ void AnalysisView::updateEffectsPlot()
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
 			auto key = stats::smooth_term_key(m.smooth_terms[i]);
+			// The numeric by-variable z of s(x, by=z): at its mean, as emmeans holds it.
+			if (key.by_numeric && sgrid->find_column(key.by) < 0)
+				sgrid->add_numeric_column(key.by, std::vector<double>((size_t) n_rows_s, m.smooth_terms[i].basis_data.by_mean));
 			if (!key.is_by_factor() || (has_by && key.by == by_name)) continue;
 			if (sgrid->find_column(key.by) >= 0) continue;
 			sgrid->add_text_column(key.by, std::vector<String>((size_t) n_rows_s, by_smooth_levels(m, key.by)[0]));
@@ -8366,6 +8373,9 @@ void AnalysisView::updateEffectsPlot()
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		auto key = stats::smooth_term_key(m.smooth_terms[i]);
+		// The numeric by-variable z of s(x, by=z): at its mean, as emmeans holds it.
+		if (key.by_numeric && grid->find_column(key.by) < 0)
+			grid->add_numeric_column(key.by, std::vector<double>((size_t) n_rows, m.smooth_terms[i].basis_data.by_mean));
 		if (!key.is_by_factor() || key.by == focal_name) continue;
 		if (has_by && key.by == by_name) continue;
 		if (grid->find_column(key.by) >= 0) continue;
@@ -8962,21 +8972,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	if (m.has_smooth_terms())
 	{
 		// Build labels first so we can both size the column and reuse them.
-		auto build_label = [](const auto &sm) -> String {
-			String label(sm.label_head());
-			label.append(sm.variable);
-			if (sm.basis == "re") {
-				if (!sm.by.empty()) {
-					label.append("):");
-					label.append(sm.by);
-				} else {
-					label.append(", bs=re)");
-				}
-			} else {
-				label.append(")");
-			}
-			return label;
-		};
+		auto build_label = [](const auto &sm) -> String { return stats::smooth_term_label(sm); };
 
 		Array<String> labels;
 		int sm_w = 20;
@@ -9014,7 +9010,10 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		}
 
 		text += QStringLiteral("---\n");
-		text += QStringLiteral("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
+		text += QStringLiteral("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
+		const String dnote = stats::difference_smooth_note(m);
+		if (!dnote.empty()) text += QString::fromUtf8(dnote.data(), (int) dnote.size()) + QStringLiteral("\n");
+		text += QStringLiteral("\n");
 	}
 
 	// ── Random effects ─────────────────────────────────────────────

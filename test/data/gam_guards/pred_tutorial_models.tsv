@@ -1,0 +1,17 @@
+x	Lang	Tenth	ENT	NLT	isT	isENT	isNLT	z	c2	spk
+0.1	EN	no	no	no	0	0	0	1.3	2	s01
+0.4	EN	no	no	no	0	0	0	1.3	2	s01
+0.7	EN	no	no	no	0	0	0	1.3	2	s01
+0.95	EN	no	no	no	0	0	0	1.3	2	s01
+0.1	NL	no	no	no	0	0	0	1.3	2	s01
+0.4	NL	no	no	no	0	0	0	1.3	2	s01
+0.7	NL	no	no	no	0	0	0	1.3	2	s01
+0.95	NL	no	no	no	0	0	0	1.3	2	s01
+0.1	EN	yes	yes	no	1	1	0	1.3	2	s01
+0.4	EN	yes	yes	no	1	1	0	1.3	2	s01
+0.7	EN	yes	yes	no	1	1	0	1.3	2	s01
+0.95	EN	yes	yes	no	1	1	0	1.3	2	s01
+0.1	NL	yes	no	yes	1	0	1	1.3	2	s01
+0.4	NL	yes	no	yes	1	0	1	1.3	2	s01
+0.7	NL	yes	no	yes	1	0	1	1.3	2	s01
+0.95	NL	yes	no	yes	1	0	1	1.3	2	s01

@@ -192,6 +192,10 @@ is estimable. The same check applies to the columns of each random-effects term.
 Smooth terms (GAM)
 ~~~~~~~~~~~~~~~~~~
 
+Phonometrica's GAMs reimplement the methods of R's ``mgcv`` package, by Simon N. Wood (Wood 2011, 2017), and agree
+with it closely (see `Comparison with mgcv`_ and :ref:`the acknowledgements <ack-methods>`). When you report GAM results,
+please cite Wood (2017) as well as Phonometrica.
+
 Smooth terms fit penalized regression splines, which capture nonlinear relationships without
 requiring you to specify the shape of the curve in advance. They are useful when a predictor's
 effect on the response is not a straight line — for instance, formant values that change
@@ -206,8 +210,107 @@ Basic syntax:
   factor should also be in the formula as a fixed effect, which gives each level its own mean;
   adding a by-variable smooth from the variable list's **Add as smooth** menu adds the factor
   for you when it is missing.
+- ``y ~ group + s(x) + s(x, by=group)``: a curve for the reference level of *group* and, for
+  each other level, the difference between its curve and that of the reference level (see
+  `Difference smooths`_).
+- ``y ~ s(x) + s(x, by=z)`` with a numeric *z*: the term *z*·*f*\ (*x*); with *z* coded 0/1, a
+  *binary difference smooth* (see `Numeric by-variables`_).
 - ``y ~ te(x, z)``: a smooth surface of two (or more) numeric variables (see `Tensor product smooths`_)
 - ``y ~ s(x) + s(z) + ti(x, z)``: the same surface split into main effects and their interaction
+
+.. _difference-smooths:
+
+Difference smooths
+^^^^^^^^^^^^^^^^^^
+
+GAM tutorials for phoneticians (Wieling 2018; Sóskuthy 2017, 2021) model a contrast between the
+levels of a factor with *difference smooths*: one curve for the reference level, and for each other
+level a smooth of the difference between its curve and that of the reference level. Its test says
+whether the two curves differ in shape. In Phonometrica, write the smooth without ``by`` and the same
+smooth with ``by``:
+
+.. code:: text
+
+   F2 ~ vowel + s(time) + s(time, by=vowel)
+
+When a formula contains both, the ``by`` smooth is built for every level of the factor except its
+reference level (the reference level of the factor's coefficients: the first in alphabetical order,
+or the one chosen with the ``reference_levels`` option). The terms then mean:
+
+- ``vowel``: the difference in mean height between each level and the reference level;
+- ``s(time)``: the curve of the reference level (say *a*);
+- ``s(time):vowel[i-a]``: the curve of level *i* minus that of level *a*, one smooth per level other
+  than *a*, each with its own smoothing parameter and its own test in the summary.
+
+More generally, among the smooths of the same variable (with the same basis) that have no ``by`` or a
+factor ``by``, one is complete — the smooth without ``by`` if there is one, otherwise the first
+``by``-factor smooth of the formula — and every other ``by``-factor smooth is a set of difference
+smooths that leaves out the reference level of its own factor. Wieling's (2018) model with a curve per
+language and the effect of a condition within each language is written
+
+.. code:: text
+
+   Pos ~ Lang + ENTenth + NLTenth + s(Time, by=Lang) + s(Time, by=ENTenth) + s(Time, by=NLTenth, k=20)
+
+where ``ENTenth`` and ``NLTenth`` are two-level factors: ``s(Time, by=Lang)`` gives one complete curve
+per language, ``s(Time):ENTenth[yes-no]`` and ``s(Time):NLTenth[yes-no]`` the differences due to the
+condition. The order matters when there are only ``by``-factor smooths: ``s(x, by=g) + s(x, by=h)``
+gives a curve per level of *g* and the differences between the levels of *h*, ``s(x, by=h) + s(x,
+by=g)`` the reverse. The two cover the same curves but penalize their wiggliness differently, so their
+fits differ, as they do in ``mgcv``.
+
+The summary, ``smooth_names``, the coefficient names (``s(time):vowel[i-a].1``, ...) and the plots
+label these terms as differences, and the summary adds a line that says which level is the
+reference. ``predict()``, marginal means and the effect plots give each level its own curve: for the
+reference level the complete smooth alone, for another level the complete smooth plus its
+difference smooth.
+
+This is ``mgcv``'s model with the factors of the difference smooths *ordered*, which is how the
+tutorials write it: ``vowel + s(time, bs = "cr") + s(time, by = vowel.ord, bs = "cr")``, where
+``vowel.ord`` is an ordered copy of ``vowel`` with the reference level first (``mgcv`` builds no ``by``
+smooth for the first level of an ordered factor); with treatment contrasts, the coefficients of
+``vowel`` are the same. **Export to R…** writes the ordered copies for you. Like every smooth, each
+difference smooth is centred over the data, so the heights of the levels come from the term
+``vowel``: without it, the levels are given the same mean height and their curves differ only in
+shape, which is rarely what is meant, and the fit carries a note that says so. The same rule applies
+to ``te()`` and ``ti()`` terms: ``te(time, duration) + te(time, duration, by=vowel)``.
+
+Formulas whose smooths overlap in any other way are refused before the fit, with a message that
+names the terms, because their unpenalized parts (the straight line of a ``bs=cr`` smooth) are
+linearly dependent and the model cannot be estimated: ``x + s(x)`` (*x* is already part of
+``s(x)``: remove the linear term), ``x + s(x, by=group)``, and any other combination that a test of
+the rank of the unpenalized part of the design finds. (Such fits used to return meaningless numbers
+without a warning.)
+
+.. _numeric-by:
+
+Numeric by-variables
+^^^^^^^^^^^^^^^^^^^^
+
+With a numeric ``by`` variable *z*, ``s(x, by=z)`` is the term *z*·*f*\ (*x*) (``mgcv``'s
+*varying-coefficient* term): the effect of *z* changes smoothly with *x*. Unless *z* is constant, the
+smooth is not centred (it has *k* coefficients), since *z*·*f*\ (*x*) is not confounded with the
+intercept; its unpenalized part is *z* and *z*·*x*. With *z* coded 0/1 (1 in one group, 0 in the
+other), this is the *binary difference smooth* of the tutorials (Wieling 2018; Sóskuthy 2021):
+
+.. code:: text
+
+   Pos ~ s(Time) + s(Time, by=IsTenth)
+
+``s(Time)`` is the curve of the group with ``IsTenth = 0``, and ``s(Time):IsTenth`` the difference
+between the two groups, in height and in shape together; its test asks whether the two curves differ
+at all. It is the model ``Tenth + s(Time) + s(Time, by=Tenth)`` with the difference in height inside
+the smooth: the same fit, and an EDF larger by about one (Wieling 2018). Several binary smooths can be
+combined, with complete curves by a factor: ``Lang + s(Time, by=Lang) + s(Time, by=IsENTenth) +
+s(Time, by=IsNLTenth)``.
+
+Because the smooth is not centred, it already contains *z* times a constant: *z* cannot be a
+parametric term too (``IsTenth + s(Time, by=IsTenth)`` is refused), nor the ``by`` variable of a
+second smooth (``s(Time, by=IsTenth) + s(Trial, by=IsTenth)`` is refused). ``predict()`` needs *z* in
+the new data; marginal means and the effect plots hold *z* at its mean, as they hold every numeric
+covariate (to see the curves of the two groups of a 0/1 variable, use ``predict()`` with *z* = 0 and
+1). The term is labelled ``s(x):z`` (coefficients ``s(x):z.1``, ...), as in ``mgcv``. A numeric ``by``
+is not available for ``te()`` and ``ti()`` terms.
 
 Basis types
 ^^^^^^^^^^^
@@ -397,15 +500,44 @@ significance test of ``mgcv``'s ``summary.gam``: Wood's (2013a) test for splines
 (2013b) test for random-effect smooths, with an *F* statistic for Gaussian models and χ² for
 the other families.
 
+The smoothing parameters are searched for between :math:`10^{-5}` and :math:`10^{12}` (on
+``mgcv``'s scale). A smoothing parameter on the upper bound is a legitimate estimate: the smooth is
+then a straight line (its unpenalized part), or for a random-effect smooth ``s(g, bs=re)`` its
+variance is estimated as zero, which the fit reports in a note, "Boundary (singular) fit: the
+standard deviation of the random-effect smooth s(g, bs=re) is estimated as zero", as for a mixed
+model (the fit remains well identified: the model without the term fits the data as well). On the
+lower bound the smooth is in effect unpenalized; this is common for a response with very little
+noise (synthetic or resynthesized curves), whose criterion keeps improving in its last digits below
+the bound while the fit no longer changes, and is then reported as an ordinary fit. Only if the fit
+would still change beyond the bound (the criterion lower and the fitted values moving by more than
+:math:`10^{-5}` of their spread a quarter of a decade further) was the search cut short: the fit then
+carries a warning and is marked as not well identified.
+
+The Student-*t* family has a scale σ of its own, so its smoothing parameters change with the unit of
+the response (multiplying the response by *c* divides them by :math:`c^2`). Phonometrica fits a
+Student-*t* GAM on the response divided by a robust scale of the response (1.4826 times the median
+absolute deviation of the residuals of the parametric part) and carries the result back, so that the
+fit is the same model in every unit: the same EDF and ν, σ and the coefficients proportional to the
+unit, the log-likelihood shifted by :math:`-n \log c`, and the smoothing parameters reported on
+``mgcv``'s scale for the response as given. (A response in large units, such as a spectral moment in
+Hz, used to be oversmoothed without warning.) Bayesian Student-*t* GAMs are not rescaled, because
+their priors are stated in the units of the response.
+
 Smooths work with the rest of the engine: Bayesian priors, posterior predictive checks,
 WAIC/LOO comparison, estimated marginal means, their contrasts and slopes (the smooths evaluated at the means of
 their covariates, see `Estimated marginal means`_) and prediction at new x-values. They cannot yet
 be combined with ``(1|group)`` random effects in the same formula (see the note above on
 ``bs=re``).
 
-Binomial GAMs on near-saturated data (small n, with *k* × the number of smooths approaching
-n) can be fragile. If the intercept comes back at an extreme value, with predicted
-probabilities collapsed to 0 or 1, reduce *k* or the number of smooth terms.
+The responses that have no finite maximum-likelihood estimate are handled as in models without
+smooths (see `Separation`_): a binomial response with a single outcome, or counts that are all 0,
+are refused, and so is a Gaussian or Student-*t* GAM whose response is constant; a binomial
+response that the predictors separate (fitted probabilities numerically 0 or 1, equal to the
+response), or counts that are all 0 in a part of the data that some terms describe on their own,
+are fitted with the warning "the data are separated", which names the terms that cannot be
+estimated, and the model is marked as not well identified. Binomial GAMs on near-saturated data
+(small n, with *k* × the number of smooths approaching n) can be separated in this way: reduce *k*
+or the number of smooth terms.
 
 .. _ar1-residuals:
 
@@ -511,6 +643,12 @@ differences remain:
   refining, whereas ``mgcv`` follows a Newton search from its starting point; in the cases
   examined during validation, Phonometrica's choice had the lower criterion value.
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
+
+Difference smooths (``g + s(x) + s(x, by=g)``) correspond to ``mgcv``'s ``by`` smooths of an
+ordered factor (see `Difference smooths`_), and numeric ``by`` variables to ``mgcv``'s (see
+`Numeric by-variables`_); at the same smoothing parameters, the two programs agree on them to
+rounding. ``mgcv`` also fits some formulas that Phonometrica refuses as aliased
+(``x + s(x)``, ``g + s(x) + s(x, by=g)`` with an unordered factor), by dropping columns.
 
 Random effects
 ~~~~~~~~~~~~~~
@@ -992,6 +1130,8 @@ observation far from the decision boundary still pulls on the estimates; the oth
 the weight in the same way, at :math:`10^{-10}`, and none of them clamps :math:`\eta` or :math:`\mu`. The negative
 binomial, beta and Student *t* families are fitted by maximum likelihood in all their parameters (see the note on the
 Laplace approximation under `Supported model types`_).
+
+.. _Separation:
 
 **Separation.** When a combination of predictors separates the two outcomes of a binomial response (complete or
 quasi-complete separation: for instance every response is 1 in one level of a factor), the maximum-likelihood estimate
@@ -3256,6 +3396,10 @@ References
   with beta-distributed dependent variables. *Psychological Methods*, 11(1), 54–71.
 - Sørbye, S.H. & Rue, H. (2014). Scaling intrinsic Gaussian Markov random field priors in
   spatial modelling. *Spatial Statistics*, 8, 39–51.
+- Sóskuthy, M. (2017). Generalised additive mixed models for dynamic analysis in linguistics: a
+  practical introduction. arXiv:1703.05339.
+- Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling strategies for dynamic
+  speech analysis. *Journal of Phonetics*, 84, 101017.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using
@@ -3263,12 +3407,22 @@ References
 - Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely
   applicable information criterion in singular learning theory. *Journal of Machine Learning
   Research*, 11, 3571–3594.
+- Wieling, M. (2018). Analyzing dynamic phonetic data using generalized additive mixed modeling:
+  a tutorial focusing on articulatory differences between L1 and L2 speakers of English.
+  *Journal of Phonetics*, 70, 86–116.
+- Wood, S.N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive
+  mixed models. *Biometrics*, 62(4), 1025–1036.
+- Wood, S.N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation
+  of semiparametric generalized linear models. *Journal of the Royal Statistical Society, Series
+  B*, 73(1), 3–36.
 - Wood, S.N. (2013a). On p-values for smooth components of an extended generalized additive
   model. *Biometrika*, 100(1), 221–228.
 - Wood, S.N. (2013b). A simple test for random effects in regression models. *Biometrika*,
   100(4), 1005–1010.
 - Wood, S.N. (2017). *Generalized Additive Models: An Introduction with R* (2nd ed.).
   CRC Press.
+- Wood, S.N., Pya, N. & Säfken, B. (2016). Smoothing parameter and model selection for general
+  smooth models. *Journal of the American Statistical Association*, 111(516), 1548–1563.
 
 
 .. |save| image:: ../icons/save.svg

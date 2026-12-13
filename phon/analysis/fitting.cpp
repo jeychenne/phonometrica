@@ -1335,6 +1335,114 @@ static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
 // Public fit() entry point
 // =====================================================================
 
+// Generalized additive models. The construction of the smooth terms in fit_impl reimplements parts of the R package
+// mgcv (Copyright (C) Simon N. Wood; GNU GPL version 2 or later; https://CRAN.R-project.org/package=mgcv), with its
+// publications, documentation and source code as the reference: by-variables as smoothCon builds them (one centred
+// block per level of a factor; no block for the first level of an ordered factor, which difference smooths
+// reproduce; an uncentred block for a numeric variable), the penalty scaling (scale.penalty), random-effect smooths,
+// and the labels of the terms. See docs/about/acknowledgements.rst.
+
+// ── Difference smooths ───────────────────────────────────────────────
+//
+// The rule that makes a by-factor smooth a set of difference smooths
+// (provisional decision of the main session for the author, 2026-12-13,
+// widened the same day after reading Wieling 2018 and Sóskuthy 2021). Among
+// the smooths of the same variable(s) with the same basis that have no `by`
+// or a factor `by` (a numeric `by` is a term of its own and does not take
+// part), one is complete and every other by-factor smooth is a set of
+// difference smooths, built for every level of its factor except the
+// reference level of that factor (the level that the parametric coding of
+// the factor uses as reference: the `reference_levels` option, or the first
+// level). The complete one is the smooth without `by` if there is one,
+// otherwise the first by-factor smooth in the formula. So
+//   y ~ g + s(x) + s(x, by=g)
+// gives the curve of the reference level of g (s(x)) and the differences of
+// the other levels from it (s(x):g[b-a]), and
+//   y ~ g + h + s(x, by=g) + s(x, by=h)
+// a complete curve for each level of g and the differences between the
+// levels of h (Wieling 2018, m9.ord). This is mgcv's model with the later
+// factors ordered (reference level first, treatment contrasts): smoothCon
+// builds no by smooth for the first level of an ordered factor. As for every
+// factor by, each difference curve is centred over the whole data (sum over
+// all rows of the unmultiplied basis = 0), so the heights of the levels are
+// carried by the parametric terms. With unordered factors these formulas
+// would not be identifiable (the straight line in x would be in the
+// complete smooth and in the sum of the level curves of each other one).
+//
+// The rule only decides which smooths are difference smooths and which
+// level they leave out (returned per smooth term, empty for the others);
+// the construction (fit_impl, by-factor slices) only reads the result, so
+// an explicit marker in the formula could replace this rule without
+// touching it.
+static std::vector<String> difference_smooth_references(const Formula &formula, const DataTable &data,
+                                                        const std::vector<intptr_t> &rows,
+                                                        const std::map<String, String> &reference_levels)
+{
+	std::vector<String> refs((size_t) formula.smooth.size());
+	auto same_vars = [](const SmoothTerm &a, const SmoothTerm &b) {
+		auto ca = a.covariates(), cb = b.covariates();
+		if (ca.size() != cb.size()) return false;
+		for (intptr_t i = 0; i < ca.size(); i++)
+			if (ca[i] != cb[i]) return false;
+		return true;
+	};
+	auto factor_by = [&](const SmoothTerm &st) {
+		if (!st.has_by()) return false;
+		intptr_t bcol = find_column(data, st.by);
+		return bcol >= 0 && !is_numeric_column(data, bcol, rows);
+	};
+	for (intptr_t i = 0; i < formula.smooth.size(); i++)
+	{
+		auto &st = formula.smooth[i];
+		if (st.basis == "re" || !factor_by(st)) continue;
+		bool complete_elsewhere = false;
+		for (intptr_t j = 0; j < formula.smooth.size() && !complete_elsewhere; j++)
+		{
+			auto &o = formula.smooth[j];
+			if (j == i || o.basis != st.basis || !same_vars(o, st)) continue;
+			// A smooth without by is the complete one; otherwise an earlier by-factor smooth.
+			complete_elsewhere = !o.has_by() || (j < i && factor_by(o));
+		}
+		if (!complete_elsewhere) continue;
+		intptr_t bcol = find_column(data, st.by);
+		auto levels = extract_levels(data, bcol, rows, lookup_reference(st.by, reference_levels));
+		if (levels.size() >= 2) refs[(size_t) i] = levels[0];
+	}
+	return refs;
+}
+
+// The label of one block of columns of a smooth term, as the summary,
+// smooth_names and the coefficient names spell it (see smooth_term_label in
+// predict.cpp, which must give the same for a fitted term): s(x), s(x:a)
+// for the slice of level a of an ordinary by-factor smooth, s(x):g[b-a]
+// for the difference smooth of level b from the reference level a, s(x):z
+// for a smooth with a numeric by-variable z.
+static String smooth_slice_label(const SmoothTerm &st, const String &level, const String &difference_from)
+{
+	String l(st.head());
+	l.append(st.variable);
+	if (!difference_from.empty())
+	{
+		l.append("):");
+		l.append(st.by);
+		l.append("[");
+		l.append(level);
+		l.append("-");
+		l.append(difference_from);
+		l.append("]");
+		return l;
+	}
+	if (!level.empty())
+	{
+		l.append(":");
+		l.append(level);
+	}
+	if (st.basis == "re") l.append(st.has_by() ? String("):") + st.by : String(", bs=re)"));
+	else if (st.has_by() && level.empty()) l.append(String("):") + st.by);   // numeric by: s(x):z
+	else l.append(")");
+	return l;
+}
+
 static Model fit_impl(const DataTable &data, const Formula &formula, const String &family,
                        const std::map<String, String> &reference_levels,
                        FittingCallback progress,
@@ -1853,8 +1961,16 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 		intptr_t col_count;      // number of columns (k_eff)
 		intptr_t smooth_index;   // 0-based index into formula.smooth
 		String level;            // empty for plain smooth, level name for by-factor
+		String difference_from;  // difference smooths: the reference level left out
+		bool by_numeric = false; // s(x, by=z) with a numeric z: one block, rows multiplied by z
+		String label;            // the term's label (smooth_slice_label)
 	};
 	std::vector<SmoothSlice> smooth_slices;
+
+	// Difference smooths (see difference_smooth_references): for each smooth
+	// term, the level of its by-factor that is left out, or empty.
+	const std::vector<String> diff_ref = formula.has_smooth_terms()
+	    ? difference_smooth_references(formula, data, rows, reference_levels) : std::vector<String>();
 
 	if (formula.has_smooth_terms())
 	{
@@ -1876,6 +1992,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				if (i == j) continue;
 				auto &a = formula.smooth[i], &b = formula.smooth[j];
 				if (a.basis != "te" || b.basis == "re" || (b.basis == "te" && j < i)) continue;
+				// te(x, z) with its difference smooths te(x, z, by=g).
+				if (!diff_ref[(size_t) i].empty() || !diff_ref[(size_t) j].empty()) continue;
 				auto ca = a.covariates(), cb = b.covariates();
 				if (b.basis == "ti")
 				{
@@ -1991,18 +2109,59 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 						throw error("Smooth variable '%' must be numeric", st.variable);
 					}
 					auto x_vals = extract_numeric(data, scol, rows);
-					basis = build_cr_basis(x_vals, st.k);
+					// A numeric by-variable z that is not constant: the term
+					// z·f(x) is not confounded with the intercept, and mgcv's
+					// smoothCon drops the sum-to-zero constraint (its test:
+					// sd(z) > mean(z)·ε·1000); with a constant z it keeps it.
+					bool centred = true;
+					if (st.has_by())
+					{
+						intptr_t bcol = find_column(data, st.by);
+						if (is_numeric_column(data, bcol, rows))
+						{
+							auto z = extract_numeric(data, bcol, rows);
+							const double zm = vector_mean(z);
+							double ss = 0.0;
+							for (double v : z) ss += (v - zm) * (v - zm);
+							const double sd = z.size() > 1 ? std::sqrt(ss / double(z.size() - 1)) : 0.0;
+							centred = !(sd > zm * std::numeric_limits<double>::epsilon() * 1000.0);
+						}
+					}
+					basis = build_cr_basis(x_vals, st.k, centred);
 					basis.mean = vector_mean(x_vals);
 				}
 
-				if (st.has_by())
+				intptr_t by_col = st.has_by() ? find_column(data, st.by) : -1;
+				if (st.has_by() && is_numeric_column(data, by_col, rows))
+				{
+					// Numeric by-variable z: one block, each row of the basis
+					// multiplied by z (mgcv's by = z for a numeric z). With z
+					// coded 0/1 this is a binary difference smooth: the
+					// difference in height and in shape between the rows with
+					// z = 1 and the others.
+					if (st.is_tensor()) {
+						throw error("A numeric by-variable is not available for % terms (in %): use a factor, or s()",
+						            st.basis, st.to_string());
+					}
+					auto z = extract_numeric(data, by_col, rows);
+					SmoothSlice slice;
+					slice.basis = basis;
+					for (intptr_t j = 0; j < basis.k_eff; j++)
+						for (intptr_t i = 0; i < (intptr_t) rows.size(); i++)
+							slice.basis.B(i, j) = basis.B(i, j) * z[(size_t) i];
+					slice.basis.by_mean = vector_mean(z);
+					slice.by_numeric = true;
+					intptr_t aug_col = n_parametric;
+					for (auto &prev : smooth_slices) aug_col += prev.col_count;
+					slice.col_start = aug_col;
+					slice.col_count = basis.k_eff;
+					slice.smooth_index = si;
+					smooth_slices.push_back(std::move(slice));
+				}
+				else if (st.has_by())
 				{
 					// Factor by-variable: create one masked slice per level.
-					intptr_t bcol = find_column(data, st.by);
-					if (is_numeric_column(data, bcol, rows)) {
-						throw error("By-variable '%' in % must be categorical (got numeric)",
-						            st.by, st.to_string());
-					}
+					intptr_t bcol = by_col;
 					auto levels = extract_levels(data, bcol, rows,
 					                              lookup_reference(st.by, reference_levels));
 
@@ -2013,9 +2172,13 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 						by_vals.push_back(data.get_cell(row, bcol));
 					}
 
+					const String &omit = diff_ref[(size_t) si];
 					for (intptr_t lv = 0; lv < levels.size(); lv++)
 					{
+						// A difference smooth has no block for the reference level.
+						if (!omit.empty() && levels[lv] == omit) continue;
 						SmoothSlice slice;
+						slice.difference_from = omit;
 						// Create a zero-masked copy of the basis for this level.
 						slice.basis = basis; // copy (shares knots, F_deriv2, Z_absorb)
 						slice.basis.B = Array<double>(dm.nobs, basis.k_eff, 0.0);
@@ -2084,6 +2247,139 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			}
 		}
 
+		// ── Aliased smooths (audit A4-F1) ────────────────────────────
+		//
+		// The straight line in x is in the null space of the penalty of s(x)
+		// (and of te(x, z), and summed over the levels, of s(x, by=g)), so the
+		// formula is not identifiable when another term contains it too: the
+		// penalised normal equations are singular whenever the search drives
+		// the smoothing parameters up, and the fit returned meaningless numbers
+		// (EDF of 1e14, "converged"). mgcv fits some of these designs by
+		// dropping columns; Phonometrica refuses them before the search, with
+		// a message that says what to write. First the common cases, by name;
+		// then a rank test of the unpenalised part of the design, after the
+		// difference smooths have been made (they are what makes
+		// g + s(x) + s(x, by=g) identifiable).
+		for (auto &sl : smooth_slices)
+			sl.label = smooth_slice_label(formula.smooth[sl.smooth_index], sl.level, sl.difference_from);
+		{
+			// A numeric main effect that a spline smooth already contains.
+			for (intptr_t t = 0; t < formula.fixed.size(); t++)
+			{
+				auto &ft = formula.fixed[t];
+				if (ft.is_interaction()) continue;
+				const String &v = ft.variables[0];
+				intptr_t vcol = find_column(data, v);
+				if (vcol < 0 || !is_numeric_column(data, vcol, rows)) continue;
+				for (intptr_t i = 0; i < formula.smooth.size(); i++)
+				{
+					auto &st = formula.smooth[i];
+					if (st.basis == "re" || st.basis == "ti") continue;
+					// z·f(x) with a numeric z does not contain the straight line in x.
+					if (st.has_by() && is_numeric_column(data, find_column(data, st.by), rows)) continue;
+					auto cov = st.covariates();
+					bool has = false;
+					for (intptr_t c = 0; c < cov.size(); c++) has = has || cov[c] == v;
+					if (!has) continue;
+					throw error("The term '%' and the smooth term % are aliased: '%' is already part of %, because a "
+					            "smooth contains the straight line in its variable. Remove '%' from the formula (the "
+					            "linear trend is estimated within the smooth)",
+					            v, st.to_string(), v, st.to_string(), v);
+				}
+			}
+			// Numeric by-variables (z·f(x), not centred): z is part of the
+			// term (z times a constant, the difference in height), so z cannot
+			// be a parametric term too, nor the by-variable of a second such
+			// smooth (Wieling 2018: the binary predictor is not included as a
+			// fixed effect, and each binary predictor occurs only once).
+			for (size_t a = 0; a < smooth_slices.size(); a++)
+			{
+				auto &sa = smooth_slices[a];
+				if (!sa.by_numeric || sa.basis.k_eff != sa.basis.k) continue;   // centred: z constant
+				auto &st = formula.smooth[sa.smooth_index];
+				for (intptr_t t = 0; t < formula.fixed.size(); t++)
+				{
+					if (formula.fixed[t].is_interaction() || formula.fixed[t].variables[0] != st.by) continue;
+					throw error("The term '%' and the smooth term % are aliased: a smooth with a numeric by-variable is "
+					            "not centred, so it already contains '%' times a constant (for a 0/1 variable, the "
+					            "difference in height between the two groups). Remove '%' from the formula",
+					            st.by, st.to_string(), st.by, st.by);
+				}
+				for (size_t b2 = a + 1; b2 < smooth_slices.size(); b2++)
+				{
+					auto &sb = smooth_slices[b2];
+					if (!sb.by_numeric || sb.basis.k_eff != sb.basis.k) continue;
+					auto &st2 = formula.smooth[sb.smooth_index];
+					if (st2.by != st.by) continue;
+					throw error("The smooth terms % and % are aliased: both contain '%' times a constant, since a smooth "
+					            "with a numeric by-variable is not centred. A numeric by-variable can be used in only "
+					            "one smooth term: keep one of them, or make '%' a factor and use difference smooths",
+					            st.to_string(), st2.to_string(), st.by, st.by);
+				}
+			}
+
+			// The rank test: the parametric columns together with each block's
+			// basis restricted to the null space of its penalty (the
+			// eigenvectors of S with an eigenvalue below 1e-10 times the
+			// largest, as make_penalty_set), columns scaled to unit length and
+			// tested as the fixed-effects design is (R's rule, tolerance 1e-7).
+			// The parametric part has already passed that test, so an aliased
+			// column belongs to a smooth.
+			std::vector<intptr_t> owner;   // per column of X0: -1 parametric, else the slice
+			std::vector<Eigen::VectorXd> cols;
+			Eigen::Map<const Eigen::MatrixXd> Xp(dm.X.data(), dm.nobs, n_parametric);
+			for (intptr_t j = 0; j < n_parametric; j++) { cols.push_back(Xp.col(j)); owner.push_back(-1); }
+			for (size_t k = 0; k < smooth_slices.size(); k++)
+			{
+				auto &sb = smooth_slices[k].basis;
+				const intptr_t kc = smooth_slices[k].col_count;
+				if (kc == 0 || sb.S.empty()) continue;
+				Eigen::MatrixXd S_sum = Eigen::MatrixXd::Zero(kc, kc);
+				for (auto &Sm : sb.S) S_sum += Eigen::Map<const Eigen::MatrixXd>(Sm.data(), kc, kc);
+				Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (S_sum + S_sum.transpose()));
+				const auto &ev = es.eigenvalues();
+				const double tol = std::max(ev.maxCoeff(), 0.0) * 1e-10;
+				Eigen::Map<const Eigen::MatrixXd> Bk(sb.B.data(), dm.nobs, kc);
+				for (intptr_t e = 0; e < kc; e++)
+				{
+					if (ev[e] > tol) continue;
+					cols.push_back(Bk * es.eigenvectors().col(e));
+					owner.push_back((intptr_t) k);
+				}
+			}
+			Eigen::MatrixXd X0(dm.nobs, (intptr_t) cols.size());
+			for (size_t j = 0; j < cols.size(); j++) X0.col((intptr_t) j) = cols[j];
+			auto rr = design_rank(X0);
+			if (!rr.aliased.empty())
+			{
+				auto name_of = [&](intptr_t j) -> std::string {
+					return owner[(size_t) j] < 0 ? "'" + str_of(dm.coef_names[j]) + "'"
+					                             : str_of(smooth_slices[(size_t) owner[(size_t) j]].label);
+				};
+				const intptr_t j0 = rr.aliased[0];
+				std::vector<std::string> others;
+				for (auto &c : rr.combination[0])
+				{
+					if (std::abs(c.second) < 1e-10) continue;
+					std::string nm = name_of(c.first);
+					if (nm != name_of(j0) && std::find(others.begin(), others.end(), nm) == others.end())
+						others.push_back(nm);
+				}
+				std::string with;
+				for (size_t k = 0; k < others.size(); k++)
+				{
+					if (k) with += (k + 1 == others.size()) ? " and " : ", ";
+					with += others[k];
+				}
+				std::string msg = "The smooth term " + name_of(j0) + " is aliased" +
+				                  (with.empty() ? std::string(" with itself") : " with " + with) +
+				                  ": the part of " + name_of(j0) + " that its penalty leaves free (a straight line, or a "
+				                  "constant) is a combination of those terms, so the model cannot be estimated. Remove "
+				                  "one of these terms, or the predictor they share from the parametric part";
+				throw error(String(msg.data(), (intptr_t) msg.size()));
+			}
+		}
+
 		// Total augmented dimension.
 		intptr_t p_total = n_parametric;
 		for (auto &sl : smooth_slices) {
@@ -2120,12 +2416,21 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			auto &st = formula.smooth[sl.smooth_index];
 			for (intptr_t j = 0; j < sl.col_count; j++)
 			{
-				String name(st.head());
-				name.append(st.variable);
-				name.append(")");
-				if (!sl.level.empty()) {
-					name.append(":");
-					name.append(sl.level);
+				// s(x).1, s(x):a.1 for the slice of level a of an ordinary
+				// by-factor smooth; a difference smooth's and a numeric-by
+				// smooth's are spelled as their label, s(x):g[b-a].1, s(x):z.1.
+				String name;
+				if (!sl.difference_from.empty() || sl.by_numeric)
+					name = sl.label;   // s(x):g[b-a].1, s(x):z.1 (mgcv's name for a numeric by)
+				else
+				{
+					name = st.head();
+					name.append(st.variable);
+					name.append(")");
+					if (!sl.level.empty()) {
+						name.append(":");
+						name.append(sl.level);
+					}
 				}
 				name.append(".");
 				name.append(std::to_string(j + 1));
@@ -2144,11 +2449,24 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 	// no finite maximum-likelihood estimate whatever the predictors: the
 	// intercept goes to ±∞. Frequentist fixed-effects models stop here with an
 	// error that says so (they used to return an intercept of ±35 and no message).
-	if (!priors && !formula.has_random_effects() && !formula.has_smooth_terms() && dm.y.size() > 0)
+	// The test concerns the response only, so it applies to GAMs too (audit
+	// A4-F3: binomial and Poisson GAMs with such responses were returned as
+	// converged, with coefficients of ±25 and standard errors in the
+	// thousands). A Gaussian or Student-t GAM whose response is constant has
+	// no variation to estimate its scale and smoothing parameters from, and
+	// is refused as well.
+	if (!priors && !formula.has_random_effects() && dm.y.size() > 0)
 	{
 		const intptr_t ny = dm.y.size();
 		bool constant = true;
 		for (intptr_t i = 1; i < ny && constant; i++) constant = dm.y[i] == dm.y[0];
+		if (formula.has_smooth_terms() && (family == "gaussian" || family == "student") && constant)
+		{
+			throw error("The response '%' is constant (every one of the % observations used is %): a % model with "
+			            "smooth terms has no variation left to estimate its smoothing parameters and its scale from",
+			            formula.response, ny, String::format("%g", dm.y[0]),
+			            family == "gaussian" ? "Gaussian" : "Student-t");
+		}
 		if (family == "binomial" && constant)
 		{
 			String value = dm.response_levels.size() == 2 ? dm.response_levels[dm.y[0] == 1 ? 1 : 0]
@@ -2201,6 +2519,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				scr.variable.append(sl.level);
 			}
 			scr.basis = st.basis;
+			scr.label = sl.label;
+			scr.difference_from = sl.difference_from;
+			scr.by_numeric = sl.by_numeric;
 			scr.k = st.is_tensor() ? sl.basis.k : st.k;   // te(), ti(): Π k_i
 			scr.penalties = sl.basis.S;
 			for (intptr_t m = 0; m < st.margins.size(); m++) scr.margins.push_back(st.margins[m]);
@@ -2251,6 +2572,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 				sb.B = Array<double>();   // training-only, drop for storage
 				sb.S.clear();             // penalties, not needed at predict
 				model.smooth_terms[i].basis_data = std::move(sb);
+				model.smooth_terms[i].difference_from = smooth_slices[i].difference_from;
+				model.smooth_terms[i].by_numeric = smooth_slices[i].by_numeric;
 			}
 		}
 	}
@@ -2401,6 +2724,88 @@ static Model fit_impl(const DataTable &data, const Formula &formula, const Strin
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
 			model.well_identified = false;
+		}
+	}
+
+	// ── Separation in a GAM (audit A4-F3) ───────────────────────────
+	// The rule of the fixed-effects models, on the fitted values of the
+	// penalized fit and the whole design (parametric and basis columns): a
+	// binary response that the predictors separate, or counts that are all 0
+	// in a part of the data some coefficients describe alone, give a P-IRLS
+	// fit with the linear predictor at ±25 or beyond and standard errors in
+	// the thousands, which used to be returned as an ordinary converged fit.
+	// The message names terms rather than basis coefficients.
+	if (!priors && !model.is_bayesian() && !model.smooth_terms.empty() && model.fitted.size() == dm.y.size()
+	    && (family == "binomial" || family == "poisson" || family == "negbin"))
+	{
+		intptr_t n_boundary = 0;
+		auto sep = separated_coefficients(dm.y, dm.X, model.fitted, family, &n_boundary);
+		if (!sep.empty())
+		{
+			std::vector<std::string> terms;
+			for (intptr_t j : sep)
+			{
+				std::string nm;
+				if (j < n_parametric) nm = j < dm.coef_names.size() ? str_of(dm.coef_names[j]) : "#" + std::to_string(j + 1);
+				for (auto &sl : smooth_slices)
+					if (j >= sl.col_start && j < sl.col_start + sl.col_count) nm = str_of(sl.label);
+				if (std::find(terms.begin(), terms.end(), nm) == terms.end()) terms.push_back(nm);
+			}
+			std::string names;
+			for (size_t k = 0; k < terms.size(); k++)
+			{
+				if (k) names += (k + 1 == terms.size()) ? " and " : ", ";
+				names += terms[k];
+			}
+			const bool all = (intptr_t) sep.size() == dm.X.ncol();
+			std::string msg;
+			if (family == "binomial")
+				msg = "the data are separated: the fitted probability of " + std::to_string(n_boundary)
+				      + " observations is numerically 0 or 1, equal to their response";
+			else
+				msg = "the response is 0 in every observation of a part of the data that some terms describe on their "
+				      "own (the analogue of separation for counts): the fitted count of "
+				      + std::to_string(n_boundary) + " observations is numerically 0";
+			if (all)
+				msg += "; none of the terms (" + names + ") can be estimated: the likelihood keeps increasing as their "
+				       "coefficients go to infinity, so the estimates, standard errors and tests are meaningless.";
+			else
+				msg += "; the term" + std::string(terms.size() > 1 ? "s " : " ") + names + (terms.size() > 1 ? " cannot" : " cannot") +
+				       " be estimated: the likelihood keeps increasing as some of their coefficients go to infinity, so "
+				       "their estimates, standard errors and tests are meaningless, and those of the other terms "
+				       "should not be trusted either.";
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
+			model.well_identified = false;
+		}
+	}
+
+	// ── Difference smooths without the main effect of their factor ──
+	// Each difference curve is centred over the data (as mgcv's), so without
+	// the parametric term g the levels of g are given the same mean height.
+	// The model is legitimate (mgcv fits it as written), but rarely the one
+	// meant: a note says so.
+	if (model.smooth_terms.size() == (intptr_t) smooth_slices.size())
+	{
+		std::vector<String> missing;
+		for (auto &sl : smooth_slices)
+		{
+			if (sl.difference_from.empty()) continue;
+			const String &g = formula.smooth[sl.smooth_index].by;
+			bool main = false;
+			for (intptr_t t = 0; t < formula.fixed.size() && !main; t++)
+				main = !formula.fixed[t].is_interaction() && formula.fixed[t].variables[0] == g;
+			if (!main && std::find(missing.begin(), missing.end(), g) == missing.end()) missing.push_back(g);
+		}
+		for (auto &g : missing)
+		{
+			String msg = String::format(
+				"The difference smooths of '%s' are centred over the data, like every smooth, and the formula has no "
+				"term '%s': the levels of '%s' are therefore given the same mean height, and their curves differ only "
+				"in shape. Add '%s' to the formula to let their heights differ.",
+				g.data(), g.data(), g.data(), g.data());
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(msg);
 		}
 	}
 

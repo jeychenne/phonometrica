@@ -31,6 +31,7 @@
 #include <vector>
 
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/error.hpp>
 #include <phon/engine/vm/isolate.hpp>
 
@@ -296,21 +297,8 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 		// Build labels first so we can both size the column and reuse them.
 		// mgcv-style labels: s(x), s(x, bs=re), s(group):slope for
 		// random slopes s(group, by=x, bs=re).
-		auto build_label = [](const auto &sm) -> String {
-			String label(sm.label_head());
-			label.append(sm.variable);
-			if (sm.basis == "re") {
-				if (!sm.by.empty()) {
-					label.append("):");
-					label.append(sm.by);
-				} else {
-					label.append(", bs=re)");
-				}
-			} else {
-				label.append(")");
-			}
-			return label;
-		};
+		// Difference smooths: s(x):g[b-a] (stats::smooth_term_label).
+		auto build_label = [](const auto &sm) -> String { return stats::smooth_term_label(sm); };
 
 		Array<String> labels;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++) {
@@ -344,7 +332,10 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 			          labels[i].data(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
 		}
 		emit(iso, "---\n");
-		emit(iso, "Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
+		emit(iso, "Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
+		String dnote = stats::difference_smooth_note(m);
+		if (!dnote.empty()) emit(iso, "%s\n", dnote.data());
+		emit(iso, "\n");
 	}
 
 	if (m.has_random_effects())

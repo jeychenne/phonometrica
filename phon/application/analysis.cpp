@@ -766,6 +766,12 @@ void Analysis::write()
 				add_data_node(sn, "Variable", sm.variable);
 				if (!sm.by.empty())
 					add_data_node(sn, "By", sm.by);
+				// Difference smooths: the reference level of the by-factor.
+				if (sm.is_difference())
+					add_data_node(sn, "DifferenceFrom", sm.difference_from);
+				// Spline smooth with a numeric by-variable s(x, by=z).
+				if (sm.by_numeric)
+					add_data_node(sn, "ByNumeric", String("true"));
 				add_data_node(sn, "Basis", sm.basis);
 				add_data_node(sn, "K", String::convert(sm.k));
 				add_data_node(sn, "Edf", format_scalar(sm.edf));
@@ -800,6 +806,8 @@ void Analysis::write()
 						add_string_list(sn, "BasisLevels", bd.levels);
 					if (std::isfinite(bd.mean))
 						add_data_node(sn, "BasisMean", String::format("%.17g", bd.mean));
+					if (std::isfinite(bd.by_mean))
+						add_data_node(sn, "BasisByMean", String::format("%.17g", bd.by_mean));
 					// te(), ti(): the cr basis of each margin, in order, with
 					// its own centring constraint for ti() (k × (k − 1)).
 					for (auto &mg : bd.margins)
@@ -1160,6 +1168,7 @@ void Analysis::load()
 							std::vector<stats::SmoothBasis> bd_margins;
 							String bd_type, bd_variable;
 							double bd_mean = std::numeric_limits<double>::quiet_NaN();
+							double bd_by_mean = std::numeric_limits<double>::quiet_NaN();
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
 							intptr_t bd_null_dim = 0;
@@ -1172,6 +1181,8 @@ void Analysis::load()
 
 								if (sfn == "Variable")       sm.variable = sft;
 								else if (sfn == "By")        sm.by = sft;
+								else if (sfn == "DifferenceFrom") sm.difference_from = sft;
+								else if (sfn == "ByNumeric") sm.by_numeric = String(sft) == "true";
 								else if (sfn == "Basis")     sm.basis = sft;
 								else if (sfn == "K")         sm.k = String(sft).to_int();
 								else if (sfn == "Edf")       sm.edf = parse_double_safe(sft);
@@ -1190,6 +1201,7 @@ void Analysis::load()
 								else if (sfn == "BasisZAbsorb")     flat_zabsorb = parse_doubles(sft);
 								else if (sfn == "BasisLevels")      bd_levels = read_string_list(sf);
 								else if (sfn == "BasisMean")        bd_mean = parse_double_safe(sft);
+								else if (sfn == "BasisByMean")      bd_by_mean = parse_double_safe(sft);
 								else if (sfn == "BasisMargin")
 								{
 									// One margin of a te() or ti() term: a cr basis,
@@ -1265,6 +1277,7 @@ void Analysis::load()
 								// Levels: re-basis only.
 								bd.levels = bd_levels;
 								bd.mean = bd_mean;
+								bd.by_mean = bd_by_mean;
 
 								// Margins: te() and ti() only (sm.k is then Π k_i,
 								// the row count of a te()'s Z_absorb; a ti() has

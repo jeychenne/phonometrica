@@ -250,7 +250,9 @@ struct ReferenceGrid
 				{
 					// The by-factor is not in the parametric part: its levels
 					// are averaged over with equal weights.
-					intptr_t nslices = 0;
+					// The reference level of difference smooths has no slice
+					// (weight 0) but counts among the levels.
+					intptr_t nslices = key.difference_from.empty() ? 0 : 1;
 					for (intptr_t k = 0; k < model.smooth_terms.size(); k++)
 					{
 						auto other = smooth_term_key(model.smooth_terms[k]);
@@ -258,6 +260,17 @@ struct ReferenceGrid
 					}
 					w = 1.0 / double(std::max<intptr_t>(nslices, 1));
 				}
+			}
+			// A numeric by-variable z (the term z·f(x)): z at its mean over
+			// the rows of the fit, as emmeans holds a numeric covariate (z is
+			// never a parametric term: that would be aliased with the smooth).
+			if (key.by_numeric)
+			{
+				if (!std::isfinite(bd.by_mean)) {
+					throw error("The mean of the by-variable '%' of a smooth term was not saved with this model: refit "
+					            "the model", key.by);
+				}
+				w = bd.by_mean;
 			}
 			if (w == 0.0) continue;
 

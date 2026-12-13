@@ -46,6 +46,14 @@ Cases that are there on purpose, because nothing else would catch them:
   `gam_te` and `gam_te_by_factor` have tensor product smooths, with one
   smoothing parameter per margin (keyed `te(duration,age)#sp2` for the second);
   `gam_ti` a tensor product interaction `ti()` with s() main effects.
+  `gam_difference` and `gam_difference_reference` have difference smooths
+  (`vowel + s(duration) + s(duration, by=vowel)`), which the script must fit
+  with an ordered copy of `vowel` (`vowel.ord`, reference level first) so that
+  mgcv leaves out the same level; the second with a user-set reference level,
+  a Poisson response and a random-effect smooth. `gam_difference_other_factors`
+  is Wieling's (2018) m9.ord (a complete `s(x, by=Lang)` and difference smooths
+  by `ENT` and `NLT`, each ordered by the script); `gam_binary_by` his m9.bin,
+  with numeric 0/1 by-variables (smooths not centred, as mgcv's).
 - `multi_model_rows_and_skip`: several models in one export, fitted on
   different rows (a column missing in some rows), with a factor level that
   only occurs in rows one model does not use (so its block must drop it), and

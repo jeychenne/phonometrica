@@ -65,10 +65,16 @@ vowel, ``vowel[a]``, ``vowel[i]``...). A column is numeric if every non-missing 
 number and categorical otherwise; the missing values are an empty cell, ``NA``, ``nan``,
 ``NaN``, ``undefined`` and ``--undefined--``. A model whose coefficients are not all
 determined by the data (an empty cell of an interaction, a factor nested in another, a
-duplicated predictor...) raises an error that names them. See *How a formula is read* in the
-chapter on statistical analysis for the rules. A frequentist model without random effects or
-smooths whose response has no finite maximum-likelihood estimate at all raises an error too: a
-binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0.
+duplicated predictor...) raises an error that names them. So does a GAM whose smooth terms overlap
+(``x + s(x)``, ``z + s(x, by=z)`` for a numeric *z*, a numeric *z* as the ``by`` variable of two
+smooths...), with the exception of difference smooths: with ``s(x)`` and ``s(x, by=g)`` in the same
+formula, or two ``by``-factor smooths of *x*, the later ``by`` smooth leaves out the reference level
+of its factor and describes the differences from the complete curve (see *Difference smooths* and
+*Numeric by-variables* in the chapter on statistical analysis). See *How a formula is read* in the
+chapter on statistical analysis for the rules. A frequentist model without random effects whose
+response has no finite maximum-likelihood estimate at all raises an error too: a
+binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0;
+so does a Gaussian or Student-*t* GAM whose response is constant.
 A Gaussian mixed model whose response has no residual variation (a response that is constant,
 or constant within the levels of a grouping factor, or that the random intercept and slopes of
 a grouping factor reproduce exactly within each of its levels) has no maximum of the likelihood
@@ -585,7 +591,11 @@ with the smoothing parameters each program estimates by REML, they agree to abou
 and 5e-5 for the standard errors (the two REML optima differ by that much). Outside
 the range of the data, cubic regression splines continue linearly. For a by-factor smooth
 ``s(x, by=group)``, each row gets the curve of its own level of ``group``; a level that was
-not seen at fit time cannot be predicted (``NaN``). Random-effect smooths are controlled by
+not seen at fit time cannot be predicted (``NaN``). With difference smooths
+(``group + s(x) + s(x, by=group)``), a row of the reference level gets ``s(x)`` and a row of another
+level ``s(x)`` plus its difference smooth, with the standard error of that sum. A smooth with a
+numeric by-variable *z* (``s(x, by=z)``) needs the column *z* in the new data: the row gets
+*z*·*f*\ (*x*). Random-effect smooths are controlled by
 ``re_smooths`` (see above). Note the difference in defaults with ``(1|group)`` mixed models:
 ``re_form`` defaults to population-level prediction, whereas ``re_smooths``, like mgcv,
 includes the random effects.
@@ -926,7 +936,11 @@ was detected (each one sets it to false and comes with a ``warning``):
 - a negative binomial :math:`\theta` on its upper bound, :math:`10^6` (frequentist fits): the
   counts show no evidence of overdispersion (see ``theta``);
 - separated data in a binomial model, or, in a Poisson or negative binomial model, coefficients
-  that describe only observations whose response is 0 (see ``warning``);
+  that describe only observations whose response is 0 (see ``warning``), with or without smooth
+  terms;
+- for a GAM, a smoothing parameter that stopped on the lower bound of its search although the
+  criterion still decreases beyond it and the fit would still change there (the search was cut
+  short; a smooth already at its unpenalized fit is not flagged);
 - for a non-Gaussian mixed model, a Hessian of the log-likelihood in all the parameters that
   is not positive definite at the estimates: the standard errors are then those given the
   variance parameters, which are too small (the ``warning`` says so).
@@ -947,7 +961,11 @@ fitted by ML; the summary of a multistart fit; separated data ("the data are sep
 the coefficient g[t] cannot be estimated ...", which names every coefficient that cannot be
 estimated and says that the others are valid); a negative binomial :math:`\theta` on its upper
 bound ("the counts show no evidence of overdispersion, so theta is not estimated ... at most 1 + ..."); beta responses within :math:`10^{-8}` of 0 or 1 ("5 of the 300 responses are within 1e-8
-of 0 or 1 ..."); standard errors that could not be computed;
+of 0 or 1 ..."); for a GAM, a random-effect smooth whose variance is estimated as zero ("Boundary
+(singular) fit: the standard deviation of the random-effect smooth s(g, bs=re) is estimated as zero
+...", a note that leaves ``well_identified`` true), a smoothing parameter whose search was cut short
+on its lower bound, and difference smooths without the main effect of their factor (a note: the
+levels are then given the same mean height); standard errors that could not be computed;
 an essentially perfect fit of a linear model (a residual variance below :math:`10^{-30}` times the mean square of the fitted values, R's rule: the standard errors, tests and log-likelihood are then not meaningful); and, for a Gaussian mixed model, fixed effects that cannot be computed accurately because the residual standard deviation is tiny (see ``converged``). As in lme4, a boundary fit is a warning, not a
 failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
 fits the data as well. :func:`summarize` prints every warning.
@@ -1059,7 +1077,9 @@ Number of smooth terms in the model (0 if none).
 
 .. attribute:: smooth_names
 
-List of smooth-term labels (e.g. ``"s(time)"``).
+List of smooth-term labels (e.g. ``"s(time)"``; ``"s(time:a):vowel"`` for level *a* of a by-factor
+smooth; ``"s(time):vowel[i-a]"`` for the difference smooth of level *i* from the reference level
+*a*, in ``F2 ~ vowel + s(time) + s(time, by=vowel)``; ``"s(time):z"`` for a numeric by-variable *z*).
 
 .. attribute:: smooth_edf
 
@@ -1076,7 +1096,10 @@ Array of approximate *p*-values, one per smooth term.
 .. attribute:: smooth_log_lambda
 
 Array of log10 smoothing parameters, one per smooth term, except that a tensor product
-smooth ``te()`` or ``ti()`` has one per margin (in the order of its variables).
+smooth ``te()`` or ``ti()`` has one per margin (in the order of its variables). They are on
+``mgcv``'s scale (``log10(m$sp)``) for the response as given, the Student-*t* family included (its
+fit is made on a rescaled response and carried back, so that it is the same model in every unit:
+multiplying the response by *c* shifts these values by :math:`-2 \log_{10} c`).
 
 
 .. _prior-specification:
@@ -1306,7 +1329,8 @@ to 1.0 (certainty). It is the Bayesian counterpart to a two-sided *p*-value.
 
 List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"sd(residual)"``). A
 Bayesian GAM has one for the standard deviation of each smooth: ``"sd(s(x))"``,
-``"sd(s(x:a))"`` for level ``a`` of a by-factor smooth, ``"sd(te(x*z))[x]"`` for each
+``"sd(s(x:a))"`` for level ``a`` of a by-factor smooth, ``"sd(s(x):g[b-a])"`` for a difference
+smooth, ``"sd(s(x):z)"`` for a numeric by-variable, ``"sd(te(x*z))[x]"`` for each
 variable of a tensor product smooth, and ``"sd(Intercept|g)"`` for ``s(g, bs=re)``.
 
 .. attribute:: hyper_posterior_mean

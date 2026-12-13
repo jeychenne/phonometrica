@@ -648,25 +648,10 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		// Build labels first so we can both size the column and reuse them.
 		// mgcv-style labels: s(x), s(x, bs=re), s(group):slope for
 		// random slopes s(group, by=x, bs=re).
-		auto build_label = [](const auto &sm) -> String {
-			String label(sm.label_head());
-			label.append(sm.variable);
-			if (sm.basis == "re") {
-				if (!sm.by.empty()) {
-					label.append("):");
-					label.append(sm.by);
-				} else {
-					label.append(", bs=re)");
-				}
-			} else {
-				label.append(")");
-			}
-			return label;
-		};
-
+		// Difference smooths: s(x):g[b-a] (stats::smooth_term_label).
 		Array<String> labels;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++) {
-			labels.append(build_label(m.smooth_terms[i]));
+			labels.append(stats::smooth_term_label(m.smooth_terms[i]));
 		}
 
 		int name_w = summary_column_width(labels, 24);
@@ -696,7 +681,10 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			          labels[i].data(), sm.edf, sm.ref_df, sm.F_stat, pbuf, stars);
 		}
 		rt.printf("---\n");
-		rt.printf("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
+		rt.printf("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
+		String dnote = stats::difference_smooth_note(m);
+		if (!dnote.empty()) rt.printf("%s\n", dnote.data());
+		rt.printf("\n");
 	}
 
 	if (m.has_random_effects())
@@ -2654,10 +2642,15 @@ void DataTable::initialize(Runtime &rt)
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
 			auto &sm = m.smooth_terms[i];
-			String label(sm.label_head());
-			label.append(sm.variable);
-			if (!sm.by.empty()) { label.append(Substring("):")); label.append(sm.by); }
-			else                  label.append(Substring(")"));
+			// A difference smooth is spelled as in the summary and its
+			// coefficients, s(x):g[b-a] (stats::smooth_term_label).
+			String label = sm.is_difference() ? stats::smooth_term_label(sm) : String(sm.label_head());
+			if (!sm.is_difference())
+			{
+				label.append(sm.variable);
+				if (!sm.by.empty()) { label.append(Substring("):")); label.append(sm.by); }
+				else                  label.append(Substring(")"));
+			}
 			items.append(Variant::make(label));
 		}
 		return items;

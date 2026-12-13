@@ -681,6 +681,39 @@ Release notes
 - **Bayesian GAMs** no longer fix the smoothing parameters at their REML estimates: each smooth has a standard deviation, with a prior, and the results are averaged over its posterior, as for the variance components of a mixed model. Credible intervals, the bands of the **Effects** tab and predictions now include the uncertainty about how wiggly each smooth is. The standard deviation of each smooth is reported with the hyperparameters (``sd(s(x))``), with its credible interval, as are the residual SD and the dispersion parameters; a random-effect smooth ``s(g, bs=re)`` is reported as ``sd(Intercept|g)``. The prior is the one set for variance components. Compared with Stan sampling exactly the same model, posterior means agree to within a tenth of a posterior standard deviation and standard deviations to within 5%. See :ref:`bayesian-smooths`.
 - Bayesian negative binomial, beta and Student *t* GAMs now use the priors on the fixed effects and on their dispersion parameters, which were ignored for these three families.
 - Bayesian **binomial GAMs** use a tighter default prior for the standard deviation of their smooths, PC(2.5, 0.05), instead of one scaled from the data (about PC(14, 0.05) for a binary response, which constrained almost nothing and gave very wide bands on small samples). On small binary samples, the results are also corrected for the non-Gaussian shape of the posterior. See :ref:`bayesian-smooths`.
+- New **difference smooths**, the model of the GAM tutorials for phoneticians: with ``F2 ~ vowel + s(time) +
+  s(time, by=vowel)``, ``s(time)`` is the curve of the reference level of ``vowel`` and ``s(time):vowel[i-a]`` the
+  difference between the curve of level *i* and that of the reference level *a*, with its own test. It is mgcv's model
+  with an ordered factor; the summary, the coefficient names and the plots label these terms as differences,
+  predictions and marginal means give every level its curve, and **Export to R** writes the ordered factor. A second
+  ``by``-factor smooth of the same variable is a set of difference smooths too, as in Wieling's (2018)
+  ``Lang + ENTenth + s(Time, by=Lang) + s(Time, by=ENTenth)``. See :ref:`the manual <difference-smooths>`.
+- New **numeric by-variables** on splines, ``s(x, by=z)``: the term *z*·*f*\ (*x*), mgcv's varying-coefficient
+  term, not centred. With *z* coded 0/1 it is the **binary difference smooth** of the GAM tutorials
+  (``s(Time) + s(Time, by=IsTenth)``), which carries the difference between two groups in height and in shape. See
+  :ref:`the manual <numeric-by>`.
+- Fixed: GAMs whose smooth terms overlap, such as ``y ~ x + s(x)`` or ``y ~ g + s(x) + s(x, by=g)`` before difference
+  smooths, were fitted without a warning and returned meaningless numbers (effective degrees of freedom of
+  :math:`10^{13}`, standard errors a thousand times too small, "converged"). Such formulas are now refused before the
+  fit, with a message that names the terms and says what to write.
+- Fixed: a **Student-t GAM** was not the same model in every unit of the response: its smoothing parameters were
+  searched for within fixed limits that a response in large units fell outside of, so that a spectral moment in Hz, or
+  formants with a speaker smooth, could be oversmoothed without a warning (with ``s(speaker, bs=re)`` and speakers
+  differing by 700 Hz, the speaker smooth was already shrunk in Hz). The fit is now made on a rescaled response and
+  carried back: the same effective degrees of freedom and :math:`\nu` in every unit, :math:`\sigma` proportional to
+  the unit, as mgcv's ``scat()``.
+- Fixed: binomial and Poisson GAMs whose response is **separated** by the predictors, **constant**, or **all zero**
+  were reported as converged, with coefficients of :math:`\pm 25` to :math:`\pm 270` and standard errors in the
+  thousands. As without smooths, a constant binary response and counts that are all zero are now refused, a separated
+  response gets the warning "the data are separated" and the model is marked as not well identified; a Gaussian or
+  Student-*t* GAM with a constant response is refused too.
+- The documentation and the source code now credit R's **mgcv**, by Simon N. Wood (GPL-2 or later), in full: the
+  acknowledgements list every part of the GAM implementation that follows it, and the manual asks you to cite Wood
+  (2017) when you report GAM results.
+- A smoothing parameter that stops on the lower bound of its search while the criterion still decreases and the fit
+  would still change is now reported with a warning (the search was cut short; a smooth that is already at its
+  unpenalized fit, as with a response with almost no noise, is not), and a random-effect smooth whose variance is
+  estimated as zero with a note, as for the boundary fits of mixed models.
 
 **Exploratory data analysis**
 

@@ -29,6 +29,7 @@
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/prior.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/gui/model_report.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -697,12 +698,10 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 		{
 			auto &sm = m.smooth_terms[i];
-			QString name = QString::fromLatin1(sm.label_head()) + qs(sm.variable);
-			if (sm.basis == "re")
-				name += sm.by.empty() ? QStringLiteral(", bs=re)") : QStringLiteral("):") + qs(sm.by);
-			else
-				name += QLatin1Char(')');
-			QString sub = (sm.basis != "re" && !sm.by.empty()) ? tr("by %1").arg(qs(sm.by)) : QString();
+			QString name = qs(stats::smooth_term_label(sm));
+			QString sub = sm.is_difference()
+			    ? tr("difference from %1 = %2").arg(qs(sm.by), qs(sm.difference_from))
+			    : (sm.basis != "re" && !sm.by.empty()) ? tr("by %1").arg(qs(sm.by)) : QString();
 			const bool s_sig = sm.p_value < 0.05;
 			const ReportTone sec = s_sig ? ReportTone::Normal : ReportTone::Dim;
 			TableBlock::Row row(5);
@@ -721,6 +720,10 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		}
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+		const String dnote = stats::difference_smooth_note(m);
+		if (!dnote.empty())
+			children.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Difference smooths"),
+			                                                 qs(dnote).mid(QStringLiteral("Difference smooths: ").size())));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Smooth terms"), tr("Approximate significance of the smooth terms"), std::move(children)));
 	}
 

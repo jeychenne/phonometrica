@@ -31,6 +31,14 @@
  *   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.                            *
  *       Statistical Science, 11(2), 89–121.                                                                          *
  *                                                                                                                     *
+ * mgcv: the bases of this file reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version  *
+ * 2 or later; https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source *
+ * code as the reference: the cubic regression spline basis (smooth.construct.cr.smooth.spec, place.knots), the sum-   *
+ * to-zero constraint and the penalty scaling of smoothCon (scale.penalty), the uncentred basis of a numeric by-       *
+ * variable (smoothCon), tensor products te() and ti() (smooth.construct.tensor.smooth.spec, tensor.prod.model.matrix; *
+ * Wood 2006), random-effect smooths (smooth.construct.re.smooth.spec) and the evaluation at new data                  *
+ * (Predict.matrix). See docs/about/acknowledgements.rst.                                                              *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -126,6 +134,12 @@ struct SmoothBasis
 	// was recorded).
 	double mean = std::numeric_limits<double>::quiet_NaN();
 
+	// A smooth with a numeric by-variable z (s(x, by=z), mgcv's varying-
+	// coefficient term; with z coded 0/1, a "binary difference smooth"): the
+	// mean of z over the rows used in the fit, the value at which marginal
+	// means and effect plots evaluate the term z·f(x). NaN otherwise.
+	double by_mean = std::numeric_limits<double>::quiet_NaN();
+
 	bool is_tensor() const { return type == "te" || type == "ti"; }
 
 	// Evaluate the constrained basis at new x-values (for prediction and plotting).
@@ -151,7 +165,12 @@ struct SmoothBasis
 // \param x       covariate values (n observations, 0-indexed std::vector)
 // \param k       basis dimension = number of knots (default 10, minimum 3)
 // \return a fully constructed SmoothBasis
-SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k = 10);
+// With centred = false the sum-to-zero constraint is not absorbed (k_eff = k,
+// Z_absorb = I, null space of dimension 2): the basis of mgcv's s(x, by = z)
+// for a numeric z that is not constant, which smoothCon builds without a
+// constraint since the term z·f(x) is not confounded with the intercept. The
+// penalty scale is computed on the same raw basis in both cases.
+SmoothBasis build_cr_basis(const std::vector<double> &x, intptr_t k = 10, bool centred = true);
 
 
 // Construct a tensor product smooth ("te") of cubic regression spline

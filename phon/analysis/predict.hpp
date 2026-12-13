@@ -134,9 +134,12 @@ struct SmoothTermKey
 	Array<String> margins;      // te(): the margin covariates; empty otherwise
 	String by;                  // by-variable name, empty if none
 	String level;               // by-factor level of this slice, empty otherwise
+	String difference_from;     // difference smooths: the reference level of `by`, which has no slice
 	bool random_effect = false; // bs="re"
+	bool by_numeric = false;    // spline smooth with a numeric by-variable s(x, by=z): the term z·f(x)
 
-	bool is_by_factor() const { return !by.empty() && !random_effect; }
+	bool is_by_factor() const { return !by.empty() && !random_effect && !by_numeric; }
+	bool is_difference() const { return !difference_from.empty(); }
 
 	// The numeric covariates of a spline smooth: the margins of a te(), the
 	// variable of an s(). (Not meaningful for random-effect smooths.)
@@ -150,6 +153,22 @@ struct SmoothTermKey
 };
 
 SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);
+
+// The label of a smooth term in summaries, smooth_names and plots. A
+// difference smooth (y ~ g + s(x) + s(x, by=g)) is spelled s(x):g[b-a], the
+// difference between the curve of level b of g and that of the reference
+// level a, as its coefficients (s(x):g[b-a].1, ...). A smooth with a numeric
+// by-variable z is "s(x):z", as mgcv labels it. Otherwise "s(x)",
+// "s(x:a)" for the slice of level a of an ordinary by-factor smooth,
+// "s(g, bs=re)", "s(g):z" for a random slope, "te(x,z)".
+String smooth_term_label(const Model::SmoothResult &sm);
+
+// The line that summaries print under the table of smooth terms of a model
+// with difference smooths, one sentence per by-factor, e.g. "s(x):g[l-a]:
+// the curve of level l of g minus that of the reference level a (the curve
+// of a is s(x))." (or "..., on top of the curves of s(x, by=g)." when the
+// complete smooth is itself a by-factor smooth); empty if the model has none.
+String difference_smooth_note(const Model &model);
 
 // Predict at training rows, from model.X, model.offset and model.vcov, and
 // for conditional prediction the per-row levels and random-effects design

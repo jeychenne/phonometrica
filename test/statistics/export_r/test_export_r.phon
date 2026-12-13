@@ -216,6 +216,21 @@ export_case("gam_ti", fit("y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duratio
 # (numeric by-variable) whose variance both programs shrink to ~0.
 export_case("gam_re", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam), gam, {})
 export_case("gam_re_slopes", fit("y_gauss ~ duration + s(speaker, bs=re) + s(speaker, by=duration, bs=re)", gam), gam, {})
+# Difference smooths (audit A4-F1): s(duration) plus s(duration, by=vowel)
+# leaves out the reference level of vowel; the script must fit the same model
+# with an ordered copy of vowel (mgcv builds no smooth for its first level),
+# with the default reference level and with a user-set one, and with a
+# random-effect smooth.
+export_case("gam_difference", fit("y_gauss ~ vowel + s(duration, k=8) + s(duration, by=vowel, k=8)", gam, "gaussian", reml), gam, {})
+var refs_diff = {"vowel": "u"}
+export_case("gam_difference_reference", fit("y_count ~ vowel + s(duration, k=8) + s(duration, by=vowel, k=8) + s(speaker, bs=re)", gam, "poisson", {"fit_method": "REML", "reference_levels": refs_diff}), gam, {"reference_levels": refs_diff})
+# Wieling (2018): a complete by-factor smooth with difference smooths by two
+# other factors (m9.ord: the script orders ENT and NLT), and binary difference
+# smooths, numeric 0/1 by-variables (m9.bin: mgcv's s(x, by = isENT), not
+# centred).
+var wl = load(data_path("gam_guards/tutorial_models.tsv"))
+export_case("gam_difference_other_factors", fit("y ~ Lang + ENT + NLT + s(x, by=Lang) + s(x, by=ENT) + s(x, by=NLT, k=20)", wl, "gaussian", reml), wl, {})
+export_case("gam_binary_by", fit("y ~ Lang + s(x, by=Lang) + s(x, by=isENT) + s(x, by=isNLT, k=20)", wl, "gaussian", reml), wl, {})
 # Non-syntactic names in the response, a smooth, a by-factor (with a user-set
 # reference level), a bs=re grouping variable and its numeric by-variable: the
 # script must alias them all. Two models, because with the by-factor smooth and

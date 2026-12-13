@@ -59,6 +59,7 @@
 #include <vector>
 
 #include <phon/analysis/export_r.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/engine/types/file.hpp>
@@ -395,6 +396,10 @@ struct Plan
 	std::vector<std::vector<NamedColumn>> re_terms; // per random-effects group
 	std::vector<std::string> re_labels;             // "speaker", "school:class"
 	std::vector<SmoothDesc> smooths;                // GAMs only
+	// Difference smooths (y ~ g + s(x) + s(x, by=g)): the by-factor, the name
+	// of its ordered copy in R and that copy's levels (reference level first).
+	struct OrderedBy { std::string by, rname; std::vector<std::string> levels; };
+	std::vector<OrderedBy> ordered_by;
 	bool student_scaled = false;
 
 	const VarDesc *var(const std::string &name) const
@@ -428,6 +433,7 @@ void compute_names(Plan &plan)
 	plan.re_terms.clear();
 	plan.re_labels.clear();
 	plan.smooths.clear();
+	plan.ordered_by.clear();
 	// Factors are coded by R's margin rule, as at fit time (full_dummy_coding).
 	auto is_factor = [&](const String &v) {
 		auto *d = plan.var(str(v));
@@ -468,8 +474,49 @@ void compute_names(Plan &plan)
 		else if (by->numeric)
 			plan.smooths.push_back({p + ":" + by->name, r + ":" + by->rname, xname});
 		else
+		{
+			// A difference smooth (the fit left out the reference level of the
+			// by-factor because another smooth of the same variable comes first):
+			// in R, by = an ordered copy of the factor with that level first,
+			// for which mgcv builds no smooth for the first level. mgcv labels
+			// its smooths "s(x):<copy><level>".
+			std::string ref;
+			for (auto &sm : plan.model->smooth_terms)
+			{
+				if (!sm.is_difference() || sm.by != st.by) continue;
+				auto key = smooth_term_key(sm);
+				if (str(key.variable) == xname && std::string(sm.label_head()) == head) ref = str(sm.difference_from);
+			}
+			if (ref.empty())
+			{
+				for (auto &lv : by->levels)
+					plan.smooths.push_back({p + ":" + by->name + "[" + lv + "]", r + ":" + by->rname + lv, xname + ":" + lv});
+				continue;
+			}
+			std::string ord;
+			for (auto &o : plan.ordered_by)
+				if (o.by == by->name) ord = o.rname;
+			if (ord.empty())
+			{
+				std::string base = by->rname + ".ord";
+				ord = base;
+				for (int k = 2; plan.var(ord) || r_name(ord) != ord; k++) ord = base + std::to_string(k);
+				Plan::OrderedBy o;
+				o.by = by->name;
+				o.rname = ord;
+				o.levels.push_back(ref);
+				for (auto &lv : by->levels)
+					if (lv != ref) o.levels.push_back(lv);
+				plan.ordered_by.push_back(std::move(o));
+			}
 			for (auto &lv : by->levels)
-				plan.smooths.push_back({p + ":" + by->name + "[" + lv + "]", r + ":" + by->rname + lv, xname + ":" + lv});
+				if (lv != ref)
+					plan.smooths.push_back({p + ":" + by->name + "[" + lv + "-" + ref + "]", r + ":" + ord + lv,
+					                        xname + ":" + lv});
+			// plan.r_formula has the terms of plan.formula, in the same order.
+			const intptr_t si = &st - &f.smooth[0];
+			if (si < plan.r_formula.smooth.size()) plan.r_formula.smooth[si].by = String(ord.c_str());
+		}
 	}
 	for (intptr_t k = 0; k < f.random.size(); k++)
 	{
@@ -1187,6 +1234,17 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 			out += "# copy under a syntactic name.\n";
 		}
 		out += aliases;
+	}
+	for (auto &o : plan.ordered_by)
+	{
+		out += "# Difference smooths: another smooth of the same variable comes first, so Phonometrica builds\n";
+		out += "# s(..., by = " + o.by + ") for every level of '" + o.by + "' but its reference level, as mgcv does for an\n";
+		out += "# ordered factor.\n";
+		{
+			std::string head = col_ref(df, o.rname) + " <- factor(" + col_ref(df, o.by) + ", levels = ";
+			out += head + r_char_vector(o.levels, head.size()) + ", ordered = TRUE)\n";
+		}
+		out += "contrasts(" + col_ref(df, o.rname) + ") <- \"contr.treatment\"\n";
 	}
 	out += "\n";
 

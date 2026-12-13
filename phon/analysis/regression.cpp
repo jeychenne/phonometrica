@@ -970,6 +970,16 @@ Model poisson(const Array<double> &y, const Array<double> &X, bool robust, int m
 // =====================================================================
 // Penalized linear model (Gaussian GAM) with GCV
 // =====================================================================
+//
+// Generalized additive models (penalized_lm, penalized_glm and their helpers, to the end of this file). These
+// methods reimplement parts of the R package mgcv (Copyright (C) Simon N. Wood; GNU GPL version 2 or later;
+// https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as
+// the reference: smoothing-parameter selection by GCV/UBRE and by (Laplace) REML as gam(method = "GCV.Cp" / "REML")
+// (Wood 2011), the P-IRLS of gam.fit3 with its step halving, the expected-weight covariance and EDF of the extended
+// families (nb, betar, scat), the AR(1) residuals of bam() (bam.fit, AR.resid), and the tests of summary.gam:
+// wood_test_stat follows testStat (Wood 2013a) and random_effect_test follows reTest with recov (Wood 2013b),
+// statement by statement; psum_chisq evaluates the same probability as psum.chisq by another method (Imhof). See
+// docs/about/acknowledgements.rst.
 
 // Search range for log10(λ), shared by the GAM engines. With penalties
 // scaled as in mgcv (scale.penalty) the optimum grows roughly with n, and
@@ -2042,6 +2052,14 @@ static std::vector<HyperCoord> smooth_sd_coords(const std::vector<SmoothColumnRa
 			{
 				name = "sd(" + (sr.by.empty() ? std::string("Intercept") : text(sr.by)) + "|" + text(sr.variable) + ")";
 			}
+			else if ((!sr.difference_from.empty() || sr.by_numeric) && !sr.label.empty())
+			{
+				// A difference smooth or a numeric-by smooth, by its label:
+				// sd(s(x):g[b-a]), sd(s(x):z).
+				name = "sd(" + text(sr.label) + ")";
+				if (sr.penalties.size() > 1)
+					name += "[" + (m < sr.margins.size() ? text(sr.margins[m]) : std::to_string(m + 1)) + "]";
+			}
 			else
 			{
 				name = std::string("sd(") + (tensor ? text(sr.basis) : std::string("s")) + "(" + text(sr.variable) + "))";
@@ -3017,6 +3035,162 @@ gcv_score(const Matrix<double> &XtX, const ColVector<double> &Xty,
 }
 
 
+// The label of a smooth term in messages: the one fit() gives it, or one
+// built from its fields.
+static String range_label(const SmoothColumnRange &sr)
+{
+	if (!sr.label.empty()) return sr.label;
+	String l(sr.basis == "te" ? "te(" : sr.basis == "ti" ? "ti(" : "s(");
+	l.append(sr.variable);
+	if (sr.basis == "re")
+	{
+		if (sr.by.empty()) l.append(", bs=re)");
+		else { l.append("):"); l.append(sr.by); }
+	}
+	else l.append(")");
+	return l;
+}
+
+static std::string join_names(const std::vector<std::string> &names)
+{
+	std::string out;
+	for (size_t k = 0; k < names.size(); k++)
+	{
+		if (k) out += (k + 1 == names.size()) ? " and " : ", ";
+		out += names[k];
+	}
+	return out;
+}
+
+// Smoothing parameters that ended on a bound of the search (audit A4-F11,
+// item 2), checked on the criterion `score` (smaller is better) at the
+// selected log10(λ) values ll, after a frequentist search:
+//   - on the lower bound with the criterion still decreasing beyond it (a
+//     step of 0.25 outwards, by more than 1e-8 relative) and the fit moving
+//     with it (the linear predictor by more than 1e-5 of its spread), the
+//     search was cut short: the optimum is a wigglier curve than the bound
+//     allows, and the fit returned is not the selected model. A smooth
+//     already at its unpenalized fit is not flagged (the fit no longer
+//     depends on λ there). A warning, and the fit is not
+//     well identified (the one-sided test of ν on its bound in the Student-t
+//     GAM). With the penalties scaled as mgcv's and the response of a
+//     Student-t GAM rescaled (penalized_glm), this should not happen for a
+//     reason of units.
+//   - on the upper bound: a straight line (the null space of the penalty)
+//     is a legitimate estimate. For a random-effect smooth it means that its
+//     variance is estimated as zero: a note, in the words of the mixed
+//     models' boundary fits, and the fit stays well identified.
+struct BoundTrial
+{
+	double score = std::numeric_limits<double>::quiet_NaN();
+	Eigen::VectorXd eta;   // linear predictor at the rows of the fit (without the offset)
+};
+
+static void check_lambda_bounds(Model &model, const std::vector<SmoothColumnRange> &ranges, const PenaltySet &pen,
+                                const std::vector<double> &ll,
+                                const std::function<BoundTrial(const std::vector<double> &)> &trial,
+                                bool ratio_criterion)
+{
+	if (pen.blocks.size() != ranges.size()) return;
+	std::vector<std::string> cut, zero;
+	double v0 = std::numeric_limits<double>::quiet_NaN();
+	BoundTrial t0;
+	for (size_t b = 0; b < pen.blocks.size(); b++)
+	{
+		auto &blk = pen.blocks[b];
+		auto &sr = ranges[b];
+		const String lab = range_label(sr);
+		bool all_upper = blk.count > 0;
+		for (intptr_t m = blk.first; m < blk.first + blk.count; m++)
+		{
+			if (ll[(size_t) m] < LOG_LAMBDA_MAX - 1e-9) all_upper = false;
+			if (ll[(size_t) m] > LOG_LAMBDA_MIN + 1e-9) continue;
+			if (std::isnan(v0)) { t0 = trial(ll); v0 = t0.score; }
+			std::vector<double> out = ll;
+			out[(size_t) m] = LOG_LAMBDA_MIN - 0.25;
+			const BoundTrial t1 = trial(out);
+			const double v1 = t1.score;
+			// GCV is a ratio in the units of the response squared (it is tiny
+			// for a response that the smooth nearly interpolates): relative
+			// tolerance. REML and UBRE are on the scale of a log-likelihood.
+			const double tol = ratio_criterion ? 1e-8 * std::abs(v0) : 1e-8 * (1.0 + std::abs(v0));
+			// Stopping at the bound only matters if the fit would move beyond
+			// it: the RMS change of the linear predictor at the rows of the fit
+			// over 0.25 decade, relative to the RMS of the centred linear
+			// predictor, must exceed 1e-5. A smooth that is already at its
+			// unpenalized fit (EDF at its maximum, typically a response with
+			// very little noise, which the criterion keeps "improving" in the
+			// last digits) moves by about 1e-7 and is not flagged. (The EDF at
+			// the bound is not used: it can stay below its maximum for
+			// directions of the basis that the data do not reach, which no
+			// smoothing parameter changes.)
+			bool moves = false;
+			if (t0.eta.size() > 0 && t1.eta.size() == t0.eta.size() && t1.eta.allFinite())
+			{
+				const double c = t0.eta.mean();
+				const double ref = std::sqrt((t0.eta.array() - c).square().mean());
+				const double d = std::sqrt((t1.eta - t0.eta).array().square().mean());
+				moves = ref > 0 ? d > 1e-5 * ref : d > 0;
+			}
+			if (std::isfinite(v0) && std::isfinite(v1) && v1 < v0 - tol && moves)
+			{
+				std::string name(lab.data(), (size_t) lab.size());
+				if (blk.count > 1 && (size_t) (m - blk.first) < sr.margins.size())
+				{
+					auto &mg = sr.margins[(size_t) (m - blk.first)];
+					name += " (along " + std::string(mg.data(), (size_t) mg.size()) + ")";
+				}
+				cut.push_back(name);
+			}
+		}
+		if (sr.basis == "re" && all_upper) zero.emplace_back(lab.data(), (size_t) lab.size());
+	}
+	if (!cut.empty())
+	{
+		const bool pl = cut.size() > 1;
+		std::string msg = "The smoothing parameter" + std::string(pl ? "s of " : " of ") + join_names(cut) +
+		                  (pl ? " stopped" : " stopped") + " on the lower bound of the search although the smoothing "
+		                  "criterion still decreases beyond it: the search could not reach the optimum, so " +
+		                  (pl ? "these terms are" : "this term is") + " smoother than the data call for, and the "
+		                  "estimates, standard errors and tests are not those of the selected model.";
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
+		model.well_identified = false;
+	}
+	if (!zero.empty())
+	{
+		const bool pl = zero.size() > 1;
+		std::string msg = "Boundary (singular) fit: the standard deviation of the random-effect smooth" +
+		                  std::string(pl ? "s " : " ") + join_names(zero) + (pl ? " is" : " is") +
+		                  " estimated as zero (smoothing parameter on the upper bound of the search). The optimum "
+		                  "lies on the boundary of the parameter space: the model without " +
+		                  (pl ? "these terms" : "this term") + " fits the data as well.";
+		if (pl) msg.replace(msg.find(" is estimated"), 3, " are");
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
+	}
+}
+
+// A fit whose effective degrees of freedom are not finite, negative or above
+// the number of coefficients, or whose criterion is not finite, is not a fit
+// (audit A4-F1: an aliased design gave a total EDF of 1e14 and was reported
+// as converged). fit() refuses aliased designs before the search; this is
+// the last line of defence.
+static void check_penalized_fit(double edf_total, intptr_t p, const Array<Model::SmoothResult> &terms, double score,
+                                bool score_expected)
+{
+	bool bad = !std::isfinite(edf_total) || edf_total < -1e-6 || edf_total > (double) p * (1.0 + 1e-8) + 1e-6;
+	for (intptr_t i = 0; i < terms.size(); i++)
+		if (!std::isfinite(terms[i].edf)) bad = true;
+	if (score_expected && !(std::isfinite(score) && std::abs(score) < 1e29)) bad = true;
+	if (bad)
+	{
+		throw error("Internal error: the penalized fit is degenerate (total effective degrees of freedom %, for % "
+		            "coefficients; criterion %). The model is probably not identifiable from the data; please "
+		            "report this", edf_total, p, score);
+	}
+}
+
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
@@ -3527,6 +3701,20 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	model.niter = 0;
 	model.method = reml ? Method::REML : Method::ML;
 
+	check_penalized_fit(edf_total, p, model.smooth_terms, final_score, !bayes);
+	if (!bayes && !gcv_overridden && K > 0)
+	{
+		check_lambda_bounds(model, smooth_ranges, pen, log_lambda, [&](const std::vector<double> &ll) {
+			BoundTrial t;
+			t.score = score(ll);
+			VectorXd z;
+			HouseholderQR<MatrixXd> qr = factor(ll, z);
+			VectorXd b = qr.matrixQR().topRows(p).triangularView<Upper>().solve(z.head(p));
+			if (b.allFinite()) t.eta = Xm * b;
+			return t;
+		}, !reml);
+	}
+
 	// ── Bayesian fit: integration over the hyperparameters ───────
 	if (bayes)
 	{
@@ -3625,16 +3813,22 @@ static void eta_derivs(const Family &fam, const Eigen::VectorXd &y, const Eigen:
 }
 
 
-Model penalized_glm(const Array<double> &y, const Array<double> &X,
-                    const Family &fam,
-                    intptr_t n_parametric,
-                    const std::vector<SmoothColumnRange> &smooth_ranges,
-                    FittingCallback progress,
-                    int max_iter,
-                    const Array<double> &offset,
-                    bool reml_requested,
-                    const PriorSpec *priors,
-                    const Array<String> *coef_names)
+// The fit itself (see penalized_glm, which rescales the response of a
+// Student-t GAM first). fixed_ll_shift is added to the values of the
+// diagnostic override PHON_DIAG_FIXED_LOG_LAMBDA, which are on the reported
+// scale; M_p_out receives the dimension of the unpenalized space.
+static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
+                                const Family &fam,
+                                intptr_t n_parametric,
+                                const std::vector<SmoothColumnRange> &smooth_ranges,
+                                FittingCallback progress,
+                                int max_iter,
+                                const Array<double> &offset,
+                                bool reml_requested,
+                                const PriorSpec *priors,
+                                const Array<String> *coef_names,
+                                double fixed_ll_shift,
+                                double *M_p_out)
 {
 	using namespace Eigen;
 
@@ -3709,6 +3903,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	intptr_t K = pen.size();
 	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd { return pen.build(ll, p); };
 	const double M_p = (double) (p - pen.rank);
+	if (M_p_out) *M_p_out = M_p;
 
 	// ── Selection criterion ──────────────────────────────────────
 	//
@@ -3953,9 +4148,10 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	{
 		if ((intptr_t) fixed_ll_glm->size() == K) {
 			log_lambda = *fixed_ll_glm;
+			for (auto &v : log_lambda) v += fixed_ll_shift;
 			lambda_fixed = true;
 		} else if (fixed_ll_glm->size() == 1) {
-			std::fill(log_lambda.begin(), log_lambda.end(), (*fixed_ll_glm)[0]);
+			std::fill(log_lambda.begin(), log_lambda.end(), (*fixed_ll_glm)[0] + fixed_ll_shift);
 			lambda_fixed = true;
 		} else {
 			std::fprintf(stderr,
@@ -4480,6 +4676,18 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		model.smooth_log_lambda[j] = log_lambda[j];
 	}
 
+	check_penalized_fit(edf_total, p, model.smooth_terms, final_fit.score, !bayes);
+	if (!bayes && !lambda_fixed && K > 0)
+	{
+		check_lambda_bounds(model, smooth_ranges, pen, log_lambda, [&](const std::vector<double> &ll) {
+			PirlsFit f = pirls(fam_cur, ll, final_fit.eta, final_fit.mu, final_fit.beta, true);
+			BoundTrial t;
+			t.score = f.score;
+			if (std::isfinite(f.score)) t.eta = f.eta;
+			return t;
+		}, false);
+	}
+
 	// ── Bayesian fit: integration over the hyperparameters ───────
 	if (bayes)
 	{
@@ -4515,6 +4723,98 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, beta_prior);
 	}
 
+	return model;
+}
+
+// Student-t GAMs are fitted on the response divided by a fixed scale s₀ and
+// carried back (audit A4-F2). σ is a free parameter of the likelihood and
+// the penalty ½λβ'Sβ is not divided by a scale, so with y → cy the same fit
+// has β → cβ, σ → cσ and λ → λ/c²: in large units the optimum left the box
+// of the search (log10 λ ≥ −5) and the fit was oversmoothed without warning.
+// On y/s₀ the box is in units of s₀, whatever the unit of y, and the result
+// is the same model in every unit. s₀ is 1.4826 times the MAD of the
+// residuals of the least-squares fit of the parametric part (their root mean
+// square if the MAD is 0): exactly proportional to the unit, as the scale of
+// the Student-t mixed models (mixed_model.cpp, student_scale). Carried back,
+// with β = s₀β̃: β, the standard errors and the fitted values and residuals
+// × s₀, the covariance × s₀², σ × s₀, ℓ − n log s₀ (and AIC, BIC and −2ℓ
+// accordingly), the REML criterion + (n − M_p) log s₀ (the Hessian in β is
+// H̃/s₀² and S_λ = S̃_λ/s₀², so ½ log|H + S_λ| − ½ log|S_λ|₊ changes by
+// −M_p log s₀), and log10 λ − 2 log10 s₀, so that λ stays on mgcv's scale
+// (scat; constants checked against mgcv). EDF, ν and the tests are unchanged.
+// A Bayesian fit is not rescaled: the priors of σ and of the coefficients
+// are in the units of the response.
+static double student_response_scale(const Array<double> &y, const Array<double> &X, intptr_t n_parametric,
+                                     const Array<double> &offset)
+{
+	using namespace Eigen;
+	const intptr_t n = y.size();
+	if (n == 0) return 1.0;
+	VectorXd r(n);
+	for (intptr_t i = 0; i < n; i++) r[i] = y[i] - (offset.empty() ? 0.0 : offset[i]);
+	if (n_parametric > 0)
+	{
+		Map<const Matrix<double>> Xm(X.data(), n, X.ncol());
+		MatrixXd Xp = Xm.leftCols(n_parametric);
+		ColPivHouseholderQR<MatrixXd> qr(Xp);
+		VectorXd b = qr.solve(r);
+		if (b.allFinite()) r -= Xp * b;
+	}
+	std::vector<double> v(r.data(), r.data() + n);
+	std::nth_element(v.begin(), v.begin() + n / 2, v.end());
+	const double med = v[(size_t) (n / 2)];
+	for (auto &x : v) x = std::abs(x - med);
+	std::nth_element(v.begin(), v.begin() + n / 2, v.end());
+	double s = 1.4826 * v[(size_t) (n / 2)];
+	if (!(std::isfinite(s) && s > 0.0)) s = std::sqrt(r.squaredNorm() / (double) n);
+	return (std::isfinite(s) && s > 0.0) ? s : 1.0;
+}
+
+Model penalized_glm(const Array<double> &y, const Array<double> &X,
+                    const Family &fam,
+                    intptr_t n_parametric,
+                    const std::vector<SmoothColumnRange> &smooth_ranges,
+                    FittingCallback progress,
+                    int max_iter,
+                    const Array<double> &offset,
+                    bool reml_requested,
+                    const PriorSpec *priors,
+                    const Array<String> *coef_names)
+{
+	if (fam.name != "student" || priors != nullptr)
+		return penalized_glm_core(y, X, fam, n_parametric, smooth_ranges, progress, max_iter, offset, reml_requested,
+		                          priors, coef_names, 0.0, nullptr);
+
+	validate_inputs(y, X);
+	const intptr_t n = y.size();
+	const double s0 = student_response_scale(y, X, n_parametric, offset);
+	Array<double> ys(n, 0.0), offs;
+	for (intptr_t i = 0; i < n; i++) ys[i] = y[i] / s0;
+	if (!offset.empty())
+	{
+		offs = Array<double>(offset.size(), 0.0);
+		for (intptr_t i = 0; i < offset.size(); i++) offs[i] = offset[i] / s0;
+	}
+	const double shift = 2.0 * std::log10(s0);
+	double M_p = 0;
+	Model model = penalized_glm_core(ys, X, fam, n_parametric, smooth_ranges, progress, max_iter, offs, reml_requested,
+	                                 priors, coef_names, shift, &M_p);
+
+	const double ls = std::log(s0);
+	model.y = y;
+	if (!offset.empty()) model.offset = offset;
+	for (intptr_t j = 0; j < model.beta.size(); j++) model.beta[j] *= s0;
+	for (intptr_t j = 0; j < model.se.size(); j++) model.se[j] *= s0;
+	for (intptr_t j = 0; j < model.vcov.size(); j++) model.vcov.data()[j] *= s0 * s0;
+	for (intptr_t i = 0; i < model.fitted.size(); i++) model.fitted[i] *= s0;
+	for (intptr_t i = 0; i < model.residuals.size(); i++) model.residuals[i] *= s0;
+	model.sigma *= s0;
+	model.loglik -= (double) n * ls;
+	model.aic += 2.0 * (double) n * ls;
+	model.bic += 2.0 * (double) n * ls;
+	model.deviance += 2.0 * (double) n * ls;
+	if (std::isfinite(model.smoothing_score)) model.smoothing_score += ((double) n - M_p) * ls;
+	for (intptr_t j = 0; j < model.smooth_log_lambda.size(); j++) model.smooth_log_lambda[j] -= shift;
 	return model;
 }
 

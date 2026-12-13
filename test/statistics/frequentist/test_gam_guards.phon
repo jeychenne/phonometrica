@@ -1,0 +1,337 @@
+# =====================================================================
+# test_gam_guards.phon — regression tests of the audit findings A4-F1,
+# F2, F3 and F11 item 2 (fix batch 13), against mgcv 1.9-3 through
+# reference_gam_guards.json (gen_reference_gam_guards.R) and against the
+# engine's own fits. Data: test/data/gam_guards/.
+#
+#   1. Difference smooths. y ~ g + s(x) + s(x, by=g): the by-factor smooth
+#      has no block for the reference level of g, so that s(x) is the
+#      curve of the reference level and s(x):g[b-a] the difference between
+#      the curve of level b and that of a. Against mgcv's
+#      g + s(x, bs="cr") + s(x, by=g.ord, bs="cr") with g.ord ordered:
+#      log-likelihood, parametric estimates and SEs, EDF, test statistics
+#      and p-values of the smooths, log10(λ), and predict() (link scale,
+#      with SE) for every level, the reference level included. Two and
+#      three levels, default and other reference levels, with and without
+#      s(spk, bs=re), Gaussian (GCV, REML) and Poisson (UBRE, REML), and
+#      without the main effect of g (with its note). Labels: smooth_names,
+#      coefficient names. A Bayesian fit of the same formula.
+#   2. The identified models g + s(x, by=g) and s(x, by=g) give exactly
+#      what they gave before the batch (log-likelihoods of the audit's
+#      check_edge.R, GCV), a second by-factor smooth of a variable is a set
+#      of difference smooths, and aliased designs are refused before the
+#      fit, with a message naming the terms (numeric by-variables included).
+#   2b. Wieling (2018) and Soskuthy (2021): a complete by-factor smooth with
+#      difference smooths by other factors (m9.ord), binary difference
+#      smooths (a numeric 0/1 by-variable, not centred: m2.bin, m9.bin,
+#      m9b.bin with a speaker smooth), a continuous varying coefficient, a
+#      constant by-variable, and both orders of two by-factor smooths
+#      (different models, each equal to mgcv's), against mgcv; m2.bin and
+#      m2.ord are the same fit with the EDF of the difference smooth larger
+#      by 1 (Wieling 2018).
+#   3. Student-t GAMs do not depend on the unit of the response: the same
+#      EDF and nu, sigma proportional to the unit, log10(λ) shifted by
+#      -2 log10(unit), log-likelihood shifted by -n log(unit), in four
+#      units; with s(spk, bs=re), mgcv's scat(min.df = 2) in Hz and Hz x 10.
+#   4. Binomial and Poisson GAMs with a separated, constant or all-zero
+#      response: refused (constant, all zero; and a Gaussian GAM with a
+#      constant response) or flagged (separated), as without smooths; an
+#      ordinary binomial GAM still fits without warning.
+#   5. Smoothing parameters on a bound of the search: on the lower bound
+#      with the criterion still decreasing but the fit already unpenalized
+#      (a response in the span of the basis, with little or no noise), no
+#      warning; a random-effect smooth whose variance is estimated as zero
+#      (upper bound), a note and well_identified true. (The lower-bound
+#      warning, for a fit that would still move, has no triggering test.)
+#
+# Tolerances (measured on 13/12/2026): the difference smooths agree with
+# mgcv to 1e-13 at mgcv's smoothing parameters (checked with the audit's
+# harness, not here: a script cannot fix λ); at Phonometrica's own λ, the
+# log-likelihoods to 2e-6 relative, parametric estimates and SEs to 1e-3,
+# EDF to 2e-3, predictions to 5e-4. Where a λ differs (a smooth at its
+# straight line, λ above 1e6 on either side) the criterion is flat and
+# Phonometrica's is no higher; check_gam skips λ above 1e8.
+#
+# Run from test/statistics/frequentist/, e.g.:
+#   phon_stats -I ../lib test_gam_guards.phon
+# =====================================================================
+
+import stat_assert
+
+var GG_REF = ""
+var GG_DIR = ""
+try
+    GG_REF = resolve_sibling("reference_gam_guards.json")
+    GG_DIR = resolve_data_path("gam_guards")
+catch err
+    GG_REF = "reference_gam_guards.json"
+    GG_DIR = "../../data/gam_guards"
+end
+var gg_root = load_reference(GG_REF)
+var gg_models = gg_root["models"]
+
+function gg_data(name as String)
+    return load(join_path(GG_DIR, name))
+end
+
+function gg_contains(text as String, fragment as String)
+    return contains(text, fragment)
+end
+
+function gg_true(label as String, cond as Boolean)
+    if cond then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# A fit that must be refused, with a message containing `fragment`.
+function gg_refused(tag as String, formula as String, data as Object, family as String, fragment as String)
+    try
+        var m = fit(formula, data, family)
+        record_fail(tag & ": " & formula & " was fitted; it must be refused")
+    catch err
+        if gg_contains(err.message, fragment) then
+            record_pass()
+        else
+            record_fail(tag & ": message does not contain '" & fragment & "': " & err.message)
+        end
+    end
+end
+
+start_section("GAM guards: difference smooths against mgcv")
+
+var gg_tags = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"]
+for t = 1 to len(gg_tags) do
+    var tag = gg_tags[t]
+    var rm = gg_models[tag]
+    var d = gg_data(rm["data"])
+    var opts = {}
+    if rm["method"] == "REML" then
+        opts["fit_method"] = "REML"
+    end
+    if rm["reference"] != "a" then
+        opts["reference_levels"] = {"g": rm["reference"]}
+    end
+    var m = null
+    try
+        m = fit(rm["formula"], d, rm["family"], opts)
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+    end
+    if m != null then
+        # D9: the difference smooth of level c is a straight line; Phonometrica's λ is 1e12, mgcv's 7e5 (EDF 1.000
+        # and 1.002, the same REML criterion to 1e-6), which moves its F by 0.5 %. At mgcv's λ they agree to 1e-5.
+        var rtol_edf = 0.002
+        if tag == "D9" then
+            rtol_edf = 0.006
+        end
+        check_gam(tag, m, rm, 0.00001, 0.001, rtol_edf)
+        # Labels: the difference smooths say which level they are a difference from.
+        var names = m.smooth_names
+        var rf = rm["reference"]
+        var pg0 = rm["predict"]["g"]
+        var levs = [pg0[5]]
+        if len(pg0) > 8 then
+            append(levs, pg0[9])
+        end
+        for i = 1 to len(levs) do
+            gg_true(tag & " smooth_names[" & (i + 1) & "] = s(x):g[" & levs[i] & "-" & rf & "] (got " & names[i + 1] & ")", names[i + 1] == "s(x):g[" & levs[i] & "-" & rf & "]")
+        end
+        var cn = m.coef_names
+        var found = false
+        for i = 1 to len(cn) do
+            if cn[i] == "s(x):g[" & levs[1] & "-" & rf & "].1" then
+                found = true
+            end
+        end
+        gg_true(tag & " coefficient names of the difference smooths", found)
+        # predict() for every level, the reference level included.
+        var pr = rm["predict"]
+        var px = pr["x"]
+        var pg = pr["g"]
+        var nd = gg_data(pr["data"])
+        try
+            var p = predict(m, nd, {"scale": "link", "bare": true})
+            var fits = get_column(p, "Fit")
+            var ses = get_column(p, "SE fit")
+            for i = 1 to len(px) do
+                check(tag & " predict fit[" & pg[i] & ", x=" & px[i] & "]", fits[i], pr["fit"][i], 0.0005, 0.001)
+                check(tag & " predict se[" & pg[i] & ", x=" & px[i] & "]", ses[i], pr["se"][i], 0.002, 0.0001)
+            end
+        catch err
+            record_fail(tag & ": predict() threw exception: " & err.message)
+        end
+        # Without the main effect of g, a note says that the levels share one mean height.
+        if tag == "D9" then
+            gg_true(tag & " note on the missing main effect of g", gg_contains(m.warning, "same mean height"))
+            gg_true(tag & " well identified", m.well_identified)
+        else
+            gg_true(tag & " no warning [" & m.warning & "]", m.warning == "")
+        end
+    end
+end
+end_section()
+
+start_section("GAM guards: identified models unchanged, aliased designs refused")
+var e = gg_data("edge.tsv")
+# Log-likelihoods of the audit's check_edge.R (GCV), as before the batch.
+var mi1 = fit("y ~ g + s(x, by=g)", e)
+check("g + s(x, by=g): log-likelihood as before", mi1.loglik, -1438.186266, 0.0, 0.000001)
+gg_true("g + s(x, by=g): no difference smooth", mi1.smooth_names[1] == "s(x:a):g")
+var mi2 = fit("y ~ s(x, by=g)", e)
+check("s(x, by=g): log-likelihood as before", mi2.loglik, -1478.435654, 0.0, 0.000001)
+gg_refused("x + s(x)", "y ~ x + s(x)", e, "gaussian", "'x' is already part of s(x)")
+gg_refused("x + s(x, by=g)", "y ~ g + x + s(x, by=g)", e, "gaussian", "'x' is already part of s(x, by=g)")
+gg_refused("z + te(x, z)", "y ~ z + te(x, z)", e, "gaussian", "'z' is already part of te(x, z)")
+# Two by-factor smooths of one variable: the second is a set of difference smooths.
+var mgh = fit("y ~ g + h + s(x, by=g) + s(x, by=h)", e)
+gg_true("g + h + s(x, by=g) + s(x, by=h): differences between the levels of h (got " & mgh.smooth_names[4] & ")", mgh.smooth_names[4] == "s(x):h[q-p]")
+var w = gg_data("tutorial_models.tsv")
+gg_refused("binary smooth with its variable as a parametric term", "y ~ isT + s(x) + s(x, by=isT)", w, "gaussian", "Remove 'isT' from the formula")
+gg_refused("one numeric by-variable in two smooths", "y ~ s(x, by=isT) + s(z, by=isT)", w, "gaussian", "can be used in only one smooth term")
+gg_refused("numeric by on te()", "y ~ te(x, z, by=isT)", w, "gaussian", "A numeric by-variable is not available for te terms")
+gg_refused("rank test, binary smooth aliased with a factor smooth", "y ~ Tenth + s(x, by=Tenth) + s(x, by=isT)", w, "gaussian", "is aliased with")
+gg_refused("rank test", "y ~ g + g:x + s(x, by=g)", e, "gaussian", "is aliased with")
+gg_refused("rank test, Poisson", "y ~ g + g:x + s(x, by=g)", gg_data("diff3_pois.tsv"), "poisson", "is aliased with")
+# A Bayesian GAM with difference smooths is the same model.
+var mb = fit("y ~ g + s(x) + s(x, by=g)", gg_data("diff3.tsv"), "gaussian", Prior())
+gg_true("Bayesian: two difference smooths", mb.smooth_names[2] == "s(x):g[b-a]" and mb.smooth_names[3] == "s(x):g[c-a]")
+var bnd = gg_data("pred_D3.tsv")
+var bp = get_column(predict(mb, bnd, {"bare": true}), "Fit")
+var fp = get_column(predict(fit("y ~ g + s(x) + s(x, by=g)", gg_data("diff3.tsv"), "gaussian", {"fit_method": "REML"}), bnd, {"bare": true}), "Fit")
+# The posterior mean differs from the REML fit by a fraction of the SE of these predictions (about 10).
+for i = 1 to len(bp) do
+    check("Bayesian: prediction " & i & " (every level) close to the REML fit", bp[i], fp[i], 0.0, 3.0)
+end
+end_section()
+
+start_section("GAM guards: models of Wieling (2018) and Soskuthy (2021) against mgcv")
+var wref = gg_root["wieling"]
+var wtags = ["m2_ord", "m2_bin", "m9_ord", "m9_bin", "m9b_bin", "vc", "const_by", "swap_gh", "swap_hg"]
+var wn = gg_data("pred_tutorial_models.tsv")
+var wfit = {}
+for t = 1 to len(wtags) do
+    var tag = wtags[t]
+    var rm = wref[tag]
+    var opts = {}
+    if rm["method"] == "REML" then
+        opts["fit_method"] = "REML"
+    end
+    var m = null
+    try
+        m = fit(rm["formula"], w, "gaussian", opts)
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+    end
+    if m != null then
+        wfit[tag] = m
+        # m9_ord: the REML criterion is flat in the λ of s(x):ENT[yes-no]; Phonometrica's optimum is 2e-3 below
+        # mgcv's and moves its F by 1.2 % and its p-value (6e-4) by 5 % (at mgcv's λ the two agree to 1e-10).
+        var wtol = 0.01
+        if tag == "m9_ord" then
+            wtol = 0.06
+        end
+        check_gam(tag, m, rm, 0.00001, 0.002, wtol)
+        try
+            var p = predict(m, wn, {"scale": "link", "bare": true})
+            var fits = get_column(p, "Fit")
+            var ses = get_column(p, "SE fit")
+            var pf = rm["predict"]["fit"]
+            var ps = rm["predict"]["se"]
+            for i = 1 to len(pf) do
+                check(tag & " predict fit[" & i & "]", fits[i], pf[i], 0.001, 0.05)
+                check(tag & " predict se[" & i & "]", ses[i], ps[i], 0.002, 0.001)
+            end
+        catch err
+            record_fail(tag & ": predict() threw exception: " & err.message)
+        end
+        gg_true(tag & " no warning [" & m.warning & "]", m.warning == "")
+    end
+end
+# Wieling (2018): the binary difference smooth (m2.bin) is the ordered-factor model (m2.ord) with the difference in
+# height inside the smooth: the same fit, and the EDF of the difference smooth larger by about 1 (to the tolerance of
+# two separate searches).
+if contains(wfit, "m2_ord") and contains(wfit, "m2_bin") then
+    var mo = wfit["m2_ord"]
+    var mb2 = wfit["m2_bin"]
+    check("m2.bin = m2.ord: log-likelihood", mb2.loglik, mo.loglik, 0.0, 0.01)
+    check("m2.bin = m2.ord: EDF of the difference smooth + 1", mb2.smooth_edf[2], mo.smooth_edf[2] + 1, 0.0, 0.02)
+    check("m2.bin = m2.ord: EDF of s(x)", mb2.smooth_edf[1], mo.smooth_edf[1], 0.0, 0.02)
+    for i = 1 to len(mo.fitted) do
+        check("m2.bin = m2.ord: fitted[" & i & "]", mb2.fitted[i], mo.fitted[i], 0.0, 0.1)
+    end
+    gg_true("m2.bin: label s(x):isT", mb2.smooth_names[2] == "s(x):isT" and mb2.coef_names[11] == "s(x):isT.1")
+end
+end_section()
+
+start_section("GAM guards: Student-t GAMs in any unit")
+var su = gg_data("student_units.tsv")
+var resp = ["cog_hz", "cog_khz", "cog_x10", "cog_x100"]
+var unit = [1, 0.001, 10, 100]
+var m0 = fit("cog_hz ~ s(time)", su, "student")
+for i = 2 to len(resp) do
+    var mu = fit(resp[i] & " ~ s(time)", su, "student")
+    var tag = "Student " & resp[i]
+    check(tag & " EDF as in Hz", mu.smooth_edf[1], m0.smooth_edf[1], 0.0001, 0.0)
+    check(tag & " nu as in Hz", mu.nu, m0.nu, 0.0001, 0.0)
+    check(tag & " sigma / unit as in Hz", mu.sigma / unit[i], m0.sigma, 0.0001, 0.0)
+    check(tag & " log10(lambda) + 2 log10(unit) as in Hz", mu.smooth_log_lambda[1] + 2 * log10(unit[i]), m0.smooth_log_lambda[1], 0.0, 0.001)
+    check(tag & " log-likelihood + n log(unit) as in Hz", mu.loglik + mu.nobs * log(unit[i]), m0.loglik, 0.0, 0.0001)
+    check(tag & " coefficients / unit as in Hz", get_coef(mu)[1] / unit[i], get_coef(m0)[1], 0.0001, 0.0)
+    check(tag & " SE / unit as in Hz", mu.se[1] / unit[i], m0.se[1], 0.0001, 0.0)
+    check(tag & " fitted / unit as in Hz", mu.fitted[17] / unit[i], m0.fitted[17], 0.0001, 0.0)
+    gg_true(tag & " no warning", mu.warning == "")
+end
+var sref = gg_root["student"]
+var sresp = ["cog_spk_hz", "cog_spk_x10"]
+for i = 1 to 2 do
+    var r = sref[sresp[i]]
+    var ms = fit(sresp[i] & " ~ s(time) + s(spk, bs=re)", su, "student")
+    var tag = "Student " & sresp[i] & " + s(spk, bs=re) against mgcv scat(min.df = 2)"
+    for j = 1 to 2 do
+        check(tag & " EDF[" & j & "]", ms.smooth_edf[j], r["edf"][j], 0.001, 0.0)
+        check(tag & " log10(lambda)[" & j & "]", ms.smooth_log_lambda[j], r["log10_sp"][j], 0.0, 0.01)
+    end
+    check(tag & " nu", ms.nu, r["nu"], 0.001, 0.0)
+    check(tag & " sigma", ms.sigma, r["sigma"], 0.001, 0.0)
+    check(tag & " log-likelihood", ms.loglik, r["loglik"], 0.0, 0.01)
+end
+end_section()
+
+start_section("GAM guards: separated, constant and all-zero responses")
+var sd = gg_data("separation.tsv")
+var msep = fit("sep ~ s(x)", sd, "binomial")
+gg_true("sep ~ s(x): not well identified", not msep.well_identified)
+gg_true("sep ~ s(x): separation warning", gg_contains(msep.warning, "the data are separated"))
+gg_refused("one ~ s(x), binomial", "one ~ s(x)", sd, "binomial", "a binomial model needs both outcomes")
+gg_refused("one ~ g + s(x), binomial", "one ~ g + s(x)", sd, "binomial", "a binomial model needs both outcomes")
+gg_refused("zero ~ s(x), Poisson", "zero ~ s(x)", sd, "poisson", "a Poisson model cannot be fitted")
+gg_refused("one ~ s(x), Gaussian", "one ~ s(x)", sd, "gaussian", "is constant")
+gg_refused("one ~ s(x), Student t", "one ~ s(x)", sd, "student", "is constant")
+var mok = fit("ok ~ s(x)", sd, "binomial")
+gg_true("ok ~ s(x): ordinary binomial GAM, well identified", mok.well_identified)
+gg_true("ok ~ s(x): no warning [" & mok.warning & "]", mok.warning == "")
+end_section()
+
+start_section("GAM guards: smoothing parameters on a bound")
+# A response in the span of the basis (without noise, and with noise of SD 0.001): the criterion keeps decreasing
+# below the lower bound of the search, but the fit there is already the unpenalized one (EDF 9 of 9, the fit moves
+# by about 1e-7 over a quarter of a decade), so stopping at the bound does not matter: no warning, well identified.
+# The warning itself ("stopped on the lower bound of the search ...") is a safety net: with the penalties scaled as
+# mgcv's and Student-t fits rescaled, no model that a script can fit was found to reach it.
+var inspan = ["inspan ~ s(x)", "inspan_noisy ~ s(x)"]
+for i = 1 to len(inspan) do
+    var ml = fit(inspan[i], e)
+    gg_true(inspan[i] & ", GCV: on the lower bound, no warning [" & ml.warning & "]", ml.warning == "" and ml.well_identified)
+    gg_true(inspan[i] & ", GCV: EDF at its maximum", ml.smooth_edf[1] > 8.999 and ml.smooth_log_lambda[1] <= -5)
+    var ml2 = fit(inspan[i], e, "gaussian", {"fit_method": "REML"})
+    gg_true(inspan[i] & ", REML: no warning [" & ml2.warning & "]", ml2.warning == "" and ml2.well_identified)
+end
+var mzero = fit("y ~ g + s(x) + s(nospk, bs=re)", e, "gaussian", {"fit_method": "REML"})
+gg_true("random effect estimated as zero: note", gg_contains(mzero.warning, "Boundary (singular) fit: the standard deviation of the random-effect smooth s(nospk, bs=re) is estimated as zero"))
+gg_true("random effect estimated as zero: still well identified", mzero.well_identified)
+var mnorm = fit("y ~ g + s(x)", e, "gaussian", {"fit_method": "REML"})
+gg_true("ordinary GAM: no warning", mnorm.warning == "")
+end_section()

@@ -389,6 +389,9 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 					if (other.by != sm.by || other.basis_data.type == "re") continue;
 					auto okey = smooth_term_key(other);
 					known = (okey.variable == key.variable && okey.level == level);
+					// The reference level of difference smooths has no slice:
+					// its curve is the smooth without by.
+					known = known || (okey.variable == key.variable && okey.difference_from == level);
 				}
 				if (!known)
 				{
@@ -418,13 +421,23 @@ static bool build_smooth_row(const DataTable &newdata, intptr_t row,
 			x_new.push_back({ xv });
 		}
 
+		// A numeric by-variable z: the term is z·f(x).
+		double zv = 1.0;
+		if (key.by_numeric)
+		{
+			intptr_t zcol;
+			if (!column_of(sm.by, zcol)) return false;
+			if (!parse_numeric_cell(newdata, row, zcol, zv, row_error, "by-variable of a smooth"))
+				return false;
+		}
+
 		// Evaluate the basis at this single point.
 		Array<double> B_row = bd.predict(x_new);   // shape 1 × k_eff
 		// k_eff should equal sm.col_count.
 		intptr_t k_eff = sm.col_count;
 		for (intptr_t j = 0; j < k_eff; j++)
 		{
-			x_row[(size_t)(sm.col_start + j)] = B_row(0, j);
+			x_row[(size_t)(sm.col_start + j)] = zv * B_row(0, j);
 		}
 	}
 	return true;
@@ -818,13 +831,88 @@ static bool conditional_se(const Model &model, const std::vector<intptr_t> &idx,
 } // anonymous namespace
 
 
+String smooth_term_label(const Model::SmoothResult &sm)
+{
+	auto key = smooth_term_key(sm);
+	String l(sm.label_head());
+	if (sm.is_difference() && key.is_by_factor())
+	{
+		l.append(key.variable);
+		l.append("):");
+		l.append(sm.by);
+		l.append("[");
+		l.append(key.level);
+		l.append("-");
+		l.append(sm.difference_from);
+		l.append("]");
+		return l;
+	}
+	l.append(sm.variable);
+	if (key.random_effect || key.by_numeric)
+	{
+		if (sm.by.empty()) l.append(", bs=re)");
+		else { l.append("):"); l.append(sm.by); }
+	}
+	else l.append(")");
+	return l;
+}
+
+String difference_smooth_note(const Model &model)
+{
+	String out;
+	std::vector<std::string> done;
+	for (intptr_t i = 0; i < model.smooth_terms.size(); i++)
+	{
+		auto &sm = model.smooth_terms[i];
+		if (!sm.is_difference()) continue;
+		auto key = smooth_term_key(sm);
+		std::string id = std::string(sm.label_head()) + std::string(key.variable.data(), (size_t) key.variable.size()) +
+		                 "|" + std::string(sm.by.data(), (size_t) sm.by.size());
+		if (std::find(done.begin(), done.end(), id) != done.end()) continue;
+		done.push_back(id);
+		String head(sm.label_head());
+		head.append(key.variable);
+		// The complete smooth of the same variable: the one without by, or
+		// else the first by-factor smooth (y ~ g + h + s(x, by=g) + s(x, by=h)).
+		String complete;
+		for (intptr_t k = 0; k < model.smooth_terms.size() && complete.empty(); k++)
+		{
+			auto &o = model.smooth_terms[k];
+			auto ok = smooth_term_key(o);
+			if (o.is_difference() || ok.random_effect || ok.by_numeric || ok.variable != key.variable ||
+			    std::string(o.label_head()) != std::string(sm.label_head()))
+				continue;
+			complete = head;
+			if (o.by.empty()) complete.append(")");
+			else { complete.append(", by="); complete.append(o.by); complete.append(")"); }
+		}
+		String s;
+		if (complete.empty() || complete == head + String(")"))
+			s = String::format("%s):%s[l-%s]: the curve of level l of '%s' minus that of the reference level '%s' "
+			                   "(the curve of '%s' is %s)).", head.data(), sm.by.data(), sm.difference_from.data(),
+			                   sm.by.data(), sm.difference_from.data(), sm.difference_from.data(), head.data());
+		else
+			s = String::format("%s):%s[l-%s]: the curve of level l of '%s' minus that of its reference level '%s', on "
+			                   "top of the curves of %s.", head.data(), sm.by.data(), sm.difference_from.data(),
+			                   sm.by.data(), sm.difference_from.data(), complete.data());
+		if (!out.empty()) out.append(" ");
+		out.append(s);
+	}
+	if (out.empty()) return out;
+	String note("Difference smooths: ");
+	note.append(out);
+	return note;
+}
+
 SmoothTermKey smooth_term_key(const Model::SmoothResult &sm)
 {
 	SmoothTermKey key;
 	key.by = sm.by;
+	key.difference_from = sm.difference_from;
+	key.by_numeric = sm.by_numeric;
 	key.random_effect = (sm.basis == "re" || sm.basis_data.type == "re");
 	key.variable = sm.variable;
-	if (!sm.by.empty() && !key.random_effect)
+	if (!sm.by.empty() && !key.random_effect && !key.by_numeric)
 	{
 		// By-factor slice: fitting.cpp labels it "<x>:<level>", and the basis
 		// records x itself. The label is split after x: a level may contain
