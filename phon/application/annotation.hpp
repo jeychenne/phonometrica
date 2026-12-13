@@ -100,8 +100,8 @@ public:
 	// Create a new layer at `index`, pre-populated with a full-duration interval when
 	// `has_instants` is false and the annotation has a bound sound. This seeded interval
 	// is the historical contract of this method: manual-annotation workflows (the "New
-	// annotation" and "Add layer" GUI actions, script-driven stubs for hand annotation)
-	// start from that single interval and split it with anchors. Callers that will
+	// annotation" and "Add layer" GUI actions) start from that single interval and split
+	// it with anchors. The script function `create_layer` uses `create_empty_layer`. Callers that will
 	// populate the layer from data — transcription, silence detection, batch imports —
 	// should use `create_empty_layer` instead; otherwise the seeded placeholder remains
 	// underneath the real events and causes cache-order-based matching (e.g. clicks in

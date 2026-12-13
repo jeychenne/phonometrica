@@ -1,6 +1,7 @@
 # =====================================================================
 # test_merge_layers.phon — merge_layers() on interval and instant
-# layers, in both overlap modes.
+# layers, in both overlap modes, and create_layer() on an annotation
+# bound to a sound.
 # =====================================================================
 # Run by the ctest target "merge_layers" as
 #
@@ -139,5 +140,20 @@ add_property(other, "age", 25)
 var with_props = merge_annotations(annot, [other], [[1], [1]], out)
 assert(get_property(with_props, "speaker") == "A", "T10: the base's value wins, got " & get_property(with_props, "speaker"))
 assert(get_property(with_props, "task") == "reading" and get_property(with_props, "age") == 25, "T10: the other properties of both are kept")
+
+# --- 11. create_layer gives an empty layer, even with a bound sound ---
+# Annotation::create_layer seeds a full-duration interval for hand
+# annotation when a sound is bound; scripts must not get it, or it stays
+# underneath the intervals they add.
+var bound = new_annotation()
+bind_to_sound(bound, "test/data/vowel_f500_1500_2500.wav")
+assert(bound.sound != null, "T11: the annotation is bound to the sound")
+create_layer(bound, 1, "words", false)
+assert(get_event_count(bound, 1) == 0, "T11: the interval layer is empty, got " & get_event_count(bound, 1))
+create_layer(bound, 2, "tones", true)
+assert(get_event_count(bound, 2) == 0, "T11: the instant layer is empty, got " & get_event_count(bound, 2))
+add_interval(bound, 1, 0.1, 0.4, "a")
+assert(get_event_count(bound, 1) == 1, "T11: one interval after add_interval, got " & get_event_count(bound, 1))
+assert(get_event_start(bound, 1, 1) == 0.1 and get_event_text(bound, 1, 1) == "a", "T11: the added interval is the only one")
 
 print("merge layers: all tests passed")

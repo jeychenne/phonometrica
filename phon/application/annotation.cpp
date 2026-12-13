@@ -271,10 +271,13 @@ void Annotation::initialize(Runtime &rt)
 
 	// ── Layer management ────────────────────────────────────────
 
+	// Scripts get an empty layer whether or not the annotation is bound to a sound: they fill layers from data,
+	// and the full-duration interval that `Annotation::create_layer` seeds for hand annotation would stay
+	// underneath the intervals they add. A script that wants that interval adds it with `add_interval`.
 	rt.add_function("create_layer",
 	                [layer_index](Isolate &iso, Annotation &annot, intptr_t index, const String &name, bool has_instants) {
 		auto i = layer_index(iso, annot, index, /*allow_end=*/true);
-		guarded(iso, [&] { annot.create_layer(i, name, has_instants); return 0; });
+		guarded(iso, [&] { annot.create_empty_layer(i, name, has_instants); return 0; });
 	});
 	rt.add_function("remove_layer", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) {
 		auto i = layer_index(iso, annot, index);

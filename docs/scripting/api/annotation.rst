@@ -151,8 +151,15 @@ Remove all events from the specified layer.
 
 .. function:: create_layer(annot as Annotation, index as Integer, name as String, has_instants as Boolean)
 
-Creates a new annotation layer at the given index. If ``has_instants`` is ``true``, the layer
-contains point events (instants); otherwise, it contains intervals.
+Creates a new, empty annotation layer at the given index. If ``has_instants`` is ``true``, the layer
+contains point events (instants); otherwise, it contains intervals. Fill it with ``add_interval`` or ``add_instant``.
+
+The layer is empty even if the annotation is bound to a sound. This is unlike *Add layer* in an annotation view,
+which puts an empty interval over the whole sound so that you can split it with anchors. To prepare an interval
+layer for annotation by hand in a script, add that interval yourself::
+
+   create_layer(annot, 1, "words", false)
+   add_interval(annot, 1, 0, annot.sound.duration, "")
 
 Example::
 

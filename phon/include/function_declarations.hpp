@@ -578,7 +578,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"remove_events(annot as Annotation, layer as Integer)\nRemoves all events from the specified layer."
 	}},
 	{ "create_layer",  {
-		"create_layer(annot as Annotation, index as Integer, name as String, has_instants as Boolean)\nCreates a new annotation layer at the given index. If `has_instants` is true, the layer\ncontains point events; otherwise, it contains intervals."
+		"create_layer(annot as Annotation, index as Integer, name as String, has_instants as Boolean)\nCreates a new, empty annotation layer at the given index. If `has_instants` is true, the layer\ncontains point events; otherwise, it contains intervals."
 	}},
 	{ "remove_layer",  {
 		"remove_layer(annot as Annotation, index as Integer)\nRemoves the annotation layer at the given index."
