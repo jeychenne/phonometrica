@@ -1,0 +1,105 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 13/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: the plugin manager finds, loads, unloads and reloads plugins. It knows nothing about the interface: the    *
+ *          window builds and removes the menus through callbacks.                                                     *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#ifndef PHONOMETRICA_PLUGIN_MANAGER_HPP
+#define PHONOMETRICA_PLUGIN_MANAGER_HPP
+
+#include <functional>
+#include <vector>
+#include <phon/application/plugin.hpp>
+
+namespace phonometrica {
+
+class PluginManager final
+{
+public:
+
+	struct Callbacks
+	{
+		// A plugin was loaded (build its menu).
+		std::function<void(Plugin &)> loaded;
+
+		// A plugin is about to be unloaded (remove its menu). Its finalize.phon has not run yet.
+		std::function<void(Plugin &)> unloading;
+
+		// A plugin was not loaded because it needs a newer Phonometrica (`msg` says which).
+		std::function<void(const Plugin::Manifest &, const String &msg)> refused;
+
+		// The plugin in folder `path` could not be loaded: `name` is its name if its manifest could be read, otherwise
+		// its folder's name.
+		std::function<void(const String &path, const String &name, const String &msg)> failed;
+	};
+
+	PluginManager(Runtime &rt, Callbacks callbacks);
+
+	// Unloads every plugin (running their finalize.phon).
+	~PluginManager();
+
+	// The folders that hold plugins, in loading order: the system folder, then the user's. A plugin in a later folder
+	// replaces a plugin with the same id in an earlier one.
+	void set_directories(std::vector<String> dirs) { m_dirs = std::move(dirs); }
+
+	const std::vector<String> &directories() const { return m_dirs; }
+
+	// Find and load every plugin. Folders starting with '.' and folders that hold an ignore.txt file are skipped.
+	// Errors are reported through the callbacks; nothing is thrown.
+	void load_all();
+
+	// Unload every plugin, newest first: remove it (callback), run its finalize.phon, and make the session forget the
+	// code of its folder, so that it can be loaded again from scratch.
+	void unload_all();
+
+	// Unload every plugin, then find and load them again, reading every file anew: edits to a plugin's
+	// description.phon, initialize.phon, scripts, imported modules and protocols take effect, a plugin that was added
+	// to a plugin folder appears, and a deleted one disappears.
+	void reload_all();
+
+	// Load the plugin in folder `path`. Throws if its manifest is invalid, if it needs a newer Phonometrica, or if a
+	// loaded plugin has the same id.
+	Plugin *load(const String &path);
+
+	// Unload one plugin (see unload_all). `plugin` is invalid afterwards.
+	void unload(Plugin *plugin);
+
+	// A loaded plugin, by id (case-insensitive) or by name; null if none.
+	Plugin *find(const String &name) const;
+
+	const Array<AutoPlugin> &plugins() const { return m_plugins; }
+
+private:
+
+	Plugin *load(const String &path, Plugin::Manifest manifest);
+
+	void remove_at(intptr_t index);
+
+	Runtime &runtime;
+
+	Callbacks m_callbacks;
+
+	std::vector<String> m_dirs;
+
+	Array<AutoPlugin> m_plugins;
+};
+
+} // namespace phonometrica
+
+#endif // PHONOMETRICA_PLUGIN_MANAGER_HPP

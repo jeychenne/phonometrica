@@ -22,11 +22,12 @@
  * its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";                                         *
  * https://CRAN.R-project.org/package=lmerTest): the Satterthwaite branch of contest1D.lmerModLmerTest and its qform   *
  * helper; the stored satt_jacobian and satt_varpar correspond to lmerTest's Jac_list and vcov_varpar (Kuznetsova,     *
- * Brockhoff & Christensen 2017). The normalized residuals of AR(1) GAMs (compute_ar_residuals) are adapted from       *
- * AR.resid of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL version 2 or  *
- * later). Both are included here under the GNU GPL version 3 or later, which those licences allow. The pseudo-R² of   *
- * mixed models (compute_pseudo_r2) implements the published formulas of Nakagawa & Schielzeth (2013), Johnson (2014)  *
- * and Nakagawa, Johnson & Schielzeth (2017).                                                                          *
+ * Brockhoff & Christensen 2017); gam_satterthwaite_df takes the same steps for GAMs, with the gradient formed from    *
+ * the roots of the penalties (Phonometrica's own). The normalized residuals of AR(1) GAMs (compute_ar_residuals) are  *
+ * adapted from AR.resid of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL  *
+ * version 2 or later). Both are included here under the GNU GPL version 3 or later, which those licences allow. The   *
+ * pseudo-R² of mixed models (compute_pseudo_r2) implements the published formulas of Nakagawa & Schielzeth (2013),    *
+ * Johnson (2014) and Nakagawa, Johnson & Schielzeth (2017).                                                           *
  *                                                                                                                     *
  * References:                                                                                                         *
  *   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of    *
@@ -223,7 +224,8 @@ struct Model
 	Array<String> response_levels; // for binary text response: [reference(0), success(1)] (empty if numeric)
 	UnitInfo response_unit;        // unit (and origin) of the response
 	Estimation estimation = Estimation::Frequentist;
-	Method method = Method::ML;   // frequentist estimation method (ML default; REML for Gaussian LMM only)
+	Method method = Method::ML;   // frequentist estimation method (ML default; REML for Gaussian LMMs; GAMs:
+	                              // the smoothing criterion, REML or GCV, see Method)
 	PriorSpec priors;   // prior specification (only meaningful when estimation == Bayesian)
 
 	// ---- Fixed effects ----
@@ -237,7 +239,9 @@ struct Model
 	// test (frequentist fits; empty for Bayesian fits):
 	//   - linear models: the residual df n − p (t test);
 	//   - Gaussian GAMs: n − edf for the parametric terms (t test), NaN for
-	//     the basis coefficients of smooths (not tested one by one);
+	//     the basis coefficients of smooths (not tested one by one); with a
+	//     random term (s(g, bs=re), s(x, g, bs=fs)) and REML, Satterthwaite's
+	//     df of each parametric coefficient (see satt_gam_pen);
 	//   - Gaussian mixed models: Satterthwaite's df (t test), as lmerTest;
 	//     NaN where it could not be computed (the p-value is then NaN too);
 	//   - every other model: +∞, the Wald test against the standard normal.
@@ -254,10 +258,100 @@ struct Model
 	Array<double> satt_jacobian;
 	Array<double> satt_varpar;
 
+	// Satterthwaite's approximation for Gaussian GAMs fitted by REML with a
+	// random term (audit A4-F12; see "Satterthwaite's degrees of freedom of
+	// GAMs" in regression.cpp). The fit is a Gaussian mixed model whose
+	// variance parameters are ϑ = (ln λ_k for every penalty k not on a bound
+	// of the search, ln σ²), with Cov(β̂) = V(ϑ) = σ²(X'X + Σ λ_k S_k)⁻¹ (the
+	// stored vcov, over every coefficient, the basis coefficients of the
+	// smooths included), so that
+	//     ∂V/∂ln λ_k = −(λ_k/σ²) V S_k V,   ∂V/∂ln σ² = V,
+	// and g_k = lᵀ(∂V/∂ϑ_k)l needs only V l and the square root E_k of each
+	// S_k (E_kᵀE_k = S_k): g_k = −(λ_k/σ²) ‖E_k (V l)_k‖², g_σ = lᵀVl. Instead
+	// of the p² × k Jacobian of the mixed models, the model keeps
+	//   satt_gam_pen: 4 numbers per penalty in ϑ (column start, number of
+	//     columns, number of rows of E_k or 0 for a diagonal penalty, λ_k/σ²);
+	//   satt_gam_roots: the entries of the E_k, row by row, one after the
+	//     other, or for a diagonal penalty (random effects, random smooths:
+	//     thousands of columns) the diagonal of S_k;
+	//   satt_varpar: the asymptotic covariance of ϑ̂ ((m + 1) × (m + 1), the
+	//     last coordinate ln σ²), as for the mixed models.
+	Array<double> satt_gam_pen;
+	Array<double> satt_gam_roots;
+
 	bool has_satterthwaite() const
 	{
 		return satt_varpar.ndim() == 2 && satt_jacobian.ndim() == 2 && satt_jacobian.ncol() == satt_varpar.nrow()
 		       && satt_jacobian.nrow() == nfixed * nfixed && satt_varpar.nrow() > 0;
+	}
+
+	bool has_gam_satterthwaite() const
+	{
+		if (smooth_terms.empty() || satt_varpar.ndim() != 2 || satt_gam_pen.size() % 4 != 0) return false;
+		const intptr_t m = satt_gam_pen.size() / 4;
+		if (satt_varpar.nrow() != m + 1 || satt_varpar.ncol() != m + 1) return false;
+		const intptr_t p = beta.size();
+		if (vcov.ndim() != 2 || vcov.nrow() != p || vcov.ncol() != p) return false;
+		intptr_t entries = 0;
+		for (intptr_t k = 0; k < m; k++)
+		{
+			const double *e = satt_gam_pen.data() + 4 * k;
+			if (!(e[0] >= 0 && e[1] > 0 && e[0] + e[1] <= (double) p && e[2] >= 0)) return false;
+			entries += (intptr_t) e[1] * std::max<intptr_t>((intptr_t) e[2], 1);
+		}
+		return entries == satt_gam_roots.size();
+	}
+
+	// Satterthwaite's df of lᵀβ for a GAM (has_gam_satterthwaite): `l` has
+	// `len` entries, the leading ones of the coefficient vector (those after
+	// it are 0). NaN when it cannot be computed. The same steps as
+	// satterthwaite_df (adapted from lmerTest, see the header), with the
+	// gradient from the form above.
+	double gam_satterthwaite_df(const double *l, intptr_t len) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		if (!has_gam_satterthwaite()) return nan;
+		const intptr_t p = beta.size(), m = satt_gam_pen.size() / 4, len_used = std::min(len, p);
+		std::vector<double> v((size_t) p, 0.0);   // V l
+		for (intptr_t a = 0; a < p; a++)
+		{
+			double s = 0.0;
+			for (intptr_t b = 0; b < len_used; b++) s += vcov.data()[a * p + b] * l[b];
+			v[(size_t) a] = s;
+		}
+		double var_con = 0.0;
+		for (intptr_t b = 0; b < len_used; b++) var_con += l[b] * v[(size_t) b];
+		std::vector<double> g((size_t) m + 1);
+		const double *root = satt_gam_roots.data();
+		for (intptr_t k = 0; k < m; k++)
+		{
+			const double *e = satt_gam_pen.data() + 4 * k;
+			const intptr_t cs = (intptr_t) e[0], cc = (intptr_t) e[1], rows = (intptr_t) e[2];
+			double ss = 0.0;
+			if (rows == 0)
+			{
+				// Diagonal penalty: (V l)' S_k (V l) = Σ d_i (V l)_i².
+				for (intptr_t c = 0; c < cc; c++) ss += root[c] * v[(size_t) (cs + c)] * v[(size_t) (cs + c)];
+				root += cc;
+			}
+			else
+			{
+				for (intptr_t r = 0; r < rows; r++)
+				{
+					double t = 0.0;
+					for (intptr_t c = 0; c < cc; c++) t += root[r * cc + c] * v[(size_t) (cs + c)];
+					ss += t * t;
+				}
+				root += rows * cc;
+			}
+			g[(size_t) k] = -e[3] * ss;
+		}
+		g[(size_t) m] = var_con;
+		double denom = 0.0;
+		for (intptr_t a = 0; a <= m; a++)
+			for (intptr_t b = 0; b <= m; b++) denom += g[(size_t) a] * satt_varpar.data()[a * (m + 1) + b] * g[(size_t) b];
+		const double df = 2.0 * var_con * var_con / denom;
+		return (std::isfinite(var_con) && var_con > 0 && denom > 0 && std::isfinite(df)) ? df : nan;
 	}
 
 	// Satterthwaite's df of the contrast lᵀβ (length nfixed); NaN when the
@@ -291,9 +385,15 @@ struct Model
 	// coef_df: Satterthwaite's for Gaussian mixed models, the residual df of
 	// a linear model, +∞ (standard normal) otherwise; NaN when it cannot be
 	// computed. `l` has length nfixed.
-	double contrast_df(const double *l) const
+	double contrast_df(const double *l) const { return contrast_df(l, nfixed); }
+
+	// The same with the length of `l`: a model with smooth terms takes the
+	// row over all its coefficients (or the leading ones, the rest being 0),
+	// which Satterthwaite's df of a GAM need (gam_satterthwaite_df).
+	double contrast_df(const double *l, intptr_t len) const
 	{
 		if (is_bayesian()) return std::numeric_limits<double>::infinity();
+		if (is_gaussian() && has_gam_satterthwaite()) return gam_satterthwaite_df(l, len);
 		if (is_gaussian() && has_random_effects())
 		{
 			// A model saved before the df were recorded was tested against the
@@ -304,9 +404,13 @@ struct Model
 		if (is_gaussian() && smooth_terms.empty() && !has_random_effects()) return (double) df_residual;
 		if (is_gaussian() && !smooth_terms.empty() && coef_df.size() > 0)
 		{
-			// Gaussian GAM: n − edf, the same for every parametric coefficient.
+			// Gaussian GAM: n − edf, the same for every parametric coefficient
+			// (a GAM with Satterthwaite's information is handled above).
 			for (intptr_t j = 0; j < coef_df.size(); j++)
 				if (std::isfinite(coef_df[j])) return coef_df[j];
+			// None: Satterthwaite's df that could not be computed (NaN, as
+			// for the mixed models).
+			if (has_random_smooth_term() && method == Method::REML) return std::numeric_limits<double>::quiet_NaN();
 		}
 		return std::numeric_limits<double>::infinity();
 	}
@@ -735,6 +839,9 @@ struct Model
 	{
 		if (is_bayesian()) return false;
 		if (has_random_effects()) return is_gaussian();
+		// A Gaussian GAM: t (on n − EDF, or on Satterthwaite's df, NaN where
+		// they could not be computed).
+		if (!smooth_terms.empty() && is_gaussian() && !coef_df.empty()) return true;
 		const intptr_t k = std::min<intptr_t>(nfixed, coef_df.size());
 		if (k > 0)
 		{
@@ -747,17 +854,69 @@ struct Model
 
 	bool is_frequentist() const { return estimation == Estimation::Frequentist; }
 
+	// GAMs (frequentist): the reference distribution of the tests of the
+	// parametric terms, as the summaries put it after "Fixed effects" (audit
+	// A4-F12): " (t tests on Satterthwaite's degrees of freedom)",
+	// " (t tests on n - EDF = 290.95 degrees of freedom)" or " (z tests)";
+	// empty for the other models, whose headings already say it.
+	std::string gam_test_reference() const
+	{
+		if (smooth_terms.empty() || is_bayesian()) return std::string();
+		if (is_gaussian() && has_gam_satterthwaite()) return " (t tests on Satterthwaite's degrees of freedom)";
+		if (!coef_tests_use_t()) return " (z tests)";
+		if (has_random_smooth_term() && method == Method::REML)
+			return " (t tests on Satterthwaite's degrees of freedom)";   // which could not be computed: NaN
+		for (intptr_t j = 0; j < coef_df.size(); j++)
+			if (std::isfinite(coef_df[j]))
+			{
+				char b[96];
+				std::snprintf(b, sizeof b, " (t tests on n - EDF = %.2f degrees of freedom)", coef_df[j]);
+				return b;
+			}
+		return " (t tests)";
+	}
+
+	// Whether a GAM has a random term: s(g, bs=re) (with or without a numeric
+	// by) or a random smooth s(x, g, bs=fs).
+	bool has_random_smooth_term() const
+	{
+		for (intptr_t i = 0; i < smooth_terms.size(); i++)
+			if (smooth_terms[i].is_random_smooth()) return true;
+		return false;
+	}
+
+	// GAMs: whether the smoothing parameters were selected by GCV (Gaussian)
+	// or UBRE (Poisson, binomial) rather than REML: Method::GCV, or Method::ML
+	// in a GAM saved by an earlier version, whose default this was.
+	bool smoothing_by_gcv() const { return !smooth_terms.empty() && !is_bayesian() && method != Method::REML; }
+
+	// The method as the fit_method field gives it: "ML" or "REML"; for a
+	// frequentist GAM the smoothing criterion, "REML", "GCV" (Gaussian) or
+	// "UBRE" (Poisson, binomial).
+	const char *fit_method_name() const
+	{
+		if (smoothing_by_gcv()) return is_gaussian() ? "GCV" : "UBRE";
+		return method == Method::REML ? "REML" : "ML";
+	}
+
 	// The "Estimation:" line of model summaries. GAMs name the criterion
-	// that selected their smoothing parameters: GCV (Gaussian) or UBRE
-	// (Poisson, binomial) by default, REML on request and always for
-	// negative binomial, beta and Student t.
+	// that selected their smoothing parameters: REML by default (Laplace REML
+	// for the families other than the Gaussian; always for negative
+	// binomial, beta and Student t), GCV (Gaussian) or UBRE (Poisson,
+	// binomial) on request; with rho = "auto", also how ρ was chosen (by
+	// the profile of the REML criterion, whatever the criterion of λ).
 	const char *estimation_label() const
 	{
 		if (is_bayesian()) return "Bayesian (Gaussian approximation)";
 		if (!smooth_terms.empty())
 		{
-			if (method == Method::REML) return "Frequentist (penalized likelihood, smoothing parameters by REML)";
-			if (family == "gaussian") return "Frequentist (penalized likelihood, smoothing parameters by GCV)";
+			const bool rho = has_ar() && ar.estimate;
+			if (!smoothing_by_gcv())
+				return rho ? "Frequentist (penalized likelihood, smoothing parameters by REML, AR(1) rho by profile REML)"
+				           : "Frequentist (penalized likelihood, smoothing parameters by REML)";
+			if (family == "gaussian")
+				return rho ? "Frequentist (penalized likelihood, smoothing parameters by GCV, AR(1) rho by profile REML)"
+				           : "Frequentist (penalized likelihood, smoothing parameters by GCV)";
 			return "Frequentist (penalized likelihood, smoothing parameters by UBRE)";
 		}
 		if (method == Method::REML) return "Frequentist (restricted maximum likelihood)";
@@ -810,12 +969,16 @@ struct Model
 	// and AIC and BIC use it), so that AIC − deviance = 2 × nparams() for every
 	// fit (audit A3a-F5). REML criteria are comparable only between models with
 	// the same fixed effects, where the count of p cancels anyway; see
-	// anova_compare. GAMs keep their former count (none under REML): their AIC
-	// is computed from the effective degrees of freedom, not from nparams().
+	// anova_compare. GAMs count their parametric coefficients whatever the
+	// smoothing criterion (REML there selects the smoothing parameters, it
+	// does not restrict the likelihood of the fixed effects; a GAM fitted by
+	// REML, the default since audit A4-F4, is compared as one fitted by GCV
+	// was); their AIC is computed from the effective degrees of freedom, not
+	// from nparams().
 	intptr_t nparams() const
 	{
 		intptr_t k = 0;
-		if (method == Method::ML || smooth_terms.empty()) k += nfixed;
+		if (method != Method::REML || smooth_terms.empty() || is_frequentist()) k += nfixed;
 		if (is_gaussian()) k += 1; // residual variance
 		if (is_negbin()) k += 1;   // overdispersion θ
 		if (is_beta()) k += 1;     // precision φ

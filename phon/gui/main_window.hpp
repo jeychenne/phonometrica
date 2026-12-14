@@ -30,7 +30,7 @@
 #include <phon/application/note.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/query.hpp>
-#include <phon/application/plugin.hpp>
+#include <phon/application/plugin_manager.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
 #include <QMainWindow>
@@ -110,7 +110,7 @@ public:
 	// Access to installed plugins, needed by dialogs that enumerate protocols (e.g. the
 	// protocol builder's "Load" menu). Phonometrica is a single-MainWindow application, so the
 	// static instance pointer is set in the constructor body and cleared in the destructor.
-	const Array<AutoPlugin> &plugins() const { return m_plugins; }
+	const Array<AutoPlugin> &plugins() const;
 	static MainWindow *instance() { return s_instance; }
 
 protected:
@@ -371,9 +371,18 @@ private:
 	void restoreWindowState();
 
 	// Plugin support
-	void loadPluginsAndScripts(const String &root);
-	void loadPlugin(const String &path);
+	// Create the plugin manager for the plugin folders `dirs` (system, then user), with the callbacks that keep the
+	// Plugins menu in step with it.
+	void createPluginManager(std::vector<String> dirs);
+	void runStartupScripts(const String &root);
+	QMenu *buildPluginMenu(Plugin *plugin);
+	// A disabled entry in the Plugins menu for a plugin that was not loaded (needs a newer version, or failed).
+	void addPluginNotice(const QString &text, const QString &tooltip);
+	void reportPluginError(const QString &msg);
+	// Plugins > Reload all plugins.
+	void onReloadPlugins();
 	void uninstallPlugin(int index);
+	// A loaded plugin, by id (case-insensitive) or display name; null if none.
 	Plugin *findPlugin(const String &name);
 
 	// Scripting shell functions (expose GUI dialogs to the scripting engine).
@@ -443,9 +452,11 @@ private:
 	// Plugin system
 	QMenu *m_plugins_menu = nullptr;
 	QAction *m_plugin_separator = nullptr;   // separates plugin submenus from built-in actions
-	Array<AutoPlugin> m_plugins;
+	std::unique_ptr<PluginManager> m_plugin_manager;
 	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_plugins_menu.
 	std::unordered_map<Plugin *, QAction *> m_plugin_actions;
+	// Disabled menu entries for plugins that were not loaded (they need a newer Phonometrica, or failed to load).
+	Array<QAction *> m_plugin_notices;
 
 	// Default dock layout state, captured at construction before restoreWindowState().
 	QByteArray m_default_state;

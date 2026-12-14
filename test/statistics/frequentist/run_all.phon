@@ -194,6 +194,13 @@ import test_gam_guards
 # residuals and Bayesian fit.
 import test_gam_fs
 
+# Fix batch 14 of the GAM audit: REML as the default criterion of GAMs
+# (A4-F4), fit_method (A4-F8), an estimated AR(1) rho in AIC and BIC (A4-F9),
+# Satterthwaite's degrees of freedom of the parametric terms of Gaussian REML
+# GAMs with a random term against lmerTest 3.1-3 and emmeans (A4-F12), and
+# the precision of the smoothing-parameter search against mgcv (A4-F5).
+import test_gam_satterthwaite
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

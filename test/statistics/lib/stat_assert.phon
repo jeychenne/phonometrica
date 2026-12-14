@@ -569,10 +569,17 @@ function check_gam(tag as String, model as Object, reference as Object, rtol_fit
 end
 
 # fit_and_check_gam — fit a GAM in a try/catch wrapper, then run check_gam.
+# A reference made with mgcv's method = "GCV.Cp" is fitted with
+# fit_method = "GCV": REML is the default criterion of GAMs since fix
+# batch 14 (audit A4-F4), and these references were made with GCV/UBRE.
 function fit_and_check_gam(tag as String, formula as String, data as Object, family as String, reference as Object, rtol_fit as Number, rtol_coef as Number, rtol_edf as Number)
     var model = null
     try
-        model = fit(formula, data, family)
+        if reference != null and contains(reference, "method") and reference["method"] == "GCV.Cp" then
+            model = fit(formula, data, family, {"fit_method": "GCV"})
+        else
+            model = fit(formula, data, family)
+        end
     catch err
         record_fail(tag & ": fit() threw exception: " & err.message)
         return

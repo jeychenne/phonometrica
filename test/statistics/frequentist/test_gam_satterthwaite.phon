@@ -1,0 +1,329 @@
+# =====================================================================
+# test_gam_satterthwaite.phon — fix batch 14 of the GAM audit:
+#
+#   1. REML is the default criterion of GAMs (A4-F4); fit_method reports
+#      the criterion, accepts "REML", "GCV" and "UBRE", and refuses "ML"
+#      for a GAM (A4-F8).
+#   2. An estimated AR(1) coefficient counts in AIC and BIC (A4-F9).
+#   3. Gaussian GAMs fitted by REML with a random term give their
+#      parametric terms Satterthwaite's degrees of freedom (A4-F12):
+#      against lmerTest 3.1-3 and emmeans on the mixed models that
+#      y ~ grp + vowel + x + s(speaker, bs=re) and
+#      y ~ grp + x + s(speaker, bs=re) + s(speaker, by=x, bs=re) are
+#      (reference_gam_satterthwaite.json, gen_reference_gam_satterthwaite.R),
+#      and against Phonometrica's own mixed models: coefficients, SEs, df,
+#      t and p of every coefficient, the REML criterion, marginal means,
+#      contrasts, trends, population and conditional predictions.
+#   4. With a smooth of time and with a random smooth, where no exact
+#      reference exists: the df do not depend on the unit of the response,
+#      on the order of the rows or on the reference level; they lie between
+#      the between-speaker and the residual values; the fits are mgcv's.
+#   5. Where the df are not available (GCV, other families), a note when
+#      the grouping factor has fewer than 30 levels; none from 30 on.
+#   6. Precision of the smoothing-parameter search (A4-F5): log10(λ) of
+#      Gaussian REML fits within 1e-5 of mgcv's tightest optimum, and a
+#      GCV fit that does not depend on the unit of the response.
+#
+# Tolerances (measured on 13/12/2026): lmerTest takes its derivatives
+# numerically (numDeriv's Richardson extrapolation); Phonometrica's are
+# analytic. The df agree to 5e-7 relative, the SEs to 3e-7, the REML
+# criterion to 1e-12 relative: checked here to 1e-5 (df), 1e-5 (SE) and
+# 1e-9 (criterion).
+#
+# Data: test/data/gam_satterthwaite/ (simulated; see its README.md).
+# Run from test/statistics/frequentist/:
+#   phon_stats -I ../lib test_gam_satterthwaite.phon
+# =====================================================================
+
+import stat_assert
+
+var SAT_REF = load_reference(resolve_sibling("reference_gam_satterthwaite.json"))
+var sat_models = SAT_REF["models"]
+var sat_re6 = load(resolve_data_path("gam_satterthwaite/re6.tsv"))
+var sat_slope8 = load(resolve_data_path("gam_satterthwaite/slope8.tsv"))
+var sat_traj = load(resolve_data_path("gam_satterthwaite/traj.tsv"))
+var sat_traj_shuffled = load(resolve_data_path("gam_satterthwaite/traj_shuffled.tsv"))
+
+function sat_true(label as String, cond as Boolean)
+    if cond then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# A relative tolerance on |expected| itself.
+function sat_rel(label as String, actual as Number, expected as Number, rtol as Number)
+    check(label, actual, expected, 0.0, rtol * abs(expected))
+end
+
+function sat_refused(tag as String, formula as String, data as Object, options as Object, fragment as String)
+    try
+        var m = fit(formula, data, "gaussian", options)
+        record_fail(tag & ": fitted; it must be refused")
+    catch err
+        sat_true(tag & ": message does not contain '" & fragment & "': " & err.message, contains(err.message, fragment))
+    end
+end
+
+
+start_section("GAM criterion: REML by default, fit_method (A4-F4, A4-F8)")
+
+var crit_def = fit("y ~ grp + s(t)", sat_traj)
+var crit_reml = fit("y ~ grp + s(t)", sat_traj, "gaussian", {"fit_method": "REML"})
+var crit_gcv = fit("y ~ grp + s(t)", sat_traj, "gaussian", {"fit_method": "GCV"})
+var crit_ubre = fit("y ~ grp + s(t)", sat_traj, "gaussian", {"fit_method": "ubre"})
+sat_true("default GAM: fit_method REML (got " & crit_def.fit_method & ")", crit_def.fit_method == "REML")
+check("default GAM = REML: log-likelihood", crit_def.loglik, crit_reml.loglik, 0.0, 1e-12)
+check("default GAM = REML: smoothing score", crit_def.smoothing_score, crit_reml.smoothing_score, 0.0, 1e-12)
+sat_true("GCV asked: fit_method GCV (got " & crit_gcv.fit_method & ")", crit_gcv.fit_method == "GCV")
+sat_true("\"ubre\" is GCV: fit_method GCV (got " & crit_ubre.fit_method & ")", crit_ubre.fit_method == "GCV")
+check("\"ubre\" = \"GCV\": log-likelihood", crit_ubre.loglik, crit_gcv.loglik, 0.0, 1e-12)
+sat_true("GCV and REML differ (log10 λ " & crit_gcv.smooth_log_lambda[1] & " and " & crit_def.smooth_log_lambda[1] & ")", abs(crit_gcv.smooth_log_lambda[1] - crit_def.smooth_log_lambda[1]) > 0.01)
+sat_true("no warning on these fits", crit_def.warning == "" and crit_gcv.warning == "")
+var fs_cnt = load(resolve_data_path("gam_fs/traj.tsv"))
+var crit_pois = fit("cnt ~ c + s(t)", fs_cnt, "poisson")
+var crit_pois_gcv = fit("cnt ~ c + s(t)", fs_cnt, "poisson", {"fit_method": "GCV"})
+sat_true("Poisson GAM: REML by default (got " & crit_pois.fit_method & ")", crit_pois.fit_method == "REML")
+sat_true("Poisson GAM, GCV asked: UBRE (got " & crit_pois_gcv.fit_method & ")", crit_pois_gcv.fit_method == "UBRE")
+var crit_nb = fit("cnt ~ c + s(t)", fs_cnt, "negbin", {"fit_method": "GCV"})
+sat_true("negative binomial GAM, GCV asked: REML (got " & crit_nb.fit_method & ")", crit_nb.fit_method == "REML")
+sat_true("negative binomial GAM, GCV asked: note [" & crit_nb.warning & "]", contains(crit_nb.warning, "GCV/UBRE is not available for the negative binomial family"))
+sat_refused("ML for a GAM", "y ~ grp + s(t)", sat_traj, {"fit_method": "ML"}, "ML) selection of smoothing parameters is not available")
+var crit_lm = fit("y ~ grp + x", sat_re6, "gaussian", {"fit_method": "GCV"})
+sat_true("GCV for a linear model: ML (got " & crit_lm.fit_method & ")", crit_lm.fit_method == "ML")
+sat_true("GCV for a linear model: note [" & crit_lm.warning & "]", contains(crit_lm.warning, "this model has no smooth term"))
+var crit_mixed = fit("y ~ grp + (1 | speaker)", sat_re6, "gaussian", {"fit_method": "GCV"})
+sat_true("GCV for a Gaussian mixed model: REML, its default (got " & crit_mixed.fit_method & ")", crit_mixed.fit_method == "REML")
+sat_true("GCV for a Gaussian mixed model: note", contains(crit_mixed.warning, "fitted by its default method (REML)"))
+var crit_bayes = fit("y ~ grp + s(t)", sat_traj, "gaussian", Prior())
+sat_true("Bayesian GAM: fit_method REML (got " & crit_bayes.fit_method & ")", crit_bayes.fit_method == "REML")
+end_section()
+
+
+start_section("AR(1): an estimated rho counts in AIC and BIC (A4-F9)")
+var ar_d = load(resolve_data_path("gam_ar.csv"))
+var ar_auto = fit("y ~ vowel + s(time, by=vowel)", ar_d, "gaussian", {"rho": "auto", "series": "series"})
+var ar_given = fit("y ~ vowel + s(time, by=vowel)", ar_d, "gaussian", {"rho": ar_auto.rho, "series": "series"})
+check("same fit at the estimated rho: log-likelihood", ar_auto.loglik, ar_given.loglik, 0.0, 1e-9)
+check("AIC with rho estimated = AIC with rho given + 2", ar_auto.aic - ar_given.aic, 2.0, 0.0, 1e-9)
+check("BIC with rho estimated = BIC with rho given + log(n)", ar_auto.bic - ar_given.bic, log(ar_auto.nobs), 0.0, 1e-9)
+var ar_auto_gcv = fit("y ~ vowel + s(time, by=vowel)", ar_d, "gaussian", {"rho": "auto", "series": "series", "fit_method": "GCV"})
+var ar_given_gcv = fit("y ~ vowel + s(time, by=vowel)", ar_d, "gaussian", {"rho": ar_auto_gcv.rho, "series": "series", "fit_method": "GCV"})
+check("GCV: AIC with rho estimated = AIC with rho given + 2", ar_auto_gcv.aic - ar_given_gcv.aic, 2.0, 0.0, 1e-9)
+sat_true("GCV with rho = auto: fit_method GCV (got " & ar_auto_gcv.fit_method & ")", ar_auto_gcv.fit_method == "GCV")
+check("the profile of rho does not depend on the criterion of lambda", ar_auto_gcv.rho, ar_auto.rho, 0.0, 1e-12)
+end_section()
+
+
+start_section("Satterthwaite's degrees of freedom of GAMs against lmerTest (A4-F12)")
+
+var sat_fitted = {}
+var sat_tags = ["re6_between", "re6", "slope8"]
+for k = 1 to len(sat_tags) do
+    var tag = sat_tags[k]
+    var r = sat_models[tag]
+    var d = load(resolve_data_path(r["file"]))
+    try
+        var m = fit(r["formula"], d)
+        sat_fitted[tag] = m
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 1e-5 * r["se"][j])
+            sat_rel(tag & " se " & j, m.se[j], r["se"][j], 1e-5)
+            sat_rel(tag & " df " & j, m.coef_df[j], r["df"][j], 1e-5)
+            sat_rel(tag & " t " & j, m.stat[j], r["t"][j], 1e-5)
+            check(tag & " p " & j, m.p[j], r["p"][j], 1e-5, 1e-9)
+            # mgcv's p-values use n - EDF: for a between-speaker term they are smaller.
+            check(tag & " estimate = mgcv's " & j, b[j], r["mgcv_coef"][j], 0.0, 1e-3 * r["se"][j])
+        end
+        sat_true(tag & ": p of grp larger than mgcv's (n - EDF)", m.p[2] > r["mgcv_p"][2])
+        check(tag & " REML criterion = lmer's", m.smoothing_score, r["reml"], 1e-9, 0.0)
+        sat_true(tag & ": fit_method REML", m.fit_method == "REML")
+        sat_true(tag & ": no warning [" & m.warning & "]", m.warning == "")
+        sat_true(tag & ": well identified", m.well_identified)
+        # Phonometrica's own mixed model on the same data.
+        var mm = fit(r["lmer_formula"], d)
+        for j = 1 to len(r["coef"]) do
+            sat_rel(tag & " df = the mixed model's, coef " & j, m.coef_df[j], mm.coef_df[j], 1e-5)
+            sat_rel(tag & " se = the mixed model's, coef " & j, m.se[j], mm.se[j], 1e-5)
+        end
+        # A population prediction (re_smooths = "none"): its interval uses
+        # Satterthwaite's df of that row, as lmerTest's contest1D.
+        var pr = r["pred"]
+        var p = predict(m, load(resolve_data_path(pr["file"])), {"bare": true, "re_smooths": "none"})
+        check(tag & " population prediction", get_column(p, "Fit")[1], pr["estimate"], 0.0, 1e-5 * pr["se"])
+        sat_rel(tag & " population prediction SE", get_column(p, "SE fit")[1], pr["se"], 1e-5)
+        check(tag & " population prediction lower (Satterthwaite)", get_column(p, "CI lower")[1], pr["lower"], 0.0, 1e-5 * pr["se"])
+        check(tag & " population prediction upper (Satterthwaite)", get_column(p, "CI upper")[1], pr["upper"], 0.0, 1e-5 * pr["se"])
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+# Balanced design, 6 speakers, a condition between them: the exact test is
+# t on J - 2 = 4 degrees of freedom (the audit's regression value: within 5 %).
+if contains(sat_fitted, "re6_between") then
+    var m = sat_fitted["re6_between"]
+    check("re6_between: df of grp = 4 (5 %)", m.coef_df[2], 4.0, 0.05, 0.0)
+    check("re6_between: df of grp = 4 (to lmerTest's precision)", m.coef_df[2], 4.0, 1e-5, 0.0)
+end
+if contains(sat_fitted, "re6") then
+    var m = sat_fitted["re6"]
+    sat_true("re6: within-speaker terms keep about n - EDF (vowel: " & m.coef_df[3] & ")", m.coef_df[3] > 280 and m.coef_df[5] > 280)
+end
+
+# Conditional predictions (the speaker's random effect included): the same
+# interval as Phonometrica's own mixed model (Satterthwaite's df of the
+# prediction-error variance, audit A7-F6).
+if contains(sat_fitted, "re6") then
+    try
+        var m = sat_fitted["re6"]
+        var mm = fit(sat_models["re6"]["lmer_formula"], sat_re6)
+        var pg = predict(m, sat_re6, {"bare": true})
+        var pm = predict(mm, sat_re6, {"bare": true, "re_form": "all"})
+        for i = 1 to 300 step 37 do
+            check("re6 conditional prediction " & i, get_column(pg, "Fit")[i], get_column(pm, "Fit")[i], 1e-7, 0.0)
+            sat_rel("re6 conditional SE " & i, get_column(pg, "SE fit")[i], get_column(pm, "SE fit")[i], 1e-5)
+            check("re6 conditional lower " & i, get_column(pg, "CI lower")[i], get_column(pm, "CI lower")[i], 0.0, 1e-4)
+            check("re6 conditional upper " & i, get_column(pg, "CI upper")[i], get_column(pm, "CI upper")[i], 0.0, 1e-4)
+        end
+    catch err
+        record_fail("re6 conditional predictions: " & err.message)
+    end
+end
+
+# Marginal means and contrasts against emmeans (lmer.df = "satterthwaite").
+for k = 1 to len(sat_tags) do
+    var tag = sat_tags[k]
+    var r = sat_models[tag]
+    if not contains(sat_fitted, tag) or not contains(r, "emm") then
+        continue
+    end
+    var m = sat_fitted[tag]
+    var factors = keys(r["emm"])
+    for f = 1 to len(factors) do
+        var re = r["emm"][factors[f]]
+        try
+            var e = emmeans(m, re["factor"])
+            var c = pairwise(m, re["factor"], "none")
+            var lev = get_column(e, "Level")
+            var est = get_column(e, "Estimate")
+            var se = get_column(e, "SE")
+            var df = get_column(e, "df")
+            for j = 1 to len(re["emm"]["levels"]) do
+                var lab = tag & " emm " & re["factor"] & " " & re["emm"]["levels"][j]
+                sat_true(lab & ": level " & lev[j], lev[j] == re["emm"]["levels"][j])
+                check(lab, est[j], re["emm"]["estimate"][j], 0.0, 1e-5 * re["emm"]["se"][j])
+                sat_rel(lab & " SE", se[j], re["emm"]["se"][j], 1e-5)
+                sat_rel(lab & " df", df[j], re["emm"]["df"][j], 1e-5)
+            end
+            var cest = get_column(c, "Estimate")
+            var cse = get_column(c, "SE")
+            var cdf = get_column(c, "df")
+            var cp = get_column(c, "p")
+            for j = 1 to len(re["contrasts"]["labels"]) do
+                var lab = tag & " contrast " & re["contrasts"]["labels"][j]
+                check(lab, cest[j], re["contrasts"]["estimate"][j], 0.0, 1e-5 * re["contrasts"]["se"][j])
+                sat_rel(lab & " SE", cse[j], re["contrasts"]["se"][j], 1e-5)
+                sat_rel(lab & " df", cdf[j], re["contrasts"]["df"][j], 1e-5)
+                check(lab & " p", cp[j], re["contrasts"]["p"][j], 1e-5, 1e-9)
+            end
+        catch err
+            record_fail(tag & " emmeans " & re["factor"] & ": " & err.message)
+        end
+    end
+end
+
+# A trend within speakers keeps about n - EDF.
+if contains(sat_fitted, "re6") then
+    var t = emtrends(sat_fitted["re6"], "grp", "x")
+    var tdf = get_column(t, "df")
+    sat_true("re6 trend of x by grp: within-speaker df (" & tdf[1] & ")", tdf[1] > 280)
+end
+
+# GCV: no Satterthwaite df (n - EDF, as mgcv) and a note with 6 speakers.
+var sat_gcv = fit(sat_models["re6"]["formula"], sat_re6, "gaussian", {"fit_method": "GCV"})
+sat_true("re6 by GCV: df of grp n - EDF (" & sat_gcv.coef_df[2] & ")", sat_gcv.coef_df[2] > 280)
+sat_true("re6 by GCV: note on between-speaker terms", contains(sat_gcv.warning, "has 6 levels") and contains(sat_gcv.warning, "Fit the model by REML"))
+sat_true("re6 by GCV: well identified", sat_gcv.well_identified)
+end_section()
+
+
+start_section("Satterthwaite's df with a smooth of time and a random smooth: invariances and bounds")
+
+var traj_tags = ["traj_re", "traj_fs"]
+var traj_milli = ["y_milli ~ grp + s(t) + s(speaker, bs=re)", "y_milli ~ grp + s(t) + s(t, speaker, bs=fs, k=5)"]
+for k = 1 to len(traj_tags) do
+    var tag = traj_tags[k]
+    var r = sat_models[tag]
+    try
+        var m = fit(r["formula"], sat_traj)
+        var b = get_coef(m)
+        for j = 1 to len(r["mgcv_coef"]) do
+            check(tag & " estimate = mgcv's " & j, b[j], r["mgcv_coef"][j], 0.0, 1e-3 * r["mgcv_se"][j])
+            sat_rel(tag & " SE = mgcv's " & j, m.se[j], r["mgcv_se"][j], 1e-3)
+        end
+        check(tag & " REML criterion = mgcv's", m.smoothing_score, r["mgcv_reml"], 1e-7, 0.0)
+        # 10 speakers, grp between them: df between J - 2 = 8 and n - EDF.
+        sat_true(tag & ": df of grp between 8 and n - EDF (" & m.coef_df[2] & ", mgcv's residual df " & r["mgcv_residual_df"] & ")", m.coef_df[2] >= 7.99 and m.coef_df[2] < r["mgcv_residual_df"] - 1)
+        sat_true(tag & ": p of grp larger than mgcv's", m.p[2] > r["mgcv_p"][2])
+        # The unit of the response.
+        var mk = fit(traj_milli[k], sat_traj)
+        for j = 1 to len(r["mgcv_coef"]) do
+            sat_rel(tag & ": df in another unit, coef " & j, mk.coef_df[j], m.coef_df[j], 1e-6)
+            check(tag & ": p in another unit, coef " & j, mk.p[j], m.p[j], 1e-6, 1e-12)
+        end
+        # The order of the rows.
+        var ms = fit(r["formula"], sat_traj_shuffled)
+        for j = 1 to len(r["mgcv_coef"]) do
+            sat_rel(tag & ": df with the rows in another order, coef " & j, ms.coef_df[j], m.coef_df[j], 1e-6)
+        end
+        # The reference level of grp: the same df for the contrast.
+        var mr = fit(r["formula"], sat_traj, "gaussian", {"reference_levels": {"grp": "B"}})
+        sat_rel(tag & ": df of grp with the other reference level", mr.coef_df[2], m.coef_df[2], 1e-6)
+        check(tag & ": grp with the other reference level", get_coef(mr)[2], -b[2], 0.0, 1e-6 * m.se[2])
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+end_section()
+
+
+start_section("Notes where Satterthwaite's df are not available")
+# Poisson with a random term of 20 speakers: a note, well identified.
+var note_pois = fit("cnt ~ c + s(t) + s(spk, bs=re)", fs_cnt, "poisson")
+sat_true("Poisson, 20 speakers: note [" & note_pois.warning & "]", contains(note_pois.warning, "has 20 levels") and contains(note_pois.warning, "the standard normal"))
+sat_true("Poisson, 20 speakers: well identified", note_pois.well_identified)
+# 30 levels and more: no note.
+var c30 = load(resolve_data_path("mixed_satterthwaite/crossed30.tsv"))
+var note_30 = fit("y ~ g + s(w) + s(speaker, bs=re)", c30, "gaussian", {"fit_method": "GCV"})
+sat_true("GCV, 30 speakers: no note [" & note_30.warning & "]", note_30.warning == "")
+# A random smooth by GCV with 10 speakers: the note names the random smooth.
+var note_fs = fit("y ~ grp + s(t) + s(t, speaker, bs=fs, k=5)", sat_traj, "gaussian", {"fit_method": "GCV"})
+sat_true("GCV, random smooth: note [" & note_fs.warning & "]", contains(note_fs.warning, "s(t, speaker, bs=fs)") and contains(note_fs.warning, "has 10 levels"))
+end_section()
+
+
+start_section("Precision of the smoothing-parameter search (A4-F5)")
+var prec = SAT_REF["precision"]
+var gt = load(resolve_data_path("gam_test.csv"))
+var prec_tags = ["R1", "R2", "R3"]
+for k = 1 to len(prec_tags) do
+    var r = prec[prec_tags[k]]
+    var m = fit(r["formula"], gt)
+    var sp = m.smooth_log_lambda
+    var rsp = coerce_to_list(r["log10_sp"])
+    for j = 1 to len(rsp) do
+        check(prec_tags[k] & " log10(λ)[" & j & "] = mgcv's (1e-5)", sp[j], rsp[j], 0.0, 1e-5)
+    end
+    check(prec_tags[k] & " REML criterion = mgcv's", m.smoothing_score, r["reml"], 1e-10, 0.0)
+end
+# GCV in two units of the response: the same fit (EDF to 1e-7).
+var u1 = fit("y ~ grp + s(t) + s(speaker, bs=re)", sat_traj, "gaussian", {"fit_method": "GCV"})
+var u2 = fit("y_milli ~ grp + s(t) + s(speaker, bs=re)", sat_traj, "gaussian", {"fit_method": "GCV"})
+for j = 1 to len(u1.smooth_edf) do
+    check("GCV in two units: EDF " & j, u2.smooth_edf[j], u1.smooth_edf[j], 1e-7, 0.0)
+    check("GCV in two units: log10(λ) " & j, u2.smooth_log_lambda[j], u1.smooth_log_lambda[j], 0.0, 1e-6)
+end
+end_section()

@@ -1,0 +1,4 @@
+# Module fixture imported by uses_local.phon from the same folder.
+function plug_a_util_twice(x)
+	return 2 * x
+end

@@ -236,7 +236,9 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 		// A3a-F4, A2-F13): t for Gaussian linear models, Gaussian GAMs and
 		// Gaussian mixed models (these with Satterthwaite's df in a df column,
 		// as lmerTest), z for every other family, the Student t included.
-		const bool df_col = m.has_random_effects() && m.is_gaussian();
+		// GAMs fitted by REML with a random term have Satterthwaite's df too
+		// (audit A4-F12), and every GAM names its reference on the heading.
+		const bool df_col = (m.has_random_effects() && m.is_gaussian()) || m.has_gam_satterthwaite();
 		const bool use_t = m.coef_tests_use_t();
 		const char *stat_label = use_t ? "t value" : "z value";
 		const char *p_label = use_t ? "Pr(>|t|)" : "Pr(>|z|)";
@@ -247,7 +249,7 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 			snprintf(b, sizeof(b), "%.2f", df);
 			return b;
 		};
-		emit(iso, "Fixed effects:\n");
+		emit(iso, "Fixed effects%s:\n", m.gam_test_reference().c_str());
 
 		int name_w = summary_column_width(m.coef_names, 24);
 		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";

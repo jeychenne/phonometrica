@@ -1321,6 +1321,13 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		else if (!reml)
 			out += std::string("# method = \"GCV.Cp\" is GCV for a Gaussian model and UBRE (Mallows' Cp) for a\n") +
 			       "# family with a known scale, as in Phonometrica.\n";
+		// Satterthwaite's df (audit A4-F12): mgcv has none; the comparison
+		// covers estimates and standard errors, not p-values or df.
+		if (m.has_gam_satterthwaite())
+			out += std::string("# Phonometrica tests the parametric terms of this model (Gaussian, REML, with a random\n") +
+			       "# term) on Satterthwaite's degrees of freedom, as lmerTest does for mixed models;\n"
+			       "# summary.gam() uses t on n - EDF, so its p-values of these terms are smaller. Only the\n"
+			       "# estimates and standard errors are compared below.\n";
 		// AR(1) residuals: mgcv::bam(rho, AR.start), on rows in Phonometrica's order.
 		std::string ar_args, ll_fix;
 		if (m.has_ar())
@@ -1330,7 +1337,8 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 			out += "# fit as gam() on the AR-transformed data). Within each series, the residuals\n";
 			out += "# follow an AR(1) process with coefficient rho.\n";
 			if (m.ar.estimate)
-				out += "# rho was estimated by Phonometrica (profile REML); mgcv takes it as given.\n";
+				out += "# rho was estimated by Phonometrica (profile REML); mgcv takes it as given, so the\n"
+				       "# comparison adds one parameter to mgcv's AIC and BIC, as Phonometrica counts it.\n";
 			if (!m.ar.time.empty())
 			{
 				out += "# Phonometrica sorted the rows by series (in order of first appearance) and time.\n";
@@ -1406,7 +1414,11 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		if (!reml)
 		{
 			std::string ic_fix = ll_fix.empty() ? "" : " + 2 * log(1/sqrt(1 - " + fmt_num(m.ar.rho) + "^2))";
-			fit_e += ", aic = AIC(" + mod + ")" + ic_fix + ", bic = BIC(" + mod + ")" + ic_fix;
+			// An estimated rho is one more parameter in Phonometrica's AIC and BIC
+			// (audit A4-F9); bam() is given rho and does not count it.
+			const std::string aic_rho = (m.has_ar() && m.ar.estimate) ? " + 2" : "";
+			const std::string bic_rho = (m.has_ar() && m.ar.estimate) ? " + log(length(" + mod + "$y))" : "";
+			fit_e += ", aic = AIC(" + mod + ")" + ic_fix + aic_rho + ", bic = BIC(" + mod + ")" + ic_fix + bic_rho;
 		}
 		fit_e += ")";
 		smooth_e = ".smooths(" + mod + ")";

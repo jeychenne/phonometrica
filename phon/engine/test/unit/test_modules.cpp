@@ -11,6 +11,8 @@
 #include <phon/engine/runtime/runtime.hpp>
 #include <phon/engine/types/string.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace phonometrica;
@@ -341,6 +343,316 @@ TEST_CASE("modules: `import` nested inside a function is a compile error")
 	try { rt.do_string("function f()\n  import config\nend"); }
 	catch (const SyntaxError &) { threw = true; }
 	CHECK(threw);
+}
+
+// --- plugin surface: load_module / run_file / read_literal_file -----------------
+
+const std::string PLUGDIR = MODDIR + "/plugins";
+
+String plug(const std::string &rel)
+{
+	return String((PLUGDIR + "/" + rel).c_str());
+}
+
+bool compile_error(Runtime &rt, const char *code)
+{
+	try { rt.do_string(code); }
+	catch (const SyntaxError &) { return true; }
+	return false;
+}
+
+TEST_CASE("plugins: two modules declaring the same names keep separate state")
+{
+	Runtime rt;
+	ModuleRef a = rt.load_module(plug("plug_a/initialize.phon"));
+	ModuleRef b = rt.load_module(plug("plug_b/initialize.phon"));
+	CHECK(a);
+	CHECK(b);
+	CHECK(!(a == b));
+	// Each public function calls its own module's `local` helper.
+	CHECK(rt.do_string("plug_a_hello()").to<String>() == String("helper of a"));
+	CHECK(rt.do_string("plug_b_hello()").to<String>() == String("helper of b"));
+	// The modules' variables are not in the console's namespace.
+	CHECK(compile_error(rt, "re"));
+	CHECK(compile_error(rt, "counter"));
+}
+
+TEST_CASE("plugins: run_file sees the context module and writes through")
+{
+	Runtime rt;
+	ModuleRef a = rt.load_module(plug("plug_a/initialize.phon"));
+	CHECK(rt.run_file(plug("plug_a/Scripts/bump.phon"), {a}).value().as_int() == 1);
+	// State persists in the module across runs; the script's own `var seen` is
+	// declared afresh each run (no redeclaration error).
+	CHECK(rt.run_file(plug("plug_a/Scripts/bump.phon"), {a}).value().as_int() == 2);
+}
+
+TEST_CASE("plugins: a script's declaration shadows the context module's name")
+{
+	Runtime rt;
+	ModuleRef a = rt.load_module(plug("plug_a/initialize.phon"));
+	CHECK(rt.run_file(plug("plug_a/Scripts/shadow.phon"), {a}).to<String>() == String("own"));
+	// The module's own `re` is untouched: the next script still reads "a".
+	CHECK(rt.run_file(plug("plug_a/Scripts/bump.phon"), {a}).value().as_int() == 1);
+}
+
+TEST_CASE("plugins: a script's top-level variables do not reach the console")
+{
+	Runtime rt;
+	CHECK(rt.run_file(plug("plug_a/Scripts/leak.phon")).value().as_int() == 3);
+	CHECK(compile_error(rt, "tasks"));
+	// The console can still declare the same name.
+	rt.do_string("var tasks = \"mine\"");
+	CHECK(rt.run_file(plug("plug_a/Scripts/leak.phon")).value().as_int() == 3);
+	CHECK(rt.do_string("tasks").to<String>() == String("mine"));
+}
+
+TEST_CASE("plugins: run_file never gets the REPL leniencies")
+{
+	Runtime rt;
+	rt.set_interactive(true); // as if called while the console is compiling
+	bool threw = false;
+	try { rt.run_file(plug("plug_a/Scripts/bare.phon")); }
+	catch (const SyntaxError &) { threw = true; }
+	CHECK(threw);
+}
+
+TEST_CASE("plugins: run_file without a context does not see a plugin's variables")
+{
+	Runtime rt;
+	rt.load_module(plug("plug_a/initialize.phon"));
+	bool threw = false;
+	try { rt.run_file(plug("plug_a/Scripts/bump.phon")); }
+	catch (const SyntaxError &) { threw = true; } // `re` and `counter` are unknown here
+	CHECK(threw);
+}
+
+TEST_CASE("plugins: run_file imports modules from the script's own folder")
+{
+	Runtime rt; // no import path added
+	CHECK(rt.run_file(plug("plug_a/Scripts/uses_local.phon")).value().as_int() == 42);
+}
+
+TEST_CASE("plugins: load_module makes a new instance on every call")
+{
+	Runtime rt;
+	ModuleRef a1 = rt.load_module(plug("plug_a/initialize.phon"));
+	rt.run_file(plug("plug_a/Scripts/bump.phon"), {a1});
+	rt.run_file(plug("plug_a/Scripts/bump.phon"), {a1});
+	ModuleRef a2 = rt.load_module(plug("plug_a/initialize.phon"));
+	CHECK(!(a1 == a2));
+	CHECK(rt.run_file(plug("plug_a/Scripts/bump.phon"), {a2}).value().as_int() == 1);
+	CHECK(rt.run_file(plug("plug_a/Scripts/bump.phon"), {a1}).value().as_int() == 3);
+}
+
+TEST_CASE("plugins: a runtime error in run_file names the file and line")
+{
+	Runtime rt;
+	bool threw = false;
+	try { rt.run_file(plug("plug_a/Scripts/fails.phon")); }
+	catch (const RuntimeError &e)
+	{
+		threw = true;
+		REQUIRE(!e.frames.empty());
+		CHECK(e.frames.front().file.find("fails.phon") != std::string::npos);
+		CHECK(e.frames.front().line == 3);
+	}
+	CHECK(threw);
+}
+
+TEST_CASE("plugins: a script that declares a public function can run twice")
+{
+	Runtime rt;
+	CHECK(rt.run_file(plug("plug_a/Scripts/defines.phon")).value().as_int() == 2);
+	CHECK(rt.run_file(plug("plug_a/Scripts/defines.phon")).value().as_int() == 2);
+}
+
+TEST_CASE("plugins: load_module of a missing file throws")
+{
+	Runtime rt;
+	bool threw = false;
+	try { rt.load_module(plug("no_such_plugin/initialize.phon")); }
+	catch (const std::exception &) { threw = true; }
+	CHECK(threw);
+}
+
+// Write `text` to a scratch file and read it back with read_literal_file.
+Variant read_literal(Runtime &rt, const std::string &text)
+{
+	auto path = std::filesystem::temp_directory_path() / "phon_test_literal.phon";
+	{
+		std::ofstream out(path, std::ios::binary);
+		out << text;
+	}
+	return rt.read_literal_file(String(path.string().c_str()));
+}
+
+int literal_error_line(Runtime &rt, const std::string &text)
+{
+	try { read_literal(rt, text); }
+	catch (const SyntaxError &e) { return static_cast<int>(e.line); }
+	return 0;
+}
+
+TEST_CASE("plugins: read_literal_file builds a manifest without running it")
+{
+	Runtime rt;
+	Variant v = read_literal(rt,
+	    "# a manifest\n"
+	    "{\n"
+	    "    \"name\": \"PFC\",\n"
+	    "    \"version\": \"0.5.0\",\n"
+	    "    \"count\": -3, \"ratio\": 0.5, \"on\": true, \"none\": null,\n"
+	    "    \"description\": [\"Line 1\\n\", \"See http://www.projet-pfc.net\"],\n"
+	    "    \"actions\": [ { \"name\": \"Add metadata\", \"target\": \"add_metadata.phon\" } ]\n"
+	    "}\n");
+	REQUIRE(v.is<Table>());
+	rt.add_global("manifest", v);
+	CHECK(rt.do_string("manifest[\"name\"]").to<String>() == String("PFC"));
+	CHECK(rt.do_string("manifest[\"count\"]").value().as_int() == -3);
+	CHECK(rt.do_string("manifest[\"ratio\"]").value().as_double() == 0.5);
+	CHECK(rt.do_string("manifest[\"on\"]").value().as_bool());
+	CHECK(rt.do_string("manifest[\"description\"][1]").to<String>() == String("Line 1\n"));
+	CHECK(rt.do_string("manifest[\"actions\"][1][\"target\"]").to<String>() == String("add_metadata.phon"));
+}
+
+TEST_CASE("plugins: read_literal_file refuses code and names the line")
+{
+	Runtime rt;
+	CHECK(literal_error_line(rt, "{\n  \"name\": get_name()\n}") == 2);   // call
+	CHECK(literal_error_line(rt, "{\n\n  \"name\": x\n}") == 3);          // variable
+	CHECK(literal_error_line(rt, "{ \"name\": \"a\" & \"b\" }") == 1);   // operator
+	CHECK(literal_error_line(rt, "{ \"name\": \"{1 + 2}\" }") == 1);     // interpolation
+	CHECK(literal_error_line(rt, "var t = {}\nt") == 1);                 // statement
+	CHECK(literal_error_line(rt, "{}\n{}") == 2);                        // two values
+	CHECK(literal_error_line(rt, "# nothing\n") == 1);                    // empty
+	// Nothing ran: a call inside the manifest never executed.
+	CHECK(literal_error_line(rt, "{ \"x\": print(\"ran\") }") == 1);
+}
+
+TEST_CASE("modules: a module that fails to compile can be imported again once fixed")
+{
+	auto dir = std::filesystem::temp_directory_path() / "phon_test_refix";
+	std::filesystem::create_directories(dir);
+	auto mod = dir / "refix_mod.phon";
+	{
+		std::ofstream out(mod, std::ios::binary);
+		out << "function refix_f()\n  return (\nend\n"; // syntax error
+	}
+	Runtime rt;
+	rt.add_import_path(String(dir.string().c_str()));
+	CHECK(compile_error(rt, "import refix_mod"));
+	// The second attempt reports the syntax error again, not an import cycle.
+	bool cycle = false;
+	try { rt.do_string("import refix_mod"); }
+	catch (const SyntaxError &e) { cycle = std::string(e.what()).find("cycle") != std::string::npos; }
+	CHECK(!cycle);
+	std::filesystem::remove_all(dir);
+}
+
+// --- unload_directory (Reload all plugins) -------------------------------------
+
+struct TempPlugin
+{
+	std::filesystem::path dir;
+	explicit TempPlugin(const char *name)
+	{
+		dir = std::filesystem::temp_directory_path() / name;
+		std::filesystem::remove_all(dir);
+		std::filesystem::create_directories(dir / "Scripts");
+	}
+	~TempPlugin() { std::filesystem::remove_all(dir); }
+	String write(const std::string &rel, const std::string &text) const
+	{
+		std::ofstream out(dir / rel, std::ios::binary);
+		out << text;
+		return String((dir / rel).string().c_str());
+	}
+	String path() const { return String(dir.string().c_str()); }
+};
+
+bool throws(Runtime &rt, const char *code)
+{
+	try { rt.do_string(code); }
+	catch (const std::exception &) { return true; }
+	return false;
+}
+
+TEST_CASE("unload: an edited imported module is read again after unload_directory")
+{
+	TempPlugin tp("phon_test_unload_import");
+	tp.write("Scripts/unload_util.phon", "function unload_util_value()\n  return 1\nend\n");
+	String act = tp.write("Scripts/act.phon", "import unload_util\nunload_util_value()\n");
+	Runtime rt;
+	CHECK(rt.run_file(act).value().as_int() == 1);
+	tp.write("Scripts/unload_util.phon", "function unload_util_value()\n  return 2\nend\n");
+	CHECK(rt.run_file(act).value().as_int() == 1); // cached for the session
+	rt.unload_directory(tp.path());
+	CHECK(rt.run_file(act).value().as_int() == 2);
+}
+
+TEST_CASE("unload: functions defined in the folder are retracted")
+{
+	TempPlugin tp("phon_test_unload_retract");
+	String init = tp.write("initialize.phon", "function unload_only_here()\n  return 7\nend\n");
+	Runtime rt;
+	rt.load_module(init);
+	CHECK(rt.do_string("unload_only_here()").value().as_int() == 7);
+	rt.unload_directory(tp.path());
+	CHECK(throws(rt, "unload_only_here()"));
+	// Loading the folder again defines it again.
+	rt.load_module(init);
+	CHECK(rt.do_string("unload_only_here()").value().as_int() == 7);
+}
+
+TEST_CASE("unload: a function the folder redefined gets its previous code back")
+{
+	TempPlugin tp("phon_test_unload_restore");
+	String init = tp.write("initialize.phon", "function unload_shared(x)\n  return \"plugin\"\nend\n");
+	Runtime rt;
+	rt.do_string("function unload_shared(x)\n  return \"console\"\nend");
+	rt.load_module(init);
+	CHECK(rt.do_string("unload_shared(1)").to<String>() == String("plugin"));
+	rt.unload_directory(tp.path());
+	CHECK(rt.do_string("unload_shared(1)").to<String>() == String("console"));
+}
+
+TEST_CASE("unload: a later redefinition from elsewhere is kept")
+{
+	TempPlugin tp("phon_test_unload_keep");
+	String init = tp.write("initialize.phon", "function unload_kept(x)\n  return \"plugin\"\nend\n");
+	Runtime rt;
+	rt.load_module(init);
+	rt.do_string("function unload_kept(x)\n  return \"console\"\nend");
+	rt.unload_directory(tp.path());
+	CHECK(rt.do_string("unload_kept(1)").to<String>() == String("console"));
+}
+
+TEST_CASE("unload: redefinitions inside the folder unwind to the code before them")
+{
+	TempPlugin tp("phon_test_unload_layers");
+	String act = tp.write("Scripts/defs.phon", "function unload_layered(x)\n  return \"plugin\"\nend\n");
+	Runtime rt;
+	rt.do_string("function unload_layered(x)\n  return \"console\"\nend");
+	rt.run_file(act); // replaces the console's definition
+	rt.run_file(act); // replaces the first run's definition
+	CHECK(rt.do_string("unload_layered(1)").to<String>() == String("plugin"));
+	rt.unload_directory(tp.path());
+	CHECK(rt.do_string("unload_layered(1)").to<String>() == String("console"));
+}
+
+TEST_CASE("unload: other folders are not affected")
+{
+	TempPlugin a("phon_test_unload_a");
+	TempPlugin b("phon_test_unload_ab"); // a prefix of the name is not the folder
+	String ia = a.write("initialize.phon", "function unload_from_a()\n  return 1\nend\n");
+	String ib = b.write("initialize.phon", "function unload_from_ab()\n  return 2\nend\n");
+	Runtime rt;
+	rt.load_module(ia);
+	rt.load_module(ib);
+	rt.unload_directory(a.path());
+	CHECK(throws(rt, "unload_from_a()"));
+	CHECK(rt.do_string("unload_from_ab()").value().as_int() == 2);
 }
 
 } // namespace

@@ -43,7 +43,10 @@ var pred_newdata = load(NEWDATA)
 function check_gam_predict(tag as String, data as Object, newdata as Object, reference as Object, rtol as Number)
     var model = null
     try
-        model = fit(reference["formula"], data, reference["family"])
+        # The references are predictions at the λ Phonometrica selected by
+        # GCV/UBRE, the default criterion when they were made (REML is the
+        # default since fix batch 14, audit A4-F4).
+        model = fit(reference["formula"], data, reference["family"], {"fit_method": "GCV"})
     catch err
         record_fail(tag & ": fit() threw exception: " & err.message)
         return

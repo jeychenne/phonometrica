@@ -24,6 +24,8 @@
  *  - Audit A7-F6, F7, F9, F11: conditional predictions (random slopes without a fixed counterpart, crossed groups),   *
  *    post hoc results of a GAM and of Bayesian fits (their posterior mixture) are the same after a save and reload;  *
  *    a Bayesian model without its saved posterior falls back to the normal approximation, with a note.             *
+ *  - Audit A4-F4, F8, F12: a Gaussian GAM fitted by REML with a random term keeps Satterthwaite's degrees of freedom *
+ *    after a save and reload; a GCV fit keeps GCV, and so does a GAM saved without a method (refit included).       *
  *  - Audit A7-F1, F3: marginal means, contrasts and trends of a model reloaded from its analysis file equal those    *
  *    before the save, for level labels with ':', '[', ']', '*', ',', spaces, a leading digit and IPA characters; the  *
  *    offset survives the save (predict(model) at the rows of the fit is still the fitted values).                    *
@@ -37,6 +39,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QFile>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
@@ -503,6 +506,110 @@ int main(int argc, char **argv)
 		catch (std::exception &e)
 		{
 			check(false, std::string("smooth and Bayesian: reload fails: ") + e.what());
+		}
+	}
+
+	// ── A4-F4, F8, F12: GAMs with Satterthwaite's df and the smoothing criterion after a save and a reload ───────────
+	// A Gaussian GAM fitted by REML (the default) with a random term keeps the information of Satterthwaite's df: the df
+	// of its coefficients, marginal means, contrasts and predictions after reload are those before. A GCV fit keeps GCV
+	// (n - EDF), and so does a GAM saved by an earlier version without a method (GCV was then the default), also when it
+	// is refitted.
+	{
+		QTemporaryDir tmp;
+		check(tmp.isValid(), "GAM: a temporary folder");
+		auto gdata = open("gam_satterthwaite/re6.tsv");
+		auto gan = Handle<Analysis>::make(nullptr, gdata);
+		gan->fit("y ~ grp + vowel + x + s(speaker, bs=re)");
+		stats::FitOptions gcv;
+		gcv.method = stats::Method::GCV;
+		gan->fit("y ~ grp + vowel + x + s(speaker, bs=re)", "gaussian", nullptr, nullptr, 200, &gcv);
+		auto &g0 = gan->model(0);
+		auto &g1 = gan->model(1);
+		check(g0.has_gam_satterthwaite() && std::string(g0.fit_method_name()) == "REML",
+		      "GAM: the default fit is REML, with Satterthwaite's information");
+		check(std::abs(g0.coef_df[1] - 4.0) < 0.05, "GAM: df of the between-speaker term close to 4 (6 speakers)");
+		check(!g1.has_gam_satterthwaite() && std::string(g1.fit_method_name()) == "GCV" && g1.coef_df[1] > 280,
+		      "GAM: the GCV fit has n - EDF");
+		auto pd = open("gam_satterthwaite/pred_re6.tsv");
+		stats::PredictOptions popt;
+		popt.re_smooths = "none";
+		struct GBefore
+		{
+			stats::EMMResult emm;
+			stats::ContrastResult con;
+			stats::PredictResult pred;
+			Array<double> coef_df, p;
+		};
+		std::vector<GBefore> gbefore;
+		for (int i = 0; i < 2; i++)
+		{
+			auto &m = gan->model(i);
+			GBefore b;
+			b.emm = stats::emmeans(m, "grp");
+			b.con = stats::pairwise_contrasts(b.emm, m, "none");
+			b.pred = stats::predict_at(m, *pd, popt);
+			b.coef_df = m.coef_df;
+			b.p = m.p;
+			gbefore.push_back(std::move(b));
+		}
+		String gpath(QDir(tmp.path()).filePath(QStringLiteral("gam.phon-analysis")).toUtf8().constData());
+		gan->write_recovery_copy(gpath);
+		auto greload = Handle<Analysis>::make(nullptr, gpath);
+		try
+		{
+			greload->open();
+			check(greload->model_count() == 2, "GAM: the analysis is reloaded with its two models");
+			for (int i = 0; i < 2 && i < greload->model_count(); i++)
+			{
+				auto &m = greload->model(i);
+				const std::string what = i == 0 ? "GAM (REML, Satterthwaite)" : "GAM (GCV)";
+				check(std::string(m.fit_method_name()) == (i == 0 ? "REML" : "GCV"), what + ": the method survives the reload");
+				check(m.has_gam_satterthwaite() == (i == 0), what + ": Satterthwaite's information survives the reload");
+				check(same(m.coef_df, gbefore[(size_t) i].coef_df) && same(m.p, gbefore[(size_t) i].p),
+				      what + ": df and p-values of the coefficients after reload = before");
+				auto emm = stats::emmeans(m, "grp");
+				check(same(emm, gbefore[(size_t) i].emm), what + ": marginal means (and their df) after reload = before");
+				check(same(stats::pairwise_contrasts(emm, m, "none"), gbefore[(size_t) i].con),
+				      what + ": contrasts (and their df) after reload = before");
+				auto pr = stats::predict_at(m, *pd, popt);
+				check(pr.ok && same(pr.ci_lower, gbefore[(size_t) i].pred.ci_lower) && same(pr.ci_upper, gbefore[(size_t) i].pred.ci_upper),
+				      what + ": the interval of a population prediction after reload = before");
+			}
+		}
+		catch (std::exception &e)
+		{
+			check(false, std::string("GAM: reload fails: ") + e.what());
+		}
+
+		// A GAM saved by an earlier version: no FitMethod node (it was fitted by GCV, the default then).
+		QFile f(QString::fromUtf8(gpath.data()));
+		QByteArray text;
+		if (f.open(QIODevice::ReadOnly)) { text = f.readAll(); f.close(); }
+		const QByteArray node("<FitMethod>GCV</FitMethod>");
+		const bool had = text.contains(node);
+		check(had, "GAM: the GCV fit is saved with its method");
+		text.replace(node, QByteArray());
+		String opath(QDir(tmp.path()).filePath(QStringLiteral("gam_old.phon-analysis")).toUtf8().constData());
+		QFile o(QString::fromUtf8(opath.data()));
+		if (o.open(QIODevice::WriteOnly)) { o.write(text); o.close(); }
+		auto oreload = Handle<Analysis>::make(nullptr, opath);
+		try
+		{
+			oreload->open();
+			check(oreload->model_count() == 2 && std::string(oreload->model(1).fit_method_name()) == "GCV" &&
+			      std::string(oreload->model(1).estimation_label()).find("by GCV") != std::string::npos,
+			      "GAM saved without a method (an earlier version): reads as GCV");
+			oreload->refit(1);
+			check(std::string(oreload->model(1).fit_method_name()) == "GCV" &&
+			      std::abs(oreload->model(1).loglik - g1.loglik) < 1e-9 * std::abs(g1.loglik),
+			      "GAM saved without a method: a refit keeps GCV");
+			oreload->refit(0);
+			check(std::string(oreload->model(0).fit_method_name()) == "REML" && oreload->model(0).has_gam_satterthwaite(),
+			      "GAM fitted by REML: a refit keeps REML");
+		}
+		catch (std::exception &e)
+		{
+			check(false, std::string("GAM saved without a method: reload fails: ") + e.what());
 		}
 	}
 

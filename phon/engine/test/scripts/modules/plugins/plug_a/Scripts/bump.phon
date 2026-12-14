@@ -1,0 +1,4 @@
+# Action script fixture: sees the plugin module's `counter` bare and writes through.
+var seen = re
+counter += 1
+counter

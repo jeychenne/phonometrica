@@ -89,8 +89,13 @@ for t = 1 to len(fs_tags) do
     var tag = fs_tags[t]
     var rm = fs_models[tag]
     var opts = {}
+    # The method is stated for every case: REML is the default criterion since
+    # fix batch 14 (audit A4-F4), and the GCV/UBRE cases were made with
+    # method = "GCV.Cp".
     if rm["method"] == "REML" then
         opts["fit_method"] = "REML"
+    else
+        opts["fit_method"] = "GCV"
     end
     if rm["options"] != null then
         opts["rho"] = rm["options"]["rho"]

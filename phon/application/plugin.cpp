@@ -21,71 +21,137 @@
 
 #include <phon/application/plugin.hpp>
 #include <phon/error.hpp>
+#include <phon/runtime.hpp>
 #include <phon/table.hpp>
 #include <phon/list.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/print.hpp>
+#include <phon/utils/helpers.hpp>
+#include <phon/utils/version.hpp>
+#include <algorithm>
 
 namespace phonometrica {
 
-Plugin::Plugin(Runtime &rt, String path, Callback menu_handle) :
-	runtime(rt), m_path(std::move(path))
+namespace {
+
+Variant key(const char *k)
 {
-	parse_description(menu_handle);
-
-	// If there's an initialization script, run it.
-	auto script = filesystem::join(m_path, "initialize.phon");
-	if (filesystem::exists(script))
-	{
-		runtime.do_file(script);
-	}
-
-	parse_protocols(menu_handle);
+	return Variant::make(String(k));
 }
 
-Plugin::~Plugin()
+// An optional string field of the manifest: empty if absent, an error if it is not a string.
+String string_field(const Table &table, const char *name, const String &plugin)
 {
-	// Give the user a chance to do some cleanup.
-	auto script = filesystem::join(m_path, "finalize.phon");
-	if (filesystem::exists(script))
-	{
-		runtime.do_file(script);
+	auto v = table.get(key(name));
+	if (v.is_null()) {
+		return String();
 	}
+	if (!v.is<String>()) {
+		throw error("Error in plugin %: the \"%\" key in description.phon must be a string", plugin, name);
+	}
+	return v.to<String>();
 }
 
-void Plugin::parse_description(Callback &callback)
+bool is_version(const String &s)
 {
-	auto desc_path = filesystem::join(m_path, "description.phon");
-	auto old_desc_path = filesystem::join(m_path, "description.json");
+	return utils::parse_version(std::string_view(s.data(), (size_t) s.size())).has_value();
+}
 
-	if (!filesystem::exists(desc_path) && filesystem::exists(old_desc_path)) {
-		auto msg = utils::format("Plugin \"%\" is not compatible with this version of Phonometrica."
-						   "\"description.json\" should be renamed to \"description.phon\"", label());
-		throw error(msg);
+char ascii_lower(char c)
+{
+	return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
+}
+
+} // namespace
+
+bool Plugin::is_valid_id(const String &id)
+{
+	if (id.empty()) return false;
+	auto data = id.data();
+	auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+	if (!letter(data[0])) return false;
+	for (intptr_t i = 1; i < id.size(); i++)
+	{
+		char c = data[i];
+		if (!letter(c) && !(c >= '0' && c <= '9') && c != '-' && c != '_') return false;
+	}
+	return true;
+}
+
+bool Plugin::same_id(const String &a, const String &b)
+{
+	if (a.size() != b.size()) return false;
+	for (intptr_t i = 0; i < a.size(); i++)
+	{
+		if (ascii_lower(a.data()[i]) != ascii_lower(b.data()[i])) return false;
+	}
+	return true;
+}
+
+Plugin::Manifest Plugin::read_manifest(Runtime &rt, const String &path)
+{
+	auto folder = filesystem::base_name(path);
+	auto desc_path = filesystem::join(path, "description.phon");
+
+	if (!filesystem::exists(desc_path))
+	{
+		if (filesystem::exists(filesystem::join(path, "description.json"))) {
+			throw error("Plugin \"%\" is not compatible with this version of Phonometrica: \"description.json\" "
+			            "should be renamed to \"description.phon\"", folder);
+		}
+		throw error("File \"description.phon\" does not exist in plugin %", folder);
 	}
 
-
-	if (!filesystem::exists(desc_path)) {
-		throw error("File \"description.phon\" does not exist in plugin %", label());
+	// The manifest is data: read_literal_file builds the table from the syntax tree and refuses anything that
+	// would have to run, so no plugin code runs before the plugin is accepted.
+	Variant result;
+	try
+	{
+		result = rt.read_literal_file(desc_path);
 	}
-	
-	auto result = runtime.do_file(desc_path);
+	catch (const SyntaxError &e)
+	{
+		throw error("Error in %, line %: %", desc_path, (intptr_t) e.line, e.what());
+	}
 	if (!result.is<Table>()) {
-		throw error("File \"description.phon\" must contain a table");
+		throw error("File \"%\" must contain a table", desc_path);
 	}
 	auto table = result.to<Table>();
-	auto key = [](const char *k) { return Variant::make(String(k)); };
 
-	auto name_v = table.get(key("name"));
-	if (name_v.is_null()) {
-		throw error("Plugin % has no \"name\" key in description.phon", label());
+	Manifest m;
+	m.name = string_field(table, "name", folder);
+	if (m.name.empty()) {
+		throw error("Plugin % has no \"name\" key in description.phon", folder);
 	}
-	m_label = name_v.to<String>();
 
-	auto version_v = table.get(key("version"));
-	if (!version_v.is_null()) {
-		m_version = version_v.to<String>();
+	m.id = string_field(table, "id", m.name);
+	if (m.id.empty())
+	{
+		m.id = folder;
+		if (!is_valid_id(m.id)) {
+			throw error("Error in plugin %: its folder name \"%\" cannot be used as its id. Add an \"id\" key "
+			            "to description.phon (letters, digits, '-' and '_', starting with a letter)", m.name, folder);
+		}
 	}
+	else if (!is_valid_id(m.id))
+	{
+		throw error("Error in plugin %: invalid id \"%\" in description.phon (use letters, digits, '-' and '_', "
+		            "starting with a letter)", m.name, m.id);
+	}
+
+	m.version = string_field(table, "version", m.name);
+	if (!m.version.empty() && !is_version(m.version)) {
+		throw error("Error in plugin %: invalid version \"%\" in description.phon (expected numbers separated by "
+		            "dots, such as \"1.2.0\")", m.name, m.version);
+	}
+
+	m.min_version = string_field(table, "requires", m.name);
+	if (!m.min_version.empty() && !is_version(m.min_version)) {
+		throw error("Error in plugin %: invalid \"requires\" value \"%\" in description.phon (expected a "
+		            "Phonometrica version, such as \"1.0\")", m.name, m.min_version);
+	}
+
+	m.repository = string_field(table, "repository", m.name);
 
 	auto desc_v = table.get(key("description"));
 	if (!desc_v.is_null())
@@ -95,52 +161,139 @@ void Plugin::parse_description(Callback &callback)
 			auto list = desc_v.to<List>();
 			for (intptr_t i = 1; i <= list.size(); i++)
 			{
-				m_description.append(list.get(i).to<String>());
+				auto item = list.get(i);
+				if (!item.is<String>()) {
+					throw error("Error in plugin %: the \"description\" list must contain strings", m.name);
+				}
+				m.description.append(item.to<String>());
 			}
+		}
+		else if (desc_v.is<String>())
+		{
+			m.description = desc_v.to<String>();
 		}
 		else
 		{
-			m_description = desc_v.to<String>();
+			throw error("Error in plugin %: \"description\" must be a string or a list of strings", m.name);
 		}
 	}
 
 	auto actions_v = table.get(key("actions"));
 	if (!actions_v.is_null())
 	{
-		// Fields "name" and "target" are compulsory, and represent the action's name and the target script, respectively.
-		// Additionally, the user may specify a "shortcut".
 		if (!actions_v.is<List>()) {
-			throw error("Error in plugin %: actions must be a list", label());
+			throw error("Error in plugin %: actions must be a list", m.name);
 		}
 		auto actions = actions_v.to<List>();
 		for (intptr_t i = 1; i <= actions.size(); i++)
 		{
 			auto action_var = actions.get(i);
 			if (!action_var.is<Table>()) {
-				throw error("Error in plugin %: actions in description.phon must be tables", label());
+				throw error("Error in plugin %: actions in description.phon must be tables", m.name);
 			}
 			auto action = action_var.to<Table>();
-
-			auto action_name = action.get(key("name"));
-			if (action_name.is_null()) {
-				throw error("Error in plugin %: action in description.phon has no \"name\" key", label());
+			Action a;
+			a.name = string_field(action, "name", m.name);
+			if (a.name.empty()) {
+				throw error("Error in plugin %: action in description.phon has no \"name\" key", m.name);
 			}
-			String name = action_name.to<String>();
-
-			auto action_target = action.get(key("target"));
-			if (action_target.is_null()) {
-				throw error("Error in plugin %: action in description.phon has no \"target\" key", label());
+			a.target = string_field(action, "target", m.name);
+			if (a.target.empty()) {
+				throw error("Error in plugin %: action \"%\" in description.phon has no \"target\" key", m.name, a.name);
 			}
-			String target = action_target.to<String>();
-			auto file = target.ends_with(".html") ? get_documentation_page(target) : get_script(target);
-			if (!filesystem::is_file(file)) {
-				throw error("Error in plugin %: cannot find file \"%\"", label(), file);
-			}
-
-			callback(name, file);
-			has_scripts = true;
+			a.shortcut = string_field(action, "shortcut", m.name);
+			m.actions.push_back(std::move(a));
 		}
 	}
+
+	return m;
+}
+
+String Plugin::check_requirement(const Manifest &manifest)
+{
+	if (manifest.min_version.empty()) {
+		return String();
+	}
+	auto needed = utils::parse_version(std::string_view(manifest.min_version.data(), (size_t) manifest.min_version.size()));
+	// read_manifest refuses a malformed value, so this only guards against a manifest built elsewhere.
+	if (!needed) {
+		return utils::format("Plugin % has an invalid \"requires\" value: \"%\"", manifest.name, manifest.min_version);
+	}
+	// A development build counts as the version it leads up to: the development builds of 1.0 meet "requires": "1.0"
+	// (VersionNumber sorts them before the release), so that plugins can be tested before the release. Only a
+	// requirement that names a development build itself (a 4th component) is compared with the full version.
+	auto running = utils::current_version();
+	if (needed->devel == 0) {
+		running.devel = 0;
+	}
+	if (*needed > running)
+	{
+		String label = manifest.name;
+		if (!manifest.version.empty()) {
+			label.append(' ');
+			label.append(manifest.version);
+		}
+		return utils::format("Plugin % needs Phonometrica % or later; this is Phonometrica %", label,
+		                     manifest.min_version, String(utils::get_version().c_str()));
+	}
+	return String();
+}
+
+Plugin::Plugin(Runtime &rt, String path, Manifest manifest) :
+	runtime(rt), m_path(std::move(path)), m_manifest(std::move(manifest))
+{
+	if (auto msg = check_requirement(m_manifest); !msg.empty()) {
+		throw error(msg);
+	}
+
+	for (auto &action : m_manifest.actions)
+	{
+		auto file = target_path(action);
+		if (!filesystem::is_file(file)) {
+			throw error("Error in plugin %: cannot find file \"%\"", label(), file);
+		}
+	}
+
+	// initialize.phon is the plugin's module: its top-level names live in their own namespace (not the console's),
+	// and the plugin's scripts see its public names bare.
+	auto script = filesystem::join(m_path, "initialize.phon");
+	if (filesystem::exists(script)) {
+		m_module = runtime.load_module(script);
+	}
+
+	parse_protocols();
+}
+
+Plugin::~Plugin()
+{
+	// Give the plugin a chance to clean up. A destructor must not throw: report the error instead.
+	auto script = filesystem::join(m_path, "finalize.phon");
+	if (filesystem::exists(script))
+	{
+		try
+		{
+			runtime.run_file(script, context());
+		}
+		catch (std::exception &e)
+		{
+			auto msg = utils::format("Error in %: %\n", script, e.what());
+			runtime.print_error(std::string_view(msg.data(), (size_t) msg.size()));
+		}
+	}
+}
+
+std::vector<ModuleRef> Plugin::context() const
+{
+	std::vector<ModuleRef> result;
+	if (m_module) {
+		result.push_back(m_module);
+	}
+	return result;
+}
+
+String Plugin::target_path(const Action &action) const
+{
+	return action.target.ends_with(".html") ? get_documentation_page(action.target) : get_script(action.target);
 }
 
 String Plugin::get_documentation_directory() const
@@ -178,29 +331,25 @@ String Plugin::get_protocol(const String &name) const
 	return filesystem::join(get_protocol_directory(), name);
 }
 
-void Plugin::parse_protocols(Plugin::Callback &callback)
+void Plugin::parse_protocols()
 {
 	auto protocol_directory = get_protocol_directory();
-	bool has_separator = false;
 
 	if (filesystem::exists(protocol_directory))
 	{
-		for (auto &name : filesystem::list_directory(protocol_directory))
+		auto names = filesystem::list_directory(protocol_directory);
+		std::sort(names.begin(), names.end());
+
+		for (auto &name : names)
 		{
 			auto path = filesystem::join(protocol_directory, name);
+			if (!filesystem::is_file(path) || name.starts_with(".")) {
+				continue;
+			}
 
 			try
 			{
-				auto protocol = std::make_shared<Protocol>(runtime, path);
-				String label = protocol->name();
-
-				if (!has_separator)
-				{
-					callback(String(), String());
-					has_separator = true;
-				}
-				callback(label, protocol);
-				m_protocols.append(std::move(protocol));
+				m_protocols.append(std::make_shared<Protocol>(runtime, path));
 			}
 			catch (std::exception &e)
 			{
@@ -213,7 +362,7 @@ void Plugin::parse_protocols(Plugin::Callback &callback)
 
 bool Plugin::has_entries() const
 {
-	return has_scripts || !m_protocols.empty();
+	return !m_manifest.actions.empty() || !m_protocols.empty();
 }
 
 String Plugin::get_documentation_page(const String &name) const
@@ -223,7 +372,7 @@ String Plugin::get_documentation_page(const String &name) const
 
 String Plugin::label() const
 {
-	return m_label.empty() ? filesystem::base_name(m_path) : m_label;
+	return m_manifest.name.empty() ? filesystem::base_name(m_path) : m_manifest.name;
 }
 
 } // namespace phonometrica

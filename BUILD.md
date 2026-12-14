@@ -70,6 +70,8 @@ gates on a probe's result file:
 test/gui/run_smoke_formants.sh build/phonometrica      # formant natives, 2-D shapes
 test/gui/run_smoke_script_debug.sh build/phonometrica  # the debug preference
 test/gui/run_smoke_settings.sh build/phonometrica      # settings write/read round trip
+test/gui/run_smoke_plugins.sh build/phonometrica       # plugin contract: modules, requires, ids
+test/gui/run_smoke_plugin_reload.sh build/phonometrica # Plugins > Reload all plugins
 ```
 
 Statistics validation (slow; needs a Release build — Debug model fits take hours):

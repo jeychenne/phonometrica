@@ -1,0 +1,2 @@
+# Action script fixture: a bare assignment to an undeclared name is an error in a file.
+undeclared_name = 3

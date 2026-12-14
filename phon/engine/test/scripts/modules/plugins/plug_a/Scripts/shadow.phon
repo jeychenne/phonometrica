@@ -1,0 +1,3 @@
+# Action script fixture: its own declaration shadows the plugin module's `re`.
+var re = "own"
+re

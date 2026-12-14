@@ -513,7 +513,8 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		// Mixed models (audit A3a-F4): Gaussian ones are tested with t on Satterthwaite's df, one per
 		// coefficient, and their intervals use that t quantile; the other families with the standard
 		// normal (z).
-		const bool mixed_t = !bayes && m.has_random_effects() && m.is_gaussian();
+		// GAMs fitted by REML with a random term: Satterthwaite's df too (audit A4-F12).
+		const bool mixed_t = !bayes && ((m.has_random_effects() && m.is_gaussian()) || m.has_gam_satterthwaite());
 		if (!bayes && m.has_random_effects()) t_dist = mixed_t;
 		auto crit_of = [&](intptr_t i) -> double {
 			if (!mixed_t) return crit;

@@ -522,9 +522,12 @@ static double linkinv_scalar(const String &family, double eta)
 // mixed model, n − edf for a Gaussian model with smooth terms, +∞ (the
 // standard normal) otherwise and for Bayesian fits. NaN when Satterthwaite's
 // df cannot be computed (the interval is then NaN, as in the marginal means).
-static double prediction_df(const Model &model, const double *x)
+//
+// A Gaussian GAM fitted by REML with a random term: Satterthwaite's df of
+// x'β over every coefficient (audit A4-F12), so x has its `len` entries.
+static double prediction_df(const Model &model, const double *x, intptr_t len)
 {
-	return model.contrast_df(x);
+	return model.contrast_df(x, len);
 }
 
 // Given fit on link scale, SE on link scale and the df of each row, fill
@@ -1210,7 +1213,7 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 		{
 			double q = xi.dot(V * xi);
 			se[(size_t) i] = (q > 0) ? std::sqrt(q) : 0.0;
-			df[(size_t) i] = prediction_df(model, xi.data());
+			df[(size_t) i] = prediction_df(model, xi.data(), xi.size());
 			if (bayes)
 			{
 				auto lp = posthoc_linear_posterior(model, xi.data(), p, opts.ci_level);
@@ -1480,7 +1483,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		{
 			double q = xv.dot(V * xv);
 			se[(size_t) row] = (q > 0) ? std::sqrt(q) : 0.0;
-			df[(size_t) row] = prediction_df(model, x_row.data());
+			df[(size_t) row] = prediction_df(model, x_row.data(), (intptr_t) x_row.size());
 			if (bayes)
 			{
 				auto lp = posthoc_linear_posterior(model, x_row.data(), p, opts.ci_level);

@@ -109,9 +109,8 @@ private:
 	// Load a protocol file into the dialog (replaces current widget state).
 	void loadFromPath(const String &path);
 
-	// Serialize the current widget state to a protocol file: JSON-shaped, but written with
-	// scripting-language string literals, since the engine is what reads it back (see
-	// escape_script_string in the .cpp). Returns an empty string if the protocol is
+	// Serialize the current widget state to a protocol file, a JSON document (see
+	// escape_json_string in the .cpp). Returns an empty string if the protocol is
 	// structurally incomplete (no fields, etc.); the preview treats that as "nothing to do".
 	String buildSource() const;
 

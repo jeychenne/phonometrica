@@ -125,6 +125,7 @@ struct MethodRegistration
 	SmallVector<Class *, 4> sig;
 	bool is_vararg = false;
 	Cell *closure = nullptr; // owned (+1)
+	void *previous = nullptr; // the code this registration replaced (same signature), or null if it added a method
 };
 
 // One activation record. `cl`/`base` drive execution of this frame; `ret_ip`/
@@ -220,11 +221,20 @@ public:
 
 	// Record a method this run added to a generic. Takes ownership of the closure's
 	// +1 reference (the caller must not release it).
-	void record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg, Cell *closure);
+	// `previous` is the code the registration replaced (method_code before add_method).
+	void record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg, Cell *closure,
+	                   void *previous);
 
-	// Undo every journaled registration: remove the methods and release the
-	// closures. Called by the destructor; exposed for the editor's reload surface.
+	// Undo every journaled registration: remove the methods (or restore the code they
+	// replaced) and release the closures. Called by the destructor.
 	void retract_journal() noexcept;
+
+	// Undo the journaled registrations whose closure satisfies `pred` (e.g. the code
+	// of every file in a plugin's folder), newest first, keeping the others. A method
+	// whose current code is a retracted closure gets back the code it replaced (a
+	// builtin, or a surviving registration), or is removed if it replaced nothing.
+	// Returns the number of registrations retracted.
+	intptr_t retract_methods(const std::function<bool(Cell *closure)> &pred);
 
 	// Take ownership of a cell (its current +1) for the Isolate's lifetime; released
 	// on teardown. Used for accessor closures held only by a Class's field layout.

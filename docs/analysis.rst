@@ -459,6 +459,33 @@ that models with random intercepts and slopes only, without random smooths, have
 between 26 % and 92 % for the smooth terms that compare groups of trajectories: a difference smooth
 then reports a difference between conditions that is in fact a difference between speakers.
 
+**Random smooths and terms that vary between speakers.** The two straight-line components of a
+random smooth are not a random intercept and a random slope in the usual sense: they are two lines
+fixed by the basis (see *Labels and smoothing parameters* below; with a time from 0 to 1, about
+:math:`-1.9 + 2.6\,t` and :math:`0.05 - 1.8\,t`), each with its own variance and no correlation
+between them. Speakers whose curves differ by an intercept and a slope that are independent in any
+other parameterization, or by an intercept alone, are then described only approximately, and the
+variance of a speaker's mean level can be underestimated. The tests of the smooth terms are little
+affected, but a parametric term that varies between speakers (a group of speakers, a dialect) can be
+tested far too liberally. In simulations with 30 speakers (15 per group, four trajectories of 11
+points each, random intercepts and slopes of SD 1 and random wiggles, no group effect), the model
+``y ~ grp + s(t) + s(t, by=grp) + s(t, speaker, bs=fs, k=5)`` rejected the null hypothesis for
+``grp`` in 12 % of data sets at the 5 % level, because its standard error was 0.82 of the true
+sampling SD (``mgcv`` gives the same); with random intercepts only, 12 %; with data generated from
+the random smooth's own two lines, 4.3 %. Satterthwaite's degrees of freedom cannot correct this,
+since the standard error itself is too small. The random smooths of the GAM tutorials, ``mgcv``'s
+``bs="fs"`` with ``m=1`` on the thin plate basis, have a single ridge, on the constant: a random
+intercept, with the slopes left to the wiggliness penalty. On the same data their standard error of
+``grp`` is right (0.997 of the true SD; 7.2 % rejections with ``mgcv``'s :math:`n -` EDF reference),
+while ``mgcv``'s default ``bs="fs"`` (thin plate, ``m=2``, two ridges) gives 15.7 %. Phonometrica
+has the cubic regression spline basis only. In the same simulations, adding a random intercept and
+slope next to the random smooth (``+ s(speaker, bs=re) + s(speaker, by=t, bs=re)``) gave 6.7 % for
+``grp`` (and 7 % for the difference smooth, against 2 % without them). So when a model with a random
+smooth also has a term that varies between speakers, add ``s(speaker, bs=re)`` (and, if the
+speakers' slopes matter, ``s(speaker, by=time, bs=re)``) next to it, despite the note that this
+duplicates the random intercept, or check the term in a model where ``s(speaker, bs=re)`` is the
+only speaker term.
+
 **Spelling.** The term is written as in ``mgcv``: ``s(time, speaker, bs=fs)`` or ``bs="fs"``, with the
 numeric variable and the factor in either order. ``k=`` sets the dimension of each curve (default 10,
 as ``mgcv``'s for this term; the tutorials often use fewer). ``by=`` a factor gives one random smooth
@@ -585,15 +612,35 @@ Smoothing parameters
 ^^^^^^^^^^^^^^^^^^^^
 
 Each smooth has its own smoothing parameter λ (one per margin for ``te()``), which sets how
-wiggly its curve can be. By
-default, λ is selected by GCV (Gaussian models) or UBRE (Poisson and binomial models), as with
-``mgcv``'s default ``method = "GCV.Cp"``. Choose **REML** in the **Method** option of the
-fitting options, or pass ``{"fit_method": "REML"}`` to ``fit()``, to select it by restricted
-maximum likelihood instead, as with ``method = "REML"``. Negative binomial, beta and Student
-*t* GAMs always use REML, which also estimates their extra parameter (θ, φ, or σ and ν)
-together with the smoothing parameters, as ``mgcv`` does. Bayesian GAMs do not select λ:
-they give each smooth a prior on how wiggly it is and average over the result (see
-`Smooth terms in Bayesian models`_).
+wiggly its curve can be. By default, λ is selected by **REML** (restricted maximum likelihood;
+for the families other than the Gaussian, its Laplace approximation), as with ``mgcv``'s
+``method = "REML"``. Choose **GCV / UBRE** in the **Method** option of the fitting options, or
+pass ``{"fit_method": "GCV"}`` to ``fit()``, to select it by generalized cross-validation
+(Gaussian models) or by UBRE, Mallows' :math:`C_p` (Poisson and binomial models), as with
+``mgcv``'s ``method = "GCV.Cp"``; ``"UBRE"`` is accepted as another name for ``"GCV"``. Negative
+binomial, beta and Student *t* GAMs always use REML, which also estimates their extra parameter
+(θ, φ, or σ and ν) together with the smoothing parameters, as ``mgcv`` does: GCV asked for them is
+ignored, with a note. ML selection of smoothing parameters (``mgcv``'s ``method = "ML"``) is not
+available: ``{"fit_method": "ML"}`` for a GAM is an error. Bayesian GAMs do not select λ: they
+give each smooth a prior on how wiggly it is and average over the result (see `Smooth terms in
+Bayesian models`_).
+
+**Why REML is the default.** GCV and UBRE aim at prediction error, and their criterion is often
+very flat on the side of small smoothing parameters: in a fraction of data sets they undersmooth,
+sometimes severely, and the tests and bands, which take λ as known, are then too optimistic
+(Reiss & Ogden 2009; Wood 2011). In Phonometrica's own simulations (2,000 data sets per design,
+the same results with ``mgcv``), the test of a smooth with no effect rejected it at the 5 % level
+in 6.2 % of data sets by GCV and 5.6 % by REML (Gaussian, n = 300), 7.5 % and 5.6 % (two smooths
+per condition, n = 120), 6.9 % and 5.9 % (Poisson, UBRE against REML), 5.7 % and 5.1 % (binomial);
+the 95 % bands of the estimated curve covered the true curve 93.6 to 94.8 % of the time by GCV/UBRE
+and 95.5 to 96.4 % by REML. REML is also unit-free, and it is what the profile of an AR(1)
+coefficient, the Satterthwaite degrees of freedom of models with random terms (see `Tests of the
+parametric terms of a GAM`_) and the Bayesian GAMs rest on. **Analyses made with versions of
+Phonometrica before 1.0** used GCV/UBRE by default: refitting such a model now gives slightly
+different smoothing parameters, EDF, standard errors and *p*-values, unless GCV is chosen. Saved
+analyses keep the criterion they were fitted with, and **Refit** keeps it too. ``mgcv``'s own
+default is still ``method = "GCV.Cp"``: to compare a fit with ``mgcv``, write ``method = "REML"``
+in ``gam()`` (Export to R does).
 
 For each smooth, the summary reports its effective degrees of freedom (EDF) and the
 significance test of ``mgcv``'s ``summary.gam``: Wood's (2013a) test for splines and Wood's
@@ -640,6 +687,73 @@ are fitted with the warning "the data are separated", which names the terms that
 estimated, and the model is marked as not well identified. Binomial GAMs on near-saturated data
 (small n, with *k* × the number of smooths approaching n) can be separated in this way: reduce *k*
 or the number of smooth terms.
+
+.. _gam-parametric-tests:
+
+Tests of the parametric terms of a GAM
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The parametric coefficients of a Gaussian GAM (a condition, a vowel, a covariate entered linearly)
+are tested with a *t* statistic, their estimate divided by their standard error, and the same
+reference distribution gives the intervals of ``predict()``, the marginal means, their contrasts and
+trends. Without a random term, as in ``mgcv``'s ``summary.gam``, the reference is Student's *t* on
+:math:`n -` EDF degrees of freedom. The other families use the standard normal.
+
+**With a random term** (``s(speaker, bs=re)``, ``s(speaker, by=x, bs=re)``,
+``s(time, speaker, bs=fs)``) this is not enough. A term that varies *between* speakers (a condition
+whose speakers are not the same, the gender or the dialect of the speakers) is estimated from the
+speaker means, so the information about it rests on the number of speakers, not on the number of
+observations: with 6 speakers and a balanced design, the exact test of such a term is *t* on 4
+degrees of freedom (critical value 2.78), where :math:`n -` EDF gives about 290 (critical value
+1.97). In simulations with 6 speakers of 50 tokens and no effect of the condition, the *t* test on
+:math:`n -` EDF rejected it in 11.4 % of data sets at the 5 % level and 6.2 % at the 1 % level, and
+the band of the population curve covered 89.5 % of the time; with 16 speakers of 20 tokens, 6.4 %
+and 2.4 %, and 93 %. ``mgcv`` gives the same rates.
+
+A Gaussian GAM fitted by **REML** (the default) with a random term is therefore tested as a
+Gaussian mixed model is, with **Satterthwaite's degrees of freedom** (see `Tests of the fixed
+effects`_): a GAM is a mixed model whose variance parameters are the smoothing parameters and the
+residual variance (the penalized part of each smooth is a random effect of variance
+:math:`\sigma^2/\lambda`), and REML is its restricted likelihood. For a linear function
+:math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (a coefficient, a prediction, a marginal mean, a
+contrast), with :math:`\mathbf{V} = \sigma^2(\mathbf{X}^{\top}\mathbf{X} + \sum_k \lambda_k
+\mathbf{S}_k)^{-1}` the covariance of the coefficients,
+
+.. math::
+
+   \mathrm{df} = \frac{2\,(\mathbf{l}^{\top}\mathbf{V}\mathbf{l})^2}{\mathbf{g}^{\top}\mathbf{A}\,\mathbf{g}},
+   \qquad g_k = -\frac{\lambda_k}{\sigma^2}\,(\mathbf{V}\mathbf{l})^{\top}\mathbf{S}_k(\mathbf{V}\mathbf{l}),
+   \qquad g_{\sigma} = \mathbf{l}^{\top}\mathbf{V}\mathbf{l},
+
+the derivatives of :math:`\mathbf{l}^{\top}\mathbf{V}\mathbf{l}` in :math:`\log\lambda_k` and
+:math:`\log\sigma^2`, with :math:`\mathbf{A}` the inverse of the Hessian of the REML criterion in
+these parameters, which Phonometrica computes exactly from the derivatives its search for the
+smoothing parameters uses. A smoothing parameter on a bound of the search (a variance estimated as
+zero, or a smooth left unpenalized) is left out, as lmerTest leaves out a variance of zero. For
+``y ~ cond + x + s(speaker, bs=re)`` and ``s(speaker, by=x, bs=re)``, models that lme4 also fits
+(``(1 | speaker)``, ``(0 + x | speaker)``), the degrees of freedom are lmerTest's (to the precision of
+lmerTest's numerical derivatives, about :math:`10^{-6}`) and those of Phonometrica's own mixed
+model; with 6 balanced speakers, 4.00 for the condition. Terms that vary within speakers keep about
+:math:`n -` EDF. With a smooth of time or a random smooth, the degrees of freedom lie between the
+between-speaker and the residual values, and do not depend on the unit of the response or on the
+order of the rows. In the simulations above (1,200 data sets each), the rejection rates become
+5.8 % (6 speakers) and 5.2 % (16 speakers) at the 5 % level, 1.1 % and 0.8 % at the 1 % level, and
+the band of the population curve covers 94.2 % and 95.5 % of the time. The tests of the smooth
+terms themselves (Wood's tests) are unchanged. With a random smooth ``s(time, speaker, bs=fs)``
+instead of ``s(speaker, bs=re)``, a between-speaker term needs more care, for a reason that degrees
+of freedom cannot fix (see `Random smooths`_). The degrees of freedom of each coefficient are
+in ``coef_df``, and the summary names the reference distribution.
+
+These degrees of freedom are not ``mgcv``'s: its ``summary.gam`` and ``predict.gam`` use
+:math:`n -` EDF for these models too, so its *p*-values of between-speaker terms are smaller.
+
+**Where they are not available**: GAMs fitted by GCV, and the families other than the Gaussian
+(the mixed models of those families have no such correction either: they use the standard normal).
+A GAM with a random term whose grouping factor has fewer than 30 levels then carries a note saying
+that the tests and intervals of terms that vary between the levels of that factor are liberal, and
+what to do: for a Gaussian model, fit it by REML; otherwise, interpret these tests with care. The
+model stays well identified. AR(1) fits are covered: with ρ given, the model is Gaussian on the
+transformed data; with ρ estimated (``"auto"``), the degrees of freedom treat ρ as known.
 
 .. _ar1-residuals:
 
@@ -748,6 +862,11 @@ differences remain:
   search; in the cases examined during validation, Phonometrica's choice had the lower
   criterion value.
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
+- The default criterion is REML in Phonometrica and GCV in ``mgcv``: compare with
+  ``gam(..., method = "REML")``, or ask Phonometrica for GCV.
+- A Gaussian GAM fitted by REML with a random term tests its parametric terms on Satterthwaite's
+  degrees of freedom (see `Tests of the parametric terms of a GAM`_), ``mgcv`` on :math:`n -` EDF:
+  the estimates and standard errors are the same, the *p*-values and intervals are not.
 
 Difference smooths (``g + s(x) + s(x, by=g)``) correspond to ``mgcv``'s ``by`` smooths of an
 ordered factor (see `Difference smooths`_), and numeric ``by`` variables to ``mgcv``'s (see
@@ -1141,7 +1260,9 @@ Each fixed-effect coefficient is tested with a Wald statistic, its estimate divi
 statistic is compared with depends on the model:
 
 - **Linear models** (Gaussian, no random effects): a :math:`t` distribution with :math:`n - p` degrees of freedom,
-  as R's ``lm``. Gaussian GAMs: :math:`n -` EDF degrees of freedom, as mgcv.
+  as R's ``lm``. Gaussian GAMs: :math:`n -` EDF degrees of freedom, as mgcv; with a random term
+  (``s(g, bs=re)``, ``s(x, g, bs=fs)``) and REML, Satterthwaite's degrees of freedom, as for the mixed models below
+  (see `Tests of the parametric terms of a GAM`_).
 - **Gaussian mixed models**: a :math:`t` distribution with **Satterthwaite's degrees of freedom**, one per
   coefficient, computed as lmerTest does (Kuznetsova, Brockhoff & Christensen 2017; the code is adapted from
   lmerTest's, see :doc:`about/acknowledgements`). For a linear function
@@ -1377,6 +1498,13 @@ computed (Df = 0). The table shows ``--`` for these pairs.
    - A model loaded from a saved analysis does not keep the data it was fitted on, so it
      cannot be refitted there: the comparison then stops with a message asking to refit it
      with maximum likelihood.
+
+   GAMs are not concerned: their REML (or GCV) selects the smoothing parameters, and their
+   log-likelihood is the ordinary one at the penalized fit, whatever the criterion. They are
+   compared as GAMs fitted by GCV always were: by that log-likelihood, with their parametric
+   coefficients counted as parameters. Such a likelihood ratio test is approximate (it does not
+   count the change in the effective degrees of freedom of the smooths); AIC, which counts them,
+   is the better guide between GAMs.
 
 
 Effects plots
@@ -2379,17 +2507,17 @@ default for Gaussian mixed models**, as in lme4 and lmerTest; ML is the method o
 model without smooth terms. A request for REML for one of those (non-Gaussian families,
 fixed-effects-only Gaussian models) is coerced to ML, and a note is attached to the model.
 
-GAMs are the exception: for a model with smooth terms, REML selects the smoothing parameters
-instead of GCV/UBRE, whatever the family (see `Smoothing parameters`_).
-Negative binomial, beta and Student *t* GAMs always use it. Bayesian GAMs start from the
-REML fit and then integrate over the smoothing parameters
-(see `Smooth terms in Bayesian models`_).
+GAMs are the exception: for a model with smooth terms, the method is the criterion that selects
+the smoothing parameters, REML by default whatever the family, or GCV/UBRE on request (see
+`Smoothing parameters`_). Negative binomial, beta and Student *t* GAMs always use REML. Bayesian
+GAMs start from the REML fit and then integrate over the smoothing parameters (see `Smooth terms
+in Bayesian models`_).
 
 To choose the method, open the **Fitting options** popup (|settings|) next to the
 **Fit** button and use the **Method** dropdown. The dropdown is enabled when the current
 family is Gaussian and the formula contains a random-effects term, where it starts on
 **Restricted maximum likelihood**, and for any formula with smooth terms, where its choices
-read **GCV / UBRE** and **REML** and it starts on GCV / UBRE. For negative
+read **GCV / UBRE** and **REML** and it starts on REML. For negative
 binomial, beta and Student *t* GAMs it shows REML, greyed out, since these always use it. In
 any other configuration it is greyed out with a tooltip explaining why.
 
@@ -2610,6 +2738,9 @@ nothing about the conclusions.
   (``s(duration):a.1`` in Phonometrica, ``s(duration):vowela.1`` in ``mgcv``). AIC and BIC
   are compared for GCV/UBRE fits only, because for a REML fit ``mgcv`` counts an EDF
   corrected for smoothing-parameter uncertainty, which Phonometrica does not compute.
+  *p*-values and degrees of freedom of the parametric terms are not compared: for a Gaussian
+  REML fit with a random term, Phonometrica's use Satterthwaite's degrees of freedom and
+  ``mgcv``'s :math:`n -` EDF (the script says so in a comment).
 
   A smoothing parameter is marked ``flat`` rather than ``ok`` or ``CHECK`` when it is not
   identified: the smooth is a straight line (or, for ``bs=re``, has zero variance), and any
@@ -3528,6 +3659,8 @@ References
 - Nakagawa, S., Johnson, P.C.D. & Schielzeth, H. (2017). The coefficient of determination R² and
   intra-class correlation coefficient from generalized linear mixed-effects models revisited
   and expanded. *Journal of the Royal Society Interface*, 14(134), 20170213.
+- Reiss, P.T. & Ogden, R.T. (2009). Smoothing parameter selection for a class of semiparametric linear
+  models. *Journal of the Royal Statistical Society, Series B*, 71(2), 505–523.
 - Rue, H., Martino, S. & Chopin, N. (2009). Approximate Bayesian inference for latent
   Gaussian models by using integrated nested Laplace approximations. *Journal of the Royal
   Statistical Society: Series B*, 71(2), 319–392.

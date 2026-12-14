@@ -1532,6 +1532,27 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		throw error("Data table is empty");
 	}
 
+	// The method of a GAM is the criterion that selects its smoothing
+	// parameters (audit A4-F4, A4-F8): REML (the default) or GCV (GCV for
+	// the Gaussian family, UBRE for Poisson and binomial). ML selection of
+	// smoothing parameters (mgcv's method = "ML") is not available. GCV asked
+	// for a model without smooth terms is ignored with a note (the model's
+	// default method is used), as REML asked for a model it does not apply
+	// to is coerced to ML with one.
+	if (formula.has_smooth_terms() && !priors && opts && opts->method == Method::ML)
+		throw error("Maximum-likelihood (ML) selection of smoothing parameters is not available for GAMs: use "
+		            "fit_method = \"REML\" (the default) or \"GCV\" (GCV for Gaussian models, UBRE for Poisson and "
+		            "binomial ones)");
+	FitOptions opts_without_gcv;
+	bool gcv_ignored = false;
+	if (opts && opts->method == Method::GCV && !formula.has_smooth_terms())
+	{
+		opts_without_gcv = *opts;
+		opts_without_gcv.method.reset();
+		opts = &opts_without_gcv;
+		gcv_ignored = true;
+	}
+
 	// ── Validate random effects (current limitations) ────────────────
 
 	if (formula.has_random_effects())
@@ -2707,11 +2728,14 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			ranges.push_back(std::move(scr));
 		}
 
-		// Smoothing-parameter selection: GCV (Gaussian) / UBRE (Poisson,
-		// binomial) by default, REML on request (fit_method = "REML"), as
-		// mgcv's method = "GCV.Cp" and "REML". Negative binomial, beta and
-		// Student t always use REML, with θ / φ / σ, ν estimated jointly.
-		bool reml = opts && opts->method == Method::REML;
+		// Smoothing-parameter selection (audit A4-F4): REML by default
+		// (Laplace REML for the families other than the Gaussian), as mgcv's
+		// method = "REML"; GCV (Gaussian) / UBRE (Poisson, binomial) on request
+		// (fit_method = "GCV"), as mgcv's method = "GCV.Cp", which is mgcv's
+		// own default. Negative binomial, beta and Student t always use REML,
+		// with θ / φ / σ, ν estimated jointly: GCV asked for them is noted.
+		const bool gcv_asked = opts && opts->method == Method::GCV;
+		bool reml = !gcv_asked;
 		if (family == "gaussian")
 		{
 			double rho = ar ? ar->rho : 0.0;
@@ -2726,6 +2750,15 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				model.ar.table_series = use_table_series;
 				model.ar_starts = ar_starts;
 				model.compute_ar_residuals();
+				// An estimated ρ is one more parameter in AIC and BIC (audit
+				// A4-F9; nlme's gamm counts the parameter of corAR1 so); a ρ
+				// given by the user is not estimated and is not counted (mgcv's
+				// bam(rho = ...)).
+				if (ar->estimate && !priors)
+				{
+					model.aic += 2.0;
+					model.bic += std::log((double) model.nobs);
+				}
 			}
 		}
 		else
@@ -2733,6 +2766,65 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			auto fam = Family::from_name(family);
 			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, reml,
 			                      priors, &dm.coef_names);
+			if (gcv_asked && !priors && (family == "negbin" || family == "beta" || family == "student"))
+			{
+				const char *extra = family == "negbin" ? "theta" : (family == "beta" ? "phi" : "sigma and nu");
+				String msg = String::format("GCV/UBRE is not available for the %s family: the smoothing parameters were "
+				                            "selected by REML, which also estimates %s (as mgcv does for this family).",
+				                            family == "negbin" ? "negative binomial" : family.data(), extra);
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(msg);
+			}
+		}
+
+		// Random terms without Satterthwaite's degrees of freedom (audit
+		// A4-F12). A Gaussian GAM fitted by REML gives the parametric terms
+		// Satterthwaite's df (penalized_lm). A GCV fit, or a family other than
+		// the Gaussian, refers them to t on n − EDF or to the standard normal,
+		// which is liberal for a term that varies between the levels of a
+		// grouping factor with few levels: a note when the fewest levels of a
+		// random term's factor are below 30 (the summary always names the
+		// reference distribution). well_identified is not touched.
+		if (!priors)
+		{
+			const bool satt = family == "gaussian" && model.method == Method::REML;
+			intptr_t fewest = 0;
+			String fewest_term, fewest_factor;
+			for (auto &sr : ranges)
+			{
+				if (sr.basis != "re" && sr.basis != "fs") continue;
+				intptr_t levels = 0;
+				if (sr.basis == "re") levels = sr.col_count;
+				else if (sr.k > 0 && sr.col_count % sr.k == 0) levels = sr.col_count / sr.k;
+				if (levels > 0 && (fewest == 0 || levels < fewest))
+				{
+					fewest = levels;
+					fewest_term = sr.label;
+					fewest_factor = sr.basis == "re" ? sr.variable : sr.factor;
+				}
+			}
+			if (!satt && fewest > 0 && fewest < 30)
+			{
+				String reference = family == "gaussian" ? String("Student's t on n - EDF degrees of freedom")
+				                                        : String("the standard normal (Wald z)");
+				String why = family == "gaussian"
+				    ? String("the smoothing parameters were selected by GCV")
+				    : String::format("the %s family has no such correction", family.data());
+				String todo = family == "gaussian"
+				    ? String("Fit the model by REML (the default), which gives these terms Satterthwaite's degrees of "
+				             "freedom.")
+				    : String("Interpret these tests and intervals with care (mixed models of this family use the same "
+				             "reference).");
+				String msg = String::format(
+					"The grouping factor '%s' of the random term %s has %ld levels, and the tests and intervals of the "
+					"parametric terms are referred to %s (%s, so no Satterthwaite degrees of freedom are computed): for a "
+					"term that varies between the levels of '%s' (a condition between speakers, for example) they are "
+					"liberal when the factor has few levels (in simulations, about 11 %% rejections of a true null at "
+					"the 5 %% level with 6 levels, 6.4 %% with 16). %s", fewest_factor.data(), fewest_term.data(),
+					(long) fewest, reference.data(), why.data(), fewest_factor.data(), todo.data());
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(msg);
+			}
 		}
 
 		// Persist per-smooth basis state on the returned model so predict()
@@ -2826,6 +2918,14 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// groups and is handled by mixed_model()'s own coercion logic.
 	// GAMs honour REML themselves (smoothing-parameter selection), so they
 	// are exempt.
+	if (gcv_ignored)
+	{
+		String warn = String::format("GCV selects the smoothing parameters of GAMs, and this model has no smooth term "
+		                             "(s(), te(), ti()): it was fitted by its default method (%s).",
+		                             model.fit_method_name());
+		if (!model.fit_warning.empty()) warn.append(String("\n") + model.fit_warning);
+		model.fit_warning = std::move(warn);
+	}
 	if (opts && opts->method == Method::REML && !went_through_mixed_model && model.smooth_terms.empty())
 	{
 		String reason;

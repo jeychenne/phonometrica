@@ -21,22 +21,28 @@ Structure of a plugin
 To be valid, a plugin must adhere to a number of conventions. A plugin usually contains the following items:
 
 -  a description file, named ``description.phon`` (compulsory)
--  a script named ``initialize.phon`` (optional). If it exists, it will be run after reading the description file.
--  a script named ``finalize.phon`` (optional). If it exists, it will be run when the program exits.
+-  a script named ``initialize.phon`` (optional). If it exists, it is loaded as the plugin's module after the
+   description file has been read (see below).
+-  a script named ``finalize.phon`` (optional). If it exists, it is run when the program exits, when the plugin is
+   uninstalled, and when plugins are reloaded.
 -  a ``Scripts`` sub-directory, which contains all your scripts
    (optional).
 -  a ``Protocols`` sub-directory, which contains coding protocols (optional)
 -  a ``Resources`` sub-directory, which may contain anything (optional).
 -  a ``Documentation`` sub-directory, which may contain HTML pages that menu actions can open (optional).
 
-Plugins are loaded in alphabetical order, system plugins first, then user plugins. To temporarily disable
-a plugin without uninstalling it, create an empty file named ``ignore.txt`` at the root of the plugin's
-directory: Phonometrica will skip it at startup.
+Plugins are loaded in alphabetical order, system plugins first, then user plugins. If a user plugin has the same
+id as a system plugin (see below), only the user plugin is loaded, so a user can install a newer version of a plugin
+that comes with Phonometrica. To temporarily disable a plugin without uninstalling it, create an empty file named
+``ignore.txt`` at the root of the plugin's directory: Phonometrica will skip it at startup. Folders whose name starts
+with a dot are never loaded.
 
-The description file (``description.phon``) is a script written in Phonometrica's scripting language: it is
-executed when the plugin is loaded, and its result (the value of its last expression) must be a **table**
-containing all the information necessary to initialize the plugin. In practice, the file usually consists
-of a single table literal. It must **at least** contain a name.
+The description file (``description.phon``) holds a single **table** with all the information needed to load the
+plugin. It is written with the syntax of the scripting language, but it is **data**: Phonometrica reads it without
+running it, so it may only contain literal values (strings, numbers, booleans, ``null``, lists and tables) and
+``#`` comments. Variables, function calls, operators and interpolated strings are refused, with the line where they
+occur. This lets Phonometrica check a plugin before any of its code runs. The table must **at least** contain a
+name.
 
 .. code:: phon
 
@@ -50,38 +56,49 @@ Here is a more realistic (and useful) example:
 
     {
         "name": "PFC",
-        "version": "0.1",
+        "version": "0.5.0",
+        "requires": "1.0",
+        "repository": "https://github.com/jeychenne/PFC",
         "description": [
             "Plugin for the PFC project.\n",
             "See http://www.projet-pfc.net"
         ],
 
         "actions": [
-            { "name": "Add metadata", "target": "add_metadata.phon" }
+            { "name": "Add metadata", "target": "add_metadata.phon" },
+            { "name": "Split speakers", "target": "split_speakers_dialog.phon", "shortcut": "Ctrl+Shift+S" }
         ]
     }
 
-The version field can be used to distinguish different versions of the plugin, for instance if a later update breaks backward compatibility. The
-description field is displayed in the ``About`` entry in the plugin's menu (if it exists). This field can be a simple string or, as in the example
-above, a list of strings (which are concatenated).
+The following keys are recognized; all of them are optional except ``name``:
 
-The optional field named ``actions`` maps to a list of tables: Each action describes a menu entry, and must have two fields: a ``name`` key,
+- ``name``: the plugin's name, as displayed in the ``Plugins`` menu.
+- ``id``: the plugin's identity, which never changes even if the plugin is renamed. It is made of letters, digits,
+  ``-`` and ``_``, starts with a letter, and is compared without regard to case. By default, it is the name of the
+  plugin's folder. Two plugins cannot have the same id.
+- ``version``: the plugin's version, made of one to four numbers separated by dots (``"0.5"``, ``"1.2.3"``).
+- ``requires``: the oldest version of Phonometrica that the plugin works with, in the same format (``"1.0"``,
+  ``"1.2"``). If the running version is older, the plugin is not loaded: its menu shows a disabled entry, and the
+  output panel explains why. Use it as soon as your plugin calls a function that was added in a later version of
+  Phonometrica. The development builds of a version count as that version.
+- ``repository``: the address of the plugin's GitHub repository, such as ``https://github.com/jeychenne/PFC``.
+- ``description``: the text displayed in the ``About`` entry of the plugin's menu. It can be a simple string or, as
+  in the example above, a list of strings (which are concatenated).
+- ``actions``: the entries of the plugin's menu (see below).
+
+A malformed ``id``, ``version`` or ``requires`` value is an error: the plugin is not loaded.
+
+The ``actions`` key maps to a list of tables: each action describes a menu entry, and must have two fields: a ``name`` key,
 which is the entry's label (as it is displayed in the menu), and a ``target`` field, which usually gives the name of a script (located in the plugin's
 ``Scripts`` sub-directory) which will be executed when the menu entry is clicked on. If the target ends with ``.html`` instead, it names a page in
-the plugin's ``Documentation`` sub-directory, which is opened in the help browser when the entry is clicked on.
-
-.. note::
-
-    Since the description file is a regular script, ``#`` comments are allowed, and values may be computed
-    (for instance, a version string stored in a variable and reused). The only requirement is that the last
-    expression in the file evaluates to the description table.
+the plugin's ``Documentation`` sub-directory, which is opened in the help browser when the entry is clicked on. An action may also have a
+``shortcut`` field, a key sequence such as ``"Ctrl+Shift+S"``.
 
 .. warning::
 
-    In the scripting language, double-quoted strings interpolate expressions between braces (``"{...}"``)
-    and process escape sequences. A literal brace in a double-quoted string must therefore be written
-    ``\{``. Alternatively, use single-quoted strings, which are raw (no interpolation and no escapes) —
-    this matters mostly for regular expressions in coding protocols (see below).
+    In the scripting language, double-quoted strings interpolate expressions between braces (``"{...}"``),
+    which the description file does not allow. A literal brace in a double-quoted string must be written
+    ``\{``. Alternatively, use single-quoted strings, which are raw (no interpolation and no escapes).
 
     Plugins written for older versions of Phonometrica used a JSON file named ``description.json``. That
     file is no longer read: Phonometrica will refuse to load the plugin and ask for the file to be renamed
@@ -91,17 +108,70 @@ the plugin's ``Documentation`` sub-directory, which is opened in the help browse
 Initialization, finalization and startup scripts
 ------------------------------------------------
 
-If the plugin contains a script named ``initialize.phon``, it is run immediately after the description file has
-been read. This is the place to set up state shared by the plugin's actions or to connect to events (see below).
-Variables and functions declared at the top level of ``initialize.phon`` are visible to the plugin's action
-scripts, which run later in the same scripting session.
+If the plugin contains a script named ``initialize.phon``, it is loaded as the plugin's **module** immediately
+after the description file has been read. This is the place to set up state shared by the plugin's actions or to
+connect to events (see below). Each plugin has its own module: the variables declared at the top level of
+``initialize.phon`` belong to the plugin, so two plugins can use the same names without interfering with each
+other, and they do not appear in the console.
 
-The plugin's ``Scripts`` sub-directory is added to the module search path when the plugin is loaded, so any
-script file it contains can also be loaded as a module with ``import``, by name and without extension: an
-action script can run ``import mytools`` to load ``Scripts/mytools.phon``.
+Each action script runs as a file of its own, with the plugin's module imported, as if the script began with
+``import <plugin> for *``: the public variables of ``initialize.phon`` are visible in the script by their bare
+names, and assigning to them changes the plugin's state, which persists from one run to the next. The script's own
+top-level variables, on the other hand, are created afresh each time the script runs, and they do not remain in
+the console afterwards. The script's output and errors appear in the console, and an error names the file and the
+line where it occurred.
 
-If the plugin contains a script named ``finalize.phon``, it is run when Phonometrica exits, which gives the
-plugin a chance to do some cleanup.
+.. code:: phon
+
+    # initialize.phon
+    var count = 0
+
+    # Scripts/count.phon (an action)
+    count += 1
+    print("This action has run {count} times")
+
+A script can load another file of the same folder as a module with ``import``, by name and without extension: an
+action script can run ``import mytools`` to load ``Scripts/mytools.phon``. Imports are resolved from the
+importing file's own folder first: the plugin's ``Scripts`` sub-directory is not added to the global module search
+path, so a plugin cannot accidentally load another plugin's module of the same name. ``initialize.phon`` imports
+from the plugin's root folder.
+
+.. note::
+
+    Functions declared with ``function`` are global, whatever the module that declares them: if two plugins
+    declare a function with the same name and the same parameter types, the last one loaded replaces the other,
+    for both plugins. Declare the helper functions of a plugin with ``local function``, which keeps them private
+    to the file that declares them, and give the public ones names that are unlikely to clash (for instance
+    with a prefix).
+
+If the plugin contains a script named ``finalize.phon``, it is run when Phonometrica exits, when the plugin is
+uninstalled and when plugins are reloaded, which gives the plugin a chance to do some cleanup. Like an action script,
+it sees the plugin's module.
+
+Reloading plugins
+-----------------
+
+When you are working on a plugin, ``Plugins > Reload all plugins`` lets you test your changes without restarting
+Phonometrica. It unloads every plugin (running their ``finalize.phon``), then loads them again, reading every file
+anew: changes to ``description.phon`` (names of the actions, new actions), to ``initialize.phon``, to the scripts
+and the modules they import, and to the coding protocols all take effect. The state of each plugin starts afresh,
+as at startup. A plugin that was copied into a plugin folder appears, and a plugin that was deleted disappears.
+
+Editing an action script itself does not require a reload, since the script is read each time it runs. A module
+that it imports, however, is read only once per session, until plugins are reloaded.
+
+If a plugin cannot be loaded (for instance because of a syntax error in ``initialize.phon``), the error is shown,
+and the plugin appears as a disabled entry in the ``Plugins`` menu: fix the error and reload the plugins again.
+
+Unloading a plugin removes the functions that its files declared: a function that the plugin had redefined gets back
+its previous definition. A few things are not undone, and are only cleared by restarting Phonometrica:
+
+- a class that is no longer declared stays defined, and objects created before the reload keep the class they were
+  created with;
+- variables declared with ``global var`` keep their value;
+- functions connected to an event with ``connect`` stay connected. A named function is the same function after a
+  reload, so connecting it again in ``initialize.phon`` has no effect, but an anonymous function would be connected
+  twice. Disconnect such functions in ``finalize.phon``.
 
 In addition to plugins, Phonometrica also runs standalone startup scripts: every file located in the
 ``Scripts`` directory of the user settings directory (next to the ``Plugins`` directory) is executed at
@@ -122,10 +192,33 @@ an action script might look like this:
         alert("No annotation is currently open")
     end
 
-Two functions are specifically useful in plugin scripts: ``get_plugin_version(name)`` returns the version
-string of the plugin called ``name`` (or ``null`` if there is no such plugin), and
-``get_plugin_resource(plugin_name, file_name)`` returns the path of the file ``file_name`` in the
-``Resources`` sub-directory of the plugin ``plugin_name``.
+Three functions are specifically useful in plugin scripts. In each of them, a plugin is named by its id or by
+its name, and it may be a system plugin or a user plugin:
+
+- ``get_plugin_version(plugin)`` returns the version string of the plugin (or ``null`` if there is no such plugin);
+- ``get_plugin_resource(plugin, file_name)`` returns the path of the file ``file_name`` in the ``Resources``
+  sub-directory of the plugin;
+- ``get_plugin_directory(plugin)`` returns the path of the plugin's folder. (Without an argument,
+  ``get_plugin_directory()`` returns the user's plugin directory.)
+
+``phon.get_version()`` returns the version of Phonometrica.
+
+What plugins can rely on
+------------------------
+
+Within a major version of Phonometrica (1.x), the following stay compatible: a plugin written for 1.0 keeps working
+in later 1.x versions.
+
+- the layout of a plugin folder and the keys of ``description.phon`` described on this page;
+- when ``initialize.phon``, the action scripts and ``finalize.phon`` run, and what they can see (the plugin's
+  module, as described above);
+- the scripting functions documented in the scripting reference, and the ``SIGNAL_*`` events listed below.
+
+New keys, functions and events may be added in later 1.x versions: use ``requires`` when your plugin depends on
+them. A function or key that is going to be removed is first deprecated: it keeps working for at least one more
+minor version, and a warning is shown in the output panel. Anything that is not documented (for instance the
+order in which plugins are loaded, or anything a plugin finds in the console's variables) may change at any
+time.
 
 Reacting to events
 ------------------
@@ -191,9 +284,9 @@ A coding protocol is used in three places:
   that are not are listed so that you can fix them (see :ref:`validate-labels`).
 
 A coding protocol defines a number of **fields** which can take on a number of values. The user is presented with a number of checkboxes for each
-field, and Phonometrica converts the query to the corresponding regular expression, as defined by the coding protocol. Like the description
-file, a coding protocol is a script whose last expression evaluates to a table: every file in the plugin's ``Protocols`` sub-directory is run
-through the scripting engine when the plugin is loaded. Here is a simple yet realistic example, drawn from the
+field, and Phonometrica converts the query to the corresponding regular expression, as defined by the coding protocol. A coding protocol is a
+JSON document holding a table: every file in the plugin's ``Protocols`` sub-directory is read when the plugin is loaded. Like the description
+file, it is data and it is never run. Here is a simple yet realistic example, drawn from the
 `PFC project <http://www.projet-pfc.net>`_:
 
 .. note::
@@ -204,9 +297,7 @@ through the scripting engine when the plugin is loaded. Here is a simple yet rea
     ``Protocols/`` directory. Hand-editing remains useful when you need features that the builder does not expose
     (for instance the ``layer_index``, ``layer_field``, or ``fields_per_row`` attributes described below), or when
     you want to version-control the protocol source directly. See :ref:`applying-coding-protocols` for more on
-    using the builder. The builder escapes braces for you, so a quantifier such as ``[aeiou]{2}`` typed into a
-    field is written to the file as ``"[aeiou]\{2\}"`` and read back unchanged; when writing a protocol by hand,
-    the escaping is yours to do (or use single-quoted strings, which are raw).
+    using the builder.
 
 .. code:: phon
 
@@ -294,10 +385,9 @@ is valid if it is made of one of the listed values for each field, in the order 
 through; it defines the valid values of a field only if the field lists none (``"values": []``). It is therefore worth listing every
 value that annotators are allowed to use.
 
-.. warning::
+.. note::
 
-    Because protocol files are parsed by the scripting engine, a regular expression that contains braces —
-    for instance a counted repetition such as ``[0-9]{2}`` — must not be written as-is in a double-quoted
-    string: the ``{2}`` part would be interpreted as string interpolation. Either escape the braces
-    (``"[0-9]\{2\}"``) or, preferably, use a single-quoted raw string (``'[0-9]{2}'``), in which every
-    character stands for itself.
+    Since a protocol is JSON, a regular expression that contains braces, such as a counted repetition
+    (``"[0-9]{2}"``), is written as is. Remember that a backslash must be doubled in a JSON string (``"\\d"``).
+    Protocols written by versions of Phonometrica older than 1.0 escaped braces as ``\{``, which is not JSON:
+    such files are still read correctly.

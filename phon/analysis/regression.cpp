@@ -45,6 +45,16 @@
  * comments at each routine and                                                                                        *
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
+ * lmerTest. Satterthwaite's degrees of freedom of the parametric terms of Gaussian GAMs fitted by REML with a random  *
+ * term (gam_satterthwaite_setup) are adapted from the R package lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per *
+ * Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold its copyright (GNU General Public License version 2 or *
+ * later, "GPL (>= 2)"; https://CRAN.R-project.org/package=lmerTest): the inversion of the Hessian of the REML         *
+ * criterion in the variance parameters through its eigen-decomposition (a Moore-Penrose inverse over the eigenvalues  *
+ * above 1e-8 of the deviance Hessian) and the warning about the eigenvalues dropped follow as_lmerModLT, as in        *
+ * mixed_model.cpp; included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The Hessian   *
+ * and the derivatives of the covariance are Phonometrica's own analytic ones (Kuznetsova, Brockhoff & Christensen     *
+ * 2017, for the method).                                                                                              *
+ *                                                                                                                     *
  * R and MASS. The GLM fit (glm) uses the conventions of R's stats package (R Core Team; GPL-2 | GPL-3): the starting  *
  * values of the binomial and Poisson families (initialize), the convergence rule and step halving of glm.fit, the     *
  * perfect-fit rule of summary.lm; the algorithms are Phonometrica's own (McCullagh & Nelder 1989). The negative       *
@@ -54,6 +64,8 @@
  * References:                                                                                                         *
  *   - Imhof, J. P. (1961). Computing the distribution of quadratic forms in normal variables. Biometrika 48(3/4),     *
  *     419-426.                                                                                                        *
+ *   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed        *
+ *     effects models. Journal of Statistical Software 82(13), 1-26.                                                   *
  *   - McCullagh, P. & Nelder, J. A. (1989). Generalized Linear Models (2nd ed.). Chapman and Hall.                    *
  *   - Nocedal, J. & Wright, S. J. (2006). Numerical Optimization (2nd ed.). Springer.                                 *
  *   - Venables, W. N. & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.                   *
@@ -4451,6 +4463,182 @@ static void check_criterion_derivatives(const char *what, const std::function<Cr
 	std::fprintf(stderr, "\n");
 }
 
+// ── Satterthwaite's degrees of freedom of GAMs (audit A4-F12) ─────
+//
+// A Gaussian GAM is a Gaussian mixed model (Wood 2011; 2017, §6.10): the
+// penalized part of each smooth is a random effect with covariance
+// σ² (λ_k S_k)⁻ (S_k's pseudo-inverse), the null space of the penalties is
+// fixed, and the REML criterion of the GAM is the restricted likelihood of
+// that model (audit V12: equal to lmer's for s(g, bs=re)). The Bayesian
+// covariance V = σ²(X'X + S_λ)⁻¹ is, for the parametric coefficients, the
+// covariance (X'Σ⁻¹X)⁻¹ of their GLS estimate given the variance parameters.
+// Where the model has a random term (s(g, bs=re), s(g, by=x, bs=re),
+// s(x, g, bs=fs)), a parametric term that varies between the levels of the
+// grouping factor rests on the number of levels, not on n − EDF, so its
+// t test and intervals need the df of the mixed model: Satterthwaite's
+// approximation, as the Gaussian mixed models have it (method of Kuznetsova,
+// Brockhoff & Christensen 2017; lmerTest):
+//
+//     df(l) = 2 (lᵀVl)² / (gᵀ A g),   g = ∂(lᵀVl)/∂ϑ,   A = H⁻¹,
+//
+// with ϑ = (ln λ_k for the penalties not on a bound of the search, ln σ²),
+// H the Hessian of the REML criterion (the negative restricted
+// log-likelihood, half the deviance) in ϑ at the estimate. The df does not
+// depend on the parameterisation of ϑ at an interior optimum (g transforms
+// with the Jacobian J of the change of coordinates and A with J⁻¹ J⁻ᵀ), so
+// these are lmerTest's df: for s(g, bs=re) the variance of the random
+// effect is σ²/λ (V12), a smooth reparameterisation of lmerTest's (θ, σ).
+//
+// The criterion with σ² = e^τ not profiled out (D = min_β ‖y − Xβ‖² +
+// β'S_λβ, N = n − M_p):
+//     V(ρ, τ) = D(ρ) e^{−τ}/2 + (N/2)(τ + ln 2π) + ½ ln|X'X + S_λ| − ½ ln|S_λ|₊,
+// ρ_k = ln λ_k. Its derivatives at τ̂ = ln(D/N), from those of the search
+// (gaussian_derivs: D_m, D_mk, the derivatives of the two log-determinants):
+//     ∂²V/∂ρ_m∂ρ_k = N D_mk/(2D) + ½ ∂_mk ln|X'X + S_λ| − ½ ∂_mk ln|S_λ|₊,
+//     ∂²V/∂ρ_m∂τ   = −N D_m/(2D),     ∂²V/∂τ² = N/2.
+// (The Schur complement of the τ block gives back the Hessian of the
+// profiled criterion that the search uses, N/2 (D_mk/D − D_mD_k/D²) + ...)
+// The covariance as a function of ϑ: ∂V/∂ρ_k = −σ² H_λ⁻¹ λ_k S_k H_λ⁻¹ =
+// −(λ_k/σ²) V S_k V, ∂V/∂τ = V; Model::gam_satterthwaite_df forms g from
+// V l and the roots of the S_k (see Model::satt_gam_pen).
+//
+// Smoothing parameters on a bound of the search are left out of ϑ: on the
+// upper bound the variance of the term is zero (a boundary fit, where in
+// lmerTest's coordinates the direction drops out of gᵀAg because ∂V/∂θ = 0
+// at θ = 0), on the lower bound the term is in effect unpenalized (fixed).
+// As for the mixed models (satterthwaite_setup, adapted from lmerTest's
+// as_lmerModLT), H is inverted through its eigen-decomposition over the
+// eigenvalues above 0.5e-8 (lmerTest's 1e-8 on the deviance Hessian), with
+// a warning about the eigenvalues dropped; if the derivatives cannot be
+// computed, the df and p-values are NaN with a warning, as there.
+// Adapted from lmerTest 3.1-3 (Alexandra Kuznetsova, Per Bruun Brockhoff,
+// Rune Haubo Bojesen Christensen; GNU GPL version 2 or later): the
+// Moore–Penrose inverse of the Hessian and the wording of its warning, as in
+// satterthwaite_setup (mixed_model.cpp); the Hessian and the Jacobian are
+// analytic here, not numerical.
+struct GamSatterthwaite
+{
+	bool ok = false;
+	std::vector<intptr_t> free;   // penalties in ϑ
+	Eigen::MatrixXd H;            // Hessian in ϑ ((m + 1) × (m + 1))
+	Eigen::MatrixXd A;            // its (generalized) inverse
+	String warning;
+};
+
+static GamSatterthwaite gam_satterthwaite_setup(const Eigen::MatrixXd &R0, const Eigen::VectorXd &f0, double r0,
+                                                const PenaltySet &pen, const std::vector<Eigen::MatrixXd> &F,
+                                                const std::vector<double> &ll, double N)
+{
+	using namespace Eigen;
+	GamSatterthwaite out;
+	const intptr_t K = pen.size();
+	GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, F, ll, false);
+	if (!gd.ok || !(gd.D > 0) || !(N > 0) || !gd.S1.allFinite() || !gd.S2.allFinite()) return out;
+	for (intptr_t k = 0; k < K; k++)
+		if (ll[(size_t) k] > LOG_LAMBDA_MIN + 1e-6 && ll[(size_t) k] < LOG_LAMBDA_MAX - 1e-6) out.free.push_back(k);
+	const intptr_t m = (intptr_t) out.free.size();
+	const double D = gd.D;
+	MatrixXd H(m + 1, m + 1);
+	for (intptr_t a = 0; a < m; a++)
+	{
+		const intptr_t ka = out.free[(size_t) a];
+		for (intptr_t b = 0; b < m; b++)
+		{
+			const intptr_t kb = out.free[(size_t) b];
+			H(a, b) = 0.5 * N * gd.D2(ka, kb) / D + 0.5 * gd.H2(ka, kb) - 0.5 * gd.S2(ka, kb);
+		}
+		H(a, m) = H(m, a) = -0.5 * N * gd.D1[ka] / D;
+	}
+	H(m, m) = 0.5 * N;
+	H = 0.5 * (H + H.transpose()).eval();
+	if (!H.allFinite()) return out;
+	constexpr double TOL = 0.5e-8;
+	SelfAdjointEigenSolver<MatrixXd> eig(H);
+	if (eig.info() != Success) return out;
+	const VectorXd ev = eig.eigenvalues();
+	MatrixXd Ainv = MatrixXd::Zero(m + 1, m + 1);
+	intptr_t n_negative = 0, n_zero = 0;
+	for (intptr_t a = 0; a <= m; a++)
+	{
+		if (ev[a] > TOL)
+			Ainv += eig.eigenvectors().col(a) * eig.eigenvectors().col(a).transpose() / ev[a];
+		else if (ev[a] < -TOL)
+			n_negative++;
+		else
+			n_zero++;
+	}
+	out.H = H;
+	out.A = Ainv;
+	out.ok = true;
+	if (n_negative > 0 || n_zero > 0)
+	{
+		String parts;
+		if (n_negative > 0) parts = String::format("%d negative", (int) n_negative);
+		if (n_zero > 0)
+		{
+			if (!parts.empty()) parts.append(String(" and "));
+			parts.append(String::format("%d near-zero", (int) n_zero));
+		}
+		out.warning = String::format(
+			"The Hessian of the REML criterion in the variance parameters (the smoothing parameters and the residual "
+			"variance) has %s eigenvalue(s): as lmerTest does, the Satterthwaite degrees of freedom were computed with "
+			"its generalized inverse, which ignores the uncertainty of the variance parameters in those directions; "
+			"the degrees of freedom and p-values may be too large.", parts.data());
+	}
+	return out;
+}
+
+// PHON_DIAG_GAM_SATT=1: the analytic Hessian of gam_satterthwaite_setup
+// against central differences of the unprofiled criterion (printed).
+static void check_gam_satterthwaite_hessian(const GamSatterthwaite &st, const Eigen::MatrixXd &R0,
+                                            const Eigen::VectorXd &f0, double r0, const PenaltySet &pen,
+                                            const std::vector<Eigen::MatrixXd> &F, const std::vector<double> &ll,
+                                            double N)
+{
+	using namespace Eigen;
+	const intptr_t m = (intptr_t) st.free.size();
+	GaussianDerivs g0 = gaussian_derivs(R0, f0, r0, pen, F, ll, false);
+	if (!g0.ok) return;
+	const double tau0 = std::log(g0.D / N);
+	auto value = [&](const VectorXd &x) -> double {
+		std::vector<double> l2 = ll;
+		for (intptr_t a = 0; a < m; a++) l2[(size_t) st.free[(size_t) a]] += x[a] / M_LN10;
+		GaussianDerivs g = gaussian_derivs(R0, f0, r0, pen, F, l2, false);
+		if (!g.ok) return std::numeric_limits<double>::quiet_NaN();
+		const double tau = tau0 + x[m];
+		return 0.5 * g.D * std::exp(-tau) + 0.5 * N * (tau + std::log(2.0 * M_PI)) + 0.5 * g.ldH - 0.5 * pen.log_pdet(l2);
+	};
+	const double h = 1e-3;
+	MatrixXd Hfd(m + 1, m + 1);
+	VectorXd z = VectorXd::Zero(m + 1), grad(m + 1);
+	const double f00 = value(z);
+	for (intptr_t a = 0; a <= m; a++)
+	{
+		VectorXd xp = z, xm = z;
+		xp[a] += h;
+		xm[a] -= h;
+		const double fp = value(xp), fm = value(xm);
+		grad[a] = (fp - fm) / (2.0 * h);
+		Hfd(a, a) = (fp - 2.0 * f00 + fm) / (h * h);
+		for (intptr_t b = a + 1; b <= m; b++)
+		{
+			VectorXd pp = z, pm = z, mp = z, mm = z;
+			pp[a] += h; pp[b] += h; pm[a] += h; pm[b] -= h; mp[a] -= h; mp[b] += h; mm[a] -= h; mm[b] -= h;
+			Hfd(a, b) = Hfd(b, a) = (value(pp) - value(pm) - value(mp) + value(mm)) / (4.0 * h * h);
+		}
+	}
+	std::fprintf(stderr, "[PHON_DIAG_GAM_SATT] %ld variance parameters (%ld smoothing parameters in, %ld on a bound); "
+	             "max |H analytic - FD| = %.3g (max |H| %.3g); max |gradient| = %.3g\n", (long) (m + 1), (long) m,
+	             (long) (pen.size() - m), (st.H - Hfd).cwiseAbs().maxCoeff(), st.H.cwiseAbs().maxCoeff(),
+	             grad.cwiseAbs().maxCoeff());
+	for (intptr_t a = 0; a <= m; a++)
+	{
+		std::fprintf(stderr, "[PHON_DIAG_GAM_SATT]  ");
+		for (intptr_t b = 0; b <= m; b++) std::fprintf(stderr, " %12.6g/%-12.6g", st.H(a, b), Hfd(a, b));
+		std::fprintf(stderr, "\n");
+	}
+}
+
 Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    intptr_t n_parametric,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
@@ -4460,7 +4648,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    double ar_rho,
                    const std::vector<intptr_t> &ar_starts,
                    const PriorSpec *priors,
-                   const Array<String> *coef_names)
+                   const Array<String> *coef_names,
+                   bool satterthwaite)
 {
 	using namespace Eigen;
 
@@ -4864,7 +5053,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		VectorXd x = VectorXd::Constant(K, common);
 		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
 		coordinate_cycles(gauss_value, x, v, K, lo, hi, 6);
-		auto ftol_of = [&](double val) { return reml ? 1e-12 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
+		// Stopping rule (audit A4-F5): a predicted decrease below 1e-14 of the
+		// REML criterion's scale (1e-12 before batch 14: λ then stopped up to
+		// 4e-5 short in ln λ where the criterion is flat, enough to move
+		// standard errors and Satterthwaite's df by 1e-5), or 1e-12 of the GCV
+		// score, which is relative to the score itself and so does not depend
+		// on the unit of the response.
+		auto ftol_of = [&](double val) { return reml ? 1e-14 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
 		int it_total = 0;
 		auto tick = [&]() { newton_iterations++; if (progress) progress(std::min(++it_total, 99), 100); };
 		// Newton, then the coarse sweep, until the sweep finds nothing better;
@@ -5093,25 +5288,100 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		model.se[j] = std::sqrt(std::max(Vb(j, j), 0.0));
 	}
 
+	// ── Per-smooth EDF and test (mgcv's summary.gam) ─────────────
+	// (Before the coefficient tests: Model::has_gam_satterthwaite needs them.)
+
+	model.smooth_terms = smooth_term_tests(smooth_ranges, beta_vec, Vb, XtX, S_final, Minv_XtX,
+	                                       sigma2, true, (double)n - edf_total);
+
+	// Satterthwaite's df (a REML fit with a random term; see "Satterthwaite's
+	// degrees of freedom of GAMs" above): the information is stored on the
+	// model, which gives the df of any linear function of the coefficients.
+	bool has_random_term = false;
+	for (auto &sr : smooth_ranges)
+		if (sr.basis == "re" || sr.basis == "fs") has_random_term = true;
+	const bool use_satt = satterthwaite && reml && !bayes && has_random_term;
+	String satt_warning;
+	if (use_satt)
+	{
+		GamSatterthwaite st = gam_satterthwaite_setup(R0, f0, r0, pen, penalty_roots, log_lambda, n_minus_Mp);
+		if (st.ok && std::getenv("PHON_DIAG_GAM_SATT"))
+			check_gam_satterthwaite_hessian(st, R0, f0, r0, pen, penalty_roots, log_lambda, n_minus_Mp);
+		if (st.ok)
+		{
+			const intptr_t m = (intptr_t) st.free.size();
+			model.satt_varpar = Array<double>(m + 1, m + 1, 0.0);
+			for (intptr_t a = 0; a <= m; a++)
+				for (intptr_t b = 0; b <= m; b++) model.satt_varpar(a, b) = st.A(a, b);
+			model.satt_gam_pen = Array<double>(4 * m, 0.0);
+			std::vector<double> roots;
+			for (intptr_t a = 0; a < m; a++)
+			{
+				auto &pm = pen.penalties[(size_t) st.free[(size_t) a]];
+				// A diagonal penalty (random effects, random smooths) is kept as
+				// its diagonal, rows = 0 (see Model::satt_gam_pen).
+				const bool diag = penalty_is_diagonal(pm.S);
+				model.satt_gam_pen[4 * a] = (double) pm.col_start;
+				model.satt_gam_pen[4 * a + 1] = (double) pm.col_count;
+				model.satt_gam_pen[4 * a + 2] = diag ? 0.0 : (double) pm.E.rows();
+				model.satt_gam_pen[4 * a + 3] = std::pow(10.0, log_lambda[(size_t) st.free[(size_t) a]]) / sigma2;
+				if (diag)
+					for (intptr_t c = 0; c < pm.col_count; c++) roots.push_back(pm.S(c, c));
+				else
+					for (intptr_t r = 0; r < pm.E.rows(); r++)
+						for (intptr_t c = 0; c < pm.E.cols(); c++) roots.push_back(pm.E(r, c));
+			}
+			model.satt_gam_roots = Array<double>((intptr_t) roots.size(), 0.0);
+			for (size_t i = 0; i < roots.size(); i++) model.satt_gam_roots[(intptr_t) i] = roots[i];
+			satt_warning = st.warning;
+		}
+		else
+		{
+			satt_warning = String("The Satterthwaite degrees of freedom could not be computed (the derivatives of the "
+			                      "REML criterion in the variance parameters are not available at the estimates), so "
+			                      "no p-values are given for the parametric coefficients.");
+		}
+	}
+
 	// t-statistics and p-values for parametric terms only.
 	boost::math::students_t tdist(std::max(1.0, (double)n - edf_total));
 	// The df of each coefficient's test (Model::coef_df): n − edf for the
-	// parametric terms, none for the basis coefficients of the smooths.
+	// parametric terms (Satterthwaite's with a random term under REML), none
+	// for the basis coefficients of the smooths.
 	model.coef_df = Array<double>(p, std::numeric_limits<double>::quiet_NaN());
 	for (intptr_t j = 0; j < n_parametric; j++) model.coef_df[j] = std::max(1.0, (double)n - edf_total);
 	for (intptr_t j = 0; j < n_parametric; j++)
 	{
+		if (use_satt)
+		{
+			std::vector<double> e((size_t) p, 0.0);
+			e[(size_t) j] = 1.0;
+			const double df = model.gam_satterthwaite_df(e.data(), p);
+			model.coef_df[j] = df;
+			if (model.se[j] > 0)
+			{
+				model.stat[j] = model.beta[j] / model.se[j];
+				if (std::isfinite(df) && df > 0)
+				{
+					boost::math::students_t_distribution<double> td(df);
+					model.p[j] = 2.0 * boost::math::cdf(boost::math::complement(td, std::abs(model.stat[j])));
+				}
+				else
+					model.p[j] = std::numeric_limits<double>::quiet_NaN();
+			}
+			continue;
+		}
 		if (model.se[j] > 0)
 		{
 			model.stat[j] = model.beta[j] / model.se[j];
 			model.p[j] = 2.0 * boost::math::cdf(boost::math::complement(tdist, std::abs(model.stat[j])));
 		}
 	}
-
-	// ── Per-smooth EDF and test (mgcv's summary.gam) ─────────────
-
-	model.smooth_terms = smooth_term_tests(smooth_ranges, beta_vec, Vb, XtX, S_final, Minv_XtX,
-	                                       sigma2, true, (double)n - edf_total);
+	if (!satt_warning.empty())
+	{
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(satt_warning);
+	}
 
 	// Surface the selected log10(λ) per penalty on the model so
 	// callers (and the diagnostic env-var override) can introspect what the
@@ -5164,7 +5434,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	model.converged = true;
 	model.niter = 0;
-	model.method = reml ? Method::REML : Method::ML;
+	model.method = reml ? Method::REML : Method::GCV;   // GCV: GCV or UBRE (Model::fit_method_name)
 
 	check_penalized_fit(edf_total, p, model.smooth_terms, final_score, !bayes);
 	if (!bayes && !gcv_overridden && K > 0)
@@ -6518,7 +6788,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}
-	model.method = reml ? Method::REML : Method::ML;
+	model.method = reml ? Method::REML : Method::GCV;   // GCV: GCV or UBRE (Model::fit_method_name)
 	if (nu_on_bound != 0)
 	{
 		// Same wording as the mixed-model engine.

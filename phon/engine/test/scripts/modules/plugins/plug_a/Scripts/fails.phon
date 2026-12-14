@@ -1,0 +1,3 @@
+# Action script fixture: raises an error at line 3.
+var x = 1
+throw Error("boom")

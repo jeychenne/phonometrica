@@ -331,6 +331,43 @@ void Console::contextMenuEvent(QContextMenuEvent *e)
 
 void Console::runCode(const QString &code)
 {
+	execute([this, &code]() -> Variant {
+		// The console is a REPL, so design §11's interactive leniency applies: a bare
+		// `y = 10` at the prompt auto-declares a session global instead of erroring.
+		// The flag lives on the Runtime, which is shared with the editor and the CLI,
+		// so it is enabled only around this compile — a script must keep erroring on an
+		// assignment to an undeclared name. Imports are unaffected either way: the
+		// module loader compiles each imported module with its own CompileEnv.
+		struct InteractiveGuard
+		{
+			Runtime &rt;
+			explicit InteractiveGuard(Runtime &r) : rt(r) { rt.set_interactive(true); }
+			~InteractiveGuard() { rt.set_interactive(false); }
+		} lenient{m_runtime};
+
+		return m_runtime.do_string(code);
+	}, true, String());
+}
+
+void Console::runScript(const QString &path)
+{
+	auto bytes = path.toUtf8();
+	auto content = File::read_all(String(bytes.constData(), bytes.size()));
+	auto qcontent = QString::fromUtf8(content.data(), (int) content.size());
+	runCode(qcontent);
+}
+
+void Console::runFile(const QString &path, const std::vector<ModuleRef> &context)
+{
+	auto bytes = path.toUtf8();
+	String file(bytes.constData(), bytes.size());
+	execute([this, &file, &context]() -> Variant {
+		return m_runtime.run_file(file, context);
+	}, false, file);
+}
+
+void Console::execute(const std::function<Variant()> &job, bool show_result, const String &file)
+{
 	m_text_written = false;
 	m_in_runcode = true;
 	struct RunCodeGuard { Console *c; ~RunCodeGuard() { c->m_in_runcode = false; } } _guard{this};
@@ -355,22 +392,9 @@ void Console::runCode(const QString &code)
 
 	try
 	{
-		// The console is a REPL, so design §11's interactive leniency applies: a bare
-		// `y = 10` at the prompt auto-declares a session global instead of erroring.
-		// The flag lives on the Runtime, which is shared with the editor and the CLI,
-		// so it is enabled only around this compile — a script must keep erroring on an
-		// assignment to an undeclared name. Imports are unaffected either way: the
-		// module loader compiles each imported module with its own CompileEnv.
-		struct InteractiveGuard
-		{
-			Runtime &rt;
-			explicit InteractiveGuard(Runtime &r) : rt(r) { rt.set_interactive(true); }
-			~InteractiveGuard() { rt.set_interactive(false); }
-		} lenient{m_runtime};
+		auto result = job();
 
-		auto result = m_runtime.do_string(code);
-
-		if (!result.is_null())
+		if (show_result && !result.is_null())
 		{
 			auto s = stringify(result.value());
 			appendOutput(s);
@@ -382,8 +406,8 @@ void Console::runCode(const QString &code)
 		// The engine copies the error's structured backtrace (the script-side
 		// `e.frames` field) onto the exception at the do_string boundary. A
 		// single-frame trace is just the inline chunk itself and adds nothing
-		// beyond the message, so only deeper traces render.
-		if (e.frames.size() > 1)
+		// beyond the message, unless it names a file: then it says where the error is.
+		if (e.frames.size() > 1 || (!file.empty() && !e.frames.empty()))
 		{
 			std::vector<TraceEntry> trace;
 			trace.reserve(e.frames.size());
@@ -393,6 +417,17 @@ void Console::runCode(const QString &code)
 			showTrace(trace);
 		}
 	}
+	catch (SyntaxError &e)
+	{
+		// A file's compile error: say which file and line, since the console did not show the code.
+		if (!file.empty()) {
+			showError(QString("%1, line %2: %3").arg(QString::fromUtf8(file.data(), (int) file.size()))
+			          .arg((qlonglong) e.line).arg(QString::fromUtf8(e.what())));
+		}
+		else {
+			showError(e.what());
+		}
+	}
 	catch (std::exception &e)
 	{
 		showError(e.what());
@@ -400,14 +435,6 @@ void Console::runCode(const QString &code)
 
 	addPrompt();
 	emit codeExecuted();
-}
-
-void Console::runScript(const QString &path)
-{
-	auto bytes = path.toUtf8();
-	auto content = File::read_all(String(bytes.constData(), bytes.size()));
-	auto qcontent = QString::fromUtf8(content.data(), (int) content.size());
-	runCode(qcontent);
 }
 
 

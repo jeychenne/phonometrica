@@ -1,0 +1,5 @@
+# Action script fixture: declares a public function, like PFC's add_metadata.phon; it must be able to run twice.
+function plug_a_defined_here(x)
+	return x + 1
+end
+plug_a_defined_here(1)

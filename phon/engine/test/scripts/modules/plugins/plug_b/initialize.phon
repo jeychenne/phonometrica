@@ -1,0 +1,9 @@
+# Plugin module fixture: declares the same names as plug_a; both must keep their own.
+var re = "b"
+var counter = 100
+local function helper()
+	return "helper of b"
+end
+function plug_b_hello()
+	return helper()
+end

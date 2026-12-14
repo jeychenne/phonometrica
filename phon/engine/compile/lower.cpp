@@ -3062,6 +3062,21 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	// Pass 0: resolve imports first (design §11), so an imported module's public function
 	// names are known generics before any code — including forward references — is lowered.
 	// Imports are top-level only; a nested one is caught in compile_stmt.
+	// The embedder's implicit imports come first, with `for *` semantics: every public
+	// var/const/class of the context module is visible bare (assignments write through to
+	// the module's slot), and its public functions are callable bare. The chunk's own
+	// top-level declarations still shadow them (module_lookup is consulted first).
+	if (m_env)
+	{
+		for (intptr_t i = 0; i < m_env->context.size(); ++i)
+		{
+			LoadedModule *m = m_env->context[i];
+			for (intptr_t j = 0; j < m->functions.size(); ++j)
+				m_module_generics.insert(m->functions[j]);
+			for (auto id : m->ns.exported)
+				bind_imported_name(module_ast, m, NO_SYMBOL, Symbol(id), NO_SYMBOL);
+		}
+	}
 	for (auto &s : list->statements)
 		if (auto *imp = s->as<ImportStatement>())
 			compile_import(imp);

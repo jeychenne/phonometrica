@@ -1,0 +1,3 @@
+# Action script fixture: imports a module from its own folder.
+import plug_a_util
+plug_a_util_twice(21)

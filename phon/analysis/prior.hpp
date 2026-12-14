@@ -84,8 +84,17 @@ enum class Estimation { Frequentist, Bayesian };
 // REML log-likelihoods are NOT comparable across models with different
 // fixed-effects designs — the comparison machinery enforces this with
 // a hard error rather than a warning.
+//
+// GAMs (models with s(), te() or ti()): the method is the criterion that
+// selects the smoothing parameters. REML (Laplace REML for the families
+// other than the Gaussian) is their default (audit A4-F4); GCV is the
+// prediction-error criterion, GCV for Gaussian models and UBRE (Mallows'
+// C_p) for Poisson and binomial ones, as mgcv's method = "GCV.Cp". ML
+// selection of smoothing parameters is not available. A GAM saved by an
+// earlier version without a method was fitted by GCV/UBRE (its Method::ML
+// is read as GCV: Model::smoothing_by_gcv).
 
-enum class Method { ML, REML };
+enum class Method { ML, REML, GCV };
 
 
 // =====================================================================

@@ -1,0 +1,9 @@
+# Plugin module fixture (Runtime::load_module): same top-level names as plug_b.
+var re = "a"
+var counter = 0
+local function helper()
+	return "helper of a"
+end
+function plug_a_hello()
+	return helper()
+end

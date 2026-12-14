@@ -95,6 +95,9 @@ private:
 	// Shared by both the path-based and string-based constructors.
 	void parse_variant(Variant result);
 
+	// Parse the text of a protocol file as data (JSON, or the literal syntax older files used).
+	Variant read_text(const String &text);
+
 	Runtime &runtime;
 
 	Array<SearchField> m_fields;

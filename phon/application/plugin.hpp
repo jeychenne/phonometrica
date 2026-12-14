@@ -15,15 +15,14 @@
  *                                                                                                                     *
  * Created: 17/09/2019                                                                                                 *
  *                                                                                                                     *
- * Purpose: a plugin is a dynamically loaded add-on that extends Phonometrica. Plugins are loaded in the Tools menu.   *
+ * Purpose: a plugin is a dynamically loaded add-on that extends Phonometrica. Plugins are loaded in the Plugins menu. *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_PLUGIN_HPP
 #define PHONOMETRICA_PLUGIN_HPP
 
-#include <functional>
-#include <any>
+#include <vector>
 #include <phon/application/protocol.hpp>
 
 namespace phonometrica {
@@ -32,21 +31,72 @@ class Plugin final
 {
 public:
 
-	// Helper structure to add a script or a protocol to a the plugin's menu.
-	// FIXME: this should be std::variant<String,AutoProtocol> but Apple has broken support for C++17 on macOS 10.13
-	//  and I can't seem to get any variant alternative to work properly.
-	using MenuEntry = std::any;
+	// An entry of the plugin's menu: runs a script from Scripts/, or opens a page from Documentation/ (an .html
+	// target).
+	struct Action
+	{
+		String name;
+		String target;   // as written in description.phon
+		String shortcut; // optional key sequence, e.g. "Ctrl+Shift+M"
+	};
 
-	// Callback to add entries to the plugin's menu.
-	using Callback = std::function<void(String, MenuEntry)>;
+	// The contents of description.phon. The file must hold a literal table: it is read as data, never run.
+	struct Manifest
+	{
+		String id;          // stable identity; defaults to the plugin folder's name
+		String name;        // display name (menu title)
+		String version;     // "1" to "1.2.3.4"; may be empty
+		String min_version;   // oldest Phonometrica version the plugin works with; may be empty
+		String repository;  // https://github.com/<owner>/<repo>; may be empty
+		String description;
+		std::vector<Action> actions;
+	};
 
-	Plugin(Runtime &rt, String path, Callback menu_handle);
+	// Read and check the manifest of the plugin in folder `path`, without running any of its code. Throws a
+	// descriptive error if the file is missing, holds anything but literal values, or has an invalid key.
+	static Manifest read_manifest(Runtime &rt, const String &path);
 
+	// An empty string if the running Phonometrica satisfies the manifest's "requires" key, otherwise the message
+	// to show the user.
+	static String check_requirement(const Manifest &manifest);
+
+	// Letters, digits, '-' and '_', starting with a letter.
+	static bool is_valid_id(const String &id);
+
+	// Ids are compared case-insensitively.
+	static bool same_id(const String &a, const String &b);
+
+	// Load the plugin in folder `path`: its manifest must have been read with read_manifest() and pass
+	// check_requirement(). Loads initialize.phon as the plugin's module, and reads its protocols.
+	Plugin(Runtime &rt, String path, Manifest manifest);
+
+	// Runs finalize.phon, if any, in the plugin's context.
 	~Plugin();
 
 	String path() const { return m_path; }
 
+	String id() const { return m_manifest.id; }
+
 	String label() const;
+
+	String description() const { return m_manifest.description; }
+
+	String version() const { return m_manifest.version; }
+
+	const Manifest &manifest() const { return m_manifest; }
+
+	// The plugin's actions; target_path() gives the file an action refers to.
+	const std::vector<Action> &actions() const { return m_manifest.actions; }
+
+	String target_path(const Action &action) const;
+
+	const Array<AutoProtocol> &protocols() const { return m_protocols; }
+
+	bool has_entries() const;
+
+	// The modules a script of this plugin runs with (Runtime::run_file): the plugin's module, if it has an
+	// initialize.phon. Its public names are visible bare in the plugin's scripts.
+	std::vector<ModuleRef> context() const;
 
 	String get_script_directory() const;
 
@@ -64,33 +114,19 @@ public:
 
 	String get_protocol(const String &name) const;
 
-	bool has_entries() const;
-
-	String description() const { return m_description; }
-
-	String version() const { return m_version; }
-
-	const Array<AutoProtocol> &protocols() const { return m_protocols; }
-
 private:
 
-	void parse_description(Callback &callback);
-
-	void parse_protocols(Callback &callback);
+	void parse_protocols();
 
 	Runtime &runtime;
 
 	String m_path;
 
-	String m_label;
+	Manifest m_manifest;
 
-	String m_version;
-
-	String m_description;
+	ModuleRef m_module;
 
 	Array<AutoProtocol> m_protocols;
-
-	bool has_scripts = false;
 };
 
 using AutoPlugin = std::shared_ptr<Plugin>;

@@ -107,6 +107,9 @@ struct CompileEnv
 	bool debug = true;                  // session default for `debug` statements. A file's
 	                                    // `option debug = ...` can only narrow it, so a
 	                                    // host that sets false strips debug code outright
+	Vector<LoadedModule *> context;     // in: modules imported implicitly, as if the chunk began
+	                                    // with `import M for *` (a plugin's module, seen by the
+	                                    // plugin's scripts). They must already have run.
 	Vector<LoadedModule *> imports;     // out: modules imported (in encounter order)
 	Vector<uint32_t> public_functions;  // out: this module's public generic names
 	Vector<uint32_t> public_classes;    // out: this module's public class names

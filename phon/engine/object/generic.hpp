@@ -88,6 +88,13 @@ AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uin
 // generic is treated as undefined at name resolution.
 void remove_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg);
 
+// The code of the method with exactly `sig` in `g`, or null if there is none.
+void *method_code(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg);
+
+// Replace the code of the method with exactly `sig` (which must exist), bumping the epoch and clearing the memo
+// so that inline caches self-invalidate. Used to restore a method that a retracted registration had replaced.
+void set_method_code(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg, void *code);
+
 // Resolve the method for a call. Returns the selected Method (nullptr if none is
 // applicable). Selection is by argument *types* only; a reference argument
 // dispatches on its referent (ref-ness is uniform, not a dispatch dimension).

@@ -133,7 +133,6 @@ set(PHON_GGML_CPU_SOURCES
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/unary-ops.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/vec.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/ops.cpp
-    ${WHISPER_ROOT}/ggml/src/ggml-cpu/llamafile/sgemm.cpp
 )
 if(PHON_GGML_ARCH STREQUAL "ARM")
     list(APPEND PHON_GGML_CPU_SOURCES
@@ -145,6 +144,13 @@ elseif(PHON_GGML_ARCH STREQUAL "x86")
         ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/x86/quants.c
         ${WHISPER_ROOT}/ggml/src/ggml-cpu/arch/x86/repack.cpp
     )
+endif()
+
+# Tiled matrix products from llamafile (upstream's GGML_LLAMAFILE=ON). They round differently from the built-in
+# dot products, so a transcription can differ by a word here and there; turn them off to reproduce older output.
+option(PHON_GGML_LLAMAFILE "Use llamafile's matrix products in ggml's CPU backend" ON)
+if(PHON_GGML_LLAMAFILE)
+    list(APPEND PHON_GGML_CPU_SOURCES ${WHISPER_ROOT}/ggml/src/ggml-cpu/llamafile/sgemm.cpp)
 endif()
 
 add_library(ggml-cpu STATIC ${PHON_GGML_CPU_SOURCES})
@@ -161,8 +167,9 @@ target_include_directories(ggml-cpu
 # Runtime weight repacking of Q4_0/Q8_0 etc. into SIMD-friendly layouts (upstream default).
 target_compile_definitions(ggml-cpu PRIVATE GGML_USE_CPU_REPACK)
 
-# Tiled matrix products from llamafile (upstream's GGML_LLAMAFILE=ON).
-target_compile_definitions(ggml-cpu PRIVATE GGML_USE_LLAMAFILE)
+if(PHON_GGML_LLAMAFILE)
+    target_compile_definitions(ggml-cpu PRIVATE GGML_USE_LLAMAFILE)
+endif()
 
 target_link_libraries(ggml-cpu PRIVATE ggml-base)
 

@@ -193,9 +193,17 @@ export_case("poisson_nested", fit("count ~ task + task:age", disfl, "poisson"), 
 var gam = load(data_path("gam_test.csv"))
 var gam_ext = load(data_path("gam_ext.csv"))
 var reml = {"fit_method": "REML"}
-export_case("gam_gaussian_gcv", fit("y_gauss ~ vowel + s(duration, k=10)", gam), gam, {})
-export_case("gam_poisson_ubre", fit("y_count ~ s(duration, k=8) + s(age, k=8)", gam, "poisson"), gam, {})
-export_case("gam_binomial_ubre", fit("y_bin ~ s(duration, k=8) + s(age, k=8)", gam, "binomial"), gam, {})
+# The cases designed under the GCV/UBRE default of their time state it: REML
+# is the default criterion of GAMs since fix batch 14 (audit A4-F4).
+var gcv = {"fit_method": "GCV"}
+export_case("gam_gaussian_gcv", fit("y_gauss ~ vowel + s(duration, k=10)", gam, "gaussian", gcv), gam, {})
+export_case("gam_poisson_ubre", fit("y_count ~ s(duration, k=8) + s(age, k=8)", gam, "poisson", gcv), gam, {})
+export_case("gam_binomial_ubre", fit("y_bin ~ s(duration, k=8) + s(age, k=8)", gam, "binomial", gcv), gam, {})
+# The default (REML): fit.R must say method = "REML"; with a random term, the
+# parametric terms have Satterthwaite's df, which the comparison does not
+# cover (estimates and SEs only), so it must still agree.
+export_case("gam_default_reml", fit("y_gauss ~ vowel + s(duration, k=10)", gam), gam, {})
+export_case("gam_re_satterthwaite", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam), gam, {})
 export_case("gam_gaussian_reml", fit("y_gauss ~ s(duration, k=8) + s(age, k=8)", gam, "gaussian", reml), gam, {})
 export_case("gam_poisson_reml", fit("y_count ~ s(duration, k=8) + s(age, k=8)", gam, "poisson", reml), gam, {})
 # Extended families: REML, θ / φ / σ, ν estimated jointly. The negative
@@ -210,12 +218,12 @@ export_case("gam_by_factor", fit("y_gauss ~ vowel + s(duration, by=vowel, k=8)",
 # Tensor product smooths te(): one λ per margin (fit.R compares the second as
 # "te(duration,age)#sp2"), and by-factor te() with one tensor smooth per level.
 export_case("gam_te", fit("y_gauss ~ vowel + te(duration, age, k=c(6, 4))", gam, "gaussian", reml), gam, {})
-export_case("gam_te_by_factor", fit("y_count ~ vowel + te(duration, age, by=vowel, k=4)", gam, "poisson"), gam, {})
+export_case("gam_te_by_factor", fit("y_count ~ vowel + te(duration, age, by=vowel, k=4)", gam, "poisson", gcv), gam, {})
 export_case("gam_ti", fit("y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duration, age)", gam, "gaussian", reml), gam, {})
 # Random-effect smooths: intercepts alongside a spline, and uncorrelated slopes
 # (numeric by-variable) whose variance both programs shrink to ~0.
-export_case("gam_re", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam), gam, {})
-export_case("gam_re_slopes", fit("y_gauss ~ duration + s(speaker, bs=re) + s(speaker, by=duration, bs=re)", gam), gam, {})
+export_case("gam_re", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam, "gaussian", gcv), gam, {})
+export_case("gam_re_slopes", fit("y_gauss ~ duration + s(speaker, bs=re) + s(speaker, by=duration, bs=re)", gam, "gaussian", gcv), gam, {})
 # Difference smooths (audit A4-F1): s(duration) plus s(duration, by=vowel)
 # leaves out the reference level of vowel; the script must fit the same model
 # with an ordered copy of vowel (mgcv builds no smooth for its first level),
@@ -251,7 +259,7 @@ add_column(gam_odd, get_column(gam_odd, "vowel"), "voyelle prononcée")
 add_column(gam_odd, get_column(gam_odd, "speaker"), "locuteur id")
 var refs_gam = {"voyelle prononcée": "u"}
 var go1 = fit("'y (Hz)' ~ 'voyelle prononcée' + s('durée (ms)', by='voyelle prononcée', k=8)", gam_odd, "gaussian", {"fit_method": "REML", "reference_levels": refs_gam})
-var go2 = fit("'y (Hz)' ~ 'durée (ms)' + s('locuteur id', bs=re) + s('locuteur id', by='durée (ms)', bs=re)", gam_odd)
+var go2 = fit("'y (Hz)' ~ 'durée (ms)' + s('locuteur id', bs=re) + s('locuteur id', by='durée (ms)', bs=re)", gam_odd, "gaussian", {"fit_method": "GCV"})
 try
     export_r([go1, go2], gam_odd, join_path(OUT, "gam_odd_names"), {"reference_levels": refs_gam})
     record_pass()
@@ -269,8 +277,8 @@ end
 var gar = load(data_path("gam_ar.csv"))
 add_column(gar, get_column(gar, "time") * -1, "neg_time")
 export_case("gam_ar_series_reml", fit("y ~ vowel + s(time, by=vowel, k=10) + s(speaker, bs=re)", gar, "gaussian", {"rho": 0.6, "series": "series", "fit_method": "REML"}), gar, {})
-export_case("gam_ar_start_gcv", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": 0.6, "ar_start": "start"}), gar, {})
-export_case("gam_ar_one_series_auto", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": "auto"}), gar, {})
+export_case("gam_ar_start_gcv", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": 0.6, "ar_start": "start", "fit_method": "GCV"}), gar, {})
+export_case("gam_ar_one_series_auto", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": "auto", "fit_method": "GCV"}), gar, {})
 export_case("gam_ar_time_sorted", fit("y ~ vowel + s(time, by=vowel, k=10)", gar, "gaussian", {"rho": 0.6, "series": "series", "time": "neg_time", "fit_method": "REML"}), gar, {})
 
 # ── Several models in one export ─────────────────────────────────────
@@ -304,7 +312,7 @@ var mc = fit("f1 ~ vowel * gender", multi)
 var md = fit("f1 ~ vowel", multi, "gaussian", Prior())
 # A GAM alongside glmmTMB models: mgcv attaches nlme, which must not get in
 # glmmTMB's way.
-var me = fit("f2 ~ vowel + s(speaker, bs=re)", multi)
+var me = fit("f2 ~ vowel + s(speaker, bs=re)", multi, "gaussian", {"fit_method": "GCV"})
 try
     export_r([ma, mb, mc, md, me], multi, join_path(OUT, "multi_model_rows_and_skip"))
     record_pass()

@@ -122,7 +122,7 @@ std::map<String, String> parse_reference_levels(Isolate &iso, const Variant &v, 
 }
 
 // The options-Table parser of the old fit_opts callbacks: strict key/value
-// validation ("fit_method" = ML | REML, case-insensitive; "reference_levels"
+// validation ("fit_method" = ML | REML, or GCV (UBRE) for GAMs, case-insensitive; "reference_levels"
 // = {variable: level}, the scripting counterpart of the analysis view's
 // reference-level setting).
 stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
@@ -150,9 +150,13 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 				opts.method = stats::Method::ML;
 			else if (upper == "REML")
 				opts.method = stats::Method::REML;
+			// GAMs: the smoothing criterion (audit A4-F8); "UBRE" is a synonym
+			// of "GCV" (the criterion is GCV or UBRE by family).
+			else if (upper == "GCV" || upper == "UBRE")
+				opts.method = stats::Method::GCV;
 			else
 				iso.raise(String::format("[Value error] fit() options: \"fit_method\" must be "
-				                         "\"ML\" or \"REML\" (got \"%s\")",
+				                         "\"ML\" or \"REML\", or for a GAM \"REML\" or \"GCV\" (got \"%s\")",
 				                         val.data()),
 				          0);
 		}
@@ -568,7 +572,8 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("estimation",
 	                    [](const Model &m) { return String(stats::estimation_name(m.estimation)); });
 	rt.add_field<Model>("fit_method", [](const Model &m) {
-		return String(m.method == stats::Method::REML ? "REML" : "ML");
+		// GAMs: the smoothing criterion, "REML", "GCV" or "UBRE" (audit A4-F8).
+		return String(m.fit_method_name());
 	});
 	// AR(1) residuals (Gaussian GAMs): rho (0 without AR), the number of
 	// series, the normalized residuals (mgcv's std.rsd), and the smoothing

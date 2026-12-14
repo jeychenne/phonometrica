@@ -401,6 +401,61 @@ public:
 		}
 
 		m_cache[path] = nullptr; // in-progress marker (cycle guard)
+		std::unique_ptr<LoadedModule> lm;
+		try
+		{
+			lm = compile_file(path);
+		}
+		catch (...)
+		{
+			m_cache.erase(path); // a failed compile must not look like a permanent import cycle
+			throw;
+		}
+		LoadedModule *raw = lm.get();
+		m_cache[path] = raw;             // replace the in-progress marker
+		m_owned.push_back(std::move(lm));
+		m_order.push_back(raw);          // post-order: this module's deps are already listed
+		return raw;
+	}
+
+	// Forget the cached modules whose file is inside `dir` (a canonical directory path
+	// ending with a separator), so that the next `import` reads and compiles them again.
+	// The LoadedModule objects stay alive (m_owned): closures created by their code may
+	// still be held in variables, and they borrow its Proto tree.
+	intptr_t evict(const std::string &dir)
+	{
+		intptr_t count = 0;
+		for (auto it = m_cache.begin(); it != m_cache.end();)
+		{
+			if (it->second && it->first.compare(0, dir.size(), dir) == 0)
+			{
+				LoadedModule *lm = it->second;
+				m_order.erase(std::remove(m_order.begin(), m_order.end(), lm), m_order.end());
+				it = m_cache.erase(it);
+				++count;
+			}
+			else
+			{
+				++it;
+			}
+		}
+		return count;
+	}
+
+	// Compile `path` as a new module instance that is NOT cached and not part of the
+	// import load order: Runtime::load_module runs its top level itself. Its own imports
+	// go through load() as usual. The manager owns the result.
+	LoadedModule *compile_instance(const std::string &path)
+	{
+		std::unique_ptr<LoadedModule> lm = compile_file(path);
+		LoadedModule *raw = lm.get();
+		m_owned.push_back(std::move(lm));
+		return raw;
+	}
+
+private:
+	std::unique_ptr<LoadedModule> compile_file(const std::string &path)
+	{
 		Source source = Source::from_file(path);
 		Parser parser(source);
 		AutoAst ast = parser.parse();
@@ -419,15 +474,9 @@ public:
 			lm->classes.insert(env.public_classes[i]);
 		lm->main = std::move(cm.main);
 		stamp_source_path(lm->main.get(), path);
-
-		LoadedModule *raw = lm.get();
-		m_cache[path] = raw;             // replace the in-progress marker
-		m_owned.push_back(std::move(lm));
-		m_order.push_back(raw);          // post-order: this module's deps are already listed
-		return raw;
+		return lm;
 	}
 
-private:
 	std::string resolve(std::string_view name, const std::string &from_dir) const
 	{
 		std::vector<std::string> dirs;
@@ -527,10 +576,20 @@ struct Runtime::State
 	bool debug = true;
 	Isolate isolate;
 
-	// Compile `source` against the persistent namespace and run it: the common body
-	// behind do_string (`dir`/`path` empty) and do_file (the file's directory feeds
-	// import resolution; its path feeds get_script_path()).
-	Variant run(Source source, const std::string &dir, const std::string &path);
+	// Compile `source` against the namespace `ns` and run it: the common body behind
+	// do_string (`dir`/`path` empty), do_file (the file's directory feeds import
+	// resolution; its path feeds get_script_path()) and run_file (a fresh namespace and
+	// implicit `context` imports). `interactive` gates the REPL leniencies.
+	Variant run(Source source, const std::string &dir, const std::string &path,
+	            ModuleNamespace &ns, bool interactive, const Vector<LoadedModule *> &context = {});
+
+	// Run the top level of every imported module that has not run yet (dependency
+	// order), then `main` with `path` as the running script. Sets and restores the
+	// current isolate/collector and cleans up on error. Returns the trailing value.
+	Variant execute_main(Proto *main_proto, const std::string &path);
+
+	// Grow the isolate's module-slot vector to cover every slot handed out so far.
+	void grow_slots(int at_least);
 };
 
 Runtime::Runtime() : m_state(std::make_unique<State>()) { init_runtime(); }
@@ -540,7 +599,7 @@ Variant Runtime::do_string(const String &code)
 {
 	Source source =
 	    Source::from_string(std::string(code.data(), static_cast<size_t>(code.size())));
-	return m_state->run(std::move(source), "", "");
+	return m_state->run(std::move(source), "", "", m_state->shell, m_state->interactive);
 }
 
 Variant Runtime::do_string(const String &code, const String &path)
@@ -550,7 +609,8 @@ Variant Runtime::do_string(const String &code, const String &path)
 	std::string p(path.data(), static_cast<size_t>(path.size()));
 	Source source =
 	    Source::from_string(std::string(code.data(), static_cast<size_t>(code.size())), p);
-	return m_state->run(std::move(source), fs::path(p).parent_path().string(), p);
+	return m_state->run(std::move(source), fs::path(p).parent_path().string(), p, m_state->shell,
+	                    m_state->interactive);
 }
 
 std::string Runtime::disassemble(const String &code)
@@ -575,7 +635,211 @@ Variant Runtime::do_file(const String &path)
 	fs::path canon = fs::weakly_canonical(fs::path(p), ec);
 	std::string cpath = (ec || canon.empty()) ? p : canon.string();
 	Source source = Source::from_file(cpath); // throws std::runtime_error if unreadable
-	return m_state->run(std::move(source), fs::path(cpath).parent_path().string(), cpath);
+	// A file never gets the REPL leniencies (design §11), whatever the console set.
+	return m_state->run(std::move(source), fs::path(cpath).parent_path().string(), cpath,
+	                    m_state->shell, false);
+}
+
+namespace {
+
+std::string canonical_path(const String &path)
+{
+	std::string p(path.data(), static_cast<size_t>(path.size()));
+	std::error_code ec;
+	fs::path canon = fs::weakly_canonical(fs::path(p), ec);
+	return (ec || canon.empty()) ? p : canon.string();
+}
+
+} // namespace
+
+void Runtime::unload_directory(const String &dir)
+{
+	State &st = *m_state;
+	std::string cdir = canonical_path(dir);
+	if (cdir.empty())
+		return;
+	if (cdir.back() != fs::path::preferred_separator)
+		cdir.push_back(fs::path::preferred_separator);
+	auto inside = [&cdir](const std::string &path) { return path.compare(0, cdir.size(), cdir) == 0; };
+
+	// Retracting releases closures, which needs the isolate/collector context (as
+	// from_json). It never runs script code.
+	Isolate &iso = st.isolate;
+	const bool owns_run = iso.frames.size() == 0;
+	Isolate *prev = current_isolate();
+	CycleCollector *prev_cc = current_collector();
+	if (owns_run)
+	{
+		set_current_isolate(&iso);
+		set_current_collector(&iso.collector());
+	}
+	iso.retract_methods([&inside](Cell *closure) {
+		auto *c = reinterpret_cast<ClosureCell *>(closure);
+		return c && c->proto && inside(c->proto->source_path);
+	});
+	if (owns_run)
+	{
+		set_current_isolate(prev);
+		set_current_collector(prev_cc);
+	}
+	st.modules.evict(cdir);
+}
+
+ModuleRef Runtime::load_module(const String &path)
+{
+	State &st = *m_state;
+	std::string cpath = canonical_path(path);
+	if (!fs::is_regular_file(cpath))
+		throw std::runtime_error("cannot read module file \"" + cpath + "\"");
+	LoadedModule *lm = st.modules.compile_instance(cpath);
+	st.grow_slots(lm->ns.num_slots);
+	st.execute_main(lm->main.get(), lm->path);
+	lm->has_run = true;
+	return ModuleRef(lm);
+}
+
+Variant Runtime::run_file(const String &path, const std::vector<ModuleRef> &context)
+{
+	State &st = *m_state;
+	std::string cpath = canonical_path(path);
+	Source source = Source::from_file(cpath); // throws std::runtime_error if unreadable
+	Vector<LoadedModule *> mods;
+	for (const auto &ref : context)
+		if (ref.m_module)
+			mods.push_back(ref.m_module);
+	// A fresh namespace for this run only. Its slots come from the session allocator,
+	// so closures created by the run stay valid after it returns (the compiled chunk is
+	// kept in `history`), but nothing else can name them.
+	ModuleNamespace ns;
+	return st.run(std::move(source), fs::path(cpath).parent_path().string(), cpath, ns, false, mods);
+}
+
+namespace {
+
+// Build the value of a literal expression from its syntax tree, refusing anything that
+// would have to run (read_literal_file). Allocates cells: the caller sets the isolate.
+Variant literal_value(Ast *node)
+{
+	auto refuse = [node](const char *what) {
+		throw SyntaxError(std::string("[Syntax error] only literal values are allowed here (strings, numbers, "
+		                              "booleans, null, lists and tables), not ") + what,
+		                  node->line, node->column, 1);
+	};
+	switch (node->kind)
+	{
+		case NodeKind::NullLiteral:
+			return Variant();
+		case NodeKind::BoolLiteral:
+			return Variant(Value::make_bool(node->as<BoolLiteral>()->value));
+		case NodeKind::IntegerLiteral:
+			return Variant::from_int(node->as<IntegerLiteral>()->value);
+		case NodeKind::FloatLiteral:
+			return Variant::from_double(node->as<FloatLiteral>()->value);
+		case NodeKind::StringLiteral:
+			return Variant::make(node->as<StringLiteral>()->value);
+		case NodeKind::UnaryExpression:
+		{
+			auto *u = node->as<UnaryExpression>();
+			bool sign = u->op == Lexeme::Minus || u->op == Lexeme::Plus;
+			if (sign && u->operand->is<IntegerLiteral>())
+			{
+				int64_t v = u->operand->as<IntegerLiteral>()->value;
+				return Variant::from_int(u->op == Lexeme::Minus ? -v : v);
+			}
+			if (sign && u->operand->is<FloatLiteral>())
+			{
+				double v = u->operand->as<FloatLiteral>()->value;
+				return Variant::from_double(u->op == Lexeme::Minus ? -v : v);
+			}
+			refuse("an operator");
+		}
+		case NodeKind::ListLiteral:
+		{
+			List list;
+			for (auto &item : node->as<ListLiteral>()->items)
+				list.append(literal_value(item.get()));
+			return Variant::make(list);
+		}
+		case NodeKind::TableLiteral:
+		{
+			auto *t = node->as<TableLiteral>();
+			Table table;
+			for (size_t i = 0; i < t->keys.size(); ++i)
+				table.set(literal_value(t->keys[i].get()), literal_value(t->values[i].get()));
+			return Variant::make(table);
+		}
+		case NodeKind::StringInterpolation:
+			refuse("an interpolated string (\"{...}\" inside a string)");
+		case NodeKind::Variable:
+			refuse("a variable");
+		case NodeKind::CallExpression:
+			refuse("a function call");
+		default:
+			refuse("an expression");
+	}
+	return Variant(); // unreachable
+}
+
+} // namespace
+
+Variant Runtime::read_literal_file(const String &path)
+{
+	std::string cpath = canonical_path(path);
+	return read_literal_source(Source::from_file(cpath)); // throws std::runtime_error if unreadable
+}
+
+Variant Runtime::read_literal(const String &code)
+{
+	return read_literal_source(Source::from_string(std::string(code.data(), static_cast<size_t>(code.size()))));
+}
+
+Variant Runtime::read_literal_source(Source source)
+{
+	Parser parser(source);
+	AutoAst ast = parser.parse(); // SyntaxError on malformed text
+	auto *list = ast->as<StatementList>();
+	Ast *expr = nullptr;
+	for (auto &stmt : list->statements)
+	{
+		auto *es = stmt->as<ExpressionStatement>();
+		if (!es || expr)
+			throw SyntaxError("[Syntax error] the file must contain a single literal value and no statements",
+			                  stmt->line, stmt->column, 1);
+		expr = es->expr.get();
+	}
+	if (!expr)
+		throw SyntaxError("[Syntax error] the file is empty: it must contain a literal value", 1, 0, 1);
+
+	// Building tables and lists allocates cells, so it needs the isolate/collector
+	// context, as from_json does. Nothing runs, so there is nothing to unwind.
+	Isolate &iso = m_state->isolate;
+	const bool owns_run = iso.frames.size() == 0;
+	Isolate *prev = current_isolate();
+	CycleCollector *prev_cc = current_collector();
+	if (owns_run)
+	{
+		set_current_isolate(&iso);
+		set_current_collector(&iso.collector());
+	}
+	try
+	{
+		Variant out = literal_value(expr);
+		if (owns_run)
+		{
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+		}
+		return out;
+	}
+	catch (...)
+	{
+		if (owns_run)
+		{
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+		}
+		throw;
+	}
 }
 
 void Runtime::set_interactive(bool on) noexcept
@@ -603,7 +867,19 @@ void Runtime::add_global(const char *name, const Variant &value)
 	st.isolate.module_slots[slot] = value;
 }
 
-Variant Runtime::State::run(Source source, const std::string &dir, const std::string &path)
+void Runtime::State::grow_slots(int at_least)
+{
+	// Design §11: one shared vector; indices never move, so growth preserves values.
+	int total = modules.total_slots();
+	if (total < at_least)
+		total = at_least;
+	if (isolate.module_slots.size() < total)
+		isolate.module_slots.resize(total);
+}
+
+Variant Runtime::State::run(Source source, const std::string &dir, const std::string &path,
+                            ModuleNamespace &ns, bool interactive_mode,
+                            const Vector<LoadedModule *> &context)
 {
 	State &st = *this;
 
@@ -611,17 +887,12 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 	CompileEnv env;
 	env.loader = &st.modules; // resolves `import`, allocates session-global slots
 	env.dir = dir;            // "" for a <string> chunk: no file directory
-	env.interactive = st.interactive;
+	env.interactive = interactive_mode;
 	env.debug = st.debug;
-	compile_source_parsed(std::move(source), st.shell, *cm, &env);
+	env.context = context;
+	compile_source_parsed(std::move(source), ns, *cm, &env);
 
-	// Grow the Isolate's module-slot vector to cover every module's session-global slots
-	// (design §11: one shared vector; indices never move, so growth preserves values).
-	int total = st.modules.total_slots();
-	if (total < st.shell.num_slots)
-		total = st.shell.num_slots;
-	if (st.isolate.module_slots.size() < total)
-		st.isolate.module_slots.resize(total);
+	st.grow_slots(ns.num_slots);
 
 	// Keep the Proto tree alive: module-slot closures created by this chunk outlive
 	// the call and borrow their Proto.
@@ -630,6 +901,12 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 		stamp_source_path(main_proto, path);
 	st.history.push_back(std::move(cm));
 
+	return st.execute_main(main_proto, path);
+}
+
+Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
+{
+	State &st = *this;
 	Isolate *prev = current_isolate();
 	CycleCollector *prev_cc = current_collector();
 	set_current_isolate(&st.isolate);

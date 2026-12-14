@@ -1,0 +1,223 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 13/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <algorithm>
+#include <phon/application/plugin_manager.hpp>
+#include <phon/error.hpp>
+#include <phon/runtime.hpp>
+#include <phon/utils/file_system.hpp>
+
+namespace phonometrica {
+
+PluginManager::PluginManager(Runtime &rt, Callbacks callbacks) :
+	runtime(rt), m_callbacks(std::move(callbacks))
+{
+
+}
+
+PluginManager::~PluginManager()
+{
+	// At exit, only finalize.phon matters: the session is going away, so there is nothing to retract.
+	while (!m_plugins.empty()) {
+		m_plugins.remove_at(m_plugins.size() - 1);
+	}
+}
+
+void PluginManager::load_all()
+{
+	// A candidate plugin: a folder with a readable manifest. Later directories (the user's) replace earlier ones
+	// (the system's) when ids match; within one directory a duplicate id is an error.
+	struct Candidate
+	{
+		String path;
+		Plugin::Manifest manifest;
+		size_t dir_index;
+	};
+	std::vector<Candidate> candidates;
+
+	for (size_t d = 0; d < m_dirs.size(); d++)
+	{
+		auto &plugin_dir = m_dirs[d];
+		if (!filesystem::exists(plugin_dir))
+			continue;
+
+		auto files = filesystem::list_directory(plugin_dir);
+		std::sort(files.begin(), files.end());
+
+		for (auto &name : files)
+		{
+			String path = filesystem::join(plugin_dir, name);
+			// Folders starting with a dot are reserved (staging and backup folders of the plugin installer).
+			if (name.starts_with('.') || !filesystem::is_directory(path))
+				continue;
+			if (filesystem::exists(filesystem::join(path, "ignore.txt")))
+				continue;
+
+			String label = name;
+			try
+			{
+				auto manifest = Plugin::read_manifest(runtime, path);
+				label = manifest.name;
+				auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate &c) {
+					return Plugin::same_id(c.manifest.id, manifest.id);
+				});
+				if (it == candidates.end())
+				{
+					candidates.push_back({path, std::move(manifest), d});
+				}
+				else if (it->dir_index < d)
+				{
+					// A user plugin replaces the system plugin with the same id.
+					*it = {path, std::move(manifest), d};
+				}
+				else
+				{
+					throw error("Plugin \"%\" in % has the same id (\"%\") as the plugin in %. Plugin ids must be "
+					            "unique.", manifest.name, path, manifest.id, it->path);
+				}
+			}
+			catch (std::exception &e)
+			{
+				if (m_callbacks.failed) m_callbacks.failed(path, label, String(e.what()));
+			}
+		}
+	}
+
+	for (auto &c : candidates)
+	{
+		// A plugin written for a newer Phonometrica is not loaded.
+		auto msg = Plugin::check_requirement(c.manifest);
+		if (!msg.empty())
+		{
+			if (m_callbacks.refused) m_callbacks.refused(c.manifest, msg);
+			continue;
+		}
+
+		String name = c.manifest.name;
+		try
+		{
+			load(c.path, std::move(c.manifest));
+		}
+		catch (std::exception &e)
+		{
+			if (m_callbacks.failed) m_callbacks.failed(c.path, name, String(e.what()));
+		}
+	}
+}
+
+void PluginManager::unload_all()
+{
+	while (!m_plugins.empty()) {
+		remove_at(m_plugins.size() - 1);
+	}
+}
+
+void PluginManager::reload_all()
+{
+	unload_all();
+	// A plugin that failed to load left code behind too (initialize.phon may have run halfway): forget everything that
+	// came from the plugin folders, loaded or not.
+	for (auto &dir : m_dirs)
+	{
+		if (filesystem::exists(dir)) {
+			runtime.unload_directory(dir);
+		}
+	}
+	load_all();
+}
+
+Plugin *PluginManager::load(const String &path)
+{
+	auto manifest = Plugin::read_manifest(runtime, path);
+	if (auto msg = Plugin::check_requirement(manifest); !msg.empty()) {
+		throw error(msg);
+	}
+	return load(path, std::move(manifest));
+}
+
+Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
+{
+	if (auto *other = find(manifest.id))
+	{
+		throw error("Plugin \"%\" in % has the same id (\"%\") as the plugin in %. Plugin ids must be unique.",
+		            manifest.name, path, manifest.id, other->path());
+	}
+
+	AutoPlugin plugin;
+	try
+	{
+		plugin = std::make_shared<Plugin>(runtime, path, std::move(manifest));
+	}
+	catch (...)
+	{
+		// initialize.phon may have defined functions before it failed: take them back, so that a plugin that failed to
+		// load leaves nothing behind.
+		runtime.unload_directory(path);
+		throw;
+	}
+
+	m_plugins.append(plugin);
+	if (m_callbacks.loaded) m_callbacks.loaded(*plugin);
+
+	return plugin.get();
+}
+
+void PluginManager::unload(Plugin *plugin)
+{
+	for (intptr_t i = 0; i < m_plugins.size(); i++)
+	{
+		if (m_plugins[i].get() == plugin)
+		{
+			remove_at(i);
+			return;
+		}
+	}
+}
+
+void PluginManager::remove_at(intptr_t index)
+{
+	auto plugin = m_plugins[index];
+	auto path = plugin->path();
+	if (m_callbacks.unloading) m_callbacks.unloading(*plugin);
+	m_plugins.remove_at(index);
+	// The last reference: ~Plugin runs finalize.phon, which may still call the plugin's functions, so the session
+	// forgets the folder's code only afterwards.
+	plugin.reset();
+	runtime.unload_directory(path);
+}
+
+Plugin *PluginManager::find(const String &name) const
+{
+	// By id first (case-insensitive), then by display name.
+	for (auto &plugin : m_plugins)
+	{
+		if (Plugin::same_id(plugin->id(), name))
+			return plugin.get();
+	}
+	for (auto &plugin : m_plugins)
+	{
+		if (plugin->label() == name)
+			return plugin.get();
+	}
+	return nullptr;
+}
+
+} // namespace phonometrica

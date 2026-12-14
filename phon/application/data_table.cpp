@@ -587,7 +587,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		// A3a-F4, A2-F13): t for Gaussian linear models, Gaussian GAMs and
 		// Gaussian mixed models (these with Satterthwaite's df in a df column,
 		// as lmerTest), z for every other family, the Student t included.
-		const bool df_col = m.has_random_effects() && m.is_gaussian();
+		const bool df_col = (m.has_random_effects() && m.is_gaussian()) || m.has_gam_satterthwaite();   // A4-F12
 		const bool use_t = m.coef_tests_use_t();
 		const char *stat_label = use_t ? "t value" : "z value";
 		const char *p_label = use_t ? "Pr(>|t|)" : "Pr(>|z|)";
@@ -598,7 +598,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 			snprintf(b, sizeof(b), "%.2f", df);
 			return b;
 		};
-		rt.printf("Fixed effects:\n");
+		rt.printf("Fixed effects%s:\n", m.gam_test_reference().c_str());
 
 		int name_w = summary_column_width(m.coef_names, 24);
 		std::string lbl_fmt = "%-" + std::to_string(name_w) + "s";
@@ -1176,9 +1176,13 @@ void DataTable::initialize(Runtime &rt)
 					opts.method = stats::Method::ML;
 				else if (upper == "REML")
 					opts.method = stats::Method::REML;
+				// GAMs: the smoothing criterion (audit A4-F8); "UBRE" is a synonym
+				// of "GCV" (the criterion is GCV or UBRE by family).
+				else if (upper == "GCV" || upper == "UBRE")
+					opts.method = stats::Method::GCV;
 				else
 					iso.raise(String::format("[Value error] fit() options: \"fit_method\" must be "
-					                         "\"ML\" or \"REML\" (got \"%s\")", val.data()), 0);
+					                         "\"ML\" or \"REML\", or for a GAM \"REML\" or \"GCV\" (got \"%s\")", val.data()), 0);
 			}
 			else if (key == "rho")
 			{
@@ -2553,7 +2557,8 @@ void DataTable::initialize(Runtime &rt)
 	// fits this returns "ML" (the engine uses ML internally), and the user
 	// should rely on `estimation` to distinguish Bayesian from frequentist.
 	rt.add_field<Model>("fit_method", [](const Model &m) {
-		return String(m.method == stats::Method::REML ? "REML" : "ML");
+		// GAMs: the smoothing criterion, "REML", "GCV" or "UBRE" (audit A4-F8).
+		return String(m.fit_method_name());
 	});
 	// AR(1) residuals (Gaussian GAMs): rho (0 without AR), the number of
 	// series, the normalized residuals (mgcv's std.rsd), and the smoothing

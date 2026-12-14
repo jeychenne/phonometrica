@@ -129,14 +129,19 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 	if (bayesian) {
 		model = stats::fit(*m_source, formula, family, existing.priors,
 		                    m_reference_levels, std::move(progress), max_iter);
-	} else if (existing.method == stats::Method::REML || existing.has_ar()
+	} else if (existing.method == stats::Method::REML || existing.has_ar() || existing.has_smooth_terms()
 	           || (existing.has_random_effects() && existing.is_gaussian())) {
 		// A Gaussian mixed model fitted by ML is refitted by ML: the default
 		// of fit() for these models is REML (audit A3a-F4).
+		// A GAM keeps its smoothing criterion: REML, or GCV/UBRE (also a GAM
+		// saved by a version whose default that was; the default is now REML,
+		// audit A4-F4).
 		// AR(1) residuals: refit with the same series specification, and
 		// re-estimate ρ if it was estimated.
 		stats::FitOptions opts;
 		opts.method = existing.method;
+		if (existing.has_smooth_terms())
+			opts.method = existing.smoothing_by_gcv() ? stats::Method::GCV : stats::Method::REML;
 		opts.ar = existing.ar;
 		model = stats::fit(*m_source, formula, family, opts,
 		                    m_reference_levels, std::move(progress), max_iter);
@@ -696,10 +701,15 @@ void Analysis::write()
 		add_data_node(mn, "Converged", m.converged ? "true" : "false");
 		if (!m.optimizer.empty())
 			add_data_node(mn, "Optimizer", m.optimizer);
-		// Frequentist estimation method (REML for GAMs and LMMs), so that a
-		// reloaded model refits the way it was fitted.
+		// Frequentist estimation method (REML for GAMs and LMMs; GCV for GAMs
+		// whose smoothing parameters were selected by GCV or UBRE), so that a
+		// reloaded model refits the way it was fitted. A GAM saved without it
+		// (by a version whose default was GCV/UBRE) reads as GCV
+		// (Model::smoothing_by_gcv).
 		if (m.method == stats::Method::REML)
 			add_data_node(mn, "FitMethod", "REML");
+		else if (m.method == stats::Method::GCV)
+			add_data_node(mn, "FitMethod", "GCV");
 
 		// AR(1) residuals (Gaussian GAMs): ρ, how it was chosen, the series
 		// specification (for refit and Export to R) and the series starts
@@ -854,6 +864,15 @@ void Analysis::write()
 		{
 			add_data_node(mn, "SattVarpar", doubles_to_string(m.satt_varpar));
 			add_data_node(mn, "SattJacobian", doubles_to_string(m.satt_jacobian));
+		}
+		else if (m.has_gam_satterthwaite())
+		{
+			// Gaussian GAMs fitted by REML with a random term (see
+			// Model::satt_gam_pen). SattGamPen may be empty (every smoothing
+			// parameter on a bound): it is written all the same.
+			add_data_node(mn, "SattVarpar", doubles_to_string(m.satt_varpar));
+			add_data_node(mn, "SattGamPen", doubles_to_string(m.satt_gam_pen));
+			add_data_node(mn, "SattGamRoots", doubles_to_string(m.satt_gam_roots));
 		}
 
 		// Column means of design matrix (for EMMs after reload)
@@ -1094,6 +1113,7 @@ void Analysis::load()
 					else if (name == "FitMethod")
 					{
 						if (str(text) == str("REML")) m.method = stats::Method::REML;
+						else if (str(text) == str("GCV")) m.method = stats::Method::GCV;
 					}
 					else if (name == "AR1")
 					{
@@ -1363,6 +1383,15 @@ void Analysis::load()
 							m.satt_varpar = Array<double>(k, k, 0.0);
 							for (intptr_t i = 0; i < flat.size(); i++) m.satt_varpar.data()[i] = flat[i];
 						}
+					}
+					else if (name == "SattGamPen")
+					{
+						auto flat = parse_doubles(text);
+						if (flat.size() % 4 == 0) m.satt_gam_pen = flat;
+					}
+					else if (name == "SattGamRoots")
+					{
+						m.satt_gam_roots = parse_doubles(text);
 					}
 					else if (name == "SattJacobian")
 					{

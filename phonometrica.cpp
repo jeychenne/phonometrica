@@ -443,27 +443,37 @@ int main(int argc, char **argv)
 				});
 			}
 			// PHON_GUI_ACTION=<text> triggers the menu action with that text, such as a plugin's action (after
-			// PHON_GUI_OPEN has opened its file).
+			// PHON_GUI_OPEN has opened its file). Several actions separated by '|' are triggered in that order.
 			if (const char *name = std::getenv("PHON_GUI_ACTION"))
 			{
-				QString text = QString::fromLocal8Bit(name);
-				QTimer::singleShot(3000, &window, [&window, text]() {
-					// Plugin menus have no parent widget: look in every menu, not only in the window's children.
-					QList<QAction *> actions = window.findChildren<QAction *>();
-					for (auto *widget : QApplication::allWidgets())
+				QStringList texts = QString::fromLocal8Bit(name).split(QLatin1Char('|'));
+				QTimer::singleShot(3000, &window, [&window, texts]() {
+					for (auto &text : texts)
 					{
-						if (auto *menu = qobject_cast<QMenu *>(widget))
-							actions += menu->actions();
-					}
-					for (auto *action : actions)
-					{
-						if (action->text() == text)
+						// Plugin menus may have no parent widget: look in every menu, not only in the window's
+						// children.
+						QList<QAction *> actions = window.findChildren<QAction *>();
+						for (auto *widget : QApplication::allWidgets())
 						{
-							action->trigger();
-							return;
+							if (auto *menu = qobject_cast<QMenu *>(widget))
+								actions += menu->actions();
 						}
+						bool found = false;
+						for (auto *action : actions)
+						{
+							if (action->text() == text && action->isEnabled())
+							{
+								action->trigger();
+								found = true;
+								break;
+							}
+						}
+						if (!found)
+							std::fprintf(stderr, "[smoke] no action called \"%s\"\n", text.toUtf8().constData());
+						// Delete the menus an action removed (Reload all plugins), as the event loop would between
+						// two clicks, so that the next action is looked up in the current menus only.
+						QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 					}
-					std::fprintf(stderr, "[smoke] no action called \"%s\"\n", text.toUtf8().constData());
 				});
 			}
 			// PHON_GUI_PALETTE=<text> opens the command palette and types <text> into it.

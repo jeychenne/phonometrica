@@ -75,7 +75,9 @@ end
 function check_te_predict(tag as String, data as Object, newdata as Object, reference as Object, rtol as Number)
     var model = null
     try
-        model = fit(reference["formula"], data, reference["family"])
+        # At the λ Phonometrica selected by GCV/UBRE, the default criterion when
+        # the references were made (REML since fix batch 14, audit A4-F4).
+        model = fit(reference["formula"], data, reference["family"], {"fit_method": "GCV"})
     catch err
         record_fail(tag & ": fit() threw exception: " & err.message)
         return

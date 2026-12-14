@@ -653,8 +653,9 @@ void AnalysisView::setupUi()
 	// ML/REML abbreviations, which were judged cryptic for users
 	// unfamiliar with the literature.
 	//
-	// Default (audit A3a-F4): restricted maximum likelihood for Gaussian
-	// LMMs, as lme4 and lmerTest; GCV/UBRE for GAMs, as mgcv. The default
+	// Default (audit A3a-F4, A4-F4): restricted maximum likelihood for
+	// Gaussian LMMs, as lme4 and lmerTest; REML for GAMs too (GCV/UBRE,
+	// mgcv's default, on request; for a GAM the first item is GCV). The default
 	// is set whenever the row starts to apply to another kind of model (see
 	// updateMethodVisibility); a choice made by the user stands until then.
 	// It is not persisted across sessions: refits of existing models read
@@ -2487,7 +2488,7 @@ ModelCardInfo AnalysisView::modelCardInfo(int index) const
 	}
 	else
 	{
-		meta << (m.method == stats::Method::REML ? QStringLiteral("REML") : QStringLiteral("ML"));
+		meta << QString::fromLatin1(m.fit_method_name());   // GAMs: REML, GCV or UBRE
 		meta << QStringLiteral("AIC %1").arg(m.aic, 0, 'f', 1);
 	}
 	info.meta = meta.join(QStringLiteral(" · "));
@@ -2598,8 +2599,10 @@ void AnalysisView::onFit()
 		const stats::FitOptions *opts_ptr = nullptr;
 		if (m_method_combo && m_method_combo->isEnabled())
 		{
-			fit_opts.method = (m_method_combo->currentData().toString() == QStringLiteral("REML"))
-			                  ? stats::Method::REML : stats::Method::ML;
+			// The first item is ML, or GCV/UBRE for a GAM (updateMethodVisibility).
+			const QString method = m_method_combo->currentData().toString();
+			fit_opts.method = (method == QStringLiteral("REML")) ? stats::Method::REML
+			                  : (method == QStringLiteral("GCV")) ? stats::Method::GCV : stats::Method::ML;
 			opts_ptr = &fit_opts;
 		}
 
@@ -6858,8 +6861,11 @@ QString AnalysisView::plotScript(Page page) const
 		}
 		else
 		{
-			if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
-			// REML is the default of Gaussian mixed models: an ML fit must say so.
+			// REML is the default of GAMs (their smoothing criterion) and of
+			// Gaussian mixed models: GCV and an ML mixed model must say so.
+			if (m.smoothing_by_gcv()) fit_args << QStringLiteral("fit_method = \"GCV\"");
+			else if (m.has_smooth_terms()) { /* REML, the default */ }
+			else if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
 			else if (m.is_gaussian() && m.has_random_effects()) fit_args << QStringLiteral("fit_method = \"ML\"");
 			const auto &refs = m_analysis->reference_levels();
 			if (!refs.empty())
@@ -7043,6 +7049,8 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 	QString estimation_text;
 	if (m.is_bayesian()) {
 		estimation_text = QStringLiteral("Bayesian (Gaussian approximation)");
+	} else if (m.has_smooth_terms()) {
+		estimation_text = QString::fromUtf8(m.estimation_label());   // names the smoothing criterion
 	} else if (m.method == stats::Method::REML) {
 		estimation_text = QStringLiteral("Frequentist (restricted maximum likelihood)");
 	} else {
@@ -8906,7 +8914,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		// A3a-F4, A2-F13): t for Gaussian linear models, Gaussian GAMs and
 		// Gaussian mixed models (these with Satterthwaite's df in a df column,
 		// as lmerTest), z for every other family, the Student t included.
-		const bool df_col = m.has_random_effects() && m.is_gaussian();
+		const bool df_col = (m.has_random_effects() && m.is_gaussian()) || m.has_gam_satterthwaite();   // A4-F12
 		const bool use_t = m.coef_tests_use_t();
 		const char *stat_label = use_t ? "t value" : "z value";
 		const char *p_label = use_t ? "Pr(>|t|)" : "Pr(>|z|)";
@@ -8917,7 +8925,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 			snprintf(b, sizeof(b), "%.2f", df);
 			return b;
 		};
-		text += QStringLiteral("Fixed effects:\n");
+		text += QStringLiteral("Fixed effects%1:\n").arg(QString::fromStdString(m.gam_test_reference()));
 		if (df_col)
 			text += QString::asprintf((hdr_fmt + " %12s %12s %8s %12s %12s\n").c_str(),
 			                           "", "Estimate", "Std.Error", "df", stat_label, p_label);
@@ -10074,17 +10082,23 @@ void AnalysisView::updateMethodVisibility()
 	if (has_smooth)
 	{
 		m_method_combo->setItemText(0, tr("GCV / UBRE"));
+		m_method_combo->setItemData(0, QStringLiteral("GCV"));
 		m_method_combo->setItemText(1, tr("REML"));
 		m_method_combo->setItemData(0, tr("Smoothing parameters selected by GCV (Gaussian) or UBRE\n"
-		                                   "(Poisson, binomial), as mgcv's default method = \"GCV.Cp\"."),
+		                                   "(Poisson, binomial), as mgcv's default method = \"GCV.Cp\".\n"
+		                                   "Tests of smooth terms reject somewhat too often and bands\n"
+		                                   "are somewhat too narrow in small samples."),
 		                            Qt::ToolTipRole);
-		m_method_combo->setItemData(1, tr("Smoothing parameters selected by REML, as mgcv's\n"
-		                                   "method = \"REML\"."),
+		m_method_combo->setItemData(1, tr("Smoothing parameters selected by REML (default), as mgcv's\n"
+		                                   "method = \"REML\". With a random term, s(g, bs=re) or\n"
+		                                   "s(x, g, bs=fs), Gaussian models test their parametric terms\n"
+		                                   "with Satterthwaite's degrees of freedom."),
 		                            Qt::ToolTipRole);
 	}
 	else
 	{
 		m_method_combo->setItemText(0, tr("Maximum likelihood"));
+		m_method_combo->setItemData(0, QStringLiteral("ML"));
 		m_method_combo->setItemText(1, tr("Restricted maximum likelihood"));
 		m_method_combo->setItemData(0, tr("Maximum likelihood: variance components are biased\n"
 		                                   "downwards with few speakers or items. Models compared\n"
@@ -10114,13 +10128,12 @@ void AnalysisView::updateMethodVisibility()
 
 	bool applicable = has_smooth || (is_gaussian && has_re);
 	// The default of the kind of model the row now applies to: REML for a
-	// Gaussian LMM, GCV/UBRE for a GAM. A choice of the user's stands while
-	// the row applies to the same kind of model.
+	// Gaussian LMM and for a GAM (audit A4-F4). A choice of the user's stands
+	// while the row applies to the same kind of model.
 	const int mode = has_smooth ? 2 : (applicable ? 1 : 0);
 	if (mode != m_method_mode)
 	{
-		if (mode == 1) m_method_combo->setCurrentIndex(1);
-		else if (mode == 2) m_method_combo->setCurrentIndex(0);
+		if (mode == 1 || mode == 2) m_method_combo->setCurrentIndex(1);
 		m_method_mode = mode;
 	}
 	m_method_combo->setEnabled(applicable);

@@ -303,6 +303,47 @@ AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uin
 	return AddMethod::Ok;
 }
 
+namespace {
+
+Method *find_exact(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg)
+{
+	const int argc = static_cast<int>(sig.size());
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+	{
+		Method &e = g->methods[i];
+		if (e.is_vararg != is_vararg || e.arity() != argc)
+			continue;
+		bool same = true;
+		for (int j = 0; j < argc; ++j)
+			if (e.sig[j] != sig[j])
+			{
+				same = false;
+				break;
+			}
+		if (same)
+			return &e;
+	}
+	return nullptr;
+}
+
+} // namespace
+
+void *method_code(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg)
+{
+	Method *m = find_exact(g, sig, is_vararg);
+	return m ? m->code : nullptr;
+}
+
+void set_method_code(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg, void *code)
+{
+	if (Method *m = find_exact(g, sig, is_vararg))
+	{
+		m->code = code;
+		++g->generic_epoch;
+		g->memo.clear();
+	}
+}
+
 void remove_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, bool is_vararg)
 {
 	const int argc = static_cast<int>(sig.size());

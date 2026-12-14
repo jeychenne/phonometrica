@@ -261,13 +261,20 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	// REML fit by default, with the message "refitting model(s) with ML
 	// (instead of REML)", also when the fixed effects are the same;
 	// Phonometrica refits only when they differ.)
+	//
+	// GAMs are not concerned: their method is the criterion that selected
+	// the smoothing parameters (REML by default since audit A4-F4, or GCV),
+	// and their log-likelihood is the ordinary one at the penalized fit,
+	// whatever the criterion; they are compared as ML fits, as GAMs fitted
+	// by GCV were.
 	std::vector<Model> refits;
 	refits.reserve(models.size());
 	std::vector<const Model *> use = models;
+	auto restricted = [&](size_t i) { return models[i]->method == Method::REML && models[i]->smooth_terms.empty(); };
 	{
 		int n_ml = 0, n_reml = 0;
 		for (size_t i = 0; i < models.size(); i++) {
-			if (models[i]->method == Method::REML) n_reml++;
+			if (restricted(i)) n_reml++;
 			else n_ml++;
 		}
 		bool refit = n_ml > 0 && n_reml > 0;
@@ -289,7 +296,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			std::string which;
 			for (size_t i = 0; i < models.size(); i++)
 			{
-				if (models[i]->method != Method::REML) continue;
+				if (!restricted(i)) continue;
 				const Model &m = *models[i];
 				if (!can_refit_ml(m))
 				{

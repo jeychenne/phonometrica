@@ -24,6 +24,7 @@
 #include <phon/table.hpp>
 #include <phon/list.hpp>
 #include <phon/application/protocol.hpp>
+#include <phon/runtime.hpp>
 
 namespace phonometrica {
 
@@ -36,11 +37,32 @@ Protocol::Protocol(Runtime &rt, const String &path) :
 Protocol::Protocol(Runtime &rt, const String &json, FromString) :
 	runtime(rt)
 {
-	// Drive parsing through the scripting engine the same way the file path constructor does.
-	// do_string returns the parsed JSON as a Variant, which parse_variant then walks. m_path is
-	// left empty; the protocol has no on-disk home when built from a string.
-	auto result = runtime.do_string(json);
-	parse_variant(std::move(result));
+	// m_path is left empty; the protocol has no on-disk home when built from a string.
+	parse_variant(read_text(json));
+}
+
+Variant Protocol::read_text(const String &text)
+{
+	// A protocol is a JSON document, read as data: it is never run as a script, where `{` would open an
+	// interpolation (so that a field matching `[aeiou]{2}` came back as `[aeiou]2`).
+	try
+	{
+		return runtime.from_json(text);
+	}
+	catch (std::exception &json_error)
+	{
+		// Before 1.0, the protocol builder wrote string literals of the scripting language, with `{` escaped as
+		// `\{`, which is not JSON. Such files are read with the literal reader, which runs nothing either.
+		try
+		{
+			return runtime.read_literal(text);
+		}
+		catch (std::exception &)
+		{
+			auto where = m_path.empty() ? String("Protocol") : utils::format("File %", m_path);
+			throw error("% is not a valid JSON document: %", where, json_error.what());
+		}
+	}
 }
 
 String Protocol::get_field_name(intptr_t i) const
@@ -50,8 +72,7 @@ String Protocol::get_field_name(intptr_t i) const
 
 void Protocol::parse()
 {
-	auto result = runtime.do_file(m_path);
-	parse_variant(std::move(result));
+	parse_variant(read_text(File::read_all(m_path)));
 }
 
 void Protocol::parse_variant(Variant result)

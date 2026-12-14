@@ -1,6 +1,8 @@
 {
     "name" : "PFC",
     "version": "0.4",
+    "requires": "1.0",
+    "repository": "https://github.com/jeychenne/PFC",
     "description":  [
         "Plugin for the PFC project.\n",
         "See http://www.projet-pfc.net"

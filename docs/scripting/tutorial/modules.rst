@@ -80,7 +80,7 @@ Several things are worth noting here:
   compile error (you cannot wrap ``import`` in ``try``/``catch``). The imported module's own top-level code runs *before* the importing script's first
   statement.
 - To locate the module, Phonometrica looks for a file named ``utils.phon`` (or a directory module ``utils/initialize.phon``) first in the same directory as the
-  importing script, and then in each directory on the module *search path* (which includes the ``Scripts`` directory of every installed plugin; see below).
+  importing script, and then in each directory on the module *search path*.
 - A module is loaded and executed only *once* per run, no matter how many scripts import it.
 - The module's public **functions and classes** become visible as if they had been declared in your own script: we call ``perimeter(l, w)`` directly,
   unqualified. Public functions join the corresponding *generic function*, so they can add overloads to functions of the same name declared elsewhere
@@ -124,17 +124,13 @@ script after editing a module it depends on.
 Distributing modules as plugins
 -------------------------------
 
-When Phonometrica loads a plugin, its ``Scripts`` directory is automatically added to the search path for modules. This means that you can
-put your own modules in this directory and access them from your own scripts, but it also means that other users will be able to import your module
-using its base name (without the ``.phon`` extension).
+A plugin's scripts can import the modules stored next to them: since a module is looked for first in the importing script's own directory, an
+action script in a plugin's ``Scripts`` directory can import any other file of that directory. A plugin's ``Scripts`` directory is *not* added to the
+search path, so a module of one plugin cannot be loaded by mistake instead of another plugin's module of the same name. See :ref:`page-plugins`.
 
-In order to avoid conflicts with other modules, it is recommended to give them a unique name. Since a module name must be a valid identifier (``import`` takes
-a name, not a file path), use an underscore-separated prefix which is specific to your plugin. As an example, a utility module for a project named PFC could be
-stored in a file named ``pfc_utils.phon``, and a user could load it as follows:
-
-.. code:: phon
-
-    import pfc_utils
+Public functions, however, are global whatever the module that declares them (see above). It is therefore recommended to give a plugin's modules and public
+functions names that are specific to the plugin, for instance with a prefix: a utility module for a project named PFC could be stored in a file named
+``pfc_utils.phon`` and loaded with ``import pfc_utils``.
 
 
 

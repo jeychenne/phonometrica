@@ -1994,6 +1994,7 @@ Value run(Isolate &iso)
 					          cur_line());
 				}
 			Cell *clo = base[a].as_cell(); // the closure holds this register's +1
+			void *previous = method_code(g, sig, md.is_vararg); // what a redefinition replaces
 			AddMethod res = add_method(g, sig, md.ref_mask, md.is_vararg, clo);
 			if (res != AddMethod::Ok)
 			{
@@ -2004,7 +2005,7 @@ Value run(Isolate &iso)
 				    : "[Type error] ambiguous definition of '";
 				iso.raise(String(why) + String(symbol_name(md.name)).view() + "'", cur_line());
 			}
-			iso.record_method(g, std::move(sig), md.is_vararg, clo); // takes the +1
+			iso.record_method(g, std::move(sig), md.is_vararg, clo, previous); // takes the +1
 			base[a] = Value::make_null();              // ownership moved
 			break;
 		}

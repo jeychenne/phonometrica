@@ -288,8 +288,12 @@ degrees of freedom of a linear function of the coefficients follow the Satterthw
 Hessian of the deviance in the variance parameters, its inversion through the eigen-decomposition and the warnings
 about eigenvalues that are not clearly positive follow ``as_lmerModLT``. The coordinates, the finite differences
 (Phonometrica's own two-step Richardson scheme, where lmerTest uses numDeriv) and the wording of the warnings are
-Phonometrica's own, and the same method gives the degrees of freedom of conditional predictions. The results are
-validated against lmerTest 3.1-3. If you report Satterthwaite tests computed by Phonometrica, please cite:
+Phonometrica's own, and the same method gives the degrees of freedom of conditional predictions. Gaussian GAMs fitted
+by REML with a random term use the same method for their parametric terms, with the Hessian of the REML criterion and
+the derivatives of the covariance computed analytically (from the derivatives of the smoothing-parameter search) rather
+than by finite differences; the inversion of the Hessian through its positive eigenvalues and its warning follow
+``as_lmerModLT`` there too. The results are validated against lmerTest 3.1-3. If you report Satterthwaite tests
+computed by Phonometrica, please cite:
 
 - Kuznetsova, A., Brockhoff, P.B. & Christensen, R.H.B. (2017). lmerTest package: tests in linear mixed effects
   models. *Journal of Statistical Software*, 82(13), 1–26.

@@ -135,12 +135,22 @@ levels, and the AR(1) residuals of Gaussian GAMs.
 
 Currently supported options:
 
-* ``fit_method`` (string): ``"ML"`` or ``"REML"``. Without it, a Gaussian model with at
+* ``fit_method`` (string): ``"ML"`` or ``"REML"``; for a GAM (a formula with ``s()``,
+  ``te()`` or ``ti()``), ``"REML"`` or ``"GCV"``. Without it, a Gaussian model with at
   least one random-effects term is fitted by **REML** (the default since version 1.0, as in
   lme4 and lmerTest: its variance components are not biased downwards with few speakers or
   items, and the Satterthwaite *t* tests of the fixed effects are computed on it), and every
-  other model by ML (GAMs: GCV/UBRE). REML asked for a model it does not apply to is fitted
-  by ML, and the model carries a note explaining why. The key is named ``fit_method``
+  other model without smooth terms by ML. REML asked for a model it does not apply to is fitted
+  by ML, and the model carries a note explaining why.
+
+  For a GAM the method is the criterion that selects the smoothing parameters: **REML** by
+  default (since version 1.0; Laplace REML for the families other than the Gaussian), or
+  ``"GCV"``: GCV for Gaussian models and UBRE for Poisson and binomial ones, as ``mgcv``'s
+  ``method = "GCV.Cp"``. ``"UBRE"`` is accepted as another name for ``"GCV"``. Negative binomial,
+  beta and Student *t* GAMs are always fitted by REML (GCV asked for them gives a note).
+  ``"ML"`` for a GAM raises an error: ML selection of smoothing parameters is not available.
+  ``"GCV"`` for a model without smooth terms is ignored, with a note (the model is fitted by its
+  default method). The key is named ``fit_method``
   rather than the more natural ``method`` because the latter is a reserved keyword in the
   scripting engine.
 * ``reference_levels`` (table): the reference level of categorical variables, as a table
@@ -374,8 +384,9 @@ above the tables.
 Each row has its own degrees of freedom (``df`` column): for a Gaussian mixed model,
 Satterthwaite's for that marginal mean or contrast (as ``emmeans`` with
 ``lmer.df = "satterthwaite"``), and the intervals and *p*-values use the *t* distribution with
-them; the residual degrees of freedom for a linear model; ``Inf`` (the standard normal, a *z*
-test) for the other models.
+them; the residual degrees of freedom for a linear model; :math:`n -` EDF for a Gaussian GAM, or
+Satterthwaite's for one fitted by REML with a random term (``s(g, bs=re)``, ``s(x, g, bs=fs)``);
+``Inf`` (the standard normal, a *z* test) for the other models.
 
 For **Bayesian models**, the EMM table reports posterior SDs and credible intervals (columns ``SD``, ``lower.CrI``,
 ``upper.CrI``) instead of confidence intervals, and the contrast table reports the credible interval of each contrast
@@ -777,11 +788,13 @@ Number of observations.
 
 .. attribute:: aic
 
-Akaike Information Criterion.
+Akaike Information Criterion. For a GAM, the number of parameters is the total EDF plus the
+scale and the family's extra parameters, plus one for the AR(1) coefficient ρ when it is
+estimated (``"rho": "auto"``); a ρ given in the options is not counted.
 
 .. attribute:: bic
 
-Bayesian Information Criterion.
+Bayesian Information Criterion, with the same number of parameters as ``aic``.
 
 .. attribute:: loglik
 
@@ -867,7 +880,11 @@ in the order of ``coef_names``:
 - linear models (Gaussian, no random effects): the residual degrees of freedom
   :math:`n - p` (*t* test);
 - Gaussian GAMs: :math:`n -` EDF for the parametric coefficients (*t* test), NaN for the basis
-  coefficients of the smooths;
+  coefficients of the smooths; with a random term (``s(g, bs=re)``, ``s(g, by=x, bs=re)``,
+  ``s(x, g, bs=fs)``) and REML (the default), Satterthwaite's degrees of freedom of each
+  parametric coefficient, as for the mixed models (``mgcv`` uses :math:`n -` EDF here too); the
+  same rule gives the degrees of freedom of ``predict()`` intervals, marginal means, contrasts
+  and trends;
 - Gaussian mixed models: Satterthwaite's degrees of freedom of each coefficient, as lmerTest
   computes them (*t* test); NaN where they could not be computed, and then the *p*-value is
   NaN too (the ``warning`` says why);
@@ -1031,9 +1048,13 @@ Available on all models.
 .. attribute:: fit_method
 
 A string indicating which frequentist method was used: ``"ML"`` or ``"REML"``. REML applies
-only to Gaussian linear mixed models, and is their default; for all other fits this is
-``"ML"`` (for GAMs, ``"REML"`` when the smoothing parameters were selected by REML). For Bayesian fits, this returns ``"ML"`` (the engine uses ML internally to
-locate the posterior mode), so use ``estimation`` to distinguish Bayesian from
+only to Gaussian linear mixed models, and is their default; for the other fits without smooth
+terms this is ``"ML"``. For a GAM it names the criterion that selected the smoothing
+parameters: ``"REML"`` (the default), ``"GCV"`` (Gaussian) or ``"UBRE"`` (Poisson, binomial);
+a GAM saved by an earlier version without a method reads ``"GCV"`` or ``"UBRE"``, its default
+then. With ``"rho": "auto"``, ρ is chosen by the profile of the REML criterion whatever
+``fit_method`` says (the summary's *Estimation* line says both). For Bayesian fits, this returns
+``"ML"`` (``"REML"`` for Bayesian GAMs), so use ``estimation`` to distinguish Bayesian from
 frequentist fits.
 
 .. attribute:: waic

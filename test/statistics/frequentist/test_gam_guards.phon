@@ -107,7 +107,10 @@ for t = 1 to len(gg_tags) do
     var tag = gg_tags[t]
     var rm = gg_models[tag]
     var d = gg_data(rm["data"])
-    var opts = {}
+    # The method is stated for every case: REML is the default criterion since
+    # fix batch 14 (audit A4-F4), and the GCV/UBRE cases were made with
+    # method = "GCV.Cp".
+    var opts = {"fit_method": "GCV"}
     if rm["method"] == "REML" then
         opts["fit_method"] = "REML"
     end
@@ -164,8 +167,15 @@ for t = 1 to len(gg_tags) do
             record_fail(tag & ": predict() threw exception: " & err.message)
         end
         # Without the main effect of g, a note says that the levels share one mean height.
+        # A random term without Satterthwaite's degrees of freedom (a GCV fit or
+        # a family other than the Gaussian, fewer than 30 speakers) has the note
+        # of fix batch 14 (audit A4-F12) and nothing else.
+        var satt_note = gg_contains(rm["formula"], "bs=re") and (rm["family"] != "gaussian" or rm["method"] != "REML")
         if tag == "D9" then
             gg_true(tag & " note on the missing main effect of g", gg_contains(m.warning, "same mean height"))
+            gg_true(tag & " well identified", m.well_identified)
+        elsif satt_note then
+            gg_true(tag & " only the note on the reference of between-speaker terms [" & m.warning & "]", gg_contains(m.warning, "no Satterthwaite degrees of freedom are computed") and not gg_contains(m.warning, "\n"))
             gg_true(tag & " well identified", m.well_identified)
         else
             gg_true(tag & " no warning [" & m.warning & "]", m.warning == "")
@@ -179,10 +189,11 @@ var e = gg_data("edge.tsv")
 # Log-likelihoods of the audit's check_edge.R (GCV), as before the batch. Updated with the Newton search of the
 # smoothing parameters (batch 13b, stage 2): the derivative-free search gave -1438.186266 and -1478.435654, at GCV
 # scores higher by 3.5e-7 and 5.6e-7 (982.8174549 and 1259.4806787); the λ moved by 1e-4 in log10.
-var mi1 = fit("y ~ g + s(x, by=g)", e)
+# GCV stated: REML is the default criterion since fix batch 14 (audit A4-F4).
+var mi1 = fit("y ~ g + s(x, by=g)", e, "gaussian", {"fit_method": "GCV"})
 check("g + s(x, by=g): log-likelihood as before", mi1.loglik, -1438.186503, 0.0, 0.000001)
 gg_true("g + s(x, by=g): no difference smooth", mi1.smooth_names[1] == "s(x:a):g")
-var mi2 = fit("y ~ s(x, by=g)", e)
+var mi2 = fit("y ~ s(x, by=g)", e, "gaussian", {"fit_method": "GCV"})
 check("s(x, by=g): log-likelihood as before", mi2.loglik, -1478.435838, 0.0, 0.000001)
 gg_refused("x + s(x)", "y ~ x + s(x)", e, "gaussian", "'x' is already part of s(x)")
 gg_refused("x + s(x, by=g)", "y ~ g + x + s(x, by=g)", e, "gaussian", "'x' is already part of s(x, by=g)")
@@ -217,7 +228,7 @@ var wfit = {}
 for t = 1 to len(wtags) do
     var tag = wtags[t]
     var rm = wref[tag]
-    var opts = {}
+    var opts = {"fit_method": "GCV"}   # stated, as above
     if rm["method"] == "REML" then
         opts["fit_method"] = "REML"
     end
@@ -325,7 +336,7 @@ start_section("GAM guards: smoothing parameters on a bound")
 # mgcv's and Student-t fits rescaled, no model that a script can fit was found to reach it.
 var inspan = ["inspan ~ s(x)", "inspan_noisy ~ s(x)"]
 for i = 1 to len(inspan) do
-    var ml = fit(inspan[i], e)
+    var ml = fit(inspan[i], e, "gaussian", {"fit_method": "GCV"})
     gg_true(inspan[i] & ", GCV: on the lower bound, no warning [" & ml.warning & "]", ml.warning == "" and ml.well_identified)
     gg_true(inspan[i] & ", GCV: EDF at its maximum", ml.smooth_edf[1] > 8.999 and ml.smooth_log_lambda[1] <= -5)
     var ml2 = fit(inspan[i], e, "gaussian", {"fit_method": "REML"})

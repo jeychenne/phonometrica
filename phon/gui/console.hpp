@@ -24,9 +24,11 @@
 #define PHONOMETRICA_CONSOLE_HPP
 
 #include <deque>
+#include <functional>
 #include <vector>
 #include <QPlainTextEdit>
 #include <phon/error.hpp>
+#include <phon/runtime.hpp>
 
 namespace phonometrica {
 
@@ -77,8 +79,14 @@ public:
 	// Scroll to the end of the console.
 	void scrollToEnd();
 
-	// Run a script file in the console.
+	// Run a script file in the console, as if its text had been typed at the prompt (REPL leniencies, variables
+	// stay in the console).
 	void runScript(const QString &path);
+
+	// Run a script file as a module of its own (Runtime::run_file): its top-level variables do not reach the
+	// console, and errors name the file and line. Each module in `context` is imported implicitly (a plugin's
+	// module, for the plugin's scripts). Output and errors go to the console.
+	void runFile(const QString &path, const std::vector<ModuleRef> &context = {});
 
 	// Run a code string in the console.
 	void runCode(const QString &code);
@@ -104,6 +112,10 @@ protected:
 	void insertFromMimeData(const QMimeData *source) override;
 
 private:
+
+	// Run `job` with the console's busy cursor, error reporting and trailing prompt. `show_result` prints a
+	// non-null result; `file` (empty for typed code) names the file in compile errors.
+	void execute(const std::function<Variant()> &job, bool show_result, const String &file);
 
 	// Extract the text after the prompt on the current (last) line.
 	QString currentLine() const;

@@ -46,27 +46,17 @@
 namespace phonometrica {
 
 // ── Utility: string escaping ──────────────────────────────────────────────
-// A coding protocol is JSON-shaped, but it is *read back by the scripting engine*, which
-// runs the file and takes the value of its last expression (see Protocol::parse and the
-// plugins documentation). What we write must therefore be a valid **Phonometrica string
-// literal**, not a JSON one — the two differ in exactly the two ways that matter here:
+// A coding protocol is a JSON document, and Protocol reads it as JSON (data, never run as a
+// script). So strings are written with JSON's escapes: `"` and `\`, the usual short forms
+// for \b \f \n \r \t, and `\u00XX` for any other control byte. A brace needs no escape,
+// so `[aeiou]{2}` is written as is. Everything else, including multi-byte UTF-8, passes
+// through unchanged.
 //
-//  - `{` opens an interpolation in a double-quoted string, so a literal brace must be
-//    written `\{`. Without this, a field matching `[aeiou]{2}` came back as `[aeiou]2`,
-//    and a lone brace made the whole protocol unparsable — silently, since a protocol
-//    that fails to load is simply not offered in the query editor. A closing brace needs
-//    no escape once the opening one is escaped, so it is left alone for readability.
-//  - There is no `\uXXXX` escape. The control bytes the language does spell (`\0`, `\a`,
-//    `\b`, `\f`, `\n`, `\r`, `\t`, `\v`) are written as such; any other one is emitted
-//    verbatim, which round-trips exactly because a string literal may contain any byte
-//    but a newline.
-//
-// A protocol containing a brace is therefore no longer valid JSON, despite the `.json`
-// name this dialog saves under. That is the price of the file being a script: no single
-// spelling of `[aeiou]{2}` satisfies both readers, and the engine is the one that counts.
-// Everything else, including multi-byte UTF-8, passes through unchanged.
-static String escape_script_string(const String &s)
+// Before 1.0 this function wrote scripting-language literals (a brace as `\{`), which are
+// not JSON; Protocol still reads such files through its fallback.
+static String escape_json_string(const String &s)
 {
+	static const char hex[] = "0123456789abcdef";
 	String out;
 	out.append('"');
 	for (auto it = s.begin(); it != s.end(); ++it)
@@ -76,17 +66,22 @@ static String escape_script_string(const String &s)
 		{
 			case '"':  out.append("\\\""); break;
 			case '\\': out.append("\\\\"); break;
-			case '{':  out.append("\\{");  break;
-			case '\0': out.append("\\0");  break;
-			case '\a': out.append("\\a");  break;
-			case '\b': out.append("\\b");  break;
-			case '\f': out.append("\\f");  break;
-			case '\n': out.append("\\n");  break;
-			case '\r': out.append("\\r");  break;
-			case '\t': out.append("\\t");  break;
-			case '\v': out.append("\\v");  break;
+			case '\b': out.append("\\b"); break;
+			case '\f': out.append("\\f"); break;
+			case '\n': out.append("\\n"); break;
+			case '\r': out.append("\\r"); break;
+			case '\t': out.append("\\t"); break;
 			default:
-				out.push_back(c);
+				if (static_cast<unsigned char>(c) < 0x20)
+				{
+					out.append("\\u00");
+					out.push_back(hex[(c >> 4) & 0xf]);
+					out.push_back(hex[c & 0xf]);
+				}
+				else
+				{
+					out.push_back(c);
+				}
 				break;
 		}
 	}
@@ -858,10 +853,10 @@ String ProtocolBuilderDialog::buildSource() const
 	out.append("{\n");
 	out.append("  \"type\": \"coding_protocol\",\n");
 	out.append("  \"name\": ");
-	out.append(escape_script_string(name));
+	out.append(escape_json_string(name));
 	out.append(",\n");
 	out.append("  \"separator\": ");
-	out.append(escape_script_string(separator));
+	out.append(escape_json_string(separator));
 	out.append(",\n");
 	if (case_sensitive) {
 		out.append("  \"case_sensitive\": true,\n");
@@ -873,19 +868,19 @@ String ProtocolBuilderDialog::buildSource() const
 		const auto &fd = m_field_data[i];
 		out.append("    {\n");
 		out.append("      \"name\": ");
-		out.append(escape_script_string(fd.name));
+		out.append(escape_json_string(fd.name));
 		out.append(",\n");
 		out.append("      \"match_all\": ");
-		out.append(escape_script_string(fd.match_all));
+		out.append(escape_json_string(fd.match_all));
 		out.append(",\n");
 		out.append("      \"values\": [\n");
 		for (intptr_t j = 0; j < fd.values.size(); j++)
 		{
 			const auto &p = fd.values[j];
 			out.append("        { \"match\": ");
-			out.append(escape_script_string(p.first));
+			out.append(escape_json_string(p.first));
 			out.append(", \"text\": ");
-			out.append(escape_script_string(p.second));
+			out.append(escape_json_string(p.second));
 			out.append(" }");
 			if (j + 1 < fd.values.size()) out.append(",");
 			out.append("\n");

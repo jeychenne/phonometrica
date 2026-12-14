@@ -175,6 +175,11 @@ struct SmoothColumnRange
 //!        residuals.
 //! \param coef_names names of the parametric coefficients (the leading columns
 //!        of X), to look up per-coefficient priors.
+//! \param satterthwaite with REML and a random term (basis "re" or "fs"), give
+//!        the parametric coefficients (and, through the model, every linear
+//!        function of the coefficients) Satterthwaite's degrees of freedom in
+//!        place of n − EDF (audit A4-F12); false skips this (the profile of the
+//!        AR(1) coefficient, which uses only the criterion).
 //! The smoothing parameters on a bound of the search are checked as in
 //! penalized_glm, and a degenerate fit throws.
 //! \return a fitted Model with per-smooth EDF and test statistics in smooth_terms.
@@ -187,7 +192,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    double ar_rho = 0,
                    const std::vector<intptr_t> &ar_starts = {},
                    const PriorSpec *priors = nullptr,
-                   const Array<String> *coef_names = nullptr);
+                   const Array<String> *coef_names = nullptr,
+                   bool satterthwaite = true);
 
 
 //! Fits a penalized GLM (non-Gaussian GAM) via penalized IWLS, with one

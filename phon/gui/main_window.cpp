@@ -445,6 +445,7 @@ QMenu *MainWindow::createToolsMenu()
 	menu->addSeparator();
 	menu->addAction(tr("Install plugin..."), this, &MainWindow::onInstallPlugin);
 	menu->addAction(tr("Uninstall plugin..."), this, &MainWindow::onUninstallPlugin);
+	menu->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
 	menu->addSeparator();
 	menu->addAction(tr("How to extend this menu"), [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
@@ -3741,12 +3742,12 @@ AutoProtocol MainWindow::findProtocol(const Query &query)
 	// A protocol of a loaded plugin: by its file, or by its name if the plugin has moved (another computer).
 	if (!source.path.empty())
 	{
-		for (auto &plugin : m_plugins)
+		for (auto &plugin : plugins())
 			for (auto &protocol : plugin->protocols())
 				if (protocol->path() == source.path)
 					return protocol;
 	}
-	for (auto &plugin : m_plugins)
+	for (auto &plugin : plugins())
 		for (auto &protocol : plugin->protocols())
 			if (protocol->name() == source.name)
 				return protocol;
@@ -5103,13 +5104,21 @@ void MainWindow::setShellFunctions()
 
 	// ── Plugin queries ──
 
+	// A plugin is named by its id or its display name, whether it is a system or a user plugin.
 	rt.add_function("get_plugin_version", [this](const String &name) -> Variant {
 		auto *plugin = findPlugin(name);
 		if (plugin) return Variant::make(plugin->version());
 		return Variant();
 	});
-	rt.add_function("get_plugin_resource", [](const String &plugin_name, const String &name) -> String {
-		return filesystem::join(Settings::plugin_directory(), plugin_name, "Resources", name);
+	rt.add_function("get_plugin_resource", [this](const String &plugin_name, const String &name) -> String {
+		auto *plugin = findPlugin(plugin_name);
+		if (!plugin) throw error("No plugin named \"%\" is loaded", plugin_name);
+		return plugin->get_resource(name);
+	});
+	rt.add_function("get_plugin_directory", [this](const String &plugin_name) -> String {
+		auto *plugin = findPlugin(plugin_name);
+		if (!plugin) throw error("No plugin named \"%\" is loaded", plugin_name);
+		return plugin->path();
 	});
 
 	// ── View-level queries ──
@@ -5402,11 +5411,15 @@ void MainWindow::postInitialize()
 		}, Qt::QueuedConnection);
 	});
 
-	// Load system plugins/scripts first, then user plugins/scripts.
+	// Load plugins (a user plugin replaces a system plugin with the same id), then run the startup scripts: system
+	// ones first, then the user's.
 	auto resources_dir = Settings::resources_directory();
 	auto user_dir = Settings::settings_directory();
-	loadPluginsAndScripts(resources_dir);
-	loadPluginsAndScripts(user_dir);
+	createPluginManager({ filesystem::join(resources_dir, "Plugins"), filesystem::join(user_dir, "Plugins") });
+	m_plugin_manager->load_all();
+	statusBar()->showMessage(tr("Ready"), 2000);
+	runStartupScripts(resources_dir);
+	runStartupScripts(user_dir);
 
 	// Autoload the most recent project if the preference is enabled — but
 	// skip it entirely when argv supplied files. Cold-start "open file with
@@ -5468,40 +5481,106 @@ void MainWindow::postInitialize()
 	}
 }
 
-void MainWindow::loadPluginsAndScripts(const String &root)
+void MainWindow::reportPluginError(const QString &msg)
 {
-	String plugin_dir = filesystem::join(root, "Plugins");
-
-	if (filesystem::exists(plugin_dir))
+	// Modal dialogs hang the offscreen smoke (nested event loop); report on stderr there instead.
+	if (std::getenv("PHON_GUI_SMOKE"))
 	{
-		auto files = filesystem::list_directory(plugin_dir);
-		std::sort(files.begin(), files.end());
-
-		for (auto &name : files)
-		{
-			String path = filesystem::join(plugin_dir, name);
-			if (filesystem::is_directory(path))
-			{
-				try
-				{
-					loadPlugin(path);
-				}
-				catch (std::exception &e)
-				{
-					// Modal dialogs hang the offscreen smoke (nested event loop);
-					// report on stderr there instead.
-					if (std::getenv("PHON_GUI_SMOKE"))
-					{
-						std::fprintf(stderr, "[plugin error] %s\n", e.what());
-						continue;
-					}
-					QMessageBox::critical(this, tr("Plugin initialization failed"),
-						QString::fromUtf8(e.what()));
-				}
-			}
-		}
+		std::fprintf(stderr, "[plugin error] %s\n", msg.toUtf8().constData());
+		return;
 	}
+	QMessageBox::critical(this, tr("Plugin initialization failed"), msg);
+}
 
+void MainWindow::createPluginManager(std::vector<String> dirs)
+{
+	PluginManager::Callbacks callbacks;
+
+	callbacks.loaded = [this](Plugin &plugin) {
+		if (!plugin.has_entries())
+			return;
+		auto *menu = buildPluginMenu(&plugin);
+		// Insert the plugin submenu before the separator that divides
+		// plugins from the built-in actions (Run script, Install, etc.).
+		m_plugin_actions[&plugin] = m_plugins_menu->insertMenu(m_plugin_separator, menu);
+	};
+
+	callbacks.unloading = [this](Plugin &plugin) {
+		auto it = m_plugin_actions.find(&plugin);
+		if (it != m_plugin_actions.end())
+		{
+			m_plugins_menu->removeAction(it->second);
+			if (auto *menu = it->second->menu())
+				menu->deleteLater();
+			m_plugin_actions.erase(it);
+		}
+	};
+
+	// A plugin written for a newer Phonometrica: say so without a dialog, so that a plugin can never block startup,
+	// and leave a disabled entry in the menu so that the user can see why it is missing.
+	callbacks.refused = [this](const Plugin::Manifest &manifest, const String &msg) {
+		auto qmsg = QString::fromUtf8(msg.data(), (int) msg.size());
+		if (auto *panel = OutputPanel::instance())
+			panel->appendText(qmsg + QLatin1Char('\n'));
+		std::fprintf(stderr, "[plugin] %s\n", msg.data());
+		auto label = QString::fromUtf8(manifest.name.data(), (int) manifest.name.size());
+		auto required = QString::fromUtf8(manifest.min_version.data(), (int) manifest.min_version.size());
+		addPluginNotice(tr("%1 (needs Phonometrica %2)").arg(label, required), qmsg);
+	};
+
+	// A plugin that failed to load: the error, and a disabled entry, so that it can be fixed and reloaded.
+	callbacks.failed = [this](const String &, const String &name, const String &msg) {
+		auto qmsg = QString::fromUtf8(msg.data(), (int) msg.size());
+		auto label = QString::fromUtf8(name.data(), (int) name.size());
+		addPluginNotice(tr("%1 (failed to load)").arg(label), qmsg);
+		reportPluginError(qmsg);
+	};
+
+	m_plugin_manager = std::make_unique<PluginManager>(m_runtime, std::move(callbacks));
+	m_plugin_manager->set_directories(std::move(dirs));
+}
+
+void MainWindow::addPluginNotice(const QString &text, const QString &tooltip)
+{
+	auto *action = new QAction(text, m_plugins_menu);
+	action->setEnabled(false);
+	action->setToolTip(tooltip);
+	m_plugins_menu->insertAction(m_plugin_separator, action);
+	m_plugin_notices.append(action);
+}
+
+void MainWindow::onReloadPlugins()
+{
+	if (!m_plugin_manager)
+		return;
+
+	for (auto *action : m_plugin_notices)
+	{
+		m_plugins_menu->removeAction(action);
+		action->deleteLater();
+	}
+	m_plugin_notices.clear();
+
+	statusBar()->showMessage(tr("Reloading plugins..."));
+	m_plugin_manager->reload_all();
+
+	auto count = (int) m_plugin_manager->plugins().size();
+	auto msg = tr("Reloaded %n plugin(s)", nullptr, count);
+	if (auto *panel = OutputPanel::instance())
+		panel->appendText(msg + QLatin1Char('\n'));
+	if (std::getenv("PHON_GUI_SMOKE"))
+		std::fprintf(stderr, "[plugin] %s\n", msg.toUtf8().constData());
+	statusBar()->showMessage(msg, 3000);
+}
+
+const Array<AutoPlugin> &MainWindow::plugins() const
+{
+	static const Array<AutoPlugin> none;
+	return m_plugin_manager ? m_plugin_manager->plugins() : none;
+}
+
+void MainWindow::runStartupScripts(const String &root)
+{
 	String scripts_dir = filesystem::join(root, "Scripts");
 
 	if (filesystem::exists(scripts_dir))
@@ -5534,106 +5613,72 @@ void MainWindow::loadPluginsAndScripts(const String &root)
 	}
 }
 
-void MainWindow::loadPlugin(const String &path)
+QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 {
-	// Skip plugins with an ignore.txt marker.
-	auto ignore_path = filesystem::join(path, "ignore.txt");
-	if (filesystem::exists(ignore_path))
-		return;
+	auto label = plugin->label();
+	auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
+	auto *menu = new QMenu(qlabel, this);
+	auto id = plugin->id();
 
-	statusBar()->showMessage(tr("Loading plugin %1...").arg(
-		QString::fromUtf8(path.data(), (int) path.size())));
-
-	auto *menu = new QMenu;
-
-	// Build the callback that the Plugin constructor uses to populate its menu.
-	auto script_callback = [this, menu](String name, Plugin::MenuEntry target) {
-		if (name.empty())
-		{
-			menu->addSeparator();
-			return;
-		}
-
-		auto *action = new QAction(QString::fromUtf8(name.data(), (int) name.size()), menu);
+	for (auto &entry : plugin->actions())
+	{
+		auto *action = new QAction(QString::fromUtf8(entry.name.data(), (int) entry.name.size()), menu);
+		if (!entry.shortcut.empty())
+			action->setShortcut(QKeySequence(QString::fromUtf8(entry.shortcut.data(), (int) entry.shortcut.size())));
 		menu->addAction(action);
+		auto target = plugin->target_path(entry);
 
-		if (target.type() == typeid(String))
+		if (target.ends_with(".html"))
 		{
-			auto script = std::any_cast<String>(target);
-
-			if (script.ends_with(".html"))
-			{
-				// Open a documentation page in the help browser.
-				connect(action, &QAction::triggered, [this, script](bool) {
-					auto qpath = QString::fromUtf8(script.data(), (int) script.size());
-					HelpBrowser::showPage(qpath, this);
-				});
-			}
-			else
-			{
-				// Run a script.
-				connect(action, &QAction::triggered, [this, script](bool) {
-					m_console->runScript(QString::fromUtf8(script.data(), (int) script.size()));
-				});
-			}
-		}
-		else
-		{
-			auto protocol = std::any_cast<AutoProtocol>(target);
-			connect(action, &QAction::triggered, [protocol, this](bool) {
-				ProtocolQueryEditor editor(protocol, this);
-				runProtocolQueryEditor(editor);
+			// Open a documentation page in the help browser.
+			connect(action, &QAction::triggered, [this, target](bool) {
+				HelpBrowser::showPage(QString::fromUtf8(target.data(), (int) target.size()), this);
 			});
 		}
-	};
-
-	auto import_dir = filesystem::join(path, "Scripts");
-
-	try
-	{
-		m_runtime.add_import_path(import_dir);
-		auto plugin = std::make_shared<Plugin>(m_runtime, path, script_callback);
-
-		if (plugin->has_entries())
-		{
-			auto label = plugin->label();
-			auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
-			menu->setTitle(qlabel);
-
-			auto desc = plugin->description();
-			if (!desc.empty())
-			{
-				menu->addSeparator();
-				auto title = tr("About %1").arg(qlabel);
-				auto qdesc = QString::fromUtf8(desc.data(), (int) desc.size());
-				auto *about_action = new QAction(title, menu);
-				menu->addAction(about_action);
-
-				connect(about_action, &QAction::triggered, [this, title, qdesc](bool) {
-					QMessageBox::about(this, title, qdesc);
-				});
-			}
-
-			// Insert the plugin submenu before the separator that divides
-			// plugins from the built-in actions (Run script, Install, etc.).
-			auto *menu_action = m_plugins_menu->insertMenu(m_plugin_separator, menu);
-			m_plugin_actions[plugin.get()] = menu_action;
-		}
 		else
 		{
-			delete menu;
+			// Run the script as a file of its own, with the plugin's module imported. The plugin is looked up when
+			// the action is triggered, so that the action never outlives it.
+			connect(action, &QAction::triggered, [this, id, target](bool) {
+				auto *p = findPlugin(id);
+				if (!p) return;
+				m_console->runFile(QString::fromUtf8(target.data(), (int) target.size()), p->context());
+			});
 		}
-
-		m_plugins.append(std::move(plugin));
 	}
-	catch (...)
+
+	bool has_separator = false;
+	for (auto &protocol : plugin->protocols())
 	{
-		m_runtime.remove_import_path(import_dir);
-		delete menu;
-		throw;
+		if (!has_separator)
+		{
+			menu->addSeparator();
+			has_separator = true;
+		}
+		auto name = protocol->name();
+		auto *action = new QAction(QString::fromUtf8(name.data(), (int) name.size()), menu);
+		menu->addAction(action);
+		connect(action, &QAction::triggered, [protocol, this](bool) {
+			ProtocolQueryEditor editor(protocol, this);
+			runProtocolQueryEditor(editor);
+		});
 	}
 
-	statusBar()->showMessage(tr("Ready"), 2000);
+	auto desc = plugin->description();
+	if (!desc.empty())
+	{
+		menu->addSeparator();
+		auto title = tr("About %1").arg(qlabel);
+		auto qdesc = QString::fromUtf8(desc.data(), (int) desc.size());
+		auto *about_action = new QAction(title, menu);
+		menu->addAction(about_action);
+
+		connect(about_action, &QAction::triggered, [this, title, qdesc](bool) {
+			QMessageBox::about(this, title, qdesc);
+		});
+	}
+
+	return menu;
 }
 
 void MainWindow::onRunScript()
@@ -5691,8 +5736,7 @@ void MainWindow::onInstallPlugin()
 
 		try
 		{
-			loadPlugin(new_path);
-			auto label = m_plugins.last()->label();
+			auto label = m_plugin_manager->load(new_path)->label();
 			auto msg = utils::format("The \"%\" plugin has been installed!", label);
 			QMessageBox::information(this, tr("Success"),
 				QString::fromUtf8(msg.data(), (int) msg.size()));
@@ -5714,7 +5758,8 @@ void MainWindow::onInstallPlugin()
 
 void MainWindow::onUninstallPlugin()
 {
-	if (m_plugins.empty())
+	auto &loaded = plugins();
+	if (loaded.empty())
 	{
 		QMessageBox::information(this, tr("No plugin found"),
 			tr("You don't have any plugin installed!"));
@@ -5722,7 +5767,7 @@ void MainWindow::onUninstallPlugin()
 	}
 
 	QStringList names;
-	for (auto &p : m_plugins)
+	for (auto &p : loaded)
 	{
 		auto label = p->label();
 		names << QString::fromUtf8(label.data(), (int) label.size());
@@ -5735,10 +5780,9 @@ void MainWindow::onUninstallPlugin()
 	if (!ok || chosen.isEmpty())
 		return;
 
-	for (intptr_t i = 0; i < m_plugins.size(); i++)
+	for (intptr_t i = 0; i < loaded.size(); i++)
 	{
-		auto &p = m_plugins[i];
-		auto label = p->label();
+		auto label = loaded[i]->label();
 		auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
 
 		if (qlabel == chosen)
@@ -5754,35 +5798,17 @@ void MainWindow::onUninstallPlugin()
 
 void MainWindow::uninstallPlugin(int index)
 {
-	auto &p = m_plugins[index];
-	auto import_dir = filesystem::join(p->path(), "Scripts");
+	auto *plugin = plugins()[index].get();
+	auto path = plugin->path();
 
-	// Remove the submenu from the Plugins menu.
-	auto it = m_plugin_actions.find(p.get());
-	if (it != m_plugin_actions.end())
-	{
-		m_plugins_menu->removeAction(it->second);
-		m_plugin_actions.erase(it);
-	}
-
-	// Remove the plugin directory from disk.
-	filesystem::remove(p->path());
-
-	// Remove the import path for the plugin's scripts.
-	m_runtime.remove_import_path(import_dir);
-
-	// Remove the plugin from the list (this runs ~Plugin which executes finalize.phon).
-	m_plugins.remove_at(index);
+	// Unloading runs finalize.phon, so the plugin's files must still be there: remove them afterwards.
+	m_plugin_manager->unload(plugin);
+	filesystem::remove(path);
 }
 
 Plugin *MainWindow::findPlugin(const String &name)
 {
-	for (auto &plugin : m_plugins)
-	{
-		if (plugin->label() == name)
-			return plugin.get();
-	}
-	return nullptr;
+	return m_plugin_manager ? m_plugin_manager->find(name) : nullptr;
 }
 
 } // namespace phonometrica

@@ -114,22 +114,61 @@ void Isolate::keep_alive(Cell *c) { m_kept.push_back(c); }
 void Isolate::adopt_thread(Cell *handle) { m_threads.push_back(handle); }
 
 void Isolate::record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg,
-                            Cell *closure)
+                            Cell *closure, void *previous)
 {
-	m_journal.push_back(MethodRegistration{g, std::move(sig), is_vararg, closure});
+	m_journal.push_back(MethodRegistration{g, std::move(sig), is_vararg, closure, previous});
+}
+
+intptr_t Isolate::retract_methods(const std::function<bool(Cell *closure)> &pred)
+{
+	// Newest first: a redefinition layers a new registration over an older one with
+	// the same signature, so unwinding LIFO restores each layer in turn.
+	intptr_t count = 0;
+	for (intptr_t i = m_journal.size() - 1; i >= 0; --i)
+	{
+		MethodRegistration &r = m_journal[i];
+		if (!pred(r.closure))
+			continue;
+
+		// Only touch the method if this registration's code is the one installed: a
+		// later registration (kept) may have replaced it since.
+		if (method_code(r.g, r.sig, r.is_vararg) == r.closure)
+		{
+			// The replaced code can be restored if it is a builtin (natives live for the
+			// process), or a closure this journal still owns. A closure owned by another
+			// isolate may be gone by now: then the method is removed, as before journals
+			// recorded what they replaced.
+			bool restorable = false;
+			if (r.previous)
+			{
+				Value prev = Value::make_cell(reinterpret_cast<Cell *>(r.previous));
+				restorable = !is_closure(prev);
+				for (intptr_t j = 0; !restorable && j < m_journal.size(); ++j)
+					restorable = j != i && m_journal[j].closure == r.previous;
+			}
+			if (restorable)
+				set_method_code(r.g, r.sig, r.is_vararg, r.previous);
+			else
+				remove_method(r.g, r.sig, r.is_vararg);
+		}
+		// A kept registration that replaced this one would restore it later: point it
+		// at what this one replaced instead, since this closure is about to be released.
+		for (intptr_t j = 0; j < m_journal.size(); ++j)
+		{
+			if (j != i && m_journal[j].g == r.g && m_journal[j].previous == r.closure)
+				m_journal[j].previous = r.previous;
+		}
+		if (r.closure)
+			release(r.closure);
+		m_journal.erase(i);
+		++count;
+	}
+	return count;
 }
 
 void Isolate::retract_journal() noexcept
 {
-	// Undo in reverse (a redefinition re-adds the same signature; unwinding LIFO
-	// removes the most recent binding first, mirroring how they were layered on).
-	for (intptr_t i = m_journal.size() - 1; i >= 0; --i)
-	{
-		MethodRegistration &r = m_journal[i];
-		remove_method(r.g, r.sig, r.is_vararg);
-		if (r.closure)
-			release(r.closure);
-	}
+	retract_methods([](Cell *) { return true; });
 	m_journal.clear();
 }
 

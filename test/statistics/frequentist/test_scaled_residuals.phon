@@ -34,6 +34,12 @@ var DATA = resolve_data_path(REF["data_dir"])
 function fit_model(r as Object)
     var d = load(join_path(DATA, r["data"]))
     if r["method"] == "-" then
+        # The GAM's reference ("y ~ s(x)") was made at the λ of the GCV
+        # default of its time: stated, as REML is the default criterion since
+        # fix batch 14 (audit A4-F4).
+        if contains(r["formula"], "s(") then
+            return fit(r["formula"], d, r["family"], {"fit_method": "GCV"})
+        end
         return fit(r["formula"], d, r["family"])
     end
     return fit(r["formula"], d, r["family"], {"fit_method": r["method"]})

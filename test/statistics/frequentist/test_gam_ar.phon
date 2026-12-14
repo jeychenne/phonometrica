@@ -94,12 +94,16 @@ end
 
 start_section("GAM with AR(1) residuals")
 
+# The GCV cases (A1, A2, A6) state fit_method = "GCV": REML is the default
+# criterion since fix batch 14 (audit A4-F4), and their references were made
+# with method = "GCV.Cp".
+
 # fit_and_check_ar(tag, formula, data, options, ref, rtol_fit, rtol_coef, rtol_edf)
 
 # GCV, series from the logical start column (mgcv's AR.start).
-fit_and_check_ar("A1", "y ~ s(time, bs=cr, k=10)", d, {"rho": 0.6, "ar_start": "start"}, refs["A1"], 0.0001, 0.001, 0.002)
+fit_and_check_ar("A1", "y ~ s(time, bs=cr, k=10)", d, {"rho": 0.6, "ar_start": "start", "fit_method": "GCV"}, refs["A1"], 0.0001, 0.001, 0.002)
 # GCV, by-factor smooth, series from the id column (a new series at each change).
-fit_and_check_ar("A2", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.6, "series": "series"}, refs["A2"], 0.0001, 0.001, 0.002)
+fit_and_check_ar("A2", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.6, "series": "series", "fit_method": "GCV"}, refs["A2"], 0.0001, 0.001, 0.002)
 # REML.
 fit_and_check_ar("A3", "y ~ s(time, bs=cr, k=10)", d, {"rho": 0.6, "ar_start": "start", "fit_method": "REML"}, refs["A3"], 0.0001, 0.001, 0.002)
 # REML, by-factor smooth and random intercepts; series id plus time column
@@ -112,7 +116,7 @@ fit_and_check_ar("A5", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 
 # n − 1 (its AIC uses sum(AR.start), which is 0 without AR.start; its REML
 # score uses 1). Phonometrica uses n − 1 throughout, so its log-likelihood
 # is higher by −½ log(1 − ρ²) = 0.087, 1.6e-5 relative.
-fit_and_check_ar("A6", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.4}, refs["A6"], 0.0001, 0.001, 0.002)
+fit_and_check_ar("A6", "y ~ vowel + s(time, by=vowel, bs=cr, k=10)", d, {"rho": 0.4, "fit_method": "GCV"}, refs["A6"], 0.0001, 0.001, 0.002)
 
 # Profile estimate of ρ (Phonometrica only; mgcv takes ρ from the user):
 # against optimize() of bam's REML score over ρ.

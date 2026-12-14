@@ -115,7 +115,32 @@ try
     var r = REF["G3"]
     var m = fit(r["formula"], D, REML)
     var e = emmeans(m, "a")
-    sm_check_emm("G3 emm a", e, r["emm_a"], 1e-4, 1e-5)
+    # A Gaussian REML GAM with a random term (fix batch 14, audit A4-F12): the
+    # marginal means are mgcv's (estimate and SE), but their degrees of freedom
+    # are Satterthwaite's, below mgcv's n - EDF (the reference's df), so the
+    # intervals are wider than mgcv's. (test_gam_satterthwaite.phon checks the
+    # df themselves against lmerTest.)
+    var re = r["emm_a"]
+    var lev = get_column(e, "Level")
+    var est = get_column(e, "Estimate")
+    var se = get_column(e, "SE")
+    var lo = get_column(e, "Lower")
+    var hi = get_column(e, "Upper")
+    var df = get_column(e, "df")
+    for k = 1 to len(re["levels"]) do
+        check("G3 emm a " & lev[k], est[k], re["estimate"][k], 1e-4, 1e-5)
+        check("G3 emm a SE " & lev[k], se[k], re["se"][k], 1e-3, 1e-5)
+        if df[k] > 1 and df[k] < re["df"][k] then
+            record_pass()
+        else
+            record_fail("G3 emm a df " & lev[k] & ": " & df[k] & ", expected Satterthwaite's, between 1 and " & re["df"][k])
+        end
+        if hi[k] - lo[k] > re["upper"][k] - re["lower"][k] then
+            record_pass()
+        else
+            record_fail("G3 emm a interval " & lev[k] & ": not wider than mgcv's (n - EDF)")
+        end
+    end
     sm_check_identity("G3", m, e, r["newdata"])
 catch e
     record_fail("G3: " & e.message)

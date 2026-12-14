@@ -378,7 +378,7 @@ static double linear_function_df(const Model &model, const Eigen::Ref<const Eige
 {
 	if (model.is_bayesian()) return std::numeric_limits<double>::infinity();
 	Eigen::VectorXd v = l.transpose();
-	return model.contrast_df(v.data());
+	return model.contrast_df(v.data(), v.size());
 }
 
 // The two-sided critical value of a 1 − alpha interval: t with df, the
