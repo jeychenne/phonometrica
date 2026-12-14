@@ -9,11 +9,31 @@ When it starts up, Phonometrica loads all plugins which are located in the syste
 can add functionality to Phonometrica in a number of ways, but most commonly they will create a submenu in the ``Plugins`` menu which provides
 additional commands offered by the plugin and/or custom coding protocols.
 
-Plugins can be shared and redistributed as ZIP files. To install a plugin, go to ``Plugins > Install plugin...`` and choose the ZIP
-file corresponding to the plugin you wish to install. It will be installed in the current user’s plugin directory.
-
 See :ref:`page-scripting` to learn more about scripting. If you are updating a plugin written for a version of
 Phonometrica older than the current scripting engine, see :ref:`page-migration` for the list of language changes.
+
+Installing, updating and uninstalling plugins
+---------------------------------------------
+
+Plugins are installed in the current user's plugin directory, from GitHub or from a ZIP file:
+
+- ``Plugins > Install plugin from GitHub...`` asks for the address of the plugin's GitHub repository, such as
+  ``https://github.com/jeychenne/PFC`` (the address of one of its release archives works too). Phonometrica installs
+  the newest version of the plugin that works with your version of Phonometrica.
+- ``Plugins > Install plugin from ZIP...`` installs the plugin contained in a ZIP file.
+
+Before anything is installed, Phonometrica shows the plugin's name, version and description, and asks for your
+confirmation: a plugin runs scripts on your computer, so only install plugins from people you trust. If a plugin with
+the same id is already installed, it is replaced, and the previous version is kept as a backup: if the new version
+cannot be loaded, the previous one is put back.
+
+When it starts, Phonometrica checks whether the plugins installed from GitHub (or whose description file gives a
+``repository``) have a new version, at most once a day for each plugin. If there are new versions, a button appears in
+the status bar: it lists them with their release notes, and lets you update them, skip these versions, or decide
+later. ``Plugins > Check for plugin updates`` checks immediately. The automatic check can be turned off in the
+preferences. Plugins that come with Phonometrica (system plugins) are updated with Phonometrica.
+
+``Plugins > Uninstall plugin...`` removes one of your plugins.
 
 Structure of a plugin
 ---------------------
@@ -82,6 +102,7 @@ The following keys are recognized; all of them are optional except ``name``:
   output panel explains why. Use it as soon as your plugin calls a function that was added in a later version of
   Phonometrica. The development builds of a version count as that version.
 - ``repository``: the address of the plugin's GitHub repository, such as ``https://github.com/jeychenne/PFC``.
+  Phonometrica checks it for new versions (see above).
 - ``description``: the text displayed in the ``About`` entry of the plugin's menu. It can be a simple string or, as
   in the example above, a list of strings (which are concatenated).
 - ``actions``: the entries of the plugin's menu (see below).
@@ -219,6 +240,35 @@ them. A function or key that is going to be removed is first deprecated: it keep
 minor version, and a warning is shown in the output panel. Anything that is not documented (for instance the
 order in which plugins are loaded, or anything a plugin finds in the console's variables) may change at any
 time.
+
+Publishing a plugin on GitHub
+-----------------------------
+
+To let other people install your plugin and receive its updates:
+
+1. Put the plugin in a public GitHub repository. The repository's root is the plugin's folder: ``description.phon``
+   must be at the top of the repository, not in a sub-folder.
+2. In ``description.phon``, give a ``version``, a ``repository`` (the address of the repository) and, if your plugin
+   needs functions that were added in a later version of Phonometrica, ``requires``. Without an ``id``, the plugin's id
+   is the name of the repository.
+3. For each release, set the ``version`` in ``description.phon``, commit, and tag that commit with the same version,
+   with or without a leading ``v``:
+
+   .. code:: bash
+
+       git tag v0.5
+       git push origin v0.5
+
+   The tag must point to the commit that has the new version number: Phonometrica installs the files of the tagged
+   commit, and warns if the tag and ``description.phon`` disagree. Tags that are not version numbers (such as
+   ``v1.0-beta``) are ignored, which lets you publish test versions that nobody receives automatically.
+4. Optionally, create a GitHub release for the tag: its description is shown as the release notes when users update.
+
+Files that users don't need (tests, ``.github``) can be left out of the archives that GitHub builds, and thus out of
+users' installations, by marking them ``export-ignore`` in a ``.gitattributes`` file.
+
+Plugins can also be shared as ZIP files: the ZIP file must contain ``description.phon`` at its top, or a single folder
+that contains it.
 
 Reacting to events
 ------------------

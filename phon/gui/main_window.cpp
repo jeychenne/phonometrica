@@ -443,8 +443,14 @@ QMenu *MainWindow::createToolsMenu()
 		dlg.exec();
 	});
 	menu->addSeparator();
-	menu->addAction(tr("Install plugin..."), this, &MainWindow::onInstallPlugin);
+	menu->addAction(tr("Install plugin from GitHub..."), this, [this]() {
+		if (m_plugin_updater) m_plugin_updater->installFromGitHub();
+	});
+	menu->addAction(tr("Install plugin from ZIP..."), this, &MainWindow::onInstallPlugin);
 	menu->addAction(tr("Uninstall plugin..."), this, &MainWindow::onUninstallPlugin);
+	menu->addAction(tr("Check for plugin updates"), this, [this]() {
+		if (m_plugin_updater) m_plugin_updater->checkForUpdates(true);
+	});
 	menu->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
 	menu->addSeparator();
 	menu->addAction(tr("How to extend this menu"), [this]() {
@@ -5418,6 +5424,7 @@ void MainWindow::postInitialize()
 	createPluginManager({ filesystem::join(resources_dir, "Plugins"), filesystem::join(user_dir, "Plugins") });
 	m_plugin_manager->load_all();
 	statusBar()->showMessage(tr("Ready"), 2000);
+	createPluginUpdater(filesystem::join(user_dir, "Plugins"));
 	runStartupScripts(resources_dir);
 	runStartupScripts(user_dir);
 
@@ -5474,6 +5481,14 @@ void MainWindow::postInitialize()
 
 	// Unsaved changes kept by a session that crashed, once the window is shown.
 	QTimer::singleShot(0, this, &MainWindow::offerRecovery);
+
+	// New versions of the installed plugins, at most once a day per plugin, in the background. Never in the offscreen
+	// smoke tests, which must not reach the network.
+	if (Settings::get_boolean("check_plugin_updates") && !std::getenv("PHON_GUI_SMOKE")) {
+		QTimer::singleShot(5000, this, [this]() {
+			if (m_plugin_updater) m_plugin_updater->checkForUpdates(false);
+		});
+	}
 
 	if (Settings::get_boolean("check_for_updates")) {
 		// Delay the check so the window finishes painting before the network request starts.
@@ -5698,67 +5713,53 @@ void MainWindow::onInstallPlugin()
 	auto path = QFileDialog::getOpenFileName(this, tr("Select plugin..."),
 		lastDirectory(), tr("ZIP files (*.zip)"));
 
-	if (path.isEmpty())
+	if (path.isEmpty() || !m_plugin_updater)
 		return;
 
 	setLastDirectory(path);
-	String archive(path.toUtf8().constData());
+	m_plugin_updater->installFromZip(path);
+}
 
-	// Compare the plugin directory before and after extraction to identify the new plugin.
-	auto plugin_dir = Settings::plugin_directory();
-	if (!filesystem::exists(plugin_dir))
-		filesystem::create_directory(plugin_dir);
-	auto before = filesystem::list_directory(plugin_dir);
+void MainWindow::createPluginUpdater(const String &user_plugin_dir)
+{
+	m_plugin_updater = new PluginUpdater(m_runtime, *m_plugin_manager, user_plugin_dir, this);
 
-	try
-	{
-		utils::unzip(archive, plugin_dir);
-	}
-	catch (std::exception &e)
-	{
-		QMessageBox::critical(this, tr("Installation failed"),
-			tr("Could not extract plugin archive: %1").arg(e.what()));
-		return;
-	}
-
-	auto after = filesystem::list_directory(plugin_dir);
-	std::sort(before.begin(), before.end());
-	std::sort(after.begin(), after.end());
-
-	std::vector<String> diff;
-	std::set_difference(after.begin(), after.end(),
-		before.begin(), before.end(),
-		std::inserter(diff, diff.begin()));
-
-	if (diff.size() == 1)
-	{
-		String new_path = filesystem::join(plugin_dir, diff.front());
-
-		try
+	// Updates found in the background: a button in the status bar, until they are reviewed.
+	connect(m_plugin_updater, &PluginUpdater::updatesAvailable, this, [this](int count) {
+		if (count == 0)
 		{
-			auto label = m_plugin_manager->load(new_path)->label();
-			auto msg = utils::format("The \"%\" plugin has been installed!", label);
-			QMessageBox::information(this, tr("Success"),
-				QString::fromUtf8(msg.data(), (int) msg.size()));
+			if (m_plugin_updates_button)
+			{
+				statusBar()->removeWidget(m_plugin_updates_button);
+				m_plugin_updates_button->deleteLater();
+				m_plugin_updates_button = nullptr;
+			}
+			return;
 		}
-		catch (std::exception &e)
+		if (!m_plugin_updates_button)
 		{
-			QMessageBox::critical(this, tr("Plugin error"),
-				QString::fromUtf8(e.what()));
+			m_plugin_updates_button = new QToolButton(statusBar());
+			m_plugin_updates_button->setAutoRaise(true);
+			connect(m_plugin_updates_button, &QToolButton::clicked, this, [this]() {
+				m_plugin_updater->showUpdates();
+			});
+			statusBar()->addPermanentWidget(m_plugin_updates_button);
 		}
-	}
-	else
-	{
-		QMessageBox::critical(this, tr("Error"),
-			tr("Plugin installation failed.\n"
-			   "If you tried to reinstall an existing plugin, "
-			   "you should restart the program."));
-	}
+		m_plugin_updates_button->setText(tr("Plugin updates available (%1)").arg(count));
+		m_plugin_updates_button->setToolTip(tr("Review the new versions of your plugins"));
+		m_plugin_updates_button->show();
+	});
 }
 
 void MainWindow::onUninstallPlugin()
 {
-	auto &loaded = plugins();
+	// Only the user's plugins can be uninstalled: system plugins come with Phonometrica.
+	std::vector<Plugin *> loaded;
+	for (auto &p : plugins())
+	{
+		if (m_plugin_updater && m_plugin_updater->installer().is_user_plugin(p->path()))
+			loaded.push_back(p.get());
+	}
 	if (loaded.empty())
 	{
 		QMessageBox::information(this, tr("No plugin found"),
@@ -5780,14 +5781,14 @@ void MainWindow::onUninstallPlugin()
 	if (!ok || chosen.isEmpty())
 		return;
 
-	for (intptr_t i = 0; i < loaded.size(); i++)
+	for (size_t i = 0; i < loaded.size(); i++)
 	{
 		auto label = loaded[i]->label();
 		auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
 
 		if (qlabel == chosen)
 		{
-			uninstallPlugin((int) i);
+			uninstallPlugin(loaded[i]);
 			auto msg = utils::format("The \"%\" plugin has been uninstalled!", label);
 			QMessageBox::information(this, tr("Success"),
 				QString::fromUtf8(msg.data(), (int) msg.size()));
@@ -5796,14 +5797,16 @@ void MainWindow::onUninstallPlugin()
 	}
 }
 
-void MainWindow::uninstallPlugin(int index)
+void MainWindow::uninstallPlugin(Plugin *plugin)
 {
-	auto *plugin = plugins()[index].get();
 	auto path = plugin->path();
+	auto id = plugin->id();
 
 	// Unloading runs finalize.phon, so the plugin's files must still be there: remove them afterwards.
 	m_plugin_manager->unload(plugin);
 	filesystem::remove(path);
+	if (m_plugin_updater)
+		m_plugin_updater->forget(id);
 }
 
 Plugin *MainWindow::findPlugin(const String &name)

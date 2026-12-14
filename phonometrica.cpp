@@ -442,6 +442,37 @@ int main(int argc, char **argv)
 						view->execute();
 				});
 			}
+			// Plugin installation and updates, against the addresses in PHON_GITHUB_API, PHON_GITHUB_RAW and
+			// PHON_GITHUB_WEB (a local server): PHON_GUI_PLUGIN_ZIP=<archive> installs from a ZIP file,
+			// PHON_GUI_PLUGIN_INSTALL=<address> from a GitHub repository, and PHON_GUI_PLUGIN_UPDATE=1 checks for updates
+			// (as Plugins > Check for plugin updates) and applies them. They run before PHON_GUI_ACTION.
+			if (const char *zip = std::getenv("PHON_GUI_PLUGIN_ZIP"))
+			{
+				QString path = QString::fromLocal8Bit(zip);
+				QTimer::singleShot(1500, &window, [&window, path]() {
+					if (auto *updater = window.pluginUpdater()) updater->installFromZip(path);
+				});
+			}
+			if (const char *address = std::getenv("PHON_GUI_PLUGIN_INSTALL"))
+			{
+				QString text = QString::fromLocal8Bit(address);
+				QTimer::singleShot(1500, &window, [&window, text]() {
+					if (auto *updater = window.pluginUpdater()) updater->installFromGitHub(text);
+				});
+			}
+			// PHON_GUI_PLUGIN_CHECK=1 runs the background check that startup runs (once a day per plugin).
+			if (std::getenv("PHON_GUI_PLUGIN_CHECK"))
+			{
+				QTimer::singleShot(1500, &window, [&window]() {
+					if (auto *updater = window.pluginUpdater()) updater->checkForUpdates(false);
+				});
+			}
+			if (std::getenv("PHON_GUI_PLUGIN_UPDATE"))
+			{
+				QTimer::singleShot(1500, &window, [&window]() {
+					if (auto *updater = window.pluginUpdater()) updater->checkForUpdates(true);
+				});
+			}
 			// PHON_GUI_ACTION=<text> triggers the menu action with that text, such as a plugin's action (after
 			// PHON_GUI_OPEN has opened its file). Several actions separated by '|' are triggered in that order.
 			if (const char *name = std::getenv("PHON_GUI_ACTION"))

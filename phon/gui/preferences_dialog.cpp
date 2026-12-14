@@ -228,6 +228,10 @@ QWidget *PreferencesDialog::createGeneralPage()
 	m_check_for_updates->setChecked(Settings::get_boolean("check_for_updates"));
 	addCheck(card, m_check_for_updates);
 
+	m_check_plugin_updates = new QCheckBox(tr("Check for plugin updates automatically on startup"));
+	m_check_plugin_updates->setChecked(Settings::get_boolean("check_plugin_updates"));
+	addCheck(card, m_check_plugin_updates, tr("Looks for new versions of the plugins installed from GitHub, at most once a day."));
+
 	// ── Project ───────────────────────────────────────────────────────────
 	card = addSection(page, tr("Project"));
 	m_autosave = new QCheckBox(tr("Automatically save project on exit"));
@@ -531,6 +535,7 @@ void PreferencesDialog::accept()
 	Settings::set_value("concordance", "discard_empty", m_discard_empty->isChecked());
 	Settings::set_value("whisper_log", m_whisper_log->isChecked());
 	Settings::set_value("check_for_updates", m_check_for_updates->isChecked());
+	Settings::set_value("check_plugin_updates", m_check_plugin_updates->isChecked());
 
 	// Praat path
 	auto praat_text = m_praat_path->text().trimmed();
@@ -610,6 +615,7 @@ void PreferencesDialog::reset()
 	m_script_debug->setChecked(true);
 	m_discard_empty->setChecked(true);
 	m_check_for_updates->setChecked(true);
+	m_check_plugin_updates->setChecked(true);
 	m_whisper_log->setChecked(false);
 	m_praat_path->clear();
 

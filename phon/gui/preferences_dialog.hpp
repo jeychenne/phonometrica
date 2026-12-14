@@ -68,6 +68,7 @@ private:
 	QCheckBox *m_discard_empty = nullptr;
 	QCheckBox *m_whisper_log = nullptr;
 	QCheckBox *m_check_for_updates = nullptr;
+	QCheckBox *m_check_plugin_updates = nullptr;
 	QLineEdit *m_praat_path = nullptr;
 
 	// Statistics

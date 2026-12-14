@@ -277,6 +277,15 @@ String Settings::get_string(const String &category, const String &name)
 	return mod.get(str_key(name)).to<String>();
 }
 
+Variant Settings::get_value(const String &category, const String &name)
+{
+	auto cat_v = fetch_settings(runtime).get(str_key(category));
+	if (!cat_v.is<Table>()) {
+		return Variant();
+	}
+	return cat_v.to<Table>().get(str_key(name));
+}
+
 void Settings::set_value(const String &category, const String &key, Variant value)
 {
 	auto settings = fetch_settings(runtime);
@@ -530,6 +539,9 @@ void Settings::post_initialize()
 	if (!contains("check_for_updates")) {
 		reset_check_for_updates();
 	}
+	if (!contains("check_plugin_updates")) {
+		reset_check_plugin_updates();
+	}
 
 	// --- Appearance ------------------------------------------------------
 	if (!contains("font")) {
@@ -674,6 +686,7 @@ void Settings::reset()
 	reset_query();
 	reset_whisper_log();
 	reset_check_for_updates();
+	reset_check_plugin_updates();
 	reset_recording();
 }
 
@@ -738,6 +751,11 @@ void Settings::reset_whisper_log()
 void Settings::reset_check_for_updates()
 {
 	Settings::set_value("check_for_updates", Variant::make(true));
+}
+
+void Settings::reset_check_plugin_updates()
+{
+	Settings::set_value("check_plugin_updates", Variant::make(true));
 }
 
 void Settings::reset_autoload()

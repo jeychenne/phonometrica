@@ -88,7 +88,7 @@ bool Plugin::same_id(const String &a, const String &b)
 	return true;
 }
 
-Plugin::Manifest Plugin::read_manifest(Runtime &rt, const String &path)
+Plugin::Manifest Plugin::read_manifest(Runtime &rt, const String &path, const String &default_id)
 {
 	auto folder = filesystem::base_name(path);
 	auto desc_path = filesystem::join(path, "description.phon");
@@ -116,7 +116,31 @@ Plugin::Manifest Plugin::read_manifest(Runtime &rt, const String &path)
 	if (!result.is<Table>()) {
 		throw error("File \"%\" must contain a table", desc_path);
 	}
-	auto table = result.to<Table>();
+
+	return parse_manifest(result, default_id.empty() ? folder : default_id);
+}
+
+Plugin::Manifest Plugin::read_manifest_text(Runtime &rt, const String &text, const String &default_id)
+{
+	Variant result;
+	try
+	{
+		result = rt.read_literal(text);
+	}
+	catch (const SyntaxError &e)
+	{
+		throw error("Error in description.phon, line %: %", (intptr_t) e.line, e.what());
+	}
+	if (!result.is<Table>()) {
+		throw error("description.phon must contain a table");
+	}
+
+	return parse_manifest(result, default_id);
+}
+
+Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &folder)
+{
+	auto table = value.to<Table>();
 
 	Manifest m;
 	m.name = string_field(table, "name", folder);
@@ -129,8 +153,8 @@ Plugin::Manifest Plugin::read_manifest(Runtime &rt, const String &path)
 	{
 		m.id = folder;
 		if (!is_valid_id(m.id)) {
-			throw error("Error in plugin %: its folder name \"%\" cannot be used as its id. Add an \"id\" key "
-			            "to description.phon (letters, digits, '-' and '_', starting with a letter)", m.name, folder);
+			throw error("Error in plugin %: \"%\" cannot be used as its id. Add an \"id\" key to description.phon "
+			            "(letters, digits, '-' and '_', starting with a letter)", m.name, folder);
 		}
 	}
 	else if (!is_valid_id(m.id))

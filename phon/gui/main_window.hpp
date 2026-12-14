@@ -31,6 +31,7 @@
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/plugin_manager.hpp>
+#include <phon/gui/plugin_updater.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
 #include <QMainWindow>
@@ -47,6 +48,7 @@ class QDropEvent;
 
 class QLabel;
 class QStackedWidget;
+class QToolButton;
 
 namespace phonometrica {
 
@@ -112,6 +114,8 @@ public:
 	// static instance pointer is set in the constructor body and cleared in the destructor.
 	const Array<AutoPlugin> &plugins() const;
 	static MainWindow *instance() { return s_instance; }
+	// Installs and updates plugins (null before the plugins are loaded).
+	PluginUpdater *pluginUpdater() const { return m_plugin_updater; }
 
 protected:
 
@@ -381,7 +385,9 @@ private:
 	void reportPluginError(const QString &msg);
 	// Plugins > Reload all plugins.
 	void onReloadPlugins();
-	void uninstallPlugin(int index);
+	void uninstallPlugin(Plugin *plugin);
+	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).
+	void createPluginUpdater(const String &user_plugin_dir);
 	// A loaded plugin, by id (case-insensitive) or display name; null if none.
 	Plugin *findPlugin(const String &name);
 
@@ -453,6 +459,8 @@ private:
 	QMenu *m_plugins_menu = nullptr;
 	QAction *m_plugin_separator = nullptr;   // separates plugin submenus from built-in actions
 	std::unique_ptr<PluginManager> m_plugin_manager;
+	PluginUpdater *m_plugin_updater = nullptr;     // child QObject
+	QToolButton *m_plugin_updates_button = nullptr; // status bar, while updates found in the background wait
 	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_plugins_menu.
 	std::unordered_map<Plugin *, QAction *> m_plugin_actions;
 	// Disabled menu entries for plugins that were not loaded (they need a newer Phonometrica, or failed to load).

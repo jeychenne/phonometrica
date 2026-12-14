@@ -75,6 +75,9 @@ public:
 	// write the modified list back through set_value.
 	static List get_list(const String &name);
 
+	// The value of "category.name", or null if the category or the key does not exist.
+	static Variant get_value(const String &category, const String &name);
+
 	static void set_value(const String &key, Variant value);
 
 	static void set_value(const String &key, Array<Variant> value);
@@ -164,6 +167,7 @@ public:
     static void reset_whisper_log();
 
     static void reset_check_for_updates();
+    static void reset_check_plugin_updates();
 
     static void reset_recording();
 

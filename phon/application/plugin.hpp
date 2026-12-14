@@ -53,8 +53,12 @@ public:
 	};
 
 	// Read and check the manifest of the plugin in folder `path`, without running any of its code. Throws a
-	// descriptive error if the file is missing, holds anything but literal values, or has an invalid key.
-	static Manifest read_manifest(Runtime &rt, const String &path);
+	// descriptive error if the file is missing, holds anything but literal values, or has an invalid key. Without an
+	// "id" key, the id is `default_id`, or the folder's name if `default_id` is empty.
+	static Manifest read_manifest(Runtime &rt, const String &path, const String &default_id = String());
+
+	// Same as read_manifest, for the text of a description.phon (e.g. downloaded from a repository).
+	static Manifest read_manifest_text(Runtime &rt, const String &text, const String &default_id);
 
 	// An empty string if the running Phonometrica satisfies the manifest's "requires" key, otherwise the message
 	// to show the user.
@@ -115,6 +119,9 @@ public:
 	String get_protocol(const String &name) const;
 
 private:
+
+	// Check the manifest table; `folder` is the id to use if it has no "id" key.
+	static Manifest parse_manifest(const Variant &table, const String &folder);
 
 	void parse_protocols();
 

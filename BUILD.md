@@ -72,6 +72,7 @@ test/gui/run_smoke_script_debug.sh build/phonometrica  # the debug preference
 test/gui/run_smoke_settings.sh build/phonometrica      # settings write/read round trip
 test/gui/run_smoke_plugins.sh build/phonometrica       # plugin contract: modules, requires, ids
 test/gui/run_smoke_plugin_reload.sh build/phonometrica # Plugins > Reload all plugins
+test/gui/run_smoke_plugin_install.sh build/phonometrica # install/update (local server stands in for GitHub)
 ```
 
 Statistics validation (slow; needs a Release build — Debug model fits take hours):

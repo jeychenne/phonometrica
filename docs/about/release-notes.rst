@@ -22,7 +22,7 @@ Release notes
 
 - **Units and improved data handling.** Assign units to dataset columns and acoustic measurements, retain them through transformations and exports, and display them in statistical results and plots. Improved compatibility with Praat TextGrids, including short-format files.
 
-- **Sturdier plugins.** Each plugin now keeps its own variables, so plugins can no longer interfere with each other or with the console, and a plugin can say which version of Phonometrica it needs. Plugin authors: see :ref:`page-plugins` for what changed.
+- **Plugins from GitHub, with updates.** Install a plugin from the address of its GitHub repository, and be told when a new version is available. Plugin authors can test their changes with **Reload all plugins**, without restarting. Each plugin now keeps its own variables, so plugins can no longer interfere with each other or with the console, and a plugin can say which version of Phonometrica it needs. Plugin authors: see :ref:`page-plugins` for what changed.
 
 - **Safer projects and a more reliable workflow.** Automatic recovery of unsaved work after a crash, safer file saving, recovery of missing project files, and support for Markdown research notes that can be edited in any text editor.
 
