@@ -88,13 +88,27 @@ function emit(id as String)
 	return emit(id, null)
 end
 
+# Disconnect the slots whose code was unloaded: functions declared in a file inside `dir` (the folder of a plugin that
+# is being unloaded or reloaded), and named functions that no longer have any definition. Phonometrica calls it; a
+# plugin doesn't need to.
+function __disconnect_unloaded(dir as String)
+	var ids = keys(bindings)
+	for id in ids do
+		for i = len(bindings[id]) to 1 step -1 do
+			if __is_unloaded_function(bindings[id][i], dir) then
+				remove_at(bindings[id], i)
+			end
+		end
+	end
+end
 
-# Define standard events. (The old file created these by implicit global
-# assignment; assignment never declares in the new language.)
-var SIGNAL_ANNOTATION_IMPORTED = "__SIGNAL_ANNOTATION_IMPORTED"
-var SIGNAL_SOUND_IMPORTED = "__SIGNAL_SOUND_IMPORTED"
-var SIGNAL_ANNOTATION_LOADED = "__SIGNAL_ANNOTATION_LOADED"
-var SIGNAL_SOUND_LOADED = "__SIGNAL_SOUND_LOADED"
-var SIGNAL_SCRIPT_LOADED = "__SIGNAL_SCRIPT_LOADED"
-var SIGNAL_DATASET_LOADED = "__SIGNAL_DATASET_LOADED"
-var SIGNAL_PROJECT_LOADED = "__SIGNAL_PROJECT_LOADED"
+
+# Define standard events. They are session-wide constants (`global const`): plugins and scripts run in modules of their
+# own, where the variables of this file would not be visible.
+global const SIGNAL_ANNOTATION_IMPORTED = "__SIGNAL_ANNOTATION_IMPORTED"
+global const SIGNAL_SOUND_IMPORTED = "__SIGNAL_SOUND_IMPORTED"
+global const SIGNAL_ANNOTATION_LOADED = "__SIGNAL_ANNOTATION_LOADED"
+global const SIGNAL_SOUND_LOADED = "__SIGNAL_SOUND_LOADED"
+global const SIGNAL_SCRIPT_LOADED = "__SIGNAL_SCRIPT_LOADED"
+global const SIGNAL_DATASET_LOADED = "__SIGNAL_DATASET_LOADED"
+global const SIGNAL_PROJECT_LOADED = "__SIGNAL_PROJECT_LOADED"

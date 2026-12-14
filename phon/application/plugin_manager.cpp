@@ -24,6 +24,7 @@
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/utils/print.hpp>
 
 namespace phonometrica {
 
@@ -138,10 +139,29 @@ void PluginManager::reload_all()
 	for (auto &dir : m_dirs)
 	{
 		if (filesystem::exists(dir)) {
-			runtime.unload_directory(dir);
+			forget_code(dir);
 		}
 	}
 	load_all();
+}
+
+void PluginManager::forget_code(const String &dir)
+{
+	runtime.unload_directory(dir);
+	// Event handlers connected by the code of that folder (std/signal.phon), now that its functions are gone.
+	auto disconnect = runtime.get_function("__disconnect_unloaded");
+	if (disconnect.is_null())
+		return;
+	try
+	{
+		Variant arg = Variant::make(dir);
+		runtime.call(disconnect, &arg, 1);
+	}
+	catch (std::exception &e)
+	{
+		auto msg = utils::format("Error while disconnecting the event handlers of %: %\n", dir, e.what());
+		runtime.print_error(std::string_view(msg.data(), (size_t) msg.size()));
+	}
 }
 
 Plugin *PluginManager::load(const String &path)
@@ -168,9 +188,9 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 	}
 	catch (...)
 	{
-		// initialize.phon may have defined functions before it failed: take them back, so that a plugin that failed to
-		// load leaves nothing behind.
-		runtime.unload_directory(path);
+		// initialize.phon may have defined functions or connected handlers before it failed: take them back, so that a
+		// plugin that failed to load leaves nothing behind.
+		forget_code(path);
 		throw;
 	}
 
@@ -201,7 +221,7 @@ void PluginManager::remove_at(intptr_t index)
 	// The last reference: ~Plugin runs finalize.phon, which may still call the plugin's functions, so the session
 	// forgets the folder's code only afterwards.
 	plugin.reset();
-	runtime.unload_directory(path);
+	forget_code(path);
 }
 
 Plugin *PluginManager::find(const String &name) const

@@ -22,6 +22,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace phonometrica {
 
@@ -53,7 +54,9 @@ struct ModuleLoader
 	// Resolve + compile (once, cached) the module named `name` as seen from the importing
 	// file's directory `from_dir`. Returns the cached module. Throws SyntaxError if the
 	// module cannot be found or fails to compile.
-	virtual LoadedModule *load(Symbol name, const std::string &from_dir) = 0;
+	// `extra_dirs` (may be null) are searched after `from_dir`, before the session's search path.
+	virtual LoadedModule *load(Symbol name, const std::string &from_dir,
+	                           const std::vector<std::string> *extra_dirs = nullptr) = 0;
 
 	// Hand out the next session-global module slot (shared across all modules).
 	virtual int alloc_slot() = 0;
@@ -65,7 +68,9 @@ struct ModuleLoader
 	// later-compiled module. The defaults keep loaders that provide no global
 	// namespace working: `global var` then falls back to a module binding.
 	virtual int find_global(Symbol name) { (void) name; return -1; }    // -1: not a global
-	virtual int declare_global(Symbol name) { (void) name; return -1; } // find-or-create
+	// `owner` is the file that declares it ("" for the console): the loader can drop the globals of
+	// files that are unloaded or edited.
+	virtual int declare_global(Symbol name, const std::string &owner) { (void) name; (void) owner; return -1; } // find-or-create
 };
 
 // The result of compiling one chunk: the top-level Proto (owns its nested
@@ -105,6 +110,8 @@ struct CompileEnv
 {
 	ModuleLoader *loader = nullptr;
 	std::string dir;                    // importing module's directory ("" for <string>)
+	std::string path;                   // the chunk's file ("" for <string>): owner of its `global var`s
+	std::vector<std::string> search_dirs; // more directories where its imports are looked for, after `dir`
 	bool interactive = false;           // REPL leniencies (design §11): bare assignment
 	                                    // to an unresolved name auto-declares a binding
 	bool debug = true;                  // session default for `debug` statements. A file's

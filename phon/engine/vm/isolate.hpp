@@ -240,6 +240,17 @@ public:
 	// on teardown. Used for accessor closures held only by a Class's field layout.
 	void keep_alive(Cell *c);
 
+	// --- user classes (design §11 journal: "registered classes are marked dead") ---
+
+	// Record a user class registered by the code of `file` (DEFCLASS).
+	void record_class(Class *c, const std::string &file);
+
+	// Retire the user classes registered by the files that satisfy `pred` (CLASS_RETIRED).
+	void retire_classes(const std::function<bool(const std::string &file)> &pred);
+
+	// The file of a retired class, or null if `c` is not a retired user class of this isolate.
+	const std::string *retired_class_file(const Class *c) const;
+
 	// Adopt a spawned thread handle (its +1): the Isolate owns it so the worker runs
 	// asynchronously past the `spawn` statement, and every spawned worker is joined when
 	// the Isolate is torn down (structured concurrency — architecture §13). Called by the
@@ -306,6 +317,7 @@ private:
 	UpvalueCell *m_open = nullptr; // head of the open-upvalue list
 	FlatHashMap<uint64_t, int> m_ic_base;
 	Vector<MethodRegistration> m_journal;
+	std::vector<std::pair<Class *, std::string>> m_classes; // user classes and the files that declared them
 	Vector<Cell *> m_kept;    // cells owned for the Isolate's lifetime (accessor closures)
 	Vector<Cell *> m_threads; // spawned thread handles (+1 each); joined at teardown
 };

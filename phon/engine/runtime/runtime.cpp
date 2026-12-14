@@ -375,19 +375,48 @@ public:
 		auto it = m_globals.find(name.id);
 		return it == m_globals.end() ? -1 : it->second;
 	}
-	int declare_global(Symbol name) override
+	int declare_global(Symbol name, const std::string &owner) override
 	{
 		auto it = m_globals.find(name.id);
 		if (it != m_globals.end())
 			return it->second;
 		int slot = alloc_slot();
 		m_globals[name.id] = slot;
+		if (!owner.empty())
+			m_global_owners[name.id] = owner;
 		return slot;
 	}
 
-	LoadedModule *load(Symbol name, const std::string &from_dir) override
+	// Forget the globals declared by the files that satisfy `pred`: their names no longer resolve, and their
+	// slots are listed by take_dropped_slots so that the Runtime releases their values.
+	template<class Pred>
+	void drop_globals(Pred pred)
 	{
-		std::string path = resolve(symbol_name(name), from_dir);
+		for (auto it = m_global_owners.begin(); it != m_global_owners.end();)
+		{
+			if (pred(it->second))
+			{
+				auto g = m_globals.find(it->first);
+				if (g != m_globals.end())
+				{
+					m_dropped_slots.push_back(g->second);
+					m_globals.erase(g);
+				}
+				it = m_global_owners.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+	}
+
+	std::vector<int> take_dropped_slots() { return std::exchange(m_dropped_slots, {}); }
+
+	LoadedModule *load(Symbol name, const std::string &from_dir,
+	                   const std::vector<std::string> *extra_dirs = nullptr) override
+	{
+		std::string path = resolve(symbol_name(name), from_dir, extra_dirs);
 		if (path.empty())
 			return nullptr; // compile_import reports "module not found" at the import node
 
@@ -445,15 +474,17 @@ public:
 				++it;
 			}
 		}
+		// The `global var`s declared by files inside `dir` (modules, plugin modules, scripts) go too.
+		drop_globals([&dir](const std::string &owner) { return owner.compare(0, dir.size(), dir) == 0; });
 		return count;
 	}
 
 	// Compile `path` as a new module instance that is NOT cached and not part of the
 	// import load order: Runtime::load_module runs its top level itself. Its own imports
 	// go through load() as usual. The manager owns the result.
-	LoadedModule *compile_instance(const std::string &path)
+	LoadedModule *compile_instance(const std::string &path, const std::vector<std::string> &search_dirs)
 	{
-		std::unique_ptr<LoadedModule> lm = compile_file(path);
+		std::unique_ptr<LoadedModule> lm = compile_file(path, search_dirs);
 		LoadedModule *raw = lm.get();
 		m_owned.push_back(std::move(lm));
 		return raw;
@@ -464,7 +495,7 @@ public:
 	std::vector<std::string> take_stale_paths() { return std::exchange(m_stale_paths, {}); }
 
 private:
-	std::unique_ptr<LoadedModule> compile_file(const std::string &path)
+	std::unique_ptr<LoadedModule> compile_file(const std::string &path, const std::vector<std::string> &search_dirs = {})
 	{
 		auto [file_time, file_size] = file_stamp(path);
 		Source source = Source::from_file(path);
@@ -477,6 +508,8 @@ private:
 		CompileEnv env;
 		env.loader = this;
 		env.dir = lm->dir;
+		env.path = path;
+		env.search_dirs = search_dirs;
 		env.debug = debug; // the host's session-wide setting reaches imported modules too
 		CompiledModule cm;
 		compile_module(ast.get(), lm->ns, cm, &env); // recursively loads this module's imports
@@ -522,13 +555,17 @@ private:
 		m_cache.erase(lm->path);
 		m_order.erase(std::remove(m_order.begin(), m_order.end(), lm), m_order.end());
 		m_stale_paths.push_back(lm->path);
+		drop_globals([&lm](const std::string &owner) { return owner == lm->path; });
 	}
 
-	std::string resolve(std::string_view name, const std::string &from_dir) const
+	std::string resolve(std::string_view name, const std::string &from_dir,
+	                    const std::vector<std::string> *extra_dirs = nullptr) const
 	{
 		std::vector<std::string> dirs;
 		if (!from_dir.empty())
 			dirs.push_back(from_dir);
+		if (extra_dirs)
+			dirs.insert(dirs.end(), extra_dirs->begin(), extra_dirs->end());
 		for (const auto &p : m_paths)
 			dirs.push_back(p);
 		if (const char *env = std::getenv("PHON_MODULE_PATH"))
@@ -563,6 +600,8 @@ private:
 
 	std::unordered_map<std::string, LoadedModule *> m_cache; // path -> module (null=compiling)
 	std::vector<std::string> m_stale_paths;                  // see take_stale_paths
+	std::unordered_map<uint32_t, std::string> m_global_owners; // isolate globals: symbol id -> declaring file
+	std::vector<int> m_dropped_slots;                        // see take_dropped_slots
 	std::vector<std::unique_ptr<LoadedModule>> m_owned;
 	std::vector<LoadedModule *> m_order; // dependency order (deps before dependents)
 	std::vector<std::string> m_paths;
@@ -600,6 +639,18 @@ void init_runtime()
 		register_file_lib();
 		register_regex_lib();
 		register_json_lib();
+		// For std/signal.phon's __disconnect_unloaded (plugins): is `f` the code of a file inside `dir`, or a named
+		// function without any definition left?
+		register_function("__is_unloaded_function", [](Value f, const String &dir) -> bool {
+			std::string d(dir.data(), static_cast<size_t>(dir.size()));
+			std::error_code ec;
+			fs::path canon = fs::weakly_canonical(fs::path(d), ec);
+			if (!ec && !canon.empty())
+				d = canon.string();
+			if (!d.empty() && d.back() != fs::path::preferred_separator)
+				d.push_back(fs::path::preferred_separator);
+			return is_unloaded_function(f, d);
+		});
 	});
 }
 
@@ -638,6 +689,9 @@ struct Runtime::State
 
 	// Grow the isolate's module-slot vector to cover every slot handed out so far.
 	void grow_slots(int at_least);
+
+	// Release the values of the globals the loader dropped (drop_globals). Needs the isolate context.
+	void release_dropped_globals();
 };
 
 Runtime::Runtime() : m_state(std::make_unique<State>()) { init_runtime(); }
@@ -725,21 +779,26 @@ void Runtime::unload_directory(const String &dir)
 		auto *c = reinterpret_cast<ClosureCell *>(closure);
 		return c && c->proto && inside(c->proto->source_path);
 	});
+	iso.retire_classes(inside);
+	st.modules.evict(cdir);
+	st.release_dropped_globals();
 	if (owns_run)
 	{
 		set_current_isolate(prev);
 		set_current_collector(prev_cc);
 	}
-	st.modules.evict(cdir);
 }
 
-ModuleRef Runtime::load_module(const String &path)
+ModuleRef Runtime::load_module(const String &path, const std::vector<String> &search_dirs)
 {
 	State &st = *m_state;
 	std::string cpath = canonical_path(path);
 	if (!fs::is_regular_file(cpath))
 		throw std::runtime_error("cannot read module file \"" + cpath + "\"");
-	LoadedModule *lm = st.modules.compile_instance(cpath);
+	std::vector<std::string> dirs;
+	for (auto &d : search_dirs)
+		dirs.push_back(canonical_path(d));
+	LoadedModule *lm = st.modules.compile_instance(cpath, dirs);
 	st.grow_slots(lm->ns.num_slots);
 	st.execute_main(lm->main.get(), lm->path);
 	lm->has_run = true;
@@ -909,10 +968,19 @@ bool Runtime::debug() const noexcept
 void Runtime::add_global(const char *name, const Variant &value)
 {
 	State &st = *m_state;
-	int slot = st.modules.declare_global(intern(name));
+	int slot = st.modules.declare_global(intern(name), std::string());
 	if (st.isolate.module_slots.size() <= slot)
 		st.isolate.module_slots.resize(slot + 1);
 	st.isolate.module_slots[slot] = value;
+}
+
+void Runtime::State::release_dropped_globals()
+{
+	for (int slot : modules.take_dropped_slots())
+	{
+		if (slot < isolate.module_slots.size())
+			isolate.module_slots[slot] = Variant();
+	}
 }
 
 void Runtime::State::grow_slots(int at_least)
@@ -935,6 +1003,7 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 	CompileEnv env;
 	env.loader = &st.modules; // resolves `import`, allocates session-global slots
 	env.dir = dir;            // "" for a <string> chunk: no file directory
+	env.path = path;
 	env.interactive = interactive_mode;
 	env.debug = st.debug;
 	env.context = context;
@@ -967,12 +1036,16 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	// Modules recompiled because their file was edited: retract the methods of their previous version, so that
 	// a function deleted from the file is gone, and a function it had redefined gets its previous code back.
 	// The new version registers its own when its top level runs, just below.
+	st.release_dropped_globals();
 	auto stale = st.modules.take_stale_paths();
 	if (!stale.empty())
 	{
 		st.isolate.retract_methods([&stale](Cell *closure) {
 			auto *c = reinterpret_cast<ClosureCell *>(closure);
 			return c && c->proto && std::find(stale.begin(), stale.end(), c->proto->source_path) != stale.end();
+		});
+		st.isolate.retire_classes([&stale](const std::string &file) {
+			return std::find(stale.begin(), stale.end(), file) != stale.end();
 		});
 	}
 

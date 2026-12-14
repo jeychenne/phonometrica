@@ -715,4 +715,71 @@ TEST_CASE("unload: other folders are not affected")
 	CHECK(rt.do_string("unload_from_ab()").value().as_int() == 2);
 }
 
+// --- plugin modules: imports from Scripts/, globals, classes -------------------------------------------------
+
+TEST_CASE("plugins: a plugin module imports from the extra search folders")
+{
+	TempPlugin tp("phon_test_search_dirs");
+	tp.write("Scripts/plug_shared.phon", "function plug_shared_value()\n  return 5\nend\n");
+	String init = tp.write("initialize.phon", "import plug_shared\nvar shared = plug_shared_value()\n");
+	String act = tp.write("Scripts/act.phon", "shared\n");
+	Runtime rt;
+	bool threw = false;
+	try { rt.load_module(init); }
+	catch (const SyntaxError &) { threw = true; } // Scripts/ is not searched by default
+	CHECK(threw);
+	ModuleRef m = rt.load_module(init, { String((tp.dir / "Scripts").string().c_str()) });
+	CHECK(rt.run_file(act, {m}).value().as_int() == 5);
+}
+
+TEST_CASE("unload: global variables declared in the folder are dropped")
+{
+	TempPlugin tp("phon_test_unload_global");
+	String init = tp.write("initialize.phon", "global var unload_global_value = 5\n");
+	Runtime rt;
+	rt.load_module(init);
+	CHECK(rt.do_string("unload_global_value").value().as_int() == 5);
+	rt.unload_directory(tp.path());
+	CHECK(throws(rt, "unload_global_value"));
+	// Loading again declares it afresh.
+	rt.load_module(init);
+	CHECK(rt.do_string("unload_global_value").value().as_int() == 5);
+}
+
+TEST_CASE("modules: a global variable removed from an edited module is dropped")
+{
+	TempPlugin tp("phon_test_edit_global");
+	tp.write("Scripts/edit_glob.phon", "global var edit_glob_value = 1\nfunction edit_glob_f()\n  return 1\nend\n");
+	String act = tp.write("Scripts/act.phon", "import edit_glob\nedit_glob_f()\n");
+	Runtime rt;
+	rt.run_file(act);
+	CHECK(rt.do_string("edit_glob_value").value().as_int() == 1);
+	tp.edit("Scripts/edit_glob.phon", "function edit_glob_f()\n  return 2\nend\n");
+	CHECK(rt.run_file(act).value().as_int() == 2);
+	CHECK(throws(rt, "edit_glob_value"));
+}
+
+TEST_CASE("unload: using an object of an unloaded class says so")
+{
+	TempPlugin tp("phon_test_unload_class");
+	String init = tp.write("initialize.phon",
+	    "class UnloadPoint\n  field x = 1\nend\n"
+	    "function unload_make_point()\n  return UnloadPoint()\nend\n"
+	    "function unload_describe(p as UnloadPoint)\n  return \"point\"\nend\n");
+	Runtime rt;
+	rt.load_module(init);
+	rt.do_string("var p = unload_make_point()");
+	CHECK(rt.do_string("unload_describe(p)").to<String>() == String("point"));
+	rt.unload_directory(tp.path());
+	rt.load_module(init); // the new version: unload_describe takes the new UnloadPoint
+	std::string message;
+	try { rt.do_string("unload_describe(p)"); }
+	catch (const RuntimeError &e) { message = e.what(); }
+	CHECK(message.find("previous version of") != std::string::npos);
+	CHECK(message.find("UnloadPoint") != std::string::npos);
+	CHECK(message.find("initialize.phon") != std::string::npos);
+	// A new object works.
+	CHECK(rt.do_string("unload_describe(unload_make_point())").to<String>() == String("point"));
+}
+
 } // namespace

@@ -14,6 +14,8 @@
 #include <phon/engine/core/value.hpp>
 #include <phon/engine/types/string.hpp>
 
+#include <string>
+
 namespace phonometrica {
 
 class Isolate;
@@ -23,6 +25,11 @@ struct ClosureCell;
 // the module result with one reference the caller adopts. Throws RuntimeError on a
 // script-level error (division by zero, bad type, arity mismatch, …).
 Value execute(Isolate &iso, ClosureCell *main);
+
+// True if `f` is a function whose code is gone or about to go: a script function declared in a file whose path starts
+// with `dir_prefix` (a folder being unloaded), or a named function that no longer has any definition. Used to
+// disconnect the event handlers of an unloaded plugin.
+bool is_unloaded_function(Value f, const std::string &dir_prefix);
 
 // Run a callable (closure or native) with `argc` arguments to completion on a *fresh*
 // Isolate that has no frames yet — the entry point a spawned worker thread uses to run

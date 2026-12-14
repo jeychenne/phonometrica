@@ -155,7 +155,8 @@ A script can load another file of the same folder as a module with ``import``, b
 action script can run ``import mytools`` to load ``Scripts/mytools.phon``. Imports are resolved from the
 importing file's own folder first: the plugin's ``Scripts`` sub-directory is not added to the global module search
 path, so a plugin cannot accidentally load another plugin's module of the same name. ``initialize.phon`` imports
-from the plugin's root folder.
+from the plugin's root folder and from ``Scripts``, so the plugin's module and its actions can share the modules
+stored in ``Scripts``.
 
 .. note::
 
@@ -185,15 +186,14 @@ runs, and a module is read again when its file has changed. A reload is needed f
 If a plugin cannot be loaded (for instance because of a syntax error in ``initialize.phon``), the error is shown,
 and the plugin appears as a disabled entry in the ``Plugins`` menu: fix the error and reload the plugins again.
 
-Unloading a plugin removes the functions that its files declared: a function that the plugin had redefined gets back
-its previous definition. A few things are not undone, and are only cleared by restarting Phonometrica:
+Unloading a plugin removes what its files declared, so that the reloaded plugin starts from a clean slate:
 
-- a class that is no longer declared stays defined, and objects created before the reload keep the class they were
-  created with;
-- variables declared with ``global var`` keep their value;
-- functions connected to an event with ``connect`` stay connected. A named function is the same function after a
-  reload, so connecting it again in ``initialize.phon`` has no effect, but an anonymous function would be connected
-  twice. Disconnect such functions in ``finalize.phon``.
+- its functions are removed, and a function that the plugin had redefined gets back its previous definition;
+- its variables declared with ``global var`` are removed;
+- the functions that it connected to events with ``connect`` are disconnected (``initialize.phon`` connects them
+  again when the plugin is loaded);
+- its classes are retired. An object created before the reload belongs to the old version of its class, whose methods
+  are gone: using it gives an error that says so, and the object must be created again.
 
 In addition to plugins, Phonometrica also runs standalone startup scripts: every file located in the
 ``Scripts`` directory of the user settings directory (next to the ``Plugins`` directory) is executed at

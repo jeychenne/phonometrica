@@ -282,7 +282,9 @@ Plugin::Plugin(Runtime &rt, String path, Manifest manifest) :
 	// and the plugin's scripts see its public names bare.
 	auto script = filesystem::join(m_path, "initialize.phon");
 	if (filesystem::exists(script)) {
-		m_module = runtime.load_module(script);
+		// Its imports are looked for in the plugin folder, then in Scripts/ (where the modules it shares with the
+		// actions live).
+		m_module = runtime.load_module(script, { get_script_directory() });
 	}
 
 	parse_protocols();

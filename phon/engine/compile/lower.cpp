@@ -2932,7 +2932,7 @@ void Lowerer::compile_import(ImportStatement *s)
 		error(s, "[Compile error] 'import' requires a module loader (unavailable here)");
 	for (const auto &clause : s->clauses)
 	{
-		LoadedModule *m = m_env->loader->load(clause.module, m_env->dir); // may throw SyntaxError
+		LoadedModule *m = m_env->loader->load(clause.module, m_env->dir, &m_env->search_dirs); // may throw SyntaxError
 		if (!m)
 			error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
 			             "' not found");
@@ -3094,7 +3094,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 			// the name must resolve session-wide, from modules compiled later, and
 			// a module slot here would shadow the global within this module.
 			if (d->modifier == DeclModifier::Global && m_env && m_env->loader &&
-			    m_env->loader->declare_global(d->name) >= 0)
+			    m_env->loader->declare_global(d->name, m_env->path) >= 0)
 				continue;
 			module_define(d->name);
 			if (d->modifier == DeclModifier::None) // public var/const: visible as M.name

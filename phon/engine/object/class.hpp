@@ -68,6 +68,8 @@ enum ClassFlags : uint16_t
 	CLASS_SEALED = 1u << 4,
 	CLASS_META = 1u << 5,    // a metaclass (its instances are class objects)
 	CLASS_FOREIGN = 1u << 6, // a registered C++ class, boxed as { Cell; T } (add_class<T>)
+	CLASS_RETIRED = 1u << 7, // a user class whose file was unloaded or reloaded: no code can name it any
+	                         // more; objects created from it survive, but its methods are gone
 };
 
 struct Class

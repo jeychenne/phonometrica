@@ -96,8 +96,10 @@ public:
 	// session's (console) namespace, and the REPL leniencies never apply. Every call
 	// makes a new instance, even for a path loaded before: the file is read and compiled
 	// again and its state starts afresh. Modules it imports go through the usual
-	// loader and cache. Throws SyntaxError or RuntimeError like do_file.
-	ModuleRef load_module(const String &path);
+	// loader and cache; `search_dirs` are searched for them after the file's own folder (a
+	// plugin's Scripts/ folder, for its initialize.phon). Throws SyntaxError or RuntimeError
+	// like do_file.
+	ModuleRef load_module(const String &path, const std::vector<String> &search_dirs = {});
 
 	// Run a script file as a fresh module of its own: its top-level variables live in
 	// a new namespace for this run only (they do not reach the console, and a second
@@ -115,9 +117,10 @@ public:
 	// - the modules imported from there are dropped from the import cache, so the next
 	//   `import` reads and compiles the file again.
 	// Values that scripts still hold are untouched: closures stored in variables keep
-	// working, objects keep their class. Classes and `global var` declared in these
-	// files stay defined (design §11: the journal does not cover them yet). Modules
-	// loaded with load_module are never cached, so a new load_module gets a fresh one.
+	// working. The `global var`s these files declared are dropped (their names no longer
+	// resolve). Their classes are retired: no code can name them any more, and an object
+	// created from one gets an error that says so when it is used. Modules loaded with
+	// load_module are never cached, so a new load_module gets a fresh one.
 	void unload_directory(const String &dir);
 
 	// Read a file that holds a single literal value (a table, list, string, number,

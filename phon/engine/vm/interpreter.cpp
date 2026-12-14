@@ -28,6 +28,29 @@
 
 namespace phonometrica {
 
+// The message of a failed dispatch. When an argument is an object of a retired class (its file was unloaded or
+// reloaded, design §11), say so: its methods are gone, which is otherwise a puzzling "no applicable method".
+static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs)
+{
+	String msg = String("[Dispatch error] no applicable method for '") + String(symbol_name(name)).view() + "'";
+	for (int i = 0; i < nargs; ++i)
+	{
+		Class *c = get_class(class_of(argv[i]));
+		if (const std::string *file = iso.retired_class_file(c))
+		{
+			msg.append(Substring(": argument "));
+			msg.append(String::convert(static_cast<intptr_t>(i + 1)).view());
+			msg.append(Substring(" is an object of class '"));
+			msg.append(Substring(c->name ? c->name : "?"));
+			msg.append(Substring("' from a previous version of "));
+			msg.append(Substring(file->data(), static_cast<intptr_t>(file->size())));
+			msg.append(Substring(", which has been reloaded or unloaded since. Create the object again."));
+			break;
+		}
+	}
+	return msg;
+}
+
 namespace {
 
 PHON_FORCE_INLINE void retain_value(Value v) noexcept
@@ -1668,9 +1691,7 @@ Value run(Isolate &iso)
 				{
 					Method *m = resolve(g, argv, nargs);
 					if (!m)
-						iso.raise(String("[Dispatch error] no applicable method for '") +
-						              String(symbol_name(sym)).view() + "'",
-						          cur_line());
+						iso.raise(no_method_message(iso, sym, argv, nargs), cur_line());
 					callable = m->code;
 					ic.key = key;
 					ic.callable = callable;
@@ -1682,9 +1703,7 @@ Value run(Isolate &iso)
 			{
 				Method *m = resolve(g, argv, nargs);
 				if (!m)
-					iso.raise(String("[Dispatch error] no applicable method for '") +
-					              String(symbol_name(sym)).view() + "'",
-					          cur_line());
+					iso.raise(no_method_message(iso, sym, argv, nargs), cur_line());
 				callable = m->code;
 			}
 			invoke(Value::make_cell(reinterpret_cast<Cell *>(callable)), a, nargs, nnamed);
@@ -1729,9 +1748,7 @@ Value run(Isolate &iso)
 					          cur_line());
 				Method *m = resolve(g, &base[a + 1], npos);
 				if (!m)
-					iso.raise(String("[Dispatch error] no applicable method for '") +
-					              String(symbol_name(callee.as_symbol())).view() + "'",
-					          cur_line());
+					iso.raise(no_method_message(iso, callee.as_symbol(), &base[a + 1], npos), cur_line());
 				invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, npos, 0);
 			}
 			else
@@ -2046,6 +2063,7 @@ Value run(Isolate &iso)
 			std::string name(symbol_name(cd.name));
 			Class *c = add_user_class(name.c_str(), base_cls, cd.is_ref, cd.is_open,
 			                          fields.data(), static_cast<int32_t>(fields.size()));
+			iso.record_class(c, proto->source_path); // retired if this file is unloaded or reloaded
 			// The field-defaults thunk (like the accessors, a nothing-capturing top-level
 			// proto): compiled in this module, invoked at every construction site via
 			// GETDEFAULTS so the initializers resolve in this module's scope.
@@ -2480,9 +2498,7 @@ Value run(Isolate &iso)
 				          cur_line());
 			Method *m = resolve(g, argv, nargs);
 			if (!m)
-				iso.raise(String("[Dispatch error] no applicable method for '") +
-				              String(symbol_name(sym)).view() + "'",
-				          cur_line());
+				iso.raise(no_method_message(iso, sym, argv, nargs), cur_line());
 			Value code = Value::make_cell(reinterpret_cast<Cell *>(m->code));
 			Cell *handle = vm_spawn(iso, code, argv, nargs, cur_line());
 			iso.adopt_thread(handle); // Isolate owns the worker (joined at teardown)
@@ -2634,9 +2650,7 @@ Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int 
 		          0);
 	Method *m = resolve(g, args, argc);
 	if (!m)
-		iso.raise(String("[Dispatch error] no applicable method for '") +
-		              String(symbol_name(self->name)).view() + "'",
-		          0);
+		iso.raise(no_method_message(iso, self->name, args, argc), 0);
 	return vm_call(iso, Value::make_cell(reinterpret_cast<Cell *>(m->code)), args, argc);
 }
 
@@ -2670,6 +2684,25 @@ String stringify_dispatch(Isolate &iso, Value v)
 }
 
 } // namespace
+
+bool is_unloaded_function(Value f, const std::string &dir_prefix)
+{
+	if (is_closure(f))
+	{
+		auto *c = reinterpret_cast<ClosureCell *>(f.as_cell());
+		return c->proto && c->proto->source_path.compare(0, dir_prefix.size(), dir_prefix) == 0;
+	}
+	if (is_native(f))
+	{
+		auto *n = reinterpret_cast<NativeCell *>(f.as_cell());
+		if (n->fn == &generic_value_trampoline)
+		{
+			GenericFunction *g = find_generic(n->name);
+			return !g || g->methods.size() == 0;
+		}
+	}
+	return false;
+}
 
 Cell *generic_function_value(Symbol name)
 {

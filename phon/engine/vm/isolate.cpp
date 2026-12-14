@@ -111,6 +111,32 @@ Isolate::~Isolate()
 
 void Isolate::keep_alive(Cell *c) { m_kept.push_back(c); }
 
+void Isolate::record_class(Class *c, const std::string &file)
+{
+	m_classes.emplace_back(c, file);
+}
+
+void Isolate::retire_classes(const std::function<bool(const std::string &file)> &pred)
+{
+	for (auto &[c, file] : m_classes)
+	{
+		if (!(c->flags & CLASS_RETIRED) && pred(file))
+			c->flags |= CLASS_RETIRED;
+	}
+}
+
+const std::string *Isolate::retired_class_file(const Class *c) const
+{
+	if (!c || !(c->flags & CLASS_RETIRED))
+		return nullptr;
+	for (auto &[k, file] : m_classes)
+	{
+		if (k == c)
+			return &file;
+	}
+	return nullptr;
+}
+
 void Isolate::adopt_thread(Cell *handle) { m_threads.push_back(handle); }
 
 void Isolate::record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg,

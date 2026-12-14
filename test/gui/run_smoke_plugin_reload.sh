@@ -15,6 +15,10 @@
 #   Reload all plugins   B loads again
 #   B run
 #
+# A third plugin, plug_s, connects a named and an anonymous function to an event in its initialize.phon; "S emit",
+# before and after the reloads, must call each of them once: a reload disconnects the handlers of the unloaded code
+# (and initialize.phon sees the SIGNAL_* constants).
+#
 # Each action appends a line to plug_a's Resources/log.txt, which the test checks.
 
 set -eu
@@ -24,7 +28,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 P="$WORK/home/.config/phonometrica/Plugins"
-mkdir -p "$P/plug_a/Scripts" "$P/plug_a/Resources" "$P/plug_b/Scripts"
+mkdir -p "$P/plug_a/Scripts" "$P/plug_a/Resources" "$P/plug_b/Scripts" "$P/plug_s/Scripts"
 
 cat > "$P/plug_a/description.phon" <<'EOT'
 {
@@ -79,9 +83,27 @@ write_line(f, "b ready={ready}")
 close(f)
 EOT
 
+cat > "$P/plug_s/description.phon" <<'EOT'
+{ "name": "Plug S", "actions": [ { "name": "S emit", "target": "emit.phon" } ] }
+EOT
+cat > "$P/plug_s/initialize.phon" <<'EOT'
+var known = SIGNAL_PROJECT_LOADED
+local function slog(text as String)
+	var f = File(get_plugin_resource("plug_a", "log.txt"), "a")
+	write_line(f, text)
+	close(f)
+end
+function plug_s_named(x)
+	slog("named")
+end
+connect("__PLUG_S_TEST", plug_s_named)
+connect("__PLUG_S_TEST", function(x) slog("anon") end)
+EOT
+echo 'emit("__PLUG_S_TEST")' > "$P/plug_s/Scripts/emit.phon"
+
 status=0
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" QT_QPA_PLATFORM=offscreen PHON_GUI_SMOKE=6 \
-    PHON_GUI_ACTION="A run|A run|A edit|Reload all plugins|A run|A new|B run|A fix|Reload all plugins|B run" \
+    PHON_GUI_ACTION="S emit|A run|A run|A edit|Reload all plugins|A run|A new|B run|A fix|Reload all plugins|B run|S emit" \
     timeout 60 "$BIN" > "$WORK/app_output.txt" 2>&1 || status=$?
 if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
     echo "FAIL: app exited with status $status"
@@ -93,12 +115,16 @@ LOG="$P/plug_a/Resources/log.txt"
 touch "$LOG"
 expected="$WORK/expected.txt"
 cat > "$expected" <<'EOT'
+named
+anon
 run v1 count=1
 run v1 count=2
 edited
 run v2 count=1
 new ok
 b ready=true
+named
+anon
 EOT
 
 fails=0
@@ -120,8 +146,8 @@ else
 fi
 check "the first reload reports the broken plugin" "$WORK/app_output.txt" "plug_b/initialize.phon"
 check "the broken plugin is not loaded" "$WORK/app_output.txt" '[smoke] no action called "B run"'
-check "the first reload loaded one plugin" "$WORK/app_output.txt" "[plugin] Reloaded 1 plugin(s)"
-check "the second reload loaded both" "$WORK/app_output.txt" "[plugin] Reloaded 2 plugin(s)"
+check "the first reload loaded two plugins" "$WORK/app_output.txt" "[plugin] Reloaded 2 plugin(s)"
+check "the second reload loaded all three" "$WORK/app_output.txt" "[plugin] Reloaded 3 plugin(s)"
 
 if [ "$fails" -ne 0 ]; then
     echo "--- app output ---"

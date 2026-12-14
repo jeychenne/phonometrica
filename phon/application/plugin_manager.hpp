@@ -91,6 +91,10 @@ private:
 
 	void remove_at(intptr_t index);
 
+	// Make the session forget the code of folder `dir`: its functions, modules, globals and classes
+	// (Runtime::unload_directory), and the event handlers it connected.
+	void forget_code(const String &dir);
+
 	Runtime &runtime;
 
 	Callbacks m_callbacks;
