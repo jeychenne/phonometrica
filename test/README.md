@@ -21,7 +21,7 @@ test/gui/run_smoke_formants.sh build/phonometrica
 test/gui/run_smoke_script_debug.sh build/phonometrica
 test/gui/run_smoke_figure.sh build/phonometrica
 test/gui/run_smoke_plot.sh build/phonometrica
-test/gui/run_smoke_split_speakers.sh build/phonometrica
+test/gui/run_smoke_split_speakers.sh build/phonometrica ~/Devel/plugins/PFC   # a clone of github.com/jeychenne/PFC
 test/gui/run_smoke_plugins.sh build/phonometrica
 test/gui/run_smoke_plugin_reload.sh build/phonometrica
 test/gui/run_smoke_plugin_install.sh build/phonometrica

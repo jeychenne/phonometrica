@@ -1,24 +1,30 @@
 #!/bin/sh
-# Offscreen GUI smoke test for the "Split speakers" action of the PFC plugin (plugins/PFC/Scripts/split_speakers_dialog.phon)
-# on an annotation open in a view.
+# Offscreen GUI smoke test for the "Split speakers" action of the PFC plugin (Scripts/split_speakers_dialog.phon in
+# https://github.com/jeychenne/PFC) on an annotation open in a view.
 #
-# Usage: test/gui/run_smoke_split_speakers.sh <binary>
+# Usage: test/gui/run_smoke_split_speakers.sh <binary> <PFC plugin folder>
 #
-# The driver installs the PFC plugin of the source tree in a throwaway profile, opens a small PFC-style annotation in a
-# view (PHON_GUI_OPEN), and triggers the action (PHON_GUI_ACTION). In smoke mode the dialog is accepted with its
-# defaults (the transcription layer, and every code found in it), and the report, which view_text would show, is
-# written on stderr. The test checks that the view adopted the three new layers, that the report has the expected
-# counts, and that the annotation was not saved.
+# The PFC plugin is not part of this repository: give the folder of a clone of its repository (or of an installed
+# copy). The driver installs it in a throwaway profile, opens a small PFC-style annotation in a view (PHON_GUI_OPEN),
+# and triggers the action (PHON_GUI_ACTION). In smoke mode the dialog is accepted with its defaults (the transcription
+# layer, and every code found in it), and the report, which view_text would show, is written on stderr. The test
+# checks that the view adopted the three new layers, that the report has the expected counts, and that the annotation
+# was not saved.
 
 set -eu
 
-BIN=${1:?usage: $0 <binary>}
-HERE=$(cd "$(dirname "$0")" && pwd)
+BIN=${1:?usage: $0 <binary> <PFC plugin folder>}
+PFC=${2:?usage: $0 <binary> <PFC plugin folder>}
+if [ ! -f "$PFC/description.phon" ]; then
+    echo "FAIL: $PFC is not a plugin folder (no description.phon)"
+    exit 1
+fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/home/.config/phonometrica/Plugins" "$WORK/data"
-cp -r "$HERE/../../plugins/PFC" "$WORK/home/.config/phonometrica/Plugins/PFC"
+cp -r "$PFC" "$WORK/home/.config/phonometrica/Plugins/PFC"
+rm -rf "$WORK/home/.config/phonometrica/Plugins/PFC/.git"
 cat > "$WORK/data/sample.TextGrid" <<'EOT'
 File type = "ooTextFile"
 Object class = "TextGrid"
