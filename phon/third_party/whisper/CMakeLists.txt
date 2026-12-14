@@ -9,8 +9,10 @@
 #
 # Only the CPU backend is included. Metal/CUDA/Vulkan/OpenCL/BLAS/SYCL/RPC/... are
 # intentionally omitted — re-enabling any of them means pulling additional source files
-# and adjusting this file. OpenMP and llamafile sgemm (both optional upstream) are off:
-# ggml falls back to its own thread pool and to its built-in matmul kernels.
+# and adjusting this file. OpenMP (optional upstream) is off: ggml uses its own thread
+# pool. llamafile's sgemm (opt-in upstream via GGML_LLAMAFILE; ggml/src/ggml-cpu/llamafile,
+# copied from the same tag) is on: it multiplies f32 and f16 matrices several times faster than
+# the built-in dot products, which matters for the speaker embedding model.
 #
 # Upstream source: https://github.com/ggml-org/whisper.cpp  (tag v1.9.6, MIT License)
 # ======================================================================================
@@ -131,6 +133,7 @@ set(PHON_GGML_CPU_SOURCES
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/unary-ops.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/vec.cpp
     ${WHISPER_ROOT}/ggml/src/ggml-cpu/ops.cpp
+    ${WHISPER_ROOT}/ggml/src/ggml-cpu/llamafile/sgemm.cpp
 )
 if(PHON_GGML_ARCH STREQUAL "ARM")
     list(APPEND PHON_GGML_CPU_SOURCES
@@ -157,6 +160,9 @@ target_include_directories(ggml-cpu
 
 # Runtime weight repacking of Q4_0/Q8_0 etc. into SIMD-friendly layouts (upstream default).
 target_compile_definitions(ggml-cpu PRIVATE GGML_USE_CPU_REPACK)
+
+# Tiled matrix products from llamafile (upstream's GGML_LLAMAFILE=ON).
+target_compile_definitions(ggml-cpu PRIVATE GGML_USE_LLAMAFILE)
 
 target_link_libraries(ggml-cpu PRIVATE ggml-base)
 

@@ -881,6 +881,12 @@ if(WITH_APPLICATION)
     target_link_libraries(test_elan PRIVATE phon-app phon_engine)
     add_test(NAME elan COMMAND test_elan)
 
+    # Kaldi log mel filterbank of the speaker model against torchaudio (see tools/test_fbank.cpp). Pass the folder
+    # of tools/speaker_reference.py as a second argument to check more sounds.
+    add_executable(test_fbank tools/test_fbank.cpp)
+    target_link_libraries(test_fbank PRIVATE phon-app phon_engine)
+    add_test(NAME fbank COMMAND test_fbank ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+
     # Headless test of the grouping of whisper's tokens into words (see tools/test_transcriber_words.cpp).
     add_executable(test_transcriber_words tools/test_transcriber_words.cpp)
     target_link_libraries(test_transcriber_words PRIVATE phon-app phon_engine)
@@ -1088,6 +1094,11 @@ if(WITH_APPLICATION)
     if(WITH_WHISPER)
         add_executable(test_wav2vec2 EXCLUDE_FROM_ALL tools/test_wav2vec2.cpp)
         target_link_libraries(test_wav2vec2 PRIVATE phon-app phon_engine)
+
+        # Embeddings of the ggml port of the speaker model against onnxruntime (see tools/test_speaker_embedder.cpp).
+        # It needs a model and the reference files of tools/speaker_reference.py, so it is built on demand.
+        add_executable(test_speaker_embedder EXCLUDE_FROM_ALL tools/test_speaker_embedder.cpp)
+        target_link_libraries(test_speaker_embedder PRIVATE phon-app phon_engine)
 
         # Headless alignment of one annotation through ForcedAligner (see tools/align_file.cpp).
         add_executable(align_file EXCLUDE_FROM_ALL tools/align_file.cpp)

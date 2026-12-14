@@ -25,13 +25,16 @@ speech-to-text feature (`phon/application/transcriber.{hpp,cpp}`).
   SIMD kernels for `arch/x86` and `arch/arm` only. Other architectures fall back to the
   generic implementations via `arch-fallback.h`. The `amx/` sources are internally guarded
   on Intel AMX macros, so they are effectively empty on non-Sapphire-Rapids CPUs.
+- `ggml/src/ggml-cpu/llamafile/` — llamafile's tiled matrix products (`sgemm.cpp`, `sgemm.h`,
+  MIT, Mozilla Foundation), enabled with `GGML_USE_LLAMAFILE` (upstream's `GGML_LLAMAFILE=ON`).
+  Added 2026-12-13 for the speaker embedding model, whose f32 convolutions ran several times
+  slower with the built-in dot products.
 
 ## What's NOT included
 
 - GPU and accelerator backends (CUDA, Metal, Vulkan, OpenCL, SYCL, CANN, HIP, WebGPU, ...).
 - BLAS integration (`ggml-blas`), RPC, OpenMP (ggml uses its own thread pool instead).
-- `ggml-cpu/llamafile` (opt-in upstream via `GGML_LLAMAFILE`, off by default),
-  `ggml-cpu/kleidiai` (downloads KleidiAI at configure time), `ggml-cpu/spacemit`.
+- `ggml-cpu/kleidiai` (downloads KleidiAI at configure time), `ggml-cpu/spacemit`.
 - `ggml-cpu/arch/{powerpc,riscv,s390,loongarch,wasm}` and the `cpu-feats.cpp` files
   (only used for upstream's dynamically loaded multi-variant CPU backends).
 - Parakeet (`include/parakeet.h`, `src/parakeet.cpp`), CoreML, OpenVINO and Vitis AI
