@@ -178,8 +178,9 @@ anew: changes to ``description.phon`` (names of the actions, new actions), to ``
 and the modules they import, and to the coding protocols all take effect. The state of each plugin starts afresh,
 as at startup. A plugin that was copied into a plugin folder appears, and a plugin that was deleted disappears.
 
-Editing an action script itself does not require a reload, since the script is read each time it runs. A module
-that it imports, however, is read only once per session, until plugins are reloaded.
+Editing an action script or a module that it imports does not require a reload: the script is read each time it
+runs, and a module is read again when its file has changed. A reload is needed for changes to ``description.phon``,
+``initialize.phon`` and the coding protocols.
 
 If a plugin cannot be loaded (for instance because of a syntax error in ``initialize.phon``), the error is shown,
 and the plugin appears as a disabled entry in the ``Plugins`` menu: fix the error and reload the plugins again.

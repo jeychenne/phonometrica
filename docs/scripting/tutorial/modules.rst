@@ -81,7 +81,8 @@ Several things are worth noting here:
   statement.
 - To locate the module, Phonometrica looks for a file named ``utils.phon`` (or a directory module ``utils/initialize.phon``) first in the same directory as the
   importing script, and then in each directory on the module *search path*.
-- A module is loaded and executed only *once* per run, no matter how many scripts import it.
+- A module is loaded and executed only *once*, no matter how many scripts import it: its variables keep their values from one
+  import to the next, until the file is edited (see below).
 - The module's public **functions and classes** become visible as if they had been declared in your own script: we call ``perimeter(l, w)`` directly,
   unqualified. Public functions join the corresponding *generic function*, so they can add overloads to functions of the same name declared elsewhere
   (see :ref:`function overloading <function-overloading>`).
@@ -115,10 +116,13 @@ You can bring specific variables or constants into scope unqualified with ``for`
 Reloading modules
 -----------------
 
-Since a module is only executed once per run, you may wonder what happens when you *edit* a module and want to see your changes take effect. In practice, this
-takes care of itself: whenever you run a script from Phonometrica's script editor, the script and all the modules it imports are recompiled and re-executed
-from scratch, so you always see the latest version of every file. There is therefore no "force reload" mechanism (and no need for one): simply re-run your
-script after editing a module it depends on.
+Since a module is only executed once, you may wonder what happens when you *edit* a module and want to see your changes take effect. This takes care of
+itself: when a script imports a module whose file has changed since it was loaded, Phonometrica reads, compiles and runs the module again, and so does it for a
+module that imports an edited module. Simply re-run your script after editing a module it depends on, whether you run it from the script editor, the console
+or a plugin. There is therefore no "force reload" mechanism (and no need for one).
+
+A module that was reloaded starts afresh: its variables get their initial values again, and a function that you deleted from the file no longer exists.
+A module whose file has not changed keeps its state.
 
 
 Distributing modules as plugins

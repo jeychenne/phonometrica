@@ -39,6 +39,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace phonometrica {
@@ -397,7 +398,12 @@ public:
 				throw SyntaxError("[Compile error] import cycle through module '" +
 				                      std::string(symbol_name(name)) + "'",
 				                  0, 0, 1);
-			return it->second;
+			// A module whose file was edited since it was compiled (or that imports such a module) is
+			// compiled again, as a new instance: the next run sees the edits, in the editor, the console
+			// or a plugin, without a restart. An unchanged module keeps its state.
+			if (!is_stale(it->second))
+				return it->second;
+			forget(it->second);
 		}
 
 		m_cache[path] = nullptr; // in-progress marker (cycle guard)
@@ -453,9 +459,14 @@ public:
 		return raw;
 	}
 
+	// The files of modules that were dropped because they had been edited: the Runtime retracts the
+	// methods their previous version defined before the new version runs.
+	std::vector<std::string> take_stale_paths() { return std::exchange(m_stale_paths, {}); }
+
 private:
 	std::unique_ptr<LoadedModule> compile_file(const std::string &path)
 	{
+		auto [file_time, file_size] = file_stamp(path);
 		Source source = Source::from_file(path);
 		Parser parser(source);
 		AutoAst ast = parser.parse();
@@ -473,8 +484,44 @@ private:
 		for (intptr_t i = 0; i < env.public_classes.size(); ++i)
 			lm->classes.insert(env.public_classes[i]);
 		lm->main = std::move(cm.main);
+		lm->deps = std::move(env.imports);
+		lm->file_time = file_time;
+		lm->file_size = file_size;
 		stamp_source_path(lm->main.get(), path);
 		return lm;
+	}
+
+	// The modification time and size of a file ({0, -1} if it cannot be read).
+	static std::pair<int64_t, int64_t> file_stamp(const std::string &path)
+	{
+		std::error_code ec;
+		auto time = fs::last_write_time(path, ec);
+		if (ec)
+			return {0, -1};
+		auto size = fs::file_size(path, ec);
+		if (ec)
+			return {0, -1};
+		return {static_cast<int64_t>(time.time_since_epoch().count()), static_cast<int64_t>(size)};
+	}
+
+	// True if the module's file changed since it was compiled, or if one of the modules it imports is stale.
+	bool is_stale(LoadedModule *lm) const
+	{
+		auto [file_time, file_size] = file_stamp(lm->path);
+		if (file_time != lm->file_time || file_size != lm->file_size)
+			return true;
+		for (intptr_t i = 0; i < lm->deps.size(); ++i)
+			if (is_stale(lm->deps[i]))
+				return true;
+		return false;
+	}
+
+	// Drop a module from the cache (it stays owned: closures may still use its code) and remember its file.
+	void forget(LoadedModule *lm)
+	{
+		m_cache.erase(lm->path);
+		m_order.erase(std::remove(m_order.begin(), m_order.end(), lm), m_order.end());
+		m_stale_paths.push_back(lm->path);
 	}
 
 	std::string resolve(std::string_view name, const std::string &from_dir) const
@@ -515,6 +562,7 @@ private:
 	}
 
 	std::unordered_map<std::string, LoadedModule *> m_cache; // path -> module (null=compiling)
+	std::vector<std::string> m_stale_paths;                  // see take_stale_paths
 	std::vector<std::unique_ptr<LoadedModule>> m_owned;
 	std::vector<LoadedModule *> m_order; // dependency order (deps before dependents)
 	std::vector<std::string> m_paths;
@@ -915,6 +963,19 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 
 	Handle<ClosureCell> main = Handle<ClosureCell>::adopt(make_closure(main_proto));
 	Variant out;
+
+	// Modules recompiled because their file was edited: retract the methods of their previous version, so that
+	// a function deleted from the file is gone, and a function it had redefined gets its previous code back.
+	// The new version registers its own when its top level runs, just below.
+	auto stale = st.modules.take_stale_paths();
+	if (!stale.empty())
+	{
+		st.isolate.retract_methods([&stale](Cell *closure) {
+			auto *c = reinterpret_cast<ClosureCell *>(closure);
+			return c && c->proto && std::find(stale.begin(), stale.end(), c->proto->source_path) != stale.end();
+		});
+	}
+
 	try
 	{
 		// Run each imported module's top-level once, in dependency order, before the main

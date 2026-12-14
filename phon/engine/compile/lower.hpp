@@ -90,6 +90,9 @@ struct LoadedModule
 	FlatHashSet<uint32_t> classes;   // public class names (subset of ns.exported)
 	std::unique_ptr<Proto> main;  // top-level code
 	bool has_run = false;         // its top-level statements have executed
+	Vector<LoadedModule *> deps;  // the modules it imports (set by the loader)
+	int64_t file_time = 0;        // the file's modification time and size when it was compiled, so that
+	int64_t file_size = -1;       // the loader can tell when it has been edited since (set by the loader)
 };
 
 // Compile a parsed chunk (the top-level StatementList from Parser::parse()) against

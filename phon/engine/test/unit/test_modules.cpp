@@ -11,6 +11,7 @@
 #include <phon/engine/runtime/runtime.hpp>
 #include <phon/engine/types/string.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -569,6 +570,15 @@ struct TempPlugin
 		return String((dir / rel).string().c_str());
 	}
 	String path() const { return String(dir.string().c_str()); }
+	// Rewrite a file as an edit would, with a modification time clearly later than before (file systems may
+	// give two writes in the same few milliseconds the same time).
+	String edit(const std::string &rel, const std::string &text) const
+	{
+		auto before = std::filesystem::last_write_time(dir / rel);
+		String p = write(rel, text);
+		std::filesystem::last_write_time(dir / rel, before + std::chrono::seconds(2));
+		return p;
+	}
 };
 
 bool throws(Runtime &rt, const char *code)
@@ -585,10 +595,60 @@ TEST_CASE("unload: an edited imported module is read again after unload_director
 	String act = tp.write("Scripts/act.phon", "import unload_util\nunload_util_value()\n");
 	Runtime rt;
 	CHECK(rt.run_file(act).value().as_int() == 1);
+	// Same size and, written this fast, possibly the same modification time: an edit the loader cannot see.
 	tp.write("Scripts/unload_util.phon", "function unload_util_value()\n  return 2\nend\n");
-	CHECK(rt.run_file(act).value().as_int() == 1); // cached for the session
 	rt.unload_directory(tp.path());
 	CHECK(rt.run_file(act).value().as_int() == 2);
+}
+
+TEST_CASE("modules: an edited module is compiled again at its next import")
+{
+	TempPlugin tp("phon_test_edit_import");
+	tp.write("Scripts/edit_util.phon", "function edit_util_value()\n  return 1\nend\n");
+	String act = tp.write("Scripts/act.phon", "import edit_util\nedit_util_value()\n");
+	Runtime rt;
+	CHECK(rt.run_file(act).value().as_int() == 1);
+	tp.edit("Scripts/edit_util.phon", "function edit_util_value()\n  return 22\nend\n");
+	CHECK(rt.run_file(act).value().as_int() == 22);
+	// From the console too.
+	rt.add_import_path(String((tp.dir / "Scripts").string().c_str()));
+	tp.edit("Scripts/edit_util.phon", "function edit_util_value()\n  return 333\nend\n");
+	CHECK(rt.do_string("import edit_util\nedit_util_value()").value().as_int() == 333);
+}
+
+TEST_CASE("modules: an unchanged module is not run again and keeps its state")
+{
+	TempPlugin tp("phon_test_keep_state");
+	tp.write("Scripts/keep_counter.phon", "var n = 0\nfunction keep_bump()\n  n += 1\n  return n\nend\n");
+	String act = tp.write("Scripts/act.phon", "import keep_counter\nkeep_bump()\n");
+	Runtime rt;
+	CHECK(rt.run_file(act).value().as_int() == 1);
+	CHECK(rt.run_file(act).value().as_int() == 2);
+}
+
+TEST_CASE("modules: a module that imports an edited module is compiled again too")
+{
+	TempPlugin tp("phon_test_edit_dep");
+	tp.write("Scripts/edit_dep_b.phon", "var value = 1\n");
+	tp.write("Scripts/edit_dep_a.phon", "import edit_dep_b\nfunction edit_dep_a_value()\n  return edit_dep_b.value\nend\n");
+	String act = tp.write("Scripts/act.phon", "import edit_dep_a\nedit_dep_a_value()\n");
+	Runtime rt;
+	CHECK(rt.run_file(act).value().as_int() == 1);
+	tp.edit("Scripts/edit_dep_b.phon", "var value = 42\n");
+	CHECK(rt.run_file(act).value().as_int() == 42);
+}
+
+TEST_CASE("modules: a function deleted from an edited module is gone")
+{
+	TempPlugin tp("phon_test_edit_delete");
+	tp.write("Scripts/edit_del.phon", "function edit_del_kept()\n  return 1\nend\nfunction edit_del_gone()\n  return 2\nend\n");
+	String act = tp.write("Scripts/act.phon", "import edit_del\nedit_del_kept() + edit_del_gone()\n");
+	String act2 = tp.write("Scripts/act2.phon", "import edit_del\nedit_del_kept()\n");
+	Runtime rt;
+	CHECK(rt.run_file(act).value().as_int() == 3);
+	tp.edit("Scripts/edit_del.phon", "function edit_del_kept()\n  return 10\nend\n");
+	CHECK(rt.run_file(act2).value().as_int() == 10);
+	CHECK(throws(rt, "edit_del_gone()"));
 }
 
 TEST_CASE("unload: functions defined in the folder are retracted")
