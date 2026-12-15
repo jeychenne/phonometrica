@@ -3356,36 +3356,49 @@ void MainWindow::transcribe(const Handle<Sound> &preset)
 
 	if (worker.succeeded())
 	{
-		const Layer &layer = worker.result();
+		// One transcription layer, or one per speaker (speaker 1 first), then the speech/silence layer.
+		std::vector<Layer> layers = worker.speakerLayers();
+		if (layers.empty())
+			layers.push_back(worker.result());
+		if (worker.hasPauseLayer())
+			layers.push_back(worker.pauseLayer());
+		const size_t n_transcription = worker.speakerLayers().empty() ? 1 : worker.speakerLayers().size();
 
 		auto annot = Handle<Annotation>::make();
 		annot->set_sound(sound);
-		annot->create_empty_layer(0, opts.layer_label, false);
 
 		// When splitting at pauses, silent intervals carry the silence label.
 		const String silence_label = (opts.detect_pauses && opts.split_at_pauses) ? opts.pauses.silence_label : String();
 		int n_segments = 0;
-		for (intptr_t i = 0; i < layer.count(); i++)
+		for (size_t li = 0; li < layers.size(); li++)
 		{
-			const auto &ev = layer.events[i];
-			annot->add_interval(0, ev.start, ev.end, ev.text);
-			if (!ev.text.empty() && ev.text != silence_label) n_segments++;
-		}
-
-		if (worker.hasPauseLayer())
-		{
-			const Layer &pauses = worker.pauseLayer();
-			annot->create_empty_layer(1, pauses.label, false);
-			for (const auto &ev : pauses.events)
-				annot->add_interval(1, ev.start, ev.end, ev.text);
+			const auto index = intptr_t(li);
+			annot->create_empty_layer(index, layers[li].label, false);
+			for (const auto &ev : layers[li].events)
+			{
+				annot->add_interval(index, ev.start, ev.end, ev.text);
+				if (li < n_transcription && !ev.text.empty() && ev.text != silence_label) n_segments++;
+			}
 		}
 
 		auto *view = createAnnotationView(annot);
 		if (view)
 			addViewTab(view);
 
-		statusBar()->showMessage(
-			tr("Transcription complete: %1 interval(s)").arg(n_segments), 5000);
+		QString message = tr("Transcription complete: %1 interval(s)").arg(n_segments);
+		const auto &speech = worker.stats().speaker_durations;
+		if (!speech.empty())
+		{
+			// Speech time of each speaker, so that the user can tell who is who (speaker 1 speaks most).
+			QStringList parts;
+			for (size_t i = 0; i < speech.size(); i++)
+			{
+				const int seconds = int(std::lround(speech[i]));
+				parts.append(tr("speaker %1: %2:%3").arg(i + 1).arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+			}
+			message += QStringLiteral("; ") + tr("speech time of %1").arg(parts.join(QStringLiteral(", ")));
+		}
+		statusBar()->showMessage(message, speech.empty() ? 5000 : 15000);
 
 		// Silero can miss most of the speech on some recordings (e.g. heavily denoised ones).
 		if (opts.detect_pauses)

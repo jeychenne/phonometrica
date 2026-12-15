@@ -37,6 +37,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/model_download.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/speaker_embedder.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -112,6 +113,41 @@ static DownloadableModel whisperModel(const WhisperModel &w)
 	return m;
 }
 
+
+// Where the speaker model's "Download..." fetches it from: the WeSpeaker ResNet34 (VoxCeleb) ONNX export converted with
+// tools/convert_speaker_model.py, as an asset of a release of github.com/jeychenne/models. If the file is replaced,
+// update SPEAKER_MODEL_SIZE and SPEAKER_MODEL_SHA256 too (sha256sum), and preferably publish it under a new tag so that
+// older versions of Phonometrica still find the file they expect. The environment variable PHON_SPEAKER_MODEL_URL
+// overrides it (a mirror, or a local copy for testing); the file must be the same. A file of the right size already in
+// the models folder is used without downloading anything.
+static const char *SPEAKER_MODEL_URL =
+	"https://github.com/jeychenne/models/releases/download/speaker-v1/speaker-resnet34-f32.gguf";
+static constexpr qint64 SPEAKER_MODEL_SIZE = 26526336;
+static const char *SPEAKER_MODEL_SHA256 = "d8fc266c3e7bf688a22390bc5718b4d334282f4efbadf163a449edad3d27ed97";
+
+static const int MAX_SPEAKERS = 8;
+
+DownloadableModel TranscribeDialog::speakerModel()
+{
+	DownloadableModel m;
+	m.name = QStringLiteral("WeSpeaker ResNet34 (GGUF, f32)");
+	m.file_name = QStringLiteral("speaker-resnet34-f32.gguf");
+	auto url = qEnvironmentVariable("PHON_SPEAKER_MODEL_URL");
+	m.url = QUrl(url.isEmpty() ? QString::fromUtf8(SPEAKER_MODEL_URL) : url);
+	m.size = SPEAKER_MODEL_SIZE;
+	m.sha256 = SPEAKER_MODEL_SHA256;
+	m.source_url = QStringLiteral("https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34");
+	m.notice = QStringLiteral(
+		"Speaker embedding model by the WeSpeaker project (https://github.com/wenet-e2e/wespeaker): a ResNet34\n"
+		"trained on VoxCeleb2, released under the Apache License, Version 2.0.\n\n"
+		"This file is a modified version of the original model: its ONNX export (voxceleb_resnet34.onnx) was\n"
+		"converted to the GGUF format, with 32-bit floating-point weights, by tools/convert_speaker_model.py from\n"
+		"Phonometrica's source code (https://github.com/jeychenne/phonometrica); the constant subtracted from its\n"
+		"output was folded into the bias of its last layer. Phonometrica uses it to separate speakers in\n"
+		"transcriptions.");
+	m.licence_resource = QStringLiteral(":/licenses/Apache-2.0.txt");
+	return m;
+}
 
 TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	QDialog(parent)
@@ -202,12 +238,50 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	// --- Layer label ---
 	m_layer_edit = new QLineEdit(this);
 	m_layer_edit->setText(tr("transcription"));
-	form->addRow(tr("Layer name:"), m_layer_edit);
+	auto *layer_field = new QVBoxLayout;
+	layer_field->addWidget(m_layer_edit);
+	m_speaker_hint = new QLabel(this);
+	m_speaker_hint->setWordWrap(true);
+	Theme::setTone(m_speaker_hint, TextTone::Hint);
+	layer_field->addWidget(m_speaker_hint);
+	form->addRow(tr("Layer name:"), layer_field);
+
+	// --- Speakers ---
+	m_speakers_spin = new QSpinBox(this);
+	m_speakers_spin->setObjectName(QStringLiteral("speakers"));
+	m_speakers_spin->setRange(1, MAX_SPEAKERS);
+	m_speakers_spin->setToolTip(
+		tr("With 2 or more, the speech is attributed to that many speakers and each speaker gets a transcription "
+		   "layer, the one who speaks most first."));
+	auto *speakers_row = new QHBoxLayout;
+	speakers_row->addWidget(m_speakers_spin);
+	speakers_row->addStretch(1);
+	speakers_row->addWidget(makeHelpButton(tr("Help on separating speakers"), QStringLiteral("speech#transcribe-speakers")));
+	if (!SpeakerEmbedder::available())
+		m_speakers_spin->setEnabled(false);
+	form->addRow(tr("Number of speakers:"), speakers_row);
+
+	m_speaker_model_row = new QWidget(this);
+	auto *speaker_model_layout = new QHBoxLayout(m_speaker_model_row);
+	speaker_model_layout->setContentsMargins(0, 0, 0, 0);
+	m_speaker_model_status = new QLabel(m_speaker_model_row);
+	m_speaker_model_status->setObjectName(QStringLiteral("speaker_model_status"));
+	m_speaker_model_status->setWordWrap(true);
+	speaker_model_layout->addWidget(m_speaker_model_status, 1);
+	if (SpeakerEmbedder::available())
+	{
+		m_speaker_download_button = new QPushButton(tr("Download..."), m_speaker_model_row);
+		m_speaker_download_button->setToolTip(tr("Download the speaker model (once)"));
+		connect(m_speaker_download_button, &QPushButton::clicked, this, &TranscribeDialog::onDownloadSpeakerModel);
+		speaker_model_layout->addWidget(m_speaker_download_button);
+	}
+	form->addRow(tr("Speaker model:"), m_speaker_model_row);
 
 	layout->addLayout(form);
 
 	// --- Pause detection (settings shared with the Find silences dialog) ---
 	m_pauses_group = new QGroupBox(tr("Detect pauses"), this);
+	m_pauses_group->setObjectName(QStringLiteral("pauses"));
 	m_pauses_group->setCheckable(true);
 	m_pauses_group->setToolTip(
 		tr("Find the stretches of speech between pauses. With the speech detection (Silero) method, "
@@ -215,6 +289,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *pauses_layout = new QVBoxLayout(m_pauses_group);
 
 	m_split_at_pauses_check = new QCheckBox(tr("Split transcription at pauses"), m_pauses_group);
+	m_split_at_pauses_check->setObjectName(QStringLiteral("split_at_pauses"));
 	m_split_at_pauses_check->setToolTip(
 		tr("Give the transcription one interval per stretch of speech between two pauses (one "
 		   "word per interval for a word list). When unchecked, intervals follow whisper's own "
@@ -231,6 +306,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 		tr("Add a second layer marking the stretches of speech and the pauses, labelled with the "
 		   "speech and silence labels below."));
 	m_pause_layer_edit = new QLineEdit(m_pauses_group);
+	m_pause_layer_edit->setObjectName(QStringLiteral("pause_layer_name"));
 	pause_layer_row->addWidget(m_pause_layer_check);
 	pause_layer_row->addWidget(m_pause_layer_edit, 1);
 	pauses_layout->addLayout(pause_layer_row);
@@ -272,14 +348,27 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 					.arg(model));
 			return;
 		}
-		if (m_pauses_group->isChecked() && !m_detection->validate(this))
+		const bool speakers = m_speakers_spin->value() > 1;
+		const bool detect = speakers || m_pauses_group->isChecked();
+		if (detect && !m_detection->validate(this))
 			return;
-		if (m_pauses_group->isChecked() && m_pause_layer_check->isChecked() &&
-		    m_pause_layer_edit->text().trimmed() == m_layer_edit->text().trimmed())
+		if (speakers && ModelDownloadDialog::installedPath(speakerModel()).isEmpty())
 		{
 			QMessageBox::warning(this, tr("Transcribe"),
-				tr("The transcription layer and the speech/silence layer must have different names."));
+				tr("Separating speakers needs the speaker model. Click Download... next to it to get it."));
 			return;
+		}
+		if (detect && m_pause_layer_check->isChecked())
+		{
+			auto pause_name = m_pause_layer_edit->text().trimmed();
+			auto names = speakers ? speakerLayerNames() : QStringList{ m_layer_edit->text().trimmed() };
+			if (names.contains(pause_name))
+			{
+				QMessageBox::warning(this, tr("Transcribe"), speakers
+					? tr("The speech/silence layer must have a different name from the speakers' layers.")
+					: tr("The transcription layer and the speech/silence layer must have different names."));
+				return;
+			}
 		}
 		saveSettings();
 		accept();
@@ -315,6 +404,14 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	                                               settings.value("transcribe/vad_speech_layer", true)).toBool());
 	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
 	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
+
+	m_speakers_spin->setValue(SpeakerEmbedder::available() ? settings.value("transcribe/speakers", 1).toInt() : 1);
+	m_detect_pauses_before = m_pauses_group->isChecked();
+	m_split_before = m_split_at_pauses_check->isChecked();
+	connect(m_speakers_spin, &QSpinBox::valueChanged, this, &TranscribeDialog::updateSpeakers);
+	connect(m_layer_edit, &QLineEdit::textChanged, this, &TranscribeDialog::updateSpeakers);
+	m_form = form;
+	updateSpeakers();
 
 	// Open at the size of the content, within the screen; on a smaller screen, the content scrolls.
 	fitDialogToContent(this, 560);
@@ -352,6 +449,70 @@ void TranscribeDialog::onDownloadModel(const DownloadableModel &model)
 	QSettings().setValue("transcribe/model_path", m_model_edit->text());
 }
 
+QStringList TranscribeDialog::speakerLayerNames() const
+{
+	auto stem = m_layer_edit->text().trimmed();
+	if (stem.isEmpty()) stem = QStringLiteral("transcription");
+	QStringList names;
+	for (int i = 1; i <= m_speakers_spin->value(); i++)
+		names.append(QStringLiteral("%1 - %2%3").arg(stem, tr("Speaker "), QString::number(i)));
+	return names;
+}
+
+void TranscribeDialog::updateSpeakers()
+{
+	const int k = m_speakers_spin->value();
+	const bool speakers = k > 1;
+
+	// Several speakers need the speech regions and the placement of words in them: "Detect pauses" and "Split
+	// transcription at pauses" are forced on, and the user's own choices come back with a single speaker.
+	if (speakers && m_pauses_group->isCheckable())
+	{
+		m_detect_pauses_before = m_pauses_group->isChecked();
+		m_split_before = m_split_at_pauses_check->isChecked();
+		m_pauses_group->setCheckable(false);
+		m_pauses_group->setToolTip(tr("Pauses are always detected when speakers are separated: the speakers are told "
+		                              "apart in the stretches of speech."));
+		m_split_at_pauses_check->setChecked(true);
+		m_split_at_pauses_check->setEnabled(false);
+	}
+	else if (!speakers && !m_pauses_group->isCheckable())
+	{
+		m_pauses_group->setCheckable(true);
+		m_pauses_group->setChecked(m_detect_pauses_before);
+		m_pauses_group->setToolTip(
+			tr("Find the stretches of speech between pauses. With the speech detection (Silero) method, "
+			   "only those are passed to whisper, which reduces text invented during pauses."));
+		m_split_at_pauses_check->setChecked(m_split_before);
+		m_split_at_pauses_check->setEnabled(true);
+	}
+
+	m_form->setRowVisible(m_speaker_model_row, speakers);
+	if (speakers)
+	{
+		auto model = speakerModel();
+		const bool installed = !ModelDownloadDialog::installedPath(model).isEmpty();
+		m_speaker_model_status->setText(installed
+			? tr("%1 (%2), downloaded \u2713").arg(model.name, ModelDownloadDialog::formatSize(model.size))
+			: tr("Not downloaded yet (%1).").arg(ModelDownloadDialog::formatSize(model.size)));
+		Theme::setTone(m_speaker_model_status, installed ? TextTone::Hint : TextTone::Error);
+		if (m_speaker_download_button)
+			m_speaker_download_button->setVisible(!installed);
+
+		auto names = speakerLayerNames();
+		auto shown = names.mid(0, 2).join(QStringLiteral(", "));
+		if (names.size() > 2) shown += QStringLiteral(", \u2026");
+		m_speaker_hint->setText(tr("<small>Layers: %1</small>").arg(shown.toHtmlEscaped()));
+	}
+	m_speaker_hint->setVisible(speakers);
+}
+
+void TranscribeDialog::onDownloadSpeakerModel()
+{
+	ModelDownloadDialog::download(this, speakerModel());
+	updateSpeakers();
+}
+
 void TranscribeDialog::setSound(const Handle<Sound> &sound)
 {
 	for (intptr_t i = 0; i < m_sounds.size(); i++)
@@ -372,8 +533,12 @@ void TranscribeDialog::saveSettings() const
 	QSettings settings;
 	settings.setValue("transcribe/model_path",       m_model_edit->text());
 	settings.setValue("transcribe/language",         m_language_combo->currentData().toString());
-	settings.setValue("transcribe/detect_pauses",    m_pauses_group->isChecked());
-	settings.setValue("transcribe/split_at_pauses",  m_split_at_pauses_check->isChecked());
+	// With several speakers, "Detect pauses" and "Split transcription at pauses" are forced on: the user's own choices
+	// are saved.
+	const bool forced = !m_pauses_group->isCheckable();
+	settings.setValue("transcribe/detect_pauses",    forced ? m_detect_pauses_before : m_pauses_group->isChecked());
+	settings.setValue("transcribe/split_at_pauses",  forced ? m_split_before : m_split_at_pauses_check->isChecked());
+	settings.setValue("transcribe/speakers",         m_speakers_spin->value());
 	settings.setValue("transcribe/pause_layer",      m_pause_layer_check->isChecked());
 	settings.setValue("transcribe/pause_layer_name", m_pause_layer_edit->text());
 	m_detection->save();
@@ -393,9 +558,15 @@ Transcriber::Options TranscribeDialog::options() const
 	if (label.isEmpty()) label = QStringLiteral("transcription");
 	opts.layer_label = String(label.toUtf8().constData());
 
-	opts.detect_pauses   = m_pauses_group->isChecked();
+	opts.n_speakers      = m_speakers_spin->value();
+	opts.detect_pauses   = opts.n_speakers > 1 || m_pauses_group->isChecked();
 	opts.pauses          = m_detection->options();
-	opts.split_at_pauses = m_split_at_pauses_check->isChecked();
+	opts.split_at_pauses = opts.n_speakers > 1 || m_split_at_pauses_check->isChecked();
+	if (opts.n_speakers > 1)
+	{
+		opts.speaker_model_path = String(ModelDownloadDialog::installedPath(speakerModel()).toUtf8().constData());
+		opts.speaker_prefix = String(tr("Speaker ").toUtf8().constData());
+	}
 	opts.pause_layer     = m_pause_layer_check->isChecked();
 
 	auto pause_label = m_pause_layer_edit->text().trimmed();

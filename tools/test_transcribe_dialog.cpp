@@ -1,0 +1,141 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2026 Julien Eychenne                                                                                  *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 14/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: the number of speakers in the Transcribe audio dialog (phon/gui/transcribe_dialog.cpp): with 2 or more,    *
+ * pause detection and splitting at pauses are forced on and come back as the user left them with 1, the speaker      *
+ * model is required, and the options carry the speakers. Run offscreen, with HOME and the XDG folders pointing to a   *
+ * scratch folder (see CMakeLists.txt), so that the user's settings and models are not touched.                        *
+ *                                                                                                                     *
+ *     test_transcribe_dialog [SCREENSHOT.png]                                                                         *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <clocale>
+#include <cstdio>
+#include <string>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDir>
+#include <QFile>
+#include <QGroupBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <phon/runtime.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/speaker_embedder.hpp>
+#include <phon/gui/model_download.hpp>
+#include <phon/gui/transcribe_dialog.hpp>
+
+using namespace phonometrica;
+
+static int g_failures = 0;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-90s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition)
+		++g_failures;
+}
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+	QApplication::setOrganizationName(QStringLiteral("phonometrica-test"));
+	QApplication::setApplicationName(QStringLiteral("test_transcribe_dialog"));
+	std::setlocale(LC_NUMERIC, "C");
+
+	Runtime rt;
+	Project::preinitialize(rt);
+	Project::create(rt);
+
+	// No speaker model yet.
+	const auto model = TranscribeDialog::speakerModel();
+	const auto model_path = QDir(ModelDownloadDialog::modelDirectory()).filePath(model.file_name);
+	QFile::remove(model_path);
+
+	TranscribeDialog dlg(nullptr);
+	dlg.show();
+	QApplication::processEvents();
+	auto *speakers = dlg.findChild<QSpinBox *>(QStringLiteral("speakers"));
+	auto *pauses = dlg.findChild<QGroupBox *>(QStringLiteral("pauses"));
+	auto *split = dlg.findChild<QCheckBox *>(QStringLiteral("split_at_pauses"));
+	auto *status = dlg.findChild<QLabel *>(QStringLiteral("speaker_model_status"));
+	if (!speakers || !pauses || !split || !status)
+	{
+		std::printf("widgets not found\n");
+		return 1;
+	}
+
+	if (!SpeakerEmbedder::available())
+	{
+		check(!speakers->isEnabled() && speakers->value() == 1, "without ggml: one speaker, the spin box disabled");
+		check(dlg.options().n_speakers == 1, "without ggml: the options have one speaker");
+		std::printf("\n%s\n", g_failures == 0 ? "transcribe dialog: all tests passed" : "transcribe dialog: SOME TESTS FAILED");
+		return g_failures == 0 ? 0 : 1;
+	}
+
+	check(speakers->value() == 1 && pauses->isCheckable() && !status->isVisible(),
+	      "one speaker by default: pause detection optional, no speaker model row");
+
+	// The user's own choices: no pause detection, no splitting.
+	pauses->setChecked(false);
+	split->setChecked(false);
+
+	speakers->setValue(2);
+	QApplication::processEvents();
+	auto opts = dlg.options();
+	check(!pauses->isCheckable() && split->isChecked() && !split->isEnabled(),
+	      "two speakers: pause detection and splitting at pauses forced on");
+	check(opts.n_speakers == 2 && opts.detect_pauses && opts.split_at_pauses, "the options have 2 speakers and pauses");
+	check(status->isVisible() && status->text().contains(QStringLiteral("Not downloaded")) &&
+	      opts.speaker_model_path.empty(), "the speaker model is not downloaded yet");
+	bool hint = false;
+	for (auto *label : dlg.findChildren<QLabel *>())
+		hint = hint || (label->isVisible() && label->text().contains(QStringLiteral("transcription - Speaker 1")) &&
+		                label->text().contains(QStringLiteral("transcription - Speaker 2")));
+	check(hint, "the names of the speakers' layers are shown");
+
+	speakers->setValue(1);
+	QApplication::processEvents();
+	check(pauses->isCheckable() && !pauses->isChecked() && split->isEnabled() && !split->isChecked() &&
+	      !dlg.options().detect_pauses, "back to one speaker: the user's choices come back");
+
+	// A model file of the right size counts as downloaded.
+	QDir().mkpath(ModelDownloadDialog::modelDirectory());
+	{
+		QFile f(model_path);
+		f.open(QIODevice::WriteOnly);
+		f.resize(model.size);
+	}
+	speakers->setValue(3);
+	QApplication::processEvents();
+	opts = dlg.options();
+	check(status->text().contains(QStringLiteral("downloaded")) && !opts.speaker_model_path.empty() &&
+	      opts.n_speakers == 3, "with the model downloaded, the options point to it");
+	check(String(opts.speaker_prefix) == String("Speaker "), "speaker layers are named \"Speaker <i>\"");
+
+	if (argc > 1)
+	{
+		dlg.grab().save(QString::fromLocal8Bit(argv[1]));
+		std::printf("screenshot: %s\n", argv[1]);
+	}
+	QFile::remove(model_path);
+
+	std::printf("\n%s\n", g_failures == 0 ? "transcribe dialog: all tests passed" : "transcribe dialog: SOME TESTS FAILED");
+	return g_failures == 0 ? 0 : 1;
+}

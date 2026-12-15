@@ -53,6 +53,8 @@ public:
 	const Transcriber::Stats &stats() const { return m_stats; }
 	bool hasPauseLayer() const { return m_has_pause_layer; }
 	const Layer &pauseLayer() const { return m_pause_layer; }
+	// With several speakers: one transcription layer per speaker, speaker 1 first (empty otherwise).
+	const std::vector<Layer> &speakerLayers() const { return m_speaker_layers; }
 	const QString &errorMessage() const { return m_error; }
 
 public slots:
@@ -89,6 +91,7 @@ private:
 	Transcriber::Stats m_stats;
 	Layer   m_pause_layer;
 	bool    m_has_pause_layer = false;
+	std::vector<Layer> m_speaker_layers;
 	QString m_error;
 	bool    m_succeeded = false;
 };

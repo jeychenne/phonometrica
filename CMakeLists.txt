@@ -1072,6 +1072,17 @@ if(WITH_APPLICATION)
         set_tests_properties(inspector_settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Number of speakers in the Transcribe audio dialog (see tools/test_transcribe_dialog.cpp). The settings and the
+    # models folder are redirected to a scratch folder.
+    if(WITH_GUI)
+        add_executable(test_transcribe_dialog tools/test_transcribe_dialog.cpp)
+        target_link_libraries(test_transcribe_dialog PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME transcribe_dialog COMMAND test_transcribe_dialog)
+        set_tests_properties(transcribe_dialog PROPERTIES
+                             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;HOME=${CMAKE_BINARY_DIR}/transcribe_dialog_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/transcribe_dialog_home/.config;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/transcribe_dialog_home/.local/share"
+                             TIMEOUT 120)
+    endif()
+
     # Query editor of coding protocols: Edit last query opens the protocol's form again as the user left it (see
     # tools/test_protocol_query.cpp).
     if(WITH_GUI)

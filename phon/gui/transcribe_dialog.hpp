@@ -30,6 +30,9 @@
 #include <QPushButton>
 #include <QGroupBox>
 #include <QToolButton>
+#include <QSpinBox>
+#include <QFormLayout>
+#include <QLabel>
 #include <phon/application/sound.hpp>
 #include <phon/application/transcriber.hpp>
 #include <phon/gui/pause_detection_widget.hpp>
@@ -55,6 +58,9 @@ public:
 	// The configured transcriber options (valid after exec() returns Accepted).
 	Transcriber::Options options() const;
 
+	// The speaker embedding model offered by the speaker model's Download... button.
+	static DownloadableModel speakerModel();
+
 private slots:
 
 	void onBrowseModel();
@@ -62,6 +68,14 @@ private slots:
 private:
 
 	void onDownloadModel(const DownloadableModel &model);
+	void onDownloadSpeakerModel();
+
+	// Enable or lock the controls that depend on the number of speakers, and update the speaker model status and the
+	// hint with the names of the layers.
+	void updateSpeakers();
+
+	// Names of the speakers' layers for the current layer name and number of speakers.
+	QStringList speakerLayerNames() const;
 
 	// Populated from the current project; index maps into m_sounds.
 	QComboBox *m_sound_combo;
@@ -70,6 +84,17 @@ private:
 	QPushButton *m_browse_button;
 	QComboBox *m_language_combo;
 	QLineEdit *m_layer_edit;
+	QFormLayout *m_form = nullptr;
+
+	// Speakers.
+	QSpinBox *m_speakers_spin;
+	QLabel *m_speaker_hint;           // names of the layers, under the layer name
+	QWidget *m_speaker_model_row;
+	QLabel *m_speaker_model_status;
+	QPushButton *m_speaker_download_button = nullptr;
+	// The user's own choices for "Detect pauses" and "Split transcription at pauses", which several speakers force on.
+	bool m_detect_pauses_before = false;
+	bool m_split_before = true;
 
 	// Pause detection.
 	QGroupBox *m_pauses_group;

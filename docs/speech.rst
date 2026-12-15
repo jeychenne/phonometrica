@@ -280,7 +280,15 @@ ambiguous material. If you know the language, select it explicitly: this is fast
 more reliable.
 
 **Layer name**: the label given to the transcription layer in the output annotation. The
-default is ``transcription``.
+default is ``transcription``. With several speakers, it is the start of the name of each
+speaker's layer (``transcription - Speaker 1``, ``transcription - Speaker 2``...), as shown
+under the field.
+
+**Number of speakers**: with 2 or more, the speech is attributed to that many speakers and
+each speaker gets a transcription layer (see :ref:`transcribe-speakers`). Speaker separation
+needs the speech regions, so pause detection and **Split transcription at pauses** are then
+always on. It also needs a speaker model: the first time, click **Download...** in the
+**Speaker model** row that appears below.
 
 **Detect pauses**: when checked, Phonometrica finds the stretches of speech and the pauses
 between them, using the :ref:`pause detection <pause-detection>` settings shown in this
@@ -320,11 +328,77 @@ The two detection methods are used differently:
   Use this method if Silero misses speech in your recording.
 
 
+.. _transcribe-speakers:
+
+Separating speakers
+~~~~~~~~~~~~~~~~~~~
+
+When a recording has several speakers, as in an interview or a conversation, set **Number
+of speakers** to the number of people who speak in it. Transcribe audio then gives each
+speaker a transcription layer of their own: in the layer of a speaker, each stretch in which
+that speaker talks is an interval with the words they said, each stretch in which another
+speaker talks is an empty interval, and pauses get the silence label. All the layers have
+the same anchors, so that they line up in the annotation editor. In a corpus in which only
+one speaker is analysed (the interviewee, say), you can then work on that speaker's layer
+alone: tag it, phonetize it or align it, and leave the other layers aside or delete them.
+
+The speakers are told apart by their voices. Each stretch of speech is cut into windows of
+1.5 seconds (every 0.75 seconds); a speaker model computes a "voice print" of each window,
+and the windows are grouped into as many speakers as you asked for, so that the windows of
+each group sound alike. Each 10 ms of speech then goes to the speaker of the windows around
+it, and a change of speaker shorter than half a second is ignored. Each word recognised by
+Whisper goes to the speaker who was talking at its midpoint, as words go to stretches of
+speech when splitting at pauses (see :ref:`transcribe-pauses`).
+
+**The number of speakers must be right.** Phonometrica does not count the speakers: it
+always finds as many as you asked for. With too many, the speech of one person is split
+between two layers; with too few, two people end up in the same layer. Count only the people
+who actually speak in the recording, even if a third person can be heard for a few words.
+
+**Speaker numbers.** Speakers are numbered by decreasing speaking time: ``Speaker 1`` is
+the one who speaks most. In an interview, this is usually the interviewee, so that the layer
+you are interested in is the first one; the status bar shows the speaking time of each
+speaker when transcription ends. This is a rule of thumb, not an identification: check who
+is who in each file, all the more in free conversations, where the interviewer may speak as
+much as the person interviewed. Numbers do not refer to the same people from one file to the
+next.
+
+**Where it goes wrong.** Most errors come from:
+
+- overlapping speech: when two people speak at the same time, the stretch is given to one of
+  them only, together with the words recognised in it;
+- short interventions inside the other speaker's turn, such as backchannels (*mm*, *oui*,
+  *d'accord*), which are often too short to be told apart and stay with the main speaker;
+- similar voices (for instance two speakers of the same sex and age, recorded with the same
+  microphone), and changes of speaker without a pause, whose boundary may be off by a few
+  tenths of a second.
+
+Review the speaker layers as you review the text: move the anchors between speakers when
+needed, and move words that ended up in the wrong layer.
+
+**How well it works.** On 61 conversations of the PFC corpus (*Phonologie du français
+contemporain*), about 12 hours with 2 to 4 speakers each, about 1 % of the speech time was
+given to the wrong speaker, leaving out overlapping speech and the quarter of a second around
+each change of speaker: 0.7 % with 2 speakers, 1.6 % with 3 and 2.7 % with 4. 98.5 % of
+the words recognised by Whisper were placed in the layer of the person who said them. Turns
+interrupted by backchannels are much harder: when they are counted as well, the share of
+speech time given to the wrong speaker rises to about 10 %. The interviewee was ``Speaker 1`` in 86 % of the recordings (97 %
+of those with 2 speakers).
+
+**Speaker model and speed.** The speaker model is WeSpeaker's ResNet34 model, trained on the
+VoxCeleb data and released under the Apache 2.0 license; Phonometrica downloads it (27 MB)
+into the same ``Models`` folder as the other models, with its license. Separating speakers
+runs on the CPU after Whisper and adds about 15 % to the time of a transcription with the
+``large-v3-turbo-q5_0`` model (about 35 seconds for an 18-minute conversation on a recent
+8-core computer); the progress bar shows it as the last 10 %.
+
+
 Output
 ~~~~~~
 
-Transcribe audio creates a new annotation with a transcription layer, and a speech/silence
-layer if requested. Both layers cover the whole sound: stretches with no recognized speech
+Transcribe audio creates a new annotation with a transcription layer (one per speaker with
+several speakers, ``Speaker 1`` first), and a speech/silence layer if requested, after the
+transcription layers. All layers cover the whole sound: stretches with no recognized speech
 are empty intervals (or silence intervals when splitting at pauses).
 
 Without pause detection, Whisper produces one interval per segment, an utterance-like unit

@@ -52,6 +52,8 @@ void TranscriptionWorker::run()
 		m_has_pause_layer = transcriber.has_pause_layer();
 		if (m_has_pause_layer)
 			m_pause_layer = transcriber.pause_layer();
+		if (transcriber.has_speaker_layers())
+			m_speaker_layers = transcriber.speaker_layers();
 		m_succeeded = true;
 	}
 	catch (std::exception &e)

@@ -56,6 +56,10 @@ Phonometrica follows as references without including any of their code.
      - Yixuan Qiu, based on work by Naoaki Okazaki
      - MIT
      - `lbfgspp.statr.me <https://lbfgspp.statr.me/>`_
+   * - llamafile (matrix products of ggml's CPU backend)
+     - Justine Tunney, Mozilla Foundation
+     - MIT
+     - `github.com/Mozilla-Ocho/llamafile <https://github.com/Mozilla-Ocho/llamafile>`_
    * - lmerTest
      - Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen
      - GPL-2+
@@ -128,6 +132,10 @@ Phonometrica follows as references without including any of their code.
      - Kyle Gorman
      - MIT
      - `github.com/kylebgorman/swipe <https://github.com/kylebgorman/swipe>`_
+   * - whisper.cpp and ggml
+     - Georgi Gerganov and the ggml authors
+     - MIT
+     - `github.com/ggml-org/whisper.cpp <https://github.com/ggml-org/whisper.cpp>`_
    * - zip
      - Kuba Podgórski, based on miniz by Rich Geldreich
      - Public domain
@@ -176,6 +184,10 @@ its validation suite. No code of theirs is used. The versions are those of the v
      - Jacolien van Rij, Martijn Wieling and R. Harald Baayen (contributor: Hedderik van Rijn)
      - GPL-2+
      - Terminology ("normalized residuals")
+   * - `Kaldi <https://kaldi-asr.org>`_, through torchaudio 2.11 (``torchaudio.compliance.kaldi``)
+     - Daniel Povey and the Kaldi contributors; the PyTorch contributors
+     - Apache-2.0 / BSD-2-Clause
+     - Method reimplemented (the log mel filterbank that the speaker model takes as input); validated against
    * - `lme4 <https://CRAN.R-project.org/package=lme4>`_ 1.1-38
      - Douglas Bates, Martin Mächler, Ben Bolker and Steven Walker
      - GPL-2+
@@ -199,6 +211,11 @@ its validation suite. No code of theirs is used. The versions are those of the v
      - Kasper Kristensen
      - GPL-2
      - Validated against, through glmmTMB
+   * - `WeSpeaker <https://github.com/wenet-e2e/wespeaker>`_ (ResNet34 model trained on VoxCeleb)
+     - Hongji Wang, Chengdong Liang, Shuai Wang, Zhengyang Chen, Binbin Zhang and the WeSpeaker contributors
+     - Apache-2.0
+     - Network reimplemented (speaker separation in transcriptions); the trained model is downloaded by Phonometrica
+       on request, converted to GGUF, with its license; validated against its ONNX export
 
 Notes
 -----
