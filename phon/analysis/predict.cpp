@@ -941,6 +941,20 @@ String smooth_term_label(const Model::SmoothResult &sm)
 		l.append("]");
 		return l;
 	}
+	if (key.is_by_factor())
+	{
+		// The slice of level a of a by-factor g: s(x):g[a], as a difference
+		// smooth s(x):g[b-a] and a random smooth s(x, g, bs=fs):h[a] are
+		// spelled (mgcv: s(x):ga). One label for smooth_names and every
+		// summary (audit A4-F11, item 3).
+		l.append(key.variable);
+		l.append("):");
+		l.append(sm.by);
+		l.append("[");
+		l.append(key.level);
+		l.append("]");
+		return l;
+	}
 	l.append(sm.variable);
 	if (key.random_effect || key.by_numeric)
 	{
@@ -1424,6 +1438,8 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	std::vector<std::vector<double>> crow_z((size_t) model.random_effects.size());
 	std::vector<DesignLayout::Value> re_values;
 	std::vector<double> z_row;
+	intptr_t n_unseen_level = 0;
+	String first_unseen_level;
 
 	for (intptr_t row = 0; row < n_new; row++)
 	{
@@ -1445,6 +1461,12 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		}
 		if (ok && !model.smooth_terms.empty()) {
 			ok = build_smooth_row(newdata, row, model, opts, col_idx, x_row, row_error);
+		}
+		if (!ok && row_error.starts_with("unseen level '"))
+		{
+			// A level of a factor (a parametric term or the by-factor of a
+			// smooth) not seen in the fit: noted once for the result.
+			if (n_unseen_level++ == 0) first_unseen_level = row_error;
 		}
 		if (!ok)
 		{
@@ -1546,6 +1568,13 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	}
 
 	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr);
+	if (n_unseen_level > 0)
+	{
+		// "unseen level 'C' for variable 'c'" (or "for by-variable 'c'")
+		out.note = String::format("%ld row%s of the new data could not be predicted (NaN), the first for an %s: only "
+		                          "the levels seen in the fit can be predicted.", (long) n_unseen_level,
+		                          n_unseen_level > 1 ? "s" : "", first_unseen_level.data());
+	}
 	out.ok = true;
 	return out;
 }

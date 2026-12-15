@@ -321,7 +321,9 @@ Phonometrica supports two basis types, selected with the ``bs`` argument:
 
 **Cubic regression splines** (``bs=cr``, the default). A ``bs=cr`` smooth models a nonlinear
 relationship between a numeric covariate and the response. The basis consists of natural
-cubic spline functions evaluated at *k* knots placed at quantiles of the covariate. The
+cubic spline functions evaluated at *k* knots placed at quantiles of the distinct values of the covariate
+(ties are removed first, as in ``mgcv``'s ``place.knots``: with normalised time measured at 11 points, the
+knots fall on those 11 values whatever the number of rows). The
 penalty is the integrated squared second derivative of the curve, which measures
 *wiggliness*: higher smoothing parameters produce smoother curves, and in the limit the
 smooth reduces to a straight line. The penalty has rank *k* − 2, because the penalty null
@@ -405,6 +407,13 @@ You can also cross grouping factors:
    Combining ``s()`` smooth terms with ``(1|group)`` random effects in the same formula is not
    currently supported. If you need both a nonlinear smooth and grouping structure, use
    ``bs=re`` for the grouping.
+
+   The two forms do not report the same log-likelihood. That of a GAM with ``s(speaker, bs=re)``
+   is *conditional* on the random effects (the likelihood of the data given the estimated
+   effect of each speaker, whose EDF are counted as parameters in its AIC), as ``mgcv``'s;
+   that of the mixed model ``(1|speaker)`` is *marginal* (the random effects integrated out,
+   one variance parameter counted). The same model on the same data can have an AIC of 2179.5
+   as a GAM and 2266.5 as a mixed model: compare AIC only between models of the same kind.
 
    In Bayesian **binomial** models, the two forms also differ in their default prior on the
    standard deviation of the random effect: see `Priors`_.
@@ -561,7 +570,10 @@ it.
 **Prediction, marginal means, residuals.** ``predict()`` includes the curve of the row's speaker by
 default, as ``mgcv``'s ``predict.gam`` does; ``re_smooths = "none"`` leaves the random smooths out (the
 population curve), and ``re_smooths = "speaker"`` keeps those of that grouping factor only. A speaker
-not seen in the fit gets the population curve (``mgcv`` returns ``NA`` for it). Marginal means,
+not seen in the fit gets the population curve (``mgcv`` returns ``NA`` for it), and so does a speaker
+not seen in the fit of ``s(speaker, bs=re)`` (a random effect of zero): the interval of such a row is
+that of the population curve, which does not include the between-speaker variance, not an interval
+for a new speaker. Marginal means,
 contrasts and trends leave the random smooths out: they describe a typical speaker. The effect plots
 show the population curves; choosing the grouping factor under **Random** shows the curves of the
 chosen speakers (the population curve plus each speaker's random curve). The scaled residuals redraw
@@ -678,7 +690,14 @@ in ``gam()`` (Export to R does).
 For each smooth, the summary reports its effective degrees of freedom (EDF) and the
 significance test of ``mgcv``'s ``summary.gam``: Wood's (2013a) test for splines and Wood's
 (2013b) test for random-effect smooths and random smooths (``bs=re``, ``bs=fs``), with an *F* statistic for Gaussian models and χ² for
-the other families.
+the other families. For a random-effect smooth the reference degrees of freedom (``Ref.df``, the divisor of
+*F*) are the number of non-zero eigenvalues of the covariance of its coefficients, counting those above
+:math:`10^{-9}` of the largest: with an intercept in the model, the effects of 12 speakers sum to zero and
+count 11. (``mgcv``'s threshold, about :math:`3 \times 10^{-13}`, lies within the rounding error of the
+eigenvalue that is zero, so it reports 11 or 12 depending on the computation; the *p*-value does not
+depend on this count.) The *p*-values come from a numerical integration that is accurate to about
+:math:`10^{-11}`; values below :math:`10^{-10}` are reported as 0, as ``mgcv`` reports values below the
+accuracy of its own routine (about :math:`2 \times 10^{-5}`). The summaries show "< 0.001" in either case.
 
 The smoothing parameters are searched for between :math:`10^{-5}` and :math:`10^{12}` (on
 ``mgcv``'s scale). A smoothing parameter on the upper bound is a legitimate estimate: the smooth is
@@ -828,12 +847,18 @@ offers *None*, *Fixed rho* (enter ρ, between −1 and 1, in **Rho**) and *Estim
 where the series are:
 
 - **Series column**: a column that identifies each trajectory (a token or match id). A new
-  series starts wherever its value changes from one row to the next, in data order.
+  series starts wherever its value changes from one row to the next, in data order. If a value
+  comes back after its rows have ended (rows sorted by time point rather than by token, or a
+  table merged from several files), the fit warns that the rows of that series are not
+  contiguous, and the summary gives the number of distinct values next to the number of series:
+  sort the data, or give a time column.
   Check **Column marks series starts** if the column is instead a logical one, TRUE on the
   first row of each series (``mgcv``'s ``AR.start``).
 - **Time column** (optional, with a series column): sort the rows by series, in order of
   first appearance, and by this column within each series before fitting. Without it, the
-  rows are taken in data order, as ``mgcv`` does, so they must already be sorted.
+  rows are taken in data order, as ``mgcv`` does, so they must already be sorted. The time
+  column orders the rows; it is not used as a distance: two rows on either side of a gap (a
+  missing measurement) are treated as consecutive, with correlation ρ, as in ``mgcv``.
 - With no series column (*(none)*), a concordance in long format (for instance a formant query measured
   **Every (ms)**) uses **one series per match**, which is what you want for trajectories:
   ``mgcv`` needs ``AR.start`` built by hand for this. For other data, all the rows then form
@@ -853,7 +878,8 @@ In a script, pass the same choices to ``fit()``:
 
 ``"series"`` and ``"ar_start"`` are alternatives; ``"time"`` requires ``"series"``. The model's
 ``rho`` field gives ρ (0 without AR(1)), ``ar_series`` the number of series and
-``smoothing_score`` the criterion at the optimum (``mgcv``'s ``gcv.ubre``).
+``smoothing_score`` the criterion at the optimum (``mgcv``'s ``gcv.ubre``: the REML or GCV score; it is
+NaN for UBRE fits, the Poisson and binomial GAMs fitted with ``fit_method = "GCV"``).
 
 **Choosing ρ.** ``mgcv`` takes ρ from the user. A common choice is the lag-1 autocorrelation of
 the residuals of the same model fitted without AR(1): select the **Residual ACF** plot in the
@@ -889,13 +915,21 @@ yourself, spell out the basis, because a bare ``s(duration)`` in ``mgcv`` is a t
 spline; **Export to R…** (see `Exporting an analysis to R`_) does this for you. Two
 differences remain:
 
-- When the selection criterion is nearly flat — most often for one level of a by-factor
-  smooth — the two programs can settle on different smoothing parameters, and so report a
-  different EDF and test for that smooth. Both programs use a Newton search, but Phonometrica
-  starts it from the best common smoothing parameter on a grid, and moves a smoothing
-  parameter along which the criterion still decreases, however slowly, to the bound of the
-  search; in the cases examined during validation, Phonometrica's choice had the lower
-  criterion value.
+- For a smooth with little or no effect (or one level of a by-factor smooth), the selection
+  criterion is nearly flat and often has two minima, a straight line and a wiggly curve. The
+  two programs can then settle on different smoothing parameters, and so report a different
+  EDF and test for that smooth. Both programs use a Newton search, but Phonometrica starts it
+  from the best common smoothing parameter on a grid, and moves a smoothing parameter along
+  which the criterion still decreases, however slowly, to the bound of the search. In
+  simulations of a smooth with no effect (``y ~ s(time) + s(z)``, 2,000 data sets of 300
+  observations), the *p*-values of ``s(z)`` differed by more than 0.01 in 7.7 % of data sets
+  and by more than 0.1 in 0.5 % under REML (at most 0.58: a straight line with *p* = 0.84 in
+  Phonometrica, EDF 3.7 and *p* = 0.27 in ``mgcv``), and in 10 % and 5.7 % under GCV. In most
+  of these data sets Phonometrica's choice had the lower criterion (148 of 154 under REML,
+  196 of 203 under GCV, the others within :math:`10^{-4}` or higher); in 2 (REML) and 7 (GCV)
+  of the 2,000, Phonometrica stopped at the straight line while ``mgcv`` found a wiggly curve
+  with a slightly lower criterion (by at most :math:`6 \times 10^{-6}` and
+  :math:`5 \times 10^{-4}` of its value).
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
 - The default criterion is REML in Phonometrica and GCV in ``mgcv``: compare with
   ``gam(..., method = "REML")``, or ask Phonometrica for GCV.
@@ -1885,6 +1919,14 @@ samplers and the Monte Carlo tests of uniformity and outliers are Phonometrica's
    group's random effect and are correlated; the tests below take this into account.
    If the random-effects design is missing (a model saved by an earlier version), the
    residuals are not computed and you are asked to refit the model.
+   For a GAM with AR(1) residuals, the simulated responses follow the fitted AR(1) process, and
+   the observed and simulated responses are both decorrelated, series by series, with the
+   transform of the fit (the first row of a series as it is, then
+   :math:`(v_t - \rho v_{t-1})/\sqrt{1 - \rho^2}`): the residuals are those of the
+   normalized residuals, which are independent within a series if the model is right. The
+   plot against the predictions and the dispersion test use the same quantities. Residuals
+   drawn from independent simulations would keep the correlation of the series (about 0.63 at
+   lag 1 for ρ = 0.7), which makes the tests reject correct models too often.
 2. For each observation, the residual is the proportion of its 1000 simulated values that lie
    below the observed value. An observation that falls in the middle of the simulated range
    receives a residual near 0.5; one that falls near the edge receives a residual close to 0
@@ -1939,8 +1981,17 @@ plot and the cards.
   effects or smooth terms it is multiplied by
   :math:`\sum_i \hat\mu_i / (\sum_i \hat\mu_i - \sum_i \hat\mu_i h_{ii})`, where
   :math:`h_{ii}` are the hat values of the fit (the expected sum of squared raw residuals is
-  about :math:`\sum_i \hat\mu_i (1 - h_{ii})`); for a mixed model or a GAM by
-  :math:`(n - 1)/(n - p)`, where :math:`p` is the number of estimated coefficients that the
+  about :math:`\sum_i \hat\mu_i (1 - h_{ii})`). For a GAM without random-effect smooths or random
+  smooths the same is done with the hat values of the penalized fit: the factor is
+  :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - 2 h_i + g_i)`, with
+  :math:`h_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{x}_i` and
+  :math:`g_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{X}'\mathbf{W}\mathbf{X} \mathbf{V} \mathbf{x}_i`
+  (:math:`\mathbf{V}` the covariance of the coefficients, :math:`\mathbf{W}` the diagonal of the
+  :math:`\hat\mu_i`; without a penalty :math:`g_i = h_i`). In simulations of correct Poisson GAMs
+  (1,000 data sets of 200 observations, three smooths), the mean corrected ratio is 1.00 and the test rejects
+  6.4 % at the 5 % level; with the cruder :math:`(n - 1)/(n - p)` used before, the ratio was 0.93 and the
+  test rejected 8.9 %, mostly as underdispersion. For a mixed model or a GAM with random-effect smooths the
+  factor is :math:`(n - 1)/(n - p)`, where :math:`p` is the number of estimated coefficients that the
   simulations do not redraw (see below). The card says that the ratio is corrected; ``dharma()``
   also prints the uncorrected one, which is DHARMa's. Without the correction, a correct Poisson
   model with a factor of 200 levels and 1,000 observations was reported as underdispersed in

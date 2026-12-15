@@ -725,6 +725,7 @@ void Analysis::write()
 			if (!m.ar.time.empty()) add_data_node(ar_node, "TimeColumn", m.ar.time);
 			if (m.ar.table_series) add_data_node(ar_node, "TableSeries", "true");
 			add_data_node(ar_node, "Starts", intptrs_to_string(m.ar_starts));
+			if (m.ar_series_values > 0) add_data_node(ar_node, "SeriesValues", std::to_string(m.ar_series_values));
 		}
 
 		if (!m.response_unit.unit.empty())
@@ -1139,6 +1140,7 @@ void Analysis::load()
 							else if (afn == "TimeColumn")   m.ar.time = aft;
 							else if (afn == "TableSeries")  m.ar.table_series = (str(aft) == str("true"));
 							else if (afn == "Starts")       m.ar_starts = parse_intptrs(aft);
+							else if (afn == "SeriesValues") m.ar_series_values = (intptr_t) parse_double_safe(aft);
 						}
 					}
 					else if (name == "ResponseLevels") m.response_levels = read_string_list(field);

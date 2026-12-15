@@ -192,7 +192,7 @@ var e = gg_data("edge.tsv")
 # GCV stated: REML is the default criterion since fix batch 14 (audit A4-F4).
 var mi1 = fit("y ~ g + s(x, by=g)", e, "gaussian", {"fit_method": "GCV"})
 check("g + s(x, by=g): log-likelihood as before", mi1.loglik, -1438.186503, 0.0, 0.000001)
-gg_true("g + s(x, by=g): no difference smooth", mi1.smooth_names[1] == "s(x:a):g")
+gg_true("g + s(x, by=g): no difference smooth", mi1.smooth_names[1] == "s(x):g[a]")
 var mi2 = fit("y ~ s(x, by=g)", e, "gaussian", {"fit_method": "GCV"})
 check("s(x, by=g): log-likelihood as before", mi2.loglik, -1478.435838, 0.0, 0.000001)
 gg_refused("x + s(x)", "y ~ x + s(x)", e, "gaussian", "'x' is already part of s(x)")

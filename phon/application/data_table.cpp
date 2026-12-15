@@ -1898,6 +1898,13 @@ void DataTable::initialize(Runtime &rt)
 		w.append("\n");
 		iso.write_output(std::string_view(w.data(), (size_t) w.size()));
 	};
+	// The prediction's own note (rows of a by-factor level not seen in the fit).
+	auto print_predict_note = [](Isolate &iso, const stats::PredictResult &result) {
+		if (result.note.empty()) return;
+		String w = result.note;
+		w.append("\n");
+		iso.write_output(std::string_view(w.data(), (size_t) w.size()));
+	};
 
 	auto register_result_dataset = [](Handle<Dataset> ds, const String &label)
 	{
@@ -1921,13 +1928,14 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("predict",
-	                [append_prediction_columns, register_result_dataset, print_fit_warning](Isolate &iso, const Model &model,
+	                [append_prediction_columns, register_result_dataset, print_fit_warning, print_predict_note](Isolate &iso, const Model &model,
 	                                                                     Dataset &newdata) -> Handle<Dataset> {
 		return guarded(iso, [&] {
 			stats::PredictOptions opts;
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
 			print_fit_warning(iso, model);
+			print_predict_note(iso, result);
 
 			// bare=false (default): clone newdata to echo all input columns,
 			// then append predictions. The copy constructor leaves m_loaded
@@ -1940,13 +1948,15 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("predict",
-	                [build_predict_options, append_prediction_columns, register_result_dataset, print_fit_warning]
+	                [build_predict_options, append_prediction_columns, register_result_dataset, print_fit_warning,
+	                 print_predict_note]
 	                (Isolate &iso, const Model &model, Dataset &newdata, const Table &opts_tbl) -> Handle<Dataset> {
 		return guarded(iso, [&] {
 			auto opts = build_predict_options(opts_tbl);
 			auto result = stats::predict_at(model, newdata, opts);
 			if (!result.ok) throw error("predict(): %", result.error);
 			print_fit_warning(iso, model);
+			print_predict_note(iso, result);
 
 			Handle<Dataset> ds;
 			if (opts.bare) {
@@ -2643,23 +2653,12 @@ void DataTable::initialize(Runtime &rt)
 	// Smooth terms (GAM only): parallel arrays, one entry per s() term in
 	// formula order (by-factor smooths in by-level order, matching the summary).
 	rt.add_field<Model>("smooth_names", [](const Model &m) {
+		// The labels of the summary (stats::smooth_term_label): s(x),
+		// s(x):g[a] (by-factor), s(x):g[b-a] (difference), s(g, bs=re),
+		// s(g):x (random slope), s(x, g, bs=fs), te(x,z).
 		List items;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
-		{
-			auto &sm = m.smooth_terms[i];
-			// A difference smooth is spelled as in the summary and its
-			// coefficients, s(x):g[b-a] (stats::smooth_term_label).
-			// A random smooth too: s(x, g, bs=fs).
-			const bool by_label = sm.is_difference() || sm.is_factor_smooth();
-			String label = by_label ? stats::smooth_term_label(sm) : String(sm.label_head());
-			if (!by_label)
-			{
-				label.append(sm.variable);
-				if (!sm.by.empty()) { label.append(Substring("):")); label.append(sm.by); }
-				else                  label.append(Substring(")"));
-			}
-			items.append(Variant::make(label));
-		}
+			items.append(Variant::make(stats::smooth_term_label(m.smooth_terms[i])));
 		return items;
 	});
 	rt.add_field<Model>("smooth_edf", [](const Model &m) {
@@ -2672,6 +2671,13 @@ void DataTable::initialize(Runtime &rt)
 		Array<double> Fs;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 			Fs.append(m.smooth_terms[i].F_stat);
+		return to_numarray(Fs);
+	});
+	// Ref.df of the test of each smooth term (the summary's column).
+	rt.add_field<Model>("smooth_ref_df", [](const Model &m) {
+		Array<double> Fs;
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+			Fs.append(m.smooth_terms[i].ref_df);
 		return to_numarray(Fs);
 	});
 	rt.add_field<Model>("smooth_p", [](const Model &m) {

@@ -1806,6 +1806,29 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	const bool use_table_series = ar && ar_start_col < 0 && ar_series_col < 0
 	                              && !rows.empty() && data.row_series(rows[0]) >= 0;
 	std::vector<intptr_t> ar_starts;
+	// Series column without a time column: a value that comes back after its
+	// run has ended means the rows of a series are not contiguous (audit
+	// A4-F6). Counted here and warned about after the fit.
+	intptr_t ar_series_values = 0;
+	String ar_first_broken_series;
+	if (ar && ar_series_col >= 0 && ar_time_col < 0 && !rows.empty())
+	{
+		std::set<std::string> closed;
+		std::set<std::string> seen;
+		String prev = data.get_cell(rows[0], ar_series_col);
+		seen.emplace(prev.data(), (size_t) prev.size());
+		for (size_t i = 1; i < rows.size(); i++)
+		{
+			String cur = data.get_cell(rows[i], ar_series_col);
+			if (cur == prev) continue;
+			closed.emplace(prev.data(), (size_t) prev.size());
+			std::string key(cur.data(), (size_t) cur.size());
+			if (closed.count(key) && ar_first_broken_series.empty()) ar_first_broken_series = cur;
+			seen.insert(std::move(key));
+			prev = cur;
+		}
+		ar_series_values = (intptr_t) seen.size();
+	}
 	if (ar)
 	{
 		ar_starts.push_back(0);
@@ -2751,7 +2774,17 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				model.ar.rho = rho;
 				model.ar.table_series = use_table_series;
 				model.ar_starts = ar_starts;
+				model.ar_series_values = ar_series_values;
 				model.compute_ar_residuals();
+				if (!ar_first_broken_series.empty())
+				{
+					String msg = String::format("The rows of series '%s' are not contiguous (%d runs for %d distinct "
+					                            "values of '%s'): sort the data by series and time, or give a time "
+					                            "column.", ar_first_broken_series.data(), (int) ar_starts.size(),
+					                            (int) ar_series_values, ar->series.data());
+					if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+					model.fit_warning.append(msg);
+				}
 				// An estimated ρ is one more parameter in AIC and BIC (audit
 				// A4-F9; nlme's gamm counts the parameter of corAR1 so); a ρ
 				// given by the user is not estimated and is not counted (mgcv's

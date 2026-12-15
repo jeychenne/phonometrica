@@ -9,6 +9,8 @@
  * Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under  *
  * the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the   *
  * same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's. *
+ * The AR(1) transform applied to the residuals of AR(1) GAMs is adapted from the R package mgcv, version 1.9-3        *
+ * (bam.fit, AR.resid; Copyright (C) Simon N. Wood; GNU GPL version 2 or later), as in Model::compute_ar_residuals.    *
  * The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package       *
  * stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo     *
  * tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.                                  *
@@ -100,8 +102,17 @@
  * For the Poisson family the observed variance is corrected for the coefficients estimated from y: the reference r    *
  * was fitted to y, not to the simulated responses, so without a correction a correct Poisson model with few           *
  * observations per coefficient was reported as underdispersed (audit A8-F6). For a GLM without smooths or random      *
- * effects the factor is sum(mu) / (sum(mu) - sum(mu_i h_ii)), h the hat matrix of the fit; otherwise (n - 1)/(n - p), *
- * p the coefficients that the simulations do not redraw. DHARMa's uncorrected values are kept (dispersion_ratio_raw). *
+ * effects the factor is sum(mu) / (sum(mu) - sum(mu_i h_ii)), h the hat matrix of the fit; for a frequentist GAM      *
+ * without random-effect smooths, sum(mu) / sum(mu_i (1 - 2 h_i + g_i)) with the penalised hat values (fix batch 15);  *
+ * otherwise (n - 1)/(n - p), p the coefficients that the simulations do not redraw. DHARMa's uncorrected values are   *
+ * kept (dispersion_ratio_raw).                                                                                        *
+ *                                                                                                                     *
+ * AR(1) Gaussian GAMs (fix batch 15, audit A4 notes for A8). The simulated responses follow the fitted AR(1)          *
+ * process, and the observed and simulated responses are both passed through the fit's transform, series by series     *
+ * (first row unchanged, then (v_t - rho v_t-1) / sqrt(1 - rho^2), bam's AR.resid): the residuals are the PIT of the   *
+ * normalized residuals, independent within a series under a correct model. Simulating independent responses (as       *
+ * before) gave residuals with the right marginal distribution but a lag-1 correlation of about rho within a series,   *
+ * and anti-conservative tests. The dispersion test uses the transformed responses and reference.                      *
  *                                                                                                                     *
  * Too many coefficients (audit A8-F14). The observed residuals come from a fit that absorbed p coefficients, the      *
  * simulated ones are not refitted: with many coefficients for the number of observations the observed residuals are   *
@@ -218,9 +229,11 @@ struct ScaledResidualResult
 	// which make y - r less variable than the simulated responses (whose reference was not fitted to them): it is
 	// multiplied by dispersion_correction (audit A8-F6). For a Poisson GLM without smooths or random effects the
 	// correction is exact to first order, sum(mu) / (sum(mu) - sum(mu_i h_ii)), h the hat matrix of the fit
-	// (h_ii = mu_i x_i' (X'WX)^-1 x_i, W = diag(mu)): E sum (y_i - mu-hat_i)^2 is about sum mu_i (1 - h_ii). For
-	// mixed models and models with smooths it is (n - 1)/(n - p), p = `coefficients`. Without it a correct Poisson
-	// model with few observations per coefficient was reported as underdispersed. For the other families the ratio
+	// (h_ii = mu_i x_i' (X'WX)^-1 x_i, W = diag(mu)): E sum (y_i - mu-hat_i)^2 is about sum mu_i (1 - h_ii). For a
+	// frequentist GAM without random-effect smooths or random smooths it is sum(mu) / sum mu_i (1 - 2 h_i + g_i), with
+	// the penalised hat values h_i = mu_i x_i' Vp x_i and g_i = mu_i x_i' Vp X'WX Vp x_i (method "leverage" too). For
+	// mixed models and the other GAMs it is (n - 1)/(n - p), p = `coefficients`. Without it a correct Poisson model
+	// with few observations per coefficient was reported as underdispersed. For the other families the ratio
 	// and p-value are DHARMa's, uncorrected (dispersion_correction 1). dispersion_ratio_raw and dispersion_pvalue_raw
 	// are DHARMa's for every family.
 	double dispersion_ratio = 1;
@@ -267,7 +280,8 @@ struct ScaledResidualResult
 	std::vector<double> ks_reference;
 	std::vector<int> outlier_reference;
 
-	// With keep_simulations: the simulated responses, observation by observation (simulations[i * nsim + s]).
+	// With keep_simulations: the simulated responses, observation by observation (simulations[i * nsim + s]). For
+	// an AR(1) GAM, on the decorrelated scale (the transformed simulations; see the header).
 	std::vector<double> simulations;
 };
 

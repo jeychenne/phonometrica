@@ -209,6 +209,14 @@ import test_gam_fs_tp
 # the precision of the smoothing-parameter search against mgcv (A4-F5).
 import test_gam_satterthwaite
 
+# Fix batch 15 of the GAM audit: AR(1) series whose rows are not contiguous
+# (A4-F6), the rank of the test of random-effect smooths against mgcv
+# (A4-F10), very small p-values, one label per smooth, the message for more
+# coefficients than observations and new levels in predict() (A4-F11), the
+# scaled residuals of AR(1) GAMs and the dispersion test of Poisson GAMs
+# (the audit's notes for A8).
+import test_gam_b15
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

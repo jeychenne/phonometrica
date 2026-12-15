@@ -183,6 +183,20 @@ static void validate_inputs(const Array<double> &y, const Array<double> &X)
 	}
 }
 
+// GAMs: at least as many coefficients as observations. mgcv fits such models
+// (the penalty makes the coefficients estimable), but the GAM fitters here
+// factor the n × p model matrix and need n > p; the message says what to do
+// (audit A4-F11, item 1).
+static void validate_penalized_inputs(const Array<double> &y, const Array<double> &X)
+{
+	if (X.ndim() == 2 && y.ndim() == 1 && X.nrow() == y.size() && X.nrow() <= X.ncol())
+	{
+		throw error("Too few observations for this model: it has % coefficients for % observations. Reduce k in the "
+		            "smooth terms (s(x, k=5), for example) or remove terms.", X.ncol(), X.nrow());
+	}
+	validate_inputs(y, X);
+}
+
 // =====================================================================
 // Store design matrices in model (for diagnostics and predict)
 // =====================================================================
@@ -1568,7 +1582,10 @@ static double log_det_spd(const Eigen::MatrixXd &M)
 //   θ(u) = ½ Σ h_j atan(λ_j u) − ½ q u,   ρ(u) = Π (1 + λ_j² u²)^{h_j/4}.
 // mgcv's psum.chisq() evaluates the same probability by Davies' (1980)
 // algorithm with absolute accuracy 2e-5; this agrees with it to that
-// accuracy and is accurate to about 1e-10 itself.
+// accuracy and is accurate to about 1e-11 itself (absolute error at most
+// 7.8e-12 over 3,450 test cases, fix batch 15; tighter quadrature tolerances
+// do not converge in reasonable time, the error being set by the cancellation
+// in ½ + integral/π).
 static double psum_chisq(double q, const std::vector<double> &lambda_in, const std::vector<double> &df_in)
 {
 	namespace bq = boost::math::quadrature;
@@ -1718,6 +1735,9 @@ static double psum_chisq(double q, const std::vector<double> &lambda_in, const s
 	}
 	return prob(best);
 }
+
+// p-values of smooth terms below this are reported as 0 (see smooth_term_tests).
+static constexpr double SMOOTH_P_FLOOR = 1e-10;
 
 struct SmoothTest
 {
@@ -1947,9 +1967,17 @@ static SmoothTest random_effect_test(intptr_t m, const std::vector<SmoothColumnR
 	VectorXd ev = esC.eigenvalues().cwiseMax(0.0);
 	double ev_max = ev.maxCoeff();
 	std::vector<double> lam;
+	// The rank (Ref.df, and the divisor of F) counts the eigenvalues above
+	// 1e-9 of the largest. mgcv's ε^0.8 (about 3e-13) sits on the rounding
+	// noise of an eigenvalue that is zero in exact arithmetic (with an
+	// intercept in the model, the modes of s(g, bs=re) sum to zero), so the
+	// count then depends on the route of the computation: 11 or 12 for 12
+	// speakers (audit A4-F10). The p-value uses every eigenvalue and does not
+	// depend on this count.
+	const double rank_tol = 1e-9;
 	for (intptr_t j = 0; j < ev.size(); j++)
 	{
-		if (ev[j] > ev_max * eps08) res.rank += 1;
+		if (ev[j] > ev_max * rank_tol) res.rank += 1;
 		lam.push_back(ev[j]);
 	}
 	if (ev_max <= 0) return {res.stat, 1.0, 0.0};
@@ -2038,7 +2066,13 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 		// scale (Gaussian) and Chi.sq otherwise, as mgcv's s.table.
 		sm.ref_df = t.rank;
 		sm.F_stat = (est_scale && t.rank > 0) ? t.stat / t.rank : t.stat;
-		sm.p_value = t.pval;
+		// Below 1e-10 a p-value is reported as 0 (as mgcv reports the values
+		// below the accuracy of its Davies routine). psum_chisq is accurate to
+		// about 1e-11 in absolute terms: over 3,450 weighted sums of χ²
+		// (equal weights against pchisq/pf, unequal weights against Ruben's
+		// series; known and estimated scale), the largest error was 7.8e-12,
+		// so its digits below 1e-10 are noise (audit A4-F11, item 4).
+		sm.p_value = t.pval < SMOOTH_P_FLOOR ? 0.0 : t.pval;
 		out.append(std::move(sm));
 	}
 	return out;
@@ -4653,7 +4687,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 {
 	using namespace Eigen;
 
-	validate_inputs(y, X);
+	validate_penalized_inputs(y, X);
 	if (!(std::abs(ar_rho) < 1.0))
 		throw error("The AR(1) coefficient rho must lie strictly between -1 and 1 (got %)", ar_rho);
 
@@ -5567,7 +5601,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 {
 	using namespace Eigen;
 
-	validate_inputs(y, X);
+	validate_penalized_inputs(y, X);
 
 	intptr_t n = y.size();
 	intptr_t p = X.ncol();
@@ -6943,7 +6977,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		return penalized_glm_core(y, X, fam, n_parametric, smooth_ranges, progress, max_iter, offset, reml_requested,
 		                          priors, coef_names, 0.0, nullptr);
 
-	validate_inputs(y, X);
+	validate_penalized_inputs(y, X);
 	const intptr_t n = y.size();
 	const double s0 = student_response_scale(y, X, n_parametric, offset);
 	Array<double> ys(n, 0.0), offs;

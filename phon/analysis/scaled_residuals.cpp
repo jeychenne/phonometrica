@@ -9,6 +9,8 @@
  * Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under  *
  * the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the   *
  * same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's. *
+ * The AR(1) transform applied to the responses of AR(1) GAMs is adapted from the R package mgcv, version 1.9-3        *
+ * (bam.fit, AR.resid; Copyright (C) Simon N. Wood; GNU GPL version 2 or later), as in Model::compute_ar_residuals.    *
  * The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package       *
  * stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo     *
  * tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.                                  *
@@ -466,6 +468,11 @@ struct ScaledResidualInput
 	double dispersion_correction = 1;   // Poisson: the factor applied to the observed spread (1: none)
 	std::string dispersion_correction_method;
 	double coefficients = 0;            // p: estimated coefficients not redrawn in the simulations
+	// AR(1) Gaussian GAMs: everything is on the decorrelated scale (see prepare_scaled_residuals). ar_start[i] is 1
+	// where a series starts; empty without AR(1). y, mean and reference are then already transformed; eta_fixed is
+	// not (the engine transforms the simulated means, which include the redrawn random effects).
+	double ar_rho = 0;
+	std::vector<char> ar_start;
 };
 
 bool dispersion_test_informative(const String &family)
@@ -785,6 +792,38 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 	}
 	in->fixed_predictions = in->unconditional ? in->reference : in->mean;
 
+	// ── AR(1) residuals: the decorrelated scale ──────────────────────
+	// The residuals of one series of an AR(1) GAM are autocorrelated; simulations that draw independent responses
+	// around the fitted values give residuals whose marginal distribution is right but which are correlated within a
+	// series (lag-1 correlation 0.69 in the audit's design, A4 V15), so every test that assumes independent residuals
+	// rejects too often. Instead the simulated responses follow the fitted AR(1) process (stationary, marginal
+	// variance sigma-hat^2, as the fit's scale), and the observed and simulated responses are both passed through the
+	// fit's transform, series by series: the first row unchanged, then (v_t - rho v_t-1) / sqrt(1 - rho^2) (bam's
+	// AR.resid, the normalized residuals). The transform of a simulated AR(1) response is its transformed mean plus
+	// an independent N(0, sigma-hat^2) draw, so it is simulated as such: at row t of a series, mean
+	// (mu_t - rho mu_t-1) / sqrt(1 - rho^2), with mu the simulated mean of that simulation (the fitted values, or the
+	// fixed effects plus the redrawn random effects). The residual is the rank of the transformed observation among
+	// the transformed simulations: under a correct model, the PIT of the normalized residuals, independent within a
+	// series. The dispersion test and the plot against the predictions use the same residuals; the spread is that
+	// of the transformed responses around the transformed reference. The x axis of the plot keeps the untransformed
+	// predictions. The transform is adapted from mgcv 1.9-3's bam.fit and AR.resid (Copyright (C) Simon N. Wood;
+	// GNU GPL version 2 or later; see the header), as Model::compute_ar_residuals.
+	if (m.has_ar() && in->family == SimFamily::Gaussian && std::abs(m.ar.rho) < 1)
+	{
+		in->ar_rho = m.ar.rho;
+		in->ar_start.assign((size_t) n, 0);
+		in->ar_start[0] = 1;
+		for (auto i : m.ar_starts) if (i >= 0 && i < n) in->ar_start[(size_t) i] = 1;
+		const double ld = 1.0 / std::sqrt(1.0 - in->ar_rho * in->ar_rho);
+		auto transform = [&](std::vector<double> &v) {
+			for (intptr_t i = n - 1; i > 0; i--)
+				if (!in->ar_start[(size_t) i]) v[(size_t) i] = (v[(size_t) i] - in->ar_rho * v[(size_t) i - 1]) * ld;
+		};
+		transform(in->y);
+		transform(in->mean);
+		transform(in->reference);
+	}
+
 	// ── Coefficients estimated from y that the simulations do not redraw ──
 	// The fixed effects; for a model with smooths, the parametric columns and the effective degrees of freedom of
 	// the smooths that are not random-effect smooths (those are redrawn, and left out of the reference). A fitted
@@ -810,12 +849,45 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 	// E sum (y_i - mu-hat_i)^2 is about sum mu_i (1 - h_ii), h the hat matrix of the fit, while the simulated
 	// responses vary around a reference that was not fitted to them (sum mu_i). For a GLM without smooths or random
 	// effects: h_ii = mu_i x_i' A^-1 x_i, A = X'WX, W = diag(mu), so sum mu_i h_ii = trace(A^-1 X' W^2 X), and the
-	// observed spread is multiplied by sum mu / (sum mu - sum mu_i h_ii). Otherwise (mixed models, where the test is
-	// conservative anyway; GAMs, whose penalised hat matrix is not kept): (n - 1)/(n - p).
+	// observed spread is multiplied by sum mu / (sum mu - sum mu_i h_ii).
+	// For a GAM fitted by REML or UBRE whose smooths are all kept in the reference (no random-effect smooth or random
+	// smooth, which are redrawn), the penalised fit is mu-hat - mu ~ W X P X'(y - mu), P = (X'WX + S_lambda)^-1 = Vp
+	// (the stored covariance; scale 1 for Poisson), and E sum (y_i - mu-hat_i)^2 ~ sum mu_i (1 - 2 h_i + g_i),
+	// h_i = mu_i x_i' P x_i, g_i = mu_i x_i' P X'WX P x_i (g = h without penalty, which gives back the GLM rule):
+	// sum mu_i h_i = trace(P B), sum mu_i g_i = trace(P A P B), A = X'WX, B = X'W^2 X. The EDF-based (n - 1)/(n - p)
+	// weights every observation alike while the statistic is dominated by the large means, which also have the large
+	// leverages: on correct Poisson GAMs it left the mean corrected ratio at about 0.92 (audit A4, check_hat.R).
+	// Otherwise (mixed models, where the test is conservative anyway; GAMs with redrawn random-effect smooths, and
+	// Bayesian GAMs): (n - 1)/(n - p).
 	if (in->family == SimFamily::Poisson)
 	{
 		bool done = false;
 		const intptr_t p = m.beta.size();
+		if (!m.has_random_effects() && !m.smooth_terms.empty() && !in->unconditional && !m.is_bayesian()
+		    && !m.X.empty() && m.X.ndim() == 2 && m.X.nrow() == n && m.X.ncol() == p && p > 0
+		    && m.vcov.ndim() == 2 && m.vcov.nrow() == p && m.vcov.ncol() == p)
+		{
+			Eigen::Map<const Eigen::MatrixXd> X(m.X.data(), n, p);
+			Eigen::Map<const Eigen::VectorXd> mu(in->mean.data(), n);
+			Eigen::MatrixXd P(p, p);
+			for (intptr_t a = 0; a < p; a++)
+				for (intptr_t b = 0; b < p; b++) P(a, b) = m.vcov.data()[a * p + b];
+			P = 0.5 * (P + P.transpose()).eval();
+			const Eigen::MatrixXd WX = mu.asDiagonal() * X;
+			const Eigen::MatrixXd A = X.transpose() * WX;
+			const Eigen::MatrixXd B = WX.transpose() * WX;
+			const Eigen::MatrixXd PB = P * B;
+			const double sum_h = PB.trace();
+			const double sum_g = (P * A * PB).trace();
+			const double sum_mu = mu.sum();
+			const double expected = sum_mu - 2.0 * sum_h + sum_g;
+			if (std::isfinite(expected) && expected > 0 && sum_h >= 0 && sum_g >= 0)
+			{
+				in->dispersion_correction = sum_mu / expected;
+				in->dispersion_correction_method = "leverage";
+				done = true;
+			}
+		}
 		if (!m.has_random_effects() && m.smooth_terms.empty() && !m.X.empty() && m.X.ndim() == 2 && m.X.nrow() == n
 		    && m.X.ncol() == p && p > 0 && p < n)
 		{
@@ -995,6 +1067,7 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 	for (int t = 0; t < threads; t++) sorters.emplace_back(NSIM);
 	std::vector<double> t_min((size_t) threads, INFINITY), t_max((size_t) threads, -INFINITY);
 	std::vector<std::vector<double>> t_eta((size_t) threads, std::vector<double>((size_t) NSIM));
+	std::vector<std::vector<double>> t_eta_prev(in.ar_start.empty() ? 0 : (size_t) threads, std::vector<double>((size_t) NSIM));
 
 	std::vector<double> Fn((size_t) n + 1);
 	for (intptr_t F = 0; F <= n; F++) Fn[(size_t) F] = double(F) / n;
@@ -1017,16 +1090,27 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 				if (in.unconditional)
 				{
 					// η_is = η_fixed,i + Σ_g z_g,i' b_g,level(i),s
-					std::fill(eta, eta + NSIM, in.eta_fixed[i]);
-					for (const auto &gd : in.groups)
-					{
-						const intptr_t j = gd.indices[(size_t) i];
-						for (intptr_t tt = 0; tt < gd.nterms; tt++)
+					auto linear_predictor = [&](intptr_t row, double *out) {
+						std::fill(out, out + NSIM, in.eta_fixed[(size_t) row]);
+						for (const auto &gd : in.groups)
 						{
-							const double z = gd.Z[(size_t)(i * gd.nterms + tt)];
-							const double *bc = coefs.data() + (size_t)(gd.offset + j * gd.nterms + tt) * NSIM;
-							for (int s = 0; s < NSIM; s++) eta[s] += z * bc[s];
+							const intptr_t j = gd.indices[(size_t) row];
+							for (intptr_t tt = 0; tt < gd.nterms; tt++)
+							{
+								const double z = gd.Z[(size_t)(row * gd.nterms + tt)];
+								const double *bc = coefs.data() + (size_t)(gd.offset + j * gd.nterms + tt) * NSIM;
+								for (int s = 0; s < NSIM; s++) out[s] += z * bc[s];
+							}
 						}
+					};
+					linear_predictor(i, eta);
+					if (!in.ar_start.empty() && !in.ar_start[(size_t) i])
+					{
+						// AR(1): the transformed mean of simulation s (identity link; see prepare_scaled_residuals).
+						double *eta_prev = t_eta_prev[(size_t) t].data();
+						linear_predictor(i - 1, eta_prev);
+						const double ld = 1.0 / std::sqrt(1.0 - in.ar_rho * in.ar_rho);
+						for (int s = 0; s < NSIM; s++) eta[s] = (eta[s] - in.ar_rho * eta_prev[s]) * ld;
 					}
 					for (int s = 0; s < NSIM; s++)
 						c[s] = simulate_one(r, linkinv(eta[s], in.family), in.family, in.disp0, in.disp1);

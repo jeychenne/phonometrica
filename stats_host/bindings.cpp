@@ -664,29 +664,12 @@ void register_model_fields(Runtime &rt)
 
 	// Smooth terms (GAM): parallel arrays, one entry per s() term.
 	rt.add_field<Model>("smooth_names", [](const Model &m) {
+		// The labels of the summary (stats::smooth_term_label): s(x),
+		// s(x):g[a] (by-factor), s(x):g[b-a] (difference), s(g, bs=re),
+		// s(g):x (random slope), s(x, g, bs=fs), te(x,z).
 		List items;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
-		{
-			auto &sm = m.smooth_terms[i];
-			// A difference smooth is spelled as in the summary and its
-			// coefficients, s(x):g[b-a] (stats::smooth_term_label).
-			// A random smooth too: s(x, g, bs=fs).
-			if (sm.is_difference() || sm.is_factor_smooth())
-			{
-				items.append(Variant::make(stats::smooth_term_label(sm)));
-				continue;
-			}
-			String label(sm.label_head());
-			label.append(sm.variable);
-			if (!sm.by.empty())
-			{
-				label.append("):");
-				label.append(sm.by);
-			}
-			else
-				label.append(")");
-			items.append(Variant::make(label));
-		}
+			items.append(Variant::make(stats::smooth_term_label(m.smooth_terms[i])));
 		return items;
 	});
 	rt.add_field<Model>("smooth_edf", [](const Model &m) {
@@ -699,6 +682,13 @@ void register_model_fields(Runtime &rt)
 		Array<double> Fs;
 		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 			Fs.append(m.smooth_terms[i].F_stat);
+		return to_numarray(Fs);
+	});
+	// Ref.df of the test of each smooth term (the summary's column).
+	rt.add_field<Model>("smooth_ref_df", [](const Model &m) {
+		Array<double> Fs;
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+			Fs.append(m.smooth_terms[i].ref_df);
 		return to_numarray(Fs);
 	});
 	rt.add_field<Model>("smooth_p", [](const Model &m) {
@@ -866,6 +856,12 @@ Handle<Dataset> prediction_dataset(Isolate &iso, const stats::Model &model, cons
 	if (!result.ok)
 		iso.raise(String::format("predict(): %s", result.error.data()), 0);
 	print_fit_warning(iso, model);
+	if (!result.note.empty())
+	{
+		String note = result.note;
+		note.append("\n");
+		iso.write_output(std::string_view(note.data(), (size_t) note.size()));
+	}
 	auto ds = echo ? Handle<Dataset>::make(*echo) : Handle<Dataset>::make();
 	if (!echo)
 		ds->set_row_count(result.fit.size());
@@ -1310,8 +1306,9 @@ void register_compare_table(Runtime &rt)
 //   ks_statistic, ks_p, ks_direction (""): the uniformity test (Monte Carlo);
 //   ks_statistic_classical, ks_p_classical: ks.test's statistic and its asymptotic p-value (comparison only);
 //   dispersion_ratio, dispersion_p (for the Poisson family corrected for the estimated coefficients: the observed
-//   variance times dispersion_correction, by the hat matrix of a GLM (dispersion_correction_method "leverage") or
-//   (n - 1)/(n - p) for mixed models and GAMs ("coefficients"); dispersion_corrected then true),
+//   variance times dispersion_correction, by the hat matrix of a GLM or the penalised hat matrix of a GAM without
+//   random-effect smooths (dispersion_correction_method "leverage") or (n - 1)/(n - p) for mixed models and the
+//   other GAMs ("coefficients"); dispersion_corrected then true),
 //   dispersion_ratio_raw, dispersion_p_raw (DHARMa's, uncorrected, every family), coefficients (p: estimated
 //   coefficients not redrawn), obs_per_coefficient (n / p),
 //   ks_reliable, outliers_reliable, dispersion_reliable (false when the test is not reliable with this many

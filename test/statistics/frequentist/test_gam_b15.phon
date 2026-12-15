@@ -1,0 +1,253 @@
+# =====================================================================
+# test_gam_b15.phon — fix batch 15 of the GAM audit:
+#
+#   1. AR(1) with a series column and no time column (A4-F6): rows of a
+#      series that are not contiguous give a warning that names the first
+#      such series and the numbers of runs and distinct values; the sorted
+#      rows and the shuffled rows with a time column do not, and fit as
+#      mgcv's bam() with AR.start.
+#   2. The rank of the test of a random-effect smooth (A4-F10): Ref.df 11
+#      for 12 groups, and mgcv's F (smooth_ref_df, smooth_F).
+#   3. Very small p-values of smooth terms (A4-F11, item 4): 0 below 1e-10,
+#      and a p-value of about 1e-6 exact to 1e-3 relative (Ruben's series,
+#      where mgcv's Davies routine is off by 27 %).
+#   4. One label per smooth (A4-F11, item 3): smooth_names for every kind
+#      of smooth, as the summaries print them.
+#   5. More coefficients than observations (A4-F11, item 1): a message that
+#      says what to do.
+#   6. A new level of a factor in predict() (A4-F11, item 5): NaN for those
+#      rows and the others predicted (the note itself is printed).
+#   7. Scaled residuals of an AR(1) GAM (audit notes for A8): on the
+#      decorrelated scale, close to the PIT of the normalized residuals, no
+#      autocorrelation left.
+#   8. The dispersion test of a Poisson GAM (audit notes for A8, V26): the
+#      penalised-leverage correction, against mgcv's X, Vp and fitted values.
+#
+# References: reference_gam_b15.json, written by gen_reference_gam_b15.R
+# (mgcv 1.9-3; nothing comes from Phonometrica).
+# Data: test/data/gam_b15/ (simulated; see its README.md).
+# Run from test/statistics/frequentist/:
+#   phon_stats -I ../lib test_gam_b15.phon
+# =====================================================================
+
+import stat_assert
+
+var B15_REF = load_reference(resolve_sibling("reference_gam_b15.json"))
+var b15_ar_sorted = load(resolve_data_path("gam_b15/ar_sorted.tsv"))
+var b15_ar_shuffled = load(resolve_data_path("gam_b15/ar_shuffled.tsv"))
+var b15_re_slope = load(resolve_data_path("gam_b15/re_slope.tsv"))
+var b15_re_p = load(resolve_data_path("gam_b15/re_p.tsv"))
+var b15_pois = load(resolve_data_path("gam_b15/pois.tsv"))
+var b15_traj = load(resolve_data_path("gam_b15/traj.tsv"))
+var b15_traj_new = load(resolve_data_path("gam_b15/traj_new.tsv"))
+var b15_small = load(resolve_data_path("gam_b15/small.tsv"))
+
+function b15_true(label as String, cond as Boolean)
+    if cond then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+function b15_string(label as String, actual as String, expected as String)
+    if actual == expected then
+        record_pass()
+    else
+        record_fail(label & ": got '" & actual & "', expected '" & expected & "'")
+    end
+end
+
+# Standard normal distribution function (Abramowitz & Stegun 7.1.26: absolute
+# error below 1.5e-7, far below the Monte Carlo error checked here).
+function b15_pnorm(x as Number)
+    var z = abs(x) / sqrt(2.0)
+    var t = 1.0 / (1.0 + 0.3275911 * z)
+    var poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))))
+    var e1 = 1.0 - poly * exp(-z * z)
+    if x >= 0 then
+        return 0.5 * (1.0 + e1)
+    end
+    return 0.5 * (1.0 - e1)
+end
+
+
+# ── 1. AR(1) series whose rows are not contiguous (A4-F6) ───────────
+start_section("GAM B15: AR(1) SERIES NOT CONTIGUOUS (A4-F6)")
+
+var b15_ar = B15_REF["ar"]
+var b15_f_ar = "f1 ~ cond + s(time)"
+var b15_m_sorted = fit(b15_f_ar, b15_ar_sorted, "gaussian", {"rho": 0.6, "series": "token"})
+var b15_m_time = fit(b15_f_ar, b15_ar_shuffled, "gaussian", {"rho": 0.6, "series": "token", "time": "pt"})
+var b15_m_shuffled = fit(b15_f_ar, b15_ar_shuffled, "gaussian", {"rho": 0.6, "series": "token"})
+
+b15_string("sorted rows: no warning", b15_m_sorted.warning, "")
+b15_string("shuffled rows with a time column: no warning", b15_m_time.warning, "")
+check_int("sorted rows: 40 series", b15_m_sorted.ar_series, 40)
+check_int("shuffled rows with a time column: 40 series", b15_m_time.ar_series, 40)
+# mgcv's bam(rho = 0.6, AR.start) on the sorted rows (the documented agreement: 2e-5 for the log-likelihood).
+check("sorted rows: log-likelihood (bam)", b15_m_sorted.loglik, b15_ar["loglik"], 2e-5, 0.0)
+check("sorted rows: s.e. of cond (bam)", b15_m_sorted.se[2], b15_ar["se_cond"], 5e-4, 0.0)
+check("shuffled rows with a time column: the sorted fit", b15_m_time.loglik, b15_m_sorted.loglik, 1e-10, 0.0)
+check_int("shuffled rows without a time column: one series per run", b15_m_shuffled.ar_series, b15_ar["runs_shuffled"])
+var b15_msg = "The rows of series '" & b15_ar["first_broken"] & "' are not contiguous (" & b15_ar["runs_shuffled"] & " runs for " & b15_ar["distinct"] & " distinct values of 'token'): sort the data by series and time, or give a time column."
+b15_true("shuffled rows: the warning names the first broken series, the runs and the distinct values [" & b15_m_shuffled.warning & "]", contains(b15_m_shuffled.warning, b15_msg))
+# Without a series column the rows form one series: no warning.
+var b15_m_nots = fit(b15_f_ar, b15_ar_shuffled, "gaussian", {"rho": 0.6})
+b15_string("no series column: no warning", b15_m_nots.warning, "")
+
+
+# ── 2. Ref.df of random-effect smooths (A4-F10) ─────────────────────
+start_section("GAM B15: RANK OF THE RANDOM-EFFECT TEST (A4-F10)")
+
+var b15_rs = B15_REF["re_slope"]
+var b15_m_rs = fit("y ~ dur + s(x) + s(g, bs=re) + s(g, by=dur, bs=re)", b15_re_slope, "gaussian")
+var b15_rdf = b15_m_rs.smooth_ref_df
+var b15_F = b15_m_rs.smooth_F
+check_int("re_slope: three smooths", len(b15_rdf), 3)
+for i = 1 to 3 do
+    # Both REML optima are interior: the fits agree to about 1e-7 relative.
+    check("re_slope: log10 lambda[" & i & "] (mgcv)", b15_m_rs.smooth_log_lambda[i], b15_rs["log10_sp"][i], 0.0, 1e-4)
+    check("re_slope: EDF[" & i & "] (mgcv)", b15_m_rs.smooth_edf[i], b15_rs["edf"][i], 1e-5, 0.0)
+    check("re_slope: Ref.df[" & i & "] (mgcv)", b15_rdf[i], b15_rs["ref_df"][i], 1e-5, 0.0)
+    check("re_slope: F[" & i & "] (mgcv)", b15_F[i], b15_rs["F"][i], 1e-4, 0.0)
+end
+check_int("re_slope: Ref.df of s(g, bs=re) is J - 1", b15_rdf[2], 11)
+check_int("re_slope: Ref.df of the random slope is J - 1", b15_rdf[3], 11)
+check_pvalue("re_slope: p of the random slope (mgcv)", b15_m_rs.smooth_p[3], b15_rs["p"][3], 1e-3)
+
+
+# ── 3. Very small p-values of smooth terms (A4-F11, item 4) ─────────
+start_section("GAM B15: VERY SMALL P-VALUES OF SMOOTH TERMS (A4-F11)")
+
+check("re_slope: p of s(x) far below 1e-10 is 0", b15_m_rs.smooth_p[1], 0.0, 0.0, 0.0)
+check("re_slope: p of s(g, bs=re) far below 1e-10 is 0", b15_m_rs.smooth_p[2], 0.0, 0.0, 0.0)
+var b15_rp = B15_REF["re_p"]
+var b15_m_rp = fit("y ~ x + dur + s(g, bs=re) + s(g, by=dur, bs=re)", b15_re_p, "gaussian")
+for i = 1 to 2 do
+    check("re_p: log10 lambda[" & i & "] (mgcv)", b15_m_rp.smooth_log_lambda[i], b15_rp["log10_sp"][i], 0.0, 1e-4)
+end
+# The exact p-value (Ruben's series at mgcv's optimum) of the random slope is 1.21e-6; mgcv's Davies routine
+# gives 1.54e-6. Phonometrica's, at its own optimum (1e-7 from mgcv's): to 1e-3 relative.
+check("re_p: p of the random slope, exact (Ruben)", b15_m_rp.smooth_p[2], b15_rp["p_exact"][2], 0.0, 1e-3 * b15_rp["p_exact"][2])
+b15_true("re_p: mgcv's p of the random slope is further from the exact value than 2e-7", abs(b15_rp["p_mgcv"][2] - b15_rp["p_exact"][2]) > 2e-7)
+check("re_p: p of s(g, bs=re) (exact 3e-35) is 0", b15_m_rp.smooth_p[1], 0.0, 0.0, 0.0)
+
+
+# ── 4. One label per smooth (A4-F11, item 3) ────────────────────────
+start_section("GAM B15: LABELS OF SMOOTH TERMS (A4-F11)")
+
+function b15_names(tag as String, formula as String, expected as Object)
+    var m = fit(formula, b15_traj, "gaussian")
+    var nm = m.smooth_names
+    check_int(tag & ": number of smooth names", len(nm), len(expected))
+    for i = 1 to min(len(nm), len(expected)) do
+        b15_string(tag & ": smooth name " & i, nm[i], expected[i])
+    end
+end
+
+b15_names("plain", "y ~ s(t)", ["s(t)"])
+b15_names("by-factor", "y ~ c + s(t, by=c)", ["s(t):c[A]", "s(t):c[B]"])
+b15_names("difference", "y ~ c + s(t) + s(t, by=c)", ["s(t)", "s(t):c[B-A]"])
+b15_names("random effect", "y ~ s(t) + s(spk, bs=re)", ["s(t)", "s(spk, bs=re)"])
+b15_names("random slope", "y ~ s(t) + s(spk, bs=re) + s(spk, by=t, bs=re)", ["s(t)", "s(spk, bs=re)", "s(spk):t"])
+b15_names("random smooth, thin plate", "y ~ s(t) + s(t, spk, bs=fs, k=5)", ["s(t)", "s(t, spk, bs=fs)"])
+b15_names("random smooth, cubic", "y ~ s(t) + s(t, spk, bs=fs, k=5, xt=cr)", ["s(t)", "s(t, spk, bs=fs, xt=cr)"])
+b15_names("random smooth by factor", "y ~ c + s(t, by=c) + s(t, spk, by=c, bs=fs, k=5)", ["s(t):c[A]", "s(t):c[B]", "s(t, spk, bs=fs):c[A]", "s(t, spk, bs=fs):c[B]"])
+b15_names("tensor product", "y ~ te(t, z)", ["te(t,z)"])
+b15_names("tensor interaction", "y ~ s(t) + s(z) + ti(t, z)", ["s(t)", "s(z)", "ti(t,z)"])
+b15_names("tensor product by factor", "y ~ c + te(t, z, by=c)", ["te(t,z):c[A]", "te(t,z):c[B]"])
+b15_names("numeric by", "y ~ s(t) + s(t, by=z)", ["s(t)", "s(t):z"])
+# (The labels of random smooths spell out the version, not k.) The coefficients keep their names: s(t):A.1 for a by-factor smooth, s(spk).1 for a random effect.
+var b15_mb = fit("y ~ c + s(t, by=c)", b15_traj, "gaussian")
+b15_string("by-factor: name of the first coefficient of level A", b15_mb.coef_names[3], "s(t):A.1")
+
+
+# ── 5. More coefficients than observations (A4-F11, item 1) ─────────
+start_section("GAM B15: MORE COEFFICIENTS THAN OBSERVATIONS (A4-F11)")
+
+function b15_refused(tag as String, formula as String, family as String, fragment as String)
+    try
+        var m = fit(formula, b15_small, family)
+        record_fail(tag & ": fitted, expected an error")
+    catch err
+        b15_true(tag & ": message [" & err.message & "]", contains(err.message, fragment))
+    end
+end
+
+b15_refused("two smooths of k = 10 for 12 rows", "y ~ s(x, k=10) + s(z, k=10)", "gaussian", "Too few observations for this model: it has 19 coefficients for 12 observations. Reduce k in the smooth terms")
+b15_refused("k = 12 for 12 rows", "y ~ s(x, k=12)", "gaussian", "it has 12 coefficients for 12 observations")
+var b15_m_ok = fit("y ~ s(x, k=5)", b15_small, "gaussian")
+check_int("k = 5 for 12 rows: fitted", b15_m_ok.nobs, 12)
+
+
+# ── 6. A new level of a factor in predict() (A4-F11, item 5) ────────
+start_section("GAM B15: NEW LEVEL IN PREDICT (A4-F11)")
+
+function b15_predict_new(tag as String, formula as String)
+    var m = fit(formula, b15_traj, "gaussian")
+    var p = predict(m, b15_traj_new, {"bare": true})
+    var f = get_column(p, "Fit")
+    check_int(tag & ": rows", len(f), 4)
+    b15_true(tag & ": level A predicted", f[1] == f[1])
+    b15_true(tag & ": level C is NaN", f[2] != f[2])
+    b15_true(tag & ": level B predicted", f[3] == f[3])
+    b15_true(tag & ": level C is NaN (second row)", f[4] != f[4])
+end
+
+b15_predict_new("by-factor smooth with the factor", "y ~ c + s(t, by=c)")
+b15_predict_new("by-factor smooth alone", "y ~ s(t, by=c)")
+
+
+# ── 7. Scaled residuals of an AR(1) GAM (notes for A8) ──────────────
+start_section("GAM B15: SCALED RESIDUALS OF AR(1) GAMS (A8)")
+
+var b15_t = scaled_residuals(b15_m_sorted)
+var b15_u = b15_t["residuals"]
+var b15_nr = b15_m_sorted.normalized_residuals
+var b15_sig = b15_m_sorted.rse
+check_int("AR(1): one residual per row", len(b15_u), 480)
+# On the decorrelated scale the simulations at row i are N(transformed mean, sigma^2), so each residual is the
+# PIT of the normalized residual up to the Monte Carlo error of 1000 simulations (SD at most 0.016).
+var b15_maxd = 0.0
+var b15_sumd = 0.0
+for i = 1 to len(b15_u) do
+    var d = abs(b15_u[i] - b15_pnorm(b15_nr[i] / b15_sig))
+    b15_sumd = b15_sumd + d
+    if d > b15_maxd then
+        b15_maxd = d
+    end
+end
+b15_true("AR(1): residuals within 0.07 of the PIT of the normalized residuals (max " & b15_maxd & ")", b15_maxd < 0.07)
+b15_true("AR(1): mean distance to the PIT of the normalized residuals below 0.02 (" & b15_sumd / len(b15_u) & ")", b15_sumd / len(b15_u) < 0.02)
+# Lag-1 correlation within the series (0.55 with independent simulations on these data).
+var b15_num = 0.0
+var b15_den = 0.0
+for i = 1 to len(b15_u) do
+    b15_den = b15_den + (b15_u[i] - 0.5) * (b15_u[i] - 0.5)
+    if (i - 1) mod 12 != 0 then
+        b15_num = b15_num + (b15_u[i] - 0.5) * (b15_u[i - 1] - 0.5)
+    end
+end
+b15_true("AR(1): lag-1 correlation of the scaled residuals within series below 0.15 (" & b15_num / b15_den & ")", abs(b15_num / b15_den) < 0.15)
+b15_true("AR(1): uniformity test not rejected", b15_t["ks_p"] > 0.05)
+
+
+# ── 8. Dispersion test of a Poisson GAM (notes for A8, V26) ─────────
+start_section("GAM B15: DISPERSION TEST OF POISSON GAMS (A8)")
+
+var b15_po = B15_REF["pois"]
+var b15_m_po = fit("y ~ s(x1) + s(x2) + s(x3)", b15_pois, "poisson")
+for i = 1 to 3 do
+    check("pois: log10 lambda[" & i & "] (mgcv)", b15_m_po.smooth_log_lambda[i], b15_po["log10_sp"][i], 0.0, 1e-3)
+end
+var b15_tp = scaled_residuals(b15_m_po)
+b15_string("pois: corrected by the penalised hat values", b15_tp["dispersion_correction_method"], "leverage")
+# From mgcv's X, Vp and fitted values at its optimum (tightest tolerance), which Phonometrica's is within 2e-4 of in
+# log10 lambda: the corrections agree to 1e-6.
+check("pois: correction sum(mu) / sum(mu (1 - 2h + g)) (mgcv)", b15_tp["dispersion_correction"], b15_po["correction"], 1e-5, 0.0)
+check("pois: corrected ratio = raw ratio x correction", b15_tp["dispersion_ratio"], b15_tp["dispersion_ratio_raw"] * b15_tp["dispersion_correction"], 1e-12, 0.0)
+# A UBRE fit has its penalised hat values too.
+var b15_m_pr = fit("y ~ s(x1) + s(x2) + s(x3)", b15_pois, "poisson", {"fit_method": "GCV"})
+var b15_tg = scaled_residuals(b15_m_pr)
+b15_string("pois, GCV: corrected by the penalised hat values too", b15_tg["dispersion_correction_method"], "leverage")

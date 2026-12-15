@@ -122,6 +122,11 @@ struct PredictResult
 	Array<double> se_fit;    // SE on the link scale
 	Array<double> ci_lower;  // CI lower bound (transformed to response scale if requested)
 	Array<double> ci_upper;  // CI upper bound (transformed to response scale if requested)
+
+	// A short note for the user, empty if none: rows that could not be
+	// predicted because their level of a factor (a parametric term, or the
+	// by-factor of a smooth) was not seen in the fit (audit A4-F11, item 5).
+	String note;
 };
 
 // How a Model::SmoothResult maps back onto the data: the covariate it is a

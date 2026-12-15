@@ -330,7 +330,10 @@ of the residuals against the ranked predictions are followed as conventions. The
 has no samplers of its own (it calls the ``simulate()`` method of each model), whereas Phonometrica simulates the
 responses and the random effects itself; its uniformity and outlier tests are Monte Carlo tests over the simulated
 data sets (Davison & Hinkley 1997), where DHARMa refers its statistics to the Kolmogorov–Smirnov and binomial
-distributions. If you report scaled residuals computed by Phonometrica, please cite:
+distributions. For AR(1) GAMs, the observed and simulated responses are decorrelated with the AR(1) transform of
+mgcv's ``bam.fit`` and ``AR.resid`` (adapted, see above) before they are compared; the correction of the dispersion
+test of Poisson GAMs by the penalised hat values is Phonometrica's own. If you report scaled residuals computed by
+Phonometrica, please cite:
 
 - Dunn, P.K. & Smyth, G.K. (1996). Randomized quantile residuals. *Journal of Computational and Graphical
   Statistics*, 5(3), 236–244.

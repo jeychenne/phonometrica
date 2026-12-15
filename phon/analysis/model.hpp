@@ -753,6 +753,10 @@ struct Model
 	ArSpec ar;
 	std::vector<intptr_t> ar_starts;
 	Array<double> ar_residuals;
+	// Number of distinct values of the series column (series column without a
+	// time column); 0 when not counted. It differs from the number of series
+	// when the rows of a series are not contiguous (audit A4-F6).
+	intptr_t ar_series_values = 0;
 
 	bool has_ar() const { return ar.active(); }
 
@@ -768,6 +772,8 @@ struct Model
 		out += ar.estimate ? " (estimated by profile REML), " : " (fixed), ";
 		size_t ns = ar_starts.empty() ? 1 : ar_starts.size();
 		out += std::to_string(ns) + " series";
+		if (ar_series_values > 0 && (size_t) ar_series_values != ns)
+			out += " for " + std::to_string(ar_series_values) + " distinct values";
 		if (!ar.start.empty())
 			out += " (start column: " + str(ar.start) + ")";
 		else if (!ar.series.empty())

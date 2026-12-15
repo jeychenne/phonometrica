@@ -558,7 +558,9 @@ As above, but with an ``options`` table that controls the output. All fields are
 
   - ``"all"`` (default): all of them, as mgcv's ``predict.gam`` does. Each row gets the
     random intercept (and slope) of its level of ``g``. A level that was not seen at fit
-    time gets a random effect of zero, i.e. the population-level prediction.
+    time gets a random effect of zero, i.e. the population-level prediction, and its interval
+    is that of the population curve: it does not include the between-speaker variance, so it is
+    not an interval for a new speaker.
   - ``"none"``: **population-level prediction**: every random-effect smooth is set to zero
     (mgcv's ``exclude`` argument). ``newdata`` then needs no column for the grouping factor.
   - A grouping-factor name (e.g. ``"speaker"``): only the random-effect smooths of that
@@ -606,10 +608,13 @@ the response scale matches ``model.fitted`` at training rows.
 **GAMs.** Smooth terms are evaluated at the new values exactly as mgcv's ``predict.gam``
 does. At the same smoothing parameters the two programs give the same predictions and standard errors to rounding;
 with the smoothing parameters each program estimates by REML, they agree to about 1e-4 relative for the predictions
-and 5e-5 for the standard errors (the two REML optima differ by that much). Outside
+and 5e-5 for the standard errors when the two programs reach the same optimum. For a smooth with little or no effect
+they often do not: the criterion then has two minima (a straight line and a wiggly curve), and the predictions,
+EDF and tests of that smooth differ (see *Comparison with mgcv* in the chapter on statistical analysis). Outside
 the range of the data, cubic regression splines continue linearly. For a by-factor smooth
 ``s(x, by=group)``, each row gets the curve of its own level of ``group``; a level that was
-not seen at fit time cannot be predicted (``NaN``). With difference smooths
+not seen at fit time cannot be predicted (``NaN``), and ``predict()`` prints a note giving the number of
+such rows and the first unseen level (the same for a level of a factor of the parametric part). With difference smooths
 (``group + s(x) + s(x, by=group)``), a row of the reference level gets ``s(x)`` and a row of another
 level ``s(x)`` plus its difference smooth, with the standard error of that sum. A smooth with a
 numeric by-variable *z* (``s(x, by=z)``) needs the column *z* in the new data: the row gets
@@ -674,8 +679,9 @@ Three tests are performed:
 * **Dispersion test**: compares the variance of the raw residuals (the response minus the fixed-effects
   predictions) with the same variance in the simulated data sets (DHARMa's ``testDispersion``); a ratio above 1
   suggests overdispersion, below 1 underdispersion. It is informative for Poisson models only, and their observed
-  variance is corrected for the coefficients estimated from the data (by the hat values of the fit, or by
-  (*n* - 1)/(*n* - *p*) for mixed models and GAMs; the uncorrected ratio is printed too). For Gaussian, Student *t*, beta and negative binomial models the scale parameter
+  variance is corrected for the coefficients estimated from the data (by the hat values of the fit, those of the
+  penalized fit for a GAM without random-effect smooths, or by (*n* - 1)/(*n* - *p*) for mixed models and GAMs with
+  random-effect smooths; the uncorrected ratio is printed too). For Gaussian, Student *t*, beta and negative binomial models the scale parameter
   is estimated from the same residuals, and for 0/1 responses the variance is fixed by the mean, so the ratio and
   *p*-value are printed with a note instead of a verdict.
 * With too many estimated coefficients for the number of observations (*p*/√\ *n* above 3 for the uniformity and
@@ -689,7 +695,9 @@ Three tests are performed:
   than expected when the difference is significant.
 
 The responses are simulated from the fitted model (1000 simulated data sets by default, with the random effects of
-mixed models drawn afresh for each: *unconditional* simulation). The *p*-values of the uniformity and outlier tests
+mixed models drawn afresh for each: *unconditional* simulation). For a GAM with AR(1) residuals they follow the
+fitted AR(1) process, and the observed and simulated responses are decorrelated series by series with the
+transform of the fit before they are compared, so that the residuals are independent within a series. The *p*-values of the uniformity and outlier tests
 are Monte Carlo *p*-values: the observed statistic is compared with the statistics of the simulated data sets, each
 scored as the observed one. They take the correlation of the residuals within groups and the discreteness of counts
 into account, and they are conservative.
@@ -1105,9 +1113,12 @@ Number of smooth terms in the model (0 if none).
 
 .. attribute:: smooth_names
 
-List of smooth-term labels (e.g. ``"s(time)"``; ``"s(time:a):vowel"`` for level *a* of a by-factor
-smooth; ``"s(time):vowel[i-a]"`` for the difference smooth of level *i* from the reference level
-*a*, in ``F2 ~ vowel + s(time) + s(time, by=vowel)``; ``"s(time):z"`` for a numeric by-variable *z*;
+List of smooth-term labels, the same as in the summaries (e.g. ``"s(time)"``; ``"s(time):vowel[a]"`` for
+level *a* of a by-factor smooth, mgcv's ``s(time):vowela``; ``"s(time):vowel[i-a]"`` for the difference smooth
+of level *i* from the reference level *a*, in ``F2 ~ vowel + s(time) + s(time, by=vowel)``; ``"s(time):z"``
+for a numeric by-variable *z*; ``"s(speaker, bs=re)"`` for a random-effect smooth and ``"s(speaker):dur"``
+for a random slope ``s(speaker, by=dur, bs=re)``; ``"te(time,dur)"`` and ``"ti(time,dur)"`` for tensor
+products;
 ``"s(time, speaker, bs=fs)"`` or ``"s(time, speaker, bs=fs, xt=cr)"`` for a random smooth (thin plate or
 cubic), with ``":vowel[i]"`` for the level of a ``by``-factor
 and ``":vowel[i-a]"`` for a random difference smooth). The coefficients of a random smooth are named
@@ -1119,11 +1130,21 @@ Array of effective degrees of freedom, one per smooth term.
 
 .. attribute:: smooth_F
 
-Array of F statistics, one per smooth term.
+Array of test statistics, one per smooth term: *F* for Gaussian GAMs (the scale is estimated), the χ²
+statistic (mgcv's ``Chi.sq``) for the other families.
+
+.. attribute:: smooth_ref_df
+
+Array of the reference degrees of freedom of the tests (the summary's ``Ref.df``), one per smooth term.
+For a Gaussian GAM, ``smooth_F`` is the χ² statistic divided by this number. For a random-effect smooth or
+a random smooth it is the number of non-zero eigenvalues of the covariance of its coefficients (those
+above :math:`10^{-9}` of the largest): with an intercept in the model, the effects of 12 speakers count 11.
 
 .. attribute:: smooth_p
 
-Array of approximate *p*-values, one per smooth term.
+Array of approximate *p*-values, one per smooth term. Values below :math:`10^{-10}` are returned as 0:
+the routine that computes them is accurate to about :math:`10^{-11}` in absolute terms, so the digits of
+a smaller value would be noise (``mgcv`` returns 0 below about :math:`2 \times 10^{-5}`).
 
 .. attribute:: smooth_log_lambda
 
@@ -1135,6 +1156,31 @@ straight lines; see *Random smooths* in the chapter on statistical analysis). Th
 ``mgcv``'s scale (``log10(m$sp)``) for the response as given, the Student-*t* family included (its
 fit is made on a rescaled response and carried back, so that it is the same model in every unit:
 multiplying the response by *c* shifts these values by :math:`-2 \log_{10} c`).
+
+.. attribute:: smoothing_score
+
+The criterion of the smoothing parameters at the optimum (mgcv's ``gcv.ubre``): the REML score (the
+negative restricted log-likelihood, with the log-determinant of the AR(1) transform) or the GCV score. NaN
+for UBRE fits (Poisson and binomial GAMs fitted with ``fit_method = "GCV"``) and for models without smooth
+terms.
+
+.. attribute:: rho
+
+The AR(1) coefficient ρ of the residuals of a Gaussian GAM (given, or estimated with ``"rho": "auto"``); 0
+without AR(1).
+
+.. attribute:: ar_series
+
+The number of AR(1) series (0 without AR(1)). With a ``series`` column and no ``time`` column, a series
+starts wherever the value of the column changes, so a value whose rows are not contiguous starts several
+series: the fit then warns, and the summary gives the number of distinct values next to the number of
+series.
+
+.. attribute:: normalized_residuals
+
+The residuals of an AR(1) GAM passed through the AR(1) transform of the fit (mgcv's ``std.rsd``): the first
+residual of each series as it is, then :math:`(e_t - \rho e_{t-1})/\sqrt{1 - \rho^2}`. They should show no
+autocorrelation if ρ is right.
 
 
 .. _prior-specification:
