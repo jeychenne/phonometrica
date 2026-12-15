@@ -21,7 +21,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <phon/application/transcriber.hpp>
+#include <phon/application/speaker_embedder.hpp>
 
 #if PHON_WITH_WHISPER
 
@@ -87,6 +89,7 @@ struct ProgressState
 {
 	Transcriber::ProgressCallback *cb;
 	bool cancelled;
+	double scale = 1.0;   // whisper's share of the progress bar
 };
 
 static void on_new_segment(struct whisper_context *, struct whisper_state *,
@@ -101,7 +104,7 @@ static void on_progress(struct whisper_context *, struct whisper_state *,
 {
 	auto *state = static_cast<ProgressState *>(user_data);
 	if (!state || !state->cb) return;
-	if (!(*state->cb)(progress, "Transcribing..."))
+	if (!(*state->cb)(int(progress * state->scale), "Transcribing..."))
 		state->cancelled = true;
 }
 
@@ -165,15 +168,12 @@ static Layer layer_from_segments(whisper_context *ctx, double duration, const St
 	return layer;
 }
 
-// Text of each speech region: each word is placed in the region containing the midpoint of
-// its timestamps (or the nearest one), and a region's text is the words placed in it.
-// Whisper's word timestamps are rough (typically off by a few hundred ms), but pause
-// boundaries are precise, so snapping words to speech regions gives far better boundaries
-// than whisper's own segments, which often span many pauses. Regions in which no word lands
-// get an empty text. `regions` must be sorted and non-overlapping.
-static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vector<SpeechDetector::Region> &regions)
+// Words of the transcription, from whisper's tokens (times mapped back to the original timeline by whisper, in units
+// of 10 ms). Whisper's word timestamps are rough (typically off by a few hundred ms), but pause boundaries are precise,
+// so placing the words in speech regions (place_words) gives far better boundaries than whisper's own segments, which
+// often span many pauses.
+static Array<TranscriptWord> collect_words(whisper_context *ctx)
 {
-	// Token times are mapped back to the original timeline by whisper (10 ms units).
 	std::vector<TranscriptToken> tokens;
 	const whisper_token eot = whisper_token_eot(ctx);
 	const int n_seg = whisper_full_n_segments(ctx);
@@ -193,34 +193,7 @@ static Array<String> split_words_at_pauses(whisper_context *ctx, const std::vect
 			                                  whisper_full_get_token_t1(ctx, i, j) / 100.0 });
 		}
 	}
-	auto words = group_tokens_into_words(tokens);
-
-	Array<String> texts(intptr_t(regions.size()), String());
-	if (regions.empty())
-		return texts;
-
-	for (auto &w : words)
-	{
-		if (w.text.empty()) continue;
-
-		const double mid = (w.start + w.end) / 2;
-		size_t best = 0;
-		double best_dist = std::numeric_limits<double>::max();
-
-		for (size_t k = 0; k < regions.size(); k++)
-		{
-			const auto &r = regions[k];
-			double dist = (mid < r.start) ? r.start - mid : (mid > r.end ? mid - r.end : 0.0);
-			if (dist < best_dist) { best_dist = dist; best = k; }
-			if (dist == 0.0 || r.start > mid) break; // regions are sorted
-		}
-
-		auto &t = texts[intptr_t(best)];
-		if (!t.empty()) t.append(" ");
-		t.append(w.text);
-	}
-
-	return texts;
+	return group_tokens_into_words(tokens);
 }
 
 Transcriber::Transcriber() = default;
@@ -228,6 +201,11 @@ Transcriber::Transcriber() = default;
 Transcriber::~Transcriber()
 {
 	free_model();
+}
+
+static String speaker_model_error()
+{
+	return "Speaker separation needs a speaker model";
 }
 
 void Transcriber::free_model()
@@ -315,7 +293,19 @@ Array<float> Transcriber::prepare_samples(Sound &sound)
 
 Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallback progress)
 {
+	const bool speakers = opts.n_speakers > 1;
+	if (speakers && !opts.detect_pauses)
+		throw error("Speaker separation needs pause detection");
+	if (speakers && opts.speaker_model_path.empty())
+		throw error(speaker_model_error());
+
 	load_model(opts.model_path);
+	if (speakers && (!m_embedder || m_embedder_path != opts.speaker_model_path))
+	{
+		m_embedder.reset();
+		m_embedder = std::make_unique<SpeakerEmbedder>(std::string(opts.speaker_model_path.data()), opts.n_threads);
+		m_embedder_path = opts.speaker_model_path;
+	}
 
 	auto samples = prepare_samples(sound);
 
@@ -356,6 +346,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	m_stats = Stats();
 	m_pause_layer = Layer();
 	m_has_pause_layer = false;
+	m_speaker_layers.clear();
 
 	const auto &pauses = opts.pauses;
 	const bool use_silero = opts.detect_pauses && pauses.method == SpeechDetector::Method::Silero;
@@ -375,11 +366,12 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		wparams.vad_params.speech_pad_ms           = pauses.vad_padding_ms;
 	}
 
-	// Word times are needed to place each word in the speech region it was said in.
-	if (opts.detect_pauses && opts.split_at_pauses)
+	// Word times are needed to place each word in the speech region (or speaker turn) it was said in.
+	if (opts.detect_pauses && (opts.split_at_pauses || speakers))
 		wparams.token_timestamps = true;
 
-	ProgressState pstate{ progress ? &progress : nullptr, false };
+	// With speaker separation, whisper reports 0-90 % and the separation 90-100 %.
+	ProgressState pstate{ progress ? &progress : nullptr, false, speakers ? 0.9 : 1.0 };
 	wparams.progress_callback           = on_progress;
 	wparams.progress_callback_user_data = &pstate;
 	wparams.new_segment_callback        = on_new_segment;
@@ -422,17 +414,6 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	m_stats.speech_regions  = int(regions.size());
 	m_stats.speech_duration = SpeechDetector::total_duration(regions);
 
-	Layer layer;
-	if (opts.split_at_pauses)
-	{
-		auto texts = split_words_at_pauses(ctx, regions);
-		layer = SpeechDetector::make_layer(regions, duration, opts.layer_label, String(), pauses.silence_label, &texts);
-	}
-	else
-	{
-		layer = layer_from_segments(ctx, duration, opts.layer_label);
-	}
-
 	if (opts.pause_layer)
 	{
 		m_pause_layer = SpeechDetector::make_layer(regions, duration, opts.pause_layer_label,
@@ -440,7 +421,39 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		m_has_pause_layer = true;
 	}
 
-	return layer;
+	if (speakers)
+	{
+		auto report = [&](double fraction) {
+			return !progress || progress(90 + int(10 * fraction), "Separating speakers...");
+		};
+		std::vector<SpeakerTurn> turns;
+		try
+		{
+			turns = find_speaker_turns(*m_embedder, std::span<const float>(samples.data(), size_t(samples.size())),
+			                           regions, opts.n_speakers, 0.5, report);
+		}
+		catch (std::runtime_error &e)
+		{
+			if (std::string(e.what()) == "cancelled")
+				throw error("Transcription cancelled by user");
+			throw;
+		}
+		std::vector<SpeechDetector::Region> spans;
+		for (auto &t : turns)
+			spans.push_back({ t.start, t.end });
+		auto texts = place_words(collect_words(ctx), spans);
+		m_speaker_layers = make_speaker_layers(turns, opts.n_speakers, texts, duration, opts.layer_label,
+		                                       opts.speaker_prefix, pauses.silence_label, &m_stats.speaker_durations);
+		return m_speaker_layers.front();
+	}
+
+	if (opts.split_at_pauses)
+	{
+		auto texts = place_words(collect_words(ctx), regions);
+		return SpeechDetector::make_layer(regions, duration, opts.layer_label, String(), pauses.silence_label, &texts);
+	}
+
+	return layer_from_segments(ctx, duration, opts.layer_label);
 }
 
 } // namespace phonometrica
@@ -522,6 +535,77 @@ Array<TranscriptWord> group_tokens_into_words(const std::vector<TranscriptToken>
 	}
 
 	return words;
+}
+
+Array<String> place_words(const Array<TranscriptWord> &words, const std::vector<SpeechDetector::Region> &spans)
+{
+	Array<String> texts(intptr_t(spans.size()), String());
+	if (spans.empty())
+		return texts;
+
+	for (auto &w : words)
+	{
+		if (w.text.empty()) continue;
+
+		const double mid = (w.start + w.end) / 2;
+		// The span starting at or before the midpoint, then the nearer of it and the next one.
+		auto it = std::upper_bound(spans.begin(), spans.end(), mid,
+		                           [](double t, const SpeechDetector::Region &r) { return t < r.start; });
+		size_t best = 0;
+		double best_dist = std::numeric_limits<double>::max();
+		const size_t i = size_t(it - spans.begin());
+		for (size_t k : { i == 0 ? size_t(0) : i - 1, i })
+		{
+			if (k >= spans.size()) continue;
+			const auto &r = spans[k];
+			const bool last = (k + 1 == spans.size());
+			const bool inside = r.start <= mid && (mid < r.end || (last && mid <= r.end));
+			const double dist = inside ? 0.0 : std::min(std::abs(mid - r.start), std::abs(mid - r.end));
+			if (dist < best_dist) { best_dist = dist; best = k; }
+		}
+
+		auto &t = texts[intptr_t(best)];
+		if (!t.empty()) t.append(" ");
+		t.append(w.text);
+	}
+
+	return texts;
+}
+
+std::vector<Layer> make_speaker_layers(const std::vector<SpeakerTurn> &turns, int k, const Array<String> &texts,
+                                       double duration, const String &stem, const String &prefix,
+                                       const String &silence_label, std::vector<double> *speech)
+{
+	// Speech time of each speaker; the new order is by decreasing time, ties by first appearance (old number).
+	std::vector<double> time(size_t(std::max(k, 0)), 0.0);
+	for (auto &t : turns)
+		if (t.speaker >= 0 && t.speaker < k)
+			time[size_t(t.speaker)] += t.end - t.start;
+	std::vector<int> order(time.size());
+	for (size_t i = 0; i < order.size(); i++) order[i] = int(i);
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return time[size_t(a)] > time[size_t(b)]; });
+
+	std::vector<SpeechDetector::Region> spans;
+	for (auto &t : turns)
+		spans.push_back({ t.start, t.end });
+
+	std::vector<Layer> layers;
+	if (speech) speech->clear();
+	for (size_t rank = 0; rank < order.size(); rank++)
+	{
+		const int who = order[rank];
+		Array<String> own(intptr_t(turns.size()), String());
+		for (size_t j = 0; j < turns.size(); j++)
+			if (turns[j].speaker == who && intptr_t(j) < texts.size())
+				own[intptr_t(j)] = texts[intptr_t(j)];
+		String label = stem;
+		label.append(" - ");
+		label.append(prefix);
+		label.append(String::convert(intptr_t(rank + 1)));
+		layers.push_back(SpeechDetector::make_layer(spans, duration, label, String(), silence_label, &own));
+		if (speech) speech->push_back(time[size_t(who)]);
+	}
+	return layers;
 }
 
 } // namespace phonometrica

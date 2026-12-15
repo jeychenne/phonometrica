@@ -24,13 +24,17 @@
 #define PHONOMETRICA_TRANSCRIBER_HPP
 
 #include <functional>
+#include <memory>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/speech_detector.hpp>
+#include <phon/application/speaker_clustering.hpp>
 
 namespace phonometrica {
+
+class SpeakerEmbedder;
 
 // A text token of whisper's output (special tokens left out): the index of the whisper segment it belongs to, its text
 // (a leading space marks the start of a word) and its times in seconds.
@@ -50,6 +54,20 @@ struct TranscriptWord
 // Group whisper's tokens into words, in order. A token starts a new word if its text starts with a space or if it is
 // the first token of a segment; punctuation-only tokens are appended to the previous word. The words are trimmed.
 Array<TranscriptWord> group_tokens_into_words(const std::vector<TranscriptToken> &tokens);
+
+// Text of each span: each word goes to the span containing the midpoint of its timestamps (spans are [start, end), the
+// last one including its end), or to the nearest span; the words of a span are joined with spaces, and a span without
+// words gets an empty text. Spans must be sorted and must not overlap; they may touch (speaker turns).
+Array<String> place_words(const Array<TranscriptWord> &words, const std::vector<SpeechDetector::Region> &spans);
+
+// One transcription layer per speaker (PLAN-diarization.md, section 7). `turns` are the speaker turns (speakers 0..k-1,
+// numbered by first appearance), `texts` the text of each turn. Speakers are renumbered by decreasing speech time (ties
+// by first appearance); layer i is labelled "<stem> - <prefix><i + 1>" and tiles [0, duration]: one interval per turn
+// of speaker i with its text, an empty interval for each turn of another speaker, and `silence_label` between speech
+// regions. `speech`, if given, receives the speech time of each speaker in the new order.
+std::vector<Layer> make_speaker_layers(const std::vector<SpeakerTurn> &turns, int k, const Array<String> &texts,
+                                       double duration, const String &stem, const String &prefix,
+                                       const String &silence_label, std::vector<double> *speech = nullptr);
 
 class Transcriber final
 {
@@ -88,6 +106,17 @@ public:
 
 		// Label assigned to the speech/silence layer.
 		String pause_layer_label = "pauses";
+
+		// Number of speakers. With 2 or more, speech is attributed to that many speakers (see SpeakerEmbedder) and
+		// transcribe() returns one transcription layer per speaker (see speaker_layers()). Requires pause detection.
+		int n_speakers = 1;
+
+		// GGUF speaker embedding model, required when n_speakers > 1.
+		String speaker_model_path;
+
+		// Name of speaker i (from 1) in layer labels: "<layer_label> - <speaker_prefix><i>", e.g.
+		// "transcription - Speaker 1".
+		String speaker_prefix = "Speaker ";
 	};
 
 	// Information about the last call to transcribe().
@@ -98,6 +127,9 @@ public:
 
 		// Total duration of the speech regions, in seconds.
 		double speech_duration = 0.0;
+
+		// With several speakers: the speech time of each speaker, in seconds, speaker 1 first.
+		std::vector<double> speaker_durations;
 	};
 
 	// Progress feedback. Return false from the callback to request cancellation.
@@ -123,7 +155,8 @@ public:
 	Transcriber &operator=(const Transcriber &) = delete;
 
 	// Transcribe `sound` and return a single interval Layer: one event per whisper segment, or
-	// one per speech region with Options::split_at_pauses. Stretches of the sound not covered
+	// one per speech region with Options::split_at_pauses. With Options::n_speakers > 1, the
+	// layer of speaker 1 (see speaker_layers() for all of them). Stretches of the sound not covered
 	// by any segment (leading/trailing audio, pauses) are filled with empty intervals (or
 	// silence-labelled ones when splitting at pauses) so the layer spans the whole sound.
 	// Throws on model load failure or inference failure. The sound is loaded (via open())
@@ -139,6 +172,11 @@ public:
 	bool has_pause_layer() const { return m_has_pause_layer; }
 	const Layer &pause_layer() const { return m_pause_layer; }
 
+	// Transcription layers of the speakers from the last transcribe() call, speaker 1 (the one who speaks most) first.
+	// Only filled when Options::n_speakers > 1; check has_speaker_layers() first.
+	bool has_speaker_layers() const { return !m_speaker_layers.empty(); }
+	const std::vector<Layer> &speaker_layers() const { return m_speaker_layers; }
+
 	// Produce a 16 kHz mono float buffer from an arbitrary Sound (downmix + resample), as
 	// whisper and the Silero speech detector expect. The sound is loaded if needed.
 	static Array<float> prepare_samples(Sound &sound);
@@ -148,6 +186,11 @@ private:
 	Stats m_stats;
 	Layer m_pause_layer;
 	bool m_has_pause_layer = false;
+	std::vector<Layer> m_speaker_layers;
+
+	// Speaker embedding model, kept between calls.
+	std::unique_ptr<SpeakerEmbedder> m_embedder;
+	String m_embedder_path;
 
 	// Opaque pointer to the whisper context; void* to keep whisper.h out of our header.
 	void *m_ctx = nullptr;

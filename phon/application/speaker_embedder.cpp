@@ -468,4 +468,59 @@ std::vector<float> SpeakerEmbedder::embed(std::span<const float>, std::span<cons
 
 #endif // PHON_WITH_WHISPER
 
+
+// Model-independent part of the speaker separation; the embeddings come from the model when it is available.
+std::vector<SpeakerTurn> find_speaker_turns(SpeakerEmbedder &embedder, std::span<const float> samples,
+                                            const std::vector<SpeechDetector::Region> &regions, int k,
+                                            double min_turn, const std::function<bool(double)> &progress)
+{
+	const double rate = embedder.sample_rate();
+	auto all = make_speaker_windows(regions, embedder.window(), embedder.step());
+
+	// Windows in samples; a window cut short by the end of the samples is dropped if it gets too short.
+	std::vector<std::pair<double, double>> windows;
+	std::vector<std::pair<size_t, size_t>> spans;
+	for (auto &w : all)
+	{
+		auto start = size_t(std::max(0.0, std::round(w.first * rate)));
+		auto end = std::min(samples.size(), size_t(std::max(0.0, std::round(w.second * rate))));
+		if (end > start && end - start >= embedder.min_window())
+		{
+			windows.push_back(w);
+			spans.emplace_back(start, end);
+		}
+	}
+
+	std::vector<SpeakerTurn> turns;
+	if (spans.empty())
+	{
+		for (auto &r : regions)
+			turns.push_back({ r.start, r.end, 0 });
+		return turns;
+	}
+
+	// Embeddings by blocks, to report progress; the last 5 % are for the clustering.
+	const size_t D = size_t(embedder.dimension()), block = 64;
+	std::vector<float> emb;
+	emb.reserve(spans.size() * D);
+	// Reports the fraction done; true if the caller asks to cancel.
+	auto cancelled = [&]() { return progress && !progress(0.95 * double(emb.size() / D) / double(spans.size())); };
+	for (size_t first = 0; first < spans.size(); first += block)
+	{
+		if (cancelled())
+			throw std::runtime_error("cancelled");
+		const size_t n = std::min(block, spans.size() - first);
+		auto part = embedder.embed(samples, std::span(spans.data() + first, n));
+		emb.insert(emb.end(), part.begin(), part.end());
+	}
+	if (cancelled())
+		throw std::runtime_error("cancelled");
+
+	auto labels = cluster_speakers(emb, int(D), k);
+	turns = make_turns(regions, windows, labels, min_turn);
+	if (progress && !progress(1.0))
+		throw std::runtime_error("cancelled");
+	return turns;
+}
+
 } // namespace phonometrica

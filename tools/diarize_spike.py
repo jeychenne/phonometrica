@@ -465,7 +465,36 @@ def word_scores(ref, words, turns, mapping):
 # ---------------------------------------------------------------------------------------------------------------------
 # Evaluation
 
-def evaluate(refs, lenient_refs, cache, models, clusterings, min_turns, win, step, per_region, by_k):
+def dump(refs, cache, model, win, step, out):
+    """Write the inputs of tools/diarize_turns.cpp: for each recording, NAME.emb (float32 windows x dim), NAME.win and
+    NAME.regions (float64 pairs, seconds relative to the cropped audio), and the reference labels of the spike's
+    clustering (NAME.pylabels, int32); index.txt has one line per recording: NAME k windows dim start end audio (the
+    crop of the recording in the audio file, in seconds, and the path of the file, which may contain spaces)."""
+    os.makedirs(out, exist_ok=True)
+    lines = []
+    for r in refs:
+        d = np.load(emb_path(cache, r.name, model, win, step))
+        windows, e = d['windows'], d['emb']
+        regions = json.load(open(os.path.join(cache, r.name + '.vad.json')))
+        labels = first_appearance(CLUSTERINGS['sc-cap1000'](e, r.k)) if len(e) else np.zeros(0, int)
+        e.astype(np.float32).tofile(os.path.join(out, r.name + '.emb'))
+        np.asarray(windows, dtype=np.float64).tofile(os.path.join(out, r.name + '.win'))
+        np.asarray(regions, dtype=np.float64).reshape(-1, 2).tofile(os.path.join(out, r.name + '.regions'))
+        np.asarray(labels, dtype=np.int32).tofile(os.path.join(out, r.name + '.pylabels'))
+        lines.append(f'{r.name} {r.k} {len(e)} {e.shape[1] if len(e) else 0} {r.start!r} {r.end!r} {r.audio}')
+    open(os.path.join(out, 'index.txt'), 'w').write('\n'.join(lines) + '\n')
+
+
+def load_cpp_turns(directory, name):
+    """Turns written by tools/diarize_turns.cpp: start, end (seconds relative to the cropped audio), speaker."""
+    turns = []
+    for line in open(os.path.join(directory, name + '.turns.tsv')):
+        a, b, l = line.split()
+        turns.append((float(a), float(b), int(l)))
+    return turns
+
+
+def evaluate(refs, lenient_refs, cache, models, clusterings, min_turns, win, step, per_region, by_k, cpp_turns=None):
     rows = []
     for m in models:
         for c in clusterings:
@@ -476,8 +505,11 @@ def evaluate(refs, lenient_refs, cache, models, clusterings, min_turns, win, ste
                         d = np.load(emb_path(cache, r.name, m, win, step))
                         windows, e = d['windows'], d['emb']
                         regions = json.load(open(os.path.join(cache, r.name + '.vad.json')))
-                        labels = first_appearance(CLUSTERINGS[c](e, r.k)) if len(e) else np.zeros(0, int)
-                        turns = make_turns(regions, windows, labels, r.k, mt, pr)
+                        if cpp_turns:
+                            turns = load_cpp_turns(cpp_turns, r.name)
+                        else:
+                            labels = first_appearance(CLUSTERINGS[c](e, r.k)) if len(e) else np.zeros(0, int)
+                            turns = make_turns(regions, windows, labels, r.k, mt, pr)
                         turns = [(r.start + a, r.start + b, l) for a, b, l in turns]
                         st = ev.score(r, turns)
                         words = load_words(cache, r.name)
@@ -501,7 +533,7 @@ def evaluate(refs, lenient_refs, cache, models, clusterings, min_turns, win, ste
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('stage', choices=['prep', 'embed', 'tokens', 'eval'])
+    ap.add_argument('stage', choices=['prep', 'embed', 'tokens', 'eval', 'dump'])
     ap.add_argument('--pfc', default=os.path.expanduser('~/Data/Enquêtes PFC'))
     ap.add_argument('--cache', default=os.path.join(SPIKE, 'cache'))
     ap.add_argument('--model', action='append', choices=list(MODELS))
@@ -514,6 +546,8 @@ def main():
     ap.add_argument('--per-region', action='store_true', help='also score one speaker per speech region')
     ap.add_argument('--by-k', action='store_true', help='also report by number of speakers')
     ap.add_argument('--only', help='comma-separated recording names')
+    ap.add_argument('--out', help='dump: output folder')
+    ap.add_argument('--cpp-turns', help='eval: score the turns written by tools/diarize_turns.cpp in this folder')
     a = ap.parse_args()
 
     os.makedirs(a.cache, exist_ok=True)
@@ -527,12 +561,14 @@ def main():
     elif a.stage == 'tokens':
         keep = set(a.only.split(',')) if a.only else set(WORD_SUBSET)
         tokens([r for r in refs if r.name in keep], a.cache, a.threads)
+    elif a.stage == 'dump':
+        dump(refs, a.cache, (a.model or ['resnet34'])[0], a.win, a.step, a.out)
     elif a.stage == 'embed':
         embed(refs, a.cache, models, a.win, a.step, a.min_region, a.threads)
     else:
         lenient = {r.name: r for r in ev.load_references(a.pfc, lenient=True)}
         evaluate(refs, [lenient[r.name] for r in refs], a.cache, models, a.clustering or ['ahc', 'sc'],
-                 a.min_turn or [0.5], a.win, a.step, a.per_region, a.by_k)
+                 a.min_turn or [0.5], a.win, a.step, a.per_region, a.by_k, a.cpp_turns)
 
 
 if __name__ == '__main__':

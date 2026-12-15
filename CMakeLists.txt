@@ -887,6 +887,16 @@ if(WITH_APPLICATION)
     target_link_libraries(test_fbank PRIVATE phon-app phon_engine)
     add_test(NAME fbank COMMAND test_fbank ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
 
+    # Speaker separation without a model: windows, clustering of synthetic embeddings, speaker turns (see
+    # tools/test_speaker_clustering.cpp).
+    add_executable(test_speaker_clustering tools/test_speaker_clustering.cpp)
+    target_link_libraries(test_speaker_clustering PRIVATE phon-app phon_engine)
+    add_test(NAME speaker_clustering COMMAND test_speaker_clustering)
+    # Speaker turns from the embeddings of tools/diarize_spike.py, to compare with the Python reference (see
+    # tools/diarize_turns.cpp).
+    add_executable(diarize_turns EXCLUDE_FROM_ALL tools/diarize_turns.cpp)
+    target_link_libraries(diarize_turns PRIVATE phon-app phon_engine)
+
     # Headless test of the grouping of whisper's tokens into words (see tools/test_transcriber_words.cpp).
     add_executable(test_transcriber_words tools/test_transcriber_words.cpp)
     target_link_libraries(test_transcriber_words PRIVATE phon-app phon_engine)
@@ -1099,6 +1109,11 @@ if(WITH_APPLICATION)
         # It needs a model and the reference files of tools/speaker_reference.py, so it is built on demand.
         add_executable(test_speaker_embedder EXCLUDE_FROM_ALL tools/test_speaker_embedder.cpp)
         target_link_libraries(test_speaker_embedder PRIVATE phon-app phon_engine)
+
+        # Headless speaker separation of one sound file, from given speech regions or through Transcriber (see
+        # tools/diarize_file.cpp).
+        add_executable(diarize_file EXCLUDE_FROM_ALL tools/diarize_file.cpp)
+        target_link_libraries(diarize_file PRIVATE phon-app phon_engine)
 
         # Headless alignment of one annotation through ForcedAligner (see tools/align_file.cpp).
         add_executable(align_file EXCLUDE_FROM_ALL tools/align_file.cpp)

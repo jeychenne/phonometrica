@@ -33,6 +33,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <phon/application/speaker_clustering.hpp>
 
 namespace phonometrica {
 
@@ -79,6 +80,16 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> m;
 };
+
+// Speaker turns of `k` speakers in the speech regions of 16 kHz mono samples: windows (make_speaker_windows, with the
+// window and step of the model), embeddings, clustering and turns (speaker_clustering.hpp), speakers numbered by first
+// appearance. Regions too short for a window take the speaker of the nearest window; if no region is long enough, all
+// speech goes to speaker 0. `progress`, if given, receives the fraction done and returns false to cancel, in which case
+// the function throws std::runtime_error.
+std::vector<SpeakerTurn> find_speaker_turns(SpeakerEmbedder &embedder, std::span<const float> samples,
+                                            const std::vector<SpeechDetector::Region> &regions, int k,
+                                            double min_turn = 0.5,
+                                            const std::function<bool(double)> &progress = {});
 
 } // namespace phonometrica
 
