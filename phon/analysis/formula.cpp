@@ -31,6 +31,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <algorithm>
@@ -392,7 +393,7 @@ String SmoothTerm::to_string() const
 		result.append(", bs=");
 		result.append(basis);
 	}
-	if (k != 10)
+	if (k != default_k())
 	{
 		result.append(", k=");
 		result.append(std::to_string(k));
@@ -402,8 +403,25 @@ String SmoothTerm::to_string() const
 		result.append(", m=");
 		result.append(std::to_string(m));
 	}
+	if (is_factor_smooth() && !xt.empty())
+	{
+		result.append(", xt=");
+		result.append(xt);
+	}
 	result.append(")");
 	return result;
+}
+
+String SmoothTerm::fs_version() const
+{
+	if (xt == "cr") return "cr";
+	if (xt == "tp" || m == 1) return "tp1";
+	return default_random_smooth_version();
+}
+
+intptr_t SmoothTerm::default_k() const
+{
+	return (is_factor_smooth() && fs_version() == "tp1") ? 9 : 10;
 }
 
 String SmoothTerm::to_r_string() const
@@ -446,10 +464,16 @@ String SmoothTerm::to_r_string() const
 	result.append(", bs = \"");
 	result.append(basis);
 	result.append("\"");
-	// The curves of a random smooth on the cubic regression spline basis
-	// (mgcv's default for "fs" is "tp"). m is left out: it has no effect
-	// with xt = "cr".
-	if (is_factor_smooth()) result.append(", xt = \"cr\"");
+	// The curves of a random smooth, always spelled out: on the cubic
+	// regression spline basis, xt = "cr" (mgcv's default for "fs" is "tp"; m is
+	// left out: it has no effect with xt = "cr"); on the thin plate basis,
+	// m = 1 (mgcv's default is m = 2; the knots, when there are more than 2,000
+	// distinct values, are passed by Export to R in the knots argument).
+	if (is_factor_smooth())
+	{
+		auto v = fs_version();
+		result.append(v == "tp1" ? ", m = 1" : ", xt = \"cr\"");
+	}
 	// mgcv ignores k for "re" (the dimension is the number of levels).
 	if (basis != "re")
 	{
@@ -1204,8 +1228,10 @@ private:
 	//   s(duration, by=speaker)    → SmoothTerm{"duration", "speaker", "cr", 10}
 	//   s(speaker, bs=re)          → SmoothTerm{"speaker", "", "re", 10}
 	//   s(duration, by=speaker, k=15)
-	//   s(time, speaker, bs=fs, k=5, m=1, xt=cr)
+	//   s(time, speaker, bs=fs, k=5, xt=cr)
 	//                              → random smooth, variable "time", factor "speaker"
+	//   s(time, speaker, bs=fs, k=5, m=1)
+	//                              → the same on the thin plate basis (m = 1)
 	//   te(duration, age)          → margins {duration, age}, k = 5 each
 	//   te(duration, age, k=c(5, 8), by=vowel)
 	//
@@ -1342,18 +1368,22 @@ private:
 			}
 			else if (option == "m" && !tensor)
 			{
-				// mgcv's penalty order. Accepted for random smooths only, where it
-				// has no effect on the cubic basis (checked below).
+				// mgcv's penalty order. Accepted for random smooths only: m=1 selects
+				// the thin plate version; with xt=cr it has no effect (checked below).
 				expect(TokenType::Number, "Expected an integer value for m= inside s()");
-				st.m = std::max<intptr_t>(1, (intptr_t) m_current.value);
+				double mv = m_current.value;
+				if (!(mv >= 1) || mv != std::floor(mv) || mv > 100) {
+					throw error("Expected a positive integer for m= inside s() (got %)", m_current.text);
+				}
+				st.m = (intptr_t) mv;
 				m_given = true;
 				advance();
 			}
 			else if (option == "xt" && !tensor)
 			{
-				// The basis of the curves of a random smooth: mgcv's xt = "cr".
-				// Only the cubic regression spline is available.
-				expect(TokenType::Name, "Expected a basis name for xt= inside s() (xt=cr)");
+				// The basis of the curves of a random smooth: mgcv's xt = "cr" or
+				// xt = "tp" (the thin plate version, with m=1 only).
+				expect(TokenType::Name, "Expected a basis name for xt= inside s() (xt=cr or xt=tp)");
 				xt = m_current.text;
 				advance();
 			}
@@ -1402,7 +1432,6 @@ private:
 		else
 		{
 			st.variable = vars[0];
-			if (!ks.empty()) st.k = ks[0];
 			if (st.is_factor_smooth())
 			{
 				// mgcv's s(x, g, bs = "fs"): a numeric variable and a factor, in
@@ -1415,10 +1444,26 @@ private:
 					throw error("Variable '%' appears twice in s()", vars[0]);
 				}
 				st.factor = vars[1];
-				if (!xt.empty() && xt != "cr") {
-					throw error("Unknown basis '%' for the curves of the random smooth s(%, %, bs=fs): only the cubic "
-					            "regression spline is available (xt=cr). mgcv's default for bs=\"fs\" is the thin plate "
-					            "spline (xt=\"tp\"), which Phonometrica does not have", xt, vars[0], vars[1]);
+				if (!xt.empty() && xt != "cr" && xt != "tp") {
+					throw error("Unknown basis '%' for the curves of the random smooth s(%, %, bs=fs): use xt=cr "
+					            "(cubic regression spline) or xt=tp (thin plate regression spline, the default, with m=1)", xt, vars[0],
+					            vars[1]);
+				}
+				st.xt = xt;
+				st.m = m_given ? st.m : 0;
+				if (st.xt != "cr" && st.m == 2) {
+					throw error("The random smooth s(%, %, bs=fs, m=2) is not available: on the thin plate basis with "
+					            "m=2, mgcv chooses the orientation of the two ridges of the straight lines by rounding, "
+					            "so that its fit changes with the order of the rows. Use m=1 (or no m, the thin plate "
+					            "version with a random intercept: s(%, %, bs=fs)) or xt=cr (the cubic version: s(%, %, "
+					            "bs=fs, xt=cr))", vars[0], vars[1], vars[0], vars[1], vars[0], vars[1]);
+				}
+				if (st.xt != "cr" && st.m > 2) {
+					throw error("The random smooth s(%, %, bs=fs, m=%) is not available: only m=1 is available on the "
+					            "thin plate basis (with a higher m, mgcv chooses the directions of the ridges of the "
+					            "unpenalized polynomials by rounding, as with m=2). Use m=1 (or no m: s(%, %, bs=fs)) or "
+					            "xt=cr (the cubic version: s(%, %, bs=fs, xt=cr))", vars[0], vars[1], st.m, vars[0],
+					            vars[1], vars[0], vars[1]);
 				}
 			}
 			else
@@ -1429,13 +1474,16 @@ private:
 					            "factor)", vars[1], vars[0], vars[0], vars[1], vars[0], vars[1]);
 				}
 				if (m_given) {
-					throw error("The option m= is accepted only for a random smooth s(x, g, bs=fs) (where it has no "
-					            "effect: the cubic regression spline has a fixed penalty order)");
+					throw error("The option m= is accepted only for a random smooth s(x, g, bs=fs), where m=1 selects "
+					            "the thin plate version (the cubic regression spline of s(x) has a fixed penalty order)");
 				}
 				if (!xt.empty()) {
-					throw error("The option xt= is accepted only for a random smooth s(x, g, bs=fs), as xt=cr");
+					throw error("The option xt= is accepted only for a random smooth s(x, g, bs=fs), as xt=cr or "
+					            "xt=tp");
 				}
 			}
+			if (!ks.empty()) st.k = ks[0];
+			else st.k = st.default_k();
 		}
 
 		// Check for duplicate smooth on the same variable+by+basis combination.

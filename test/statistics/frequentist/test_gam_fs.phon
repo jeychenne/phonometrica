@@ -1,7 +1,9 @@
 # =====================================================================
 # test_gam_fs.phon — random smooths s(x, g, bs=fs) (fix batch 13b):
 # mgcv's factor-smooth interaction on the cubic regression spline basis,
-# s(x, g, bs = "fs", xt = "cr"), against mgcv 1.9-3 through
+# s(x, g, bs = "fs", xt = "cr"), written s(x, g, bs=fs, xt=cr) since fix
+# batch 13d (a bare s(x, g, bs=fs) is the thin plate version with m = 1,
+# test_gam_fs_tp.phon), against mgcv 1.9-3 through
 # reference_gam_fs.json (gen_reference_gam_fs.R) and against the engine's
 # own fits. Data: test/data/gam_fs/ (simulated).
 #
@@ -20,12 +22,12 @@
 #      words; AR(1) residuals; Poisson (REML, UBRE), binomial and
 #      Student-t families (two units of the response).
 #   2. Spelling: the variables in either order, bs="fs", xt=cr, xt="cr",
-#      m= (a note), the refusals (xt=tp, a numeric by-variable, two
+#      m= with xt=cr (a note), the refusals (m=2 on the thin plate basis, a numeric by-variable, two
 #      numeric or two categorical variables, one variable, m= or xt= on
 #      another term); labels: smooth_names, coefficient names.
 #   3. Designs that the rank test must accept: x + s(x, g, bs=fs),
 #      g + s(x, g, bs=fs), te(x, z) + s(x, g, bs=fs); s(g, bs=re) next to
-#      s(x, g, bs=fs): fitted, with a note.
+#      s(x, g, bs=fs): fitted, with a note (not a duplicate on this basis).
 #   4. Consumers: marginal means, contrasts and trends leave the random
 #      smooths out (equal to predict() with re_smooths = "none" on the
 #      reference grid); scaled residuals redraw them; a random smooth with
@@ -157,33 +159,34 @@ end_section()
 
 start_section("Random smooths: spelling, labels, refusals")
 var m1 = fs_fit["F1"]
-fs_true("smooth_names: s(t, spk, bs=fs) (got " & m1.smooth_names[2] & ")", m1.smooth_names[2] == "s(t, spk, bs=fs)")
+fs_true("smooth_names: s(t, spk, bs=fs, xt=cr) (got " & m1.smooth_names[2] & ")", m1.smooth_names[2] == "s(t, spk, bs=fs, xt=cr)")
 fs_true("three smoothing parameters for the random smooth", len(m1.smooth_log_lambda) == 4)
 fs_true("110 coefficients (5 per speaker)", len(m1.coef_names) == 1 + 9 + 100)
 fs_true("coefficient names s(t,spk).1 (got " & m1.coef_names[11] & ")", m1.coef_names[11] == "s(t,spk).1")
 fs_true("no warning [" & m1.warning & "]", m1.warning == "")
 # Either order, bs="fs", xt=cr and xt="cr": the same fit.
-var spellings = ["y ~ s(t) + s(spk, t, bs=fs, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", k=5)", "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", xt=\"cr\", k=5)"]
+var spellings = ["y ~ s(t) + s(spk, t, bs=fs, xt=cr, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", xt=cr, k=5)", "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", xt=\"cr\", k=5)"]
 for i = 1 to len(spellings) do
     var ms = fit(spellings[i], fs_d, "gaussian", {"fit_method": "REML"})
     check("spelling " & spellings[i] & ": the same log-likelihood", ms.loglik, m1.loglik, 0.0, 0.000001)
-    fs_true("spelling " & spellings[i] & ": the same label", ms.smooth_names[2] == "s(t, spk, bs=fs)")
+    fs_true("spelling " & spellings[i] & ": the same label", ms.smooth_names[2] == "s(t, spk, bs=fs, xt=cr)")
 end
-# m= is accepted, with a note; the fit is the same.
-var mm = fit("y ~ s(t) + s(t, spk, bs=fs, k=5, m=1)", fs_d, "gaussian", {"fit_method": "REML"})
-check("m=1: the same log-likelihood", mm.loglik, m1.loglik, 0.0, 0.000001)
-fs_true("m=1: a note that it has no effect", contains(mm.warning, "has no effect"))
-fs_true("m=1: well identified", mm.well_identified)
-fs_refused("xt=tp", "y ~ s(t) + s(t, spk, bs=fs, xt=tp)", fs_d, "only the cubic regression spline is available")
-fs_refused("numeric by", "y ~ s(t) + s(t, spk, by=hz, bs=fs)", fs_d, "A numeric by-variable is not available for random smooths")
-fs_refused("two numeric variables", "y ~ s(t, hz, bs=fs)", fs_d, "are both numeric")
-fs_refused("two categorical variables", "y ~ s(spk, w, bs=fs)", fs_d, "are both categorical")
-fs_refused("one variable", "y ~ s(t, bs=fs)", fs_d, "needs a numeric variable and a factor")
+# m= with xt=cr is accepted, with a note; the fit is the same (m=1 without xt=cr selects the thin plate version:
+# test_gam_fs_tp.phon).
+var mm = fit("y ~ s(t) + s(t, spk, bs=fs, k=5, m=1, xt=cr)", fs_d, "gaussian", {"fit_method": "REML"})
+check("m=1, xt=cr: the same log-likelihood", mm.loglik, m1.loglik, 0.0, 0.000001)
+fs_true("m=1, xt=cr: a note that it has no effect", contains(mm.warning, "has no effect"))
+fs_true("m=1, xt=cr: well identified", mm.well_identified)
+fs_refused("m=2 on the thin plate basis", "y ~ s(t) + s(t, spk, bs=fs, m=2)", fs_d, "is not available")
+fs_refused("numeric by", "y ~ s(t) + s(t, spk, by=hz, bs=fs, xt=cr)", fs_d, "A numeric by-variable is not available for random smooths")
+fs_refused("two numeric variables", "y ~ s(t, hz, bs=fs, xt=cr)", fs_d, "are both numeric")
+fs_refused("two categorical variables", "y ~ s(spk, w, bs=fs, xt=cr)", fs_d, "are both categorical")
+fs_refused("one variable", "y ~ s(t, bs=fs, xt=cr)", fs_d, "needs a numeric variable and a factor")
 fs_refused("m= on a spline", "y ~ s(t, m=1)", fs_d, "accepted only for a random smooth")
 fs_refused("two variables without bs=fs", "y ~ s(t, spk)", fs_d, "s() takes a single variable")
 # Difference pair: labels of the random difference smooths.
 var m4 = fs_fit["F4"]
-fs_true("random difference smooth label (got " & m4.smooth_names[4] & ")", m4.smooth_names[4] == "s(t, spk, bs=fs):c[B-A]")
+fs_true("random difference smooth label (got " & m4.smooth_names[4] & ")", m4.smooth_names[4] == "s(t, spk, bs=fs, xt=cr):c[B-A]")
 var found = false
 for i = 1 to len(m4.coef_names) do
     if m4.coef_names[i] == "s(t,spk):c[B-A].1" then
@@ -192,13 +195,13 @@ for i = 1 to len(m4.coef_names) do
 end
 fs_true("random difference smooth: coefficient names s(t,spk):c[B-A].1", found)
 var m3 = fs_fit["F3"]
-fs_true("random smooth per level: label s(t, spk, bs=fs):c[A] (got " & m3.smooth_names[3] & ")", m3.smooth_names[3] == "s(t, spk, bs=fs):c[A]")
+fs_true("random smooth per level: label s(t, spk, bs=fs, xt=cr):c[A] (got " & m3.smooth_names[3] & ")", m3.smooth_names[3] == "s(t, spk, bs=fs, xt=cr):c[A]")
 fs_true("random smooth per level: three smoothing parameters each", len(m3.smooth_log_lambda) == 8)
 end_section()
 
 start_section("Random smooths: designs and notes")
 # The term has no unpenalized part: the rank test accepts these.
-var accepted = ["y ~ t + s(t, spk, bs=fs, k=5)", "y ~ spk + s(t) + s(t, spk, bs=fs, k=5)", "y ~ te(t, hz) + s(t, spk, bs=fs, k=5)"]
+var accepted = ["y ~ t + s(t, spk, bs=fs, xt=cr, k=5)", "y ~ spk + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "y ~ te(t, hz) + s(t, spk, bs=fs, xt=cr, k=5)"]
 for i = 1 to len(accepted) do
     try
         var ma = fit(accepted[i], fs_d, "gaussian", {"fit_method": "REML"})
@@ -207,12 +210,13 @@ for i = 1 to len(accepted) do
         record_fail(accepted[i] & " was refused: " & err.message)
     end
 end
-# s(g, bs=re) next to s(x, g, bs=fs): fitted, with a note.
-var mre = fit("y ~ s(t) + s(spk, bs=re) + s(t, spk, bs=fs, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
-fs_true("s(spk, bs=re) with s(t, spk, bs=fs): a note on the duplicated random intercept", contains(mre.warning, "duplicates the random intercept"))
+# s(g, bs=re) next to s(x, g, bs=fs): fitted, with a note that it is not a duplicate on the cubic basis (fix batch
+# 13d: the cubic curves have no random intercept of their own).
+var mre = fit("y ~ s(t) + s(spk, bs=re) + s(t, spk, bs=fs, xt=cr, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
+fs_true("s(spk, bs=re) with s(t, spk, bs=fs): a note that it is not a duplicate", contains(mre.warning, "is not a duplicate"))
 fs_true("s(spk, bs=re) with s(t, spk, bs=fs): well identified", mre.well_identified)
 # A grouping factor without effect: the three variances on the upper bound, the zero-variance note.
-var mz = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, spk, by=c, bs=fs, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
+var mz = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, spk, by=c, bs=fs, xt=cr, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
 var nz = 0
 var ll = mz.smooth_log_lambda
 for i = 6 to 8 do
@@ -247,14 +251,14 @@ var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7})
 fs_true("scaled residuals: the random smooth redrawn", sr["random_effects_redrawn"])
 fs_true("scaled residuals: uniformity not rejected at 0.001 (p = " & sr["ks_p"] & ")", sr["ks_p"] > 0.001)
 # A Bayesian GAM with a random smooth: three standard deviations, predictions close to the REML fit.
-var mb = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", fs_d, "gaussian", Prior())
+var mb = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", fs_d, "gaussian", Prior())
 var hn = mb.hyper_names
 var hs = ""
 for i = 1 to len(hn) do
     hs = hs & hn[i] & " "
 end
 fs_true("Bayesian: sd(s(t|spk))[1], [2], [3] (got " & hs & ")", contains(hs, "sd(s(t|spk))[1]") and contains(hs, "sd(s(t|spk))[3]"))
-var mr = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
+var mr = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", fs_d, "gaussian", {"fit_method": "REML"})
 var bp = get_column(predict(mb, fs_nd, {"bare": true}), "Fit")
 var rp = get_column(predict(mr, fs_nd, {"bare": true}), "Fit")
 for i = 1 to len(bp) do

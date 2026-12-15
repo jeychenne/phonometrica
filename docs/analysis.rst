@@ -441,14 +441,60 @@ factor a curve of its own, shrunk towards zero as a random effect is:
 
    F2 ~ vowel + s(time) + s(time, by=vowel) + s(time, speaker, bs=fs)
 
-``s(time, speaker, bs=fs)`` is ``mgcv``'s *factor-smooth interaction* (Wood 2017; Wieling 2018;
-Sóskuthy 2021): one curve of *time* per speaker, each with *k* coefficients and no centring
-constraint, and three variance components shared by the speakers, each with its own smoothing
-parameter:
+A random smooth is ``mgcv``'s *factor-smooth interaction* (Wood 2017; Wieling 2018; Sóskuthy 2021): one
+curve of *time* per speaker, each with *k* coefficients and no centring constraint, and variance
+components shared by the speakers, each with its own smoothing parameter. Phonometrica has two versions
+of it, which differ in what the variance components describe:
 
-- the wiggliness of the curves (the penalty of ``s(time)``, on the second derivative);
-- a ridge on each of the two directions of the straight lines, which the wiggliness penalty leaves
-  free: in effect a random intercept and a random slope for each speaker, each with its own variance.
+- ``s(time, speaker, bs=fs)`` (or ``m=1``), the random smooth of the GAM tutorials (Wieling 2018;
+  Sóskuthy 2021), ``mgcv``'s ``s(time, speaker, bs = "fs", m = 1)``: the curves are thin plate regression
+  splines (Wood 2003) whose penalty is on the first derivative. It has two variance components: the
+  wiggliness of the curves, which includes their slopes, and a **random intercept**, the constant that
+  the penalty leaves free.
+- ``s(time, speaker, bs=fs, xt=cr)``, the cubic version, ``mgcv``'s ``s(time, speaker, bs = "fs", xt = "cr")``:
+  the curves are cubic regression splines (the basis of ``s(time)``) whose penalty is on the second
+  derivative. It has three variance components: the wiggliness, and a ridge on each of two straight
+  lines, which the penalty leaves free. These two lines are fixed by the basis, and neither of them is
+  a constant (see *Labels and smoothing parameters* below; with a time from 0 to 1, about
+  :math:`-1.9 + 2.6\,t` and :math:`0.05 - 1.8\,t`): each speaker's straight line is a combination of the
+  two, with independent variances.
+
+**A bare** ``bs=fs`` **is not mgcv's default.** In ``mgcv``, a bare ``s(time, speaker, bs = "fs")`` is the
+thin plate version with a penalty on the second derivative (``m = 2``), with two ridges on straight lines
+like the cubic version. The orientation of these two ridges is not determined by the data: ``mgcv`` takes
+it from an eigen-decomposition with a double zero eigenvalue, whose eigenvectors are decided by rounding
+errors. The fit then changes with the order of the rows: in one simulated data set (16 speakers, 1,056
+observations), ``y ~ grp + s(t) + s(t, speaker, bs="fs", k=5)`` had a REML criterion between 940.28 and
+945.43 over twelve orders of the same rows, a standard error of ``grp`` between 0.43 and 0.62 and a
+*p*-value between 0.38 and 0.57; changing the values of *t* in their last bit (0.3 read from a file against
+0.30000000000000004 from ``seq()``) also changed it, while ``m = 1`` and ``xt = "cr"`` gave the same fit
+in every case. Phonometrica does not offer that term: its bare ``s(time, speaker, bs=fs)`` is the
+tutorials' ``m=1`` version. This differs from ordinary smooths, where a bare ``s(x)`` is a cubic
+regression spline in Phonometrica and a thin plate spline in ``mgcv`` (see `Comparison with mgcv`_):
+**Export to R…** spells out the basis in both cases.
+
+**Which one to use.** When the model has a term that varies *between* speakers (a group of speakers, a
+dialect, a condition whose speakers are not the same), use the thin plate version, the default. Such a term is estimated from the
+speakers' mean levels, and its standard error depends on how the model describes the variance of these
+means: the thin plate version has a random intercept for it, the cubic version has not, and assumes
+instead that each speaker's straight line has two independent components along the two fixed lines,
+which real speakers have no reason to follow. In simulations with no effect of the group (half of the
+speakers in each group, three trajectories of 11 points per speaker, random intercepts and random
+wiggles, 600 data sets per design), the model ``y ~ grp + s(t) + s(t, speaker, bs=fs, k=5)``
+rejected the null hypothesis for ``grp`` in 5.3 % of data sets at the 5 % level with 12 speakers and
+4.3 % with 30 (1.5 % and 1.2 % at the 1 % level), with a standard error of 0.95 and 0.99 of
+the true one, exactly as ``y ~ grp + s(t) + s(speaker, bs=re)``; with the cubic version, 18 % and 16 %,
+with a standard error of 0.68 and 0.71 of the true one. Satterthwaite's degrees of freedom cannot
+correct the cubic version, since the standard error itself is too small. If you use the cubic version
+in such a model, add ``s(speaker, bs=re)`` next to it (which gives the term a standard error of the right
+size), or check the term in a model where ``s(speaker, bs=re)`` is the only speaker term; a fit with a
+cubic random smooth and a between-speaker term but no ``s(speaker, bs=re)`` carries a note that says so.
+The two versions give similar tests of the smooth terms: in the 30-speaker design, a difference smooth
+between the two groups (``s(t, by=grp)``, no true difference) was significant in 3.0 % of data sets with
+``m=1``, 1.2 % with the cubic version, and 53 % with random intercepts only (Sóskuthy 2021 found such
+rates with random intercepts only, see below). ``mgcv``'s own default random smooth (thin plate,
+``m = 2``) has the same weakness as the cubic version on the same data sets: 12 % and 15 % rejections,
+standard errors 0.82 and 0.74 of the true ones.
 
 The term has no unpenalized part, so it can be combined with ``s(time)``, ``time``, ``speaker`` or a
 ``te()`` of *time*: the rank test of aliased designs accepts these. Its test in the summary is the
@@ -459,44 +505,25 @@ that models with random intercepts and slopes only, without random smooths, have
 between 26 % and 92 % for the smooth terms that compare groups of trajectories: a difference smooth
 then reports a difference between conditions that is in fact a difference between speakers.
 
-**Random smooths and terms that vary between speakers.** The two straight-line components of a
-random smooth are not a random intercept and a random slope in the usual sense: they are two lines
-fixed by the basis (see *Labels and smoothing parameters* below; with a time from 0 to 1, about
-:math:`-1.9 + 2.6\,t` and :math:`0.05 - 1.8\,t`), each with its own variance and no correlation
-between them. Speakers whose curves differ by an intercept and a slope that are independent in any
-other parameterization, or by an intercept alone, are then described only approximately, and the
-variance of a speaker's mean level can be underestimated. The tests of the smooth terms are little
-affected, but a parametric term that varies between speakers (a group of speakers, a dialect) can be
-tested far too liberally. In simulations with 30 speakers (15 per group, four trajectories of 11
-points each, random intercepts and slopes of SD 1 and random wiggles, no group effect), the model
-``y ~ grp + s(t) + s(t, by=grp) + s(t, speaker, bs=fs, k=5)`` rejected the null hypothesis for
-``grp`` in 12 % of data sets at the 5 % level, because its standard error was 0.82 of the true
-sampling SD (``mgcv`` gives the same); with random intercepts only, 12 %; with data generated from
-the random smooth's own two lines, 4.3 %. Satterthwaite's degrees of freedom cannot correct this,
-since the standard error itself is too small. The random smooths of the GAM tutorials, ``mgcv``'s
-``bs="fs"`` with ``m=1`` on the thin plate basis, have a single ridge, on the constant: a random
-intercept, with the slopes left to the wiggliness penalty. On the same data their standard error of
-``grp`` is right (0.997 of the true SD; 7.2 % rejections with ``mgcv``'s :math:`n -` EDF reference),
-while ``mgcv``'s default ``bs="fs"`` (thin plate, ``m=2``, two ridges) gives 15.7 %. Phonometrica
-has the cubic regression spline basis only. In the same simulations, adding a random intercept and
-slope next to the random smooth (``+ s(speaker, bs=re) + s(speaker, by=t, bs=re)``) gave 6.7 % for
-``grp`` (and 7 % for the difference smooth, against 2 % without them). So when a model with a random
-smooth also has a term that varies between speakers, add ``s(speaker, bs=re)`` (and, if the
-speakers' slopes matter, ``s(speaker, by=time, bs=re)``) next to it, despite the note that this
-duplicates the random intercept, or check the term in a model where ``s(speaker, bs=re)`` is the
-only speaker term.
+**Spelling.** ``s(time, speaker, bs=fs)``, ``bs="fs"``, ``m=1`` or ``xt=tp`` give the thin plate version,
+``xt=cr`` the cubic one, with the numeric variable and the factor in either order. ``k=`` sets the
+dimension of each curve; the default is ``mgcv``'s, 9 for the thin plate version and 10 for the cubic
+one (the tutorials often use fewer). The thin plate version needs at least *k* distinct values of
+*time*. ``by=`` a factor gives one random smooth per level of the factor, each with its own smoothing
+parameters; a numeric ``by`` is refused. With ``xt=cr``, ``m=`` has no effect (as in ``mgcv``: the cubic
+basis has a fixed penalty order), and the fit says so. ``m=2`` on the thin plate basis (``mgcv``'s
+default) is refused, for the reason given above. **Export to R…** always writes the version out:
+``s(time, speaker, bs = "fs", m = 1, k = 9)`` or ``s(time, speaker, bs = "fs", xt = "cr", k = 10)``.
+Analyses saved before version 1.0, where a bare ``bs=fs`` meant the cubic version, keep it: their formula
+reads ``xt=cr`` when they are opened, and they predict, refit and export as before.
 
-**Spelling.** The term is written as in ``mgcv``: ``s(time, speaker, bs=fs)`` or ``bs="fs"``, with the
-numeric variable and the factor in either order. ``k=`` sets the dimension of each curve (default 10,
-as ``mgcv``'s for this term; the tutorials often use fewer). ``by=`` a factor gives one random smooth
-per level of the factor, each with its own three smoothing parameters; a numeric ``by`` is refused.
-``xt=cr`` (or ``xt="cr"``) is accepted. ``m=`` is accepted, and the fit then carries a note that it
-has no effect: ``mgcv``'s default basis for ``bs="fs"`` is the thin plate spline (``xt="tp"``), on which
-the tutorials' ``m=1`` puts the penalty on the first derivative, so that the curves have a random
-intercept only; Phonometrica has the cubic regression spline only, whose penalty is always on the
-second derivative. Its results are therefore ``mgcv``'s with ``xt = "cr"``, which **Export to R…**
-writes: ``s(time, speaker, bs = "fs", xt = "cr", k = 10)``. A formula copied from the tutorials gives a
-model close to theirs, with a random slope in addition, but not the same one.
+The thin plate basis is built on the distinct values of *time* (its *knots*). When there are more than
+2,000 of them, both programs build it on 2,000 values: ``mgcv`` draws them at random, Phonometrica takes
+them at regular ranks among the distinct values (the smallest and the largest included), so that the fit
+does not change from one run to the next. **Export to R…** passes Phonometrica's values to ``gam()`` as
+knots, so that ``mgcv`` builds the same basis. The fit of the thin plate version does not change when
+the time axis is reversed, shifted or rescaled, nor with the order of the rows (nor does ``mgcv``'s); that
+of the cubic version does not change with the order of the rows either.
 
 **Random reference and difference smooths.** As for other smooths (see `Difference smooths`_), a
 random smooth without ``by`` followed by the same random smooth with a factor ``by`` makes the second a
@@ -514,18 +541,22 @@ smooth is not centred, so it does not need the main effect of its factor.
 Two random smooths of different grouping factors, such as speakers and words, are written side by
 side: ``s(time, speaker, bs=fs) + s(time, word, bs=fs)``. ``s(speaker, bs=re)`` next to
 ``s(time, speaker, bs=fs)`` duplicates the random intercept that the random smooth contains: the
-model is fitted as written, as ``mgcv`` does, with a note saying so.
+model is fitted as written, as ``mgcv`` does, with a note saying so. Next to the cubic version it is not a
+duplicate (the cubic curves have no random intercept of their own), and the fit carries a note that
+explains what it adds.
 
-**Labels and smoothing parameters.** The term is labelled ``s(time, speaker, bs=fs)`` in the summary and
-``smooth_names`` (``s(time, speaker, bs=fs):vowel[i-a]`` for a difference, ``...:vowel[i]`` for the
-level of an ordinary ``by``), its coefficients ``s(time,speaker).1``, ... (``mgcv``'s names), the *k*
-coefficients of each speaker in turn. ``smooth_log_lambda`` has three entries for it: the wiggliness,
-then the two straight-line ridges; Bayesian fits report three standard deviations,
-``sd(s(time|speaker))[1]`` to ``[3]``, in the same order. The two straight-line directions are those
-of ``mgcv`` (for the record: the least-squares line through the first basis function, that of the lowest
-knot, over the data, and the line orthogonal to it), so that at the same smoothing parameters the two
-programs give the same fit to rounding. ``mgcv`` may list the two ridges in the other order (its order
-depends on the rounding of two zero eigenvalues); the fit does not depend on it.
+**Labels and smoothing parameters.** The term is labelled ``s(time, speaker, bs=fs)`` (thin plate) or
+``s(time, speaker, bs=fs, xt=cr)`` (cubic) in the summary and ``smooth_names`` (with ``:vowel[i-a]`` for a difference,
+``:vowel[i]`` for the level of an ordinary ``by``), its coefficients ``s(time,speaker).1``, ...
+(``mgcv``'s names), the *k* coefficients of each speaker in turn. ``smooth_log_lambda`` has two entries for
+the thin plate version (the wiggliness, then the random intercept) and three for the cubic one (the
+wiggliness, then the two straight-line ridges); Bayesian fits report as many standard deviations,
+``sd(s(time|speaker))[1]``, ``[2]`` (and ``[3]``), in the same order. The two straight-line directions of
+the cubic version are those of ``mgcv`` (for the record: the least-squares line through the first basis
+function, that of the lowest knot, over the data, and the line orthogonal to it), so that at the same
+smoothing parameters the two programs give the same fit to rounding. ``mgcv`` may list the two ridges in
+the other order (its order depends on the rounding of two zero eigenvalues); the fit does not depend on
+it.
 
 **Prediction, marginal means, residuals.** ``predict()`` includes the curve of the row's speaker by
 default, as ``mgcv``'s ``predict.gam`` does; ``re_smooths = "none"`` leaves the random smooths out (the
@@ -534,23 +565,25 @@ not seen in the fit gets the population curve (``mgcv`` returns ``NA`` for it). 
 contrasts and trends leave the random smooths out: they describe a typical speaker. The effect plots
 show the population curves; choosing the grouping factor under **Random** shows the curves of the
 chosen speakers (the population curve plus each speaker's random curve). The scaled residuals redraw
-the random smooths in each simulation, each of the three variance components from its own smoothing
-parameter. When all three smoothing parameters of a random smooth are on the upper bound of the
-search, its variance is estimated as zero, and the fit carries the note of random-effect smooths
-(see below). Saved analyses keep everything that prediction needs.
+the random smooths in each simulation, each variance component from its own smoothing parameter. When
+all the smoothing parameters of a random smooth are on the upper bound of the search, its variance is
+estimated as zero, and the fit carries the note of random-effect smooths (see below). Saved analyses
+keep everything that prediction needs.
 
 Random smooths are available for every family, with GCV/UBRE or REML, with AR(1) residuals, and in
-Bayesian GAMs. They add many coefficients (*k* per speaker) and three smoothing parameters per term. The
-smoothing parameters are selected by Newton's method on the derivatives of the criterion, as in ``mgcv``,
-within a search that explores the whole range of each smoothing parameter, and the computations use the
-structure of the random smooths (each row involves the coefficients of one speaker only), so that the
-models of the tutorials remain practical: on one processor, a Gaussian model with 12,600 observations and
-440 coefficients takes about 1 second (``mgcv``'s ``gam()``: 95 seconds), with 860 coefficients and 8
+Bayesian GAMs. They add many coefficients (*k* per speaker) and two or three smoothing parameters per
+term. The smoothing parameters are selected by Newton's method on the derivatives of the criterion, as in
+``mgcv``, within a search that explores the whole range of each smoothing parameter, and the computations
+use the structure of the random smooths (each row involves the coefficients of one speaker only), so that
+the models of the tutorials remain practical: on one processor, a Gaussian model with 12,600 observations
+and 440 coefficients takes about 1 second (``mgcv``'s ``gam()``: 95 seconds), with 860 coefficients and 8
 smoothing parameters about 3 seconds (``gam()``: 8 minutes), and with 31,000 observations, 1,240
 coefficients and 16 smoothing parameters, the size of Wieling's (2018) final model, about a minute and a
-half and 0.8 GB of memory (``gam()``: more than half an hour; ``bam()``: 1 minute); a binomial model with
-6,000 observations and 220 coefficients takes about 15 seconds (``gam()``: 10 seconds). Bayesian GAMs take
-longer.
+half and 0.8 GB of memory (``gam()``: more than half an hour; ``bam()``: 1 minute), and with the thin
+plate version, which has one smoothing parameter fewer per term, about a minute (on other data of that
+size: 58 seconds with ``m=1`` against 114 seconds with the cubic version); a binomial
+model with 6,000 observations and 220 coefficients takes about 15 seconds (``gam()``: 10 seconds). Bayesian
+GAMs take longer.
 
 .. _tensor-smooths:
 
@@ -653,7 +686,7 @@ then a straight line (its unpenalized part), or for a random-effect smooth ``s(g
 variance is estimated as zero, which the fit reports in a note, "Boundary (singular) fit: the
 standard deviation of the random-effect smooth s(g, bs=re) is estimated as zero", as for a mixed
 model (the fit remains well identified: the model without the term fits the data as well); a random
-smooth ``s(x, g, bs=fs)`` gets the same note when its three smoothing parameters are all on the upper
+smooth ``s(x, g, bs=fs)`` gets the same note when its smoothing parameters are all on the upper
 bound. On the
 lower bound the smooth is in effect unpenalized; this is common for a response with very little
 noise (synthetic or resynthesized curves), whose criterion keeps improving in its last digits below
@@ -739,9 +772,11 @@ between-speaker and the residual values, and do not depend on the unit of the re
 order of the rows. In the simulations above (1,200 data sets each), the rejection rates become
 5.8 % (6 speakers) and 5.2 % (16 speakers) at the 5 % level, 1.1 % and 0.8 % at the 1 % level, and
 the band of the population curve covers 94.2 % and 95.5 % of the time. The tests of the smooth
-terms themselves (Wood's tests) are unchanged. With a random smooth ``s(time, speaker, bs=fs)``
-instead of ``s(speaker, bs=re)``, a between-speaker term needs more care, for a reason that degrees
-of freedom cannot fix (see `Random smooths`_). The degrees of freedom of each coefficient are
+terms themselves (Wood's tests) are unchanged. With the thin plate random smooth
+``s(time, speaker, bs=fs)`` instead of ``s(speaker, bs=re)``, a between-speaker term is tested as
+well (in simulations, 5.3 % and 4.3 % at the 5 % level with 12 and 30 speakers); with the cubic
+random smooth ``s(time, speaker, bs=fs, xt=cr)`` alone it needs more care, for a reason that degrees of freedom
+cannot fix (see `Random smooths`_). The degrees of freedom of each coefficient are
 in ``coef_df``, and the summary names the reference distribution.
 
 These degrees of freedom are not ``mgcv``'s: its ``summary.gam`` and ``predict.gam`` use
@@ -874,11 +909,16 @@ ordered factor (see `Difference smooths`_), and numeric ``by`` variables to ``mg
 rounding. ``mgcv`` also fits some formulas that Phonometrica refuses as aliased
 (``x + s(x)``, ``g + s(x) + s(x, by=g)`` with an unordered factor), by dropping columns.
 
-Random smooths ``s(x, g, bs=fs)`` are ``mgcv``'s with ``xt = "cr"`` (see `Random smooths`_): at the
-same smoothing parameters, coefficients, fitted values, EDF, tests, log-likelihood and the standard
-errors of predictions agree to rounding (relative differences of :math:`10^{-9}` or less, see the
-validation tests). ``mgcv``'s default for ``bs = "fs"`` is the thin plate spline, which Phonometrica
-does not have.
+Random smooths ``s(x, g, bs=fs)`` are ``mgcv``'s ``s(x, g, bs = "fs", m = 1)``, and ``s(x, g, bs=fs, xt=cr)``
+``mgcv``'s ``s(x, g, bs = "fs", xt = "cr")`` (see `Random smooths`_): at the same smoothing parameters,
+coefficients, fitted values, EDF, tests, log-likelihood and the standard errors of predictions agree to
+rounding (relative differences of :math:`10^{-6}` or less, see the validation tests). With
+more than 2,000 distinct values of *x*, ``mgcv`` builds the thin plate basis on a random subset of them,
+Phonometrica on a fixed one, which **Export to R…** passes to ``gam()`` as ``knots``; a model written by hand
+in R without these knots is close to Phonometrica's but not the same. ``mgcv``'s own bare
+``s(x, g, bs = "fs")`` (thin plate with ``m = 2``) is not available, because its fit depends on the order of
+the rows (see `Random smooths`_): a bare ``bs=fs`` is ``m = 1`` in Phonometrica, and **Export to R…** writes
+``m = 1``.
 
 Random effects
 ~~~~~~~~~~~~~~
@@ -3691,6 +3731,8 @@ References
 - Wieling, M. (2018). Analyzing dynamic phonetic data using generalized additive mixed modeling:
   a tutorial focusing on articulatory differences between L1 and L2 speakers of English.
   *Journal of Phonetics*, 70, 86–116.
+- Wood, S.N. (2003). Thin plate regression splines. *Journal of the Royal Statistical Society, Series B*,
+  65(1), 95–114.
 - Wood, S.N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized
   additive models. *Journal of the American Statistical Association*, 99(467), 673–686.
 - Wood, S.N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive

@@ -173,6 +173,13 @@ SmoothTermKey smooth_term_key(const Model::SmoothResult &sm);
 // "s(x:a)" for the slice of level a of an ordinary by-factor smooth,
 // "s(g, bs=re)", "s(g):z" for a random slope, "te(x,z)", "s(x, g, bs=fs)" for a
 // random smooth (":h[a]" or ":h[b-a]" appended for the slice of a by-factor level).
+// Random smooths s(x, g, bs=fs): spell each term of `f` (the formula of
+// `model`) as the version it was fitted with (xt=cr, m=1 or m=2), when its
+// spelling would now select another version (a formula saved before the
+// default changed, or before the thin plate versions existed). Returns true
+// if a term was changed.
+bool spell_random_smooths_as_fitted(Formula &f, const Model &model);
+
 String smooth_term_label(const Model::SmoothResult &sm);
 
 // The line that summaries print under the table of smooth terms of a model

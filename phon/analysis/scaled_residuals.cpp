@@ -674,17 +674,20 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 			if (sm.is_factor_smooth())
 			{
 				// A random smooth s(x, g, bs = "fs"): K coefficients per level of g
-				// (k_eff = K J), whose three penalties are diagonal (build_fs_basis):
-				// the wiggliness on the first K − 2, a ridge on each of the last two.
+				// (k_eff = K J), whose penalties are diagonal (build_fs_basis,
+				// build_fs_tp_basis): the wiggliness on the first K − M, a ridge on
+				// each of the last M (M = 2 on the cubic basis, 1 on the thin plate
+				// basis with m = 1).
 				// Coefficient t of a level has the prior N(0, scale / (λ_m d_m)),
 				// with λ_m the smoothing parameter of its penalty and d_m the
-				// diagonal of that penalty once scaled: each of the three variance
+				// diagonal of that penalty once scaled: each of the variance
 				// components is redrawn from its own smoothing parameter, and the
 				// curve of each level is drawn afresh. Its row of X is the level's
 				// block (zero for the rows of other levels of a by-factor).
 				const auto &bd = sm.basis_data;
 				const intptr_t K = bd.k;
-				if (K < 3 || bd.penalty_diag.size() != 3 || sm.col_count % K != 0)
+				const intptr_t npen = bd.fs_penalty_count(), M = npen - 1;
+				if (K < M + 1 || M < 1 || (intptr_t) bd.penalty_diag.size() != npen || sm.col_count % K != 0)
 					throw std::runtime_error(refit_message);
 				const intptr_t off = m.smooth_lambda_offset(t);
 				GroupDraw gd;
@@ -693,7 +696,7 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 				gd.L = Eigen::MatrixXd::Zero(K, K);
 				for (intptr_t c = 0; c < K; c++)
 				{
-					const intptr_t pm = (c < K - 2) ? 0 : (c == K - 2 ? 1 : 2);
+					const intptr_t pm = (c < K - M) ? 0 : 1 + (c - (K - M));
 					const double prec = std::pow(10.0, m.smooth_log_lambda[off + pm]) * bd.penalty_diag[(size_t) pm];
 					gd.L(c, c) = prec > 0 ? std::sqrt(scale / prec) : 0.0;
 				}

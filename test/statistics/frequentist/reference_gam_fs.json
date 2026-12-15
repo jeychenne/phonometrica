@@ -1,7 +1,7 @@
 {
   "models": {
     "F1": {
-      "formula": "y ~ s(t) + s(t, spk, bs=fs, k=5)",
+      "formula": "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -32,7 +32,7 @@
       }
     },
     "F1_gcv": {
-      "formula": "y ~ s(t) + s(t, spk, bs=fs, k=5)",
+      "formula": "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "GCV",
       "options": null,
@@ -63,7 +63,7 @@
       }
     },
     "F1_k10": {
-      "formula": "y ~ s(t) + s(t, spk, bs=fs)",
+      "formula": "y ~ s(t) + s(t, spk, bs=fs, xt=cr)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -94,7 +94,7 @@
       }
     },
     "F2": {
-      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs)",
+      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -125,7 +125,7 @@
       }
     },
     "F3": {
-      "formula": "y ~ c + s(t, by=c) + s(t, spk, by=c, bs=fs, k=5)",
+      "formula": "y ~ c + s(t, by=c) + s(t, spk, by=c, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -156,7 +156,7 @@
       }
     },
     "F4": {
-      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, spk, by=c, bs=fs, k=5)",
+      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, spk, by=c, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -187,7 +187,7 @@
       }
     },
     "F5": {
-      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, w, bs=fs, k=5)",
+      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, w, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "REML",
       "options": null,
@@ -218,7 +218,7 @@
       }
     },
     "F6": {
-      "formula": "y_ar ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)",
+      "formula": "y_ar ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "gaussian",
       "method": "REML",
       "options": {
@@ -252,7 +252,7 @@
       }
     },
     "F7": {
-      "formula": "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)",
+      "formula": "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "poisson",
       "method": "REML",
       "options": null,
@@ -282,7 +282,7 @@
       }
     },
     "F7_ubre": {
-      "formula": "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)",
+      "formula": "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "poisson",
       "method": "GCV",
       "options": null,
@@ -312,7 +312,7 @@
       }
     },
     "F8": {
-      "formula": "bin ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)",
+      "formula": "bin ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "binomial",
       "method": "REML",
       "options": null,
@@ -342,7 +342,7 @@
       }
     },
     "F9": {
-      "formula": "hz ~ c + s(t) + s(t, spk, bs=fs, k=5)",
+      "formula": "hz ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "student",
       "method": "REML",
       "options": null,
@@ -374,7 +374,7 @@
       }
     },
     "F9_10": {
-      "formula": "hz10 ~ c + s(t) + s(t, spk, bs=fs, k=5)",
+      "formula": "hz10 ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)",
       "family": "student",
       "method": "REML",
       "options": null,

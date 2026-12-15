@@ -209,7 +209,7 @@
     },
     "traj_fs": {
       "file": "gam_satterthwaite/traj.tsv",
-      "formula": "y ~ grp + s(t) + s(t, speaker, bs=fs, k=5)",
+      "formula": "y ~ grp + s(t) + s(t, speaker, bs=fs, xt=cr, k=5)",
       "nobs": 440,
       "mgcv_coef": [-0.190466852497355, 0.187861634580459],
       "mgcv_se": [0.401981168409589, 0.511774914379481],

@@ -26,10 +26,10 @@
  * presence of an intercept.                                                                                           *
  *                                                                                                                     *
  * Mathematical references:                                                                                            *
- *   Green, P.J. & Silverman, B.W. (1994). Nonparametric Regression and Generalized Linear Models.                    *
- *   Wood, S.N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). CRC Press.                     *
- *   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.                            *
- *       Statistical Science, 11(2), 89–121.                                                                          *
+ *   Green, P.J. & Silverman, B.W. (1994). Nonparametric Regression and Generalized Linear Models.                     *
+ *   Wood, S.N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). CRC Press.                      *
+ *   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.                              *
+ *       Statistical Science, 11(2), 89–121.                                                                           *
  *                                                                                                                     *
  * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
  * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
@@ -38,10 +38,16 @@
  * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
  * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
  * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of    *
- * random smooths s(x, g, bs = "fs", xt = "cr") (build_fs_basis, SmoothBasis::predict_factor_smooth) is adapted from   *
- * smooth.construct.fs.smooth.spec, nat.param (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty      *
- * scaling (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts       *
- * reimplement the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; *
+ * random smooths s(x, g, bs = "fs", xt = "cr") and s(x, g, bs = "fs", m = 1) (assemble_factor_smooth,                 *
+ * build_fs_basis, build_fs_tp_basis, SmoothBasis::predict_factor_smooth) is adapted from                              *
+ * smooth.construct.fs.smooth.spec, nat.param                                                                          *
+ * (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty scaling (penalty_scale) is translated from the  *
+ * scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement the method: the one-dimensional thin     *
+ * plate regression spline basis with m = 1 (build_fs_tp_basis, thin_plate_knots; smooth.construct.tp.smooth.spec and  *
+ * Wood 2003: the shift of x by its mean, knots at its distinct values, the truncated eigen-decomposition and the      *
+ * null space; mgcv's C routines construct_tprs and predict_tprs were not read; with more than 2,000 distinct values   *
+ * the knots are chosen by a rule of Phonometrica's), the cubic regression spline basis                                *
+ * (smooth.construct.cr.smooth.spec; Green & Silverman 1994;                                                           *
  * Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and   *
  * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
  * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
@@ -49,6 +55,8 @@
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
  * References (in addition to those above):                                                                            *
+ *   - Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal Statistical Society, Series B 65(1),    *
+ *     95-114.                                                                                                         *
  *   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.      *
  *     Biometrics 62(4), 1025-1036.                                                                                    *
  *                                                                                                                     *
@@ -158,12 +166,39 @@ struct SmoothBasis
 	bool is_tensor() const { return type == "te" || type == "ti"; }
 
 	// Random smooth s(x, g, bs=fs) (type "fs"): k is the dimension of the
-	// curve of one level (K), k_eff = K × J for the J levels in `levels`,
-	// knots and F_deriv2 are those of the uncentred cr basis of x, and
-	// Z_absorb holds the K × K reparameterisation P (a level's block of
-	// columns is the raw cr basis times P; see build_fs_basis). The three
-	// penalties are the wiggliness and the two ridges on the null space.
+	// curve of one level (K), k_eff = K × J for the J levels in `levels`.
+	// On the cubic regression spline (fs_base "cr", or empty in models saved
+	// before the thin plate version existed), knots and F_deriv2 are those
+	// of the uncentred cr basis of x, and Z_absorb holds the K × K
+	// reparameterisation P (a level's block of columns is the raw cr basis
+	// times P; see build_fs_basis); its three penalties are the wiggliness
+	// and the two ridges on the null space (straight lines). On the thin
+	// plate regression spline with m = 1 (fs_base "tp", p_order 1; see
+	// build_fs_tp_basis), knots holds the knots of the basis on the scale of
+	// x (the distinct values of x, or 2,000 of them), shift the mean of x
+	// over the fit, and Z_absorb the (n_knots + 1) × K matrix W that maps a
+	// row [η(|x − u_1|), ..., η(|x − u_n|), 1] (x and the knots u_j shifted)
+	// to the level's K columns; its two penalties are the wiggliness and a
+	// ridge on the constant (a random intercept).
 	bool is_factor_smooth() const { return type == "fs"; }
+
+	// The basis of the curves of a random smooth: "cr" or "tp" (see above).
+	String fs_base;
+	// Thin plate random smooth: the order m of the penalty (1), and the
+	// mean of x over the rows of the fit, subtracted from x and the knots.
+	intptr_t p_order = 0;
+	double shift = 0.0;
+
+	bool is_thin_plate() const { return type == "fs" && fs_base == "tp"; }
+
+	// Number of smoothing parameters of a random smooth: the wiggliness, and
+	// one ridge per direction of the null space (2 for "cr", 1 for "tp" with
+	// m = 1).
+	intptr_t fs_penalty_count() const { return is_thin_plate() ? 1 + p_order : 3; }
+
+	// The version of a random smooth, as SmoothTerm::fs_version(): "tp1" (thin
+	// plate, m = 1) or "cr" (cubic).
+	String fs_version() const { return is_thin_plate() ? String("tp1") : String("cr"); }
 
 	// Random smooth: the value on the diagonal of each of its three penalties
 	// once scaled by S_scale (the same for every level and coefficient that the
@@ -273,6 +308,41 @@ SmoothBasis build_ti_basis(const std::vector<std::vector<double>> &x, const std:
 // \param k            dimension of each level's curve (≥ 3)
 SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &levels,
                            const std::vector<intptr_t> &level_index, intptr_t k = 10);
+
+
+// The largest number of knots of a thin plate regression spline basis, as
+// mgcv's default max.knots.
+constexpr intptr_t thin_plate_max_knots = 2000;
+
+// The knots of a one-dimensional thin plate regression spline basis on x:
+// the distinct values of x in increasing order, as mgcv takes them; with
+// more than max_knots distinct values, max_knots of them chosen by a
+// deterministic rule of Phonometrica's (mgcv draws a random subset): the
+// values of ranks round(i (n_u − 1) / (max_knots − 1)), i = 0 ... max_knots − 1,
+// among the n_u distinct values in increasing order, which keeps the
+// smallest and the largest. Export to R passes these knots to mgcv
+// (knots = list(x = ...)), which then builds the same basis.
+std::vector<double> thin_plate_knots(const std::vector<double> &x, intptr_t max_knots = thin_plate_max_knots);
+
+// Construct a random smooth s(x, g, bs = "fs", m = 1, k = K), mgcv's
+// factor-smooth interaction on its default basis, the thin plate regression
+// spline (Wood 2003), with a penalty on the first derivative (m = 1): a
+// curve of x for each level of g, without identifiability constraint, in a
+// parameterisation where its two penalties are diagonal: the wiggliness
+// (rank K − 1 per level) and a ridge on the constant, the penalty's null
+// space, i.e. random curves that include a true random intercept. Slopes
+// are part of the penalized wiggliness. Only m = 1 is available (mgcv's
+// default m = 2 has a two-dimensional null space, whose parameterisation
+// depends on details of mgcv's compiled code). See smooth.cpp.
+//
+// \param x            covariate values (all the rows of the fit)
+// \param levels       sorted unique levels of g
+// \param level_index  per-observation index into levels (0-based)
+// \param k            dimension of each level's curve (≥ 2; mgcv's default 9)
+// \param knots        the knots on the scale of x (thin_plate_knots(x) if empty)
+SmoothBasis build_fs_tp_basis(const std::vector<double> &x, const Array<String> &levels,
+                              const std::vector<intptr_t> &level_index, intptr_t k = 9,
+                              const std::vector<double> &knots = {});
 
 
 // Construct a random-effect ("re") basis for a categorical grouping factor.

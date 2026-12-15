@@ -242,9 +242,22 @@ export_case("gam_binary_by", fit("y ~ Lang + s(x, by=Lang) + s(x, by=isENT) + s(
 # Random smooths s(x, g, bs=fs) (fix batch 13b): mgcv's s(x, g, bs = "fs", xt = "cr"), with a difference smooth
 # (Wieling's m5), and the random reference/difference pair (the script orders c for the by-factor random smooth).
 var tj = load(data_path("gam_fs/traj.tsv"))
-export_case("gam_random_smooth", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", tj, "gaussian", reml), tj, {})
-export_case("gam_random_smooth_pair", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, spk, by=c, bs=fs, k=5)", tj, "gaussian", reml), tj, {})
-export_case("gam_random_smooth_poisson", fit("cnt ~ c + s(t) + s(t, spk, bs=fs, k=5)", tj, "poisson", reml), tj, {})
+export_case("gam_random_smooth", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", tj, "gaussian", reml), tj, {})
+export_case("gam_random_smooth_pair", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, spk, by=c, bs=fs, xt=cr, k=5)", tj, "gaussian", reml), tj, {})
+export_case("gam_random_smooth_poisson", fit("cnt ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", tj, "poisson", reml), tj, {})
+# Thin plate random smooths s(x, g, bs=fs, m=1) (fix batch 13d; also the bare s(x, g, bs=fs), which the script must
+# write with m = 1, mgcv's default being m = 2): mgcv's s(x, g, bs = "fs", m = 1), with a
+# difference smooth, the pair, a speaker-level condition and AR(1) residuals; and with more than 2,000 distinct
+# values of t, where Phonometrica's 2,000 knots go to mgcv in knots = list(...): on a copy of t when s(t) is in the
+# formula too (whose own knots must not change), on t itself otherwise.
+var tp = load(data_path("gam_fs_tp/traj.tsv"))
+export_case("gam_random_smooth_tp", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, m=1, k=5)", tp, "gaussian", reml), tp, {})
+export_case("gam_random_smooth_tp_pair", fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, m=1, k=5) + s(t, spk, by=c, bs=fs, m=1, k=5)", tp, "gaussian", reml), tp, {})
+export_case("gam_random_smooth_tp_between", fit("y ~ grp + s(t) + s(t, spk, bs=fs)", tp, "gaussian", reml), tp, {})
+export_case("gam_random_smooth_tp_ar", fit("y_ar ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp, "gaussian", {"rho": 0.6, "ar_start": "start", "fit_method": "REML"}), tp, {})
+var dense = load(data_path("gam_fs_tp/dense.tsv"))
+export_case("gam_random_smooth_tp_knots", fit("y ~ s(t) + s(t, spk, bs=fs, m=1, k=5)", dense, "gaussian", reml), dense, {})
+export_case("gam_random_smooth_tp_knots_alone", fit("y ~ s(t, spk, bs=fs, m=1, k=6)", dense, "gaussian", reml), dense, {})
 # Non-syntactic names in the response, a smooth, a by-factor (with a user-set
 # reference level), a bs=re grouping variable and its numeric by-variable: the
 # script must alias them all. Two models, because with the by-factor smooth and

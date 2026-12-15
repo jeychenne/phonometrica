@@ -144,33 +144,33 @@ G <- function(f, method = "REML", family = gaussian()) suppressWarnings(gam(f, d
 # ── Models ───────────────────────────────────────────────────────────
 out <- list(models = list())
 f1 <- y ~ s(t, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 5)
-out$models$F1 <- ref_model(G(f1), "y ~ s(t) + s(t, spk, bs=fs, k=5)", "gaussian", "REML")
-out$models$F1_gcv <- ref_model(G(f1, "GCV.Cp"), "y ~ s(t) + s(t, spk, bs=fs, k=5)", "gaussian", "GCV")
+out$models$F1 <- ref_model(G(f1), "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "gaussian", "REML")
+out$models$F1_gcv <- ref_model(G(f1, "GCV.Cp"), "y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "gaussian", "GCV")
 out$models$F1_k10 <- ref_model(G(y ~ s(t, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 10)),
-                               "y ~ s(t) + s(t, spk, bs=fs)", "gaussian", "REML")
+                               "y ~ s(t) + s(t, spk, bs=fs, xt=cr)", "gaussian", "REML")
 out$models$F2 <- ref_model(G(y ~ c + s(t, bs = "cr") + s(t, by = c.ord, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 10)),
-                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs)", "gaussian", "REML")
+                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr)", "gaussian", "REML")
 out$models$F3 <- ref_model(G(y ~ c + s(t, by = c, bs = "cr") + s(t, spk, by = c, bs = "fs", xt = "cr", k = 5)),
-                           "y ~ c + s(t, by=c) + s(t, spk, by=c, bs=fs, k=5)", "gaussian", "REML")
+                           "y ~ c + s(t, by=c) + s(t, spk, by=c, bs=fs, xt=cr, k=5)", "gaussian", "REML")
 out$models$F4 <- ref_model(G(y ~ c + s(t, bs = "cr") + s(t, by = c.ord, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 5) +
                                s(t, spk, by = c.ord, bs = "fs", xt = "cr", k = 5)),
-                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, spk, by=c, bs=fs, k=5)", "gaussian", "REML")
+                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, spk, by=c, bs=fs, xt=cr, k=5)", "gaussian", "REML")
 out$models$F5 <- ref_model(G(y ~ c + s(t, bs = "cr") + s(t, by = c.ord, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 5) +
                                s(t, w, bs = "fs", xt = "cr", k = 5)),
-                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5) + s(t, w, bs=fs, k=5)", "gaussian", "REML")
+                           "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5) + s(t, w, bs=fs, xt=cr, k=5)", "gaussian", "REML")
 fa <- y_ar ~ c + s(t, bs = "cr") + s(t, by = c.ord, bs = "cr") + s(t, spk, bs = "fs", xt = "cr", k = 5)
 shift <- gam(fa, data = d, method = "REML")$gcv.ubre - bam(fa, data = d, method = "REML", discrete = FALSE)$gcv.ubre
 out$models$F6 <- ref_model(bam(fa, data = d, rho = 0.6, AR.start = d$start, method = "REML", discrete = FALSE),
-                           "y_ar ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", "gaussian", "REML",
+                           "y_ar ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", "gaussian", "REML",
                            opts = list(rho = 0.6, ar_start = "start"), score_shift = shift)
 fp <- function(resp) as.formula(paste(resp, "~ c + s(t, bs = 'cr') + s(t, by = c.ord, bs = 'cr') + s(t, spk, bs = 'fs', xt = 'cr', k = 5)"))
-out$models$F7 <- ref_model(G(fp("cnt"), family = poisson()), "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", "poisson", "REML")
-out$models$F7_ubre <- ref_model(G(fp("cnt"), "GCV.Cp", poisson()), "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)",
+out$models$F7 <- ref_model(G(fp("cnt"), family = poisson()), "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", "poisson", "REML")
+out$models$F7_ubre <- ref_model(G(fp("cnt"), "GCV.Cp", poisson()), "cnt ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
                                 "poisson", "GCV")
-out$models$F8 <- ref_model(G(fp("bin"), family = binomial()), "bin ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, k=5)", "binomial", "REML")
+out$models$F8 <- ref_model(G(fp("bin"), family = binomial()), "bin ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", "binomial", "REML")
 fst <- function(resp) as.formula(paste(resp, "~ c + s(t, bs = 'cr') + s(t, spk, bs = 'fs', xt = 'cr', k = 5)"))
-out$models$F9 <- ref_model(G(fst("hz"), family = scat(min.df = 2)), "hz ~ c + s(t) + s(t, spk, bs=fs, k=5)", "student", "REML")
-out$models$F9_10 <- ref_model(G(fst("hz10"), family = scat(min.df = 2)), "hz10 ~ c + s(t) + s(t, spk, bs=fs, k=5)", "student", "REML")
+out$models$F9 <- ref_model(G(fst("hz"), family = scat(min.df = 2)), "hz ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "student", "REML")
+out$models$F9_10 <- ref_model(G(fst("hz10"), family = scat(min.df = 2)), "hz10 ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", "student", "REML")
 
 out$meta <- list(engine = "mgcv::gam, bam", version = as.character(packageVersion("mgcv")),
                  R_version = R.version$version.string, data = "traj.tsv, pred_traj.tsv",

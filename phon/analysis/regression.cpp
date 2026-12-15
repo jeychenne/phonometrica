@@ -3342,7 +3342,7 @@ static void check_lambda_bounds(Model &model, const std::vector<SmoothColumnRang
 				cut.push_back(name);
 			}
 		}
-		// A random smooth (bs=fs) has three variances: zero when all three are.
+		// A random smooth (bs=fs) has two or three variances: zero when all are.
 		if ((sr.basis == "re" || sr.basis == "fs") && all_upper) zero.emplace_back(lab.data(), (size_t) lab.size());
 	}
 	if (!cut.empty())

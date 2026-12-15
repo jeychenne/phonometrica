@@ -194,6 +194,14 @@ import test_gam_guards
 # residuals and Bayesian fit.
 import test_gam_fs
 
+# Thin plate random smooths s(x, g, bs=fs, m=1) (fix batch 13d): mgcv's
+# s(x, g, bs = "fs", m = 1), against mgcv 1.9-3 (Gaussian with AR(1),
+# Poisson, binomial; GCV and REML; more than 2,000 distinct values with
+# mgcv given the same knots), spelling, notes on the random intercept,
+# invariance to the time axis, Satterthwaite's degrees of freedom and the
+# consumers.
+import test_gam_fs_tp
+
 # Fix batch 14 of the GAM audit: REML as the default criterion of GAMs
 # (A4-F4), fit_method (A4-F8), an estimated AR(1) rho in AIC and BIC (A4-F9),
 # Satterthwaite's degrees of freedom of the parametric terms of Gaussian REML

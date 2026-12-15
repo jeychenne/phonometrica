@@ -52,6 +52,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <set>
 #include <stdexcept>
@@ -400,7 +401,22 @@ struct Plan
 	// of its ordered copy in R and that copy's levels (reference level first).
 	struct OrderedBy { std::string by, rname; std::vector<std::string> levels; };
 	std::vector<OrderedBy> ordered_by;
+	// Thin plate random smooths s(x, g, bs=fs, m=1) whose covariate has more
+	// than 2,000 distinct values: Phonometrica built their basis on 2,000 of
+	// them (thin_plate_knots), which fit.R passes to mgcv as knots, read from
+	// a file. When another smooth of the model uses the same variable (whose
+	// own basis must not receive these knots), the random smooth uses a copy
+	// of the column, `rname`.
+	struct TpKnots { std::string var, rname; bool copy = false; std::vector<double> knots; };
+	std::vector<TpKnots> tp_knots;
 	bool student_scaled = false;
+
+	const TpKnots *tp_knots_of(const std::string &var) const
+	{
+		for (auto &t : tp_knots)
+			if (t.var == var) return &t;
+		return nullptr;
+	}
 
 	const VarDesc *var(const std::string &name) const
 	{
@@ -470,10 +486,14 @@ void compute_names(Plan &plan)
 		std::string p = head + xname + ")", r = head + xrname + ")";
 		if (st.is_factor_smooth())
 		{
-			// A random smooth: "s(x, g, bs=fs)" in Phonometrica, "s(x,g)" in mgcv.
+			// A random smooth: "s(x, g, bs=fs)" (", m=1)" for the thin plate
+			// version) in Phonometrica, "s(x,g)" in mgcv (with the copy of x
+			// that carries the knots of a thin plate basis, if any).
 			const VarDesc *g = plan.var(str(st.factor));
-			p = "s(" + xname + ", " + g->name + ", bs=fs)";
-			r = "s(" + xrname + "," + g->rname + ")";
+			const bool tp = st.fs_basis() == "tp";
+			p = "s(" + xname + ", " + g->name + factor_smooth_label_tail(st.fs_version());
+			const Plan::TpKnots *tk = tp ? plan.tp_knots_of(xname) : nullptr;
+			r = "s(" + (tk && tk->copy ? tk->rname : xrname) + "," + g->rname + ")";
 		}
 		const VarDesc *by = st.has_by() ? plan.var(str(st.by)) : nullptr;
 		if (!by)
@@ -549,6 +569,36 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 	plan.formula = Formula::parse(model.formula);
 	plan.fam = find_family(model.family);
 	plan.engine = choose_engine(model);
+	// Random smooths: the basis is the one the model was fitted with, which
+	// the formula alone does not tell when the meaning of its spelling
+	// changed after the fit (s(x, g, bs=fs, m=1) was fitted on the cubic
+	// basis before the thin plate version existed).
+	spell_random_smooths_as_fitted(plan.formula, model);
+	for (auto &st : plan.formula.smooth)
+	{
+		if (!st.is_factor_smooth()) continue;
+		for (auto &sm : model.smooth_terms)
+		{
+			if (!sm.is_factor_smooth() || sm.factor != st.factor || smooth_term_key(sm).variable != st.variable)
+				continue;
+			const bool tp = sm.basis_data.is_thin_plate();
+			// More than 2,000 distinct values: the knots Phonometrica used.
+			if (tp && sm.basis_data.knots.size() >= thin_plate_max_knots && !plan.tp_knots_of(str(st.variable)))
+			{
+				Plan::TpKnots tk;
+				tk.var = str(st.variable);
+				for (intptr_t j = 0; j < sm.basis_data.knots.size(); j++) tk.knots.push_back(sm.basis_data.knots[j]);
+				for (auto &o : plan.formula.smooth)
+				{
+					if (o.is_factor_smooth() && o.fs_basis() == "tp" && o.variable == st.variable) continue;
+					for (auto &c : o.covariates())
+						if (c == st.variable) tk.copy = true;
+				}
+				plan.tp_knots.push_back(std::move(tk));
+			}
+			break;
+		}
+	}
 	const Formula &f = plan.formula;
 
 	// ── Rows ──────────────────────────────────────────────────────────
@@ -914,6 +964,46 @@ void apply_aliases(Export &ex)
 		}
 		compute_names(plan);
 	}
+
+	// Knots of thin plate random smooths: the name under which R refers to
+	// the covariate (a syntactic copy when another smooth uses the variable).
+	for (auto &plan : ex.plans)
+	{
+		if (plan.tp_knots.empty()) continue;
+		for (auto &tk : plan.tp_knots)
+		{
+			const VarDesc *x = plan.var(tk.var);
+			tk.rname = x ? x->rname : r_name(tk.var);
+			if (!tk.copy) continue;
+			std::string a;
+			for (unsigned char ch : (x && !x->alias.empty() ? x->alias : tk.var))
+			{
+				bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+				          ch == '.' || ch == '_';
+				if (ok) a += static_cast<char>(ch);
+				else if (a.empty() || a.back() != '_') a += '_';
+			}
+			if (a.empty() || !((a[0] >= 'a' && a[0] <= 'z') || (a[0] >= 'A' && a[0] <= 'Z'))) a = "x_" + a;
+			a += "_tp";
+			std::string base = a;
+			for (int k = 2; plan.var(a) || ex.column(a) || r_name(a) != a; k++) a = base + std::to_string(k);
+			tk.rname = a;
+			for (auto &st : plan.r_formula.smooth)
+			{
+				const intptr_t si = &st - &plan.r_formula.smooth[0];
+				if (si < plan.formula.smooth.size() && plan.formula.smooth[si].is_factor_smooth() &&
+				    plan.formula.smooth[si].fs_basis() == "tp" && str(plan.formula.smooth[si].variable) == tk.var)
+					st.variable = String(a.c_str());
+			}
+		}
+		compute_names(plan);
+	}
+}
+
+// The file of fit.R's knots of a thin plate random smooth (see Plan::TpKnots).
+std::string tp_knots_file(const std::string &id, size_t j)
+{
+	return "knots_" + id + "_" + std::to_string(j + 1) + ".txt";
 }
 
 // Build the analysis-wide view: columns, union of rows, levels. A model whose
@@ -1253,6 +1343,37 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		}
 		out += aliases;
 	}
+	for (auto &st : plan.formula.smooth)
+	{
+		if (st.is_factor_smooth() && st.fs_version() == "tp1")
+		{
+			out += "# Random smooths: m = 1 is written out (Phonometrica's s(x, g, bs=fs)); mgcv's own default, m = 2,\n";
+			out += "# is not used: its fit depends on the order of the rows.\n";
+			break;
+		}
+	}
+	std::string knots_arg;
+	for (size_t j = 0; j < plan.tp_knots.size(); j++)
+	{
+		const auto &tk = plan.tp_knots[j];
+		const std::string kv = ".knots" + idx + "_" + std::to_string(j + 1);
+		if (j == 0)
+		{
+			out += "# The covariate of a thin plate random smooth (bs = \"fs\", m = 1) has more than 2,000\n";
+			out += "# distinct values: Phonometrica built the basis on 2,000 of them, chosen by rank, where\n";
+			out += "# mgcv would draw them at random. They are passed to mgcv as knots, so that both\n";
+			out += "# programs build the same basis.\n";
+		}
+		out += kv + " <- scan(\"" + tp_knots_file(ex.ids[k], j) + "\", quiet = TRUE)\n";
+		if (tk.copy)
+		{
+			out += "# (Another smooth of '" + tk.var + "' keeps its own knots: the random smooth uses a copy.)\n";
+			out += col_ref(df, tk.rname) + " <- " + col_ref(df, tk.var) + "\n";
+		}
+		knots_arg += std::string(knots_arg.empty() ? "" : ", ") + tk.rname + " = " + kv;
+	}
+	if (!knots_arg.empty()) out += "\n";
+
 	for (auto &o : plan.ordered_by)
 	{
 		out += "# Difference smooths: another smooth of the same variable comes first, so Phonometrica builds\n";
@@ -1398,6 +1519,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "discrete = FALSE";
 		}
 		out += mod + " <- " + (m.has_ar() ? "bam(" : "gam(") + r_formula + ",\n";
+		if (!knots_arg.empty()) ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "knots = list(" + knots_arg + ")";
 		out += std::string(mod.size() + 8, ' ') + "data = " + df + ", family = " + plan.fam->mgcv +
 		       ", method = " + (reml ? "\"REML\"" : "\"GCV.Cp\"") + ar_args + ")\n";
 		out += sum + " <- summary(" + mod + ")\n";
@@ -1851,6 +1973,13 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "discrete = FALSE), with Phonometrica's rho and the same series: AR.start is\n";
 		out += "rebuilt from the series column, after sorting by series and time if the model\n";
 		out += "was fitted that way.\n";
+		out += "Random smooths are written s(x, g, bs = \"fs\", xt = \"cr\", k = K) for the cubic version\n";
+		out += "and s(x, g, bs = \"fs\", m = 1, k = K) for the thin plate version, Phonometrica's bare\n";
+		out += "s(x, g, bs=fs) (mgcv's own default, m = 2, is not used: its fit depends on the order of\n";
+		out += "the rows). When x has more\n";
+		out += "than 2,000 distinct values, the thin plate basis is built on 2,000 of them: Phonometrica\n";
+		out += "chooses them by rank, mgcv at random, so fit.R passes Phonometrica's (knots_*.txt) to\n";
+		out += "gam() in its knots argument.\n";
 		out += "AIC and BIC are compared for GCV/UBRE fits only: for a REML fit, mgcv counts\n";
 		out += "edf2, an EDF corrected for smoothing-parameter uncertainty, which Phonometrica\n";
 		out += "does not compute.\n\n";
@@ -2004,6 +2133,26 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 	write_one("README.txt", readme);
 	write_one("data.csv", data_csv);
 	write_one("fit.R", fit_r);
+	for (size_t k = 0; k < ex.plans.size(); k++)
+	{
+		for (size_t j = 0; j < ex.plans[k].tp_knots.size(); j++)
+		{
+			std::string content;
+			char buf[40];
+			for (double v : ex.plans[k].tp_knots[j].knots)
+			{
+				// The shortest decimal form that reads back as the same double.
+				for (int prec = 15; prec <= 17; prec++)
+				{
+					std::snprintf(buf, sizeof buf, "%.*g", prec, v);
+					if (std::strtod(buf, nullptr) == v) break;
+				}
+				content += buf;
+				content += "\n";
+			}
+			write_one(tp_knots_file(ex.ids[k], j).c_str(), content);
+		}
+	}
 	if (options.include_comparison)
 		write_one("phonometrica_estimates.csv", estimates);
 	else

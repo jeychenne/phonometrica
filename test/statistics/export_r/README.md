@@ -60,6 +60,16 @@ Cases that are there on purpose, because nothing else would catch them:
   `s(t, spk, by = c.ord, ...)`, with the ordered copy of `c`. A random smooth has
   three smoothing parameters (`#sp2` and `#sp3` are the ridges of its straight
   lines, compared in increasing order: their order in mgcv depends on rounding).
+  `gam_random_smooth_tp*` have thin plate random smooths, written
+  `s(t, spk, bs = "fs", m = 1, k = 5)` (two smoothing parameters: the wiggliness
+  and the random intercept), with a difference smooth, the pair, a
+  between-speaker term (written as a bare `s(t, spk, bs=fs)`, the default
+  version and k, 9: the script must write `m = 1`, mgcv's own default being
+  `m = 2`) and AR(1) residuals. The
+  `..._knots` cases have more than 2,000 distinct values of `t`: the script
+  must read Phonometrica's 2,000 knots from `knots_m1_1.txt` and pass them to
+  `gam()` (`knots = list(...)`), on a copy of `t` (`t_tp`) when `s(t)` is in
+  the formula too, on `t` itself otherwise.
 - `multi_model_rows_and_skip`: several models in one export, fitted on
   different rows (a column missing in some rows), with a factor level that
   only occurs in rows one model does not use (so its block must drop it), and

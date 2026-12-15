@@ -194,7 +194,7 @@ add_gam <- function(tag, phon_formula, mgcv_formula) {
                            mgcv_edf = unname(sg$edf), mgcv_reml = as.numeric(g$gcv.ubre))
 }
 add_gam("traj_re", "y ~ grp + s(t) + s(speaker, bs=re)", y ~ grp + s(t, bs = "cr") + s(speaker, bs = "re"))
-add_gam("traj_fs", "y ~ grp + s(t) + s(t, speaker, bs=fs, k=5)",
+add_gam("traj_fs", "y ~ grp + s(t) + s(t, speaker, bs=fs, xt=cr, k=5)",
         y ~ grp + s(t, bs = "cr") + s(t, speaker, bs = "fs", xt = "cr", k = 5))
 
 # ── Precision of the smoothing-parameter search (audit A4-F5) ─────────

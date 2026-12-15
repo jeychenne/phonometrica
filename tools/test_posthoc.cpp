@@ -343,12 +343,18 @@ int main(int argc, char **argv)
 		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, by=z, bs=cr, k=8)", "gaussian", nullptr, nullptr, 200, &reml);
 		// Random smooths s(x, g, bs=fs) (fix batch 13b): frequentist (REML), with a pair of random reference and
 		// difference smooths, and Bayesian.
-		smooth->fit("y ~ a + b + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, k=5) + s(x, speaker, by=b, bs=fs, k=5)", "gaussian",
+		smooth->fit("y ~ a + b + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, xt=cr, k=5) + s(x, speaker, by=b, bs=fs, xt=cr, k=5)", "gaussian",
 		            nullptr, nullptr, 200, &reml);
-		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, k=5)", "gaussian", nullptr, &prior);
-		const int NS = 8;
+		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, xt=cr, k=5)", "gaussian", nullptr, &prior);
+		// Thin plate random smooths s(x, g, bs=fs, m=1) (fix batch 13d): the same two models (x has 360 distinct values,
+		// so the basis takes the subspace iteration).
+		smooth->fit("y ~ a + b + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, m=1, k=5) + s(x, speaker, by=b, bs=fs, m=1, k=5)",
+		            "gaussian", nullptr, nullptr, 200, &reml);
+		smooth->fit("y ~ a + s(x, bs=cr, k=8) + s(x, speaker, bs=fs, m=1, k=5)", "gaussian", nullptr, &prior);
+		const int NS = 10;
 		const char *sname[NS] = {"by-factor GAM", "Bayesian binomial mixed model", "Bayesian GAM", "Bayesian linear model",
-		                         "difference smooths", "numeric by-variable", "random smooths", "Bayesian random smooth"};
+		                         "difference smooths", "numeric by-variable", "random smooths", "Bayesian random smooth",
+		                         "thin plate random smooths", "Bayesian thin plate random smooth"};
 		std::vector<stats::EMMResult> semm, strend;
 		std::vector<stats::ContrastResult> scon;
 		for (int i = 0; i < NS; i++)
@@ -377,7 +383,8 @@ int main(int argc, char **argv)
 		sropt.nsim = 100;
 		sropt.seed = 11;
 		auto srbefore = stats::compute_scaled_residuals(smooth->model(6), sropt);
-		for (int i = 6; i < 8; i++)
+		auto srbefore_tp = stats::compute_scaled_residuals(smooth->model(8), sropt);
+		for (int i = 6; i < 10; i++)
 		{
 			auto &m = smooth->model(i);
 			fbefore.push_back(stats::predict_at(m, *sdata, sopts));
@@ -391,6 +398,17 @@ int main(int argc, char **argv)
 			for (intptr_t r = 0; ok && r < fbefore[0].fit.size(); r++)
 				ok = std::abs(fbefore[0].fit[r] - m.fitted[r]) <= 1e-9 * (1.0 + std::abs(m.fitted[r]));
 			check(ok, "random smooths: three smoothing parameters each, and predict() of the data of the fit = the fitted values");
+		}
+		{
+			auto &m = smooth->model(8);
+			bool ok = m.smooth_terms.size() == 3 && m.smooth_terms[1].is_factor_smooth() &&
+			          m.smooth_terms[1].basis_data.is_thin_plate() && m.smooth_terms[2].is_difference() &&
+			          m.smooth_terms[1].n_penalties == 2 && m.smooth_lambda_count() == 5 && fbefore[2].ok &&
+			          fbefore[2].fit.size() == m.fitted.size();
+			for (intptr_t r = 0; ok && r < fbefore[2].fit.size(); r++)
+				ok = std::abs(fbefore[2].fit[r] - m.fitted[r]) <= 1e-9 * (1.0 + std::abs(m.fitted[r]));
+			check(ok, "thin plate random smooths: two smoothing parameters each, and predict() of the data of the fit = the "
+			          "fitted values");
 		}
 		{
 			auto &m = smooth->model(5);
@@ -435,10 +453,10 @@ int main(int argc, char **argv)
 		try
 		{
 			sreload->open();
-			check(sreload->model_count() == NS, "smooth and Bayesian: the analysis is reloaded with its eight models");
+			check(sreload->model_count() == NS, "smooth and Bayesian: the analysis is reloaded with its ten models");
 			if (sreload->model_count() == NS)
 			{
-				for (int i = 6; i < 8; i++)
+				for (int i = 6; i < 10; i++)
 				{
 					auto &m = sreload->model(i), &m0 = smooth->model(i);
 					bool same_terms = m.smooth_terms.size() == m0.smooth_terms.size() &&
@@ -446,9 +464,12 @@ int main(int argc, char **argv)
 					for (intptr_t k = 0; same_terms && k < m.smooth_terms.size(); k++)
 						same_terms = m.smooth_terms[k].factor == m0.smooth_terms[k].factor &&
 						             m.smooth_terms[k].n_penalties == m0.smooth_terms[k].n_penalties &&
-						             m.smooth_terms[k].basis_data.penalty_diag == m0.smooth_terms[k].basis_data.penalty_diag;
-					check(same_terms, std::string(sname[i]) + ": the grouping factor, the three smoothing parameters and the "
-					                  "penalties survive the reload");
+						             m.smooth_terms[k].basis_data.penalty_diag == m0.smooth_terms[k].basis_data.penalty_diag &&
+						             m.smooth_terms[k].basis_data.fs_base == m0.smooth_terms[k].basis_data.fs_base &&
+						             m.smooth_terms[k].basis_data.shift == m0.smooth_terms[k].basis_data.shift &&
+						             m.smooth_terms[k].basis_data.knots.size() == m0.smooth_terms[k].basis_data.knots.size();
+					check(same_terms, std::string(sname[i]) + ": the grouping factor, the smoothing parameters, the "
+					                  "penalties and the basis survive the reload");
 					check(same_pred(stats::predict_at(m, *sdata, sopts), fbefore[(size_t) (i - 6)]),
 					      std::string(sname[i]) + ": predictions with the random curves (and their SEs) after reload = before");
 					check(same_pred(stats::predict_at(m, *sdata, snone), fnone[(size_t) (i - 6)]),
@@ -461,6 +482,9 @@ int main(int argc, char **argv)
 					auto srafter = stats::compute_scaled_residuals(sreload->model(6), sropt);
 					check(srbefore.random_effects_redrawn && same(srafter.residuals, srbefore.residuals),
 					      "random smooths: scaled residuals (the random smooths redrawn) after reload = before");
+					auto srafter_tp = stats::compute_scaled_residuals(sreload->model(8), sropt);
+					check(srbefore_tp.random_effects_redrawn && same(srafter_tp.residuals, srbefore_tp.residuals),
+					      "thin plate random smooths: scaled residuals (the random smooths redrawn) after reload = before");
 				}
 				catch (std::exception &e)
 				{
@@ -506,6 +530,42 @@ int main(int argc, char **argv)
 		catch (std::exception &e)
 		{
 			check(false, std::string("smooth and Bayesian: reload fails: ") + e.what());
+		}
+
+		// A cubic random smooth saved before fix batch 13d, when a bare s(x, g, bs=fs) meant the cubic version (it now
+		// means the thin plate version with m = 1): the formula is spelled with xt=cr on reload, from the saved basis, so
+		// that the model predicts and refits as the cubic term it is.
+		{
+			QFile f(QString::fromUtf8(spath.data()));
+			QByteArray text;
+			if (f.open(QIODevice::ReadOnly)) { text = f.readAll(); f.close(); }
+			const QByteArray now("bs=fs, k=5, xt=cr"), before("bs=fs, k=5");
+			check(text.contains(now), "random smooths: the cubic term is saved with xt=cr");
+			text.replace(now, before);
+			String opath(QDir(tmp.path()).filePath(QStringLiteral("smooth_old.phon-analysis")).toUtf8().constData());
+			QFile o(QString::fromUtf8(opath.data()));
+			if (o.open(QIODevice::WriteOnly)) { o.write(text); o.close(); }
+			auto oreload = Handle<Analysis>::make(nullptr, opath);
+			try
+			{
+				oreload->open();
+				auto &m = oreload->model(6);
+				check(std::string(m.formula.data(), (size_t) m.formula.size()).find("xt=cr") != std::string::npos &&
+				      m.smooth_terms[1].basis_data.fs_version() == "cr",
+				      "a cubic random smooth saved with a bare bs=fs: its formula reads xt=cr after reload (" +
+				      std::string(m.formula.data(), (size_t) m.formula.size()) + ")");
+				check(same_pred(stats::predict_at(m, *sdata, sopts), fbefore[0]),
+				      "a cubic random smooth saved with a bare bs=fs: predictions after reload = before");
+				oreload->refit(6);
+				auto &r = oreload->model(6);
+				check(r.smooth_terms[1].basis_data.fs_version() == "cr" && r.smooth_lambda_count() == 7 &&
+				      std::abs(r.loglik - smooth->model(6).loglik) < 1e-9 * std::abs(smooth->model(6).loglik),
+				      "a cubic random smooth saved with a bare bs=fs: a refit is the cubic fit");
+			}
+			catch (std::exception &e)
+			{
+				check(false, std::string("a cubic random smooth saved with a bare bs=fs: reload fails: ") + e.what());
+			}
 		}
 	}
 

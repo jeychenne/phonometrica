@@ -116,6 +116,28 @@ Array<FixedTerm> hierarchical_closure(const Array<FixedTerm> &terms);
 // Represents a penalized regression spline of a numeric covariate (or, for
 // te(), of several).
 // When 'by' is non-empty, a separate smooth is fitted for each level of the factor.
+// The version of a random smooth s(x, g, bs=fs) written without xt= and
+// without m=: "tp1", the thin plate version with a penalty on the first
+// derivative (mgcv's s(x, g, bs = "fs", m = 1), the random smooth of the GAM
+// tutorials), or "cr", the cubic version (mgcv's s(x, g, bs = "fs",
+// xt = "cr")). mgcv's own bare s(x, g, bs = "fs") is the thin plate version
+// with m = 2, whose fit depends on the order of the rows in mgcv (the
+// orientation of its two ridges is decided by rounding), which Phonometrica
+// does not offer. This is the only place where the default is decided; the
+// parser (default k), SmoothTerm::fs_version(), the labels, to_string() and
+// to_r_string() follow it.
+inline const char *default_random_smooth_version() { return "tp1"; }
+
+// The end of the label of a random smooth of the given version, after
+// "s(x, g": ", bs=fs)" for the default version, otherwise the option that
+// selects it (", bs=fs, xt=cr)" or ", bs=fs, m=1)").
+inline const char *factor_smooth_label_tail(const String &version)
+{
+	if (version == default_random_smooth_version()) return ", bs=fs)";
+	if (version == "tp1") return ", bs=fs, m=1)";
+	return ", bs=fs, xt=cr)";
+}
+
 struct SmoothTerm
 {
 	String variable;           // covariate name, e.g. "duration"; for te(), the
@@ -132,14 +154,17 @@ struct SmoothTerm
 	// keeps the two variables in the order written; fit() puts the numeric one
 	// in `variable` (mgcv accepts either order). Empty for other terms.
 	String factor;
-	// The m= of an fs term, as written (0 if absent). It has no effect on the
-	// cubic regression spline basis, as in mgcv with xt = "cr"; fit() notes it.
+	// The m= of an fs term, as written (0 if absent): m=1 selects the thin
+	// plate version (see fs_version()); with xt=cr it has no effect, as in
+	// mgcv (fit() notes it); m=2 on the thin plate basis is refused.
 	intptr_t m = 0;
+	// The xt= of an fs term, as written: "cr", "tp" or empty.
+	String xt;
 
 	bool operator==(const SmoothTerm &other) const
 	{
 		return variable == other.variable && by == other.by && basis == other.basis && k == other.k
-		       && factor == other.factor && m == other.m
+		       && factor == other.factor && m == other.m && xt == other.xt
 		       && std::equal(margins.begin(), margins.end(), other.margins.begin(), other.margins.end())
 		       && std::equal(margin_k.begin(), margin_k.end(), other.margin_k.begin(), other.margin_k.end());
 	}
@@ -150,6 +175,23 @@ struct SmoothTerm
 
 	// A random smooth s(x, g, bs=fs).
 	bool is_factor_smooth() const { return basis == "fs"; }
+
+	// The version of a random smooth: "tp1" (mgcv's s(x, g, bs = "fs", m = 1):
+	// thin plate regression spline, penalty on the first derivative, a random
+	// intercept) or "cr" (mgcv's s(x, g, bs = "fs", xt = "cr"): cubic
+	// regression spline, penalty on the second derivative, two ridges on
+	// straight lines). xt=cr gives "cr" whatever m (as in mgcv, m has no effect
+	// there); xt=tp or m=1 gives "tp1"; a term with neither takes
+	// default_random_smooth_version().
+	String fs_version() const;
+
+	// The basis of the curves: "cr" or "tp".
+	String fs_basis() const { return fs_version() == "cr" ? String("cr") : String("tp"); }
+
+	// The dimension k of a term written without k=: mgcv's default, 9 for a
+	// thin plate random smooth with m = 1 (8 plus the null space), 10
+	// otherwise.
+	intptr_t default_k() const;
 
 	// Opening of the term: "s(", "te(" or "ti(".
 	String head() const { return is_tensor() ? basis + "(" : String("s("); }
@@ -168,7 +210,8 @@ struct SmoothTerm
 	//   s(duration, by=vowel)    → s(duration, by = vowel, bs = "cr", k = 10)
 	//   s(speaker, bs=re)        → s(speaker, bs = "re")
 	//   s(speaker, by=x, bs=re)  → s(speaker, by = x, bs = "re")
-	//   s(time, spk, bs=fs, k=5) → s(time, spk, bs = "fs", xt = "cr", k = 5)
+	//   s(time, spk, bs=fs)      → s(time, spk, bs = "fs", m = 1, k = 9)
+	//   s(time, spk, bs=fs, xt=cr, k=5) → s(time, spk, bs = "fs", xt = "cr", k = 5)
 	//   te(duration, age)        → te(duration, age, bs = "cr", k = c(5, 5))
 	//   ti(duration, age)        → ti(duration, age, bs = "cr", k = c(5, 5))
 	// With these, mgcv builds the same basis, constraint and penalty (scaled

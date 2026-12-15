@@ -24,10 +24,16 @@
  * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
  * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
  * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of    *
- * random smooths s(x, g, bs = "fs", xt = "cr") (build_fs_basis, SmoothBasis::predict_factor_smooth) is adapted from   *
- * smooth.construct.fs.smooth.spec, nat.param (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty      *
- * scaling (penalty_scale) is translated from the scale.penalty block of smoothCon (R/smooth.r). The other parts       *
- * reimplement the method: the cubic regression spline basis (smooth.construct.cr.smooth.spec; Green & Silverman 1994; *
+ * random smooths s(x, g, bs = "fs", xt = "cr") and s(x, g, bs = "fs", m = 1) (assemble_factor_smooth,                 *
+ * build_fs_basis, build_fs_tp_basis, SmoothBasis::predict_factor_smooth) is adapted from                              *
+ * smooth.construct.fs.smooth.spec, nat.param                                                                          *
+ * (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty scaling (penalty_scale) is translated from the  *
+ * scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement the method: the one-dimensional thin     *
+ * plate regression spline basis with m = 1 (build_fs_tp_basis, thin_plate_knots; smooth.construct.tp.smooth.spec and  *
+ * Wood 2003: the shift of x by its mean, knots at its distinct values, the truncated eigen-decomposition and the      *
+ * null space; mgcv's C routines construct_tprs and predict_tprs were not read; with more than 2,000 distinct values   *
+ * the knots are chosen by a rule of Phonometrica's), the cubic regression spline basis                                *
+ * (smooth.construct.cr.smooth.spec; Green & Silverman 1994;                                                           *
  * Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and   *
  * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
  * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
@@ -35,6 +41,9 @@
  * docs/about/acknowledgements.rst.                                                                                    *
  *                                                                                                                     *
  * References:                                                                                                         *
+ *   - Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal Statistical Society, Series B 65(1),    *
+ *     95-114.                                                                                                         *
+ *   - Golub, G. H. & Van Loan, C. F. (2013). Matrix Computations (4th ed.). Johns Hopkins University Press.           *
  *   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.      *
  *     Biometrics 62(4), 1025-1036.                                                                                    *
  *                                                                                                                     *
@@ -51,6 +60,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <random>
 #include <set>
 #include <phon/analysis/smooth.hpp>
 
@@ -811,26 +821,26 @@ Array<double> SmoothBasis::predict(const std::vector<std::vector<double>> &x_new
 // comes first (the second or the third smoothing parameter of mgcv) depends
 // on the rounding of two eigenvalues near zero; here it is always the
 // projection of e₁ first. The fit does not depend on that order.
-SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &levels,
-                           const std::vector<intptr_t> &level_index, intptr_t k)
+// The factor-smooth construction on top of a raw basis of x, shared by the
+// cubic (build_fs_basis) and thin plate (build_fs_tp_basis) versions:
+// adapted from smooth.construct.fs.smooth.spec and nat.param (type 1,
+// unit.fnorm = TRUE) of mgcv 1.9-3 (see the header). B (n × K) is the raw
+// basis over the rows of the fit, S (K × K) its penalty of rank K − M, and
+// N (K × M) the raw coefficients of a basis of the penalty's null space (the
+// polynomials it leaves unpenalized). Fills the basis (each row in its
+// level's block of K columns), the 1 + M diagonal penalties (wiggliness,
+// then one ridge per null-space direction) with mgcv's scale.penalty, and
+// returns the K × K reparameterisation P (a level's block is B P).
+static Matrix<double> assemble_factor_smooth(SmoothBasis &sb, Matrix<double> B, const Matrix<double> &S,
+                                             const Matrix<double> &N, const Array<String> &levels,
+                                             const std::vector<intptr_t> &level_index, const char *basis_name)
 {
 	using namespace Eigen;
-
-	if (k < 3) {
-		throw error("Cubic regression spline requires k >= 3 (got %)", k);
-	}
-	const intptr_t n = (intptr_t) x.size();
+	const intptr_t n = B.rows();
+	const intptr_t k = B.cols();
+	const intptr_t M = N.cols();
+	const intptr_t r = k - M;   // rank of the penalty
 	const intptr_t J = levels.size();
-	if (n == 0 || J == 0) {
-		throw error("Cannot build a random smooth from empty data");
-	}
-	if ((intptr_t) level_index.size() != n) {
-		throw error("Random smooth: one level per observation expected");
-	}
-
-	auto knots_vec = place_knots_at_quantiles(x, k);
-	auto cm = build_cr_matrices(knots_vec);
-	Matrix<double> B = evaluate_cr_basis(x, knots_vec, cm.F);   // n × K
 
 	// 2. B = QR; RSR = R⁻ᵀ S R⁻¹.
 	HouseholderQR<Matrix<double>> qr(B);
@@ -843,11 +853,10 @@ SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &le
 		}
 	}
 	auto Rt = R.transpose().triangularView<Lower>();
-	Matrix<double> A = Rt.solve(cm.S);                       // R⁻ᵀ S
+	Matrix<double> A = Rt.solve(S);                          // R⁻ᵀ S
 	Matrix<double> RSR = Rt.solve(Matrix<double>(A.transpose())).transpose();   // R⁻ᵀ S R⁻¹
 	RSR = 0.5 * (RSR + RSR.transpose()).eval();
 	SelfAdjointEigenSolver<Matrix<double>> es(RSR);
-	const intptr_t r = k - 2;   // rank of the cr penalty
 
 	// Range part, by decreasing eigenvalue (mgcv's order): columns e_i / √d_i.
 	Matrix<double> C(k, k);     // in Q coordinates: X = Q C
@@ -855,27 +864,32 @@ SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &le
 	{
 		intptr_t e = k - 1 - j;
 		double d = es.eigenvalues()[e];
-		if (!(d > 0)) throw error("Random smooth: the penalty of the cubic basis is not positive semi-definite");
+		if (!(d > 0)) throw error("Random smooth: the penalty of the % basis is not positive semi-definite", basis_name);
 		C.col(j) = es.eigenvectors().col(e) / std::sqrt(d);
 	}
 
-	// Null space, exactly: the raw coefficients of the straight lines 1 and x
-	// are 1 and the knots (the cr basis reproduces them), R times those in Q
-	// coordinates. Orthonormal basis U (k × 2) of that plane; the first
-	// direction is the projection of e₁ on it, the second its orthogonal
-	// complement in the plane.
+	// Null space, exactly: R N in Q coordinates. Orthonormal basis U (k × M)
+	// of it. With M = 2 (the straight lines of the cubic basis), the first
+	// direction is the projection of e₁ on the plane and the second its
+	// orthogonal complement (see build_fs_basis); with M = 1 (the constant
+	// of the thin plate basis with m = 1) the direction is unique.
 	{
-		Matrix<double> L(k, 2);
-		for (intptr_t i = 0; i < k; i++) { L(i, 0) = 1.0; L(i, 1) = knots_vec[(size_t) i]; }
-		Matrix<double> Nq = R * L;
+		Matrix<double> Nq = R * N;
 		HouseholderQR<Matrix<double>> qn(Nq);
-		Matrix<double> U = qn.householderQ() * Matrix<double>::Identity(k, 2);
-		Vector2d a(U(0, 0), U(0, 1));   // U' e₁
-		double na = a.norm();
-		Vector2d u1 = (na > 1e-10) ? Vector2d(a / na) : Vector2d(1.0, 0.0);
-		Vector2d u2(-u1[1], u1[0]);
-		C.col(r) = U * u1;
-		C.col(r + 1) = U * u2;
+		Matrix<double> U = qn.householderQ() * Matrix<double>::Identity(k, M);
+		if (M == 2)
+		{
+			Vector2d a(U(0, 0), U(0, 1));   // U' e₁
+			double na = a.norm();
+			Vector2d u1 = (na > 1e-10) ? Vector2d(a / na) : Vector2d(1.0, 0.0);
+			Vector2d u2(-u1[1], u1[0]);
+			C.col(r) = U * u1;
+			C.col(r + 1) = U * u2;
+		}
+		else
+		{
+			for (intptr_t j = 0; j < M; j++) C.col(r + j) = U.col(j);
+		}
 	}
 
 	// P = R⁻¹ C, X = B P.
@@ -891,23 +905,18 @@ SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &le
 		Xb.leftCols(r) *= scale;
 		P.leftCols(r) *= scale;
 		D = scale * scale;
-		double msn = Xb.rightCols(2).squaredNorm() / double(n * 2);
+		double msn = Xb.rightCols(M).squaredNorm() / double(n * M);
 		double scalef = 1.0 / std::sqrt(msn);
-		Xb.rightCols(2) *= scalef;
-		P.rightCols(2) *= scalef;
+		Xb.rightCols(M) *= scalef;
+		P.rightCols(M) *= scalef;
 	}
 
-	SmoothBasis sb;
 	sb.type = "fs";
 	sb.k = k;
 	sb.k_eff = k * J;
 	sb.penalty_rank = r * J;
 	sb.null_dim = 0;
 	sb.levels = levels;
-	sb.knots = Array<double>(k, 0.0);
-	for (intptr_t i = 0; i < k; i++) sb.knots[i] = knots_vec[(size_t) i];
-	sb.F_deriv2 = to_array(cm.F);
-	sb.Z_absorb = to_array(P);   // the reparameterisation P (k × k): a level's block is B_raw P
 
 	// 4. Basis: each row in its level's block.
 	sb.B = Array<double>(n, sb.k_eff, 0.0);
@@ -925,25 +934,301 @@ SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &le
 		max_row_sum = std::max(max_row_sum, rs);
 	}
 
-	// Penalties: wiggliness, then the ridges on the two null-space columns.
-	for (int m = 0; m < 3; m++)
+	// Penalties: wiggliness, then the ridges on the null-space columns.
+	for (intptr_t m = 0; m <= M; m++)
 	{
-		Array<double> S(sb.k_eff, sb.k_eff, 0.0);
+		Array<double> Sm(sb.k_eff, sb.k_eff, 0.0);
 		for (intptr_t l = 0; l < J; l++)
 		{
 			if (m == 0) {
-				for (intptr_t j = 0; j < r; j++) S(l * k + j, l * k + j) = D;
+				for (intptr_t j = 0; j < r; j++) Sm(l * k + j, l * k + j) = D;
 			}
 			else {
-				S(l * k + r + m - 1, l * k + r + m - 1) = 1.0;
+				Sm(l * k + r + m - 1, l * k + r + m - 1) = 1.0;
 			}
 		}
-		sb.S.push_back(std::move(S));
+		sb.S.push_back(std::move(Sm));
 		// 5. scale.penalty: ‖X‖∞² / ‖S‖₁ (‖S‖₁ = D or 1, the matrices being diagonal).
 		double norm1 = (m == 0) ? D : 1.0;
 		sb.S_scale.push_back(max_row_sum > 0.0 ? max_row_sum * max_row_sum / norm1 : 1.0);
 		sb.penalty_diag.push_back(norm1 * sb.S_scale.back());
 	}
+	return P;
+}
+
+SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &levels,
+                           const std::vector<intptr_t> &level_index, intptr_t k)
+{
+	if (k < 3) {
+		throw error("Cubic regression spline requires k >= 3 (got %)", k);
+	}
+	const intptr_t n = (intptr_t) x.size();
+	const intptr_t J = levels.size();
+	if (n == 0 || J == 0) {
+		throw error("Cannot build a random smooth from empty data");
+	}
+	if ((intptr_t) level_index.size() != n) {
+		throw error("Random smooth: one level per observation expected");
+	}
+
+	auto knots_vec = place_knots_at_quantiles(x, k);
+	auto cm = build_cr_matrices(knots_vec);
+	Matrix<double> B = evaluate_cr_basis(x, knots_vec, cm.F);   // n × K
+
+	// The straight lines 1 and x: the cr basis reproduces them with the raw
+	// coefficients 1 and the knots.
+	Matrix<double> N(k, 2);
+	for (intptr_t i = 0; i < k; i++) { N(i, 0) = 1.0; N(i, 1) = knots_vec[(size_t) i]; }
+
+	SmoothBasis sb;
+	Matrix<double> P = assemble_factor_smooth(sb, std::move(B), cm.S, N, levels, level_index, "cubic");
+	sb.fs_base = "cr";
+	sb.knots = Array<double>(k, 0.0);
+	for (intptr_t i = 0; i < k; i++) sb.knots[i] = knots_vec[(size_t) i];
+	sb.F_deriv2 = to_array(cm.F);
+	sb.Z_absorb = to_array(P);   // the reparameterisation P (k × k): a level's block is B_raw P
+	sb.mean = vector_mean_local(x);
+	return sb;
+}
+
+
+// =====================================================================
+// Thin plate regression splines (one covariate)
+// =====================================================================
+//
+// Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal
+// Statistical Society, Series B 65(1), 95-114. For one covariate and a
+// penalty on the m-th derivative (2m > 1), the thin plate spline through
+// the knots u_1 ... u_n is f(x) = Σ_j δ_j η(|x − u_j|) + Σ_p α_p x^p
+// (p < m), with T'δ = 0 (T_jp = u_j^p) and penalty δ'Eδ, E_ij = η(|u_i − u_j|),
+// η(r) = Γ(1/2 − m) / (2^{2m} √π (m − 1)!) r^{2m−1} (−r/2 for m = 1). The
+// regression spline truncates E to its k largest eigenvalues in absolute
+// value, E ≈ U_k D_k U_k', puts δ = U_k δ_k, and absorbs the constraint
+// T'U_k δ_k = 0 through δ_k = Z δ_z with Z (k × (k − M)) an orthonormal
+// basis of the complement of U_k'T: the basis is [E(x, u) U_k Z, T(x)],
+// penalty Z'D_k Z on the first k − M coefficients, M = m.
+//
+// Reimplements the method of mgcv 1.9-3 (smooth.construct.tp.smooth.spec,
+// Copyright (C) Simon N. Wood, GNU GPL version 2 or later; see the header)
+// with its conventions: x and the knots are shifted by the mean of x over
+// the rows of the fit, the knots are the distinct values of x (more than
+// 2,000: see thin_plate_knots), the eigenvectors of the k largest
+// eigenvalues in absolute value are kept. mgcv's C routine (construct_tprs)
+// was not read; its basis spans the same space with the same penalty
+// (checked on its model matrices), which is all the factor-smooth
+// reparameterisation depends on when the null space has dimension 1. The
+// k leading eigenvectors are computed by a full decomposition, or with more
+// than 300 knots by subspace iteration (mgcv uses Lanczos iterations); the
+// eigenvectors agree to rounding.
+
+namespace {
+
+static double thin_plate_eta(double r, intptr_t m)
+{
+	// d = 1: η(r) = Γ(1/2 − m) / (2^{2m} √π (m − 1)!) r^{2m−1}.
+	double c = std::tgamma(0.5 - double(m)) / (std::pow(2.0, 2.0 * double(m)) * std::sqrt(M_PI) * std::tgamma(double(m)));
+	return c * std::pow(r, double(2 * m - 1));
+}
+
+// [η(|x_i − u_j|) ... , x_i^p ...] W for the rows of xs (shifted x), with
+// u the shifted knots and W ((n_u + M) × K), in blocks of rows.
+static Matrix<double> thin_plate_rows(const std::vector<double> &xs, const std::vector<double> &us, intptr_t m,
+                                      const Matrix<double> &W)
+{
+	const intptr_t n = (intptr_t) xs.size(), nu = (intptr_t) us.size(), K = W.cols(), M = m;
+	Matrix<double> out(n, K);
+	const intptr_t chunk = 512;
+	Matrix<double> E;
+	for (intptr_t i0 = 0; i0 < n; i0 += chunk)
+	{
+		const intptr_t nc = std::min(chunk, n - i0);
+		E.resize(nc, nu + M);
+		for (intptr_t i = 0; i < nc; i++)
+		{
+			const double xv = xs[(size_t) (i0 + i)];
+			for (intptr_t j = 0; j < nu; j++) E(i, j) = thin_plate_eta(std::abs(xv - us[(size_t) j]), m);
+			double pw = 1.0;
+			for (intptr_t p = 0; p < M; p++) { E(i, nu + p) = pw; pw *= xv; }
+		}
+		out.middleRows(i0, nc).noalias() = E * W;
+	}
+	return out;
+}
+
+// The k eigenpairs of the symmetric E with the largest eigenvalues in
+// absolute value, in decreasing order of |eigenvalue|, by subspace iteration
+// with Rayleigh-Ritz projection on a block of p = k + max(10, k) vectors
+// (Golub & Van Loan 2013, §8.2.4 and §10.1): about n² p operations per
+// iteration instead of the n³ of a full decomposition, for many knots.
+// Converged when every residual ‖E u_j − d_j u_j‖ is below 1e-13 |d_1|; false
+// if it does not converge (the caller then uses the full decomposition).
+// The starting block is a fixed pseudo-random one, so that the result does
+// not change between runs.
+static bool leading_eigenpairs(const Matrix<double> &E, intptr_t k, Matrix<double> &U, ColVector<double> &D)
+{
+	using namespace Eigen;
+	const intptr_t n = E.rows();
+	const intptr_t p = std::min(n, k + std::max<intptr_t>(10, k));
+	if (p >= n) return false;
+	std::mt19937 gen(20031);
+	Matrix<double> Q(n, p);
+	for (intptr_t j = 0; j < p; j++)
+		for (intptr_t i = 0; i < n; i++) Q(i, j) = double(gen()) / 4294967296.0 - 0.5;
+	Q = HouseholderQR<Matrix<double>>(Q).householderQ() * Matrix<double>::Identity(n, p);
+	Matrix<double> Z(n, p);
+	for (int iter = 0; iter < 1000; iter++)
+	{
+		Z.noalias() = E * Q;
+		Matrix<double> H = Q.transpose() * Z;
+		H = 0.5 * (H + H.transpose()).eval();
+		SelfAdjointEigenSolver<Matrix<double>> es(H);
+		if (es.info() != Success) return false;
+		std::vector<intptr_t> order((size_t) p);
+		std::iota(order.begin(), order.end(), 0);
+		std::stable_sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
+			return std::abs(es.eigenvalues()[a]) > std::abs(es.eigenvalues()[b]);
+		});
+		Matrix<double> W(p, p);
+		ColVector<double> theta(p);
+		for (intptr_t j = 0; j < p; j++)
+		{
+			W.col(j) = es.eigenvectors().col(order[(size_t) j]);
+			theta[j] = es.eigenvalues()[order[(size_t) j]];
+		}
+		Q = Q * W;   // Ritz vectors
+		Z = Z * W;   // E times them
+		double worst = 0.0;
+		for (intptr_t j = 0; j < k; j++) worst = std::max(worst, (Z.col(j) - theta[j] * Q.col(j)).norm());
+		if (worst <= 1e-13 * std::abs(theta[0]))
+		{
+			U = Q.leftCols(k);
+			D = theta.head(k);
+			return true;
+		}
+		Q = HouseholderQR<Matrix<double>>(Z).householderQ() * Matrix<double>::Identity(n, p);
+	}
+	return false;
+}
+
+} // anonymous namespace
+
+
+std::vector<double> thin_plate_knots(const std::vector<double> &x, intptr_t max_knots)
+{
+	std::vector<double> u(x.begin(), x.end());
+	std::sort(u.begin(), u.end());
+	u.erase(std::unique(u.begin(), u.end()), u.end());
+	const intptr_t nu = (intptr_t) u.size();
+	if (max_knots < 2 || nu <= max_knots) return u;
+	std::vector<double> sel((size_t) max_knots);
+	const double step = double(nu - 1) / double(max_knots - 1);
+	for (intptr_t i = 0; i < max_knots; i++)
+	{
+		intptr_t idx = (intptr_t) std::llround(double(i) * step);
+		sel[(size_t) i] = u[(size_t) std::min(idx, nu - 1)];
+	}
+	return sel;
+}
+
+
+// The random smooth on the thin plate basis with m = 1: the basis above
+// (M = 1, T = 1), then the factor-smooth construction of build_fs_basis
+// (adapted from mgcv, see assemble_factor_smooth), whose null space is the
+// constant alone: one ridge, on a column of ones (±1 after unit.fnorm).
+SmoothBasis build_fs_tp_basis(const std::vector<double> &x, const Array<String> &levels,
+                              const std::vector<intptr_t> &level_index, intptr_t k,
+                              const std::vector<double> &knots_in)
+{
+	using namespace Eigen;
+	const intptr_t m = 1, M = 1;
+	if (k < M + 1) {
+		throw error("The thin plate random smooth requires k >= % (got %)", M + 1, k);
+	}
+	const intptr_t n = (intptr_t) x.size();
+	const intptr_t J = levels.size();
+	if (n == 0 || J == 0) {
+		throw error("Cannot build a random smooth from empty data");
+	}
+	if ((intptr_t) level_index.size() != n) {
+		throw error("Random smooth: one level per observation expected");
+	}
+
+	std::vector<double> knots = knots_in.empty() ? thin_plate_knots(x) : knots_in;
+	const intptr_t nu = (intptr_t) knots.size();
+	if (nu < k) {
+		throw error("The random smooth has k = % but its covariate has only % distinct values: lower k", k, nu);
+	}
+
+	// Shift by the mean of x (as mgcv's mean(), in long double with a
+	// second pass).
+	long double acc = 0.0L;
+	for (double v : x) acc += v;
+	long double mu = acc / (long double) n;
+	long double corr = 0.0L;
+	for (double v : x) corr += (long double) v - mu;
+	const double shift = (double) (mu + corr / (long double) n);
+	std::vector<double> xs((size_t) n), us((size_t) nu);
+	for (intptr_t i = 0; i < n; i++) xs[(size_t) i] = x[(size_t) i] - shift;
+	for (intptr_t j = 0; j < nu; j++) us[(size_t) j] = knots[(size_t) j] - shift;
+
+	// E and its k eigenvectors of largest |eigenvalue|.
+	Matrix<double> E(nu, nu);
+	for (intptr_t i = 0; i < nu; i++)
+		for (intptr_t j = 0; j <= i; j++)
+			E(i, j) = E(j, i) = thin_plate_eta(std::abs(us[(size_t) i] - us[(size_t) j]), m);
+	// With many knots, subspace iteration (the full decomposition of 2,000
+	// knots takes seconds); otherwise, or if it does not converge, the full
+	// decomposition.
+	Matrix<double> Uk(nu, k);
+	ColVector<double> Dk(k);
+	if (!(nu > 300 && leading_eigenpairs(E, k, Uk, Dk)))
+	{
+		SelfAdjointEigenSolver<Matrix<double>> es(E);
+		if (es.info() != Success) throw error("The thin plate basis of the random smooth could not be computed");
+		std::vector<intptr_t> order((size_t) nu);
+		std::iota(order.begin(), order.end(), 0);
+		std::stable_sort(order.begin(), order.end(), [&](intptr_t a, intptr_t b) {
+			return std::abs(es.eigenvalues()[a]) > std::abs(es.eigenvalues()[b]);
+		});
+		for (intptr_t j = 0; j < k; j++)
+		{
+			Uk.col(j) = es.eigenvectors().col(order[(size_t) j]);
+			Dk[j] = es.eigenvalues()[order[(size_t) j]];
+		}
+	}
+
+	// Constraint T'U_k δ_k = 0: Z = the last k − M columns of the Q of U_k'T.
+	Matrix<double> T(nu, M);
+	for (intptr_t j = 0; j < nu; j++)
+	{
+		double pw = 1.0;
+		for (intptr_t p = 0; p < M; p++) { T(j, p) = pw; pw *= us[(size_t) j]; }
+	}
+	Matrix<double> UtT = Uk.transpose() * T;
+	HouseholderQR<Matrix<double>> qz(UtT);
+	Matrix<double> Qz = qz.householderQ();
+	Matrix<double> Z = Qz.rightCols(k - M);
+
+	// UZ: [E(x, u) | T(x)] UZ = [E(x, u) U_k Z | T(x)].
+	Matrix<double> UZ = Matrix<double>::Zero(nu + M, k);
+	UZ.topLeftCorner(nu, k - M) = Uk * Z;
+	for (intptr_t p = 0; p < M; p++) UZ(nu + p, k - M + p) = 1.0;
+	Matrix<double> S = Matrix<double>::Zero(k, k);
+	S.topLeftCorner(k - M, k - M) = Z.transpose() * Dk.asDiagonal() * Z;
+	S = 0.5 * (S + S.transpose()).eval();
+
+	Matrix<double> B = thin_plate_rows(xs, us, m, UZ);   // n × K
+	Matrix<double> N = Matrix<double>::Zero(k, M);
+	for (intptr_t p = 0; p < M; p++) N(k - M + p, p) = 1.0;
+
+	SmoothBasis sb;
+	Matrix<double> P = assemble_factor_smooth(sb, std::move(B), S, N, levels, level_index, "thin plate");
+	sb.fs_base = "tp";
+	sb.p_order = m;
+	sb.shift = shift;
+	sb.knots = Array<double>(nu, 0.0);
+	for (intptr_t j = 0; j < nu; j++) sb.knots[j] = knots[(size_t) j];
+	sb.Z_absorb = to_array(Matrix<double>(UZ * P));   // W ((n_u + M) × K): a level's block is [E | T] W
 	sb.mean = vector_mean_local(x);
 	return sb;
 }
@@ -957,9 +1242,26 @@ Array<double> SmoothBasis::predict_factor_smooth(const std::vector<double> &x_ne
 	const intptr_t n = (intptr_t) x_new.size();
 	Array<double> out(n, k_eff, 0.0);
 	if (n == 0) return out;
-	Matrix<double> Braw = evaluate_margin(*this, x_new);   // n × k (the raw cr basis)
-	Map<const Matrix<double>> P(Z_absorb.data(), k, k);
-	Matrix<double> Xb = Braw * P;
+	Matrix<double> Xb;
+	if (is_thin_plate())
+	{
+		// [η(|x − u_j|) ..., 1] W, x and the knots shifted.
+		const intptr_t nu = knots.size(), M = p_order;
+		if (M < 1 || Z_absorb.nrow() != nu + M || Z_absorb.ncol() != k) {
+			throw error("The thin plate random smooth has no valid basis data: refit the model");
+		}
+		std::vector<double> xs((size_t) n), us((size_t) nu);
+		for (intptr_t i = 0; i < n; i++) xs[(size_t) i] = x_new[(size_t) i] - shift;
+		for (intptr_t j = 0; j < nu; j++) us[(size_t) j] = knots[j] - shift;
+		Map<const Matrix<double>> W(Z_absorb.data(), nu + M, k);
+		Xb = thin_plate_rows(xs, us, p_order, Matrix<double>(W));
+	}
+	else
+	{
+		Matrix<double> Braw = evaluate_margin(*this, x_new);   // n × k (the raw cr basis)
+		Map<const Matrix<double>> P(Z_absorb.data(), k, k);
+		Xb = Braw * P;
+	}
 	const intptr_t J = k > 0 ? k_eff / k : 0;
 	for (intptr_t i = 0; i < n; i++)
 	{

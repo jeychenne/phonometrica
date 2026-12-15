@@ -253,7 +253,7 @@ end_section()
 start_section("Satterthwaite's df with a smooth of time and a random smooth: invariances and bounds")
 
 var traj_tags = ["traj_re", "traj_fs"]
-var traj_milli = ["y_milli ~ grp + s(t) + s(speaker, bs=re)", "y_milli ~ grp + s(t) + s(t, speaker, bs=fs, k=5)"]
+var traj_milli = ["y_milli ~ grp + s(t) + s(speaker, bs=re)", "y_milli ~ grp + s(t) + s(t, speaker, bs=fs, xt=cr, k=5)"]
 for k = 1 to len(traj_tags) do
     var tag = traj_tags[k]
     var r = sat_models[tag]
@@ -300,8 +300,8 @@ var c30 = load(resolve_data_path("mixed_satterthwaite/crossed30.tsv"))
 var note_30 = fit("y ~ g + s(w) + s(speaker, bs=re)", c30, "gaussian", {"fit_method": "GCV"})
 sat_true("GCV, 30 speakers: no note [" & note_30.warning & "]", note_30.warning == "")
 # A random smooth by GCV with 10 speakers: the note names the random smooth.
-var note_fs = fit("y ~ grp + s(t) + s(t, speaker, bs=fs, k=5)", sat_traj, "gaussian", {"fit_method": "GCV"})
-sat_true("GCV, random smooth: note [" & note_fs.warning & "]", contains(note_fs.warning, "s(t, speaker, bs=fs)") and contains(note_fs.warning, "has 10 levels"))
+var note_fs = fit("y ~ grp + s(t) + s(t, speaker, bs=fs, xt=cr, k=5)", sat_traj, "gaussian", {"fit_method": "GCV"})
+sat_true("GCV, random smooth: note [" & note_fs.warning & "]", contains(note_fs.warning, "s(t, speaker, bs=fs, xt=cr") and contains(note_fs.warning, "has 10 levels"))
 end_section()
 
 

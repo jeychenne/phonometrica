@@ -248,9 +248,15 @@ below). The parts reimplemented are:
 - tensor product smooths ``te()`` and tensor product interactions ``ti()`` (``smooth.construct.tensor.smooth.spec``,
   ``tensor.prod.model.matrix``; Wood 2006; Wood 2017, §5.6);
 - random-effect smooths ``s(g, bs = "re")`` and ``s(g, by = x, bs = "re")`` (``smooth.construct.re.smooth.spec``);
-- random smooths, the factor-smooth interaction ``s(x, g, bs = "fs", xt = "cr")``
+- random smooths, the factor-smooth interaction ``s(x, g, bs = "fs", xt = "cr")`` and ``s(x, g, bs = "fs", m = 1)``
   (``smooth.construct.fs.smooth.spec`` with ``nat.param``, and ``Predict.matrix.fs.interaction``): a curve per level
-  of a factor, in the parameterisation where its three penalties are diagonal;
+  of a factor, in the parameterisation where its penalties are diagonal;
+- the one-dimensional thin plate regression spline basis of ``s(x, bs = "tp", m = 1)`` (Wood 2003;
+  ``smooth.construct.tp.smooth.spec``), on which ``s(x, g, bs = "fs", m = 1)`` is built: the same shift of the
+  covariate by its mean, knots at its distinct values (at most 2,000; with more, Phonometrica chooses them by a rule
+  of its own, where mgcv draws them at random, and Export to R passes them to mgcv as knots), the same truncated
+  eigen-decomposition and null space. mgcv's C routines for this basis (``construct_tprs``, ``predict_tprs``) were not
+  read: the construction follows the publication and was checked on mgcv's model matrices;
 - a penalized iteratively re-weighted least squares fit with step halving as in ``gam.fit3`` (with Phonometrica's own
   weights, convergence rule and thresholds), and smoothing-parameter selection by GCV or UBRE (``method =
   "GCV.Cp"``) and by REML, Laplace-approximate for non-Gaussian families
@@ -279,7 +285,9 @@ How the code relates to mgcv's source: the test of a spline smooth (``wood_test_
 translation of mgcv's ``testStat``; the test of a random-effect smooth (``reTest``, ``recov``), the loop of smooth
 tests (``summary.gam``), the tensor-product constructor (``smooth.construct.tensor.smooth.spec``) and the AR(1)
 transform (``bam.fit``, ``AR.resid``) and the random-smooth constructor (``smooth.construct.fs.smooth.spec``,
-``nat.param``, ``Predict.matrix.fs.interaction``) are adapted from mgcv's source; the penalty scaling (``scale.penalty``) and the
+``nat.param``, ``Predict.matrix.fs.interaction``, for both bases) are adapted from mgcv's source; the thin plate
+regression spline basis reimplements the method of ``smooth.construct.tp.smooth.spec`` (its R code was read, its C
+code was not); the penalty scaling (``scale.penalty``) and the
 test of a constant numeric by-variable are taken from ``smoothCon``; the other routines were written with the source
 as the reference. These parts are included under the terms of the GNU GPL version 3 or later, which mgcv's licence
 (GPL-2 or later) allows, and the source files concerned carry mgcv's copyright notice (Copyright (C) Simon N. Wood).
@@ -290,8 +298,8 @@ Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
   generalized linear models. *Journal of the Royal Statistical Society, Series B*, 73(1), 3–36.
 - Wood, S.N. (2017). *Generalized Additive Models: An Introduction with R* (2nd ed.). Chapman and Hall/CRC.
 
-The other works named above are listed in the references of :doc:`../analysis` (Wood 2004, Wood 2006, Wood 2013a,
-2013b, Wood, Pya & Säfken 2016).
+The other works named above are listed in the references of :doc:`../analysis` (Wood 2003, Wood 2004, Wood 2006,
+Wood 2013a, 2013b, Wood, Pya & Säfken 2016).
 
 The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
 package, by Jacolien van Rij, Martijn Wieling and R. Harald Baayen, with Hedderik van Rijn as contributor (GPL-2+),

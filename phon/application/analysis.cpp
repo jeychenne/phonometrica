@@ -30,6 +30,7 @@
 #include <phon/application/conc/concordance.hpp>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/formula.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/utils/xml.hpp>
 #include <phon/utils/file_system.hpp>
 
@@ -825,7 +826,17 @@ void Analysis::write()
 						add_data_node(sn, "BasisMean", String::format("%.17g", bd.mean));
 					if (std::isfinite(bd.by_mean))
 						add_data_node(sn, "BasisByMean", String::format("%.17g", bd.by_mean));
-					// Random smooth: the diagonal of its three scaled penalties.
+					// Random smooth on the thin plate basis (m = 1): the base,
+					// the order and the shift of x (its knots are BasisKnots,
+					// its matrix W BasisZAbsorb, (n_knots + m) × k).
+					if (bd.is_thin_plate())
+					{
+						add_data_node(sn, "BasisFsBase", bd.fs_base);
+						add_data_node(sn, "BasisOrder", String::convert(bd.p_order));
+						add_data_node(sn, "BasisShift", String::format("%.17g", bd.shift));
+					}
+					// Random smooth: the diagonal of its scaled penalties (three
+					// on the cubic basis, two on the thin plate one).
 					if (!bd.penalty_diag.empty())
 					{
 						Array<double> pd;
@@ -1205,6 +1216,9 @@ void Analysis::load()
 							double bd_mean = std::numeric_limits<double>::quiet_NaN();
 							double bd_by_mean = std::numeric_limits<double>::quiet_NaN();
 							Array<double> bd_penalty_diag;
+							String bd_fs_base;
+							intptr_t bd_order = 0;
+							double bd_shift = 0.0;
 							intptr_t bd_k_eff = 0;
 							intptr_t bd_penalty_rank = 0;
 							intptr_t bd_null_dim = 0;
@@ -1240,6 +1254,9 @@ void Analysis::load()
 								else if (sfn == "BasisMean")        bd_mean = parse_double_safe(sft);
 								else if (sfn == "BasisByMean")      bd_by_mean = parse_double_safe(sft);
 								else if (sfn == "BasisPenaltyDiag") bd_penalty_diag = parse_doubles(sft);
+								else if (sfn == "BasisFsBase")      bd_fs_base = sft;
+								else if (sfn == "BasisOrder")       bd_order = String(sft).to_int();
+								else if (sfn == "BasisShift")       bd_shift = parse_double_safe(sft);
 								else if (sfn == "BasisMargin")
 								{
 									// One margin of a te() or ti() term: a cr basis,
@@ -1291,9 +1308,29 @@ void Analysis::load()
 								bd.penalty_rank = bd_penalty_rank;
 								bd.null_dim = bd_null_dim;
 
-								// knots: 1D length k
-								if (flat_knots.size() == sm.k)
+								// knots: 1D length k; a thin plate random smooth: its
+								// knots (n_knots ≥ k) and W, (n_knots + m) × k.
+								const bool tp_fs = bd_type == "fs" && bd_fs_base == "tp";
+								if (tp_fs)
+								{
+									bd.fs_base = bd_fs_base;
+									bd.p_order = bd_order;
+									bd.shift = bd_shift;
+									const intptr_t nu = flat_knots.size();
+									if (nu >= sm.k && sm.k > 0 && bd_order > 0 &&
+									    flat_zabsorb.size() == (nu + bd_order) * sm.k)
+									{
+										bd.knots = flat_knots;
+										bd.Z_absorb = Array<double>(nu + bd_order, sm.k, 0.0);
+										for (intptr_t kk = 0; kk < flat_zabsorb.size(); kk++)
+											bd.Z_absorb.data()[kk] = flat_zabsorb[kk];
+									}
+								}
+								else if (flat_knots.size() == sm.k)
 									bd.knots = flat_knots;
+								// A random smooth without BasisFsBase is on the cubic basis
+								// (models saved before the thin plate version existed too).
+								if (bd_type == "fs" && !tp_fs) bd.fs_base = "cr";
 
 								// F_deriv2: k × k
 								if (sm.k > 0 && flat_fderiv2.size() == sm.k * sm.k)
@@ -1305,7 +1342,9 @@ void Analysis::load()
 
 								// Z_absorb: k × k_eff; for a random smooth (bs=fs),
 								// its reparameterisation P, k × k.
-								if (bd_type == "fs" && sm.k > 0 && flat_zabsorb.size() == sm.k * sm.k)
+								if (tp_fs)
+									;   // read above
+								else if (bd_type == "fs" && sm.k > 0 && flat_zabsorb.size() == sm.k * sm.k)
 								{
 									bd.Z_absorb = Array<double>(sm.k, sm.k, 0.0);
 									for (intptr_t kk = 0; kk < flat_zabsorb.size(); kk++)
@@ -1333,9 +1372,11 @@ void Analysis::load()
 							}
 							if (sm.is_tensor())
 								sm.n_penalties = std::max<intptr_t>(1, (intptr_t) sm.basis_data.margins.size());
-							// A random smooth: the wiggliness and the two ridges.
+							// A random smooth: the wiggliness and one ridge per
+							// null-space direction (two on the cubic basis, one on
+							// the thin plate basis with m = 1).
 							if (sm.is_factor_smooth())
-								sm.n_penalties = 3;
+								sm.n_penalties = sm.basis_data.fs_penalty_count();
 
 							m.smooth_terms.append(std::move(sm));
 						}
@@ -1546,6 +1587,20 @@ void Analysis::load()
 				// Normalized residuals are not stored: rebuild them from the
 				// residuals, ρ and the series starts.
 				m.compute_ar_residuals();
+				// Random smooths: a formula saved before the meaning of its
+				// spelling changed (the default version of s(x, g, bs=fs), or
+				// m=1 before the thin plate version) is spelled as the version
+				// the model was fitted with, so that Refit, Copy as script and
+				// Export to R give that model.
+				if (m.has_smooth_terms())
+				{
+					try
+					{
+						auto f = stats::Formula::parse(m.formula);
+						if (stats::spell_random_smooths_as_fitted(f, m)) m.formula = f.to_string();
+					}
+					catch (...) {}
+				}
 				m_models.push_back(std::move(m));
 			}
 		}

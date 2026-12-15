@@ -1447,7 +1447,7 @@ static String smooth_slice_label(const SmoothTerm &st, const String &level, cons
 		l.append(st.variable);
 		l.append(", ");
 		l.append(st.factor);
-		l.append(", bs=fs)");
+		l.append(factor_smooth_label_tail(st.fs_version()));
 		if (!level.empty())
 		{
 			l.append(":");
@@ -2182,7 +2182,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			{
 				// ── Random smooth s(x, g, bs=fs) ─────────────────────
 				// mgcv's factor-smooth interaction on the cr basis (see
-				// build_fs_basis): a curve of x per level of g, built on all
+				// build_fs_basis) or on the thin plate basis with m = 1
+				// (build_fs_tp_basis): a curve of x per level of g, built on all
 				// the rows; with a by-factor h, one masked copy per level of h
 				// (the same basis, penalties and scale, as smoothCon applies the
 				// by-variable after the construction), without the reference
@@ -2204,7 +2205,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 					throw error("The grouping factor '%' of the random smooth % has a single level in the rows used",
 					            st.factor, st.to_string());
 				}
-				auto basis = build_fs_basis(x_vals, glevels, idx, st.k);
+				auto basis = st.fs_basis() == "tp" ? build_fs_tp_basis(x_vals, glevels, idx, st.k)
+				                                   : build_fs_basis(x_vals, glevels, idx, st.k);
 				basis.variable = st.variable;
 
 				auto next_col = [&]() {
@@ -3113,47 +3115,138 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 
 	// ── Random smooths: notes ────────────────────────────────────────
 	// m= has no effect on the cubic regression spline basis (as in mgcv with
-	// xt = "cr": the cr basis has a fixed second-derivative penalty); it is
-	// accepted so that formulas written for mgcv's default thin plate basis
-	// (m = 1, Wieling 2018; Soskuthy 2021) can be used as they are. And
-	// s(g, bs=re) next to a random smooth of the same g duplicates the
-	// random intercept that the random smooth already contains (s(g, by=x,
-	// bs=re), the random slope in x); mgcv fits such a model as written, and
-	// so does Phonometrica, with a note.
+	// xt = "cr": the cr basis has a fixed second-derivative penalty); m=1
+	// without xt=cr selects the thin plate version. s(g, bs=re) next to a
+	// thin plate random smooth of the same g duplicates the random intercept
+	// that the random smooth already contains; next to a cubic one it does
+	// not (the cubic curves leave their straight line to two ridges on fixed
+	// lines, neither a constant), and it is then what gives a term that
+	// varies between the levels of g a standard error of the right size. A
+	// cubic random smooth without s(g, bs=re) in a model with such a term
+	// gets a note (simulations of batch 14 of the audit: standard errors
+	// about 0.8 of the true ones, 12 to 20 % rejections of a true null).
 	if (formula.has_smooth_terms())
 	{
 		auto note = [&](const String &msg) {
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(msg);
 		};
+		std::vector<std::string> done;
+		auto once = [&](const String &id) {
+			std::string k(id.data(), (size_t) id.size());
+			if (std::find(done.begin(), done.end(), k) != done.end()) return false;
+			done.push_back(k);
+			return true;
+		};
+		// The parametric terms that do not vary within the levels of g.
+		auto between_terms = [&](const String &g) {
+			std::vector<String> out;
+			intptr_t gcol = find_column(data, g);
+			if (gcol < 0) return out;
+			for (intptr_t t = 0; t < formula.fixed.size(); t++)
+			{
+				auto &ft = formula.fixed[t];
+				bool constant = true;
+				for (intptr_t v = 0; v < ft.variables.size() && constant; v++)
+				{
+					intptr_t vcol = find_column(data, ft.variables[v]);
+					if (vcol < 0 || vcol == gcol) { constant = false; break; }
+					std::map<String, String> first;
+					for (intptr_t row : rows)
+					{
+						String lv = data.get_cell(row, gcol), val = data.get_cell(row, vcol);
+						auto it = first.find(lv);
+						if (it == first.end()) first.emplace(lv, val);
+						else if (it->second != val) { constant = false; break; }
+					}
+				}
+				if (constant) out.push_back(ft.to_string());
+			}
+			return out;
+		};
 		for (intptr_t i = 0; i < formula.smooth.size(); i++)
 		{
 			auto &st = formula.smooth[i];
 			if (!st.is_factor_smooth()) continue;
-			if (st.m > 0)
+			// tp: the version with a random intercept (m = 1); otherwise the cubic
+			// version, whose straight lines are left to two ridges.
+			const bool tp = st.fs_version() == "tp1";
+			const char *which = "cubic";
+			String term = st.to_string();
+			if (st.m > 0 && st.fs_version() == "cr" && once(String("m|") + term))
 			{
-				String term = st.to_string();
-				note(String::format("The option m=%ld of the random smooth %s has no effect: its curves use the cubic "
-				                    "regression spline basis, whose penalty is always on the second derivative, so that "
-				                    "the straight line of each curve is left to two ridges, a random intercept and a "
-				                    "random slope. In mgcv, m=1 changes the default thin plate basis (xt=\"tp\"), not "
-				                    "the cubic one (xt=\"cr\"), which is what Phonometrica fits.", (long) st.m, term.data()));
+				note(String::format("The option m=%ld of the random smooth %s has no effect with xt=cr, as in mgcv: "
+				                    "the cubic regression spline has its penalty on the second derivative, and leaves "
+				                    "the straight line of each curve to two ridges. For the thin plate version whose "
+				                    "penalty is on the first derivative and whose curves include a random intercept, "
+				                    "write s(%s, %s, bs=fs, m=1).", (long) st.m, term.data(), st.variable.data(),
+				                    st.factor.data()));
 			}
+			bool has_re = false;
 			for (intptr_t j = 0; j < formula.smooth.size(); j++)
 			{
 				auto &re = formula.smooth[j];
 				if (re.basis != "re" || re.variable != st.factor) continue;
 				if (re.has_by() && re.by != st.variable) continue;
-				String reterm = re.to_string(), term = st.to_string();
-				const char *what = re.has_by() ? "random slope" : "random intercept";
-				note(String::format("%s duplicates the %s that the random smooth %s already contains: the curve of each "
-				                    "level of '%s' includes a random intercept and a random slope in '%s' (the straight "
-				                    "line that its wiggliness penalty leaves to two ridges, each with its own variance). "
-				                    "The model is fitted as written, as mgcv does, but the variance of the %s is then "
-				                    "shared between the two terms, and neither term's is interpretable on its own. Remove "
-				                    "%s unless this is intended.", reterm.data(), what, term.data(), st.factor.data(),
-				                    st.variable.data(), what, reterm.data()));
+				if (!re.has_by()) has_re = true;
+				String reterm = re.to_string();
+				if (!once(String("re|") + reterm + "|" + st.factor + "|" + st.fs_version())) continue;
+				if (tp)
+				{
+					// (a) A duplicate random intercept. A random slope is not
+					// duplicated: the slopes of the thin plate curves are part
+					// of their penalized wiggliness.
+					if (re.has_by()) continue;
+					note(String::format("%s duplicates the random intercept that the random smooth %s already contains: "
+					                    "the curve of each level of '%s' includes a random intercept (the constant, which "
+					                    "its penalty on the first derivative leaves to a ridge of its own). The model is "
+					                    "fitted as written, as mgcv does, but the variance of the random intercept is then "
+					                    "shared between the two terms, and neither term's is interpretable on its own. "
+					                    "Remove %s unless this is intended.", reterm.data(), term.data(),
+					                    st.factor.data(), reterm.data()));
+				}
+				else
+				{
+					// (b) Not a duplicate for a second-order version.
+					const char *what = re.has_by() ? "random slope" : "random intercept";
+					note(String::format("%s next to the random smooth %s is not a duplicate: the %s curves of %s leave "
+					                    "their straight line to two ridges on two lines fixed by the basis, neither of them "
+					                    "a constant, and %s adds a %s with a variance of its own. With s(%s, bs=re), a term "
+					                    "that varies between the levels of '%s' (a condition between speakers, for "
+					                    "example) gets a standard error of the right size. The variances of these terms "
+					                    "share the straight lines, so none of them is interpretable on its own. The thin "
+					                    "plate version s(%s, %s, bs=fs, m=1) includes a random intercept and needs no "
+					                    "such term.", reterm.data(), term.data(), which, term.data(), reterm.data(), what,
+					                    st.factor.data(), st.factor.data(), st.variable.data(), st.factor.data()));
+				}
 			}
+			// (c) Between-level terms with the cubic version alone.
+			if (tp || has_re) continue;
+			bool other_tp = false;
+			for (intptr_t j = 0; j < formula.smooth.size(); j++)
+				other_tp = other_tp || (formula.smooth[j].is_factor_smooth() && formula.smooth[j].factor == st.factor &&
+				                        formula.smooth[j].fs_version() == "tp1");
+			if (other_tp) continue;
+			auto between = between_terms(st.factor);
+			if (between.empty() || !once(String("between|") + st.factor)) continue;
+			String list;
+			for (size_t b = 0; b < between.size(); b++)
+			{
+				if (b > 0) list.append(b + 1 == between.size() ? " and " : ", ");
+				list.append("'");
+				list.append(between[b]);
+				list.append("'");
+			}
+			note(String::format("The term%s %s %s not vary within the levels of '%s' (%s between them, as a condition "
+			                    "between speakers does), and the only random term of '%s' is the %s random smooth %s, "
+			                    "whose curves have no random intercept of their own (their straight lines are left to two "
+			                    "ridges on lines fixed by the basis). The standard error of such a term can then be too "
+			                    "small: in simulations, 0.65 to 0.8 of the true one, with 12 to 20 %% rejections of a true "
+			                    "null at the 5 %% level. Use the thin plate version s(%s, %s, bs=fs, m=1), whose curves "
+			                    "include a random intercept, or add s(%s, bs=re).",
+			                    between.size() > 1 ? "s" : "", list.data(), between.size() > 1 ? "do" : "does",
+			                    st.factor.data(), between.size() > 1 ? "they vary" : "it varies", st.factor.data(), which,
+			                    term.data(), st.variable.data(), st.factor.data(), st.factor.data()));
 		}
 	}
 

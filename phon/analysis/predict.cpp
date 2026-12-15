@@ -882,6 +882,29 @@ static bool conditional_se(const Model &model, const std::vector<intptr_t> &idx,
 } // anonymous namespace
 
 
+bool spell_random_smooths_as_fitted(Formula &f, const Model &model)
+{
+	bool changed = false;
+	for (auto &st : f.smooth)
+	{
+		if (!st.is_factor_smooth()) continue;
+		for (auto &sm : model.smooth_terms)
+		{
+			if (!sm.is_factor_smooth() || sm.factor != st.factor || smooth_term_key(sm).variable != st.variable) continue;
+			if (sm.basis_data.type != "fs") break;   // no basis data: nothing to go by
+			const String v = sm.basis_data.fs_version();
+			if (v != st.fs_version())
+			{
+				st.xt = v == "cr" ? String("cr") : String();
+				st.m = v == "tp1" ? 1 : 0;
+				changed = true;
+			}
+			break;
+		}
+	}
+	return changed;
+}
+
 String smooth_term_label(const Model::SmoothResult &sm)
 {
 	auto key = smooth_term_key(sm);
@@ -893,7 +916,7 @@ String smooth_term_label(const Model::SmoothResult &sm)
 		l.append(key.variable);
 		l.append(", ");
 		l.append(sm.factor);
-		l.append(", bs=fs)");
+		l.append(factor_smooth_label_tail(sm.basis_data.fs_version()));
 		if (!key.level.empty())
 		{
 			l.append(":");
@@ -946,7 +969,8 @@ String difference_smooth_note(const Model &model)
 		{
 			// Random reference/difference smooths (Soskuthy 2021):
 			// s(x, g, bs=fs) + s(x, g, by=h, bs=fs).
-			String fs = String::format("s(%s, %s, bs=fs)", key.variable.data(), sm.factor.data());
+			String fs = String::format("s(%s, %s%s", key.variable.data(), sm.factor.data(),
+			                           factor_smooth_label_tail(sm.basis_data.fs_version()));
 			String s = String::format("%s:%s[l-%s]: the random curves (one per level of '%s') of level l of '%s' minus "
 			                          "those of the reference level '%s' (the curves of '%s' are %s).", fs.data(),
 			                          sm.by.data(), sm.difference_from.data(), sm.factor.data(), sm.by.data(),

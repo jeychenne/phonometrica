@@ -1,0 +1,303 @@
+# =====================================================================
+# test_gam_fs_tp.phon — thin plate random smooths s(x, g, bs=fs, m=1) (fix
+# batch 13d): mgcv's factor-smooth interaction on the thin plate regression
+# spline with a penalty on the first derivative, s(x, g, bs = "fs", m = 1),
+# against mgcv 1.9-3 through reference_gam_fs_tp.json
+# (gen_reference_gam_fs_tp.R) and against the engine's own fits. Data:
+# test/data/gam_fs_tp/ (simulated).
+#
+#   1. Against mgcv, at Phonometrica's own smoothing parameters: the
+#      log-likelihood, the parametric estimates and SEs, the EDF, test
+#      statistic and p-value of every smooth, log10(λ) (two per random
+#      smooth: the wiggliness and the ridge on the constant), the selection
+#      criterion (never above mgcv's beyond the search tolerance), and
+#      predict() at new rows with the random smooths (a speaker not in the
+#      fit gets the population curve) and without them. Models (P1-P9): see
+#      the generator; P9 has more than 2,000 distinct values of x, for which
+#      mgcv was given Phonometrica's 2,000 knots.
+#   2. Spelling and labels: a bare s(x, g, bs=fs) is this term (fix batch
+#      13d), as are m=1 and xt=tp; the default k (9), the refusals (m=2 on the
+#      thin plate basis), m= with the cubic version (a note), labels and
+#      coefficient names.
+#   3. Notes: s(g, bs=re) duplicates the random intercept of the thin plate
+#      version but not of the cubic one; a term constant within the levels
+#      of g with the cubic version alone gets a note, not with m=1.
+#   4. The fit does not depend on the time axis (reversed, or rescaled and
+#      shifted), as mgcv's, nor on the order of the rows (nor does the cubic
+#      version's); Satterthwaite's degrees of freedom of a term
+#      between speakers: between (speakers - groups) and n - EDF, the same
+#      in another unit of the response and with the rows in another order.
+#   5. Consumers: marginal means leave the random smooth out; scaled
+#      residuals redraw it; a Bayesian GAM with a thin plate random smooth
+#      (two standard deviations).
+#
+# Run from test/statistics/frequentist/, e.g.:
+#   phon_stats -I ../lib test_gam_fs_tp.phon
+# =====================================================================
+
+import stat_assert
+
+var TP_REF = ""
+var TP_DIR = ""
+try
+    TP_REF = resolve_sibling("reference_gam_fs_tp.json")
+    TP_DIR = resolve_data_path("gam_fs_tp")
+catch err
+    TP_REF = "reference_gam_fs_tp.json"
+    TP_DIR = "../../data/gam_fs_tp"
+end
+var tp_root = load_reference(TP_REF)
+var tp_models = tp_root["models"]
+var tp_d = load(join_path(TP_DIR, "traj.tsv"))
+var tp_nd = load(join_path(TP_DIR, "pred_traj.tsv"))
+var tp_dense = load(join_path(TP_DIR, "dense.tsv"))
+var tp_nd_dense = load(join_path(TP_DIR, "pred_dense.tsv"))
+
+function tp_true(label as String, cond as Boolean)
+    if cond then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+function tp_refused(tag as String, formula as String, data as Object, fragment as String)
+    try
+        var m = fit(formula, data, "gaussian")
+        record_fail(tag & ": " & formula & " was fitted; it must be refused")
+    catch err
+        if contains(err.message, fragment) then
+            record_pass()
+        else
+            record_fail(tag & ": message does not contain '" & fragment & "': " & err.message)
+        end
+    end
+end
+
+start_section("Thin plate random smooths against mgcv")
+
+var tp_tags = ["P1", "P1_gcv", "P1_k9", "P2", "P3", "P4", "P5", "P5_gcv", "P6", "P6_gcv", "P7", "P8", "P9"]
+var tp_fit = {}
+for t = 1 to len(tp_tags) do
+    var tag = tp_tags[t]
+    var rm = tp_models[tag]
+    var opts = {}
+    if rm["method"] == "REML" then
+        opts["fit_method"] = "REML"
+    else
+        opts["fit_method"] = "GCV"
+    end
+    if rm["options"] != null then
+        opts["rho"] = rm["options"]["rho"]
+        opts["ar_start"] = rm["options"]["ar_start"]
+    end
+    var data = tp_d
+    var nd = tp_nd
+    if tag == "P9" then
+        data = tp_dense
+        nd = tp_nd_dense
+    end
+    var m = null
+    try
+        m = fit(rm["formula"], data, rm["family"], opts)
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+    end
+    if m != null then
+        tp_fit[tag] = m
+        # P4: the random difference smooth has nearly no variance (EDF 0.002) and the REML criterion is flat in
+        # its two smoothing parameters; Phonometrica's optimum, no higher than mgcv's, moves its p-value by 2 %.
+        var tol_edf = 0.01
+        if tag == "P4" then
+            tol_edf = 0.03
+        end
+        check_gam(tag, m, rm, 0.00001, 0.002, tol_edf)
+        if rm["method"] == "REML" or rm["family"] == "gaussian" then
+            var sref = rm["fit"]["score"]
+            tp_true(tag & " criterion " & m.smoothing_score & " not above mgcv's " & sref, m.smoothing_score <= sref + 0.00001 * (1 + abs(sref)))
+        end
+        try
+            var p = predict(m, nd, {"scale": "link", "bare": true})
+            var fits = get_column(p, "Fit")
+            var ses = get_column(p, "SE fit")
+            var pn = predict(m, nd, {"scale": "link", "bare": true, "re_smooths": "none"})
+            var fitn = get_column(pn, "Fit")
+            var sen = get_column(pn, "SE fit")
+            var pr = rm["predict"]
+            for i = 1 to len(fits) do
+                check(tag & " predict fit[" & i & "]", fits[i], pr["fit"][i], 0.001, 0.002)
+                check(tag & " predict se[" & i & "]", ses[i], pr["se"][i], 0.01, 0.001)
+                check(tag & " predict fit, re_smooths=none [" & i & "]", fitn[i], pr["fit_none"][i], 0.001, 0.002)
+                check(tag & " predict se, re_smooths=none [" & i & "]", sen[i], pr["se_none"][i], 0.01, 0.001)
+            end
+        catch err
+            record_fail(tag & ": predict() threw exception: " & err.message)
+        end
+        tp_true(tag & " well identified", m.well_identified)
+    end
+end
+end_section()
+
+start_section("Thin plate random smooths: spelling, labels, refusals")
+var m1 = tp_fit["P1"]
+tp_true("smooth_names: s(t, spk, bs=fs) (got " & m1.smooth_names[2] & ")", m1.smooth_names[2] == "s(t, spk, bs=fs)")
+tp_true("two smoothing parameters for the random smooth", len(m1.smooth_log_lambda) == 3)
+tp_true("89 coefficients (5 per speaker)", len(m1.coef_names) == 1 + 9 + 80)
+tp_true("coefficient names s(t,spk).1 (got " & m1.coef_names[11] & ")", m1.coef_names[11] == "s(t,spk).1")
+tp_true("no warning [" & m1.warning & "]", m1.warning == "")
+tp_true("the formula keeps m=1 (got " & m1.formula & ")", contains(m1.formula, "s(t, spk, bs=fs, k=5, m=1)"))
+# A bare s(x, g, bs=fs) is the thin plate version with m = 1 (fix batch 13d), as is xt=tp without m.
+var spellings = ["y ~ s(t) + s(spk, t, bs=fs, m=1, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", m=1, k=5)", "y ~ s(t) + s(t, spk, bs=fs, xt=tp, m=1, k=5)", "y ~ s(t) + s(t, spk, bs=\"fs\", xt=\"tp\", m=1, k=5)", "y ~ s(t) + s(t, spk, bs=fs, k=5)", "y ~ s(t) + s(spk, t, bs=fs, xt=tp, k=5)"]
+for i = 1 to len(spellings) do
+    var ms = fit(spellings[i], tp_d, "gaussian", {"fit_method": "REML"})
+    check("spelling " & spellings[i] & ": the same log-likelihood", ms.loglik, m1.loglik, 0.0, 0.000001)
+    tp_true("spelling " & spellings[i] & ": the same label", ms.smooth_names[2] == "s(t, spk, bs=fs)")
+    tp_true("spelling " & spellings[i] & ": no note [" & ms.warning & "]", ms.warning == "")
+end
+# The default k of the thin plate version is mgcv's, 9.
+var mk = tp_fit["P1_k9"]
+tp_true("default k = 9: 9 coefficients per speaker", len(mk.coef_names) == 1 + 9 + 9 * 16)
+tp_true("default k = 9: not written in the formula (got " & mk.formula & ")", contains(mk.formula, "s(t, spk, bs=fs, m=1)"))
+# m=2 on the thin plate basis (mgcv's default, whose fit depends on the order of the rows) is refused, with or
+# without xt=tp; the message names the alternatives.
+tp_refused("m=2", "y ~ s(t) + s(t, spk, bs=fs, m=2)", tp_d, "is not available")
+tp_refused("xt=tp, m=2", "y ~ s(t) + s(t, spk, bs=fs, xt=tp, m=2)", tp_d, "order of the rows")
+tp_refused("m=2: the two ridges", "y ~ s(t) + s(t, spk, bs=fs, m=2)", tp_d, "two ridges of the straight lines")
+tp_refused("m=3", "y ~ s(t) + s(t, spk, bs=fs, m=3)", tp_d, "only m=1 is available on the thin plate basis")
+tp_refused("m=3: the alternatives", "y ~ s(t) + s(t, spk, bs=fs, m=3)", tp_d, "xt=cr (the cubic version")
+tp_refused("xt=ps", "y ~ s(t) + s(t, spk, bs=fs, xt=ps)", tp_d, "Unknown basis 'ps'")
+tp_refused("xt=ps: the alternatives", "y ~ s(t) + s(t, spk, bs=fs, xt=ps)", tp_d, "xt=tp (thin plate regression spline, the default, with m=1)")
+tp_refused("m=0", "y ~ s(t) + s(t, spk, bs=fs, m=0)", tp_d, "positive integer for m=")
+tp_refused("m=1.5", "y ~ s(t) + s(t, spk, bs=fs, m=1.5)", tp_d, "Unexpected character '.'")
+tp_refused("k above the distinct values", "y ~ s(t) + s(t, spk, bs=fs, m=1, k=12)", tp_d, "only 11 distinct values")
+# m=1 with xt=cr: the cubic version, with a note (as in mgcv, m has no effect on the cubic basis); m=2 with xt=cr too.
+var mc = fit("y ~ s(t) + s(t, spk, bs=fs, xt=cr, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+var mcm = fit("y ~ s(t) + s(t, spk, bs=fs, k=5, m=1, xt=cr)", tp_d, "gaussian", {"fit_method": "REML"})
+check("m=1 with xt=cr: the cubic fit", mcm.loglik, mc.loglik, 0.0, 0.000001)
+tp_true("m=1 with xt=cr: three smoothing parameters", len(mcm.smooth_log_lambda) == 4)
+tp_true("m=1 with xt=cr: label s(t, spk, bs=fs, xt=cr)", mcm.smooth_names[2] == "s(t, spk, bs=fs, xt=cr)")
+tp_true("m=1 with xt=cr: a note that m has no effect", contains(mcm.warning, "has no effect with xt=cr"))
+var mc2 = fit("y ~ s(t) + s(t, spk, bs=fs, k=5, m=2, xt=cr)", tp_d, "gaussian", {"fit_method": "REML"})
+check("m=2 with xt=cr: the cubic fit", mc2.loglik, mc.loglik, 0.0, 0.000001)
+tp_true("m=2 with xt=cr: a note that it has no effect", contains(mc2.warning, "has no effect"))
+# The pair and the slices of a by-factor.
+var m4 = tp_fit["P4"]
+tp_true("random difference smooth label (got " & m4.smooth_names[4] & ")", m4.smooth_names[4] == "s(t, spk, bs=fs):c[B-A]")
+var found = false
+for i = 1 to len(m4.coef_names) do
+    if m4.coef_names[i] == "s(t,spk):c[B-A].1" then
+        found = true
+    end
+end
+tp_true("random difference smooth: coefficient names s(t,spk):c[B-A].1", found)
+var m3 = tp_fit["P3"]
+tp_true("random smooth per level: label s(t, spk, bs=fs):c[A] (got " & m3.smooth_names[3] & ")", m3.smooth_names[3] == "s(t, spk, bs=fs):c[A]")
+tp_true("random smooth per level: two smoothing parameters each", len(m3.smooth_log_lambda) == 6)
+end_section()
+
+start_section("Random smooths: notes on the random intercept")
+# (a) The thin plate version contains a random intercept: s(spk, bs=re) duplicates it.
+var mre = fit("y ~ s(t) + s(spk, bs=re) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+tp_true("m=1 with s(spk, bs=re): the duplicate note", contains(mre.warning, "duplicates the random intercept"))
+tp_true("m=1 with s(spk, bs=re): well identified", mre.well_identified)
+# (b) The cubic version does not: no duplicate note, a note that says so.
+var mrec = fit("y ~ grp + s(t) + s(spk, bs=re) + s(t, spk, bs=fs, xt=cr, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+tp_true("cubic with s(spk, bs=re): no duplicate note", not contains(mrec.warning, "duplicates the random intercept"))
+tp_true("cubic with s(spk, bs=re): the note that it is not a duplicate", contains(mrec.warning, "is not a duplicate"))
+tp_true("cubic with s(spk, bs=re): no between-speaker note", not contains(mrec.warning, "does not vary within the levels"))
+# (c) A term between speakers with the cubic version alone: a note; with m=1 none.
+var mg = fit("y ~ grp + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+tp_true("cubic with a term between speakers: the note", contains(mg.warning, "The term 'grp' does not vary within the levels of 'spk'"))
+tp_true("cubic with a term between speakers: the note recommends m=1", contains(mg.warning, "s(t, spk, bs=fs, m=1)"))
+tp_true("m=1 with a term between speakers: no note [" & tp_fit["P5"].warning & "]", tp_fit["P5"].warning == "")
+var mw = fit("y ~ c + s(t) + s(t, spk, bs=fs, xt=cr, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+tp_true("cubic with a term within speakers only: no note", not contains(mw.warning, "does not vary within"))
+end_section()
+
+start_section("Thin plate random smooths: time axis, Satterthwaite's degrees of freedom")
+# The fit is the same with t reversed, and with t rescaled and shifted (as mgcv's: reference "invariance").
+var inv = tp_root["invariance"]
+var axes = ["t_rev", "t_ms"]
+for i = 1 to len(axes) do
+    var v = axes[i]
+    var ma = fit("y ~ s(" & v & ") + s(" & v & ", spk, bs=fs, m=1, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+    check(v & ": the same REML criterion", ma.smoothing_score, m1.smoothing_score, 0.0, 0.00001)
+    check(v & ": the same log-likelihood", ma.loglik, m1.loglik, 0.0, 0.00001)
+    check(v & ": the same EDF of the random smooth", ma.smooth_edf[2], m1.smooth_edf[2], 0.0, 0.0001)
+    check(v & ": the same wiggliness of the random smooth", ma.smooth_log_lambda[2], m1.smooth_log_lambda[2], 0.0, 0.0001)
+    check(v & ": the same ridge of the random smooth", ma.smooth_log_lambda[3], m1.smooth_log_lambda[3], 0.0, 0.0001)
+    var fa = ma.fitted
+    var f1 = m1.fitted
+    var maxd = 0
+    for r = 1 to len(fa) do
+        if abs(fa[r] - f1[r]) > maxd then
+            maxd = abs(fa[r] - f1[r])
+        end
+    end
+    tp_true(v & ": the same fitted values (max |difference| " & maxd & ")", maxd < 0.00001)
+end
+check("mgcv's REML criterion with t reversed", inv["score_t_rev"], inv["score_t"], 0.0, 0.0001)
+check("mgcv's REML criterion with t rescaled", inv["score_t_ms"], inv["score_t"], 0.0, 0.0001)
+# The order of the rows: the thin plate (m=1) and cubic fits are the same with the rows shuffled (mgcv's own default
+# random smooth, thin plate with m = 2, is not: see the manual).
+var tp_shuf = load(join_path(TP_DIR, "traj_shuffled.tsv"))
+var orders = ["y ~ grp + s(t) + s(t, spk, bs=fs, k=5)", "y ~ grp + s(t) + s(t, spk, bs=fs, xt=cr, k=5)"]
+for i = 1 to len(orders) do
+    var ma = fit(orders[i], tp_d, "gaussian", {"fit_method": "REML"})
+    var mb = fit(orders[i], tp_shuf, "gaussian", {"fit_method": "REML"})
+    check(orders[i] & ", rows shuffled: the same REML criterion", mb.smoothing_score, ma.smoothing_score, 0.0, 0.000001)
+    check(orders[i] & ", rows shuffled: the same SE of grp", mb.se[2], ma.se[2], 0.000001, 0.0)
+    check(orders[i] & ", rows shuffled: the same estimate of grp", get_coef(mb)[2], get_coef(ma)[2], 0.0, 0.000001)
+    for j = 1 to len(ma.smooth_log_lambda) do
+        check(orders[i] & ", rows shuffled: smoothing parameter " & j, mb.smooth_log_lambda[j], ma.smooth_log_lambda[j], 0.0, 0.00001)
+    end
+end
+# Satterthwaite: grp between speakers (16 speakers in 2 groups).
+var m5 = tp_fit["P5"]
+var df5 = m5.coef_df[2]
+var resdf = tp_models["P5"]["fit"]["df_residual"]
+tp_true("P5: df of grp between 14 and n - EDF (" & df5 & ", n - EDF " & resdf & ")", df5 >= 13.99 and df5 < resdf - 1)
+var m5k = fit("y1000 ~ grp + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+var m5s = fit("y ~ grp + s(t) + s(t, spk, bs=fs, m=1, k=5)", load(join_path(TP_DIR, "traj_shuffled.tsv")), "gaussian", {"fit_method": "REML"})
+for j = 1 to len(m5.coef_df) do
+    check("P5: df in another unit, coef " & j, m5k.coef_df[j], m5.coef_df[j], 0.000001, 0.0)
+    check("P5: df with the rows in another order, coef " & j, m5s.coef_df[j], m5.coef_df[j], 0.000001, 0.0)
+end
+check("P5: SE of grp in another unit", m5k.se[2], 1000 * m5.se[2], 0.000001, 0.0)
+end_section()
+
+start_section("Thin plate random smooths: marginal means, residuals, Bayesian fit")
+var m2 = tp_fit["P2"]
+var e2 = emmeans(m2, "c")
+var levels_c = get_column(e2, "Level")
+var em = get_column(e2, "Estimate")
+var grid = load(join_path(TP_DIR, "pred_traj.tsv"))
+# The reference grid: t at its mean (0.5), each level of c; predict() without the random smooths there.
+var g2 = predict(m2, grid, {"bare": true, "re_smooths": "none"})
+var gt = get_column(grid, "t")
+var gc = get_column(grid, "c")
+var gf = get_column(g2, "Fit")
+for i = 1 to 2 do
+    for r = 1 to len(gt) do
+        if gt[r] == 0.5 and gc[r] == levels_c[i] then
+            check("marginal mean of c = " & levels_c[i] & ": the population curve at the mean of t", em[i], gf[r], 0.0, 0.0000001)
+        end
+    end
+end
+var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7})
+tp_true("scaled residuals: the random smooth redrawn", sr["random_effects_redrawn"])
+tp_true("scaled residuals: uniformity not rejected at 0.001 (p = " & sr["ks_p"] & ")", sr["ks_p"] > 0.001)
+var mb = fit("y ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", Prior())
+var hn = mb.hyper_names
+var hs = ""
+for i = 1 to len(hn) do
+    hs = hs & hn[i] & " "
+end
+tp_true("Bayesian: sd(s(t|spk))[1], [2] and no [3] (got " & hs & ")", contains(hs, "sd(s(t|spk))[1]") and contains(hs, "sd(s(t|spk))[2]") and not contains(hs, "sd(s(t|spk))[3]"))
+var mr = fit("y ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
+var bp = get_column(predict(mb, tp_nd, {"bare": true}), "Fit")
+var rp = get_column(predict(mr, tp_nd, {"bare": true}), "Fit")
+for i = 1 to len(bp) do
+    check("Bayesian: prediction " & i & " close to the REML fit", bp[i], rp[i], 0.0, 0.1)
+end
+end_section()
