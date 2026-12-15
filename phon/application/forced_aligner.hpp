@@ -69,6 +69,10 @@ public:
 		// Pronunciation dictionary (MFA format), for Input::Dictionary.
 		String dictionary_path;
 
+		// Phone map (see alignment::PhoneMapper::load_phone_map()): which model tokens each phone label is aligned
+		// with, with alternatives, for every kind of input. Empty: none. Callers that let the user choose a dictionary
+		// offer default_phone_map() for it.
+		String phone_map_path;
 		// Extra dictionary entries (same format), checked before the main dictionary: pronunciations entered for
 		// out-of-vocabulary words. Optional; the file need not exist. Used by Input::Dictionary and Input::Espeak.
 		String user_dictionary_path;
@@ -162,6 +166,10 @@ public:
 	// environment variable PHON_ESPEAK_DATA).
 	static bool espeak_available();
 
+	// The phone map that goes with a dictionary: a file with the same name and the extension .phonemap in the same
+	// folder (quebec_french.dict -> quebec_french.phonemap), if there is one; otherwise an empty string.
+	static String default_phone_map(const String &dictionary_path);
+
 	// Script functions: align(annot, layer[, options]).
 	static void initialize(Runtime &rt);
 
@@ -234,7 +242,7 @@ private:
 	std::unique_ptr<alignment::PhoneMapper> m_mapper;
 	alignment::PronunciationDictionary m_dictionary;
 	alignment::PronunciationDictionary m_user_dictionary;
-	String m_model_path, m_dictionary_path, m_user_dictionary_path;
+	String m_model_path, m_dictionary_path, m_user_dictionary_path, m_phone_map_path;
 	Input m_input = Input::Dictionary;
 	std::string m_language;
 	alignment::Pronouncer m_pronouncer;

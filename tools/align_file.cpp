@@ -44,7 +44,7 @@ int main(int argc, char **argv)
 	if (argc < 7)
 	{
 		std::fprintf(stderr, "usage: align_file MODEL.gguf SOUND ANNOTATION LAYER OUTPUT.TextGrid "
-		                     "[DICTIONARY | --phones | --espeak] [--language=L]\n");
+		                     "[DICTIONARY | --phones | --espeak] [--language=L] [--phone-map=FILE]\n");
 		return 2;
 	}
 	Runtime rt;
@@ -76,6 +76,8 @@ int main(int argc, char **argv)
 		for (int i = 7; i < argc; i++)
 			if (std::string(argv[i]).rfind("--language=", 0) == 0)
 				opts.language = argv[i] + 11;
+			else if (std::string(argv[i]).rfind("--phone-map=", 0) == 0)
+				opts.phone_map_path = argv[i] + 12;
 		if (g2p::data_directory().empty())
 		{
 			std::string dir = argv[0];

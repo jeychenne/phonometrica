@@ -74,6 +74,35 @@ try
     end
     failures = failures + check(f, bad == 1, "unknown option raises an error")
 
+    # Phone map: alternatives for a phone; the phone layer keeps the dictionary's labels. A map with a symbol the model
+    # does not know is refused.
+    var pm = open_file(base & "/data/test.phonemap", "w")
+    write_line(pm, "# smoke test")
+    write_line(pm, "ə  ɯ | ə")
+    write_line(pm, "a  a | ɑ")
+    close(pm)
+    var n7 = annot.nlayer
+    var r7 = align(annot, 1, { "model": "__MODEL__", "dictionary": "__DICT__", "phone_map": base & "/data/test.phonemap", "user_dictionary": "", "words": "w7", "phones": "p7", "check": "" })
+    failures = failures + check(f, r7["aligned"] == result["aligned"], "phone map: as many intervals aligned")
+    var mapped = 0
+    for i = 1 to get_event_count(annot, n7 + 2) do
+        if get_event_text(annot, n7 + 2, i) == "ɯ" then
+            mapped = mapped + 1
+        end
+    end
+    failures = failures + check(f, get_event_count(annot, n7 + 2) > 1 and mapped == 0, "phone map: phones keep the dictionary's labels")
+    var pm2 = open_file(base & "/data/bad.phonemap", "w")
+    write_line(pm2, "ə  qqqq")
+    close(pm2)
+    bad = 0
+    try
+        align(annot, 1, { "model": "__MODEL__", "dictionary": "__DICT__", "phone_map": base & "/data/bad.phonemap", "check": "" })
+    catch e
+        bad = 1
+        write_line(f, "bad phone map: {e.message}")
+    end
+    failures = failures + check(f, bad == 1, "phone map with an unknown symbol raises an error")
+
     # Without a dictionary: espeak-ng pronounces every word, so every interval should be aligned.
     var lang = "__LANG__"
     if lang != "" then

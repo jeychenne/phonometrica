@@ -109,6 +109,17 @@ bool ForcedAligner::espeak_available()
 	return espeak_data_directory();
 }
 
+String ForcedAligner::default_phone_map(const String &dictionary_path)
+{
+	if (dictionary_path.empty()) return String();
+	auto path = to_path(dictionary_path);
+	path.replace_extension(".phonemap");
+	std::error_code ec;
+	if (!fs::is_regular_file(path, ec)) return String();
+	auto u8 = path.u8string();
+	return String(std::string(u8.begin(), u8.end()));
+}
+
 ForcedAligner::ForcedAligner() = default;
 ForcedAligner::~ForcedAligner() = default;
 
@@ -131,6 +142,28 @@ void ForcedAligner::prepare(const Options &opts)
 		}
 		m_mapper = std::make_unique<alignment::PhoneMapper>(m_model->vocabulary(), m_model->blank());
 		m_model_path = opts.model_path;
+		m_phone_map_path.clear();   // the new mapper has no phone map yet
+	}
+
+	if (opts.phone_map_path != m_phone_map_path || (!opts.phone_map_path.empty() && m_mapper->override_count() == 0))
+	{
+		m_mapper->clear_overrides();
+		m_phone_map_path.clear();
+		if (!opts.phone_map_path.empty())
+		{
+			if (!fs::exists(to_path(opts.phone_map_path)))
+				throw error("The phone map '%' does not exist", opts.phone_map_path);
+			std::vector<std::string> errors;
+			if (!m_mapper->load_phone_map(read_file(opts.phone_map_path), errors))
+			{
+				m_mapper->clear_overrides();
+				std::string msg;
+				for (size_t i = 0; i < errors.size() && i < 10; i++) msg += "\n" + errors[i];
+				if (errors.size() > 10) msg += "\n...";
+				throw error("The phone map '%' cannot be used with this model:%", opts.phone_map_path, msg);
+			}
+			m_phone_map_path = opts.phone_map_path;
+		}
 	}
 
 	m_input = opts.input;
@@ -652,6 +685,7 @@ ForcedAligner::Options ForcedAligner::saved_options()
 		for (auto &name : s.value("align/tag_layers").toString().split(' ', Qt::SkipEmptyParts))
 			o.tag_layers.push_back(String(name.toUtf8().constData()));
 	o.user_dictionary_path = str("align/user_dictionary", o.user_dictionary_path);
+	o.phone_map_path = str("align/phone_map", o.phone_map_path);
 	o.word_layer = str("align/word_layer", o.word_layer);
 	o.phone_layer = str("align/phone_layer", o.phone_layer);
 	o.review_layer = str("align/review_layer", o.review_layer);
@@ -673,7 +707,7 @@ void ForcedAligner::initialize(Runtime &rt)
 
 	auto parse = [](Isolate &iso, const Table &tab, Labels &labels) -> Options {
 		Options o = saved_options();
-		bool input_given = false, language_given = false;
+		bool input_given = false, language_given = false, dictionary_given = false, phone_map_given = false;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -683,7 +717,8 @@ void ForcedAligner::initialize(Runtime &rt)
 			catch (std::exception &) { iso.raise(String("[Type error] align options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
 			if      (key == "model")           o.model_path = v.to<String>();
-			else if (key == "dictionary")      { o.dictionary_path = v.to<String>(); o.input = Input::Dictionary; input_given = true; }
+			else if (key == "dictionary")      { o.dictionary_path = v.to<String>(); o.input = Input::Dictionary; input_given = true; dictionary_given = true; }
+			else if (key == "phone_map")       { o.phone_map_path = v.to<String>(); phone_map_given = true; }
 			else if (key == "user_dictionary") o.user_dictionary_path = v.to<String>();
 			else if (key == "language")        { o.language = v.to<String>(); o.espeak_fallback = true; language_given = true; }
 			else if (key == "input")
@@ -728,13 +763,16 @@ void ForcedAligner::initialize(Runtime &rt)
 			}
 			else
 				iso.raise(String::format("[Value error] align options: unknown key \"%s\". Supported keys: \"model\", "
-				    "\"input\", \"dictionary\", \"user_dictionary\", \"language\", \"word_labels\", \"words\", "
+				    "\"input\", \"dictionary\", \"phone_map\", \"user_dictionary\", \"language\", \"word_labels\", \"words\", "
 				    "\"phones\", \"check\", \"threshold\", \"pauses\", \"refine\", \"pause_label\", \"threads\", \"tags\".",
 				    key.data()), 0);
 		}
 		// A language with neither a dictionary nor an input mode: orthographic text pronounced by espeak-ng alone.
 		if (language_given && !input_given && !o.language.empty())
 			o.input = Input::Espeak;
+		// A dictionary named in the options comes with its own phone map, if it has one, rather than the dialog's.
+		if (dictionary_given && !phone_map_given)
+			o.phone_map_path = default_phone_map(o.dictionary_path);
 		return o;
 	};
 

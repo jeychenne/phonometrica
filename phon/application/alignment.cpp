@@ -52,6 +52,16 @@ void Lattice::add_phone(int src, int dst, Phone phone, int word, double weight)
 {
 	if (phone.tokens.empty())
 		throw std::invalid_argument("a phone must have at least one token");
+	auto alternatives = std::move(phone.alternatives);
+	phone.alternatives.clear();
+	for (auto &alt : alternatives)
+	{
+		if (alt.empty() || alt == phone.tokens) continue;
+		Arc a;
+		a.src = src; a.dst = dst; a.kind = Kind::Phone; a.phone = { phone.label, std::move(alt), {} };
+		a.word = word; a.weight = weight;
+		add_arc(std::move(a));
+	}
 	Arc a;
 	a.src = src; a.dst = dst; a.kind = Kind::Phone; a.phone = std::move(phone); a.word = word; a.weight = weight;
 	add_arc(std::move(a));

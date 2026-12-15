@@ -366,6 +366,26 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	connect(m_model_edit, &QLineEdit::textChanged, this, update_status);
 	update_status();
 	model_form->addRow(tr("Model:"), model_field);
+
+	// Phone map: which model tokens each phone of the transcription is aligned with. One that goes with the
+	// dictionary (same name, .phonemap) is filled in when the dictionary is chosen.
+	auto *map_row = new QHBoxLayout;
+	m_phone_map_edit = new QLineEdit(settings.value("align/phone_map").toString(), this);
+	m_phone_map_edit->setPlaceholderText(tr("None: each phone is aligned with the model's own symbol"));
+	m_phone_map_edit->setToolTip(tr("Tokens of the model to align each phone with, e.g. Quebec French ɜ with a, aɪ or ɛ. "
+	                                "The phone layer keeps the transcription's symbols."));
+	auto *map_button = new QPushButton(tr("Browse..."), this);
+	map_row->addWidget(m_phone_map_edit);
+	map_row->addWidget(map_button);
+	connect(map_button, &QPushButton::clicked, this, &AlignDialog::onBrowsePhoneMap);
+	model_form->addRow(tr("Phone map:"), map_row);
+	{
+		auto dict = m_dict_edit->text().trimmed();
+		m_auto_phone_map = qstr(ForcedAligner::default_phone_map(pstr(dict)));
+		if (settings.value("align/phone_map").isNull() && !m_auto_phone_map.isEmpty())
+			m_phone_map_edit->setText(m_auto_phone_map);
+	}
+	connect(m_dict_edit, &QLineEdit::textChanged, this, &AlignDialog::onDictionaryChanged);
 	layout->addWidget(model_box);
 
 	// --- Output ---
@@ -543,6 +563,25 @@ void AlignDialog::onBrowseDictionary()
 	if (!path.isEmpty()) m_dict_edit->setText(path);
 }
 
+void AlignDialog::onBrowsePhoneMap()
+{
+	auto current = m_phone_map_edit->text().trimmed();
+	auto start = QFileInfo(current.isEmpty() ? m_dict_edit->text().trimmed() : current).absolutePath();
+	auto path = QFileDialog::getOpenFileName(this, tr("Select phone map"), start,
+	                                         tr("Phone map (*.phonemap *.txt);;All files (*)"));
+	if (!path.isEmpty()) m_phone_map_edit->setText(path);
+}
+
+void AlignDialog::onDictionaryChanged()
+{
+	// Follow the dictionary unless the user chose another phone map.
+	auto current = m_phone_map_edit->text().trimmed();
+	auto suggested = qstr(ForcedAligner::default_phone_map(pstr(m_dict_edit->text().trimmed())));
+	if (current.isEmpty() || current == m_auto_phone_map)
+		m_phone_map_edit->setText(suggested);
+	m_auto_phone_map = suggested;
+}
+
 void AlignDialog::accept()
 {
 	auto model = m_model_edit->text().trimmed();
@@ -560,6 +599,12 @@ void AlignDialog::accept()
 	if (m_ortho_radio->isChecked() && !QFileInfo::exists(m_dict_edit->text().trimmed()))
 	{
 		QMessageBox::warning(this, windowTitle(), tr("Please select a pronunciation dictionary."));
+		return;
+	}
+	if (auto map = m_phone_map_edit->text().trimmed(); !map.isEmpty() && !QFileInfo(map).isFile())
+	{
+		QMessageBox::warning(this, windowTitle(), tr("The phone map does not exist:\n%1\n\n"
+		                                             "Select another file, or clear the field to use none.").arg(map));
 		return;
 	}
 	if (usesLanguage() && ForcedAligner::espeak_available() && m_language_combo->currentIndex() < 0)
@@ -620,6 +665,7 @@ void AlignDialog::saveSettings() const
 	}
 	s.setValue("align/word_labels", selectedWordLabels());
 	s.setValue("align/user_dictionary", m_user_dict_edit->text().trimmed());
+	s.setValue("align/phone_map", m_phone_map_edit->text().trimmed());
 	s.setValue("align/word_layer", m_word_layer_edit->text().trimmed());
 	s.setValue("align/tags", m_tags_check->isChecked());
 	s.setValue("align/tag_layers", m_tags_edit->text().simplified());
@@ -645,6 +691,7 @@ ForcedAligner::Options AlignDialog::options() const
 		o.language = pstr(m_language_combo->currentData().toString());
 	o.espeak_fallback = m_missing_combo->currentData().toString() == QStringLiteral("espeak");
 	o.user_dictionary_path = pstr(m_user_dict_edit->text().trimmed());
+	o.phone_map_path = pstr(m_phone_map_edit->text().trimmed());
 	o.word_layer = pstr(m_word_layer_edit->text().trimmed());
 	if (m_tags_check->isChecked())
 		for (auto &name : m_tags_edit->text().split(' ', Qt::SkipEmptyParts))

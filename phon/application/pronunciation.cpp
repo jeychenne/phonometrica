@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <phon/application/pronunciation.hpp>
@@ -265,9 +266,96 @@ std::vector<int> PhoneMapper::map_canonical(const std::string &s) const
 	return {};
 }
 
+void PhoneMapper::set_override(const std::string &label, std::vector<std::vector<int>> sequences)
+{
+	sequences.erase(std::remove_if(sequences.begin(), sequences.end(), [](auto &q) { return q.empty(); }),
+	                sequences.end());
+	auto key = canonical_symbol(trim(label));
+	if (sequences.empty()) m_overrides.erase(key);
+	else m_overrides[key] = std::move(sequences);
+}
+
+bool PhoneMapper::load_phone_map(const std::string &text, std::vector<std::string> &errors)
+{
+	m_overrides.clear();
+	std::istringstream in(text);
+	std::string line;
+	int n = 0;
+	const size_t errors_before = errors.size();
+	while (std::getline(in, line))
+	{
+		n++;
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (n == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);   // UTF-8 byte order mark
+		auto t = trim(line);
+		if (t.empty() || t[0] == '#') continue;
+		auto sep = t.find_first_of(" \t");
+		if (sep == std::string::npos)
+		{
+			errors.push_back("line " + std::to_string(n) + ": no tokens after \"" + t + "\"");
+			continue;
+		}
+		auto label = t.substr(0, sep);
+		std::vector<std::vector<int>> sequences;
+		bool ok = true;
+		std::string rest = t.substr(sep + 1);
+		size_t start = 0;
+		while (start <= rest.size())
+		{
+			auto bar = rest.find('|', start);
+			auto part = trim(rest.substr(start, bar == std::string::npos ? std::string::npos : bar - start));
+			std::vector<int> seq;
+			for (auto &symbol : split_ws(part))
+			{
+				auto tokens = map_canonical(canonical_symbol(symbol));
+				if (tokens.empty())
+				{
+					errors.push_back("line " + std::to_string(n) + ": the model has no token \"" + symbol + "\"");
+					ok = false;
+				}
+				seq.insert(seq.end(), tokens.begin(), tokens.end());
+			}
+			if (seq.empty() && ok)
+			{
+				errors.push_back("line " + std::to_string(n) + ": empty token sequence for \"" + label + "\"");
+				ok = false;
+			}
+			if (ok && std::find(sequences.begin(), sequences.end(), seq) == sequences.end())
+				sequences.push_back(std::move(seq));
+			if (bar == std::string::npos) break;
+			start = bar + 1;
+		}
+		if (ok) set_override(label, std::move(sequences));
+	}
+	return errors.size() == errors_before;
+}
+
+std::vector<std::vector<int>> PhoneMapper::map_all(const std::string &label) const
+{
+	if (!m_overrides.empty())
+		if (auto it = m_overrides.find(canonical_symbol(trim(label))); it != m_overrides.end())
+			return it->second;
+	auto tokens = map(label);
+	if (tokens.empty()) return {};
+	return { std::move(tokens) };
+}
+
+bool PhoneMapper::assign(Phone &phone) const
+{
+	auto sequences = map_all(phone.label);
+	phone.alternatives.clear();
+	if (sequences.empty()) { phone.tokens.clear(); return false; }
+	phone.tokens = std::move(sequences.front());
+	phone.alternatives.assign(std::make_move_iterator(sequences.begin() + 1), std::make_move_iterator(sequences.end()));
+	return true;
+}
+
 std::vector<int> PhoneMapper::map(const std::string &label) const
 {
 	auto t = trim(label);
+	if (!m_overrides.empty())
+		if (auto it = m_overrides.find(canonical_symbol(t)); it != m_overrides.end())
+			return it->second.front();
 	auto tokens = map_canonical(canonical_symbol(t));
 	if (!tokens.empty())
 		return tokens;
@@ -318,8 +406,7 @@ bool PhoneMapper::split(const std::string &text, Pronunciation &out, std::vector
 		}
 		Phone p;
 		p.label = encode(v, i, j);
-		p.tokens = map(p.label);
-		if (p.tokens.empty())
+		if (!assign(p))
 		{
 			ok = false;
 			if (unknown && std::find(unknown->begin(), unknown->end(), p.label) == unknown->end())
@@ -397,8 +484,7 @@ bool PhoneMapper::parse(const std::string &text, std::vector<Pronunciation> &var
 			{
 				Phone p;
 				p.label = item;
-				p.tokens = map(item);
-				if (p.tokens.empty())
+				if (!assign(p))
 				{
 					ok = false;
 					if (unknown && std::find(unknown->begin(), unknown->end(), item) == unknown->end())
@@ -676,7 +762,8 @@ static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &var
 			const auto &w = entry.pronunciations[k];
 			if (w.size() != v.size()) continue;
 			bool same = true;
-			for (size_t i = 0; i < v.size() && same; i++) same = (w[i].tokens == v[i].tokens);
+			for (size_t i = 0; i < v.size() && same; i++)
+				same = (w[i].tokens == v[i].tokens && w[i].alternatives == v[i].alternatives);
 			if (same) { dup = true; entry.log_priors[k] = std::max(entry.log_priors[k], prior); break; }
 		}
 		if (!dup)

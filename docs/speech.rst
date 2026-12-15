@@ -770,6 +770,11 @@ correcting it. This gives orthographic words and checked phones from the same al
 **Download...** to get the recommended model, or **Browse...** to use a file you already have.
 Phonometrica remembers it between sessions.
 
+**Phone map**: an optional file that says which symbols of the acoustic model each phone of the
+transcription is aligned with (see :ref:`alignment-phone-map`). When the dictionary has one next
+to it, with the same name and the extension ``.phonemap``, it is filled in when you choose the
+dictionary. Clear the field to align every phone with the model's own symbol.
+
 **Word layer**, **Phone layer**: names of the layers to create.
 
 **Tag the words with**: names of layers, separated by spaces, that have one item per word of
@@ -812,6 +817,45 @@ default threshold, 0.001, marks about one phone in ten. Confidence is only a wea
 of errors: on the benchmark described below, a third of the marked phones had a boundary
 more than 50 ms away from the human one, against a quarter of the other phones. Use it to
 decide where to start checking, not to skip checking.
+
+
+.. _alignment-phone-map:
+
+Phone maps
+~~~~~~~~~~
+
+The acoustic model knows each phone through what it heard in its training data, and some
+phones of a language or variety it was not trained on are better matched by another of its
+symbols than by their own. With the default model, for example, the long and often diphthongised
+vowel of Quebec French *fête* (written ɜ in some dictionaries) is matched worst by the model's
+ɜ and ɛː, and best by its *a* and its diphthong *aɪ*. A phone map changes the symbols a phone is
+aligned with, without changing the transcription: the phone layer keeps the dictionary's
+labels.
+
+A phone map is a text file in UTF-8 with one line per phone: the phone, a tab (or spaces),
+then one or more sequences of model symbols separated by ``|``:
+
+.. code-block:: text
+
+    # Quebec French with wav2vec2-xlsr-53-espeak-cv-ft
+    ɜ	a | aɪ | ɛ
+    ɑ	a | ɑ
+
+When a phone has several sequences, each occurrence is aligned with the one that fits the
+sound best: here an ɜ may be aligned with *a*, *aɪ* or *ɛ*, and is labelled ɜ in every case. A
+sequence may have several symbols (``ɜ  a ɛ`` aligns ɜ as an *a* followed by an *ɛ*), and a
+phone map may also give symbols to a phone that the model does not know at all. Lines that
+start with ``#`` are comments. Phonometrica reports the lines whose symbols the model does not
+know, with their number.
+
+A phone map is tuned to one acoustic model and one variety: keep it next to the dictionary it
+was made for, with the same name and the extension ``.phonemap``, so that it is used with that
+dictionary in the dialog and in scripts. It applies to every kind of transcription, including
+phonemic ones and the words pronounced by espeak-ng.
+
+To find which symbols fit a phone, compare how well the model accepts words with each candidate
+symbol in place of the phone, on recordings of the variety: the scripts used for the Quebec
+French example compare the CTC likelihood of each candidate on word lists read by 20 speakers.
 
 
 .. _alignment-unknown-words:

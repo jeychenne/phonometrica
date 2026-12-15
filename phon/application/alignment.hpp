@@ -45,6 +45,12 @@ struct Phone
 {
 	std::string label;
 	std::vector<int> tokens;
+
+	// Other token sequences the phone may be aligned with, from a phone map (see PhoneMapper::set_override()): for
+	// each occurrence, the aligner keeps whichever of `tokens` and these fits the audio best. The label stays the same.
+	std::vector<std::vector<int>> alternatives;
+
+	bool operator==(const Phone &) const = default;
 };
 
 using Pronunciation = std::vector<Phone>;
@@ -87,6 +93,7 @@ public:
 
 	int add_node() { return m_nodes++; }
 	int add_word(std::string label);
+	// A phone with alternatives becomes one arc per token sequence, all with the phone's label.
 	void add_phone(int src, int dst, Phone phone, int word, double weight = 0);
 	void add_pause(int src, int dst);
 	void add_epsilon(int src, int dst);

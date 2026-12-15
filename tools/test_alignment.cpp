@@ -564,6 +564,80 @@ static void test_tie_bars()
 	check(ph.size() == 4 && ph[1] == "ə", "pronunciation_phones: optional marks removed");
 }
 
+static void test_phone_map()
+{
+	PhoneMapper m(vocab, 0);
+	std::vector<std::string> errors;
+	check(m.load_phone_map("\xEF\xBB\xBF# Quebec French\nɜ\ta | ɛ | a ɛ\n\nɑ  a\nɛ\to\n", errors) && errors.empty(),
+	      "phone map: read (byte order mark, comment, tab or spaces)");
+	check(m.override_count() == 3, "phone map: three labels");
+	check(m.map("ɜ") == std::vector<int>{ tok("a") }, "phone map: a label the model lacks maps to its first sequence");
+	check(m.map_all("ɜ") == std::vector<std::vector<int>>{ { tok("a") }, { tok("ɛ") }, { tok("a"), tok("ɛ") } },
+	      "phone map: every sequence, in order");
+	check(m.map("ɛ") == std::vector<int>{ tok("o") }, "phone map: overrides a symbol the model knows");
+	check(m.map("a") == std::vector<int>{ tok("a") }, "phone map: other symbols unchanged");
+
+	Pronunciation p;
+	check(m.split("pɜl", p) && p.size() == 3 && p[1].label == "ɜ" && p[1].tokens == std::vector<int>{ tok("a") } &&
+	      p[1].alternatives.size() == 2, "phone map: split gives the phone its alternatives and keeps its label");
+	std::vector<Pronunciation> v;
+	check(m.parse("p ɜ l", v, nullptr, true) && v.size() == 1 && v[0][1].alternatives.size() == 2,
+	      "phone map: dictionary pronunciations get alternatives");
+
+	PronunciationDictionary d;
+	d.load_text("pèle\tp ɜ l\n");
+	std::vector<std::string> oov, unknown;
+	auto ws = words_from_text("pèle", d, nullptr, m, oov, &unknown);
+	check(ws.size() == 1 && ws[0].pronunciations.size() == 1 && ws[0].pronunciations[0][1].alternatives.size() == 2,
+	      "phone map: words from a dictionary carry the alternatives");
+
+	errors.clear();
+	PhoneMapper bad(vocab, 0);
+	check(!bad.load_phone_map("ɜ\ta | ʔ\nɑ\na\to\n", errors) && errors.size() == 2 &&
+	      errors[0].find("line 1") == 0 && errors[0].find("ʔ") != std::string::npos && errors[1].find("line 2") == 0,
+	      "phone map: unknown tokens and missing sequences reported with their line");
+	check(bad.map("a") == std::vector<int>{ tok("o") } && bad.map("ɜ").empty(),
+	      "phone map: the faulty line is ignored, the others are used");
+	m.load_phone_map("", errors);
+	check(m.override_count() == 0 && m.map("ɛ") == std::vector<int>{ tok("ɛ") }, "phone map: an empty map clears it");
+
+	// Alignment: the phone is aligned with whichever sequence fits, and keeps its label.
+	PhoneMapper qc(vocab, 0);
+	errors.clear();
+	qc.load_phone_map("ɜ\ta | ɛ\n", errors);
+	Pronunciation pron;
+	qc.split("pɜl", pron);
+	WordEntry w;
+	w.label = "pèle";
+	w.pronunciations.push_back(pron);
+	auto lat = Lattice::from_words({ w }, false, false);
+	check(lat.arcs().size() == 4, "phone map: one arc per alternative (" + std::to_string(lat.arcs().size()) + " arcs)");
+
+	Synth s(50, int(vocab.size()));
+	s.set(10, tok("p"));
+	s.set_range(20, 23, tok("ɛ"));
+	s.set(30, tok("l"));
+	std::vector<float> audio(16000, 0.1f);
+	Params prm;
+	prm.refine = false;
+	auto r = align(s.view(), audio, lat, 0, prm);
+	const Segment *vowel = nullptr;
+	for (auto &seg : r.segments) if (seg.label == "ɜ") vowel = &seg;
+	check(labels(r) == "_ p ɜ l _", "phone map: phone layer keeps the label (" + labels(r) + ")");
+	check(vowel && lat.arcs()[size_t(vowel->arc)].phone.tokens == std::vector<int>{ tok("ɛ") } &&
+	      vowel->confidence > 0.85, "phone map: the alternative that fits the audio is used");
+
+	Synth s2(50, int(vocab.size()));
+	s2.set(10, tok("p"));
+	s2.set_range(20, 23, tok("a"));
+	s2.set(30, tok("l"));
+	auto r2 = align(s2.view(), audio, lat, 0, prm);
+	vowel = nullptr;
+	for (auto &seg : r2.segments) if (seg.label == "ɜ") vowel = &seg;
+	check(vowel && lat.arcs()[size_t(vowel->arc)].phone.tokens == std::vector<int>{ tok("a") },
+	      "phone map: and the first sequence when it fits better");
+}
+
 int main()
 {
 	test_basic();
@@ -577,6 +651,7 @@ int main()
 	test_dictionary();
 	test_fallback();
 	test_tie_bars();
+	test_phone_map();
 	if (g_failures) std::printf("\n%d check(s) FAILED\n", g_failures);
 	else std::printf("\nall checks passed\n");
 	return g_failures ? 1 : 0;

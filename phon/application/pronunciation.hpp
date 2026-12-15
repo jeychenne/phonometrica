@@ -59,8 +59,31 @@ public:
 
 	// Tokens for one phone label; empty if it cannot be mapped. A label is one phone: it is never split into
 	// letters, and maps to several tokens only through the substitution table, or at its tie bars if the model does
-	// not know it as a whole (a͡ɪ -> a ɪ).
+	// not know it as a whole (a͡ɪ -> a ɪ). A label of the phone map gives its first token sequence.
 	std::vector<int> map(const std::string &label) const;
+
+	// Every token sequence a label may be aligned with: those of the phone map, or the one map() gives (none if the
+	// label cannot be mapped).
+	std::vector<std::vector<int>> map_all(const std::string &label) const;
+
+	// Set the tokens and alternatives of `phone` from its label. Returns false if the label cannot be mapped.
+	bool assign(Phone &phone) const;
+
+	// Phone map: token sequences for a label, used instead of what the model's vocabulary and the substitutions would
+	// give. The first sequence is the phone's tokens, the others its alternatives (Phone::alternatives): for each
+	// occurrence, the aligner keeps the sequence that fits the audio best, and the phone keeps its label. A label the
+	// model does not know becomes usable. Tuned to an acoustic model and a variety of speech, e.g. Quebec French
+	// ɜ -> a | aɪ | ɛ.
+	void set_override(const std::string &label, std::vector<std::vector<int>> sequences);
+	void clear_overrides() { m_overrides.clear(); }
+	size_t override_count() const { return m_overrides.size(); }
+
+	// Read a phone map (replacing the current one): one entry per line, a label, then spaces or a tab, then token
+	// sequences separated by "|", each a list of model symbols separated by spaces (e.g. "ɜ<TAB>a | aɪ | a ɛ").
+	// Empty lines and lines starting with # are ignored; a later entry for a label replaces an earlier one. Symbols
+	// are read like dictionary phones (substitutions apply, the phone map does not). Returns false and fills `errors`
+	// (one message per faulty line, with its number) if a line cannot be read; the other lines are still used.
+	bool load_phone_map(const std::string &text, std::vector<std::string> &errors);
 
 	// Split a phonemic transcription written without spaces (e.g. "pəti") into phones: one phone per letter, with
 	// the combining diacritics and modifier letters that follow it (ɑ̃, tʰ, aː); a tie bar joins two letters into
@@ -95,6 +118,7 @@ private:
 	std::vector<std::string> m_vocabulary;
 	std::unordered_map<std::string, int> m_index;              // canonical symbol -> token
 	std::unordered_map<std::string, std::string> m_substitutions;
+	std::unordered_map<std::string, std::vector<std::vector<int>>> m_overrides;   // canonical label -> sequences
 	int m_blank;
 };
 

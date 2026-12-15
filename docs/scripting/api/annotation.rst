@@ -365,6 +365,10 @@ may contain the following keys, which override them:
   transcription in IPA);
 - ``dictionary``: path of a pronunciation dictionary in MFA format (implies ``input = "dictionary"``);
 - ``user_dictionary``: path of a second dictionary, checked first;
+- ``phone_map``: path of a phone map, which says which symbols of the acoustic model each phone is aligned with
+  (see :ref:`alignment-phone-map`); ``""`` for none. When ``dictionary`` is given without ``phone_map``, the phone
+  map next to the dictionary (same name, extension ``.phonemap``) is used if there is one; when neither is given, the
+  one chosen in the dialog;
 - ``word_labels``: with ``input = "phones"``, an orthographic interval layer (index or name) whose words label the
   word layer when an interval has as many orthographic words as IPA words (see :ref:`align-transcription`);
 - ``language``: espeak-ng language code, such as ``"fr-fr"``, ``"en-us"`` or ``"en-gb"`` (``"fr"`` and ``"en"`` are

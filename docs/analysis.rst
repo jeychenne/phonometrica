@@ -929,9 +929,15 @@ differences remain:
   under REML (at most 0.58: a straight line with *p* = 0.84 in Phonometrica, EDF 3.7 and
   *p* = 0.27 in ``mgcv``), and in 9.9 % and 5.5 % under GCV. Wherever the two programs
   differed, Phonometrica's criterion was the lower one (to :math:`4 \times 10^{-12}` of its
-  value), except under GCV when ``mgcv`` put the smoothing parameter of a straight line beyond
-  Phonometrica's upper bound, :math:`10^{12}` (16 of the 2,000 data sets: a gain of at most
-  :math:`1.3 \times 10^{-4}` of the criterion, the same EDF and the same test).
+  value), except under GCV in 16 of the 2,000 data sets, where ``mgcv`` put the smoothing
+  parameter of the null smooth beyond :math:`10^{12}` and reported a GCV lower by up to
+  :math:`1.3 \times 10^{-4}` of its value. That gain is rounding error in ``mgcv``: in all 16 (and in
+  13 such fits among 500 data sets with two null smooths), Phonometrica's GCV equals that of the
+  model with the null smooth replaced by a straight line, to :math:`10^{-10}`, and so does ``mgcv``'s
+  own fit with the smoothing parameter capped at :math:`10^{12}`, whereas with larger values
+  ``mgcv``'s GCV and the EDF of the other smooth change although the null smooth is a straight line
+  throughout. Phonometrica stops at :math:`10^{12}`, where the smooth is already a straight line to
+  the precision of the criterion.
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
 - The default criterion is REML in Phonometrica and GCV in ``mgcv``: compare with
   ``gam(..., method = "REML")``, or ask Phonometrica for GCV.

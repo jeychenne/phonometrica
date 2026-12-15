@@ -77,6 +77,8 @@ private slots:
 	void onBrowseModel();
 	void onDownloadModel();
 	void onBrowseDictionary();
+	void onBrowsePhoneMap();
+	void onDictionaryChanged();
 	void onInputChanged();
 
 private:
@@ -109,6 +111,8 @@ private:
 	QLineEdit *m_dict_edit;
 	QPushButton *m_dict_button;
 	QLineEdit *m_user_dict_edit;
+	QLineEdit *m_phone_map_edit;
+	QString m_auto_phone_map;                  // the phone map filled in for the current dictionary, if any
 	QLineEdit *m_word_layer_edit;
 	QCheckBox *m_tags_check;                   // copy the items of tag layers onto the aligned words
 	QLineEdit *m_tags_edit;                    // their names, separated by spaces
