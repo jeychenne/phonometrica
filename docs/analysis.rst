@@ -916,20 +916,22 @@ spline; **Export to R…** (see `Exporting an analysis to R`_) does this for you
 differences remain:
 
 - For a smooth with little or no effect (or one level of a by-factor smooth), the selection
-  criterion is nearly flat and often has two minima, a straight line and a wiggly curve. The
-  two programs can then settle on different smoothing parameters, and so report a different
-  EDF and test for that smooth. Both programs use a Newton search, but Phonometrica starts it
-  from the best common smoothing parameter on a grid, and moves a smoothing parameter along
-  which the criterion still decreases, however slowly, to the bound of the search. In
-  simulations of a smooth with no effect (``y ~ s(time) + s(z)``, 2,000 data sets of 300
-  observations), the *p*-values of ``s(z)`` differed by more than 0.01 in 7.7 % of data sets
-  and by more than 0.1 in 0.5 % under REML (at most 0.58: a straight line with *p* = 0.84 in
-  Phonometrica, EDF 3.7 and *p* = 0.27 in ``mgcv``), and in 10 % and 5.7 % under GCV. In most
-  of these data sets Phonometrica's choice had the lower criterion (148 of 154 under REML,
-  196 of 203 under GCV, the others within :math:`10^{-4}` or higher); in 2 (REML) and 7 (GCV)
-  of the 2,000, Phonometrica stopped at the straight line while ``mgcv`` found a wiggly curve
-  with a slightly lower criterion (by at most :math:`6 \times 10^{-6}` and
-  :math:`5 \times 10^{-4}` of its value).
+  criterion is nearly flat and often has two minima, a straight line and a wiggly curve, the
+  wiggly one sometimes in a narrow dip. The two programs can then settle on different
+  smoothing parameters, and so report a different EDF and test for that smooth. Both programs
+  use a Newton search, but Phonometrica starts it from the best common smoothing parameter on
+  a grid, and after it has converged looks for the other minima along each smoothing
+  parameter (on a grid of half decades, with the other smoothing parameters re-estimated when
+  that may lower the criterion), and moves a smoothing parameter along which the criterion
+  still decreases, however slowly, to the bound of the search. In simulations of a smooth with
+  no effect (``y ~ s(time) + s(z)``, 2,000 data sets of 300 observations), the *p*-values of
+  ``s(z)`` differed by more than 0.01 in 7.6 % of data sets and by more than 0.1 in 0.5 %
+  under REML (at most 0.58: a straight line with *p* = 0.84 in Phonometrica, EDF 3.7 and
+  *p* = 0.27 in ``mgcv``), and in 9.9 % and 5.5 % under GCV. Wherever the two programs
+  differed, Phonometrica's criterion was the lower one (to :math:`4 \times 10^{-12}` of its
+  value), except under GCV when ``mgcv`` put the smoothing parameter of a straight line beyond
+  Phonometrica's upper bound, :math:`10^{12}` (16 of the 2,000 data sets: a gain of at most
+  :math:`1.3 \times 10^{-4}` of the criterion, the same EDF and the same test).
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
 - The default criterion is REML in Phonometrica and GCV in ``mgcv``: compare with
   ``gam(..., method = "REML")``, or ask Phonometrica for GCV.

@@ -609,8 +609,9 @@ the response scale matches ``model.fitted`` at training rows.
 does. At the same smoothing parameters the two programs give the same predictions and standard errors to rounding;
 with the smoothing parameters each program estimates by REML, they agree to about 1e-4 relative for the predictions
 and 5e-5 for the standard errors when the two programs reach the same optimum. For a smooth with little or no effect
-they often do not: the criterion then has two minima (a straight line and a wiggly curve), and the predictions,
-EDF and tests of that smooth differ (see *Comparison with mgcv* in the chapter on statistical analysis). Outside
+they often do not: the criterion then has two minima (a straight line and a wiggly curve), mgcv can stop at the
+higher one, and the predictions, EDF and tests of that smooth differ; Phonometrica's criterion is then the lower one
+(see *Comparison with mgcv* in the chapter on statistical analysis). Outside
 the range of the data, cubic regression splines continue linearly. For a by-factor smooth
 ``s(x, by=group)``, each row gets the curve of its own level of ``group``; a level that was
 not seen at fit time cannot be predicted (``NaN``), and ``predict()`` prints a note giving the number of

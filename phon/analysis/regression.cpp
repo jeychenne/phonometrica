@@ -3750,8 +3750,10 @@ static bool grouped_stacked_value(const Eigen::MatrixXd &Rp, const Eigen::Vector
 // global search that keeps the exploration of the old one on coarse grids
 // (coordinate cycles from a common λ, and after every Newton convergence an
 // escape test: every coordinate swept over its whole range, pair moves
-// within a term, a fine sweep near the point; the search ends when the
-// escape test finds nothing lower). The many evaluations of the criterion
+// within a term, a fine sweep near the point, and the other minima of each
+// smoothing parameter's profile, re-estimating the others where that may
+// pay (rival_basin_sweep); the search ends when the escape test finds
+// nothing lower). The many evaluations of the criterion
 // these take are made cheap by the block structure of random smooths
 // (BlockPlan) where there are any. The old search is kept: it is the
 // fallback when the Newton iteration fails (the lower of the two results is
@@ -4071,6 +4073,16 @@ static double golden_refine(const std::function<double(const Eigen::VectorXd &)>
 	return best;
 }
 
+// The values of the criterion that a coordinate sweep evaluated, per
+// coordinate (grid value, criterion), at the point x where it started; kept
+// only for the coordinates swept before any of them moved, so that every
+// value is a profile through x (rival_basin_sweep reuses them).
+struct SweepProfile
+{
+	Eigen::VectorXd x;
+	std::vector<std::vector<std::pair<double, double>>> values;
+};
+
 // Gauss–Seidel cycles from the starting point, before any Newton step, as the
 // old search made them: each coordinate searched within ±3.5 of its current
 // value (steps of 0.5) with the others held, until no coordinate moves by
@@ -4083,9 +4095,14 @@ static void coordinate_cycles(const std::function<double(const Eigen::VectorXd &
 
 static bool coordinate_sweep(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
                              const std::vector<std::vector<double>> &grids, const std::function<void()> &tick,
-                             double refine = 0.0, double min_gain = 0.0)
+                             double refine = 0.0, double min_gain = 0.0, SweepProfile *profile = nullptr)
 {
 	bool moved = false;
+	if (profile)
+	{
+		profile->x = x;
+		profile->values.assign((size_t) x.size(), {});
+	}
 	for (intptr_t j = 0; j < x.size(); j++)
 	{
 		double best_v = v, best_x = x[j];
@@ -4097,6 +4114,7 @@ static bool coordinate_sweep(const std::function<double(const Eigen::VectorXd &)
 			xt[j] = g;
 			const double vt = fval(xt);
 			if (tick) tick();
+			if (profile && !moved) profile->values[(size_t) j].emplace_back(g, vt);
 			if (vt < grid_v) { grid_v = vt; grid_x = g; }
 		}
 		if (grid_v < best_v) { best_v = grid_v; best_x = grid_x; }
@@ -4178,6 +4196,151 @@ static bool block_pair_sweep(const std::function<double(const Eigen::VectorXd &)
 			}
 	}
 	return moved;
+}
+
+// The last part of the escape test (fix batch 15b): the other basins of each
+// smoothing parameter. A smooth with little or no effect often has two
+// minima in its smoothing parameter, a straight line (the plateau at the
+// upper bound) and a wiggly curve, and the wiggly basin can be narrow: in
+// simulations of a null smooth, its part below the plateau was 0.2 to 0.3
+// decade wide, with walls above the plateau at the whole decades on either
+// side, so that the profile looked monotone on the decade grid of the sweeps
+// and the search stayed on the plateau while mgcv found the lower curve. And
+// a basin is compared at the other coordinates of the current point, which
+// are tuned to the current basin: the 1-D minimum of the other basin can be
+// above the current value although its joint minimum is below (the smooth of
+// the other covariate then takes another smoothing parameter).
+//
+// For each smoothing parameter, the profile of the criterion along it (the
+// others held) is evaluated at every half decade of the range; every local
+// minimum of that profile other than the current point's own basin (bounds
+// included, a minimum that stands out of its neighbours by more than
+// `prominence`) is refined by a golden-section search between its grid
+// neighbours. If one is lower than the current value by more than
+// `min_gain`, the coordinate moves there. Otherwise each other minimum is
+// judged by the quadratic model of the whole criterion at it: with g and H̃
+// (the Hessian with its eigenvalues made positive, as in newton_box_search)
+// on the coordinates that are not held on a bound, a Newton step there
+// predicts a decrease ½ g'H̃⁻¹g; if the value minus that predicted decrease is
+// below the current value, the Newton iteration is run from it, and the point
+// it reaches is taken if lower. True if the point moved.
+static bool rival_basin_sweep(const std::function<CriterionPoint(const Eigen::VectorXd &)> &fgh,
+                              const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
+                              intptr_t n_lambda, const Eigen::VectorXd &lo, const Eigen::VectorXd &hi, double min_gain,
+                              const std::function<bool(Eigen::VectorXd &, double &)> &newton,
+                              const SweepProfile *known = nullptr)
+{
+	using namespace Eigen;
+	struct Rival { double v; intptr_t j; double at; };
+	std::vector<Rival> rivals;
+	const double prominence = 1e-9 * (1.0 + std::abs(v));
+	for (intptr_t j = 0; j < n_lambda; j++)
+	{
+		// The grid of half decades, with the current value in its place.
+		std::vector<double> gx, gv;
+		bool inserted = false;
+		// Values the coarse sweep already computed at this point (the whole
+		// decades) are reused.
+		const std::vector<std::pair<double, double>> *cached = nullptr;
+		if (known && known->x.size() == x.size() && known->x == x && (size_t) j < known->values.size())
+			cached = &known->values[(size_t) j];
+		for (int k = 2 * (int) LOG_LAMBDA_MIN; k <= 2 * (int) LOG_LAMBDA_MAX; k++)
+		{
+			const double g = 0.5 * k;
+			if (!inserted && x[j] <= g + 1e-9)
+			{
+				gx.push_back(x[j]);
+				gv.push_back(v);
+				inserted = true;
+				if (std::abs(g - x[j]) < 1e-9) continue;
+			}
+			double vg = std::numeric_limits<double>::quiet_NaN();
+			if (cached)
+				for (auto &cv : *cached) if (cv.first == g) { vg = cv.second; break; }
+			if (std::isnan(vg))
+			{
+				VectorXd xt = x;
+				xt[j] = g;
+				vg = fval(xt);
+			}
+			gx.push_back(g);
+			gv.push_back(vg);
+		}
+		if (!inserted) { gx.push_back(x[j]); gv.push_back(v); }
+		const intptr_t m = (intptr_t) gx.size();
+		intptr_t cur = 0;
+		for (intptr_t k = 0; k < m; k++) if (gx[k] == x[j]) { cur = k; break; }
+		// The current basin: the grid points reached by going downhill from
+		// the current point, and the stretch of the profile that is flat with
+		// it (a plateau).
+		intptr_t b_lo = cur, b_hi = cur;
+		while (b_lo > 0 && gv[b_lo - 1] <= gv[b_lo] + prominence) b_lo--;
+		while (b_hi < m - 1 && gv[b_hi + 1] <= gv[b_hi] + prominence) b_hi++;
+		for (intptr_t k = 0; k < m; k++)
+		{
+			if (k >= b_lo && k <= b_hi) continue;
+			const bool below_left = k == 0 || gv[k] < gv[k - 1] - prominence;
+			const bool below_right = k == m - 1 || gv[k] < gv[k + 1] - prominence;
+			if (!below_left || !below_right || !std::isfinite(gv[k])) continue;
+			double t = gx[k], r = gv[k];
+			const double a = gx[std::max<intptr_t>(k - 1, 0)], b = gx[std::min<intptr_t>(k + 1, m - 1)];
+			if (b > a)
+			{
+				double tt = t;
+				const double rr = golden_refine(fval, x, j, a, b, &tt);
+				if (rr < r) { r = rr; t = tt; }
+			}
+			rivals.push_back({r, j, t});
+		}
+	}
+	if (rivals.empty()) return false;
+	std::sort(rivals.begin(), rivals.end(), [](const Rival &a, const Rival &b) { return a.v < b.v; });
+	if (rivals.front().v < v - min_gain)
+	{
+		x[rivals.front().j] = rivals.front().at;
+		v = rivals.front().v;
+		return true;
+	}
+	const double bound_eps = 1e-9;
+	for (auto &rv : rivals)
+	{
+		VectorXd xc = x;
+		xc[rv.j] = rv.at;
+		CriterionPoint cp = fgh(xc);
+		if (!cp.ok) continue;
+		std::vector<intptr_t> fr;
+		for (intptr_t i = 0; i < xc.size(); i++)
+		{
+			const bool held = (xc[i] <= lo[i] + bound_eps && cp.g[i] > 0) || (xc[i] >= hi[i] - bound_eps && cp.g[i] < 0);
+			if (!held) fr.push_back(i);
+		}
+		if (fr.empty()) continue;
+		const intptr_t nf = (intptr_t) fr.size();
+		VectorXd gf(nf);
+		MatrixXd Hf(nf, nf);
+		for (intptr_t a = 0; a < nf; a++)
+		{
+			gf[a] = cp.g[fr[(size_t) a]];
+			for (intptr_t b = 0; b < nf; b++) Hf(a, b) = cp.H(fr[(size_t) a], fr[(size_t) b]);
+		}
+		if (!gf.allFinite() || !Hf.allFinite()) continue;
+		SelfAdjointEigenSolver<MatrixXd> es(0.5 * (Hf + Hf.transpose()));
+		VectorXd ev = es.eigenvalues().cwiseAbs();
+		const double floor = std::max(1e-8 * (ev.size() ? ev.maxCoeff() : 0.0), 1e-30);
+		for (intptr_t a = 0; a < nf; a++) ev[a] = std::max(ev[a], floor);
+		const VectorXd ug = es.eigenvectors().transpose() * gf;
+		const double decrement = 0.5 * ug.cwiseAbs2().cwiseQuotient(ev).sum();
+		if (!(cp.v - decrement < v - min_gain)) continue;
+		double vc = cp.v;
+		if (!newton(xc, vc)) continue;
+		if (vc < v - min_gain)
+		{
+			x = xc;
+			v = vc;
+			return true;
+		}
+	}
+	return false;
 }
 
 static void coordinate_cycles(const std::function<double(const Eigen::VectorXd &)> &fval, Eigen::VectorXd &x, double &v,
@@ -5007,7 +5170,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// gradient and Hessian of the criterion (gaussian_derivs) followed by the
 	// escape test (a sweep of every coordinate over every decade of its range,
 	// the pair moves within terms of several smoothing parameters, a fine
-	// sweep near the current point: coordinate_sweep, block_pair_sweep), until
+	// sweep near the current point, the other basins of each smoothing
+	// parameter: coordinate_sweep, block_pair_sweep, rival_basin_sweep), until
 	// the escape test finds nothing lower. The
 	// REML criterion with the scale profiled out,
 	//   V = N/2 (1 + log(2π D/N)) + ½ log|H| − ½ log|S_λ|₊,  N = n − M_p,
@@ -5086,7 +5250,16 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		if (!std::isfinite(v) || v >= 1e30) return false;
 		VectorXd x = VectorXd::Constant(K, common);
 		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		const bool trace_search = std::getenv("PHON_DIAG_SMOOTH_STATS") && std::string(std::getenv("PHON_DIAG_SMOOTH_STATS")) == "2";
+		auto trace_at = [&](const char *what) {
+			if (!trace_search) return;
+			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] %s: V = %.12g, x =", what, v);
+			for (intptr_t i = 0; i < K; i++) std::fprintf(stderr, " %.4f", x[i]);
+			std::fprintf(stderr, "\n");
+		};
+		trace_at("common start");
 		coordinate_cycles(gauss_value, x, v, K, lo, hi, 6);
+		trace_at("after coordinate cycles");
 		// Stopping rule (audit A4-F5): a predicted decrease below 1e-14 of the
 		// REML criterion's scale (1e-12 before batch 14: λ then stopped up to
 		// 4e-5 short in ln λ where the criterion is flat, enough to move
@@ -5103,12 +5276,23 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		{
 			NewtonOutcome r = newton_box_search(gauss_point, gauss_value, x, v, lo, hi, ftol_of, 200, tick);
 			if (!r.converged) return false;
-			if (coordinate_sweep(gauss_value, x, v, sweep_grids(x, K, lo, hi, false), nullptr)) continue;
+			trace_at("after Newton");
+			SweepProfile coarse;
+			if (coordinate_sweep(gauss_value, x, v, sweep_grids(x, K, lo, hi, false), nullptr, 0.0, 0.0, &coarse)) { trace_at("coarse sweep moved"); continue; }
 			// The escape moves count only if they gain more than rounding (else
 			// flat stretches would start round after round).
 			const double gain = 1e-11 * (1.0 + std::abs(v));
-			if (block_pair_sweep(gauss_value, x, v, term_blocks, gain)) continue;
+			if (block_pair_sweep(gauss_value, x, v, term_blocks, gain)) { trace_at("pair moves moved"); continue; }
 			settled = !coordinate_sweep(gauss_value, x, v, sweep_grids(x, K, lo, hi, true), nullptr, 0.25, gain);
+			trace_at(settled ? "fine sweep: nothing" : "fine sweep moved");
+			if (settled)
+			{
+				auto newton_from = [&](VectorXd &xs, double &vs) {
+					return newton_box_search(gauss_point, gauss_value, xs, vs, lo, hi, ftol_of, 200, tick).converged;
+				};
+				settled = !rival_basin_sweep(gauss_point, gauss_value, x, v, K, lo, hi, gain, newton_from, &coarse);
+				trace_at(settled ? "other basins: nothing" : "other basins moved");
+			}
 		}
 		for (intptr_t j = 0; j < K; j++) log_lambda[j] = x[j];
 		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
@@ -6424,7 +6608,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 				// The best fit seen may be a point of a difference: continue from it.
 				x = current_x();
 				v = best.score;
-				if (coordinate_sweep(glm_value, x, v, sweep_grids(x, K, lo_all, hi_all, false), nullptr)) continue;
+				SweepProfile coarse;
+				if (coordinate_sweep(glm_value, x, v, sweep_grids(x, K, lo_all, hi_all, false), nullptr, 0.0, 0.0, &coarse)) continue;
 				x = current_x();
 				v = best.score;
 				const double gain = 1e-11 * (1.0 + std::abs(v));
@@ -6432,6 +6617,15 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 				x = current_x();
 				v = best.score;
 				settled = !coordinate_sweep(glm_value, x, v, sweep_grids(x, K, lo_all, hi_all, true), nullptr, 0.25, gain);
+				if (settled)
+				{
+					x = current_x();
+					v = best.score;
+					auto newton_from = [&](VectorXd &xs, double &vs) {
+						return newton_box_search(glm_point, glm_value, xs, vs, lo_all, hi_all, ftol_of, 100, ntick).converged;
+					};
+					settled = !rival_basin_sweep(glm_point, glm_value, x, v, K, lo_all, hi_all, gain, newton_from, &coarse);
+				}
 			}
 			if (n_theta == 0 || !sweep_common_lambda(4)) break;
 		}
