@@ -1194,8 +1194,13 @@ Bayesian model fitting. Create one by calling the :func:`Prior` factory function
 optionally configure individual priors before passing it to :func:`fit`.
 
 When a prior field is left at its default, Phonometrica replaces it at fit time with a
-data-dependent weakly informative prior scaled to the response variable (following the
-approach of brms). Setting a prior explicitly disables auto-scaling for that component.
+data-dependent weakly informative prior, which does not depend on the units of the response
+nor on the origin and units of the predictors (the rule of Gelman et al., 2008; for a Gaussian
+response, the documented default of rstanarm). These are not brms's defaults. Setting a prior
+explicitly disables auto-scaling for that component. The values are checked when they are set
+(a standard deviation or a scale must be positive, α between 0 and 1, a shape or a rate positive,
+η positive), and again by :func:`fit`, which also refuses a prior set by name on a coefficient
+the model does not have, and lists the coefficients.
 
 .. _prior-scale-awareness:
 
@@ -1224,14 +1229,26 @@ approach of brms). Setting a prior explicitly disables auto-scaling for that com
 
 Creates a new prior specification with all fields set to auto-scaled defaults. (``Prior``
 is a factory function returning a ``PriorSpec`` value; classes are not constructible
-directly in the new engine.) The defaults are:
+directly in the new engine.) With *s* = 2.5 × sd(*y*) for the Gaussian and Student *t*
+families, and *s* = max(2.5, 2.5 × sd(*y*)) on the logit or log scale for the others,
+computed on the rows the model uses, the defaults are:
 
-* Fixed effects (slopes): Normal(0, 2.5 × sd(*y*))
-* Intercept: Normal(mean(*y*), 2.5 × sd(*y*))
-* Variance components: PC(2.5 × sd(*y*), 0.05)
-* Residual SD: PC(2.5 × sd(*y*), 0.05)
+* Intercept: Normal(*m*, *s*) on the value of the linear predictor at the means of the
+  predictors, *m* the mean of *y* (the logit of the proportion of ones, the log of the mean
+  count, for binomial, beta and count responses)
+* Slopes: Normal(0, *s* / *d*), *d* the standard deviation of a numeric predictor (the
+  product of the standard deviations of the numeric predictors of an interaction), 1 for the
+  levels of a factor; a term that interacts with a numeric predictor is taken at the mean of
+  that predictor (the effect of a factor at the mean of *x* in ``x * f``)
+* Variance components: PC(*s*, 0.05); PC(*s* / *d*, 0.05) for a random slope of a numeric
+  predictor; PC(2.5, 0.05) for the smooths of a binomial GAM
+* Correlations of random effects: LKJ(1)
+* Residual SD (Gaussian) and scale σ (Student *t*): PC(*s*, 0.05)
 * NB θ: Gamma(1, 0.01)
 * Beta φ: Gamma(1, 0.01)
+* Student *t* ν: Gamma(2, 0.1), restricted to [2, 1000]
+
+See the priors section of the Analysis chapter for the reasons.
 
 Example::
 
@@ -1241,9 +1258,10 @@ Example::
 
 .. function:: set_fixed(prior, mean, sd)
 
-Sets the default Normal prior for all fixed-effect slope coefficients to Normal(``mean``,
-``sd``). The intercept receives a separate prior centered on the response mean (this is
-handled automatically). Disables auto-scaling for fixed effects.
+Sets the prior of every slope coefficient to Normal(``mean``, ``sd``), as given, in the units
+of the coefficients (it is not divided by the standard deviation of the predictor). The
+intercept keeps its automatic prior, at the means of the predictors, unless it is set by name
+with ``set_fixed(prior, "Intercept", mean, sd)``. Disables auto-scaling for the slopes.
 
 .. note::
 
@@ -1262,8 +1280,10 @@ Example::
 .. function:: set_fixed(prior, name, mean, sd)
 
 Sets a Normal prior for a specific coefficient identified by ``name`` (e.g.
-``"Intercept"``, ``"age"``). This overrides the default fixed-effects prior for that
-coefficient only.
+``"Intercept"``, ``"age"``), as named in ``coef_names``. This overrides the default
+fixed-effects prior for that coefficient only. A prior on ``"Intercept"`` is a prior on the
+intercept itself, the value of the linear predictor when every predictor is zero (the
+automatic one is at the means of the predictors).
 
 Example::
 
@@ -1278,7 +1298,8 @@ Example::
 Sets the prior for random-effect standard deviations (variance components), which is also
 the prior for the standard deviation of each smooth term of a GAM. ``type`` is one
 of ``"pc"`` (penalized complexity), ``"half_cauchy"`` (Half-Cauchy), or ``"half_normal"``
-(Half-Normal). Disables auto-scaling for variance components.
+(Half-Normal). Disables auto-scaling for variance components: the prior applies as given to
+every standard deviation, random slopes included.
 
 Without this call, the scale is set from the data, except for binomial GAMs, whose smooths
 (``s(g, bs=re)`` included) get PC(2.5, 0.05). Binomial mixed models keep the data-scaled
@@ -1301,8 +1322,9 @@ Example::
 .. function:: set_residual(prior, type, scale)
               set_residual(prior, type, param1, param2)
 
-Sets the prior for the residual standard deviation (Gaussian family only). Same syntax as
-:func:`set_variance`. Disables auto-scaling for the residual prior.
+Sets the prior for the residual standard deviation of the Gaussian family, which is also the
+prior of the scale σ of the Student *t*. Same syntax as :func:`set_variance`. Disables
+auto-scaling for the residual prior.
 
 Example::
 
@@ -1361,6 +1383,21 @@ Example::
 
    var prior = Prior()
    set_lkj(prior, 2)   # LKJ(2): mildly regularising
+
+------------
+
+.. function:: set_student_nu(prior, type, a, b)
+
+Sets the prior of the degrees of freedom ν of the Student *t* family. With ``type`` =
+``"gamma"``, Gamma(``a``, ``b``) (shape, rate; the default is Gamma(2, 0.1)); with ``"uniform"``,
+the uniform distribution between ``a`` and ``b``, which must satisfy 2 ≤ ``a`` < ``b`` ≤ 1000.
+Either way ν is restricted to [2, 1000].
+
+Example::
+
+   var prior = Prior()
+   set_student_nu(prior, "gamma", 2, 0.1)      # the default
+   set_student_nu(prior, "uniform", 2, 1000)   # flat on [2, 1000]
 
 
 .. _bayesian-model-fields:

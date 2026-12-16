@@ -66,47 +66,21 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 
 	// ── 1. Build the prior precision matrix for fixed effects ────────
 	//
-	// For Normal priors, the prior precision of β_j is 1/σ²_prior_j.
-	// The prior precision matrix is diagonal: Λ_prior = diag(1/σ²_prior_j).
-	// The prior mean vector is μ_prior = (μ_prior_1, ..., μ_prior_p).
+	// Λ_prior and Λ_prior μ_prior for the parametric coefficients
+	// (FixedEffectPrior: C' diag(1/s²) C, C unit triangular; diagonal for
+	// priors set by the user, not for the automatic ones, which are at the
+	// means of the numeric predictors).
 
-	Eigen::VectorXd prior_mean(p);
-	Eigen::VectorXd prior_precision(p);  // diagonal
+	const FixedEffectPrior fixed_prior = resolve_fixed_prior(priors, model.coef_names, p_par);
+	Eigen::MatrixXd prior_precision = Eigen::MatrixXd::Zero(p, p);
+	Eigen::VectorXd prior_info_mean = Eigen::VectorXd::Zero(p);   // Λ_prior μ_prior
+	fixed_prior.for_each_term([&](intptr_t k, intptr_t l, double v) { prior_precision(k, l) += v; },
+	                          [&](intptr_t k, double v) { prior_info_mean[k] += v; });
 
 	// For GAMs, the smoothing penalty S is already embedded in vcov (Bayesian
 	// interpretation: vcov = σ²(X'X + S)⁻¹ is the posterior covariance under
-	// the implicit smoothing prior N(0, σ² S⁻)). Applying an additional
-	// fixed-effects prior to the smooth basis coefficients would double-penalize
-	// them. Build a mask of smooth-basis columns and skip the prior for those.
-	std::vector<bool> is_smooth_col(p, false);
-	for (intptr_t s = 0; s < model.smooth_terms.size(); s++)
-	{
-		auto &sm = model.smooth_terms[s];
-		for (intptr_t c = 0; c < sm.col_count; c++)
-		{
-			if (sm.col_start + c >= 0 && sm.col_start + c < p)
-				is_smooth_col[sm.col_start + c] = true;
-		}
-	}
-
-	for (intptr_t j = 0; j < p; j++)
-	{
-		if (is_smooth_col[j])
-		{
-			// Smooth basis coefficient: penalty is already in vcov. No
-			// additional prior is applied; the posterior for this column
-			// remains the penalized MLE (the posterior mode under the
-			// smoothing prior alone).
-			prior_mean[j] = 0.0;
-			prior_precision[j] = 0.0;
-		}
-		else
-		{
-			const auto &pr = priors.prior_for(model.coef_names[j]);
-			prior_mean[j] = pr.mean;
-			prior_precision[j] = 1.0 / (pr.sd * pr.sd);
-		}
-	}
+	// the implicit smoothing prior N(0, σ² S⁻)). The smooth basis coefficients
+	// come after the parametric block (p_par) and get no further prior.
 
 	// ── 2. Compute posterior covariance and mean ─────────────────────
 	//
@@ -121,11 +95,8 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	Eigen::LDLT<Eigen::MatrixXd> ldlt(vcov_m);
 	Eigen::MatrixXd H_lik = ldlt.solve(Eigen::MatrixXd::Identity(p, p));
 
-	// Add prior precision (diagonal).
-	Eigen::MatrixXd H_post = H_lik;
-	for (intptr_t j = 0; j < p; j++) {
-		H_post(j, j) += prior_precision[j];
-	}
+	// Add prior precision.
+	Eigen::MatrixXd H_post = H_lik + prior_precision;
 
 	// Posterior covariance.
 	Eigen::LDLT<Eigen::MatrixXd> post_ldlt(H_post);
@@ -137,10 +108,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		beta_mle[j] = model.beta[j];
 	}
 
-	Eigen::VectorXd info_weighted = H_lik * beta_mle;
-	for (intptr_t j = 0; j < p; j++) {
-		info_weighted[j] += prior_precision[j] * prior_mean[j];
-	}
+	Eigen::VectorXd info_weighted = H_lik * beta_mle + prior_info_mean;
 	Eigen::VectorXd beta_post = post_ldlt.solve(info_weighted);
 
 	// ── 2b. Simplified Laplace correction (Tierney-Kadane skewness) ──
@@ -391,14 +359,10 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		// Log-prior at the posterior mode.
 		// Skip smooth basis coefficients — their implicit smoothing prior is
 		// already folded into the Laplace term via vcov = σ²(X'X + S)⁻¹.
-		double log_prior = 0;
-		for (intptr_t j = 0; j < p; j++)
-		{
-			if (is_smooth_col[j]) continue;
-			const auto &pr = priors.prior_for(model.coef_names[j]);
-			double z = (beta_map[j] - pr.mean) / pr.sd;
-			log_prior += -0.5 * log_2pi - std::log(pr.sd) - 0.5 * z * z;
-		}
+		// The prior is a proper Gaussian on the parametric block, normalised
+		// (FixedEffectPrior: the map to the independent coordinates has
+		// determinant 1).
+		const double log_prior = -fixed_prior.nll(beta_map.head(p_par));
 
 		// log det(H_post) from the LDLT decomposition.
 		double log_det_H = 0;

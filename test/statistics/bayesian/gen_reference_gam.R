@@ -15,8 +15,10 @@
 # penalties S_m, both identical to Phonometrica's (the frequentist suite
 # checks that parity). Then, with eta = X beta:
 #
-#   parametric beta_j ~ N(mu_j, s_j^2)        Phonometrica's auto-scaled
-#                                             defaults (_helpers.R)
+#   parametric: (C beta)_j ~ N(mu_j, s_j^2)   Phonometrica's default priors
+#                                             (_helpers.R, phon_prior_matrix:
+#                                             the intercept at the means of the
+#                                             columns, det C = 1)
 #   smooth block     ~ N(0, (sum_m (c_m / tau_m)^2 S_m)^-)   improper on
 #                                             the penalty null space
 #   tau_m            ~ Exponential(rate)      PC(scale, 0.05), the default
@@ -65,6 +67,11 @@ options(mc.cores = .PHON_BAYES_CORES)
 
 .ITER   <- as.integer(Sys.getenv("PHON_BAYES_ITER", "8000"))
 .WARMUP <- as.integer(Sys.getenv("PHON_BAYES_WARMUP", "2000"))
+# Models sampled longer: M_K's coefficients are heavy-tailed (83 binary
+# observations, three smooths), and with 4 x 6000 draws the Monte Carlo
+# error of a posterior SD reached 3.9% (beta[28]: 4.69, MCSE 0.18), close to
+# the 5% tolerance of the test.
+.ITER_FACTOR <- c(M_K = 4L)
 
 DATA_DIR <- normalizePath(file.path(.script_dir, "..", "..", "data"))
 
@@ -78,6 +85,7 @@ data {
   matrix[n, P] Xp;
   vector[P] pm;
   vector<lower=0>[P] ps;
+  matrix[P, P] Cp;
   int<lower=0> K;                     // penalties: one standard deviation each
   int<lower=0> R;                     // penalized columns of the one-penalty smooths
   matrix[n, R] Zr;                    // X_s U_r D^{-1/2} / c
@@ -110,7 +118,7 @@ transformed parameters {
   if (Q > 0) eta += Xt * bt;
 }
 model {
-  bp ~ normal(pm, ps);
+  target += normal_lpdf(Cp * bp | pm, ps);   // det Cp = 1
   z ~ std_normal();
   tau ~ exponential(rate);
   if (Q > 0) {
@@ -177,9 +185,12 @@ gam_reference <- function(id, formula_str, mgcv_formula, data, family) {
     X <- G$X
     n <- nrow(X); p <- ncol(X); P <- G$nsdf
     link <- compute_link_stats(y, family)
-    scale <- max(2.5, 2.5 * link$sd)
+    scale <- phon_default_scale(y, family)
+    # The parametric priors: independent normals on Cp bp (phon_prior_matrix).
+    prior_design <- phon_prior_matrix(delete.response(G$pterms), data)
+    stopifnot(identical(prior_design$names, colnames(X)[1:P]))
     # Smooth SDs: PC(scale, 0.05), except PC(2.5, 0.05) for a binomial GAM
-    # (scale_default_priors in fitting.cpp explains why).
+    # (resolve_default_priors in fitting.cpp explains why).
     rate <- -log(0.05) / (if (family == "binomial") 2.5 else scale)
 
     Zr <- matrix(0, n, 0); Z0 <- matrix(0, n, 0); pen <- integer(0)
@@ -219,11 +230,14 @@ gam_reference <- function(id, formula_str, mgcv_formula, data, family) {
     fam_id <- match(family, c("gaussian", "binomial", "poisson", "negbin", "student"))
     integer_response <- family %in% c("binomial", "poisson", "negbin")
     dat <- list(n = n, fam = fam_id, y = as.numeric(y), yi = if (integer_response) as.integer(y) else rep(0L, n),
-                P = P, Xp = X[, 1:P, drop = FALSE], pm = as.array(c(link$mean, rep(0, P - 1))), ps = as.array(rep(scale, P)),
+                P = P, Xp = X[, 1:P, drop = FALSE], pm = as.array(c(link$mean, rep(0, P - 1))), ps = as.array(scale / prior_design$d),
+                Cp = prior_design$C,
                 K = K, R = ncol(Zr), Zr = Zr, pen = as.array(pen), N0 = ncol(Z0), Z0 = Z0,
                 Q = Q, Xt = Xt, nS = length(St), St = if (length(St)) St else array(0, c(0, Q, Q)),
                 pen_t = as.array(pen_t), rt = ncol(Ut), Ut = if (Q > 0) Ut else matrix(0, Q, 0), rate = rate)
-    fit <- sampling(stan_model_gam, data = dat, chains = .PHON_BAYES_CHAINS, iter = .ITER, warmup = .WARMUP,
+    k_iter <- if (id %in% names(.ITER_FACTOR)) .ITER_FACTOR[[id]] else 1L
+    iter_m <- .WARMUP + k_iter * (.ITER - .WARMUP)
+    fit <- sampling(stan_model_gam, data = dat, chains = .PHON_BAYES_CHAINS, iter = iter_m, warmup = .WARMUP,
                     seed = .PHON_BAYES_SEED, refresh = 0, control = list(adapt_delta = 0.99, max_treedepth = 12))
 
     dr <- rstan::extract(fit)
@@ -265,7 +279,7 @@ gam_reference <- function(id, formula_str, mgcv_formula, data, family) {
     print(round(cbind(mean = colMeans(hyp), sd = apply(hyp, 2, sd)), 4))
 
     list(formula = formula_str, mgcv_formula = paste(deparse(mgcv_formula), collapse = " "),
-         engine = "stan", family = family,
+         engine = "stan", family = family, iter = iter_m,
          # A handful of divergent transitions (under 0.1% of the draws) is tolerated: the
          # centred tensor product block leaves a few.
          converged = (rhat < 1.05) && (divergent <= 0.001 * ndraw), divergent = divergent, max_rhat = rhat,
@@ -317,6 +331,7 @@ for (id in names(specs)) {
     if (length(only) > 0 && !(id %in% only)) next
     sp <- specs[[id]]
     models[[id]] <- gam_reference(id, sp[[1]], sp[[2]], sp[[3]], sp[[4]])
+    invisible(gc())   # one model's draws in memory at a time
 }
 models <- models[intersect(names(specs), names(models))]
 
@@ -324,7 +339,7 @@ out <- list(engine = "stan", generated_at = format(Sys.time(), "%Y-%m-%d %H:%M:%
             R_version = R.version.string, rstan_version = as.character(packageVersion("rstan")),
             mgcv_version = as.character(packageVersion("mgcv")),
             sampling = list(chains = .PHON_BAYES_CHAINS, iter = .ITER, warmup = .WARMUP, seed = .PHON_BAYES_SEED),
-            prior_spec = "Phonometrica auto-scaled defaults; PC(scale, 0.05) on every smooth SD, PC(2.5, 0.05) for binomial",
+            prior_spec = "Phonometrica default priors (fix batch 16): parametric N on C beta (phon_prior_matrix), intercept at the means of the columns; PC(scale, 0.05) on every smooth SD, PC(2.5, 0.05) for binomial",
             models = models)
 writeLines(toJSON(out, auto_unbox = TRUE, digits = NA, pretty = TRUE), json_path)
 cat("\nWrote reference_gam.json\n")

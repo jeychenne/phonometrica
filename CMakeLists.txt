@@ -253,6 +253,18 @@ if(WITH_APPLICATION)
                                     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     set_property(TARGET phon-app PROPERTY POSITION_INDEPENDENT_CODE ON)
+
+    # CLDR rules that spell out numbers (phon/application/number_speller.cpp), embedded in the library. The data file
+    # is written by tools/dump_number_rules.cpp.
+    set(PHON_NUMBER_RULES "${CMAKE_SOURCE_DIR}/phon/application/data/number_rules.dat")
+    set(PHON_NUMBER_RULES_CPP "${CMAKE_BINARY_DIR}/generated/number_rules_data.cpp")
+    add_custom_command(OUTPUT "${PHON_NUMBER_RULES_CPP}"
+        COMMAND ${CMAKE_COMMAND} "-DINPUT=${PHON_NUMBER_RULES}" "-DOUTPUT=${PHON_NUMBER_RULES_CPP}"
+                -DNAME=phon_number_rules_data -P "${CMAKE_SOURCE_DIR}/cmake/EmbedFile.cmake"
+        DEPENDS "${PHON_NUMBER_RULES}" "${CMAKE_SOURCE_DIR}/cmake/EmbedFile.cmake"
+        COMMENT "Embedding the rules that spell out numbers"
+        VERBATIM)
+    target_sources(phon-app PRIVATE "${PHON_NUMBER_RULES_CPP}")
     target_link_libraries(phon-app PUBLIC phon_engine)
 
     if(WITH_GUI)
@@ -808,7 +820,8 @@ add_test(NAME version COMMAND test_version)
 # phon_test_binaries; see also phon/engine/CMakeLists.txt).
 add_test(NAME build_test_binaries
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
-                 --target test_version phon_unit_tests phon_repl test_family_numerics test_sampling)
+                 --target test_version phon_unit_tests phon_repl test_family_numerics test_sampling
+                         test_prior_density)
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
@@ -849,6 +862,11 @@ if(TARGET phon_stats)
     add_test(NAME family_numerics
              COMMAND test_family_numerics ${CMAKE_CURRENT_SOURCE_DIR}/test/data/family_numerics)
     set_tests_properties(family_numerics PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
+
+    # The density of the fixed-effect prior of Bayesian fits (fix batch 16, audit A5a-F1; tools/test_prior_density.cpp):
+    # det C = 1, the closed form against the multivariate normal, the integral of the prior.
+    add_test(NAME prior_density COMMAND test_prior_density)
+    set_tests_properties(prior_density PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 endif()
 
 ####################
@@ -896,6 +914,17 @@ if(WITH_APPLICATION)
     # tools/diarize_turns.cpp).
     add_executable(diarize_turns EXCLUDE_FROM_ALL tools/diarize_turns.cpp)
     target_link_libraries(diarize_turns PRIVATE phon-app phon_engine)
+
+    # Interpreter of the CLDR rules that spell out numbers, against ICU's output (see tools/test_number_speller.cpp).
+    add_executable(test_number_speller tools/test_number_speller.cpp)
+    target_link_libraries(test_number_speller PRIVATE phon-app phon_engine)
+    add_test(NAME number_speller COMMAND test_number_speller ${CMAKE_CURRENT_SOURCE_DIR}/test/data/number_spellout_reference.tsv)
+
+    # Filter that stops whisper from writing symbols, on a small byte-level vocabulary (see
+    # tools/test_symbol_filter.cpp).
+    add_executable(test_symbol_filter tools/test_symbol_filter.cpp)
+    target_link_libraries(test_symbol_filter PRIVATE phon-app phon_engine)
+    add_test(NAME symbol_filter COMMAND test_symbol_filter)
 
     # Headless test of the grouping of whisper's tokens into words (see tools/test_transcriber_words.cpp).
     add_executable(test_transcriber_words tools/test_transcriber_words.cpp)

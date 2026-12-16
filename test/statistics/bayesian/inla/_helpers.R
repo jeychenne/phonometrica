@@ -6,8 +6,8 @@
 #
 # Reference engine:
 #   R-INLA with PC priors. Each per-chapter gen_reference_*.R script
-#   fits its models with priors that match Phonometrica's auto-scaled
-#   defaults (see scale_default_priors in phon/analysis/fitting.cpp),
+#   fits its models with priors that match Phonometrica's default
+#   priors (see resolve_default_priors in phon/analysis/fitting.cpp),
 #   then serialises posterior summaries to a JSON reference.
 #
 # Why INLA as a second reference engine:
@@ -17,9 +17,15 @@
 #   implementation differences; agreement with INLA but disagreement
 #   with brms points to Laplace-vs-MCMC fundamentals.
 #
-# Prior matching (see README.md for the full table):
-#   * β intercept: N(mean(y_link), max(2.5, 2.5·sd(y_link)))
-#   * β slopes:    N(0,             max(2.5, 2.5·sd(y_link)))
+# Prior matching (see README.md for the full table; s = 2.5 sd(y) for an
+# identity link, max(2.5, 2.5 sd(y_link)) otherwise):
+#   * β: independent normals on C β (phon_prior_matrix): the intercept at
+#     the means of the columns, N(link(mean(y)), s); every other
+#     coefficient N(0, s / d), its numeric variables centred inside every
+#     product column. INLA puts its priors on the coefficients of the
+#     design it is given, so it is given Z = X C⁻¹ (whose coefficients are
+#     C β), and the coefficients of X are read back as linear
+#     combinations (fit_inla, extract_fixef_inla).
 #   * RE SDs:      PC(scale, 0.05)
 #   * Residual:    PC(scale, 0.05) (gaussian only)
 #   * Student-t: INLA defaults on ALL controls (β priors + family
@@ -38,7 +44,7 @@ suppressPackageStartupMessages({
 # --------------------------------------------------------------------
 # compute_link_stats — exact mirror of bayesian/_helpers.R helper.
 # Replicates the link-scale statistics computed by Phonometrica's
-# scale_default_priors() in fitting.cpp.
+# resolve_default_priors() in fitting.cpp.
 # --------------------------------------------------------------------
 
 compute_link_stats <- function(y, family) {
@@ -47,21 +53,65 @@ compute_link_stats <- function(y, family) {
     stopifnot(length(y) >= 2)
 
     if (family %in% c("binomial", "beta")) {
-        # logit link, with a clamp that matches the C++ side (0.001, 0.999)
         yc <- pmin(pmax(y, 0.001), 0.999)
         ly <- log(yc / (1 - yc))
+        m <- min(max(mean(y), 0.001), 0.999)
+        centre <- log(m / (1 - m))
     } else if (family %in% c("poisson", "negbin")) {
         ly <- log(y + 0.5)
+        centre <- log(max(mean(y), 0.001))
     } else {
         # gaussian, student — identity link
         ly <- y
+        centre <- mean(y)
     }
-    list(mean = mean(ly), sd = sd(ly))
+    list(mean = centre, sd = sd(ly))
+}
+
+phon_default_scale <- function(y, family) {
+    s <- compute_link_stats(y, family)
+    if (family %in% c("gaussian", "student")) 2.5 * s$sd else max(2.5, 2.5 * s$sd)
+}
+
+# phon_prior_matrix: the same function as in ../_helpers.R (see there).
+phon_prior_matrix <- function(rhs, data) {
+    mm <- model.matrix(rhs, data)
+    labels <- attr(terms(rhs), "term.labels")
+    asg <- attr(mm, "assign")
+    cn <- colnames(mm)
+    p <- ncol(mm)
+    num <- vector("list", p); fac <- vector("list", p); d <- rep(1, p)
+    sd_of <- function(v) {
+        s <- sd(data[[v]])
+        if (is.finite(s) && s > 0) s else 1
+    }
+    for (j in seq_len(p)) {
+        num[[j]] <- character(0); fac[[j]] <- character(0)
+        if (asg[j] == 0) next
+        vars <- strsplit(labels[asg[j]], ":", fixed = TRUE)[[1]]
+        pieces <- strsplit(cn[j], ":", fixed = TRUE)[[1]]
+        stopifnot(length(pieces) == length(vars))
+        isnum <- vapply(vars, function(v) is.numeric(data[[v]]), TRUE)
+        num[[j]] <- sort(vars[isnum])
+        fac[[j]] <- sort(pieces[!isnum])
+        d[j] <- prod(vapply(vars[isnum], sd_of, 0))
+    }
+    C <- diag(p)
+    icpt <- which(asg == 0)
+    for (k in seq_len(p)) {
+        if (asg[k] == 0) { C[k, ] <- colMeans(mm); next }
+        for (j in seq_len(p)) {
+            if (j == k || asg[j] == 0 || !identical(fac[[j]], fac[[k]])) next
+            if (length(num[[j]]) <= length(num[[k]]) || !all(num[[k]] %in% num[[j]])) next
+            C[k, j] <- prod(vapply(setdiff(num[[j]], num[[k]]), function(v) mean(data[[v]]), 0))
+        }
+    }
+    list(names = cn, d = d, C = C, intercept = icpt, X = mm)
 }
 
 # --------------------------------------------------------------------
 # phon_inla_priors — produce the INLA prior controls matching Phon's
-# auto-scaled defaults. Returns a list with components:
+# default priors. Returns a list with components:
 #   $control.fixed   — prior on β (intercept + slopes)
 #   $control.family  — prior on family-level hyper (residual SD via
 #                      PC for gaussian/student; INLA default otherwise
@@ -72,18 +122,11 @@ compute_link_stats <- function(y, family) {
 
 phon_inla_priors <- function(y, family) {
     s <- compute_link_stats(y, family)
-    scale <- max(2.5, 2.5 * s$sd)
-    prec_beta <- 1.0 / (scale * scale)
+    scale <- phon_default_scale(y, family)
 
-    # control.fixed: one common prec on slopes (Phon also uses a single
-    # scale across all non-intercept fixed effects); intercept gets its
-    # own (mean, prec) targeting the raw intercept.
-    ctrl.fixed <- list(
-        mean.intercept = s$mean,
-        prec.intercept = prec_beta,
-        mean = 0,
-        prec = prec_beta
-    )
+    # The fixed-effect priors depend on the design: fit_inla builds them
+    # (phon_fixed = TRUE).
+    ctrl.fixed <- list()
 
     # PC prior on the family-level SD applies ONLY to gaussian. For
     # Student-t, INLA's PC prior on the t-scale precision combined
@@ -103,8 +146,53 @@ phon_inla_priors <- function(y, family) {
     list(
         control.fixed  = ctrl.fixed,
         control.family = ctrl.family,
-        pc.prec.scale  = scale
+        pc.prec.scale  = scale,
+        phon_fixed     = TRUE,
+        centre         = s$mean
     )
+}
+
+# --------------------------------------------------------------------
+# phon_inla_fixed — the design and priors INLA is given for
+# Phonometrica's default fixed-effect priors: the fixed part of the
+# formula (the terms other than f()) gives X and C (phon_prior_matrix);
+# INLA fits Z = X C⁻¹, whose coefficients are C β, with independent
+# priors N(link(mean(y)), s) on the intercept and N(0, s / d_k) on the
+# others; the coefficients of X are β = C⁻¹ (C β), one linear
+# combination each.
+# --------------------------------------------------------------------
+
+phon_inla_fixed <- function(formula_obj, data, pri) {
+    tt <- terms(formula_obj, specials = "f")
+    labels <- attr(tt, "term.labels")
+    is_f <- grepl("^f\\(", labels)
+    stopifnot(attr(tt, "intercept") == 1)
+    rhs <- if (any(!is_f)) reformulate(labels[!is_f]) else ~ 1
+    pm <- phon_prior_matrix(rhs, data)
+    p <- ncol(pm$X)
+    Cinv <- solve(pm$C)
+    Z <- pm$X %*% Cinv
+    znames <- if (p > 1) sprintf("phon_z%d", seq_len(p - 1)) else character(0)
+    data2 <- data
+    for (k in seq_along(znames)) data2[[znames[k]]] <- Z[, k + 1]
+    resp <- deparse(formula_obj[[2]])
+    rhs_str <- paste(c("1", znames, labels[is_f]), collapse = " + ")
+    f2 <- as.formula(paste(resp, "~", rhs_str), env = environment(formula_obj))
+    prec <- list()
+    for (k in seq_along(znames)) prec[[znames[k]]] <- (pm$d[k + 1] / pri$pc.prec.scale)^2
+    ctrl <- list(mean.intercept = pri$centre, prec.intercept = 1 / pri$pc.prec.scale^2, mean = 0, prec = prec)
+    raw <- sub("^\\(Intercept\\)$", "Intercept", pm$names)
+    lc <- list()
+    for (j in seq_len(p)) {
+        w <- Cinv[j, ]
+        args <- list()
+        if (w[1] != 0) args[["(Intercept)"]] <- w[1]
+        for (k in seq_along(znames)) if (w[k + 1] != 0) args[[znames[k]]] <- w[k + 1]
+        one <- do.call(inla.make.lincomb, args)
+        names(one) <- raw[j]
+        lc <- c(lc, one)
+    }
+    list(formula = f2, data = data2, control.fixed = ctrl, lincomb = lc, names = raw)
 }
 
 # --------------------------------------------------------------------
@@ -160,6 +248,15 @@ pc_re_hyper <- function(scale) {
 
 fit_inla <- function(formula_obj, data, family, pri, ...) {
     extra <- list(...)
+    raw_names <- NULL
+    if (isTRUE(pri$phon_fixed)) {
+        fx <- phon_inla_fixed(formula_obj, data, pri)
+        formula_obj <- fx$formula
+        data <- fx$data
+        pri$control.fixed <- fx$control.fixed
+        extra$lincomb <- fx$lincomb
+        raw_names <- fx$names
+    }
     base_args <- list(
         formula        = formula_obj,
         data           = data,
@@ -187,7 +284,10 @@ fit_inla <- function(formula_obj, data, family, pri, ...) {
         base_args$control.family <- pri$control.family
     }
     inla_args <- c(base_args, extra)
-    do.call(inla, inla_args)
+    fit <- do.call(inla, inla_args)
+    # The coefficients of the user's design, as linear combinations.
+    fit$phon_raw_names <- raw_names
+    fit
 }
 
 # --------------------------------------------------------------------
@@ -267,13 +367,19 @@ inla_id_summary <- function(marg) {
 
 extract_fixef_inla <- function(fit) {
     sf <- fit$summary.fixed
+    margs <- fit$marginals.fixed
+    if (!is.null(fit$phon_raw_names)) {
+        # The coefficients of the user's design (fit_inla, phon_inla_fixed).
+        sf <- fit$summary.lincomb.derived[fit$phon_raw_names, , drop = FALSE]
+        margs <- fit$marginals.lincomb.derived[fit$phon_raw_names]
+    }
     nm <- rownames(sf)
     nm[nm == "(Intercept)"] <- "Intercept"
 
     n <- length(nm)
     pd <- numeric(n)
     for (i in seq_len(n)) {
-        p_neg <- inla.pmarginal(0, fit$marginals.fixed[[i]])
+        p_neg <- inla.pmarginal(0, margs[[i]])
         pd[i] <- max(p_neg, 1 - p_neg)
     }
 
@@ -417,10 +523,12 @@ write_reference_inla <- function(chapter, models, dataset, path) {
         brinla_version = as.character(packageVersion("brinla")),
         prior_spec = list(
             note = paste(
-                "Matched to Phonometrica's scale_default_priors():",
-                "intercept ~ N(mean(y_link), max(2.5, 2.5*sd(y_link)));",
-                "slopes ~ N(0, max(2.5, 2.5*sd(y_link)));",
-                "RE SD and gaussian/student residual SD ~ PC(scale, 0.05).",
+                "Matched to Phonometrica's resolve_default_priors() (fix batch 16):",
+                "s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link));",
+                "independent normals on C beta (phon_prior_matrix): intercept at the means",
+                "of the predictors ~ N(link(mean(y)), s), slopes ~ N(0, s/d); fitted on",
+                "Z = X C^-1, coefficients of X as linear combinations;",
+                "RE SD and gaussian residual SD ~ PC(s, 0.05).",
                 "Carve-out: INLA default priors on NB size, beta",
                 "precision, and student dof. Tolerances on those",
                 "specific posteriors are loosened — see test_*.phon."

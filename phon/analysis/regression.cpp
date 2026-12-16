@@ -2115,45 +2115,52 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 // The working coordinates are φ = (log τ_1, ..., log τ_K, log of each other
 // hyperparameter), with the Jacobian of the log in each prior.
 
-// Gaussian priors N(μ_j, s_j²) on the parametric coefficients, as extra rows
-// of the penalized least-squares problem: the prior adds
-// ((β_j − μ_j) / s_j)² to −2 log posterior, which is the squared residual of
-// a pseudo-observation μ_j / s_j with design row e_j / s_j (see stacked_qr).
-// Smooth coefficients get none: their prior is the smoothing penalty.
+// Gaussian priors N(μ_j, s_j²) on c_j'β for the parametric coefficients
+// (FixedEffectPrior in prior.hpp: c_j = e_j for a prior set by the user; the
+// automatic priors are at the means of the numeric predictors), as extra
+// rows of the penalized least-squares problem: the prior adds
+// ((c_j'β − μ_j) / s_j)² to −2 log posterior, which is the squared residual
+// of a pseudo-observation μ_j / s_j with design row c_j' / s_j (see
+// stacked_qr). Smooth coefficients get none: their prior is the smoothing
+// penalty.
 struct PriorRows
 {
-	std::vector<intptr_t> col;   // coefficient index
-	std::vector<double> w;       // 1 / s_j
-	std::vector<double> mean;    // μ_j
-	double log_sd_sum = 0;       // Σ log s_j
+	FixedEffectPrior fp;
 
-	intptr_t size() const { return (intptr_t) col.size(); }
+	intptr_t size() const { return fp.p; }
 
-	// Σ ((β_j − μ_j) / s_j)²
-	double quad(const Eigen::VectorXd &beta) const
+	// Σ ((c_j'β − μ_j) / s_j)²
+	double quad(const Eigen::VectorXd &beta) const { return fp.quad(beta); }
+
+	// Σ log s_j
+	double log_sd_sum() const { return fp.log_sd_sum(); }
+
+	// Row r (c_r' / s_r) times `scale` into row `row` of B.
+	void put_row(intptr_t r, Eigen::MatrixXd &B, intptr_t row, double scale) const
 	{
-		double q = 0;
-		for (size_t r = 0; r < col.size(); r++)
-		{
-			double z = (beta[col[r]] - mean[r]) * w[r];
-			q += z * z;
-		}
-		return q;
+		const double w = scale / fp.sd[r];
+		for (auto &[k, v] : fp.row(r)) B(row, k) = w * v;
 	}
+	// Its target, μ_r / s_r times `scale`.
+	double target(intptr_t r, double scale) const { return scale * fp.mean[r] / fp.sd[r]; }
+
+	// Λ (the prior precision) added to the top-left block of M.
+	void add_precision(Eigen::MatrixXd &M) const { fp.add_to(M, nullptr); }
 };
 
 static PriorRows make_prior_rows(const PriorSpec &priors, const Array<String> *coef_names, intptr_t n_parametric)
 {
 	PriorRows pr;
-	for (intptr_t j = 0; j < n_parametric; j++)
+	if (coef_names && coef_names->size() >= n_parametric)
 	{
-		const NormalPrior &np = (coef_names && j < coef_names->size()) ? priors.prior_for((*coef_names)[j])
-		                                                              : priors.fixed_effects;
-		if (!(np.sd > 0) || !std::isfinite(np.sd) || !std::isfinite(np.mean)) continue;   // flat
-		pr.col.push_back(j);
-		pr.w.push_back(1.0 / np.sd);
-		pr.mean.push_back(np.mean);
-		pr.log_sd_sum += std::log(np.sd);
+		pr.fp = resolve_fixed_prior(priors, *coef_names, n_parametric);
+	}
+	else
+	{
+		// No names: the default prior for every coefficient.
+		Array<String> none;
+		for (intptr_t j = 0; j < n_parametric; j++) none.append(String());
+		pr.fp = resolve_fixed_prior(priors, none, n_parametric);
 	}
 	return pr;
 }
@@ -2178,14 +2185,14 @@ static bool stacked_qr(const Eigen::MatrixXd &R, const PenaltySet &pen, const st
 		r += pm.E.rows();
 	}
 	for (intptr_t i = 0; i < n_prior; i++)
-		B(r + i, prior->col[(size_t) i]) = prior_scale * prior->w[(size_t) i];
+		prior->put_row(i, B, r + i, prior_scale);
 	qr.compute(B);
 	if (f && t)
 	{
 		VectorXd rhs = VectorXd::Zero(rows);
 		rhs.head(m0) = *f;
 		for (intptr_t i = 0; i < n_prior; i++)
-			rhs[r + i] = prior_scale * prior->w[(size_t) i] * prior->mean[(size_t) i];
+			rhs[r + i] = prior->target(i, prior_scale);
 		*t = qr.householderQ().adjoint() * rhs;
 	}
 	return true;
@@ -5395,7 +5402,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			double D = r0 + t.tail(t.size() - p).squaredNorm();
 			double nll = 0.5 * ((double) n - M0) * std::log(2.0 * M_PI)
 			             + (double) (n - p + pen.rank) * log_sigma + 0.5 * D / (sigma * sigma)
-			             + 0.5 * ldH - 0.5 * ldS + prior_rows.log_sd_sum;
+			             + 0.5 * ldH - 0.5 * ldS + prior_rows.log_sd_sum();
 			// Priors, on the log scale of each hyperparameter (hence the Jacobians).
 			double lp = priors->residual.log_density(sigma) + log_sigma;
 			for (intptr_t m = 0; m < K; m++)
@@ -6087,7 +6094,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			// and the flat-prior dimension M_p loses one per prior.
 			f.score = -f.ll + 0.5 * pen.quad(ll_lambda, f.beta) + 0.5 * ldH
 			          - 0.5 * ldS - 0.5 * M_flat * std::log(2.0 * M_PI);
-			if (pr) f.score += 0.5 * pr->quad(f.beta) + pr->log_sd_sum;
+			if (pr) f.score += 0.5 * pr->quad(f.beta) + pr->log_sd_sum();
 		}
 		else
 		{
@@ -6923,8 +6930,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		else
 		{
 			MatrixXd M = XtWX + S_lambda;
-			for (intptr_t i = 0; i < prior_rows.size(); i++)
-				M(prior_rows.col[(size_t) i], prior_rows.col[(size_t) i]) += prior_rows.w[(size_t) i] * prior_rows.w[(size_t) i];
+			prior_rows.add_precision(M);
 			Minv = M.ldlt().solve(MatrixXd::Identity(p, p));
 		}
 	}

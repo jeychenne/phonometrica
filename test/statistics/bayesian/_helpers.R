@@ -7,24 +7,24 @@
 # Reference engine:
 #   brms 2.20+ with Stan via rstan/cmdstanr. Each per-family
 #   gen_reference_<family>.R script fits 5 models with explicit priors
-#   that match Phonometrica's data-dependent auto-scaled defaults
-#   (see scale_default_priors in phon/analysis/fitting.cpp), then
+#   that match Phonometrica's data-dependent default priors (see
+#   resolve_default_priors in phon/analysis/fitting.cpp), then
 #   serialises posterior summaries to a JSON reference.
 #
 # Why explicit-prior matching:
 #   brms' built-in defaults are flat on slopes and student_t(3, m, s)
-#   on the intercept — they don't match Phonometrica's
-#   N(mean(y_link), 2.5·sd(y_link)) intercept and N(0, 2.5·sd(y_link))
-#   slope priors. To make the comparison meaningful we replicate
-#   Phonometrica's priors on the brms side.
+#   on the intercept — they are not Phonometrica's. To make the
+#   comparison meaningful we state Phonometrica's priors on the brms
+#   side (phon_default_priors below).
 #
-# Intercept handling:
-#   Phonometrica places its intercept prior on the *raw* intercept.
-#   brms' default centres predictors and puts the prior on the
-#   centred intercept, which is a different parameter. We use the
-#   `0 + Intercept + ...` formula trick to expose the raw intercept
-#   as a regular `b` coefficient that `prior(class = b, coef = "Intercept")`
-#   can target directly.
+# Intercept handling (fix batch 16, audit A5a-F1):
+#   Phonometrica's default intercept prior is on the value of the linear
+#   predictor at the means of the columns of the fixed-effects design.
+#   That is exactly brms' class = "Intercept": brms centres the columns
+#   of the population-level design and puts that prior on the intercept
+#   of the centred model, reporting the raw intercept as b_Intercept.
+#   (Until batch 16 Phonometrica's prior was on the raw intercept, and
+#   the formulas were rewritten as `0 + Intercept + ...`.)
 # =====================================================================
 
 suppressPackageStartupMessages({
@@ -45,76 +45,176 @@ suppressPackageStartupMessages({
 .PHON_BAYES_ADAPT_DELTA <- as.numeric(Sys.getenv("PHON_BAYES_ADAPT_DELTA", "0.95"))
 
 # --------------------------------------------------------------------
-# compute_link_stats — replicate the link-scale statistics computed
-# by scale_default_priors() in fitting.cpp. The mean and SD on the
-# link scale are what determine the data-dependent prior scale.
+# compute_link_stats — the link-scale statistics of the response, as
+# resolve_default_priors() in fitting.cpp computes them on the rows of
+# the fit: the SD of y on the link scale (logit of y clamped to
+# [0.001, 0.999]; log(y + 0.5) for counts), and the centre of the
+# intercept prior, link(mean(y)) (the logit of the share of ones clamped
+# to [0.001, 0.999], the log of the mean count, at least 0.001).
 # --------------------------------------------------------------------
 
 compute_link_stats <- function(y, family) {
-    # Coerce; drop NAs and non-finite values to match the C++ pass.
     y <- as.numeric(y)
     y <- y[is.finite(y)]
     stopifnot(length(y) >= 2)
 
     if (family %in% c("binomial", "beta")) {
-        # logit link, with a clamp that matches the C++ side (0.001, 0.999)
         yc <- pmin(pmax(y, 0.001), 0.999)
         ly <- log(yc / (1 - yc))
+        m <- min(max(mean(y), 0.001), 0.999)
+        centre <- log(m / (1 - m))
     } else if (family %in% c("poisson", "negbin")) {
         ly <- log(y + 0.5)
+        centre <- log(max(mean(y), 0.001))
     } else {
         # gaussian, student_t — identity link
         ly <- y
+        centre <- mean(y)
     }
-    list(mean = mean(ly), sd = sd(ly))
+    list(mean = centre, sd = sd(ly))
+}
+
+# The default scale s: 2.5 sd(y) for an identity link, max(2.5, 2.5 sd(y
+# on the link scale)) for the logit and log links (audit A5a-F10).
+phon_default_scale <- function(y, family) {
+    s <- compute_link_stats(y, family)
+    if (family %in% c("gaussian", "student")) 2.5 * s$sd else max(2.5, 2.5 * s$sd)
 }
 
 # --------------------------------------------------------------------
-# phon_default_priors — produce a brms prior block that matches
-# Phonometrica's auto-scaled defaults bit-for-bit:
-#
-#   Intercept (raw):  N(mean(y_link), max(2.5, 2.5·sd(y_link)))
-#   Slopes:           N(0,            max(2.5, 2.5·sd(y_link)))
-#   RE SDs:           PC(scale, 0.05) ≡ exponential(-log(0.05) / scale)
-#   Residual SD:      same exponential, class = sigma  (gaussian only)
-#   RE correlation:   LKJ(1) — uniform; brms default but set explicitly
-#
-# Returns a `brmsprior` object.
+# phon_prior_matrix — the design of Phonometrica's automatic fixed-effect
+# priors (resolve_default_priors in fitting.cpp, FixedEffectPrior in
+# prior.hpp), for the model matrix of `rhs` on `data` (the rows of the
+# fit). Returns the column names, the scale d of each column (1 for the
+# intercept and for the columns of a factor, the SD of a numeric
+# variable, the product of the SDs of the numeric variables of an
+# interaction; 1 when an SD is zero or not finite) and the matrix C:
+# the automatic priors are independent normals on C beta,
+#   intercept row: the means of the columns (the linear predictor at the
+#     means of the predictors);
+#   row k: e_k + the product of the means of the numeric variables of
+#     column j that column k lacks, for every column j with the same
+#     factor indicators and numeric variables that include k's (the
+#     coefficients of the model with the numeric variables centred inside
+#     every product column).
+# det C = 1. This file and inla/_helpers.R hold the same function.
 # --------------------------------------------------------------------
 
-phon_default_priors <- function(y, family, has_random_effects = TRUE,
-                                has_correlated_random = FALSE) {
+phon_prior_matrix <- function(rhs, data) {
+    mm <- model.matrix(rhs, data)
+    labels <- attr(terms(rhs), "term.labels")
+    asg <- attr(mm, "assign")
+    cn <- colnames(mm)
+    p <- ncol(mm)
+    num <- vector("list", p); fac <- vector("list", p); d <- rep(1, p)
+    sd_of <- function(v) {
+        s <- sd(data[[v]])
+        if (is.finite(s) && s > 0) s else 1
+    }
+    for (j in seq_len(p)) {
+        num[[j]] <- character(0); fac[[j]] <- character(0)
+        if (asg[j] == 0) next
+        vars <- strsplit(labels[asg[j]], ":", fixed = TRUE)[[1]]
+        pieces <- strsplit(cn[j], ":", fixed = TRUE)[[1]]
+        stopifnot(length(pieces) == length(vars))
+        isnum <- vapply(vars, function(v) is.numeric(data[[v]]), TRUE)
+        num[[j]] <- sort(vars[isnum])
+        fac[[j]] <- sort(pieces[!isnum])
+        d[j] <- prod(vapply(vars[isnum], sd_of, 0))
+    }
+    C <- diag(p)
+    icpt <- which(asg == 0)
+    for (k in seq_len(p)) {
+        if (asg[k] == 0) { C[k, ] <- colMeans(mm); next }
+        for (j in seq_len(p)) {
+            if (j == k || asg[j] == 0 || !identical(fac[[j]], fac[[k]])) next
+            if (length(num[[j]]) <= length(num[[k]]) || !all(num[[k]] %in% num[[j]])) next
+            C[k, j] <- prod(vapply(setdiff(num[[j]], num[[k]]), function(v) mean(data[[v]]), 0))
+        }
+    }
+    list(names = cn, d = d, C = C, intercept = icpt)
+}
+
+# --------------------------------------------------------------------
+# phon_default_priors — brms priors equal to Phonometrica's default
+# priors for this model (resolve_default_priors in fitting.cpp):
+#
+#   Intercept:  N(link(mean(y)), s) at the means of the columns
+#               (brms class = "Intercept")
+#   slopes:     independent N(0, s / d_k) on the rows of C beta (see
+#               phon_prior_matrix): per coefficient when C is the
+#               identity on the slopes, otherwise as a Stan statement on
+#               brms' vector b (stanvars; det C = 1, so no Jacobian)
+#   SD of a random effect: PC(s / d, 0.05) ≡ exponential(-log(0.05) d / s),
+#               d the scale of the column it multiplies
+#   Residual SD (Gaussian) and scale σ (Student t): PC(s, 0.05)
+#   RE correlation: LKJ(1)
+#
+# `data` must hold the rows of the fit (complete cases). Returns a list:
+# `prior` (a brmsprior) and `stanvars` (NULL or a stanvars object).
+# --------------------------------------------------------------------
+
+phon_default_priors <- function(formula_str, data, family) {
+    f <- as.formula(formula_str)
+    y <- data[[all.vars(f)[1]]]
+    scale <- phon_default_scale(y, family)
     s <- compute_link_stats(y, family)
-    scale <- max(2.5, 2.5 * s$sd)
-    # PC(scale, alpha) on σ has density λ exp(-λσ) with λ = -log(alpha)/scale.
-    lambda <- -log(0.05) / scale
+    pc_rate <- function(u) -log(0.05) / u
 
-    pri <- c(
-        # Raw intercept (use `0 + Intercept` formula syntax in the model)
-        prior_string(
-            sprintf("normal(%.10g, %.10g)", s$mean, scale),
-            class = "b", coef = "Intercept"
-        ),
-        # All other slopes
-        prior_string(
-            sprintf("normal(0, %.10g)", scale),
-            class = "b"
-        )
-    )
-
-    if (has_random_effects) {
-        pri <- c(pri, prior_string(sprintf("exponential(%.10g)", lambda),
-                                    class = "sd"))
+    # brms' own names of the coefficients, of the random-effect terms.
+    gp <- get_prior(f, data = data, family = brms_family(family))
+    # brms' names are those of the model matrix with special characters
+    # removed; get_prior() lists them sorted, brms' vector b is in the order
+    # of the model matrix. brms_name(m) is the name brms gives column m.
+    clean <- function(x) gsub("[^[:alnum:]_:.]", "", x)
+    brms_name <- function(m, available) {
+        i <- match(clean(m), clean(available))
+        stopifnot(!anyNA(i))
+        available[i]
     }
-    # Identity-link residual SD: same exponential as variance components.
-    # Applies to both Gaussian residual and Student-t scale parameter.
+
+    pri <- prior_string(sprintf("normal(%.17g, %.17g)", s$mean, scale), class = "Intercept")
+    sv <- NULL
+
+    fixed_rhs <- reformulas::nobars(f)
+    fixed_rhs[[2]] <- NULL
+    pm <- phon_prior_matrix(fixed_rhs, data)
+    stopifnot(length(pm$intercept) == 1)
+    keep <- -pm$intercept
+    b_avail <- gp$coef[gp$class == "b" & gp$coef != ""]
+    stopifnot(length(b_avail) == length(pm$names[keep]))
+    b_names <- brms_name(pm$names[keep], b_avail)
+    sb <- scale / pm$d[keep]
+    Cb <- pm$C[keep, keep, drop = FALSE]
+    if (length(b_names) > 0 && max(abs(Cb - diag(nrow(Cb)))) == 0) {
+        for (j in seq_along(b_names))
+            pri <- c(pri, prior_string(sprintf("normal(0, %.17g)", sb[j]), class = "b", coef = b_names[j]))
+    } else if (length(b_names) > 0) {
+        sv <- stanvar(x = nrow(Cb), name = "phon_K", scode = "  int phon_K;", block = "data") +
+              stanvar(x = Cb, name = "phon_C", scode = "  matrix[phon_K, phon_K] phon_C;", block = "data") +
+              stanvar(x = as.array(sb), name = "phon_s", scode = "  vector[phon_K] phon_s;", block = "data") +
+              stanvar(scode = "  target += normal_lpdf(phon_C * b | 0, phon_s);", block = "model")
+    }
+
+    bars <- reformulas::findbars(f)
+    has_cor <- FALSE
+    for (b in bars) {
+        group <- deparse(b[[3]])
+        lhs <- as.formula(paste("~", deparse(b[[2]])))
+        rs <- phon_prior_matrix(lhs, data)
+        sd_avail <- gp$coef[gp$class == "sd" & gp$group == group & gp$coef != ""]
+        stopifnot(length(sd_avail) == length(rs$names))
+        sd_names <- brms_name(sub("^\\(Intercept\\)$", "Intercept", rs$names), sd_avail)
+        if (length(sd_names) >= 2) has_cor <- TRUE
+        for (t in seq_along(sd_names))
+            pri <- c(pri, prior_string(sprintf("exponential(%.17g)", pc_rate(scale / rs$d[t])), class = "sd",
+                                       group = group, coef = sd_names[t]))
+    }
+
     if (family == "gaussian" || family == "student") {
-        pri <- c(pri, prior_string(sprintf("exponential(%.10g)", lambda),
-                                    class = "sigma"))
+        pri <- c(pri, prior_string(sprintf("exponential(%.17g)", pc_rate(scale)), class = "sigma"))
     }
-    # NB overdispersion (brms calls it `shape`; same role as glmmTMB θ in
-    # nbinom2 and as Phonometrica's `theta(NB)` hyper). Default in
-    # Phonometrica: Gamma(1, 0.01) — weakly informative for overdispersion.
+    # NB overdispersion (brms `shape`): Gamma(1, 0.01), Phonometrica's default.
     if (family == "negbin") {
         pri <- c(pri, prior_string("gamma(1, 0.01)", class = "shape"))
     }
@@ -128,38 +228,26 @@ phon_default_priors <- function(y, family, has_random_effects = TRUE,
     # Phonometrica's NU_MIN clamp (brms's own default lower bound is 1).
     # The upper clamp NU_MAX = 1000 is left out: Gamma(2, 0.1) puts
     # ~1e-42 mass above it.
-    #
-    # History: the May 2026 references used uniform(2, 200), the
-    # then-default in Phonometrica. Commit 94193a1 (2026-05-12) switched
-    # Phonometrica to Gamma(2, 0.1) without regenerating the reference,
-    # which made ν fail on every model (badly on the near-Gaussian M1/M5,
-    # where the prior dominates the right tail).
     if (family == "student") {
         pri <- c(pri, prior_string("gamma(2, 0.1)", class = "nu", lb = 2))
     }
-    if (has_correlated_random) {
-        # LKJ(1): uniform over correlation matrices. Equivalent to
-        # Phonometrica's eta=1.0 default.
+    if (has_cor) {
+        # LKJ(1): uniform over correlation matrices, Phonometrica's eta = 1.
         pri <- c(pri, prior_string("lkj(1)", class = "cor"))
     }
-    pri
+    list(prior = pri, stanvars = sv)
 }
 
-# --------------------------------------------------------------------
-# add_explicit_intercept — rewrite "y ~ x + (1|g)" as
-# "y ~ 0 + Intercept + x + (1|g)" so the raw intercept is exposed as
-# a `b` coefficient that prior(coef = "Intercept") can target.
-#
-# Random-effect terms must keep their `1` (intercept-in-RE) — only
-# the population-level intercept moves.
-# --------------------------------------------------------------------
-
-add_explicit_intercept <- function(formula_str) {
-    parts <- strsplit(formula_str, "~", fixed = TRUE)[[1]]
-    stopifnot(length(parts) == 2L)
-    lhs <- trimws(parts[1])
-    rhs <- trimws(parts[2])
-    paste0(lhs, " ~ 0 + Intercept + ", rhs)
+brms_family <- function(family) {
+    switch(family,
+        "gaussian" = gaussian(),
+        "binomial" = bernoulli(),
+        "poisson"  = poisson(),
+        "negbin"   = negbinomial(),
+        "beta"     = Beta(),
+        "student"  = student(),
+        stop(sprintf("brms_family: unsupported family '%s'", family))
+    )
 }
 
 # --------------------------------------------------------------------
@@ -178,38 +266,28 @@ detect_correlated_random <- function(formula_str) {
 # the R script; safe to delete to force a recompile.
 # --------------------------------------------------------------------
 
+# fit_brms returns the model's entry of the reference (build_model_entry_brms),
+# not the brmsfit: the fit is summarised and freed at once, so that a
+# generator holds one fit at a time (the fits of the larger data sets do not
+# fit in memory together). Stan programs are cached under stan_cache/, so a
+# rerun with the same priors and data samples nothing.
 fit_brms <- function(formula_str, data, family, file_id) {
-    correlated <- detect_correlated_random(formula_str)
-    has_re <- grepl("\\(.*\\|.*\\)", formula_str)
+    # The rows of the fit: complete cases of the variables of the model.
+    vars <- intersect(all.vars(as.formula(formula_str)), names(data))
+    data <- data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE]
 
-    pri <- phon_default_priors(
-        data[[trimws(strsplit(formula_str, "~", fixed = TRUE)[[1]][1])]],
-        family,
-        has_random_effects   = has_re,
-        has_correlated_random = correlated
-    )
-
-    f_str <- add_explicit_intercept(formula_str)
-
-    fam_obj <- switch(family,
-        "gaussian" = gaussian(),
-        "binomial" = bernoulli(),
-        "poisson"  = poisson(),
-        "negbin"   = negbinomial(),
-        "beta"     = Beta(),
-        "student"  = student(),
-        stop(sprintf("fit_brms: unsupported family '%s'", family))
-    )
+    pp <- phon_default_priors(formula_str, data, family)
 
     cache_dir <- file.path(script_dir(), "stan_cache")
     dir.create(cache_dir, showWarnings = FALSE, recursive = TRUE)
     cache_file <- file.path(cache_dir, paste0(file_id, ".rds"))
 
     fit <- brm(
-        formula  = as.formula(f_str),
+        formula  = as.formula(formula_str),
         data     = data,
-        family   = fam_obj,
-        prior    = pri,
+        family   = brms_family(family),
+        prior    = pp$prior,
+        stanvars = pp$stanvars,
         iter     = .PHON_BAYES_ITER,
         warmup   = .PHON_BAYES_WARMUP,
         chains   = .PHON_BAYES_CHAINS,
@@ -220,7 +298,10 @@ fit_brms <- function(formula_str, data, family, file_id) {
         file_refit = "on_change",
         refresh  = 0
     )
-    fit
+    entry <- build_model_entry_brms(fit, formula_str, family)
+    rm(fit)
+    invisible(gc())
+    structure(entry, class = "phon_entry")
 }
 
 # --------------------------------------------------------------------
@@ -241,7 +322,7 @@ check_convergence_brms <- function(fit, rhat_threshold = 1.05) {
 # extract_fixef_brms — fixed-effect posterior summaries.
 # Returns names in R's paste0(var, level) format; the phon-side
 # harness translates via lib/assert.phon's r_to_phon_name. The
-# special "Intercept" name (no parens, from `0 + Intercept` syntax)
+# special "Intercept" name (brms' b_Intercept, the raw intercept)
 # round-trips through the translator unchanged.
 # --------------------------------------------------------------------
 
@@ -390,9 +471,12 @@ extract_hyper_brms <- function(fit, family) {
 
 extract_fit_brms <- function(fit) {
     # WAIC: log-likelihood-based; relatively cheap.
-    w <- tryCatch(waic(fit), error = function(e) NULL)
+    # pointwise = TRUE: the log-likelihood one observation at a time rather
+    # than the draws x observations matrix (0.5 GB per copy for 5,000
+    # observations; brms makes several), the same values in less memory.
+    w <- tryCatch(waic(fit, pointwise = TRUE), error = function(e) NULL)
     # LOO: PSIS-LOO; slower but more reliable.
-    l <- tryCatch(loo(fit, moment_match = FALSE), error = function(e) NULL)
+    l <- tryCatch(loo(fit, moment_match = FALSE, pointwise = TRUE), error = function(e) NULL)
 
     out <- list(
         nobs = nobs(fit)
@@ -419,6 +503,8 @@ extract_fit_brms <- function(fit) {
 # --------------------------------------------------------------------
 
 build_model_entry_brms <- function(fit, formula_str, family) {
+    # Already an entry (fit_brms summarises each fit and frees it).
+    if (inherits(fit, "phon_entry")) return(unclass(fit))
     list(
         formula   = formula_str,
         engine    = "brms",
@@ -463,11 +549,12 @@ write_reference_brms <- function(family, models, dataset, path) {
         ),
         prior_spec = list(
             note = paste(
-                "Auto-scaled defaults matching Phonometrica's",
-                "scale_default_priors(): intercept ~ N(mean(y_link),",
-                "2.5*sd(y_link)); slopes ~ N(0, 2.5*sd(y_link));",
-                "sd ~ PC(2.5*sd(y_link), 0.05) i.e.",
-                "exponential(-log(0.05)/scale); sigma ~ same",
+                "Default priors matching Phonometrica's resolve_default_priors()",
+                "(fix batch 16): s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link));",
+                "intercept ~ N(link(mean(y)), s) at the means of the predictors (class Intercept);",
+                "slopes ~ N(0, s/d), d the SD of the numeric predictors of the term, terms that",
+                "interact with a numeric predictor at its mean (phon_prior_matrix);",
+                "sd ~ PC(s/d, 0.05) i.e. exponential(-log(0.05)*d/s); sigma ~ PC(s, 0.05)",
                 "(Gaussian/Student); shape ~ Gamma(1, 0.01) (NB);",
                 "phi ~ Gamma(1, 0.01) (Beta); nu ~ Gamma(2, 0.1) truncated to nu >= 2",
                 "(Student); cor ~ LKJ(1)."

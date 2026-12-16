@@ -1,0 +1,412 @@
+# =====================================================================
+# test_prior_defaults.phon — the default and user-set priors of
+# Bayesian fits (fix batch 16: audit A5a-F1, F2, F9, F10, F11).
+#
+# With the default priors a fit must not depend on the origin and the
+# unit of a numeric predictor (the intercept prior is on the linear
+# predictor at the means of the columns, the prior of a slope is scaled
+# by the SD of its column, the SD of a random slope likewise), nor on
+# the unit of the response (no floor on the scale for an identity
+# link). Each model is fitted to the same data in several
+# parameterisations, and the results must agree after conversion:
+#   x   year of birth (1940-2000), far from 0
+#   xc  x - 1970 (shifted)
+#   xk  1000 x (another unit), xck = 1000 xc
+# The log marginal likelihood is unchanged by a linear change of the
+# coefficients (the priors change with them, and their normalisation
+# carries the Jacobian), so it must agree too. The predictions at the
+# same points (newdata.tsv), with their standard errors, check the
+# intercept and its covariance with the slopes.
+#
+# No reference values: the data (test/data/prior_defaults/, simulated)
+# are written by gen_data_prior_defaults.R.
+#
+# The automatic priors of the coefficients are those of the model whose
+# numeric predictors are centred at their means, also inside interactions
+# (the main effect of f in x * f is its effect at the mean of x), so a
+# shift of x changes no prediction. In a model with a random slope, the
+# random intercept is at x = 0: only the unit of x is tested there.
+#
+# Known, not tested here: the log marginal likelihood of mixed models
+# changes by log(1000) for each fixed coefficient whose predictor is
+# multiplied by 1000 (the integral over the fixed effects is missing:
+# audit A5a-F3, A6, fix batch 18), so it is compared for shifts only.
+# =====================================================================
+
+import stat_assert
+
+var PD_DATA = load(resolve_data_path("prior_defaults/main.tsv"))
+var PD_NEW = load(resolve_data_path("prior_defaults/newdata.tsv"))
+
+# |a - b| <= rtol |b| (relative, without the floor of 1 that check() uses)
+function pd_close(label as String, a as Number, b as Number, rtol as Number)
+    var diff = abs(a - b)
+    if diff <= rtol * abs(b) or diff <= 1e-300 then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (rtol " & to_string(rtol) & ", relative difference " & to_string(diff / abs(b)) & ")")
+    end
+end
+
+function pd_fit(formula as String, family as String, prior as Object)
+    if family == "gaussian" then
+        return fit(formula, PD_DATA, prior)
+    end
+    return fit(formula, PD_DATA, family, prior)
+end
+
+# Coefficient j of `a` against `factor` times coefficient j of `b`
+# (posterior mean and SD), for each j of `idx`.
+function pd_coefs(tag as String, a as Object, b as Object, idx as List, factors as List, rtol as Number)
+    for k, j in idx do
+        var fac = factors[k]
+        pd_close(tag & ": mean of " & a.coef_names[j], a.posterior_mean[j], fac * b.posterior_mean[j], rtol)
+        pd_close(tag & ": SD of " & a.coef_names[j], a.posterior_sd[j], abs(fac) * b.posterior_sd[j], rtol)
+    end
+end
+
+# Hyperparameters: mean, SD and interval of each, times its factor.
+function pd_hyper(tag as String, a as Object, b as Object, factors as List, rtol as Number)
+    check_int(tag & ": number of hyperparameters", len(a.hyper_names), len(b.hyper_names))
+    for k, fac in factors do
+        var nm = a.hyper_names[k]
+        pd_close(tag & ": mean of " & nm, a.hyper_posterior_mean[k], fac * b.hyper_posterior_mean[k], rtol)
+        pd_close(tag & ": SD of " & nm, a.hyper_posterior_sd[k], fac * b.hyper_posterior_sd[k], rtol)
+        pd_close(tag & ": lower bound of " & nm, a.hyper_ci_lower[k], fac * b.hyper_ci_lower[k], rtol)
+        pd_close(tag & ": upper bound of " & nm, a.hyper_ci_upper[k], fac * b.hyper_ci_upper[k], rtol)
+    end
+end
+
+# Population-level predictions (and their SE) at the points of newdata.tsv.
+function pd_predict(tag as String, a as Object, b as Object, rtol as Number, atol as Number)
+    var pa = predict(a, PD_NEW, {"bare": true})
+    var pb = predict(b, PD_NEW, {"bare": true})
+    var fa = get_column(pa, "Fit")
+    var fb = get_column(pb, "Fit")
+    var sa = get_column(pa, "SE fit")
+    var sb = get_column(pb, "SE fit")
+    for i = 1 to len(fa) do
+        check(tag & ": prediction " & to_string(i), fa[i], fb[i], rtol, atol)
+        check(tag & ": SE of prediction " & to_string(i), sa[i], sb[i], rtol, atol)
+    end
+end
+
+function pd_marginal(tag as String, a as Object, b as Object, expected_difference as Number, atol as Number)
+    check(tag & ": log marginal likelihood", a.log_marginal - b.log_marginal, expected_difference, 0, atol)
+end
+
+
+# ── 1. Origin and unit of a predictor (A5a-F1, F2) ──────────────────
+start_section("PRIOR DEFAULTS: ORIGIN AND UNIT OF A PREDICTOR (A5a-F1, F2)")
+
+# template: the formula with X standing for the predictor; slopes: the
+# indices of the coefficients of X; nhyper: the number of hyperparameters;
+# rtol for the coefficients and predictions, hyper_rtol for the
+# hyperparameters, marg_atol for the log marginal likelihood; mixed: the
+# model has random effects (the log marginal likelihood is then compared for
+# the shift only, see above).
+function pd_invariance(tag as String, template as String, family as String, slopes as List, nhyper as Number, rtol as Number, hyper_rtol as Number, marg_atol as Number, mixed as Boolean)
+    var fx = template
+    replace(fx, "X", "x")
+    var fc = template
+    replace(fc, "X", "xc")
+    var fk = template
+    replace(fk, "X", "xk")
+    var mx = pd_fit(fx, family, Prior())
+    var mc = pd_fit(fc, family, Prior())
+    var mk = pd_fit(fk, family, Prior())
+    var ones = [1.0 for i in slopes]
+    var thousand = [1000.0 for i in slopes]
+    var hyper_ones = []
+    for i = 1 to nhyper do
+        append(hyper_ones, 1.0)
+    end
+    # x against x - 1970
+    pd_coefs(tag & ", shift", mx, mc, slopes, ones, rtol)
+    pd_hyper(tag & ", shift", mx, mc, hyper_ones, hyper_rtol)
+    pd_close(tag & ", shift: intercept", mx.posterior_mean[1], mc.posterior_mean[1] - 1970 * mc.posterior_mean[2], rtol)
+    pd_predict(tag & ", shift", mx, mc, rtol, 1e-9)
+    pd_marginal(tag & ", shift", mx, mc, 0, marg_atol)
+    # x against 1000 x
+    pd_coefs(tag & ", unit", mx, mk, slopes, thousand, rtol)
+    pd_coefs(tag & ", unit", mx, mk, [1], [1.0], rtol)
+    pd_hyper(tag & ", unit", mx, mk, hyper_ones, hyper_rtol)
+    pd_predict(tag & ", unit", mx, mk, rtol, 1e-9)
+    if not mixed then
+        pd_marginal(tag & ", unit", mx, mk, 0, marg_atol)
+    end
+end
+
+pd_invariance("Gaussian y ~ X", "y ~ X", "gaussian", [2], 1, 1e-6, 1e-6, 1e-6, false)
+pd_invariance("Gaussian mixed y ~ X + (1|g)", "y ~ X + (1|g)", "gaussian", [2], 2, 1e-6, 1e-6, 1e-6, true)
+pd_invariance("binomial v ~ X", "v ~ X", "binomial", [2], 0, 1e-6, 1e-6, 1e-6, false)
+pd_invariance("Poisson cnt ~ X", "cnt ~ X", "poisson", [2], 0, 1e-6, 1e-6, 1e-6, false)
+# A binomial mixed model: the Laplace approximation and the optimiser's
+# stopping rule leave differences of about 3e-6 in the fixed effects and
+# 4e-4 in the summaries of the speaker SD (whose posterior is integrated
+# from the mode and curvature the optimiser finds).
+pd_invariance("binomial mixed v ~ X + (1|g)", "v ~ X + (1|g)", "binomial", [2], 1, 1e-5, 1e-3, 1e-3, true)
+pd_invariance("GAM y ~ X + s(z)", "y ~ X + s(z)", "gaussian", [2], 2, 1e-6, 1e-6, 1e-6, false)
+
+# A random slope: the unit of the predictor.
+var rs_c = pd_fit("y ~ xc + (1 + xc|g)", "gaussian", Prior())
+var rs_k = pd_fit("y ~ xck + (1 + xck|g)", "gaussian", Prior())
+pd_coefs("random slope, unit", rs_c, rs_k, [1, 2], [1.0, 1000.0], 1e-6)
+# sd(Intercept|g), sd(x|g), cor, sd(residual): the optimiser stops within its
+# tolerance in each parameterisation (differences of about 1e-5).
+pd_hyper("random slope, unit", rs_c, rs_k, [1.0, 1000.0, 1.0, 1.0], 1e-4)
+pd_predict("random slope, unit", rs_c, rs_k, 1e-6, 1e-9)
+
+# Interactions: the main effects are at the means of the numeric predictors
+# they interact with, so a shift changes nothing either.
+var ix_x = pd_fit("y ~ x * f", "gaussian", Prior())
+var ix_c = pd_fit("y ~ xc * f", "gaussian", Prior())
+var ix_k = pd_fit("y ~ xk * f", "gaussian", Prior())
+# Intercept, x, f[b], f[c], x:f[b], x:f[c]
+pd_coefs("x * f, unit", ix_x, ix_k, [1, 2, 3, 4, 5, 6], [1.0, 1000.0, 1.0, 1.0, 1000.0, 1000.0], 1e-6)
+pd_hyper("x * f, unit", ix_x, ix_k, [1.0], 1e-6)
+pd_predict("x * f, unit", ix_x, ix_k, 1e-6, 1e-9)
+pd_marginal("x * f, unit", ix_x, ix_k, 0, 1e-6)
+pd_coefs("x * f, shift", ix_x, ix_c, [2, 5, 6], [1.0, 1.0, 1.0], 1e-6)
+pd_close("x * f, shift: f[b]", ix_x.posterior_mean[3] + 1970 * ix_x.posterior_mean[5], ix_c.posterior_mean[3], 1e-6)
+pd_hyper("x * f, shift", ix_x, ix_c, [1.0], 1e-6)
+pd_predict("x * f, shift", ix_x, ix_c, 1e-6, 1e-9)
+pd_marginal("x * f, shift", ix_x, ix_c, 0, 1e-6)
+
+# Two numeric predictors (the slope of x is at the mean of z), and a
+# three-way interaction; z shifted and rescaled with x.
+function pd_numeric_interaction(tag as String, fx as String, fc as String, fk as String, nslopes as Number)
+    var a = pd_fit(fx, "gaussian", Prior())
+    var b = pd_fit(fc, "gaussian", Prior())
+    var c = pd_fit(fk, "gaussian", Prior())
+    pd_hyper(tag & ", shift", a, b, [1.0], 1e-6)
+    pd_predict(tag & ", shift", a, b, 1e-6, 1e-9)
+    pd_marginal(tag & ", shift", a, b, 0, 1e-6)
+    pd_hyper(tag & ", unit", a, c, [1.0], 1e-6)
+    pd_predict(tag & ", unit", a, c, 1e-6, 1e-9)
+    pd_marginal(tag & ", unit", a, c, 0, 1e-6)
+    # The coefficient of the product of all the numeric predictors does not
+    # move with a shift, and scales with the unit.
+    check_int(tag & ": number of coefficients", len(a.coef_names), nslopes)
+    pd_close(tag & ", shift: last coefficient", a.posterior_mean[nslopes], b.posterior_mean[nslopes], 1e-6)
+    pd_close(tag & ", shift: SD of the last coefficient", a.posterior_sd[nslopes], b.posterior_sd[nslopes], 1e-6)
+end
+pd_numeric_interaction("x * z", "y ~ x * z", "y ~ xc * zc", "y ~ xk * zk", 4)
+pd_numeric_interaction("x * z * f", "y ~ x * z * f", "y ~ xc * zc * f", "y ~ xk * zk * f", 12)
+var xz_a = pd_fit("y ~ x * z", "gaussian", Prior())
+var xz_b = pd_fit("y ~ xc * zc", "gaussian", Prior())
+# The slope of x at z = 0 is the slope at the mean of z minus the mean of z
+# times the interaction (z = zc + 0.5).
+pd_close("x * z, shift: slope of x", xz_a.posterior_mean[2], xz_b.posterior_mean[2] - 0.5 * xz_b.posterior_mean[4], 1e-6)
+end_section()
+
+
+# ── 2. Unit of the response (A5a-F10) ──────────────────────────────
+start_section("PRIOR DEFAULTS: UNIT OF THE RESPONSE (A5a-F10)")
+var hz = pd_fit("y ~ xc + f + (1|g)", "gaussian", Prior())
+var khz = pd_fit("ykhz ~ xc + f + (1|g)", "gaussian", Prior())
+pd_coefs("Hz against kHz", hz, khz, [1, 2, 3, 4], [1000.0, 1000.0, 1000.0, 1000.0], 1e-6)
+pd_hyper("Hz against kHz", hz, khz, [1000.0, 1000.0], 1e-6)
+# (The log marginal likelihood is not compared: the expected difference,
+# p(y in kHz) = 1000^n p(y in Hz), is off by log(1000) per fixed coefficient
+# in mixed models, see above.)
+end_section()
+
+
+# ── 3. set_fixed(prior, mean, sd) (A5a-F9) ─────────────────────────
+start_section("PRIOR DEFAULTS: COMMON PRIOR OF THE SLOPES (A5a-F9)")
+var p_common = Prior()
+set_fixed(p_common, 0, 5)
+var p_named = Prior()
+set_fixed(p_named, "xc", 0, 5)
+var c1 = pd_fit("y ~ xc + (1|g)", "gaussian", p_common)
+var c2 = pd_fit("y ~ xc + (1|g)", "gaussian", p_named)
+pd_coefs("set_fixed(p, 0, 5) against set_fixed(p, \"xc\", 0, 5)", c1, c2, [1, 2], [1.0, 1.0], 1e-9)
+pd_hyper("set_fixed(p, 0, 5) against set_fixed(p, \"xc\", 0, 5)", c1, c2, [1.0, 1.0], 1e-9)
+# The intercept keeps its automatic prior: near the mean of the response, not pulled to 0.
+check("set_fixed(p, 0, 5): intercept near the data", c1.posterior_mean[1], 500, 0.1, 0)
+# The same in a model without random effects, and in a GAM.
+var c3 = pd_fit("y ~ xc", "gaussian", p_common)
+var c4 = pd_fit("y ~ xc", "gaussian", p_named)
+pd_coefs("no random effects: common against named", c3, c4, [1, 2], [1.0, 1.0], 1e-9)
+var c5 = pd_fit("y ~ xc + s(z)", "gaussian", p_common)
+var c6 = pd_fit("y ~ xc + s(z)", "gaussian", p_named)
+pd_coefs("GAM: common against named", c5, c6, [1, 2], [1.0, 1.0], 1e-9)
+# A prior set on "Intercept" by name is a prior on the intercept itself.
+var p_icpt = Prior()
+set_fixed(p_icpt, "Intercept", 0, 1)
+var c7 = pd_fit("y ~ xc", "gaussian", p_icpt)
+# (N(0, 1) on the value at xc = 0, where the data are near 500: it is pulled far from the data.)
+check("prior on \"Intercept\" by name: intercept pulled towards 0", c7.posterior_mean[1], 0, 0, 50)
+end_section()
+
+
+# ── 4. Invalid values and unknown names (A5a-F11) ──────────────────
+start_section("PRIOR DEFAULTS: INVALID PRIORS (A5a-F11)")
+
+function pd_error(tag as String, err_message as String, fragment as String)
+    if contains(err_message, fragment) then
+        record_pass()
+    else
+        record_fail(tag & ": message [" & err_message & "] does not contain [" & fragment & "]")
+    end
+end
+
+var pe = Prior()
+try
+    set_fixed(pe, 0, 0)
+    record_fail("set_fixed(p, 0, 0) accepted")
+catch e
+    pd_error("set_fixed sd 0", e.message, "set_fixed: the standard deviation must be positive (got 0)")
+end
+try
+    set_fixed(pe, 0, -50)
+    record_fail("set_fixed(p, 0, -50) accepted")
+catch e
+    pd_error("set_fixed sd -50", e.message, "set_fixed: the standard deviation must be positive (got -50)")
+end
+try
+    set_fixed(pe, "xc", 0, 0)
+    record_fail("set_fixed(p, \"xc\", 0, 0) accepted")
+catch e
+    pd_error("set_fixed by name sd 0", e.message, "set_fixed: the standard deviation must be positive")
+end
+try
+    set_variance(pe, "pc", 5, 1.5)
+    record_fail("set_variance alpha 1.5 accepted")
+catch e
+    pd_error("set_variance alpha 1.5", e.message, "set_variance: alpha must be between 0 and 1 (got 1.5)")
+end
+try
+    set_variance(pe, "pc", 5, 1)
+    record_fail("set_variance alpha 1 accepted")
+catch e
+    pd_error("set_variance alpha 1", e.message, "alpha must be between 0 and 1 (got 1)")
+end
+try
+    set_variance(pe, "pc", 5, 0)
+    record_fail("set_variance alpha 0 accepted")
+catch e
+    pd_error("set_variance alpha 0", e.message, "alpha must be between 0 and 1 (got 0)")
+end
+try
+    set_variance(pe, "pc", 0, 0.05)
+    record_fail("set_variance scale 0 accepted")
+catch e
+    pd_error("set_variance scale 0", e.message, "set_variance: the scale must be positive (got 0)")
+end
+try
+    set_variance(pe, "half_cauchy", 0)
+    record_fail("set_variance half-Cauchy 0 accepted")
+catch e
+    pd_error("set_variance half-Cauchy 0", e.message, "set_variance: the scale must be positive (got 0)")
+end
+try
+    set_variance(pe, "half_normal", -3)
+    record_fail("set_variance half-normal -3 accepted")
+catch e
+    pd_error("set_variance half-normal -3", e.message, "set_variance: the scale must be positive (got -3)")
+end
+try
+    set_residual(pe, "pc", 0, 0.05)
+    record_fail("set_residual scale 0 accepted")
+catch e
+    pd_error("set_residual scale 0", e.message, "set_residual: the scale must be positive (got 0)")
+end
+try
+    set_residual(pe, "pc", 5, 2)
+    record_fail("set_residual alpha 2 accepted")
+catch e
+    pd_error("set_residual alpha 2", e.message, "set_residual: alpha must be between 0 and 1 (got 2)")
+end
+try
+    set_negbin_theta(pe, 0, 1)
+    record_fail("set_negbin_theta shape 0 accepted")
+catch e
+    pd_error("set_negbin_theta shape 0", e.message, "set_negbin_theta: the shape must be positive (got 0)")
+end
+try
+    set_negbin_theta(pe, 1, -1)
+    record_fail("set_negbin_theta rate -1 accepted")
+catch e
+    pd_error("set_negbin_theta rate -1", e.message, "set_negbin_theta: the rate must be positive (got -1)")
+end
+try
+    set_beta_phi(pe, -1, 1)
+    record_fail("set_beta_phi shape -1 accepted")
+catch e
+    pd_error("set_beta_phi shape -1", e.message, "set_beta_phi: the shape must be positive (got -1)")
+end
+try
+    set_lkj(pe, 0)
+    record_fail("set_lkj 0 accepted")
+catch e
+    pd_error("set_lkj 0", e.message, "set_lkj: eta must be positive (got 0)")
+end
+try
+    set_student_nu(pe, "gamma", 0, 0.1)
+    record_fail("set_student_nu gamma shape 0 accepted")
+catch e
+    pd_error("set_student_nu gamma shape 0", e.message, "set_student_nu: the shape must be positive (got 0)")
+end
+try
+    set_student_nu(pe, "uniform", 1, 100)
+    record_fail("set_student_nu uniform below 2 accepted")
+catch e
+    pd_error("set_student_nu uniform 1", e.message, "set_student_nu: the bounds must satisfy 2 <= lower < upper <= 1000 (got 1 and 100)")
+end
+try
+    set_student_nu(pe, "uniform", 10, 5)
+    record_fail("set_student_nu uniform 10, 5 accepted")
+catch e
+    pd_error("set_student_nu uniform 10, 5", e.message, "(got 10 and 5)")
+end
+try
+    set_student_nu(pe, "cauchy", 1, 2)
+    record_fail("set_student_nu cauchy accepted")
+catch e
+    pd_error("set_student_nu cauchy", e.message, "set_student_nu: unknown prior type \"cauchy\"")
+end
+
+# The prior is unchanged by a call that fails: it still fits with the defaults.
+var pe_fit = pd_fit("y ~ xc", "gaussian", pe)
+var pe_ref = pd_fit("y ~ xc", "gaussian", Prior())
+pd_coefs("prior after failed setters", pe_fit, pe_ref, [1, 2], [1.0, 1.0], 1e-12)
+
+# A name that matches no coefficient: an error at fit() that lists the names.
+var pn = Prior()
+set_fixed(pn, "X", 0, 1)
+try
+    var mn = pd_fit("y ~ xc + f", "gaussian", pn)
+    record_fail("set_fixed(p, \"X\", 0, 1) accepted by fit()")
+catch e
+    pd_error("unknown name X", e.message, "No coefficient is named 'X' (set_fixed): the coefficients of this model are Intercept, xc, f[b], f[c]")
+end
+var p_low = Prior()
+set_fixed(p_low, "intercept", 0, 1)
+try
+    var mi = pd_fit("v ~ xc + (1|g)", "binomial", p_low)
+    record_fail("set_fixed(p, \"intercept\", 0, 1) accepted by fit()")
+catch e
+    pd_error("unknown name intercept", e.message, "No coefficient is named 'intercept'")
+end
+end_section()
+
+
+# ── 5. The prior of the Student t's nu (set_student_nu) ────────────
+start_section("PRIOR DEFAULTS: STUDENT NU PRIOR")
+var pnu = Prior()
+set_student_nu(pnu, "gamma", 2, 0.1)
+var st1 = pd_fit("y ~ xc", "student", Prior())
+var st2 = pd_fit("y ~ xc", "student", pnu)
+check("Gamma(2, 0.1) set by hand equals the default: nu", st2.nu, st1.nu, 1e-12, 0)
+var pnu2 = Prior()
+set_student_nu(pnu2, "gamma", 40, 2)
+var st3 = pd_fit("y ~ xc", "student", pnu2)
+# Gamma(40, 2) has mean 20 and SD 3.2: the mode of nu moves towards 20.
+check("Gamma(40, 2): nu within 10 of 20", st3.nu, 20, 0, 10)
+var pnu3 = Prior()
+set_student_nu(pnu3, "uniform", 2, 1000)
+var st4 = pd_fit("y ~ xc", "student", pnu3)
+check("U(2, 1000): fitted", st4.nobs, 120, 0, 0)
+end_section()

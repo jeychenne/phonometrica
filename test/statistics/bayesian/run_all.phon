@@ -59,6 +59,11 @@ import test_student_gam_nu
 # engine as by the frequentist ones (audit A1-F4).
 import test_response_support
 
+# The default and user-set priors (fix batch 16, audit A5a-F1, F2, F9, F10,
+# F11): no dependence on the origin and unit of a predictor or on the unit
+# of the response; validation of the values.
+import test_prior_defaults
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

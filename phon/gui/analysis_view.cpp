@@ -744,16 +744,18 @@ void AnalysisView::setupUi()
 		return label;
 	};
 
-	// ── Row 0: Fixed effects ──
+	// ── Row 0: Slopes (the intercept keeps its automatic prior) ──
 	int row = 0;
-	auto *fixed_label = hint(tr("Fixed effects"));
+	auto *fixed_label = hint(tr("Slopes"));
 	prior_grid->addWidget(fixed_label, row, 0);
 
 	m_prior_fixed_auto = new QCheckBox(tr("Auto"));
 	m_prior_fixed_auto->setChecked(true);
-	m_prior_fixed_auto->setToolTip(tr("When checked, priors are scaled from the data at fit time.\n"
-	                                   "Intercept: N(mean(y), scale), Slopes: N(0, scale)\n"
-	                                   "where scale = max(2.5, 2.5 \u00d7 sd(y))."));
+	m_prior_fixed_auto->setToolTip(tr("When checked, the priors of the slopes are scaled from the data at fit time:\n"
+	                                   "N(0, s / sd(x)) for a numeric predictor x, N(0, s) for the levels of a factor,\n"
+	                                   "with s = 2.5 \u00d7 sd(y), or max(2.5, 2.5 \u00d7 sd(y)) on the logit or log scale.\n"
+	                                   "When unchecked, every slope gets the prior on the right, as given.\n"
+	                                   "The intercept always gets N(mean of y, s) at the mean of the predictors."));
 	prior_grid->addWidget(m_prior_fixed_auto, row, 1);
 
 	auto *fixed_detail = new QWidget;
@@ -767,7 +769,7 @@ void AnalysisView::setupUi()
 	m_prior_fixed_mean->setRange(-1e6, 1e6);
 	m_prior_fixed_mean->setValue(0.0);
 	m_prior_fixed_mean->setDecimals(2);
-	m_prior_fixed_mean->setToolTip(tr("Prior mean for fixed-effect coefficients"));
+	m_prior_fixed_mean->setToolTip(tr("Prior mean of every slope"));
 	fixed_hl->addWidget(m_prior_fixed_mean);
 	fixed_hl->addSpacing(4);
 	fixed_hl->addWidget(hint(tr("SD")));
@@ -775,7 +777,7 @@ void AnalysisView::setupUi()
 	m_prior_fixed_sd->setRange(0.01, 1e6);
 	m_prior_fixed_sd->setValue(10.0);
 	m_prior_fixed_sd->setDecimals(2);
-	m_prior_fixed_sd->setToolTip(tr("Prior standard deviation for fixed-effect coefficients"));
+	m_prior_fixed_sd->setToolTip(tr("Prior standard deviation of every slope, in the units of the coefficients"));
 	fixed_hl->addWidget(m_prior_fixed_sd);
 	fixed_hl->addStretch();
 	fixed_detail->setEnabled(false); // auto is on by default
@@ -789,7 +791,8 @@ void AnalysisView::setupUi()
 	m_prior_variance_auto = new QCheckBox(tr("Auto"));
 	m_prior_variance_auto->setChecked(true);
 	m_prior_variance_auto->setToolTip(tr("When checked, the scale parameter is set from the data at fit time:\n"
-	                                      "PC(u = max(2.5, 2.5 \u00d7 sd(y)), \u03b1 = 0.05).\n"
+	                                      "PC(u = s, \u03b1 = 0.05) for random intercepts and smooths, PC(u = s / sd(x), \u03b1 = 0.05)\n"
+	                                      "for a random slope of a numeric predictor x (s as for the slopes).\n"
 	                                      "For the smooths of a binomial GAM: PC(u = 2.5, \u03b1 = 0.05)."));
 	prior_grid->addWidget(m_prior_variance_auto, row, 1);
 
@@ -834,7 +837,7 @@ void AnalysisView::setupUi()
 	m_prior_residual_auto = new QCheckBox(tr("Auto"));
 	m_prior_residual_auto->setChecked(true);
 	m_prior_residual_auto->setToolTip(tr("When checked, the scale parameter is set from the data at fit time:\n"
-	                                      "PC(u = max(2.5, 2.5 \u00d7 sd(y)), \u03b1 = 0.05)."));
+	                                      "PC(u = 2.5 \u00d7 sd(y), \u03b1 = 0.05). It is also the prior of the scale of a Student t."));
 	prior_grid->addWidget(m_prior_residual_auto, row, 1);
 
 	auto *res_detail = new QWidget;
@@ -6856,8 +6859,18 @@ QString AnalysisView::plotScript(Page page) const
 		         << literal(QString::fromUtf8(m.family.data(), (int) m.family.size()));
 		if (m.is_bayesian())
 		{
-			lines << tr("# Default priors: set them as in the analysis with set_fixed(), set_variance()...");
-			fit_args << QStringLiteral("Prior()");
+			// The setters that give the priors of the analysis (none: the defaults).
+			auto setters = stats::prior_script_lines(m.priors, "prior");
+			if (setters.empty())
+			{
+				fit_args << QStringLiteral("Prior()");
+			}
+			else
+			{
+				lines << QStringLiteral("var prior = Prior()");
+				for (auto &l : setters) lines << QString::fromStdString(l);
+				fit_args << QStringLiteral("prior");
+			}
 		}
 		else
 		{
@@ -9994,9 +10007,9 @@ void AnalysisView::updatePriorDefaultsLabel()
 	// Build a one-line summary of the current prior settings.
 	QString fixed_str;
 	if (m_prior_fixed_auto->isChecked()) {
-		fixed_str = QStringLiteral("Fixed: auto");
+		fixed_str = QStringLiteral("Slopes: auto");
 	} else {
-		fixed_str = QStringLiteral("Fixed: N(%1, %2)")
+		fixed_str = QStringLiteral("Slopes: N(%1, %2)")
 			.arg(m_prior_fixed_mean->value(), 0, 'g', 4)
 			.arg(m_prior_fixed_sd->value(), 0, 'g', 4);
 	}

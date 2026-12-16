@@ -20,9 +20,10 @@
 #
 # Model: y ~ x1 + x2 + (1 + x1 + x2 | speaker) + (1 + x1 | item), with
 # Phonometrica's default priors replicated on the brms side (see
-# _helpers.R::phon_default_priors). The priors are on the user's scale,
-# so the posterior is not invariant to the units; the reference is the
-# posterior of this model in these units.
+# _helpers.R::phon_default_priors). Since fix batch 16 the default
+# priors of the slopes and of the random-slope SDs are scaled by the SD
+# of the predictor, so the posterior no longer depends on the units; the
+# reference is still the posterior of this model in these units.
 #
 # Sampling: longer chains than the suite's default (iter 12000, warmup
 # 3000, set below unless PHON_BAYES_ITER / PHON_BAYES_WARMUP are given):

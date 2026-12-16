@@ -2901,23 +2901,45 @@ Priors
 ~~~~~~
 
 Bayesian estimation requires prior distributions for the model parameters. Phonometrica uses
-**data-dependent weakly informative defaults** of its own: normal priors whose scale is 2.5 times
-the standard deviation of the response on the link scale (in the spirit of Gelman, Jakulin,
-Pittau & Su, 2008), never below 2.5, the default scale of
-`brms <https://CRAN.R-project.org/package=brms>`_ (Bürkner, 2017), and penalized complexity
-priors on standard deviations. They are not brms's defaults. These defaults are scaled
-to the response variable so that they are genuinely weakly informative regardless of the
-measurement scale (Hz, bark, semitones, milliseconds, etc.):
+**data-dependent weakly informative defaults** of its own. They do not depend on the units of the
+response, nor on the origin and units of the predictors: a duration in seconds or in milliseconds,
+a year of birth or its distance to 1970, give the same fit. This is the rule of Gelman, Jakulin,
+Pittau & Su (2008), who rescale and centre the predictors before giving them a common prior; for a
+Gaussian response it is also the documented default of rstanarm (Goodrich et al., 2024). They are
+not brms's defaults. With
 
-- **Fixed effects (slopes)**: :math:`\mathcal{N}(0, s)`, where
-  :math:`s = \max\!\bigl(2.5,\; 2.5 \cdot \mathrm{sd}(y_{\text{link}})\bigr)`.
-- **Intercept**: :math:`\mathcal{N}(\overline{y}_{\text{link}}, s)`, centered on the response mean.
+.. math::
+
+   s = 2.5 \cdot \mathrm{sd}(y) \quad \text{(Gaussian, Student } t\text{)}, \qquad
+   s = \max\!\bigl(2.5,\; 2.5 \cdot \mathrm{sd}(y_{\text{link}})\bigr) \quad \text{(binomial, beta, Poisson, negative binomial)},
+
+computed on the rows the model uses, the defaults are:
+
+- **Intercept**: :math:`\mathcal{N}(m, s)` on the value of the linear predictor at the means of the
+  predictors (the means of the columns of the design), not at zero. :math:`m` is the mean of the
+  response, the logit of the proportion of ones (or of the mean proportion) for binomial and beta
+  responses, the log of the mean count for counts.
+- **Slopes**: :math:`\mathcal{N}(0, s / d)`, where :math:`d` is the standard deviation of the
+  predictor for a numeric predictor, the product of the standard deviations of its numeric
+  predictors for an interaction, and 1 for the levels of a factor (their coefficients are
+  differences between levels, already on the scale of the response). A coefficient whose term is
+  part of an interaction with a numeric predictor is taken at the mean of that predictor: in
+  ``f2 ~ year * vowel``, the prior of ``vowel[i]`` is on the difference between the vowels in a
+  speaker born in the mean year, not in year 0, and in ``y ~ x * z`` the prior of ``x`` is on its
+  slope at the mean of ``z``. (A function of a predictor entered as a column of its own, such as a
+  squared predictor in a column ``x2``, is not recognised as such: the prior of ``x`` is then its
+  slope at ``x = 0``; centre the variable if that matters.)
 - **Variance components** (random-effect SDs, and the standard deviation of each smooth term
-  of a GAM): Penalized complexity prior
-  :math:`\mathrm{PC}(s, 0.05)`, meaning :math:`P(\sigma > s) = 0.05` (Simpson et al., 2017).
-  For the smooths of a **binomial GAM**, the prior is :math:`\mathrm{PC}(2.5, 0.05)` whatever the
-  data (see the note below).
-- **Residual SD** (Gaussian family): :math:`\mathrm{PC}(s, 0.05)`.
+  of a GAM): Penalized complexity prior :math:`\mathrm{PC}(s, 0.05)`, meaning
+  :math:`P(\sigma > s) = 0.05` (Simpson et al., 2017); :math:`\mathrm{PC}(s / d, 0.05)` for a random
+  slope of a numeric predictor, with :math:`d` as for the slopes. In a term with a random
+  intercept and a random slope of a numeric predictor, the random intercept is the speaker's
+  deviation at zero on that predictor: centre the predictor if zero is far from the data. For the
+  smooths of a **binomial GAM**, the prior is :math:`\mathrm{PC}(2.5, 0.05)` whatever the data (see
+  the note below). The standard deviation of a smooth is on the scale of the response whatever
+  the unit of its covariate, so it needs no :math:`d`.
+- **Correlations of random effects**: LKJ(1), uniform over correlation matrices.
+- **Residual SD** (Gaussian family) and **scale** :math:`\sigma` (Student *t*): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
   and beta :math:`\varphi`.
 - **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu` (mean 20; the
@@ -2925,8 +2947,10 @@ measurement scale (Hz, bark, semitones, milliseconds, etc.):
   restricted to the interval [2, 1000], within which the posterior of :math:`\nu` is computed (the
   mean of the prior restricted to the interval is 20.3).
 
-Here :math:`y_{\text{link}}` denotes the response on the link scale (identity for Gaussian/Student,
-logit for binomial/beta, log for Poisson/NB). The priors are broad enough that they have
+Here :math:`y_{\text{link}}` denotes the response on the link scale (logit for binomial/beta, with
+zeros and ones replaced by 0.001 and 0.999, and :math:`\log(y + 0.5)` for counts). For an identity
+link the scale has no floor, so that the fit is the same in Hz and in kHz; for the logit and log
+links 2.5 is a meaningful scale and is kept as a floor. The priors are broad enough that they have
 minimal influence on the posterior when the data are informative, but they prevent the
 optimizer from wandering into implausible regions of the parameter space when the data are
 sparse.
@@ -2963,9 +2987,10 @@ sparse.
 it to open the panel of priors (and again to close it). Each prior has an **Auto** checkbox (checked by default).
 Uncheck it to enter custom values:
 
-- *Fixed effects*: set the mean and standard deviation of the Normal prior applied to all
-  slope coefficients. The intercept automatically receives a prior centered on the
-  response mean.
+- *Slopes*: set the mean and standard deviation of the Normal prior applied to every
+  slope, as given, in the units of the coefficients (it is not divided by the standard deviation
+  of the predictor). The intercept keeps its automatic prior, at the means of the predictors; a
+  script can set a prior on the intercept itself with ``set_fixed(prior, "Intercept", mean, sd)``.
 
   Priors attach to the columns of the design matrix (`How a formula is read`_ says what they
   are). In a model without an intercept, such as ``y ~ 0 + vowel``, the coefficients of the
@@ -2976,11 +3001,16 @@ Uncheck it to enter custom values:
   a script with ``set_fixed(prior, "vowel[a]", mean, sd)``.
 - *Variance components*: choose among PC (penalized complexity), Half-Cauchy, or
   Half-Normal priors for the random-effect standard deviations, and set the scale parameter.
-  The same prior applies to the standard deviation of each smooth term of a GAM.
-- *Residual SD*: same choices as variance components, for the residual SD (Gaussian only).
+  The same prior applies, as given, to the standard deviation of each random effect and of each
+  smooth term of a GAM.
+- *Residual SD*: same choices as variance components, for the residual SD of the Gaussian family
+  and the scale of the Student *t*.
 
-When **Auto** is checked, the italic text next to the Priors heading shows the computed scale
-value after fitting.
+The priors of the correlations of random effects, of :math:`\theta`, :math:`\varphi` and :math:`\nu` are
+set in scripts (``set_lkj``, ``set_negbin_theta``, ``set_beta_phi``, ``set_student_nu``).
+
+The text next to the Priors heading says which priors are automatic; the **Priors** card of the
+summary gives the priors the fit used.
 
 **Choosing a prior family.** Each of the three prior families puts its mode at zero and lives
 on [0, ∞), so the relevant difference between them is tail behaviour — how aggressively they
@@ -3086,9 +3116,8 @@ variance component, and results should be reported accordingly.
 
    The warning is advisory: the fit is returned either way. The remedy is normally to drop an
    explicit fixed-effects prior so that the data-scaled defaults apply
-   (:math:`\mathcal{N}(\overline{y}, 2.5\,\mathrm{sd}(y))` for the intercept,
-   :math:`\mathcal{N}(0, 2.5\,\mathrm{sd}(y))` for slopes), or to set a prior SD of a
-   comparable order. Refitting the same model with **Frequentist** estimation is a reliable
+   (:math:`\mathcal{N}(0, 2.5\,\mathrm{sd}(y) / \mathrm{sd}(x))` for the slope of a numeric
+   predictor :math:`x`), or to set a prior SD of a comparable order. Refitting the same model with **Frequentist** estimation is a reliable
    sanity check: if the Bayesian estimates diverge substantially from the frequentist ones,
    the prior is driving the result.
 
@@ -3102,7 +3131,11 @@ Estimation method
 
 Phonometrica uses INLA-style approximate Bayesian inference (Rue, Martino & Chopin, 2009),
 not Markov chain Monte Carlo (MCMC). This means that results are available in seconds rather
-than minutes or hours, with no convergence diagnostics to worry about.
+than minutes or hours. The approximation has limits of its own, which differ from those of MCMC:
+it is most accurate when the posterior of the coefficients is close to normal, and least for
+binary responses with few observations per group or with outcomes that a predictor separates
+completely; a fit can report convergence and still be a poor approximation there. Comparing with
+the frequentist fit, or with a sampler such as brms on the same priors, is the check.
 
 The estimation proceeds differently depending on the model structure:
 
@@ -3725,6 +3758,9 @@ References
   2(4), 1360–1383.
 - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model
   fitness via realized discrepancies. *Statistica Sinica*, 6(4), 733–760.
+- Goodrich, B., Gabry, J., Ali, I. & Brilleman, S. (2024). rstanarm: Bayesian applied regression
+  modeling via Stan. R package version 2.32.1, https://mc-stan.org/rstanarm/ (vignette *Prior
+  Distributions for rstanarm Models*).
 - Hartig, F. (2024). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed)
   regression models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa
 - Henderson, C.R. (1975). Best linear unbiased estimation and prediction under a selection

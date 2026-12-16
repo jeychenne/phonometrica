@@ -58,7 +58,10 @@
 #include <string>
 #include <type_traits>
 #include <variant>
+#include <vector>
 #include <phon/string.hpp>
+#include <phon/array.hpp>
+#include <phon/third_party/Eigen/Dense>
 #include <phon/analysis/student_bounds.hpp>
 
 namespace phonometrica::stats {
@@ -271,7 +274,7 @@ T log_density(const StudentNuPrior &prior, T x)
 }
 
 // True when the variant holds the default Gamma(2.0, 0.1) — used by
-// PriorSpec::is_default() and any diagnostic that needs to suppress
+// prior_script_lines() and any diagnostic that needs to suppress
 // summary lines for an unchanged default.  Returns false for any
 // UniformPrior or any Gamma with non-default parameters.
 inline bool is_default_student_nu_prior(const StudentNuPrior &prior)
@@ -393,54 +396,74 @@ struct PriorSpec
 
 	// ---- Auto-scaling flags ----
 	// When true, the corresponding prior is replaced at fit time by a
-	// data-scaled weakly informative default (Normal priors with scale
-	// 2.5 × SD of the response on the link scale, floored at 2.5, and PC
-	// priors on standard deviations; not brms's defaults: see
-	// scale_default_priors in fitting.cpp). User calls to
-	// set_fixed() / set_variance() / set_residual() clear the flag.
+	// data-scaled weakly informative default (see resolve_default_priors in
+	// fitting.cpp; not brms's defaults). User calls to set_fixed(prior, mean,
+	// sd) / set_variance() / set_residual() clear the flag. The automatic
+	// prior of the intercept does not depend on fixed_auto: it is replaced
+	// only by a prior set on "Intercept" by name.
 	bool fixed_auto = true;
 	bool variance_auto = true;
 	bool residual_auto = true;
 
+	// ---- The priors a fit used (filled by fit(), saved with the analysis) ----
+	//
+	// The automatic priors depend on the design (the scale of each column and
+	// the means of the columns), so they are known only once the design is
+	// built. A spec as the user builds it has none of these.
+	bool resolved = false;
+	// s: 2.5 sd(y) for an identity link, max(2.5, 2.5 sd(y on the link
+	// scale)) otherwise, on the rows of the fit.
+	double default_scale = 0.0;
+	// The automatic prior of each parametric coefficient that has one: the
+	// intercept, and every other coefficient while fixed_auto is set
+	// (N(0, s / d_j), d_j the scale of the column). A prior the user sets by
+	// name (coefficient_priors) takes precedence.
+	std::map<String, NormalPrior> auto_coefficient_priors;
+	// When set, the automatic prior of the intercept is a prior on the value
+	// of the linear predictor at the means of the parametric columns, a'β with
+	// a = (1, x̄_1, ..., x̄_p), not on the intercept itself (audit A5a-F1). The
+	// means are those of the rows of the fit, by coefficient name.
+	bool intercept_at_means = false;
+	std::map<String, double> column_means;
+	// The automatic prior of a slope k is on β_k + Σ_j w_kj β_j: its
+	// coefficient in the model whose numeric components are centred at their
+	// means inside every product column (see FixedEffectPrior). By name: the
+	// terms (j, w_kj) of each coefficient that has some.
+	std::map<String, std::vector<std::pair<String, double>>> centred_terms;
+	// The parametric coefficients of the model, in order.
+	Array<String> coefficient_names;
+	// One prior per random-effect standard deviation, with its name
+	// ("sd(x|g)"), in the order of the engine's variance components (random
+	// terms in the order of the formula, their columns in order). Empty: the
+	// common variance_components prior for every one.
+	std::vector<std::pair<String, VariancePrior>> variance_term_priors;
+	bool has_random_effects = false;
+	bool has_smooths = false;       // the variance prior is also that of the smooths' SDs
+	bool has_correlations = false;  // a random term with two columns or more (LKJ prior)
+
 	// ---- Convenience ----
 
-	// Return the prior for a given fixed-effect coefficient.
-	// Uses the per-coefficient override if one exists, otherwise the default.
+	// The prior of a fixed-effect coefficient: the user's prior on it if
+	// there is one, otherwise its automatic prior, otherwise the default.
+	// For the intercept with intercept_at_means, the prior is on a'β (see
+	// FixedEffectPrior), not on the coefficient itself.
 	const NormalPrior &prior_for(const String &coef_name) const
 	{
 		auto it = coefficient_priors.find(coef_name);
 		if (it != coefficient_priors.end())
 			return it->second;
+		auto ia = auto_coefficient_priors.find(coef_name);
+		if (ia != auto_coefficient_priors.end())
+			return ia->second;
 		return fixed_effects;
 	}
 
-	// True if every field is at its default value (no customisation).
-	bool is_default() const
+	// The prior of variance component k of `total` (see variance_term_priors).
+	const VariancePrior &variance_prior_at(size_t k, size_t total) const
 	{
-		return coefficient_priors.empty()
-		    && fixed_effects.mean == 0.0 && fixed_effects.sd == 10.0
-		    && variance_components.type == VariancePriorType::PC
-		    && variance_components.param1 == 1.0 && variance_components.param2 == 0.05
-		    && residual.type == VariancePriorType::PC
-		    && residual.param1 == 1.0 && residual.param2 == 0.05
-		    && negbin_theta.shape == 1.0 && negbin_theta.rate == 0.01
-		    && beta_phi.shape == 1.0 && beta_phi.rate == 0.01
-		    && is_default_student_nu_prior(student_nu)
-		    && lkj_eta == 1.0;
-	}
-
-	// Compute the total log-prior for fixed-effect coefficients.
-	// coef_names and beta must have the same size.
-	template <typename T>
-	T log_prior_fixed(const Array<String> &coef_names, const T *beta, intptr_t nfixed) const
-	{
-		T lp = T(0);
-		for (intptr_t j = 0; j < nfixed; j++)
-		{
-			const auto &pr = prior_for(coef_names[j]);
-			lp += pr.log_density(beta[j]);
-		}
-		return lp;
+		if (variance_term_priors.size() == total && k < total)
+			return variance_term_priors[k].second;
+		return variance_components;
 	}
 
 	// Compute the total log-prior for variance components.
@@ -460,6 +483,264 @@ struct PriorSpec
 		return PriorSpec();
 	}
 };
+
+
+// =====================================================================
+// FixedEffectPrior: the prior of the fixed effects of one design
+// =====================================================================
+//
+// Independent normal priors on c_j'β, j = 0..p−1, with c_j = e_j + Σ_k w_jk e_k
+// (k ≠ j). For a coefficient with a prior of its own (set by name, or the
+// common prior of set_fixed(prior, mean, sd)) c_j = e_j. The automatic
+// priors are on the coefficients of the model in which the numeric
+// components of every product column are centred at their means
+// (PriorSpec::centred_terms; audit A5a-F1, fix batch 16): with x̃ = x − x̄,
+// a column F·x·z (F a product of factor indicators, possibly none) is
+// F·(x̃ + x̄)(z̃ + z̄), so Xβ = X̃γ with γ_k = β_k + Σ_j (Π of the means of
+// the numeric components of j that k lacks) β_j, over the columns j with the
+// same factor part as k and numeric components that include k's: the main
+// effect of f is its effect at the mean of x, the slope of x in x*z its slope
+// at the mean of z. The automatic intercept prior is on the linear predictor
+// at the means of all the columns (PriorSpec::intercept_at_means), w_0k = x̄_k.
+//
+// w_jk ≠ 0 only when column k is of higher order than column j (a strict
+// partial order) or j is the intercept, so C (rows c_j') is I + N with N
+// nilpotent: det C = 1, and
+//
+//     p(β) = Π_j N(c_j'β; m_j, s_j²)
+//
+// is a proper Gaussian density on β, with precision Λ = C' diag(1/s_j²) C,
+// log|Λ| = −2 Σ log s_j. Prepared from a PriorSpec by resolve_fixed_prior(),
+// once per use (lookups by name: a few map searches per coefficient).
+struct FixedEffectPrior
+{
+	intptr_t p = 0;
+	Eigen::VectorXd mean, sd;   // of c_j'β
+	// The off-diagonal terms of each row: (k, w_jk).
+	std::vector<std::vector<std::pair<intptr_t, double>>> extra;
+
+	// c_j'β
+	template <class Vec>
+	double lin(intptr_t j, const Vec &beta) const
+	{
+		double v = beta[j];
+		for (auto &kw : extra[(size_t) j]) v += kw.second * beta[kw.first];
+		return v;
+	}
+
+	// Σ ((c_j'β − m_j) / s_j)²
+	template <class Vec>
+	double quad(const Vec &beta) const
+	{
+		double q = 0.0;
+		for (intptr_t j = 0; j < p; j++)
+		{
+			const double z = (lin(j, beta) - mean[j]) / sd[j];
+			q += z * z;
+		}
+		return q;
+	}
+
+	double log_sd_sum() const
+	{
+		double v = 0.0;
+		for (intptr_t j = 0; j < p; j++) v += std::log(sd[j]);
+		return v;
+	}
+
+	// −log p(β), with its normalising constant (det C = 1).
+	template <class Vec>
+	double nll(const Vec &beta) const
+	{
+		static const double log_2pi = std::log(2.0 * M_PI);
+		return 0.5 * double(p) * log_2pi + log_sd_sum() + 0.5 * quad(beta);
+	}
+
+	// Row j of C as (index, value) pairs, the diagonal first.
+	std::vector<std::pair<intptr_t, double>> row(intptr_t j) const
+	{
+		std::vector<std::pair<intptr_t, double>> r;
+		r.emplace_back(j, 1.0);
+		for (auto &kw : extra[(size_t) j]) r.push_back(kw);
+		return r;
+	}
+
+	// add(k, l, v) for each entry of Λ, rhs_add(k, v) for each entry of
+	// Λμ = Σ_j c_j m_j / s_j².
+	template <class AddH, class AddR>
+	void for_each_term(AddH add, AddR rhs_add) const
+	{
+		for (intptr_t j = 0; j < p; j++)
+		{
+			const double w = 1.0 / (sd[j] * sd[j]);
+			const auto r = row(j);
+			for (auto &[k, ck] : r)
+			{
+				rhs_add(k, w * ck * mean[j]);
+				for (auto &[l, cl] : r) add(k, l, w * ck * cl);
+			}
+		}
+	}
+
+	// H += Λ, rhs += Λμ (top-left p × p block of a dense or sparse matrix
+	// whose entries there exist).
+	template <class Mat>
+	void add_to(Mat &H, Eigen::VectorXd *rhs) const
+	{
+		for_each_term([&](intptr_t k, intptr_t l, double v) { H.coeffRef(k, l) += v; },
+		              [&](intptr_t k, double v) { if (rhs) (*rhs)[k] += v; });
+	}
+
+	Eigen::MatrixXd precision() const
+	{
+		Eigen::MatrixXd L = Eigen::MatrixXd::Zero(p, p);
+		add_to(L, nullptr);
+		return L;
+	}
+
+	Eigen::MatrixXd matrix() const   // C
+	{
+		Eigen::MatrixXd C = Eigen::MatrixXd::Zero(p, p);
+		for (intptr_t j = 0; j < p; j++)
+			for (auto &[k, v] : row(j)) C(j, k) += v;
+		return C;
+	}
+};
+
+// The fixed-effect prior of the first p coefficients named in `names`.
+inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array<String> &names, intptr_t p)
+{
+	FixedEffectPrior fp;
+	fp.p = p;
+	fp.mean.resize(p);
+	fp.sd.resize(p);
+	fp.extra.resize((size_t) p);
+	std::map<String, intptr_t> index;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const NormalPrior &pr = priors.prior_for(names[j]);
+		fp.mean[j] = pr.mean;
+		fp.sd[j] = pr.sd;
+		index[names[j]] = j;
+	}
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const String &name = names[j];
+		// Only automatic priors are centred.
+		if (priors.coefficient_priors.count(name) || !priors.auto_coefficient_priors.count(name)) continue;
+		if (name == "Intercept")
+		{
+			if (!priors.intercept_at_means) continue;
+			for (intptr_t k = 0; k < p; k++)
+			{
+				if (k == j) continue;
+				auto it = priors.column_means.find(names[k]);
+				if (it != priors.column_means.end() && std::isfinite(it->second) && it->second != 0.0)
+					fp.extra[(size_t) j].emplace_back(k, it->second);
+			}
+			continue;
+		}
+		auto it = priors.centred_terms.find(name);
+		if (it == priors.centred_terms.end()) continue;
+		for (auto &[other, w] : it->second)
+		{
+			auto ik = index.find(other);
+			if (ik != index.end() && ik->second != j && std::isfinite(w) && w != 0.0)
+				fp.extra[(size_t) j].emplace_back(ik->second, w);
+		}
+	}
+	return fp;
+}
+
+
+// =====================================================================
+// Checks of the values of priors (audit A5a-F11)
+// =====================================================================
+//
+// Each returns an empty string when the values are valid, otherwise a short
+// message that names the function and the argument. Used by the script
+// setters of both hosts and again by fit(), for priors built in C++ or read
+// from a saved analysis.
+
+inline std::string format_prior_value(double v)
+{
+	char buf[64];
+	std::snprintf(buf, sizeof buf, "%g", v);
+	return buf;
+}
+
+inline std::string check_normal_prior(const char *fn, double mean, double sd)
+{
+	if (!std::isfinite(mean))
+		return std::string(fn) + ": the mean must be a finite number (got " + format_prior_value(mean) + ")";
+	if (!(sd > 0.0) || !std::isfinite(sd))
+		return std::string(fn) + ": the standard deviation must be positive (got " + format_prior_value(sd) + ")";
+	return {};
+}
+
+inline std::string check_variance_prior(const char *fn, VariancePriorType type, double param1, double param2)
+{
+	if (!(param1 > 0.0) || !std::isfinite(param1))
+		return std::string(fn) + ": the scale must be positive (got " + format_prior_value(param1) + ")";
+	if (type == VariancePriorType::PC && !(param2 > 0.0 && param2 < 1.0))
+		return std::string(fn) + ": alpha must be between 0 and 1 (got " + format_prior_value(param2) + ")";
+	return {};
+}
+
+inline std::string check_gamma_prior(const char *fn, double shape, double rate)
+{
+	if (!(shape > 0.0) || !std::isfinite(shape))
+		return std::string(fn) + ": the shape must be positive (got " + format_prior_value(shape) + ")";
+	if (!(rate > 0.0) || !std::isfinite(rate))
+		return std::string(fn) + ": the rate must be positive (got " + format_prior_value(rate) + ")";
+	return {};
+}
+
+inline std::string check_uniform_nu_prior(const char *fn, double lower, double upper)
+{
+	if (!(lower >= NU_MIN && upper <= NU_MAX && lower < upper))
+		return std::string(fn) + ": the bounds must satisfy " + format_prior_value(NU_MIN) + " <= lower < upper <= "
+		       + format_prior_value(NU_MAX) + " (got " + format_prior_value(lower) + " and " + format_prior_value(upper) + ")";
+	return {};
+}
+
+inline std::string check_lkj_prior(const char *fn, double eta)
+{
+	if (!(eta > 0.0) || !std::isfinite(eta))
+		return std::string(fn) + ": eta must be positive (got " + format_prior_value(eta) + ")";
+	return {};
+}
+
+// Every value of a prior specification; the first error found, or "".
+inline std::string check_prior_spec(const PriorSpec &p)
+{
+	std::string e;
+	if (!p.fixed_auto && !(e = check_normal_prior("set_fixed", p.fixed_effects.mean, p.fixed_effects.sd)).empty()) return e;
+	for (auto &[name, np] : p.coefficient_priors)
+	{
+		e = check_normal_prior("set_fixed", np.mean, np.sd);
+		if (!e.empty()) return e + " for '" + std::string(name.data(), name.size()) + "'";
+	}
+	if (!p.variance_auto && !(e = check_variance_prior("set_variance", p.variance_components.type,
+	                                                   p.variance_components.param1, p.variance_components.param2)).empty())
+		return e;
+	if (!p.residual_auto && !(e = check_variance_prior("set_residual", p.residual.type, p.residual.param1,
+	                                                   p.residual.param2)).empty())
+		return e;
+	if (!(e = check_gamma_prior("set_negbin_theta", p.negbin_theta.shape, p.negbin_theta.rate)).empty()) return e;
+	if (!(e = check_gamma_prior("set_beta_phi", p.beta_phi.shape, p.beta_phi.rate)).empty()) return e;
+	if (std::holds_alternative<GammaPrior>(p.student_nu))
+	{
+		const auto &g = std::get<GammaPrior>(p.student_nu);
+		if (!(e = check_gamma_prior("set_student_nu", g.shape, g.rate)).empty()) return e;
+	}
+	else
+	{
+		const auto &u = std::get<UniformPrior>(p.student_nu);
+		if (!(e = check_uniform_nu_prior("set_student_nu", u.lower, u.upper)).empty()) return e;
+	}
+	return check_lkj_prior("set_lkj", p.lkj_eta);
+}
 
 
 // =====================================================================
@@ -489,109 +770,221 @@ inline const char *estimation_name(Estimation e)
 
 
 // Format a human-readable summary of the prior specification.
-// family is needed to decide which dispersion prior to show.
+// family is needed to decide which dispersion prior to show. A resolved spec
+// (the priors of a fit) is shown as the fit used it: the intercept and each
+// slope, the standard deviation of each random effect when they differ, the
+// LKJ prior when the model has correlated random effects, no variance line
+// for a model with neither random effects nor smooths (audit A5a-F13).
+inline std::string format_normal_prior(const NormalPrior &np)
+{
+	char buf[96];
+	std::snprintf(buf, sizeof buf, "N(%.4g, %.4g)", np.mean, np.sd);
+	return buf;
+}
+
+inline std::string format_variance_prior(const VariancePrior &v)
+{
+	char buf[96];
+	if (v.type == VariancePriorType::PC)
+		std::snprintf(buf, sizeof buf, "PC(%.4g, %.4g)", v.param1, v.param2);
+	else
+		std::snprintf(buf, sizeof buf, "%s(%.4g)", variance_prior_type_name(v.type), v.param1);
+	return buf;
+}
+
 inline std::string format_prior_summary(const PriorSpec &p, const String &family)
 {
-	std::string s;
-
-	// Auto-scaling note.
+	std::vector<std::pair<std::string, std::string>> lines;   // label, value (with " *" if automatic)
+	auto star = [](bool a) { return a ? std::string(" *") : std::string(); };
+	auto name_of = [](const String &n) { return std::string(n.data(), n.size()); };
 	bool any_auto = p.fixed_auto || p.variance_auto || p.residual_auto;
-	if (any_auto)
-		s += "Priors (data-scaled defaults marked with *):\n";
+
+	if (p.resolved)
+	{
+		// Intercept.
+		bool has_intercept = false;
+		for (intptr_t j = 0; j < p.coefficient_names.size(); j++)
+			if (p.coefficient_names[j] == "Intercept") has_intercept = true;
+		if (has_intercept)
+		{
+			auto user = p.coefficient_priors.find(String("Intercept"));
+			if (user != p.coefficient_priors.end())
+			{
+				lines.emplace_back("Intercept", format_normal_prior(user->second));
+			}
+			else
+			{
+				any_auto = true;
+				const bool at_means = p.intercept_at_means && p.coefficient_names.size() > 1;
+				lines.emplace_back(at_means ? "Intercept (at the mean of the predictors)" : "Intercept",
+				                   format_normal_prior(p.prior_for(String("Intercept"))) + " *");
+			}
+		}
+
+		// Slopes: the rule once, then the coefficients the user set by name.
+		bool any_slope = false, scaled = false;
+		for (intptr_t j = 0; j < p.coefficient_names.size(); j++)
+		{
+			const String &n = p.coefficient_names[j];
+			if (n == "Intercept") continue;
+			any_slope = true;
+			auto ia = p.auto_coefficient_priors.find(n);
+			if (ia != p.auto_coefficient_priors.end() && p.coefficient_priors.count(n) == 0
+			    && std::abs(ia->second.sd - p.default_scale) > 1e-12 * p.default_scale)
+				scaled = true;
+		}
+		if (any_slope)
+		{
+			if (p.fixed_auto)
+			{
+				char buf[160];
+				if (scaled)
+					std::snprintf(buf, sizeof buf, "N(0, %.4g / SD of its numeric predictors) *", p.default_scale);
+				else
+					std::snprintf(buf, sizeof buf, "N(0, %.4g) *", p.default_scale);
+				lines.emplace_back("Slopes", buf);
+				if (!p.centred_terms.empty())
+					lines.emplace_back("  (terms that interact with a numeric predictor: at its mean)", "");
+			}
+			else
+			{
+				lines.emplace_back("Slopes", format_normal_prior(p.fixed_effects));
+			}
+			for (auto &[name, np] : p.coefficient_priors)
+				if (name != "Intercept") lines.emplace_back("  " + name_of(name), format_normal_prior(np));
+		}
+
+		// Standard deviations of random effects and smooths.
+		if (p.has_random_effects || p.has_smooths)
+		{
+			bool differ = false;
+			for (auto &vt : p.variance_term_priors)
+				differ = differ || format_variance_prior(vt.second) != format_variance_prior(p.variance_components);
+			std::string v = format_variance_prior(p.variance_components) + star(p.variance_auto);
+			if (differ) v += "; random slopes: the scale / SD of the predictor";
+			lines.emplace_back(p.has_smooths && !p.has_random_effects ? "Smooths (SD)" : "Variance (SD)", v);
+		}
+		if (p.has_correlations)
+		{
+			char buf[64];
+			std::snprintf(buf, sizeof buf, "LKJ(%.4g)", p.lkj_eta);
+			lines.emplace_back("Correlations", buf);
+		}
+	}
 	else
-		s += "Priors:\n";
-
-	// Fixed effects.
 	{
-		char buf[256];
-		snprintf(buf, sizeof(buf), "  Fixed effects:  N(%.4g, %.4g)%s\n",
-		         p.fixed_effects.mean, p.fixed_effects.sd,
-		         p.fixed_auto ? " *" : "");
-		s += buf;
-
-		// Per-coefficient overrides.  Width fits the longest "name:" label so
-		// long coefficient names like "subsystem[vowels]:man.dist" don't push
-		// the prior expression out of alignment.
-		int label_w = 14; // minimum
+		// A specification that no fit has used (or an analysis saved before
+		// the priors of the fit were stored): the common priors.
+		lines.emplace_back("Fixed effects", format_normal_prior(p.fixed_effects) + star(p.fixed_auto));
 		for (auto &[name, prior] : p.coefficient_priors)
-		{
-			int len = (int)name.size() + 1; // +1 for trailing colon
-			if (len > label_w) label_w = len;
-		}
-
-		for (auto &[name, prior] : p.coefficient_priors)
-		{
-			std::string label(name.data(), name.size());
-			label += ":";
-			snprintf(buf, sizeof(buf), "    %-*s N(%.4g, %.4g)\n",
-			         label_w, label.c_str(), prior.mean, prior.sd);
-			s += buf;
-		}
+			lines.emplace_back("  " + name_of(name), format_normal_prior(prior));
+		lines.emplace_back("Variance (SD)", format_variance_prior(p.variance_components) + star(p.variance_auto));
 	}
 
-	// Variance components.
-	{
-		char buf[80];
-		auto &v = p.variance_components;
-		if (v.type == VariancePriorType::PC)
-			snprintf(buf, sizeof(buf), "  Variance (SD):  PC(%.4g, %.4g)%s\n",
-			         v.param1, v.param2, p.variance_auto ? " *" : "");
-		else
-			snprintf(buf, sizeof(buf), "  Variance (SD):  %s(%.4g)%s\n",
-			         variance_prior_type_name(v.type), v.param1,
-			         p.variance_auto ? " *" : "");
-		s += buf;
-	}
-
-	// Residual (Gaussian/Student only).
+	// Residual SD (Gaussian) and scale (Student t).
 	if (family == "gaussian" || family == "student")
-	{
-		char buf[80];
-		auto &r = p.residual;
-		if (r.type == VariancePriorType::PC)
-			snprintf(buf, sizeof(buf), "  Residual (SD):  PC(%.4g, %.4g)%s\n",
-			         r.param1, r.param2, p.residual_auto ? " *" : "");
-		else
-			snprintf(buf, sizeof(buf), "  Residual (SD):  %s(%.4g)%s\n",
-			         variance_prior_type_name(r.type), r.param1,
-			         p.residual_auto ? " *" : "");
-		s += buf;
-	}
+		lines.emplace_back(family == "student" ? "Residual scale" : "Residual (SD)",
+		                   format_variance_prior(p.residual) + star(p.residual_auto));
 
 	// Dispersion priors.
+	char buf[96];
 	if (family == "negbin")
 	{
-		char buf[80];
-		snprintf(buf, sizeof(buf), "  NB theta:       Gamma(%.4g, %.4g)\n",
-		         p.negbin_theta.shape, p.negbin_theta.rate);
-		s += buf;
+		std::snprintf(buf, sizeof buf, "Gamma(%.4g, %.4g)", p.negbin_theta.shape, p.negbin_theta.rate);
+		lines.emplace_back("NB theta", buf);
 	}
 	if (family == "beta")
 	{
-		char buf[80];
-		snprintf(buf, sizeof(buf), "  Beta phi:       Gamma(%.4g, %.4g)\n",
-		         p.beta_phi.shape, p.beta_phi.rate);
-		s += buf;
+		std::snprintf(buf, sizeof buf, "Gamma(%.4g, %.4g)", p.beta_phi.shape, p.beta_phi.rate);
+		lines.emplace_back("Beta phi", buf);
 	}
 	if (family == "student")
 	{
-		char buf[80];
 		if (std::holds_alternative<GammaPrior>(p.student_nu))
 		{
 			const auto &g = std::get<GammaPrior>(p.student_nu);
-			snprintf(buf, sizeof(buf), "  Student nu:     Gamma(%.4g, %.4g)\n",
-			         g.shape, g.rate);
+			std::snprintf(buf, sizeof buf, "Gamma(%.4g, %.4g)", g.shape, g.rate);
 		}
 		else
 		{
 			const auto &u = std::get<UniformPrior>(p.student_nu);
-			snprintf(buf, sizeof(buf), "  Student nu:     U(%.4g, %.4g)\n",
-			         u.lower, u.upper);
+			std::snprintf(buf, sizeof buf, "U(%.4g, %.4g)", u.lower, u.upper);
 		}
-		s += buf;
+		lines.emplace_back("Student nu", buf);
 	}
 
+	std::string s = any_auto ? "Priors (data-scaled defaults marked with *):\n" : "Priors:\n";
+	// The label column fits the labels up to 24 characters (coefficient
+	// names); a longer label (the intercept's) runs into the value.
+	size_t width = 14;
+	for (auto &l : lines)
+		if (!l.second.empty() && l.first.size() + 1 <= 24) width = std::max(width, l.first.size() + 1);
+	for (auto &l : lines)
+	{
+		if (l.second.empty())
+		{
+			s += "  " + l.first + "\n";
+			continue;
+		}
+		std::string label = l.first + ":";
+		label.resize(std::max(label.size(), width + 1), ' ');
+		s += "  " + label + " " + l.second + "\n";
+	}
 	return s;
+}
+
+// The script lines that give a prior specification its values, with `var`
+// the name of the PriorSpec (as "Copy as script" writes them). Empty when
+// every prior is a default, so that Prior() alone reproduces it.
+inline std::vector<std::string> prior_script_lines(const PriorSpec &p, const std::string &var)
+{
+	std::vector<std::string> out;
+	auto num = [](double v) {
+		char buf[40];
+		std::snprintf(buf, sizeof buf, "%.15g", v);
+		return std::string(buf);
+	};
+	auto quote = [](const String &s) {
+		std::string r = "\"";
+		for (char c : std::string(s.data(), s.size()))
+		{
+			if (c == '"' || c == '\\') r += '\\';
+			r += c;
+		}
+		return r + "\"";
+	};
+	auto variance = [&](const char *fn, const VariancePrior &v) {
+		const char *type = v.type == VariancePriorType::PC ? "pc"
+		                   : (v.type == VariancePriorType::HalfCauchy ? "half_cauchy" : "half_normal");
+		std::string l = std::string(fn) + "(" + var + ", \"" + type + "\", " + num(v.param1);
+		if (v.type == VariancePriorType::PC) l += ", " + num(v.param2);
+		return l + ")";
+	};
+	if (!p.fixed_auto)
+		out.push_back("set_fixed(" + var + ", " + num(p.fixed_effects.mean) + ", " + num(p.fixed_effects.sd) + ")");
+	for (auto &[name, np] : p.coefficient_priors)
+		out.push_back("set_fixed(" + var + ", " + quote(name) + ", " + num(np.mean) + ", " + num(np.sd) + ")");
+	if (!p.variance_auto) out.push_back(variance("set_variance", p.variance_components));
+	if (!p.residual_auto) out.push_back(variance("set_residual", p.residual));
+	if (p.lkj_eta != 1.0) out.push_back("set_lkj(" + var + ", " + num(p.lkj_eta) + ")");
+	if (p.negbin_theta.shape != 1.0 || p.negbin_theta.rate != 0.01)
+		out.push_back("set_negbin_theta(" + var + ", " + num(p.negbin_theta.shape) + ", " + num(p.negbin_theta.rate) + ")");
+	if (p.beta_phi.shape != 1.0 || p.beta_phi.rate != 0.01)
+		out.push_back("set_beta_phi(" + var + ", " + num(p.beta_phi.shape) + ", " + num(p.beta_phi.rate) + ")");
+	if (!is_default_student_nu_prior(p.student_nu))
+	{
+		if (std::holds_alternative<GammaPrior>(p.student_nu))
+		{
+			const auto &g = std::get<GammaPrior>(p.student_nu);
+			out.push_back("set_student_nu(" + var + ", \"gamma\", " + num(g.shape) + ", " + num(g.rate) + ")");
+		}
+		else
+		{
+			const auto &u = std::get<UniformPrior>(p.student_nu);
+			out.push_back("set_student_nu(" + var + ", \"uniform\", " + num(u.lower) + ", " + num(u.upper) + ")");
+		}
+	}
+	return out;
 }
 
 } // namespace phonometrica::stats

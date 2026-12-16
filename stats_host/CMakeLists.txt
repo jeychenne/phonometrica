@@ -65,6 +65,17 @@ target_include_directories(test_family_numerics BEFORE PRIVATE
 target_link_libraries(test_family_numerics PRIVATE phon_engine)
 set_target_properties(test_family_numerics PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
+# ctest case prior_density (fix batch 16, audit A5a-F1): the density of the fixed-effect prior of Bayesian fits
+# (FixedEffectPrior in phon/analysis/prior.hpp). Excluded from a plain build; build_test_binaries builds it.
+add_executable(test_prior_density EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_prior_density.cpp)
+target_include_directories(test_prior_density BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/shim
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/phon/third_party
+)
+target_link_libraries(test_prior_density PRIVATE phon_engine)
+set_target_properties(test_prior_density PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
 # ctest case sampling_streams (audit A8-F10): the random streams and samplers of phon/analysis/sampling.hpp (fixed
 # draws, moments, the standard's value of std::mt19937_64). Excluded from a plain build; build_test_binaries builds it.
 add_executable(test_sampling EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_sampling.cpp

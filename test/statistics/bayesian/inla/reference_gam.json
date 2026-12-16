@@ -2,12 +2,12 @@
   "chapter": "Ch9",
   "dataset": "mgcv::gamSim(1, n=400, seed=2), brinla::kyphosis",
   "engine": "inla",
-  "generated_at": "2026-11-22 19:31:34 EST",
+  "generated_at": "2026-12-15 15:41:45 EST",
   "R_version": "R version 4.5.0 (2025-04-11)",
   "INLA_version": "25.10.19",
   "brinla_version": "0.1.0",
   "prior_spec": {
-    "note": "Matched to Phonometrica's scale_default_priors(): intercept ~ N(mean(y_link), max(2.5, 2.5*sd(y_link))); slopes ~ N(0, max(2.5, 2.5*sd(y_link))); RE SD and gaussian/student residual SD ~ PC(scale, 0.05). Carve-out: INLA default priors on NB size, beta precision, and student dof. Tolerances on those specific posteriors are loosened — see test_*.phon."
+    "note": "Matched to Phonometrica's resolve_default_priors() (fix batch 16): s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link)); independent normals on C beta (phon_prior_matrix): intercept at the means of the predictors ~ N(link(mean(y)), s), slopes ~ N(0, s/d); fitted on Z = X C^-1, coefficients of X as linear combinations; RE SD and gaussian residual SD ~ PC(s, 0.05). Carve-out: INLA default priors on NB size, beta precision, and student dof. Tolerances on those specific posteriors are loosened <e2><80><94> see test_*.phon."
   },
   "models": {
     "M_A": {
@@ -17,23 +17,23 @@
       "converged": true,
       "fit": {
         "nobs": 400,
-        "waic": 1698.784452153026,
-        "p_waic": 19.403768694297
+        "waic": 1698.829443732621,
+        "p_waic": 19.406221278467
       },
       "fixef": {
         "names": ["Intercept"],
-        "post_mean": [7.945911588729],
-        "post_sd": [0.1028935813033],
-        "ci_lower": [7.744014326755],
-        "ci_upper": [8.147735446022],
-        "pd": [0.9999998133946]
+        "post_mean": [7.946082682432],
+        "post_sd": [0.1029223568858],
+        "ci_lower": [7.744128457586],
+        "ci_upper": [8.147963133948],
+        "pd": [0.9999998133963]
       },
       "hyper": {
         "names": ["sd(residual)"],
-        "post_mean": [1.969230424668],
-        "post_sd": [0.07138057401152],
-        "ci_lower": [1.833962275507],
-        "ci_upper": [2.114262759869]
+        "post_mean": [1.969155134739],
+        "post_sd": [0.07137937404129],
+        "ci_lower": [1.833520024379],
+        "ci_upper": [2.113824128642]
       }
     },
     "M_K": {
@@ -43,16 +43,16 @@
       "converged": true,
       "fit": {
         "nobs": 83,
-        "waic": 73.151017897677,
-        "p_waic": 4.079275836407
+        "waic": 73.156131745107,
+        "p_waic": 4.082394255962
       },
       "fixef": {
         "names": ["Intercept"],
-        "post_mean": [-0.4706774050026],
-        "post_sd": [0.5172854675465],
-        "ci_lower": [-1.485022926518],
-        "ci_upper": [0.5436680738816],
-        "pd": [0.8191540766239]
+        "post_mean": [-0.466857091646],
+        "post_sd": [0.5175851667088],
+        "ci_lower": [-1.481790287872],
+        "ci_upper": [0.548076072896],
+        "pd": [0.8170650921205]
       },
       "hyper": null
     }

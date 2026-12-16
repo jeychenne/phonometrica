@@ -2,7 +2,7 @@
   "family": "gaussian",
   "dataset": "mixed_units/crossed_seconds_hz.tsv",
   "engine": "brms",
-  "generated_at": "2026-12-11 12:05:58 EST",
+  "generated_at": "2026-12-15 20:22:26 EST",
   "R_version": "R version 4.5.0 (2025-04-11)",
   "brms_version": "2.22.0",
   "rstan_version": "2.32.7",
@@ -14,7 +14,7 @@
     "adapt_delta": 0.95
   },
   "prior_spec": {
-    "note": "Auto-scaled defaults matching Phonometrica's scale_default_priors(): intercept ~ N(mean(y_link), 2.5*sd(y_link)); slopes ~ N(0, 2.5*sd(y_link)); sd ~ PC(2.5*sd(y_link), 0.05) i.e. exponential(-log(0.05)/scale); sigma ~ same (Gaussian/Student); shape ~ Gamma(1, 0.01) (NB); phi ~ Gamma(1, 0.01) (Beta); nu ~ Gamma(2, 0.1) truncated to nu >= 2 (Student); cor ~ LKJ(1)."
+    "note": "Default priors matching Phonometrica's resolve_default_priors() (fix batch 16): s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link)); intercept ~ N(link(mean(y)), s) at the means of the predictors (class Intercept); slopes ~ N(0, s/d), d the SD of the numeric predictors of the term, terms that interact with a numeric predictor at its mean (phon_prior_matrix); sd ~ PC(s/d, 0.05) i.e. exponential(-log(0.05)*d/s); sigma ~ PC(s, 0.05) (Gaussian/Student); shape ~ Gamma(1, 0.01) (NB); phi ~ Gamma(1, 0.01) (Beta); nu ~ Gamma(2, 0.1) truncated to nu >= 2 (Student); cor ~ LKJ(1)."
   },
   "models": {
     "crossed_seconds_hz": {
@@ -24,28 +24,28 @@
       "converged": true,
       "fit": {
         "nobs": 320,
-        "waic": 3024.760040660881,
-        "p_waic": 57.448950341474,
-        "se_waic": 25.157219434106,
-        "loo_ic": 3031.642758089067,
-        "p_loo": 60.890309055567,
-        "se_loo": 25.685564579686,
-        "max_pareto_k": 0.7641155948956
+        "waic": 3001.609396218209,
+        "p_waic": 52.83849186318,
+        "se_waic": 24.354641091003,
+        "loo_ic": 3006.788377104823,
+        "p_loo": 55.427982306486,
+        "se_loo": 24.645437532808,
+        "max_pareto_k": 0.6505188236304
       },
       "fixef": {
         "names": ["Intercept", "x1", "x2"],
-        "post_mean": [497.074197673712, 425.158904563087, -0.05755705277294],
-        "post_sd": [11.016409434738, 127.57347331977, 0.01238992619742],
-        "ci_lower": [473.610214908209, 174.747325315256, -0.08581873243146],
-        "ci_upper": [517.44315749881, 675.223093184481, -0.03486088384971],
-        "pd": [1, 0.9996666666667, 0.9995277777778]
+        "post_mean": [500.576326702898, 1445.013333358813, -0.0539344119388],
+        "post_sd": [5.614280612423, 130.456794626672, 0.008807305917265],
+        "ci_lower": [489.465830988685, 1189.620030490028, -0.07126457770307],
+        "ci_upper": [511.626218458962, 1702.99818888061, -0.03624823356326],
+        "pd": [1, 1, 1]
       },
       "hyper": {
         "names": ["sd(Intercept|item)", "sd(x1|item)", "sd(Intercept|speaker)", "sd(x1|speaker)", "sd(x2|speaker)", "sd(residual)"],
-        "post_mean": [11.80542816119, 484.122932749748, 20.358291959011, 254.295376340763, 0.02996193244372, 24.618897137873],
-        "post_sd": [3.153731648502, 279.214574549039, 4.183316933698, 275.295482268297, 0.009942580301073, 1.179269320644],
-        "ci_lower": [6.925460682137, 5.054211849596, 13.893001361412, 2.398909935352, 0.01275283205507, 22.431770646652],
-        "ci_upper": [19.234121900503, 870.198601774197, 30.108871285738, 825.623800256285, 0.05194193033117, 27.061966403091]
+        "post_mean": [11.124034907453, 229.973472613817, 20.277651986746, 340.816686986853, 0.03104362900085, 23.976814998422],
+        "post_sd": [2.882079829115, 130.207601057623, 3.808984827017, 119.317936248919, 0.009135556498742, 1.104242816948],
+        "ci_lower": [6.615127523994, 15.7482154711, 14.16431543429, 119.847459130378, 0.01560811889374, 21.93397149838],
+        "ci_upper": [17.719521967005, 508.674141154049, 29.024068451046, 593.958205032926, 0.05132470551041, 26.246628140705]
       }
     }
   }

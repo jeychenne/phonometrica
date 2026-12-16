@@ -846,7 +846,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"Prior()\nCreates a PriorSpec with default priors, to be configured with `set_fixed`,\n`set_variance`, `set_residual`, etc., and passed to `fit` for Bayesian estimation."
 	}},
 	{ "set_fixed",  {
-		"set_fixed(priors as PriorSpec, mean as Number, sd as Number)\nSets the Normal prior (mean, sd) for all fixed-effect coefficients.\002",
+		"set_fixed(priors as PriorSpec, mean as Number, sd as Number)\nSets the Normal prior (mean, sd) for every slope; the intercept keeps its automatic prior unless it is set by name.\002",
 		"set_fixed(priors as PriorSpec, name as String, mean as Number, sd as Number)\nSets the Normal prior (mean, sd) for the fixed-effect coefficient named `name`.\001"
 	}},
 	{ "set_variance",  {
@@ -865,6 +865,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "set_lkj",  {
 		"set_lkj(priors as PriorSpec, eta as Number)\nSets the LKJ prior (with strictly positive shape `eta`) on random-effect correlation matrices."
+	}},
+	{ "set_student_nu",  {
+		"set_student_nu(priors as PriorSpec, type as String, a as Number, b as Number)\nSets the prior on the degrees of freedom of the Student t: \"gamma\" with shape `a` and rate `b` (default Gamma(2, 0.1)), or \"uniform\" between `a` and `b` (within 2 and 1000)."
 	}},
 
 	// ── GUI convenience functions ───────────────────────────────

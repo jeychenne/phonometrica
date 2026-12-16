@@ -605,16 +605,13 @@ static void add_fixed_prior_to_henderson(Eigen::MatrixXd &H, Eigen::VectorXd &rh
 		                             "add_fixed_prior_to_henderson");
 	}
 #endif
-	for (intptr_t j = 0; j < p; j++)
-	{
-		const auto &pr = priors.prior_for(coef_names[j]);
-		double lambda = 1.0 / (pr.sd * pr.sd);
-		H(j, j) += lambda;
-		rhs[j] += lambda * pr.mean;
-	}
+	// Λ and Λμ (FixedEffectPrior: the automatic priors are at the means of
+	// the numeric predictors, so Λ is not diagonal).
+	resolve_fixed_prior(priors, coef_names, p).add_to(H, &rhs);
 }
 
-// Compute -log p(β) for the fixed-effect Normal priors.
+// Compute -log p(β) for the fixed-effect Normal priors (normalised: see
+// FixedEffectPrior).
 static double fixed_prior_nll(const Eigen::VectorXd &beta,
                                const PriorSpec &priors,
                                const Array<String> &coef_names,
@@ -627,14 +624,7 @@ static double fixed_prior_nll(const Eigen::VectorXd &beta,
 		diag_dump_fixed_prior_state(priors, coef_names, p, "fixed_prior_nll");
 	}
 #endif
-	double nll = 0;
-	for (intptr_t j = 0; j < p; j++)
-	{
-		const auto &pr = priors.prior_for(coef_names[j]);
-		double z = (beta[j] - pr.mean) / pr.sd;
-		nll += 0.5 * std::log(2.0 * M_PI) + std::log(pr.sd) + 0.5 * z * z;
-	}
-	return nll;
+	return resolve_fixed_prior(priors, coef_names, p).nll(beta);
 }
 
 // =====================================================================
@@ -762,6 +752,8 @@ static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_c
                                           const GroupLayout &lay)
 {
 	double lp = 0.0;
+	size_t n_comp = 0, k_comp = 0;   // the variance components, for their priors
+	for (intptr_t g = 0; g < lay.G; g++) n_comp += (size_t) lay.q[g];
 	for (intptr_t g = 0; g < lay.G; g++)
 	{
 		intptr_t qg = lay.q[g];
@@ -795,9 +787,11 @@ static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_c
 		}
 
 		// ── Marginal SD prior + τ → σ Jacobian (per dim) ────────────
+		// One prior per component (PriorSpec::variance_term_priors: by
+		// default PC(s / d, 0.05), d the scale of the column).
 		for (intptr_t t = 0; t < qg; t++) {
 			double s = sigma[t];
-			lp += priors.variance_components.log_density(s) + std::log(s);
+			lp += priors.variance_prior_at(k_comp++, n_comp).log_density(s) + std::log(s);
 		}
 
 		if (qg < 2) continue;
@@ -2887,21 +2881,12 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 
 		// ── Fixed-effect prior (Bayesian mode) ──────────────────
 		//
-		// add_fixed_prior_to_henderson takes a dense reference; here
-		// we apply the equivalent precision/mean adjustment directly.
-		// All H(j,j) for j<p exist (X'WX is dense in the top-left
+		// As add_fixed_prior_to_henderson, on the sparse matrix. Every
+		// H(k,l) for k, l < p exists (X'WX is dense in the top-left
 		// block), so coeffRef is O(log nnz) lookup with no structural
 		// change to the compressed sparse matrix.
 		if (priors && coef_names)
-		{
-			for (intptr_t j = 0; j < p; j++)
-			{
-				const auto &pr = priors->prior_for((*coef_names)[j]);
-				double lambda = 1.0 / (pr.sd * pr.sd);
-				H.coeffRef(j, j) += lambda;
-				rhs[j] += lambda * pr.mean;
-			}
-		}
+			resolve_fixed_prior(*priors, *coef_names, p).add_to(H, &rhs);
 
 		// ── Solve ───────────────────────────────────────────────
 		if (!ldlt_p1_analyzed) {
@@ -6269,13 +6254,7 @@ static GridPointResult eval_gaussian_grid_point(
 
 	// Prior precision on fixed effects
 	if (priors && coef_names)
-	{
-		for (intptr_t j = 0; j < p; j++)
-		{
-			const auto &pr = priors->prior_for((*coef_names)[j]);
-			C(j, j) += 1.0 / (pr.sd * pr.sd);
-		}
-	}
+		resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
 
 	// D⁻¹ blocks
 	for (intptr_t g = 0; g < G; g++)
@@ -6591,13 +6570,7 @@ static GridPointResult eval_pirls_grid_point(
 
 	// Prior precision on fixed effects
 	if (priors && coef_names)
-	{
-		for (intptr_t j = 0; j < p; j++)
-		{
-			const auto &pr = priors->prior_for((*coef_names)[j]);
-			C(j, j) += 1.0 / (pr.sd * pr.sd);
-		}
-	}
+		resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
 
 	// D⁻¹ blocks
 	for (intptr_t g = 0; g < G; g++)
@@ -11565,13 +11538,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 			// Prior precision on fixed effects (Bayesian posterior covariance).
 			if (priors && coef_names)
-			{
-				for (intptr_t j = 0; j < p; j++)
-				{
-					const auto &pr = priors->prior_for((*coef_names)[j]);
-					C(j, j) += 1.0 / (pr.sd * pr.sd);
-				}
-			}
+				resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
 
 			// D⁻¹ blocks
 			for (intptr_t g = 0; g < G; g++)

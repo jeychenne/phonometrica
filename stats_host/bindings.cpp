@@ -458,14 +458,21 @@ void register_priors(Runtime &rt)
 		return Handle<stats::PriorSpec>::make(stats::PriorSpec::default_spec());
 	});
 
-	rt.add_function("set_fixed", [](stats::PriorSpec &prior, double mean, double sd) {
+	// Every setter checks its values (audit A5a-F11); fit() checks them again.
+	auto check = [](Isolate &iso, const std::string &e) {
+		if (!e.empty()) iso.raise(String(e.c_str()), 0);
+	};
+
+	rt.add_function("set_fixed", [check](Isolate &iso, stats::PriorSpec &prior, double mean, double sd) {
+		check(iso, stats::check_normal_prior("set_fixed", mean, sd));
 		prior.fixed_effects.mean = mean;
 		prior.fixed_effects.sd = sd;
 		prior.fixed_auto = false;
 	});
 
 	rt.add_function("set_fixed",
-	                [](stats::PriorSpec &prior, const String &name, double mean, double sd) {
+	                [check](Isolate &iso, stats::PriorSpec &prior, const String &name, double mean, double sd) {
+		                check(iso, stats::check_normal_prior("set_fixed", mean, sd));
 		                stats::NormalPrior np;
 		                np.mean = mean;
 		                np.sd = sd;
@@ -485,52 +492,81 @@ void register_priors(Runtime &rt)
 		          0);
 	};
 
-	rt.add_function("set_variance", [parse_variance_type](Isolate &iso, stats::PriorSpec &prior,
+	rt.add_function("set_variance", [parse_variance_type, check](Isolate &iso, stats::PriorSpec &prior,
 	                                                      const String &type, double param1) {
-		prior.variance_components.type = parse_variance_type(iso, type);
+		auto t = parse_variance_type(iso, type);
+		check(iso, stats::check_variance_prior("set_variance", t, param1, prior.variance_components.param2));
+		prior.variance_components.type = t;
 		prior.variance_components.param1 = param1;
 		prior.variance_auto = false;
 	});
 
 	rt.add_function("set_variance",
-	                [parse_variance_type](Isolate &iso, stats::PriorSpec &prior,
+	                [parse_variance_type, check](Isolate &iso, stats::PriorSpec &prior,
 	                                      const String &type, double param1, double param2) {
+		                check(iso, stats::check_variance_prior("set_variance", parse_variance_type(iso, type), param1, param2));
 		                prior.variance_components.type = parse_variance_type(iso, type);
 		                prior.variance_components.param1 = param1;
 		                prior.variance_components.param2 = param2;
 		                prior.variance_auto = false;
 	                });
 
-	rt.add_function("set_residual", [parse_variance_type](Isolate &iso, stats::PriorSpec &prior,
+	rt.add_function("set_residual", [parse_variance_type, check](Isolate &iso, stats::PriorSpec &prior,
 	                                                      const String &type, double param1) {
-		prior.residual.type = parse_variance_type(iso, type);
+		auto t = parse_variance_type(iso, type);
+		check(iso, stats::check_variance_prior("set_residual", t, param1, prior.residual.param2));
+		prior.residual.type = t;
 		prior.residual.param1 = param1;
 		prior.residual_auto = false;
 	});
 
 	rt.add_function("set_residual",
-	                [parse_variance_type](Isolate &iso, stats::PriorSpec &prior,
+	                [parse_variance_type, check](Isolate &iso, stats::PriorSpec &prior,
 	                                      const String &type, double param1, double param2) {
+		                check(iso, stats::check_variance_prior("set_residual", parse_variance_type(iso, type), param1, param2));
 		                prior.residual.type = parse_variance_type(iso, type);
 		                prior.residual.param1 = param1;
 		                prior.residual.param2 = param2;
 		                prior.residual_auto = false;
 	                });
 
-	rt.add_function("set_negbin_theta", [](stats::PriorSpec &prior, double shape, double rate) {
+	rt.add_function("set_negbin_theta", [check](Isolate &iso, stats::PriorSpec &prior, double shape, double rate) {
+		check(iso, stats::check_gamma_prior("set_negbin_theta", shape, rate));
 		prior.negbin_theta.shape = shape;
 		prior.negbin_theta.rate = rate;
 	});
 
-	rt.add_function("set_beta_phi", [](stats::PriorSpec &prior, double shape, double rate) {
+	rt.add_function("set_beta_phi", [check](Isolate &iso, stats::PriorSpec &prior, double shape, double rate) {
+		check(iso, stats::check_gamma_prior("set_beta_phi", shape, rate));
 		prior.beta_phi.shape = shape;
 		prior.beta_phi.rate = rate;
 	});
 
-	rt.add_function("set_lkj", [](Isolate &iso, stats::PriorSpec &prior, double eta) {
-		if (!(eta > 0.0))
-			iso.raise(String::format("set_lkj: eta must be strictly positive (got %g)", eta), 0);
+	rt.add_function("set_lkj", [check](Isolate &iso, stats::PriorSpec &prior, double eta) {
+		check(iso, stats::check_lkj_prior("set_lkj", eta));
 		prior.lkj_eta = eta;
+	});
+
+	// Prior of the degrees of freedom ν of the Student t: set_student_nu(prior,
+	// "gamma", shape, rate) (the default is Gamma(2, 0.1)) or
+	// set_student_nu(prior, "uniform", lower, upper), within [2, 1000].
+	rt.add_function("set_student_nu", [check](Isolate &iso, stats::PriorSpec &prior, const String &type, double a,
+	                                          double b) {
+		if (type == "gamma")
+		{
+			check(iso, stats::check_gamma_prior("set_student_nu", a, b));
+			prior.student_nu = stats::GammaPrior{a, b};
+		}
+		else if (type == "uniform")
+		{
+			check(iso, stats::check_uniform_nu_prior("set_student_nu", a, b));
+			prior.student_nu = stats::UniformPrior{a, b};
+		}
+		else
+		{
+			iso.raise(String::format("set_student_nu: unknown prior type \"%s\". Expected \"gamma\" or \"uniform\"",
+			                         type.data()), 0);
+		}
 	});
 }
 

@@ -404,6 +404,22 @@ are empty intervals (or silence intervals when splitting at pauses).
 Without pause detection, Whisper produces one interval per segment, an utterance-like unit
 that typically spans several words to several seconds.
 
+.. _transcribe-numbers:
+
+Numbers and symbols are written in words, so that the transcription can be tagged for parts
+of speech and aligned with the sound. Whisper writes numbers with digits (``en 1977``), which
+do not say how they were pronounced. Phonometrica lists the ways each number can be said in
+the language of the transcription and in its regional variants, using the rules of the
+Unicode Common Locale Data Repository (CLDR): for ``1977`` in French, *mille neuf cent
+soixante-dix-sept* or *dix-neuf-cent soixante-dix-sept*, and *septante-sept* in Belgium and
+Switzerland. Whisper then chooses the reading that best matches the audio, in context. Ordinals
+are among the readings (``4e`` becomes *quatrième*), and so is a digit-by-digit reading for
+numbers written with a leading zero or with five digits or more (``06`` can become *zéro six*).
+Symbols are not written at all: Whisper writes *pour cent* rather than ``%`` and *euros*
+rather than ``€``. This adds little to the time of the transcription. CLDR has rules for 78
+languages, including all the major ones; in a language without rules (Basque, Galician, Urdu,
+Bengali and most other languages of India, for instance), numbers are left as Whisper wrote them.
+
 The transcription is a good starting point for further work but should not be relied on
 verbatim. Whisper can hallucinate, drop short utterances, insert filler words that were
 not said, or misrecognize proper names and technical vocabulary. Review the resulting
@@ -450,6 +466,11 @@ Tips and caveats
   project untouched; no annotation is created.
 - **Logs**: Whisper's diagnostic messages can be shown in the output panel by turning on
   the corresponding option in the preferences.
+- **Numbers**: a number is written in words from the digits Whisper wrote, so Whisper's
+  mistakes remain (for instance ``72 ou 73`` for *soixante, douze ou treize* becomes
+  *soixante-douze ou soixante-treize*). Letters attached to a number that are not part of
+  an ordinal are kept as a word of their own (``14h30`` may become *quatorze h trente*), and
+  Roman numerals are left as Whisper wrote them.
 
 
 .. _tag-parts-of-speech:

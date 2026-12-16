@@ -40,7 +40,7 @@ static const char *autocompletion_list =
 	"SIGNAL_ANNOTATION_IMPORTED SIGNAL_ANNOTATION_LOADED SIGNAL_DATASET_LOADED "
 	"SIGNAL_PROJECT_LOADED SIGNAL_SCRIPT_LOADED SIGNAL_SOUND_IMPORTED SIGNAL_SOUND_LOADED "
 	"set_cell set_current_directory set_event_text set_fixed set_layer_label set_lkj "
-	"set_negbin_theta set_residual set_variance shift shuffle sin slice sort "
+	"set_negbin_theta set_residual set_student_nu set_variance shift shuffle sin slice sort "
 	"sorted_find sorted_insert Sound spawn SpectralMomentsQuery Spectrum split "
 	"split_extension sqrt starts_with std step String strip_extension subtract sum "
 	"summarize Table tan tell then this throw TimeStamp to to_csv to_float to_int "

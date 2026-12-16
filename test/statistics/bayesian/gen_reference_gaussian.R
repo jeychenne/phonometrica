@@ -8,8 +8,8 @@
 #   * Reference engine is brms (HMC) instead of glmmTMB (Laplace).
 #   * Priors are explicit and match Phonometrica's auto-scaled
 #     defaults bit-for-bit (see _helpers.R::phon_default_priors).
-#   * The `0 + Intercept` formula trick exposes the raw intercept
-#     so we can put N(mean(y), scale) on it directly.
+#   * The intercept prior is brms' class Intercept (the linear
+#     predictor at the means of the predictors), as Phonometrica's.
 #   * Reference summaries are posterior mean / sd / 95% CrI / pd
 #     instead of estimate / SE.
 #
@@ -48,32 +48,24 @@ d$s       <- factor(d$s)
 d$d       <- factor(d$d)
 
 # ── Fit and serialise ─────────────────────────────────────────────────
-cat("Fitting M1 (lm-equivalent, no RE)...\n")
-m1 <- fit_brms("y ~ studage * service", d, "gaussian", "gauss_M1")
-
-cat("Fitting M2 (1|s)...\n")
-m2 <- fit_brms("y ~ studage + lectage + service + (1|s)",
-               d, "gaussian", "gauss_M2")
-
-cat("Fitting M3 (1+service|s)...\n")
-m3 <- fit_brms("y ~ studage + lectage + service + (1+service|s)",
-               d, "gaussian", "gauss_M3")
-
-cat("Fitting M4 (1|s) + (1|d)...\n")
-m4 <- fit_brms("y ~ studage + lectage + service + (1|s) + (1|d)",
-               d, "gaussian", "gauss_M4")
-
-cat("Fitting M5 (1+service|s) + (1|d)...\n")
-m5 <- fit_brms("y ~ studage + lectage + service + (1+service|s) + (1|d)",
-               d, "gaussian", "gauss_M5")
-
-models <- list(
-    M1 = build_model_entry_brms(m1, "y ~ studage * service",                                       "gaussian"),
-    M2 = build_model_entry_brms(m2, "y ~ studage + lectage + service + (1|s)",                    "gaussian"),
-    M3 = build_model_entry_brms(m3, "y ~ studage + lectage + service + (1+service|s)",            "gaussian"),
-    M4 = build_model_entry_brms(m4, "y ~ studage + lectage + service + (1|s) + (1|d)",            "gaussian"),
-    M5 = build_model_entry_brms(m5, "y ~ studage + lectage + service + (1+service|s) + (1|d)",    "gaussian")
+# One model at a time: each fit is summarised and freed before the next one
+# (the five fits of InstEval held together with the compilation of the next
+# Stan program need more than 7 GB).
+specs <- list(
+    M1 = "y ~ studage * service",
+    M2 = "y ~ studage + lectage + service + (1|s)",
+    M3 = "y ~ studage + lectage + service + (1+service|s)",
+    M4 = "y ~ studage + lectage + service + (1|s) + (1|d)",
+    M5 = "y ~ studage + lectage + service + (1+service|s) + (1|d)"
 )
+models <- list()
+for (id in names(specs)) {
+    cat(sprintf("Fitting %s: %s...\n", id, specs[[id]]))
+    fit <- fit_brms(specs[[id]], d, "gaussian", paste0("gauss_", id))
+    models[[id]] <- build_model_entry_brms(fit, specs[[id]], "gaussian")
+    rm(fit)
+    invisible(gc())
+}
 
 write_reference_brms(
     "gaussian", models, "inst_eval.csv",

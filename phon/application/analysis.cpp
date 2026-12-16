@@ -986,6 +986,76 @@ void Analysis::write()
 				// LKJ prior on random-effect correlation matrix (scalar).
 				// η = 1 is the default (uniform over correlation matrices).
 				add_data_node(pr_node, "LkjEta", format_scalar(pr.lkj_eta));
+
+				// Dispersion priors (audit A5a-F13): θ, φ, ν.
+				auto nb_node = pr_node.append_child("NegbinTheta");
+				add_data_node(nb_node, "Shape", format_scalar(pr.negbin_theta.shape));
+				add_data_node(nb_node, "Rate", format_scalar(pr.negbin_theta.rate));
+				auto phi_node = pr_node.append_child("BetaPhi");
+				add_data_node(phi_node, "Shape", format_scalar(pr.beta_phi.shape));
+				add_data_node(phi_node, "Rate", format_scalar(pr.beta_phi.rate));
+				auto nu_node = pr_node.append_child("StudentNu");
+				if (std::holds_alternative<stats::GammaPrior>(pr.student_nu))
+				{
+					const auto &g = std::get<stats::GammaPrior>(pr.student_nu);
+					add_data_node(nu_node, "Type", "gamma");
+					add_data_node(nu_node, "A", format_scalar(g.shape));
+					add_data_node(nu_node, "B", format_scalar(g.rate));
+				}
+				else
+				{
+					const auto &u = std::get<stats::UniformPrior>(pr.student_nu);
+					add_data_node(nu_node, "Type", "uniform");
+					add_data_node(nu_node, "A", format_scalar(u.lower));
+					add_data_node(nu_node, "B", format_scalar(u.upper));
+				}
+
+				// The priors set by name.
+				auto add_normal = [&](xml_node parent, const char *tag, const String &name, const stats::NormalPrior &np) {
+					auto node = parent.append_child(tag);
+					add_data_node(node, "Name", name);
+					add_data_node(node, "Mean", format_scalar(np.mean));
+					add_data_node(node, "Sd", format_scalar(np.sd));
+				};
+				for (auto &[name, np] : pr.coefficient_priors) add_normal(pr_node, "CoefficientPrior", name, np);
+
+				// The priors the fit used (the automatic ones depend on the
+				// design), so that the summary shows them after reopening.
+				if (pr.resolved)
+				{
+					auto rs_node = pr_node.append_child("Resolved");
+					add_data_node(rs_node, "Scale", format_scalar(pr.default_scale));
+					add_data_node(rs_node, "InterceptAtMeans", pr.intercept_at_means ? "true" : "false");
+					add_data_node(rs_node, "HasRandomEffects", pr.has_random_effects ? "true" : "false");
+					add_data_node(rs_node, "HasSmooths", pr.has_smooths ? "true" : "false");
+					add_data_node(rs_node, "HasCorrelations", pr.has_correlations ? "true" : "false");
+					add_string_list(rs_node, "CoefficientNames", pr.coefficient_names);
+					for (auto &[name, np] : pr.auto_coefficient_priors) add_normal(rs_node, "AutoPrior", name, np);
+					for (auto &[name, v] : pr.column_means)
+					{
+						auto node = rs_node.append_child("ColumnMean");
+						add_data_node(node, "Name", name);
+						add_data_node(node, "Value", format_scalar(v));
+					}
+					for (auto &[name, terms] : pr.centred_terms)
+					{
+						for (auto &[other, w] : terms)
+						{
+							auto node = rs_node.append_child("CentredTerm");
+							add_data_node(node, "Name", name);
+							add_data_node(node, "Other", other);
+							add_data_node(node, "Weight", format_scalar(w));
+						}
+					}
+					for (auto &[name, vp] : pr.variance_term_priors)
+					{
+						auto node = rs_node.append_child("VarianceTerm");
+						add_data_node(node, "Name", name);
+						add_data_node(node, "Type", stats::variance_prior_type_name(vp.type));
+						add_data_node(node, "Param1", format_scalar(vp.param1));
+						add_data_node(node, "Param2", format_scalar(vp.param2));
+					}
+				}
 			}
 		}
 	}
@@ -1538,6 +1608,19 @@ void Analysis::load()
 							if (s == "Half-Normal") return stats::VariancePriorType::HalfNormal;
 							return stats::VariancePriorType::PC;
 						};
+						// <Name>, <Mean>, <Sd> (a prior set by name, or an automatic one).
+						auto read_normal = [&](xml_node node) {
+							std::pair<String, stats::NormalPrior> out;
+							for (auto f = node.first_child(); f; f = f.next_sibling())
+							{
+								auto fn = str(f.name());
+								auto ft = f.text().get();
+								if (fn == "Name")      out.first = String(ft);
+								else if (fn == "Mean") out.second.mean = parse_double_safe(ft);
+								else if (fn == "Sd")   out.second.sd = parse_double_safe(ft);
+							}
+							return out;
+						};
 
 						for (auto pr_child = field.first_child(); pr_child; pr_child = pr_child.next_sibling())
 						{
@@ -1581,6 +1664,95 @@ void Analysis::load()
 							else if (pr_name == "LkjEta")
 							{
 								m.priors.lkj_eta = parse_double_safe(pr_child.text().get());
+							}
+							else if (pr_name == "NegbinTheta" || pr_name == "BetaPhi")
+							{
+								auto &g = (pr_name == "NegbinTheta") ? m.priors.negbin_theta : m.priors.beta_phi;
+								for (auto c = pr_child.first_child(); c; c = c.next_sibling())
+								{
+									auto cn = str(c.name());
+									if (cn == "Shape")     g.shape = parse_double_safe(c.text().get());
+									else if (cn == "Rate") g.rate = parse_double_safe(c.text().get());
+								}
+							}
+							else if (pr_name == "StudentNu")
+							{
+								std::string type = "gamma";
+								double a = 2.0, b = 0.1;
+								for (auto c = pr_child.first_child(); c; c = c.next_sibling())
+								{
+									auto cn = str(c.name());
+									if (cn == "Type")   type = c.text().get();
+									else if (cn == "A") a = parse_double_safe(c.text().get());
+									else if (cn == "B") b = parse_double_safe(c.text().get());
+								}
+								if (type == "uniform") m.priors.student_nu = stats::UniformPrior{a, b};
+								else m.priors.student_nu = stats::GammaPrior{a, b};
+							}
+							else if (pr_name == "CoefficientPrior")
+							{
+								auto np = read_normal(pr_child);
+								m.priors.coefficient_priors[np.first] = np.second;
+							}
+							else if (pr_name == "Resolved")
+							{
+								auto &pr = m.priors;
+								pr.resolved = true;
+								for (auto c = pr_child.first_child(); c; c = c.next_sibling())
+								{
+									auto cn = str(c.name());
+									auto ct = c.text().get();
+									if (cn == "Scale")                 pr.default_scale = parse_double_safe(ct);
+									else if (cn == "InterceptAtMeans") pr.intercept_at_means = (str(ct) == str("true"));
+									else if (cn == "HasRandomEffects") pr.has_random_effects = (str(ct) == str("true"));
+									else if (cn == "HasSmooths")       pr.has_smooths = (str(ct) == str("true"));
+									else if (cn == "HasCorrelations")  pr.has_correlations = (str(ct) == str("true"));
+									else if (cn == "CoefficientNames") pr.coefficient_names = read_string_list(c);
+									else if (cn == "AutoPrior")
+									{
+										auto np = read_normal(c);
+										pr.auto_coefficient_priors[np.first] = np.second;
+									}
+									else if (cn == "ColumnMean")
+									{
+										String name;
+										double v = 0.0;
+										for (auto f = c.first_child(); f; f = f.next_sibling())
+										{
+											if (str(f.name()) == "Name") name = String(f.text().get());
+											else if (str(f.name()) == "Value") v = parse_double_safe(f.text().get());
+										}
+										pr.column_means[name] = v;
+									}
+									else if (cn == "CentredTerm")
+									{
+										String name, other;
+										double w = 0.0;
+										for (auto f = c.first_child(); f; f = f.next_sibling())
+										{
+											auto fn = str(f.name());
+											if (fn == "Name")        name = String(f.text().get());
+											else if (fn == "Other")  other = String(f.text().get());
+											else if (fn == "Weight") w = parse_double_safe(f.text().get());
+										}
+										pr.centred_terms[name].emplace_back(other, w);
+									}
+									else if (cn == "VarianceTerm")
+									{
+										String name;
+										stats::VariancePrior vp;
+										for (auto f = c.first_child(); f; f = f.next_sibling())
+										{
+											auto fn = str(f.name());
+											auto ft = f.text().get();
+											if (fn == "Name")        name = String(ft);
+											else if (fn == "Type")   vp.type = parse_var_type(ft);
+											else if (fn == "Param1") vp.param1 = parse_double_safe(ft);
+											else if (fn == "Param2") vp.param2 = parse_double_safe(ft);
+										}
+										pr.variance_term_priors.emplace_back(name, vp);
+									}
+								}
 							}
 						}
 					}

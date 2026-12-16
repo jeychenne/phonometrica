@@ -23,9 +23,10 @@
  * the constancy test of a numeric by-variable (sd > mean · eps · 1000). See the note before fit() and                 *
  * docs/about/acknowledgements.rst. The checks of the response and of the design follow R's conventions (R Core Team): *
  * the integer test of R_nonint, the rank rule of lm.fit. Random-effects terms are coded as R's model.matrix codes     *
- * them. The default priors of Bayesian fits (scale_default_priors) are Phonometrica's own data-dependent weakly       *
- * informative priors, with PC priors on standard deviations (Simpson et al. 2017); they are not those of brms (see    *
- * the comment there).                                                                                                 *
+ * them. The default priors of Bayesian fits (resolve_default_priors) are data-dependent weakly informative priors:    *
+ * the rule of Gelman et al. (2008), predictors rescaled and centred, also rstanarm's documented default for a         *
+ * Gaussian response (no rstanarm code is used), with PC priors on standard deviations (Simpson et al. 2017); they are *
+ * not those of brms (see the comment there).                                                                          *
  *                                                                                                                     *
  * References:                                                                                                         *
  *   - Gelman, A., Jakulin, A., Pittau, M. G. & Su, Y.-S. (2008). A weakly informative default prior distribution for  *
@@ -73,6 +74,19 @@ struct DesignColumn
 {
 	std::vector<double> values;
 	String name;
+	// The scale d of the column for the default priors of Bayesian fits
+	// (resolve_default_priors): the standard deviation of a numeric
+	// variable over the rows used, 1 for the columns of a factor, and for an
+	// interaction the product of the scales of its components (so that the
+	// prior of x:f does not depend on the origin of x). 1 if a standard
+	// deviation is zero or not finite.
+	double scale = 1.0;
+	// Its components: the numeric variables (with their means over the rows
+	// used) and the factor indicators (e.g. "f[b]") whose product it is. The
+	// default priors are stated on the columns with the numeric components
+	// centred (resolve_default_priors).
+	std::vector<std::pair<std::string, double>> numeric_parts;
+	std::vector<std::string> factor_parts;
 };
 
 // A variable expanded into its design columns.
@@ -407,6 +421,14 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 		double sum = 0.0;
 		for (double v : dc.values) sum += v;
 		ev.mean = dc.values.empty() ? 0.0 : sum / double(dc.values.size());
+		if (dc.values.size() >= 2)
+		{
+			double ss = 0.0;
+			for (double v : dc.values) ss += (v - ev.mean) * (v - ev.mean);
+			const double sd = std::sqrt(ss / double(dc.values.size() - 1));
+			if (std::isfinite(sd) && sd > 0.0) dc.scale = sd;
+		}
+		dc.numeric_parts.emplace_back(std::string(name.data(), name.size()), ev.mean);
 		ev.columns.push_back(std::move(dc));
 	}
 	else
@@ -426,6 +448,7 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 			dc.name.append(ev.levels[k]);
 			dc.name.append("]");
 
+			dc.factor_parts.emplace_back(dc.name.data(), dc.name.size());
 			dc.values.resize(rows.size(), 0.0);
 			for (size_t r = 0; r < rows.size(); r++)
 			{
@@ -468,6 +491,11 @@ static std::vector<DesignColumn> build_interaction(const std::vector<std::vector
 				dc.name = left.name;
 				dc.name.append(":");
 				dc.name.append(right.name);
+				dc.scale = left.scale * right.scale;
+				dc.numeric_parts = left.numeric_parts;
+				dc.numeric_parts.insert(dc.numeric_parts.end(), right.numeric_parts.begin(), right.numeric_parts.end());
+				dc.factor_parts = left.factor_parts;
+				dc.factor_parts.insert(dc.factor_parts.end(), right.factor_parts.begin(), right.factor_parts.end());
 
 				dc.values.resize(n_rows);
 				for (size_t r = 0; r < n_rows; r++) {
@@ -523,6 +551,10 @@ struct DesignMatrix
 	Array<String> coef_names; // coefficient names (p)
 	Array<String> response_levels; // for binary text response: [reference, success] (empty for numeric)
 	Array<Model::VariableInfo> variable_info; // per-variable metadata for EMMs
+	std::vector<double> col_scale; // DesignColumn::scale of each column (p)
+	// DesignColumn::numeric_parts and factor_parts of each column (p)
+	std::vector<std::vector<std::pair<std::string, double>>> col_numeric;
+	std::vector<std::vector<std::string>> col_factor;
 	intptr_t nobs = 0;
 	intptr_t ncol = 0;
 };
@@ -653,6 +685,9 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 	// Coefficient names
 	for (intptr_t j = 0; j < p; j++) {
 		dm.coef_names.append(all_columns[j].name);
+		dm.col_scale.push_back(all_columns[j].scale);
+		dm.col_numeric.push_back(all_columns[j].numeric_parts);
+		dm.col_factor.push_back(all_columns[j].factor_parts);
 	}
 
 	// Variable metadata for post-hoc analysis (estimated marginal means).
@@ -1196,6 +1231,7 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 	if (rt.intercept)
 	{
 		gi.term_names.append("Intercept");
+		gi.term_scales.push_back(1.0);
 		z_columns.push_back(std::vector<double>(n, 1.0));
 	}
 
@@ -1220,6 +1256,7 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 	for (auto &dc : build_term_columns(rt.slopes, rt.intercept, lookup, n))
 	{
 		gi.term_names.append(dc.name);
+		gi.term_scales.push_back(dc.scale);
 		z_columns.push_back(std::move(dc.values));
 	}
 
@@ -1514,12 +1551,21 @@ static Formula order_factor_smooths(const Formula &formula, const DataTable &dat
 	return f;
 }
 
+static void resolve_default_priors(PriorSpec &priors, const DesignMatrix &dm, const Formula &formula,
+                                   const String &family);
+static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<GroupingInfo> &groups);
+
+// `resolve`, for a Bayesian fit: the prior specification whose automatic
+// priors are set from the design once it is built (resolve_default_priors),
+// before any engine runs. When `priors` is given it points to the same
+// object, so that the engines see the priors so resolved.
 static Model fit_impl(const DataTable &data, const Formula &formula_in, const String &family,
                        const std::map<String, String> &reference_levels,
                        FittingCallback progress,
                        const PriorSpec *priors,
                        int max_iter,
-                       const FitOptions *opts = nullptr)
+                       const FitOptions *opts = nullptr,
+                       PriorSpec *resolve = nullptr)
 {
 	const Formula formula = order_factor_smooths(formula_in, data);
 	if (formula.response.empty()) {
@@ -1998,6 +2044,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 
 	// Rank of the fixed-effects design (before smooth bases are added).
 	check_fixed_rank(dm, data, formula, rows, family, reference_levels);
+
+	// The automatic priors of a Bayesian fit, from the parametric design.
+	if (resolve) resolve_default_priors(*resolve, dm, formula, family);
 
 	// ── The response must lie in the support of the family ─────────
 	//
@@ -2902,6 +2951,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		// A3a-F4), ML otherwise. An explicit choice is kept as it is.
 		if (!effective_opts.method)
 			effective_opts.method = (family == "gaussian" && !priors) ? Method::REML : Method::ML;
+		if (resolve) resolve_random_effect_priors(*resolve, groups);
 		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
 		                                priors, &dm.coef_names, max_iter, off,
 		                                effective_opts);
@@ -3402,23 +3452,48 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 // Data-dependent default priors
 // =====================================================================
 //
-// When auto-scale flags are set (the user didn't override that prior),
-// replace the constructor defaults with priors scaled to the response.
+// The automatic priors of a Bayesian fit are set here, once the design is
+// built, from the rows the fit uses (audit A5a-F13). They are weakly
+// informative and do not depend on the units of the response nor on the
+// origin and units of the predictors (audit A5a-F1, F2, F10), following
+// Gelman et al. (2008), who rescale and centre the predictors before giving
+// them a common prior; for a Gaussian response and numeric predictors this
+// is the documented default of rstanarm (vignette "Prior Distributions for
+// rstanarm Models"). With
 //
-// Data-dependent weakly informative priors: Normal priors with scale 2.5 ×
-// SD of the response on the link scale (in the spirit of the autoscaled
-// priors of Gelman et al. 2008 and rstanarm), floored at 2.5 (brms's default
-// scale), and PC priors on standard deviations (Simpson et al. 2017). These
-// are not brms's defaults (Student t(3) with scale max(2.5, MAD) on the
-// intercept, flat priors on coefficients, half Student t(3) on SDs):
-//   Fixed effects:
-//     Intercept: N(mean(y), 2.5 × sd(y_link))
-//     Slopes:    N(0,       2.5 × sd(y_link))
-//   Variance components: PC(2.5 × sd(y_link), 0.05)
-//   Residual SD:         PC(2.5 × sd(y_link), 0.05)
+//   s = 2.5 sd(y)                          identity link (Gaussian, Student t)
+//   s = max(2.5, 2.5 sd(y on the link scale))   logit and log links
 //
-// The 2.5× multiplier produces priors that are genuinely weakly
-// informative at any measurement scale (Hz, bark, semitones, etc.).
+// (on the link scale: the logit of y clamped to [0.001, 0.999]; log(y + 0.5)
+// for counts), the defaults are
+//
+//   intercept: N(link(mean(y)), s) on the value of the linear predictor at
+//              the means of the parametric columns, a'β with
+//              a = (1, x̄_1, ..., x̄_p) (FixedEffectPrior in prior.hpp), not
+//              on the intercept itself: with year of birth as a predictor,
+//              the line at year 0 is not the mean of the response;
+//   slope j:   N(0, s / d_j), d_j the scale of its column (DesignColumn::
+//              scale): 1 for the columns of a factor, the SD of a numeric
+//              predictor, the product of the SDs of the numeric components
+//              of an interaction (so that x:f does not depend on the origin
+//              of x);
+//   SD of a random effect: PC(s / d, 0.05), d the scale of the column the
+//              effect multiplies (1 for intercepts and factors);
+//   SD of a smooth: PC(s, 0.05) (a smooth's SD is on the scale of the
+//              linear predictor already: Sørbye & Rue 2014);
+//   residual SD (Gaussian) and scale σ (Student t): PC(s, 0.05).
+//
+// link(mean(y)) is the mean for an identity link, the logit of the share of
+// ones (clamped to [0.001, 0.999]) for binomial and beta responses, the log
+// of the mean count (at least 0.001) for counts. These are not brms's
+// defaults (brms: Student t(3) on the intercept of the centred model, flat
+// priors on coefficients, half Student t(3) on standard deviations).
+//
+// A prior the user sets by name replaces the automatic one; one on
+// "Intercept" is a prior on the intercept itself. set_fixed(prior, mean, sd)
+// (fixed_auto false) gives every slope that prior, as stated, and leaves
+// the intercept its automatic prior (A5a-F9); set_variance() gives every
+// standard deviation the prior as stated.
 //
 // Exception: binomial GAMs, whose variance components (the standard
 // deviation of each smooth, see "Bayesian GAMs" in regression.cpp) get
@@ -3444,75 +3519,177 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 // speakers, 0.25 against 0.21 with 5 (upper bounds 0.94 and 0.75). The
 // difference is documented in docs/analysis.rst, under Priors.
 
-static void scale_default_priors(PriorSpec &priors,
-                                  const DataTable &data,
-                                  const Formula &formula,
-                                  const String &family)
+static bool is_logit_family(const String &family) { return family == "binomial" || family == "beta"; }
+static bool is_log_family(const String &family) { return family == "poisson" || family == "negbin"; }
+
+// The fixed-effect part: s, the intercept and slope priors, the means of the
+// columns. dm holds the parametric design only (before smooth bases are
+// added), on the rows of the fit.
+static void resolve_default_priors(PriorSpec &priors, const DesignMatrix &dm, const Formula &formula,
+                                   const String &family)
 {
-	// Find response column.
-	intptr_t resp_col = find_column(data, formula.response);
-	if (resp_col < 0) return;  // response not found; fit() will error later
+	const intptr_t n = dm.nobs, p = dm.ncol;
 
-	intptr_t n = data.row_count();
-	if (n < 2) return;
-
-	// Accumulate mean and SD on the link scale.
-	double sum = 0, sum2 = 0;
-	intptr_t count = 0;
-
-	for (intptr_t i = 0; i < n; i++)
+	// A prior set by name that matches no coefficient (audit A5a-F11).
+	for (auto &[name, np] : priors.coefficient_priors)
 	{
-		double v = 0;
-		if (!try_get_number(data, i, resp_col, &v))
-			continue;
-
-		double lv = v;
-		if (family == "binomial" || family == "beta")
+		bool found = false;
+		for (intptr_t j = 0; j < p && !found; j++) found = dm.coef_names[j] == name;
+		if (!found)
 		{
-			// Logit link.
-			v = std::clamp(v, 0.001, 0.999);
-			lv = std::log(v / (1.0 - v));
+			std::string list;
+			for (intptr_t j = 0; j < p; j++)
+			{
+				if (j > 0) list += ", ";
+				list += str_of(dm.coef_names[j]);
+			}
+			throw error("No coefficient is named '%' (set_fixed): the coefficients of this model are %", name,
+			            String(list.c_str()));
 		}
-		else if (family == "poisson" || family == "negbin")
-		{
-			// Log link.
-			lv = std::log(v + 0.5);
-		}
-		// else: identity link (gaussian, student) — use raw v.
-
-		sum += lv;
-		sum2 += lv * lv;
-		count++;
 	}
 
-	if (count < 2) return;
+	// s and the centre of the intercept prior, on the rows of the fit.
+	auto on_link_scale = [&](double v) {
+		if (is_logit_family(family))
+		{
+			const double c = std::clamp(v, 0.001, 0.999);
+			return std::log(c / (1.0 - c));
+		}
+		if (is_log_family(family)) return std::log(v + 0.5);
+		return v;
+	};
+	double sum = 0.0, ysum = 0.0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		sum += on_link_scale(dm.y[i]);
+		ysum += dm.y[i];
+	}
+	double y_sd = 0.0;
+	if (n >= 2)
+	{
+		const double mean_lv = sum / double(n);
+		double ss = 0.0;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double d = on_link_scale(dm.y[i]) - mean_lv;
+			ss += d * d;
+		}
+		y_sd = std::sqrt(ss / double(n - 1));
+	}
+	const bool identity = !is_logit_family(family) && !is_log_family(family);
+	double scale = identity ? 2.5 * y_sd : std::max(2.5, 2.5 * y_sd);
+	const bool needs_scale = priors.fixed_auto || priors.variance_auto || priors.residual_auto
+	                         || (formula.intercept && priors.coefficient_priors.count(String("Intercept")) == 0);
+	if (needs_scale && !(scale > 0.0 && std::isfinite(scale)))
+		throw error("The response '%' is constant on the % rows used: the default priors of a Bayesian model are "
+		            "scaled to its standard deviation. Set every prior with set_fixed(), set_variance() and "
+		            "set_residual(), or check the data", formula.response, n);
+	double centre = n > 0 ? ysum / double(n) : 0.0;
+	if (is_logit_family(family))
+	{
+		const double c = std::clamp(centre, 0.001, 0.999);
+		centre = std::log(c / (1.0 - c));
+	}
+	else if (is_log_family(family))
+	{
+		centre = std::log(std::max(centre, 0.001));
+	}
 
-	double y_mean = sum / count;
-	double y_var = (sum2 - sum * sum / count) / (count - 1);
-	double y_sd = std::sqrt(std::max(y_var, 1e-10));
+	priors.resolved = true;
+	priors.default_scale = scale;
+	priors.coefficient_names = dm.coef_names;
+	priors.auto_coefficient_priors.clear();
+	priors.column_means.clear();
+	priors.intercept_at_means = false;
+	priors.variance_term_priors.clear();
+	priors.has_smooths = formula.has_smooth_terms();
+	priors.has_random_effects = formula.has_random_effects();
+	priors.has_correlations = false;
 
-	// Scale factor: 2.5 × sd(y_link), with a floor of 2.5.
-	double scale = std::max(2.5, 2.5 * y_sd);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const String &name = dm.coef_names[j];
+		if (priors.coefficient_priors.count(name)) continue;   // the user's prior
+		NormalPrior np;
+		if (name == "Intercept")
+		{
+			np.mean = centre;
+			np.sd = scale;
+			priors.auto_coefficient_priors[name] = np;
+			priors.intercept_at_means = true;
+		}
+		else if (priors.fixed_auto)
+		{
+			const double d = (j < (intptr_t) dm.col_scale.size()) ? dm.col_scale[(size_t) j] : 1.0;
+			np.mean = 0.0;
+			np.sd = scale / ((std::isfinite(d) && d > 0.0) ? d : 1.0);
+			priors.auto_coefficient_priors[name] = np;
+		}
+	}
+	if (priors.intercept_at_means)
+	{
+		for (intptr_t j = 0; j < p; j++)
+		{
+			double m = 0.0;
+			for (intptr_t i = 0; i < n; i++) m += dm.X(i, j);
+			priors.column_means[dm.coef_names[j]] = n > 0 ? m / double(n) : 0.0;
+		}
+	}
+
+	// The automatic slope priors are on the coefficients of the model whose
+	// numeric components are centred inside every product column (see
+	// FixedEffectPrior in prior.hpp): coefficient k gets the terms
+	// w_kj β_j of every column j with the same factor part whose numeric
+	// components include those of k, w_kj the product of the means of the
+	// numeric components of j that k lacks. (Columns that are functions of the
+	// same variable entered separately, x and x², cannot be recognised: the
+	// prior of x is then its slope at x = 0.)
+	priors.centred_terms.clear();
+	if (priors.fixed_auto && (intptr_t) dm.col_numeric.size() == p)
+	{
+		auto sorted_names = [](const std::vector<std::pair<std::string, double>> &v) {
+			std::vector<std::string> out;
+			for (auto &x : v) out.push_back(x.first);
+			std::sort(out.begin(), out.end());
+			return out;
+		};
+		for (intptr_t k = 0; k < p; k++)
+		{
+			const String &name_k = dm.coef_names[k];
+			if (name_k == "Intercept" || !priors.auto_coefficient_priors.count(name_k)) continue;
+			auto fk = dm.col_factor[(size_t) k];
+			std::sort(fk.begin(), fk.end());
+			const auto nk = sorted_names(dm.col_numeric[(size_t) k]);
+			std::vector<std::pair<String, double>> terms;
+			for (intptr_t j = 0; j < p; j++)
+			{
+				if (j == k) continue;
+				auto fj = dm.col_factor[(size_t) j];
+				std::sort(fj.begin(), fj.end());
+				if (fj != fk) continue;
+				const auto nj = sorted_names(dm.col_numeric[(size_t) j]);
+				if (nj.size() <= nk.size() || !std::includes(nj.begin(), nj.end(), nk.begin(), nk.end())) continue;
+				// The means of the components of j that k lacks (a multiset difference).
+				std::vector<std::string> left = nk;
+				double w = 1.0;
+				for (auto &[var, mean] : dm.col_numeric[(size_t) j])
+				{
+					auto it = std::find(left.begin(), left.end(), var);
+					if (it != left.end()) left.erase(it);
+					else w *= mean;
+				}
+				if (std::isfinite(w) && w != 0.0) terms.emplace_back(dm.coef_names[j], w);
+			}
+			if (!terms.empty()) priors.centred_terms[name_k] = std::move(terms);
+		}
+	}
 
 	if (priors.fixed_auto)
 	{
-		// Slopes: N(0, scale).
+		// The prior of a coefficient without a scale of its own (shown when
+		// every slope has it).
 		priors.fixed_effects.mean = 0.0;
 		priors.fixed_effects.sd = scale;
-
-		// Intercept: N(mean(y_link), scale).
-		// Added as a per-coefficient override so it doesn't affect slopes.
-		// Only inserted if the user has not already set a per-coefficient
-		// prior for the intercept via set_fixed(prior, "Intercept", ...);
-		// overwriting would silently discard the user's override.
-		if (priors.coefficient_priors.find(String("Intercept"))
-		    == priors.coefficient_priors.end())
-		{
-			NormalPrior intercept_prior;
-			intercept_prior.mean = y_mean;
-			intercept_prior.sd = scale;
-			priors.coefficient_priors[String("Intercept")] = intercept_prior;
-		}
 	}
 
 	if (priors.variance_auto)
@@ -3528,6 +3705,29 @@ static void scale_default_priors(PriorSpec &priors,
 		priors.residual.type = VariancePriorType::PC;
 		priors.residual.param1 = scale;   // u
 		priors.residual.param2 = 0.05;    // alpha
+	}
+}
+
+// The random-effect part: one PC(s / d, 0.05) per standard deviation, d the
+// scale of the column the effect multiplies (only while variance_auto).
+static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<GroupingInfo> &groups)
+{
+	priors.variance_term_priors.clear();
+	priors.has_correlations = false;
+	for (auto &g : groups) if (g.nterms >= 2) priors.has_correlations = true;
+	if (!priors.variance_auto) return;
+	const double scale = priors.variance_components.param1;
+	for (auto &g : groups)
+	{
+		for (intptr_t t = 0; t < g.nterms; t++)
+		{
+			double d = (t < (intptr_t) g.term_scales.size()) ? g.term_scales[(size_t) t] : 1.0;
+			if (!(std::isfinite(d) && d > 0.0)) d = 1.0;
+			VariancePrior vp = priors.variance_components;
+			vp.param1 = scale / d;
+			std::string name = "sd(" + str_of(g.term_names[t]) + "|" + str_of(g.name) + ")";
+			priors.variance_term_priors.emplace_back(String(name.c_str()), vp);
+		}
 	}
 }
 
@@ -3856,10 +4056,10 @@ static void check_prior_scale_mismatch(Model &model,
 	// Recommendation tailored to what the user has set.
 	if (!model.priors.fixed_auto)
 	{
-		msg += "Consider removing the explicit fixed-effects prior so data-scaled "
-		       "auto-defaults are used (N(mean(y), 2.5 x sd(y)) for the intercept "
-		       "and N(0, 2.5 x sd(y)) for slopes), or set a prior SD comparable to "
-		       "2.5 x sd(y). ";
+		msg += "Consider removing the explicit fixed-effects prior so that the "
+		       "data-scaled defaults are used (N(0, 2.5 x sd(y) / sd(x)) for the "
+		       "slope of a numeric predictor x), or set a prior SD comparable to "
+		       "2.5 x sd(y) / sd(x). ";
 	}
 	else
 	{
@@ -3884,7 +4084,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 {
 #if defined(PHON_INLA_BAYES_DIAG)
 	// Waypoint [fit-entry]: captures the PriorSpec as seen by the C++ fit()
-	// before the local copy, before scale_default_priors, before fit_impl.
+	// before the local copy and before fit_impl resolves the automatic priors.
 	auto diag_dump_priors = [](const char *label, const PriorSpec &p) {
 		std::fprintf(stderr,
 			"[PHON_INLA_BAYES_DIAG/%s] &priors=%p"
@@ -3909,14 +4109,18 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 	diag_dump_priors("fit-entry", priors);
 #endif
 
-	// Auto-scale any prior fields the user didn't set explicitly.
+	// Values that the setters check, checked again for priors built in C++
+	// or read from a saved analysis (audit A5a-F11).
+	{
+		std::string e = check_prior_spec(priors);
+		if (!e.empty()) throw error("%", String(e.c_str()));
+	}
+
+	// The automatic priors are set by fit_impl once the design is built
+	// (resolve_default_priors).
 	PriorSpec scaled_priors = priors;
 #if defined(PHON_INLA_BAYES_DIAG)
 	diag_dump_priors("post-copy", scaled_priors);
-#endif
-	scale_default_priors(scaled_priors, data, formula, family);
-#if defined(PHON_INLA_BAYES_DIAG)
-	diag_dump_priors("post-scale", scaled_priors);
 #endif
 
 	// For mixed models and Laplace-routed families (NB, beta, Student t):
@@ -3938,7 +4142,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 	const FitOptions *opts = is_gam ? &gam_opts : nullptr;
 
 	Model model = fit_impl(data, formula, family, reference_levels, progress,
-	                         (uses_laplace || is_gam) ? &scaled_priors : nullptr, max_iter, opts);
+	                         (uses_laplace || is_gam) ? &scaled_priors : nullptr, max_iter, opts, &scaled_priors);
 
 	// If the fitter already populated the posterior fields (mixed models and
 	// GAMs, which integrate over their hyperparameters), there is nothing to

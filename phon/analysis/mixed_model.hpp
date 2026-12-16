@@ -91,6 +91,10 @@ struct GroupingInfo
 	intptr_t nterms = 1;
 	Array<String> term_names;
 	std::vector<double> Z_design;
+	// The scale of each column for the default prior of its standard
+	// deviation in a Bayesian fit (DesignColumn::scale in fitting.cpp): 1 for
+	// the intercept and the columns of a factor, the SD of a numeric variable.
+	std::vector<double> term_scales;
 };
 
 

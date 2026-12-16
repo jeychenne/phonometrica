@@ -113,7 +113,7 @@ end
 #   * the default prior of a binomial GAM's smooths, PC(2.5, 0.05) rather
 #     than the data-scaled PC(14, 0.05), under which the smooths' SDs had
 #     posterior means up to 4.3 and intervals up to 16 on the logit scale
-#     (scale_default_priors in fitting.cpp);
+#     (resolve_default_priors in fitting.cpp);
 #   * the importance-sampling correction of the components
 #     (hyper_integrate), which changes posterior SDs by up to 19% here.
 # With both, M_K meets the tolerances of the other models, but for the

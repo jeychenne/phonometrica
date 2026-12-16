@@ -99,20 +99,23 @@ importable as the module `inla`, and `../run_all.phon` imports that.
 ## Prior matching
 
 Reference models are fit with priors that mirror Phonometrica's
-auto-scaled defaults (`scale_default_priors` in `fitting.cpp`):
+default priors (`resolve_default_priors` in `fitting.cpp`; fix batch 16):
 
-| Phonometrica spec                          | INLA equivalent                                                                                                |
+| Phonometrica default                       | INLA equivalent                                                                                                |
 |--------------------------------------------|----------------------------------------------------------------------------------------------------------------|
-| `set_fixed(p, 0, scale)` intercept         | `control.fixed$mean.intercept = m_link`, `prec.intercept = 1/scale^2`                                          |
-| `set_fixed(p, 0, scale)` slopes            | `control.fixed$mean = 0`, `prec = 1/scale^2`                                                                   |
+| fixed effects: independent normals on C β  | INLA is given `Z = X C⁻¹` (columns `phon_z1`...), whose coefficients are C β, with `control.fixed`: `mean.intercept = m`, `prec.intercept = 1/s^2`, `prec` = `(d_k/s)^2` per column; the coefficients of X are read back as linear combinations (`phon_inla_fixed` in `_helpers.R`) |
 | `set_variance(p, "pc", U, α)`              | `f(g, model="iid", hyper = list(prec = list(prior="pc.prec", param = c(U, α))))`                               |
 | `set_residual(p, "pc", U, α)` (gaussian only) | `control.family$hyper$prec = list(prior = "pc.prec", param = c(U, α))` |
 
-`scale = max(2.5, 2.5 · sd(y_link))`, where `y_link` is the response
-on the family's link scale (`y` for gaussian/student, `logit(y)` for
-binomial/beta, `log(y + 0.5)` for poisson/negbin) — identical to the
-brms suite's `compute_link_stats` so both reference engines stay
-prior-matched to Phonometrica.
+C (`phon_prior_matrix`): the intercept row holds the means of the columns
+(the intercept prior is on the linear predictor at the means of the
+predictors), and each other row centres the numeric variables inside the
+product columns (det C = 1). `s = 2.5 · sd(y)` for gaussian/student,
+`max(2.5, 2.5 · sd(y_link))` otherwise, with `y_link` the response on the
+link scale (`logit(y)` clamped for binomial/beta, `log(y + 0.5)` for
+poisson/negbin); `m` = link(mean(y)); `d_k` the SD of the numeric
+variables of column k (1 for a factor) — identical to the brms suite's
+helpers, so both reference engines stay prior-matched to Phonometrica.
 
 INLA's `pc.prec(U, α)` is defined as P(σ > U) = α on the SD scale,
 exactly matching Phonometrica's `PC(u, α)` parameterisation.
