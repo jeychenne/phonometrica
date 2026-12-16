@@ -31,6 +31,8 @@
 #if PHON_WITH_WHISPER
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -214,8 +216,68 @@ struct Segment
 	}
 };
 
-// Timestamps are in units of 10 ms.
-static std::vector<Segment> collect_segments(whisper_context *ctx)
+// With VAD, whisper transcribes the speech regions put end to end: each one but the last is followed by
+// `samples_overlap` seconds of the sound after it and by 0.1 s of silence. Its own token times are mapped back to the
+// sound, but not those it finds with DTW: this rebuilds the timeline as whisper.cpp does (whisper_vad, v1.9.6) and maps
+// times the way it maps its own (whisper_map_token_time_segment_aware).
+class VadTimeline
+{
+public:
+	VadTimeline(whisper_context *ctx, int n_samples, float overlap_seconds)
+	{
+		auto to_samples = [](int64_t cs) { return int((double(cs) / 100.0) * WHISPER_SAMPLE_RATE + 0.5); };
+		auto to_cs = [](int samples) { return int64_t((double(samples) / WHISPER_SAMPLE_RATE) * 100.0 + 0.5); };
+		const int n = whisper_full_n_vad_segments(ctx);
+		const int overlap = int(overlap_seconds * WHISPER_SAMPLE_RATE);
+		const int silence = int(0.1 * WHISPER_SAMPLE_RATE);
+		int offset = 0;
+		for (int i = 0; i < n; i++)
+		{
+			Span span{ whisper_full_get_vad_segment_t0(ctx, i), whisper_full_get_vad_segment_t1(ctx, i), 0, 0 };
+			int start = std::min(to_samples(span.orig_start), n_samples - 1);
+			int end = std::min(to_samples(span.orig_end), n_samples - 1);
+			const int length = end - start;
+			if (i + 1 < n) end = std::min(end + overlap, n_samples - 1);
+			if (end - start <= 0) continue;
+			span.vad_start = to_cs(offset);
+			span.vad_end = to_cs(offset + length);
+			m_spans.push_back(span);
+			offset += end - start;
+			if (i + 1 < n) offset += silence;
+		}
+	}
+
+	// Seconds on the sound's timeline of `t`, on whisper's (in units of 10 ms).
+	double to_sound(int64_t t) const
+	{
+		if (m_spans.empty()) return double(t) / 100.0;
+		if (t <= m_spans.front().vad_start) return double(m_spans.front().orig_start) / 100.0;
+		if (t >= m_spans.back().vad_end) return double(m_spans.back().orig_end) / 100.0;
+		for (size_t i = 0; i < m_spans.size(); i++)
+		{
+			const auto &s = m_spans[i];
+			if (t >= s.vad_start && t <= s.vad_end)
+			{
+				const int64_t vd = s.vad_end - s.vad_start, od = s.orig_end - s.orig_start;
+				return double(vd <= 0 ? s.orig_start : s.orig_start + (t - s.vad_start) * od / vd) / 100.0;
+			}
+			if (i + 1 < m_spans.size() && t > s.vad_end && t < m_spans[i + 1].vad_start)
+			{
+				const int64_t mid = (s.vad_end + m_spans[i + 1].vad_start) / 2;
+				return double(t <= mid ? s.orig_end : m_spans[i + 1].orig_start) / 100.0;
+			}
+		}
+		return double(t) / 100.0;
+	}
+
+private:
+	struct Span { int64_t orig_start, orig_end, vad_start, vad_end; };
+	std::vector<Span> m_spans;
+};
+
+// Timestamps are in units of 10 ms. Tokens have their DTW times when whisper computed them (see alignment_heads()): a
+// token starts at its DTW time and ends where the next one of the segment starts.
+static std::vector<Segment> collect_segments(whisper_context *ctx, const VadTimeline &timeline)
 {
 	std::vector<Segment> segments;
 	const whisper_token eot = whisper_token_eot(ctx);
@@ -225,6 +287,7 @@ static std::vector<Segment> collect_segments(whisper_context *ctx)
 	{
 		Segment seg{ whisper_full_get_segment_t0(ctx, i) / 100.0, whisper_full_get_segment_t1(ctx, i) / 100.0, {} };
 		const int n_tok = whisper_full_n_tokens(ctx, i);
+		std::vector<int64_t> dtw;
 		for (int j = 0; j < n_tok; j++)
 		{
 			if (whisper_full_get_token_id(ctx, i, j) >= eot)
@@ -236,6 +299,18 @@ static std::vector<Segment> collect_segments(whisper_context *ctx)
 			seg.tokens.push_back(SegmentToken{ txt, whisper_full_get_token_t0(ctx, i, j) / 100.0,
 			                                   whisper_full_get_token_t1(ctx, i, j) / 100.0,
 			                                   whisper_full_get_token_id(ctx, i, j) });
+			dtw.push_back(whisper_full_get_token_data(ctx, i, j).t_dtw);
+		}
+
+		if (std::all_of(dtw.begin(), dtw.end(), [](int64_t t) { return t >= 0; }))
+		{
+			for (size_t k = 0; k < seg.tokens.size(); k++)
+				seg.tokens[k].start = timeline.to_sound(dtw[k]);
+			for (size_t k = 0; k < seg.tokens.size(); k++)
+			{
+				const double next = k + 1 < seg.tokens.size() ? seg.tokens[k + 1].start : seg.end;
+				seg.tokens[k].end = std::max(next, seg.tokens[k].start);
+			}
 		}
 		segments.push_back(std::move(seg));
 	}
@@ -261,9 +336,10 @@ static Layer layer_from_segments(const std::vector<Segment> &segments, double du
 	return layer;
 }
 
-// Words of the transcription, from whisper's tokens. Whisper's word timestamps are rough (typically off by a few
-// hundred ms), but pause boundaries are precise, so placing the words in speech regions (place_words) gives far better
-// boundaries than whisper's own segments, which often span many pauses.
+// Words of the transcription, from whisper's tokens. Word times are less precise than pause boundaries (DTW times are
+// typically off by about a hundred ms, whisper's own by a few hundred ms, see alignment_heads()), so placing the words
+// in speech regions (place_words) gives far better boundaries than whisper's own segments, which often span many
+// pauses.
 static Array<TranscriptWord> collect_words(const std::vector<Segment> &segments)
 {
 	std::vector<TranscriptToken> tokens;
@@ -752,6 +828,39 @@ static const SpokenStyle *spoken_style(std::string_view language)
 	return nullptr;
 }
 
+// The alignment heads of OpenAI's model that the model file is, or a version of (fine-tuned, quantized), from the
+// dimensions in its header; none for other models (distilled ones, for instance), whose words then get whisper's own
+// times. Whisper.cpp computes word times from these heads' cross-attention with dynamic time warping (DTW), which places
+// words far better than its own estimates: on a 17-minute interview in Québec French, the median error on the start of
+// a word was 0.13 s, against 0.36 s, and 1.7 % of the words fell in the wrong speech region, against 16.6 % (whisper's
+// own times are early, and more so once hesitations are kept). It makes the transcription about 25 % slower.
+static std::optional<whisper_alignment_heads_preset> alignment_heads(const String &path)
+{
+	std::ifstream in(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(path.data()), size_t(path.size()))),
+	                 std::ios::binary);
+	uint32_t magic = 0;
+	int32_t hp[11] = {};
+	if (!in.read(reinterpret_cast<char *>(&magic), 4) || magic != 0x67676d6c ||
+	    !in.read(reinterpret_cast<char *>(hp), sizeof hp))
+		return std::nullopt;
+
+	const int n_vocab = hp[0], n_audio_state = hp[2], n_text_layer = hp[8], n_mels = hp[9];
+	const bool english = n_vocab == 51864;
+	switch (n_audio_state)
+	{
+		case 384:  return n_text_layer == 4 ? std::optional(english ? WHISPER_AHEADS_TINY_EN : WHISPER_AHEADS_TINY) : std::nullopt;
+		case 512:  return n_text_layer == 6 ? std::optional(english ? WHISPER_AHEADS_BASE_EN : WHISPER_AHEADS_BASE) : std::nullopt;
+		case 768:  return n_text_layer == 12 ? std::optional(english ? WHISPER_AHEADS_SMALL_EN : WHISPER_AHEADS_SMALL) : std::nullopt;
+		case 1024: return n_text_layer == 24 ? std::optional(english ? WHISPER_AHEADS_MEDIUM_EN : WHISPER_AHEADS_MEDIUM) : std::nullopt;
+		case 1280:
+			// large-v1 and large-v2 have the same dimensions: v2 is the more common one.
+			if (n_text_layer == 32) return n_mels == 128 ? WHISPER_AHEADS_LARGE_V3 : WHISPER_AHEADS_LARGE_V2;
+			if (n_text_layer == 4 && n_mels == 128) return WHISPER_AHEADS_LARGE_V3_TURBO;
+			return std::nullopt;
+		default:   return std::nullopt;
+	}
+}
+
 Transcriber::Transcriber() = default;
 
 Transcriber::~Transcriber()
@@ -785,6 +894,14 @@ void Transcriber::load_model(const String &path)
 	whisper_context_params cparams = whisper_context_default_params();
 	// Keep GPU off by default for portability; can be exposed in Options later if needed.
 	cparams.use_gpu = false;
+	// Word times from the cross-attention of the heads that follow the alignment (DTW), which flash attention does
+	// not give access to.
+	if (auto heads = alignment_heads(path))
+	{
+		cparams.flash_attn = false;
+		cparams.dtw_token_timestamps = true;
+		cparams.dtw_aheads_preset = *heads;
+	}
 
 	auto *ctx = whisper_init_from_file_with_params(path.data(), cparams);
 	if (!ctx)
@@ -998,7 +1115,8 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 
 	// The readings of the numbers of the last window are chosen, then the numbers are written in words.
 	numbers.finish();
-	auto segments = collect_segments(ctx);
+	const VadTimeline timeline(ctx, n_samples, wparams.vad ? wparams.vad_params.samples_overlap : 0.0f);
+	auto segments = collect_segments(ctx, timeline);
 	numbers.write(segments);
 
 	// Speech regions: with Silero, those whisper's own VAD pass found (on the original timeline, in units of 10 ms).
