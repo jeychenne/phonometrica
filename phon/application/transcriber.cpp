@@ -23,17 +23,24 @@
 #include <cctype>
 #include <limits>
 #include <phon/application/transcriber.hpp>
+#include <phon/application/number_readings.hpp>
 #include <phon/application/speaker_embedder.hpp>
+#include <phon/application/symbol_filter.hpp>
 
 #if PHON_WITH_WHISPER
 
+#include <cmath>
 #include <limits>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <unordered_map>
 #include <whisper.h>
 #include <ggml.h>
 #include <phon/error.hpp>
 #include <phon/application/resampler.hpp>
+#include <phon/engine/types/regex.hpp>
 
 namespace phonometrica {
 
@@ -90,6 +97,9 @@ struct ProgressState
 	Transcriber::ProgressCallback *cb;
 	bool cancelled;
 	double scale = 1.0;   // whisper's share of the progress bar
+	// Called before whisper encodes a window: the previous window's results are complete, and the encoder's output
+	// for it is still in the state.
+	std::function<void(whisper_state *)> on_window = {};
 };
 
 static void on_new_segment(struct whisper_context *, struct whisper_state *,
@@ -108,12 +118,23 @@ static void on_progress(struct whisper_context *, struct whisper_state *,
 		state->cancelled = true;
 }
 
-static bool on_encoder_abort(struct whisper_context *, struct whisper_state *, void *user_data)
+static void on_logits(struct whisper_context *, struct whisper_state *, const whisper_token_data *tokens,
+                      int n_tokens, float *logits, void *user_data)
+{
+	std::vector<int> previous(size_t(std::max(n_tokens, 0)));
+	for (int i = 0; i < n_tokens; i++)
+		previous[size_t(i)] = tokens[i].id;
+	static_cast<SymbolFilter *>(user_data)->apply(previous, logits);
+}
+
+static bool on_encoder_abort(struct whisper_context *, struct whisper_state *wstate, void *user_data)
 {
 	// whisper's contract: return FALSE to abort. So we return true to continue, and only
 	// flip to false if the user has requested cancellation.
 	auto *state = static_cast<ProgressState *>(user_data);
 	if (!state) return true;                  // no state — always continue
+	if (!state->cancelled && state->on_window)
+		state->on_window(wstate);
 	return !state->cancelled;                 // continue unless cancelled
 }
 
@@ -144,42 +165,38 @@ static void finish_tiled(Layer &layer, double previous_end, double duration)
 }
 
 
-// Transcription layer with one interval per whisper segment. Segment times are mapped back
-// to the original timeline by whisper when VAD is on. Timestamps are in units of 10 ms.
-static Layer layer_from_segments(whisper_context *ctx, double duration, const String &label)
+// A whisper segment: its times and its text tokens (special tokens left out), in seconds on the original timeline
+// (whisper maps them back when VAD is on). The number writer replaces the tokens of numbers by those of their words.
+struct SegmentToken
 {
-	Layer layer(label, false);
-	double previous_end = 0.0;
-	const int n_seg = whisper_full_n_segments(ctx);
+	std::string text;
+	double start, end;
+	int id = -1;  // whisper's token, or -1 for the words of a number
+};
 
-	for (int i = 0; i < n_seg; i++)
+struct Segment
+{
+	double start, end;
+	std::vector<SegmentToken> tokens;
+
+	std::string text() const
 	{
-		const char *txt = whisper_full_get_segment_text(ctx, i);
-		String text(txt ? txt : "");
-		// Whisper prepends a leading space to most segments; trim it.
-		text.rtrim();
-		text.ltrim();
-
-		append_tiled(layer, previous_end, whisper_full_get_segment_t0(ctx, i) / 100.0,
-		             whisper_full_get_segment_t1(ctx, i) / 100.0, duration, text);
+		std::string s;
+		for (auto &t : tokens) s += t.text;
+		return s;
 	}
-	finish_tiled(layer, previous_end, duration);
+};
 
-	return layer;
-}
-
-// Words of the transcription, from whisper's tokens (times mapped back to the original timeline by whisper, in units
-// of 10 ms). Whisper's word timestamps are rough (typically off by a few hundred ms), but pause boundaries are precise,
-// so placing the words in speech regions (place_words) gives far better boundaries than whisper's own segments, which
-// often span many pauses.
-static Array<TranscriptWord> collect_words(whisper_context *ctx)
+// Timestamps are in units of 10 ms.
+static std::vector<Segment> collect_segments(whisper_context *ctx)
 {
-	std::vector<TranscriptToken> tokens;
+	std::vector<Segment> segments;
 	const whisper_token eot = whisper_token_eot(ctx);
 	const int n_seg = whisper_full_n_segments(ctx);
 
 	for (int i = 0; i < n_seg; i++)
 	{
+		Segment seg{ whisper_full_get_segment_t0(ctx, i) / 100.0, whisper_full_get_segment_t1(ctx, i) / 100.0, {} };
 		const int n_tok = whisper_full_n_tokens(ctx, i);
 		for (int j = 0; j < n_tok; j++)
 		{
@@ -189,12 +206,462 @@ static Array<TranscriptWord> collect_words(whisper_context *ctx)
 			const char *txt = whisper_full_get_token_text(ctx, i, j);
 			if (!txt || !*txt) continue;
 
-			tokens.push_back(TranscriptToken{ i, String(txt), whisper_full_get_token_t0(ctx, i, j) / 100.0,
-			                                  whisper_full_get_token_t1(ctx, i, j) / 100.0 });
+			seg.tokens.push_back(SegmentToken{ txt, whisper_full_get_token_t0(ctx, i, j) / 100.0,
+			                                   whisper_full_get_token_t1(ctx, i, j) / 100.0,
+			                                   whisper_full_get_token_id(ctx, i, j) });
 		}
+		segments.push_back(std::move(seg));
 	}
+	return segments;
+}
+
+// Transcription layer with one interval per whisper segment.
+static Layer layer_from_segments(const std::vector<Segment> &segments, double duration, const String &label)
+{
+	Layer layer(label, false);
+	double previous_end = 0.0;
+
+	for (auto &seg : segments)
+	{
+		String text(seg.text());
+		// Whisper prepends a leading space to most segments; trim it.
+		text.rtrim();
+		text.ltrim();
+		append_tiled(layer, previous_end, seg.start, seg.end, duration, text);
+	}
+	finish_tiled(layer, previous_end, duration);
+
+	return layer;
+}
+
+// Words of the transcription, from whisper's tokens. Whisper's word timestamps are rough (typically off by a few
+// hundred ms), but pause boundaries are precise, so placing the words in speech regions (place_words) gives far better
+// boundaries than whisper's own segments, which often span many pauses.
+static Array<TranscriptWord> collect_words(const std::vector<Segment> &segments)
+{
+	std::vector<TranscriptToken> tokens;
+	for (size_t i = 0; i < segments.size(); i++)
+		for (auto &t : segments[i].tokens)
+			tokens.push_back(TranscriptToken{ int(i), String(t.text), t.start, t.end });
 	return group_tokens_into_words(tokens);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Numbers in words. Whisper writes numbers with digits ("en 1936"), which neither the part-of-speech tagger nor the
+// forced aligner can use, and which do not say how the number was pronounced. Each number is replaced by one of its
+// readings (number_readings.hpp: every spelling of the CLDR rules of the language and of its regional variants): the
+// one whisper finds most likely, on the audio and with the text of its window, in the place of the digits. Whisper is
+// not stopped from writing digits instead, because it then makes up words for numbers it has hardly ever seen in
+// words, such as years.
+//
+// The readings are scored right after a window is transcribed, before whisper encodes the next one (and after
+// whisper_full for the last one), so that the encoder's output for the window is still there: scoring costs a few
+// decoder steps per reading, and nothing else.
+
+// Replace bytes [start, end) of the segment's text (a number) by the words of `reading`. The tokens it overlaps are
+// replaced by one token per word, which share their time span in proportion to their length; what these tokens had
+// before and after the number (a leading space, a comma) is kept.
+static void replace_number(Segment &seg, size_t start, size_t end, const std::string &reading)
+{
+	size_t offset = 0, first = SIZE_MAX, last = 0, first_offset = 0, last_end = 0;
+	for (size_t i = 0; i < seg.tokens.size(); i++)
+	{
+		const size_t len = seg.tokens[i].text.size();
+		if (offset + len > start && offset < end)
+		{
+			if (first == SIZE_MAX) { first = i; first_offset = offset; }
+			last = i;
+			last_end = offset + len;
+		}
+		offset += len;
+	}
+	if (first == SIZE_MAX) return;
+
+	const std::string left = seg.tokens[first].text.substr(0, start - first_offset);
+	const std::string right = seg.tokens[last].text.substr(seg.tokens[last].text.size() - (last_end - end));
+	const double t0 = seg.tokens[first].start, t1 = seg.tokens[last].end;
+
+	std::vector<std::string> words;
+	for (size_t i = 0; i < reading.size();)
+	{
+		size_t j = reading.find(' ', i);
+		if (j == std::string::npos) j = reading.size();
+		if (j > i) words.push_back(reading.substr(i, j - i));
+		i = j + 1;
+	}
+	if (words.empty()) return;
+
+	size_t total = 0;
+	for (auto &w : words) total += w.size();
+	std::vector<SegmentToken> replacement;
+	double t = t0;
+	for (size_t k = 0; k < words.size(); k++)
+	{
+		std::string text = (k == 0 ? left : std::string(" ")) + words[k] + (k + 1 == words.size() ? right : "");
+		double t_end = k + 1 == words.size() ? t1 : t + (t1 - t0) * double(words[k].size()) / double(total);
+		replacement.push_back(SegmentToken{ std::move(text), t, t_end });
+		t = t_end;
+	}
+	seg.tokens.erase(seg.tokens.begin() + long(first), seg.tokens.begin() + long(last) + 1);
+	seg.tokens.insert(seg.tokens.begin() + long(first), replacement.begin(), replacement.end());
+}
+
+// Log probabilities of token sequences after a prefix, with whisper's decoder on the encoder's output of a window.
+//
+// Texts are tokenized as the model was trained: byte-level BPE, in which a token's id is its merge rank (whisper's
+// vocabulary comes from tiktoken), after splitting the text into words, numbers, punctuation and spaces. Whisper.cpp's
+// own tokenizer matches the longest tokens instead, and its split treats non-ASCII letters as punctuation: the model
+// may never have produced its tokens (" vin" + "gt", " n" + "ée"), whose probability then says more about the tokens
+// than about the words. The tokens of digits and symbols are left out when the decoder's output is normalized: the
+// readings are scored as whisper would write the number if it had to write it in words.
+class ReadingScorer
+{
+public:
+	ReadingScorer(whisper_context *ctx, int threads, const std::vector<int> &masked) :
+		m_ctx(ctx), m_threads(threads), m_masked(masked),
+		m_split(String(R"('s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+)"))
+	{
+		m_vocab = whisper_n_vocab(ctx);
+		const int eot = whisper_token_eot(ctx);
+		m_is_masked.assign(size_t(m_vocab), false);
+		for (int id : m_masked) m_is_masked[size_t(id)] = true;
+		for (int id = 0; id < eot; id++)
+		{
+			const char *t = whisper_token_to_str(ctx, id);
+			if (t && *t) m_ranks.emplace(t, id);  // the first id of a duplicate is kept
+		}
+	}
+
+	bool is_masked(whisper_token id) const { return id >= 0 && id < m_vocab && m_is_masked[size_t(id)]; }
+
+	// Byte-level BPE.
+	std::vector<whisper_token> tokenize(const std::string &text) const
+	{
+		std::vector<whisper_token> tokens;
+		const String subject(text.data(), intptr_t(text.size()));
+		intptr_t from = 0;
+		while (from < subject.size())
+		{
+			Match m = m_split.match(subject, from);
+			if (!m || m.group_byte_end(0) <= from) break;
+			bpe(text.substr(size_t(m.group_byte_start(0)), size_t(m.group_byte_end(0) - m.group_byte_start(0))),
+			    tokens);
+			from = m.group_byte_end(0);
+		}
+		return tokens;
+	}
+
+	// Decode `prefix` (from the start of the decoder's input) in `state`; the next sequences are scored after it.
+	bool start(whisper_state *state, const std::vector<whisper_token> &prefix)
+	{
+		m_state = state;
+		m_path.clear();
+		m_logprobs.clear();
+		m_cumulative.clear();
+		m_started = !prefix.empty() && int(prefix.size()) < whisper_n_text_ctx(m_ctx) && decode(prefix, 0);
+		if (m_started)
+		{
+			m_n_past = int(prefix.size());
+			m_logprobs.push_back(log_softmax(prefix.size() - 1));
+			m_cumulative.push_back(0.0);
+		}
+		return m_started;
+	}
+
+	// Log probability of the first token of `tokens` after the prefix (to score the likeliest sequences first).
+	double first(const std::vector<whisper_token> &tokens) const
+	{
+		if (!m_started || tokens.empty()) return -std::numeric_limits<double>::infinity();
+		return m_logprobs.front()[size_t(tokens.front())];
+	}
+
+	// Log probability of `tokens` after the prefix; -infinity as soon as it falls below `bound` (log probabilities
+	// only go down). The decoder's state is kept along the tokens that the next sequence has in common with this one.
+	double score(const std::vector<whisper_token> &tokens, double bound = -std::numeric_limits<double>::infinity())
+	{
+		const double fail = -std::numeric_limits<double>::infinity();
+		if (!m_started || tokens.empty()) return fail;
+
+		// m_logprobs[k] is the output after the first k tokens of m_path, m_cumulative[k] their score.
+		size_t common = 0;
+		while (common < tokens.size() && common < m_path.size() && tokens[common] == m_path[common]) common++;
+		common = std::min(common, m_logprobs.size() - 1);
+		m_path.resize(common);
+		m_logprobs.resize(common + 1);
+		m_cumulative.resize(common + 1);
+
+		for (size_t k = common; k < tokens.size(); k++)
+		{
+			const double total = m_cumulative[k] + m_logprobs[k][size_t(tokens[k])];
+			if (total < bound) return fail;
+			if (k + 1 == tokens.size()) return total;
+			if (m_n_past + int(k) + 1 >= whisper_n_text_ctx(m_ctx) || !decode({ tokens[k] }, m_n_past + int(k)))
+				return fail;
+			m_path.push_back(tokens[k]);
+			m_logprobs.push_back(log_softmax(0));
+			m_cumulative.push_back(total);
+		}
+		return fail;
+	}
+
+private:
+	whisper_context *m_ctx;
+	whisper_state *m_state = nullptr;
+	int m_threads;
+	int m_vocab = 0;
+	std::vector<int> m_masked;
+	std::vector<bool> m_is_masked;
+	std::unordered_map<std::string, int> m_ranks;
+	Regex m_split;
+	bool m_started = false;
+	int m_n_past = 0;
+	std::vector<whisper_token> m_path;
+	std::vector<std::vector<float>> m_logprobs;
+	std::vector<double> m_cumulative;
+
+	int rank(const std::string &bytes) const
+	{
+		auto it = m_ranks.find(bytes);
+		return it == m_ranks.end() ? -1 : it->second;
+	}
+
+	// Merge the adjacent parts whose concatenation has the lowest rank, until none can be merged.
+	void bpe(const std::string &piece, std::vector<whisper_token> &out) const
+	{
+		const int whole = rank(piece);
+		if (whole >= 0) { out.push_back(whole); return; }
+
+		std::vector<std::string> parts;
+		for (char c : piece) parts.emplace_back(1, c);
+		while (parts.size() > 1)
+		{
+			int best = -1;
+			size_t at = 0;
+			for (size_t i = 0; i + 1 < parts.size(); i++)
+			{
+				int r = rank(parts[i] + parts[i + 1]);
+				if (r >= 0 && (best < 0 || r < best)) { best = r; at = i; }
+			}
+			if (best < 0) break;
+			parts[at] += parts[at + 1];
+			parts.erase(parts.begin() + long(at) + 1);
+		}
+		for (auto &p : parts)
+		{
+			int r = rank(p);
+			if (r >= 0) out.push_back(r);
+		}
+	}
+
+	bool decode(const std::vector<whisper_token> &tokens, int n_past)
+	{
+		return whisper_decode_with_state(m_ctx, m_state, tokens.data(), int(tokens.size()), n_past, m_threads) == 0;
+	}
+
+	// Log-softmax of the decoder's output after the token at `row` of the last decode (whisper only computes the
+	// logits of the last token, but stores them at its row), without the masked tokens.
+	std::vector<float> log_softmax(size_t row) const
+	{
+		float *logits = whisper_get_logits_from_state(m_state) + row * size_t(m_vocab);
+		for (int id : m_masked)
+			logits[id] = -std::numeric_limits<float>::infinity();
+		float max = -std::numeric_limits<float>::infinity();
+		for (int i = 0; i < m_vocab; i++) max = std::max(max, logits[i]);
+		double sum = 0;
+		for (int i = 0; i < m_vocab; i++) sum += std::exp(double(logits[i] - max));
+		const float lse = max + float(std::log(sum));
+		std::vector<float> out(static_cast<size_t>(m_vocab));
+		for (int i = 0; i < m_vocab; i++) out[size_t(i)] = logits[i] - lse;
+		return out;
+	}
+};
+
+// Chooses the reading of each number, window by window during transcription (see above), then writes them.
+class NumberWriter
+{
+public:
+	NumberWriter(whisper_context *ctx, const SymbolFilter &filter, int threads) : m_ctx(ctx), m_threads(threads)
+	{
+		m_masked = filter.blocked_tokens();
+		m_masked.insert(m_masked.end(), filter.digit_tokens().begin(), filter.digit_tokens().end());
+	}
+
+	// Score the numbers of the segments transcribed since the last call: those of the window whose encoder output is
+	// in `state`.
+	void score_window(whisper_state *state)
+	{
+		m_state = state;
+		const int n_segments = whisper_full_n_segments_from_state(state);
+		if (n_segments <= m_done || !load_readings(state))
+		{
+			m_done = std::max(m_done, n_segments);
+			return;
+		}
+		try
+		{
+			score(state, m_done, n_segments);
+		}
+		catch (std::exception &)
+		{
+			// A number that could not be scored gets its first reading.
+		}
+		m_done = n_segments;
+	}
+
+	// The last window, after whisper_full.
+	void finish()
+	{
+		if (m_state) score_window(m_state);
+	}
+
+	// Write the numbers of `segments` in words: the chosen readings, or the first one.
+	void write(std::vector<Segment> &segments) const
+	{
+		if (!m_readings || !m_readings->available()) return;
+		for (size_t s = 0; s < segments.size(); s++)
+		{
+			auto numbers = m_readings->find(segments[s].text());
+			for (size_t k = numbers.size(); k-- > 0;)
+			{
+				auto &n = numbers[k];
+				if (n.readings.empty()) continue;
+				auto it = m_choices.find({ int(s), n.start });
+				replace_number(segments[s], n.start, n.end, it != m_choices.end() ? it->second : n.readings.front());
+			}
+		}
+	}
+
+private:
+	whisper_context *m_ctx;
+	whisper_state *m_state = nullptr;
+	int m_threads;
+	std::vector<int> m_masked;
+	std::unique_ptr<ReadingScorer> m_scorer;
+	std::optional<NumberReadings> m_readings;
+	int m_done = 0;  // segments already scored
+	std::map<std::pair<int, size_t>, std::string> m_choices;  // (segment, byte of the number) -> reading
+
+	// The readings of the transcription's language, known once whisper has transcribed a window.
+	bool load_readings(whisper_state *state)
+	{
+		if (!m_readings)
+		{
+			const int lang_id = whisper_full_lang_id_from_state(state);
+			const char *lang = lang_id >= 0 ? whisper_lang_str(lang_id) : nullptr;
+			m_readings.emplace(lang ? lang : "");
+		}
+		return m_readings->available();
+	}
+
+	void score(whisper_state *state, int first_segment, int n_segments)
+	{
+		const whisper_token eot = whisper_token_eot(m_ctx);
+		const whisper_token sot = whisper_token_sot(m_ctx);
+		const int lang_id = whisper_full_lang_id_from_state(state);
+
+		// The window's tokens as whisper wrote them (timestamps included), and where the text tokens of each segment
+		// are in it, with their bytes.
+		// Whisper writes timestamps in pairs (the end of a segment and the start of the next one) but only keeps the
+		// first one: the second one is put back, as the same time.
+		struct TextToken { size_t pos; std::string text; };
+		const whisper_token beg = whisper_token_beg(m_ctx);
+		std::vector<whisper_token> window = { sot, whisper_token_lang(m_ctx, lang_id), whisper_token_transcribe(m_ctx) };
+		std::vector<std::vector<TextToken>> text_tokens;
+		for (int s = first_segment; s < n_segments; s++)
+		{
+			text_tokens.emplace_back();
+			const int n_tok = whisper_full_n_tokens_from_state(state, s);
+			if (s > first_segment && n_tok > 0 && window.back() >= beg &&
+			    whisper_full_get_token_id_from_state(state, s, 0) < beg)
+				window.push_back(window.back());
+			for (int j = 0; j < n_tok; j++)
+			{
+				const whisper_token id = whisper_full_get_token_id_from_state(state, s, j);
+				if (id == eot || id == sot) continue;
+				if (id < eot)
+				{
+					const char *t = whisper_full_get_token_text_from_state(m_ctx, state, s, j);
+					if (!t || !*t) continue;
+					text_tokens.back().push_back(TextToken{ window.size(), t });
+				}
+				window.push_back(id);
+			}
+		}
+
+		for (int s = first_segment; s < n_segments; s++)
+		{
+			const auto &tokens = text_tokens[size_t(s - first_segment)];
+			std::string text;
+			std::vector<size_t> offsets;
+			for (auto &t : tokens) { offsets.push_back(text.size()); text += t.text; }
+
+			for (auto &number : m_readings->find(text))
+			{
+				if (number.readings.size() < 2) continue;
+
+				// The text tokens the number overlaps.
+				size_t first = SIZE_MAX, last = 0;
+				for (size_t i = 0; i < tokens.size(); i++)
+					if (offsets[i] + tokens[i].text.size() > number.start && offsets[i] < number.end)
+					{
+						if (first == SIZE_MAX) first = i;
+						last = i;
+					}
+				if (first == SIZE_MAX) continue;
+
+				// Before it: the window's tokens up to the first one, and what that token has before the number. The
+				// space before the number goes with the number.
+				std::string left = tokens[first].text.substr(0, number.start - offsets[first]);
+				bool space = false;
+				while (!left.empty() && left.back() == ' ') { left.pop_back(); space = true; }
+				std::vector<whisper_token> prefix(window.begin(), window.begin() + long(tokens[first].pos));
+				auto left_tokens = scorer().tokenize(left);
+				prefix.insert(prefix.end(), left_tokens.begin(), left_tokens.end());
+
+				// After it: what the last token has after the number, then whisper's next tokens (a few, up to the
+				// next digit or symbol).
+				const std::string right = tokens[last].text.substr(number.end - offsets[last]);
+				std::vector<whisper_token> after;
+				for (size_t p = tokens[last].pos + 1; p < window.size() && after.size() < 4; p++)
+				{
+					if (scorer().is_masked(window[p])) break;
+					after.push_back(window[p]);
+				}
+
+				auto &sc = scorer();
+				if (!sc.start(state, prefix)) continue;
+
+				// The likeliest first, so that the others can be given up early.
+				std::vector<std::vector<whisper_token>> sequences;
+				std::vector<std::pair<double, size_t>> order;
+				for (size_t r = 0; r < number.readings.size(); r++)
+				{
+					auto seq = sc.tokenize((space ? " " : "") + number.readings[r] + right);
+					seq.insert(seq.end(), after.begin(), after.end());
+					order.emplace_back(-sc.first(seq), r);
+					sequences.push_back(std::move(seq));
+				}
+				std::sort(order.begin(), order.end());
+				double bound = -std::numeric_limits<double>::infinity();
+				size_t best = SIZE_MAX;
+				for (auto &[neg_first, r] : order)
+				{
+					double score = sc.score(sequences[r], bound);
+					if (score > bound) { bound = score; best = r; }
+				}
+				if (best != SIZE_MAX)
+					m_choices[{ s, number.start }] = number.readings[best];
+			}
+		}
+	}
+
+	ReadingScorer &scorer()
+	{
+		if (!m_scorer)
+			m_scorer = std::make_unique<ReadingScorer>(m_ctx, m_threads, m_masked);
+		return *m_scorer;
+	}
+};
 
 Transcriber::Transcriber() = default;
 
@@ -215,6 +682,7 @@ void Transcriber::free_model()
 		whisper_free(static_cast<whisper_context *>(m_ctx));
 		m_ctx = nullptr;
 	}
+	m_symbol_filter.reset();
 	m_loaded_model.clear();
 }
 
@@ -233,8 +701,16 @@ void Transcriber::load_model(const String &path)
 	if (!ctx)
 		throw error("Could not load whisper model from '%'", path);
 
+	// Text tokens come before the end-of-text token; the others (timestamps, language, etc.) write nothing.
+	std::vector<std::string> vocabulary;
+	const int n_text = whisper_token_eot(ctx);
+	vocabulary.reserve(size_t(n_text));
+	for (int id = 0; id < n_text; id++)
+		vocabulary.emplace_back(whisper_token_to_str(ctx, id));
+
 	m_ctx = ctx;
 	m_loaded_model = path;
+	m_symbol_filter = std::make_unique<SymbolFilter>(std::move(vocabulary));
 }
 
 Array<float> Transcriber::prepare_samples(Sound &sound)
@@ -378,6 +854,10 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	wparams.new_segment_callback_user_data = &pstate;
 	wparams.encoder_begin_callback      = on_encoder_abort;
 	wparams.encoder_begin_callback_user_data = &pstate;
+	NumberWriter numbers(static_cast<whisper_context *>(m_ctx), *m_symbol_filter, threads);
+	pstate.on_window = [&numbers](whisper_state *state) { numbers.score_window(state); };
+	wparams.logits_filter_callback           = on_logits;
+	wparams.logits_filter_callback_user_data = m_symbol_filter.get();
 
 	auto *ctx = static_cast<whisper_context *>(m_ctx);
 	int rc = whisper_full(ctx, wparams, sample_ptr, n_samples);
@@ -390,11 +870,13 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 
 	const double duration = sound.duration();
 
-	if (!opts.detect_pauses)
-		return layer_from_segments(ctx, duration, opts.layer_label);
+	// The readings of the numbers of the last window are chosen, then the numbers are written in words.
+	numbers.finish();
+	auto segments = collect_segments(ctx);
+	numbers.write(segments);
 
-	// Speech regions: with Silero, those whisper's own VAD pass found (on the original
-	// timeline, in units of 10 ms); with the intensity method, a separate analysis.
+	// Speech regions: with Silero, those whisper's own VAD pass found (on the original timeline, in units of 10 ms).
+
 	std::vector<SpeechDetector::Region> regions;
 	if (use_silero)
 	{
@@ -406,10 +888,13 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		}
 		regions = SpeechDetector::normalize(std::move(regions), duration);
 	}
-	else
-	{
+
+	if (!opts.detect_pauses)
+		return layer_from_segments(segments, duration, opts.layer_label);
+
+	// With the intensity method, the speech regions come from a separate analysis.
+	if (!use_silero)
 		regions = SpeechDetector::find_speech_regions(sound, pauses);
-	}
 
 	m_stats.speech_regions  = int(regions.size());
 	m_stats.speech_duration = SpeechDetector::total_duration(regions);
@@ -441,7 +926,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		std::vector<SpeechDetector::Region> spans;
 		for (auto &t : turns)
 			spans.push_back({ t.start, t.end });
-		auto texts = place_words(collect_words(ctx), spans);
+		auto texts = place_words(collect_words(segments), spans);
 		m_speaker_layers = make_speaker_layers(turns, opts.n_speakers, texts, duration, opts.layer_label,
 		                                       opts.speaker_prefix, pauses.silence_label, &m_stats.speaker_durations);
 		return m_speaker_layers.front();
@@ -449,11 +934,11 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 
 	if (opts.split_at_pauses)
 	{
-		auto texts = place_words(collect_words(ctx), regions);
+		auto texts = place_words(collect_words(segments), regions);
 		return SpeechDetector::make_layer(regions, duration, opts.layer_label, String(), pauses.silence_label, &texts);
 	}
 
-	return layer_from_segments(ctx, duration, opts.layer_label);
+	return layer_from_segments(segments, duration, opts.layer_label);
 }
 
 } // namespace phonometrica

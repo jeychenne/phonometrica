@@ -1,0 +1,3481 @@
+de	%spellout-numbering-year	0	null
+de	%spellout-numbering-year	1	eins
+de	%spellout-numbering-year	2	zwei
+de	%spellout-numbering-year	3	drei
+de	%spellout-numbering-year	4	vier
+de	%spellout-numbering-year	5	fünf
+de	%spellout-numbering-year	6	sechs
+de	%spellout-numbering-year	7	sieben
+de	%spellout-numbering-year	8	acht
+de	%spellout-numbering-year	9	neun
+de	%spellout-numbering-year	10	zehn
+de	%spellout-numbering-year	11	elf
+de	%spellout-numbering-year	12	zwölf
+de	%spellout-numbering-year	13	dreizehn
+de	%spellout-numbering-year	14	vierzehn
+de	%spellout-numbering-year	15	fünfzehn
+de	%spellout-numbering-year	16	sechzehn
+de	%spellout-numbering-year	17	siebzehn
+de	%spellout-numbering-year	18	achtzehn
+de	%spellout-numbering-year	19	neunzehn
+de	%spellout-numbering-year	20	zwanzig
+de	%spellout-numbering-year	21	ein­und­zwanzig
+de	%spellout-numbering-year	31	ein­und­dreißig
+de	%spellout-numbering-year	42	zwei­und­vierzig
+de	%spellout-numbering-year	57	sieben­und­fünfzig
+de	%spellout-numbering-year	68	acht­und­sechzig
+de	%spellout-numbering-year	71	ein­und­siebzig
+de	%spellout-numbering-year	80	achtzig
+de	%spellout-numbering-year	81	ein­und­achtzig
+de	%spellout-numbering-year	90	neunzig
+de	%spellout-numbering-year	91	ein­und­neunzig
+de	%spellout-numbering-year	99	neun­und­neunzig
+de	%spellout-numbering-year	100	ein­hundert
+de	%spellout-numbering-year	101	ein­hundert­eins
+de	%spellout-numbering-year	111	ein­hundert­elf
+de	%spellout-numbering-year	171	ein­hundert­ein­und­siebzig
+de	%spellout-numbering-year	200	zwei­hundert
+de	%spellout-numbering-year	201	zwei­hundert­eins
+de	%spellout-numbering-year	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-numbering-year	999	neun­hundert­neun­und­neunzig
+de	%spellout-numbering-year	1000	ein­tausend
+de	%spellout-numbering-year	1001	ein­tausend­eins
+de	%spellout-numbering-year	1100	elf­hundert
+de	%spellout-numbering-year	1789	siebzehn­hundert­neun­und­achtzig
+de	%spellout-numbering-year	1936	neunzehn­hundert­sechs­und­dreißig
+de	%spellout-numbering-year	1977	neunzehn­hundert­sieben­und­siebzig
+de	%spellout-numbering-year	2000	zwei­tausend
+de	%spellout-numbering-year	2005	zwei­tausend­fünf
+de	%spellout-numbering-year	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-numbering-year	21000	ein­und­zwanzig­tausend
+de	%spellout-numbering-year	1000000	eine Million
+de	%spellout-numbering-year	2000000	zwei Millionen
+de	%spellout-numbering-year	21000000	ein­und­zwanzig Millionen
+de	%spellout-numbering-year	1000000000	eine Milliarde
+de	%spellout-numbering-year	0.5	0,5
+de	%spellout-numbering-year	2.5	2,5
+de	%spellout-numbering-year	3.05	3,0
+de	%spellout-numbering-year	12.75	12,8
+de	%spellout-numbering-year	1.125	1,1
+de	%spellout-numbering	0	null
+de	%spellout-numbering	1	eins
+de	%spellout-numbering	2	zwei
+de	%spellout-numbering	3	drei
+de	%spellout-numbering	4	vier
+de	%spellout-numbering	5	fünf
+de	%spellout-numbering	6	sechs
+de	%spellout-numbering	7	sieben
+de	%spellout-numbering	8	acht
+de	%spellout-numbering	9	neun
+de	%spellout-numbering	10	zehn
+de	%spellout-numbering	11	elf
+de	%spellout-numbering	12	zwölf
+de	%spellout-numbering	13	dreizehn
+de	%spellout-numbering	14	vierzehn
+de	%spellout-numbering	15	fünfzehn
+de	%spellout-numbering	16	sechzehn
+de	%spellout-numbering	17	siebzehn
+de	%spellout-numbering	18	achtzehn
+de	%spellout-numbering	19	neunzehn
+de	%spellout-numbering	20	zwanzig
+de	%spellout-numbering	21	ein­und­zwanzig
+de	%spellout-numbering	31	ein­und­dreißig
+de	%spellout-numbering	42	zwei­und­vierzig
+de	%spellout-numbering	57	sieben­und­fünfzig
+de	%spellout-numbering	68	acht­und­sechzig
+de	%spellout-numbering	71	ein­und­siebzig
+de	%spellout-numbering	80	achtzig
+de	%spellout-numbering	81	ein­und­achtzig
+de	%spellout-numbering	90	neunzig
+de	%spellout-numbering	91	ein­und­neunzig
+de	%spellout-numbering	99	neun­und­neunzig
+de	%spellout-numbering	100	ein­hundert
+de	%spellout-numbering	101	ein­hundert­eins
+de	%spellout-numbering	111	ein­hundert­elf
+de	%spellout-numbering	171	ein­hundert­ein­und­siebzig
+de	%spellout-numbering	200	zwei­hundert
+de	%spellout-numbering	201	zwei­hundert­eins
+de	%spellout-numbering	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-numbering	999	neun­hundert­neun­und­neunzig
+de	%spellout-numbering	1000	ein­tausend
+de	%spellout-numbering	1001	ein­tausend­eins
+de	%spellout-numbering	1100	ein­tausend­ein­hundert
+de	%spellout-numbering	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-numbering	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-numbering	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-numbering	2000	zwei­tausend
+de	%spellout-numbering	2005	zwei­tausend­fünf
+de	%spellout-numbering	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-numbering	21000	ein­und­zwanzig­tausend
+de	%spellout-numbering	1000000	eine Million
+de	%spellout-numbering	2000000	zwei Millionen
+de	%spellout-numbering	21000000	ein­und­zwanzig Millionen
+de	%spellout-numbering	1000000000	eine Milliarde
+de	%spellout-numbering	0.5	null Komma fünf
+de	%spellout-numbering	2.5	zwei Komma fünf
+de	%spellout-numbering	3.05	drei Komma null fünf
+de	%spellout-numbering	12.75	zwölf Komma sieben fünf
+de	%spellout-numbering	1.125	eins Komma eins zwei fünf
+de	%spellout-cardinal-neuter	0	null
+de	%spellout-cardinal-neuter	1	ein
+de	%spellout-cardinal-neuter	2	zwei
+de	%spellout-cardinal-neuter	3	drei
+de	%spellout-cardinal-neuter	4	vier
+de	%spellout-cardinal-neuter	5	fünf
+de	%spellout-cardinal-neuter	6	sechs
+de	%spellout-cardinal-neuter	7	sieben
+de	%spellout-cardinal-neuter	8	acht
+de	%spellout-cardinal-neuter	9	neun
+de	%spellout-cardinal-neuter	10	zehn
+de	%spellout-cardinal-neuter	11	elf
+de	%spellout-cardinal-neuter	12	zwölf
+de	%spellout-cardinal-neuter	13	dreizehn
+de	%spellout-cardinal-neuter	14	vierzehn
+de	%spellout-cardinal-neuter	15	fünfzehn
+de	%spellout-cardinal-neuter	16	sechzehn
+de	%spellout-cardinal-neuter	17	siebzehn
+de	%spellout-cardinal-neuter	18	achtzehn
+de	%spellout-cardinal-neuter	19	neunzehn
+de	%spellout-cardinal-neuter	20	zwanzig
+de	%spellout-cardinal-neuter	21	ein­und­zwanzig
+de	%spellout-cardinal-neuter	31	ein­und­dreißig
+de	%spellout-cardinal-neuter	42	zwei­und­vierzig
+de	%spellout-cardinal-neuter	57	sieben­und­fünfzig
+de	%spellout-cardinal-neuter	68	acht­und­sechzig
+de	%spellout-cardinal-neuter	71	ein­und­siebzig
+de	%spellout-cardinal-neuter	80	achtzig
+de	%spellout-cardinal-neuter	81	ein­und­achtzig
+de	%spellout-cardinal-neuter	90	neunzig
+de	%spellout-cardinal-neuter	91	ein­und­neunzig
+de	%spellout-cardinal-neuter	99	neun­und­neunzig
+de	%spellout-cardinal-neuter	100	ein­hundert
+de	%spellout-cardinal-neuter	101	ein­hundert­ein
+de	%spellout-cardinal-neuter	111	ein­hundert­elf
+de	%spellout-cardinal-neuter	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-neuter	200	zwei­hundert
+de	%spellout-cardinal-neuter	201	zwei­hundert­ein
+de	%spellout-cardinal-neuter	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-neuter	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-neuter	1000	ein­tausend
+de	%spellout-cardinal-neuter	1001	ein­tausend­ein
+de	%spellout-cardinal-neuter	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-neuter	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-neuter	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-neuter	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-neuter	2000	zwei­tausend
+de	%spellout-cardinal-neuter	2005	zwei­tausend­fünf
+de	%spellout-cardinal-neuter	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-neuter	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-neuter	1000000	eine Million
+de	%spellout-cardinal-neuter	2000000	zwei Millionen
+de	%spellout-cardinal-neuter	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-neuter	1000000000	eine Milliarde
+de	%spellout-cardinal-neuter	0.5	null Komma fünf
+de	%spellout-cardinal-neuter	2.5	zwei Komma fünf
+de	%spellout-cardinal-neuter	3.05	drei Komma null fünf
+de	%spellout-cardinal-neuter	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-neuter	1.125	ein Komma ein zwei fünf
+de	%spellout-cardinal-masculine	0	null
+de	%spellout-cardinal-masculine	1	ein
+de	%spellout-cardinal-masculine	2	zwei
+de	%spellout-cardinal-masculine	3	drei
+de	%spellout-cardinal-masculine	4	vier
+de	%spellout-cardinal-masculine	5	fünf
+de	%spellout-cardinal-masculine	6	sechs
+de	%spellout-cardinal-masculine	7	sieben
+de	%spellout-cardinal-masculine	8	acht
+de	%spellout-cardinal-masculine	9	neun
+de	%spellout-cardinal-masculine	10	zehn
+de	%spellout-cardinal-masculine	11	elf
+de	%spellout-cardinal-masculine	12	zwölf
+de	%spellout-cardinal-masculine	13	dreizehn
+de	%spellout-cardinal-masculine	14	vierzehn
+de	%spellout-cardinal-masculine	15	fünfzehn
+de	%spellout-cardinal-masculine	16	sechzehn
+de	%spellout-cardinal-masculine	17	siebzehn
+de	%spellout-cardinal-masculine	18	achtzehn
+de	%spellout-cardinal-masculine	19	neunzehn
+de	%spellout-cardinal-masculine	20	zwanzig
+de	%spellout-cardinal-masculine	21	ein­und­zwanzig
+de	%spellout-cardinal-masculine	31	ein­und­dreißig
+de	%spellout-cardinal-masculine	42	zwei­und­vierzig
+de	%spellout-cardinal-masculine	57	sieben­und­fünfzig
+de	%spellout-cardinal-masculine	68	acht­und­sechzig
+de	%spellout-cardinal-masculine	71	ein­und­siebzig
+de	%spellout-cardinal-masculine	80	achtzig
+de	%spellout-cardinal-masculine	81	ein­und­achtzig
+de	%spellout-cardinal-masculine	90	neunzig
+de	%spellout-cardinal-masculine	91	ein­und­neunzig
+de	%spellout-cardinal-masculine	99	neun­und­neunzig
+de	%spellout-cardinal-masculine	100	ein­hundert
+de	%spellout-cardinal-masculine	101	ein­hundert­ein
+de	%spellout-cardinal-masculine	111	ein­hundert­elf
+de	%spellout-cardinal-masculine	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-masculine	200	zwei­hundert
+de	%spellout-cardinal-masculine	201	zwei­hundert­ein
+de	%spellout-cardinal-masculine	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-masculine	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-masculine	1000	ein­tausend
+de	%spellout-cardinal-masculine	1001	ein­tausend­ein
+de	%spellout-cardinal-masculine	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-masculine	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-masculine	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-masculine	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-masculine	2000	zwei­tausend
+de	%spellout-cardinal-masculine	2005	zwei­tausend­fünf
+de	%spellout-cardinal-masculine	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-masculine	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-masculine	1000000	eine Million
+de	%spellout-cardinal-masculine	2000000	zwei Millionen
+de	%spellout-cardinal-masculine	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-masculine	1000000000	eine Milliarde
+de	%spellout-cardinal-masculine	0.5	null Komma fünf
+de	%spellout-cardinal-masculine	2.5	zwei Komma fünf
+de	%spellout-cardinal-masculine	3.05	drei Komma null fünf
+de	%spellout-cardinal-masculine	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-masculine	1.125	ein Komma ein zwei fünf
+de	%spellout-cardinal-feminine	0	null
+de	%spellout-cardinal-feminine	1	eine
+de	%spellout-cardinal-feminine	2	zwei
+de	%spellout-cardinal-feminine	3	drei
+de	%spellout-cardinal-feminine	4	vier
+de	%spellout-cardinal-feminine	5	fünf
+de	%spellout-cardinal-feminine	6	sechs
+de	%spellout-cardinal-feminine	7	sieben
+de	%spellout-cardinal-feminine	8	acht
+de	%spellout-cardinal-feminine	9	neun
+de	%spellout-cardinal-feminine	10	zehn
+de	%spellout-cardinal-feminine	11	elf
+de	%spellout-cardinal-feminine	12	zwölf
+de	%spellout-cardinal-feminine	13	dreizehn
+de	%spellout-cardinal-feminine	14	vierzehn
+de	%spellout-cardinal-feminine	15	fünfzehn
+de	%spellout-cardinal-feminine	16	sechzehn
+de	%spellout-cardinal-feminine	17	siebzehn
+de	%spellout-cardinal-feminine	18	achtzehn
+de	%spellout-cardinal-feminine	19	neunzehn
+de	%spellout-cardinal-feminine	20	zwanzig
+de	%spellout-cardinal-feminine	21	ein­und­zwanzig
+de	%spellout-cardinal-feminine	31	ein­und­dreißig
+de	%spellout-cardinal-feminine	42	zwei­und­vierzig
+de	%spellout-cardinal-feminine	57	sieben­und­fünfzig
+de	%spellout-cardinal-feminine	68	acht­und­sechzig
+de	%spellout-cardinal-feminine	71	ein­und­siebzig
+de	%spellout-cardinal-feminine	80	achtzig
+de	%spellout-cardinal-feminine	81	ein­und­achtzig
+de	%spellout-cardinal-feminine	90	neunzig
+de	%spellout-cardinal-feminine	91	ein­und­neunzig
+de	%spellout-cardinal-feminine	99	neun­und­neunzig
+de	%spellout-cardinal-feminine	100	ein­hundert
+de	%spellout-cardinal-feminine	101	ein­hundert­eine
+de	%spellout-cardinal-feminine	111	ein­hundert­elf
+de	%spellout-cardinal-feminine	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-feminine	200	zwei­hundert
+de	%spellout-cardinal-feminine	201	zwei­hundert­eine
+de	%spellout-cardinal-feminine	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-feminine	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-feminine	1000	ein­tausend
+de	%spellout-cardinal-feminine	1001	ein­tausend­eine
+de	%spellout-cardinal-feminine	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-feminine	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-feminine	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-feminine	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-feminine	2000	zwei­tausend
+de	%spellout-cardinal-feminine	2005	zwei­tausend­fünf
+de	%spellout-cardinal-feminine	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-feminine	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-feminine	1000000	eine Million
+de	%spellout-cardinal-feminine	2000000	zwei Millionen
+de	%spellout-cardinal-feminine	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-feminine	1000000000	eine Milliarde
+de	%spellout-cardinal-feminine	0.5	null Komma fünf
+de	%spellout-cardinal-feminine	2.5	zwei Komma fünf
+de	%spellout-cardinal-feminine	3.05	drei Komma null fünf
+de	%spellout-cardinal-feminine	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-feminine	1.125	eine Komma eine zwei fünf
+de	%spellout-cardinal-n	0	null
+de	%spellout-cardinal-n	1	einen
+de	%spellout-cardinal-n	2	zwei
+de	%spellout-cardinal-n	3	drei
+de	%spellout-cardinal-n	4	vier
+de	%spellout-cardinal-n	5	fünf
+de	%spellout-cardinal-n	6	sechs
+de	%spellout-cardinal-n	7	sieben
+de	%spellout-cardinal-n	8	acht
+de	%spellout-cardinal-n	9	neun
+de	%spellout-cardinal-n	10	zehn
+de	%spellout-cardinal-n	11	elf
+de	%spellout-cardinal-n	12	zwölf
+de	%spellout-cardinal-n	13	dreizehn
+de	%spellout-cardinal-n	14	vierzehn
+de	%spellout-cardinal-n	15	fünfzehn
+de	%spellout-cardinal-n	16	sechzehn
+de	%spellout-cardinal-n	17	siebzehn
+de	%spellout-cardinal-n	18	achtzehn
+de	%spellout-cardinal-n	19	neunzehn
+de	%spellout-cardinal-n	20	zwanzig
+de	%spellout-cardinal-n	21	ein­und­zwanzig
+de	%spellout-cardinal-n	31	ein­und­dreißig
+de	%spellout-cardinal-n	42	zwei­und­vierzig
+de	%spellout-cardinal-n	57	sieben­und­fünfzig
+de	%spellout-cardinal-n	68	acht­und­sechzig
+de	%spellout-cardinal-n	71	ein­und­siebzig
+de	%spellout-cardinal-n	80	achtzig
+de	%spellout-cardinal-n	81	ein­und­achtzig
+de	%spellout-cardinal-n	90	neunzig
+de	%spellout-cardinal-n	91	ein­und­neunzig
+de	%spellout-cardinal-n	99	neun­und­neunzig
+de	%spellout-cardinal-n	100	ein­hundert
+de	%spellout-cardinal-n	101	ein­hundert­einen
+de	%spellout-cardinal-n	111	ein­hundert­elf
+de	%spellout-cardinal-n	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-n	200	zwei­hundert
+de	%spellout-cardinal-n	201	zwei­hundert­einen
+de	%spellout-cardinal-n	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-n	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-n	1000	ein­tausend
+de	%spellout-cardinal-n	1001	ein­tausend­einen
+de	%spellout-cardinal-n	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-n	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-n	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-n	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-n	2000	zwei­tausend
+de	%spellout-cardinal-n	2005	zwei­tausend­fünf
+de	%spellout-cardinal-n	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-n	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-n	1000000	eine Million
+de	%spellout-cardinal-n	2000000	zwei Millionen
+de	%spellout-cardinal-n	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-n	1000000000	eine Milliarde
+de	%spellout-cardinal-n	0.5	null Komma fünf
+de	%spellout-cardinal-n	2.5	zwei Komma fünf
+de	%spellout-cardinal-n	3.05	drei Komma null fünf
+de	%spellout-cardinal-n	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-n	1.125	einen Komma einen zwei fünf
+de	%spellout-cardinal-r	0	null
+de	%spellout-cardinal-r	1	einer
+de	%spellout-cardinal-r	2	zwei
+de	%spellout-cardinal-r	3	drei
+de	%spellout-cardinal-r	4	vier
+de	%spellout-cardinal-r	5	fünf
+de	%spellout-cardinal-r	6	sechs
+de	%spellout-cardinal-r	7	sieben
+de	%spellout-cardinal-r	8	acht
+de	%spellout-cardinal-r	9	neun
+de	%spellout-cardinal-r	10	zehn
+de	%spellout-cardinal-r	11	elf
+de	%spellout-cardinal-r	12	zwölf
+de	%spellout-cardinal-r	13	dreizehn
+de	%spellout-cardinal-r	14	vierzehn
+de	%spellout-cardinal-r	15	fünfzehn
+de	%spellout-cardinal-r	16	sechzehn
+de	%spellout-cardinal-r	17	siebzehn
+de	%spellout-cardinal-r	18	achtzehn
+de	%spellout-cardinal-r	19	neunzehn
+de	%spellout-cardinal-r	20	zwanzig
+de	%spellout-cardinal-r	21	ein­und­zwanzig
+de	%spellout-cardinal-r	31	ein­und­dreißig
+de	%spellout-cardinal-r	42	zwei­und­vierzig
+de	%spellout-cardinal-r	57	sieben­und­fünfzig
+de	%spellout-cardinal-r	68	acht­und­sechzig
+de	%spellout-cardinal-r	71	ein­und­siebzig
+de	%spellout-cardinal-r	80	achtzig
+de	%spellout-cardinal-r	81	ein­und­achtzig
+de	%spellout-cardinal-r	90	neunzig
+de	%spellout-cardinal-r	91	ein­und­neunzig
+de	%spellout-cardinal-r	99	neun­und­neunzig
+de	%spellout-cardinal-r	100	ein­hundert
+de	%spellout-cardinal-r	101	ein­hundert­einer
+de	%spellout-cardinal-r	111	ein­hundert­elf
+de	%spellout-cardinal-r	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-r	200	zwei­hundert
+de	%spellout-cardinal-r	201	zwei­hundert­einer
+de	%spellout-cardinal-r	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-r	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-r	1000	ein­tausend
+de	%spellout-cardinal-r	1001	ein­tausend­einer
+de	%spellout-cardinal-r	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-r	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-r	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-r	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-r	2000	zwei­tausend
+de	%spellout-cardinal-r	2005	zwei­tausend­fünf
+de	%spellout-cardinal-r	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-r	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-r	1000000	eine Million
+de	%spellout-cardinal-r	2000000	zwei Millionen
+de	%spellout-cardinal-r	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-r	1000000000	eine Milliarde
+de	%spellout-cardinal-r	0.5	null Komma fünf
+de	%spellout-cardinal-r	2.5	zwei Komma fünf
+de	%spellout-cardinal-r	3.05	drei Komma null fünf
+de	%spellout-cardinal-r	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-r	1.125	einer Komma einer zwei fünf
+de	%spellout-cardinal-s	0	null
+de	%spellout-cardinal-s	1	eines
+de	%spellout-cardinal-s	2	zwei
+de	%spellout-cardinal-s	3	drei
+de	%spellout-cardinal-s	4	vier
+de	%spellout-cardinal-s	5	fünf
+de	%spellout-cardinal-s	6	sechs
+de	%spellout-cardinal-s	7	sieben
+de	%spellout-cardinal-s	8	acht
+de	%spellout-cardinal-s	9	neun
+de	%spellout-cardinal-s	10	zehn
+de	%spellout-cardinal-s	11	elf
+de	%spellout-cardinal-s	12	zwölf
+de	%spellout-cardinal-s	13	dreizehn
+de	%spellout-cardinal-s	14	vierzehn
+de	%spellout-cardinal-s	15	fünfzehn
+de	%spellout-cardinal-s	16	sechzehn
+de	%spellout-cardinal-s	17	siebzehn
+de	%spellout-cardinal-s	18	achtzehn
+de	%spellout-cardinal-s	19	neunzehn
+de	%spellout-cardinal-s	20	zwanzig
+de	%spellout-cardinal-s	21	ein­und­zwanzig
+de	%spellout-cardinal-s	31	ein­und­dreißig
+de	%spellout-cardinal-s	42	zwei­und­vierzig
+de	%spellout-cardinal-s	57	sieben­und­fünfzig
+de	%spellout-cardinal-s	68	acht­und­sechzig
+de	%spellout-cardinal-s	71	ein­und­siebzig
+de	%spellout-cardinal-s	80	achtzig
+de	%spellout-cardinal-s	81	ein­und­achtzig
+de	%spellout-cardinal-s	90	neunzig
+de	%spellout-cardinal-s	91	ein­und­neunzig
+de	%spellout-cardinal-s	99	neun­und­neunzig
+de	%spellout-cardinal-s	100	ein­hundert
+de	%spellout-cardinal-s	101	ein­hundert­eines
+de	%spellout-cardinal-s	111	ein­hundert­elf
+de	%spellout-cardinal-s	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-s	200	zwei­hundert
+de	%spellout-cardinal-s	201	zwei­hundert­eines
+de	%spellout-cardinal-s	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-s	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-s	1000	ein­tausend
+de	%spellout-cardinal-s	1001	ein­tausend­eines
+de	%spellout-cardinal-s	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-s	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-s	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-s	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-s	2000	zwei­tausend
+de	%spellout-cardinal-s	2005	zwei­tausend­fünf
+de	%spellout-cardinal-s	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-s	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-s	1000000	eine Million
+de	%spellout-cardinal-s	2000000	zwei Millionen
+de	%spellout-cardinal-s	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-s	1000000000	eine Milliarde
+de	%spellout-cardinal-s	0.5	null Komma fünf
+de	%spellout-cardinal-s	2.5	zwei Komma fünf
+de	%spellout-cardinal-s	3.05	drei Komma null fünf
+de	%spellout-cardinal-s	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-s	1.125	eines Komma eines zwei fünf
+de	%spellout-cardinal-m	0	null
+de	%spellout-cardinal-m	1	einem
+de	%spellout-cardinal-m	2	zwei
+de	%spellout-cardinal-m	3	drei
+de	%spellout-cardinal-m	4	vier
+de	%spellout-cardinal-m	5	fünf
+de	%spellout-cardinal-m	6	sechs
+de	%spellout-cardinal-m	7	sieben
+de	%spellout-cardinal-m	8	acht
+de	%spellout-cardinal-m	9	neun
+de	%spellout-cardinal-m	10	zehn
+de	%spellout-cardinal-m	11	elf
+de	%spellout-cardinal-m	12	zwölf
+de	%spellout-cardinal-m	13	dreizehn
+de	%spellout-cardinal-m	14	vierzehn
+de	%spellout-cardinal-m	15	fünfzehn
+de	%spellout-cardinal-m	16	sechzehn
+de	%spellout-cardinal-m	17	siebzehn
+de	%spellout-cardinal-m	18	achtzehn
+de	%spellout-cardinal-m	19	neunzehn
+de	%spellout-cardinal-m	20	zwanzig
+de	%spellout-cardinal-m	21	ein­und­zwanzig
+de	%spellout-cardinal-m	31	ein­und­dreißig
+de	%spellout-cardinal-m	42	zwei­und­vierzig
+de	%spellout-cardinal-m	57	sieben­und­fünfzig
+de	%spellout-cardinal-m	68	acht­und­sechzig
+de	%spellout-cardinal-m	71	ein­und­siebzig
+de	%spellout-cardinal-m	80	achtzig
+de	%spellout-cardinal-m	81	ein­und­achtzig
+de	%spellout-cardinal-m	90	neunzig
+de	%spellout-cardinal-m	91	ein­und­neunzig
+de	%spellout-cardinal-m	99	neun­und­neunzig
+de	%spellout-cardinal-m	100	ein­hundert
+de	%spellout-cardinal-m	101	ein­hundert­einem
+de	%spellout-cardinal-m	111	ein­hundert­elf
+de	%spellout-cardinal-m	171	ein­hundert­ein­und­siebzig
+de	%spellout-cardinal-m	200	zwei­hundert
+de	%spellout-cardinal-m	201	zwei­hundert­einem
+de	%spellout-cardinal-m	221	zwei­hundert­ein­und­zwanzig
+de	%spellout-cardinal-m	999	neun­hundert­neun­und­neunzig
+de	%spellout-cardinal-m	1000	ein­tausend
+de	%spellout-cardinal-m	1001	ein­tausend­einem
+de	%spellout-cardinal-m	1100	ein­tausend­ein­hundert
+de	%spellout-cardinal-m	1789	ein­tausend­sieben­hundert­neun­und­achtzig
+de	%spellout-cardinal-m	1936	ein­tausend­neun­hundert­sechs­und­dreißig
+de	%spellout-cardinal-m	1977	ein­tausend­neun­hundert­sieben­und­siebzig
+de	%spellout-cardinal-m	2000	zwei­tausend
+de	%spellout-cardinal-m	2005	zwei­tausend­fünf
+de	%spellout-cardinal-m	2024	zwei­tausend­vier­und­zwanzig
+de	%spellout-cardinal-m	21000	ein­und­zwanzig­tausend
+de	%spellout-cardinal-m	1000000	eine Million
+de	%spellout-cardinal-m	2000000	zwei Millionen
+de	%spellout-cardinal-m	21000000	ein­und­zwanzig Millionen
+de	%spellout-cardinal-m	1000000000	eine Milliarde
+de	%spellout-cardinal-m	0.5	null Komma fünf
+de	%spellout-cardinal-m	2.5	zwei Komma fünf
+de	%spellout-cardinal-m	3.05	drei Komma null fünf
+de	%spellout-cardinal-m	12.75	zwölf Komma sieben fünf
+de	%spellout-cardinal-m	1.125	einem Komma einem zwei fünf
+de	%spellout-ordinal	0	nullte
+de	%spellout-ordinal	1	erste
+de	%spellout-ordinal	2	zweite
+de	%spellout-ordinal	3	dritte
+de	%spellout-ordinal	4	vierte
+de	%spellout-ordinal	5	fünfte
+de	%spellout-ordinal	6	sechste
+de	%spellout-ordinal	7	siebte
+de	%spellout-ordinal	8	achte
+de	%spellout-ordinal	9	neunte
+de	%spellout-ordinal	10	zehnte
+de	%spellout-ordinal	11	elfte
+de	%spellout-ordinal	12	zwölfte
+de	%spellout-ordinal	13	dreizehnte
+de	%spellout-ordinal	14	vierzehnte
+de	%spellout-ordinal	15	fünfzehnte
+de	%spellout-ordinal	16	sechzehnte
+de	%spellout-ordinal	17	siebzehnte
+de	%spellout-ordinal	18	achtzehnte
+de	%spellout-ordinal	19	neunzehnte
+de	%spellout-ordinal	20	zwanzigste
+de	%spellout-ordinal	21	ein­und­zwanzigste
+de	%spellout-ordinal	31	ein­und­dreißigste
+de	%spellout-ordinal	42	zwei­und­vierzigste
+de	%spellout-ordinal	57	sieben­und­fünfzigste
+de	%spellout-ordinal	68	acht­und­sechzigste
+de	%spellout-ordinal	71	ein­und­siebzigste
+de	%spellout-ordinal	80	achtzigste
+de	%spellout-ordinal	81	ein­und­achtzigste
+de	%spellout-ordinal	90	neunzigste
+de	%spellout-ordinal	91	ein­und­neunzigste
+de	%spellout-ordinal	99	neun­und­neunzigste
+de	%spellout-ordinal	100	ein­hundertste
+de	%spellout-ordinal	101	ein­hundert­erste
+de	%spellout-ordinal	111	ein­hundert­elfte
+de	%spellout-ordinal	171	ein­hundert­ein­und­siebzigste
+de	%spellout-ordinal	200	zwei­hundertste
+de	%spellout-ordinal	201	zwei­hundert­erste
+de	%spellout-ordinal	221	zwei­hundert­ein­und­zwanzigste
+de	%spellout-ordinal	999	neun­hundert­neun­und­neunzigste
+de	%spellout-ordinal	1000	ein­tausendste
+de	%spellout-ordinal	1001	ein­tausend­erste
+de	%spellout-ordinal	1100	ein­tausend­ein­hundertste
+de	%spellout-ordinal	1789	ein­tausend­sieben­hundert­neun­und­achtzigste
+de	%spellout-ordinal	1936	ein­tausend­neun­hundert­sechs­und­dreißigste
+de	%spellout-ordinal	1977	ein­tausend­neun­hundert­sieben­und­siebzigste
+de	%spellout-ordinal	2000	zwei­tausendste
+de	%spellout-ordinal	2005	zwei­tausend­fünfte
+de	%spellout-ordinal	2024	zwei­tausend­vier­und­zwanzigste
+de	%spellout-ordinal	21000	ein­und­zwanzig­tausendste
+de	%spellout-ordinal	1000000	eine Millionste
+de	%spellout-ordinal	2000000	zwei Millionenste
+de	%spellout-ordinal	21000000	ein­und­zwanzig Millionenste
+de	%spellout-ordinal	1000000000	eine Milliardeste
+de	%spellout-ordinal	0.5	0,5
+de	%spellout-ordinal	2.5	2,5
+de	%spellout-ordinal	3.05	3
+de	%spellout-ordinal	12.75	12,8
+de	%spellout-ordinal	1.125	1,1
+de	%spellout-ordinal-n	0	nullten
+de	%spellout-ordinal-n	1	ersten
+de	%spellout-ordinal-n	2	zweiten
+de	%spellout-ordinal-n	3	dritten
+de	%spellout-ordinal-n	4	vierten
+de	%spellout-ordinal-n	5	fünften
+de	%spellout-ordinal-n	6	sechsten
+de	%spellout-ordinal-n	7	siebten
+de	%spellout-ordinal-n	8	achten
+de	%spellout-ordinal-n	9	neunten
+de	%spellout-ordinal-n	10	zehnten
+de	%spellout-ordinal-n	11	elften
+de	%spellout-ordinal-n	12	zwölften
+de	%spellout-ordinal-n	13	dreizehnten
+de	%spellout-ordinal-n	14	vierzehnten
+de	%spellout-ordinal-n	15	fünfzehnten
+de	%spellout-ordinal-n	16	sechzehnten
+de	%spellout-ordinal-n	17	siebzehnten
+de	%spellout-ordinal-n	18	achtzehnten
+de	%spellout-ordinal-n	19	neunzehnten
+de	%spellout-ordinal-n	20	zwanzigsten
+de	%spellout-ordinal-n	21	ein­und­zwanzigsten
+de	%spellout-ordinal-n	31	ein­und­dreißigsten
+de	%spellout-ordinal-n	42	zwei­und­vierzigsten
+de	%spellout-ordinal-n	57	sieben­und­fünfzigsten
+de	%spellout-ordinal-n	68	acht­und­sechzigsten
+de	%spellout-ordinal-n	71	ein­und­siebzigsten
+de	%spellout-ordinal-n	80	achtzigsten
+de	%spellout-ordinal-n	81	ein­und­achtzigsten
+de	%spellout-ordinal-n	90	neunzigsten
+de	%spellout-ordinal-n	91	ein­und­neunzigsten
+de	%spellout-ordinal-n	99	neun­und­neunzigsten
+de	%spellout-ordinal-n	100	ein­hundertsten
+de	%spellout-ordinal-n	101	ein­hundert­ersten
+de	%spellout-ordinal-n	111	ein­hundert­elften
+de	%spellout-ordinal-n	171	ein­hundert­ein­und­siebzigsten
+de	%spellout-ordinal-n	200	zwei­hundertsten
+de	%spellout-ordinal-n	201	zwei­hundert­ersten
+de	%spellout-ordinal-n	221	zwei­hundert­ein­und­zwanzigsten
+de	%spellout-ordinal-n	999	neun­hundert­neun­und­neunzigsten
+de	%spellout-ordinal-n	1000	ein­tausendsten
+de	%spellout-ordinal-n	1001	ein­tausend­ersten
+de	%spellout-ordinal-n	1100	ein­tausend­ein­hundertsten
+de	%spellout-ordinal-n	1789	ein­tausend­sieben­hundert­neun­und­achtzigsten
+de	%spellout-ordinal-n	1936	ein­tausend­neun­hundert­sechs­und­dreißigsten
+de	%spellout-ordinal-n	1977	ein­tausend­neun­hundert­sieben­und­siebzigsten
+de	%spellout-ordinal-n	2000	zwei­tausendsten
+de	%spellout-ordinal-n	2005	zwei­tausend­fünften
+de	%spellout-ordinal-n	2024	zwei­tausend­vier­und­zwanzigsten
+de	%spellout-ordinal-n	21000	ein­und­zwanzig­tausendsten
+de	%spellout-ordinal-n	1000000	eine Millionsten
+de	%spellout-ordinal-n	2000000	zwei Millionensten
+de	%spellout-ordinal-n	21000000	ein­und­zwanzig Millionensten
+de	%spellout-ordinal-n	1000000000	eine Milliardesten
+de	%spellout-ordinal-n	0.5	0,5
+de	%spellout-ordinal-n	2.5	2,5
+de	%spellout-ordinal-n	3.05	3
+de	%spellout-ordinal-n	12.75	12,8
+de	%spellout-ordinal-n	1.125	1,1
+de	%spellout-ordinal-r	0	nullter
+de	%spellout-ordinal-r	1	erster
+de	%spellout-ordinal-r	2	zweiter
+de	%spellout-ordinal-r	3	dritter
+de	%spellout-ordinal-r	4	vierter
+de	%spellout-ordinal-r	5	fünfter
+de	%spellout-ordinal-r	6	sechster
+de	%spellout-ordinal-r	7	siebter
+de	%spellout-ordinal-r	8	achter
+de	%spellout-ordinal-r	9	neunter
+de	%spellout-ordinal-r	10	zehnter
+de	%spellout-ordinal-r	11	elfter
+de	%spellout-ordinal-r	12	zwölfter
+de	%spellout-ordinal-r	13	dreizehnter
+de	%spellout-ordinal-r	14	vierzehnter
+de	%spellout-ordinal-r	15	fünfzehnter
+de	%spellout-ordinal-r	16	sechzehnter
+de	%spellout-ordinal-r	17	siebzehnter
+de	%spellout-ordinal-r	18	achtzehnter
+de	%spellout-ordinal-r	19	neunzehnter
+de	%spellout-ordinal-r	20	zwanzigster
+de	%spellout-ordinal-r	21	ein­und­zwanzigster
+de	%spellout-ordinal-r	31	ein­und­dreißigster
+de	%spellout-ordinal-r	42	zwei­und­vierzigster
+de	%spellout-ordinal-r	57	sieben­und­fünfzigster
+de	%spellout-ordinal-r	68	acht­und­sechzigster
+de	%spellout-ordinal-r	71	ein­und­siebzigster
+de	%spellout-ordinal-r	80	achtzigster
+de	%spellout-ordinal-r	81	ein­und­achtzigster
+de	%spellout-ordinal-r	90	neunzigster
+de	%spellout-ordinal-r	91	ein­und­neunzigster
+de	%spellout-ordinal-r	99	neun­und­neunzigster
+de	%spellout-ordinal-r	100	ein­hundertster
+de	%spellout-ordinal-r	101	ein­hundert­erster
+de	%spellout-ordinal-r	111	ein­hundert­elfter
+de	%spellout-ordinal-r	171	ein­hundert­ein­und­siebzigster
+de	%spellout-ordinal-r	200	zwei­hundertster
+de	%spellout-ordinal-r	201	zwei­hundert­erster
+de	%spellout-ordinal-r	221	zwei­hundert­ein­und­zwanzigster
+de	%spellout-ordinal-r	999	neun­hundert­neun­und­neunzigster
+de	%spellout-ordinal-r	1000	ein­tausendster
+de	%spellout-ordinal-r	1001	ein­tausend­erster
+de	%spellout-ordinal-r	1100	ein­tausend­ein­hundertster
+de	%spellout-ordinal-r	1789	ein­tausend­sieben­hundert­neun­und­achtzigster
+de	%spellout-ordinal-r	1936	ein­tausend­neun­hundert­sechs­und­dreißigster
+de	%spellout-ordinal-r	1977	ein­tausend­neun­hundert­sieben­und­siebzigster
+de	%spellout-ordinal-r	2000	zwei­tausendster
+de	%spellout-ordinal-r	2005	zwei­tausend­fünfter
+de	%spellout-ordinal-r	2024	zwei­tausend­vier­und­zwanzigster
+de	%spellout-ordinal-r	21000	ein­und­zwanzig­tausendster
+de	%spellout-ordinal-r	1000000	eine Millionster
+de	%spellout-ordinal-r	2000000	zwei Millionenster
+de	%spellout-ordinal-r	21000000	ein­und­zwanzig Millionenster
+de	%spellout-ordinal-r	1000000000	eine Milliardester
+de	%spellout-ordinal-r	0.5	0,5
+de	%spellout-ordinal-r	2.5	2,5
+de	%spellout-ordinal-r	3.05	3
+de	%spellout-ordinal-r	12.75	12,8
+de	%spellout-ordinal-r	1.125	1,1
+de	%spellout-ordinal-s	0	nulltes
+de	%spellout-ordinal-s	1	erstes
+de	%spellout-ordinal-s	2	zweites
+de	%spellout-ordinal-s	3	drittes
+de	%spellout-ordinal-s	4	viertes
+de	%spellout-ordinal-s	5	fünftes
+de	%spellout-ordinal-s	6	sechstes
+de	%spellout-ordinal-s	7	siebtes
+de	%spellout-ordinal-s	8	achtes
+de	%spellout-ordinal-s	9	neuntes
+de	%spellout-ordinal-s	10	zehntes
+de	%spellout-ordinal-s	11	elftes
+de	%spellout-ordinal-s	12	zwölftes
+de	%spellout-ordinal-s	13	dreizehntes
+de	%spellout-ordinal-s	14	vierzehntes
+de	%spellout-ordinal-s	15	fünfzehntes
+de	%spellout-ordinal-s	16	sechzehntes
+de	%spellout-ordinal-s	17	siebzehntes
+de	%spellout-ordinal-s	18	achtzehntes
+de	%spellout-ordinal-s	19	neunzehntes
+de	%spellout-ordinal-s	20	zwanzigstes
+de	%spellout-ordinal-s	21	ein­und­zwanzigstes
+de	%spellout-ordinal-s	31	ein­und­dreißigstes
+de	%spellout-ordinal-s	42	zwei­und­vierzigstes
+de	%spellout-ordinal-s	57	sieben­und­fünfzigstes
+de	%spellout-ordinal-s	68	acht­und­sechzigstes
+de	%spellout-ordinal-s	71	ein­und­siebzigstes
+de	%spellout-ordinal-s	80	achtzigstes
+de	%spellout-ordinal-s	81	ein­und­achtzigstes
+de	%spellout-ordinal-s	90	neunzigstes
+de	%spellout-ordinal-s	91	ein­und­neunzigstes
+de	%spellout-ordinal-s	99	neun­und­neunzigstes
+de	%spellout-ordinal-s	100	ein­hundertstes
+de	%spellout-ordinal-s	101	ein­hundert­erstes
+de	%spellout-ordinal-s	111	ein­hundert­elftes
+de	%spellout-ordinal-s	171	ein­hundert­ein­und­siebzigstes
+de	%spellout-ordinal-s	200	zwei­hundertstes
+de	%spellout-ordinal-s	201	zwei­hundert­erstes
+de	%spellout-ordinal-s	221	zwei­hundert­ein­und­zwanzigstes
+de	%spellout-ordinal-s	999	neun­hundert­neun­und­neunzigstes
+de	%spellout-ordinal-s	1000	ein­tausendstes
+de	%spellout-ordinal-s	1001	ein­tausend­erstes
+de	%spellout-ordinal-s	1100	ein­tausend­ein­hundertstes
+de	%spellout-ordinal-s	1789	ein­tausend­sieben­hundert­neun­und­achtzigstes
+de	%spellout-ordinal-s	1936	ein­tausend­neun­hundert­sechs­und­dreißigstes
+de	%spellout-ordinal-s	1977	ein­tausend­neun­hundert­sieben­und­siebzigstes
+de	%spellout-ordinal-s	2000	zwei­tausendstes
+de	%spellout-ordinal-s	2005	zwei­tausend­fünftes
+de	%spellout-ordinal-s	2024	zwei­tausend­vier­und­zwanzigstes
+de	%spellout-ordinal-s	21000	ein­und­zwanzig­tausendstes
+de	%spellout-ordinal-s	1000000	eine Millionstes
+de	%spellout-ordinal-s	2000000	zwei Millionenstes
+de	%spellout-ordinal-s	21000000	ein­und­zwanzig Millionenstes
+de	%spellout-ordinal-s	1000000000	eine Milliardestes
+de	%spellout-ordinal-s	0.5	0,5
+de	%spellout-ordinal-s	2.5	2,5
+de	%spellout-ordinal-s	3.05	3
+de	%spellout-ordinal-s	12.75	12,8
+de	%spellout-ordinal-s	1.125	1,1
+de	%spellout-ordinal-m	0	nulltem
+de	%spellout-ordinal-m	1	erstem
+de	%spellout-ordinal-m	2	zweitem
+de	%spellout-ordinal-m	3	drittem
+de	%spellout-ordinal-m	4	viertem
+de	%spellout-ordinal-m	5	fünftem
+de	%spellout-ordinal-m	6	sechstem
+de	%spellout-ordinal-m	7	siebtem
+de	%spellout-ordinal-m	8	achtem
+de	%spellout-ordinal-m	9	neuntem
+de	%spellout-ordinal-m	10	zehntem
+de	%spellout-ordinal-m	11	elftem
+de	%spellout-ordinal-m	12	zwölftem
+de	%spellout-ordinal-m	13	dreizehntem
+de	%spellout-ordinal-m	14	vierzehntem
+de	%spellout-ordinal-m	15	fünfzehntem
+de	%spellout-ordinal-m	16	sechzehntem
+de	%spellout-ordinal-m	17	siebzehntem
+de	%spellout-ordinal-m	18	achtzehntem
+de	%spellout-ordinal-m	19	neunzehntem
+de	%spellout-ordinal-m	20	zwanzigstem
+de	%spellout-ordinal-m	21	ein­und­zwanzigstem
+de	%spellout-ordinal-m	31	ein­und­dreißigstem
+de	%spellout-ordinal-m	42	zwei­und­vierzigstem
+de	%spellout-ordinal-m	57	sieben­und­fünfzigstem
+de	%spellout-ordinal-m	68	acht­und­sechzigstem
+de	%spellout-ordinal-m	71	ein­und­siebzigstem
+de	%spellout-ordinal-m	80	achtzigstem
+de	%spellout-ordinal-m	81	ein­und­achtzigstem
+de	%spellout-ordinal-m	90	neunzigstem
+de	%spellout-ordinal-m	91	ein­und­neunzigstem
+de	%spellout-ordinal-m	99	neun­und­neunzigstem
+de	%spellout-ordinal-m	100	ein­hundertstem
+de	%spellout-ordinal-m	101	ein­hundert­erstem
+de	%spellout-ordinal-m	111	ein­hundert­elftem
+de	%spellout-ordinal-m	171	ein­hundert­ein­und­siebzigstem
+de	%spellout-ordinal-m	200	zwei­hundertstem
+de	%spellout-ordinal-m	201	zwei­hundert­erstem
+de	%spellout-ordinal-m	221	zwei­hundert­ein­und­zwanzigstem
+de	%spellout-ordinal-m	999	neun­hundert­neun­und­neunzigstem
+de	%spellout-ordinal-m	1000	ein­tausendstem
+de	%spellout-ordinal-m	1001	ein­tausend­erstem
+de	%spellout-ordinal-m	1100	ein­tausend­ein­hundertstem
+de	%spellout-ordinal-m	1789	ein­tausend­sieben­hundert­neun­und­achtzigstem
+de	%spellout-ordinal-m	1936	ein­tausend­neun­hundert­sechs­und­dreißigstem
+de	%spellout-ordinal-m	1977	ein­tausend­neun­hundert­sieben­und­siebzigstem
+de	%spellout-ordinal-m	2000	zwei­tausendstem
+de	%spellout-ordinal-m	2005	zwei­tausend­fünftem
+de	%spellout-ordinal-m	2024	zwei­tausend­vier­und­zwanzigstem
+de	%spellout-ordinal-m	21000	ein­und­zwanzig­tausendstem
+de	%spellout-ordinal-m	1000000	eine Millionstem
+de	%spellout-ordinal-m	2000000	zwei Millionenstem
+de	%spellout-ordinal-m	21000000	ein­und­zwanzig Millionenstem
+de	%spellout-ordinal-m	1000000000	eine Milliardestem
+de	%spellout-ordinal-m	0.5	0,5
+de	%spellout-ordinal-m	2.5	2,5
+de	%spellout-ordinal-m	3.05	3
+de	%spellout-ordinal-m	12.75	12,8
+de	%spellout-ordinal-m	1.125	1,1
+en	%spellout-numbering-year	0	zero
+en	%spellout-numbering-year	1	one
+en	%spellout-numbering-year	2	two
+en	%spellout-numbering-year	3	three
+en	%spellout-numbering-year	4	four
+en	%spellout-numbering-year	5	five
+en	%spellout-numbering-year	6	six
+en	%spellout-numbering-year	7	seven
+en	%spellout-numbering-year	8	eight
+en	%spellout-numbering-year	9	nine
+en	%spellout-numbering-year	10	ten
+en	%spellout-numbering-year	11	eleven
+en	%spellout-numbering-year	12	twelve
+en	%spellout-numbering-year	13	thirteen
+en	%spellout-numbering-year	14	fourteen
+en	%spellout-numbering-year	15	fifteen
+en	%spellout-numbering-year	16	sixteen
+en	%spellout-numbering-year	17	seventeen
+en	%spellout-numbering-year	18	eighteen
+en	%spellout-numbering-year	19	nineteen
+en	%spellout-numbering-year	20	twenty
+en	%spellout-numbering-year	21	twenty-one
+en	%spellout-numbering-year	31	thirty-one
+en	%spellout-numbering-year	42	forty-two
+en	%spellout-numbering-year	57	fifty-seven
+en	%spellout-numbering-year	68	sixty-eight
+en	%spellout-numbering-year	71	seventy-one
+en	%spellout-numbering-year	80	eighty
+en	%spellout-numbering-year	81	eighty-one
+en	%spellout-numbering-year	90	ninety
+en	%spellout-numbering-year	91	ninety-one
+en	%spellout-numbering-year	99	ninety-nine
+en	%spellout-numbering-year	100	one hundred
+en	%spellout-numbering-year	101	one hundred one
+en	%spellout-numbering-year	111	one hundred eleven
+en	%spellout-numbering-year	171	one hundred seventy-one
+en	%spellout-numbering-year	200	two hundred
+en	%spellout-numbering-year	201	two hundred one
+en	%spellout-numbering-year	221	two hundred twenty-one
+en	%spellout-numbering-year	999	nine hundred ninety-nine
+en	%spellout-numbering-year	1000	one thousand
+en	%spellout-numbering-year	1001	one thousand one
+en	%spellout-numbering-year	1100	eleven hundred
+en	%spellout-numbering-year	1789	seventeen eighty-nine
+en	%spellout-numbering-year	1936	nineteen thirty-six
+en	%spellout-numbering-year	1977	nineteen seventy-seven
+en	%spellout-numbering-year	2000	two thousand
+en	%spellout-numbering-year	2005	two thousand five
+en	%spellout-numbering-year	2024	twenty twenty-four
+en	%spellout-numbering-year	21000	twenty-one thousand
+en	%spellout-numbering-year	1000000	one million
+en	%spellout-numbering-year	2000000	two million
+en	%spellout-numbering-year	21000000	twenty-one million
+en	%spellout-numbering-year	1000000000	one billion
+en	%spellout-numbering-year	0.5	0.5
+en	%spellout-numbering-year	2.5	2.5
+en	%spellout-numbering-year	3.05	3
+en	%spellout-numbering-year	12.75	12.8
+en	%spellout-numbering-year	1.125	1.1
+en	%spellout-numbering	0	zero
+en	%spellout-numbering	1	one
+en	%spellout-numbering	2	two
+en	%spellout-numbering	3	three
+en	%spellout-numbering	4	four
+en	%spellout-numbering	5	five
+en	%spellout-numbering	6	six
+en	%spellout-numbering	7	seven
+en	%spellout-numbering	8	eight
+en	%spellout-numbering	9	nine
+en	%spellout-numbering	10	ten
+en	%spellout-numbering	11	eleven
+en	%spellout-numbering	12	twelve
+en	%spellout-numbering	13	thirteen
+en	%spellout-numbering	14	fourteen
+en	%spellout-numbering	15	fifteen
+en	%spellout-numbering	16	sixteen
+en	%spellout-numbering	17	seventeen
+en	%spellout-numbering	18	eighteen
+en	%spellout-numbering	19	nineteen
+en	%spellout-numbering	20	twenty
+en	%spellout-numbering	21	twenty-one
+en	%spellout-numbering	31	thirty-one
+en	%spellout-numbering	42	forty-two
+en	%spellout-numbering	57	fifty-seven
+en	%spellout-numbering	68	sixty-eight
+en	%spellout-numbering	71	seventy-one
+en	%spellout-numbering	80	eighty
+en	%spellout-numbering	81	eighty-one
+en	%spellout-numbering	90	ninety
+en	%spellout-numbering	91	ninety-one
+en	%spellout-numbering	99	ninety-nine
+en	%spellout-numbering	100	one hundred
+en	%spellout-numbering	101	one hundred one
+en	%spellout-numbering	111	one hundred eleven
+en	%spellout-numbering	171	one hundred seventy-one
+en	%spellout-numbering	200	two hundred
+en	%spellout-numbering	201	two hundred one
+en	%spellout-numbering	221	two hundred twenty-one
+en	%spellout-numbering	999	nine hundred ninety-nine
+en	%spellout-numbering	1000	one thousand
+en	%spellout-numbering	1001	one thousand one
+en	%spellout-numbering	1100	one thousand one hundred
+en	%spellout-numbering	1789	one thousand seven hundred eighty-nine
+en	%spellout-numbering	1936	one thousand nine hundred thirty-six
+en	%spellout-numbering	1977	one thousand nine hundred seventy-seven
+en	%spellout-numbering	2000	two thousand
+en	%spellout-numbering	2005	two thousand five
+en	%spellout-numbering	2024	two thousand twenty-four
+en	%spellout-numbering	21000	twenty-one thousand
+en	%spellout-numbering	1000000	one million
+en	%spellout-numbering	2000000	two million
+en	%spellout-numbering	21000000	twenty-one million
+en	%spellout-numbering	1000000000	one billion
+en	%spellout-numbering	0.5	zero point five
+en	%spellout-numbering	2.5	two point five
+en	%spellout-numbering	3.05	three point zero five
+en	%spellout-numbering	12.75	twelve point seven five
+en	%spellout-numbering	1.125	one point one two five
+en	%spellout-numbering-verbose	0	zero
+en	%spellout-numbering-verbose	1	one
+en	%spellout-numbering-verbose	2	two
+en	%spellout-numbering-verbose	3	three
+en	%spellout-numbering-verbose	4	four
+en	%spellout-numbering-verbose	5	five
+en	%spellout-numbering-verbose	6	six
+en	%spellout-numbering-verbose	7	seven
+en	%spellout-numbering-verbose	8	eight
+en	%spellout-numbering-verbose	9	nine
+en	%spellout-numbering-verbose	10	ten
+en	%spellout-numbering-verbose	11	eleven
+en	%spellout-numbering-verbose	12	twelve
+en	%spellout-numbering-verbose	13	thirteen
+en	%spellout-numbering-verbose	14	fourteen
+en	%spellout-numbering-verbose	15	fifteen
+en	%spellout-numbering-verbose	16	sixteen
+en	%spellout-numbering-verbose	17	seventeen
+en	%spellout-numbering-verbose	18	eighteen
+en	%spellout-numbering-verbose	19	nineteen
+en	%spellout-numbering-verbose	20	twenty
+en	%spellout-numbering-verbose	21	twenty-one
+en	%spellout-numbering-verbose	31	thirty-one
+en	%spellout-numbering-verbose	42	forty-two
+en	%spellout-numbering-verbose	57	fifty-seven
+en	%spellout-numbering-verbose	68	sixty-eight
+en	%spellout-numbering-verbose	71	seventy-one
+en	%spellout-numbering-verbose	80	eighty
+en	%spellout-numbering-verbose	81	eighty-one
+en	%spellout-numbering-verbose	90	ninety
+en	%spellout-numbering-verbose	91	ninety-one
+en	%spellout-numbering-verbose	99	ninety-nine
+en	%spellout-numbering-verbose	100	one hundred
+en	%spellout-numbering-verbose	101	one hundred and one
+en	%spellout-numbering-verbose	111	one hundred and eleven
+en	%spellout-numbering-verbose	171	one hundred and seventy-one
+en	%spellout-numbering-verbose	200	two hundred
+en	%spellout-numbering-verbose	201	two hundred and one
+en	%spellout-numbering-verbose	221	two hundred and twenty-one
+en	%spellout-numbering-verbose	999	nine hundred and ninety-nine
+en	%spellout-numbering-verbose	1000	one thousand
+en	%spellout-numbering-verbose	1001	one thousand and one
+en	%spellout-numbering-verbose	1100	one thousand one hundred
+en	%spellout-numbering-verbose	1789	one thousand seven hundred and eighty-nine
+en	%spellout-numbering-verbose	1936	one thousand nine hundred and thirty-six
+en	%spellout-numbering-verbose	1977	one thousand nine hundred and seventy-seven
+en	%spellout-numbering-verbose	2000	two thousand
+en	%spellout-numbering-verbose	2005	two thousand and five
+en	%spellout-numbering-verbose	2024	two thousand and twenty-four
+en	%spellout-numbering-verbose	21000	twenty-one thousand
+en	%spellout-numbering-verbose	1000000	one million
+en	%spellout-numbering-verbose	2000000	two million
+en	%spellout-numbering-verbose	21000000	twenty-one million
+en	%spellout-numbering-verbose	1000000000	one billion
+en	%spellout-numbering-verbose	0.5	zero point five
+en	%spellout-numbering-verbose	2.5	two point five
+en	%spellout-numbering-verbose	3.05	three point zero five
+en	%spellout-numbering-verbose	12.75	twelve point seven five
+en	%spellout-numbering-verbose	1.125	one point one two five
+en	%spellout-cardinal	0	zero
+en	%spellout-cardinal	1	one
+en	%spellout-cardinal	2	two
+en	%spellout-cardinal	3	three
+en	%spellout-cardinal	4	four
+en	%spellout-cardinal	5	five
+en	%spellout-cardinal	6	six
+en	%spellout-cardinal	7	seven
+en	%spellout-cardinal	8	eight
+en	%spellout-cardinal	9	nine
+en	%spellout-cardinal	10	ten
+en	%spellout-cardinal	11	eleven
+en	%spellout-cardinal	12	twelve
+en	%spellout-cardinal	13	thirteen
+en	%spellout-cardinal	14	fourteen
+en	%spellout-cardinal	15	fifteen
+en	%spellout-cardinal	16	sixteen
+en	%spellout-cardinal	17	seventeen
+en	%spellout-cardinal	18	eighteen
+en	%spellout-cardinal	19	nineteen
+en	%spellout-cardinal	20	twenty
+en	%spellout-cardinal	21	twenty-one
+en	%spellout-cardinal	31	thirty-one
+en	%spellout-cardinal	42	forty-two
+en	%spellout-cardinal	57	fifty-seven
+en	%spellout-cardinal	68	sixty-eight
+en	%spellout-cardinal	71	seventy-one
+en	%spellout-cardinal	80	eighty
+en	%spellout-cardinal	81	eighty-one
+en	%spellout-cardinal	90	ninety
+en	%spellout-cardinal	91	ninety-one
+en	%spellout-cardinal	99	ninety-nine
+en	%spellout-cardinal	100	one hundred
+en	%spellout-cardinal	101	one hundred one
+en	%spellout-cardinal	111	one hundred eleven
+en	%spellout-cardinal	171	one hundred seventy-one
+en	%spellout-cardinal	200	two hundred
+en	%spellout-cardinal	201	two hundred one
+en	%spellout-cardinal	221	two hundred twenty-one
+en	%spellout-cardinal	999	nine hundred ninety-nine
+en	%spellout-cardinal	1000	one thousand
+en	%spellout-cardinal	1001	one thousand one
+en	%spellout-cardinal	1100	one thousand one hundred
+en	%spellout-cardinal	1789	one thousand seven hundred eighty-nine
+en	%spellout-cardinal	1936	one thousand nine hundred thirty-six
+en	%spellout-cardinal	1977	one thousand nine hundred seventy-seven
+en	%spellout-cardinal	2000	two thousand
+en	%spellout-cardinal	2005	two thousand five
+en	%spellout-cardinal	2024	two thousand twenty-four
+en	%spellout-cardinal	21000	twenty-one thousand
+en	%spellout-cardinal	1000000	one million
+en	%spellout-cardinal	2000000	two million
+en	%spellout-cardinal	21000000	twenty-one million
+en	%spellout-cardinal	1000000000	one billion
+en	%spellout-cardinal	0.5	zero point five
+en	%spellout-cardinal	2.5	two point five
+en	%spellout-cardinal	3.05	three point zero five
+en	%spellout-cardinal	12.75	twelve point seven five
+en	%spellout-cardinal	1.125	one point one two five
+en	%spellout-cardinal-verbose	0	zero
+en	%spellout-cardinal-verbose	1	one
+en	%spellout-cardinal-verbose	2	two
+en	%spellout-cardinal-verbose	3	three
+en	%spellout-cardinal-verbose	4	four
+en	%spellout-cardinal-verbose	5	five
+en	%spellout-cardinal-verbose	6	six
+en	%spellout-cardinal-verbose	7	seven
+en	%spellout-cardinal-verbose	8	eight
+en	%spellout-cardinal-verbose	9	nine
+en	%spellout-cardinal-verbose	10	ten
+en	%spellout-cardinal-verbose	11	eleven
+en	%spellout-cardinal-verbose	12	twelve
+en	%spellout-cardinal-verbose	13	thirteen
+en	%spellout-cardinal-verbose	14	fourteen
+en	%spellout-cardinal-verbose	15	fifteen
+en	%spellout-cardinal-verbose	16	sixteen
+en	%spellout-cardinal-verbose	17	seventeen
+en	%spellout-cardinal-verbose	18	eighteen
+en	%spellout-cardinal-verbose	19	nineteen
+en	%spellout-cardinal-verbose	20	twenty
+en	%spellout-cardinal-verbose	21	twenty-one
+en	%spellout-cardinal-verbose	31	thirty-one
+en	%spellout-cardinal-verbose	42	forty-two
+en	%spellout-cardinal-verbose	57	fifty-seven
+en	%spellout-cardinal-verbose	68	sixty-eight
+en	%spellout-cardinal-verbose	71	seventy-one
+en	%spellout-cardinal-verbose	80	eighty
+en	%spellout-cardinal-verbose	81	eighty-one
+en	%spellout-cardinal-verbose	90	ninety
+en	%spellout-cardinal-verbose	91	ninety-one
+en	%spellout-cardinal-verbose	99	ninety-nine
+en	%spellout-cardinal-verbose	100	one hundred
+en	%spellout-cardinal-verbose	101	one hundred and one
+en	%spellout-cardinal-verbose	111	one hundred and eleven
+en	%spellout-cardinal-verbose	171	one hundred and seventy-one
+en	%spellout-cardinal-verbose	200	two hundred
+en	%spellout-cardinal-verbose	201	two hundred and one
+en	%spellout-cardinal-verbose	221	two hundred and twenty-one
+en	%spellout-cardinal-verbose	999	nine hundred and ninety-nine
+en	%spellout-cardinal-verbose	1000	one thousand
+en	%spellout-cardinal-verbose	1001	one thousand and one
+en	%spellout-cardinal-verbose	1100	one thousand one hundred
+en	%spellout-cardinal-verbose	1789	one thousand seven hundred and eighty-nine
+en	%spellout-cardinal-verbose	1936	one thousand nine hundred and thirty-six
+en	%spellout-cardinal-verbose	1977	one thousand nine hundred and seventy-seven
+en	%spellout-cardinal-verbose	2000	two thousand
+en	%spellout-cardinal-verbose	2005	two thousand and five
+en	%spellout-cardinal-verbose	2024	two thousand and twenty-four
+en	%spellout-cardinal-verbose	21000	twenty-one thousand
+en	%spellout-cardinal-verbose	1000000	one million
+en	%spellout-cardinal-verbose	2000000	two million
+en	%spellout-cardinal-verbose	21000000	twenty-one million
+en	%spellout-cardinal-verbose	1000000000	one billion
+en	%spellout-cardinal-verbose	0.5	zero point five
+en	%spellout-cardinal-verbose	2.5	two point five
+en	%spellout-cardinal-verbose	3.05	three point zero five
+en	%spellout-cardinal-verbose	12.75	twelve point seven five
+en	%spellout-cardinal-verbose	1.125	one point one two five
+en	%spellout-ordinal	0	zeroth
+en	%spellout-ordinal	1	first
+en	%spellout-ordinal	2	second
+en	%spellout-ordinal	3	third
+en	%spellout-ordinal	4	fourth
+en	%spellout-ordinal	5	fifth
+en	%spellout-ordinal	6	sixth
+en	%spellout-ordinal	7	seventh
+en	%spellout-ordinal	8	eighth
+en	%spellout-ordinal	9	ninth
+en	%spellout-ordinal	10	tenth
+en	%spellout-ordinal	11	eleventh
+en	%spellout-ordinal	12	twelfth
+en	%spellout-ordinal	13	thirteenth
+en	%spellout-ordinal	14	fourteenth
+en	%spellout-ordinal	15	fifteenth
+en	%spellout-ordinal	16	sixteenth
+en	%spellout-ordinal	17	seventeenth
+en	%spellout-ordinal	18	eighteenth
+en	%spellout-ordinal	19	nineteenth
+en	%spellout-ordinal	20	twentieth
+en	%spellout-ordinal	21	twenty-first
+en	%spellout-ordinal	31	thirty-first
+en	%spellout-ordinal	42	forty-second
+en	%spellout-ordinal	57	fifty-seventh
+en	%spellout-ordinal	68	sixty-eighth
+en	%spellout-ordinal	71	seventy-first
+en	%spellout-ordinal	80	eightieth
+en	%spellout-ordinal	81	eighty-first
+en	%spellout-ordinal	90	ninetieth
+en	%spellout-ordinal	91	ninety-first
+en	%spellout-ordinal	99	ninety-ninth
+en	%spellout-ordinal	100	one hundredth
+en	%spellout-ordinal	101	one hundred first
+en	%spellout-ordinal	111	one hundred eleventh
+en	%spellout-ordinal	171	one hundred seventy-first
+en	%spellout-ordinal	200	two hundredth
+en	%spellout-ordinal	201	two hundred first
+en	%spellout-ordinal	221	two hundred twenty-first
+en	%spellout-ordinal	999	nine hundred ninety-ninth
+en	%spellout-ordinal	1000	one thousandth
+en	%spellout-ordinal	1001	one thousand first
+en	%spellout-ordinal	1100	one thousand one hundredth
+en	%spellout-ordinal	1789	one thousand seven hundred eighty-ninth
+en	%spellout-ordinal	1936	one thousand nine hundred thirty-sixth
+en	%spellout-ordinal	1977	one thousand nine hundred seventy-seventh
+en	%spellout-ordinal	2000	two thousandth
+en	%spellout-ordinal	2005	two thousand fifth
+en	%spellout-ordinal	2024	two thousand twenty-fourth
+en	%spellout-ordinal	21000	twenty-one thousandth
+en	%spellout-ordinal	1000000	one millionth
+en	%spellout-ordinal	2000000	two millionth
+en	%spellout-ordinal	21000000	twenty-one millionth
+en	%spellout-ordinal	1000000000	one billionth
+en	%spellout-ordinal	0.5	0.5
+en	%spellout-ordinal	2.5	2.5
+en	%spellout-ordinal	3.05	3
+en	%spellout-ordinal	12.75	12.8
+en	%spellout-ordinal	1.125	1.1
+en	%spellout-ordinal-verbose	0	zeroth
+en	%spellout-ordinal-verbose	1	first
+en	%spellout-ordinal-verbose	2	second
+en	%spellout-ordinal-verbose	3	third
+en	%spellout-ordinal-verbose	4	fourth
+en	%spellout-ordinal-verbose	5	fifth
+en	%spellout-ordinal-verbose	6	sixth
+en	%spellout-ordinal-verbose	7	seventh
+en	%spellout-ordinal-verbose	8	eighth
+en	%spellout-ordinal-verbose	9	ninth
+en	%spellout-ordinal-verbose	10	tenth
+en	%spellout-ordinal-verbose	11	eleventh
+en	%spellout-ordinal-verbose	12	twelfth
+en	%spellout-ordinal-verbose	13	thirteenth
+en	%spellout-ordinal-verbose	14	fourteenth
+en	%spellout-ordinal-verbose	15	fifteenth
+en	%spellout-ordinal-verbose	16	sixteenth
+en	%spellout-ordinal-verbose	17	seventeenth
+en	%spellout-ordinal-verbose	18	eighteenth
+en	%spellout-ordinal-verbose	19	nineteenth
+en	%spellout-ordinal-verbose	20	twentieth
+en	%spellout-ordinal-verbose	21	twenty-first
+en	%spellout-ordinal-verbose	31	thirty-first
+en	%spellout-ordinal-verbose	42	forty-second
+en	%spellout-ordinal-verbose	57	fifty-seventh
+en	%spellout-ordinal-verbose	68	sixty-eighth
+en	%spellout-ordinal-verbose	71	seventy-first
+en	%spellout-ordinal-verbose	80	eightieth
+en	%spellout-ordinal-verbose	81	eighty-first
+en	%spellout-ordinal-verbose	90	ninetieth
+en	%spellout-ordinal-verbose	91	ninety-first
+en	%spellout-ordinal-verbose	99	ninety-ninth
+en	%spellout-ordinal-verbose	100	one hundredth
+en	%spellout-ordinal-verbose	101	one hundred and first
+en	%spellout-ordinal-verbose	111	one hundred and eleventh
+en	%spellout-ordinal-verbose	171	one hundred and seventy-first
+en	%spellout-ordinal-verbose	200	two hundredth
+en	%spellout-ordinal-verbose	201	two hundred and first
+en	%spellout-ordinal-verbose	221	two hundred and twenty-first
+en	%spellout-ordinal-verbose	999	nine hundred and ninety-ninth
+en	%spellout-ordinal-verbose	1000	one thousandth
+en	%spellout-ordinal-verbose	1001	one thousand and first
+en	%spellout-ordinal-verbose	1100	one thousand one hundredth
+en	%spellout-ordinal-verbose	1789	one thousand seven hundred and eighty-ninth
+en	%spellout-ordinal-verbose	1936	one thousand nine hundred and thirty-sixth
+en	%spellout-ordinal-verbose	1977	one thousand nine hundred and seventy-seventh
+en	%spellout-ordinal-verbose	2000	two thousandth
+en	%spellout-ordinal-verbose	2005	two thousand and fifth
+en	%spellout-ordinal-verbose	2024	two thousand and twenty-fourth
+en	%spellout-ordinal-verbose	21000	twenty-one thousandth
+en	%spellout-ordinal-verbose	1000000	one millionth
+en	%spellout-ordinal-verbose	2000000	two millionth
+en	%spellout-ordinal-verbose	21000000	twenty-one millionth
+en	%spellout-ordinal-verbose	1000000000	one billionth
+en	%spellout-ordinal-verbose	0.5	0.5
+en	%spellout-ordinal-verbose	2.5	2.5
+en	%spellout-ordinal-verbose	3.05	3
+en	%spellout-ordinal-verbose	12.75	12.8
+en	%spellout-ordinal-verbose	1.125	1.1
+fr	%spellout-numbering-year	0	zéro
+fr	%spellout-numbering-year	1	un
+fr	%spellout-numbering-year	2	deux
+fr	%spellout-numbering-year	3	trois
+fr	%spellout-numbering-year	4	quatre
+fr	%spellout-numbering-year	5	cinq
+fr	%spellout-numbering-year	6	six
+fr	%spellout-numbering-year	7	sept
+fr	%spellout-numbering-year	8	huit
+fr	%spellout-numbering-year	9	neuf
+fr	%spellout-numbering-year	10	dix
+fr	%spellout-numbering-year	11	onze
+fr	%spellout-numbering-year	12	douze
+fr	%spellout-numbering-year	13	treize
+fr	%spellout-numbering-year	14	quatorze
+fr	%spellout-numbering-year	15	quinze
+fr	%spellout-numbering-year	16	seize
+fr	%spellout-numbering-year	17	dix-sept
+fr	%spellout-numbering-year	18	dix-huit
+fr	%spellout-numbering-year	19	dix-neuf
+fr	%spellout-numbering-year	20	vingt
+fr	%spellout-numbering-year	21	vingt-et-un
+fr	%spellout-numbering-year	31	trente-et-un
+fr	%spellout-numbering-year	42	quarante-deux
+fr	%spellout-numbering-year	57	cinquante-sept
+fr	%spellout-numbering-year	68	soixante-huit
+fr	%spellout-numbering-year	71	soixante-et-onze
+fr	%spellout-numbering-year	80	quatre-vingts
+fr	%spellout-numbering-year	81	quatre-vingt-un
+fr	%spellout-numbering-year	90	quatre-vingt-dix
+fr	%spellout-numbering-year	91	quatre-vingt-onze
+fr	%spellout-numbering-year	99	quatre-vingt-dix-neuf
+fr	%spellout-numbering-year	100	cent
+fr	%spellout-numbering-year	101	cent un
+fr	%spellout-numbering-year	111	cent onze
+fr	%spellout-numbering-year	171	cent soixante-et-onze
+fr	%spellout-numbering-year	200	deux cents
+fr	%spellout-numbering-year	201	deux cent un
+fr	%spellout-numbering-year	221	deux cent vingt-et-un
+fr	%spellout-numbering-year	999	neuf cent quatre-vingt-dix-neuf
+fr	%spellout-numbering-year	1000	mille
+fr	%spellout-numbering-year	1001	mille un
+fr	%spellout-numbering-year	1100	onze-cents
+fr	%spellout-numbering-year	1789	dix-sept-cent quatre-vingt-neuf
+fr	%spellout-numbering-year	1936	dix-neuf-cent trente-six
+fr	%spellout-numbering-year	1977	dix-neuf-cent soixante-dix-sept
+fr	%spellout-numbering-year	2000	deux mille
+fr	%spellout-numbering-year	2005	deux mille cinq
+fr	%spellout-numbering-year	2024	deux mille vingt-quatre
+fr	%spellout-numbering-year	21000	vingt-et-un mille
+fr	%spellout-numbering-year	1000000	un million
+fr	%spellout-numbering-year	2000000	deux millions
+fr	%spellout-numbering-year	21000000	vingt-et-un millions
+fr	%spellout-numbering-year	1000000000	un milliard
+fr	%spellout-numbering-year	0.5	0,5
+fr	%spellout-numbering-year	2.5	2,5
+fr	%spellout-numbering-year	3.05	3,0
+fr	%spellout-numbering-year	12.75	12,8
+fr	%spellout-numbering-year	1.125	1,1
+fr	%spellout-numbering	0	zéro
+fr	%spellout-numbering	1	un
+fr	%spellout-numbering	2	deux
+fr	%spellout-numbering	3	trois
+fr	%spellout-numbering	4	quatre
+fr	%spellout-numbering	5	cinq
+fr	%spellout-numbering	6	six
+fr	%spellout-numbering	7	sept
+fr	%spellout-numbering	8	huit
+fr	%spellout-numbering	9	neuf
+fr	%spellout-numbering	10	dix
+fr	%spellout-numbering	11	onze
+fr	%spellout-numbering	12	douze
+fr	%spellout-numbering	13	treize
+fr	%spellout-numbering	14	quatorze
+fr	%spellout-numbering	15	quinze
+fr	%spellout-numbering	16	seize
+fr	%spellout-numbering	17	dix-sept
+fr	%spellout-numbering	18	dix-huit
+fr	%spellout-numbering	19	dix-neuf
+fr	%spellout-numbering	20	vingt
+fr	%spellout-numbering	21	vingt-et-un
+fr	%spellout-numbering	31	trente-et-un
+fr	%spellout-numbering	42	quarante-deux
+fr	%spellout-numbering	57	cinquante-sept
+fr	%spellout-numbering	68	soixante-huit
+fr	%spellout-numbering	71	soixante-et-onze
+fr	%spellout-numbering	80	quatre-vingts
+fr	%spellout-numbering	81	quatre-vingt-un
+fr	%spellout-numbering	90	quatre-vingt-dix
+fr	%spellout-numbering	91	quatre-vingt-onze
+fr	%spellout-numbering	99	quatre-vingt-dix-neuf
+fr	%spellout-numbering	100	cent
+fr	%spellout-numbering	101	cent un
+fr	%spellout-numbering	111	cent onze
+fr	%spellout-numbering	171	cent soixante-et-onze
+fr	%spellout-numbering	200	deux cents
+fr	%spellout-numbering	201	deux cent un
+fr	%spellout-numbering	221	deux cent vingt-et-un
+fr	%spellout-numbering	999	neuf cent quatre-vingt-dix-neuf
+fr	%spellout-numbering	1000	mille
+fr	%spellout-numbering	1001	mille un
+fr	%spellout-numbering	1100	mille cent
+fr	%spellout-numbering	1789	mille sept cent quatre-vingt-neuf
+fr	%spellout-numbering	1936	mille neuf cent trente-six
+fr	%spellout-numbering	1977	mille neuf cent soixante-dix-sept
+fr	%spellout-numbering	2000	deux mille
+fr	%spellout-numbering	2005	deux mille cinq
+fr	%spellout-numbering	2024	deux mille vingt-quatre
+fr	%spellout-numbering	21000	vingt-et-un mille
+fr	%spellout-numbering	1000000	un million
+fr	%spellout-numbering	2000000	deux millions
+fr	%spellout-numbering	21000000	vingt-et-un millions
+fr	%spellout-numbering	1000000000	un milliard
+fr	%spellout-numbering	0.5	zéro virgule cinq
+fr	%spellout-numbering	2.5	deux virgule cinq
+fr	%spellout-numbering	3.05	trois virgule zéro cinq
+fr	%spellout-numbering	12.75	douze virgule sept cinq
+fr	%spellout-numbering	1.125	un virgule un deux cinq
+fr	%spellout-cardinal-masculine	0	zéro
+fr	%spellout-cardinal-masculine	1	un
+fr	%spellout-cardinal-masculine	2	deux
+fr	%spellout-cardinal-masculine	3	trois
+fr	%spellout-cardinal-masculine	4	quatre
+fr	%spellout-cardinal-masculine	5	cinq
+fr	%spellout-cardinal-masculine	6	six
+fr	%spellout-cardinal-masculine	7	sept
+fr	%spellout-cardinal-masculine	8	huit
+fr	%spellout-cardinal-masculine	9	neuf
+fr	%spellout-cardinal-masculine	10	dix
+fr	%spellout-cardinal-masculine	11	onze
+fr	%spellout-cardinal-masculine	12	douze
+fr	%spellout-cardinal-masculine	13	treize
+fr	%spellout-cardinal-masculine	14	quatorze
+fr	%spellout-cardinal-masculine	15	quinze
+fr	%spellout-cardinal-masculine	16	seize
+fr	%spellout-cardinal-masculine	17	dix-sept
+fr	%spellout-cardinal-masculine	18	dix-huit
+fr	%spellout-cardinal-masculine	19	dix-neuf
+fr	%spellout-cardinal-masculine	20	vingt
+fr	%spellout-cardinal-masculine	21	vingt-et-un
+fr	%spellout-cardinal-masculine	31	trente-et-un
+fr	%spellout-cardinal-masculine	42	quarante-deux
+fr	%spellout-cardinal-masculine	57	cinquante-sept
+fr	%spellout-cardinal-masculine	68	soixante-huit
+fr	%spellout-cardinal-masculine	71	soixante-et-onze
+fr	%spellout-cardinal-masculine	80	quatre-vingts
+fr	%spellout-cardinal-masculine	81	quatre-vingt-un
+fr	%spellout-cardinal-masculine	90	quatre-vingt-dix
+fr	%spellout-cardinal-masculine	91	quatre-vingt-onze
+fr	%spellout-cardinal-masculine	99	quatre-vingt-dix-neuf
+fr	%spellout-cardinal-masculine	100	cent
+fr	%spellout-cardinal-masculine	101	cent un
+fr	%spellout-cardinal-masculine	111	cent onze
+fr	%spellout-cardinal-masculine	171	cent soixante-et-onze
+fr	%spellout-cardinal-masculine	200	deux cents
+fr	%spellout-cardinal-masculine	201	deux cent un
+fr	%spellout-cardinal-masculine	221	deux cent vingt-et-un
+fr	%spellout-cardinal-masculine	999	neuf cent quatre-vingt-dix-neuf
+fr	%spellout-cardinal-masculine	1000	mille
+fr	%spellout-cardinal-masculine	1001	mille un
+fr	%spellout-cardinal-masculine	1100	mille cent
+fr	%spellout-cardinal-masculine	1789	mille sept cent quatre-vingt-neuf
+fr	%spellout-cardinal-masculine	1936	mille neuf cent trente-six
+fr	%spellout-cardinal-masculine	1977	mille neuf cent soixante-dix-sept
+fr	%spellout-cardinal-masculine	2000	deux mille
+fr	%spellout-cardinal-masculine	2005	deux mille cinq
+fr	%spellout-cardinal-masculine	2024	deux mille vingt-quatre
+fr	%spellout-cardinal-masculine	21000	vingt-et-un mille
+fr	%spellout-cardinal-masculine	1000000	un million
+fr	%spellout-cardinal-masculine	2000000	deux millions
+fr	%spellout-cardinal-masculine	21000000	vingt-et-un millions
+fr	%spellout-cardinal-masculine	1000000000	un milliard
+fr	%spellout-cardinal-masculine	0.5	zéro virgule cinq
+fr	%spellout-cardinal-masculine	2.5	deux virgule cinq
+fr	%spellout-cardinal-masculine	3.05	trois virgule zéro cinq
+fr	%spellout-cardinal-masculine	12.75	douze virgule sept cinq
+fr	%spellout-cardinal-masculine	1.125	un virgule un deux cinq
+fr	%spellout-cardinal-feminine	0	zéro
+fr	%spellout-cardinal-feminine	1	une
+fr	%spellout-cardinal-feminine	2	deux
+fr	%spellout-cardinal-feminine	3	trois
+fr	%spellout-cardinal-feminine	4	quatre
+fr	%spellout-cardinal-feminine	5	cinq
+fr	%spellout-cardinal-feminine	6	six
+fr	%spellout-cardinal-feminine	7	sept
+fr	%spellout-cardinal-feminine	8	huit
+fr	%spellout-cardinal-feminine	9	neuf
+fr	%spellout-cardinal-feminine	10	dix
+fr	%spellout-cardinal-feminine	11	onze
+fr	%spellout-cardinal-feminine	12	douze
+fr	%spellout-cardinal-feminine	13	treize
+fr	%spellout-cardinal-feminine	14	quatorze
+fr	%spellout-cardinal-feminine	15	quinze
+fr	%spellout-cardinal-feminine	16	seize
+fr	%spellout-cardinal-feminine	17	dix-sept
+fr	%spellout-cardinal-feminine	18	dix-huit
+fr	%spellout-cardinal-feminine	19	dix-neuf
+fr	%spellout-cardinal-feminine	20	vingt
+fr	%spellout-cardinal-feminine	21	vingt-et-une
+fr	%spellout-cardinal-feminine	31	trente-et-une
+fr	%spellout-cardinal-feminine	42	quarante-deux
+fr	%spellout-cardinal-feminine	57	cinquante-sept
+fr	%spellout-cardinal-feminine	68	soixante-huit
+fr	%spellout-cardinal-feminine	71	soixante-et-onze
+fr	%spellout-cardinal-feminine	80	quatre-vingts
+fr	%spellout-cardinal-feminine	81	quatre-vingt-une
+fr	%spellout-cardinal-feminine	90	quatre-vingt-dix
+fr	%spellout-cardinal-feminine	91	quatre-vingt-onze
+fr	%spellout-cardinal-feminine	99	quatre-vingt-dix-neuf
+fr	%spellout-cardinal-feminine	100	cent
+fr	%spellout-cardinal-feminine	101	cent une
+fr	%spellout-cardinal-feminine	111	cent onze
+fr	%spellout-cardinal-feminine	171	cent soixante-et-onze
+fr	%spellout-cardinal-feminine	200	deux cents
+fr	%spellout-cardinal-feminine	201	deux cent une
+fr	%spellout-cardinal-feminine	221	deux cent vingt-et-une
+fr	%spellout-cardinal-feminine	999	neuf cent quatre-vingt-dix-neuf
+fr	%spellout-cardinal-feminine	1000	mille
+fr	%spellout-cardinal-feminine	1001	mille une
+fr	%spellout-cardinal-feminine	1100	mille cent
+fr	%spellout-cardinal-feminine	1789	mille sept cent quatre-vingt-neuf
+fr	%spellout-cardinal-feminine	1936	mille neuf cent trente-six
+fr	%spellout-cardinal-feminine	1977	mille neuf cent soixante-dix-sept
+fr	%spellout-cardinal-feminine	2000	deux mille
+fr	%spellout-cardinal-feminine	2005	deux mille cinq
+fr	%spellout-cardinal-feminine	2024	deux mille vingt-quatre
+fr	%spellout-cardinal-feminine	21000	vingt-et-un mille
+fr	%spellout-cardinal-feminine	1000000	un million
+fr	%spellout-cardinal-feminine	2000000	deux millions
+fr	%spellout-cardinal-feminine	21000000	vingt-et-un millions
+fr	%spellout-cardinal-feminine	1000000000	un milliard
+fr	%spellout-cardinal-feminine	0.5	zéro virgule cinq
+fr	%spellout-cardinal-feminine	2.5	deux virgule cinq
+fr	%spellout-cardinal-feminine	3.05	trois virgule zéro cinq
+fr	%spellout-cardinal-feminine	12.75	douze virgule sept cinq
+fr	%spellout-cardinal-feminine	1.125	une virgule une deux cinq
+fr	%spellout-ordinal-masculine-plural	0	zéroièmes
+fr	%spellout-ordinal-masculine-plural	1	premiers
+fr	%spellout-ordinal-masculine-plural	2	deuxièmes
+fr	%spellout-ordinal-masculine-plural	3	troisièmes
+fr	%spellout-ordinal-masculine-plural	4	quatrièmes
+fr	%spellout-ordinal-masculine-plural	5	cinquièmes
+fr	%spellout-ordinal-masculine-plural	6	sixièmes
+fr	%spellout-ordinal-masculine-plural	7	septièmes
+fr	%spellout-ordinal-masculine-plural	8	huitièmes
+fr	%spellout-ordinal-masculine-plural	9	neuvièmes
+fr	%spellout-ordinal-masculine-plural	10	dixièmes
+fr	%spellout-ordinal-masculine-plural	11	onzièmes
+fr	%spellout-ordinal-masculine-plural	12	douzièmes
+fr	%spellout-ordinal-masculine-plural	13	treizièmes
+fr	%spellout-ordinal-masculine-plural	14	quatorzièmes
+fr	%spellout-ordinal-masculine-plural	15	quinzièmes
+fr	%spellout-ordinal-masculine-plural	16	seizièmes
+fr	%spellout-ordinal-masculine-plural	17	dix-septièmes
+fr	%spellout-ordinal-masculine-plural	18	dix-huitièmes
+fr	%spellout-ordinal-masculine-plural	19	dix-neuvièmes
+fr	%spellout-ordinal-masculine-plural	20	vingtièmes
+fr	%spellout-ordinal-masculine-plural	21	vingt-et-unièmes
+fr	%spellout-ordinal-masculine-plural	31	trente-et-unièmes
+fr	%spellout-ordinal-masculine-plural	42	quarante-deuxièmes
+fr	%spellout-ordinal-masculine-plural	57	cinquante-septièmes
+fr	%spellout-ordinal-masculine-plural	68	soixante-huitièmes
+fr	%spellout-ordinal-masculine-plural	71	soixante-et-onzièmes
+fr	%spellout-ordinal-masculine-plural	80	quatre-vingtièmes
+fr	%spellout-ordinal-masculine-plural	81	quatre-vingt-et-unièmes
+fr	%spellout-ordinal-masculine-plural	90	quatre-vingt-dixièmes
+fr	%spellout-ordinal-masculine-plural	91	quatre-vingt-et-onzièmes
+fr	%spellout-ordinal-masculine-plural	99	quatre-vingt-dix-neuvièmes
+fr	%spellout-ordinal-masculine-plural	100	centièmes
+fr	%spellout-ordinal-masculine-plural	101	cent-et-unièmes
+fr	%spellout-ordinal-masculine-plural	111	cent-et-onzièmes
+fr	%spellout-ordinal-masculine-plural	171	cent soixante-et-onzièmes
+fr	%spellout-ordinal-masculine-plural	200	deux centièmes
+fr	%spellout-ordinal-masculine-plural	201	deux cent-et-unièmes
+fr	%spellout-ordinal-masculine-plural	221	deux cent vingt-et-unièmes
+fr	%spellout-ordinal-masculine-plural	999	neuf cent quatre-vingt-dix-neuvièmes
+fr	%spellout-ordinal-masculine-plural	1000	millièmes
+fr	%spellout-ordinal-masculine-plural	1001	mille-et-unièmes
+fr	%spellout-ordinal-masculine-plural	1100	mille centièmes
+fr	%spellout-ordinal-masculine-plural	1789	mille sept cent quatre-vingt-neuvièmes
+fr	%spellout-ordinal-masculine-plural	1936	mille neuf cent trente-sixièmes
+fr	%spellout-ordinal-masculine-plural	1977	mille neuf cent soixante-dix-septièmes
+fr	%spellout-ordinal-masculine-plural	2000	deux millièmes
+fr	%spellout-ordinal-masculine-plural	2005	deux mille cinquièmes
+fr	%spellout-ordinal-masculine-plural	2024	deux mille vingt-quatrièmes
+fr	%spellout-ordinal-masculine-plural	21000	vingt-et-un millièmes
+fr	%spellout-ordinal-masculine-plural	1000000	un millionièmes
+fr	%spellout-ordinal-masculine-plural	2000000	deux millionièmes
+fr	%spellout-ordinal-masculine-plural	21000000	vingt-et-un millionièmes
+fr	%spellout-ordinal-masculine-plural	1000000000	un milliardièmes
+fr	%spellout-ordinal-masculine-plural	0.5	0,5s
+fr	%spellout-ordinal-masculine-plural	2.5	2,5s
+fr	%spellout-ordinal-masculine-plural	3.05	3s
+fr	%spellout-ordinal-masculine-plural	12.75	12,8s
+fr	%spellout-ordinal-masculine-plural	1.125	1,1s
+fr	%spellout-ordinal-masculine	0	zéroième
+fr	%spellout-ordinal-masculine	1	premier
+fr	%spellout-ordinal-masculine	2	deuxième
+fr	%spellout-ordinal-masculine	3	troisième
+fr	%spellout-ordinal-masculine	4	quatrième
+fr	%spellout-ordinal-masculine	5	cinquième
+fr	%spellout-ordinal-masculine	6	sixième
+fr	%spellout-ordinal-masculine	7	septième
+fr	%spellout-ordinal-masculine	8	huitième
+fr	%spellout-ordinal-masculine	9	neuvième
+fr	%spellout-ordinal-masculine	10	dixième
+fr	%spellout-ordinal-masculine	11	onzième
+fr	%spellout-ordinal-masculine	12	douzième
+fr	%spellout-ordinal-masculine	13	treizième
+fr	%spellout-ordinal-masculine	14	quatorzième
+fr	%spellout-ordinal-masculine	15	quinzième
+fr	%spellout-ordinal-masculine	16	seizième
+fr	%spellout-ordinal-masculine	17	dix-septième
+fr	%spellout-ordinal-masculine	18	dix-huitième
+fr	%spellout-ordinal-masculine	19	dix-neuvième
+fr	%spellout-ordinal-masculine	20	vingtième
+fr	%spellout-ordinal-masculine	21	vingt-et-unième
+fr	%spellout-ordinal-masculine	31	trente-et-unième
+fr	%spellout-ordinal-masculine	42	quarante-deuxième
+fr	%spellout-ordinal-masculine	57	cinquante-septième
+fr	%spellout-ordinal-masculine	68	soixante-huitième
+fr	%spellout-ordinal-masculine	71	soixante-et-onzième
+fr	%spellout-ordinal-masculine	80	quatre-vingtième
+fr	%spellout-ordinal-masculine	81	quatre-vingt-et-unième
+fr	%spellout-ordinal-masculine	90	quatre-vingt-dixième
+fr	%spellout-ordinal-masculine	91	quatre-vingt-et-onzième
+fr	%spellout-ordinal-masculine	99	quatre-vingt-dix-neuvième
+fr	%spellout-ordinal-masculine	100	centième
+fr	%spellout-ordinal-masculine	101	cent-et-unième
+fr	%spellout-ordinal-masculine	111	cent-et-onzième
+fr	%spellout-ordinal-masculine	171	cent soixante-et-onzième
+fr	%spellout-ordinal-masculine	200	deux centième
+fr	%spellout-ordinal-masculine	201	deux cent-et-unième
+fr	%spellout-ordinal-masculine	221	deux cent vingt-et-unième
+fr	%spellout-ordinal-masculine	999	neuf cent quatre-vingt-dix-neuvième
+fr	%spellout-ordinal-masculine	1000	millième
+fr	%spellout-ordinal-masculine	1001	mille-et-unième
+fr	%spellout-ordinal-masculine	1100	mille centième
+fr	%spellout-ordinal-masculine	1789	mille sept cent quatre-vingt-neuvième
+fr	%spellout-ordinal-masculine	1936	mille neuf cent trente-sixième
+fr	%spellout-ordinal-masculine	1977	mille neuf cent soixante-dix-septième
+fr	%spellout-ordinal-masculine	2000	deux millième
+fr	%spellout-ordinal-masculine	2005	deux mille cinquième
+fr	%spellout-ordinal-masculine	2024	deux mille vingt-quatrième
+fr	%spellout-ordinal-masculine	21000	vingt-et-un millième
+fr	%spellout-ordinal-masculine	1000000	un millionième
+fr	%spellout-ordinal-masculine	2000000	deux millionième
+fr	%spellout-ordinal-masculine	21000000	vingt-et-un millionième
+fr	%spellout-ordinal-masculine	1000000000	un milliardième
+fr	%spellout-ordinal-masculine	0.5	0,5
+fr	%spellout-ordinal-masculine	2.5	2,5
+fr	%spellout-ordinal-masculine	3.05	3
+fr	%spellout-ordinal-masculine	12.75	12,8
+fr	%spellout-ordinal-masculine	1.125	1,1
+fr	%spellout-ordinal-feminine-plural	0	zéroièmes
+fr	%spellout-ordinal-feminine-plural	1	premières
+fr	%spellout-ordinal-feminine-plural	2	deuxièmes
+fr	%spellout-ordinal-feminine-plural	3	troisièmes
+fr	%spellout-ordinal-feminine-plural	4	quatrièmes
+fr	%spellout-ordinal-feminine-plural	5	cinquièmes
+fr	%spellout-ordinal-feminine-plural	6	sixièmes
+fr	%spellout-ordinal-feminine-plural	7	septièmes
+fr	%spellout-ordinal-feminine-plural	8	huitièmes
+fr	%spellout-ordinal-feminine-plural	9	neuvièmes
+fr	%spellout-ordinal-feminine-plural	10	dixièmes
+fr	%spellout-ordinal-feminine-plural	11	onzièmes
+fr	%spellout-ordinal-feminine-plural	12	douzièmes
+fr	%spellout-ordinal-feminine-plural	13	treizièmes
+fr	%spellout-ordinal-feminine-plural	14	quatorzièmes
+fr	%spellout-ordinal-feminine-plural	15	quinzièmes
+fr	%spellout-ordinal-feminine-plural	16	seizièmes
+fr	%spellout-ordinal-feminine-plural	17	dix-septièmes
+fr	%spellout-ordinal-feminine-plural	18	dix-huitièmes
+fr	%spellout-ordinal-feminine-plural	19	dix-neuvièmes
+fr	%spellout-ordinal-feminine-plural	20	vingtièmes
+fr	%spellout-ordinal-feminine-plural	21	vingt-et-unièmes
+fr	%spellout-ordinal-feminine-plural	31	trente-et-unièmes
+fr	%spellout-ordinal-feminine-plural	42	quarante-deuxièmes
+fr	%spellout-ordinal-feminine-plural	57	cinquante-septièmes
+fr	%spellout-ordinal-feminine-plural	68	soixante-huitièmes
+fr	%spellout-ordinal-feminine-plural	71	soixante-et-onzièmes
+fr	%spellout-ordinal-feminine-plural	80	quatre-vingtièmes
+fr	%spellout-ordinal-feminine-plural	81	quatre-vingt-et-unièmes
+fr	%spellout-ordinal-feminine-plural	90	quatre-vingt-dixièmes
+fr	%spellout-ordinal-feminine-plural	91	quatre-vingt-et-onzièmes
+fr	%spellout-ordinal-feminine-plural	99	quatre-vingt-dix-neuvièmes
+fr	%spellout-ordinal-feminine-plural	100	centièmes
+fr	%spellout-ordinal-feminine-plural	101	cent-et-unièmes
+fr	%spellout-ordinal-feminine-plural	111	cent-et-onzièmes
+fr	%spellout-ordinal-feminine-plural	171	cent soixante-et-onzièmes
+fr	%spellout-ordinal-feminine-plural	200	deux centièmes
+fr	%spellout-ordinal-feminine-plural	201	deux cent-et-unièmes
+fr	%spellout-ordinal-feminine-plural	221	deux cent vingt-et-unièmes
+fr	%spellout-ordinal-feminine-plural	999	neuf cent quatre-vingt-dix-neuvièmes
+fr	%spellout-ordinal-feminine-plural	1000	millièmes
+fr	%spellout-ordinal-feminine-plural	1001	mille-et-unièmes
+fr	%spellout-ordinal-feminine-plural	1100	mille centièmes
+fr	%spellout-ordinal-feminine-plural	1789	mille sept cent quatre-vingt-neuvièmes
+fr	%spellout-ordinal-feminine-plural	1936	mille neuf cent trente-sixièmes
+fr	%spellout-ordinal-feminine-plural	1977	mille neuf cent soixante-dix-septièmes
+fr	%spellout-ordinal-feminine-plural	2000	deux millièmes
+fr	%spellout-ordinal-feminine-plural	2005	deux mille cinquièmes
+fr	%spellout-ordinal-feminine-plural	2024	deux mille vingt-quatrièmes
+fr	%spellout-ordinal-feminine-plural	21000	vingt-et-un millièmes
+fr	%spellout-ordinal-feminine-plural	1000000	un millionièmes
+fr	%spellout-ordinal-feminine-plural	2000000	deux millionièmes
+fr	%spellout-ordinal-feminine-plural	21000000	vingt-et-un millionièmes
+fr	%spellout-ordinal-feminine-plural	1000000000	un milliardièmes
+fr	%spellout-ordinal-feminine-plural	0.5	0,5s
+fr	%spellout-ordinal-feminine-plural	2.5	2,5s
+fr	%spellout-ordinal-feminine-plural	3.05	3s
+fr	%spellout-ordinal-feminine-plural	12.75	12,8s
+fr	%spellout-ordinal-feminine-plural	1.125	1,1s
+fr	%spellout-ordinal-feminine	0	zéroième
+fr	%spellout-ordinal-feminine	1	première
+fr	%spellout-ordinal-feminine	2	deuxième
+fr	%spellout-ordinal-feminine	3	troisième
+fr	%spellout-ordinal-feminine	4	quatrième
+fr	%spellout-ordinal-feminine	5	cinquième
+fr	%spellout-ordinal-feminine	6	sixième
+fr	%spellout-ordinal-feminine	7	septième
+fr	%spellout-ordinal-feminine	8	huitième
+fr	%spellout-ordinal-feminine	9	neuvième
+fr	%spellout-ordinal-feminine	10	dixième
+fr	%spellout-ordinal-feminine	11	onzième
+fr	%spellout-ordinal-feminine	12	douzième
+fr	%spellout-ordinal-feminine	13	treizième
+fr	%spellout-ordinal-feminine	14	quatorzième
+fr	%spellout-ordinal-feminine	15	quinzième
+fr	%spellout-ordinal-feminine	16	seizième
+fr	%spellout-ordinal-feminine	17	dix-septième
+fr	%spellout-ordinal-feminine	18	dix-huitième
+fr	%spellout-ordinal-feminine	19	dix-neuvième
+fr	%spellout-ordinal-feminine	20	vingtième
+fr	%spellout-ordinal-feminine	21	vingt-et-unième
+fr	%spellout-ordinal-feminine	31	trente-et-unième
+fr	%spellout-ordinal-feminine	42	quarante-deuxième
+fr	%spellout-ordinal-feminine	57	cinquante-septième
+fr	%spellout-ordinal-feminine	68	soixante-huitième
+fr	%spellout-ordinal-feminine	71	soixante-et-onzième
+fr	%spellout-ordinal-feminine	80	quatre-vingtième
+fr	%spellout-ordinal-feminine	81	quatre-vingt-et-unième
+fr	%spellout-ordinal-feminine	90	quatre-vingt-dixième
+fr	%spellout-ordinal-feminine	91	quatre-vingt-et-onzième
+fr	%spellout-ordinal-feminine	99	quatre-vingt-dix-neuvième
+fr	%spellout-ordinal-feminine	100	centième
+fr	%spellout-ordinal-feminine	101	cent-et-unième
+fr	%spellout-ordinal-feminine	111	cent-et-onzième
+fr	%spellout-ordinal-feminine	171	cent soixante-et-onzième
+fr	%spellout-ordinal-feminine	200	deux centième
+fr	%spellout-ordinal-feminine	201	deux cent-et-unième
+fr	%spellout-ordinal-feminine	221	deux cent vingt-et-unième
+fr	%spellout-ordinal-feminine	999	neuf cent quatre-vingt-dix-neuvième
+fr	%spellout-ordinal-feminine	1000	millième
+fr	%spellout-ordinal-feminine	1001	mille-et-unième
+fr	%spellout-ordinal-feminine	1100	mille centième
+fr	%spellout-ordinal-feminine	1789	mille sept cent quatre-vingt-neuvième
+fr	%spellout-ordinal-feminine	1936	mille neuf cent trente-sixième
+fr	%spellout-ordinal-feminine	1977	mille neuf cent soixante-dix-septième
+fr	%spellout-ordinal-feminine	2000	deux millième
+fr	%spellout-ordinal-feminine	2005	deux mille cinquième
+fr	%spellout-ordinal-feminine	2024	deux mille vingt-quatrième
+fr	%spellout-ordinal-feminine	21000	vingt-et-un millième
+fr	%spellout-ordinal-feminine	1000000	un millionième
+fr	%spellout-ordinal-feminine	2000000	deux millionième
+fr	%spellout-ordinal-feminine	21000000	vingt-et-un millionième
+fr	%spellout-ordinal-feminine	1000000000	un milliardième
+fr	%spellout-ordinal-feminine	0.5	0,5
+fr	%spellout-ordinal-feminine	2.5	2,5
+fr	%spellout-ordinal-feminine	3.05	3
+fr	%spellout-ordinal-feminine	12.75	12,8
+fr	%spellout-ordinal-feminine	1.125	1,1
+fr_CH	%spellout-numbering-year	0	zéro
+fr_CH	%spellout-numbering-year	1	un
+fr_CH	%spellout-numbering-year	2	deux
+fr_CH	%spellout-numbering-year	3	trois
+fr_CH	%spellout-numbering-year	4	quatre
+fr_CH	%spellout-numbering-year	5	cinq
+fr_CH	%spellout-numbering-year	6	six
+fr_CH	%spellout-numbering-year	7	sept
+fr_CH	%spellout-numbering-year	8	huit
+fr_CH	%spellout-numbering-year	9	neuf
+fr_CH	%spellout-numbering-year	10	dix
+fr_CH	%spellout-numbering-year	11	onze
+fr_CH	%spellout-numbering-year	12	douze
+fr_CH	%spellout-numbering-year	13	treize
+fr_CH	%spellout-numbering-year	14	quatorze
+fr_CH	%spellout-numbering-year	15	quinze
+fr_CH	%spellout-numbering-year	16	seize
+fr_CH	%spellout-numbering-year	17	dix-sept
+fr_CH	%spellout-numbering-year	18	dix-huit
+fr_CH	%spellout-numbering-year	19	dix-neuf
+fr_CH	%spellout-numbering-year	20	vingt
+fr_CH	%spellout-numbering-year	21	vingt-et-un
+fr_CH	%spellout-numbering-year	31	trente-et-un
+fr_CH	%spellout-numbering-year	42	quarante-deux
+fr_CH	%spellout-numbering-year	57	cinquante-sept
+fr_CH	%spellout-numbering-year	68	soixante-huit
+fr_CH	%spellout-numbering-year	71	septante-et-un
+fr_CH	%spellout-numbering-year	80	huitante
+fr_CH	%spellout-numbering-year	81	huitante-et-un
+fr_CH	%spellout-numbering-year	90	nonante
+fr_CH	%spellout-numbering-year	91	nonante-et-un
+fr_CH	%spellout-numbering-year	99	nonante-neuf
+fr_CH	%spellout-numbering-year	100	cent
+fr_CH	%spellout-numbering-year	101	cent un
+fr_CH	%spellout-numbering-year	111	cent onze
+fr_CH	%spellout-numbering-year	171	cent septante-et-un
+fr_CH	%spellout-numbering-year	200	deux cents
+fr_CH	%spellout-numbering-year	201	deux cent un
+fr_CH	%spellout-numbering-year	221	deux cent vingt-et-un
+fr_CH	%spellout-numbering-year	999	neuf cent nonante-neuf
+fr_CH	%spellout-numbering-year	1000	mille
+fr_CH	%spellout-numbering-year	1001	mille un
+fr_CH	%spellout-numbering-year	1100	onze-cents
+fr_CH	%spellout-numbering-year	1789	dix-sept-cent huitante-neuf
+fr_CH	%spellout-numbering-year	1936	dix-neuf-cent trente-six
+fr_CH	%spellout-numbering-year	1977	dix-neuf-cent septante-sept
+fr_CH	%spellout-numbering-year	2000	deux mille
+fr_CH	%spellout-numbering-year	2005	deux mille cinq
+fr_CH	%spellout-numbering-year	2024	deux mille vingt-quatre
+fr_CH	%spellout-numbering-year	21000	vingt-et-un mille
+fr_CH	%spellout-numbering-year	1000000	un million
+fr_CH	%spellout-numbering-year	2000000	deux millions
+fr_CH	%spellout-numbering-year	21000000	vingt-et-un millions
+fr_CH	%spellout-numbering-year	1000000000	un milliard
+fr_CH	%spellout-numbering-year	0.5	0,5
+fr_CH	%spellout-numbering-year	2.5	2,5
+fr_CH	%spellout-numbering-year	3.05	3,0
+fr_CH	%spellout-numbering-year	12.75	12,8
+fr_CH	%spellout-numbering-year	1.125	1,1
+fr_CH	%spellout-numbering	0	zéro
+fr_CH	%spellout-numbering	1	un
+fr_CH	%spellout-numbering	2	deux
+fr_CH	%spellout-numbering	3	trois
+fr_CH	%spellout-numbering	4	quatre
+fr_CH	%spellout-numbering	5	cinq
+fr_CH	%spellout-numbering	6	six
+fr_CH	%spellout-numbering	7	sept
+fr_CH	%spellout-numbering	8	huit
+fr_CH	%spellout-numbering	9	neuf
+fr_CH	%spellout-numbering	10	dix
+fr_CH	%spellout-numbering	11	onze
+fr_CH	%spellout-numbering	12	douze
+fr_CH	%spellout-numbering	13	treize
+fr_CH	%spellout-numbering	14	quatorze
+fr_CH	%spellout-numbering	15	quinze
+fr_CH	%spellout-numbering	16	seize
+fr_CH	%spellout-numbering	17	dix-sept
+fr_CH	%spellout-numbering	18	dix-huit
+fr_CH	%spellout-numbering	19	dix-neuf
+fr_CH	%spellout-numbering	20	vingt
+fr_CH	%spellout-numbering	21	vingt-et-un
+fr_CH	%spellout-numbering	31	trente-et-un
+fr_CH	%spellout-numbering	42	quarante-deux
+fr_CH	%spellout-numbering	57	cinquante-sept
+fr_CH	%spellout-numbering	68	soixante-huit
+fr_CH	%spellout-numbering	71	septante-et-un
+fr_CH	%spellout-numbering	80	huitante
+fr_CH	%spellout-numbering	81	huitante-et-un
+fr_CH	%spellout-numbering	90	nonante
+fr_CH	%spellout-numbering	91	nonante-et-un
+fr_CH	%spellout-numbering	99	nonante-neuf
+fr_CH	%spellout-numbering	100	cent
+fr_CH	%spellout-numbering	101	cent un
+fr_CH	%spellout-numbering	111	cent onze
+fr_CH	%spellout-numbering	171	cent septante-et-un
+fr_CH	%spellout-numbering	200	deux cents
+fr_CH	%spellout-numbering	201	deux cent un
+fr_CH	%spellout-numbering	221	deux cent vingt-et-un
+fr_CH	%spellout-numbering	999	neuf cent nonante-neuf
+fr_CH	%spellout-numbering	1000	mille
+fr_CH	%spellout-numbering	1001	mille un
+fr_CH	%spellout-numbering	1100	mille cent
+fr_CH	%spellout-numbering	1789	mille sept cent huitante-neuf
+fr_CH	%spellout-numbering	1936	mille neuf cent trente-six
+fr_CH	%spellout-numbering	1977	mille neuf cent septante-sept
+fr_CH	%spellout-numbering	2000	deux mille
+fr_CH	%spellout-numbering	2005	deux mille cinq
+fr_CH	%spellout-numbering	2024	deux mille vingt-quatre
+fr_CH	%spellout-numbering	21000	vingt-et-un mille
+fr_CH	%spellout-numbering	1000000	un million
+fr_CH	%spellout-numbering	2000000	deux millions
+fr_CH	%spellout-numbering	21000000	vingt-et-un millions
+fr_CH	%spellout-numbering	1000000000	un milliard
+fr_CH	%spellout-numbering	0.5	zéro virgule cinq
+fr_CH	%spellout-numbering	2.5	deux virgule cinq
+fr_CH	%spellout-numbering	3.05	trois virgule zéro cinq
+fr_CH	%spellout-numbering	12.75	douze virgule sept cinq
+fr_CH	%spellout-numbering	1.125	un virgule un deux cinq
+fr_CH	%spellout-cardinal-masculine	0	zéro
+fr_CH	%spellout-cardinal-masculine	1	un
+fr_CH	%spellout-cardinal-masculine	2	deux
+fr_CH	%spellout-cardinal-masculine	3	trois
+fr_CH	%spellout-cardinal-masculine	4	quatre
+fr_CH	%spellout-cardinal-masculine	5	cinq
+fr_CH	%spellout-cardinal-masculine	6	six
+fr_CH	%spellout-cardinal-masculine	7	sept
+fr_CH	%spellout-cardinal-masculine	8	huit
+fr_CH	%spellout-cardinal-masculine	9	neuf
+fr_CH	%spellout-cardinal-masculine	10	dix
+fr_CH	%spellout-cardinal-masculine	11	onze
+fr_CH	%spellout-cardinal-masculine	12	douze
+fr_CH	%spellout-cardinal-masculine	13	treize
+fr_CH	%spellout-cardinal-masculine	14	quatorze
+fr_CH	%spellout-cardinal-masculine	15	quinze
+fr_CH	%spellout-cardinal-masculine	16	seize
+fr_CH	%spellout-cardinal-masculine	17	dix-sept
+fr_CH	%spellout-cardinal-masculine	18	dix-huit
+fr_CH	%spellout-cardinal-masculine	19	dix-neuf
+fr_CH	%spellout-cardinal-masculine	20	vingt
+fr_CH	%spellout-cardinal-masculine	21	vingt-et-un
+fr_CH	%spellout-cardinal-masculine	31	trente-et-un
+fr_CH	%spellout-cardinal-masculine	42	quarante-deux
+fr_CH	%spellout-cardinal-masculine	57	cinquante-sept
+fr_CH	%spellout-cardinal-masculine	68	soixante-huit
+fr_CH	%spellout-cardinal-masculine	71	septante-et-un
+fr_CH	%spellout-cardinal-masculine	80	huitante
+fr_CH	%spellout-cardinal-masculine	81	huitante-et-un
+fr_CH	%spellout-cardinal-masculine	90	nonante
+fr_CH	%spellout-cardinal-masculine	91	nonante-et-un
+fr_CH	%spellout-cardinal-masculine	99	nonante-neuf
+fr_CH	%spellout-cardinal-masculine	100	cent
+fr_CH	%spellout-cardinal-masculine	101	cent un
+fr_CH	%spellout-cardinal-masculine	111	cent onze
+fr_CH	%spellout-cardinal-masculine	171	cent septante-et-un
+fr_CH	%spellout-cardinal-masculine	200	deux cents
+fr_CH	%spellout-cardinal-masculine	201	deux cent un
+fr_CH	%spellout-cardinal-masculine	221	deux cent vingt-et-un
+fr_CH	%spellout-cardinal-masculine	999	neuf cent nonante-neuf
+fr_CH	%spellout-cardinal-masculine	1000	mille
+fr_CH	%spellout-cardinal-masculine	1001	mille un
+fr_CH	%spellout-cardinal-masculine	1100	mille cent
+fr_CH	%spellout-cardinal-masculine	1789	mille sept cent huitante-neuf
+fr_CH	%spellout-cardinal-masculine	1936	mille neuf cent trente-six
+fr_CH	%spellout-cardinal-masculine	1977	mille neuf cent septante-sept
+fr_CH	%spellout-cardinal-masculine	2000	deux mille
+fr_CH	%spellout-cardinal-masculine	2005	deux mille cinq
+fr_CH	%spellout-cardinal-masculine	2024	deux mille vingt-quatre
+fr_CH	%spellout-cardinal-masculine	21000	vingt-et-un mille
+fr_CH	%spellout-cardinal-masculine	1000000	un million
+fr_CH	%spellout-cardinal-masculine	2000000	deux millions
+fr_CH	%spellout-cardinal-masculine	21000000	vingt-et-un millions
+fr_CH	%spellout-cardinal-masculine	1000000000	un milliard
+fr_CH	%spellout-cardinal-masculine	0.5	zéro virgule cinq
+fr_CH	%spellout-cardinal-masculine	2.5	deux virgule cinq
+fr_CH	%spellout-cardinal-masculine	3.05	trois virgule zéro cinq
+fr_CH	%spellout-cardinal-masculine	12.75	douze virgule sept cinq
+fr_CH	%spellout-cardinal-masculine	1.125	un virgule un deux cinq
+fr_CH	%spellout-cardinal-feminine	0	zéro
+fr_CH	%spellout-cardinal-feminine	1	une
+fr_CH	%spellout-cardinal-feminine	2	deux
+fr_CH	%spellout-cardinal-feminine	3	trois
+fr_CH	%spellout-cardinal-feminine	4	quatre
+fr_CH	%spellout-cardinal-feminine	5	cinq
+fr_CH	%spellout-cardinal-feminine	6	six
+fr_CH	%spellout-cardinal-feminine	7	sept
+fr_CH	%spellout-cardinal-feminine	8	huit
+fr_CH	%spellout-cardinal-feminine	9	neuf
+fr_CH	%spellout-cardinal-feminine	10	dix
+fr_CH	%spellout-cardinal-feminine	11	onze
+fr_CH	%spellout-cardinal-feminine	12	douze
+fr_CH	%spellout-cardinal-feminine	13	treize
+fr_CH	%spellout-cardinal-feminine	14	quatorze
+fr_CH	%spellout-cardinal-feminine	15	quinze
+fr_CH	%spellout-cardinal-feminine	16	seize
+fr_CH	%spellout-cardinal-feminine	17	dix-sept
+fr_CH	%spellout-cardinal-feminine	18	dix-huit
+fr_CH	%spellout-cardinal-feminine	19	dix-neuf
+fr_CH	%spellout-cardinal-feminine	20	vingt
+fr_CH	%spellout-cardinal-feminine	21	vingt-et-une
+fr_CH	%spellout-cardinal-feminine	31	trente-et-une
+fr_CH	%spellout-cardinal-feminine	42	quarante-deux
+fr_CH	%spellout-cardinal-feminine	57	cinquante-sept
+fr_CH	%spellout-cardinal-feminine	68	soixante-huit
+fr_CH	%spellout-cardinal-feminine	71	septante-et-une
+fr_CH	%spellout-cardinal-feminine	80	huitante
+fr_CH	%spellout-cardinal-feminine	81	huitante-et-une
+fr_CH	%spellout-cardinal-feminine	90	nonante
+fr_CH	%spellout-cardinal-feminine	91	nonante-et-une
+fr_CH	%spellout-cardinal-feminine	99	nonante-neuf
+fr_CH	%spellout-cardinal-feminine	100	cent
+fr_CH	%spellout-cardinal-feminine	101	cent une
+fr_CH	%spellout-cardinal-feminine	111	cent onze
+fr_CH	%spellout-cardinal-feminine	171	cent septante-et-une
+fr_CH	%spellout-cardinal-feminine	200	deux cents
+fr_CH	%spellout-cardinal-feminine	201	deux cent une
+fr_CH	%spellout-cardinal-feminine	221	deux cent vingt-et-une
+fr_CH	%spellout-cardinal-feminine	999	neuf cent nonante-neuf
+fr_CH	%spellout-cardinal-feminine	1000	mille
+fr_CH	%spellout-cardinal-feminine	1001	mille une
+fr_CH	%spellout-cardinal-feminine	1100	mille cent
+fr_CH	%spellout-cardinal-feminine	1789	mille sept cent huitante-neuf
+fr_CH	%spellout-cardinal-feminine	1936	mille neuf cent trente-six
+fr_CH	%spellout-cardinal-feminine	1977	mille neuf cent septante-sept
+fr_CH	%spellout-cardinal-feminine	2000	deux mille
+fr_CH	%spellout-cardinal-feminine	2005	deux mille cinq
+fr_CH	%spellout-cardinal-feminine	2024	deux mille vingt-quatre
+fr_CH	%spellout-cardinal-feminine	21000	vingt-et-un mille
+fr_CH	%spellout-cardinal-feminine	1000000	un million
+fr_CH	%spellout-cardinal-feminine	2000000	deux millions
+fr_CH	%spellout-cardinal-feminine	21000000	vingt-et-un millions
+fr_CH	%spellout-cardinal-feminine	1000000000	un milliard
+fr_CH	%spellout-cardinal-feminine	0.5	zéro virgule cinq
+fr_CH	%spellout-cardinal-feminine	2.5	deux virgule cinq
+fr_CH	%spellout-cardinal-feminine	3.05	trois virgule zéro cinq
+fr_CH	%spellout-cardinal-feminine	12.75	douze virgule sept cinq
+fr_CH	%spellout-cardinal-feminine	1.125	une virgule une deux cinq
+fr_CH	%spellout-ordinal-masculine-plural	0	zéroièmes
+fr_CH	%spellout-ordinal-masculine-plural	1	premiers
+fr_CH	%spellout-ordinal-masculine-plural	2	deuxièmes
+fr_CH	%spellout-ordinal-masculine-plural	3	troisièmes
+fr_CH	%spellout-ordinal-masculine-plural	4	quatrièmes
+fr_CH	%spellout-ordinal-masculine-plural	5	cinquièmes
+fr_CH	%spellout-ordinal-masculine-plural	6	sixièmes
+fr_CH	%spellout-ordinal-masculine-plural	7	septièmes
+fr_CH	%spellout-ordinal-masculine-plural	8	huitièmes
+fr_CH	%spellout-ordinal-masculine-plural	9	neuvièmes
+fr_CH	%spellout-ordinal-masculine-plural	10	dixièmes
+fr_CH	%spellout-ordinal-masculine-plural	11	onzièmes
+fr_CH	%spellout-ordinal-masculine-plural	12	douzièmes
+fr_CH	%spellout-ordinal-masculine-plural	13	treizièmes
+fr_CH	%spellout-ordinal-masculine-plural	14	quatorzièmes
+fr_CH	%spellout-ordinal-masculine-plural	15	quinzièmes
+fr_CH	%spellout-ordinal-masculine-plural	16	seizièmes
+fr_CH	%spellout-ordinal-masculine-plural	17	dix-septièmes
+fr_CH	%spellout-ordinal-masculine-plural	18	dix-huitièmes
+fr_CH	%spellout-ordinal-masculine-plural	19	dix-neuvièmes
+fr_CH	%spellout-ordinal-masculine-plural	20	vingtièmes
+fr_CH	%spellout-ordinal-masculine-plural	21	vingt-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	31	trente-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	42	quarante-deuxièmes
+fr_CH	%spellout-ordinal-masculine-plural	57	cinquante-septièmes
+fr_CH	%spellout-ordinal-masculine-plural	68	soixante-huitièmes
+fr_CH	%spellout-ordinal-masculine-plural	71	septante-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	80	huitantièmes
+fr_CH	%spellout-ordinal-masculine-plural	81	huitante-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	90	nonantièmes
+fr_CH	%spellout-ordinal-masculine-plural	91	nonante-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	99	nonante-neuvièmes
+fr_CH	%spellout-ordinal-masculine-plural	100	centièmes
+fr_CH	%spellout-ordinal-masculine-plural	101	cent-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	111	cent-et-onzièmes
+fr_CH	%spellout-ordinal-masculine-plural	171	cent septante-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	200	deux centièmes
+fr_CH	%spellout-ordinal-masculine-plural	201	deux cent-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	221	deux cent vingt-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	999	neuf cent nonante-neuvièmes
+fr_CH	%spellout-ordinal-masculine-plural	1000	millièmes
+fr_CH	%spellout-ordinal-masculine-plural	1001	mille-et-unièmes
+fr_CH	%spellout-ordinal-masculine-plural	1100	mille centièmes
+fr_CH	%spellout-ordinal-masculine-plural	1789	mille sept cent huitante-neuvièmes
+fr_CH	%spellout-ordinal-masculine-plural	1936	mille neuf cent trente-sixièmes
+fr_CH	%spellout-ordinal-masculine-plural	1977	mille neuf cent septante-septièmes
+fr_CH	%spellout-ordinal-masculine-plural	2000	deux millièmes
+fr_CH	%spellout-ordinal-masculine-plural	2005	deux mille cinquièmes
+fr_CH	%spellout-ordinal-masculine-plural	2024	deux mille vingt-quatrièmes
+fr_CH	%spellout-ordinal-masculine-plural	21000	vingt-et-un millièmes
+fr_CH	%spellout-ordinal-masculine-plural	1000000	un millionièmes
+fr_CH	%spellout-ordinal-masculine-plural	2000000	deux millionièmes
+fr_CH	%spellout-ordinal-masculine-plural	21000000	vingt-et-un millionièmes
+fr_CH	%spellout-ordinal-masculine-plural	1000000000	un milliardièmes
+fr_CH	%spellout-ordinal-masculine-plural	0.5	0,5s
+fr_CH	%spellout-ordinal-masculine-plural	2.5	2,5s
+fr_CH	%spellout-ordinal-masculine-plural	3.05	3s
+fr_CH	%spellout-ordinal-masculine-plural	12.75	12,8s
+fr_CH	%spellout-ordinal-masculine-plural	1.125	1,1s
+fr_CH	%spellout-ordinal-masculine	0	zéroième
+fr_CH	%spellout-ordinal-masculine	1	premier
+fr_CH	%spellout-ordinal-masculine	2	deuxième
+fr_CH	%spellout-ordinal-masculine	3	troisième
+fr_CH	%spellout-ordinal-masculine	4	quatrième
+fr_CH	%spellout-ordinal-masculine	5	cinquième
+fr_CH	%spellout-ordinal-masculine	6	sixième
+fr_CH	%spellout-ordinal-masculine	7	septième
+fr_CH	%spellout-ordinal-masculine	8	huitième
+fr_CH	%spellout-ordinal-masculine	9	neuvième
+fr_CH	%spellout-ordinal-masculine	10	dixième
+fr_CH	%spellout-ordinal-masculine	11	onzième
+fr_CH	%spellout-ordinal-masculine	12	douzième
+fr_CH	%spellout-ordinal-masculine	13	treizième
+fr_CH	%spellout-ordinal-masculine	14	quatorzième
+fr_CH	%spellout-ordinal-masculine	15	quinzième
+fr_CH	%spellout-ordinal-masculine	16	seizième
+fr_CH	%spellout-ordinal-masculine	17	dix-septième
+fr_CH	%spellout-ordinal-masculine	18	dix-huitième
+fr_CH	%spellout-ordinal-masculine	19	dix-neuvième
+fr_CH	%spellout-ordinal-masculine	20	vingtième
+fr_CH	%spellout-ordinal-masculine	21	vingt-et-unième
+fr_CH	%spellout-ordinal-masculine	31	trente-et-unième
+fr_CH	%spellout-ordinal-masculine	42	quarante-deuxième
+fr_CH	%spellout-ordinal-masculine	57	cinquante-septième
+fr_CH	%spellout-ordinal-masculine	68	soixante-huitième
+fr_CH	%spellout-ordinal-masculine	71	septante-et-unième
+fr_CH	%spellout-ordinal-masculine	80	huitantième
+fr_CH	%spellout-ordinal-masculine	81	huitante-et-unième
+fr_CH	%spellout-ordinal-masculine	90	nonantième
+fr_CH	%spellout-ordinal-masculine	91	nonante-et-unième
+fr_CH	%spellout-ordinal-masculine	99	nonante-neuvième
+fr_CH	%spellout-ordinal-masculine	100	centième
+fr_CH	%spellout-ordinal-masculine	101	cent-et-unième
+fr_CH	%spellout-ordinal-masculine	111	cent-et-onzième
+fr_CH	%spellout-ordinal-masculine	171	cent septante-et-unième
+fr_CH	%spellout-ordinal-masculine	200	deux centième
+fr_CH	%spellout-ordinal-masculine	201	deux cent-et-unième
+fr_CH	%spellout-ordinal-masculine	221	deux cent vingt-et-unième
+fr_CH	%spellout-ordinal-masculine	999	neuf cent nonante-neuvième
+fr_CH	%spellout-ordinal-masculine	1000	millième
+fr_CH	%spellout-ordinal-masculine	1001	mille-et-unième
+fr_CH	%spellout-ordinal-masculine	1100	mille centième
+fr_CH	%spellout-ordinal-masculine	1789	mille sept cent huitante-neuvième
+fr_CH	%spellout-ordinal-masculine	1936	mille neuf cent trente-sixième
+fr_CH	%spellout-ordinal-masculine	1977	mille neuf cent septante-septième
+fr_CH	%spellout-ordinal-masculine	2000	deux millième
+fr_CH	%spellout-ordinal-masculine	2005	deux mille cinquième
+fr_CH	%spellout-ordinal-masculine	2024	deux mille vingt-quatrième
+fr_CH	%spellout-ordinal-masculine	21000	vingt-et-un millième
+fr_CH	%spellout-ordinal-masculine	1000000	un millionième
+fr_CH	%spellout-ordinal-masculine	2000000	deux millionième
+fr_CH	%spellout-ordinal-masculine	21000000	vingt-et-un millionième
+fr_CH	%spellout-ordinal-masculine	1000000000	un milliardième
+fr_CH	%spellout-ordinal-masculine	0.5	0,5
+fr_CH	%spellout-ordinal-masculine	2.5	2,5
+fr_CH	%spellout-ordinal-masculine	3.05	3
+fr_CH	%spellout-ordinal-masculine	12.75	12,8
+fr_CH	%spellout-ordinal-masculine	1.125	1,1
+fr_CH	%spellout-ordinal-feminine-plural	0	zéroièmes
+fr_CH	%spellout-ordinal-feminine-plural	1	premières
+fr_CH	%spellout-ordinal-feminine-plural	2	deuxièmes
+fr_CH	%spellout-ordinal-feminine-plural	3	troisièmes
+fr_CH	%spellout-ordinal-feminine-plural	4	quatrièmes
+fr_CH	%spellout-ordinal-feminine-plural	5	cinquièmes
+fr_CH	%spellout-ordinal-feminine-plural	6	sixièmes
+fr_CH	%spellout-ordinal-feminine-plural	7	septièmes
+fr_CH	%spellout-ordinal-feminine-plural	8	huitièmes
+fr_CH	%spellout-ordinal-feminine-plural	9	neuvièmes
+fr_CH	%spellout-ordinal-feminine-plural	10	dixièmes
+fr_CH	%spellout-ordinal-feminine-plural	11	onzièmes
+fr_CH	%spellout-ordinal-feminine-plural	12	douzièmes
+fr_CH	%spellout-ordinal-feminine-plural	13	treizièmes
+fr_CH	%spellout-ordinal-feminine-plural	14	quatorzièmes
+fr_CH	%spellout-ordinal-feminine-plural	15	quinzièmes
+fr_CH	%spellout-ordinal-feminine-plural	16	seizièmes
+fr_CH	%spellout-ordinal-feminine-plural	17	dix-septièmes
+fr_CH	%spellout-ordinal-feminine-plural	18	dix-huitièmes
+fr_CH	%spellout-ordinal-feminine-plural	19	dix-neuvièmes
+fr_CH	%spellout-ordinal-feminine-plural	20	vingtièmes
+fr_CH	%spellout-ordinal-feminine-plural	21	vingt-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	31	trente-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	42	quarante-deuxièmes
+fr_CH	%spellout-ordinal-feminine-plural	57	cinquante-septièmes
+fr_CH	%spellout-ordinal-feminine-plural	68	soixante-huitièmes
+fr_CH	%spellout-ordinal-feminine-plural	71	septante-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	80	huitantièmes
+fr_CH	%spellout-ordinal-feminine-plural	81	huitante-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	90	nonantièmes
+fr_CH	%spellout-ordinal-feminine-plural	91	nonante-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	99	nonante-neuvièmes
+fr_CH	%spellout-ordinal-feminine-plural	100	centièmes
+fr_CH	%spellout-ordinal-feminine-plural	101	cent-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	111	cent-et-onzièmes
+fr_CH	%spellout-ordinal-feminine-plural	171	cent septante-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	200	deux centièmes
+fr_CH	%spellout-ordinal-feminine-plural	201	deux cent-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	221	deux cent vingt-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	999	neuf cent nonante-neuvièmes
+fr_CH	%spellout-ordinal-feminine-plural	1000	millièmes
+fr_CH	%spellout-ordinal-feminine-plural	1001	mille-et-unièmes
+fr_CH	%spellout-ordinal-feminine-plural	1100	mille centièmes
+fr_CH	%spellout-ordinal-feminine-plural	1789	mille sept cent huitante-neuvièmes
+fr_CH	%spellout-ordinal-feminine-plural	1936	mille neuf cent trente-sixièmes
+fr_CH	%spellout-ordinal-feminine-plural	1977	mille neuf cent septante-septièmes
+fr_CH	%spellout-ordinal-feminine-plural	2000	deux millièmes
+fr_CH	%spellout-ordinal-feminine-plural	2005	deux mille cinquièmes
+fr_CH	%spellout-ordinal-feminine-plural	2024	deux mille vingt-quatrièmes
+fr_CH	%spellout-ordinal-feminine-plural	21000	vingt-et-un millièmes
+fr_CH	%spellout-ordinal-feminine-plural	1000000	un millionièmes
+fr_CH	%spellout-ordinal-feminine-plural	2000000	deux millionièmes
+fr_CH	%spellout-ordinal-feminine-plural	21000000	vingt-et-un millionièmes
+fr_CH	%spellout-ordinal-feminine-plural	1000000000	un milliardièmes
+fr_CH	%spellout-ordinal-feminine-plural	0.5	0,5s
+fr_CH	%spellout-ordinal-feminine-plural	2.5	2,5s
+fr_CH	%spellout-ordinal-feminine-plural	3.05	3s
+fr_CH	%spellout-ordinal-feminine-plural	12.75	12,8s
+fr_CH	%spellout-ordinal-feminine-plural	1.125	1,1s
+fr_CH	%spellout-ordinal-feminine	0	zéroième
+fr_CH	%spellout-ordinal-feminine	1	première
+fr_CH	%spellout-ordinal-feminine	2	deuxième
+fr_CH	%spellout-ordinal-feminine	3	troisième
+fr_CH	%spellout-ordinal-feminine	4	quatrième
+fr_CH	%spellout-ordinal-feminine	5	cinquième
+fr_CH	%spellout-ordinal-feminine	6	sixième
+fr_CH	%spellout-ordinal-feminine	7	septième
+fr_CH	%spellout-ordinal-feminine	8	huitième
+fr_CH	%spellout-ordinal-feminine	9	neuvième
+fr_CH	%spellout-ordinal-feminine	10	dixième
+fr_CH	%spellout-ordinal-feminine	11	onzième
+fr_CH	%spellout-ordinal-feminine	12	douzième
+fr_CH	%spellout-ordinal-feminine	13	treizième
+fr_CH	%spellout-ordinal-feminine	14	quatorzième
+fr_CH	%spellout-ordinal-feminine	15	quinzième
+fr_CH	%spellout-ordinal-feminine	16	seizième
+fr_CH	%spellout-ordinal-feminine	17	dix-septième
+fr_CH	%spellout-ordinal-feminine	18	dix-huitième
+fr_CH	%spellout-ordinal-feminine	19	dix-neuvième
+fr_CH	%spellout-ordinal-feminine	20	vingtième
+fr_CH	%spellout-ordinal-feminine	21	vingt-et-unième
+fr_CH	%spellout-ordinal-feminine	31	trente-et-unième
+fr_CH	%spellout-ordinal-feminine	42	quarante-deuxième
+fr_CH	%spellout-ordinal-feminine	57	cinquante-septième
+fr_CH	%spellout-ordinal-feminine	68	soixante-huitième
+fr_CH	%spellout-ordinal-feminine	71	septante-et-unième
+fr_CH	%spellout-ordinal-feminine	80	huitantième
+fr_CH	%spellout-ordinal-feminine	81	huitante-et-unième
+fr_CH	%spellout-ordinal-feminine	90	nonantième
+fr_CH	%spellout-ordinal-feminine	91	nonante-et-unième
+fr_CH	%spellout-ordinal-feminine	99	nonante-neuvième
+fr_CH	%spellout-ordinal-feminine	100	centième
+fr_CH	%spellout-ordinal-feminine	101	cent-et-unième
+fr_CH	%spellout-ordinal-feminine	111	cent-et-onzième
+fr_CH	%spellout-ordinal-feminine	171	cent septante-et-unième
+fr_CH	%spellout-ordinal-feminine	200	deux centième
+fr_CH	%spellout-ordinal-feminine	201	deux cent-et-unième
+fr_CH	%spellout-ordinal-feminine	221	deux cent vingt-et-unième
+fr_CH	%spellout-ordinal-feminine	999	neuf cent nonante-neuvième
+fr_CH	%spellout-ordinal-feminine	1000	millième
+fr_CH	%spellout-ordinal-feminine	1001	mille-et-unième
+fr_CH	%spellout-ordinal-feminine	1100	mille centième
+fr_CH	%spellout-ordinal-feminine	1789	mille sept cent huitante-neuvième
+fr_CH	%spellout-ordinal-feminine	1936	mille neuf cent trente-sixième
+fr_CH	%spellout-ordinal-feminine	1977	mille neuf cent septante-septième
+fr_CH	%spellout-ordinal-feminine	2000	deux millième
+fr_CH	%spellout-ordinal-feminine	2005	deux mille cinquième
+fr_CH	%spellout-ordinal-feminine	2024	deux mille vingt-quatrième
+fr_CH	%spellout-ordinal-feminine	21000	vingt-et-un millième
+fr_CH	%spellout-ordinal-feminine	1000000	un millionième
+fr_CH	%spellout-ordinal-feminine	2000000	deux millionième
+fr_CH	%spellout-ordinal-feminine	21000000	vingt-et-un millionième
+fr_CH	%spellout-ordinal-feminine	1000000000	un milliardième
+fr_CH	%spellout-ordinal-feminine	0.5	0,5
+fr_CH	%spellout-ordinal-feminine	2.5	2,5
+fr_CH	%spellout-ordinal-feminine	3.05	3
+fr_CH	%spellout-ordinal-feminine	12.75	12,8
+fr_CH	%spellout-ordinal-feminine	1.125	1,1
+my	%spellout-numbering-year	0	သုည
+my	%spellout-numbering-year	1	တစ်
+my	%spellout-numbering-year	2	နှစ်
+my	%spellout-numbering-year	3	သုံး
+my	%spellout-numbering-year	4	လေး
+my	%spellout-numbering-year	5	ငါး
+my	%spellout-numbering-year	6	ခြောက်
+my	%spellout-numbering-year	7	ခုနှစ်
+my	%spellout-numbering-year	8	ရှစ်
+my	%spellout-numbering-year	9	ကိုး
+my	%spellout-numbering-year	10	ဆယ်
+my	%spellout-numbering-year	11	ဆယ့်တစ်
+my	%spellout-numbering-year	12	ဆယ့်နှစ်
+my	%spellout-numbering-year	13	ဆယ့်သုံး
+my	%spellout-numbering-year	14	ဆယ့်လေး
+my	%spellout-numbering-year	15	ဆယ့်ငါး
+my	%spellout-numbering-year	16	ဆယ့်ခြောက်
+my	%spellout-numbering-year	17	ဆယ့်ခုနှစ်
+my	%spellout-numbering-year	18	ဆယ့်ရှစ်
+my	%spellout-numbering-year	19	ဆယ့်ကိုး
+my	%spellout-numbering-year	20	နှစ်ဆယ်
+my	%spellout-numbering-year	21	နှစ်ဆယ်တစ်
+my	%spellout-numbering-year	31	သုံးဆယ်တစ်
+my	%spellout-numbering-year	42	လေးဆယ်နှစ်
+my	%spellout-numbering-year	57	ငါးဆယ်ခုနှစ်
+my	%spellout-numbering-year	68	ခြောက်ဆယ်ရှစ်
+my	%spellout-numbering-year	71	ခုနှစ်ဆယ်တစ်
+my	%spellout-numbering-year	80	ရှစ်ဆယ်
+my	%spellout-numbering-year	81	ရှစ်ဆယ်တစ်
+my	%spellout-numbering-year	90	ကိုးဆယ်
+my	%spellout-numbering-year	91	ကိုးဆယ်တစ်
+my	%spellout-numbering-year	99	ကိုးဆယ်ကိုး
+my	%spellout-numbering-year	100	တစ်ရာ
+my	%spellout-numbering-year	101	တစ်ရာ့တစ်
+my	%spellout-numbering-year	111	တစ်ရာ့ဆယ့်တစ်
+my	%spellout-numbering-year	171	တစ်ရာ့ခုနှစ်ဆယ်တစ်
+my	%spellout-numbering-year	200	နှစ်ရာ
+my	%spellout-numbering-year	201	နှစ်ရာ့တစ်
+my	%spellout-numbering-year	221	နှစ်ရာ့နှစ်ဆယ်တစ်
+my	%spellout-numbering-year	999	ကိုးရာ့ကိုးဆယ်ကိုး
+my	%spellout-numbering-year	1000	တစ်ထောင်
+my	%spellout-numbering-year	1001	တစ်ထောင့်တစ်
+my	%spellout-numbering-year	1100	တစ်ထောင့်တစ်ရာ
+my	%spellout-numbering-year	1789	တစ်ထောင့်ခုနှစ်ရာ့ရှစ်ဆယ်ကိုး
+my	%spellout-numbering-year	1936	တစ်ထောင့်ကိုးရာ့သုံးဆယ်ခြောက်
+my	%spellout-numbering-year	1977	တစ်ထောင့်ကိုးရာ့ခုနှစ်ဆယ်ခုနှစ်
+my	%spellout-numbering-year	2000	နှစ်ထောင်
+my	%spellout-numbering-year	2005	နှစ်ထောင့်ငါး
+my	%spellout-numbering-year	2024	နှစ်ထောင့်နှစ်ဆယ်လေး
+my	%spellout-numbering-year	21000	နှစ်သောင်းတစ်ထောင်
+my	%spellout-numbering-year	1000000	တစ်သန်း
+my	%spellout-numbering-year	2000000	နှစ်သန်း
+my	%spellout-numbering-year	21000000	နှစ်ကုဋေတစ်သန်း
+my	%spellout-numbering-year	1000000000	တစ်ရာကုဋေ
+my	%spellout-numbering-year	0.5	၀.၅
+my	%spellout-numbering-year	2.5	၂.၅
+my	%spellout-numbering-year	3.05	၃.၀
+my	%spellout-numbering-year	12.75	၁၂.၈
+my	%spellout-numbering-year	1.125	၁.၁
+my	%spellout-numbering	0	သုည
+my	%spellout-numbering	1	တစ်
+my	%spellout-numbering	2	နှစ်
+my	%spellout-numbering	3	သုံး
+my	%spellout-numbering	4	လေး
+my	%spellout-numbering	5	ငါး
+my	%spellout-numbering	6	ခြောက်
+my	%spellout-numbering	7	ခုနှစ်
+my	%spellout-numbering	8	ရှစ်
+my	%spellout-numbering	9	ကိုး
+my	%spellout-numbering	10	ဆယ်
+my	%spellout-numbering	11	ဆယ့်တစ်
+my	%spellout-numbering	12	ဆယ့်နှစ်
+my	%spellout-numbering	13	ဆယ့်သုံး
+my	%spellout-numbering	14	ဆယ့်လေး
+my	%spellout-numbering	15	ဆယ့်ငါး
+my	%spellout-numbering	16	ဆယ့်ခြောက်
+my	%spellout-numbering	17	ဆယ့်ခုနှစ်
+my	%spellout-numbering	18	ဆယ့်ရှစ်
+my	%spellout-numbering	19	ဆယ့်ကိုး
+my	%spellout-numbering	20	နှစ်ဆယ်
+my	%spellout-numbering	21	နှစ်ဆယ်တစ်
+my	%spellout-numbering	31	သုံးဆယ်တစ်
+my	%spellout-numbering	42	လေးဆယ်နှစ်
+my	%spellout-numbering	57	ငါးဆယ်ခုနှစ်
+my	%spellout-numbering	68	ခြောက်ဆယ်ရှစ်
+my	%spellout-numbering	71	ခုနှစ်ဆယ်တစ်
+my	%spellout-numbering	80	ရှစ်ဆယ်
+my	%spellout-numbering	81	ရှစ်ဆယ်တစ်
+my	%spellout-numbering	90	ကိုးဆယ်
+my	%spellout-numbering	91	ကိုးဆယ်တစ်
+my	%spellout-numbering	99	ကိုးဆယ်ကိုး
+my	%spellout-numbering	100	တစ်ရာ
+my	%spellout-numbering	101	တစ်ရာ့တစ်
+my	%spellout-numbering	111	တစ်ရာ့ဆယ့်တစ်
+my	%spellout-numbering	171	တစ်ရာ့ခုနှစ်ဆယ်တစ်
+my	%spellout-numbering	200	နှစ်ရာ
+my	%spellout-numbering	201	နှစ်ရာ့တစ်
+my	%spellout-numbering	221	နှစ်ရာ့နှစ်ဆယ်တစ်
+my	%spellout-numbering	999	ကိုးရာ့ကိုးဆယ်ကိုး
+my	%spellout-numbering	1000	တစ်ထောင်
+my	%spellout-numbering	1001	တစ်ထောင့်တစ်
+my	%spellout-numbering	1100	တစ်ထောင့်တစ်ရာ
+my	%spellout-numbering	1789	တစ်ထောင့်ခုနှစ်ရာ့ရှစ်ဆယ်ကိုး
+my	%spellout-numbering	1936	တစ်ထောင့်ကိုးရာ့သုံးဆယ်ခြောက်
+my	%spellout-numbering	1977	တစ်ထောင့်ကိုးရာ့ခုနှစ်ဆယ်ခုနှစ်
+my	%spellout-numbering	2000	နှစ်ထောင်
+my	%spellout-numbering	2005	နှစ်ထောင့်ငါး
+my	%spellout-numbering	2024	နှစ်ထောင့်နှစ်ဆယ်လေး
+my	%spellout-numbering	21000	နှစ်သောင်းတစ်ထောင်
+my	%spellout-numbering	1000000	တစ်သန်း
+my	%spellout-numbering	2000000	နှစ်သန်း
+my	%spellout-numbering	21000000	နှစ်ကုဋေတစ်သန်း
+my	%spellout-numbering	1000000000	တစ်ရာကုဋေ
+my	%spellout-numbering	0.5	သုညဒသမငါး
+my	%spellout-numbering	2.5	နှစ်ဒသမငါး
+my	%spellout-numbering	3.05	သုံးဒသမသုည ငါး
+my	%spellout-numbering	12.75	ဆယ့်နှစ်ဒသမခုနှစ် ငါး
+my	%spellout-numbering	1.125	တစ်ဒသမတစ် နှစ် ငါး
+my	%spellout-cardinal	0	သုည
+my	%spellout-cardinal	1	တစ်
+my	%spellout-cardinal	2	နှစ်
+my	%spellout-cardinal	3	သုံး
+my	%spellout-cardinal	4	လေး
+my	%spellout-cardinal	5	ငါး
+my	%spellout-cardinal	6	ခြောက်
+my	%spellout-cardinal	7	ခုနှစ်
+my	%spellout-cardinal	8	ရှစ်
+my	%spellout-cardinal	9	ကိုး
+my	%spellout-cardinal	10	ဆယ်
+my	%spellout-cardinal	11	ဆယ့်တစ်
+my	%spellout-cardinal	12	ဆယ့်နှစ်
+my	%spellout-cardinal	13	ဆယ့်သုံး
+my	%spellout-cardinal	14	ဆယ့်လေး
+my	%spellout-cardinal	15	ဆယ့်ငါး
+my	%spellout-cardinal	16	ဆယ့်ခြောက်
+my	%spellout-cardinal	17	ဆယ့်ခုနှစ်
+my	%spellout-cardinal	18	ဆယ့်ရှစ်
+my	%spellout-cardinal	19	ဆယ့်ကိုး
+my	%spellout-cardinal	20	နှစ်ဆယ်
+my	%spellout-cardinal	21	နှစ်ဆယ်တစ်
+my	%spellout-cardinal	31	သုံးဆယ်တစ်
+my	%spellout-cardinal	42	လေးဆယ်နှစ်
+my	%spellout-cardinal	57	ငါးဆယ်ခုနှစ်
+my	%spellout-cardinal	68	ခြောက်ဆယ်ရှစ်
+my	%spellout-cardinal	71	ခုနှစ်ဆယ်တစ်
+my	%spellout-cardinal	80	ရှစ်ဆယ်
+my	%spellout-cardinal	81	ရှစ်ဆယ်တစ်
+my	%spellout-cardinal	90	ကိုးဆယ်
+my	%spellout-cardinal	91	ကိုးဆယ်တစ်
+my	%spellout-cardinal	99	ကိုးဆယ်ကိုး
+my	%spellout-cardinal	100	တစ်ရာ
+my	%spellout-cardinal	101	တစ်ရာ့တစ်
+my	%spellout-cardinal	111	တစ်ရာ့ဆယ့်တစ်
+my	%spellout-cardinal	171	တစ်ရာ့ခုနှစ်ဆယ်တစ်
+my	%spellout-cardinal	200	နှစ်ရာ
+my	%spellout-cardinal	201	နှစ်ရာ့တစ်
+my	%spellout-cardinal	221	နှစ်ရာ့နှစ်ဆယ်တစ်
+my	%spellout-cardinal	999	ကိုးရာ့ကိုးဆယ်ကိုး
+my	%spellout-cardinal	1000	တစ်ထောင်
+my	%spellout-cardinal	1001	တစ်ထောင့်တစ်
+my	%spellout-cardinal	1100	တစ်ထောင့်တစ်ရာ
+my	%spellout-cardinal	1789	တစ်ထောင့်ခုနှစ်ရာ့ရှစ်ဆယ်ကိုး
+my	%spellout-cardinal	1936	တစ်ထောင့်ကိုးရာ့သုံးဆယ်ခြောက်
+my	%spellout-cardinal	1977	တစ်ထောင့်ကိုးရာ့ခုနှစ်ဆယ်ခုနှစ်
+my	%spellout-cardinal	2000	နှစ်ထောင်
+my	%spellout-cardinal	2005	နှစ်ထောင့်ငါး
+my	%spellout-cardinal	2024	နှစ်ထောင့်နှစ်ဆယ်လေး
+my	%spellout-cardinal	21000	နှစ်သောင်းတစ်ထောင်
+my	%spellout-cardinal	1000000	တစ်သန်း
+my	%spellout-cardinal	2000000	နှစ်သန်း
+my	%spellout-cardinal	21000000	နှစ်ကုဋေတစ်သန်း
+my	%spellout-cardinal	1000000000	တစ်ရာကုဋေ
+my	%spellout-cardinal	0.5	သုညဒသမငါး
+my	%spellout-cardinal	2.5	နှစ်ဒသမငါး
+my	%spellout-cardinal	3.05	သုံးဒသမသုည ငါး
+my	%spellout-cardinal	12.75	ဆယ့်နှစ်ဒသမခုနှစ် ငါး
+my	%spellout-cardinal	1.125	တစ်ဒသမတစ် နှစ် ငါး
+my	%spellout-ordinal	0	သုည
+my	%spellout-ordinal	1	ပထမ
+my	%spellout-ordinal	2	ဒုတိယ
+my	%spellout-ordinal	3	တတိယ
+my	%spellout-ordinal	4	စတုတ္ထ
+my	%spellout-ordinal	5	ပဉ္စမ
+my	%spellout-ordinal	6	ဆဋ္ဌမ
+my	%spellout-ordinal	7	သတ္တမ
+my	%spellout-ordinal	8	အဋ္ဌမ
+my	%spellout-ordinal	9	နဝမ
+my	%spellout-ordinal	10	ဒသမ
+my	%spellout-ordinal	11	ဆယ့်တစ်
+my	%spellout-ordinal	12	ဆယ့်နှစ်
+my	%spellout-ordinal	13	ဆယ့်သုံး
+my	%spellout-ordinal	14	ဆယ့်လေး
+my	%spellout-ordinal	15	ဆယ့်ငါး
+my	%spellout-ordinal	16	ဆယ့်ခြောက်
+my	%spellout-ordinal	17	ဆယ့်ခုနှစ်
+my	%spellout-ordinal	18	ဆယ့်ရှစ်
+my	%spellout-ordinal	19	ဆယ့်ကိုး
+my	%spellout-ordinal	20	နှစ်ဆယ်
+my	%spellout-ordinal	21	နှစ်ဆယ်တစ်
+my	%spellout-ordinal	31	သုံးဆယ်တစ်
+my	%spellout-ordinal	42	လေးဆယ်နှစ်
+my	%spellout-ordinal	57	ငါးဆယ်ခုနှစ်
+my	%spellout-ordinal	68	ခြောက်ဆယ်ရှစ်
+my	%spellout-ordinal	71	ခုနှစ်ဆယ်တစ်
+my	%spellout-ordinal	80	ရှစ်ဆယ်
+my	%spellout-ordinal	81	ရှစ်ဆယ်တစ်
+my	%spellout-ordinal	90	ကိုးဆယ်
+my	%spellout-ordinal	91	ကိုးဆယ်တစ်
+my	%spellout-ordinal	99	ကိုးဆယ်ကိုး
+my	%spellout-ordinal	100	တစ်ရာ
+my	%spellout-ordinal	101	တစ်ရာ့တစ်
+my	%spellout-ordinal	111	တစ်ရာ့ဆယ့်တစ်
+my	%spellout-ordinal	171	တစ်ရာ့ခုနှစ်ဆယ်တစ်
+my	%spellout-ordinal	200	နှစ်ရာ
+my	%spellout-ordinal	201	နှစ်ရာ့တစ်
+my	%spellout-ordinal	221	နှစ်ရာ့နှစ်ဆယ်တစ်
+my	%spellout-ordinal	999	ကိုးရာ့ကိုးဆယ်ကိုး
+my	%spellout-ordinal	1000	တစ်ထောင်
+my	%spellout-ordinal	1001	တစ်ထောင့်တစ်
+my	%spellout-ordinal	1100	တစ်ထောင့်တစ်ရာ
+my	%spellout-ordinal	1789	တစ်ထောင့်ခုနှစ်ရာ့ရှစ်ဆယ်ကိုး
+my	%spellout-ordinal	1936	တစ်ထောင့်ကိုးရာ့သုံးဆယ်ခြောက်
+my	%spellout-ordinal	1977	တစ်ထောင့်ကိုးရာ့ခုနှစ်ဆယ်ခုနှစ်
+my	%spellout-ordinal	2000	နှစ်ထောင်
+my	%spellout-ordinal	2005	နှစ်ထောင့်ငါး
+my	%spellout-ordinal	2024	နှစ်ထောင့်နှစ်ဆယ်လေး
+my	%spellout-ordinal	21000	နှစ်သောင်းတစ်ထောင်
+my	%spellout-ordinal	1000000	တစ်သန်း
+my	%spellout-ordinal	2000000	နှစ်သန်း
+my	%spellout-ordinal	21000000	နှစ်ကုဋေတစ်သန်း
+my	%spellout-ordinal	1000000000	တစ်ရာကုဋေ
+my	%spellout-ordinal	0.5	၀.၅
+my	%spellout-ordinal	2.5	၂.၅
+my	%spellout-ordinal	3.05	၃
+my	%spellout-ordinal	12.75	၁၂.၈
+my	%spellout-ordinal	1.125	၁.၁
+pl	%spellout-numbering	0	zero
+pl	%spellout-numbering	1	jeden
+pl	%spellout-numbering	2	dwa
+pl	%spellout-numbering	3	trzy
+pl	%spellout-numbering	4	cztery
+pl	%spellout-numbering	5	pięć
+pl	%spellout-numbering	6	sześć
+pl	%spellout-numbering	7	siedem
+pl	%spellout-numbering	8	osiem
+pl	%spellout-numbering	9	dziewięć
+pl	%spellout-numbering	10	dziesięć
+pl	%spellout-numbering	11	jedenaście
+pl	%spellout-numbering	12	dwanaście
+pl	%spellout-numbering	13	trzynaście
+pl	%spellout-numbering	14	czternaście
+pl	%spellout-numbering	15	piętnaście
+pl	%spellout-numbering	16	szesnaście
+pl	%spellout-numbering	17	siedemnaście
+pl	%spellout-numbering	18	osiemnaście
+pl	%spellout-numbering	19	dziewiętnaście
+pl	%spellout-numbering	20	dwadzieścia
+pl	%spellout-numbering	21	dwadzieścia jeden
+pl	%spellout-numbering	31	trzydzieści jeden
+pl	%spellout-numbering	42	czterdzieści dwa
+pl	%spellout-numbering	57	pięćdziesiąt siedem
+pl	%spellout-numbering	68	sześćdziesiąt osiem
+pl	%spellout-numbering	71	siedemdziesiąt jeden
+pl	%spellout-numbering	80	osiemdziesiąt
+pl	%spellout-numbering	81	osiemdziesiąt jeden
+pl	%spellout-numbering	90	dziewięćdziesiąt
+pl	%spellout-numbering	91	dziewięćdziesiąt jeden
+pl	%spellout-numbering	99	dziewięćdziesiąt dziewięć
+pl	%spellout-numbering	100	sto
+pl	%spellout-numbering	101	sto jeden
+pl	%spellout-numbering	111	sto jedenaście
+pl	%spellout-numbering	171	sto siedemdziesiąt jeden
+pl	%spellout-numbering	200	dwieście
+pl	%spellout-numbering	201	dwieście jeden
+pl	%spellout-numbering	221	dwieście dwadzieścia jeden
+pl	%spellout-numbering	999	dziewięćset dziewięćdziesiąt dziewięć
+pl	%spellout-numbering	1000	tysiąc
+pl	%spellout-numbering	1001	tysiąc jeden
+pl	%spellout-numbering	1100	tysiąc sto
+pl	%spellout-numbering	1789	tysiąc siedemset osiemdziesiąt dziewięć
+pl	%spellout-numbering	1936	tysiąc dziewięćset trzydzieści sześć
+pl	%spellout-numbering	1977	tysiąc dziewięćset siedemdziesiąt siedem
+pl	%spellout-numbering	2000	dwa tysiące
+pl	%spellout-numbering	2005	dwa tysiące pięć
+pl	%spellout-numbering	2024	dwa tysiące dwadzieścia cztery
+pl	%spellout-numbering	21000	dwadzieścia jeden tysięcy
+pl	%spellout-numbering	1000000	milion
+pl	%spellout-numbering	2000000	dwa miliony
+pl	%spellout-numbering	21000000	dwadzieścia jeden milionów
+pl	%spellout-numbering	1000000000	miliard
+pl	%spellout-numbering	0.5	zero przecinek pięć
+pl	%spellout-numbering	2.5	dwa przecinek pięć
+pl	%spellout-numbering	3.05	trzy przecinek zero pięć
+pl	%spellout-numbering	12.75	dwanaście przecinek siedemdziesiąt pięć
+pl	%spellout-numbering	1.125	jeden przecinek sto dwadzieścia pięć
+pl	%spellout-cardinal-masculine	0	zero
+pl	%spellout-cardinal-masculine	1	jeden
+pl	%spellout-cardinal-masculine	2	dwa
+pl	%spellout-cardinal-masculine	3	trzy
+pl	%spellout-cardinal-masculine	4	cztery
+pl	%spellout-cardinal-masculine	5	pięć
+pl	%spellout-cardinal-masculine	6	sześć
+pl	%spellout-cardinal-masculine	7	siedem
+pl	%spellout-cardinal-masculine	8	osiem
+pl	%spellout-cardinal-masculine	9	dziewięć
+pl	%spellout-cardinal-masculine	10	dziesięć
+pl	%spellout-cardinal-masculine	11	jedenaście
+pl	%spellout-cardinal-masculine	12	dwanaście
+pl	%spellout-cardinal-masculine	13	trzynaście
+pl	%spellout-cardinal-masculine	14	czternaście
+pl	%spellout-cardinal-masculine	15	piętnaście
+pl	%spellout-cardinal-masculine	16	szesnaście
+pl	%spellout-cardinal-masculine	17	siedemnaście
+pl	%spellout-cardinal-masculine	18	osiemnaście
+pl	%spellout-cardinal-masculine	19	dziewiętnaście
+pl	%spellout-cardinal-masculine	20	dwadzieścia
+pl	%spellout-cardinal-masculine	21	dwadzieścia jeden
+pl	%spellout-cardinal-masculine	31	trzydzieści jeden
+pl	%spellout-cardinal-masculine	42	czterdzieści dwa
+pl	%spellout-cardinal-masculine	57	pięćdziesiąt siedem
+pl	%spellout-cardinal-masculine	68	sześćdziesiąt osiem
+pl	%spellout-cardinal-masculine	71	siedemdziesiąt jeden
+pl	%spellout-cardinal-masculine	80	osiemdziesiąt
+pl	%spellout-cardinal-masculine	81	osiemdziesiąt jeden
+pl	%spellout-cardinal-masculine	90	dziewięćdziesiąt
+pl	%spellout-cardinal-masculine	91	dziewięćdziesiąt jeden
+pl	%spellout-cardinal-masculine	99	dziewięćdziesiąt dziewięć
+pl	%spellout-cardinal-masculine	100	sto
+pl	%spellout-cardinal-masculine	101	sto jeden
+pl	%spellout-cardinal-masculine	111	sto jedenaście
+pl	%spellout-cardinal-masculine	171	sto siedemdziesiąt jeden
+pl	%spellout-cardinal-masculine	200	dwieście
+pl	%spellout-cardinal-masculine	201	dwieście jeden
+pl	%spellout-cardinal-masculine	221	dwieście dwadzieścia jeden
+pl	%spellout-cardinal-masculine	999	dziewięćset dziewięćdziesiąt dziewięć
+pl	%spellout-cardinal-masculine	1000	tysiąc
+pl	%spellout-cardinal-masculine	1001	tysiąc jeden
+pl	%spellout-cardinal-masculine	1100	tysiąc sto
+pl	%spellout-cardinal-masculine	1789	tysiąc siedemset osiemdziesiąt dziewięć
+pl	%spellout-cardinal-masculine	1936	tysiąc dziewięćset trzydzieści sześć
+pl	%spellout-cardinal-masculine	1977	tysiąc dziewięćset siedemdziesiąt siedem
+pl	%spellout-cardinal-masculine	2000	dwa tysiące
+pl	%spellout-cardinal-masculine	2005	dwa tysiące pięć
+pl	%spellout-cardinal-masculine	2024	dwa tysiące dwadzieścia cztery
+pl	%spellout-cardinal-masculine	21000	dwadzieścia jeden tysięcy
+pl	%spellout-cardinal-masculine	1000000	milion
+pl	%spellout-cardinal-masculine	2000000	dwa miliony
+pl	%spellout-cardinal-masculine	21000000	dwadzieścia jeden milionów
+pl	%spellout-cardinal-masculine	1000000000	miliard
+pl	%spellout-cardinal-masculine	0.5	zero przecinek pięć
+pl	%spellout-cardinal-masculine	2.5	dwa przecinek pięć
+pl	%spellout-cardinal-masculine	3.05	trzy przecinek zero pięć
+pl	%spellout-cardinal-masculine	12.75	dwanaście przecinek siedemdziesiąt pięć
+pl	%spellout-cardinal-masculine	1.125	jeden przecinek sto dwadzieścia pięć
+pl	%spellout-cardinal-feminine	0	zero
+pl	%spellout-cardinal-feminine	1	jedna
+pl	%spellout-cardinal-feminine	2	dwie
+pl	%spellout-cardinal-feminine	3	trzy
+pl	%spellout-cardinal-feminine	4	cztery
+pl	%spellout-cardinal-feminine	5	pięć
+pl	%spellout-cardinal-feminine	6	sześć
+pl	%spellout-cardinal-feminine	7	siedem
+pl	%spellout-cardinal-feminine	8	osiem
+pl	%spellout-cardinal-feminine	9	dziewięć
+pl	%spellout-cardinal-feminine	10	dziesięć
+pl	%spellout-cardinal-feminine	11	jedenaście
+pl	%spellout-cardinal-feminine	12	dwanaście
+pl	%spellout-cardinal-feminine	13	trzynaście
+pl	%spellout-cardinal-feminine	14	czternaście
+pl	%spellout-cardinal-feminine	15	piętnaście
+pl	%spellout-cardinal-feminine	16	szesnaście
+pl	%spellout-cardinal-feminine	17	siedemnaście
+pl	%spellout-cardinal-feminine	18	osiemnaście
+pl	%spellout-cardinal-feminine	19	dziewiętnaście
+pl	%spellout-cardinal-feminine	20	dwadzieścia
+pl	%spellout-cardinal-feminine	21	dwadzieścia jeden
+pl	%spellout-cardinal-feminine	31	trzydzieści jeden
+pl	%spellout-cardinal-feminine	42	czterdzieści dwie
+pl	%spellout-cardinal-feminine	57	pięćdziesiąt siedem
+pl	%spellout-cardinal-feminine	68	sześćdziesiąt osiem
+pl	%spellout-cardinal-feminine	71	siedemdziesiąt jeden
+pl	%spellout-cardinal-feminine	80	osiemdziesiąt
+pl	%spellout-cardinal-feminine	81	osiemdziesiąt jeden
+pl	%spellout-cardinal-feminine	90	dziewięćdziesiąt
+pl	%spellout-cardinal-feminine	91	dziewięćdziesiąt jeden
+pl	%spellout-cardinal-feminine	99	dziewięćdziesiąt dziewięć
+pl	%spellout-cardinal-feminine	100	sto
+pl	%spellout-cardinal-feminine	101	sto jeden
+pl	%spellout-cardinal-feminine	111	sto jedenaście
+pl	%spellout-cardinal-feminine	171	sto siedemdziesiąt jeden
+pl	%spellout-cardinal-feminine	200	dwieście
+pl	%spellout-cardinal-feminine	201	dwieście jeden
+pl	%spellout-cardinal-feminine	221	dwieście dwadzieścia jeden
+pl	%spellout-cardinal-feminine	999	dziewięćset dziewięćdziesiąt dziewięć
+pl	%spellout-cardinal-feminine	1000	tysiąc
+pl	%spellout-cardinal-feminine	1001	tysiąc jeden
+pl	%spellout-cardinal-feminine	1100	tysiąc sto
+pl	%spellout-cardinal-feminine	1789	tysiąc siedemset osiemdziesiąt dziewięć
+pl	%spellout-cardinal-feminine	1936	tysiąc dziewięćset trzydzieści sześć
+pl	%spellout-cardinal-feminine	1977	tysiąc dziewięćset siedemdziesiąt siedem
+pl	%spellout-cardinal-feminine	2000	dwa tysiące
+pl	%spellout-cardinal-feminine	2005	dwa tysiące pięć
+pl	%spellout-cardinal-feminine	2024	dwa tysiące dwadzieścia cztery
+pl	%spellout-cardinal-feminine	21000	dwadzieścia jeden tysięcy
+pl	%spellout-cardinal-feminine	1000000	milion
+pl	%spellout-cardinal-feminine	2000000	dwa miliony
+pl	%spellout-cardinal-feminine	21000000	dwadzieścia jeden milionów
+pl	%spellout-cardinal-feminine	1000000000	miliard
+pl	%spellout-cardinal-feminine	0.5	zero przecinek pięć
+pl	%spellout-cardinal-feminine	2.5	dwie przecinek pięć
+pl	%spellout-cardinal-feminine	3.05	trzy przecinek zero pięć
+pl	%spellout-cardinal-feminine	12.75	dwanaście przecinek siedemdziesiąt pięć
+pl	%spellout-cardinal-feminine	1.125	jedna przecinek sto dwadzieścia pięć
+ru	%spellout-numbering	0	ноль
+ru	%spellout-numbering	1	один
+ru	%spellout-numbering	2	два
+ru	%spellout-numbering	3	три
+ru	%spellout-numbering	4	четыре
+ru	%spellout-numbering	5	пять
+ru	%spellout-numbering	6	шесть
+ru	%spellout-numbering	7	семь
+ru	%spellout-numbering	8	восемь
+ru	%spellout-numbering	9	девять
+ru	%spellout-numbering	10	десять
+ru	%spellout-numbering	11	одиннадцать
+ru	%spellout-numbering	12	двенадцать
+ru	%spellout-numbering	13	тринадцать
+ru	%spellout-numbering	14	четырнадцать
+ru	%spellout-numbering	15	пятнадцать
+ru	%spellout-numbering	16	шестнадцать
+ru	%spellout-numbering	17	семнадцать
+ru	%spellout-numbering	18	восемнадцать
+ru	%spellout-numbering	19	девятнадцать
+ru	%spellout-numbering	20	двадцать
+ru	%spellout-numbering	21	двадцать один
+ru	%spellout-numbering	31	тридцать один
+ru	%spellout-numbering	42	сорок два
+ru	%spellout-numbering	57	пятьдесят семь
+ru	%spellout-numbering	68	шестьдесят восемь
+ru	%spellout-numbering	71	семьдесят один
+ru	%spellout-numbering	80	восемьдесят
+ru	%spellout-numbering	81	восемьдесят один
+ru	%spellout-numbering	90	девяносто
+ru	%spellout-numbering	91	девяносто один
+ru	%spellout-numbering	99	девяносто девять
+ru	%spellout-numbering	100	сто
+ru	%spellout-numbering	101	сто один
+ru	%spellout-numbering	111	сто одиннадцать
+ru	%spellout-numbering	171	сто семьдесят один
+ru	%spellout-numbering	200	двести
+ru	%spellout-numbering	201	двести один
+ru	%spellout-numbering	221	двести двадцать один
+ru	%spellout-numbering	999	девятьсот девяносто девять
+ru	%spellout-numbering	1000	одна тысяча
+ru	%spellout-numbering	1001	одна тысяча один
+ru	%spellout-numbering	1100	одна тысяча сто
+ru	%spellout-numbering	1789	одна тысяча семьсот восемьдесят девять
+ru	%spellout-numbering	1936	одна тысяча девятьсот тридцать шесть
+ru	%spellout-numbering	1977	одна тысяча девятьсот семьдесят семь
+ru	%spellout-numbering	2000	две тысячи
+ru	%spellout-numbering	2005	две тысячи пять
+ru	%spellout-numbering	2024	две тысячи двадцать четыре
+ru	%spellout-numbering	21000	двадцать одна тысяча
+ru	%spellout-numbering	1000000	один миллион
+ru	%spellout-numbering	2000000	два миллиона
+ru	%spellout-numbering	21000000	двадцать один миллион
+ru	%spellout-numbering	1000000000	один миллиард
+ru	%spellout-numbering	0.5	пять десятых
+ru	%spellout-numbering	2.5	две целых пять десятых
+ru	%spellout-numbering	3.05	три целых пять сотых
+ru	%spellout-numbering	12.75	двенадцать целых семьдесят пять сотых
+ru	%spellout-numbering	1.125	одна целый сто двадцать пять тысячных
+ru	%spellout-cardinal-masculine	0	ноль
+ru	%spellout-cardinal-masculine	1	один
+ru	%spellout-cardinal-masculine	2	два
+ru	%spellout-cardinal-masculine	3	три
+ru	%spellout-cardinal-masculine	4	четыре
+ru	%spellout-cardinal-masculine	5	пять
+ru	%spellout-cardinal-masculine	6	шесть
+ru	%spellout-cardinal-masculine	7	семь
+ru	%spellout-cardinal-masculine	8	восемь
+ru	%spellout-cardinal-masculine	9	девять
+ru	%spellout-cardinal-masculine	10	десять
+ru	%spellout-cardinal-masculine	11	одиннадцать
+ru	%spellout-cardinal-masculine	12	двенадцать
+ru	%spellout-cardinal-masculine	13	тринадцать
+ru	%spellout-cardinal-masculine	14	четырнадцать
+ru	%spellout-cardinal-masculine	15	пятнадцать
+ru	%spellout-cardinal-masculine	16	шестнадцать
+ru	%spellout-cardinal-masculine	17	семнадцать
+ru	%spellout-cardinal-masculine	18	восемнадцать
+ru	%spellout-cardinal-masculine	19	девятнадцать
+ru	%spellout-cardinal-masculine	20	двадцать
+ru	%spellout-cardinal-masculine	21	двадцать один
+ru	%spellout-cardinal-masculine	31	тридцать один
+ru	%spellout-cardinal-masculine	42	сорок два
+ru	%spellout-cardinal-masculine	57	пятьдесят семь
+ru	%spellout-cardinal-masculine	68	шестьдесят восемь
+ru	%spellout-cardinal-masculine	71	семьдесят один
+ru	%spellout-cardinal-masculine	80	восемьдесят
+ru	%spellout-cardinal-masculine	81	восемьдесят один
+ru	%spellout-cardinal-masculine	90	девяносто
+ru	%spellout-cardinal-masculine	91	девяносто один
+ru	%spellout-cardinal-masculine	99	девяносто девять
+ru	%spellout-cardinal-masculine	100	сто
+ru	%spellout-cardinal-masculine	101	сто один
+ru	%spellout-cardinal-masculine	111	сто одиннадцать
+ru	%spellout-cardinal-masculine	171	сто семьдесят один
+ru	%spellout-cardinal-masculine	200	двести
+ru	%spellout-cardinal-masculine	201	двести один
+ru	%spellout-cardinal-masculine	221	двести двадцать один
+ru	%spellout-cardinal-masculine	999	девятьсот девяносто девять
+ru	%spellout-cardinal-masculine	1000	одна тысяча
+ru	%spellout-cardinal-masculine	1001	одна тысяча один
+ru	%spellout-cardinal-masculine	1100	одна тысяча сто
+ru	%spellout-cardinal-masculine	1789	одна тысяча семьсот восемьдесят девять
+ru	%spellout-cardinal-masculine	1936	одна тысяча девятьсот тридцать шесть
+ru	%spellout-cardinal-masculine	1977	одна тысяча девятьсот семьдесят семь
+ru	%spellout-cardinal-masculine	2000	две тысячи
+ru	%spellout-cardinal-masculine	2005	две тысячи пять
+ru	%spellout-cardinal-masculine	2024	две тысячи двадцать четыре
+ru	%spellout-cardinal-masculine	21000	двадцать одна тысяча
+ru	%spellout-cardinal-masculine	1000000	один миллион
+ru	%spellout-cardinal-masculine	2000000	два миллиона
+ru	%spellout-cardinal-masculine	21000000	двадцать один миллион
+ru	%spellout-cardinal-masculine	1000000000	один миллиард
+ru	%spellout-cardinal-masculine	0.5	пять десятых
+ru	%spellout-cardinal-masculine	2.5	две целых пять десятых
+ru	%spellout-cardinal-masculine	3.05	три целых пять сотых
+ru	%spellout-cardinal-masculine	12.75	двенадцать целых семьдесят пять сотых
+ru	%spellout-cardinal-masculine	1.125	одна целый сто двадцать пять тысячных
+ru	%spellout-cardinal-feminine	0	ноль
+ru	%spellout-cardinal-feminine	1	одна
+ru	%spellout-cardinal-feminine	2	две
+ru	%spellout-cardinal-feminine	3	три
+ru	%spellout-cardinal-feminine	4	четыре
+ru	%spellout-cardinal-feminine	5	пять
+ru	%spellout-cardinal-feminine	6	шесть
+ru	%spellout-cardinal-feminine	7	семь
+ru	%spellout-cardinal-feminine	8	восемь
+ru	%spellout-cardinal-feminine	9	девять
+ru	%spellout-cardinal-feminine	10	десять
+ru	%spellout-cardinal-feminine	11	одиннадцать
+ru	%spellout-cardinal-feminine	12	двенадцать
+ru	%spellout-cardinal-feminine	13	тринадцать
+ru	%spellout-cardinal-feminine	14	четырнадцать
+ru	%spellout-cardinal-feminine	15	пятнадцать
+ru	%spellout-cardinal-feminine	16	шестнадцать
+ru	%spellout-cardinal-feminine	17	семнадцать
+ru	%spellout-cardinal-feminine	18	восемнадцать
+ru	%spellout-cardinal-feminine	19	девятнадцать
+ru	%spellout-cardinal-feminine	20	двадцать
+ru	%spellout-cardinal-feminine	21	двадцать одна
+ru	%spellout-cardinal-feminine	31	тридцать одна
+ru	%spellout-cardinal-feminine	42	сорок две
+ru	%spellout-cardinal-feminine	57	пятьдесят семь
+ru	%spellout-cardinal-feminine	68	шестьдесят восемь
+ru	%spellout-cardinal-feminine	71	семьдесят одна
+ru	%spellout-cardinal-feminine	80	восемьдесят
+ru	%spellout-cardinal-feminine	81	восемьдесят одна
+ru	%spellout-cardinal-feminine	90	девяносто
+ru	%spellout-cardinal-feminine	91	девяносто одна
+ru	%spellout-cardinal-feminine	99	девяносто девять
+ru	%spellout-cardinal-feminine	100	сто
+ru	%spellout-cardinal-feminine	101	сто одна
+ru	%spellout-cardinal-feminine	111	сто одиннадцать
+ru	%spellout-cardinal-feminine	171	сто семьдесят одна
+ru	%spellout-cardinal-feminine	200	двести
+ru	%spellout-cardinal-feminine	201	двести одна
+ru	%spellout-cardinal-feminine	221	двести двадцать одна
+ru	%spellout-cardinal-feminine	999	девятьсот девяносто девять
+ru	%spellout-cardinal-feminine	1000	одна тысяча
+ru	%spellout-cardinal-feminine	1001	одна тысяча одна
+ru	%spellout-cardinal-feminine	1100	одна тысяча сто
+ru	%spellout-cardinal-feminine	1789	одна тысяча семьсот восемьдесят девять
+ru	%spellout-cardinal-feminine	1936	одна тысяча девятьсот тридцать шесть
+ru	%spellout-cardinal-feminine	1977	одна тысяча девятьсот семьдесят семь
+ru	%spellout-cardinal-feminine	2000	две тысячи
+ru	%spellout-cardinal-feminine	2005	две тысячи пять
+ru	%spellout-cardinal-feminine	2024	две тысячи двадцать четыре
+ru	%spellout-cardinal-feminine	21000	двадцать одна тысяча
+ru	%spellout-cardinal-feminine	1000000	один миллион
+ru	%spellout-cardinal-feminine	2000000	два миллиона
+ru	%spellout-cardinal-feminine	21000000	двадцать один миллион
+ru	%spellout-cardinal-feminine	1000000000	один миллиард
+ru	%spellout-cardinal-feminine	0.5	пять десятых
+ru	%spellout-cardinal-feminine	2.5	две целых пять десятых
+ru	%spellout-cardinal-feminine	3.05	три целых пять сотых
+ru	%spellout-cardinal-feminine	12.75	двенадцать целых семьдесят пять сотых
+ru	%spellout-cardinal-feminine	1.125	одна целая сто двадцать пять тысячных
+ru	%spellout-ordinal-masculine	0	нулевой
+ru	%spellout-ordinal-masculine	1	первый
+ru	%spellout-ordinal-masculine	2	второй
+ru	%spellout-ordinal-masculine	3	третий
+ru	%spellout-ordinal-masculine	4	четвертый
+ru	%spellout-ordinal-masculine	5	пятый
+ru	%spellout-ordinal-masculine	6	шестой
+ru	%spellout-ordinal-masculine	7	седьмой
+ru	%spellout-ordinal-masculine	8	восьмой
+ru	%spellout-ordinal-masculine	9	девятый
+ru	%spellout-ordinal-masculine	10	десятый
+ru	%spellout-ordinal-masculine	11	одиннадцатый
+ru	%spellout-ordinal-masculine	12	двенадцатый
+ru	%spellout-ordinal-masculine	13	тринадцатый
+ru	%spellout-ordinal-masculine	14	четырнадцатый
+ru	%spellout-ordinal-masculine	15	пятнадцатый
+ru	%spellout-ordinal-masculine	16	шестнадцатый
+ru	%spellout-ordinal-masculine	17	семнадцатый
+ru	%spellout-ordinal-masculine	18	восемнадцатый
+ru	%spellout-ordinal-masculine	19	девятнадцатый
+ru	%spellout-ordinal-masculine	20	двадцатый
+ru	%spellout-ordinal-masculine	21	двадцать первый
+ru	%spellout-ordinal-masculine	31	тридцать первый
+ru	%spellout-ordinal-masculine	42	сорок второй
+ru	%spellout-ordinal-masculine	57	пятьдесят седьмой
+ru	%spellout-ordinal-masculine	68	шестьдесят восьмой
+ru	%spellout-ordinal-masculine	71	семьдесят первый
+ru	%spellout-ordinal-masculine	80	восьмидесятый
+ru	%spellout-ordinal-masculine	81	восемьдесят первый
+ru	%spellout-ordinal-masculine	90	девяностый
+ru	%spellout-ordinal-masculine	91	девяносто первый
+ru	%spellout-ordinal-masculine	99	девяносто девятый
+ru	%spellout-ordinal-masculine	100	сотый
+ru	%spellout-ordinal-masculine	101	сто первый
+ru	%spellout-ordinal-masculine	111	сто одиннадцатый
+ru	%spellout-ordinal-masculine	171	сто семьдесят первый
+ru	%spellout-ordinal-masculine	200	двести
+ru	%spellout-ordinal-masculine	201	двести первый
+ru	%spellout-ordinal-masculine	221	двести двадцать первый
+ru	%spellout-ordinal-masculine	999	девятьсот девяносто девятый
+ru	%spellout-ordinal-masculine	1000	тысячный
+ru	%spellout-ordinal-masculine	1001	одна тысяча первый
+ru	%spellout-ordinal-masculine	1100	одна тысяча сотый
+ru	%spellout-ordinal-masculine	1789	одна тысяча семьсот восемьдесят девятый
+ru	%spellout-ordinal-masculine	1936	одна тысяча девятьсот тридцать шестой
+ru	%spellout-ordinal-masculine	1977	одна тысяча девятьсот семьдесят седьмой
+ru	%spellout-ordinal-masculine	2000	двухтысячный
+ru	%spellout-ordinal-masculine	2005	две тысячи пятый
+ru	%spellout-ordinal-masculine	2024	две тысячи двадцать четвертый
+ru	%spellout-ordinal-masculine	21000	двадцатиоднотысячный
+ru	%spellout-ordinal-masculine	1000000	1000000-й
+ru	%spellout-ordinal-masculine	2000000	2000000-й
+ru	%spellout-ordinal-masculine	21000000	21000000-й
+ru	%spellout-ordinal-masculine	1000000000	1000000000-й
+ru	%spellout-ordinal-masculine	0.5	0,5
+ru	%spellout-ordinal-masculine	2.5	2,5
+ru	%spellout-ordinal-masculine	3.05	3
+ru	%spellout-ordinal-masculine	12.75	12,8
+ru	%spellout-ordinal-masculine	1.125	1,1
+th	%spellout-numbering-year	0	ศูนย์
+th	%spellout-numbering-year	1	หนึ่ง
+th	%spellout-numbering-year	2	สอง
+th	%spellout-numbering-year	3	สาม
+th	%spellout-numbering-year	4	สี่
+th	%spellout-numbering-year	5	ห้า
+th	%spellout-numbering-year	6	หก
+th	%spellout-numbering-year	7	เจ็ด
+th	%spellout-numbering-year	8	แปด
+th	%spellout-numbering-year	9	เก้า
+th	%spellout-numbering-year	10	สิบ
+th	%spellout-numbering-year	11	สิบ​เอ็ด
+th	%spellout-numbering-year	12	สิบ​สอง
+th	%spellout-numbering-year	13	สิบ​สาม
+th	%spellout-numbering-year	14	สิบ​สี่
+th	%spellout-numbering-year	15	สิบ​ห้า
+th	%spellout-numbering-year	16	สิบ​หก
+th	%spellout-numbering-year	17	สิบ​เจ็ด
+th	%spellout-numbering-year	18	สิบ​แปด
+th	%spellout-numbering-year	19	สิบ​เก้า
+th	%spellout-numbering-year	20	ยี่​สิบ
+th	%spellout-numbering-year	21	ยี่​สิบ​เอ็ด
+th	%spellout-numbering-year	31	สาม​สิบ​เอ็ด
+th	%spellout-numbering-year	42	สี่​สิบ​สอง
+th	%spellout-numbering-year	57	ห้า​สิบ​เจ็ด
+th	%spellout-numbering-year	68	หก​สิบ​แปด
+th	%spellout-numbering-year	71	เจ็ด​สิบ​เอ็ด
+th	%spellout-numbering-year	80	แปด​สิบ
+th	%spellout-numbering-year	81	แปด​สิบ​เอ็ด
+th	%spellout-numbering-year	90	เก้า​สิบ
+th	%spellout-numbering-year	91	เก้า​สิบ​เอ็ด
+th	%spellout-numbering-year	99	เก้า​สิบ​เก้า
+th	%spellout-numbering-year	100	หนึ่ง​ร้อย
+th	%spellout-numbering-year	101	หนึ่ง​ร้อย​หนึ่ง
+th	%spellout-numbering-year	111	หนึ่ง​ร้อย​สิบ​เอ็ด
+th	%spellout-numbering-year	171	หนึ่ง​ร้อย​เจ็ด​สิบ​เอ็ด
+th	%spellout-numbering-year	200	สอง​ร้อย
+th	%spellout-numbering-year	201	สอง​ร้อย​หนึ่ง
+th	%spellout-numbering-year	221	สอง​ร้อย​ยี่​สิบ​เอ็ด
+th	%spellout-numbering-year	999	เก้า​ร้อย​เก้า​สิบ​เก้า
+th	%spellout-numbering-year	1000	หนึ่ง​พัน
+th	%spellout-numbering-year	1001	หนึ่ง​พัน​หนึ่ง
+th	%spellout-numbering-year	1100	หนึ่ง​พัน​หนึ่ง​ร้อย
+th	%spellout-numbering-year	1789	หนึ่ง​พัน​เจ็ด​ร้อย​แปด​สิบ​เก้า
+th	%spellout-numbering-year	1936	หนึ่ง​พัน​เก้า​ร้อย​สาม​สิบ​หก
+th	%spellout-numbering-year	1977	หนึ่ง​พัน​เก้า​ร้อย​เจ็ด​สิบ​เจ็ด
+th	%spellout-numbering-year	2000	สอง​พัน
+th	%spellout-numbering-year	2005	สอง​พัน​ห้า
+th	%spellout-numbering-year	2024	สอง​พัน​ยี่​สิบ​สี่
+th	%spellout-numbering-year	21000	สอง​หมื่น​หนึ่ง​พัน
+th	%spellout-numbering-year	1000000	หนึ่ง​ล้าน
+th	%spellout-numbering-year	2000000	สอง​ล้าน
+th	%spellout-numbering-year	21000000	ยี่​สิบ​เอ็ด​ล้าน
+th	%spellout-numbering-year	1000000000	หนึ่ง​พัน​ล้าน
+th	%spellout-numbering-year	0.5	0.5
+th	%spellout-numbering-year	2.5	2.5
+th	%spellout-numbering-year	3.05	3.0
+th	%spellout-numbering-year	12.75	12.8
+th	%spellout-numbering-year	1.125	1.1
+th	%spellout-numbering	0	ศูนย์
+th	%spellout-numbering	1	หนึ่ง
+th	%spellout-numbering	2	สอง
+th	%spellout-numbering	3	สาม
+th	%spellout-numbering	4	สี่
+th	%spellout-numbering	5	ห้า
+th	%spellout-numbering	6	หก
+th	%spellout-numbering	7	เจ็ด
+th	%spellout-numbering	8	แปด
+th	%spellout-numbering	9	เก้า
+th	%spellout-numbering	10	สิบ
+th	%spellout-numbering	11	สิบ​เอ็ด
+th	%spellout-numbering	12	สิบ​สอง
+th	%spellout-numbering	13	สิบ​สาม
+th	%spellout-numbering	14	สิบ​สี่
+th	%spellout-numbering	15	สิบ​ห้า
+th	%spellout-numbering	16	สิบ​หก
+th	%spellout-numbering	17	สิบ​เจ็ด
+th	%spellout-numbering	18	สิบ​แปด
+th	%spellout-numbering	19	สิบ​เก้า
+th	%spellout-numbering	20	ยี่​สิบ
+th	%spellout-numbering	21	ยี่​สิบ​เอ็ด
+th	%spellout-numbering	31	สาม​สิบ​เอ็ด
+th	%spellout-numbering	42	สี่​สิบ​สอง
+th	%spellout-numbering	57	ห้า​สิบ​เจ็ด
+th	%spellout-numbering	68	หก​สิบ​แปด
+th	%spellout-numbering	71	เจ็ด​สิบ​เอ็ด
+th	%spellout-numbering	80	แปด​สิบ
+th	%spellout-numbering	81	แปด​สิบ​เอ็ด
+th	%spellout-numbering	90	เก้า​สิบ
+th	%spellout-numbering	91	เก้า​สิบ​เอ็ด
+th	%spellout-numbering	99	เก้า​สิบ​เก้า
+th	%spellout-numbering	100	หนึ่ง​ร้อย
+th	%spellout-numbering	101	หนึ่ง​ร้อย​หนึ่ง
+th	%spellout-numbering	111	หนึ่ง​ร้อย​สิบ​เอ็ด
+th	%spellout-numbering	171	หนึ่ง​ร้อย​เจ็ด​สิบ​เอ็ด
+th	%spellout-numbering	200	สอง​ร้อย
+th	%spellout-numbering	201	สอง​ร้อย​หนึ่ง
+th	%spellout-numbering	221	สอง​ร้อย​ยี่​สิบ​เอ็ด
+th	%spellout-numbering	999	เก้า​ร้อย​เก้า​สิบ​เก้า
+th	%spellout-numbering	1000	หนึ่ง​พัน
+th	%spellout-numbering	1001	หนึ่ง​พัน​หนึ่ง
+th	%spellout-numbering	1100	หนึ่ง​พัน​หนึ่ง​ร้อย
+th	%spellout-numbering	1789	หนึ่ง​พัน​เจ็ด​ร้อย​แปด​สิบ​เก้า
+th	%spellout-numbering	1936	หนึ่ง​พัน​เก้า​ร้อย​สาม​สิบ​หก
+th	%spellout-numbering	1977	หนึ่ง​พัน​เก้า​ร้อย​เจ็ด​สิบ​เจ็ด
+th	%spellout-numbering	2000	สอง​พัน
+th	%spellout-numbering	2005	สอง​พัน​ห้า
+th	%spellout-numbering	2024	สอง​พัน​ยี่​สิบ​สี่
+th	%spellout-numbering	21000	สอง​หมื่น​หนึ่ง​พัน
+th	%spellout-numbering	1000000	หนึ่ง​ล้าน
+th	%spellout-numbering	2000000	สอง​ล้าน
+th	%spellout-numbering	21000000	ยี่​สิบ​เอ็ด​ล้าน
+th	%spellout-numbering	1000000000	หนึ่ง​พัน​ล้าน
+th	%spellout-numbering	0.5	ศูนย์​จุด​ห้า
+th	%spellout-numbering	2.5	สอง​จุด​ห้า
+th	%spellout-numbering	3.05	สาม​จุด​ศูนย์ห้า
+th	%spellout-numbering	12.75	สิบ​สอง​จุด​เจ็ดห้า
+th	%spellout-numbering	1.125	หนึ่ง​จุด​หนึ่งสองห้า
+th	%spellout-cardinal	0	ศูนย์
+th	%spellout-cardinal	1	หนึ่ง
+th	%spellout-cardinal	2	สอง
+th	%spellout-cardinal	3	สาม
+th	%spellout-cardinal	4	สี่
+th	%spellout-cardinal	5	ห้า
+th	%spellout-cardinal	6	หก
+th	%spellout-cardinal	7	เจ็ด
+th	%spellout-cardinal	8	แปด
+th	%spellout-cardinal	9	เก้า
+th	%spellout-cardinal	10	สิบ
+th	%spellout-cardinal	11	สิบ​เอ็ด
+th	%spellout-cardinal	12	สิบ​สอง
+th	%spellout-cardinal	13	สิบ​สาม
+th	%spellout-cardinal	14	สิบ​สี่
+th	%spellout-cardinal	15	สิบ​ห้า
+th	%spellout-cardinal	16	สิบ​หก
+th	%spellout-cardinal	17	สิบ​เจ็ด
+th	%spellout-cardinal	18	สิบ​แปด
+th	%spellout-cardinal	19	สิบ​เก้า
+th	%spellout-cardinal	20	ยี่​สิบ
+th	%spellout-cardinal	21	ยี่​สิบ​เอ็ด
+th	%spellout-cardinal	31	สาม​สิบ​เอ็ด
+th	%spellout-cardinal	42	สี่​สิบ​สอง
+th	%spellout-cardinal	57	ห้า​สิบ​เจ็ด
+th	%spellout-cardinal	68	หก​สิบ​แปด
+th	%spellout-cardinal	71	เจ็ด​สิบ​เอ็ด
+th	%spellout-cardinal	80	แปด​สิบ
+th	%spellout-cardinal	81	แปด​สิบ​เอ็ด
+th	%spellout-cardinal	90	เก้า​สิบ
+th	%spellout-cardinal	91	เก้า​สิบ​เอ็ด
+th	%spellout-cardinal	99	เก้า​สิบ​เก้า
+th	%spellout-cardinal	100	หนึ่ง​ร้อย
+th	%spellout-cardinal	101	หนึ่ง​ร้อย​หนึ่ง
+th	%spellout-cardinal	111	หนึ่ง​ร้อย​สิบ​เอ็ด
+th	%spellout-cardinal	171	หนึ่ง​ร้อย​เจ็ด​สิบ​เอ็ด
+th	%spellout-cardinal	200	สอง​ร้อย
+th	%spellout-cardinal	201	สอง​ร้อย​หนึ่ง
+th	%spellout-cardinal	221	สอง​ร้อย​ยี่​สิบ​เอ็ด
+th	%spellout-cardinal	999	เก้า​ร้อย​เก้า​สิบ​เก้า
+th	%spellout-cardinal	1000	หนึ่ง​พัน
+th	%spellout-cardinal	1001	หนึ่ง​พัน​หนึ่ง
+th	%spellout-cardinal	1100	หนึ่ง​พัน​หนึ่ง​ร้อย
+th	%spellout-cardinal	1789	หนึ่ง​พัน​เจ็ด​ร้อย​แปด​สิบ​เก้า
+th	%spellout-cardinal	1936	หนึ่ง​พัน​เก้า​ร้อย​สาม​สิบ​หก
+th	%spellout-cardinal	1977	หนึ่ง​พัน​เก้า​ร้อย​เจ็ด​สิบ​เจ็ด
+th	%spellout-cardinal	2000	สอง​พัน
+th	%spellout-cardinal	2005	สอง​พัน​ห้า
+th	%spellout-cardinal	2024	สอง​พัน​ยี่​สิบ​สี่
+th	%spellout-cardinal	21000	สอง​หมื่น​หนึ่ง​พัน
+th	%spellout-cardinal	1000000	หนึ่ง​ล้าน
+th	%spellout-cardinal	2000000	สอง​ล้าน
+th	%spellout-cardinal	21000000	ยี่​สิบ​เอ็ด​ล้าน
+th	%spellout-cardinal	1000000000	หนึ่ง​พัน​ล้าน
+th	%spellout-cardinal	0.5	ศูนย์​จุด​ห้า
+th	%spellout-cardinal	2.5	สอง​จุด​ห้า
+th	%spellout-cardinal	3.05	สาม​จุด​ศูนย์ห้า
+th	%spellout-cardinal	12.75	สิบ​สอง​จุด​เจ็ดห้า
+th	%spellout-cardinal	1.125	หนึ่ง​จุด​หนึ่งสองห้า
+th	%spellout-ordinal	0	ที่​ศูนย์
+th	%spellout-ordinal	1	ที่​หนึ่ง
+th	%spellout-ordinal	2	ที่​สอง
+th	%spellout-ordinal	3	ที่​สาม
+th	%spellout-ordinal	4	ที่​สี่
+th	%spellout-ordinal	5	ที่​ห้า
+th	%spellout-ordinal	6	ที่​หก
+th	%spellout-ordinal	7	ที่​เจ็ด
+th	%spellout-ordinal	8	ที่​แปด
+th	%spellout-ordinal	9	ที่​เก้า
+th	%spellout-ordinal	10	ที่​สิบ
+th	%spellout-ordinal	11	ที่​สิบ​เอ็ด
+th	%spellout-ordinal	12	ที่​สิบ​สอง
+th	%spellout-ordinal	13	ที่​สิบ​สาม
+th	%spellout-ordinal	14	ที่​สิบ​สี่
+th	%spellout-ordinal	15	ที่​สิบ​ห้า
+th	%spellout-ordinal	16	ที่​สิบ​หก
+th	%spellout-ordinal	17	ที่​สิบ​เจ็ด
+th	%spellout-ordinal	18	ที่​สิบ​แปด
+th	%spellout-ordinal	19	ที่​สิบ​เก้า
+th	%spellout-ordinal	20	ที่​ยี่​สิบ
+th	%spellout-ordinal	21	ที่​ยี่​สิบ​เอ็ด
+th	%spellout-ordinal	31	ที่​สาม​สิบ​เอ็ด
+th	%spellout-ordinal	42	ที่​สี่​สิบ​สอง
+th	%spellout-ordinal	57	ที่​ห้า​สิบ​เจ็ด
+th	%spellout-ordinal	68	ที่​หก​สิบ​แปด
+th	%spellout-ordinal	71	ที่​เจ็ด​สิบ​เอ็ด
+th	%spellout-ordinal	80	ที่​แปด​สิบ
+th	%spellout-ordinal	81	ที่​แปด​สิบ​เอ็ด
+th	%spellout-ordinal	90	ที่​เก้า​สิบ
+th	%spellout-ordinal	91	ที่​เก้า​สิบ​เอ็ด
+th	%spellout-ordinal	99	ที่​เก้า​สิบ​เก้า
+th	%spellout-ordinal	100	ที่​หนึ่ง​ร้อย
+th	%spellout-ordinal	101	ที่​หนึ่ง​ร้อย​หนึ่ง
+th	%spellout-ordinal	111	ที่​หนึ่ง​ร้อย​สิบ​เอ็ด
+th	%spellout-ordinal	171	ที่​หนึ่ง​ร้อย​เจ็ด​สิบ​เอ็ด
+th	%spellout-ordinal	200	ที่​สอง​ร้อย
+th	%spellout-ordinal	201	ที่​สอง​ร้อย​หนึ่ง
+th	%spellout-ordinal	221	ที่​สอง​ร้อย​ยี่​สิบ​เอ็ด
+th	%spellout-ordinal	999	ที่​เก้า​ร้อย​เก้า​สิบ​เก้า
+th	%spellout-ordinal	1000	ที่​หนึ่ง​พัน
+th	%spellout-ordinal	1001	ที่​หนึ่ง​พัน​หนึ่ง
+th	%spellout-ordinal	1100	ที่​หนึ่ง​พัน​หนึ่ง​ร้อย
+th	%spellout-ordinal	1789	ที่​หนึ่ง​พัน​เจ็ด​ร้อย​แปด​สิบ​เก้า
+th	%spellout-ordinal	1936	ที่​หนึ่ง​พัน​เก้า​ร้อย​สาม​สิบ​หก
+th	%spellout-ordinal	1977	ที่​หนึ่ง​พัน​เก้า​ร้อย​เจ็ด​สิบ​เจ็ด
+th	%spellout-ordinal	2000	ที่​สอง​พัน
+th	%spellout-ordinal	2005	ที่​สอง​พัน​ห้า
+th	%spellout-ordinal	2024	ที่​สอง​พัน​ยี่​สิบ​สี่
+th	%spellout-ordinal	21000	ที่​สอง​หมื่น​หนึ่ง​พัน
+th	%spellout-ordinal	1000000	ที่​หนึ่ง​ล้าน
+th	%spellout-ordinal	2000000	ที่​สอง​ล้าน
+th	%spellout-ordinal	21000000	ที่​ยี่​สิบ​เอ็ด​ล้าน
+th	%spellout-ordinal	1000000000	ที่​หนึ่ง​พัน​ล้าน
+th	%spellout-ordinal	0.5	0.5
+th	%spellout-ordinal	2.5	2.5
+th	%spellout-ordinal	3.05	3
+th	%spellout-ordinal	12.75	12.8
+th	%spellout-ordinal	1.125	1.1
+zh	%spellout-numbering-year	0	〇
+zh	%spellout-numbering-year	1	一
+zh	%spellout-numbering-year	2	二
+zh	%spellout-numbering-year	3	三
+zh	%spellout-numbering-year	4	四
+zh	%spellout-numbering-year	5	五
+zh	%spellout-numbering-year	6	六
+zh	%spellout-numbering-year	7	七
+zh	%spellout-numbering-year	8	八
+zh	%spellout-numbering-year	9	九
+zh	%spellout-numbering-year	10	十
+zh	%spellout-numbering-year	11	十一
+zh	%spellout-numbering-year	12	十二
+zh	%spellout-numbering-year	13	十三
+zh	%spellout-numbering-year	14	十四
+zh	%spellout-numbering-year	15	十五
+zh	%spellout-numbering-year	16	十六
+zh	%spellout-numbering-year	17	十七
+zh	%spellout-numbering-year	18	十八
+zh	%spellout-numbering-year	19	十九
+zh	%spellout-numbering-year	20	二十
+zh	%spellout-numbering-year	21	二十一
+zh	%spellout-numbering-year	31	三十一
+zh	%spellout-numbering-year	42	四十二
+zh	%spellout-numbering-year	57	五十七
+zh	%spellout-numbering-year	68	六十八
+zh	%spellout-numbering-year	71	七十一
+zh	%spellout-numbering-year	80	八十
+zh	%spellout-numbering-year	81	八十一
+zh	%spellout-numbering-year	90	九十
+zh	%spellout-numbering-year	91	九十一
+zh	%spellout-numbering-year	99	九十九
+zh	%spellout-numbering-year	100	一百
+zh	%spellout-numbering-year	101	一百〇一
+zh	%spellout-numbering-year	111	一百一十一
+zh	%spellout-numbering-year	171	一百七十一
+zh	%spellout-numbering-year	200	二百
+zh	%spellout-numbering-year	201	二百〇一
+zh	%spellout-numbering-year	221	二百二十一
+zh	%spellout-numbering-year	999	九百九十九
+zh	%spellout-numbering-year	1000	一〇〇〇
+zh	%spellout-numbering-year	1001	一〇〇一
+zh	%spellout-numbering-year	1100	一一〇〇
+zh	%spellout-numbering-year	1789	一七八九
+zh	%spellout-numbering-year	1936	一九三六
+zh	%spellout-numbering-year	1977	一九七七
+zh	%spellout-numbering-year	2000	二〇〇〇
+zh	%spellout-numbering-year	2005	二〇〇五
+zh	%spellout-numbering-year	2024	二〇二四
+zh	%spellout-numbering-year	21000	二万一千
+zh	%spellout-numbering-year	1000000	一百万
+zh	%spellout-numbering-year	2000000	二百万
+zh	%spellout-numbering-year	21000000	二千一百万
+zh	%spellout-numbering-year	1000000000	十亿
+zh	%spellout-numbering-year	0.5	0.5
+zh	%spellout-numbering-year	2.5	2.5
+zh	%spellout-numbering-year	3.05	3.0
+zh	%spellout-numbering-year	12.75	12.8
+zh	%spellout-numbering-year	1.125	1.1
+zh	%spellout-numbering-days	0	〇
+zh	%spellout-numbering-days	1	初一
+zh	%spellout-numbering-days	2	初二
+zh	%spellout-numbering-days	3	初三
+zh	%spellout-numbering-days	4	初四
+zh	%spellout-numbering-days	5	初五
+zh	%spellout-numbering-days	6	初六
+zh	%spellout-numbering-days	7	初七
+zh	%spellout-numbering-days	8	初八
+zh	%spellout-numbering-days	9	初九
+zh	%spellout-numbering-days	10	初十
+zh	%spellout-numbering-days	11	十一
+zh	%spellout-numbering-days	12	十二
+zh	%spellout-numbering-days	13	十三
+zh	%spellout-numbering-days	14	十四
+zh	%spellout-numbering-days	15	十五
+zh	%spellout-numbering-days	16	十六
+zh	%spellout-numbering-days	17	十七
+zh	%spellout-numbering-days	18	十八
+zh	%spellout-numbering-days	19	十九
+zh	%spellout-numbering-days	20	二十
+zh	%spellout-numbering-days	21	廿一
+zh	%spellout-numbering-days	31	丗一
+zh	%spellout-numbering-days	42	卌二
+zh	%spellout-numbering-days	57	五十七
+zh	%spellout-numbering-days	68	六十八
+zh	%spellout-numbering-days	71	七十一
+zh	%spellout-numbering-days	80	八十
+zh	%spellout-numbering-days	81	八十一
+zh	%spellout-numbering-days	90	九十
+zh	%spellout-numbering-days	91	九十一
+zh	%spellout-numbering-days	99	九十九
+zh	%spellout-numbering-days	100	一百
+zh	%spellout-numbering-days	101	一百〇一
+zh	%spellout-numbering-days	111	一百一十一
+zh	%spellout-numbering-days	171	一百七十一
+zh	%spellout-numbering-days	200	二百
+zh	%spellout-numbering-days	201	二百〇一
+zh	%spellout-numbering-days	221	二百二十一
+zh	%spellout-numbering-days	999	九百九十九
+zh	%spellout-numbering-days	1000	一千
+zh	%spellout-numbering-days	1001	一千〇一
+zh	%spellout-numbering-days	1100	一千一百
+zh	%spellout-numbering-days	1789	一千七百八十九
+zh	%spellout-numbering-days	1936	一千九百三十六
+zh	%spellout-numbering-days	1977	一千九百七十七
+zh	%spellout-numbering-days	2000	二千
+zh	%spellout-numbering-days	2005	二千〇五
+zh	%spellout-numbering-days	2024	二千〇二十四
+zh	%spellout-numbering-days	21000	二万一千
+zh	%spellout-numbering-days	1000000	一百万
+zh	%spellout-numbering-days	2000000	二百万
+zh	%spellout-numbering-days	21000000	二千一百万
+zh	%spellout-numbering-days	1000000000	十亿
+zh	%spellout-numbering-days	0.5	0.5
+zh	%spellout-numbering-days	2.5	2.5
+zh	%spellout-numbering-days	3.05	3
+zh	%spellout-numbering-days	12.75	12.8
+zh	%spellout-numbering-days	1.125	1.1
+zh	%spellout-numbering	0	〇
+zh	%spellout-numbering	1	一
+zh	%spellout-numbering	2	二
+zh	%spellout-numbering	3	三
+zh	%spellout-numbering	4	四
+zh	%spellout-numbering	5	五
+zh	%spellout-numbering	6	六
+zh	%spellout-numbering	7	七
+zh	%spellout-numbering	8	八
+zh	%spellout-numbering	9	九
+zh	%spellout-numbering	10	十
+zh	%spellout-numbering	11	十一
+zh	%spellout-numbering	12	十二
+zh	%spellout-numbering	13	十三
+zh	%spellout-numbering	14	十四
+zh	%spellout-numbering	15	十五
+zh	%spellout-numbering	16	十六
+zh	%spellout-numbering	17	十七
+zh	%spellout-numbering	18	十八
+zh	%spellout-numbering	19	十九
+zh	%spellout-numbering	20	二十
+zh	%spellout-numbering	21	二十一
+zh	%spellout-numbering	31	三十一
+zh	%spellout-numbering	42	四十二
+zh	%spellout-numbering	57	五十七
+zh	%spellout-numbering	68	六十八
+zh	%spellout-numbering	71	七十一
+zh	%spellout-numbering	80	八十
+zh	%spellout-numbering	81	八十一
+zh	%spellout-numbering	90	九十
+zh	%spellout-numbering	91	九十一
+zh	%spellout-numbering	99	九十九
+zh	%spellout-numbering	100	一百
+zh	%spellout-numbering	101	一百〇一
+zh	%spellout-numbering	111	一百一十一
+zh	%spellout-numbering	171	一百七十一
+zh	%spellout-numbering	200	二百
+zh	%spellout-numbering	201	二百〇一
+zh	%spellout-numbering	221	二百二十一
+zh	%spellout-numbering	999	九百九十九
+zh	%spellout-numbering	1000	一千
+zh	%spellout-numbering	1001	一千〇一
+zh	%spellout-numbering	1100	一千一百
+zh	%spellout-numbering	1789	一千七百八十九
+zh	%spellout-numbering	1936	一千九百三十六
+zh	%spellout-numbering	1977	一千九百七十七
+zh	%spellout-numbering	2000	二千
+zh	%spellout-numbering	2005	二千〇五
+zh	%spellout-numbering	2024	二千〇二十四
+zh	%spellout-numbering	21000	二万一千
+zh	%spellout-numbering	1000000	一百万
+zh	%spellout-numbering	2000000	二百万
+zh	%spellout-numbering	21000000	二千一百万
+zh	%spellout-numbering	1000000000	十亿
+zh	%spellout-numbering	0.5	〇点五
+zh	%spellout-numbering	2.5	二点五
+zh	%spellout-numbering	3.05	三点〇五
+zh	%spellout-numbering	12.75	十二点七五
+zh	%spellout-numbering	1.125	一点一二五
+zh	%spellout-cardinal-financial	0	零
+zh	%spellout-cardinal-financial	1	壹
+zh	%spellout-cardinal-financial	2	贰
+zh	%spellout-cardinal-financial	3	叁
+zh	%spellout-cardinal-financial	4	肆
+zh	%spellout-cardinal-financial	5	伍
+zh	%spellout-cardinal-financial	6	陆
+zh	%spellout-cardinal-financial	7	柒
+zh	%spellout-cardinal-financial	8	捌
+zh	%spellout-cardinal-financial	9	玖
+zh	%spellout-cardinal-financial	10	拾
+zh	%spellout-cardinal-financial	11	拾壹
+zh	%spellout-cardinal-financial	12	拾贰
+zh	%spellout-cardinal-financial	13	拾叁
+zh	%spellout-cardinal-financial	14	拾肆
+zh	%spellout-cardinal-financial	15	拾伍
+zh	%spellout-cardinal-financial	16	拾陆
+zh	%spellout-cardinal-financial	17	拾柒
+zh	%spellout-cardinal-financial	18	拾捌
+zh	%spellout-cardinal-financial	19	拾玖
+zh	%spellout-cardinal-financial	20	贰拾
+zh	%spellout-cardinal-financial	21	贰拾壹
+zh	%spellout-cardinal-financial	31	叁拾壹
+zh	%spellout-cardinal-financial	42	肆拾贰
+zh	%spellout-cardinal-financial	57	伍拾柒
+zh	%spellout-cardinal-financial	68	陆拾捌
+zh	%spellout-cardinal-financial	71	柒拾壹
+zh	%spellout-cardinal-financial	80	捌拾
+zh	%spellout-cardinal-financial	81	捌拾壹
+zh	%spellout-cardinal-financial	90	玖拾
+zh	%spellout-cardinal-financial	91	玖拾壹
+zh	%spellout-cardinal-financial	99	玖拾玖
+zh	%spellout-cardinal-financial	100	壹佰
+zh	%spellout-cardinal-financial	101	壹佰零壹
+zh	%spellout-cardinal-financial	111	壹佰壹拾壹
+zh	%spellout-cardinal-financial	171	壹佰柒拾壹
+zh	%spellout-cardinal-financial	200	贰佰
+zh	%spellout-cardinal-financial	201	贰佰零壹
+zh	%spellout-cardinal-financial	221	贰佰贰拾壹
+zh	%spellout-cardinal-financial	999	玖佰玖拾玖
+zh	%spellout-cardinal-financial	1000	壹仟
+zh	%spellout-cardinal-financial	1001	壹仟零壹
+zh	%spellout-cardinal-financial	1100	壹仟壹佰
+zh	%spellout-cardinal-financial	1789	壹仟柒佰捌拾玖
+zh	%spellout-cardinal-financial	1936	壹仟玖佰叁拾陆
+zh	%spellout-cardinal-financial	1977	壹仟玖佰柒拾柒
+zh	%spellout-cardinal-financial	2000	贰仟
+zh	%spellout-cardinal-financial	2005	贰仟零伍
+zh	%spellout-cardinal-financial	2024	贰仟零贰拾肆
+zh	%spellout-cardinal-financial	21000	贰万壹仟
+zh	%spellout-cardinal-financial	1000000	壹佰万
+zh	%spellout-cardinal-financial	2000000	贰佰万
+zh	%spellout-cardinal-financial	21000000	贰仟壹佰万
+zh	%spellout-cardinal-financial	1000000000	拾亿
+zh	%spellout-cardinal-financial	0.5	零点伍
+zh	%spellout-cardinal-financial	2.5	贰点伍
+zh	%spellout-cardinal-financial	3.05	叁点零伍
+zh	%spellout-cardinal-financial	12.75	拾贰点柒伍
+zh	%spellout-cardinal-financial	1.125	壹点壹贰伍
+zh	%spellout-cardinal	0	零
+zh	%spellout-cardinal	1	一
+zh	%spellout-cardinal	2	二
+zh	%spellout-cardinal	3	三
+zh	%spellout-cardinal	4	四
+zh	%spellout-cardinal	5	五
+zh	%spellout-cardinal	6	六
+zh	%spellout-cardinal	7	七
+zh	%spellout-cardinal	8	八
+zh	%spellout-cardinal	9	九
+zh	%spellout-cardinal	10	十
+zh	%spellout-cardinal	11	十一
+zh	%spellout-cardinal	12	十二
+zh	%spellout-cardinal	13	十三
+zh	%spellout-cardinal	14	十四
+zh	%spellout-cardinal	15	十五
+zh	%spellout-cardinal	16	十六
+zh	%spellout-cardinal	17	十七
+zh	%spellout-cardinal	18	十八
+zh	%spellout-cardinal	19	十九
+zh	%spellout-cardinal	20	二十
+zh	%spellout-cardinal	21	二十一
+zh	%spellout-cardinal	31	三十一
+zh	%spellout-cardinal	42	四十二
+zh	%spellout-cardinal	57	五十七
+zh	%spellout-cardinal	68	六十八
+zh	%spellout-cardinal	71	七十一
+zh	%spellout-cardinal	80	八十
+zh	%spellout-cardinal	81	八十一
+zh	%spellout-cardinal	90	九十
+zh	%spellout-cardinal	91	九十一
+zh	%spellout-cardinal	99	九十九
+zh	%spellout-cardinal	100	一百
+zh	%spellout-cardinal	101	一百零一
+zh	%spellout-cardinal	111	一百一十一
+zh	%spellout-cardinal	171	一百七十一
+zh	%spellout-cardinal	200	二百
+zh	%spellout-cardinal	201	二百零一
+zh	%spellout-cardinal	221	二百二十一
+zh	%spellout-cardinal	999	九百九十九
+zh	%spellout-cardinal	1000	一千
+zh	%spellout-cardinal	1001	一千零一
+zh	%spellout-cardinal	1100	一千一百
+zh	%spellout-cardinal	1789	一千七百八十九
+zh	%spellout-cardinal	1936	一千九百三十六
+zh	%spellout-cardinal	1977	一千九百七十七
+zh	%spellout-cardinal	2000	二千
+zh	%spellout-cardinal	2005	二千零五
+zh	%spellout-cardinal	2024	二千零二十四
+zh	%spellout-cardinal	21000	二万一千
+zh	%spellout-cardinal	1000000	一百万
+zh	%spellout-cardinal	2000000	二百万
+zh	%spellout-cardinal	21000000	二千一百万
+zh	%spellout-cardinal	1000000000	十亿
+zh	%spellout-cardinal	0.5	零点五
+zh	%spellout-cardinal	2.5	二点五
+zh	%spellout-cardinal	3.05	三点零五
+zh	%spellout-cardinal	12.75	十二点七五
+zh	%spellout-cardinal	1.125	一点一二五
+zh	%spellout-cardinal-alternate2	0	零
+zh	%spellout-cardinal-alternate2	1	一
+zh	%spellout-cardinal-alternate2	2	两
+zh	%spellout-cardinal-alternate2	3	三
+zh	%spellout-cardinal-alternate2	4	四
+zh	%spellout-cardinal-alternate2	5	五
+zh	%spellout-cardinal-alternate2	6	六
+zh	%spellout-cardinal-alternate2	7	七
+zh	%spellout-cardinal-alternate2	8	八
+zh	%spellout-cardinal-alternate2	9	九
+zh	%spellout-cardinal-alternate2	10	十
+zh	%spellout-cardinal-alternate2	11	十一
+zh	%spellout-cardinal-alternate2	12	十二
+zh	%spellout-cardinal-alternate2	13	十三
+zh	%spellout-cardinal-alternate2	14	十四
+zh	%spellout-cardinal-alternate2	15	十五
+zh	%spellout-cardinal-alternate2	16	十六
+zh	%spellout-cardinal-alternate2	17	十七
+zh	%spellout-cardinal-alternate2	18	十八
+zh	%spellout-cardinal-alternate2	19	十九
+zh	%spellout-cardinal-alternate2	20	二十
+zh	%spellout-cardinal-alternate2	21	二十一
+zh	%spellout-cardinal-alternate2	31	三十一
+zh	%spellout-cardinal-alternate2	42	四十二
+zh	%spellout-cardinal-alternate2	57	五十七
+zh	%spellout-cardinal-alternate2	68	六十八
+zh	%spellout-cardinal-alternate2	71	七十一
+zh	%spellout-cardinal-alternate2	80	八十
+zh	%spellout-cardinal-alternate2	81	八十一
+zh	%spellout-cardinal-alternate2	90	九十
+zh	%spellout-cardinal-alternate2	91	九十一
+zh	%spellout-cardinal-alternate2	99	九十九
+zh	%spellout-cardinal-alternate2	100	一百
+zh	%spellout-cardinal-alternate2	101	一百零一
+zh	%spellout-cardinal-alternate2	111	一百一十一
+zh	%spellout-cardinal-alternate2	171	一百七十一
+zh	%spellout-cardinal-alternate2	200	两百
+zh	%spellout-cardinal-alternate2	201	两百零一
+zh	%spellout-cardinal-alternate2	221	两百二十一
+zh	%spellout-cardinal-alternate2	999	九百九十九
+zh	%spellout-cardinal-alternate2	1000	一千
+zh	%spellout-cardinal-alternate2	1001	一千零一
+zh	%spellout-cardinal-alternate2	1100	一千一百
+zh	%spellout-cardinal-alternate2	1789	一千七百八十九
+zh	%spellout-cardinal-alternate2	1936	一千九百三十六
+zh	%spellout-cardinal-alternate2	1977	一千九百七十七
+zh	%spellout-cardinal-alternate2	2000	两千
+zh	%spellout-cardinal-alternate2	2005	两千零五
+zh	%spellout-cardinal-alternate2	2024	两千零二十四
+zh	%spellout-cardinal-alternate2	21000	两万一千
+zh	%spellout-cardinal-alternate2	1000000	一百万
+zh	%spellout-cardinal-alternate2	2000000	两百万
+zh	%spellout-cardinal-alternate2	21000000	两千一百万
+zh	%spellout-cardinal-alternate2	1000000000	十亿
+zh	%spellout-cardinal-alternate2	0.5	零点五
+zh	%spellout-cardinal-alternate2	2.5	二点五
+zh	%spellout-cardinal-alternate2	3.05	三点零五
+zh	%spellout-cardinal-alternate2	12.75	十二点七五
+zh	%spellout-cardinal-alternate2	1.125	一点一二五
+zh	%spellout-ordinal	0	第〇
+zh	%spellout-ordinal	1	第一
+zh	%spellout-ordinal	2	第二
+zh	%spellout-ordinal	3	第三
+zh	%spellout-ordinal	4	第四
+zh	%spellout-ordinal	5	第五
+zh	%spellout-ordinal	6	第六
+zh	%spellout-ordinal	7	第七
+zh	%spellout-ordinal	8	第八
+zh	%spellout-ordinal	9	第九
+zh	%spellout-ordinal	10	第十
+zh	%spellout-ordinal	11	第十一
+zh	%spellout-ordinal	12	第十二
+zh	%spellout-ordinal	13	第十三
+zh	%spellout-ordinal	14	第十四
+zh	%spellout-ordinal	15	第十五
+zh	%spellout-ordinal	16	第十六
+zh	%spellout-ordinal	17	第十七
+zh	%spellout-ordinal	18	第十八
+zh	%spellout-ordinal	19	第十九
+zh	%spellout-ordinal	20	第二十
+zh	%spellout-ordinal	21	第二十一
+zh	%spellout-ordinal	31	第三十一
+zh	%spellout-ordinal	42	第四十二
+zh	%spellout-ordinal	57	第五十七
+zh	%spellout-ordinal	68	第六十八
+zh	%spellout-ordinal	71	第七十一
+zh	%spellout-ordinal	80	第八十
+zh	%spellout-ordinal	81	第八十一
+zh	%spellout-ordinal	90	第九十
+zh	%spellout-ordinal	91	第九十一
+zh	%spellout-ordinal	99	第九十九
+zh	%spellout-ordinal	100	第一百
+zh	%spellout-ordinal	101	第一百〇一
+zh	%spellout-ordinal	111	第一百一十一
+zh	%spellout-ordinal	171	第一百七十一
+zh	%spellout-ordinal	200	第二百
+zh	%spellout-ordinal	201	第二百〇一
+zh	%spellout-ordinal	221	第二百二十一
+zh	%spellout-ordinal	999	第九百九十九
+zh	%spellout-ordinal	1000	第一千
+zh	%spellout-ordinal	1001	第一千〇一
+zh	%spellout-ordinal	1100	第一千一百
+zh	%spellout-ordinal	1789	第一千七百八十九
+zh	%spellout-ordinal	1936	第一千九百三十六
+zh	%spellout-ordinal	1977	第一千九百七十七
+zh	%spellout-ordinal	2000	第二千
+zh	%spellout-ordinal	2005	第二千〇五
+zh	%spellout-ordinal	2024	第二千〇二十四
+zh	%spellout-ordinal	21000	第二万一千
+zh	%spellout-ordinal	1000000	第一百万
+zh	%spellout-ordinal	2000000	第二百万
+zh	%spellout-ordinal	21000000	第二千一百万
+zh	%spellout-ordinal	1000000000	第十亿
+zh	%spellout-ordinal	0.5	0.5
+zh	%spellout-ordinal	2.5	2.5
+zh	%spellout-ordinal	3.05	3
+zh	%spellout-ordinal	12.75	12.8
+zh	%spellout-ordinal	1.125	1.1

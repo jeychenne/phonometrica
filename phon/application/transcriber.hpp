@@ -35,6 +35,7 @@
 namespace phonometrica {
 
 class SpeakerEmbedder;
+class SymbolFilter;
 
 // A text token of whisper's output (special tokens left out): the index of the whisper segment it belongs to, its text
 // (a leading space marks the start of a word) and its times in seconds.
@@ -159,6 +160,9 @@ public:
 	// layer of speaker 1 (see speaker_layers() for all of them). Stretches of the sound not covered
 	// by any segment (leading/trailing audio, pauses) are filled with empty intervals (or
 	// silence-labelled ones when splitting at pauses) so the layer spans the whole sound.
+	// Numbers are written in words, in the reading whisper finds most likely on the audio
+	// (number_readings.hpp), and whisper may not write symbols (symbol_filter.hpp), so that the
+	// text can be tagged and aligned.
 	// Throws on model load failure or inference failure. The sound is loaded (via open())
 	// if not already in memory — hence the non-const reference.
 	Layer transcribe(Sound &sound, const Options &opts, ProgressCallback progress = {});
@@ -197,6 +201,9 @@ private:
 
 	// Path of the currently loaded model (so we can reuse if the same model is requested twice).
 	String m_loaded_model;
+
+	// Blocks the tokens of symbols in the loaded model's vocabulary.
+	std::unique_ptr<SymbolFilter> m_symbol_filter;
 
 	void load_model(const String &path);
 	void free_model();
