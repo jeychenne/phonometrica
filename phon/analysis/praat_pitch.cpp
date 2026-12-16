@@ -129,6 +129,17 @@ inline bool frequency_is_voiced(double f, double ceiling)
 
 } // anonymous namespace
 
+int praat_pitch_window_length(double sample_rate, double min_pitch, bool use_gaussian)
+{
+    // Window: 3 periods of min_pitch for Hanning, 6 for Gaussian (Praat: periodsPerWindow *= 2 for AC_GAUSS).
+    const double periods_per_window = use_gaussian ? 6.0 : 3.0;
+    int win_len = static_cast<int>(std::floor(periods_per_window * sample_rate / min_pitch));
+
+    // Praat normalises to an even window length: halfN = N/2 - 1; N = halfN * 2.
+    int half_len = win_len / 2 - 1;
+    return std::max(half_len, 0) * 2;
+}
+
 // -------------------------------------------------------------------------------------------------------------------
 // Praat raw-autocorrelation pitch tracker.
 //
@@ -159,14 +170,10 @@ std::vector<double> get_pitch_praat(
 
     const int step_samples = std::max(1, static_cast<int>(std::round(time_step * sample_rate)));
 
-    // Window: 3 periods of min_pitch for Hanning, 6 for Gaussian (Praat: periodsPerWindow *= 2 for AC_GAUSS).
     const double periods_per_window = use_gaussian ? 6.0 : 3.0;
-    int win_len = static_cast<int>(std::floor(periods_per_window * sample_rate / min_pitch));
-
-    // Praat normalises to an even window length: halfN = N/2 - 1; N = halfN * 2.
-    int half_len = win_len / 2 - 1;
+    int win_len = praat_pitch_window_length(sample_rate, min_pitch, use_gaussian);
+    int half_len = win_len / 2;
     if (half_len < 2) return {};
-    win_len = half_len * 2;
 
     if (static_cast<int>(input.size()) < win_len) return {};
 

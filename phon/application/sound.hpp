@@ -113,6 +113,19 @@ public:
                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
                      bool use_gaussian = false);
 
+	// Pitch contour of [t1, t2] (clipped to the file), tracked over the whole stretch at once. Value k (0 = unvoiced) is
+	// at first_time + k * time_step, the centre of the tracker's frame k; time_step is the step as the tracker rounds
+	// it to whole samples. Empty if the stretch is shorter than one analysis window.
+	struct PitchContour
+	{
+		double first_time = 0;
+		double time_step = 0;
+		std::vector<double> values;
+	};
+	PitchContour get_pitch_contour(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch,
+	                               double max_pitch, double threshold, double octave_jump_cost, double voicing_cost,
+	                               double silence_threshold, double octave_cost, double time_step, bool use_gaussian);
+
 	double get_mean_pitch(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch, double max_pitch, double threshold,
 	                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
 	                      double time_step = 0.01, bool use_gaussian = false);

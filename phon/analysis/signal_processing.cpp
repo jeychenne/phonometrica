@@ -509,6 +509,32 @@ std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input
 	return f0;
 }
 
+PitchFrameTiming get_pitch_frame_timing(PitchTracker algorithm, double sample_rate, double min_pitch, double time_step,
+                                        bool use_gaussian)
+{
+	PitchFrameTiming timing;
+	if (algorithm == PitchTracker::Praat)
+	{
+		// Frame k covers input samples [k * step, k * step + N), with the step rounded to whole samples.
+		int step = std::max(1, static_cast<int>(std::round(time_step * sample_rate)));
+		int N = praat_pitch_window_length(sample_rate, min_pitch, use_gaussian);
+		timing.first_offset = 0.5 * double(N - 1) / sample_rate;
+		timing.step = double(step) / sample_rate;
+	}
+	else if (algorithm == PitchTracker::Swipe)
+	{
+		// SWIPE evaluates the pitch strength at multiples of the time step, from 0.
+		timing.step = time_step;
+	}
+	else
+	{
+		// SPTK's trackers centre frame k on sample k * frame_shift, with the shift truncated to whole samples.
+		timing.step = double(static_cast<int>(time_step * sample_rate)) / sample_rate;
+	}
+
+	return timing;
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 
 FFT::FFT(intptr_t length) : nfft(length), input(length, 0.0), output(length, std::complex<double>(0, 0))

@@ -1,6 +1,7 @@
 # =====================================================================
 # test_script_mode.phon — the analysis functions that take their
-# defaults from the settings (get_intensity, get_formants, get_pitch)
+# defaults from the settings (get_intensity, get_formants, get_pitch,
+# get_pitch_contour)
 # work in a script run from the command line, where they used to crash
 # because the settings were never initialized in text mode.
 # =====================================================================
@@ -27,4 +28,24 @@ assert(abs(formants[1,1] - 500) < 50, "get_formants finds F1")
 assert(abs(formants[2,1] - 1500) < 100, "get_formants finds F2")
 var f0 = get_pitch(snd, 1, 0.5)
 assert(f0 > 0, "get_pitch returns a value")
+var contour = get_pitch_contour(snd, 1, 0, snd.duration)
+var times = contour["times"]
+var values = contour["values"]
+assert(len(times) == len(values), "get_pitch_contour: as many times as values")
+assert(len(times) > 10, "get_pitch_contour: the whole file is tracked")
+assert(abs(times[2] - times[1] - 0.01) < 0.0001, "get_pitch_contour: frames are a time step apart")
+var mid = 1
+for k = 1 to len(times) do
+	if abs(times[k] - 0.5) < abs(times[mid] - 0.5) then
+		mid = k
+	end
+end
+assert(values[mid] > 0, "get_pitch_contour: voiced in the middle of the vowel")
+# Praat (To Pitch (raw autocorrelation), 70-500 Hz) gives 250.0 Hz at 0.5 s. The signal is octave-ambiguous:
+# get_pitch, which sees a single frame, finds 500 Hz.
+assert(abs(values[mid] - 250) < 1, "get_pitch_contour agrees with Praat")
+var part = get_pitch_contour(snd, 1, 0.3, 0.7, time_step = 0.005)
+var offset = part["times"][1] - 0.3
+assert(offset > 0.015 and offset < 0.03, "get_pitch_contour: the first frame is centred half a window after t1")
+assert(abs(part["times"][2] - part["times"][1] - 0.005) < 0.0001, "get_pitch_contour: time_step option")
 print("script mode: all tests passed")

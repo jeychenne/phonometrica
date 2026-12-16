@@ -606,6 +606,33 @@ double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1
 	return total / n;
 }
 
+Sound::PitchContour Sound::get_pitch_contour(int channel, speech::PitchTracker method, double t1, double t2,
+                                             double min_pitch, double max_pitch, double threshold,
+                                             double octave_jump_cost, double voicing_cost, double silence_threshold,
+                                             double octave_cost, double time_step, bool use_gaussian)
+{
+	open();
+	if (!(time_step > 0)) {
+		throw error("Invalid time step for the pitch contour: % s", time_step);
+	}
+	t1 = std::max(t1, 0.0);
+	t2 = std::min(t2, duration());
+	PitchContour contour;
+	if (!(t2 > t1)) {
+		return contour;
+	}
+	auto first_sample = time_to_frame(t1);
+	auto last_sample = time_to_frame(t2);
+	auto input = get_channel(channel, first_sample, last_sample);
+	contour.values = speech::get_pitch(method, input, sample_rate(), min_pitch, max_pitch, time_step, threshold,
+	                                   octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
+	auto timing = speech::get_pitch_frame_timing(method, sample_rate(), min_pitch, time_step, use_gaussian);
+	contour.first_time = frame_to_time(first_sample) + timing.first_offset;
+	contour.time_step = timing.step;
+
+	return contour;
+}
+
 // Intensity of `count` frames centred at first_time + k * time_step. The samples they need are read in one block,
 // clipped to the file; frames near the edges use the part of the window that falls inside the file, as Praat does.
 static std::vector<double> intensity_frames(const Sound &sound, int channel, double first_time, intptr_t count,
@@ -1333,6 +1360,46 @@ void Sound::initialize(Runtime &rt)
 			return sound.get_mean_pitch((int) channel, m, t1, t2, o.min_pitch, o.max_pitch, o.threshold,
 			                            o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
 			                            o.octave_cost, o.time_step, o.use_gaussian);
+		});
+	});
+
+	// Table with "times" and "values" (0 = unvoiced), two Arrays of the same length.
+	auto pack_pitch_contour = [](const Sound::PitchContour &c) -> Table {
+		auto n = intptr_t(c.values.size());
+		NumArray times = NumArray::make_1d(n);
+		NumArray values = NumArray::make_1d(n);
+		double *pt = times.detach();
+		double *pv = values.detach();
+		for (intptr_t k = 0; k < n; k++)
+		{
+			pt[k] = c.first_time + double(k) * c.time_step;
+			pv[k] = c.values[size_t(k)];
+		}
+		Table table;
+		table.set(Variant::make(String("times")), Variant::make(std::move(times)));
+		table.set(Variant::make(String("values")), Variant::make(std::move(values)));
+		return table;
+	};
+	rt.add_function("get_pitch_contour",
+	                [load_pitch_defaults, pack_pitch_contour](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                          double t2) -> Table {
+		return guarded(iso, [&] {
+			auto o = load_pitch_defaults();
+			auto m = Sound::get_pitch_tracker(o.method);
+			return pack_pitch_contour(sound.get_pitch_contour((int) channel, m, t1, t2, o.min_pitch, o.max_pitch,
+			                          o.threshold, o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
+			                          o.octave_cost, o.time_step, o.use_gaussian));
+		});
+	});
+	rt.add_function("get_pitch_contour",
+	                [parse_pitch_options, pack_pitch_contour](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                          double t2, const Table &options) -> Table {
+		auto o = parse_pitch_options(iso, options, /*allow_time_step*/ true);
+		return guarded(iso, [&] {
+			auto m = Sound::get_pitch_tracker(o.method);
+			return pack_pitch_contour(sound.get_pitch_contour((int) channel, m, t1, t2, o.min_pitch, o.max_pitch,
+			                          o.threshold, o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
+			                          o.octave_cost, o.time_step, o.use_gaussian));
 		});
 	});
 

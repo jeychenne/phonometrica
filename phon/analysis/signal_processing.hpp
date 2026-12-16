@@ -118,6 +118,21 @@ Array<double> medfilt1(const Array<double> &signal, int n);
 
 std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01, bool use_gaussian = false);
 
+// Where the frames returned by get_pitch() lie: frame k is centred at first_offset + k * step seconds after the first
+// input sample. The step is the time step as each tracker rounds it to whole samples, so it can differ slightly from
+// `time_step` (at 22050 Hz, Praat's tracker steps 221 samples for 10 ms): frame times must not be computed from
+// `time_step` itself over a long stretch.
+struct PitchFrameTiming
+{
+	double first_offset = 0;
+	double step = 0;
+};
+PitchFrameTiming get_pitch_frame_timing(PitchTracker algorithm, double sample_rate, double min_pitch, double time_step,
+                                        bool use_gaussian = false);
+
+// Length in samples of the analysis window of get_pitch_praat() (even, as in Praat).
+int praat_pitch_window_length(double sample_rate, double min_pitch, bool use_gaussian);
+
 // Praat-style raw autocorrelation pitch tracker.
 // If `use_gaussian` is false (default), a 3-period Hanning window is used, matching Praat's default `To Pitch...`
 // command. If true, a 6-period Gaussian window is used, matching Praat's "very accurate" mode.

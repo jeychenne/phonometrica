@@ -305,6 +305,38 @@ Example::
 
 ------------
 
+.. function:: get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Tracks pitch over the whole stretch from ``t1`` to ``t2`` (clipped to the file) and returns its contour as a ``Table``
+with two ``Array`` fields of the same length: ``times``, the centre of each analysis frame in seconds, and ``values``,
+the F0 of each frame in Hz, or 0 where it is unvoiced. The stretch must be at least one analysis window long (3 / *min
+pitch* seconds with the default tracker), or the arrays are empty.
+
+Unlike :func:`get_pitch`, which analyses 50 ms of signal around a time point, the tracker sees the whole stretch: the
+voicing decisions and the choice between candidates (the Viterbi path) take the neighbouring frames into account, and
+the silence threshold is relative to the loudest part of the stretch. This is how Praat's ``To Pitch`` analyses a whole
+sound. To read many values from one recording, track it once and read the contour.
+
+The frames are ``time_step`` apart, as the tracker rounds the step to whole samples: at 22050 Hz, the default tracker
+steps 221 samples (10.023 ms) for a time step of 10 ms. Use ``times`` rather than computing times from the time step.
+
+``options`` are those of :func:`get_mean_pitch`, including ``time_step``.
+
+Example::
+
+   var snd = get_sounds()[1]
+   var c = get_pitch_contour(snd, 1, 0, snd.duration, min_pitch = 70, max_pitch = 500)
+   var times = c["times"]
+   var values = c["values"]
+   for k = 1 to len(times) do
+       if values[k] > 0 then
+           print("{times[k]}\t{values[k]}")
+       end
+   end
+
+
+------------
+
 .. function:: get_formants(sound as Sound, channel as Integer, time as Number [, options as Table])
 
 Returns an ``Array`` containing ``nformant`` rows and 2 columns. The first column contains formant
