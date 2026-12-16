@@ -911,9 +911,17 @@ struct Model
 	// binomial, beta and Student t), GCV (Gaussian) or UBRE (Poisson,
 	// binomial) on request; with rho = "auto", also how ρ was chosen (by
 	// the profile of the REML criterion, whatever the criterion of λ).
+	// A Gaussian model without random effects or smooths fitted with σ
+	// integrated out (bayesian_adjust, fix batch 17): its posterior is the
+	// exact mixture over σ, not a Gaussian approximation.
+	bool gaussian_sigma_mixture() const
+	{
+		return is_bayesian() && is_gaussian() && random_effects.empty() && smooth_terms.empty() && posterior.is_mixture();
+	}
+
 	const char *estimation_label() const
 	{
-		if (is_bayesian()) return "Bayesian (Gaussian approximation)";
+		if (is_bayesian()) return gaussian_sigma_mixture() ? "Bayesian (exact, sigma integrated by quadrature)" : "Bayesian (Gaussian approximation)";
 		if (!smooth_terms.empty())
 		{
 			const bool rho = has_ar() && ar.estimate;

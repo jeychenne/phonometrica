@@ -64,6 +64,12 @@ import test_response_support
 # of the response; validation of the values.
 import test_prior_defaults
 
+# Models without random effects (fix batch 17, audit A5a-F5, F6, F7, F8):
+# sigma integrated out of Gaussian models, the posterior mode of binomial
+# and Poisson models (separated data included), and the priors of NB theta
+# and beta phi in every engine; exact references from R.
+import test_fixed_posterior
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

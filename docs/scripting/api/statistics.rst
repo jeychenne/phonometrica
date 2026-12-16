@@ -992,7 +992,9 @@ effect 'x' by 'speaker' is estimated as zero", "the correlation between the rand
 structural and Student *t* conditions listed under ``well_identified``; a request for REML that was
 fitted by ML; the summary of a multistart fit; separated data ("the data are separated: ...
 the coefficient g[t] cannot be estimated ...", which names every coefficient that cannot be
-estimated and says that the others are valid); a negative binomial :math:`\theta` on its upper
+estimated and says that the others are valid; in a Bayesian fit, "The data are separated: for
+g[t], the posterior rests on the prior on one side and is skewed, so its normal approximation is
+rough"); a negative binomial :math:`\theta` on its upper
 bound ("the counts show no evidence of overdispersion, so theta is not estimated ... at most 1 + ..."); beta responses within :math:`10^{-8}` of 0 or 1 ("5 of the 300 responses are within 1e-8
 of 0 or 1 ..."); for a GAM, a random-effect smooth whose variance is estimated as zero ("Boundary
 (singular) fit: the standard deviation of the random-effect smooth s(g, bs=re) is estimated as zero
@@ -1104,7 +1106,8 @@ that the LOO approximation may be poor for those observations.
 
 .. attribute:: log_marginal
 
-Log-marginal likelihood (Laplace approximation). NaN for frequentist models.
+Log-marginal likelihood: by quadrature over σ for a Gaussian model without random effects, by the Laplace
+approximation otherwise. NaN for frequentist models.
 
 Models that contain smooth terms (GAMs, e.g. ``f0 ~ s(time)``) additionally expose:
 
@@ -1235,7 +1238,9 @@ computed on the rows the model uses, the defaults are:
 
 * Intercept: Normal(*m*, *s*) on the value of the linear predictor at the means of the
   predictors, *m* the mean of *y* (the logit of the proportion of ones, the log of the mean
-  count, for binomial, beta and count responses)
+  count, for binomial, beta and count responses); in a model without an intercept whose first
+  factor gives the means of its levels (``y ~ 0 + vowel``), the same prior on each level mean at
+  the means of the other predictors
 * Slopes: Normal(0, *s* / *d*), *d* the standard deviation of a numeric predictor (the
   product of the standard deviations of the numeric predictors of an interaction), 1 for the
   levels of a factor; a term that interacts with a numeric predictor is taken at the mean of
@@ -1246,8 +1251,8 @@ computed on the rows the model uses, the defaults are:
   of numeric predictors, this prior and those of the standard deviations are on the effects with
   the predictors at their means (the random intercept at the mean of each predictor)
 * Residual SD (Gaussian) and scale σ (Student *t*): PC(*s*, 0.05)
-* NB θ: Gamma(1, 0.01)
-* Beta φ: Gamma(1, 0.01)
+* NB θ: Gamma(1, 0.01), in every negative binomial model
+* Beta φ: Gamma(1, 0.01), in every beta model
 * Student *t* ν: Gamma(2, 0.1), restricted to [2, 1000]
 
 See the priors section of the Analysis chapter for the reasons.
@@ -1328,7 +1333,8 @@ Example::
 
 Sets the prior for the residual standard deviation of the Gaussian family, which is also the
 prior of the scale σ of the Student *t*. Same syntax as :func:`set_variance`. Disables
-auto-scaling for the residual prior.
+auto-scaling for the residual prior. In every Gaussian model, with or without random effects,
+the residual standard deviation is integrated out under this prior.
 
 Example::
 
@@ -1339,7 +1345,8 @@ Example::
 
 .. function:: set_negbin_theta(prior, shape, rate)
 
-Sets a Gamma(``shape``, ``rate``) prior for the negative binomial overdispersion parameter θ.
+Sets a Gamma(``shape``, ``rate``) prior for the negative binomial overdispersion parameter θ,
+used in every negative binomial model (with or without random effects or smooth terms).
 
 Example::
 
@@ -1350,7 +1357,8 @@ Example::
 
 .. function:: set_beta_phi(prior, shape, rate)
 
-Sets a Gamma(``shape``, ``rate``) prior for the beta regression precision parameter φ.
+Sets a Gamma(``shape``, ``rate``) prior for the beta regression precision parameter φ, used in
+every beta model.
 
 Example::
 
@@ -1423,9 +1431,13 @@ This is the quantity reported as "Estimate" in the Bayesian summary.
 
 .. attribute:: posterior_mode
 
-Array of posterior modes (MAP estimates) for each fixed-effect coefficient. For models with
-grid integration, this is the conditional mode at the posterior mode of the hyperparameters
-θ*. For symmetric posteriors, the mode equals the mean; they may differ for small samples.
+Array of posterior modes (MAP estimates) for each fixed-effect coefficient. For binomial and
+Poisson models without random effects, this is the mode of the posterior, found by Newton's
+method (it is finite also when the data are separated). For models whose variance or
+dispersion parameters are integrated out (mixed models, GAMs, Gaussian models without random
+effects), it is the conditional mode at the posterior mode θ* of those parameters (for a
+Gaussian model without random effects, the mode of log σ). For symmetric posteriors, the mode
+equals the mean; they may differ for small samples.
 
 .. attribute:: posterior_median
 

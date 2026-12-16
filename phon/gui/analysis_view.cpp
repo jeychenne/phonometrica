@@ -7061,7 +7061,7 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 	// "Estimation:" line in the in-app and scripting summaries.
 	QString estimation_text;
 	if (m.is_bayesian()) {
-		estimation_text = QStringLiteral("Bayesian (Gaussian approximation)");
+		estimation_text = QString::fromUtf8(m.estimation_label());
 	} else if (m.has_smooth_terms()) {
 		estimation_text = QString::fromUtf8(m.estimation_label());   // names the smoothing criterion
 	} else if (m.method == stats::Method::REML) {

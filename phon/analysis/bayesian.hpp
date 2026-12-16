@@ -17,14 +17,13 @@
  *                                                                                                                     *
  * Purpose: INLA-style approximate Bayesian inference.                                                                 *
  *                                                                                                                     *
- * Phase 1 (this file): post-hoc Gaussian adjustment of the frequentist MLE.                                           *
- *   - For fixed effects β with Normal prior N(μ₀, Σ₀):                                                                *
- *       Posterior precision = H_lik + Σ₀⁻¹  (Fisher info + prior precision)                                           *
- *       Posterior covariance Σ_post = (H_lik + Σ₀⁻¹)⁻¹                                                                *
- *       Posterior mean β̂_post = Σ_post (H_lik β̂_MLE + Σ₀⁻¹ μ₀)                                                      *
- *   - This is exact for Gaussian LMs and a Gaussian approximation for GLMs/GLMMs.                                     *
- *   - Hyperparameter posteriors (variance components) are reported at the MLE with                                    *
- *     prior-informed uncertainty from the outer Hessian.                                                              *
+ * Phase 1 (this file): models without random effects (bayesian_adjust).                                               *
+ *   - Gaussian: given σ the posterior of β is normal (conjugate); σ has its prior and is integrated                   *
+ *     out by quadrature over log σ: β is a mixture of normals, sd(residual) and the marginal                          *
+ *     likelihood are exact up to quadrature error.                                                                    *
+ *   - Binomial, Poisson: the posterior mode by Newton's method on the log posterior (finite also                      *
+ *     when the data are separated), the normal approximation at the mode, its mean moved by the                       *
+ *     simplified Laplace correction.                                                                                  *
  *                                                                                                                     *
  * Phase 2 (mixed_model.cpp): full grid-based integration over hyperparameters for                                     *
  *   mixed-effects models.  Provides mixture posteriors for β and marginal posteriors                                  *
@@ -62,21 +61,19 @@
 
 namespace phonometrica::stats {
 
-//! Convert a frequentist Model to a Bayesian Model by applying a Gaussian
-//! approximation to the posterior using the supplied priors.
+//! Turn the maximum-likelihood fit of a model without random effects
+//! (Gaussian, binomial, Poisson) into its Bayesian fit under `priors`
+//! (audit A5a-F6, F7, F8): see Phase 1 above.
 //!
-//! Preconditions:
-//!   - model.vcov must be populated (the frequentist covariance matrix)
-//!   - model.beta and model.coef_names must be populated
+//! Preconditions: model.beta, model.vcov, model.coef_names, and the design
+//! (model.X, model.y) of the fit. Without the design (or for another family)
+//! the older one-step update from the maximum-likelihood fit is applied:
+//! posterior precision = inverse of vcov + prior precision.
 //!
-//! The function:
-//!   1. Computes the posterior covariance by adding prior precision to the
-//!      Fisher information (inverse of vcov).
-//!   2. Computes the posterior mean as a precision-weighted average of the
-//!      MLE and the prior mean.
-//!   3. Fills in posterior_mean, posterior_sd, ci_lower, ci_upper, pd.
-//!   4. Sets estimation = Bayesian and stores the PriorSpec.
-//!   5. Populates hyper_* fields for variance components (if present).
+//! Fills posterior_mean, posterior_mode, posterior_median, posterior_sd,
+//! ci_lower, ci_upper, pd, the hyperparameters (sd(residual)), the log
+//! marginal likelihood, WAIC and LOO, sets estimation = Bayesian and stores
+//! the PriorSpec.
 //!
 //! \param model  the fitted frequentist Model (modified in place)
 //! \param priors the prior specification

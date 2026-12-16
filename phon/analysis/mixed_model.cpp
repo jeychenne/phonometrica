@@ -859,6 +859,19 @@ static double student_nu_prior_log_density(double nu, const PriorSpec &priors)
 	return log_density(priors.student_nu, nu) + std::log(nu);
 }
 
+// The priors of the negative binomial θ and of the beta φ (default
+// Gamma(1, 0.01), set_negbin_theta / set_beta_phi), on the log scale the
+// engines work on: log p(x) + log x, x = exp(log_x). 0 for the other families.
+// The Bayesian GAMs apply the same terms (hyper_eval in regression.cpp); here
+// they enter the three coordinated sites of the Student-t priors below
+// (audit A5a-F5). Returns a value to be SUBTRACTED from the NLL.
+static double dispersion_prior_log_density(const Family &fam, double log_x, const PriorSpec &priors)
+{
+	if (fam.name == "negbin") return priors.negbin_theta.log_density(std::exp(log_x)) + log_x;
+	if (fam.name == "beta") return priors.beta_phi.log_density(std::exp(log_x)) + log_x;
+	return 0.0;
+}
+
 
 // =====================================================================
 // Full log-determinant of the random-effects Hessian
@@ -3747,6 +3760,9 @@ struct PirlsObjective
 				nll -= student_sigma_prior_log_density(sigma_t, *priors);
 				nll -= student_nu_prior_log_density(nu_t, *priors);
 			}
+			// NB θ and beta φ: their Gamma priors, with the Jacobian of log.
+			if (fam.name == "negbin" || fam.name == "beta")
+				nll -= dispersion_prior_log_density(fam, theta[n_chol], *priors);
 		}
 
 		// ── Student-t: replace IRLS log_det_Huu with observed-Hessian ──
@@ -3943,6 +3959,8 @@ struct LaplaceJointObjective
 				nll -= student_sigma_prior_log_density(sigma_t, *priors);
 				nll -= student_nu_prior_log_density(nu_t, *priors);
 			}
+			if (fam.name == "negbin" || fam.name == "beta")
+				nll -= dispersion_prior_log_density(fam, phi[p + n_chol], *priors);
 		}
 
 		// ── Student-t: observed-Hessian Laplace correction ────────────
@@ -6386,6 +6404,8 @@ static GridPointResult eval_pirls_grid_point(
 			nll -= student_sigma_prior_log_density(sigma_t, *priors);
 			nll -= student_nu_prior_log_density(nu_t, *priors);
 		}
+		if (fam.name == "negbin" || fam.name == "beta")
+			nll -= dispersion_prior_log_density(fam, theta[n_chol], *priors);
 	}
 
 	// ── Student-t: replace IRLS log_det_Huu with observed-Hessian ──
@@ -9595,11 +9615,8 @@ static void inla_grid_integrate_pirls(
 // sites that must stay in sync; this helper consumes Site 1's output
 // and uses Site 2's objective.
 //
-// For NB θ and Beta φ, the dispersion priors are still NOT applied in
-// the joint objective — those families converge to the no-prior MAP
-// for the dispersion parameter. Closing that gap is a follow-up that
-// mirrors the Student-t pattern (add the prior + Jacobian at all three
-// coordinated sites, gated on fam.name == "negbin" / "beta").
+// NB θ and beta φ have their Gamma priors at the same three sites
+// (dispersion_prior_log_density; audit A5a-F5).
 static void no_re_bayesian_laplace(
     Model &model,
     const Family &fam,

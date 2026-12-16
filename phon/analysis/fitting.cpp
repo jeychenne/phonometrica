@@ -3078,7 +3078,17 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				msg = "the response is 0 in every observation of a part of the data that some coefficients describe on "
 				      "their own (the analogue of separation for counts): the fitted count of "
 				      + std::to_string(n_boundary) + " observations is numerically 0";
-			if (all)
+			if (resolve)
+			{
+				// A Bayesian fit (bayesian_adjust): the posterior is proper and
+				// its mode finite, but on the side where the likelihood keeps
+				// increasing it rests on the prior alone, and it is skewed
+				// (audit A5a-F6).
+				msg = (family == "binomial" ? std::string("The data are separated") : std::string("The response is 0 in a part of the data that some coefficients describe on their own"))
+				      + ": for " + names + ", the posterior rests on the prior on one side and is skewed, so its "
+				      "normal approximation is rough";
+			}
+			else if (all)
 				msg += "; none of the coefficients (" + names + ") can be estimated: the likelihood keeps increasing "
 				       "as they go to infinity, so the estimates, standard errors and tests are meaningless";
 			else if (plural)
@@ -3688,6 +3698,66 @@ static void resolve_default_priors(PriorSpec &priors, const DesignMatrix &dm, co
 		}
 	}
 
+	// A model without an intercept whose factor is coded as level means
+	// (y ~ 0 + vowel): the automatic prior of each level mean is the one the
+	// intercept would have, N(centre, s), on the level mean at the means of
+	// the other predictors (the columns with no part of this factor, at their
+	// means, as in the row of the intercept; its own interactions with numeric
+	// predictors, at their means, by the rule above). Without this, the level
+	// means of a response far from 0 were shrunk towards 0.
+	if (!formula.intercept && priors.fixed_auto && (intptr_t) dm.col_numeric.size() == p
+	    && (intptr_t) dm.col_factor.size() == p)
+	{
+		// The columns of one factor that are indicators of its levels, one per
+		// row: the level-means coding.
+		std::map<std::string, std::vector<intptr_t>> by_factor;
+		for (intptr_t j = 0; j < p; j++)
+		{
+			if (!dm.col_numeric[(size_t) j].empty() || dm.col_factor[(size_t) j].size() != 1) continue;
+			const std::string &part = dm.col_factor[(size_t) j][0];
+			const size_t br = part.rfind('[');
+			if (br == std::string::npos) continue;
+			by_factor[part.substr(0, br)].push_back(j);
+		}
+		for (auto &[factor, cols] : by_factor)
+		{
+			if (cols.size() < 2) continue;
+			bool level_means = true;
+			for (intptr_t i = 0; i < n && level_means; i++)
+			{
+				double sum = 0.0;
+				for (intptr_t j : cols) sum += dm.X(i, j);
+				level_means = sum == 1.0;
+			}
+			if (!level_means) continue;
+			std::vector<std::string> parts;
+			for (intptr_t j : cols) parts.push_back(dm.col_factor[(size_t) j][0]);
+			auto touches_factor = [&](intptr_t j) {
+				for (auto &f : dm.col_factor[(size_t) j])
+					if (std::find(parts.begin(), parts.end(), f) != parts.end()) return true;
+				return false;
+			};
+			for (intptr_t k : cols)
+			{
+				const String &name_k = dm.coef_names[k];
+				auto it = priors.auto_coefficient_priors.find(name_k);
+				if (it == priors.auto_coefficient_priors.end()) continue;
+				it->second.mean = centre;
+				it->second.sd = scale;
+				auto &terms = priors.centred_terms[name_k];   // keeps its own interactions
+				for (intptr_t j = 0; j < p; j++)
+				{
+					if (touches_factor(j)) continue;
+					double m = 0.0;
+					for (intptr_t i = 0; i < n; i++) m += dm.X(i, j);
+					m = n > 0 ? m / double(n) : 0.0;
+					if (std::isfinite(m) && m != 0.0) terms.emplace_back(dm.coef_names[j], m);
+				}
+				if (terms.empty()) priors.centred_terms.erase(name_k);
+			}
+		}
+	}
+
 	if (priors.fixed_auto)
 	{
 		// The prior of a coefficient without a scale of its own (shown when
@@ -3821,8 +3891,10 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 // already has β at the posterior mode and vcov = posterior covariance
 // (Henderson with prior precision). We just extract summaries.
 //
-// For fixed-effects-only models: fit_impl produces the MLE, then
-// bayesian_adjust() applies the post-hoc Gaussian approximation.
+// For Gaussian, binomial and Poisson models without random effects: fit_impl
+// produces the MLE, then bayesian_adjust() computes the posterior (σ
+// integrated out for a Gaussian response; the posterior mode by Newton's
+// method otherwise).
 
 static void bayesian_summaries(Model &model, const PriorSpec &priors)
 {
@@ -4211,7 +4283,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 		}
 		else
 		{
-			// Fixed-effects LM/GLM: post-hoc adjustment (exact for Gaussian, approximate for GLM).
+			// Gaussian, binomial, Poisson without random effects (bayesian.cpp).
 			bayesian_adjust(model, scaled_priors);
 		}
 	}

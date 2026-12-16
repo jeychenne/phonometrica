@@ -968,13 +968,31 @@ inline std::string format_prior_summary(const PriorSpec &p, const String &family
 			}
 		}
 
-		// Slopes: the rule once, then the coefficients the user set by name.
-		bool any_slope = false, scaled = false;
+		// Level means of a model without an intercept (y ~ 0 + vowel): the
+		// prior of the intercept, at the means of the other predictors.
+		auto level_mean = [&](const String &n) {
+			if (has_intercept || p.coefficient_priors.count(n)) return false;
+			auto ia = p.auto_coefficient_priors.find(n);
+			return ia != p.auto_coefficient_priors.end() && ia->second.mean != 0.0;
+		};
 		for (intptr_t j = 0; j < p.coefficient_names.size(); j++)
 		{
 			const String &n = p.coefficient_names[j];
-			if (n == "Intercept") continue;
+			if (!level_mean(n)) continue;
+			any_auto = true;
+			lines.emplace_back("Level means (at the means of the other predictors)",
+			                   format_normal_prior(p.auto_coefficient_priors.at(n)) + " *");
+			break;
+		}
+
+		// Slopes: the rule once, then the coefficients the user set by name.
+		bool any_slope = false, scaled = false, centred_slopes = false;
+		for (intptr_t j = 0; j < p.coefficient_names.size(); j++)
+		{
+			const String &n = p.coefficient_names[j];
+			if (n == "Intercept" || level_mean(n)) continue;
 			any_slope = true;
+			centred_slopes = centred_slopes || p.centred_terms.count(n);
 			auto ia = p.auto_coefficient_priors.find(n);
 			if (ia != p.auto_coefficient_priors.end() && p.coefficient_priors.count(n) == 0
 			    && std::abs(ia->second.sd - p.default_scale) > 1e-12 * p.default_scale)
@@ -990,7 +1008,7 @@ inline std::string format_prior_summary(const PriorSpec &p, const String &family
 				else
 					std::snprintf(buf, sizeof buf, "N(0, %.4g) *", p.default_scale);
 				lines.emplace_back("Slopes", buf);
-				if (!p.centred_terms.empty())
+				if (centred_slopes)
 					lines.emplace_back("  (terms that interact with a numeric predictor: at its mean)", "");
 			}
 			else

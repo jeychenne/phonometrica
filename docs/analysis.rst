@@ -1458,8 +1458,10 @@ detects this after the fit, from the observations whose fitted value equals thei
 :math:`10^{-8}`) and from the design: the model is returned with a warning, "the data are separated", that names every
 coefficient that cannot be estimated (their estimates, of the order of 30 on the scale of the link, their huge
 standard errors and their *p*-values near 1 are meaningless), says that the other coefficients are valid (they are
-those of the fit without the separated observations), and marks the model as not well identified. A response that is
-constant (a binomial response with a single outcome, counts that are all 0) has no estimate at all and stops the fit
+those of the fit without the separated observations), and marks the model as not well identified. A Bayesian fit
+of such data has a proper posterior and finite estimates: the warning then says that, for the coefficients named, the
+posterior rests on the prior on one side and is skewed, so that its normal approximation is rough (see `Estimation
+method`_). A response that is constant (a binomial response with a single outcome, counts that are all 0) has no estimate at all and stops the fit
 with an error. R fits these models too, with a warning ("fitted probabilities numerically 0 or 1 occurred") for a
 binomial response only, and sometimes without one.
 
@@ -2918,7 +2920,9 @@ computed on the rows the model uses, the defaults are:
 - **Intercept**: :math:`\mathcal{N}(m, s)` on the value of the linear predictor at the means of the
   predictors (the means of the columns of the design), not at zero. :math:`m` is the mean of the
   response, the logit of the proportion of ones (or of the mean proportion) for binomial and beta
-  responses, the log of the mean count for counts.
+  responses, the log of the mean count for counts. In a model without an intercept whose first
+  factor gives the means of its levels (``y ~ 0 + vowel``), each level mean gets this prior, at
+  the means of the other predictors.
 - **Slopes**: :math:`\mathcal{N}(0, s / d)`, where :math:`d` is the standard deviation of the
   predictor for a numeric predictor, the product of the standard deviations of its numeric
   predictors for an interaction, and 1 for the levels of a factor (their coefficients are
@@ -2946,7 +2950,8 @@ computed on the rows the model uses, the defaults are:
 - **Correlations of random effects**: LKJ(1), uniform over correlation matrices.
 - **Residual SD** (Gaussian family) and **scale** :math:`\sigma` (Student *t*): :math:`\mathrm{PC}(s, 0.05)`.
 - **Dispersion parameters**: :math:`\mathrm{Gamma}(1, 0.01)` for negative binomial :math:`\theta`
-  and beta :math:`\varphi`.
+  and beta :math:`\varphi`, in every model of these families (``set_negbin_theta``,
+  ``set_beta_phi``).
 - **Student** *t* **degrees of freedom**: :math:`\mathrm{Gamma}(2, 0.1)` for :math:`\nu` (mean 20; the
   default of brms, from Juárez & Steel, 2010),
   restricted to the interval [2, 1000], within which the posterior of :math:`\nu` is computed (the
@@ -3000,10 +3005,10 @@ Uncheck it to enter custom values:
   Priors attach to the columns of the design matrix (`How a formula is read`_ says what they
   are). In a model without an intercept, such as ``y ~ 0 + vowel``, the coefficients of the
   first factor are the means of its levels, not differences: they play the part of the
-  intercept, but receive the slope prior :math:`\mathcal{N}(0, s)`, which is centered on 0
-  rather than on the response mean. For a response far from 0 on the link scale (formants
-  in Hz), write the model with an intercept, or give these coefficients their own prior in
-  a script with ``set_fixed(prior, "vowel[a]", mean, sd)``.
+  intercept, and their automatic prior is that of the intercept, :math:`\mathcal{N}(m, s)`, on
+  the mean of each level at the means of the other predictors. The *Slopes* prior does not
+  apply to them; a script can give them a prior of their own with
+  ``set_fixed(prior, "vowel[a]", mean, sd)``.
 - *Variance components*: choose among PC (penalized complexity), Half-Cauchy, or
   Half-Normal priors for the random-effect standard deviations, and set the scale parameter.
   The same prior applies, as given, to the standard deviation of each random effect and of each
@@ -3146,14 +3151,34 @@ the frequentist fit, or with a sampler such as brms on the same priors, is the c
 
 The estimation proceeds differently depending on the model structure:
 
-**Fixed-effects models** (no random effects, no dispersion parameter): the frequentist MLE
-is computed first, then a Gaussian posterior approximation is applied by combining the
-Fisher information with the prior precision. This is exact for Gaussian linear models and
-highly accurate for GLMs with moderate to large samples.
+**Gaussian models without random effects**: given the residual standard deviation
+:math:`\sigma`, the posterior of the coefficients is exactly normal. :math:`\sigma` has its
+prior (``set_residual``) and is integrated out by quadrature over :math:`\log\sigma`, so the
+posterior of the coefficients is a mixture of normals over :math:`\sigma`, with heavier tails
+than a normal when the sample is small (with 10 observations and 3 coefficients the posterior
+SDs are 12% wider than with :math:`\sigma` fixed at its estimate). Up to quadrature error, which is far
+below the digits printed, the coefficients, ``sd(residual)`` and the log marginal likelihood are
+exact.
+
+**Binomial and Poisson models without random effects**: the posterior mode is found by
+Newton's method on the log posterior (likelihood × prior), and the posterior is approximated by
+a normal distribution at the mode, whose mean is moved by the simplified Laplace correction
+(Tierney & Kadane, 1986; Rue, Martino & Chopin, 2009), which accounts for the skewness of the
+posterior; the SD and the interval are those of that normal distribution. The mode exists also
+when the data are separated (see `Separation`_): the likelihood then rules out one side, and the
+prior the other. The correction of the mean is a first-order term, which grows without limit there as the prior gets
+wider; it is therefore limited to 2.5 SDs of the normal approximation (on separated data with a prior
+:math:`\mathcal{N}(0, 1000)`, the mean is then within 0.7 SD of the exact one, where the unbounded correction put it 11 to 50
+SDs away). Such a posterior is skewed, and its normal approximation is rough: in a
+completely separated sample of 24 observations the slope's posterior mean is 21.8 for an exact
+19.1 (SD 7.2 for 8.6, interval [7.7, 36.0] for [5.7, 38.6]). The fit then carries a warning that
+says so. With more data, the approximation is close: for 200 binary observations, the mean is
+within 0.001 SD of the exact one and the SD within 1%.
 
 **Mixed-effects models and dispersion families** (NB, beta, Student *t*): the negative
-log-posterior (likelihood × prior) is optimized directly, with the prior entering the
-objective function. For mixed-effects models, a two-phase optimization finds the joint
+log-posterior (likelihood × prior, with the priors of :math:`\theta`, :math:`\varphi`,
+:math:`\sigma` and :math:`\nu` on the logarithm of each, Jacobian included) is optimized
+directly, with the prior entering the objective function. For mixed-effects models, a two-phase optimization finds the joint
 posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parameters
 :math:`\boldsymbol{\theta}`.
 
@@ -3394,8 +3419,9 @@ frequentist test statistics:
 - **l-95% CrI** / **u-95% CrI**: bounds of the 95% credible interval. Unlike frequentist
   confidence intervals, a credible interval has a direct probabilistic interpretation: given
   the data and the priors, there is a 95% probability that the parameter lies in this range.
-  For mixed-effects models, these are quantiles of the mixture posterior (accounting for
-  hyperparameter uncertainty), not of a single Gaussian.
+  For mixed-effects models and Gaussian models without random effects, these are quantiles
+  of the mixture posterior (accounting for the uncertainty of the variance parameters), not
+  of a single Gaussian.
 - **pd**: the probability of direction, defined as
   :math:`\max\!\bigl(P(\beta > 0),\, P(\beta < 0)\bigr)`. This is the
   Bayesian counterpart to the frequentist *p*-value. A pd of 0.975 means there is a 97.5%
@@ -3430,14 +3456,16 @@ frequentist test statistics:
   and values above 0.7 indicate that the LOO-IC estimate for that observation is unreliable —
   in that case, WAIC may be preferred, or the model should be refit (e.g. with a different
   family or additional predictors to account for the influential observations).
-- **Log-marginal likelihood**: the Laplace-approximated :math:`\log p(y \mid M)`, which can
-  be used for Bayes factor computation between models.
+- **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
+  computation between models: computed by quadrature for a Gaussian model without random
+  effects, and with the Laplace approximation otherwise.
 
 **Hyperparameter posteriors:**
 
 For mixed-effects models, the random-effects table reports posterior means and 95% credible
 intervals for each variance component SD (e.g. sd(Intercept|speaker), sd(residual)),
-obtained from the grid integration. For families with dispersion parameters, the table also
+obtained from the grid integration; for a Gaussian model without random effects,
+sd(residual) has the mean and the equal-tailed interval of its posterior. For families with dispersion parameters, the table also
 includes the posterior of :math:`\theta_{\text{NB}}`, :math:`\varphi_{\text{beta}}`, or
 :math:`\sigma` and :math:`\nu` for Student *t*. For GAMs, it has one row for the standard
 deviation of each smooth (see `Smooth terms in Bayesian models`_).
@@ -3448,7 +3476,11 @@ deviation of each smooth (see `Smooth terms in Bayesian models`_).
    samples), these three coincide. For small samples or skewed posteriors, they may differ.
    Phonometrica reports the posterior mean in the coefficient table (as does brms), but all
    three are stored internally and available via the scripting API. The posterior mode
-   corresponds to the MAP (maximum *a posteriori*) estimate.
+   corresponds to the MAP (maximum *a posteriori*) estimate: the mode of the posterior for
+   binomial and Poisson models without random effects; for models whose variance or
+   dispersion parameters are integrated out, the mode of the coefficients at the posterior
+   mode of those parameters (for a Gaussian model without random effects, at the mode of
+   :math:`\log\sigma`).
 
 
 Post-hoc tab (Bayesian mode)

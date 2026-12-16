@@ -329,7 +329,7 @@ int main(int argc, char **argv)
 		}
 
 		// Models with smooths (F7) and Bayesian fits (F9): a by-factor GAM, a Bayesian binomial mixed model (a
-		// mixture with skewness terms), a Bayesian GAM (a rescaled mixture), a Bayesian linear model (Gaussian).
+		// mixture with skewness terms), a Bayesian GAM (a rescaled mixture), a Bayesian linear model (a mixture over σ).
 		auto sdata = open("posthoc_smooth/d.csv");
 		auto smooth = Handle<Analysis>::make(nullptr, sdata);
 		stats::PriorSpec prior;
@@ -368,7 +368,9 @@ int main(int argc, char **argv)
 		      "Bayesian binomial mixed model: a mixture with its skewness terms");
 		check(smooth->model(2).posterior.kind == "mixture" && smooth->model(2).posterior.rescaled,
 		      "Bayesian GAM: a rescaled mixture");
-		check(smooth->model(3).posterior.kind == "gaussian", "Bayesian linear model: a Gaussian posterior");
+		// σ integrated out (audit A5a-F7, fix batch 17): a mixture of normals over σ, neither rescaled nor skewed.
+		check(smooth->model(3).posterior.kind == "mixture" && !smooth->model(3).posterior.rescaled &&
+		      smooth->model(3).posterior.skew.empty(), "Bayesian linear model: a mixture over sigma");
 		bool diff = smooth->model(4).smooth_terms.size() >= 2 && !smooth->model(4).smooth_terms[0].is_difference();
 		for (intptr_t k = 1; diff && k < smooth->model(4).smooth_terms.size(); k++)
 			diff = smooth->model(4).smooth_terms[k].is_difference();

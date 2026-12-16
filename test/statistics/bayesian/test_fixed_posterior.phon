@@ -1,0 +1,254 @@
+# =====================================================================
+# test_fixed_posterior.phon — Bayesian models without random effects,
+# and the priors of NB theta and beta phi (fix batch 17: audit A5a-F5,
+# F6, F7, F8).
+#
+# References: reference_fixed_posterior.json, written with the data
+# (test/data/fixed_posterior/) by gen_reference_fixed_posterior.R. They
+# are exact computations under the priors the engine states (quadrature
+# and maximisation, no sampler), so the tolerances are set from the gaps
+# measured with the engine of fix batch 17, given in each section.
+#
+#  1. Gaussian: sigma is integrated out (F7). The coefficients are a
+#     mixture of normals over sigma; their mean, SD, interval and pd, and
+#     the mean, SD and interval of sd(residual), are compared with the
+#     exact posterior, and so is the log marginal likelihood. Largest gap
+#     measured: see GAUSS_TOL.
+#  2. Binomial and Poisson: the posterior mode (F6, F8), found by Newton's
+#     method, also when the data are separated; the reported mean is the
+#     mode moved by the simplified Laplace correction, the SD that of the
+#     normal approximation at the mode. Both are compared with the same
+#     computation in R (to 1e-6 SD), and, against the exact posterior, the
+#     mean and the interval must be at least as close as those of the
+#     normal approximation at the mode (the reason the correction is kept).
+#  3. Negative binomial and beta, without and with a random intercept: the
+#     mode is that of the posterior with the Gamma prior of theta or phi
+#     (F5), the default Gamma(1, 0.01) and Gamma(400, 100).
+# =====================================================================
+
+import stat_assert
+
+var FP_REF = load_reference(resolve_sibling("reference_fixed_posterior.json"))["models"]
+
+function fp_data(name as String)
+    return load(resolve_data_path("fixed_posterior/" & name & ".tsv"))
+end
+
+# |a - b| <= tol * scale
+function fp_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
+    var diff = abs(a - b)
+    if diff <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
+    end
+end
+
+function fp_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+
+# ── 1. Gaussian models: sigma integrated out (A5a-F7) ───────────────
+start_section("BAYESIAN FIXED EFFECTS: GAUSSIAN, SIGMA INTEGRATED (A5a-F7)")
+
+# Relative to the exact posterior SD of each coefficient (mean, SD, bounds,
+# pd absolute) and to the exact posterior mean of sigma (its mean, SD,
+# bounds). Both sides are quadratures: the gaps measured are below 1e-9 for
+# everything but the bounds of sd(residual), 1.0e-5, where both interpolate
+# the CDF of log sigma linearly between nodes 0.01 (engine) and 0.004 (R)
+# posterior SD apart. Tolerances: 1e-6, and 5e-5 for the bounds of sigma.
+# The log marginal likelihood: absolute 1e-6 (measured below 1e-9).
+var GAUSS_TOL = 1e-6
+var SIGMA_BOUND_TOL = 5e-5
+
+function fp_gauss(tag as String, data as Object, prior as Object)
+    var rf = FP_REF[tag]
+    var m = fit(rf["formula"], data, prior)
+    var p = len(m.coef_names)
+    check_int(tag & ": number of coefficients", p, len(rf["coef_names"]))
+    for j = 1 to p do
+        var name = tag & ", " & m.coef_names[j]
+        var s = rf["sd"][j]
+        fp_within(name & ": mean", m.posterior_mean[j], rf["mean"][j], s, GAUSS_TOL)
+        fp_within(name & ": SD", m.posterior_sd[j], s, s, GAUSS_TOL)
+        fp_within(name & ": lower bound", m.ci_lower[j], rf["lower"][j], s, GAUSS_TOL)
+        fp_within(name & ": upper bound", m.ci_upper[j], rf["upper"][j], s, GAUSS_TOL)
+        fp_within(name & ": pd", m.pd[j], rf["pd"][j], 1, GAUSS_TOL)
+    end
+    var k = find(m.hyper_names, "sd(residual)")
+    var sm = rf["sigma_mean"]
+    fp_within(tag & ": mean of sd(residual)", m.hyper_posterior_mean[k], sm, sm, GAUSS_TOL)
+    fp_within(tag & ": SD of sd(residual)", m.hyper_posterior_sd[k], rf["sigma_sd"], sm, GAUSS_TOL)
+    fp_within(tag & ": lower bound of sd(residual)", m.hyper_ci_lower[k], rf["sigma_lower"], sm, SIGMA_BOUND_TOL)
+    fp_within(tag & ": upper bound of sd(residual)", m.hyper_ci_upper[k], rf["sigma_upper"], sm, SIGMA_BOUND_TOL)
+    fp_within(tag & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], 1, 1e-6)
+    return m
+end
+
+var g10 = fp_gauss("gauss_n10", fp_data("gauss_n10"), Prior())
+var g20 = fp_gauss("gauss_n20", fp_data("gauss_n20"), Prior())
+var g200 = fp_gauss("gauss_n200", fp_data("gauss_n200"), Prior())
+var p_pc5 = Prior()
+set_fixed(p_pc5, "x", 0, 10)
+set_residual(p_pc5, "pc", 5, 0.05)
+var g20_pc5 = fp_gauss("gauss_n20_pc5", fp_data("gauss_n20"), p_pc5)
+var p_hc = Prior()
+set_residual(p_hc, "half_cauchy", 20)
+fp_gauss("gauss_n10_hc20", fp_data("gauss_n10"), p_hc)
+# The residual prior changes the fit (it used to be ignored).
+fp_true("set_residual changes sd(residual)", abs(g20_pc5.hyper_posterior_mean[1] - g20.hyper_posterior_mean[1]) > 5)
+# The interval of sd(residual) is that of its posterior, not symmetric.
+fp_true("sd(residual): the upper half of the interval is longer", g10.hyper_ci_upper[1] - g10.hyper_posterior_mean[1] > g10.hyper_posterior_mean[1] - g10.hyper_ci_lower[1])
+# The coefficient table is the mixture over sigma, which the post hoc
+# functions use too.
+var lm10 = predict(g10, fp_data("gauss_n10"), {"bare": true})
+fp_true("predictions of a Gaussian fit without random effects", len(get_column(lm10, "Fit")) == 10)
+
+# Level means without an intercept: the prior of the intercept, at the mean
+# of the other predictors (here x), not N(0, s).
+fp_gauss("levels", fp_data("levels"), Prior())
+fp_gauss("levels_x", fp_data("levels"), Prior())
+end_section()
+
+
+# ── 2. Binomial and Poisson: the posterior mode (A5a-F6, F8) ────────
+start_section("BAYESIAN FIXED EFFECTS: BINOMIAL AND POISSON, POSTERIOR MODE (A5a-F6, F8)")
+
+# The mode, the corrected mean and the SD against the same computation in
+# R: relative to the SD, 1e-6 (largest gap measured 2.2e-8, the intercept of
+# 300 Poisson counts).
+var MODE_TOL = 1e-6
+
+function fp_glm(tag as String, data as Object, prior as Object)
+    var rf = FP_REF[tag]
+    var m = fit(rf["formula"], data, rf["family"], prior)
+    for j = 1 to 2 do
+        var name = tag & ", " & m.coef_names[j]
+        var s = rf["laplace_sd"][j]
+        fp_within(name & ": posterior mode", m.posterior_mode[j], rf["mode"][j], s, MODE_TOL)
+        fp_within(name & ": mean (mode + skewness correction)", m.posterior_mean[j], rf["sla_mean"][j], s, MODE_TOL)
+        fp_within(name & ": SD", m.posterior_sd[j], s, s, MODE_TOL)
+        # Against the exact posterior: the mean and the bounds are at least
+        # as close as those of the normal approximation at the mode, N(mode,
+        # SD); for the bounds, within 0.01 exact SD (the largest excess
+        # measured is 0.005 SD, the upper bound of the slope of 300
+        # Poisson counts, where both approximations are within 0.007 SD).
+        var es = rf["exact_sd"][j]
+        var z = 1.959963984540054
+        var err_mean = abs(m.posterior_mean[j] - rf["exact_mean"][j])
+        var err_mode = abs(m.posterior_mode[j] - rf["exact_mean"][j])
+        fp_true(name & ": the mean is closer to the exact mean than the mode (" & to_string(err_mean / es) & " against " & to_string(err_mode / es) & " SD)", err_mean <= err_mode + 1e-9 * es)
+        var err_ci = max(abs(m.ci_lower[j] - rf["exact_lower"][j]), abs(m.ci_upper[j] - rf["exact_upper"][j]))
+        var err_ci_mode = max(abs(m.posterior_mode[j] - z * m.posterior_sd[j] - rf["exact_lower"][j]), abs(m.posterior_mode[j] + z * m.posterior_sd[j] - rf["exact_upper"][j]))
+        fp_true(name & ": the interval is as close to the exact one as N(mode, SD) (" & to_string(err_ci / es) & " against " & to_string(err_ci_mode / es) & " SD)", err_ci <= err_ci_mode + 0.01 * es)
+    end
+    return m
+end
+
+fp_glm("bin_n200", fp_data("bin_n200"), Prior())
+fp_glm("bin_n25", fp_data("bin_n25"), Prior())
+var p_x05 = Prior()
+set_fixed(p_x05, "x", 0, 0.5)
+fp_glm("bin_n25_x05", fp_data("bin_n25"), p_x05)
+fp_glm("bin_nearsep", fp_data("bin_nearsep"), Prior())
+var sep = fp_glm("bin_sep", fp_data("bin_sep"), Prior())
+# Separated data: the Bayesian warning, and a slope whose interval excludes 0.
+fp_true("separated data: the warning is that of a Bayesian fit", contains(sep.warning, "the posterior rests on the prior on one side"))
+fp_true("separated data: no frequentist wording", not contains(sep.warning, "meaningless"))
+fp_true("separated data: the interval of the slope excludes 0", sep.ci_lower[2] > 0)
+fp_true("separated data: the fit converged", sep.converged)
+# The priors of the audit, set by name (its modes 12.46 and 3.905).
+var ref_audit = FP_REF["bin_sep_audit"]
+var p_audit = Prior()
+set_fixed(p_audit, "Intercept", ref_audit["prior_mean"][1], ref_audit["prior_sd"][1])
+set_fixed(p_audit, "x", 0, ref_audit["prior_sd"][2])
+var sep_audit = fp_glm("bin_sep_audit", fp_data("bin_sep"), p_audit)
+fp_within("separated data, the audit's priors: mode of the slope", sep_audit.posterior_mode[2], 12.4635, 1, 1e-4)
+var p_25 = Prior()
+set_fixed(p_25, "Intercept", 0, 2.5)
+set_fixed(p_25, "x", 0, 2.5)
+var sep_25 = fp_glm("bin_sep_2.5", fp_data("bin_sep"), p_25)
+fp_within("separated data, N(0, 2.5): mode of the slope", sep_25.posterior_mode[2], 3.9047, 1, 1e-4)
+# Wide priors on separated data (and a Poisson level with zeros only): the
+# correction of the mean grows with the prior and is bounded at 2.5 SDs of
+# the normal approximation. The mean must stay within 0.75 exact SD of the
+# exact mean (largest gap measured on 54 such coefficients: 0.68; here 0.63)
+# and inside the exact 95% interval; without the bound it was 11 to 50 SDs
+# away at N(0, 1000).
+function fp_wide(tag as String, data as Object, sd as Number)
+    var p = Prior()
+    set_fixed(p, "Intercept", 0, sd)
+    set_fixed(p, "x", 0, sd)
+    var m = fp_glm(tag, data, p)
+    var rf = FP_REF[tag]
+    for j = 1 to 2 do
+        var name = tag & ", " & m.coef_names[j]
+        fp_within(name & ": mean against the exact mean", m.posterior_mean[j], rf["exact_mean"][j], rf["exact_sd"][j], 0.75)
+        fp_true(name & ": mean inside the exact 95% interval", m.posterior_mean[j] >= rf["exact_lower"][j] and m.posterior_mean[j] <= rf["exact_upper"][j])
+    end
+end
+fp_wide("bin_sep_100", fp_data("bin_sep"), 100)
+fp_wide("bin_sep_1000", fp_data("bin_sep"), 1000)
+fp_wide("pois_zeros_1000", fp_data("pois_zeros"), 1000)
+fp_glm("pois_n30", fp_data("pois_n30"), Prior())
+fp_glm("pois_n300", fp_data("pois_n300"), Prior())
+end_section()
+
+
+# ── 3. Priors of NB theta and beta phi (A5a-F5) ─────────────────────
+start_section("BAYESIAN PRIORS OF NB THETA AND BETA PHI (A5a-F5)")
+
+# The mode against the R maximisation, relative to the posterior SD the
+# engine reports for each parameter. The engine's optimiser stops within
+# its tolerance: the largest gap measured is 7.5e-4 SD (phi of the beta
+# model with a random intercept and Gamma(400, 100)), which costs about
+# 3e-7 in the log posterior. The tolerance, 3e-3 SD, allows at most 5e-6
+# in the log posterior (the audit asked for 1e-5).
+var DISP_TOL = 3e-3
+
+function fp_disp(tag as String, data as Object, shape as Number, rate as Number)
+    var rf = FP_REF[tag]
+    var prior = Prior()
+    var dname = "theta(NB)"
+    if rf["family"] == "negbin" then
+        set_negbin_theta(prior, shape, rate)
+    else
+        set_beta_phi(prior, shape, rate)
+        dname = "phi(beta)"
+    end
+    var m = fit(rf["formula"], data, rf["family"], prior)
+    var disp = m.theta
+    if rf["family"] == "beta" then
+        disp = m.phi
+    end
+    var k = find(m.hyper_names, dname)
+    fp_within(tag & ": mode of " & dname, disp, rf["dispersion"], m.hyper_posterior_sd[k], DISP_TOL)
+    for j = 1 to 2 do
+        fp_within(tag & ": mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode"][j], m.posterior_sd[j], DISP_TOL)
+    end
+    if contains(rf["formula"], "(1|g)") then
+        var ku = find(m.hyper_names, "sd(Intercept|g)")
+        fp_within(tag & ": SD of the speakers at the mode", m.ranef_sd[1], rf["sd_u"], m.hyper_posterior_sd[ku], DISP_TOL)
+    end
+    return disp
+end
+
+var nb_a = fp_disp("nb_n60", fp_data("nb_n60"), 1, 0.01)
+var nb_b = fp_disp("nb_n60_g400", fp_data("nb_n60"), 400, 100)
+var be_a = fp_disp("beta_n40", fp_data("beta_n40"), 1, 0.01)
+var be_b = fp_disp("beta_n40_g400", fp_data("beta_n40"), 400, 100)
+var nbg_a = fp_disp("nb_g10", fp_data("nb_g10"), 1, 0.01)
+var nbg_b = fp_disp("nb_g10_g400", fp_data("nb_g10"), 400, 100)
+var beg_a = fp_disp("beta_g10", fp_data("beta_g10"), 1, 0.01)
+var beg_b = fp_disp("beta_g10_g400", fp_data("beta_g10"), 400, 100)
+# Gamma(400, 100) (mean 4, SD 0.2) pulls every estimate towards 4.
+fp_true("Gamma(400, 100) moves theta (no random effect)", abs(nb_b - 4) < abs(nb_a - 4))
+fp_true("Gamma(400, 100) moves phi (no random effect)", abs(be_b - 4) < abs(be_a - 4))
+fp_true("Gamma(400, 100) moves theta (random intercept)", abs(nbg_b - 4) < abs(nbg_a - 4))
+fp_true("Gamma(400, 100) moves phi (random intercept)", abs(beg_b - 4) < abs(beg_a - 4))
+end_section()
