@@ -46,6 +46,7 @@
 #include <phon/gui/concatenate_sounds_dialog.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/bookmark.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/annotation.hpp>
@@ -1137,11 +1138,25 @@ void FileManager::buildDirectoryContextMenu(QMenu &menu, const QModelIndex &sour
 
 void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourceIndex)
 {
-	menu.addAction(tr("Open"), [this, sourceIndex]() {
-		openDocument(sourceIndex);
-	});
-
 	auto *doc = dynamic_cast<Document *>(m_model->elementFromIndex(sourceIndex));
+
+	// Opening a coding protocol searches the corpus with it; it is edited in the protocol builder.
+	if (auto *protocol = dynamic_cast<ProtocolFile *>(doc))
+	{
+		menu.addAction(tr("Search with this protocol..."), [this, sourceIndex]() {
+			openDocument(sourceIndex);
+		});
+		menu.addAction(tr("Edit protocol..."), [this, protocol]() {
+			auto &p = protocol->path();
+			emit protocolEditRequested(QString::fromUtf8(p.data(), (int) p.size()));
+		});
+	}
+	else
+	{
+		menu.addAction(tr("Open"), [this, sourceIndex]() {
+			openDocument(sourceIndex);
+		});
+	}
 
 	// ── Open in Praat ────────────────────────────────────────────────────
 	if (praat::available() && doc && doc->has_path())

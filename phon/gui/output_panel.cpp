@@ -48,7 +48,7 @@ OutputPanel::OutputPanel(QWidget *parent) :
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(0);
 
-	// Copy, save and clear buttons. They are shown in the Tools panel's tab strip (see headerTools()), not here.
+	// Copy, save and clear buttons. They are shown in the Utilities panel's tab strip (see headerTools()), not here.
 	m_header_tools = new QWidget;
 	auto *tools_layout = new QHBoxLayout(m_header_tools);
 	tools_layout->setContentsMargins(0, 0, 8, 0);  // a little room before the panel's close button

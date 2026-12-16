@@ -50,8 +50,8 @@ public:
 	// Clear all output.
 	void clear();
 
-	// The panel's buttons (copy, save, clear), for the Tools panel's tab strip, which shows them while the Output page
-	// is current. The panel has no toolbar of its own.
+	// The panel's buttons (copy, save, clear), for the Utilities panel's tab strip, which shows them while the Output
+	// page is current. The panel has no toolbar of its own.
 	QWidget *headerTools() const { return m_header_tools; }
 
 private:
@@ -65,7 +65,7 @@ private:
 	static OutputPanel *s_instance;
 };
 
-// Bring `page` (the Console or Output panel) to the front of the Tools panel it belongs to.
+// Bring `page` (the Console or Output panel) to the front of the Utilities panel it belongs to.
 void showInToolsPanel(QWidget *page);
 
 } // namespace phonometrica

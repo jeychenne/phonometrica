@@ -445,7 +445,7 @@ int main(int argc, char **argv)
 			// Plugin installation and updates, against the addresses in PHON_GITHUB_API, PHON_GITHUB_RAW and
 			// PHON_GITHUB_WEB (a local server): PHON_GUI_PLUGIN_ZIP=<archive> installs from a ZIP file,
 			// PHON_GUI_PLUGIN_INSTALL=<address> from a GitHub repository, and PHON_GUI_PLUGIN_UPDATE=1 checks for updates
-			// (as Plugins > Check for plugin updates) and applies them. They run before PHON_GUI_ACTION.
+			// (as Tools > Plugins > Check for plugin updates) and applies them. They run before PHON_GUI_ACTION.
 			if (const char *zip = std::getenv("PHON_GUI_PLUGIN_ZIP"))
 			{
 				QString path = QString::fromLocal8Bit(zip);
@@ -543,7 +543,7 @@ int main(int argc, char **argv)
 				});
 			}
 			// PHON_GUI_SCREENSHOT_IPA=<prefix> saves each tab of the IPA panel as <prefix>-<n>.png, at the size the
-			// Tools dock gives it.
+			// Utilities dock gives it.
 			if (const char *shot = std::getenv("PHON_GUI_SCREENSHOT_IPA"))
 			{
 				QString prefix = QString::fromLocal8Bit(shot);
@@ -552,7 +552,7 @@ int main(int argc, char **argv)
 					auto *tabs = panel ? panel->findChild<QTabWidget *>() : nullptr;
 					if (!tabs)
 						return;
-					// The panel is a page of the Tools dock's stacked widget.
+					// The panel is a page of the Utilities dock's stacked widget.
 					if (auto *stack = qobject_cast<QStackedWidget *>(panel->parentWidget()))
 						stack->setCurrentWidget(panel);
 					for (int i = 0; i < tabs->count(); i++)

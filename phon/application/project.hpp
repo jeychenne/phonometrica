@@ -40,6 +40,7 @@
 namespace phonometrica {
 
 class Runtime;
+class ProtocolFile;
 
 
 class Project final
@@ -112,6 +113,9 @@ public:
 	String import_file(String path);
 
 	void add_query(Handle<Query> query);
+
+	// The coding protocols listed with the queries (.phon-protocol files), sorted by path.
+	Array<Handle<ProtocolFile>> protocols() const;
 
 	void remove(DocList &files);
 

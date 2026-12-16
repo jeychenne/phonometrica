@@ -37,6 +37,7 @@
 #include <phon/gui/info_panel.hpp>
 #include <phon/gui/csv_dialog.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bookmark.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -178,6 +179,9 @@ FileKind fileKind(Document *doc)
 		return {QStringLiteral(":/icons/statistics.svg"), InfoPanel::tr("Analysis"), InfoPanel::tr("analyses")};
 	if (dynamic_cast<Query *>(doc))
 		return {QStringLiteral(":/icons/file-search-corner.svg"), InfoPanel::tr("Query"), InfoPanel::tr("queries")};
+	if (dynamic_cast<ProtocolFile *>(doc))
+		return {QStringLiteral(":/icons/clipboard-list.svg"), InfoPanel::tr("Coding protocol"),
+		        InfoPanel::tr("coding protocols")};
 	return {QStringLiteral(":/icons/file-text.svg"), InfoPanel::tr("File"), InfoPanel::tr("files")};
 }
 

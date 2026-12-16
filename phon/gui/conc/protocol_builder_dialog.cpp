@@ -41,9 +41,20 @@
 #include <phon/file.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/application/constants.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
+
+// Data roles of a value's match item, for what the value table does not show (see ValueData).
+static constexpr int LayerNameRole = Qt::UserRole;
+static constexpr int ChoicesRole = Qt::UserRole + 1;
+static constexpr int DisplayRole = Qt::UserRole + 2;
+
+static QString toQString(const String &s)
+{
+	return QString::fromUtf8(s.data(), (int) s.size());
+}
 
 // ── Utility: string escaping ──────────────────────────────────────────────
 // A coding protocol is a JSON document, and Protocol reads it as JSON (data, never run as a
@@ -118,6 +129,8 @@ ProtocolBuilderDialog::ProtocolBuilderDialog(Runtime &rt, Handle<Concordance> co
 	m_target_col = source_col;
 	m_apply_btn->setEnabled(true);
 	m_apply_btn->setToolTip(QString());
+	// Here the protocol is applied to the column; searching the corpus is done from the Tools menu.
+	m_search_btn->hide();
 }
 
 ProtocolBuilderDialog::~ProtocolBuilderDialog() = default;
@@ -133,6 +146,14 @@ void ProtocolBuilderDialog::setupUi()
 	top_row->addWidget(new QLabel(tr("Name:")));
 	m_name_edit = new QLineEdit;
 	top_row->addWidget(m_name_edit, 2);
+
+	top_row->addSpacing(12);
+	top_row->addWidget(new QLabel(tr("Layer:")));
+	m_layer_edit = new QLineEdit;
+	m_layer_edit->setPlaceholderText(tr("All layers"));
+	m_layer_edit->setToolTip(tr("Name of the layer(s) to search when the protocol is used in a query (a regular "
+	                            "expression). Leave empty to search every layer."));
+	top_row->addWidget(m_layer_edit, 1);
 
 	top_row->addSpacing(12);
 	top_row->addWidget(new QLabel(tr("Separator:")));
@@ -245,11 +266,14 @@ void ProtocolBuilderDialog::setupUi()
 	auto *action_row = new QHBoxLayout;
 	m_load_btn = new QPushButton(tr("Load..."));
 	m_save_btn = new QPushButton(tr("Save..."));
+	m_search_btn = new QPushButton(tr("Search..."));
+	m_search_btn->setToolTip(tr("Search the corpus with this protocol"));
 	m_apply_btn = new QPushButton(tr("Apply..."));
 	m_close_btn = new QPushButton(tr("Close"));
 	action_row->addWidget(m_load_btn);
 	action_row->addWidget(m_save_btn);
 	action_row->addStretch(1);
+	action_row->addWidget(m_search_btn);
 	action_row->addWidget(m_apply_btn);
 	action_row->addWidget(m_close_btn);
 	outer->addLayout(action_row);
@@ -267,6 +291,7 @@ void ProtocolBuilderDialog::setupUi()
 
 	// Any edit to protocol-level, field-level, value, or sample widgets retriggers the preview.
 	connect(m_name_edit,             &QLineEdit::textChanged,    this, &ProtocolBuilderDialog::onAnyEditChanged);
+	connect(m_layer_edit,            &QLineEdit::textChanged,    this, &ProtocolBuilderDialog::onAnyEditChanged);
 	connect(m_separator_edit,        &QLineEdit::textChanged,    this, &ProtocolBuilderDialog::onAnyEditChanged);
 	connect(m_case_sensitive,        &QCheckBox::toggled,        this, &ProtocolBuilderDialog::onAnyEditChanged);
 	connect(m_field_name_edit,       &QLineEdit::textChanged,    this, &ProtocolBuilderDialog::onAnyEditChanged);
@@ -279,6 +304,7 @@ void ProtocolBuilderDialog::setupUi()
 	connect(m_load_btn,  &QPushButton::clicked, this, &ProtocolBuilderDialog::onLoad);
 	connect(m_save_btn,  &QPushButton::clicked, this, &ProtocolBuilderDialog::onSave);
 	connect(m_apply_btn, &QPushButton::clicked, this, &ProtocolBuilderDialog::onApply);
+	connect(m_search_btn, &QPushButton::clicked, this, &ProtocolBuilderDialog::onSearch);
 	connect(m_close_btn, &QPushButton::clicked, this, &QDialog::reject);
 
 	// Editor starts with no field selected, so disable the editor widgets until one exists.
@@ -327,15 +353,23 @@ void ProtocolBuilderDialog::commitSelectedField()
 	fd->name = String(m_field_name_edit->text().toUtf8().constData());
 	fd->match_all = String(m_field_match_all_edit->text().toUtf8().constData());
 
-	fd->values = Array<std::pair<String, String>>();
+	fd->values = Array<ValueData>();
 	const int n = m_value_table->rowCount();
 	for (int i = 0; i < n; i++)
 	{
 		auto *match_item = m_value_table->item(i, 0);
 		auto *label_item = m_value_table->item(i, 1);
-		String m = match_item ? String(match_item->text().toUtf8().constData()) : String();
-		String l = label_item ? String(label_item->text().toUtf8().constData()) : String();
-		fd->values.append({m, l});
+		ValueData value;
+		if (match_item)
+		{
+			value.match = String(match_item->text().toUtf8().constData());
+			value.layer_name = String(match_item->data(LayerNameRole).toString().toUtf8().constData());
+			value.choices = String(match_item->data(ChoicesRole).toString().toUtf8().constData());
+			value.display = String(match_item->data(DisplayRole).toString().toUtf8().constData());
+		}
+		if (label_item)
+			value.text = String(label_item->text().toUtf8().constData());
+		fd->values.append(std::move(value));
 	}
 
 	// Reflect the (possibly-edited) name back into the list widget row label.
@@ -360,13 +394,16 @@ void ProtocolBuilderDialog::loadFieldIntoEditor(const FieldData &field)
 	m_value_table->setRowCount(0);
 	for (intptr_t i = 0; i < field.values.size(); i++)
 	{
-		const auto &p = field.values[i];
+		const auto &v = field.values[i];
 		int r = m_value_table->rowCount();
 		m_value_table->insertRow(r);
-		m_value_table->setItem(r, 0, new QTableWidgetItem(
-			QString::fromUtf8(p.first.data(), (int) p.first.size())));
-		m_value_table->setItem(r, 1, new QTableWidgetItem(
-			QString::fromUtf8(p.second.data(), (int) p.second.size())));
+		auto *match_item = new QTableWidgetItem(toQString(v.match));
+		// What the table does not show travels with the row (see ValueData).
+		match_item->setData(LayerNameRole, toQString(v.layer_name));
+		match_item->setData(ChoicesRole, toQString(v.choices));
+		match_item->setData(DisplayRole, toQString(v.display));
+		m_value_table->setItem(r, 0, match_item);
+		m_value_table->setItem(r, 1, new QTableWidgetItem(toQString(v.text)));
 	}
 
 	m_suppress_edits = false;
@@ -633,58 +670,32 @@ void ProtocolBuilderDialog::onLoad()
 	showLoadMenu();
 }
 
-Array<std::pair<String, String>> ProtocolBuilderDialog::enumeratePluginProtocols() const
-{
-	Array<std::pair<String, String>> result;
-	auto *mw = MainWindow::instance();
-	if (!mw) return result;
-
-	const auto &plugins = mw->plugins();
-	for (intptr_t i = 0; i < plugins.size(); i++)
-	{
-		auto &plugin = plugins[i];
-		auto dir = plugin->get_protocol_directory();
-		if (!filesystem::exists(dir)) continue;
-
-		for (auto &name : filesystem::list_directory(dir))
-		{
-			auto qname = QString::fromUtf8(name.data(), (int) name.size());
-			if (!qname.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) continue;
-			auto path = filesystem::join(dir, name);
-			result.append({plugin->label(), path});
-		}
-	}
-	return result;
-}
-
 void ProtocolBuilderDialog::showLoadMenu()
 {
 	QMenu menu(this);
-	auto plugins = enumeratePluginProtocols();
+	auto addEntry = [&](const QString &text, const String &path) {
+		connect(menu.addAction(text), &QAction::triggered, this, [this, path]() { loadFromPath(path); });
+	};
 
-	if (!plugins.empty())
+	// The protocols of the project, then those of the plugins.
+	auto *mw = MainWindow::instance();
+	auto protocols = mw ? mw->availableProtocols() : Array<MainWindow::ProtocolEntry>();
+	bool plugin_part = false;
+	for (auto &entry : protocols)
 	{
-		for (intptr_t i = 0; i < plugins.size(); i++)
-		{
-			const auto &pair = plugins[i];
-			auto qpath = QString::fromUtf8(pair.second.data(), (int) pair.second.size());
-			QFileInfo fi(qpath);
-			auto qlabel = QString::fromUtf8(pair.first.data(), (int) pair.first.size());
-			auto display = tr("%1 — %2").arg(qlabel, fi.baseName());
-
-			auto *action = menu.addAction(display);
-			String captured_path = pair.second;  // capture by value into the lambda
-			connect(action, &QAction::triggered, this, [this, captured_path]() {
-				loadFromPath(captured_path);
-			});
-		}
-		menu.addSeparator();
+		if (!entry.plugin.empty() && !plugin_part && !menu.isEmpty())
+			menu.addSeparator();
+		plugin_part = !entry.plugin.empty();
+		auto label = toQString(entry.label);
+		if (plugin_part) label = tr("%1 — %2").arg(toQString(entry.plugin), label);
+		addEntry(label, entry.path);
 	}
+	if (!menu.isEmpty())
+		menu.addSeparator();
 
 	auto *browse = menu.addAction(tr("Browse file system..."));
 	connect(browse, &QAction::triggered, this, [this]() {
-		auto qpath = getOpenFileName(this, tr("Load coding protocol"),
-			tr("Coding protocols (*.json);;All files (*)"));
+		auto qpath = getOpenFileName(this, tr("Load coding protocol"), MainWindow::protocolFileFilter());
 		if (qpath.isEmpty()) return;
 		loadFromPath(String(qpath.toUtf8().constData()));
 	});
@@ -693,7 +704,7 @@ void ProtocolBuilderDialog::showLoadMenu()
 	menu.exec(m_load_btn->mapToGlobal(QPoint(0, m_load_btn->height())));
 }
 
-void ProtocolBuilderDialog::loadFromPath(const String &path)
+bool ProtocolBuilderDialog::loadFromPath(const String &path)
 {
 	std::shared_ptr<Protocol> protocol;
 	try {
@@ -702,17 +713,21 @@ void ProtocolBuilderDialog::loadFromPath(const String &path)
 	catch (std::exception &e) {
 		QMessageBox::critical(this, tr("Load coding protocol"),
 			tr("Could not load protocol:\n%1").arg(QString::fromUtf8(e.what())));
-		return;
+		return false;
 	}
 
 	// Suppress edit signals during the bulk update so each setText() doesn't spam the preview
 	// timer. A single manual doPreview() fires at the end.
 	m_suppress_edits = true;
 
-	auto name = protocol->name();
-	m_name_edit->setText(QString::fromUtf8(name.data(), (int) name.size()));
-	auto sep = protocol->separator();
-	m_separator_edit->setText(QString::fromUtf8(sep.data(), (int) sep.size()));
+	m_path = path;
+	m_version = protocol->version();
+	m_fields_per_row = protocol->fields_per_row();
+	m_layer_index = protocol->layer_index();
+
+	m_name_edit->setText(toQString(protocol->name()));
+	m_layer_edit->setText(toQString(protocol->layer_pattern()));
+	m_separator_edit->setText(toQString(protocol->separator()));
 	m_case_sensitive->setChecked(protocol->case_sensitive());
 
 	m_field_list->clear();
@@ -726,15 +741,31 @@ void ProtocolBuilderDialog::loadFromPath(const String &path)
 		FieldData fd;
 		fd.name = sf.name;
 		fd.match_all = sf.match_all;
-		for (intptr_t j = 0; j < sf.values.size(); j++) {
+		fd.selects_layer = (protocol->layer_field() == int(i) + 1);
+		fd.layer_pattern = sf.layer_pattern;
+		for (intptr_t j = 0; j < sf.values.size(); j++)
+		{
 			const auto &sv = sf.values[j];
-			fd.values.append({sv.match, sv.text});
+			ValueData value;
+			value.match = sv.match;
+			value.text = sv.text;
+			value.layer_name = sv.layer_name;
+			for (intptr_t k = 0; k < sv.choices.size(); k++)
+			{
+				if (k > 0) { value.choices.append('|'); value.display.append('|'); }
+				value.choices.append(sv.choices[k].match);
+				value.display.append(sv.choices[k].text);
+			}
+			fd.values.append(std::move(value));
 		}
 		m_field_data.push_back(std::move(fd));
-		auto qname = QString::fromUtf8(sf.name.data(), (int) sf.name.size());
+		auto qname = toQString(sf.name);
 		if (qname.isEmpty()) qname = tr("(unnamed field)");
 		m_field_list->addItem(qname);
 	}
+
+	// A protocol that gives the layer by its index (older protocols): shown in the box until a name is typed.
+	m_layer_edit->setPlaceholderText(m_layer_index > 0 ? tr("Layer %1").arg(m_layer_index) : tr("All layers"));
 
 	m_suppress_edits = false;
 
@@ -743,6 +774,7 @@ void ProtocolBuilderDialog::loadFromPath(const String &path)
 	}
 
 	doPreview();
+	return true;
 }
 
 // ── Save ──────────────────────────────────────────────────────────────────
@@ -763,23 +795,59 @@ void ProtocolBuilderDialog::onSave()
 		return;
 	}
 
-	auto qpath = getSaveFileName(this, tr("Save coding protocol"),
-		tr("Coding protocols (*.json)"),
-		m_name_edit->text().trimmed() + QStringLiteral(".json"));
+	// The file it came from, or one named after the protocol.
+	auto suggested = m_path.empty() ? m_name_edit->text().trimmed() + QStringLiteral(PHON_EXT_PROTOCOL)
+	                                : toQString(m_path);
+	auto qpath = getSaveFileName(this, tr("Save coding protocol"), MainWindow::protocolFileFilter(), suggested);
 	if (qpath.isEmpty()) return;
-	if (!qpath.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
-		qpath += QStringLiteral(".json");
+	// A protocol that was a .json file stays one (plugins); any other gets Phonometrica's extension.
+	if (!qpath.endsWith(QStringLiteral(PHON_EXT_PROTOCOL), Qt::CaseInsensitive) &&
+	    !qpath.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
+		qpath += QStringLiteral(PHON_EXT_PROTOCOL);
 	}
 
+	String path(qpath.toUtf8().constData());
 	String source = buildSource();
 	try {
-		write_file_atomically(String(qpath.toUtf8().constData()),
-		                      std::string_view(source.data(), size_t(source.size())));
+		write_file_atomically(path, std::string_view(source.data(), size_t(source.size())));
 	}
 	catch (std::exception &e) {
 		QMessageBox::critical(this, tr("Save coding protocol"),
 			tr("Could not save protocol:\n%1").arg(QString::fromUtf8(e.what())));
+		return;
 	}
+	m_path = path;
+
+	// Like a saved query, a protocol saved by the user joins the project's queries (not one saved in a plugin).
+	if (auto *mw = MainWindow::instance())
+		mw->addProtocolToProject(path);
+}
+
+std::shared_ptr<Protocol> ProtocolBuilderDialog::currentProtocol(const QString &title)
+{
+	commitSelectedField();
+
+	if (m_field_data.empty()) {
+		QMessageBox::warning(this, title, tr("Add at least one field first."));
+		return nullptr;
+	}
+
+	// Built from the widgets: no file is written.
+	try {
+		return std::make_shared<Protocol>(m_runtime, buildSource(), Protocol::FromString{});
+	}
+	catch (std::exception &e) {
+		QMessageBox::critical(this, title, tr("Protocol is invalid:\n%1").arg(QString::fromUtf8(e.what())));
+		return nullptr;
+	}
+}
+
+// ── Search ────────────────────────────────────────────────────────────────
+
+void ProtocolBuilderDialog::onSearch()
+{
+	if (auto protocol = currentProtocol(tr("Search with coding protocol")))
+		emit searchRequested(std::move(protocol));
 }
 
 // ── Apply ─────────────────────────────────────────────────────────────────
@@ -788,25 +856,8 @@ void ProtocolBuilderDialog::onApply()
 {
 	if (!m_target_conc) return;  // should not happen: Apply is disabled in standalone mode
 
-	commitSelectedField();
-
-	if (m_field_data.empty()) {
-		QMessageBox::warning(this, tr("Apply coding protocol"),
-			tr("Add at least one field before applying."));
-		return;
-	}
-
-	// Build the protocol from current widget state (no file written; apply directly).
-	String source = buildSource();
-	std::shared_ptr<Protocol> protocol;
-	try {
-		protocol = std::make_shared<Protocol>(m_runtime, source, Protocol::FromString{});
-	}
-	catch (std::exception &e) {
-		QMessageBox::critical(this, tr("Apply coding protocol"),
-			tr("Protocol is invalid:\n%1").arg(QString::fromUtf8(e.what())));
-		return;
-	}
+	auto protocol = currentProtocol(tr("Apply coding protocol"));
+	if (!protocol) return;
 
 	ProtocolApplyResult result;
 	try {
@@ -846,8 +897,14 @@ String ProtocolBuilderDialog::buildSource() const
 	// *not* committed back into m_field_data here — doPreview() does a const_cast commit before
 	// calling this, and onSave() does an explicit commit. buildSource() is a pure reader.
 	String name(m_name_edit->text().toUtf8().constData());
+	String layer(m_layer_edit->text().trimmed().toUtf8().constData());
 	String separator(m_separator_edit->text().toUtf8().constData());
 	bool case_sensitive = m_case_sensitive->isChecked();
+
+	int layer_field = 0;
+	for (size_t i = 0; i < m_field_data.size(); i++) {
+		if (m_field_data[i].selects_layer) layer_field = int(i) + 1;
+	}
 
 	String out;
 	out.append("{\n");
@@ -855,6 +912,27 @@ String ProtocolBuilderDialog::buildSource() const
 	out.append("  \"name\": ");
 	out.append(escape_json_string(name));
 	out.append(",\n");
+	if (!m_version.empty()) {
+		out.append("  \"version\": ");
+		out.append(escape_json_string(m_version));
+		out.append(",\n");
+	}
+	// The layer to search: by its name, or else by its index (kept from a loaded protocol). The field that chooses
+	// the layer is kept too.
+	if (layer_field > 0) {
+		out.append(String::format("  \"layer_field\": %d,\n", layer_field));
+	}
+	if (!layer.empty()) {
+		out.append("  \"layer_name\": ");
+		out.append(escape_json_string(layer));
+		out.append(",\n");
+	}
+	else if (layer_field == 0 && m_layer_index > 0) {
+		out.append(String::format("  \"layer_index\": %d,\n", m_layer_index));
+	}
+	if (m_fields_per_row != 3) {
+		out.append(String::format("  \"fields_per_row\": %d,\n", m_fields_per_row));
+	}
 	out.append("  \"separator\": ");
 	out.append(escape_json_string(separator));
 	out.append(",\n");
@@ -873,14 +951,29 @@ String ProtocolBuilderDialog::buildSource() const
 		out.append("      \"match_all\": ");
 		out.append(escape_json_string(fd.match_all));
 		out.append(",\n");
+		if (int(i) + 1 == layer_field && !fd.layer_pattern.empty()) {
+			out.append("      \"layer_pattern\": ");
+			out.append(escape_json_string(fd.layer_pattern));
+			out.append(",\n");
+		}
 		out.append("      \"values\": [\n");
 		for (intptr_t j = 0; j < fd.values.size(); j++)
 		{
-			const auto &p = fd.values[j];
+			const auto &v = fd.values[j];
 			out.append("        { \"match\": ");
-			out.append(escape_json_string(p.first));
+			out.append(escape_json_string(v.match));
 			out.append(", \"text\": ");
-			out.append(escape_json_string(p.second));
+			out.append(escape_json_string(v.text));
+			if (int(i) + 1 == layer_field) {
+				out.append(", \"layer_name\": ");
+				out.append(escape_json_string(v.layer_name));
+			}
+			if (!v.choices.empty()) {
+				out.append(", \"choices\": ");
+				out.append(escape_json_string(v.choices));
+				out.append(", \"display\": ");
+				out.append(escape_json_string(v.display));
+			}
 			out.append(" }");
 			if (j + 1 < fd.values.size()) out.append(",");
 			out.append("\n");

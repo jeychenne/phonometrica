@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 17/09/2019                                                                                                 *
  *                                                                                                                     *
- * Purpose: a plugin is a dynamically loaded add-on that extends Phonometrica. Plugins are loaded in the Plugins menu. *
+ * Purpose: a plugin is a dynamically loaded add-on that extends Phonometrica. Plugins are loaded in the Tools menu.   *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

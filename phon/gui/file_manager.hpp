@@ -144,6 +144,9 @@ signals:
 	// Emitted when the user requests to run a script from the context menu.
 	void scriptRunRequested(const QString &path);
 
+	// "Edit protocol..." was chosen in the context menu of a coding protocol.
+	void protocolEditRequested(const QString &path);
+
 	// ELAN files (.eaf) were chosen in "Add files...": they are imported (converted), not added as they are. `dir`
 	// is the folder they were added to.
 	void elanImportRequested(const QStringList &paths, Directory *dir);

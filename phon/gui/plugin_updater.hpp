@@ -72,7 +72,7 @@ public:
 
 	PluginUpdater(Runtime &rt, PluginManager &manager, String user_plugin_dir, QWidget *window);
 
-	// Plugins > Install plugin from GitHub...: ask for the repository's address, then install.
+	// Tools > Plugins > Install plugin from GitHub...: ask for the repository's address, then install.
 	void installFromGitHub();
 
 	// Install the newest version of the plugin in repository `address` that works with this Phonometrica.
@@ -83,7 +83,7 @@ public:
 
 	// Look for new versions of the installed plugins that have a GitHub repository. In the background (startup), each
 	// plugin is checked at most once a day, and updatesAvailable() is emitted if there are any. Interactively
-	// (Plugins > Check for plugin updates), every plugin is checked and the result is shown.
+	// (Tools > Plugins > Check for plugin updates), every plugin is checked and the result is shown.
 	void checkForUpdates(bool interactive);
 
 	// Show the updates found by the last check, and apply the ones the user chooses.

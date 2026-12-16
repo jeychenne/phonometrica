@@ -124,8 +124,10 @@ void Protocol::parse_variant(Variant result)
 		m_layer_field = int(layer_field_v.to<int64_t>());
 	}
 
-	// Don't use layer index if we have a valid name or if we use a layer field.
-	if (!m_layer_pattern.empty() || m_layer_field != 0) m_layer_index = -1;
+	// A layer name wins over a layer index. A protocol whose layer is chosen by a field and that gives no name searches
+	// every layer (index 0): the query needs either a valid index or a name.
+	if (!m_layer_pattern.empty()) m_layer_index = -1;
+	else if (m_layer_field != 0) m_layer_index = 0;
 	// Sanity check.
 	if (m_layer_pattern.empty() && layer_index() < 0) {
 		throw error("Invalid negative layer index");
@@ -255,6 +257,10 @@ void Protocol::parse_variant(Variant result)
 		}
 
 		m_fields.append(std::move(search_field));
+	}
+
+	if (m_layer_field < 0 || m_layer_field > m_fields.size()) {
+		throw error("Invalid layer field %: the protocol has % field(s)", m_layer_field, m_fields.size());
 	}
 }
 } // namespace phonometrica

@@ -28,6 +28,7 @@
 #include <QFileIconProvider>
 #include <phon/gui/project_model.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bookmark.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -561,6 +562,9 @@ QIcon ProjectModel::iconForElement(Element *elem) const
 
     if (dynamic_cast<Query *>(elem))
         return Theme::icon(":/icons/file-search-corner.svg");
+
+    if (dynamic_cast<ProtocolFile *>(elem))
+        return Theme::icon(":/icons/clipboard-list.svg");
 
     if (dynamic_cast<Concordance *>(elem))
         return Theme::icon(":/icons/concordance.svg");

@@ -148,10 +148,11 @@ QString FieldWidget::layerNamePattern() const
 	if (allChecked() || noneChecked())
 		return m_layer_pattern;
 
+	// Each name is a pattern of its own: grouped, so that an anchor or an alternative in one does not reach the others.
 	QStringList names;
 	for (auto &v : m_values) {
 		if (v.checkbox->isChecked() && !v.layer_name.isEmpty())
-			names << v.layer_name;
+			names << QStringLiteral("(?:%1)").arg(v.layer_name);
 	}
 
 	return names.join(QStringLiteral("|"));

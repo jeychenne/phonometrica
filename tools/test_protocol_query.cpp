@@ -15,18 +15,26 @@
  *                                                                                                                     *
  * Created: 07/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: test of the query editor of coding protocols (ProtocolQueryEditor). Runs offscreen.                        *
+ * Purpose: test of coding protocols in the GUI: their query editor (ProtocolQueryEditor), the protocol builder and    *
+ *          protocol files in a project. Runs offscreen.                                                               *
  *                                                                                                                     *
  * Edit last query: a query made with a protocol of a plugin must open again in the protocol's form, with the values   *
  * the user checked, its name and its context, and searching again from it must build the same query. If the protocol  *
  * no longer has the same fields, the form opens with nothing checked. A saved query file keeps the protocol and the   *
  * checked values, so that it opens in the protocol's form too.                                                        *
  *                                                                                                                     *
+ * The protocol builder must keep, when it loads a protocol and builds it again, what it does not show (the field      *
+ * that chooses the layer, choices, version, fields per row), and its Layer box sets the layer to search. A protocol   *
+ * file (.phon-protocol) added to a project is listed with the queries, and still there once the project is saved and  *
+ * opened again. A protocol may let a field choose the layer: the search form searches the layers of the values        *
+ * checked in it (or the field's pattern), and that field is not part of the codes.                                    *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_protocol_query                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <clocale>
+#include <phon/application/annotation.hpp>
 #include <cstdio>
 #include <string>
 #include <QApplication>
@@ -37,8 +45,13 @@
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/protocol.hpp>
+#include <phon/application/protocol_apply.hpp>
+#include <phon/regex.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/application/protocol_file.hpp>
+#include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
+#include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -68,6 +81,17 @@ static const char *SHORTER = R"({
 		{"name": "Position", "match_all": "[1-3]", "values": [{"match": "1", "text": "monosyllable"}, {"match": "2", "text": "initial syllable"}, {"match": "3", "text": "median syllable"}]}
 	]
 })";
+
+// A protocol with what the builder does not show: the layer chosen by a field, the field's layers, choices, version
+// and fields per row.
+static const char *RICH = R"json({
+	"name": "Liaison", "version": "1.4", "type": "coding_protocol", "separator": "", "layer_name": "^phon", "layer_field": 2,
+	"fields_per_row": 2,
+	"fields": [
+		{"name": "Syllables", "match_all": "[1-2]", "values": [{"match": "1", "text": "one", "choices": "a|b", "display": "first|second"}, {"match": "2", "text": "two"}]},
+		{"name": "Layer", "match_all": "[pw]", "layer_pattern": "^(phon|word)", "values": [{"match": "p", "text": "phonetic", "layer_name": "phon"}, {"match": "w", "text": "words", "layer_name": "word"}]}
+	]
+})json";
 
 template<typename T>
 static T *find(QWidget &w, const QString &text)
@@ -224,6 +248,167 @@ int main(int argc, char **argv)
 		auto plain_read = Handle<Query>::make(nullptr, plain_path);
 		plain_read->open();
 		check(plain_read->protocol_source().empty(), "a plain query file has no protocol");
+	}
+
+	// ── The protocol builder keeps what it does not show ──────────────────────────────────────────────────────────
+
+	String dir = filesystem::join(filesystem::temp_directory(), "phon_test_protocol_query");
+	if (!filesystem::exists(dir)) filesystem::create_directory(dir);
+	String rich_path = filesystem::join(dir, "liaison.phon-protocol");
+	write_file_atomically(rich_path, std::string_view(RICH));
+
+	{
+		// Read as it is first: the builder would report an error in a message box, which blocks offscreen.
+		bool readable = true;
+		try { Protocol p(rt, rich_path); }
+		catch (std::exception &e) { readable = false; std::printf("   %s\n", e.what()); }
+		check(readable, "a protocol file with a layer field and choices is read");
+		if (!readable) return 1;
+
+		ProtocolBuilderDialog builder(rt);
+		check(builder.loadFromPath(rich_path), "the builder loads a .phon-protocol file");
+
+		// Search hands over the protocol as it stands in the dialog.
+		std::shared_ptr<Protocol> built;
+		QObject::connect(&builder, &ProtocolBuilderDialog::searchRequested,
+		                 [&built](std::shared_ptr<Protocol> p) { built = std::move(p); });
+		find<QPushButton>(builder, QStringLiteral("Search..."))->click();
+		check(built != nullptr, "Search hands over the protocol");
+
+		if (built)
+		{
+			auto &f = built->fields();
+			check(built->name() == String("Liaison") && built->version() == String("1.4"), "... with its name and version");
+			check(built->layer_pattern() == String("^phon") && built->layer_field() == 2 && built->fields_per_row() == 2,
+			      "... its layer, the field that chooses the layer and fields per row");
+			check(f.size() == 2 && f[1].layer_pattern == String("^(phon|word)") && f[1].values[0].layer_name == String("phon")
+			      && f[1].values[1].layer_name == String("word"), "... the layers of that field");
+			check(f.size() == 2 && f[0].values[0].choices.size() == 2 && f[0].values[0].choices[1].match == String("b")
+			      && f[0].values[0].choices[1].text == String("second"), "... and the choices of a value");
+		}
+	}
+
+	{
+		// The Layer box of a protocol without a layer field: the layer to search.
+		String plain_path = filesystem::join(dir, "schwa.phon-protocol");
+		write_file_atomically(plain_path, std::string_view(SCHWA));
+		ProtocolBuilderDialog builder(rt);
+		builder.loadFromPath(plain_path);
+		QLineEdit *layer_box = nullptr;
+		for (auto *edit : builder.findChildren<QLineEdit *>())
+			if (edit->toolTip().startsWith(QStringLiteral("Name of the layer"))) layer_box = edit;
+		std::shared_ptr<Protocol> built;
+		QObject::connect(&builder, &ProtocolBuilderDialog::searchRequested,
+		                 [&built](std::shared_ptr<Protocol> p) { built = std::move(p); });
+		auto *search_button = find<QPushButton>(builder, QStringLiteral("Search..."));
+		search_button->click();
+		check(built && built->layer_index() == 2 && built->layer_pattern().empty(), "a layer index is kept");
+		layer_box->setText(QStringLiteral("^phon"));
+		search_button->click();
+		check(built && built->layer_pattern() == String("^phon"), "the Layer box sets the layer to search");
+	}
+
+	// ── A layer chosen by a field, without a layer name ───────────────────────────────────────────────────────────
+
+	{
+		String by_field(RICH);
+		by_field.replace("\"layer_name\": \"^phon\", ", "");
+		std::shared_ptr<Protocol> p;
+		try { p = std::make_shared<Protocol>(rt, by_field, Protocol::FromString{}); }
+		catch (std::exception &e) { std::printf("   %s\n", e.what()); }
+		check(p && p->layer_field() == 2 && p->layer_index() == 0 && p->layer_pattern().empty(),
+		      "a protocol whose layer is chosen by a field, with no layer name, searches every layer");
+		if (p)
+		{
+			// Nothing checked in the layer field: the field's own pattern.
+			ProtocolQueryEditor editor(p);
+			find<QCheckBox>(editor, QStringLiteral("two"))->setChecked(true);
+			check(search(editor), "... and its query runs");
+			auto &c = editor.query()->get_constraint(0);
+			check(c.layer_index == -1 && c.layer_pattern == String("^(phon|word)"),
+			      "with nothing checked in the layer field, the field's layer pattern is searched");
+			std::printf("   pattern: %s\n", target(editor.query()).c_str());
+			check(target(editor.query()) == "2", "... and the layer field is not part of the code");
+
+			// A value checked in the layer field: its layer.
+			ProtocolQueryEditor phonetic(p);
+			find<QCheckBox>(phonetic, QStringLiteral("two"))->setChecked(true);
+			find<QCheckBox>(phonetic, QStringLiteral("phonetic"))->setChecked(true);
+			check(search(phonetic) && phonetic.query()->get_constraint(0).layer_pattern == String("(?:phon)")
+			      && target(phonetic.query()) == "2", "a value checked in the layer field searches its layer");
+
+			// The searches themselves, in an annotation whose three layers hold the same code.
+			{
+				String tg = filesystem::join(filesystem::temp_directory(), "phon_test_protocol_layers.TextGrid");
+				FILE *f = std::fopen(tg.data(), "w");
+				std::fprintf(f, "File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\nxmin = 0\nxmax = 1\n"
+				                "tiers? <exists>\nsize = 3\nitem []:\n");
+				const char *names[] = { "phon", "word", "other" };
+				for (int t = 0; t < 3; t++)
+				{
+					std::fprintf(f, "    item [%d]:\n        class = \"IntervalTier\"\n        name = \"%s\"\n"
+					                "        xmin = 0\n        xmax = 1\n        intervals: size = 1\n"
+					                "        intervals [1]:\n            xmin = 0\n            xmax = 1\n"
+					                "            text = \"2\"\n", t + 1, names[t]);
+				}
+				std::fclose(f);
+
+				auto rows = [&tg](const Handle<Query> &query) -> intptr_t {
+					auto q = query->copy();
+					Array<Handle<Annotation>> annotations;
+					annotations.append(Handle<Annotation>::make(nullptr, tg));
+					q->set_selection(std::move(annotations));
+					auto conc = q->execute();
+					return conc ? conc->row_count() : -1;
+				};
+				auto n_field = rows(editor.query());
+				auto n_phon = rows(phonetic.query());
+				std::printf("   rows: %ld with the field's pattern, %ld with \"phonetic\" checked\n", (long) n_field, (long) n_phon);
+				check(n_field == 2 && n_phon == 1, "the searches find the code in the chosen layers only");
+			}
+
+			// Edited again: the layer field is as it was left.
+			ProtocolQueryEditor again(p, phonetic.query()->copy());
+			check(isChecked(again, QStringLiteral("phonetic")) && !isChecked(again, QStringLiteral("words")),
+			      "... and is checked again when the query is edited");
+
+			// Splitting a code into columns and checking labels leave the layer field out.
+			Array<String> codes;
+			codes.append(String("1"));
+			codes.append(String("2p"));
+			auto split = apply_protocol(codes, *p, true);
+			check(split.headers.size() == 1 && split.headers[0] == String("Syllables") && split.columns[0][0] == String("one")
+			      && split.failed_rows.size() == 1 && split.failed_rows[0] == 1,
+			      "a code is split into the fields of the code only");
+			Regex vocabulary(protocol_pattern(*p));
+			check(vocabulary.match(String("2")) && !vocabulary.match(String("2p")),
+			      "... and a valid label is made of them only");
+		}
+
+		String out_of_range(RICH);
+		out_of_range.replace("\"layer_field\": 2", "\"layer_field\": 3");
+		bool refused = false;
+		try { Protocol bad(rt, out_of_range, Protocol::FromString{}); }
+		catch (std::exception &) { refused = true; }
+		check(refused, "a layer field beyond the last field is refused");
+	}
+
+	// ── A protocol file in the project ────────────────────────────────────────────────────────────────────────────
+
+	{
+		auto *project = Project::get();
+		bool added = project->add_file(rich_path, project->corpus(), FileType::Any, false);
+		auto doc = project->get(rich_path);
+		check(added && doc && doc->is<ProtocolFile>() && doc->parent() == project->queries().get(),
+		      "a .phon-protocol file added to the project is listed with the queries");
+		check(project->protocols().size() == 1, "... and it is one of the project's protocols");
+
+		String project_path = filesystem::join(dir, "protocols.phon-project");
+		project->save(project_path);
+		project->open(project_path);
+		auto reopened = Project::get()->get(rich_path);
+		check(reopened && reopened->is<ProtocolFile>() && reopened->parent() == Project::get()->queries().get(),
+		      "... still there once the project is saved and opened again");
 	}
 
 	if (g_failures > 0) {

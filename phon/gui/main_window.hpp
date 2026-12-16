@@ -109,6 +109,36 @@ public:
 	// annotation, a 0-based layer and a time span select and show that part of it.
 	void openDocument(const QString &path, intptr_t layer = -1, double from = 0, double to = 0);
 
+	// A coding protocol the user can search with: one of the project (`protocol` is null until it is read from
+	// `path`) or of a loaded plugin (`plugin` is the plugin's label).
+	struct ProtocolEntry
+	{
+		String label;
+		String path;
+		String plugin;
+		AutoProtocol protocol;
+	};
+
+	// The protocols of the project, sorted by path and named after the protocol (or the file, if it cannot be read),
+	// then those of the loaded plugins.
+	Array<ProtocolEntry> availableProtocols();
+
+	// Search the corpus with a coding protocol: its query form, then the concordance it makes.
+	void searchWithProtocol(AutoProtocol protocol);
+
+	// The same with a protocol file, after telling the user if it is not a valid protocol.
+	void searchWithProtocolFile(const String &path);
+
+	// Open the protocol builder, which does not block the window, with the protocol of `path` if one is given.
+	void openProtocolBuilder(const String &path = String());
+
+	// A protocol file saved by the user joins the project's queries, unless it is already there or belongs to a
+	// plugin.
+	void addProtocolToProject(const String &path);
+
+	// The file filter of dialogs that open coding protocols.
+	static QString protocolFileFilter();
+
 	// Access to installed plugins, needed by dialogs that enumerate protocols (e.g. the
 	// protocol builder's "Load" menu). Phonometrica is a single-MainWindow application, so the
 	// static instance pointer is set in the constructor body and cleared in the destructor.
@@ -376,14 +406,14 @@ private:
 
 	// Plugin support
 	// Create the plugin manager for the plugin folders `dirs` (system, then user), with the callbacks that keep the
-	// Plugins menu in step with it.
+	// Tools menu in step with it.
 	void createPluginManager(std::vector<String> dirs);
 	void runStartupScripts(const String &root);
 	QMenu *buildPluginMenu(Plugin *plugin);
-	// A disabled entry in the Plugins menu for a plugin that was not loaded (needs a newer version, or failed).
+	// A disabled entry in the Tools menu for a plugin that was not loaded (needs a newer version, or failed).
 	void addPluginNotice(const QString &text, const QString &tooltip);
 	void reportPluginError(const QString &msg);
-	// Plugins > Reload all plugins.
+	// Tools > Plugins > Reload all plugins.
 	void onReloadPlugins();
 	void uninstallPlugin(Plugin *plugin);
 	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).
@@ -456,12 +486,12 @@ private:
 	Handle<Query> m_last_query;
 
 	// Plugin system
-	QMenu *m_plugins_menu = nullptr;
+	QMenu *m_tools_menu = nullptr;          // Tools menu: plugin submenus, then the built-in actions
 	QAction *m_plugin_separator = nullptr;   // separates plugin submenus from built-in actions
 	std::unique_ptr<PluginManager> m_plugin_manager;
 	PluginUpdater *m_plugin_updater = nullptr;     // child QObject
 	QToolButton *m_plugin_updates_button = nullptr; // status bar, while updates found in the background wait
-	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_plugins_menu.
+	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_tools_menu.
 	std::unordered_map<Plugin *, QAction *> m_plugin_actions;
 	// Disabled menu entries for plugins that were not loaded (they need a newer Phonometrica, or failed to load).
 	Array<QAction *> m_plugin_notices;

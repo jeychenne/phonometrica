@@ -462,6 +462,7 @@ if(WITH_GUI)
         icons/strikethrough.svg
         icons/code.svg
         icons/list-checks.svg
+        icons/clipboard-list.svg
         icons/remove-formatting.svg
         icons/ear.svg
         icons/pitch.svg

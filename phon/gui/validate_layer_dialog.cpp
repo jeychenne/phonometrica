@@ -52,7 +52,7 @@ ValidateLayerDialog::ValidateLayerDialog(QWidget *parent, Handle<Annotation> ann
 		m_layer_combo->setCurrentIndex((int) layer);
 	form->addRow(tr("Layer:"), m_layer_combo);
 
-	// --- Protocol: those of the loaded plugins, and any file ---
+	// --- Protocol: those of the project and of the loaded plugins, and any file ---
 	m_protocol_combo = new QComboBox(this);
 	m_protocol_combo->setPlaceholderText(tr("Choose a coding protocol"));
 	m_protocol_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -64,13 +64,15 @@ ValidateLayerDialog::ValidateLayerDialog(QWidget *parent, Handle<Annotation> ann
 	form->addRow(tr("Coding protocol:"), protocol_row);
 	layout->addLayout(form);
 
+	// Those of the project (that can be read), then those of the plugins.
 	if (auto *mw = MainWindow::instance())
 	{
-		const auto &plugins = mw->plugins();
-		for (intptr_t i = 0; i < plugins.size(); i++)
+		for (auto &entry : mw->availableProtocols())
 		{
-			for (auto &protocol : plugins[i]->protocols())
-				addProtocol(protocol, tr("%1 — %2").arg(toQString(plugins[i]->label()), toQString(protocol->name())));
+			if (!entry.protocol) continue;
+			auto label = toQString(entry.label);
+			if (!entry.plugin.empty()) label = tr("%1 — %2").arg(toQString(entry.plugin), label);
+			addProtocol(entry.protocol, label);
 		}
 	}
 
@@ -169,7 +171,7 @@ void ValidateLayerDialog::selectProtocol(AutoProtocol protocol, const QString &l
 
 void ValidateLayerDialog::browse()
 {
-	auto qpath = getOpenFileName(this, tr("Choose a coding protocol"), tr("Coding protocols (*.json);;All files (*)"));
+	auto qpath = getOpenFileName(this, tr("Choose a coding protocol"), MainWindow::protocolFileFilter());
 	if (qpath.isEmpty())
 		return;
 

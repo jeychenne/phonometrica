@@ -70,11 +70,27 @@ Saved queries are stored as ``.phon-query`` files and appear in the project tree
 saved query, use ``Analysis > Edit last query...`` (``Ctrl+L``) or double-click on the query in the
 project tree.
 
-A query made with a coding protocol of a plugin opens in the protocol's form again, with the values you checked in each
-field, the name of the query, its file filters and its context: with ``Edit last query...``, and also when it was saved
-and you double-click it in the project tree. The query file records the protocol's name and file: if the plugin is not
-installed (on another computer, for instance), the query opens in the text query editor, with the regular expression
-that the protocol produced.
+A query made with a coding protocol opens in the protocol's form again, with the values you checked in each field, the
+name of the query, its file filters and its context: with ``Edit last query...``, and also when it was saved and you
+double-click it in the project tree. The query file records the protocol's name and file: if the protocol cannot be
+found (its plugin is not installed on another computer, for instance), the query opens in the text query editor, with
+the regular expression that the protocol produced.
+
+.. _protocol-queries:
+
+Searching with a coding protocol
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A :ref:`coding protocol <applying-coding-protocols>` describes a coding scheme, such as the schwa coding of the PFC
+project. Searching with a protocol opens a form in which you tick the values you are looking for in each field of the
+code, instead of writing a regular expression. ``Analysis > Find with coding protocol`` lists the protocols of the
+project, then those of the installed plugins; ``Browse...`` opens a protocol file that is not in the project.
+
+Coding protocols are stored in ``.phon-protocol`` files. Add them to a project like any other file: they are listed
+in the ``Queries`` folder of the file manager, next to the queries, and a protocol saved from the protocol builder is
+added there automatically. Double-click a protocol to search with it; choose ``Edit protocol...`` in its right-click
+menu to change it in the protocol builder. A project that you share thus carries the protocols its queries were made
+with.
 
 
 .. _complex-queries:

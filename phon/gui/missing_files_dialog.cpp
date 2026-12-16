@@ -57,6 +57,7 @@ static QIcon kindIcon(const String &kind)
 	if (kind == "Dataset") return Theme::icon(QStringLiteral(":/icons/file-spreadsheet.svg"));
 	if (kind == "Concordance") return Theme::icon(QStringLiteral(":/icons/concordance.svg"));
 	if (kind == "Analysis") return Theme::icon(QStringLiteral(":/icons/statistics.svg"));
+	if (kind == "CodingProtocol") return Theme::icon(QStringLiteral(":/icons/clipboard-list.svg"));
 	return Theme::icon(QStringLiteral(":/icons/file-search-corner.svg"));
 }
 

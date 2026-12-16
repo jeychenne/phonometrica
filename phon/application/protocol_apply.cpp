@@ -64,9 +64,11 @@ static String build_composite_pattern(const Protocol &protocol)
 	}
 
 	String pattern("^");
+	bool first = true;
 	for (intptr_t i = 0; i < fields.size(); i++)
 	{
-		if (i > 0 && has_sep)
+		if (protocol.is_layer_field(i)) continue;
+		if (!first && has_sep)
 		{
 			pattern.append("(?:");
 			pattern.append(escaped_sep);
@@ -75,6 +77,7 @@ static String build_composite_pattern(const Protocol &protocol)
 		pattern.append("(");
 		pattern.append(fields[i].match_all);
 		pattern.append(")");
+		first = false;
 	}
 	pattern.append("$");
 	return pattern;
@@ -94,10 +97,12 @@ static String build_vocabulary_pattern(const Protocol &protocol)
 	}
 
 	String pattern;
+	bool first = true;
 	for (intptr_t i = 0; i < fields.size(); i++)
 	{
+		if (protocol.is_layer_field(i)) continue;
 		const auto &field = fields[i];
-		if (i > 0 && !sep.empty())
+		if (!first && !sep.empty())
 		{
 			pattern.append("(?:");
 			pattern.append(escaped_sep);
@@ -121,6 +126,7 @@ static String build_vocabulary_pattern(const Protocol &protocol)
 			}
 		}
 		pattern.append(")");
+		first = false;
 	}
 	return pattern;
 }
@@ -181,14 +187,18 @@ ProtocolApplyResult apply_protocol(const Array<String> &source,
                                    bool translate)
 {
 	ProtocolApplyResult result;
-	const auto &fields = protocol.fields();
+	// The fields of the codes: all but the one that chooses the layer, if any.
+	Array<const SearchField *> fields;
+	for (intptr_t j = 0; j < protocol.fields().size(); j++) {
+		if (!protocol.is_layer_field(j)) fields.append(&protocol.fields()[j]);
+	}
 	const intptr_t n_fields = fields.size();
 	const intptr_t n_rows = source.size();
 	const int composite_flags = protocol.case_sensitive() ? Regex::None : Regex::Caseless;
 
 	// Field-name headers, one per output column.
 	for (intptr_t j = 0; j < n_fields; j++) {
-		result.headers.append(fields[j].name);
+		result.headers.append(fields[j]->name);
 	}
 
 	// Pre-allocate one output column per field with capacity for n_rows entries. Array<String>(n)
@@ -225,7 +235,7 @@ ProtocolApplyResult apply_protocol(const Array<String> &source,
 				String cell;
 				if (translate) {
 					bool found = false;
-					cell = translate_field_value(fields[j], raw, protocol.case_sensitive(), found);
+					cell = translate_field_value(*fields[j], raw, protocol.case_sensitive(), found);
 					if (!found) row_had_untranslated = true;
 				}
 				else {

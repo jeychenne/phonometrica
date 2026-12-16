@@ -33,7 +33,8 @@ namespace phonometrica {
 
 struct ProtocolApplyResult final
 {
-	// One header per protocol field, in field order. Size == protocol.field_count().
+	// One header per field of the codes, in field order: every protocol field but the one that chooses the layer (see
+	// Protocol::is_layer_field).
 	Array<String> headers;
 
 	// One output column per protocol field. columns[j] (0-based) holds the values of the j-th field,

@@ -16,7 +16,7 @@
 
 - [ ] **Try the plugin installer and updater by hand.**
   The smoke tests (`test/gui/run_smoke_plugin_*.sh`) run offscreen and answer every question with yes, so nobody
-  has seen these yet: Plugins > Install plugin from GitHub (address prompt, confirmation), Install plugin from ZIP,
+  has seen these yet: Tools > Plugins > Install plugin from GitHub (address prompt, confirmation), Install plugin from ZIP,
   Check for plugin updates (the updates dialog with release notes, Update / Skip these versions / Later), the
   "Plugin updates available" button in the status bar, and the preference. Installing
   https://github.com/jeychenne/PFC in a normal profile covers most of it. Also check that an action's `shortcut`

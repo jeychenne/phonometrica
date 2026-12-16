@@ -38,6 +38,7 @@
 #include <phon/application/conc/spectral_moments_query.hpp>
 #include <phon/application/conc/voice_quality_query.hpp>
 #include <phon/application/spectrum.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/phonetizer.hpp>
 #include <phon/application/tagger.hpp>
@@ -510,6 +511,7 @@ void Project::parse_queries(xml_node root, Directory *folder)
 	static const std::string_view intensity_query_tag("IntensityQuery");
 	static const std::string_view spectral_moments_query_tag("SpectralMomentsQuery");
 	static const std::string_view voice_quality_query_tag("VoiceQualityQuery");
+	static const std::string_view protocol_tag("CodingProtocol");
 
 	for (auto node = root.first_child(); node; node = node.next_sibling())
 	{
@@ -620,6 +622,18 @@ void Project::parse_queries(xml_node root, Directory *folder)
 
 					folder->append(query, false);
 					register_file(query->path(), query);
+				}
+				else if (cls == protocol_tag)
+				{
+					auto protocol = Handle<ProtocolFile>::make(folder, std::move(path));
+
+					auto meta_child = node.child("Metadata");
+					if (meta_child) {
+						protocol->metadata_from_xml(meta_child);
+					}
+
+					folder->append(protocol, false);
+					register_file(protocol->path(), protocol);
 				}
 				else
 				{
@@ -1125,6 +1139,26 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 		}
 
 		vfile = handle_cast<Document>(query);
+		p->append(vfile);
+	}
+	else if (ext == PHON_EXT_PROTOCOL)
+	{
+		// A coding protocol is listed with the queries.
+		Directory *p = m_queries.get();
+
+		if (static_cast<int>(type) & static_cast<int>(FileType::Query))
+		{
+			if (parent->toplevel() == p) {
+				p = parent.get();
+			}
+		}
+		else
+		{
+			return set_import_flag();
+		}
+
+		auto protocol = Handle<ProtocolFile>::make(p, std::move(path));
+		vfile = handle_cast<Document>(protocol);
 		p->append(vfile);
 	}
 	else if (ext == PHON_EXT_CONCORDANCE)
@@ -2218,6 +2252,7 @@ void Project::preinitialize(Runtime &rt)
 	rt.add_class<IntensityQuery>("IntensityQuery", query_type);
 	rt.add_class<SpectralMomentsQuery>("SpectralMomentsQuery", query_type);
 	rt.add_class<VoiceQualityQuery>("VoiceQualityQuery", query_type);
+	rt.add_class<ProtocolFile>("CodingProtocol", doc_type);
 	Class *bookmark_type = rt.add_class<Bookmark>("Bookmark", elem_type);
 	rt.add_class<TimeStamp>("TimeStamp", bookmark_type);
 	rt.add_class<stats::Model>("Model", object);
@@ -2228,6 +2263,11 @@ void Project::preinitialize(Runtime &rt)
 void Project::add_query(Handle<Query> query)
 {
 	m_queries->append(std::move(query), true);
+}
+
+Array<Handle<ProtocolFile>> Project::protocols() const
+{
+	return get_files<ProtocolFile>(*m_queries);
 }
 
 Query::Type Project::get_query_type(const String &path)

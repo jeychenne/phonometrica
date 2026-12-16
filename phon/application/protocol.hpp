@@ -73,6 +73,13 @@ public:
 
 	int layer_index() const { return m_layer_index; }
 
+	// The 1-based index of the field whose values choose the layer, or 0 if no field does.
+	int layer_field() const { return m_layer_field; }
+
+	// Whether the field at 0-based index `i` chooses the layer. Such a field names layers: it is not part of the codes,
+	// so it is left out of the patterns that match labels and of the columns a code is split into.
+	bool is_layer_field(intptr_t i) const { return m_layer_field == i + 1; }
+
 	bool case_sensitive() const { return m_case_sensitive; }
 
 	String name() const { return m_name; }

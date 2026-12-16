@@ -16,7 +16,7 @@
  * Purpose: Interactive dialog for authoring a coding protocol. The dialog is driven directly by its widgets (no       *
  *          intermediate data structure): each edit retriggers a debounced live preview that serializes the current    *
  *          widget state to JSON, parses it through Protocol(rt, json, FromString), and applies it to a user-provided  *
- *          sample. Launchable standalone (Plugins menu) or from a concordance column (pre-fills sample, enables       *
+ *          sample. Launchable standalone (Tools menu) or from a concordance column (pre-fills sample, enables         *
  *          apply-to-this-column).                                                                                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -33,6 +33,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QTimer>
+#include <memory>
 #include <vector>
 #include <phon/array.hpp>
 #include <phon/string.hpp>
@@ -42,16 +43,31 @@ namespace phonometrica {
 
 class Runtime;
 class Plugin;
+class Protocol;
 
 // Per-field widget state, kept in sync with the currently-selected row of m_field_list.
 // When the user switches rows, the editor widgets are saved back into the outgoing row's
 // FieldData (via its QListWidgetItem data slot) and reloaded from the incoming row's.
+// One value of a field. The table shows the match and the label; the other members are kept from the protocol the
+// dialog loaded, so that saving it again loses nothing the dialog cannot edit.
+struct ValueData
+{
+	String match;
+	String text;
+	String layer_name;      // in the field that selects the layer (see FieldData::selects_layer)
+	String choices;         // "a|b|c", with display "x|y|z": the value's sub-choices in the query form
+	String display;
+};
+
 struct FieldData
 {
 	String name;
 	String match_all;
-	// Parallel arrays: values[i].first is the match regex, values[i].second is the human label.
-	Array<std::pair<String, String>> values;
+	// Whether the field's values choose the layer to search ("layer_field" in the protocol file), and the pattern
+	// of the field's layers. Kept from a loaded protocol; the dialog does not edit them.
+	bool selects_layer = false;
+	String layer_pattern;
+	Array<ValueData> values;
 };
 
 class ProtocolBuilderDialog : public QDialog
@@ -73,6 +89,15 @@ public:
 
 	// Pre-fill the sample textbox with lines of text. Each entry becomes one line.
 	void setSampleText(const Array<String> &samples);
+
+	// Load a protocol file into the dialog (replaces current widget state). Returns false, after telling the user,
+	// if the file is not a valid protocol.
+	bool loadFromPath(const String &path);
+
+signals:
+
+	// The user asked to search the corpus with the protocol as it stands in the dialog (Search... button).
+	void searchRequested(std::shared_ptr<Protocol> protocol);
 
 private slots:
 
@@ -97,6 +122,7 @@ private slots:
 	void onLoad();
 	void onSave();
 	void onApply();
+	void onSearch();
 
 private:
 
@@ -105,9 +131,6 @@ private:
 	// Build the "Load" popup menu: installed protocols (grouped by plugin) + Browse... entry.
 	// Invoked as a popup from the Load button.
 	void showLoadMenu();
-
-	// Load a protocol file into the dialog (replaces current widget state).
-	void loadFromPath(const String &path);
 
 	// Serialize the current widget state to a protocol file, a JSON document (see
 	// escape_json_string in the .cpp). Returns an empty string if the protocol is
@@ -125,9 +148,9 @@ private:
 	FieldData *fieldDataAt(int row);
 	const FieldData *fieldDataAt(int row) const;
 
-	// Enumerate all protocols installed under plugins. Returns (plugin label, protocol path)
-	// pairs so the Load menu can group them.
-	Array<std::pair<String, String>> enumeratePluginProtocols() const;
+	// The protocol as it stands in the dialog, or null after telling the user why it is not valid (`title` is the
+	// title of the message box).
+	std::shared_ptr<Protocol> currentProtocol(const QString &title);
 
 	// Run the preview pipeline end-to-end: buildSource -> Protocol(FromString) -> apply_protocol
 	// on the sample lines -> populate the preview table. Errors populate the status label.
@@ -143,6 +166,7 @@ private:
 
 	// Protocol-level widgets (top / bottom strip).
 	QLineEdit *m_name_edit = nullptr;
+	QLineEdit *m_layer_edit = nullptr;
 	QLineEdit *m_separator_edit = nullptr;
 	QCheckBox *m_case_sensitive = nullptr;
 
@@ -172,8 +196,17 @@ private:
 	// Bottom action bar.
 	QPushButton *m_load_btn = nullptr;
 	QPushButton *m_save_btn = nullptr;
+	QPushButton *m_search_btn = nullptr;
 	QPushButton *m_apply_btn = nullptr;
 	QPushButton *m_close_btn = nullptr;
+
+	// The file the protocol was loaded from or last saved to (empty for a new protocol).
+	String m_path;
+
+	// Kept from the loaded protocol and written back on save; the dialog does not edit them.
+	String m_version;
+	int m_layer_index = 0;
+	int m_fields_per_row = 3;  // Protocol's default
 
 	// Debounce timer for live preview: any edit restarts the timer; preview fires when it
 	// expires (200 ms after the last keystroke).

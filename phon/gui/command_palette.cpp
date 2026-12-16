@@ -41,6 +41,7 @@
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/gui/command_palette.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -371,6 +372,7 @@ void CommandPalette::collectFiles()
 		if (dynamic_cast<Dataset *>(elem)) return QStringLiteral(":/icons/file-spreadsheet.svg");
 		if (dynamic_cast<Analysis *>(elem)) return QStringLiteral(":/icons/statistics.svg");
 		if (dynamic_cast<Query *>(elem)) return QStringLiteral(":/icons/file-search-corner.svg");
+		if (dynamic_cast<ProtocolFile *>(elem)) return QStringLiteral(":/icons/clipboard-list.svg");
 		if (dynamic_cast<Concordance *>(elem)) return QStringLiteral(":/icons/concordance.svg");
 		if (dynamic_cast<Note *>(elem)) return QStringLiteral(":/icons/notebook-pen.svg");
 		return QStringLiteral(":/icons/file-text.svg");

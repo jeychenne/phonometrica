@@ -535,7 +535,8 @@ QTabWidget#viewer QToolBar {
 	background: ${Surface};
 }
 
-/* The analysis view's result tabs: pills, like the Tools panel's (after the viewer's rules, which would otherwise win). */
+/* The analysis view's result tabs: pills, like the Utilities panel's (after the viewer's rules, which would otherwise
+   win). */
 QTabWidget#resultTabs::tab-bar {
 	left: 10px;
 }
@@ -584,7 +585,7 @@ QWidget#modelBuilder {
 	border-bottom: 1px solid ${Border};
 }
 
-/* ---- Dock title bars and the Tools panel tabs ------------------------------------------------------------------- */
+/* ---- Dock title bars and the Utilities panel tabs --------------------------------------------------------------- */
 
 QWidget#dockTitleBar {
 	background: ${Chrome};

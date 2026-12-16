@@ -42,6 +42,7 @@
 #include <QClipboard>
 #include <phon/application/property.hpp>
 #include <phon/gui/file_dialog.hpp>
+#include <phon/gui/main_window.hpp>
 #include <QFileInfo>
 #include <algorithm>
 #include <QCheckBox>
@@ -858,7 +859,7 @@ void ConcordanceView::setupUi()
 			});
 			menu.addAction(tr("Apply coding protocol..."), this, [this, col]() {
 				auto qpath = getOpenFileName(this, tr("Apply coding protocol"),
-					tr("Coding protocols (*.json);;All files (*)"));
+					MainWindow::protocolFileFilter());
 				if (qpath.isEmpty()) return;
 
 				String path(qpath.toUtf8().constData());

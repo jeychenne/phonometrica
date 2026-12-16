@@ -14,7 +14,7 @@ The main window is divided into several areas:
   a batch editing view when several files are selected (**File** tab), and the settings of the acoustic analyses
   (**Signal** tab). See :ref:`inspector`.
 - At the bottom of the file manager, a card shows the **properties** of the file you are working on.
-- The **tools panel** (bottom) contains three tabs:
+- The **utilities panel** (bottom) contains three tabs:
 
   - **Console**: an interactive command line for Phonometrica's scripting engine.
   - **Output**: a read-only panel where results from acoustic measurements, script execution, and

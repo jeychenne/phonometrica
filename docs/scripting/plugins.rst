@@ -6,7 +6,7 @@ Plugins
 
 Phonometrica can be extended with plugins, which are written in Phonometrica's scripting language.
 When it starts up, Phonometrica loads all plugins which are located in the system plugin directory or in the user plugin directory. Plugins
-can add functionality to Phonometrica in a number of ways, but most commonly they will create a submenu in the ``Plugins`` menu which provides
+can add functionality to Phonometrica in a number of ways, but most commonly they will create a submenu in the ``Tools`` menu which provides
 additional commands offered by the plugin and/or custom coding protocols.
 
 See :ref:`page-scripting` to learn more about scripting. If you are updating a plugin written for a version of
@@ -17,10 +17,10 @@ Installing, updating and uninstalling plugins
 
 Plugins are installed in the current user's plugin directory, from GitHub or from a ZIP file:
 
-- ``Plugins > Install plugin from GitHub...`` asks for the address of the plugin's GitHub repository, such as
+- ``Tools > Plugins > Install plugin from GitHub...`` asks for the address of the plugin's GitHub repository, such as
   ``https://github.com/jeychenne/PFC`` (the address of one of its release archives works too). Phonometrica installs
   the newest version of the plugin that works with your version of Phonometrica.
-- ``Plugins > Install plugin from ZIP...`` installs the plugin contained in a ZIP file.
+- ``Tools > Plugins > Install plugin from ZIP...`` installs the plugin contained in a ZIP file.
 
 Before anything is installed, Phonometrica shows the plugin's name, version and description, and asks for your
 confirmation: a plugin runs scripts on your computer, so only install plugins from people you trust. If a plugin with
@@ -30,10 +30,10 @@ cannot be loaded, the previous one is put back.
 When it starts, Phonometrica checks whether the plugins installed from GitHub (or whose description file gives a
 ``repository``) have a new version, at most once a day for each plugin. If there are new versions, a button appears in
 the status bar: it lists them with their release notes, and lets you update them, skip these versions, or decide
-later. ``Plugins > Check for plugin updates`` checks immediately. The automatic check can be turned off in the
+later. ``Tools > Plugins > Check for plugin updates`` checks immediately. The automatic check can be turned off in the
 preferences. Plugins that come with Phonometrica (system plugins) are updated with Phonometrica.
 
-``Plugins > Uninstall plugin...`` removes one of your plugins.
+``Tools > Plugins > Uninstall plugin...`` removes one of your plugins.
 
 Structure of a plugin
 ---------------------
@@ -47,7 +47,7 @@ To be valid, a plugin must adhere to a number of conventions. A plugin usually c
    uninstalled, and when plugins are reloaded.
 -  a ``Scripts`` sub-directory, which contains all your scripts
    (optional).
--  a ``Protocols`` sub-directory, which contains coding protocols (optional)
+-  a ``Protocols`` sub-directory, which contains coding protocols (``.phon-protocol`` or ``.json`` files, optional)
 -  a ``Resources`` sub-directory, which may contain anything (optional).
 -  a ``Documentation`` sub-directory, which may contain HTML pages that menu actions can open (optional).
 
@@ -92,7 +92,7 @@ Here is a more realistic (and useful) example:
 
 The following keys are recognized; all of them are optional except ``name``:
 
-- ``name``: the plugin's name, as displayed in the ``Plugins`` menu.
+- ``name``: the plugin's name, as displayed in the ``Tools`` menu.
 - ``id``: the plugin's identity, which never changes even if the plugin is renamed. It is made of letters, digits,
   ``-`` and ``_``, starts with a letter, and is compared without regard to case. By default, it is the name of the
   plugin's folder. Two plugins cannot have the same id.
@@ -173,7 +173,7 @@ it sees the plugin's module.
 Reloading plugins
 -----------------
 
-When you are working on a plugin, ``Plugins > Reload all plugins`` lets you test your changes without restarting
+When you are working on a plugin, ``Tools > Plugins > Reload all plugins`` lets you test your changes without restarting
 Phonometrica. It unloads every plugin (running their ``finalize.phon``), then loads them again, reading every file
 anew: changes to ``description.phon`` (names of the actions, new actions), to ``initialize.phon``, to the scripts
 and the modules they import, and to the coding protocols all take effect. The state of each plugin starts afresh,
@@ -184,7 +184,7 @@ runs, and a module is read again when its file has changed. A reload is needed f
 ``initialize.phon`` and the coding protocols.
 
 If a plugin cannot be loaded (for instance because of a syntax error in ``initialize.phon``), the error is shown,
-and the plugin appears as a disabled entry in the ``Plugins`` menu: fix the error and reload the plugins again.
+and the plugin appears as a disabled entry in the ``Tools`` menu: fix the error and reload the plugins again.
 
 Unloading a plugin removes what its files declared, so that the reloaded plugin starts from a clean slate:
 
@@ -325,7 +325,8 @@ Defining coding protocols
 
 If you have devised a coding scheme for your data, Phonometrica lets you define a **coding protocol**. A coding protocol is a description of your
 coding scheme which offers a user-friendly interface for querying your data; it tells Phonometrica what to look for and how to present the
-information to the user in the query editor. Phonometrica will automatically load all valid coding protocols in your plugin's submenu.
+information to the user in the query editor. Phonometrica will automatically load all valid coding protocols in your plugin's submenu, and
+list them in ``Analysis > Find with coding protocol``.
 
 A coding protocol is used in three places:
 
@@ -343,10 +344,11 @@ file, it is data and it is never run. Here is a simple yet realistic example, dr
 .. note::
 
     Writing a coding protocol by hand is not strictly necessary. The **protocol builder** dialog (available from
-    ``Plugins > Build coding protocol...`` or from the right-click menu of any concordance column) provides an
+    ``Tools > Build coding protocol...`` or from the right-click menu of any concordance column) provides an
     interactive editor with live preview and saves the result as a file that can be dropped into a plugin's
     ``Protocols/`` directory. Hand-editing remains useful when you need features that the builder does not expose
-    (for instance the ``layer_index``, ``layer_field``, or ``fields_per_row`` attributes described below), or when
+    (for instance the ``layer_field`` or ``fields_per_row`` attributes described below, which the builder keeps
+    but does not edit), or when
     you want to version-control the protocol source directly. See :ref:`applying-coding-protocols` for more on
     using the builder.
 
@@ -418,7 +420,17 @@ was ``_``, for instance, each field should be separated by this symbol (e.g. ``1
 
 Next the ``layer_index`` attribute indicates the index of the layer in which codings
 should be searched for. The default value is 0, which means that codings are searched for in all
-annotation layers.
+annotation layers. Instead of an index, ``layer_name`` gives a regular expression that the name of the layer must
+match, such as ``"^phon"``; it takes precedence over ``layer_index``.
+
+A protocol may also let one of its fields choose the layer: ``layer_field`` is the number of that field (starting at 1).
+Each value of that field has a ``layer_name`` (a regular expression, like the protocol's ``layer_name``), and the field
+may have a ``layer_pattern``. In the query form, the codes are searched in the layers of the values checked in that
+field; if all or none are checked, in the layers that match the field's ``layer_pattern``, or else in those of the
+protocol's ``layer_name`` or ``layer_index`` (every layer if it has neither). Such a field names layers: it is not part
+of the codes. It is left out of the regular expression of the query, of the columns a code is split into, and of what
+a valid label is made of. For instance, with a field "Layer" whose values are "phonetic" (``"layer_name": "^phon"``)
+and "words" (``"layer_name": "^word"``), checking "phonetic" searches the codes in the phonetic layers only.
 
 The following attribute, ``fields_per_row``, lets us specify how many fields should be displayed in a row. In our case, since there are 5
 fields, we decide to distribute them across 2 rows. The default value is 3.

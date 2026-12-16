@@ -322,9 +322,11 @@ String ProtocolQueryEditor::buildPattern() const
 	auto separator = m_protocol->separator();
 	auto qsep = QString::fromUtf8(separator.data(), (int) separator.size());
 
+	// The field that chooses the layer is not part of the code (see parseQuery).
 	QStringList parts;
-	for (auto *fw : m_fields) {
-		parts << fw->pattern();
+	for (intptr_t i = 0; i < m_fields.size(); i++) {
+		if (!m_protocol->is_layer_field(i))
+			parts << m_fields[i]->pattern();
 	}
 
 	auto result = parts.join(qsep);
@@ -410,6 +412,18 @@ void ProtocolQueryEditor::parseQuery()
 	auto lp = m_protocol->layer_pattern();
 	if (!lp.empty())
 		constraint.layer_pattern = lp;
+
+	// A field of the protocol chooses the layer: the layers of the values checked in it, or the field's own pattern
+	// if all or none are checked. With neither, the protocol's layer applies.
+	if (int lf = m_protocol->layer_field(); lf > 0 && lf <= m_fields.size())
+	{
+		auto pattern = m_fields[lf - 1]->layerNamePattern();
+		if (!pattern.isEmpty())
+		{
+			constraint.layer_index = -1;
+			constraint.layer_pattern = String(pattern.toUtf8().constData());
+		}
+	}
 
 	constraint.target = buildPattern();
 	m_query->add_constraint(std::move(constraint), false);

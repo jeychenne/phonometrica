@@ -4,6 +4,7 @@
 #define PHON_EXT_PROJECT      ".phon-project"
 #define PHON_EXT_ANNOTATION   ".phon-annot"
 #define PHON_EXT_QUERY        ".phon-query"
+#define PHON_EXT_PROTOCOL     ".phon-protocol" // coding protocols (JSON); plugins may also use ".json"
 #define PHON_EXT_CONCORDANCE  ".phon-conc"
 #define PHON_EXT_ANALYSIS     ".phon-analysis"
 #define PHON_EXT_SCRIPT       ".phon"

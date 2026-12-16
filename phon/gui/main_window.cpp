@@ -110,6 +110,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/constants.hpp>
+#include <phon/application/protocol_file.hpp>
 #include <phon/application/praat.hpp>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/speech_detector.hpp>
@@ -361,6 +362,35 @@ QMenu *MainWindow::createAnalysisMenu()
 	menu->addAction(tr("Find in annotations..."), QKeySequence(tr("Ctrl+Shift+F")),
 		this, &MainWindow::onFindInAnnotations);
 
+	// The coding protocols of the project and of the plugins, listed afresh each time the menu opens.
+	auto *protocols = menu->addMenu(tr("Find with coding protocol"));
+	connect(protocols, &QMenu::aboutToShow, this, [this, protocols]() {
+		protocols->clear();
+		bool plugin_part = false;
+		for (auto &entry : availableProtocols())
+		{
+			if (!entry.plugin.empty() && !plugin_part && !protocols->isEmpty())
+				protocols->addSeparator();
+			plugin_part = !entry.plugin.empty();
+			auto label = QString::fromUtf8(entry.label.data(), (int) entry.label.size());
+			if (plugin_part)
+				label = tr("%1 — %2").arg(QString::fromUtf8(entry.plugin.data(), (int) entry.plugin.size()), label);
+			protocols->addAction(label, this, [this, entry]() {
+				if (entry.protocol)
+					searchWithProtocol(entry.protocol);
+				else
+					searchWithProtocolFile(entry.path);
+			});
+		}
+		if (!protocols->isEmpty())
+			protocols->addSeparator();
+		protocols->addAction(tr("Browse..."), this, [this]() {
+			auto path = getOpenFileName(this, tr("Search with coding protocol"), protocolFileFilter());
+			if (!path.isEmpty())
+				searchWithProtocolFile(String(path.toUtf8().constData()));
+		});
+	});
+
 	menu->addSeparator();
 
 	// Acoustic query types
@@ -430,30 +460,30 @@ QMenu *MainWindow::createSpeechMenu()
 
 QMenu *MainWindow::createToolsMenu()
 {
-	auto *menu = new QMenu(tr("&Plugins"), this);
-	m_plugins_menu = menu;
+	auto *menu = new QMenu(tr("&Tools"), this);
+	m_tools_menu = menu;
 
 	// Plugin submenus will be inserted before this separator.
 	m_plugin_separator = menu->addSeparator();
 
 	menu->addAction(tr("Run script..."), this, &MainWindow::onRunScript);
 	menu->addSeparator();
-	menu->addAction(tr("Build coding protocol..."), this, [this]() {
-		ProtocolBuilderDialog dlg(m_runtime, this);
-		dlg.exec();
-	});
+	menu->addAction(tr("Build coding protocol..."), this, [this]() { openProtocolBuilder(); });
 	menu->addSeparator();
-	menu->addAction(tr("Install plugin from GitHub..."), this, [this]() {
+
+	// Installing and maintaining plugins.
+	auto *plugins = menu->addMenu(tr("Plugins"));
+	plugins->addAction(tr("Install plugin from GitHub..."), this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->installFromGitHub();
 	});
-	menu->addAction(tr("Install plugin from ZIP..."), this, &MainWindow::onInstallPlugin);
-	menu->addAction(tr("Uninstall plugin..."), this, &MainWindow::onUninstallPlugin);
-	menu->addAction(tr("Check for plugin updates"), this, [this]() {
+	plugins->addAction(tr("Install plugin from ZIP..."), this, &MainWindow::onInstallPlugin);
+	plugins->addAction(tr("Uninstall plugin..."), this, &MainWindow::onUninstallPlugin);
+	plugins->addAction(tr("Check for plugin updates"), this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->checkForUpdates(true);
 	});
-	menu->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
-	menu->addSeparator();
-	menu->addAction(tr("How to extend this menu"), [this]() {
+	plugins->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
+	plugins->addSeparator();
+	plugins->addAction(tr("How to write a plugin"), [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
 	});
 
@@ -728,6 +758,9 @@ void MainWindow::createDockWidgets()
 	connect(m_file_manager, &FileManager::scriptRunRequested, this, [this](const QString &path) {
 		m_console->runScript(path);
 	});
+	connect(m_file_manager, &FileManager::protocolEditRequested, this, [this](const QString &path) {
+		openProtocolBuilder(String(path.toUtf8().constData()));
+	});
 
 	m_project_dock->setWidget(m_file_manager);
 	addDockWidget(Qt::LeftDockWidgetArea, m_project_dock);
@@ -738,8 +771,8 @@ void MainWindow::createDockWidgets()
 	}
 
 	// Console & Output dock (bottom)
-	m_console_dock = new QDockWidget(tr("Tools"), this);
-	m_console_dock->setObjectName(QStringLiteral("ToolsDock"));
+	m_console_dock = new QDockWidget(tr("Utilities"), this);
+	m_console_dock->setObjectName(QStringLiteral("ToolsDock")); // kept: saved window layouts refer to it
 	m_console_dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
 
 	// The panels are stacked under a row of pill tabs that doubles as the dock's title bar.
@@ -814,7 +847,7 @@ void MainWindow::createDockWidgets()
 
 	m_console_dock->setWidget(tools_stack);
 	addDockWidget(Qt::BottomDockWidgetArea, m_console_dock);
-	// Constrain the tools panel to a reasonable initial height.
+	// Constrain the utilities panel to a reasonable initial height.
 	resizeDocks({m_console_dock}, {150}, Qt::Vertical);
 
 	// Information panel dock (right)
@@ -957,7 +990,7 @@ void MainWindow::createPanelToggles()
 	};
 
 	addToggle(m_project_dock, QStringLiteral(":/icons/panel-left.svg"), tr("Show or hide the project panel"));
-	addToggle(m_console_dock, QStringLiteral(":/icons/panel-bottom.svg"), tr("Show or hide the tools panel"));
+	addToggle(m_console_dock, QStringLiteral(":/icons/panel-bottom.svg"), tr("Show or hide the utilities panel"));
 	addToggle(m_info_dock, QStringLiteral(":/icons/panel-right.svg"), tr("Show or hide the information panel"));
 
 	// A native menu bar (macOS, or a global menu on Linux) does not show corner widgets: put them at the right end of
@@ -3758,18 +3791,35 @@ AutoProtocol MainWindow::findProtocol(const Query &query)
 	if (source.empty())
 		return nullptr;
 
-	// A protocol of a loaded plugin: by its file, or by its name if the plugin has moved (another computer).
+	// A protocol of a loaded plugin or of the project: by its file, or by its name if the plugin or the project has
+	// moved (another computer).
+	auto readProtocol = [this](const String &path) -> AutoProtocol {
+		try {
+			return std::make_shared<Protocol>(m_runtime, path);
+		}
+		catch (...) {
+			return nullptr;
+		}
+	};
+	auto project_protocols = Project::get()->protocols();
 	if (!source.path.empty())
 	{
 		for (auto &plugin : plugins())
 			for (auto &protocol : plugin->protocols())
 				if (protocol->path() == source.path)
 					return protocol;
+		for (auto &file : project_protocols)
+			if (file->path() == source.path)
+				if (auto protocol = readProtocol(file->path()))
+					return protocol;
 	}
 	for (auto &plugin : plugins())
 		for (auto &protocol : plugin->protocols())
 			if (protocol->name() == source.name)
 				return protocol;
+	for (auto &file : project_protocols)
+		if (auto protocol = readProtocol(file->path()); protocol && protocol->name() == source.name)
+			return protocol;
 
 	// Otherwise its file, if it is still there.
 	if (!source.path.empty() && filesystem::exists(source.path))
@@ -3819,6 +3869,117 @@ void MainWindow::runProtocolQueryEditor(ProtocolQueryEditor &editor)
 	{
 		QMessageBox::information(this, tr("Search"), tr("No matches found."));
 	}
+}
+
+Array<MainWindow::ProtocolEntry> MainWindow::availableProtocols()
+{
+	Array<ProtocolEntry> result;
+
+	for (auto &file : Project::get()->protocols())
+	{
+		ProtocolEntry entry;
+		entry.path = file->path();
+		try {
+			entry.protocol = std::make_shared<Protocol>(m_runtime, entry.path);
+			entry.label = entry.protocol->name();
+		}
+		catch (...) {
+			// Listed all the same: choosing it tells the user what is wrong with the file.
+			entry.label = file->label();
+		}
+		result.append(std::move(entry));
+	}
+
+	for (auto &plugin : plugins())
+	{
+		for (auto &protocol : plugin->protocols())
+		{
+			ProtocolEntry entry;
+			entry.label = protocol->name();
+			entry.path = protocol->path();
+			entry.plugin = plugin->label();
+			entry.protocol = protocol;
+			result.append(std::move(entry));
+		}
+	}
+
+	return result;
+}
+
+void MainWindow::searchWithProtocol(AutoProtocol protocol)
+{
+	if (!protocol)
+		return;
+	ProtocolQueryEditor editor(std::move(protocol), this);
+	runProtocolQueryEditor(editor);
+}
+
+void MainWindow::searchWithProtocolFile(const String &path)
+{
+	AutoProtocol protocol;
+	try
+	{
+		protocol = std::make_shared<Protocol>(m_runtime, path);
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, tr("Search with coding protocol"),
+			tr("Could not read the coding protocol:\n%1").arg(QString::fromUtf8(e.what())));
+		return;
+	}
+	searchWithProtocol(std::move(protocol));
+}
+
+void MainWindow::openProtocolBuilder(const String &path)
+{
+	// Not modal: the user can look at the corpus, and at the concordances the Search button makes, while building
+	// the protocol.
+	auto *dlg = new ProtocolBuilderDialog(m_runtime, this);
+	dlg->setAttribute(Qt::WA_DeleteOnClose);
+	connect(dlg, &ProtocolBuilderDialog::searchRequested, this, [this](AutoProtocol protocol) {
+		searchWithProtocol(std::move(protocol));
+	});
+	if (!path.empty() && !dlg->loadFromPath(path))
+	{
+		dlg->deleteLater();
+		return;
+	}
+	dlg->show();
+	dlg->raise();
+	dlg->activateWindow();
+}
+
+void MainWindow::addProtocolToProject(const String &path)
+{
+	auto *project = Project::get();
+	if (filesystem::ext(path, true) != PHON_EXT_PROTOCOL || project->get(path))
+		return;
+
+	// A protocol written into a plugin is the plugin's.
+	auto inside = [](const String &file, const String &dir) {
+		auto prefix = dir;
+		if (!prefix.ends_with('/') && !prefix.ends_with('\\')) prefix.append(filesystem::separator());
+		return file.starts_with(prefix);
+	};
+	for (auto &plugin : plugins())
+		if (inside(path, plugin->path()))
+			return;
+
+	try
+	{
+		if (project->add_file(path, project->queries(), FileType::Query, false))
+			Project::updated();
+	}
+	catch (std::exception &e)
+	{
+		statusBar()->showMessage(tr("The protocol could not be added to the project: %1")
+		                         .arg(QString::fromUtf8(e.what())), 5000);
+	}
+}
+
+QString MainWindow::protocolFileFilter()
+{
+	return tr("Coding protocols (*%1 *.json);;All files (*)").arg(QStringLiteral(PHON_EXT_PROTOCOL));
 }
 
 void MainWindow::onEditLastQuery()
@@ -4181,6 +4342,13 @@ void MainWindow::onDocumentRequested(Document *doc)
 		auto *script = static_cast<Script *>(doc);
 		openScript(Handle<Script>(script));
 		statusBar()->showMessage(tr("Opened: %1").arg(qlabel), 2000);
+		return;
+	}
+
+	// A coding protocol: search the corpus with it.
+	if (doc->is<ProtocolFile>())
+	{
+		searchWithProtocolFile(doc->path());
 		return;
 	}
 
@@ -5530,14 +5698,14 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 		auto *menu = buildPluginMenu(&plugin);
 		// Insert the plugin submenu before the separator that divides
 		// plugins from the built-in actions (Run script, Install, etc.).
-		m_plugin_actions[&plugin] = m_plugins_menu->insertMenu(m_plugin_separator, menu);
+		m_plugin_actions[&plugin] = m_tools_menu->insertMenu(m_plugin_separator, menu);
 	};
 
 	callbacks.unloading = [this](Plugin &plugin) {
 		auto it = m_plugin_actions.find(&plugin);
 		if (it != m_plugin_actions.end())
 		{
-			m_plugins_menu->removeAction(it->second);
+			m_tools_menu->removeAction(it->second);
 			if (auto *menu = it->second->menu())
 				menu->deleteLater();
 			m_plugin_actions.erase(it);
@@ -5570,10 +5738,10 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 
 void MainWindow::addPluginNotice(const QString &text, const QString &tooltip)
 {
-	auto *action = new QAction(text, m_plugins_menu);
+	auto *action = new QAction(text, m_tools_menu);
 	action->setEnabled(false);
 	action->setToolTip(tooltip);
-	m_plugins_menu->insertAction(m_plugin_separator, action);
+	m_tools_menu->insertAction(m_plugin_separator, action);
 	m_plugin_notices.append(action);
 }
 
@@ -5584,7 +5752,7 @@ void MainWindow::onReloadPlugins()
 
 	for (auto *action : m_plugin_notices)
 	{
-		m_plugins_menu->removeAction(action);
+		m_tools_menu->removeAction(action);
 		action->deleteLater();
 	}
 	m_plugin_notices.clear();
