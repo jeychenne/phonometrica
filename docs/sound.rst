@@ -259,7 +259,7 @@ Once a persistent cursor is visible, you can perform acoustic measurements by us
 * The ``Get pitch`` command in the pitch menu |pitch| prints the pitch under the cursor.
 * The ``Get intensity`` command in the intensity menu |intensity| prints the intensity under the cursor.
 * The ``Get formants`` command in the formants menu |formants| prints the value of the visible formants, as well as their respective bandwidth, under the cursor.
-* The ``Get spectral moments`` command in the spectrogram menu |spectrogram| prints the centre of gravity, spread, skewness, and kurtosis at the cursor position (see :ref:`spectral-moments`).
+* The ``Get spectral shape`` command in the spectrogram menu |spectrogram| prints the centre of gravity, spread, skewness, kurtosis and flatness at the cursor position (see :ref:`spectral-moments`).
 * The ``Get voice report`` command in the voice quality menu |voice| computes jitter, shimmer and HNR over a *time-span* selection (see :ref:`voice-report`). Unlike the other commands, it requires a span, not a cursor.
 * The ``Get spectral level...`` command in the ``Measure`` menu prints the level of the spectrum at a frequency you enter (see :ref:`spectral-level`).
 * The ``Get H1–H2`` and ``Get mean H1–H2`` commands in the ``Measure`` menu print the difference between the first two harmonics, raw and corrected for the formants (see :ref:`h1h2`).
@@ -289,16 +289,16 @@ can be exported to **PNG**, **PDF**, or **SVG** using the toolbar buttons in the
 
 .. _spectral-moments:
 
-Spectral moments
-~~~~~~~~~~~~~~~~
+Spectral shape
+~~~~~~~~~~~~~~
 
-Phonometrica can compute **spectral moments** (centre of gravity, spread, skewness, and kurtosis) at the
-current cursor position or within a selected time span. These four moments characterize the shape of the
-spectral energy distribution and are commonly used in phonetics for the analysis of fricatives and other
-obstruents.
+Phonometrica can compute the **spectral moments** (centre of gravity, spread, skewness, and kurtosis) and the
+**spectral flatness** at the current cursor position or within a selected time span. The four moments characterize
+the shape of the spectral energy distribution and are commonly used in phonetics for the analysis of fricatives and
+other obstruents; flatness tells noise from harmonic structure.
 
-To compute spectral moments, place a persistent cursor on the sound (or select a portion of the signal)
-and choose ``Get spectral moments`` from the spectrogram menu |spectrogram| in the toolbar. If a time span
+To compute them, place a persistent cursor on the sound (or select a portion of the signal)
+and choose ``Get spectral shape`` from the spectrogram menu |spectrogram| in the toolbar. If a time span
 is selected, the entire selection is used as the analysis window. If only a cursor is placed, Phonometrica
 prompts you for a window duration (default: 25 ms) and centres the window around the cursor.
 
@@ -309,9 +309,12 @@ results are printed in the output panel:
 - **Spread**: the standard deviation of the spectral distribution in Hz.
 - **Skewness**: the asymmetry of the distribution (dimensionless).
 - **Kurtosis**: the peakedness relative to a Gaussian (excess kurtosis, dimensionless).
+- **Flatness** (Wiener entropy): the ratio of the geometric mean to the arithmetic mean of the power, in dB and as the
+  ratio itself (between 0 and 1). It is 0 dB (a ratio of 1) for a flat spectrum and lower for a peaky one (see the
+  spectral shape queries for its interpretation).
 
-To extract spectral moments systematically from a corpus, use a spectral moments query
-(see :ref:`acoustic-queries`).
+The analysis uses a single window. To extract these measures systematically from a corpus, or to average several
+frames, use a spectral shape query (see :ref:`acoustic-queries`).
 
 
 .. _spectral-level:

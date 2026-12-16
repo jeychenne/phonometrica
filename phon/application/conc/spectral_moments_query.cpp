@@ -44,7 +44,8 @@ int SpectralMomentsQuery::moment_count() const
 	if (m_out_spread)   ++n;
 	if (m_out_skewness) ++n;
 	if (m_out_kurtosis) ++n;
-	return (n > 0) ? n : 4; // fallback: all four
+	if (m_out_flatness) ++n;
+	return (n > 0) ? n : 4; // fallback: the four moments
 }
 
 int SpectralMomentsQuery::field_count() const
@@ -75,6 +76,7 @@ Array<String> SpectralMomentsQuery::build_headers() const
 		if (m_out_spread)   out.append(String::format("Spread%s", suffix));
 		if (m_out_skewness) out.append(String::format("Skewness%s", suffix));
 		if (m_out_kurtosis) out.append(String::format("Kurtosis%s", suffix));
+		if (m_out_flatness) out.append(String::format("Flatness%s", suffix));
 	};
 
 	if (m_method == Method::Midpoint || m_method == Method::Step)
@@ -107,6 +109,7 @@ Array<String> SpectralMomentsQuery::build_base_headers() const
 	if (m_out_spread)   headers.append("Spread");
 	if (m_out_skewness) headers.append("Skewness");
 	if (m_out_kurtosis) headers.append("Kurtosis");
+	if (m_out_flatness) headers.append("Flatness");
 	return headers;
 }
 
@@ -122,10 +125,13 @@ void SpectralMomentsQuery::clear()
 	m_max_freq = 0;
 	m_preemph = 50.0;
 	m_use_preemph = true;
+	m_frames = 1;
 	m_out_cog = true;
 	m_out_spread = true;
 	m_out_skewness = true;
 	m_out_kurtosis = true;
+	m_out_flatness = true;
+	m_flatness_linear = false;
 	m_series = true;
 	m_average = false;
 	m_initial_layout = Concordance::Layout::Wide;
@@ -156,7 +162,8 @@ Handle<Concordance> SpectralMomentsQuery::execute()
 		conc->set_duration_in_ms(m_duration_in_ms);
 	}
 
-	conc->set_spectral_moments_meta(m_out_cog, m_out_spread, m_out_skewness, m_out_kurtosis);
+	conc->set_spectral_moments_meta(m_out_cog, m_out_spread, m_out_skewness, m_out_kurtosis, m_out_flatness,
+	                                m_flatness_linear);
 
 	// Measurement-time column(s)
 	conc->set_has_time(m_output_time);
@@ -193,7 +200,7 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 	auto &sound = annot->sound();
 	if (!sound)
 	{
-		throw error("Cannot measure spectral moments in annotation \"%\" because it is not bound to any sound file", annot->path());
+		throw error("Cannot measure spectral shape in annotation \"%\" because it is not bound to any sound file", annot->path());
 	}
 
 	auto *target = match.reference_target();
@@ -210,12 +217,21 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 	int fpp = moment_count();
 	int idx = 0;
 
-	auto store_moments = [&](const SpectralMoments &sm)
+	auto store_moments = [&](const SpectralShape &sm)
 	{
 		if (m_out_cog)      match.measurements[idx++] = sm.cog;
 		if (m_out_spread)   match.measurements[idx++] = sm.spread;
 		if (m_out_skewness) match.measurements[idx++] = sm.skewness;
 		if (m_out_kurtosis) match.measurements[idx++] = sm.kurtosis;
+		if (m_out_flatness) match.measurements[idx++] = sm.flatness;
+	};
+	auto measure_at = [&](double t)
+	{
+		auto shape = compute_spectral_shape_at(sound, channel(), t, m_window_duration, m_window_type, m_min_freq,
+		                                       m_max_freq, effective_preemph, m_frames);
+		// Converted here, so that the n-point average is taken on the scale of the output.
+		if (m_flatness_linear) shape.flatness = flatness_to_ratio(shape.flatness);
+		return shape;
 	};
 
 	if (m_method == Method::Step)
@@ -229,8 +245,7 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 		{
 			double t = t0 + double(k) * m_step;
 			try {
-				store_moments(compute_spectral_moments_at(sound, channel(), t,
-					m_window_duration, m_window_type, m_min_freq, m_max_freq, effective_preemph));
+				store_moments(measure_at(t));
 			}
 			catch (...) {
 				// Leave this point's fields as NaN.
@@ -245,9 +260,7 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 	{
 		double t = (t1 + t2) / 2.0;
 		try {
-			auto sm = compute_spectral_moments_at(sound, channel(), t,
-				m_window_duration, m_window_type, m_min_freq, m_max_freq, effective_preemph);
-			store_moments(sm);
+			store_moments(measure_at(t));
 		}
 		catch (...) {
 			for (int k = 0; k < fpp; k++) match.measurements[idx++] = std::nan("");
@@ -259,16 +272,15 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 		int npoints = (int)m_points.size();
 
 		// Compute moments at each measurement point.
-		Array<SpectralMoments> point_data;
+		Array<SpectralShape> point_data;
 		for (auto p : m_points)
 		{
 			double t = t1 + (p / 100.0) * duration;
 			try {
-				point_data.append(compute_spectral_moments_at(sound, channel(), t,
-					m_window_duration, m_window_type, m_min_freq, m_max_freq, effective_preemph));
+				point_data.append(measure_at(t));
 			}
 			catch (...) {
-				point_data.append(SpectralMoments());
+				point_data.append(SpectralShape());
 			}
 		}
 
@@ -281,10 +293,10 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 
 		if (m_average)
 		{
-			// Average each enabled moment independently.
-			SpectralMoments avg;
-			double sum_cog = 0, sum_spr = 0, sum_skw = 0, sum_krt = 0;
-			int n_cog = 0, n_spr = 0, n_skw = 0, n_krt = 0;
+			// Average each enabled measure independently (flatness on the scale of the output).
+			SpectralShape avg;
+			double sum_cog = 0, sum_spr = 0, sum_skw = 0, sum_krt = 0, sum_flt = 0;
+			int n_cog = 0, n_spr = 0, n_skw = 0, n_krt = 0, n_flt = 0;
 
 			for (intptr_t k = 0; k < npoints; k++)
 			{
@@ -293,12 +305,14 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 				if (std::isfinite(sm.spread))   { sum_spr += sm.spread;   n_spr++; }
 				if (std::isfinite(sm.skewness)) { sum_skw += sm.skewness; n_skw++; }
 				if (std::isfinite(sm.kurtosis)) { sum_krt += sm.kurtosis; n_krt++; }
+				if (std::isfinite(sm.flatness)) { sum_flt += sm.flatness; n_flt++; }
 			}
 
 			avg.cog      = (n_cog > 0) ? (sum_cog / n_cog) : std::nan("");
 			avg.spread   = (n_spr > 0) ? (sum_spr / n_spr) : std::nan("");
 			avg.skewness = (n_skw > 0) ? (sum_skw / n_skw) : std::nan("");
 			avg.kurtosis = (n_krt > 0) ? (sum_krt / n_krt) : std::nan("");
+			avg.flatness = (n_flt > 0) ? (sum_flt / n_flt) : std::nan("");
 
 			store_moments(avg);
 		}
@@ -338,10 +352,13 @@ Handle<Query> SpectralMomentsQuery::copy() const
 	c->m_max_freq = m_max_freq;
 	c->m_preemph = m_preemph;
 	c->m_use_preemph = m_use_preemph;
+	c->m_frames = m_frames;
 	c->m_out_cog = m_out_cog;
 	c->m_out_spread = m_out_spread;
 	c->m_out_skewness = m_out_skewness;
 	c->m_out_kurtosis = m_out_kurtosis;
+	c->m_out_flatness = m_out_flatness;
+	c->m_flatness_linear = m_flatness_linear;
 	c->m_series = m_series;
 	c->m_average = m_average;
 	c->m_initial_layout = m_initial_layout;
@@ -390,7 +407,7 @@ void SpectralMomentsQuery::load()
 		root = read_xml(doc, m_path);
 	}
 	catch (...) {
-		throw error("Cannot open spectral moments query \"%\"", m_path);
+		throw error("Cannot open spectral shape query \"%\"", m_path);
 	}
 
 	if (root.name() != str("Phonometrica")) {
@@ -425,6 +442,8 @@ void SpectralMomentsQuery::load()
 		}
 		else if (node.name() == str("SpectralMomentsSettings"))
 		{
+			// Queries saved before flatness was added have no OutputFlatness: they keep their columns.
+			m_out_flatness = false;
 			for (auto child = node.first_child(); child; child = child.next_sibling())
 			{
 				if (child.name() == str("Method"))
@@ -487,6 +506,10 @@ void SpectralMomentsQuery::load()
 				{
 					m_use_preemph = child.text().as_bool(true);
 				}
+				else if (child.name() == str("Frames"))
+				{
+					m_frames = std::max(child.text().as_int(1), 1);
+				}
 				else if (child.name() == str("OutputCOG"))
 				{
 					m_out_cog = child.text().as_bool(true);
@@ -502,6 +525,14 @@ void SpectralMomentsQuery::load()
 				else if (child.name() == str("OutputKurtosis"))
 				{
 					m_out_kurtosis = child.text().as_bool(true);
+				}
+				else if (child.name() == str("OutputFlatness"))
+				{
+					m_out_flatness = child.text().as_bool(true);
+				}
+				else if (child.name() == str("FlatnessScale"))
+				{
+					m_flatness_linear = (str(child.text().get()) == "linear");
 				}
 				else if (child.name() == str("OutputTime"))
 				{
@@ -581,10 +612,13 @@ void SpectralMomentsQuery::write()
 	add_data_node(sm_node, "MaxFrequency", String::format("%.1f", m_max_freq));
 	add_data_node(sm_node, "Preemphasis", String::format("%.1f", m_preemph));
 	add_data_node(sm_node, "UsePreemphasis", String::convert(m_use_preemph));
+	add_data_node(sm_node, "Frames", String::format("%d", m_frames));
 	add_data_node(sm_node, "OutputCOG", String::convert(m_out_cog));
 	add_data_node(sm_node, "OutputSpread", String::convert(m_out_spread));
 	add_data_node(sm_node, "OutputSkewness", String::convert(m_out_skewness));
 	add_data_node(sm_node, "OutputKurtosis", String::convert(m_out_kurtosis));
+	add_data_node(sm_node, "OutputFlatness", String::convert(m_out_flatness));
+	add_data_node(sm_node, "FlatnessScale", m_flatness_linear ? "linear" : "dB");
 	add_data_node(sm_node, "OutputTime", String::convert(m_output_time));
 
 	if (m_method == Method::NPoint && !m_points.empty())

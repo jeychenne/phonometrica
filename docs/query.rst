@@ -226,7 +226,7 @@ All acoustic queries require that the annotation files being searched are bound 
 Measurement points
 ~~~~~~~~~~~~~~~~~~
 
-Formant, pitch, intensity and spectral moments queries share a **Measurement** setting, which decides where in
+Formant, pitch, intensity and spectral shape queries share a **Measurement** setting, which decides where in
 each matched event the measurements are taken:
 
 - **Midpoint**: a single measurement at the temporal midpoint of the event.
@@ -390,12 +390,12 @@ Phonometrica 0.9.11 or earlier use 75 Hz.
 Intensity can be measured at the midpoint, at n points, or every n milliseconds (see :ref:`measurement-points`).
 
 
-Spectral moments queries
-~~~~~~~~~~~~~~~~~~~~~~~~
+Spectral shape queries
+~~~~~~~~~~~~~~~~~~~~~~
 
-**Spectral moments** characterize the shape of the spectral distribution and are widely used in phonetics
-for the analysis of fricatives and other obstruents. To run a spectral moments query, click on
-``Analysis > Measure spectral moments...``.
+**Spectral shape** queries measure the shape of the spectral distribution: the four spectral moments, widely used in
+phonetics for the analysis of fricatives and other obstruents, and spectral flatness, which tells noise from
+harmonic structure. To run a spectral shape query, click on ``Analysis > Measure spectral shape...``.
 
 Phonometrica computes four spectral moments from the power spectrum, treating the spectrum as a
 probability distribution over frequency:
@@ -408,20 +408,46 @@ probability distribution over frequency:
 - **Kurtosis** (4th moment, excess): the peakedness of the distribution relative to a Gaussian.
   Positive kurtosis indicates a sharper spectral peak; negative kurtosis indicates a flatter distribution.
 
-The spectral moments query editor extends the text query editor with a panel for analysis settings:
+It also computes **spectral flatness** (also known as Wiener entropy), the ratio of the geometric mean to the
+arithmetic mean of the power in the frequency range. The ratio lies between 0 and 1, and is 1 for a perfectly flat
+spectrum; it decreases as the energy concentrates in fewer frequencies: noise (frication, aspiration) scores close to
+1, whereas harmonics and formants (vowels, approximants) score much lower. It is useful, for instance, to distinguish
+fricative from approximant realisations of a consonant. Flatness can be reported in two ways:
+
+- **in dB** (the default): 10 log\ :sub:`10` of the ratio, from 0 dB down. Voiced sounds, whose ratios are crowded
+  near 0, are spread out on this scale, which suits a linear (Gaussian) model.
+- **as a ratio**, between 0 and 1, for instance for a beta regression (``"beta"`` family of :func:`fit`).
+
+In bioacoustics (e.g. Sound Analysis Pro), *Wiener entropy* often denotes the natural logarithm of the ratio, which is
+the value in dB divided by 4.343. Two properties should be kept in mind:
+
+- The spectrum of a single window is a noisy estimate: even for perfect white noise, each frequency bin fluctuates
+  around the true level, and the expected flatness of one window is about -2.5 dB (a ratio of 0.56) rather than 0 dB. Averaging several
+  frames (see **Frames** below) brings it closer to 0 dB. Values are therefore comparable only when they were measured
+  with the same settings.
+- When the signal is weak, the spectrum is dominated by background noise, which is flat: a faint approximant may
+  then look like a fricative. Consider checking the intensity of such tokens.
+
+The spectral shape query editor extends the text query editor with a panel for analysis settings:
 
 - **Window duration**: the length of the analysis window (in seconds). The default is 25 ms, which
   is typical for fricative analysis.
 - **Window type**: the shape of the window function applied before the FFT (Gaussian by default).
+- **Frames**: the number of analysis windows whose power spectra are averaged (Welch's method). The windows overlap
+  by half and are centred together on the measurement point, so that *n* frames span *window* × (*n* + 1) / 2: with
+  a 25 ms window, 3 frames span 50 ms. Averaging makes all the measures less noisy, flatness in particular, at the
+  cost of a longer stretch of signal. The default, 1, is a single window.
 - **Min frequency** and **Max frequency**: the frequency range over which the moments are computed.
   By default, the full range from 0 Hz to the Nyquist frequency is used. You can restrict the range
   to focus on a particular spectral region (e.g. 1000–11025 Hz to exclude low-frequency voicing energy).
 - **Pre-emphasis**: a 6 dB/octave high-pass filter that compensates for the spectral tilt of voiced
-  sounds. Enabled by default with a threshold of 50 Hz.
-- **Output**: checkboxes let you select which of the four moments to include in the concordance.
-  All four are enabled by default.
+  sounds. Enabled by default with a threshold of 50 Hz. Pre-emphasis changes the shape of the spectrum, and thus
+  flatness too: white noise is no longer flat once pre-emphasised.
+- **Output**: checkboxes let you select which measures to include in the concordance: COG, Spread, Skewness,
+  Kurtosis and Flatness. All five are enabled by default. Next to Flatness, choose its scale: **dB** (the default)
+  or **ratio (0-1)**. Queries saved by earlier versions, which had no flatness, keep their columns.
 
-Like other acoustic queries, spectral moments can be measured at the **midpoint** of the matched event,
+Like other acoustic queries, spectral shape can be measured at the **midpoint** of the matched event,
 at **n points** given as percentages, or **every n milliseconds** (see :ref:`measurement-points`).
 
 
@@ -473,7 +499,7 @@ window lies inside the interval; the pitch tracker uses the query's F0 range, in
 of a per-property override. They are off by default. When only H1–H2 and H1*–H2* are selected, the
 voice report is not computed at all, which makes the query faster.
 
-Unlike formant, pitch, intensity, and spectral moments queries, voice quality is **always measured
+Unlike formant, pitch, intensity, and spectral shape queries, voice quality is **always measured
 over the entire matched interval** — there is no midpoint, n-point or fixed-step option. Jitter, shimmer, and HNR
 all require a span of samples wide enough to detect multiple glottal pulses; a single time-point makes
 no sense for these measures.

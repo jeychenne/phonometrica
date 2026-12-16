@@ -26,7 +26,7 @@ acoustic analysis, and statistical modeling into a single workflow. The main fea
    * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files. Recordings can be
      pre-segmented at pauses and transcribed automatically to get you started.
    * **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract
-     durations, formants, pitch, intensity, voice quality and spectral moments for every match.
+     durations, formants, pitch, intensity, voice quality and spectral shape for every match.
    * **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with
      units carried through to your analyses.
    * **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized

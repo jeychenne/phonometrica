@@ -746,7 +746,12 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"export_figure(plot as Plot, path as String, options as Table)\nWrites a plot with options: width, height (cm), dpi, title.\001"
 	}},
 	{ "get_spectral_moments",  {
-		"get_spectral_moments(sound as Sound, channel as Integer, time as Number,\n                     window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (centre of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\"."
+		"get_spectral_moments(sound as Sound, channel as Integer, time as Number,\n                     window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (centre of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\".\002",
+		"get_spectral_moments(sound as Sound, channel as Integer, time as Number,\n                     window as Number, min_freq as Number, max_freq as Number, options as Table)\nSame, with options: window_type, preemphasis (Hz), frames (Welch's method).\001"
+	}},
+	{ "get_spectral_flatness",  {
+		"get_spectral_flatness(sound as Sound, channel as Integer, time as Number,\n                      window as Number, min_freq as Number, max_freq as Number)\nReturns the spectral flatness (Wiener entropy) in dB between min_freq and max_freq:\n0 dB for a flat spectrum, lower for a peaky one.\002",
+		"get_spectral_flatness(sound as Sound, channel as Integer, time as Number,\n                      window as Number, min_freq as Number, max_freq as Number, options as Table)\nSame, with options: window_type, preemphasis (Hz), frames (Welch's method),\nscale (\"dB\" or \"linear\": the ratio, between 0 and 1).\001"
 	}},
 
 	// ── Data table access ───────────────────────────────────────

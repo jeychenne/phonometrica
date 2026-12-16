@@ -98,6 +98,8 @@ Concordance::Concordance(const Concordance &other) :
 	m_sm_spread = other.m_sm_spread;
 	m_sm_skewness = other.m_sm_skewness;
 	m_sm_kurtosis = other.m_sm_kurtosis;
+	m_sm_flatness = other.m_sm_flatness;
+	m_sm_flatness_linear = other.m_sm_flatness_linear;
 
 	m_is_voice_quality      = other.m_is_voice_quality;
 	m_vq_num_pulses         = other.m_vq_num_pulses;
@@ -239,13 +241,16 @@ void Concordance::set_intensity_meta()
 	m_is_intensity = true;
 }
 
-void Concordance::set_spectral_moments_meta(bool cog, bool spread, bool skewness, bool kurtosis)
+void Concordance::set_spectral_moments_meta(bool cog, bool spread, bool skewness, bool kurtosis, bool flatness,
+                                            bool flatness_linear)
 {
 	m_is_spectral_moments = true;
 	m_sm_cog = cog;
 	m_sm_spread = spread;
 	m_sm_skewness = skewness;
 	m_sm_kurtosis = kurtosis;
+	m_sm_flatness = flatness;
+	m_sm_flatness_linear = flatness_linear;
 }
 
 void Concordance::set_voice_quality_meta(bool num_pulses, bool voicing, bool mean_period, bool mean_f0,
@@ -284,6 +289,7 @@ int Concordance::stored_fields_per_point() const
 		if (m_sm_spread) ++n;
 		if (m_sm_skewness) ++n;
 		if (m_sm_kurtosis) ++n;
+		if (m_sm_flatness) ++n;
 		return (n > 0) ? n : 4;
 	}
 	if (m_is_voice_quality) {
@@ -348,6 +354,7 @@ void Concordance::rebuild_extra_headers()
 			if (m_sm_spread)   headers.append(String::format("Spread%s", suffix));
 			if (m_sm_skewness) headers.append(String::format("Skewness%s", suffix));
 			if (m_sm_kurtosis) headers.append(String::format("Kurtosis%s", suffix));
+			if (m_sm_flatness) headers.append(String::format("Flatness%s", suffix));
 		};
 
 		// Base headers: prefix with Time when enabled (long-mode: "Time" alongside "Time (normalized)")
@@ -729,7 +736,11 @@ String Concordance::measurement_unit(const String &header) const
 	if (m_is_intensity)
 		return starts("Intensity") ? String("dB") : String();
 	if (m_is_spectral_moments)
-		return (starts("COG") || starts("Spread")) ? String("Hz") : String();
+	{
+		if (starts("COG") || starts("Spread")) return "Hz";
+		if (starts("Flatness")) return m_sm_flatness_linear ? String() : String("dB");
+		return String();
+	}
 	if (m_is_voice_quality)
 	{
 		auto unit = in_parens();
@@ -1100,10 +1111,17 @@ String Concordance::format_measurement(double val, int within_group) const
 
 	if (m_is_spectral_moments)
 	{
-		// COG and Spread in Hz — 1 decimal place; Skewness and Kurtosis — 4 decimal places.
-		// Since we don't track which moment is at which within_group position here,
-		// use a heuristic: values > 10 are likely Hz, others are dimensionless.
-		if (std::abs(val) > 10.0) return String::format("%.1f", val);
+		// COG and Spread in Hz — 1 decimal place; Skewness and Kurtosis — 4 decimal places; Flatness in dB — 2
+		// decimal places, or as a ratio — 4 significant digits (voiced sounds have ratios well below 0.01). The stored columns are in the order of the m_sm_* flags (see rebuild_extra_headers()).
+		int wg = 0;
+		if (m_sm_cog)      { if (wg++ == within_group) return String::format("%.1f", val); }
+		if (m_sm_spread)   { if (wg++ == within_group) return String::format("%.1f", val); }
+		if (m_sm_skewness) { if (wg++ == within_group) return String::format("%.4f", val); }
+		if (m_sm_kurtosis) { if (wg++ == within_group) return String::format("%.4f", val); }
+		if (m_sm_flatness) {
+			if (wg++ == within_group)
+				return m_sm_flatness_linear ? String::format("%.4g", val) : String::format("%.2f", val);
+		}
 		return String::format("%.4f", val);
 	}
 
@@ -1815,6 +1833,8 @@ void Concordance::load()
 	m_sm_spread = true;
 	m_sm_skewness = true;
 	m_sm_kurtosis = true;
+	m_sm_flatness = false;
+	m_sm_flatness_linear = false;
 	m_is_voice_quality      = false;
 	m_vq_num_pulses         = false;
 	m_vq_voicing            = false;
@@ -1975,6 +1995,10 @@ void Concordance::load()
 					m_sm_skewness = child.text().as_bool(true);
 				else if (child.name() == str("HasKurtosis"))
 					m_sm_kurtosis = child.text().as_bool(true);
+				else if (child.name() == str("HasFlatness"))
+					m_sm_flatness = child.text().as_bool(false);
+				else if (child.name() == str("FlatnessScale"))
+					m_sm_flatness_linear = (str(child.text().get()) == "linear");
 				else if (child.name() == str("HasSeries"))
 					m_has_series = child.text().as_bool(true);
 			}
@@ -2527,6 +2551,10 @@ void Concordance::write()
 			.set_value(m_sm_skewness ? "true" : "false");
 		sm.append_child("HasKurtosis").append_child(node_pcdata)
 			.set_value(m_sm_kurtosis ? "true" : "false");
+		sm.append_child("HasFlatness").append_child(node_pcdata)
+			.set_value(m_sm_flatness ? "true" : "false");
+		sm.append_child("FlatnessScale").append_child(node_pcdata)
+			.set_value(m_sm_flatness_linear ? "linear" : "dB");
 		sm.append_child("HasSeries").append_child(node_pcdata)
 			.set_value(m_has_series ? "true" : "false");
 	}
@@ -3036,7 +3064,8 @@ void Concordance::copy_metadata_to(Concordance &target) const
 		target.set_intensity_meta();
 	}
 	if (m_is_spectral_moments) {
-		target.set_spectral_moments_meta(m_sm_cog, m_sm_spread, m_sm_skewness, m_sm_kurtosis);
+		target.set_spectral_moments_meta(m_sm_cog, m_sm_spread, m_sm_skewness, m_sm_kurtosis, m_sm_flatness,
+		                                 m_sm_flatness_linear);
 	}
 	if (m_is_voice_quality) {
 		target.set_voice_quality_meta(

@@ -2,7 +2,8 @@
 # test_spectral_measures.phon — script-level checks of the spectral
 # level and H1-H2 functions (get_spectral_level, get_h1h2,
 # get_h1h2_corrected, their get_mean_ variants and
-# get_harmonic_amplitudes).
+# get_harmonic_amplitudes), and of the spectral shape functions
+# (get_spectral_moments, get_spectral_flatness).
 # =====================================================================
 # Run by tools/test_harmonics.cpp (ctest target "harmonics"), which
 # writes the synthetic sounds and injects them as globals before
@@ -17,6 +18,7 @@
 #              first two harmonics
 #   h1h2_src   the H1-H2 of the source before filtering (12.04 dB),
 #              which H1*-H2* should recover
+#   noise      Gaussian white noise (16 kHz, 1 s)
 #
 # One statement per line, as everywhere in the script test suites.
 # =====================================================================
@@ -82,5 +84,77 @@ catch e
     caught = true
 end
 assert(caught, "time_step is only accepted by the mean functions")
+
+print("==== spectral shape ====")
+var opts = {"window_type": "hann", "preemphasis": 0}
+var flat1 = get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, opts)
+var flat8 = get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, window_type = "hann", preemphasis = 0, frames = 8)
+print("noise flatness: {flat1} dB (1 frame), {flat8} dB (8 frames)")
+assert(flat1 < 0 and flat1 > -6, "white noise is nearly flat")
+assert(flat8 > -1.5 and flat8 < 0, "averaging frames brings white noise close to 0 dB")
+var vflat = get_spectral_flatness(vowel, 1, 0.5, 0.025, 300, 5000, opts)
+print("vowel flatness: {vflat} dB")
+assert(vflat < -10, "a vowel is far from flat")
+var default_flat = get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500)
+assert(default_flat == default_flat, "default settings give a number")
+var moments = get_spectral_moments(vowel, 1, 0.5, 0.025, 300, 5000)
+var moments_tab = get_spectral_moments(vowel, 1, 0.5, 0.025, 300, 5000, {"window_type": "gaussian", "preemphasis": 50, "frames": 1})
+assert(moments["cog"] == moments_tab["cog"], "the moments defaults are a Gaussian window, 50 Hz pre-emphasis, one frame")
+var moments8 = get_spectral_moments(vowel, 1, 0.5, 0.025, 300, 5000, frames = 8)
+assert(abs(moments8["cog"] - moments["cog"]) < 150, "moments accept frames")
+var ratio8 = get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, window_type = "hann", preemphasis = 0, frames = 8, scale = "linear")
+assert(ratio8 > 0 and ratio8 <= 1, "the linear ratio is between 0 and 1")
+assert(abs(10 * log10(ratio8) - flat8) < 1e-9, "the ratio is 10^(dB/10)")
+var flat_db = get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, {"window_type": "hann", "preemphasis": 0, "frames": 8, "scale": "DB"})
+assert(flat_db == flat8, "scale dB is the default (case does not matter)")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, scale = "log")
+catch e
+    caught = true
+end
+assert(caught, "unknown scale is an error")
+caught = false
+try
+    get_spectral_moments(vowel, 1, 0.5, 0.025, 300, 5000, scale = "linear")
+catch e
+    caught = true
+end
+assert(caught, "the moments have no scale option")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, {"frame": 4})
+catch e
+    caught = true
+end
+assert(caught, "unknown option key is an error")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, frames = 0)
+catch e
+    caught = true
+end
+assert(caught, "frames must be at least 1")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 0.5, 0.025, 300, 7500, frames = 2.5)
+catch e
+    caught = true
+end
+assert(caught, "frames must be an integer")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 1.5, 0.025, 300, 7500)
+catch e
+    caught = true
+end
+assert(caught, "a time point outside the file is an error")
+caught = false
+try
+    get_spectral_flatness(noise, 1, 0.5, 0.025, 5000, 3000)
+catch e
+    caught = true
+end
+assert(caught, "an empty frequency range is an error")
 
 print("ALL OK")

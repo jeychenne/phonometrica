@@ -22,6 +22,8 @@
  *     (also with a mistuned f0), the spectral level of a sine in closed form;                                         *
  *   * the Sound methods, on a vowel-like harmonic complex filtered by known formants, through the real pitch and      *
  *     formant trackers: the raw H1-H2 is that of the filtered harmonics and the corrected H1*-H2* that of the source; *
+ *   * spectral flatness: the kernel on known power spectra, then white noise, the vowel and the sine through the     *
+ *     Sound path, with one frame and with Welch averaging;                                                            *
  *   * the script functions, by running test/sound/test_spectral_measures.phon with the sounds injected as globals.    *
  *                                                                                                                     *
  **********************************************************************************************************************/
@@ -33,6 +35,8 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <random>
 #include <string>
 #include <vector>
 #include <phon/runtime.hpp>
@@ -40,6 +44,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/analysis/harmonics.hpp>
+#include <phon/application/spectral_moments.hpp>
 
 using namespace phonometrica;
 namespace fs = std::filesystem;
@@ -159,11 +164,39 @@ static void test_kernel()
 	check_near(spectral_density_db(sine, rate, 1000), expected, 1e-6, "spectral level of a sine in closed form");
 }
 
+static void test_flatness_kernel()
+{
+	std::printf("── flatness kernel ──\n");
+	// 10 bins of 100 Hz: 0, 100, ..., 900 Hz.
+	std::vector<double> flat(10, 3.0);
+	check_near(compute_spectral_flatness(flat, 100, 0, 900), 0.0, 1e-12, "a flat spectrum is 0 dB");
+	// Power 1 and 4 at 200 and 300 Hz: geometric mean 2, arithmetic mean 2.5.
+	std::vector<double> two = { 9, 9, 1, 4, 9, 9, 9, 9, 9, 9 };
+	check_near(compute_spectral_flatness(two, 100, 200, 300), 10 * std::log10(0.8), 1e-12,
+	           "flatness of {1, 4} is 10 log10(2 / 2.5)");
+	// The range is inclusive and rounds inwards: [150, 350] Hz holds the same two bins.
+	check_near(compute_spectral_flatness(two, 100, 150, 350), 10 * std::log10(0.8), 1e-12,
+	           "the range takes the bins inside it");
+	check(std::isnan(compute_spectral_flatness(two, 100, 200, 250)), "a single bin is NaN");
+	check(std::isnan(compute_spectral_flatness(std::vector<double>(10, 0.0), 100, 0, 900)), "silence is NaN");
+	std::vector<double> hole = { 1, 1, 0, 1 };
+	check(compute_spectral_flatness(hole, 100, 0, 300) == -std::numeric_limits<double>::infinity(),
+	      "a bin without power among others is -inf");
+	check_near(flatness_to_ratio(10 * std::log10(0.8)), 0.8, 1e-12, "the ratio of a flatness in dB");
+	check(flatness_to_ratio(-std::numeric_limits<double>::infinity()) == 0, "-inf dB is a ratio of 0");
+	// Scale does not matter.
+	std::vector<double> scaled = two;
+	for (double &p : scaled) p *= 1e-6;
+	check_near(compute_spectral_flatness(scaled, 100, 0, 900), compute_spectral_flatness(two, 100, 0, 900), 1e-9,
+	           "flatness does not depend on the scale of the power");
+}
+
 int main(int argc, char **argv)
 {
 	try
 	{
 		test_kernel();
+		test_flatness_kernel();
 
 		// Documents are classes of the scripting engine: they need it to be created. Settings are seeded with
 		// an empty table (filled with the defaults), so that the user's own preferences play no part.
@@ -216,10 +249,22 @@ int main(int argc, char **argv)
 		const double A = 0.3 * scale;
 		const double sine_level = 10 * std::log10(A * A * 1601.0 / (2.0 * rate));
 
+		// Gaussian white noise (fixed seed), well below clipping.
+		std::vector<double> noise(rate);
+		{
+			std::mt19937 gen(20261216);
+			std::normal_distribution<double> normal(0.0, 0.15);
+			for (double &s : noise) s = normal(gen);
+		}
+		auto noise_path = dir / "noise.wav";
+		writeWav(noise_path, noise, rate);
+
 		auto vowel_sound = Handle<Sound>::make(nullptr, String(vowel_path.string().c_str()));
 		vowel_sound->open();
 		auto sine_sound = Handle<Sound>::make(nullptr, String(sine_path.string().c_str()));
 		sine_sound->open();
+		auto noise_sound = Handle<Sound>::make(nullptr, String(noise_path.string().c_str()));
+		noise_sound->open();
 
 		std::printf("── Sound methods ──\n");
 		auto settings = Sound::default_harmonic_settings();
@@ -271,9 +316,49 @@ int main(int argc, char **argv)
 		try { vowel_sound->get_harmonics(1, 0.1, wide); } catch (std::exception &) { threw = true; }
 		check(threw, "H1-H2 whose window starts before the file is an error");
 
+		std::printf("── spectral flatness of sounds ──\n");
+		{
+			using speech::WindowType;
+			// White noise: the periodogram of one window fluctuates around the true (flat) level, so its expected
+			// flatness is -10 log10(e) gamma = -2.5 dB; averaging frames brings it towards 0 dB. Average over 20
+			// time points to keep the test robust to the noise of the estimate itself.
+			auto mean_flatness = [&](const Handle<Sound> &snd, WindowType wt, int frames) {
+				double sum = 0;
+				int n = 0;
+				for (double t = 0.2; t < 0.8; t += 0.03, n++)
+					sum += compute_spectral_shape_at(snd, 1, t, 0.025, wt, 300, 7500, 0, frames).flatness;
+				return sum / n;
+			};
+			const double gamma_db = -10 * std::log10(std::exp(1.0)) * 0.5772156649;
+			double one = mean_flatness(noise_sound, WindowType::Hann, 1);
+			double eight = mean_flatness(noise_sound, WindowType::Hann, 8);
+			check_near(one, gamma_db, 0.5, "white noise, one frame: about -2.5 dB");
+			check(eight > one + 1.5 && eight < 0 && eight > -1.0,
+			      "white noise, 8 frames: closer to 0 dB (" + std::to_string(eight) + ")");
+			auto v = compute_spectral_shape_at(vowel_sound, 1, 0.5, 0.025, WindowType::Hann, 300, 5000, 0, 1);
+			check(v.flatness < -10, "the vowel is far from flat (" + std::to_string(v.flatness) + " dB)");
+			auto v8 = compute_spectral_shape_at(vowel_sound, 1, 0.5, 0.025, WindowType::Hann, 300, 5000, 0, 8);
+			check(v8.flatness < -10, "averaging does not make the vowel flat (" + std::to_string(v8.flatness) + " dB)");
+			auto sn = compute_spectral_shape_at(sine_sound, 1, 0.3, 0.025, WindowType::Hann, 300, 7500, 0, 1);
+			check(sn.flatness < v.flatness, "a sine is peakier than the vowel (" + std::to_string(sn.flatness) + " dB)");
+			// The moments of the shape are those of compute_spectral_moments_at, and one frame is the old analysis.
+			auto m = compute_spectral_moments_at(vowel_sound, 1, 0.5, 0.025, WindowType::Hann, 300, 5000, 0);
+			check(m.cog == v.cog && m.spread == v.spread && m.skewness == v.skewness && m.kurtosis == v.kurtosis,
+			      "spectral shape and spectral moments agree");
+			check_near(v8.cog, v.cog, 150, "averaging frames leaves the COG of a stationary vowel nearly unchanged");
+			// Near the end of the file, the span of the frames is moved inside it.
+			auto end = compute_spectral_shape_at(noise_sound, 1, 0.995, 0.025, WindowType::Hann, 300, 7500, 0, 8);
+			check(std::isfinite(end.flatness), "frames near the end of the file are moved inside it");
+			bool threw = false;
+			try { compute_spectral_shape_at(noise_sound, 1, 0.5, 0.025, WindowType::Hann, 300, 7500, 0, 0); }
+			catch (std::exception &) { threw = true; }
+			check(threw, "zero frames is an error");
+		}
+
 		std::printf("── script functions ──\n");
 		rt.add_global("vowel", Variant::make(vowel_sound));
 		rt.add_global("sine", Variant::make(sine_sound));
+		rt.add_global("noise", Variant::make(noise_sound));
 		rt.add_global("h1h2_raw", Variant::make(h1h2_raw));
 		rt.add_global("h1h2_src", Variant::make(h1h2_src));
 		rt.add_global("sine_level", Variant::make(sine_level));

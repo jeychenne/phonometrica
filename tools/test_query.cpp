@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <any>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <cstdint>
@@ -984,6 +985,93 @@ int main(int argc, char **argv)
 		            [] { return Handle<SpectralMomentsQuery>::make(nullptr, String()); }, nothing);
 		check_query("voice quality",
 		            [] { return Handle<VoiceQualityQuery>::make(nullptr, String()); }, nothing);
+		check_query("spectral shape (3 frames, flatness as a ratio)",
+		            [] { return Handle<SpectralMomentsQuery>::make(nullptr, String()); },
+		            [](auto &q) { q->set_frame_count(3); q->set_flatness_linear(true); });
+
+		// Spectral shape: flatness in dB and as a ratio are the same measure on two scales, and the settings are
+		// saved with the query and its concordance.
+		{
+			auto run_shape = [&](bool linear) {
+				auto q = Handle<SpectralMomentsQuery>::make(nullptr, String());
+				q->add_constraint(make_constraint("cat"), false);
+				q->set_selection(annotations);
+				q->set_frame_count(3);
+				q->set_flatness_linear(linear);
+				return q;
+			};
+			auto flatness_column = [](const Handle<Concordance> &c) -> intptr_t {
+				for (intptr_t j = 1; j <= c->column_count(); j++) {
+					if (c->get_header(j - 1) == "Flatness") return j - 1;
+				}
+				return -1;
+			};
+			auto db_query = run_shape(false);
+			auto ratio_query = run_shape(true);
+			auto db_conc = db_query->execute();
+			auto ratio_conc = ratio_query->execute();
+			intptr_t jdb = flatness_column(db_conc), jr = flatness_column(ratio_conc);
+			check(jdb >= 0 && jr >= 0, "spectral shape: a Flatness column");
+			check(db_conc->get_unit(jdb) == "dB" && ratio_conc->get_unit(jr).empty(),
+			      "spectral shape: flatness is in dB, the ratio has no unit");
+			bool consistent = jdb >= 0 && jr >= 0 && db_conc->row_count() == ratio_conc->row_count();
+			int measured = 0;
+			for (intptr_t i = 0; consistent && i < db_conc->row_count(); i++)
+			{
+				bool ok1, ok2;
+				double db = db_conc->get_cell(i, jdb).to_float(&ok1);
+				double ratio = ratio_conc->get_cell(i, jr).to_float(&ok2);
+				if (!ok1 || !ok2) continue;
+				measured++;
+				if (!(db <= 0 && ratio > 0 && ratio <= 1)) consistent = false;
+				// dB is printed with 2 decimals.
+				if (std::abs(10 * std::log10(ratio) - db) > 0.01) consistent = false;
+			}
+			check(consistent && measured == 36, "spectral shape: the ratio is 10^(dB/10), between 0 and 1 (" +
+			      std::to_string(measured) + " rows)");
+
+			String shape_path = filesystem::join(dir, "shape.phon-query");
+			auto saved_shape = handle_cast<SpectralMomentsQuery>(ratio_query->copy());
+			saved_shape->set_selection(Array<Handle<Annotation>>());
+			saved_shape->set_path(shape_path, false);
+			saved_shape->save();
+			auto loaded_shape = Handle<SpectralMomentsQuery>::make(nullptr, shape_path);
+			check(loaded_shape->frame_count() == 3 && loaded_shape->flatness_linear() && loaded_shape->output_flatness(),
+			      "spectral shape: frames and the flatness scale are saved");
+
+			// A query saved before flatness existed has neither OutputFlatness nor Frames: it keeps its columns.
+			std::string xml;
+			{
+				std::ifstream in(shape_path.data());
+				xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			}
+			for (const char *tag : { "OutputFlatness", "FlatnessScale", "Frames" })
+			{
+				auto a = xml.find(std::string("<") + tag + ">");
+				auto b = xml.find(std::string("</") + tag + ">");
+				if (a != std::string::npos && b != std::string::npos) xml.erase(a, b + std::strlen(tag) + 3 - a);
+			}
+			String old_path = filesystem::join(dir, "old_moments.phon-query");
+			{
+				std::ofstream out(old_path.data());
+				out << xml;
+			}
+			auto old_query = Handle<SpectralMomentsQuery>::make(nullptr, old_path);
+			check(!old_query->output_flatness() && old_query->frame_count() == 1 && old_query->moment_count() == 4,
+			      "spectral shape: an old query has no flatness and one frame");
+
+			String shape_conc_path = filesystem::join(dir, "shape.phon-conc");
+			ratio_conc->set_path(shape_conc_path, false);
+			ratio_conc->save();
+			std::string conc_xml;
+			{
+				std::ifstream in(shape_conc_path.data());
+				conc_xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			}
+			check(conc_xml.find("<HasFlatness>true</HasFlatness>") != std::string::npos &&
+			      conc_xml.find("<FlatnessScale>linear</FlatnessScale>") != std::string::npos,
+			      "spectral shape: a saved concordance records its flatness column and scale");
+		}
 		check_query("voice quality + H1-H2",
 		            [] { return Handle<VoiceQualityQuery>::make(nullptr, String()); },
 		            [](auto &q) { q->set_output_h1h2(true); q->set_output_h1h2_corrected(true); });

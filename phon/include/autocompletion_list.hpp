@@ -22,7 +22,7 @@ static const char *autocompletion_list =
 	"get_metadata_directory get_os_name get_path_separator get_pitch "
 	"get_plugin_directory get_plugin_resource get_plugin_version get_property "
 	"get_script_directory get_script_path get_selection_duration get_settings_directory "
-	"get_sound get_sounds get_spectral_level get_spectral_moments get_spectrum get_temp_directory "
+	"get_sound get_sounds get_spectral_flatness get_spectral_level get_spectral_moments get_spectrum get_temp_directory "
 	"get_temp_name get_user_directory get_visible_channels get_voice_report "
 	"get_window_duration global group group_count group_end group_start groups "
 	"hertz_to_bark hertz_to_erb hertz_to_mel hertz_to_semitones high_pass_filter if import in info "

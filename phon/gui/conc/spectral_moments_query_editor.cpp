@@ -43,7 +43,7 @@ SpectralMomentsQueryEditor::SpectralMomentsQueryEditor(QWidget *parent) :
 SpectralMomentsQueryEditor::SpectralMomentsQueryEditor(Handle<SpectralMomentsQuery> query, QWidget *parent) :
 	QDialog(parent), m_query(std::move(query))
 {
-	setWindowTitle(tr("Measure spectral moments..."));
+	setWindowTitle(tr("Measure spectral shape..."));
 	setupUi();
 	query_kit::fitDialog(this);
 	if (!m_query->empty()) loadQuery();
@@ -105,7 +105,7 @@ QWidget *SpectralMomentsQueryEditor::createSearchPanel()
 
 QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 {
-	auto *group = new QuerySection(tr("Spectral moments"));
+	auto *group = new QuerySection(tr("Spectral shape"));
 	auto *outer = new QVBoxLayout(group->body());
 
 	// ── Analysis parameters ──────────────────────────────────────────────
@@ -123,6 +123,16 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	m_window_type_combo->setCurrentIndex(0);
 	m_window_type_combo->setFixedWidth(110);
 	param_row1->addWidget(m_window_type_combo);
+
+	param_row1->addSpacing(10);
+	param_row1->addWidget(new QLabel(tr("Frames:")));
+	m_frames_edit = new QLineEdit("1");
+	m_frames_edit->setFixedWidth(50);
+	m_frames_edit->setToolTip(tr("Number of overlapping windows whose spectra are averaged (Welch's method). The "
+	                             "windows overlap by half and are centred on the measurement point, so that n "
+	                             "frames span window × (n + 1) / 2. Averaging makes the measures less noisy, "
+	                             "flatness in particular. 1 = a single window."));
+	param_row1->addWidget(m_frames_edit);
 	param_row1->addStretch();
 	outer->addLayout(param_row1);
 
@@ -160,14 +170,27 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	m_spread_check = new QCheckBox(tr("Spread"));
 	m_skewness_check = new QCheckBox(tr("Skewness"));
 	m_kurtosis_check = new QCheckBox(tr("Kurtosis"));
+	m_flatness_check = new QCheckBox(tr("Flatness"));
+	m_flatness_check->setToolTip(tr("Spectral flatness (Wiener entropy): the ratio of the geometric mean to the "
+	                                "arithmetic mean of the power in the frequency range. Close to 0 dB (a ratio "
+	                                "close to 1) for noise, lower for a peaky spectrum (harmonics, formants)."));
+	m_flatness_scale_combo = new QComboBox;
+	m_flatness_scale_combo->addItem(tr("dB"));
+	m_flatness_scale_combo->addItem(tr("ratio (0-1)"));
+	m_flatness_scale_combo->setToolTip(tr("Scale of flatness: in dB (10 log10 of the ratio, 0 dB at most), or as the "
+	                                      "ratio itself, between 0 and 1 (e.g. for a beta regression)."));
+	connect(m_flatness_check, &QCheckBox::toggled, m_flatness_scale_combo, &QComboBox::setEnabled);
 	m_cog_check->setChecked(true);
 	m_spread_check->setChecked(true);
 	m_skewness_check->setChecked(true);
 	m_kurtosis_check->setChecked(true);
+	m_flatness_check->setChecked(true);
 	moment_row->addWidget(m_cog_check);
 	moment_row->addWidget(m_spread_check);
 	moment_row->addWidget(m_skewness_check);
 	moment_row->addWidget(m_kurtosis_check);
+	moment_row->addWidget(m_flatness_check);
+	moment_row->addWidget(m_flatness_scale_combo);
 	moment_row->addStretch();
 	outer->addLayout(moment_row);
 
@@ -418,15 +441,21 @@ void SpectralMomentsQueryEditor::parseQuery()
 		m_query->set_preemphasis(pe);
 	}
 
-	// Moment selection (at least one must be checked)
+	int frames = m_frames_edit->text().toInt(&ok);
+	if (!ok || frames < 1) throw std::runtime_error("Invalid number of frames (must be a positive integer)");
+	m_query->set_frame_count(frames);
+
+	// Output selection (at least one must be checked)
 	m_query->set_output_cog(m_cog_check->isChecked());
 	m_query->set_output_spread(m_spread_check->isChecked());
 	m_query->set_output_skewness(m_skewness_check->isChecked());
 	m_query->set_output_kurtosis(m_kurtosis_check->isChecked());
+	m_query->set_output_flatness(m_flatness_check->isChecked());
+	m_query->set_flatness_linear(m_flatness_scale_combo->currentIndex() == 1);
 	if (!m_cog_check->isChecked() && !m_spread_check->isChecked() &&
-	    !m_skewness_check->isChecked() && !m_kurtosis_check->isChecked())
+	    !m_skewness_check->isChecked() && !m_kurtosis_check->isChecked() && !m_flatness_check->isChecked())
 	{
-		throw std::runtime_error("At least one spectral moment must be selected");
+		throw std::runtime_error("At least one measure must be selected");
 	}
 
 	// Measurement location
@@ -478,7 +507,7 @@ void SpectralMomentsQueryEditor::onExecute()
 	try { parseQuery(); }
 	catch (std::exception &e) { QMessageBox::warning(this, tr("Invalid settings"), QString::fromUtf8(e.what())); return; }
 
-	QueryProgressDialog progress(*m_query, tr("Measuring spectral moments..."), this);
+	QueryProgressDialog progress(*m_query, tr("Measuring spectral shape..."), this);
 
 	try {
 		m_concordance = m_query->execute();
@@ -505,7 +534,7 @@ void SpectralMomentsQueryEditor::onSaveAs()
 	auto suggested = defaultSaveName(String(name.toUtf8().constData()),
 	                                 QStringLiteral(".phon-query"));
 
-	auto path = getSaveFileName(this, tr("Save spectral moments query..."),
+	auto path = getSaveFileName(this, tr("Save spectral shape query..."),
 		tr("Phonometrica query (*.phon-query)"), suggested);
 	if (path.isEmpty()) return;
 	bool is_new = m_query->path().empty();
@@ -576,12 +605,16 @@ void SpectralMomentsQueryEditor::loadQuery()
 	m_preemph_check->setChecked(m_query->use_preemphasis());
 	m_preemph_edit->setText(QString::number(m_query->preemphasis(), 'f', 0));
 	m_preemph_edit->setEnabled(m_query->use_preemphasis());
+	m_frames_edit->setText(QString::number(m_query->frame_count()));
 
-	// Moment selection
+	// Output selection
 	m_cog_check->setChecked(m_query->output_cog());
 	m_spread_check->setChecked(m_query->output_spread());
 	m_skewness_check->setChecked(m_query->output_skewness());
 	m_kurtosis_check->setChecked(m_query->output_kurtosis());
+	m_flatness_check->setChecked(m_query->output_flatness());
+	m_flatness_scale_combo->setCurrentIndex(m_query->flatness_linear() ? 1 : 0);
+	m_flatness_scale_combo->setEnabled(m_query->output_flatness());
 
 	if (m_query->method() == SpectralMomentsQuery::Method::NPoint) {
 		m_npoint_radio->setChecked(true);

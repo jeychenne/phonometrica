@@ -763,7 +763,7 @@ void SoundView::createToolBar()
 		[this]() { onViewSpectralSlice(SpectrumDisplayMode::LPC); });
 	connect(addMeasure(tr("View FFT && LPC spectrum"), QKeySequence(Qt::SHIFT | Qt::Key_F5)), &QAction::triggered,
 		this, [this]() { onViewSpectralSlice(SpectrumDisplayMode::Both); });
-	connect(addMeasure(tr("Get spectral moments"), QKeySequence()), &QAction::triggered, this,
+	connect(addMeasure(tr("Get spectral shape"), QKeySequence()), &QAction::triggered, this,
 		[this]() { onViewSpectralMoments(); });
 	connect(addMeasure(tr("Get spectral level..."), QKeySequence()), &QAction::triggered, this,
 		&SoundView::onGetSpectralLevel);
@@ -2448,7 +2448,7 @@ void SoundView::onViewSpectralMoments()
 
 	if (!m_model->hasSelection())
 	{
-		QMessageBox::warning(this, tr("Spectral moments"),
+		QMessageBox::warning(this, tr("Spectral shape"),
 			tr("Please select a portion of the signal or place the cursor first."));
 		return;
 	}
@@ -2467,7 +2467,7 @@ void SoundView::onViewSpectralMoments()
 		double default_dur = 0.025;
 
 		QDialog dlg(this);
-		dlg.setWindowTitle(tr("Spectral moments — window duration"));
+		dlg.setWindowTitle(tr("Spectral shape — window duration"));
 		dlg.setMinimumWidth(280);
 
 		auto *layout = new QVBoxLayout(&dlg);
@@ -2489,7 +2489,7 @@ void SoundView::onViewSpectralMoments()
 		double dur = edit->text().toDouble(&ok);
 		if (!ok || dur <= 0)
 		{
-			QMessageBox::critical(this, tr("Spectral moments"),
+			QMessageBox::critical(this, tr("Spectral shape"),
 				tr("Invalid window duration."));
 			return;
 		}
@@ -2532,10 +2532,10 @@ void SoundView::onViewSpectralMoments()
 	{
 		double duration = t2 - t1;
 		double center = (t1 + t2) / 2.0;
-		auto sm = compute_spectral_moments_at(m_sound, channel, center,
+		auto sm = compute_spectral_shape_at(m_sound, channel, center,
 			duration, window_type, 0.0, max_freq, preemph);
 
-		QString heading = tr("Spectral moments at %1 s (window %2 s)")
+		QString heading = tr("Spectral shape at %1 s (window %2 s)")
 			.arg(center, 0, 'f', 4).arg(duration, 0, 'f', 4);
 		QString body;
 
@@ -2547,6 +2547,9 @@ void SoundView::onViewSpectralMoments()
 			body += tr("  Skewness: %1\n").arg(sm.skewness, 0, 'f', 4);
 		if (std::isfinite(sm.kurtosis))
 			body += tr("  Kurtosis: %1\n").arg(sm.kurtosis, 0, 'f', 4);
+		if (std::isfinite(sm.flatness))
+			body += tr("  Flatness: %1 dB (ratio %2)\n").arg(sm.flatness, 0, 'f', 2)
+				.arg(flatness_to_ratio(sm.flatness), 0, 'g', 4);
 
 		writeToOutput(heading, body);
 	}

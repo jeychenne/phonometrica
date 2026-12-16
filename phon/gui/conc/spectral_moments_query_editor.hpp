@@ -109,12 +109,15 @@ private:
 	QLineEdit *m_max_freq_edit = nullptr;
 	QCheckBox *m_preemph_check = nullptr;
 	QLineEdit *m_preemph_edit = nullptr;
+	QLineEdit *m_frames_edit = nullptr;
 
 	// Moment selection
 	QCheckBox *m_cog_check = nullptr;
 	QCheckBox *m_spread_check = nullptr;
 	QCheckBox *m_skewness_check = nullptr;
 	QCheckBox *m_kurtosis_check = nullptr;
+	QCheckBox *m_flatness_check = nullptr;
+	QComboBox *m_flatness_scale_combo = nullptr;
 	QCheckBox *m_time_check = nullptr;
 
 	QListWidget *m_file_list = nullptr;

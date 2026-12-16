@@ -557,8 +557,8 @@ Example::
    end
 
 
-Spectrum, spectral level and spectral moments
----------------------------------------------
+Spectrum, spectral level and spectral shape
+-------------------------------------------
 
 .. function:: get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)
 
@@ -611,10 +611,11 @@ Example::
 
 ------------
 
-.. function:: get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number)
+.. function:: get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number [, options as Table])
 
 Computes the four spectral moments at the given time on the specified channel. ``window`` is the analysis
-window duration (in seconds), and ``min_freq``/``max_freq`` define the frequency range (in Hz).
+window duration (in seconds), and ``min_freq``/``max_freq`` define the frequency range (in Hz); a ``max_freq`` of 0
+means the Nyquist frequency. A window that runs past the start or the end of the file is moved inside it.
 
 Returns a ``Table`` with the following keys:
 
@@ -623,12 +624,59 @@ Returns a ``Table`` with the following keys:
 * ``skewness``: skewness (3rd moment), dimensionless
 * ``kurtosis``: excess kurtosis (4th moment), dimensionless
 
+Supported keys of ``options`` (table literal or :ref:`named arguments <named_arguments>`; unknown keys raise an
+error). The defaults are those of the spectral shape query, not the spectrogram settings:
+
+* ``window_type`` (string): ``"Gaussian"`` (default), ``"Hann"``, ``"Hamming"``, ``"Blackman"``, ``"Bartlett"``,
+  ``"Kaiser"`` or ``"Rectangular"`` (case does not matter).
+* ``preemphasis`` (number): pre-emphasis threshold, in Hz (default: 50; 0 = no pre-emphasis).
+* ``frames`` (integer): number of analysis windows whose power spectra are averaged (Welch's method; default: 1).
+  The windows last ``window`` seconds each, overlap by half and are centred together on ``time``, so that
+  ``frames`` windows span ``window * (frames + 1) / 2`` seconds.
+
 Example::
 
    var snd = get_sounds()[1]
    var m = get_spectral_moments(snd, 1, 0.5, 0.025, 1000, 10000)
    print("COG = " & m["cog"])
    print("Skewness = " & m["skewness"])
+
+   # Average three 25 ms frames (50 ms of signal), without pre-emphasis.
+   var m3 = get_spectral_moments(snd, 1, 0.5, 0.025, 1000, 10000, frames = 3, preemphasis = 0)
+
+------------
+
+.. function:: get_spectral_flatness(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number [, options as Table])
+
+Returns the spectral flatness (also known as Wiener entropy) at the given time on the specified channel: the ratio of
+the geometric mean to the arithmetic mean of the power between ``min_freq`` and ``max_freq`` (in Hz; a ``max_freq``
+of 0 means the Nyquist frequency). By default, the result is in dB, ``10 * log10(ratio)``; with ``scale = "linear"``,
+it is the ratio itself, between 0 and 1. The arguments and the other options are those of
+:func:`get_spectral_moments`, and the result is the ``Flatness`` column of a spectral shape query with the same
+settings.
+
+Supported keys of ``options``, in addition to those of :func:`get_spectral_moments`:
+
+* ``scale`` (string): ``"dB"`` (default) or ``"linear"`` (case does not matter).
+
+Flatness is 0 dB (a ratio of 1) for a perfectly flat spectrum and decreases as the energy concentrates in fewer
+frequencies: noise (frication) scores close to 0 dB, harmonics and formants much lower. From a single window, even white noise has an expected flatness of about -2.5 dB, because
+each frequency bin fluctuates around the true level; averaging frames (``frames`` option) brings it closer to 0 dB.
+Pre-emphasis tilts the spectrum, and thus changes flatness as well.
+
+An error is raised if ``time`` lies outside the file, if the window is too short to analyse or if the frequency range
+is empty. The result is NaN if the range holds no power (digital silence).
+
+Example::
+
+   var snd = get_sounds()[1]
+
+   # Flatness between 500 and 8000 Hz, five 25 ms frames averaged, without pre-emphasis.
+   var sf = get_spectral_flatness(snd, 1, 0.5, 0.025, 500, 8000, frames = 5, preemphasis = 0)
+   print("Flatness = {sf} dB")
+
+   # The same, as a ratio between 0 and 1.
+   var ratio = get_spectral_flatness(snd, 1, 0.5, 0.025, 500, 8000, frames = 5, preemphasis = 0, scale = "linear")
 
 
 Reporting functions

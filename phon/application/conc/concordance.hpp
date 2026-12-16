@@ -263,13 +263,14 @@ public:
 	/// Set intensity metadata. Called by IntensityQuery::execute().
 	void set_intensity_meta();
 
-	// ── Spectral moments metadata ────────────────────────────────────────
-	// COG, Spread, Skewness, Kurtosis are stored per match. No computed columns.
+	// ── Spectral shape metadata ──────────────────────────────────────────
+	// COG, Spread, Skewness, Kurtosis and Flatness are stored per match. No computed columns.
 
 	bool is_spectral_moments() const { return m_is_spectral_moments; }
 
-	/// Set spectral moments metadata. Called by SpectralMomentsQuery::execute().
-	void set_spectral_moments_meta(bool cog, bool spread, bool skewness, bool kurtosis);
+	/// Set spectral shape metadata. Called by SpectralMomentsQuery::execute().
+	void set_spectral_moments_meta(bool cog, bool spread, bool skewness, bool kurtosis, bool flatness,
+	                               bool flatness_linear);
 
 	// ── Voice quality metadata ───────────────────────────────────────────
 	// Pulses, jitter, shimmer, HNR are stored per match. No computed columns.
@@ -670,6 +671,8 @@ protected:
 	bool m_sm_spread = true;              // Spread column enabled
 	bool m_sm_skewness = true;            // Skewness column enabled
 	bool m_sm_kurtosis = true;            // Kurtosis column enabled
+	bool m_sm_flatness = false;           // Flatness column enabled (absent from concordances saved before it)
+	bool m_sm_flatness_linear = false;    // Flatness as a ratio in [0, 1] rather than in dB
 
 	// ── Voice quality metadata ───────────────────────────────────────────
 

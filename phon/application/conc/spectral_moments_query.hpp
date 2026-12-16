@@ -78,7 +78,11 @@ public:
 	bool use_preemphasis() const { return m_use_preemph; }
 	void set_use_preemphasis(bool b) { m_use_preemph = b; }
 
-	/// Which moments to include in the output.
+	/// Number of overlapping frames whose power spectra are averaged (Welch's method). 1 = a single window.
+	int frame_count() const { return m_frames; }
+	void set_frame_count(int n) { m_frames = std::max(n, 1); }
+
+	/// Which measures to include in the output.
 	bool output_cog() const { return m_out_cog; }
 	void set_output_cog(bool b) { m_out_cog = b; }
 
@@ -90,6 +94,13 @@ public:
 
 	bool output_kurtosis() const { return m_out_kurtosis; }
 	void set_output_kurtosis(bool b) { m_out_kurtosis = b; }
+
+	bool output_flatness() const { return m_out_flatness; }
+	void set_output_flatness(bool b) { m_out_flatness = b; }
+
+	/// Flatness as the linear ratio (between 0 and 1) instead of dB.
+	bool flatness_linear() const { return m_flatness_linear; }
+	void set_flatness_linear(bool b) { m_flatness_linear = b; }
 
 	// ── Measurement points (for n-point methods) ─────────────────────────
 
@@ -117,7 +128,7 @@ public:
 
 	// ── Column helpers ───────────────────────────────────────────────────
 
-	/// Number of enabled moments (1–4).
+	/// Number of enabled measures (1–5). The four moments if none is enabled.
 	int moment_count() const;
 
 	int field_count() const;
@@ -156,12 +167,15 @@ private:
 	double m_max_freq = 0;              // Hz (0 = Nyquist)
 	double m_preemph = 50.0;            // Hz threshold for pre-emphasis
 	bool m_use_preemph = true;
+	int m_frames = 1;                   // frames averaged (Welch's method)
 
 	// Output selection
 	bool m_out_cog      = true;
 	bool m_out_spread   = true;
 	bool m_out_skewness = true;
 	bool m_out_kurtosis = true;
+	bool m_out_flatness = true;
+	bool m_flatness_linear = false;     // flatness as a ratio in [0, 1] rather than in dB
 
 	// N-point output mode
 	bool m_series = true;

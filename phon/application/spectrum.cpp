@@ -592,22 +592,150 @@ void Spectrum::initialize(Runtime &rt)
 		});
 	});
 
-	// ── Spectral moments ────────────────────────────────────────
+	// ── Spectral shape: moments and flatness ───────────────────
+
+	// Options shared by get_spectral_moments and get_spectral_flatness. The defaults are those of the spectral shape
+	// query: a Gaussian window, pre-emphasis above 50 Hz and a single frame.
+	struct SpectralShapeOpts {
+		speech::WindowType window_type = speech::WindowType::Gaussian;
+		double preemphasis = 50.0;
+		int frames = 1;
+		bool linear = false;  // get_spectral_flatness only: the ratio rather than dB
+	};
+
+	auto parse_shape_options = [](Isolate &iso, const Table &tab, const char *what) -> SpectralShapeOpts {
+		const bool allow_scale = (std::string_view(what) == "get_spectral_flatness");
+		SpectralShapeOpts o;
+		List keys = tab.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			String key;
+			try {
+				key = k.to<String>();
+			}
+			catch (std::exception &) {
+				iso.raise(String::format("[Type error] %s options Table: keys must be strings", what), 0);
+			}
+			Variant v = tab.get(k);
+			if (key == "window_type")
+			{
+				try {
+					o.window_type = Sound::get_window_type(v.to<String>());
+				}
+				catch (std::exception &e) {
+					iso.raise(String::format("[Value error] %s options: %s", what, e.what()), 0);
+				}
+			}
+			else if (key == "preemphasis")
+			{
+				o.preemphasis = v.to<double>();
+			}
+			else if (key == "frames")
+			{
+				double f = v.to<double>();
+				if (!(f >= 1) || f != std::floor(f) || f > 1000) {
+					iso.raise(String::format("[Value error] %s options: \"frames\" must be an integer between 1 "
+					                         "and 1000", what), 0);
+				}
+				o.frames = int(f);
+			}
+			else if (allow_scale && key == "scale")
+			{
+				String scale = v.to<String>().to_lower();
+				if (scale == "db") o.linear = false;
+				else if (scale == "linear") o.linear = true;
+				else {
+					iso.raise(String::format("[Value error] %s options: \"scale\" must be \"dB\" or \"linear\", "
+					                         "not \"%s\"", what, v.to<String>().data()), 0);
+				}
+			}
+			else
+			{
+				iso.raise(String::format("[Value error] %s options: unknown key \"%s\". Supported keys: "
+				                         "\"window_type\", \"preemphasis\", \"frames\"%s.", what, key.data(),
+				                         allow_scale ? ", \"scale\"" : ""), 0);
+			}
+		}
+		return o;
+	};
+
+	// get_spectral_moments has always moved a window that runs past the file inside it, even when the time point
+	// itself lies outside: only get_spectral_flatness checks the time point.
+	auto check_shape_args = [](Sound &sound, double time, double window_duration, bool check_time) {
+		if (!(window_duration > 0)) {
+			throw error("Invalid window duration: % s", window_duration);
+		}
+		if (check_time && !(time >= 0 && time <= sound.duration())) {
+			throw error("File '%': time point % is outside the file", sound.path(), time);
+		}
+	};
+
+	auto spectral_moments = [check_shape_args](Sound &sound, intptr_t channel, double time, double window_duration,
+	                                           double min_freq, double max_freq, const SpectralShapeOpts &o) -> Table {
+		sound.open();
+		check_shape_args(sound, time, window_duration, false);
+		auto m = compute_spectral_moments_at(Handle<Sound>(&sound), (int) channel, time, window_duration,
+		                                     o.window_type, min_freq, max_freq, o.preemphasis, o.frames);
+		Table result;
+		result.set(Variant::make(String("cog")), Variant::make(m.cog));
+		result.set(Variant::make(String("spread")), Variant::make(m.spread));
+		result.set(Variant::make(String("skewness")), Variant::make(m.skewness));
+		result.set(Variant::make(String("kurtosis")), Variant::make(m.kurtosis));
+		return result;
+	};
+
+	auto spectral_flatness = [check_shape_args](Sound &sound, intptr_t channel, double time, double window_duration,
+	                                            double min_freq, double max_freq, const SpectralShapeOpts &o) -> double {
+		sound.open();
+		check_shape_args(sound, time, window_duration, true);
+		auto ps = compute_power_spectrum_at(Handle<Sound>(&sound), (int) channel, time, window_duration,
+		                                    o.window_type, min_freq, max_freq, o.preemphasis, o.frames);
+		if (ps.empty()) {
+			throw error("File '%': the analysis window at % s is too short", sound.path(), time);
+		}
+		if (ps.min_freq >= ps.max_freq) {
+			throw error("Invalid frequency range for spectral flatness: [%, %] Hz", min_freq, max_freq);
+		}
+		double flatness = compute_spectral_flatness(ps.power, ps.freq_resolution, ps.min_freq, ps.max_freq);
+		return o.linear ? flatness_to_ratio(flatness) : flatness;
+	};
 
 	rt.add_function("get_spectral_moments",
-	                [](Isolate &iso, Sound &sound, intptr_t channel, double time, double window_duration,
-	                   double min_freq, double max_freq) -> Table {
+	                [parse_shape_options, spectral_moments](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                        double window_duration, double min_freq,
+	                                                        double max_freq) -> Table {
+		auto o = parse_shape_options(iso, Table(), "get_spectral_moments");
 		return guarded(iso, [&] {
-			sound.open();
-			auto m = compute_spectral_moments_at(
-				Handle<Sound>(&sound), (int) channel, time, window_duration,
-				speech::WindowType::Gaussian, min_freq, max_freq, 50.0);
-			Table result;
-			result.set(Variant::make(String("cog")), Variant::make(m.cog));
-			result.set(Variant::make(String("spread")), Variant::make(m.spread));
-			result.set(Variant::make(String("skewness")), Variant::make(m.skewness));
-			result.set(Variant::make(String("kurtosis")), Variant::make(m.kurtosis));
-			return result;
+			return spectral_moments(sound, channel, time, window_duration, min_freq, max_freq, o);
+		});
+	});
+	rt.add_function("get_spectral_moments",
+	                [parse_shape_options, spectral_moments](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                        double window_duration, double min_freq, double max_freq,
+	                                                        const Table &options) -> Table {
+		auto o = parse_shape_options(iso, options, "get_spectral_moments");
+		return guarded(iso, [&] {
+			return spectral_moments(sound, channel, time, window_duration, min_freq, max_freq, o);
+		});
+	});
+
+	rt.add_function("get_spectral_flatness",
+	                [parse_shape_options, spectral_flatness](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                         double window_duration, double min_freq,
+	                                                         double max_freq) -> double {
+		auto o = parse_shape_options(iso, Table(), "get_spectral_flatness");
+		return guarded(iso, [&] {
+			return spectral_flatness(sound, channel, time, window_duration, min_freq, max_freq, o);
+		});
+	});
+	rt.add_function("get_spectral_flatness",
+	                [parse_shape_options, spectral_flatness](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                         double window_duration, double min_freq, double max_freq,
+	                                                         const Table &options) -> double {
+		auto o = parse_shape_options(iso, options, "get_spectral_flatness");
+		return guarded(iso, [&] {
+			return spectral_flatness(sound, channel, time, window_duration, min_freq, max_freq, o);
 		});
 	});
 }
