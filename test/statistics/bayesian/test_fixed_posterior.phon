@@ -23,7 +23,10 @@
 #     normal approximation at the mode (the reason the correction is kept).
 #  3. Negative binomial and beta, without and with a random intercept: the
 #     mode is that of the posterior with the Gamma prior of theta or phi
-#     (F5), the default Gamma(1, 0.01) and Gamma(400, 100).
+#     (F5), the default Gamma(1, 0.01) and Gamma(400, 100). Since fix batch
+#     18 it is the mode of the posterior of theta or phi (and of the SD of
+#     the speakers) with the coefficients integrated out (A5a-F3), and the
+#     coefficients are compared at their conditional mode there.
 # =====================================================================
 
 import stat_assert
@@ -205,10 +208,10 @@ start_section("BAYESIAN PRIORS OF NB THETA AND BETA PHI (A5a-F5)")
 
 # The mode against the R maximisation, relative to the posterior SD the
 # engine reports for each parameter. The engine's optimiser stops within
-# its tolerance: the largest gap measured is 7.5e-4 SD (phi of the beta
-# model with a random intercept and Gamma(400, 100)), which costs about
-# 3e-7 in the log posterior. The tolerance, 3e-3 SD, allows at most 5e-6
-# in the log posterior (the audit asked for 1e-5).
+# its tolerance: the largest gap measured was 7.5e-4 SD (fix batch 17,
+# phi of the beta model with a random intercept and Gamma(400, 100)),
+# which costs about 3e-7 in the log posterior. The tolerance, 3e-3 SD,
+# allows at most 5e-6 in the log posterior (the audit asked for 1e-5).
 var DISP_TOL = 3e-3
 
 function fp_disp(tag as String, data as Object, shape as Number, rate as Number)

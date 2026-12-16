@@ -27,7 +27,10 @@
  * Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2 then re-optimizes (β, θ)  *
  * jointly with u profiled out, matching the two-stage strategy of lme4's glmer, whose nAGQ = 0 step corresponds to    *
  * Phase 1 (u is found by Newton's method on the observed information, so that the Laplace objective, and the          *
- * finite-difference Hessian of the covariance taken from it, are accurate to rounding; see solve_u_given_beta).  The  *
+ * finite-difference Hessian of the covariance taken from it, are accurate to rounding; see solve_u_given_beta).       *
+ * Bayesian fits locate θ at the mode of its posterior with β integrated out (exactly for the Gaussian family, by the  *
+ * Laplace approximation in (β, u) jointly otherwise: GaussianCholObjective, beta_schur_log_det), skip Phase 2, and    *
+ * integrate over θ on a grid weighted by the same function (audit A5a-F3).  The                                       *
  * random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the            *
  * correlation matrix R, the stick-breaking transform documented in the Stan Reference Manual (z = tanh ω) of its      *
  * Cholesky factor (see the (τ, ω) section below); the optimiser works on these coordinates translated and rescaled    *
@@ -240,6 +243,13 @@ struct ProfiledResult
 	// observed information ("exact") or fell back to the Fisher weights
 	// ("fisher_info"). Empty otherwise.
 	String laplace_method;
+	// solve_pirls only: the weights of the ½ log|H_uu| term of laplace_nll
+	// (the observed information, or the working weights where those were
+	// used), the working weights themselves (the fallback), and the value of
+	// log|H_uu|; joint_beta_laplace_term needs them to put β into the
+	// Laplace approximation with the same curvature (audit A5a-F3).
+	Eigen::VectorXd laplace_w, working_w;
+	double log_det_Huu = 0.0;
 };
 
 
@@ -797,9 +807,7 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 //
 // Without the Jacobian, a "missing" prior is not flat-on-σ — it is
 // flat-on-log-σ, which on the original scale means p(σ) ∝ 1/σ (Jeffreys-
-// like). This silently biases the posterior on weakly-identifying data;
-// see the architecture comment block in no_re_bayesian_laplace for the
-// historical context.
+// like). This silently biases the posterior on weakly-identifying data.
 //
 // Both helpers return log p(x) + log x, to be SUBTRACTED from the NLL.
 //
@@ -814,8 +822,10 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 // ~2326) for the analogous hybrid-log-det invariant. The three Student-t
 // dispersion-prior sites are:
 //   (1) PirlsObjective::eval        (Phase 1 outer optimizer)
-//   (2) LaplaceJointObjective::eval (Phase 2 / no-RE FD Hessian)
+//   (2) LaplaceJointObjective::eval (Phase 2, frequentist fits)
 //   (3) eval_pirls_grid_point       (Bayesian CCD reweighting)
+// (Bayesian fits use (1) and (3) only, since fix batch 18: Phase 2 is not
+// run, and no_re_bayesian_laplace takes its Hessian from (1).)
 // If you add a prior contribution at one site without the other two,
 // the optimizer's MAP, the Hessian, and the grid integration will
 // disagree on which posterior they are approximating — and the
@@ -1363,6 +1373,183 @@ static double student_full_log_det_H_hybrid(
 	out_method = LaplaceMethod::FisherInfo;
 	double fisher_result = full_log_det_H(w_fisher, D_inv, lay, n);
 	return fisher_result;
+}
+
+
+// =====================================================================
+// The fixed effects in the Laplace approximation (Bayesian fits)
+// =====================================================================
+//
+// Audit A5a-F3. The posterior of the hyperparameters θ (variance
+// parameters, dispersion parameters) of a non-Gaussian mixed model is
+// p(θ | y) ∝ ∫∫ p(y | β, u, θ) p(u | θ) p(β) dβ du · p(θ). Its Laplace
+// approximation in the latent vector x = (β, u) jointly, at the joint
+// conditional mode x̂(θ) = (β̂(θ), û(θ)) that solve_pirls finds, is that of
+// INLA (Rue, Martino & Chopin 2009, eq. 3):
+//
+//   −log p̃(θ | y) = −log p(y | x̂, θ) − log p(û | θ) − log p(β̂) − log p(θ)
+//                   + ½ log|H_x| − ((p + J)/2) log 2π + const,
+//
+// H_x the negative Hessian of the log density of x at x̂. solve_pirls's
+// laplace_nll has the u block only (½ log|H_uu| − (J/2) log 2π): with u
+// eliminated, log|H_x| = log|H_uu| + log|S_β|,
+//
+//   S_β = X'WX + Λ − X'WZ (Z'WZ + D⁻¹)⁻¹ Z'WX,
+//
+// so the missing part is ½ log|S_β| − (p/2) log 2π. W must be the weights of
+// the u block (the observed information where H_uu used it), so that
+// the two blocks are one Hessian. Without random effects S_β = X'WX + Λ.
+//
+// log|S_β|, or nullopt when S_β (or the H_uu it eliminates) is not
+// numerically positive definite, as with observed weights that are negative
+// for some observations.
+static std::optional<double> beta_schur_log_det(
+    const Eigen::VectorXd &w,
+    const Eigen::Map<Matrix<double>> &Xm,
+    const std::vector<Eigen::MatrixXd> &D_inv,
+    const GroupLayout &lay,
+    intptr_t n, intptr_t p,
+    const Eigen::MatrixXd &Lambda)
+{
+	const intptr_t J = lay.J_total;
+	Eigen::MatrixXd S = Lambda;
+	S.noalias() += Xm.transpose() * w.asDiagonal() * Xm;
+	if (J > 0)
+	{
+		// K = Z'WX (J × p).
+		Eigen::MatrixXd K = Eigen::MatrixXd::Zero(J, p);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			for (intptr_t g = 0; g < lay.G; g++)
+			{
+				const intptr_t qg = lay.q[g];
+				const intptr_t base = lay.offset[g] + (*lay.group_indices[g])[i] * qg;
+				for (intptr_t t = 0; t < qg; t++)
+				{
+					const double wz = w[i] * lay.Z(g, i, t);
+					for (intptr_t j = 0; j < p; j++) K(base + t, j) += wz * Xm(i, j);
+				}
+			}
+		}
+		if (lay.G == 1)
+		{
+			// H_uu is block diagonal: one q × q block per level.
+			const intptr_t qg = lay.q[0];
+			const auto &idx = *lay.group_indices[0];
+			std::vector<Eigen::MatrixXd> blocks(lay.J[0], D_inv[0]);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const intptr_t j = idx[i];
+				for (intptr_t t1 = 0; t1 < qg; t1++)
+				{
+					const double wz1 = w[i] * lay.Z(0, i, t1);
+					for (intptr_t t2 = 0; t2 < qg; t2++) blocks[j](t1, t2) += wz1 * lay.Z(0, i, t2);
+				}
+			}
+			for (intptr_t j = 0; j < lay.J[0]; j++)
+			{
+				Eigen::LLT<Eigen::MatrixXd> llt(blocks[j]);
+				if (llt.info() != Eigen::Success) return std::nullopt;
+				const Eigen::MatrixXd Y = llt.matrixL().solve(K.middleRows(j * qg, qg));
+				S.noalias() -= Y.transpose() * Y;
+			}
+		}
+		else
+		{
+			Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+			Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt;
+			ldlt.compute(H);
+			if (ldlt.info() != Eigen::Success) return std::nullopt;
+			const Eigen::VectorXd &D = ldlt.vectorD();
+			const double tol = 1e-12 * D.cwiseAbs().maxCoeff();
+			for (intptr_t k = 0; k < D.size(); k++)
+				if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
+			const Eigen::MatrixXd HiK = ldlt.solve(K);
+			S.noalias() -= K.transpose() * HiK;
+		}
+	}
+	Eigen::LLT<Eigen::MatrixXd> llt_s(S);
+	if (llt_s.info() != Eigen::Success) return std::nullopt;
+	double ld = 0.0;
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double d = llt_s.matrixLLT()(j, j);
+		if (!(d > 0.0) || !std::isfinite(d)) return std::nullopt;
+		ld += 2.0 * std::log(d);
+	}
+	return ld;
+}
+
+// The term to add to an objective that has the Laplace approximation of u
+// alone at x̂(θ), with weights w and log-determinant log_det_uu in its
+// ½ log|H_uu|, to give that of (β, u) jointly (see above):
+// ½ log|S_β(w)| − (p/2) log 2π. If S_β(w) is not positive definite, the
+// whole Hessian takes the working weights w_fallback (non-negative), as
+// the u block alone does when H_uu is not (full_log_det_H_hybrid), and the
+// term also replaces ½ log_det_uu by ½ log|H_uu(w_fallback)|. +∞ (the point
+// is rejected) if even that fails.
+static double joint_beta_laplace_term(
+    const Eigen::VectorXd &w, double log_det_uu, const Eigen::VectorXd &w_fallback,
+    const Eigen::Map<Matrix<double>> &Xm,
+    const std::vector<Eigen::MatrixXd> &D_inv,
+    const GroupLayout &lay,
+    intptr_t n, intptr_t p,
+    const Eigen::MatrixXd &Lambda)
+{
+	static const double log_2pi = std::log(2.0 * M_PI);
+	if (auto s = beta_schur_log_det(w, Xm, D_inv, lay, n, p, Lambda))
+		return 0.5 * *s - 0.5 * double(p) * log_2pi;
+	if (auto s = beta_schur_log_det(w_fallback, Xm, D_inv, lay, n, p, Lambda))
+		return 0.5 * (full_log_det_H(w_fallback, D_inv, lay, n) - log_det_uu) + 0.5 * *s - 0.5 * double(p) * log_2pi;
+	return std::numeric_limits<double>::infinity();
+}
+
+// The Laplace term of H_uu that a Student-t site of the objective put in its
+// value (the hybrid of student_full_log_det_H_hybrid), when it did.
+struct StudentLaplaceTerm
+{
+	double log_det = 0.0;
+	LaplaceMethod method = LaplaceMethod::Exact;
+};
+
+// joint_beta_laplace_term for the result of solve_pirls at θ, at the two
+// sites that evaluate the posterior of θ of a Bayesian non-Gaussian fit:
+// PirlsObjective::eval (its mode, the Hessian of the grid) and
+// eval_pirls_grid_point (the weights of the grid). They must stay one
+// function, so both call this. Student t (σ_t, ν_t its parameters at θ):
+// the u block of the objective is the hybrid of the Student-t sites
+// (`student`, when J > 0); the β block takes the observed information too,
+// the working weights where it is not positive definite.
+static double bayes_fixed_effects_term(
+    const ProfiledResult &res, const Family &fam, double sigma_t, double nu_t,
+    const StudentLaplaceTerm *student,
+    const Eigen::Map<ColVector<double>> &ym,
+    const Eigen::Map<Matrix<double>> &Xm,
+    const std::vector<Eigen::MatrixXd> &D_inv,
+    const GroupLayout &lay,
+    intptr_t n, intptr_t p,
+    const PriorSpec &priors, const Array<String> &coef_names)
+{
+	if (res.mu.size() != n || res.laplace_w.size() != n || res.working_w.size() != n)
+		return std::numeric_limits<double>::infinity();
+	const Eigen::MatrixXd Lambda = resolve_fixed_prior(priors, coef_names, p).precision();
+	if (fam.name == "student")
+	{
+		const double nu_sigma2 = nu_t * sigma_t * sigma_t;
+		Eigen::VectorXd w_exact(n), w_irls(n);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double r = ym[i] - res.mu[i], den = nu_sigma2 + r * r;
+			w_irls[i] = (nu_t + 1.0) / den;
+			w_exact[i] = (nu_t + 1.0) * (nu_sigma2 - r * r) / (den * den);
+		}
+		if (student)
+			return joint_beta_laplace_term(student->method == LaplaceMethod::Exact ? w_exact : w_irls,
+			                               student->log_det, w_irls, Xm, D_inv, lay, n, p, Lambda);
+		// No random effects: no u block.
+		return joint_beta_laplace_term(w_exact, 0.0, w_irls, Xm, D_inv, lay, n, p, Lambda);
+	}
+	return joint_beta_laplace_term(res.laplace_w, res.log_det_Huu, res.working_w, Xm, D_inv, lay, n, p, Lambda);
 }
 
 
@@ -2670,8 +2857,26 @@ struct GaussianCholObjective
 		// REML correction (when use_reml) is applied inside the solve, which
 		// is computed in lme4's form (GaussianSystem: accurate however close
 		// to singular D is).
+		//
+		// Bayesian fits (priors given; REML is then never active): the
+		// objective is −log p(θ | y) up to a constant, the fixed effects
+		// integrated out (audit A5a-F3):
+		//
+		//   −M(θ) = −J(β̂(θ), θ) + ½ log|X'V⁻¹X + Λ| − (p/2) log 2π,
+		//
+		// J the joint log density of (β, θ) with u integrated out, at the
+		// conditional mode β̂(θ). The added term is the REML term of the solve
+		// with the prior precision Λ in S (the fixed-effects block of the
+		// system once the random effects are eliminated), so that the same
+		// flag computes it. With the normalised prior of β (fixed_prior_nll)
+		// this is the exact log density of (y, θ) with β and u integrated
+		// out: the mode of θ, the weights of the grid and the log marginal
+		// likelihood all come from it. It used to be −J itself, the posterior
+		// that goes with maximum likelihood (variances too small with few
+		// groups and predictors that vary between them).
+		const bool integrate_beta = use_reml || (priors && coef_names);
 		if (!sys) sys = std::make_shared<GaussianSystem>(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
-		double nll = sys->solve(L, sigma2, priors, coef_names, use_reml).laplace_nll;
+		double nll = sys->solve(L, sigma2, priors, coef_names, integrate_beta).laplace_nll;
 
 		// Variance-component and residual priors.
 		if (priors)
@@ -3058,15 +3263,19 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		// log-likelihood at the mode (observed information), with the
 		// Fisher weights as the fallback when that H_uu is not PD.
 		LaplaceMethod method;
-		log_det_Huu = full_log_det_H_hybrid(fam.observed_weights(ym, res.mu), w_final,
-		                                     D_inv, lay, n, method);
+		Eigen::VectorXd w_obs = fam.observed_weights(ym, res.mu);
+		log_det_Huu = full_log_det_H_hybrid(w_obs, w_final, D_inv, lay, n, method);
 		if (J > 0)
 			res.laplace_method = (method == LaplaceMethod::Exact) ? String("exact") : String("fisher_info");
+		res.laplace_w = (method == LaplaceMethod::Exact) ? std::move(w_obs) : w_final;
 	}
 	else
 	{
 		log_det_Huu = full_log_det_H(w_final, D_inv, lay, n);
+		res.laplace_w = w_final;
 	}
+	res.working_w = std::move(w_final);
+	res.log_det_Huu = log_det_Huu;
 
 	res.laplace_nll = cond_nll + prior_nll + 0.5 * log_det_Huu
 	                  - 0.5 * J * std::log(2.0 * M_PI);
@@ -3661,7 +3870,11 @@ static ProfiledResult solve_u_given_beta(
 //
 // Total dim = Σ q_g(q_g+1)/2 + n_dispersion_params().
 //
-// β and u are concentrated out via PIRLS at each θ evaluation.
+// β and u are concentrated out via PIRLS at each θ evaluation. With priors
+// (a Bayesian fit) the value is −log p̃(θ | y): the Laplace approximation
+// in (β, u) jointly, β included through bayes_fixed_effects_term (audit
+// A5a-F3); without, the Laplace approximation in u at the joint mode
+// (Phase 1 of a frequentist fit).
 
 struct PirlsObjective
 {
@@ -3815,6 +4028,7 @@ struct PirlsObjective
 		// stays finite throughout the L-BFGS trajectory. The inner û
 		// iteration still uses IRLS weights — only the outer
 		// ½ log|H_uu| is corrected here.
+		std::optional<StudentLaplaceTerm> student_term;
 		if (fam.name == "student" && lay.J_total > 0)
 		{
 			double sigma_t = std::exp(theta[n_chol]);
@@ -3833,6 +4047,21 @@ struct PirlsObjective
 			    ym, res.mu, sigma_t, nu_t, D_inv, lay, n, method);
 
 			nll += 0.5 * (log_det_hybrid - log_det_irls);
+			student_term = StudentLaplaceTerm{log_det_hybrid, method};
+		}
+
+		// Bayesian fits: β in the Laplace approximation with u, so that
+		// this is −log p(θ | y) (audit A5a-F3; see beta_schur_log_det). The
+		// same function gives the weights of the grid
+		// (eval_pirls_grid_point). Frequentist fits (no priors) unchanged.
+		if (priors && coef_names && std::isfinite(nll) && nll < 1e9)
+		{
+			const bool st = (fam.name == "student");
+			nll += bayes_fixed_effects_term(res, fam,
+			                                st ? std::exp(theta[n_chol]) : 0.0,
+			                                st ? std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX) : 0.0,
+			                                student_term ? &*student_term : nullptr,
+			                                ym, Xm, D_inv, lay, n, p, *priors, *coef_names);
 		}
 
 		last_u = std::move(res.u);
@@ -3849,7 +4078,9 @@ struct PirlsObjective
 // Phase 2 re-optimizes (β, θ) jointly with u profiled out via u-only
 // IRLS. This matches the joint optimization done by lme4/glmmTMB.
 // Phase 2 is only needed for non-Gaussian families (for Gaussian,
-// the working weights are constant and ∂log|H|/∂β = 0).
+// the working weights are constant and ∂log|H|/∂β = 0). Frequentist fits
+// only: the posterior of θ in a Bayesian fit has β integrated out (audit
+// A5a-F3), and its mode is Phase 1's (see PirlsObjective::eval).
 //
 // Outer parameter vector: phi = [β (p), θ_chol (n_chol), log(disp)...]
 
@@ -3940,11 +4171,10 @@ struct LaplaceJointObjective
 			// PirlsObjective::eval (Site 1) applies, or the Hessian
 			// computed here disagrees with the MAP found upstream.
 			//
-			// Particularly important for the no-RE Bayesian path
-			// (no_re_bayesian_laplace) which builds an FD Hessian using
-			// this objective at a saved_theta produced by Site 1: if
-			// Site 1 finds the with-prior MAP, the FD Hessian here must
-			// be computed under the same objective.
+			// (Bayesian fits no longer evaluate this objective: Phase 2
+			// is skipped and no_re_bayesian_laplace uses Site 1, audit
+			// A5a-F3. The priors stay, so that the function is the joint
+			// posterior of (β, θ) if it is ever called with them.)
 			//
 			// ν is clamped to [NU_MIN, NU_MAX] for the same reason as Site 1 —
 			// see the comment there. When saved_theta lies on or near a
@@ -6451,6 +6681,7 @@ static GridPointResult eval_pirls_grid_point(
 	//
 	// Cost: two extra log-det evaluations per grid point. For typical
 	// phonetic data (J ≲ 100, n_grid ≲ 100), this is microseconds.
+	std::optional<StudentLaplaceTerm> student_term;
 	if (fam.name == "student" && lay.J_total > 0)
 	{
 		double sigma_t = std::exp(theta[n_chol]);
@@ -6472,6 +6703,20 @@ static GridPointResult eval_pirls_grid_point(
 
 		// Replace the Laplace term: -½ log_det_irls + ½ log_det_hybrid
 		nll += 0.5 * (log_det_hybrid - log_det_irls);
+		student_term = StudentLaplaceTerm{log_det_hybrid, method};
+	}
+
+	// β in the Laplace approximation with u: the same function as the mode
+	// (PirlsObjective::eval), so that the grid is weighted by p̃(θ | y) of
+	// the hyperparameters with β integrated out (audit A5a-F3).
+	if (priors && coef_names && std::isfinite(nll) && nll < 1e9)
+	{
+		const bool st = (fam.name == "student");
+		nll += bayes_fixed_effects_term(res, fam,
+		                                st ? std::exp(theta[n_chol]) : 0.0,
+		                                st ? std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX) : 0.0,
+		                                student_term ? &*student_term : nullptr,
+		                                ym, Xm, D_inv, lay, n, p, *priors, *coef_names);
 	}
 
 	gpr.neg_log_posterior = nll;
@@ -8789,7 +9034,13 @@ static void inla_grid_integrate_gaussian(
 	// log p(y) ≈ -f(θ*) + (d/2) log(2π) - 0.5 Σ_j log(λ_j)
 	//
 	// where f(θ*) is the neg-log-posterior at the mode and λ_j are
-	// the eigenvalues of the Hessian of f at θ*.
+	// the eigenvalues of the Hessian of f at θ*. f is −log p(y, θ) with β
+	// and u integrated out, with the normalising constants of every prior
+	// (½ log|Λ| of the prior of β among them), so that this is the log
+	// marginal likelihood of the model: under the default priors it does not
+	// depend on the origin or the unit of a predictor (it used to move by
+	// log c per coefficient rescaled by c, when f was the joint density at
+	// β̂(θ); audit A5a-F3).
 	{
 		// build_ccd_points places the center (z = 0, which maps to θ*) at
 		// index 0; sanitise_grid_points preserves the order. If the grid
@@ -9508,6 +9759,8 @@ static void inla_grid_integrate_pirls(
 	}
 
 	// ── 9. Laplace-approximated log marginal likelihood ─────────
+	// (f: −log p̃(y, θ), β and u integrated out by the Laplace
+	// approximation; see the Gaussian path.)
 	{
 		// build_ccd_points places the center (z = 0, which maps to θ*) at
 		// index 0; sanitise_grid_points preserves the order.
@@ -9570,53 +9823,43 @@ static void inla_grid_integrate_pirls(
 // No-random-effects Bayesian Laplace approximation for non-Gaussian families
 // =====================================================================
 //
-// For Student-t / NB / Beta with no random effects (G == 0), the existing
-// INLA grid integration paths in mixed_model() are gated on G > 0. Without
-// a substitute, the model returned by mixed_model() has β at the joint MAP
-// but everything downstream is partial:
+// For Student-t / NB / Beta with no random effects (G == 0), the INLA grid
+// integration paths in mixed_model() are gated on G > 0. This helper gives
+// such a model its posterior summaries:
 //
-//   • model.vcov is the Henderson conditional vcov(β | σ̂, ν̂), not the
-//     marginal posterior covariance of β over dispersion.
-//   • model.hyper_posterior_* is empty — no SD or CI for σ, ν, θ_NB, φ_β.
-//   • model.log_marginal is NaN.
-//   • The downstream bayesian_summaries() in fitting.cpp draws S samples of
-//     β but reads m.sigma / m.nu / m.theta / m.phi fixed across draws,
-//     undercounting p_waic by the number of dispersion params (~6 vs ~3
-//     in the validation case for Student-t fits).
+//   • The dispersion parameters θ (log θ_NB, log φ, or log σ and log ν): their
+//     mode θ* is that of p(θ | y) with β integrated out by the Laplace
+//     approximation (PirlsObjective::eval with J = 0: the log posterior at
+//     the conditional mode β̂(θ) plus ½ log|X'WX + Λ|, audit A5a-F3; θ* comes
+//     from Phase 1, Phase 2 is not run in a Bayesian fit). Their posterior
+//     SDs come from the Hessian of that function at θ*, their summaries are
+//     lognormal (ν: a slice of the same function, write_slice_hyper).
+//   • β: N(β̂(θ*), S_β⁻¹ + B Σ_θ B'), the law of total variance with the
+//     conditional posterior N(β̂(θ), S_β(θ)⁻¹) and β̂(θ) linear in θ around θ*
+//     (B by central differences): the marginal posterior covariance of β
+//     over the dispersion parameters, which replaces the Henderson
+//     conditional vcov(β | θ*).
+//   • log_marginal: the Laplace approximation in θ of p(y, θ) with β
+//     integrated out (the nested form of the Laplace approximation).
+//   • WAIC and LOO: S = 1000 joint draws of [β, log disp] from the normal
+//     approximation above, the pointwise log-likelihood with per-draw
+//     dispersion (the explicit-disp overload of pointwise_loglik in
+//     waic.hpp).
 //
-// This helper closes all four gaps by running a full Laplace approximation
-// on the joint parameter vector φ = [β, log dispersion(s)] using the same
-// LaplaceJointObjective the optimizer converged on. We compute the joint
-// FD Hessian H_full at φ̂, invert to get the joint posterior covariance Σ,
-// and read off:
+// Until fix batch 18 the summaries were those of the joint normal
+// approximation in (β, log θ) at the joint mode, which put θ and φ too high
+// (owls data: θ 0.7374 for an exact 0.7302).
 //
-//   • β posterior moments: top-left p×p block of Σ, marginal over dispersion.
-//   • Dispersion posterior moments: trailing block, transformed back from
-//     log scale via the lognormal closed form (E[X], Var[X], symmetric CI
-//     on log scale).
-//   • log_marginal: standard Laplace formula
-//                   log p(y) ≈ -joint_NLP(φ̂) + (D/2) log 2π - ½ log det H_full
-//   • WAIC and LOO: draw S=1000 joint samples from N(φ̂, Σ), compute
-//                   pointwise log-likelihood with per-draw dispersion via
-//                   the explicit-disp overload of pointwise_loglik in
-//                   waic.hpp. This is the actual WAIC bug fix.
+// Setting model.posterior_mean here makes fitting.cpp's
+// `if (model.posterior_mean.empty()) bayesian_summaries(...)` skip its
+// fallback.
 //
-// Setting model.posterior_mean here makes fitting.cpp:1657's
-// `if (model.posterior_mean.empty()) bayesian_summaries(...)` skip the
-// buggy fallback. No change to fitting.cpp is needed.
-//
-// **Prior treatment.** LaplaceJointObjective applies the β prior, the
-// variance-component prior (empty for G==0), and — for Student-t — the
-// σ and ν priors with their log-space Jacobians. The optimizer that
-// produced `saved_theta` (PirlsObjective::eval) applies the same
-// Student-t dispersion priors, so the with-prior MAP found upstream is
-// consistent with the objective used here for the FD Hessian. See the
-// coordination invariant at student_nu_prior_log_density for the three
-// sites that must stay in sync; this helper consumes Site 1's output
-// and uses Site 2's objective.
-//
-// NB θ and beta φ have their Gamma priors at the same three sites
-// (dispersion_prior_log_density; audit A5a-F5).
+// **Prior treatment.** PirlsObjective applies the β prior (inside
+// solve_pirls), the variance-component prior (empty for G == 0), the
+// Student-t σ and ν priors with their log-space Jacobians and the Gamma
+// priors of NB θ and beta φ (dispersion_prior_log_density, audit A5a-F5),
+// the same function as the optimiser that produced `saved_theta`. See the
+// coordination invariant at student_nu_prior_log_density.
 static void no_re_bayesian_laplace(
     Model &model,
     const Family &fam,
@@ -9634,25 +9877,24 @@ static void no_re_bayesian_laplace(
 	intptr_t n_disp = saved_theta.size();
 	if (n_disp <= 0) return;            // No dispersion params — nothing to do.
 
-	// ── 1. Assemble φ̂ = [β̂, log dispersion(s)] ────────────────────
-	intptr_t D = p + n_disp;
-	Eigen::VectorXd phi_hat(D);
-	for (intptr_t j = 0; j < p; j++) phi_hat[j] = beta_hat[j];
-	for (intptr_t k = 0; k < n_disp; k++) phi_hat[p + k] = saved_theta[k];
-
-	// ── 2. Joint FD Hessian on the negative log-posterior ─────────
-	// Same h_scale (1e-3) used by the random-slopes block at line ~7122.
-	// last_u stays empty: solve_u_given_beta short-circuits when J == 0,
-	// so the eval cost is just the unweighted neg-log-likelihood.
-	LaplaceJointObjective joint_obj{fam, Xm, ym, lay, n, p,
-	                                 saved_n_chol, priors, coef_names, off_ptr};
-
-	std::optional<Box> nu_box;
-	if (fam.name == "student") nu_box = student_nu_box(D, p + saved_n_chol + 1);
-	Eigen::MatrixXd H_full = compute_fd_hessian(joint_obj, phi_hat, 1e-3,
-	                                            nu_box ? &*nu_box : nullptr);
-	Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_full);
-	if (ldlt_full.info() != Eigen::Success || !ldlt_full.isPositive())
+	// ── 1. The posterior of the dispersion parameters θ ───────────
+	// θ* (saved_theta) is the mode of p(θ | y) with β integrated out by
+	// the Laplace approximation (PirlsObjective::eval without random
+	// effects: the log posterior at β̂(θ), the conditional mode, plus
+	// ½ log|X'WX + Λ| with W the observed information; audit A5a-F3). It
+	// used to be the joint mode of (β, θ), which put NB θ and beta φ too
+	// high (owls data: θ 0.7374 for an exact 0.7302, SD 0.053). Its
+	// curvature there gives the posterior SD of θ, and the same function the
+	// log marginal likelihood.
+	const intptr_t d = n_disp;
+	const bool is_student = (fam.name == "student");
+	PirlsObjective obj_theta{fam, Xm, ym, lay, n, p, beta_hat, saved_n_chol, priors, coef_names, off_ptr, {}};
+	std::optional<Box> nu_box_theta;
+	if (is_student) nu_box_theta = student_nu_box(d, saved_n_chol + 1);
+	Eigen::MatrixXd H_theta = compute_fd_hessian(obj_theta, saved_theta, 1e-4,
+	                                             nu_box_theta ? &*nu_box_theta : nullptr);
+	Eigen::LDLT<Eigen::MatrixXd> ldlt_theta(H_theta);
+	if (ldlt_theta.info() != Eigen::Success || !ldlt_theta.isPositive())
 	{
 		// Hessian not PD — leave model.posterior_mean empty so the
 		// downstream bayesian_summaries fallback runs. WAIC will then
@@ -9660,8 +9902,88 @@ static void no_re_bayesian_laplace(
 		// at least β posterior is still reported.
 		return;
 	}
+	const Eigen::MatrixXd Sigma_theta = ldlt_theta.solve(Eigen::MatrixXd::Identity(d, d));
+	if (!Sigma_theta.allFinite()) return;
 
-	Eigen::MatrixXd Sigma = ldlt_full.solve(Eigen::MatrixXd::Identity(D, D));
+	// ── 2. β given θ, and how its mode moves with θ ───────────────
+	// p(β | θ, y) ≈ N(β̂(θ), S_β(θ)⁻¹), S_β = X'WX + Λ with the weights of
+	// the Laplace term above (beta_schur_log_det without random effects),
+	// and β̂(θ) ≈ β̂(θ*) + B (θ − θ*), B by central differences of the
+	// conditional mode. With θ ~ N(θ*, Σ_θ) the pair (β, θ) is then normal
+	// with Cov(θ) = Σ_θ, Cov(β, θ) = B Σ_θ and Cov(β) = S_β⁻¹ + B Σ_θ B'
+	// (the law of total variance): the summaries, the post hoc functions
+	// and the draws of WAIC and LOO below use it.
+	auto family_at = [&](const Eigen::VectorXd &th) {
+		if (fam.name == "negbin") return Family::negbin(std::exp(th[saved_n_chol]));
+		if (fam.name == "beta") return Family::beta(std::exp(th[saved_n_chol]));
+		if (is_student)
+			return Family::student(std::exp(th[saved_n_chol]),
+			                       std::clamp(std::exp(th[saved_n_chol + 1]), NU_MIN, NU_MAX));
+		return fam;
+	};
+	const std::vector<Eigen::MatrixXd> no_D;
+	const std::vector<double> no_log_det;
+	auto mode_at = [&](const Eigen::VectorXd &th) {
+		return solve_pirls(no_D, no_log_det, family_at(th), Xm, ym, lay, n, p, beta_hat,
+		                   Eigen::VectorXd(), priors, coef_names, off_ptr);
+	};
+	const ProfiledResult at_mode = mode_at(saved_theta);
+	if (!(at_mode.laplace_nll < 1e9) || at_mode.mu.size() != n || at_mode.laplace_w.size() != n) return;
+	Eigen::MatrixXd S_beta;
+	{
+		const Eigen::MatrixXd Lambda = (priors && coef_names)
+		    ? resolve_fixed_prior(*priors, *coef_names, p).precision() : Eigen::MatrixXd::Zero(p, p);
+		Eigen::VectorXd w = at_mode.laplace_w, w_fb = at_mode.working_w;
+		if (is_student)
+		{
+			const double sg = std::exp(saved_theta[saved_n_chol]);
+			const double nu = std::clamp(std::exp(saved_theta[saved_n_chol + 1]), NU_MIN, NU_MAX);
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const double r = ym[i] - at_mode.mu[i], den = nu * sg * sg + r * r;
+				w_fb[i] = (nu + 1.0) / den;
+				w[i] = (nu + 1.0) * (nu * sg * sg - r * r) / (den * den);
+			}
+		}
+		// The weights of joint_beta_laplace_term: observed information if
+		// S_β is positive definite with it, else the working weights.
+		const std::vector<Eigen::MatrixXd> none;
+		if (!beta_schur_log_det(w, Xm, none, lay, n, p, Lambda)) w = w_fb;
+		S_beta = Lambda;
+		S_beta.noalias() += Xm.transpose() * w.asDiagonal() * Xm;
+	}
+	Eigen::LLT<Eigen::MatrixXd> llt_beta(S_beta);
+	if (llt_beta.info() != Eigen::Success) return;
+	const Eigen::MatrixXd V_cond = llt_beta.solve(Eigen::MatrixXd::Identity(p, p));
+
+	Eigen::MatrixXd B(p, d);
+	for (intptr_t k = 0; k < d; k++)
+	{
+		const double h = 1e-3;
+		Eigen::VectorXd tp = saved_theta, tm = saved_theta;
+		tp[k] += h;
+		tm[k] -= h;
+		if (nu_box_theta)
+		{
+			tp[k] = std::min(tp[k], nu_box_theta->hi[k]);
+			tm[k] = std::max(tm[k], nu_box_theta->lo[k]);
+		}
+		const ProfiledResult rp = mode_at(tp), rm = mode_at(tm);
+		if (!(rp.laplace_nll < 1e9) || !(rm.laplace_nll < 1e9) || !(tp[k] > tm[k])) return;
+		B.col(k) = (rp.beta - rm.beta) / (tp[k] - tm[k]);
+	}
+
+	// The joint covariance of φ = [β, log dispersion(s)] around
+	// φ̂ = [β̂(θ*), θ*].
+	intptr_t D = p + n_disp;
+	Eigen::VectorXd phi_hat(D);
+	for (intptr_t j = 0; j < p; j++) phi_hat[j] = at_mode.beta[j];
+	for (intptr_t k = 0; k < n_disp; k++) phi_hat[p + k] = saved_theta[k];
+	Eigen::MatrixXd Sigma(D, D);
+	Sigma.bottomRightCorner(d, d) = Sigma_theta;
+	Sigma.topRightCorner(p, d) = B * Sigma_theta;
+	Sigma.bottomLeftCorner(d, p) = Sigma.topRightCorner(p, d).transpose();
+	Sigma.topLeftCorner(p, p) = V_cond + B * Sigma_theta * B.transpose();
 	if (!Sigma.allFinite()) return;
 
 	// ── 3. β posterior covariance (marginal over dispersion) ──────
@@ -9695,7 +10017,7 @@ static void no_re_bayesian_laplace(
 
 	for (intptr_t j = 0; j < p; j++)
 	{
-		double mean = beta_hat[j];                                        // joint MAP
+		double mean = phi_hat[j];                                         // β̂(θ*)
 		double sd   = std::sqrt(std::max(vcov_beta(j, j), 0.0));
 		model.posterior_mean[j]   = mean;
 		model.posterior_mode[j]   = mean;                              // Gaussian: mode = mean
@@ -9759,8 +10081,8 @@ static void no_re_bayesian_laplace(
 		// ν ∈ [NU_MIN, NU_MAX] (the same clamp solve_pirls / LaplaceJointObjective use).
 		// log ν stays right-skewed on near-Gaussian data, so integrate the
 		// slice numerically (see write_slice_hyper); lognormal as fallback.
-		if (!write_slice_hyper(model, 1, String("nu(student)"), joint_obj,
-		                       phi_hat, Sigma, p + 1, NU_MIN, NU_MAX))
+		if (!write_slice_hyper(model, 1, String("nu(student)"), obj_theta,
+		                       saved_theta, Sigma_theta, saved_n_chol + 1, NU_MIN, NU_MAX))
 		{
 			double log_nu = saved_theta[1];
 			double log_sd = std::sqrt(std::max(Sigma(p + 1, p + 1), 0.0));
@@ -9770,14 +10092,17 @@ static void no_re_bayesian_laplace(
 	}
 
 	// ── 6. Laplace log marginal likelihood ─────────────────────
+	// The Laplace approximation in θ of p(y, θ) with β integrated out
+	// (the objective of θ*, which has the normalising constants of the
+	// priors): the nested form of the Laplace approximation in (β, θ).
 	{
 		static const double log_2pi = std::log(2.0 * M_PI);
-		double nlp = joint_obj.eval(phi_hat);                              // -log p(y, φ̂)
+		double nlp = obj_theta.eval(saved_theta);                         // −log p(y, θ*), β integrated out
 		double log_det_H = 0;
-		Eigen::VectorXd diag_D = ldlt_full.vectorD();
-		for (intptr_t j = 0; j < D; j++)
+		Eigen::VectorXd diag_D = ldlt_theta.vectorD();
+		for (intptr_t j = 0; j < d; j++)
 			log_det_H += std::log(std::max(diag_D[j], 1e-30));
-		model.log_marginal = -nlp + 0.5 * D * log_2pi - 0.5 * log_det_H;
+		model.log_marginal = -nlp + 0.5 * d * log_2pi - 0.5 * log_det_H;
 	}
 
 	// ── 7. WAIC and LOO via joint posterior sampling ──────────
@@ -10518,6 +10843,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// from a near-mode warm-start instead of u=0.  Stays empty for
 	// Gaussian (no PIRLS) and for paths that skip Phase 2.
 	Eigen::VectorXd phase2_warm_u;
+	// Bayesian non-Gaussian fits: the objective at θ̂ (Model::mode_objective).
+	double saved_mode_objective = std::numeric_limits<double>::quiet_NaN();
 
 	// Optimiser coordinates of the joint (β, θ) objective (non-Gaussian
 	// families); set in the non-Gaussian branch.
@@ -10950,6 +11277,53 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		converged = newton_res.converged;
 		optimizer_used = newton_res.optimizer;
 
+		// Bayesian Student t with ν on a bound: the other coordinates once
+		// more with log ν held there (a box with lo = hi, as for the NB
+		// Poisson limit below). Newton's method projects its step onto the
+		// box after computing it with the coupled Hessian, so along a bound
+		// it can stall short of the maximum in the free coordinates and stop
+		// on its stall rule (with 300 observations and ν = 2, σ 0.5 % from
+		// the mode, 2.4e-3 below it in the log posterior). Phase 2 used to
+		// make up for it; a Bayesian fit has no Phase 2 (see below).
+		if (priors && is_student && theta.size() > n_chol + 1)
+		{
+			const double lnu = theta[n_chol + 1];
+			const bool on_lo = lnu <= LOG_NU_MIN + 1e-6, on_hi = lnu >= LOG_NU_MAX - 1e-6;
+			if (on_lo || on_hi)
+			{
+				OuterFrame held = frame1;
+				held.box.lo[n_chol + 1] = held.box.hi[n_chol + 1] = on_lo ? LOG_NU_MIN : LOG_NU_MAX;
+				FramedObjective<PirlsObjective> framed_held{pirls_obj, held};
+				Eigen::VectorXd th0 = theta;
+				th0[n_chol + 1] = held.box.lo[n_chol + 1];
+				try
+				{
+					const double f_old = pirls_obj.eval(theta);
+					String why_held;
+					auto res_held = run_checked(framed_held, held, th0, max_iter, pirls_grad_tol, progress,
+					                            pirls_h_scale, true, &why_held);
+					const double f_new = res_held.theta.allFinite() ? pirls_obj.eval(res_held.theta)
+					                                                : std::numeric_limits<double>::infinity();
+					if (objective_valid(f_new) && f_new < f_old)
+					{
+						theta = res_held.theta;
+						niter += res_held.niter;
+						converged = converged && res_held.converged;
+						if (!res_held.converged) nonconv_reason = why_held;
+					}
+				}
+				catch (std::exception &) { }   // keep Phase 1's estimate
+			}
+		}
+		if (priors)
+		{
+			// (Without disturbing the warm start of the inner solver, which
+			// the conditional mode below starts from.)
+			Eigen::VectorXd keep_u = pirls_obj.last_u;
+			saved_mode_objective = pirls_obj.eval(theta);
+			pirls_obj.last_u = std::move(keep_u);
+		}
+
 		// Coordinates of the joint (β, θ) objective of Phase 2 and of the
 		// full-Laplace covariance below: β through the centred and scaled
 		// columns of X (centred_beta_map), θ as in Phase 1.
@@ -11008,9 +11382,11 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			else if (is_student)
 				fam_p1 = Family::student(std::exp(theta[n_chol]), std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX));
 
+			// (Bayesian fits keep this β̂: start u where Phase 1 left it.)
 			auto p1_pirls = solve_pirls(D_inv_p1, log_det_p1, fam_p1,
 			                             Xm, ym, lay, n, p, beta_init,
-			                             Eigen::VectorXd(), priors, coef_names, off_ptr);
+			                             priors ? pirls_obj.last_u : Eigen::VectorXd(),
+			                             priors, coef_names, off_ptr);
 
 			// Seed the final-call warm-start with Phase 1's converged û.
 			// Updated below to Phase 2's converged û if Phase 2 runs.
@@ -11021,7 +11397,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				// Phase 2 (joint β, θ, σ, ν) runs by default: see the
 				// comment above. It falls back to Phase 1's β̂ if it does
 				// not converge. FitOptions.phase2_student = false skips it.
-				bool run_phase2 = !init_overrides || init_overrides->phase2_student;
+				// A Bayesian fit stops at Phase 1 (see below).
+				bool run_phase2 = (!init_overrides || init_overrides->phase2_student) && !priors;
 
 				if (!run_phase2)
 				{
@@ -11084,6 +11461,18 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 					// it goes out of scope, for use in the final call.
 					phase2_warm_u = std::move(joint_obj.last_u);
 				}
+			}
+			else if (priors)
+			{
+				// Bayesian fits: no Phase 2. Phase 1's objective is then
+				// −log p(θ | y) with β and u integrated out by the Laplace
+				// approximation (PirlsObjective::eval, audit A5a-F3), so θ̂ is
+				// the mode of the posterior of the hyperparameters, and β̂ its
+				// conditional mode there (the joint conditional mode of β and
+				// u, as at every point of the grid). Phase 2 would move both to
+				// the mode of the joint density of (β, θ), the posterior that
+				// goes with maximum likelihood (V11 of the audit).
+				beta_hat = p1_pirls.beta;
 			}
 			else
 			{
@@ -11344,7 +11733,24 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		if (lnu <= LOG_NU_MIN + on_bound_tol) nu_on_bound = -1;
 		else if (lnu >= LOG_NU_MAX - on_bound_tol) nu_on_bound = +1;
 
-		if (nu_on_bound != 0)
+		if (nu_on_bound != 0 && priors)
+		{
+			// Bayesian fits: the objective of the mode is that of θ alone,
+			// β integrated out (PirlsObjective, audit A5a-F3).
+			PirlsObjective chk{fam, Xm, ym, lay, n, p, beta_hat, saved_n_chol, priors, coef_names, off_ptr, {}};
+			chk.last_u = final_inner.u;
+			const double f_b = chk.eval(saved_theta);
+			Eigen::VectorXd th_in = saved_theta;
+			th_in[saved_n_chol + 1] = (nu_on_bound < 0 ? LOG_NU_MIN : LOG_NU_MAX) - nu_on_bound * 1e-3;
+			const double f_in = chk.eval(th_in);
+			if (std::isfinite(f_b) && std::isfinite(f_in)
+			    && f_in < f_b - objective_tol(f_b, 1e-8))
+			{
+				nu_bound_not_optimal = true;
+				converged = false;
+			}
+		}
+		else if (nu_on_bound != 0)
 		{
 			intptr_t D2 = p + saved_theta.size();
 			Eigen::VectorXd phi_b(D2);
@@ -11804,10 +12210,12 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	// Every frequentist non-Gaussian mixed model (see above); for Bayesian
-	// fits, the former rule: random slopes, Student t excluded.
-	const bool joint_vcov = !is_gaussian && G > 0 && saved_theta.size() > 0
-	                        && (!priors || (fam.name != "student" && has_random_slopes));
+	// Every frequentist non-Gaussian mixed model (see above). Not Bayesian
+	// fits: their covariance is that of the mixture over the grid
+	// (inla_grid_integrate_pirls), and (β̂, θ̂) is no longer the mode of
+	// this objective (audit A5a-F3: θ̂ is the mode of p(θ | y), β̂ the
+	// conditional mode there).
+	const bool joint_vcov = !is_gaussian && G > 0 && saved_theta.size() > 0 && !priors;
 	String vcov_warning;
 	if (joint_vcov)
 	{
@@ -12156,6 +12564,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	}
 
 	model.loglik = invalid_end ? std::numeric_limits<double>::quiet_NaN() : -final_inner.laplace_nll;
+	model.mode_objective = saved_mode_objective;
 
 	// ── Student-t Laplace correction: hybrid exact / Fisher-info ──
 	//
@@ -12611,6 +13020,15 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		nu_grid.push_back(3.0 + t * 57.0);
 	}
 
+	// What the starts are compared by: the log-likelihood the fit maximises
+	// (frequentist), or, for a Bayesian fit, minus the objective at its mode
+	// (the posterior of the hyperparameters with the coefficients integrated
+	// out, Model::mode_objective; its loglik is not the function maximised:
+	// audit A5a-F3). "loglik" below is that criterion.
+	auto criterion = [priors](const Model &m) {
+		return (priors && std::isfinite(m.mode_objective)) ? -m.mode_objective : m.loglik;
+	};
+
 	struct StartResult {
 		Model model;
 		bool succeeded = false;
@@ -12636,9 +13054,9 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 			                       priors, coef_names, max_iter, offset,
 			                       k == 0 ? nullptr : &ov,
 			                       opts.method.value_or(Method::ML));
-			if (m.converged && std::isfinite(m.loglik)) {
+			if (m.converged && std::isfinite(criterion(m))) {
 				results[k].model = std::move(m);
-				results[k].loglik = results[k].model.loglik;
+				results[k].loglik = criterion(results[k].model);
 				results[k].succeeded = true;
 				n_succ++;
 			}
@@ -12710,9 +13128,9 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 			Model polished = mixed_model(y, X, groups, fam, nullptr,
 			                              priors, coef_names, max_iter, offset,
 			                              &polish_ov);
-			if (polished.converged && std::isfinite(polished.loglik)) {
-				polish_delta = polished.loglik - best.loglik;
-				if (polished.loglik > best.loglik) {
+			if (polished.converged && std::isfinite(criterion(polished))) {
+				polish_delta = criterion(polished) - criterion(best);
+				if (criterion(polished) > criterion(best)) {
 					// Polish improved on the multi-start best.
 					best = std::move(polished);
 				}

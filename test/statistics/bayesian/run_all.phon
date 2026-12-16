@@ -70,6 +70,12 @@ import test_prior_defaults
 # and beta phi in every engine; exact references from R.
 import test_fixed_posterior
 
+# Mixed models (fix batch 18, audit A5a-F3): the posterior of the variance
+# and dispersion parameters with the fixed effects integrated out, against
+# exact references from R; (1|g) against s(g, bs=re); the log marginal
+# likelihood under changes of origin and unit.
+import test_mixed_posterior
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

@@ -26,11 +26,13 @@
 #      approximation at the mode, its mean moved by the simplified Laplace
 #      correction, limited to 2.5 SDs at the mode), and the exact posterior by
 #      quadrature on a 1001 x 1001 grid (mean, SD, interval).
-#   3. Negative binomial and beta: the joint posterior mode of (beta,
-#      log theta or log phi) with the Gamma prior, by maximisation;
-#      without random effects the log posterior itself, with a random
-#      intercept the Laplace approximation of the speaker effects (the
-#      surface the engine maximises, audit A5a V11).
+#   3. Negative binomial and beta: the mode of the posterior of log theta
+#      or log phi (and of the log SD of the speakers) with the Gamma prior,
+#      the coefficients (and speaker effects) integrated out by the Laplace
+#      approximation in (beta, u) jointly, with the observed information
+#      (the engine's target since fix batch 18, audit A5a-F3), and the
+#      conditional mode of beta there. (Batch 17 had the joint mode of
+#      (beta, theta), which the engine located then.)
 #
 # Run from this folder:  LC_ALL=C Rscript --vanilla gen_reference_fixed_posterior.R
 # (about 30 seconds)
@@ -206,49 +208,57 @@ llf <- list(negbin = function(y, e, k) dnbinom(y, mu = exp(e), size = k, log = T
             beta = function(y, e, k) { m <- plogis(e); dbeta(y, m * k, (1 - m) * k, log = TRUE) })
 link_y <- list(negbin = function(y) log(y + 0.5), beta = function(y) qlogis(pmin(pmax(y, 0.001), 0.999)))
 centre_y <- list(negbin = function(y) log(max(mean(y), 0.001)), beta = function(y) qlogis(min(max(mean(y), 0.001), 0.999)))
-# Laplace approximation of the integral over each speaker effect (Newton on u, analytic second derivative by
-# central differences of the log density in eta)
-lap_groups <- function(e0, y, g, su, k, ll) {
-  tot <- 0
-  for (j in unique(g)) {
-    r <- which(g == j); yj <- y[r]; ej <- e0[r]
-    f <- function(u) { v <- sum(ll(yj, ej + u, k)) + dnorm(u, 0, su, log = TRUE); if (is.finite(v)) v else -1e300 }
-    u <- optimize(function(u) -f(u), c(-1, 1) * min(10 * max(su, 1e-2), 20), tol = 1e-12)$minimum; h <- 1e-4
-    for (it in 1:30) { g1 <- (f(u + h) - f(u - h)) / (2 * h); g2 <- (f(u + h) - 2 * f(u) + f(u - h)) / h^2; st <- -g1 / g2
-      if (!is.finite(st) || g2 >= 0) break; u <- u + st; if (abs(st) < 1e-12) break }
-    g2 <- (f(u + h) - 2 * f(u) + f(u - h)) / h^2
-    if (!is.finite(g2) || g2 >= 0) return(-1e300)
-    tot <- tot + f(u) + 0.5 * log(2 * pi) - 0.5 * log(-g2)
-  }
-  tot
-}
+# The Laplace approximation of p(theta | y) in x = (beta, u) jointly: the joint conditional mode of x by Newton's
+# method, and -1/2 log|H_x|, H_x the observed information (second derivatives in eta by central differences).
 disp_case <- function(tag, d, fam, gamma = c(1, 0.01), random = FALSE) {
-  X <- cbind(Intercept = 1, x = d$x); y <- d$y; ll <- llf[[fam]]
+  X <- cbind(Intercept = 1, x = d$x); y <- d$y; ll <- llf[[fam]]; n <- length(y); p <- 2
   s <- max(2.5, 2.5 * sd(link_y[[fam]](y)))
   pr <- fixed_prior(X, s, centre_y[[fam]](y), list(x = sd(d$x)))
-  gi <- if (random) as.integer(factor(d$g)) else NULL
-  lp <- function(par) {
-    b <- par[1:2]; lk <- par[length(par)]; k <- exp(lk)
-    v <- lp_fixed(b, pr) + dgamma(k, gamma[1], rate = gamma[2], log = TRUE) + lk
-    e <- as.numeric(X %*% b)
-    if (!random) return(v + sum(ll(y, e, k)))
-    lsu <- par[3]; if (abs(lsu) > 6 || abs(lk) > 12) return(-1e300); v + pc_lp(exp(lsu), s) + lsu + lap_groups(e, y, gi, exp(lsu), k, ll)
+  gi <- if (random) as.integer(factor(d$g)) else rep(1L, n); J <- if (random) max(gi) else 0
+  W <- if (random) cbind(X, outer(gi, 1:J, "==") * 1) else X
+  d12 <- function(e, k, h = 1e-4) { f0 <- ll(y, e, k); fp <- ll(y, e + h, k); fm <- ll(y, e - h, k); list(d1 = (fp - fm) / (2 * h), d2 = (fp - 2 * f0 + fm) / h^2) }
+  last <- NULL
+  xmode <- function(su, k) {
+    P <- matrix(0, p + J, p + J); P[1:p, 1:p] <- pr$L; if (J > 0) P[cbind(p + 1:J, p + 1:J)] <- 1 / su^2
+    pm <- c(as.numeric(solve(pr$L, pr$Lm)), rep(0, J)); x <- if (is.null(last)) pm else last
+    obj <- function(x) sum(ll(y, as.numeric(W %*% x), k)) - 0.5 * sum((x - pm) * (P %*% (x - pm)))
+    for (it in 1:200) {
+      dd <- d12(as.numeric(W %*% x), k); g <- crossprod(W, dd$d1) - P %*% (x - pm); H <- crossprod(W, -dd$d2 * W) + P
+      st <- as.numeric(solve(H, g)); t <- 1; f0 <- obj(x); while (obj(x + t * st) < f0 - 1e-12 && t > 1e-10) t <- t / 2
+      x <- x + t * st; if (sum(st * g) < 1e-20) break
+    }
+    dd <- d12(as.numeric(W %*% x), k); H <- crossprod(W, -dd$d2 * W) + P
+    last <<- x
+    list(x = x, val = sum(ll(y, as.numeric(W %*% x), k)) + lp_fixed(x[1:p], pr) + (if (J > 0) sum(dnorm(x[p + 1:J], 0, su, log = TRUE)) else 0)
+                     - 0.5 * determinant(H)$modulus[1] + 0.5 * (p + J) * log(2 * pi))
   }
-  st <- c(centre_y[[fam]](y), 0, if (random) log(0.5), log(if (fam == "negbin") 2 else 8))
-  o <- optim(st, function(p) -lp(p), method = "BFGS", control = list(reltol = 1e-15, maxit = 5000))
-  for (it in 1:4) o <- optim(o$par, function(p) -lp(p), method = if (it %% 2) "Nelder-Mead" else "BFGS", control = list(reltol = 1e-16, maxit = 20000))
+  lp <- function(par) {
+    lk <- par[length(par)]; k <- exp(lk); lsu <- if (random) par[1] else 0
+    if (abs(lsu) > 6 || abs(lk) > 12) return(-1e300)
+    v <- dgamma(k, gamma[1], rate = gamma[2], log = TRUE) + lk + (if (random) pc_lp(exp(lsu), s) + lsu else 0)
+    v + xmode(exp(lsu), k)$val
+  }
+  st <- c(if (random) log(0.5), log(if (fam == "negbin") 2 else 8))
+  if (length(st) == 1) {
+    o <- optimize(function(t) -lp(t), st + c(-6, 8), tol = 1e-12); par <- o$minimum
+  } else {
+    o <- optim(st, function(p) -lp(p), method = "BFGS", control = list(reltol = 1e-15, maxit = 5000))
+    for (it in 1:4) o <- optim(o$par, function(p) -lp(p), method = if (it %% 2) "Nelder-Mead" else "BFGS", control = list(reltol = 1e-16, maxit = 20000))
+    par <- o$par
+  }
   # Newton polish on numerical derivatives
-  par <- o$par; np <- length(par)
+  np <- length(par)
   for (it in 1:20) {
     h <- 1e-4; G <- numeric(np); H <- matrix(0, np, np)
     for (a in 1:np) { ea <- replace(numeric(np), a, h); G[a] <- (lp(par + ea) - lp(par - ea)) / (2 * h)
       for (bb in a:np) { eb <- replace(numeric(np), bb, h); H[a, bb] <- H[bb, a] <- (lp(par + ea + eb) - lp(par + ea - eb) - lp(par - ea + eb) + lp(par - ea - eb)) / (4 * h^2) } }
     stp <- -solve(H, G); if (lp(par + stp) < lp(par)) break; par <- par + stp; if (max(abs(stp)) < 1e-10) break
   }
-  cat(sprintf("%-22s mode beta %s%s, %s %.6f | log posterior %.8f\n", tag, paste(sprintf("%.7f", par[1:2]), collapse = " "),
-              if (random) sprintf(", sd_u %.6f", exp(par[3])) else "", if (fam == "negbin") "theta" else "phi", exp(par[np]), lp(par)))
-  refs[[tag]] <<- list(formula = if (random) "y ~ x + (1|g)" else "y ~ x", family = fam, gamma = gamma, mode = par[1:2],
-                       sd_u = if (random) exp(par[3]) else NA, dispersion = exp(par[np]))
+  b <- xmode(if (random) exp(par[1]) else 1, exp(par[np]))$x[1:p]
+  cat(sprintf("%-22s mode beta %s%s, %s %.6f | log posterior %.8f\n", tag, paste(sprintf("%.7f", b), collapse = " "),
+              if (random) sprintf(", sd_u %.6f", exp(par[1])) else "", if (fam == "negbin") "theta" else "phi", exp(par[np]), lp(par)))
+  refs[[tag]] <<- list(formula = if (random) "y ~ x + (1|g)" else "y ~ x", family = fam, gamma = gamma, mode = b,
+                       sd_u = if (random) exp(par[1]) else NA, dispersion = exp(par[np]))
 }
 sim <- function(seed, J, m, fam, su, b) {
   set.seed(seed); d <- data.frame(g = rep(sprintf("s%02d", 1:J), each = m)); d$x <- rnorm(J * m)

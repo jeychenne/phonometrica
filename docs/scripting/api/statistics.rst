@@ -1051,7 +1051,10 @@ List of random-effect standard-deviation labels (e.g. ``"sd(Intercept|speaker)"`
 
 .. attribute:: ranef_sd
 
-Array of random-effect standard deviations, in the same order as ``ranef_names``.
+Array of random-effect standard deviations, in the same order as ``ranef_names``. For a Bayesian fit, their
+values at θ*, the mode of the posterior of the hyperparameters, in which the coefficients are integrated out
+(their posterior means and intervals are ``hyper_posterior_mean`` and the following fields); the same holds for
+``rse``, ``theta``, ``phi``, ``sigma`` and ``nu``.
 
 .. attribute:: estimation
 
@@ -1106,8 +1109,13 @@ that the LOO approximation may be poor for those observations.
 
 .. attribute:: log_marginal
 
-Log-marginal likelihood: by quadrature over σ for a Gaussian model without random effects, by the Laplace
-approximation otherwise. NaN for frequentist models.
+Log-marginal likelihood, :math:`\log p(y)`, with the coefficients, the random effects and the hyperparameters
+integrated out under their priors (normalising constants included, so that it does not depend on the origin or
+the unit of a predictor under the default priors, and moves by :math:`-n \log c` when the response of a Gaussian
+model is multiplied by :math:`c`): by quadrature over σ for a Gaussian model without random effects; otherwise by
+the Laplace approximation over the hyperparameters of their posterior, in which the coefficients (and random
+effects) are integrated out, exactly for a Gaussian mixed model and by the Laplace approximation otherwise. NaN for
+frequentist models.
 
 Models that contain smooth terms (GAMs, e.g. ``f0 ~ s(time)``) additionally expose:
 
@@ -1435,7 +1443,8 @@ Array of posterior modes (MAP estimates) for each fixed-effect coefficient. For 
 Poisson models without random effects, this is the mode of the posterior, found by Newton's
 method (it is finite also when the data are separated). For models whose variance or
 dispersion parameters are integrated out (mixed models, GAMs, Gaussian models without random
-effects), it is the conditional mode at the posterior mode θ* of those parameters (for a
+effects, negative binomial, beta and Student *t* models), it is the conditional mode at θ*, the
+mode of the posterior of those parameters with the coefficients integrated out (for a
 Gaussian model without random effects, the mode of log σ). For symmetric posteriors, the mode
 equals the mean; they may differ for small samples.
 
@@ -1476,7 +1485,9 @@ wiggliness, then the two straight-line directions).
 
 .. attribute:: hyper_posterior_mean
 
-Array of hyperparameter posterior means, in the same order as ``hyper_names``.
+Array of hyperparameter posterior means, in the same order as ``hyper_names``. For mixed models the posterior
+of the hyperparameters is that with the coefficients and the random effects integrated out (exactly for a
+Gaussian model, by the Laplace approximation otherwise), summarized over the integration grid.
 
 .. attribute:: hyper_posterior_sd
 

@@ -3175,12 +3175,22 @@ completely separated sample of 24 observations the slope's posterior mean is 21.
 says so. With more data, the approximation is close: for 200 binary observations, the mean is
 within 0.001 SD of the exact one and the SD within 1%.
 
-**Mixed-effects models and dispersion families** (NB, beta, Student *t*): the negative
-log-posterior (likelihood × prior, with the priors of :math:`\theta`, :math:`\varphi`,
-:math:`\sigma` and :math:`\nu` on the logarithm of each, Jacobian included) is optimized
-directly, with the prior entering the objective function. For mixed-effects models, a two-phase optimization finds the joint
-posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parameters
-:math:`\boldsymbol{\theta}`.
+**Mixed-effects models and dispersion families** (NB, beta, Student *t*): the hyperparameters
+:math:`\boldsymbol{\theta}` (the standard deviations and correlations of the random effects,
+the residual SD, and :math:`\theta`, :math:`\varphi`, or :math:`\sigma` and :math:`\nu`, with
+their priors on the logarithm of each, Jacobian included) are located at the mode of their own
+posterior, :math:`p(\boldsymbol{\theta} \mid y)`, in which the coefficients
+:math:`\boldsymbol{\beta}` and the random effects are integrated out: exactly for a Gaussian
+model, and otherwise by the Laplace approximation in the coefficients and the random effects
+jointly, the approximation of INLA. The coefficients are then averaged over the hyperparameters
+(the grid integration described below), and ``posterior_mode`` gives their conditional mode at
+the mode of :math:`\boldsymbol{\theta}`. A random intercept written ``(1|g)`` and the same
+written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and the same log
+marginal likelihood. Earlier versions located the hyperparameters at the joint mode of
+:math:`\boldsymbol{\beta}` and :math:`\boldsymbol{\theta}`, the posterior that goes with
+maximum likelihood rather than REML, which made the variances of the random effects too small
+and the intervals too narrow when there were few groups. What remains is the error of the grid
+over the hyperparameters described below.
 
 .. note::
 
@@ -3192,7 +3202,8 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    instance a Gaussian model with one random intercept: its standard
    deviation and the residual one); anything larger, which includes every
    model with random slopes or with crossed random intercepts and the joint
-   phase of non-Gaussian models, uses L-BFGS-B.
+   phase of non-Gaussian models (frequentist fits only: a Bayesian fit has
+   no joint phase), uses L-BFGS-B.
 
    The variance parameters are the logarithms of the standard deviations and,
    for correlated effects, an unconstrained transform of the correlations.
@@ -3284,7 +3295,10 @@ posterior mode over fixed effects :math:`\boldsymbol{\beta}` and variance parame
    line search.
 
    Both optimizers minimize the same Laplace-approximated marginal negative
-   log-likelihood. Newton stops when the gradient (by finite differences, in
+   log-likelihood (for a Bayesian fit, the negative log posterior of the
+   hyperparameters with the coefficients integrated out; a Student *t* fit
+   whose :math:`\nu` ends on a bound is optimized once more with
+   :math:`\nu` held there). Newton stops when the gradient (by finite differences, in
    the optimizer's coordinates) is below :math:`10^{-8}` (:math:`10^{-7}` in
    the joint phase of Student-t models), or when the objective has changed
    by less than :math:`10^{-10}` in each of five iterations; L-BFGS when the
@@ -3337,13 +3351,20 @@ This follows the INLA strategy:
    a conditional mean :math:`\hat{\boldsymbol{\beta}}(\boldsymbol{\theta}_k)` and covariance
    :math:`\boldsymbol{\Sigma}(\boldsymbol{\theta}_k)`.
 4. The results are combined into a mixture-of-Gaussians posterior, with weights proportional
-   to the unnormalized posterior density at each grid point.
+   to the unnormalized posterior density of the hyperparameters at each grid point (with the
+   coefficients integrated out, as above).
 
 This grid integration provides full marginal posteriors for both the fixed effects and the
 hyperparameters (variance component SDs, dispersion parameters, residual SD), capturing
 uncertainty from the hyperparameters that a simple plug-in estimate at the mode would miss.
 GAMs are integrated over their hyperparameters in the same spirit, with a finer rule (see
-`Smooth terms in Bayesian models`_).
+`Smooth terms in Bayesian models`_). With few groups, the grid of a mixed model is the main source
+of error, because the posterior of a variance is skewed and the design has few points: with fewer
+than about a dozen groups it can put the posterior SDs of the coefficients some 10% above the exact
+ones for a Gaussian response, or below them for a binary response (by about 15% in one case
+checked), and the posterior mean of a group SD further off; with 30 groups the error is about 1%.
+The same model written with ``s(g, bs=re)`` is integrated with the finer rule of GAMs and is
+within 1% of the exact posterior.
 
 
 .. _bayesian-smooths:
@@ -3458,7 +3479,10 @@ frequentist test statistics:
   family or additional predictors to account for the influential observations).
 - **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
   computation between models: computed by quadrature for a Gaussian model without random
-  effects, and with the Laplace approximation otherwise.
+  effects, and with the Laplace approximation otherwise (over the hyperparameters, the
+  coefficients being integrated out). It includes the normalising constants of the priors, so
+  that under the default priors it does not depend on the origin or the unit of a predictor,
+  and a response multiplied by :math:`c` lowers it by exactly :math:`n \log c`.
 
 **Hyperparameter posteriors:**
 

@@ -29,10 +29,10 @@
 # the speaker effects with x centred (D_c = T D T'), so a shift changes no
 # prediction either (section 1b).
 #
-# Known, not tested here: the log marginal likelihood of mixed models
-# changes by log(1000) for each fixed coefficient whose predictor is
-# multiplied by 1000 (the integral over the fixed effects is missing:
-# audit A5a-F3, A6, fix batch 18), so it is compared for shifts only.
+# The log marginal likelihood of mixed models is compared for the unit
+# too since fix batch 18 (audit A5a-F3): it used to change by log(1000)
+# for each fixed coefficient whose predictor is multiplied by 1000, the
+# integral over the fixed effects being missing.
 # =====================================================================
 
 import stat_assert
@@ -105,8 +105,7 @@ start_section("PRIOR DEFAULTS: ORIGIN AND UNIT OF A PREDICTOR (A5a-F1, F2)")
 # indices of the coefficients of X; nhyper: the number of hyperparameters;
 # rtol for the coefficients and predictions, hyper_rtol for the
 # hyperparameters, marg_atol for the log marginal likelihood; mixed: the
-# model has random effects (the log marginal likelihood is then compared for
-# the shift only, see above).
+# model has random effects (unused since fix batch 18, see above).
 function pd_invariance(tag as String, template as String, family as String, slopes as List, nhyper as Number, rtol as Number, hyper_rtol as Number, marg_atol as Number, mixed as Boolean)
     var fx = template
     replace(fx, "X", "x")
@@ -134,19 +133,23 @@ function pd_invariance(tag as String, template as String, family as String, slop
     pd_coefs(tag & ", unit", mx, mk, [1], [1.0], rtol)
     pd_hyper(tag & ", unit", mx, mk, hyper_ones, hyper_rtol)
     pd_predict(tag & ", unit", mx, mk, rtol, 1e-9)
-    if not mixed then
-        pd_marginal(tag & ", unit", mx, mk, 0, marg_atol)
-    end
+    pd_marginal(tag & ", unit", mx, mk, 0, marg_atol)
 end
 
 pd_invariance("Gaussian y ~ X", "y ~ X", "gaussian", [2], 1, 1e-6, 1e-6, 1e-6, false)
-pd_invariance("Gaussian mixed y ~ X + (1|g)", "y ~ X + (1|g)", "gaussian", [2], 2, 1e-6, 1e-6, 1e-6, true)
+# The log marginal likelihood of a mixed model is the Laplace approximation
+# at the mode of the hyperparameters, with their Hessian by finite
+# differences: where the optimiser stops, within its tolerance, moves it by
+# about 1e-6 (measured 1.2e-6 for the shift and 1.1e-6 for the unit since
+# fix batch 18, 2.3e-7 for the shift before), hence 1e-5.
+pd_invariance("Gaussian mixed y ~ X + (1|g)", "y ~ X + (1|g)", "gaussian", [2], 2, 1e-6, 1e-6, 1e-5, true)
 pd_invariance("binomial v ~ X", "v ~ X", "binomial", [2], 0, 1e-6, 1e-6, 1e-6, false)
 pd_invariance("Poisson cnt ~ X", "cnt ~ X", "poisson", [2], 0, 1e-6, 1e-6, 1e-6, false)
 # A binomial mixed model: the Laplace approximation and the optimiser's
 # stopping rule leave differences of about 3e-6 in the fixed effects and
 # 4e-4 in the summaries of the speaker SD (whose posterior is integrated
-# from the mode and curvature the optimiser finds).
+# from the mode and curvature the optimiser finds); the log marginal
+# likelihood, 3.1e-5 (shift) and 3.8e-4 (unit).
 pd_invariance("binomial mixed v ~ X + (1|g)", "v ~ X + (1|g)", "binomial", [2], 1, 1e-5, 1e-3, 1e-3, true)
 pd_invariance("GAM y ~ X + s(z)", "y ~ X + s(z)", "gaussian", [2], 2, 1e-6, 1e-6, 1e-6, false)
 
@@ -158,6 +161,8 @@ pd_coefs("random slope, unit", rs_c, rs_k, [1, 2], [1.0, 1000.0], 1e-6)
 # tolerance in each parameterisation (differences of about 1e-5).
 pd_hyper("random slope, unit", rs_c, rs_k, [1.0, 1000.0, 1.0, 1.0], 1e-4)
 pd_predict("random slope, unit", rs_c, rs_k, 1e-6, 1e-9)
+# Measured 6.9e-6 (fix batch 18; before, log 1000 apart).
+pd_marginal("random slope, unit", rs_c, rs_k, 0, 1e-4)
 
 # Interactions: the main effects are at the means of the numeric predictors
 # they interact with, so a shift changes nothing either.

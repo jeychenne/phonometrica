@@ -5,74 +5,74 @@
     "d01": {
       "file": "student_nu_bound/d01.csv",
       "formula": "y ~ x",
-      "nu_mode": 3.72922045745487,
-      "sigma_mode": 30.2690504141151,
+      "nu_mode": 3.74638631841378,
+      "sigma_mode": 30.3868213946799,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 6.90074383816409
+      "log_posterior_gain_over_nu_2": 6.98734339058865
     },
     "d03": {
       "file": "student_nu_bound/d03.csv",
       "formula": "y ~ x",
-      "nu_mode": 2.5183357524143,
-      "sigma_mode": 26.9190827269609,
+      "nu_mode": 2.53009813726303,
+      "sigma_mode": 27.0434025964534,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 1.34053161672637
+      "log_posterior_gain_over_nu_2": 1.38761657663144
     },
     "d04": {
       "file": "student_nu_bound/d04.csv",
       "formula": "y ~ x",
-      "nu_mode": 3.20716734355432,
-      "sigma_mode": 28.6434225095317,
+      "nu_mode": 3.21726313462207,
+      "sigma_mode": 28.7469156141943,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 4.80449576234309
+      "log_posterior_gain_over_nu_2": 4.84774508540568
     },
     "d07": {
       "file": "student_nu_bound/d07.csv",
       "formula": "y ~ x",
-      "nu_mode": 3.1570003275359,
-      "sigma_mode": 29.5268124026589,
+      "nu_mode": 3.17396961211014,
+      "sigma_mode": 29.6575767233913,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 4.54992477561109
+      "log_posterior_gain_over_nu_2": 4.63726709675575
     },
     "d08": {
       "file": "student_nu_bound/d08.csv",
       "formula": "y ~ x",
-      "nu_mode": 2.71325303848317,
-      "sigma_mode": 33.4302522020715,
+      "nu_mode": 2.72293141928524,
+      "sigma_mode": 33.5638503761625,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 2.36828975039907
+      "log_posterior_gain_over_nu_2": 2.41575863427488
     },
     "d10": {
       "file": "student_nu_bound/d10.csv",
       "formula": "y ~ x",
-      "nu_mode": 3.47082582066843,
-      "sigma_mode": 29.4694031895229,
+      "nu_mode": 3.49379896943615,
+      "sigma_mode": 29.6063133037589,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 5.36245404527335
+      "log_posterior_gain_over_nu_2": 5.46264486094515
     },
     "d18": {
       "file": "student_nu_bound/d18.csv",
       "formula": "y ~ x",
-      "nu_mode": 4.4971178713495,
-      "sigma_mode": 29.268809766041,
+      "nu_mode": 4.52137450412329,
+      "sigma_mode": 29.3814474817197,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 10.0449418677799
+      "log_posterior_gain_over_nu_2": 10.1351825809072
     },
     "d22": {
       "file": "student_nu_bound/d22.csv",
       "formula": "y ~ x",
-      "nu_mode": 28.6584560797596,
-      "sigma_mode": 32.2921271671126,
+      "nu_mode": 28.6455028072393,
+      "sigma_mode": 32.3727041155977,
       "bound": "interior",
-      "log_posterior_gain_over_nu_2": 33.8178445960664
+      "log_posterior_gain_over_nu_2": 33.8105513523278
     },
     "heavy": {
       "file": "student_nu_bound/heavy.csv",
       "formula": "y ~ x",
       "nu_mode": 2,
-      "sigma_mode": 46.5527070359118,
+      "sigma_mode": 46.8661985421928,
       "bound": "lower",
-      "log_posterior_gain_over_nu_2": -1.01040291156096e-06
+      "log_posterior_gain_over_nu_2": -9.99380290522822e-07
     }
   }
 }

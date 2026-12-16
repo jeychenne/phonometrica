@@ -556,6 +556,14 @@ struct Model
 	// Populated by inla_grid_integrate_* for later use by PPC.
 	std::optional<GridSummary> grid_summary;
 
+	// Bayesian non-Gaussian mixed models and dispersion families (not
+	// serialised): the value at the mode θ̂ of the objective that located it,
+	// −log p(y, θ̂) up to a constant with the coefficients integrated out.
+	// mixed_model_multistart compares its starts by it: their loglik, the
+	// joint density at the conditional mode of β, is not the function the
+	// fit maximises (audit A5a-F3). NaN otherwise.
+	double mode_objective = std::numeric_limits<double>::quiet_NaN();
+
 	// ---- Linear model specific ----
 	double rse = 0;            // residual standard error (Gaussian only)
 	intptr_t df_residual = 0;  // residual degrees of freedom

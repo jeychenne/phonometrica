@@ -1,0 +1,229 @@
+# =====================================================================
+# test_mixed_posterior.phon — the posterior of the hyperparameters of
+# Bayesian mixed models, with the fixed effects integrated out (fix batch
+# 18: audit A5a-F3).
+#
+# References: reference_mixed_posterior.json, written with the data
+# (test/data/mixed_posterior/) by gen_reference_mixed_posterior.R: exact
+# computations under the priors the engine states (closed forms,
+# quadrature, maximisation; no sampler). The tolerances are set from the
+# gaps measured with the engine of fix batch 18, given in each section.
+#
+#  1. Gaussian random intercepts: the mode of the posterior of
+#     (sd(g), sd(residual)) and the Laplace log marginal likelihood against
+#     the same computation in R (with beta and the speakers integrated out,
+#     M(theta) is exact); the posterior SDs of the coefficients and the
+#     mean of sd(g) against the exact posterior (a fine grid in theta). The
+#     engine integrates over theta with a central composite design, whose
+#     error dominates these gaps (see CCD_SD_TOL).
+#  2. The same models written s(g, bs=re) (a GAM, integrated over its
+#     hyperparameters with a finer rule): the same log marginal likelihood
+#     and the same mode.
+#  3. The log marginal likelihood does not depend on the origin or the unit
+#     of a predictor under the default priors, and moves by -n log c when
+#     the response is multiplied by c.
+#  4. Binomial, Poisson and negative binomial models with a random
+#     intercept: the mode of p(theta | y) in its Laplace approximation in
+#     (beta, u) jointly, the conditional mode of beta there and the Laplace
+#     log marginal likelihood against R; the posterior SDs, sd(g) and theta
+#     against the exact posterior (beta and each speaker effect integrated
+#     by quadrature).
+# =====================================================================
+
+import stat_assert
+
+var MP_REF = load_reference(resolve_sibling("reference_mixed_posterior.json"))["models"]
+
+function mp_data(name as String)
+    return load(resolve_data_path("mixed_posterior/" & name & ".tsv"))
+end
+
+# |a - b| <= tol * scale
+function mp_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
+    var diff = abs(a - b)
+    if diff <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
+    end
+end
+
+function mp_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+function mp_hyper(m as Object, name as String)
+    var k = find(m.hyper_names, name)
+    if k == 0 then
+        throw Error("no hyperparameter " & name)
+    end
+    return k
+end
+
+
+# ── 1. Gaussian random intercepts ───────────────────────────────────
+start_section("BAYESIAN MIXED MODELS: HYPERPARAMETERS WITH THE FIXED EFFECTS INTEGRATED OUT (A5a-F3)")
+
+# The mode of theta and the Laplace log marginal likelihood come from the
+# same function as R's, an exact one: measured within 1.1e-6 (relative) and
+# 2e-6. Tolerances 1e-5 and 1e-4 (the optimiser's stopping rule). The engine
+# before fix batch 18 was 3 to 38 % off on the mode of sd(g), and 4 to 20
+# off on the log marginal likelihood.
+var MODE_TOL = 1e-5
+var LAPLACE_TOL = 1e-4
+# The posterior SDs of the coefficients against the exact posterior: the
+# central composite design over theta (two hyperparameters: 9 points) is
+# the error. Measured: 1.002 to 1.076 of exact (6 to 40 speakers); the old
+# target (beta at its conditional mode) gave 0.66 to 0.88 on the models
+# with between-speaker predictors. Tolerance 0.10.
+var CCD_SD_TOL = 0.10
+# Posterior means: measured within 0.011 exact SD. Tolerance 0.05.
+var MEAN_TOL = 0.05
+# Posterior mean of sd(g): measured 1.015 to 1.063 of exact (before: 0.63
+# to 0.99). Tolerance 0.10.
+var SDG_TOL = 0.10
+# The Laplace log marginal likelihood against the exact one: measured
+# within 0.036. Tolerance 0.1.
+var LM_EXACT_TOL = 0.1
+
+function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Number)
+    var rf = MP_REF[tag]
+    var m = fit(rf["formula"], data, "gaussian", Prior())
+    var sds = coerce_to_list(rf["mode_sd"])
+    var ng = len(sds)
+    for k = 1 to ng do
+        mp_within(tag & ": mode of the SD of random term " & to_string(k), m.ranef_sd[k], sds[k], sds[k], MODE_TOL)
+    end
+    mp_within(tag & ": mode of sd(residual)", m.ranef_sd[ng + 1], rf["mode_sigma"], rf["mode_sigma"], MODE_TOL)
+    mp_within(tag & ": Laplace log marginal likelihood", m.log_marginal, rf["laplace_log_marginal"], 1, LAPLACE_TOL)
+    for j = 1 to len(m.posterior_mode) do
+        mp_within(tag & ": conditional mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode_beta"][j], m.posterior_sd[j], 1e-4)
+    end
+    if contains(rf, "sd") then
+        for j = 1 to len(m.posterior_mean) do
+            mp_within(tag & ": posterior mean of " & m.coef_names[j], m.posterior_mean[j], rf["mean"][j], rf["sd"][j], MEAN_TOL)
+            mp_within(tag & ": posterior SD of " & m.coef_names[j] & " / exact", m.posterior_sd[j] / rf["sd"][j], 1, 1, CCD_SD_TOL)
+        end
+        var k = mp_hyper(m, "sd(Intercept|g)")
+        mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, sdg_tol)
+        mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, lm_tol)
+    end
+    return m
+end
+
+var g6b_data = mp_data("g6_between")
+var g6b = mp_gauss("g6_between", g6b_data, SDG_TOL, LM_EXACT_TOL)
+var g6f_data = mp_data("g6_far")
+var g6f = mp_gauss("g6_far", g6f_data, SDG_TOL, LM_EXACT_TOL)
+var g12_data = mp_data("g12_between")
+var g12 = mp_gauss("g12_between", g12_data, SDG_TOL, LM_EXACT_TOL)
+mp_gauss("g40", mp_data("g40"), SDG_TOL, LM_EXACT_TOL)
+mp_gauss("crossed", mp_data("crossed"), SDG_TOL, LM_EXACT_TOL)
+
+# A speaker variance the data put at zero: the log marginal likelihood with
+# (1|g) is below the one without, by about the prior mass the PC prior puts
+# where the data rule the speaker SD out (exact: 1.82). The posterior of
+# log sd(g) runs into the boundary, where the Laplace approximation and the
+# lognormal summary of the grid are at their weakest: measured, the log
+# marginal likelihood 0.154 below the exact one and the mean of sd(g) 0.84
+# of exact (tolerances 0.3 and 0.25); the coefficients are as close as in
+# the other models (0.96 and 1.00 of the exact SDs).
+var z_data = mp_data("g10_zero")
+var z_ri = mp_gauss("g10_zero", z_data, 0.25, 0.3)
+var z_no = fit("y ~ x", z_data, "gaussian", Prior())
+mp_within("g10_zero: log marginal likelihood without (1|g)", z_no.log_marginal, MP_REF["g10_zero"]["log_marginal_without"], 1, 1e-6)
+mp_within("g10_zero: with minus without (1|g)", z_ri.log_marginal - z_no.log_marginal, MP_REF["g10_zero"]["log_marginal"] - MP_REF["g10_zero"]["log_marginal_without"], 1, 0.3)
+end_section()
+
+
+# ── 2. The same random intercept written s(g, bs=re) ────────────────
+start_section("BAYESIAN MIXED MODELS AND GAMS: ONE POSTERIOR FOR (1|g) AND s(g, bs=re)")
+
+# Measured: log marginal likelihoods within 1.3e-3 (the GAM locates its
+# mode to about 1e-3 in log tau), conditional modes within 1e-4 SD.
+function mp_same(tag as String, mixed as Object, gam as Object)
+    mp_within(tag & ": log marginal likelihood, (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 1, 5e-3)
+    for j = 1 to len(mixed.posterior_mode) do
+        mp_within(tag & ": conditional mode of " & mixed.coef_names[j] & ", (1|g) against s(g, bs=re)", mixed.posterior_mode[j], gam.posterior_mode[j], mixed.posterior_sd[j], 0.01)
+    end
+end
+mp_same("g6_between", g6b, fit("y ~ x + w1 + w2 + w3 + s(g, bs=re)", g6b_data, "gaussian", Prior()))
+mp_same("g6_far", g6f, fit("y ~ x + s(g, bs=re)", g6f_data, "gaussian", Prior()))
+mp_same("g12_between", g12, fit("y ~ x + w1 + w2 + s(g, bs=re)", g12_data, "gaussian", Prior()))
+# Binomial GAMs have PC(2.5, 0.05) on their smooths by default: the same prior for both.
+var bin_data = mp_data("bin_g10")
+var p25 = Prior()
+set_variance(p25, "pc", 2.5, 0.05)
+mp_same("bin_g10", fit("y ~ x + (1|g)", bin_data, "binomial", p25), fit("y ~ x + s(g, bs=re)", bin_data, "binomial", p25))
+var pois_data = mp_data("pois_g12")
+mp_same("pois_g12", fit("y ~ x + (1|g)", pois_data, "poisson", p25), fit("y ~ x + s(g, bs=re)", pois_data, "poisson", p25))
+end_section()
+
+
+# ── 3. Origin and unit of a predictor, unit of the response ─────────
+start_section("BAYESIAN MIXED MODELS: LOG MARGINAL LIKELIHOOD, ORIGIN AND UNITS")
+
+# The integral includes the normalising constant of the prior of beta, so
+# that, under the default priors, x / 1000 and x - 50 give the same log
+# marginal likelihood (it used to move by log 1000 per rescaled
+# coefficient), and y / 1000 moves it by exactly n log 1000. Measured: 2e-8.
+var g6f_k = fit("y ~ x_k + (1|g)", g6f_data, "gaussian", Prior())
+var g6f_c = fit("y ~ x_c + (1|g)", g6f_data, "gaussian", Prior())
+var g6f_y = fit("y_k ~ x + (1|g)", g6f_data, "gaussian", Prior())
+mp_within("x / 1000: log marginal likelihood", g6f_k.log_marginal, g6f.log_marginal, 1, 1e-6)
+mp_within("x / 1000: slope", g6f_k.posterior_mean[2], 1000 * g6f.posterior_mean[2], g6f_k.posterior_sd[2], 1e-6)
+mp_within("x / 1000: SD of the slope", g6f_k.posterior_sd[2], 1000 * g6f.posterior_sd[2], g6f_k.posterior_sd[2], 1e-6)
+mp_within("x - 50: log marginal likelihood", g6f_c.log_marginal, g6f.log_marginal, 1, 1e-6)
+mp_within("x - 50: SD of the slope", g6f_c.posterior_sd[2], g6f.posterior_sd[2], g6f.posterior_sd[2], 1e-6)
+mp_within("y / 1000: log marginal likelihood + n log 1000", g6f_y.log_marginal - len(get_column(g6f_data, "y")) * log(1000), g6f.log_marginal, 1, 1e-6)
+mp_within("y / 1000: sd(g) at the mode", 1000 * g6f_y.ranef_sd[1], g6f.ranef_sd[1], g6f.ranef_sd[1], 1e-6)
+var bin_m = fit("y ~ x + (1|g)", bin_data, "binomial", Prior())
+var bin_k = fit("y ~ x_k + (1|g)", bin_data, "binomial", Prior())
+mp_within("binomial, 1000 x + 500: log marginal likelihood", bin_k.log_marginal, bin_m.log_marginal, 1, 1e-6)
+end_section()
+
+
+# ── 4. Binomial, Poisson, negative binomial ─────────────────────────
+start_section("BAYESIAN GLMMS: LAPLACE APPROXIMATION IN (BETA, U) JOINTLY (A5a-F3)")
+
+# Against R's computation of the same approximation: the mode, the
+# conditional mode of beta and the log marginal likelihood (measured
+# within 1.5e-5 relative, 4e-6 SD and 5.4e-5). Against the exact posterior
+# (beta and u integrated by quadrature): what the Laplace approximation
+# and the design over theta cost. Measured: means within 0.083 SD, SDs
+# 0.936 to 1.006 of exact, the mean of sd(g) 0.886 to 0.975 (before:
+# 0.71 to 0.88), theta 0.993, the log marginal likelihood up to 0.30 below
+# the exact one.
+var GLMM_MODE_TOL = 1e-4
+var GLMM_SD_TOL = 0.10
+var GLMM_MEAN_TOL = 0.15
+var GLMM_SDG_TOL = 0.20
+
+function mp_glmm(tag as String, data as Object)
+    var rf = MP_REF[tag]
+    var m = fit(rf["formula"], data, rf["family"], Prior())
+    mp_within(tag & ": mode of sd(g)", m.ranef_sd[1], rf["mode_sd"], rf["mode_sd"], GLMM_MODE_TOL)
+    if rf["family"] == "negbin" then
+        mp_within(tag & ": mode of theta", m.theta, rf["mode_theta"], rf["mode_theta"], GLMM_MODE_TOL)
+        var kt = mp_hyper(m, "theta(NB)")
+        mp_within(tag & ": posterior mean of theta / exact", m.hyper_posterior_mean[kt] / rf["theta_mean"], 1, 1, 0.05)
+    end
+    mp_within(tag & ": Laplace log marginal likelihood", m.log_marginal, rf["laplace_log_marginal"], 1, 1e-3)
+    mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, 0.5)
+    for j = 1 to 2 do
+        mp_within(tag & ": conditional mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode_beta"][j], m.posterior_sd[j], 1e-3)
+        mp_within(tag & ": posterior mean of " & m.coef_names[j], m.posterior_mean[j], rf["mean"][j], rf["sd"][j], GLMM_MEAN_TOL)
+        mp_within(tag & ": posterior SD of " & m.coef_names[j] & " / exact", m.posterior_sd[j] / rf["sd"][j], 1, 1, GLMM_SD_TOL)
+    end
+    var k = mp_hyper(m, "sd(Intercept|g)")
+    mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, GLMM_SDG_TOL)
+end
+
+mp_glmm("bin_g10", bin_data)
+mp_glmm("pois_g12", pois_data)
+mp_glmm("nb_g10", mp_data("nb_g10"))
+end_section()
