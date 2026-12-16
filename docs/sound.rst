@@ -101,7 +101,9 @@ The **Pitch** section of the inspector's **Signal** tab (see :ref:`inspector`) a
 
 When **Praat** is selected, four additional parameters are exposed, matching Praat's ``To Pitch (ac)`` command:
 
-* ``silence threshold`` (default 0.03): frames below this relative amplitude are treated as silent.
+* ``silence threshold`` (default 0.03): frames below this relative amplitude are treated as silent. As in Praat, the
+  amplitude is relative to the loudest point of the whole channel, not of the part of the file being analysed, so a
+  frame is voiced or not whatever part of the file is displayed or measured.
 * ``octave cost`` (default 0.01): favors higher-frequency candidates during path selection.
 * ``octave-jump cost`` (default 0.35): penalty for an octave jump between adjacent frames.
 * ``voiced/unvoiced cost`` (default 0.14): penalty for a voiced↔unvoiced transition.
@@ -114,6 +116,11 @@ choose where it is drawn:
   The contour has its own scale: the bottom of the spectrogram is the minimum pitch and its top the maximum pitch of the
   pitch settings, whatever the frequency range of the spectrogram. This range is shown to the left of the spectrogram,
   and the status bar gives both the frequency and the pitch under the pointer.
+
+When pitch is measured at a time point (in the view, in a query or with :func:`get_pitch` in a script), it is tracked
+over 0.2 s of signal on each side of the point, with an analysis frame centred on it, so that the voicing decision and
+the choice between octave candidates take the neighbouring frames into account, as when Praat analyses a whole
+recording.
 
 The pitch is always shown in one place only. If you choose ``Over the spectrogram`` and hide the spectrogram, the pitch
 is drawn in a separate track until the spectrogram is shown again. A figure exported from the view (see :ref:`figure-export`)

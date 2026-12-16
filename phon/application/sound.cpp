@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -122,6 +123,7 @@ void Sound::open_quietly()
 
 void Sound::load()
 {
+    m_pitch_peaks.clear();
     auto h = handle();
 
     // A missing/wrong path or an undecodable file yields a libsndfile handle with no
@@ -524,61 +526,91 @@ Sound::get_formant_frames(int channel, const std::vector<double> &times, double 
 	return result;
 }
 
-// The value of a pitch contour (0 = unvoiced frame) at `prop` (0 = first frame, 1 = last), following Praat's rule for
-// reading a value between two frames (Sampled_getValueAtX): if the nearer frame is unvoiced, so is the result; if only
-// the farther one is, the nearer frame's value is returned; otherwise the two are interpolated linearly. Interpolating
-// towards an unvoiced frame, as was done before, mixed f0 with 0 and gave values far below the voice at the edges of
-// voiced stretches.
-//
-// The tracker's frames span the window, so `prop` maps onto the closed index range [0, size-1], not [0, size], which
-// would run one frame past the end.
-static double pitch_at(const std::vector<double> &f0, double prop)
+double Sound::get_pitch_contour_value(const PitchContour &contour, double time)
 {
-	if (f0.empty()) {
+	const auto &f0 = contour.values;
+	const auto n = intptr_t(f0.size());
+	if (n == 0 || !(contour.time_step > 0)) {
 		return 0;
 	}
-	if (f0.size() == 1) {
-		return f0[0] > 0 ? f0[0] : 0;
+	double rindex = (time - contour.first_time) / contour.time_step;
+	auto ileft = intptr_t(std::floor(rindex));
+	double phase = rindex - double(ileft);
+	intptr_t inear = ileft, ifar = ileft + 1;
+	if (phase >= 0.5)
+	{
+		inear = ileft + 1;
+		ifar = ileft;
+		phase = 1.0 - phase;
 	}
-	double rindex = std::clamp(prop, 0.0, 1.0) * double(f0.size() - 1);
-	auto i = std::min(size_t(std::floor(rindex)), f0.size() - 2);
-	double frac = rindex - double(i);
-	double nearer = (frac < 0.5) ? f0[i] : f0[i + 1];
-	double farther = (frac < 0.5) ? f0[i + 1] : f0[i];
-	if (!(nearer > 0)) {
+	if (inear < 0 || inear >= n || !(f0[size_t(inear)] > 0)) {
 		return 0;
 	}
-	if (!(farther > 0)) {
+	double nearer = f0[size_t(inear)];
+	if (ifar < 0 || ifar >= n || !(f0[size_t(ifar)] > 0)) {
 		return nearer;
 	}
 
-	return f0[i] + (f0[i + 1] - f0[i]) * frac;
+	return nearer + phase * (f0[size_t(ifar)] - nearer);
+}
+
+double Sound::pitch_reference_peak(int channel) const
+{
+	// Queries measure sounds from several threads.
+	static std::mutex mutex;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		auto it = m_pitch_peaks.find(channel);
+		if (it != m_pitch_peaks.end()) return it->second;
+	}
+
+	auto peak_of = [](auto samples) {
+		double mean = 0;
+		for (auto x : samples) mean += double(x);
+		mean /= double(std::max<size_t>(samples.size(), 1));
+		double peak = 0;
+		for (auto x : samples) peak = std::max(peak, std::abs(double(x) - mean));
+		return peak;
+	};
+	double peak = 0;
+	if (m_nframes > 0)
+	{
+		if (channel == 0)
+		{
+			auto data = average_channels();
+			peak = peak_of(std::span<const double>(data.data(), size_t(data.size())));
+		}
+		else
+		{
+			peak = peak_of(channel_view(channel));
+		}
+	}
+
+	std::lock_guard<std::mutex> lock(mutex);
+	m_pitch_peaks[channel] = peak;
+	return peak;
 }
 
 double Sound::get_pitch(int channel, speech::PitchTracker method, double time, double min_pitch, double max_pitch, double threshold,
                         double octave_jump_cost, double voicing_cost, double silence_threshold, double octave_cost,
-                        bool use_gaussian)
+                        bool use_gaussian, double context)
 {
 	open();
-	double half_window = 0.025; // We use a 50 ms window
-	auto start_time = std::max<double>(time - half_window, 0.0);
-	auto end_time = std::min<double>(time + half_window, duration());
-	// Where `time` falls inside the analysis window, as a fraction. The window is centred on
-	// `time` except when it is clipped against either end of the file, so this is 0.5 in the
-	// ordinary case. Clamped because a caller may ask for a time outside the file, and guarded
-	// against a zero-length window (a file whose duration rounds to nothing).
-	double span = end_time - start_time;
-	double prop = (span > 0) ? (time - start_time) / span : 0.0;
-	prop = std::clamp(prop, 0.0, 1.0);
+	// Place the frames so that one of them is centred on `time`, with `context` seconds of frames (rounded up to whole
+	// steps) on each side, clipped to the file. Near the start, the stretch begins a whole number of steps later, so
+	// that the frames stay on the same grid.
+	const double time_step = 0.01;
+	auto timing = speech::get_pitch_frame_timing(method, sample_rate(), min_pitch, time_step, use_gaussian);
+	const double half = std::ceil(std::max(context, 0.0) / timing.step) * timing.step;
+	double start = time - timing.first_offset - half;
+	if (start < 0) {
+		start += std::ceil(-start / timing.step) * timing.step;
+	}
+	double end = time + timing.first_offset + half;
+	auto contour = get_pitch_contour(channel, method, start, end, min_pitch, max_pitch, threshold, octave_jump_cost,
+	                                 voicing_cost, silence_threshold, octave_cost, time_step, use_gaussian);
 
-	auto first_sample = time_to_frame(start_time);
-	auto last_sample = time_to_frame(end_time);
-	auto input = get_channel(channel, first_sample, last_sample);
-	//TODO: use time step from settings?
-	auto f0 = speech::get_pitch(method, input, sample_rate(), min_pitch, max_pitch, 0.01, threshold,
-	                             octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
-
-	return pitch_at(f0, prop);
+	return get_pitch_contour_value(contour, time);
 }
 
 double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch, double max_pitch, double threshold,
@@ -589,8 +621,9 @@ double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1
 	auto first_sample = time_to_frame(t1);
 	auto last_sample = time_to_frame(t2);
 	auto input = get_channel(channel, first_sample, last_sample);
+	double peak = (method == speech::PitchTracker::Praat) ? pitch_reference_peak(channel) : 0.0;
 	auto f0 = speech::get_pitch(method, input, sample_rate(), min_pitch, max_pitch, time_step, threshold,
-	                             octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
+	                             octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian, peak);
 	double total = 0;
 	int n = 0;
 
@@ -624,8 +657,10 @@ Sound::PitchContour Sound::get_pitch_contour(int channel, speech::PitchTracker m
 	auto first_sample = time_to_frame(t1);
 	auto last_sample = time_to_frame(t2);
 	auto input = get_channel(channel, first_sample, last_sample);
+	double peak = (method == speech::PitchTracker::Praat) ? pitch_reference_peak(channel) : 0.0;
 	contour.values = speech::get_pitch(method, input, sample_rate(), min_pitch, max_pitch, time_step, threshold,
-	                                   octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
+	                                   octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian,
+	                                   peak);
 	auto timing = speech::get_pitch_frame_timing(method, sample_rate(), min_pitch, time_step, use_gaussian);
 	contour.first_time = frame_to_time(first_sample) + timing.first_offset;
 	contour.time_step = timing.step;
@@ -1100,8 +1135,9 @@ void Sound::initialize(Runtime &rt)
 		double voicing_cost;
 		double silence_threshold;
 		double octave_cost;
-		double time_step;       // only consumed by get_mean_pitch
+		double time_step;       // only consumed by get_mean_pitch and get_pitch_contour
 		bool   use_gaussian;
+		double context = Sound::default_pitch_context; // only consumed by get_pitch
 	};
 
 	auto load_pitch_defaults = []() -> PitchOpts {
@@ -1149,6 +1185,7 @@ void Sound::initialize(Runtime &rt)
 			else if (key == "octave_cost")       { o.octave_cost       = v.to<double>(); }
 			else if (key == "use_gaussian")      { o.use_gaussian      = v.to<bool>(); }
 			else if (key == "time_step" && allow_time_step) { o.time_step = v.to<double>(); }
+			else if (key == "context" && !allow_time_step) { o.context = v.to<double>(); }
 			else {
 				if (allow_time_step) {
 					iso.raise(String::format(
@@ -1161,7 +1198,7 @@ void Sound::initialize(Runtime &rt)
 					    "[Value error] get_pitch options: unknown key \"%s\". "
 					    "Supported keys: \"method\", \"min_pitch\", \"max_pitch\", \"threshold\", "
 					    "\"octave_jump_cost\", \"voicing_cost\", \"silence_threshold\", "
-					    "\"octave_cost\", \"use_gaussian\".", key.data()), 0);
+					    "\"octave_cost\", \"use_gaussian\", \"context\".", key.data()), 0);
 				}
 			}
 		}
@@ -1334,9 +1371,12 @@ void Sound::initialize(Runtime &rt)
 		auto o = parse_pitch_options(iso, options, /*allow_time_step*/ false);
 		return guarded(iso, [&] {
 			auto m = Sound::get_pitch_tracker(o.method);
+			if (!(o.context >= 0)) {
+				throw error("Invalid pitch context: % s (must be 0 or more)", o.context);
+			}
 			return sound.get_pitch((int) channel, m, time, o.min_pitch, o.max_pitch, o.threshold,
 			                       o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
-			                       o.octave_cost, o.use_gaussian);
+			                       o.octave_cost, o.use_gaussian, o.context);
 		});
 	});
 	rt.add_function("get_mean_pitch",

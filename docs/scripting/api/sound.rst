@@ -244,10 +244,15 @@ Returns the F0 value (in Hz) at the given time on the specified channel, or 0 if
 unvoiced at that time. When the ``options`` table is omitted, all tracker settings come from your
 current pitch-tracking preferences.
 
-The pitch tracker analyses 50 ms of signal around ``time`` and the value is interpolated between the
-two nearest frames of its contour. As in Praat, it is never interpolated towards an unvoiced frame:
-the result is 0 if the nearer frame is unvoiced, and the nearer frame's value if only the other one
-is, so that values at the edges of voiced stretches are not dragged towards 0.
+The pitch is tracked over 0.2 s of signal on each side of ``time`` (the ``context`` option), with an analysis frame
+centred on ``time``, so that the voicing decision and the choice between octave candidates take the neighbouring
+frames into account. With the default tracker, the silence threshold is relative to the loudest point of the whole
+channel, as when Praat analyses a whole recording, so a quiet stretch is judged the same way whatever surrounds it.
+Measured this way, F0 agrees with Praat's ``To Pitch (raw autocorrelation)`` on the whole sound.
+
+Near the edges of the file, where no frame can be centred on ``time``, the value is read between the two nearest
+frames as Praat does: it is never interpolated towards an unvoiced frame, the result is 0 if the nearer frame is
+unvoiced, and the nearer frame's value if only the other one is.
 
 The ``options`` table can be written as a literal (``{ "min_pitch": 80, "max_pitch": 400 }``) or
 built up with the :ref:`named-argument syntax <named_arguments>`
@@ -267,6 +272,8 @@ Supported keys:
 * ``silence_threshold`` (number): amplitude below which frames are treated as silent.
 * ``octave_cost`` (number): bias toward higher candidates within each frame.
 * ``use_gaussian`` (boolean): if ``true``, apply a Gaussian window to the analysis frames.
+* ``context`` (number, ``get_pitch`` only): seconds of signal tracked on each side of ``time`` (default: 0.2). With 0,
+  a single frame is analysed, which is faster but leaves octave errors and voicing decisions to that frame alone.
 
 Example::
 
@@ -312,13 +319,14 @@ with two ``Array`` fields of the same length: ``times``, the centre of each anal
 the F0 of each frame in Hz, or 0 where it is unvoiced. The stretch must be at least one analysis window long (3 / *min
 pitch* seconds with the default tracker), or the arrays are empty.
 
-Unlike :func:`get_pitch`, which analyses 50 ms of signal around a time point, the tracker sees the whole stretch: the
-voicing decisions and the choice between candidates (the Viterbi path) take the neighbouring frames into account, and
-the silence threshold is relative to the loudest part of the stretch. This is how Praat's ``To Pitch`` analyses a whole
-sound. To read many values from one recording, track it once and read the contour.
+The tracker sees the whole stretch: the voicing decisions and the choice between candidates (the Viterbi path) take
+all its frames into account. With the default tracker, the silence threshold is relative to the loudest point of the
+whole channel, as in :func:`get_pitch`. Over a whole file, this is what Praat's ``To Pitch`` does. To read many values
+from one recording, track it once and read the contour, rather than calling :func:`get_pitch` for each point.
 
-The frames are ``time_step`` apart, as the tracker rounds the step to whole samples: at 22050 Hz, the default tracker
-steps 221 samples (10.023 ms) for a time step of 10 ms. Use ``times`` rather than computing times from the time step.
+Frame *k* is centred at ``times[k]``: the first frame is centred half an analysis window after ``t1``, and the frames
+are ``time_step`` apart (with the default tracker; the other trackers round the step to whole samples). Use ``times``
+rather than computing times from the time step.
 
 ``options`` are those of :func:`get_mean_pitch`, including ``time_step``.
 

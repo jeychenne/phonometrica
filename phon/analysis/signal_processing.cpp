@@ -445,11 +445,11 @@ Array<std::complex<double>> specgram(const Array<double> &data, int nfft, intptr
 	return result;
 }
 
-std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost, double voicing_cost, double silence_threshold, double octave_cost, bool use_gaussian)
+std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost, double voicing_cost, double silence_threshold, double octave_cost, bool use_gaussian, double reference_peak)
 {
 	if (algorithm == PitchTracker::Praat)
 	{
-		return get_pitch_praat(input, sample_rate, min_pitch, max_pitch, time_step, voicing_threshold, octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian);
+		return get_pitch_praat(input, sample_rate, min_pitch, max_pitch, time_step, voicing_threshold, octave_jump_cost, voicing_cost, silence_threshold, octave_cost, use_gaussian, nullptr, reference_peak);
 	}
 
 	if (algorithm == PitchTracker::Swipe)
@@ -515,11 +515,11 @@ PitchFrameTiming get_pitch_frame_timing(PitchTracker algorithm, double sample_ra
 	PitchFrameTiming timing;
 	if (algorithm == PitchTracker::Praat)
 	{
-		// Frame k covers input samples [k * step, k * step + N), with the step rounded to whole samples.
-		int step = std::max(1, static_cast<int>(std::round(time_step * sample_rate)));
+		// Frame k covers the N input samples from the one nearest to k * time_step: its centre is (N - 1) / 2 samples
+		// after that, give or take half a sample.
 		int N = praat_pitch_window_length(sample_rate, min_pitch, use_gaussian);
 		timing.first_offset = 0.5 * double(N - 1) / sample_rate;
-		timing.step = double(step) / sample_rate;
+		timing.step = std::max(time_step, 1.0 / sample_rate);
 	}
 	else if (algorithm == PitchTracker::Swipe)
 	{

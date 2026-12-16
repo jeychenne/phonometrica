@@ -116,12 +116,15 @@ Array<std::complex<double>> specgram(const Array<double> &data, int nfft, intptr
 
 Array<double> medfilt1(const Array<double> &signal, int n);
 
-std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01, bool use_gaussian = false);
+// `reference_peak` (Praat's tracker only): the largest absolute deviation from the mean of the recording that `input`
+// is part of, to which the silence threshold is relative, as when Praat analyses the whole recording. If it is 0, the
+// peak of `input` is used.
+std::vector<double> get_pitch(PitchTracker algorithm, const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01, bool use_gaussian = false, double reference_peak = 0.0);
 
 // Where the frames returned by get_pitch() lie: frame k is centred at first_offset + k * step seconds after the first
-// input sample. The step is the time step as each tracker rounds it to whole samples, so it can differ slightly from
-// `time_step` (at 22050 Hz, Praat's tracker steps 221 samples for 10 ms): frame times must not be computed from
-// `time_step` itself over a long stretch.
+// input sample. The step is the time step as each tracker applies it: Praat's tracker keeps `time_step` exactly (frame
+// k starts at the sample nearest to k * time_step), but the SPTK trackers truncate it to whole samples, so frame times
+// must be computed from `step`, not from `time_step`, over a long stretch.
 struct PitchFrameTiming
 {
 	double first_offset = 0;
@@ -141,7 +144,7 @@ int praat_pitch_window_length(double sample_rate, double min_pitch, bool use_gau
 // autocorrelation peak (the "corrected r" of Boersma 1993) of the Viterbi-chosen candidate at that
 // frame, or 0.0 if the chosen candidate is the unvoiced one. This is the quantity that HNR is
 // derived from: HNR_dB = 10 * log10(r / (1 - r)). Used by the voice-quality kernel.
-std::vector<double> get_pitch_praat(const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01, bool use_gaussian = false, std::vector<double> *out_strengths = nullptr);
+std::vector<double> get_pitch_praat(const Array<double> &input, double sample_rate, double min_pitch, double max_pitch, double time_step, double voicing_threshold, double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01, bool use_gaussian = false, std::vector<double> *out_strengths = nullptr, double reference_peak = 0.0);
 
 // Apply pre-emphasis for formant analysis.
 void pre_emphasis(Array<double> &data, double Fs, double threshold);

@@ -160,7 +160,8 @@ std::vector<double> get_pitch_praat(
         double voicing_threshold, double octave_jump_cost,
         double voicing_cost, double silence_threshold, double octave_cost,
         bool use_gaussian,
-        std::vector<double> *out_strengths)
+        std::vector<double> *out_strengths,
+        double reference_peak)
 {
     if (out_strengths) out_strengths->clear();
     if (idat.size() < 2 || sample_rate <= 0.0 || min_pitch <= 0.0 || max_pitch <= min_pitch)
@@ -168,7 +169,13 @@ std::vector<double> get_pitch_praat(
 
     std::span<const double> input{idat.data(), size_t(idat.size())};
 
-    const int step_samples = std::max(1, static_cast<int>(std::round(time_step * sample_rate)));
+    // Frames are time_step apart in time, as in Praat: frame k starts at the sample nearest to k * time_step, so the
+    // step is not rounded to whole samples once and for all (at 22050 Hz, 10 ms is 220.5 samples), which would make
+    // the frames drift away from their nominal times over a long stretch.
+    const double step_samples = std::max(1.0, time_step * sample_rate);
+    auto frame_start = [step_samples](size_t k) -> size_t {
+        return static_cast<size_t>(std::llround(double(k) * step_samples));
+    };
 
     const double periods_per_window = use_gaussian ? 6.0 : 3.0;
     int win_len = praat_pitch_window_length(sample_rate, min_pitch, use_gaussian);
@@ -202,10 +209,14 @@ std::vector<double> get_pitch_praat(
 
     // Count frames once so we can return an all-zero track for absolute silence.
     size_t nframes_total = 0;
-    for (size_t s = 0; s + static_cast<size_t>(win_len) <= input.size(); s += static_cast<size_t>(step_samples))
+    while (frame_start(nframes_total) + static_cast<size_t>(win_len) <= input.size())
         ++nframes_total;
     if (nframes_total == 0) return {};
-    if (global_peak == 0.0) {
+    // The silence threshold is relative to the loudest point of the recording, which is not in the input when only a
+    // stretch of it is analysed: the caller can pass it.
+    const bool silent_input = (global_peak == 0.0);
+    if (reference_peak > 0.0) global_peak = reference_peak;
+    if (silent_input) {
         if (out_strengths) out_strengths->assign(nframes_total, 0.0);
         return std::vector<double>(nframes_total, 0.0);
     }
@@ -235,9 +246,9 @@ std::vector<double> get_pitch_praat(
 
     Eigen::VectorXd frame(win_len);
 
-    for (size_t start = 0; start + static_cast<size_t>(win_len) <= input.size();
-         start += static_cast<size_t>(step_samples))
+    for (size_t k = 0; k < nframes_total; ++k)
     {
+        const size_t start = frame_start(k);
         // Local mean (simpler than Praat's ±1-period mean; adequate for a 3-6-period window).
         double local_mean = 0.0;
         for (int j = 0; j < win_len; ++j) local_mean += input[start + j];

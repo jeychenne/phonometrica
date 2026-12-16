@@ -106,8 +106,12 @@ void PitchContour::request(int width)
 	job->first_sample = m_sound->time_to_frame(start);
 	job->last_sample = m_sound->time_to_frame(end);
 	job->params = m_params;
-	job->result.first_time = start;
-	job->result.time_step = m_params.time_step;
+	// Value k lies at the centre of the tracker's frame k, not at the start of the stretch plus k time steps: the first
+	// frame is centred half a window in.
+	auto timing = speech::get_pitch_frame_timing(m_params.algorithm, m_sound->sample_rate(), m_params.min_pitch,
+	                                             m_params.time_step, m_params.use_gaussian);
+	job->result.first_time = m_sound->frame_to_time(job->first_sample) + timing.first_offset;
+	job->result.time_step = timing.step;
 	job->result.start = start;
 	job->result.end = end;
 	job->result.generation = m_settings_generation;

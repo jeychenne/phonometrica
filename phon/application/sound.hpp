@@ -28,6 +28,7 @@
 #endif
 
 #include <cmath>
+#include <unordered_map>
 #include <sndfile.hh>
 #include <phon/application/vfs.hpp>
 #include <phon/third_party/rtaudio/RtAudio.h>
@@ -106,16 +107,27 @@ public:
     // callers and for symmetry with extract_sound_slice/concatenate_sounds.
     void convert(const String &path, int sample_rate, Format fmt);
 
-    // F0 (Hz) at `time`, from a 50 ms stretch of signal centred on it, or 0 if the sound is unvoiced there. Between two
-    // frames of the contour the value is interpolated, but never towards an unvoiced frame: as in Praat, the result is
-    // unvoiced if the nearer frame is, and the nearer frame's value if only the farther one is.
+    // Seconds of signal tracked on each side of a point by get_pitch().
+    static constexpr double default_pitch_context = 0.2;
+
+    // F0 (Hz) at `time`, or 0 if the sound is unvoiced there. The pitch is tracked over `context` seconds on each side
+    // of `time` (clipped to the file), with a frame centred on `time`, so that the voicing decision and the choice
+    // between candidates take the neighbouring frames into account. With Praat's tracker, the silence threshold is
+    // relative to the loudest point of the whole channel, as when Praat analyses the whole recording. Near the edges of
+    // the file, where no frame can be centred on `time`, the value follows Praat's rule for reading a contour between
+    // two frames (see get_pitch_contour_value).
     double get_pitch(int channel, speech::PitchTracker method, double time, double min_pitch, double max_pitch, double threshold,
                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
-                     bool use_gaussian = false);
+                     bool use_gaussian = false, double context = default_pitch_context);
+
+    // Largest absolute deviation from the mean of a channel (0 = average of the channels): the reference of the pitch
+    // tracker's silence threshold. Computed once per channel.
+    double pitch_reference_peak(int channel) const;
 
 	// Pitch contour of [t1, t2] (clipped to the file), tracked over the whole stretch at once. Value k (0 = unvoiced) is
-	// at first_time + k * time_step, the centre of the tracker's frame k; time_step is the step as the tracker rounds
-	// it to whole samples. Empty if the stretch is shorter than one analysis window.
+	// at first_time + k * time_step, the centre of the tracker's frame k; time_step is the step as the tracker applies
+	// it. Empty if the stretch is shorter than one analysis window. With Praat's tracker, the silence threshold is
+	// relative to the loudest point of the whole channel (see pitch_reference_peak).
 	struct PitchContour
 	{
 		double first_time = 0;
@@ -125,6 +137,11 @@ public:
 	PitchContour get_pitch_contour(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch,
 	                               double max_pitch, double threshold, double octave_jump_cost, double voicing_cost,
 	                               double silence_threshold, double octave_cost, double time_step, bool use_gaussian);
+
+	// Value of a contour at `time`, following Praat's rule (Sampled_getValueAtX with linear interpolation): 0 (unvoiced)
+	// if the nearer frame is unvoiced or does not exist, the nearer frame's value if the farther one is unvoiced or does
+	// not exist, the linear interpolation of the two otherwise.
+	static double get_pitch_contour_value(const PitchContour &contour, double time);
 
 	double get_mean_pitch(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch, double max_pitch, double threshold,
 	                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
@@ -278,6 +295,9 @@ private:
     Array<float> m_data;
 
     mutable SndfileHandle m_handle;
+
+    // Reference peak of the pitch tracker, per channel (see pitch_reference_peak).
+    mutable std::unordered_map<int, double> m_pitch_peaks;
 
     // Cached metadata:
     int m_sample_rate = 0;

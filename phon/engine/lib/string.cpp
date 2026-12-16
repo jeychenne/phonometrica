@@ -8,6 +8,7 @@
 // field-tested `trim(s)` / `append(s, x)` semantics. Positions are 1-based graphemes,
 // as everywhere in the engine; `find` returns 0 when the needle is absent.
 
+#include <cmath>
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/list.hpp>
@@ -85,6 +86,18 @@ void register_string_lib()
 			iso.raise(String("[Value error] cannot convert '") + s + "' to Float", 0);
 		return v;
 	});
+	// Numbers: to_int truncates towards zero (as Python's int()), so that a Float computed for an index can be used
+	// as one; to_float makes a Float of any number. An Integer argument selects the Integer method.
+	register_function("to_int", [](Isolate &iso, double x) -> int64_t {
+		// 2^63 is exactly representable; any double below it in magnitude truncates into the int64 range.
+		constexpr double limit = 9223372036854775808.0;
+		if (!std::isfinite(x) || std::trunc(x) >= limit || std::trunc(x) < -limit)
+			iso.raise(String::format("[Value error] cannot convert %g to Integer", x), 0);
+		return static_cast<int64_t>(std::trunc(x));
+	});
+	register_function("to_int", [](int64_t n) -> int64_t { return n; });
+	register_function("to_float", [](double x) -> double { return x; });
+	register_function("to_float", [](int64_t n) -> double { return static_cast<double>(n); });
 
 	// --- in-place mutators: the `String &` parameter writes back to the caller ---
 	register_function("append", [](String &s, const String &suffix) { s.append(suffix); });

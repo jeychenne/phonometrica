@@ -167,14 +167,30 @@ inline double find_extremum(std::span<const double> samples, double sample_rate,
 	return static_cast<double>(best) / sample_rate;
 }
 
-// Linear interpolation of f0 at time t. Frames are equispaced at `time_step`,
-// frame i centred at t = i · time_step. Returns 0 if the two surrounding
-// frames are both unvoiced, or the voiced one if only one is voiced.
+// Where the tracker's frames lie: frame i is centred at first + i · step
+// (see speech::get_pitch_frame_timing).
+struct FrameGrid
+{
+	double first;
+	double step;
+
+	double time(intptr_t i) const { return first + static_cast<double>(i) * step; }
+};
+
+inline FrameGrid pitch_frame_grid(double sample_rate, const HnrOptions &o)
+{
+	auto timing = get_pitch_frame_timing(PitchTracker::Praat, sample_rate, o.f0_min, o.time_step, o.use_gaussian);
+	return { timing.first_offset, timing.step };
+}
+
+// Linear interpolation of f0 at time t. Frame i is centred at grid.time(i).
+// Returns 0 if the two surrounding frames are both unvoiced, or the voiced
+// one if only one is voiced.
 inline double interpolate_pitch(const std::vector<double> &f0_contour,
-                                double time_step, double t)
+                                const FrameGrid &grid, double t)
 {
 	if (f0_contour.empty() || t < 0.0) return 0.0;
-	double frac = t / time_step;
+	double frac = (t - grid.first) / grid.step;
 	intptr_t i = static_cast<intptr_t>(std::floor(frac));
 	intptr_t n = static_cast<intptr_t>(f0_contour.size());
 	if (i < 0) return f0_contour.front();
@@ -198,7 +214,7 @@ std::vector<double> derive_pulses_from_pitch(
         std::span<const double> samples, double sample_rate,
         const std::vector<double> &f0_contour,
         const std::vector<double> &strengths,
-        double time_step)
+        const FrameGrid &grid)
 {
 	std::vector<double> pulses;
 	intptr_t n = std::min<intptr_t>(static_cast<intptr_t>(f0_contour.size()),
@@ -216,8 +232,8 @@ std::vector<double> derive_pulses_from_pitch(
 		intptr_t j = i;
 		while (j < n && strengths[j] > 0.0) ++j;
 
-		double run_start = static_cast<double>(i) * time_step;
-		double run_end   = static_cast<double>(j) * time_step;
+		double run_start = grid.time(i);
+		double run_end   = grid.time(j);
 
 		double f0 = f0_contour[i];
 		if (f0 > 0.0)
@@ -235,7 +251,7 @@ std::vector<double> derive_pulses_from_pitch(
 			// nearest extremum within ±period/4 of the prediction.
 			while (true)
 			{
-				double f0_t = interpolate_pitch(f0_contour, time_step, t);
+				double f0_t = interpolate_pitch(f0_contour, grid, t);
 				if (f0_t <= 0.0) break;
 				double per = 1.0 / f0_t;
 				double t_pred = t + per;
@@ -293,7 +309,7 @@ std::vector<double> compute_glottal_pulses(
 		hopts.use_gaussian, &strengths);
 
 	return derive_pulses_from_pitch(samples, sample_rate,
-	                                f0_contour, strengths, hopts.time_step);
+	                                f0_contour, strengths, pitch_frame_grid(sample_rate, hopts));
 }
 
 
@@ -757,8 +773,9 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 		hopts.use_gaussian, &strengths);
 
 	// Pulse derivation from the shared contour.
+	const FrameGrid grid = pitch_frame_grid(sample_rate, hopts);
 	std::vector<double> all_pulses = derive_pulses_from_pitch(
-		samples, sample_rate, f0_contour, strengths, hopts.time_step);
+		samples, sample_rate, f0_contour, strengths, grid);
 
 	// Filter pulses to the interval window. Pulses whose time falls outside
 	// [crop_lo, crop_hi] are dropped before jitter/shimmer accumulation. Note
@@ -800,10 +817,10 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 
 	// Mean F0, voicing fraction, HNR — all from the shared tracker output,
 	// tallied only over frames whose centre time falls inside [crop_lo, crop_hi].
-	// Frames are equispaced at hopts.time_step, frame i centred at i·time_step.
+	// Frame i is centred at grid.time(i).
 	const intptr_t nframes_total = static_cast<intptr_t>(strengths.size());
-	intptr_t frame_lo = static_cast<intptr_t>(std::ceil (crop_lo / hopts.time_step));
-	intptr_t frame_hi = static_cast<intptr_t>(std::floor(crop_hi / hopts.time_step));
+	intptr_t frame_lo = static_cast<intptr_t>(std::ceil ((crop_lo - grid.first) / grid.step));
+	intptr_t frame_hi = static_cast<intptr_t>(std::floor((crop_hi - grid.first) / grid.step));
 	if (frame_lo < 0)              frame_lo = 0;
 	if (frame_hi >= nframes_total) frame_hi = nframes_total - 1;
 

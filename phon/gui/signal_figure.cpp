@@ -338,8 +338,11 @@ void computePitch(const Sound &sound, int channel, double t1, double t2, const P
 		throw std::runtime_error(ftr("the time range is too short for pitch tracking").toStdString());
 
 	auto values = compute_pitch(sound, channel, first, last, params);
-	d.track.first_time = double(first - 1) / sound.sample_rate();
-	d.track.step = params.time_step;
+	// Value k lies at the centre of the tracker's frame k (see speech::get_pitch_frame_timing).
+	auto timing = speech::get_pitch_frame_timing(params.algorithm, sound.sample_rate(), params.min_pitch,
+	                                             params.time_step, params.use_gaussian);
+	d.track.first_time = sound.frame_to_time(first) + timing.first_offset;
+	d.track.step = timing.step;
 	d.track.values.reserve(values.size());
 	for (double f : values)
 		d.track.values.push_back((std::isfinite(f) && f > 0) ? float(f) : NaN);

@@ -298,9 +298,11 @@ std::vector<double> compute_pitch(const Sound &sound, int channel, intptr_t firs
 		lock.lock();
 
 	auto input = sound.get_channel(channel, first_sample, last_sample);
+	// The silence threshold is relative to the whole channel, so that what is voiced does not depend on the stretch.
+	double peak = (p.algorithm == speech::PitchTracker::Praat) ? sound.pitch_reference_peak(channel) : 0.0;
 	return speech::get_pitch(p.algorithm, input, sound.sample_rate(), p.min_pitch, p.max_pitch, p.time_step,
 	                         p.voicing_threshold, p.octave_jump_cost, p.voicing_cost, p.silence_threshold,
-	                         p.octave_cost, p.use_gaussian);
+	                         p.octave_cost, p.use_gaussian, peak);
 }
 
 

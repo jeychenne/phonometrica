@@ -177,10 +177,10 @@ struct HnrOptions
 double hnr_mean_db(std::span<const double> samples, double sample_rate,
                    HnrOptions opts = {});
 
-// Per-frame HNR contour. NaN entries mark unvoiced frames. Frame i
-// corresponds to time i · opts.time_step + (window_centre offset
-// inherited from the Praat tracker), but for plotting purposes the
-// caller can treat frames as equispaced with step `opts.time_step`.
+// Per-frame HNR contour. NaN entries mark unvoiced frames. Frame i is
+// centred at first_offset + i · step, as given by
+// speech::get_pitch_frame_timing(PitchTracker::Praat, sample_rate,
+// opts.f0_min, opts.time_step, opts.use_gaussian).
 std::vector<double> hnr_contour(std::span<const double> samples, double sample_rate,
                                 HnrOptions opts = {});
 

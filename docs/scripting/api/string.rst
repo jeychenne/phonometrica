@@ -272,13 +272,15 @@ See also: :func:`ends_with`
 ------------
 
 .. function:: to_float(string as String)
+              to_float(x as Number)
 
 Parses the whole (whitespace-trimmed) string as a ``Float`` and returns it.
-An unparseable string raises an error.
+An unparseable string raises an error. Given a number, returns it as a ``Float``.
 
 .. code:: phon
 
     assert(to_float("3.5") == 3.5)
+    assert(to_float(2) is Float)
 
 See also: :func:`to_int`
 
@@ -286,13 +288,20 @@ See also: :func:`to_int`
 ------------
 
 .. function:: to_int(string as String)
+              to_int(x as Number)
 
 Parses the whole (whitespace-trimmed) string as an ``Integer`` and returns it.
-An unparseable string raises an error.
+An unparseable string raises an error. Given a ``Float``, returns its integer part, truncated towards zero (use
+:func:`floor`, :func:`ceil` or :func:`round` first for another rounding); NaN, infinities and values out of the range
+of ``Integer`` raise an error. This is how a ``Float`` becomes an index:
 
 .. code:: phon
 
     assert(to_int("42") == 42)
+    assert(to_int(3.9) == 3)
+    assert(to_int(-3.9) == -3)
+    var lst = ["a", "b", "c"]
+    var middle = lst[to_int(len(lst) / 2.0 + 0.5)]   # "b"
 
 See also: :func:`to_float`
 
