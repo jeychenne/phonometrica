@@ -1,0 +1,184 @@
+# =====================================================================
+# test_mixed_conditional.phon — the posterior of the fixed effects given
+# the hyperparameters in Bayesian mixed models (fix batch 20: audit
+# A5b-F3, F5, F10).
+#
+# At each point theta of the integration over the hyperparameters, the
+# coefficients are N(mode + shift, Var(beta | theta)), Var(beta | theta)
+# the beta block of the inverse of the negative Hessian of the log
+# posterior in (beta, u): the matrix of the Laplace term of p(theta | y),
+# with the observed information. It used to be built with the working
+# weights (the expected information of the negative binomial and the beta
+# family, the EM weight of the Student t), which made the posterior SD of
+# a within-speaker slope 6 to 27 % too small, and was taken from a dense
+# inverse of size (p + J)^2.
+#
+#  1. Negative binomial, beta and Student-t random-intercept models against
+#     Stan (the models of check_disp_mixed_stan.R of the audit, same data
+#     and priors; Stan 4 x 6000 draws, 0 divergent transitions; Stan's
+#     Monte Carlo SE of a posterior SD is 0.4 to 0.6 % of it): the
+#     posterior mean and SD of the slope.
+#  2. The same models written s(g, bs=re), a GAM, integrated over its
+#     hyperparameters with another rule and corrected by importance
+#     sampling: the same posterior SD of the slope.
+#  3. pd is the CDF at 0 of the distribution the interval comes from (the
+#     mixture over the grid): the interval of predict() at the level
+#     2 pd - 1 has a bound at 0 (it used to carry an Edgeworth term that
+#     the interval did not have).
+#  4. A model with 400 speakers and a random slope (800 random effects),
+#     which the dense inverse made slow: posterior means and SDs against
+#     REML (with this much data they agree closely).
+#
+# Not tested here: the matrix itself at given theta, which a script cannot
+# reach; it was checked against an independent computation in R (the
+# inverse of the observed Hessian and the shift of Rue, Martino & Chopin
+# 2009, at every grid point of eleven models of every family: within 4e-7,
+# within 3e-6 for a Student t, where the stopping rule of the inner solve
+# dominates) when the batch was written (B20 hand-over).
+#
+# Data: test/data/mixed_conditional (README.md there).
+# =====================================================================
+
+import stat_assert
+
+function cd_data(name as String)
+    return load(resolve_data_path("mixed_conditional/" & name & ".tsv"))
+end
+
+# |a - b| <= tol * scale
+function cd_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
+    var diff = abs(a - b)
+    if diff <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
+    end
+end
+
+function cd_true(label as String, ok as Boolean, detail as String)
+    if ok then
+        record_pass()
+    else
+        record_fail(label & ": " & detail)
+    end
+end
+
+# The priors of check_disp_mixed_stan.R: N(m0, s0) on the intercept,
+# N(0, s1) on x, PC(u, 0.05) on sd(g); Gamma(1, 0.01) on NB theta and beta
+# phi; PC(2, 0.05) on the scale of the Student t, Gamma(2, 0.1) on its nu
+# (the default).
+function cd_prior(family as String, m0 as Number, s0 as Number, s1 as Number, u as Number)
+    var p = Prior()
+    set_fixed(p, "Intercept", m0, s0)
+    set_fixed(p, "x", 0, s1)
+    set_variance(p, "pc", u, 0.05)
+    if family == "negbin" then
+        set_negbin_theta(p, 1, 0.01)
+    elsif family == "beta" then
+        set_beta_phi(p, 1, 0.01)
+    elsif family == "student" then
+        set_residual(p, "pc", 2, 0.05)
+    end
+    return p
+end
+
+start_section("BAYESIAN MIXED MODELS: THE COEFFICIENTS GIVEN THE HYPERPARAMETERS (A5b-F3, F5, F10)")
+
+# ── 1 and 2. Dispersion families against Stan and against s(g, bs=re) ──
+#
+# Stan's posterior mean and SD of the slope (check_disp_mixed_stan.txt).
+# Measured with fix batch 20, slope SD / Stan's: NB 0.982, beta 0.974,
+# Student t with nu about 25 0.996 (before: 0.937, 0.935, 0.957);
+# tolerance 4 %. The intercept, whose SD depends on the speaker variance,
+# is left to the integration over theta (batch 21). Means: within 0.01 SD
+# (before: the same), tolerance 0.06 SD.
+#
+# Student t with nu about 2.7 (S2): 0.892 of Stan's SD (before 0.734),
+# mean 0.029 SD off (before 0.152). What remains is not the grid point nor
+# the integration over theta: the exact conditional posterior of the
+# slope given theta (importance sampling over beta and u) has an SD 10 %
+# above that of its normal approximation at the observed information,
+# which is exact for what it is; with nu close to 2 that posterior is not
+# normal. s(g, bs=re) corrects it by importance sampling (1.031 of Stan).
+# Tolerance: SD at least 0.86 of Stan's, mean within 0.06 SD.
+#
+# s(g, bs=re): slope SD of (1|g) / s(g, bs=re) measured 0.981, 0.984,
+# 0.992 (before 0.936, 0.944, 0.953); tolerance 3 %.
+var STAN = [
+    ["nb1", "negbin", "v", 0, 2.5, 2.5, 1, 0.2603, 0.1574, 0.04],
+    ["be1", "beta", "v", 0, 2.5, 2.5, 1, 0.1826, 0.1306, 0.04],
+    ["s1", "student", "y", 5, 10, 5, 2, 0.4184, 0.1437, 0.04],
+    ["s2", "student", "y", 5, 10, 5, 2, 0.5884, 0.0920, 0.14]
+]
+for cs in STAN do
+    var tag = cs[1]
+    var fam = cs[2]
+    try
+        var d = cd_data(tag)
+        var pr = cd_prior(fam, cs[4], cs[5], cs[6], cs[7])
+        var m = fit(cs[3] & " ~ x + (1|g)", d, fam, pr)
+        cd_true(tag & " converged", m.converged, "the fit did not converge")
+        var sd = m.posterior_sd[2]
+        cd_within(tag & " slope mean against Stan", m.posterior_mean[2], cs[8], cs[9], 0.06)
+        if cs[10] < 0.1 then
+            cd_within(tag & " slope SD against Stan", sd, cs[9], cs[9], cs[10])
+            var g = fit(cs[3] & " ~ x + s(g, bs=re)", d, fam, pr)
+            cd_within(tag & " slope SD against s(g, bs=re)", sd, g.posterior_sd[2], g.posterior_sd[2], 0.03)
+        else
+            cd_true(tag & " slope SD against Stan", sd >= (1 - cs[10]) * cs[9], "got " & to_string(sd) & ", at least " & to_string((1 - cs[10]) * cs[9]) & " expected")
+        end
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+# ── 3. pd is the CDF of the mixture at 0 ─────────────────────────────
+#
+# predict() at x = 0 on the link scale (population level) is the
+# intercept, with the interval of the mixture at any level. At the level
+# 2 pd - 1 its bounds are the quantiles 1 - pd and pd of the mixture, one
+# of which is 0 when pd is the CDF of the mixture at 0. Measured with
+# fix batch 20: within 1e-15 SD; before, pd had an Edgeworth term and the
+# bound was 0.004 (Poisson) and 0.007 (binomial) away from 0, about
+# 0.01 SD. Tolerance 1e-8 SD.
+var X0 = load(resolve_data_path("mixed_conditional/x0.tsv"))
+var PD_CASES = [
+    ["p1", "poisson"],
+    ["b3", "binomial"]
+]
+for cs in PD_CASES do
+    var tag = cs[1]
+    try
+        var m = fit("v ~ x + (1|g)", cd_data(tag), cs[2], cd_prior(cs[2], 0, 2.5, 2.5, 1))
+        var lev = 2 * m.pd[1] - 1
+        var p = predict(m, X0, {"scale": "link", "bare": true, "ci_level": lev})
+        var lo = get_column(p, "CI lower")[1]
+        var hi = get_column(p, "CI upper")[1]
+        var sd = m.posterior_sd[1]
+        cd_within(tag & " intercept: bound at 0 of the interval at the level 2 pd - 1", min(abs(lo), abs(hi)), 0, sd, 1e-8)
+        cd_true(tag & " intercept: the bound at 0 is on the side of 0", (m.posterior_mean[1] > 0 and abs(lo) < abs(hi)) or (m.posterior_mean[1] < 0 and abs(hi) < abs(lo)), "lower " & to_string(lo) & ", upper " & to_string(hi))
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+# ── 4. Many random effects ──────────────────────────────────────────
+#
+# 400 speakers x 5, (1 + x | g): 800 random effects. The fit took 2.5 s
+# with the dense inverse at each of its 25 grid points, 0.2 s now (no
+# timing is asserted). With this much data the posterior of the
+# coefficients is close to the REML fit: measured, means within 0.002 SD,
+# SDs 1.0042 and 1.0021 of REML's SEs; tolerances 0.02 SD and 1 %.
+try
+    var d = cd_data("slope_400")
+    var b = fit("y ~ x + (1 + x|g)", d, "gaussian", Prior())
+    var r = fit("y ~ x + (1 + x|g)", d)
+    for j = 1 to 2 do
+        cd_within("slope_400 mean " & j & " against REML", b.posterior_mean[j], get_coef(r)[j], r.se[j], 0.02)
+        cd_within("slope_400 SD " & j & " against REML", b.posterior_sd[j], r.se[j], r.se[j], 0.01)
+    end
+catch err
+    record_fail("slope_400: " & err.message)
+end
+
+end_section()
