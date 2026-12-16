@@ -1045,7 +1045,7 @@ int main(int argc, char **argv)
 				std::ifstream in(shape_path.data());
 				xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 			}
-			for (const char *tag : { "OutputFlatness", "FlatnessScale", "Frames" })
+			for (const char *tag : { "OutputFlatness", "FlatnessScale", "Frames", "KeepFramesInside" })
 			{
 				auto a = xml.find(std::string("<") + tag + ">");
 				auto b = xml.find(std::string("</") + tag + ">");
@@ -1057,8 +1057,9 @@ int main(int argc, char **argv)
 				out << xml;
 			}
 			auto old_query = Handle<SpectralMomentsQuery>::make(nullptr, old_path);
-			check(!old_query->output_flatness() && old_query->frame_count() == 1 && old_query->moment_count() == 4,
-			      "spectral shape: an old query has no flatness and one frame");
+			check(!old_query->output_flatness() && old_query->frame_count() == 1 && old_query->moment_count() == 4 &&
+			      !old_query->keep_frames_inside(),
+			      "spectral shape: an old query has no flatness, one frame, and measures across the interval boundaries");
 
 			String shape_conc_path = filesystem::join(dir, "shape.phon-conc");
 			ratio_conc->set_path(shape_conc_path, false);
@@ -1071,6 +1072,94 @@ int main(int argc, char **argv)
 			check(conc_xml.find("<HasFlatness>true</HasFlatness>") != std::string::npos &&
 			      conc_xml.find("<FlatnessScale>linear</FlatnessScale>") != std::string::npos,
 			      "spectral shape: a saved concordance records its flatness column and scale");
+		}
+		// Spectral shape: frames kept inside the interval. An interval shorter than the span of the frames is not
+		// measured and is counted; a point near a boundary is measured with the span moved inside the interval.
+		{
+			auto make_shape = [&](bool inside, double window, int frames) {
+				auto q = Handle<SpectralMomentsQuery>::make(nullptr, String());
+				q->add_constraint(make_constraint("cat"), false);
+				q->set_selection(annotations);
+				q->set_window_duration(window);
+				q->set_frame_count(frames);
+				q->set_keep_frames_inside(inside);
+				return q;
+			};
+			auto interval_of = [](QueryMatch &m) {
+				auto *t = m.reference_target();
+				if (!t) t = m.get(1);
+				return t->end_time - t->start_time;
+			};
+			auto all_nan = [](const QueryMatch &m) {
+				for (double v : m.measurements) if (!std::isnan(v)) return false;
+				return true;
+			};
+
+			// The matched intervals all last 100 ms: 3 frames spanning 120 ms do not fit, 3 frames spanning 80 ms do.
+			auto probe = make_shape(true, 0.005, 1);
+			auto probe_conc = probe->execute();
+			bool all_100ms = probe_conc->match_count() == 36;
+			for (intptr_t i = 0; i < probe_conc->match_count(); i++) {
+				if (std::abs(interval_of(probe_conc->get_match(i)) - 0.1) > 1e-6) all_100ms = false;
+			}
+			check(all_100ms, "keep inside: 36 intervals of 100 ms");
+			int frames = 3;
+			auto count_missing = [&](const Handle<Concordance> &c) {
+				int n = 0;
+				for (intptr_t i = 0; i < c->match_count(); i++) n += all_nan(c->get_match(i));
+				return n;
+			};
+			auto too_long = make_shape(true, 0.06, frames); // span 120 ms
+			auto too_long_conc = too_long->execute();
+			check(too_long->too_short_count() == 36 && count_missing(too_long_conc) == 36,
+			      "keep inside: intervals shorter than the frames are counted and not measured");
+			auto fitting = make_shape(true, 0.04, frames);  // span 80 ms
+			auto fitting_conc = fitting->execute();
+			check(fitting->too_short_count() == 0 && count_missing(fitting_conc) == 0,
+			      "keep inside: intervals longer than the frames are measured");
+			double window = 0.06;
+
+			auto outside = make_shape(false, window, frames);
+			auto outside_conc = outside->execute();
+			check(outside->too_short_count() == 0 && count_missing(outside_conc) == 0,
+			      "keep inside off: every interval is measured, frames included");
+
+			// Points at 0 % and 1 % both lie within half a span of the start: kept inside, they are measured at the
+			// same place; otherwise they are not.
+			auto edge_points = [&](bool keep) {
+				auto q = make_shape(keep, 0.005, 3);
+				q->set_method(SpectralMomentsQuery::Method::NPoint);
+				Array<double> pts;
+				pts.append(0);
+				pts.append(1);
+				q->set_measurement_points(std::move(pts));
+				auto c = q->execute();
+				int same = 0, measured = 0;
+				for (intptr_t i = 0; i < c->match_count(); i++)
+				{
+					auto &v = c->get_match(i).measurements;
+					int fpp = q->moment_count();
+					if (std::isnan(v[0])) continue;
+					measured++;
+					bool eq = true;
+					for (int k = 0; k < fpp; k++) if (v[k] != v[fpp + k]) eq = false;
+					same += eq;
+				}
+				return std::make_pair(same, measured);
+			};
+			auto kept = edge_points(true);
+			auto free = edge_points(false);
+			check(kept.second == 36 && kept.first == 36, "keep inside: points near the start are moved inside the interval");
+			check(free.second == 36 && free.first < 36, "keep inside off: points near the start are measured where they are");
+
+			String path = filesystem::join(dir, "inside.phon-query");
+			auto saved = handle_cast<SpectralMomentsQuery>(outside->copy());
+			saved->set_selection(Array<Handle<Annotation>>());
+			saved->set_path(path, false);
+			saved->save();
+			auto loaded = Handle<SpectralMomentsQuery>::make(nullptr, path);
+			check(!loaded->keep_frames_inside(), "keep inside: the setting is saved");
+			check(Handle<SpectralMomentsQuery>::make(nullptr, String())->keep_frames_inside(), "keep inside: on by default");
 		}
 		check_query("voice quality + H1-H2",
 		            [] { return Handle<VoiceQualityQuery>::make(nullptr, String()); },

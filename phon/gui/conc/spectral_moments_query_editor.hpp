@@ -110,6 +110,7 @@ private:
 	QCheckBox *m_preemph_check = nullptr;
 	QLineEdit *m_preemph_edit = nullptr;
 	QLineEdit *m_frames_edit = nullptr;
+	QCheckBox *m_keep_inside_check = nullptr;
 
 	// Moment selection
 	QCheckBox *m_cog_check = nullptr;

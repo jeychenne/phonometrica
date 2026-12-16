@@ -133,6 +133,12 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	                             "frames span window × (n + 1) / 2. Averaging makes the measures less noisy, "
 	                             "flatness in particular. 1 = a single window."));
 	param_row1->addWidget(m_frames_edit);
+	m_keep_inside_check = new QCheckBox(tr("Keep frames inside the interval"));
+	m_keep_inside_check->setChecked(true);
+	m_keep_inside_check->setToolTip(tr("Do not measure outside the matched interval: near its boundaries, the frames are "
+	                                   "moved inside the interval, and an interval shorter than the frames is not "
+	                                   "measured. Otherwise, the frames include the neighbouring sounds."));
+	param_row1->addWidget(m_keep_inside_check);
 	param_row1->addStretch();
 	outer->addLayout(param_row1);
 
@@ -444,6 +450,7 @@ void SpectralMomentsQueryEditor::parseQuery()
 	int frames = m_frames_edit->text().toInt(&ok);
 	if (!ok || frames < 1) throw std::runtime_error("Invalid number of frames (must be a positive integer)");
 	m_query->set_frame_count(frames);
+	m_query->set_keep_frames_inside(m_keep_inside_check->isChecked());
 
 	// Output selection (at least one must be checked)
 	m_query->set_output_cog(m_cog_check->isChecked());
@@ -513,6 +520,16 @@ void SpectralMomentsQueryEditor::onExecute()
 		m_concordance = m_query->execute();
 		progress.close();
 		if (m_query->modified()) Project::updated();
+		if (int n = m_query->too_short_count(); n > 0)
+		{
+			int frames = m_query->frame_count();
+			auto ms = QString::number(m_query->window_duration() * 1000, 'g', 4);
+			auto what = (frames == 1) ? tr("1 frame of %1 ms").arg(ms) : tr("%1 frames of %2 ms").arg(frames).arg(ms);
+			auto span = QString::number(m_query->frame_span() * 1000, 'g', 4);
+			QMessageBox::information(this, tr("Spectral shape"),
+			        tr("%1 of %2 intervals were too short to compute %3 (they span %4 ms). They were not measured.")
+			                .arg(n).arg(m_concordance->match_count()).arg(what).arg(span));
+		}
 		accept();
 	} catch (std::exception &e) {
 		progress.close();
@@ -606,6 +623,7 @@ void SpectralMomentsQueryEditor::loadQuery()
 	m_preemph_edit->setText(QString::number(m_query->preemphasis(), 'f', 0));
 	m_preemph_edit->setEnabled(m_query->use_preemphasis());
 	m_frames_edit->setText(QString::number(m_query->frame_count()));
+	m_keep_inside_check->setChecked(m_query->keep_frames_inside());
 
 	// Output selection
 	m_cog_check->setChecked(m_query->output_cog());

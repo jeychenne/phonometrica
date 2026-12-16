@@ -25,6 +25,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/utils/file_system.hpp>
+#include <algorithm>
 
 namespace phonometrica {
 
@@ -126,6 +127,7 @@ void SpectralMomentsQuery::clear()
 	m_preemph = 50.0;
 	m_use_preemph = true;
 	m_frames = 1;
+	m_keep_inside = true;
 	m_out_cog = true;
 	m_out_spread = true;
 	m_out_skewness = true;
@@ -141,7 +143,7 @@ void SpectralMomentsQuery::clear()
 Handle<Concordance> SpectralMomentsQuery::execute()
 {
 	auto matches = search();
-	int count = (int)matches.size();
+	m_too_short = 0;
 
 	measure_matches(matches, [this](QueryMatch &m) {
 		try
@@ -225,8 +227,23 @@ void SpectralMomentsQuery::measure_match(QueryMatch &match) const
 		if (m_out_kurtosis) match.measurements[idx++] = sm.kurtosis;
 		if (m_out_flatness) match.measurements[idx++] = sm.flatness;
 	};
+	// With the frames kept inside the interval, a match shorter than the span of the frames is not measured, and a
+	// point too close to a boundary is measured with the span moved inside the interval.
+	const double span = frame_span();
+	const double half = span / 2.0;
+	if (m_keep_inside && (t2 - t1) < span - 1e-9)
+	{
+		m_too_short++;
+		fill_missing(match);
+		return;
+	}
 	auto measure_at = [&](double t)
 	{
+		if (m_keep_inside)
+		{
+			double lo = t1 + half, hi = t2 - half;
+			t = (lo < hi) ? std::clamp(t, lo, hi) : (t1 + t2) / 2.0;
+		}
 		auto shape = compute_spectral_shape_at(sound, channel(), t, m_window_duration, m_window_type, m_min_freq,
 		                                       m_max_freq, effective_preemph, m_frames);
 		// Converted here, so that the n-point average is taken on the scale of the output.
@@ -353,6 +370,7 @@ Handle<Query> SpectralMomentsQuery::copy() const
 	c->m_preemph = m_preemph;
 	c->m_use_preemph = m_use_preemph;
 	c->m_frames = m_frames;
+	c->m_keep_inside = m_keep_inside;
 	c->m_out_cog = m_out_cog;
 	c->m_out_spread = m_out_spread;
 	c->m_out_skewness = m_out_skewness;
@@ -442,8 +460,10 @@ void SpectralMomentsQuery::load()
 		}
 		else if (node.name() == str("SpectralMomentsSettings"))
 		{
-			// Queries saved before flatness was added have no OutputFlatness: they keep their columns.
+			// Queries saved before flatness was added have no OutputFlatness: they keep their columns. Nor do they have
+			// KeepFramesInside: they keep measuring across the boundaries of the interval.
 			m_out_flatness = false;
+			m_keep_inside = false;
 			for (auto child = node.first_child(); child; child = child.next_sibling())
 			{
 				if (child.name() == str("Method"))
@@ -509,6 +529,10 @@ void SpectralMomentsQuery::load()
 				else if (child.name() == str("Frames"))
 				{
 					m_frames = std::max(child.text().as_int(1), 1);
+				}
+				else if (child.name() == str("KeepFramesInside"))
+				{
+					m_keep_inside = child.text().as_bool(true);
 				}
 				else if (child.name() == str("OutputCOG"))
 				{
@@ -613,6 +637,7 @@ void SpectralMomentsQuery::write()
 	add_data_node(sm_node, "Preemphasis", String::format("%.1f", m_preemph));
 	add_data_node(sm_node, "UsePreemphasis", String::convert(m_use_preemph));
 	add_data_node(sm_node, "Frames", String::format("%d", m_frames));
+	add_data_node(sm_node, "KeepFramesInside", String::convert(m_keep_inside));
 	add_data_node(sm_node, "OutputCOG", String::convert(m_out_cog));
 	add_data_node(sm_node, "OutputSpread", String::convert(m_out_spread));
 	add_data_node(sm_node, "OutputSkewness", String::convert(m_out_skewness));

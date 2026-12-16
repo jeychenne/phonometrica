@@ -25,6 +25,7 @@
 
 #include <phon/application/conc/query.hpp>
 #include <phon/analysis/signal_processing.hpp>
+#include <atomic>
 
 namespace phonometrica {
 
@@ -81,6 +82,18 @@ public:
 	/// Number of overlapping frames whose power spectra are averaged (Welch's method). 1 = a single window.
 	int frame_count() const { return m_frames; }
 	void set_frame_count(int n) { m_frames = std::max(n, 1); }
+
+	/// Keep the frames inside the matched interval: the span of the frames is moved inside the interval when a
+	/// measurement point is too close to its boundaries, and a match shorter than the span is not measured (NaN).
+	bool keep_frames_inside() const { return m_keep_inside; }
+	void set_keep_frames_inside(bool b) { m_keep_inside = b; }
+
+	/// Duration (in seconds) of the frames together: window × (n + 1) / 2.
+	double frame_span() const { return m_window_duration * (m_frames + 1) / 2.0; }
+
+	/// Number of matches of the last execution that were too short for the frames (when they are kept inside the
+	/// interval).
+	int too_short_count() const { return m_too_short.load(); }
 
 	/// Which measures to include in the output.
 	bool output_cog() const { return m_out_cog; }
@@ -168,6 +181,10 @@ private:
 	double m_preemph = 50.0;            // Hz threshold for pre-emphasis
 	bool m_use_preemph = true;
 	int m_frames = 1;                   // frames averaged (Welch's method)
+	bool m_keep_inside = true;          // keep the frames inside the matched interval
+
+	// Matches too short for the frames in the last execution. Incremented by measurement workers.
+	mutable std::atomic<int> m_too_short{0};
 
 	// Output selection
 	bool m_out_cog      = true;

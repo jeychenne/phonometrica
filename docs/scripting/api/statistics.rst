@@ -1112,7 +1112,8 @@ that the LOO approximation may be poor for those observations.
 Log-marginal likelihood, :math:`\log p(y)`, with the coefficients, the random effects and the hyperparameters
 integrated out under their priors (normalising constants included, so that it does not depend on the origin or
 the unit of a predictor under the default priors, and moves by :math:`-n \log c` when the response of a Gaussian
-model is multiplied by :math:`c`): by quadrature over σ for a Gaussian model without random effects; otherwise by
+or Student-*t* model is multiplied by :math:`c`; in a GAM, by :math:`-(n - M) \log c`, *M* the number of
+directions of the smooths that their penalties leave unpenalized, whose prior is flat): by quadrature over σ for a Gaussian model without random effects; otherwise by
 the Laplace approximation over the hyperparameters of their posterior, in which the coefficients (and random
 effects) are integrated out, exactly for a Gaussian mixed model and by the Laplace approximation otherwise. NaN for
 frequentist models.
@@ -1167,7 +1168,8 @@ random smooth ``s(x, g, bs=fs, xt=cr)`` three (the wiggliness, then the ridges o
 straight lines; see *Random smooths* in the chapter on statistical analysis). They are on
 ``mgcv``'s scale (``log10(m$sp)``) for the response as given, the Student-*t* family included (its
 fit is made on a rescaled response and carried back, so that it is the same model in every unit:
-multiplying the response by *c* shifts these values by :math:`-2 \log_{10} c`).
+multiplying the response by *c* shifts these values by :math:`-2 \log_{10} c`; a Bayesian fit too, at
+the posterior mode of the hyperparameters).
 
 .. attribute:: smoothing_score
 

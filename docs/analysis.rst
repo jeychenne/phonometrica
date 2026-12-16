@@ -712,7 +712,10 @@ noise (synthetic or resynthesized curves), whose criterion keeps improving in it
 the bound while the fit no longer changes, and is then reported as an ordinary fit. Only if the fit
 would still change beyond the bound (the criterion lower and the fitted values moving by more than
 :math:`10^{-5}` of their spread a quarter of a decade further) was the search cut short: the fit then
-carries a warning and is marked as not well identified.
+carries a warning and is marked as not well identified. A Bayesian GAM gets the same check at the
+posterior mode of its hyperparameters, on their posterior density (beyond the bound, the smoothing
+parameter would be held at its value on the bound and the posterior of the smooth's standard deviation
+would be its prior); it gets no note about a variance estimated as zero.
 
 The Student-*t* family has a scale σ of its own, so its smoothing parameters change with the unit of
 the response (multiplying the response by *c* divides them by :math:`c^2`). Phonometrica fits a
@@ -721,8 +724,12 @@ absolute deviation of the residuals of the parametric part) and carries the resu
 fit is the same model in every unit: the same EDF and ν, σ and the coefficients proportional to the
 unit, the log-likelihood shifted by :math:`-n \log c`, and the smoothing parameters reported on
 ``mgcv``'s scale for the response as given. (A response in large units, such as a spectral moment in
-Hz, used to be oversmoothed without warning.) Bayesian Student-*t* GAMs are not rescaled, because
-their priors are stated in the units of the response.
+Hz, used to be oversmoothed without warning.) A Bayesian Student-*t* GAM is fitted on the rescaled
+response too, with its priors carried to that scale: the priors are stated in the units of the
+response, the default ones as well as those set by the user, and their scales (and the mean of the
+prior of a coefficient) are divided by the same constant. The posterior is then the same in every
+unit: ν unchanged; the coefficients, σ, the standard deviations of the smooths, the fitted values and
+the predictions proportional to the unit; WAIC and LOO-IC shifted by :math:`2n \log c`.
 
 Smooths work with the rest of the engine: Bayesian priors, posterior predictive checks,
 WAIC/LOO comparison, estimated marginal means, their contrasts and slopes (the smooths evaluated at the means of
@@ -3482,7 +3489,12 @@ frequentist test statistics:
   effects, and with the Laplace approximation otherwise (over the hyperparameters, the
   coefficients being integrated out). It includes the normalising constants of the priors, so
   that under the default priors it does not depend on the origin or the unit of a predictor,
-  and a response multiplied by :math:`c` lowers it by exactly :math:`n \log c`.
+  and a response multiplied by :math:`c` lowers it by exactly :math:`n \log c` when every
+  coefficient has a proper prior. In a GAM the unpenalized part of a smooth (its straight line,
+  the null space of its penalty) has a flat prior, which is improper: each such direction raises
+  the log marginal likelihood by :math:`\log c`, so that it moves by :math:`-(n - M) \log c`, *M*
+  the number of these directions. Bayes factors between GAMs whose smooths have different
+  unpenalized parts therefore depend on the unit of the response.
 
 **Hyperparameter posteriors:**
 

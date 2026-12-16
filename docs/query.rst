@@ -437,6 +437,14 @@ The spectral shape query editor extends the text query editor with a panel for a
   by half and are centred together on the measurement point, so that *n* frames span *window* × (*n* + 1) / 2: with
   a 25 ms window, 3 frames span 50 ms. Averaging makes all the measures less noisy, flatness in particular, at the
   cost of a longer stretch of signal. The default, 1, is a single window.
+- **Keep frames inside the interval** (on by default): the frames never extend beyond the matched interval. When a
+  measurement point is too close to a boundary of the interval, the frames are moved inside the interval (the measure
+  time reported is that of the point). An interval shorter than the frames (*window* × (*n* + 1) / 2) is not measured
+  and its values are missing; a message says how many intervals were too short. Off, the frames are always centred on
+  the measurement point and include the neighbouring sounds when they extend beyond the interval, as in queries saved
+  by earlier versions. The number of frames and the window stay the same for every interval: with fewer frames,
+  flatness is biased downwards (see above), and with shorter windows the frequency resolution changes, so that short
+  intervals would differ from long ones for that reason alone.
 - **Min frequency** and **Max frequency**: the frequency range over which the moments are computed.
   By default, the full range from 0 Hz to the Nyquist frequency is used. You can restrict the range
   to focus on a particular spectral region (e.g. 1000–11025 Hz to exclude low-frequency voicing energy).

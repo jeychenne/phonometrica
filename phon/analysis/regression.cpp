@@ -3319,7 +3319,13 @@ static std::string join_names(const std::vector<std::string> &names)
 //   - on the upper bound: a straight line (the null space of the penalty)
 //     is a legitimate estimate. For a random-effect smooth it means that its
 //     variance is estimated as zero: a note, in the words of the mixed
-//     models' boundary fits, and the fit stays well identified.
+//     models' boundary fits, and the fit stays well identified (frequentist
+//     fits only: zero_note).
+// A Bayesian fit is checked in the same way at the posterior mode of the
+// hyperparameters (fix batch 19), on its negative log posterior (see
+// penalized_glm_core): beyond the bound of the search the likelihood of the
+// smoothing parameter is held at its value on the bound, so that the
+// posterior of the smooth's standard deviation continues as its prior.
 struct BoundTrial
 {
 	double score = std::numeric_limits<double>::quiet_NaN();
@@ -3329,7 +3335,7 @@ struct BoundTrial
 static void check_lambda_bounds(Model &model, const std::vector<SmoothColumnRange> &ranges, const PenaltySet &pen,
                                 const std::vector<double> &ll,
                                 const std::function<BoundTrial(const std::vector<double> &)> &trial,
-                                bool ratio_criterion)
+                                bool ratio_criterion, bool zero_note = true)
 {
 	if (pen.blocks.size() != ranges.size()) return;
 	std::vector<std::string> cut, zero;
@@ -3384,7 +3390,8 @@ static void check_lambda_bounds(Model &model, const std::vector<SmoothColumnRang
 			}
 		}
 		// A random smooth (bs=fs) has two or three variances: zero when all are.
-		if ((sr.basis == "re" || sr.basis == "fs") && all_upper) zero.emplace_back(lab.data(), (size_t) lab.size());
+		if (zero_note && (sr.basis == "re" || sr.basis == "fs") && all_upper)
+			zero.emplace_back(lab.data(), (size_t) lab.size());
 	}
 	if (!cut.empty())
 	{
@@ -7069,15 +7076,27 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	}
 
 	check_penalized_fit(edf_total, p, model.smooth_terms, final_fit.score, !bayes);
-	if (!bayes && !lambda_fixed && K > 0)
+	if (!lambda_fixed && K > 0)
 	{
+		// A Bayesian fit: the negative log posterior of the hyperparameters
+		// at the mode of the extra parameters (hyper_eval without their
+		// priors, which do not change here), with the smoothing parameters
+		// not clamped to the bounds.
 		check_lambda_bounds(model, smooth_ranges, pen, log_lambda, [&](const std::vector<double> &ll) {
 			PirlsFit f = pirls(fam_cur, ll, final_fit.eta, final_fit.mu, final_fit.beta, true);
 			BoundTrial t;
 			t.score = f.score;
+			if (bayes && std::isfinite(t.score))
+			{
+				for (intptr_t m = 0; m < K; m++)
+				{
+					const double lt = std::log(ref_sd[m]) - 0.5 * M_LN10 * ll[m];
+					t.score -= priors->variance_components.log_density(std::exp(lt)) + lt;
+				}
+			}
 			if (std::isfinite(f.score)) t.eta = f.eta;
 			return t;
-		}, false);
+		}, false, !bayes);
 	}
 
 	// ── Bayesian fit: integration over the hyperparameters ───────
@@ -7134,8 +7153,45 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 // H̃/s₀² and S_λ = S̃_λ/s₀², so ½ log|H + S_λ| − ½ log|S_λ|₊ changes by
 // −M_p log s₀), and log10 λ − 2 log10 s₀, so that λ stays on mgcv's scale
 // (scat; constants checked against mgcv). EDF, ν and the tests are unchanged.
-// A Bayesian fit is not rescaled: the priors of σ and of the coefficients
-// are in the units of the response.
+//
+// A Bayesian fit is rescaled too (fix batch 19, audit A5a-F4): τ_m = c_m/√λ_m
+// is in the units of the response, so the same box confined it. Its priors
+// are stated in the units of the data (the data-scaled defaults as well as
+// the user's), and are carried to y/s₀ by scale_response_priors: the mean
+// and SD of every normal prior of a parametric coefficient, the scale of the
+// priors of the smooths' SDs and of σ, all divided by s₀. The densities of
+// log τ and log σ are then the same functions of the same quantities (the
+// Jacobians of the log coordinates are unchanged), the prior of ν is
+// unit-free, and the posterior on y/s₀ is the posterior on y with β, τ and σ
+// divided by s₀. Carried back, besides the above: the posterior summaries of
+// the coefficients (means, modes, medians, SDs and intervals × s₀, pd
+// unchanged), the mixture of PosteriorForm (means × s₀, covariances × s₀²),
+// the summaries of τ and σ (× s₀; ν unchanged), WAIC and LOO (each pointwise
+// log density − log s₀; the effective numbers of parameters, standard errors
+// and Pareto k unchanged), and the log marginal likelihood −(n − M_flat) log s₀,
+// M_flat the number of directions with a flat prior (the null spaces of the
+// penalties: with y → cy, dβ there becomes c dβ, so −n log c holds only when
+// every coefficient has a proper prior). The model keeps the priors as the
+// user stated them.
+static PriorSpec scale_response_priors(const PriorSpec &priors, double s0)
+{
+	PriorSpec q = priors;
+	auto normal = [s0](NormalPrior &np) {
+		np.mean /= s0;
+		np.sd /= s0;
+	};
+	// PC: P(τ > u) = α; half-Cauchy, half-normal: scale. All scale families.
+	auto sd_prior = [s0](VariancePrior &vp) { vp.param1 /= s0; };
+	normal(q.fixed_effects);
+	for (auto &kv : q.coefficient_priors) normal(kv.second);
+	for (auto &kv : q.auto_coefficient_priors) normal(kv.second);
+	sd_prior(q.variance_components);
+	sd_prior(q.residual);
+	for (auto &kv : q.variance_term_priors) sd_prior(kv.second);
+	q.default_scale /= s0;
+	return q;
+}
+
 static double student_response_scale(const Array<double> &y, const Array<double> &X, intptr_t n_parametric,
                                      const Array<double> &offset)
 {
@@ -7173,7 +7229,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     const PriorSpec *priors,
                     const Array<String> *coef_names)
 {
-	if (fam.name != "student" || priors != nullptr)
+	if (fam.name != "student")
 		return penalized_glm_core(y, X, fam, n_parametric, smooth_ranges, progress, max_iter, offset, reml_requested,
 		                          priors, coef_names, 0.0, nullptr);
 
@@ -7189,8 +7245,10 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	}
 	const double shift = 2.0 * std::log10(s0);
 	double M_p = 0;
+	PriorSpec scaled_priors;
+	if (priors) scaled_priors = scale_response_priors(*priors, s0);
 	Model model = penalized_glm_core(ys, X, fam, n_parametric, smooth_ranges, progress, max_iter, offs, reml_requested,
-	                                 priors, coef_names, shift, &M_p);
+	                                 priors ? &scaled_priors : nullptr, coef_names, shift, &M_p);
 
 	const double ls = std::log(s0);
 	model.y = y;
@@ -7207,6 +7265,42 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	model.deviance += 2.0 * (double) n * ls;
 	if (std::isfinite(model.smoothing_score)) model.smoothing_score += ((double) n - M_p) * ls;
 	for (intptr_t j = 0; j < model.smooth_log_lambda.size(); j++) model.smooth_log_lambda[j] -= shift;
+	if (priors)
+	{
+		auto times = [](Array<double> &a, double c) {
+			for (intptr_t j = 0; j < a.size(); j++) a.data()[j] *= c;
+		};
+		auto plus = [](Array<double> &a, double c) {
+			for (intptr_t j = 0; j < a.size(); j++) a.data()[j] += c;
+		};
+		times(model.posterior_mean, s0);
+		times(model.posterior_mode, s0);
+		times(model.posterior_median, s0);
+		times(model.posterior_sd, s0);
+		times(model.ci_lower, s0);
+		times(model.ci_upper, s0);
+		for (auto &v : model.posterior.mean) v *= s0;
+		for (auto &v : model.posterior.cov) v *= s0 * s0;
+		for (auto &v : model.posterior.skew) v *= s0 * s0 * s0;
+		for (intptr_t j = 0; j < model.hyper_names.size(); j++)
+		{
+			if (model.hyper_names[j] == "nu(student)") continue;   // the SDs of the smooths and σ
+			model.hyper_posterior_mean[j] *= s0;
+			model.hyper_posterior_sd[j] *= s0;
+			model.hyper_ci_lower[j] *= s0;
+			model.hyper_ci_upper[j] *= s0;
+		}
+		// Every coefficient but the parametric ones has a flat prior on the
+		// null spaces of the penalties (see M_flat in penalized_glm_core).
+		const double M_flat = M_p - (double) n_parametric;
+		model.log_marginal -= ((double) n - M_flat) * ls;
+		model.waic += 2.0 * (double) n * ls;
+		model.lppd -= (double) n * ls;
+		plus(model.elpd_i, -ls);
+		model.loo_ic += 2.0 * (double) n * ls;
+		plus(model.elpd_loo_i, -ls);
+		model.priors = *priors;
+	}
 	return model;
 }
 

@@ -1,0 +1,224 @@
+# =====================================================================
+# test_student_gam_units.phon — a Bayesian Student-t GAM is the same
+# model in every unit of the response (fix batch 19, audit A5a-F4)
+# =====================================================================
+# For the Student t, the standard deviation of a smooth, tau = c / sqrt(lambda),
+# is in the units of the response, so its smoothing parameter scales as
+# 1 / unit^2, and the search confines log10(lambda) to [-5, 12]. In large
+# units the smooth was forced towards a line and a random effect towards zero,
+# and sigma and nu absorbed the misfit. Fix batch 13 fitted the frequentist
+# Student-t GAM on y / s0 (s0 proportional to the unit); a Bayesian fit is now
+# fitted on y / s0 too, with its priors carried to that scale and everything
+# carried back.
+#
+# Data: test/data/student_gam_units/cog.tsv, the audit's reproducer: the centre
+# of gravity of a fricative, 30 tokens x 11 points, 10 speakers who differ by
+# 700 Hz, t_3 errors of scale 450 Hz; the response in Hz (y_hz), kHz, Hz x 10,
+# Hz + 10^6 (y_off), Hz x 10^-6 (y_tiny) and (Hz + 10^6) x 10^-6 (y_offtiny);
+# x = sin(17 i), a covariate without effect. newdata.tsv: three rows for predict().
+#
+# References:
+#   * Stan (reference_student_gam_units.json, gen_reference_student_gam_units.R):
+#     y_hz ~ s(time) + s(spk, bs=re) with the default priors, the model exactly
+#     as Phonometrica defines it; the tolerances of test_gam.phon. Before the
+#     fix the smoothing parameter of the speakers sat on the bound of the
+#     search and the intercept SD was 105 against Stan's 260.
+#   * The fit in Hz, for every other unit: with the response multiplied by c
+#     (and shifted by o), the posterior is the same with every coefficient,
+#     sigma and the smooths' SDs multiplied by c, nu unchanged; log10(lambda)
+#     shifted by -2 log10(c); WAIC and LOO by 2 n log(c) (each pointwise log
+#     density by -log c); and the log marginal likelihood by -(n - M) log(c),
+#     M the number of directions with a flat prior (one here: the straight line
+#     of s(time), the null space of its penalty; dbeta there becomes c dbeta).
+#     Fits in different units are the same computation up to rounding:
+#     measured gaps are about 1e-10 (relative), checked to 1e-6.
+#   * The same with priors set by the user and stated in each unit (the values
+#     converted by the user): set_residual, set_variance, set_fixed by position
+#     and by name, on the intercept and on a slope.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var REF = resolve_sibling("reference_student_gam_units.json")
+var refs = load_reference(REF)["models"]
+var d = load(resolve_data_path("student_gam_units/cog.tsv"))
+var nd = load(resolve_data_path("student_gam_units/newdata.tsv"))
+var N = 330
+var M_FLAT = 1
+var TOL = 1e-6
+
+# Hyperparameters and every coefficient against Stan (as test_gam.phon).
+function su_check_stan(tag as String, m as Object, reference as Object)
+    var h = reference["hyper"]
+    var names = h["names"]
+    for i = 1 to len(names) do
+        var name = names[i]
+        var j = find(m.hyper_names, name)
+        if j == 0 then
+            record_fail(tag & " hyper: '" & name & "' not found")
+        else
+            var s = h["post_sd"][i]
+            check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, 0.10 * s)
+            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.10, 0.0)
+            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.05, 0.10 * s)
+            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.05, 0.10 * s)
+        end
+    end
+    var bm = reference["beta"]["post_mean"]
+    var bs = reference["beta"]["post_sd"]
+    var b = get_coef(m)
+    check_int(tag & " number of coefficients", len(b), len(bm))
+    if len(b) == len(bm) then
+        for j = 1 to len(bm) do
+            check(tag & " beta mean[" & j & "]", b[j], bm[j], 0.0, 0.10 * bs[j])
+            check(tag & " beta sd[" & j & "]", m.se[j], bs[j], 0.05, 0.0)
+        end
+    end
+end
+
+# A fit in unit (c, o) against the fit in Hz: y = c * y_hz + o.
+function su_check_units(tag as String, m as Object, hz as Object, c as Number, o as Number)
+    var lc = log(c)
+    check(tag & ": nu", m.nu, hz.nu, TOL, 0.0)
+    check(tag & ": sigma", m.sigma / c, hz.sigma, TOL, 0.0)
+    var pm = m.posterior_mean
+    var rm = hz.posterior_mean
+    var rs = hz.posterior_sd
+    check_int(tag & ": number of parametric coefficients", len(pm), len(rm))
+    for j = 1 to len(rm) do
+        var shift = 0.0
+        if j == 1 then
+            shift = o
+        end
+        check(tag & ": posterior mean[" & j & "]", (pm[j] - shift) / c, rm[j], 0.0, TOL * rs[j])
+        check(tag & ": posterior mode[" & j & "]", (m.posterior_mode[j] - shift) / c, hz.posterior_mode[j], 0.0, TOL * rs[j])
+        check(tag & ": posterior SD[" & j & "]", m.posterior_sd[j] / c, rs[j], TOL, 0.0)
+        check(tag & ": 2.5% quantile[" & j & "]", (m.ci_lower[j] - shift) / c, hz.ci_lower[j], 0.0, TOL * rs[j])
+        check(tag & ": 97.5% quantile[" & j & "]", (m.ci_upper[j] - shift) / c, hz.ci_upper[j], 0.0, TOL * rs[j])
+    end
+    var b = get_coef(m)
+    var rb = get_coef(hz)
+    for j = 2 to len(rb) do
+        check(tag & ": coefficient[" & j & "]", b[j] / c, rb[j], 0.0, TOL * hz.se[j])
+        check(tag & ": SD of coefficient[" & j & "]", m.se[j] / c, hz.se[j], TOL, 0.0)
+    end
+    check_int(tag & ": number of hyperparameters", len(m.hyper_names), len(hz.hyper_names))
+    for j = 1 to len(hz.hyper_names) do
+        var s = c
+        if hz.hyper_names[j] == "nu(student)" then
+            s = 1
+        end
+        var hn = hz.hyper_names[j]
+        check(tag & ": mean of " & hn, m.hyper_posterior_mean[j] / s, hz.hyper_posterior_mean[j], TOL, 0.0)
+        check(tag & ": SD of " & hn, m.hyper_posterior_sd[j] / s, hz.hyper_posterior_sd[j], TOL, 0.0)
+        check(tag & ": 2.5% quantile of " & hn, m.hyper_ci_lower[j] / s, hz.hyper_ci_lower[j], TOL, 0.0)
+        check(tag & ": 97.5% quantile of " & hn, m.hyper_ci_upper[j] / s, hz.hyper_ci_upper[j], TOL, 0.0)
+    end
+    var ll = m.smooth_log_lambda
+    for j = 1 to len(ll) do
+        check(tag & ": log10(lambda)[" & j & "] + 2 log10(c)", ll[j] + 2 * lc / log(10), hz.smooth_log_lambda[j], 0.0, TOL)
+    end
+    check(tag & ": log marginal likelihood + (n - M) log(c)", m.log_marginal + (N - M_FLAT) * lc, hz.log_marginal, 0.0, TOL)
+    check(tag & ": WAIC - 2 n log(c)", m.waic - 2 * N * lc, hz.waic, 0.0, TOL)
+    check(tag & ": p_WAIC", m.p_waic, hz.p_waic, 0.0, TOL)
+    check(tag & ": SE of WAIC", m.se_waic, hz.se_waic, TOL, 0.0)
+    check(tag & ": LOO-IC - 2 n log(c)", m.loo_ic - 2 * N * lc, hz.loo_ic, 0.0, TOL)
+    check(tag & ": p_LOO", m.p_loo, hz.p_loo, 0.0, TOL)
+    check(tag & ": log-likelihood + n log(c)", m.loglik + N * lc, hz.loglik, 0.0, TOL)
+    var fv = m.fitted
+    var rf = hz.fitted
+    var worst = 0.0
+    for i = 1 to len(rf) do
+        var g = abs((fv[i] - o) / c - rf[i]) / hz.sigma
+        if g > worst then
+            worst = g
+        end
+    end
+    check(tag & ": fitted values (largest gap in sigma)", worst, 0.0, 0.0, TOL)
+    var p = predict(m, nd, {"bare": true})
+    var pr = predict(hz, nd, {"bare": true})
+    var f = get_column(p, "Fit")
+    var rf2 = get_column(pr, "Fit")
+    var se = get_column(p, "SE fit")
+    var rse = get_column(pr, "SE fit")
+    var lo = get_column(p, "CI lower")
+    var rlo = get_column(pr, "CI lower")
+    for i = 1 to len(rf2) do
+        check(tag & ": predict[" & i & "]", (f[i] - o) / c, rf2[i], 0.0, TOL * rse[i])
+        check(tag & ": SE of predict[" & i & "]", se[i] / c, rse[i], TOL, 0.0)
+        check(tag & ": lower bound of predict[" & i & "]", (lo[i] - o) / c, rlo[i], 0.0, TOL * rse[i])
+    end
+    if m.warning == hz.warning then
+        record_pass()
+    else
+        record_fail(tag & ": warning [" & m.warning & "], in Hz [" & hz.warning & "]")
+    end
+end
+
+# Priors set by the user, stated in the unit (c, o).
+function su_prior(c as Number, o as Number)
+    var p = Prior()
+    set_residual(p, "pc", 300 * c)
+    set_variance(p, "half_normal", 600 * c)
+    set_fixed(p, 0, 400 * c)
+    set_fixed(p, "Intercept", 5000 * c + o, 1500 * c)
+    set_fixed(p, "x", 50 * c, 200 * c)
+    return p
+end
+
+var units = ["y_khz", "y_x10", "y_off", "y_tiny", "y_offtiny"]
+var cs = [0.001, 10, 1, 1e-6, 1e-6]
+var os = [0, 0, 1000000, 0, 1]
+
+start_section("BAYESIAN STUDENT-T GAM IN HZ (Stan reference)")
+var reference = refs["A_hz"]
+var mA = fit(reference["formula"], d, "student", Prior())
+bayes_check_fit("A_hz", mA, reference, default_tolerance())
+su_check_stan("A_hz", mA, reference)
+# The smoothing parameter of the speakers is below the bound of the search in
+# Hz (log10(lambda) -5.7; the search runs on y / s0, the value is reported on
+# mgcv's scale for the response as given), and no warning.
+var ll_spk = mA.smooth_log_lambda[2]
+if ll_spk < -5.2 then
+    record_pass()
+else
+    record_fail("A_hz: log10(lambda) of s(spk, bs=re) is " & ll_spk & ", on or above the old bound -5")
+end
+if mA.warning == "" and mA.well_identified then
+    record_pass()
+else
+    record_fail("A_hz: unexpected warning [" & mA.warning & "]")
+end
+end_section()
+
+start_section("BAYESIAN STUDENT-T GAM: UNITS OF THE RESPONSE")
+var rhs = [" ~ s(time) + s(spk, bs=re)", " ~ s(time)"]
+var mHz = [mA, fit("y_hz ~ s(time)", d, "student", Prior())]
+for k = 1 to len(rhs) do
+    for i = 1 to len(units) do
+        var formula = units[i] & rhs[k]
+        var tag = formula
+        try
+            var m = fit(formula, d, "student", Prior())
+            su_check_units(tag, m, mHz[k], cs[i], os[i])
+        catch e
+            record_fail(tag & ": fit() threw exception: " & e.message)
+        end
+    end
+end
+end_section()
+
+start_section("BAYESIAN STUDENT-T GAM: PRIORS STATED IN EACH UNIT")
+var mU = fit("y_hz ~ x + s(time) + s(spk, bs=re)", d, "student", su_prior(1, 0))
+for i = 1 to len(units) do
+    var formula = units[i] & " ~ x + s(time) + s(spk, bs=re)"
+    var tag = formula & ", priors set by the user"
+    try
+        var m = fit(formula, d, "student", su_prior(cs[i], os[i]))
+        su_check_units(tag, m, mU, cs[i], os[i])
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+end_section()
