@@ -948,7 +948,6 @@ void Analysis::write()
 					add_data_node(pf_node, "Weights", doubles_to_string(pf.weight));
 					add_data_node(pf_node, "Means", doubles_to_string(pf.mean));
 					add_data_node(pf_node, "Covariances", doubles_to_string(pf.cov));
-					if (!pf.skew.empty()) add_data_node(pf_node, "Skew", doubles_to_string(pf.skew));
 				}
 			}
 
@@ -1589,15 +1588,12 @@ void Analysis::load()
 							else if (pfn == "Weights")     pf.weight = parse_doubles_vector(pft);
 							else if (pfn == "Means")       pf.mean = parse_doubles_vector(pft);
 							else if (pfn == "Covariances") pf.cov = parse_doubles_vector(pft);
-							else if (pfn == "Skew")        pf.skew = parse_doubles_vector(pft);
 						}
 						// A mixture whose arrays do not have their sizes is not
 						// used (the post hoc functions then say they approximate).
 						if (pf.kind == "mixture"
 						    && ((intptr_t) pf.weight.size() != pf.ncomp || (intptr_t) pf.mean.size() != pf.ncomp * pf.dim
-						        || (intptr_t) pf.cov.size() != pf.ncomp * pf.dim * pf.dim
-						        || (!pf.skew.empty()
-						            && (intptr_t) pf.skew.size() != pf.ncomp * stats::PosteriorForm::skew_size(pf.dim))))
+						        || (intptr_t) pf.cov.size() != pf.ncomp * pf.dim * pf.dim))
 							pf = stats::PosteriorForm();
 						m.posterior = std::move(pf);
 					}

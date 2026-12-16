@@ -80,6 +80,12 @@ import test_fixed_posterior
 # likelihood under changes of origin and unit.
 import test_mixed_posterior
 
+# Mixed models (fix batch 20, audit A5b-F3, F5, F10): the coefficients
+# given the hyperparameters from the observed information (negative
+# binomial, beta and Student t against Stan and s(g, bs=re)), pd from the
+# distribution of the interval, a model with many random effects.
+import test_mixed_conditional
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

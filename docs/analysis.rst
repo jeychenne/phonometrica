@@ -2531,10 +2531,13 @@ intercepts) and ``s(group, by=x, bs=re)`` terms (random slopes).
    with a symmetric approximation. Validated against ``brms`` (Stan) with the same prior, the result agrees closely on
    near-Gaussian data — for instance a 95% credible interval of [10.8, 41.9] against [10.6, 44.4] from Stan — and when
    ν is low. On models with random slopes and crossed random effects, ν can come out somewhat higher than Stan's
-   estimate (by about half a posterior standard deviation). This does not affect the estimates or credible intervals
-   for the regression coefficients, the random-effect standard deviations, or the model comparison scores (WAIC,
-   LOO-IC). Users who need precise uncertainty quantification specifically for ν are advised to verify the result with
-   an external MCMC tool.
+   estimate (by about half a posterior standard deviation). Given σ, ν and the random-effect standard deviations, the
+   regression coefficients of a mixed model are approximated by a normal distribution whose covariance comes from the
+   observed information (see `Estimation method`_). When ν is close to 2 their exact posterior has heavier tails than
+   that approximation, and their credible intervals are then somewhat too narrow; a random intercept written
+   ``s(g, bs=re)`` is corrected for it by importance sampling. Users who need precise uncertainty quantification for
+   ν, or for the coefficients of a model with a very heavy-tailed response, are advised to verify the result with an
+   external MCMC tool.
 
 
 .. note::
@@ -3189,15 +3192,31 @@ their priors on the logarithm of each, Jacobian included) are located at the mod
 posterior, :math:`p(\boldsymbol{\theta} \mid y)`, in which the coefficients
 :math:`\boldsymbol{\beta}` and the random effects are integrated out: exactly for a Gaussian
 model, and otherwise by the Laplace approximation in the coefficients and the random effects
-jointly, the approximation of INLA. The coefficients are then averaged over the hyperparameters
+jointly, the approximation of INLA. Given the hyperparameters, the posterior of the coefficients is
+approximated by a normal distribution: its covariance is the inverse of the curvature of the log
+posterior in the coefficients and the random effects at their conditional mode (the observed
+information, the same matrix as in the Laplace approximation of :math:`p(\boldsymbol{\theta} \mid y)`),
+and its mean is the conditional mode moved by the simplified Laplace correction, as for models
+without random effects. For a Gaussian response this distribution is exact. Its covariance is
+computed from the matrix of the random effects, sparse as in the frequentist fit, so that a model
+with thousands of groups costs about as much at each value of the hyperparameters as one evaluation
+of its posterior. The coefficients are then averaged over the hyperparameters
 (the grid integration described below), and ``posterior_mode`` gives their conditional mode at
 the mode of :math:`\boldsymbol{\theta}`. A random intercept written ``(1|g)`` and the same
 written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and the same log
 marginal likelihood. Earlier versions located the hyperparameters at the joint mode of
 :math:`\boldsymbol{\beta}` and :math:`\boldsymbol{\theta}`, the posterior that goes with
 maximum likelihood rather than REML, which made the variances of the random effects too small
-and the intervals too narrow when there were few groups. What remains is the error of the grid
-over the hyperparameters described below.
+and the intervals too narrow when there were few groups; and they took the covariance of the
+coefficients given the hyperparameters from the expected information (negative binomial, beta) or
+from the weights of the fitting algorithm (Student *t*) rather than the observed information, which
+made the intervals of the coefficients too narrow for these families. What remains is the error of
+the grid over the hyperparameters described below and, for the other families than the Gaussian,
+that of the normal approximation given the hyperparameters, which can make the intervals of the
+coefficients somewhat too narrow where the response is far from normal given the random effects:
+binary responses with few observations per group, and Student *t* responses with :math:`\nu`
+close to 2. A random intercept written ``s(g, bs=re)`` is corrected for it by importance sampling
+(see `Smooth terms in Bayesian models`_).
 
 .. note::
 
@@ -3453,7 +3472,9 @@ frequentist test statistics:
 - **pd**: the probability of direction, defined as
   :math:`\max\!\bigl(P(\beta > 0),\, P(\beta < 0)\bigr)`. This is the
   Bayesian counterpart to the frequentist *p*-value. A pd of 0.975 means there is a 97.5%
-  posterior probability that the effect has the same sign as the estimate. Significance codes
+  posterior probability that the effect has the same sign as the estimate. pd comes from the same
+  posterior distribution as the credible interval (for mixed models, the CDF of the mixture at 0),
+  so that it is at least 0.975 exactly when the 95% credible interval excludes 0. Significance codes
   are based on pd thresholds: \*\*\* (:math:`\mathrm{pd} \geq 0.999`),
   \*\* (:math:`\mathrm{pd} \geq 0.99`), \* (:math:`\mathrm{pd} \geq 0.975`),
   . (:math:`\mathrm{pd} \geq 0.95`).
@@ -3533,9 +3554,8 @@ pairwise contrasts using posterior-based inference:
   For a model whose posterior is a mixture over its hyperparameters (mixed models, models with smooth terms), that
   is the mixture :math:`\sum_k w_k\, \mathcal{N}(l'm_k, l'S_k l)`: the credible interval is equal-tailed, from the
   quantiles of the mixture, and pd is the posterior probability that :math:`l'\beta` has the sign of its estimate,
-  from the CDF of the mixture at 0 (with the same skewness correction as the coefficient table for non-Gaussian
-  mixed models with at most 30 fixed effects, and the same correction of the mixture as the coefficient table for
-  models with smooth terms). For
+  from the CDF of the mixture at 0 (with the same correction of the mixture as the coefficient table for models
+  with smooth terms). For
   a fixed-effects model the posterior is Gaussian: the interval is the posterior mean plus or minus a normal
   quantile times the posterior SD, and :math:`\mathrm{pd} = \Phi\!\bigl(|\hat{\delta}/\mathrm{SD}|\bigr)`.
   The contrast of a level with the reference level therefore has exactly the credible interval and pd of that

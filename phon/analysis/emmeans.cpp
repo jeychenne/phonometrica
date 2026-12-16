@@ -675,38 +675,8 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 	r.lower = quantile(q_lo);
 	r.upper = quantile(q_hi);
 	const double p_positive = 1.0 - cdf(0.0);
-	double pd = (mean >= 0) ? p_positive : 1.0 - p_positive;
+	const double pd = (mean >= 0) ? p_positive : 1.0 - p_positive;
 
-	// The Edgeworth correction of the table's pd (non-Gaussian mixed models):
-	// the third cumulant of l'β in component k is Σ T_abc l_a l_b l_c.
-	const intptr_t T = PosteriorForm::skew_size(d);
-	if (!pf.skew.empty() && (intptr_t) pf.skew.size() == K * T)
-	{
-		double correction = 0.0;
-		for (intptr_t k = 0; k < K; k++)
-		{
-			const double *t = pf.skew.data() + k * T;
-			double S3 = 0.0;
-			intptr_t pos = 0;
-			for (intptr_t a = 0; a < d; a++)
-				for (intptr_t b = a; b < d; b++)
-					for (intptr_t c = b; c < d; c++, pos++)
-					{
-						const double la = a < dl ? l[a] : 0.0, lb = b < dl ? l[b] : 0.0, lc = c < dl ? l[c] : 0.0;
-						if (la == 0.0 || lb == 0.0 || lc == 0.0) continue;
-						const double mult = (a == b && b == c) ? 1.0 : (a == b || b == c) ? 3.0 : 6.0;
-						S3 += mult * t[pos] * la * lb * lc;
-					}
-			if (S3 == 0.0) continue;
-			const double var_k = vk[(size_t) k];
-			if (var_k <= 0) continue;
-			const double sd_k = std::sqrt(var_k);
-			const double z = mk[(size_t) k] / sd_k;
-			const double phi_z = std::exp(-0.5 * z * z) / std::sqrt(2.0 * M_PI);
-			correction += pf.weight[(size_t) k] * (S3 / (6.0 * sd_k * sd_k * sd_k)) * phi_z * (z * z - 1.0);
-		}
-		pd += (mean >= 0) ? correction : -correction;
-	}
 	r.pd = std::clamp(pd, 0.0, 1.0);
 	r.mixture = true;
 	return r;

@@ -1004,8 +1004,8 @@ static Eigen::SparseMatrix<double> build_full_H_sparse(
 // as a (p+J) × (p+J) sparse matrix.  Used by solve_pirls (Phase 1 main
 // optimizer for non-Gaussian GLMMs). The Gaussian objective does not build
 // it: it uses GaussianSystem (the system in lme4's form, with the
-// cross-products accumulated once per fit); solve_gaussian_henderson, which
-// the Bayesian grid integration still calls, builds a dense matrix.
+// cross-products accumulated once per fit); so does the Bayesian grid
+// integration (solve_gaussian_henderson, dense, is left to its diagnostics).
 //
 // For the schwa benchmark (p≈6, J=1256), the dense build was the dominant
 // cost of every PIRLS iteration (~250 ms × tens of inner iterations × tens
@@ -1400,20 +1400,58 @@ static double student_full_log_det_H_hybrid(
 // the u block (the observed information where H_uu used it), so that
 // the two blocks are one Hessian. Without random effects S_β = X'WX + Λ.
 //
+// The negative Hessian of the log density of x = (β, u) at x̂(θ), with the
+// weights W of its likelihood part,
+//
+//   H_x = [ X'WX + Λ   X'WZ       ]
+//         [ Z'WX       Z'WZ + D⁻¹ ],
+//
+// kept in the form that the Laplace term and the moments of β given θ need
+// (audit A5b-F3, F5), and nothing of size (p + J)²: the u block
+// M = Z'WZ + D⁻¹ factorised (one q × q Cholesky factor per level for one
+// grouping factor, a sparse LDLᵀ for several), K = Z'WX, M⁻¹K, and the Schur
+// complement S = X'WX + Λ − K'M⁻¹K with its Cholesky factor. Then
+//
+//   Var(β | θ) = (H_x⁻¹)_ββ = S⁻¹,
+//
+// and for observation i, with W_i = (x_i, z_i), a_i = M⁻¹z_i and
+// c_i = x_i − K'a_i = x_i − (M⁻¹K)'z_i (block inverse of H_x):
+//
+//   (H_x⁻¹ W_i)_β = S⁻¹ c_i,      W_i' H_x⁻¹ W_i = z_i'a_i + c_i'S⁻¹c_i,
+//
+// which is all the simplified-Laplace shift of the mean needs
+// (latent_beta_moments). The cost is that of the Laplace term itself:
+// O(n(q² + p²) + J q³) for one grouping factor.
+struct LatentHessian
+{
+	bool ok = false;
+	intptr_t G = 0;
+	Eigen::VectorXd w;                                  // the weights W
+	std::vector<Eigen::LLT<Eigen::MatrixXd>> blocks;    // G == 1: M_j = L_j L_j', one per level
+	std::shared_ptr<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>> sparse;   // G > 1
+	Eigen::MatrixXd MiK;                                // M⁻¹K (J × p)
+	Eigen::LLT<Eigen::MatrixXd> llt_S;                  // S = R R'
+};
+
 // log|S_β|, or nullopt when S_β (or the H_uu it eliminates) is not
 // numerically positive definite, as with observed weights that are negative
-// for some observations.
+// for some observations. With `keep`, the factorisation is kept there (see
+// LatentHessian) when it succeeds; the value is the same either way.
 static std::optional<double> beta_schur_log_det(
     const Eigen::VectorXd &w,
     const Eigen::Map<Matrix<double>> &Xm,
     const std::vector<Eigen::MatrixXd> &D_inv,
     const GroupLayout &lay,
     intptr_t n, intptr_t p,
-    const Eigen::MatrixXd &Lambda)
+    const Eigen::MatrixXd &Lambda,
+    LatentHessian *keep = nullptr)
 {
 	const intptr_t J = lay.J_total;
 	Eigen::MatrixXd S = Lambda;
 	S.noalias() += Xm.transpose() * w.asDiagonal() * Xm;
+	std::vector<Eigen::LLT<Eigen::MatrixXd>> kept_blocks;
+	std::shared_ptr<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>> kept_sparse;
+	Eigen::MatrixXd MiK;
 	if (J > 0)
 	{
 		// K = Z'WX (J × p).
@@ -1446,26 +1484,41 @@ static std::optional<double> beta_schur_log_det(
 					for (intptr_t t2 = 0; t2 < qg; t2++) blocks[j](t1, t2) += wz1 * lay.Z(0, i, t2);
 				}
 			}
+			if (keep)
+			{
+				kept_blocks.reserve((size_t) lay.J[0]);
+				MiK.resize(J, p);
+			}
 			for (intptr_t j = 0; j < lay.J[0]; j++)
 			{
 				Eigen::LLT<Eigen::MatrixXd> llt(blocks[j]);
 				if (llt.info() != Eigen::Success) return std::nullopt;
 				const Eigen::MatrixXd Y = llt.matrixL().solve(K.middleRows(j * qg, qg));
 				S.noalias() -= Y.transpose() * Y;
+				if (keep)
+				{
+					MiK.middleRows(j * qg, qg) = llt.matrixU().solve(Y);
+					kept_blocks.push_back(std::move(llt));
+				}
 			}
 		}
 		else
 		{
 			Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
-			Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt;
-			ldlt.compute(H);
-			if (ldlt.info() != Eigen::Success) return std::nullopt;
-			const Eigen::VectorXd &D = ldlt.vectorD();
+			auto ldlt = std::make_shared<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>>();
+			ldlt->compute(H);
+			if (ldlt->info() != Eigen::Success) return std::nullopt;
+			const Eigen::VectorXd &D = ldlt->vectorD();
 			const double tol = 1e-12 * D.cwiseAbs().maxCoeff();
 			for (intptr_t k = 0; k < D.size(); k++)
 				if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
-			const Eigen::MatrixXd HiK = ldlt.solve(K);
+			Eigen::MatrixXd HiK = ldlt->solve(K);
 			S.noalias() -= K.transpose() * HiK;
+			if (keep)
+			{
+				MiK = std::move(HiK);
+				kept_sparse = std::move(ldlt);
+			}
 		}
 	}
 	Eigen::LLT<Eigen::MatrixXd> llt_s(S);
@@ -1477,7 +1530,178 @@ static std::optional<double> beta_schur_log_det(
 		if (!(d > 0.0) || !std::isfinite(d)) return std::nullopt;
 		ld += 2.0 * std::log(d);
 	}
+	if (keep)
+	{
+		keep->ok = true;
+		keep->G = lay.G;
+		keep->w = w;
+		keep->blocks = std::move(kept_blocks);
+		keep->sparse = std::move(kept_sparse);
+		keep->MiK = std::move(MiK);
+		keep->llt_S = std::move(llt_s);
+	}
 	return ld;
+}
+
+// Selected inversion (Takahashi, Fagan & Chen 1973; Erisman & Tinney 1975):
+// the entries of M⁻¹ on the pattern of the factor L of P M P' = L D L', from
+// Z = L'⁻¹ D⁻¹ L⁻¹, column by column from the last, by
+//
+//   Z_ij = −Σ_{k ∈ s(j)} L_kj Z_ik  (i ∈ s(j)),   Z_jj = 1/D_j − Σ_{k ∈ s(j)} L_kj Z_kj,
+//
+// s(j) the rows of column j of L below the diagonal. The pattern of L is
+// closed under this (s(j) is a clique of the filled graph), and holds every
+// pair of random effects that one observation touches (they are an entry of
+// M). Cost of the order of the factorisation itself.
+struct SelectedInverse
+{
+	const Eigen::SparseMatrix<double> *L = nullptr;
+	Eigen::VectorXd diag;               // Z_jj
+	std::vector<double> val;            // Z on the pattern of L, aligned with its values
+	Eigen::VectorXi perm;               // position in P M P' of each index of M
+
+	explicit SelectedInverse(const Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> &ldlt)
+	{
+		L = &ldlt.matrixL().nestedExpression();
+		const intptr_t N = L->cols();
+		const Eigen::VectorXd &D = ldlt.vectorD();
+		const int *Lp = L->outerIndexPtr();
+		const int *Li = L->innerIndexPtr();
+		const double *Lx = L->valuePtr();
+		diag.resize(N);
+		val.assign((size_t) L->nonZeros(), 0.0);
+		perm.resize(N);
+		const auto &Pi = ldlt.permutationP().indices();
+		for (intptr_t a = 0; a < N; a++) perm[a] = (Pi.size() == N) ? Pi[a] : int(a);
+		// Column j: Z_ij for i ∈ s(j) accumulated in `work` (position of i in
+		// s(j) from `where`), each stored pair (r, c) of the columns c ∈ s(j)
+		// visited once: Z_rc enters Z_rj with L_cj and Z_cj with L_rj.
+		std::vector<int> where((size_t) N, -1);
+		std::vector<double> work;
+		for (intptr_t j = N - 1; j >= 0; j--)
+		{
+			const int b = Lp[j], e = end(j), m = e - b;
+			work.assign((size_t) m, 0.0);
+			for (int a = 0; a < m; a++) where[(size_t) Li[b + a]] = a;
+			for (int a = 0; a < m; a++)
+			{
+				const int c = Li[b + a];
+				const double lcj = Lx[b + a];
+				work[(size_t) a] += lcj * diag[c];
+				for (int pp = Lp[c], pe = end(c); pp < pe; pp++)
+				{
+					const int t = where[(size_t) Li[pp]];
+					if (t < 0) continue;
+					const double z = val[(size_t) pp];
+					work[(size_t) t] += lcj * z;
+					work[(size_t) a] += Lx[b + t] * z;
+				}
+			}
+			double acc = 0.0;
+			for (int a = 0; a < m; a++)
+			{
+				val[(size_t) (b + a)] = -work[(size_t) a];
+				acc += Lx[b + a] * val[(size_t) (b + a)];
+				where[(size_t) Li[b + a]] = -1;
+			}
+			diag[j] = 1.0 / D[j] - acc;
+		}
+	}
+
+	int end(intptr_t c) const
+	{
+		const int *Lp = L->outerIndexPtr();
+		return L->isCompressed() ? Lp[c + 1] : Lp[c] + L->innerNonZeroPtr()[c];
+	}
+
+	// Z_ik for i, k in the factor's order; NaN if (i, k) is not in the pattern.
+	double at(int i, int k) const
+	{
+		if (i == k) return diag[i];
+		const int c = std::min(i, k), r = std::max(i, k);
+		const int *Li = L->innerIndexPtr();
+		const int b = L->outerIndexPtr()[c], e = end(c);
+		const int *pos = std::lower_bound(Li + b, Li + e, r);
+		if (pos == Li + e || *pos != r) return std::numeric_limits<double>::quiet_NaN();
+		return val[(size_t) (pos - Li)];
+	}
+};
+
+// Var(β | θ) = S⁻¹ and, given ℓ‴(η̂_i) (`ell3`, or null for none), the
+// simplified-Laplace shift of the mean of β (audit A5b-D5)
+//
+//   δ = ½ Σ_i ℓ‴(η̂_i) (H_x⁻¹W_i)_β (W_i'H_x⁻¹W_i) = ½ S⁻¹ Σ_i ℓ‴(η̂_i) v_i c_i,
+//   v_i = z_i'M⁻¹z_i + c_i'S⁻¹c_i,
+//
+// from the factorised Hessian (see LatentHessian).
+static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *ell3,
+                                const Eigen::Map<Matrix<double>> &Xm, const GroupLayout &lay,
+                                intptr_t n, intptr_t p, Eigen::MatrixXd &vcov, Eigen::VectorXd &delta)
+{
+	vcov = h.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
+	delta = Eigen::VectorXd::Zero(p);
+	if (!ell3 || ell3->size() != n) return;
+	std::optional<SelectedInverse> sel;
+	if (lay.J_total > 0 && lay.G > 1) sel.emplace(*h.sparse);
+	const auto R = h.llt_S.matrixL();
+	Eigen::VectorXd r = Eigen::VectorXd::Zero(p), c(p), zq;
+	std::vector<int> pos;
+	std::vector<double> zval;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		c = Xm.row(i).transpose();
+		double zMz = 0.0;
+		if (lay.J_total > 0 && lay.G == 1)
+		{
+			const intptr_t q = lay.q[0], j = (*lay.group_indices[0])[i];
+			zq.resize(q);
+			for (intptr_t t = 0; t < q; t++) zq[t] = lay.Z(0, i, t);
+			c.noalias() -= h.MiK.middleRows(j * q, q).transpose() * zq;
+			zMz = h.blocks[(size_t) j].matrixL().solve(zq).squaredNorm();
+		}
+		else if (lay.J_total > 0)
+		{
+			pos.clear();
+			zval.clear();
+			for (intptr_t g = 0; g < lay.G; g++)
+			{
+				const intptr_t q = lay.q[g];
+				const intptr_t base = lay.offset[g] + (*lay.group_indices[g])[i] * q;
+				for (intptr_t t = 0; t < q; t++)
+				{
+					const double z = lay.Z(g, i, t);
+					c.noalias() -= z * h.MiK.row(base + t).transpose();
+					pos.push_back(sel->perm[base + t]);
+					zval.push_back(z);
+				}
+			}
+			bool found = true;
+			for (size_t a = 0; a < pos.size() && found; a++)
+				for (size_t b = 0; b < pos.size(); b++)
+				{
+					if (zval[a] == 0.0 || zval[b] == 0.0) continue;
+					const double s = sel->at(pos[a], pos[b]);
+					if (std::isnan(s)) { found = false; break; }
+					zMz += zval[a] * zval[b] * s;
+				}
+			if (!found)
+			{
+				// Not in the pattern (cannot happen with the matrix as built):
+				// one solve.
+				Eigen::VectorXd zi = Eigen::VectorXd::Zero(lay.J_total);
+				for (intptr_t g = 0; g < lay.G; g++)
+				{
+					const intptr_t q = lay.q[g];
+					const intptr_t base = lay.offset[g] + (*lay.group_indices[g])[i] * q;
+					for (intptr_t t = 0; t < q; t++) zi[base + t] += lay.Z(g, i, t);
+				}
+				zMz = zi.dot(h.sparse->solve(zi));
+			}
+		}
+		const double v = zMz + R.solve(c).squaredNorm();
+		r.noalias() += ((*ell3)[i] * v) * c;
+	}
+	delta = 0.5 * h.llt_S.solve(r);
 }
 
 // The term to add to an objective that has the Laplace approximation of u
@@ -1487,19 +1711,22 @@ static std::optional<double> beta_schur_log_det(
 // whole Hessian takes the working weights w_fallback (non-negative), as
 // the u block alone does when H_uu is not (full_log_det_H_hybrid), and the
 // term also replaces ½ log_det_uu by ½ log|H_uu(w_fallback)|. +∞ (the point
-// is rejected) if even that fails.
+// is rejected) if even that fails. With `keep`, the factorised Hessian of
+// the weights the term used is kept there (LatentHessian), so that the
+// moments of β given θ come from the same matrix as the term (audit A5b-F3).
 static double joint_beta_laplace_term(
     const Eigen::VectorXd &w, double log_det_uu, const Eigen::VectorXd &w_fallback,
     const Eigen::Map<Matrix<double>> &Xm,
     const std::vector<Eigen::MatrixXd> &D_inv,
     const GroupLayout &lay,
     intptr_t n, intptr_t p,
-    const Eigen::MatrixXd &Lambda)
+    const Eigen::MatrixXd &Lambda,
+    LatentHessian *keep = nullptr)
 {
 	static const double log_2pi = std::log(2.0 * M_PI);
-	if (auto s = beta_schur_log_det(w, Xm, D_inv, lay, n, p, Lambda))
+	if (auto s = beta_schur_log_det(w, Xm, D_inv, lay, n, p, Lambda, keep))
 		return 0.5 * *s - 0.5 * double(p) * log_2pi;
-	if (auto s = beta_schur_log_det(w_fallback, Xm, D_inv, lay, n, p, Lambda))
+	if (auto s = beta_schur_log_det(w_fallback, Xm, D_inv, lay, n, p, Lambda, keep))
 		return 0.5 * (full_log_det_H(w_fallback, D_inv, lay, n) - log_det_uu) + 0.5 * *s - 0.5 * double(p) * log_2pi;
 	return std::numeric_limits<double>::infinity();
 }
@@ -1528,7 +1755,8 @@ static double bayes_fixed_effects_term(
     const std::vector<Eigen::MatrixXd> &D_inv,
     const GroupLayout &lay,
     intptr_t n, intptr_t p,
-    const PriorSpec &priors, const Array<String> &coef_names)
+    const PriorSpec &priors, const Array<String> &coef_names,
+    LatentHessian *keep = nullptr)
 {
 	if (res.mu.size() != n || res.laplace_w.size() != n || res.working_w.size() != n)
 		return std::numeric_limits<double>::infinity();
@@ -1545,11 +1773,12 @@ static double bayes_fixed_effects_term(
 		}
 		if (student)
 			return joint_beta_laplace_term(student->method == LaplaceMethod::Exact ? w_exact : w_irls,
-			                               student->log_det, w_irls, Xm, D_inv, lay, n, p, Lambda);
+			                               student->log_det, w_irls, Xm, D_inv, lay, n, p, Lambda, keep);
 		// No random effects: no u block.
-		return joint_beta_laplace_term(w_exact, 0.0, w_irls, Xm, D_inv, lay, n, p, Lambda);
+		return joint_beta_laplace_term(w_exact, 0.0, w_irls, Xm, D_inv, lay, n, p, Lambda, keep);
 	}
-	return joint_beta_laplace_term(res.laplace_w, res.log_det_Huu, res.working_w, Xm, D_inv, lay, n, p, Lambda);
+	return joint_beta_laplace_term(res.laplace_w, res.log_det_Huu, res.working_w, Xm, D_inv, lay, n, p, Lambda,
+	                               keep);
 }
 
 
@@ -1561,17 +1790,17 @@ static double bayes_fixed_effects_term(
 // generalized Z design matrix.  Supports random slopes via the
 // Cholesky-parameterized D_g for each grouping factor.
 //
-// Used only by the Bayesian grid integration (inla_grid_integrate_gaussian
-// and its diagnostics): it builds and factorises a dense (p + J) × (p + J)
+// Used only by the diagnostics of the Bayesian grid integration
+// (PHON_INLA_BAYES_DIAG): it builds and factorises a dense (p + J) × (p + J)
 // matrix at every call, and forms D⁻¹. The objective, the final solve, the
-// covariance, the Satterthwaite derivatives and evaluate() of Gaussian mixed
-// models use GaussianSystem (lme4's form, sparse) instead (audit A3a-F3,
-// A3a-F8).
+// covariance, the Satterthwaite derivatives, evaluate() and the grid points
+// of Gaussian mixed models use GaussianSystem (lme4's form, sparse) instead
+// (audit A3a-F3, A3a-F8, A5b-F5).
 //
 // The Henderson system for Gaussian is linear, so no PIRLS iteration
 // is needed — a single solve gives the exact (β̂, û) for given θ.
 
-static ProfiledResult solve_gaussian_henderson(
+[[maybe_unused]] static ProfiledResult solve_gaussian_henderson(
 	const std::vector<Eigen::MatrixXd> &D_inv,
 	const std::vector<double> &log_det_Dg,
 	double sigma2,
@@ -2842,6 +3071,15 @@ struct GaussianCholObjective
 
 	double eval(const Eigen::VectorXd &theta) const
 	{
+		return eval_at(theta, nullptr, nullptr);
+	}
+
+	// eval(θ), and from the same solve the conditional mode β̂(θ) and its
+	// covariance Var(β | θ, y) = (X'V⁻¹X + Λ)⁻¹ (exact for a Gaussian
+	// response): what a point of the integration grid needs
+	// (eval_gaussian_grid_point).
+	double eval_at(const Eigen::VectorXd &theta, Eigen::VectorXd *beta, Eigen::MatrixXd *vcov_beta) const
+	{
 		std::vector<Eigen::MatrixXd> L(lay.G);
 		intptr_t chol_pos = 0;
 
@@ -2876,7 +3114,9 @@ struct GaussianCholObjective
 		// groups and predictors that vary between them).
 		const bool integrate_beta = use_reml || (priors && coef_names);
 		if (!sys) sys = std::make_shared<GaussianSystem>(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
-		double nll = sys->solve(L, sigma2, priors, coef_names, integrate_beta).laplace_nll;
+		ProfiledResult res = sys->solve(L, sigma2, priors, coef_names, integrate_beta, vcov_beta);
+		double nll = res.laplace_nll;
+		if (beta) *beta = std::move(res.beta);
 
 		// Variance-component and residual priors.
 		if (priors)
@@ -5866,15 +6106,17 @@ static NewtonResult run_checked(const FramedObjective<Objective> &fobj, const Ou
 // 1 + 2d + 2N points (N = smallest power of two ≥ d + 1) beyond; see
 // build_ccd_points.
 
-// The largest number of fixed effects for which a grid point keeps its
-// third-cumulant tensor (sla_T): (p³ + 3p² + 2p)/6 entries, 4,960 for 30, and
-// n of those sums of products per point.
-static constexpr intptr_t SKEW_TENSOR_MAX_DIM = 30;
-
+// What one point θ of the integration grid gives (eval_gaussian_grid_point,
+// eval_pirls_grid_point). Its cost is about that of one evaluation of the
+// objective at θ: nothing of size (p + J)² is formed (audit A5b-F5).
 struct GridPointResult
 {
 	Eigen::VectorXd beta;        // conditional mode β̂(θ)
-	Eigen::MatrixXd vcov_beta;   // conditional Var(β|θ), p × p
+	// Var(β | θ, y) in its normal approximation, p × p: the β block of the
+	// inverse of the negative Hessian of the log posterior in (β, u), the
+	// matrix of the Laplace term of the target (audit A5b-F3); exact for a
+	// Gaussian response.
+	Eigen::MatrixXd vcov_beta;
 	double neg_log_posterior;     // neg-log-posterior at θ
 
 	// Simplified Laplace (Tierney-Kadane skewness) correction to the
@@ -5883,8 +6125,8 @@ struct GridPointResult
 	//   sla_delta_j = ½ Σ_i ℓ'''(η̂_i) · (Σ_γ W_i)_j · (W_i^T Σ_γ W_i)
 	//
 	// where γ = (β; u) is the joint latent vector, W = (X | Z) is the
-	// augmented design, and Σ_γ is the joint Henderson inverse C⁻¹
-	// (already computed locally inside eval_*_grid_point for vcov_beta).
+	// augmented design, and Σ_γ is the inverse of the negative Hessian of
+	// the log posterior in γ (the matrix of vcov_beta; latent_beta_moments).
 	// Derivation: Wick expansion of the cubic term in the joint posterior;
 	// see RMC (2009) §3.2.2 and Tierney-Kadane (1986) JASA 81(393).
 	//
@@ -5906,39 +6148,6 @@ struct GridPointResult
 	// sum on synthetic GLMMs to machine precision.
 	Eigen::VectorXd sla_delta;
 
-	// Within-component third central moment of the marginal posterior of
-	// β_j at this grid point:
-	//
-	//   sla_S_j  =  Σ_i ℓ'''(η̂_i) · (Σ_γ W_i)_j³
-	//
-	// This is the cube of the same SW(i, j) = (Σ_γ W_i)_j used in sla_delta,
-	// weighted by ℓ''' and summed over observations.  Same derivation, one
-	// extra cube and dot.  Gives the standardized third cumulant κ_3_j =
-	// sla_S_j / σ_β,j³ (where σ_β,j² = vcov_beta(j, j)) of the within-
-	// component Edgeworth-expanded marginal posterior.
-	//
-	// Used by the mixture pd computation to add the per-component Edgeworth
-	// CDF correction:
-	//
-	//   F_k(0) ≈ Φ(-μ_k/σ_k) − (κ_3_k/6) · φ(μ_k/σ_k) · ((μ_k/σ_k)² − 1)
-	//
-	// Without this correction, mix_cdf treats each component as Gaussian,
-	// which combined with the SLA mean shift gives pd values inflated above
-	// brms's MCMC truth when the posterior is skewed (canonical case:
-	// binomial mixed-effects fits with random intercepts/slopes).
-	//
-	// Gaussian families: ℓ'''(η) ≡ 0 ⇒ sla_S = 0; populated as zeros for
-	// code symmetry, same as sla_delta.
-	Eigen::VectorXd sla_S;
-	// The whole third-cumulant tensor of the β block at this grid point,
-	//   T_abc = Σ_i ℓ‴(η̂_i) SW(i, a) SW(i, b) SW(i, c),
-	// packed (a ≤ b ≤ c, PosteriorForm::skew), so that the post hoc
-	// functions can give a linear function l'β the same Edgeworth correction
-	// of pd as the coefficient table gives β_j (T_jjj = sla_S_j): its third
-	// cumulant is Σ T_abc l_a l_b l_c (audit A7-F9). Non-Gaussian PIRLS grid
-	// points with at most SKEW_TENSOR_MAX_DIM coefficients only; empty
-	// otherwise.
-	Eigen::VectorXd sla_T;
 	// Populated only for non-Gaussian PIRLS grid points; empty otherwise.
 	// Used by compute_grid_waic to sample u from its Laplace-approximate
 	// conditional posterior u|β,θ,y, matching the Gaussian closed-form path.
@@ -5949,45 +6158,20 @@ struct GridPointResult
 	Eigen::VectorXd working_weights;
 	Eigen::VectorXd working_response;
 
-	// Student-t only: the **observed-Hessian** (a.k.a. exact Laplace) weights
-	// at the grid point's mode,
+	// The weights of the Hessian of the target where they differ from the
+	// working weights (the observed information of the negative binomial,
+	// the beta family and the Student t; empty otherwise), and the matching
+	// pseudo-response z_L, such that M_L⁻¹ Z'W_L (z_L − X β̂_k) = û_k at the
+	// grid point's mode, M_L = Z'W_L Z + D_k⁻¹ (see eval_pirls_grid_point):
+	// compute_grid_waic draws u | β, θ, y from the u block of the same
+	// Hessian as vcov_beta. Observed weights can be negative for single
+	// observations (Student t with |r| > σ√ν); M_L can still be positive
+	// definite, and compute_grid_waic checks it by its Cholesky factor,
+	// falling back to working_weights / working_response.
 	//
-	//   w_L_i = (ν+1)(νσ² − r_i²) / (νσ² + r_i²)²
-	//
-	// vs the Fisher / IRLS form (ν+1)/(νσ²+r²) stored in working_weights.
-	// Used by compute_grid_waic to build the M_k that defines the
-	// posterior covariance of u | β, θ, y in the Laplace approximation.
-	// This matches the convention of student_full_log_det_H_hybrid (used by
-	// the optimizer's Laplace correction): observed Hessian where PD,
-	// Fisher fallback elsewhere — keeping both code paths consistent.
-	//
-	// Fisher weights overestimate u-precision when |r| < σ√ν (which is the
-	// typical residual regime), shrinking u^(s) draws toward the mode and
-	// inflating WAIC's lppd. Using observed-Hessian weights here closes
-	// most of the documented WAIC gap vs brms HMC for Student-t fits.
-	//
-	// `hessian_response` is the matching pseudo-response z_L such that
-	//   M_L⁻¹ Z' W_L (z_L − X β̂_k)  =  û_k
-	// at the grid point's mode, with M_L = Z' W_L Z + D_k⁻¹. The closed
-	// form for Student-t (identity link) is
-	//   z_L_i = (X β̂_k + Z û_k)_i + r̂_i · (νσ² + r_i²) / (νσ² − r_i²)
-	// on the no-offset scale, matching working_response. Using this with
-	// the matching W_L makes Z' W_L (z_L − μ̂_k) = D⁻¹ û_k via the score
-	// equation, recovering û_k as required.
-	//
-	// **Outliers and PD-ness.** For |r_i| > σ√ν, w_L_i is negative —
-	// individual observations contribute negatively to M_L. This is fine:
-	// M_L = Z' W_L Z + D_k⁻¹ can still be PD if the prior precision D_k⁻¹
-	// dominates the negative pile. eval_pirls_grid_point therefore
-	// populates these fields *unconditionally* for Student-t, and
-	// compute_grid_waic does the runtime PD check via Cholesky on the
-	// resulting M_k (falling back to working_weights when LDLT fails).
-	// The closed-form z_L is numerically robust thanks to lim_{r²→νσ²}
-	// w_L · z_L being finite (= w_F · r̂ + w_L · μ̂); a defensive
-	// epsilon in the divisor prevents exact-zero IEEE pathology.
-	//
-	// Both vectors are empty for non-Student families. compute_grid_waic
-	// must use working_weights/working_response when either is empty.
+	// (For the Student t, the Fisher form overestimates the precision of u
+	// when |r| < σ√ν, the usual case, and shrinks the draws of u towards the
+	// mode, inflating WAIC's lppd.)
 	Eigen::VectorXd hessian_weights;
 	Eigen::VectorXd hessian_response;
 };
@@ -6390,137 +6574,31 @@ static std::vector<double> ccd_base_weights(intptr_t d, double delta,
 	}
 	return w;
 }
+
+
+// Evaluate a Gaussian LMM at a single grid point θ:
 // returns β̂(θ), Σ_β(θ), and the neg-log-posterior.
 static GridPointResult eval_gaussian_grid_point(
 	const Eigen::VectorXd &theta,
 	const GaussianCholObjective &obj,
-	const Eigen::Map<Matrix<double>> &Xm,
-	const Eigen::Map<ColVector<double>> &ym,
-	const GroupLayout &lay,
-	intptr_t n, intptr_t p, intptr_t n_chol,
-	const PriorSpec *priors,
-	const Array<String> *coef_names,
-	const Eigen::VectorXd *off_ptr = nullptr)
+	intptr_t p)
 {
+	// One solve of the objective's system (GaussianSystem, sparse) gives the
+	// target −log p(θ | y), β̂(θ) and Var(β | θ, y) = S⁻¹, S = X'V⁻¹X + Λ the
+	// fixed-effects block once the random effects are eliminated (exact for
+	// a Gaussian response). It used to evaluate the objective, then solve
+	// Henderson's equations densely and invert the whole (p + J)² matrix
+	// for its β block (audit A5b-F5).
 	GridPointResult gpr;
-
-	// ── Unpack θ → D_inv, sigma2 ─────────────────────────────────
-	std::vector<Eigen::MatrixXd> D_inv(lay.G);
-	std::vector<double> log_det_Dg(lay.G);
-	intptr_t chol_pos = 0;
-	for (intptr_t g = 0; g < lay.G; g++)
+	gpr.neg_log_posterior = obj.eval_at(theta, &gpr.beta, &gpr.vcov_beta);
+	if (gpr.beta.size() != p || gpr.vcov_beta.rows() != p)
 	{
-		intptr_t qg = lay.q[g];
-		Eigen::MatrixXd L = unpack_cholesky(theta.data() + chol_pos, qg);
-		D_inv[g] = cholesky_to_precision(L);
-		log_det_Dg[g] = log_det_D(theta.data() + chol_pos, qg);
-		chol_pos += n_chol_params(qg);
+		gpr.beta = Eigen::VectorXd::Constant(p, std::numeric_limits<double>::quiet_NaN());
+		gpr.vcov_beta = Eigen::MatrixXd::Constant(p, p, std::numeric_limits<double>::quiet_NaN());
 	}
-	double sigma2 = std::exp(2.0 * theta[n_chol]);
-
-	// ── Solve Henderson → β̂, û ───────────────────────────────────
-	auto inner = solve_gaussian_henderson(D_inv, log_det_Dg, sigma2,
-	                                       Xm, ym, lay, n, p,
-	                                       priors, coef_names, off_ptr);
-	gpr.beta = inner.beta;
-
-	// ── Neg-log-posterior (reuse objective which includes all prior terms) ──
-	gpr.neg_log_posterior = obj.eval(theta);
-
-	// ── Conditional Var(β|θ) from Henderson inverse ──────────────
-	intptr_t G = lay.G;
-	intptr_t J = lay.J_total;
-	intptr_t sdim = p + J;
-	double inv_sigma2 = 1.0 / sigma2;
-
-	Eigen::MatrixXd C = Eigen::MatrixXd::Zero(sdim, sdim);
-
-	// X'WX (Gaussian: W = (1/σ²)I)
-	for (intptr_t i = 0; i < n; i++)
-	{
-		for (intptr_t j1 = 0; j1 < p; j1++)
-		{
-			double wx = Xm(i, j1) * inv_sigma2;
-			for (intptr_t j2 = j1; j2 < p; j2++)
-				C(j1, j2) += wx * Xm(i, j2);
-		}
-	}
-	for (intptr_t j1 = 0; j1 < p; j1++)
-		for (intptr_t j2 = j1 + 1; j2 < p; j2++)
-			C(j2, j1) = C(j1, j2);
-
-	// Prior precision on fixed effects
-	if (priors && coef_names)
-		resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
-
-	// D⁻¹ blocks
-	for (intptr_t g = 0; g < G; g++)
-	{
-		intptr_t qg = lay.q[g];
-		for (intptr_t j = 0; j < lay.J[g]; j++)
-		{
-			intptr_t base = p + lay.offset[g] + j * qg;
-			for (intptr_t t1 = 0; t1 < qg; t1++)
-				for (intptr_t t2 = 0; t2 < qg; t2++)
-					C(base + t1, base + t2) += D_inv[g](t1, t2);
-		}
-	}
-
-	// X'WZ, Z'WX, Z'WZ
-	for (intptr_t i = 0; i < n; i++)
-	{
-		for (intptr_t g1 = 0; g1 < G; g1++)
-		{
-			intptr_t j1 = (*lay.group_indices[g1])[i];
-			intptr_t q1 = lay.q[g1];
-			intptr_t base1 = p + lay.offset[g1] + j1 * q1;
-
-			for (intptr_t t = 0; t < q1; t++)
-			{
-				double wz = inv_sigma2 * lay.Z(g1, i, t);
-				for (intptr_t j = 0; j < p; j++) {
-					double val = Xm(i, j) * wz;
-					C(j, base1 + t) += val;
-					C(base1 + t, j) += val;
-				}
-			}
-
-			for (intptr_t t1 = 0; t1 < q1; t1++)
-			{
-				double wz1 = inv_sigma2 * lay.Z(g1, i, t1);
-				for (intptr_t t2 = t1; t2 < q1; t2++) {
-					double val = wz1 * lay.Z(g1, i, t2);
-					C(base1 + t1, base1 + t2) += val;
-					if (t1 != t2) C(base1 + t2, base1 + t1) += val;
-				}
-			}
-
-			for (intptr_t g2 = g1 + 1; g2 < G; g2++)
-			{
-				intptr_t j2 = (*lay.group_indices[g2])[i];
-				intptr_t q2 = lay.q[g2];
-				intptr_t base2 = p + lay.offset[g2] + j2 * q2;
-
-				for (intptr_t t1 = 0; t1 < q1; t1++)
-				{
-					double wz1 = inv_sigma2 * lay.Z(g1, i, t1);
-					for (intptr_t t2 = 0; t2 < q2; t2++) {
-						double val = wz1 * lay.Z(g2, i, t2);
-						C(base1 + t1, base2 + t2) += val;
-						C(base2 + t2, base1 + t1) += val;
-					}
-				}
-			}
-		}
-	}
-
-	Eigen::LDLT<Eigen::MatrixXd> ldlt(C);
-	Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
-	gpr.vcov_beta = Cinv.topLeftCorner(p, p);
 
 	// Gaussian: ℓ'''(η) ≡ 0, so the SLA correction is identically zero.
 	gpr.sla_delta = Eigen::VectorXd::Zero(p);
-	gpr.sla_S     = Eigen::VectorXd::Zero(p);
 
 	return gpr;
 }
@@ -6552,7 +6630,8 @@ static GridPointResult eval_pirls_grid_point(
 	const PriorSpec *priors,
 	const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr,
-	const Eigen::VectorXd &u_init = Eigen::VectorXd())
+	const Eigen::VectorXd &u_init = Eigen::VectorXd(),
+	bool with_moments = true)
 {
 	GridPointResult gpr;
 	intptr_t G = lay.G;
@@ -6708,24 +6787,46 @@ static GridPointResult eval_pirls_grid_point(
 
 	// β in the Laplace approximation with u: the same function as the mode
 	// (PirlsObjective::eval), so that the grid is weighted by p̃(θ | y) of
-	// the hyperparameters with β integrated out (audit A5a-F3).
-	if (priors && coef_names && std::isfinite(nll) && nll < 1e9)
+	// the hyperparameters with β integrated out (audit A5a-F3). The
+	// factorised Hessian of that term is kept (`lh`): the moments of β given
+	// θ below come from the same matrix (audit A5b-F3).
+	LatentHessian lh;
+	if (priors && coef_names)
 	{
 		const bool st = (fam.name == "student");
-		nll += bayes_fixed_effects_term(res, fam,
-		                                st ? std::exp(theta[n_chol]) : 0.0,
-		                                st ? std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX) : 0.0,
-		                                student_term ? &*student_term : nullptr,
-		                                ym, Xm, D_inv, lay, n, p, *priors, *coef_names);
+		const double term = bayes_fixed_effects_term(res, fam,
+		                                             st ? std::exp(theta[n_chol]) : 0.0,
+		                                             st ? std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX) : 0.0,
+		                                             student_term ? &*student_term : nullptr,
+		                                             ym, Xm, D_inv, lay, n, p, *priors, *coef_names,
+		                                             with_moments ? &lh : nullptr);
+		if (std::isfinite(nll) && nll < 1e9) nll += term;
 	}
 
 	gpr.neg_log_posterior = nll;
+	if (!with_moments) return gpr;
 
-	// ── Conditional Var(β|θ) from Henderson inverse ──────────────
-	// Working weights from the converged μ̂ (and η̂, with the offset, which
-	// solve_pirls returns with it, for the binomial: see glm_working).
+	// ── Var(β | θ) and the shift of the mean ──────────────────────
+	// The normal approximation of p(β | θ, y) is the β block of the inverse
+	// of the negative Hessian of the log posterior in (β, u): the matrix
+	// whose log-determinant is in the target above, with its weights (the
+	// observed information, or the working weights where the target falls
+	// back to them), in the Schur form of LatentHessian: no (p + J)² matrix.
+	// It used to be built with the working weights (the expected
+	// information of the negative binomial and the beta family, the EM
+	// weight of the Student t: a covariance too small, audit A5b-F3) and
+	// inverted in full (audit A5b-F5).
+	//
+	// The simplified Laplace correction of the mean at this grid point
+	// (Rue, Martino & Chopin 2009, §3.2.2; Tierney & Kadane 1986):
+	//
+	//   δ_j = ½ Σ_i ℓ'''(η̂_i) · (Σ_γ W_i)_j · (W_i^T Σ_γ W_i)
+	//
+	// with W_i = (x_i; z_i) the i-th row of the augmented design and Σ_γ the
+	// inverse of that Hessian (latent_beta_moments). The η̂ of ℓ''' carries
+	// the offset (the binomial's ℓ''' is computed from η, accurately for
+	// every η; the other families' from μ).
 	const Eigen::VectorXd eta_full_gp = res.eta.size() == n ? res.eta : Eigen::VectorXd(fam.link(res.mu));
-	Eigen::VectorXd w_gp(n);
 	Family fam_gp = fam;
 	if (fam.name == "negbin")
 		fam_gp = Family::negbin(std::exp(theta[n_chol]));
@@ -6734,16 +6835,48 @@ static GridPointResult eval_pirls_grid_point(
 	else if (fam.name == "student")
 		fam_gp = Family::student(std::exp(theta[n_chol]),
 		                          std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX));
+	if (lh.ok)
+	{
+		Eigen::VectorXd ell3;
+		if (fam_gp.loglik_d3) ell3 = fam_gp.loglik_d3(ym, res.mu, eta_full_gp);
+		latent_beta_moments(lh, fam_gp.loglik_d3 ? &ell3 : nullptr, Xm, lay, n, p, gpr.vcov_beta, gpr.sla_delta);
+	}
+	else
+	{
+		// The target rejected the point (or there is no prior): no moments,
+		// and grid_point_valid discards it.
+		gpr.vcov_beta = Eigen::MatrixXd::Constant(p, p, std::numeric_limits<double>::quiet_NaN());
+		gpr.sla_delta = Eigen::VectorXd::Zero(p);
+	}
 
+	// ── Weights and working response for the conditional-u draws of WAIC ──
+	//
+	// compute_grid_waic samples u | β, θ, y ≈ N(M_k⁻¹ Z'W_k (z_k − Xβ), M_k⁻¹),
+	// M_k = Z'W_k Z + D_k⁻¹, the Gaussian linearisation at this grid point's
+	// mode, capturing the β ↔ u ridge cancellation that fixed-BLUP WAIC
+	// misses. `working_weights` / `working_response` are the IRLS weights
+	// (what solve_pirls iterates with: d²/v, or the family's custom_weights —
+	// Student t: the EM weight (ν+1)/(νσ²+r²); beta: the Fisher information
+	// φ²m²[ψ′(μφ) + ψ′((1−μ)φ)]) and z = η̂ + (y − μ̂)/μ'(η̂) (beta:
+	// η̂ + (∂ℓ/∂η)/w), always non-negative weights. Where the Hessian of the
+	// target used other weights (the observed information of the negative
+	// binomial, the beta family and the Student t), they are given in
+	// `hessian_weights`, with the pseudo-response
+	//
+	//   z_L,i = η̂_i + w_i (z_i − η̂_i) / w_L,i,
+	//
+	// so that M_L⁻¹ Z'W_L (z_L − Xβ̂) = û at the mode (the score equation
+	// Z'W(z − η̂) = D⁻¹û), and dû/dβ = −M_L⁻¹Z'W_L X, the derivative of the
+	// conditional mode: the u block of the same Hessian. compute_grid_waic
+	// uses them, the working weights if M_L is not positive definite.
+	// η̂ = Xβ̂ + Zû WITHOUT the offset, solve_pirls's convention
+	// (compute_grid_waic adds the offset back).
+	Eigen::VectorXd w_gp(n);
 	if (fam.name == "beta")
 	{
-		// Beta: expected Fisher info weight for Var(β|θ).
-		// I_ββ = φ² · X' diag(w_i) X,
-		//   w_i = [μ_i(1-μ_i)]² · [ψ'(μ_i φ) + ψ'((1-μ_i) φ)]
-		// This is also the weight the inner solver iterates with
-		// (Family::beta custom_weights); the generic weight
-		// (dμ/dη)²/V = μ(1-μ)(1+φ) would under-estimate I_ββ when μ is
-		// far from 0.5 (Ferrari & Cribari-Neto 2004, eq. 5).
+		// Beta: expected Fisher info weight
+		//   w_i = φ² [μ_i(1-μ_i)]² · [ψ'(μ_i φ) + ψ'((1-μ_i) φ)]
+		// (Family::beta custom_weights; Ferrari & Cribari-Neto 2004, eq. 5).
 		double phi_b = std::exp(theta[n_chol]);
 		double phi_sq = phi_b * phi_b;
 		for (intptr_t i = 0; i < n; i++)
@@ -6763,128 +6896,8 @@ static GridPointResult eval_pirls_grid_point(
 	{
 		glm_working(fam_gp, ym, eta_full_gp, res.mu, w_gp, nullptr);
 	}
-
-	intptr_t J = lay.J_total;
-	intptr_t sdim = p + J;
-	Eigen::MatrixXd C = Eigen::MatrixXd::Zero(sdim, sdim);
-
-	// X'WX
-	for (intptr_t i = 0; i < n; i++)
-	{
-		for (intptr_t j1 = 0; j1 < p; j1++)
-		{
-			double wx = Xm(i, j1) * w_gp[i];
-			for (intptr_t j2 = j1; j2 < p; j2++)
-				C(j1, j2) += wx * Xm(i, j2);
-		}
-	}
-	for (intptr_t j1 = 0; j1 < p; j1++)
-		for (intptr_t j2 = j1 + 1; j2 < p; j2++)
-			C(j2, j1) = C(j1, j2);
-
-	// Prior precision on fixed effects
-	if (priors && coef_names)
-		resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
-
-	// D⁻¹ blocks
-	for (intptr_t g = 0; g < G; g++)
-	{
-		intptr_t qg = lay.q[g];
-		for (intptr_t j = 0; j < lay.J[g]; j++)
-		{
-			intptr_t base = p + lay.offset[g] + j * qg;
-			for (intptr_t t1 = 0; t1 < qg; t1++)
-				for (intptr_t t2 = 0; t2 < qg; t2++)
-					C(base + t1, base + t2) += D_inv[g](t1, t2);
-		}
-	}
-
-	// X'WZ, Z'WX, Z'WZ
-	for (intptr_t i = 0; i < n; i++)
-	{
-		for (intptr_t g1 = 0; g1 < G; g1++)
-		{
-			intptr_t j1 = (*lay.group_indices[g1])[i];
-			intptr_t q1 = lay.q[g1];
-			intptr_t base1 = p + lay.offset[g1] + j1 * q1;
-
-			for (intptr_t t = 0; t < q1; t++)
-			{
-				double wz = w_gp[i] * lay.Z(g1, i, t);
-				for (intptr_t j = 0; j < p; j++) {
-					double val = Xm(i, j) * wz;
-					C(j, base1 + t) += val;
-					C(base1 + t, j) += val;
-				}
-			}
-
-			for (intptr_t t1 = 0; t1 < q1; t1++)
-			{
-				double wz1 = w_gp[i] * lay.Z(g1, i, t1);
-				for (intptr_t t2 = t1; t2 < q1; t2++) {
-					double val = wz1 * lay.Z(g1, i, t2);
-					C(base1 + t1, base1 + t2) += val;
-					if (t1 != t2) C(base1 + t2, base1 + t1) += val;
-				}
-			}
-
-			for (intptr_t g2 = g1 + 1; g2 < G; g2++)
-			{
-				intptr_t j2 = (*lay.group_indices[g2])[i];
-				intptr_t q2 = lay.q[g2];
-				intptr_t base2 = p + lay.offset[g2] + j2 * q2;
-
-				for (intptr_t t1 = 0; t1 < q1; t1++)
-				{
-					double wz1 = w_gp[i] * lay.Z(g1, i, t1);
-					for (intptr_t t2 = 0; t2 < q2; t2++) {
-						double val = wz1 * lay.Z(g2, i, t2);
-						C(base1 + t1, base2 + t2) += val;
-						C(base2 + t2, base1 + t1) += val;
-					}
-				}
-			}
-		}
-	}
-
-	Eigen::LDLT<Eigen::MatrixXd> ldlt(C);
-	Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
-	gpr.vcov_beta = Cinv.topLeftCorner(p, p);
-
-	// ── Save working weights / response for conditional-u WAIC ──────
-	//
-	// The PIRLS-converged weights and a freshly computed working
-	// response z_gp = η̂_no_offset + (y − μ̂) / μ'(η̂) define the local
-	// Gaussian Laplace approximation to the conditional u | β, θ, y.
-	// compute_grid_waic uses these to build M_k = Z'W_k Z + D_k⁻¹ and
-	// sample u ~ N(û(β^(s)), M_k⁻¹) per posterior draw, capturing the
-	// β ↔ u ridge cancellation that fixed-BLUP WAIC misses.
-	//
-	// Weight choice: we need the *IRLS* weight (what solve_pirls
-	// iterated with), because the Laplace approximation to u | β, θ
-	// is centered on PIRLS's converged mode.  For every family the w_gp
-	// above is that weight: d²/v from the default branch, or the
-	// family's custom_weights (Student t: the EM weight; beta: the
-	// Fisher information φ²m²[ψ′(μφ) + ψ′((1−μ)φ)], with which
-	// solve_pirls now iterates — it used to iterate with the
-	// quasi-likelihood weight μ(1−μ)(1+φ), which this block then had to
-	// recompute).
-	//
-	// η̂ is reconstructed from (β̂, û) to match PIRLS's offset-excluded
-	// convention (see solve_pirls for why offset is excluded here).
-
 	gpr.working_weights = w_gp;
 
-	// ── Working response for IRLS / Fisher Laplace u-sampling ──────
-	//
-	// `eta_hat` here is X β̂ + Z û WITHOUT offset, matching solve_pirls's
-	// internal convention. compute_grid_waic adds the offset back when
-	// reconstructing η at sampling time, so the working response stored
-	// here must also be on the no-offset scale.
-	//
-	// Same `eta_hat` is reused below for the Student-t Hessian-form
-	// pseudo-response `z_L` so we can avoid recomputing the X β̂ + Z û
-	// linear combination.
 	Eigen::VectorXd eta_hat = Xm * res.beta;
 	for (intptr_t g = 0; g < G; g++)
 	{
@@ -6925,175 +6938,20 @@ static GridPointResult eval_pirls_grid_point(
 		}
 	}
 
-	// ── Student-t: observed-Hessian Laplace data for WAIC u-sampling ──
-	//
-	// `working_weights` above are the Fisher-information / IRLS form
-	//   w_F_i = (ν+1) / (νσ² + r_i²)
-	// always non-negative — that's what PIRLS iterates with. But the
-	// **observed Hessian** of -log p(y|μ) at the converged mode is
-	//   w_L_i = (ν+1)(νσ² − r_i²) / (νσ² + r_i²)²
-	// which is the form glmmTMB / TMB use for the Laplace correction
-	// at convergence (see also student_full_log_det_H_hybrid).
-	//
-	// For |r_i| < σ√ν we have w_L_i > 0; for |r_i| > σ√ν, w_L_i is
-	// negative. Crucially, `M = Z' diag(w_L) Z + D_k⁻¹` can still be
-	// PD with a few negative w_L_i as long as D_k⁻¹ dominates the
-	// negative contribution. We therefore populate these fields
-	// *unconditionally* for Student-t and let compute_grid_waic do
-	// the runtime PD check via Cholesky. The fraction of observations
-	// with |r| > σ√ν is non-trivial at finite ν (≈ 10% at ν=4), so
-	// the obs-level non-negativity check would defeat the purpose of
-	// this fix on typical Student-t fits.
-	//
-	// The two forms agree at r=0 and as ν → ∞ (Gaussian limit).
-	// For typical residuals (small r), w_L < w_F, so the Fisher form
-	// **overestimates** the posterior precision of u | β, θ, y, leaving
-	// the WAIC u-sampling concentration too tight around û_k. The
-	// observable consequence is too-low p_waic and too-low WAIC, which
-	// is exactly the validation gap vs brms HMC documented for the F2
-	// random-effects fit.
-	//
-	// **Hessian pseudo-response.** We need z_L such that
-	//     M_L⁻¹ Z' W_L (z_L − X β̂_k) = û_k
-	// at the grid point's mode. The closed form
-	//     z_L_i = (Xβ̂_k + Zû_k)_i + r̂_i · (νσ² + r²) / (νσ² − r²)
-	// gives Z' W_L (z_L − μ̂_k) = Z' W_F r̂ = D⁻¹ û_k (the score
-	// equation, satisfied at convergence), recovering û_k as required.
-	// On the no-offset scale matching working_response.
-	//
-	// Numerical robustness: the formula divides by (νσ² − r²) which
-	// can be near zero for observations exactly at |r_i| = σ√ν. The
-	// product w_L · z_L stays bounded in the limit (it cancels to
-	// w_F · r̂_i + w_L · (Xβ̂+Zû)_i), but exact division by zero would
-	// produce Inf in IEEE 754. We floor |denom| at a tiny epsilon to
-	// keep z_L finite; this preserves the product to within rounding
-	// because w_L → 0 in lockstep with denom.
-
-	if (fam.name == "student")
+	if (lh.ok && lh.w.size() == n && lh.w != w_gp)
 	{
-		double sigma_t = std::exp(theta[n_chol]);
-		double nu_t    = std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX);
-		double nu_sigma2 = nu_t * sigma_t * sigma_t;
-
-		// Defensive epsilon to prevent exact division by zero in the
-		// closed-form z_L when r² == νσ². See block comment above for
-		// why this preserves the limit value of w_L · z_L.
-		const double denom_floor = std::max(nu_sigma2, 1.0) * 1e-300;
-
-		gpr.hessian_weights  = Eigen::VectorXd(n);
+		// w_L can be zero or negative for single observations (Student t:
+		// |r| ≥ σ√ν); w_L z_L stays finite as w_L → 0 (it tends to
+		// w (z − η̂) + w_L η̂), so a tiny floor of |w_L| only guards against
+		// an exact division by zero.
+		gpr.hessian_weights = lh.w;
 		gpr.hessian_response = Eigen::VectorXd(n);
 		for (intptr_t i = 0; i < n; i++)
 		{
-			double r    = ym[i] - res.mu[i];
-			double r2   = r * r;
-			double sum  = nu_sigma2 + r2;
-			double diff = nu_sigma2 - r2;
-			if (std::abs(diff) < denom_floor)
-				diff = (diff >= 0 ? 1.0 : -1.0) * denom_floor;
-			gpr.hessian_weights[i]  = (nu_t + 1.0) * diff / (sum * sum);
-			gpr.hessian_response[i] = eta_hat[i] + r * sum / diff;
-		}
-	}
-
-	// ── Simplified Laplace correction (joint-covariance form) ──────
-	//
-	// Per-coefficient marginal-mean correction for π(β_j | θ, y) at this
-	// grid point:
-	//
-	//   δ_j = ½ Σ_i ℓ'''(η̂_i) · (Σ_γ W_i)_j · (W_i^T Σ_γ W_i)
-	//
-	// where W_i = (x_i; z_i) is the i-th row of the augmented design and
-	// Σ_γ = C⁻¹ is the joint posterior covariance of (β, u) — exactly the
-	// `Cinv` already computed above for gpr.vcov_beta (we use the full
-	// sdim × sdim matrix here, not just the top-left p × p block).
-	//
-	// Implementation cost: one (n × sdim) × (sdim × sdim) matmul to get
-	// SW = W · Σ_γ, then a length-n dot loop for (W_i^T Σ_γ W_i), then a
-	// (p × n) × (n × 1) gemv for the final δ.  Dominant term O(n · sdim²),
-	// dwarfed by the PIRLS solve in fits that exercise it.
-	//
-	// For Gaussian families ℓ''' ≡ 0 ⇒ δ ≡ 0; this branch is skipped via
-	// the `loglik_d3` guard.  For random-effects-free models the grid path
-	// isn't entered at all (Phase 1's bayesian_adjust handles those).
-	//
-	// Verified against the brute-force six-pattern tensor sum on synthetic
-	// binomial-logit GLMMs to machine precision in all of: random intercept,
-	// random slope, strong-RE limit, and q=0 (reduces to Phase 1's formula).
-
-	gpr.sla_delta = Eigen::VectorXd::Zero(p);
-	gpr.sla_S     = Eigen::VectorXd::Zero(p);
-	if (fam_gp.loglik_d3)
-	{
-		// η̂ on the full linear-predictor scale, with the offset (the
-		// binomial's ℓ''' is computed from η, accurately for every η; the
-		// other families' from μ).
-		const Eigen::VectorXd &eta_hat_full = eta_full_gp;
-		Eigen::VectorXd ell3 = fam_gp.loglik_d3(ym, res.mu, eta_hat_full);
-
-		// Augmented design W = (X | Z), materialised row-by-row.
-		Eigen::MatrixXd Wmat = Eigen::MatrixXd::Zero(n, sdim);
-		Wmat.leftCols(p) = Xm;
-		for (intptr_t i = 0; i < n; i++)
-		{
-			for (intptr_t g = 0; g < G; g++)
-			{
-				intptr_t jlev = (*lay.group_indices[g])[i];
-				intptr_t qg = lay.q[g];
-				intptr_t base = p + lay.offset[g] + jlev * qg;
-				for (intptr_t t = 0; t < qg; t++)
-					Wmat(i, base + t) = lay.Z(g, i, t);
-			}
-		}
-
-		// SW = W · Σ_γ   (n × sdim).  Row i of SW is (Σ_γ W_i)^T since
-		// Σ_γ is symmetric, so SW(i, j) = (Σ_γ W_i)_j for any j.
-		Eigen::MatrixXd SW = Wmat * Cinv;
-
-		// W_i^T Σ_γ W_i  =  W_i · (Σ_γ W_i)  =  Wmat.row(i) · SW.row(i).
-		Eigen::VectorXd var_eta(n);
-		for (intptr_t i = 0; i < n; i++)
-			var_eta[i] = Wmat.row(i).dot(SW.row(i));
-
-		// δ_j = ½ Σ_i ℓ'''(η̂_i) · SW(i, j) · var_eta_i, for j in β-block.
-		Eigen::VectorXd s = 0.5 * ell3.cwiseProduct(var_eta);
-		gpr.sla_delta = SW.leftCols(p).transpose() * s;
-
-		// S_j = Σ_i ℓ'''(η̂_i) · SW(i, j)³, for j in β-block.
-		// This is the within-component marginal third moment of β_j at this
-		// grid point — same derivation as δ_j but with SW(i, j)³ instead of
-		// SW(i, j) · var_eta_i.  Used by the Edgeworth pd correction at the
-		// mixture combination step; without it, mix_cdf treats each
-		// component as Gaussian and pd is inflated when the within-
-		// component posterior is skewed.
-		//
-		// The existing SW computation already gives us (Σ_γ W_i)_j for j in
-		// the β-block — no extra solves needed.  Cost: a single length-n
-		// loop per coefficient (p · n cube-and-sum operations).
-		for (intptr_t j = 0; j < p; j++)
-		{
-			double acc = 0.0;
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double a = SW(i, j);
-				acc += ell3[i] * a * a * a;
-			}
-			gpr.sla_S[j] = acc;
-		}
-
-		// The packed tensor (see sla_T), with the same products in the same
-		// order as sla_S on its diagonal.
-		if (p <= SKEW_TENSOR_MAX_DIM)
-		{
-			gpr.sla_T = Eigen::VectorXd::Zero(PosteriorForm::skew_size(p));
-			intptr_t pos = 0;
-			for (intptr_t a = 0; a < p; a++)
-				for (intptr_t b = a; b < p; b++)
-					for (intptr_t c = b; c < p; c++, pos++)
-					{
-						double acc = 0.0;
-						for (intptr_t i = 0; i < n; i++) acc += ell3[i] * SW(i, a) * SW(i, b) * SW(i, c);
-						gpr.sla_T[pos] = acc;
-					}
+			double wl = lh.w[i];
+			const double floor = std::max(std::abs(w_gp[i]), 1.0) * 1e-300;
+			if (std::abs(wl) < floor) wl = (wl >= 0 ? 1.0 : -1.0) * floor;
+			gpr.hessian_response[i] = eta_hat[i] + w_gp[i] * (gpr.working_response[i] - eta_hat[i]) / wl;
 		}
 	}
 
@@ -7140,6 +6998,85 @@ static std::vector<double> compute_re_offset(const Model &model, intptr_t n)
 }
 
 
+// The precision M = Z'WZ + D⁻¹ of the random effects given (β, θ, y) at one
+// grid point, for the draws of WAIC (compute_grid_waic): one q × q Cholesky
+// factor per level for one grouping factor, a sparse Cholesky factor for
+// several, in the order of u (no fill-reducing permutation: the Cholesky
+// factor is unique, so the draw L'⁻¹ε is the one of the dense factor). No
+// J × J matrix. False if M is not positive definite (observed weights).
+struct UPrecisionFactor
+{
+	intptr_t q = 0;
+	std::vector<Eigen::LLT<Eigen::MatrixXd>> blocks;
+	std::unique_ptr<Eigen::SimplicialLLT<Eigen::SparseMatrix<double>, Eigen::Lower,
+	                                     Eigen::NaturalOrdering<int>>> sparse;
+
+	bool factor(const Eigen::VectorXd &w, const std::vector<Eigen::MatrixXd> &D_inv, const GroupLayout &lay,
+	            intptr_t n)
+	{
+		blocks.clear();
+		sparse.reset();
+		if (lay.G == 1)
+		{
+			q = lay.q[0];
+			const auto &idx = *lay.group_indices[0];
+			std::vector<Eigen::MatrixXd> M(lay.J[0], Eigen::MatrixXd::Zero(q, q));
+			for (intptr_t i = 0; i < n; i++)
+			{
+				Eigen::MatrixXd &Mj = M[idx[i]];
+				for (intptr_t t1 = 0; t1 < q; t1++)
+				{
+					const double wz1 = w[i] * lay.Z(0, i, t1);
+					for (intptr_t t2 = 0; t2 < q; t2++) Mj(t1, t2) += wz1 * lay.Z(0, i, t2);
+				}
+			}
+			blocks.reserve(M.size());
+			for (auto &Mj : M)
+			{
+				Mj += D_inv[0];
+				blocks.emplace_back(Mj);
+				if (blocks.back().info() != Eigen::Success) return false;
+			}
+			return true;
+		}
+		sparse = std::make_unique<Eigen::SimplicialLLT<Eigen::SparseMatrix<double>, Eigen::Lower,
+		                                               Eigen::NaturalOrdering<int>>>();
+		sparse->compute(build_full_H_sparse(w, D_inv, lay, n));
+		return sparse->info() == Eigen::Success;
+	}
+
+	// B ← M⁻¹ B.
+	template <class Mat> void solve_in_place(Mat &B) const
+	{
+		if (sparse)
+		{
+			B = sparse->solve(B).eval();
+			return;
+		}
+		for (size_t j = 0; j < blocks.size(); j++)
+		{
+			auto Bj = B.middleRows((intptr_t) j * q, q);
+			Bj = blocks[j].solve(Bj).eval();
+		}
+	}
+
+	// ε ← L'⁻¹ ε.
+	void sample_in_place(Eigen::VectorXd &eps) const
+	{
+		if (sparse)
+		{
+			sparse->matrixU().solveInPlace(eps);
+			return;
+		}
+		for (size_t j = 0; j < blocks.size(); j++)
+		{
+			auto e = eps.segment((intptr_t) j * q, q);
+			blocks[j].matrixU().solveInPlace(e);
+		}
+	}
+};
+
+
 // Populate GridSummary and compute WAIC for a grid-integrated model.
 //
 // This function:
@@ -7155,8 +7092,10 @@ static std::vector<double> compute_re_offset(const Model &model, intptr_t n)
 //          point has converged working weights/response populated).
 //          Uses the PIRLS-linearized quasi-Gaussian at each grid point
 //          mode: u | β, θ ≈ N(M_k⁻¹ Z' W_k (z_k − X β), M_k⁻¹) where
-//          M_k = Z' W_k Z + D_k⁻¹, W_k is the diagonal of converged
-//          IRLS weights, and z_k is the converged working response.
+//          M_k = Z' W_k Z + D_k⁻¹, W_k the weights of the Hessian of the
+//          target at the grid point (the observed information, or the
+//          converged IRLS weights where it is not positive definite),
+//          and z_k the matching pseudo-response (see GridPointResult).
 //          The likelihood is then evaluated on the actual family
 //          density (not the quasi-Gaussian), so the approximation is
 //          only in the u-sampling distribution.  Same Laplace quality
@@ -7233,27 +7172,29 @@ static void compute_grid_waic(
 	// ── 2. RE offset setup: mode BLUPs (fallback) and conditional-u ─
 	//
 	// zu_blup is always computed as a robust fallback used when:
-	//   • conditional_u is off (non-Gaussian families or no layout passed), or
-	//   • the per-grid-point u-system factorization fails for grid point k.
+	//   • conditional_u is off (non-Gaussian families without the working
+	//     weights, or no layout passed), or
+	//   • the precision of u cannot be factorised at grid point k.
 	//
-	// When conditional_u is on (Gaussian + lay_cond_u != nullptr), we also
-	// precompute per grid point:
-	//   M_k = Z'Z / σ²_k + D_k⁻¹    (J × J, SPD)
-	//   L_k L_kᵀ = M_k              (Cholesky)
-	//   aux_y[k] = M_k⁻¹ · Z'y / σ²_k   (length J)
-	//   aux_X[k] = M_k⁻¹ · Z'X / σ²_k   (J × p)
-	// Per draw:
-	//   u_mean = aux_y[k] − aux_X[k] · β^(s)
-	//   u^(s)  = u_mean + (L_kᵀ)⁻¹ · ε,   ε ~ N(0, I_J)
-	// The cross-block (Z'X) and Z'Z products are design-only and the same
-	// across grid points, so they are computed once.
+	// When conditional_u is on, u is drawn from its conditional posterior at
+	// the grid point k of the draw:
+	//   u | β, θ_k, y  ≈  N(aux_y − aux_X β, M_k⁻¹),   M_k = Z'W_k Z + D_k⁻¹,
+	//   aux_y = M_k⁻¹ Z'W_k z_k,   aux_X = M_k⁻¹ Z'W_k X,
+	// exact for a Gaussian response (W_k = I/σ²_k, z_k = y − offset); for
+	// the other families the Gaussian linearisation at the grid point's
+	// mode (W_k, z_k: the weights and pseudo-response of GridPointResult,
+	// the Hessian of the target first, the working weights if M_k is not
+	// positive definite with them). Per draw: u^(s) = aux_y − aux_X β^(s) +
+	// L_k'⁻¹ ε, ε ~ N(0, I_J), M_k = L_k L_k'.
+	//
+	// M_k is factorised in the form of UPrecisionFactor (no J × J matrix),
+	// once per grid point that a draw falls on, one grid point at a time:
+	// the draws are made in two passes (the first finds the grid point of
+	// each draw and keeps the state of the generator, the second groups the
+	// draws by grid point), which gives exactly the draws of one pass.
 
 	std::vector<double> zu_blup = compute_re_offset(model, n);
 
-	// Enable conditional u-sampling when the layout was passed AND either
-	// (a) the family is Gaussian (closed-form conditional), or (b) every
-	// grid point has working weights and response populated (PIRLS-Laplace
-	// conditional).  The fallback is the mode-BLUP zu_blup above.
 	bool conditional_u = (lay_cond_u != nullptr);
 	bool is_gaussian_path = (model.family == "gaussian");
 	if (conditional_u && !is_gaussian_path)
@@ -7268,386 +7209,228 @@ static void compute_grid_waic(
 			}
 		}
 	}
+	const intptr_t J_cond = conditional_u ? lay_cond_u->J_total : 0;
+	const bool is_student = (model.family == "student");
+	int hessian_used = 0, fisher_used = 0;
 
-	std::vector<Eigen::LLT<Eigen::MatrixXd>> u_llt;
-	std::vector<Eigen::VectorXd> aux_y;
-	std::vector<Eigen::MatrixXd> aux_X;
-	std::vector<bool> u_llt_ok;
-	intptr_t J_cond = 0;
-
-	if (conditional_u && is_gaussian_path)
+	struct CondU
 	{
-		J_cond = lay_cond_u->J_total;
-		u_llt.resize(n_grid);
-		aux_y.resize(n_grid);
-		aux_X.resize(n_grid);
-		u_llt_ok.assign(n_grid, false);
-
-		// Z' (y − offset)    (length J)
-		Eigen::VectorXd Zty = Eigen::VectorXd::Zero(J_cond);
-		for (intptr_t i = 0; i < n; i++) {
-			double y_eff = ym[i];
-			if (off_ptr) y_eff -= (*off_ptr)[i];
-			for (intptr_t g = 0; g < lay_cond_u->G; g++) {
-				intptr_t jlev = (*lay_cond_u->group_indices[g])[i];
-				intptr_t qg = lay_cond_u->q[g];
-				intptr_t base = lay_cond_u->offset[g] + jlev * qg;
-				for (intptr_t t = 0; t < qg; t++)
-					Zty[base + t] += lay_cond_u->Z(g, i, t) * y_eff;
-			}
-		}
-
-		// Z' X              (J × p)
-		Eigen::MatrixXd ZtX = Eigen::MatrixXd::Zero(J_cond, p);
-		for (intptr_t i = 0; i < n; i++) {
-			for (intptr_t g = 0; g < lay_cond_u->G; g++) {
-				intptr_t jlev = (*lay_cond_u->group_indices[g])[i];
-				intptr_t qg = lay_cond_u->q[g];
-				intptr_t base = lay_cond_u->offset[g] + jlev * qg;
-				for (intptr_t t = 0; t < qg; t++) {
-					double zv = lay_cond_u->Z(g, i, t);
-					for (intptr_t jj = 0; jj < p; jj++)
-						ZtX(base + t, jj) += zv * Xm(i, jj);
-				}
-			}
-		}
-
-		// Z' Z              (J × J)
-		Eigen::MatrixXd ZtZ = Eigen::MatrixXd::Zero(J_cond, J_cond);
-		for (intptr_t i = 0; i < n; i++) {
-			for (intptr_t g1 = 0; g1 < lay_cond_u->G; g1++) {
-				intptr_t j1lev = (*lay_cond_u->group_indices[g1])[i];
-				intptr_t q1 = lay_cond_u->q[g1];
-				intptr_t base1 = lay_cond_u->offset[g1] + j1lev * q1;
-				for (intptr_t t1 = 0; t1 < q1; t1++) {
-					double z1 = lay_cond_u->Z(g1, i, t1);
-					// Same-group block
-					for (intptr_t t2 = 0; t2 < q1; t2++)
-						ZtZ(base1 + t1, base1 + t2) += z1 * lay_cond_u->Z(g1, i, t2);
-					// Cross-group blocks
-					for (intptr_t g2 = g1 + 1; g2 < lay_cond_u->G; g2++) {
-						intptr_t j2lev = (*lay_cond_u->group_indices[g2])[i];
-						intptr_t q2 = lay_cond_u->q[g2];
-						intptr_t base2 = lay_cond_u->offset[g2] + j2lev * q2;
-						for (intptr_t t2 = 0; t2 < q2; t2++) {
-							double z2 = lay_cond_u->Z(g2, i, t2);
-							ZtZ(base1 + t1, base2 + t2) += z1 * z2;
-							ZtZ(base2 + t2, base1 + t1) += z1 * z2;
-						}
-					}
-				}
-			}
-		}
-
-		// Per grid point: factorize M_k = Z'Z / σ²_k + D_k⁻¹
-		for (intptr_t k = 0; k < n_grid; k++) {
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-			double sigma2_k = std::exp(2.0 * theta_k[n_chol]);
-			double inv_s2 = 1.0 / sigma2_k;
-
-			Eigen::MatrixXd M = ZtZ * inv_s2;
-
-			// Add block-diagonal D_k⁻¹ from the Cholesky slice of θ_k
-			intptr_t cp = 0;
-			for (intptr_t g = 0; g < lay_cond_u->G; g++) {
-				intptr_t qg = lay_cond_u->q[g];
-				Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + cp, qg);
-				Eigen::MatrixXd D_inv_g = cholesky_to_precision(L);
-				for (intptr_t jlev = 0; jlev < lay_cond_u->J[g]; jlev++) {
-					intptr_t base = lay_cond_u->offset[g] + jlev * qg;
-					for (intptr_t t1 = 0; t1 < qg; t1++)
-						for (intptr_t t2 = 0; t2 < qg; t2++)
-							M(base + t1, base + t2) += D_inv_g(t1, t2);
-				}
-				cp += n_chol_params(qg);
-			}
-
-			u_llt[k].compute(M);
-			u_llt_ok[k] = (u_llt[k].info() == Eigen::Success);
-			if (u_llt_ok[k]) {
-				aux_y[k] = u_llt[k].solve(Zty * inv_s2);
-				aux_X[k] = u_llt[k].solve(ZtX * inv_s2);
-			}
-		}
-	}
-	else if (conditional_u /* && non-Gaussian */)
-	{
-		// PIRLS-Laplace conditional: for each grid point k the weights and
-		// working response vary with k (unlike the Gaussian case where only
-		// 1/σ²_k scales common Z'Z/Z'y/Z'X matrices). We rebuild the weighted
-		// products per grid point. Cost is O(n(p+q)²) per grid point, trivial
-		// compared to the PIRLS solve that already produced the mode.
-		//
-		// Sampling identity:
-		//   u | β, θ, y  ≈  N(û_k(β), M_k⁻¹)
-		// with û_k(β) = M_k⁻¹ · Z' W_k · (z_k − X β)
-		//    = aux_y[k] − aux_X[k] · β
-		// where
-		//   aux_y[k] = M_k⁻¹ · Z' W_k z_k
-		//   aux_X[k] = M_k⁻¹ · Z' W_k X
-		//   M_k = Z' W_k Z + D_k⁻¹
-		//
-		// **Weight choice (Student-t).** For Student-t, the IRLS / Fisher
-		// weights w_F = (ν+1)/(νσ²+r²) are always non-negative and what
-		// PIRLS iterates with, but they overestimate posterior precision
-		// vs the **observed Hessian** form
-		//   w_L = (ν+1)(νσ²−r²) / (νσ²+r²)²
-		// at the mode. Using w_F here shrinks u^(s) too tightly toward û_k
-		// and inflates lppd (concretely: a ~32-unit WAIC gap against brms
-		// HMC on the F2 random-effects fit).
-		//
-		// We try the observed-Hessian form first (using hessian_weights /
-		// hessian_response stored at each grid point), falling back to
-		// the Fisher form per grid point when the LDLT factorization of
-		// the resulting M_L = Z'W_L Z + D_k⁻¹ fails. Individual
-		// observations with |r| > σ√ν contribute w_L < 0; M_L can still
-		// be PD if D_k⁻¹ dominates the negative pile, otherwise Cholesky
-		// detects indefiniteness and we fall through. Non-Student
-		// families have hessian_* empty by construction and always use
-		// the Fisher form, preserving existing behaviour.
-
-		J_cond = lay_cond_u->J_total;
-		u_llt.resize(n_grid);
-		aux_y.resize(n_grid);
-		aux_X.resize(n_grid);
-		u_llt_ok.assign(n_grid, false);
-
-		// Diagnostic: count how many grid points used Hessian vs Fisher
-		// when family is Student-t, exposed via PHON_DIAG_STUDENT_WAIC=1.
-		// hessian_used + fisher_used + (failed both) == n_grid; the third
-		// bucket is rare (both factorizations failing means the grid
-		// point was already invalid).
-		int hessian_used = 0;
-		int fisher_used = 0;
-
-		// Inner builder: assemble Z'Wz, Z'WX, M = Z'WZ + D_k⁻¹ at grid
-		// point k from the supplied weights/pseudo-response and try the
-		// LLT factorization. On success, populates u_llt[k] / aux_y[k] /
-		// aux_X[k] and returns true.
-		auto try_build_grid_point = [&](intptr_t k,
-		                                 const Eigen::VectorXd &w_k,
-		                                 const Eigen::VectorXd &z_k) -> bool
+		UPrecisionFactor f;
+		Eigen::VectorXd aux_y;
+		Eigen::MatrixXd aux_X;
+	};
+	// D_k⁻¹ from the Cholesky slices of θ_k.
+	auto D_inv_at = [&](intptr_t k) {
+		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
+		std::vector<Eigen::MatrixXd> D_inv(lay_cond_u->G);
+		intptr_t cp = 0;
+		for (intptr_t g = 0; g < lay_cond_u->G; g++)
 		{
-			Eigen::VectorXd ZtWz = Eigen::VectorXd::Zero(J_cond);
-			Eigen::MatrixXd ZtWX = Eigen::MatrixXd::Zero(J_cond, p);
-			Eigen::MatrixXd M    = Eigen::MatrixXd::Zero(J_cond, J_cond);
-
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double wi = w_k[i];
-				double wzi = wi * z_k[i];
-
-				for (intptr_t g1 = 0; g1 < lay_cond_u->G; g1++)
-				{
-					intptr_t j1lev = (*lay_cond_u->group_indices[g1])[i];
-					intptr_t q1 = lay_cond_u->q[g1];
-					intptr_t base1 = lay_cond_u->offset[g1] + j1lev * q1;
-
-					for (intptr_t t1 = 0; t1 < q1; t1++)
-					{
-						double z1 = lay_cond_u->Z(g1, i, t1);
-						// Z'Wz
-						ZtWz[base1 + t1] += z1 * wzi;
-						// Z'WX
-						double wz1 = wi * z1;
-						for (intptr_t jj = 0; jj < p; jj++)
-							ZtWX(base1 + t1, jj) += wz1 * Xm(i, jj);
-						// Z'WZ within group
-						for (intptr_t t2 = 0; t2 < q1; t2++)
-							M(base1 + t1, base1 + t2) += wz1 * lay_cond_u->Z(g1, i, t2);
-						// Z'WZ cross-group
-						for (intptr_t g2 = g1 + 1; g2 < lay_cond_u->G; g2++)
-						{
-							intptr_t j2lev = (*lay_cond_u->group_indices[g2])[i];
-							intptr_t q2 = lay_cond_u->q[g2];
-							intptr_t base2 = lay_cond_u->offset[g2] + j2lev * q2;
-							for (intptr_t t2 = 0; t2 < q2; t2++)
-							{
-								double val = wz1 * lay_cond_u->Z(g2, i, t2);
-								M(base1 + t1, base2 + t2) += val;
-								M(base2 + t2, base1 + t1) += val;
-							}
-						}
-					}
-				}
-			}
-
-			// Add block-diagonal D_k⁻¹
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-			intptr_t cp = 0;
+			intptr_t qg = lay_cond_u->q[g];
+			D_inv[g] = cholesky_to_precision(unpack_cholesky(theta_k.data() + cp, qg));
+			cp += n_chol_params(qg);
+		}
+		return D_inv;
+	};
+	// M = Z'WZ + D⁻¹ factorised, aux_y = M⁻¹Z'Wz, aux_X = M⁻¹Z'WX.
+	auto try_build = [&](const std::vector<Eigen::MatrixXd> &D_inv, const Eigen::VectorXd &w_k,
+	                     const Eigen::VectorXd &z_k, CondU &cu) -> bool
+	{
+		if (!cu.f.factor(w_k, D_inv, *lay_cond_u, n)) return false;
+		Eigen::VectorXd ZtWz = Eigen::VectorXd::Zero(J_cond);
+		Eigen::MatrixXd ZtWX = Eigen::MatrixXd::Zero(J_cond, p);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double wi = w_k[i], wzi = wi * z_k[i];
 			for (intptr_t g = 0; g < lay_cond_u->G; g++)
 			{
-				intptr_t qg = lay_cond_u->q[g];
-				Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + cp, qg);
-				Eigen::MatrixXd D_inv_g = cholesky_to_precision(L);
-				for (intptr_t jlev = 0; jlev < lay_cond_u->J[g]; jlev++)
+				const intptr_t qg = lay_cond_u->q[g];
+				const intptr_t base = lay_cond_u->offset[g] + (*lay_cond_u->group_indices[g])[i] * qg;
+				for (intptr_t t = 0; t < qg; t++)
 				{
-					intptr_t base = lay_cond_u->offset[g] + jlev * qg;
-					for (intptr_t t1 = 0; t1 < qg; t1++)
-						for (intptr_t t2 = 0; t2 < qg; t2++)
-							M(base + t1, base + t2) += D_inv_g(t1, t2);
+					const double z1 = lay_cond_u->Z(g, i, t);
+					ZtWz[base + t] += z1 * wzi;
+					const double wz1 = wi * z1;
+					for (intptr_t jj = 0; jj < p; jj++) ZtWX(base + t, jj) += wz1 * Xm(i, jj);
 				}
-				cp += n_chol_params(qg);
-			}
-
-			u_llt[k].compute(M);
-			if (u_llt[k].info() != Eigen::Success)
-				return false;
-
-			aux_y[k] = u_llt[k].solve(ZtWz);
-			aux_X[k] = u_llt[k].solve(ZtWX);
-			return true;
-		};
-
-		const bool is_student = (model.family == "student");
-
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			bool ok = false;
-
-			// Try observed-Hessian Laplace first for Student-t.
-			if (is_student
-			    && results[k].hessian_weights.size()  == n
-			    && results[k].hessian_response.size() == n)
-			{
-				ok = try_build_grid_point(k,
-				                          results[k].hessian_weights,
-				                          results[k].hessian_response);
-				if (ok) hessian_used++;
-			}
-
-			// Fall back to Fisher / IRLS form (also the default path for
-			// non-Student non-Gaussian families).
-			if (!ok)
-			{
-				ok = try_build_grid_point(k,
-				                          results[k].working_weights,
-				                          results[k].working_response);
-				if (is_student && ok) fisher_used++;
-			}
-
-			u_llt_ok[k] = ok;
-		}
-
-		if (is_student)
-		{
-			static const bool diag_student_waic = []() {
-				const char *e = std::getenv("PHON_DIAG_STUDENT_WAIC");
-				return e && e[0] && e[0] != '0';
-			}();
-			if (diag_student_waic)
-			{
-				std::fprintf(stderr,
-					"[student WAIC] u-Laplace per grid point: hessian=%d  fisher_fallback=%d  (n_grid=%ld)\n",
-					hessian_used, fisher_used, (long)n_grid);
 			}
 		}
-	}
-
-	// ── 3. Precompute Cholesky factors of Σ_β(θ_k) for correlated β draws ──
-	//
-	// For invalid grid points (vcov_beta zeroed by sanitise_grid_points) the
-	// LLT will fail; we track that and fall back to β̂_k (no perturbation)
-	// when sampling.  In practice, invalid points have w[k] = 0 and should
-	// never be drawn, but the guard makes this robustness explicit.
-
-	std::vector<Eigen::LLT<Eigen::MatrixXd>> chol_vcov(n_grid);
-	std::vector<bool> chol_ok(n_grid, false);
-	for (intptr_t k = 0; k < n_grid; k++)
+		cu.f.solve_in_place(ZtWz);
+		cu.f.solve_in_place(ZtWX);
+		cu.aux_y = std::move(ZtWz);
+		cu.aux_X = std::move(ZtWX);
+		return true;
+	};
+	auto build_cond_u = [&](intptr_t k, CondU &cu) -> bool
 	{
-		chol_vcov[k].compute(results[k].vcov_beta);
-		chol_ok[k] = (chol_vcov[k].info() == Eigen::Success);
-	}
+		const std::vector<Eigen::MatrixXd> D_inv = D_inv_at(k);
+		if (is_gaussian_path)
+		{
+			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
+			const double inv_s2 = 1.0 / std::exp(2.0 * theta_k[n_chol]);
+			Eigen::VectorXd y_eff = ym;
+			if (off_ptr) y_eff -= *off_ptr;
+			return try_build(D_inv, Eigen::VectorXd::Constant(n, inv_s2), y_eff, cu);
+		}
+		if (results[k].hessian_weights.size() == n && results[k].hessian_response.size() == n
+		    && try_build(D_inv, results[k].hessian_weights, results[k].hessian_response, cu))
+		{
+			hessian_used++;
+			return true;
+		}
+		if (try_build(D_inv, results[k].working_weights, results[k].working_response, cu))
+		{
+			fisher_used++;
+			return true;
+		}
+		return false;
+	};
 
-	// ── 4. Build cumulative weight distribution for grid sampling ────
+	// ── 3. Build cumulative weight distribution for grid sampling ────
 
 	std::vector<double> cdf(n_grid);
 	cdf[0] = w[0];
 	for (intptr_t k = 1; k < n_grid; k++)
 		cdf[k] = cdf[k - 1] + w[k];
 
-	// ── 5. Draw S posterior samples and compute pointwise log-lik ────
+	// ── 4. First pass: the grid point of each draw ───────────────────
+	//
+	// Per draw: one uniform for the grid point, p normals for β, and, when u
+	// is drawn at that grid point, J normals for u. Whether u can be drawn
+	// at grid point k (its M_k is factorised) decides how many normals the
+	// draw takes, so it is found here (the factor itself is not kept).
 
 	std::vector<double> loglik_matrix(n * WAIC_S);
 	std::mt19937 rng(WAIC_SEED);
 	std::uniform_real_distribution<double> unif(0.0, 1.0);
 	std::normal_distribution<double> std_normal(0.0, 1.0);
 
-	// Scratch buffer for conditional-u per-draw offset.
-	std::vector<double> zu_draw(conditional_u ? (size_t)n : 0);
-
+	struct DrawState { std::mt19937 rng; std::normal_distribution<double> normal; };
+	std::vector<DrawState> state;
+	state.reserve(WAIC_S);
+	std::vector<intptr_t> draw_k(WAIC_S);
+	std::vector<signed char> u_ok(n_grid, -1);
 	for (int s = 0; s < WAIC_S; s++)
 	{
-		// Sample grid point k with probability w_k.
+		state.push_back(DrawState{rng, std_normal});
 		double uu = unif(rng);
 		intptr_t k = (intptr_t)(std::lower_bound(cdf.begin(), cdf.end(), uu) - cdf.begin());
 		k = std::min(k, n_grid - 1);
+		draw_k[s] = k;
+		for (intptr_t j = 0; j < p; j++) std_normal(rng);
+		if (conditional_u)
+		{
+			if (u_ok[k] < 0)
+			{
+				CondU cu;
+				u_ok[k] = build_cond_u(k, cu) ? 1 : 0;
+			}
+			if (u_ok[k] == 1)
+				for (intptr_t j = 0; j < J_cond; j++) std_normal(rng);
+		}
+	}
+	if (is_student && conditional_u)
+	{
+		static const bool diag_student_waic = []() {
+			const char *e = std::getenv("PHON_DIAG_STUDENT_WAIC");
+			return e && e[0] && e[0] != '0';
+		}();
+		if (diag_student_waic)
+		{
+			std::fprintf(stderr,
+				"[student WAIC] u-Laplace per grid point drawn: hessian=%d  fisher_fallback=%d  (n_grid=%ld)\n",
+				hessian_used, fisher_used, (long)n_grid);
+		}
+	}
 
-		// Draw β^(s) ~ N(β̂_k + δ_k, Σ_β(θ_k)).  Centring on the SLA-
-		// corrected mean β̂_k + δ_k (rather than the bare conditional
-		// mode β̂_k) gives a closer Gaussian to the true skewed posterior
-		// for non-Gaussian families.  For Gaussian families δ_k ≡ 0.
-		Eigen::VectorXd z_beta(p);
-		for (intptr_t j = 0; j < p; j++)
-			z_beta[j] = std_normal(rng);
+	// ── 5. Second pass: the draws, grouped by grid point ─────────────
 
-		Eigen::VectorXd beta_s = results[k].beta + results[k].sla_delta;
-		if (chol_ok[k])
-			beta_s += chol_vcov[k].matrixL() * z_beta;
+	std::vector<std::vector<int>> draws_at(n_grid);
+	for (int s = 0; s < WAIC_S; s++) draws_at[draw_k[s]].push_back(s);
+
+	// Scratch buffer for conditional-u per-draw offset.
+	std::vector<double> zu_draw(conditional_u ? (size_t)n : 0);
+
+	for (intptr_t k = 0; k < n_grid; k++)
+	{
+		if (draws_at[k].empty()) continue;
+
+		// Cholesky factor of Σ_β(θ_k) for correlated β draws. For invalid
+		// grid points (vcov_beta zeroed by sanitise_grid_points) it fails and
+		// the draw is β̂_k + δ_k (such points have w[k] = 0 and are not drawn
+		// in practice; the guard makes this explicit).
+		Eigen::LLT<Eigen::MatrixXd> chol_vcov(results[k].vcov_beta);
+		const bool chol_ok = (chol_vcov.info() == Eigen::Success);
+
+		CondU cu;
+		const bool have_u = conditional_u && u_ok[k] == 1 && build_cond_u(k, cu);
 
 		// Dispersion parameters from θ_k.
 		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
 		double disp[2] = {0.0, 0.0};
 		disp_from_theta(theta_k, disp);
 
-		// Pick the RE-offset vector for this draw.
-		const double *zu_ptr;
-		if (conditional_u && u_llt_ok[k])
+		for (int s : draws_at[k])
 		{
-			// u^(s) mean: aux_y[k] − aux_X[k] · β^(s)
-			Eigen::VectorXd u_sample = aux_y[k] - aux_X[k] * beta_s;
+			std::mt19937 g_rng = state[s].rng;
+			std::normal_distribution<double> g_normal = state[s].normal;
+			unif(g_rng);   // the uniform that chose k
 
-			// Add N(0, M_k⁻¹) noise via (L_kᵀ)⁻¹ ε.
-			// LLT decomposes M_k = L_k L_kᵀ so M_k⁻¹ = L_k⁻ᵀ L_k⁻¹; drawing
-			// v = L_k⁻ᵀ ε with ε ~ N(0,I) gives Cov(v) = L_k⁻ᵀ L_k⁻¹ = M_k⁻¹.
-			// Eigen's matrixU() returns L_kᵀ (upper), so solveInPlace applies
-			// the inverse of the upper-triangular L_kᵀ, i.e. computes L_k⁻ᵀ ε.
-			Eigen::VectorXd eps(J_cond);
-			for (intptr_t j = 0; j < J_cond; j++)
-				eps[j] = std_normal(rng);
-			u_llt[k].matrixU().solveInPlace(eps);
-			u_sample += eps;
-
-			// Expand to per-observation zu_draw[i] = z_i' u^(s)
-			std::fill(zu_draw.begin(), zu_draw.end(), 0.0);
-			for (intptr_t i = 0; i < n; i++) {
-				for (intptr_t g = 0; g < lay_cond_u->G; g++) {
-					intptr_t jlev = (*lay_cond_u->group_indices[g])[i];
-					intptr_t qg = lay_cond_u->q[g];
-					intptr_t base = lay_cond_u->offset[g] + jlev * qg;
-					for (intptr_t t = 0; t < qg; t++)
-						zu_draw[i] += lay_cond_u->Z(g, i, t) * u_sample[base + t];
-				}
-			}
-			zu_ptr = zu_draw.data();
-		}
-		else
-		{
-			zu_ptr = zu_blup.data();
-		}
-
-		// Compute pointwise log-likelihoods.
-		for (intptr_t i = 0; i < n; i++)
-		{
-			// η_i = x_i' β^(s) + zu_i + offset_i
-			double eta_i = zu_ptr[i];
+			// Draw β^(s) ~ N(β̂_k + δ_k, Σ_β(θ_k)).  Centring on the SLA-
+			// corrected mean β̂_k + δ_k (rather than the bare conditional
+			// mode β̂_k) gives a closer Gaussian to the true skewed posterior
+			// for non-Gaussian families.  For Gaussian families δ_k ≡ 0.
+			Eigen::VectorXd z_beta(p);
 			for (intptr_t j = 0; j < p; j++)
-				eta_i += Xm(i, j) * beta_s[j];
-			if (off_ptr) eta_i += (*off_ptr)[i];
+				z_beta[j] = g_normal(g_rng);
 
-			double mu_i = linkinv_scalar(eta_i);
-			loglik_matrix[i * WAIC_S + s] = pointwise_loglik(ym[i], mu_i,
-			                                                   model.family, disp);
+			Eigen::VectorXd beta_s = results[k].beta + results[k].sla_delta;
+			if (chol_ok)
+				beta_s += chol_vcov.matrixL() * z_beta;
+
+			// Pick the RE-offset vector for this draw.
+			const double *zu_ptr;
+			if (have_u)
+			{
+				// u^(s) = aux_y − aux_X β^(s) + L_k'⁻¹ ε.
+				Eigen::VectorXd u_sample = cu.aux_y - cu.aux_X * beta_s;
+				Eigen::VectorXd eps(J_cond);
+				for (intptr_t j = 0; j < J_cond; j++)
+					eps[j] = g_normal(g_rng);
+				cu.f.sample_in_place(eps);
+				u_sample += eps;
+
+				// Expand to per-observation zu_draw[i] = z_i' u^(s)
+				std::fill(zu_draw.begin(), zu_draw.end(), 0.0);
+				for (intptr_t i = 0; i < n; i++) {
+					for (intptr_t g = 0; g < lay_cond_u->G; g++) {
+						intptr_t jlev = (*lay_cond_u->group_indices[g])[i];
+						intptr_t qg = lay_cond_u->q[g];
+						intptr_t base = lay_cond_u->offset[g] + jlev * qg;
+						for (intptr_t t = 0; t < qg; t++)
+							zu_draw[i] += lay_cond_u->Z(g, i, t) * u_sample[base + t];
+					}
+				}
+				zu_ptr = zu_draw.data();
+			}
+			else
+			{
+				zu_ptr = zu_blup.data();
+			}
+
+			// Compute pointwise log-likelihoods.
+			for (intptr_t i = 0; i < n; i++)
+			{
+				// η_i = x_i' β^(s) + zu_i + offset_i
+				double eta_i = zu_ptr[i];
+				for (intptr_t j = 0; j < p; j++)
+					eta_i += Xm(i, j) * beta_s[j];
+				if (off_ptr) eta_i += (*off_ptr)[i];
+
+				double mu_i = linkinv_scalar(eta_i);
+				loglik_matrix[i * WAIC_S + s] = pointwise_loglik(ym[i], mu_i,
+				                                                   model.family, disp);
+			}
 		}
 	}
 
@@ -8059,8 +7842,7 @@ static void write_fisher_z_hyper(Model &model, intptr_t idx,
 // Populates the Model's posterior fields with mixture-based estimates.
 // The mixture the coefficient table of a grid-integrated fit summarises
 // (audit A7-F9): one component per grid point, its weight, its mean (with
-// the SLA shift) and covariance, and for non-Gaussian fits the third
-// cumulants of its β block (sla_T), so that the post hoc functions and
+// the SLA shift) and covariance, so that the post hoc functions and
 // predict() take the interval and pd of any linear function of β from the
 // same distribution (posthoc_linear_posterior, emmeans.cpp).
 static void record_grid_mixture(Model &model, const std::vector<double> &w,
@@ -8074,20 +7856,11 @@ static void record_grid_mixture(Model &model, const std::vector<double> &w,
 	pf.weight.assign(w.begin(), w.begin() + n_grid);
 	pf.mean.resize((size_t) (n_grid * p));
 	pf.cov.resize((size_t) (n_grid * p * p));
-	bool skew = true;
 	for (intptr_t k = 0; k < n_grid; k++)
 	{
 		for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (k * p + j)] = means[k][j];
 		for (intptr_t c = 0; c < p; c++)
 			for (intptr_t r = 0; r < p; r++) pf.cov[(size_t) (k * p * p + c * p + r)] = results[k].vcov_beta(r, c);
-		if (results[k].sla_T.size() != PosteriorForm::skew_size(p)) skew = false;
-	}
-	if (skew)
-	{
-		const intptr_t T = PosteriorForm::skew_size(p);
-		pf.skew.resize((size_t) (n_grid * T));
-		for (intptr_t k = 0; k < n_grid; k++)
-			for (intptr_t t = 0; t < T; t++) pf.skew[(size_t) (k * T + t)] = results[k].sla_T[t];
 	}
 	model.posterior = std::move(pf);
 }
@@ -8100,7 +7873,7 @@ static void inla_grid_integrate_gaussian(
 	const Eigen::Map<ColVector<double>> &ym,
 	const GroupLayout &lay,
 	intptr_t n, intptr_t p, intptr_t n_chol,
-	const PriorSpec *priors,
+	[[maybe_unused]] const PriorSpec *priors,   // the diagnostics of PHON_INLA_BAYES_DIAG
 	const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr)
 {
@@ -8151,9 +7924,7 @@ static void inla_grid_integrate_gaussian(
 	for (intptr_t k = 0; k < n_grid; k++)
 	{
 		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-		results[k] = eval_gaussian_grid_point(theta_k, obj, Xm, ym, lay,
-		                                       n, p, n_chol, priors, coef_names,
-		                                       off_ptr);
+		results[k] = eval_gaussian_grid_point(theta_k, obj, p);
 
 		log_posterior[k] = -results[k].neg_log_posterior;
 	}
@@ -8831,46 +8602,10 @@ static void inla_grid_integrate_gaussian(
 		model.ci_upper[j] = mix_quantile(j, 0.975);
 		model.posterior_median[j] = mix_quantile(j, 0.5);
 
-		// pd from the mixture CDF, with per-component Edgeworth correction
-		// for within-component posterior skewness (Tierney-Kadane).
-		//
-		// The plain Gaussian-mixture pd = 1 − mix_cdf(0.0) treats each
-		// grid-point component as Gaussian.  The actual within-component
-		// posterior is approximately Edgeworth-expanded with standardized
-		// third cumulant κ_3_k = sla_S_k[j] / σ_k_j³, so the per-component
-		// CDF carries a correction
-		//
-		//   F_k(0) ≈ Φ(−μ_k/σ_k) − (κ_3_k/6) · φ(μ_k/σ_k) · ((μ_k/σ_k)² − 1)
-		//
-		// Summing w_k F_k(0) gives the corrected P(β < 0); pd is then
-		//
-		//   pd = pd_Gauss + sign(mean) · correction
-		//
-		// where correction = Σ_k w_k · (S_k_j / (6 σ_k_j³)) · φ(μ_k/σ_k) ·
-		// ((μ_k/σ_k)² − 1).  For Gaussian families ℓ''' ≡ 0 ⇒ S_k_j = 0,
-		// so correction ≡ 0 and pd reduces to the Gaussian-mixture value
-		// bit-identically; we keep the code path here for symmetry with the
-		// PIRLS site, where the correction actually fires.
+		// pd from the mixture CDF at 0: the distribution of the interval
+		// and the median.
 		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		double pd_gauss = (mean >= 0) ? p_positive : (1.0 - p_positive);
-
-		double pd_correction = 0.0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			if (results[k].sla_S.size() <= j) continue;
-			double S_kj = results[k].sla_S[j];
-			if (S_kj == 0.0) continue;
-			double var_k = results[k].vcov_beta(j, j);
-			if (var_k <= 0) continue;
-			double sd_k = std::sqrt(var_k);
-			double mu_k = sla_beta[k][j];
-			double z = mu_k / sd_k;
-			double phi_z = std::exp(-0.5 * z * z) / std::sqrt(2.0 * M_PI);
-			pd_correction += w[k] * (S_kj / (6.0 * sd_k * sd_k * sd_k))
-			               * phi_z * (z * z - 1.0);
-		}
-		double pd_signed = (mean >= 0) ? pd_correction : -pd_correction;
-		model.pd[j] = std::clamp(pd_gauss + pd_signed, 0.0, 1.0);
+		model.pd[j] = std::clamp((mean >= 0) ? p_positive : (1.0 - p_positive), 0.0, 1.0);
 	}
 
 	// Update beta/se/stat for compatibility with display code.
@@ -9486,31 +9221,13 @@ static void inla_grid_integrate_pirls(
 		model.ci_upper[j] = mix_quantile(j, 0.975);
 		model.posterior_median[j] = mix_quantile(j, 0.5);
 
-		// pd from the mixture CDF, with per-component Edgeworth correction
-		// for within-component posterior skewness (Tierney-Kadane).
-		// See the parallel site for the Gaussian path (~line 5746) for the
-		// derivation and an explanation of the correction's role.  Mirror
-		// implementation so the two paths stay symmetric.
+		// pd from the mixture CDF at 0, the distribution the interval and
+		// the median come from. (An Edgeworth term from the third cumulant
+		// of each component used to be added here and not to the interval:
+		// two summaries of one coefficient from two distributions, and the
+		// term did not bring pd closer to the exact value, audit A5b-F10.)
 		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		double pd_gauss = (mean >= 0) ? p_positive : (1.0 - p_positive);
-
-		double pd_correction = 0.0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			if (results[k].sla_S.size() <= j) continue;
-			double S_kj = results[k].sla_S[j];
-			if (S_kj == 0.0) continue;
-			double var_k = results[k].vcov_beta(j, j);
-			if (var_k <= 0) continue;
-			double sd_k = std::sqrt(var_k);
-			double mu_k = sla_beta[k][j];
-			double z = mu_k / sd_k;
-			double phi_z = std::exp(-0.5 * z * z) / std::sqrt(2.0 * M_PI);
-			pd_correction += w[k] * (S_kj / (6.0 * sd_k * sd_k * sd_k))
-			               * phi_z * (z * z - 1.0);
-		}
-		double pd_signed = (mean >= 0) ? pd_correction : -pd_correction;
-		model.pd[j] = std::clamp(pd_gauss + pd_signed, 0.0, 1.0);
+		model.pd[j] = std::clamp((mean >= 0) ? p_positive : (1.0 - p_positive), 0.0, 1.0);
 	}
 
 	// Update beta/se/stat for compatibility with display code.
@@ -9729,7 +9446,7 @@ static void inla_grid_integrate_pirls(
 				double eval(const Eigen::VectorXd &theta) const
 				{
 					return eval_pirls_grid_point(theta, fam, Xm, ym, lay, n, p, n_chol, beta_init,
-					                             priors, coef_names, off_ptr, u_init).neg_log_posterior;
+					                             priors, coef_names, off_ptr, u_init, false).neg_log_posterior;
 				}
 			};
 			GridSliceObjective slice_obj{fam, Xm, ym, lay, n, p, n_chol, beta_init,
@@ -11884,191 +11601,211 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			glm_working(fam_used, ym, eta_se, final_inner.mu, w_se, nullptr);
 		}
 
-		intptr_t J = lay.J_total;
-		intptr_t sdim = p + J;
-
-		// Henderson matrix C = [X'WX, X'WZ; Z'WX, Z'WZ + D⁻¹] for weights w.
-		auto build_C = [&](const Eigen::VectorXd &w) {
-			Eigen::MatrixXd C = Eigen::MatrixXd::Zero(sdim, sdim);
-
-			// X'WX (p × p)
-			for (intptr_t i = 0; i < n; i++)
+		// Bayesian fits with random effects: this covariance is a placeholder
+		// that the integration over the hyperparameters replaces
+		// (inla_grid_integrate_*, same condition), so it is computed in the
+		// Schur form of the same matrix, without the (p + J)² Henderson matrix
+		// and its inverse (audit A5b-F5: seconds for a few thousand levels).
+		bool schur_vcov = false;
+		if (priors && G > 0 && saved_theta.size() > 0 && lay.J_total > 0)
+		{
+			const Eigen::MatrixXd Lambda = coef_names ? resolve_fixed_prior(*priors, *coef_names, p).precision()
+			                                          : Eigen::MatrixXd::Zero(p, p);
+			LatentHessian lh;
+			if (beta_schur_log_det(w_se, Xm, D_inv_final, lay, n, p, Lambda, &lh))
 			{
-				for (intptr_t j1 = 0; j1 < p; j1++)
-				{
-					double wx = Xm(i, j1) * w[i];
-					for (intptr_t j2 = j1; j2 < p; j2++) {
-						C(j1, j2) += wx * Xm(i, j2);
-					}
-				}
+				vcov = lh.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
+				schur_vcov = true;
 			}
-			for (intptr_t j1 = 0; j1 < p; j1++) {
-				for (intptr_t j2 = j1 + 1; j2 < p; j2++) {
-					C(j2, j1) = C(j1, j2);
-				}
-			}
+		}
+		if (!schur_vcov)
+		{
+			intptr_t J = lay.J_total;
+			intptr_t sdim = p + J;
 
-			// Prior precision on fixed effects (Bayesian posterior covariance).
-			if (priors && coef_names)
-				resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
+			// Henderson matrix C = [X'WX, X'WZ; Z'WX, Z'WZ + D⁻¹] for weights w.
+			auto build_C = [&](const Eigen::VectorXd &w) {
+				Eigen::MatrixXd C = Eigen::MatrixXd::Zero(sdim, sdim);
 
-			// D⁻¹ blocks
-			for (intptr_t g = 0; g < G; g++)
-			{
-				intptr_t qg = lay.q[g];
-				auto &Dinv_g = D_inv_final[g];
-				for (intptr_t j = 0; j < lay.J[g]; j++)
+				// X'WX (p × p)
+				for (intptr_t i = 0; i < n; i++)
 				{
-					intptr_t base = p + lay.offset[g] + j * qg;
-					for (intptr_t t1 = 0; t1 < qg; t1++) {
-						for (intptr_t t2 = 0; t2 < qg; t2++) {
-							C(base + t1, base + t2) += Dinv_g(t1, t2);
+					for (intptr_t j1 = 0; j1 < p; j1++)
+					{
+						double wx = Xm(i, j1) * w[i];
+						for (intptr_t j2 = j1; j2 < p; j2++) {
+							C(j1, j2) += wx * Xm(i, j2);
 						}
 					}
 				}
-			}
+				for (intptr_t j1 = 0; j1 < p; j1++) {
+					for (intptr_t j2 = j1 + 1; j2 < p; j2++) {
+						C(j2, j1) = C(j1, j2);
+					}
+				}
 
-			// X'WZ, Z'WX, Z'WZ
-			for (intptr_t i = 0; i < n; i++)
-			{
-				for (intptr_t g1 = 0; g1 < G; g1++)
+				// Prior precision on fixed effects (Bayesian posterior covariance).
+				if (priors && coef_names)
+					resolve_fixed_prior(*priors, *coef_names, p).add_to(C, nullptr);
+
+				// D⁻¹ blocks
+				for (intptr_t g = 0; g < G; g++)
 				{
-					intptr_t j1 = groups[g1].indices[i];
-					intptr_t q1 = lay.q[g1];
-					intptr_t base1 = p + lay.offset[g1] + j1 * q1;
-
-					for (intptr_t t = 0; t < q1; t++)
+					intptr_t qg = lay.q[g];
+					auto &Dinv_g = D_inv_final[g];
+					for (intptr_t j = 0; j < lay.J[g]; j++)
 					{
-						double z_val = lay.Z(g1, i, t);
-						double wz_val = w[i] * z_val;
-
-						for (intptr_t j = 0; j < p; j++)
-						{
-							double val = Xm(i, j) * wz_val;
-							C(j, base1 + t) += val;
-							C(base1 + t, j) += val;
-						}
-					}
-
-					// Z'WZ within-group
-					for (intptr_t t1 = 0; t1 < q1; t1++)
-					{
-						double wz1 = w[i] * lay.Z(g1, i, t1);
-						for (intptr_t t2 = t1; t2 < q1; t2++)
-						{
-							double val = wz1 * lay.Z(g1, i, t2);
-							C(base1 + t1, base1 + t2) += val;
-							if (t1 != t2) C(base1 + t2, base1 + t1) += val;
-						}
-					}
-
-					// Z'WZ cross-group
-					for (intptr_t g2 = g1 + 1; g2 < G; g2++)
-					{
-						intptr_t j2 = groups[g2].indices[i];
-						intptr_t q2 = lay.q[g2];
-						intptr_t base2 = p + lay.offset[g2] + j2 * q2;
-
-						for (intptr_t t1 = 0; t1 < q1; t1++)
-						{
-							double wz1 = w[i] * lay.Z(g1, i, t1);
-							for (intptr_t t2 = 0; t2 < q2; t2++)
-							{
-								double val = wz1 * lay.Z(g2, i, t2);
-								C(base1 + t1, base2 + t2) += val;
-								C(base2 + t2, base1 + t1) += val;
+						intptr_t base = p + lay.offset[g] + j * qg;
+						for (intptr_t t1 = 0; t1 < qg; t1++) {
+							for (intptr_t t2 = 0; t2 < qg; t2++) {
+								C(base + t1, base + t2) += Dinv_g(t1, t2);
 							}
 						}
 					}
 				}
-			}
-			return C;
-		};
 
-		Eigen::MatrixXd C = build_C(w_se);
-
-		// Var(β̂) = top-left p×p block of C⁻¹
-		Eigen::LDLT<Eigen::MatrixXd> ldlt(C);
-		if (student_observed_info && !(ldlt.info() == Eigen::Success && ldlt.isPositive()))
-		{
-			// Expected (Fisher) information for the Student-t location:
-			// (ν+1) / ((ν+3)σ²), the same for every observation, so C is PD.
-			const double sig = fam_used.sigma, nu_f = fam_used.nu;
-			w_se.setConstant((nu_f + 1.0) / ((nu_f + 3.0) * sig * sig));
-			C = build_C(w_se);
-			ldlt.compute(C);
-		}
-		Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
-		vcov = Cinv.topLeftCorner(p, p);
-
-		// ── Beta: profile φ out by extending C with a φ row/column ──────
-		//
-		// The Henderson inverse above gives Var(β̂|θ̂,φ̂).  glmmTMB reports
-		// the marginal variance accounting for φ uncertainty, obtained by
-		// inverting the full joint information matrix.  For beta, the cross
-		// blocks are given by Ferrari–Cribari-Neto (2004, eqs. 6–7):
-		//
-		//   K_βφ_j = Σ_i X_{ij} · c_i
-		//   K_uφ_k = Σ_i Z_{ik} · c_i
-		//   K_φφ   = Σ_i [μ_i² ψ'(μ_i φ) + (1-μ_i)² ψ'((1-μ_i) φ) − ψ'(φ)]
-		//
-		// where c_i = μ_i(1-μ_i) · φ · [μ_i ψ'(μ_i φ) − (1-μ_i) ψ'((1-μ_i) φ)].
-		//
-		// Var(β̂) = top-left p×p of (extended C)⁻¹.  If the extended system
-		// is indefinite we keep the conditional vcov above.
-		if (fam_used.name == "beta")
-		{
-			double phi_b = fam_used.phi;
-			double tri_phi = boost::math::trigamma(phi_b);
-			intptr_t ext = sdim + 1;
-			Eigen::MatrixXd C_ext = Eigen::MatrixXd::Zero(ext, ext);
-			C_ext.topLeftCorner(sdim, sdim) = C;
-			double K_ff = 0.0;
-
-			for (intptr_t i = 0; i < n; i++)
-			{
-				double mi = std::clamp(final_inner.mu[i], 1e-10, 1.0 - 1e-10);
-				double mu1m = mi * (1.0 - mi);
-				double a = mi * phi_b;
-				double b = (1.0 - mi) * phi_b;
-				double tri_a = boost::math::trigamma(a);
-				double tri_b = boost::math::trigamma(b);
-				double c_i = mu1m * phi_b * (mi * tri_a - (1.0 - mi) * tri_b);
-				K_ff += mi * mi * tri_a + (1.0 - mi) * (1.0 - mi) * tri_b - tri_phi;
-
-				// K_βφ contribution
-				for (intptr_t j = 0; j < p; j++)
+				// X'WZ, Z'WX, Z'WZ
+				for (intptr_t i = 0; i < n; i++)
 				{
-					double v = Xm(i, j) * c_i;
-					C_ext(j, ext - 1) += v;
-					C_ext(ext - 1, j) += v;
-				}
-				// K_uφ contribution
-				for (intptr_t g = 0; g < G; g++)
-				{
-					intptr_t gj = groups[g].indices[i];
-					intptr_t qg = lay.q[g];
-					intptr_t base = p + lay.offset[g] + gj * qg;
-					for (intptr_t t = 0; t < qg; t++)
+					for (intptr_t g1 = 0; g1 < G; g1++)
 					{
-						double v = lay.Z(g, i, t) * c_i;
-						C_ext(base + t, ext - 1) += v;
-						C_ext(ext - 1, base + t) += v;
+						intptr_t j1 = groups[g1].indices[i];
+						intptr_t q1 = lay.q[g1];
+						intptr_t base1 = p + lay.offset[g1] + j1 * q1;
+
+						for (intptr_t t = 0; t < q1; t++)
+						{
+							double z_val = lay.Z(g1, i, t);
+							double wz_val = w[i] * z_val;
+
+							for (intptr_t j = 0; j < p; j++)
+							{
+								double val = Xm(i, j) * wz_val;
+								C(j, base1 + t) += val;
+								C(base1 + t, j) += val;
+							}
+						}
+
+						// Z'WZ within-group
+						for (intptr_t t1 = 0; t1 < q1; t1++)
+						{
+							double wz1 = w[i] * lay.Z(g1, i, t1);
+							for (intptr_t t2 = t1; t2 < q1; t2++)
+							{
+								double val = wz1 * lay.Z(g1, i, t2);
+								C(base1 + t1, base1 + t2) += val;
+								if (t1 != t2) C(base1 + t2, base1 + t1) += val;
+							}
+						}
+
+						// Z'WZ cross-group
+						for (intptr_t g2 = g1 + 1; g2 < G; g2++)
+						{
+							intptr_t j2 = groups[g2].indices[i];
+							intptr_t q2 = lay.q[g2];
+							intptr_t base2 = p + lay.offset[g2] + j2 * q2;
+
+							for (intptr_t t1 = 0; t1 < q1; t1++)
+							{
+								double wz1 = w[i] * lay.Z(g1, i, t1);
+								for (intptr_t t2 = 0; t2 < q2; t2++)
+								{
+									double val = wz1 * lay.Z(g2, i, t2);
+									C(base1 + t1, base2 + t2) += val;
+									C(base2 + t2, base1 + t1) += val;
+								}
+							}
+						}
 					}
 				}
-			}
-			C_ext(ext - 1, ext - 1) = K_ff;
+				return C;
+			};
 
-			Eigen::LDLT<Eigen::MatrixXd> ldlt_ext(C_ext);
-			if (ldlt_ext.info() == Eigen::Success && ldlt_ext.isPositive())
+			Eigen::MatrixXd C = build_C(w_se);
+
+			// Var(β̂) = top-left p×p block of C⁻¹
+			Eigen::LDLT<Eigen::MatrixXd> ldlt(C);
+			if (student_observed_info && !(ldlt.info() == Eigen::Success && ldlt.isPositive()))
 			{
-				Eigen::MatrixXd Ce_inv = ldlt_ext.solve(
-					Eigen::MatrixXd::Identity(ext, ext));
-				Eigen::MatrixXd vcov_ext = Ce_inv.topLeftCorner(p, p);
-				bool ok = vcov_ext.allFinite();
-				for (intptr_t j = 0; ok && j < p; j++)
-					if (vcov_ext(j, j) <= 0) ok = false;
-				if (ok) vcov = std::move(vcov_ext);
+				// Expected (Fisher) information for the Student-t location:
+				// (ν+1) / ((ν+3)σ²), the same for every observation, so C is PD.
+				const double sig = fam_used.sigma, nu_f = fam_used.nu;
+				w_se.setConstant((nu_f + 1.0) / ((nu_f + 3.0) * sig * sig));
+				C = build_C(w_se);
+				ldlt.compute(C);
+			}
+			Eigen::MatrixXd Cinv = ldlt.solve(Eigen::MatrixXd::Identity(sdim, sdim));
+			vcov = Cinv.topLeftCorner(p, p);
+
+			// ── Beta: profile φ out by extending C with a φ row/column ──────
+			//
+			// The Henderson inverse above gives Var(β̂|θ̂,φ̂).  glmmTMB reports
+			// the marginal variance accounting for φ uncertainty, obtained by
+			// inverting the full joint information matrix.  For beta, the cross
+			// blocks are given by Ferrari–Cribari-Neto (2004, eqs. 6–7):
+			//
+			//   K_βφ_j = Σ_i X_{ij} · c_i
+			//   K_uφ_k = Σ_i Z_{ik} · c_i
+			//   K_φφ   = Σ_i [μ_i² ψ'(μ_i φ) + (1-μ_i)² ψ'((1-μ_i) φ) − ψ'(φ)]
+			//
+			// where c_i = μ_i(1-μ_i) · φ · [μ_i ψ'(μ_i φ) − (1-μ_i) ψ'((1-μ_i) φ)].
+			//
+			// Var(β̂) = top-left p×p of (extended C)⁻¹.  If the extended system
+			// is indefinite we keep the conditional vcov above.
+			if (fam_used.name == "beta")
+			{
+				double phi_b = fam_used.phi;
+				double tri_phi = boost::math::trigamma(phi_b);
+				intptr_t ext = sdim + 1;
+				Eigen::MatrixXd C_ext = Eigen::MatrixXd::Zero(ext, ext);
+				C_ext.topLeftCorner(sdim, sdim) = C;
+				double K_ff = 0.0;
+
+				for (intptr_t i = 0; i < n; i++)
+				{
+					double mi = std::clamp(final_inner.mu[i], 1e-10, 1.0 - 1e-10);
+					double mu1m = mi * (1.0 - mi);
+					double a = mi * phi_b;
+					double b = (1.0 - mi) * phi_b;
+					double tri_a = boost::math::trigamma(a);
+					double tri_b = boost::math::trigamma(b);
+					double c_i = mu1m * phi_b * (mi * tri_a - (1.0 - mi) * tri_b);
+					K_ff += mi * mi * tri_a + (1.0 - mi) * (1.0 - mi) * tri_b - tri_phi;
+
+					// K_βφ contribution
+					for (intptr_t j = 0; j < p; j++)
+					{
+						double v = Xm(i, j) * c_i;
+						C_ext(j, ext - 1) += v;
+						C_ext(ext - 1, j) += v;
+					}
+					// K_uφ contribution
+					for (intptr_t g = 0; g < G; g++)
+					{
+						intptr_t gj = groups[g].indices[i];
+						intptr_t qg = lay.q[g];
+						intptr_t base = p + lay.offset[g] + gj * qg;
+						for (intptr_t t = 0; t < qg; t++)
+						{
+							double v = lay.Z(g, i, t) * c_i;
+							C_ext(base + t, ext - 1) += v;
+							C_ext(ext - 1, base + t) += v;
+						}
+					}
+				}
+				C_ext(ext - 1, ext - 1) = K_ff;
+
+				Eigen::LDLT<Eigen::MatrixXd> ldlt_ext(C_ext);
+				if (ldlt_ext.info() == Eigen::Success && ldlt_ext.isPositive())
+				{
+					Eigen::MatrixXd Ce_inv = ldlt_ext.solve(
+						Eigen::MatrixXd::Identity(ext, ext));
+					Eigen::MatrixXd vcov_ext = Ce_inv.topLeftCorner(p, p);
+					bool ok = vcov_ext.allFinite();
+					for (intptr_t j = 0; ok && j < p; j++)
+						if (vcov_ext(j, j) <= 0) ok = false;
+					if (ok) vcov = std::move(vcov_ext);
+				}
 			}
 		}
 	}

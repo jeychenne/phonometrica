@@ -1472,7 +1472,10 @@ Array of upper bounds of the 95% credible interval for each fixed-effect coeffic
 
 Array of probability-of-direction values for each fixed-effect coefficient. The pd is
 defined as max(P(β > 0), P(β < 0)) and ranges from 0.5 (no evidence for either direction)
-to 1.0 (certainty). It is the Bayesian counterpart to a two-sided *p*-value.
+to 1.0 (certainty). It is the Bayesian counterpart to a two-sided *p*-value. It comes from the
+same posterior distribution as ``ci_lower`` and ``ci_upper`` (for a mixed model, the CDF at 0 of
+the mixture over the hyperparameters), so that it is at least 0.975 exactly when the 95% credible
+interval excludes 0.
 
 .. attribute:: hyper_names
 

@@ -7281,7 +7281,6 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		times(model.ci_upper, s0);
 		for (auto &v : model.posterior.mean) v *= s0;
 		for (auto &v : model.posterior.cov) v *= s0 * s0;
-		for (auto &v : model.posterior.skew) v *= s0 * s0 * s0;
 		for (intptr_t j = 0; j < model.hyper_names.size(); j++)
 		{
 			if (model.hyper_names[j] == "nu(student)") continue;   // the SDs of the smooths and σ

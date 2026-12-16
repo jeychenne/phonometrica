@@ -28,6 +28,10 @@ assert(abs(formants[1,1] - 500) < 50, "get_formants finds F1")
 assert(abs(formants[2,1] - 1500) < 100, "get_formants finds F2")
 var f0 = get_pitch(snd, 1, 0.5)
 assert(f0 > 0, "get_pitch returns a value")
+# Praat (To Pitch (raw autocorrelation), 70-500 Hz, on the whole sound) gives 250.0 Hz at 0.5 s. The signal is
+# octave-ambiguous: a single frame (get_pitch with context = 0) takes 500 Hz, the neighbouring frames settle it.
+assert(abs(f0 - 250) < 1, "get_pitch agrees with Praat")
+assert(get_pitch(snd, 1, 0.5, context = 0) > 0, "get_pitch with no context")
 var contour = get_pitch_contour(snd, 1, 0, snd.duration)
 var times = contour["times"]
 var values = contour["values"]
@@ -41,11 +45,18 @@ for k = 1 to len(times) do
 	end
 end
 assert(values[mid] > 0, "get_pitch_contour: voiced in the middle of the vowel")
-# Praat (To Pitch (raw autocorrelation), 70-500 Hz) gives 250.0 Hz at 0.5 s. The signal is octave-ambiguous:
-# get_pitch, which sees a single frame, finds 500 Hz.
 assert(abs(values[mid] - 250) < 1, "get_pitch_contour agrees with Praat")
 var part = get_pitch_contour(snd, 1, 0.3, 0.7, time_step = 0.005)
 var offset = part["times"][1] - 0.3
 assert(offset > 0.015 and offset < 0.03, "get_pitch_contour: the first frame is centred half a window after t1")
 assert(abs(part["times"][2] - part["times"][1] - 0.005) < 0.0001, "get_pitch_contour: time_step option")
+# At 22050 Hz, 10 ms is 220.5 samples: the frames must still be exactly 10 ms apart, as in Praat, not 221 samples.
+var tmp22 = join_path(get_temp_directory(), "phon_script_mode_22050.wav")
+var snd22 = resample(snd, tmp22, 22050)
+var c22 = get_pitch_contour(snd22, 1, 0, snd22.duration)
+var t22 = c22["times"]
+var n22 = len(t22)
+assert(abs((t22[n22] - t22[1]) / (n22 - 1) - 0.01) < 1e-9, "get_pitch_contour: exact 10 ms step at 22050 Hz")
+assert(abs(get_pitch(snd22, 1, 0.5) - 250) < 1, "get_pitch at 22050 Hz")
+remove_file(tmp22)
 print("script mode: all tests passed")

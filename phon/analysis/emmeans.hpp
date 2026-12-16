@@ -279,10 +279,7 @@ ByEMMResult emtrends_by(const Model &model, const String &factor, const String &
 //!   - "gaussian": N(l'β, l'Vl): interval l'β ± z SD, pd Φ(|l'β|/SD);
 //!   - "mixture": Σ_k w_k N(l'm_k, l'S_k l): the equal-tailed interval from
 //!     the quantiles of the mixture (found by bisection, as the table), pd
-//!     from its CDF at 0 with the Edgeworth correction of the table's pd for
-//!     non-Gaussian mixed models (from the third cumulants of each
-//!     component, stored for models with at most 30 fixed effects; beyond,
-//!     pd has no skewness term), the CDF moved and rescaled to the table's mean and SD
+//!     from its CDF at 0, the CDF moved and rescaled to the table's mean and SD
 //!     where the table does so (Bayesian GAMs).
 //! For l the unit vector of β_j these are the table's numbers. The mean is
 //! l'β and the SD sqrt(l'Vl) (model.beta and model.vcov) in every case.

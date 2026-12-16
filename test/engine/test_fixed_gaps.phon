@@ -115,6 +115,17 @@ catch e
     caught = true
 end
 assert(caught, "M2c: unparseable raises")
+assert(to_int(3.9) == 3 and to_int(3.9) is Integer, "M2d: to_int truncates a Float")
+assert(to_int(-3.9) == -3, "M2e: to_int truncates towards zero")
+assert(to_int(7) == 7 and to_int(7) is Integer, "M2f: to_int of an Integer")
+assert(to_float(2) == 2.0 and to_float(2) is Float, "M2g: to_float of an Integer")
+caught = false
+try
+    to_int(0 / 0.0)
+catch e
+    caught = true
+end
+assert(caught, "M2h: to_int of NaN raises")
 
 # --- M5/M6: error frames, file names, native call lines ---------------
 print("--- M5/M6: structured traces ---")

@@ -133,14 +133,6 @@ struct PosteriorForm
 	std::vector<double> weight;  // ncomp normalised weights
 	std::vector<double> mean;    // ncomp × dim: the mean of component k at k·dim
 	std::vector<double> cov;     // ncomp × dim × dim: the covariance of component k at k·dim², column-major
-	// Non-Gaussian mixed models: the third cumulants of each component (the
-	// skewness of its Laplace approximation, which the table's pd corrects
-	// by an Edgeworth term): per component the symmetric dim × dim × dim
-	// tensor, packed (entries a ≤ b ≤ c in lexicographic order, count
-	// dim (dim + 1)(dim + 2)/6). Empty when the components are Gaussian, or
-	// when dim is too large for it to be stored (the pd of a linear function
-	// then has no skewness correction).
-	std::vector<double> skew;
 	// The table's CDF of β_j is that of the mixture moved to the table's mean
 	// and rescaled to its SD (Bayesian GAMs, whose table corrects the mixture
 	// by importance sampling): F(x) = F_mix(m_mix + (x − m) / s), s the ratio
@@ -150,7 +142,6 @@ struct PosteriorForm
 
 	bool recorded() const { return !kind.empty(); }
 	bool is_mixture() const { return kind == "mixture" && ncomp > 0 && dim > 0; }
-	static intptr_t skew_size(intptr_t d) { return d * (d + 1) * (d + 2) / 6; }
 };
 
 
