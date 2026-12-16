@@ -1242,7 +1242,9 @@ computed on the rows the model uses, the defaults are:
   that predictor (the effect of a factor at the mean of *x* in ``x * f``)
 * Variance components: PC(*s*, 0.05); PC(*s* / *d*, 0.05) for a random slope of a numeric
   predictor; PC(2.5, 0.05) for the smooths of a binomial GAM
-* Correlations of random effects: LKJ(1)
+* Correlations of random effects: LKJ(1). In a term with a random intercept and random slopes
+  of numeric predictors, this prior and those of the standard deviations are on the effects with
+  the predictors at their means (the random intercept at the mean of each predictor)
 * Residual SD (Gaussian) and scale σ (Student *t*): PC(*s*, 0.05)
 * NB θ: Gamma(1, 0.01)
 * Beta φ: Gamma(1, 0.01)
@@ -1299,7 +1301,9 @@ Sets the prior for random-effect standard deviations (variance components), whic
 the prior for the standard deviation of each smooth term of a GAM. ``type`` is one
 of ``"pc"`` (penalized complexity), ``"half_cauchy"`` (Half-Cauchy), or ``"half_normal"``
 (Half-Normal). Disables auto-scaling for variance components: the prior applies as given to
-every standard deviation, random slopes included.
+every standard deviation, random slopes included, and with the LKJ prior it is on the random
+effects as they are in the model (the random intercept at zero on each predictor), not at the
+means of the predictors.
 
 Without this call, the scale is set from the data, except for binomial GAMs, whose smooths
 (``s(g, bs=re)`` included) get PC(2.5, 0.05). Binomial mixed models keep the data-scaled
@@ -1375,7 +1379,10 @@ correlations (±1) that would indicate a degenerate covariance — and matches t
 convention used in brms and in Vasishth et al. (2018).
 
 The prior is only active when a grouping factor has two or more random terms (e.g. an
-intercept plus a slope); for intercept-only random effects it has no effect.
+intercept plus a slope); for intercept-only random effects it has no effect. Set with this
+function, it is on the correlations of the random effects as they are in the model (the random
+intercept at zero on each predictor), and so are the priors of their standard deviations; the
+default LKJ(1) is on those of the effects with the numeric predictors at their means.
 
 Reference: Lewandowski, Kurowicka & Joe (2009), *J. Multivariate Anal.*
 

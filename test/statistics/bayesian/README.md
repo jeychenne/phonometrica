@@ -33,6 +33,7 @@ prior dictionary is fixed across families:
 | `set_residual(p, "pc", 1, 0.05)` | `prior(exponential(2.9957), class = sigma)`             |
 | `set_negbin_theta(p, 1, 0.01)`   | `prior(gamma(1, 0.01), class = shape)`                  |
 | `set_beta_phi(p, 1, 0.01)`       | `prior(gamma(1, 0.01), class = phi)`                    |
+| default SDs and LKJ(1) of a random term with numeric slopes | flat `class = sd`, brms' `lkj(1)`, and a Stan statement on `sd_g`, `L_g`: the PC priors on the SDs of T D Tᵀ (the effects at the means of the predictors) with the Jacobian (`_helpers.R`, fix batch 16b) |
 
 The PC↔Exponential equivalence: PC(σ₀, α) on σ has density
 λ exp(−λσ) with λ = −log(α)/σ₀. For PC(1, 0.05): λ ≈ 2.9957. brms

@@ -25,7 +25,9 @@
 # numeric predictors are centred at their means, also inside interactions
 # (the main effect of f in x * f is its effect at the mean of x), so a
 # shift of x changes no prediction. In a model with a random slope, the
-# random intercept is at x = 0: only the unit of x is tested there.
+# automatic priors of the SDs and the correlation are on the covariance of
+# the speaker effects with x centred (D_c = T D T'), so a shift changes no
+# prediction either (section 1b).
 #
 # Known, not tested here: the log marginal likelihood of mixed models
 # changes by log(1000) for each fixed coefficient whose predictor is
@@ -198,6 +200,69 @@ var xz_b = pd_fit("y ~ xc * zc", "gaussian", Prior())
 # The slope of x at z = 0 is the slope at the mean of z minus the mean of z
 # times the interaction (z = zc + 0.5).
 pd_close("x * z, shift: slope of x", xz_a.posterior_mean[2], xz_b.posterior_mean[2] - 0.5 * xz_b.posterior_mean[4], 1e-6)
+end_section()
+
+
+# ── 1b. Random terms with numeric slopes (fix batch 16b) ───────────
+start_section("PRIOR DEFAULTS: RANDOM SLOPES AT THE MEANS OF THE PREDICTORS")
+# The automatic priors of the SDs and the correlations of a random term with
+# numeric slopes are on the covariance of its effects with the predictors
+# centred at their means (D_c = T D T'). Two fits of the same data with the
+# predictor shifted then have the same exact posterior. They do not agree to
+# rounding: the posterior mode of the hyperparameters and the grid that
+# integrates over them are found in each model's own coordinates (log SDs and
+# the angles of its own correlation matrix), and neither is invariant under the
+# nonlinear map between the two. The farther the mean of a predictor is from 0
+# (in SDs of the predictor), the larger the gap; the tolerances below are about
+# twice the gaps measured when the test was written (in parentheses), with
+# those of the same fits under the priors on the raw covariance (fix batch 16).
+# x0 is x centred, xc = x - 1970 (mean 2.8, 0.16 SD of x).
+function pd_random_shift(tag as String, fa as String, fb as String, slopes as List, slope_hyper as List, rtol as Number, marg_atol as Number)
+    var a = pd_fit(fa, "gaussian", Prior())
+    var b = pd_fit(fb, "gaussian", Prior())
+    var ones = []
+    for j in slopes do
+        append(ones, 1.0)
+    end
+    pd_coefs(tag & ", shift", a, b, slopes, ones, rtol)
+    for k in slope_hyper do
+        pd_close(tag & ", shift: mean of " & a.hyper_names[k], a.hyper_posterior_mean[k], b.hyper_posterior_mean[k], rtol)
+    end
+    pd_predict(tag & ", shift", a, b, rtol, 1e-9)
+    pd_marginal(tag & ", shift", a, b, 0, marg_atol)
+end
+# (1 + x|g), x0 against xc: sd(x|g) 0.84%, slope 0.11%, predictions and their
+# SE 0.09%, log marginal 0.007 (raw covariance: 1.4%, 0.13%, 0.41%, 0.025).
+# sd(x|g) is hyperparameter 2, sd(residual) 4.
+pd_random_shift("(1 + x|g)", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 0.02, 0.015)
+# Two slopes (q = 3), (x0, zc) against (xc, z), z with mean 0.5 (1.7 SD of z):
+# sd(x|g) 4.7%, sd(z|g) 6.9%, slopes 3.6%, predictions 0.8%, log marginal 0.15
+# (raw covariance: 2.8%, 39%, 6.5%, 2.2%, 0.33). sd(x|g) 2, sd(z|g) 3,
+# sd(residual) 7.
+pd_random_shift("(1 + x + z|g)", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 0.10, 0.3)
+
+# With x centred (to the rounding of the data file), T is the identity to
+# rounding: the fit is that of the priors on the raw covariance (set_lkj(p, 1)
+# keeps the LKJ(1) prior and puts it, with the SD priors, on the raw
+# covariance), to the tolerance of the optimiser (gaps up to 5e-6 measured).
+# T = I exactly is stored as no centring, so a model without numeric random
+# slopes runs exactly as before; the identity of the two densities at T = I is
+# checked to 1e-12 in tools/test_prior_density.cpp.
+var p_raw = Prior()
+set_lkj(p_raw, 1)
+var t1 = pd_fit("y ~ x0 + (1 + x0|g)", "gaussian", Prior())
+var t2 = pd_fit("y ~ x0 + (1 + x0|g)", "gaussian", p_raw)
+pd_coefs("T = I to rounding", t1, t2, [1, 2], [1.0, 1.0], 2e-5)
+pd_hyper("T = I to rounding", t1, t2, [1.0, 1.0, 1.0, 1.0], 2e-5)
+pd_marginal("T = I to rounding", t1, t2, 0, 1e-4)
+# x as a year of birth (mean 1972, 116 SDs of x from 0): the gap is large
+# (recorded, not checked): sd(x|g) 0.59 against 0.37 with x0. With the priors
+# on the raw covariance (a variance or LKJ prior set by the user puts both
+# there), the same fit gives 0.014: the prior of the SD of the intercept at
+# x = 0 shrinks the slope SD to nothing.
+var t3 = pd_fit("y ~ x + (1 + x|g)", "gaussian", p_raw)
+var t4 = pd_fit("y ~ x + (1 + x|g)", "gaussian", Prior())
+record_note("sd(x|g) with x = year: " & to_string(t4.hyper_posterior_mean[2]) & " (centred covariance), " & to_string(t3.hyper_posterior_mean[2]) & " (raw covariance), " & to_string(t1.hyper_posterior_mean[2]) & " (x centred)")
 end_section()
 
 

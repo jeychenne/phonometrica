@@ -545,6 +545,7 @@ void register_priors(Runtime &rt)
 	rt.add_function("set_lkj", [check](Isolate &iso, stats::PriorSpec &prior, double eta) {
 		check(iso, stats::check_lkj_prior("set_lkj", eta));
 		prior.lkj_eta = eta;
+		prior.lkj_auto = false;
 	});
 
 	// Prior of the degrees of freedom ν of the Student t: set_student_nu(prior,

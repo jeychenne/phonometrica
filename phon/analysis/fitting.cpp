@@ -1232,6 +1232,8 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 	{
 		gi.term_names.append("Intercept");
 		gi.term_scales.push_back(1.0);
+		gi.term_numeric.emplace_back();
+		gi.term_factor.emplace_back();
 		z_columns.push_back(std::vector<double>(n, 1.0));
 	}
 
@@ -1257,6 +1259,8 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 	{
 		gi.term_names.append(dc.name);
 		gi.term_scales.push_back(dc.scale);
+		gi.term_numeric.push_back(dc.numeric_parts);
+		gi.term_factor.push_back(dc.factor_parts);
 		z_columns.push_back(std::move(dc.values));
 	}
 
@@ -3713,9 +3717,60 @@ static void resolve_default_priors(PriorSpec &priors, const DesignMatrix &dm, co
 static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<GroupingInfo> &groups)
 {
 	priors.variance_term_priors.clear();
+	priors.random_centring.clear();
 	priors.has_correlations = false;
 	for (auto &g : groups) if (g.nterms >= 2) priors.has_correlations = true;
 	if (!priors.variance_auto) return;
+
+	// The automatic priors of the SDs and correlations of a term are on the
+	// covariance of its effects with the numeric predictors centred inside
+	// every column (the rule of the fixed effects: u_c = T u, T unit
+	// triangular, D_c = T D Tᵀ; random_term_log_prior in prior.hpp), unless
+	// the LKJ prior was set by the user: one parameterisation per term.
+	if (priors.lkj_auto)
+	{
+		for (auto &g : groups)
+		{
+			const intptr_t q = g.nterms;
+			std::vector<double> T((size_t) (q * q), 0.0);
+			bool identity = true;
+			for (intptr_t k = 0; k < q; k++)
+			{
+				T[(size_t) (k * q + k)] = 1.0;
+				if ((intptr_t) g.term_numeric.size() != q || (intptr_t) g.term_factor.size() != q) continue;
+				auto fk = g.term_factor[(size_t) k];
+				std::sort(fk.begin(), fk.end());
+				std::vector<std::string> nk;
+				for (auto &x : g.term_numeric[(size_t) k]) nk.push_back(x.first);
+				std::sort(nk.begin(), nk.end());
+				for (intptr_t j = 0; j < q; j++)
+				{
+					if (j == k) continue;
+					auto fj = g.term_factor[(size_t) j];
+					std::sort(fj.begin(), fj.end());
+					if (fj != fk) continue;
+					std::vector<std::string> nj;
+					for (auto &x : g.term_numeric[(size_t) j]) nj.push_back(x.first);
+					std::sort(nj.begin(), nj.end());
+					if (nj.size() <= nk.size() || !std::includes(nj.begin(), nj.end(), nk.begin(), nk.end())) continue;
+					std::vector<std::string> left = nk;
+					double w = 1.0;
+					for (auto &[var, mean] : g.term_numeric[(size_t) j])
+					{
+						auto it = std::find(left.begin(), left.end(), var);
+						if (it != left.end()) left.erase(it);
+						else w *= mean;
+					}
+					if (std::isfinite(w) && w != 0.0)
+					{
+						T[(size_t) (k * q + j)] = w;
+						identity = false;
+					}
+				}
+			}
+			priors.random_centring.push_back(identity ? std::vector<double>() : T);
+		}
+	}
 	const double scale = priors.variance_components.param1;
 	for (auto &g : groups)
 	{

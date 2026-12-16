@@ -14,6 +14,8 @@
  * column). Checked on y ~ x * z * f (8 coefficients): det C = 1 and C − I nilpotent; the log density FixedEffectPrior *
  * computes (nll) against the log density of the multivariate normal with precision Λ = C'DC and mean Λ⁻¹C'Dm, at     *
  * random points; and, for two coefficients with a C far from the identity, that exp(−nll) integrates to 1.           *
+ * Also the prior of the covariance of a random term on the centred covariance T D Tᵀ (fix batch 16b): equal to the  *
+ * prior on D when T = I, a change of variables of the centred density when T is far from I, and its mass.          *
  *                                                                                                                    *
  **********************************************************************************************************************/
 
@@ -127,6 +129,134 @@ int main()
 		}
 		sum *= h0 * h1;
 		expect(std::abs(sum - 1.0) < 1e-6, "integral of the prior (p = 2)", sum, 1.0);
+	}
+
+	// The prior of the covariance of a random term (fix batch 16b), on the
+	// engine's coordinates θ = (τ, ω): τ_t = log σ_t, ω the stick-breaking
+	// coordinates of the Cholesky factor of the correlation matrix (z = tanh ω).
+	//
+	// (a) With T = I (the identity), the density with the priors on the
+	// centred covariance is the density with the priors on D itself, at
+	// random points (q = 2 and 3).
+	// (b) The mass of the density on θ, T = I (q = 2): 2 for η = 1, 4/3 for
+	// η = 2 (the unnormalised LKJ prior: ∫(1 − ρ²)^(η−1) dρ; the SD priors
+	// are normalised).
+	// (c) With T far from I, the density is the change of variables of the
+	// density on the centred coordinates θ_c (those of D_c = T D Tᵀ):
+	// p(θ) = p_c(θ_c(θ)) |det ∂θ_c/∂θ|, the Jacobian by central differences,
+	// at random points (q = 2, T(0,1) = 5; q = 3, a dense unit triangular T).
+	// The mass is then that of p_c, which is (b). (A direct grid integral in θ
+	// does not converge for T far from I: the density has a ridge at
+	// σ_0 ≈ T(0,1) σ_1, ρ → −1, which becomes exponentially thin in ω.)
+	auto theta_to_D = [](const Eigen::VectorXd &th, intptr_t q) {
+		Eigen::MatrixXd L = Eigen::MatrixXd::Zero(q, q);
+		L(0, 0) = 1.0;
+		intptr_t k = q;
+		for (intptr_t i = 1; i < q; i++)
+		{
+			double sum_sq = 0.0;
+			for (intptr_t j = 0; j < i; j++)
+			{
+				const double z = std::tanh(th[k++]);
+				L(i, j) = z * std::sqrt(1.0 - sum_sq);
+				sum_sq += L(i, j) * L(i, j);
+			}
+			L(i, i) = std::sqrt(1.0 - sum_sq);
+		}
+		Eigen::VectorXd sd = th.head(q).array().exp();
+		return Eigen::MatrixXd(sd.asDiagonal() * L * L.transpose() * sd.asDiagonal());
+	};
+	auto D_to_theta = [](const Eigen::MatrixXd &D) {
+		const intptr_t q = D.rows();
+		Eigen::VectorXd sd(q);
+		for (intptr_t t = 0; t < q; t++) sd[t] = std::sqrt(D(t, t));
+		Eigen::MatrixXd L = Eigen::LLT<Eigen::MatrixXd>(D).matrixL();
+		Eigen::VectorXd th(q + q * (q - 1) / 2);
+		for (intptr_t t = 0; t < q; t++) th[t] = std::log(sd[t]);
+		intptr_t k = q;
+		for (intptr_t i = 1; i < q; i++)
+		{
+			double sum_sq = 0.0;
+			for (intptr_t j = 0; j < i; j++)
+			{
+				const double l = L(i, j) / sd[i];
+				th[k++] = std::atanh(l / std::sqrt(1.0 - sum_sq));
+				sum_sq += l * l;
+			}
+		}
+		return th;
+	};
+	{
+		std::mt19937_64 rng(1616);
+		std::uniform_real_distribution<double> ut(-2.0, 1.0), uw(-2.0, 2.0);
+		PriorSpec r;
+		r.variance_components = VariancePrior{VariancePriorType::PC, 1.0, 0.05};
+		for (intptr_t q : {2, 3})
+		{
+			const intptr_t d = q + q * (q - 1) / 2;
+			Eigen::MatrixXd T = Eigen::MatrixXd::Identity(q, q);
+			if (q == 2) T(0, 1) = 5.0;
+			else { T(0, 1) = 3.0; T(0, 2) = -2.0; T(1, 2) = 0.7; }
+			const Eigen::MatrixXd I = Eigen::MatrixXd::Identity(q, q);
+			double worst_identity = 0.0, worst_change = 0.0;
+			for (double eta : {1.0, 2.0})
+			{
+				r.lkj_eta = eta;
+				for (int rep = 0; rep < 100; rep++)
+				{
+					Eigen::VectorXd th(d);
+					for (intptr_t t = 0; t < q; t++) th[t] = ut(rng);
+					for (intptr_t t = q; t < d; t++) th[t] = uw(rng);
+					const Eigen::MatrixXd D = theta_to_D(th, q);
+					// (a)
+					const double raw = random_term_log_prior(D, r, 0, (size_t) q, nullptr);
+					worst_identity = std::max(worst_identity, std::abs(random_term_log_prior(D, r, 0, (size_t) q, &I) - raw));
+					// (c)
+					auto theta_c = [&](const Eigen::VectorXd &x) {
+						const Eigen::MatrixXd Dx = theta_to_D(x, q);
+						return D_to_theta(Eigen::MatrixXd(T * Dx * T.transpose()));
+					};
+					Eigen::MatrixXd J(d, d);
+					const double h = 1e-5;
+					for (intptr_t j = 0; j < d; j++)
+					{
+						Eigen::VectorXd tp = th, tm = th;
+						tp[j] += h;
+						tm[j] -= h;
+						J.col(j) = (theta_c(tp) - theta_c(tm)) / (2.0 * h);
+					}
+					const Eigen::MatrixXd Dc = T * D * T.transpose();
+					const double want = random_term_log_prior(Dc, r, 0, (size_t) q, nullptr) + std::log(std::abs(J.determinant()));
+					const double got = random_term_log_prior(D, r, 0, (size_t) q, &T);
+					worst_change = std::max(worst_change, std::abs(got - want));
+				}
+			}
+			expect(worst_identity < 1e-12, q == 2 ? "random-term prior, T = I (q = 2)" : "random-term prior, T = I (q = 3)",
+			       worst_identity, 0.0);
+			expect(worst_change < 1e-6, q == 2 ? "random-term prior, change of variables (q = 2)"
+			                                   : "random-term prior, change of variables (q = 3)", worst_change, 0.0);
+		}
+	}
+	// (b)
+	for (double eta : {1.0, 2.0})
+	{
+		PriorSpec r;
+		r.variance_components = VariancePrior{VariancePriorType::PC, 1.0, 0.05};
+		r.lkj_eta = eta;
+		const int m = 240, mw = 160;
+		const double t_lo = -14.0, t_hi = 3.5, w_lo = -6.0, w_hi = 6.0;
+		const double ht = (t_hi - t_lo) / m, hw = (w_hi - w_lo) / mw;
+		double sum = 0.0;
+		for (int i = 0; i < m; i++)
+			for (int j = 0; j < m; j++)
+				for (int k = 0; k < mw; k++)
+				{
+					Eigen::VectorXd th(3);
+					th << t_lo + (i + 0.5) * ht, t_lo + (j + 0.5) * ht, w_lo + (k + 0.5) * hw;
+					sum += std::exp(random_term_log_prior(theta_to_D(th, 2), r, 0, 2, nullptr));
+				}
+		const double mass = sum * ht * ht * hw, want = (eta == 1.0) ? 2.0 : 4.0 / 3.0;
+		expect(std::abs(mass - want) < 2e-3 * want, "mass of the random-term prior (q = 2)", mass, want);
 	}
 
 	if (g_failures == 0) std::printf("test_prior_density: all tests passed\n");

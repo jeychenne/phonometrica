@@ -146,7 +146,10 @@ phon_prior_matrix <- function(rhs, data) {
 #               identity on the slopes, otherwise as a Stan statement on
 #               brms' vector b (stanvars; det C = 1, so no Jacobian)
 #   SD of a random effect: PC(s / d, 0.05) ≡ exponential(-log(0.05) d / s),
-#               d the scale of the column it multiplies
+#               d the scale of the column it multiplies; in a term with
+#               numeric slopes, with the LKJ(1) prior, on the covariance of
+#               the effects at the means of the predictors (fix batch 16b,
+#               a Stan statement on brms' sd_g and L_g)
 #   Residual SD (Gaussian) and scale σ (Student t): PC(s, 0.05)
 #   RE correlation: LKJ(1)
 #
@@ -198,7 +201,10 @@ phon_default_priors <- function(formula_str, data, family) {
 
     bars <- reformulas::findbars(f)
     has_cor <- FALSE
-    for (b in bars) {
+    sdata <- NULL
+    flat_sd <- FALSE
+    for (bi in seq_along(bars)) {
+        b <- bars[[bi]]
         group <- deparse(b[[3]])
         lhs <- as.formula(paste("~", deparse(b[[2]])))
         rs <- phon_prior_matrix(lhs, data)
@@ -206,11 +212,64 @@ phon_default_priors <- function(formula_str, data, family) {
         stopifnot(length(sd_avail) == length(rs$names))
         sd_names <- brms_name(sub("^\\(Intercept\\)$", "Intercept", rs$names), sd_avail)
         if (length(sd_names) >= 2) has_cor <- TRUE
-        for (t in seq_along(sd_names))
-            pri <- c(pri, prior_string(sprintf("exponential(%.17g)", pc_rate(scale / rs$d[t])), class = "sd",
-                                       group = group, coef = sd_names[t]))
+        rates <- pc_rate(scale / rs$d)
+        # Fix batch 16b: in a term with a random intercept and numeric
+        # slopes, the PC priors of the SDs and the LKJ(1) prior are on the
+        # covariance D_c = T D T' of the effects with the predictors at their
+        # means (random_term_log_prior in prior.hpp); T is the term's own
+        # prior matrix (the intercept row holds the means of the columns).
+        # On brms' parameters (sd_g, L_g) the density is
+        #   prod_t PC(sc_t) * prod_t sd_t^q / prod_t sc_t^q * lkj_corr_cholesky(L_g | 1),
+        # sc the SDs of D_c: lkj_corr_cholesky(L | 1) is brms' own LKJ(1) prior
+        # (the Jacobian from R to L), the middle factor the Jacobian from
+        # (sd, R) to (sc, R_c) through D and D_c (det T = 1), and LKJ(1) on R_c
+        # is a constant. Only all-numeric terms are handled (the references
+        # have no term mixing a factor and a numeric predictor).
+        Tg <- rs$C
+        is_num <- vapply(all.vars(lhs), function(v) is.numeric(data[[v]]), TRUE)
+        # A term with only factor slopes has T = I in Phonometrica (rs$C
+        # would put the means of the dummy columns in its intercept row).
+        if (length(is_num) > 0 && any(is_num) && !all(is_num))
+            stop("random term mixing factors and numeric predictors: not handled by _helpers.R")
+        if (length(sd_names) >= 2 && length(is_num) > 0 && all(is_num) && max(abs(Tg - diag(nrow(Tg)))) > 0) {
+            q <- nrow(Tg)
+            # brms' number of this term (sd_g, L_g): not the order of the
+            # formula; found from brms' own data (M_g columns, group index J_g).
+            if (is.null(sdata)) sdata <- make_standata(f, data = data, family = brms_family(family))
+            codes <- as.integer(factor(data[[group]]))
+            gi <- NA_integer_
+            for (k in seq_len(length(bars) + 1L)) {
+                Jk <- sdata[[sprintf("J_%d", k)]]
+                if (!is.null(Jk) && sdata[[sprintf("M_%d", k)]] == q && length(Jk) == length(codes) &&
+                    all(as.integer(factor(Jk)) == codes)) { gi <- k; break }
+            }
+            stopifnot(!is.na(gi))
+            # A flat prior on the SDs of the term (the statement below is their
+            # prior); brms needs it at the level of the class, the other terms
+            # keeping their own priors set per coefficient.
+            flat_sd <- TRUE
+            # sd_g follows the columns of the term in brms' order (that of the model matrix).
+            nm_T <- sprintf("phon_T%d", gi)
+            nm_r <- sprintf("phon_rate%d", gi)
+            code <- sprintf(paste0(
+                "  {\n",
+                "    matrix[M_%1$d, M_%1$d] phon_D = multiply_lower_tri_self_transpose(diag_pre_multiply(sd_%1$d, L_%1$d));\n",
+                "    matrix[M_%1$d, M_%1$d] phon_Dc = %2$s * phon_D * %2$s';\n",
+                "    vector[M_%1$d] phon_sc = sqrt(diagonal(phon_Dc));\n",
+                "    target += exponential_lpdf(phon_sc | %3$s) + M_%1$d * (sum(log(sd_%1$d)) - sum(log(phon_sc)));\n",
+                "  }"), gi, nm_T, nm_r)
+            sv_g <- stanvar(x = Tg, name = nm_T, scode = sprintf("  matrix[%d, %d] %s;", q, q, nm_T), block = "data") +
+                    stanvar(x = as.array(rates), name = nm_r, scode = sprintf("  vector[%d] %s;", q, nm_r), block = "data") +
+                    stanvar(scode = code, block = "model")
+            sv <- if (is.null(sv)) sv_g else sv + sv_g
+        } else {
+            for (t in seq_along(sd_names))
+                pri <- c(pri, prior_string(sprintf("exponential(%.17g)", rates[t]), class = "sd",
+                                           group = group, coef = sd_names[t]))
+        }
     }
 
+    if (flat_sd) pri <- c(pri, prior_string("", class = "sd"))
     if (family == "gaussian" || family == "student") {
         pri <- c(pri, prior_string(sprintf("exponential(%.17g)", pc_rate(scale)), class = "sigma"))
     }

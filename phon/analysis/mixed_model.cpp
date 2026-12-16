@@ -754,73 +754,22 @@ static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_c
 	double lp = 0.0;
 	size_t n_comp = 0, k_comp = 0;   // the variance components, for their priors
 	for (intptr_t g = 0; g < lay.G; g++) n_comp += (size_t) lay.q[g];
+	const bool centring = priors.random_centring.size() == (size_t) lay.G;
 	for (intptr_t g = 0; g < lay.G; g++)
 	{
-		intptr_t qg = lay.q[g];
-
-		// ── Recover σ and L_R from D_cov[g] ──────────────────────────
-		Eigen::VectorXd sigma(qg);
-		for (intptr_t t = 0; t < qg; t++) {
-			sigma[t] = std::sqrt(std::max(D_cov[g](t, t), 1e-20));
+		const intptr_t qg = lay.q[g];
+		// The automatic priors of a term with numeric slopes are on the
+		// covariance of its centred effects (random_term_log_prior, prior.hpp).
+		Eigen::MatrixXd T;
+		const Eigen::MatrixXd *Tp = nullptr;
+		if (centring && priors.random_centring[(size_t) g].size() == (size_t) (qg * qg))
+		{
+			T = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(
+			        priors.random_centring[(size_t) g].data(), qg, qg);
+			Tp = &T;
 		}
-
-		Eigen::MatrixXd L_R = Eigen::MatrixXd::Zero(qg, qg);
-		bool L_R_ok = true;
-		if (qg >= 1) L_R(0, 0) = 1.0;
-		if (qg >= 2) {
-			Eigen::LLT<Eigen::MatrixXd> llt(D_cov[g]);
-			if (llt.info() == Eigen::Success) {
-				Eigen::MatrixXd L = llt.matrixL();
-				for (intptr_t i = 0; i < qg; i++) {
-					for (intptr_t j = 0; j <= i; j++) {
-						L_R(i, j) = L(i, j) / sigma[i];
-					}
-				}
-			} else {
-				// D_cov is singular — set L_R = identity as a safe fallback.
-				// Means we treat the correlation structure as zero at this
-				// boundary point, which costs us the LKJ contribution but
-				// keeps the optimizer well-behaved.
-				L_R.setIdentity(qg, qg);
-				L_R_ok = false;
-			}
-		}
-
-		// ── Marginal SD prior + τ → σ Jacobian (per dim) ────────────
-		// One prior per component (PriorSpec::variance_term_priors: by
-		// default PC(s / d, 0.05), d the scale of the column).
-		for (intptr_t t = 0; t < qg; t++) {
-			double s = sigma[t];
-			lp += priors.variance_prior_at(k_comp++, n_comp).log_density(s) + std::log(s);
-		}
-
-		if (qg < 2) continue;
-
-		// ── LKJ-Cholesky density on L_R ──────────────────────────────
-		// Stan's formula (Stan Reference Manual; 1-indexed k=1..q): exponent = q − k + 2η − 2.
-		// In 0-indexed i = k−1, that's q − i − 1 + 2(η − 1).
-		// L_R[0,0] = 1 always so the i=0 contribution vanishes.
-		// For η = 1 and i = q-1 the exponent is also 0.
-		for (intptr_t i = 1; i < qg; i++) {
-			double exp_i = double(qg - i - 1) + 2.0 * (priors.lkj_eta - 1.0);
-			if (std::abs(exp_i) > 1e-15) {
-				lp += exp_i * std::log(std::max(L_R(i, i), 1e-20));
-			}
-		}
-
-		// ── Stickbreaking ω → L_R Jacobian ──────────────────────────
-		if (!L_R_ok) continue;  // skip Jacobian at the singular boundary
-		for (intptr_t i = 1; i < qg; i++) {
-			double sum_sq = 0.0;          // Σ_{k<j} L_R[i, k]²
-			for (intptr_t j = 0; j < i; j++) {
-				double v_j_sq = std::max(1.0 - sum_sq, 1e-20);
-				double v_j    = std::sqrt(v_j_sq);
-				double z      = L_R(i, j) / v_j;
-				z = std::clamp(z, -1.0 + 1e-12, 1.0 - 1e-12);
-				lp += std::log(1.0 - z * z) + 0.5 * std::log(v_j_sq);
-				sum_sq += L_R(i, j) * L_R(i, j);
-			}
-		}
+		lp = random_term_log_prior(D_cov[g], priors, k_comp, n_comp, Tp, lp);
+		k_comp += (size_t) qg;
 	}
 	return lp;
 }

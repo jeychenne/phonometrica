@@ -31,6 +31,8 @@ v <- rbinom(n, 1, plogis(-0.3 + 0.04 * t + 0.5 * (f == "b") + rnorm(G, 0, 0.5)[g
 cnt <- rpois(n, exp(1 + 0.015 * t + 0.3 * (f == "b")))
 d <- data.frame(y, ykhz = y / 1000, v, cnt, x, xc = round(t, 2), xk = round(1000 * x, 2), xck = round(1000 * t, 2), f, z, zc = z - 0.5,
                 zk = 1000 * z, g)
+# x0: x centred at its mean (to rounding), for the random-term priors (batch 16b).
+d$x0 <- d$x - mean(d$x)
 w(d, "main.tsv")
 
 # The points at which predictions are compared, in the three units.
@@ -42,4 +44,5 @@ nd$xck <- 1000 * nd$xc
 nd$z <- 0.3
 nd$zc <- nd$z - 0.5
 nd$zk <- 1000 * nd$z
+nd$x0 <- nd$x - mean(d$x)
 w(nd, "newdata.tsv")

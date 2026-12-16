@@ -365,6 +365,9 @@ struct PriorSpec
 	// applications, η = 2 gives a mildly regularising prior.
 	// Reference: Lewandowski, Kurowicka & Joe (2009), J. Multivariate Anal.
 	double lkj_eta = 1.0;
+	// Cleared by set_lkj(): an LKJ prior set by the user is on the
+	// correlations of the user's columns (see random_centring).
+	bool lkj_auto = true;
 
 	// ---- Residual SD (Gaussian family only) ----
 	VariancePrior residual;
@@ -437,6 +440,14 @@ struct PriorSpec
 	// terms in the order of the formula, their columns in order). Empty: the
 	// common variance_components prior for every one.
 	std::vector<std::pair<String, VariancePrior>> variance_term_priors;
+	// For each random term (in the engine's order), the matrix T (q × q,
+	// row-major) such that the automatic priors of its standard deviations
+	// and correlations are on the covariance D_c = T D Tᵀ of the effects of
+	// its columns with the numeric predictors centred at their means (the
+	// random intercept at the means of the predictors; fix batch 16). Empty
+	// for a term where T = I, and for every term when the variance or the
+	// LKJ prior was set by the user (one parameterisation per term).
+	std::vector<std::vector<double>> random_centring;
 	bool has_random_effects = false;
 	bool has_smooths = false;       // the variance prior is also that of the smooths' SDs
 	bool has_correlations = false;  // a random term with two columns or more (LKJ prior)
@@ -650,6 +661,142 @@ inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array
 		}
 	}
 	return fp;
+}
+
+
+// =====================================================================
+// The prior of the covariance matrix of one random term
+// =====================================================================
+//
+// The engine works on θ = (τ, ω) for each random term: τ_t = log σ_t and ω
+// the stick-breaking coordinates of the Cholesky factor L_R of the
+// correlation matrix R (unpack_cholesky in mixed_model.cpp), D = diag(σ) R
+// diag(σ). The prior is a density on θ:
+//
+//   raw_term_log_prior(D) = Σ_t [log p_t(σ_t) + log σ_t]           SD priors, τ → σ
+//                         + Σ_{i≥1} (q − i − 1 + 2(η − 1)) log L_R[i,i]   LKJ on L_R
+//                         + log |∂L_R / ∂ω|                       stick-breaking
+//
+// that is log p(σ, R) + log |∂(σ, R)/∂θ|. When the priors are stated on the
+// covariance of the centred effects, D_c = T D Tᵀ with T unit triangular
+// (PriorSpec::random_centring), the density on θ is
+//
+//   p(θ) = p_c(σ_c, R_c) · |∂(σ_c, R_c)/∂D_c| · |∂D_c/∂D| · |∂D/∂θ|,
+//
+// where |∂D_c/∂D| = |det T|^(q+1) = 1 (D ↦ T D Tᵀ on symmetric matrices).
+// Writing G(D) = log |∂(σ, R)/∂D| and K(D) = log |∂D/∂θ|, the raw function
+// is log p(σ, R) + G(D) + K(D), so
+//
+//   log p(θ) = raw_term_log_prior(D_c) − K(D_c) + K(D).
+//
+// K(D) = log |∂D/∂(σ, R)| + log |∂σ/∂τ| + log |∂R/∂L_R| + log |∂L_R/∂ω|
+//      = q log 2 + (q + 1) Σ_t log σ_t + Σ_{i≥1} (q − i − 1) log L_R[i,i] + log |∂L_R/∂ω|
+// (D_tt = σ_t², D_ij = σ_i σ_j R_ij; |∂R/∂L_R| from the LKJ density on
+// L_R, Stan Reference Manual); the constant q log 2 cancels and is left out.
+// So the existing Jacobians are split as: the stick-breaking term and the
+// (q − i − 1) log L_R[i,i] part of the LKJ exponent are K's, as is
+// Σ log σ_t (τ → σ); K adds q Σ log σ_t (D from σ).
+
+// σ and L_R of a covariance matrix; ok is false when D is not positive
+// definite (L_R is then the identity, as in the engine's fallback).
+inline void covariance_factors(const Eigen::MatrixXd &D, Eigen::VectorXd &sigma, Eigen::MatrixXd &L_R, bool &ok)
+{
+	const intptr_t q = D.rows();
+	sigma.resize(q);
+	for (intptr_t t = 0; t < q; t++) sigma[t] = std::sqrt(std::max(D(t, t), 1e-20));
+	L_R = Eigen::MatrixXd::Identity(q, q);
+	ok = true;
+	if (q < 2) return;
+	Eigen::LLT<Eigen::MatrixXd> llt(D);
+	if (llt.info() != Eigen::Success) { ok = false; return; }
+	Eigen::MatrixXd L = llt.matrixL();
+	for (intptr_t i = 0; i < q; i++)
+		for (intptr_t j = 0; j <= i; j++) L_R(i, j) = L(i, j) / sigma[i];
+}
+
+// log |∂L_R/∂ω| (stick-breaking, Stan Reference Manual).
+inline double stick_breaking_log_jacobian(const Eigen::MatrixXd &L_R)
+{
+	double lp = 0.0;
+	const intptr_t q = L_R.rows();
+	for (intptr_t i = 1; i < q; i++)
+	{
+		double sum_sq = 0.0;
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double v_j_sq = std::max(1.0 - sum_sq, 1e-20);
+			double z = L_R(i, j) / std::sqrt(v_j_sq);
+			z = std::clamp(z, -1.0 + 1e-12, 1.0 - 1e-12);
+			lp += std::log(1.0 - z * z) + 0.5 * std::log(v_j_sq);
+			sum_sq += L_R(i, j) * L_R(i, j);
+		}
+	}
+	return lp;
+}
+
+// The prior of the covariance D of one random term with the priors on D
+// itself (components k0 .. k0 + q − 1 of n_comp; see variance_prior_at),
+// added to lp in the order of the terms (the sums of the engine before batch
+// 16b, so that a model whose terms all have T = I gives the same result to
+// the last bit).
+inline double raw_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp,
+                                 double lp = 0.0)
+{
+	const intptr_t q = D.rows();
+	Eigen::VectorXd sigma;
+	Eigen::MatrixXd L_R;
+	bool ok;
+	covariance_factors(D, sigma, L_R, ok);
+	for (intptr_t t = 0; t < q; t++)
+		lp += priors.variance_prior_at(k0 + (size_t) t, n_comp).log_density(sigma[t]) + std::log(sigma[t]);
+	if (q < 2) return lp;
+	// LKJ density on L_R: exponent q − i − 1 + 2(η − 1) (0-indexed; L_R[0,0] = 1).
+	for (intptr_t i = 1; i < q; i++)
+	{
+		const double e = double(q - i - 1) + 2.0 * (priors.lkj_eta - 1.0);
+		if (std::abs(e) > 1e-15) lp += e * std::log(std::max(L_R(i, i), 1e-20));
+	}
+	if (!ok) return lp;   // the stick-breaking Jacobian is skipped at the singular boundary
+	// log |∂L_R/∂ω|, summed into lp term by term (see stick_breaking_log_jacobian).
+	for (intptr_t i = 1; i < q; i++)
+	{
+		double sum_sq = 0.0;
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double v_j_sq = std::max(1.0 - sum_sq, 1e-20);
+			double z = L_R(i, j) / std::sqrt(v_j_sq);
+			z = std::clamp(z, -1.0 + 1e-12, 1.0 - 1e-12);
+			lp += std::log(1.0 - z * z) + 0.5 * std::log(v_j_sq);
+			sum_sq += L_R(i, j) * L_R(i, j);
+		}
+	}
+	return lp;
+}
+
+// K(D) = log |∂D/∂θ|, without the constant q log 2 (see above).
+inline double term_param_log_jacobian(const Eigen::MatrixXd &D)
+{
+	const intptr_t q = D.rows();
+	Eigen::VectorXd sigma;
+	Eigen::MatrixXd L_R;
+	bool ok;
+	covariance_factors(D, sigma, L_R, ok);
+	double k = 0.0;
+	for (intptr_t t = 0; t < q; t++) k += double(q + 1) * std::log(sigma[t]);
+	for (intptr_t i = 1; i < q; i++)
+		if (q - i - 1 > 0) k += double(q - i - 1) * std::log(std::max(L_R(i, i), 1e-20));
+	if (ok) k += stick_breaking_log_jacobian(L_R);
+	return k;
+}
+
+// The log prior density, on the engine's coordinates θ, of the covariance
+// D of one random term: on D itself, or (T given) on D_c = T D Tᵀ; added to lp.
+inline double random_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp,
+                                    const Eigen::MatrixXd *T, double lp = 0.0)
+{
+	if (!T) return raw_term_log_prior(D, priors, k0, n_comp, lp);
+	const Eigen::MatrixXd Dc = (*T) * D * T->transpose();
+	return lp + (raw_term_log_prior(Dc, priors, k0, n_comp) - term_param_log_jacobian(Dc) + term_param_log_jacobian(D));
 }
 
 
@@ -870,6 +1017,13 @@ inline std::string format_prior_summary(const PriorSpec &p, const String &family
 			std::snprintf(buf, sizeof buf, "LKJ(%.4g)", p.lkj_eta);
 			lines.emplace_back("Correlations", buf);
 		}
+		bool centred = false;
+		for (auto &t : p.random_centring) centred = centred || !t.empty();
+		if (centred)
+		{
+			lines.emplace_back("  (random terms with numeric slopes: SDs and correlations at the means of the predictors)",
+			                   "");
+		}
 	}
 	else
 	{
@@ -966,7 +1120,7 @@ inline std::vector<std::string> prior_script_lines(const PriorSpec &p, const std
 		out.push_back("set_fixed(" + var + ", " + quote(name) + ", " + num(np.mean) + ", " + num(np.sd) + ")");
 	if (!p.variance_auto) out.push_back(variance("set_variance", p.variance_components));
 	if (!p.residual_auto) out.push_back(variance("set_residual", p.residual));
-	if (p.lkj_eta != 1.0) out.push_back("set_lkj(" + var + ", " + num(p.lkj_eta) + ")");
+	if (!p.lkj_auto || p.lkj_eta != 1.0) out.push_back("set_lkj(" + var + ", " + num(p.lkj_eta) + ")");
 	if (p.negbin_theta.shape != 1.0 || p.negbin_theta.rate != 0.01)
 		out.push_back("set_negbin_theta(" + var + ", " + num(p.negbin_theta.shape) + ", " + num(p.negbin_theta.rate) + ")");
 	if (p.beta_phi.shape != 1.0 || p.beta_phi.rate != 0.01)

@@ -986,6 +986,7 @@ void Analysis::write()
 				// LKJ prior on random-effect correlation matrix (scalar).
 				// η = 1 is the default (uniform over correlation matrices).
 				add_data_node(pr_node, "LkjEta", format_scalar(pr.lkj_eta));
+				add_data_node(pr_node, "LkjAuto", pr.lkj_auto ? "true" : "false");
 
 				// Dispersion priors (audit A5a-F13): θ, φ, ν.
 				auto nb_node = pr_node.append_child("NegbinTheta");
@@ -1046,6 +1047,11 @@ void Analysis::write()
 							add_data_node(node, "Other", other);
 							add_data_node(node, "Weight", format_scalar(w));
 						}
+					}
+					for (size_t g = 0; g < pr.random_centring.size(); g++)
+					{
+						auto node = rs_node.append_child("RandomCentring");
+						add_data_node(node, "Values", doubles_to_string(pr.random_centring[g]));
 					}
 					for (auto &[name, vp] : pr.variance_term_priors)
 					{
@@ -1665,6 +1671,10 @@ void Analysis::load()
 							{
 								m.priors.lkj_eta = parse_double_safe(pr_child.text().get());
 							}
+							else if (pr_name == "LkjAuto")
+							{
+								m.priors.lkj_auto = (str(pr_child.text().get()) == str("true"));
+							}
 							else if (pr_name == "NegbinTheta" || pr_name == "BetaPhi")
 							{
 								auto &g = (pr_name == "NegbinTheta") ? m.priors.negbin_theta : m.priors.beta_phi;
@@ -1723,6 +1733,13 @@ void Analysis::load()
 											else if (str(f.name()) == "Value") v = parse_double_safe(f.text().get());
 										}
 										pr.column_means[name] = v;
+									}
+									else if (cn == "RandomCentring")
+									{
+										std::vector<double> v;
+										for (auto f = c.first_child(); f; f = f.next_sibling())
+											if (str(f.name()) == "Values") v = parse_doubles_vector(f.text().get());
+										pr.random_centring.push_back(std::move(v));
 									}
 									else if (cn == "CentredTerm")
 									{

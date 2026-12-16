@@ -95,6 +95,10 @@ struct GroupingInfo
 	// deviation in a Bayesian fit (DesignColumn::scale in fitting.cpp): 1 for
 	// the intercept and the columns of a factor, the SD of a numeric variable.
 	std::vector<double> term_scales;
+	// The components of each column (DesignColumn::numeric_parts and
+	// factor_parts in fitting.cpp), for the centring of the default priors.
+	std::vector<std::vector<std::pair<std::string, double>>> term_numeric;
+	std::vector<std::vector<std::string>> term_factor;
 };
 
 

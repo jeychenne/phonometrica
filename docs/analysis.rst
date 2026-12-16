@@ -2933,8 +2933,13 @@ computed on the rows the model uses, the defaults are:
   of a GAM): Penalized complexity prior :math:`\mathrm{PC}(s, 0.05)`, meaning
   :math:`P(\sigma > s) = 0.05` (Simpson et al., 2017); :math:`\mathrm{PC}(s / d, 0.05)` for a random
   slope of a numeric predictor, with :math:`d` as for the slopes. In a term with a random
-  intercept and a random slope of a numeric predictor, the random intercept is the speaker's
-  deviation at zero on that predictor: centre the predictor if zero is far from the data. For the
+  intercept and a random slope of a numeric predictor, these priors, like the LKJ prior below, are
+  on the effects with the predictor at its mean: the prior of the random intercept is on the
+  speaker's deviation at the mean of the predictor, not at zero (and, with two numeric slopes and
+  their product, as for the slopes above). The posterior then no longer depends on the origin of
+  the predictor, but its approximation does somewhat, because it is computed on the speakers'
+  deviations at zero: with ``x`` a year of birth, the standard deviation of the slope can be half as
+  large again as in the fit with ``x`` centred. Centre the predictor if zero is far from the data. For the
   smooths of a **binomial GAM**, the prior is :math:`\mathrm{PC}(2.5, 0.05)` whatever the data (see
   the note below). The standard deviation of a smooth is on the scale of the response whatever
   the unit of its covariate, so it needs no :math:`d`.
@@ -3007,7 +3012,9 @@ Uncheck it to enter custom values:
   and the scale of the Student *t*.
 
 The priors of the correlations of random effects, of :math:`\theta`, :math:`\varphi` and :math:`\nu` are
-set in scripts (``set_lkj``, ``set_negbin_theta``, ``set_beta_phi``, ``set_student_nu``).
+set in scripts (``set_lkj``, ``set_negbin_theta``, ``set_beta_phi``, ``set_student_nu``). A prior set for
+the variance components or the correlations puts both on the random effects as they are in the
+model (the random intercept at zero on each predictor), not at the means of the predictors.
 
 The text next to the Priors heading says which priors are automatic; the **Priors** card of the
 summary gives the priors the fit used.
