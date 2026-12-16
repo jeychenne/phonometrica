@@ -25,6 +25,7 @@
  * times), which `diarize_spike.py eval --cpp-turns` scores. The samples come from Transcriber::prepare_samples.        *
  *                                                                                                                     *
  *     diarize_file SPEAKER.gguf SOUND K OUT.TextGrid --whisper MODEL --vad VAD [--language L] [--threads N]           *
+ *                  [--no-hesitations]                                                                                 *
  *                                                                                                                     *
  * Full transcription with K speakers (Transcriber, Silero pause detection): writes the speaker layers and the pause   *
  * layer as a TextGrid and reports the time of the transcription and of the speaker separation.                       *
@@ -69,7 +70,7 @@ int main(int argc, char **argv)
 		std::fprintf(stderr, "usage: diarize_file SPEAKER.gguf SOUND K OUT.tsv --regions REGIONS [--crop START END] "
 		                     "[--threads N]\n"
 		                     "       diarize_file SPEAKER.gguf SOUND K OUT.TextGrid --whisper MODEL --vad VAD "
-		                     "[--language L] [--threads N]\n");
+		                     "[--language L] [--threads N] [--no-hesitations]\n");
 		return 2;
 	}
 	const std::string speaker_model = argv[1], sound_path = argv[2], out_path = argv[4];
@@ -77,6 +78,7 @@ int main(int argc, char **argv)
 	std::string regions_path, whisper_model, vad_model, language = "fr";
 	double crop_start = 0, crop_end = -1;
 	int threads = 0;
+	bool hesitations = true;
 	for (int i = 5; i < argc; i++)
 	{
 		std::string a = argv[i];
@@ -86,6 +88,7 @@ int main(int argc, char **argv)
 		else if (a == "--whisper" && i + 1 < argc) whisper_model = argv[++i];
 		else if (a == "--vad" && i + 1 < argc) vad_model = argv[++i];
 		else if (a == "--language" && i + 1 < argc) language = argv[++i];
+		else if (a == "--no-hesitations") hesitations = false;
 		else { std::fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
 	}
 
@@ -132,6 +135,7 @@ int main(int argc, char **argv)
 		Transcriber::Options opts;
 		opts.model_path = String(whisper_model);
 		opts.language = String(language);
+		opts.keep_hesitations = hesitations;
 		opts.n_threads = threads;
 		opts.detect_pauses = true;
 		opts.pauses.method = SpeechDetector::Method::Silero;

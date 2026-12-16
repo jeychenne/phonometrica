@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <limits>
 #include <phon/application/transcriber.hpp>
@@ -118,13 +119,39 @@ static void on_progress(struct whisper_context *, struct whisper_state *,
 		state->cancelled = true;
 }
 
-static void on_logits(struct whisper_context *, struct whisper_state *, const whisper_token_data *tokens,
+// What the decoder may write: the symbol filter, and a bonus for filler words when hesitations are kept.
+struct DecodeHooks
+{
+	SymbolFilter *filter;
+	std::vector<whisper_token> fillers;
+	float bonus = 0.0f;
+};
+
+static void on_logits(struct whisper_context *ctx, struct whisper_state *state, const whisper_token_data *tokens,
                       int n_tokens, float *logits, void *user_data)
 {
 	std::vector<int> previous(size_t(std::max(n_tokens, 0)));
 	for (int i = 0; i < n_tokens; i++)
 		previous[size_t(i)] = tokens[i].id;
-	static_cast<SymbolFilter *>(user_data)->apply(previous, logits);
+	auto *hooks = static_cast<DecodeHooks *>(user_data);
+	// The language is known here even when it is detected: Greek writes its question mark as a semicolon.
+	static const int greek = whisper_lang_id("el");
+	hooks->filter->set_greek(whisper_full_lang_id_from_state(state) == greek);
+	hooks->filter->apply(previous, logits);
+
+	// No bonus within 3 text tokens of a filler, which would make whisper write fillers in a row ("uh uh uh",
+	// "uh huh. uh huh. uh huh"): it can still write them, but on its own.
+	if (hooks->fillers.empty()) return;
+	const whisper_token eot = whisper_token_eot(ctx);
+	int seen = 0;
+	for (size_t i = previous.size(); i-- > 0 && seen < 3;)
+	{
+		if (previous[i] >= eot) continue;  // timestamps
+		if (std::find(hooks->fillers.begin(), hooks->fillers.end(), previous[i]) != hooks->fillers.end()) return;
+		seen++;
+	}
+	for (whisper_token id : hooks->fillers)
+		logits[id] += hooks->bonus;
 }
 
 static bool on_encoder_abort(struct whisper_context *, struct whisper_state *wstate, void *user_data)
@@ -508,6 +535,12 @@ public:
 		m_done = n_segments;
 	}
 
+	// Text tokens in the model's own tokenization.
+	std::vector<whisper_token> tokenize(const std::string &text) { return scorer().tokenize(text); }
+
+	// The tokens whisper is given before each window (see Transcriber::transcribe()): readings are scored after them.
+	void set_prompt(std::vector<whisper_token> prompt) { m_prompt = std::move(prompt); }
+
 	// The last window, after whisper_full.
 	void finish()
 	{
@@ -540,6 +573,7 @@ private:
 	std::optional<NumberReadings> m_readings;
 	int m_done = 0;  // segments already scored
 	std::map<std::pair<int, size_t>, std::string> m_choices;  // (segment, byte of the number) -> reading
+	std::vector<whisper_token> m_prompt;
 
 	// The readings of the transcription's language, known once whisper has transcribed a window.
 	bool load_readings(whisper_state *state)
@@ -565,7 +599,8 @@ private:
 		// first one: the second one is put back, as the same time.
 		struct TextToken { size_t pos; std::string text; };
 		const whisper_token beg = whisper_token_beg(m_ctx);
-		std::vector<whisper_token> window = { sot, whisper_token_lang(m_ctx, lang_id), whisper_token_transcribe(m_ctx) };
+		std::vector<whisper_token> window = m_prompt;
+		window.insert(window.end(), { sot, whisper_token_lang(m_ctx, lang_id), whisper_token_transcribe(m_ctx) });
 		std::vector<std::vector<TextToken>> text_tokens;
 		for (int s = first_segment; s < n_segments; s++)
 		{
@@ -662,6 +697,60 @@ private:
 		return *m_scorer;
 	}
 };
+
+// Whisper was trained on transcriptions that leave out hesitations and smooth repetitions out: it writes them more
+// often when it is given, before each window, a few words in that style (as if it were the end of the previous
+// window). The fluent prompt has repetitions and discourse words but no fillers; the hesitant one has fillers too, and
+// the filler words that are one token in the model's vocabulary get a bonus when they are decoded. Both lower whisper's
+// word error rate on conversations: on a 10-minute PFC interview in French, from 25.0 % to 22.8 % (fluent) and 20.6 %
+// (hesitant: 111 "euh" written, 52 of them aligned with one of the 112 of the reference transcription, most of the
+// others a word away or unmarked there); on 5 minutes of the Buckeye corpus in English, from 17.6 % to 15.9 % and
+// 15.4 % (whose reference leaves the interviewer out). Only French and English were measured.
+struct SpokenStyle
+{
+	const char *language;
+	const char *fluent;
+	const char *hesitant;
+	std::array<const char *, 6> fillers;  // written without a space before them; the empty ones are ignored
+	float bonus;                          // added to the logits of the fillers (see below)
+};
+
+// Non-ASCII letters are written as UTF-8 bytes, whatever the compiler's execution character set.
+static const SpokenStyle spoken_styles[] = {
+	{ "en", "So, I, I think that, you know, it's, it's, like, yeah.",
+	  "Um, so, uh, I, I think that, um, you know, it's, it's, uh, like, hmm, yeah.",
+	  { "um", "uh", "Um", "Uh", "", "" }, 4.0f },
+	{ "fr", "Alors, je, je pense que, bon, c'est, c'est, comment dire, voil\xC3\xA0, quoi.",
+	  "Euh, alors, euh, je, je pense que, euh, bon, c'est, c'est, euh, comment dire, hum, voil\xC3\xA0.",
+	  { "euh", "Euh", "", "", "", "" }, 5.0f },
+	{ "de", "Also, ich, ich glaube, dass, na ja, das ist, das ist, wie soll ich sagen, genau.",
+	  "\xC3\x84hm, also, \xC3\xA4h, ich, ich glaube, dass, \xC3\xA4h, na ja, das ist, das ist, \xC3\xA4hm, wie soll ich sagen, "
+	  "hm, genau.",
+	  { "\xC3\xA4h", "\xC3\xA4hm", "\xC3\x84h", "\xC3\x84hm", "", "" }, 4.0f },
+	{ "es", "Bueno, yo, yo creo que, pues, es, es, c\xC3\xB3mo te digo, o sea, no?",
+	  "Eh, bueno, eh, yo, yo creo que, mm, pues, es, es, eh, c\xC3\xB3mo te digo, o sea, no?",
+	  { "eh", "Eh", "mm", "", "", "" }, 4.0f },
+	{ "it", "Allora, io, io penso che, insomma, \xC3\xA8, \xC3\xA8, come dire, ecco.",
+	  "Ehm, allora, eh, io, io penso che, ehm, insomma, \xC3\xA8, \xC3\xA8, eh, come dire, mh, ecco.",
+	  { "eh", "ehm", "Eh", "Ehm", "", "" }, 4.0f },
+	{ "pt", "Ent\xC3\xA3o, eu, eu acho que, tipo, \xC3\xA9, \xC3\xA9, como \xC3\xA9 que eu digo, pronto.",
+	  "Hum, ent\xC3\xA3o, ahn, eu, eu acho que, hum, tipo, \xC3\xA9, \xC3\xA9, ahn, como \xC3\xA9 que eu digo, pronto.",
+	  { "hum", "ahn", "Hum", "Ahn", "", "" }, 4.0f },
+	{ "nl", "Nou, ik, ik denk dat, ja, het is, het is, hoe zeg je dat, dus.",
+	  "Eh, nou, uh, ik, ik denk dat, eh, ja, het is, het is, uhm, hoe zeg je dat, dus.",
+	  { "eh", "uh", "uhm", "Eh", "Uh", "" }, 4.0f },
+};
+
+// The bonus is added to the logits of the fillers with Options::keep_hesitations. Tried on French: 2 (few fillers), 4,
+// 5 and 6 (about as many fillers as each other, 5 best placed); on English: 4, and 5 (twice as many fillers, many of
+// them in a row). Languages that were not measured get 4.
+
+static const SpokenStyle *spoken_style(std::string_view language)
+{
+	for (auto &style : spoken_styles)
+		if (language == style.language) return &style;
+	return nullptr;
+}
 
 Transcriber::Transcriber() = default;
 
@@ -846,6 +935,45 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	if (opts.detect_pauses && (opts.split_at_pauses || speakers))
 		wparams.token_timestamps = true;
 
+	auto *ctx = static_cast<whisper_context *>(m_ctx);
+
+	// The prompt depends on the language: if it is to be detected, whisper detects it first, on the same audio it
+	// would detect it on (the first 30 seconds, of speech only with Silero), at the cost of one more window.
+	if (std::string_view(wparams.language) == "auto")
+	{
+		auto detect = wparams;
+		detect.detect_language = true;
+		if (whisper_full(ctx, detect, sample_ptr, n_samples) == 0 && whisper_full_lang_id(ctx) >= 0)
+			wparams.language = whisper_lang_str(whisper_full_lang_id(ctx));
+	}
+
+	// The prompt is given before every window (see SpokenStyle), in the model's own tokenization, and the readings of
+	// numbers are scored after it too.
+	NumberWriter numbers(ctx, *m_symbol_filter, threads);
+	DecodeHooks hooks{ m_symbol_filter.get(), {}, 0.0f };
+	std::vector<whisper_token> prompt;
+	if (auto *style = spoken_style(wparams.language))
+	{
+		prompt = numbers.tokenize(opts.keep_hesitations ? style->hesitant : style->fluent);
+		wparams.prompt_tokens = prompt.data();
+		wparams.prompt_n_tokens = int(prompt.size());
+		wparams.carry_initial_prompt = true;
+		std::vector<whisper_token> context = { whisper_token_prev(ctx) };
+		context.insert(context.end(), prompt.begin(), prompt.end());
+		numbers.set_prompt(std::move(context));
+
+		if (opts.keep_hesitations)
+		{
+			for (const char *filler : style->fillers)
+			{
+				if (!*filler) continue;
+				auto tokens = numbers.tokenize(std::string(" ") + filler);
+				if (tokens.size() == 1) hooks.fillers.push_back(tokens.front());
+			}
+			hooks.bonus = style->bonus;
+		}
+	}
+
 	// With speaker separation, whisper reports 0-90 % and the separation 90-100 %.
 	ProgressState pstate{ progress ? &progress : nullptr, false, speakers ? 0.9 : 1.0 };
 	wparams.progress_callback           = on_progress;
@@ -854,12 +982,10 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	wparams.new_segment_callback_user_data = &pstate;
 	wparams.encoder_begin_callback      = on_encoder_abort;
 	wparams.encoder_begin_callback_user_data = &pstate;
-	NumberWriter numbers(static_cast<whisper_context *>(m_ctx), *m_symbol_filter, threads);
 	pstate.on_window = [&numbers](whisper_state *state) { numbers.score_window(state); };
 	wparams.logits_filter_callback           = on_logits;
-	wparams.logits_filter_callback_user_data = m_symbol_filter.get();
+	wparams.logits_filter_callback_user_data = &hooks;
 
-	auto *ctx = static_cast<whisper_context *>(m_ctx);
 	int rc = whisper_full(ctx, wparams, sample_ptr, n_samples);
 
 	if (pstate.cancelled)

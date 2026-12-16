@@ -35,6 +35,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/speaker_embedder.hpp>
@@ -54,6 +55,9 @@ static void check(bool condition, const std::string &what)
 
 int main(int argc, char **argv)
 {
+	// The test deletes and fakes the speaker model: the models folder (and the settings) must never be the user's,
+	// even when the test is run by hand rather than by ctest (which also redirects them).
+	QStandardPaths::setTestModeEnabled(true);
 	QApplication app(argc, argv);
 	QApplication::setOrganizationName(QStringLiteral("phonometrica-test"));
 	QApplication::setApplicationName(QStringLiteral("test_transcribe_dialog"));
@@ -79,6 +83,17 @@ int main(int argc, char **argv)
 	{
 		std::printf("widgets not found\n");
 		return 1;
+	}
+
+	auto *hesitations = dlg.findChild<QCheckBox *>(QStringLiteral("keep_hesitations"));
+	check(hesitations != nullptr, "the dialog has a \"Keep hesitations\" check box");
+	if (hesitations)
+	{
+		hesitations->setChecked(true);
+		const bool on = dlg.options().keep_hesitations;
+		hesitations->setChecked(false);
+		check(on && !dlg.options().keep_hesitations, "the options follow \"Keep hesitations\"");
+		hesitations->setChecked(true);
 	}
 
 	if (!SpeakerEmbedder::available())

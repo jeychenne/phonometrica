@@ -83,6 +83,7 @@ private:
 	QLineEdit *m_model_edit;
 	QPushButton *m_browse_button;
 	QComboBox *m_language_combo;
+	QCheckBox *m_hesitations_check;
 	QLineEdit *m_layer_edit;
 	QFormLayout *m_form = nullptr;
 

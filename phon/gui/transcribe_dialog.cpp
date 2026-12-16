@@ -235,6 +235,18 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 		m_language_combo->addItem(QString::fromUtf8(entry.label), QString::fromUtf8(entry.code));
 	form->addRow(tr("Language:"), m_language_combo);
 
+	// --- Hesitations ---
+	m_hesitations_check = new QCheckBox(tr("Keep hesitations"), this);
+	m_hesitations_check->setObjectName(QStringLiteral("keep_hesitations"));
+	m_hesitations_check->setToolTip(
+		tr("Write fillers such as \"euh\" or \"um\" where Whisper hears them. Available in English, French, German, "
+		   "Spanish, Italian, Portuguese and Dutch."));
+	auto *hesitations_row = new QHBoxLayout;
+	hesitations_row->addWidget(m_hesitations_check);
+	hesitations_row->addStretch(1);
+	hesitations_row->addWidget(makeHelpButton(tr("Help on hesitations"), QStringLiteral("speech#transcribe-hesitations")));
+	form->addRow(QString(), hesitations_row);
+
 	// --- Layer label ---
 	m_layer_edit = new QLineEdit(this);
 	m_layer_edit->setText(tr("transcription"));
@@ -395,6 +407,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto saved_lang = settings.value("transcribe/language", "auto").toString();
 	int idx = m_language_combo->findData(saved_lang);
 	m_language_combo->setCurrentIndex(idx >= 0 ? idx : 0);
+	m_hesitations_check->setChecked(settings.value("transcribe/keep_hesitations", true).toBool());
 
 	// "transcribe/vad" was the setting's name when only Silero was available.
 	m_pauses_group->setChecked(settings.value("transcribe/detect_pauses",
@@ -533,6 +546,7 @@ void TranscribeDialog::saveSettings() const
 	QSettings settings;
 	settings.setValue("transcribe/model_path",       m_model_edit->text());
 	settings.setValue("transcribe/language",         m_language_combo->currentData().toString());
+	settings.setValue("transcribe/keep_hesitations", m_hesitations_check->isChecked());
 	// With several speakers, "Detect pauses" and "Split transcription at pauses" are forced on: the user's own choices
 	// are saved.
 	const bool forced = !m_pauses_group->isCheckable();
@@ -553,6 +567,7 @@ Transcriber::Options TranscribeDialog::options() const
 
 	auto lang = m_language_combo->currentData().toString();
 	opts.language = String(lang.toUtf8().constData());
+	opts.keep_hesitations = m_hesitations_check->isChecked();
 
 	auto label = m_layer_edit->text().trimmed();
 	if (label.isEmpty()) label = QStringLiteral("transcription");

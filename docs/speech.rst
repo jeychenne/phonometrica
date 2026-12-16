@@ -279,6 +279,9 @@ guess from the first seconds of audio; this usually works but can be wrong on sh
 ambiguous material. If you know the language, select it explicitly: this is faster and
 more reliable.
 
+**Keep hesitations** (on by default): write fillers such as *euh* or *um* where Whisper hears
+them (see :ref:`transcribe-hesitations`).
+
 **Layer name**: the label given to the transcription layer in the output annotation. The
 default is ``transcription``. With several speakers, it is the start of the name of each
 speaker's layer (``transcription - Speaker 1``, ``transcription - Speaker 2``...), as shown
@@ -419,6 +422,36 @@ Symbols are not written at all: Whisper writes *pour cent* rather than ``%`` and
 rather than ``€``. This adds little to the time of the transcription. CLDR has rules for 78
 languages, including all the major ones; in a language without rules (Basque, Galician, Urdu,
 Bengali and most other languages of India, for instance), numbers are left as Whisper wrote them.
+
+For the same reason, the only punctuation marks are the comma, the full stop and the question
+mark (and their equivalents in other scripts, such as ``。`` and ``؟``), together with apostrophes
+and hyphens inside words (*l'homme*, *peut-être*). Whisper writes a full stop or a comma where it
+would have written an ellipsis, an exclamation mark or a colon, and it writes no quotation marks,
+brackets or dashes. In Greek, the question mark is the semicolon, as in Greek spelling.
+
+.. _transcribe-hesitations:
+
+Whisper was trained on transcriptions that leave out hesitations and tidy up repetitions, and on
+its own it hardly ever writes *euh* or *um*. Phonometrica gives Whisper, before each 30-second
+window, a few words of spoken language, as if they had just been said. With **Keep hesitations**
+(on by default), these words include fillers, and filler words are made more likely when Whisper
+writes: it then writes fillers where it hears them, as well as more of the repetitions (*je, je
+pense*) and discourse words (*quoi*, *you know*). With the option off, the words it is given
+have no fillers: Whisper writes none, but still keeps more of the repetitions and discourse
+words than it would on its own.
+
+In both cases, the transcription is closer to what was said. On a 10-minute interview of the
+PFC corpus in French, the proportion of words that differ from the reference transcription fell
+from 25 % to 23 % with the option off and 21 % with it on. With the option on, Whisper wrote as
+many *euh* as the reference has; about half of them are exactly where the transcriber put one,
+and most of the others are a word away or in places the transcriber did not mark. On 5 minutes
+of the Buckeye corpus in English, the proportion fell from 18 % to 16 % in both cases.
+
+The option is available in English, French, German, Spanish, Italian, Portuguese and Dutch, but
+it was only measured in French and English. In other languages, Whisper writes as it would on
+its own. The fillers are written as Whisper spells them (*euh*, *um*, *uh*, *äh*...). With
+``Auto-detect``, the language is detected before the transcription starts, which adds the time
+of one 30-second window.
 
 The transcription is a good starting point for further work but should not be relied on
 verbatim. Whisper can hallucinate, drop short utterances, insert filler words that were

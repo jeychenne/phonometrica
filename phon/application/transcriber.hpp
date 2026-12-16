@@ -82,6 +82,12 @@ public:
 		// ISO 639-1 language code (e.g. "en", "fr"). Empty or "auto" triggers automatic detection.
 		String language;
 
+		// Keep hesitations: whisper writes fillers ("euh", "um") where it hears them, as well as repetitions. When
+		// false, it still writes repetitions and discourse words more faithfully than it would on its own, but no
+		// fillers. Only in English, French, German, Spanish, Italian, Portuguese and Dutch; elsewhere, whisper writes
+		// what it would on its own.
+		bool keep_hesitations = true;
+
 		// Number of threads for inference. 0 means use hardware concurrency (bounded).
 		int n_threads = 0;
 
@@ -161,8 +167,8 @@ public:
 	// by any segment (leading/trailing audio, pauses) are filled with empty intervals (or
 	// silence-labelled ones when splitting at pauses) so the layer spans the whole sound.
 	// Numbers are written in words, in the reading whisper finds most likely on the audio
-	// (number_readings.hpp), and whisper may not write symbols (symbol_filter.hpp), so that the
-	// text can be tagged and aligned.
+	// (number_readings.hpp), and whisper may not write symbols or punctuation other than commas,
+	// full stops and question marks (symbol_filter.hpp), so that the text can be tagged and aligned.
 	// Throws on model load failure or inference failure. The sound is loaded (via open())
 	// if not already in memory — hence the non-const reference.
 	Layer transcribe(Sound &sound, const Options &opts, ProgressCallback progress = {});
