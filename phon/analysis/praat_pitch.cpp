@@ -4,7 +4,7 @@
  *                                                                                                                     *
  * Portions of this file are derived from Praat's Sound_to_Pitch.cpp and Pitch.cpp, specifically the autocorrelation   *
  * candidate extraction, the frame-intensity model and the Viterbi path finder.                                        *
- *     Praat: doing phonetics by computer. Copyright (C) 1992-2025 Paul Boersma.                                       *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
  *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *

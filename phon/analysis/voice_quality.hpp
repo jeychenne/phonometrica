@@ -23,7 +23,8 @@
  *   * HNR derived from the Viterbi-chosen normalised autocorrelation strength of                                      *
  *     the Praat-style pitch tracker (Boersma 1993).                                                                   *
  *                                                                                                                     *
- * Defaults mirror Praat's "Voice report" so that values can be sanity-checked against Praat.                          *
+ * The pulses, jitter and shimmer are derived from Praat, by Paul Boersma (GNU GPL 3 or later): see voice_quality.cpp. *
+ * Defaults mirror Praat's "Voice report".                                                                             *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

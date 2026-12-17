@@ -2,6 +2,11 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
+ * Portions of this file are derived from Praat's Sound_to_Formant.cpp (the placement and windowing of formant frames) *
+ * and Sampled.cpp (Sampled_getValueAtX: reading a pitch contour between two frames).                                  *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
+ *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
+ *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
  * later version.                                                                                                      *
@@ -493,6 +498,7 @@ Sound::get_formant_frames(int channel, const std::vector<double> &times, double 
 	return result;
 }
 
+// After Praat's Sampled_getValueAtX (fon/Sampled.cpp, by Paul Boersma, GNU GPL 3 or later).
 double Sound::get_pitch_contour_value(const PitchContour &contour, double time)
 {
 	const auto &f0 = contour.values;

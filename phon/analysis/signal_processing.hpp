@@ -20,7 +20,8 @@
  *                                                                                                                     *
  * Note: This file contains code derived from the Snack Sound Toolkit. See file BSD.txt. The latest version can be     *
  * found at http://www.speech.kth.se/snack/.                                                                           *
- * The code for the Gaussian window is based on the description in Praat's documentation.                              *
+ * The Praat pitch tracker, the resampling for LPC analysis, the intensity analysis and the Gaussian window are derived*
+ * from Praat, by Paul Boersma (GNU GPL 3 or later): see praat_pitch.cpp and signal_processing.cpp.                    *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -87,7 +88,7 @@ private:
 
 Array<double> create_window(intptr_t N, intptr_t fftlen, WindowType type);
 
-// Intensity analysis, following Praat's Sound: To Intensity.
+// Intensity analysis, derived from Praat's Sound: To Intensity (Sound_to_Intensity.cpp, by Paul Boersma).
 //
 // The window is a Kaiser window (beta = 2 pi^2 + 0.5, close to a Gaussian) whose physical duration is 6.4 / min_pitch,
 // which gives an effective duration of 3.2 / min_pitch: periodicity at or above min_pitch is smoothed out of the

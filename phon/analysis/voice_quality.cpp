@@ -2,10 +2,10 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
- * Portions of this file are derived from Praat's Pitch_to_PointProcess.cpp, Pitch.cpp, PointProcess.cpp,              *
+ * Portions of this file are derived from Praat's Pitch_to_PointProcess.cpp, Sampled.cpp, PointProcess.cpp,            *
  * VoiceAnalysis.cpp and AmplitudeTier.cpp: glottal pulses (To PointProcess (cc)), periods, jitter, amplitudes         *
  * and shimmer, as in Praat's voice report.                                                                            *
- *     Praat: doing phonetics by computer. Copyright (C) 1992-2025 Paul Boersma.                                       *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
  *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
@@ -44,8 +44,8 @@ constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
 // The glottal pulses, periods, jitter, amplitudes and shimmer below are ported from Praat (https://www.praat.org), by
 // Paul Boersma, distributed under the GNU General Public License, version 3 or later:
-//   - Sound_Pitch_to_PointProcess_cc, Sound_findExtremum, findExtremum_3 and Sound_findMaximumCorrelation
-//     (fon/Pitch_to_PointProcess.cpp), Pitch_getVoicedIntervalAfter (fon/Pitch.cpp);
+//   - Sound_Pitch_to_PointProcess_cc, Sound_findExtremum, findExtremum_3, Sound_findMaximumCorrelation and
+//     Pitch_getVoicedIntervalAfter (fon/Pitch_to_PointProcess.cpp), Sampled_getValueAtX (fon/Sampled.cpp);
 //   - PointProcess_getWindowPoints, PointProcess_isPeriod and PointProcess_getMeanPeriod (fon/PointProcess.cpp),
 //     PointProcess_getJitter_* and the period limits of the voice report (fon/VoiceAnalysis.cpp);
 //   - Sound_getHannWindowedRms, PointProcess_Sound_to_AmplitudeTier_period and AmplitudeTier_getShimmer_*

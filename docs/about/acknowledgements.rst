@@ -6,10 +6,10 @@ Libraries
 ---------
 
 Phonometrica uses (parts of) the following open source libraries, sometimes with modifications. Fast Track is not
-included as code: Phonometrica reimplements its method. mgcv, lmerTest, DHARMa, R and NumPy are not included as
+included as code: Phonometrica reimplements its method. librosa, mgcv, lmerTest, DHARMa, R and NumPy are not included as
 libraries either: some of their routines are translated or adapted in Phonometrica's own source files, which carry
 their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the parts
-adapted from Praat, Fast Track, mgcv, lmerTest, DHARMa, R and NumPy, and :ref:`ack-references` for the programs that
+adapted from Praat, librosa, Fast Track, mgcv, lmerTest, DHARMa, R and NumPy, and :ref:`ack-references` for the programs that
 Phonometrica follows as references without including any of their code.
 
 .. list-table::
@@ -60,6 +60,10 @@ Phonometrica follows as references without including any of their code.
      - Yixuan Qiu, based on work by Naoaki Okazaki
      - MIT
      - `lbfgspp.statr.me <https://lbfgspp.statr.me/>`_
+   * - librosa
+     - Brian McFee and the librosa development team
+     - ISC
+     - `librosa.org <https://librosa.org>`_
    * - llamafile (matrix products of ggml's CPU backend)
      - Justine Tunney, Mozilla Foundation
      - MIT
@@ -276,10 +280,42 @@ Notes
 Adapted code and reimplemented methods
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Phonometrica's default pitch tracker is adapted from Praat's raw autocorrelation method (Boersma 1993, *Proceedings
-of the Institute of Phonetic Sciences* 17, 97–110): the extraction of pitch candidates from the autocorrelation, the
-frame-intensity model and the Viterbi path finder are derived from Praat's ``Sound_to_Pitch.cpp`` and ``Pitch.cpp``.
-The Gaussian analysis window, used by the "very accurate" pitch mode, is also adapted from Praat.
+Several of Phonometrica's acoustic analyses are C++ adaptations of Praat's source code, by Paul Boersma, distributed
+under the GNU General Public License version 3 or later (Boersma, Paul & David Weenink, *Praat: doing phonetics by
+computer*, https://www.praat.org):
+
+- the default pitch tracker, adapted from Praat's raw autocorrelation method (Boersma 1993, *Proceedings of the
+  Institute of Phonetic Sciences* 17, 97–110): the extraction of pitch candidates from the autocorrelation, the
+  frame-intensity model and the Viterbi path finder (``Sound_to_Pitch.cpp``, ``Pitch.cpp``), and the rule for reading
+  a value between two frames (``Sampled.cpp``);
+- the glottal pulses (``To PointProcess (cc)``, in ``Pitch_to_PointProcess.cpp``) and the jitter and shimmer measures of
+  the voice report (``PointProcess.cpp``, ``VoiceAnalysis.cpp``, ``AmplitudeTier.cpp``);
+- the intensity analysis (``Sound_to_Intensity.cpp``);
+- for formants, the resampling of the sound before the LPC analysis (``Sound_resample`` in ``Sound.cpp``,
+  ``NUM_interpolate_sinc`` in ``NUMinterpol.cpp``) and the placement and windowing of the analysis frames
+  (``Sound_to_Formant.cpp``);
+- the Gaussian analysis window, used for formants and by the "very accurate" pitch mode.
+
+The LPC analysis on which the formants are based is a C++ translation of librosa's ``__lpc``
+(``librosa/core/audio.py``), which implements Burg's method as described by Marple (1980, *IEEE Transactions on
+Acoustics, Speech, and Signal Processing* 28(4), 441–454). librosa is distributed under the ISC License. Its notice,
+which the licence requires to be kept, is reproduced in ``phon/analysis/ISC-librosa.txt`` and here:
+
+.. code-block:: text
+
+    Copyright (c) 2013--2026, librosa development team.
+
+    Permission to use, copy, modify, and/or distribute this software for any
+    purpose with or without fee is hereby granted, provided that the above
+    copyright notice and this permission notice appear in all copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 Phonometrica's Fast Track method for automatic formant measurement is a C++ reimplementation of the selection
 procedure of Fast Track (Barreda 2021, *Linguistics Vanguard* 7(1), https://doi.org/10.1515/lingvan-2020-0051).

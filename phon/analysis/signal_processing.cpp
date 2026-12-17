@@ -4,10 +4,14 @@
  * Copyright (C) 1997-2005  Kåre Sjölander <kare@speech.kth.se>                                                        *
  * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                       *
  *                                                                                                                     *
- * Portions of this file are derived from Praat's Sound.cpp (Sound_resample: anti-aliasing filter) and                 *
- * NUMinterpol.cpp (NUM_interpolate_sinc), used to resample sounds for LPC analysis as Praat's formant analysis does.  *
- *     Praat: doing phonetics by computer. Copyright (C) 1992-2025 Paul Boersma.                                       *
+ * Portions of this file are derived from Praat: the resampling of sounds for LPC analysis, from Sound.cpp             *
+ * (Sound_resample: anti-aliasing filter) and NUMinterpol.cpp (NUM_interpolate_sinc); the intensity analysis, from     *
+ * Sound_to_Intensity.cpp; and the Gaussian window, from Sound_to_Pitch.cpp.                                           *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
  *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
+ *                                                                                                                     *
+ * The LPC analysis (lpc_burg) is translated from librosa (Copyright (c) 2013-2026, librosa development team; ISC      *
+ * License): see file ISC-librosa.txt, which reproduces librosa's notice and licence. https://librosa.org              *
  *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
@@ -26,7 +30,6 @@
  *                                                                                                                     *
  * Note: This file contains code derived from the Snack Sound Toolkit. See file BSD.txt. The latest version can be     *
  * found at http://www.speech.kth.se/snack/.                                                                           *
- * The code for the Gaussian window is adapted from Praat (License: GPL 2 or later)                                    *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -176,7 +179,7 @@ const std::vector<double> &get_intensity_window(int samplerate, double min_pitch
 		return cache.window;
 	}
 
-	// Same construction as Praat: half = 3.2 / min_pitch, h = floor(half * fs) samples on each side,
+	// Same construction as Praat (Sound_to_Intensity.cpp, by Paul Boersma): half = 3.2 / min_pitch, h = floor(half * fs) samples on each side,
 	// w(i) = I0(beta * sqrt(1 - x^2)) with x = i / (half * fs).
 	const double half_duration = 3.2 / min_pitch;
 	const auto h = (intptr_t) std::floor(half_duration * samplerate);
@@ -196,6 +199,7 @@ const std::vector<double> &get_intensity_window(int samplerate, double min_pitch
 	return cache.window;
 }
 
+// One frame of Praat's Sound_to_Intensity (fon/Sound_to_Intensity.cpp, by Paul Boersma, GNU GPL 3 or later).
 double get_intensity(std::span<const double> samples, intptr_t centre, std::span<const double> window, bool subtract_mean)
 {
 	const auto h = intptr_t(window.size() / 2);
@@ -246,14 +250,13 @@ static std::vector<size_t> sort_indices(const std::vector<T> &v) {
 	return idx;
 }
 
-// This function is a C++ translation of the function _lpc() in librosa (in audio.py).
-// Copyright (C) librosa development team
-// License: ISC License
+// This function is a C++ translation of the function __lpc() in librosa (librosa/core/audio.py).
+// Copyright (c) 2013-2026, librosa development team. ISC License: see file ISC-librosa.txt.
 static std::vector<double> lpc_burg(const Array<double> &x, int order)
 {
     // This implementation follows the description of Burg's algorithm given in
     // section III of Marple's paper referenced in the following paper:
-    //            A New Autoregressive Spectrum Analysis PitchTracker.
+    //            A New Autoregressive Spectrum Analysis Algorithm.
 	//           IEEE Transactions on Accoustics, Speech, and Signal Processing
 	//           vol 28, no. 4, 1980.
     //
