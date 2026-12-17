@@ -103,6 +103,9 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <map>
+#include <chrono>
+#include <functional>
 #include <random>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
@@ -114,6 +117,7 @@
 #include <phon/analysis/waic.hpp>
 #include <phon/analysis/psis.hpp>
 #include <phon/analysis/student_bounds.hpp>
+#include <phon/analysis/hyper_rule.hpp>
 #include <phon/utils/matrix.hpp>
 #include <phon/third_party/Eigen/SparseCore>
 #include <phon/third_party/Eigen/SparseCholesky>
@@ -823,7 +827,7 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 // dispersion-prior sites are:
 //   (1) PirlsObjective::eval        (Phase 1 outer optimizer)
 //   (2) LaplaceJointObjective::eval (Phase 2, frequentist fits)
-//   (3) eval_pirls_grid_point       (Bayesian CCD reweighting)
+//   (3) eval_pirls_grid_point       (Bayesian integration over θ)
 // (Bayesian fits use (1) and (3) only, since fix batch 18: Phase 2 is not
 // run, and no_re_bayesian_laplace takes its Hessian from (1).)
 // If you add a prior contribution at one site without the other two,
@@ -848,7 +852,7 @@ static double residual_prior_log_density(double sigma, const PriorSpec &priors)
 // optimisers therefore never go there: they are given the box on log ν
 // (struct Box, student_nu_box) and keep their finite-difference stencils
 // inside it, so for them the clamp is a no-op. It still matters for the
-// CCD grid and the ν slice, whose points can fall outside the box.
+// integration grid, whose points could fall outside the box.
 //
 // With the default GammaPrior the prior is continuous and bounded
 // everywhere on (0, ∞), so (2) doesn't bite, but the clamp is still
@@ -4199,7 +4203,7 @@ struct PirlsObjective
 			// This is the UPSTREAM site: it is what makes the optimizer
 			// converge to the with-prior MAP rather than the no-prior MAP.
 			// Sites (2) and (3) are required to keep the Hessian and the
-			// CCD reweighting consistent with this MAP.
+			// integration over θ consistent with this MAP.
 			//
 			// ν is clamped to [NU_MIN, NU_MAX] before the prior call to match the
 			// existing family-evaluation clamp pattern. The optimisers that
@@ -4249,7 +4253,7 @@ struct PirlsObjective
 		// at three sites; they must stay in sync:
 		//   (1) here                          (outer frequentist optimizer)
 		//   (2) LaplaceJointObjective::eval   (Phase 2 joint, line ~2207)
-		//   (3) eval_pirls_grid_point         (Bayesian CCD grid, line ~3287)
+		//   (3) eval_pirls_grid_point         (Bayesian integration grid)
 		// The post-fit logLik block at line ~7831 also applies the same
 		// correction; because (1) is now the optimizer objective, that
 		// post-fit block collapses to a no-op at convergence and exists
@@ -6088,23 +6092,23 @@ static NewtonResult run_checked(const FramedObjective<Objective> &fobj, const Ou
 
 
 // =====================================================================
-// INLA grid integration over hyperparameters
+// Integration over the hyperparameters (Bayesian mixed models)
 // =====================================================================
 //
-// After the outer Newton finds the posterior mode θ*, we:
-//   1. Compute the Hessian H of the neg-log-posterior at θ*
-//   2. Eigendecompose H = V Λ V' to define the integration coordinate system
-//   3. Construct a Central Composite Design (CCD) in standardized z-space
-//   4. Map each grid point to θ-space: θ_k = θ* + V Λ^{-1/2} z_k
-//   5. At each θ_k, solve the inner problem → β̂(θ_k), Σ_β(θ_k), log p(θ_k|y)
-//   6. Compute integration weights: w_k ∝ p(θ_k|y) / q_Gauss(θ_k)
-//   7. Mixture posterior: E[β] = Σ w_k β̂_k
-//                         Var[β] = Σ w_k [Σ_k + (β̂_k − E[β])(β̂_k − E[β])']
+// After the outer search finds the posterior mode θ* of p(θ | y):
+//   1. The Hessian H of −log p̃(θ | y) at θ* gives the coordinates
+//      θ = θ* + V Λ^{-1/2} z (H = V Λ V').
+//   2. A rule places points θ_k in them (inla_hyper_rule: axis nodes,
+//      lattice or sampling, after the number of hyperparameters).
+//   3. At each θ_k, the inner problem gives β̂(θ_k), Var(β | θ_k, y) and
+//      log p̃(θ_k | y) (a grid point, below).
+//   4. Mixture posterior: E[β] = Σ w_k m_k,
+//      Var[β] = Σ w_k [S_k + (m_k − E[β])(m_k − E[β])'];
+//      the hyperparameters from the same weighted points.
 //
-// This is the core INLA algorithm (Rue, Martino & Chopin 2009, §2.1–2.3).
-// For d hyperparameters, the CCD has 1 + 2d + 2^d points for d ≤ 6 and
-// 1 + 2d + 2N points (N = smallest power of two ≥ d + 1) beyond; see
-// build_ccd_points.
+// The approximations are INLA's (Rue, Martino & Chopin 2009): the Laplace
+// approximation of p(θ | y), a normal p(β | θ, y) with the simplified
+// Laplace shift of its mean; the rules are those of audit A5b.
 
 // What one point θ of the integration grid gives (eval_gaussian_grid_point,
 // eval_pirls_grid_point). Its cost is about that of one evaluation of the
@@ -6174,6 +6178,11 @@ struct GridPointResult
 	// mode, inflating WAIC's lppd.)
 	Eigen::VectorXd hessian_weights;
 	Eigen::VectorXd hessian_response;
+
+	// Non-Gaussian families: the conditional mode of u at the point (J
+	// values), the start of the inner solve of a neighbouring point
+	// (inla_hyper_rule).
+	Eigen::VectorXd u_mode;
 };
 
 
@@ -6181,7 +6190,7 @@ struct GridPointResult
 // Returns false if β, diag(Σ), or the neg-log-posterior contain NaN or Inf,
 // which can happen when the inner solve (Henderson or PIRLS) fails to converge
 // at an extreme hyperparameter configuration — e.g. a near-singular random-slope
-// covariance matrix pushed further by the CCD grid.
+// covariance matrix pushed further by the integration grid.
 static bool grid_point_valid(const GridPointResult &gpr, intptr_t p)
 {
 	if (!std::isfinite(gpr.neg_log_posterior))
@@ -6198,46 +6207,6 @@ static bool grid_point_valid(const GridPointResult &gpr, intptr_t p)
 			return false;
 	}
 	return true;
-}
-
-
-// Sanitise grid evaluation results: set invalid points to -∞ log-posterior
-// (zero weight) and zero out their beta/vcov_beta to prevent NaN propagation
-// (since 0 × NaN = NaN in IEEE 754).  Returns the number of valid points.
-// Throws a user-friendly error if no valid points remain.
-static intptr_t sanitise_grid_points(
-	std::vector<GridPointResult> &results,
-	std::vector<double> &log_posterior,
-	intptr_t n_grid, intptr_t p)
-{
-	intptr_t n_valid = 0;
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		if (grid_point_valid(results[k], p))
-		{
-			n_valid++;
-		}
-		else
-		{
-			log_posterior[k] = -std::numeric_limits<double>::infinity();
-			// Zero out results so that w[k] * beta[k] = 0 * 0 = 0, not 0 * NaN.
-			results[k].beta = Eigen::VectorXd::Zero(p);
-			results[k].vcov_beta = Eigen::MatrixXd::Zero(p, p);
-			results[k].sla_delta = Eigen::VectorXd::Zero(p);
-			results[k].neg_log_posterior = std::numeric_limits<double>::infinity();
-		}
-	}
-	if (n_valid == 0)
-	{
-		throw error(
-			"Bayesian grid integration failed: all %ld evaluation points produced "
-			"invalid results (NaN or non-finite values). This typically happens when "
-			"the model is too complex for the data — for example, a random-slope "
-			"specification whose variance cannot be estimated reliably. Consider "
-			"simplifying the random-effects structure (e.g. removing random slopes "
-			"or using a random-intercept-only model).", (long)n_grid);
-	}
-	return n_valid;
 }
 
 
@@ -6360,221 +6329,448 @@ static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
 }
 
 
-// Radius of the CCD design (distance of every non-centre point from the
-// origin, in standardized units) for d hyperparameters.
+// =====================================================================
+// The integration rule over the hyperparameters (audit A5b, F1, F2, F6)
+// =====================================================================
 //
-// The centre weight of the moment-matching rule is 1 − d/δ² (see
-// ccd_base_weights), so a fixed δ = 3 would drive it to zero at d = 9 and
-// negative beyond. Growing δ as 1.1·√d — just outside the radius √d where a
-// d-dimensional standard normal concentrates, the f₀ = 1.1 scaling that Rue,
-// Martino & Chopin (2009) discuss for the CCD design — keeps the centre
-// weight at 1 − 1/1.21 ≈ 0.17 for every d ≥ 8. For d ≤ 7, 1.1·√d < 3 and δ
-// stays at exactly 3, so the
-// designs validated against brms (d ≤ 6) are unchanged.
-static double ccd_radius(intptr_t d)
+// p(β | y) = ∫ p(β | θ, y) p(θ | y) dθ is replaced by a weighted sum over
+// points θ_k: Σ_k w_k N(m_k, S_k), each component a grid point (see
+// GridPointResult), and the hyperparameters are summarised from the same
+// weighted points. The points are placed in the standardised coordinates of
+// the Gaussian approximation at the mode, θ = θ* + T z, T = V Λ^{-1/2} from
+// the finite-difference Hessian H = V Λ V' of −log p̃(θ | y) (the curvature
+// floored at HYPER_MIN_CURVATURE, a Laplace SD of 5 on the log scale, as in
+// Bayesian GAMs). A coordinate held on a bound of its box (Student's log ν on
+// log 2 or log 1000) is decoupled from the others and is an axis of its own,
+// so that the other axes leave it on the bound; no point outside the box is
+// evaluated. The rule depends on the number d of hyperparameters:
+//
+//   d = 1: the log target is tabulated along the axis in steps of 0.25,
+//          until it has fallen by 10 below the mode (|z| ≤ 15), and the
+//          nodes are the points, with trapezoid weights proportional to the
+//          target: a quadrature, no random number.
+//   d = 2: a lattice z = 0.5 (i, j), explored outwards from the mode and
+//          kept while the log target is within 8 of the mode's; weights
+//          proportional to the target. If more than 1500 points qualify, the
+//          step is 0.75, then 1. No random number. This is the "grid"
+//          strategy of INLA (Rue, Martino & Chopin 2009, §6.5), finer.
+//   d ≥ 3: N = min(256 + 128 d, 1024) points, 70 % as a Latin hypercube from
+//          the product of densities tabulated along each axis (as d = 1; the
+//          rule of Bayesian GAMs, hyper_integrate in regression.cpp), 30 %
+//          from a multivariate t with 5 degrees of freedom and scale 1.6 in
+//          z, a heavy-tailed component for hyperparameters that bend away
+//          from the axes (a correlation close to ±1); importance weights
+//          p̃(θ_k | y) / (0.7 q_axes(z_k) + 0.3 q_t(z_k)), truncated at their
+//          mean times √N (Ionides 2008). The generator has a fixed seed, so
+//          that a model fitted twice gives the same results.
+//
+// Against exact posteriors (audit A5b, 21 cases), the central composite
+// design that this replaces, all of whose points were 3 SDs from the mode,
+// put coefficient SDs 5 to 15 % off with few groups or a binary response;
+// with these rules the error of the integration over θ is about 0.1 % for
+// d ≤ 2 and a few per cent for d ≥ 3 (the Laplace approximation of p(θ | y)
+// and the normal approximation of p(β | θ, y) remain for non-Gaussian
+// responses: no rule over θ removes them).
+
+// The rule's output: the points, their weights and what was seen.
+struct HyperRuleOutput
 {
-	return std::max(3.0, 1.1 * std::sqrt((double) d));
-}
+	int kind = 0;                            // 1: axis nodes; 2: lattice; 3: sampling
+	double step = 0;                         // step of the axis or of the lattice, in z
+	std::vector<Eigen::VectorXd> theta;      // the points
+	std::vector<GridPointResult> res;        // the grid point at each
+	std::vector<double> w;                   // normalised weights (0: failed or outside the box)
+	AxisDensity axis;                        // d = 1: the tabulated density, for the hyperparameters
+	Eigen::VectorXd theta_star;
+	Eigen::MatrixXd T;
+	intptr_t n_points = 0;                   // points of the rule (what integration_points reports)
+	intptr_t n_eval = 0;                     // evaluations of the target, axis tables included
+	intptr_t n_failed = 0;                   // points that could not be evaluated
+	intptr_t n_failed_bulk = 0;              // of which within ~3 SDs of the mode (½|z|² ≤ 5)
+	double ess = std::numeric_limits<double>::quiet_NaN();   // sampling rule: effective sample size
+	double nlp_star = 0;                     // −log p̃(θ* | y) + const, the reference of the weights
+	bool open = false;                       // more than 1 % of the mass beyond the range (hyper_tail_mass)
+};
 
-
-// Construct CCD grid points in standardized z-space.
-// Returns a vector of grid points (each d-dimensional), centre first.
-// CCD(d) = center (1) + axial (2d) + corners, all non-centre points at
-// distance delta from the origin:
-//   d = 1       no corners (they would coincide with the axial points)
-//   2 ≤ d ≤ 6   full factorial, 2^d corners
-//   d > 6       two-level fractional factorial, 2N corners with N the
-//               smallest power of two ≥ d + 1 (N ≤ 2d)
-// delta = axial distance in standardized units (see ccd_radius).
-static std::vector<Eigen::VectorXd> build_ccd_points(intptr_t d, double delta = 3.0)
+// What the rule evaluates: a grid point (with its moments) and the target
+// alone (−log p̃(θ | y) + const, for the axis tables of the sampling rule).
+struct HyperRuleEval
 {
-	std::vector<Eigen::VectorXd> points;
+	// The grid point at θ; `near`, if not null, an evaluated point next to it
+	// in the rule (the evaluation may start its inner solve there).
+	std::function<GridPointResult(const Eigen::VectorXd &, const GridPointResult *near)> point;
+	std::function<double(const Eigen::VectorXd &)> target;
+	// Called on each point kept, to drop what the summaries do not need
+	// (the WAIC vectors of a large model); may be empty.
+	std::function<void(GridPointResult &)> strip;
+};
 
-	// Center point
-	points.push_back(Eigen::VectorXd::Zero(d));
-
-	// Axial points: ±δ along each axis
+// T for the rule (see above): the eigen-decomposition of H with the
+// curvature floored at HYPER_MIN_CURVATURE; with a box, every coordinate on
+// one of its bounds is an axis of its own (as hyper_find_mode does for GAMs).
+static Eigen::MatrixXd hyper_rule_transform(const Eigen::MatrixXd &H, const Eigen::VectorXd &theta_star,
+                                            const Box *box)
+{
+	const intptr_t d = theta_star.size();
+	std::vector<intptr_t> fr, on;
 	for (intptr_t j = 0; j < d; j++)
 	{
-		Eigen::VectorXd z_plus = Eigen::VectorXd::Zero(d);
-		Eigen::VectorXd z_minus = Eigen::VectorXd::Zero(d);
-		z_plus[j] = delta;
-		z_minus[j] = -delta;
-		points.push_back(z_plus);
-		points.push_back(z_minus);
+		const bool at_bound = box && box->bounded(j)
+		                      && (theta_star[j] <= box->lo[j] + 1e-9 || theta_star[j] >= box->hi[j] - 1e-9);
+		(at_bound ? on : fr).push_back(j);
 	}
-
-	// Corner points: ±(δ/√d) in all dimensions.
-	// Skip if d == 1: corner_val = δ/√1 = δ coincides exactly with the axial
-	// points already placed at ±δ. Including them would duplicate grid
-	// locations and double their weight in the mixture posterior, biasing
-	// β moments and inflating the log-marginal likelihood. This case arises
-	// for non-Gaussian GLMMs with a single random intercept and no extra
-	// dispersion parameter (binomial/Poisson with (1|group) only).
-	if (d >= 2 && d <= 6)
+	Eigen::MatrixXd T = Eigen::MatrixXd::Zero(d, d);
+	const intptr_t nf = (intptr_t) fr.size();
+	if (nf > 0)
 	{
-		// Full factorial: all 2^d sign combinations.
-		double corner_val = delta / std::sqrt((double)d);
-		intptr_t n_corners = 1 << d;  // 2^d
-		for (intptr_t mask = 0; mask < n_corners; mask++)
+		Eigen::MatrixXd Hf(nf, nf);
+		for (intptr_t a = 0; a < nf; a++)
+			for (intptr_t b = 0; b < nf; b++) Hf(a, b) = H(fr[a], fr[b]);
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Hf);
+		for (intptr_t a = 0; a < nf; a++)
 		{
-			Eigen::VectorXd z(d);
-			for (intptr_t j = 0; j < d; j++) {
-				z[j] = (mask & (1 << j)) ? corner_val : -corner_val;
-			}
-			points.push_back(z);
+			const double ev = std::isfinite(es.eigenvalues()[a]) ? std::max(es.eigenvalues()[a], HYPER_MIN_CURVATURE)
+			                                                      : HYPER_MIN_CURVATURE;
+			for (intptr_t b = 0; b < nf; b++) T(fr[b], a) = es.eigenvectors()(b, a) / std::sqrt(ev);
 		}
 	}
-	else if (d > 6)
+	for (size_t a = 0; a < on.size(); a++)
 	{
-		// Fractional factorial, to avoid the 2^d blowup. The corners cannot
-		// simply be dropped: they carry half of each second moment (see
-		// ccd_base_weights), and the sign patterns must have mutually
-		// orthogonal columns for the cross moments E[z_i z_j] to vanish.
-		//
-		// Take the Sylvester Hadamard matrix of order N = 2^m ≥ d + 1,
-		// H(r, c) = (−1)^popcount(r & c). Its columns are mutually
-		// orthogonal; column 0 is constant and is dropped, columns 1..d
-		// give the signs of the d coordinates. The N rows plus their mirror
-		// images −row give 2N corners with
-		//   Σ z_i = 0,   Σ z_i z_j = 2N · (δ²/d) · [i = j],
-		// and vanishing odd moments of every order (mirror symmetry).
-		double corner_val = delta / std::sqrt((double)d);
-		intptr_t N = 1;
-		while (N < d + 1) N <<= 1;
-
-		for (int mirror = 0; mirror < 2; mirror++)
-		{
-			double sign = mirror ? -1.0 : 1.0;
-			for (intptr_t r = 0; r < N; r++)
-			{
-				Eigen::VectorXd z(d);
-				for (intptr_t j = 0; j < d; j++)
-				{
-					// Parity of popcount(r & (j + 1)).
-					intptr_t bits = r & (j + 1);
-					bool odd = false;
-					while (bits) { odd = !odd; bits &= bits - 1; }
-					z[j] = (odd ? -corner_val : corner_val) * sign;
-				}
-				points.push_back(z);
-			}
-		}
+		const intptr_t j = on[a];
+		const double hjj = std::isfinite(H(j, j)) ? std::max(H(j, j), HYPER_MIN_CURVATURE) : HYPER_MIN_CURVATURE;
+		T(j, nf + (intptr_t) a) = 1.0 / std::sqrt(hjj);
 	}
-
-	return points;
+	return T;
 }
 
-
-// Compute moment-matching CCD quadrature base weights for Gaussian integration
-// in z-space (w.r.t. the standard multivariate normal N(0, I)). These weights
-// pair with the grid points returned by build_ccd_points.
-//
-// Design: weights are chosen to integrate Gaussian moments exactly up to 2nd
-// order (∫ 1·φ = 1, ∫ z_i·φ = 0, ∫ z_i z_j·φ = [i = j]). With 3 unknown
-// weights (center, axial, corner) and 2 constraints for d ≥ 2, the
-// under-determined system is closed by imposing that the axial and the
-// corner classes each carry half of every second moment — a common
-// convention in the CCD literature that produces positive weights whenever
-// δ² > d (guaranteed by ccd_radius).
-//
-// Closed form, with n_c the number of corner points actually present in the
-// design (2^d for the full factorial, 2N for the fractional one):
-//   no corners (d = 1 — see build_ccd_points):
-//     w_axial  = 1 / (2 δ²)     per axial point
-//     w_center = 1 − 2d · w_axial
-//   with corners (d ≥ 2):
-//     w_axial  = 1 / (4 δ²)            per axial point
-//     w_corner = d / (2 n_c δ²)        per corner point
-//     w_center = 1 − 2d · w_axial − n_c · w_corner  =  1 − d/δ²
-//
-// The weights are derived from the corner count rather than from d alone so
-// that the rule stays exact whatever corner set build_ccd_points returns. (An
-// earlier version hard-coded n_c = 2^d and kept w_axial = 1/(4δ²) for d > 6,
-// where no corners were generated: the rule then integrated z_i² to ½, which
-// shrank every hyperparameter posterior SD by a factor √½ and halved the
-// between-grid-point part of the mixture variance of β.)
-//
-// Points are classified by the number of non-zero components in z_k:
-//   0 non-zero  → center (exactly one such point, by construction)
-//   1 non-zero  → axial
-//   ≥ 2 non-zero → corner
-//
-// When combined with the density-ratio correction P(θ_k|y) / φ(z_k), the
-// effective grid weights produce a proper integration rule against the true
-// posterior that reduces to exact CCD quadrature of Gaussian moments in the
-// concentrated-posterior limit. This is the mechanism that prevents the
-// mixture variance from collapsing to Σ(θ*) when the hyperparameter posterior
-// is approximately Gaussian.
-//
-// Reference: Rue, Martino & Chopin (2009), JRSS-B 71(2), §6.5; design-of-
-// experiments literature on central composite designs.
-static std::vector<double> ccd_base_weights(intptr_t d, double delta,
-                                             const std::vector<Eigen::VectorXd> &z_points)
+// Seeds of the sampling rule; PHON_HYPER_SEED (undocumented) changes them,
+// for measuring the spread of the rule over seeds only.
+static unsigned int hyper_rule_seed()
 {
-	intptr_t n_pts = (intptr_t) z_points.size();
-	std::vector<double> w(n_pts, 0.0);
-	if (n_pts == 0 || d <= 0) return w;
+	static const unsigned int seed = []() -> unsigned int {
+		const char *e = std::getenv("PHON_HYPER_SEED");
+		if (e && e[0]) return (unsigned int) std::strtoul(e, nullptr, 10);
+		return 20261221u;
+	}();
+	return seed;
+}
 
-	double delta2 = delta * delta;
-	if (delta2 <= 0) return w;
+// Mass of the posterior beyond the end of a tabulated range, relative to the
+// mass inside it, the log density continued geometrically from its last two
+// values (last at the end, prev one step inside; both relative to the
+// mode): +∞ if it does not decrease there. The rules stop at |z| = 15; a
+// posterior whose tail still holds more than a hundredth of the mass there
+// is reported (report_hyper_rule): it decays too slowly to be integrated
+// within the range, or not at all (an improper posterior).
+static double hyper_tail_mass(double last, double prev, double total)
+{
+	const double q = std::exp(last - prev);
+	if (!(q < 1.0)) return std::numeric_limits<double>::infinity();
+	return std::exp(last) * q / (1.0 - q) / total;
+}
+static constexpr double HYPER_TAIL_MASS_MAX = 0.01;
 
-	// Classify the points: 0 = center, 1 = axial, 2 = corner.
-	std::vector<int> kind(n_pts, 0);
-	intptr_t n_corner = 0;
-	intptr_t center_idx = -1;
-	for (intptr_t k = 0; k < n_pts; k++)
+static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::VectorXd &theta_star,
+                                       const Eigen::MatrixXd &T, const Box *box, intptr_t p)
+{
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	const intptr_t d = theta_star.size();
+	HyperRuleOutput out;
+	out.theta_star = theta_star;
+	out.T = T;
+	auto inside = [&](const Eigen::VectorXd &th) {
+		if (!box) return true;
+		for (intptr_t j = 0; j < d; j++)
+			if (th[j] < box->lo[j] - 1e-12 || th[j] > box->hi[j] + 1e-12) return false;
+		return true;
+	};
+	auto bulk = [](const Eigen::VectorXd &z) { return 0.5 * z.squaredNorm() <= 5.0; };
+	auto keep = [&](const Eigen::VectorXd &th, GridPointResult &&r) {
+		if (ev.strip) ev.strip(r);
+		out.theta.push_back(th);
+		out.res.push_back(std::move(r));
+	};
+
+	// The mode: the reference of every log density below.
+	GridPointResult r0 = ev.point(theta_star, nullptr);
+	out.n_eval++;
+	double nlp0 = grid_point_valid(r0, p) ? r0.neg_log_posterior : ev.target(theta_star);
+	if (!objective_valid(nlp0))
 	{
-		int nonzero = 0;
-		for (intptr_t j = 0; j < d; j++) {
-			if (std::abs(z_points[k][j]) > 1e-10) nonzero++;
-		}
-		if (nonzero == 0)       { kind[k] = 0; center_idx = k; }
-		else if (nonzero == 1)  { kind[k] = 1; }
-		else                    { kind[k] = 2; n_corner++; }
+		throw error("Bayesian integration over the hyperparameters failed: the posterior of the hyperparameters "
+		            "cannot be evaluated at its mode. This typically happens when the model is too complex for the "
+		            "data, for example a random-slope specification whose variance cannot be estimated reliably. "
+		            "Consider simplifying the random-effects structure.");
 	}
+	out.nlp_star = nlp0;
+	// log p̃(θ | y) − log p̃(θ* | y), or −∞.
+	auto rel = [&](const GridPointResult &r) {
+		return grid_point_valid(r, p) && objective_valid(r.neg_log_posterior) ? nlp0 - r.neg_log_posterior : -inf;
+	};
+	std::vector<double> log_w;
 
-	double w_axial, w_corner;
-	if (n_corner == 0)
+	if (d == 1)
 	{
-		// The axial points carry the whole second moment.
-		w_axial = 1.0 / (2.0 * delta2);
-		w_corner = 0.0;
+		// ── Axis nodes ──────────────────────────────────────────
+		out.kind = 1;
+		out.step = 0.25;
+		std::vector<std::pair<double, GridPointResult>> side_pts[2];
+		bool stopped[2] = {false, false};   // by the box or a failure, not by the range
+		double last_lp[2] = {-inf, -inf}, prev_lp[2] = {0.0, 0.0}, total = 1.0;
+		auto logdens = [&](double z) -> double {
+			const int s = z > 0 ? 1 : 0;
+			Eigen::VectorXd th = theta_star + z * T.col(0);
+			if (!inside(th)) { stopped[s] = true; return -inf; }
+			const GridPointResult *near = side_pts[s].empty() ? &r0 : &side_pts[s].back().second;
+			GridPointResult r = ev.point(th, grid_point_valid(*near, p) ? near : nullptr);
+			out.n_eval++;
+			const double lp = rel(r);
+			if (!std::isfinite(lp))
+			{
+				out.n_failed++;
+				if (bulk(Eigen::VectorXd::Constant(1, z))) out.n_failed_bulk++;
+				stopped[s] = true;
+				return -inf;
+			}
+			if (std::isfinite(last_lp[s])) prev_lp[s] = last_lp[s];
+			last_lp[s] = lp;
+			total += std::exp(std::min(lp, 50.0));
+			side_pts[s].emplace_back(z, std::move(r));
+			return lp;
+		};
+		const bool ok = out.axis.tabulate(logdens, out.step, 10.0, 15.0, box != nullptr);
+		for (int s = 0; s < 2; s++)
+			if (!stopped[s] && last_lp[s] >= -10.0 && hyper_tail_mass(last_lp[s], prev_lp[s], total) > HYPER_TAIL_MASS_MAX)
+				out.open = true;
+		if (ok && grid_point_valid(r0, p))
+		{
+			// The nodes, in the order of the table: left side reversed, the
+			// mode, right side.
+			for (auto it = side_pts[0].rbegin(); it != side_pts[0].rend(); ++it)
+				keep(theta_star + it->first * T.col(0), std::move(it->second));
+			keep(theta_star, std::move(r0));
+			for (auto &pt : side_pts[1]) keep(theta_star + pt.first * T.col(0), std::move(pt.second));
+			const size_t m = out.axis.pdf.size();
+			log_w.resize(m);
+			for (size_t k = 0; k < m; k++)
+				log_w[k] = std::log(out.axis.pdf[k] * ((k == 0 || k + 1 == m) ? 0.5 : 1.0));
+		}
+		else
+		{
+			// Nothing usable around the mode: the mode alone.
+			out.axis.tabulate([](double z) { return -0.5 * z * z; }, out.step, 10.0, 15.0);
+			if (grid_point_valid(r0, p)) keep(theta_star, std::move(r0));
+			log_w.assign(out.theta.size(), 0.0);
+		}
+		out.n_points = (intptr_t) out.theta.size();
+	}
+	else if (d == 2)
+	{
+		// ── Lattice ─────────────────────────────────────────────
+		out.kind = 2;
+		constexpr double DROP = 8.0, ZMAX = 15.0;
+		constexpr size_t MAX_POINTS = 1500;
+		for (double step : {0.5, 0.75, 1.0})
+		{
+			out.theta.clear();
+			out.res.clear();
+			log_w.clear();
+			out.open = false;
+			out.step = step;
+			bool too_many = false;
+			std::map<std::pair<int, int>, bool> seen;
+			std::map<std::pair<int, int>, double> lp_at;     // log target of every point evaluated
+			std::vector<std::pair<std::pair<int, int>, std::pair<int, int>>> edge;   // (point, the one inside it)
+			std::vector<std::pair<int, int>> queue{{0, 0}};
+			std::vector<intptr_t> from{-1};   // the kept point each was reached from
+			seen[{0, 0}] = true;
+			for (size_t qi = 0; qi < queue.size(); qi++)
+			{
+				const auto [i, j] = queue[qi];
+				Eigen::VectorXd z(2);
+				z << step * i, step * j;
+				Eigen::VectorXd th = theta_star + T * z;
+				if (!inside(th)) continue;
+				GridPointResult r;
+				if (i == 0 && j == 0) r = r0;
+				else { r = ev.point(th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr); out.n_eval++; }
+				const double lp = rel(r);
+				if (!std::isfinite(lp))
+				{
+					out.n_failed++;
+					if (bulk(z)) out.n_failed_bulk++;
+					continue;
+				}
+				lp_at[{i, j}] = lp;
+				if (lp < -DROP) continue;
+				keep(th, std::move(r));
+				log_w.push_back(lp);
+				if (out.theta.size() > MAX_POINTS && step < 1.0) { too_many = true; break; }
+				const std::pair<int, int> nb[4] = {{i - 1, j}, {i + 1, j}, {i, j - 1}, {i, j + 1}};
+				for (const auto &k : nb)
+				{
+					if (std::max(std::abs(k.first), std::abs(k.second)) * step > ZMAX + 1e-9)
+					{
+						// The end of the range: the point one step inside.
+						edge.push_back({{i, j}, {2 * i - k.first, 2 * j - k.second}});
+						continue;
+					}
+					if (seen.emplace(k, true).second)
+					{
+						queue.push_back(k);
+						from.push_back((intptr_t) out.res.size() - 1);
+					}
+				}
+			}
+			if (!too_many)
+			{
+				double total = 0, tail = 0;
+				for (double v : log_w) total += std::exp(std::min(v, 50.0));
+				for (const auto &e : edge)
+				{
+					auto in = lp_at.find(e.second);
+					const double last = lp_at[e.first];
+					tail += hyper_tail_mass(last, in != lp_at.end() ? in->second : 0.0, total);
+				}
+				out.open = tail > HYPER_TAIL_MASS_MAX;
+				break;
+			}
+		}
+		out.n_points = (intptr_t) out.theta.size();
 	}
 	else
 	{
-		// Axial and corner classes carry half of the second moment each.
-		w_axial = 1.0 / (4.0 * delta2);
-		w_corner = (double) d / (2.0 * (double) n_corner * delta2);
-	}
-
-	for (intptr_t k = 0; k < n_pts; k++)
-	{
-		if (kind[k] == 0)       w[k] = 0.0;
-		else if (kind[k] == 1)  w[k] = w_axial;
-		else                    w[k] = w_corner;
-	}
-
-	// Set the center weight from the normalisation constraint.
-	if (center_idx >= 0)
-	{
-		double non_center_sum = 0;
-		for (intptr_t k = 0; k < n_pts; k++) {
-			if (k != center_idx) non_center_sum += w[k];
+		// ── Sampling ────────────────────────────────────────────
+		out.kind = 3;
+		const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
+		const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
+		constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+		std::vector<AxisDensity> axes((size_t) d);
+		for (intptr_t j = 0; j < d; j++)
+		{
+			bool stopped[2] = {false, false};   // by the box or a failure, not by the range
+			double last_lp[2] = {-inf, -inf}, prev_lp[2] = {0.0, 0.0}, total = 1.0;
+			auto logdens = [&](double z) -> double {
+				const int s = z > 0 ? 1 : 0;
+				Eigen::VectorXd th = theta_star + z * T.col(j);
+				if (!inside(th)) { stopped[s] = true; return -inf; }
+				const double f = ev.target(th);
+				out.n_eval++;
+				if (!objective_valid(f))
+				{
+					out.n_failed++;
+					if (0.5 * z * z <= 5.0) out.n_failed_bulk++;
+					stopped[s] = true;
+					return -inf;
+				}
+				if (std::isfinite(last_lp[s])) prev_lp[s] = last_lp[s];
+				last_lp[s] = nlp0 - f;
+				total += std::exp(std::min(last_lp[s], 50.0));
+				return last_lp[s];
+			};
+			const bool ok = axes[j].tabulate(logdens, 0.25, 10.0, 15.0, box != nullptr);
+			for (int s = 0; s < 2; s++)
+				if (!stopped[s] && last_lp[s] >= -10.0
+				    && hyper_tail_mass(last_lp[s], prev_lp[s], total) > HYPER_TAIL_MASS_MAX)
+					out.open = true;
+			if (!ok) axes[j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
 		}
-		w[center_idx] = 1.0 - non_center_sum;
+		std::vector<Eigen::VectorXd> zs = axis_latin_hypercube(axes, n_a, hyper_rule_seed());
+		{
+			NormalStream normal(hyper_rule_seed() + 1u);
+			for (intptr_t k = 0; k < n_t; k++)
+			{
+				Eigen::VectorXd g(d);
+				for (intptr_t c = 0; c < d; c++) g[c] = normal();
+				double chi2 = 0;
+				for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
+				zs.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
+			}
+		}
+		for (intptr_t k = 0; k < N; k++)
+		{
+			const Eigen::VectorXd &z = zs[(size_t) k];
+			Eigen::VectorXd th = theta_star + T * z;
+			if (!inside(th)) continue;
+			GridPointResult r = ev.point(th, nullptr);
+			out.n_eval++;
+			const double lp = rel(r);
+			if (!std::isfinite(lp))
+			{
+				out.n_failed++;
+				if (bulk(z)) out.n_failed_bulk++;
+				continue;
+			}
+			double q_axes = 1.0;
+			for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
+			const double q = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+			if (!(q > 0)) continue;
+			keep(th, std::move(r));
+			log_w.push_back(lp - std::log(q));
+		}
+		out.n_points = N;
 	}
 
-	// Defensive renormalisation (guards against floating-point drift and
-	// against designs where the center might be missing).
-	double sum_w = 0;
-	for (double wk : w) sum_w += wk;
-	if (sum_w > 0) {
-		for (intptr_t k = 0; k < n_pts; k++) w[k] /= sum_w;
+	// ── Weights ─────────────────────────────────────────────────
+	const intptr_t m = (intptr_t) out.theta.size();
+	if (m == 0)
+	{
+		throw error("Bayesian integration over the hyperparameters failed: no point around the mode of the "
+		            "hyperparameters could be evaluated (%ld tried). This typically happens when the model is too "
+		            "complex for the data, for example a random-slope specification whose variance cannot be "
+		            "estimated reliably. Consider simplifying the random-effects structure.", (long) out.n_eval);
 	}
-	return w;
+	double mx = -inf;
+	for (double v : log_w) mx = std::max(mx, v);
+	out.w.assign((size_t) m, 0.0);
+	double sum = 0;
+	for (intptr_t k = 0; k < m; k++)
+	{
+		out.w[k] = std::isfinite(log_w[k]) ? std::exp(log_w[k] - mx) : 0.0;
+		sum += out.w[k];
+	}
+	for (auto &v : out.w) v /= sum;
+	if (out.kind == 3)
+	{
+		// Truncated at the mean weight times √N, N counting the points that
+		// got no weight (failed, or outside the box), then the effective
+		// sample size of the weights used.
+		const double N = (double) out.n_points, cap = std::sqrt(N) / N;
+		double s2 = 0;
+		sum = 0;
+		for (auto &v : out.w) { v = std::min(v, cap); sum += v; }
+		for (auto &v : out.w) { v /= sum; s2 += v * v; }
+		out.ess = 1.0 / s2;
+	}
+
+	// ── Components of negligible weight are dropped ─────────────
+	// (below 1e-8 of the largest; what they would add to any summary is
+	// below 1e-5 of it, and they would weigh on memory and on a saved
+	// analysis.)
+	{
+		double wmax = 0;
+		for (double v : out.w) wmax = std::max(wmax, v);
+		intptr_t kk = 0;
+		double s = 0;
+		for (intptr_t k = 0; k < m; k++)
+		{
+			if (!(out.w[k] >= 1e-8 * wmax)) continue;
+			if (kk != k)
+			{
+				out.theta[kk] = std::move(out.theta[k]);
+				out.res[kk] = std::move(out.res[k]);
+				out.w[kk] = out.w[k];
+			}
+			s += out.w[kk];
+			kk++;
+		}
+		out.theta.resize((size_t) kk);
+		out.res.resize((size_t) kk);
+		out.w.resize((size_t) kk);
+		for (auto &v : out.w) v /= s;
+	}
+	return out;
 }
-
 
 // Evaluate a Gaussian LMM at a single grid point θ:
 // returns β̂(θ), Σ_β(θ), and the neg-log-posterior.
@@ -6681,6 +6877,7 @@ static GridPointResult eval_pirls_grid_point(
 	}
 
 	gpr.beta = res.beta;
+	if (lay.J_total > 0 && res.u.size() == lay.J_total) gpr.u_mode = res.u;
 
 	// ── Neg-log-posterior ────────────────────────────────────────
 	// res.laplace_nll already includes -log p(β̂) from solve_pirls.
@@ -6696,12 +6893,12 @@ static GridPointResult eval_pirls_grid_point(
 		// Student-t dispersion priors (Site 3 of 3 — see invariant block
 		// at student_nu_prior_log_density). Must match Site 1 and Site 2.
 		//
-		// This site evaluates the joint NLL at each CCD grid point;
+		// This site evaluates the joint NLL at each integration point;
 		// adding the prior here ensures the grid weights reflect the
 		// with-prior posterior, consistent with where the MAP (theta_star)
 		// was found upstream.
 		//
-		// ν is clamped to [NU_MIN, NU_MAX] to match Sites 1/2 — the CCD grid
+		// ν is clamped to [NU_MIN, NU_MAX] to match Sites 1/2 — the integration
 		// can spread far from theta_star, so grid points outside the
 		// prior support are routine. Clamping makes the prior contribution
 		// saturate cleanly at the boundary so the per-grid-point NLL is
@@ -6749,7 +6946,7 @@ static GridPointResult eval_pirls_grid_point(
 	//
 	// We therefore replace the IRLS Laplace term with the observed-Hessian
 	// (hybrid: observed where PD, Fisher fallback otherwise) form at every
-	// CCD grid point. This is the same correction applied at the two other
+	// integration point. This is the same correction applied at the two other
 	// Student-t Laplace evaluation sites: PirlsObjective::eval (outer
 	// frequentist optimizer, line ~2048) and the post-fit logLik adjustment
 	// at the bottom of mixed_model() (line ~7831). All three sites use the
@@ -7107,12 +7304,14 @@ struct UPrecisionFactor
 //
 // Parameters:
 //   results, w: the per-grid-point β̂/Σ and normalised weights
-//   theta_star, T, z_points: for reconstructing θ_k = θ* + T z_k
+//   thetas: the points θ_k
 //   n_chol: number of Cholesky parameters (needed to find dispersion in θ)
 //   linkinv_scalar: scalar inverse link function (identity for Gaussian, exp for log, etc.)
 //   disp_from_theta: extracts dispersion params from a θ vector (family-dependent)
 //   lay_cond_u: if non-null, enables conditional u-sampling (see (3) above).
 //       Must be the GroupLayout used during grid integration.
+//   refill: if given, evaluates grid point k again, for the points whose
+//       weights and working response were not kept (see GRID_VECTOR_BUDGET).
 //
 // Historical note: an earlier version drew u from its *prior* N(0, D_k) per
 // posterior sample, on the reasoning that this would match DHARMa's
@@ -7126,9 +7325,7 @@ static void compute_grid_waic(
 	Model &model,
 	const std::vector<GridPointResult> &results,
 	const std::vector<double> &w,
-	const std::vector<Eigen::VectorXd> &z_points,
-	const Eigen::VectorXd &theta_star,
-	const Eigen::MatrixXd &T,
+	const std::vector<Eigen::VectorXd> &thetas,
 	const Eigen::Map<Matrix<double>> &Xm,
 	const Eigen::Map<ColVector<double>> &ym,
 	intptr_t n, intptr_t p,
@@ -7136,10 +7333,11 @@ static void compute_grid_waic(
 	std::function<double(double)> linkinv_scalar,
 	std::function<void(const Eigen::VectorXd &theta, double *disp)> disp_from_theta,
 	const Eigen::VectorXd *off_ptr = nullptr,
-	const GroupLayout *lay_cond_u = nullptr)
+	const GroupLayout *lay_cond_u = nullptr,
+	const std::function<GridPointResult(intptr_t k)> &refill = nullptr)
 {
 	intptr_t n_grid = (intptr_t)results.size();
-	intptr_t d = theta_star.size();
+	intptr_t d = n_grid > 0 ? thetas[0].size() : 0;
 
 	// ── 1. Populate GridSummary ──────────────────────────────────────
 
@@ -7162,9 +7360,8 @@ static void compute_grid_waic(
 			gs.vcov_diag[k * p + j] = results[k].vcov_beta(j, j);
 		}
 
-		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
 		for (intptr_t j = 0; j < d; j++)
-			gs.theta[k * d + j] = theta_k[j];
+			gs.theta[k * d + j] = thetas[k][j];
 	}
 
 	model.grid_summary = std::move(gs);
@@ -7197,7 +7394,11 @@ static void compute_grid_waic(
 
 	bool conditional_u = (lay_cond_u != nullptr);
 	bool is_gaussian_path = (model.family == "gaussian");
-	if (conditional_u && !is_gaussian_path)
+	// The weights of a grid point may have been dropped to save memory
+	// (inla_grid_integrate_pirls with many rows): `refill` evaluates the grid
+	// point again (the same values: the evaluation does not depend on what
+	// was evaluated before).
+	if (conditional_u && !is_gaussian_path && !refill)
 	{
 		for (intptr_t k = 0; k < n_grid; k++)
 		{
@@ -7221,7 +7422,7 @@ static void compute_grid_waic(
 	};
 	// D_k⁻¹ from the Cholesky slices of θ_k.
 	auto D_inv_at = [&](intptr_t k) {
-		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
+		const Eigen::VectorXd &theta_k = thetas[k];
 		std::vector<Eigen::MatrixXd> D_inv(lay_cond_u->G);
 		intptr_t cp = 0;
 		for (intptr_t g = 0; g < lay_cond_u->G; g++)
@@ -7261,24 +7462,25 @@ static void compute_grid_waic(
 		cu.aux_X = std::move(ZtWX);
 		return true;
 	};
-	auto build_cond_u = [&](intptr_t k, CondU &cu) -> bool
+	auto build_cond_u = [&](intptr_t k, const GridPointResult &rk, CondU &cu) -> bool
 	{
 		const std::vector<Eigen::MatrixXd> D_inv = D_inv_at(k);
 		if (is_gaussian_path)
 		{
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
+			const Eigen::VectorXd &theta_k = thetas[k];
 			const double inv_s2 = 1.0 / std::exp(2.0 * theta_k[n_chol]);
 			Eigen::VectorXd y_eff = ym;
 			if (off_ptr) y_eff -= *off_ptr;
 			return try_build(D_inv, Eigen::VectorXd::Constant(n, inv_s2), y_eff, cu);
 		}
-		if (results[k].hessian_weights.size() == n && results[k].hessian_response.size() == n
-		    && try_build(D_inv, results[k].hessian_weights, results[k].hessian_response, cu))
+		if (rk.hessian_weights.size() == n && rk.hessian_response.size() == n
+		    && try_build(D_inv, rk.hessian_weights, rk.hessian_response, cu))
 		{
 			hessian_used++;
 			return true;
 		}
-		if (try_build(D_inv, results[k].working_weights, results[k].working_response, cu))
+		if (rk.working_weights.size() == n && rk.working_response.size() == n
+		    && try_build(D_inv, rk.working_weights, rk.working_response, cu))
 		{
 			fisher_used++;
 			return true;
@@ -7296,9 +7498,8 @@ static void compute_grid_waic(
 	// ── 4. First pass: the grid point of each draw ───────────────────
 	//
 	// Per draw: one uniform for the grid point, p normals for β, and, when u
-	// is drawn at that grid point, J normals for u. Whether u can be drawn
-	// at grid point k (its M_k is factorised) decides how many normals the
-	// draw takes, so it is found here (the factor itself is not kept).
+	// is drawn, J normals for u (taken whether or not u can be drawn at that
+	// grid point, so that the draws do not depend on it).
 
 	std::vector<double> loglik_matrix(n * WAIC_S);
 	std::mt19937 rng(WAIC_SEED);
@@ -7309,7 +7510,6 @@ static void compute_grid_waic(
 	std::vector<DrawState> state;
 	state.reserve(WAIC_S);
 	std::vector<intptr_t> draw_k(WAIC_S);
-	std::vector<signed char> u_ok(n_grid, -1);
 	for (int s = 0; s < WAIC_S; s++)
 	{
 		state.push_back(DrawState{rng, std_normal});
@@ -7319,28 +7519,7 @@ static void compute_grid_waic(
 		draw_k[s] = k;
 		for (intptr_t j = 0; j < p; j++) std_normal(rng);
 		if (conditional_u)
-		{
-			if (u_ok[k] < 0)
-			{
-				CondU cu;
-				u_ok[k] = build_cond_u(k, cu) ? 1 : 0;
-			}
-			if (u_ok[k] == 1)
-				for (intptr_t j = 0; j < J_cond; j++) std_normal(rng);
-		}
-	}
-	if (is_student && conditional_u)
-	{
-		static const bool diag_student_waic = []() {
-			const char *e = std::getenv("PHON_DIAG_STUDENT_WAIC");
-			return e && e[0] && e[0] != '0';
-		}();
-		if (diag_student_waic)
-		{
-			std::fprintf(stderr,
-				"[student WAIC] u-Laplace per grid point drawn: hessian=%d  fisher_fallback=%d  (n_grid=%ld)\n",
-				hessian_used, fisher_used, (long)n_grid);
-		}
+			for (intptr_t j = 0; j < J_cond; j++) std_normal(rng);
 	}
 
 	// ── 5. Second pass: the draws, grouped by grid point ─────────────
@@ -7363,10 +7542,17 @@ static void compute_grid_waic(
 		const bool chol_ok = (chol_vcov.info() == Eigen::Success);
 
 		CondU cu;
-		const bool have_u = conditional_u && u_ok[k] == 1 && build_cond_u(k, cu);
+		bool have_u = false;
+		if (conditional_u)
+		{
+			if (is_gaussian_path || results[k].working_weights.size() == n || !refill)
+				have_u = build_cond_u(k, results[k], cu);
+			else
+				have_u = build_cond_u(k, refill(k), cu);
+		}
 
 		// Dispersion parameters from θ_k.
-		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
+		const Eigen::VectorXd &theta_k = thetas[k];
 		double disp[2] = {0.0, 0.0};
 		disp_from_theta(theta_k, disp);
 
@@ -7431,6 +7617,20 @@ static void compute_grid_waic(
 				loglik_matrix[i * WAIC_S + s] = pointwise_loglik(ym[i], mu_i,
 				                                                   model.family, disp);
 			}
+		}
+	}
+
+	if (is_student && conditional_u)
+	{
+		static const bool diag_student_waic = []() {
+			const char *e = std::getenv("PHON_DIAG_STUDENT_WAIC");
+			return e && e[0] && e[0] != '0';
+		}();
+		if (diag_student_waic)
+		{
+			std::fprintf(stderr,
+				"[student WAIC] u-Laplace per grid point drawn: hessian=%d  fisher_fallback=%d  (n_grid=%ld)\n",
+				hessian_used, fisher_used, (long)n_grid);
 		}
 	}
 
@@ -7620,226 +7820,6 @@ static DiagNllBreakdown diag_eval_gaussian_breakdown(
 #endif  // PHON_INLA_BAYES_DIAG
 
 
-// =====================================================================
-// Lognormal posterior summary for positive-supported hyperparameters
-// =====================================================================
-//
-// Under the Laplace approximation, the unconstrained θ vector (chol
-// parameters and log-dispersion entries) is jointly Gaussian, so every
-// hyperparameter X = exp(linear function of θ) is exactly lognormal:
-//   * RE SDs: σ_{g,t} = exp(θ_chol[g][t]) holds for both q=1 and q≥2 —
-//     L_R has unit row norms by stickbreaking construction, so
-//     D_tt = σ_t² regardless of correlation.
-//   * Residual SD (Gaussian): exp(θ[n_chol]).
-//   * NB θ, Beta φ, Student σ: exp(θ[n_chol]).
-//   * Student ν: exp(θ[n_chol+1]) (clamped to [NU_MIN, NU_MAX]).
-//
-// Computing moments of X directly over the grid and reporting a symmetric
-// CI E[X] ± z·SD[X] is wrong: for any non-trivial CV, the lognormal is
-// right-skewed, the symmetric form pulls the lower bound below the
-// support of X (forcing a max(0, …) clamp), and the upper bound is
-// systematically too tight. The correct route is to accumulate moments
-// of log X — which CCD captures well because log X is approximately
-// linear in θ — then back-transform analytically:
-//
-//   E[X]    = exp(μ + σ²/2)
-//   Var[X]  = (exp(σ²) − 1) · exp(2μ + σ²)
-//   95% CI  = [exp(μ − z·σ), exp(μ + z·σ)]   (symmetric in log space)
-//
-// `lower_bound` / `upper_bound` clamp the final summary to the parameter's
-// support; relevant only for Student ν ∈ [NU_MIN, NU_MAX].
-static void write_lognormal_hyper(Model &model, intptr_t idx,
-                                    const String &name,
-                                    double log_mean, double log_sd,
-                                    double z_975,
-                                    double lower_bound = 0.0,
-                                    double upper_bound = std::numeric_limits<double>::infinity())
-{
-	double s2 = log_sd * log_sd;
-	double mean_X = std::exp(log_mean + 0.5 * s2);
-	double var_X  = (std::exp(s2) - 1.0) * std::exp(2.0 * log_mean + s2);
-	double sd_X   = std::sqrt(std::max(var_X, 0.0));
-	double lo     = std::exp(log_mean - z_975 * log_sd);
-	double up     = std::exp(log_mean + z_975 * log_sd);
-
-	mean_X = std::clamp(mean_X, lower_bound, upper_bound);
-	lo     = std::clamp(lo,     lower_bound, upper_bound);
-	up     = std::clamp(up,     lower_bound, upper_bound);
-
-	model.hyper_names[idx]          = name;
-	model.hyper_posterior_mean[idx] = mean_X;
-	model.hyper_posterior_sd[idx]   = sd_X;
-	model.hyper_ci_lower[idx]       = lo;
-	model.hyper_ci_upper[idx]       = up;
-}
-
-
-// =====================================================================
-// Skew-aware summary for one log-scale hyperparameter (1-D slice)
-// =====================================================================
-//
-// write_lognormal_hyper assumes log X is Gaussian, centred at the joint
-// mode. That is accurate when log X is close to symmetric, but not for
-// Student-t ν on near-Gaussian data: the data bound ν from below but
-// hardly from above, so even log ν keeps a long right tail (brms
-// skewness ≈ 0.4 on the monophthong M1 model). Centring a Gaussian at the
-// mode then puts the posterior mean and upper CI too low (M1: upper
-// 95% bound 37 vs 44 in brms).
-//
-// This helper integrates the joint posterior numerically along log X
-// instead. The other coordinates follow the line of conditional means
-// under the Laplace covariance Σ,
-//
-//   φ(x) = φ̂ + (x − x̂) · Σ[:, k] / Σ[k, k],
-//
-// so the log-density on the slice is −f(φ(x)) and the off-slice
-// coordinates are handled by their Gaussian approximation (INLA's
-// simplified treatment of a single hyperparameter, without the
-// log-determinant change along the line). Moments of X = exp(x) and the
-// equal-tailed 95% interval come from trapezoid integration on a fine
-// grid spanning [x̂ − 6s, x̂ + 8s] intersected with [log lo, log hi].
-//
-// Returns false (and writes nothing) if the slice is not usable, e.g.
-// non-finite objective values or mass left at an interior grid edge; the
-// caller then falls back to write_lognormal_hyper.
-template <class Objective>
-static bool write_slice_hyper(Model &model, intptr_t idx, const String &name,
-                              const Objective &obj,
-                              const Eigen::VectorXd &phi_hat,
-                              const Eigen::MatrixXd &Sigma, intptr_t k,
-                              double lower_bound, double upper_bound,
-                              intptr_t N = 241)
-{
-	double s2 = Sigma(k, k);
-	if (!(s2 > 0) || !std::isfinite(s2)) return false;
-	double s = std::sqrt(s2);
-	double x_hat = phi_hat[k];
-	Eigen::VectorXd dir = Sigma.col(k) / s2;
-
-	double log_lo = (lower_bound > 0) ? std::log(lower_bound) : -std::numeric_limits<double>::infinity();
-	double log_hi = std::isfinite(upper_bound) ? std::log(upper_bound) : std::numeric_limits<double>::infinity();
-	double a = std::max(x_hat - 6.0 * s, log_lo);
-	double b = std::min(x_hat + 8.0 * s, log_hi);
-	if (!(b > a)) return false;
-
-	if (N < 3) return false;
-	double h = (b - a) / (N - 1);
-	double f0 = obj.eval(phi_hat);
-	if (!std::isfinite(f0)) return false;
-
-	std::vector<double> x(N), lp(N);
-	double max_lp = -std::numeric_limits<double>::infinity();
-	for (intptr_t i = 0; i < N; i++)
-	{
-		x[i] = a + i * h;
-		Eigen::VectorXd phi = phi_hat + (x[i] - x_hat) * dir;
-		double f = obj.eval(phi);
-		if (!std::isfinite(f)) return false;
-		lp[i] = f0 - f;
-		max_lp = std::max(max_lp, lp[i]);
-	}
-
-	std::vector<double> dens(N);
-	for (intptr_t i = 0; i < N; i++) dens[i] = std::exp(lp[i] - max_lp);
-
-	// Mass left at a grid edge that is not a support bound means the
-	// range was too narrow (Laplace s badly underestimated): give up.
-	constexpr double edge_tol = 1e-4;
-	if (a > log_lo && dens.front() > edge_tol) return false;
-	if (b < log_hi && dens.back() > edge_tol) return false;
-
-	// Trapezoid integration of 1, X, X², plus the CDF for quantiles.
-	std::vector<double> cdf(N, 0.0);
-	double m0 = 0, m1 = 0, m2 = 0;
-	for (intptr_t i = 1; i < N; i++)
-	{
-		double d0 = dens[i - 1], d1 = dens[i];
-		double e0 = std::exp(x[i - 1]), e1 = std::exp(x[i]);
-		m0 += 0.5 * h * (d0 + d1);
-		m1 += 0.5 * h * (d0 * e0 + d1 * e1);
-		m2 += 0.5 * h * (d0 * e0 * e0 + d1 * e1 * e1);
-		cdf[i] = m0;
-	}
-	if (!(m0 > 0) || !std::isfinite(m2)) return false;
-
-	auto quantile = [&](double q) {
-		double target = q * m0;
-		for (intptr_t i = 1; i < N; i++)
-		{
-			if (cdf[i] >= target)
-			{
-				double t = (cdf[i] > cdf[i - 1]) ? (target - cdf[i - 1]) / (cdf[i] - cdf[i - 1]) : 0.0;
-				return std::exp(x[i - 1] + t * h);
-			}
-		}
-		return std::exp(x.back());
-	};
-
-	double mean_X = m1 / m0;
-	double var_X  = m2 / m0 - mean_X * mean_X;
-
-	model.hyper_names[idx]          = name;
-	model.hyper_posterior_mean[idx] = std::clamp(mean_X, lower_bound, upper_bound);
-	model.hyper_posterior_sd[idx]   = std::sqrt(std::max(var_X, 0.0));
-	model.hyper_ci_lower[idx]       = std::clamp(quantile(0.025), lower_bound, upper_bound);
-	model.hyper_ci_upper[idx]       = std::clamp(quantile(0.975), lower_bound, upper_bound);
-	return true;
-}
-
-
-// =====================================================================
-// Fisher-z (atanh) posterior summary for correlation hyperparameters
-// =====================================================================
-//
-// Random-effect correlations in q≥2 groups live in (−1, 1). Computing
-// moments of ρ directly and reporting a symmetric CI ρ ± z·SD has the
-// same pathology as σ-space symmetric CIs for variance components: it
-// pulls the bound past the support clamp at ±1 whenever the posterior
-// is wide.
-//
-// Under the (τ, ω) parameterization, ω_{i,j} = θ_chol[chol_pos_base+q+...]
-// is exactly Gaussian under Laplace, and for q=2 the single correlation
-// is ρ = tanh(ω_{1,0}) — i.e. atanh(ρ) is exactly the Gaussian quantity.
-// For q≥3, ρ_{i,j} is a non-trivial function of multiple ω's, but
-// atanh-space accumulation is still a strong approximation: it maps
-// the bounded support (−1, 1) to all of ℝ, symmetrising the posterior
-// around its mode in the same spirit as Fisher's z transform.
-//
-// Computes (with z ≡ atanh(ρ) and atanh(ρ) ~ N(μ_z, σ_z²)):
-//   median = tanh(μ_z)
-//   95% CI = (tanh(μ_z − z·σ_z), tanh(μ_z + z·σ_z))
-//   SD via delta method: Var(tanh(Z)) ≈ (1−tanh²(μ_z))² · σ_z² for
-//   small σ_z. The mean is approximated by the median; this is exact
-//   to O(σ_z²) since atanh is approximately symmetric and tanh is
-//   antisymmetric around the mode in the informative regime.
-static void write_fisher_z_hyper(Model &model, intptr_t idx,
-                                   const String &name,
-                                   double mean_z, double sd_z,
-                                   double z_975)
-{
-	double mean_rho = std::tanh(mean_z);
-	double sech2    = 1.0 - mean_rho * mean_rho;
-	double sd_rho   = sech2 * sd_z;                  // delta method
-	double lo       = std::tanh(mean_z - z_975 * sd_z);
-	double up       = std::tanh(mean_z + z_975 * sd_z);
-
-	// Clamp to (−1, 1) as defense against floating-point edge cases;
-	// tanh is mathematically bounded but rounding can put values on
-	// the boundary which then displays as ±1.000.
-	mean_rho = std::clamp(mean_rho, -1.0, 1.0);
-	lo       = std::clamp(lo,       -1.0, 1.0);
-	up       = std::clamp(up,       -1.0, 1.0);
-
-	model.hyper_names[idx]          = name;
-	model.hyper_posterior_mean[idx] = mean_rho;
-	model.hyper_posterior_sd[idx]   = sd_rho;
-	model.hyper_ci_lower[idx]       = lo;
-	model.hyper_ci_upper[idx]       = up;
-}
-
-
-// Main INLA grid integration for Gaussian LMMs.
-// Populates the Model's posterior fields with mixture-based estimates.
 // The mixture the coefficient table of a grid-integrated fit summarises
 // (audit A7-F9): one component per grid point, its weight, its mean (with
 // the SLA shift) and covariance, so that the post hoc functions and
@@ -7865,6 +7845,332 @@ static void record_grid_mixture(Model &model, const std::vector<double> &w,
 	model.posterior = std::move(pf);
 }
 
+// One reported hyperparameter: its value is value(work(θ)), `work` its
+// working scale (the log of an SD or a dispersion, the Fisher z of a
+// correlation), on which the bounds of the interval are taken; `coord` the
+// coordinate of θ the working value is, or −1.
+struct HyperSummaryItem
+{
+	String name;
+	std::function<double(const Eigen::VectorXd &)> work;
+	std::function<double(double)> value;
+	intptr_t coord = -1;
+};
+
+// Mean, SD and 95 % interval of each hyperparameter from the rule's points:
+// mean and SD of the parameter itself, the bounds as quantiles of the
+// distribution on the working scale, transformed back. One distribution for
+// the three: d = 1, the piecewise-linear density tabulated along the axis;
+// lattice, each point spread over its cell, a normal kernel on the working
+// scale of SD step/√12 times the Laplace SD of the coordinate (the SD of θ_j
+// over a square of side `step` in z); sampling, the weighted points.
+static void write_rule_hyper_summaries(Model &model, const HyperRuleOutput &rule,
+                                       const std::vector<HyperSummaryItem> &items)
+{
+	const intptr_t nh = (intptr_t) items.size();
+	model.hyper_names = Array<String>(nh, String());
+	model.hyper_posterior_mean = Array<double>(nh, 0.0);
+	model.hyper_posterior_sd = Array<double>(nh, 0.0);
+	model.hyper_ci_lower = Array<double>(nh, 0.0);
+	model.hyper_ci_upper = Array<double>(nh, 0.0);
+	const intptr_t m = (intptr_t) rule.theta.size();
+	static const boost::math::normal_distribution<double> normal;
+	// Gauss–Hermite nodes and weights (probabilists', 7 points: exact for
+	// polynomials of degree 13 in the kernel).
+	static const double gh_x[7] = {-3.7504397177257425, -2.3667594107345415, -1.1544053947399682, 0.0,
+	                               1.1544053947399682, 2.3667594107345415, 3.7504397177257425};
+	static const double gh_w[7] = {0.0005482688559722184, 0.030757123967586496, 0.24012317860501275,
+	                               0.45714285714285713, 0.24012317860501275, 0.030757123967586496,
+	                               0.0005482688559722184};
+	for (intptr_t c = 0; c < nh; c++)
+	{
+		const HyperSummaryItem &it = items[(size_t) c];
+		double m1 = 0, m2 = 0, lo = 0, hi = 0;
+		if (rule.kind == 1)
+		{
+			const AxisDensity &ax = rule.axis;
+			const Eigen::VectorXd t0 = rule.T.col(0);
+			auto val = [&](double z) { return it.value(it.work(rule.theta_star + z * t0)); };
+			// Simpson's rule on each cell, where the density is linear.
+			for (size_t i = 0; i + 1 < ax.pdf.size(); i++)
+			{
+				constexpr int S = 8;
+				const double h = ax.step / S;
+				for (int s = 0; s <= S; s++)
+				{
+					const double t = (double) s / S;
+					const double dens = ax.pdf[i] + t * (ax.pdf[i + 1] - ax.pdf[i]);
+					const double v = val(ax.z0 + ax.step * ((double) i + t));
+					const double c_s = (s == 0 || s == S) ? 1.0 : (s % 2 ? 4.0 : 2.0);
+					m1 += c_s * h / 3.0 * dens * v;
+					m2 += c_s * h / 3.0 * dens * v * v;
+				}
+			}
+			const bool up = t0[0] >= 0;
+			lo = val(ax.quantile(up ? 0.025 : 0.975));
+			hi = val(ax.quantile(up ? 0.975 : 0.025));
+		}
+		else
+		{
+			std::vector<double> wv((size_t) m);
+			for (intptr_t k = 0; k < m; k++) wv[k] = it.work(rule.theta[k]);
+			double h = 0;
+			if (rule.kind == 2 && it.coord >= 0) h = rule.step / std::sqrt(12.0) * rule.T.row(it.coord).norm();
+			if (h > 0)
+			{
+				for (intptr_t k = 0; k < m; k++)
+					for (int g = 0; g < 7; g++)
+					{
+						const double v = it.value(wv[k] + h * gh_x[g]);
+						m1 += rule.w[k] * gh_w[g] * v;
+						m2 += rule.w[k] * gh_w[g] * v * v;
+					}
+				auto cdf = [&](double x) {
+					double F = 0;
+					for (intptr_t k = 0; k < m; k++) F += rule.w[k] * boost::math::cdf(normal, (x - wv[k]) / h);
+					return F;
+				};
+				auto quant = [&](double q) {
+					double a = *std::min_element(wv.begin(), wv.end()) - 10.0 * h;
+					double b = *std::max_element(wv.begin(), wv.end()) + 10.0 * h;
+					for (int iter = 0; iter < 100; iter++)
+					{
+						const double mid = 0.5 * (a + b);
+						(cdf(mid) < q ? a : b) = mid;
+					}
+					return 0.5 * (a + b);
+				};
+				lo = it.value(quant(0.025));
+				hi = it.value(quant(0.975));
+			}
+			else
+			{
+				std::vector<std::pair<double, double>> xs;
+				for (intptr_t k = 0; k < m; k++)
+				{
+					const double v = it.value(wv[k]);
+					m1 += rule.w[k] * v;
+					m2 += rule.w[k] * v * v;
+					xs.emplace_back(wv[k], rule.w[k]);
+				}
+				std::sort(xs.begin(), xs.end());
+				lo = it.value(weighted_quantile(xs, 0.025));
+				hi = it.value(weighted_quantile(xs, 0.975));
+			}
+		}
+		model.hyper_names[c] = it.name;
+		model.hyper_posterior_mean[c] = m1;
+		model.hyper_posterior_sd[c] = std::sqrt(std::max(m2 - m1 * m1, 0.0));
+		model.hyper_ci_lower[c] = std::min(lo, hi);
+		model.hyper_ci_upper[c] = std::max(lo, hi);
+	}
+}
+
+// The hyperparameters of a model with random effects (and its dispersion
+// parameters, `n_chol` onwards), in the order of θ: per term the SDs, then
+// the correlations; then the family's: sd(residual) (Gaussian), theta(NB),
+// phi(beta), sigma(student) and nu(student).
+static std::vector<HyperSummaryItem> mixed_hyper_items(const Model &model, const GroupLayout &lay, intptr_t n_chol,
+                                                       const String &family)
+{
+	std::vector<HyperSummaryItem> items;
+	auto log_item = [&](const std::string &name, intptr_t j, double lo, double hi) {
+		HyperSummaryItem it;
+		it.name = String(name.data(), (intptr_t) name.size());
+		it.work = [j](const Eigen::VectorXd &th) { return th[j]; };
+		it.value = [lo, hi](double w) { return std::clamp(std::exp(w), lo, hi); };
+		it.coord = j;
+		items.push_back(std::move(it));
+	};
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	intptr_t pos = 0;
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		const intptr_t qg = lay.q[g];
+		const auto &re = model.random_effects[g];
+		const std::string grp(re.group_name.data(), (size_t) re.group_name.size());
+		for (intptr_t t = 0; t < qg; t++)
+		{
+			// θ[pos + t] = log σ_{g,t} (the rows of the unit Cholesky factor
+			// have norm 1, so that D_tt = σ_t²).
+			log_item("sd(" + std::string(re.term_names[t].data(), (size_t) re.term_names[t].size()) + "|" + grp + ")",
+			         pos + t, 0.0, inf);
+		}
+		for (intptr_t i = 1; i < qg; i++)
+		{
+			for (intptr_t j = 0; j < i; j++)
+			{
+				const std::string name = "cor(" + std::string(re.term_names[j].data(), (size_t) re.term_names[j].size())
+				                         + "," + std::string(re.term_names[i].data(), (size_t) re.term_names[i].size())
+				                         + "|" + grp + ")";
+				HyperSummaryItem it;
+				it.name = String(name.data(), (intptr_t) name.size());
+				it.work = [pos, qg, i, j](const Eigen::VectorXd &th) {
+					const Eigen::MatrixXd D = cholesky_to_cov(unpack_cholesky(th.data() + pos, qg));
+					const double rho = D(i, j) / std::sqrt(std::max(D(i, i) * D(j, j), 1e-300));
+					return std::atanh(std::clamp(rho, -1.0 + 1e-15, 1.0 - 1e-15));
+				};
+				it.value = [](double w) { return std::tanh(w); };
+				items.push_back(std::move(it));
+			}
+		}
+		pos += n_chol_params(qg);
+	}
+	if (family == "gaussian") log_item("sd(residual)", n_chol, 0.0, inf);
+	else if (family == "negbin") log_item("theta(NB)", n_chol, 0.0, inf);
+	else if (family == "beta") log_item("phi(beta)", n_chol, 0.0, inf);
+	else if (family == "student")
+	{
+		log_item("sigma(student)", n_chol, 0.0, inf);
+		log_item("nu(student)", n_chol + 1, NU_MIN, NU_MAX);
+	}
+	return items;
+}
+
+// The mixture posterior of β (audit A5b-D3), its summaries in the
+// coefficient table and its record for the post hoc functions: mean
+// Σ_k w_k m_k, covariance Σ_k w_k [S_k + (m_k − m)(m_k − m)'], interval,
+// median and pd from the CDF of the mixture. m_k = β̂(θ_k) + δ_k, the
+// conditional mode with its simplified-Laplace shift. On entry model.beta
+// is the conditional mode at θ* (the posterior mode reported).
+static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule, intptr_t p)
+{
+	const intptr_t m = (intptr_t) rule.theta.size();
+	const std::vector<double> &w = rule.w;
+	std::vector<Eigen::VectorXd> means((size_t) m);
+	Eigen::VectorXd mix_mean = Eigen::VectorXd::Zero(p);
+	for (intptr_t k = 0; k < m; k++)
+	{
+		means[k] = rule.res[k].beta + rule.res[k].sla_delta;
+		mix_mean += w[k] * means[k];
+	}
+	Eigen::MatrixXd mix_var = Eigen::MatrixXd::Zero(p, p);
+	for (intptr_t k = 0; k < m; k++)
+	{
+		const Eigen::VectorXd diff = means[k] - mix_mean;
+		mix_var += w[k] * (rule.res[k].vcov_beta + diff * diff.transpose());
+	}
+
+	static const boost::math::normal_distribution<double> normal;
+	std::vector<double> sd_k((size_t) (m * p));
+	for (intptr_t k = 0; k < m; k++)
+		for (intptr_t j = 0; j < p; j++) sd_k[k * p + j] = std::sqrt(std::max(rule.res[k].vcov_beta(j, j), 1e-20));
+	auto mix_cdf = [&](intptr_t j, double x) {
+		double cdf = 0;
+		for (intptr_t k = 0; k < m; k++) cdf += w[k] * boost::math::cdf(normal, (x - means[k][j]) / sd_k[k * p + j]);
+		return cdf;
+	};
+	auto mix_quantile = [&](intptr_t j, double q) {
+		const double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
+		double lo = mix_mean[j] - 10.0 * sd_j, hi = mix_mean[j] + 10.0 * sd_j;
+		for (int iter = 0; iter < 60; iter++)
+		{
+			const double mid = 0.5 * (lo + hi);
+			(mix_cdf(j, mid) < q ? lo : hi) = mid;
+		}
+		return 0.5 * (lo + hi);
+	};
+
+	model.posterior_mode = Array<double>(p, 0.0);
+	for (intptr_t j = 0; j < p; j++) model.posterior_mode[j] = model.beta[j];
+	model.posterior_mean = Array<double>(p, 0.0);
+	model.posterior_median = Array<double>(p, 0.0);
+	model.posterior_sd = Array<double>(p, 0.0);
+	model.ci_lower = Array<double>(p, 0.0);
+	model.ci_upper = Array<double>(p, 0.0);
+	model.pd = Array<double>(p, 0.0);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double mean = mix_mean[j], var = mix_var(j, j);
+		model.posterior_mean[j] = mean;
+		model.posterior_sd[j] = var > 0 ? std::sqrt(var) : 0.0;
+		model.ci_lower[j] = mix_quantile(j, 0.025);
+		model.ci_upper[j] = mix_quantile(j, 0.975);
+		model.posterior_median[j] = mix_quantile(j, 0.5);
+		// pd from the CDF of the mixture at 0, the distribution of the
+		// interval and the median (audit A5b-F10).
+		const double p_positive = 1.0 - mix_cdf(j, 0.0);
+		model.pd[j] = std::clamp(mean >= 0 ? p_positive : 1.0 - p_positive, 0.0, 1.0);
+	}
+	for (intptr_t j = 0; j < p; j++)
+	{
+		model.beta[j] = mix_mean[j];
+		model.se[j] = model.posterior_sd[j];
+		model.stat[j] = model.se[j] > 0 ? model.beta[j] / model.se[j] : 0.0;
+		model.p[j] = std::numeric_limits<double>::quiet_NaN();
+	}
+	for (intptr_t i = 0; i < p; i++)
+		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = mix_var(i, j);
+	record_grid_mixture(model, w, means, rule.res, m, p);
+}
+
+// PHON_DIAG_GRID (any value but empty or 0): what the rule did, on stderr.
+static bool diag_grid_on()
+{
+	static const bool on = []() {
+		const char *e = std::getenv("PHON_DIAG_GRID");
+		return e && e[0] && e[0] != '0';
+	}();
+	return on;
+}
+
+// What the integration reports (audit A5b-F6): the number of points and the
+// effective sample size (sampling rule) as fields of the model, and a
+// warning when points near the mode could not be evaluated, when the
+// weights of the sampling rule are dominated by a few points, or when the
+// posterior of the hyperparameters had not fallen off at the edge of the
+// range explored (the posterior may not be integrable).
+static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
+{
+	model.integration_points = rule.n_points;
+	model.integration_ess = rule.ess;
+	auto add = [&](const String &msg) {
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	};
+	if (rule.n_failed_bulk > 0)
+	{
+		add(String::format("%ld of the points of the integration over the hyperparameters could not be evaluated, "
+		                   "%ld of them within about three standard deviations of the mode: the posterior summaries may "
+		                   "be inaccurate.", (long) rule.n_failed, (long) rule.n_failed_bulk));
+	}
+	if (rule.kind == 3 && rule.ess < 0.15 * (double) rule.n_points)
+	{
+		add(String::format("The posterior of the hyperparameters was hard to integrate (effective sample size %.0f of "
+		                   "%ld): credible intervals are less accurate than usual.", rule.ess, (long) rule.n_points));
+	}
+	if (rule.open)
+	{
+		add(String("The posterior of the hyperparameters still holds much of its mass 15 standard deviations away from "
+		           "its mode in some direction: it decays too slowly to be integrated, or is not integrable at all (for "
+		           "example a variance parameter that neither the data nor its prior constrain), and the posterior "
+		           "summaries are unreliable."));
+	}
+	if (diag_grid_on())
+	{
+		const intptr_t d = rule.theta_star.size();
+		std::fprintf(stderr, "\n=== PHON_DIAG_GRID: d=%ld rule=%s step=%g points=%ld components=%ld evaluations=%ld "
+		             "failed=%ld (near the mode %ld) ess=%.1f open=%d ===\n", (long) d,
+		             rule.kind == 1 ? "axis" : rule.kind == 2 ? "lattice" : "sampling", rule.step, (long) rule.n_points,
+		             (long) rule.theta.size(), (long) rule.n_eval, (long) rule.n_failed, (long) rule.n_failed_bulk,
+		             rule.ess, (int) rule.open);
+		std::fprintf(stderr, "theta* =");
+		for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.6g", rule.theta_star[j]);
+		std::fprintf(stderr, "\nLaplace SDs of theta =");
+		for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.4g", rule.T.row(j).norm());
+		std::fprintf(stderr, "\n%-34s %10s %10s %10s %10s\n", "hyperparameter", "mean", "sd", "2.5%", "97.5%");
+		for (intptr_t c = 0; c < model.hyper_names.size(); c++)
+			std::fprintf(stderr, "%-34s %10.5g %10.5g %10.5g %10.5g\n", model.hyper_names[c].data(),
+			             model.hyper_posterior_mean[c], model.hyper_posterior_sd[c], model.hyper_ci_lower[c],
+			             model.hyper_ci_upper[c]);
+		std::fprintf(stderr, "=== end PHON_DIAG_GRID ===\n\n");
+	}
+}
+
+// Bayesian Gaussian mixed model: integration over θ = (Cholesky parameters,
+// log σ) with the rule of inla_hyper_rule. Populates the posterior fields of
+// the model: the mixture posterior of β, the hyperparameter summaries, the
+// Laplace log marginal likelihood, WAIC and LOO.
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -7873,18 +8179,16 @@ static void inla_grid_integrate_gaussian(
 	const Eigen::Map<ColVector<double>> &ym,
 	const GroupLayout &lay,
 	intptr_t n, intptr_t p, intptr_t n_chol,
-	[[maybe_unused]] const PriorSpec *priors,   // the diagnostics of PHON_INLA_BAYES_DIAG
-	const Array<String> *coef_names,
+	[[maybe_unused]] const PriorSpec *priors,
+	[[maybe_unused]] const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr)
 {
-	intptr_t d = theta_star.size();
+	const intptr_t d = theta_star.size();
 
 	// ── Defense-in-depth: guard against NaN θ* ───────────────────────
 	// The outer mode-finder (robust_optimize → lbfgs_optimize) should
 	// have thrown already if it produced non-finite state. Fail clearly
-	// here rather than propagating NaN through the Hessian, eigen-
-	// decomposition, and every grid point, which produces a cascade of
-	// "all 43 grid points invalid" without actionable information.
+	// here rather than propagating NaN through the Hessian and every point.
 	if (!theta_star.allFinite()) {
 		throw error(
 			"inla_grid_integrate_gaussian: θ* contains non-finite values "
@@ -7894,907 +8198,45 @@ static void inla_grid_integrate_gaussian(
 			(long) d);
 	}
 
-	// ── 1. Hessian at the mode ───────────────────────────────────
-	Eigen::MatrixXd H = compute_fd_hessian(obj, theta_star);
-
-	// ── 2. Eigendecomposition H = V Λ V' ─────────────────────────
-	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
-	Eigen::VectorXd eigenvalues = eig.eigenvalues();
-	Eigen::MatrixXd V = eig.eigenvectors();
-
-	// Clamp eigenvalues to positive (Hessian should be PD at the mode,
-	// but FD noise or near-boundary effects may produce small negatives).
-	for (intptr_t j = 0; j < d; j++) {
-		eigenvalues[j] = std::max(eigenvalues[j], 1e-6);
-	}
-
-	// Transform matrix: θ_k = θ* + V Λ^{-1/2} z_k
-	Eigen::VectorXd inv_sqrt_lambda = eigenvalues.array().rsqrt().matrix();
-	Eigen::MatrixXd T = V * inv_sqrt_lambda.asDiagonal();
-
-	// ── 3. CCD grid points in z-space ────────────────────────────
-	const double ccd_delta = ccd_radius(d);
-	auto z_points = build_ccd_points(d, ccd_delta);
-	intptr_t n_grid = (intptr_t)z_points.size();
-
-	// ── 4. Evaluate at each grid point ───────────────────────────
-	std::vector<GridPointResult> results(n_grid);
-	std::vector<double> log_posterior(n_grid);
-
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-		results[k] = eval_gaussian_grid_point(theta_k, obj, p);
-
-		log_posterior[k] = -results[k].neg_log_posterior;
-	}
-
-#if defined(PHON_INLA_BAYES_DIAG)
-	// ── PHON_INLA_BAYES_DIAG dump ──────────────────────────────────────
-	//
-	// Target: prior-combination bug where `inla_grid_integrate_gaussian`
-	// returns invalid (NaN/non-finite) results at every grid point even
-	// though (a) each prior individually works and (b) the frequentist
-	// engine converges on the same model.
-	//
-	// Reproducer: VOT ~ gender + (gender | Item) with the full Vasishth-
-	// style stack (N(0, 50) slopes + N(0, 200) intercept + HalfNormal(100)
-	// variance + HalfNormal(100) residual + LKJ(2)) on Mandarin VOT.
-	// Bisection narrows the interaction to the two `set_fixed` calls
-	// being jointly sufficient to trigger failure; singletons pass.
-	//
-	// Working hypothesis: the combined prior stack alters the profiled
-	// β̂(θ) curvature enough that `compute_fd_hessian` at h=1e-4·|θ*|
-	// produces one or more near-zero (or negative) eigenvalues, which
-	// get clamped to 1e-6. Then Λ^{-½} ≈ 1000 in the clamped direction,
-	// axial CCD steps at δ=3 move θ by ~3000 units along that axis, and
-	// the non-chol decodings (σ_res = exp(θ[n_chol]), D_g = L Lᵀ with
-	// log-scaled diagonal) over/underflow — producing NaN at every grid
-	// point, not just a few.
-	//
-	// The block is placed BEFORE `sanitise_grid_points` so invalid entries
-	// have not yet been overwritten with zero β / +∞ NLL. The per-point
-	// breakdown re-uses the existing `diag_eval_gaussian_breakdown` helper
-	// (A…G in that struct map to likelihood / u-prior / ½·log|H_uu| /
-	// Laplace-const / fixed-prior / −variance-prior / −residual-prior),
-	// deliberately computed independently of the inner solve so that a
-	// bug in Henderson does not silence the diagnostic itself.
-	//
-	// Sections:
-	//   [A] θ* decoded (σ per group, correlations, σ_res) + NLL at θ*
-	//   [B] FD Hessian H_θ (raw) + FD step sizes
-	//   [C] Eigendecomposition — pre- and post-clamp eigenvalues,
-	//       eigenvectors, condition number, count of clamped λ
-	//   [D] Transform column norms ‖T.col(j)‖ = Λ^{-½}[j] + predicted
-	//       axial θ displacement at δ=3
-	//   [E] Per-grid-point breakdown (first DIAG_MAX_POINTS points plus
-	//       any additional invalid points, capped)
-	//
-	// Compile with -DPHON_INLA_BAYES_DIAG=1 and capture stderr:
-	//   phonometrica ... 2> bayes_diag.log
-	{
-		std::fprintf(stderr,
-			"\n=== PHON_INLA_BAYES_DIAG: inla_grid_integrate_gaussian ===\n");
-		std::fprintf(stderr,
-			"d=%ld  n_grid=%ld  n_chol=%ld  p=%ld  n=%ld  G=%ld  J_total=%ld\n",
-			(long)d, (long)n_grid, (long)n_chol, (long)p,
-			(long)n, (long)lay.G, (long)lay.J_total);
-
-		// ── [A] Mode θ* ───────────────────────────────────────────────
-		std::fprintf(stderr, "\n[A] Mode θ* (raw, chol-parameterised)\n");
-		std::fprintf(stderr, "    θ*[%ld] =", (long)d);
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, " %+.6e", theta_star[j]);
-		std::fprintf(stderr, "\n");
-
-		{
-			DiagNllBreakdown bm = diag_eval_gaussian_breakdown(
-				theta_star, obj, Xm, ym, lay,
-				n, p, n_chol, priors, coef_names, off_ptr);
-
-			// Decoded σ / correlations per group (from D_cov / D_cor)
-			for (intptr_t g = 0; g < lay.G; g++)
-			{
-				intptr_t qg = lay.q[g];
-				std::fprintf(stderr, "    group %ld  q=%ld  σ=[", (long)g, (long)qg);
-				for (intptr_t t = 0; t < qg; t++)
-				{
-					double v = bm.D_cov[g](t, t);
-					double sd = (v >= 0 && std::isfinite(v))
-					          ? std::sqrt(v) : std::nan("");
-					std::fprintf(stderr, "%s%.4f", t ? ", " : "", sd);
-				}
-				std::fprintf(stderr, "]");
-				if (qg >= 2)
-				{
-					std::fprintf(stderr, "  det(D)=%.3e  corr:",
-					             bm.D_cov[g].determinant());
-					for (intptr_t t1 = 0; t1 < qg; t1++)
-						for (intptr_t t2 = t1 + 1; t2 < qg; t2++)
-							std::fprintf(stderr, " r[%ld,%ld]=%+.4f",
-							             (long)t1, (long)t2,
-							             bm.D_cor[g](t1, t2));
-				}
-				std::fprintf(stderr, "\n");
-			}
-			std::fprintf(stderr, "    σ_res = exp(θ*[%ld]) = %.4f  σ²=%.4e%s\n",
-			             (long)n_chol, std::exp(theta_star[n_chol]),
-			             bm.sigma2, bm.sigma2_overflow ? "  [OVERFLOW]" : "");
-			std::fprintf(stderr, "    β̂ finite: %s   û finite: %s\n",
-			             bm.beta_finite ? "yes" : "NO",
-			             bm.u_finite    ? "yes" : "NO");
-
-			// NLL decomposition at the mode (sanity: should all be finite)
-			auto tag = [](double v) {
-				return std::isfinite(v) ? "" : "  [NON-FINITE]";
-			};
-			std::fprintf(stderr, "    NLL(θ*) components:\n");
-			std::fprintf(stderr, "      A  cond_nll            = %+.6e%s\n",
-			             bm.A_cond_nll, tag(bm.A_cond_nll));
-			std::fprintf(stderr, "      B  u_prior_nll         = %+.6e%s\n",
-			             bm.B_u_prior_nll, tag(bm.B_u_prior_nll));
-			std::fprintf(stderr, "      C  ½·log|H_uu|         = %+.6e%s\n",
-			             bm.C_half_log_det_Huu, tag(bm.C_half_log_det_Huu));
-			std::fprintf(stderr, "      D  -½·J·log(2π)        = %+.6e\n",
-			             bm.D_minus_half_J_log_2pi);
-			std::fprintf(stderr, "      E  fixed_prior_nll(β̂)  = %+.6e%s\n",
-			             bm.E_fixed_prior_nll, tag(bm.E_fixed_prior_nll));
-			std::fprintf(stderr, "      F  -variance_prior_lp  = %+.6e%s\n",
-			             bm.F_minus_variance_prior_lp,
-			             tag(bm.F_minus_variance_prior_lp));
-			std::fprintf(stderr, "      G  -residual_prior_lp  = %+.6e%s\n",
-			             bm.G_minus_residual_prior_lp,
-			             tag(bm.G_minus_residual_prior_lp));
-			std::fprintf(stderr, "      Σ(A..G) breakdown      = %+.6e%s\n",
-			             bm.total_breakdown, tag(bm.total_breakdown));
-			std::fprintf(stderr, "      obj.eval(θ*) cross-chk = %+.6e  "
-			             "(|Δ| = %.3e)\n",
-			             bm.total_obj_eval,
-			             std::abs(bm.total_breakdown - bm.total_obj_eval));
-			if (bm.nan_mask != 0)
-				std::fprintf(stderr,
-				             "    >>> subterms non-finite at θ*: nan_mask=0x%x\n",
-				             bm.nan_mask);
-		}
-
-		// ── [B] FD Hessian ────────────────────────────────────────────
-		std::fprintf(stderr,
-			"\n[B] FD Hessian H_θ  (d x d, central differences,"
-			" h = 1e-4·max(|θ*[j]|, 1))\n    step h_j =");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, " %.3e",
-			             1e-4 * std::max(std::abs(theta_star[j]), 1.0));
-		std::fprintf(stderr, "\n");
-		for (intptr_t i = 0; i < d; i++)
-		{
-			std::fprintf(stderr, "   ");
-			for (intptr_t j = 0; j < d; j++)
-				std::fprintf(stderr, " %+11.4e", H(i, j));
-			std::fprintf(stderr, "\n");
-		}
-		std::fprintf(stderr, "    det(H) = %+.4e   trace(H) = %+.4e\n",
-		             H.determinant(), H.trace());
-
-		// ── [C] Eigendecomposition ───────────────────────────────────
-		std::fprintf(stderr,
-			"\n[C] Eigendecomposition H = V Λ Vᵀ  (ascending)\n");
-		std::fprintf(stderr, "    λ (pre-clamp):       ");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, " %+11.4e", eig.eigenvalues()[j]);
-		std::fprintf(stderr, "\n    λ (post-clamp ≥1e-6):");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, " %+11.4e", eigenvalues[j]);
-		std::fprintf(stderr, "\n");
-		{
-			double lam_min = eigenvalues.minCoeff();
-			double lam_max = eigenvalues.maxCoeff();
-			double kappa = (lam_min > 0)
-				? lam_max / lam_min
-				: std::numeric_limits<double>::infinity();
-			intptr_t n_clamped = 0;
-			for (intptr_t j = 0; j < d; j++)
-				if (eig.eigenvalues()[j] < 1e-6) n_clamped++;
-			std::fprintf(stderr,
-				"    condition(H, post-clamp) = %.4e"
-				"   clamped eigenvalues: %ld/%ld\n",
-				kappa, (long)n_clamped, (long)d);
-			if (n_clamped > 0)
-				std::fprintf(stderr,
-					"    >>> WARNING: near-flat curvature in %ld direction(s).\n"
-					"        θ displacement along clamped axes scales as δ/√λ\n"
-					"        = 3/√1e-6 ≈ 3e3 — this is the expected failure\n"
-					"        signature for the prior-combination bug. The mode\n"
-					"        is fine; the grid pushes θ off a near-flat ridge\n"
-					"        that the FD Hessian fails to resolve at h=1e-4·|θ|.\n",
-					(long)n_clamped);
-		}
-		std::fprintf(stderr, "    V (columns = eigenvectors):\n");
-		for (intptr_t i = 0; i < d; i++)
-		{
-			std::fprintf(stderr, "   ");
-			for (intptr_t j = 0; j < d; j++)
-				std::fprintf(stderr, " %+9.5f", V(i, j));
-			std::fprintf(stderr, "\n");
-		}
-
-		// ── [D] Transform column norms — predicted θ displacement ─────
-		std::fprintf(stderr,
-			"\n[D] Transform T = V·Λ^{-½}  →  θ_k = θ* + T·z_k\n");
-		std::fprintf(stderr, "    ‖T.col(j)‖ = Λ^{-½}[j]:");
-		double max_step = 0;
-		for (intptr_t j = 0; j < d; j++)
-		{
-			double tn = T.col(j).norm();
-			std::fprintf(stderr, " %.3e", tn);
-			if (tn > max_step) max_step = tn;
-		}
-		std::fprintf(stderr,
-			"\n    max axial |θ_k − θ*| at δ=3 (predicted): %.3e\n",
-			3.0 * max_step);
-		if (3.0 * max_step > 20.0)
-			std::fprintf(stderr,
-				"    >>> WARNING: predicted axial θ step > 20. Non-chol\n"
-				"        decodings (σ_res, D_g) will over/underflow by many\n"
-				"        orders of magnitude; Henderson output will be NaN.\n");
-
-		// ── [E] Per-grid-point breakdown ─────────────────────────────
-		constexpr intptr_t DIAG_MAX_POINTS = 12;
-		std::fprintf(stderr,
-			"\n[E] Per-grid-point NLL breakdown\n"
-			"    (first %ld points; up to %ld additional invalid points)\n",
-			(long)DIAG_MAX_POINTS, (long)DIAG_MAX_POINTS);
-
-		auto dump_grid_point = [&](intptr_t k, const char *label) {
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-			bool valid = grid_point_valid(results[k], p);
-			std::fprintf(stderr,
-				"\n  --- k=%ld  (%s)  |z|=%.3f  valid=%s ---\n",
-				(long)k, label, z_points[k].norm(), valid ? "yes" : "NO");
-
-			std::fprintf(stderr, "    z_k =");
-			for (intptr_t j = 0; j < d; j++)
-				std::fprintf(stderr, " %+.3f", z_points[k][j]);
-			std::fprintf(stderr, "\n    θ_k =");
-			for (intptr_t j = 0; j < d; j++)
-				std::fprintf(stderr, " %+.4e", theta_k[j]);
-			std::fprintf(stderr, "\n");
-
-			DiagNllBreakdown bk = diag_eval_gaussian_breakdown(
-				theta_k, obj, Xm, ym, lay,
-				n, p, n_chol, priors, coef_names, off_ptr);
-
-			// Decoded σ / correlations per group
-			for (intptr_t g = 0; g < lay.G; g++)
-			{
-				intptr_t qg = lay.q[g];
-				std::fprintf(stderr, "    group %ld σ =", (long)g);
-				for (intptr_t t = 0; t < qg; t++)
-				{
-					double v = bk.D_cov[g](t, t);
-					double sd = (v >= 0 && std::isfinite(v))
-					          ? std::sqrt(v) : std::nan("");
-					std::fprintf(stderr, " %.3e", sd);
-				}
-				std::fprintf(stderr, "   det(D_%ld)=%.3e",
-				             (long)g, bk.D_cov[g].determinant());
-				if (qg >= 2)
-					std::fprintf(stderr, "   r[0,1]=%+.4f", bk.D_cor[g](0, 1));
-				std::fprintf(stderr, "\n");
-			}
-			std::fprintf(stderr, "    σ_res=%.3e  σ²=%.3e%s\n",
-			             std::exp(theta_k[n_chol]), bk.sigma2,
-			             bk.sigma2_overflow ? "  [OVERFLOW]" : "");
-
-			// Validity flags on the stored grid-point result (before sanitisation)
-			if (!valid)
-			{
-				std::fprintf(stderr, "    failure: nll=%s  β=[",
-					std::isfinite(results[k].neg_log_posterior)
-						? "finite" : "NON-FINITE");
-				for (intptr_t j = 0; j < p; j++)
-					std::fprintf(stderr, "%s%s", j ? " " : "",
-						std::isfinite(results[k].beta[j]) ? "ok" : "NaN");
-				std::fprintf(stderr, "]  diag(vcov)=[");
-				for (intptr_t j = 0; j < p; j++)
-				{
-					if (results[k].vcov_beta.rows() <= j)
-					{
-						std::fprintf(stderr, "%s-", j ? " " : "");
-					}
-					else
-					{
-						double v = results[k].vcov_beta(j, j);
-						std::fprintf(stderr, "%s%s", j ? " " : "",
-							!std::isfinite(v) ? "NaN" : (v < 0 ? "NEG" : "ok"));
-					}
-				}
-				std::fprintf(stderr, "]\n");
-			}
-
-			// Seven-term NLL breakdown (A…G, from the existing helper)
-			auto tag = [](double v) {
-				return std::isfinite(v) ? "" : "  [NON-FINITE]";
-			};
-			std::fprintf(stderr, "    rss=%+.4e\n", bk.rss);
-			std::fprintf(stderr, "    A  cond_nll           = %+.4e%s\n",
-			             bk.A_cond_nll, tag(bk.A_cond_nll));
-			std::fprintf(stderr, "    B  u_prior_nll        = %+.4e%s\n",
-			             bk.B_u_prior_nll, tag(bk.B_u_prior_nll));
-			std::fprintf(stderr, "    C  ½·log|H_uu|        = %+.4e%s\n",
-			             bk.C_half_log_det_Huu, tag(bk.C_half_log_det_Huu));
-			std::fprintf(stderr, "    D  -½·J·log(2π)       = %+.4e\n",
-			             bk.D_minus_half_J_log_2pi);
-			std::fprintf(stderr, "    E  fixed_prior_nll    = %+.4e%s\n",
-			             bk.E_fixed_prior_nll, tag(bk.E_fixed_prior_nll));
-			std::fprintf(stderr, "    F  -variance_prior    = %+.4e%s\n",
-			             bk.F_minus_variance_prior_lp,
-			             tag(bk.F_minus_variance_prior_lp));
-			std::fprintf(stderr, "    G  -residual_prior    = %+.4e%s\n",
-			             bk.G_minus_residual_prior_lp,
-			             tag(bk.G_minus_residual_prior_lp));
-			for (intptr_t g = 0; g < lay.G; g++)
-				std::fprintf(stderr, "       log|D_%ld|         = %+.4e%s\n",
-				             (long)g, bk.log_det_Dg[g], tag(bk.log_det_Dg[g]));
-			std::fprintf(stderr, "    ─────────────────────\n");
-			std::fprintf(stderr,
-			             "    Σ(A..G) breakdown     = %+.4e%s\n",
-			             bk.total_breakdown, tag(bk.total_breakdown));
-			std::fprintf(stderr,
-			             "    obj.eval(θ_k) check   = %+.4e  (|Δ|=%.3e)\n",
-			             bk.total_obj_eval,
-			             std::abs(bk.total_breakdown - bk.total_obj_eval));
-			if (bk.nan_mask != 0)
-				std::fprintf(stderr,
-				             "    >>> non-finite subterms: nan_mask=0x%x\n",
-				             bk.nan_mask);
-		};
-
-		intptr_t n_first = std::min((intptr_t)DIAG_MAX_POINTS, n_grid);
-		for (intptr_t k = 0; k < n_first; k++)
-			dump_grid_point(k, k == 0 ? "center" : "grid");
-
-		intptr_t extra = 0;
-		for (intptr_t k = n_first; k < n_grid && extra < DIAG_MAX_POINTS; k++)
-		{
-			if (!grid_point_valid(results[k], p))
-			{
-				dump_grid_point(k, "invalid");
-				extra++;
-			}
-		}
-
-		intptr_t n_invalid = 0;
-		for (intptr_t k = 0; k < n_grid; k++)
-			if (!grid_point_valid(results[k], p)) n_invalid++;
-		std::fprintf(stderr,
-			"\n  summary: %ld/%ld grid points invalid"
-			"  (first-%ld dumped, %ld extra invalid shown)\n",
-			(long)n_invalid, (long)n_grid, (long)n_first, (long)extra);
-
-		std::fprintf(stderr, "=== end PHON_INLA_BAYES_DIAG ===\n\n");
-	}
-#endif  // PHON_INLA_BAYES_DIAG
-
-	// ── 4b. Discard invalid grid points ──────────────────────────
-	sanitise_grid_points(results, log_posterior, n_grid, p);
-
-	// ── 5. Integration weights ───────────────────────────────────
-	//
-	// Weights combine CCD moment-matching base weights (against the Gaussian
-	// reference N(0, I) in z-space) with a posterior/reference density-ratio
-	// correction:
-	//
-	//   w_k ∝ w_k^{CCD} × P(θ_k | y) / φ(z_k)
-	//       = w_k^{CCD} × exp(-nll_k + ½ ||z_k||²)
-	//
-	// Rationale: the CCD base weights integrate Gaussian polynomial moments up
-	// to 2nd order exactly against φ(z). The density ratio corrects for
-	// deviation of the true posterior from this Gaussian reference. In the
-	// concentrated-posterior limit (true posterior ≈ φ after the linear
-	// transform by T), the density ratio is constant across points and the
-	// rule reduces to exact CCD quadrature — the mixture variance
-	// Σ_k w_k [Σ_k + (β_k − β̄)(β_k − β̄)'] then correctly integrates both
-	// E_θ[Σ(θ)] and Var_θ[β(θ)], rather than collapsing to Σ(θ*).
-	//
-	// Historical note: an earlier version used raw-posterior weights
-	// w_k ∝ exp(-nll_k), which gave ~98% of the mass to the center point in
-	// typical designs and effectively reduced the grid integration to
-	// Laplace-at-the-mode, discarding hyperparameter uncertainty in β.
-
-	auto w_ccd = ccd_base_weights(d, ccd_delta, z_points);
-	std::vector<double> log_w(n_grid);
-	double max_log_w = -std::numeric_limits<double>::infinity();
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		if (w_ccd[k] <= 0.0 || !std::isfinite(log_posterior[k]))
-		{
-			log_w[k] = -std::numeric_limits<double>::infinity();
-			continue;
-		}
-		log_w[k] = std::log(w_ccd[k]) + log_posterior[k]
-		         + 0.5 * z_points[k].squaredNorm();
-		if (log_w[k] > max_log_w) max_log_w = log_w[k];
-	}
-
-	std::vector<double> w(n_grid, 0.0);
-	if (std::isfinite(max_log_w))
-	{
-		double sum_w = 0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			w[k] = std::isfinite(log_w[k]) ? std::exp(log_w[k] - max_log_w) : 0.0;
-			sum_w += w[k];
-		}
-		double inv_sum = (sum_w > 0) ? 1.0 / sum_w : 0.0;
-		for (intptr_t k = 0; k < n_grid; k++) w[k] *= inv_sum;
-	}
-	else
-	{
-		// Every point invalid. sanitise_grid_points should have already
-		// thrown if no valid points existed, so this is defensive.
-		for (intptr_t k = 0; k < n_grid; k++) w[k] = 1.0 / (double) n_grid;
-	}
-
-	// ── 5b. Per-grid-point conditional means ───────────────────
-	//
-	// For Gaussian families ℓ'''(η) ≡ 0, so sla_delta_k = 0 at every grid
-	// point (set unconditionally in eval_gaussian_grid_point).  The add
-	// below is therefore a no-op here, kept for symmetry with the PIRLS
-	// path's SLA correction.
-
-	std::vector<Eigen::VectorXd> sla_beta(n_grid);
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		sla_beta[k] = results[k].beta + results[k].sla_delta;
-	}
-
-	// ── 6. Mixture posterior for β ───────────────────────────────
-	//
-	// E[β] = Σ_k w_k β̃_k
-	// Var[β] = Σ_k w_k [Σ_k + (β̃_k − E[β])(β̃_k − E[β])']
-
-	Eigen::VectorXd mix_mean = Eigen::VectorXd::Zero(p);
-	for (intptr_t k = 0; k < n_grid; k++) {
-		mix_mean += w[k] * sla_beta[k];
-	}
-
-	Eigen::MatrixXd mix_var = Eigen::MatrixXd::Zero(p, p);
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		Eigen::VectorXd diff = sla_beta[k] - mix_mean;
-		mix_var += w[k] * (results[k].vcov_beta + diff * diff.transpose());
-	}
-
-	// ── Diagnostic dump (set env var PHON_DIAG_GRID=1 to enable) ────
-	//
-	// Built-in, runtime-toggled diagnostic for INLA grid integration.
-	// Same idiom as PHON_DIAG_LAPLACE: compiled in always, zero cost
-	// when off, no recompile required to enable.
-	//
-	// Useful for diagnosing:
-	//   (1) p_WAIC inflation: per-grid-point correlation matrices of
-	//       Σ_β(θ_k) and the mixture correlation matrix reveal whether
-	//       the β↔β ridge correlations MCMC captures are present.
-	//   (2) hyperparameter posterior collapse: if all the weight ends
-	//       up at one grid point, hyper Post.SD will be 0 and any
-	//       coefficient with a wildly displaced β̂(θ_k) at that point
-	//       will dominate the mixture mean.
-	//   (3) σ truncation: if the grid does not give weight to the
-	//       posterior tail, the marginal σ posterior under-shrinks.
-	//
-	// Pipe the run through `2> grid_diag.log` to capture.
-	{
-		static const bool diag_grid_on = []() {
-			const char *e = std::getenv("PHON_DIAG_GRID");
-			return e && e[0] && e[0] != '0';
-		}();
-		if (diag_grid_on)
-		{
-		std::fprintf(stderr,
-			"\n=== PHON_DIAG_GRID: inla_grid_integrate_gaussian ===\n");
-		std::fprintf(stderr, "d=%ld  n_grid=%ld  n_chol=%ld  p=%ld  G=%ld\n",
-			(long)d, (long)n_grid, (long)n_chol, (long)p, (long)lay.G);
-
-		// Outer Hessian eigenvalues (clamped to ≥1e-6 already)
-		std::fprintf(stderr, "H eigenvalues (clamped): ");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%.4g ", eigenvalues[j]);
-		std::fprintf(stderr, "\n");
-
-		// T column norms (= 1/√λ each), the per-axis step in θ-space
-		// produced by a unit step in z-space.
-		std::fprintf(stderr, "T column norms (axial θ step per unit z): ");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%.4g ", T.col(j).norm());
-		std::fprintf(stderr, "\n");
-
-		// θ* (the mode, in log-σ / Cholesky coords)
-		std::fprintf(stderr, "theta_star = [");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "", theta_star[j]);
-		std::fprintf(stderr, "]\n");
-
-		// ── Per-grid-point table ────────────────────────────────────
-		std::fprintf(stderr, "\nper-grid-point summary:\n");
-		std::fprintf(stderr, "%-3s %-8s %-9s %-11s %-8s",
-		             "k", "|z|", "w_ccd", "log_post", "w");
-		for (intptr_t g = 0; g < lay.G; g++)
-			for (intptr_t t = 0; t < lay.q[g]; t++)
-				std::fprintf(stderr, " sd[g%ld,t%ld]", (long)g, (long)t);
-		std::fprintf(stderr, " %-9s", "sd_res");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, " %-9s", "beta");
-		std::fprintf(stderr, "\n");
-
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-			std::fprintf(stderr, "%-3ld %-8.3f %-9.4g %-11.4f %-8.4f",
-			             (long)k, z_points[k].norm(), w_ccd[k],
-			             std::isfinite(log_posterior[k]) ? log_posterior[k] : NAN,
-			             w[k]);
-
-			// Recover σ values from θ_k for each RE diag term
-			intptr_t cp = 0;
-			for (intptr_t g = 0; g < lay.G; g++) {
-				intptr_t qg = lay.q[g];
-				Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + cp, qg);
-				Eigen::MatrixXd D = cholesky_to_cov(L);
-				for (intptr_t t = 0; t < qg; t++)
-					std::fprintf(stderr, " %-10.3f",
-					             std::sqrt(std::max(D(t, t), 0.0)));
-				cp += n_chol_params(qg);
-			}
-			std::fprintf(stderr, " %-9.3f", std::exp(theta_k[n_chol]));
-
-			for (intptr_t j = 0; j < p; j++)
-				std::fprintf(stderr, " %-9.3f", results[k].beta[j]);
-			std::fprintf(stderr, "\n");
-		}
-
-		// ── Per-coefficient mixture mean breakdown ─────────────────
-		// For each fixed effect j, list w_k · β_k[j] across k so that
-		// Σ_k w_k · β_k[j] = mix_mean[j] is visible term-by-term.
-		// Critical for diagnosing cases where mix_mean != β̂(θ*) but
-		// no single grid point looks dominant.
-		std::fprintf(stderr,
-			"\nper-coefficient mixture mean breakdown (Σ_k w_k · β_k[j]):\n");
-		for (intptr_t j = 0; j < p; j++)
-		{
-			const char *cname = "?";
-			std::string cname_buf;
-			if (coef_names && j < coef_names->size()) {
-				cname_buf = std::string((*coef_names)[j].data(),
-				                          (*coef_names)[j].size());
-				cname = cname_buf.c_str();
-			}
-			std::fprintf(stderr, "  β[%ld]=%s:  mode=%+.4f  mean=%+.4f\n",
-				(long)j, cname, results[0].beta[j], mix_mean[j]);
-			for (intptr_t k = 0; k < n_grid; k++) {
-				if (std::abs(w[k]) < 1e-12) continue;
-				std::fprintf(stderr,
-					"    k=%-3ld w=%.4f  β_k=%+.4f  contrib=%+.4f\n",
-					(long)k, w[k], results[k].beta[j],
-					w[k] * results[k].beta[j]);
-			}
-		}
-
-		// ── Per-grid-point correlation matrices of Σ_β(θ_k) ─────────
-		// Only show grid points with non-negligible weight.
-		std::fprintf(stderr,
-			"\nper-grid-point correlation matrix of Σ_β(θ_k)  (coef_names: ");
-		if (coef_names) {
-			for (intptr_t j = 0; j < p; j++)
-				std::fprintf(stderr, "%s%s", j > 0 ? ", " : "",
-				             std::string((*coef_names)[j].data(),
-				                         (*coef_names)[j].size()).c_str());
-		} else {
-			std::fprintf(stderr, "unavailable");
-		}
-		std::fprintf(stderr, "):\n");
-
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			if (w[k] < 1e-6) continue;
-			std::fprintf(stderr, "  k=%ld  (w=%.4f):\n", (long)k, w[k]);
-			for (intptr_t i = 0; i < p; i++)
-			{
-				std::fprintf(stderr, "   ");
-				for (intptr_t j = 0; j < p; j++)
-				{
-					double dii = std::max(results[k].vcov_beta(i, i), 1e-30);
-					double djj = std::max(results[k].vcov_beta(j, j), 1e-30);
-					double corr = results[k].vcov_beta(i, j)
-					            / std::sqrt(dii * djj);
-					std::fprintf(stderr, " %7.3f", corr);
-				}
-				std::fprintf(stderr, "\n");
-			}
-		}
-
-		// ── Mixture posterior summary ───────────────────────────────
-		std::fprintf(stderr, "\nmixture posterior for β:\n  mean = [");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "", mix_mean[j]);
-		std::fprintf(stderr, "]\n  sd   = [");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "",
-			             std::sqrt(std::max(mix_var(j, j), 0.0)));
-		std::fprintf(stderr, "]\n  correlation matrix:\n");
-		for (intptr_t i = 0; i < p; i++)
-		{
-			std::fprintf(stderr, "   ");
-			for (intptr_t j = 0; j < p; j++)
-			{
-				double dii = std::max(mix_var(i, i), 1e-30);
-				double djj = std::max(mix_var(j, j), 1e-30);
-				double corr = mix_var(i, j) / std::sqrt(dii * djj);
-				std::fprintf(stderr, " %7.3f", corr);
-			}
-			std::fprintf(stderr, "\n");
-		}
-		std::fprintf(stderr, "=== end PHON_DIAG_GRID ===\n\n");
-		}
-	}
-
-	// ── 7. Mixture CDF, quantiles, and posterior summaries ──────
-
-	boost::math::normal_distribution<double> normal;
-	double z_975 = boost::math::quantile(normal, 0.975);
-
-	// Mixture CDF for coefficient j at value x:
-	//   F_j(x) = Σ_k w_k Φ((x − β̃_k[j]) / σ_k[j])
-	auto mix_cdf = [&](intptr_t j, double x) -> double
-	{
-		double cdf = 0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			double mu_k = sla_beta[k][j];
-			double sd_k = std::sqrt(std::max(results[k].vcov_beta(j, j), 1e-20));
-			cdf += w[k] * boost::math::cdf(normal, (x - mu_k) / sd_k);
-		}
-		return cdf;
-	};
-
-	// Quantile of the mixture CDF for coefficient j via bisection.
-	auto mix_quantile = [&](intptr_t j, double q) -> double
-	{
-		// Initial bracket: mean ± 10 × sd
-		double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
-		double lo = mix_mean[j] - 10.0 * sd_j;
-		double hi = mix_mean[j] + 10.0 * sd_j;
-
-		for (int iter = 0; iter < 60; iter++)
-		{
-			double mid = 0.5 * (lo + hi);
-			if (mix_cdf(j, mid) < q)
-				lo = mid;
-			else
-				hi = mid;
-		}
-		return 0.5 * (lo + hi);
-	};
-
-	// Save the mode: β̂(θ*) — already in model.beta before we overwrite it.
-	model.posterior_mode = Array<double>(p, 0.0);
-	for (intptr_t j = 0; j < p; j++) {
-		model.posterior_mode[j] = model.beta[j];
-	}
-
-	model.posterior_mean = Array<double>(p, 0.0);
-	model.posterior_median = Array<double>(p, 0.0);
-	model.posterior_sd = Array<double>(p, 0.0);
-	model.ci_lower = Array<double>(p, 0.0);
-	model.ci_upper = Array<double>(p, 0.0);
-	model.pd = Array<double>(p, 0.0);
-
-	for (intptr_t j = 0; j < p; j++)
-	{
-		double mean = mix_mean[j];
-		double var = mix_var(j, j);
-		double sd = (var > 0) ? std::sqrt(var) : 0.0;
-
-		model.posterior_mean[j] = mean;
-		model.posterior_sd[j] = sd;
-
-		// Quantile-based CI and median from the mixture CDF.
-		model.ci_lower[j] = mix_quantile(j, 0.025);
-		model.ci_upper[j] = mix_quantile(j, 0.975);
-		model.posterior_median[j] = mix_quantile(j, 0.5);
-
-		// pd from the mixture CDF at 0: the distribution of the interval
-		// and the median.
-		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp((mean >= 0) ? p_positive : (1.0 - p_positive), 0.0, 1.0);
-	}
-
-	// Update beta/se/stat for compatibility with display code.
-	for (intptr_t j = 0; j < p; j++)
-	{
-		model.beta[j] = mix_mean[j];
-		model.se[j] = model.posterior_sd[j];
-		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
-		model.p[j] = std::numeric_limits<double>::quiet_NaN();
-	}
-
-	// Update vcov to the mixture posterior covariance.
-	for (intptr_t i = 0; i < p; i++) {
-		for (intptr_t j = 0; j < p; j++) {
-			model.vcov(i, j) = mix_var(i, j);
-		}
-	}
-	record_grid_mixture(model, w, sla_beta, results, n_grid, p);
-
-	// ── 8. Hyperparameter posteriors ─────────────────────────────
-	//
-	// From the grid weights, compute marginal posterior mean and SD
-	// for each variance component SD, each off-diagonal RE correlation
-	// (q ≥ 2 groups), and the residual SD.
-
-	intptr_t n_hyper = 0;
-	for (intptr_t g = 0; g < lay.G; g++)
-	{
-		intptr_t qg = lay.q[g];
-		n_hyper += qg;                      // σ entries
-		n_hyper += qg * (qg - 1) / 2;       // ρ entries (off-diagonals)
-	}
-	n_hyper += 1;  // residual SD (Gaussian)
-
-	model.hyper_names = Array<String>(n_hyper, String());
-	model.hyper_posterior_mean = Array<double>(n_hyper, 0.0);
-	model.hyper_posterior_sd = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_lower = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_upper = Array<double>(n_hyper, 0.0);
-
-	{
-		// For each grid point, extract the SDs from θ_k.
-		// Build hyper names from the model's random_effects (already populated).
-		intptr_t idx = 0;
-		intptr_t chol_pos_base = 0;
-
-		for (intptr_t g = 0; g < lay.G; g++)
-		{
-			intptr_t qg = lay.q[g];
-			auto &re = model.random_effects[g];
-			for (intptr_t t = 0; t < qg; t++)
-			{
-				// Name: "sd(term|group)"
-				std::string name = "sd(" + std::string(re.term_names[t].data(), re.term_names[t].size())
-				                 + "|" + std::string(re.group_name.data(), re.group_name.size()) + ")";
-
-				// Marginal posterior of log σ_{g,t}.
-				// θ_k[chol_pos_base + t] = log σ_{g,t} for both q=1 and q≥2
-				// (L_R has unit row norms by construction → D_tt = σ_t²).
-				// Accumulating in log space lets write_lognormal_hyper
-				// back-transform analytically; see its header for the
-				// rationale vs σ-space moments + symmetric CI.
-				double mean_log_sd = 0, mean_log_sd2 = 0;
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					double log_sd_val = theta_k[chol_pos_base + t];
-					mean_log_sd  += w[k] * log_sd_val;
-					mean_log_sd2 += w[k] * log_sd_val * log_sd_val;
-				}
-				double var_log_sd = mean_log_sd2 - mean_log_sd * mean_log_sd;
-				double log_sd     = (var_log_sd > 0) ? std::sqrt(var_log_sd) : 0.0;
-
-				write_lognormal_hyper(model, idx, String(name),
-				                       mean_log_sd, log_sd, z_975);
-				idx++;
-			}
-
-			// ── Off-diagonal correlations for q ≥ 2 groups ───────────
-			// For q ≥ 2, accumulate moments of atanh(ρ_{i,j}) over the
-			// grid and back-transform via tanh; see write_fisher_z_hyper
-			// for the rationale. q = 1 groups skip this block (no
-			// correlations to report).
-			if (qg >= 2)
-			{
-				intptr_t n_corr_g = qg * (qg - 1) / 2;
-				std::vector<double> mean_z(n_corr_g, 0.0);
-				std::vector<double> mean_z2(n_corr_g, 0.0);
-
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + chol_pos_base, qg);
-					Eigen::MatrixXd D = cholesky_to_cov(L);
-
-					intptr_t pair = 0;
-					for (intptr_t i = 1; i < qg; i++)
-					{
-						for (intptr_t j = 0; j < i; j++)
-						{
-							double denom = std::sqrt(std::max(D(i, i) * D(j, j), 1e-30));
-							double rho   = D(i, j) / denom;
-							rho = std::clamp(rho, -1.0 + 1e-12, 1.0 - 1e-12);
-							double zval  = std::atanh(rho);
-							mean_z[pair]  += w[k] * zval;
-							mean_z2[pair] += w[k] * zval * zval;
-							pair++;
-						}
-					}
-				}
-
-				intptr_t pair = 0;
-				for (intptr_t i = 1; i < qg; i++)
-				{
-					for (intptr_t j = 0; j < i; j++)
-					{
-						double var_z = mean_z2[pair] - mean_z[pair] * mean_z[pair];
-						double sd_z  = (var_z > 0) ? std::sqrt(var_z) : 0.0;
-
-						std::string cname = "cor("
-						    + std::string(re.term_names[j].data(), re.term_names[j].size())
-						    + ","
-						    + std::string(re.term_names[i].data(), re.term_names[i].size())
-						    + "|"
-						    + std::string(re.group_name.data(), re.group_name.size())
-						    + ")";
-
-						write_fisher_z_hyper(model, idx, String(cname),
-						                      mean_z[pair], sd_z, z_975);
-						idx++;
-						pair++;
-					}
-				}
-			}
-
-			chol_pos_base += n_chol_params(qg);
-		}
-
-		// Residual SD: θ_k[n_chol] = log σ_resid (parameterised log-scale,
-		// approximately Gaussian under Laplace). Accumulate log-moments
-		// and back-transform via the lognormal closed form.
-		{
-			double mean_log_sd = 0, mean_log_sd2 = 0;
-			for (intptr_t k = 0; k < n_grid; k++)
-			{
-				Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-				double log_sd_val = theta_k[n_chol];
-				mean_log_sd  += w[k] * log_sd_val;
-				mean_log_sd2 += w[k] * log_sd_val * log_sd_val;
-			}
-			double var_log_sd = mean_log_sd2 - mean_log_sd * mean_log_sd;
-			double log_sd     = (var_log_sd > 0) ? std::sqrt(var_log_sd) : 0.0;
-
-			write_lognormal_hyper(model, idx, String("sd(residual)"),
-			                       mean_log_sd, log_sd, z_975);
-		}
-	}
-
-	// ── 9. Laplace-approximated log marginal likelihood ─────────
+	// ── 1. Hessian at the mode, coordinates of the rule ──────────
+	const Eigen::MatrixXd H = compute_fd_hessian(obj, theta_star);
+	const Eigen::MatrixXd T = hyper_rule_transform(H, theta_star, nullptr);
+
+	// ── 2. The rule ──────────────────────────────────────────────
+	HyperRuleEval ev;
+	ev.point = [&](const Eigen::VectorXd &th, const GridPointResult *) { return eval_gaussian_grid_point(th, obj, p); };
+	ev.target = [&](const Eigen::VectorXd &th) { return obj.eval(th); };
+	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nullptr, p);
+
+	// ── 3. Summaries ─────────────────────────────────────────────
+	write_mixture_coefficients(model, rule, p);
+	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
+	report_hyper_rule(model, rule);
+
+	// ── 4. Laplace-approximated log marginal likelihood ─────────
 	//
 	// log p(y) ≈ -f(θ*) + (d/2) log(2π) - 0.5 Σ_j log(λ_j)
 	//
 	// where f(θ*) is the neg-log-posterior at the mode and λ_j are
-	// the eigenvalues of the Hessian of f at θ*. f is −log p(y, θ) with β
-	// and u integrated out, with the normalising constants of every prior
-	// (½ log|Λ| of the prior of β among them), so that this is the log
-	// marginal likelihood of the model: under the default priors it does not
-	// depend on the origin or the unit of a predictor (it used to move by
-	// log c per coefficient rescaled by c, when f was the joint density at
-	// β̂(θ); audit A5a-F3).
+	// the eigenvalues of the Hessian of f at θ* (floored at 1e-6, not at the
+	// curvature floor of the rule: the value is that of the Laplace
+	// approximation at the mode, whatever rule integrates over θ). f is
+	// −log p(y, θ) with β and u integrated out, with the normalising
+	// constants of every prior (½ log|Λ| of the prior of β among them), so
+	// that this is the log marginal likelihood of the model: under the
+	// default priors it does not depend on the origin or the unit of a
+	// predictor (audit A5a-F3).
 	{
-		// build_ccd_points places the center (z = 0, which maps to θ*) at
-		// index 0; sanitise_grid_points preserves the order. If the grid
-		// construction ever changes, this index must move with it.
-		constexpr intptr_t CENTER_IDX = 0;
-
 		static const double log_2pi = std::log(2.0 * M_PI);
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
 		double sum_log_eig = 0;
 		for (intptr_t j = 0; j < d; j++)
-			sum_log_eig += std::log(eigenvalues[j]);
-
-		model.log_marginal = -results[CENTER_IDX].neg_log_posterior
-		                   + 0.5 * d * log_2pi
-		                   - 0.5 * sum_log_eig;
+			sum_log_eig += std::log(std::max(eig.eigenvalues()[j], 1e-6));
+		model.log_marginal = -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig;
 	}
 
-	// ── 10. WAIC (computed at fit time while X, y, grid results in scope) ──
-
-	compute_grid_waic(model, results, w, z_points, theta_star, T,
+	// ── 5. WAIC and LOO ─────────────────────────────────────────
+	compute_grid_waic(model, rule.res, rule.w, rule.theta,
 	                   Xm, ym, n, p, n_chol,
 	                   // Gaussian: identity link
 	                   [](double eta) { return eta; },
@@ -8807,18 +8249,56 @@ static void inla_grid_integrate_gaussian(
 	                   // β↔u ridge cancellation (matches brms's default waic).
 	                   &lay);
 }
-// Populates the Model's posterior fields with mixture-based estimates.
+
+
+// Bytes of the vectors that the non-Gaussian grid points of a rule keep for
+// the draws of u in WAIC (up to four of length n per point); the points
+// evaluated once this is reached drop theirs, and compute_grid_waic evaluates
+// again those its draws fall on.
+static constexpr double GRID_VECTOR_BUDGET = 256.0 * 1024.0 * 1024.0;
+
+// Inverse link and dispersion of the pointwise likelihood of WAIC, from θ.
+static std::function<double(double)> grid_linkinv(const String &family)
+{
+	if (family == "binomial" || family == "beta")
+		return [](double eta) { return 1.0 / (1.0 + std::exp(-eta)); };
+	if (family == "student")
+		return [](double eta) { return eta; };
+	// Poisson, NB: log link
+	return [](double eta) { return std::exp(std::clamp(eta, -30.0, 30.0)); };
+}
+
+static std::function<void(const Eigen::VectorXd &, double *)> grid_dispersion(const String &family, intptr_t n_chol)
+{
+	if (family == "negbin" || family == "beta")
+		return [n_chol](const Eigen::VectorXd &theta, double *disp) { disp[0] = std::exp(theta[n_chol]); };
+	if (family == "student")
+		return [n_chol](const Eigen::VectorXd &theta, double *disp) {
+			disp[0] = std::exp(theta[n_chol]);                                 // σ
+			disp[1] = std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX);   // ν
+		};
+	return [](const Eigen::VectorXd &, double *) {};
+}
+
+// Bayesian non-Gaussian mixed model, and (lay.G == 0, n_chol == 0) a model
+// without random effects in the negative binomial, beta or Student-t family:
+// integration over θ = (Cholesky parameters, [log dispersion...]) with the
+// rule of inla_hyper_rule. Each point is a grid point of
+// eval_pirls_grid_point: the Laplace approximation of p̃(θ | y) in (β, u),
+// and p(β | θ, y) ≈ N(β̂(θ) + δ, S_β(θ)⁻¹) from the observed information with
+// the simplified-Laplace shift δ.
 //
-// Outer θ layout: (chol_1, ..., chol_G, [log disp...])
-// where n_disp = 0 (binomial/Poisson), 1 (NB/beta), or 2 (Student t).
+// u_warm_init: if size == lay.J_total, the start of the inner PIRLS solve at
+// every point and of the evaluations of the finite-difference Hessian (via
+// PirlsObjective::last_u). Its Newton iterations have no step-halving, and a
+// cold start from u = 0 on binomial GLMMs with strong random effects can
+// overshoot to a point that is not the conditional mode; the joint
+// optimiser's converged û keeps them on it. Every point starts from it, so
+// that the result does not depend on the order in which the points are
+// evaluated.
 //
-// u_warm_init: if size == lay.J_total, used as a warm start for both the
-// FD-Hessian objective evaluations (via PirlsObjective::last_u) and the
-// inner PIRLS solve at each grid point. The PIRLS Newton iterations have
-// no step-halving or trust-region, so cold-starting from u=0 on binomial
-// GLMMs with strong random effects can OVERSHOOT to a non-mode point;
-// passing the joint optimizer's converged û keeps us on the correct mode
-// and gives a sensible outer Hessian.
+// The log marginal likelihood is written by the caller when
+// `write_log_marginal` is false.
 static void inla_grid_integrate_pirls(
 	Model &model,
 	const PirlsObjective &obj,
@@ -8832,13 +8312,12 @@ static void inla_grid_integrate_pirls(
 	const PriorSpec *priors,
 	const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr,
-	const Eigen::VectorXd &u_warm_init = Eigen::VectorXd())
+	const Eigen::VectorXd &u_warm_init = Eigen::VectorXd(),
+	const Eigen::MatrixXd *H_given = nullptr)
 {
-	intptr_t d = theta_star.size();  // n_chol + n_disp
+	const intptr_t d = theta_star.size();  // n_chol + n_disp
 
 	// ── Defense-in-depth: guard against NaN θ* ───────────────────────
-	// See the Gaussian path for rationale. Non-finite θ* here means the
-	// outer PIRLS/joint optimizer silently produced garbage — fail loud.
 	if (!theta_star.allFinite()) {
 		throw error(
 			"inla_grid_integrate_pirls: θ* contains non-finite values "
@@ -8852,731 +8331,142 @@ static void inla_grid_integrate_pirls(
 	// and overwrites last_u with the converged u for the next eval. Without
 	// a seed it starts from an empty vector → solve_pirls cold-starts u=0,
 	// which on this regime (binomial + strong RE) overshoots to a non-mode
-	// point and produces astronomical FD Hessians (observed: λ ≈ 1e17,
-	// causing T = 1/√λ ≈ 1e-9 so the grid collapses to the mode and σ
-	// hyperparameter posteriors collapse to a delta).
-	//
-	// last_u is mutable on a const PirlsObjective &, by design — see the
-	// declaration in struct PirlsObjective.
-	if (u_warm_init.size() == lay.J_total) {
+	// point and produces astronomical FD Hessians. last_u is mutable on a
+	// const PirlsObjective &, by design.
+	if (u_warm_init.size() == lay.J_total && lay.J_total > 0) {
 		obj.last_u = u_warm_init;
 	}
 
-	// ── 1. Hessian at the mode ───────────────────────────────────
+	// ── 1. Hessian at the mode, coordinates of the rule ──────────
 	// Student t: keep the stencil inside the box of log ν (a mode on a
-	// bound would otherwise mix the clamped, flat region into H).
+	// bound would otherwise mix the clamped, flat region into H), and no
+	// point of the rule outside it.
 	std::optional<Box> nu_box;
 	if (fam.name == "student") nu_box = student_nu_box(d, n_chol + 1);
-	Eigen::MatrixXd H = compute_fd_hessian(obj, theta_star, 1e-4, nu_box ? &*nu_box : nullptr);
+	const Eigen::MatrixXd H = H_given ? *H_given
+	                                  : compute_fd_hessian(obj, theta_star, 1e-4, nu_box ? &*nu_box : nullptr);
+	const Eigen::MatrixXd T = hyper_rule_transform(H, theta_star, nu_box ? &*nu_box : nullptr);
 
-	// ── 2. Eigendecomposition H = V Λ V' ─────────────────────────
-	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
-	Eigen::VectorXd eigenvalues = eig.eigenvalues();
-	Eigen::MatrixXd V = eig.eigenvectors();
-
-	for (intptr_t j = 0; j < d; j++) {
-		eigenvalues[j] = std::max(eigenvalues[j], 1e-6);
-	}
-
-	Eigen::VectorXd inv_sqrt_lambda = eigenvalues.array().rsqrt().matrix();
-	Eigen::MatrixXd T = V * inv_sqrt_lambda.asDiagonal();
-
-	// ── 3. CCD grid points in z-space ────────────────────────────
-	const double ccd_delta = ccd_radius(d);
-	auto z_points = build_ccd_points(d, ccd_delta);
-	intptr_t n_grid = (intptr_t)z_points.size();
-
-	// ── 4. Evaluate at each grid point ───────────────────────────
-	std::vector<GridPointResult> results(n_grid);
-	std::vector<double> log_posterior(n_grid);
-
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-		results[k] = eval_pirls_grid_point(theta_k, fam, Xm, ym, lay,
-		                                    n, p, n_chol, beta_init,
-		                                    priors, coef_names, off_ptr,
-		                                    u_warm_init);
-		log_posterior[k] = -results[k].neg_log_posterior;
-	}
-
-	// ── 4b. Discard invalid grid points ──────────────────────────
-	sanitise_grid_points(results, log_posterior, n_grid, p);
-
-	// ── 5. Integration weights ───────────────────────────────────
-	// CCD base weights × density-ratio correction. See the parallel section
-	// in inla_grid_integrate_gaussian for the full rationale.
-	auto w_ccd = ccd_base_weights(d, ccd_delta, z_points);
-	std::vector<double> log_w(n_grid);
-	double max_log_w = -std::numeric_limits<double>::infinity();
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		if (w_ccd[k] <= 0.0 || !std::isfinite(log_posterior[k]))
-		{
-			log_w[k] = -std::numeric_limits<double>::infinity();
-			continue;
-		}
-		log_w[k] = std::log(w_ccd[k]) + log_posterior[k]
-		         + 0.5 * z_points[k].squaredNorm();
-		if (log_w[k] > max_log_w) max_log_w = log_w[k];
-	}
-
-	std::vector<double> w(n_grid, 0.0);
-	if (std::isfinite(max_log_w))
-	{
-		double sum_w = 0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			w[k] = std::isfinite(log_w[k]) ? std::exp(log_w[k] - max_log_w) : 0.0;
-			sum_w += w[k];
-		}
-		double inv_sum = (sum_w > 0) ? 1.0 / sum_w : 0.0;
-		for (intptr_t k = 0; k < n_grid; k++) w[k] *= inv_sum;
-	}
-	else
-	{
-		for (intptr_t k = 0; k < n_grid; k++) w[k] = 1.0 / (double) n_grid;
-	}
-
-	// ── 5b. Per-grid-point conditional means with SLA correction ──
-	//
-	// Each grid point's conditional posterior π(β | θ_k, y) is skewed for
-	// non-Gaussian families.  The simplified Laplace (Tierney-Kadane)
-	// correction shifts the reported posterior mean from the conditional
-	// mode β̂(θ_k) to β̂(θ_k) + δ_k via the joint third-derivative tensor
-	// contracted against the joint covariance Σ_γ = C⁻¹:
-	//
-	//   δ_k,j = ½ Σ_i ℓ'''(η̂_i,k) · (Σ_γ,k W_i)_j · (W_i^T Σ_γ,k W_i)
-	//
-	// δ_k is computed inside eval_pirls_grid_point and stored on the
-	// GridPointResult.  See the comment on GridPointResult::sla_delta for
-	// the derivation sketch and a historical note on the wrong univariate
-	// formula that was tried and reverted.
-	//
-	// Reference: Rue, Martino & Chopin (2009), §3.2.2.
-
-	std::vector<Eigen::VectorXd> sla_beta(n_grid);
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		sla_beta[k] = results[k].beta + results[k].sla_delta;
-	}
-
-	// ── 6. Mixture posterior for β ───────────────────────────────
-	Eigen::VectorXd mix_mean = Eigen::VectorXd::Zero(p);
-	for (intptr_t k = 0; k < n_grid; k++) {
-		mix_mean += w[k] * sla_beta[k];
-	}
-
-	Eigen::MatrixXd mix_var = Eigen::MatrixXd::Zero(p, p);
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		Eigen::VectorXd diff = sla_beta[k] - mix_mean;
-		mix_var += w[k] * (results[k].vcov_beta + diff * diff.transpose());
-	}
-
-	// ── Diagnostic dump (set env var PHON_DIAG_GRID=1 to enable) ────
-	//
-	// Built-in, runtime-toggled diagnostic for INLA grid integration in
-	// the non-Gaussian (PIRLS) path. Same idiom as PHON_DIAG_LAPLACE:
-	// compiled in always, zero cost when off, no recompile required.
-	//
-	// Useful for diagnosing:
-	//   (1) hyperparameter posterior collapse (Post.SD = 0): if a single
-	//       grid point gets all the weight, the σ marginal collapses to
-	//       a delta. Verify by inspecting the w column.
-	//   (2) mix_mean displaced from β̂(θ*) without any grid point
-	//       looking dominant: the per-coefficient breakdown shows
-	//       w_k · β_k[j] term-by-term so the displacement source is
-	//       visible directly.
-	//   (3) PIRLS divergence at axial points: extreme |β| at large |z|
-	//       paired with finite log_post indicates the inner solver
-	//       converged to a numerically unreasonable mode rather than
-	//       the conditional posterior mode at θ_k.
-	//
-	// Pipe the run through `2> grid_diag.log` to capture.
-	{
-		static const bool diag_grid_on = []() {
-			const char *e = std::getenv("PHON_DIAG_GRID");
-			return e && e[0] && e[0] != '0';
-		}();
-		if (diag_grid_on)
-		{
-		intptr_t n_disp = d - n_chol;
-		std::fprintf(stderr,
-			"\n=== PHON_DIAG_GRID: inla_grid_integrate_pirls ===\n");
-		std::fprintf(stderr,
-			"family=%s  d=%ld  n_grid=%ld  n_chol=%ld  n_disp=%ld  p=%ld  G=%ld\n",
-			std::string(fam.name.data(), fam.name.size()).c_str(),
-			(long)d, (long)n_grid, (long)n_chol, (long)n_disp,
-			(long)p, (long)lay.G);
-
-		// Outer Hessian eigenvalues (clamped to ≥1e-6 already)
-		std::fprintf(stderr, "H eigenvalues (clamped): ");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%.4g ", eigenvalues[j]);
-		std::fprintf(stderr, "\n");
-
-		// T column norms (= 1/√λ each), the per-axis step in θ-space
-		// produced by a unit step in z-space.
-		std::fprintf(stderr, "T column norms (axial θ step per unit z): ");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%.4g ", T.col(j).norm());
-		std::fprintf(stderr, "\n");
-
-		// θ* (the mode, in log-σ Cholesky [+ log dispersion] coords)
-		std::fprintf(stderr, "theta_star = [");
-		for (intptr_t j = 0; j < d; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "", theta_star[j]);
-		std::fprintf(stderr, "]\n");
-
-		// ── Per-grid-point table ────────────────────────────────────
-		std::fprintf(stderr, "\nper-grid-point summary:\n");
-		std::fprintf(stderr, "%-3s %-8s %-9s %-11s %-8s",
-		             "k", "|z|", "w_ccd", "log_post", "w");
-		for (intptr_t g = 0; g < lay.G; g++)
-			for (intptr_t t = 0; t < lay.q[g]; t++)
-				std::fprintf(stderr, " sd[g%ld,t%ld]", (long)g, (long)t);
-		// Dispersion columns vary by family
-		for (intptr_t j = 0; j < n_disp; j++)
-			std::fprintf(stderr, " %-9s", "disp");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, " %-9s", "beta");
-		std::fprintf(stderr, "\n");
-
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-			std::fprintf(stderr, "%-3ld %-8.3f %-9.4g %-11.4f %-8.4f",
-			             (long)k, z_points[k].norm(), w_ccd[k],
-			             std::isfinite(log_posterior[k]) ? log_posterior[k] : NAN,
-			             w[k]);
-
-			// Recover σ values from θ_k for each RE diag term
-			intptr_t cp = 0;
-			for (intptr_t g = 0; g < lay.G; g++) {
-				intptr_t qg = lay.q[g];
-				Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + cp, qg);
-				Eigen::MatrixXd D = cholesky_to_cov(L);
-				for (intptr_t t = 0; t < qg; t++)
-					std::fprintf(stderr, " %-10.3f",
-					             std::sqrt(std::max(D(t, t), 0.0)));
-				cp += n_chol_params(qg);
-			}
-
-			// Dispersion parameters: NB θ_nb=exp(θ[n_chol]); Beta φ=exp(θ[n_chol]);
-			// Student σ=exp(θ[n_chol]), ν=clamp(exp(θ[n_chol+1]), NU_MIN, NU_MAX).
-			for (intptr_t j = 0; j < n_disp; j++) {
-				double dv = std::exp(theta_k[n_chol + j]);
-				if (fam.name == "student" && j == 1)
-					dv = std::clamp(dv, NU_MIN, NU_MAX);
-				std::fprintf(stderr, " %-9.3f", dv);
-			}
-
-			for (intptr_t j = 0; j < p; j++)
-				std::fprintf(stderr, " %-9.3f", results[k].beta[j]);
-			std::fprintf(stderr, "\n");
-		}
-
-		// ── Per-coefficient mixture mean breakdown ─────────────────
-		// For each fixed effect j, list w_k · β_k[j] across k so that
-		// Σ_k w_k · β_k[j] = mix_mean[j] is visible term-by-term.
-		// Critical for diagnosing cases where mix_mean != β̂(θ*) but
-		// no single grid point looks dominant.
-		std::fprintf(stderr,
-			"\nper-coefficient mixture mean breakdown (Σ_k w_k · β_k[j]):\n");
-		for (intptr_t j = 0; j < p; j++)
-		{
-			const char *cname = "?";
-			std::string cname_buf;
-			if (coef_names && j < coef_names->size()) {
-				cname_buf = std::string((*coef_names)[j].data(),
-				                          (*coef_names)[j].size());
-				cname = cname_buf.c_str();
-			}
-			std::fprintf(stderr, "  β[%ld]=%s:  mode=%+.4f  mean=%+.4f\n",
-				(long)j, cname, results[0].beta[j], mix_mean[j]);
-			for (intptr_t k = 0; k < n_grid; k++) {
-				if (std::abs(w[k]) < 1e-12) continue;
-				std::fprintf(stderr,
-					"    k=%-3ld w=%.4f  β_k=%+.4f  contrib=%+.4f\n",
-					(long)k, w[k], results[k].beta[j],
-					w[k] * results[k].beta[j]);
-			}
-		}
-
-		// ── Per-grid-point correlation matrices of Σ_β(θ_k) ─────────
-		// Only show grid points with non-negligible weight.
-		std::fprintf(stderr,
-			"\nper-grid-point correlation matrix of Σ_β(θ_k)  (coef_names: ");
-		if (coef_names) {
-			for (intptr_t j = 0; j < p; j++)
-				std::fprintf(stderr, "%s%s", j > 0 ? ", " : "",
-				             std::string((*coef_names)[j].data(),
-				                         (*coef_names)[j].size()).c_str());
-		} else {
-			std::fprintf(stderr, "unavailable");
-		}
-		std::fprintf(stderr, "):\n");
-
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			if (w[k] < 1e-6) continue;
-			std::fprintf(stderr, "  k=%ld  (w=%.4f):\n", (long)k, w[k]);
-			for (intptr_t i = 0; i < p; i++)
-			{
-				std::fprintf(stderr, "   ");
-				for (intptr_t j = 0; j < p; j++)
-				{
-					double dii = std::max(results[k].vcov_beta(i, i), 1e-30);
-					double djj = std::max(results[k].vcov_beta(j, j), 1e-30);
-					double corr = results[k].vcov_beta(i, j)
-					            / std::sqrt(dii * djj);
-					std::fprintf(stderr, " %7.3f", corr);
-				}
-				std::fprintf(stderr, "\n");
-			}
-		}
-
-		// ── Mixture posterior summary ───────────────────────────────
-		std::fprintf(stderr, "\nmixture posterior for β:\n  mean = [");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "", mix_mean[j]);
-		std::fprintf(stderr, "]\n  sd   = [");
-		for (intptr_t j = 0; j < p; j++)
-			std::fprintf(stderr, "%s%.4f", j ? ", " : "",
-			             std::sqrt(std::max(mix_var(j, j), 0.0)));
-		std::fprintf(stderr, "]\n  correlation matrix:\n");
-		for (intptr_t i = 0; i < p; i++)
-		{
-			std::fprintf(stderr, "   ");
-			for (intptr_t j = 0; j < p; j++)
-			{
-				double dii = std::max(mix_var(i, i), 1e-30);
-				double djj = std::max(mix_var(j, j), 1e-30);
-				double corr = mix_var(i, j) / std::sqrt(dii * djj);
-				std::fprintf(stderr, " %7.3f", corr);
-			}
-			std::fprintf(stderr, "\n");
-		}
-		std::fprintf(stderr, "=== end PHON_DIAG_GRID ===\n\n");
-		}
-	}
-
-	// ── 7. Mixture CDF, quantiles, and posterior summaries ──────
-
-	boost::math::normal_distribution<double> normal;
-	double z_975 = boost::math::quantile(normal, 0.975);
-
-	auto mix_cdf = [&](intptr_t j, double x) -> double
-	{
-		double cdf = 0;
-		for (intptr_t k = 0; k < n_grid; k++)
-		{
-			double mu_k = sla_beta[k][j];
-			double sd_k = std::sqrt(std::max(results[k].vcov_beta(j, j), 1e-20));
-			cdf += w[k] * boost::math::cdf(normal, (x - mu_k) / sd_k);
-		}
-		return cdf;
+	// ── 2. The rule ──────────────────────────────────────────────
+	// The inner solve of a point starts from the conditional mode at θ* (the
+	// joint optimiser's û), or, where the conditional posterior of (β, u) is
+	// log-concave (binomial, Poisson and negative binomial with their log
+	// and logit links: a single mode), from that of a neighbouring point of
+	// the rule, a few iterations closer: the result is then the same up to
+	// the tolerance of the inner solve, whatever the order of evaluation.
+	const bool warm_near = lay.J_total > 0 && (fam.name == "binomial" || fam.name == "poisson" || fam.name == "negbin");
+	auto point_at = [&](const Eigen::VectorXd &th, const GridPointResult *near) {
+		if (warm_near && near && near->u_mode.size() == lay.J_total && near->beta.size() == p)
+			return eval_pirls_grid_point(th, fam, Xm, ym, lay, n, p, n_chol, near->beta, priors, coef_names, off_ptr,
+			                             near->u_mode);
+		return eval_pirls_grid_point(th, fam, Xm, ym, lay, n, p, n_chol, beta_init, priors, coef_names, off_ptr,
+		                             u_warm_init);
 	};
-
-	auto mix_quantile = [&](intptr_t j, double q) -> double
-	{
-		double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
-		double lo = mix_mean[j] - 10.0 * sd_j;
-		double hi = mix_mean[j] + 10.0 * sd_j;
-		for (int iter = 0; iter < 60; iter++)
-		{
-			double mid = 0.5 * (lo + hi);
-			if (mix_cdf(j, mid) < q)
-				lo = mid;
-			else
-				hi = mid;
-		}
-		return 0.5 * (lo + hi);
+	HyperRuleEval ev;
+	ev.point = point_at;
+	ev.target = [&](const Eigen::VectorXd &th) {
+		return eval_pirls_grid_point(th, fam, Xm, ym, lay, n, p, n_chol, beta_init, priors, coef_names, off_ptr,
+		                             u_warm_init, false).neg_log_posterior;
 	};
-
-	// Save the mode: β̂(θ*) — already in model.beta before we overwrite it.
-	model.posterior_mode = Array<double>(p, 0.0);
-	for (intptr_t j = 0; j < p; j++) {
-		model.posterior_mode[j] = model.beta[j];
-	}
-
-	model.posterior_mean = Array<double>(p, 0.0);
-	model.posterior_median = Array<double>(p, 0.0);
-	model.posterior_sd = Array<double>(p, 0.0);
-	model.ci_lower = Array<double>(p, 0.0);
-	model.ci_upper = Array<double>(p, 0.0);
-	model.pd = Array<double>(p, 0.0);
-
-	for (intptr_t j = 0; j < p; j++)
-	{
-		double mean = mix_mean[j];
-		double var = mix_var(j, j);
-		double sd = (var > 0) ? std::sqrt(var) : 0.0;
-
-		model.posterior_mean[j] = mean;
-		model.posterior_sd[j] = sd;
-
-		model.ci_lower[j] = mix_quantile(j, 0.025);
-		model.ci_upper[j] = mix_quantile(j, 0.975);
-		model.posterior_median[j] = mix_quantile(j, 0.5);
-
-		// pd from the mixture CDF at 0, the distribution the interval and
-		// the median come from. (An Edgeworth term from the third cumulant
-		// of each component used to be added here and not to the interval:
-		// two summaries of one coefficient from two distributions, and the
-		// term did not bring pd closer to the exact value, audit A5b-F10.)
-		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp((mean >= 0) ? p_positive : (1.0 - p_positive), 0.0, 1.0);
-	}
-
-	// Update beta/se/stat for compatibility with display code.
-	for (intptr_t j = 0; j < p; j++)
-	{
-		model.beta[j] = mix_mean[j];
-		model.se[j] = model.posterior_sd[j];
-		model.stat[j] = (model.se[j] > 0) ? model.beta[j] / model.se[j] : 0.0;
-		model.p[j] = std::numeric_limits<double>::quiet_NaN();
-	}
-
-	// Update vcov to the mixture posterior covariance.
-	for (intptr_t i = 0; i < p; i++) {
-		for (intptr_t j = 0; j < p; j++) {
-			model.vcov(i, j) = mix_var(i, j);
-		}
-	}
-	record_grid_mixture(model, w, sla_beta, results, n_grid, p);
-
-	// ── 8. Hyperparameter posteriors ─────────────────────────────
-	//
-	// Random-effect SDs (from Cholesky at each grid point) plus any
-	// family-specific dispersion parameters (θ_nb, φ_beta, σ_t, ν_t).
-
-	intptr_t n_re_hyper = 0;
-	for (intptr_t g = 0; g < lay.G; g++)
-	{
-		intptr_t qg = lay.q[g];
-		n_re_hyper += qg;                      // σ entries
-		n_re_hyper += qg * (qg - 1) / 2;       // ρ entries (off-diagonals)
-	}
-
-	intptr_t n_disp = fam.n_dispersion_params();
-
-	// Count dispersion hyperparameters by name
-	// NB: 1 (θ_nb), Beta: 1 (φ), Student: 2 (σ, ν)
-	intptr_t n_hyper = n_re_hyper + n_disp;
-
-	model.hyper_names = Array<String>(n_hyper, String());
-	model.hyper_posterior_mean = Array<double>(n_hyper, 0.0);
-	model.hyper_posterior_sd = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_lower = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_upper = Array<double>(n_hyper, 0.0);
-
-	{
-		intptr_t idx = 0;
-		intptr_t chol_pos_base = 0;
-
-		// ── Random-effect SDs ──────────────────────────────────────
-		// θ_k[chol_pos_base + t] = log σ_{g,t}; accumulate log-moments
-		// and back-transform via write_lognormal_hyper. See its header
-		// for why this beats σ-space moments + symmetric CI.
-		for (intptr_t g = 0; g < lay.G; g++)
+	// The vectors of the WAIC draws are kept for the points evaluated first
+	// (the mode and the points around it, which carry most of the weight)
+	// while they fit in GRID_VECTOR_BUDGET; compute_grid_waic evaluates the
+	// others again if its draws fall on them.
+	double vector_bytes = 0;
+	ev.strip = [&](GridPointResult &r) {
+		const double b = 8.0 * (double) (r.working_weights.size() + r.working_response.size() + r.hessian_weights.size()
+		                                 + r.hessian_response.size());
+		if (lay.J_total > 0 && vector_bytes + b <= GRID_VECTOR_BUDGET)
 		{
-			intptr_t qg = lay.q[g];
-			auto &re = model.random_effects[g];
-			for (intptr_t t = 0; t < qg; t++)
-			{
-				std::string name = "sd(" + std::string(re.term_names[t].data(), re.term_names[t].size())
-				                 + "|" + std::string(re.group_name.data(), re.group_name.size()) + ")";
-
-				double mean_log_sd = 0, mean_log_sd2 = 0;
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					double log_sd_val = theta_k[chol_pos_base + t];
-					mean_log_sd  += w[k] * log_sd_val;
-					mean_log_sd2 += w[k] * log_sd_val * log_sd_val;
-				}
-				double var_log_sd = mean_log_sd2 - mean_log_sd * mean_log_sd;
-				double log_sd     = (var_log_sd > 0) ? std::sqrt(var_log_sd) : 0.0;
-
-				write_lognormal_hyper(model, idx, String(name),
-				                       mean_log_sd, log_sd, z_975);
-				idx++;
-			}
-
-			// ── Off-diagonal correlations for q ≥ 2 groups ───────────
-			// Mirrors the corresponding block in inla_grid_integrate_gaussian;
-			// see write_fisher_z_hyper for the rationale.
-			if (qg >= 2)
-			{
-				intptr_t n_corr_g = qg * (qg - 1) / 2;
-				std::vector<double> mean_z(n_corr_g, 0.0);
-				std::vector<double> mean_z2(n_corr_g, 0.0);
-
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					Eigen::MatrixXd L = unpack_cholesky(theta_k.data() + chol_pos_base, qg);
-					Eigen::MatrixXd D = cholesky_to_cov(L);
-
-					intptr_t pair = 0;
-					for (intptr_t i = 1; i < qg; i++)
-					{
-						for (intptr_t j = 0; j < i; j++)
-						{
-							double denom = std::sqrt(std::max(D(i, i) * D(j, j), 1e-30));
-							double rho   = D(i, j) / denom;
-							rho = std::clamp(rho, -1.0 + 1e-12, 1.0 - 1e-12);
-							double zval  = std::atanh(rho);
-							mean_z[pair]  += w[k] * zval;
-							mean_z2[pair] += w[k] * zval * zval;
-							pair++;
-						}
-					}
-				}
-
-				intptr_t pair = 0;
-				for (intptr_t i = 1; i < qg; i++)
-				{
-					for (intptr_t j = 0; j < i; j++)
-					{
-						double var_z = mean_z2[pair] - mean_z[pair] * mean_z[pair];
-						double sd_z  = (var_z > 0) ? std::sqrt(var_z) : 0.0;
-
-						std::string cname = "cor("
-						    + std::string(re.term_names[j].data(), re.term_names[j].size())
-						    + ","
-						    + std::string(re.term_names[i].data(), re.term_names[i].size())
-						    + "|"
-						    + std::string(re.group_name.data(), re.group_name.size())
-						    + ")";
-
-						write_fisher_z_hyper(model, idx, String(cname),
-						                      mean_z[pair], sd_z, z_975);
-						idx++;
-						pair++;
-					}
-				}
-			}
-
-			chol_pos_base += n_chol_params(qg);
+			vector_bytes += b;
+			return;
 		}
+		r.working_weights = Eigen::VectorXd();
+		r.working_response = Eigen::VectorXd();
+		r.hessian_weights = Eigen::VectorXd();
+		r.hessian_response = Eigen::VectorXd();
+	};
+	const auto t_rule = std::chrono::steady_clock::now();
+	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nu_box ? &*nu_box : nullptr, p);
+	const auto t_waic = std::chrono::steady_clock::now();
 
-		// ── Family-specific dispersion hyperparameters ─────────────
-		// All dispersion params are stored as log values in θ:
-		//   NB:      θ[n_chol]   = log θ_NB
-		//   Beta:    θ[n_chol]   = log φ
-		//   Student: θ[n_chol]   = log σ,  θ[n_chol+1] = log ν
-		// Accumulate log-moments and let write_lognormal_hyper handle
-		// the back-transform and (for ν) the support clamp.
-		if (fam.name == "negbin")
-		{
-			double mean_log_v = 0, mean_log_v2 = 0;
-			for (intptr_t k = 0; k < n_grid; k++)
-			{
-				Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-				double log_v_val = theta_k[n_chol];
-				mean_log_v  += w[k] * log_v_val;
-				mean_log_v2 += w[k] * log_v_val * log_v_val;
-			}
-			double var_log_v = mean_log_v2 - mean_log_v * mean_log_v;
-			double log_sd_v  = (var_log_v > 0) ? std::sqrt(var_log_v) : 0.0;
+	// ── 3. Summaries ─────────────────────────────────────────────
+	write_mixture_coefficients(model, rule, p);
+	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, fam.name));
+	report_hyper_rule(model, rule);
 
-			write_lognormal_hyper(model, idx, String("theta(NB)"),
-			                       mean_log_v, log_sd_v, z_975);
-		}
-		else if (fam.name == "beta")
-		{
-			double mean_log_v = 0, mean_log_v2 = 0;
-			for (intptr_t k = 0; k < n_grid; k++)
-			{
-				Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-				double log_v_val = theta_k[n_chol];
-				mean_log_v  += w[k] * log_v_val;
-				mean_log_v2 += w[k] * log_v_val * log_v_val;
-			}
-			double var_log_v = mean_log_v2 - mean_log_v * mean_log_v;
-			double log_sd_v  = (var_log_v > 0) ? std::sqrt(var_log_v) : 0.0;
-
-			write_lognormal_hyper(model, idx, String("phi(beta)"),
-			                       mean_log_v, log_sd_v, z_975);
-		}
-		else if (fam.name == "student")
-		{
-			// σ (scale) — unbounded positive
-			{
-				double mean_log_v = 0, mean_log_v2 = 0;
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					double log_v_val = theta_k[n_chol];
-					mean_log_v  += w[k] * log_v_val;
-					mean_log_v2 += w[k] * log_v_val * log_v_val;
-				}
-				double var_log_v = mean_log_v2 - mean_log_v * mean_log_v;
-				double log_sd_v  = (var_log_v > 0) ? std::sqrt(var_log_v) : 0.0;
-
-				write_lognormal_hyper(model, idx, String("sigma(student)"),
-				                       mean_log_v, log_sd_v, z_975);
-			}
-			idx++;
-
-			// ν (degrees of freedom) ∈ [NU_MIN, NU_MAX]. Clamp log-values during
-			// accumulation to [log NU_MIN, log NU_MAX] so the moments reflect the
-			// constrained support — matches the previous σ-space code's
-			// clamp(exp(θ), NU_MIN, NU_MAX) before accumulation. The helper then
-			// clamps the back-transformed mean/CI to the same support.
-			// Same right-skew issue as the no-RE path (write_slice_hyper):
-			// integrate p(θ|y) along the log ν line of conditional means,
-			// Σ_θ = T T'. Each point is one PIRLS solve, so use a coarser
-			// grid than the no-RE path.
-			struct GridSliceObjective
-			{
-				const Family &fam;
-				const Eigen::Map<Matrix<double>> &Xm;
-				const Eigen::Map<ColVector<double>> &ym;
-				const GroupLayout &lay;
-				intptr_t n, p, n_chol;
-				const Eigen::VectorXd &beta_init;
-				const PriorSpec *priors;
-				const Array<String> *coef_names;
-				const Eigen::VectorXd *off_ptr;
-				const Eigen::VectorXd &u_init;
-				double eval(const Eigen::VectorXd &theta) const
-				{
-					return eval_pirls_grid_point(theta, fam, Xm, ym, lay, n, p, n_chol, beta_init,
-					                             priors, coef_names, off_ptr, u_init, false).neg_log_posterior;
-				}
-			};
-			GridSliceObjective slice_obj{fam, Xm, ym, lay, n, p, n_chol, beta_init,
-			                             priors, coef_names, off_ptr, u_warm_init};
-			Eigen::MatrixXd Sigma_theta = T * T.transpose();
-			if (!write_slice_hyper(model, idx, String("nu(student)"), slice_obj,
-			                       theta_star, Sigma_theta, n_chol + 1, NU_MIN, NU_MAX, 61))
-			{
-				static const double log_lo = LOG_NU_MIN;
-				static const double log_hi = LOG_NU_MAX;
-				double mean_log_v = 0, mean_log_v2 = 0;
-				for (intptr_t k = 0; k < n_grid; k++)
-				{
-					Eigen::VectorXd theta_k = theta_star + T * z_points[k];
-					double log_v_val = std::clamp(theta_k[n_chol + 1],
-					                                log_lo, log_hi);
-					mean_log_v  += w[k] * log_v_val;
-					mean_log_v2 += w[k] * log_v_val * log_v_val;
-				}
-				double var_log_v = mean_log_v2 - mean_log_v * mean_log_v;
-				double log_sd_v  = (var_log_v > 0) ? std::sqrt(var_log_v) : 0.0;
-
-				write_lognormal_hyper(model, idx, String("nu(student)"),
-				                       mean_log_v, log_sd_v, z_975, NU_MIN, NU_MAX);
-			}
-		}
-	}
-
-	// ── 9. Laplace-approximated log marginal likelihood ─────────
+	// ── 4. Laplace-approximated log marginal likelihood ─────────
 	// (f: −log p̃(y, θ), β and u integrated out by the Laplace
-	// approximation; see the Gaussian path.)
+	// approximation; the eigenvalues floored at 1e-6 as before, see the
+	// Gaussian path.) Models without random effects: the caller's.
+	if (!H_given)
 	{
-		// build_ccd_points places the center (z = 0, which maps to θ*) at
-		// index 0; sanitise_grid_points preserves the order.
-		constexpr intptr_t CENTER_IDX = 0;
-
 		static const double log_2pi = std::log(2.0 * M_PI);
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
 		double sum_log_eig = 0;
 		for (intptr_t j = 0; j < d; j++)
-			sum_log_eig += std::log(eigenvalues[j]);
-
-		model.log_marginal = -results[CENTER_IDX].neg_log_posterior
-		                   + 0.5 * d * log_2pi
-		                   - 0.5 * sum_log_eig;
+			sum_log_eig += std::log(std::max(eig.eigenvalues()[j], 1e-6));
+		model.log_marginal = -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig;
 	}
 
-	// ── 10. WAIC ────────────────────────────────────────────────────
-
-	// Inverse link function (scalar).
-	std::function<double(double)> linkinv_fn;
-	if (model.family == "binomial" || model.family == "beta") {
-		linkinv_fn = [](double eta) { return 1.0 / (1.0 + std::exp(-eta)); };
-	} else if (model.family == "student") {
-		linkinv_fn = [](double eta) { return eta; };
-	} else {
-		// Poisson, NB: log link → exp
-		linkinv_fn = [](double eta) { return std::exp(std::clamp(eta, -30.0, 30.0)); };
-	}
-
-	// Extract dispersion from θ_k.
-	std::function<void(const Eigen::VectorXd &, double *)> disp_fn;
-	if (model.family == "negbin") {
-		disp_fn = [n_chol](const Eigen::VectorXd &theta, double *disp) {
-			disp[0] = std::exp(theta[n_chol]);  // θ_nb
-		};
-	} else if (model.family == "beta") {
-		disp_fn = [n_chol](const Eigen::VectorXd &theta, double *disp) {
-			disp[0] = std::exp(theta[n_chol]);  // φ
-		};
-	} else if (model.family == "student") {
-		disp_fn = [n_chol](const Eigen::VectorXd &theta, double *disp) {
-			disp[0] = std::exp(theta[n_chol]);                             // σ
-			disp[1] = std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX); // ν
-		};
-	} else {
-		// Binomial, Poisson: no dispersion parameter
-		disp_fn = [](const Eigen::VectorXd &, double *) {};
-	}
-
-	compute_grid_waic(model, results, w, z_points, theta_star, T,
+	// ── 5. WAIC and LOO ─────────────────────────────────────────
+	// u is drawn from its conditional posterior at the grid point of each
+	// draw (the Laplace linearisation there); without random effects, the
+	// draws are those of β and the dispersion.
+	std::function<GridPointResult(intptr_t)> refill;
+	if (lay.J_total > 0)
+		refill = [&](intptr_t k) { return point_at(rule.theta[k], &rule.res[k]); };
+	compute_grid_waic(model, rule.res, rule.w, rule.theta,
 	                   Xm, ym, n, p, n_chol,
-	                   linkinv_fn, disp_fn, off_ptr,
-	                   // Enable conditional u-sampling via the PIRLS-Laplace
-	                   // approximation (uses working weights / response stored
-	                   // at each grid point).
-	                   &lay);
+	                   grid_linkinv(fam.name), grid_dispersion(fam.name, n_chol), off_ptr,
+	                   lay.J_total > 0 ? &lay : nullptr, refill);
+	if (diag_grid_on())
+	{
+		const auto t_end = std::chrono::steady_clock::now();
+		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s, summaries and WAIC %.3f s\n",
+		             std::chrono::duration<double>(t_waic - t_rule).count(), std::chrono::duration<double>(t_end - t_waic).count());
+	}
 }
 
 
 // =====================================================================
-// No-random-effects Bayesian Laplace approximation for non-Gaussian families
+// Bayesian models without random effects in the negative binomial, beta
+// and Student-t families
 // =====================================================================
 //
-// For Student-t / NB / Beta with no random effects (G == 0), the INLA grid
-// integration paths in mixed_model() are gated on G > 0. This helper gives
-// such a model its posterior summaries:
+// Their hyperparameters are the dispersion parameters θ (log θ_NB, log φ, or
+// log σ and log ν), and they are integrated over with the rule of mixed
+// models (inla_grid_integrate_pirls without random effects; audit A5b-F4):
+// d = 1 (axis nodes) for θ_NB and φ, d = 2 (lattice) for the Student t. The
+// posterior of θ is p(θ | y) with β integrated out by the Laplace
+// approximation (PirlsObjective::eval with J = 0: the log posterior at the
+// conditional mode β̂(θ) plus ½ log|X'WX + Λ| with W the observed
+// information; audit A5a-F3), and that of β the mixture over the points of
+// N(β̂(θ_k) + δ_k, S_β(θ_k)⁻¹), δ_k the simplified-Laplace shift of
+// binomial and Poisson models without random effects (bayesian_adjust,
+// without its bound: the conditional posterior given θ has the data of the
+// whole model). The summaries of θ, φ, σ and ν come from the weighted points.
+// Until fix batch 21 they were those of a normal approximation of their
+// logarithms (a lognormal, and a slice for ν), and β was normal at
+// β̂(θ*): on 30 negative binomial observations the 95 % interval of θ held
+// 82 % of its posterior.
 //
-//   • The dispersion parameters θ (log θ_NB, log φ, or log σ and log ν): their
-//     mode θ* is that of p(θ | y) with β integrated out by the Laplace
-//     approximation (PirlsObjective::eval with J = 0: the log posterior at
-//     the conditional mode β̂(θ) plus ½ log|X'WX + Λ|, audit A5a-F3; θ* comes
-//     from Phase 1, Phase 2 is not run in a Bayesian fit). Their posterior
-//     SDs come from the Hessian of that function at θ*, their summaries are
-//     lognormal (ν: a slice of the same function, write_slice_hyper).
-//   • β: N(β̂(θ*), S_β⁻¹ + B Σ_θ B'), the law of total variance with the
-//     conditional posterior N(β̂(θ), S_β(θ)⁻¹) and β̂(θ) linear in θ around θ*
-//     (B by central differences): the marginal posterior covariance of β
-//     over the dispersion parameters, which replaces the Henderson
-//     conditional vcov(β | θ*).
 //   • log_marginal: the Laplace approximation in θ of p(y, θ) with β
-//     integrated out (the nested form of the Laplace approximation).
-//   • WAIC and LOO: S = 1000 joint draws of [β, log disp] from the normal
-//     approximation above, the pointwise log-likelihood with per-draw
-//     dispersion (the explicit-disp overload of pointwise_loglik in
-//     waic.hpp).
-//
-// Until fix batch 18 the summaries were those of the joint normal
-// approximation in (β, log θ) at the joint mode, which put θ and φ too high
-// (owls data: θ 0.7374 for an exact 0.7302).
+//     integrated out (the nested form of the Laplace approximation), as
+//     before.
+//   • WAIC and LOO: draws of the mixture, each with the dispersion of its
+//     point.
 //
 // Setting model.posterior_mean here makes fitting.cpp's
 // `if (model.posterior_mean.empty()) bayesian_summaries(...)` skip its
 // fallback.
 //
-// **Prior treatment.** PirlsObjective applies the β prior (inside
-// solve_pirls), the variance-component prior (empty for G == 0), the
-// Student-t σ and ν priors with their log-space Jacobians and the Gamma
-// priors of NB θ and beta φ (dispersion_prior_log_density, audit A5a-F5),
-// the same function as the optimiser that produced `saved_theta`. See the
-// coordination invariant at student_nu_prior_log_density.
+// **Prior treatment.** PirlsObjective and eval_pirls_grid_point apply the β
+// prior (inside solve_pirls), the Student-t σ and ν priors with their
+// log-space Jacobians and the Gamma priors of NB θ and beta φ
+// (dispersion_prior_log_density, audit A5a-F5), the same function as the
+// optimiser that produced `saved_theta`. See the coordination invariant at
+// student_nu_prior_log_density.
 static void no_re_bayesian_laplace(
     Model &model,
     const Family &fam,
@@ -9591,25 +8481,14 @@ static void no_re_bayesian_laplace(
     const Array<String> *coef_names,
     const Eigen::VectorXd *off_ptr)
 {
-	intptr_t n_disp = saved_theta.size();
-	if (n_disp <= 0) return;            // No dispersion params — nothing to do.
+	const intptr_t d = saved_theta.size();
+	if (d <= 0) return;            // No dispersion params — nothing to do.
 
-	// ── 1. The posterior of the dispersion parameters θ ───────────
-	// θ* (saved_theta) is the mode of p(θ | y) with β integrated out by
-	// the Laplace approximation (PirlsObjective::eval without random
-	// effects: the log posterior at β̂(θ), the conditional mode, plus
-	// ½ log|X'WX + Λ| with W the observed information; audit A5a-F3). It
-	// used to be the joint mode of (β, θ), which put NB θ and beta φ too
-	// high (owls data: θ 0.7374 for an exact 0.7302, SD 0.053). Its
-	// curvature there gives the posterior SD of θ, and the same function the
-	// log marginal likelihood.
-	const intptr_t d = n_disp;
-	const bool is_student = (fam.name == "student");
 	PirlsObjective obj_theta{fam, Xm, ym, lay, n, p, beta_hat, saved_n_chol, priors, coef_names, off_ptr, {}};
 	std::optional<Box> nu_box_theta;
-	if (is_student) nu_box_theta = student_nu_box(d, saved_n_chol + 1);
-	Eigen::MatrixXd H_theta = compute_fd_hessian(obj_theta, saved_theta, 1e-4,
-	                                             nu_box_theta ? &*nu_box_theta : nullptr);
+	if (fam.name == "student") nu_box_theta = student_nu_box(d, saved_n_chol + 1);
+	const Eigen::MatrixXd H_theta = compute_fd_hessian(obj_theta, saved_theta, 1e-4,
+	                                                   nu_box_theta ? &*nu_box_theta : nullptr);
 	Eigen::LDLT<Eigen::MatrixXd> ldlt_theta(H_theta);
 	if (ldlt_theta.info() != Eigen::Success || !ldlt_theta.isPositive())
 	{
@@ -9619,196 +8498,11 @@ static void no_re_bayesian_laplace(
 		// at least β posterior is still reported.
 		return;
 	}
-	const Eigen::MatrixXd Sigma_theta = ldlt_theta.solve(Eigen::MatrixXd::Identity(d, d));
-	if (!Sigma_theta.allFinite()) return;
 
-	// ── 2. β given θ, and how its mode moves with θ ───────────────
-	// p(β | θ, y) ≈ N(β̂(θ), S_β(θ)⁻¹), S_β = X'WX + Λ with the weights of
-	// the Laplace term above (beta_schur_log_det without random effects),
-	// and β̂(θ) ≈ β̂(θ*) + B (θ − θ*), B by central differences of the
-	// conditional mode. With θ ~ N(θ*, Σ_θ) the pair (β, θ) is then normal
-	// with Cov(θ) = Σ_θ, Cov(β, θ) = B Σ_θ and Cov(β) = S_β⁻¹ + B Σ_θ B'
-	// (the law of total variance): the summaries, the post hoc functions
-	// and the draws of WAIC and LOO below use it.
-	auto family_at = [&](const Eigen::VectorXd &th) {
-		if (fam.name == "negbin") return Family::negbin(std::exp(th[saved_n_chol]));
-		if (fam.name == "beta") return Family::beta(std::exp(th[saved_n_chol]));
-		if (is_student)
-			return Family::student(std::exp(th[saved_n_chol]),
-			                       std::clamp(std::exp(th[saved_n_chol + 1]), NU_MIN, NU_MAX));
-		return fam;
-	};
-	const std::vector<Eigen::MatrixXd> no_D;
-	const std::vector<double> no_log_det;
-	auto mode_at = [&](const Eigen::VectorXd &th) {
-		return solve_pirls(no_D, no_log_det, family_at(th), Xm, ym, lay, n, p, beta_hat,
-		                   Eigen::VectorXd(), priors, coef_names, off_ptr);
-	};
-	const ProfiledResult at_mode = mode_at(saved_theta);
-	if (!(at_mode.laplace_nll < 1e9) || at_mode.mu.size() != n || at_mode.laplace_w.size() != n) return;
-	Eigen::MatrixXd S_beta;
-	{
-		const Eigen::MatrixXd Lambda = (priors && coef_names)
-		    ? resolve_fixed_prior(*priors, *coef_names, p).precision() : Eigen::MatrixXd::Zero(p, p);
-		Eigen::VectorXd w = at_mode.laplace_w, w_fb = at_mode.working_w;
-		if (is_student)
-		{
-			const double sg = std::exp(saved_theta[saved_n_chol]);
-			const double nu = std::clamp(std::exp(saved_theta[saved_n_chol + 1]), NU_MIN, NU_MAX);
-			for (intptr_t i = 0; i < n; i++)
-			{
-				const double r = ym[i] - at_mode.mu[i], den = nu * sg * sg + r * r;
-				w_fb[i] = (nu + 1.0) / den;
-				w[i] = (nu + 1.0) * (nu * sg * sg - r * r) / (den * den);
-			}
-		}
-		// The weights of joint_beta_laplace_term: observed information if
-		// S_β is positive definite with it, else the working weights.
-		const std::vector<Eigen::MatrixXd> none;
-		if (!beta_schur_log_det(w, Xm, none, lay, n, p, Lambda)) w = w_fb;
-		S_beta = Lambda;
-		S_beta.noalias() += Xm.transpose() * w.asDiagonal() * Xm;
-	}
-	Eigen::LLT<Eigen::MatrixXd> llt_beta(S_beta);
-	if (llt_beta.info() != Eigen::Success) return;
-	const Eigen::MatrixXd V_cond = llt_beta.solve(Eigen::MatrixXd::Identity(p, p));
+	inla_grid_integrate_pirls(model, obj_theta, saved_theta, fam, Xm, ym, lay, n, p, saved_n_chol, beta_hat,
+	                          priors, coef_names, off_ptr, Eigen::VectorXd(), &H_theta);
 
-	Eigen::MatrixXd B(p, d);
-	for (intptr_t k = 0; k < d; k++)
-	{
-		const double h = 1e-3;
-		Eigen::VectorXd tp = saved_theta, tm = saved_theta;
-		tp[k] += h;
-		tm[k] -= h;
-		if (nu_box_theta)
-		{
-			tp[k] = std::min(tp[k], nu_box_theta->hi[k]);
-			tm[k] = std::max(tm[k], nu_box_theta->lo[k]);
-		}
-		const ProfiledResult rp = mode_at(tp), rm = mode_at(tm);
-		if (!(rp.laplace_nll < 1e9) || !(rm.laplace_nll < 1e9) || !(tp[k] > tm[k])) return;
-		B.col(k) = (rp.beta - rm.beta) / (tp[k] - tm[k]);
-	}
-
-	// The joint covariance of φ = [β, log dispersion(s)] around
-	// φ̂ = [β̂(θ*), θ*].
-	intptr_t D = p + n_disp;
-	Eigen::VectorXd phi_hat(D);
-	for (intptr_t j = 0; j < p; j++) phi_hat[j] = at_mode.beta[j];
-	for (intptr_t k = 0; k < n_disp; k++) phi_hat[p + k] = saved_theta[k];
-	Eigen::MatrixXd Sigma(D, D);
-	Sigma.bottomRightCorner(d, d) = Sigma_theta;
-	Sigma.topRightCorner(p, d) = B * Sigma_theta;
-	Sigma.bottomLeftCorner(d, p) = Sigma.topRightCorner(p, d).transpose();
-	Sigma.topLeftCorner(p, p) = V_cond + B * Sigma_theta * B.transpose();
-	if (!Sigma.allFinite()) return;
-
-	// ── 3. β posterior covariance (marginal over dispersion) ──────
-	// Replaces the Henderson conditional vcov(β | dispersion).
-	Eigen::MatrixXd vcov_beta = Sigma.topLeftCorner(p, p);
-	bool ok_vcov = vcov_beta.allFinite();
-	for (intptr_t j = 0; ok_vcov && j < p; j++)
-		if (vcov_beta(j, j) <= 0) ok_vcov = false;
-	// The table below describes N(β̂, vcov) when vcov is this covariance
-	// (audit A7-F9); otherwise the post hoc functions say they approximate.
-	model.posterior = PosteriorForm();
-	if (ok_vcov) model.posterior.kind = "gaussian";
-	if (ok_vcov)
-	{
-		for (intptr_t i = 0; i < p; i++)
-			for (intptr_t j = 0; j < p; j++)
-				model.vcov(i, j) = vcov_beta(i, j);
-	}
-
-	// ── 4. β posterior summaries ────────────────────────────────
-	boost::math::normal_distribution<double> normal;
-	double z_975 = boost::math::quantile(normal, 0.975);
-
-	model.posterior_mean   = Array<double>(p, 0.0);
-	model.posterior_mode   = Array<double>(p, 0.0);
-	model.posterior_median = Array<double>(p, 0.0);
-	model.posterior_sd     = Array<double>(p, 0.0);
-	model.ci_lower         = Array<double>(p, 0.0);
-	model.ci_upper         = Array<double>(p, 0.0);
-	model.pd               = Array<double>(p, 0.0);
-
-	for (intptr_t j = 0; j < p; j++)
-	{
-		double mean = phi_hat[j];                                         // β̂(θ*)
-		double sd   = std::sqrt(std::max(vcov_beta(j, j), 0.0));
-		model.posterior_mean[j]   = mean;
-		model.posterior_mode[j]   = mean;                              // Gaussian: mode = mean
-		model.posterior_median[j] = mean;                              // Gaussian: median = mean
-		model.posterior_sd[j]     = sd;
-		model.ci_lower[j]         = mean - z_975 * sd;
-		model.ci_upper[j]         = mean + z_975 * sd;
-		model.pd[j]               = (sd > 0)
-		                                  ? boost::math::cdf(normal, std::abs(mean) / sd)
-		                                  : 1.0;
-	}
-
-	// Update se / stat / p for compatibility with older display code.
-	for (intptr_t j = 0; j < p; j++)
-	{
-		model.se[j]   = model.posterior_sd[j];
-		model.stat[j] = (model.se[j] > 0)
-		                      ? model.beta[j] / model.se[j]
-		                      : 0.0;
-		model.p[j]    = std::numeric_limits<double>::quiet_NaN();
-	}
-
-	// ── 5. Dispersion posterior summaries (lognormal approximation) ──
-	//
-	// Each dispersion parameter is parameterised on the log scale and is
-	// approximately Gaussian under the joint Laplace approximation, so it
-	// is exactly lognormal in linear space. write_lognormal_hyper handles
-	// the back-transform, the CI, and (for ν) the support clamp; see its
-	// header for the full derivation.
-
-	intptr_t n_hyper = n_disp;
-	model.hyper_names           = Array<String>(n_hyper, String());
-	model.hyper_posterior_mean  = Array<double>(n_hyper, 0.0);
-	model.hyper_posterior_sd    = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_lower        = Array<double>(n_hyper, 0.0);
-	model.hyper_ci_upper        = Array<double>(n_hyper, 0.0);
-
-	if (fam.name == "negbin")
-	{
-		double log_th  = saved_theta[0];
-		double log_sd  = std::sqrt(std::max(Sigma(p, p), 0.0));
-		write_lognormal_hyper(model, 0, String("theta(NB)"),
-		                       log_th, log_sd, z_975, 1e-10);
-	}
-	else if (fam.name == "beta")
-	{
-		double log_phi = saved_theta[0];
-		double log_sd  = std::sqrt(std::max(Sigma(p, p), 0.0));
-		write_lognormal_hyper(model, 0, String("phi(beta)"),
-		                       log_phi, log_sd, z_975, 1e-10);
-	}
-	else if (fam.name == "student")
-	{
-		// σ ∈ (0, ∞)
-		{
-			double log_sigma = saved_theta[0];
-			double log_sd    = std::sqrt(std::max(Sigma(p, p), 0.0));
-			write_lognormal_hyper(model, 0, String("sigma(student)"),
-			                       log_sigma, log_sd, z_975, 1e-10);
-		}
-		// ν ∈ [NU_MIN, NU_MAX] (the same clamp solve_pirls / LaplaceJointObjective use).
-		// log ν stays right-skewed on near-Gaussian data, so integrate the
-		// slice numerically (see write_slice_hyper); lognormal as fallback.
-		if (!write_slice_hyper(model, 1, String("nu(student)"), obj_theta,
-		                       saved_theta, Sigma_theta, saved_n_chol + 1, NU_MIN, NU_MAX))
-		{
-			double log_nu = saved_theta[1];
-			double log_sd = std::sqrt(std::max(Sigma(p + 1, p + 1), 0.0));
-			write_lognormal_hyper(model, 1, String("nu(student)"),
-			                       log_nu, log_sd, z_975, NU_MIN, NU_MAX);
-		}
-	}
-
-	// ── 6. Laplace log marginal likelihood ─────────────────────
+	// ── Laplace log marginal likelihood ─────────────────────────
 	// The Laplace approximation in θ of p(y, θ) with β integrated out
 	// (the objective of θ*, which has the normalising constants of the
 	// priors): the nested form of the Laplace approximation in (β, θ).
@@ -9821,67 +8515,6 @@ static void no_re_bayesian_laplace(
 			log_det_H += std::log(std::max(diag_D[j], 1e-30));
 		model.log_marginal = -nlp + 0.5 * d * log_2pi - 0.5 * log_det_H;
 	}
-
-	// ── 7. WAIC and LOO via joint posterior sampling ──────────
-	//
-	// The actual bug fix: previous behaviour drew β only from
-	// N(β̂, vcov_β), holding dispersion fixed across S draws — so
-	// p_waic counted only β uncertainty (~p_waic ≈ p) and missed the
-	// 1–2 extra dispersion parameters. Now we draw [β, log disp]
-	// jointly and pass per-draw disp to pointwise_loglik(family, disp[]).
-	constexpr int S = 1000;
-	constexpr unsigned int SEED = 12345;
-
-	Eigen::LLT<Eigen::MatrixXd> chol_post(Sigma);
-	if (chol_post.info() != Eigen::Success) return;
-
-	std::function<double(double)> linkinv_fn;
-	if (fam.name == "beta") {
-		linkinv_fn = [](double eta) { return 1.0 / (1.0 + std::exp(-eta)); };
-	} else if (fam.name == "negbin") {
-		linkinv_fn = [](double eta) { return std::exp(std::clamp(eta, -30.0, 30.0)); };
-	} else {
-		// Student: identity link
-		linkinv_fn = [](double eta) { return eta; };
-	}
-
-	std::vector<double> loglik_matrix(static_cast<size_t>(n) * S);
-	std::mt19937 rng(SEED);
-	std::normal_distribution<double> std_normal(0.0, 1.0);
-
-	for (int s = 0; s < S; s++)
-	{
-		// Draw φ^(s) ~ N(φ̂, Σ).
-		Eigen::VectorXd z(D);
-		for (intptr_t j = 0; j < D; j++) z[j] = std_normal(rng);
-		Eigen::VectorXd phi_s = phi_hat + chol_post.matrixL() * z;
-
-		Eigen::VectorXd beta_s = phi_s.head(p);
-
-		double disp[2] = {0.0, 0.0};
-		if (fam.name == "negbin" || fam.name == "beta")
-		{
-			disp[0] = std::max(std::exp(phi_s[p]), 1e-10);
-		}
-		else if (fam.name == "student")
-		{
-			disp[0] = std::max(std::exp(phi_s[p]),     1e-10);             // σ
-			disp[1] = std::clamp(std::exp(phi_s[p + 1]), NU_MIN, NU_MAX);      // ν
-		}
-
-		Eigen::VectorXd eta = Xm * beta_s;
-		if (off_ptr) eta += *off_ptr;
-
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double mu_i = linkinv_fn(eta[i]);
-			loglik_matrix[static_cast<size_t>(i) * S + s] =
-				pointwise_loglik(ym[i], mu_i, fam.name, disp);
-		}
-	}
-
-	compute_waic_from_loglik(model, loglik_matrix, n, S);
-	compute_loo_from_loglik(model, loglik_matrix, n, S);
 }
 
 
@@ -12316,7 +10949,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// three sites:
 	//   (1) PirlsObjective::eval        (outer frequentist optimizer, ~2048)
 	//   (2) LaplaceJointObjective::eval (Phase 2 joint optimizer,    ~2207)
-	//   (3) eval_pirls_grid_point       (Bayesian CCD grid,          ~3287)
+	//   (3) eval_pirls_grid_point       (Bayesian integration grid)
 	// Because the optimizer (1) already minimises the hybrid-Laplace
 	// surface, delta_nll computed here is ≈ 0 at convergence — this
 	// block is a no-op when the fit converged from PirlsObjective.
@@ -12644,23 +11277,61 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			                           fam, Xm, ym, lay, n, p, saved_n_chol,
 			                           saved_beta_init, priors, coef_names, off_ptr,
 			                           final_inner.u);
+
+			// Separation by the fixed effects (audit A5b-F6): if a direction b
+			// of the coefficients separates the data (x_i'b ≥ 0 where y = 1,
+			// ≤ 0 where y = 0; counts all 0 where some coefficients act alone),
+			// the likelihood increases along it whatever the random effects,
+			// and the posterior rests on the prior on that side, as in a model
+			// without random effects (bayesian_adjust). Detected as there,
+			// on a fit of the fixed effects alone (an ML fit, which runs off
+			// to infinity along such a direction).
+			if (fam.name == "binomial" || fam.name == "poisson" || fam.name == "negbin")
+			{
+				try
+				{
+					const Family fam_sep = fam.name == "binomial" ? fam : Family::poisson();
+					const auto t_sep = std::chrono::steady_clock::now();
+					Model fe = glm(y, X, fam_sep, false, 200, offset);
+					if (diag_grid_on())
+						std::fprintf(stderr, "PHON_DIAG_GRID timing: separation check %.3f s\n",
+						             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_sep).count());
+					intptr_t n_boundary = 0;
+					auto sep = separated_coefficients(y, X, fe.fitted, fam_sep.name, &n_boundary);
+					if (!sep.empty())
+					{
+						std::string names;
+						for (size_t k = 0; k < sep.size(); k++)
+						{
+							if (k) names += (k + 1 == sep.size()) ? " and " : ", ";
+							const intptr_t j = sep[k];
+							names += (coef_names && j < coef_names->size())
+							         ? std::string((*coef_names)[j].data(), (size_t) (*coef_names)[j].size())
+							         : "#" + std::to_string(j + 1);
+						}
+						std::string msg = (fam.name == "binomial" ? std::string("The data are separated by the fixed effects")
+						                   : std::string("The response is 0 in a part of the data that some fixed effects describe on their own"))
+						                  + ": for " + names + ", the posterior rests on the prior on one side and is skewed, so "
+						                  "its normal approximation given the hyperparameters is rough.";
+						if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+						model.fit_warning.append(String(msg.data(), (intptr_t) msg.size()));
+						model.well_identified = false;
+					}
+				}
+				catch (std::exception &)
+				{
+					// The check is a diagnostic: a fit of the fixed effects alone
+					// that cannot be made leaves the model as it is.
+				}
+			}
 		}
 		else if (!is_gaussian && saved_theta.size() > 0 && G == 0)
 		{
-			// Fixed-effects-only Bayesian non-Gaussian (Student-t, NB, Beta).
-			// The INLA paths above are gated on G > 0 because the CCD grid
-			// integrates over (chol_params, log dispersion) — for G == 0
-			// chol_params is empty and the grid would be 1-D (NB/Beta) or
-			// 2-D (Student-t) over log-dispersion only.
-			//
-			// Rather than degenerate inla_grid_integrate_pirls, run a
-			// dedicated joint Laplace approximation on φ = [β, log disp]
-			// directly (see no_re_bayesian_laplace for details). This
-			// fixes the WAIC dispersion-fixed bug — previously
-			// bayesian_summaries() in fitting.cpp drew β samples but read
-			// model.sigma / model.nu / model.theta / model.phi unchanged
-			// across all S draws, undercounting p_waic by the number of
-			// dispersion params.
+			// Fixed-effects-only Bayesian non-Gaussian (Student-t, NB, Beta):
+			// the same rule over the dispersion parameters alone (1-D for
+			// NB/Beta, 2-D for Student-t), with its own Laplace log marginal
+			// (see no_re_bayesian_laplace). WAIC and LOO draw the
+			// dispersion with β, so that p_waic counts it.
 			no_re_bayesian_laplace(model, fam, Xm, ym, lay, n, p,
 			                        saved_n_chol, saved_theta, beta_hat,
 			                        priors, coef_names, off_ptr);

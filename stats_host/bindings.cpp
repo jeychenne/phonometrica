@@ -659,6 +659,10 @@ void register_model_fields(Runtime &rt)
 	                    [](const Model &m) { return to_numarray(m.hyper_ci_lower); });
 	rt.add_field<Model>("hyper_ci_upper",
 	                    [](const Model &m) { return to_numarray(m.hyper_ci_upper); });
+	// Integration over the hyperparameters (Bayesian fits): number of points,
+	// effective sample size of their weights (NaN for the deterministic rules).
+	rt.add_field<Model>("integration_points", [](const Model &m) { return m.integration_points; });
+	rt.add_field<Model>("integration_ess", [](const Model &m) { return m.integration_ess; });
 
 	// Random-effects summary: flat "sd(term|group)" layout parallel to hyper_*,
 	// plus a final "sd(residual)" for Gaussian mixed models (old dispatcher parity).

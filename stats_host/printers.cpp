@@ -213,6 +213,14 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 					          m.hyper_posterior_mean[i], m.hyper_posterior_sd[i],
 					          m.hyper_ci_lower[i], m.hyper_ci_upper[i]);
 				}
+				if (m.integration_points > 0)
+				{
+					if (std::isfinite(m.integration_ess))
+						emit(iso, "(integrated over %ld points, effective sample size %.0f)\n",
+						     (long) m.integration_points, m.integration_ess);
+					else
+						emit(iso, "(integrated over %ld points)\n", (long) m.integration_points);
+				}
 			}
 			else
 			{

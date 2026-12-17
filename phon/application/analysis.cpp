@@ -675,6 +675,12 @@ void Analysis::write()
 		add_data_node(mn, "NullDeviance", format_scalar(m.null_deviance));
 		add_data_node(mn, "DfNull", String::convert(m.df_null));
 		add_data_node(mn, "LogMarginal", format_scalar(m.log_marginal));
+		if (m.integration_points > 0)
+		{
+			// Bayesian fits: the integration over the hyperparameters.
+			add_data_node(mn, "IntegrationPoints", String::convert(m.integration_points));
+			add_data_node(mn, "IntegrationESS", format_scalar(m.integration_ess));
+		}
 		add_data_node(mn, "WAIC", format_scalar(m.waic));
 		add_data_node(mn, "PWAIC", format_scalar(m.p_waic));
 		add_data_node(mn, "LPPD", format_scalar(m.lppd));
@@ -1174,6 +1180,8 @@ void Analysis::load()
 					else if (name == "NullDeviance") m.null_deviance = parse_double_safe(text);
 					else if (name == "DfNull")   m.df_null = String(text).to_int();
 					else if (name == "LogMarginal") m.log_marginal = parse_double_safe(text);
+					else if (name == "IntegrationPoints") m.integration_points = std::max<intptr_t>(0, String(text).to_int());
+					else if (name == "IntegrationESS") m.integration_ess = parse_double_safe(text);
 					else if (name == "WAIC")     m.waic = parse_double_safe(text);
 					else if (name == "PWAIC")    m.p_waic = parse_double_safe(text);
 					else if (name == "LPPD")     m.lppd = parse_double_safe(text);

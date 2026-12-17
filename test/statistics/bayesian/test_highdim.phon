@@ -3,10 +3,11 @@
 # hyperparameters, validated against reference_highdim.json (brms HMC,
 # produced by gen_reference_highdim.R from highdim_synthetic.csv).
 #
-# The hyperparameter grid (central composite design) is a full
-# factorial up to d = 6 hyperparameters and a fractional factorial
-# beyond. The per-family suites stop at d = 6, so these models are the
-# ones that exercise the fractional design:
+# These models have the most hyperparameters of the suite. (They were
+# written when the integration over the hyperparameters was a central
+# composite design, a full factorial up to d = 6 and a fractional one
+# beyond, which they exercised; since fix batch 21 it is the sampling
+# rule of d >= 3, at its largest size here, 1024 points.)
 #
 #   G7 — f1 ~ vowel + (1 + vowel | speaker)                  Gaussian, d = 7
 #   G8 — f1 ~ vowel + (1 + vowel | speaker) + (1 | word)     Gaussian, d = 8

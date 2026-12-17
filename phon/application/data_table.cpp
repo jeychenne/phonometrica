@@ -564,6 +564,14 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 					          m.hyper_posterior_mean[i], m.hyper_posterior_sd[i],
 					          m.hyper_ci_lower[i], m.hyper_ci_upper[i]);
 				}
+				if (m.integration_points > 0)
+				{
+					if (std::isfinite(m.integration_ess))
+						rt.printf("(integrated over %ld points, effective sample size %.0f)\n",
+						          (long) m.integration_points, m.integration_ess);
+					else
+						rt.printf("(integrated over %ld points)\n", (long) m.integration_points);
+				}
 			}
 			else
 			{
@@ -2648,6 +2656,10 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_field<Model>("hyper_posterior_sd", [](const Model &m) { return to_numarray(m.hyper_posterior_sd); });
 	rt.add_field<Model>("hyper_ci_lower", [](const Model &m) { return to_numarray(m.hyper_ci_lower); });
 	rt.add_field<Model>("hyper_ci_upper", [](const Model &m) { return to_numarray(m.hyper_ci_upper); });
+	// Integration over the hyperparameters (Bayesian fits): number of points,
+	// effective sample size of their weights (NaN for the deterministic rules).
+	rt.add_field<Model>("integration_points", [](const Model &m) { return m.integration_points; });
+	rt.add_field<Model>("integration_ess", [](const Model &m) { return m.integration_ess; });
 
 	// Random-effects summary (frequentist mixed models): flat "sd(term|group)"
 	// layout parallel to hyper_*, plus a final "sd(residual)" for Gaussian.

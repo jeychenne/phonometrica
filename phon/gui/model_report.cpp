@@ -897,8 +897,15 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		}
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
-		blocks.push_back(std::make_unique<CardBlock>(tr("Hyperparameters"), tr("Posterior summaries of the variance components and dispersion"),
-		                                             std::move(children)));
+		QString caption = tr("Posterior summaries of the variance components and dispersion");
+		if (m.integration_points > 0)
+		{
+			caption += std::isfinite(m.integration_ess)
+			           ? tr(" (integrated over %1 points, effective sample size %2)")
+			                 .arg(m.integration_points).arg(QString::number(m.integration_ess, 'f', 0))
+			           : tr(" (integrated over %1 points)").arg(m.integration_points);
+		}
+		blocks.push_back(std::make_unique<CardBlock>(tr("Hyperparameters"), caption, std::move(children)));
 	}
 	if (m.is_bayesian())
 	{

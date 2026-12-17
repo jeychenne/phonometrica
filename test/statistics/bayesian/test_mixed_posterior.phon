@@ -13,9 +13,11 @@
 #     (sd(g), sd(residual)) and the Laplace log marginal likelihood against
 #     the same computation in R (with beta and the speakers integrated out,
 #     M(theta) is exact); the posterior SDs of the coefficients and the
-#     mean of sd(g) against the exact posterior (a fine grid in theta). The
-#     engine integrates over theta with a central composite design, whose
-#     error dominates these gaps (see CCD_SD_TOL).
+#     mean of sd(g) against the exact posterior (a fine grid in theta).
+#     (The tolerances were set when the engine integrated over theta with
+#     a central composite design, whose error dominated these gaps; since
+#     fix batch 21 it uses a lattice, and test_integration_rule.phon tests
+#     the integration itself more tightly: see CCD_SD_TOL.)
 #  2. The same models written s(g, bs=re) (a GAM, integrated over its
 #     hyperparameters with a finer rule): the same log marginal likelihood
 #     and the same mode.
@@ -76,10 +78,11 @@ start_section("BAYESIAN MIXED MODELS: HYPERPARAMETERS WITH THE FIXED EFFECTS INT
 var MODE_TOL = 1e-5
 var LAPLACE_TOL = 1e-4
 # The posterior SDs of the coefficients against the exact posterior: the
-# central composite design over theta (two hyperparameters: 9 points) is
-# the error. Measured: 1.002 to 1.076 of exact (6 to 40 speakers); the old
-# target (beta at its conditional mode) gave 0.66 to 0.88 on the models
-# with between-speaker predictors. Tolerance 0.10.
+# central composite design over theta (two hyperparameters: 9 points) was
+# the error. Measured with fix batch 18: 1.002 to 1.076 of exact (6 to 40
+# speakers); the old target (beta at its conditional mode) gave 0.66 to
+# 0.88 on the models with between-speaker predictors. Tolerance 0.10 (left
+# as it was with the lattice of fix batch 21).
 var CCD_SD_TOL = 0.10
 # Posterior means: measured within 0.011 exact SD. Tolerance 0.05.
 var MEAN_TOL = 0.05

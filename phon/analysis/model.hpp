@@ -150,7 +150,7 @@ struct PosteriorForm
 // Not serialised — used only during the fitting session.
 struct GridSummary
 {
-	int n_points = 0;                 // number of CCD grid points
+	int n_points = 0;                 // number of points of the integration over θ
 	int n_beta = 0;                   // number of fixed-effect coefficients (p)
 	int n_theta = 0;                  // dimension of outer θ vector
 	std::vector<double> weights;      // n_points (normalised)
@@ -542,6 +542,16 @@ struct Model
 	double se_loo  = std::numeric_limits<double>::quiet_NaN();  // standard error of LOO-IC
 	Array<double> elpd_loo_i;  // per-observation LOO elpd (for comparison SE)
 	Array<double> pareto_k;    // per-observation Pareto k diagnostic
+
+	// ---- Integration over the hyperparameters (Bayesian fits) ----
+	// The number of points the posterior of the coefficients is mixed over
+	// (the hyperparameter values of the rule: axis nodes, lattice points or
+	// sampled points), and the effective sample size of their weights when
+	// they are sampled (three or more hyperparameters, and Bayesian GAMs;
+	// NaN for the deterministic rules of one and two hyperparameters). 0 and
+	// NaN for fits without such an integration.
+	intptr_t integration_points = 0;
+	double integration_ess = std::numeric_limits<double>::quiet_NaN();
 
 	// ---- Grid integration summary (not serialised) ----
 	// Populated by inla_grid_integrate_* for later use by PPC.

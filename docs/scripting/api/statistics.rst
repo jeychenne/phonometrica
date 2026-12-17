@@ -1453,7 +1453,7 @@ equals the mean; they may differ for small samples.
 .. attribute:: posterior_median
 
 Array of posterior medians (0.5 quantile of the marginal posterior) for each fixed-effect
-coefficient. Computed from the mixture CDF for grid-integrated models.
+coefficient. Computed from the CDF of the mixture for models integrated over their hyperparameters.
 
 .. attribute:: posterior_sd
 
@@ -1479,7 +1479,8 @@ interval excludes 0.
 
 .. attribute:: hyper_names
 
-List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"sd(residual)"``). A
+List of hyperparameter labels (e.g. ``"sd(Intercept|speaker)"``, ``"cor(Intercept,x|speaker)"``,
+``"sd(residual)"``, ``"theta(NB)"``, ``"phi(beta)"``, ``"sigma(student)"``, ``"nu(student)"``). A
 Bayesian GAM has one for the standard deviation of each smooth: ``"sd(s(x))"``,
 ``"sd(s(x:a))"`` for level ``a`` of a by-factor smooth, ``"sd(s(x):g[b-a])"`` for a difference
 smooth, ``"sd(s(x):z)"`` for a numeric by-variable, ``"sd(te(x*z))[x]"`` for each
@@ -1490,21 +1491,45 @@ wiggliness, then the two straight-line directions).
 
 .. attribute:: hyper_posterior_mean
 
-Array of hyperparameter posterior means, in the same order as ``hyper_names``. For mixed models the posterior
+Array of hyperparameter posterior means, in the same order as ``hyper_names``: the mean of the parameter itself
+(the standard deviation, the correlation, σ, θ, φ or ν), not of its logarithm. For mixed models the posterior
 of the hyperparameters is that with the coefficients and the random effects integrated out (exactly for a
-Gaussian model, by the Laplace approximation otherwise), summarized over the integration grid.
+Gaussian model, by the Laplace approximation otherwise); it is summarized over the weighted points of the
+integration over the hyperparameters (see the section *Estimation method* of the manual's chapter on
+statistical analysis), as are those of GAMs and of negative binomial, beta and Student *t* models without random
+effects.
 
 .. attribute:: hyper_posterior_sd
 
-Array of hyperparameter posterior standard deviations.
+Array of hyperparameter posterior standard deviations (of the parameter itself, as the mean).
 
 .. attribute:: hyper_ci_lower
 
-Array of lower bounds of the 95% credible intervals for the hyperparameters.
+Array of lower bounds of the 95% credible intervals for the hyperparameters: the 2.5% quantile of the weighted
+points, taken on the scale of the logarithm (a standard deviation or a dispersion parameter) or of the Fisher
+transform (a correlation) and transformed back. With one hyperparameter the density tabulated along its axis is
+interpolated between the points; with two, each point of the lattice is spread over its cell. The mean, the SD and
+the interval describe the same distribution. The bounds rest on the tails of the posterior and are less accurate
+than the mean, especially for a standard deviation close to zero.
 
 .. attribute:: hyper_ci_upper
 
-Array of upper bounds of the 95% credible intervals for the hyperparameters.
+Array of upper bounds of the 95% credible intervals for the hyperparameters (the 97.5% quantile, as above).
+
+.. attribute:: integration_points
+
+The number of values of the hyperparameters that the posterior is mixed over (an integer): the nodes of the
+density tabulated along its axis (one hyperparameter), the points of the lattice (two), or the 256 + 128 *d*
+points sampled (*d* ≥ 3, at most 1024; 128 + 64 *d*, at most 512, for a GAM). 0 for a fit that is not integrated
+over hyperparameters (a frequentist fit, a Bayesian binomial or Poisson model without random effects).
+
+.. attribute:: integration_ess
+
+The effective sample size of the weights of the sampled points, 1 / Σ w², with the weights normalized
+(three or more hyperparameters in a mixed model, every Bayesian GAM): between 1 and ``integration_points``, and
+low when a few points carry most of the weight. Below 15% of ``integration_points`` the fit also warns that the
+posterior of the hyperparameters was hard to integrate. NaN for the deterministic rules of one and two
+hyperparameters, and for fits that are not integrated over hyperparameters.
 
 Example::
 

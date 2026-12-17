@@ -222,7 +222,7 @@ start_section("PRIOR DEFAULTS: RANDOM SLOPES AT THE MEANS OF THE PREDICTORS")
 # twice the gaps measured when the test was written (in parentheses), with
 # those of the same fits under the priors on the raw covariance (fix batch 16).
 # x0 is x centred, xc = x - 1970 (mean 2.8, 0.16 SD of x).
-function pd_random_shift(tag as String, fa as String, fb as String, slopes as List, slope_hyper as List, rtol as Number, marg_atol as Number)
+function pd_random_shift(tag as String, fa as String, fb as String, slopes as List, slope_hyper as List, rtol as Number, hyper_rtol as Number, marg_atol as Number)
     var a = pd_fit(fa, "gaussian", Prior())
     var b = pd_fit(fb, "gaussian", Prior())
     var ones = []
@@ -231,7 +231,7 @@ function pd_random_shift(tag as String, fa as String, fb as String, slopes as Li
     end
     pd_coefs(tag & ", shift", a, b, slopes, ones, rtol)
     for k in slope_hyper do
-        pd_close(tag & ", shift: mean of " & a.hyper_names[k], a.hyper_posterior_mean[k], b.hyper_posterior_mean[k], rtol)
+        pd_close(tag & ", shift: mean of " & a.hyper_names[k], a.hyper_posterior_mean[k], b.hyper_posterior_mean[k], hyper_rtol)
     end
     pd_predict(tag & ", shift", a, b, rtol, 1e-9)
     pd_marginal(tag & ", shift", a, b, 0, marg_atol)
@@ -239,12 +239,28 @@ end
 # (1 + x|g), x0 against xc: sd(x|g) 0.84%, slope 0.11%, predictions and their
 # SE 0.09%, log marginal 0.007 (raw covariance: 1.4%, 0.13%, 0.41%, 0.025).
 # sd(x|g) is hyperparameter 2, sd(residual) 4.
-pd_random_shift("(1 + x|g)", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 0.02, 0.015)
+#
+# Since fix batch 21 the integration over these four (seven) hyperparameters
+# is by importance sampling (256 + 128 d points), and the two fits sample
+# different points: the means of the hyperparameters then differ by the
+# Monte Carlo error of each, which is larger than the gaps above for the SDs
+# of the slopes (8 speakers, a broad posterior). Measured over 21 seeds of
+# the rule (PHON_HYPER_SEED; the two fits with the same seed), the gap of
+# the mean of sd(x|g) is 5.0% at the median and 10.8% at most (3.5% with
+# the engine's seed), with 20 seeds giving 0.4142 and 0.4144 on average:
+# the gap is sampling error, not a difference between the posteriors.
+# Coefficients and predictions keep their tolerance (slope SD gap at most
+# 1.4%). Hyperparameter means: 0.12.
+pd_random_shift("(1 + x|g)", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 0.02, 0.12, 0.015)
 # Two slopes (q = 3), (x0, zc) against (xc, z), z with mean 0.5 (1.7 SD of z):
 # sd(x|g) 4.7%, sd(z|g) 6.9%, slopes 3.6%, predictions 0.8%, log marginal 0.15
 # (raw covariance: 2.8%, 39%, 6.5%, 2.2%, 0.33). sd(x|g) 2, sd(z|g) 3,
-# sd(residual) 7.
-pd_random_shift("(1 + x + z|g)", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 0.10, 0.3)
+# sd(residual) 7. With the sampling rule of fix batch 21 (seven
+# hyperparameters, 1024 points), over 21 seeds: sd(x|g) 3.3% at the median
+# and 20.3% at most, sd(z|g) 7.2% and 15.6% (12.5% with the engine's
+# seed), slope SDs at most 5.0%; hyperparameter means 0.25, the rest as
+# before.
+pd_random_shift("(1 + x + z|g)", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 0.10, 0.25, 0.3)
 
 # With x centred (to the rounding of the data file), T is the identity to
 # rounding: the fit is that of the priors on the raw covariance (set_lkj(p, 1)

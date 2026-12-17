@@ -1,0 +1,245 @@
+# =====================================================================
+# test_integration_rule.phon — the integration over the hyperparameters
+# of Bayesian mixed models, and of models without random effects in the
+# negative binomial family (fix batch 21: audit A5b-F1, F2, F4, F6).
+#
+# The posterior of the coefficients is a mixture over values theta_k of
+# the hyperparameters: the nodes of the posterior of theta tabulated along
+# its axis (one hyperparameter), a lattice of step 0.5 SD (two), or 256 +
+# 128 d points sampled from the axis densities and a multivariate t (three
+# or more). The hyperparameters are summarised from the same weighted
+# points. The design this replaced, every point 3 SDs from the mode, put
+# coefficient SDs 5 to 15 % off with few groups or a binary response, and
+# summarised the hyperparameters as lognormal or Fisher z.
+#
+#  1. Gaussian random intercepts (two hyperparameters), exact posterior:
+#     coefficient SDs within 0.5 %, interval bounds within 0.01 SD, the
+#     mean of the speaker SD within 1 % and its bounds within 0.3 of its
+#     posterior SD.
+#  2. Crossed random intercepts (three) and a random slope with a
+#     correlation (four), exact posterior: SDs within 3 % and 4 %, bounds
+#     within 0.07 SD; the hyperparameter means within 5 %; the correlation
+#     within 0.05, its bounds within 0.15.
+#  3. Binary and Poisson random intercepts (one hyperparameter): the
+#     exact posterior is out of reach of the Laplace approximation (the
+#     normal approximation given theta makes binary SDs 2 to 8 % too
+#     small, which no rule over theta removes); the tests check the values
+#     the same approximations give with no integration error (the audit's
+#     fine lattice in R), within 0.005 of the SD ratio, and the speaker
+#     SD's mean within 1 % of what they give.
+#  4. Negative binomial without random effects: theta's mean and interval
+#     against the exact posterior (the interval used to hold 82 % of it).
+#  5. (1|g) against s(g, bs=re): Gaussian SDs within 2 %.
+#  6. The fields integration_points and integration_ess; the same fit
+#     twice gives the same results; separation by the fixed effects is
+#     reported in a mixed model.
+#
+# References: the exact posteriors of the audit (A5b, out/
+# regression_targets.txt and out/check_nore_disp.txt: closed forms given
+# theta, then a fine lattice or 60,000 importance-sampling points over
+# theta; quadrature for the binary, Poisson and negative binomial models),
+# copied below with five significant digits. Data:
+# test/data/integration_rule (README.md there).
+# =====================================================================
+
+import stat_assert
+
+function ir_data(name as String)
+    return load(resolve_data_path("integration_rule/" & name & ".tsv"))
+end
+
+# |a - b| <= tol * scale
+function ir_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
+    var diff = abs(a - b)
+    if diff <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (difference " & to_string(diff / scale) & " of the scale " & to_string(scale) & ", tolerance " & to_string(tol) & ")")
+    end
+end
+
+function ir_true(label as String, ok as Boolean, detail as String)
+    if ok then
+        record_pass()
+    else
+        record_fail(label & ": " & detail)
+    end
+end
+
+# The coefficients of m against an exact posterior: SD ratio within sd_tol
+# of 1, both bounds within b_tol exact SDs.
+function ir_coefs(tag as String, m, mean as List, sd as List, lo as List, hi as List, sd_tol as Number, b_tol as Number)
+    for j = 1 to len(sd) do
+        ir_within(tag & " SD of coefficient " & j, m.posterior_sd[j], sd[j], sd[j], sd_tol)
+        ir_within(tag & " lower bound of coefficient " & j, m.ci_lower[j], lo[j], sd[j], b_tol)
+        ir_within(tag & " upper bound of coefficient " & j, m.ci_upper[j], hi[j], sd[j], b_tol)
+        ir_within(tag & " mean of coefficient " & j, m.posterior_mean[j], mean[j], sd[j], b_tol)
+    end
+end
+
+# A hyperparameter (an SD): mean within m_tol (relative), bounds within
+# b_tol of its exact posterior SD.
+function ir_hyper(tag as String, m, k as Integer, mean as Number, sd as Number, lo as Number, hi as Number, m_tol as Number, b_tol as Number)
+    var name = m.hyper_names[k]
+    ir_within(tag & " mean of " & name, m.hyper_posterior_mean[k], mean, mean, m_tol)
+    ir_within(tag & " lower bound of " & name, m.hyper_ci_lower[k], lo, sd, b_tol)
+    ir_within(tag & " upper bound of " & name, m.hyper_ci_upper[k], hi, sd, b_tol)
+end
+
+function ir_binary_prior()
+    var p = Prior()
+    set_fixed(p, "Intercept", 0, 2.5)
+    set_fixed(p, "x", 0, 2.5)
+    set_variance(p, "pc", 1, 0.05)
+    return p
+end
+
+start_section("BAYESIAN MIXED MODELS: INTEGRATION OVER THE HYPERPARAMETERS (A5b-F1, F2, F4, F6)")
+
+# ── 1. Gaussian random intercepts, d = 2 (lattice) ───────────────────
+#
+# Default priors (Prior()). G1: 5 speakers x 8, a within and a between
+# predictor; G3: 10 x 6, no speaker variance. Measured with batch 21: SD
+# ratios 0.9992 to 0.9998 (G1; before 1.025 to 1.106) and 0.9998 to 0.9999
+# (G3; before 0.950 to 0.997); bounds within 0.0008 SD (before 0.19 and
+# 0.11); speaker SD mean 1.0024 and 1.0056 of the exact one (before 1.044,
+# 0.828), its bounds within 0.27 of its posterior SD (G3's upper bound;
+# before 0.92).
+try
+    var m = fit("y ~ x + z + (1|g)", ir_data("g1"), "gaussian", Prior())
+    ir_coefs("G1", m, [600.18, 3.9721, 51.779], [29.742, 1.2056, 28.789], [541.85, 1.6012, -7.7102], [659.25, 6.3556, 109.18], 0.005, 0.01)
+    ir_hyper("G1", m, 1, 26.788, 15.686, 6.3791, 68.624, 0.01, 0.3)
+    ir_hyper("G1", m, 2, 30.456, 3.873, 23.927, 38.962, 0.01, 0.3)
+    ir_true("G1 integration_points", m.integration_points > 100, "got " & to_string(m.integration_points))
+    ir_true("G1 integration_ess", m.integration_ess != m.integration_ess, "a lattice has no effective sample size (NaN), got " & to_string(m.integration_ess))
+    # 5. The same model with s(g, bs=re): coefficient SDs and the mean of
+    # the speaker SD within 2 % (measured: within 0.4 %).
+    var gm = fit("y ~ x + z + s(g, bs=re)", ir_data("g1"), "gaussian", Prior())
+    for j = 1 to 3 do
+        ir_within("G1 (1|g) against s(g, bs=re), SD of coefficient " & j, m.posterior_sd[j], gm.posterior_sd[j], gm.posterior_sd[j], 0.02)
+    end
+    ir_within("G1 (1|g) against s(g, bs=re), mean of the speaker SD", m.hyper_posterior_mean[1], gm.hyper_posterior_mean[1], gm.hyper_posterior_mean[1], 0.02)
+    ir_true("GAM integration_points", gm.integration_points == 256, "got " & to_string(gm.integration_points))
+    ir_true("GAM integration_ess", gm.integration_ess > 0 and gm.integration_ess <= 256, "got " & to_string(gm.integration_ess))
+catch err
+    record_fail("G1: " & err.message)
+end
+try
+    var m = fit("y ~ x + grp + (1|g)", ir_data("g3"), "gaussian", Prior())
+    ir_coefs("G3", m, [301.97, 26.096, 13.572], [7.8758, 5.8543, 10.46], [286.42, 14.565, -7.0669], [317.48, 37.6, 34.185], 0.005, 0.01)
+    ir_hyper("G3", m, 1, 6.5997, 5.3934, 0.25405, 19.075, 0.01, 0.3)
+    ir_hyper("G3", m, 2, 34.603, 3.3345, 28.847, 42.056, 0.01, 0.3)
+catch err
+    record_fail("G3: " & err.message)
+end
+
+# ── 2. d = 3 and d = 4 (sampling) ────────────────────────────────────
+#
+# G8: 8 speakers crossed with 9 items, measured SD ratios 0.998 to 1.006
+# (over 20 seeds of the rule 0.990 to 1.007), bounds within 0.015 SD, the
+# item SD's mean 0.979 of the exact one (before 0.886, lower bound 3.3
+# times the exact one). G10: a random slope, 8 speakers x 10, true
+# correlation 1: SD ratios 0.973 to 0.977 with the engine's seed (0.978 to
+# 1.034 over 20 seeds), correlation mean 0.002 off (before 0.113), bounds
+# 0.023 and 0.003 off (before 0.157).
+try
+    var m = fit("y ~ x + (1|g) + (1|item)", ir_data("g8"), "gaussian", Prior())
+    ir_coefs("G8", m, [510.42, 21.146], [12.348, 3.9629], [485.75, 13.364], [535.11, 28.951], 0.03, 0.07)
+    ir_within("G8 mean of sd(g)", m.hyper_posterior_mean[1], 31.459, 31.459, 0.05)
+    ir_within("G8 mean of sd(item)", m.hyper_posterior_mean[2], 7.2911, 7.2911, 0.05)
+    ir_within("G8 mean of sd(residual)", m.hyper_posterior_mean[3], 26.487, 26.487, 0.05)
+    ir_true("G8 integration_points", m.integration_points == 640, "256 + 128 d = 640 expected, got " & to_string(m.integration_points))
+    ir_true("G8 integration_ess", m.integration_ess > 0.15 * 640 and m.integration_ess <= 640, "got " & to_string(m.integration_ess))
+    # The same fit twice: the same results (the rule has a fixed seed).
+    var m2 = fit("y ~ x + (1|g) + (1|item)", ir_data("g8"), "gaussian", Prior())
+    var same = true
+    for j = 1 to 2 do
+        same = same and m.posterior_sd[j] == m2.posterior_sd[j] and m.ci_lower[j] == m2.ci_lower[j]
+    end
+    for k = 1 to 3 do
+        same = same and m.hyper_ci_upper[k] == m2.hyper_ci_upper[k]
+    end
+    ir_true("G8 fitted twice", same, "the two fits differ")
+catch err
+    record_fail("G8: " & err.message)
+end
+try
+    var m = fit("y ~ xc + (1 + xc|g)", ir_data("g10"), "gaussian", Prior())
+    ir_coefs("G10", m, [412.6, 62.629], [13.201, 7.0828], [386.11, 48.192], [438.96, 76.489], 0.04, 0.07)
+    ir_true("G10 hyperparameter 3", m.hyper_names[3] == "cor(Intercept,xc|g)", "got " & m.hyper_names[3])
+    ir_within("G10 mean of the correlation", m.hyper_posterior_mean[3], 0.70349, 1, 0.05)
+    ir_within("G10 lower bound of the correlation", m.hyper_ci_lower[3], 0.036644, 1, 0.15)
+    ir_within("G10 upper bound of the correlation", m.hyper_ci_upper[3], 0.98673, 1, 0.15)
+    ir_within("G10 mean of sd(Intercept|g)", m.hyper_posterior_mean[1], 35.039, 35.039, 0.05)
+    ir_within("G10 mean of sd(xc|g)", m.hyper_posterior_mean[2], 17.053, 17.053, 0.05)
+catch err
+    record_fail("G10: " & err.message)
+end
+
+# ── 3. Binary and Poisson random intercepts, d = 1 (axis nodes) ──────
+#
+# N(0, 2.5) on both coefficients, PC(1, 0.05) on the speaker SD. The
+# targets: exact SD x the ratio the Laplace target reaches with no rule
+# error (the audit's check_rules_glmm.txt: B0 0.956 to 0.964, B3 0.922 to
+# 0.928, P1 0.984 to 0.991), within 0.005; the speaker SD's mean within 1 %
+# of the exact mean x 0.960 (B0), 0.927 (B3), 0.991 (P1). Measured: B0
+# 0.9556 and 0.9646, mean 0.9622 (before 0.857, 0.944, mean 0.712); B3
+# 0.9220 and 0.9279, mean 0.9280 (before 0.847, 0.879, 0.799); P1 0.9841
+# and 0.9912, mean 0.9919.
+var GLMM = [
+    ["b0", "binomial", [0.36058, 0.30755], [0.956, 0.964], 0.62668, 0.960],
+    ["b3", "binomial", [0.466, 0.29343], [0.922, 0.928], 1.4632, 0.927],
+    ["p1", "poisson", [0.37595, 0.18183], [0.984, 0.991], 0.83817, 0.991]
+]
+for cs in GLMM do
+    var tag = cs[1]
+    try
+        var m = fit("v ~ x + (1|g)", ir_data(tag), cs[2], ir_binary_prior())
+        var r = cs[4]
+        for j = 1 to 2 do
+            var ratio = m.posterior_sd[j] / cs[3][j]
+            ir_true(tag & " SD ratio of coefficient " & j, ratio >= r[1] - 0.005 and ratio <= r[2] + 0.005, "SD / exact SD " & to_string(ratio) & ", expected in [" & to_string(r[1] - 0.005) & ", " & to_string(r[2] + 0.005) & "]")
+        end
+        ir_within(tag & " mean of the speaker SD", m.hyper_posterior_mean[1], cs[5] * cs[6], cs[5] * cs[6], 0.01)
+        ir_true(tag & " integration_ess", m.integration_ess != m.integration_ess, "the nodes of the axis have no effective sample size (NaN), got " & to_string(m.integration_ess))
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+# ── 4. Negative binomial without random effects (A5b-F4) ─────────────
+#
+# y ~ x, 30 observations, N(0, 2.5) on both coefficients, Gamma(1, 0.01)
+# on theta. Exact (quadrature): theta mean 9.6494, SD 29.168, 95 % interval
+# [1.1301, 71.419]; coefficient SDs 0.14641 0.14843. Measured: mean 9.697,
+# interval [1.148, 73.37] (exact posterior mass inside it 0.953); before,
+# a lognormal at the mode: 3.24 [0.93, 8.27] (mass inside 0.825).
+# Tolerances: mean 2 %, bounds 5 %, coefficient SDs 2 % (measured 0.993,
+# 0.989).
+try
+    var p = Prior()
+    set_fixed(p, "Intercept", 0, 2.5)
+    set_fixed(p, "x", 0, 2.5)
+    set_negbin_theta(p, 1, 0.01)
+    var m = fit("y ~ x", ir_data("n1"), "negbin", p)
+    ir_within("N1 mean of theta", m.hyper_posterior_mean[1], 9.6494, 9.6494, 0.02)
+    ir_within("N1 lower bound of theta", m.hyper_ci_lower[1], 1.1301, 1.1301, 0.05)
+    ir_within("N1 upper bound of theta", m.hyper_ci_upper[1], 71.419, 71.419, 0.05)
+    ir_within("N1 SD of the intercept", m.posterior_sd[1], 0.14641, 0.14641, 0.02)
+    ir_within("N1 SD of x", m.posterior_sd[2], 0.14843, 0.14843, 0.02)
+catch err
+    record_fail("N1: " & err.message)
+end
+
+# ── 6. Separation by the fixed effects, and a frequentist fit ─────────
+#
+# 8 speakers x 8, the response 1 exactly where x > 0.1: the fit used to
+# report nothing (audit A5b-F6).
+try
+    var m = fit("v ~ x + (1|g)", ir_data("sep"), "binomial", ir_binary_prior())
+    ir_true("separation reported", contains(m.warning, "separated by the fixed effects"), "warning: '" & m.warning & "'")
+    var f = fit("v ~ x + (1|g)", ir_data("b0"), "binomial")
+    ir_true("frequentist integration_points", f.integration_points == 0, "got " & to_string(f.integration_points))
+catch err
+    record_fail("separation: " & err.message)
+end

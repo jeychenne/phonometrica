@@ -97,6 +97,7 @@
 #include <boost/math/special_functions/trigamma.hpp>
 #include <boost/math/distributions/normal.hpp>
 #include <phon/analysis/regression.hpp>
+#include <phon/analysis/hyper_rule.hpp>
 #include <phon/analysis/statistics.hpp>
 #include <phon/analysis/waic.hpp>
 #include <phon/analysis/psis.hpp>
@@ -2371,10 +2372,7 @@ struct HyperBox
 // computed (2d + 1 evaluations rather than 2d² + 1).
 static constexpr intptr_t HYPER_FULL_HESSIAN_MAX = 10;
 
-// The log of a hyperparameter is not allowed a Laplace standard deviation
-// above 5: beyond that a direction is flat as far as the data and the prior
-// can tell, and the standardised coordinates would span absurd values.
-static constexpr double HYPER_MIN_CURVATURE = 1.0 / 25.0;
+// HYPER_MIN_CURVATURE: hyper_rule.hpp.
 
 // Mode of the hyperparameter posterior from a starting point (the REML
 // estimate, which is usually close): Newton steps on finite-difference
@@ -2548,103 +2546,8 @@ static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorX
 	return mode;
 }
 
-// One-dimensional density tabulated on a uniform grid, piecewise linear
-// between the nodes: the proposal of one axis in hyper_integrate.
-struct AxisDensity
-{
-	double z0 = 0, step = 1;
-	std::vector<double> pdf, cdf;   // normalised: cdf.back() == 1
-
-	// Tabulates exp(logdens(z)), where logdens(0) = 0 is the maximum, in steps
-	// of `step` on each side of 0 until the log density has dropped by `drop`
-	// (or |z| reaches zmax, or it stops being finite). False if nothing usable
-	// was found on either side.
-	//
-	// one_sided: one side may be empty (the mode is on a bound of the
-	// support and this axis leaves it): the density then starts at 0.
-	bool tabulate(const std::function<double(double)> &logdens, double step_, double drop, double zmax,
-	              bool one_sided = false)
-	{
-		step = step_;
-		std::vector<double> left, right;
-		for (int side = 0; side < 2; side++)
-		{
-			auto &v = side ? right : left;
-			for (double z = step; z <= zmax + 1e-9; z += step)
-			{
-				double lp = logdens(side ? z : -z);
-				if (!std::isfinite(lp)) break;
-				v.push_back(std::exp(std::min(lp, 50.0)));
-				if (lp < -drop) break;
-			}
-		}
-		if (one_sided ? (left.empty() && right.empty()) : (left.empty() || right.empty())) return false;
-		pdf.assign(left.rbegin(), left.rend());
-		pdf.push_back(1.0);
-		pdf.insert(pdf.end(), right.begin(), right.end());
-		z0 = -step * (double) left.size();
-		cdf.assign(pdf.size(), 0.0);
-		for (size_t i = 1; i < pdf.size(); i++) cdf[i] = cdf[i - 1] + 0.5 * step * (pdf[i - 1] + pdf[i]);
-		const double total = cdf.back();
-		if (!(total > 0) || !std::isfinite(total)) return false;
-		for (auto &v : pdf) v /= total;
-		for (auto &v : cdf) v /= total;
-		return true;
-	}
-
-	// Inverse CDF: within a cell the density is linear, so the CDF is quadratic.
-	double quantile(double u) const
-	{
-		size_t i = (size_t) (std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin());
-		i = std::clamp<size_t>(i, 1, cdf.size() - 1) - 1;
-		const double a = pdf[i], b = pdf[i + 1], target = (u - cdf[i]) / step;
-		// a t + (b − a) t²/2 = target, t in [0, 1]
-		double t;
-		if (std::abs(b - a) < 1e-12 * (a + b))
-			t = (a > 0) ? target / a : 0.5;
-		else
-			t = (-a + std::sqrt(std::max(0.0, a * a + 2.0 * (b - a) * target))) / (b - a);
-		return z0 + step * ((double) i + std::clamp(t, 0.0, 1.0));
-	}
-
-	double density(double z) const
-	{
-		double x = (z - z0) / step;
-		if (x < 0 || x > (double) (pdf.size() - 1)) return 0.0;
-		size_t i = std::min((size_t) x, pdf.size() - 2);
-		double t = x - (double) i;
-		return pdf[i] + t * (pdf[i + 1] - pdf[i]);
-	}
-};
-
-// Standard normal deviates from the Mersenne Twister by the polar method.
-// Unlike std::normal_distribution, whose algorithm is left to the standard
-// library, the sequence is the same on every platform, so results that
-// depend on it are too.
-struct NormalStream
-{
-	std::mt19937 rng;
-	bool has_spare = false;
-	double spare = 0;
-
-	explicit NormalStream(unsigned int seed) : rng(seed) {}
-
-	double operator()()
-	{
-		if (has_spare) { has_spare = false; return spare; }
-		double u, v, r2;
-		do
-		{
-			u = 2.0 * (((double) rng() + 0.5) / 4294967296.0) - 1.0;
-			v = 2.0 * (((double) rng() + 0.5) / 4294967296.0) - 1.0;
-			r2 = u * u + v * v;
-		} while (r2 >= 1.0 || r2 == 0.0);
-		double f = std::sqrt(-2.0 * std::log(r2) / r2);
-		spare = v * f;
-		has_spare = true;
-		return u * f;
-	}
-};
+// AxisDensity, NormalStream, axis_latin_hypercube, weighted_log_quantile:
+// hyper_rule.hpp (shared with the mixed-model engine).
 
 // Number of hyperparameter values the conditional posteriors are mixed
 // over, for d hyperparameters.
@@ -2653,43 +2556,24 @@ static intptr_t hyper_sample_size(intptr_t d)
 	return std::min<intptr_t>(128 + 64 * d, 512);
 }
 
-// Quantile q of a weighted sample (values sorted, weights summing to 1),
-// each value standing at the middle of its own weight and the logarithm of
-// the quantile interpolated linearly in between.
-static double weighted_log_quantile(const std::vector<std::pair<double, double>> &sorted, double q)
-{
-	if (sorted.empty()) return 0.0;
-	double acc = 0, prev_mid = 0;
-	for (size_t i = 0; i < sorted.size(); i++)
-	{
-		double mid = acc + 0.5 * sorted[i].second;
-		if (mid >= q)
-		{
-			if (i == 0) return sorted[0].first;
-			double t = (mid > prev_mid) ? (q - prev_mid) / (mid - prev_mid) : 1.0;
-			return std::exp(std::log(sorted[i - 1].first) + t * (std::log(sorted[i].first) - std::log(sorted[i - 1].first)));
-		}
-		acc += sorted[i].second;
-		prev_mid = mid;
-	}
-	return sorted.back().first;
-}
-
 // Integrates the conditional posteriors of the coefficients over the
 // hyperparameter posterior and writes the Bayesian results to the model
 // (already built at the mode): the mixture posterior of β, the marginal
 // posterior of each hyperparameter, the Laplace log marginal likelihood,
 // WAIC and LOO.
 //
-// The integration rule. The mixed-model engine integrates over its variance
-// parameters with a central composite design: the mode and a few points at
-// three standard deviations from it. That is enough for fixed effects, which
-// hardly depend on the variance parameters, but not here, where β includes
-// the smooth coefficients: the conditional variance of a smooth that is
-// close to its null space grows as τ², by orders of magnitude over the
-// posterior of τ, whose logarithm is skewed with an exponential tail towards
-// zero. Against Stan, the design left the posterior SD of such coefficients
-// 5 to 40% too small (test/statistics/bayesian/test_gam.phon).
+// The integration rule. A central composite design (the mode and a few
+// points at a fixed distance from it) was tried first and is not enough: β
+// includes the smooth coefficients, and the conditional variance of a
+// smooth that is close to its null space grows as τ², by orders of
+// magnitude over the posterior of τ, whose logarithm is skewed with an
+// exponential tail towards zero. Against Stan, the design left the posterior
+// SD of such coefficients 5 to 40% too small (test/statistics/bayesian/
+// test_gam.phon). (It was not enough for the fixed effects of mixed models
+// either, with few groups or a binary response, audit A5b-F1: they now use
+// the deterministic rules of one and two hyperparameters and, from three on,
+// this rule with a heavy-tailed component added, inla_hyper_rule in
+// mixed_model.cpp.)
 //
 // So the conditional posteriors are mixed over N values of φ, drawn by
 // importance sampling from a proposal shaped on the posterior itself:
@@ -2707,10 +2591,10 @@ static double weighted_log_quantile(const std::vector<std::pair<double, double>>
 // shuffle, so the results do not depend on the standard library.
 //
 // The same weighted sample gives the marginal posterior of each
-// hyperparameter. (The mixed-model engine integrates along one axis at a
-// time, the others following their conditional means: write_slice_hyper.
-// Here that was the less accurate of the two wherever the posterior is not
-// close to Gaussian, e.g. between the two margins of a tensor product.)
+// hyperparameter. (Integrating along one axis at a time, the others
+// following their conditional means, as the mixed-model engine once did for
+// Student's ν, was the less accurate of the two wherever the posterior is
+// not close to Gaussian, e.g. between the two margins of a tensor product.)
 //
 // X, y: design and response on their original scale; offset may be empty.
 static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode &mode,
@@ -2736,17 +2620,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	}
 
 	// ── Latin hypercube sample ───────────────────────────────────
-	std::vector<VectorXd> zs((size_t) N, VectorXd::Zero(d));
-	{
-		std::mt19937 rng(20261206u);
-		std::vector<intptr_t> perm((size_t) N);
-		for (intptr_t j = 0; j < d; j++)
-		{
-			std::iota(perm.begin(), perm.end(), 0);
-			for (intptr_t i = N - 1; i > 0; i--) std::swap(perm[i], perm[(intptr_t) (rng() % (uint32_t) (i + 1))]);
-			for (intptr_t i = 0; i < N; i++) zs[i][j] = axes[j].quantile(((double) perm[i] + 0.5) / (double) N);
-		}
-	}
+	const std::vector<VectorXd> zs = axis_latin_hypercube(axes, N, 20261206u);
 
 	std::vector<HyperPoint> pts((size_t) N);
 	std::vector<VectorXd> phis((size_t) N);
@@ -3083,6 +2957,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		model.hyper_ci_lower[c] = weighted_log_quantile(xs, 0.025);
 		model.hyper_ci_upper[c] = weighted_log_quantile(xs, 0.975);
 	}
+
+	model.integration_points = N;
+	model.integration_ess = ess;
 
 	// A few dominant weights mean the proposal missed the shape of the
 	// posterior (a strongly curved ridge, for instance): say so.

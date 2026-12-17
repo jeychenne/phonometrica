@@ -458,6 +458,17 @@ int main(int argc, char **argv)
 			check(sreload->model_count() == NS, "smooth and Bayesian: the analysis is reloaded with its ten models");
 			if (sreload->model_count() == NS)
 			{
+				// The integration over the hyperparameters (fix batch 21): its number of points and the effective
+				// sample size of its weights (NaN for the axis nodes of the binomial mixed model) are saved.
+				for (int i : {1, 2})
+				{
+					auto &m = sreload->model(i), &m0 = smooth->model(i);
+					const bool same_ess = (std::isnan(m.integration_ess) && std::isnan(m0.integration_ess)) ||
+					                      m.integration_ess == m0.integration_ess;
+					check(m0.integration_points > 0 && m.integration_points == m0.integration_points && same_ess,
+					      std::string(sname[i]) + ": the number of points and the effective sample size of the "
+					      "integration over the hyperparameters survive the reload");
+				}
 				for (int i = 6; i < 10; i++)
 				{
 					auto &m = sreload->model(i), &m0 = smooth->model(i);

@@ -86,6 +86,13 @@ import test_mixed_posterior
 # distribution of the interval, a model with many random effects.
 import test_mixed_conditional
 
+# Mixed models (fix batch 21, audit A5b-F1, F2, F4, F6): the integration
+# over the hyperparameters (axis nodes, lattice, sampling) against exact
+# posteriors; the summaries of the hyperparameters; negative binomial
+# without random effects; the fields integration_points and
+# integration_ess; separation in a mixed model.
+import test_integration_rule
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

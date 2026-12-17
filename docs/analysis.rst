@@ -34,8 +34,9 @@ exploratory plots.
      reference: posterior means and credible intervals typically agree with ``brms`` to within
      a small fraction of a posterior standard deviation. A few situations are harder for any
      approximation — strongly skewed posteriors (such as the Student *t* degrees of freedom
-     ν), very small samples and nearly separated binary outcomes — and when a conclusion rests
-     on one of them, or on a close call, it is worth confirming with ``brms``.
+     ν), very small samples, binary responses with few observations per group and nearly
+     separated binary outcomes — and when a conclusion rests on one of them, or on a close
+     call, it is worth confirming with ``brms``.
 
    For frequentist models, GAMs included, checking a result in R takes one click: **Export to
    R…** in the toolbar (see `Exporting an analysis to R`_) writes the data and a
@@ -2527,11 +2528,11 @@ intercepts) and ``s(group, by=x, bs=re)`` terms (random slopes).
    for the degrees-of-freedom parameter ν, which controls how heavy-tailed the residual distribution is.
    This posterior is computed using a numerical approximation (INLA) rather than full Markov chain Monte Carlo sampling.
    Because the posterior of ν is skewed to the right, particularly when the residuals are close to Gaussian and the
-   data carry little information about tail weight, Phonometrica integrates it numerically rather than summarizing it
-   with a symmetric approximation. Validated against ``brms`` (Stan) with the same prior, the result agrees closely on
-   near-Gaussian data — for instance a 95% credible interval of [10.8, 41.9] against [10.6, 44.4] from Stan — and when
-   ν is low. On models with random slopes and crossed random effects, ν can come out somewhat higher than Stan's
-   estimate (by about half a posterior standard deviation). Given σ, ν and the random-effect standard deviations, the
+   data carry little information about tail weight, Phonometrica does not summarize it with a symmetric approximation:
+   ν is one of the hyperparameters integrated over (see `Estimation method`_), and its mean and interval come from the
+   weighted points of that integration, on the scale of log ν. On models with random slopes and crossed random
+   effects, ν can come out somewhat higher than Stan's estimate, because the Laplace approximation of the posterior of
+   the hyperparameters is less accurate there. Given σ, ν and the random-effect standard deviations, the
    regression coefficients of a mixed model are approximated by a normal distribution whose covariance comes from the
    observed information (see `Estimation method`_). When ν is close to 2 their exact posterior has heavier tails than
    that approximation, and their credible intervals are then somewhat too narrow; a random intercept written
@@ -3201,7 +3202,7 @@ without random effects. For a Gaussian response this distribution is exact. Its 
 computed from the matrix of the random effects, sparse as in the frequentist fit, so that a model
 with thousands of groups costs about as much at each value of the hyperparameters as one evaluation
 of its posterior. The coefficients are then averaged over the hyperparameters
-(the grid integration described below), and ``posterior_mode`` gives their conditional mode at
+(the integration described below), and ``posterior_mode`` gives their conditional mode at
 the mode of :math:`\boldsymbol{\theta}`. A random intercept written ``(1|g)`` and the same
 written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and the same log
 marginal likelihood. Earlier versions located the hyperparameters at the joint mode of
@@ -3211,9 +3212,9 @@ and the intervals too narrow when there were few groups; and they took the covar
 coefficients given the hyperparameters from the expected information (negative binomial, beta) or
 from the weights of the fitting algorithm (Student *t*) rather than the observed information, which
 made the intervals of the coefficients too narrow for these families. What remains is the error of
-the grid over the hyperparameters described below and, for the other families than the Gaussian,
-that of the normal approximation given the hyperparameters, which can make the intervals of the
-coefficients somewhat too narrow where the response is far from normal given the random effects:
+the integration over the hyperparameters described below and, for the other families than the
+Gaussian, that of the normal approximation given the hyperparameters, which can make the intervals
+of the coefficients somewhat too narrow where the response is far from normal given the random effects:
 binary responses with few observations per group, and Student *t* responses with :math:`\nu`
 close to 2. A random intercept written ``s(g, bs=re)`` is corrected for it by importance sampling
 (see `Smooth terms in Bayesian models`_).
@@ -3364,33 +3365,85 @@ close to 2. A random intercept written ``s(g, bs=re)`` is corrected for it by im
    is reported in the model summary (**Converged in N iterations (Newton)**
    or **(L-BFGS)**) and is accessible from scripts as ``model.optimizer``.
 
-For mixed-effects models, the posterior is then refined via **grid integration** over the
-hyperparameters :math:`\boldsymbol{\theta}` (variance component SDs, dispersion parameters).
-This follows the INLA strategy:
+For mixed-effects models, and for negative binomial, beta and Student *t* models without random
+effects, the coefficients are then averaged over the posterior of the hyperparameters
+:math:`\boldsymbol{\theta}` (the standard deviations and correlations of the random effects, the
+residual SD and the dispersion parameters) by numerical integration:
 
-1. A Hessian at the posterior mode defines a Gaussian approximation to the hyperparameter
-   posterior.
-2. A central composite design (CCD) grid of evaluation points is constructed in the
-   standardized eigenspace of this Gaussian.
-3. At each grid point :math:`\boldsymbol{\theta}_k`, the conditional posterior of the fixed
-   effects :math:`\boldsymbol{\beta}` given :math:`\boldsymbol{\theta}_k` is computed, yielding
-   a conditional mean :math:`\hat{\boldsymbol{\beta}}(\boldsymbol{\theta}_k)` and covariance
-   :math:`\boldsymbol{\Sigma}(\boldsymbol{\theta}_k)`.
-4. The results are combined into a mixture-of-Gaussians posterior, with weights proportional
-   to the unnormalized posterior density of the hyperparameters at each grid point (with the
-   coefficients integrated out, as above).
+1. The curvature of the log posterior of :math:`\boldsymbol{\theta}` at its mode (a finite-difference
+   Hessian) defines standardized coordinates, in which the Gaussian approximation of that posterior
+   is a standard normal distribution (a direction that the data and the prior hardly constrain is
+   given a standard deviation of at most 5 on the scale of the logarithm).
+2. Points :math:`\boldsymbol{\theta}_k` are placed in these coordinates, by a rule that depends on the
+   number *d* of hyperparameters:
 
-This grid integration provides full marginal posteriors for both the fixed effects and the
-hyperparameters (variance component SDs, dispersion parameters, residual SD), capturing
-uncertainty from the hyperparameters that a simple plug-in estimate at the mode would miss.
-GAMs are integrated over their hyperparameters in the same spirit, with a finer rule (see
-`Smooth terms in Bayesian models`_). With few groups, the grid of a mixed model is the main source
-of error, because the posterior of a variance is skewed and the design has few points: with fewer
-than about a dozen groups it can put the posterior SDs of the coefficients some 10% above the exact
-ones for a Gaussian response, or below them for a binary response (by about 15% in one case
-checked), and the posterior mean of a group SD further off; with 30 groups the error is about 1%.
-The same model written with ``s(g, bs=re)`` is integrated with the finer rule of GAMs and is
-within 1% of the exact posterior.
+   - *d* = 1 (for instance a binomial or Poisson model with one random intercept, or a negative binomial
+     model without random effects): the log posterior is tabulated along its axis, in steps of a
+     quarter of its approximate standard deviation, until it has fallen to :math:`e^{-10}` of its
+     maximum (at most 15 standard deviations away), and the nodes are the points, weighted by the
+     posterior density (the trapezoid rule).
+   - *d* = 2 (for instance a Gaussian, negative binomial or beta model with one random intercept, a
+     binomial model with crossed random intercepts, or a Student *t* model without random effects): a lattice of step half a standard deviation, explored outwards from the mode
+     while the posterior density stays above :math:`e^{-8}` of its maximum, each point weighted by
+     the posterior density: the "grid" strategy of INLA, with a finer step. If more than 1500
+     points qualify, the step is 0.75 (then 1).
+   - *d* ≥ 3 (random slopes; crossed random intercepts with a residual SD or a dispersion parameter;
+     a Student *t* model with a random intercept):
+     256 + 128 *d* points (at most 1024) by importance sampling, 70% of them drawn from the product of
+     the posterior densities tabulated along each axis (a Latin hypercube, as in Bayesian GAMs) and
+     30% from a multivariate *t* distribution with 5 degrees of freedom, whose heavier tails cover a
+     posterior that bends away from the axes (a correlation close to ±1); each point is weighted by
+     the ratio of the posterior density to the density it was drawn from, and the largest weights
+     are truncated at their mean times the square root of the number of points (Ionides 2008).
+
+   The rules of one and two hyperparameters use no random numbers, and that of three or more a
+   fixed seed: a model fitted twice gives the same results.
+3. At each point, the posterior of the coefficients given :math:`\boldsymbol{\theta}_k` is the normal
+   distribution described above.
+4. The posterior of the coefficients is the mixture of these normal distributions with the weights
+   of the points: its mean and SD, its quantiles (the credible interval and the median) and its
+   probability of direction. The hyperparameters are summarized from the same weighted points: the
+   mean and SD of each are those of the parameter itself (the standard deviation, the correlation,
+   :math:`\sigma`, :math:`\theta`, :math:`\varphi` or :math:`\nu`), and the bounds of its interval
+   are quantiles of its weighted distribution on the scale of the logarithm (or of the Fisher
+   transform of a correlation), transformed back. With one hyperparameter the tabulated density is
+   interpolated between the nodes, and on the lattice each point is spread over its cell, so that
+   the mean, the SD and the interval describe one and the same distribution.
+
+The approach is that of INLA (Rue, Martino & Chopin 2009): the Laplace approximation of the posterior
+of the hyperparameters, normal distributions of the coefficients given them with the simplified
+Laplace correction of their means, and numerical integration over the hyperparameters; the rule for
+three or more hyperparameters is that of Bayesian GAMs (see `Smooth terms in Bayesian models`_)
+with the heavy-tailed component added. For a Gaussian response the posterior of the hyperparameters
+and the conditional posteriors of the coefficients are exact, and so the error is that of the
+integration alone: negligible with one or two hyperparameters, and with three or more the sampling
+error of a few hundred points, which the fixed seed makes reproducible but not smaller (of the order
+of a few percent on posterior SDs). For the other families two approximations remain that no rule
+over the hyperparameters removes: the Laplace approximation of their posterior and the normal
+approximation of the coefficients given them. Both are at their weakest with binary responses and
+few observations per group, where the posterior SDs of the coefficients come out somewhat too small
+and the posterior of a group SD shifted towards zero, and with a Student *t* response whose
+:math:`\nu` is close to 2. A random intercept written ``s(g, bs=re)`` adds an importance-sampling
+correction for both (see `Smooth terms in Bayesian models`_). The bounds of the interval of a
+hyperparameter rest on the tails of its posterior and are less accurate than its mean, especially
+for a standard deviation close to zero.
+
+The number of points and, for the sampling rule, the effective sample size of their weights are
+printed under the hyperparameters and available from scripts (``integration_points`` and
+``integration_ess``). The fit warns when points near the mode could not be evaluated, when a few
+points carry most of the weight of the sampling rule (an effective sample size below 15% of the
+number of points), when the posterior of the hyperparameters still holds a noticeable part of its
+mass 15 standard deviations from the mode (it may then not be integrable: a variance that neither the
+data nor its prior constrain), and when the fixed effects separate a binary response (or describe on
+their own a part of the data where every count is 0): the posterior of those coefficients then rests
+on their prior on one side.
+
+Earlier versions placed every point of the integration three standard deviations from the mode (a
+central composite design) and summarized the hyperparameters as lognormal (or, for a correlation, by
+its Fisher transform) from a handful of points, which put the posterior SDs of the coefficients
+noticeably off with few groups or a binary response and the summaries of the group SDs further off;
+and they summarized the dispersion parameters of models without random effects by a normal
+approximation of their logarithm, whose interval was too narrow in small samples.
 
 
 .. _bayesian-smooths:
@@ -3411,9 +3464,8 @@ The averaging is numerical. Starting from the REML fit, Phonometrica finds the p
 of the hyperparameters, measures the shape of their posterior along each direction around it,
 and combines the fits obtained at a few hundred hyperparameter values drawn from that shape
 (importance sampling on a Latin hypercube; the values are always the same, so a model fitted
-twice gives the same results). The smooth coefficients depend much more on the
-hyperparameters than fixed effects do, which is why this takes more values than the grid of a
-mixed model. Compared with Stan sampling exactly the same model, posterior means agree to
+twice gives the same results). Mixed models with three or more hyperparameters use the same
+rule, with a heavy-tailed component added (see `Estimation method`_). Compared with Stan sampling exactly the same model, posterior means agree to
 within a tenth of a posterior standard deviation and posterior standard deviations to within
 5%, for Gaussian, binomial, Poisson, negative binomial and Student *t* models.
 
@@ -3466,8 +3518,9 @@ frequentist test statistics:
 - **l-95% CrI** / **u-95% CrI**: bounds of the 95% credible interval. Unlike frequentist
   confidence intervals, a credible interval has a direct probabilistic interpretation: given
   the data and the priors, there is a 95% probability that the parameter lies in this range.
-  For mixed-effects models and Gaussian models without random effects, these are quantiles
-  of the mixture posterior (accounting for the uncertainty of the variance parameters), not
+  For mixed-effects models, Gaussian models without random effects and negative binomial,
+  beta and Student *t* models without random effects, these are quantiles of the mixture
+  posterior (accounting for the uncertainty of the variance and dispersion parameters), not
   of a single Gaussian.
 - **pd**: the probability of direction, defined as
   :math:`\max\!\bigl(P(\beta > 0),\, P(\beta < 0)\bigr)`. This is the
@@ -3520,8 +3573,9 @@ frequentist test statistics:
 **Hyperparameter posteriors:**
 
 For mixed-effects models, the random-effects table reports posterior means and 95% credible
-intervals for each variance component SD (e.g. sd(Intercept|speaker), sd(residual)),
-obtained from the grid integration; for a Gaussian model without random effects,
+intervals for each variance component SD and correlation (e.g. sd(Intercept|speaker),
+cor(Intercept,x|speaker), sd(residual)), obtained from the integration over the
+hyperparameters (see `Estimation method`_); for a Gaussian model without random effects,
 sd(residual) has the mean and the equal-tailed interval of its posterior. For families with dispersion parameters, the table also
 includes the posterior of :math:`\theta_{\text{NB}}`, :math:`\varphi_{\text{beta}}`, or
 :math:`\sigma` and :math:`\nu` for Student *t*. For GAMs, it has one row for the standard
@@ -3866,6 +3920,8 @@ References
   variables. *Insurance: Mathematics and Economics*, 12(1), 39–45.
 - Hosking, J.R.M. & Wallis, J.R. (1987). Parameter and quantile estimation for the generalized
   Pareto distribution. *Technometrics*, 29(3), 339–349.
+- Ionides, E.L. (2008). Truncated importance sampling. *Journal of Computational and Graphical
+  Statistics*, 17(2), 295–311.
 - Johnson, P.C.D. (2014). Extension of Nakagawa & Schielzeth's R²GLMM to random slopes models.
   *Methods in Ecology and Evolution*, 5(9), 944–946.
 - Juárez, M.A. & Steel, M.F.J. (2010). Model-based clustering of non-Gaussian panel data based
