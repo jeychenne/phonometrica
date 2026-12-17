@@ -48,6 +48,7 @@
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/prior.hpp>
+#include <phon/analysis/posterior_predictive.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
 
 #include "printers.hpp"
@@ -1539,6 +1540,153 @@ void register_scaled_residuals(Runtime &rt)
 	});
 }
 
+// posterior_predictive(model) -> Table, posterior_predictive(model, options) -> Table: the posterior predictive check of
+// a Bayesian model (phon/analysis/posterior_predictive.hpp) as the Diagnostics tab shows it, for the validation suites.
+// Options: "replicates" (1 to 10000, default 200), "seed" (default 42), "simulations" (true: also return the replicated
+// responses and their statistics). Keys of the result:
+//   kind: "density", "bars" or "rootogram"; replicates, seed; x_label;
+//   bars and rootogram: x, obs, lower, median, upper (the observed proportion or square root of a count, and the 5 %,
+//   50 % and 95 % quantiles of those of the replicates), bin_width, open_ended;
+//   density: x, obs (the density of the observed response on x), rep (a matrix, one column per replicate shown);
+//   simulations (with the option): matrix of n rows, one column per replicate, and "mean", "sd", "min", "max" (one value
+//   per replicate) and "observed_mean", "observed_sd", "observed_min", "observed_max" (those of the response).
+void register_posterior_predictive(Runtime &rt)
+{
+	auto key = [](const char *k) { return Variant::make(String(k)); };
+	auto vec = [](const std::vector<double> &v) {
+		NumArray a = NumArray::make_1d((intptr_t) v.size());
+		std::copy(v.begin(), v.end(), a.detach());
+		return Variant::make(std::move(a));
+	};
+	auto run = [key, vec](Isolate &iso, const stats::Model &model, const stats::PosteriorPredictiveOptions &opt) -> Table {
+		stats::PosteriorPredictiveResult r;
+		try
+		{
+			r = stats::compute_posterior_predictive(model, opt);
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		Table out;
+		const bool density = r.kind == stats::PpcKind::Density;
+		out.set(key("kind"), Variant::make(String(density ? "density" : r.kind == stats::PpcKind::Rootogram ? "rootogram" : "bars")));
+		out.set(key("replicates"), Variant::make(int64_t(r.n_replicates)));
+		out.set(key("seed"), Variant::make(int64_t(opt.seed)));
+		out.set(key("x_label"), Variant::make(r.x_label));
+		if (density)
+		{
+			out.set(key("x"), vec(r.obs_density.x));
+			out.set(key("obs"), vec(r.obs_density.y));
+			const intptr_t G = (intptr_t) r.obs_density.x.size();
+			NumArray rep = NumArray::make_2d(G, (intptr_t) r.rep_densities.size());
+			double *d = rep.detach();   // column-major
+			for (size_t s = 0; s < r.rep_densities.size(); s++)
+				std::copy(r.rep_densities[s].y.begin(), r.rep_densities[s].y.end(), d + s * (size_t) G);
+			out.set(key("rep"), Variant::make(std::move(rep)));
+		}
+		else
+		{
+			std::vector<double> x, obs, lo, mid, hi;
+			for (auto &p : r.discrete)
+			{
+				x.push_back(p.x);
+				obs.push_back(p.obs);
+				lo.push_back(p.exp_lo);
+				mid.push_back(p.exp_mean);
+				hi.push_back(p.exp_hi);
+			}
+			out.set(key("x"), vec(x));
+			out.set(key("obs"), vec(obs));
+			out.set(key("lower"), vec(lo));
+			out.set(key("median"), vec(mid));
+			out.set(key("upper"), vec(hi));
+			out.set(key("bin_width"), Variant::make(int64_t(r.bin_width)));
+			out.set(key("open_ended"), Variant::make(r.open_ended));
+		}
+		if (opt.keep_replicates)
+		{
+			const intptr_t n = model.nobs, R = r.n_replicates;
+			std::vector<double> stat[4];   // mean, SD, minimum, maximum
+			auto describe = [&](const double *v) {
+				double m = 0, ss = 0;
+				for (intptr_t i = 0; i < n; i++) m += v[i];
+				m /= (double) n;
+				for (intptr_t i = 0; i < n; i++) ss += (v[i] - m) * (v[i] - m);
+				stat[0].push_back(m);
+				stat[1].push_back(n > 1 ? std::sqrt(ss / (double) (n - 1)) : 0.0);
+				stat[2].push_back(*std::min_element(v, v + n));
+				stat[3].push_back(*std::max_element(v, v + n));
+			};
+			const char *names[4] = {"mean", "sd", "min", "max"};
+			describe(model.y.data());
+			for (int j = 0; j < 4; j++)
+			{
+				out.set(key((std::string("observed_") + names[j]).c_str()), Variant::make(stat[j][0]));
+				stat[j].clear();
+			}
+			for (intptr_t s = 0; s < R; s++) describe(r.replicates.data() + s * n);
+			for (int j = 0; j < 4; j++) out.set(key(names[j]), vec(stat[j]));
+			NumArray sims = NumArray::make_2d(n, R);
+			std::copy(r.replicates.begin(), r.replicates.end(), sims.detach());   // both one replicate after the other
+			out.set(key("simulations"), Variant::make(std::move(sims)));
+		}
+		return out;
+	};
+	rt.add_function("posterior_predictive", [run](Isolate &iso, const stats::Model &model) -> Table {
+		return run(iso, model, stats::PosteriorPredictiveOptions());
+	});
+	rt.add_function("posterior_predictive", [run, key](Isolate &iso, const stats::Model &model, const Table &table) -> Table {
+		stats::PosteriorPredictiveOptions opt;
+		List keys = table.keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			Variant k = keys.get(i);
+			String name = k.is<String>() ? k.to<String>() : String();
+			if (name != "replicates" && name != "seed" && name != "simulations")
+				iso.raise(String::format("[Value error] posterior_predictive() options: unknown key \"%s\". "
+				                         "Supported keys: \"replicates\", \"seed\", \"simulations\".", name.data()), 0);
+		}
+		try
+		{
+			if (auto v = table.get(key("replicates")); !v.is_null()) opt.replicates = (int) v.to<double>();
+			if (auto v = table.get(key("seed")); !v.is_null()) opt.seed = (unsigned int) v.to<double>();
+			if (auto v = table.get(key("simulations")); !v.is_null()) opt.keep_replicates = v.to<bool>();
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		return run(iso, model, opt);
+	});
+}
+
+// posterior_density(model, j) -> Table: the marginal posterior density of the coefficient j (1-based), as the plot of the
+// posterior densities draws it (stats::coefficient_posterior_density): x, y (arrays), approximate.
+void register_posterior_density(Runtime &rt)
+{
+	rt.add_function("posterior_density", [](Isolate &iso, const stats::Model &model, int64_t j) -> Table {
+		Table out;
+		try
+		{
+			auto d = stats::coefficient_posterior_density(model, (intptr_t) j - 1);
+			if (d.x.empty()) throw error("posterior_density(): the model has no posterior density for this coefficient");
+			for (auto &[name, v] : {std::pair<const char *, const std::vector<double> &>("x", d.x), {"y", d.y}})
+			{
+				NumArray a = NumArray::make_1d((intptr_t) v.size());
+				std::copy(v.begin(), v.end(), a.detach());
+				out.set(Variant::make(String(name)), Variant::make(std::move(a)));
+			}
+			out.set(Variant::make(String("approximate")), Variant::make(d.approximate));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		return out;
+	});
+}
+
 void register_bindings(Runtime &rt)
 {
 	register_classes(rt);
@@ -1552,6 +1700,8 @@ void register_bindings(Runtime &rt)
 	register_evaluate(rt);
 	register_compare_table(rt);
 	register_scaled_residuals(rt);
+	register_posterior_predictive(rt);
+	register_posterior_density(rt);
 }
 
 } // namespace phonometrica::stats_host

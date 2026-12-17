@@ -746,6 +746,7 @@ bool gaussian_posterior(Model &model, const PriorSpec &priors, const FixedEffect
 			for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (c * p + j)] = pt.mu[j];
 			for (intptr_t a = 0; a < p; a++)
 				for (intptr_t r = 0; r < p; r++) pf.cov[(size_t) (c * p * p + a * p + r)] = pt.cov(r, a);
+			pf.disp.push_back(std::exp(ts[(size_t) keep[(size_t) c]]));   // σ, for the posterior predictive check
 		}
 		model.posterior = std::move(pf);
 	}

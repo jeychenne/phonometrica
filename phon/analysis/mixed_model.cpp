@@ -7274,12 +7274,11 @@ struct UPrecisionFactor
 };
 
 
-// Populate GridSummary and compute WAIC for a grid-integrated model.
+// Compute WAIC and LOO for a grid-integrated model.
 //
 // This function:
-//   1. Stores the per-grid-point results in model.grid_summary (for PPC later)
-//   2. Draws S posterior samples of (β, θ) from the mixture
-//   3. Samples the random effects u either:
+//   1. Draws S posterior samples of (β, θ) from the mixture
+//   2. Samples the random effects u either:
 //        • from their Gaussian closed-form conditional posterior
 //          N(E[u|β,θ,y], Cov[u|β,θ,y]) per draw (Gaussian family
 //          with lay_cond_u != nullptr) — captures the β↔u ridge
@@ -7299,8 +7298,8 @@ struct UPrecisionFactor
 //          as the overall fit; or
 //        • held fixed at the mode BLUPs (fallback when lay_cond_u is
 //          null, or non-Gaussian without working weights).
-//   4. Evaluates pointwise log-likelihood using dispersion params from θ^(s)
-//   5. Calls compute_waic_from_loglik to populate model.waic/p_waic/lppd/se_waic
+//   3. Evaluates pointwise log-likelihood using dispersion params from θ^(s)
+//   4. Calls compute_waic_from_loglik to populate model.waic/p_waic/lppd/se_waic
 //
 // Parameters:
 //   results, w: the per-grid-point β̂/Σ and normalised weights
@@ -7308,7 +7307,7 @@ struct UPrecisionFactor
 //   n_chol: number of Cholesky parameters (needed to find dispersion in θ)
 //   linkinv_scalar: scalar inverse link function (identity for Gaussian, exp for log, etc.)
 //   disp_from_theta: extracts dispersion params from a θ vector (family-dependent)
-//   lay_cond_u: if non-null, enables conditional u-sampling (see (3) above).
+//   lay_cond_u: if non-null, enables conditional u-sampling (see (2) above).
 //       Must be the GroupLayout used during grid integration.
 //   refill: if given, evaluates grid point k again, for the points whose
 //       weights and working response were not kept (see GRID_VECTOR_BUDGET).
@@ -7337,36 +7336,8 @@ static void compute_grid_waic(
 	const std::function<GridPointResult(intptr_t k)> &refill = nullptr)
 {
 	intptr_t n_grid = (intptr_t)results.size();
-	intptr_t d = n_grid > 0 ? thetas[0].size() : 0;
 
-	// ── 1. Populate GridSummary ──────────────────────────────────────
-
-	GridSummary gs;
-	gs.n_points = (int)n_grid;
-	gs.n_beta   = (int)p;
-	gs.n_theta  = (int)d;
-	gs.weights.resize(n_grid);
-	gs.beta.resize(n_grid * p);
-	gs.vcov_diag.resize(n_grid * p);
-	gs.theta.resize(n_grid * d);
-
-	for (intptr_t k = 0; k < n_grid; k++)
-	{
-		gs.weights[k] = w[k];
-
-		for (intptr_t j = 0; j < p; j++)
-		{
-			gs.beta[k * p + j] = results[k].beta[j];
-			gs.vcov_diag[k * p + j] = results[k].vcov_beta(j, j);
-		}
-
-		for (intptr_t j = 0; j < d; j++)
-			gs.theta[k * d + j] = thetas[k][j];
-	}
-
-	model.grid_summary = std::move(gs);
-
-	// ── 2. RE offset setup: mode BLUPs (fallback) and conditional-u ─
+	// ── 1. RE offset setup: mode BLUPs (fallback) and conditional-u ─
 	//
 	// zu_blup is always computed as a robust fallback used when:
 	//   • conditional_u is off (non-Gaussian families without the working
@@ -7488,14 +7459,14 @@ static void compute_grid_waic(
 		return false;
 	};
 
-	// ── 3. Build cumulative weight distribution for grid sampling ────
+	// ── 2. Build cumulative weight distribution for grid sampling ────
 
 	std::vector<double> cdf(n_grid);
 	cdf[0] = w[0];
 	for (intptr_t k = 1; k < n_grid; k++)
 		cdf[k] = cdf[k - 1] + w[k];
 
-	// ── 4. First pass: the grid point of each draw ───────────────────
+	// ── 3. First pass: the grid point of each draw ───────────────────
 	//
 	// Per draw: one uniform for the grid point, p normals for β, and, when u
 	// is drawn, J normals for u (taken whether or not u can be drawn at that
@@ -7522,7 +7493,7 @@ static void compute_grid_waic(
 			for (intptr_t j = 0; j < J_cond; j++) std_normal(rng);
 	}
 
-	// ── 5. Second pass: the draws, grouped by grid point ─────────────
+	// ── 4. Second pass: the draws, grouped by grid point ─────────────
 
 	std::vector<std::vector<int>> draws_at(n_grid);
 	for (int s = 0; s < WAIC_S; s++) draws_at[draw_k[s]].push_back(s);
@@ -7634,11 +7605,11 @@ static void compute_grid_waic(
 		}
 	}
 
-	// ── 6. Compute WAIC ─────────────────────────────────────────────
+	// ── 5. Compute WAIC ─────────────────────────────────────────────
 
 	compute_waic_from_loglik(model, loglik_matrix, n, WAIC_S);
 
-	// ── 7. Compute PSIS-LOO ─────────────────────────────────────────
+	// ── 6. Compute PSIS-LOO ─────────────────────────────────────────
 
 	compute_loo_from_loglik(model, loglik_matrix, n, WAIC_S);
 }
@@ -7824,11 +7795,16 @@ static DiagNllBreakdown diag_eval_gaussian_breakdown(
 // (audit A7-F9): one component per grid point, its weight, its mean (with
 // the SLA shift) and covariance, so that the post hoc functions and
 // predict() take the interval and pd of any linear function of β from the
-// same distribution (posthoc_linear_posterior, emmeans.cpp).
+// same distribution (posthoc_linear_posterior, emmeans.cpp). And, for the
+// posterior predictive check, the dispersion and the covariance of the
+// random effects at each point.
 static void record_grid_mixture(Model &model, const std::vector<double> &w,
                                 const std::vector<Eigen::VectorXd> &means,
-                                const std::vector<GridPointResult> &results, intptr_t n_grid, intptr_t p)
+                                const std::vector<GridPointResult> &results,
+                                const std::vector<Eigen::VectorXd> &thetas, const GroupLayout &lay,
+                                intptr_t n_chol, intptr_t n_grid, intptr_t p)
 {
+	const int n_disp = model.is_student() ? 2 : (model.is_gaussian() || model.is_negbin() || model.is_beta()) ? 1 : 0;
 	PosteriorForm pf;
 	pf.kind = "mixture";
 	pf.ncomp = n_grid;
@@ -7841,6 +7817,17 @@ static void record_grid_mixture(Model &model, const std::vector<double> &w,
 		for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (k * p + j)] = means[k][j];
 		for (intptr_t c = 0; c < p; c++)
 			for (intptr_t r = 0; r < p; r++) pf.cov[(size_t) (k * p * p + c * p + r)] = results[k].vcov_beta(r, c);
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			const intptr_t qg = lay.q[g];
+			const Eigen::MatrixXd L = unpack_cholesky(thetas[k].data() + pos, qg);
+			for (intptr_t r = 0; r < qg; r++)
+				for (intptr_t c = 0; c <= r; c++) pf.re_chol.push_back(L(r, c));
+			pos += n_chol_params(qg);
+		}
+		if (n_disp > 0) pf.disp.push_back(std::exp(thetas[k][n_chol]));                                    // σ, θ or φ
+		if (n_disp > 1) pf.disp.push_back(std::clamp(std::exp(thetas[k][n_chol + 1]), NU_MIN, NU_MAX));   // ν
 	}
 	model.posterior = std::move(pf);
 }
@@ -8033,7 +8020,8 @@ static std::vector<HyperSummaryItem> mixed_hyper_items(const Model &model, const
 // median and pd from the CDF of the mixture. m_k = β̂(θ_k) + δ_k, the
 // conditional mode with its simplified-Laplace shift. On entry model.beta
 // is the conditional mode at θ* (the posterior mode reported).
-static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule, intptr_t p)
+static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule, const GroupLayout &lay,
+                                       intptr_t n_chol, intptr_t p)
 {
 	const intptr_t m = (intptr_t) rule.theta.size();
 	const std::vector<double> &w = rule.w;
@@ -8101,7 +8089,7 @@ static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule
 	}
 	for (intptr_t i = 0; i < p; i++)
 		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = mix_var(i, j);
-	record_grid_mixture(model, w, means, rule.res, m, p);
+	record_grid_mixture(model, w, means, rule.res, rule.theta, lay, n_chol, m, p);
 }
 
 // PHON_DIAG_GRID (any value but empty or 0): what the rule did, on stderr.
@@ -8209,7 +8197,7 @@ static void inla_grid_integrate_gaussian(
 	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nullptr, p);
 
 	// ── 3. Summaries ─────────────────────────────────────────────
-	write_mixture_coefficients(model, rule, p);
+	write_mixture_coefficients(model, rule, lay, n_chol, p);
 	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
 	report_hyper_rule(model, rule);
 
@@ -8391,7 +8379,7 @@ static void inla_grid_integrate_pirls(
 	const auto t_waic = std::chrono::steady_clock::now();
 
 	// ── 3. Summaries ─────────────────────────────────────────────
-	write_mixture_coefficients(model, rule, p);
+	write_mixture_coefficients(model, rule, lay, n_chol, p);
 	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, fam.name));
 	report_hyper_rule(model, rule);
 

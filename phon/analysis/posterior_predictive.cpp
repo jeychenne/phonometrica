@@ -25,580 +25,620 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <cmath>
-#include <random>
-#include <vector>
+// Compiled with -ffp-contract=off (CMakeLists.txt), like sampling.cpp and scaled_residuals.cpp.
+
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <map>
 #include <stdexcept>
-#include <Eigen/Dense>
+#include <vector>
 #include <Eigen/Cholesky>
+#include <Eigen/Dense>
+#include <Eigen/Eigenvalues>
 #include <phon/analysis/posterior_predictive.hpp>
-#include <phon/analysis/student_bounds.hpp>
+#include <phon/analysis/simulate_response.hpp>
 
 namespace phonometrica::stats {
 namespace {
 
 // ── Tunables ─────────────────────────────────────────────────────────
 
-constexpr int    R_REPLICATES   = 200;     // total posterior draws
 constexpr int    N_OVERLAY      = 30;      // replicate density curves shown
-constexpr int    N_KDE_GRID     = 200;     // KDE evaluation grid points
-constexpr int    ROOTOGRAM_CAP  = 50;      // cap integer support for readability
-constexpr unsigned int SEED     = 42;
+constexpr int    MIN_KDE_GRID   = 200;     // density evaluation points: three per bandwidth,
+constexpr int    MAX_KDE_GRID   = 1024;    // between these bounds
+constexpr int    ROOTOGRAM_CAP  = 50;      // largest count shown one by one, and largest number of bars
+constexpr double TAIL           = 0.005;   // part of the replicated values left out on each side of a density plot
+
+// Kinds of the random streams (sampling.hpp, stream_key): ASCII words.
+constexpr uint64_t STREAM_PPC_PARAMETERS = 0x7070637061726d73ull;   // "ppcparms"
+constexpr uint64_t STREAM_PPC_RESPONSE = 0x7070637265737073ull;     // "ppcresps"
+
+const char *refit_message =
+	"Posterior predictive checks need the model to be refitted: it was saved by an earlier version, which did not "
+	"keep the whole posterior distribution of its parameters.";
+
+const char *degenerate_message =
+	"Posterior predictive checks are not available for this model: the covariance matrix of its posterior "
+	"distribution is not valid. See the warnings of the fit.";
 
 
-// ── Family-specific dispersion extraction (mirrors mixed_model.cpp) ──
-//
-// The grid summary stores the outer θ_k vector for each grid point.  The
-// dispersion parameters live in the trailing slots of θ — after the n_chol
-// Cholesky parameters.  The exact slot count and unpacking convention is
-// the one used inside mixed_model.cpp::compute_grid_waic; we replicate it
-// here rather than expose a shared helper because the logic is small,
-// declarative and changes rarely.
+// =====================================================================
+// The posterior of the parameters
+// =====================================================================
 
-static int n_disp_params(const String &family)
+int dispersion_count(SimFamily f)
 {
-	if (family == "gaussian") return 1;  // residual σ
-	if (family == "negbin")   return 1;  // θ_NB
-	if (family == "beta")     return 1;  // φ
-	if (family == "student")  return 2;  // σ, ν
-	return 0;                            // binomial, poisson
-}
-
-
-static void disp_from_theta(const String &family, const double *theta_k,
-                             int n_theta, double *disp)
-{
-	int n_disp = n_disp_params(family);
-	if (n_disp == 0 || n_theta < n_disp) return;
-	int n_chol = n_theta - n_disp;
-
-	if (family == "student") {
-		disp[0] = std::exp(theta_k[n_chol]);
-		disp[1] = std::clamp(std::exp(theta_k[n_chol + 1]), NU_MIN, NU_MAX);
-	} else {
-		// gaussian, negbin, beta
-		disp[0] = std::exp(theta_k[n_chol]);
+	switch (f)
+	{
+	case SimFamily::Gaussian:
+	case SimFamily::NegBin:
+	case SimFamily::Beta:
+		return 1;
+	case SimFamily::Student:
+		return 2;
+	default:
+		return 0;
 	}
 }
 
-
-// ── Scalar inverse link ──────────────────────────────────────────────
-
-static double linkinv_fn(double eta, const String &family)
+// A matrix F with F F' = V: the Cholesky factor, or, for a covariance that is singular to machine precision (the
+// coefficients of a smooth shrunk to a straight line), the symmetric eigendecomposition with its rounding errors set
+// to zero.
+Eigen::MatrixXd covariance_root(const Eigen::MatrixXd &V)
 {
-	if (family == "binomial" || family == "beta")
-		return 1.0 / (1.0 + std::exp(-eta));
-	if (family == "poisson" || family == "negbin")
-		return std::exp(std::clamp(eta, -30.0, 30.0));
-	return eta; // identity for gaussian, student
+	if (!V.allFinite()) throw std::runtime_error(degenerate_message);
+	Eigen::LLT<Eigen::MatrixXd> llt(V);
+	if (llt.info() == Eigen::Success) return llt.matrixL();
+	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (V + V.transpose()));
+	const Eigen::VectorXd ev = es.eigenvalues();
+	if (es.info() != Eigen::Success || ev.minCoeff() < -1e-6 * ev.maxCoeff()) throw std::runtime_error(degenerate_message);
+	return es.eigenvectors() * ev.cwiseMax(0.0).cwiseSqrt().asDiagonal();
 }
 
-
-// ── Simulate a single observation from Family(μ, disp) ───────────────
-
-static double simulate_one(double mu, const String &family,
-                            double disp0, double disp1, std::mt19937 &rng)
+// The posterior of a model as a list of components: weight, mean and covariance of the coefficients, dispersion, and
+// covariance of the random effects. A fit without integration over hyperparameters has one, N(beta, vcov).
+class PosteriorComponents
 {
-	if (family == "gaussian")
+public:
+
+	PosteriorComponents(const Model &model, SimFamily family) : m(model), pf(model.posterior), n_disp(dispersion_count(family)),
+		gaussian(family == SimFamily::Gaussian)
 	{
-		std::normal_distribution<double> dist(mu, std::max(disp0, 1e-10));
-		return dist(rng);
-	}
-	if (family == "binomial")
-	{
-		mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
-		std::bernoulli_distribution dist(mu);
-		return dist(rng) ? 1.0 : 0.0;
-	}
-	if (family == "poisson")
-	{
-		mu = std::max(mu, 1e-10);
-		std::poisson_distribution<int> dist(mu);
-		return (double)dist(rng);
-	}
-	if (family == "negbin")
-	{
-		mu = std::max(mu, 1e-10);
-		double shape = std::max(disp0, 1e-10);
-		double scale = mu / shape;
-		std::gamma_distribution<double> g(shape, scale);
-		double v = g(rng);
-		std::poisson_distribution<int> p(std::max(v, 1e-10));
-		return (double)p(rng);
-	}
-	if (family == "beta")
-	{
-		mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
-		double phi = std::max(disp0, 1e-10);
-		double a = mu * phi;
-		double b = (1.0 - mu) * phi;
-		std::gamma_distribution<double> g1(a, 1.0), g2(b, 1.0);
-		double v1 = g1(rng), v2 = g2(rng);
-		return std::clamp(v1 / (v1 + v2), 1e-10, 1.0 - 1e-10);
-	}
-	if (family == "student")
-	{
-		double sigma = std::max(disp0, 1e-10);
-		double nu = std::max(disp1, 1.01);
-		std::student_t_distribution<double> dist(nu);
-		return mu + sigma * dist(rng);
-	}
-	return mu;
-}
-
-
-// ── KDE helpers ──────────────────────────────────────────────────────
-
-// Robust dispersion: σ_robust = IQR / 1.34, falling back to the sample SD
-// when the support is degenerate (constant / near-constant data).
-static double robust_sd(const std::vector<double> &y)
-{
-	if (y.size() < 4) {
-		// Plain SD for tiny samples.
-		double m = 0; for (double v : y) m += v; m /= std::max<size_t>(y.size(), 1);
-		double ss = 0; for (double v : y) ss += (v - m) * (v - m);
-		return (y.size() > 1) ? std::sqrt(ss / (y.size() - 1)) : 0.0;
-	}
-	std::vector<double> s = y;
-	std::sort(s.begin(), s.end());
-	intptr_t n = (intptr_t)s.size();
-	double q1 = s[n / 4];
-	double q3 = s[(3 * n) / 4];
-	double iqr = (q3 - q1) / 1.34;
-	if (iqr > 0) return iqr;
-
-	// IQR collapsed (e.g. a heavy-mode binomial proportion vector): fall
-	// back to the plain SD so the bandwidth is still finite.
-	double m = 0; for (double v : y) m += v; m /= y.size();
-	double ss = 0; for (double v : y) ss += (v - m) * (v - m);
-	return std::sqrt(ss / std::max<intptr_t>(n - 1, 1));
-}
-
-
-static PpcDensityCurve compute_kde(const std::vector<double> &y,
-                                    double xlo, double xhi, double bandwidth)
-{
-	PpcDensityCurve curve;
-	curve.x.resize(N_KDE_GRID);
-	curve.y.resize(N_KDE_GRID, 0.0);
-	if (y.empty() || bandwidth <= 0) return curve;
-
-	double dx = (N_KDE_GRID > 1) ? (xhi - xlo) / (N_KDE_GRID - 1) : 0.0;
-	intptr_t n = (intptr_t)y.size();
-	double norm = 1.0 / (n * bandwidth * std::sqrt(2.0 * M_PI));
-
-	for (int g = 0; g < N_KDE_GRID; g++)
-	{
-		double xg = xlo + g * dx;
-		curve.x[g] = xg;
-		double sum = 0;
-		for (intptr_t i = 0; i < n; i++) {
-			double z = (xg - y[i]) / bandwidth;
-			sum += std::exp(-0.5 * z * z);
+		p = m.beta.size();
+		if (pf.is_mixture())
+		{
+			K = pf.ncomp;
+			if (pf.dim != p || (intptr_t) pf.weight.size() != K || (intptr_t) pf.mean.size() != K * p
+			    || (intptr_t) pf.cov.size() != K * p * p || (intptr_t) pf.disp.size() != K * n_disp
+			    || (!pf.hyper_weight.empty() && (intptr_t) pf.hyper_weight.size() != K))
+				throw std::runtime_error(refit_message);
+			weight = pf.hyper_weight.empty() ? pf.weight : pf.hyper_weight;
 		}
-		curve.y[g] = norm * sum;
+		else if (pf.kind == "gaussian")
+		{
+			if (m.vcov.ndim() != 2 || m.vcov.nrow() != p || m.vcov.ncol() != p) throw std::runtime_error(refit_message);
+			K = 1;
+			weight.assign(1, 1.0);
+		}
+		else
+		{
+			throw std::runtime_error(refit_message);
+		}
+		double sum = 0;
+		cdf.resize((size_t) K);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			// A weight below the smallest normal double comes back as NaN from a saved analysis.
+			if (std::isnan(weight[(size_t) k])) weight[(size_t) k] = 0;
+			if (!(weight[(size_t) k] >= 0)) throw std::runtime_error(degenerate_message);
+			sum += weight[(size_t) k];
+			cdf[(size_t) k] = sum;
+		}
+		if (!(sum > 0) || !std::isfinite(sum)) throw std::runtime_error(degenerate_message);
+		for (intptr_t k = 0; k < K; k++) { cdf[(size_t) k] /= sum; weight[(size_t) k] /= sum; }
+
+		// The factors of the (... | g) terms, one after the other.
+		for (intptr_t g = 0; g < m.random_effects.size(); g++)
+		{
+			const intptr_t q = m.random_effects[g].nterms;
+			n_chol += q * (q + 1) / 2;
+		}
+		n_lambda = m.has_random_smooth_term() ? m.smooth_lambda_count() : 0;
+		if (pf.is_mixture())
+		{
+			if ((n_chol > 0 && (intptr_t) pf.re_chol.size() != K * n_chol)
+			    || (n_lambda > 0 && (intptr_t) pf.log_lambda.size() != K * n_lambda))
+				throw std::runtime_error(refit_message);
+		}
+		else if (n_lambda > 0 && m.smooth_log_lambda.size() != n_lambda)
+		{
+			throw std::runtime_error(refit_message);
+		}
 	}
-	return curve;
-}
 
+	// The component of a uniform number on [0, 1).
+	intptr_t draw(double u) const
+	{
+		const auto it = std::upper_bound(cdf.begin(), cdf.end(), u);
+		return std::min<intptr_t>(it - cdf.begin(), K - 1);
+	}
 
-// Empirical quantile via sorted linear interpolation.  Operates on a copy
-// so the caller's data is untouched.
-static double quantile_q(std::vector<double> v, double q)
-{
-	if (v.empty()) return 0;
-	std::sort(v.begin(), v.end());
-	double pos = q * (v.size() - 1);
-	intptr_t lo = (intptr_t)std::floor(pos);
-	intptr_t hi = (intptr_t)std::ceil(pos);
-	if (lo == hi) return v[(size_t)lo];
-	double frac = pos - lo;
-	return v[(size_t)lo] * (1 - frac) + v[(size_t)hi] * frac;
-}
+	// Mean and covariance of the coefficients `cols` in component k.
+	Eigen::VectorXd mean(intptr_t k, const std::vector<intptr_t> &cols) const
+	{
+		Eigen::VectorXd v((intptr_t) cols.size());
+		for (size_t j = 0; j < cols.size(); j++)
+			v[(intptr_t) j] = pf.is_mixture() ? pf.mean[(size_t) (k * p + cols[j])] : m.beta[cols[j]];
+		return v;
+	}
 
+	Eigen::MatrixXd cov(intptr_t k, const std::vector<intptr_t> &cols) const
+	{
+		const double *C = pf.is_mixture() ? pf.cov.data() + k * p * p : m.vcov.data();
+		const intptr_t q = (intptr_t) cols.size();
+		Eigen::MatrixXd V(q, q);
+		for (intptr_t c = 0; c < q; c++)
+			for (intptr_t r = 0; r < q; r++) V(r, c) = C[cols[(size_t) c] * p + cols[(size_t) r]];
+		return V;
+	}
 
-// ── Per-RE-group Cholesky bundle (used during simulation) ────────────
+	// sigma; theta; phi; (sigma, nu) of component k.
+	void dispersion(intptr_t k, double *disp) const
+	{
+		if (pf.is_mixture())
+		{
+			for (int j = 0; j < n_disp; j++) disp[j] = pf.disp[(size_t) (k * n_disp + j)];
+		}
+		else if (m.is_gaussian()) disp[0] = m.rse;
+		else if (m.is_negbin()) disp[0] = m.theta;
+		else if (m.is_beta()) disp[0] = m.phi;
+		else if (m.is_student()) { disp[0] = m.sigma; disp[1] = m.nu; }
+		for (int j = 0; j < n_disp; j++)
+			if (!std::isfinite(disp[j]) || disp[j] < 0) throw std::runtime_error(degenerate_message);
+	}
 
-struct GroupChol
-{
-	intptr_t nterms = 0;
-	intptr_t nlevels = 0;
-	Eigen::MatrixXd L;
-	const std::vector<intptr_t> *indices = nullptr;
-	const std::vector<double> *Z_design = nullptr;
+	// Factor of the covariance of the random effects of group g in component k.
+	Eigen::MatrixXd group_factor(intptr_t k, intptr_t g) const
+	{
+		const intptr_t q = m.random_effects[g].nterms;
+		if (!pf.is_mixture()) return unpack_lower_triangle(m.random_effects[g].cov_chol.data(), q);
+		intptr_t pos = 0;
+		for (intptr_t h = 0; h < g; h++) pos += m.random_effects[h].nterms * (m.random_effects[h].nterms + 1) / 2;
+		return unpack_lower_triangle(pf.re_chol.data() + k * n_chol + pos, q);
+	}
+
+	// Factor of the coefficients of the random-effect smooth t in component k.
+	Eigen::MatrixXd smooth_factor(intptr_t k, intptr_t t) const
+	{
+		const double *ll = (pf.is_mixture() ? pf.log_lambda.data() + k * n_lambda : m.smooth_log_lambda.data())
+		                   + m.smooth_lambda_offset(t);
+		double disp[2] = {0, 0};
+		if (gaussian) dispersion(k, disp);
+		return redrawn_smooth_factor(m.smooth_terms[t], ll, gaussian ? disp[0] * disp[0] : 1.0, refit_message);
+	}
+
+	// One draw of the coefficients `cols` per replicate, in the columns of the result: replicate r takes the
+	// component comp[r] and the standard normal numbers of the column r of z.
+	//
+	// `rescaled` (Bayesian GAMs): the table's mean m and covariance V are those of the mixture corrected by
+	// importance sampling; with m0 and V0 the mean and covariance of the mixture, a draw b becomes
+	// m + F F0^-1 (b - m0), V = F F' and V0 = F0 F0' the Cholesky factorisations, which has mean m and covariance V.
+	// (The table moves and rescales the CDF of one linear function at a time; rescaling every coefficient by its own
+	// factor would not give the variance of their sums.)
+	Eigen::MatrixXd draw_coefficients(const std::vector<intptr_t> &comp, const Eigen::MatrixXd &z,
+	                                  const std::vector<intptr_t> &cols) const
+	{
+		const intptr_t q = (intptr_t) cols.size(), R = (intptr_t) comp.size();
+		Eigen::MatrixXd B(q, R);
+		if (q == 0) return B;
+		std::vector<std::vector<intptr_t>> at((size_t) K);
+		for (intptr_t r = 0; r < R; r++) at[(size_t) comp[(size_t) r]].push_back(r);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			if (at[(size_t) k].empty()) continue;
+			const Eigen::VectorXd mk = mean(k, cols);
+			const Eigen::MatrixXd F = covariance_root(cov(k, cols));
+			for (intptr_t r : at[(size_t) k]) B.col(r) = mk + F * z.col(r);
+		}
+		if (pf.is_mixture() && pf.rescaled)
+		{
+			if (m.vcov.ndim() != 2 || m.vcov.nrow() != p || m.vcov.ncol() != p) throw std::runtime_error(refit_message);
+			Eigen::VectorXd m0 = Eigen::VectorXd::Zero(q), m1(q);
+			Eigen::MatrixXd V0 = Eigen::MatrixXd::Zero(q, q), V1(q, q);
+			for (intptr_t k = 0; k < K; k++)
+				if (weight[(size_t) k] > 0) m0 += weight[(size_t) k] * mean(k, cols);
+			for (intptr_t k = 0; k < K; k++)
+			{
+				if (!(weight[(size_t) k] > 0)) continue;
+				const Eigen::VectorXd d = mean(k, cols) - m0;
+				V0 += weight[(size_t) k] * (cov(k, cols) + d * d.transpose());
+			}
+			for (intptr_t a = 0; a < q; a++)
+			{
+				m1[a] = m.beta[cols[(size_t) a]];
+				for (intptr_t b = 0; b < q; b++) V1(a, b) = m.vcov(cols[(size_t) a], cols[(size_t) b]);
+			}
+			B.colwise() -= m0;
+			Eigen::LLT<Eigen::MatrixXd> f0(V0), f1(V1);
+			if (f0.info() == Eigen::Success && f1.info() == Eigen::Success)
+			{
+				f0.matrixL().solveInPlace(B);
+				B = (f1.matrixL() * B).eval();
+			}
+			else
+			{
+				for (intptr_t a = 0; a < q; a++)
+					if (V0(a, a) > 0 && V1(a, a) > 0) B.row(a) *= std::sqrt(V1(a, a) / V0(a, a));
+			}
+			B.colwise() += m1;
+		}
+		return B;
+	}
+
+private:
+
+	const Model &m;
+	const PosteriorForm &pf;
+	int n_disp = 0;
+	bool gaussian = false;
+	intptr_t p = 0, K = 0, n_chol = 0, n_lambda = 0;
+	std::vector<double> weight, cdf;
 };
 
 
 // =====================================================================
-// Main implementation
+// Replicated data sets
 // =====================================================================
 
-PosteriorPredictiveResult compute_posterior_predictive_impl(const Model &m)
+// A random effect redrawn in every replicate: its design, and its factor in each component.
+struct RedrawnEffect
 {
-	if (!m.is_bayesian())
-		throw std::runtime_error(
-			"Posterior predictive checks are only available for Bayesian models.");
+	RedrawnDesign design;
+	std::map<intptr_t, Eigen::MatrixXd> factor;
+};
 
-	if (m.nobs == 0 || m.y.empty())
-		throw std::runtime_error(
-			"This model carries no fitted data — posterior predictive checks "
-			"are unavailable.");
+// Simulates the replicates `which` (numbers among opt.replicates) and calls use(position in `which`, response) on each
+// in order. Replicate r depends on the seed and on r only, not on the others simulated.
+template<class Use>
+void simulate_replicates(const Model &m, SimFamily family, unsigned int seed, const std::vector<int> &which, Use &&use)
+{
+	const intptr_t n = m.nobs, p = m.beta.size(), R = (intptr_t) which.size();
+	const PosteriorComponents posterior(m, family);
 
-	if (m.X.empty())
-		throw std::runtime_error(
-			"Posterior predictive checks need the original design matrix, which "
-			"is not stored in saved analyses.  Please refit the model to enable "
-			"them.");
-
-	intptr_t n = m.nobs;
-	intptr_t p = m.nfixed;
-	if (p <= 0)
-		throw std::runtime_error(
-			"This model has no fixed-effect coefficients — posterior predictive "
-			"checks are unavailable.");
-
-	// ── Posterior draw mechanism ─────────────────────────────────────
-
-	bool use_grid = m.grid_summary.has_value()
-	             && m.grid_summary->n_points > 0
-	             && (intptr_t)m.grid_summary->n_beta == p
-	             && !m.grid_summary->weights.empty()
-	             && !m.grid_summary->beta.empty()
-	             && !m.grid_summary->vcov_diag.empty();
-
-	bool have_post_summary = !m.posterior_mean.empty()
-	                      && !m.posterior_sd.empty()
-	                      && m.posterior_mean.size() >= p
-	                      && m.posterior_sd.size() >= p;
-
-	if (!use_grid && !have_post_summary)
-		throw std::runtime_error(
-			"This Bayesian model does not carry posterior summaries.  Please "
-			"refit before running posterior predictive checks.");
-
-	// Grid point CDF for sampling proportional to weights.
-	std::vector<double> grid_cdf;
-	if (use_grid)
+	// ── Terms redrawn, and the coefficients that are not ─────────────
+	std::vector<RedrawnEffect> effects;
+	std::vector<char> redrawn((size_t) p, 0);
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+		effects.push_back({redrawn_group_design(m.random_effects[g], n, refit_message), {}});
+	const intptr_t n_groups = (intptr_t) effects.size();
+	std::vector<intptr_t> smooths;
+	for (intptr_t t = 0; t < m.smooth_terms.size(); t++)
 	{
-		const auto &gs = *m.grid_summary;
-		grid_cdf.resize(gs.n_points);
-		double cum = 0;
-		for (int k = 0; k < gs.n_points; k++) {
-			cum += gs.weights[k];
-			grid_cdf[k] = cum;
-		}
-		if (cum > 0)
-			for (auto &c : grid_cdf) c /= cum;
-		else
-			throw std::runtime_error(
-				"Posterior grid weights are degenerate; cannot draw from the "
-				"posterior.  Please refit the model.");
+		const auto &sm = m.smooth_terms[t];
+		if (!sm.is_random_smooth()) continue;
+		effects.push_back({redrawn_smooth_design(m, sm, refit_message), {}});
+		smooths.push_back(t);
+		for (intptr_t c = sm.col_start; c < sm.col_start + sm.col_count; c++) redrawn[(size_t) c] = 1;
 	}
+	std::vector<intptr_t> cols;
+	for (intptr_t c = 0; c < p; c++)
+		if (!redrawn[(size_t) c]) cols.push_back(c);
+	const intptr_t q = (intptr_t) cols.size();
 
-	// Cholesky of the full posterior covariance (non-grid path).  Falling
-	// back to independent draws on posterior_sd is fine for visual diagnostics
-	// but loses correlation across coefficients; we attempt the full Cholesky
-	// whenever m.vcov is available.
-	Eigen::MatrixXd L_vcov;     // materialised lower-triangular factor
-	bool have_full_chol = false;
-	if (!use_grid && !m.vcov.empty()
-	    && m.vcov.ndim() == 2 && m.vcov.nrow() == p && m.vcov.ncol() == p)
+	// ── Parameters of every replicate ────────────────────────────────
+	std::vector<intptr_t> comp((size_t) R);
+	Eigen::MatrixXd z(q, R);
+	for (intptr_t r = 0; r < R; r++)
 	{
-		Eigen::Map<const Eigen::MatrixXd> Vm(m.vcov.data(), p, p);
-		Eigen::LLT<Eigen::MatrixXd> llt(Vm);
-		if (llt.info() == Eigen::Success) {
-			L_vcov = llt.matrixL();
-			have_full_chol = true;
+		RandomStream par(stream_key(seed, STREAM_PPC_PARAMETERS, (uint64_t) which[(size_t) r]));
+		comp[(size_t) r] = posterior.draw(par.uniform());
+		for (intptr_t j = 0; j < q; j++) z(j, r) = par.normal();
+	}
+	const Eigen::MatrixXd B = posterior.draw_coefficients(comp, z, cols);
+	for (intptr_t r = 0; r < R; r++)
+	{
+		const intptr_t k = comp[(size_t) r];
+		for (size_t e = 0; e < effects.size(); e++)
+		{
+			if (effects[e].factor.count(k)) continue;
+			effects[e].factor[k] = (intptr_t) e < n_groups ? posterior.group_factor(k, (intptr_t) e)
+			                                               : posterior.smooth_factor(k, smooths[e - (size_t) n_groups]);
+			if (!effects[e].factor[k].allFinite()) throw std::runtime_error(degenerate_message);
 		}
 	}
 
-	// ── Random-effect design ─────────────────────────────────────────
-
-	bool has_re = m.has_random_effects();
-	std::vector<GroupChol> group_chols;
-
-	if (has_re)
+	// ── Responses, a few replicates at a time ────────────────────────
+	Eigen::Map<const Eigen::MatrixXd> X(m.X.data(), n, p);
+	Eigen::MatrixXd X_sub;
+	if (q < p)
 	{
-		for (intptr_t g = 0; g < m.random_effects.size(); g++)
-		{
-			const auto &re = m.random_effects[g];
-			if (re.indices.empty() || re.Z_design.empty() || re.cov_chol.empty())
-				throw std::runtime_error(
-					"Random-effects design info is missing — please refit the "
-					"model to enable posterior predictive checks.");
-
-			GroupChol gc;
-			gc.nterms = re.nterms;
-			gc.nlevels = re.nlevels;
-			gc.L = Eigen::MatrixXd::Zero(re.nterms, re.nterms);
-			intptr_t idx = 0;
-			for (intptr_t r = 0; r < re.nterms; r++)
-				for (intptr_t c = 0; c <= r; c++)
-					gc.L(r, c) = re.cov_chol.data()[idx++];
-			gc.indices = &re.indices;
-			gc.Z_design = &re.Z_design;
-			group_chols.push_back(std::move(gc));
-		}
+		X_sub.resize(n, q);
+		for (intptr_t j = 0; j < q; j++) X_sub.col(j) = X.col(cols[(size_t) j]);
 	}
-
-	// ── Map design matrix and observed response ──────────────────────
-
-	Eigen::Map<const Eigen::MatrixXd> Xm(m.X.data(), n, p);
-
-	std::vector<double> y_obs(n);
-	for (intptr_t i = 0; i < n; i++) y_obs[(size_t)i] = m.y[i];
-
-	// Posterior point estimate of β / posterior_sd for the non-grid path.
-	Eigen::VectorXd beta_post(p), post_sd(p);
-	if (have_post_summary)
+	std::vector<double> u, y((size_t) n);
+	constexpr intptr_t BLOCK = 16;
+	for (intptr_t r0 = 0; r0 < R; r0 += BLOCK)
 	{
-		for (intptr_t j = 0; j < p; j++) {
-			beta_post[j] = m.posterior_mean[j];
-			post_sd[j]   = m.posterior_sd[j];
-		}
-	}
-
-	// Fallback dispersion (used in the non-grid path or as a defensive default).
-	double disp_fallback[2] = {0, 0};
-	if (m.is_gaussian())     disp_fallback[0] = std::max(m.rse,   1e-10);
-	else if (m.is_negbin())  disp_fallback[0] = std::max(m.theta, 1e-10);
-	else if (m.is_beta())    disp_fallback[0] = std::max(m.phi,   1e-10);
-	else if (m.is_student()) {
-		disp_fallback[0] = std::max(m.sigma, 1e-10);
-		disp_fallback[1] = std::max(m.nu,    1.01);
-	}
-
-	// ── Replicate simulation loop ────────────────────────────────────
-
-	std::mt19937 rng(SEED);
-	std::normal_distribution<double> std_normal(0.0, 1.0);
-	std::uniform_real_distribution<double> unif01(0.0, 1.0);
-
-	std::vector<std::vector<double>> y_rep(R_REPLICATES, std::vector<double>(n));
-
-	Eigen::VectorXd beta_draw(p);
-
-	for (int r = 0; r < R_REPLICATES; r++)
-	{
-		// 1. Sample β and dispersion from the posterior.
-		double disp[2] = {disp_fallback[0], disp_fallback[1]};
-
-		if (use_grid)
+		const intptr_t size = std::min(BLOCK, R - r0);
+		Eigen::MatrixXd eta(n, size);
+		if (q == 0) eta.setZero();
+		else if (q < p) eta.noalias() = X_sub * B.middleCols(r0, size);
+		else eta.noalias() = X * B.middleCols(r0, size);
+		for (intptr_t b = 0; b < size; b++)
 		{
-			const auto &gs = *m.grid_summary;
-			double u = unif01(rng);
-			auto it = std::lower_bound(grid_cdf.begin(), grid_cdf.end(), u);
-			int k = (int)(it - grid_cdf.begin());
-			if (k >= gs.n_points) k = gs.n_points - 1;
-
-			for (intptr_t j = 0; j < p; j++) {
-				double sd = std::sqrt(std::max(gs.vcov_diag[(size_t)k * p + j], 1e-20));
-				beta_draw[j] = gs.beta[(size_t)k * p + j] + sd * std_normal(rng);
-			}
-
-			// Family-specific dispersion at this grid point.
-			if (n_disp_params(m.family) > 0 && gs.n_theta > 0) {
-				disp_from_theta(m.family,
-				                gs.theta.data() + (size_t)k * gs.n_theta,
-				                gs.n_theta, disp);
-			}
-		}
-		else if (have_full_chol)
-		{
-			Eigen::VectorXd z(p);
-			for (intptr_t j = 0; j < p; j++) z[j] = std_normal(rng);
-			beta_draw = beta_post + L_vcov * z;
-		}
-		else
-		{
-			// Independent marginal draws — last resort fallback.
-			for (intptr_t j = 0; j < p; j++)
-				beta_draw[j] = beta_post[j] + post_sd[j] * std_normal(rng);
-		}
-
-		// 2. Linear predictor: η = X β + offset (RE contribution added below).
-		Eigen::VectorXd eta = Xm * beta_draw;
-		if (!m.offset.empty())
-			for (intptr_t i = 0; i < n; i++)
-				eta[i] += m.offset[i];
-
-		// 3. Draw fresh random-effect contributions: u_g ~ N(0, L_g L_g').
-		if (has_re)
-		{
-			for (auto &gc : group_chols)
+			const intptr_t r = r0 + b, k = comp[(size_t) r];
+			RandomStream stream(stream_key(seed, STREAM_PPC_RESPONSE, (uint64_t) which[(size_t) r]));
+			double *e = eta.col(b).data();
+			if (!m.offset.empty())
+				for (intptr_t i = 0; i < n; i++) e[i] += m.offset[i];
+			for (const auto &effect : effects)
 			{
-				std::vector<double> u_g((size_t)gc.nlevels * gc.nterms);
-				for (intptr_t lv = 0; lv < gc.nlevels; lv++)
+				const auto &d = effect.design;
+				const Eigen::MatrixXd &L = effect.factor.at(k);
+				const intptr_t nt = d.nterms;
+				u.assign((size_t) (d.nlevels * nt), 0.0);
+				for (intptr_t l = 0; l < d.nlevels; l++)
 				{
-					if (gc.nterms == 1) {
-						u_g[(size_t)lv] = gc.L(0, 0) * std_normal(rng);
-					} else {
-						Eigen::VectorXd z(gc.nterms);
-						for (intptr_t t = 0; t < gc.nterms; t++) z[t] = std_normal(rng);
-						Eigen::VectorXd b = gc.L * z;
-						for (intptr_t t = 0; t < gc.nterms; t++)
-							u_g[(size_t)lv * gc.nterms + t] = b[t];
+					for (intptr_t c = 0; c < nt; c++)
+					{
+						const double zc = stream.normal();
+						for (intptr_t t = c; t < nt; t++) u[(size_t) (l * nt + t)] += L(t, c) * zc;
 					}
 				}
 				for (intptr_t i = 0; i < n; i++)
 				{
-					intptr_t lv = (*gc.indices)[(size_t)i];
-					if (gc.nterms == 1) {
-						eta[i] += (*gc.Z_design)[(size_t)i] * u_g[(size_t)lv];
-					} else {
-						for (intptr_t t = 0; t < gc.nterms; t++)
-							eta[i] += (*gc.Z_design)[(size_t)i * gc.nterms + t]
-							        * u_g[(size_t)lv * gc.nterms + t];
-					}
+					const double *ul = u.data() + d.indices[(size_t) i] * nt, *zi = d.Z.data() + i * nt;
+					for (intptr_t t = 0; t < nt; t++) e[i] += zi[t] * ul[t];
 				}
 			}
-		}
-
-		// 4. Simulate y_rep_i ~ Family(linkinv(η_i), disp).
-		for (intptr_t i = 0; i < n; i++)
-		{
-			double mu_i = linkinv_fn(eta[i], m.family);
-			y_rep[(size_t)r][(size_t)i] = simulate_one(mu_i, m.family,
-			                                            disp[0], disp[1], rng);
+			double disp[2] = {0, 0};
+			posterior.dispersion(k, disp);
+			for (intptr_t i = 0; i < n; i++)
+				y[(size_t) i] = simulate_response(stream, sim_linkinv(e[i], family), family, disp[0], disp[1]);
+			use((int) r, y);
 		}
 	}
+}
 
-	// ── Family-specific summary for plotting ─────────────────────────
 
-	PosteriorPredictiveResult res;
-	res.family = m.family;
-	res.n_replicates = R_REPLICATES;
+// =====================================================================
+// Summaries
+// =====================================================================
 
-	if (m.family == "binomial")
+// Sample quantile by linear interpolation (R's default, type 7). Reorders v.
+double quantile_of(std::vector<double> &v, double q)
+{
+	if (v.empty()) return 0;
+	const double pos = q * (double) (v.size() - 1);
+	const size_t lo = (size_t) std::floor(pos);
+	std::nth_element(v.begin(), v.begin() + (intptr_t) lo, v.end());
+	const double a = v[lo];
+	if (lo + 1 >= v.size() || pos == (double) lo) return a;
+	const double b = *std::min_element(v.begin() + (intptr_t) lo + 1, v.end());
+	return a + (pos - (double) lo) * (b - a);
+}
+
+// Bandwidth of the densities: 0.9 min(SD, IQR / 1.34) n^(-1/5) (Silverman 1986, eq. 3.31), from the SD alone when
+// the quartiles are equal; 0 for a constant response.
+double silverman_bandwidth(std::vector<double> y)
+{
+	const double n = (double) y.size();
+	if (y.size() < 2) return 0;
+	double mean = 0, ss = 0;
+	for (double v : y) mean += v;
+	mean /= n;
+	for (double v : y) ss += (v - mean) * (v - mean);
+	const double sd = std::sqrt(ss / (n - 1));
+	const double iqr = (quantile_of(y, 0.75) - quantile_of(y, 0.25)) / 1.34;
+	const double s = iqr > 0 ? std::min(sd, iqr) : sd;
+	return 0.9 * s * std::pow(n, -0.2);
+}
+
+// Gaussian kernel density estimate on the points `x` (equally spaced). Kernels are cut at 8 bandwidths, where they
+// are 1e-14 of their height.
+std::vector<double> density_on(const std::vector<double> &y, const std::vector<double> &x, double bw)
+{
+	const intptr_t G = (intptr_t) x.size();
+	std::vector<double> out((size_t) G, 0.0);
+	const double x0 = x.front(), dx = (x.back() - x0) / (double) (G - 1);
+	for (double v : y)
 	{
-		res.kind = PpcKind::BinomialBars;
-		res.title   = "Posterior predictive check";
-		res.x_label = "y";
-		res.y_label = "Proportion";
-
-		double inv_n = 1.0 / (double)n;
-		double obs_one = 0;
-		for (double v : y_obs) if (v >= 0.5) obs_one += 1;
-		obs_one *= inv_n;
-		double obs_zero = 1.0 - obs_one;
-
-		std::vector<double> rep_zero(R_REPLICATES), rep_one(R_REPLICATES);
-		for (int r = 0; r < R_REPLICATES; r++) {
-			int ones = 0;
-			for (double v : y_rep[(size_t)r]) if (v >= 0.5) ones++;
-			rep_one[(size_t)r]  = (double)ones * inv_n;
-			rep_zero[(size_t)r] = 1.0 - rep_one[(size_t)r];
-		}
-
-		PpcDiscretePoint p0;
-		p0.x = 0; p0.obs = obs_zero;
-		p0.exp_lo   = quantile_q(rep_zero, 0.05);
-		p0.exp_mean = quantile_q(rep_zero, 0.50);
-		p0.exp_hi   = quantile_q(rep_zero, 0.95);
-
-		PpcDiscretePoint p1;
-		p1.x = 1; p1.obs = obs_one;
-		p1.exp_lo   = quantile_q(rep_one, 0.05);
-		p1.exp_mean = quantile_q(rep_one, 0.50);
-		p1.exp_hi   = quantile_q(rep_one, 0.95);
-
-		res.discrete = {p0, p1};
-	}
-	else if (m.family == "poisson" || m.family == "negbin")
-	{
-		res.kind = PpcKind::Rootogram;
-		res.title   = "Posterior predictive rootogram";
-		res.x_label = "y";
-		res.y_label = "\u221A(count)";  // √(count)
-
-		// Determine the integer support to display.  Bound by the larger of
-		// observed-max and the median replicate-max, capped at ROOTOGRAM_CAP.
-		int obs_max = 0;
-		for (double v : y_obs)
-			obs_max = std::max(obs_max, (int)std::lround(v));
-
-		std::vector<int> rep_max(R_REPLICATES, 0);
-		for (int r = 0; r < R_REPLICATES; r++)
-			for (double v : y_rep[(size_t)r])
-				rep_max[(size_t)r] = std::max(rep_max[(size_t)r], (int)std::lround(v));
-		std::sort(rep_max.begin(), rep_max.end());
-		int rep_med = rep_max[R_REPLICATES / 2];
-
-		int max_k = std::min(std::max(obs_max, rep_med), ROOTOGRAM_CAP);
-
-		res.discrete.reserve((size_t)max_k + 1);
-		std::vector<double> rep_counts(R_REPLICATES);
-		for (int k = 0; k <= max_k; k++)
+		if (v + 8 * bw < x0 || v - 8 * bw > x.back()) continue;
+		const intptr_t a = std::max<intptr_t>(0, (intptr_t) std::ceil((v - 8 * bw - x0) / dx));
+		const intptr_t b = std::min<intptr_t>(G - 1, (intptr_t) std::floor((v + 8 * bw - x0) / dx));
+		for (intptr_t g = a; g <= b; g++)
 		{
-			double obs_count = 0;
-			for (double v : y_obs)
-				if ((int)std::lround(v) == k) obs_count += 1;
-
-			for (int r = 0; r < R_REPLICATES; r++) {
-				int c = 0;
-				for (double v : y_rep[(size_t)r])
-					if ((int)std::lround(v) == k) c++;
-				rep_counts[(size_t)r] = (double)c;
-			}
-
-			PpcDiscretePoint pt;
-			pt.x = (double)k;
-			pt.obs      = std::sqrt(obs_count);
-			pt.exp_lo   = std::sqrt(quantile_q(rep_counts, 0.05));
-			pt.exp_mean = std::sqrt(quantile_q(rep_counts, 0.50));
-			pt.exp_hi   = std::sqrt(quantile_q(rep_counts, 0.95));
-			res.discrete.push_back(pt);
+			const double z = (x[(size_t) g] - v) / bw;
+			out[(size_t) g] += std::exp(-0.5 * z * z);
 		}
+	}
+	const double norm = 1.0 / ((double) y.size() * bw * std::sqrt(2.0 * M_PI));
+	for (auto &d : out) d *= norm;
+	return out;
+}
+
+// The number of observations with each value of a count response.
+class CountTable
+{
+public:
+
+	void add(double v, int64_t count = 1)
+	{
+		if (v < SMALL)
+		{
+			const size_t i = (size_t) v;
+			if (i >= m_small.size()) m_small.resize(i + 1, 0);
+			m_small[i] += count;
+		}
+		else
+		{
+			m_large[v] += count;
+		}
+		m_total += count;
+	}
+
+	void add(const CountTable &t) { t.for_each([this](double v, int64_t c) { add(v, c); return true; }); }
+
+	// Number of observations in [lo, hi).
+	int64_t between(double lo, double hi) const
+	{
+		int64_t s = 0;
+		for (double v = std::max(lo, 0.0); v < hi && v < (double) m_small.size(); v++) s += m_small[(size_t) v];
+		for (auto it = m_large.lower_bound(lo); it != m_large.end() && it->first < hi; ++it) s += it->second;
+		return s;
+	}
+
+	// Smallest value with at least q of the observations at or below it; q = 0: the minimum, 1: the maximum.
+	double quantile(double q) const
+	{
+		const double target = std::max(q * (double) m_total, 1.0);
+		double out = 0, sum = 0;
+		for_each([&](double v, int64_t c) { sum += (double) c; out = v; return sum < target; });
+		return out;
+	}
+
+private:
+
+	// Calls f(value, count) on the values present, in increasing order, until it returns false.
+	template<class F>
+	void for_each(F &&f) const
+	{
+		for (size_t i = 0; i < m_small.size(); i++)
+			if (m_small[i] > 0 && !f((double) i, m_small[i])) return;
+		for (auto &[v, c] : m_large)
+			if (!f(v, c)) return;
+	}
+
+	static constexpr double SMALL = 4096;
+	std::vector<int64_t> m_small;
+	std::map<double, int64_t> m_large;
+	int64_t m_total = 0;
+};
+
+void summarise_binary(PosteriorPredictiveResult &res, const std::vector<double> &y, std::vector<double> ones)
+{
+	res.kind = PpcKind::BinomialBars;
+	res.title   = "Posterior predictive check";
+	res.x_label = "y";
+	res.y_label = "Proportion";
+	double obs = 0;
+	for (double v : y) obs += v;
+	obs /= (double) y.size();
+	std::vector<double> zeros;
+	for (double v : ones) zeros.push_back(1.0 - v);
+	PpcDiscretePoint p0, p1;
+	p0.x = 0;
+	p0.obs = 1.0 - obs;
+	p0.exp_lo   = quantile_of(zeros, 0.05);
+	p0.exp_mean = quantile_of(zeros, 0.50);
+	p0.exp_hi   = quantile_of(zeros, 0.95);
+	p1.x = 1;
+	p1.obs = obs;
+	p1.exp_lo   = quantile_of(ones, 0.05);
+	p1.exp_mean = quantile_of(ones, 0.50);
+	p1.exp_hi   = quantile_of(ones, 0.95);
+	res.discrete = {p0, p1};
+}
+
+void summarise_counts(PosteriorPredictiveResult &res, const std::vector<double> &y, const std::vector<CountTable> &reps)
+{
+	res.kind = PpcKind::Rootogram;
+	res.title   = "Posterior predictive rootogram";
+	res.x_label = "y";
+	res.y_label = "√(count)";  // √(count)
+
+	CountTable obs;
+	for (double v : y) obs.add(v);
+
+	// The values shown: up to the larger of the observed maximum and of the median of the replicates' maxima, one by
+	// one when that is at most ROOTOGRAM_CAP. Otherwise from the smallest value to the 99 % quantile, and as far as
+	// ROOTOGRAM_CAP bars go at least, in groups of 1, 2, 5, 10, 20... values so that there are no more bars than that;
+	// and one more bar for all that is above: an extreme count neither stretches the axis nor disappears.
+	std::vector<double> lows, highs;
+	for (auto &t : reps) { lows.push_back(t.quantile(0)); highs.push_back(t.quantile(1)); }
+	const double hi = std::max(obs.quantile(1), std::floor(quantile_of(highs, 0.5)));
+	std::vector<std::pair<double, double>> bars;
+	if (hi <= ROOTOGRAM_CAP)
+	{
+		for (int k = 0; k <= (int) hi; k++) bars.emplace_back(k, k + 1);
 	}
 	else
 	{
-		// Continuous: gaussian, student, beta — KDE overlay on a common grid.
-		res.kind = PpcKind::Density;
-		res.title   = "Posterior predictive density overlay";
-		res.x_label = "y";
-		res.y_label = "Density";
-
-		double ylo = *std::min_element(y_obs.begin(), y_obs.end());
-		double yhi = *std::max_element(y_obs.begin(), y_obs.end());
-		// Pool with the first 10 replicates so the grid covers the bulk of the
-		// posterior predictive support without having to scan all 200.
-		int probe = std::min(R_REPLICATES, 10);
-		for (int r = 0; r < probe; r++) {
-			for (double v : y_rep[(size_t)r]) {
-				ylo = std::min(ylo, v);
-				yhi = std::max(yhi, v);
-			}
-		}
-		if (yhi <= ylo) { ylo -= 0.5; yhi += 0.5; }
-
-		double sd = robust_sd(y_obs);
-		if (!(sd > 0)) sd = 0.5 * (yhi - ylo);
-		if (!(sd > 0)) sd = 1.0;
-		double bandwidth = 1.06 * sd * std::pow((double)n, -0.2);
-		if (!(bandwidth > 0)) bandwidth = 1.0;
-
-		// Pad the evaluation range by 3 bandwidths so the KDE tails decay
-		// to (visually) zero inside the plot frame.
-		ylo -= 3.0 * bandwidth;
-		yhi += 3.0 * bandwidth;
-
-		res.obs_density = compute_kde(y_obs, ylo, yhi, bandwidth);
-
-		int n_overlay = std::min(N_OVERLAY, R_REPLICATES);
-		res.rep_densities.reserve((size_t)n_overlay);
-		for (int s = 0; s < n_overlay; s++)
+		CountTable pooled;
+		for (auto &t : reps) pooled.add(t);
+		const double lo = std::min(obs.quantile(0), std::floor(quantile_of(lows, 0.5)));
+		const double top = std::min(hi, std::max({obs.quantile(0.99), pooled.quantile(0.99), lo + ROOTOGRAM_CAP - 1}));
+		double width = 1, first = lo, count = 0;
+		const double steps[3] = {2.0, 2.5, 2.0};   // 1, 2, 5, 10, 20, 50...
+		for (int s = 0; ; s++)
 		{
-			// Evenly spread index over [0, R_REPLICATES) so we sample widely
-			// across the posterior rather than just the first contiguous block.
-			int idx = (int)((long long)s * R_REPLICATES / n_overlay);
-			res.rep_densities.push_back(
-				compute_kde(y_rep[(size_t)idx], ylo, yhi, bandwidth));
+			first = std::floor(lo / width) * width;
+			count = std::floor(top / width) - std::floor(lo / width) + 1;
+			if (count <= ROOTOGRAM_CAP) break;
+			width *= steps[s % 3];
 		}
-		res.n_overlay = n_overlay;
+		for (int b = 0; b < (int) count; b++) bars.emplace_back(first + b * width, first + (b + 1) * width);
+		const double end = first + count * width;
+		if (hi >= end)
+		{
+			res.open_ended = true;
+			bars.emplace_back(end, std::numeric_limits<double>::infinity());
+		}
+		res.bin_width = (int) std::min(width, 1e9);
+		if (width > 1)
+			res.x_label = String::format("y (groups of %.0f values, labelled by the first%s)", width,
+			                             res.open_ended ? String::format("; last bar: %.0f or more", end).data() : "");
+		else if (res.open_ended)
+			res.x_label = String::format("y (last bar: %.0f or more)", end);
 	}
 
-	return res;
+	std::vector<double> counts(reps.size());
+	for (auto &[a, b] : bars)
+	{
+		for (size_t r = 0; r < reps.size(); r++) counts[r] = (double) reps[r].between(a, b);
+		PpcDiscretePoint pt;
+		pt.x = a;
+		pt.obs      = std::sqrt((double) obs.between(a, b));
+		pt.exp_lo   = std::sqrt(quantile_of(counts, 0.05));
+		pt.exp_mean = std::sqrt(quantile_of(counts, 0.50));
+		pt.exp_hi   = std::sqrt(quantile_of(counts, 0.95));
+		res.discrete.push_back(pt);
+	}
+}
+
+void summarise_density(PosteriorPredictiveResult &res, const std::vector<double> &y,
+                       const std::vector<std::vector<double>> &reps, bool unit_interval)
+{
+	res.kind = PpcKind::Density;
+	res.title   = "Posterior predictive density overlay";
+	res.x_label = "y";
+	res.y_label = "Density";
+
+	// The range: the observed values, and the replicated ones but for TAIL on each side.
+	double lo = *std::min_element(y.begin(), y.end());
+	double hi = *std::max_element(y.begin(), y.end());
+	{
+		std::vector<double> pooled;
+		for (auto &r : reps) pooled.insert(pooled.end(), r.begin(), r.end());
+		lo = std::min(lo, quantile_of(pooled, TAIL));
+		hi = std::max(hi, quantile_of(pooled, 1.0 - TAIL));
+	}
+	double bw = silverman_bandwidth(y);
+	if (!(bw > 0)) bw = hi > lo ? 0.05 * (hi - lo) : 1.0;
+
+	// Three more bandwidths, where the curves of the observed values come down to zero; a proportion stays in (0, 1).
+	lo -= 3.0 * bw;
+	hi += 3.0 * bw;
+	if (unit_interval) { lo = std::max(lo, 0.0); hi = std::min(hi, 1.0); }
+
+	const int G = (int) std::clamp(std::ceil(3.0 * (hi - lo) / bw) + 1, (double) MIN_KDE_GRID, (double) MAX_KDE_GRID);
+	std::vector<double> x((size_t) G);
+	for (int g = 0; g < G; g++) x[(size_t) g] = lo + (hi - lo) * (double) g / (double) (G - 1);
+	res.obs_density = {x, density_on(y, x, bw)};
+	for (auto &r : reps) res.rep_densities.push_back({x, density_on(r, x, bw)});
+	res.n_overlay = (int) reps.size();
 }
 
 } // anonymous namespace
@@ -606,9 +646,69 @@ PosteriorPredictiveResult compute_posterior_predictive_impl(const Model &m)
 
 // ── Public entry point ───────────────────────────────────────────────
 
-PosteriorPredictiveResult compute_posterior_predictive(const Model &m)
+PosteriorPredictiveResult compute_posterior_predictive(const Model &m, const PosteriorPredictiveOptions &opt)
 {
-	return compute_posterior_predictive_impl(m);
+	if (!m.is_bayesian())
+		throw std::runtime_error("Posterior predictive checks are only available for Bayesian models.");
+	if (m.nobs == 0 || m.y.empty())
+		throw std::runtime_error("This model carries no fitted data: posterior predictive checks are not available.");
+	if (opt.replicates < 1 || opt.replicates > 10000)
+		throw std::runtime_error("The number of replicates of a posterior predictive check must be between 1 and 10000.");
+	if (m.nfixed <= 0)
+		throw std::runtime_error("This model has no fixed-effect coefficients: posterior predictive checks are not available.");
+	const intptr_t n = m.nobs;
+	if (m.X.ndim() != 2 || m.X.nrow() != n || m.X.ncol() != m.beta.size() || m.y.size() != n
+	    || (!m.offset.empty() && m.offset.size() != n))
+		throw std::runtime_error(refit_message);
+
+	PosteriorPredictiveResult res;
+	const SimFamily family = sim_family(m.family, "Posterior predictive checks");
+	res.family = m.family;
+	res.n_replicates = opt.replicates;
+	const std::vector<double> y(m.y.data(), m.y.data() + n);
+	if (opt.keep_replicates) res.replicates.reserve((size_t) n * (size_t) opt.replicates);
+	auto keep = [&](const std::vector<double> &rep) {
+		if (opt.keep_replicates) res.replicates.insert(res.replicates.end(), rep.begin(), rep.end());
+	};
+	std::vector<int> all((size_t) opt.replicates);
+	for (int r = 0; r < opt.replicates; r++) all[(size_t) r] = r;
+
+	if (family == SimFamily::Binomial)
+	{
+		std::vector<double> ones;
+		simulate_replicates(m, family, opt.seed, all, [&](int, const std::vector<double> &rep) {
+			double s = 0;
+			for (double v : rep) s += v;
+			ones.push_back(s / (double) n);
+			keep(rep);
+		});
+		summarise_binary(res, y, std::move(ones));
+	}
+	else if (family == SimFamily::Poisson || family == SimFamily::NegBin)
+	{
+		std::vector<CountTable> tables((size_t) opt.replicates);
+		simulate_replicates(m, family, opt.seed, all, [&](int r, const std::vector<double> &rep) {
+			for (double v : rep) tables[(size_t) r].add(v);
+			keep(rep);
+		});
+		summarise_counts(res, y, tables);
+	}
+	else
+	{
+		// The curves of N_OVERLAY replicates, spread over all of them. The others are not shown: they are
+		// simulated only when they are asked for.
+		const int shown = std::min(N_OVERLAY, opt.replicates);
+		std::vector<int> overlay((size_t) shown);
+		for (int s = 0; s < shown; s++) overlay[(size_t) s] = (int) ((int64_t) s * opt.replicates / shown);
+		std::vector<std::vector<double>> reps;
+		simulate_replicates(m, family, opt.seed, opt.keep_replicates ? all : overlay,
+		                    [&](int r, const std::vector<double> &rep) {
+			if (!opt.keep_replicates || (reps.size() < overlay.size() && overlay[reps.size()] == r)) reps.push_back(rep);
+			keep(rep);
+		});
+		summarise_density(res, y, reps, family == SimFamily::Beta);
+	}
+	return res;
 }
 
 } // namespace phonometrica::stats

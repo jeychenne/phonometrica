@@ -367,6 +367,31 @@ std::vector<std::pair<QString, bool>> formulaPieces(const QString &formula, cons
 	return pieces;
 }
 
+// The reliability of LOO-IC and WAIC (Pareto k, pointwise p_WAIC), one chip per model; nothing without Pareto k.
+ReportBlockPtr reliabilityCard(const std::vector<const stats::Model *> &models, const QStringList &labels)
+{
+	std::vector<ChipsBlock::Chip> chips;
+	for (size_t i = 0; i < models.size(); i++)
+	{
+		const auto d = stats::loo_diagnostics(*models[i]);
+		if (d.n == 0) continue;
+		const QString threshold = num(d.k_threshold, 2);
+		QStringList value;
+		value << (d.k_above > 0 ? tr("%1 of %2 observations with k > %3").arg(d.k_above).arg(d.n).arg(threshold)
+		                        : tr("reliable (all k < %1)").arg(threshold));
+		if (d.p_waic_above > 0)
+			value << tr("%1 with p_WAIC > 0.4").arg(d.p_waic_above);
+		chips.push_back({labels[int(i)], value.join(QStringLiteral(", ")),
+		                 tr("Pareto k diagnostic of PSIS-LOO: above %1, LOO-IC may be unreliable, and so may WAIC. Look at "
+		                    "these observations. WAIC may also be unreliable when the p_WAIC of an observation is above 0.4.")
+		                         .arg(threshold)});
+	}
+	if (chips.empty()) return nullptr;
+	std::vector<ReportBlockPtr> children;
+	children.push_back(std::make_unique<ChipsBlock>(std::move(chips)));
+	return std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children));
+}
+
 } // namespace
 
 
@@ -913,6 +938,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		}
 		blocks.push_back(std::make_unique<CardBlock>(tr("Hyperparameters"), caption, std::move(children)));
 	}
+	if (auto card = reliabilityCard({&m}, {tr("Pareto k")})) blocks.push_back(std::move(card));
 	if (m.is_bayesian())
 	{
 		auto priors = QString::fromStdString(stats::format_prior_summary(m.priors, m.family)).trimmed();
@@ -984,7 +1010,7 @@ ReportBlockPtr plainCriteria(const std::vector<int> &order, const QStringList &l
                              const std::vector<std::pair<QString, std::vector<double>>> &columns)
 {
 	using K = TableBlock::Kind;
-	std::vector<TableBlock::Column> cols = {{tr("Model"), 1.2, K::Text}, {tr("Parameters"), 1.1, K::Number, Qt::AlignRight}};
+	std::vector<TableBlock::Column> cols = {{tr("Model"), 1.2, K::Text}, {tr("Parameters"), 1.5, K::Number, Qt::AlignRight}};
 	for (auto &c : columns)
 		cols.push_back({c.first, 1.4, K::Number, Qt::AlignRight});
 	std::vector<TableBlock::Row> rows;
@@ -1125,7 +1151,7 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		using K = TableBlock::Kind;
 		std::vector<TableBlock::Column> cols = {
 			{tr("Model"), 1.2, K::Text},
-			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight,
+			{tr("Parameters"), 1.5, K::Number, Qt::AlignRight,
 			 tr("Number of parameters that AIC and BIC count; for a model with smooth terms, the total effective degrees of "
 			    "freedom plus the parameters of the family")},
 			{tr("logLik"), 1.4, K::Number, Qt::AlignRight},
@@ -1256,7 +1282,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 		using K = TableBlock::Kind;
 		std::vector<TableBlock::Column> cols = {
 			{tr("Model"), 1.2, K::Text},
-			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight},
+			{tr("Parameters"), 1.5, K::Number, Qt::AlignRight},
 			{QStringLiteral("Δ") + ic_name, 2.4, K::Bar, Qt::AlignLeft, tr("Distance from the best model")},
 			{QStringLiteral("SE"), 1.0, K::Number, Qt::AlignRight, tr("Standard error of the difference")},
 			{QStringLiteral("LOO-IC"), 1.4, K::Number, Qt::AlignRight, tr("Leave-one-out information criterion (PSIS-LOO)")},
@@ -1302,27 +1328,11 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 	}
 
 	// ── Reliability of the criteria: Pareto k, pointwise p_WAIC ──
-	std::vector<ChipsBlock::Chip> reliability;
-	for (int i : by_size)
 	{
-		const auto d = stats::loo_diagnostics(*models[i]);
-		if (d.n == 0) continue;
-		const QString threshold = num(d.k_threshold, 2);
-		QStringList value;
-		value << (d.k_above > 0 ? tr("%1 of %2 observations with k > %3").arg(d.k_above).arg(d.n).arg(threshold)
-		                        : tr("reliable (all k < %1)").arg(threshold));
-		if (d.p_waic_above > 0)
-			value << tr("%1 with p_WAIC > 0.4").arg(d.p_waic_above);
-		reliability.push_back({labels[i], value.join(QStringLiteral(", ")),
-		                       tr("Pareto k diagnostic of PSIS-LOO: above %1, LOO-IC may be unreliable, and so may WAIC. Look at "
-		                          "these observations. WAIC may also be unreliable when the p_WAIC of an observation is above 0.4.")
-		                               .arg(threshold)});
-	}
-	if (!reliability.empty())
-	{
-		std::vector<ReportBlockPtr> children;
-		children.push_back(std::make_unique<ChipsBlock>(std::move(reliability)));
-		blocks.push_back(std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children)));
+		std::vector<const stats::Model *> sorted;
+		QStringList names;
+		for (int i : by_size) { sorted.push_back(models[i]); names << labels[i]; }
+		if (auto card = reliabilityCard(sorted, names)) blocks.push_back(std::move(card));
 	}
 
 	return blocks;

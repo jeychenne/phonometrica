@@ -28,6 +28,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/predict.hpp>
@@ -943,6 +944,10 @@ void Analysis::write()
 		{
 			add_data_node(mn, "Estimation", "Bayesian");
 			add_data_node(mn, "PosteriorMean", doubles_to_string(m.posterior_mean));
+			if (!m.posterior_mode.empty())
+				add_data_node(mn, "PosteriorMode", doubles_to_string(m.posterior_mode));
+			if (!m.posterior_median.empty())
+				add_data_node(mn, "PosteriorMedian", doubles_to_string(m.posterior_median));
 			add_data_node(mn, "PosteriorSd", doubles_to_string(m.posterior_sd));
 			add_data_node(mn, "CiLower", doubles_to_string(m.ci_lower));
 			add_data_node(mn, "CiUpper", doubles_to_string(m.ci_upper));
@@ -963,6 +968,11 @@ void Analysis::write()
 					add_data_node(pf_node, "Weights", doubles_to_string(pf.weight));
 					add_data_node(pf_node, "Means", doubles_to_string(pf.mean));
 					add_data_node(pf_node, "Covariances", doubles_to_string(pf.cov));
+					// For the posterior predictive check.
+					if (!pf.hyper_weight.empty()) add_data_node(pf_node, "HyperWeights", doubles_to_string(pf.hyper_weight));
+					if (!pf.disp.empty())         add_data_node(pf_node, "Dispersion", doubles_to_string(pf.disp));
+					if (!pf.re_chol.empty())      add_data_node(pf_node, "RandomChol", doubles_to_string(pf.re_chol));
+					if (!pf.log_lambda.empty())   add_data_node(pf_node, "LogLambda", doubles_to_string(pf.log_lambda));
 				}
 			}
 
@@ -1591,6 +1601,8 @@ void Analysis::load()
 							m.estimation = stats::Estimation::Bayesian;
 					}
 					else if (name == "PosteriorMean")   m.posterior_mean = parse_doubles(text);
+					else if (name == "PosteriorMode")   m.posterior_mode = parse_doubles(text);
+					else if (name == "PosteriorMedian") m.posterior_median = parse_doubles(text);
 					else if (name == "PosteriorSd")     m.posterior_sd = parse_doubles(text);
 					else if (name == "CiLower")         m.ci_lower = parse_doubles(text);
 					else if (name == "CiUpper")         m.ci_upper = parse_doubles(text);
@@ -1609,6 +1621,10 @@ void Analysis::load()
 							else if (pfn == "Weights")     pf.weight = parse_doubles_vector(pft);
 							else if (pfn == "Means")       pf.mean = parse_doubles_vector(pft);
 							else if (pfn == "Covariances") pf.cov = parse_doubles_vector(pft);
+							else if (pfn == "HyperWeights") pf.hyper_weight = parse_doubles_vector(pft);
+							else if (pfn == "Dispersion")  pf.disp = parse_doubles_vector(pft);
+							else if (pfn == "RandomChol")  pf.re_chol = parse_doubles_vector(pft);
+							else if (pfn == "LogLambda")   pf.log_lambda = parse_doubles_vector(pft);
 						}
 						// A mixture whose arrays do not have their sizes is not
 						// used (the post hoc functions then say they approximate).
@@ -1795,6 +1811,20 @@ void Analysis::load()
 				// Normalized residuals are not stored: rebuild them from the
 				// residuals, ρ and the series starts.
 				m.compute_ar_residuals();
+				// The posterior medians were not saved before fix batch 23:
+				// computed from the posterior of the model, as by the fit.
+				if (m.is_bayesian() && m.posterior_median.empty() && m.nfixed > 0 && m.nfixed <= m.beta.size()
+				    && m.vcov.ndim() == 2 && m.vcov.nrow() >= m.nfixed)
+				{
+					m.posterior_median = Array<double>(m.nfixed, 0.0);
+					std::vector<double> l((size_t) m.nfixed, 0.0);
+					for (intptr_t j = 0; j < m.nfixed; j++)
+					{
+						l[(size_t) j] = 1.0;
+						m.posterior_median[j] = stats::posterior_distribution(m, l.data(), m.nfixed).quantile(0.5);
+						l[(size_t) j] = 0.0;
+					}
+				}
 				// PSIS-LOO computed by a version that fitted the Pareto
 				// distribution to the logarithms of the weights (audit A6-F2; no
 				// threshold was saved then): its k says nothing about

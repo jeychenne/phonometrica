@@ -32,6 +32,7 @@ add_executable(phon_stats
     ${CMAKE_SOURCE_DIR}/phon/analysis/emmeans.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/posthoc_text.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/scaled_residuals.cpp
+    ${CMAKE_SOURCE_DIR}/phon/analysis/posterior_predictive.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/sampling.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/matrix.cpp
     ${CMAKE_SOURCE_DIR}/phon/utils/atomic_file.cpp
@@ -44,11 +45,13 @@ target_include_directories(phon_stats BEFORE PRIVATE
 )
 
 target_link_libraries(phon_stats PRIVATE phon_engine)
-# The samplers and the simulation of the scaled residuals are computed without fused multiply-adds, so that a seed
-# gives the same draws on every processor (phon/analysis/sampling.hpp; the same flags in the top-level CMakeLists.txt).
+# The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so that
+# a seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same flags in the top-level
+# CMakeLists.txt).
 if(NOT MSVC)
     set_source_files_properties(${CMAKE_SOURCE_DIR}/phon/analysis/sampling.cpp
                                 ${CMAKE_SOURCE_DIR}/phon/analysis/scaled_residuals.cpp
+                                ${CMAKE_SOURCE_DIR}/phon/analysis/posterior_predictive.cpp
                                 PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 set_target_properties(phon_stats PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

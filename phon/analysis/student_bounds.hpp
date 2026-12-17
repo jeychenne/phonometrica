@@ -87,7 +87,8 @@ namespace phonometrica::stats {
 //     predictive helpers.  The three Student-t-prior sites (see invariant
 //     block at student_nu_prior_log_density) are part of this set.
 //
-//   - posterior_predictive.cpp: 1 clamp at draw time.
+//   - mixed_model.cpp, record_grid_mixture: the ν of each component of the
+//     posterior, which the posterior predictive check draws.
 //
 //   - prior.hpp: PriorSpec::student_nu — when a UniformPrior alternative
 //     is selected, its bounds default to {NU_MIN, NU_MAX}. The default

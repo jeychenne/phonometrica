@@ -56,6 +56,7 @@
 #include <Eigen/Dense>
 #include <phon/analysis/sampling.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
+#include <phon/analysis/simulate_response.hpp>
 
 namespace phonometrica::stats {
 namespace {
@@ -337,60 +338,8 @@ struct GridScorer
 
 
 // =====================================================================
-// Families and samplers
+// Families and samplers: simulate_response.hpp
 // =====================================================================
-
-enum class SimFamily { Gaussian, Binomial, Poisson, NegBin, Beta, Student };
-
-static SimFamily sim_family(const String &family)
-{
-	if (family == "gaussian") return SimFamily::Gaussian;
-	if (family == "binomial") return SimFamily::Binomial;
-	if (family == "poisson") return SimFamily::Poisson;
-	if (family == "negbin") return SimFamily::NegBin;
-	if (family == "beta") return SimFamily::Beta;
-	if (family == "student") return SimFamily::Student;
-	throw std::runtime_error("Residual diagnostics are not available for the family of this model.");
-}
-
-static double linkinv(double eta, SimFamily f)
-{
-	switch (f)
-	{
-	case SimFamily::Binomial:
-	case SimFamily::Beta:
-		return 1.0 / (1.0 + std::exp(-eta));
-	case SimFamily::Poisson:
-	case SimFamily::NegBin:
-		return std::exp(std::clamp(eta, -30.0, 30.0));
-	default:
-		return eta;
-	}
-}
-
-// One simulated response with mean mu (the clamps are those of the earlier samplers).
-static inline double simulate_one(RandomStream &r, double mu, SimFamily f, double disp0, double disp1)
-{
-	switch (f)
-	{
-	case SimFamily::Gaussian:
-		return mu + disp0 * r.normal();
-	case SimFamily::Binomial:
-		return r.bernoulli(std::clamp(mu, 1e-10, 1.0 - 1e-10));
-	case SimFamily::Poisson:
-		return r.poisson(std::max(mu, 1e-10));
-	case SimFamily::NegBin:
-		return r.negative_binomial(std::max(mu, 1e-10), disp0);
-	case SimFamily::Beta:
-	{
-		mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
-		return std::clamp(r.beta(mu * disp0, (1.0 - mu) * disp0), 1e-10, 1.0 - 1e-10);
-	}
-	case SimFamily::Student:
-		return mu + disp0 * r.student_t(disp1);
-	}
-	return mu;
-}
 
 // Kinds of the random streams (sampling.hpp, stream_key): ASCII words.
 static constexpr uint64_t STREAM_RESPONSE = 0x726573706f6e7365ull;   // "response"
@@ -416,15 +365,11 @@ static uint64_t response_hash(const std::vector<double> &y)
 // Random effects redrawn in the simulations
 // =====================================================================
 
-// One grouping factor of a (... | g) term, or one random-effect smooth s(g, bs = "re"), whose coefficients are
-// drawn afresh for every simulation: b_j = L z_j, z_j ~ N(0, I), for every level j.
-struct GroupDraw
+// One grouping factor of a (... | g) term, or one random-effect smooth, whose coefficients are drawn afresh for every
+// simulation (RedrawnDesign), from the estimated variance parameters.
+struct GroupDraw : RedrawnDesign
 {
-	intptr_t nterms = 1;
-	intptr_t nlevels = 0;
 	Eigen::MatrixXd L;                  // nterms × nterms Cholesky factor
-	std::vector<intptr_t> indices;      // per-observation level index [0, nlevels)
-	std::vector<double> Z;              // n × nterms, row-major
 	intptr_t offset = 0;                // position of the group's coefficients among those of a simulation
 };
 
@@ -532,7 +477,7 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 
 	auto in = std::make_shared<ScaledResidualInput>();
 	in->opt = opt;
-	in->family = sim_family(m.family);
+	in->family = sim_family(m.family, "Residual diagnostics");
 	in->dispersion_informative = dispersion_test_informative(m.family);
 	const intptr_t n = m.nobs;
 	in->n = n;
@@ -637,26 +582,16 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		{
 			const auto &re = m.random_effects[g];
 			GroupDraw gd;
-			gd.nterms = re.nterms;
-			gd.nlevels = re.nlevels;
-			gd.L = Eigen::MatrixXd::Zero(re.nterms, re.nterms);
-			intptr_t idx = 0;
-			for (intptr_t r = 0; r < re.nterms; r++)
-				for (intptr_t c = 0; c <= r; c++)
-					gd.L(r, c) = re.cov_chol.data()[idx++];
-			gd.indices.assign(re.indices.begin(), re.indices.begin() + n);
-			gd.Z.assign(re.Z_design.begin(), re.Z_design.begin() + n * re.nterms);
+			static_cast<RedrawnDesign &>(gd) = redrawn_group_design(re, n, refit_message);
+			gd.L = unpack_lower_triangle(re.cov_chol.data(), re.nterms);
 			in->groups.push_back(std::move(gd));
 		}
 	}
 	else if (redraw_smooths)
 	{
-		// Random-effect smooths: η_fixed = Xβ̂ + offset without the columns of the s(g, bs = "re") terms. Each such
-		// term has an identity penalty with smoothing parameter λ (S_scale = 1), so its coefficients have the prior
-		// N(0, scale/λ) that the fitter's Bayesian covariance implies (Vp = scale (X'WX + S_λ)⁻¹: scale = σ̂² for
-		// Gaussian fits, 1 for the others, whose dispersion parameters are in the likelihood): the variance of the
-		// random effect, as mgcv's gam.vcomp gives it. Its basis is an indicator (or a numeric by-variable) of the
-		// level: one non-zero column per row.
+		// Random-effect smooths: η_fixed = Xβ̂ + offset without the columns of the s(g, bs = "re") and
+		// s(x, g, bs = "fs") terms, whose coefficients are drawn from the prior that their smoothing parameters give
+		// (redrawn_smooth_factor).
 		in->eta_fixed.resize((size_t) n);
 		const intptr_t p = m.beta.size();
 		std::vector<char> drop((size_t) p, 0);
@@ -678,68 +613,9 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		for (intptr_t t : re_smooths)
 		{
 			const auto &sm = m.smooth_terms[t];
-			if (sm.is_factor_smooth())
-			{
-				// A random smooth s(x, g, bs = "fs"): K coefficients per level of g
-				// (k_eff = K J), whose penalties are diagonal (build_fs_basis,
-				// build_fs_tp_basis): the wiggliness on the first K − M, a ridge on
-				// each of the last M (M = 2 on the cubic basis, 1 on the thin plate
-				// basis with m = 1).
-				// Coefficient t of a level has the prior N(0, scale / (λ_m d_m)),
-				// with λ_m the smoothing parameter of its penalty and d_m the
-				// diagonal of that penalty once scaled: each of the variance
-				// components is redrawn from its own smoothing parameter, and the
-				// curve of each level is drawn afresh. Its row of X is the level's
-				// block (zero for the rows of other levels of a by-factor).
-				const auto &bd = sm.basis_data;
-				const intptr_t K = bd.k;
-				const intptr_t npen = bd.fs_penalty_count(), M = npen - 1;
-				if (K < M + 1 || M < 1 || (intptr_t) bd.penalty_diag.size() != npen || sm.col_count % K != 0)
-					throw std::runtime_error(refit_message);
-				const intptr_t off = m.smooth_lambda_offset(t);
-				GroupDraw gd;
-				gd.nterms = K;
-				gd.nlevels = sm.col_count / K;
-				gd.L = Eigen::MatrixXd::Zero(K, K);
-				for (intptr_t c = 0; c < K; c++)
-				{
-					const intptr_t pm = (c < K - M) ? 0 : 1 + (c - (K - M));
-					const double prec = std::pow(10.0, m.smooth_log_lambda[off + pm]) * bd.penalty_diag[(size_t) pm];
-					gd.L(c, c) = prec > 0 ? std::sqrt(scale / prec) : 0.0;
-				}
-				gd.indices.assign((size_t) n, 0);
-				gd.Z.assign((size_t) (n * K), 0.0);
-				for (intptr_t i = 0; i < n; i++)
-				{
-					for (intptr_t j = 0; j < gd.nlevels; j++)
-					{
-						bool nz = false;
-						for (intptr_t c = 0; c < K && !nz; c++) nz = X[(sm.col_start + j * K + c) * n + i] != 0;
-						if (!nz) continue;
-						gd.indices[(size_t) i] = j;
-						for (intptr_t c = 0; c < K; c++) gd.Z[(size_t) (i * K + c)] = X[(sm.col_start + j * K + c) * n + i];
-						break;
-					}
-				}
-				in->groups.push_back(std::move(gd));
-				continue;
-			}
-			const double log10_lambda = m.smooth_log_lambda[m.smooth_lambda_offset(t)];
-			const double variance = scale / std::pow(10.0, log10_lambda);
 			GroupDraw gd;
-			gd.nterms = 1;
-			gd.nlevels = sm.col_count;
-			gd.L = Eigen::MatrixXd::Constant(1, 1, std::sqrt(std::max(variance, 0.0)));
-			gd.indices.assign((size_t) n, 0);
-			gd.Z.assign((size_t) n, 0.0);
-			for (intptr_t i = 0; i < n; i++)
-			{
-				for (intptr_t j = 0; j < sm.col_count; j++)
-				{
-					double v = X[(sm.col_start + j) * n + i];
-					if (v != 0) { gd.indices[(size_t) i] = j; gd.Z[(size_t) i] = v; break; }
-				}
-			}
+			static_cast<RedrawnDesign &>(gd) = redrawn_smooth_design(m, sm, refit_message);
+			gd.L = redrawn_smooth_factor(sm, m.smooth_log_lambda.data() + m.smooth_lambda_offset(t), scale, refit_message);
 			in->groups.push_back(std::move(gd));
 		}
 	}
@@ -769,7 +645,7 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 	in->reference.resize((size_t) n);
 	if (in->unconditional)
 	{
-		for (intptr_t i = 0; i < n; i++) in->reference[i] = linkinv(in->eta_fixed[i], in->family);
+		for (intptr_t i = 0; i < n; i++) in->reference[i] = sim_linkinv(in->eta_fixed[i], in->family);
 	}
 	else if (!m.X.empty() && !m.beta.empty())
 	{
@@ -782,7 +658,7 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		{
 			double eta_i = Xb[i];
 			if (!m.offset.empty()) eta_i += m.offset[i];
-			in->reference[i] = linkinv(eta_i, in->family);
+			in->reference[i] = sim_linkinv(eta_i, in->family);
 		}
 	}
 	else
@@ -1113,12 +989,12 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 						for (int s = 0; s < NSIM; s++) eta[s] = (eta[s] - in.ar_rho * eta_prev[s]) * ld;
 					}
 					for (int s = 0; s < NSIM; s++)
-						c[s] = simulate_one(r, linkinv(eta[s], in.family), in.family, in.disp0, in.disp1);
+						c[s] = simulate_response(r, sim_linkinv(eta[s], in.family), in.family, in.disp0, in.disp1);
 				}
 				else
 				{
 					const double mu = in.mean[(size_t) i];
-					for (int s = 0; s < NSIM; s++) c[s] = simulate_one(r, mu, in.family, in.disp0, in.disp1);
+					for (int s = 0; s < NSIM; s++) c[s] = simulate_response(r, mu, in.family, in.disp0, in.disp1);
 				}
 				for (int s = 0; s < NSIM; s++) { lo = std::min(lo, c[s]); hi = std::max(hi, c[s]); }
 				if (in.opt.keep_simulations)

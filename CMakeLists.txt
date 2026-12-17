@@ -246,10 +246,11 @@ if(WITH_APPLICATION)
     )
 
     add_library(phon-app STATIC ${APP_SOURCES} ${VENDOR_APP_SOURCES} ${UTILS_SOURCES})
-    # The samplers and the simulation of the scaled residuals are computed without fused multiply-adds, so that a
-    # seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in stats_host).
+    # The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so
+    # that a seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in stats_host).
     if(NOT MSVC)
         set_source_files_properties(phon/analysis/sampling.cpp phon/analysis/scaled_residuals.cpp
+                                    phon/analysis/posterior_predictive.cpp
                                     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     set_property(TARGET phon-app PROPERTY POSITION_INDEPENDENT_CODE ON)
@@ -1076,6 +1077,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_scaled_residuals_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME scaled_residuals_view COMMAND test_scaled_residuals_view ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(scaled_residuals_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
+    # Posterior predictive check and posterior densities of the Diagnostics tab: the plots, the same ones after a save
+    # and a reload, files of earlier versions (fix batch 23, audit A6-F4; see tools/test_posterior_plots.cpp).
+    if(WITH_GUI)
+        add_executable(test_posterior_plots tools/test_posterior_plots.cpp)
+        target_link_libraries(test_posterior_plots PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME posterior_plots COMMAND test_posterior_plots ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(posterior_plots PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
     # Post-hoc tab and post hoc results after a reload: "within" with "slopes of" shows slopes (audit A7-F4);

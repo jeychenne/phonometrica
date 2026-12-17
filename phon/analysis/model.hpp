@@ -60,7 +60,6 @@
 #include <cstdio>
 #include <string>
 #include <limits>
-#include <optional>
 #include <vector>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <phon/string.hpp>
@@ -140,23 +139,22 @@ struct PosteriorForm
 	// mixture's (the CDF of the mixture is then used as it is).
 	bool rescaled = false;
 
+	// The other parameters of each component, for the posterior predictive
+	// check (posterior_predictive.cpp): a replicate takes the coefficients,
+	// the dispersion and the random effects from the same component. Empty for
+	// "gaussian", whose only component has the parameters of the model (rse,
+	// theta, phi, sigma, nu, cov_chol), and in analyses saved before they were
+	// recorded (the check is then refused).
+	std::vector<double> disp;         // σ; θ; φ; (σ, ν): component after component; empty for binomial and Poisson
+	std::vector<double> re_chol;      // (... | g) terms: the packed Cholesky factors (RandomEffectGroup::cov_chol),
+	                                  // group after group, component after component
+	std::vector<double> log_lambda;   // GAMs: log10 of the smoothing parameters, as smooth_log_lambda, per component
+	// GAMs corrected by importance sampling: the corrected weights, those of
+	// the summaries of the hyperparameters. Empty when they are `weight`.
+	std::vector<double> hyper_weight;
+
 	bool recorded() const { return !kind.empty(); }
 	bool is_mixture() const { return kind == "mixture" && ncomp > 0 && dim > 0; }
-};
-
-
-// Summary of grid integration results for posterior draws (PPC, WAIC).
-// Populated at fit time by inla_grid_integrate_gaussian / inla_grid_integrate_pirls.
-// Not serialised — used only during the fitting session.
-struct GridSummary
-{
-	int n_points = 0;                 // number of points of the integration over θ
-	int n_beta = 0;                   // number of fixed-effect coefficients (p)
-	int n_theta = 0;                  // dimension of outer θ vector
-	std::vector<double> weights;      // n_points (normalised)
-	std::vector<double> beta;         // n_points × n_beta (row-major): β̂_k
-	std::vector<double> vcov_diag;    // n_points × n_beta: diag(Σ_k) [for PPC independent draws]
-	std::vector<double> theta;        // n_points × n_theta: θ_k values
 };
 
 
@@ -565,10 +563,6 @@ struct Model
 	// NaN for fits without such an integration.
 	intptr_t integration_points = 0;
 	double integration_ess = std::numeric_limits<double>::quiet_NaN();
-
-	// ---- Grid integration summary (not serialised) ----
-	// Populated by inla_grid_integrate_* for later use by PPC.
-	std::optional<GridSummary> grid_summary;
 
 	// Bayesian non-Gaussian mixed models and dispersion families (not
 	// serialised): the value at the mode θ̂ of the objective that located it,

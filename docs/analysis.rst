@@ -3691,17 +3691,25 @@ boundary effects immediately visible.
 
 The procedure is straightforward. Phonometrica draws 200 samples from the posterior
 of the model parameters and, for each sample, simulates a complete new response
-vector — a *replicate dataset* — from the model's likelihood. For mixed-effects
-models, fresh random effects are drawn for each replicate (unconditional simulation,
-exactly as for scaled residuals). The plot then compares the distribution of the
-observed response with the distribution of the replicates, using a presentation
-tailored to the response family.
+vector — a *replicate dataset* — from the model's likelihood. A sample is a value of
+all the parameters together: the coefficients, including those of the smooths of a GAM,
+the dispersion (σ, θ, φ, ν) and the standard deviations and correlations of the random
+effects. The random effects themselves are drawn afresh for each replicate (unconditional
+simulation, exactly as for scaled residuals), whether they are written ``(1 | speaker)``,
+``s(speaker, bs=re)`` or ``s(x, speaker, bs=fs)``: a replicate is what the model predicts
+for new speakers. (In ``brms``, ``pp_check()`` keeps the speakers of the data instead, so that its
+replicates vary less; the equivalent is ``posterior_predict()`` with new levels.) The plot then
+compares the distribution of the observed response with the distribution of the replicates,
+using a presentation tailored to the response family.
 
 **Continuous outcomes (Gaussian, Student t, Beta) — density overlay**
 
 The dark curve shows the smoothed density of your observed *y*; the cloud of light
 curves shows densities for 30 of the 200 replicates. If the dark curve sits
 comfortably inside the cloud, the family captures the shape of your data well.
+The plot covers all the observed values, but not the most extreme values of the
+replicates: a Student *t* model with few degrees of freedom sometimes predicts values
+very far away, which would flatten the curves.
 
 What to look for when the dark curve does *not* match the cloud:
 
@@ -3737,8 +3745,9 @@ Poisson models typically struggle when there are too many zeros (the bar at *y* 
 sticks far above its interval); switching to the **Overdispersed count** outcome
 (negative binomial) usually fixes this.
 
-The display caps the count axis at 50 to keep the plot readable; if your data has a
-much longer tail, the display still shows the bulk of the support.
+When some counts are above 50, neighbouring values are grouped so that there are at most 50
+bars (the label of the horizontal axis gives the size of the groups), and a last bar gathers
+the largest counts.
 
 **Reading the check**
 
@@ -3751,20 +3760,21 @@ features of the data needs reconsideration.
 
 .. note::
 
-   **Cost.** Generating 200 replicate datasets and computing the family-appropriate
-   summary takes noticeably longer than the residual plots, particularly for large
-   datasets and mixed-effects models. The result is cached for the current model, so
+   **Cost.** The replicates are simulated when the plot is first displayed, which takes a
+   fraction of a second for most models. The result is cached for the current model, so
    switching between the diagnostic plots does not retrigger the simulation.
-   Refitting or selecting a different model invalidates the cache.
+   Refitting or selecting a different model invalidates the cache. An analysis saved by an
+   earlier version may not hold everything the simulation needs: you are then asked to refit
+   the model.
 
 .. note::
 
-   **What "200 draws" means here.** Posterior draws come from Phonometrica's grid
-   approximation (see `Bayesian estimation`_ above) rather than from exact
-   Hamiltonian Monte Carlo as in Stan or brms. For most models the visual overlay is
-   indistinguishable from what brms produces; for models with strongly non-Gaussian
-   posteriors or boundary effects, brms with HMC may show a slightly more
-   informative spread, but the qualitative reading rarely differs.
+   **What "200 draws" means here.** Posterior draws come from Phonometrica's approximation
+   of the posterior, the one that the coefficient table summarises (see `Bayesian
+   estimation`_ above), rather than from Hamiltonian Monte Carlo as in Stan or brms. For
+   most models the visual overlay is indistinguishable from what brms produces for new
+   speakers; for models with strongly non-Gaussian posteriors or boundary effects, brms
+   with HMC may show a slightly more informative spread, but the qualitative reading rarely differs.
 
 
 Posterior densities
@@ -3774,6 +3784,8 @@ The **Posterior Densities** plot shows the marginal posterior distribution of ea
 fixed-effect coefficient as a smooth density curve. Each curve summarises *all* the
 information about that coefficient that the data and prior together provide —
 including its mean, its credible interval, and any asymmetry — in a single picture.
+The curves are drawn from the distribution that the coefficient table summarises: the mean,
+the SD, the credible interval and pd of the table are those of the curve.
 
 The **Predictors** check-list above the plot lets you toggle individual coefficients
 on and off. With several coefficients displayed, the relative widths of the curves

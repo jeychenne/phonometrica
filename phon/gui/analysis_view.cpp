@@ -4687,6 +4687,12 @@ void AnalysisView::updateDiagnosticPlot()
 	m_posterior_predictors_label->setVisible(show_predictor_combo);
 	m_posterior_predictors_combo->setVisible(show_predictor_combo);
 
+	// The residual-test results panel is shown only for scaled-residual plots.
+	// The PPC view writes its own short caption into the same panel, and the
+	// posterior densities a note when they are approximate.
+	if (!is_scaled && !is_ppc)
+		clearTestResults();
+
 	if (plot_text == tr("Residuals vs Fitted"))
 		plotResidualsVsFitted(m);
 	else if (plot_text == tr("Normal Q-Q"))
@@ -4703,12 +4709,6 @@ void AnalysisView::updateDiagnosticPlot()
 		plotPosteriorDensities(m);
 	else
 		m_plot->clear();
-
-	// Show the residual-test results panel only for scaled-residual plots.
-	// The PPC view writes its own short caption into the same panel, so we
-	// don't clear in that case.
-	if (!is_scaled && !is_ppc)
-		clearTestResults();
 
 	updateDetachActionsEnabled();
 }
@@ -5196,9 +5196,6 @@ void AnalysisView::plotPosteriorDensities(const stats::Model &m)
 		return;
 	}
 
-	static const double inv_sqrt_2pi = 1.0 / std::sqrt(2.0 * M_PI);
-	static const int N_POINTS = 200;
-
 	intptr_t ncoef = m.nfixed;
 
 	// Build the current list of non-intercept coefficient names. This is the
@@ -5234,67 +5231,20 @@ void AnalysisView::plotPosteriorDensities(const stats::Model &m)
 	std::vector<PlotWidget::LineCurve> curves;
 	curves.reserve(ncoef);
 
-	// Check if we have a grid summary for mixture evaluation.
-	bool use_grid = m.grid_summary.has_value()
-	             && m.grid_summary->n_points > 0
-	             && !m.grid_summary->weights.empty()
-	             && !m.grid_summary->beta.empty()
-	             && !m.grid_summary->vcov_diag.empty()
-	             && m.grid_summary->n_beta == (int)ncoef;
-
+	// The distribution that the coefficient table summarises (emmeans.cpp).
+	bool approximate = false;
 	for (intptr_t j = 0; j < ncoef; j++)
 	{
 		const QString &name = current_names[(int)j];
 		if (!checked_set.contains(name)) continue;
-
-		double mu_j = m.posterior_mean[j];
-		double sd_j = m.posterior_sd[j];
-		if (sd_j <= 0) continue;
-
-		// Determine evaluation range: ±4 SD from posterior mean.
-		double xlo = mu_j - 4.0 * sd_j;
-		double xhi = mu_j + 4.0 * sd_j;
-		double dx = (xhi - xlo) / (N_POINTS - 1);
+		auto density = stats::coefficient_posterior_density(m, j);
+		if (density.x.empty()) continue;
+		approximate = approximate || density.approximate;
 
 		PlotWidget::LineCurve curve;
 		curve.name = name;
-		curve.x.resize(N_POINTS);
-		curve.y.resize(N_POINTS);
-
-		for (int i = 0; i < N_POINTS; i++)
-		{
-			double x = xlo + i * dx;
-			curve.x[i] = x;
-
-			if (use_grid)
-			{
-				// Mixture density: f(x) = Σ_k w_k × N(x; β_k_j, σ_k_j)
-				auto &gs = *m.grid_summary;
-				int K = gs.n_points;
-				int p = gs.n_beta;
-				double density = 0;
-
-				for (int k = 0; k < K; k++)
-				{
-					double w_k = gs.weights[k];
-					double mu_k = gs.beta[k * p + j];
-					double var_k = gs.vcov_diag[k * p + j];
-					if (var_k <= 0) continue;
-					double sd_k = std::sqrt(var_k);
-					double z = (x - mu_k) / sd_k;
-					density += w_k * inv_sqrt_2pi / sd_k * std::exp(-0.5 * z * z);
-				}
-
-				curve.y[i] = density;
-			}
-			else
-			{
-				// Single Gaussian: N(x; posterior_mean, posterior_sd)
-				double z = (x - mu_j) / sd_j;
-				curve.y[i] = inv_sqrt_2pi / sd_j * std::exp(-0.5 * z * z);
-			}
-		}
-
+		curve.x = std::move(density.x);
+		curve.y = std::move(density.y);
 		curves.push_back(std::move(curve));
 	}
 
@@ -5311,6 +5261,10 @@ void AnalysisView::plotPosteriorDensities(const stats::Model &m)
 	                         tr("Coefficient value"), tr("Density"),
 	                         tr("Posterior Densities"));
 	m_plot->clearFixedYTicks();
+	if (approximate)
+		showDiagnosticNote(tr("Normal curves with the mean and SD of the coefficient table: the posterior of the coefficients "
+		                      "was not saved with this model (an analysis saved by an earlier version). Refit the model to "
+		                      "draw its own posterior."));
 }
 
 
@@ -5323,6 +5277,7 @@ void AnalysisView::plotPosteriorDensities(const stats::Model &m)
 //   • Continuous (Gaussian / Student t / Beta): density overlay
 //   • Bernoulli binomial: bar plot with posterior-predictive intervals
 //   • Poisson / negative binomial: standing rootogram on the √-scale
+// The simulation itself is in phon/analysis/posterior_predictive.cpp.
 // Diagnostic-side caching mirrors the scaled-residuals path, so flipping
 // between the PPC view and the scaled-residual views does not retrigger
 // the (200-replicate) simulation.
@@ -5448,7 +5403,7 @@ void AnalysisView::plotPosteriorPredictiveCheck(const stats::Model &m)
 	{
 		caption = tr("%1 posterior draws, %2 replicate curves shown.  "
 		             "Dark curve: observed y.  Light curves: replicate densities "
-		             "drawn from the posterior.")
+		             "drawn from the posterior.  The most extreme replicated values may lie outside the plot.")
 			.arg(ppc->n_replicates)
 			.arg(ppc->n_overlay);
 	}
@@ -8862,7 +8817,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		                           "", "Post.Mean", "Post.Mode", "Post.Median",
 		                           "Post.SD", "CI.lower", "CI.upper", "pd");
 
-		std::string row_fmt = name_fmt + " %12.4f %12.4f %12.4f %12.4f %12.4f %12.4f %10s%s\n";
+		std::string row_fmt = name_fmt + " %12.4f %12s %12.4f %12.4f %12.4f %12.4f %10s%s\n";
 
 		for (intptr_t i = 0; i < m.nfixed; i++)
 		{
@@ -8883,8 +8838,10 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 				snprintf(pd_buf, sizeof(pd_buf), "%.4f", pd_val);
 
 			double post_mean = (i < m.posterior_mean.size()) ? m.posterior_mean[i] : m.beta[i];
-			double post_mode = (i < m.posterior_mode.size()) ? m.posterior_mode[i] : m.beta[i];
-			double post_median = (i < m.posterior_median.size()) ? m.posterior_median[i] : m.beta[i];
+			// NA: an analysis saved before the modes were.
+			char post_mode[32] = "NA";
+			if (i < m.posterior_mode.size()) snprintf(post_mode, sizeof(post_mode), "%.4f", m.posterior_mode[i]);
+			double post_median = (i < m.posterior_median.size()) ? m.posterior_median[i] : post_mean;
 			double post_sd = (i < m.posterior_sd.size()) ? m.posterior_sd[i] : m.se[i];
 			double ci_lo = (i < m.ci_lower.size()) ? m.ci_lower[i] : 0.0;
 			double ci_hi = (i < m.ci_upper.size()) ? m.ci_upper[i] : 0.0;

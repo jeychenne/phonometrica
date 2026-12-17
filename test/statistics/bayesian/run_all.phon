@@ -99,6 +99,15 @@ import test_integration_rule
 # pointwise p_WAIC against loo.
 import test_comparison
 
+# The posterior predictive check (fix batch 23, audit A6-F4): replicates
+# against Stan and brms, smooths and random effects of GAMs, no dependence
+# on the origin of a predictor, wrong and right models.
+import test_ppc
+
+# The curves of the plot of posterior densities: the mean, median, SD,
+# interval and pd of the coefficient table (fix batch 23).
+import test_posterior_density
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

@@ -299,6 +299,45 @@ struct LinearPosterior
 };
 LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level = 0.95);
 
+//! The distribution behind LinearPosterior: that of l'β under the posterior
+//! that the coefficient table summarises. The mean is NaN when l uses
+//! coefficients that the model does not have.
+struct PosteriorDistribution
+{
+	double mean = std::numeric_limits<double>::quiet_NaN();   // l'β
+	double sd = std::numeric_limits<double>::quiet_NaN();     // sqrt(l'Vl), 0 if l'Vl is not positive
+	double var = std::numeric_limits<double>::quiet_NaN();    // l'Vl
+	bool mixture = false;       // false: N(mean, sd²)
+	bool approximate = false;   // see LinearPosterior
+	std::vector<double> weight, comp_mean, comp_sd;   // the components of the mixture
+	// Bayesian GAMs: the mixture is moved from its own mean to `mean` and
+	// rescaled by `stretch` (PosteriorForm::rescaled).
+	bool rescaled = false;
+	double mix_mean = 0;
+	double stretch = 1;
+
+	double cdf(double x) const;
+	double density(double x) const;
+	double quantile(double q) const;
+
+private:
+	double on_mixture(double x) const;
+};
+PosteriorDistribution posterior_distribution(const Model &model, const double *l, intptr_t len);
+
+//! The marginal posterior density of the coefficient j (0-based, fixed
+//! effects and parametric terms), as the plot of the posterior densities
+//! draws it: the distribution whose mean, median, SD, interval and pd the
+//! coefficient table gives. Empty when the model has no posterior or the SD
+//! is zero. `approximate`: the normal curve with the mean and SD of the table,
+//! for an analysis saved before the posterior was recorded.
+struct PosteriorDensity
+{
+	std::vector<double> x, y;
+	bool approximate = false;
+};
+PosteriorDensity coefficient_posterior_density(const Model &model, intptr_t j);
+
 //! The note of a table whose intervals had to fall back to the normal
 //! approximation (see LinearPosterior::approximate).
 String posterior_approximation_note();

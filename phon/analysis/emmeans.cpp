@@ -582,9 +582,9 @@ String posterior_approximation_note()
 }
 
 
-LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level)
+PosteriorDistribution posterior_distribution(const Model &model, const double *l, intptr_t len)
 {
-	LinearPosterior r;
+	PosteriorDistribution r;
 	const intptr_t nv = std::min<intptr_t>(len, std::min<intptr_t>(model.beta.size(), model.vcov.nrow()));
 	if (nv < len)
 	{
@@ -601,25 +601,16 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 		for (intptr_t b = 0; b < nv; b++) var += l[a] * V[a + b * ld] * l[b];
 	}
 	r.mean = mean;
+	r.var = var;
 	r.sd = (var > 0) ? std::sqrt(var) : 0.0;
 
-	// The 95 % interval of the coefficient table uses these constants.
-	const bool c95 = (conf_level == 0.95);
-	const double q_lo = c95 ? 0.025 : 0.5 * (1.0 - conf_level);
-	const double q_hi = c95 ? 0.975 : 1.0 - 0.5 * (1.0 - conf_level);
-	boost::math::normal_distribution<double> normal;
-
 	const auto &pf = model.posterior;
-	bool use_mix = pf.is_mixture();
-	for (intptr_t j = pf.dim; use_mix && j < len; j++)
-		if (l[j] != 0.0) use_mix = false;
-	if (!use_mix)
+	r.mixture = pf.is_mixture();
+	for (intptr_t j = pf.dim; r.mixture && j < len; j++)
+		if (l[j] != 0.0) r.mixture = false;
+	if (!r.mixture)
 	{
 		// N(l'β, l'Vl): the table of a Gaussian posterior, or the fallback.
-		const double z = boost::math::quantile(normal, q_hi);
-		r.lower = mean - z * r.sd;
-		r.upper = mean + z * r.sd;
-		r.pd = (r.sd > 0) ? boost::math::cdf(normal, std::abs(mean) / r.sd) : 1.0;
 		r.approximate = (pf.kind != "gaussian");
 		return r;
 	}
@@ -627,8 +618,10 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 	// The components N(l'm_k, l'S_k l) and the moments of the mixture, in the
 	// order of the fit's own sums.
 	const intptr_t K = pf.ncomp, d = pf.dim, dl = std::min(len, d);
-	std::vector<double> mk((size_t) K), vk((size_t) K);
-	double mix_mean = 0.0;
+	r.weight = pf.weight;
+	r.comp_mean.resize((size_t) K);
+	r.comp_sd.resize((size_t) K);
+	std::vector<double> vk((size_t) K);
 	for (intptr_t k = 0; k < K; k++)
 	{
 		const double *m = pf.mean.data() + k * d;
@@ -640,46 +633,139 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 			if (l[i] == 0.0) continue;
 			for (intptr_t j = 0; j < dl; j++) v += l[i] * S[i + j * d] * l[j];
 		}
-		mk[(size_t) k] = a;
+		r.comp_mean[(size_t) k] = a;
+		r.comp_sd[(size_t) k] = std::sqrt(std::max(v, 1e-20));
 		vk[(size_t) k] = v;
-		mix_mean += pf.weight[(size_t) k] * a;
+		r.mix_mean += pf.weight[(size_t) k] * a;
 	}
-	double mix_var = 0.0;
-	for (intptr_t k = 0; k < K; k++)
+	if (pf.rescaled)
 	{
-		const double diff = mk[(size_t) k] - mix_mean;
-		mix_var += pf.weight[(size_t) k] * (vk[(size_t) k] + diff * diff);
-	}
-	const double stretch = (mix_var > 0 && var > 0) ? std::sqrt(var / mix_var) : 1.0;
-	auto cdf = [&](double x) -> double {
-		const double xm = pf.rescaled ? mix_mean + (x - mean) / stretch : x;
-		double c = 0.0;
+		double mix_var = 0.0;
 		for (intptr_t k = 0; k < K; k++)
 		{
-			const double sd_k = std::sqrt(std::max(vk[(size_t) k], 1e-20));
-			c += pf.weight[(size_t) k] * boost::math::cdf(normal, (xm - mk[(size_t) k]) / sd_k);
+			const double diff = r.comp_mean[(size_t) k] - r.mix_mean;
+			mix_var += pf.weight[(size_t) k] * (vk[(size_t) k] + diff * diff);
 		}
-		return c;
-	};
-	auto quantile = [&](double q) -> double {
-		const double sd_b = std::sqrt(std::max(var, 1e-20));
-		double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
-		for (int it = 0; it < 60; it++)
-		{
-			const double mid = 0.5 * (lo + hi);
-			if (cdf(mid) < q) lo = mid;
-			else hi = mid;
-		}
-		return 0.5 * (lo + hi);
-	};
-	r.lower = quantile(q_lo);
-	r.upper = quantile(q_hi);
-	const double p_positive = 1.0 - cdf(0.0);
-	const double pd = (mean >= 0) ? p_positive : 1.0 - p_positive;
-
-	r.pd = std::clamp(pd, 0.0, 1.0);
-	r.mixture = true;
+		r.rescaled = true;
+		if (mix_var > 0 && var > 0) r.stretch = std::sqrt(var / mix_var);
+	}
 	return r;
+}
+
+// x on the scale of the components (the table's move and rescaling undone).
+double PosteriorDistribution::on_mixture(double x) const
+{
+	return rescaled ? mix_mean + (x - mean) / stretch : x;
+}
+
+double PosteriorDistribution::cdf(double x) const
+{
+	static const boost::math::normal_distribution<double> normal;
+	if (!mixture) return sd > 0 ? boost::math::cdf(normal, (x - mean) / sd) : (x < mean ? 0.0 : 1.0);
+	const double xm = on_mixture(x);
+	double c = 0.0;
+	for (size_t k = 0; k < weight.size(); k++)
+		c += weight[k] * boost::math::cdf(normal, (xm - comp_mean[k]) / comp_sd[k]);
+	return c;
+}
+
+double PosteriorDistribution::density(double x) const
+{
+	static const double inv_sqrt_2pi = 1.0 / std::sqrt(2.0 * M_PI);
+	if (!mixture)
+	{
+		const double z = (x - mean) / sd;
+		return inv_sqrt_2pi / sd * std::exp(-0.5 * z * z);
+	}
+	const double xm = on_mixture(x);
+	double f = 0.0;
+	for (size_t k = 0; k < weight.size(); k++)
+	{
+		const double z = (xm - comp_mean[k]) / comp_sd[k];
+		f += weight[k] * inv_sqrt_2pi / comp_sd[k] * std::exp(-0.5 * z * z);
+	}
+	return rescaled ? f / stretch : f;
+}
+
+double PosteriorDistribution::quantile(double q) const
+{
+	if (!mixture)
+	{
+		static const boost::math::normal_distribution<double> normal;
+		return mean + sd * boost::math::quantile(normal, q);
+	}
+	const double sd_b = std::sqrt(std::max(var, 1e-20));
+	double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
+	for (int it = 0; it < 60; it++)
+	{
+		const double mid = 0.5 * (lo + hi);
+		if (cdf(mid) < q) lo = mid;
+		else hi = mid;
+	}
+	return 0.5 * (lo + hi);
+}
+
+
+LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level)
+{
+	LinearPosterior r;
+	const PosteriorDistribution dist = posterior_distribution(model, l, len);
+	if (std::isnan(dist.mean)) return r;
+	r.mean = dist.mean;
+	r.sd = dist.sd;
+	r.mixture = dist.mixture;
+	r.approximate = dist.approximate;
+
+	// The 95 % interval of the coefficient table uses these constants.
+	const bool c95 = (conf_level == 0.95);
+	const double q_lo = c95 ? 0.025 : 0.5 * (1.0 - conf_level);
+	const double q_hi = c95 ? 0.975 : 1.0 - 0.5 * (1.0 - conf_level);
+	if (!dist.mixture)
+	{
+		boost::math::normal_distribution<double> normal;
+		const double z = boost::math::quantile(normal, q_hi);
+		r.lower = r.mean - z * r.sd;
+		r.upper = r.mean + z * r.sd;
+		r.pd = (r.sd > 0) ? boost::math::cdf(normal, std::abs(r.mean) / r.sd) : 1.0;
+		return r;
+	}
+	r.lower = dist.quantile(q_lo);
+	r.upper = dist.quantile(q_hi);
+	const double p_positive = 1.0 - dist.cdf(0.0);
+	const double pd = (r.mean >= 0) ? p_positive : 1.0 - p_positive;
+	r.pd = std::clamp(pd, 0.0, 1.0);
+	return r;
+}
+
+
+PosteriorDensity coefficient_posterior_density(const Model &model, intptr_t j)
+{
+	PosteriorDensity out;
+	if (j < 0 || j >= model.nfixed || !model.is_bayesian()) return out;
+	std::vector<double> l((size_t) model.nfixed, 0.0);
+	l[(size_t) j] = 1.0;
+	const PosteriorDistribution dist = posterior_distribution(model, l.data(), model.nfixed);
+	if (!std::isfinite(dist.mean) || !(dist.sd > 0)) return out;
+	out.approximate = dist.approximate;
+
+	// Four SDs on each side, and as far as the distribution holds more than
+	// 1/10,000 beyond (skewed or heavy-tailed posteriors).
+	const double lo = std::min(dist.mean - 4.0 * dist.sd, dist.quantile(0.0001));
+	const double hi = std::max(dist.mean + 4.0 * dist.sd, dist.quantile(0.9999));
+
+	// Five points per SD of the narrowest component that counts.
+	double narrowest = dist.sd;
+	for (size_t k = 0; k < dist.weight.size(); k++)
+		if (dist.weight[k] > 1e-3) narrowest = std::min(narrowest, dist.comp_sd[k] * dist.stretch);
+	const int n = (int) std::clamp(5.0 * (hi - lo) / narrowest, 200.0, 2000.0);
+	out.x.resize((size_t) n);
+	out.y.resize((size_t) n);
+	for (int i = 0; i < n; i++)
+	{
+		out.x[(size_t) i] = lo + (hi - lo) * (double) i / (double) (n - 1);
+		out.y[(size_t) i] = dist.density(out.x[(size_t) i]);
+	}
+	return out;
 }
 
 

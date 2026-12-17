@@ -2342,6 +2342,7 @@ struct HyperPoint
 	Eigen::VectorXd shift;      // skewness correction to the conditional mean (empty: none)
 	Eigen::MatrixXd vcov;       // conditional posterior covariance
 	double disp[2] = {0, 0};    // dispersion of the pointwise likelihood: σ; θ; φ; (σ, ν)
+	std::vector<double> log_lambda;   // log10 of the smoothing parameters
 
 	bool valid(intptr_t p) const
 	{
@@ -2929,8 +2930,11 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// predict() (audit A7-F9): the components of positive weight, over every
 	// coefficient (the basis coefficients of the smooths included), and the
 	// table's mean and covariance (model.beta, model.vcov) to which its CDF is
-	// moved and rescaled (`rescaled`).
+	// moved and rescaled (`rescaled`). For the posterior predictive check,
+	// the dispersion and the smoothing parameters of each component, and the
+	// weights that the summaries of the hyperparameters use.
 	{
+		const int n_disp = model.is_student() ? 2 : (model.is_gaussian() || model.is_negbin() || model.is_beta()) ? 1 : 0;
 		PosteriorForm pf;
 		pf.kind = "mixture";
 		pf.rescaled = true;
@@ -2943,6 +2947,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			for (intptr_t j = 0; j < p; j++) pf.mean.push_back(means[k][j]);
 			for (intptr_t c = 0; c < p; c++)
 				for (intptr_t r = 0; r < p; r++) pf.cov.push_back(pts[k].vcov(r, c));
+			if (cand_w.size() > 0) pf.hyper_weight.push_back(w_hyper[k]);
+			for (int j = 0; j < n_disp; j++) pf.disp.push_back(pts[k].disp[j]);
+			pf.log_lambda.insert(pf.log_lambda.end(), pts[k].log_lambda.begin(), pts[k].log_lambda.end());
 		}
 		model.posterior = std::move(pf);
 	}
@@ -5321,6 +5328,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 				pt.beta = Rt_inv * t.head(p);
 				pt.vcov = (sigma * sigma) * (Rt_inv * Rt_inv.transpose());
 				pt.disp[0] = sigma;
+				pt.log_lambda = ll;
 			}
 			return pt;
 		};
@@ -6692,6 +6700,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			{
 				pt.beta = f.beta;
 				pt.vcov = f.cov;
+				pt.log_lambda = ll;
 				if (fam.name == "negbin") pt.disp[0] = F.theta;
 				if (fam.name == "beta") pt.disp[0] = F.phi;
 				if (fam.name == "student") { pt.disp[0] = F.sigma; pt.disp[1] = F.nu; }
@@ -7180,6 +7189,8 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		times(model.ci_upper, s0);
 		for (auto &v : model.posterior.mean) v *= s0;
 		for (auto &v : model.posterior.cov) v *= s0 * s0;
+		for (size_t j = 0; j < model.posterior.disp.size(); j += 2) model.posterior.disp[j] *= s0;   // σ; ν unchanged
+		for (auto &v : model.posterior.log_lambda) v -= shift;
 		for (intptr_t j = 0; j < model.hyper_names.size(); j++)
 		{
 			if (model.hyper_names[j] == "nu(student)") continue;   // the SDs of the smooths and σ

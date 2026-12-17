@@ -15,31 +15,50 @@
  *                                                                                                                     *
  * Created: 07/05/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Posterior predictive checks (PPC) for Bayesian models.                                                     *
+ * Purpose: posterior predictive check (PPC) of a Bayesian model (Gelman, Meng & Stern 1996).                          *
  *                                                                                                                     *
- * For each of R = 200 posterior draws, sample (β, u) from the approximate posterior and simulate a full y_rep dataset *
- * from the model's likelihood.  The resulting replicate datasets are summarised into plot-ready data structures       *
- * appropriate for the response family:                                                                                *
+ * Every replicate is a data set drawn from the posterior predictive distribution of the model, for the rows of the    *
+ * fit and new levels of its grouping factors (what posterior_predict() of brms returns with re_formula = NULL and     *
+ * new levels, allow_new_levels = TRUE, sample_new_levels = "gaussian"):                                               *
  *                                                                                                                     *
- *   • Continuous (Gaussian / Student t / Beta) — kernel density overlay: one bold KDE for y_obs and a sample of       *
- *     replicate KDEs drawn from the same posterior, on a common evaluation grid.                                      *
- *   • Bernoulli binomial — bar plot: observed proportions of 0 / 1 with 5 % / 50 % / 95 % quantile bands across       *
- *     replicate proportions.                                                                                          *
- *   • Counts (Poisson / negative binomial) — standing rootogram on the √-scale: bars at √(observed count)             *
- *     per integer value, with 5 % / 50 % / 95 % quantile bands at √(expected count) connected by a thin curve.        *
+ *   - A component of the posterior of the model (Model::posterior, the mixture that the coefficient table and the     *
+ *     post hoc functions describe) is drawn with its weight: one value of the hyperparameters.                        *
+ *   - All the coefficients are drawn together from the normal distribution of that component, with its mean (the      *
+ *     skewness correction included) and its full covariance: the fixed effects and the basis coefficients of the      *
+ *     smooths. A Bayesian GAM corrects the mean and the covariance of its mixture (PosteriorForm::rescaled); the      *
+ *     draws are then carried to the corrected ones.                                                                   *
+ *   - The dispersion parameters (sigma, theta, phi, nu) and the covariance matrices of the random effects are those   *
+ *     of the same component.                                                                                          *
+ *   - The random effects are drawn afresh from them, as for the scaled residuals, whether they are written (1 + x |   *
+ *     g), s(g, bs=re) or s(x, g, bs=fs) (simulate_response.hpp). The replicates are therefore data sets with new      *
+ *     speakers.                                                                                                       *
+ *   - The response is drawn from its distribution, with the samplers of sampling.hpp: a seed gives the same           *
+ *     replicates on every platform, but for the last bits (see there).                                                *
  *                                                                                                                     *
- * Posterior draws come from the grid summary stored on the Model when available (see GridSummary in model.hpp); in    *
- * that path β is drawn at a sampled grid point with diagonal Σ_k, and dispersion is read from the grid point's       *
- * outer θ_k vector via family-specific extraction.  Without a grid summary (fixed-effects Bayesian, no random         *
- * effects) the fallback path uses the full posterior covariance m.vcov via Cholesky, or the marginal posterior_sd    *
- * with independent draws if vcov is unavailable.                                                                      *
+ * Until fix batch 23 the smooths were left out, the coefficients of most models were drawn independently, and the     *
+ * covariance of the random effects was its point estimate (audit A6-F4). A model that does not hold what the draws    *
+ * need (a file saved by an earlier version) is refused with a message: no approximation is made in its place.         *
  *                                                                                                                     *
- * For mixed models, random-effect contributions are re-drawn unconditionally from N(0, ΣL') for every replicate —    *
- * the same convention used by the scaled-residuals path, and what bayesplot's ppc_dens_overlay produces with brms     *
- * defaults for a refit-style check.                                                                                   *
+ * The replicates are summarised in the form that suits the family:                                                    *
  *                                                                                                                     *
- * Reference: Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model fitness via         *
- * realized discrepancies. Statistica Sinica 6(4), 733–760.                                                            *
+ *   - Gaussian, Student t, beta: density overlay, the density of the observed response and those of 30 replicates,    *
+ *     on a common grid and with a common bandwidth (Silverman's rule, the default of R's density(), from the          *
+ *     observed response). The grid covers every observed value and the central 99 % of the replicated values, not     *
+ *     their extremes: those of a Student t with few degrees of freedom would squeeze the curves into a corner of the  *
+ *     plot.                                                                                                           *
+ *   - Binomial (0/1): the observed proportions of 0 and 1, with the 5 %, 50 % and 95 % quantiles of those of the      *
+ *     replicates.                                                                                                     *
+ *   - Poisson, negative binomial: rootogram, the square root of the number of observations with each value, with the  *
+ *     square root of the same quantiles. When some counts are above 50, the values are grouped so that there are at   *
+ *     most 50 bars, and a last bar gathers the largest ones (beyond the 99 % quantile of the observed and of the      *
+ *     replicated values).                                                                                             *
+ *                                                                                                                     *
+ * References:                                                                                                         *
+ *   - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model fitness via realized       *
+ *     discrepancies. Statistica Sinica 6(4), 733-760.                                                                 *
+ *   - Kleiber, C. & Zeileis, A. (2016). Visualizing count data regressions using rootograms. The American             *
+ *     Statistician 70(3), 296-303.                                                                                    *
+ *   - Silverman, B. W. (1986). Density Estimation for Statistics and Data Analysis. Chapman and Hall, section 3.4.    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -64,7 +83,9 @@ struct PpcDensityCurve
 // numerical fields depends on `PosteriorPredictiveResult::kind`:
 //
 //   BinomialBars: x ∈ {0, 1}; obs / exp_* are proportions in [0, 1].
-//   Rootogram   : x is an integer count; obs / exp_* are √(count).
+//   Rootogram   : x is a count, the first of the bin_width values of the bar
+//                 (for the last bar of an open_ended plot, the first of all
+//                 the values from x on); obs / exp_* are √(count).
 struct PpcDiscretePoint
 {
 	double x = 0;          // category position on the x axis
@@ -83,12 +104,20 @@ enum class PpcKind
 };
 
 
+struct PosteriorPredictiveOptions
+{
+	int replicates = 200;           // replicated data sets (1 to 10000)
+	unsigned int seed = 42;         // seed of the simulation
+	bool keep_replicates = false;   // return the replicated responses (tests; memory n x replicates)
+};
+
+
 struct PosteriorPredictiveResult
 {
 	PpcKind kind = PpcKind::Density;
 	String family;
 
-	int n_replicates = 0;   // total posterior draws used in the simulation
+	int n_replicates = 0;   // number of replicated data sets
 	int n_overlay = 0;      // number of replicate curves stored in rep_densities
 
 	// ── Density mode ───────────────────────────────────────────────
@@ -97,6 +126,12 @@ struct PosteriorPredictiveResult
 
 	// ── BinomialBars / Rootogram modes ─────────────────────────────
 	std::vector<PpcDiscretePoint> discrete;
+	int bin_width = 1;         // rootogram: number of values per bar
+	bool open_ended = false;   // rootogram: the last bar holds its value and every larger one
+
+	// With keep_replicates: the replicated responses, one data set after the
+	// other (replicates[r * nobs + i]).
+	std::vector<double> replicates;
 
 	// Plot labels (computed once in the engine, used by the GUI).
 	String x_label;
@@ -107,10 +142,12 @@ struct PosteriorPredictiveResult
 
 // Compute a posterior predictive summary suitable for direct display.
 // Throws std::runtime_error when the model lacks the structure needed for
-// posterior simulation (frequentist fit, no design matrix, missing random-
-// effect design info, etc.).  The error message is user-facing and is
-// expected to be relayed to the GUI's diagnostic panel.
-PosteriorPredictiveResult compute_posterior_predictive(const Model &m);
+// posterior simulation (frequentist fit, no design matrix, posterior or
+// random-effect design missing from a saved analysis, etc.).  The error
+// message is user-facing and is expected to be relayed to the GUI's
+// diagnostic panel.
+PosteriorPredictiveResult compute_posterior_predictive(const Model &m,
+                                                       const PosteriorPredictiveOptions &options = PosteriorPredictiveOptions());
 
 } // namespace phonometrica::stats
 
