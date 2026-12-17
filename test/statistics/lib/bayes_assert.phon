@@ -47,6 +47,9 @@ function default_tolerance()
     t["pwaic_rel"] = 0.20
     t["ploo_abs"] = 4.0
     t["ploo_rel"] = 0.20
+    # The largest Pareto k is an extreme value of noisy estimates, and the
+    # reference comes from other draws (brms').
+    t["pareto_abs"] = 0.35
     return t
 end
 
@@ -146,6 +149,9 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
     end
     if contains(fit_ref, "p_loo") and fit_ref["p_loo"] != null then
         check_within(tag & " p_LOO", model.p_loo, fit_ref["p_loo"], fit_ref["p_loo"], tol["ploo_rel"], tol["ploo_abs"])
+    end
+    if contains(fit_ref, "max_pareto_k") and fit_ref["max_pareto_k"] != null then
+        check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"])
     end
 
     # Fixed-effect posterior summaries (matched by name).

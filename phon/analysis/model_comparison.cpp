@@ -32,6 +32,8 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <algorithm>
 #include <numeric>
 #include <limits>
@@ -129,6 +131,10 @@ bool formulas_nested(const Formula &small, const Formula &large)
 	// The response must be the same.
 	if (small.response != large.response) return false;
 
+	// An offset is part of the linear predictor with a fixed coefficient: the
+	// models of one offset do not contain those of another.
+	if (small.offset != large.offset) return false;
+
 	// If the small model has an intercept, the large model must too.
 	// (The opposite is fine: small has no intercept, large has one.)
 	if (small.intercept && !large.intercept) return false;
@@ -162,6 +168,269 @@ static String model_response(const Model &m)
 		return String(lhs.c_str());
 	}
 }
+
+static std::string fmt(const char *format, ...)
+#if defined(__GNUC__)
+	__attribute__((format(printf, 1, 2)))
+#endif
+	;
+
+static std::string fmt(const char *format, ...)
+{
+	char buf[1024];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(buf, sizeof(buf), format, args);
+	va_end(args);
+	return buf;
+}
+
+static std::string str(const String &s)
+{
+	return std::string(s.data(), (size_t) s.size());
+}
+
+// Display labels of the models (1-based), for messages and tables.
+static std::vector<int> display_labels(size_t n, const std::vector<int> &labels)
+{
+	std::vector<int> lbl(n);
+	for (size_t i = 0; i < n; i++)
+		lbl[i] = (labels.size() == n) ? labels[i] + 1 : (int) i + 1;
+	return lbl;
+}
+
+// "Model 2", "Models 1 and 2", "Models 1, 2 and 3".
+static std::string name_models(const std::vector<int> &lbl)
+{
+	std::string out = lbl.size() == 1 ? "Model " : "Models ";
+	for (size_t i = 0; i < lbl.size(); i++)
+	{
+		if (i > 0) out += (i + 1 == lbl.size()) ? " and " : ", ";
+		out += std::to_string(lbl[i]);
+	}
+	return out;
+}
+
+// The pairs of models that share a message: "Models 1 and 2", or
+// "Models 1 and 2, 1 and 3".
+struct PairList
+{
+	std::string text;
+
+	void add(int a, int b)
+	{
+		if (a > b) std::swap(a, b);
+		text += (text.empty() ? "Models " : ", ") + std::to_string(a) + " and " + std::to_string(b);
+	}
+
+	bool empty() const { return text.empty(); }
+};
+
+
+// =====================================================================
+// The same observations (audit A6-F8)
+// =====================================================================
+
+// Whether two models were fitted to the same table, as far as can be told: the
+// tables have the same number of rows (0: not recorded, models saved by an
+// earlier version). Their row numbers can then be compared.
+static bool same_table(const Model &a, const Model &b)
+{
+	return a.source_row_count == b.source_row_count && (intptr_t) a.source_rows.size() == a.nobs
+	       && (intptr_t) b.source_rows.size() == b.nobs;
+}
+
+static bool same_value(double a, double b)
+{
+	return a == b || std::abs(a - b) <= 1e-9 * std::max(std::abs(a), std::abs(b)) || (std::isnan(a) && std::isnan(b));
+}
+
+// The observations of a model in the order of the table (a GAM with AR(1)
+// residuals sorts them by series and time).
+static std::vector<intptr_t> table_order(const Model &m)
+{
+	std::vector<intptr_t> order((size_t) m.nobs);
+	std::iota(order.begin(), order.end(), (intptr_t) 0);
+	if (!std::is_sorted(m.source_rows.begin(), m.source_rows.end()))
+		std::stable_sort(order.begin(), order.end(),
+		                 [&](intptr_t i, intptr_t j) { return m.source_rows[(size_t) i] < m.source_rows[(size_t) j]; });
+	return order;
+}
+
+// How the observations of two models differ, in a sentence; empty if they are
+// the same: as many of them, the same rows when the models come from the same
+// table, and the same values of the response. Two tables with the same rows (a
+// file loaded twice, a copy without the incomplete rows) give the same data.
+static std::string pair_data_difference(const Model &a, const Model &b, int la, int lb)
+{
+	const std::string both = fmt("Models %d and %d", la, lb);
+	if (a.nobs != b.nobs)
+		return both + fmt(" have %ld and %ld observations", (long) a.nobs, (long) b.nobs);
+
+	const bool by_row = same_table(a, b);
+	std::vector<intptr_t> ia, ib;
+	if (by_row)
+	{
+		ia = table_order(a);
+		ib = table_order(b);
+		intptr_t i = 0, j = 0, common = 0;
+		while (i < a.nobs && j < b.nobs)
+		{
+			intptr_t ra = a.source_rows[(size_t) ia[(size_t) i]], rb = b.source_rows[(size_t) ib[(size_t) j]];
+			if (ra == rb) { common++; i++; j++; }
+			else if (ra < rb) i++;
+			else j++;
+		}
+		if (common < a.nobs)
+			return both + fmt(" both have %ld observations, but %ld of them are not the same", (long) a.nobs,
+			                  (long) (a.nobs - common));
+	}
+	if (a.y.size() == a.nobs && b.y.size() == b.nobs)
+	{
+		for (intptr_t i = 0; i < a.nobs; i++)
+			if (!same_value(a.y[by_row ? ia[(size_t) i] : i], b.y[by_row ? ib[(size_t) i] : i]))
+				return both + fmt(" both have %ld observations, but not the same values of the response in the same order",
+				                  (long) a.nobs);
+	}
+	return {};
+}
+
+// The same for a set of models: a message that says what to do, empty when
+// they were all fitted to the same observations.
+static String data_difference(const std::vector<const Model *> &models, const std::vector<int> &lbl)
+{
+	std::string how;
+	bool same_n = true;
+	for (auto *m : models) if (m->nobs != models[0]->nobs) same_n = false;
+	if (!same_n && models.size() > 2)
+	{
+		how = "The numbers of observations are";
+		for (size_t i = 0; i < models.size(); i++)
+			how += fmt("%s %ld (model %d)", i == 0 ? "" : i + 1 == models.size() ? " and" : ",", (long) models[i]->nobs, lbl[i]);
+	}
+	else
+	{
+		for (size_t j = 1; j < models.size() && how.empty(); j++)
+			how = pair_data_difference(*models[0], *models[j], lbl[0], lbl[j]);
+	}
+	if (how.empty()) return String();
+	return String("The models were not fitted to the same observations, so they cannot be compared. " + how
+	              + ". A row with a missing value in any variable of a model is left out of its fit: refit the models on the "
+	                "rows that are complete for the variables of all of them.");
+}
+
+
+// =====================================================================
+// Nesting (audit A6-F9)
+// =====================================================================
+
+// The columns of the fixed part of a model, when its design matrix is stored.
+static bool has_design(const Model &m)
+{
+	return m.nobs > 0 && m.nfixed >= 0 && m.X.ndim() == 2 && m.X.nrow() == m.nobs && m.X.ncol() >= m.nfixed;
+}
+
+// The observations of two models are in the same order (they are the same
+// observations: see pair_data_difference).
+static bool aligned(const Model &a, const Model &b)
+{
+	return !same_table(a, b) || a.source_rows == b.source_rows;
+}
+
+// Whether the columns of A are linear combinations of those of B. The columns
+// are scaled to length 1, and centred first when the columns of B span the
+// constant, so that the answer depends neither on their units nor on their
+// origins (a year, a duration in samples).
+static bool spanned_by(Eigen::MatrixXd A, Eigen::MatrixXd B)
+{
+	using namespace Eigen;
+	const double tol = 1e-8;
+	const intptr_t n = B.rows();
+	auto scale = [](MatrixXd &M, bool centre) {
+		for (intptr_t j = 0; j < M.cols(); j++)
+		{
+			const double length = M.col(j).norm();
+			if (centre) M.col(j).array() -= M.col(j).mean();
+			const double s = M.col(j).norm();
+			// A constant column, once centred, is rounding error.
+			if (s > 1e-12 * length) M.col(j) /= s;
+			else M.col(j).setZero();
+		}
+	};
+	auto residual = [](const MatrixXd &M, const MatrixXd &basis) -> double {
+		if (M.cols() == 0) return 0.0;
+		ColPivHouseholderQR<MatrixXd> qr;
+		qr.setThreshold(1e-11);
+		qr.compute(basis);
+		const intptr_t r = basis.cols() > 0 ? qr.rank() : 0;
+		MatrixXd Q = M;
+		if (basis.cols() > 0) Q.applyOnTheLeft(qr.householderQ().adjoint());
+		return Q.bottomRows(M.rows() - r).colwise().norm().maxCoeff();
+	};
+
+	if (A.cols() == 0) return true;
+	if (B.cols() == 0) return A.isZero(0.0);
+	MatrixXd Bs = B;
+	scale(Bs, false);
+	MatrixXd one = MatrixXd::Constant(n, 1, 1.0 / std::sqrt((double) n));
+	const bool constant = residual(one, Bs) < tol;
+	scale(A, constant);
+	scale(B, constant);
+	return residual(A, B) < tol;
+}
+
+static Eigen::MatrixXd fixed_design(const Model &m)
+{
+	Eigen::Map<const Matrix<double>> X(m.X.data(), m.X.nrow(), m.X.ncol());
+	return X.leftCols(m.nfixed);
+}
+
+static bool same_offset(const Model &a, const Model &b, const Formula &fa, const Formula &fb)
+{
+	if (a.offset.empty() && b.offset.empty()) return fa.offset == fb.offset;
+	if (a.offset.size() != a.nobs || b.offset.size() != b.nobs || !aligned(a, b)) return fa.offset == fb.offset;
+	for (intptr_t i = 0; i < a.nobs; i++)
+		if (!same_value(a.offset[i], b.offset[i])) return false;
+	return true;
+}
+
+// Is the fixed part of `small` contained in that of `large`? From the column
+// spaces of their design matrices when both are there (exact = true), from the
+// terms of the formulas otherwise.
+static bool fixed_part_nested(const Model &small, const Model &large, const Formula &fs, const Formula &fl, bool &exact)
+{
+	exact = has_design(small) && has_design(large) && aligned(small, large);
+	if (exact) return spanned_by(fixed_design(small), fixed_design(large));
+	return !(fs.intercept && !fl.intercept) && fixed_terms_subset(fs.fixed, fl.fixed);
+}
+
+// Number of variances and covariances of the random effects.
+static intptr_t covariance_parameters(const Model &m)
+{
+	intptr_t k = 0;
+	for (intptr_t i = 0; i < m.random_effects.size(); i++)
+	{
+		intptr_t q = m.random_effects[i].term_names.size();
+		k += q * (q + 1) / 2;
+	}
+	return k;
+}
+
+static bool has_random_smooth(const Model &m)
+{
+	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+		if (m.smooth_terms[i].is_random_smooth()) return true;
+	return false;
+}
+
+// What identifies a smooth of a model among those of another model of the same
+// data: its variables and its basis.
+static std::string smooth_key(const Model::SmoothResult &s)
+{
+	return str(s.basis) + "(" + str(s.variable) + "|" + str(s.by) + "|" + str(s.difference_from) + "|" + str(s.factor)
+	       + ")k" + std::to_string(s.k);
+}
+
 
 // Warn (and return false) when the models do not all predict the same response.
 static bool check_same_response(const std::vector<const Model *> &models, std::vector<String> &warnings)
@@ -229,6 +498,28 @@ static Model refit_ml(const Model &m)
 	return r;
 }
 
+const char *lrt_status_text(LrtStatus status)
+{
+	switch (status)
+	{
+	case LrtStatus::SameModel:         return "the same model";
+	case LrtStatus::NotNested:         return "not nested";
+	case LrtStatus::DifferentOffsets:  return "different offsets";
+	case LrtStatus::DifferentFamilies: return "different families";
+	case LrtStatus::SmoothTerms:       return "smooth terms";
+	case LrtStatus::WorseFit:          return "the larger model fits worse";
+	case LrtStatus::NoLogLik:          return "no log-likelihood";
+	case LrtStatus::NotComparable:     return "not comparable";
+	case LrtStatus::Tested:            break;
+	}
+	return "";
+}
+
+bool AnovaResult::has_tests() const
+{
+	return std::any_of(pairs.begin(), pairs.end(), [](const AnovaPair &p) { return p.status == LrtStatus::Tested; });
+}
+
 AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels)
 {
@@ -245,10 +536,17 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			            "Use bayesian_compare() for Bayesian models");
 	}
 
-	// Display labels of the models (1-based), for the messages below.
-	std::vector<int> lbl0(models.size());
-	for (size_t i = 0; i < models.size(); i++)
-		lbl0[i] = (labels.size() == models.size()) ? labels[i] + 1 : (int) i + 1;
+	const std::vector<int> lbl = display_labels(models.size(), labels);
+
+	// The same response and the same observations? Otherwise the criteria are
+	// given as they are, and nothing is compared.
+	result.same_response = check_same_response(models, result.warnings);
+	if (result.same_response)
+	{
+		result.data_message = data_difference(models, lbl);
+		result.same_data = result.data_message.empty();
+		if (!result.same_data) result.warnings.push_back(result.data_message);
+	}
 
 	// REML fits (audit A3a-F4). ML and REML log-likelihoods are not on the
 	// same scale, and REML criteria of models whose fixed effects differ are
@@ -271,6 +569,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	refits.reserve(models.size());
 	std::vector<const Model *> use = models;
 	auto restricted = [&](size_t i) { return models[i]->method == Method::REML && models[i]->smooth_terms.empty(); };
+	if (result.comparable())
 	{
 		int n_ml = 0, n_reml = 0;
 		for (size_t i = 0; i < models.size(); i++) {
@@ -304,12 +603,12 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 					            "be compared between models whose fixed effects differ, nor with maximum-likelihood "
 					            "fits. It cannot be refitted by ML here because its data are not stored with it (a "
 					            "model loaded from a saved analysis): refit it with fit_method = \"ML\" (in the "
-					            "analysis view: Maximum likelihood) and compare again.", lbl0[i]);
+					            "analysis view: Maximum likelihood) and compare again.", lbl[i]);
 				}
 				refits.push_back(refit_ml(m));
 				use[i] = &refits.back();
 				if (!which.empty()) which += ", ";
-				which += std::to_string(lbl0[i]);
+				which += std::to_string(lbl[i]);
 			}
 			const bool several = which.find(',') != std::string::npos;
 			result.notes.push_back(String(("Model" + std::string(several ? "s " : " ") + which + (several ? " were" : " was")
@@ -325,63 +624,35 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		}
 	}
 
-	// Build 1-based display labels for each model.
-	std::vector<int> lbl(models.size());
-	if (labels.size() == models.size())
-	{
-		for (size_t i = 0; i < models.size(); i++)
-			lbl[i] = labels[i] + 1; // caller passes 0-based indices, we display 1-based
-	}
-	else
-	{
-		for (size_t i = 0; i < models.size(); i++)
-			lbl[i] = (int)i + 1;
-	}
+	// ── Order: number of parameters, then log-likelihood ─────────────
 
-	// Build index array sorted by nparams (ascending), breaking ties by loglik (ascending).
 	std::vector<int> order(models.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b)
+	auto sortable = [](double v) { return std::isfinite(v) ? v : -std::numeric_limits<double>::infinity(); };
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b)
 	{
-		if (use[a]->nparams() != use[b]->nparams())
-			return use[a]->nparams() < use[b]->nparams();
-		return use[a]->loglik < use[b]->loglik;
+		const double ka = use[a]->criterion_parameters(), kb = use[b]->criterion_parameters();
+		if (ka != kb) return ka < kb;
+		return sortable(use[a]->loglik) < sortable(use[b]->loglik);
 	});
 
-	// ── Pre-flight checks ────────────────────────────────────────────
-
-	const auto *first = use[order[0]];
-
-	result.same_response = check_same_response(use, result.warnings);
-
-	// Same number of observations?
-	for (size_t i = 1; i < order.size(); i++)
+	// ── Fits that did not succeed ────────────────────────────────────
 	{
-		const auto *m = use[order[i]];
-		if (m->nobs != first->nobs)
+		std::vector<int> no_loglik, not_converged;
+		for (size_t i = 0; i < use.size(); i++)
 		{
-			result.warnings.push_back(
-				"Models have different numbers of observations. "
-				"The likelihood ratio test requires all models to be fitted on the same data.");
-			break;
+			if (!std::isfinite(use[i]->loglik)) no_loglik.push_back(lbl[i]);
+			else if (!use[i]->converged) not_converged.push_back(lbl[i]);
 		}
+		if (!no_loglik.empty())
+			result.warnings.push_back(String(name_models(no_loglik) + (no_loglik.size() == 1 ? " has" : " have")
+			                                 + " no log-likelihood (the fit failed): there is nothing to compare."));
+		if (!not_converged.empty())
+			result.warnings.push_back(String(name_models(not_converged) + " did not converge: the log-likelihood may not be "
+			                                 "the largest one, and the criteria and tests that use it may be wrong."));
 	}
 
-	// Same family?
-	for (size_t i = 1; i < order.size(); i++)
-	{
-		const auto *m = use[order[i]];
-		if (m->family != first->family)
-		{
-			result.warnings.push_back(
-				"Models use different distributional families. "
-				"The likelihood ratio test is not appropriate for comparing models with different families. "
-				"Consider using AIC or BIC instead.");
-			break;
-		}
-	}
-
-	// ── Build per-model rows (sorted by nparams) ─────────────────────
+	// ── Build per-model rows ─────────────────────────────────────────
 
 	result.rows.resize(order.size());
 
@@ -391,7 +662,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		auto &row = result.rows[i];
 
 		row.original_index = order[i];
-		row.npar = m->nparams();
+		row.npar = m->criterion_parameters();
 		row.loglik = m->loglik;
 		row.aic = m->aic;
 		row.bic = m->bic;
@@ -400,80 +671,140 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 
 	// ── Pairwise comparisons ─────────────────────────────────────────
 
+	// The pairs each message is about.
+	PairList families, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
+	bool smooths_with_aic = false;   // a pair with smooths whose AIC can be compared
+	bool variance_tested = false;
+	// Two fits of one model can differ by the tolerance of their optimisers.
+	auto noise = [](double dev) { return std::max(0.01, 1e-7 * std::abs(dev)); };
+
 	for (size_t i = 0; i < order.size(); i++)
 	{
 		for (size_t j = i + 1; j < order.size(); j++)
 		{
 			const auto *ma = use[order[i]]; // simpler (or same complexity)
 			const auto *mb = use[order[j]]; // more complex (or same complexity)
+			// The models as they were fitted (the ML refits have the same
+			// design, but not necessarily everything that was stored).
+			const auto &oa = *models[order[i]], &ob = *models[order[j]];
+			const int la = lbl[order[i]], lb = lbl[order[j]];
 
 			AnovaPair pair;
 			pair.index_a = (int)i;
 			pair.index_b = (int)j;
-			pair.df_diff = mb->nparams() - ma->nparams();
+			pair.df_diff = result.rows[j].npar - result.rows[i].npar;
+			pair.chisq = std::numeric_limits<double>::quiet_NaN();
+			pair.p_value = std::numeric_limits<double>::quiet_NaN();
+			pair.nested = true;
+			pair.same_scale = true;
 
-			// ── Nestedness check ────────────────────────────────
-			try
-			{
-				auto fa = Formula::parse(ma->formula);
-				auto fb = Formula::parse(mb->formula);
+			pair.status = [&]() -> LrtStatus {
+				if (!result.comparable()) return LrtStatus::NotComparable;
+				if (!std::isfinite(ma->loglik) || !std::isfinite(mb->loglik)) return LrtStatus::NoLogLik;
+				if (ma->family != mb->family || ma->link != mb->link)
+				{
+					families.add(la, lb);
+					return LrtStatus::DifferentFamilies;
+				}
+				if (ma->has_smooth_terms() || mb->has_smooth_terms())
+				{
+					smooths.add(la, lb);
+					if ((ma->has_random_effects() && has_random_smooth(*mb)) || (mb->has_random_effects() && has_random_smooth(*ma)))
+					{
+						pair.same_scale = false;
+						two_scales.add(la, lb);
+					}
+					else
+					{
+						smooths_with_aic = true;
+					}
+					return LrtStatus::SmoothTerms;
+				}
 
+				Formula fa, fb;
+				try
+				{
+					fa = Formula::parse(ma->formula);
+					fb = Formula::parse(mb->formula);
+				}
+				catch (...)
+				{
+					pair.nested = false;
+					maybe_not_nested.add(la, lb);
+					return pair.df_diff > 0 ? LrtStatus::Tested : LrtStatus::NotNested;
+				}
+				if (!same_offset(oa, ob, fa, fb))
+				{
+					offsets.add(la, lb);
+					return LrtStatus::DifferentOffsets;
+				}
+
+				bool exact = false;
+				const bool fixed_ok = fixed_part_nested(oa, ob, fa, fb, exact);
+				const bool random_ok = random_terms_subset(fa.random, fb.random);
 				if (pair.df_diff == 0)
 				{
-					// Same complexity: check whether the formulas are identical.
-					if (!(formulas_nested(fa, fb) && formulas_nested(fb, fa)))
-					{
-						std::string msg = "Models " + std::to_string(lbl[order[i]])
-							+ " and " + std::to_string(lbl[order[j]])
-							+ " have the same number of parameters but different terms. "
-							  "They are not nested, so the likelihood ratio test cannot be used. "
-							  "Use AIC or BIC to compare these models.";
-						result.warnings.push_back(String(msg));
-					}
+					// As many parameters: one model written twice, or two models
+					// of which neither contains the other.
+					bool same = fixed_ok && random_ok && random_terms_subset(fb.random, fa.random)
+					            && fixed_part_nested(ob, oa, fb, fa, exact);
+					(same ? same_model : same_size).add(la, lb);
+					return same ? LrtStatus::SameModel : LrtStatus::NotNested;
 				}
-				else
+				if (!fixed_ok && exact)
 				{
-					if (!formulas_nested(fa, fb))
-					{
-						std::string msg = "Models " + std::to_string(lbl[order[i]])
-							+ " and " + std::to_string(lbl[order[j]])
-							+ " do not appear to be nested "
-							  "(the simpler model's terms are not a subset of the more complex model's terms). "
-							  "The likelihood ratio test is only valid for nested models. "
-							  "Consider using AIC or BIC for comparing non-nested models.";
-						result.warnings.push_back(String(msg));
-					}
+					not_nested.add(la, lb);
+					return LrtStatus::NotNested;
 				}
-			}
-			catch (...)
-			{
-				std::string msg = "Could not parse formulas for Models "
-					+ std::to_string(lbl[order[i]])
-					+ " and " + std::to_string(lbl[order[j]])
-					+ ". Nestedness could not be verified.";
-				result.warnings.push_back(String(msg));
-			}
+				pair.nested = fixed_ok && random_ok;
 
-			// ── LRT computation ─────────────────────────────────
-			if (pair.df_diff > 0)
-			{
-				double dev_a = -2.0 * ma->loglik;
-				double dev_b = -2.0 * mb->loglik;
-				pair.chisq = dev_a - dev_b;
-				if (pair.chisq < 0) pair.chisq = 0; // clamp numerical noise
+				const double drop = -2.0 * (mb->loglik - ma->loglik);
+				if (drop > noise(2.0 * mb->loglik))
+				{
+					(pair.nested ? worse : not_nested).add(la, lb);
+					return pair.nested ? LrtStatus::WorseFit : LrtStatus::NotNested;
+				}
+				if (!pair.nested) maybe_not_nested.add(la, lb);
+				return LrtStatus::Tested;
+			}();
 
-				boost::math::chi_squared_distribution<double> dist(static_cast<double>(pair.df_diff));
+			if (pair.status == LrtStatus::Tested)
+			{
+				// Below 0 only by rounding here (a variance estimated at 0).
+				pair.chisq = std::max(2.0 * (mb->loglik - ma->loglik), 0.0);
+				boost::math::chi_squared_distribution<double> dist(pair.df_diff);
 				pair.p_value = boost::math::cdf(boost::math::complement(dist, pair.chisq));   // upper tail: no underflow to 0 (A2-F13)
-			}
-			else
-			{
-				pair.chisq = std::numeric_limits<double>::quiet_NaN();
-				pair.p_value = std::numeric_limits<double>::quiet_NaN();
+				if (covariance_parameters(*mb) > covariance_parameters(*ma)) variance_tested = true;
 			}
 
 			result.pairs.push_back(pair);
 		}
 	}
+
+	auto warn = [&](const PairList &pairs, const char *what) {
+		if (!pairs.empty()) result.warnings.push_back(String(pairs.text + what));
+	};
+	warn(families, " have different families: no likelihood ratio test is given. Compare them with AIC.");
+	warn(offsets, " have different offsets: no likelihood ratio test is given. Compare them with AIC.");
+	warn(not_nested, " are not nested (neither contains the other): no likelihood ratio test is given. Compare them with AIC.");
+	warn(same_size, " have the same number of parameters but different terms, so they are not nested: no likelihood ratio "
+	                "test is given. Compare them with AIC.");
+	warn(maybe_not_nested, " do not appear to be nested (the terms of the simpler model are not all in the larger one). The "
+	                       "likelihood ratio test is valid only for nested models: otherwise, compare them with AIC.");
+	warn(worse, " are nested, but the larger model has the lower log-likelihood: one of the two fits did not reach its "
+	            "maximum, and no likelihood ratio test is given.");
+	warn(two_scales, ": the log-likelihood of a GAM with random smooths is conditional on them, that of a mixed model is "
+	                 "not, so that their AIC and BIC are not on the same scale. Write both models in the same way.");
+
+	if (!smooths.empty())
+		result.notes.push_back(String(std::string("No likelihood ratio test is given for models with smooth terms: the "
+			"chi-squared distribution does not hold for them. ") + (smooths_with_aic ? "Compare them with AIC, which counts the "
+			"effective degrees of freedom, and see" : "See") + " the tests of the smooth terms in the summaries."));
+	if (!same_model.empty())
+		result.notes.push_back(String(same_model.text + " are the same model."));
+	if (variance_tested)
+		result.notes.push_back("The test of a variance component is conservative, as in lme4: a variance cannot be negative, "
+		                       "so its p-value is too large (about twice as large for a single variance).");
 
 	return result;
 }
@@ -482,6 +813,80 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 // =====================================================================
 // Bayesian model comparison
 // =====================================================================
+
+// Standard error of the difference between two sums of pointwise elpd, on the
+// scale of the criterion (-2 elpd): 2 sqrt(n var_i(a_i - b_i)).
+static double paired_se(const Array<double> &a, const Array<double> &b)
+{
+	const intptr_t n = a.size();
+	double mean = 0;
+	for (intptr_t k = 0; k < n; k++) mean += a[k] - b[k];
+	mean /= n;
+	double var = 0;
+	for (intptr_t k = 0; k < n; k++)
+	{
+		const double d = (a[k] - b[k]) - mean;
+		var += d * d;
+	}
+	var /= (n - 1); // sample variance
+	return 2.0 * std::sqrt(static_cast<double>(n) * var);
+}
+
+// Can the marginal likelihoods of two models be divided? The part of a smooth
+// that its penalty leaves free (its straight line) has a flat prior, which is
+// not a density: each such direction multiplies the marginal likelihood by an
+// arbitrary constant, which changes with the unit of the response and with
+// the basis. It cancels between two models only when they have the same free
+// parts, that is the same smooths with a free part (audit A6-F11).
+static bool same_flat_priors(const Model &a, const Model &b)
+{
+	auto flat = [](const Model &m) {
+		std::vector<std::string> keys;
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+			if (m.smooth_terms[i].flat_directions() != 0) keys.push_back(smooth_key(m.smooth_terms[i]));
+		std::sort(keys.begin(), keys.end());
+		return keys;
+	};
+	return flat(a) == flat(b);
+}
+
+// Grouping factors of the random effects and random smooths of a model.
+static std::vector<std::string> grouping_factors(const Model &m)
+{
+	std::vector<std::string> out;
+	auto add = [&](const std::string &g) { if (std::find(out.begin(), out.end(), g) == out.end()) out.push_back(g); };
+	for (intptr_t i = 0; i < m.random_effects.size(); i++) add(str(m.random_effects[i].group_name));
+	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+	{
+		auto &s = m.smooth_terms[i];
+		if (s.is_random_smooth()) add(str(s.is_factor_smooth() ? s.factor : s.variable));
+	}
+	return out;
+}
+
+// Do two models with random effects differ in the part that describes the
+// population (fixed effects, smooths other than the random ones)?
+static bool population_parts_differ(const Model &a, const Model &b)
+{
+	auto smooths = [](const Model &m) {
+		std::vector<std::string> keys;
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+			if (!m.smooth_terms[i].is_random_smooth()) keys.push_back(smooth_key(m.smooth_terms[i]));
+		std::sort(keys.begin(), keys.end());
+		return keys;
+	};
+	if (smooths(a) != smooths(b)) return true;
+	try
+	{
+		auto fa = Formula::parse(a.formula), fb = Formula::parse(b.formula);
+		bool exact = false;
+		return !(fixed_part_nested(a, b, fa, fb, exact) && fixed_part_nested(b, a, fb, fa, exact));
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
 
 BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
                                        const std::vector<int> &labels)
@@ -498,76 +903,38 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 			            "Use anova_compare() for frequentist models");
 	}
 
-	// Build 1-based display labels.
-	std::vector<int> lbl(models.size());
-	if (labels.size() == models.size())
-	{
-		for (size_t i = 0; i < models.size(); i++)
-			lbl[i] = labels[i] + 1;
-	}
-	else
-	{
-		for (size_t i = 0; i < models.size(); i++)
-			lbl[i] = (int)i + 1;
-	}
+	const std::vector<int> lbl = display_labels(models.size(), labels);
 
 	// ── Pre-flight checks ────────────────────────────────────────────
 
-	const auto *first = models[0];
-
 	result.same_response = check_same_response(models, result.warnings);
-
-	// Same number of observations?
-	for (size_t i = 1; i < models.size(); i++)
+	if (result.same_response)
 	{
-		if (models[i]->nobs != first->nobs)
-		{
-			result.warnings.push_back(
-				"Models have different numbers of observations. "
-				"WAIC comparison requires all models to be fitted on the same data.");
-			break;
-		}
+		result.data_message = data_difference(models, lbl);
+		result.same_data = result.data_message.empty();
+		if (!result.same_data) result.warnings.push_back(result.data_message);
 	}
 
-	// All models need WAIC.
-	for (size_t i = 0; i < models.size(); i++)
-	{
-		if (std::isnan(models[i]->waic))
-		{
-			std::string msg = "Model " + std::to_string(lbl[i])
-				+ " does not have a WAIC value. "
-				  "WAIC is only available for Bayesian models fitted with grid integration.";
-			result.warnings.push_back(String(msg));
-		}
-	}
-
-	// Check Bayes factor availability.
-	result.has_bayes_factors = true;
-	for (size_t i = 0; i < models.size(); i++)
-	{
-		if (std::isnan(models[i]->log_marginal))
-		{
-			result.has_bayes_factors = false;
-			break;
-		}
-	}
-
-	// Check LOO-IC availability.
+	std::vector<int> no_waic, no_marginal, not_converged;
 	result.has_loo = true;
 	for (size_t i = 0; i < models.size(); i++)
 	{
-		if (std::isnan(models[i]->loo_ic))
-		{
-			result.has_loo = false;
-			break;
-		}
+		if (std::isnan(models[i]->waic)) no_waic.push_back(lbl[i]);
+		if (!std::isfinite(models[i]->log_marginal)) no_marginal.push_back(lbl[i]);
+		if (!models[i]->converged) not_converged.push_back(lbl[i]);
+		if (std::isnan(models[i]->loo_ic)) result.has_loo = false;
 	}
+	if (!no_waic.empty())
+		result.warnings.push_back(String(name_models(no_waic) + (no_waic.size() == 1 ? " has" : " have") + " no WAIC: it could "
+		                                 "not be computed."));
+	if (!not_converged.empty())
+		result.warnings.push_back(String(name_models(not_converged) + " did not converge: the criteria may be wrong."));
 
 	// ── Build index array sorted by WAIC ascending (best first) ──────
 
 	std::vector<int> order(models.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b)
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b)
 	{
 		double wa = std::isnan(models[a]->waic) ? 1e300 : models[a]->waic;
 		double wb = std::isnan(models[b]->waic) ? 1e300 : models[b]->waic;
@@ -577,14 +944,16 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	// ── Build per-model rows ─────────────────────────────────────────
 
 	result.rows.resize(order.size());
+	std::vector<int> row_of(models.size());   // row of each model of the caller
 
 	for (size_t i = 0; i < order.size(); i++)
 	{
 		const auto *m = models[order[i]];
 		auto &row = result.rows[i];
 
+		row_of[order[i]] = (int) i;
 		row.original_index = order[i];
-		row.npar = m->nparams();
+		row.npar = m->criterion_parameters();
 		row.loglik = m->loglik;
 		row.log_marginal = m->log_marginal;
 		row.waic = m->waic;
@@ -594,133 +963,262 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 		row.p_loo = m->p_loo;
 	}
 
-	// ── Pairwise comparisons ─────────────────────────────────────────
+	// ── Pairwise comparisons, in the order of the caller ─────────────
 
-	intptr_t n = first->nobs;
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	PairList flat_priors;
+	std::vector<std::string> groups;   // of the models whose population parts differ
+	bool approximate_waic = false, approximate_loo = false;
 
-	for (size_t i = 0; i < order.size(); i++)
+	for (size_t i = 0; i < models.size(); i++)
 	{
-		for (size_t j = i + 1; j < order.size(); j++)
+		for (size_t j = i + 1; j < models.size(); j++)
 		{
-			const auto *ma = models[order[i]];
-			const auto *mb = models[order[j]];
+			const Model &ma = *models[i], &mb = *models[j];
+			const intptr_t n = ma.nobs;
 
 			WaicPair pair;
-			pair.index_a = (int)i;
-			pair.index_b = (int)j;
+			pair.index_a = row_of[i];
+			pair.index_b = row_of[j];
+			pair.delta_waic = pair.se_diff = pair.delta_loo = pair.se_loo_diff = pair.log_bf = nan;
+			pair.se_is_approximate = pair.se_loo_is_approximate = false;
+			if (!result.comparable())
+			{
+				result.pairs.push_back(pair);
+				continue;
+			}
+
+			// Conservative SE ignoring the correlation, without pointwise values.
+			auto separate_se = [](double se_a, double se_b) {
+				if (std::isnan(se_a)) se_a = 0;
+				if (std::isnan(se_b)) se_b = 0;
+				return std::sqrt(se_a * se_a + se_b * se_b);
+			};
 
 			// ── ΔWAIC ──────────────────────────────────────────
-			if (!std::isnan(ma->waic) && !std::isnan(mb->waic))
+			if (!std::isnan(ma.waic) && !std::isnan(mb.waic))
 			{
-				pair.delta_waic = ma->waic - mb->waic;
-
-				// Proper SE from pointwise elpd differences.
-				if (ma->elpd_i.size() == n && mb->elpd_i.size() == n)
-				{
-					// SE(ΔWAIC) = 2 * sqrt(n * Var_i(elpd_a_i - elpd_b_i))
-					double mean_diff = 0;
-					for (intptr_t k = 0; k < n; k++)
-						mean_diff += (ma->elpd_i[k] - mb->elpd_i[k]);
-					mean_diff /= n;
-
-					double var_diff = 0;
-					for (intptr_t k = 0; k < n; k++)
-					{
-						double d = (ma->elpd_i[k] - mb->elpd_i[k]) - mean_diff;
-						var_diff += d * d;
-					}
-					var_diff /= (n - 1); // sample variance
-
-					pair.se_diff = 2.0 * std::sqrt(static_cast<double>(n) * var_diff);
-					pair.se_is_approximate = false;
-				}
-				else
-				{
-					// Fallback: conservative SE ignoring correlation.
-					double se_a = std::isnan(ma->se_waic) ? 0 : ma->se_waic;
-					double se_b = std::isnan(mb->se_waic) ? 0 : mb->se_waic;
-					pair.se_diff = std::sqrt(se_a * se_a + se_b * se_b);
-					pair.se_is_approximate = true;
-				}
+				pair.delta_waic = ma.waic - mb.waic;
+				pair.se_is_approximate = !(ma.elpd_i.size() == n && mb.elpd_i.size() == n);
+				pair.se_diff = pair.se_is_approximate ? separate_se(ma.se_waic, mb.se_waic) : paired_se(ma.elpd_i, mb.elpd_i);
+				approximate_waic |= pair.se_is_approximate;
 			}
-			else
+
+			// ── ΔLOO-IC ────────────────────────────────────────
+			if (!std::isnan(ma.loo_ic) && !std::isnan(mb.loo_ic))
 			{
-				pair.delta_waic = std::numeric_limits<double>::quiet_NaN();
-				pair.se_diff = std::numeric_limits<double>::quiet_NaN();
-				pair.se_is_approximate = false;
+				pair.delta_loo = ma.loo_ic - mb.loo_ic;
+				pair.se_loo_is_approximate = !(ma.elpd_loo_i.size() == n && mb.elpd_loo_i.size() == n);
+				pair.se_loo_diff = pair.se_loo_is_approximate ? separate_se(ma.se_loo, mb.se_loo)
+				                                              : paired_se(ma.elpd_loo_i, mb.elpd_loo_i);
+				approximate_loo |= pair.se_loo_is_approximate;
 			}
 
 			// ── Bayes factor ───────────────────────────────────
-			if (!std::isnan(ma->log_marginal) && !std::isnan(mb->log_marginal))
-				pair.log_bf = ma->log_marginal - mb->log_marginal;
-			else
-				pair.log_bf = std::numeric_limits<double>::quiet_NaN();
-
-			// ── ΔLOO-IC ────────────────────────────────────────
-			if (!std::isnan(ma->loo_ic) && !std::isnan(mb->loo_ic))
+			if (std::isfinite(ma.log_marginal) && std::isfinite(mb.log_marginal))
 			{
-				pair.delta_loo = ma->loo_ic - mb->loo_ic;
-
-				// Proper SE from pointwise elpd_loo differences.
-				if (ma->elpd_loo_i.size() == n && mb->elpd_loo_i.size() == n)
+				if (same_flat_priors(ma, mb))
 				{
-					double mean_diff = 0;
-					for (intptr_t k = 0; k < n; k++)
-						mean_diff += (ma->elpd_loo_i[k] - mb->elpd_loo_i[k]);
-					mean_diff /= n;
-
-					double var_diff = 0;
-					for (intptr_t k = 0; k < n; k++)
-					{
-						double d = (ma->elpd_loo_i[k] - mb->elpd_loo_i[k]) - mean_diff;
-						var_diff += d * d;
-					}
-					var_diff /= (n - 1);
-
-					pair.se_loo_diff = 2.0 * std::sqrt(static_cast<double>(n) * var_diff);
-					pair.se_loo_is_approximate = false;
+					pair.log_bf = ma.log_marginal - mb.log_marginal;
+					result.has_bayes_factors = true;
 				}
 				else
 				{
-					double se_a = std::isnan(ma->se_loo) ? 0 : ma->se_loo;
-					double se_b = std::isnan(mb->se_loo) ? 0 : mb->se_loo;
-					pair.se_loo_diff = std::sqrt(se_a * se_a + se_b * se_b);
-					pair.se_loo_is_approximate = true;
+					flat_priors.add(lbl[i], lbl[j]);
 				}
 			}
-			else
+
+			// ── What the criteria are about (audit A6-F10) ─────
+			auto ga = grouping_factors(ma), gb = grouping_factors(mb);
+			if (!ga.empty() && !gb.empty() && population_parts_differ(ma, mb))
 			{
-				pair.delta_loo = std::numeric_limits<double>::quiet_NaN();
-				pair.se_loo_diff = std::numeric_limits<double>::quiet_NaN();
-				pair.se_loo_is_approximate = false;
+				for (auto *set : {&ga, &gb})
+					for (auto &g : *set)
+						if (std::find(groups.begin(), groups.end(), g) == groups.end()) groups.push_back(g);
 			}
 
 			result.pairs.push_back(pair);
 		}
 	}
 
-	// Warn if any pair used approximate SEs.
-	bool warned_waic = false, warned_loo = false;
-	for (auto &pair : result.pairs)
+	// ── Notes ────────────────────────────────────────────────────────
+
+	if (!flat_priors.empty())
+		result.notes.push_back(String(flat_priors.text + " have no Bayes factor: the straight-line part of a smooth has a flat "
+			"prior, and a factor between models that differ in it has no meaning. Compare them with LOO-IC."));
+	if (result.comparable() && !no_marginal.empty())
+		result.notes.push_back(String(name_models(no_marginal) + (no_marginal.size() == 1 ? " has" : " have") + " no log marginal "
+			"likelihood (it could not be computed), hence no Bayes factor."));
+	if (!groups.empty())
 	{
-		if (pair.se_is_approximate && !warned_waic)
+		std::string list;
+		for (auto &g : groups) list += (list.empty() ? "" : ", ") + g;
+		result.notes.push_back(String("LOO-IC and WAIC are about new observations from the same groups (" + list + "): they hardly "
+			"see a predictor that does not vary within a group. For such a predictor, look at its credible interval."));
+	}
+
+	// Warn if any pair used approximate SEs.
+	if (approximate_waic)
+		result.warnings.push_back("Some models lack per-observation elpd values (e.g. loaded from an older file). "
+		                          "The SE of ΔWAIC is approximate (conservative, ignoring correlation). "
+		                          "Refit these models to obtain the proper SE.");
+	if (approximate_loo)
+		result.warnings.push_back("Some models lack per-observation LOO elpd values. The SE of ΔLOO-IC is approximate.");
+
+	return result;
+}
+
+
+// =====================================================================
+// Text
+// =====================================================================
+
+LooDiagnostics loo_diagnostics(const Model &m)
+{
+	LooDiagnostics d;
+	d.n = m.pareto_k.size();
+	d.k_threshold = m.pareto_k_threshold;
+	d.k_max = -std::numeric_limits<double>::infinity();
+	for (intptr_t i = 0; i < m.pareto_k.size(); i++)
+	{
+		if (!(m.pareto_k[i] <= d.k_threshold)) d.k_above++;
+		d.k_max = std::max(d.k_max, m.pareto_k[i]);
+	}
+	for (intptr_t i = 0; i < m.p_waic_i.size(); i++)
+		if (m.p_waic_i[i] > 0.4) d.p_waic_above++;
+	return d;
+}
+
+String format_loo_diagnostics(const Model &m, const String &prefix)
+{
+	const auto d = loo_diagnostics(m);
+	const std::string head = str(prefix);
+	std::string out;
+	if (d.n > 0 && d.k_above == 0)
+		out += head + fmt("Pareto k: all %ld observations below %.2f (good)\n", (long) d.n, d.k_threshold);
+	else if (d.n > 0)
+		out += head + fmt("Pareto k: %ld of %ld observations above %.2f (largest %.2f): LOO-IC may be unreliable, and so may "
+		                  "WAIC. Look at these observations.\n", (long) d.k_above, (long) d.n, d.k_threshold, d.k_max);
+	if (d.p_waic_above > 0)
+		out += head + fmt("p_WAIC: %ld of %ld observations above 0.4: WAIC may be unreliable%s.\n", (long) d.p_waic_above,
+		                  (long) m.p_waic_i.size(), d.n > 0 && d.k_above == 0 ? "; prefer LOO-IC" : "");
+	return String(out);
+}
+
+// A number of parameters: whole, or with two decimals (effective degrees of
+// freedom).
+static std::string format_npar(double k)
+{
+	return k == std::round(k) ? fmt("%.0f", k) : fmt("%.2f", k);
+}
+
+static std::string format_p(double p)
+{
+	return p < 0.001 ? "< 0.001" : fmt("%.4f", p);
+}
+
+static std::string format_bayesian_comparison(const std::vector<const Model *> &models)
+{
+	std::string out;
+	const auto result = bayesian_compare(models);
+	if (!result.same_data) throw error(result.data_message);
+
+	for (auto &note : result.notes) out += "Note: " + str(note) + "\n";
+	for (auto &w : result.warnings) out += "Warning: " + str(w) + "\n";
+
+	// Summary table.
+	const bool show_marginal = result.has_bayes_factors;
+	const bool show_waic = !std::isnan(models[0]->waic) || !std::isnan(models[1]->waic);
+	const bool show_loo = !std::isnan(models[0]->loo_ic) || !std::isnan(models[1]->loo_ic);
+	auto number = [](double v, int width, int decimals) {
+		return std::isnan(v) ? fmt(" %*s", width, "--") : fmt(" %*.*f", width, decimals, v);
+	};
+
+	out += fmt("\n%-8s %6s %12s", "Model", "npar", "logLik");
+	if (show_marginal) out += fmt(" %14s", "log p(y|M)");
+	if (show_waic) out += fmt(" %10s %8s", "WAIC", "p_WAIC");
+	if (show_loo) out += fmt(" %10s %8s", "LOO-IC", "p_LOO");
+	out += "\n";
+	for (auto &r : result.rows)
+	{
+		out += fmt("%-8d %6s", r.original_index + 1, format_npar(r.npar).c_str()) + number(r.loglik, 12, 1);
+		if (show_marginal) out += number(r.log_marginal, 14, 2);
+		if (show_waic) out += number(r.waic, 10, 1) + number(r.p_waic, 8, 1);
+		if (show_loo) out += number(r.loo_ic, 10, 1) + number(r.p_loo, 8, 1);
+		out += "\n";
+	}
+
+	// Differences, always model 1 against model 2 in the order of the
+	// arguments (audit A6-F1).
+	for (auto &p : result.pairs)
+	{
+		const int a = result.rows[p.index_a].original_index + 1, b = result.rows[p.index_b].original_index + 1;
+		if (!std::isnan(p.log_bf))
 		{
-			result.warnings.push_back(
-				"Some models lack per-observation elpd values (e.g. loaded from an older file). "
-				"The SE of \u0394WAIC is approximate (conservative, ignoring correlation). "
-				"Refit these models to obtain the proper SE.");
-			warned_waic = true;
+			out += fmt("\nLog Bayes factor (positive favours model %d):\n  %d vs %d:  log BF = %.2f", a, a, b, p.log_bf);
+			if (p.log_bf != 0) out += fmt("  (favours model %d)", p.log_bf > 0 ? a : b);
+			out += "\n";
 		}
-		if (pair.se_loo_is_approximate && !warned_loo)
+		if (!std::isnan(p.delta_waic) || !std::isnan(p.delta_loo))
 		{
-			result.warnings.push_back(
-				"Some models lack per-observation LOO elpd values. "
-				"The SE of \u0394LOO-IC is approximate.");
-			warned_loo = true;
+			out += fmt("\nInformation criteria, model %d minus model %d (negative favours model %d):\n", a, b, a);
+			if (!std::isnan(p.delta_waic))
+				out += fmt("  WAIC:    delta = %10.1f  SE = %10.1f\n", p.delta_waic, p.se_diff);
+			if (!std::isnan(p.delta_loo))
+				out += fmt("  LOO-IC:  delta = %10.1f  SE = %10.1f\n", p.delta_loo, p.se_loo_diff);
 		}
 	}
 
-	return result;
+	// Reliability of the criteria.
+	std::string diag;
+	for (size_t i = 0; i < models.size(); i++)
+		diag += str(format_loo_diagnostics(*models[i], String(fmt("Model %d: ", (int) i + 1))));
+	if (!diag.empty()) out += "\n" + diag;
+	out += "\n";
+	return out;
+}
+
+static std::string format_frequentist_comparison(const std::vector<const Model *> &models)
+{
+	std::string out;
+	const auto result = anova_compare(models);
+	if (!result.same_data) throw error(result.data_message);
+
+	for (auto &note : result.notes) out += "Note: " + str(note) + "\n";
+	for (auto &w : result.warnings) out += "Warning: " + str(w) + "\n";
+
+	out += fmt("\n%-8s %6s %12s %12s %12s %12s\n", "Model", "npar", "logLik", "AIC", "BIC", "deviance");
+	for (auto &r : result.rows)
+		out += fmt("%-8d %6s %12.4f %12.4f %12.4f %12.4f\n", r.original_index + 1, format_npar(r.npar).c_str(), r.loglik,
+		           r.aic, r.bic, r.deviance);
+
+	if (result.has_tests())
+	{
+		out += fmt("\n%-12s %8s %12s %12s\n", "Comparison", "df", "Chi-sq", "Pr(>Chisq)");
+		for (auto &p : result.pairs)
+		{
+			if (p.status != LrtStatus::Tested) continue;
+			// Label in complex-vs-simpler order: a significant test favours
+			// the model named first.
+			const std::string label = fmt("%d vs %d", result.rows[p.index_b].original_index + 1,
+			                              result.rows[p.index_a].original_index + 1);
+			out += fmt("%-12s %8.0f %12.4f %12s\n", label.c_str(), p.df_diff, p.chisq, format_p(p.p_value).c_str());
+		}
+		out += "---\nNote: a significant test favours the more complex model (named first).\n";
+	}
+	out += "\n";
+	return out;
+}
+
+String format_comparison_text(const Model &m1, const Model &m2)
+{
+	// Both models must use the same estimation method.
+	if (m1.estimation != m2.estimation)
+		throw error("Cannot compare a % model with a % model. Both models must use the same estimation method.",
+		            estimation_name(m1.estimation), estimation_name(m2.estimation));
+
+	const std::vector<const Model *> models = {&m1, &m2};
+	return String(m1.is_bayesian() ? format_bayesian_comparison(models) : format_frequentist_comparison(models));
 }
 
 } // namespace phonometrica::stats

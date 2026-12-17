@@ -822,7 +822,7 @@ add_test(NAME version COMMAND test_version)
 add_test(NAME build_test_binaries
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
                  --target test_version phon_unit_tests phon_repl test_family_numerics test_sampling
-                         test_prior_density)
+                         test_prior_density test_psis)
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
@@ -868,6 +868,11 @@ if(TARGET phon_stats)
     # det C = 1, the closed form against the multivariate normal, the integral of the prior.
     add_test(NAME prior_density COMMAND test_prior_density)
     set_tests_properties(prior_density PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
+
+    # PSIS-LOO, Pareto k and the pointwise p_WAIC against the R package loo on the same matrices (fix batch 22, audit
+    # A6-F2; tools/test_psis.cpp).
+    add_test(NAME psis COMMAND test_psis ${CMAKE_CURRENT_SOURCE_DIR}/test/data/psis)
+    set_tests_properties(psis PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 endif()
 
 ####################
@@ -1080,6 +1085,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_posthoc PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME posthoc COMMAND test_posthoc ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(posthoc PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
+    # Comparison of models: fits that failed, the order of Bayesian pairs, the Comparison tab, models after a reload
+    # (fix batch 22, audit A6-F1, F3, F8, F9; see tools/test_model_comparison.cpp).
+    if(WITH_GUI)
+        add_executable(test_model_comparison tools/test_model_comparison.cpp)
+        target_link_libraries(test_model_comparison PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME model_comparison COMMAND test_model_comparison ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(model_comparison PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
     # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see

@@ -1231,6 +1231,7 @@ void AnalysisView::setupUi()
 		m_comparison_report = new ReportView;
 		m_comparison_stack->addWidget(m_comparison_report);
 		m_comparison_text = new QPlainTextEdit;
+		m_comparison_text->setObjectName(QStringLiteral("comparisonText"));
 		m_comparison_text->setReadOnly(true);
 		m_comparison_text->setFont(codeFont());
 		m_comparison_stack->addWidget(m_comparison_text);
@@ -3142,6 +3143,9 @@ void AnalysisView::onCompareModels()
 
 void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 {
+	// Whole, or with two decimals (the effective degrees of freedom of a GAM).
+	auto parameter_count = [](double k) { return QString::number(k, 'f', k == std::round(k) ? 0 : 2); };
+
 	for (int i : indices)
 		if (i < 0 || i >= m_analysis->model_count()) return;
 
@@ -3205,12 +3209,8 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 		}
 		text += QStringLiteral("\n");
 
-		if (!result.has_bayes_factors)
-		{
-			text += QStringLiteral("Note: Some models do not have a log marginal likelihood\n");
-			text += QStringLiteral("(e.g. NB/beta/Student without random effects). Showing\n");
-			text += QStringLiteral("log-likelihoods instead; Bayes factors are unavailable.\n\n");
-		}
+		for (auto &note : result.notes)
+			text += QStringLiteral("Note: ") + QString::fromUtf8(note.data(), (int) note.size()) + QStringLiteral("\n\n");
 
 		// ── Summary table ───────────────────────────────────────────
 
@@ -3253,7 +3253,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			}
 			text += hdr + QStringLiteral("\n") + sep + QStringLiteral("\n");
 
-			std::string row_base = lbl_fmt + " %6ld %12.1f";
+			std::string row_base = lbl_fmt + " %6s %12.1f";
 
 			for (size_t i = 0; i < result.rows.size(); i++)
 			{
@@ -3262,7 +3262,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 				QString line = QString::asprintf(row_base.c_str(),
 				                                  mlabel.toUtf8().constData(),
-				                                  (long)row.npar, row.loglik);
+				                                  parameter_count(row.npar).toUtf8().constData(), row.loglik);
 				if (result.has_bayes_factors)
 					line += QString::asprintf(" %14.2f", row.log_marginal);
 				if (any_have_waic)
@@ -3335,7 +3335,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 		// ── Pairwise information criteria differences ────────────────
 
-		if (any_have_ic && result.pairs.size() >= 1)
+		if (any_have_ic && result.comparable())
 		{
 			text += QStringLiteral("\n\nPairwise information criteria\n");
 			text += QStringLiteral("=============================\n\n");
@@ -3395,50 +3395,23 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			}
 		}
 
-		// ── Pareto k diagnostic ─────────────────────────────────────
+		// ── Pareto k and p_WAIC diagnostics ─────────────────────────
 
-		if (any_have_loo)
 		{
-			text += QStringLiteral("\n\nPareto k diagnostic\n");
-			text += QStringLiteral("===================\n\n");
-
+			QString diagnostics;
 			for (size_t i = 0; i < result.rows.size(); i++)
 			{
-				auto &m = m_analysis->model(model_idx((int)i));
-				if (m.pareto_k.empty()) continue;
-
-				int n_good = 0, n_ok = 0, n_bad = 0, n_verybad = 0;
-				for (intptr_t j = 0; j < m.pareto_k.size(); j++)
-				{
-					double k = m.pareto_k[j];
-					if (k < 0.5)      n_good++;
-					else if (k < 0.7) n_ok++;
-					else if (k < 1.0) n_bad++;
-					else              n_verybad++;
-				}
-				intptr_t total = m.pareto_k.size();
-
-				text += modelDisplayLabel(model_idx((int)i)) + QStringLiteral(": ");
-
-				if (n_bad == 0 && n_verybad == 0 && n_ok == 0)
-				{
-					text += QStringLiteral("all k < 0.5 (good)\n");
-				}
-				else
-				{
-					auto pct = [&](int count) {
-						return QString::number(100.0 * count / total, 'f', 1) + QStringLiteral("%");
-					};
-					QStringList parts;
-					if (n_good > 0)    parts << pct(n_good) + QStringLiteral(" k < 0.5 (good)");
-					if (n_ok > 0)      parts << pct(n_ok) + QStringLiteral(" k 0.5\u20130.7 (ok)");
-					if (n_bad > 0)     parts << pct(n_bad) + QStringLiteral(" k 0.7\u20131.0 (bad)");
-					if (n_verybad > 0) parts << pct(n_verybad) + QStringLiteral(" k > 1.0 (very bad)");
-					text += parts.join(QStringLiteral(", ")) + QStringLiteral("\n");
-				}
+				const int idx = model_idx((int) i);
+				const QByteArray prefix = (modelDisplayLabel(idx) + QStringLiteral(": ")).toUtf8();
+				diagnostics += QString::fromUtf8(stats::format_loo_diagnostics(m_analysis->model(idx),
+				                                                               String(prefix.constData(), prefix.size())).data());
 			}
-
-			text += QStringLiteral("\nk < 0.7: LOO-IC is reliable.  k > 0.7: consider WAIC or refit.\n");
+			if (!diagnostics.isEmpty())
+			{
+				text += QStringLiteral("\n\nReliability of LOO-IC and WAIC\n");
+				text += QStringLiteral("==============================\n\n");
+				text += diagnostics;
+			}
 		}
 
 		// ── Warnings ────────────────────────────────────────────────
@@ -3519,7 +3492,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 	                           "", "npar", "AIC", "BIC", "logLik");
 	text += QString(flbl_width + 6 + 10 + 10 + 12 + 4, QChar('-')) + QStringLiteral("\n");
 
-	std::string frow_fmt = flbl_fmt + " %6ld %10.1f %10.1f %12.1f\n";
+	std::string frow_fmt = flbl_fmt + " %6s %10.1f %10.1f %12.1f\n";
 
 	for (auto &row : result.rows)
 	{
@@ -3528,61 +3501,64 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 		text += QString::asprintf(frow_fmt.c_str(),
 		                           mlabel.toUtf8().constData(),
-		                           (long)row.npar,
+		                           parameter_count(row.npar).toUtf8().constData(),
 		                           row.aic, row.bic, row.loglik);
 	}
 
 	// ── Pairwise likelihood ratio tests ──────────────────────────────
 
-	text += QStringLiteral("\n\nPairwise likelihood ratio tests\n");
-	text += QStringLiteral("===============================\n\n");
-
-	// Compute pair label width.
-	int fpw = 18;
-	for (auto &pair : result.pairs)
+	if (result.has_tests())
 	{
-		int idx_a = indices[result.rows[pair.index_a].original_index];
-		int idx_b = indices[result.rows[pair.index_b].original_index];
-		// Label is built complex-vs-simpler (idx_b vs idx_a).
-		int len = (modelDisplayLabel(idx_b) + " vs " + modelDisplayLabel(idx_a)).toUtf8().size();
-		if (len + 2 > fpw) fpw = len + 2;
-	}
-	std::string fpw_fmt = "%-" + std::to_string(fpw) + "s";
+		text += QStringLiteral("\n\nPairwise likelihood ratio tests\n");
+		text += QStringLiteral("===============================\n\n");
 
-	text += QString::asprintf((fpw_fmt + " %6s %10s %12s\n").c_str(),
-	                           "", "Df", "Chisq", "Pr(>Chisq)");
-	text += QString(fpw + 6 + 10 + 12 + 3, QChar('-')) + QStringLiteral("\n");
-
-	for (auto &pair : result.pairs)
-	{
-		int idx_a = indices[result.rows[pair.index_a].original_index];
-		int idx_b = indices[result.rows[pair.index_b].original_index];
-		// Complex-vs-simpler order: significant test favours the model named first.
-		QString plabel = modelDisplayLabel(idx_b) + QStringLiteral(" vs ") + modelDisplayLabel(idx_a);
-
-		if (pair.df_diff > 0)
+		// Compute pair label width.
+		int fpw = 18;
+		for (auto &pair : result.pairs)
 		{
-			QString pstr = format_p(pair.p_value);
-			const char *stars = signif_stars(pair.p_value);
-
-			text += QString::asprintf((fpw_fmt + " %6ld %10.4f   %-12s%s\n").c_str(),
-			                           plabel.toUtf8().constData(),
-			                           (long)pair.df_diff,
-			                           pair.chisq,
-			                           pstr.toUtf8().constData(),
-			                           stars);
+			int idx_a = indices[result.rows[pair.index_a].original_index];
+			int idx_b = indices[result.rows[pair.index_b].original_index];
+			// Label is built complex-vs-simpler (idx_b vs idx_a).
+			int len = (modelDisplayLabel(idx_b) + " vs " + modelDisplayLabel(idx_a)).toUtf8().size();
+			if (len + 2 > fpw) fpw = len + 2;
 		}
-		else
+		std::string fpw_fmt = "%-" + std::to_string(fpw) + "s";
+
+		text += QString::asprintf((fpw_fmt + " %6s %10s %12s\n").c_str(),
+		                           "", "Df", "Chisq", "Pr(>Chisq)");
+		text += QString(fpw + 6 + 10 + 12 + 3, QChar('-')) + QStringLiteral("\n");
+
+		for (auto &pair : result.pairs)
 		{
-			// Same nparams — LRT undefined.
-			text += QString::asprintf((fpw_fmt + " %6s %10s   %s\n").c_str(),
-			                           plabel.toUtf8().constData(),
-			                           "--", "--", "(same complexity)");
-		}
-	}
+			int idx_a = indices[result.rows[pair.index_a].original_index];
+			int idx_b = indices[result.rows[pair.index_b].original_index];
+			// Complex-vs-simpler order: significant test favours the model named first.
+			QString plabel = modelDisplayLabel(idx_b) + QStringLiteral(" vs ") + modelDisplayLabel(idx_a);
 
-	text += QStringLiteral("---\nSignif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
-	text += QStringLiteral("Note: a significant test favours the more complex model (named first).\n");
+			if (pair.status == stats::LrtStatus::Tested)
+			{
+				QString pstr = format_p(pair.p_value);
+				const char *stars = signif_stars(pair.p_value);
+
+				text += QString::asprintf((fpw_fmt + " %6.0f %10.4f   %-12s%s\n").c_str(),
+				                           plabel.toUtf8().constData(),
+				                           pair.df_diff,
+				                           pair.chisq,
+				                           pstr.toUtf8().constData(),
+				                           stars);
+			}
+			else
+			{
+				// No test: the status says why.
+				text += QString::asprintf((fpw_fmt + " %6s %10s   %s\n").c_str(),
+				                           plabel.toUtf8().constData(),
+				                           "--", "--", (std::string("(") + stats::lrt_status_text(pair.status) + ")").c_str());
+			}
+		}
+
+		text += QStringLiteral("---\nSignif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
+		text += QStringLiteral("Note: a significant test favours the more complex model (named first).\n");
+	}
 
 	// ── Notes (models refitted by ML for the comparison) ─────────────
 
@@ -9268,27 +9244,8 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		if (!std::isnan(m.loo_ic))
 			text += QString::asprintf("LOO-IC: %.1f  p_LOO: %.1f\n", m.loo_ic, m.p_loo);
 
-		// Pareto k diagnostic summary.
-		if (!m.pareto_k.empty())
-		{
-			int n_good = 0, n_ok = 0, n_bad = 0, n_verybad = 0;
-			for (intptr_t j = 0; j < m.pareto_k.size(); j++)
-			{
-				double k = m.pareto_k[j];
-				if (k < 0.5)      n_good++;
-				else if (k < 0.7) n_ok++;
-				else if (k < 1.0) n_bad++;
-				else              n_verybad++;
-			}
-			if (n_bad == 0 && n_verybad == 0 && n_ok == 0)
-				text += QStringLiteral("Pareto k: all < 0.5 (good)\n");
-			else if (n_bad == 0 && n_verybad == 0)
-				text += QStringLiteral("Pareto k: %1/%2 > 0.5 (ok, LOO-IC reliable)\n")
-					.arg(n_ok).arg(m.pareto_k.size());
-			else
-				text += QStringLiteral("Pareto k: %1/%2 > 0.7 (LOO-IC may be unreliable; consider WAIC)\n")
-					.arg(n_bad + n_verybad).arg(m.pareto_k.size());
-		}
+		// Reliability of LOO-IC (Pareto k) and WAIC.
+		text += QString::fromUtf8(stats::format_loo_diagnostics(m).data());
 	} else {
 		text += QString::asprintf("AIC: %.1f  BIC: %.1f  logLik: %.1f\n", m.aic, m.bic, m.loglik);
 	}

@@ -3457,6 +3457,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// std::vector<intptr_t> with 0-based DataTable row indices, so the field
 	// is populated by a single copy.
 	model.source_rows = rows;
+	model.source_row_count = data.row_count();
 
 	return model;
 }

@@ -1,0 +1,176 @@
+# =====================================================================
+# test_comparison.phon — compare() for Bayesian models, and the Pareto k
+# and p_WAIC diagnostics of a fit.
+#
+# Regression test for audit findings
+#   A6-F1: compare() printed "1 vs 2 (favours model 1)" for models sorted
+#     by WAIC, and so named the wrong model as the better one when it was
+#     the second argument;
+#   A6-F2, F12: Pareto k near 0 whatever the data (tools/test_psis.cpp
+#     compares psis.hpp with loo on fixed matrices; here two fits, against
+#     loo 2.8.0 on the draws of the fit, values below), its threshold, the
+#     pointwise p_WAIC;
+#   A6-F8: models fitted to different rows are an error;
+#   A6-F10: a note when models with random effects differ in their fixed
+#     part;
+#   A6-F11: no Bayes factor between models whose smooths have different
+#     unpenalised parts, and one for every other pair.
+# Data: ../../data/model_comparison, from gen_reference_model_comparison.R in
+# ../frequentist; outlier.tsv and few_per_group.tsv are the audit's.
+# =====================================================================
+
+import stat_assert
+
+function is_nan(x)
+    return x != x
+end
+
+function expect_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+var d = load(resolve_data_path("model_comparison/nesting.tsv"))
+var sp = load(resolve_data_path("model_comparison/speakers.tsv"))
+
+start_section("BAYESIAN MODEL COMPARISON, PARETO K (A6-F1, F2, F8, F10, F11, F12)")
+
+# ── Orientation (A6-F1) ───────────────────────────────────────────────
+var worse = fit("y ~ z", d, Prior())
+var better = fit("y ~ a + s(x)", d, Prior())
+var better_line = fit("y ~ x + a", d, Prior())
+var wb = bayes_comparison(worse, better_line)
+var bw = bayes_comparison(better_line, worse)
+expect_true("the second model is better", worse.waic > better_line.waic and worse.log_marginal < better_line.log_marginal)
+check("log BF, model 1 against model 2", wb["log_bf"], worse.log_marginal - better_line.log_marginal, 0.0, 0.0000000001)
+check("delta WAIC, model 1 minus model 2", wb["delta_waic"], worse.waic - better_line.waic, 0.0, 0.0000000001)
+check("delta LOO-IC, model 1 minus model 2", wb["delta_loo"], worse.loo_ic - better_line.loo_ic, 0.0, 0.0000000001)
+for k in ["log_bf", "delta_waic", "delta_loo"] do
+    check("swapping the models changes the sign of " & k, bw[k], -wb[k], 0.0, 0.0000000001)
+end
+for k in ["se_waic", "se_loo"] do
+    check("swapping the models leaves " & k, bw[k], wb[k], 0.0, 0.0000000001)
+    expect_true(k & " is positive", wb[k] > 0)
+end
+var text = comparison_text(worse, better_line)
+expect_true("the text favours model 2", contains(text, "(favours model 2)") and not contains(text, "(favours model 1)"))
+text = comparison_text(better_line, worse)
+expect_true("the text favours model 1", contains(text, "(favours model 1)") and not contains(text, "(favours model 2)"))
+
+# ── Bayes factors (A6-F11) ────────────────────────────────────────────
+function check_bf(tag as String, m1, m2, has as Boolean)
+    var c = bayes_comparison(m1, m2)
+    expect_true(tag & ": Bayes factor " & to_string(c["log_bf"]) & ", expected: " & to_string(has), is_nan(c["log_bf"]) != has)
+    expect_true(tag & ": note on flat priors", contains(c["notes"], "flat prior") != has)
+    expect_true(tag & ": printed", contains(comparison_text(m1, m2), "Log Bayes factor") == has)
+    expect_true(tag & ": LOO-IC is compared", not is_nan(c["delta_loo"]))
+    return c
+end
+
+var line = fit("y ~ x", d, Prior())
+var smooth = fit("y ~ s(x)", d, Prior())
+var c = check_bf("y ~ s(x), y ~ x", smooth, line, false)
+check_int("flat directions of y ~ s(x)", c["flat_1"], 1)
+check_int("flat directions of y ~ x", c["flat_2"], 0)
+check_bf("y ~ s(x), y ~ s(x, k=15)", smooth, fit("y ~ s(x, k=15)", d, Prior()), false)
+check_bf("y ~ s(x), y ~ s(z)", smooth, fit("y ~ s(z)", d, Prior()), false)
+check_bf("y ~ s(x), y ~ s(x) + a", smooth, better, true)
+check_bf("y ~ s(x), y ~ s(x) + s(g, bs=re)", smooth, fit("y ~ s(x) + s(g, bs=re)", d, Prior()), true)
+var by_group = fit("y ~ grp + s(x) + s(x, by=grp)", d, Prior())
+c = check_bf("a smooth by group", smooth, by_group, false)
+check_int("flat directions of s(x) + s(x, by=grp)", c["flat_2"], 2)
+var mixed = fit("y ~ z + (1 | g)", d, Prior())
+c = check_bf("(1 | g), s(g, bs=re)", mixed, fit("y ~ z + s(g, bs=re)", d, Prior()), true)
+check("the same model written in two ways", c["log_bf"], 0.0, 0.0, 0.01)
+check_int("flat directions of s(g, bs=re)", c["flat_2"], 0)
+check_bf("(1 | g), no random effect", mixed, worse, true)
+check_bf("(1 | g), (1 + z | g)", mixed, fit("y ~ z + (1 + z | g)", d, Prior()), true)
+check_bf("Student, Gaussian", fit("y ~ z", d, "student", Prior()), worse, true)
+for fam in ["poisson", "negbin"] do
+    check_bf(fam, fit("cnt ~ z", d, fam, Prior()), fit("cnt ~ z + w", d, fam, Prior()), true)
+    check_bf(fam & " mixed", fit("cnt ~ z + (1 | g)", d, fam, Prior()), fit("cnt ~ 1 + (1 | g)", d, fam, Prior()), true)
+end
+check_bf("binomial", fit("b ~ z", d, "binomial", Prior()), fit("b ~ z + w", d, "binomial", Prior()), true)
+
+# The number of flat directions is the one the log marginal likelihood
+# shows: with y multiplied by 1000 it falls by (n - M) log 1000.
+var hz = load(resolve_data_path("model_comparison/nesting.tsv"))
+add_column(hz, get_column(hz, "y") * 1000, "yhz")
+for f in ["x", "s(x)", "grp + s(x) + s(x, by=grp)", "s(x) + s(g, bs=re)", "te(x, z, k=4)", "s(x) + ti(x, z, k=4)", "s(x, by=z)"] do
+    var m1 = fit("y ~ " & f, hz, Prior())
+    var m2 = fit("yhz ~ " & f, hz, Prior())
+    var flat = bayes_comparison(m1, m1)["flat_1"]
+    check("y ~ " & f & ": flat directions", 240 - (m1.log_marginal - m2.log_marginal) / log(1000), flat, 0.0, 0.001)
+end
+
+# ── Conditional criteria (A6-F10) ─────────────────────────────────────
+var with_gender = fit("y ~ gender + x + (1 | speaker)", sp, Prior())
+var no_gender = fit("y ~ x + (1 | speaker)", sp, Prior())
+c = bayes_comparison(with_gender, no_gender)
+expect_true("note on the criteria: the groups are named", contains(c["notes"], "same groups (speaker)"))
+expect_true("LOO-IC hardly sees a between-speaker predictor", abs(c["delta_loo"]) < 2)
+expect_true("its interval does", with_gender.ci_lower[2] > 0)
+c = bayes_comparison(with_gender, fit("y ~ gender + x + (1 + x | speaker)", sp, Prior()))
+expect_true("the same fixed effects: no note", c["notes"] == "")
+c = bayes_comparison(fit("y ~ gender + s(speaker, bs=re)", sp, Prior()), fit("y ~ 1 + s(speaker, bs=re)", sp, Prior()))
+expect_true("s(speaker, bs=re): the same note", contains(c["notes"], "same groups (speaker)"))
+expect_true("no random effects: no note", bayes_comparison(worse, better_line)["notes"] == "")
+
+# ── Different rows (A6-F8) ────────────────────────────────────────────
+function check_refused(tag as String, m1, m2, message as String)
+    var error = ""
+    try
+        compare(m1, m2)
+    catch e
+        error = e.message
+    end
+    expect_true(tag & ": compare() raised '" & error & "', expected '" & message & "'", contains(error, message))
+    var r = bayes_comparison(m1, m2)
+    expect_true(tag & ": no difference, no Bayes factor", is_nan(r["log_bf"]) and is_nan(r["delta_waic"]) and is_nan(r["delta_loo"]))
+end
+var mz1 = fit("y ~ z1", d, Prior())
+check_refused("as many rows, but others", mz1, fit("y ~ w1", d, Prior()), "20 of them are not the same")
+check_refused("fewer rows", worse, mz1, "Models 1 and 2 have 240 and 220 observations")
+var copy = load(resolve_data_path("model_comparison/nesting_complete.tsv"))
+c = bayes_comparison(mz1, fit("y ~ z1", copy, Prior()))
+check("the same rows in another table: no difference", c["delta_waic"], 0.0, 0.0, 0.000001)
+
+# ── Pareto k and p_WAIC (A6-F2, F12) ──────────────────────────────────
+# loo::loo(r_eff = 1) and waic() of loo 2.8.0 on the matrix of pointwise
+# log-likelihoods of each fit. The draws come from the engine: the
+# tolerances leave room for another compiler.
+function check_loo(tag as String, m, k_max as Number, k_above as Number, looic as Number, p_above as Number)
+    check(tag & " threshold", m.pareto_k_threshold, 2 / 3, 0.0, 0.000000000001)
+    check(tag & " largest k", max(m.pareto_k), k_max, 0.0, 0.02)
+    check(tag & " LOO-IC", m.loo_ic, looic, 0.0, 0.05)
+    var above = 0
+    var p = 0
+    var p_sum = 0
+    for i = 1 to m.nobs do
+        if m.pareto_k[i] > m.pareto_k_threshold then
+            above = above + 1
+        end
+        if m.p_waic_i[i] > 0.4 then
+            p = p + 1
+        end
+        p_sum = p_sum + m.p_waic_i[i]
+    end
+    check(tag & " k above the threshold", above, k_above, 0.0, 2)
+    check(tag & " p_WAIC above 0.4", p, p_above, 0.0, 2)
+    check(tag & " sum of the pointwise p_WAIC", p_sum, m.p_waic, 0.0000000001, 0.0)
+end
+var outlier = fit("y ~ x", load(resolve_data_path("model_comparison/outlier.tsv")), Prior())
+check_loo("an outlier", outlier, 1.8313, 2, 128.0728, 2)
+var few = fit("cnt ~ x + (1 | g)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "poisson", Prior())
+check_loo("three observations per group", few, 1.02, 22, 416.0794, 9)
+check_loo("a GAM", fit("y ~ s(x) + s(g, bs=re)", d, Prior()), 0.5642, 0, 505.3106, 15)
+text = comparison_text(outlier, outlier)
+expect_true("unreliable: said", contains(text, "LOO-IC may be unreliable, and so may WAIC"))
+expect_true("unreliable: WAIC not advised", not contains(text, "consider WAIC"))
+text = comparison_text(worse, worse)
+expect_true("reliable: said", contains(text, "Model 1: Pareto k: all 240 observations below 0.67 (good)"))
+
+end_section()

@@ -549,7 +549,7 @@ extract_fit_brms <- function(fit) {
         out$loo_ic <- unname(l$estimates["looic", "Estimate"])
         out$p_loo  <- unname(l$estimates["p_loo", "Estimate"])
         out$se_loo <- unname(l$estimates["looic", "SE"])
-        # Max Pareto k for diagnostic — informational, not asserted.
+        # The largest Pareto k (asserted loosely: other draws, see bayes_assert.phon).
         if (!is.null(l$diagnostics$pareto_k)) {
             out$max_pareto_k <- max(l$diagnostics$pareto_k, na.rm = TRUE)
         }

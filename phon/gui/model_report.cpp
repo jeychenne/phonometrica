@@ -64,6 +64,12 @@ QString num(double v, int decimals)
 	return withMinus(english.toString(v, 'f', decimals));
 }
 
+// A number of parameters: whole, or with one decimal (the effective degrees of freedom of a GAM).
+QString parameterCount(double k)
+{
+	return num(k, k == std::round(k) ? 0 : 1);
+}
+
 QString integer(intptr_t v)
 {
 	static const QLocale english(QLocale::English);
@@ -491,7 +497,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 	{
 		tiles.push_back({QStringLiteral("AIC"), num(m.aic, 1), QString(), QStringLiteral("BIC ") + num(m.bic, 1),
 		                 tr("Akaike information criterion: lower is better when comparing models fitted to the same data.")});
-		tiles.push_back({tr("Log-likelihood"), num(m.loglik, 1), QString(), tr("%1 parameters").arg(m.nparams()), {}});
+		tiles.push_back({tr("Log-likelihood"), num(m.loglik, 1), QString(), tr("%1 parameters").arg(parameterCount(m.criterion_parameters())), {}});
 	}
 	blocks.push_back(std::make_unique<TilesBlock>(std::move(tiles)));
 
@@ -928,9 +934,9 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 
 namespace {
 
-// Title and chips shared by both comparisons.
+// Title, warnings and notes shared by both comparisons.
 void addComparisonHeading(std::vector<ReportBlockPtr> &blocks, const std::vector<const stats::Model *> &models,
-                          const std::vector<String> &warnings)
+                          const std::vector<String> &warnings, const std::vector<String> &notes)
 {
 	bool same_n = true;
 	for (auto *m : models)
@@ -944,10 +950,18 @@ void addComparisonHeading(std::vector<ReportBlockPtr> &blocks, const std::vector
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Warning, tr("Check before interpreting"),
 		                                               text.join(QStringLiteral("\n\n"))));
 	}
+	if (!notes.empty())
+	{
+		// How the comparison was made (REML fits refitted by ML for it) and what it does not say.
+		QStringList text;
+		for (auto &note : notes) text << qs(note);
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("How the models are compared"),
+		                                               text.join(QStringLiteral("\n\n"))));
+	}
 }
 
 std::unique_ptr<ModelCardsBlock> modelCards(const std::vector<int> &order_by_size, const std::vector<const stats::Model *> &models,
-                                            const QStringList &labels, int best, const std::vector<intptr_t> &npar)
+                                            const QStringList &labels, int best, const std::vector<double> &npar)
 {
 	std::vector<ModelCardsBlock::Card> cards;
 	QString previous;
@@ -955,7 +969,7 @@ std::unique_ptr<ModelCardsBlock> modelCards(const std::vector<int> &order_by_siz
 	{
 		ModelCardsBlock::Card card;
 		card.name = labels[i];
-		card.meta = npar[i] == 1 ? tr("1 parameter") : tr("%1 parameters").arg(npar[i]);
+		card.meta = npar[i] == 1 ? tr("1 parameter") : tr("%1 parameters").arg(parameterCount(npar[i]));
 		QString formula = qs(models[i]->formula);
 		card.formula = formulaPieces(formula, previous);
 		card.best = (i == best);
@@ -966,7 +980,7 @@ std::unique_ptr<ModelCardsBlock> modelCards(const std::vector<int> &order_by_siz
 }
 
 // Criteria side by side, without differences or verdict (the models are not comparable).
-ReportBlockPtr plainCriteria(const std::vector<int> &order, const QStringList &labels, const std::vector<intptr_t> &npar,
+ReportBlockPtr plainCriteria(const std::vector<int> &order, const QStringList &labels, const std::vector<double> &npar,
                              const std::vector<std::pair<QString, std::vector<double>>> &columns)
 {
 	using K = TableBlock::Kind;
@@ -979,7 +993,7 @@ ReportBlockPtr plainCriteria(const std::vector<int> &order, const QStringList &l
 		TableBlock::Row row(cols.size());
 		row[0].text = labels[i];
 		row[0].tone = ReportTone::Strong;
-		row[1].text = QString::number(npar[i]);
+		row[1].text = parameterCount(npar[i]);
 		for (size_t c = 0; c < columns.size(); c++)
 			row[c + 2].text = num(columns[c].second[i], 1);
 		rows.push_back(std::move(row));
@@ -997,19 +1011,10 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 	std::vector<ReportBlockPtr> blocks;
 	const int n = int(result.rows.size());
 	if (n < 2) return blocks;
-	addComparisonHeading(blocks, models, result.warnings);
-	if (!result.notes.empty())
-	{
-		// How the comparison was made (REML fits refitted by ML for it).
-		QStringList text;
-		for (auto &note : result.notes) text << qs(note);
-		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("How the models are compared"),
-		                                               text.join(QStringLiteral("\n\n"))));
-	}
+	addComparisonHeading(blocks, models, result.warnings, result.notes);
 
 	// Per model (original index): criteria.
-	std::vector<double> aic(models.size()), bic(models.size()), ll(models.size());
-	std::vector<intptr_t> npar(models.size());
+	std::vector<double> aic(models.size()), bic(models.size()), ll(models.size()), npar(models.size());
 	std::vector<int> by_size;
 	for (auto &row : result.rows)
 	{
@@ -1019,6 +1024,76 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		npar[row.original_index] = row.npar;
 		by_size.push_back(row.original_index);
 	}
+
+	// The tests come last, with or without a verdict (none between models with smooth terms, for instance: the notes
+	// say why).
+	auto add_tests = [&]() {
+		if (!result.has_tests()) return;
+		std::vector<StepsBlock::Step> steps;
+		for (auto &pair : result.pairs)
+		{
+			int a = result.rows[pair.index_a].original_index, b = result.rows[pair.index_b].original_index;
+			StepsBlock::Step st;
+			st.from = labels[a];
+			st.to = labels[b];
+			QStringList added = addedTerms(qs(models[b]->formula), qs(models[a]->formula));
+			st.added = added.isEmpty() ? tr("other terms") : QStringLiteral("+ ") + added.join(QStringLiteral(" + "));
+
+			if (pair.status != stats::LrtStatus::Tested)
+			{
+				st.stat = tr("no test: %1").arg(QString::fromUtf8(stats::lrt_status_text(pair.status)));
+				st.tone = ReportTone::Neutral;
+				if (pair.status == stats::LrtStatus::WorseFit)
+				{
+					st.verdict = tr("Check the fits");
+					st.tone = ReportTone::Warning;
+				}
+				else if (pair.status == stats::LrtStatus::SameModel)
+					st.verdict = tr("No difference");
+				else
+					st.verdict = pair.same_scale ? tr("Compare with AIC") : tr("Not comparable");
+			}
+			else
+			{
+				st.stat = QStringLiteral("χ²(%1) = %2,  %3").arg(parameterCount(pair.df_diff), num(pair.chisq, 1), pPhrase(pair.p_value));
+				st.tip = tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3")
+				                 .arg(QString::number(pair.chisq, 'f', 4), parameterCount(pair.df_diff), QString::number(pair.p_value, 'g', 4));
+				if (!pair.nested)
+				{
+					st.verdict = tr("Not nested: use AIC");
+					st.tone = ReportTone::Warning;
+				}
+				else if (pair.p_value < 0.05)
+				{
+					st.verdict = tr("Improves the fit");
+					st.tone = ReportTone::Good;
+				}
+				else
+				{
+					st.verdict = tr("No significant improvement");
+					st.tone = ReportTone::Neutral;
+				}
+			}
+			steps.push_back(std::move(st));
+		}
+		std::vector<ReportBlockPtr> children;
+		children.push_back(std::make_unique<StepsBlock>(std::move(steps)));
+		blocks.push_back(std::make_unique<CardBlock>(tr("What each addition brings"),
+		        tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"), std::move(children)));
+	};
+
+	// Models that cannot be compared (different responses or observations, criteria on different scales, a fit without
+	// criteria): no verdict and no differences.
+	const bool has_criteria = std::all_of(by_size.begin(), by_size.end(), [&](int i) { return std::isfinite(aic[i]) && std::isfinite(bic[i]); });
+	const bool same_scale = std::all_of(result.pairs.begin(), result.pairs.end(), [](const stats::AnovaPair &p) { return p.same_scale; });
+	if (!result.comparable() || !has_criteria || !same_scale)
+	{
+		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
+		blocks.push_back(plainCriteria(by_size, labels, npar, {{tr("logLik"), ll}, {QStringLiteral("AIC"), aic}, {QStringLiteral("BIC"), bic}}));
+		add_tests();
+		return blocks;
+	}
+
 	std::vector<int> by_aic = by_size;
 	std::stable_sort(by_aic.begin(), by_aic.end(), [&](int a, int b) { return aic[a] < aic[b]; });
 	const int best = by_aic[0], second = by_aic[1];
@@ -1029,13 +1104,6 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 	for (int i : by_size) weight[i] /= wsum;
 	const double d2 = aic[second] - aic[best];
 	auto pct = [](double w) { return w >= 0.995 ? QStringLiteral("over 99%") : QString::number(std::round(w * 100)) + QLatin1Char('%'); };
-
-	if (!result.same_response)
-	{
-		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
-		blocks.push_back(plainCriteria(by_size, labels, npar, {{tr("logLik"), ll}, {QStringLiteral("AIC"), aic}, {QStringLiteral("BIC"), bic}}));
-		return blocks;
-	}
 
 	// ── Verdict ──
 	if (d2 < 2)
@@ -1057,11 +1125,13 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		using K = TableBlock::Kind;
 		std::vector<TableBlock::Column> cols = {
 			{tr("Model"), 1.2, K::Text},
-			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight},
+			{tr("Parameters"), 1.1, K::Number, Qt::AlignRight,
+			 tr("Number of parameters that AIC and BIC count; for a model with smooth terms, the total effective degrees of "
+			    "freedom plus the parameters of the family")},
 			{tr("logLik"), 1.4, K::Number, Qt::AlignRight},
 			{QStringLiteral("AIC"), 1.4, K::Number, Qt::AlignRight, tr("Akaike information criterion: lower is better")},
 			{QStringLiteral("ΔAIC"), 2.4, K::Bar, Qt::AlignLeft, tr("Distance from the best model; above 2, the difference is usually considered meaningful")},
-			{tr("Weight"), 1.9, K::Bar, Qt::AlignLeft, tr("Akaike weight: the probability that the model is the best of those compared")},
+			{tr("Weight"), 1.9, K::Bar, Qt::AlignLeft, tr("Akaike weight: the relative support for the model among those compared (the weights sum to 1)")},
 			{QStringLiteral("BIC"), 1.4, K::Number, Qt::AlignRight, tr("Bayesian information criterion: penalizes extra parameters more than AIC")},
 			{QStringLiteral("ΔBIC"), 1.0, K::Number, Qt::AlignRight}
 		};
@@ -1076,7 +1146,7 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 			TableBlock::Row row(8);
 			row[0].text = labels[i];
 			row[0].tone = ReportTone::Strong;
-			row[1].text = QString::number(npar[i]);
+			row[1].text = parameterCount(npar[i]);
 			row[2].text = num(ll[i], 1);
 			row[3].text = num(aic[i], 1);
 			row[3].tone = is_best ? ReportTone::Strong : ReportTone::Normal;
@@ -1103,68 +1173,11 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Information criteria"),
-		        tr("Lower is better · the weight is the probability that the model is the best of those compared"), std::move(children)));
+		        tr("Lower is better · the weight is the relative support for the model among those compared"), std::move(children)));
 	}
 
 	// ── Likelihood-ratio tests ──
-	if (!result.pairs.empty())
-	{
-		std::vector<StepsBlock::Step> steps;
-		for (auto &pair : result.pairs)
-		{
-			int a = result.rows[pair.index_a].original_index, b = result.rows[pair.index_b].original_index;
-			StepsBlock::Step st;
-			st.from = labels[a];
-			st.to = labels[b];
-			QStringList added = addedTerms(qs(models[b]->formula), qs(models[a]->formula));
-			st.added = added.isEmpty() ? tr("other terms") : QStringLiteral("+ ") + added.join(QStringLiteral(" + "));
-
-			bool nested = true;
-			try
-			{
-				auto fa = stats::Formula::parse(models[a]->formula);
-				auto fb = stats::Formula::parse(models[b]->formula);
-				nested = stats::formulas_nested(fa, fb);
-			}
-			catch (...)
-			{
-			}
-
-			if (pair.df_diff <= 0 || !std::isfinite(pair.chisq))
-			{
-				st.stat = tr("same number of parameters");
-				st.verdict = tr("Compare with AIC");
-				st.tone = ReportTone::Neutral;
-			}
-			else
-			{
-				st.stat = QStringLiteral("χ²(%1) = %2,  %3").arg(pair.df_diff).arg(num(pair.chisq, 1), pPhrase(pair.p_value));
-				st.tip = tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3")
-				                 .arg(QString::number(pair.chisq, 'f', 4)).arg(pair.df_diff).arg(QString::number(pair.p_value, 'g', 4));
-				if (!nested)
-				{
-					st.verdict = tr("Not nested: use AIC");
-					st.tone = ReportTone::Warning;
-				}
-				else if (pair.p_value < 0.05)
-				{
-					st.verdict = tr("Improves the fit");
-					st.tone = ReportTone::Good;
-				}
-				else
-				{
-					st.verdict = tr("No significant improvement");
-					st.tone = ReportTone::Neutral;
-				}
-			}
-			steps.push_back(std::move(st));
-		}
-		std::vector<ReportBlockPtr> children;
-		children.push_back(std::make_unique<StepsBlock>(std::move(steps)));
-		blocks.push_back(std::make_unique<CardBlock>(tr("What each addition brings"),
-		        tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"), std::move(children)));
-	}
-
+	add_tests();
 	return blocks;
 }
 
@@ -1180,12 +1193,11 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 	std::vector<ReportBlockPtr> blocks;
 	const int n = int(result.rows.size());
 	if (n < 2) return blocks;
-	addComparisonHeading(blocks, models, result.warnings);
+	addComparisonHeading(blocks, models, result.warnings, result.notes);
 
 	const bool use_loo = result.has_loo;
 	const QString ic_name = use_loo ? QStringLiteral("LOO-IC") : QStringLiteral("WAIC");
-	std::vector<double> ic(models.size()), waic(models.size()), loo(models.size()), lml(models.size());
-	std::vector<intptr_t> npar(models.size());
+	std::vector<double> ic(models.size()), waic(models.size()), loo(models.size()), npar(models.size());
 	std::vector<int> order;
 	for (auto &row : result.rows)
 	{
@@ -1193,31 +1205,33 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 		waic[i] = row.waic;
 		loo[i] = row.loo_ic;
 		ic[i] = use_loo ? row.loo_ic : row.waic;
-		lml[i] = row.log_marginal;
 		npar[i] = row.npar;
 		order.push_back(i);
 	}
 	std::vector<int> by_size = order;
 	std::stable_sort(by_size.begin(), by_size.end(), [&](int a, int b) { return npar[a] < npar[b]; });
-	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return ic[a] < ic[b]; });
-	const int best = order[0];
 
-	if (!result.same_response)
+	if (!result.comparable())
 	{
 		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
 		blocks.push_back(plainCriteria(by_size, labels, npar, {{QStringLiteral("LOO-IC"), loo}, {QStringLiteral("WAIC"), waic}}));
 		return blocks;
 	}
 
-	// Difference from the best model and its standard error, from the pairwise comparisons.
-	std::vector<double> delta(models.size(), 0), se(models.size(), std::nan(""));
+	auto sortable = [](double v) { return std::isnan(v) ? std::numeric_limits<double>::infinity() : v; };
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return sortable(ic[a]) < sortable(ic[b]); });
+	const int best = order[0];
+
+	// Difference from the best model and its standard error, and the log Bayes factor of the best model against each
+	// other one, from the pairwise comparisons (a is model index_a, the first in the list of models).
+	std::vector<double> delta(models.size(), 0), se(models.size(), std::nan("")), log_bf(models.size(), std::nan(""));
 	for (auto &pair : result.pairs)
 	{
 		int a = result.rows[pair.index_a].original_index, b = result.rows[pair.index_b].original_index;
 		double d = use_loo ? pair.delta_loo : pair.delta_waic;  // IC_a − IC_b
 		double s = use_loo ? pair.se_loo_diff : pair.se_diff;
-		if (a == best) { delta[b] = -d; se[b] = s; }
-		else if (b == best) { delta[a] = d; se[a] = s; }
+		if (a == best) { delta[b] = -d; se[b] = s; log_bf[b] = pair.log_bf; }
+		else if (b == best) { delta[a] = d; se[a] = s; log_bf[a] = -pair.log_bf; }
 	}
 	for (int i : order) if (i != best && !(delta[i] > 0)) delta[i] = ic[i] - ic[best];
 
@@ -1249,7 +1263,8 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 			{QStringLiteral("WAIC"), 1.4, K::Number, Qt::AlignRight, tr("Widely applicable information criterion")}
 		};
 		if (result.has_bayes_factors)
-			cols.push_back({tr("log BF"), 1.2, K::Number, Qt::AlignRight, tr("Log Bayes factor of the best model against this one")});
+			cols.push_back({tr("log BF"), 1.2, K::Number, Qt::AlignRight,
+			                tr("Log Bayes factor of the best model against this one. It depends on the priors of the terms that differ.")});
 		double maxd = 0;
 		for (int i : order) maxd = std::max(maxd, delta[i]);
 		const QColor accent = Theme::color(ThemeRole::Accent);
@@ -1259,7 +1274,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 			TableBlock::Row row(cols.size());
 			row[0].text = labels[i];
 			row[0].tone = ReportTone::Strong;
-			row[1].text = QString::number(npar[i]);
+			row[1].text = parameterCount(npar[i]);
 			if (i == best)
 			{
 				row[2].sub = tr("best");
@@ -1277,7 +1292,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 			row[5].text = num(waic[i], 1);
 			row[5].tone = !use_loo && i == best ? ReportTone::Strong : ReportTone::Normal;
 			if (result.has_bayes_factors)
-				row[6].text = i == best ? QString() : num(lml[best] - lml[i], 1);
+				row[6].text = i == best ? QString() : num(log_bf[i], 1);
 			rows.push_back(std::move(row));
 		}
 		std::vector<ReportBlockPtr> children;
@@ -1286,26 +1301,27 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 		        tr("Lower is better · differences within two standard errors are not meaningful"), std::move(children)));
 	}
 
-	// ── Pareto k ──
-	std::vector<ChipsBlock::Chip> pareto;
+	// ── Reliability of the criteria: Pareto k, pointwise p_WAIC ──
+	std::vector<ChipsBlock::Chip> reliability;
 	for (int i : by_size)
 	{
-		auto &k = models[i]->pareto_k;
-		if (k.empty()) continue;
-		int ok = 0, bad = 0;
-		for (intptr_t j = 0; j < k.size(); j++)
-		{
-			if (k[j] >= 0.7) bad++;
-			else if (k[j] >= 0.5) ok++;
-		}
-		QString value = bad > 0 ? tr("%1 observations with k > 0.7").arg(bad)
-		                        : ok > 0 ? tr("reliable (%1 with k 0.5–0.7)").arg(ok) : tr("all k < 0.5");
-		pareto.push_back({labels[i], value, tr("Pareto k diagnostic of PSIS-LOO: above 0.7, LOO-IC may be unreliable (consider WAIC).")});
+		const auto d = stats::loo_diagnostics(*models[i]);
+		if (d.n == 0) continue;
+		const QString threshold = num(d.k_threshold, 2);
+		QStringList value;
+		value << (d.k_above > 0 ? tr("%1 of %2 observations with k > %3").arg(d.k_above).arg(d.n).arg(threshold)
+		                        : tr("reliable (all k < %1)").arg(threshold));
+		if (d.p_waic_above > 0)
+			value << tr("%1 with p_WAIC > 0.4").arg(d.p_waic_above);
+		reliability.push_back({labels[i], value.join(QStringLiteral(", ")),
+		                       tr("Pareto k diagnostic of PSIS-LOO: above %1, LOO-IC may be unreliable, and so may WAIC. Look at "
+		                          "these observations. WAIC may also be unreliable when the p_WAIC of an observation is above 0.4.")
+		                               .arg(threshold)});
 	}
-	if (!pareto.empty())
+	if (!reliability.empty())
 	{
 		std::vector<ReportBlockPtr> children;
-		children.push_back(std::make_unique<ChipsBlock>(std::move(pareto)));
+		children.push_back(std::make_unique<ChipsBlock>(std::move(reliability)));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children)));
 	}
 

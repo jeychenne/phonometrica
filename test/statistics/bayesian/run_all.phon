@@ -93,6 +93,12 @@ import test_mixed_conditional
 # integration_ess; separation in a mixed model.
 import test_integration_rule
 
+# Comparison of Bayesian models (fix batch 22, audit A6-F1, F2, F8, F10,
+# F11, F12): the order of the models in the differences and the Bayes
+# factor, pairs without a Bayes factor, different rows, Pareto k and the
+# pointwise p_WAIC against loo.
+import test_comparison
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

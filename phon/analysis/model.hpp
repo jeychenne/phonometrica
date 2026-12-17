@@ -497,6 +497,11 @@ struct Model
 	// 0-based (they are DataTable row indices).
 	std::vector<intptr_t> source_rows;
 
+	// Number of rows of that table, complete or not: it tells whether the row
+	// numbers of two models can be compared (model_comparison.cpp). 0 for
+	// models saved before it was recorded.
+	intptr_t source_row_count = 0;
+
 	// ---- Overall fit ----
 	double loglik = 0;         // log-likelihood at convergence
 	double aic = 0;            // Akaike information criterion
@@ -534,6 +539,11 @@ struct Model
 	// SE of ΔWAIC when comparing models (Vehtari, Gelman & Gabry 2017).
 	Array<double> elpd_i;
 
+	// Per-observation contribution to p_waic (length = nobs): above 0.4, WAIC
+	// may be unreliable (loo's warning; audit A6-F12). Empty for models saved
+	// before it was recorded.
+	Array<double> p_waic_i;
+
 	// PSIS-LOO (Pareto Smoothed Importance Sampling Leave-One-Out cross-validation).
 	// Computed at fit time for Bayesian models. NaN for frequentist models.
 	// Reference: Vehtari, Gelman & Gabry (2017), Statistics and Computing.
@@ -541,7 +551,10 @@ struct Model
 	double p_loo   = std::numeric_limits<double>::quiet_NaN();  // effective number of parameters
 	double se_loo  = std::numeric_limits<double>::quiet_NaN();  // standard error of LOO-IC
 	Array<double> elpd_loo_i;  // per-observation LOO elpd (for comparison SE)
-	Array<double> pareto_k;    // per-observation Pareto k diagnostic
+	Array<double> pareto_k;    // per-observation Pareto k diagnostic (can be infinite)
+	// The value of k above which LOO-IC may be unreliable, for the number of
+	// draws of the fit (loo's min(1 - 1/log10(S), 0.7): 0.67 for 1000).
+	double pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
 
 	// ---- Integration over the hyperparameters (Bayesian fits) ----
 	// The number of points the posterior of the coefficients is mixed over
@@ -670,6 +683,10 @@ struct Model
 		double ref_df = 0;     // reference df for F-test
 		double F_stat = 0;     // F-statistic
 		double p_value = 1;    // approximate p-value
+		// Dimension of the space its penalties leave free: the straight line
+		// of s(x), 0 for a random smooth. -1 if not recorded (a model saved
+		// by an earlier version).
+		intptr_t free_dim = -1;
 		intptr_t col_start = 0; // 0-based starting column in X for this smooth's basis
 		intptr_t col_count = 0; // number of basis columns
 		intptr_t n_penalties = 1; // smoothing parameters (one per margin for te() and ti())
@@ -702,6 +719,10 @@ struct Model
 		// Left out of marginal means and population curves, redrawn in scaled
 		// residuals, tested with mgcv's reTest.
 		bool is_random_smooth() const { return basis == "re" || basis_data.type == "re" || basis == "fs"; }
+
+		// Directions with a flat (improper) prior in a Bayesian fit: the free
+		// part of the smooth. -1 if not known.
+		intptr_t flat_directions() const { return is_random_smooth() ? 0 : free_dim; }
 
 		bool is_tensor() const { return basis == "te" || basis == "ti"; }
 
@@ -1012,6 +1033,32 @@ struct Model
 			// Number of unique variance/covariance parameters = q*(q+1)/2
 			intptr_t q = g.term_names.size();
 			k += q * (q + 1) / 2;
+		}
+		return k;
+	}
+
+	// The number of parameters that the model's AIC and BIC count: nparams(),
+	// or for a GAM the total effective degrees of freedom plus the parameters
+	// of the family (audit A6-F3). AIC − (−2 loglik) = 2 criterion_parameters()
+	// for every model.
+	double criterion_parameters() const
+	{
+		if (smooth_terms.empty()) return (double) nparams();
+		const double k = 0.5 * (aic + 2.0 * loglik);
+		return std::isfinite(k) ? k : (double) nparams();
+	}
+
+	// Number of directions of the coefficients with a flat prior (the free
+	// parts of the smooths of a Bayesian GAM; every other coefficient has a
+	// proper prior). -1 if not known.
+	intptr_t flat_directions() const
+	{
+		intptr_t k = 0;
+		for (intptr_t i = 0; i < smooth_terms.size(); i++)
+		{
+			const intptr_t f = smooth_terms[i].flat_directions();
+			if (f < 0) return -1;
+			k += f;
 		}
 		return k;
 	}

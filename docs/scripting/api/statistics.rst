@@ -312,13 +312,22 @@ Example::
 
 Compares two fitted models. The comparison method depends on the estimation type:
 
-**Frequentist models**: likelihood-ratio test (LRT) with a table of information criteria
-(AIC, BIC, log-likelihood, deviance) and the LRT chi-squared statistic with *p*-value.
-The models should be nested (one should be a special case of the other).
+**Frequentist models**: a table of information criteria (AIC, BIC, log-likelihood, deviance) and the
+likelihood-ratio test (LRT), with its chi-squared statistic and *p*-value. The test is given when one
+model is nested in the other (a special case of it). There is none, and a message says why, for models
+that are not nested, that have different offsets or families, or that contain smooth terms: compare
+these with AIC.
 
-**Bayesian models**: WAIC and LOO-IC comparison tables (with ΔWAIC, ΔLOO-IC and their
-standard errors), Pareto *k* diagnostic summaries, and log Bayes factors. Cannot be mixed
-with frequentist models.
+**Bayesian models**: a table of WAIC and LOO-IC, the log Bayes factor, ΔWAIC and ΔLOO-IC with their
+standard errors, and a summary of the Pareto *k* diagnostics. The differences are those of
+``model1`` minus ``model2``, and a positive log Bayes factor favors ``model1``. There is no Bayes factor
+between models whose smooths have different unpenalized parts (a GAM and a linear model, for
+instance). Bayesian models cannot be compared with frequentist models.
+
+The two models must have been fitted to the same observations: otherwise ``compare()`` raises an
+error that says how many observations each model has. This happens when a variable of one model only
+has missing values: refit both models on the rows that are complete for the variables of both. See
+:doc:`../../analysis` for how to read a comparison.
 
 **REML fits** (the default for Gaussian mixed models). Two REML fits with the same fixed
 effects (models that differ in their random effects only) are compared by their REML
@@ -330,8 +339,9 @@ then shows the ML fits, and the models themselves are not changed. A model loade
 saved analysis cannot be refitted (its data are not stored with it): such a comparison
 raises an error that asks for a refit with ``{ "fit_method": "ML" }``.
 
-The number of parameters (``npar``) counts the fixed effects under REML as under ML (lme4's
-convention), and is the one used in the AIC and BIC: AIC − deviance = 2 npar.
+The number of parameters (``npar``) is the one used in the AIC and BIC: AIC − deviance = 2 npar. It
+counts the fixed effects under REML as under ML (lme4's convention), and the total effective degrees
+of freedom of a GAM.
 
 Example::
 
@@ -1103,9 +1113,19 @@ Log pointwise predictive density. NaN for frequentist models.
 
 .. attribute:: pareto_k
 
-Array of per-observation Pareto *k* diagnostics from PSIS-LOO. Empty for frequentist
-models. Values below 0.7 indicate that LOO-IC is reliable; values above 0.7 suggest
-that the LOO approximation may be poor for those observations.
+Array of per-observation Pareto *k* diagnostics from PSIS-LOO, equal to those of the R package loo on
+the same draws. Empty for frequentist models. LOO-IC is reliable when they are all below
+``pareto_k_threshold``; above it, LOO-IC may be unreliable, and so may WAIC. A value can be infinite.
+
+.. attribute:: pareto_k_threshold
+
+The value of *k* above which an observation is problematic: :math:`\min(1 - 1/\log_{10} S,\, 0.7)`
+for *S* posterior draws, as in loo (0.67 for 1000 draws). NaN for frequentist models.
+
+.. attribute:: p_waic_i
+
+Array of the contributions of the observations to ``p_waic``. Empty for frequentist models. WAIC may be
+unreliable when some are above 0.4.
 
 .. attribute:: log_marginal
 

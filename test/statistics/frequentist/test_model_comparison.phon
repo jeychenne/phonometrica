@@ -1,0 +1,161 @@
+# =====================================================================
+# test_model_comparison.phon — what compare() tests, refuses or only
+# lists, for frequentist models (reference_model_comparison.json, from
+# gen_reference_model_comparison.R: lm, glm and lmer).
+#
+# Regression test for audit findings
+#   A6-F3: a likelihood ratio test between GAMs counted the parametric
+#     coefficients only (33 to 43 % of rejections at 5 % under the null
+#     hypothesis): no test, and the table shows the total EDF;
+#   A6-F8: models fitted to different rows were tested after a warning, or
+#     without one when they had the same number of rows: an error;
+#   A6-F9: nested models written differently were said not to be nested, a
+#     model with another offset was tested, and a negative statistic was
+#     shown as 0 with p = 1.
+# The 16 cases of the audit's check_nesting.phon are numbered as there.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_model_comparison.json"))["models"]
+var d = load(resolve_data_path("model_comparison/nesting.tsv"))
+var complete = load(resolve_data_path("model_comparison/nesting_complete.tsv"))
+
+function is_nan(x)
+    return x != x
+end
+
+function expect_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# The comparison of two models has this status ("tested" for a test), and a
+# message (note or warning) that contains `message`.
+function check_status(tag as String, m1, m2, status as String, message as String)
+    var t = compare_table(m1, m2)
+    var got = get_column(t, "Status")[2]
+    expect_true(tag & ": status '" & got & "', expected '" & status & "'", got == status)
+    var text = get_column(t, "Note")[1] & get_column(t, "Warning")[1]
+    expect_true(tag & ": messages '" & text & "', expected '" & message & "'", contains(text, message))
+    if status != "tested" then
+        expect_true(tag & ": no statistic and no p-value", is_nan(get_column(t, "Chisq")[2]) and is_nan(get_column(t, "p")[2]))
+    end
+    return t
+end
+
+# A test, without any warning, with the values of R.
+function check_test(tag as String, m1, m2, key as String)
+    var t = check_status(tag, m1, m2, "tested", "")
+    var r = REF[key]
+    var warning = get_column(t, "Warning")[1]
+    expect_true(tag & ": unexpected warning '" & warning & "'", warning == "none")
+    check(tag & " logLik 1", get_column(t, "logLik")[1], r["a"]["loglik"], 0.0, 0.0001)
+    check(tag & " logLik 2", get_column(t, "logLik")[2], r["b"]["loglik"], 0.0, 0.0001)
+    check_int(tag & " npar 1", get_column(t, "npar")[1], r["a"]["npar"])
+    check_int(tag & " npar 2", get_column(t, "npar")[2], r["b"]["npar"])
+    check_int(tag & " df", get_column(t, "df")[2], r["df"])
+    check(tag & " Chisq", get_column(t, "Chisq")[2], r["chisq"], 0.0, 0.0002)
+    check(tag & " p", get_column(t, "p")[2], r["p"], 0.0001, 0.0001)
+    return t
+end
+
+# compare() and the text it prints stop with an error that contains `message`.
+function check_refused(tag as String, m1, m2, message as String)
+    var error = ""
+    try
+        compare(m1, m2)
+    catch e
+        error = e.message
+    end
+    expect_true(tag & ": compare() raised '" & error & "', expected '" & message & "'", contains(error, message))
+    var t = compare_table(m1, m2)
+    expect_true(tag & ": not comparable", get_column(t, "Status")[2] == "not comparable" and is_nan(get_column(t, "p")[2]))
+end
+
+start_section("MODEL COMPARISON: TESTS, NESTING, ROWS, GAMS (A6-F3, F8, F9)")
+
+# ── Nested models, also when they are written differently ─────────────
+check_status("1 y ~ a, y ~ 0 + a", fit("y ~ a", d), fit("y ~ 0 + a", d), "the same model", "are the same model")
+check_test("2 y ~ a in y ~ 0 + a + z", fit("y ~ a", d), fit("y ~ 0 + a + z", d), "no_intercept")
+check_test("3 y ~ z in y ~ a + a:z", fit("y ~ z", d), fit("y ~ a + a:z", d), "nested_slopes")
+check_test("16 y ~ 1 in y ~ 0 + a", fit("y ~ 1", d), fit("y ~ 0 + a", d), "cell_means")
+check_test("z in other units", fit("y ~ z", d), fit("y ~ z_tiny + w", d), "units")
+check_test("a covariate far from its origin", fit("y ~ far", d), fit("y ~ far + w", d), "far")
+# The larger model first: the same table.
+check_test("2, arguments swapped", fit("y ~ 0 + a + z", d), fit("y ~ a", d), "no_intercept")
+
+# ── Random effects: the note on variance components (A6-F13) ──────────
+var t6 = check_test("6 (1 | g) in (1 + z | g), REML", fit("y ~ z + (1 | g)", d), fit("y ~ z + (1 + z | g)", d), "random_slope")
+expect_true("6: note on the variance component", contains(get_column(t6, "Note")[1], "is conservative"))
+var t7 = check_test("7 no random effect in (1 | g)", fit("y ~ z", d), fit("y ~ z + (1 | g)", d), "random_intercept")
+expect_true("7: note on the variance component", contains(get_column(t7, "Note")[1], "is conservative"))
+var tf = compare_table(fit("y ~ 1 + (1 | g)", d), fit("y ~ z + (1 | g)", d))
+expect_true("fixed effects only: no note on variance components", not contains(get_column(tf, "Note")[1], "is conservative"))
+
+# ── Not nested ────────────────────────────────────────────────────────
+check_status("y ~ z, y ~ w", fit("y ~ z", d), fit("y ~ w", d), "not nested", "have the same number of parameters but different terms")
+check_status("y ~ z, y ~ x + w", fit("y ~ z", d), fit("y ~ x + w", d), "not nested", "are not nested")
+check_status("y ~ far, y ~ x + w (far is not a constant)", fit("y ~ far", d), fit("y ~ x + w", d), "not nested", "are not nested")
+
+# ── Offsets ───────────────────────────────────────────────────────────
+var p0 = fit("cnt ~ z", d, "poisson")
+check_status("4 another offset", p0, fit("cnt ~ z + w + offset(ldur)", d, "poisson"), "different offsets", "have different offsets")
+check_status("4b the same, swapped", fit("cnt ~ z + offset(ldur)", d, "poisson"), fit("cnt ~ z + w", d, "poisson"), "different offsets", "have different offsets")
+check_test("the same offset", fit("cnt ~ z + offset(ldur)", d, "poisson"), fit("cnt ~ z + w + offset(ldur)", d, "poisson"), "offset_same")
+
+# ── Families ──────────────────────────────────────────────────────────
+check_status("13 Poisson, negative binomial", p0, fit("cnt ~ z", d, "negbin"), "different families", "have different families")
+check_status("14 Gaussian, Student", fit("y ~ z", d), fit("y ~ z + w", d, "student"), "different families", "have different families")
+
+# ── Smooth terms: no test, AIC and its number of parameters (A6-F3) ───
+var line = fit("y ~ x", d)
+var s = fit("y ~ s(x)", d)
+var gams = {}
+gams["8"] = line
+gams["9"] = fit("y ~ s(x) + s(g, bs=re)", d)
+gams["10"] = fit("y ~ grp + s(x) + s(x, by=grp)", d)
+gams["11"] = fit("y ~ grp + s(x) + s(g, bs=re)", d)
+for k in ["8", "9", "10", "11"] do
+    var m = gams[k]
+    var t = check_status(k & " y ~ s(x) and " & m.formula, s, m, "smooth terms", "Compare them with AIC")
+    var npar = get_column(t, "npar")
+    var aic = get_column(t, "AIC")
+    var ll = get_column(t, "logLik")
+    expect_true(k & ": sorted by number of parameters", npar[1] < npar[2])
+    for j = 1 to 2 do
+        check(k & " npar " & j & " is that of the AIC", 2 * npar[j], aic[j] + 2 * ll[j], 0.0, 0.0000001)
+    end
+end
+# y ~ x has 3 parameters and comes first; y ~ s(x) has its EDF, the intercept and the scale.
+var t8 = compare_table(s, line)
+check_int("8: y ~ x first", get_column(t8, "Model")[1], 2)
+check_int("8: npar of y ~ x", get_column(t8, "npar")[1], 3)
+check("8: npar of y ~ s(x)", get_column(t8, "npar")[2], s.smooth_edf[1] + 2, 0.0, 0.0000001)
+expect_true("8: EDF in the printed table", contains(comparison_text(s, line), "6.80"))
+expect_true("8: no table of tests", not contains(comparison_text(s, line), "Chi-sq"))
+var t12 = check_status("12 (1 | g), s(g, bs=re)", fit("y ~ z + (1 | g)", d), fit("y ~ z + s(g, bs=re)", d), "smooth terms", "not on the same scale")
+expect_true("12: AIC not recommended", not contains(get_column(t12, "Note")[1], "Compare them with AIC"))
+
+# ── Different observations (A6-F8) ────────────────────────────────────
+var mz1 = fit("y ~ z1", d)
+check_refused("5 rows missing in one predictor", mz1, fit("y ~ z1 + w1", d), "Models 1 and 2 have 220 and 200 observations")
+check_refused("5b as many rows, but others", mz1, fit("y ~ a + w1", d), "both have 220 observations, but 20 of them are not the same")
+# The response is 0 in all the rows that differ: only the row numbers tell.
+check_refused("the same values of the response in other rows", fit("b ~ z1", d, "binomial"), fit("b ~ z1 + w1 + a", d, "binomial"), "observations")
+check_refused("the same, as many rows", fit("b ~ z1", d, "binomial"), fit("b ~ x + w1", d, "binomial"), "20 of them are not the same")
+# The same observations from another table: a file loaded twice, and a copy
+# without the incomplete rows.
+check_test("a file loaded twice", fit("y ~ a", d), fit("y ~ 0 + a + z", load(resolve_data_path("model_comparison/nesting.tsv"))), "no_intercept")
+check_test("a copy without the incomplete rows", mz1, fit("y ~ z1 + x", complete), "complete")
+# A GAM with AR(1) residuals sorts the rows by series and time.
+check_status("AR(1) residuals", fit("y ~ s(x)", d), fit("y ~ s(x)", d, {"rho": 0.3, "series": "g", "time": "t"}), "smooth terms", "Compare them with AIC")
+
+# ── Different responses ───────────────────────────────────────────────
+check_status("15 different responses", fit("y ~ z", d), fit("w ~ z + x", d), "not comparable", "predict different responses")
+compare(fit("y ~ z", d), fit("w ~ z + x", d))
+
+end_section()

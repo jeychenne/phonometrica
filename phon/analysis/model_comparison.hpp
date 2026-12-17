@@ -38,11 +38,29 @@
 
 namespace phonometrica::stats {
 
+// Why a pair of models has, or does not have, a likelihood ratio test.
+enum class LrtStatus
+{
+	Tested,
+	SameModel,           // the same model, possibly written differently
+	NotNested,           // neither contains the other
+	DifferentOffsets,
+	DifferentFamilies,
+	SmoothTerms,         // a model with smooth terms: no test (audit A6-F3)
+	WorseFit,            // the larger model has the lower log-likelihood
+	NoLogLik,            // a log-likelihood that is not a finite number
+	NotComparable        // different responses or different observations
+};
+
+// A few words for a table or a label, e.g. "not nested"; empty for Tested.
+const char *lrt_status_text(LrtStatus status);
+
+
 // Per-model summary row (for the information criteria table).
 struct AnovaRow
 {
 	int original_index;    // 0-based index into the caller's model vector
-	intptr_t npar;         // number of estimated parameters
+	double npar;           // number of parameters that AIC and BIC count (Model::criterion_parameters)
 	double loglik;         // log-likelihood
 	double aic;
 	double bic;
@@ -50,22 +68,30 @@ struct AnovaRow
 };
 
 
-// One pairwise likelihood ratio test.
+// One pair of models and its likelihood ratio test.
 struct AnovaPair
 {
 	int index_a;           // index into AnovaResult::rows (the simpler model)
 	int index_b;           // index into AnovaResult::rows (the more complex model)
-	intptr_t df_diff;      // npar_b - npar_a  (0 when same complexity)
-	double chisq;          // LRT chi-squared statistic (NaN when df_diff == 0)
-	double p_value;        // p-value from chi-squared distribution (NaN when undefined)
+	double df_diff;        // npar_b - npar_a (a whole number when there is a test)
+	double chisq;          // LRT chi-squared statistic (NaN without a test)
+	double p_value;        // p-value from chi-squared distribution (NaN without a test)
+	LrtStatus status;      // why there is no test
+	// False when the terms of the simpler model do not all appear in the
+	// larger one and the design matrices could not settle the question (random
+	// effects, or no design stored): the test is given with a warning.
+	bool nested;
+	// False for a mixed model and a GAM with random smooths, whose AIC is
+	// conditional on them: their criteria are not on the same scale.
+	bool same_scale;
 };
 
 
 // Result of an ANOVA model comparison.
 struct AnovaResult
 {
-	std::vector<AnovaRow> rows;     // one per model, sorted by nparams ascending
-	std::vector<AnovaPair> pairs;   // all pairwise LRT tests
+	std::vector<AnovaRow> rows;     // one per model, sorted by npar ascending
+	std::vector<AnovaPair> pairs;   // every pair of models
 
 	// Warnings accumulated during the comparison (empty if everything is fine).
 	// Each entry is a human-readable sentence.
@@ -78,6 +104,15 @@ struct AnovaResult
 	// False when the models predict different responses: nothing about them can then be compared.
 	bool same_response = true;
 
+	// False when the models were not fitted to the same observations (missing
+	// values in a variable of one of them, most often): the criteria are given,
+	// no difference, test or verdict. data_message says how they differ; it is
+	// the error of the script function compare().
+	bool same_data = true;
+	String data_message;
+
+	bool comparable() const { return same_response && same_data; }
+	bool has_tests() const;
 	bool has_warnings() const { return !warnings.empty(); }
 };
 
@@ -85,15 +120,24 @@ struct AnovaResult
 // Compare two or more fitted models using pairwise likelihood ratio tests.
 //
 // Models are sorted by number of parameters (smallest first). Every pair
-// (i, j) with i < j is tested. A heuristic nestedness check is performed:
-// if models appear non-nested, the result includes a warning suggesting
-// AIC/BIC instead, but the LRT is still computed where possible (the user
-// may know better than the heuristic).
-//
-// Preconditions checked at runtime (violations produce warnings, not errors):
-//   - All models must have the same number of observations.
-//   - All models should use the same distributional family.
-//   - Models should be nested for the LRT to be valid.
+// (i, j) with i < j gets a test unless (AnovaPair::status, and a message in
+// `warnings` or `notes`):
+//   - the models predict different responses or were not fitted to the same
+//     observations (see same_data);
+//   - one of them has smooth terms: their number of parameters is not the
+//     difference in effective degrees of freedom, and a test on parametric
+//     coefficients rejects a true null hypothesis in a third of the cases or
+//     more (audit A6-F3); AIC counts the total EDF, which is the number of
+//     parameters shown here;
+//   - they have different families or offsets;
+//   - they are not nested: the fixed part of the simpler model is compared
+//     with that of the larger one through the column spaces of their design
+//     matrices when both are stored, through the terms of the formulas
+//     otherwise; the random parts are always compared through their terms,
+//     and a pair that fails only such a symbolic check keeps its test, with
+//     a warning;
+//   - the larger model has the lower log-likelihood (by more than rounding),
+//     or a log-likelihood is not finite.
 //
 // REML fits (audit A3a-F4: REML is the default for Gaussian mixed models).
 // Their criteria are comparable only between models with the same fixed
@@ -112,11 +156,12 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
                           const std::vector<int> &labels = {});
 
 
-// Heuristic nestedness check between two parsed formulas.
+// Symbolic nestedness check between two parsed formulas.
 // Returns true if `small` appears to be nested within `large`, i.e. every term
-// in `small` also appears in `large`. This is a formula-level check; it does
-// not inspect the actual design matrices, so it may have false positives/negatives
-// in rare edge cases (e.g. aliased interactions, different contrast coding).
+// in `small` also appears in `large`, with the same offset. This is a
+// formula-level check; it does not inspect the actual design matrices (which
+// anova_compare does when it has them), so that it misses models written
+// differently (y ~ a in y ~ 0 + a + z).
 bool formulas_nested(const Formula &small, const Formula &large);
 
 
@@ -128,7 +173,7 @@ bool formulas_nested(const Formula &small, const Formula &large);
 struct WaicRow
 {
 	int original_index;    // 0-based index into the caller's model vector
-	intptr_t npar;         // number of estimated parameters
+	double npar;           // number of parameters (Model::criterion_parameters)
 	double loglik;         // log-likelihood at mode
 	double log_marginal;   // log marginal likelihood (NaN if unavailable)
 	double waic;
@@ -139,7 +184,9 @@ struct WaicRow
 };
 
 
-// One pairwise comparison (WAIC and LOO).
+// One pairwise comparison (WAIC, LOO and Bayes factor). Model a is the one
+// that comes first in the caller's vector, whatever the order of the rows, so
+// that "a vs b" follows the order of the arguments (audit A6-F1).
 struct WaicPair
 {
 	int index_a;           // index into BayesianCompareResult::rows
@@ -148,7 +195,7 @@ struct WaicPair
 	double se_diff;        // SE from pointwise elpd differences (Vehtari et al. 2017)
 	double delta_loo;      // LOO-IC_a - LOO-IC_b (NaN if LOO unavailable)
 	double se_loo_diff;    // SE of ΔLOO-IC from pointwise elpd_loo differences
-	double log_bf;         // log Bayes factor (NaN if marginals unavailable)
+	double log_bf;         // log p(y|a) - log p(y|b); positive favours model a (NaN if undefined)
 	bool se_is_approximate; // true if elpd_i was unavailable and SE is conservative
 	bool se_loo_is_approximate;
 };
@@ -158,33 +205,63 @@ struct WaicPair
 struct BayesianCompareResult
 {
 	std::vector<WaicRow> rows;   // sorted by WAIC ascending (best first)
-	std::vector<WaicPair> pairs; // all pairwise comparisons
+	std::vector<WaicPair> pairs; // every pair (i, j), i < j in the caller's order
 	std::vector<String> warnings;
-	bool has_bayes_factors = false; // true if all models have log_marginal
+	std::vector<String> notes;   // how to read the comparison, one sentence each
+	bool has_bayes_factors = false; // true if at least one pair has a Bayes factor
 	bool has_loo = false;           // true if all models have LOO-IC
 	bool same_response = true;      // false when the models predict different responses
+	bool same_data = true;          // as in AnovaResult
+	String data_message;
 
+	bool comparable() const { return same_response && same_data; }
 	bool has_warnings() const { return !warnings.empty(); }
 };
 
 
-// Compare two or more Bayesian models using WAIC and (optionally) Bayes factors.
+// Compare two or more Bayesian models using WAIC, PSIS-LOO and (where they
+// mean something) Bayes factors.
 //
-// Models are sorted by WAIC (smallest = best first). Every pair (i, j) with
-// i < j is compared. The SE of ΔWAIC is computed from per-observation elpd
-// differences (Vehtari, Gelman & Gabry 2017); falls back to conservative
-// sqrt(se_a² + se_b²) if elpd_i is empty (e.g. model loaded from older file).
+// The SE of ΔWAIC is computed from per-observation elpd differences (Vehtari,
+// Gelman & Gabry 2017); falls back to conservative sqrt(se_a² + se_b²) if
+// elpd_i is empty (e.g. model loaded from older file).
 //
-// Bayes factors are reported when all models have a log marginal likelihood.
+// A pair has no difference and no Bayes factor when the models predict
+// different responses or were not fitted to the same observations. It has no
+// Bayes factor when a log marginal likelihood is missing, or when the parts
+// of the smooths that their penalties leave free, whose prior is flat, are
+// not the same in the two models: the factor would then depend on the unit of
+// the response and on the basis of the smooths (audit A6-F11).
 //
-// Preconditions checked at runtime (violations produce warnings, not errors):
-//   - All models must be Bayesian.
-//   - All models must have the same number of observations.
-//   - All models must have WAIC available.
-//
-// The models vector must contain at least 2 entries.
+// The models vector must contain at least 2 entries, all Bayesian.
 BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
                                        const std::vector<int> &labels = {});
+
+
+// =====================================================================
+// Text
+// =====================================================================
+
+// What the script function compare() prints for two models, in the
+// application and in the headless host. Throws when the models have different
+// estimation methods or were not fitted to the same observations.
+String format_comparison_text(const Model &m1, const Model &m2);
+
+// The reliability of the LOO-IC and WAIC of a Bayesian fit, from its Pareto k
+// values and pointwise p_WAIC: one or two lines, each ending with a newline
+// and starting with `prefix`; empty for a model without them.
+String format_loo_diagnostics(const Model &model, const String &prefix = String());
+
+// The figures behind that text, for the interface.
+struct LooDiagnostics
+{
+	intptr_t n = 0;              // observations with a Pareto k (0: the model has none)
+	intptr_t k_above = 0;        // k above the threshold of loo, min(1 - 1/log10(S), 0.7)
+	double k_threshold = 0;
+	double k_max = 0;
+	intptr_t p_waic_above = 0;   // pointwise p_WAIC above 0.4, as loo warns
+};
+LooDiagnostics loo_diagnostics(const Model &model);
 
 
 } // namespace phonometrica::stats

@@ -414,7 +414,8 @@ You can also cross grouping factors:
    effect of each speaker, whose EDF are counted as parameters in its AIC), as ``mgcv``'s;
    that of the mixed model ``(1|speaker)`` is *marginal* (the random effects integrated out,
    one variance parameter counted). The same model on the same data can have an AIC of 2179.5
-   as a GAM and 2266.5 as a mixed model: compare AIC only between models of the same kind.
+   as a GAM and 2266.5 as a mixed model: compare AIC only between models of the same kind. The
+   comparison of the two forms gives a warning, and the report gives no verdict.
 
    In Bayesian **binomial** models, the two forms also differ in their default prior on the
    standard deviation of the random effect: see `Priors`_.
@@ -1538,10 +1539,17 @@ R-style text, and its bar has **Copy** and **Save as** menus.
 The report opens with a verdict. A model is named **preferred** when it has the lowest AIC and the lowest BIC and the
 next model is more than 2 AIC units away; otherwise the report says that there is no clear winner, or that AIC and BIC
 disagree (AIC tends to favor richer models, BIC simpler ones). Cards show each model's formula with the terms it adds
-highlighted, a table gives the information criteria with ΔAIC, Akaike weights (the probability that each model is the
-best of those compared) and ΔBIC, and the likelihood ratio tests are listed as steps from a simpler to a more complex
-model ("M1 → M2, + context, χ²(2) = 84.4, p < .001: improves the fit"). Models that predict different responses
-cannot be compared: Phonometrica warns about it and gives no verdict.
+highlighted, a table gives the information criteria with ΔAIC, Akaike weights (the relative support for each model among
+those compared: they sum to 1, and say nothing about models that are not in the list) and ΔBIC, and the likelihood ratio
+tests are listed as steps from a simpler to a more complex model ("M1 → M2, + context, χ²(2) = 84.4, p < .001: improves
+the fit").
+
+Models can be compared only if they predict the same response and were fitted to the same observations. A row with a
+missing value in any variable of a model is left out of its fit, so that a model with one more predictor may be fitted to
+fewer rows: its AIC is then lower for that reason alone. When the observations are not the same, Phonometrica says how
+they differ and shows the criteria of each model without differences, tests or a verdict (the script function
+``compare()`` stops with an error). To compare such models, refit them on the rows that are complete for the variables of
+all of them.
 
 The R-style text has two parts:
 
@@ -1550,28 +1558,45 @@ The R-style text has two parts:
 A table showing each model's formula, number of parameters, AIC, BIC, and log-likelihood,
 sorted from simplest to most complex. Lower AIC and BIC indicate a better balance between
 fit and parsimony. These criteria can be used for any pair of models, whether nested or not.
+The number of parameters is the one that AIC and BIC count: for a GAM, the total effective degrees of
+freedom plus the parameters of the family (the residual variance, for a Gaussian model).
 
 **Pairwise likelihood ratio tests**
 
-For every pair of models, a likelihood ratio test (LRT) is computed:
+For every pair of models that allows it, a likelihood ratio test (LRT) is computed:
 
 - **Df**: difference in number of parameters between the two models.
 - **Chisq**: the chi-squared test statistic, :math:`-2 \cdot (\log L_{\text{simple}} - \log L_{\text{complex}})`.
 - **Pr(>Chisq)**: the *p*-value from the chi-squared distribution.
 
-The LRT is only valid when the simpler model is **nested** within the more complex one
-(i.e. the simpler model's terms are a subset of the more complex model's terms). Phonometrica
-checks this automatically and issues a warning if models do not appear to be nested, suggesting
-AIC or BIC instead.
+The LRT is only valid when the simpler model is **nested** within the more complex one, that is, when it is a special
+case of it. Phonometrica checks the fixed effects on the design matrices, so that it does not matter how the models are
+written (``y ~ a`` is nested in ``y ~ 0 + a + x``). No test is given, and a message says why, when:
 
-When two models have the same number of parameters but different terms, the LRT cannot be
-computed (Df = 0). The table shows ``--`` for these pairs.
+- the models are not nested, or are the same model;
+- they have different offsets or different families;
+- one of them contains smooth terms (see below);
+- the larger model has the lower log-likelihood, which means that one of the fits did not reach its maximum, or a model
+  has no log-likelihood.
+
+AIC remains available in the first three cases. The random effects are compared by their terms only: when those of the
+simpler model do not appear in the larger one, the test is given with a warning. A model that did not converge also gives
+a warning.
 
 .. note::
 
-   The nestedness check is heuristic — it compares formulas at the symbolic level. In rare
-   edge cases (e.g. aliased interactions, different contrast coding), it may produce false
-   warnings. If you know your models are nested, you can safely ignore the warning.
+   **Models with smooth terms.** No likelihood ratio test is given for a GAM. The smooths are penalized, so that the
+   number of parameters that a model has more than another is not a whole number, and the chi-squared distribution does
+   not hold, least of all for random smooths. Compare GAMs with AIC, and look at the tests of the smooth terms in their
+   summaries. To ask whether an effect is linear, compare ``y ~ x`` and ``y ~ s(x)`` by AIC; to ask whether the shape of
+   a curve differs between groups, look at the test of the difference smooth in ``y ~ group + s(x) + s(x, by=group)``.
+
+.. note::
+
+   **Tests of variance components.** A variance cannot be negative, so the hypothesis that it is zero lies on the edge of
+   the possible values, and the chi-squared distribution gives *p*-values that are too large (Self & Liang, 1987; Stram &
+   Lee, 1994). Phonometrica keeps these *p*-values, as lme4 does, and says in a note that the test is conservative. For a
+   single variance, as in ``(1|speaker)`` against no random effect, half the *p*-value is a better one.
 
 .. note::
 
@@ -1592,11 +1617,7 @@ computed (Df = 0). The table shows ``--`` for these pairs.
      with maximum likelihood.
 
    GAMs are not concerned: their REML (or GCV) selects the smoothing parameters, and their
-   log-likelihood is the ordinary one at the penalized fit, whatever the criterion. They are
-   compared as GAMs fitted by GCV always were: by that log-likelihood, with their parametric
-   coefficients counted as parameters. Such a likelihood ratio test is approximate (it does not
-   count the change in the effective degrees of freedom of the smooths); AIC, which counts them,
-   is the better guide between GAMs.
+   log-likelihood is the ordinary one at the penalized fit, whatever the criterion.
 
 
 Effects plots
@@ -3539,25 +3560,25 @@ frequentist test statistics:
   Hwang & Vehtari, 2014). Lower WAIC indicates better expected predictive performance.
   WAIC is reported with its standard error (SE) and the effective number of parameters
   (:math:`p_{\text{WAIC}}`), which measures model complexity on the posterior-predictive scale.
-  WAIC is computed from 1000 posterior draws at fit time.
+  WAIC is computed from 1000 posterior draws at fit time. It is unreliable when the contribution of some observations to
+  :math:`p_{\text{WAIC}}` is above 0.4; Phonometrica then says how many there are.
 - **LPPD** (log pointwise predictive density): the sum of the log-predictive densities
   at each observation, averaged over the posterior.
   :math:`\mathrm{WAIC} = -2 \cdot \mathrm{LPPD} + 2 \cdot p_{\text{WAIC}}`.
 - **LOO-IC** (leave-one-out information criterion): an alternative to WAIC based on Pareto
-  Smoothed Importance Sampling (PSIS-LOO; Vehtari, Gelman & Gabry, 2017; Phonometrica estimates
-  the shape of the generalized Pareto distribution by the method of Hosking & Wallis, 1987,
-  where the R package loo uses another estimator). Like WAIC, lower
+  Smoothed Importance Sampling (PSIS-LOO; Vehtari, Gelman & Gabry, 2017), computed as the R package
+  loo does. Like WAIC, lower
   LOO-IC indicates better predictive performance. LOO-IC is reported with its standard error
   (SE) and the effective number of parameters (:math:`p_{\text{LOO}}`). LOO-IC is generally
   preferred over WAIC because it provides per-observation Pareto :math:`k` diagnostics (see
-  below) that warn when the approximation is unreliable. When all :math:`k` values are below
-  0.7, the LOO-IC estimate is considered reliable.
+  below) that warn when the approximation is unreliable.
 - **Pareto k diagnostics**: for each observation, a Pareto :math:`k` value measures the
-  influence of that observation on the posterior. Phonometrica reports a summary of the Pareto
-  :math:`k` distribution. Values below 0.5 are good, values between 0.5 and 0.7 are acceptable,
-  and values above 0.7 indicate that the LOO-IC estimate for that observation is unreliable —
-  in that case, WAIC may be preferred, or the model should be refit (e.g. with a different
-  family or additional predictors to account for the influential observations).
+  influence of that observation on the posterior: how much the posterior would change if it were left out.
+  LOO-IC is reliable when every :math:`k` is below :math:`\min(1 - 1/\log_{10} S,\, 0.7)`, where *S* is the number of
+  posterior draws: 0.67 for 1000 draws (Vehtari et al., 2024). Phonometrica reports how many observations are above this
+  threshold, and the largest :math:`k`. For these observations LOO-IC may be unreliable, and so may WAIC, which
+  fails in the same cases without saying so. Look at them: they may be errors of measurement or outliers (the robust
+  family may then be a better choice), or come from speakers or words with very few observations.
 - **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
   computation between models: computed by quadrature for a Gaussian model without random
   effects, and with the Laplace approximation otherwise (over the hyperparameters, the
@@ -3567,8 +3588,9 @@ frequentist test statistics:
   coefficient has a proper prior. In a GAM the unpenalized part of a smooth (its straight line,
   the null space of its penalty) has a flat prior, which is improper: each such direction raises
   the log marginal likelihood by :math:`\log c`, so that it moves by :math:`-(n - M) \log c`, *M*
-  the number of these directions. Bayes factors between GAMs whose smooths have different
-  unpenalized parts therefore depend on the unit of the response.
+  the number of these directions. A Bayes factor between models whose smooths have different
+  unpenalized parts (``y ~ s(x)`` against ``y ~ x``, for instance) would therefore depend on the unit of the response:
+  Phonometrica does not give it.
 
 **Hyperparameter posteriors:**
 
@@ -3769,20 +3791,20 @@ Model comparison (Bayesian mode)
 
 When comparing Bayesian models, the **Compare** button produces:
 
-- **Information criteria table**: each model's WAIC, :math:`p_{\text{WAIC}}`, LPPD, and
-  SE(WAIC), sorted from best (lowest WAIC) to worst. If LOO-IC is available for all models,
-  the table also includes LOO-IC and :math:`p_{\text{LOO}}` columns.
-- **ΔWAIC** (and **ΔLOO-IC** when available): the difference in the information criterion
-  between each model and the best model, with its standard error computed from the pointwise
+- **Information criteria table**: each model's number of parameters, log-likelihood, WAIC and :math:`p_{\text{WAIC}}`,
+  LOO-IC and :math:`p_{\text{LOO}}`, and, when there are Bayes factors, its log-marginal likelihood, sorted from best
+  (lowest WAIC) to worst.
+- **ΔWAIC** and **ΔLOO-IC**: the difference in the information criterion
+  between two models, with its standard error computed from the pointwise
   contributions. A model whose ΔIC is within approximately 2 SE of zero is not meaningfully
-  worse than the best model.
-- **Pareto k summary**: when LOO-IC is available, the output includes a summary of the Pareto
-  :math:`k` diagnostics across all models. If any observation has :math:`k > 0.7`, a warning
-  is printed advising that the LOO-IC estimate may be unreliable for that model and that WAIC
-  should be preferred.
-- **Log-marginal likelihood** and **Bayes factors**: for each pair of models, the log Bayes
-  factor is computed as the difference of the log-marginal likelihoods. A log BF > 3
-  (BF > 20) is conventionally considered strong evidence in favor of the better model.
+  worse than the other.
+- **Pareto k summary**: whether the LOO-IC of each model is reliable (see the Pareto :math:`k` diagnostics above),
+  and the number of observations with a large contribution to :math:`p_{\text{WAIC}}`.
+- **Log Bayes factors**: for each pair of models, the difference of the log-marginal likelihoods. A log BF > 3
+  (BF > 20) is conventionally considered strong evidence in favor of the better model. No Bayes factor is given between
+  models whose smooths have different unpenalized parts, a GAM and a linear model for instance: compare them with LOO-IC.
+
+As for frequentist models, nothing is compared when the models were not fitted to the same observations.
 
 Frequentist and Bayesian models cannot be compared in the same operation — if you select a
 mix, Phonometrica will ask you to select only one type.
@@ -3791,12 +3813,32 @@ mix, Phonometrica will ask you to select only one type.
 
    **Interpreting WAIC vs LOO-IC vs AIC.** WAIC and LOO-IC are both Bayesian information
    criteria that estimate out-of-sample predictive accuracy by averaging over the posterior.
-   LOO-IC is generally preferred because it provides per-observation Pareto *k* diagnostics
-   that flag unreliable estimates. WAIC does not offer such diagnostics, but it is always
-   available (it does not require importance sampling). AIC uses the maximum-likelihood
+   LOO-IC is generally preferred because its Pareto *k* diagnostics
+   are a better guide to when it can be trusted. AIC uses the maximum-likelihood
    point estimate and does not account for prior regularization or parameter uncertainty.
-   For large samples with weak priors, all three criteria converge. For small samples or
+   For large samples with weak priors and no random effects, all three criteria converge. For small samples or
    informative priors, LOO-IC and WAIC are preferred.
+
+.. note::
+
+   **New observations of the same speakers.** In a model with random effects, LOO-IC and WAIC estimate how well the
+   model predicts a new observation *of a speaker who is already in the data* (or a word, or any other group), as in brms
+   and loo. The effect of that speaker is known from the other observations, and it absorbs whatever distinguishes one
+   speaker from another. A predictor that varies only between speakers, such as gender, age or dialect, therefore hardly
+   changes these criteria, even when its effect is large: "no clear winner" does not mean that it has no effect. For such
+   a predictor, look at its estimate and its credible interval. ``compare()`` and the Comparison tab say so in a
+   note when two models with random effects differ in their fixed effects. The same holds for the AIC of a GAM with random
+   smooths, but not for the AIC of a mixed model.
+
+.. note::
+
+   **Bayes factors depend on the priors.** The estimates of a model hardly change when a weak prior is made weaker, but
+   its marginal likelihood goes down each time, because the prior spreads its mass over values that the data exclude. A
+   Bayes factor for a predictor therefore depends on the prior of its coefficient: the wider it is, the more the factor
+   favors the model without the predictor. The same holds for the standard deviation of a random effect. The default
+   priors, which are wide and adapt to the scale of the data, are meant for estimation. Before you report a Bayes factor,
+   choose the prior of the effect in question, say which one you used, and check the result with a narrower and a wider
+   prior.
 
 
 Tips
@@ -3918,8 +3960,6 @@ References
   *Scandinavian Journal of Statistics*, 6(2), 65–70.
 - Hörmann, W. (1993). The transformed rejection method for generating Poisson random
   variables. *Insurance: Mathematics and Economics*, 12(1), 39–45.
-- Hosking, J.R.M. & Wallis, J.R. (1987). Parameter and quantile estimation for the generalized
-  Pareto distribution. *Technometrics*, 29(3), 339–349.
 - Ionides, E.L. (2008). Truncated importance sampling. *Journal of Computational and Graphical
   Statistics*, 17(2), 295–311.
 - Johnson, P.C.D. (2014). Extension of Nakagawa & Schielzeth's R²GLMM to random slopes models.
@@ -3958,6 +3998,8 @@ References
   Science*, 32(1), 1–28.
 - Smithson, M. & Verkuilen, J. (2006). A better lemon squeezer? Maximum-likelihood regression
   with beta-distributed dependent variables. *Psychological Methods*, 11(1), 54–71.
+- Self, S.G. & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio
+  tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sørbye, S.H. & Rue, H. (2014). Scaling intrinsic Gaussian Markov random field priors in
   spatial modelling. *Spatial Statistics*, 8, 39–51.
 - Sóskuthy, M. (2017). Generalised additive mixed models for dynamic analysis in linguistics: a
@@ -3966,10 +4008,14 @@ References
   speech analysis. *Journal of Phonetics*, 84, 101017.
 - Stan Development Team. *Stan Reference Manual*, section "Cholesky factors of correlation
   matrices". https://mc-stan.org/docs/reference-manual/
+- Stram, D.O. & Lee, J.W. (1994). Variance components testing in the longitudinal mixed effects model.
+  *Biometrics*, 50(4), 1171–1177.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using
   leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
+- Vehtari, A., Simpson, D., Gelman, A., Yao, Y. & Gabry, J. (2024). Pareto smoothed importance sampling.
+  *Journal of Machine Learning Research*, 25(72), 1–58.
 - Venables, W.N. & Ripley, B.D. (2002). *Modern Applied Statistics with S* (4th ed.). Springer.
 - Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely
   applicable information criterion in singular learning theory. *Journal of Machine Learning
@@ -3994,6 +4040,8 @@ References
   CRC Press.
 - Wood, S.N., Pya, N. & Säfken, B. (2016). Smoothing parameter and model selection for general
   smooth models. *Journal of the American Statistical Association*, 111(516), 1548–1563.
+- Zhang, J. & Stephens, M.A. (2009). A new and efficient estimation method for the generalized Pareto
+  distribution. *Technometrics*, 51(3), 316–325.
 
 
 .. |save| image:: ../icons/save.svg

@@ -76,6 +76,17 @@ target_include_directories(test_prior_density BEFORE PRIVATE
 target_link_libraries(test_prior_density PRIVATE phon_engine)
 set_target_properties(test_prior_density PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
+# ctest case psis (fix batch 22, audit A6-F2): PSIS-LOO and the pointwise p_WAIC (phon/analysis/psis.hpp, waic.hpp)
+# against the R package loo. Excluded from a plain build; build_test_binaries builds it.
+add_executable(test_psis EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_psis.cpp)
+target_include_directories(test_psis BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/shim
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/phon/third_party
+)
+target_link_libraries(test_psis PRIVATE phon_engine)
+set_target_properties(test_psis PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
 # ctest case sampling_streams (audit A8-F10): the random streams and samplers of phon/analysis/sampling.hpp (fixed
 # draws, moments, the standard's value of std::mt19937_64). Excluded from a plain build; build_test_binaries builds it.
 add_executable(test_sampling EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/test_sampling.cpp

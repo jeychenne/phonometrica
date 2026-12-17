@@ -1,0 +1,303 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2026 Julien Eychenne                                                                                  *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 17/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: test of the comparison of models (phon/analysis/model_comparison.cpp) in the cases a script cannot make, in*
+ * the Comparison tab, and after a save and reload of an analysis. Runs offscreen on the files of                      *
+ * test/data/model_comparison (gen_reference_model_comparison.R), given as the first argument.                         *
+ *                                                                                                                     *
+ *  - Audit A6-F9: a larger model with the lower log-likelihood gives no test (it was shown as 0 with p = 1); nor does *
+ *    a log-likelihood that is not a number; a fit that did not converge gives a warning.                              *
+ *  - Audit A6-F1: with three Bayesian models, every pair is in the order of the list, whatever the order of the rows, *
+ *    and the Comparison tab names the right model.                                                                    *
+ *  - Audit A6-F3, F8: the tab shows no likelihood ratio test for GAMs, and no difference, test or Bayes factor for    *
+ *    models fitted to different rows.                                                                                 *
+ *  - The fields added for these comparisons survive a save and reload, and reloaded models compare as they did before *
+ *    the save. A file without them opens: its LOO-IC, computed with a wrong Pareto k, is dropped.                     *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <clocale>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <phon/runtime.hpp>
+#include <phon/analysis/model_comparison.hpp>
+#include <phon/application/analysis.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/gui/analysis_view.hpp>
+#include <phon/utils/file_system.hpp>
+
+using namespace phonometrica;
+using stats::LrtStatus;
+
+static int g_failures = 0;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-110s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition) g_failures++;
+}
+
+static bool same(const Array<double> &a, const Array<double> &b)
+{
+	if (a.size() != b.size()) return false;
+	for (intptr_t i = 0; i < a.size(); i++)
+		if (a[i] != b[i] && !(std::isnan(a[i]) && std::isnan(b[i]))) return false;
+	return true;
+}
+
+static bool contains(const std::vector<String> &messages, const char *what)
+{
+	for (auto &m : messages)
+		if (std::string(m.data(), (size_t) m.size()).find(what) != std::string::npos) return true;
+	return false;
+}
+
+// The text of the Comparison tab for all the models of an analysis.
+static QString comparison_tab(AnalysisView &view)
+{
+	for (auto *b : view.findChildren<QPushButton *>())
+		if (b->text() == QStringLiteral("Compare…")) b->click();
+	auto *text = view.findChild<QPlainTextEdit *>(QStringLiteral("comparisonText"));
+	return text ? text->toPlainText() : QString();
+}
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+	std::setlocale(LC_NUMERIC, "C");
+	if (argc < 2)
+	{
+		std::fprintf(stderr, "usage: %s <test/data directory>\n", argv[0]);
+		return 2;
+	}
+	const String data_dir(QDir(QString::fromLocal8Bit(argv[1])).absolutePath().toUtf8().constData());
+
+	Runtime rt;
+	{
+		// Preferences come from an empty phon.settings, not from the user's profile (see test_annotation_view.cpp).
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Project::preinitialize(rt);
+	Project::create(rt);
+	Project::initialize(rt);
+	Settings::initialize(&rt, String(argv[0]));
+
+	auto *project = Project::get();
+	auto open = [&](const char *name) -> Handle<DataTable> {
+		String path = project->import_file(filesystem::join(data_dir, name));
+		for (auto &ds : project->get_datasets())
+			if (ds->path() == path) { ds->open(); return Handle<DataTable>(ds.get()); }
+		std::fprintf(stderr, "cannot open %s\n", name);
+		std::exit(2);
+	};
+	auto data = open("model_comparison/nesting.tsv");
+
+	// ── A6-F9: fits that failed ──────────────────────────────────────────────────────────────────────────────────────
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, data);
+		analysis->fit("y ~ z");
+		analysis->fit("y ~ z + w");
+		const stats::Model small = analysis->model(0), large = analysis->model(1);
+		auto r = stats::anova_compare({&small, &large});
+		check(r.pairs[0].status == LrtStatus::Tested && r.pairs[0].nested && r.warnings.empty(), "y ~ z in y ~ z + w: a test");
+
+		stats::Model worse = large;
+		worse.loglik = small.loglik - 3;
+		r = stats::anova_compare({&small, &worse});
+		check(r.pairs[0].status == LrtStatus::WorseFit && std::isnan(r.pairs[0].chisq) && std::isnan(r.pairs[0].p_value)
+		      && contains(r.warnings, "did not reach its maximum"), "the larger model fits worse: no test, a warning");
+		worse.loglik = small.loglik - 1e-6;
+		r = stats::anova_compare({&small, &worse});
+		check(r.pairs[0].status == LrtStatus::Tested && r.pairs[0].chisq == 0 && r.pairs[0].p_value == 1,
+		      "worse by rounding only: chi-squared 0, p = 1");
+		worse.loglik = std::nan("");
+		r = stats::anova_compare({&worse, &small});
+		check(r.pairs[0].status == LrtStatus::NoLogLik && contains(r.warnings, "no log-likelihood"), "no log-likelihood: no test, a warning");
+		worse = large;
+		worse.converged = false;
+		r = stats::anova_compare({&small, &worse});
+		check(r.pairs[0].status == LrtStatus::Tested && contains(r.warnings, "Model 2 did not converge"), "no convergence: a warning");
+
+		// Without the design matrices (a file that lacks them), the terms of the formulas decide.
+		stats::Model bare = large;
+		bare.X = Array<double>();
+		r = stats::anova_compare({&small, &bare});
+		check(r.pairs[0].status == LrtStatus::Tested && r.pairs[0].nested && r.warnings.empty(), "without design matrix: nested by its terms");
+		analysis->fit("y ~ 0 + a + z");
+		bare = analysis->model(2);
+		bare.X = Array<double>();
+		r = stats::anova_compare({&small, &bare});
+		check(r.pairs[0].status == LrtStatus::Tested && !r.pairs[0].nested && contains(r.warnings, "do not appear to be nested"),
+		      "without design matrix: a test with a warning when the terms do not show the nesting");
+
+		// The same rows, another response under the same name.
+		stats::Model other = large;
+		for (intptr_t i = 0; i < other.y.size(); i++) other.y[i] *= 1000;
+		r = stats::anova_compare({&small, &other});
+		check(!r.same_data && r.pairs[0].status == LrtStatus::NotComparable && contains(r.warnings, "not the same values of the response"),
+		      "the response in other units: not comparable");
+	}
+
+	// ── A6-F1: three Bayesian models, the best one in the middle of the list ─────────────────────────────────────────
+	auto priors = stats::PriorSpec::default_spec();
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, data);
+		analysis->fit("y ~ z", "gaussian", nullptr, &priors);
+		analysis->fit("y ~ x + (1 | g)", "gaussian", nullptr, &priors);
+		analysis->fit("y ~ a", "gaussian", nullptr, &priors);
+		std::vector<const stats::Model *> models;
+		for (int i = 0; i < 3; i++) models.push_back(&analysis->model(i));
+		auto r = stats::bayesian_compare(models);
+		bool ok = r.pairs.size() == 3 && r.rows[0].original_index == 1;
+		const int first[3] = {0, 0, 1}, second[3] = {1, 2, 2};
+		for (size_t k = 0; ok && k < 3; k++)
+		{
+			auto &p = r.pairs[k];
+			auto &ma = *models[first[k]], &mb = *models[second[k]];
+			ok = r.rows[p.index_a].original_index == first[k] && r.rows[p.index_b].original_index == second[k]
+			     && p.log_bf == ma.log_marginal - mb.log_marginal && p.delta_waic == ma.waic - mb.waic && p.delta_loo == ma.loo_ic - mb.loo_ic;
+		}
+		check(ok, "three Bayesian models: the pairs are in the order of the list, not of the criteria");
+
+		AnalysisView view(analysis);
+		const QString text = comparison_tab(view);
+		check(text.contains(QRegularExpression("Model 1 vs Model 2 +-[0-9.]+ .*favours Model 2"))
+		      && text.contains(QRegularExpression("Model 2 vs Model 3 +[0-9.]+ .*favours Model 2")),
+		      "the Comparison tab: both Bayes factors of model 2 favour it");
+		check(text.contains(QStringLiteral("Model 2: Pareto k:")), "the Comparison tab: Pareto k of each model");
+	}
+
+	// ── A6-F3, F8: GAMs and different rows in the Comparison tab ─────────────────────────────────────────────────────
+	{
+		auto gams = Handle<Analysis>::make(nullptr, data);
+		gams->fit("y ~ x");
+		gams->fit("y ~ s(x)");
+		AnalysisView view(gams);
+		QString text = comparison_tab(view);
+		check(text.contains(QStringLiteral("No likelihood ratio test is given for models with smooth terms")) && !text.contains(QStringLiteral("Chisq"))
+		      && text.contains(QStringLiteral("6.80")), "GAMs: no table of tests, a note, the EDF as number of parameters");
+
+		auto rows = Handle<Analysis>::make(nullptr, data);
+		rows->fit("y ~ z1");
+		rows->fit("y ~ z1 + w1");
+		AnalysisView view2(rows);
+		text = comparison_tab(view2);
+		check(text.contains(QStringLiteral("not fitted to the same observations")) && text.contains(QStringLiteral("AIC")) && !text.contains(QStringLiteral("Chisq")),
+		      "different rows: the criteria and a warning, no test");
+
+		auto bayes = Handle<Analysis>::make(nullptr, data);
+		bayes->fit("y ~ z1", "gaussian", nullptr, &priors);
+		bayes->fit("y ~ w1", "gaussian", nullptr, &priors);
+		AnalysisView view3(bayes);
+		text = comparison_tab(view3);
+		check(text.contains(QStringLiteral("not fitted to the same observations")) && text.contains(QStringLiteral("WAIC"))
+		      && !text.contains(QStringLiteral("log BF")) && !text.contains(QStringLiteral("Pairwise")), "different rows, Bayesian: no difference, no Bayes factor");
+	}
+
+	// ── Save and reload ──────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		QTemporaryDir tmp;
+		auto analysis = Handle<Analysis>::make(nullptr, data);
+		const char *formulas[4] = {"y ~ x", "y ~ s(x) + s(g, bs=re)", "y ~ z1 + (1 | g)", "y ~ s(x)"};
+		for (auto f : formulas) analysis->fit(f, "gaussian", nullptr, &priors);
+		analysis->fit("y ~ x");
+		analysis->fit("y ~ s(x)");
+		const QString path = QDir(tmp.path()).filePath(QStringLiteral("comparison.phon-analysis"));
+		analysis->write_recovery_copy(String(path.toUtf8().constData()));
+		auto reload = [&](const QString &p) {
+			auto out = Handle<Analysis>::make(nullptr, String(p.toUtf8().constData()));
+			try
+			{
+				out->open();
+			}
+			catch (std::exception &e)
+			{
+				check(false, std::string("reload fails: ") + e.what());
+			}
+			return out;
+		};
+		auto reloaded = reload(path);
+		check(reloaded->model_count() == 6, "the analysis is reloaded with its six models");
+		if (reloaded->model_count() != 6) return 1;
+		for (int i = 0; i < 6; i++)
+		{
+			auto &a = analysis->model(i), &b = reloaded->model(i);
+			bool ok = same(a.p_waic_i, b.p_waic_i) && same(a.pareto_k, b.pareto_k) && a.source_row_count == b.source_row_count
+			          && a.flat_directions() == b.flat_directions() && a.criterion_parameters() == b.criterion_parameters()
+			          && (a.pareto_k_threshold == b.pareto_k_threshold || (std::isnan(a.pareto_k_threshold) && std::isnan(b.pareto_k_threshold)));
+			check(ok && b.source_row_count == 240 && b.flat_directions() == (i == 1 || i == 3 || i == 5 ? 1 : 0) && b.p_waic_i.size() == (i < 4 ? b.nobs : 0),
+			      std::string(a.formula.data()) + (i < 4 ? " (Bayesian)" : "") + ": the new fields after reload = before");
+		}
+		// The text of a comparison, or the error it raises.
+		auto text = [](Analysis &an, int i, int j) -> std::string {
+			try { return stats::format_comparison_text(an.model(i), an.model(j)).data(); }
+			catch (std::exception &e) { return std::string("error: ") + e.what(); }
+		};
+		bool ok = true;
+		const int pairs[4][2] = {{0, 1}, {1, 3}, {0, 2}, {4, 5}};
+		for (auto &p : pairs) ok = ok && text(*analysis, p[0], p[1]) == text(*reloaded, p[0], p[1]);
+		check(ok, "the comparisons of the reloaded models are those of the models as fitted");
+		check(text(*reloaded, 0, 1).find("have no Bayes factor") != std::string::npos, "reloaded: no Bayes factor between a line and a GAM");
+		check(text(*reloaded, 1, 3).find("Log Bayes factor") != std::string::npos, "reloaded: a Bayes factor between GAMs with the same smooth");
+		check(text(*reloaded, 0, 2).find("error: The models were not fitted to the same observations") == 0, "reloaded: different rows are an error");
+		auto refitted = stats::bayesian_compare({&analysis->model(0), &reloaded->model(0)});
+		check(refitted.comparable() && refitted.pairs[0].delta_loo == 0, "a model as fitted and the same one reloaded can be compared");
+
+		// A file written before these fields.
+		QFile in(path);
+		check(in.open(QIODevice::ReadOnly), "the file is read");
+		QString xml = QString::fromUtf8(in.readAll());
+		for (auto tag : {"PWaicI", "ParetoKThreshold", "SourceRowCount", "FreeDim"})
+		{
+			const qsizetype before = xml.size();
+			xml.remove(QRegularExpression(QStringLiteral("<%1>[^<]*</%1>").arg(QLatin1String(tag))));
+			check(xml.size() < before, std::string("<") + tag + "> was in the file");
+		}
+		const QString old_path = QDir(tmp.path()).filePath(QStringLiteral("old.phon-analysis"));
+		QFile out(old_path);
+		check(out.open(QIODevice::WriteOnly) && out.write(xml.toUtf8()) > 0, "a file without them is written");
+		out.close();
+		auto old = reload(old_path);
+		check(old->model_count() == 6, "the file without them is reloaded");
+		if (old->model_count() == 6)
+		{
+			auto &m = old->model(0);
+			check(std::isnan(m.loo_ic) && m.pareto_k.empty() && m.elpd_loo_i.empty() && m.waic == analysis->model(0).waic,
+			      "its LOO-IC and Pareto k are dropped, its WAIC is kept");
+			check(text(*old, 0, 1).find("have no Bayes factor") != std::string::npos && text(*old, 1, 3).find("Log Bayes factor") != std::string::npos,
+			      "its models are compared: Bayes factors as above");
+			check(text(*old, 0, 2).find("error: The models were not fitted to the same observations") == 0, "its models with different rows are refused");
+			check(text(*old, 4, 5).find("No likelihood ratio test") != std::string::npos, "its frequentist GAM has no test");
+		}
+	}
+
+	std::printf("\n%d failure(s)\n", g_failures);
+	return g_failures ? 1 : 0;
+}

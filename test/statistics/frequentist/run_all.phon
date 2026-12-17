@@ -217,6 +217,11 @@ import test_gam_satterthwaite
 # (the audit's notes for A8).
 import test_gam_b15
 
+# Comparison of models (fix batch 22, audit A6-F3, F8, F9, F13): nesting by
+# the design matrices, offsets, families, no likelihood ratio test for GAMs,
+# models fitted to different rows, against lm, glm and lmer.
+import test_model_comparison
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

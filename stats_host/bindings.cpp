@@ -630,6 +630,8 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("p_loo", [](const Model &m) { return m.p_loo; });
 	rt.add_field<Model>("se_loo", [](const Model &m) { return m.se_loo; });
 	rt.add_field<Model>("pareto_k", [](const Model &m) { return to_numarray(m.pareto_k); });
+	rt.add_field<Model>("pareto_k_threshold", [](const Model &m) { return m.pareto_k_threshold; });
+	rt.add_field<Model>("p_waic_i", [](const Model &m) { return to_numarray(m.p_waic_i); });
 	rt.add_field<Model>("posterior_mean",
 	                    [](const Model &m) { return to_numarray(m.posterior_mean); });
 	rt.add_field<Model>("posterior_mode",
@@ -1282,11 +1284,27 @@ void register_evaluate(Runtime &rt)
 // compare() prints, for the validation suites. One row per model, sorted by
 // number of parameters: "Model" (1 or 2), "npar", "logLik", "AIC", "BIC",
 // "deviance"; on the second row "Chisq", "df" and "p" of the likelihood
-// ratio test (NaN on the first); "Note": the comparison's notes (e.g. REML
-// fits refitted by ML), joined.
+// ratio test (NaN on the first, and without a test), and "Status", why there
+// is no test ("tested" for a test: see stats::lrt_status_text); "Note" and
+// "Warning": the notes of the comparison (e.g. REML fits refitted by ML) and
+// its warnings, joined ("none" without any). Models fitted to different rows, an error in
+// compare(), give a table without a test, as the interface shows them.
+//
+// bayes_comparison(m1, m2) -> Table: the same for Bayesian models, model 1
+// against model 2 in the order of the arguments: log_bf, delta_waic, se_waic,
+// delta_loo, se_loo (NaN where there is none), flat_1, flat_2 (number of
+// coefficients with a flat prior), notes, warnings.
+//
+// comparison_text(m1, m2) -> String: the text compare() prints.
 void register_compare_table(Runtime &rt)
 {
-	rt.add_function("compare_table", [](Isolate &iso, const stats::Model &m1, const stats::Model &m2) -> Handle<Dataset> {
+	auto joined = [](const std::vector<String> &lines) {
+		String out;
+		for (auto &l : lines) { if (!out.empty()) out.append(String(" ")); out.append(l); }
+		return out;
+	};
+
+	rt.add_function("compare_table", [joined](Isolate &iso, const stats::Model &m1, const stats::Model &m2) -> Handle<Dataset> {
 		try
 		{
 			std::vector<const stats::Model *> models = { &m1, &m2 };
@@ -1295,9 +1313,8 @@ void register_compare_table(Runtime &rt)
 			const double nan = std::numeric_limits<double>::quiet_NaN();
 			Array<double> idx(k, 0.0), npar(k, 0.0), ll(k, 0.0), aic(k, 0.0), bic(k, 0.0), dev(k, 0.0);
 			Array<double> chisq(k, nan), df(k, nan), p(k, nan);
-			Array<String> note(k, String());
-			String notes;
-			for (auto &n : result.notes) { if (!notes.empty()) notes.append(String(" ")); notes.append(n); }
+			Array<String> note(k, result.notes.empty() ? String("none") : joined(result.notes)), status(k, String("tested"));
+			Array<String> warning(k, result.warnings.empty() ? String("none") : joined(result.warnings));
 			for (intptr_t i = 0; i < k; i++)
 			{
 				auto &r = result.rows[(size_t) i];
@@ -1307,13 +1324,13 @@ void register_compare_table(Runtime &rt)
 				aic[i] = r.aic;
 				bic[i] = r.bic;
 				dev[i] = r.deviance;
-				note[i] = notes;
 			}
 			for (auto &pr : result.pairs)
 			{
 				chisq[pr.index_b] = pr.chisq;
-				df[pr.index_b] = (double) pr.df_diff;
+				df[pr.index_b] = pr.df_diff;
 				p[pr.index_b] = pr.p_value;
+				if (pr.status != stats::LrtStatus::Tested) status[pr.index_b] = String(stats::lrt_status_text(pr.status));
 			}
 			auto ds = Handle<Dataset>::make();
 			ds->set_row_count(k);
@@ -1326,8 +1343,48 @@ void register_compare_table(Runtime &rt)
 			ds->add_numeric_column(String("Chisq"), chisq.data(), k);
 			ds->add_numeric_column(String("df"), df.data(), k);
 			ds->add_numeric_column(String("p"), p.data(), k);
+			ds->add_text_column(String("Status"), status);
 			ds->add_text_column(String("Note"), note);
+			ds->add_text_column(String("Warning"), warning);
 			return ds;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+
+	rt.add_function("bayes_comparison", [joined](Isolate &iso, const stats::Model &m1, const stats::Model &m2) -> Table {
+		try
+		{
+			std::vector<const stats::Model *> models = { &m1, &m2 };
+			auto result = stats::bayesian_compare(models);
+			auto &p = result.pairs.at(0);
+			if (result.rows[p.index_a].original_index != 0 || result.rows[p.index_b].original_index != 1)
+				throw error("bayesian_compare: the pair is not in the order of the arguments");
+			Table out;
+			auto put = [&](const char *key, double v) { out.set(Variant::make(String(key)), Variant::make(v)); };
+			put("log_bf", p.log_bf);
+			put("delta_waic", p.delta_waic);
+			put("se_waic", p.se_diff);
+			put("delta_loo", p.delta_loo);
+			put("se_loo", p.se_loo_diff);
+			put("flat_1", (double) m1.flat_directions());
+			put("flat_2", (double) m2.flat_directions());
+			out.set(Variant::make(String("notes")), Variant::make(joined(result.notes)));
+			out.set(Variant::make(String("warnings")), Variant::make(joined(result.warnings)));
+			return out;
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+	});
+
+	rt.add_function("comparison_text", [](Isolate &iso, const stats::Model &m1, const stats::Model &m2) -> String {
+		try
+		{
+			return stats::format_comparison_text(m1, m2);
 		}
 		catch (std::exception &e)
 		{

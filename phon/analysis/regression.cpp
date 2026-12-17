@@ -1998,6 +1998,27 @@ static SmoothTest random_effect_test(intptr_t m, const std::vector<SmoothColumnR
 	return res;
 }
 
+// Dimension of the space that the penalties of a smooth leave free: its number
+// of coefficients minus the rank of their sum (each scaled to a norm of 1).
+static intptr_t free_dimension(const SmoothColumnRange &sr)
+{
+	using namespace Eigen;
+	if (sr.basis == "re" || sr.basis == "fs") return 0;
+	const intptr_t q = sr.col_count;
+	MatrixXd sum = MatrixXd::Zero(q, q);
+	for (size_t m = 0; m < sr.penalties.size(); m++)
+	{
+		Map<const Matrix<double>> S(sr.penalties[m].data(), q, q);
+		const double norm = S.norm();
+		if (norm > 0) sum += S / norm;
+	}
+	SelfAdjointEigenSolver<MatrixXd> es(0.5 * (sum + sum.transpose()).eval(), EigenvaluesOnly);
+	const double tol = std::max(es.eigenvalues().maxCoeff(), 0.0) * 1e-10;
+	intptr_t k = 0;
+	for (intptr_t i = 0; i < q; i++) if (!(es.eigenvalues()[i] > tol)) k++;
+	return k;
+}
+
 // Per-smooth EDF and significance test, as mgcv's summary.gam. Adapted from
 // the loop over the smooth terms of summary.gam and the edf1 of
 // gam.fit3.post.proc, mgcv 1.9-3 (Copyright (C) Simon N. Wood; GNU GPL version
@@ -2024,6 +2045,7 @@ smooth_term_tests(const std::vector<SmoothColumnRange> &ranges, const Eigen::Vec
 		sm.col_start = sr.col_start;
 		sm.col_count = sr.col_count;
 		sm.n_penalties = (intptr_t) sr.penalties.size();
+		sm.free_dim = free_dimension(sr);
 		sm.factor = sr.factor;
 
 		// edf = Σ diag(F); edf1 = Σ (2F − F²)_jj, the alternative EDF that

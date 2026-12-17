@@ -6,11 +6,11 @@ Libraries
 ---------
 
 Phonometrica uses (parts of) the following open source libraries, sometimes with modifications. Fast Track is not
-included as code: Phonometrica reimplements its method. librosa, mgcv, lmerTest, DHARMa, R and NumPy are not included as
-libraries either: some of their routines are translated or adapted in Phonometrica's own source files, which carry
-their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the parts
-adapted from Praat, librosa, Fast Track, mgcv, lmerTest, DHARMa, R and NumPy, and :ref:`ack-references` for the programs that
-Phonometrica follows as references without including any of their code.
+included as code: Phonometrica reimplements its method. librosa, mgcv, lmerTest, DHARMa, loo, R and NumPy are not
+included as libraries either: some of their routines are translated or adapted in Phonometrica's own source files, which
+carry their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the parts
+adapted from Praat, librosa, Fast Track, mgcv, lmerTest, DHARMa, loo, R and NumPy, and :ref:`ack-references` for the
+programs that Phonometrica follows as references without including any of their code.
 
 .. list-table::
    :widths: 18 34 16 32
@@ -72,6 +72,10 @@ Phonometrica follows as references without including any of their code.
      - Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen
      - GPL-2+
      - `CRAN.R-project.org/package=lmerTest <https://CRAN.R-project.org/package=lmerTest>`_
+   * - loo
+     - Aki Vehtari, Jonah Gabry, Måns Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew Gelman
+     - GPL-3+
+     - `CRAN.R-project.org/package=loo <https://CRAN.R-project.org/package=loo>`_
    * - Lucide icons
      - Lucide contributors
      - ISC
@@ -248,11 +252,6 @@ its validation suite. No code of theirs is used. The versions are those of the v
      - GPL-2+
      - Method reimplemented (Gaussian mixed models, Bates et al. 2015); conventions (formula syntax of random
        effects, singular fits, two-stage fit of non-Gaussian mixed models); validated against
-   * - `loo <https://CRAN.R-project.org/package=loo>`_ 2.8.0
-     - Aki Vehtari, Jonah Gabry, Måns Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew Gelman
-     - GPL-3+
-     - Method reimplemented from the publications (WAIC, PSIS-LOO; another estimator of the Pareto shape); validated
-       against
    * - `MASS <https://CRAN.R-project.org/package=MASS>`_ 7.3-65
      - Brian Ripley and Bill Venables
      - GPL-2 / GPL-3
@@ -427,6 +426,20 @@ Phonometrica, please cite:
 - Hartig, F. (2024). DHARMa: Residual diagnostics for hierarchical (multi-level / mixed) regression models. R package
   version 0.4.7. https://CRAN.R-project.org/package=DHARMa
 
+Leave-one-out cross-validation by Pareto smoothed importance sampling (PSIS-LOO) is adapted from the R package loo,
+version 2.8.0, by Aki Vehtari, Jonah Gabry, Måns Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew
+Gelman (GPL-3 or later): the smoothing of the importance weights and the pointwise estimates (``do_psis_i``,
+``psis_smooth_tail``, ``n_pareto``, ``pointwise_loo_calcs``), the fit of the generalized Pareto distribution by the method
+of Zhang & Stephens (2009) with loo's weak prior on its shape (``gpdfit``, ``lx``, ``adjust_k_wip``, ``qgpd``) and the
+threshold of the Pareto *k* diagnostic (``ps_khat_threshold``). The warning about the pointwise effective numbers of
+parameters of WAIC follows loo's convention. The results are validated against loo 2.8.0. If you report LOO or WAIC
+computed by Phonometrica, please cite:
+
+- Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out cross-validation
+  and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
+- Vehtari, A., Simpson, D., Gelman, A., Yao, Y. & Gabry, J. (2024). Pareto smoothed importance sampling. *Journal of
+  Machine Learning Research*, 25(72), 1–58.
+
 Some routines are translated or adapted from R itself (R Core Team, see `r-project.org <https://www.r-project.org>`_):
 ``stirlerr`` and ``bd0``, the terms of Catherine Loader's saddle-point expansions, are translated from R's
 mathematical library nmath (``stirlerr.c``, ``bd0.c``; Copyright (C) 2000 The R Core Team; GPL-2 or later), and the
@@ -475,8 +488,8 @@ distributed under the 3-Clause BSD License. NumPy's notices, which its licence r
     ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
     THE POSSIBILITY OF SUCH DAMAGE.
 
-The code translated or adapted from mgcv, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa (GPL-3
-or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
+The code translated or adapted from mgcv, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa and loo
+(GPL-3 or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
 BSD License allows its inclusion provided that its notice is kept.
 
 Gaussian mixed models reimplement the method of lme4 (Douglas Bates, Martin Mächler, Ben Bolker and Steven Walker;
@@ -502,11 +515,8 @@ on the degrees of freedom of the Student *t* is the documented default of brms (
 other default priors are its own, not those of brms. If you report a Bayesian model fitted with Phonometrica, please
 cite Rue, Martino & Chopin (2009) and, for the default priors, Simpson et al. (2017).
 
-WAIC and PSIS-LOO follow Gelman, Hwang & Vehtari (2014) and Vehtari, Gelman & Gabry (2017), the methods of the loo
-package (Aki Vehtari, Jonah Gabry and others; GPL-3 or later), against which they are validated. The shape of the
-generalized Pareto distribution is estimated by the method of Hosking & Wallis (1987), where loo uses another
-estimator, so that the Pareto *k* values may differ from loo's; no loo code is used. If you report WAIC or LOO,
-please cite Vehtari, Gelman & Gabry (2017).
+WAIC follows Gelman, Hwang & Vehtari (2014) and is validated against the R package loo; the code is Phonometrica's own.
+PSIS-LOO is adapted from loo, see above.
 
 glmmTMB (Brooks et al. 2017), TMB (Kristensen et al. 2016) and brms (Bürkner 2017) served only as references for
 results: Phonometrica's mixed models of the non-Gaussian families and of the Student *t*, and its Bayesian models, are

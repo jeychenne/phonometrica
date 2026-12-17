@@ -638,6 +638,8 @@ void Analysis::write()
 		add_data_node(mn, "Y", doubles_to_string(m.y));
 		if (!m.source_rows.empty())
 			add_data_node(mn, "SourceRows", intptrs_to_string(m.source_rows));
+		if (m.source_row_count > 0)
+			add_data_node(mn, "SourceRowCount", String::convert(m.source_row_count));
 		// The offset at the rows of the fit, and its mean (the value of the
 		// offset in marginal means and effect plots), so that predict(model)
 		// and the post hoc tables of a reloaded model add it (audit A7-F3).
@@ -687,13 +689,18 @@ void Analysis::write()
 		add_data_node(mn, "SEWAIC", format_scalar(m.se_waic));
 		if (!m.elpd_i.empty())
 			add_data_node(mn, "ElpdI", doubles_to_string(m.elpd_i));
+		if (!m.p_waic_i.empty())
+			add_data_node(mn, "PWaicI", doubles_to_string(m.p_waic_i));
 		add_data_node(mn, "LOOIC", format_scalar(m.loo_ic));
 		add_data_node(mn, "PLOO", format_scalar(m.p_loo));
 		add_data_node(mn, "SELOO", format_scalar(m.se_loo));
 		if (!m.elpd_loo_i.empty())
 			add_data_node(mn, "ElpdLooI", doubles_to_string(m.elpd_loo_i));
 		if (!m.pareto_k.empty())
+		{
 			add_data_node(mn, "ParetoK", doubles_to_string(m.pareto_k));
+			add_data_node(mn, "ParetoKThreshold", format_scalar(m.pareto_k_threshold));
+		}
 		add_data_node(mn, "RSE", format_scalar(m.rse));
 		add_data_node(mn, "DfResidual", String::convert(m.df_residual));
 		add_data_node(mn, "R2", format_scalar(m.r2));
@@ -799,6 +806,8 @@ void Analysis::write()
 					add_data_node(sn, "Factor", sm.factor);
 				add_data_node(sn, "Basis", sm.basis);
 				add_data_node(sn, "K", String::convert(sm.k));
+				if (sm.free_dim >= 0)
+					add_data_node(sn, "FreeDim", String::convert(sm.free_dim));
 				add_data_node(sn, "Edf", format_scalar(sm.edf));
 				add_data_node(sn, "RefDf", format_scalar(sm.ref_df));
 				add_data_node(sn, "FStat", format_scalar(sm.F_stat));
@@ -1152,6 +1161,7 @@ void Analysis::load()
 					else if (name == "Residuals") m.residuals = parse_doubles(text);
 					else if (name == "Y")        m.y = parse_doubles(text);
 					else if (name == "SourceRows") m.source_rows = parse_intptrs(text);
+					else if (name == "SourceRowCount") m.source_row_count = std::max<intptr_t>(0, String(text).to_int());
 					else if (name == "Offset")   m.offset = parse_doubles(text);
 					else if (name == "OffsetMean") m.offset_mean = parse_double_safe(text);
 					else if (name == "SmoothLogLambda") m.smooth_log_lambda = parse_doubles(text);
@@ -1187,11 +1197,13 @@ void Analysis::load()
 					else if (name == "LPPD")     m.lppd = parse_double_safe(text);
 					else if (name == "SEWAIC")   m.se_waic = parse_double_safe(text);
 					else if (name == "ElpdI")    m.elpd_i = parse_doubles(text);
+					else if (name == "PWaicI")   m.p_waic_i = parse_doubles(text);
 					else if (name == "LOOIC")    m.loo_ic = parse_double_safe(text);
 					else if (name == "PLOO")     m.p_loo = parse_double_safe(text);
 					else if (name == "SELOO")    m.se_loo = parse_double_safe(text);
 					else if (name == "ElpdLooI") m.elpd_loo_i = parse_doubles(text);
 					else if (name == "ParetoK")  m.pareto_k = parse_doubles(text);
+					else if (name == "ParetoKThreshold") m.pareto_k_threshold = parse_double_safe(text);
 					else if (name == "RSE")      m.rse = parse_double_safe(text);
 					else if (name == "DfResidual") m.df_residual = String(text).to_int();
 					else if (name == "R2")       m.r2 = parse_double_safe(text);
@@ -1321,6 +1333,7 @@ void Analysis::load()
 								else if (sfn == "Factor")    sm.factor = sft;
 								else if (sfn == "Basis")     sm.basis = sft;
 								else if (sfn == "K")         sm.k = String(sft).to_int();
+								else if (sfn == "FreeDim")   sm.free_dim = std::max<intptr_t>(0, String(sft).to_int());
 								else if (sfn == "Edf")       sm.edf = parse_double_safe(sft);
 								else if (sfn == "RefDf")     sm.ref_df = parse_double_safe(sft);
 								else if (sfn == "FStat")     sm.F_stat = parse_double_safe(sft);
@@ -1782,6 +1795,17 @@ void Analysis::load()
 				// Normalized residuals are not stored: rebuild them from the
 				// residuals, ρ and the series starts.
 				m.compute_ar_residuals();
+				// PSIS-LOO computed by a version that fitted the Pareto
+				// distribution to the logarithms of the weights (audit A6-F2; no
+				// threshold was saved then): its k says nothing about
+				// reliability, so that neither it nor the LOO-IC is kept. The
+				// model has to be fitted again to have them.
+				if (!m.pareto_k.empty() && !std::isfinite(m.pareto_k_threshold))
+				{
+					m.pareto_k = Array<double>();
+					m.elpd_loo_i = Array<double>();
+					m.loo_ic = m.p_loo = m.se_loo = std::nan("");
+				}
 				// Random smooths: a formula saved before the meaning of its
 				// spelling changed (the default version of s(x, g, bs=fs), or
 				// m=1 before the thin plate version) is spelled as the version
