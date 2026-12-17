@@ -410,9 +410,10 @@ The report contains four blocks per visible channel:
   more than 1.3 times as long or as short as both of its neighbours.
 - **Voicing**: the fraction of analysed frames classified as voiced by the pitch tracker
   (equivalent to ``1 − fraction of locally unvoiced frames`` in Praat's voice report).
-- **Pitch**: the mean F0 over voiced frames in the Praat pitch contour, i.e. Praat's "Mean pitch".
-  This will differ slightly from ``1/mean_period`` in general (arithmetic mean over voiced frames
-  vs. harmonic mean over consecutive in-range pulses).
+- **Pitch**: the mean of the Praat pitch contour over the selection, i.e. Praat's "Mean pitch". As in
+  Praat, the contour is interpolated between frames, up to the exact ends of the selection, and its
+  unvoiced parts are left out. The mean will differ slightly from ``1/mean_period`` in general
+  (arithmetic mean over the contour vs. harmonic mean over consecutive in-range pulses).
 - **Jitter**: five period-perturbation measures.
 
   - *Local*: mean absolute difference between consecutive periods, normalised by the mean
@@ -428,7 +429,8 @@ The report contains four blocks per visible channel:
   - *Local*: relative mean absolute amplitude difference (percentage).
   - *Local, in dB*: mean absolute difference of consecutive amplitudes in decibels.
   - *APQ3*, *APQ5*, *APQ11*: amplitude perturbation quotient over a 3-, 5- or 11-period window.
-- **HNR**: harmonics-to-noise ratio, in dB, averaged over voiced frames. Derived from the
+- **HNR**: harmonics-to-noise ratio, in dB, averaged over the selection in the same way as the
+  pitch contour. Derived from the
   normalised autocorrelation strength of the Praat-style pitch tracker [BOE1993]_:
   :math:`\mathrm{HNR}_{\mathrm{dB}} = 10\,\log_{10} \frac{r}{1 - r}`, where :math:`r` is the
   per-frame chosen-path strength.

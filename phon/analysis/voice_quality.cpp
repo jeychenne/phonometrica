@@ -3,8 +3,8 @@
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
  * Portions of this file are derived from Praat's Pitch_to_PointProcess.cpp, Sampled.cpp, PointProcess.cpp,            *
- * VoiceAnalysis.cpp and AmplitudeTier.cpp: glottal pulses (To PointProcess (cc)), periods, jitter, amplitudes         *
- * and shimmer, as in Praat's voice report.                                                                            *
+ * VoiceAnalysis.cpp and AmplitudeTier.cpp: glottal pulses (To PointProcess (cc)), periods, jitter, amplitudes,        *
+ * shimmer, and the averaging of F0 and HNR, as in Praat's voice report.                                               *
  *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
  *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
  *                                                                                                                     *
@@ -42,14 +42,15 @@ namespace {
 
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
-// The glottal pulses, periods, jitter, amplitudes and shimmer below are ported from Praat (https://www.praat.org), by
-// Paul Boersma, distributed under the GNU General Public License, version 3 or later:
+// The glottal pulses, periods, jitter, amplitudes, shimmer and mean F0 and HNR below are ported from Praat
+// (https://www.praat.org), by Paul Boersma, distributed under the GNU General Public License, version 3 or later:
 //   - Sound_Pitch_to_PointProcess_cc, Sound_findExtremum, findExtremum_3, Sound_findMaximumCorrelation and
 //     Pitch_getVoicedIntervalAfter (fon/Pitch_to_PointProcess.cpp), Sampled_getValueAtX (fon/Sampled.cpp);
 //   - PointProcess_getWindowPoints, PointProcess_isPeriod and PointProcess_getMeanPeriod (fon/PointProcess.cpp),
 //     PointProcess_getJitter_* and the period limits of the voice report (fon/VoiceAnalysis.cpp);
 //   - Sound_getHannWindowedRms, PointProcess_Sound_to_AmplitudeTier_period and AmplitudeTier_getShimmer_*
-//     (fon/AmplitudeTier.cpp).
+//     (fon/AmplitudeTier.cpp);
+//   - Sampled_getMean, with interpolation (fon/Sampled.cpp), which Pitch_getMean and Pitch_getMeanStrength use.
 // With them, Phonometrica's voice report agrees with Praat's. Times are in seconds from the first sample, which is at
 // time 0 (Praat puts it at half a sample, which shifts every time by the same amount).
 
@@ -69,6 +70,77 @@ inline FrameGrid pitch_frame_grid(double sample_rate, const HnrOptions &o)
 {
 	auto timing = get_pitch_frame_timing(PitchTracker::Praat, sample_rate, o.f0_min, o.time_step, o.use_gaussian);
 	return { timing.first_offset, timing.step };
+}
+
+// Sampled_getMean, with interpolation: the mean from lo to hi of the curve that joins the values of the frames, NaN if it
+// is defined nowhere there. The curve is undefined where the nearer frame is (NaN) and flat up to half a step from a frame
+// whose neighbour is undefined or does not exist. The frames inside the interval count for a whole step, those at its two
+// ends for the part of the step that it covers.
+double mean_over(const std::vector<double> &values, const FrameGrid &grid, double lo, double hi)
+{
+	const auto n = static_cast<intptr_t>(values.size());
+	if (n == 0 || !(hi > lo)) return NaN;
+	auto value = [&](intptr_t i) { return (i >= 0 && i < n) ? values[size_t(i)] : NaN; };
+	auto defined = [](double x) { return !std::isnan(x); };
+
+	// The interval in steps from the first frame: frame i is at i. The curve extends half a step beyond the end frames.
+	const double a = (lo - grid.first) / grid.step, b = (hi - grid.first) / grid.step;
+	const intptr_t first = std::max<intptr_t>(static_cast<intptr_t>(std::ceil(a)), 0);
+	const intptr_t last = std::min<intptr_t>(static_cast<intptr_t>(std::floor(b)), n - 1);
+	double sum = 0.0, range = 0.0;
+
+	if (first <= last)
+	{
+		for (intptr_t i = first; i <= last; ++i) {
+			if (defined(value(i))) {
+				range += 1.0;
+				sum += value(i);
+			}
+		}
+		// Each end frame was counted for half a step beyond it: replace it with the `phase` steps that the interval covers
+		// between the end frame and its neighbour outside.
+		auto correct_end = [&](double inside, double outside, double phase) {
+			if (defined(inside)) {
+				range -= 0.5;
+				sum -= 0.5 * inside;
+				if (defined(outside)) {
+					range += phase;
+					sum += phase * (inside + 0.5 * phase * (outside - inside));
+				}
+				else {
+					phase = std::min(phase, 0.5);
+					range += phase;
+					sum += phase * inside;
+				}
+			}
+			else if (defined(outside) && phase > 0.5) {
+				range += phase - 0.5;
+				sum += (phase - 0.5) * outside;
+			}
+		};
+		if (a > -0.5) correct_end(value(first), value(first - 1), static_cast<double>(first) - a);
+		if (b < static_cast<double>(n) - 0.5) correct_end(value(last), value(last + 1), b - static_cast<double>(last));
+	}
+	else if (first == last + 1)
+	{
+		// The interval lies between two frames.
+		const double left = value(last), right = value(first);
+		double p1 = a - static_cast<double>(last), p2 = b - static_cast<double>(last);
+		if (defined(left) && defined(right)) {
+			range = p2 - p1;
+			sum = range * (left + 0.5 * (p1 + p2) * (right - left));
+		}
+		else if (defined(left) && p1 < 0.5) {
+			range = std::min(p2, 0.5) - p1;
+			sum = range * left;
+		}
+		else if (defined(right) && p2 > 0.5) {
+			range = p2 - std::max(p1, 0.5);
+			sum = range * right;
+		}
+	}
+
+	return range > 0.0 ? sum / range : NaN;
 }
 
 struct Contour
@@ -817,44 +889,31 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 		r.shimmer_apq11    = shimmer_from_points(A, af, 11, false);
 	}
 
-	// Mean F0, voicing fraction, HNR — all from the shared tracker output,
-	// tallied only over frames whose centre time falls inside [crop_lo, crop_hi].
-	const intptr_t nframes_total = static_cast<intptr_t>(strengths.size());
-	intptr_t frame_lo = static_cast<intptr_t>(std::ceil ((crop_lo - grid.first) / grid.step));
-	intptr_t frame_hi = static_cast<intptr_t>(std::floor((crop_hi - grid.first) / grid.step));
-	if (frame_lo < 0)              frame_lo = 0;
-	if (frame_hi >= nframes_total) frame_hi = nframes_total - 1;
-
-	intptr_t total_frames  = 0;
-	intptr_t voiced_frames = 0;
-	double   f0_sum  = 0.0;
-	double   hnr_sum = 0.0;
-	intptr_t hnr_n   = 0;
-	for (intptr_t i = frame_lo; i <= frame_hi; ++i)
+	// Mean F0 and HNR, from the same pitch track: their contours averaged over the interval, unvoiced frames excluded.
+	const auto nframes = static_cast<intptr_t>(f0_contour.size());
+	std::vector<double> f0_values(f0_contour.size(), NaN), hnr_values(f0_contour.size(), NaN);
+	for (intptr_t i = 0; i < nframes; ++i)
 	{
-		++total_frames;
-		double rstr = strengths[i];
-		if (rstr > 0.0)
+		if (f0_contour[size_t(i)] > 0.0)
 		{
-			++voiced_frames;
-			if (f0_contour[i] > 0.0) f0_sum += f0_contour[i];
-			double db = r_to_hnr_db(rstr);
-			if (!std::isnan(db)) {
-				hnr_sum += db;
-				++hnr_n;
-			}
+			f0_values[size_t(i)] = f0_contour[size_t(i)];
+			hnr_values[size_t(i)] = r_to_hnr_db(strengths[size_t(i)]);
 		}
 	}
+	r.mean_f0 = mean_over(f0_values, grid, crop_lo, crop_hi);
+	r.hnr = mean_over(hnr_values, grid, crop_lo, crop_hi);
 
-	if (total_frames > 0) {
-		r.voiced_frame_fraction = static_cast<double>(voiced_frames)
-		                        / static_cast<double>(total_frames);
-	}
-	if (voiced_frames > 0) {
-		r.mean_f0 = f0_sum / static_cast<double>(voiced_frames);
-	}
-	if (hnr_n > 0) {
-		r.hnr = hnr_sum / static_cast<double>(hnr_n);
+	// Fraction of voiced frames, among those whose centre falls inside the interval.
+	const intptr_t frame_lo = std::max<intptr_t>(static_cast<intptr_t>(std::ceil((crop_lo - grid.first) / grid.step)), 0);
+	const intptr_t frame_hi = std::min<intptr_t>(static_cast<intptr_t>(std::floor((crop_hi - grid.first) / grid.step)),
+	                                             nframes - 1);
+	if (frame_lo <= frame_hi)
+	{
+		intptr_t voiced_frames = 0;
+		for (intptr_t i = frame_lo; i <= frame_hi; ++i) {
+			if (strengths[size_t(i)] > 0.0) ++voiced_frames;
+		}
+		r.voiced_frame_fraction = static_cast<double>(voiced_frames) / static_cast<double>(frame_hi - frame_lo + 1);
 	}
 
 	return r;

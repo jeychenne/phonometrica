@@ -284,11 +284,12 @@ under the GNU General Public License version 3 or later (Boersma, Paul & David W
 computer*, https://www.praat.org):
 
 - the default pitch tracker, adapted from Praat's raw autocorrelation method (Boersma 1993, *Proceedings of the
-  Institute of Phonetic Sciences* 17, 97–110): the extraction of pitch candidates from the autocorrelation, the
-  frame-intensity model and the Viterbi path finder (``Sound_to_Pitch.cpp``, ``Pitch.cpp``), and the rule for reading
-  a value between two frames (``Sampled.cpp``);
-- the glottal pulses (``To PointProcess (cc)``, in ``Pitch_to_PointProcess.cpp``) and the jitter and shimmer measures of
-  the voice report (``PointProcess.cpp``, ``VoiceAnalysis.cpp``, ``AmplitudeTier.cpp``);
+  Institute of Phonetic Sciences* 17, 97–110): the extraction of pitch candidates from the autocorrelation, their
+  refinement by sinc interpolation (``NUMinterpol.cpp``), the frame-intensity model and the Viterbi path finder
+  (``Sound_to_Pitch.cpp``, ``Pitch.cpp``), and the rule for reading a value between two frames (``Sampled.cpp``);
+- the glottal pulses (``To PointProcess (cc)``, in ``Pitch_to_PointProcess.cpp``), the jitter and shimmer measures of the
+  voice report (``PointProcess.cpp``, ``VoiceAnalysis.cpp``, ``AmplitudeTier.cpp``), and the averaging of its mean F0
+  and HNR (``Sampled.cpp``);
 - the intensity analysis (``Sound_to_Intensity.cpp``);
 - for formants, the resampling of the sound before the LPC analysis (``Sound_resample`` in ``Sound.cpp``,
   ``NUM_interpolate_sinc`` in ``NUMinterpol.cpp``) and the placement and windowing of the analysis frames
@@ -517,6 +518,10 @@ cite Rue, Martino & Chopin (2009) and, for the default priors, Simpson et al. (2
 
 WAIC follows Gelman, Hwang & Vehtari (2014) and is validated against the R package loo; the code is Phonometrica's own.
 PSIS-LOO is adapted from loo, see above.
+
+The posterior predictive check reimplements the method of Gelman, Meng & Stern (1996). Its three plots follow
+``ppc_dens_overlay``, ``ppc_bars`` and ``ppc_rootogram`` of the R package bayesplot (Jonah Gabry, Tristan Mahr and
+contributors; GPL-3 or later); no code of bayesplot is used.
 
 glmmTMB (Brooks et al. 2017), TMB (Kristensen et al. 2016) and brms (Bürkner 2017) served only as references for
 results: Phonometrica's mixed models of the non-Gaussian families and of the Student *t*, and its Bayesian models, are

@@ -150,6 +150,11 @@ std::vector<double> get_pitch_praat(const Array<double> &input, double sample_ra
 // Apply pre-emphasis for formant analysis.
 void pre_emphasis(Array<double> &data, double Fs, double threshold);
 
+// Windowed sinc interpolation, ported from Praat (Paul Boersma; see the .cpp file): the value of `y` at the real index
+// `x`, counted from 1, from at most `max_depth` samples on each side, with a raised-cosine window of half-width
+// max_depth + 0.5 samples.
+double interpolate_sinc(std::span<const double> y, double x, intptr_t max_depth);
+
 // Resampling for LPC analysis, ported from Praat (Paul Boersma; see the .cpp file): low-pass filter `x` (sampled at
 // `rate`) at `new_rate` / 2 with Praat's FFT brick-wall filter, then compute the `count` samples at
 // `first_time + k / new_rate` by Praat's windowed sinc interpolation (depth 50). Times are relative to x[0], which is at

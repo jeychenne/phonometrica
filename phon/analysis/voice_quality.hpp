@@ -23,7 +23,7 @@
  *   * HNR derived from the Viterbi-chosen normalised autocorrelation strength of                                      *
  *     the Praat-style pitch tracker (Boersma 1993).                                                                   *
  *                                                                                                                     *
- * The pulses, jitter and shimmer are derived from Praat, by Paul Boersma (GNU GPL 3 or later): see voice_quality.cpp. *
+ * The pulses, jitter, shimmer and means are derived from Praat, by Paul Boersma (GNU GPL 3 or later): see the .cpp.   *
  * Defaults mirror Praat's "Voice report".                                                                             *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -250,9 +250,10 @@ struct VoiceReport
 	// fully voiced.
 	double   voiced_frame_fraction = std::numeric_limits<double>::quiet_NaN();
 
-	// Mean F0, computed as the arithmetic mean of voiced-frame F0 in the
-	// pitch contour (Praat's "Mean pitch"). NaN only when there are no voiced
-	// frames at all. Will differ slightly from 1/mean_period in general
+	// Mean F0: the mean of the F0 contour over the interval, interpolated
+	// between frames, unvoiced parts excluded (Praat's "Mean pitch"). NaN only
+	// when no part of the interval is voiced. Will differ slightly from
+	// 1/mean_period in general
 	// (arithmetic vs harmonic mean over different sampling grids); both
 	// values are reported so the user can choose which one to use.
 	double   mean_f0        = std::numeric_limits<double>::quiet_NaN();  // Hz
@@ -271,7 +272,7 @@ struct VoiceReport
 	double   shimmer_apq5     = std::numeric_limits<double>::quiet_NaN();
 	double   shimmer_apq11    = std::numeric_limits<double>::quiet_NaN();
 
-	// Harmonics-to-noise ratio (mean over voiced frames, dB)
+	// Harmonics-to-noise ratio (dB): mean over the interval, as for mean_f0
 	double   hnr              = std::numeric_limits<double>::quiet_NaN();
 
 	// Not measures: if either is set, nothing was computed because more signal is needed (see SignalContext).
@@ -293,9 +294,10 @@ struct VoiceReport
 // short-input edge-effect failure mode of autocorrelation tracking. Only
 // pulses and frames whose time falls inside [interval_start_s,
 // interval_end_s] are tallied; jitter/shimmer/mean-period are computed
-// on the filtered pulse list, and voicing-fraction/mean-F0/HNR over the
-// filtered frame range (the pulses just outside the window still count as
-// neighbours when deciding whether an interval is a period, as in Praat).
+// on the filtered pulse list, the voicing fraction over the filtered
+// frame range, and mean F0 and HNR over the interpolated contours between
+// the two times, as in Praat (the pulses just outside the window still
+// count as neighbours when deciding whether an interval is a period).
 // The default (interval_end_s < 0) skips cropping entirely — for callers
 // that already pass the exact analysis window they want reported.
 //

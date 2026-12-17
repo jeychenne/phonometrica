@@ -2,8 +2,9 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
- * Portions of this file are derived from Praat's Sound_to_Pitch.cpp and Pitch.cpp, specifically the autocorrelation   *
- * candidate extraction, the frame-intensity model and the Viterbi path finder.                                        *
+ * Portions of this file are derived from Praat's Sound_to_Pitch.cpp, Pitch.cpp and NUMinterpol.cpp, specifically the   *
+ * autocorrelation candidate extraction, the refinement of the candidates by sinc interpolation, the frame-intensity   *
+ * model and the Viterbi path finder.                                                                                  *
  *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
  *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
  *                                                                                                                     *
@@ -35,6 +36,7 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <span>
 #include <Eigen/Dense>
 #include <phon/array.hpp>
 #include <phon/analysis/signal_processing.hpp>
@@ -48,6 +50,7 @@ namespace {
 struct PitchCandidate {
     double frequency;
     double strength;
+    int lag = 0;        // in samples: the local maximum of the autocorrelation
 };
 
 // Praat's default maximum number of candidates per frame (Sound_to_Pitch.cpp).
@@ -121,6 +124,70 @@ Eigen::VectorXd make_gaussian_window(int N)
     return w;
 }
 
+// -------------------------------------------------------------------------------------------------------------------
+// Praat's NUMimproveMaximum (NUMinterpol.cpp) with sinc interpolation: the maximum of the curve through y within one
+// sample of the local maximum y[mid], where mid counts from 1. Returns its height and stores its position in `position`.
+// As in Praat, it is found by Brent's method (Brent 1973, Algorithms for Minimization without Derivatives, ch. 5):
+// parabolic steps, with a golden section when they do not converge.
+// -------------------------------------------------------------------------------------------------------------------
+double improve_maximum(std::span<const double> y, int mid, int depth, double &position)
+{
+    constexpr double golden = 0.3819660112501051;           // (3 - sqrt(5)) / 2
+    constexpr double tolerance = 1e-10;
+    const double sqrt_epsilon = std::sqrt(std::numeric_limits<double>::epsilon());
+    auto f = [&](double x) { return -interpolate_sinc(y, x, depth); };
+
+    double a = mid - 1, b = mid + 1;
+    double x = a + golden * (b - a), w = x, v = x;          // best point, second best, previous second best
+    double fx = f(x), fw = fx, fv = fx;
+    double step = 0.0, previous_step = 0.0;
+
+    for (int iteration = 0; iteration < 60; ++iteration) {
+        const double middle = 0.5 * (a + b);
+        const double tol = sqrt_epsilon * std::abs(x) + tolerance / 3.0;
+        if (std::abs(x - middle) + 0.5 * (b - a) <= 2.0 * tol) break;
+
+        bool parabolic = false;
+        if (std::abs(previous_step) > tol) {
+            const double r = (x - w) * (fx - fv);
+            double q = (x - v) * (fx - fw);
+            double p = (x - v) * q - (x - w) * r;
+            q = 2.0 * (q - r);
+            if (q > 0.0) p = -p; else q = -q;
+            if (std::abs(p) < std::abs(0.5 * q * previous_step) && p > q * (a - x) && p < q * (b - x)) {
+                previous_step = step;
+                step = p / q;
+                const double u = x + step;
+                if (u - a < 2.0 * tol || b - u < 2.0 * tol) step = (x < middle) ? tol : -tol;
+                parabolic = true;
+            }
+        }
+        if (!parabolic) {
+            previous_step = (x < middle) ? b - x : a - x;
+            step = golden * previous_step;
+        }
+
+        const double u = x + (std::abs(step) >= tol ? step : std::copysign(tol, step));
+        const double fu = f(u);
+        if (fu <= fx) {
+            (u < x ? b : a) = x;
+            v = w; fv = fw;
+            w = x; fw = fx;
+            x = u; fx = fu;
+        } else {
+            (u < x ? a : b) = u;
+            if (fu <= fw || w == x) {
+                v = w; fv = fw;
+                w = u; fw = fu;
+            } else if (fu <= fv || v == x || v == w) {
+                v = u; fv = fu;
+            }
+        }
+    }
+    position = x;
+    return -fx;
+}
+
 inline bool frequency_is_voiced(double f, double ceiling)
 {
     // Praat: Pitch_util_frequencyIsVoiced (Pitch.h:66).
@@ -192,8 +259,16 @@ std::vector<double> get_pitch_praat(
     if (max_lag > win_len - 2) max_lag = win_len - 2;
     if (max_lag <= min_lag) return {};
 
+    // The candidates are refined by interpolating the autocorrelation up to this lag (brent_ixmax in Praat), which is 1.5
+    // periods of min_pitch with both windows.
+    const int interp_lag_max = static_cast<int>(std::floor(win_len * (use_gaussian ? 0.25 : 0.5)));
+    max_lag = std::min(max_lag, interp_lag_max - 1);
+    if (max_lag <= min_lag) return {};
+    const int refine_depth = use_gaussian ? 700 : 70;
+
     // One period at min_pitch, used to define the central region over which localPeak is measured.
-    const int half_period = static_cast<int>(std::floor(sample_rate / min_pitch)) / 2 + 1;
+    const int period = static_cast<int>(std::floor(sample_rate / min_pitch));
+    const int half_period = period / 2 + 1;
     const int centre_start = std::max(0, half_len - half_period);
     const int centre_end   = std::min(win_len - 1, half_len + half_period);
 
@@ -245,14 +320,18 @@ std::vector<double> get_pitch_praat(
                                                static_cast<int>(std::floor(max_pitch / min_pitch)));
 
     Eigen::VectorXd frame(win_len);
+    // Normalised autocorrelation of the frame, at lags -interp_lag_max .. interp_lag_max.
+    std::vector<double> autocorrelation(static_cast<size_t>(2 * interp_lag_max + 1));
 
     for (size_t k = 0; k < nframes_total; ++k)
     {
         const size_t start = frame_start(k);
-        // Local mean (simpler than Praat's ±1-period mean; adequate for a 3-6-period window).
+        // Local mean, over one longest period on each side of the centre, as Praat does.
+        const int mean_start = std::max(0, half_len - period);
+        const int mean_end = std::min(win_len, half_len + period);
         double local_mean = 0.0;
-        for (int j = 0; j < win_len; ++j) local_mean += input[start + j];
-        local_mean /= static_cast<double>(win_len);
+        for (int j = mean_start; j < mean_end; ++j) local_mean += input[start + j];
+        local_mean /= static_cast<double>(mean_end - mean_start);
 
         // Windowed frame: (data - localMean) * window.
         for (int j = 0; j < win_len; ++j) {
@@ -290,20 +369,20 @@ std::vector<double> get_pitch_praat(
 
         // Normalised autocorrelation coefficient at lag i:
         //     r[i] = ac_frame[i] / (ac_frame[0] * windowR[i])            (Praat: Sound_to_Pitch.cpp:163)
-        // Only lags 0 .. max_lag+1 are used (we need i-1 .. i+1 for parabolic interpolation).
-        std::vector<double> r(static_cast<size_t>(max_lag) + 2, 0.0);
+        // It is symmetric; both sides are needed for the sinc interpolation.
+        double *r = autocorrelation.data() + interp_lag_max;
         r[0] = 1.0;
-        for (int i = 1; i <= max_lag + 1; ++i) {
+        for (int i = 1; i <= interp_lag_max; ++i) {
             double wR = windowR[i];
-            r[i] = (std::abs(wR) < 1e-30) ? 0.0 : (ac_frame[i] / af0) / wR;
+            r[i] = r[-i] = (std::abs(wR) < 1e-30) ? 0.0 : (ac_frame[i] / af0) / wR;
         }
 
-        // Scan for local maxima of r[] in [min_lag, max_lag].
-        for (int i = min_lag; i <= max_lag; ++i) {
+        // Scan for local maxima of r[] in [min_lag, max_lag), as Praat does.
+        for (int i = min_lag; i < max_lag; ++i) {
             if (r[i] <= peak_threshold) continue;
             if (!(r[i] > r[i-1] && r[i] >= r[i+1])) continue;
 
-            // Parabolic interpolation for the sub-sample peak (Praat Sound_to_Pitch.cpp:195-199).
+            // Parabolic interpolation for a first estimate of the sub-sample peak (Praat Sound_to_Pitch.cpp:195-199).
             //   dr  = 0.5 * (r[i+1] - r[i-1])
             //   d2r = (r[i] - r[i-1]) + (r[i] - r[i+1])   > 0 at a maximum
             //   shift = dr / d2r;  peak value = r[i] + 0.5 * dr * shift
@@ -315,13 +394,11 @@ std::vector<double> get_pitch_praat(
             if (interp_lag <= 0.0) continue;
 
             double freq = sample_rate / interp_lag;
-            if (!frequency_is_voiced(freq, ceiling)) continue;
-
             double strength = r[i] + 0.5 * dr * shift;
             // Praat reflects strengths > 1 around 1 to handle numerical overshoots in the interpolation.
             if (strength > 1.0) strength = 1.0 / strength;
 
-            cands.push_back({freq, strength});
+            cands.push_back({freq, strength, i});
         }
 
         // Cap the candidate list at max_n_candidates, keeping the unvoiced entry plus the strongest voiced ones.
@@ -334,6 +411,20 @@ std::vector<double> get_pitch_praat(
                 });
             cands.resize(static_cast<size_t>(max_n_candidates));
         }
+
+        // Second pass, as in Praat: the exact position and height of each maximum, by sinc interpolation. The height is
+        // what HNR is derived from, and a parabola is not accurate enough for it.
+        for (size_t j = 1; j < cands.size(); ++j) {
+            PitchCandidate &c = cands[j];
+            const int depth = (c.frequency > 0.3 * sample_rate) ? 700 : refine_depth;
+            double position;
+            c.strength = improve_maximum(autocorrelation, c.lag + interp_lag_max + 1, depth, position);
+            if (c.strength > 1.0) c.strength = 1.0 / c.strength;
+            c.frequency = sample_rate / (position - interp_lag_max - 1);
+        }
+        std::erase_if(cands, [ceiling](const PitchCandidate &c) {
+            return c.frequency != 0.0 && !frequency_is_voiced(c.frequency, ceiling);
+        });
 
         frame_candidates.push_back(std::move(cands));
     }

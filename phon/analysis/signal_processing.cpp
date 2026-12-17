@@ -596,7 +596,8 @@ Array<std::complex<double>> &FFT::process(const Array<double> &data)
 // NUM_interpolate_sinc() in melder/NUMinterpol.cpp (raised-cosine windowed sinc interpolation). Praat's formant
 // analysis (Sound_to_Formant_burg) resamples the sound in this way before the LPC analysis; using the same filter
 // makes Phonometrica's formant bandwidths agree with Praat's (an anti-aliasing filter with a transition band, such as
-// r8brain's, changes the poles of weakly determined frames).
+// r8brain's, changes the poles of weakly determined frames). The pitch tracker (praat_pitch.cpp) also interpolates the
+// autocorrelation with NUM_interpolate_sinc.
 
 namespace {
 
@@ -635,9 +636,9 @@ std::vector<double> praat_lowpass(std::span<const double> x, double upfactor)
 	return std::vector<double>(data.begin() + pad, data.begin() + pad + n);
 }
 
-// Praat's NUM_interpolate_sinc: the value at the real (1-based) index x of y, by sinc interpolation over at most
-// `max_depth` samples on each side, with a raised-cosine window of half-width max_depth + 0.5 samples. The sines and
-// cosines are updated by recurrence, as in Praat.
+} // namespace
+
+// Praat's NUM_interpolate_sinc, see the header. The sines and cosines are updated by recurrence, as in Praat.
 double interpolate_sinc(std::span<const double> y, double x, intptr_t max_depth)
 {
 	const auto size = intptr_t(y.size());
@@ -696,8 +697,6 @@ double interpolate_sinc(std::span<const double> y, double x, intptr_t max_depth)
 	}
 	return result;
 }
-
-} // namespace
 
 Array<double> resample_for_lpc(std::span<const double> x, double rate, double new_rate, double first_time,
                                intptr_t count)

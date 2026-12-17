@@ -410,7 +410,7 @@ Field                         Description
 ``num_pulses``                Number of voiced pulses (integer).
 ``mean_period``               Mean period over in-range pulses, in seconds.
 ``voiced_frame_fraction``     Fraction of analysed frames classified as voiced, in [0, 1].
-``mean_f0``                   Mean F0 over voiced frames, in hertz (Praat's "Mean pitch").
+``mean_f0``                   Mean of the F0 contour over the voiced parts, in hertz (Praat's "Mean pitch").
 ``jitter_local``              Mean ``|T(i+1) − T(i)| / mean(T)``, dimensionless (multiply by 100 for "percent").
 ``jitter_local_abs``          Mean ``|T(i+1) − T(i)|`` in seconds.
 ``jitter_rap``                3-point relative average perturbation (dimensionless).
@@ -421,7 +421,7 @@ Field                         Description
 ``shimmer_apq3``              3-point amplitude perturbation quotient (dimensionless).
 ``shimmer_apq5``              5-point amplitude perturbation quotient (dimensionless).
 ``shimmer_apq11``             11-point amplitude perturbation quotient (dimensionless).
-``hnr``                       Harmonics-to-noise ratio, mean over voiced frames, in decibels.
+``hnr``                       Harmonics-to-noise ratio, mean over the voiced parts, in decibels.
 ============================  =====================================================================================
 
 Pulses, voicing decisions, mean F0 and HNR are all derived from a single pass of the Praat-style autocorrelation pitch
@@ -436,7 +436,8 @@ The report is the one that Praat gives when the pitch and the pulses are those o
 stretches that the selection touches are analysed in full, however far they extend beyond it, because the position of
 every pulse depends on the middle of its stretch; the pitch frames are placed as Praat places them in the whole
 recording; and the silence and pulse thresholds are relative to the whole channel. The reported measures are still
-restricted to ``[t1, t2)``. Selecting the same interval always gives the same values, whereas extracting it to a new
+restricted to ``[t1, t2)``; mean F0 and HNR are averages of the contours interpolated between frames, up to the exact
+ends of the interval. Selecting the same interval always gives the same values, whereas extracting it to a new
 sound first, in Praat or in Phonometrica, can change jitter and above all shimmer.
 
 See :ref:`voice-report` in the sound view documentation for full definitions.

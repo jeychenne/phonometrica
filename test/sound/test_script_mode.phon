@@ -94,6 +94,18 @@ assert(v2["num_pulses"] == 13, "get_voice_report near the end of a stretch: puls
 assert(abs(v2["jitter_local"] - 0.00545) < 0.00003, "get_voice_report near the end of a stretch: jitter as in Praat")
 assert(abs(v2["shimmer_local"] - 0.03002) < 0.0001, "get_voice_report near the end of a stretch: shimmer as in Praat")
 assert(abs(v2["shimmer_apq3"] - 0.01491) < 0.0001, "get_voice_report near the end of a stretch: apq3 as in Praat")
+# Mean F0 and HNR are averages of the interpolated contours over the exact interval, not of the frames inside it: the ends
+# matter most in short intervals. Praat: 121.967 Hz and 18.61 dB (the mean of the two frames: 121.63 Hz and 16.52 dB).
+var v3 = get_voice_report(stretch, 1, 0.5, 0.5171)
+assert(abs(v3["mean_f0"] - 121.967) < 0.02, "get_voice_report on a short interval: mean F0 as in Praat")
+assert(abs(v3["hnr"] - 18.614) < 0.01, "get_voice_report on a short interval: HNR as in Praat")
+# No frame centre falls inside this one; Praat still gives its mean pitch.
+var v4 = get_voice_report(stretch, 1, 0.5012, 0.5088)
+assert(abs(v4["mean_f0"] - 122.528) < 0.02, "get_voice_report between two frames: mean F0 as in Praat")
+# The harmonicity of each frame is the height of the autocorrelation peak, found by sinc interpolation as in Praat: 21.170 dB
+# over the whole sound and 15.961 dB at the end of the voiced stretch (from a parabola: 21.23 and 16.36 dB).
+assert(abs(get_voice_report(stretch, 1, 0, 2)["hnr"] - 21.17) < 0.01, "get_voice_report: HNR of the whole sound as in Praat")
+assert(abs(get_voice_report(stretch, 1, 1.6034, 1.9)["hnr"] - 15.961) < 0.01, "get_voice_report at the end of voicing: HNR as in Praat")
 # The edges of the file must not trap the widening of the analysed signal.
 assert(get_voice_report(snd, 1, 0, snd.duration)["num_pulses"] > 400, "get_voice_report on a file voiced throughout")
 assert(get_voice_report(stretch, 1, 0.0, 0.1)["num_pulses"] == 0, "get_voice_report on an unvoiced interval")
