@@ -262,7 +262,10 @@ void Spectrum::compute_lpc(const Handle<Sound> &sound,
 
 	if (Fs < m_sample_rate - 1.0)
 	{
-		resampled_buf = resample(segment, m_sample_rate, Fs);
+		// Praat's resampling, as in the formant tracker (see speech::resample_for_lpc).
+		auto count = intptr_t(std::round(double(segment.size()) * Fs / m_sample_rate));
+		resampled_buf = speech::resample_for_lpc(std::span<const double>(segment.data(), size_t(segment.size())),
+		                                         m_sample_rate, Fs, 0.0, count);
 		if (preemph > 0.0) {
 			speech::pre_emphasis(resampled_buf, Fs, preemph);
 		}

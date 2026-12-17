@@ -68,7 +68,10 @@ Formant tracks
 
 Formant tracks are overlaid over the spectrogram, so the spectrogram must be visible to be able to display formants. By default,
 Phonometrica shows the first 4 formants (F1, F2, F3, F4), if they are defined. Phonometrica's formant tracking algorithm is based
-on Linear Predictive Coding (LPC). The **Formants** section of the inspector's **Signal** tab (see :ref:`inspector`)
+on Linear Predictive Coding (LPC). As in Praat's ``To Formant (burg)``, the sound is resampled at twice the maximum
+frequency with Praat's anti-aliasing filter and interpolation, pre-emphasised from 50 Hz and analysed in a Gaussian
+window, and the LPC coefficients are estimated with Burg's method, so that formant frequencies and bandwidths agree
+with Praat's when they are measured at the same time. The **Formants** section of the inspector's **Signal** tab (see :ref:`inspector`)
 allows you to adjust the formant tracking algorithm's parameters:
 
 * ``number of formants``: the maximum number of formants to extract and display over the spectrogram.

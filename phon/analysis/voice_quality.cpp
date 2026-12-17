@@ -2,6 +2,12 @@
  *                                                                                                                     *
  * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
  *                                                                                                                     *
+ * Portions of this file are derived from Praat's Pitch_to_PointProcess.cpp, Pitch.cpp, PointProcess.cpp,              *
+ * VoiceAnalysis.cpp and AmplitudeTier.cpp: glottal pulses (To PointProcess (cc)), periods, jitter, amplitudes         *
+ * and shimmer, as in Praat's voice report.                                                                            *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2025 Paul Boersma.                                       *
+ *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
+ *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
  * later version.                                                                                                      *
@@ -36,10 +42,16 @@ namespace {
 
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
-// The functions below port Praat's (Paul Boersma, GPL 3 or later): glottal pulses from Sound_Pitch_to_PointProcess_cc
-// (Pitch_to_PointProcess.cpp), periods and jitter from PointProcess.cpp and VoiceAnalysis.cpp, amplitudes and shimmer
-// from AmplitudeTier.cpp. Times are in seconds from the first sample, which is at time 0 (Praat puts it at half a
-// sample, which shifts every time by the same amount).
+// The glottal pulses, periods, jitter, amplitudes and shimmer below are ported from Praat (https://www.praat.org), by
+// Paul Boersma, distributed under the GNU General Public License, version 3 or later:
+//   - Sound_Pitch_to_PointProcess_cc, Sound_findExtremum, findExtremum_3 and Sound_findMaximumCorrelation
+//     (fon/Pitch_to_PointProcess.cpp), Pitch_getVoicedIntervalAfter (fon/Pitch.cpp);
+//   - PointProcess_getWindowPoints, PointProcess_isPeriod and PointProcess_getMeanPeriod (fon/PointProcess.cpp),
+//     PointProcess_getJitter_* and the period limits of the voice report (fon/VoiceAnalysis.cpp);
+//   - Sound_getHannWindowedRms, PointProcess_Sound_to_AmplitudeTier_period and AmplitudeTier_getShimmer_*
+//     (fon/AmplitudeTier.cpp).
+// With them, Phonometrica's voice report agrees with Praat's. Times are in seconds from the first sample, which is at
+// time 0 (Praat puts it at half a sample, which shifts every time by the same amount).
 
 
 // ── Pitch contour, as Praat's Pitch reads it ──────────────────────────

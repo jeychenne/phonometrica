@@ -4,6 +4,11 @@
  * Copyright (C) 1997-2005  Kåre Sjölander <kare@speech.kth.se>                                                        *
  * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                       *
  *                                                                                                                     *
+ * Portions of this file are derived from Praat's Sound.cpp (Sound_resample: anti-aliasing filter) and                 *
+ * NUMinterpol.cpp (NUM_interpolate_sinc), used to resample sounds for LPC analysis as Praat's formant analysis does.  *
+ *     Praat: doing phonetics by computer. Copyright (C) 1992-2025 Paul Boersma.                                       *
+ *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
+ *                                                                                                                     *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
  * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
  * later version.                                                                                                      *
@@ -581,6 +586,138 @@ Array<std::complex<double>> &FFT::process(const Array<double> &data)
 ///   alpha = exp(-2 * pi * threshold * dt)
 ///   data[i] = data[i] - alpha * data[i-1]
 ///
+// ── Resampling for LPC analysis ──────────────────────────────────────
+//
+// The two functions below are ported from Praat (https://www.praat.org), by Paul Boersma, distributed under the GNU
+// General Public License, version 3 or later: Sound_resample() in fon/Sound.cpp (the anti-aliasing filter) and
+// NUM_interpolate_sinc() in melder/NUMinterpol.cpp (raised-cosine windowed sinc interpolation). Praat's formant
+// analysis (Sound_to_Formant_burg) resamples the sound in this way before the LPC analysis; using the same filter
+// makes Phonometrica's formant bandwidths agree with Praat's (an anti-aliasing filter with a transition band, such as
+// r8brain's, changes the poles of weakly determined frames).
+
+namespace {
+
+// Praat's anti-aliasing filter: the signal is padded with 1000 zeros on each side, transformed, and every Fourier
+// component at or above upfactor * nfft (in the layout of Praat's NUMrealft: DC, Nyquist, then the real and
+// imaginary parts of each frequency) is set to zero, as is the Nyquist component.
+std::vector<double> praat_lowpass(std::span<const double> x, double upfactor)
+{
+	constexpr intptr_t pad = 1000;
+	const auto n = intptr_t(x.size());
+	intptr_t nfft = 1;
+	while (nfft < n + 2 * pad) nfft *= 2;
+	std::vector<double> data(size_t(nfft), 0.0);
+	std::copy(x.begin(), x.end(), data.begin() + pad);
+
+	std::vector<std::complex<double>> spectrum(size_t(nfft / 2 + 1));
+	pocketfft::shape_t shape { size_t(nfft) };
+	pocketfft::stride_t stride_real { sizeof(double) };
+	pocketfft::stride_t stride_complex { sizeof(std::complex<double>) };
+	pocketfft::r2c(shape, stride_real, stride_complex, { 0 }, true, data.data(), spectrum.data(), 1.0);
+
+	// 1-based index i of NUMrealft: i = 1 is DC, i = 2 the Nyquist component, i = 2k + 1 and 2k + 2 the real and
+	// imaginary parts of component k. Praat zeroes i >= floor(upfactor * nfft), and i = 2.
+	const auto cut = intptr_t(std::floor(upfactor * double(nfft)));
+	for (intptr_t k = 1; k < nfft / 2; k++)
+	{
+		double re = spectrum[size_t(k)].real(), im = spectrum[size_t(k)].imag();
+		if (2 * k + 1 >= cut) re = 0.0;
+		if (2 * k + 2 >= cut) im = 0.0;
+		spectrum[size_t(k)] = { re, im };
+	}
+	spectrum[size_t(nfft / 2)] = 0.0;
+	if (cut <= 1) spectrum[0] = 0.0;
+
+	pocketfft::c2r(shape, stride_complex, stride_real, { 0 }, false, spectrum.data(), data.data(), 1.0 / double(nfft));
+	return std::vector<double>(data.begin() + pad, data.begin() + pad + n);
+}
+
+// Praat's NUM_interpolate_sinc: the value at the real (1-based) index x of y, by sinc interpolation over at most
+// `max_depth` samples on each side, with a raised-cosine window of half-width max_depth + 0.5 samples. The sines and
+// cosines are updated by recurrence, as in Praat.
+double interpolate_sinc(std::span<const double> y, double x, intptr_t max_depth)
+{
+	const auto size = intptr_t(y.size());
+	if (size < 1) return std::nan("");
+	if (x < 1) return y[0];
+	if (x > double(size)) return y[size_t(size - 1)];
+	const auto midleft = intptr_t(std::floor(x)), midright = midleft + 1;
+	auto at = [&y](intptr_t i) { return y[size_t(i - 1)]; };
+	if (x == double(midleft)) return at(midleft);
+	max_depth = std::min(max_depth, midright - 1);
+	max_depth = std::min(max_depth, size - midleft);
+	if (max_depth <= 0) return at(intptr_t(std::floor(x + 0.5)));
+	if (max_depth == 1) return at(midleft) + (x - double(midleft)) * (at(midright) - at(midleft));
+	if (max_depth == 2)
+	{
+		const double yl = at(midleft), yr = at(midright);
+		const double dyl = 0.5 * (yr - at(midleft - 1)), dyr = 0.5 * (at(midright + 1) - yl);
+		const double fil = x - double(midleft), fir = double(midright) - x;
+		return yl * fir + yr * fil - fil * fir * (0.5 * (dyr - dyl) + (fil - 0.5) * (dyl + dyr - 2 * (yr - yl)));
+	}
+	const intptr_t left = midright - max_depth, right = midleft + max_depth;
+	const double depth = double(max_depth) + 0.5;
+	const double step = M_PI / depth, sin_step = std::sin(step), cos_step = std::cos(step);
+	double result = 0.0;
+	{
+		double phase = M_PI * (x - double(midleft));
+		double half_sin = 0.5 * std::sin(phase);
+		double window_phase = phase / depth;
+		double sin_w = std::sin(window_phase), cos_w = std::cos(window_phase);
+		for (intptr_t i = midleft; i >= left; i--)
+		{
+			result += at(i) * (half_sin / phase * (1.0 + cos_w));
+			phase += M_PI;
+			half_sin = -half_sin;
+			const double next_sin = cos_w * sin_step + sin_w * cos_step;
+			const double next_cos = cos_w * cos_step - sin_w * sin_step;
+			sin_w = next_sin;
+			cos_w = next_cos;
+		}
+	}
+	{
+		double phase = M_PI * (double(midright) - x);
+		double half_sin = 0.5 * std::sin(phase);
+		double window_phase = phase / depth;
+		double sin_w = std::sin(window_phase), cos_w = std::cos(window_phase);
+		for (intptr_t i = midright; i <= right; i++)
+		{
+			result += at(i) * (half_sin / phase * (1.0 + cos_w));
+			phase += M_PI;
+			half_sin = -half_sin;
+			const double next_sin = cos_w * sin_step + sin_w * cos_step;
+			const double next_cos = cos_w * cos_step - sin_w * sin_step;
+			sin_w = next_sin;
+			cos_w = next_cos;
+		}
+	}
+	return result;
+}
+
+} // namespace
+
+Array<double> resample_for_lpc(std::span<const double> x, double rate, double new_rate, double first_time,
+                               intptr_t count)
+{
+	Array<double> output(std::max<intptr_t>(count, 0), 0.0);
+	if (x.empty() || count <= 0) return output;
+	const double upfactor = new_rate / rate;
+	std::vector<double> filtered;
+	std::span<const double> source = x;
+	if (upfactor < 1.0)
+	{
+		filtered = praat_lowpass(x, upfactor);
+		source = filtered;
+	}
+	const auto n = double(x.size());
+	for (intptr_t k = 0; k < count; k++)
+	{
+		const double index = (first_time + double(k) / new_rate) * rate + 1.0;   // 1-based
+		output[k] = (index < 1.0 || index > n) ? 0.0 : interpolate_sinc(source, index, 50);
+	}
+	return output;
+}
+
 void pre_emphasis(Array<double> &data, double Fs, double threshold)
 {
 	const auto n = data.size();

@@ -457,6 +457,8 @@ Milliken (1980) or Lenth (2016) for marginal means, and Nakagawa & Schielzeth (2
 Bayesian estimation reimplements, from the publications, the integrated nested Laplace approximation of Rue, Martino &
 Chopin (2009), with the simplified Laplace correction of Tierney & Kadane (1986): this is the method of R-INLA (Håvard
 Rue, Finn Lindgren and Elias Teixeira Krainski; MIT), against which it is validated, but no R-INLA code is used. The
+integration over the hyperparameters of mixed models takes INLA's "grid" strategy, with a finer lattice, for one or two
+hyperparameters and, for three or more, importance sampling with truncated weights (Ionides 2008). The
 default priors on standard deviations are penalized complexity priors (Simpson et al. 2017); the prior on correlation
 matrices is the LKJ distribution (Lewandowski, Kurowicka & Joe 2009), computed on the Cholesky factor with the
 stick-breaking transform as the Stan Reference Manual documents them (Stan Development Team); the Gamma(2, 0.1) prior

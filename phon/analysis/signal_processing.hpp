@@ -149,6 +149,13 @@ std::vector<double> get_pitch_praat(const Array<double> &input, double sample_ra
 // Apply pre-emphasis for formant analysis.
 void pre_emphasis(Array<double> &data, double Fs, double threshold);
 
+// Resampling for LPC analysis, ported from Praat (Paul Boersma; see the .cpp file): low-pass filter `x` (sampled at
+// `rate`) at `new_rate` / 2 with Praat's FFT brick-wall filter, then compute the `count` samples at
+// `first_time + k / new_rate` by Praat's windowed sinc interpolation (depth 50). Times are relative to x[0], which is at
+// time 0; output samples outside the input are 0.
+Array<double> resample_for_lpc(std::span<const double> x, double rate, double new_rate, double first_time,
+                               intptr_t count);
+
 void apply_gaussian_window(std::span<double> win, size_t N);
 
 }} // namespace phonometrica::speech

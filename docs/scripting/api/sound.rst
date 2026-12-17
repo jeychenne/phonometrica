@@ -352,6 +352,12 @@ values (in Hertz), such that F1 is at index (1, 1), F2 is at index (2, 1), etc. 
 contains the formants' bandwidths: F1's bandwidth is at index (1, 2), F2's bandwidth is at (2, 2),
 etc.
 
+The analysis frame is centred on ``time``; the sound around it is resampled at twice ``nyquist`` as Praat's
+``To Formant (burg)`` does (same anti-aliasing filter and interpolation), so that the values agree with Praat's frame
+values at the same time. Praat reads a value between two of its frames, 6.25 ms apart by default, by linear
+interpolation: bandwidths, which can change a lot from one frame to the next, then differ from those measured at the
+time point itself.
+
 When the ``options`` table is omitted, all analysis parameters come from your current formant
 settings. As for :func:`get_pitch`, ``options`` can be written as a literal
 (``{ "nformant": 5, "lpc_order": 12 }``) or with the

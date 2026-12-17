@@ -381,17 +381,13 @@ Sound::get_formants(int channel, const Array<double> &times, int nformant, doubl
 Array<double>
 Sound::get_formants(int channel, double time, int nformant, double nyquist_frequency, double window_size, int lpc_order)
 {
-	using namespace speech;
-
 	open();
-	Array<double> result(nformant, 2, 0.0);
+	Array<double> result(nformant, 2, std::nan(""));
 
-	window_size *= 2; // for the Gaussian window
-	double Fs = nyquist_frequency * 2;
-	int nframe_orig = int(ceil(window_size * this->sample_rate()));
+	// The Gaussian window spans twice the nominal window size, and must lie within the file.
+	const int nframe_orig = int(ceil(2 * window_size * this->sample_rate()));
 	auto first_sample = this->time_to_frame(time) - nframe_orig / 2;
 	auto last_sample = first_sample + nframe_orig;
-
 	if (first_sample < 1) {
 		throw error("File '%': time point % is too close to the beginning of the file", path(), time);
 	}
@@ -399,68 +395,12 @@ Sound::get_formants(int channel, double time, int nformant, double nyquist_frequ
 		throw error("File '%': time point % is too close to the end of the file", path(), time);
 	}
 
-	auto sample_rate = this->sample_rate();
-	auto input = get_channel(channel, first_sample, last_sample);
-	Array<double> tmp; // not needed if sampling rates are equal
-	std::span<double> output;
-
-	if (Fs == sample_rate)
+	auto frames = get_formant_frames(channel, std::vector<double>{ time }, nyquist_frequency, window_size, lpc_order);
+	const auto &frame = frames.front();
+	for (int k = 0; k < nformant && k < int(frame.size()); k++)
 	{
-		// Apply pre-emphasis from 50 Hz.
-		pre_emphasis(input, this->sample_rate(), 50);
-		output = input;
-	}
-	else
-	{
-		tmp = resample(input, sample_rate, Fs);
-		// Apply pre-emphasis from 50 Hz.
-		pre_emphasis(tmp, Fs, 50);
-		output = std::span<double>(tmp);
-	}
-	int nframe = output.size();
-	auto win = create_window(nframe, nframe, WindowType::Gaussian);
-	Array<double> buffer(nframe, 0.0);
-
-	// Apply window.
-	auto it = output.begin();
-	for (int j = 0; j < nframe; j++)
-	{
-		buffer[j] = *it++ * win[j];
-	}
-
-	auto coeffs = get_lpc_coefficients(buffer, lpc_order);
-	std::vector<double> freqs, bw;
-	bool ok = speech::get_formants(coeffs, Fs, freqs, bw);
-
-	if (!ok)
-	{
-		for (int i = 0; i < nformant; i++)
-		{
-			result(i, 0) = std::nan("");
-			result(i, 1) = std::nan("");
-		}
-
-		return result;
-	}
-
-	int count = 0;
-	const double lowest_freq = 50.0;
-	const double highest_freq = Fs / 2 - lowest_freq;
-	for (size_t k = 0; k < freqs.size(); k++)
-	{
-		auto freq = freqs[k];
-		if (freq > 50 && freq < highest_freq)
-		{
-			result(count, 0) = freq;
-			result(count, 1) = bw[k];
-			count++;
-		}
-		if (count == nformant) break;
-	}
-	for (int k = count; k < nformant; k++)
-	{
-		result(k, 0) = std::nan("");
-		result(k, 1) = std::nan("");
+		result(k, 0) = frame[size_t(k)].first;
+		result(k, 1) = frame[size_t(k)].second;
 	}
 
 	return result;
@@ -479,10 +419,15 @@ Sound::get_formant_frames(int channel, const std::vector<double> &times, double 
 	const double Fs = 2 * ceiling;
 	const double physical_window = 2 * window_size; // the Gaussian window spans twice the nominal length
 
-	// Extract the span once, with a margin so that the resampler's edge effects stay outside the frames.
-	const double margin = 0.01;
-	const double t_from = times.front() - physical_window / 2 - margin;
-	const double t_to = times.back() + physical_window / 2 + margin;
+	// The analysis follows Praat's Sound_to_Formant_burg (fon/Sound_to_Formant.cpp in Praat, by Paul Boersma, GNU GPL 3
+	// or later): the sound is resampled at twice the ceiling with Praat's filter (see speech::resample_for_lpc) and
+	// pre-emphasised from 50 Hz, and each frame takes the Gaussian-windowed samples around the analysis time as Praat
+	// does. Only the stretch that the frames need is resampled, with a margin that keeps the edge effects of the filter
+	// away from them. The LPC coefficients come from Burg's method (librosa's implementation) and the formants from
+	// their roots.
+	const double margin = 0.05;
+	const double t_from = *std::min_element(times.begin(), times.end()) - physical_window / 2 - margin;
+	const double t_to = *std::max_element(times.begin(), times.end()) + physical_window / 2 + margin;
 	auto k_from = intptr_t(std::floor(t_from * sr)); // 0-based sample k is at time k / sr
 	auto k_to = intptr_t(std::ceil(t_to * sr));
 	Array<double> input(k_to - k_from + 1, 0.0);
@@ -490,21 +435,43 @@ Sound::get_formant_frames(int channel, const std::vector<double> &times, double 
 		input[k - k_from] = get_sample(channel, k + 1);
 	}
 
-	Array<double> signal = (Fs == sr) ? input : resample(input, sr, Fs);
+	Array<double> signal;
+	double t_origin = double(k_from) / sr; // time of signal[0]
+	if (Fs == sr)
+	{
+		signal = std::move(input);
+	}
+	else
+	{
+		// The resampled samples lie where Praat puts those of the whole recording: it places sample i (1-based) of the
+		// recording at (i - 0.5) / sr and the first of the round(duration * Fs) resampled samples at
+		// (duration - (n - 1) / Fs) / 2. Phonometrica places sample i at (i - 1) / sr, hence the shift of half a sample.
+		const double duration = double(m_nframes) / sr;
+		const double n_new = std::round(duration * Fs);
+		const double x1 = 0.5 * (duration - (n_new - 1) / Fs) - 0.5 / sr;
+		auto j_from = intptr_t(std::ceil((t_from - x1) * Fs));
+		auto j_to = intptr_t(std::floor((t_to - x1) * Fs));
+		t_origin = x1 + double(j_from) / Fs;
+		signal = resample_for_lpc(std::span<const double>(input.data(), size_t(input.size())), sr, Fs,
+		                          t_origin - double(k_from) / sr, j_to - j_from + 1);
+	}
 	pre_emphasis(signal, Fs, 50);
-	const double t_origin = double(k_from) / sr; // time of signal[0]
 
-	auto nwin = intptr_t(std::round(physical_window * Fs));
-	if (nwin < lpc_order + 2) return result;
+	// Praat's frame: floor(window * Fs) samples (the last one dropped if that is odd), from the sample after the one
+	// at or before the analysis time, minus half of them.
+	auto nwin = intptr_t(std::floor(physical_window * Fs));
+	const intptr_t half = nwin / 2;
+	if (2 * half < lpc_order + 2) return result;
 	auto win = create_window(nwin, nwin, WindowType::Gaussian);
-	Array<double> buffer(nwin, 0.0);
+	Array<double> buffer(2 * half, 0.0);
 	const double lowest_freq = 50.0;
 	const double highest_freq = Fs / 2 - lowest_freq;
 
 	for (size_t i = 0; i < times.size(); i++)
 	{
-		auto start = intptr_t(std::llround((times[i] - t_origin) * Fs - 0.5 * double(nwin)));
-		for (intptr_t j = 0; j < nwin; j++)
+		auto left = intptr_t(std::floor((times[i] - t_origin) * Fs));
+		auto start = left + 1 - half;
+		for (intptr_t j = 0; j < 2 * half; j++)
 		{
 			intptr_t k = start + j;
 			buffer[j] = (k >= 0 && k < signal.size()) ? signal[k] * win[j] : 0.0;
