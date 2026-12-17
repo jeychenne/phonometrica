@@ -36,139 +36,15 @@ namespace {
 
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 
-// ── Period & amplitude validity predicates ────────────────────────────
-
-inline bool period_in_range(double T, const PeriodFilter &f)
-{
-	return T >= f.period_floor && T <= f.period_ceiling;
-}
-
-inline bool ratio_ok(double a, double b, double max_factor)
-{
-	// Both a and b are assumed > 0.
-	if (a <= 0.0 || b <= 0.0) return false;
-	double lo = std::min(a, b);
-	double hi = std::max(a, b);
-	return hi <= max_factor * lo;
-}
-
-inline bool pair_valid(double T_i, double T_next, const PeriodFilter &f)
-{
-	return period_in_range(T_i, f) && period_in_range(T_next, f)
-	    && ratio_ok(T_i, T_next, f.max_period_factor);
-}
-
-// A K-period window centred on index i is valid when every period in
-// the window is in range and every adjacent pair satisfies the ratio
-// constraint. K must be odd; for K=3 the window is (i-1, i, i+1).
-bool window_valid(const std::vector<double> &T, intptr_t i, int K,
-                  const PeriodFilter &f)
-{
-	int half = K / 2;
-	if (i - half < 0 || i + half >= static_cast<intptr_t>(T.size())) return false;
-	for (int k = -half; k <= half; ++k) {
-		if (!period_in_range(T[i + k], f)) return false;
-	}
-	for (int k = -half; k < half; ++k) {
-		if (!ratio_ok(T[i + k], T[i + k + 1], f.max_period_factor)) return false;
-	}
-	return true;
-}
-
-// Compute periods T_i = t_{i+1} - t_i from a pulse-time vector.
-std::vector<double> compute_periods(std::span<const double> pulses)
-{
-	std::vector<double> T;
-	if (pulses.size() < 2) return T;
-	T.reserve(pulses.size() - 1);
-	for (size_t i = 0; i + 1 < pulses.size(); ++i) {
-		T.push_back(pulses[i + 1] - pulses[i]);
-	}
-	return T;
-}
+// The functions below port Praat's (Paul Boersma, GPL 3 or later): glottal pulses from Sound_Pitch_to_PointProcess_cc
+// (Pitch_to_PointProcess.cpp), periods and jitter from PointProcess.cpp and VoiceAnalysis.cpp, amplitudes and shimmer
+// from AmplitudeTier.cpp. Times are in seconds from the first sample, which is at time 0 (Praat puts it at half a
+// sample, which shifts every time by the same amount).
 
 
-// ── Generic jitter aggregators ────────────────────────────────────────
-//
-// All jitter measures share the same denominator pattern: the mean of
-// every period that participates in at least one accepted window. We
-// track participation with a bool[] of the same length as T so each
-// period contributes to the denominator at most once.
+// ── Pitch contour, as Praat's Pitch reads it ──────────────────────────
 
-struct JitterAccumulator
-{
-	double num_sum = 0.0;
-	intptr_t num_count = 0;
-	std::vector<bool> participates;
-
-	explicit JitterAccumulator(size_t n_periods) : participates(n_periods, false) {}
-
-	void add_numerator(double dev) { num_sum += dev; ++num_count; }
-
-	void mark_window(intptr_t i_center, int K)
-	{
-		int half = K / 2;
-		for (int k = -half; k <= half; ++k) {
-			participates[i_center + k] = true;
-		}
-	}
-
-	double finalize_relative(const std::vector<double> &T) const
-	{
-		if (num_count == 0) return NaN;
-		double mean_dev = num_sum / static_cast<double>(num_count);
-
-		double period_sum = 0.0;
-		intptr_t period_count = 0;
-		for (size_t i = 0; i < T.size(); ++i) {
-			if (participates[i]) {
-				period_sum += T[i];
-				++period_count;
-			}
-		}
-		if (period_count == 0) return NaN;
-		double mean_period = period_sum / static_cast<double>(period_count);
-		if (mean_period <= 0.0) return NaN;
-		return mean_dev / mean_period;
-	}
-
-	double finalize_absolute() const
-	{
-		if (num_count == 0) return NaN;
-		return num_sum / static_cast<double>(num_count);
-	}
-};
-
-
-// ── Praat-style pulse derivation (Sound_Pitch_to_PointProcess_cc) ─────
-//
-// All pulse-time machinery shares the voicing decisions of the Praat-style
-// pitch tracker. The two helpers below run after a single call to
-// `get_pitch_praat` and turn its (f0_contour, strengths) pair into pulse times
-// suitable for jitter and shimmer.
-
-// Time of the largest |sample| in [t_center - window, t_center + window]
-// seconds. Defensive: returns t_center if the window is empty.
-inline double find_extremum(std::span<const double> samples, double sample_rate,
-                            double t_center, double window)
-{
-	intptr_t lo = static_cast<intptr_t>(std::floor((t_center - window) * sample_rate));
-	intptr_t hi = static_cast<intptr_t>(std::ceil ((t_center + window) * sample_rate));
-	if (lo < 0) lo = 0;
-	if (hi >= static_cast<intptr_t>(samples.size())) hi = static_cast<intptr_t>(samples.size()) - 1;
-	if (lo > hi) return t_center;
-
-	intptr_t best = lo;
-	double   best_v = std::abs(samples[lo]);
-	for (intptr_t s = lo + 1; s <= hi; ++s) {
-		double v = std::abs(samples[s]);
-		if (v > best_v) { best_v = v; best = s; }
-	}
-	return static_cast<double>(best) / sample_rate;
-}
-
-// Where the tracker's frames lie: frame i is centred at first + i · step
-// (see speech::get_pitch_frame_timing).
+// Frame i (0-based) of the tracker's contour is centred at first + i · step (see get_pitch_frame_timing).
 struct FrameGrid
 {
 	double first;
@@ -183,104 +59,492 @@ inline FrameGrid pitch_frame_grid(double sample_rate, const HnrOptions &o)
 	return { timing.first_offset, timing.step };
 }
 
-// Linear interpolation of f0 at time t. Frame i is centred at grid.time(i).
-// Returns 0 if the two surrounding frames are both unvoiced, or the voiced
-// one if only one is voiced.
-inline double interpolate_pitch(const std::vector<double> &f0_contour,
-                                const FrameGrid &grid, double t)
+struct Contour
 {
-	if (f0_contour.empty() || t < 0.0) return 0.0;
-	double frac = (t - grid.first) / grid.step;
-	intptr_t i = static_cast<intptr_t>(std::floor(frac));
-	intptr_t n = static_cast<intptr_t>(f0_contour.size());
-	if (i < 0) return f0_contour.front();
-	if (i >= n - 1) return f0_contour.back();
-	double a = f0_contour[i];
-	double b = f0_contour[i + 1];
-	if (a <= 0.0 && b <= 0.0) return 0.0;
-	if (a <= 0.0) return b;
-	if (b <= 0.0) return a;
-	double w = frac - static_cast<double>(i);
-	return a + w * (b - a);
+	const std::vector<double> &f0;   // 0 = unvoiced
+	FrameGrid grid;
+	double xmin, xmax;               // time domain (that of the sound)
+
+	intptr_t size() const { return static_cast<intptr_t>(f0.size()); }
+	bool voiced(intptr_t i) const { return f0[size_t(i)] > 0.0; }
+
+	// Pitch_getValueAtTime (linear), after Sampled_getValueAtX: NaN if the nearer frame is unvoiced or does not exist,
+	// the nearer frame's value if the farther one is unvoiced or does not exist, the interpolation otherwise.
+	double value(double t) const
+	{
+		if (!(t >= xmin && t <= xmax)) return NaN;
+		const double ireal = (t - grid.first) / grid.step;
+		const auto ileft = static_cast<intptr_t>(std::floor(ireal));
+		double phase = ireal - static_cast<double>(ileft);
+		intptr_t inear = ileft, ifar = ileft + 1;
+		if (phase >= 0.5) {
+			inear = ileft + 1;
+			ifar = ileft;
+			phase = 1.0 - phase;
+		}
+		if (inear < 0 || inear >= size() || !voiced(inear)) return NaN;
+		const double fnear = f0[size_t(inear)];
+		if (ifar < 0 || ifar >= size() || !voiced(ifar)) return fnear;
+		return fnear + phase * (f0[size_t(ifar)] - fnear);
+	}
+
+	// Pitch_getVoicedIntervalAfter: the first voiced stretch whose frames start at or after `after`.
+	bool voiced_interval_after(double after, double &tleft, double &tright) const
+	{
+		auto ileft = static_cast<intptr_t>(std::ceil((after - grid.first) / grid.step));
+		if (ileft >= size()) return false;
+		if (ileft < 0) ileft = 0;
+		while (ileft < size() && !voiced(ileft)) ++ileft;
+		if (ileft >= size()) return false;
+		intptr_t iright = ileft;
+		while (iright < size() && voiced(iright)) ++iright;
+		--iright;
+		tleft = grid.time(ileft) - 0.5 * grid.step;   // the whole frame is considered voiced
+		tright = grid.time(iright) + 0.5 * grid.step;
+		if (tleft >= xmax - 0.5 * grid.step) return false;
+		tleft = std::max(tleft, xmin);
+		tright = std::min(tright, xmax);
+		return true;
+	}
+};
+
+
+// ── Glottal pulses (Sound_Pitch_to_PointProcess_cc) ───────────────────
+
+// findExtremum_3: position (1-based, within the n samples from `first`) of the extremum with the larger absolute value,
+// refined by parabolic interpolation; 0 if there are no samples.
+double find_extremum_3(std::span<const double> x, intptr_t first, intptr_t n)
+{
+	if (n <= 0) return 0.0;
+	if (n == 1) return 1.0;
+	const double *c = x.data() + first - 1;   // c[1] .. c[n]
+	if (n == 2) {
+		const double xleft = std::abs(c[1]), xright = std::abs(c[2]);
+		return xleft > xright ? 1.0 : xleft < xright ? 2.0 : 1.5;
+	}
+	intptr_t imin = 1, imax = 1;
+	double minimum = c[1], maximum = c[1];
+	for (intptr_t i = 2; i <= n; ++i) {
+		if (c[i] < minimum) { minimum = c[i]; imin = i; }
+		if (c[i] > maximum) { maximum = c[i]; imax = i; }
+	}
+	if (minimum == maximum) return 0.5 * (static_cast<double>(n) + 1.0);
+	const intptr_t iextr = std::abs(minimum) > std::abs(maximum) ? imin : imax;
+	if (iextr == 1) return 1.0;
+	if (iextr == n) return static_cast<double>(n);
+	const double mid = c[iextr], left = c[iextr - 1], right = c[iextr + 1];
+	return static_cast<double>(iextr) + 0.5 * (right - left) / (2 * mid - left - right);
 }
 
-// Derive pulses from a pitch contour + voicing strengths. Walks each voiced
-// run, anchoring on a signal peak near its first frame and stepping forward
-// at intervals of the local period (1/F0). Each predicted pulse time is
-// snapped to the nearest local |signal| extremum within ±period/4 — the same
-// search-window fraction Praat's Sound_Pitch_to_PointProcess_cc uses.
-// Returns pulse times in seconds relative to the start of `samples`.
-std::vector<double> derive_pulses_from_pitch(
-        std::span<const double> samples, double sample_rate,
-        const std::vector<double> &f0_contour,
-        const std::vector<double> &strengths,
-        const FrameGrid &grid)
+// Sound_findExtremum (maxima and minima).
+double find_extremum(std::span<const double> x, double fs, double tmin, double tmax)
 {
-	std::vector<double> pulses;
-	intptr_t n = std::min<intptr_t>(static_cast<intptr_t>(f0_contour.size()),
-	                                static_cast<intptr_t>(strengths.size()));
-	if (n == 0 || samples.empty() || sample_rate <= 0.0) return pulses;
+	const auto nx = static_cast<intptr_t>(x.size());
+	const intptr_t imin = std::max<intptr_t>(0, static_cast<intptr_t>(std::floor(tmin * fs)));
+	const intptr_t imax = std::min<intptr_t>(static_cast<intptr_t>(std::ceil(tmax * fs)), nx - 1);
+	const double iext = find_extremum_3(x, imin, imax - imin + 1);
+	if (iext != 0.0) return (static_cast<double>(imin) + iext - 1.0) / fs;
+	return 0.5 * (tmin + tmax);
+}
 
-	intptr_t i = 0;
-	while (i < n)
+// Sound_findMaximumCorrelation: the time between tmin2 and tmax2 where the signal is most similar to the signal at t1
+// (windows of `window` seconds). Returns the correlation (-1 if no maximum was found), the time in `tout` and the
+// largest absolute sample of the best window in `peak`.
+double find_maximum_correlation(std::span<const double> x, double fs, double t1, double window, double tmin2,
+                                double tmax2, double &tout, double &peak)
+{
+	const auto nx = static_cast<intptr_t>(x.size());
+	const double half = 0.5 * window;
+	auto nearest = [fs](double t) { return static_cast<intptr_t>(std::floor(t * fs + 0.5)); };
+	const intptr_t ileft1 = nearest(t1 - half), iright1 = nearest(t1 + half);
+	const auto ileft2min = static_cast<intptr_t>(std::floor((tmin2 - half) * fs));
+	const auto ileft2max = static_cast<intptr_t>(std::ceil((tmax2 - half) * fs));
+	double best = -1.0, r1_best = NaN, r3_best = NaN, ir = NaN;
+	double r1 = 0.0, r2 = 0.0, r3 = 0.0;
+	peak = 0.0;
+	for (intptr_t ileft2 = ileft2min; ileft2 <= ileft2max; ++ileft2)
 	{
-		// Skip unvoiced frames
-		while (i < n && strengths[i] <= 0.0) ++i;
-		if (i >= n) break;
-
-		// Find end of voiced run
-		intptr_t j = i;
-		while (j < n && strengths[j] > 0.0) ++j;
-
-		double run_start = grid.time(i);
-		double run_end   = grid.time(j);
-
-		double f0 = f0_contour[i];
-		if (f0 > 0.0)
+		long double norm1 = 0.0, norm2 = 0.0, product = 0.0;
+		double local_peak = 0.0;
+		for (intptr_t i1 = ileft1, i2 = ileft2; i1 <= iright1; ++i1, ++i2)
 		{
-			double period = 1.0 / f0;
+			if (i1 < 0 || i1 >= nx || i2 < 0 || i2 >= nx) continue;
+			const double a1 = x[size_t(i1)], a2 = x[size_t(i2)];
+			norm1 += a1 * a1;
+			norm2 += a2 * a2;
+			product += a1 * a2;
+			local_peak = std::max(local_peak, std::abs(a2));
+		}
+		r1 = r2;
+		r2 = r3;
+		r3 = (norm1 == 0.0 || norm2 == 0.0) ? 0.0 : static_cast<double>(product / std::sqrt(norm1 * norm2));
+		if (r2 > best && r2 >= r1 && r2 >= r3) {
+			r1_best = r1;
+			best = r2;
+			r3_best = r3;
+			ir = static_cast<double>(ileft2 - 1);
+			peak = local_peak;
+		}
+	}
+	if (best > -1.0)
+	{
+		double height = NaN;
+		const double d2r = (best - r1_best) + (best - r3_best);
+		if (d2r != 0.0) {
+			const double dr = 0.5 * (r3_best - r1_best);
+			height = best + 0.5 * dr * dr / d2r;
+			ir += dr / d2r;
+		}
+		const double peak_time = t1 + (ir - static_cast<double>(ileft1)) / fs;
+		if (peak_time >= tmin2 && peak_time <= tmax2) {
+			tout = peak_time;
+			if (!std::isnan(height)) best = height;
+		}
+		else {
+			// Fall back on the expected position: the geometric mean of the distances to the ends of the range.
+			const double middle = std::sqrt((tmin2 - t1) * (tmax2 - t1));
+			tout = (tmin2 < t1) ? t1 - middle : t1 + middle;
+			if (r3 > best) best = r3;
+		}
+	}
+	return best;
+}
 
-			// Anchor: snap to the largest peak within ±period/2 of the first
-			// voiced frame. The wider window for the anchor (vs ±period/4 for
-			// subsequent steps) reflects the absence of a reference pulse to
-			// step off of.
-			double t = find_extremum(samples, sample_rate, run_start, period / 2.0);
-			pulses.push_back(t);
+// Sound_Pitch_to_PointProcess_cc: for each voiced stretch of the contour, the first pulse is the extremum nearest to
+// its middle; the others are found period by period, backwards then forwards, where the waveform is most similar to
+// that of the previous pulse.
+std::vector<double> pulses_cc(std::span<const double> x, double fs, const Contour &pitch, double global_peak)
+{
+	std::vector<double> points;
+	double t = pitch.xmin;
+	double added_right = -1e308;
+	double tleft, tright;
+	while (pitch.voiced_interval_after(t, tleft, tright))
+	{
+		const double tmiddle = 0.5 * (tleft + tright);
+		const double f0middle = pitch.value(tmiddle);
+		if (std::isnan(f0middle)) {
+			t = tright;
+			continue;
+		}
+		double tmax = find_extremum(x, fs, tmiddle - 0.5 / f0middle, tmiddle + 0.5 / f0middle);
+		points.push_back(tmax);
+		const double tsave = tmax;
 
-			// Walk forward, predicting each next pulse and snapping to the
-			// nearest extremum within ±period/4 of the prediction.
-			while (true)
-			{
-				double f0_t = interpolate_pitch(f0_contour, grid, t);
-				if (f0_t <= 0.0) break;
-				double per = 1.0 / f0_t;
-				double t_pred = t + per;
-				if (t_pred + per / 4.0 > run_end) break;
-				double t_next = find_extremum(samples, sample_rate, t_pred, per / 4.0);
-				// Defensive: if the snap landed at or before the current pulse
-				// (degenerate signal), abort the run rather than emit duplicates.
-				if (t_next <= t) break;
-				pulses.push_back(t_next);
-				t = t_next;
+		for (;;)
+		{
+			const double f0 = pitch.value(tmax);
+			if (std::isnan(f0)) break;
+			double peak;
+			const double correlation = find_maximum_correlation(x, fs, tmax, 1.0 / f0, tmax - 1.25 / f0,
+			                                                    tmax - 0.8 / f0, tmax, peak);
+			if (correlation == -1.0) tmax -= 1.0 / f0;   // this one period will drop out
+			if (tmax < tleft) {
+				if (correlation > 0.7 && peak > 0.023333 * global_peak && tmax - added_right > 0.8 / f0)
+					points.push_back(tmax);
+				break;
+			}
+			if (correlation > 0.3 && (peak == 0.0 || peak > 0.01 * global_peak)) {
+				if (tmax - added_right > 0.8 / f0)   // do not fill in a short originally unvoiced interval twice
+					points.push_back(tmax);
 			}
 		}
 
-		i = j;
+		tmax = tsave;
+		for (;;)
+		{
+			const double f0 = pitch.value(tmax);
+			if (std::isnan(f0)) break;
+			double peak;
+			const double correlation = find_maximum_correlation(x, fs, tmax, 1.0 / f0, tmax + 0.8 / f0,
+			                                                    tmax + 1.25 / f0, tmax, peak);
+			if (correlation == -1.0) tmax += 1.0 / f0;
+			if (tmax > tright) {
+				if (correlation > 0.7 && peak > 0.023333 * global_peak) {
+					points.push_back(tmax);
+					added_right = tmax;
+				}
+				break;
+			}
+			if (correlation > 0.3 && (peak == 0.0 || peak > 0.01 * global_peak)) {
+				points.push_back(tmax);
+				added_right = tmax;
+			}
+		}
+		t = tright;
 	}
+	// A PointProcess keeps its points sorted, without duplicates.
+	std::sort(points.begin(), points.end());
+	points.erase(std::unique(points.begin(), points.end()), points.end());
+	return points;
+}
 
-	return pulses;
+double absolute_peak(std::span<const double> x)
+{
+	double peak = 0.0;
+	for (double v : x) peak = std::max(peak, std::abs(v));
+	return peak;
+}
+
+
+// ── Periods and jitter (PointProcess.cpp, VoiceAnalysis.cpp) ──────────
+
+// The pulses t[first .. last] that lie in a time window (PointProcess_getWindowPoints). Neighbours outside the window
+// still count when deciding whether an interval is a period, as in Praat.
+struct PulseWindow
+{
+	std::span<const double> t;
+	intptr_t first = 0, last = -1;   // inclusive; empty if last < first
+
+	intptr_t size() const { return last - first + 1; }
+};
+
+PulseWindow window_points(std::span<const double> t, double tmin, double tmax)
+{
+	PulseWindow w;
+	w.t = t;
+	w.first = std::lower_bound(t.begin(), t.end(), tmin) - t.begin();          // first point >= tmin
+	w.last = (std::upper_bound(t.begin(), t.end(), tmax) - t.begin()) - 1;     // last point <= tmax
+	return w;
+}
+
+PulseWindow whole(std::span<const double> t)
+{
+	PulseWindow w;
+	w.t = t;
+	w.first = 0;
+	w.last = static_cast<intptr_t>(t.size()) - 1;
+	return w;
+}
+
+inline bool no_period_limits(const PeriodFilter &f) { return f.period_floor == f.period_ceiling; }
+
+inline double ratio(double a, double b) { return a > b ? a / b : b / a; }
+
+// PointProcess_isPeriod: is the interval from point i to point i + 1 a period?
+bool is_period(std::span<const double> t, intptr_t i, const PeriodFilter &f)
+{
+	const auto nt = static_cast<intptr_t>(t.size());
+	const intptr_t j = i + 1;
+	if (i < 0 || j >= nt) return false;
+	if (no_period_limits(f)) return true;
+	const double interval = t[size_t(j)] - t[size_t(i)];
+	if (interval <= 0.0 || interval < f.period_floor || interval > f.period_ceiling) return false;
+	if (std::isnan(f.max_period_factor) || f.max_period_factor < 1.0) return true;
+	const double previous = (i <= 0) ? NaN : t[size_t(i)] - t[size_t(i - 1)];
+	const double next = (j >= nt - 1) ? NaN : t[size_t(j + 1)] - t[size_t(j)];
+	double previous_factor = (previous > 0.0) ? interval / previous : NaN;
+	double next_factor = (next > 0.0) ? interval / next : NaN;
+	if (std::isnan(previous_factor) && std::isnan(next_factor)) return true;   // no neighbours: this is a period
+	if (previous_factor > 0.0 && previous_factor < 1.0) previous_factor = 1.0 / previous_factor;
+	if (next_factor > 0.0 && next_factor < 1.0) next_factor = 1.0 / next_factor;
+	if (previous_factor > f.max_period_factor && next_factor > f.max_period_factor) return false;
+	return true;
+}
+
+double mean_period(const PulseWindow &w, const PeriodFilter &f)
+{
+	long double sum = 0.0;
+	intptr_t n = 0;
+	for (intptr_t i = w.first; i < w.last; ++i) {
+		if (is_period(w.t, i, f)) {
+			sum += w.t[size_t(i + 1)] - w.t[size_t(i)];
+			++n;
+		}
+	}
+	return n > 0 ? static_cast<double>(sum / n) : NaN;
+}
+
+inline bool in_range(double p, const PeriodFilter &f) { return p >= f.period_floor && p <= f.period_ceiling; }
+
+// Sum of |p1 - p2| over consecutive valid period pairs and the number of periods left (PointProcess_getJitter_local).
+bool local_jitter_sum(const PulseWindow &w, const PeriodFilter &f, long double &sum, intptr_t &nperiods)
+{
+	nperiods = w.size() - 1;
+	if (nperiods < 2) return false;
+	sum = 0.0;
+	for (intptr_t i = w.first + 1; i < w.last; ++i)
+	{
+		const double p1 = w.t[size_t(i)] - w.t[size_t(i - 1)], p2 = w.t[size_t(i + 1)] - w.t[size_t(i)];
+		if (no_period_limits(f) || (in_range(p1, f) && in_range(p2, f) && ratio(p1, p2) <= f.max_period_factor))
+			sum += std::abs(p1 - p2);
+		else
+			--nperiods;
+	}
+	return nperiods >= 2;
+}
+
+double jitter_local_w(const PulseWindow &w, const PeriodFilter &f)
+{
+	long double sum;
+	intptr_t n;
+	if (!local_jitter_sum(w, f, sum, n)) return NaN;
+	return static_cast<double>(sum / (n - 1)) / mean_period(w, f);
+}
+
+double jitter_local_abs_w(const PulseWindow &w, const PeriodFilter &f)
+{
+	long double sum;
+	intptr_t n;
+	if (!local_jitter_sum(w, f, sum, n)) return NaN;
+	return static_cast<double>(sum / (n - 1));
+}
+
+double jitter_rap_w(const PulseWindow &w, const PeriodFilter &f)
+{
+	intptr_t n = w.size() - 1;
+	if (n < 3) return NaN;
+	long double sum = 0.0;
+	for (intptr_t i = w.first + 2; i < w.last; ++i)
+	{
+		const double p1 = w.t[size_t(i - 1)] - w.t[size_t(i - 2)];
+		const double p2 = w.t[size_t(i)] - w.t[size_t(i - 1)];
+		const double p3 = w.t[size_t(i + 1)] - w.t[size_t(i)];
+		if (no_period_limits(f) || (in_range(p1, f) && in_range(p2, f) && in_range(p3, f)
+		    && ratio(p1, p2) <= f.max_period_factor && ratio(p2, p3) <= f.max_period_factor))
+			sum += std::abs(p2 - (p1 + p2 + p3) / 3.0);
+		else
+			--n;
+	}
+	if (n < 3) return NaN;
+	return static_cast<double>(sum / (n - 2)) / mean_period(w, f);
+}
+
+double jitter_ppq5_w(const PulseWindow &w, const PeriodFilter &f)
+{
+	intptr_t n = w.size() - 1;
+	if (n < 5) return NaN;
+	long double sum = 0.0;
+	for (intptr_t i = w.first + 5; i <= w.last; ++i)
+	{
+		double p[5];
+		for (int k = 0; k < 5; ++k) p[k] = w.t[size_t(i - 4 + k)] - w.t[size_t(i - 5 + k)];
+		bool ok = no_period_limits(f);
+		if (!ok) {
+			ok = true;
+			for (int k = 0; k < 5; ++k) ok = ok && in_range(p[k], f);
+			for (int k = 0; k < 4; ++k) ok = ok && ratio(p[k], p[k + 1]) <= f.max_period_factor;
+		}
+		if (ok)
+			sum += std::abs(p[2] - (p[0] + p[1] + p[2] + p[3] + p[4]) / 5.0);
+		else
+			--n;
+	}
+	if (n < 5) return NaN;
+	return static_cast<double>(sum / (n - 4)) / mean_period(w, f);
+}
+
+
+// ── Amplitudes and shimmer (AmplitudeTier.cpp) ────────────────────────
+
+// Sound_getHannWindowedRms: RMS around tmid, in a Hann window that extends widthLeft before tmid and widthRight after
+// it. NaN if fewer than 3 samples fall in it.
+double hann_windowed_rms(std::span<const double> x, double fs, double tmid, double width_left, double width_right)
+{
+	const auto nx = static_cast<intptr_t>(x.size());
+	const intptr_t imin = std::max<intptr_t>(0, static_cast<intptr_t>(std::ceil((tmid - width_left) * fs)));
+	const intptr_t imax = std::min<intptr_t>(nx - 1, static_cast<intptr_t>(std::floor((tmid + width_right) * fs)));
+	if (imax - imin + 1 < 3) return NaN;
+	long double sum = 0.0, window_sum = 0.0;
+	for (intptr_t i = imin; i <= imax; ++i)
+	{
+		const double t = static_cast<double>(i) / fs;
+		const double width = t < tmid ? width_left : width_right;
+		const double window = 0.5 + 0.5 * std::cos(M_PI * (t - tmid) / width);
+		const double v = x[size_t(i)] * window;
+		sum += v * v;
+		window_sum += window * window;
+	}
+	return std::sqrt(static_cast<double>(sum / window_sum));
+}
+
+struct AmplitudePoint
+{
+	double t, a;
+};
+
+// PointProcess_Sound_to_AmplitudeTier_period: the amplitude at each pulse of the window whose two periods are valid.
+// Returns false if the window has fewer than 3 pulses (Praat: "Too few pulses").
+bool amplitude_points(const PulseWindow &w, std::span<const double> x, double fs, const PeriodFilter &f,
+                      std::vector<AmplitudePoint> &points)
+{
+	points.clear();
+	if (w.size() < 3) return false;
+	for (intptr_t i = w.first + 1; i < w.last; ++i)
+	{
+		const double p1 = w.t[size_t(i)] - w.t[size_t(i - 1)], p2 = w.t[size_t(i + 1)] - w.t[size_t(i)];
+		if (no_period_limits(f) || (in_range(p1, f) && in_range(p2, f) && ratio(p1, p2) <= f.max_period_factor))
+		{
+			const double a = hann_windowed_rms(x, fs, w.t[size_t(i)], 0.2 * p1, 0.2 * p2);
+			if (a > 0.0) points.push_back({ w.t[size_t(i)], a });
+		}
+	}
+	return true;
+}
+
+// Mean amplitude of all points but the last, as in Praat's shimmer measures.
+double shimmer_denominator(const std::vector<AmplitudePoint> &A)
+{
+	if (A.size() < 2) return NaN;
+	long double sum = 0.0;
+	for (size_t i = 0; i + 1 < A.size(); ++i) sum += A[i].a;
+	return static_cast<double>(sum / static_cast<long double>(A.size() - 1));
+}
+
+// Do the K points from A[i] on have valid periods and amplitude ratios?
+bool amplitude_run_ok(const std::vector<AmplitudePoint> &A, size_t i, size_t K, const AmplitudeFilter &f)
+{
+	for (size_t k = i + 1; k < i + K; ++k)
+	{
+		const double p = A[k].t - A[k - 1].t;
+		if (!no_period_limits(f.period) && !in_range(p, f.period)) return false;
+		if (ratio(A[k - 1].a, A[k].a) > f.max_amplitude_factor) return false;
+	}
+	return true;
+}
+
+// Shimmer local (relative, or in dB) and the K-point amplitude perturbation quotients.
+double shimmer_from_points(const std::vector<AmplitudePoint> &A, const AmplitudeFilter &f, size_t K, bool dB)
+{
+	if (A.size() < K) return NaN;
+	long double numerator = 0.0;
+	intptr_t n = 0;
+	for (size_t i = 0; i + K <= A.size(); ++i)
+	{
+		if (!amplitude_run_ok(A, i, K, f)) continue;
+		if (K == 2) {
+			numerator += dB ? std::abs(std::log10(A[i].a / A[i + 1].a)) : std::abs(A[i].a - A[i + 1].a);
+		}
+		else {
+			long double sum = 0.0;
+			for (size_t k = i; k < i + K; ++k) sum += A[k].a;
+			numerator += std::abs(A[i + K / 2].a - static_cast<double>(sum / K));
+		}
+		++n;
+	}
+	if (n < 1) return NaN;
+	const double mean_deviation = static_cast<double>(numerator / n);
+	if (dB) return 20.0 * mean_deviation;
+	const double denominator = shimmer_denominator(A);
+	if (!(denominator != 0.0)) return NaN;
+	return mean_deviation / denominator;
+}
+
+double shimmer_w(const PulseWindow &w, std::span<const double> x, double fs, const AmplitudeFilter &f, size_t K,
+                 bool dB)
+{
+	std::vector<AmplitudePoint> A;
+	if (!amplitude_points(w, x, fs, f.period, A)) return NaN;
+	return shimmer_from_points(A, f, K, dB);
 }
 
 } // anonymous namespace
 
 
-// ── Glottal-pulse detection (Praat-style derivation from F0 contour) ──
+// ── Glottal-pulse detection ───────────────────────────────────────────
 
-std::vector<double> compute_glottal_pulses(
-        std::span<const double> samples,
-        double sample_rate,
-        double f0_min,
-        double f0_max)
+std::vector<double> compute_glottal_pulses(std::span<const double> samples, double sample_rate,
+                                           double f0_min, double f0_max)
 {
 	if (samples.empty() || sample_rate <= 0.0) {
 		throw error("compute_glottal_pulses: empty input or invalid sample rate");
@@ -289,336 +553,69 @@ std::vector<double> compute_glottal_pulses(
 		throw error("compute_glottal_pulses: invalid F0 range");
 	}
 
-	// Run the Praat-style pitch tracker, then derive pulses from the contour.
-	// All other voice-quality measures share this tracker output via
-	// compute_voice_report (which calls get_pitch_praat once and reuses the
-	// result). When called standalone — e.g. from the waveform widget overlay —
-	// we run the tracker here.
 	HnrOptions hopts;
 	hopts.f0_min = f0_min;
 	hopts.f0_max = f0_max;
 
 	Array<double> input(samples.data(), static_cast<intptr_t>(samples.size()));
-	std::vector<double> strengths;
 	std::vector<double> f0_contour = get_pitch_praat(
 		input, sample_rate,
 		hopts.f0_min, hopts.f0_max, hopts.time_step,
 		hopts.voicing_threshold,
 		hopts.octave_jump_cost, hopts.voicing_cost,
 		hopts.silence_threshold, hopts.octave_cost,
-		hopts.use_gaussian, &strengths);
+		hopts.use_gaussian);
 
-	return derive_pulses_from_pitch(samples, sample_rate,
-	                                f0_contour, strengths, pitch_frame_grid(sample_rate, hopts));
+	const double duration = static_cast<double>(samples.size()) / sample_rate;
+	Contour pitch { f0_contour, pitch_frame_grid(sample_rate, hopts), 0.0, duration };
+	return pulses_cc(samples, sample_rate, pitch, absolute_peak(samples));
 }
 
 
 // ── Jitter family ─────────────────────────────────────────────────────
 
-double jitter_local(std::span<const double> pulses, PeriodFilter f)
-{
-	auto T = compute_periods(pulses);
-	if (T.size() < 2) return NaN;
-
-	JitterAccumulator acc(T.size());
-	for (intptr_t i = 0; i + 1 < static_cast<intptr_t>(T.size()); ++i) {
-		if (pair_valid(T[i], T[i + 1], f)) {
-			acc.add_numerator(std::abs(T[i + 1] - T[i]));
-			acc.participates[i] = true;
-			acc.participates[i + 1] = true;
-		}
-	}
-	return acc.finalize_relative(T);
-}
-
-double jitter_local_abs(std::span<const double> pulses, PeriodFilter f)
-{
-	auto T = compute_periods(pulses);
-	if (T.size() < 2) return NaN;
-
-	JitterAccumulator acc(T.size());
-	for (intptr_t i = 0; i + 1 < static_cast<intptr_t>(T.size()); ++i) {
-		if (pair_valid(T[i], T[i + 1], f)) {
-			acc.add_numerator(std::abs(T[i + 1] - T[i]));
-		}
-	}
-	return acc.finalize_absolute();
-}
-
-double jitter_rap(std::span<const double> pulses, PeriodFilter f)
-{
-	auto T = compute_periods(pulses);
-	if (T.size() < 3) return NaN;
-
-	JitterAccumulator acc(T.size());
-	for (intptr_t i = 1; i + 1 < static_cast<intptr_t>(T.size()); ++i) {
-		if (window_valid(T, i, 3, f)) {
-			double mean3 = (T[i - 1] + T[i] + T[i + 1]) / 3.0;
-			acc.add_numerator(std::abs(T[i] - mean3));
-			acc.mark_window(i, 3);
-		}
-	}
-	return acc.finalize_relative(T);
-}
-
-double jitter_ppq5(std::span<const double> pulses, PeriodFilter f)
-{
-	auto T = compute_periods(pulses);
-	if (T.size() < 5) return NaN;
-
-	JitterAccumulator acc(T.size());
-	for (intptr_t i = 2; i + 2 < static_cast<intptr_t>(T.size()); ++i) {
-		if (window_valid(T, i, 5, f)) {
-			double mean5 = (T[i - 2] + T[i - 1] + T[i] + T[i + 1] + T[i + 2]) / 5.0;
-			acc.add_numerator(std::abs(T[i] - mean5));
-			acc.mark_window(i, 5);
-		}
-	}
-	return acc.finalize_relative(T);
-}
+double jitter_local(std::span<const double> pulses, PeriodFilter f)     { return jitter_local_w(whole(pulses), f); }
+double jitter_local_abs(std::span<const double> pulses, PeriodFilter f) { return jitter_local_abs_w(whole(pulses), f); }
+double jitter_rap(std::span<const double> pulses, PeriodFilter f)       { return jitter_rap_w(whole(pulses), f); }
+double jitter_ppq5(std::span<const double> pulses, PeriodFilter f)      { return jitter_ppq5_w(whole(pulses), f); }
 
 double jitter_ddp(std::span<const double> pulses, PeriodFilter f)
 {
-	// Closed-form identity: DDP = 3 · RAP. Computing both arms separately
-	// would lose this exactness because of the window-validity overlap.
-	double rap = jitter_rap(pulses, f);
+	const double rap = jitter_rap(pulses, f);
 	return std::isnan(rap) ? NaN : 3.0 * rap;
 }
 
 
-// ── Amplitude extraction for shimmer ──────────────────────────────────
-
-namespace {
-
-// Peak amplitude A_i around GCI t_i in a symmetric window of width equal to
-// the local mean period (one-sided neighbours used at the boundaries).
-// Returns 0 if the window collapses (degenerate pulse spacing).
-double peak_amplitude_at_gci(std::span<const double> samples, double sample_rate,
-                             const std::span<const double> &pulses, size_t i)
-{
-	double T_local;
-	if (pulses.size() < 2) return 0.0;
-	if (i == 0) {
-		T_local = pulses[1] - pulses[0];
-	} else if (i + 1 == pulses.size()) {
-		T_local = pulses[i] - pulses[i - 1];
-	} else {
-		T_local = 0.5 * (pulses[i + 1] - pulses[i - 1]);
-	}
-	if (T_local <= 0.0) return 0.0;
-
-	intptr_t centre = static_cast<intptr_t>(std::lround(pulses[i] * sample_rate));
-	intptr_t half   = static_cast<intptr_t>(std::lround(0.5 * T_local * sample_rate));
-	if (half < 1) half = 1;
-
-	intptr_t lo = std::max<intptr_t>(0, centre - half);
-	intptr_t hi = std::min<intptr_t>(static_cast<intptr_t>(samples.size()) - 1, centre + half);
-	if (hi < lo) return 0.0;
-
-	double a = 0.0;
-	for (intptr_t k = lo; k <= hi; ++k) {
-		double v = std::abs(samples[k]);
-		if (v > a) a = v;
-	}
-	return a;
-}
-
-// Pre-compute the amplitude per GCI once; downstream shimmer measures
-// reuse the same vector.
-std::vector<double> compute_amplitudes(std::span<const double> samples, double sample_rate,
-                                       std::span<const double> pulses)
-{
-	std::vector<double> A(pulses.size(), 0.0);
-	for (size_t i = 0; i < pulses.size(); ++i) {
-		A[i] = peak_amplitude_at_gci(samples, sample_rate, pulses, i);
-	}
-	return A;
-}
-
-inline bool amp_pair_valid(double T_i, double T_next, double A_i, double A_next,
-                           const AmplitudeFilter &f)
-{
-	return pair_valid(T_i, T_next, f.period)
-	    && ratio_ok(A_i, A_next, f.max_amplitude_factor);
-}
-
-bool amp_window_valid(const std::vector<double> &T, const std::vector<double> &A,
-                      intptr_t i_amp, int K, const AmplitudeFilter &f)
-{
-	// Amplitude window of width K centred on amp index i_amp spans
-	// A[i_amp - half .. i_amp + half], backed by K-1 periods
-	// T[i_amp - half .. i_amp + half - 1].
-	int half = K / 2;
-	intptr_t a_lo = i_amp - half;
-	intptr_t a_hi = i_amp + half;
-	if (a_lo < 0 || a_hi >= static_cast<intptr_t>(A.size())) return false;
-
-	intptr_t t_lo = a_lo;
-	intptr_t t_hi = a_hi - 1;
-	if (t_lo < 0 || t_hi >= static_cast<intptr_t>(T.size())) return false;
-
-	// All periods in range.
-	for (intptr_t k = t_lo; k <= t_hi; ++k) {
-		if (!period_in_range(T[k], f.period)) return false;
-	}
-	// Adjacent period ratios.
-	for (intptr_t k = t_lo; k < t_hi; ++k) {
-		if (!ratio_ok(T[k], T[k + 1], f.period.max_period_factor)) return false;
-	}
-	// Adjacent amplitude ratios.
-	for (intptr_t k = a_lo; k < a_hi; ++k) {
-		if (!ratio_ok(A[k], A[k + 1], f.max_amplitude_factor)) return false;
-	}
-	return true;
-}
-
-struct ShimmerAccumulator
-{
-	double num_sum = 0.0;
-	intptr_t num_count = 0;
-	std::vector<bool> participates;
-
-	explicit ShimmerAccumulator(size_t n_amps) : participates(n_amps, false) {}
-
-	void add_numerator(double dev) { num_sum += dev; ++num_count; }
-
-	void mark_window(intptr_t i_center, int K)
-	{
-		int half = K / 2;
-		for (int k = -half; k <= half; ++k) {
-			participates[i_center + k] = true;
-		}
-	}
-
-	double finalize_relative(const std::vector<double> &A) const
-	{
-		if (num_count == 0) return NaN;
-		double mean_dev = num_sum / static_cast<double>(num_count);
-
-		double amp_sum = 0.0;
-		intptr_t amp_count = 0;
-		for (size_t i = 0; i < A.size(); ++i) {
-			if (participates[i]) {
-				amp_sum += A[i];
-				++amp_count;
-			}
-		}
-		if (amp_count == 0) return NaN;
-		double mean_amp = amp_sum / static_cast<double>(amp_count);
-		if (mean_amp <= 0.0) return NaN;
-		return mean_dev / mean_amp;
-	}
-
-	double finalize_absolute() const
-	{
-		if (num_count == 0) return NaN;
-		return num_sum / static_cast<double>(num_count);
-	}
-};
-
-} // anonymous namespace
-
-
 // ── Shimmer family ────────────────────────────────────────────────────
 
-double shimmer_local(std::span<const double> pulses,
-                     std::span<const double> samples, double sample_rate,
+double shimmer_local(std::span<const double> pulses, std::span<const double> samples, double sample_rate,
                      AmplitudeFilter f)
 {
-	auto T = compute_periods(pulses);
-	if (T.size() < 2) return NaN;
-	auto A = compute_amplitudes(samples, sample_rate, pulses);
-
-	// Pair (A[i], A[i+1]) is backed by periods (T[i], T[i+1]) for i in
-	// [0, T.size() - 2]. Both periods and both amplitudes must be valid.
-	ShimmerAccumulator acc(A.size());
-	for (intptr_t i = 0; i + 1 < static_cast<intptr_t>(T.size()); ++i) {
-		if (A[i] <= 0.0 || A[i + 1] <= 0.0) continue;
-		if (!amp_pair_valid(T[i], T[i + 1], A[i], A[i + 1], f)) continue;
-		acc.add_numerator(std::abs(A[i + 1] - A[i]));
-		acc.participates[i] = true;
-		acc.participates[i + 1] = true;
-	}
-	return acc.finalize_relative(A);
+	return shimmer_w(whole(pulses), samples, sample_rate, f, 2, false);
 }
 
-double shimmer_local_db(std::span<const double> pulses,
-                        std::span<const double> samples, double sample_rate,
+double shimmer_local_db(std::span<const double> pulses, std::span<const double> samples, double sample_rate,
                         AmplitudeFilter f)
 {
-	auto T = compute_periods(pulses);
-	if (T.size() < 1) return NaN;
-	auto A = compute_amplitudes(samples, sample_rate, pulses);
-
-	ShimmerAccumulator acc(A.size());
-	for (intptr_t i = 0; i + 1 < static_cast<intptr_t>(T.size()); ++i) {
-		if (A[i] <= 0.0 || A[i + 1] <= 0.0) continue;
-		if (!amp_pair_valid(T[i], T[i + 1], A[i], A[i + 1], f)) continue;
-		acc.add_numerator(std::abs(20.0 * std::log10(A[i + 1] / A[i])));
-	}
-	return acc.finalize_absolute();
+	return shimmer_w(whole(pulses), samples, sample_rate, f, 2, true);
 }
 
-double shimmer_apq3(std::span<const double> pulses,
-                    std::span<const double> samples, double sample_rate,
+double shimmer_apq3(std::span<const double> pulses, std::span<const double> samples, double sample_rate,
                     AmplitudeFilter f)
 {
-	auto T = compute_periods(pulses);
-	if (T.size() < 2) return NaN;
-	auto A = compute_amplitudes(samples, sample_rate, pulses);
-
-	ShimmerAccumulator acc(A.size());
-	for (intptr_t i = 1; i + 1 < static_cast<intptr_t>(A.size()); ++i) {
-		if (A[i - 1] <= 0.0 || A[i] <= 0.0 || A[i + 1] <= 0.0) continue;
-		if (!amp_window_valid(T, A, i, 3, f)) continue;
-		double mean3 = (A[i - 1] + A[i] + A[i + 1]) / 3.0;
-		acc.add_numerator(std::abs(A[i] - mean3));
-		acc.mark_window(i, 3);
-	}
-	return acc.finalize_relative(A);
+	return shimmer_w(whole(pulses), samples, sample_rate, f, 3, false);
 }
 
-double shimmer_apq5(std::span<const double> pulses,
-                    std::span<const double> samples, double sample_rate,
+double shimmer_apq5(std::span<const double> pulses, std::span<const double> samples, double sample_rate,
                     AmplitudeFilter f)
 {
-	auto T = compute_periods(pulses);
-	if (T.size() < 4) return NaN;
-	auto A = compute_amplitudes(samples, sample_rate, pulses);
-
-	ShimmerAccumulator acc(A.size());
-	for (intptr_t i = 2; i + 2 < static_cast<intptr_t>(A.size()); ++i) {
-		bool all_pos = true;
-		for (int k = -2; k <= 2; ++k) { if (A[i + k] <= 0.0) { all_pos = false; break; } }
-		if (!all_pos) continue;
-		if (!amp_window_valid(T, A, i, 5, f)) continue;
-		double sum5 = A[i - 2] + A[i - 1] + A[i] + A[i + 1] + A[i + 2];
-		acc.add_numerator(std::abs(A[i] - sum5 / 5.0));
-		acc.mark_window(i, 5);
-	}
-	return acc.finalize_relative(A);
+	return shimmer_w(whole(pulses), samples, sample_rate, f, 5, false);
 }
 
-double shimmer_apq11(std::span<const double> pulses,
-                     std::span<const double> samples, double sample_rate,
+double shimmer_apq11(std::span<const double> pulses, std::span<const double> samples, double sample_rate,
                      AmplitudeFilter f)
 {
-	auto T = compute_periods(pulses);
-	if (T.size() < 10) return NaN;
-	auto A = compute_amplitudes(samples, sample_rate, pulses);
-
-	ShimmerAccumulator acc(A.size());
-	for (intptr_t i = 5; i + 5 < static_cast<intptr_t>(A.size()); ++i) {
-		bool all_pos = true;
-		for (int k = -5; k <= 5; ++k) { if (A[i + k] <= 0.0) { all_pos = false; break; } }
-		if (!all_pos) continue;
-		if (!amp_window_valid(T, A, i, 11, f)) continue;
-		double sum11 = 0.0;
-		for (int k = -5; k <= 5; ++k) sum11 += A[i + k];
-		acc.add_numerator(std::abs(A[i] - sum11 / 11.0));
-		acc.mark_window(i, 11);
-	}
-	return acc.finalize_relative(A);
+	return shimmer_w(whole(pulses), samples, sample_rate, f, 11, false);
 }
 
 
@@ -696,41 +693,14 @@ std::vector<double> hnr_contour(std::span<const double> samples, double sample_r
 
 // ── Aggregate voice report ────────────────────────────────────────────
 
-namespace {
-
-// Mean period from valid in-range periods. Excludes out-of-range
-// periods but does not apply the pair-ratio constraint — this is the
-// informational summary line ("Mean period / mean F0"), not a
-// perturbation measure. Mirrors the helper previously inlined in the
-// sound view; centralising it here lets the GUI and scripting paths
-// share one definition.
-double mean_in_range_period(std::span<const double> pulses, const PeriodFilter &f)
-{
-	if (pulses.size() < 2) return NaN;
-	double sum = 0.0;
-	intptr_t n = 0;
-	for (size_t i = 0; i + 1 < pulses.size(); ++i)
-	{
-		double T = pulses[i + 1] - pulses[i];
-		if (T >= f.period_floor && T <= f.period_ceiling)
-		{
-			sum += T;
-			++n;
-		}
-	}
-	if (n == 0) return NaN;
-	return sum / static_cast<double>(n);
-}
-
-} // anonymous namespace
-
-
 VoiceReport compute_voice_report(std::span<const double> samples,
                                  double sample_rate,
                                  double f0_min,
                                  double f0_max,
                                  double interval_start_s,
-                                 double interval_end_s)
+                                 double interval_end_s,
+                                 double pitch_reference_peak,
+                                 double signal_peak)
 {
 	VoiceReport r;
 
@@ -747,17 +717,8 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 	const double crop_hi = has_interval ? std::min(samples_end,   interval_end_s)   : samples_end;
 	if (crop_hi <= crop_lo) return r;
 
-	// Single Praat-style pitch tracking pass. All voice-quality measures
-	// share its voicing decisions:
-	//   - pulses are derived from this contour (Praat's
-	//     Sound_Pitch_to_PointProcess_cc, ±period/4 peak-snap),
-	//   - mean F0 = arithmetic mean of voiced-frame F0,
-	//   - voiced_frame_fraction = voiced frames / total frames,
-	//   - HNR = mean of r_to_hnr_db over voiced frames,
-	//   - jitter/shimmer = standard accumulators over the derived pulses.
-	// Tracker parameters come from HnrOptions; only f0_min/f0_max are
-	// caller-controllable. The other params are Praat defaults baked in,
-	// same as Praat's own Voice Report.
+	// One pitch tracking pass, as Praat's To Pitch (raw autocorrelation) with the voice-report defaults. Everything
+	// derives from it: the pulses (Sound_Pitch_to_PointProcess_cc), mean F0, the fraction of voiced frames and HNR.
 	HnrOptions hopts;
 	hopts.f0_min = f0_min;
 	hopts.f0_max = f0_max;
@@ -770,54 +731,46 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 		hopts.voicing_threshold,
 		hopts.octave_jump_cost, hopts.voicing_cost,
 		hopts.silence_threshold, hopts.octave_cost,
-		hopts.use_gaussian, &strengths);
+		hopts.use_gaussian, &strengths, pitch_reference_peak);
 
-	// Pulse derivation from the shared contour.
 	const FrameGrid grid = pitch_frame_grid(sample_rate, hopts);
-	std::vector<double> all_pulses = derive_pulses_from_pitch(
-		samples, sample_rate, f0_contour, strengths, grid);
+	Contour pitch { f0_contour, grid, 0.0, samples_end };
+	const double peak = (signal_peak > 0.0) ? signal_peak : absolute_peak(samples);
+	std::vector<double> all_pulses = pulses_cc(samples, sample_rate, pitch, peak);
 
-	// Filter pulses to the interval window. Pulses whose time falls outside
-	// [crop_lo, crop_hi] are dropped before jitter/shimmer accumulation. Note
-	// this also drops boundary periods that would cross into the padding
-	// region — same semantics as the PeriodFilter's treatment of periods that
-	// straddle unvoiced gaps.
-	std::vector<double> pulses;
-	pulses.reserve(all_pulses.size());
-	for (double t : all_pulses)
-	{
-		if (t >= crop_lo && t <= crop_hi) pulses.push_back(t);
-	}
+	// The measures are restricted to the pulses inside [crop_lo, crop_hi], but the pulses just outside it still count
+	// as neighbours when deciding whether an interval is a period, as in Praat's voice report.
+	const PulseWindow w = window_points(all_pulses, crop_lo, crop_hi);
+	r.num_pulses = std::max<intptr_t>(0, w.size());
 
-	r.num_pulses = static_cast<intptr_t>(pulses.size());
-
-	// Period filter inherits f0_min/f0_max so the in-range definition is
-	// consistent with the tracker's search range.
-	PeriodFilter    pf;
-	pf.period_floor   = 1.0 / f0_max;
-	pf.period_ceiling = 1.0 / f0_min;
+	// Praat's voice report: periods between 0.8 / ceiling and 1.25 / floor.
+	PeriodFilter pf;
+	pf.period_floor   = 0.8 / f0_max;
+	pf.period_ceiling = 1.25 / f0_min;
 	AmplitudeFilter af;
 	af.period = pf;
 
-	std::span<const double> pulses_span(pulses.data(), pulses.size());
+	if (w.size() >= 2) {
+		r.mean_period = mean_period(w, pf);
+	}
+	r.jitter_local     = jitter_local_w(w, pf);
+	r.jitter_local_abs = jitter_local_abs_w(w, pf);
+	r.jitter_rap       = jitter_rap_w(w, pf);
+	r.jitter_ppq5      = jitter_ppq5_w(w, pf);
+	r.jitter_ddp       = std::isnan(r.jitter_rap) ? NaN : 3.0 * r.jitter_rap;
 
-	r.mean_period = mean_in_range_period(pulses_span, pf);
-
-	r.jitter_local     = jitter_local    (pulses_span, pf);
-	r.jitter_local_abs = jitter_local_abs(pulses_span, pf);
-	r.jitter_rap       = jitter_rap      (pulses_span, pf);
-	r.jitter_ppq5      = jitter_ppq5     (pulses_span, pf);
-	r.jitter_ddp       = jitter_ddp      (pulses_span, pf);
-
-	r.shimmer_local    = shimmer_local   (pulses_span, samples, sample_rate, af);
-	r.shimmer_local_db = shimmer_local_db(pulses_span, samples, sample_rate, af);
-	r.shimmer_apq3     = shimmer_apq3    (pulses_span, samples, sample_rate, af);
-	r.shimmer_apq5     = shimmer_apq5    (pulses_span, samples, sample_rate, af);
-	r.shimmer_apq11    = shimmer_apq11   (pulses_span, samples, sample_rate, af);
+	std::vector<AmplitudePoint> A;
+	if (amplitude_points(w, samples, sample_rate, pf, A))
+	{
+		r.shimmer_local    = shimmer_from_points(A, af, 2, false);
+		r.shimmer_local_db = shimmer_from_points(A, af, 2, true);
+		r.shimmer_apq3     = shimmer_from_points(A, af, 3, false);
+		r.shimmer_apq5     = shimmer_from_points(A, af, 5, false);
+		r.shimmer_apq11    = shimmer_from_points(A, af, 11, false);
+	}
 
 	// Mean F0, voicing fraction, HNR — all from the shared tracker output,
 	// tallied only over frames whose centre time falls inside [crop_lo, crop_hi].
-	// Frame i is centred at grid.time(i).
 	const intptr_t nframes_total = static_cast<intptr_t>(strengths.size());
 	intptr_t frame_lo = static_cast<intptr_t>(std::ceil ((crop_lo - grid.first) / grid.step));
 	intptr_t frame_hi = static_cast<intptr_t>(std::floor((crop_hi - grid.first) / grid.step));

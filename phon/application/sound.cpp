@@ -554,7 +554,7 @@ double Sound::get_pitch_contour_value(const PitchContour &contour, double time)
 	return nearer + phase * (f0[size_t(ifar)] - nearer);
 }
 
-double Sound::pitch_reference_peak(int channel) const
+std::pair<double, double> Sound::channel_peaks(int channel) const
 {
 	// Queries measure sounds from several threads.
 	static std::mutex mutex;
@@ -564,31 +564,45 @@ double Sound::pitch_reference_peak(int channel) const
 		if (it != m_pitch_peaks.end()) return it->second;
 	}
 
-	auto peak_of = [](auto samples) {
+	auto peaks_of = [](auto samples) {
 		double mean = 0;
 		for (auto x : samples) mean += double(x);
 		mean /= double(std::max<size_t>(samples.size(), 1));
-		double peak = 0;
-		for (auto x : samples) peak = std::max(peak, std::abs(double(x) - mean));
-		return peak;
+		double deviation = 0, absolute = 0;
+		for (auto x : samples)
+		{
+			deviation = std::max(deviation, std::abs(double(x) - mean));
+			absolute = std::max(absolute, std::abs(double(x)));
+		}
+		return std::make_pair(deviation, absolute);
 	};
-	double peak = 0;
+	std::pair<double, double> peaks { 0.0, 0.0 };
 	if (m_nframes > 0)
 	{
 		if (channel == 0)
 		{
 			auto data = average_channels();
-			peak = peak_of(std::span<const double>(data.data(), size_t(data.size())));
+			peaks = peaks_of(std::span<const double>(data.data(), size_t(data.size())));
 		}
 		else
 		{
-			peak = peak_of(channel_view(channel));
+			peaks = peaks_of(channel_view(channel));
 		}
 	}
 
 	std::lock_guard<std::mutex> lock(mutex);
-	m_pitch_peaks[channel] = peak;
-	return peak;
+	m_pitch_peaks[channel] = peaks;
+	return peaks;
+}
+
+double Sound::pitch_reference_peak(int channel) const
+{
+	return channel_peaks(channel).first;
+}
+
+double Sound::absolute_peak(int channel) const
+{
+	return channel_peaks(channel).second;
 }
 
 double Sound::get_pitch(int channel, speech::PitchTracker method, double time, double min_pitch, double max_pitch, double threshold,
@@ -824,8 +838,10 @@ speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t
 	const double interval_start = (t1 - t_lo);
 	const double interval_end   = (t2 - t_lo);
 
+	// Thresholds relative to the whole channel, as when Praat analyses the whole recording.
 	return speech::compute_voice_report(span, sr, f0_min, f0_max,
-	                                    interval_start, interval_end);
+	                                    interval_start, interval_end,
+	                                    pitch_reference_peak(channel), absolute_peak(channel));
 }
 
 speech::WindowType Sound::get_window_type(const String &name)
@@ -1094,6 +1110,7 @@ void Sound::initialize(Runtime &rt)
 
 		set("num_pulses",       Variant::make<int64_t>(r.num_pulses));
 		set("mean_period",      Variant::make(r.mean_period));
+		set("voiced_frame_fraction", Variant::make(r.voiced_frame_fraction));
 		set("mean_f0",          Variant::make(r.mean_f0));
 
 		set("jitter_local",     Variant::make(r.jitter_local));

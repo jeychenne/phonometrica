@@ -124,6 +124,10 @@ public:
     // tracker's silence threshold. Computed once per channel.
     double pitch_reference_peak(int channel) const;
 
+    // Largest absolute sample of a channel (0 = average of the channels), the reference of the glottal-pulse
+    // thresholds (as in Praat's To PointProcess (cc)). Computed once per channel.
+    double absolute_peak(int channel) const;
+
 	// Pitch contour of [t1, t2] (clipped to the file), tracked over the whole stretch at once. Value k (0 = unvoiced) is
 	// at first_time + k * time_step, the centre of the tracker's frame k; time_step is the step as the tracker applies
 	// it. Empty if the stretch is shorter than one analysis window. With Praat's tracker, the silence threshold is
@@ -297,7 +301,10 @@ private:
     mutable SndfileHandle m_handle;
 
     // Reference peak of the pitch tracker, per channel (see pitch_reference_peak).
-    mutable std::unordered_map<int, double> m_pitch_peaks;
+    // Per channel: largest deviation from the mean, largest absolute sample.
+    mutable std::unordered_map<int, std::pair<double, double>> m_pitch_peaks;
+
+    std::pair<double, double> channel_peaks(int channel) const;
 
     // Cached metadata:
     int m_sample_rate = 0;

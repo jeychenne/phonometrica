@@ -158,9 +158,10 @@ signal. Two commands are available:
 
 * ``Show glottal pulses`` overlays the glottal pulses on top of each waveform. Pulses inside voiced
   regions are drawn as short vertical ticks. Pulses are derived from the Praat-style pitch contour
-  using the same algorithm as Praat's ``Sound & Pitch: To PointProcess (cc)``: each voiced run is
-  walked forward at intervals of the local period (1/F0), and each predicted pulse time is snapped
-  to the nearest local extremum of the signal within a quarter-period window.
+  using the same algorithm as Praat's ``Sound & Pitch: To PointProcess (cc)``: in each voiced
+  stretch, the first pulse is the extremum nearest to its middle, and the others are found period by
+  period, backwards and forwards, where the waveform is most similar to that of the previous pulse
+  (cross-correlation over one period).
 * ``Get voice report`` (shortcut ``F9``) computes a full voice-quality report — jitter, shimmer and
   harmonics-to-noise ratio — over the current selection. See :ref:`voice-report` below.
 
@@ -399,11 +400,10 @@ press ``F9``. A single-point cursor is not enough — jitter, shimmer and HNR al
 The report contains four blocks per visible channel:
 
 - **Pulses**: the number of glottal pulses derived from the Praat-style pitch contour in voiced
-  regions of the selection, together with the mean period. Pulses are produced by walking each
-  voiced run forward at intervals of the local period (1/F0) and snapping each predicted pulse
-  to the nearest signal extremum within a quarter-period window — the same algorithm as Praat's
-  ``Sound & Pitch: To PointProcess (cc)``. The mean period is taken over periods inside the
-  pitch range only.
+  regions of the selection, together with the mean period. Pulses are placed as Praat's
+  ``Sound & Pitch: To PointProcess (cc)`` does (see above). As in Praat's voice report, an interval
+  counts as a period if it lies between 0.8 / maximum pitch and 1.25 / minimum pitch and is not
+  more than 1.3 times as long or as short as both of its neighbours.
 - **Voicing**: the fraction of analysed frames classified as voiced by the pitch tracker
   (equivalent to ``1 − fraction of locally unvoiced frames`` in Praat's voice report).
 - **Pitch**: the mean F0 over voiced frames in the Praat pitch contour, i.e. Praat's "Mean pitch".
@@ -418,7 +418,8 @@ The report contains four blocks per visible channel:
   - *PPQ5*: period perturbation quotient over a 5-period window.
   - *DDP*: difference of differences of periods (= 3 × RAP by construction).
 - **Shimmer**: five amplitude-perturbation measures, defined analogously to the jitter family
-  on peak amplitudes around each glottal pulse.
+  on the amplitude at each glottal pulse: as in Praat, the RMS of the signal in a Hann window
+  extending 0.2 period on each side of the pulse.
 
   - *Local*: relative mean absolute amplitude difference (percentage).
   - *Local, in dB*: mean absolute difference of consecutive amplitudes in decibels.

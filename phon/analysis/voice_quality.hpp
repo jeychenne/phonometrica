@@ -42,14 +42,16 @@ namespace phonometrica::speech {
 //
 // Periods T_i = t_{i+1} - t_i computed from a sequence of glottal-closure
 // instants (GCIs) are filtered before being entered into any jitter or
-// shimmer aggregate. Defaults match Praat's "Voice report" defaults.
+// shimmer aggregate, as in Praat. Defaults match Praat's "Voice report"
+// with a 75-600 Hz pitch range. A floor equal to the ceiling (e.g. both 0)
+// accepts every interval as a period.
 
 struct PeriodFilter
 {
 	// Reject periods outside [period_floor, period_ceiling] seconds.
-	// Defaults correspond to a 75–600 Hz periodicity range.
-	double period_floor   = 1.0 / 600.0;
-	double period_ceiling = 1.0 / 75.0;
+	// Praat's voice report uses 0.8 / ceiling and 1.25 / floor.
+	double period_floor   = 0.8 / 600.0;
+	double period_ceiling = 1.25 / 75.0;
 
 	// Reject pair (T_i, T_{i+1}) when max/min > max_period_factor.
 	double max_period_factor = 1.3;
@@ -64,16 +66,15 @@ struct AmplitudeFilter
 
 
 // ── Glottal-pulse detection (Praat-style) ─────────────────────────────
-//
 // Returns the times (seconds, relative to start of `samples`) of glottal
-// pulses within voiced regions. The implementation tracks the F0 contour
-// with the Praat-style autocorrelation tracker (Boersma 1993), then walks
-// each voiced run forward at intervals of the local period (1/F0), snapping
-// each predicted pulse time to the nearest local |signal| extremum within
-// ±period/4 — Praat's Sound_Pitch_to_PointProcess_cc algorithm.
-//
+// pulses within voiced regions. The F0 contour is tracked with the
+// Praat-style autocorrelation tracker (Boersma 1993); the pulses are then
+// placed as Praat's Sound_Pitch_to_PointProcess_cc does: in each voiced
+// stretch, the first pulse is the extremum nearest to its middle, and the
+// others are found period by period, backwards and forwards, where the
+// waveform is most similar to that of the previous pulse (cross-correlation
+// over one period, with parabolic interpolation).
 //   f0_min, f0_max : bound the periodicity search range.
-//
 // Throws on invalid input or invalid F0 range.
 std::vector<double> compute_glottal_pulses(
         std::span<const double> samples,
@@ -110,22 +111,18 @@ double jitter_ddp      (std::span<const double> pulses, PeriodFilter f = {});
 
 
 // ── Shimmer family ────────────────────────────────────────────────────
-//
-// Shimmer measures take both GCI times and the source samples. Peak
-// amplitudes A_i are computed as max |x(t)| in a symmetric window of
-// width equal to the local mean period centred on each GCI, with the
-// window clipped to the valid sample range.
-//
+// Shimmer measures take both GCI times and the source samples, and follow
+// Praat's AmplitudeTier routines. The amplitude at a pulse is the RMS in a
+// Hann window extending 0.2 period on each side of it, and is only taken
+// at pulses whose two adjacent periods are valid.
 //   shimmer_local    : mean |A_{i+1} - A_i| / mean A_i
 //   shimmer_local_db : mean |20 · log10(A_{i+1} / A_i)| in dB
 //   shimmer_apq3     : 3-point amplitude perturbation quotient
 //   shimmer_apq5     : 5-point amplitude perturbation quotient
 //   shimmer_apq11    : 11-point amplitude perturbation quotient
-//
-// Filtering rejects pairs whose periods are out of range, whose period
-// ratio exceeds max_period_factor, or whose amplitude ratio exceeds
-// max_amplitude_factor. Returns NaN if fewer than the minimum number of
-// valid pairs or windows is available.
+// Filtering rejects pairs whose periods are out of range, or whose
+// amplitude ratio exceeds max_amplitude_factor. Returns NaN if fewer
+// than the minimum number of valid pairs or windows is available.
 
 double shimmer_local   (std::span<const double> pulses,
                         std::span<const double> samples, double sample_rate,
@@ -262,16 +259,24 @@ struct VoiceReport
 // pulses and frames whose time falls inside [interval_start_s,
 // interval_end_s] are tallied; jitter/shimmer/mean-period are computed
 // on the filtered pulse list, and voicing-fraction/mean-F0/HNR over the
-// filtered frame range. The default (interval_end_s < 0) skips cropping
-// entirely — backward-compatible behaviour for callers that already pass
-// the exact analysis window they want reported (the waveform overlay, or
-// script bindings).
+// filtered frame range (the pulses just outside the window still count as
+// neighbours when deciding whether an interval is a period, as in Praat).
+// The default (interval_end_s < 0) skips cropping entirely — for callers
+// that already pass the exact analysis window they want reported.
+//
+// `samples` is usually a stretch of a longer recording. Praat measures the
+// silence threshold of the pitch tracker and the pulse thresholds against
+// the whole recording: `pitch_reference_peak` (largest deviation from the
+// mean, see get_pitch_praat) and `signal_peak` (largest absolute sample)
+// give the recording's values; 0 means "use those of `samples`".
 VoiceReport compute_voice_report(std::span<const double> samples,
                                  double sample_rate,
                                  double f0_min = 75.0,
                                  double f0_max = 600.0,
                                  double interval_start_s = 0.0,
-                                 double interval_end_s   = -1.0);
+                                 double interval_end_s   = -1.0,
+                                 double pitch_reference_peak = 0.0,
+                                 double signal_peak = 0.0);
 
 } // namespace phonometrica::speech
 

@@ -420,11 +420,15 @@ Field                         Description
 
 Pulses, voicing decisions, mean F0 and HNR are all derived from a single pass of the Praat-style autocorrelation pitch
 tracker [BOE1993]_ over the selection. Pulse times are produced by Praat's ``Sound & Pitch: To PointProcess (cc)``
-algorithm — for each voiced run, the contour is walked forward at intervals of the local period and each predicted
-pulse time is snapped to the nearest signal extremum within a quarter-period window. Jitter and shimmer aggregates
-apply the same period (1.3) and amplitude (1.6) ratio filters as Praat's voice report. On short selections, the
-surrounding context is padded so the tracker has enough Viterbi neighbourhood to make confident voicing decisions;
-reported measures are still restricted to ``[t1, t2)``. See :ref:`voice-report` in the sound view documentation for
+algorithm: in each voiced stretch, the first pulse is the extremum nearest to its middle, and the others are found
+period by period, backwards and forwards, where the waveform is most similar to that of the previous pulse
+(cross-correlation over one period). Jitter and shimmer are computed as in Praat's voice report: periods between
+0.8 / ``f0_max`` and 1.25 / ``f0_min``, period (1.3) and amplitude (1.6) ratio filters, and amplitudes measured as the
+RMS in a Hann window of 0.2 period on each side of each pulse. The selection is analysed with some context around it,
+so that the tracker has enough Viterbi neighbourhood to make confident voicing decisions, and the silence and pulse
+thresholds are relative to the whole channel, as when Praat analyses a whole recording; reported measures are still
+restricted to ``[t1, t2)``. Measured this way, jitter, shimmer and HNR agree with Praat's voice report as closely as
+Praat agrees with itself when its analysis frames are shifted by a few milliseconds. See :ref:`voice-report` in the sound view documentation for
 full definitions.
 
 Example::
