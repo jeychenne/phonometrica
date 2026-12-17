@@ -759,6 +759,57 @@ Sound::IntensityContour Sound::get_intensity_contour(int channel, double from, d
 	return contour;
 }
 
+// Runs a voice-quality analysis of [t1, t2], `analyse(samples, from, to, context, origin)`, where `from` and `to` are the
+// interval relative to the first sample, which is at time `origin`. What it finds must not depend on how much signal is
+// analysed, nor on what is displayed, and should be what Praat finds from the pitch and pulses of the whole recording:
+//   - The first glottal pulse of a voiced stretch is sought in its middle, and the others follow from it. The whole of the
+//     voiced stretches that the interval touches is therefore analysed, however far they extend: starting with 0.25 s on
+//     each side, the signal is widened on the side where a stretch is cut off.
+//   - The pitch frames are those of Praat's To Pitch on the whole recording, which centres its frames in it.
+//   - The thresholds are relative to the whole channel.
+template<class Analysis>
+auto Sound::analyse_voiced_stretches(int channel, double t1, double t2, double f0_min, Analysis &&analyse) const
+{
+	const double dt = speech::HnrOptions().time_step;
+	const double sr = sample_rate();
+	const double frame_offset = speech::get_pitch_frame_timing(speech::PitchTracker::Praat, sr, f0_min, dt).first_offset;
+	const double nframes = std::max(1.0, std::floor((duration() - 3.0 / f0_min) / dt) + 1);
+	// Praat places the first sample at half a sample, Phonometrica at 0.
+	const double first_frame = 0.5 * (duration() - (nframes - 1) * dt) - 0.5 / sr;
+	// The tracker starts each frame at the nearest sample. For the frames to be the same samples wherever the analysed
+	// signal starts, it must start a whole number of samples after the first frame: every `unit` frames (2 at 22050 Hz,
+	// where a time step is 220.5 samples; at most 100, since a time step is 10 ms and the sampling rate an integer).
+	int unit = 1;
+	while (unit < 100 && std::abs(unit * dt * sr - std::round(unit * dt * sr)) > 1e-6) unit++;
+
+	speech::SignalContext context;
+	context.pitch_reference_peak = pitch_reference_peak(channel);
+	context.signal_peak = absolute_peak(channel);
+	double pad_left = 0.25, pad_right = 0.25;
+	for (;;)
+	{
+		const double steps = unit * std::floor((t1 - pad_left + frame_offset - first_frame) / (unit * dt));
+		const double t_lo = std::max(0.0, first_frame + std::max(steps, 0.0) * dt - frame_offset);
+		const double t_hi = std::min(duration(), t2 + pad_right);
+		const auto first = time_to_frame(t_lo);
+		const auto last = time_to_frame(t_hi);
+		if (last - first < 2) {
+			throw error("File '%': the interval [%, %] is too short for a voice analysis", path(), t1, t2);
+		}
+		context.more_before = steps > 0;
+		context.more_after = t_hi < duration();
+		const auto samples = get_channel(channel, first, last);
+		const double origin = frame_to_time(first);
+		auto result = analyse(std::span<const double>(samples.data(), size_t(samples.size())),
+		                      std::max(0.0, t1 - origin), t2 - origin, context, origin);
+		if (!result.cut_at_start && !result.cut_at_end) {
+			return result;
+		}
+		if (result.cut_at_start) pad_left *= 2;
+		if (result.cut_at_end) pad_right *= 2;
+	}
+}
+
 speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2,
                                                 double f0_min, double f0_max)
 {
@@ -772,46 +823,24 @@ speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t
 		throw error("Sound::compute_voice_report: invalid F0 range [%, %] Hz", f0_min, f0_max);
 	}
 
-	// The report must not depend on how much signal is analysed, and should be the one that Praat gives from the pitch
-	// and the pulses of the whole recording:
-	//   - The first glottal pulse of a voiced stretch is sought in its middle, and the others follow from it. The whole
-	//     of the voiced stretches that the interval touches is therefore analysed, however far they extend: starting with
-	//     0.25 s on each side, the signal is widened on the side where a stretch is cut off.
-	//   - The pitch frames are those of Praat's To Pitch on the whole recording, which centres its frames in it.
-	//   - The thresholds are relative to the whole channel.
-	const speech::HnrOptions options; // for the time step
-	const double dt = options.time_step;
-	const double sr = sample_rate();
-	const double frame_offset = speech::get_pitch_frame_timing(speech::PitchTracker::Praat, sr, f0_min, dt).first_offset;
-	const double nframes = std::max(1.0, std::floor((duration() - 3.0 / f0_min) / dt) + 1);
-	// Praat places the first sample at half a sample, Phonometrica at 0.
-	const double first_frame = 0.5 * (duration() - (nframes - 1) * dt) - 0.5 / sr;
+	return analyse_voiced_stretches(channel, t1, t2, f0_min,
+		[&](std::span<const double> samples, double from, double to, const speech::SignalContext &context, double) {
+			return speech::compute_voice_report(samples, sample_rate(), f0_min, f0_max, from, to, context);
+		});
+}
 
-	double pad_left = 0.25, pad_right = 0.25;
-	for (;;)
-	{
-		const double steps = std::ceil((t1 - pad_left + frame_offset - first_frame) / dt);
-		const double t_lo = (steps > 0) ? first_frame + steps * dt - frame_offset
-		                                : std::max(0.0, first_frame - frame_offset);
-		const double t_hi = std::min(duration(), t2 + pad_right);
-		const auto first = time_to_frame(t_lo);
-		const auto last = time_to_frame(t_hi);
-		if (last - first < 2) {
-			throw error("Sound::compute_voice_report: selection too short (% s — % s)", t1, t2);
-		}
-		auto samples = get_channel(channel, first, last);
-		const double origin = frame_to_time(first);
-		auto report = speech::compute_voice_report(std::span<const double>(samples.data(), size_t(samples.size())), sr,
-		                                           f0_min, f0_max, std::max(0.0, t1 - origin), t2 - origin,
-		                                           pitch_reference_peak(channel), absolute_peak(channel));
-		const bool widen_left = report.cut_at_start && steps > 0;
-		const bool widen_right = report.cut_at_end && t_hi < duration();
-		if (!widen_left && !widen_right) {
-			return report;
-		}
-		if (widen_left) pad_left *= 2;
-		if (widen_right) pad_right *= 2;
-	}
+std::vector<double> Sound::get_glottal_pulses(int channel, double t1, double t2, double f0_min, double f0_max) const
+{
+	t1 = std::max(t1, 0.0);
+	t2 = std::min(t2, duration());
+	if (!(t2 > t1)) return {};
+
+	return analyse_voiced_stretches(channel, t1, t2, f0_min,
+		[&](std::span<const double> samples, double from, double to, const speech::SignalContext &context, double origin) {
+			auto pulses = speech::compute_glottal_pulses(samples, sample_rate(), f0_min, f0_max, from, to, context);
+			for (double &t : pulses.times) t += origin;
+			return pulses;
+		}).times;
 }
 
 speech::WindowType Sound::get_window_type(const String &name)

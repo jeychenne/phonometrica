@@ -999,6 +999,13 @@ if(WITH_APPLICATION)
     target_compile_definitions(test_harmonics PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME harmonics COMMAND test_harmonics)
 
+    # Headless test of the glottal pulses that the waveform overlay, figures and the voice report share (see
+    # tools/test_glottal_pulses.cpp).
+    add_executable(test_glottal_pulses tools/test_glottal_pulses.cpp)
+    target_link_libraries(test_glottal_pulses PRIVATE phon-app phon_engine)
+    target_compile_definitions(test_glottal_pulses PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME glottal_pulses COMMAND test_glottal_pulses)
+
     # Headless test of sound processing: FIR filter design and streaming convolution, process_sound (mono, channel
     # extraction, resampling, filtering, clipping, cancellation) and the script functions (see
     # tools/test_sound_processing.cpp and test/sound/test_sound_processing.phon).

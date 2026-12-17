@@ -237,10 +237,15 @@ public:
 	// Compute the full voice-quality battery (jitter, shimmer, HNR, pulse
 	// summary) over the half-open time interval [t1, t2). When channel == 0,
 	// the per-frame mean across channels is analysed (the "average" view).
-	// f0_min and f0_max bound REAPER's periodicity search and the period
+	// f0_min and f0_max bound the pitch tracker's search and the period
 	// filter; defaults match Praat's voice-report defaults.
 	speech::VoiceReport compute_voice_report(int channel, double t1, double t2,
 	                                         double f0_min = 75.0, double f0_max = 600.0);
+
+	// Times of the glottal pulses in [t1, t2] (clipped to the file), in a channel (0 = average of the channels): those that
+	// compute_voice_report uses, wherever the interval starts and ends. The sound must be open.
+	std::vector<double> get_glottal_pulses(int channel, double t1, double t2, double f0_min = 75.0,
+	                                       double f0_max = 600.0) const;
 
 	static void initialize(Runtime &rt);
 
@@ -305,6 +310,9 @@ private:
     mutable std::unordered_map<int, std::pair<double, double>> m_pitch_peaks;
 
     std::pair<double, double> channel_peaks(int channel) const;
+
+    template<class Analysis>
+    auto analyse_voiced_stretches(int channel, double t1, double t2, double f0_min, Analysis &&analyse) const;
 
     // Cached metadata:
     int m_sample_rate = 0;

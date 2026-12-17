@@ -262,8 +262,7 @@ void WaveformWidget::drawWaveformToImage()
 
 // Above this viewport width, individual pulses blur into a solid stripe
 // at typical screen sizes (~150 pulses/sec of voicing → sub-pixel spacing).
-// Skipping computation entirely also avoids the multi-second REAPER latency
-// at very wide views. Tighten if pulses end up needed on longer spans.
+// Skipping computation entirely also keeps very wide views responsive. Tighten if pulses end up needed on longer spans.
 static constexpr double PULSE_MAX_WINDOW_S = 30.0;
 
 void WaveformWidget::computeGlottalPulses()
@@ -278,58 +277,13 @@ void WaveformWidget::computeGlottalPulses()
 	double dur = t1 - t0;
 	if (dur <= 0.0 || dur > PULSE_MAX_WINDOW_S) return;
 
-	auto first_sample = m_sound->time_to_frame(t0);
-	auto last_sample  = m_sound->time_to_frame(t1);
-	if (last_sample - first_sample < 2) return;
-	int nchannel = m_sound->nchannel();
-	double sr = static_cast<double>(m_sound->sample_rate());
-	if (sr <= 0.0) return;
-
-	// Materialise window samples as doubles. REAPER's int16 conversion
-	// happens inside the kernel; we just need contiguous doubles.
-	intptr_t n = last_sample - first_sample;
-	std::vector<double> mono(static_cast<size_t>(n), 0.0);
-
-	if (m_channel == 0)
-	{
-		std::vector<std::span<const float>> channels;
-		channels.reserve(static_cast<size_t>(nchannel));
-		for (int c = 1; c <= nchannel; ++c)
-			channels.push_back(m_sound->channel_view(c, first_sample, last_sample));
-
-		const double inv_nc = (nchannel > 0) ? 1.0 / nchannel : 1.0;
-		for (intptr_t x = 0; x < n; ++x)
-		{
-			double s = 0.0;
-			for (int c = 0; c < nchannel; ++c)
-				s += channels[c][x];
-			mono[x] = s * inv_nc;
-		}
-	}
-	else
-	{
-		auto data = m_sound->channel_view(m_channel, first_sample, last_sample);
-		for (intptr_t x = 0; x < n; ++x)
-			mono[x] = data[x];
-	}
-
-	std::vector<double> local_pulses;
+	// The pulses of the voice report: they do not depend on what is visible, so they stay in place when the view moves.
 	try {
-		local_pulses = speech::compute_glottal_pulses(
-		    std::span<const double>(mono.data(), mono.size()),
-		    sr, m_pulse_f0_min, m_pulse_f0_max);
+		m_pulses = m_sound->get_glottal_pulses(m_channel, t0, t1, m_pulse_f0_min, m_pulse_f0_max);
 	}
 	catch (const std::exception &) {
 		// Pitch tracker / pulse derivation failed on this window. Leave pulses empty.
-		return;
 	}
-
-	// REAPER returns pulse times relative to the start of its input. Shift
-	// to absolute file time so the draw routine can compare against the
-	// time model directly.
-	m_pulses.reserve(local_pulses.size());
-	for (double t : local_pulses)
-		m_pulses.push_back(t0 + t);
 }
 
 void WaveformWidget::drawGlottalPulses(QPainter &p)
@@ -346,7 +300,7 @@ void WaveformWidget::drawGlottalPulses(QPainter &p)
 	p.setPen(QPen(pulse_color, 1));
 	p.setRenderHint(QPainter::Antialiasing, false); // crisp 1-px verticals
 
-	// Pulses are sorted by construction (REAPER yields chronological times).
+	// Pulses are sorted by construction (Sound::get_glottal_pulses yields chronological times).
 	// The viewport check costs nothing relative to compute time and keeps
 	// the routine correct if a stale cache straddles a viewport edge.
 	for (double t : m_pulses)

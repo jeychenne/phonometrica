@@ -164,7 +164,8 @@ signal. Two commands are available:
   using the same algorithm as Praat's ``Sound & Pitch: To PointProcess (cc)``: in each voiced
   stretch, the first pulse is the extremum nearest to its middle, and the others are found period by
   period, backwards and forwards, where the waveform is most similar to that of the previous pulse
-  (cross-correlation over one period).
+  (cross-correlation over one period). These are the pulses that the voice report uses (75–600 Hz). They
+  do not depend on the part of the sound that is displayed.
 * ``Get voice report`` (shortcut ``F9``) computes a full voice-quality report — jitter, shimmer and
   harmonics-to-noise ratio — over the current selection. See :ref:`voice-report` below.
 

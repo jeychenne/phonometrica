@@ -401,28 +401,13 @@ void computeFormants(Sound &sound, int channel, double t1, double t2, const Form
 	}
 }
 
-void computePulses(const Sound &sound, int channel, double t1, double t2, const PitchParams &pitch, FigurePanelData &d)
+void computePulses(const Sound &sound, int channel, double t1, double t2, FigurePanelData &d)
 {
-	// Beyond this, pulses blur into a solid band anyway (and REAPER takes seconds).
+	// Beyond this, pulses blur into a solid band anyway.
 	if (t2 - t1 > 60)
 		return;
-	const double sr = sound.sample_rate();
-	const double from = (std::max)(0.0, t1 - 0.05);
-	const double to = (std::min)(sound.duration(), t2 + 0.05);
-	const intptr_t first = sound.time_to_frame(from), last = sound.time_to_frame(to);
-	if (last - first < 16)
-		return;
-	auto samples = sound.get_channel(channel, first, last);
-	std::vector<double> mono(samples.begin(), samples.end());
-	auto pulses = speech::compute_glottal_pulses(std::span<const double>(mono.data(), mono.size()), sr,
-	                                             pitch.min_pitch, (std::max)(pitch.max_pitch, pitch.min_pitch + 1));
-	const double offset = double(first - 1) / sr;
-	for (double t : pulses)
-	{
-		t += offset;
-		if (t >= t1 && t <= t2)
-			d.pulses.push_back(t);
-	}
+	// The pulses of the voice report, with its pitch range.
+	d.pulses = sound.get_glottal_pulses(channel, t1, t2);
 }
 
 } // namespace
@@ -471,7 +456,7 @@ std::vector<FigurePanelData> computeFigurePanels(Sound &sound, const SignalFigur
 					computeWaveform(sound, panel.channel, t1, t2, waveformColumns(spec), d);
 					if (panel.pulses)
 					{
-						try { computePulses(sound, panel.channel, t1, t2, settings.pitch, d); }
+						try { computePulses(sound, panel.channel, t1, t2, d); }
 						catch (...) {} // no pulses rather than no waveform
 					}
 					break;

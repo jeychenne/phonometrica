@@ -65,7 +65,8 @@ The settings under ``Selected panel`` apply to the panel highlighted in the list
 * ``Automatic range``: the y axis spans the peak amplitude of the waveform in the range, 0 Hz to the spectrogram's
   maximum frequency, or the pitch and intensity ranges of the analysis settings. Untick it to type a ``Minimum`` and a
   ``Maximum``. For a spectrogram, the maximum also sets the highest frequency analysed.
-* ``Glottal pulses`` (waveform): the pulses found by the voice-quality analysis, as thin vertical lines.
+* ``Glottal pulses`` (waveform): the pulses that the voice report uses (see :ref:`voice-report`), as thin vertical
+  lines.
 * ``Formants`` (spectrogram): the formant tracks, as dots.
 * ``Pitch contour (axis on the right)`` (spectrogram): the pitch curve over the spectrogram, with its own axis on the
   right of the panel, as is common in prosodic studies.

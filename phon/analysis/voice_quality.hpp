@@ -65,22 +65,52 @@ struct AmplitudeFilter
 };
 
 
+// ── Signal context ────────────────────────────────────────────────────
+// What the voice-quality functions need to know about the recording that
+// their samples are a stretch of, to give the values that Praat gives when
+// it analyses the whole recording. The defaults are for samples that are the
+// whole recording. Sound::compute_voice_report and Sound::get_glottal_pulses
+// take care of all this.
+struct SignalContext
+{
+	// References of the pitch tracker's silence threshold (largest deviation
+	// from the mean, see get_pitch_praat) and of the pulse thresholds (largest
+	// absolute sample) in the recording. 0 = those of the samples.
+	double pitch_reference_peak = 0.0;
+	double signal_peak = 0.0;
+
+	// Is there more signal before and after the samples? The first pulse of a
+	// voiced stretch is sought in its middle and the others follow from it, so
+	// that the pulses of a stretch that is cut off can sit on other peaks than
+	// those of the whole stretch, which changes shimmer a lot. If a voiced
+	// stretch that the interval touches runs up to the edge of the samples and
+	// there is more signal there, nothing is computed: the result only says
+	// so (cut_at_start, cut_at_end), and the caller should pass more signal.
+	bool more_before = false;
+	bool more_after = false;
+};
+
+
 // ── Glottal-pulse detection (Praat-style) ─────────────────────────────
-// Returns the times (seconds, relative to start of `samples`) of glottal
-// pulses within voiced regions. The F0 contour is tracked with the
-// Praat-style autocorrelation tracker (Boersma 1993); the pulses are then
-// placed as Praat's Sound_Pitch_to_PointProcess_cc does: in each voiced
-// stretch, the first pulse is the extremum nearest to its middle, and the
-// others are found period by period, backwards and forwards, where the
-// waveform is most similar to that of the previous pulse (cross-correlation
-// over one period, with parabolic interpolation).
+// The glottal pulses of [interval_start_s, interval_end_s], in seconds from
+// the start of `samples`. The F0 contour is tracked with the Praat-style
+// autocorrelation tracker (Boersma 1993); the pulses are then placed as
+// Praat's Sound_Pitch_to_PointProcess_cc does: in each voiced stretch, the
+// first pulse is the extremum nearest to its middle, and the others are
+// found period by period, backwards and forwards, where the waveform is most
+// similar to that of the previous pulse (cross-correlation over one period,
+// with parabolic interpolation). They are the pulses that
+// compute_voice_report uses.
 //   f0_min, f0_max : bound the periodicity search range.
 // Throws on invalid input or invalid F0 range.
-std::vector<double> compute_glottal_pulses(
-        std::span<const double> samples,
-        double sample_rate,
-        double f0_min      = 75.0,
-        double f0_max      = 600.0);
+struct GlottalPulses
+{
+	std::vector<double> times;
+	bool cut_at_start = false, cut_at_end = false;   // see SignalContext
+};
+
+GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+                                     double interval_start_s, double interval_end_s, const SignalContext &context = {});
 
 
 // ── Jitter family ─────────────────────────────────────────────────────
@@ -243,10 +273,7 @@ struct VoiceReport
 	// Harmonics-to-noise ratio (mean over voiced frames, dB)
 	double   hnr              = std::numeric_limits<double>::quiet_NaN();
 
-	// Not a measure: whether the voiced stretch found at the start (end) of the interval runs up to the start (end) of
-	// the samples, so that it may be cut off there. The first pulse of a stretch is sought in its middle and the
-	// others follow from it, so the pulses of a stretch that is cut off can sit on other peaks than those of the whole
-	// stretch, which changes shimmer a lot: the caller should then pass more signal (see Sound::compute_voice_report).
+	// Not measures: if either is set, nothing was computed because more signal is needed (see SignalContext).
 	bool     cut_at_start = false;
 	bool     cut_at_end   = false;
 };
@@ -271,19 +298,14 @@ struct VoiceReport
 // The default (interval_end_s < 0) skips cropping entirely — for callers
 // that already pass the exact analysis window they want reported.
 //
-// `samples` is usually a stretch of a longer recording. Praat measures the
-// silence threshold of the pitch tracker and the pulse thresholds against
-// the whole recording: `pitch_reference_peak` (largest deviation from the
-// mean, see get_pitch_praat) and `signal_peak` (largest absolute sample)
-// give the recording's values; 0 means "use those of `samples`".
+// `samples` is usually a stretch of a longer recording: see SignalContext.
 VoiceReport compute_voice_report(std::span<const double> samples,
                                  double sample_rate,
                                  double f0_min = 75.0,
                                  double f0_max = 600.0,
                                  double interval_start_s = 0.0,
                                  double interval_end_s   = -1.0,
-                                 double pitch_reference_peak = 0.0,
-                                 double signal_peak = 0.0);
+                                 const SignalContext &context = {});
 
 } // namespace phonometrica::speech
 

@@ -64,8 +64,8 @@ public:
 	// When true, this widget draws the cursor time label.
 	void setTopPlot(bool top);
 
-	// Glottal-pulse overlay. Pulses are computed by the voice-quality kernel
-	// (REAPER EpochTracker) on this widget's channel and drawn as thin
+	// Glottal-pulse overlay. The pulses are those of the voice report
+	// (Sound::get_glottal_pulses) on this widget's channel, drawn as thin
 	// vertical marks over the cached waveform. Computation is lazy on the
 	// first paint after the toggle goes on; the result is cached for the
 	// lifetime of the widget unless parameters or visibility change.
@@ -147,7 +147,7 @@ private:
 
 	// Debounce for viewport-driven recompute of pulses. Mirrors the
 	// pattern used by PitchWidget / IntensityWidget so rapid scroll or
-	// zoom does not block the UI on REAPER calls.
+	// zoom does not block the UI.
 	QTimer *m_pulse_debounce_timer = nullptr;
 };
 

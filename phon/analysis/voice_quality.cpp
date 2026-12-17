@@ -553,10 +553,68 @@ double shimmer_w(const PulseWindow &w, std::span<const double> x, double fs, con
 } // anonymous namespace
 
 
-// ── Glottal-pulse detection ───────────────────────────────────────────
+// ── Pitch and glottal pulses ──────────────────────────────────────────
 
-std::vector<double> compute_glottal_pulses(std::span<const double> samples, double sample_rate,
-                                           double f0_min, double f0_max)
+namespace {
+
+// The pitch track and the pulses that every voice-quality measure of an interval derives from.
+struct VoiceAnalysis
+{
+	std::vector<double> f0, strengths;
+	FrameGrid grid { 0.0, 0.0 };
+	std::vector<double> pulses;
+	bool cut_at_start = false, cut_at_end = false;   // if either is set, the pulses were not computed
+};
+
+// One pass of Praat's To Pitch (raw autocorrelation) with the voice-report defaults, then To PointProcess (cc).
+// [lo, hi] is the interval of interest, in seconds from the start of the samples.
+VoiceAnalysis analyse_voice(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+                            double lo, double hi, const SignalContext &context)
+{
+	HnrOptions hopts;
+	hopts.f0_min = f0_min;
+	hopts.f0_max = f0_max;
+
+	VoiceAnalysis a;
+	Array<double> input(samples.data(), static_cast<intptr_t>(samples.size()));
+	a.f0 = get_pitch_praat(
+		input, sample_rate,
+		hopts.f0_min, hopts.f0_max, hopts.time_step,
+		hopts.voicing_threshold,
+		hopts.octave_jump_cost, hopts.voicing_cost,
+		hopts.silence_threshold, hopts.octave_cost,
+		hopts.use_gaussian, &a.strengths, context.pitch_reference_peak);
+	a.grid = pitch_frame_grid(sample_rate, hopts);
+	const Contour pitch { a.f0, a.grid, 0.0, static_cast<double>(samples.size()) / sample_rate };
+
+	// Are the voiced stretches at the two ends of the interval complete? Those within reach of a pulse that could fall in
+	// the interval count. A stretch is taken as complete if it ends at least 0.1 s before the end of the samples, where
+	// the tracker's decisions no longer depend on the edge.
+	const double reach = 1.25 / f0_min;
+	const auto margin = static_cast<intptr_t>(std::ceil(0.1 / a.grid.step));
+	const intptr_t last = pitch.size() - 1;
+	auto frame_near = [&](double t) {
+		auto i = static_cast<intptr_t>(std::floor((t - a.grid.first) / a.grid.step + 0.5));
+		return std::clamp<intptr_t>(i, 0, std::max<intptr_t>(last, 0));
+	};
+	intptr_t i = frame_near(lo - reach), j = frame_near(hi + reach);
+	while (i >= 0 && i <= last && pitch.voiced(i)) --i;
+	while (j <= last && pitch.voiced(j)) ++j;
+	// i and j are now the unvoiced frames that bound the stretches.
+	a.cut_at_start = context.more_before && i < margin;
+	a.cut_at_end = context.more_after && j > last - margin;
+
+	if (!a.cut_at_start && !a.cut_at_end) {
+		a.pulses = pulses_cc(samples, sample_rate, pitch,
+		                     context.signal_peak > 0.0 ? context.signal_peak : absolute_peak(samples));
+	}
+	return a;
+}
+
+} // anonymous namespace
+
+GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+                                     double interval_start_s, double interval_end_s, const SignalContext &context)
 {
 	if (samples.empty() || sample_rate <= 0.0) {
 		throw error("compute_glottal_pulses: empty input or invalid sample rate");
@@ -564,23 +622,15 @@ std::vector<double> compute_glottal_pulses(std::span<const double> samples, doub
 	if (f0_min <= 0.0 || f0_max <= f0_min) {
 		throw error("compute_glottal_pulses: invalid F0 range");
 	}
-
-	HnrOptions hopts;
-	hopts.f0_min = f0_min;
-	hopts.f0_max = f0_max;
-
-	Array<double> input(samples.data(), static_cast<intptr_t>(samples.size()));
-	std::vector<double> f0_contour = get_pitch_praat(
-		input, sample_rate,
-		hopts.f0_min, hopts.f0_max, hopts.time_step,
-		hopts.voicing_threshold,
-		hopts.octave_jump_cost, hopts.voicing_cost,
-		hopts.silence_threshold, hopts.octave_cost,
-		hopts.use_gaussian);
-
-	const double duration = static_cast<double>(samples.size()) / sample_rate;
-	Contour pitch { f0_contour, pitch_frame_grid(sample_rate, hopts), 0.0, duration };
-	return pulses_cc(samples, sample_rate, pitch, absolute_peak(samples));
+	auto a = analyse_voice(samples, sample_rate, f0_min, f0_max, interval_start_s, interval_end_s, context);
+	GlottalPulses result;
+	result.cut_at_start = a.cut_at_start;
+	result.cut_at_end = a.cut_at_end;
+	const PulseWindow w = window_points(a.pulses, interval_start_s, interval_end_s);
+	if (w.size() > 0) {
+		result.times.assign(a.pulses.begin() + w.first, a.pulses.begin() + w.last + 1);
+	}
+	return result;
 }
 
 
@@ -711,8 +761,7 @@ VoiceReport compute_voice_report(std::span<const double> samples,
                                  double f0_max,
                                  double interval_start_s,
                                  double interval_end_s,
-                                 double pitch_reference_peak,
-                                 double signal_peak)
+                                 const SignalContext &context)
 {
 	VoiceReport r;
 
@@ -729,44 +778,13 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 	const double crop_hi = has_interval ? std::min(samples_end,   interval_end_s)   : samples_end;
 	if (crop_hi <= crop_lo) return r;
 
-	// One pitch tracking pass, as Praat's To Pitch (raw autocorrelation) with the voice-report defaults. Everything
-	// derives from it: the pulses (Sound_Pitch_to_PointProcess_cc), mean F0, the fraction of voiced frames and HNR.
-	HnrOptions hopts;
-	hopts.f0_min = f0_min;
-	hopts.f0_max = f0_max;
-
-	Array<double> input = samples_to_array(samples);
-	std::vector<double> strengths;
-	std::vector<double> f0_contour = get_pitch_praat(
-		input, sample_rate,
-		hopts.f0_min, hopts.f0_max, hopts.time_step,
-		hopts.voicing_threshold,
-		hopts.octave_jump_cost, hopts.voicing_cost,
-		hopts.silence_threshold, hopts.octave_cost,
-		hopts.use_gaussian, &strengths, pitch_reference_peak);
-
-	const FrameGrid grid = pitch_frame_grid(sample_rate, hopts);
-	Contour pitch { f0_contour, grid, 0.0, samples_end };
-	const double peak = (signal_peak > 0.0) ? signal_peak : absolute_peak(samples);
-	std::vector<double> all_pulses = pulses_cc(samples, sample_rate, pitch, peak);
-
-	// Are the voiced stretches at the two ends of the interval complete? Those within reach of a pulse that could fall in
-	// the interval count. A stretch is taken as complete if it ends at least 0.1 s before the end of the samples, where
-	// the tracker's decisions no longer depend on the edge.
-	{
-		const double reach = 1.25 / f0_min;
-		const auto margin = static_cast<intptr_t>(std::ceil(0.1 / grid.step));
-		const intptr_t last = pitch.size() - 1;
-		auto frame_of = [&](double t) { return static_cast<intptr_t>(std::floor((t - grid.first) / grid.step + 0.5)); };
-		const intptr_t lo = std::clamp<intptr_t>(frame_of(crop_lo - reach), 0, std::max<intptr_t>(last, 0));
-		const intptr_t hi = std::clamp<intptr_t>(frame_of(crop_hi + reach), 0, std::max<intptr_t>(last, 0));
-		intptr_t i = lo, j = hi;
-		while (i <= last && i >= 0 && pitch.voiced(i)) --i;
-		while (j <= last && j >= 0 && pitch.voiced(j)) ++j;
-		// i and j are now the unvoiced frames that bound the stretches (lo and hi themselves if they are unvoiced).
-		r.cut_at_start = i < margin;
-		r.cut_at_end = j > last - margin;
-	}
+	// Everything derives from one pitch track: the pulses, mean F0, the fraction of voiced frames and HNR.
+	const VoiceAnalysis analysis = analyse_voice(samples, sample_rate, f0_min, f0_max, crop_lo, crop_hi, context);
+	r.cut_at_start = analysis.cut_at_start;
+	r.cut_at_end = analysis.cut_at_end;
+	if (r.cut_at_start || r.cut_at_end) return r;
+	const std::vector<double> &f0_contour = analysis.f0, &strengths = analysis.strengths, &all_pulses = analysis.pulses;
+	const FrameGrid grid = analysis.grid;
 
 	// The measures are restricted to the pulses inside [crop_lo, crop_hi], but the pulses just outside it still count
 	// as neighbours when deciding whether an interval is a period, as in Praat's voice report.
