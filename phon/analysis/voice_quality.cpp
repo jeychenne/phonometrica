@@ -750,6 +750,24 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 	const double peak = (signal_peak > 0.0) ? signal_peak : absolute_peak(samples);
 	std::vector<double> all_pulses = pulses_cc(samples, sample_rate, pitch, peak);
 
+	// Are the voiced stretches at the two ends of the interval complete? Those within reach of a pulse that could fall in
+	// the interval count. A stretch is taken as complete if it ends at least 0.1 s before the end of the samples, where
+	// the tracker's decisions no longer depend on the edge.
+	{
+		const double reach = 1.25 / f0_min;
+		const auto margin = static_cast<intptr_t>(std::ceil(0.1 / grid.step));
+		const intptr_t last = pitch.size() - 1;
+		auto frame_of = [&](double t) { return static_cast<intptr_t>(std::floor((t - grid.first) / grid.step + 0.5)); };
+		const intptr_t lo = std::clamp<intptr_t>(frame_of(crop_lo - reach), 0, std::max<intptr_t>(last, 0));
+		const intptr_t hi = std::clamp<intptr_t>(frame_of(crop_hi + reach), 0, std::max<intptr_t>(last, 0));
+		intptr_t i = lo, j = hi;
+		while (i <= last && i >= 0 && pitch.voiced(i)) --i;
+		while (j <= last && j >= 0 && pitch.voiced(j)) ++j;
+		// i and j are now the unvoiced frames that bound the stretches (lo and hi themselves if they are unvoiced).
+		r.cut_at_start = i < margin;
+		r.cut_at_end = j > last - margin;
+	}
+
 	// The measures are restricted to the pulses inside [crop_lo, crop_hi], but the pulses just outside it still count
 	// as neighbours when deciding whether an interval is a period, as in Praat's voice report.
 	const PulseWindow w = window_points(all_pulses, crop_lo, crop_hi);

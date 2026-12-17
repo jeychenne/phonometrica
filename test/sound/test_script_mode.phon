@@ -78,4 +78,23 @@ assert(abs(vr["mean_f0"] - 500) < 1, "get_voice_report: mean F0")
 assert(vr["jitter_local"] < 0.002, "get_voice_report: no jitter on a periodic signal")
 assert(vr["shimmer_local"] < 0.005, "get_voice_report: no shimmer on a periodic signal")
 assert(abs(vr["hnr"] - 51.8) < 1, "get_voice_report: HNR as in Praat")
+# voiced_stretch.wav is synthetic: one voiced stretch from 0.3 to 1.7 s, with some jitter and shimmer, whose largest peak
+# is not the same all along. Praat places the pulses from the middle of the whole stretch, so a report on 0.1 s of it must
+# not depend on how much signal is analysed around it. Praat's values (whole sound, 75-600 Hz): 12 pulses, jitter (local)
+# 0.833 %, shimmer (local) 3.708 %, apq3 1.170 %, then 13 pulses, 0.545 %, 3.002 % and 1.491 %. With only 70 ms on each
+# side, Praat itself gives a shimmer of 3.854 % for the first one.
+var stretch = load("test/data/voiced_stretch.wav")
+var v1 = get_voice_report(stretch, 1, 0.45, 0.55)
+assert(v1["num_pulses"] == 12, "get_voice_report in a long stretch: pulses as in Praat")
+assert(abs(v1["jitter_local"] - 0.00833) < 0.00003, "get_voice_report in a long stretch: jitter as in Praat")
+assert(abs(v1["shimmer_local"] - 0.03708) < 0.0001, "get_voice_report in a long stretch: shimmer as in Praat")
+assert(abs(v1["shimmer_apq3"] - 0.0117) < 0.0001, "get_voice_report in a long stretch: apq3 as in Praat")
+var v2 = get_voice_report(stretch, 1, 1.4, 1.5)
+assert(v2["num_pulses"] == 13, "get_voice_report near the end of a stretch: pulses as in Praat")
+assert(abs(v2["jitter_local"] - 0.00545) < 0.00003, "get_voice_report near the end of a stretch: jitter as in Praat")
+assert(abs(v2["shimmer_local"] - 0.03002) < 0.0001, "get_voice_report near the end of a stretch: shimmer as in Praat")
+assert(abs(v2["shimmer_apq3"] - 0.01491) < 0.0001, "get_voice_report near the end of a stretch: apq3 as in Praat")
+# The edges of the file must not trap the widening of the analysed signal.
+assert(get_voice_report(snd, 1, 0, snd.duration)["num_pulses"] > 400, "get_voice_report on a file voiced throughout")
+assert(get_voice_report(stretch, 1, 0.0, 0.1)["num_pulses"] == 0, "get_voice_report on an unvoiced interval")
 print("script mode: all tests passed")

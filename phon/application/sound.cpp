@@ -772,43 +772,46 @@ speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t
 		throw error("Sound::compute_voice_report: invalid F0 range [%, %] Hz", f0_min, f0_max);
 	}
 
-	// Pad the analysis input around [t1, t2] so the Praat-style pitch tracker
-	// has enough context to make confident voicing decisions on short
-	// selections. Without padding, a short vowel (< ~50 ms) sits entirely
-	// inside the tracker's tapered window edges, the Viterbi voicing-cost
-	// penalty dominates over the per-frame correlation evidence, and the
-	// optimal path can come back "all unvoiced" — yielding 0 pulses and
-	// NaN jitter/shimmer on intervals that clearly contain pulses when
-	// analysed in context. Pad = one analysis window (3/f0_min) plus a few
-	// frames of Viterbi neighbourhood, with a 50 ms floor for safety.
-	const double time_step = 0.01; // matches HnrOptions::time_step
-	const double pad = std::max(0.05, 3.0 / f0_min + 3.0 * time_step);
+	// The report must not depend on how much signal is analysed, and should be the one that Praat gives from the pitch
+	// and the pulses of the whole recording:
+	//   - The first glottal pulse of a voiced stretch is sought in its middle, and the others follow from it. The whole
+	//     of the voiced stretches that the interval touches is therefore analysed, however far they extend: starting with
+	//     0.25 s on each side, the signal is widened on the side where a stretch is cut off.
+	//   - The pitch frames are those of Praat's To Pitch on the whole recording, which centres its frames in it.
+	//   - The thresholds are relative to the whole channel.
+	const speech::HnrOptions options; // for the time step
+	const double dt = options.time_step;
+	const double sr = sample_rate();
+	const double frame_offset = speech::get_pitch_frame_timing(speech::PitchTracker::Praat, sr, f0_min, dt).first_offset;
+	const double nframes = std::max(1.0, std::floor((duration() - 3.0 / f0_min) / dt) + 1);
+	// Praat places the first sample at half a sample, Phonometrica at 0.
+	const double first_frame = 0.5 * (duration() - (nframes - 1) * dt) - 0.5 / sr;
 
-	const double t_lo = std::max(0.0,        t1 - pad);
-	const double t_hi = std::min(duration(), t2 + pad);
-
-	auto first_pad = time_to_frame(t_lo);
-	auto last_pad  = time_to_frame(t_hi);
-
-	// Defensive: the original short-input check stays but now applies to the
-	// padded buffer, which is essentially always satisfied — keeps the error
-	// message useful for truly pathological inputs.
-	if (last_pad - first_pad < 2) {
-		throw error("Sound::compute_voice_report: selection too short (% s — % s)", t1, t2);
+	double pad_left = 0.25, pad_right = 0.25;
+	for (;;)
+	{
+		const double steps = std::ceil((t1 - pad_left + frame_offset - first_frame) / dt);
+		const double t_lo = (steps > 0) ? first_frame + steps * dt - frame_offset
+		                                : std::max(0.0, first_frame - frame_offset);
+		const double t_hi = std::min(duration(), t2 + pad_right);
+		const auto first = time_to_frame(t_lo);
+		const auto last = time_to_frame(t_hi);
+		if (last - first < 2) {
+			throw error("Sound::compute_voice_report: selection too short (% s — % s)", t1, t2);
+		}
+		auto samples = get_channel(channel, first, last);
+		const double origin = frame_to_time(first);
+		auto report = speech::compute_voice_report(std::span<const double>(samples.data(), size_t(samples.size())), sr,
+		                                           f0_min, f0_max, std::max(0.0, t1 - origin), t2 - origin,
+		                                           pitch_reference_peak(channel), absolute_peak(channel));
+		const bool widen_left = report.cut_at_start && steps > 0;
+		const bool widen_right = report.cut_at_end && t_hi < duration();
+		if (!widen_left && !widen_right) {
+			return report;
+		}
+		if (widen_left) pad_left *= 2;
+		if (widen_right) pad_right *= 2;
 	}
-
-	auto chan = get_channel(channel, first_pad, last_pad);
-	std::span<const double> span(chan.data(), static_cast<size_t>(chan.size()));
-
-	// Offsets of the original interval inside the padded buffer.
-	const double sr = static_cast<double>(sample_rate());
-	const double interval_start = (t1 - t_lo);
-	const double interval_end   = (t2 - t_lo);
-
-	// Thresholds relative to the whole channel, as when Praat analyses the whole recording.
-	return speech::compute_voice_report(span, sr, f0_min, f0_max,
-	                                    interval_start, interval_end,
-	                                    pitch_reference_peak(channel), absolute_peak(channel));
 }
 
 speech::WindowType Sound::get_window_type(const String &name)

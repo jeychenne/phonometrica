@@ -438,10 +438,10 @@ to compute it.
 Jitter and shimmer reject periods that fall outside the pitch range, pairs whose period ratio
 exceeds 1.3, and (for shimmer) pairs whose amplitude ratio exceeds 1.6. These filters match
 Praat's defaults; they are essential on real speech because a single misplaced pulse —
-typically at a voicing boundary — would otherwise dominate the aggregate. On short selections
-(under ~50 ms), the surrounding context is automatically used to give the pitch tracker enough
-Viterbi neighbourhood to commit to its voicing decisions; the reported measures are still
-restricted to the selected interval.
+typically at a voicing boundary — would otherwise dominate the aggregate. The voiced stretches that
+the selection touches are always analysed in full, even beyond the selection, as when Praat
+analyses the whole recording: the position of every pulse depends on the middle of its stretch. The
+reported measures are still restricted to the selected interval.
 
 The same computation is also available from the scripting engine through the
 :func:`get_voice_report` function, which returns a ``Table`` whose keys mirror the fields in

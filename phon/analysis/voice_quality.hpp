@@ -242,6 +242,13 @@ struct VoiceReport
 
 	// Harmonics-to-noise ratio (mean over voiced frames, dB)
 	double   hnr              = std::numeric_limits<double>::quiet_NaN();
+
+	// Not a measure: whether the voiced stretch found at the start (end) of the interval runs up to the start (end) of
+	// the samples, so that it may be cut off there. The first pulse of a stretch is sought in its middle and the
+	// others follow from it, so the pulses of a stretch that is cut off can sit on other peaks than those of the whole
+	// stretch, which changes shimmer a lot: the caller should then pass more signal (see Sound::compute_voice_report).
+	bool     cut_at_start = false;
+	bool     cut_at_end   = false;
 };
 
 // Compute the full voice report on `samples` (one channel). A single

@@ -430,12 +430,16 @@ algorithm: in each voiced stretch, the first pulse is the extremum nearest to it
 period by period, backwards and forwards, where the waveform is most similar to that of the previous pulse
 (cross-correlation over one period). Jitter and shimmer are computed as in Praat's voice report: periods between
 0.8 / ``f0_max`` and 1.25 / ``f0_min``, period (1.3) and amplitude (1.6) ratio filters, and amplitudes measured as the
-RMS in a Hann window of 0.2 period on each side of each pulse. The selection is analysed with some context around it,
-so that the tracker has enough Viterbi neighbourhood to make confident voicing decisions, and the silence and pulse
-thresholds are relative to the whole channel, as when Praat analyses a whole recording; reported measures are still
-restricted to ``[t1, t2)``. Measured this way, jitter, shimmer and HNR agree with Praat's voice report as closely as
-Praat agrees with itself when its analysis frames are shifted by a few milliseconds. See :ref:`voice-report` in the sound view documentation for
-full definitions.
+RMS in a Hann window of 0.2 period on each side of each pulse.
+
+The report is the one that Praat gives when the pitch and the pulses are those of the whole recording. The voiced
+stretches that the selection touches are analysed in full, however far they extend beyond it, because the position of
+every pulse depends on the middle of its stretch; the pitch frames are placed as Praat places them in the whole
+recording; and the silence and pulse thresholds are relative to the whole channel. The reported measures are still
+restricted to ``[t1, t2)``. Selecting the same interval always gives the same values, whereas extracting it to a new
+sound first, in Praat or in Phonometrica, can change jitter and above all shimmer.
+
+See :ref:`voice-report` in the sound view documentation for full definitions.
 
 Example::
 
