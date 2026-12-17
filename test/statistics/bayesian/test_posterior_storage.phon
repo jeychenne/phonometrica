@@ -1,0 +1,122 @@
+# =====================================================================
+# test_posterior_storage.phon — what the posterior of a Bayesian GAM keeps
+# =====================================================================
+# The covariances between two levels of the grouping factor of a random
+# smooth are not kept in the components of the posterior (fix batch 23b):
+# they made the file of a model with 40 speakers 1.2 GB. Checked here:
+#   * the number of covariances kept, by hand, for s(g, bs=re),
+#     s(x, g, bs=fs), two terms of the same factor, crossed factors, and
+#     for models without random smooths;
+#   * a linear function of the coefficients that needs none of those left
+#     out comes from the posterior itself;
+#   * one that compares two speakers is a normal approximation, with the
+#     mean and the variance of the whole posterior, and says so: never a
+#     variance in which the missing covariance counts as 0.
+# tools/test_component_covariances.cpp tests the storage on its own;
+# tools/test_posterior_plots.cpp, analyses saved and reloaded.
+# =====================================================================
+
+import stat_assert
+
+var d = load(resolve_data_path("ppc/ppc.tsv"))
+
+function expect_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# q coefficients of no level, then K per speaker (24 speakers) and W per
+# word (12 words).
+function expected_entries(q as Number, K as Number, W as Number)
+    var speakers = 24 * (K * q + K * (K + 1) / 2)
+    var words = 12 * (W * (q + 24 * K) + W * (W + 1) / 2)
+    return q * (q + 1) / 2 + speakers + words
+end
+
+start_section("BAYESIAN GAM: COVARIANCES KEPT IN THE POSTERIOR")
+
+function check_storage(formula as String, p as Number, entries as Number)
+    var s = posterior_storage(fit(formula, d, "gaussian", Prior()))
+    check_int(formula & ": coefficients", s["coefficients"], p)
+    check_int(formula & ": covariances per component", s["entries"], entries)
+end
+check_storage("gaussian ~ dur * a", 6, 21)
+check_storage("gaussian ~ dur + (1 | g)", 2, 3)
+check_storage("gaussian_s ~ a + s(x)", 12, 78)
+check_storage("gaussian_s ~ a + s(x) + s(g, bs=re)", 36, expected_entries(12, 1, 0))
+check_storage("gaussian_s ~ s(x) + s(g, bs=re) + s(g, by=durc, bs=re)", 58, expected_entries(10, 2, 0))
+check_storage("gaussian_s ~ s(x) + s(g, bs=re) + s(w, bs=re)", 46, expected_entries(10, 1, 1))
+# K of a random smooth from the number of coefficients.
+var fs = fit("gaussian_s ~ s(x) + s(x, g, bs=fs, k=4) + s(g, by=durc, bs=re) + s(w, bs=re)", d, "gaussian", Prior())
+var p = posterior_storage(fs)["coefficients"]
+var K = to_int((p - 10 - 12 - 24) / 24)
+expect_true("a random smooth has 3 to 5 coefficients per speaker: " & K, K >= 3 and K <= 5 and 10 + 24 * K + 24 + 12 == p)
+check_int("random smooth, random slope and words: covariances per component", posterior_storage(fs)["entries"], expected_entries(10, K + 1, 1))
+
+# ── Linear functions ──────────────────────────────────────────────────
+#
+# Coefficients: 1 intercept, 2-10 s(x), then K per speaker, 24 slopes, 12
+# words.
+var V = posterior_storage(fs)["vcov"]
+var curve = 10
+var slope = 10 + 24 * K
+var word = slope + 24
+
+function check_normal(label as String, l as Array, approximate as Boolean)
+    var r = linear_posterior(fs, l)
+    var b = get_coef(fs)
+    var mean = 0.0
+    var v = 0.0
+    for i = 1 to p do
+        if l[i] != 0 then
+            mean += l[i] * b[i]
+            for j = 1 to p do
+                v += l[i] * V[i, j] * l[j]
+            end
+        end
+    end
+    expect_true(label & ": approximate is " & r["approximate"], r["approximate"] == approximate)
+    check(label & ": mean", r["mean"], mean, 0.0, 0.0000000001)
+    check(label & ": SD", r["sd"], sqrt(v), 0.0, 0.0000000001)
+    var z = 1.959963984540054
+    var normal = abs(r["lower"] - (mean - z * sqrt(v))) + abs(r["upper"] - (mean + z * sqrt(v)))
+    if approximate then
+        check(label & ": the interval is that of N(mean, SD)", normal, 0.0, 0.0, 0.000000001)
+    else
+        expect_true(label & ": the interval is that of the mixture", normal > 0.0000001 and normal < 0.2 * sqrt(v))
+    end
+    return r
+end
+
+var l = zeros(p)
+l[1] = 1
+l[3] = 0.5
+check_normal("fixed part", l, false)
+l[curve + 1] = 1
+l[curve + 2] = -0.4
+l[slope + 1] = 2
+check_normal("the curve and the slope of one speaker", l, false)
+l[word + 3] = 1
+var one = check_normal("one speaker and one word", l, false)
+
+# Two speakers: the difference of their curves.
+l = zeros(p)
+l[curve + 1] = 1
+l[curve + K + 1] = -1
+var two = check_normal("two speakers", l, true)
+l = zeros(p)
+l[curve + 1] = 1
+l[slope + 2] = 1
+check_normal("the curve of a speaker and the slope of another", l, true)
+l = zeros(p)
+l[word + 1] = 1
+l[word + 2] = -1
+check_normal("two words", l, true)
+
+# Predictions have one level of each factor: their SE and interval come
+# from the same posterior (a row of the fit, term by term).
+expect_true("the covariance between two speakers is not 0", abs(V[curve + 1, curve + K + 1]) > 0.0000001)
+end_section()

@@ -65,6 +65,7 @@
 #include <phon/string.hpp>
 #include <phon/array.hpp>
 #include <phon/utils/matrix.hpp>
+#include <phon/analysis/component_covariances.hpp>
 #include <phon/analysis/prior.hpp>
 #include <phon/analysis/smooth.hpp>
 
@@ -131,7 +132,9 @@ struct PosteriorForm
 	intptr_t dim = 0;            // number of coefficients covered (the first `dim` of beta)
 	std::vector<double> weight;  // ncomp normalised weights
 	std::vector<double> mean;    // ncomp × dim: the mean of component k at k·dim
-	std::vector<double> cov;     // ncomp × dim × dim: the covariance of component k at k·dim², column-major
+	// The covariance of each component, but for the covariances between two
+	// levels of the grouping factor of a random smooth, which are not kept.
+	ComponentCovariances cov;
 	// The table's CDF of β_j is that of the mixture moved to the table's mean
 	// and rescaled to its SD (Bayesian GAMs, whose table corrects the mixture
 	// by importance sampling): F(x) = F_mix(m_mix + (x − m) / s), s the ratio

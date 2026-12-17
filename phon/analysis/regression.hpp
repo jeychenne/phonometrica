@@ -152,6 +152,7 @@ struct SmoothColumnRange
 	String difference_from; // difference smooths: the reference level of `by` (label s(x):g[b-a]); empty otherwise
 	bool by_numeric = false; // spline smooth with a numeric by-variable, s(x, by=z) (label s(x):z)
 	String factor;        // random smooth s(x, g, bs=fs) (basis "fs"): the grouping factor g; empty otherwise
+	Array<String> levels; // bases "re" and "fs": the levels of the grouping factor, in the order of the columns
 };
 
 

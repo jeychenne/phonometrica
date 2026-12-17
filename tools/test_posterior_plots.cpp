@@ -22,6 +22,8 @@
  *   - the posterior densities are the curves of the engine (those of the coefficient table);                          *
  *   - an analysis saved and reloaded gives the same check, densities, medians and modes as before, for every kind of  *
  *     posterior;                                                                                                      *
+ *   - the covariances of the components (fix batch 23b) are the same to the last bit after a reload; in an old or     *
+ *     unknown layout, or damaged, they are not read, and what needs them says so;                                     *
  *   - a file without the parameters of the components (saved by an earlier version) opens; the check works for the    *
  *     models that do not need them and is refused with a message for the others. Without the posterior of the         *
  *     coefficients, the densities are normal curves, with a note.                                                     *
@@ -31,7 +33,9 @@
 #include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <QApplication>
 #include <QComboBox>
@@ -44,6 +48,7 @@
 #include <phon/runtime.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/posterior_predictive.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -168,6 +173,7 @@ int main(int argc, char **argv)
 		{"beta_s ~ s(x)", "beta", true},
 		{"student_s ~ s(x)", "student", true},
 		{"binomial_s ~ s(x)", "binomial", false},
+		{"poisson_s ~ a + s(x) + s(g, bs=re) + s(x, g, bs=fs, k=4) + s(w, bs=re)", "poisson", true},
 	};
 	auto analysis = Handle<Analysis>::make(nullptr, data);
 	for (auto &c : cases) analysis->fit(c.formula, c.family, nullptr, &priors);
@@ -226,6 +232,14 @@ int main(int argc, char **argv)
 	{
 		const auto a = run(analysis->model((int) i), e1), b = run(reloaded->model((int) i), e2);
 		check(e1.empty() && e2.empty() && same(a, b), std::string(cases[i].formula) + ": the same replicates after a reload" + e1 + e2);
+		const auto &p1 = analysis->model((int) i).posterior, &p2 = reloaded->model((int) i).posterior;
+		check(p1.kind == p2.kind && p1.cov.values() == p2.cov.values() && p1.cov.entries() == p2.cov.entries()
+		      && p1.cov.levels().factor == p2.cov.levels().factor && p1.cov.levels().level == p2.cov.levels().level,
+		      std::string(cases[i].formula) + ": the same covariances, to the last bit");
+		stats::PredictOptions opts;
+		const auto q1 = stats::predict_at(analysis->model((int) i), *data, opts), q2 = stats::predict_at(reloaded->model((int) i), *data, opts);
+		check(q1.ok && q2.ok && same(q1.fit, q2.fit) && same(q1.ci_lower, q2.ci_lower) && same(q1.ci_upper, q2.ci_upper),
+		      std::string(cases[i].formula) + ": the same predictions and intervals");
 	}
 	{
 		AnalysisView before(analysis), after(reloaded);
@@ -242,6 +256,66 @@ int main(int argc, char **argv)
 	}
 	run(reloaded->model((int) cases.size()), e1);
 	check(e1.find("only available for Bayesian models") != std::string::npos, "a frequentist model is refused");
+
+	// ── Covariances that cannot be read ──────────────────────────────────────────────────────────────────────────────
+	// Those of batch 23 (whole matrices as decimal text, no layout attribute), an unknown layout, and damaged text: the
+	// analysis opens, the posterior of the coefficients counts as not saved, and what needs it says so.
+	{
+		QFile f(path);
+		check(f.open(QIODevice::ReadOnly), "the file is read");
+		const QString whole = QString::fromUtf8(f.readAll());
+		const QRegularExpression node(QStringLiteral("<Covariances layout=\"([^\"]*)\" encoding=\"([^\"]*)\">([^<]*)</Covariances>"));
+		check(whole.contains(node), "the covariances are saved with their layout and encoding");
+		const std::pair<const char *, std::function<QString(const QRegularExpressionMatch &)>> cases_bad[] = {
+			{"whole matrices as text", [](auto &) { return QStringLiteral("<Covariances>0.25 0.01 0.01 0.5</Covariances>"); }},
+			{"another layout", [](auto &m) { return m.captured(0).replace(m.captured(1), QStringLiteral("levels-2")); }},
+			{"another encoding", [](auto &m) { return m.captured(0).replace(m.captured(2), QStringLiteral("text")); }},
+			{"text cut short", [](auto &m) { return m.captured(0).replace(m.captured(3), m.captured(3).left(m.captured(3).size() - 33)); }},
+			{"a whole number of doubles too few", [](auto &m) { return m.captured(0).replace(m.captured(3), m.captured(3).left(32)); }},
+			{"a character that is not base64", [](auto &m) { return m.captured(0).replace(m.captured(3), QStringLiteral("*") + m.captured(3).mid(1)); }},
+			{"no covariances", [](auto &) { return QString(); }},
+		};
+		for (auto &[name, change] : cases_bad)
+		{
+			QString text;
+			qsizetype last = 0;
+			for (auto it = node.globalMatch(whole); it.hasNext();)
+			{
+				const auto m = it.next();
+				text += whole.mid(last, m.capturedStart() - last) + change(m);
+				last = m.capturedEnd();
+			}
+			text += whole.mid(last);
+			const QString bad_path = QDir(tmp.path()).filePath(QStringLiteral("bad.phon-analysis"));
+			QFile o(bad_path);
+			check(o.open(QIODevice::WriteOnly) && o.write(text.toUtf8()) > 0, std::string(name) + ": the file is written");
+			o.close();
+			auto bad = reload(bad_path);
+			bool ok = bad->model_count() == analysis->model_count();
+			for (size_t i = 0; ok && i < cases.size(); i++)
+			{
+				const auto &m = bad->model((int) i);
+				if (!analysis->model((int) i).posterior.is_mixture()) continue;
+				run(m, e1);
+				const std::vector<double> l((size_t) m.nfixed, 1.0);
+				const auto r = stats::posthoc_linear_posterior(m, l.data(), m.nfixed);
+				ok = !m.posterior.recorded() && m.posterior.cov.empty() && r.approximate && std::isfinite(r.sd)
+				     && e1.find("need the model to be refitted") != std::string::npos
+				     && std::string(stats::posterior_approximation_note(m).data()).find("was not saved with this model") != std::string::npos;
+			}
+			check(ok, std::string(name) + ": the file opens, the posterior counts as not saved");
+		}
+		// The note of a model that has its posterior gives the other reason: two levels of a random smooth.
+		const auto &gam = analysis->model((int) cases.size() - 1);
+		const auto &sm = gam.smooth_terms[1];
+		std::vector<double> l((size_t) gam.beta.size(), 0.0);
+		l[(size_t) sm.col_start] = 1;
+		check(!stats::posthoc_linear_posterior(gam, l.data(), gam.beta.size()).approximate, "one speaker: the posterior itself");
+		l[(size_t) sm.col_start + 1] = -1;
+		check(stats::posthoc_linear_posterior(gam, l.data(), gam.beta.size()).approximate
+		      && std::string(stats::posterior_approximation_note(gam).data()).find("two levels of the grouping factor") != std::string::npos,
+		      "two speakers: a normal approximation, with its note");
+	}
 
 	// ── A file of an earlier version ─────────────────────────────────────────────────────────────────────────────────
 	QFile in(path);

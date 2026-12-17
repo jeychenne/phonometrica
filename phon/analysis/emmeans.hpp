@@ -284,7 +284,9 @@ ByEMMResult emtrends_by(const Model &model, const String &factor, const String &
 //! For l the unit vector of β_j these are the table's numbers. The mean is
 //! l'β and the SD sqrt(l'Vl) (model.beta and model.vcov) in every case.
 //! When the form was not recorded (an analysis saved by an earlier
-//! version), or the mixture does not cover the coefficients that l uses, the
+//! version), or the mixture does not cover the coefficients that l uses, or
+//! l has two levels of the grouping factor of a random smooth (whose
+//! covariance the components do not keep, see ComponentCovariances), the
 //! normal approximation is returned with `approximate` set. `l` has `len`
 //! entries (nfixed, or every coefficient for a model with smooth terms).
 struct LinearPosterior
@@ -339,8 +341,8 @@ struct PosteriorDensity
 PosteriorDensity coefficient_posterior_density(const Model &model, intptr_t j);
 
 //! The note of a table whose intervals had to fall back to the normal
-//! approximation (see LinearPosterior::approximate).
-String posterior_approximation_note();
+//! approximation (see LinearPosterior::approximate), with the reason.
+String posterior_approximation_note(const Model &model);
 
 
 //! The warning to repeat above the post hoc tables and predictions of a fit

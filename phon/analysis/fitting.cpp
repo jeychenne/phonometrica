@@ -2797,6 +2797,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			}
 			scr.basis = st.basis;
 			scr.factor = st.factor;
+			scr.levels = sl.basis.levels;
 			scr.label = sl.label;
 			scr.difference_from = sl.difference_from;
 			scr.by_numeric = sl.by_numeric;

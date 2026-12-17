@@ -518,7 +518,7 @@ static EMMResult compute_emm_from_L(
 			const double shift = add_offset ? offset : 0.0;
 			result.lower_link[i] = lp.lower + shift;
 			result.upper_link[i] = lp.upper + shift;
-			if (lp.approximate) result.posterior_note = posterior_approximation_note();
+			if (lp.approximate) result.posterior_note = posterior_approximation_note(model);
 		}
 
 		if (is_identity)
@@ -573,8 +573,12 @@ static void trend_check(const ReferenceGrid &grid, const String &var)
 // The posterior of a linear function (audit A7-F9)
 // =====================================================================
 
-String posterior_approximation_note()
+String posterior_approximation_note(const Model &model)
 {
+	if (model.posterior.is_mixture())
+		return String("Some credible intervals and pd of this table use a normal approximation of the posterior (its mean "
+		              "and covariance): they compare two levels of the grouping factor of a random smooth, whose "
+		              "covariance is kept for the whole posterior only, not for each of its components.");
 	return String("The credible intervals and pd of this table use a normal approximation of the posterior (its mean "
 	              "and covariance): the posterior of the coefficients was not saved with this model (an analysis "
 	              "saved by an earlier version), so they can differ slightly from the coefficient table. Refit the "
@@ -608,6 +612,11 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 	r.mixture = pf.is_mixture();
 	for (intptr_t j = pf.dim; r.mixture && j < len; j++)
 		if (l[j] != 0.0) r.mixture = false;
+	// The variances of the components; not available for a function of two
+	// levels of the grouping factor of a random smooth, whose covariance the
+	// components do not keep (vcov does).
+	std::vector<double> vk;
+	if (r.mixture) r.mixture = pf.cov.components() == pf.ncomp && pf.cov.quadratic_forms(l, len, vk);
 	if (!r.mixture)
 	{
 		// N(l'β, l'Vl): the table of a Gaussian posterior, or the fallback.
@@ -621,21 +630,13 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 	r.weight = pf.weight;
 	r.comp_mean.resize((size_t) K);
 	r.comp_sd.resize((size_t) K);
-	std::vector<double> vk((size_t) K);
 	for (intptr_t k = 0; k < K; k++)
 	{
 		const double *m = pf.mean.data() + k * d;
-		const double *S = pf.cov.data() + k * d * d;
-		double a = 0.0, v = 0.0;
+		double a = 0.0;
 		for (intptr_t j = 0; j < dl; j++) a += l[j] * m[j];
-		for (intptr_t i = 0; i < dl; i++)
-		{
-			if (l[i] == 0.0) continue;
-			for (intptr_t j = 0; j < dl; j++) v += l[i] * S[i + j * d] * l[j];
-		}
 		r.comp_mean[(size_t) k] = a;
-		r.comp_sd[(size_t) k] = std::sqrt(std::max(v, 1e-20));
-		vk[(size_t) k] = v;
+		r.comp_sd[(size_t) k] = std::sqrt(std::max(vk[(size_t) k], 1e-20));
 		r.mix_mean += pf.weight[(size_t) k] * a;
 	}
 	if (pf.rescaled)
@@ -1019,7 +1020,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 					result.p_value[idx] = lp.pd;
 					result.lower[idx] = lp.lower;
 					result.upper[idx] = lp.upper;
-					if (lp.approximate) result.posterior_note = posterior_approximation_note();
+					if (lp.approximate) result.posterior_note = posterior_approximation_note(model);
 				}
 				else
 				{
@@ -1029,7 +1030,7 @@ ContrastResult pairwise_contrasts(const EMMResult &emm, const Model &model,
 					result.p_value[idx] = boost::math::cdf(ndist, std::abs(stat));
 					result.lower[idx] = delta - z * se;
 					result.upper[idx] = delta + z * se;
-					result.posterior_note = posterior_approximation_note();
+					result.posterior_note = posterior_approximation_note(model);
 				}
 			}
 			else

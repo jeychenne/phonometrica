@@ -823,7 +823,7 @@ add_test(NAME version COMMAND test_version)
 add_test(NAME build_test_binaries
          COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --config $<CONFIG>
                  --target test_version phon_unit_tests phon_repl test_family_numerics test_sampling
-                         test_prior_density test_psis)
+                         test_prior_density test_psis test_component_covariances)
 set_tests_properties(build_test_binaries PROPERTIES FIXTURES_SETUP phon_test_binaries)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 
@@ -874,6 +874,11 @@ if(TARGET phon_stats)
     # A6-F2; tools/test_psis.cpp).
     add_test(NAME psis COMMAND test_psis ${CMAKE_CURRENT_SOURCE_DIR}/test/data/psis)
     set_tests_properties(psis PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
+
+    # The covariances kept in the posterior of Bayesian GAMs: all but those between two levels of one grouping factor
+    # (fix batch 23b; tools/test_component_covariances.cpp).
+    add_test(NAME component_covariances COMMAND test_component_covariances)
+    set_tests_properties(component_covariances PROPERTIES FIXTURES_REQUIRED phon_test_binaries)
 endif()
 
 ####################

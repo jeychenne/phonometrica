@@ -7811,12 +7811,12 @@ static void record_grid_mixture(Model &model, const std::vector<double> &w,
 	pf.dim = p;
 	pf.weight.assign(w.begin(), w.begin() + n_grid);
 	pf.mean.resize((size_t) (n_grid * p));
-	pf.cov.resize((size_t) (n_grid * p * p));
+	pf.cov = ComponentCovariances(p);
+	pf.cov.reserve(n_grid);
 	for (intptr_t k = 0; k < n_grid; k++)
 	{
 		for (intptr_t j = 0; j < p; j++) pf.mean[(size_t) (k * p + j)] = means[k][j];
-		for (intptr_t c = 0; c < p; c++)
-			for (intptr_t r = 0; r < p; r++) pf.cov[(size_t) (k * p * p + c * p + r)] = results[k].vcov_beta(r, c);
+		pf.cov.append(results[k].vcov_beta);
 		intptr_t pos = 0;
 		for (intptr_t g = 0; g < lay.G; g++)
 		{

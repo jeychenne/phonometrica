@@ -108,6 +108,10 @@ import test_ppc
 # interval and pd of the coefficient table (fix batch 23).
 import test_posterior_density
 
+# The covariances that the posterior of a Bayesian GAM keeps, and the linear
+# functions that need others (fix batch 23b).
+import test_posterior_storage
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

@@ -3635,8 +3635,9 @@ pairwise contrasts using posterior-based inference:
   a fixed-effects model the posterior is Gaussian: the interval is the posterior mean plus or minus a normal
   quantile times the posterior SD, and :math:`\mathrm{pd} = \Phi\!\bigl(|\hat{\delta}/\mathrm{SD}|\bigr)`.
   The contrast of a level with the reference level therefore has exactly the credible interval and pd of that
-  level's coefficient. The posterior is saved with the analysis; a model saved by an earlier version, without it,
-  falls back to the normal approximation, and the tab says so.
+  level's coefficient. The posterior is saved with the analysis, but for the covariances between two levels of a
+  random smooth (two speakers), which no table uses and which would make the file very large. A model saved by an
+  earlier version, without its posterior, falls back to the normal approximation, and the tab says so.
 - **No multiplicity adjustment** is applied, because pd is not a *p*-value and the
   family-wise error rate framework does not apply in the Bayesian context. The Adjustment
   dropdown is grayed out.

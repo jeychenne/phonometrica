@@ -111,7 +111,7 @@ public:
 		{
 			K = pf.ncomp;
 			if (pf.dim != p || (intptr_t) pf.weight.size() != K || (intptr_t) pf.mean.size() != K * p
-			    || (intptr_t) pf.cov.size() != K * p * p || (intptr_t) pf.disp.size() != K * n_disp
+			    || pf.cov.dim() != p || pf.cov.components() != K || (intptr_t) pf.disp.size() != K * n_disp
 			    || (!pf.hyper_weight.empty() && (intptr_t) pf.hyper_weight.size() != K))
 				throw std::runtime_error(refit_message);
 			weight = pf.hyper_weight.empty() ? pf.weight : pf.hyper_weight;
@@ -176,11 +176,16 @@ public:
 
 	Eigen::MatrixXd cov(intptr_t k, const std::vector<intptr_t> &cols) const
 	{
-		const double *C = pf.is_mixture() ? pf.cov.data() + k * p * p : m.vcov.data();
 		const intptr_t q = (intptr_t) cols.size();
 		Eigen::MatrixXd V(q, q);
 		for (intptr_t c = 0; c < q; c++)
-			for (intptr_t r = 0; r < q; r++) V(r, c) = C[cols[(size_t) c] * p + cols[(size_t) r]];
+		{
+			for (intptr_t r = 0; r < q; r++)
+			{
+				const intptr_t i = cols[(size_t) r], j = cols[(size_t) c];
+				V(r, c) = pf.is_mixture() ? pf.cov.at(k, i, j) : m.vcov(i, j);
+			}
+		}
 		return V;
 	}
 

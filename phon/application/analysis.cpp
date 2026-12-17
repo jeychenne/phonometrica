@@ -19,11 +19,15 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <sstream>
 #include <iomanip>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/dataset.hpp>
@@ -447,6 +451,87 @@ std::vector<double> parse_doubles_vector(const char *text)
 	}
 	return result;
 }
+
+// Doubles as base64 (RFC 4648, with padding) of their 8 bytes, least
+// significant byte first: exact, and less than half the size of the decimal
+// text. For the covariances of the components of a Bayesian posterior.
+std::string doubles_to_base64(const std::vector<double> &vec)
+{
+	static const char *digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string out;
+	out.reserve((vec.size() * 8 + 2) / 3 * 4);
+	uint32_t group = 0;
+	int bytes = 0;
+	auto put = [&](uint32_t byte) {
+		group = (group << 8) | byte;
+		if (++bytes < 3) return;
+		for (int shift = 18; shift >= 0; shift -= 6) out += digits[(group >> shift) & 63];
+		group = 0;
+		bytes = 0;
+	};
+	for (double v : vec)
+	{
+		uint64_t u;
+		std::memcpy(&u, &v, sizeof u);
+		for (int b = 0; b < 8; b++) put((uint32_t) ((u >> (8 * b)) & 0xff));
+	}
+	if (bytes > 0)
+	{
+		const int padding = 3 - bytes;
+		for (int b = 0; b < padding; b++) put(0);
+		for (int b = 0; b < padding; b++) out[out.size() - 1 - (size_t) b] = '=';
+	}
+	return out;
+}
+
+// The counterpart reader. False, and nothing read, when the text is not the
+// base64 of a whole number of doubles.
+bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
+{
+	vec.clear();
+	if (text.empty() || text.size() % 4 != 0) return false;
+	size_t padding = 0;
+	while (padding < 2 && text[text.size() - 1 - padding] == '=') padding++;
+	const size_t bytes = text.size() / 4 * 3 - padding;
+	if (bytes % 8 != 0) return false;
+	std::vector<double> out;
+	out.reserve(bytes / 8);
+	uint64_t u = 0;
+	int filled = 0;
+	uint32_t group = 0;
+	for (size_t i = 0; i < text.size(); i++)
+	{
+		const char c = text[i];
+		uint32_t digit = 0;
+		if (c >= 'A' && c <= 'Z') digit = (uint32_t) (c - 'A');
+		else if (c >= 'a' && c <= 'z') digit = (uint32_t) (c - 'a') + 26;
+		else if (c >= '0' && c <= '9') digit = (uint32_t) (c - '0') + 52;
+		else if (c == '+') digit = 62;
+		else if (c == '/') digit = 63;
+		else if (c != '=' || i < text.size() - padding) return false;
+		group = (group << 6) | digit;
+		if (i % 4 != 3) continue;
+		for (int shift = 16; shift >= 0 && out.size() < bytes / 8; shift -= 8)
+		{
+			u |= (uint64_t) ((group >> shift) & 0xff) << (8 * filled);
+			if (++filled < 8) continue;
+			double v;
+			std::memcpy(&v, &u, sizeof v);
+			out.push_back(v);
+			u = 0;
+			filled = 0;
+		}
+		group = 0;
+	}
+	vec = std::move(out);
+	return true;
+}
+
+// The layout of <Covariances> (stats::ComponentCovariances), and its encoding.
+// Files saved before fix batch 23b have no such attribute: whole matrices, as
+// decimal text.
+constexpr const char *COVARIANCE_LAYOUT = "levels-1";
+constexpr const char *COVARIANCE_ENCODING = "base64-float64-le";
 
 // Write a vector of intptr_t as space-separated decimal text. Used for the
 // per-observation level indices of RandomEffectGroup.
@@ -967,7 +1052,18 @@ void Analysis::write()
 					add_data_node(pf_node, "Rescaled", pf.rescaled ? "true" : "false");
 					add_data_node(pf_node, "Weights", doubles_to_string(pf.weight));
 					add_data_node(pf_node, "Means", doubles_to_string(pf.mean));
-					add_data_node(pf_node, "Covariances", doubles_to_string(pf.cov));
+					// The grouping factor and the level of every coefficient (none in models without random
+					// smooths), which say which covariances are there; then the covariances.
+					const auto &levels = pf.cov.levels();
+					if (std::any_of(levels.factor.begin(), levels.factor.end(), [](intptr_t f) { return f >= 0; }))
+					{
+						add_data_node(pf_node, "CoefficientFactors", intptr_vector_to_string(levels.factor));
+						add_data_node(pf_node, "CoefficientLevels", intptr_vector_to_string(levels.level));
+					}
+					add_data_node(pf_node, "Covariances", doubles_to_base64(pf.cov.values()));
+					auto cov_node = pf_node.child("Covariances");
+					cov_node.append_attribute("layout").set_value(COVARIANCE_LAYOUT);
+					cov_node.append_attribute("encoding").set_value(COVARIANCE_ENCODING);
 					// For the posterior predictive check.
 					if (!pf.hyper_weight.empty()) add_data_node(pf_node, "HyperWeights", doubles_to_string(pf.hyper_weight));
 					if (!pf.disp.empty())         add_data_node(pf_node, "Dispersion", doubles_to_string(pf.disp));
@@ -1610,6 +1706,8 @@ void Analysis::load()
 					else if (name == "Posterior")
 					{
 						stats::PosteriorForm pf;
+						stats::ComponentCovariances::Levels levels;
+						std::vector<double> covariances;
 						for (auto pn = field.first_child(); pn; pn = pn.next_sibling())
 						{
 							auto pfn = str(pn.name());
@@ -1620,18 +1718,36 @@ void Analysis::load()
 							else if (pfn == "Rescaled")    pf.rescaled = (str(pft) == str("true"));
 							else if (pfn == "Weights")     pf.weight = parse_doubles_vector(pft);
 							else if (pfn == "Means")       pf.mean = parse_doubles_vector(pft);
-							else if (pfn == "Covariances") pf.cov = parse_doubles_vector(pft);
+							else if (pfn == "CoefficientFactors") levels.factor = parse_intptr_vector(pft);
+							else if (pfn == "CoefficientLevels")  levels.level = parse_intptr_vector(pft);
+							else if (pfn == "Covariances")
+							{
+								// Another layout (an earlier version, or a later one) is not read.
+								if (str(pn.attribute("layout").as_string()) == str(COVARIANCE_LAYOUT)
+								    && str(pn.attribute("encoding").as_string()) == str(COVARIANCE_ENCODING))
+									base64_to_doubles(pft, covariances);
+							}
 							else if (pfn == "HyperWeights") pf.hyper_weight = parse_doubles_vector(pft);
 							else if (pfn == "Dispersion")  pf.disp = parse_doubles_vector(pft);
 							else if (pfn == "RandomChol")  pf.re_chol = parse_doubles_vector(pft);
 							else if (pfn == "LogLambda")   pf.log_lambda = parse_doubles_vector(pft);
 						}
-						// A mixture whose arrays do not have their sizes is not
-						// used (the post hoc functions then say they approximate).
-						if (pf.kind == "mixture"
-						    && ((intptr_t) pf.weight.size() != pf.ncomp || (intptr_t) pf.mean.size() != pf.ncomp * pf.dim
-						        || (intptr_t) pf.cov.size() != pf.ncomp * pf.dim * pf.dim))
-							pf = stats::PosteriorForm();
+						// A mixture whose arrays do not have their sizes, or whose
+						// covariances are in another layout, is not used (the post
+						// hoc functions then say they approximate).
+						if (pf.kind == "mixture")
+						{
+							const bool no_levels = levels.factor.empty() && levels.level.empty();
+							bool ok = pf.ncomp > 0 && pf.dim > 0 && (intptr_t) pf.weight.size() == pf.ncomp
+							          && (intptr_t) pf.mean.size() == pf.ncomp * pf.dim
+							          && (no_levels || ((intptr_t) levels.factor.size() == pf.dim && (intptr_t) levels.level.size() == pf.dim));
+							if (ok)
+							{
+								pf.cov = no_levels ? stats::ComponentCovariances(pf.dim) : stats::ComponentCovariances(std::move(levels));
+								ok = (intptr_t) covariances.size() == pf.ncomp * pf.cov.entries() && pf.cov.set_values(std::move(covariances));
+							}
+							if (!ok) pf = stats::PosteriorForm();
+						}
 						m.posterior = std::move(pf);
 					}
 					else if (name == "HyperNames")      m.hyper_names = read_string_list(field);

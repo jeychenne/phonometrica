@@ -1687,6 +1687,45 @@ void register_posterior_density(Runtime &rt)
 	});
 }
 
+// linear_posterior(model, l) -> Table: the posterior of the linear function l'beta, l an array (stats::posthoc_linear_posterior):
+// mean, sd, lower, upper, pd, approximate (a normal approximation, not the posterior of the coefficient table).
+//
+// posterior_storage(model) -> Table: what a Bayesian model keeps of its mixture (stats::ComponentCovariances): components,
+// coefficients, entries (covariances per component; n (n + 1) / 2 when all are kept), and vcov, the covariance matrix of
+// all the coefficients under the whole posterior.
+void register_linear_posterior(Runtime &rt)
+{
+	rt.add_function("linear_posterior", [](Isolate &iso, const stats::Model &model, const NumArray &l) -> Table {
+		Table out;
+		try
+		{
+			const auto r = stats::posthoc_linear_posterior(model, l.data(), l.size());
+			auto put = [&](const char *key, double v) { out.set(Variant::make(String(key)), Variant::make(v)); };
+			put("mean", r.mean);
+			put("sd", r.sd);
+			put("lower", r.lower);
+			put("upper", r.upper);
+			put("pd", r.pd);
+			out.set(Variant::make(String("approximate")), Variant::make(r.approximate));
+		}
+		catch (std::exception &e)
+		{
+			raise_from(iso, e);
+		}
+		return out;
+	});
+	rt.add_function("posterior_storage", [](Isolate &, const stats::Model &model) -> Table {
+		Table out;
+		out.set(Variant::make(String("components")), Variant::make(int64_t(model.posterior.cov.components())));
+		out.set(Variant::make(String("coefficients")), Variant::make(int64_t(model.posterior.cov.dim())));
+		out.set(Variant::make(String("entries")), Variant::make(int64_t(model.posterior.cov.entries())));
+		NumArray V = NumArray::make_2d(model.vcov.nrow(), model.vcov.ncol());
+		std::copy(model.vcov.data(), model.vcov.data() + model.vcov.size(), V.detach());
+		out.set(Variant::make(String("vcov")), Variant::make(std::move(V)));
+		return out;
+	});
+}
+
 void register_bindings(Runtime &rt)
 {
 	register_classes(rt);
@@ -1702,6 +1741,7 @@ void register_bindings(Runtime &rt)
 	register_scaled_residuals(rt);
 	register_posterior_predictive(rt);
 	register_posterior_density(rt);
+	register_linear_posterior(rt);
 }
 
 } // namespace phonometrica::stats_host

@@ -2344,6 +2344,46 @@ struct HyperPoint
 	double disp[2] = {0, 0};    // dispersion of the pointwise likelihood: σ; θ; φ; (σ, ν)
 	std::vector<double> log_lambda;   // log10 of the smoothing parameters
 
+	// hyper_integrate keeps several hundred points: pack() puts the lower
+	// triangle of vcov in the place of the matrix, covariance() gives the
+	// matrix back, to the last bit: a matrix whose two triangles differ by a
+	// rounding error (P-IRLS fits with negative weights) is kept whole.
+	std::vector<double> packed;
+
+	void pack()
+	{
+		const intptr_t p = vcov.rows();
+		for (intptr_t c = 0; c < p; c++)
+			for (intptr_t r = c + 1; r < p; r++)
+				if (!(vcov(r, c) == vcov(c, r))) return;
+		packed.reserve((size_t) (p * (p + 1) / 2));
+		for (intptr_t c = 0; c < p; c++)
+			for (intptr_t r = c; r < p; r++) packed.push_back(vcov(r, c));
+		vcov.resize(0, 0);
+	}
+
+	Eigen::MatrixXd covariance() const
+	{
+		if (packed.empty()) return vcov;
+		const intptr_t p = beta.size();
+		Eigen::MatrixXd V(p, p);
+		size_t i = 0;
+		for (intptr_t c = 0; c < p; c++)
+			for (intptr_t r = c; r < p; r++) V(r, c) = V(c, r) = packed[i++];
+		return V;
+	}
+
+	double variance(intptr_t j) const
+	{
+		return packed.empty() ? vcov(j, j) : packed[(size_t) (j * beta.size() - j * (j - 1) / 2)];
+	}
+
+	void drop_covariance()
+	{
+		std::vector<double>().swap(packed);
+		vcov.resize(0, 0);
+	}
+
 	bool valid(intptr_t p) const
 	{
 		if (!std::isfinite(nlp) || beta.size() != p || vcov.rows() != p || !beta.allFinite()) return false;
@@ -2579,6 +2619,35 @@ static intptr_t hyper_sample_size(intptr_t d)
 	return std::min<intptr_t>(128 + 64 * d, 512);
 }
 
+// The grouping factor and the level of every coefficient of a random-effect
+// basis ("re": one coefficient per level; "fs": a block per level), for the
+// covariances that the posterior of a Bayesian GAM keeps. Terms with the
+// same factor share its levels, by name. A range without its level names
+// counts as no random term: all its covariances are kept.
+static ComponentCovariances::Levels smooth_levels(const std::vector<SmoothColumnRange> &ranges, intptr_t p)
+{
+	ComponentCovariances::Levels out;
+	out.factor.assign((size_t) p, -1);
+	out.level.assign((size_t) p, -1);
+	std::map<String, intptr_t> factors;
+	std::vector<std::map<String, intptr_t>> levels;   // of each factor
+	for (auto &sr : ranges)
+	{
+		const intptr_t J = sr.levels.size();
+		if ((sr.basis != "re" && sr.basis != "fs") || J == 0 || sr.col_count % J != 0) continue;
+		const intptr_t f = factors.emplace(sr.basis == "fs" ? sr.factor : sr.variable, (intptr_t) factors.size()).first->second;
+		if (f == (intptr_t) levels.size()) levels.emplace_back();
+		const intptr_t per_level = sr.col_count / J;
+		for (intptr_t c = 0; c < sr.col_count; c++)
+		{
+			auto &names = levels[(size_t) f];
+			out.factor[(size_t) (sr.col_start + c)] = f;
+			out.level[(size_t) (sr.col_start + c)] = names.emplace(sr.levels[c / per_level], (intptr_t) names.size()).first->second;
+		}
+	}
+	return out;
+}
+
 // Integrates the conditional posteriors of the coefficients over the
 // hyperparameter posterior and writes the Bayesian results to the model
 // (already built at the mode): the mixture posterior of β, the marginal
@@ -2624,7 +2693,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
                             const std::vector<HyperCoord> &coords, intptr_t n_parametric,
                             const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::Ref<const Eigen::VectorXd> &y,
                             const Array<double> &offset, const PriorSpec &priors,
-                            const HyperBetaPrior &beta_prior = nullptr)
+                            const std::vector<SmoothColumnRange> &ranges, const HyperBetaPrior &beta_prior = nullptr)
 {
 	using namespace Eigen;
 	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
@@ -2655,7 +2724,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		pts[k] = eval(phis[k], true);
 		double q = 1.0;
 		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(zs[k][j]);
-		if (!pts[k].valid(p) || !(q > 0)) continue;
+		const bool valid = pts[k].valid(p) && q > 0;
+		pts[k].pack();
+		if (!valid) continue;
 		log_w[k] = -(pts[k].nlp - mode.nlp) - std::log(q);
 		max_log_w = std::max(max_log_w, log_w[k]);
 	}
@@ -2670,6 +2741,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		sum_w += w[k];
 	}
 	for (auto &v : w) v /= sum_w;
+	for (intptr_t k = 0; k < N; k++)
+		if (w[k] <= 0) pts[k].drop_covariance();
 
 	// ── Mixture posterior of β ───────────────────────────────────
 	//   E[β] = Σ_k w_k β_k,   Var[β] = Σ_k w_k [Σ_k + (β_k − E[β])(β_k − E[β])']
@@ -2686,7 +2759,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	{
 		if (w[k] <= 0) continue;
 		VectorXd diff = means[k] - mix_mean;
-		mix_var += w[k] * (pts[k].vcov + diff * diff.transpose());
+		mix_var += w[k] * (pts[k].covariance() + diff * diff.transpose());
 	}
 
 	// ── Correction of the components (non-Gaussian families) ─────
@@ -2778,7 +2851,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			for (intptr_t k = 0; k < N; k++)
 			{
 				if (M[k] == 0) continue;
-				LLT<MatrixXd> chol(pts[k].vcov);
+				LLT<MatrixXd> chol(pts[k].covariance());
 				double at_mode = log_joint(k, pts[k].beta);
 				if (chol.info() != Eigen::Success || !std::isfinite(at_mode)) return false;
 				VectorXd zd(p);
@@ -2878,7 +2951,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		for (intptr_t k = 0; k < N; k++)
 		{
 			if (w[k] <= 0) continue;
-			double sd_k = std::sqrt(std::max(pts[k].vcov(j, j), 1e-20));
+			double sd_k = std::sqrt(std::max(pts[k].variance(j), 1e-20));
 			cdf += w[k] * boost::math::cdf(normal, (xm - means[k][j]) / sd_k);
 		}
 		return cdf;
@@ -2925,34 +2998,6 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		model.p[j] = std::numeric_limits<double>::quiet_NaN();
 	}
 	store_vcov(model, post_var);
-
-	// The mixture the table summarises, for the post hoc functions and
-	// predict() (audit A7-F9): the components of positive weight, over every
-	// coefficient (the basis coefficients of the smooths included), and the
-	// table's mean and covariance (model.beta, model.vcov) to which its CDF is
-	// moved and rescaled (`rescaled`). For the posterior predictive check,
-	// the dispersion and the smoothing parameters of each component, and the
-	// weights that the summaries of the hyperparameters use.
-	{
-		const int n_disp = model.is_student() ? 2 : (model.is_gaussian() || model.is_negbin() || model.is_beta()) ? 1 : 0;
-		PosteriorForm pf;
-		pf.kind = "mixture";
-		pf.rescaled = true;
-		pf.dim = p;
-		for (intptr_t k = 0; k < N; k++)
-		{
-			if (w[k] <= 0) continue;
-			pf.ncomp++;
-			pf.weight.push_back(w[k]);
-			for (intptr_t j = 0; j < p; j++) pf.mean.push_back(means[k][j]);
-			for (intptr_t c = 0; c < p; c++)
-				for (intptr_t r = 0; r < p; r++) pf.cov.push_back(pts[k].vcov(r, c));
-			if (cand_w.size() > 0) pf.hyper_weight.push_back(w_hyper[k]);
-			for (int j = 0; j < n_disp; j++) pf.disp.push_back(pts[k].disp[j]);
-			pf.log_lambda.insert(pf.log_lambda.end(), pts[k].log_lambda.begin(), pts[k].log_lambda.end());
-		}
-		model.posterior = std::move(pf);
-	}
 
 	// ── Marginal posterior of each hyperparameter ────────────────
 	//
@@ -3107,7 +3152,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			for (intptr_t k = 0; k < N && ok; k++)
 			{
 				if (share[k] == 0) continue;
-				LLT<MatrixXd> chol(pts[k].vcov);
+				LLT<MatrixXd> chol(pts[k].covariance());
 				if (chol.info() != Eigen::Success) { ok = false; break; }
 				for (int r = 0; r < share[k]; r++, s++)
 				{
@@ -3122,6 +3167,38 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			compute_waic_from_loglik(model, loglik_matrix, n, S);
 			compute_loo_from_loglik(model, loglik_matrix, n, S);
 		}
+	}
+
+	// The mixture the table summarises, for the post hoc functions and
+	// predict() (audit A7-F9): the components of positive weight, over every
+	// coefficient (the basis coefficients of the smooths included), and the
+	// table's mean and covariance (model.beta, model.vcov) to which its CDF is
+	// moved and rescaled (`rescaled`). For the posterior predictive check,
+	// the dispersion and the smoothing parameters of each component, and the
+	// weights that the summaries of the hyperparameters use. Last, since the
+	// covariances between the levels of a random smooth are left out here
+	// (ComponentCovariances) and every step above needs whole matrices.
+	{
+		const int n_disp = model.is_student() ? 2 : (model.is_gaussian() || model.is_negbin() || model.is_beta()) ? 1 : 0;
+		PosteriorForm pf;
+		pf.kind = "mixture";
+		pf.rescaled = true;
+		pf.dim = p;
+		pf.cov = ComponentCovariances(smooth_levels(ranges, p));
+		pf.cov.reserve(N);
+		for (intptr_t k = 0; k < N; k++)
+		{
+			if (w[k] <= 0) continue;
+			pf.ncomp++;
+			pf.weight.push_back(w[k]);
+			for (intptr_t j = 0; j < p; j++) pf.mean.push_back(means[k][j]);
+			pf.cov.append(pts[k].covariance());
+			pts[k].drop_covariance();
+			if (cand_w.size() > 0) pf.hyper_weight.push_back(w_hyper[k]);
+			for (int j = 0; j < n_disp; j++) pf.disp.push_back(pts[k].disp[j]);
+			pf.log_lambda.insert(pf.log_lambda.end(), pts[k].log_lambda.begin(), pts[k].log_lambda.end());
+		}
+		model.posterior = std::move(pf);
 	}
 
 	model.estimation = Estimation::Bayesian;
@@ -5596,7 +5673,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		HyperCoord residual;
 		residual.name = "sd(residual)";
 		coords.push_back(residual);
-		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors);
+		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges);
 	}
 
 	return model;
@@ -7039,7 +7116,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			}
 			return -0.5 * pen.quad(cached_ll, b) - 0.5 * prior_rows.quad(b);
 		};
-		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, beta_prior);
+		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
+		                beta_prior);
 	}
 
 	return model;
@@ -7188,7 +7266,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		times(model.ci_lower, s0);
 		times(model.ci_upper, s0);
 		for (auto &v : model.posterior.mean) v *= s0;
-		for (auto &v : model.posterior.cov) v *= s0 * s0;
+		model.posterior.cov.scale(s0 * s0);
 		for (size_t j = 0; j < model.posterior.disp.size(); j += 2) model.posterior.disp[j] *= s0;   // σ; ν unchanged
 		for (auto &v : model.posterior.log_lambda) v -= shift;
 		for (intptr_t j = 0; j < model.hyper_names.size(); j++)
