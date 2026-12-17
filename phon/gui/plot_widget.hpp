@@ -276,6 +276,7 @@ public:
 	void setLinePlotData(std::vector<LineCurve> curves,
 	                     const QString &x_label, const QString &y_label,
 	                     const QString &title);
+	const std::vector<LineCurve> &lineCurves() const { return m_line_curves; }
 
 	/// Posterior-predictive bar / rootogram point.  Each entry contributes a
 	/// solid bar at (x, obs), a vertical I-bar from (x, exp_lo) to (x, exp_hi),
@@ -289,9 +290,9 @@ public:
 		double exp_hi = 0;
 	};
 	/// Discrete posterior-predictive plot.  When `integer_x_ticks` is true,
-	/// x-axis ticks are placed at every integer in the data range (rootogram
-	/// style).  When false, ticks are placed only at the supplied x positions
-	/// (binomial bars over {0, 1}).
+	/// the x-axis ticks are thinned out when there are many bars (rootogram
+	/// style).  When false, every bar has its tick (binomial bars over {0, 1}).
+	/// The points must be equally spaced.
 	void setPpcDiscreteData(std::vector<PpcBarPoint> points,
 	                        const QString &x_label, const QString &y_label,
 	                        const QString &title,

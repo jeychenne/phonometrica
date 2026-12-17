@@ -143,8 +143,7 @@ QWidget *VoiceQualityQueryEditor::createVoiceQualitySettingsPanel()
 	m_num_pulses_check       = new QCheckBox(tr("Number of pulses"));
 	m_voicing_check          = new QCheckBox(tr("Voicing (%)"));
 	m_voicing_check->setToolTip(tr(
-		"Fraction of voiced frames in the pitch contour (= 1 − Praat's "
-		"\"fraction of locally unvoiced frames\"). 100 = fully voiced; "
+		"Fraction of voiced frames in the pitch contour. 100 = fully voiced; "
 		"0 = entirely voiceless."));
 	m_mean_period_check      = new QCheckBox(tr("Mean period (ms)"));
 	m_mean_f0_check          = new QCheckBox(tr("Mean F0 (Hz)"));

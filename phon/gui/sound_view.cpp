@@ -1006,6 +1006,8 @@ void SoundView::applyAnalysisSettings()
 	if (m_figure_dialog)
 		m_figure_dialog->analysisSettingsChanged();
 
+	for (auto *wf : m_waveforms)
+		wf->readPitchSettings();
 	for (auto *sg : m_spectrograms)
 	{
 		sg->readSettings();
@@ -1610,7 +1612,9 @@ void SoundView::onVoiceReport()
 	QString heading = tr("Voice report (%1 s – %2 s, duration %3 s)")
 		.arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4).arg(t2 - t1, 0, 'f', 4);
 
-	QString body;
+	// The range of the pitch settings, so that the report agrees with the pitch contour on display.
+	const auto [f0_min, f0_max] = Sound::default_voice_pitch_range();
+	QString body = tr("Pitch range: %1–%2 Hz\n").arg(f0_min).arg(f0_max);
 	QApplication::setOverrideCursor(Qt::WaitCursor);
 	try
 	{
@@ -1622,7 +1626,7 @@ void SoundView::onVoiceReport()
 			// Single-shot computation: the kernel owns pulse detection,
 			// jitter/shimmer aggregation, period summary and HNR. The GUI
 			// only formats.
-			auto r = m_sound->compute_voice_report(ch, t1, t2);
+			auto r = m_sound->compute_voice_report(ch, t1, t2, f0_min, f0_max);
 
 			if (!mono)
 				body += QStringLiteral("%1:\n").arg(channelLabel(ch));

@@ -70,7 +70,8 @@ public:
 	// first paint after the toggle goes on; the result is cached for the
 	// lifetime of the widget unless parameters or visibility change.
 	void setShowGlottalPulses(bool show);
-	void setGlottalPulseParams(double f0_min, double f0_max);
+	// Takes the pitch range from the pitch settings, as the voice report does.
+	void readPitchSettings();
 
 protected:
 

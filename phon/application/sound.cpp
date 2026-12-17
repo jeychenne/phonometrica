@@ -816,6 +816,18 @@ auto Sound::analyse_voiced_stretches(int channel, double t1, double t2, double f
 	}
 }
 
+std::pair<double, double> Sound::default_voice_pitch_range()
+{
+	try {
+		const double low = Settings::get_number("pitch_tracking", "minimum_pitch");
+		const double high = Settings::get_number("pitch_tracking", "maximum_pitch");
+		if (low > 0 && high > low) return { low, high };
+	}
+	catch (...) { }
+
+	return { 75.0, 600.0 };
+}
+
 speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2,
                                                 double f0_min, double f0_max)
 {

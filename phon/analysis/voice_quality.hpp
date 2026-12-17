@@ -243,8 +243,11 @@ struct VoiceReport
 	intptr_t num_pulses     = 0;
 	double   mean_period    = std::numeric_limits<double>::quiet_NaN();  // seconds
 
-	// Fraction of voiced frames in the Praat-style pitch contour (= 1 - Praat's
-	// "fraction of locally unvoiced frames"). In [0, 1]; NaN only when the pitch
+	// Fraction of voiced frames in the Praat-style pitch contour, from which the
+	// pulses, mean F0 and HNR derive. Deliberately not 1 - Praat's "fraction of
+	// locally unvoiced frames", which counts a frame as voiced if any of its
+	// candidates is strong enough, even if the contour is unvoiced there: the
+	// report must agree with its contour. In [0, 1]; NaN only when the pitch
 	// tracker cannot produce any frames (e.g. the input is shorter than one
 	// analysis window). 0 means the entire interval is voiceless; 1 means
 	// fully voiced.

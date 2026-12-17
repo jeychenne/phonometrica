@@ -474,9 +474,9 @@ The kernel is the same one that powers the interactive *Voice report* (``F9`` in
 the :func:`get_voice_report` scripting function — a single Praat-style autocorrelation pitch
 tracker [BOE1993]_ pass drives pulse derivation (Praat's ``Sound & Pitch: To PointProcess (cc)``
 algorithm), the jitter and shimmer families, the voicing fraction, mean F0, and HNR. Reported
-values match Praat's "Voice report" for cross-checking. See :ref:`voice-report` for the definition
-of each measure and the filtering rules (out-of-range periods, 1.3× period-ratio cap, 1.6× amplitude-
-ratio cap for shimmer).
+values match Praat's "Voice report" for cross-checking, except the voicing fraction, which is that of the
+pitch contour. See :ref:`voice-report` for the definition of each measure and the filtering rules
+(out-of-range periods, 1.3× period-ratio cap, 1.6× amplitude-ratio cap for shimmer).
 
 The voice quality query editor extends the text query editor with one analysis settings panel:
 

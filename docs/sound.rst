@@ -164,14 +164,15 @@ signal. Two commands are available:
   using the same algorithm as Praat's ``Sound & Pitch: To PointProcess (cc)``: in each voiced
   stretch, the first pulse is the extremum nearest to its middle, and the others are found period by
   period, backwards and forwards, where the waveform is most similar to that of the previous pulse
-  (cross-correlation over one period). These are the pulses that the voice report uses (75–600 Hz). They
-  do not depend on the part of the sound that is displayed.
+  (cross-correlation over one period). These are the pulses that the voice report uses, with the pitch
+  range of the pitch settings. They do not depend on the part of the sound that is displayed.
 * ``Get voice report`` (shortcut ``F9``) computes a full voice-quality report — jitter, shimmer and
   harmonics-to-noise ratio — over the current selection. See :ref:`voice-report` below.
 
 All voice-quality measures use the pitch range from the pitch settings (``minimum pitch`` /
-``maximum pitch``) to bound the periodicity search and to filter out-of-range periods from the
-perturbation aggregates.
+``maximum pitch``, 70–500 Hz by default) to bound the periodicity search and to filter out-of-range periods from
+the perturbation aggregates. They always use the Praat pitch tracker, with Praat's default thresholds and costs, so
+they agree best with the displayed pitch contour when the Praat method is selected with these values.
 
 
 How to use sound views
@@ -401,6 +402,11 @@ select a portion of the signal that contains continuous voiced speech (e.g. a si
 vowel), then choose ``Get voice report`` from the voice quality menu |voice| in the toolbar, or
 press ``F9``. A single-point cursor is not enough — jitter, shimmer and HNR all require a span.
 
+The report uses the ``minimum pitch`` and ``maximum pitch`` of the pitch settings, and states them on its first line.
+Jitter and shimmer depend on this range, so report it with your results. To reproduce the default values of Praat's
+*Voice report* command, set the range to 75–600 Hz. The :func:`get_voice_report` function and voice quality queries
+do not read these settings: they use 75–600 Hz unless you specify another range.
+
 The report contains four blocks per visible channel:
 
 - **Pulses**: the number of glottal pulses derived from the Praat-style pitch contour in voiced
@@ -408,8 +414,10 @@ The report contains four blocks per visible channel:
   ``Sound & Pitch: To PointProcess (cc)`` does (see above). As in Praat's voice report, an interval
   counts as a period if it lies between 0.8 / maximum pitch and 1.25 / minimum pitch and is not
   more than 1.3 times as long or as short as both of its neighbours.
-- **Voicing**: the fraction of analysed frames classified as voiced by the pitch tracker
-  (equivalent to ``1 − fraction of locally unvoiced frames`` in Praat's voice report).
+- **Voicing**: the fraction of analysed frames that are voiced in the report's pitch contour, the one from which
+  its pulses, mean F0 and HNR derive. This is not ``1 − fraction of locally unvoiced frames`` in Praat's
+  voice report, which can be higher: Praat counts a frame as locally voiced as soon as one of its pitch
+  candidates is strong enough, even if the pitch contour is unvoiced there.
 - **Pitch**: the mean of the Praat pitch contour over the selection, i.e. Praat's "Mean pitch". As in
   Praat, the contour is interpolated between frames, up to the exact ends of the selection, and its
   unvoiced parts are left out. The mean will differ slightly from ``1/mean_period`` in general

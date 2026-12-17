@@ -401,13 +401,13 @@ void computeFormants(Sound &sound, int channel, double t1, double t2, const Form
 	}
 }
 
-void computePulses(const Sound &sound, int channel, double t1, double t2, FigurePanelData &d)
+void computePulses(const Sound &sound, int channel, double t1, double t2, const PitchParams &pitch, FigurePanelData &d)
 {
 	// Beyond this, pulses blur into a solid band anyway.
 	if (t2 - t1 > 60)
 		return;
-	// The pulses of the voice report, with its pitch range.
-	d.pulses = sound.get_glottal_pulses(channel, t1, t2);
+	// The pulses of the voice report, which takes its pitch range from the pitch settings.
+	d.pulses = sound.get_glottal_pulses(channel, t1, t2, pitch.min_pitch, pitch.max_pitch);
 }
 
 } // namespace
@@ -456,7 +456,7 @@ std::vector<FigurePanelData> computeFigurePanels(Sound &sound, const SignalFigur
 					computeWaveform(sound, panel.channel, t1, t2, waveformColumns(spec), d);
 					if (panel.pulses)
 					{
-						try { computePulses(sound, panel.channel, t1, t2, d); }
+						try { computePulses(sound, panel.channel, t1, t2, settings.pitch, d); }
 						catch (...) {} // no pulses rather than no waveform
 					}
 					break;

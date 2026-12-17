@@ -56,6 +56,8 @@ WaveformWidget::WaveformWidget(TimeModel *model, const Handle<Sound> &sound, int
 	connect(m_model, &TimeModel::playbackTimeChanged, this, &WaveformWidget::onPlaybackChanged);
 	connect(m_model, &TimeModel::playbackCleared, this, &WaveformWidget::onPlaybackCleared);
 
+	readPitchSettings();
+
 	// Debounce for pulse recompute on viewport changes. 120 ms matches
 	// PitchWidget / IntensityWidget so the UX feels consistent across
 	// overlays. Pulses are recomputed leading-edge (on the first viewport
@@ -127,8 +129,9 @@ void WaveformWidget::setShowGlottalPulses(bool show)
 	update();
 }
 
-void WaveformWidget::setGlottalPulseParams(double f0_min, double f0_max)
+void WaveformWidget::readPitchSettings()
 {
+	const auto [f0_min, f0_max] = Sound::default_voice_pitch_range();
 	if (m_pulse_f0_min == f0_min && m_pulse_f0_max == f0_max)
 		return;
 	m_pulse_f0_min = f0_min;

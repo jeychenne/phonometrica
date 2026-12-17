@@ -39,15 +39,18 @@
 #include <QAction>
 #include <QApplication>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
+#include <phon/gui/output_panel.hpp>
 #include <phon/gui/pitch_widget.hpp>
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/spectrogram_widget.hpp>
 #include <phon/gui/time_model.hpp>
+#include <phon/gui/waveform_widget.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -64,6 +67,7 @@ static void check(bool condition, const std::string &what)
 struct TestView : SoundView
 {
 	using SoundView::SoundView;
+	using SoundView::fillFigureSpec;
 
 	QAction *action(const char *text) const
 	{
@@ -261,6 +265,65 @@ int main(int argc, char **argv)
 		check(!view.action("Track mouse position")->isChecked(), "a new view opens with tracking off, as it was left");
 		view.set("Track mouse position", true);
 		check(Settings::get_boolean("enable_mouse_tracking"), "switching it on again is saved too");
+	}
+
+	// The voice report and the glottal pulses take their pitch range from the pitch settings, as the contour does.
+	{
+		auto voiced = Handle<Sound>::make(nullptr, String(argv[1]) + "/voiced_stretch.wav");
+		voiced->open();
+		OutputPanel output;
+		auto *text = output.findChild<QPlainTextEdit *>();
+		const String category("pitch_tracking");
+		const double low = Settings::get_number(category, "minimum_pitch");
+		const double high = Settings::get_number(category, "maximum_pitch");
+
+		TestView view(voiced);
+		view.resize(1000, 800);
+		view.show();
+		view.set("Glottal pulses", true);
+		auto *model = view.findChild<TimeModel *>();
+		model->setSelection(0.45, 0.85);
+		WaveformWidget *waveform = nullptr;
+		for (auto *w : view.findChildren<WaveformWidget *>())
+			if (w->isVisible()) waveform = w;
+		QApplication::processEvents();
+		check(waveform != nullptr, "the view has a visible waveform");
+
+		// The voice has an F0 of about 120 Hz, which is outside the second range.
+		QImage images[2];
+		intptr_t counts[2] = { 0, 0 };
+		const std::pair<double, double> ranges[2] = { { 70, 500 }, { 300, 500 } };
+		for (int i = 0; i < 2; i++)
+		{
+			const auto [f0_min, f0_max] = ranges[i];
+			Settings::set_value(category, "minimum_pitch", f0_min);
+			Settings::set_value(category, "maximum_pitch", f0_max);
+			view.applyAnalysisSettings();
+			QApplication::processEvents();
+			output.clear();
+			view.action("Get voice report")->trigger();
+			const QString report = text->toPlainText();
+			const auto expected = voiced->compute_voice_report(1, 0.45, 0.85, f0_min, f0_max).num_pulses;
+			const std::string range = std::to_string(int(f0_min)) + "-" + std::to_string(int(f0_max)) + " Hz";
+			check(report.contains(QString::fromUtf8("Pitch range: %1–%2 Hz").arg(f0_min).arg(f0_max)), "the voice report gives its range: " + range);
+			check(report.contains(QString("Number of pulses: %1\n").arg(expected)), "and has the pulses found in it: " + std::to_string(expected));
+			counts[i] = expected;
+
+			SignalFigureSpec spec;
+			view.fillFigureSpec(spec);
+			spec.t1 = 0.45;
+			spec.t2 = 0.85;
+			bool same = false;
+			for (auto &panel : computeFigurePanels(*voiced, spec, FigureAnalysisSettings::fromSettings(*voiced)))
+				if (panel.kind == FigurePanelKind::Waveform) same = intptr_t(panel.pulses.size()) == expected;
+			check(same, "a figure shows the same pulses");
+			if (waveform) images[i] = waveform->grab().toImage();
+		}
+		check(counts[0] > 0 && counts[0] != counts[1], "the number of pulses depends on the range");
+		check(images[0] != images[1], "the waveform shows other pulses after a change of range");
+
+		Settings::set_value(category, "minimum_pitch", low);
+		Settings::set_value(category, "maximum_pitch", high);
 	}
 
 	std::printf("\n%s\n", g_failures == 0 ? "All tests passed" : "Some tests FAILED");

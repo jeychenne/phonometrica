@@ -97,6 +97,13 @@ static double nice_tick(double range)
 	return 10 * mag;
 }
 
+// The label of a tick. The ticks are found by adding the spacing again and
+// again: the one at 0 may come out as 5.6e-17.
+static QString tick_number(double v, double spacing)
+{
+	return QString::number(std::abs(v) < spacing * 1e-9 ? 0.0 : v, 'g', 4);
+}
+
 static void axis_range(const std::vector<double> &vals, double &lo, double &hi)
 {
 	if (vals.empty()) { lo = 0; hi = 1; return; }
@@ -2003,7 +2010,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
@@ -2022,7 +2029,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		double ytick = nice_tick(yrange);
 		double y0 = std::ceil(ylo / ytick) * ytick;
 		for (double v = y0; v <= yhi; v += ytick) {
-			y_tick_values.push_back(v);
+			y_tick_values.push_back(std::abs(v) < ytick * 1e-9 ? 0.0 : v);
 		}
 	}
 
@@ -2263,7 +2270,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
@@ -2286,7 +2293,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -2731,7 +2738,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -3103,7 +3110,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 		double x = dataToX(v);
 		if (x < left - 2 || x > left + pw + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
@@ -3832,7 +3839,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
@@ -3854,7 +3861,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -4029,9 +4036,9 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 // Bars at (x, obs) plus an interval marker at (x, exp_mean) with vertical
 // I-bars from exp_lo to exp_hi.  Used for binomial bar plots (two bars at
 // {0, 1}) and for Poisson / negative-binomial rootograms (bars at integer
-// counts on the √ scale).  When `m_ppc_integer_ticks` is true, x-axis ticks
-// are placed at every integer in the data range; otherwise ticks are placed
-// only at the supplied x positions.
+// counts on the √ scale, or at the first value of every group of counts; the
+// bars are equally spaced).  When `m_ppc_integer_ticks` is true, the x-axis
+// ticks are thinned out when there are many bars.
 
 void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int ph)
 {
@@ -4042,12 +4049,9 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	int npts = (int)m_ppc_points.size();
 
 	// X range: a half-bar margin on either side of the supplied x positions.
-	double xlo = m_ppc_points.front().x - 0.5;
-	double xhi = m_ppc_points.back().x  + 0.5;
-	for (auto &pt : m_ppc_points) {
-		xlo = std::min(xlo, pt.x - 0.5);
-		xhi = std::max(xhi, pt.x + 0.5);
-	}
+	const double spacing = npts > 1 ? m_ppc_points[1].x - m_ppc_points[0].x : 1.0;
+	double xlo = m_ppc_points.front().x - 0.5 * spacing;
+	double xhi = m_ppc_points.back().x  + 0.5 * spacing;
 
 	// Y range: 0 to max(obs, exp_hi) with 8% headroom.
 	double yhi = 0;
@@ -4081,20 +4085,16 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	p.setPen(QPen(pal().axis, 1));
 	if (m_ppc_integer_ticks)
 	{
-		// Sparse tick spacing for crowded rootograms (every k-th integer).
-		int support = (int)std::lround(m_ppc_points.back().x - m_ppc_points.front().x) + 1;
+		// Sparse tick spacing for crowded rootograms (every k-th bar).
 		int step = 1;
-		if (support > 25) step = 5;
-		else if (support > 12) step = 2;
+		if (npts > 25) step = 5;
+		else if (npts > 12) step = 2;
 
-		int kmin = (int)std::lround(m_ppc_points.front().x);
-		int kmax = (int)std::lround(m_ppc_points.back().x);
-		for (int k = kmin; k <= kmax; k++) {
-			if ((k - kmin) % step != 0) continue;
-			double x = dataToX((double)k);
+		for (int k = 0; k < npts; k += step) {
+			double x = dataToX(m_ppc_points[(size_t) k].x);
 			if (x < left - 2 || x > right + 2) continue;
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-			QString label = QString::number(k);
+			QString label = QString::number(m_ppc_points[(size_t) k].x, 'f', 0);
 			int lw = fm.horizontalAdvance(label);
 			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 		}
@@ -4128,7 +4128,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -4143,7 +4143,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 
 	// Bar half-width: for rootograms with many bins, slim bars; for
 	// binomial (2 bars), wider bars.
-	double bar_half_w_data = (npts <= 4) ? 0.32 : 0.42;
+	double bar_half_w_data = ((npts <= 4) ? 0.32 : 0.42) * spacing;
 	double y_zero = dataToY(0);
 
 	for (auto &pt : m_ppc_points)
@@ -4475,7 +4475,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			double x = dataToX(v);
 			if (x < left - 2 || x > right + 2) continue;
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-			QString label = QString::number(v, 'g', 4);
+			QString label = tick_number(v, xtick);
 			int lw = fm.horizontalAdvance(label);
 			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 		}
@@ -4499,7 +4499,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
-		QString label = QString::number(v, 'g', 4);
+		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
 		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
@@ -5557,7 +5557,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			double x = toX(v);
 			if (x < cl - 1 || x > cr + 1) continue;
 			p.drawLine(QPointF(x, cb), QPointF(x, cb + 4));
-			QString label = QString::number(std::abs(v) < xtick * 1e-9 ? 0.0 : v, 'g', 4);
+			QString label = tick_number(v, xtick);
 			int lw = fm.horizontalAdvance(label);
 			p.drawText(int(x) - lw / 2, cb + 4 + fm.ascent() + 2, label);
 		}
@@ -5566,7 +5566,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			double y = toY(v);
 			if (y < ct - 1 || y > cb + 1) continue;
 			p.drawLine(QPointF(cl - 4, y), QPointF(cl, y));
-			QString label = QString::number(std::abs(v) < ytick * 1e-9 ? 0.0 : v, 'g', 4);
+			QString label = tick_number(v, ytick);
 			int lw = fm.horizontalAdvance(label);
 			p.drawText(cl - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 		}

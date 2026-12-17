@@ -29,6 +29,7 @@
 
 #include <cmath>
 #include <unordered_map>
+#include <utility>
 #include <sndfile.hh>
 #include <phon/application/vfs.hpp>
 #include <phon/third_party/rtaudio/RtAudio.h>
@@ -241,6 +242,10 @@ public:
 	// filter; defaults match Praat's voice-report defaults.
 	speech::VoiceReport compute_voice_report(int channel, double t1, double t2,
 	                                         double f0_min = 75.0, double f0_max = 600.0);
+
+	// The pitch range (Hz) of the pitch settings, with which the program runs the voice report and shows the glottal pulses,
+	// so that they agree with the pitch contour on display. 75-600 Hz, as in Praat, if the settings are not valid.
+	static std::pair<double, double> default_voice_pitch_range();
 
 	// Times of the glottal pulses in [t1, t2] (clipped to the file), in a channel (0 = average of the channels): those that
 	// compute_voice_report uses, wherever the interval starts and ends. The sound must be open.
