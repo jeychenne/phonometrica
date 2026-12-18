@@ -35,9 +35,10 @@ namespace phonometrica::alignment {
 // Lattice
 //----------------------------------------------------------------------------------------------------------------------
 
-int Lattice::add_word(std::string label)
+int Lattice::add_word(std::string label, int source, int span)
 {
 	m_words.push_back(std::move(label));
+	m_sources.emplace_back(source, span);
 	return int(m_words.size()) - 1;
 }
 
@@ -93,20 +94,11 @@ Lattice Lattice::from_words(const std::vector<WordEntry> &words, bool pauses_bet
 		node = next;
 	};
 
-	if (pauses_at_edges)
-		optional_pause();
-
-	for (size_t w = 0; w < words.size(); w++)
-	{
-		const auto &entry = words[w];
+	// The pronunciations of one word from `start`; returns the word's end node.
+	auto add_entry = [&](const WordEntry &entry, int start) -> int {
 		if (entry.pronunciations.empty())
 			throw std::invalid_argument("word '" + entry.label + "' has no pronunciation");
-
-		if (w > 0 && pauses_between_words)
-			optional_pause();
-
-		const int word = lat.add_word(entry.label);
-		const int start = node;
+		const int word = lat.add_word(entry.label, entry.source, entry.span);
 
 		// Intermediate nodes of every variant come before the word's end node, so that node numbers stay in
 		// topological order. Arcs into the end node are added once it exists.
@@ -132,14 +124,45 @@ Lattice Lattice::from_words(const std::vector<WordEntry> &words, bool pauses_bet
 			pending.push_back({ prev, pron.back(), false, pron.size() == 1 ? prior : 0.0 });
 		}
 
-		node = lat.add_node();
+		const int end = lat.add_node();
 		for (auto &p : pending)
 		{
 			if (p.epsilon)
-				lat.add_epsilon(p.src, node);
+				lat.add_epsilon(p.src, end);
 			else
-				lat.add_phone(p.src, node, std::move(p.phone), word, p.weight);
+				lat.add_phone(p.src, end, std::move(p.phone), word, p.weight);
 		}
+		return end;
+	};
+
+	if (pauses_at_edges)
+		optional_pause();
+
+	for (size_t w = 0; w < words.size(); w++)
+	{
+		const auto &entry = words[w];
+		if (w > 0 && pauses_between_words)
+			optional_pause();
+
+		if (entry.parts.empty())
+		{
+			node = add_entry(entry, node);
+			continue;
+		}
+
+		// A multi-word expression: the expression as one word, or its words one by one.
+		const int start = node;
+		const int whole = add_entry(entry, start);
+		for (size_t k = 0; k < entry.parts.size(); k++)
+		{
+			if (k > 0 && pauses_between_words)
+				optional_pause();
+			node = add_entry(entry.parts[k], node);
+		}
+		const int end = lat.add_node();
+		lat.add_epsilon(whole, end);
+		lat.add_epsilon(node, end);
+		node = end;
 	}
 
 	if (pauses_at_edges)

@@ -405,17 +405,13 @@ std::vector<String> ForcedAligner::inventory() const
 
 alignment::Result ForcedAligner::align_chunk(std::span<const float> samples, const String &text, const Options &opts,
                                              const std::function<bool()> &cancelled,
-                                             const std::vector<std::string> *labels, std::vector<int> *sources)
+                                             const std::vector<std::string> *labels,
+                                             std::vector<std::pair<int, int>> *sources)
 {
 	String err;
 	auto words = words_for(text, opts, &err, labels);
 	if (words.empty())
 		throw std::runtime_error(err.empty() ? std::string("nothing to align") : to_std(err));
-	if (sources)
-	{
-		sources->clear();
-		for (auto &w : words) sources->push_back(w.source);
-	}
 
 	int frames = 0;
 	auto logp = m_model->log_posteriors(samples, &frames, cancelled);
@@ -423,6 +419,8 @@ alignment::Result ForcedAligner::align_chunk(std::span<const float> samples, con
 		throw std::runtime_error("the stretch of speech is too short");
 
 	auto lattice = alignment::Lattice::from_words(words, opts.pauses, opts.pauses);
+	if (sources)
+		*sources = lattice.word_sources();
 	alignment::Posteriors post{ logp.data(), frames, int(m_model->vocabulary().size()) };
 	return alignment::align(post, samples, lattice, m_model->blank(), opts.params);
 }
@@ -563,7 +561,7 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 		}
 
 		alignment::Result r;
-		std::vector<int> sources;   // word of the text from which each entry of the lattice comes
+		std::vector<std::pair<int, int>> sources;   // words of the text each word of the lattice comes from
 		try
 		{
 			r = align_chunk(chunk, text, chunk_opts, cancelled, labelled ? &labels : nullptr, &sources);
@@ -605,19 +603,21 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 
 		// Tags of the words, from layers with one item per word of the transcription. An aligned word comes from a word
 		// of the text, or from part of one when the dictionary splits it (j'ai -> j' ai): the parts get the parts of
-		// the word's item if it has as many (PRON+AUX -> PRON, AUX), otherwise the whole item.
+		// the word's item if it has as many (PRON+AUX -> PRON, AUX), otherwise the whole item. A multi-word expression
+		// aligned as one word (parce_que) gets the items of its words joined with "+".
 		const size_t text_words = opts.input == Input::Phones ? alignment::phonemic_words(to_std(text)).size()
 		                                                      : alignment::PronunciationDictionary::words(to_std(text)).size();
-		std::vector<int> word_source(r.words.size(), -1);
+		std::vector<int> word_source(r.words.size(), -1), word_span(r.words.size(), 1);
 		std::vector<int> part_count(text_words, 0), part_index(r.words.size(), 0);
 		bool mapped = true;
 		for (size_t i = 0; i < r.words.size(); i++)
 		{
 			const int e = r.words[i].word;
-			const int src = (e >= 0 && size_t(e) < sources.size()) ? sources[size_t(e)] : -1;
-			if (src < 0 || size_t(src) >= text_words) { mapped = false; break; }
+			const auto [src, span] = (e >= 0 && size_t(e) < sources.size()) ? sources[size_t(e)] : std::pair(-1, 1);
+			if (src < 0 || span < 1 || size_t(src + span) > text_words) { mapped = false; break; }
 			word_source[i] = src;
-			part_index[i] = part_count[size_t(src)]++;
+			word_span[i] = span;
+			if (span == 1) part_index[i] = part_count[size_t(src)]++;
 		}
 		bool all_tagged = !tag_sources.empty();
 		for (size_t k = 0; k < tag_sources.size(); k++)
@@ -632,7 +632,15 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 			for (size_t i = 0; i < r.words.size(); i++)
 			{
 				String label;
-				if (match)
+				if (match && word_span[i] > 1)
+				{
+					for (int j = 0; j < word_span[i]; j++)
+					{
+						if (j > 0) label.append("+");
+						label.append(items[size_t(word_source[i] + j)]);
+					}
+				}
+				else if (match)
 				{
 					label = items[size_t(word_source[i])];
 					const int parts = part_count[size_t(word_source[i])];

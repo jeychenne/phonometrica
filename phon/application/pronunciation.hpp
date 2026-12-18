@@ -145,6 +145,10 @@ public:
 	const std::vector<Entry> *find(const std::string &word) const;
 
 	size_t size() const { return m_entries.size(); }
+
+	// Largest number of words in an entry: multi-word expressions are written with underscores between their words
+	// (parce_que), as in MFA dictionaries.
+	int max_words() const { return m_max_words; }
 	bool empty() const { return m_entries.empty(); }
 
 	// Key under which a word is stored and looked up.
@@ -166,6 +170,7 @@ private:
 	std::vector<std::pair<std::string, const std::vector<Entry> *>> lookup_parts_hyphen(const std::string &word) const;
 
 	std::unordered_map<std::string, std::vector<Entry>> m_entries;
+	int m_max_words = 1;
 };
 
 
@@ -185,7 +190,12 @@ using Pronouncer = std::function<std::vector<std::vector<std::string>>(const std
 
 // Turn orthographic text into words with their pronunciations, using `dict` (and `extra`, entries supplied by the
 // user for out-of-vocabulary words, checked first). Variants get a log prior from their probability relative to the
-// most likely one, and lose optional_phone_bias for each optional phone they leave out. Words found in neither are
+// most likely one, and lose optional_phone_bias for each optional phone they leave out.
+// Consecutive words that make up a multi-word expression of a dictionary (parce que -> parce_que; parce qu'il ->
+// parce_qu' + il), longest first, become one entry labelled as in the text with underscores (Parce_que), whose parts
+// are its words if the dictionary has them all (see WordEntry::parts); the expression keeps only the pronunciations
+// that are not those of its words in sequence, so that the words are aligned one by one unless the expression is
+// reduced. A word of the text written with underscores is read the same way. Words found in neither are
 // pronounced by `fallback` if there is one (dictionary entries always take precedence over it), which is called at
 // most once, with all the words of the text. Words that cannot be pronounced are returned in `oov` (lowercased, unique, in order) and the
 // result is then empty.

@@ -220,11 +220,12 @@ public:
 	// Align a single stretch of 16 kHz samples (seconds relative to the start of `samples`); used by align() and the
 	// tests. Throws std::runtime_error on failure.
 	// `labels`: orthographic words for the word layer (Input::Phones), used if there is one per IPA word. `sources`, if
-	// not null, receives for each word of the lattice (alignment::WordSegment::word) the index of the word of the text it
-	// comes from (see alignment::WordEntry::source).
+	// not null, receives for each word of the lattice (alignment::WordSegment::word) the index of the first word of the
+	// text it comes from and the number of words it covers (see alignment::Lattice::word_sources()).
 	alignment::Result align_chunk(std::span<const float> samples, const String &text, const Options &opts,
 	                              const std::function<bool()> &cancelled = {},
-	                              const std::vector<std::string> *labels = nullptr, std::vector<int> *sources = nullptr);
+	                              const std::vector<std::string> *labels = nullptr,
+	                              std::vector<std::pair<int, int>> *sources = nullptr);
 
 	// Words of a transcription (exposed for tests).
 	std::vector<alignment::WordEntry> words_for(const String &text, const Options &opts, String *error,

@@ -638,6 +638,81 @@ static void test_phone_map()
 	      "phone map: and the first sequence when it fits better");
 }
 
+// Multi-word expressions of the dictionary (parce_que), written with underscores as in MFA dictionaries.
+static void test_multiword()
+{
+	PhoneMapper m(vocab, 0);
+	PronunciationDictionary d;
+	d.load_text("parce\tp a ʁ s\n"
+	            "que\tc ə\n"
+	            "qu'\tc\n"
+	            "il\ti l\n"
+	            "il\ti\n"
+	            "parce_que\tp a ʁ s c ə\n"
+	            "parce_que\tp a s c ə\n"
+	            "parce_qu'\tp a s c\n"
+	            "a_contrario\ta c o\n"
+	            "tout_à_fait\tt a b ɛ\n");
+	check(d.max_words() == 3, "multi-word: longest expression in the dictionary");
+
+	std::vector<std::string> oov, unknown;
+	auto ws = words_from_text("Parce que", d, nullptr, m, oov, &unknown);
+	check(ws.size() == 1 && ws[0].label == "Parce_que" && ws[0].source == 0 && ws[0].span == 2,
+	      "multi-word: consecutive words make up an expression, labelled as in the text");
+	check(ws.size() == 1 && ws[0].pronunciations.size() == 1 && ws[0].pronunciations[0].size() == 5,
+	      "multi-word: the pronunciation of the words in sequence is left to the words");
+	check(ws.size() == 1 && ws[0].parts.size() == 2 && ws[0].parts[0].label == "Parce" && ws[0].parts[1].source == 1,
+	      "multi-word: the words of the expression are its parts");
+
+	ws = words_from_text("a contrario", d, nullptr, m, oov, &unknown);
+	check(oov.empty() && ws.size() == 1 && ws[0].parts.empty() && ws[0].pronunciations.size() == 1,
+	      "multi-word: an expression whose words are not all in the dictionary has no parts");
+
+	ws = words_from_text("parce qu'il que", d, nullptr, m, oov, &unknown);
+	check(ws.size() == 3 && ws[0].label == "parce_qu'" && ws[0].span == 2 && ws[1].label == "il" && ws[1].source == 1 &&
+	      ws[2].label == "que" && ws[2].source == 2, "multi-word: an expression may end at an apostrophe (parce_qu' il)");
+
+	ws = words_from_text("parce_que", d, nullptr, m, oov, &unknown);
+	check(ws.size() == 1 && ws[0].span == 1 && ws[0].parts.size() == 2 && ws[0].parts[1].source == 0,
+	      "multi-word: an expression written with underscores in the text");
+
+	d.add("tout", "t o");
+	d.add("à", "a");
+	d.add("fait", "b ɛ");
+	ws = words_from_text("tout à fait", d, nullptr, m, oov, &unknown);
+	check(ws.size() == 1 && ws[0].span == 3 && ws[0].parts.size() == 3, "multi-word: three words");
+
+	PronunciationDictionary plain;
+	plain.load_text("de\td ə\nrien\tʁ i ɛ\nde_rien\td ə ʁ i ɛ\n");
+	ws = words_from_text("de rien", plain, nullptr, m, oov, &unknown);
+	check(ws.size() == 2 && ws[0].label == "de" && ws[0].parts.empty() && ws[1].label == "rien",
+	      "multi-word: an expression with no reduced pronunciation is aligned word by word");
+
+	// Lattice: the expression as one word, or its words one by one.
+	ws = words_from_text("parce que", d, nullptr, m, oov, &unknown);
+	auto lat = Lattice::from_words(ws, true, true);
+	check(lat.words().size() == 3 && lat.word_sources()[0] == std::pair(0, 2) && lat.word_sources()[2] == std::pair(1, 1),
+	      "multi-word: the lattice has the expression and its words");
+	std::vector<float> audio(16000, 0.1f);
+	Params prm; prm.refine = false;
+	{
+		Synth s(50, int(vocab.size()));   // p a s c ə: reduced
+		s.set_range(5, 7, tok("p")); s.set_range(10, 13, tok("a")); s.set_range(16, 19, tok("s"));
+		s.set_range(23, 25, tok("c")); s.set_range(28, 31, tok("ə"));
+		auto r = align(s.view(), audio, lat, 0, prm);
+		check(labels(r) == "_ p a s c ə _" && r.words.size() == 1 && r.words[0].label == "parce_que",
+		      "multi-word: a reduced pronunciation is aligned as one word (" + labels(r) + ")");
+	}
+	{
+		Synth s(50, int(vocab.size()));   // p a ʁ s c ə: the words
+		s.set_range(5, 7, tok("p")); s.set_range(10, 13, tok("a")); s.set_range(15, 17, tok("ʁ"));
+		s.set_range(19, 21, tok("s")); s.set_range(25, 27, tok("c")); s.set_range(30, 33, tok("ə"));
+		auto r = align(s.view(), audio, lat, 0, prm);
+		check(labels(r) == "_ p a ʁ s c ə _" && r.words.size() == 2 && r.words[0].label == "parce" &&
+		      r.words[1].label == "que", "multi-word: a full pronunciation is aligned word by word (" + labels(r) + ")");
+	}
+}
+
 int main()
 {
 	test_basic();
@@ -652,6 +727,7 @@ int main()
 	test_fallback();
 	test_tie_bars();
 	test_phone_map();
+	test_multiword();
 	if (g_failures) std::printf("\n%d check(s) FAILED\n", g_failures);
 	else std::printf("\nall checks passed\n");
 	return g_failures ? 1 : 0;

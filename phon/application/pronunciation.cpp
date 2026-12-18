@@ -572,6 +572,8 @@ void PronunciationDictionary::add(const std::string &word, const std::string &pr
 	auto p = trim(pronunciation);
 	if (k.empty() || p.empty()) return;
 	auto &list = m_entries[k];
+	if (list.empty())
+		m_max_words = std::max(m_max_words, 1 + int(std::count(k.begin(), k.end(), '_')));
 	for (auto &e : list)
 		if (e.pronunciation == p) { e.probability = std::max(e.probability, probability); return; }
 	list.push_back({ p, probability });
@@ -774,11 +776,34 @@ static void add_variants(WordEntry &entry, const std::vector<Pronunciation> &var
 	}
 }
 
+// Whether `v` is a sequence of pronunciations of `parts`, one per part, in order.
+static bool spells_parts(const Pronunciation &v, const std::vector<WordEntry> &parts)
+{
+	auto same = [](const Phone &a, const Phone &b) { return a.tokens == b.tokens && a.alternatives == b.alternatives; };
+	std::vector<char> reach(v.size() + 1, 0);
+	reach[0] = 1;
+	for (auto &part : parts)
+	{
+		std::vector<char> next(v.size() + 1, 0);
+		for (size_t i = 0; i <= v.size(); i++)
+		{
+			if (!reach[i]) continue;
+			for (auto &p : part.pronunciations)
+				if (i + p.size() <= v.size() && std::equal(p.begin(), p.end(), v.begin() + intptr_t(i), same))
+					next[i + p.size()] = 1;
+		}
+		reach.swap(next);
+	}
+	return reach[v.size()] != 0;
+}
+
 std::vector<WordEntry> words_from_text(const std::string &text, const PronunciationDictionary &dict,
                                        const PronunciationDictionary *extra, const PhoneMapper &mapper,
                                        std::vector<std::string> &oov, std::vector<std::string> *unknown_symbols,
                                        const Pronouncer *fallback)
 {
+	using Entries = std::vector<PronunciationDictionary::Entry>;
+	using Parts = std::vector<std::pair<std::string, const Entries *>>;
 	std::vector<WordEntry> result;
 	bool failed = false;
 
@@ -787,18 +812,156 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 	std::vector<std::vector<std::string>> pronounced;
 	bool asked = false;
 
-	for (size_t t = 0; t < tokens.size(); t++)
-	{
-		const auto &token = tokens[t];
-		std::vector<std::pair<std::string, const std::vector<PronunciationDictionary::Entry> *>> parts;
+	// Dictionary entries of a word, or of its parts (l'homme -> l' homme); user entries for the whole word first.
+	auto lookup = [&](const std::string &token) -> Parts {
+		Parts parts;
 		if (extra)
 			if (auto *e = extra->find(token)) parts.emplace_back(token, e);
 		if (parts.empty())
 			parts = dict.lookup(token);
 		if (parts.empty() && extra)
 			parts = extra->lookup(token);
+		return parts;
+	};
 
-		if (parts.empty() && fallback && *fallback)
+	// A word with the pronunciations of its dictionary entries. Returns false if some pronunciation has an unknown
+	// symbol (the others are kept).
+	auto make_entry = [&](const std::string &label, const Entries &entries, int source, int span,
+	                      std::vector<std::string> *unknown, WordEntry &entry) -> bool {
+		entry.label = label;
+		entry.source = source;
+		entry.span = span;
+		bool ok = true;
+		double max_p = 0;
+		for (auto &e : entries) max_p = std::max(max_p, e.probability);
+		for (auto &e : entries)
+		{
+			std::vector<Pronunciation> variants;
+			std::vector<int> omitted;
+			if (!mapper.parse(e.pronunciation, variants, unknown, true, &omitted)) { ok = false; continue; }
+			double prior = (max_p > 0 && e.probability > 0) ? std::log(e.probability / max_p) : -10.0;
+			add_variants(entry, variants, prior, omitted);
+		}
+		return ok;
+	};
+
+	// Multi-word expressions: the longest run of words from `t` that is an entry of a dictionary, the last word
+	// possibly cut after its first apostrophe (parce qu'il -> parce_qu' + il). Returns the number of words of the
+	// text consumed in full (the cut word is not, and keeps its rest in `rest`), or 0.
+	const int max_words = std::max(dict.max_words(), extra ? extra->max_words() : 1);
+	auto expression = [&](const std::vector<std::string> &toks, size_t t, std::string &rest) -> size_t {
+		const size_t longest = std::min(size_t(max_words), toks.size() - t);
+		for (size_t k = longest; k >= 1; k--)
+		{
+			for (int cut = 0; cut < 2; cut++)
+			{
+				std::string last = toks[t + k - 1];
+				std::string tail;
+				if (cut)
+				{
+					auto q = last.find('\'');
+					if (q == std::string::npos || q + 1 >= last.size()) continue;
+					tail = last.substr(q + 1);
+					last.resize(q + 1);
+					if (lookup(tail).empty()) continue;
+				}
+
+				// Words of the expression with the word of the text each comes from.
+				std::vector<std::pair<std::string, int>> pieces;
+				for (size_t i = 0; i < k; i++)
+				{
+					std::istringstream in(i + 1 == k ? last : toks[t + i]);
+					std::string piece;
+					while (std::getline(in, piece, '_'))
+						if (!piece.empty()) pieces.emplace_back(piece, int(t + i));
+				}
+				if (pieces.size() < 2) continue;
+				std::string label;
+				for (auto &p : pieces) { if (!label.empty()) label += '_'; label += p.first; }
+				const Entries *entries = extra ? extra->find(label) : nullptr;
+				if (!entries) entries = dict.find(label);
+				if (!entries) continue;
+
+				WordEntry whole;
+				if (!make_entry(label, *entries, int(t), int(k), unknown_symbols, whole)) failed = true;
+
+				// Its words, if the dictionaries have them all.
+				std::vector<WordEntry> parts;
+				for (auto &[piece, src] : pieces)
+				{
+					auto found = lookup(piece);
+					if (found.empty()) { parts.clear(); break; }
+					bool ok = true;
+					for (auto &[l, e] : found)
+					{
+						WordEntry part;
+						std::vector<std::string> bad;
+						if (!make_entry(l, *e, src, 1, &bad, part) || part.pronunciations.empty()) { ok = false; break; }
+						parts.push_back(std::move(part));
+					}
+					if (!ok) { parts.clear(); break; }
+				}
+
+				if (!parts.empty())
+				{
+					// Pronunciations that are those of the words in sequence go to the words.
+					WordEntry reduced = whole;
+					reduced.pronunciations.clear();
+					reduced.log_priors.clear();
+					for (size_t n = 0; n < whole.pronunciations.size(); n++)
+					{
+						if (spells_parts(whole.pronunciations[n], parts)) continue;
+						reduced.pronunciations.push_back(whole.pronunciations[n]);
+						if (n < whole.log_priors.size()) reduced.log_priors.push_back(whole.log_priors[n]);
+					}
+					if (reduced.pronunciations.empty())
+					{
+						for (auto &p : parts) result.push_back(std::move(p));
+					}
+					else
+					{
+						reduced.parts = std::move(parts);
+						result.push_back(std::move(reduced));
+					}
+				}
+				else if (!whole.pronunciations.empty())
+				{
+					result.push_back(std::move(whole));
+				}
+				else
+				{
+					failed = true;
+				}
+				rest = tail;
+				return cut ? k - 1 : k;
+			}
+			if (k == 1) break;
+		}
+		return 0;
+	};
+
+	// Words of the text, as far as they are left (the rest of a word cut by an expression).
+	std::vector<std::string> toks = tokens;
+	size_t t = 0;
+	while (t < toks.size())
+	{
+		std::string rest;
+		if (max_words > 1 || toks[t].find('_') != std::string::npos)
+		{
+			const size_t n = expression(toks, t, rest);
+			if (n > 0 || !rest.empty())
+			{
+				t += n;
+				if (!rest.empty()) toks[t] = rest;
+				continue;
+			}
+		}
+
+		const auto &token = toks[t];
+		auto parts = lookup(token);
+
+		// The fallback is not used for the rest of a cut word: expression() checks that the dictionaries have it.
+		if (parts.empty() && fallback && *fallback && token == tokens[t])
 		{
 			if (!asked)
 			{
@@ -822,6 +985,7 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 				}
 				if (!entry.pronunciations.empty())
 					result.push_back(std::move(entry));
+				t++;
 				continue;
 			}
 		}
@@ -831,27 +995,18 @@ std::vector<WordEntry> words_from_text(const std::string &text, const Pronunciat
 			auto k = PronunciationDictionary::key(token);
 			if (std::find(oov.begin(), oov.end(), k) == oov.end()) oov.push_back(k);
 			failed = true;
+			t++;
 			continue;
 		}
 
 		for (auto &[label, entries] : parts)
 		{
 			WordEntry entry;
-			entry.label = label;
-			entry.source = int(t);
-			double max_p = 0;
-			for (auto &e : *entries) max_p = std::max(max_p, e.probability);
-			for (auto &e : *entries)
-			{
-				std::vector<Pronunciation> variants;
-				std::vector<int> omitted;
-				if (!mapper.parse(e.pronunciation, variants, unknown_symbols, true, &omitted)) { failed = true; continue; }
-				double prior = (max_p > 0 && e.probability > 0) ? std::log(e.probability / max_p) : -10.0;
-				add_variants(entry, variants, prior, omitted);
-			}
+			if (!make_entry(label, *entries, int(t), 1, unknown_symbols, entry)) failed = true;
 			if (entry.pronunciations.empty()) { failed = true; continue; }
 			result.push_back(std::move(entry));
 		}
+		t++;
 	}
 
 	if (failed) result.clear();

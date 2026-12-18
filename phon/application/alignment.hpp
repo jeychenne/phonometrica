@@ -63,10 +63,20 @@ struct WordEntry
 	// Index of the word of the text this entry comes from (an item of PronunciationDictionary::words() or of
 	// phonemic_words()); the parts of a word that the dictionary splits (j'ai -> j' ai) share it. -1 if unknown.
 	int source = -1;
+
+	// Number of words of the text the entry covers, from `source` on: more than 1 for a multi-word expression of the
+	// dictionary (parce_que for "parce que").
+	int span = 1;
+
 	std::vector<Pronunciation> pronunciations;
 
 	// Optional log prior of each pronunciation (same length as `pronunciations`, or empty for uniform priors).
 	std::vector<double> log_priors;
+
+	// Words of a multi-word expression, if they can be aligned one by one: the lattice then offers either the
+	// expression as one word, with its own pronunciations (often reduced: tout_à_fait t a f ɛ), or these words in
+	// sequence, with optional pauses between them. They have no parts of their own.
+	std::vector<WordEntry> parts;
 };
 
 // Directed acyclic graph whose arcs are phones, pauses or epsilon (skip) arcs. Nodes must be numbered in topological
@@ -88,11 +98,13 @@ public:
 	};
 
 	// Build the lattice for a sequence of words, with optional pauses between words and, if `edges` is true, at the
-	// start and end of the chunk.
+	// start and end of the chunk. A word with parts (a multi-word expression) adds a word for the expression and one
+	// for each part, so the lattice may have more words than `words`.
 	static Lattice from_words(const std::vector<WordEntry> &words, bool pauses_between_words, bool pauses_at_edges);
 
 	int add_node() { return m_nodes++; }
-	int add_word(std::string label);
+	// A word of the lattice, coming from words [source, source + span) of the text (-1: unknown).
+	int add_word(std::string label, int source = -1, int span = 1);
 	// A phone with alternatives becomes one arc per token sequence, all with the phone's label.
 	void add_phone(int src, int dst, Phone phone, int word, double weight = 0);
 	void add_pause(int src, int dst);
@@ -101,6 +113,9 @@ public:
 	int node_count() const { return m_nodes; }
 	const std::vector<Arc> &arcs() const { return m_arcs; }
 	const std::vector<std::string> &words() const { return m_words; }
+
+	// For each word of the lattice, the first word of the text it comes from and the number of words it covers.
+	const std::vector<std::pair<int, int>> &word_sources() const { return m_sources; }
 
 	// Smallest number of frames a path through the lattice needs (one per token).
 	int min_frames() const;
@@ -112,6 +127,7 @@ private:
 	int m_nodes = 0;
 	std::vector<Arc> m_arcs;
 	std::vector<std::string> m_words;
+	std::vector<std::pair<int, int>> m_sources;
 };
 
 
