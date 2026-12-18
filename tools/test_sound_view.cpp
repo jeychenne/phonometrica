@@ -267,7 +267,8 @@ int main(int argc, char **argv)
 		check(Settings::get_boolean("enable_mouse_tracking"), "switching it on again is saved too");
 	}
 
-	// The voice report and the glottal pulses take their pitch range from the pitch settings, as the contour does.
+	// The voice report and the glottal pulses take the options of their pitch tracker from the pitch settings, as the
+	// contour does: the range and, with Praat's tracker, the thresholds.
 	{
 		auto voiced = Handle<Sound>::make(nullptr, String(argv[1]) + "/voiced_stretch.wav");
 		voiced->open();
@@ -276,43 +277,57 @@ int main(int argc, char **argv)
 		const String category("pitch_tracking");
 		const double low = Settings::get_number(category, "minimum_pitch");
 		const double high = Settings::get_number(category, "maximum_pitch");
+		const double threshold = Settings::get_number(category, "voicing_threshold");
 
 		TestView view(voiced);
 		view.resize(1000, 800);
 		view.show();
 		view.set("Glottal pulses", true);
 		auto *model = view.findChild<TimeModel *>();
-		model->setSelection(0.45, 0.85);
+		const double t2 = voiced->duration();
+		model->setSelection(0.0, t2);
 		WaveformWidget *waveform = nullptr;
 		for (auto *w : view.findChildren<WaveformWidget *>())
 			if (w->isVisible()) waveform = w;
 		QApplication::processEvents();
 		check(waveform != nullptr, "the view has a visible waveform");
 
-		// The voice has an F0 of about 120 Hz, which is outside the second range.
-		QImage images[2];
-		intptr_t counts[2] = { 0, 0 };
-		const std::pair<double, double> ranges[2] = { { 70, 500 }, { 300, 500 } };
-		for (int i = 0; i < 2; i++)
+		// The voice has an F0 of about 120 Hz, which is outside the second range. It is so clean that only the whole of
+		// it has frames that a voicing threshold of 0.9 leaves out.
+		struct Case { double f0_min, f0_max, voicing_threshold; };
+		const Case cases[3] = { { 70, 500, 0.45 }, { 300, 500, 0.45 }, { 70, 500, 0.9 } };
+		QImage images[3];
+		intptr_t counts[3] = { 0, 0, 0 };
+		for (int i = 0; i < 3; i++)
 		{
-			const auto [f0_min, f0_max] = ranges[i];
-			Settings::set_value(category, "minimum_pitch", f0_min);
-			Settings::set_value(category, "maximum_pitch", f0_max);
+			const auto c = cases[i];
+			Settings::set_value(category, "minimum_pitch", c.f0_min);
+			Settings::set_value(category, "maximum_pitch", c.f0_max);
+			Settings::set_value(category, "voicing_threshold", c.voicing_threshold);
 			view.applyAnalysisSettings();
 			QApplication::processEvents();
 			output.clear();
 			view.action("Get voice report")->trigger();
 			const QString report = text->toPlainText();
-			const auto expected = voiced->compute_voice_report(1, 0.45, 0.85, f0_min, f0_max).num_pulses;
-			const std::string range = std::to_string(int(f0_min)) + "-" + std::to_string(int(f0_max)) + " Hz";
-			check(report.contains(QString::fromUtf8("Pitch range: %1–%2 Hz").arg(f0_min).arg(f0_max)), "the voice report gives its range: " + range);
-			check(report.contains(QString("Number of pulses: %1\n").arg(expected)), "and has the pulses found in it: " + std::to_string(expected));
+			speech::VoicePitchOptions opts;
+			opts.f0_min = c.f0_min;
+			opts.f0_max = c.f0_max;
+			opts.voicing_threshold = c.voicing_threshold;
+			const auto expected = voiced->compute_voice_report(1, 0.0, t2, opts).num_pulses;
+			const std::string label = std::to_string(int(c.f0_min)) + "-" + std::to_string(int(c.f0_max)) +
+			                          " Hz, voicing threshold " + std::to_string(c.voicing_threshold);
+			check(report.contains(QString::fromUtf8("Pitch range: %1–%2 Hz").arg(c.f0_min).arg(c.f0_max)),
+			      "the voice report gives its range: " + label);
+			check(report.contains(QString("Pitch tracker: voicing threshold %1\n").arg(c.voicing_threshold)) ==
+			      (c.voicing_threshold != 0.45), "and its voicing threshold if it is not Praat's default");
+			check(report.contains(QString("Number of pulses: %1\n").arg(expected)),
+			      "and has the pulses found with them: " + std::to_string(expected));
 			counts[i] = expected;
 
 			SignalFigureSpec spec;
 			view.fillFigureSpec(spec);
-			spec.t1 = 0.45;
-			spec.t2 = 0.85;
+			spec.t1 = 0.0;
+			spec.t2 = t2;
 			bool same = false;
 			for (auto &panel : computeFigurePanels(*voiced, spec, FigureAnalysisSettings::fromSettings(*voiced)))
 				if (panel.kind == FigurePanelKind::Waveform) same = intptr_t(panel.pulses.size()) == expected;
@@ -320,10 +335,12 @@ int main(int argc, char **argv)
 			if (waveform) images[i] = waveform->grab().toImage();
 		}
 		check(counts[0] > 0 && counts[0] != counts[1], "the number of pulses depends on the range");
-		check(images[0] != images[1], "the waveform shows other pulses after a change of range");
+		check(counts[0] != counts[2], "and on the voicing threshold");
+		check(images[0] != images[1] && images[0] != images[2], "the waveform shows other pulses after a change");
 
 		Settings::set_value(category, "minimum_pitch", low);
 		Settings::set_value(category, "maximum_pitch", high);
+		Settings::set_value(category, "voicing_threshold", threshold);
 	}
 
 	std::printf("\n%s\n", g_failures == 0 ? "All tests passed" : "Some tests FAILED");

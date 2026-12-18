@@ -70,7 +70,7 @@ public:
 	// first paint after the toggle goes on; the result is cached for the
 	// lifetime of the widget unless parameters or visibility change.
 	void setShowGlottalPulses(bool show);
-	// Takes the pitch range from the pitch settings, as the voice report does.
+	// Takes the pitch tracker's options from the pitch settings, as the voice report does.
 	void readPitchSettings();
 
 protected:
@@ -143,8 +143,7 @@ private:
 	double m_pulses_start = -1;         // viewport the pulses were computed for
 	double m_pulses_end = -1;
 	QElapsedTimer m_since_pulses;       // time since they were last computed
-	double m_pulse_f0_min   = 75.0;
-	double m_pulse_f0_max   = 600.0;
+	speech::VoicePitchOptions m_pulse_options;   // those of the voice report
 
 	// Debounce for viewport-driven recompute of pulses. Mirrors the
 	// pattern used by PitchWidget / IntensityWidget so rapid scroll or

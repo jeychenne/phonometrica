@@ -85,6 +85,12 @@ struct PitchParams
 	// Read from the settings. Throws if a required setting is missing; the Praat-specific ones fall back to their
 	// defaults.
 	static PitchParams from_settings();
+
+	// The options of the voice report and the glottal pulses, which always use Praat's tracker: the pitch range (Praat's
+	// default range if it is not valid), and, if these settings are for Praat's tracker, its thresholds, costs and window
+	// (Praat's defaults otherwise, since those of the other trackers mean something else). The time step stays that of
+	// Praat's voice report (0.01 s), on whose frames the voice analyses are placed.
+	speech::VoicePitchOptions voice_pitch_options() const;
 };
 
 // Pitch over samples [first_sample, last_sample] (1-based) of `channel` (0 = average of all channels): value k is at

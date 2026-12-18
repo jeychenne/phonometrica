@@ -66,7 +66,7 @@ struct FrameGrid
 	double time(intptr_t i) const { return first + static_cast<double>(i) * step; }
 };
 
-inline FrameGrid pitch_frame_grid(double sample_rate, const HnrOptions &o)
+inline FrameGrid pitch_frame_grid(double sample_rate, const VoicePitchOptions &o)
 {
 	auto timing = get_pitch_frame_timing(PitchTracker::Praat, sample_rate, o.f0_min, o.time_step, o.use_gaussian);
 	return { timing.first_offset, timing.step };
@@ -638,15 +638,11 @@ struct VoiceAnalysis
 	bool cut_at_start = false, cut_at_end = false;   // if either is set, the pulses were not computed
 };
 
-// One pass of Praat's To Pitch (raw autocorrelation) with the voice-report defaults, then To PointProcess (cc).
+// One pass of Praat's To Pitch (raw autocorrelation), then To PointProcess (cc).
 // [lo, hi] is the interval of interest, in seconds from the start of the samples.
-VoiceAnalysis analyse_voice(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+VoiceAnalysis analyse_voice(std::span<const double> samples, double sample_rate, const VoicePitchOptions &hopts,
                             double lo, double hi, const SignalContext &context)
 {
-	HnrOptions hopts;
-	hopts.f0_min = f0_min;
-	hopts.f0_max = f0_max;
-
 	VoiceAnalysis a;
 	Array<double> input(samples.data(), static_cast<intptr_t>(samples.size()));
 	a.f0 = get_pitch_praat(
@@ -662,7 +658,7 @@ VoiceAnalysis analyse_voice(std::span<const double> samples, double sample_rate,
 	// Are the voiced stretches at the two ends of the interval complete? Those within reach of a pulse that could fall in
 	// the interval count. A stretch is taken as complete if it ends at least 0.1 s before the end of the samples, where
 	// the tracker's decisions no longer depend on the edge.
-	const double reach = 1.25 / f0_min;
+	const double reach = 1.25 / hopts.f0_min;
 	const auto margin = static_cast<intptr_t>(std::ceil(0.1 / a.grid.step));
 	const intptr_t last = pitch.size() - 1;
 	auto frame_near = [&](double t) {
@@ -685,16 +681,16 @@ VoiceAnalysis analyse_voice(std::span<const double> samples, double sample_rate,
 
 } // anonymous namespace
 
-GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, const VoicePitchOptions &opts,
                                      double interval_start_s, double interval_end_s, const SignalContext &context)
 {
 	if (samples.empty() || sample_rate <= 0.0) {
 		throw error("compute_glottal_pulses: empty input or invalid sample rate");
 	}
-	if (f0_min <= 0.0 || f0_max <= f0_min) {
+	if (!(opts.f0_min > 0.0) || !(opts.f0_max > opts.f0_min)) {
 		throw error("compute_glottal_pulses: invalid F0 range");
 	}
-	auto a = analyse_voice(samples, sample_rate, f0_min, f0_max, interval_start_s, interval_end_s, context);
+	auto a = analyse_voice(samples, sample_rate, opts, interval_start_s, interval_end_s, context);
 	GlottalPulses result;
 	result.cut_at_start = a.cut_at_start;
 	result.cut_at_end = a.cut_at_end;
@@ -780,7 +776,7 @@ inline Array<double> samples_to_array(std::span<const double> samples)
 } // anonymous namespace
 
 
-double hnr_mean_db(std::span<const double> samples, double sample_rate, HnrOptions opts)
+double hnr_mean_db(std::span<const double> samples, double sample_rate, VoicePitchOptions opts)
 {
 	if (samples.empty() || sample_rate <= 0.0) return NaN;
 
@@ -805,7 +801,7 @@ double hnr_mean_db(std::span<const double> samples, double sample_rate, HnrOptio
 	return sum / static_cast<double>(n);
 }
 
-std::vector<double> hnr_contour(std::span<const double> samples, double sample_rate, HnrOptions opts)
+std::vector<double> hnr_contour(std::span<const double> samples, double sample_rate, VoicePitchOptions opts)
 {
 	std::vector<double> out;
 	if (samples.empty() || sample_rate <= 0.0) return out;
@@ -829,8 +825,7 @@ std::vector<double> hnr_contour(std::span<const double> samples, double sample_r
 
 VoiceReport compute_voice_report(std::span<const double> samples,
                                  double sample_rate,
-                                 double f0_min,
-                                 double f0_max,
+                                 const VoicePitchOptions &opts,
                                  double interval_start_s,
                                  double interval_end_s,
                                  const SignalContext &context)
@@ -838,7 +833,7 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 	VoiceReport r;
 
 	if (samples.empty() || sample_rate <= 0.0) return r;
-	if (f0_min <= 0.0 || f0_max <= f0_min)      return r;
+	if (!(opts.f0_min > 0.0) || !(opts.f0_max > opts.f0_min)) return r;
 
 	// Effective interval window. Default (interval_end_s < 0) means "report on
 	// the whole samples"; otherwise the tracker runs on the full buffer (so it
@@ -851,7 +846,7 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 	if (crop_hi <= crop_lo) return r;
 
 	// Everything derives from one pitch track: the pulses, mean F0, the fraction of voiced frames and HNR.
-	const VoiceAnalysis analysis = analyse_voice(samples, sample_rate, f0_min, f0_max, crop_lo, crop_hi, context);
+	const VoiceAnalysis analysis = analyse_voice(samples, sample_rate, opts, crop_lo, crop_hi, context);
 	r.cut_at_start = analysis.cut_at_start;
 	r.cut_at_end = analysis.cut_at_end;
 	if (r.cut_at_start || r.cut_at_end) return r;
@@ -865,8 +860,8 @@ VoiceReport compute_voice_report(std::span<const double> samples,
 
 	// Praat's voice report: periods between 0.8 / ceiling and 1.25 / floor.
 	PeriodFilter pf;
-	pf.period_floor   = 0.8 / f0_max;
-	pf.period_ceiling = 1.25 / f0_min;
+	pf.period_floor   = 0.8 / opts.f0_max;
+	pf.period_ceiling = 1.25 / opts.f0_min;
 	AmplitudeFilter af;
 	af.period = pf;
 

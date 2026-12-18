@@ -41,6 +41,7 @@
 #include <phon/engine/types/table.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/application/signal_analysis.hpp>
 #include <phon/application/resampler.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/analysis/speech_utils.hpp>
@@ -774,12 +775,16 @@ Sound::IntensityContour Sound::get_intensity_contour(int channel, double from, d
 //   - The pitch frames are those of Praat's To Pitch on the whole recording, which centres its frames in it.
 //   - The thresholds are relative to the whole channel.
 template<class Analysis>
-auto Sound::analyse_voiced_stretches(int channel, double t1, double t2, double f0_min, Analysis &&analyse) const
+auto Sound::analyse_voiced_stretches(int channel, double t1, double t2, const speech::VoicePitchOptions &opts,
+                                     Analysis &&analyse) const
 {
-	const double dt = speech::HnrOptions().time_step;
+	const double dt = opts.time_step, f0_min = opts.f0_min;
 	const double sr = sample_rate();
-	const double frame_offset = speech::get_pitch_frame_timing(speech::PitchTracker::Praat, sr, f0_min, dt).first_offset;
-	const double nframes = std::max(1.0, std::floor((duration() - 3.0 / f0_min) / dt) + 1);
+	const double frame_offset = speech::get_pitch_frame_timing(speech::PitchTracker::Praat, sr, f0_min, dt,
+	                                                           opts.use_gaussian).first_offset;
+	// Praat's window is 3 periods of the minimum pitch long, 6 with a Gaussian window.
+	const double window = (opts.use_gaussian ? 6.0 : 3.0) / f0_min;
+	const double nframes = std::max(1.0, std::floor((duration() - window) / dt) + 1);
 	// Praat places the first sample at half a sample, Phonometrica at 0.
 	const double first_frame = 0.5 * (duration() - (nframes - 1) * dt) - 0.5 / sr;
 	// The tracker starts each frame at the nearest sample. For the frames to be the same samples wherever the analysed
@@ -816,20 +821,25 @@ auto Sound::analyse_voiced_stretches(int channel, double t1, double t2, double f
 	}
 }
 
-std::pair<double, double> Sound::default_voice_pitch_range()
+speech::VoicePitchOptions Sound::default_voice_pitch_options()
 {
 	try {
-		const double low = Settings::get_number("pitch_tracking", "minimum_pitch");
-		const double high = Settings::get_number("pitch_tracking", "maximum_pitch");
-		if (low > 0 && high > low) return { low, high };
+		return PitchParams::from_settings().voice_pitch_options();
 	}
-	catch (...) { }
-
-	return { 75.0, 600.0 };
+	catch (...) {
+		return {};
+	}
 }
 
-speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2,
-                                                double f0_min, double f0_max)
+speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2, double f0_min, double f0_max)
+{
+	speech::VoicePitchOptions opts;
+	opts.f0_min = f0_min;
+	opts.f0_max = f0_max;
+	return compute_voice_report(channel, t1, t2, opts);
+}
+
+speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t2, const speech::VoicePitchOptions &opts)
 {
 	open();
 
@@ -837,25 +847,34 @@ speech::VoiceReport Sound::compute_voice_report(int channel, double t1, double t
 		throw error("Sound::compute_voice_report: invalid time range [%, %] for sound of duration %",
 		            t1, t2, duration());
 	}
-	if (!(f0_min > 0.0) || !(f0_max > f0_min)) {
-		throw error("Sound::compute_voice_report: invalid F0 range [%, %] Hz", f0_min, f0_max);
+	if (!(opts.f0_min > 0.0) || !(opts.f0_max > opts.f0_min)) {
+		throw error("Sound::compute_voice_report: invalid F0 range [%, %] Hz", opts.f0_min, opts.f0_max);
 	}
 
-	return analyse_voiced_stretches(channel, t1, t2, f0_min,
+	return analyse_voiced_stretches(channel, t1, t2, opts,
 		[&](std::span<const double> samples, double from, double to, const speech::SignalContext &context, double) {
-			return speech::compute_voice_report(samples, sample_rate(), f0_min, f0_max, from, to, context);
+			return speech::compute_voice_report(samples, sample_rate(), opts, from, to, context);
 		});
 }
 
 std::vector<double> Sound::get_glottal_pulses(int channel, double t1, double t2, double f0_min, double f0_max) const
 {
+	speech::VoicePitchOptions opts;
+	opts.f0_min = f0_min;
+	opts.f0_max = f0_max;
+	return get_glottal_pulses(channel, t1, t2, opts);
+}
+
+std::vector<double> Sound::get_glottal_pulses(int channel, double t1, double t2,
+                                              const speech::VoicePitchOptions &opts) const
+{
 	t1 = std::max(t1, 0.0);
 	t2 = std::min(t2, duration());
 	if (!(t2 > t1)) return {};
 
-	return analyse_voiced_stretches(channel, t1, t2, f0_min,
+	return analyse_voiced_stretches(channel, t1, t2, opts,
 		[&](std::span<const double> samples, double from, double to, const speech::SignalContext &context, double origin) {
-			auto pulses = speech::compute_glottal_pulses(samples, sample_rate(), f0_min, f0_max, from, to, context);
+			auto pulses = speech::compute_glottal_pulses(samples, sample_rate(), opts, from, to, context);
 			for (double &t : pulses.times) t += origin;
 			return pulses;
 		}).times;

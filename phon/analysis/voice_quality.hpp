@@ -92,6 +92,28 @@ struct SignalContext
 };
 
 
+// ── Pitch tracker of the voice analyses ───────────────────────────────
+// The settings of the Praat-style autocorrelation tracker (Boersma 1993) from
+// which the glottal pulses, the voice report and HNR derive. The defaults are
+// Praat's (To Pitch, and its voice report): 75-600 Hz, 0.01 s, Hanning window.
+// f0_min and f0_max also bound the periods that jitter and shimmer accept
+// (0.8 / f0_max to 1.25 / f0_min).
+struct VoicePitchOptions
+{
+	double f0_min            = 75.0;
+	double f0_max            = 600.0;
+	double time_step         = 0.01;
+	double voicing_threshold = 0.45;
+	double silence_threshold = 0.03;
+	double octave_cost       = 0.01;
+	double octave_jump_cost  = 0.35;
+	double voicing_cost      = 0.14;
+	bool   use_gaussian      = false;
+
+	bool operator==(const VoicePitchOptions &) const = default;
+};
+
+
 // ── Glottal-pulse detection (Praat-style) ─────────────────────────────
 // The glottal pulses of [interval_start_s, interval_end_s], in seconds from
 // the start of `samples`. The F0 contour is tracked with the Praat-style
@@ -102,7 +124,6 @@ struct SignalContext
 // similar to that of the previous pulse (cross-correlation over one period,
 // with parabolic interpolation). They are the pulses that
 // compute_voice_report uses.
-//   f0_min, f0_max : bound the periodicity search range.
 // Throws on invalid input or invalid F0 range.
 struct GlottalPulses
 {
@@ -110,7 +131,7 @@ struct GlottalPulses
 	bool cut_at_start = false, cut_at_end = false;   // see SignalContext
 };
 
-GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, double f0_min, double f0_max,
+GlottalPulses compute_glottal_pulses(std::span<const double> samples, double sample_rate, const VoicePitchOptions &opts,
                                      double interval_start_s, double interval_end_s, const SignalContext &context = {});
 
 
@@ -185,32 +206,18 @@ double shimmer_apq11   (std::span<const double> pulses,
 //
 // Frames whose chosen candidate is the unvoiced candidate are excluded
 // (their HNR is NaN in the contour, and they do not contribute to the
-// mean). The pitch-tracker parameters here mirror the defaults used
-// elsewhere in Phonometrica.
-
-struct HnrOptions
-{
-	double f0_min            = 75.0;
-	double f0_max            = 600.0;
-	double time_step         = 0.01;
-	double voicing_threshold = 0.45;
-	double silence_threshold = 0.03;
-	double octave_cost       = 0.01;
-	double octave_jump_cost  = 0.35;
-	double voicing_cost      = 0.14;
-	bool   use_gaussian      = false;
-};
+// mean).
 
 // Mean HNR across voiced frames, in dB. NaN if no voiced frames.
 double hnr_mean_db(std::span<const double> samples, double sample_rate,
-                   HnrOptions opts = {});
+                   VoicePitchOptions opts = {});
 
 // Per-frame HNR contour. NaN entries mark unvoiced frames. Frame i is
 // centred at first_offset + i · step, as given by
 // speech::get_pitch_frame_timing(PitchTracker::Praat, sample_rate,
 // opts.f0_min, opts.time_step, opts.use_gaussian).
 std::vector<double> hnr_contour(std::span<const double> samples, double sample_rate,
-                                HnrOptions opts = {});
+                                VoicePitchOptions opts = {});
 
 
 // ── Aggregate voice report ────────────────────────────────────────────
@@ -307,8 +314,7 @@ struct VoiceReport
 // `samples` is usually a stretch of a longer recording: see SignalContext.
 VoiceReport compute_voice_report(std::span<const double> samples,
                                  double sample_rate,
-                                 double f0_min = 75.0,
-                                 double f0_max = 600.0,
+                                 const VoicePitchOptions &opts = {},
                                  double interval_start_s = 0.0,
                                  double interval_end_s   = -1.0,
                                  const SignalContext &context = {});

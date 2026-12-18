@@ -60,9 +60,9 @@ static bool same_times(const std::vector<double> &a, const std::vector<double> &
 }
 
 // Are the pulses of any window those of the whole sound, as when the view is scrolled and zoomed?
-static bool window_independent(const Sound &sound)
+static bool window_independent(const Sound &sound, const speech::VoicePitchOptions &opts = {})
 {
-	const auto all = sound.get_glottal_pulses(1, 0, sound.duration());
+	const auto all = sound.get_glottal_pulses(1, 0, sound.duration(), opts);
 	for (double width : { 0.05, 0.2, 0.7, 1.5 })
 	{
 		for (double t = 0; t + width <= sound.duration(); t += 0.0371)
@@ -73,7 +73,7 @@ static bool window_independent(const Sound &sound)
 				if (p >= t && p <= t + width)
 					expected.push_back(p);
 			}
-			if (!same_times(sound.get_glottal_pulses(1, t, t + width), expected, 1e-9))
+			if (!same_times(sound.get_glottal_pulses(1, t, t + width, opts), expected, 1e-9))
 				return false;
 		}
 	}
@@ -123,6 +123,27 @@ int main(int argc, char **argv)
 			std::filesystem::remove(path);
 		}
 		check(same_times(sound->get_glottal_pulses(0, 0.45, 0.55), praat, 5e-6), "average of the channels");
+		{
+			// The options of the pitch settings (Sound::default_voice_pitch_options). Praat, with a Gaussian window
+			// ("very accurate"): 168 pulses, these between 0.45 and 0.55 s (Praat's times); with a voicing threshold
+			// of 0.9: 165 pulses.
+			speech::VoicePitchOptions gaussian;
+			gaussian.use_gaussian = true;
+			std::vector<double> praat_gaussian = { 0.455688, 0.463622, 0.471636, 0.479704, 0.487694, 0.495717,
+			                                       0.503819, 0.512026, 0.520329, 0.528661, 0.537016, 0.545475 };
+			for (double &t : praat_gaussian) t -= 0.5 / sound->sample_rate();
+			check(sound->get_glottal_pulses(1, 0, sound->duration(), gaussian).size() == 168,
+			      "Gaussian window: as many pulses as in Praat");
+			check(same_times(sound->get_glottal_pulses(1, 0.45, 0.55, gaussian), praat_gaussian, 5e-6),
+			      "Gaussian window: Praat's pulses");
+			check(window_independent(*sound, gaussian), "Gaussian window: the pulses do not depend on the window");
+			speech::VoicePitchOptions strict;
+			strict.voicing_threshold = 0.9;
+			check(sound->get_glottal_pulses(1, 0, sound->duration(), strict).size() == 165,
+			      "voicing threshold 0.9: as many pulses as in Praat");
+			check(sound->compute_voice_report(1, 0, sound->duration(), strict).num_pulses == 165,
+			      "and in the voice report");
+		}
 
 		bool ok = true;
 		for (double t = 0.1; t < 1.8; t += 0.1)

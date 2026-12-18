@@ -406,8 +406,8 @@ void computePulses(const Sound &sound, int channel, double t1, double t2, const 
 	// Beyond this, pulses blur into a solid band anyway.
 	if (t2 - t1 > 60)
 		return;
-	// The pulses of the voice report, which takes its pitch range from the pitch settings.
-	d.pulses = sound.get_glottal_pulses(channel, t1, t2, pitch.min_pitch, pitch.max_pitch);
+	// The pulses of the voice report, which takes its tracker's options from the pitch settings.
+	d.pulses = sound.get_glottal_pulses(channel, t1, t2, pitch.voice_pitch_options());
 }
 
 } // namespace

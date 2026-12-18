@@ -1647,9 +1647,34 @@ void SoundView::onVoiceReport()
 	QString heading = tr("Voice report (%1 s – %2 s, duration %3 s)")
 		.arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4).arg(t2 - t1, 0, 'f', 4);
 
-	// The range of the pitch settings, so that the report agrees with the pitch contour on display.
-	const auto [f0_min, f0_max] = Sound::default_voice_pitch_range();
-	QString body = tr("Pitch range: %1–%2 Hz\n").arg(f0_min).arg(f0_max);
+	// The pitch tracker's options from the pitch settings, so that the report agrees with the pitch contour on display.
+	// The report states the range and whatever differs from Praat's defaults, so that it can be reproduced.
+	const auto opts = Sound::default_voice_pitch_options();
+	QString body = tr("Pitch range: %1–%2 Hz\n").arg(opts.f0_min).arg(opts.f0_max);
+	{
+		const speech::VoicePitchOptions praat;
+		QStringList changed;
+		if (opts.voicing_threshold != praat.voicing_threshold)
+			changed << tr("voicing threshold %1").arg(opts.voicing_threshold);
+		if (opts.silence_threshold != praat.silence_threshold)
+			changed << tr("silence threshold %1").arg(opts.silence_threshold);
+		if (opts.octave_cost != praat.octave_cost)
+			changed << tr("octave cost %1").arg(opts.octave_cost);
+		if (opts.octave_jump_cost != praat.octave_jump_cost)
+			changed << tr("octave-jump cost %1").arg(opts.octave_jump_cost);
+		if (opts.voicing_cost != praat.voicing_cost)
+			changed << tr("voiced/unvoiced cost %1").arg(opts.voicing_cost);
+		if (opts.use_gaussian)
+			changed << tr("Gaussian window");
+		if (!changed.isEmpty())
+			body += tr("Pitch tracker: %1\n").arg(changed.join(QStringLiteral(", ")));
+		try
+		{
+			if (PitchParams::from_settings().algorithm != speech::PitchTracker::Praat)
+				body += tr("Pitch tracker: Praat's, with its default thresholds and costs (not that of the pitch settings)\n");
+		}
+		catch (...) { }
+	}
 	QApplication::setOverrideCursor(Qt::WaitCursor);
 	try
 	{
@@ -1661,7 +1686,7 @@ void SoundView::onVoiceReport()
 			// Single-shot computation: the kernel owns pulse detection,
 			// jitter/shimmer aggregation, period summary and HNR. The GUI
 			// only formats.
-			auto r = m_sound->compute_voice_report(ch, t1, t2, f0_min, f0_max);
+			auto r = m_sound->compute_voice_report(ch, t1, t2, opts);
 
 			if (!mono)
 				body += QStringLiteral("%1:\n").arg(channelLabel(ch));

@@ -131,11 +131,10 @@ void WaveformWidget::setShowGlottalPulses(bool show)
 
 void WaveformWidget::readPitchSettings()
 {
-	const auto [f0_min, f0_max] = Sound::default_voice_pitch_range();
-	if (m_pulse_f0_min == f0_min && m_pulse_f0_max == f0_max)
+	const auto options = Sound::default_voice_pitch_options();
+	if (options == m_pulse_options)
 		return;
-	m_pulse_f0_min = f0_min;
-	m_pulse_f0_max = f0_max;
+	m_pulse_options = options;
 	m_pulses_valid = false;
 	if (m_show_pulses)
 		update();
@@ -282,7 +281,7 @@ void WaveformWidget::computeGlottalPulses()
 
 	// The pulses of the voice report: they do not depend on what is visible, so they stay in place when the view moves.
 	try {
-		m_pulses = m_sound->get_glottal_pulses(m_channel, t0, t1, m_pulse_f0_min, m_pulse_f0_max);
+		m_pulses = m_sound->get_glottal_pulses(m_channel, t0, t1, m_pulse_options);
 	}
 	catch (const std::exception &) {
 		// Pitch tracker / pulse derivation failed on this window. Leave pulses empty.

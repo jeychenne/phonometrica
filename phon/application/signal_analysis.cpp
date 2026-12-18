@@ -287,6 +287,27 @@ PitchParams PitchParams::from_settings()
 	return p;
 }
 
+speech::VoicePitchOptions PitchParams::voice_pitch_options() const
+{
+	speech::VoicePitchOptions opts;
+	if (min_pitch > 0 && max_pitch > min_pitch)
+	{
+		opts.f0_min = min_pitch;
+		opts.f0_max = max_pitch;
+	}
+	if (algorithm == speech::PitchTracker::Praat)
+	{
+		opts.voicing_threshold = voicing_threshold;
+		opts.silence_threshold = silence_threshold;
+		opts.octave_cost = octave_cost;
+		opts.octave_jump_cost = octave_jump_cost;
+		opts.voicing_cost = voicing_cost;
+		opts.use_gaussian = use_gaussian;
+	}
+
+	return opts;
+}
+
 std::vector<double> compute_pitch(const Sound &sound, int channel, intptr_t first_sample, intptr_t last_sample,
                                   const PitchParams &p)
 {

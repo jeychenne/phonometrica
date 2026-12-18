@@ -238,17 +238,23 @@ public:
 	// Compute the full voice-quality battery (jitter, shimmer, HNR, pulse
 	// summary) over the half-open time interval [t1, t2). When channel == 0,
 	// the per-frame mean across channels is analysed (the "average" view).
-	// f0_min and f0_max bound the pitch tracker's search and the period
-	// filter; defaults match Praat's voice-report defaults.
+	// The options are those of the pitch tracker (Praat's); f0_min and f0_max
+	// also bound the period filter. The defaults are Praat's voice report's.
+	speech::VoiceReport compute_voice_report(int channel, double t1, double t2,
+	                                         const speech::VoicePitchOptions &opts);
 	speech::VoiceReport compute_voice_report(int channel, double t1, double t2,
 	                                         double f0_min = 75.0, double f0_max = 600.0);
 
-	// The pitch range (Hz) of the pitch settings, with which the program runs the voice report and shows the glottal pulses,
-	// so that they agree with the pitch contour on display. 75-600 Hz, as in Praat, if the settings are not valid.
-	static std::pair<double, double> default_voice_pitch_range();
+	// The options of the pitch tracker with which the program runs the voice report and shows the glottal pulses, from
+	// the pitch settings, so that they agree with the pitch contour on display: the pitch range, and, if the settings use
+	// Praat's tracker, its thresholds, costs and window. The time step stays 0.01 s, the step of Praat's voice report
+	// on whose frames the analyses are placed. Praat's defaults where the settings are not valid.
+	static speech::VoicePitchOptions default_voice_pitch_options();
 
 	// Times of the glottal pulses in [t1, t2] (clipped to the file), in a channel (0 = average of the channels): those that
 	// compute_voice_report uses, wherever the interval starts and ends. The sound must be open.
+	std::vector<double> get_glottal_pulses(int channel, double t1, double t2,
+	                                       const speech::VoicePitchOptions &opts) const;
 	std::vector<double> get_glottal_pulses(int channel, double t1, double t2, double f0_min = 75.0,
 	                                       double f0_max = 600.0) const;
 
@@ -317,7 +323,8 @@ private:
     std::pair<double, double> channel_peaks(int channel) const;
 
     template<class Analysis>
-    auto analyse_voiced_stretches(int channel, double t1, double t2, double f0_min, Analysis &&analyse) const;
+    auto analyse_voiced_stretches(int channel, double t1, double t2, const speech::VoicePitchOptions &opts,
+                                  Analysis &&analyse) const;
 
     // Cached metadata:
     int m_sample_rate = 0;
