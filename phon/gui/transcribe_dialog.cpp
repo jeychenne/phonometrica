@@ -300,6 +300,15 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 		   "only those are passed to whisper, which reduces text invented during pauses."));
 	auto *pauses_layout = new QVBoxLayout(m_pauses_group);
 
+	// Shown only with several speakers, which lock the options below on.
+	m_pauses_forced_hint = new QLabel(
+		tr("<small>Always on with several speakers: they are told apart in the stretches of speech "
+		   "between pauses.</small>"), m_pauses_group);
+	m_pauses_forced_hint->setObjectName(QStringLiteral("pauses_forced_hint"));
+	m_pauses_forced_hint->setWordWrap(true);
+	Theme::setTone(m_pauses_forced_hint, TextTone::Hint);
+	pauses_layout->addWidget(m_pauses_forced_hint);
+
 	m_split_at_pauses_check = new QCheckBox(tr("Split transcription at pauses"), m_pauses_group);
 	m_split_at_pauses_check->setObjectName(QStringLiteral("split_at_pauses"));
 	m_split_at_pauses_check->setToolTip(
@@ -418,7 +427,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
 	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
 
-	m_speakers_spin->setValue(SpeakerEmbedder::available() ? settings.value("transcribe/speakers", 1).toInt() : 1);
+	// The number of speakers is not remembered: it belongs to the recording, and the dialog always opens with one.
 	m_detect_pauses_before = m_pauses_group->isChecked();
 	m_split_before = m_split_at_pauses_check->isChecked();
 	connect(m_speakers_spin, &QSpinBox::valueChanged, this, &TranscribeDialog::updateSpeakers);
@@ -518,6 +527,7 @@ void TranscribeDialog::updateSpeakers()
 		m_speaker_hint->setText(tr("<small>Layers: %1</small>").arg(shown.toHtmlEscaped()));
 	}
 	m_speaker_hint->setVisible(speakers);
+	m_pauses_forced_hint->setVisible(speakers);
 }
 
 void TranscribeDialog::onDownloadSpeakerModel()
@@ -552,7 +562,7 @@ void TranscribeDialog::saveSettings() const
 	const bool forced = !m_pauses_group->isCheckable();
 	settings.setValue("transcribe/detect_pauses",    forced ? m_detect_pauses_before : m_pauses_group->isChecked());
 	settings.setValue("transcribe/split_at_pauses",  forced ? m_split_before : m_split_at_pauses_check->isChecked());
-	settings.setValue("transcribe/speakers",         m_speakers_spin->value());
+	settings.remove("transcribe/speakers"); // saved by earlier versions, no longer used
 	settings.setValue("transcribe/pause_layer",      m_pause_layer_check->isChecked());
 	settings.setValue("transcribe/pause_layer_name", m_pause_layer_edit->text());
 	m_detection->save();

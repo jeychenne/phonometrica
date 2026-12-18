@@ -99,6 +99,7 @@ private:
 
 	// Pause detection.
 	QGroupBox *m_pauses_group;
+	QLabel *m_pauses_forced_hint;     // why the options are locked on, with several speakers
 	QCheckBox *m_split_at_pauses_check;
 	QCheckBox *m_pause_layer_check;
 	QLineEdit *m_pause_layer_edit;

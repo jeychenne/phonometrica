@@ -35,6 +35,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
+#include <QSettings>
 #include <QStandardPaths>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
@@ -72,6 +73,9 @@ int main(int argc, char **argv)
 	const auto model_path = QDir(ModelDownloadDialog::modelDirectory()).filePath(model.file_name);
 	QFile::remove(model_path);
 
+	// Earlier versions remembered the number of speakers: the dialog now ignores it and opens with one.
+	QSettings().setValue("transcribe/speakers", 3);
+
 	TranscribeDialog dlg(nullptr);
 	dlg.show();
 	QApplication::processEvents();
@@ -105,7 +109,7 @@ int main(int argc, char **argv)
 	}
 
 	check(speakers->value() == 1 && pauses->isCheckable() && !status->isVisible(),
-	      "one speaker by default: pause detection optional, no speaker model row");
+	      "one speaker on opening, whatever was saved: pause detection optional, no speaker model row");
 
 	// The user's own choices: no pause detection, no splitting.
 	pauses->setChecked(false);
@@ -124,11 +128,14 @@ int main(int argc, char **argv)
 		hint = hint || (label->isVisible() && label->text().contains(QStringLiteral("transcription - Speaker 1")) &&
 		                label->text().contains(QStringLiteral("transcription - Speaker 2")));
 	check(hint, "the names of the speakers' layers are shown");
+	auto *forced_hint = dlg.findChild<QLabel *>(QStringLiteral("pauses_forced_hint"));
+	check(forced_hint && forced_hint->isVisible(), "two speakers: a note says why the pause options are locked on");
 
 	speakers->setValue(1);
 	QApplication::processEvents();
 	check(pauses->isCheckable() && !pauses->isChecked() && split->isEnabled() && !split->isChecked() &&
 	      !dlg.options().detect_pauses, "back to one speaker: the user's choices come back");
+	check(forced_hint && !forced_hint->isVisible(), "back to one speaker: the note is hidden");
 
 	// A model file of the right size counts as downloaded.
 	QDir().mkpath(ModelDownloadDialog::modelDirectory());
