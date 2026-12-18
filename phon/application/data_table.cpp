@@ -30,6 +30,7 @@
 #include <phon/application/project.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
+#include <phon/application/column_formula.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
@@ -49,6 +50,28 @@ DataTable::DataTable(Directory *parent, String path) :
 		Document(parent, std::move(path))
 {
 
+}
+
+void write_origin_inputs(xml_node node, const ColumnOrigin &origin)
+{
+	for (intptr_t k = 0; k < origin.more_sources.size(); k++)
+	{
+		auto input = node.append_child("Input");
+		input.append_attribute("column").set_value(origin.more_sources[k].data());
+		if (k < origin.more_units.size() && !origin.more_units[k].empty())
+			input.append_attribute("unit").set_value(origin.more_units[k].data());
+	}
+}
+
+void read_origin_inputs(xml_node node, ColumnOrigin &origin)
+{
+	origin.more_sources.clear();
+	origin.more_units.clear();
+	for (auto input = node.child("Input"); input; input = input.next_sibling("Input"))
+	{
+		origin.more_sources.append(String(input.attribute("column").value()));
+		origin.more_units.append(String(input.attribute("unit").value()));
+	}
 }
 
 void DataTable::from_xml(xml_node root, const String &project_dir)
@@ -2075,6 +2098,51 @@ void DataTable::initialize(Runtime &rt)
 			Project::updated();
 			return 0;
 		});
+	});
+
+	// ── transform(table, formula, columns, name) ────────────────
+	//
+	// Add a numeric column computed from a formula over one to nine numeric columns (see FormulaEngine::parse_columns):
+	// `columns` lists the columns of x, y, z (or x1 ... x9) by name or index; a single column can be given alone.
+
+	auto transform = [](Isolate &iso, DataTable &table, const String &formula, const Array<intptr_t> &columns,
+	                    const String &name) {
+		guarded(iso, [&] {
+			table.open();
+			compute_formula_column(table, formula, columns, name);
+			Project::updated();
+		});
+	};
+	auto script_column = [](DataTable &table, const Variant &v) -> intptr_t {
+		if (v.is<String>())
+		{
+			auto name = v.to<String>();
+			intptr_t j = table.find_column(name);
+			if (j < 0) throw error("transform: no column named \"%\"", name);
+			return j;
+		}
+		if (v.is_int())
+			return dim_index_from_script(intptr_t(v.as_int()), table.column_count());
+		throw error("transform: columns must be given by name or index");
+	};
+	rt.add_function("transform", [transform, script_column](Isolate &iso, DataTable &table, const String &formula,
+	                                                        const List &list, const String &name) {
+		Array<intptr_t> columns;
+		guarded(iso, [&] {
+			table.open();
+			for (intptr_t k = 1; k <= list.size(); k++)
+				columns.append(script_column(table, list.get(k)));
+		});
+		transform(iso, table, formula, columns, name);
+	});
+	rt.add_function("transform", [transform, script_column](Isolate &iso, DataTable &table, const String &formula,
+	                                                        const String &column, const String &name) {
+		Array<intptr_t> columns;
+		guarded(iso, [&] {
+			table.open();
+			columns.append(script_column(table, Variant::make(column)));
+		});
+		transform(iso, table, formula, columns, name);
 	});
 
 	// ── create_dataset(names, columns [, label]) ───────────────

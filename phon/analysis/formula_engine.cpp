@@ -27,7 +27,9 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <cstdlib>
 #include <cctype>
 #include <limits>
@@ -96,8 +98,9 @@ void FormulaEngine::Lex::next()
 //   Term   = Unary (('*' | '/') Unary)*
 //   Unary  = ('-' | '+') Unary | Power
 //   Power  = Primary ('^' Unary)?          (right-associative)
-//   Primary = NUMBER | 'x' | 'pi' | 'e'
+//   Primary = NUMBER | VARIABLE | 'pi' | 'e'
 //           | IDENT '(' Expr (',' Expr)* ')'
+// VARIABLE is x (parse), one of the names given (parse with variables), or x, y, z / x1 ... x9 (parse_columns).
 //           | '(' Expr ')'
 
 FormulaEngine::NodePtr FormulaEngine::pExpr(Lex &L)
@@ -193,7 +196,25 @@ FormulaEngine::NodePtr FormulaEngine::pPrimary(Lex &L)
 		// Not followed by '(' → variable or constant.
 		if (L.tok != Tok::LPar)
 		{
-			if (L.vars)
+			if (L.columns > 0)
+			{
+				bool letter = false;
+				int col = column_of(name, &letter);
+				if (col >= 0)
+				{
+					if (col >= L.columns)
+						throw std::runtime_error("variable '" + name + "' is not bound to a column");
+					(letter ? L.letters : L.numbered) = true;
+					if (L.letters && L.numbered)
+						throw std::runtime_error("use either x, y, z or x1, x2, x3... in a formula, not both");
+					L.used |= 1u << col;
+					auto n = std::make_unique<Node>();
+					n->kind = Node::Kind::Var;
+					n->var = col;
+					return n;
+				}
+			}
+			else if (L.vars)
 			{
 				for (size_t i = 0; i < L.vars->size(); i++)
 				{
@@ -232,13 +253,12 @@ FormulaEngine::NodePtr FormulaEngine::pPrimary(Lex &L)
 		// Function call.
 		auto func = lookupFunc(name);
 		L.next(); // consume '('
-		auto arg1 = pExpr(L);
-
-		NodePtr arg2;
-		if (L.tok == Tok::Comma)
+		std::vector<NodePtr> args;
+		args.push_back(pExpr(L));
+		while (L.tok == Tok::Comma)
 		{
 			L.next();
-			arg2 = pExpr(L);
+			args.push_back(pExpr(L));
 		}
 
 		if (L.tok != Tok::RPar) {
@@ -246,29 +266,38 @@ FormulaEngine::NodePtr FormulaEngine::pPrimary(Lex &L)
 		}
 		L.next(); // consume ')'
 
-		bool has_arg2 = (arg2 != nullptr);
+		auto n = std::make_unique<Node>();
+		n->kind = Node::Kind::Call;
+		n->func = func;
+
+		if (is_variadic(func))
+		{
+			n->args = std::move(args);
+			return n;
+		}
 
 		// Arity checks.
-		if (func == Func::Pow && !has_arg2) {
+		if (func == Func::Pow && args.size() != 2) {
 			throw std::runtime_error("pow() requires 2 arguments");
 		}
-		if (func != Func::Pow && func != Func::St && has_arg2) {
+		if (func == Func::St && args.size() > 2) {
+			throw std::runtime_error("st() takes 1 or 2 arguments");
+		}
+		if (func != Func::Pow && func != Func::St && args.size() > 1) {
 			throw std::runtime_error(name + "() takes only 1 argument");
 		}
 
 		// st() with 1 arg: default reference = 100 Hz.
-		if (func == Func::St && !has_arg2)
+		if (func == Func::St && args.size() == 1)
 		{
-			arg2 = std::make_unique<Node>();
-			arg2->kind = Node::Kind::Num;
-			arg2->num = 100.0;
+			auto ref = std::make_unique<Node>();
+			ref->kind = Node::Kind::Num;
+			ref->num = 100.0;
+			args.push_back(std::move(ref));
 		}
 
-		auto n = std::make_unique<Node>();
-		n->kind = Node::Kind::Call;
-		n->func = func;
-		n->left = std::move(arg1);
-		n->right = std::move(arg2);
+		n->left = std::move(args[0]);
+		if (args.size() > 1) n->right = std::move(args[1]);
 		return n;
 	}
 
@@ -308,6 +337,11 @@ FormulaEngine::Func FormulaEngine::lookupFunc(const std::string &name)
 	if (name == "sin")   return Func::Sin;
 	if (name == "cos")   return Func::Cos;
 	if (name == "tan")   return Func::Tan;
+	if (name == "min")   return Func::Min;
+	if (name == "max")   return Func::Max;
+	if (name == "mean")  return Func::Mean;
+	if (name == "sum")   return Func::Sum;
+	if (name == "hypot") return Func::Hypot;
 	throw std::runtime_error("unknown function: '" + name + "'");
 }
 
@@ -342,6 +376,29 @@ double FormulaEngine::eval(const Node *n, const double *x)
 
 	case Node::Kind::Call:
 	{
+		if (is_variadic(n->func))
+		{
+			// Any missing argument makes the result missing (std::min and std::max would depend on the order).
+			double acc = 0;
+			for (size_t i = 0; i < n->args.size(); i++)
+			{
+				double v = eval(n->args[i].get(), x);
+				if (std::isnan(v)) return NAN_VAL;
+				switch (n->func)
+				{
+				case Func::Min:   acc = (i == 0) ? v : std::min(acc, v); break;
+				case Func::Max:   acc = (i == 0) ? v : std::max(acc, v); break;
+				case Func::Mean:
+				case Func::Sum:   acc += v; break;
+				case Func::Hypot: acc += v * v; break;
+				default: break;
+				}
+			}
+			if (n->func == Func::Mean) return acc / double(n->args.size());
+			if (n->func == Func::Hypot) return std::sqrt(acc);
+			return acc;
+		}
+
 		double a = eval(n->left.get(), x);
 		double b = n->right ? eval(n->right.get(), x) : 0.0;
 
@@ -382,7 +439,9 @@ int FormulaEngine::count_vars(const Node *n)
 {
 	if (!n) return 0;
 	if (n->kind == Node::Kind::Var) return 1;
-	return count_vars(n->left.get()) + count_vars(n->right.get());
+	int count = count_vars(n->left.get()) + count_vars(n->right.get());
+	for (auto &arg : n->args) count += count_vars(arg.get());
+	return count;
 }
 
 bool FormulaEngine::invertible(const Node *n)
@@ -403,12 +462,14 @@ bool FormulaEngine::invertible(const Node *n)
 	}
 	case Node::Kind::Call:
 	{
+		if (is_variadic(n->func)) return false;
 		int l = count_vars(n->left.get()), r = count_vars(n->right.get());
 		if (l + r != 1) return false;
 		switch (n->func)
 		{
 		case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
 		case Func::Sin: case Func::Cos: case Func::Tan:
+		case Func::Min: case Func::Max: case Func::Mean: case Func::Sum: case Func::Hypot:
 			return false;
 		case Func::St:
 			return l == 1 && invertible(n->left.get());
@@ -521,6 +582,8 @@ std::string FormulaEngine::transformed_unit(const std::string &formula, const st
 			return unit;
 		case Func::Sin: case Func::Cos: case Func::Tan:
 			return std::string();
+		case Func::Min: case Func::Max: case Func::Mean: case Func::Sum: case Func::Hypot:
+			break;
 		case Func::Pow:
 			if (is_num(root->right.get()) && !unit.empty())
 			{
@@ -592,7 +655,190 @@ void FormulaEngine::parse(const std::string &formula, const std::vector<std::str
 	parse_with(formula, &variables);
 }
 
-void FormulaEngine::parse_with(const std::string &formula, const std::vector<std::string> *variables)
+void FormulaEngine::parse_columns(const std::string &formula, int n)
+{
+	if (n < 1 || n > max_columns)
+		throw std::runtime_error("a formula takes 1 to " + std::to_string(max_columns) + " columns");
+	parse_with(formula, nullptr, n);
+}
+
+std::vector<int> FormulaEngine::used_columns() const
+{
+	std::vector<int> result;
+	for (int i = 0; i < max_columns; i++)
+		if (m_used & (1u << i)) result.push_back(i);
+	return result;
+}
+
+int FormulaEngine::column_of(const std::string &name, bool *letter)
+{
+	if (name.size() == 1 && name[0] >= 'x' && name[0] <= 'z')
+	{
+		if (letter) *letter = true;
+		return name[0] - 'x';
+	}
+	if (name.size() == 2 && name[0] == 'x' && name[1] >= '1' && name[1] <= '9')
+	{
+		if (letter) *letter = false;
+		return name[1] - '1';
+	}
+	return -1;
+}
+
+std::string FormulaEngine::substitute_columns(const std::string &formula, const std::vector<std::string> &names, bool wrap)
+{
+	const int n = int(names.size());
+	std::string result;
+	const char *cur = formula.c_str(), *end = cur + formula.size();
+	while (cur < end)
+	{
+		char c = *cur;
+		// Numbers are copied whole (so that the e of 1e-3 is not taken for an identifier).
+		if (std::isdigit((unsigned char) c) || (c == '.' && cur + 1 < end && std::isdigit((unsigned char) cur[1])))
+		{
+			char *ep;
+			(void) std::strtod(cur, &ep);
+			const char *stop = (ep > cur) ? ep : cur + 1;
+			result.append(cur, size_t(stop - cur));
+			cur = stop;
+		}
+		else if (std::isalpha((unsigned char) c) || c == '_')
+		{
+			const char *start = cur;
+			while (cur < end && (std::isalnum((unsigned char) *cur) || *cur == '_')) cur++;
+			std::string id(start, cur);
+			int col = column_of(id);
+			if (col >= 0 && col < n)
+			{
+				auto &name = names[size_t(col)];
+				bool paren = wrap && name.find_first_of(" +-*/^(),") != std::string::npos;
+				result += paren ? "(" + name + ")" : name;
+			}
+			else
+			{
+				result += id;
+			}
+		}
+		else
+		{
+			result += c;
+			cur++;
+		}
+	}
+	return result;
+}
+
+std::string FormulaEngine::column_unit(const std::string &formula, const std::vector<std::string> &units)
+{
+	if (units.empty()) return std::string();
+	if (units.size() == 1)
+		return transformed_unit(substitute_columns(formula, { "x" }, false), units[0]);
+
+	FormulaEngine engine;
+	try { engine.parse_columns(formula, int(units.size())); } catch (...) { return std::string(); }
+
+	// Unit of a sub-expression: known (an empty unit is then "no unit", as for a ratio of two durations), unknown, or
+	// a constant (which takes the unit of what it is combined with).
+	struct U { bool known = false; bool constant = false; std::string unit; };
+	auto known = [](std::string u) { U r; r.known = true; r.unit = std::move(u); return r; };
+	auto unknown = []() { return U(); };
+	auto constant = []() { U r; r.known = true; r.constant = true; return r; };
+
+	std::function<U(const Node *)> infer = [&](const Node *n) -> U {
+		switch (n->kind)
+		{
+		case Node::Kind::Num:
+			return constant();
+		case Node::Kind::Var:
+		{
+			auto &u = units[size_t(n->var)];
+			return u.empty() ? unknown() : known(u);
+		}
+		case Node::Kind::Neg:
+			return infer(n->left.get());
+		case Node::Kind::BinOp:
+		{
+			U l = infer(n->left.get()), r = infer(n->right.get());
+			if (!l.known || !r.known) return unknown();
+			if (l.constant && r.constant) return constant();
+			switch (n->op)
+			{
+			case '+': case '-':
+				if (l.constant) return r;
+				if (r.constant) return l;
+				return (l.unit == r.unit) ? l : unknown();
+			case '*':
+				if (l.constant) return r;
+				if (r.constant) return l;
+				if (l.unit.empty()) return r;
+				if (r.unit.empty()) return l;
+				return unknown();
+			case '/':
+				if (r.constant) return l;
+				if (l.unit == r.unit && !l.constant) return known(std::string());
+				if (r.unit.empty() && !r.constant) return l;
+				return unknown();
+			case '^':
+				if (!r.constant || l.constant) return unknown();
+				if (l.unit.empty()) return l;
+				if (n->right->kind == Node::Kind::Num && n->right->num == 2) return known(l.unit + "²");
+				if (n->right->kind == Node::Kind::Num && n->right->num == 3) return known(l.unit + "³");
+				return unknown();
+			default:
+				return unknown();
+			}
+		}
+		case Node::Kind::Call:
+		{
+			if (is_variadic(n->func))
+			{
+				U result = constant();
+				for (auto &arg : n->args)
+				{
+					U a = infer(arg.get());
+					if (!a.known) return unknown();
+					if (a.constant) continue;
+					if (result.constant) result = a;
+					else if (result.unit != a.unit) return unknown();
+				}
+				return result;
+			}
+			U a = infer(n->left.get());
+			switch (n->func)
+			{
+			case Func::Bark: return known("Bark");
+			case Func::Erb:  return known("ERB");
+			case Func::Mel:  return known("mel");
+			case Func::St:   return known("st");
+			case Func::Abs: case Func::Round: case Func::Floor: case Func::Ceil:
+				return a;
+			case Func::Sqrt:
+				if (a.known && !a.constant)
+				{
+					const std::string sq = "²";
+					if (a.unit.empty()) return a;
+					if (a.unit.size() > sq.size() && a.unit.compare(a.unit.size() - sq.size(), sq.size(), sq) == 0)
+						return known(a.unit.substr(0, a.unit.size() - sq.size()));
+				}
+				return a.constant ? a : unknown();
+			default:
+				// log, exp, trigonometry: no unit for an argument that has none.
+				if (a.known && (a.constant || a.unit.empty())) return a;
+				return unknown();
+			}
+		}
+		}
+		return unknown();
+	};
+
+	U u = infer(engine.m_root.get());
+	if (u.known) return u.constant ? std::string() : u.unit;
+	for (auto &unit : units)
+		if (unit.empty()) return std::string();
+	return substitute_columns(formula, units, true);
+}
+
+void FormulaEngine::parse_with(const std::string &formula, const std::vector<std::string> *variables, int columns)
 {
 	if (formula.empty()) {
 		throw std::runtime_error("empty formula");
@@ -600,6 +846,7 @@ void FormulaEngine::parse_with(const std::string &formula, const std::vector<std
 
 	Lex L;
 	L.vars = variables;
+	L.columns = columns;
 	L.cur = formula.c_str();
 	L.end = L.cur + formula.size();
 	L.next();
@@ -609,6 +856,7 @@ void FormulaEngine::parse_with(const std::string &formula, const std::vector<std
 	if (L.tok != Tok::End) {
 		throw std::runtime_error("unexpected characters after expression");
 	}
+	m_used = L.used;
 }
 
 double FormulaEngine::evaluate(double x) const
@@ -628,6 +876,18 @@ std::string FormulaEngine::validate(const std::string &formula)
 	try {
 		FormulaEngine engine;
 		engine.parse(formula);
+		return {};
+	}
+	catch (const std::runtime_error &e) {
+		return e.what();
+	}
+}
+
+std::string FormulaEngine::validate_columns(const std::string &formula, int n)
+{
+	try {
+		FormulaEngine engine;
+		engine.parse_columns(formula, n);
 		return {};
 	}
 	catch (const std::runtime_error &e) {

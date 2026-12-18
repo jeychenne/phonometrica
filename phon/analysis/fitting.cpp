@@ -3431,7 +3431,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		intptr_t col = find_column(data, name);
 		if (col < 0) return info;
 		info.unit = data.get_unit(col);
+		// Only a column computed from a single one can be shown back on the original scale.
 		auto origin = data.get_origin(col);
+		if (!origin.single()) return info;
 		info.source = origin.source;
 		info.expression = origin.expression;
 		info.source_unit = origin.source_unit;

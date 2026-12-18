@@ -27,9 +27,9 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QTableView>
 #include <QToolBar>
+#include <phon/analysis/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/data_table_display.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -149,12 +149,13 @@ QFont ColumnDisplay::numberFont()
 QString originText(const ColumnOrigin &origin)
 {
 	if (origin.empty()) return {};
-	QString expression = QString::fromUtf8(origin.expression.data(), int(origin.expression.size()));
-	QString source = QString::fromUtf8(origin.source.data(), int(origin.source.size()));
-	if (source.isEmpty()) return expression;
-	// x as a whole word (not the x of "exp").
-	static const QRegularExpression x(QStringLiteral("\\bx\\b"));
-	return expression.replace(x, source);
+	auto qs = [](const String &s) { return QString::fromUtf8(s.data(), int(s.size())); };
+	if (origin.source.empty()) return qs(origin.expression);
+	std::vector<std::string> names { std::string(origin.source.data(), size_t(origin.source.size())) };
+	for (auto &name : origin.more_sources)
+		names.emplace_back(name.data(), size_t(name.size()));
+	return QString::fromStdString(FormulaEngine::substitute_columns(
+		std::string(origin.expression.data(), size_t(origin.expression.size())), names, true));
 }
 
 void paintTypeBadge(QPainter *painter, const QRectF &rect, bool numeric)

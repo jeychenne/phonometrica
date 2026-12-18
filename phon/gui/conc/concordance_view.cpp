@@ -73,7 +73,7 @@
 #include <phon/application/protocol.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/analysis/column_metrics.hpp>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/application/column_formula.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
 
@@ -319,6 +319,9 @@ void ConcordanceView::setupUi()
 	m_filter_action = m_filter_actions.toggle;
 	m_clear_filter_action = m_filter_actions.clear;
 	m_subset_action = m_filter_actions.subset;
+
+	auto *formula_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Formula column..."));
+	formula_action->setToolTip(tr("Compute a column from a formula over one or more numeric columns"));
 
 	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
@@ -706,6 +709,7 @@ void ConcordanceView::setupUi()
 	connect(m_filter_action, &QAction::toggled, this, &ConcordanceView::onToggleFilter);
 	connect(m_clear_filter_action, &QAction::triggered, this, &ConcordanceView::onClearFilters);
 	connect(m_subset_action, &QAction::triggered, this, &ConcordanceView::onCreateSubset);
+	connect(formula_action, &QAction::triggered, this, [this]() { openFormulaDialog({}); });
 	connect(metric_action, &QAction::triggered, this, &ConcordanceView::onAddMetricColumn);
 	connect(norm_action, &QAction::triggered, this, &ConcordanceView::onNormalizeVowels);
 	connect(m_table, &QTableView::doubleClicked, this, &ConcordanceView::onDoubleClick);
@@ -1948,19 +1952,63 @@ void ConcordanceView::onRecodeColumn(int section)
 
 void ConcordanceView::onTransformColumn(int section)
 {
-	intptr_t col = section;
+	openFormulaDialog({ section });
+}
+
+void ConcordanceView::openFormulaDialog(const QList<int> &initial)
+{
 	intptr_t nrows = m_conc->row_count();
-	auto col_hdr = m_conc->get_header(col);
-	auto col_name = QString::fromUtf8(col_hdr.data(), (int) col_hdr.size());
+	if (nrows == 0)
+	{
+		QMessageBox::information(this, tr("Information"), tr("The concordance is empty."));
+		return;
+	}
 
-	// Collect sample values for the preview (first 8 rows).
-	QVector<double> samples;
-	intptr_t sample_count = std::min(nrows, (intptr_t)8);
-	// Values as stored (get_number()), not rounded to the display precision.
-	for (intptr_t i = 0; i < sample_count; i++)
-		samples.append(m_conc->get_number(i, col));
+	// Numeric columns, detected by sampling cells (as for the metric column).
+	QStringList names;
+	QVector<int> indices;
+	QVector<QVector<double>> samples;
+	intptr_t sample_limit = std::min(nrows, (intptr_t) 20);
+	intptr_t sample_count = std::min(nrows, (intptr_t) 8);
 
-	TransformDialog dlg(col_name, samples, this);
+	for (intptr_t j = 0; j < m_conc->column_count(); j++)
+	{
+		bool all_numeric = true, found_any = false;
+		for (intptr_t i = 0; i < sample_limit; i++)
+		{
+			auto cell = m_conc->get_cell(i, j);
+			if (cell.empty() || cell == "nan") continue;
+			found_any = true;
+			bool ok;
+			cell.to_float(&ok);
+			if (!ok) { all_numeric = false; break; }
+		}
+		if (!found_any || !all_numeric) continue;
+
+		auto h = m_conc->get_header(j);
+		names << QString::fromUtf8(h.data(), (int) h.size());
+		indices << int(j);
+		// Values as stored (get_number()), not rounded to the display precision.
+		QVector<double> values;
+		for (intptr_t i = 0; i < sample_count; i++)
+			values.append(m_conc->get_number(i, j));
+		samples.append(values);
+	}
+
+	if (names.isEmpty())
+	{
+		QMessageBox::information(this, tr("Information"), tr("No numeric columns available."));
+		return;
+	}
+
+	QList<int> bound;
+	for (int c : initial)
+	{
+		int k = int(indices.indexOf(c));
+		if (k >= 0) bound << k;
+	}
+
+	TransformDialog dlg(names, samples, bound, this);
 	if (dlg.exec() != QDialog::Accepted) return;
 
 	auto new_col_name = dlg.newColumnName();
@@ -1968,42 +2016,13 @@ void ConcordanceView::onTransformColumn(int section)
 
 	try
 	{
-		FormulaEngine engine;
-		engine.parse(dlg.formula().toStdString());
+		Array<intptr_t> columns;
+		for (int k : dlg.boundColumns())
+			columns.append(indices[k]);
 
-		std::vector<double> result(nrows);
-		int nan_count = 0;
+		auto result = compute_formula_column(*m_conc, String(dlg.formula().toUtf8().constData()), columns,
+		                                     String(new_col_name.toUtf8().constData()));
 
-		for (intptr_t i = 0; i < nrows; i++)
-		{
-			// The value as stored, not rounded to the display precision.
-			double val = m_conc->get_number(i, col);
-
-			result[i] = engine.evaluate(val);
-			if (std::isnan(result[i]) && !std::isnan(val))
-				nan_count++;
-		}
-
-		m_conc->add_numeric_column(String(new_col_name.toUtf8().constData()), result);
-
-		// The new column's unit follows from the source's ("log(ms)" for log(x) on "ms"), and its origin lets results
-		// be shown back on the original scale.
-		{
-			String new_name(new_col_name.toUtf8().constData());
-			intptr_t new_j = m_conc->find_column(new_name);
-			if (new_j >= 0)
-			{
-				std::string expression = dlg.formula().toStdString();
-				String source_unit = m_conc->get_unit(col);
-				auto unit = FormulaEngine::transformed_unit(expression, std::string(source_unit.data(), (size_t) source_unit.size()));
-				m_conc->set_unit(new_j, String(unit.c_str()));
-				ColumnOrigin origin;
-				origin.source = m_conc->get_header(col);
-				origin.expression = String(expression.c_str());
-				origin.source_unit = source_unit;
-				m_conc->set_origin(new_j, origin);
-			}
-		}
 		m_model->refreshAll();
 		fitColumns();
 		updateColumnVisibility();
@@ -2013,11 +2032,11 @@ void ConcordanceView::onTransformColumn(int section)
 
 		record(std::make_unique<AddConcAuxColumnCommand>(this));
 
-		if (nan_count > 0)
+		if (result.nan_count > 0)
 		{
 			QMessageBox::information(this, tr("Transform"),
 				tr("%1 value(s) produced NaN (non-positive input, division by zero, etc.).")
-					.arg(nan_count));
+					.arg(result.nan_count));
 		}
 	}
 	catch (std::exception &e)

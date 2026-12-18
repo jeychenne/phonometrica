@@ -47,7 +47,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 #include <phon/analysis/column_metrics.hpp>
-#include <phon/analysis/formula_engine.hpp>
+#include <phon/application/column_formula.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -109,6 +109,8 @@ void DatasetView::setupUi()
 	// -- Transform menu --
 	auto *transform_menu = new QMenu(this);
 	transform_menu->setToolTipsVisible(true);
+	auto *formula_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Formula column..."));
+	formula_action->setToolTip(tr("Compute a column from a formula over one or more numeric columns"));
 	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
 	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
@@ -231,6 +233,7 @@ void DatasetView::setupUi()
 	connect(m_filter_action, &QAction::toggled, this, &DatasetView::onToggleFilter);
 	connect(m_clear_filter_action, &QAction::triggered, this, &DatasetView::onClearFilters);
 	connect(m_subset_action, &QAction::triggered, this, &DatasetView::onCreateSubset);
+	connect(formula_action, &QAction::triggered, this, &DatasetView::onFormulaColumn);
 	connect(metric_action, &QAction::triggered, this, &DatasetView::onAddMetricColumn);
 	connect(norm_action, &QAction::triggered, this, &DatasetView::onNormalizeVowels);
 	connect(analyze_action, &QAction::triggered, this, [this]() {
@@ -1336,18 +1339,60 @@ void DatasetView::onRecodeColumn(int section)
 
 void DatasetView::onTransformColumn(int section)
 {
-	intptr_t col = section;
-	auto col_name_str = m_ds->get_header(col);
-	auto col_name = QString::fromUtf8(col_name_str.data(), (int) col_name_str.size());
+	// The selected numeric columns, in order, if the clicked column is one of them; otherwise the clicked column.
+	QList<int> cols;
+	auto sel = selectedColumns();
+	if (sel.contains(section))
+	{
+		for (int c : sel)
+			if (m_ds->is_numeric(c)) cols << c;
+	}
+	if (cols.isEmpty()) cols << section;
+	openFormulaDialog(cols);
+}
 
-	// Collect sample values for the preview (first 8 rows).
-	auto span = m_ds->numeric_column(col);
-	QVector<double> samples;
-	intptr_t sample_count = std::min(m_ds->row_count(), (intptr_t)8);
-	for (intptr_t i = 0; i < sample_count; i++)
-		samples.append(span[i]);
+void DatasetView::onFormulaColumn()
+{
+	// The selected numeric columns, or else the first numeric column.
+	QList<int> cols;
+	for (int c : selectedColumns())
+		if (m_ds->is_numeric(c)) cols << c;
+	openFormulaDialog(cols);
+}
 
-	TransformDialog dlg(col_name, samples, this);
+void DatasetView::openFormulaDialog(const QList<int> &initial)
+{
+	QStringList names;
+	QVector<int> indices;
+	QVector<QVector<double>> samples;
+	intptr_t sample_count = std::min(m_ds->row_count(), (intptr_t) 8);
+
+	for (intptr_t j = 0; j < m_ds->column_count(); j++)
+	{
+		if (!m_ds->is_numeric(j)) continue;
+		auto h = m_ds->get_header(j);
+		names << QString::fromUtf8(h.data(), (int) h.size());
+		indices << int(j);
+		QVector<double> values;
+		for (intptr_t i = 0; i < sample_count; i++)
+			values.append(m_ds->get_number(i, j));
+		samples.append(values);
+	}
+
+	if (names.isEmpty())
+	{
+		QMessageBox::information(this, tr("Information"), tr("No numeric columns available."));
+		return;
+	}
+
+	QList<int> bound;
+	for (int c : initial)
+	{
+		int k = int(indices.indexOf(c));
+		if (k >= 0) bound << k;
+	}
+
+	TransformDialog dlg(names, samples, bound, this);
 	if (dlg.exec() != QDialog::Accepted) return;
 
 	auto new_col_name = dlg.newColumnName();
@@ -1355,40 +1400,13 @@ void DatasetView::onTransformColumn(int section)
 
 	try
 	{
-		FormulaEngine engine;
-		engine.parse(dlg.formula().toStdString());
+		Array<intptr_t> columns;
+		for (int k : dlg.boundColumns())
+			columns.append(indices[k]);
 
-		std::vector<double> result(m_ds->row_count());
-		int nan_count = 0;
+		auto result = compute_formula_column(*m_ds, String(dlg.formula().toUtf8().constData()), columns,
+		                                     String(new_col_name.toUtf8().constData()));
 
-		for (intptr_t i = 0; i < m_ds->row_count(); i++)
-		{
-			double val = span[i];
-			result[i] = engine.evaluate(val);
-			if (std::isnan(result[i]) && !std::isnan(val))
-				nan_count++;
-		}
-
-		m_ds->add_numeric_column(String(new_col_name.toUtf8().constData()), result);
-
-		// The new column's unit follows from the source's ("log(ms)" for log(x) on "ms"), and its origin lets results
-		// be shown back on the original scale.
-		{
-			String new_name(new_col_name.toUtf8().constData());
-			intptr_t new_j = m_ds->find_column(new_name);
-			if (new_j >= 0)
-			{
-				std::string expression = dlg.formula().toStdString();
-				String source_unit = m_ds->get_unit(col);
-				auto unit = FormulaEngine::transformed_unit(expression, std::string(source_unit.data(), (size_t) source_unit.size()));
-				m_ds->set_unit(new_j, String(unit.c_str()));
-				ColumnOrigin origin;
-				origin.source = m_ds->get_header(col);
-				origin.expression = String(expression.c_str());
-				origin.source_unit = source_unit;
-				m_ds->set_origin(new_j, origin);
-			}
-		}
 		m_model->refreshAll();
 		m_table->resizeColumnsToContents();
 		setupFilterBar();
@@ -1397,11 +1415,11 @@ void DatasetView::onTransformColumn(int section)
 
 		record(std::make_unique<AddDatasetColumnCommand>(this));
 
-		if (nan_count > 0)
+		if (result.nan_count > 0)
 		{
 			QMessageBox::information(this, tr("Transform"),
 				tr("%1 value(s) produced NaN (non-positive input, division by zero, etc.).")
-					.arg(nan_count));
+					.arg(result.nan_count));
 		}
 	}
 	catch (std::exception &e)

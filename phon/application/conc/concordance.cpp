@@ -2068,6 +2068,7 @@ void Concordance::load()
 				col.origin.expression = String(col_node.attribute("origin").value());
 				col.origin.source = String(col_node.attribute("origin_source").value());
 				col.origin.source_unit = String(col_node.attribute("origin_unit").value());
+				read_origin_inputs(col_node, col.origin);
 
 				auto type_attr = col_node.attribute("type");
 				std::string_view type_str = type_attr ? type_attr.value() : "text";
@@ -2660,6 +2661,7 @@ void Concordance::write()
 				col_node.append_attribute("origin").set_value(col.origin.expression.data());
 				col_node.append_attribute("origin_source").set_value(col.origin.source.data());
 				col_node.append_attribute("origin_unit").set_value(col.origin.source_unit.data());
+				write_origin_inputs(col_node, col.origin);
 			}
 
 			const char *type_str = "text";

@@ -42,8 +42,11 @@ struct ColumnOrigin
 	String source;
 	String expression;
 	String source_unit;
+	Array<String> more_sources;
+	Array<String> more_units;
 
 	bool empty() const { return expression.empty(); }
+	bool single() const { return more_sources.empty(); }
 };
 
 class DataTable

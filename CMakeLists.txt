@@ -993,10 +993,24 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "merge layers: all tests passed")
     endif()
 
+    # transform(): columns computed from a formula over several columns (see test/sound/test_transform.phon).
+    if(WITH_GUI)
+        add_test(NAME transform COMMAND phonometrica -r test/sound/test_transform.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(transform PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "transform: all tests passed")
+    endif()
+
     # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).
     add_executable(test_legacy_project tools/test_legacy_project.cpp)
     target_link_libraries(test_legacy_project PRIVATE phon-app phon_engine)
     add_test(NAME legacy_project COMMAND test_legacy_project)
+
+    # Headless test of formulas over several columns (see tools/test_formula_engine.cpp).
+    add_executable(test_formula_engine tools/test_formula_engine.cpp)
+    target_link_libraries(test_formula_engine PRIVATE phon-app phon_engine)
+    add_test(NAME formula_engine COMMAND test_formula_engine)
 
     # Headless test of the time stretcher used for slower playback (see tools/test_time_stretch.cpp).
     add_executable(test_time_stretch tools/test_time_stretch.cpp)

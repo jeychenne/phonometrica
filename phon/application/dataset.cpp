@@ -131,6 +131,7 @@ void Dataset::metadata_to_xml(xml_node meta_node)
 			node.append_attribute("source").set_value(origin.source.data());
 			node.append_attribute("expression").set_value(origin.expression.data());
 			node.append_attribute("unit").set_value(origin.source_unit.data());
+			write_origin_inputs(node, origin);
 		}
 	}
 }
@@ -152,6 +153,7 @@ void Dataset::metadata_from_xml(xml_node meta_node)
 				origin.source = String(child.attribute("source").value());
 				origin.expression = String(child.attribute("expression").value());
 				origin.source_unit = String(child.attribute("unit").value());
+				read_origin_inputs(child, origin);
 				String column(child.attribute("column").value());
 				if (!column.empty() && !origin.empty()) m_origins[column] = origin;
 			}

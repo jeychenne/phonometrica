@@ -20,7 +20,9 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <QComboBox>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -31,51 +33,71 @@
 
 namespace phonometrica {
 
-// Replace standalone occurrences of 'x' in `formula` with `col_name`.
-// "standalone" means not preceded/followed by a letter, digit, or underscore.
-static QString replaceX(const QString &formula, const QString &col_name)
+static QString formatValue(double value)
 {
-	QString result;
-	for (int i = 0; i < formula.size(); i++)
-	{
-		if (formula[i] == QLatin1Char('x'))
-		{
-			bool left_ok = (i == 0 ||
-				(!formula[i - 1].isLetterOrNumber() && formula[i - 1] != QLatin1Char('_')));
-			bool right_ok = (i + 1 >= formula.size() ||
-				(!formula[i + 1].isLetterOrNumber() && formula[i + 1] != QLatin1Char('_')));
-			if (left_ok && right_ok) {
-				result += col_name;
-				continue;
-			}
-		}
-		result += formula[i];
-	}
-	return result;
+	return std::isnan(value) ? QStringLiteral("NaN") : QString::number(value, 'g', 6);
 }
 
-TransformDialog::TransformDialog(const QString &column_name, const QVector<double> &samples, QWidget *parent) :
-	QDialog(parent), m_samples(samples), m_column_name(column_name)
+TransformDialog::TransformDialog(const QStringList &column_names, const QVector<QVector<double>> &samples,
+                                 const QList<int> &bound, QWidget *parent) :
+	QDialog(parent), m_column_names(column_names), m_samples(samples), m_bound(bound)
 {
-	setWindowTitle(tr("Transform \"%1\"").arg(column_name));
-	setMinimumWidth(450);
+	if (m_bound.isEmpty() && !m_column_names.isEmpty()) m_bound.append(0);
+	while (m_bound.size() > FormulaEngine::max_columns) m_bound.removeLast();
+	for (auto &s : m_samples) m_sample_count = std::max(m_sample_count, int(s.size()));
+
+	if (m_bound.size() == 1)
+		setWindowTitle(tr("Transform \"%1\"").arg(m_column_names.value(m_bound.first())));
+	else
+		setWindowTitle(tr("Formula column"));
+	setMinimumWidth(480);
 
 	auto *layout = new QVBoxLayout(this);
+
+	// ── Columns bound to the variables ─────────────────
+	layout->addWidget(new QLabel(tr("Columns:")));
+	m_binding_grid = new QGridLayout;
+	m_binding_grid->setColumnStretch(1, 1);
+	layout->addLayout(m_binding_grid);
+
+	auto *add_row = new QHBoxLayout;
+	m_add_button = new QPushButton(Theme::icon(":/icons/circle-plus.svg"), tr("Add column"));
+	m_add_button->setToolTip(tr("Use one more column in the formula (up to %1)").arg(FormulaEngine::max_columns));
+	add_row->addWidget(m_add_button);
+	add_row->addStretch(1);
+	layout->addLayout(add_row);
+
+	connect(m_add_button, &QPushButton::clicked, this, [this]() {
+		if (m_bound.size() >= FormulaEngine::max_columns) return;
+		// The first column that is not used yet, or else the first one.
+		int next = 0;
+		for (int c = 0; c < m_column_names.size(); c++)
+		{
+			if (!m_bound.contains(c)) { next = c; break; }
+		}
+		m_bound.append(next);
+		rebuildBindings();
+	});
 
 	// ── Formula input ──────────────────────────────────
 	auto *formula_row = new QHBoxLayout;
 	formula_row->addWidget(new QLabel(tr("Formula:")));
 	m_formula_edit = new QLineEdit;
-	m_formula_edit->setPlaceholderText(tr("e.g. log(x), bark(x), x/1000, st(x, 200)"));
 	formula_row->addWidget(m_formula_edit);
 	layout->addLayout(formula_row);
 
 	// ── Help text ──────────────────────────────────────
+	m_variables_label = new QLabel;
+	m_variables_label->setWordWrap(true);
+	Theme::setTone(m_variables_label, TextTone::Hint);
+	layout->addWidget(m_variables_label);
+
 	auto *help = new QLabel(tr(
 		"<small>"
-		"Variable: <b>x</b> &nbsp; Constants: <b>pi</b>, <b>e</b> &nbsp; "
+		"Constants: <b>pi</b>, <b>e</b> &nbsp; "
 		"Operators: + - * / ^<br>"
 		"Math: log, log10, log2, sqrt, abs, exp, pow, round, floor, ceil<br>"
+		"Several values: min, max, mean, sum, hypot &nbsp; (e.g. <i>mean(x, y, z)</i>)<br>"
 		"Scales: bark, erb, mel, st &nbsp; "
 		"(<i>st(x)</i> uses ref=100 Hz; <i>st(x, ref)</i> for custom)"
 		"</small>"));
@@ -94,6 +116,12 @@ TransformDialog::TransformDialog(const QString &column_name, const QVector<doubl
 	m_error_label->hide();
 	layout->addWidget(m_error_label);
 
+	m_unused_label = new QLabel;
+	m_unused_label->setWordWrap(true);
+	Theme::setTone(m_unused_label, TextTone::Warning);
+	m_unused_label->hide();
+	layout->addWidget(m_unused_label);
+
 	// ── Column name ────────────────────────────────────
 	auto *name_row = new QHBoxLayout;
 	name_row->addWidget(new QLabel(tr("New column name:")));
@@ -103,25 +131,11 @@ TransformDialog::TransformDialog(const QString &column_name, const QVector<doubl
 
 	// ── Preview table ──────────────────────────────────
 	layout->addWidget(new QLabel(tr("Preview:")));
-	m_preview = new QTableWidget(samples.size(), 2, this);
-	m_preview->setHorizontalHeaderLabels({
-		tr("x (%1)").arg(column_name), tr("Result")
-	});
+	m_preview = new QTableWidget(m_sample_count, 2, this);
 	m_preview->horizontalHeader()->setStretchLastSection(true);
-	m_preview->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
 	m_preview->verticalHeader()->hide();
 	m_preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_preview->setMaximumHeight(230);
-
-	for (int i = 0; i < samples.size(); i++)
-	{
-		auto *orig = new QTableWidgetItem(
-			std::isnan(samples[i]) ? QStringLiteral("NaN")
-			                       : QString::number(samples[i], 'g', 6));
-		m_preview->setItem(i, 0, orig);
-		m_preview->setItem(i, 1, new QTableWidgetItem(QStringLiteral("\u2014")));
-	}
-
 	layout->addWidget(m_preview);
 
 	// ── Buttons ────────────────────────────────────────
@@ -141,49 +155,182 @@ TransformDialog::TransformDialog(const QString &column_name, const QVector<doubl
 	connect(m_name_edit, &QLineEdit::textEdited, this, [this]() {
 		m_auto_name = false;
 	});
+
+	rebuildBindings();
+	m_formula_edit->setFocus();
+}
+
+QString TransformDialog::variableName(int k) const
+{
+	// x, y, z for up to three columns, x1 ... x9 beyond (x, y, z are still accepted then).
+	if (m_bound.size() <= 3) return QString(QChar('x' + k));
+	return QStringLiteral("x%1").arg(k + 1);
+}
+
+void TransformDialog::rebuildBindings()
+{
+	// Remove the rows of the previous layout.
+	while (auto *item = m_binding_grid->takeAt(0))
+	{
+		if (auto *w = item->widget())
+		{
+			w->hide();
+			w->deleteLater();
+		}
+		delete item;
+	}
+
+	const int n = int(m_bound.size());
+	for (int k = 0; k < n; k++)
+	{
+		auto *label = new QLabel(QStringLiteral("<b>%1</b> =").arg(variableName(k)));
+		auto *combo = new QComboBox;
+		combo->addItems(m_column_names);
+		combo->setCurrentIndex(m_bound[k]);
+		connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, k](int index) {
+			if (k < m_bound.size() && index >= 0)
+			{
+				m_bound[k] = index;
+				rebuildPreview();
+			}
+		});
+		m_binding_grid->addWidget(label, k, 0);
+		m_binding_grid->addWidget(combo, k, 1);
+
+		if (n > 1)
+		{
+			auto *remove = new QToolButton;
+			remove->setIcon(Theme::icon(":/icons/x.svg"));
+			remove->setToolTip(tr("Remove this column from the formula"));
+			remove->setAutoRaise(true);
+			connect(remove, &QToolButton::clicked, this, [this, k]() {
+				if (k < m_bound.size() && m_bound.size() > 1)
+				{
+					m_bound.removeAt(k);
+					rebuildBindings();
+				}
+			});
+			m_binding_grid->addWidget(remove, k, 2);
+		}
+	}
+
+	m_add_button->setEnabled(n < FormulaEngine::max_columns);
+
+	QStringList names;
+	for (int k = 0; k < n; k++) names << QStringLiteral("<b>%1</b>").arg(variableName(k));
+	QString text = (n == 1) ? tr("Variable: %1").arg(names.first()) : tr("Variables: %1").arg(names.join(QStringLiteral(", ")));
+	if (n > 3) text += tr(" (x, y, z also stand for x1, x2, x3)");
+	m_variables_label->setText(QStringLiteral("<small>%1</small>").arg(text));
+
+	if (n == 1)
+		m_formula_edit->setPlaceholderText(tr("e.g. log(x), bark(x), x/1000, st(x, 200)"));
+	else if (n == 2)
+		m_formula_edit->setPlaceholderText(tr("e.g. y - x, x / y, bark(y) - bark(x)"));
+	else
+		m_formula_edit->setPlaceholderText(tr("e.g. mean(%1), %2 - %3").arg(
+			n == 3 ? QStringLiteral("x, y, z") : QStringLiteral("x1, x2, x3, x4"), variableName(1), variableName(0)));
+
+	rebuildPreview();
+}
+
+void TransformDialog::rebuildPreview()
+{
+	const int n = int(m_bound.size());
+	m_preview->clear();
+	m_preview->setRowCount(m_sample_count);
+	m_preview->setColumnCount(n + 1);
+
+	QStringList headers;
+	for (int k = 0; k < n; k++)
+		headers << QStringLiteral("%1 (%2)").arg(variableName(k), m_column_names.value(m_bound[k]));
+	headers << tr("Result");
+	m_preview->setHorizontalHeaderLabels(headers);
+	for (int k = 0; k < n; k++)
+		m_preview->horizontalHeader()->setSectionResizeMode(k, QHeaderView::ResizeToContents);
+
+	for (int i = 0; i < m_sample_count; i++)
+	{
+		for (int k = 0; k < n; k++)
+		{
+			auto &col = m_samples[m_bound[k]];
+			m_preview->setItem(i, k, new QTableWidgetItem(i < col.size() ? formatValue(col[i]) : QString()));
+		}
+		m_preview->setItem(i, n, new QTableWidgetItem(QStringLiteral("—")));
+	}
+
+	updatePreview();
 }
 
 void TransformDialog::updatePreview()
 {
+	const int n = int(m_bound.size());
 	auto formula_text = m_formula_edit->text().trimmed();
+
+	auto clearResults = [this, n]() {
+		for (int i = 0; i < m_sample_count; i++)
+			m_preview->item(i, n)->setText(QStringLiteral("—"));
+		m_unused_label->hide();
+		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+	};
 
 	if (formula_text.isEmpty())
 	{
 		m_error_label->hide();
-		for (int i = 0; i < m_samples.size(); i++)
-			m_preview->item(i, 1)->setText(QStringLiteral("\u2014"));
+		clearResults();
 		if (m_auto_name) m_name_edit->clear();
-		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
 		return;
 	}
 
-	auto err = FormulaEngine::validate(formula_text.toStdString());
+	auto err = FormulaEngine::validate_columns(formula_text.toStdString(), n);
 	if (!err.empty())
 	{
 		m_error_label->setText(QString::fromStdString(err));
 		m_error_label->show();
-		for (int i = 0; i < m_samples.size(); i++)
-			m_preview->item(i, 1)->setText(QStringLiteral("\u2014"));
-		m_buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+		clearResults();
 		return;
 	}
 
 	m_error_label->hide();
 
 	FormulaEngine engine;
-	engine.parse(formula_text.toStdString());
+	engine.parse_columns(formula_text.toStdString(), n);
 
-	for (int i = 0; i < m_samples.size(); i++)
+	std::vector<double> values(size_t(n));
+	for (int i = 0; i < m_sample_count; i++)
 	{
-		double result = engine.evaluate(m_samples[i]);
-		m_preview->item(i, 1)->setText(
-			std::isnan(result) ? QStringLiteral("NaN")
-			                   : QString::number(result, 'g', 6));
+		bool missing = false;
+		for (int k = 0; k < n; k++)
+		{
+			auto &col = m_samples[m_bound[k]];
+			values[size_t(k)] = i < col.size() ? col[i] : std::nan("");
+			missing = missing || std::isnan(values[size_t(k)]);
+		}
+		m_preview->item(i, n)->setText(formatValue(missing ? std::nan("") : engine.evaluate(values)));
 	}
 
-	// Auto-generate column name: replace standalone x with column name.
-	if (m_auto_name) {
-		m_name_edit->setText(replaceX(formula_text, m_column_name));
+	// Columns bound to a variable that the formula does not read.
+	auto used = engine.used_columns();
+	QStringList unused;
+	for (int k = 0; k < n; k++)
+	{
+		if (std::find(used.begin(), used.end(), k) == used.end())
+			unused << QStringLiteral("%1 (%2)").arg(variableName(k), m_column_names.value(m_bound[k]));
+	}
+	if (unused.isEmpty())
+		m_unused_label->hide();
+	else
+	{
+		m_unused_label->setText(tr("Not used in the formula: %1").arg(unused.join(QStringLiteral(", "))));
+		m_unused_label->show();
+	}
+
+	// Auto-generate the column name: the formula with the column names in place of the variables.
+	if (m_auto_name)
+	{
+		std::vector<std::string> names;
+		for (int k = 0; k < n; k++) names.push_back(m_column_names.value(m_bound[k]).toStdString());
+		m_name_edit->setText(QString::fromStdString(
+			FormulaEngine::substitute_columns(formula_text.toStdString(), names, false)));
 	}
 
 	m_buttons->button(QDialogButtonBox::Ok)->setEnabled(true);

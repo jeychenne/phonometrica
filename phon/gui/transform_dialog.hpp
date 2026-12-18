@@ -15,10 +15,11 @@
  *                                                                                                                     *
  * Created: 03/04/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Dialog for applying a user-defined formula to a numeric column. Provides a formula input field with live   *
- *          preview, a column name field with auto-generation, and a help summary of available functions.              *
+ * Purpose: Dialog for computing a numeric column from a formula over one to nine numeric columns, bound to the        *
+ *          variables x, y, z (or x1 ... x9). Provides the column bindings, a formula input field with live preview,   *
+ *          a column name field with auto-generation, and a help summary of available functions.                       *
  *                                                                                                                     *
- ***********************************************************************************************************************/
+ **********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_TRANSFORM_DIALOG_HPP
 #define PHONOMETRICA_TRANSFORM_DIALOG_HPP
@@ -28,6 +29,8 @@
 #include <QTableWidget>
 #include <QLabel>
 #include <QDialogButtonBox>
+#include <QGridLayout>
+#include <QPushButton>
 #include <QVector>
 
 namespace phonometrica {
@@ -38,9 +41,11 @@ class TransformDialog final : public QDialog
 
 public:
 
-	/// @param column_name  Display name of the column being transformed.
-	/// @param samples      First few values from the column (for the live preview).
-	TransformDialog(const QString &column_name, const QVector<double> &samples, QWidget *parent = nullptr);
+	/// @param column_names  Names of the numeric columns that can be bound to a variable.
+	/// @param samples       First few values of each of these columns (for the live preview), in the same order.
+	/// @param bound         Columns bound to x, y, z... when the dialog opens (indices into column_names; at least one).
+	TransformDialog(const QStringList &column_names, const QVector<QVector<double>> &samples, const QList<int> &bound,
+	                QWidget *parent = nullptr);
 
 	/// The formula entered by the user.
 	QString formula() const;
@@ -48,18 +53,30 @@ public:
 	/// The name chosen for the new column.
 	QString newColumnName() const;
 
+	/// The columns bound to x1, x2... (indices into column_names).
+	QList<int> boundColumns() const { return m_bound; }
+
 private:
 
+	void rebuildBindings();
+	void rebuildPreview();
 	void updatePreview();
+	QString variableName(int k) const;
 
+	QGridLayout *m_binding_grid = nullptr;
+	QPushButton *m_add_button = nullptr;
 	QLineEdit *m_formula_edit = nullptr;
 	QLineEdit *m_name_edit = nullptr;
 	QTableWidget *m_preview = nullptr;
+	QLabel *m_variables_label = nullptr;
 	QLabel *m_error_label = nullptr;
+	QLabel *m_unused_label = nullptr;
 	QDialogButtonBox *m_buttons = nullptr;
 
-	QVector<double> m_samples;
-	QString m_column_name;
+	QStringList m_column_names;
+	QVector<QVector<double>> m_samples;
+	QList<int> m_bound;
+	int m_sample_count = 0;
 	bool m_auto_name = true;
 };
 

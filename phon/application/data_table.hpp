@@ -42,16 +42,29 @@ struct FilterRuleData
 };
 
 
-/// How a column was computed from another one by a transformation (the Transform dialog): its source column, the
-/// formula in x ("log(x)") and the unit of the source. It lets results be shown back on the original scale.
+/// How a column was computed from other columns by a formula (the Transform dialog): its source column, the formula
+/// ("log(x)", "y - x") and the unit of the source. A formula over several columns also has the other columns (those of
+/// y, z or x2 ... x9) and their units. The origin of a one-column formula, written in x, lets results be shown back on
+/// the original scale.
 struct ColumnOrigin
 {
-	String source;
+	String source;               // the column of x (x1)
 	String expression;
 	String source_unit;
+	Array<String> more_sources;  // the columns of x2, x3... (formulas over several columns)
+	Array<String> more_units;    // their units, in the same order
 
 	bool empty() const { return expression.empty(); }
+
+	/// True if the column was computed from a single column.
+	bool single() const { return more_sources.empty(); }
 };
+
+/// Write the further input columns of `origin` (more_sources) as <Input column="..." unit="..."/> children of `node`.
+void write_origin_inputs(xml_node node, const ColumnOrigin &origin);
+
+/// Read the <Input> children of `node` into origin.more_sources and origin.more_units.
+void read_origin_inputs(xml_node node, ColumnOrigin &origin);
 
 
 class DataTable : public Document

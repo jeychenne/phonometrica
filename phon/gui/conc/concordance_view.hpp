@@ -165,6 +165,7 @@ private:
 	void onContextMenu(const QPoint &pos);
 	void onRecodeColumn(int section);
 	void onTransformColumn(int section);
+	void openFormulaDialog(const QList<int> &initial);
 	void onConvertToText(int section);
 
 	void onToggleMatchInfo(bool visible);
