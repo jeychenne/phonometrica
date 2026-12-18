@@ -3196,7 +3196,12 @@ exact.
 Newton's method on the log posterior (likelihood × prior), and the posterior is approximated by
 a normal distribution at the mode, whose mean is moved by the simplified Laplace correction
 (Tierney & Kadane, 1986; Rue, Martino & Chopin, 2009), which accounts for the skewness of the
-posterior; the SD and the interval are those of that normal distribution. The mode exists also
+posterior. The SD, the interval and pd are those of the exact posterior, up to a small sampling error: coefficient
+values are drawn around the mode (from a Student *t* distribution with the shape of the normal approximation, moved
+and widened where the posterior turns out to be much wider than it) and weighted by the posterior, and the
+differences between the weighted draws and the normal approximation correct it. On a small binary sample the
+normal approximation alone made the SDs a few percent too small and put a bound of the interval up to a third of an
+SD off. The post hoc functions take the normal distribution with the reported mean and SD. The mode exists also
 when the data are separated (see `Separation`_): the likelihood then rules out one side, and the
 prior the other. The correction of the mean is a first-order term, which grows without limit there as the prior gets
 wider; it is therefore limited to 2.5 SDs of the normal approximation (on separated data with a prior
@@ -3224,9 +3229,11 @@ approximated by a normal distribution: its covariance is the inverse of the curv
 posterior in the coefficients and the random effects at their conditional mode (the observed
 information, the same matrix as in the Laplace approximation of :math:`p(\boldsymbol{\theta} \mid y)`),
 and its mean is the conditional mode moved by the simplified Laplace correction, as for models
-without random effects. For a Gaussian response this distribution is exact. Where the exact integrand is far from it
-(the same models, when the correction varies strongly with the coefficients), the mean and covariance are taken from
-the quadrature over the coefficients that the correction uses. Its covariance is
+without random effects. For a Gaussian response this distribution is exact. For the binomial, Poisson and negative
+binomial models with one random term, the mean and covariance are taken from the quadrature over the coefficients
+that the correction uses (its error for the part of the integrand that is quadratic in the coefficients removed), so
+that with binary data and two or three observations per speaker the posterior SDs of the coefficients are not too
+small either. The covariance of the normal approximation is
 computed from the matrix of the random effects, sparse as in the frequentist fit, so that a model
 with thousands of groups costs about as much at each value of the hyperparameters as one evaluation
 of its posterior. The coefficients are then averaged over the hyperparameters
@@ -3455,7 +3462,10 @@ and the posterior of a group SD shifted towards zero, and with a Student *t* res
 :math:`\nu` is close to 2. A random intercept written ``s(g, bs=re)`` adds an importance-sampling
 correction for both (see `Smooth terms in Bayesian models`_). The bounds of the interval of a
 hyperparameter rest on the tails of its posterior and are less accurate than its mean, especially
-for a standard deviation close to zero.
+for a standard deviation close to zero. With three or more hyperparameters, and in GAMs, the
+points are drawn at random (with a fixed seed), and the bounds of a hyperparameter's interval rest
+on the few points in its tails: they carry a sampling error of a few tenths of the hyperparameter's
+posterior SD, much larger than that of its mean or of the coefficients.
 
 The number of points and, for the sampling rule, the effective sample size of their weights are
 printed under the hyperparameters and available from scripts (``integration_points`` and
@@ -3507,7 +3517,12 @@ within a tenth of a posterior standard deviation and posterior standard deviatio
    data the correction is negligible and costs little; on a small sample it takes up to a
    second and matters. On a test case with 83 binary observations and three smooths, it
    changes posterior standard deviations by up to 19%, after which they are within 5% of
-   Stan's, and WAIC and LOO within half a unit. The same draws are used for WAIC and LOO.
+   Stan's, and WAIC and LOO within half a unit. The same draws give the credible intervals
+   and pd of the coefficients, which can then be asymmetric around the mean; the post hoc
+   functions and ``predict()`` take the mixture of Gaussian approximations moved and rescaled
+   to the corrected mean and SD. The correction itself has a small sampling error: fitting
+   the same model with its levels in another order, which changes the draws, can move a
+   posterior SD by a few tenths of a percent and a bound by a few hundredths of an SD.
 
 The standard deviation of a smooth is reported with the hyperparameters, as ``sd(s(x))``
 (one row per level for a by-factor smooth, e.g. ``sd(s(x:a))``, and one per variable for a
@@ -3550,12 +3565,15 @@ frequentist test statistics:
   For mixed-effects models, Gaussian models without random effects and negative binomial,
   beta and Student *t* models without random effects, these are quantiles of the mixture
   posterior (accounting for the uncertainty of the variance and dispersion parameters), not
-  of a single Gaussian.
+  of a single Gaussian. For binomial and Poisson models without random effects, and for GAMs
+  outside the Gaussian family, they are quantiles of weighted draws from the posterior (see
+  `Estimation method`_ and `Smooth terms in Bayesian models`_).
 - **pd**: the probability of direction, defined as
   :math:`\max\!\bigl(P(\beta > 0),\, P(\beta < 0)\bigr)`. This is the
   Bayesian counterpart to the frequentist *p*-value. A pd of 0.975 means there is a 97.5%
   posterior probability that the effect has the same sign as the estimate. pd comes from the same
-  posterior distribution as the credible interval (for mixed models, the CDF of the mixture at 0),
+  posterior distribution as the credible interval (for mixed models, the CDF of the mixture at 0;
+  where the interval comes from weighted draws, the weight of the draws on either side of 0),
   so that it is at least 0.975 exactly when the 95% credible interval excludes 0. Significance codes
   are based on pd thresholds: \*\*\* (:math:`\mathrm{pd} \geq 0.999`),
   \*\* (:math:`\mathrm{pd} \geq 0.99`), \* (:math:`\mathrm{pd} \geq 0.975`),
@@ -3616,7 +3634,10 @@ frequentist test statistics:
   and of the smooths, the dispersion parameters) that the fit computes anyway to average over them (see `Estimation
   method`_). With one or two hyperparameters this integral is a quadrature, whose error is negligible. With three or
   more, and in GAMs, it is computed by sampling: its Monte Carlo error is printed with it (``Monte Carlo SE``), and it is
-  said to be unknown when the sampling was too uneven for it to be estimated. For a Gaussian response this is the whole
+  said to be unknown when the sampling was too uneven for it to be estimated. In mixed models with three or more
+  hyperparameters, half as many points again are drawn for this integral alone, from a distribution with heavier tails
+  that follows the spread of the first ones, so that a posterior with a long ridge (the correlation of a random slope
+  under an LKJ(1) or LKJ(2) prior, with few speakers) is neither missed nor overweighted. For a Gaussian response this is the whole
   error. For the other families the coefficients and the random effects are integrated out by the Laplace
   approximation. With one random term (binomial, Poisson and negative binomial families), Phonometrica corrects it:
   given the coefficients, the random effects of different speakers are independent, so that the exact integral is a
@@ -3836,7 +3857,11 @@ fixed-effect coefficient as a smooth density curve. Each curve summarises *all* 
 information about that coefficient that the data and prior together provide —
 including its mean, its credible interval, and any asymmetry — in a single picture.
 The curves are drawn from the distribution that the coefficient table summarises: the mean,
-the SD, the credible interval and pd of the table are those of the curve.
+the SD, the credible interval and pd of the table are those of the curve. For binomial and Poisson
+models without random effects and for GAMs outside the Gaussian family, whose interval and pd
+come from weighted draws (see `Summary tab (Bayesian mode)`_), the curve has the table's mean and
+SD but the shape of the approximation the post hoc functions use, and its quantiles can differ from
+the table's by a few hundredths of an SD.
 
 The **Predictors** check-list above the plot lets you toggle individual coefficients
 on and off. With several coefficients displayed, the relative widths of the curves

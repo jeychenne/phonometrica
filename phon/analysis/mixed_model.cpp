@@ -6430,14 +6430,17 @@ static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
 //          cell of a point outside it gets the value of its neighbours inside;
 //          a mode on a bound: along that axis, the log density interpolated
 //          between the points (see below);
-//   d ≥ 3: the mean over the N points of e^{lp_k} / q(z_k), with the weights
-//          before truncation, and every point that failed or fell outside the
-//          box counted as 0 in N (importance_log_mean, psis.hpp, which also
-//          gives the Monte Carlo error, from the spread of the ratios).
+//   d ≥ 3: the mean of e^{lp_k} / q(z_k) over the N points and N/2 more
+//          drawn for this integral alone from a heavier-tailed proposal (see
+//          the rule; q is then the mixture of the two proposals), with the
+//          weights before truncation, and every point that failed or fell
+//          outside the box counted as 0 (importance_log_mean, psis.hpp, which
+//          also gives the Monte Carlo error, from the spread of the ratios).
 // Against quadrature on Gaussian mixed models (audit A6, check_lml_rule.R)
 // this takes the error of the Laplace value at the mode, −0.01 to −0.34 with
 // two or three hyperparameters and up to +0.57 with four, to about 5e-4
-// (d = 2) and to the Monte Carlo error (d ≥ 3, 0.01 to 0.06). The Laplace
+// (d = 2) and to the Monte Carlo error (d ≥ 3, 0.01 to 0.06; within 0.08
+// with a correlated slope, fix batch 26). The Laplace
 // approximation in (β, u) of each p̃(y, θ_k) remains for other responses.
 
 // The rule's output: the points, their weights and what was seen.
@@ -6850,6 +6853,8 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 		const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
 		const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
 		constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+		std::vector<Eigen::VectorXd> at_z;     // the points kept, their log target and log proposal density
+		std::vector<double> at_lp, at_lq;
 		std::vector<AxisDensity> axes((size_t) d);
 		for (intptr_t j = 0; j < d; j++)
 		{
@@ -6912,10 +6917,100 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			if (!(q > 0)) continue;
 			keep(th, std::move(r));
 			log_w.push_back(lp - std::log(q));
+			at_z.push_back(z);
+			at_lp.push_back(lp);
+			at_lq.push_back(std::log(q));
 		}
 		out.n_points = N;
-		// The integral: log_w before truncation, the N points counted.
-		const ImportanceMean im = importance_log_mean(log_w, N);
+		// The integral (see "The log marginal likelihood" above): the N points
+		// of the rule and M = N/2 more, drawn for it alone from a multivariate t
+		// with 3 degrees of freedom centred at the mode, whose scale matrix is
+		// the covariance of the weighted points (ratios before truncation; its
+		// eigenvalues at least 1) times 1.5²: along a ridge that bends away
+		// from the axes (a correlation of random slopes close to ±1 with LKJ(1)
+		// or LKJ(2)) the rule's proposal has too little mass, a few of its
+		// points get huge ratios, and the integral is either missed (most
+		// seeds: 0.06 to 0.10 too low, the error 3 to 5 times its stated SE)
+		// or overshot (1 or 2 seeds of 30: up to +0.8, SE unknown), and the
+		// covariance of the weighted points stretches along that ridge. The
+		// N + M ratios are taken against the mixture of the two proposals in
+		// proportion to their numbers (the balance heuristic of multiple
+		// importance sampling, Veach & Guibas 1995), every point that failed or
+		// fell outside the box counted as 0. On 6 data sets with a correlated
+		// slope over 30 seeds (fix batch 26): errors within 0.08 against exact
+		// values, 1 % of them beyond twice their stated SE (25 % before); the
+		// ordinary cases (uncorrelated slopes, crossed intercepts, LKJ(4)) as
+		// before, errors within 0.05. The points of the second stage are used
+		// for nothing else: everything else the fit reports comes from the
+		// rule's own points. (Binomial, 6 hyperparameters, schwa data of the
+		// test suite: the rule alone put the integral 0.06 to 0.24 too low over
+		// six seeds, below a reference with 16 N more points; with the second
+		// stage the errors spread on both sides of it, as their SE says.)
+		const intptr_t M = N / 2;
+		std::vector<double> log_r;
+		if (!at_z.empty() && M > 0)
+		{
+			double top = -inf;
+			for (size_t i = 0; i < at_z.size(); i++) top = std::max(top, at_lp[i] - at_lq[i]);
+			double sr = 0.0;
+			Eigen::VectorXd mean_z = Eigen::VectorXd::Zero(d);
+			Eigen::MatrixXd second = Eigen::MatrixXd::Zero(d, d);
+			for (size_t i = 0; i < at_z.size(); i++)
+			{
+				const double r = std::exp(at_lp[i] - at_lq[i] - top);
+				sr += r;
+				mean_z += r * at_z[i];
+				second += r * at_z[i] * at_z[i].transpose();
+			}
+			mean_z /= sr;
+			const Eigen::MatrixXd cov_z = second / sr - mean_z * mean_z.transpose();
+			Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (cov_z + cov_z.transpose()));
+			constexpr double S_DF = 3.0, S_INFLATE = 1.5;
+			Eigen::VectorXd lam = es.eigenvalues();
+			if (!lam.allFinite()) lam.setOnes();
+			lam = lam.cwiseMax(1.0) * (S_INFLATE * S_INFLATE);
+			const Eigen::MatrixXd L = es.eigenvectors() * lam.cwiseSqrt().asDiagonal();
+			const Eigen::MatrixXd L_inv = lam.cwiseSqrt().cwiseInverse().asDiagonal() * es.eigenvectors().transpose();
+			const double dd = (double) d;
+			const double t_const = std::lgamma(0.5 * (S_DF + dd)) - std::lgamma(0.5 * S_DF) - 0.5 * dd * std::log(S_DF * M_PI)
+			                       - 0.5 * lam.array().log().sum();
+			auto log_q2 = [&](const Eigen::VectorXd &z) {
+				return t_const - 0.5 * (S_DF + dd) * std::log1p((L_inv * z).squaredNorm() / S_DF);
+			};
+			const double a1 = std::log((double) N / (double) (N + M)), a2 = std::log((double) M / (double) (N + M));
+			auto log_mix = [&](double l1, double l2) {
+				const double u = a1 + l1, v = a2 + l2, m = std::max(u, v);
+				return m + std::log(std::exp(u - m) + std::exp(v - m));
+			};
+			// Over the region of the axis tables, |z_c| ≤ 15 on every axis
+			// (as the rules of one and two hyperparameters): beyond it, the
+			// heavy tails of the second proposal reach values where the target
+			// is not computed reliably (a correlation of tanh(26) is 1 to
+			// double precision), and the posterior holds nothing there that the
+			// rule would not have reported (hyper_tail_mass).
+			auto in_range = [](const Eigen::VectorXd &z) { return z.cwiseAbs().maxCoeff() <= 15.0; };
+			for (size_t i = 0; i < at_z.size(); i++)
+				if (in_range(at_z[i])) log_r.push_back(at_lp[i] - log_mix(at_lq[i], log_q2(at_z[i])));
+			NormalStream normal(hyper_rule_seed() + 2u);
+			for (intptr_t k = 0; k < M; k++)
+			{
+				Eigen::VectorXd g(d);
+				for (intptr_t c = 0; c < d; c++) g[c] = normal();
+				double chi2 = 0;
+				for (int c = 0; c < (int) S_DF; c++) { const double e = normal(); chi2 += e * e; }
+				const Eigen::VectorXd z = L * g / std::sqrt(chi2 / S_DF);
+				const Eigen::VectorXd th = theta_star + T * z;
+				if (!in_range(z) || !inside(th)) continue;
+				const double f = ev.target(th);
+				out.n_eval++;
+				if (!objective_valid(f)) continue;
+				double q_axes = 1.0;
+				for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
+				const double q1 = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+				log_r.push_back(nlp0 - f - log_mix(std::log(q1), log_q2(z)));
+			}
+		}
+		const ImportanceMean im = log_r.empty() ? importance_log_mean(log_w, N) : importance_log_mean(log_r, N + M);
 		out.log_integral = im.log_mean + std::log(std::abs(T.determinant()));
 		out.log_integral_se = im.se;
 		out.log_integral_k = im.k;
@@ -8456,8 +8551,9 @@ struct GroupPass
 	// normal approximation times exp ψ, on the points of the rule of degree 5.
 	// With `moments`, the mean and covariance of β given θ_k under the same
 	// weights (the normal approximation times e^ψ, on the points of the rule):
-	// moments->first β − β̂, moments->second Var(β); left empty unless the
-	// rule was re-centred (see below).
+	// moments->first β − β̂, moments->second Var(β), the rule's error for the
+	// quadratic part of ψ removed (see below); left empty where they could not
+	// be computed.
 	double run(intptr_t k, const std::vector<double> *dist, Rows *rows_out,
 	           std::pair<Eigen::VectorXd, Eigen::MatrixXd> *moments = nullptr) const
 	{
@@ -8574,11 +8670,12 @@ struct GroupPass
 			std::fill(hi.begin(), hi.end(), -HUGE_VAL);
 			std::fill(bad.begin(), bad.end(), 0);
 		};
-		std::vector<double> psi_at(nodes.size());
+		std::vector<double> psi_at(nodes.size()), w_at(nodes.size());
 		for (size_t j = 0; j < nodes.size(); j++)
 		{
 			if (!at_node(nodes[j].first, nodes[j].second)) return nan;
 			psi_at[j] = psi_last;
+			w_at[j] = nodes[j].second;
 		}
 		// The points evaluated last, in z, and ψ there.
 		std::vector<Eigen::VectorXd> z_at;
@@ -8641,20 +8738,85 @@ struct GroupPass
 				if (!at_node(z, w2)) return nan;
 				z_at[j] = z;
 				psi_at[j] = psi_last;
+				w_at[j] = w2;
 			}
 		}
 		if (!(acc > 0.0)) return nan;
-		// The moments only where the rule was re-centred (β given θ clearly
-		// not normal): elsewhere 2p² + 1 points estimate a covariance less
-		// well than the normal approximation is (1,000 levels of 20 Poisson
-		// rows: the SD of the intercept 5 % too small against Stan, where the
-		// normal approximation is within 0.5 %).
-		if (moments && recentred)
+		// The moments of β given θ_k under e^ψ (see the comment of the function).
+		// The rule's own moments are off where ψ is far from constant, even if
+		// it is smooth: with a gradient of 1 (a mean shifted by one SD, as on
+		// 1,000 levels of 20 Poisson rows) 2p² + 1 points put the SD of the
+		// intercept 5 % low, where the normal approximation is within 0.5 % of
+		// Stan. So the rule's error is removed for the quadratic part of ψ
+		// (control variate): ψ_q, the quadratic fitted to ψ over the points (as
+		// above), has exact moments, mean (I − C)⁻¹g and covariance (I − C)⁻¹,
+		// and the rule's moments under e^ψ are corrected by the difference
+		// between the exact ones and the rule's under e^{ψ_q} on the same
+		// points; what remains is the rule's error on ψ − ψ_q. Against exact
+		// posteriors (fix batch 26) the coefficient SDs of binary sets with 2
+		// to 12 rows per level came from 0.92-0.99 of the exact ones to
+		// 0.97-1.00, and those of 1,000 levels of 20 rows stayed within 0.5 %
+		// of Stan's. Without the quadratic (I − C not positive definite) or
+		// with the rule of degree 3 (too few points to fit it): the rule's own
+		// moments where it was re-centred, the normal approximation elsewhere.
+		if (moments)
 		{
-			const Eigen::VectorXd ez = mz / acc;
-			const Eigen::MatrixXd cz = mzz / acc - ez * ez.transpose();
-			moments->first = A * ez;
-			moments->second = A * cz * A.transpose();
+			Eigen::VectorXd ez = mz / acc;
+			Eigen::MatrixXd cz = mzz / acc - ez * ez.transpose();
+			bool use = recentred;
+			if (degree5)
+			{
+				const intptr_t nf = 1 + p + p * (p + 1) / 2;
+				Eigen::MatrixXd F((Eigen::Index) z_at.size(), nf);
+				Eigen::VectorXd v((Eigen::Index) z_at.size());
+				for (size_t j = 0; j < z_at.size(); j++)
+				{
+					const Eigen::VectorXd &z = z_at[j];
+					intptr_t c = 0;
+					F((Eigen::Index) j, c++) = 1.0;
+					for (intptr_t a = 0; a < p; a++) F((Eigen::Index) j, c++) = z[a];
+					for (intptr_t a = 0; a < p; a++)
+						for (intptr_t b = a; b < p; b++) F((Eigen::Index) j, c++) = (a == b ? 0.5 : 1.0) * z[a] * z[b];
+					v[(Eigen::Index) j] = psi_at[j];
+				}
+				const Eigen::VectorXd coef = F.colPivHouseholderQr().solve(v);
+				Eigen::VectorXd g(p);
+				Eigen::MatrixXd C(p, p);
+				intptr_t c = 1;
+				for (intptr_t a = 0; a < p; a++) g[a] = coef[c++];
+				for (intptr_t a = 0; a < p; a++)
+					for (intptr_t b = a; b < p; b++) { C(a, b) = coef[c]; C(b, a) = coef[c]; c++; }
+				Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Eigen::MatrixXd::Identity(p, p) - C);
+				if (coef.allFinite() && es.eigenvalues().minCoeff() > 0.05)
+				{
+					const Eigen::MatrixXd Sq = es.eigenvectors() * es.eigenvalues().cwiseInverse().asDiagonal()
+					                           * es.eigenvectors().transpose();
+					const Eigen::VectorXd fitted = F * coef;
+					const double top = fitted.maxCoeff();
+					double q0 = 0.0;
+					Eigen::VectorXd q1 = Eigen::VectorXd::Zero(p);
+					Eigen::MatrixXd q2 = Eigen::MatrixXd::Zero(p, p);
+					for (size_t j = 0; j < z_at.size(); j++)
+					{
+						const double W = w_at[j] * std::exp(fitted[(Eigen::Index) j] - top);
+						q0 += W;
+						q1 += W * z_at[j];
+						q2 += W * z_at[j] * z_at[j].transpose();
+					}
+					if (q0 > 0.0)
+					{
+						const Eigen::VectorXd eq = q1 / q0;
+						ez += Sq * g - eq;
+						cz += Sq - (q2 / q0 - eq * eq.transpose());
+						use = true;
+					}
+				}
+			}
+			if (use && ez.allFinite() && Eigen::LLT<Eigen::MatrixXd>(cz).info() == Eigen::Success)
+			{
+				moments->first = A * ez;
+				moments->second = A * cz * A.transpose();
+			}
 		}
 		for (size_t i = 0; i < nn; i++)
 		{
@@ -9670,7 +9832,7 @@ static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule
 		// pd from the CDF of the mixture at 0, the distribution of the
 		// interval and the median (audit A5b-F10).
 		const double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp(mean >= 0 ? p_positive : 1.0 - p_positive, 0.0, 1.0);
+		model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{

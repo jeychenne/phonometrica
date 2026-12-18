@@ -733,8 +733,9 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 	r.lower = dist.quantile(q_lo);
 	r.upper = dist.quantile(q_hi);
 	const double p_positive = 1.0 - dist.cdf(0.0);
-	const double pd = (r.mean >= 0) ? p_positive : 1.0 - p_positive;
-	r.pd = std::clamp(pd, 0.0, 1.0);
+	// max(P(> 0), P(< 0)), as the manual defines pd: not the side of the
+	// mean, which a skewed posterior can put opposite to most of its mass.
+	r.pd = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
 	return r;
 }
 

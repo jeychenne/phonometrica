@@ -39,6 +39,7 @@
 #include <phon/analysis/family.hpp>
 #include <phon/analysis/waic.hpp>
 #include <phon/analysis/psis.hpp>
+#include <phon/analysis/hyper_rule.hpp>
 
 namespace phonometrica::stats {
 
@@ -723,7 +724,7 @@ bool gaussian_posterior(Model &model, const PriorSpec &priors, const FixedEffect
 		model.ci_upper[j] = mix.quantile(0.975, mean[j], sd);
 		model.posterior_median[j] = mix.quantile(0.5, mean[j], sd);
 		const double p_pos = 1.0 - mix.cdf(0.0);
-		model.pd[j] = std::clamp(mean[j] >= 0 ? p_pos : 1.0 - p_pos, 0.0, 1.0);
+		model.pd[j] = std::clamp(std::max(p_pos, 1.0 - p_pos), 0.0, 1.0);
 	}
 	for (intptr_t i = 0; i < p; i++)
 	{
@@ -981,7 +982,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	//
 	//   δ = ½ Σ_i ℓ'''(η̂_i) (Σ x_i)(x_i'Σx_i) = A'(½ ℓ''' ∘ σ²_η),  A = XΣ,
 	//
-	// whose SD and interval are those of N(β̂ + δ, Σ). Checked against the
+	// (for the SD and the interval, see below). Checked against the
 	// exact posterior (two-dimensional quadrature) on 13 data sets, from 200
 	// observations to complete separation: the mean is closer to the exact
 	// mean than β̂ in every case, by a factor 3 to 100, and so are the bounds
@@ -1015,6 +1016,132 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		if (delta.allFinite()) beta_post += delta;
 	}
 
+	// ── SD, interval and pd from weighted draws (fix batch 26, audit A5b-F11)
+	//
+	// N(β̂ + δ, Σ) has the mean right but not the shape: on a small binary
+	// sample the posterior is skewed, with its SD 2 to 7 % larger than that of
+	// the normal approximation and a bound 0.2 to 0.3 SD off, up to n = 120
+	// (audit, exact quadrature). Without hyperparameters its exact shape is
+	// cheap: T draws from a multivariate t with 5 degrees of freedom centred
+	// at the mode with scale Σ (antithetic pairs), weighted by the posterior
+	// over that density (W, truncated at their mean times √T, Ionides 2008)
+	// and by N(β̂, Σ) over it (U). The covariance, the quantiles and P(β > 0)
+	// are those of N(β̂, Σ), known exactly, plus the difference between the
+	// same quantity over the draws under W and under U (control variates, as
+	// for the correction of Bayesian GAMs: the difference vanishes where the
+	// posterior is normal, and is far less noisy than either estimate). The
+	// mean stays β̂ + δ. T is about what a quarter of a second allows, at most
+	// 64 000 (with 16 000 the bounds of the audit's cases were up to 0.066 SD
+	// off, with 64 000 0.03); below 1000 (tens of thousands of rows, where
+	// the posterior is normal to within its rounding) the normal
+	// approximation is kept.
+	Eigen::MatrixXd post_var = Sigma;
+	std::vector<DrawSummary> from_draws;
+	{
+		const double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
+		const intptr_t T = 2 * (intptr_t) std::min(32000.0, 0.5 * 2.5e8 / cost);
+		// The scale of the draws is the upper triangular A with A A' = Σ (the
+		// Cholesky factor of Σ with its rows and columns in reverse order,
+		// reversed): a change of origin or unit of a predictor maps β by an
+		// upper triangular matrix M (the intercept comes first), and A to M A,
+		// so that the draws, and every summary, follow it exactly.
+		auto upper_factor = [](const Eigen::MatrixXd &V, Eigen::MatrixXd &A) {
+			Eigen::LLT<Eigen::MatrixXd> llt(V.reverse());
+			if (llt.info() != Eigen::Success) return false;
+			A = Eigen::MatrixXd(llt.matrixL()).reverse();
+			return true;
+		};
+		Eigen::MatrixXd L0;
+		if (T >= 1000 && upper_factor(Sigma, L0) && std::isfinite(logpost))
+		{
+			constexpr double DF = 5.0;
+			Eigen::MatrixXd draws(T, p);
+			Eigen::VectorXd log_w(T), log_u(T), W, U;
+			NormalStream normal_draw(20261226u);
+			// Draws from a t centred at `centre` with scale L L'; W and U as
+			// above (U against N(β̂, Σ)); the effective sample size of W.
+			const Eigen::MatrixXd L0_inv = L0.triangularView<Eigen::Upper>().solve(Eigen::MatrixXd::Identity(p, p));
+			auto draw = [&](const Eigen::VectorXd &centre, const Eigen::MatrixXd &L) -> double {
+				Eigen::VectorXd g(p);
+				double scale = 1.0;
+				for (intptr_t t = 0; t < T; t++)
+				{
+					if (t % 2 == 0)
+					{
+						for (intptr_t j = 0; j < p; j++) g[j] = normal_draw();
+						double chi2 = 0;
+						for (int c = 0; c < (int) DF; c++) { const double e = normal_draw(); chi2 += e * e; }
+						scale = 1.0 / std::sqrt(chi2 / DF);
+					}
+					else
+						g = -g;
+					const Eigen::VectorXd u = scale * g;   // L⁻¹(β − centre)
+					const Eigen::VectorXd b = centre + L * u;
+					draws.row(t) = b.transpose();
+					ColVector<double> e = Xm * b;
+					if (off.size() == n) e += off;
+					const double lp = fam.loglik_at(y, e, fam.linkinv(e)) - fp.nll(b);
+					const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
+					log_w[t] = std::isfinite(lp) ? lp - logpost - log_q : -std::numeric_limits<double>::infinity();
+					log_u[t] = -0.5 * (L0_inv * (b - beta_map)).squaredNorm() - log_q;
+				}
+				if (!std::isfinite(log_w.maxCoeff())) return 0.0;
+				W = (log_w.array() - log_w.maxCoeff()).exp();
+				W /= W.sum();
+				U = (log_u.array() - log_u.maxCoeff()).exp();
+				U /= U.sum();
+				return 1.0 / W.squaredNorm();
+			};
+			double ess = draw(beta_map, L0);
+			// Far from the normal approximation (separated data, whose posterior
+			// rests on the prior on one side, far beyond the curvature at the
+			// mode): the t again, at the mean and with the covariance of the
+			// weighted draws, up to three times while fewer than half of the
+			// draws count; the estimates are then those of the weighted draws
+			// alone (the normal approximation is no reference there).
+			bool adapted = false;
+			for (int pass = 0; pass < 3 && ess > 0.0 && ess < 0.5 * (double) T; pass++)
+			{
+				const Eigen::VectorXd m = draws.transpose() * W;
+				const Eigen::MatrixXd c = draws.rowwise() - m.transpose();
+				Eigen::MatrixXd V = c.transpose() * W.asDiagonal() * c;
+				V = 0.5 * (V + V.transpose()).eval();
+				Eigen::MatrixXd A;
+				if (!m.allFinite() || !upper_factor(V, A)) break;
+				ess = draw(m, A);
+				adapted = true;
+			}
+			if (ess > 0.0)
+			{
+				W = W.cwiseMin(std::sqrt((double) T) / (double) T);
+				W /= W.sum();
+				const Eigen::VectorXd mean_w = draws.transpose() * W;
+				const Eigen::MatrixXd cw = draws.rowwise() - mean_w.transpose();
+				Eigen::MatrixXd corrected = cw.transpose() * W.asDiagonal() * cw;
+				if (!adapted)
+				{
+					const Eigen::VectorXd mean_u = draws.transpose() * U;
+					const Eigen::MatrixXd cu = draws.rowwise() - mean_u.transpose();
+					corrected += Sigma - cu.transpose() * U.asDiagonal() * cu;
+				}
+				corrected = 0.5 * (corrected + corrected.transpose()).eval();
+				if (Eigen::LLT<Eigen::MatrixXd>(corrected).info() == Eigen::Success) post_var = corrected;
+				const std::vector<double> probs = {0.025, 0.5, 0.975};
+				const Eigen::VectorXd none;
+				for (intptr_t j = 0; j < p; j++)
+				{
+					const double sd_j = std::sqrt(std::max(Sigma(j, j), 0.0));
+					std::vector<double> ref_q(probs.size());
+					for (size_t a = 0; a < probs.size(); a++)
+						ref_q[a] = beta_map[j] + sd_j * boost::math::quantile(boost::math::normal_distribution<double>(), probs[a]);
+					const double ref_cdf0 = sd_j > 0 ? boost::math::cdf(boost::math::normal_distribution<double>(), -beta_map[j] / sd_j)
+					                                  : (beta_map[j] >= 0 ? 0.0 : 1.0);
+					from_draws.push_back(control_variate_summary(draws.col(j), W, adapted ? none : U, probs, ref_q, ref_cdf0));
+				}
+			}
+		}
+	}
+
 	const double z = z975();
 	static const boost::math::normal_distribution<double> normal;
 	model.posterior_mean = Array<double>(p, 0.0);
@@ -1027,11 +1154,20 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	for (intptr_t j = 0; j < p; j++)
 	{
 		const double mean = beta_post[j];
-		const double sd = std::sqrt(std::max(Sigma(j, j), 0.0));
+		const double sd = std::sqrt(std::max(post_var(j, j), 0.0));
 		model.posterior_mean[j] = mean;
 		model.posterior_mode[j] = beta_map[j];
-		model.posterior_median[j] = mean;
 		model.posterior_sd[j] = sd;
+		if ((intptr_t) from_draws.size() == p)
+		{
+			model.posterior_median[j] = from_draws[(size_t) j].q[1];
+			model.ci_lower[j] = from_draws[(size_t) j].q[0];
+			model.ci_upper[j] = from_draws[(size_t) j].q[2];
+			const double pp = from_draws[(size_t) j].p_positive;
+			model.pd[j] = std::clamp(std::max(pp, 1.0 - pp), 0.0, 1.0);
+			continue;
+		}
+		model.posterior_median[j] = mean;
 		model.ci_lower[j] = mean - z * sd;
 		model.ci_upper[j] = mean + z * sd;
 		model.pd[j] = sd > 0 ? boost::math::cdf(normal, std::abs(mean) / sd) : 1.0;
@@ -1039,10 +1175,12 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	for (intptr_t i = 0; i < p; i++)
 	{
 		model.beta[i] = beta_post[i];
-		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = Sigma(i, j);
+		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = post_var(i, j);
 	}
 	clear_tests(model, p);
-	// The table describes N(beta, vcov), as the post hoc functions do (audit A7-F9).
+	// The post hoc functions take N(beta, vcov), with the table's mean and
+	// covariance (audit A7-F9); the table's interval and pd come from the
+	// draws above, which the post hoc functions do not have.
 	model.posterior = PosteriorForm();
 	model.posterior.kind = "gaussian";
 

@@ -214,6 +214,66 @@ inline double weighted_quantile(const std::vector<std::pair<double, double>> &so
 	return sorted.back().first;
 }
 
+// Quantiles and P(x > 0) of a posterior from weighted draws, by control
+// variates (fix batch 26, audit A5b-F7 and F11): draws x_t whose weights are W
+// under the posterior and U under a reference distribution whose quantiles
+// and P(x ≤ 0) are known (ref_q, ref_cdf0); the estimate of a quantile is that
+// of the reference plus the difference between the weighted quantiles of the
+// same draws under W and under U, and so for P(x ≤ 0). The two share their
+// draws, so the difference is far less noisy than either, and it vanishes
+// where the posterior is the reference. `probs` increasing; quantiles that
+// come out in another order are replaced by those of the draws under W. With
+// U empty, those of the draws under W (ref_q and ref_cdf0 are not used).
+struct DrawSummary
+{
+	std::vector<double> q;   // at probs
+	double p_positive = 0;   // P(x > 0)
+};
+
+inline DrawSummary control_variate_summary(const Eigen::Ref<const Eigen::VectorXd> &x, const Eigen::VectorXd &W,
+                                           const Eigen::VectorXd &U, const std::vector<double> &probs,
+                                           const std::vector<double> &ref_q, double ref_cdf0)
+{
+	const intptr_t T = x.size();
+	auto summarise = [&](const Eigen::VectorXd &w, std::vector<double> &q, double &cdf0) {
+		std::vector<std::pair<double, double>> xs((size_t) T);
+		double total = 0;
+		for (intptr_t t = 0; t < T; t++) total += w[t];
+		for (intptr_t t = 0; t < T; t++) xs[(size_t) t] = {x[t], w[t] / total};
+		std::sort(xs.begin(), xs.end());
+		q.resize(probs.size());
+		for (size_t a = 0; a < probs.size(); a++) q[a] = weighted_quantile(xs, probs[a]);
+		cdf0 = 0;
+		for (auto &e : xs)
+		{
+			if (e.first > 0.0) break;
+			cdf0 += e.second;
+		}
+	};
+	std::vector<double> qw, qu;
+	double fw = 0, fu = 0;
+	summarise(W, qw, fw);
+	DrawSummary out;
+	if (U.size() != T)
+	{
+		// No reference: the weighted draws alone.
+		out.q = qw;
+		out.p_positive = std::clamp(1.0 - fw, 0.0, 1.0);
+		return out;
+	}
+	summarise(U, qu, fu);
+	out.q.resize(probs.size());
+	bool ordered = true;
+	for (size_t a = 0; a < probs.size(); a++)
+	{
+		out.q[a] = ref_q[a] + qw[a] - qu[a];
+		if (!std::isfinite(out.q[a]) || (a > 0 && out.q[a] < out.q[a - 1])) ordered = false;
+	}
+	if (!ordered) out.q = qw;
+	out.p_positive = std::clamp(1.0 - (ref_cdf0 + fw - fu), 0.0, 1.0);
+	return out;
+}
+
 // Log density of the d-dimensional Student t with `df` degrees of freedom,
 // centred at 0 with scale matrix scale² I.
 inline double mvt_log_density(const Eigen::VectorXd &z, double df, double scale)

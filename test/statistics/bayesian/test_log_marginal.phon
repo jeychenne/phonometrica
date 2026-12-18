@@ -31,6 +31,8 @@
 #     the Laplace approximation in (beta, u), s(g, bs=re) corrects it.
 #  6. The Monte Carlo error: 0 without sampling, finite with it, and the
 #     note of the comparison when it could change the reading of a factor.
+# Section 1 also checks a correlated slope along a ridge against its stated
+# Monte Carlo error (fix batch 26).
 # =====================================================================
 
 import stat_assert
@@ -96,9 +98,29 @@ for eta in [1, 2, 4] do
     var rf = LM_REF["slope_lkj" & to_string(eta)]
     var cor = fit("y ~ x + (1 + x|g)", sl_data, "gaussian", lm_prior(eta))
     check("correlated slope, LKJ(" & to_string(eta) & "): log marginal likelihood", cor.log_marginal, rf["log_marginal"], 0, EXACT_TOL_3)
+    # Two sampled integrals: within three times their combined stated
+    # error, at least EXACT_TOL_3 (fix batch 26: with the integral's second
+    # stage, measured +0.011 and -0.041 for the two terms of LKJ(1), SEs
+    # 0.032 and 0.021).
+    var bf_tol = max(EXACT_TOL_3, 3 * sqrt(cor.log_marginal_se * cor.log_marginal_se + unc.log_marginal_se * unc.log_marginal_se))
     check("log BF, correlated against uncorrelated slope, LKJ(" & to_string(eta) & ")", cor.log_marginal - unc.log_marginal,
-          rf["log_marginal"] - LM_REF["slope_uncorrelated"]["log_marginal"], 0, EXACT_TOL_3)
+          rf["log_marginal"] - LM_REF["slope_uncorrelated"]["log_marginal"], 0, bf_tol)
 end
+
+# A correlated slope whose posterior has a long ridge under LKJ(1) (9
+# speakers x 10, true slope SD 0.1: the correlation is hardly identified).
+# The sampling rule alone missed part of it (errors of -0.06 to -0.10 at 3
+# to 5 stated SEs for most seeds, +0.3 to +0.8 for a few, SE unknown); with
+# the second stage drawn for the integral alone (fix batch 26), within 0.06
+# over 30 seeds and beyond 2 SE in none of them. Exact value: quadrature
+# over the four hyperparameters by the main session (audit A6,
+# repro/A6/main_b24_ref.R, set sl5, -96.58380; data: its main_b24_gen.R,
+# seed 20270107, columns y, x, g of sl5.tsv). Measured with the engine's
+# seed: -0.021, SE 0.025 (before: -0.062, SE 0.024).
+var ridge = fit("y ~ x + (1 + x|g)", lm_data("slope_ridge"), "gaussian", lm_prior(1))
+check("correlated slope along a ridge, LKJ(1): log marginal likelihood", ridge.log_marginal, -96.58380, 0, 0.05)
+lm_true("correlated slope along a ridge, LKJ(1): within twice the stated Monte Carlo error (" & to_string(ridge.log_marginal + 96.58380) & ", SE " & to_string(ridge.log_marginal_se) & ")",
+        abs(ridge.log_marginal + 96.58380) <= 2 * ridge.log_marginal_se and ridge.log_marginal_se < 0.1)
 end_section()
 
 

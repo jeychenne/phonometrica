@@ -191,10 +191,13 @@ end
 # 0.9994, 1.0005), and the SD ratios of the coefficients the measured ones:
 # B0 0.9803 and 0.9573, B3 0.9698 and 0.9424, P1 0.9902 and 0.9916 (the
 # normal approximation of β given θ is kept where it is not far off).
+# Fix batch 26: the moments of β given θ from the rule over β at every point,
+# its error for the part of ψ quadratic in β removed: B0 0.9970 and 0.9750,
+# B3 0.9948 and 0.9860, P1 0.9954 and 0.9928.
 var GLMM = [
-    ["b0", "binomial", [0.36058, 0.30755], [0.957, 0.980], 0.62668, 1.0],
-    ["b3", "binomial", [0.466, 0.29343], [0.942, 0.970], 1.4632, 1.0],
-    ["p1", "poisson", [0.37595, 0.18183], [0.990, 0.992], 0.83817, 1.0]
+    ["b0", "binomial", [0.36058, 0.30755], [0.975, 0.997], 0.62668, 1.0],
+    ["b3", "binomial", [0.466, 0.29343], [0.986, 0.995], 1.4632, 1.0],
+    ["p1", "poisson", [0.37595, 0.18183], [0.993, 0.995], 0.83817, 1.0]
 ]
 for cs in GLMM do
     var tag = cs[1]
@@ -210,6 +213,63 @@ for cs in GLMM do
     catch err
         record_fail(tag & ": " & err.message)
     end
+end
+
+# The same models written s(g, bs=re) (fix batch 26, audit A5b-F7): the
+# interval and pd of a coefficient come from the weighted draws of the
+# importance-sampling correction, not from the normal mixture moved and
+# rescaled to their mean and SD. Exact bounds: an axis-aligned lattice of
+# step 0.25 SD over the two coefficients, trapezoid over the speaker effect
+# and over log sd(g), the CDFs of the marginals by the trapezoid rule (the
+# B26 hand-over; the audit's own bounds, weighted quantiles of 41 values of
+# the intercept, were up to 0.24 SD off). Measured, in exact SDs: B0 0.01,
+# 0.02, 0.03, 0.03; B3 0.03, 0.02, 0.04, 0.00; P1 0.04, 0.02, 0.01, 0.04
+# (the rescaled mixture: B0 0.02, 0.05, 0.06, 0.12; B3 0.04, 0.08, 0.02,
+# 0.02; P1 0.08, 0.00, 0.01, 0.08).
+var GLMM_BOUNDS = [
+    ["b0", "binomial", [[-0.336191, 1.115574, 0.360581], [0.178597, 1.400628, 0.307550]]],
+    ["b3", "binomial", [[0.003461, 1.878215, 0.465997], [-0.049924, 1.119716, 0.293426]]],
+    ["p1", "poisson", [[-1.359184, 0.147393, 0.375956], [0.307738, 1.028357, 0.181827]]]
+]
+for cs in GLMM_BOUNDS do
+    var tag = cs[1] & ", s(g, bs=re)"
+    try
+        var m = fit("v ~ x + s(g, bs=re)", ir_data(cs[1]), cs[2], ir_binary_prior())
+        for j = 1 to 2 do
+            var e = cs[3][j]
+            ir_within(tag & " lower bound of coefficient " & j, m.ci_lower[j], e[1], e[3], 0.06)
+            ir_within(tag & " upper bound of coefficient " & j, m.ci_upper[j], e[2], e[3], 0.06)
+        end
+    catch err
+        record_fail(tag & ": " & err.message)
+    end
+end
+
+# A Student-t random intercept with ν close to 2 written s(g, bs=re) (fix
+# batch 26, audit A5b-F9), against Stan (the audit's check_disp_mixed_stan.R,
+# 24,000 draws: σ 0.5089, SD 0.0795, [0.3706, 0.6834]; ν 2.6737, SD 0.5838,
+# [2.0215, 4.1740]; the slope's SD 0.0920). The box of ν cut the axis of the
+# GAM's rule that carries log ν at z = 0.25, and the product of the axis
+# densities gave no point to about 11 % of the posterior: the SD of σ was
+# 0.81 of Stan's, its upper bound 0.66 Stan SD too low. With the t component
+# and twice the points: σ SD 1.024, upper bound 0.10 Stan SD off; ν SD 1.021,
+# bounds within 0.05; the slope's SD 1.009.
+try
+    var ps = Prior()
+    set_fixed(ps, "Intercept", 5, 10)
+    set_fixed(ps, "x", 0, 5)
+    set_variance(ps, "pc", 2, 0.05)
+    set_residual(ps, "pc", 2, 0.05)
+    var st = fit("y ~ x + s(g, bs=re)", ir_data("s2"), "student", ps)
+    var ks = find(st.hyper_names, "sigma(student)")
+    var kn = find(st.hyper_names, "nu(student)")
+    ir_within("Student t near nu = 2, s(g, bs=re): SD of sigma", st.hyper_posterior_sd[ks], 0.0795, 0.0795, 0.08)
+    ir_within("Student t near nu = 2, s(g, bs=re): upper bound of sigma", st.hyper_ci_upper[ks], 0.6834, 0.0795, 0.3)
+    ir_within("Student t near nu = 2, s(g, bs=re): SD of nu", st.hyper_posterior_sd[kn], 0.5838, 0.5838, 0.08)
+    ir_within("Student t near nu = 2, s(g, bs=re): upper bound of nu", st.hyper_ci_upper[kn], 4.1740, 0.5838, 0.3)
+    ir_within("Student t near nu = 2, s(g, bs=re): SD of the slope", st.posterior_sd[2], 0.0920, 0.0920, 0.05)
+catch err
+    record_fail("Student t near nu = 2: " & err.message)
 end
 
 # ── 4. Negative binomial without random effects (A5b-F4) ─────────────

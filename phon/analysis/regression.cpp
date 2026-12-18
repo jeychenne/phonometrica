@@ -2617,6 +2617,19 @@ static HyperMode hyper_find_mode(const std::function<double(const Eigen::VectorX
 // AxisDensity, NormalStream, axis_latin_hypercube, weighted_log_quantile:
 // hyper_rule.hpp (shared with the mixed-model engine).
 
+// Seed of the rule (the Latin hypercube; the candidates of the correction
+// use the next one). PHON_HYPER_SEED (undocumented, as for the rule of mixed
+// models) changes it, for measuring the spread of the rule over seeds only.
+static unsigned int gam_rule_seed()
+{
+	static const unsigned int seed = []() -> unsigned int {
+		const char *e = std::getenv("PHON_HYPER_SEED");
+		if (e && e[0]) return (unsigned int) std::strtoul(e, nullptr, 10);
+		return 20261206u;
+	}();
+	return seed;
+}
+
 // Number of hyperparameter values the conditional posteriors are mixed
 // over, for d hyperparameters.
 static intptr_t hyper_sample_size(intptr_t d)
@@ -2702,13 +2715,25 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 {
 	using namespace Eigen;
 	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
-	const intptr_t N = hyper_sample_size(d);
+	intptr_t N = hyper_sample_size(d);
 
 	// ── Proposal: one tabulated density per axis ─────────────────
+	// An axis is cut where the posterior cannot be evaluated (Student's ν
+	// outside [2, 1000]) while its density is still above e^-10 of the mode's.
+	// (A mode on a bound makes that coordinate an axis of its own, which the
+	// other axes leave alone: the box is then aligned with the axes.)
 	std::vector<AxisDensity> axes((size_t) d);
+	bool cut = false;
 	for (intptr_t j = 0; j < d; j++)
 	{
-		auto logdens = [&](double z) { return mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp; };
+		double last[2] = {0.0, 0.0};
+		auto logdens = [&](double z) {
+			const double v = mode.nlp - eval(mode.phi + z * mode.T.col(j), false).nlp;
+			const int side = z > 0 ? 1 : 0;
+			if (!std::isfinite(v) && last[side] > -10.0 && !mode.on_bound) cut = true;
+			if (std::isfinite(v)) last[side] = v;
+			return v;
+		};
 		if (!axes[j].tabulate(logdens, 0.25, 10.0, 15.0, mode.on_bound))
 		{
 			// Unusable slice: fall back on the Gaussian approximation.
@@ -2717,7 +2742,39 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	}
 
 	// ── Latin hypercube sample ───────────────────────────────────
-	const std::vector<VectorXd> zs = axis_latin_hypercube(axes, N, 20261206u);
+	// With an axis cut, the product of the axis densities is 0 in parts of
+	// the region where the posterior is defined, when that region is not
+	// aligned with the axes: on a Student t GAM with ν close to its bound of
+	// 2 (audit A5b-F9, against Stan: the posterior SD of σ 19 % too small,
+	// 88 % of Stan's draws inside its 95 % interval) the eigen-axis that
+	// carries log ν is cut at z = 0.25 while the posterior extends beyond
+	// it at smaller σ. 30 % of the points are then drawn from a multivariate t
+	// with 5 degrees of freedom and scale 1.6 in z, as in the rule of mixed
+	// models with three or more hyperparameters (inla_hyper_rule), weighted by
+	// the posterior over the mixture 0.7 q_axes + 0.3 q_t; a point outside the
+	// region gets no weight (fix batch 26). Against Stan on that GAM: the
+	// posterior SD of σ 1.02 of Stan's, of ν 1.02, the slope's 1.01.
+	constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+	// The mixture is less efficient than the axes alone (on that GAM the
+	// effective sample size fell from 96 % of the points to about half):
+	// twice as many points, which brings the spread over seeds of the
+	// posterior SDs of σ and ν from 0.86-1.08 and 0.93-1.05 of Stan's to
+	// 0.91-1.03 and 0.93-1.01.
+	if (cut) N = std::min<intptr_t>(2 * N, 1024);
+	const intptr_t n_t = cut ? (intptr_t) std::llround(T_SHARE * (double) N) : 0;
+	std::vector<VectorXd> zs = axis_latin_hypercube(axes, N - n_t, gam_rule_seed());
+	if (n_t > 0)
+	{
+		NormalStream normal(gam_rule_seed() + 2u);
+		for (intptr_t k = 0; k < n_t; k++)
+		{
+			VectorXd g(d);
+			for (intptr_t c = 0; c < d; c++) g[c] = normal();
+			double chi2 = 0;
+			for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
+			zs.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
+		}
+	}
 
 	std::vector<HyperPoint> pts((size_t) N);
 	std::vector<VectorXd> phis((size_t) N);
@@ -2729,6 +2786,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		pts[k] = eval(phis[k], true);
 		double q = 1.0;
 		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(zs[k][j]);
+		if (n_t > 0) q = (1.0 - T_SHARE) * q + T_SHARE * std::exp(mvt_log_density(zs[k], T_DF, T_SCALE));
 		const bool valid = pts[k].valid(p) && q > 0;
 		pts[k].pack();
 		if (!valid) continue;
@@ -2804,8 +2862,13 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// too, each component's weight becoming the total weight of its
 	// candidates. The candidates also provide the draws for WAIC and LOO.
 	//
-	// How many candidates. A first pass of about 4000 measures the effective
-	// sample size of the weights. If it is at least half of T the posterior
+	// How many candidates. A first pass measures the effective sample size
+	// of the weights: as many candidates as about a quarter of a second
+	// allows, between 4000 and 32 000 (fix batch 26: the quantiles and pd
+	// below come from the candidates, and with 4000 the bounds of the
+	// interval of a binary GAM with 6 to 30 groups were 0.035 posterior SD
+	// off on average over seeds and up to 0.3; with 32 000, 0.025 and 0.11).
+	// If it is at least half of T the posterior
 	// is close to the mixture and the pass is enough. Otherwise the weights
 	// are heavy-tailed (r grows where the curvature of the likelihood decays
 	// away from the mode) and the estimates converge slowly, so a second pass
@@ -2859,7 +2922,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			cand_comp.assign((size_t) T, 0);
 			cand_base.resize(T);
 			VectorXd log_W(T);
-			NormalStream normal_draw(20261207u);
+			NormalStream normal_draw(gam_rule_seed() + 1u);
 			intptr_t t = 0;
 			for (intptr_t k = 0; k < N; k++)
 			{
@@ -2896,14 +2959,15 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			return true;
 		};
 
-		constexpr double FIRST_PASS = 4000.0, LARGEST_PASS = 256000.0;
+		// Cost of a candidate, in units of about a nanosecond: X β, n
+		// likelihood terms, and the p × p products.
+		const double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
+		const double FIRST_PASS = std::clamp(2.5e8 / cost, 4000.0, 32000.0);
+		constexpr double LARGEST_PASS = 256000.0;
 		bool ok = draw(FIRST_PASS);
 		if (ok && cand_ess < 0.5 * (double) cand_w.size())
 		{
-			// Cost of a candidate, in units of about a nanosecond: X β, n
-			// likelihood terms, and the p × p products. Also keep the
-			// candidates under 240 MB.
-			double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
+			// Also keep the candidates under 240 MB.
 			double budget = std::min({1e9 / cost, LARGEST_PASS, 3e7 / (double) p});
 			if (budget > 1.5 * FIRST_PASS) ok = draw(budget);
 		}
@@ -2957,12 +3021,13 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	boost::math::normal_distribution<double> normal;
 
 	// CDF and quantiles of a coefficient: those of the mixture, moved and
-	// rescaled to the corrected mean and standard deviation.
+	// rescaled to the corrected mean and standard deviation (or, with
+	// `rescaled` false, of the mixture itself).
 	auto stretch = [&](intptr_t j) -> double {
 		return (mix_var(j, j) > 0 && post_var(j, j) > 0) ? std::sqrt(post_var(j, j) / mix_var(j, j)) : 1.0;
 	};
-	auto mix_cdf = [&](intptr_t j, double x) -> double {
-		double xm = mix_mean[j] + (x - post_mean[j]) / stretch(j);
+	auto mix_cdf = [&](intptr_t j, double x, bool rescaled = true) -> double {
+		double xm = rescaled ? mix_mean[j] + (x - post_mean[j]) / stretch(j) : x;
 		double cdf = 0;
 		for (intptr_t k = 0; k < N; k++)
 		{
@@ -2972,13 +3037,14 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		}
 		return cdf;
 	};
-	auto mix_quantile = [&](intptr_t j, double q) -> double {
-		double sd_j = std::sqrt(std::max(post_var(j, j), 1e-20));
-		double lo = post_mean[j] - 10.0 * sd_j, hi = post_mean[j] + 10.0 * sd_j;
+	auto mix_quantile = [&](intptr_t j, double q, bool rescaled = true) -> double {
+		double sd_j = std::sqrt(std::max(rescaled ? post_var(j, j) : mix_var(j, j), 1e-20));
+		const double centre = rescaled ? post_mean[j] : mix_mean[j];
+		double lo = centre - 10.0 * sd_j, hi = centre + 10.0 * sd_j;
 		for (int it = 0; it < 60; it++)
 		{
 			double mid = 0.5 * (lo + hi);
-			(mix_cdf(j, mid) < q ? lo : hi) = mid;
+			(mix_cdf(j, mid, rescaled) < q ? lo : hi) = mid;
 		}
 		return 0.5 * (lo + hi);
 	};
@@ -2994,16 +3060,41 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	model.ci_lower = Array<double>(p_par, 0.0);
 	model.ci_upper = Array<double>(p_par, 0.0);
 	model.pd = Array<double>(p_par, 0.0);
+	// With the candidates of the correction (fix batch 26, audit A5b-F7):
+	// the quantiles and P(β > 0) are theirs, in the form of the moments
+	// above: those of the mixture itself (not rescaled), plus the difference
+	// between the same quantity over the candidates weighted by W and by U.
+	// The rescaled mixture keeps its mean and SD but not the skewness of the
+	// posterior: on 9 binary and Poisson GAMs with 6 to 30 groups (fix batch
+	// 26, exact quadrature, 16 seeds of the rule) its bounds were on average
+	// 0.046 posterior SD off, up to 0.20; the candidates' (32 000 of them on
+	// these small samples) 0.025, up to 0.11. The post hoc functions and
+	// predict() keep the rescaled mixture (PosteriorForm::rescaled).
+	const bool from_candidates = cand_w.size() > 0 && cand_base.size() == cand_w.size();
 	for (intptr_t j = 0; j < p_par; j++)
 	{
 		model.posterior_mode[j] = model.beta[j];
 		model.posterior_mean[j] = post_mean[j];
 		model.posterior_sd[j] = std::sqrt(std::max(post_var(j, j), 0.0));
+		if (from_candidates)
+		{
+			const std::vector<double> probs = {0.025, 0.5, 0.975};
+			const std::vector<double> qm = {mix_quantile(j, 0.025, false), mix_quantile(j, 0.5, false),
+			                                mix_quantile(j, 0.975, false)};
+			const DrawSummary ds =
+				control_variate_summary(cand_beta.col(j), cand_w, cand_base, probs, qm, mix_cdf(j, 0.0, false));
+			model.ci_lower[j] = ds.q[0];
+			model.posterior_median[j] = ds.q[1];
+			model.ci_upper[j] = ds.q[2];
+			const double p_positive = ds.p_positive;
+			model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
+			continue;
+		}
 		model.ci_lower[j] = mix_quantile(j, 0.025);
 		model.ci_upper[j] = mix_quantile(j, 0.975);
 		model.posterior_median[j] = mix_quantile(j, 0.5);
 		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp((post_mean[j] >= 0) ? p_positive : 1.0 - p_positive, 0.0, 1.0);
+		model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{
@@ -3076,8 +3167,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		}();
 		if (diag_on)
 		{
-			std::fprintf(stderr, "\n=== PHON_DIAG_HYPER: d=%ld N=%ld effective sample size=%.1f ===\n",
-			             (long) d, (long) N, ess);
+			std::fprintf(stderr, "\n=== PHON_DIAG_HYPER: d=%ld N=%ld effective sample size=%.1f%s ===\n",
+			             (long) d, (long) N, ess, n_t > 0 ? " (an axis cut: with the t component)" : "");
 			std::fprintf(stderr, "log marginal: over phi %.6f (SE %.4g, Pareto k %.3f), candidates %.6f (SE %.4g, Pareto k %.3f)\n",
 			             phi_integral.log_mean, phi_integral.se, phi_integral.k, cand_integral.log_mean, cand_integral.se,
 			             cand_integral.k);
@@ -3104,6 +3195,22 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				std::fprintf(stderr, "correction of the components: %ld candidates, effective sample size %.1f, "
 				             "largest change of a posterior SD %.1f%%\n", (long) cand_w.size(), cand_ess, 100.0 * worst);
 			}
+			std::fprintf(stderr, "mode phi:");
+			for (intptr_t c = 0; c < d; c++) std::fprintf(stderr, " %.6g", mode.phi[c]);
+			std::fprintf(stderr, "\nT (rows):");
+			for (intptr_t r = 0; r < d; r++)
+			{
+				std::fprintf(stderr, "\n ");
+				for (intptr_t c = 0; c < d; c++) std::fprintf(stderr, " %.6g", mode.T(r, c));
+			}
+			std::fprintf(stderr, "\n");
+			if (std::getenv("PHON_DIAG_HYPER")[0] == '2')
+				for (intptr_t k = 0; k < N; k++)
+				{
+					std::fprintf(stderr, "point %ld w %.6g w_hyper %.6g phi", (long) k, w[k], w_hyper[(size_t) k]);
+					for (intptr_t c = 0; c < d; c++) std::fprintf(stderr, " %.6g", phis[k][c]);
+					std::fprintf(stderr, "\n");
+				}
 			std::fprintf(stderr, "=== end PHON_DIAG_HYPER ===\n\n");
 		}
 	}

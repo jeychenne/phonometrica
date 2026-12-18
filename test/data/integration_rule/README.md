@@ -23,6 +23,7 @@ coefficients, each random effect and the hyperparameter.
 | `p1.tsv` | P1 | 5306 | Poisson counts `v`, 8 × 6 |
 | `sep.tsv` | SEP | 5704 | binary, 8 × 8, `v` = 1 exactly where `x` > 0.1 (complete separation by `x`) |
 | `n1.tsv` | N1 | 5501 | negative binomial counts `y`, 30 rows, log 1 + 0.4x, θ = 2 (`x` centred) |
+| `s2.tsv` | S2 | 5702, 5703 | Student-t `y`, 10 speakers × 6, true ν 2.2 (fix batch 26; reference: Stan, the audit's `check_disp_mixed_stan.R`) |
 
 `n1.tsv` was written with R 4.5.0 by
 

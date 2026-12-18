@@ -16,11 +16,14 @@
 #     measured: see GAUSS_TOL.
 #  2. Binomial and Poisson: the posterior mode (F6, F8), found by Newton's
 #     method, also when the data are separated; the reported mean is the
-#     mode moved by the simplified Laplace correction, the SD that of the
-#     normal approximation at the mode. Both are compared with the same
-#     computation in R (to 1e-6 SD), and, against the exact posterior, the
-#     mean and the interval must be at least as close as those of the
-#     normal approximation at the mode (the reason the correction is kept).
+#     mode moved by the simplified Laplace correction, compared with the
+#     same computation in R (to 1e-6 SD), and, against the exact posterior,
+#     at least as close as the mode. Since fix batch 26 (audit A5b-F11) the
+#     SD, the interval and pd come from weighted draws (importance sampling
+#     around the mode): the SD within 1.5 % of the exact one and the bounds
+#     within 0.03 exact SD, 0.05 with separated data (the normal
+#     approximation at the mode, which they replace, had SDs up to 7 % too
+#     small and a bound 0.33 SD off).
 #  3. Negative binomial and beta, without and with a random intercept: the
 #     mode is that of the posterior with the Gamma prior of theta or phi
 #     (F5), the default Gamma(1, 0.01) and Gamma(400, 100). Since fix batch
@@ -122,10 +125,16 @@ end_section()
 # ── 2. Binomial and Poisson: the posterior mode (A5a-F6, F8) ────────
 start_section("BAYESIAN FIXED EFFECTS: BINOMIAL AND POISSON, POSTERIOR MODE (A5a-F6, F8)")
 
-# The mode, the corrected mean and the SD against the same computation in
-# R: relative to the SD, 1e-6 (largest gap measured 2.2e-8, the intercept of
-# 300 Poisson counts).
+# The mode and the corrected mean against the same computation in R:
+# relative to the SD, 1e-6 (largest gap measured 2.2e-8, the intercept of
+# 300 Poisson counts). The SD and the bounds against the exact posterior
+# (fix batch 26), relative to the exact SD: largest gaps measured 0.0097 for
+# the SD (the intercept of bin_nearsep), 0.017 for a bound (0.032 with
+# separated data or zero counts).
 var MODE_TOL = 1e-6
+var FIXED_DRAWS_SD_TOL = 0.015
+var FIXED_DRAWS_BOUND_TOL = 0.03
+var FIXED_DRAWS_BOUND_TOL_SEP = 0.05
 
 function fp_glm(tag as String, data as Object, prior as Object)
     var rf = FP_REF[tag]
@@ -135,20 +144,19 @@ function fp_glm(tag as String, data as Object, prior as Object)
         var s = rf["laplace_sd"][j]
         fp_within(name & ": posterior mode", m.posterior_mode[j], rf["mode"][j], s, MODE_TOL)
         fp_within(name & ": mean (mode + skewness correction)", m.posterior_mean[j], rf["sla_mean"][j], s, MODE_TOL)
-        fp_within(name & ": SD", m.posterior_sd[j], s, s, MODE_TOL)
-        # Against the exact posterior: the mean and the bounds are at least
-        # as close as those of the normal approximation at the mode, N(mode,
-        # SD); for the bounds, within 0.01 exact SD (the largest excess
-        # measured is 0.005 SD, the upper bound of the slope of 300
-        # Poisson counts, where both approximations are within 0.007 SD).
+        # Against the exact posterior: the mean at least as close as the
+        # mode; the SD and the bounds (fix batch 26).
+        var btol = FIXED_DRAWS_BOUND_TOL
+        if contains(tag, "sep") or contains(tag, "zeros") then
+            btol = FIXED_DRAWS_BOUND_TOL_SEP
+        end
         var es = rf["exact_sd"][j]
-        var z = 1.959963984540054
         var err_mean = abs(m.posterior_mean[j] - rf["exact_mean"][j])
         var err_mode = abs(m.posterior_mode[j] - rf["exact_mean"][j])
         fp_true(name & ": the mean is closer to the exact mean than the mode (" & to_string(err_mean / es) & " against " & to_string(err_mode / es) & " SD)", err_mean <= err_mode + 1e-9 * es)
-        var err_ci = max(abs(m.ci_lower[j] - rf["exact_lower"][j]), abs(m.ci_upper[j] - rf["exact_upper"][j]))
-        var err_ci_mode = max(abs(m.posterior_mode[j] - z * m.posterior_sd[j] - rf["exact_lower"][j]), abs(m.posterior_mode[j] + z * m.posterior_sd[j] - rf["exact_upper"][j]))
-        fp_true(name & ": the interval is as close to the exact one as N(mode, SD) (" & to_string(err_ci / es) & " against " & to_string(err_ci_mode / es) & " SD)", err_ci <= err_ci_mode + 0.01 * es)
+        fp_within(name & ": SD against the exact SD", m.posterior_sd[j], es, es, FIXED_DRAWS_SD_TOL)
+        fp_within(name & ": lower bound against the exact one", m.ci_lower[j], rf["exact_lower"][j], es, btol)
+        fp_within(name & ": upper bound against the exact one", m.ci_upper[j], rf["exact_upper"][j], es, btol)
     end
     return m
 end
