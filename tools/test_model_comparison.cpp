@@ -191,7 +191,10 @@ int main(int argc, char **argv)
 		check(text.contains(QRegularExpression("Model 1 vs Model 2 +-[0-9.]+ .*favours Model 2"))
 		      && text.contains(QRegularExpression("Model 2 vs Model 3 +[0-9.]+ .*favours Model 2")),
 		      "the Comparison tab: both Bayes factors of model 2 favour it");
-		check(text.contains(QStringLiteral("Model 2: Pareto k:")), "the Comparison tab: Pareto k of each model");
+		// A mixed model has WAIC and LOO without draws since fix batch 25 (audit A6-F5): its flagged observations in
+		// place of Pareto k.
+		check(text.contains(QStringLiteral("Model 1: Pareto k:")) && text.contains(QStringLiteral("Model 2: LOO-IC without draws:")),
+		      "the Comparison tab: Pareto k, or the flagged observations without draws, of each model");
 	}
 
 	// ── A6-F3, F8: GAMs and different rows in the Comparison tab ─────────────────────────────────────────────────────

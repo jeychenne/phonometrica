@@ -41,10 +41,14 @@
       "log_marginal": -62.7177051754
     },
     "binary_ri": {
-      "log_marginal": -116.5995750071
+      "log_marginal": -116.5995750071,
+      "waic": 213.9434096857,
+      "loo_ic": 214.642869593
     },
     "poisson_ri": {
-      "log_marginal": -224.6990776127
+      "log_marginal": -224.6990776127,
+      "waic": 404.2393011393,
+      "loo_ic": 411.0026900584
     }
   }
 }

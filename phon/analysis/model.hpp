@@ -565,6 +565,14 @@ struct Model
 	// The value of k above which LOO-IC may be unreliable, for the number of
 	// draws of the fit (loo's min(1 - 1/log10(S), 0.7): 0.67 for 1000).
 	double pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
+	// Mixed models whose WAIC and LOO are computed without draws (Gaussian,
+	// binomial, Poisson and negative binomial; fix batch 25): no Pareto k
+	// (pareto_k is empty) and, per observation, 1 where the leave-one-out
+	// value may be unreliable, 0 elsewhere (an observation far from its
+	// leave-one-out prediction whose value could not be corrected, or whose
+	// removal moves the posterior of the hyperparameters away from the
+	// points of the integration). Empty otherwise.
+	Array<double> loo_flagged;
 
 	// ---- Integration over the hyperparameters (Bayesian fits) ----
 	// The number of points the posterior of the coefficients is mixed over

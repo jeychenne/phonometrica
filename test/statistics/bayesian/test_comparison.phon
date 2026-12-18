@@ -164,8 +164,20 @@ function check_loo(tag as String, m, k_max as Number, k_above as Number, looic a
 end
 var outlier = fit("y ~ x", load(resolve_data_path("model_comparison/outlier.tsv")), Prior())
 check_loo("an outlier", outlier, 1.8313, 2, 128.0728, 2)
+# A Poisson model with (1 | g) has WAIC and LOO without draws since fix batch
+# 25 (audit A6-F5): no Pareto k (it was 1.02 here, with 22 observations above
+# the threshold, LOO-IC 416.08 from the draws), one flag per observation and
+# the summary line that goes with them. Its values against exact ones:
+# test_log_marginal.phon.
 var few = fit("cnt ~ x + (1 | g)", load(resolve_data_path("model_comparison/few_per_group.tsv")), "poisson", Prior())
-check_loo("three observations per group", few, 1.02, 22, 416.0794, 9)
+expect_true("three observations per group: no Pareto k without draws", len(few.pareto_k) == 0 and is_nan(few.pareto_k_threshold))
+expect_true("three observations per group: one flag per observation", len(few.loo_flagged) == few.nobs)
+var few_p = 0
+for i = 1 to few.nobs do
+    few_p = few_p + few.p_waic_i[i]
+end
+check("three observations per group: sum of the pointwise p_WAIC", few_p, few.p_waic, 0.0000000001, 0.0)
+expect_true("three observations per group: the summary says it", contains(comparison_text(few, few), "LOO-IC without draws:"))
 check_loo("a GAM", fit("y ~ s(x) + s(g, bs=re)", d, Prior()), 0.5642, 0, 505.3106, 15)
 text = comparison_text(outlier, outlier)
 expect_true("unreliable: said", contains(text, "LOO-IC may be unreliable, and so may WAIC"))

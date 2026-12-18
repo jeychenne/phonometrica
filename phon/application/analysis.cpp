@@ -788,6 +788,8 @@ void Analysis::write()
 			add_data_node(mn, "ParetoK", doubles_to_string(m.pareto_k));
 			add_data_node(mn, "ParetoKThreshold", format_scalar(m.pareto_k_threshold));
 		}
+		if (!m.loo_flagged.empty())
+			add_data_node(mn, "LooFlagged", doubles_to_string(m.loo_flagged));
 		add_data_node(mn, "RSE", format_scalar(m.rse));
 		add_data_node(mn, "DfResidual", String::convert(m.df_residual));
 		add_data_node(mn, "R2", format_scalar(m.r2));
@@ -1312,6 +1314,7 @@ void Analysis::load()
 					else if (name == "ElpdLooI") m.elpd_loo_i = parse_doubles(text);
 					else if (name == "ParetoK")  m.pareto_k = parse_doubles(text);
 					else if (name == "ParetoKThreshold") m.pareto_k_threshold = parse_double_safe(text);
+					else if (name == "LooFlagged") m.loo_flagged = parse_doubles(text);
 					else if (name == "RSE")      m.rse = parse_double_safe(text);
 					else if (name == "DfResidual") m.df_residual = String(text).to_int();
 					else if (name == "R2")       m.r2 = parse_double_safe(text);

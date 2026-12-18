@@ -267,6 +267,11 @@ struct LooDiagnostics
 	double k_threshold = 0;
 	double k_max = 0;
 	intptr_t p_waic_above = 0;   // pointwise p_WAIC above 0.4, as loo warns
+	// WAIC and LOO computed without draws (mixed models; Model::loo_flagged):
+	// the number of observations and of those flagged. n_flagged_of is 0 for
+	// a model with draws.
+	intptr_t n_flagged_of = 0;
+	intptr_t flagged = 0;
 };
 LooDiagnostics loo_diagnostics(const Model &model);
 

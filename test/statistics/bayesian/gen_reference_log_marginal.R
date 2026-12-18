@@ -140,12 +140,36 @@ glmm_lml <- function(d, fam) {
     sum(rl(sweep(S, 2, lw, "+"))) + sum(dnorm(t[1:2], 0, 2.5, log = TRUE)) + pc(exp(t[3]), 1) + t[3] }
   integral(lp, c(0, 0, -0.5), 0.5, 12)
 }
+# WAIC and LOO-IC of the same models, exact (fix batch 25, audit A6-F5): on
+# a lattice of step 0.5 in the frame of the Laplace approximation of
+# (beta_0, beta_1, log sd), grown until the log density has dropped by 12,
+# the pointwise moments of each speaker's effect by the same trapezoid rule;
+# LOO by the harmonic mean of p(y_i | theta, beta, the speaker's other rows).
+glmm_waic_loo <- function(d, fam, step = 0.5, drop = 12) {
+  G <- as.integer(factor(d$g)); n <- nrow(d); uz <- seq(-7, 7, by = 0.07); lw <- dnorm(uz, log = TRUE) + log(0.07)
+  ll <- if (fam == "poisson") function(e) { e <- pmin(e, 30); d$y * e - exp(e) - lgamma(d$y + 1) } else function(e) d$y * e - log1p(exp(e))
+  core <- function(t) { L <- ll(outer(t[1] + t[2] * d$x, exp(t[3]) * uz, "+")); list(L = L, S = rowsum(L, G)) }
+  pr <- function(t) sum(dnorm(t[1:2], 0, 2.5, log = TRUE)) + pc(exp(t[3]), 1) + t[3]
+  rl <- function(M) { m <- apply(M, 1, max); m + log(rowSums(exp(M - m))) }
+  nl <- function(t) { if (abs(t[3]) > 6 || max(abs(t[1:2])) > 50) return(1e10); -(sum(rl(sweep(core(t)$S, 2, lw, "+"))) + pr(t)) }
+  o <- optim(c(0, 0, -0.5), nl, control = list(reltol = 1e-11, maxit = 3000)); o <- optim(o$par, nl, method = "BFGS", control = list(reltol = 1e-14))
+  ev <- eigen(optimHess(o$par, nl)); Tm <- ev$vectors %*% diag(1 / sqrt(pmax(ev$values, 0.04)))
+  key <- function(i) paste(i, collapse = ","); seen <- new.env(); Q <- list(c(0L, 0L, 0L)); assign(key(Q[[1]]), 1, seen); qi <- 1
+  W <- 0; p1 <- m1 <- m2 <- ic <- rep(0, n)
+  while (qi <= length(Q)) { i <- Q[[qi]]; qi <- qi + 1; t <- o$par + drop(Tm %*% (step * i)); c0 <- core(t); A <- sweep(c0$S, 2, lw, "+"); lg <- rl(A)
+    l <- sum(lg) + pr(t); if (!is.finite(l) || l < -o$value - drop) next; w <- exp(l + o$value); W <- W + w
+    P <- exp(A - lg)[G, ]; p1 <- p1 + w * rowSums(P * exp(c0$L)); m1 <- m1 + w * rowSums(P * c0$L); m2 <- m2 + w * rowSums(P * c0$L^2)
+    ic <- ic + w * rowSums(exp(A[G, ] - lg[G] - c0$L))
+    for (j in 1:3) for (s in c(-1L, 1L)) { k <- i; k[j] <- k[j] + s; if (max(abs(k)) * step <= 15 && is.null(seen[[key(k)]])) { assign(key(k), 1, seen); Q[[length(Q) + 1]] <- k } } }
+  pw <- m2 / W - (m1 / W)^2
+  list(waic = -2 * sum(log(p1 / W) - pw), loo_ic = 2 * sum(log(ic / W)))
+}
 set.seed(20261226)
 mkg <- function(J, m, su) { g <- rep(sprintf("s%02d", 1:J), each = m); x <- round(rnorm(J * m), 3); list(g = g, x = x, e = 0.4 * x + rnorm(J, 0, su)[as.integer(factor(g))]) }
 q <- mkg(30, 6, 1); d <- data.frame(y = rbinom(180, 1, plogis(0.3 + q$e)), x = q$x, g = q$g); w(d, "binary_ri.tsv")
-refs[["binary_ri"]] <- list(log_marginal = glmm_lml(d, "binomial"))
+refs[["binary_ri"]] <- c(list(log_marginal = glmm_lml(d, "binomial")), glmm_waic_loo(d, "binomial"))
 q <- mkg(40, 3, 1); d <- data.frame(y = rpois(120, exp(0.5 + q$e)), x = q$x, g = q$g); w(d, "poisson_ri.tsv")
-refs[["poisson_ri"]] <- list(log_marginal = glmm_lml(d, "poisson"))
+refs[["poisson_ri"]] <- c(list(log_marginal = glmm_lml(d, "poisson")), glmm_waic_loo(d, "poisson"))
 
 writeLines(toJSON(list(generator = "gen_reference_log_marginal.R", models = refs), auto_unbox = TRUE, digits = 10, pretty = TRUE),
            "reference_log_marginal.json")

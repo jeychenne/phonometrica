@@ -65,7 +65,12 @@ var families = ["gaussian", "student", "binomial", "poisson", "negbin", "beta"]
 # Tolerance on each quantile: 4 standard errors (both Monte Carlo errors,
 # in the reference) plus `approx` standard deviations of the statistic, for
 # the approximations of the engine outside the Gaussian family; at least
-# one step of a statistic that takes whole values.
+# one step of a statistic that takes whole values. The GAMs (<family>_gam,
+# gaussian_gam_re) have no `approx`: their references are drawn, since fix
+# batch 25, with the engine's basis (s(x, bs = "cr"), before mgcv's default
+# thin plate basis, another model), and the largest gap is then 3.1
+# standard errors (Student t; 2.5 for the beta family, 1.9 or less for the
+# others), within the Monte Carlo error alone.
 start_section("POSTERIOR PREDICTIVE CHECK (Stan reference)")
 var refs = load_reference(resolve_sibling("reference_ppc.json"))["models"]
 for id in keys(refs) do
@@ -74,7 +79,7 @@ for id in keys(refs) do
     var c = posterior_predictive(m, {"replicates": 4000, "simulations": true})
     var counts = r["family"] == "poisson" or r["family"] == "negbin"
     var approx = 0.0
-    if r["family"] != "gaussian" then
+    if r["family"] != "gaussian" and find(id, "_gam") == 0 then
         approx = 0.1
     end
     for stat in keys(r["stats"]) do

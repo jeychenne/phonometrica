@@ -13,7 +13,9 @@
 #         + fresh random effects, N(0, tau^2) with tau from the draw,
 #   y_rep from the family, with sigma, theta, phi or nu from the draw.
 #   - six families, without random effects, with (1|g), and as GAMs with
-#     s(x): one Stan program, written out below (a random effect and the
+#     s(x) (the engine's cubic regression spline, mgcv's s(x, bs = "cr");
+#     mgcv's default basis before fix batch 25): one Stan program, written
+#     out below (a random effect and the
 #     penalised part of a smooth are both columns with normal coefficients
 #     of SD tau; see gen_reference_gam.R for the smooths);
 #   - (1 + durc | g), with its correlation, and crossed (1|g) + (1|w):
@@ -179,7 +181,7 @@ run_stan <- function(formula, resp, fam, groups = character(), smooth = FALSE) {
     ps <- scale / pd$d; pm <- rep(0, P); pm[pd$intercept] <- compute_link_stats(y, fam)$mean
     Zr <- matrix(0, n, 0); Z0 <- matrix(0, n, 0); pen <- integer(0); K <- 0; fresh <- list()
     if (smooth) {
-        sm <- gam(as.formula(paste(resp, "~ s(x)")), data = d, fit = FALSE)
+        sm <- gam(as.formula(paste(resp, "~ s(x, bs = \"cr\")")), data = d, fit = FALSE)   # the engine's s(x)
         s <- sm$smooth[[1]]; Xs <- sm$X[, s$first.para:s$last.para]; e <- eigen(s$S[[1]], symmetric = TRUE)
         pos <- e$values > max(e$values) * 1e-10
         Zr <- Xs %*% e$vectors[, pos] %*% diag(1 / sqrt(e$values[pos]))

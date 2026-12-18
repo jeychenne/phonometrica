@@ -63,6 +63,9 @@ end
 
 var EXACT_TOL_2 = 2e-3
 var EXACT_TOL_3 = 0.05
+# WAIC and LOO-IC without draws against exact values (fix batch 25): measured -0.03 and -0.05 (binary), -0.10 and
+# -0.02 (Poisson); within 0.6 on ten other data sets of the B25 hand-over. With the draws: +0.9 and +0.7, +3.7 and +2.7.
+var WAIC_TOL = 0.8
 
 
 # ── 1. Gaussian mixed models against quadrature ─────────────────────
@@ -163,10 +166,16 @@ end_section()
 start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: BINARY AND POISSON RANDOM INTERCEPTS")
 
 # The integral over sd(g) leaves the Laplace approximation in (beta, u) of
-# each point, which the mixed-model engine keeps (measured -0.51 binary,
-# -0.33 Poisson: few observations per speaker); written s(g, bs=re), the
-# GAM corrects it with the candidates of its importance sampler (measured
-# within 0.01). Before fix batch 24 both were the Laplace value at the mode.
+# each point. Written s(g, bs=re), the GAM corrects it with the candidates
+# of its importance sampler (measured within 0.01); written (1|g), the
+# mixed-model engine corrects it since fix batch 25 by quadrature over each
+# speaker's effect (measured within 0.001 here; it was -0.44 binary, -0.24
+# Poisson before: few observations per speaker). Before fix batch 24 both
+# were the Laplace value at the mode.
+#
+# Fix batch 25 (audit A6-F5): WAIC and LOO-IC of (1|g) are computed without
+# draws (exact references of gen_reference_log_marginal.R). They were off
+# by up to 10 with three observations per speaker.
 var pr_gl = Prior()
 set_fixed(pr_gl, 0, 2.5)
 set_fixed(pr_gl, "Intercept", 0, 2.5)
@@ -181,8 +190,11 @@ for f in ["binary", "poisson"] do
     var gam = fit("y ~ x + s(g, bs=re)", dd, fam, pr_gl)
     var mixed = fit("y ~ x + (1|g)", dd, fam, pr_gl)
     check(f & ", s(g, bs=re): log marginal likelihood", gam.log_marginal, rf["log_marginal"], 0, 0.05)
-    check(f & ", (1|g): log marginal likelihood, Laplace in (beta, u)", mixed.log_marginal, rf["log_marginal"], 0, 0.7)
-    lm_true(f & ", (1|g): below the exact value", mixed.log_marginal < rf["log_marginal"])
+    check(f & ", (1|g): log marginal likelihood", mixed.log_marginal, rf["log_marginal"], 0, 0.02)
+    check(f & ", (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 0, 0.05)
+    check(f & ", (1|g): WAIC without draws", mixed.waic, rf["waic"], 0, WAIC_TOL)
+    check(f & ", (1|g): LOO-IC without draws", mixed.loo_ic, rf["loo_ic"], 0, WAIC_TOL)
+    lm_true(f & ", (1|g): no Pareto k without draws", len(mixed.pareto_k) == 0 and len(mixed.loo_flagged) == mixed.nobs)
 end
 end_section()
 

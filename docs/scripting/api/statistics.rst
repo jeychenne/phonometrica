@@ -1089,7 +1089,9 @@ WAIC (Watanabe–Akaike information criterion). NaN for frequentist models.
 
 .. attribute:: loo_ic
 
-LOO-IC (PSIS leave-one-out information criterion). NaN for frequentist models.
+LOO-IC (leave-one-out information criterion): computed without draws for mixed models of the Gaussian, binomial,
+Poisson and negative binomial families (see ``loo_flagged``), by PSIS-LOO on the posterior draws otherwise. NaN for
+frequentist models.
 
 .. attribute:: p_waic
 
@@ -1114,13 +1116,20 @@ Log pointwise predictive density. NaN for frequentist models.
 .. attribute:: pareto_k
 
 Array of per-observation Pareto *k* diagnostics from PSIS-LOO, equal to those of the R package loo on
-the same draws. Empty for frequentist models. LOO-IC is reliable when they are all below
+the same draws. Empty for frequentist models and for models whose LOO-IC is computed without draws (see
+``loo_flagged``). LOO-IC is reliable when they are all below
 ``pareto_k_threshold``; above it, LOO-IC may be unreliable, and so may WAIC. A value can be infinite.
 
 .. attribute:: pareto_k_threshold
 
 The value of *k* above which an observation is problematic: :math:`\min(1 - 1/\log_{10} S,\, 0.7)`
-for *S* posterior draws, as in loo (0.67 for 1000 draws). NaN for frequentist models.
+for *S* posterior draws, as in loo (0.67 for 1000 draws). NaN for frequentist models and without draws.
+
+.. attribute:: loo_flagged
+
+For mixed models whose WAIC and LOO-IC are computed without draws (Gaussian, binomial, Poisson and negative binomial
+families), an array with one value per observation: 1 when its leave-one-out value may be unreliable, 0 otherwise (see
+*Flagged observations* in the chapter on statistical analysis). Empty for the other models, which have ``pareto_k``.
 
 .. attribute:: p_waic_i
 
@@ -1135,8 +1144,9 @@ the unit of a predictor under the default priors, and moves by :math:`-n \log c`
 or Student-*t* model is multiplied by :math:`c`; in a GAM, by :math:`-(n - M) \log c`, *M* the number of
 directions of the smooths that their penalties leave unpenalized, whose prior is flat): by quadrature over σ for a Gaussian model without random effects; otherwise as
 the integral over the hyperparameters that the fit computes, in which the coefficients (and random effects) are
-integrated out, exactly for a Gaussian response and by the Laplace approximation otherwise (corrected by importance
-sampling in Bayesian GAMs). NaN for frequentist models.
+integrated out, exactly for a Gaussian response and by the Laplace approximation otherwise (corrected by adaptive
+Gauss–Hermite quadrature over the random effects of each level in binomial, Poisson and negative binomial models with
+one random term, and by importance sampling in Bayesian GAMs). NaN for frequentist models.
 
 .. attribute:: log_marginal_se
 

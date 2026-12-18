@@ -1114,6 +1114,9 @@ LooDiagnostics loo_diagnostics(const Model &m)
 	}
 	for (intptr_t i = 0; i < m.p_waic_i.size(); i++)
 		if (m.p_waic_i[i] > 0.4) d.p_waic_above++;
+	d.n_flagged_of = m.loo_flagged.size();
+	for (intptr_t i = 0; i < m.loo_flagged.size(); i++)
+		if (m.loo_flagged[i] != 0.0) d.flagged++;
 	return d;
 }
 
@@ -1135,9 +1138,15 @@ String format_loo_diagnostics(const Model &m, const String &prefix)
 	else if (d.n > 0)
 		out += head + fmt("Pareto k: %ld of %ld observations above %.2f (largest %.2f): LOO-IC may be unreliable, and so may "
 		                  "WAIC. Look at these observations.\n", (long) d.k_above, (long) d.n, d.k_threshold, d.k_max);
+	else if (d.n_flagged_of > 0 && d.flagged == 0)
+		out += head + fmt("LOO-IC without draws: no observation flagged (good)\n");
+	else if (d.n_flagged_of > 0)
+		out += head + fmt("LOO-IC without draws: %ld of %ld observations flagged: LOO-IC may be unreliable for them. Look at "
+		                  "these observations.\n", (long) d.flagged, (long) d.n_flagged_of);
+	const bool loo_good = (d.n > 0 && d.k_above == 0) || (d.n_flagged_of > 0 && d.flagged == 0);
 	if (d.p_waic_above > 0)
 		out += head + fmt("p_WAIC: %ld of %ld observations above 0.4: WAIC may be unreliable%s.\n", (long) d.p_waic_above,
-		                  (long) m.p_waic_i.size(), d.n > 0 && d.k_above == 0 ? "; prefer LOO-IC" : "");
+		                  (long) m.p_waic_i.size(), loo_good ? "; prefer LOO-IC" : "");
 	return String(out);
 }
 

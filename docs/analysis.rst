@@ -3226,7 +3226,8 @@ of its posterior. The coefficients are then averaged over the hyperparameters
 (the integration described below), and ``posterior_mode`` gives their conditional mode at
 the mode of :math:`\boldsymbol{\theta}`. A random intercept written ``(1|g)`` and the same
 written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and, for a Gaussian response, the
-same log marginal likelihood (for the other families, the GAM's is the more accurate: see `Summary tab (Bayesian mode)`_). Earlier versions located the hyperparameters at the joint mode of
+same log marginal likelihood (so do the binomial, Poisson and negative binomial families with one random term; for
+the other models, the GAM's is the more accurate: see `Summary tab (Bayesian mode)`_). Earlier versions located the hyperparameters at the joint mode of
 :math:`\boldsymbol{\beta}` and :math:`\boldsymbol{\theta}`, the posterior that goes with
 maximum likelihood rather than REML, which made the variances of the random effects too small
 and the intervals too narrow when there were few groups; and they took the covariance of the
@@ -3560,8 +3561,10 @@ frequentist test statistics:
   Hwang & Vehtari, 2014). Lower WAIC indicates better expected predictive performance.
   WAIC is reported with its standard error (SE) and the effective number of parameters
   (:math:`p_{\text{WAIC}}`), which measures model complexity on the posterior-predictive scale.
-  WAIC is computed from 1000 posterior draws at fit time. It is unreliable when the contribution of some observations to
-  :math:`p_{\text{WAIC}}` is above 0.4; Phonometrica then says how many there are.
+  For mixed models of the Gaussian, binomial, Poisson and negative binomial families, WAIC is computed without draws, as
+  LOO-IC below; for the other Bayesian models, from 1000 posterior draws at fit time. It is unreliable when the
+  contribution of some observations to :math:`p_{\text{WAIC}}` is above 0.4; Phonometrica then says how many there
+  are.
 - **LPPD** (log pointwise predictive density): the sum of the log-predictive densities
   at each observation, averaged over the posterior.
   :math:`\mathrm{WAIC} = -2 \cdot \mathrm{LPPD} + 2 \cdot p_{\text{WAIC}}`.
@@ -3570,8 +3573,19 @@ frequentist test statistics:
   loo does. Like WAIC, lower
   LOO-IC indicates better predictive performance. LOO-IC is reported with its standard error
   (SE) and the effective number of parameters (:math:`p_{\text{LOO}}`). LOO-IC is generally
-  preferred over WAIC because it provides per-observation Pareto :math:`k` diagnostics (see
+  preferred over WAIC because it provides per-observation diagnostics (see
   below) that warn when the approximation is unreliable.
+
+  Mixed models of the Gaussian, binomial, Poisson and negative binomial families compute LOO-IC and WAIC without draws,
+  at each value of the hyperparameters of the integration (see `Estimation method`_): each observation is removed from
+  the normal approximation of the posterior (Laplace leave-one-out: Vehtari, Mononen, Tolvanen, Sivula & Winther, 2016),
+  which is exact for a Gaussian response. With one random term and the other three families, the random effects of
+  the observation's speaker (or word) are integrated over numerically, with and without the observation, by adaptive
+  Gauss–Hermite quadrature, and the posterior of the hyperparameters is corrected as the log marginal likelihood is (see
+  below; the summaries of the hyperparameters are not). The result has no Monte Carlo error and needs no seed, and it
+  stays accurate with two or three observations per speaker, where draws from the normal approximation are not. A random
+  intercept written ``s(speaker, bs=re)`` makes the model a GAM, whose criteria still come from draws, and are less
+  accurate with few observations per speaker.
 - **Pareto k diagnostics**: for each observation, a Pareto :math:`k` value measures the
   influence of that observation on the posterior: how much the posterior would change if it were left out.
   LOO-IC is reliable when every :math:`k` is below :math:`\min(1 - 1/\log_{10} S,\, 0.7)`, where *S* is the number of
@@ -3579,6 +3593,13 @@ frequentist test statistics:
   threshold, and the largest :math:`k`. For these observations LOO-IC may be unreliable, and so may WAIC, which
   fails in the same cases without saying so. Look at them: they may be errors of measurement or outliers (the robust
   family may then be a better choice), or come from speakers or words with very few observations.
+- **Flagged observations**: a model whose LOO-IC is computed without draws has no Pareto :math:`k`. Phonometrica flags
+  instead the observations whose leave-one-out value may be unreliable: those whose removal moves the posterior of the
+  hyperparameters beyond the values the integration covers, those whose leave-one-out value changes too much with the
+  coefficients for the rule that averages over them, and, with more than one random term (crossed speakers and words,
+  or an intercept and a slope written as two terms) in the binomial, Poisson and negative binomial families, those far
+  from their leave-one-out prediction. It reports how many
+  there are; the same advice applies. With an outlier, the error of LOO-IC is usually in the flagged observations.
 - **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
   computation between models. For a Gaussian model without random effects it is computed by quadrature. For the other
   models it is the integral over the hyperparameters (the standard deviations and correlations of the random effects
@@ -3587,10 +3608,19 @@ frequentist test statistics:
   more, and in GAMs, it is computed by sampling: its Monte Carlo error is printed with it (``Monte Carlo SE``), and it is
   said to be unknown when the sampling was too uneven for it to be estimated. For a Gaussian response this is the whole
   error. For the other families the coefficients and the random effects are integrated out by the Laplace
-  approximation. It is accurate with enough observations per speaker, but with binary data, or counts, and few
-  observations per speaker, the log marginal likelihood of a mixed model comes out a few tenths too low; models without
-  random effects are hardly affected. A Bayesian GAM corrects this approximation with its importance sampler, so that a
-  random intercept written ``s(speaker, bs=re)`` gives the more accurate value. The log marginal likelihood includes the
+  approximation. With one random term (binomial, Poisson and negative binomial families), Phonometrica corrects it:
+  given the coefficients, the random effects of different speakers are independent, so that the exact integral is a
+  product of small integrals, one per speaker, computed by adaptive Gauss–Hermite quadrature (as lme4's ``nAGQ``), and the
+  coefficients are integrated over by a quadrature rule around their normal approximation (moved to the mode of the
+  exact integrand when the two differ). This removes nearly all of the error; with binary data, very few observations
+  per speaker and a large speaker SD, where the Laplace approximation can be many units too low, a few tenths may
+  remain. The cost grows with the number of rows (deterministic, with thousands of speakers). With
+  more than one random term (crossed speakers and words, or an intercept and a slope written as two terms), or the beta
+  and Student-*t* families, the Laplace
+  approximation remains: it is accurate with enough observations per speaker, but with binary data, or counts, and few
+  observations per speaker, the log marginal likelihood comes out a few tenths too low. A Bayesian GAM corrects the
+  approximation with its importance sampler, so that random intercepts written ``s(speaker, bs=re) + s(word, bs=re)``
+  then give the more accurate value. Models without random effects are hardly affected. The log marginal likelihood includes the
   normalising constants of all the priors (the LKJ prior of the correlations, and the prior of :math:`\nu`, which is
   restricted to [2, 1000], among them), so
   that under the default priors it does not depend on the origin or the unit of a predictor,
@@ -3821,8 +3851,9 @@ When comparing Bayesian models, the **Compare** button produces:
   between two models, with its standard error computed from the pointwise
   contributions. A model whose ΔIC is within approximately 2 SE of zero is not meaningfully
   worse than the other.
-- **Pareto k summary**: whether the LOO-IC of each model is reliable (see the Pareto :math:`k` diagnostics above),
-  and the number of observations with a large contribution to :math:`p_{\text{WAIC}}`.
+- **Reliability of LOO-IC**: whether the LOO-IC of each model is reliable (the Pareto :math:`k` diagnostics, or the
+  flagged observations of a model computed without draws; see above), and the number of observations with a large
+  contribution to :math:`p_{\text{WAIC}}`.
 - **Log Bayes factors**: for each pair of models, the difference of the log-marginal likelihoods. A log BF > 3
   (BF > 20) is conventionally considered strong evidence in favor of the better model. No Bayes factor is given between
   models whose smooths have different unpenalized parts, a GAM and a linear model for instance: compare them with LOO-IC.
@@ -3838,7 +3869,7 @@ mix, Phonometrica will ask you to select only one type.
 
    **Interpreting WAIC vs LOO-IC vs AIC.** WAIC and LOO-IC are both Bayesian information
    criteria that estimate out-of-sample predictive accuracy by averaging over the posterior.
-   LOO-IC is generally preferred because its Pareto *k* diagnostics
+   LOO-IC is generally preferred because its diagnostics (Pareto *k*, or the flagged observations)
    are a better guide to when it can be trusted. AIC uses the maximum-likelihood
    point estimate and does not account for prior regularization or parameter uncertainty.
    For large samples with weak priors and no random effects, all three criteria converge. For small samples or
@@ -3859,11 +3890,13 @@ mix, Phonometrica will ask you to select only one type.
 
    **How accurate a Bayes factor is.** Between Gaussian models, a Bayes factor is accurate up to the Monte Carlo error of
    the two log marginal likelihoods (a few hundredths when they are computed by sampling; nothing otherwise). So is a Bayes
-   factor between models of other families without random effects, and one between two mixed models with the same random
-   effects, whose errors largely cancel. Between models of other families that differ in their random effects, the error
-   of the Laplace approximation (see the log-marginal likelihood above) does not cancel: with binary data, or counts, and
-   few observations per speaker, the factor for a random effect can be a few tenths too low. Writing a random intercept
-   ``s(speaker, bs=re)`` makes it accurate.
+   factor between models of other families without random effects, between binomial, Poisson or negative binomial models
+   with one random term (the error of the Laplace approximation is corrected), and one between two mixed models with
+   the same random effects, whose errors largely cancel. Between models with several random terms that differ in them
+   (or beta and Student-*t* mixed models that differ in their random effects), the error of the Laplace approximation (see the
+   log-marginal likelihood above) does not cancel: with binary data, or counts, and few observations per speaker, the
+   factor for a random effect can be a few tenths too low. Writing the random intercepts ``s(speaker, bs=re)`` and
+   ``s(word, bs=re)`` makes it accurate.
 
 .. note::
 
@@ -4047,6 +4080,8 @@ References
   *Biometrics*, 50(4), 1171–1177.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
+- Vehtari, A., Mononen, T., Tolvanen, V., Sivula, T. & Winther, O. (2016). Bayesian leave-one-out cross-validation
+  approximations for Gaussian latent variable models. *Journal of Machine Learning Research*, 17(103), 1–38.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using
   leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
 - Vehtari, A., Simpson, D., Gelman, A., Yao, Y. & Gabry, J. (2024). Pareto smoothed importance sampling.

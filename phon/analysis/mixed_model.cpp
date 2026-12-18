@@ -84,6 +84,11 @@
  *       JSS 70(5), 1–21.                                                                                              *
  *   Brooks et al. (2017). glmmTMB balances speed and flexibility among packages for zero-inflated generalized linear  *
  *       mixed modeling. The R Journal 9(2), 378–400.                                                                  *
+ *   Vehtari, Mononen, Tolvanen, Sivula & Winther (2016). Bayesian leave-one-out cross-validation approximations for   *
+ *       Gaussian latent variable models. JMLR 17(103), 1–38 (WAIC and LOO without draws).                             *
+ *   Pinheiro & Bates (1995). Approximations to the log-likelihood function in the nonlinear mixed-effects model.      *
+ *       JCGS 4(1), 12–35 (adaptive Gauss–Hermite quadrature over the random effects of a level).                      *
+ *   Stroud (1971). Approximate Calculation of Multiple Integrals. Prentice-Hall (the rule of degree 5 over β).        *
  *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
@@ -1637,14 +1642,21 @@ struct SelectedInverse
 //   δ = ½ Σ_i ℓ‴(η̂_i) (H_x⁻¹W_i)_β (W_i'H_x⁻¹W_i) = ½ S⁻¹ Σ_i ℓ‴(η̂_i) v_i c_i,
 //   v_i = z_i'M⁻¹z_i + c_i'S⁻¹c_i,
 //
-// from the factorised Hessian (see LatentHessian).
+// from the factorised Hessian (see LatentHessian). With `eta_var`, also v_i
+// itself for every observation, Var(η_i) under the normal approximation (WAIC
+// and LOO without draws); with `V` (p × p), c_i'Vc_i in place of c_i'S⁻¹c_i
+// (the Gaussian grid point gives S⁻¹ from its own, better conditioned solve;
+// the shift is then not computed).
 static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *ell3,
                                 const Eigen::Map<Matrix<double>> &Xm, const GroupLayout &lay,
-                                intptr_t n, intptr_t p, Eigen::MatrixXd &vcov, Eigen::VectorXd &delta)
+                                intptr_t n, intptr_t p, Eigen::MatrixXd &vcov, Eigen::VectorXd &delta,
+                                Eigen::VectorXd *eta_var = nullptr, const Eigen::MatrixXd *V = nullptr)
 {
-	vcov = h.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
+	if (!V) vcov = h.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
 	delta = Eigen::VectorXd::Zero(p);
-	if (!ell3 || ell3->size() != n) return;
+	const bool shift = !V && ell3 && ell3->size() == n;
+	if (!shift && !eta_var) return;
+	if (eta_var) eta_var->resize(n);
 	std::optional<SelectedInverse> sel;
 	if (lay.J_total > 0 && lay.G > 1) sel.emplace(*h.sparse);
 	const auto R = h.llt_S.matrixL();
@@ -1702,10 +1714,11 @@ static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *e
 				zMz = zi.dot(h.sparse->solve(zi));
 			}
 		}
-		const double v = zMz + R.solve(c).squaredNorm();
-		r.noalias() += ((*ell3)[i] * v) * c;
+		const double v = zMz + (V ? c.dot(*V * c) : R.solve(c).squaredNorm());
+		if (eta_var) (*eta_var)[i] = v;
+		if (shift) r.noalias() += ((*ell3)[i] * v) * c;
 	}
-	delta = 0.5 * h.llt_S.solve(r);
+	if (shift) delta = 0.5 * h.llt_S.solve(r);
 }
 
 // The term to add to an objective that has the Laplace approximation of u
@@ -3082,7 +3095,8 @@ struct GaussianCholObjective
 	// covariance Var(β | θ, y) = (X'V⁻¹X + Λ)⁻¹ (exact for a Gaussian
 	// response): what a point of the integration grid needs
 	// (eval_gaussian_grid_point).
-	double eval_at(const Eigen::VectorXd &theta, Eigen::VectorXd *beta, Eigen::MatrixXd *vcov_beta) const
+	double eval_at(const Eigen::VectorXd &theta, Eigen::VectorXd *beta, Eigen::MatrixXd *vcov_beta,
+	               Eigen::VectorXd *fitted = nullptr) const
 	{
 		std::vector<Eigen::MatrixXd> L(lay.G);
 		intptr_t chol_pos = 0;
@@ -3121,6 +3135,7 @@ struct GaussianCholObjective
 		ProfiledResult res = sys->solve(L, sigma2, priors, coef_names, integrate_beta, vcov_beta);
 		double nll = res.laplace_nll;
 		if (beta) *beta = std::move(res.beta);
+		if (fitted) *fitted = std::move(res.mu);   // Xβ̂ + Zû and the offset
 
 		// Variance-component and residual priors.
 		if (priors)
@@ -6179,11 +6194,35 @@ struct GridPointResult
 	Eigen::VectorXd hessian_weights;
 	Eigen::VectorXd hessian_response;
 
+	// WAIC and LOO without draws (compute_grid_loo_without_draws; Gaussian,
+	// binomial, Poisson and negative binomial mixed models): under the normal
+	// approximation of (β, u) at this point, η_i ~ N(eta_mean_i, eta_var_i),
+	// eta_mean the mode (the posterior mean for a Gaussian response) with the
+	// offset, eta_var_i = w_i'H⁻¹w_i, H the negative Hessian of the target in
+	// (β, u) and w_i the i-th row of (X | Z); site_w the weights of H (non-
+	// Gaussian families: the observed information −∂²ℓ_i/∂η_i², or the
+	// working weights where the target fell back on them). Empty otherwise;
+	// the vectors of the draws above are then not computed.
+	Eigen::VectorXd eta_mean;
+	Eigen::VectorXd eta_var;
+	Eigen::VectorXd site_w;
+
 	// Non-Gaussian families: the conditional mode of u at the point (J
 	// values), the start of the inner solve of a neighbouring point
 	// (inla_hyper_rule).
 	Eigen::VectorXd u_mode;
 };
+
+
+// Families whose mixed models get WAIC and LOO without draws
+// (compute_grid_loo_without_draws): a Gaussian response, and those whose log
+// likelihood is concave in η, so that the weight of every site is positive.
+// The beta family and the Student t keep the draws (their observed weights
+// can be negative).
+static bool loo_without_draws(const String &family)
+{
+	return family == "gaussian" || family == "binomial" || family == "poisson" || family == "negbin";
+}
 
 
 // Check whether a grid point produced valid results.
@@ -6950,7 +6989,8 @@ static GridPointResult eval_gaussian_grid_point(
 	// Henderson's equations densely and invert the whole (p + J)² matrix
 	// for its β block (audit A5b-F5).
 	GridPointResult gpr;
-	gpr.neg_log_posterior = obj.eval_at(theta, &gpr.beta, &gpr.vcov_beta);
+	Eigen::VectorXd fitted;
+	gpr.neg_log_posterior = obj.eval_at(theta, &gpr.beta, &gpr.vcov_beta, &fitted);
 	if (gpr.beta.size() != p || gpr.vcov_beta.rows() != p)
 	{
 		gpr.beta = Eigen::VectorXd::Constant(p, std::numeric_limits<double>::quiet_NaN());
@@ -6959,6 +6999,33 @@ static GridPointResult eval_gaussian_grid_point(
 
 	// Gaussian: ℓ'''(η) ≡ 0, so the SLA correction is identically zero.
 	gpr.sla_delta = Eigen::VectorXd::Zero(p);
+
+	// WAIC and LOO without draws: η_i | θ, y ~ N(fitted_i, v_i) exactly, v_i
+	// from the u blocks of H (weights 1/σ²) and Var(β | θ, y) of the solve
+	// above (latent_beta_moments). Without it the draws are used.
+	if (obj.lay.J_total > 0 && obj.priors && obj.coef_names && fitted.size() == obj.n && gpr.beta.allFinite()
+	    && gpr.vcov_beta.allFinite())
+	{
+		std::vector<Eigen::MatrixXd> D_inv(obj.lay.G);
+		intptr_t cp = 0;
+		for (intptr_t g = 0; g < obj.lay.G; g++)
+		{
+			D_inv[g] = cholesky_to_precision(unpack_cholesky(theta.data() + cp, obj.lay.q[g]));
+			cp += n_chol_params(obj.lay.q[g]);
+		}
+		const Eigen::VectorXd w = Eigen::VectorXd::Constant(obj.n, std::exp(-2.0 * theta[obj.n_chol]));
+		const Eigen::MatrixXd Lambda = resolve_fixed_prior(*obj.priors, *obj.coef_names, p).precision();
+		LatentHessian lh;
+		if (beta_schur_log_det(w, obj.Xm, D_inv, obj.lay, obj.n, p, Lambda, &lh) && lh.ok)
+		{
+			Eigen::MatrixXd unused_v;
+			Eigen::VectorXd unused_d;
+			latent_beta_moments(lh, nullptr, obj.Xm, obj.lay, obj.n, p, unused_v, unused_d, &gpr.eta_var,
+			                    &gpr.vcov_beta);
+			if (gpr.eta_var.allFinite()) gpr.eta_mean = std::move(fitted);
+			else gpr.eta_var = Eigen::VectorXd();
+		}
+	}
 
 	return gpr;
 }
@@ -7196,11 +7263,13 @@ static GridPointResult eval_pirls_grid_point(
 	else if (fam.name == "student")
 		fam_gp = Family::student(std::exp(theta[n_chol]),
 		                          std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX));
+	const bool no_draws = lay.J_total > 0 && loo_without_draws(fam.name);
 	if (lh.ok)
 	{
 		Eigen::VectorXd ell3;
 		if (fam_gp.loglik_d3) ell3 = fam_gp.loglik_d3(ym, res.mu, eta_full_gp);
-		latent_beta_moments(lh, fam_gp.loglik_d3 ? &ell3 : nullptr, Xm, lay, n, p, gpr.vcov_beta, gpr.sla_delta);
+		latent_beta_moments(lh, fam_gp.loglik_d3 ? &ell3 : nullptr, Xm, lay, n, p, gpr.vcov_beta, gpr.sla_delta,
+		                    no_draws ? &gpr.eta_var : nullptr);
 	}
 	else
 	{
@@ -7208,6 +7277,22 @@ static GridPointResult eval_pirls_grid_point(
 		// and grid_point_valid discards it.
 		gpr.vcov_beta = Eigen::MatrixXd::Constant(p, p, std::numeric_limits<double>::quiet_NaN());
 		gpr.sla_delta = Eigen::VectorXd::Zero(p);
+	}
+
+	// ── WAIC and LOO without draws: η̂ with the offset, Var(η_i), the sites ──
+	if (no_draws)
+	{
+		if (lh.ok && lh.w.size() == n && gpr.eta_var.size() == n && res.eta.size() == n)
+		{
+			// res.eta: Xβ̂ + Zû and the offset (the η of ℓ''' above).
+			gpr.eta_mean = res.eta;
+			gpr.site_w = lh.w;
+		}
+		else
+		{
+			gpr.eta_var = Eigen::VectorXd();
+		}
+		return gpr;
 	}
 
 	// ── Weights and working response for the conditional-u draws of WAIC ──
@@ -7776,6 +7861,1287 @@ static void compute_grid_waic(
 	// ── 6. Compute PSIS-LOO ─────────────────────────────────────────
 
 	compute_loo_from_loglik(model, loglik_matrix, n, WAIC_S);
+}
+
+
+// =====================================================================
+// WAIC and LOO without draws (Gaussian, binomial, Poisson and negative
+// binomial mixed models)
+// =====================================================================
+//
+// At each point θ_k of the rule the normal approximation of (β, u) gives
+// η_i ~ N(m_i, v_i) (GridPointResult::eta_mean, eta_var), and observation i
+// enters it as a Gaussian site of precision w_i (the observed information at
+// the mode, GridPointResult::site_w). Removing the site gives the cavity
+//
+//   1/v₋ = 1/v − w,   m₋ = m − v₋ ℓ'(m),
+//
+// the normal approximation of η_i given the other observations, and
+//
+//   p(y_i | y₋ᵢ, θ_k) = ∫ N(η; m₋, v₋) p(y_i | η) dη,
+//
+// whose integrand, normalised, is the posterior of η_i (the tilted
+// distribution): the moments of p(y_i | η) and log p(y_i | η) that WAIC
+// needs come from it. The integrals are Gauss–Hermite sums centred on
+// N(m, v), which is close to the tilted distribution, so that the ratio
+// integrated is nearly constant (an adaptive rule). Over the points:
+//
+//   lppd_i = log Σ_k w_k E_k[p(y_i | η)],
+//   p_WAIC,i = Σ_k w_k E_k[ℓ²] − (Σ_k w_k E_k[ℓ])²   (the variance over the mixture),
+//   elpd_loo,i = −log Σ_k w_k / p(y_i | y₋ᵢ, θ_k),
+//
+// the last one the posterior of θ reweighted to leave observation i out.
+// This is Laplace-LOO (Vehtari, Mononen, Tolvanen, Sivula & Winther 2016,
+// "Bayesian leave-one-out cross-validation approximations for Gaussian
+// latent variable models", JMLR 17(103), sec. 3.3 and 4), close to INLA's
+// CPO (Rue, Martino & Chopin 2009, sec. 6.3); exact given θ_k for a Gaussian
+// response, where every integral has a closed form. No draws: no Monte Carlo
+// error, no seed, no n × S matrix (audit A6-F5, design D7).
+//
+// With one grouping factor (binomial, Poisson, negative binomial), the
+// points that carry 99.9 % of the weight take for each row the values of
+// GroupPass instead: the random effects of the row's level integrated over by
+// an adaptive Gauss–Hermite rule (the cavity linearises the other rows of the
+// level at the mode of the whole data, which is wrong by up to 2 in LOO-IC
+// with 3 or 4 rows per level, and by 0.65 per 2,000 rows with 20), β over the
+// rule of degree 5 with the correction ψ, and θ weighted by w_k e^{c_k}, the
+// posterior of θ corrected as the log marginal likelihood is (see GroupPass;
+// the summaries of the fit keep w_k). Crossed factors, slopes with several
+// grouping factors and the Gaussian family keep the cavity (exact for a
+// Gaussian response).
+//
+// What can make the value wrong is reported per observation (Model::
+// loo_flagged): the rule in β is too coarse for the row (its log density
+// without the row varies by more than LOO_SPREAD_MAX over the points in β),
+// the row is more than LOO_DIST_MAX standard deviations from its cavity
+// where the group values could not be used, or leaving it out leaves the
+// points of θ an effective number below LOO_ESS_MIN times theirs (its
+// posterior of θ beyond the points of the rule). Set on the cases of the B25
+// hand-over: on 13 data sets without outliers, one row in all is flagged (its
+// error −0.4); in a level of counts 40, 19 and 2 the three rows hold −7.3 of
+// the −7.3 left in LOO-IC, and are flagged; a Gaussian outlier of 10
+// residual SDs leaves 0.06 of the effective number (error 5.2).
+
+static constexpr int LOO_GH_NODES = 11;
+static constexpr double LOO_DIST_MAX = 3.0;
+static constexpr double LOO_SPREAD_MAX = 4.0;
+// The points of the rule at which GroupPass runs (see compute_grid_loo_without_draws).
+static constexpr double LOO_CENTRE_SPACING = 1.0;
+static constexpr intptr_t LOO_CENTRES_MAX = 8;
+static constexpr intptr_t LOO_CENTRES_MAX_1D = 14;
+static constexpr intptr_t LOO_CENTRES_MAX_ND = 40;
+static constexpr double LOO_CENTRES_WORK = 4e7;
+// The points where c_k is computed with one or two hyperparameters.
+static constexpr intptr_t LOO_C_POINTS_MAX = 30;
+static constexpr double LOO_ESS_MIN = 0.25;
+
+// Probabilists' Gauss–Hermite rule with m nodes (Golub & Welsch 1969): nodes
+// and logs of the weights, for ∫ f(x) φ(x) dx.
+static void gauss_hermite_prob(int m, std::vector<double> &x, std::vector<double> &log_w)
+{
+	Eigen::MatrixXd Jm = Eigen::MatrixXd::Zero(m, m);
+	for (int k = 1; k < m; k++) Jm(k, k - 1) = Jm(k - 1, k) = std::sqrt((double) k);
+	Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Jm);
+	x.resize((size_t) m);
+	log_w.resize((size_t) m);
+	for (int k = 0; k < m; k++)
+	{
+		// Symmetric by construction: average with the mirror node.
+		x[(size_t) k] = 0.5 * (es.eigenvalues()[k] - es.eigenvalues()[m - 1 - k]);
+		const double a = es.eigenvectors()(0, k), b = es.eigenvectors()(0, m - 1 - k);
+		log_w[(size_t) k] = std::log(0.5 * (a * a + b * b));
+	}
+}
+
+static inline double log_add_exp(double a, double b)
+{
+	if (a == -std::numeric_limits<double>::infinity()) return b;
+	if (b == -std::numeric_limits<double>::infinity()) return a;
+	return std::max(a, b) + std::log1p(std::exp(-std::abs(a - b)));
+}
+
+// log p(y | η) and ∂/∂η of the families of loo_without_draws but the
+// Gaussian (dispersion: θ of the negative binomial).
+struct EtaLoglik
+{
+	int kind = 0;   // 1 binomial, 2 Poisson, 3 negative binomial
+	double theta = 0;
+
+	explicit EtaLoglik(const String &family, double disp)
+	{
+		kind = family == "binomial" ? 1 : family == "poisson" ? 2 : 3;
+		theta = disp;
+	}
+	double operator()(double y, double eta, double lgy) const
+	{
+		if (kind == 1) return y * eta - (eta > 0 ? eta + std::log1p(std::exp(-eta)) : std::log1p(std::exp(eta)));
+		eta = std::clamp(eta, -700.0, 700.0);
+		if (kind == 2) return y * eta - std::exp(eta) - lgy;
+		return detail::negbin_logpdf(y, std::max(std::exp(eta), 1e-300), theta);
+	}
+	double score(double y, double eta) const
+	{
+		if (kind == 1) return y - 1.0 / (1.0 + std::exp(-eta));
+		const double mu = std::exp(std::clamp(eta, -700.0, 700.0));
+		if (kind == 2) return y - mu;
+		return theta * (y - mu) / (mu + theta);
+	}
+	// ℓ, ∂ℓ/∂η and −∂²ℓ/∂η² at once.
+	void all(double y, double eta, double lgy, double &l, double &sc, double &info) const
+	{
+		if (kind == 1)
+		{
+			const double e = std::exp(-std::abs(eta)), lp = std::log1p(e), d = 1.0 + e;
+			l = y * eta - (eta > 0 ? eta + lp : lp);
+			sc = y - (eta >= 0 ? 1.0 / d : e / d);
+			info = e / (d * d);
+			return;
+		}
+		eta = std::clamp(eta, -700.0, 700.0);
+		const double mu = std::exp(eta);
+		if (kind == 2)
+		{
+			l = y * eta - mu - lgy;
+			sc = y - mu;
+			info = mu;
+			return;
+		}
+		l = detail::negbin_logpdf(y, std::max(mu, 1e-300), theta);
+		sc = theta * (y - mu) / (mu + theta);
+		info = theta * mu * (y + theta) / ((mu + theta) * (mu + theta));
+	}
+	// −∂²/∂η² (the observed information; positive for these families).
+	double info(double y, double eta) const
+	{
+		if (kind == 1)
+		{
+			const double e = std::exp(-std::abs(eta));
+			return e / ((1.0 + e) * (1.0 + e));
+		}
+		const double mu = std::exp(std::clamp(eta, -700.0, 700.0));
+		if (kind == 2) return mu;
+		return theta * mu * (y + theta) / ((mu + theta) * (mu + theta));
+	}
+};
+
+// =====================================================================
+// The Laplace error of the log marginal likelihood (binomial, Poisson and
+// negative binomial mixed models with one grouping factor)
+// =====================================================================
+//
+// The target at a point θ_k is p̃(y, θ_k), the Laplace approximation of
+// ∫ p(y, β, u, θ_k) d(β, u) at the joint mode (β̂, û). With one grouping
+// factor the random effects of the groups are independent given β, so that
+//
+//   p(y, θ) = p(θ) ∫ p(β) Π_g L_g(β) dβ,   L_g(β) = ∫ p(y_g | β, u) N(u; 0, D) du,
+//
+// and, with x ~ N(0, S⁻¹) the normal approximation of β − β̂ given θ
+// (vcov_beta),
+//
+//   p(y, θ) / p̃(y, θ) = E_x[exp ψ(x)],
+//   ψ(x) = log p(β̂ + x) + Σ_g log L_g(β̂ + x) − log p(β̂) − Σ_g log L̃_g(β̂) + ½ x'Sx,
+//
+// L̃_g the Laplace approximation of L_g at the conditional mode, which is what
+// p̃ holds. ψ ≡ 0 where the integrands are Gaussian. log L_g(β) comes from an
+// adaptive Gauss–Hermite rule at the conditional mode of u_g given β (the
+// product rule in q dimensions, scaled by the Cholesky factor of the
+// observed information: lme4's nAGQ for q = 1, Bates, Mächler, Bolker &
+// Walker 2015, sec. 5.6; Pinheiro & Bates 1995), and E_x from the fully
+// symmetric rule of degree 5 for the standard normal in p dimensions
+// (2p² + 1 points at 0, ±√3 e_i, ±√3 e_i ± √3 e_j; Stroud 1971, rule
+// E_n^{r²} 5-2; for p = 2 the 3 × 3 Gauss–Hermite product). Deterministic, of
+// the order of (2p² + 1) × (Newton iterations + nodes) evaluations of the
+// likelihood per point. log p(y) gains log Σ_k w_k exp c_k, c_k = log E_x[e^ψ]
+// at θ_k; nothing else changes. Checked against quadrature over (β, u, θ):
+// errors of −0.03 to −0.52 become ±0.006 (audit A6, B25 hand-over).
+
+// Nodes per dimension of the rule over a group's random effects: fewer for
+// levels of more than GROUP_LARGE rows, whose posterior is closer to normal.
+static constexpr intptr_t GROUP_LARGE = 10;
+static int group_gh_nodes(intptr_t q, bool large)
+{
+	(void) large;
+	return q <= 2 ? 7 : q == 3 ? 5 : 3;
+}
+
+// The integral over the random effects u of one level of a single grouping
+// factor at a point θ (D⁻¹ its precision) and given the fixed part η₀ of the
+// linear predictor (offset included):
+//
+//   log ∫ exp h(u) du,   h(u) = Σ_{i ∈ rows} ℓ_i(η₀_i + z_i'u) − ½ u'D⁻¹u,
+//
+// by an adaptive Gauss–Hermite product rule at the mode û of h, scaled by
+// the Cholesky factor of M = −∇²h(û); with `laplace_only`, the Laplace value
+// h(û) + (q/2) log 2π − ½ log|M| alone. The common −½ log|2πD| is left out.
+struct GroupIntegrator
+{
+	const GroupLayout &lay;
+	const Eigen::Map<ColVector<double>> &ym;
+	Eigen::MatrixXd D_inv;
+	EtaLoglik lik;
+	std::vector<double> lgy;
+	intptr_t q = 1;
+	// The product rules (small and large levels): nodes, one per column, and
+	// the logs of their weights.
+	struct Rule { intptr_t n_nodes = 1; Eigen::MatrixXd U; std::vector<double> lgw; } rules[2];
+
+	GroupIntegrator(const GroupLayout &lay_, const Eigen::Map<ColVector<double>> &ym_, intptr_t n,
+	                const Eigen::VectorXd &theta, const String &family, intptr_t n_chol)
+		: lay(lay_), ym(ym_), lik(family, family == "negbin" ? std::exp(theta[n_chol]) : 0.0)
+	{
+		q = lay.q[0];
+		D_inv = cholesky_to_precision(unpack_cholesky(theta.data(), q));
+		lgy.assign((size_t) n, 0.0);
+		if (family == "poisson")
+			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = std::lgamma(ym[i] + 1.0);
+		for (int large = 0; large < 2; large++)
+		{
+			Rule &ru = rules[large];
+			const int m1 = group_gh_nodes(q, large);
+			std::vector<double> gx1, glw1;
+			gauss_hermite_prob(m1, gx1, glw1);
+			ru.n_nodes = 1;
+			for (intptr_t t = 0; t < q; t++) ru.n_nodes *= m1;
+			ru.U.resize(q, ru.n_nodes);
+			ru.lgw.assign((size_t) ru.n_nodes, 0.0);
+			for (intptr_t c = 0; c < ru.n_nodes; c++)
+			{
+				intptr_t rest = c;
+				for (intptr_t t = 0; t < q; t++)
+				{
+					const int j = (int) (rest % m1);
+					rest /= m1;
+					ru.U(t, c) = gx1[(size_t) j];
+					ru.lgw[(size_t) c] += glw1[(size_t) j];
+				}
+			}
+		}
+	}
+
+	// The log integral (NaN if the mode cannot be found). `skip`: a row left
+	// out (−1: none). `u` starts the Newton iterations.
+	//
+	// With `loo`, also log ∫ exp(h − ℓ_j) for each row j of `rows` (in their
+	// order), from the same nodes: importance sampling from the posterior of
+	// u given all the rows, accurate when one row moves it little (see
+	// GroupPass). With `mode`, û.
+	// With `loo`, `moments` holds for each row 3 values: E[p(y_j | u)] (or,
+	// below e^-700, its logarithm, a negative number), E[ℓ_j] and E[ℓ_j²]
+	// under the posterior of u given all the rows.
+	double log_integral(const std::vector<intptr_t> &rows, intptr_t skip, const Eigen::VectorXd &eta0,
+	                    Eigen::VectorXd u, bool laplace_only, Eigen::MatrixXd *du_dbeta = nullptr,
+	                    const Eigen::Map<Matrix<double>> *Xm = nullptr, std::vector<double> *loo = nullptr,
+	                    Eigen::VectorXd *mode = nullptr, std::vector<double> *moments = nullptr) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		Eigen::VectorXd grad(q), step(q), un(q);
+		Eigen::MatrixXd M(q, q);
+		auto eta_at = [&](intptr_t i, const Eigen::VectorXd &uu) {
+			double e = eta0[i];
+			for (intptr_t t = 0; t < q; t++) e += lay.Z(0, i, t) * uu[t];
+			return e;
+		};
+		auto h_at = [&](const Eigen::VectorXd &uu) {
+			double v = -0.5 * uu.dot(D_inv * uu);
+			for (intptr_t i : rows)
+				if (i != skip) v += lik(ym[i], eta_at(i, uu), lgy[(size_t) i]);
+			return v;
+		};
+		if (du_dbeta && !Xm) return nan;
+		// h, its gradient and M = −∇²h at uu, in one pass over the rows.
+		auto eval = [&](const Eigen::VectorXd &uu) {
+			double v = -0.5 * uu.dot(D_inv * uu);
+			grad.noalias() = -D_inv * uu;
+			M = D_inv;
+			for (intptr_t i : rows)
+			{
+				if (i == skip) continue;
+				double l, sc, wi;
+				lik.all(ym[i], eta_at(i, uu), lgy[(size_t) i], l, sc, wi);
+				v += l;
+				for (intptr_t t1 = 0; t1 < q; t1++)
+				{
+					const double z1 = lay.Z(0, i, t1);
+					grad[t1] += sc * z1;
+					for (intptr_t t2 = 0; t2 < q; t2++) M(t1, t2) += wi * z1 * lay.Z(0, i, t2);
+				}
+			}
+			return v;
+		};
+		// Newton with step halving (h is concave in u for these families).
+		double hu = eval(u);
+		Eigen::LLT<Eigen::MatrixXd> lm(M);
+		for (int it = 0; it < 100; it++)
+		{
+			if (lm.info() != Eigen::Success || !std::isfinite(hu)) return nan;
+			step = lm.solve(grad);
+			const double dec = grad.dot(step);
+			if (!(dec >= 0.0) || !std::isfinite(dec)) return nan;
+			if (dec < 1e-10) break;   // the error of h(û) is about dec / 2
+			double a = 1.0, hn = -std::numeric_limits<double>::infinity();
+			for (int k = 0; k < 60; k++)
+			{
+				un = u + a * step;
+				hn = eval(un);
+				if (hn >= hu - 1e-12 * std::abs(hu)) break;
+				a *= 0.5;
+			}
+			if (!(hn >= hu - 1e-12 * std::abs(hu))) return nan;
+			u = un;
+			hu = hn;
+			lm.compute(M);
+		}
+		if (lm.info() != Eigen::Success) return nan;
+		if (du_dbeta)
+		{
+			// dû/dβ = −M⁻¹ Σ_i w_i z_i x_i' at the mode.
+			Eigen::MatrixXd K = Eigen::MatrixXd::Zero(q, Xm->cols());
+			for (intptr_t i : rows)
+			{
+				if (i == skip) continue;
+				double l, sc, wi;
+				lik.all(ym[i], eta_at(i, u), lgy[(size_t) i], l, sc, wi);
+				for (intptr_t t = 0; t < q; t++) K.row(t) += (wi * lay.Z(0, i, t)) * Xm->row(i);
+			}
+			*du_dbeta = -lm.solve(K);
+		}
+		if (mode) *mode = u;
+		static const double log_2pi = std::log(2.0 * M_PI);
+		double out = hu + 0.5 * double(q) * log_2pi;
+		for (intptr_t t = 0; t < q; t++) out -= std::log(lm.matrixLLT()(t, t));
+		if (laplace_only) return out;
+		// u_c = û + L'⁻¹ x_c: ∫ e^h / Laplace = Σ_c g_c exp(h(u_c) − h(û) + ½|x_c|²).
+		const Rule &ru = rules[(intptr_t) rows.size() > GROUP_LARGE ? 1 : 0];
+		const intptr_t n_nodes = ru.n_nodes;
+		const Eigen::MatrixXd &U = ru.U;
+		const std::vector<double> &lgw = ru.lgw;
+		const Eigen::MatrixXd Uc = lm.matrixU().solve(U);
+		double amax = -std::numeric_limits<double>::infinity();
+		std::vector<double> av((size_t) n_nodes);
+		const intptr_t nr = (intptr_t) rows.size();
+		std::vector<double> lmat(loo ? (size_t) (nr * n_nodes) : 0);   // ℓ_j(u_c), row j, node c
+		for (intptr_t c = 0; c < n_nodes; c++)
+		{
+			un = u + Uc.col(c);
+			double h;
+			if (loo)
+			{
+				h = -0.5 * un.dot(D_inv * un);
+				for (intptr_t a = 0; a < nr; a++)
+				{
+					const intptr_t i = rows[(size_t) a];
+					const double l = (i == skip) ? 0.0 : lik(ym[i], eta_at(i, un), lgy[(size_t) i]);
+					lmat[(size_t) (a * n_nodes + c)] = l;
+					h += l;
+				}
+			}
+			else
+				h = h_at(un);
+			av[(size_t) c] = lgw[(size_t) c] + h - hu + 0.5 * U.col(c).squaredNorm();
+			amax = std::max(amax, av[(size_t) c]);
+		}
+		if (!std::isfinite(amax)) return nan;
+		double sum = 0.0;
+		for (intptr_t c = 0; c < n_nodes; c++) sum += std::exp(av[(size_t) c] - amax);
+		if (loo)
+		{
+			// Per row: q_c = exp(ℓ_ac − lmax) once; then Σ_c e^{av_c} / exp(ℓ_ac) for
+			// the integral without the row, and Σ_c e^{av_c} (q_c, ℓ_ac, ℓ_ac²)
+			// for its moments.
+			loo->assign((size_t) nr, nan);
+			if (moments) moments->assign((size_t) (3 * nr), nan);
+			std::vector<double> ev((size_t) n_nodes), qv((size_t) n_nodes);
+			for (intptr_t c = 0; c < n_nodes; c++) ev[(size_t) c] = std::exp(av[(size_t) c] - amax);
+			for (intptr_t a = 0; a < nr; a++)
+			{
+				const double *la = lmat.data() + a * n_nodes;
+				double lmin = la[0], lmax = la[0];
+				for (intptr_t c = 1; c < n_nodes; c++)
+				{
+					lmin = std::min(lmin, la[c]);
+					lmax = std::max(lmax, la[c]);
+				}
+				const bool ratio = lmax - lmin < 600.0;   // 1/q_c stays finite
+				double sb = 0.0, sp = 0.0, s1 = 0.0, s2 = 0.0;
+				for (intptr_t c = 0; c < n_nodes; c++)
+				{
+					const double e = ev[(size_t) c], qc = std::exp(la[c] - lmax);
+					qv[(size_t) c] = qc;
+					sp += e * qc;
+					s1 += e * la[c];
+					s2 += e * la[c] * la[c];
+				}
+				// Σ_c ev_c exp(lmin − ℓ_ac) (no overflow: ℓ_ac ≥ lmin).
+				const double f = std::exp(lmin - lmax);
+				for (intptr_t c = 0; c < n_nodes; c++)
+					sb += ev[(size_t) c] * (ratio ? f / qv[(size_t) c] : std::exp(lmin - la[c]));
+				(*loo)[(size_t) a] = out + amax - lmin + std::log(sb);
+				if (moments)
+				{
+					// E[p] itself where it is above e^-700, its log (negative) otherwise.
+					(*moments)[(size_t) (3 * a)] = lmax > -700.0 ? std::exp(lmax) * sp / sum : lmax + std::log(sp / sum);
+					(*moments)[(size_t) (3 * a + 1)] = s1 / sum;
+					(*moments)[(size_t) (3 * a + 2)] = s2 / sum;
+				}
+			}
+		}
+		return out + amax + std::log(sum);
+	}
+};
+
+// The fully symmetric rule of degree 5 for z ~ N(0, I_p) (see above): calls
+// f(z, weight) for each of its 2p² + 1 points; false as soon as f does.
+template <class F>
+static bool degree5_rule(intptr_t p, F f)
+{
+	const double s3 = std::sqrt(3.0);
+	const double w0 = (18.0 - 7.0 * double(p) + double(p * p)) / 18.0, w1 = (4.0 - double(p)) / 18.0, w2 = 1.0 / 36.0;
+	Eigen::VectorXd z = Eigen::VectorXd::Zero(p);
+	if (!f(z, w0)) return false;
+	for (intptr_t a = 0; a < p; a++)
+		for (double sa : {-s3, s3})
+		{
+			z.setZero();
+			z[a] = sa;
+			if (w1 != 0.0 && !f(z, w1)) return false;
+			for (intptr_t b = a + 1; b < p; b++)
+				for (double sb : {-s3, s3})
+				{
+					z[b] = sb;
+					if (!f(z, w2)) return false;
+					z[b] = 0.0;
+				}
+		}
+	return true;
+}
+
+// The rule of degree 3 for z ~ N(0, I_p): 2p points ±√p e_i of weight 1/(2p)
+// (Stroud 1971, E_n^{r²} 3-1), for models where that of degree 5 would cost
+// too much (see GroupPass).
+template <class F>
+static bool degree3_rule(intptr_t p, F f)
+{
+	const double r = std::sqrt(double(p)), w = 1.0 / (2.0 * double(p));
+	Eigen::VectorXd z = Eigen::VectorXd::Zero(p);
+	for (intptr_t a = 0; a < p; a++)
+		for (double sa : {-r, r})
+		{
+			z.setZero();
+			z[a] = sa;
+			if (!f(z, w)) return false;
+		}
+	return true;
+}
+
+// What the group integrals give at one point θ_k of the rule (binomial,
+// Poisson and negative binomial models with one grouping factor):
+//
+//   • c_k, the correction of the log marginal likelihood (see above);
+//   • for each row i, under the posterior of β given θ_k (its normal
+//     approximation times e^ψ, on the points of the rule of degree 5, or of
+//     degree 3 when n (2p² + 1) exceeds LOO_DEGREE5_MAX: 2p points instead
+//     of 2p² + 1, at a cost of about 0.01 in the log marginal likelihood):
+//       log p(y_i | y₋ᵢ, θ_k) = −log E_β[1 / p(y_i | y_g₋ᵢ, β, θ_k)],
+//       p(y_i | y_g₋ᵢ, β, θ) = ∫ exp h_g / ∫ exp h_g₋ᵢ (g the level of row i),
+//     and E[p(y_i | η)], E[ℓ_i], E[ℓ_i²] for WAIC, u_g integrated over by the
+//     adaptive rule of GroupIntegrator.
+//
+// The integral without row i is computed apart (its own mode) in levels of at
+// most LOO_GROUP_EXACT rows and for rows far from their cavity (|dist| above
+// LOO_DIST_MAX), and otherwise by importance sampling from the nodes of the
+// whole level, one evaluation per row and node. The spread of
+// log p(y_i | y_g₋ᵢ, β, θ_k) over the points in β tells when that rule is too
+// coarse for a row (Model::loo_flagged).
+static constexpr intptr_t LOO_GROUP_EXACT = 6;
+static constexpr double LOO_DEGREE5_MAX = 4e5;
+static constexpr double LOO_PSI_SPREAD = 4.0;
+static constexpr int LOO_PSI_PASSES = 3;
+
+struct GroupPass
+{
+	const HyperRuleOutput &rule;
+	const String &family;
+	const Eigen::Map<Matrix<double>> &Xm;
+	const Eigen::Map<ColVector<double>> &ym;
+	const GroupLayout &lay;
+	intptr_t n, p, n_chol;
+	const Eigen::VectorXd *off_ptr;
+	FixedEffectPrior fp;
+	std::vector<std::vector<intptr_t>> members;
+	bool degree5 = true;   // the rule in β (see above)
+
+	GroupPass(const HyperRuleOutput &rule_, const String &family_, const Eigen::Map<Matrix<double>> &Xm_,
+	          const Eigen::Map<ColVector<double>> &ym_, const GroupLayout &lay_, intptr_t n_, intptr_t p_, intptr_t n_chol_,
+	          const PriorSpec &priors, const Array<String> &coef_names, const Eigen::VectorXd *off_ptr_)
+		: rule(rule_), family(family_), Xm(Xm_), ym(ym_), lay(lay_), n(n_), p(p_), n_chol(n_chol_), off_ptr(off_ptr_),
+		  fp(resolve_fixed_prior(priors, coef_names, p_))
+	{
+		degree5 = double(n) * double(2 * p * p + 1) <= LOO_DEGREE5_MAX;
+		members.resize((size_t) lay.J[0]);
+		const auto &idx = *lay.group_indices[0];
+		for (intptr_t i = 0; i < n; i++) members[(size_t) idx[i]].push_back(i);
+	}
+
+	static bool eligible(const GroupLayout &lay, const String &family, const PriorSpec *priors, const Array<String> *coef_names)
+	{
+		return lay.G == 1 && lay.J_total > 0 && priors && coef_names
+		       && (family == "binomial" || family == "poisson" || family == "negbin");
+	}
+
+	// What run() gives for each row at a point (NaN where it could not be
+	// computed): log p(y_i | y₋ᵢ, θ_k), and, for WAIC, log E[p(y_i | η)],
+	// E[ℓ_i] and E[ℓ_i²] under the posterior given θ_k; the spread of
+	// log p(y_i | y_g₋ᵢ, β, θ_k) over the points in β.
+	struct Rows
+	{
+		std::vector<double> lp, lep, e1, e2, spread;
+	};
+
+	// At point k: c_k (returned; NaN if it cannot be computed) and, with
+	// `rows_out` (and `dist`, the distances of the rows from their cavity at
+	// this point), the values of Rows. The posterior of β given θ_k is the
+	// normal approximation times exp ψ, on the points of the rule of degree 5.
+	double run(intptr_t k, const std::vector<double> *dist, Rows *rows_out) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		const GridPointResult &r = rule.res[(size_t) k];
+		const intptr_t q = lay.q[0], J = lay.J[0];
+		const bool want = rows_out != nullptr;
+		if (want)
+		{
+			for (auto *v : {&rows_out->lp, &rows_out->lep, &rows_out->e1, &rows_out->e2}) v->assign((size_t) n, nan);
+			rows_out->spread.assign((size_t) n, 0.0);
+		}
+		if (r.beta.size() != p || r.u_mode.size() != J * q || r.vcov_beta.rows() != p || !r.vcov_beta.allFinite())
+			return nan;
+		// β = β̂ + A z with A A' = Var(β | θ, y), A upper triangular (the
+		// Cholesky factor of the matrix with rows and columns in reverse
+		// order, reversed): changing the origin or the unit of a predictor
+		// changes β by an upper triangular map (the intercept comes first),
+		// which keeps A upper triangular, so that the points of the rule, and
+		// the result, do not depend on them.
+		Eigen::LLT<Eigen::MatrixXd> llt_v(r.vcov_beta.reverse());
+		if (llt_v.info() != Eigen::Success) return nan;
+		const Eigen::MatrixXd A = Eigen::MatrixXd(llt_v.matrixL()).reverse();
+		const GroupIntegrator gi(lay, ym, n, rule.theta[(size_t) k], family, n_chol);
+
+		// The reference, at β̂: log p(β̂) + Σ_g log L̃_g(β̂), and dû_g/dβ.
+		Eigen::VectorXd eta0 = Xm * r.beta;
+		if (off_ptr) eta0 += *off_ptr;
+		std::vector<Eigen::MatrixXd> dudb((size_t) J);
+		double ref = -fp.nll(r.beta);
+		for (intptr_t g = 0; g < J && std::isfinite(ref); g++)
+			ref += gi.log_integral(members[(size_t) g], -1, eta0, r.u_mode.segment(g * q, q), true, &dudb[(size_t) g], &Xm);
+		if (!std::isfinite(ref)) return nan;
+
+		// Over the rule in β, with W = ω e^ψ: Σ W, and per row Σ W / p(y_i | y_g₋ᵢ, β),
+		// Σ W E[p | β], Σ W E[ℓ | β], Σ W E[ℓ² | β], and the range of log p(y_i | y_g₋ᵢ, β).
+		const size_t nn = want ? (size_t) n : 0;
+		double acc = 0.0;
+		std::vector<double> inv(nn, 0.0), sp(nn, 0.0), s1(nn, 0.0), s2(nn, 0.0), lo(nn, HUGE_VAL), hi(nn, -HUGE_VAL);
+		std::vector<double> t_lp(nn), t_lep(nn), t_e1(nn), t_e2(nn);
+		std::vector<char> bad(nn, 0);
+		std::vector<double> is, mom;
+		Eigen::VectorXd mode;
+		double psi_last = 0.0;
+		auto at_node = [&](const Eigen::VectorXd &z, double weight) {
+			const Eigen::VectorXd db = A * z;
+			const Eigen::VectorXd beta = r.beta + db;
+			eta0.noalias() = Xm * beta;
+			if (off_ptr) eta0 += *off_ptr;
+			double f = -fp.nll(beta);
+			for (intptr_t g = 0; g < J; g++)
+			{
+				const auto &rows = members[(size_t) g];
+				const Eigen::VectorXd u0 = r.u_mode.segment(g * q, q) + dudb[(size_t) g] * db;
+				const double full = gi.log_integral(rows, -1, eta0, u0, false, nullptr, nullptr, want ? &is : nullptr, &mode,
+				                                    want ? &mom : nullptr);
+				if (!std::isfinite(full)) return false;
+				f += full;
+				if (!want) continue;
+				for (size_t a = 0; a < rows.size(); a++)
+				{
+					const size_t i = (size_t) rows[a];
+					const bool apart = (intptr_t) rows.size() <= LOO_GROUP_EXACT || (dist && std::abs((*dist)[i]) > LOO_DIST_MAX);
+					const double without = apart ? gi.log_integral(rows, rows[a], eta0, mode, false) : is[a];
+					t_lp[i] = full - without;   // log p(y_i | y_g₋ᵢ, β, θ)
+					t_lep[i] = mom[3 * a];   // E[p] (≥ 0), or log E[p] (< 0) below e^-700
+					t_e1[i] = mom[3 * a + 1];
+					t_e2[i] = mom[3 * a + 2];
+				}
+			}
+			const double psi = f - ref + 0.5 * z.squaredNorm();
+			if (!std::isfinite(psi) || psi > 700.0) return false;
+			psi_last = psi;
+			const double W = weight * std::exp(psi);
+			acc += W;
+			for (size_t i = 0; i < nn; i++)
+			{
+				if (bad[i]) continue;
+				if (!std::isfinite(t_lp[i]) || -t_lp[i] > 700.0 || !std::isfinite(t_lep[i])) { bad[i] = 1; continue; }
+				inv[i] += W * std::exp(-t_lp[i]);
+				sp[i] += W * (t_lep[i] >= 0.0 ? t_lep[i] : std::exp(t_lep[i]));
+				s1[i] += W * t_e1[i];
+				s2[i] += W * t_e2[i];
+				lo[i] = std::min(lo[i], t_lp[i]);
+				hi[i] = std::max(hi[i], t_lp[i]);
+			}
+			return true;
+		};
+		// The points of the rule, z ~ N(0, I); then, if ψ varies by more than
+		// LOO_PSI_SPREAD over them (for a linear ψ, a gradient of 1.15: the rule
+		// is then 0.02 off in log; the posterior of β given θ far from its
+		// normal approximation: binary data with few rows per level and a
+		// large SD, where the joint Laplace approximation is many units off),
+		// the rule again, centred at the maximum of the quadratic fitted to ψ
+		// over the first points and scaled by its curvature (degree 3: shifted
+		// by the gradient only): ∫ φ(z) e^ψ dz = ∫ φ(t) [φ(μ + Bt) |B| / φ(t)] e^{ψ(μ + Bt)} dt.
+		std::vector<std::pair<Eigen::VectorXd, double>> nodes;
+		auto collect = [&](const Eigen::VectorXd &z, double w) { nodes.emplace_back(z, w); return true; };
+		if (degree5) degree5_rule(p, collect);
+		else degree3_rule(p, collect);
+		auto reset = [&]() {
+			acc = 0.0;
+			std::fill(inv.begin(), inv.end(), 0.0);
+			std::fill(sp.begin(), sp.end(), 0.0);
+			std::fill(s1.begin(), s1.end(), 0.0);
+			std::fill(s2.begin(), s2.end(), 0.0);
+			std::fill(lo.begin(), lo.end(), HUGE_VAL);
+			std::fill(hi.begin(), hi.end(), -HUGE_VAL);
+			std::fill(bad.begin(), bad.end(), 0);
+		};
+		std::vector<double> psi_at(nodes.size());
+		for (size_t j = 0; j < nodes.size(); j++)
+		{
+			if (!at_node(nodes[j].first, nodes[j].second)) return nan;
+			psi_at[j] = psi_last;
+		}
+		// The points evaluated last, in z, and ψ there.
+		std::vector<Eigen::VectorXd> z_at;
+		for (auto &nd : nodes) z_at.push_back(nd.first);
+		for (int pass = 0; pass < LOO_PSI_PASSES; pass++)
+		{
+			const double psi_range = *std::max_element(psi_at.begin(), psi_at.end()) - *std::min_element(psi_at.begin(), psi_at.end());
+			if (!(psi_range > LOO_PSI_SPREAD)) break;
+			Eigen::VectorXd g = Eigen::VectorXd::Zero(p);
+			Eigen::MatrixXd C = Eigen::MatrixXd::Zero(p, p);
+			if (degree5)
+			{
+				// ψ ≈ a + g'z + ½ z'Cz by least squares over the 2p² + 1 points.
+				const intptr_t nf = 1 + p + p * (p + 1) / 2;
+				Eigen::MatrixXd F((Eigen::Index) z_at.size(), nf);
+				Eigen::VectorXd v((Eigen::Index) z_at.size());
+				for (size_t j = 0; j < z_at.size(); j++)
+				{
+					const Eigen::VectorXd &z = z_at[j];
+					intptr_t c = 0;
+					F((Eigen::Index) j, c++) = 1.0;
+					for (intptr_t a = 0; a < p; a++) F((Eigen::Index) j, c++) = z[a];
+					for (intptr_t a = 0; a < p; a++)
+						for (intptr_t b = a; b < p; b++) F((Eigen::Index) j, c++) = (a == b ? 0.5 : 1.0) * z[a] * z[b];
+					v[(Eigen::Index) j] = psi_at[j];
+				}
+				const Eigen::VectorXd coef = F.colPivHouseholderQr().solve(v);
+				intptr_t c = 1;
+				for (intptr_t a = 0; a < p; a++) g[a] = coef[c++];
+				for (intptr_t a = 0; a < p; a++)
+					for (intptr_t b = a; b < p; b++) { C(a, b) = coef[c]; C(b, a) = coef[c]; c++; }
+			}
+			else
+			{
+				// Degree 3: ψ ≈ a + g'z (C = 0, so that B = I and the pairs stay
+				// along the axes), g from each pair.
+				for (intptr_t a = 0; a < p; a++)
+				{
+					const double h = (z_at[(size_t) (2 * a + 1)] - z_at[(size_t) (2 * a)]).norm();
+					const double d = (psi_at[(size_t) (2 * a + 1)] - psi_at[(size_t) (2 * a)]) / h;
+					g += d * (z_at[(size_t) (2 * a + 1)] - z_at[(size_t) (2 * a)]) / h;
+				}
+			}
+			// The integrand φ(z) e^ψ ∝ exp(−½ z'(I − C)z + g'z): mode μ = (I − C)⁻¹ g,
+			// scale B = (I − C)^-½ (eigenvalues of I − C floored at 0.1).
+			Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Eigen::MatrixXd::Identity(p, p) - C);
+			Eigen::VectorXd lam = es.eigenvalues().cwiseMax(0.1);
+			const Eigen::MatrixXd Bm = es.eigenvectors() * lam.cwiseInverse().cwiseSqrt().asDiagonal() * es.eigenvectors().transpose();
+			const Eigen::VectorXd mu = es.eigenvectors() * (lam.cwiseInverse().asDiagonal() * (es.eigenvectors().transpose() * g));
+			double log_det_b = 0.0;
+			for (intptr_t a = 0; a < p; a++) log_det_b -= 0.5 * std::log(lam[a]);
+			reset();
+			for (size_t j = 0; j < nodes.size(); j++)
+			{
+				const Eigen::VectorXd &t = nodes[j].first;
+				const Eigen::VectorXd z = mu + Bm * t;
+				const double w2 = nodes[j].second * std::exp(log_det_b - 0.5 * z.squaredNorm() + 0.5 * t.squaredNorm());
+				if (!at_node(z, w2)) return nan;
+				z_at[j] = z;
+				psi_at[j] = psi_last;
+			}
+		}
+		if (!(acc > 0.0)) return nan;
+		for (size_t i = 0; i < nn; i++)
+		{
+			if (bad[i] || !(inv[i] > 0.0) || !(sp[i] > 0.0)) continue;
+			rows_out->lp[i] = -std::log(inv[i] / acc);
+			rows_out->lep[i] = std::log(sp[i] / acc);
+			rows_out->e1[i] = s1[i] / acc;
+			rows_out->e2[i] = s2[i] / acc;
+			rows_out->spread[i] = hi[i] - lo[i];
+		}
+		return std::log(acc);
+	}
+
+	// The centres among `points` (in order of weight): each at least
+	// LOO_CENTRE_SPACING from those before it in the coordinates z of the
+	// rule, at most LOO_CENTRES_MAX; and for each of `points` its nearest
+	// centre (centre_of, of size K).
+	std::vector<intptr_t> centres(const std::vector<intptr_t> &points, std::vector<intptr_t> &centre_of) const
+	{
+		const intptr_t K = (intptr_t) rule.w.size();
+		std::vector<Eigen::VectorXd> z((size_t) K);
+		for (intptr_t k : points) z[(size_t) k] = zcoord(k);
+		std::vector<intptr_t> out;
+		if (rule.theta_star.size() == 1)
+		{
+			// One hyperparameter: the points nearest to z = 0, ±1, ±2, ...
+			// (within half a unit), which does not depend on near ties
+			// between the weights of points placed symmetrically.
+			double lo = HUGE_VAL, hi = -HUGE_VAL;
+			for (intptr_t k : points) { lo = std::min(lo, z[(size_t) k][0]); hi = std::max(hi, z[(size_t) k][0]); }
+			for (int t = 0; (double) t <= std::max(-lo, hi) + 0.5; t++)
+				for (int sgn : {1, -1})
+				{
+					if (t == 0 && sgn < 0) continue;
+					const double target = sgn * t * LOO_CENTRE_SPACING;
+					intptr_t best = -1;
+					double bd = 0.5 * LOO_CENTRE_SPACING;
+					for (intptr_t k : points)
+					{
+						const double dz = std::abs(z[(size_t) k][0] - target);
+						if (dz < bd || (dz == bd && best >= 0 && k < best)) { bd = dz; best = k; }
+					}
+					if (best >= 0 && std::find(out.begin(), out.end(), best) == out.end()
+					    && (intptr_t) out.size() < LOO_CENTRES_MAX_1D) out.push_back(best);
+				}
+		}
+		else
+		{
+			// More centres where they cost little: about LOO_CENTRES_WORK
+			// evaluations of the likelihood in all, between LOO_CENTRES_MAX
+			// and LOO_CENTRES_MAX_ND.
+			const double nodes_u = std::pow((double) group_gh_nodes(lay.q[0], false), (double) lay.q[0]);
+			const double nodes_b = degree5 ? double(2 * p * p + 1) : double(2 * p);
+			const intptr_t cap = std::clamp<intptr_t>((intptr_t) (LOO_CENTRES_WORK / (double(n) * nodes_b * nodes_u)),
+			                                          LOO_CENTRES_MAX, LOO_CENTRES_MAX_ND);
+			std::vector<intptr_t> ordered = points;
+			order_by_weight(ordered);
+			for (intptr_t k : ordered)
+			{
+				if ((intptr_t) out.size() >= cap) break;
+				bool far_enough = true;
+				for (intptr_t c : out)
+					if ((z[(size_t) k] - z[(size_t) c]).norm() < LOO_CENTRE_SPACING) { far_enough = false; break; }
+				if (far_enough) out.push_back(k);
+			}
+		}
+		centre_of.assign((size_t) K, -1);
+		for (intptr_t k : points)
+		{
+			double best = HUGE_VAL;
+			for (intptr_t c : out)
+			{
+				const double d2 = (z[(size_t) k] - z[(size_t) c]).squaredNorm();
+				if (d2 < best || (d2 == best && c < centre_of[(size_t) k])) { best = d2; centre_of[(size_t) k] = c; }
+			}
+		}
+		return out;
+	}
+
+	// The coordinates z of point k in the frame of the rule.
+	Eigen::VectorXd zcoord(intptr_t k) const
+	{
+		return rule.T.partialPivLu().solve(rule.theta[(size_t) k] - rule.theta_star);
+	}
+
+	// Points by decreasing weight, the weights compared to 6 decimals of their
+	// logarithm and then by index, so that near ties between symmetric points
+	// are broken the same way whatever rounding made them unequal.
+	void order_by_weight(std::vector<intptr_t> &v) const
+	{
+		auto key = [&](intptr_t k) { return (long long) std::floor(std::log(rule.w[(size_t) k]) * 1e6); };
+		std::sort(v.begin(), v.end(), [&](intptr_t a, intptr_t b) {
+			const long long ka = key(a), kb = key(b);
+			return ka != kb ? ka > kb : a < b;
+		});
+	}
+
+	// c at every point of the rule from its values where it was computed
+	// (`at`, NaN elsewhere): that of the nearest of them in the coordinates z
+	// of the rule. Empty if there is none.
+	std::vector<double> nearest(const std::vector<double> &at) const
+	{
+		const intptr_t K = (intptr_t) rule.w.size();
+		const Eigen::PartialPivLU<Eigen::MatrixXd> lu(rule.T);
+		std::vector<intptr_t> known;
+		std::vector<Eigen::VectorXd> z((size_t) K);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			z[(size_t) k] = lu.solve(rule.theta[(size_t) k] - rule.theta_star);
+			if (k < (intptr_t) at.size() && std::isfinite(at[(size_t) k])) known.push_back(k);
+		}
+		if (known.empty()) return {};
+		std::vector<double> out((size_t) K);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			double best = HUGE_VAL;
+			for (intptr_t j : known)
+			{
+				const double d2 = (z[(size_t) k] - z[(size_t) j]).squaredNorm();
+				if (d2 < best) { best = d2; out[(size_t) k] = at[(size_t) j]; }
+			}
+		}
+		return out;
+	}
+
+	// log Σ_k w_k exp c_k over the points that carry 99 % of the weight (the
+	// others, renormalised away), or NaN; c_k from `known` where given (NaN:
+	// not known), otherwise that of the nearest point where it was computed
+	// (see below).
+	double log_marginal_correction(const std::vector<double> &known) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		const intptr_t K = (intptr_t) rule.w.size();
+		std::vector<intptr_t> order;
+		double total = 0.0;
+		for (intptr_t k = 0; k < K; k++)
+			if (rule.w[(size_t) k] > 0.0) { order.push_back(k); total += rule.w[(size_t) k]; }
+		if (!(total > 0.0)) return nan;
+		order_by_weight(order);
+		double covered = 0.0, acc = 0.0, cmax = -std::numeric_limits<double>::infinity();
+		std::vector<std::pair<double, double>> wc;
+		std::vector<intptr_t> kept;
+		for (intptr_t k : order)
+		{
+			if (covered >= 0.99 * total) break;
+			kept.push_back(k);
+			covered += rule.w[(size_t) k];
+		}
+		auto is_known = [&](intptr_t k) { return k < (intptr_t) known.size() && std::isfinite(known[(size_t) k]); };
+		std::vector<double> c_all;
+		bool all_known = true;
+		for (intptr_t k : kept) all_known = all_known && is_known(k);
+		if (!all_known)
+		{
+			// As compute_grid_loo_without_draws: at most LOO_C_POINTS_MAX
+			// points (by weight) with one or two hyperparameters, the centres
+			// otherwise, and the nearest of them elsewhere.
+			std::vector<intptr_t> centre_of;
+			std::vector<double> c_at((size_t) K, nan);
+			std::vector<intptr_t> at = rule.theta_star.size() <= 2
+			                           ? std::vector<intptr_t>(kept.begin(), kept.begin() + std::min<intptr_t>((intptr_t) kept.size(), LOO_C_POINTS_MAX))
+			                           : centres(kept, centre_of);
+			for (intptr_t c : at) c_at[(size_t) c] = is_known(c) ? known[(size_t) c] : run(c, nullptr, nullptr);
+			c_all = nearest(c_at);
+			if (c_all.empty()) return nan;
+		}
+		covered = 0.0;
+		for (intptr_t k : kept)
+		{
+			const double c = all_known ? known[(size_t) k] : c_all[(size_t) k];
+			if (!std::isfinite(c)) return nan;
+			covered += rule.w[(size_t) k];
+			wc.emplace_back(rule.w[(size_t) k], c);
+			cmax = std::max(cmax, c);
+		}
+		for (auto &[wk, c] : wc) acc += wk * std::exp(c - cmax);
+		return cmax + std::log(acc / covered);
+	}
+};
+
+// Fills WAIC, LOO and their diagnostics from the points of the rule (see
+// above). False, with the model untouched, if a point with a weight has no
+// moments of η (the caller then draws).
+static bool compute_grid_loo_without_draws(
+	Model &model,
+	const std::vector<GridPointResult> &results,
+	const std::vector<double> &w,
+	const std::vector<Eigen::VectorXd> &thetas,
+	const Eigen::Map<ColVector<double>> &ym,
+	intptr_t n, intptr_t n_chol,
+	const String &family,
+	const std::function<GridPointResult(intptr_t k)> &refill = nullptr,
+	const GroupPass *gp = nullptr, std::vector<double> *c_out = nullptr)
+{
+	constexpr double ninf = -std::numeric_limits<double>::infinity();
+	const intptr_t K = (intptr_t) results.size();
+	if (n < 2 || K == 0 || (intptr_t) w.size() != K) return false;
+	const bool gaussian = family == "gaussian";
+	static const double log_2pi = std::log(2.0 * M_PI);
+
+	std::vector<double> gx, glw;
+	gauss_hermite_prob(LOO_GH_NODES, gx, glw);
+	const int m_gh = LOO_GH_NODES;
+
+	std::vector<double> lgy((size_t) n, 0.0);
+	if (family == "poisson")
+		for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = std::lgamma(ym[i] + 1.0);
+
+	// Per observation, over the points: log Σ w E[p], Σ w E[ℓ], Σ w E[ℓ²],
+	// log Σ w/p, log Σ (w/p)², Σ w v w_site; per point: the weight.
+	std::vector<double> acc_lp((size_t) n, ninf), acc_e1((size_t) n, 0.0), acc_e2((size_t) n, 0.0);
+	std::vector<double> acc_inv((size_t) n, ninf), acc_inv2((size_t) n, ninf), acc_share((size_t) n, 0.0);
+	std::vector<double> acc_dist((size_t) n, 0.0);
+	double sum_w = 0.0, sum_w2 = 0.0;
+	intptr_t n_floor = 0;
+	// With GroupPass: the points that carry 99.9 % of the weight (the bulk),
+	// where its values replace those of the cavity, row by row where they
+	// could be computed; the others keep the cavity's.
+	std::vector<char> bulk((size_t) K, 0);
+	std::vector<char> corrected((size_t) n, gp ? 1 : 0);   // the group values at every point of the bulk
+	std::vector<double> acc_spread((size_t) n, 0.0);
+	GroupPass::Rows grp;
+	std::vector<double> dist_k((size_t) n);
+	if (c_out) c_out->assign((size_t) K, std::numeric_limits<double>::quiet_NaN());
+	if (gp)
+	{
+		std::vector<intptr_t> order;
+		double total = 0.0;
+		for (intptr_t k = 0; k < K; k++)
+			if (w[(size_t) k] > 0.0) { order.push_back(k); total += w[(size_t) k]; }
+		gp->order_by_weight(order);
+		double covered = 0.0;
+		for (intptr_t k : order)
+		{
+			if (covered >= 0.999 * total) break;
+			bulk[(size_t) k] = 1;
+			covered += w[(size_t) k];
+		}
+	}
+	std::vector<double> a((size_t) m_gh), ll((size_t) m_gh);
+
+	// The points in turn. With GroupPass the weight of a point is
+	// w_k e^{c_k − c_0}, the posterior of θ with the correction of the log
+	// marginal likelihood (c_0 that of the first centre); the summaries of
+	// the fit keep w_k.
+	//
+	// GroupPass runs at a few points of the bulk only, the centres (GroupPass::
+	// centres(): in order of weight, each at least LOO_CENTRE_SPACING from
+	// the others in the coordinates z of the rule, at most LOO_CENTRES_MAX).
+	// Every point of the bulk takes, row by row, the differences between the
+	// values of GroupPass and those of the cavity at its nearest centre (they
+	// vary slowly with θ); c_k, which varies faster, is computed at more
+	// points (below).
+	std::vector<intptr_t> visit, centres, centre_of((size_t) K, -1);
+	if (gp)
+	{
+		std::vector<intptr_t> order;
+		for (intptr_t k = 0; k < K; k++)
+			if (bulk[(size_t) k]) order.push_back(k);
+		gp->order_by_weight(order);
+		centres = gp->centres(order, centre_of);
+	}
+	for (intptr_t k = 0; k < K; k++)
+		if (w[(size_t) k] > 0.0) visit.push_back(k);
+
+	// The point k (evaluated again if its moments were dropped) and the
+	// cavity of every row there: c_lp, c_lep, c_e1, c_e2, c_share, dist_k.
+	std::vector<double> c_lp((size_t) n), c_lep((size_t) n), c_e1((size_t) n), c_e2((size_t) n), c_share((size_t) n);
+	GridPointResult again;
+	auto cavity_at = [&](intptr_t k) -> bool {
+		const GridPointResult *r = &results[(size_t) k];
+		if (r->eta_var.size() != n || r->eta_mean.size() != n || (!gaussian && r->site_w.size() != n))
+		{
+			if (!refill) return false;
+			again = refill(k);
+			r = &again;
+			if (r->eta_var.size() != n || r->eta_mean.size() != n || (!gaussian && r->site_w.size() != n)) return false;
+		}
+		const Eigen::VectorXd &th = thetas[(size_t) k];
+		const double s2 = gaussian ? std::exp(2.0 * th[n_chol]) : 0.0;
+		const EtaLoglik lik(family, (family == "negbin") ? std::exp(th[n_chol]) : 0.0);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const size_t ii = (size_t) i;
+			const double m = r->eta_mean[i], y = ym[i];
+			const double v = std::max(r->eta_var[i], 0.0);
+			if (gaussian)
+			{
+				// η | y, θ ~ N(m, v); y_i | η ~ N(η, s2). Cavity: y_i | y₋ᵢ ~
+				// N(m₋, v₋ + s2) with v₋ + s2 = s2²/d, y − m₋ = (y − m) s2/d, d = s2 − v.
+				c_share[ii] = v / s2;
+				double d = s2 - v;
+				if (!(d > 1e-12 * s2)) { d = 1e-12 * s2; n_floor++; }
+				const double res = y - m;
+				dist_k[ii] = res / std::sqrt(d);
+				c_lp[ii] = -0.5 * log_2pi - std::log(s2) + 0.5 * std::log(d) - 0.5 * res * res / d;
+				c_lep[ii] = -0.5 * (log_2pi + std::log(v + s2)) - 0.5 * res * res / (v + s2);
+				const double e1 = -0.5 * (log_2pi + std::log(s2)) - (res * res + v) / (2.0 * s2);
+				const double var_l = (v * v + 2.0 * v * res * res) / (2.0 * s2 * s2);
+				c_e1[ii] = e1;
+				c_e2[ii] = var_l + e1 * e1;
+				continue;
+			}
+			const double ws = r->site_w[i];
+			c_share[ii] = v * ws;
+			double one = 1.0 - v * ws;
+			if (!(one > 1e-10)) { one = 1e-10; n_floor++; }
+			const double vm = v / one, sc = lik.score(y, m), mm = m - vm * sc;
+			dist_k[ii] = sc * std::sqrt(vm);
+			const double sv = std::sqrt(v);
+			// a_j = log g_j + log N(η_j; m₋, v₋) − log N(η_j; m, v) + ℓ(η_j), η_j = m + √v x_j.
+			const double base = -0.5 * std::log(vm / std::max(v, 1e-300));
+			double amax = ninf;
+			for (int j = 0; j < m_gh; j++)
+			{
+				const double x = gx[(size_t) j], eta = m + sv * x, dm = eta - mm;
+				ll[(size_t) j] = lik(y, eta, lgy[ii]);
+				a[(size_t) j] = glw[(size_t) j] + base - 0.5 * dm * dm / vm + 0.5 * x * x + ll[(size_t) j];
+				amax = std::max(amax, a[(size_t) j]);
+			}
+			double s0 = 0.0, sp = 0.0, s1 = 0.0, s2l = 0.0;
+			double lmax = ninf;
+			for (int j = 0; j < m_gh; j++) lmax = std::max(lmax, ll[(size_t) j]);
+			for (int j = 0; j < m_gh; j++)
+			{
+				const double e = std::exp(a[(size_t) j] - amax);
+				s0 += e;
+				sp += e * std::exp(ll[(size_t) j] - lmax);
+				s1 += e * ll[(size_t) j];
+				s2l += e * ll[(size_t) j] * ll[(size_t) j];
+			}
+			c_lp[ii] = amax + std::log(s0);
+			c_lep[ii] = lmax + std::log(sp / s0);
+			c_e1[ii] = s1 / s0;
+			c_e2[ii] = s2l / s0;
+		}
+		return true;
+	};
+
+	static const bool diag = []() {
+		const char *e = std::getenv("PHON_DIAG_LOO");
+		return e && e[0] && e[0] != '0';
+	}();
+
+	// 1. The centres: c_k and the differences, group − cavity, row by row.
+	struct Centre
+	{
+		std::vector<double> d_lp, d_lep, d_e1, d_e2, spread;
+		std::vector<char> ok;
+	};
+	std::vector<Centre> cdata(centres.size());
+	std::vector<intptr_t> centre_index((size_t) K, -1);
+	std::vector<double> c_at((size_t) K, std::numeric_limits<double>::quiet_NaN());
+	double t_group = 0.0;
+	for (size_t j = 0; j < centres.size(); j++)
+	{
+		const intptr_t k = centres[j];
+		centre_index[(size_t) k] = (intptr_t) j;
+		if (!cavity_at(k)) return false;
+		const auto t_g = std::chrono::steady_clock::now();
+		c_at[(size_t) k] = gp->run(k, &dist_k, &grp);
+		t_group += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_g).count();
+		if (diag)
+			std::fprintf(stderr, "PHON_DIAG_LOO centre %ld: theta[0] %.6f weight %.4g c %.6f\n", (long) k, thetas[(size_t) k][0],
+			             w[(size_t) k], c_at[(size_t) k]);
+		Centre &cd = cdata[j];
+		cd.ok.assign((size_t) n, 0);
+		for (auto *v : {&cd.d_lp, &cd.d_lep, &cd.d_e1, &cd.d_e2, &cd.spread}) v->assign((size_t) n, 0.0);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const size_t ii = (size_t) i;
+			if (!std::isfinite(grp.lp[ii]) || !std::isfinite(grp.lep[ii])) continue;
+			cd.d_lp[ii] = grp.lp[ii] - c_lp[ii];
+			cd.d_lep[ii] = grp.lep[ii] - c_lep[ii];   // both on the log scale
+			cd.d_e1[ii] = grp.e1[ii] - c_e1[ii];
+			cd.d_e2[ii] = grp.e2[ii] - c_e2[ii];
+			cd.spread[ii] = grp.spread[ii];
+			cd.ok[ii] = 1;
+		}
+	}
+
+	// The coordinates of the centres with one hyperparameter (for the
+	// interpolation of their differences below).
+	std::vector<double> centres_z;
+	if (gp && !thetas.empty() && thetas[0].size() == 1)
+		for (intptr_t c : centres) centres_z.push_back(gp->zcoord(c)[0]);
+
+	// 2. c_k at every point: computed (c alone) at the other points of the bulk
+	// too, in order of weight, while there are at most LOO_C_POINTS_MAX in
+	// all, with one or two hyperparameters (axis nodes or a lattice: c varies
+	// fast in the tail of a variance towards larger values), and elsewhere
+	// that of the nearest point where it was computed.
+	std::vector<double> c_all;
+	if (gp)
+	{
+		const intptr_t d = thetas.empty() ? 0 : thetas[0].size();
+		if (d <= 2)
+		{
+			std::vector<intptr_t> order;
+			for (intptr_t k = 0; k < K; k++)
+				if (bulk[(size_t) k]) order.push_back(k);
+			gp->order_by_weight(order);
+			intptr_t n_c = (intptr_t) centres.size();
+			for (intptr_t k : order)
+			{
+				if (n_c >= LOO_C_POINTS_MAX) break;
+				if (centre_index[(size_t) k] >= 0) continue;
+				const auto t_g = std::chrono::steady_clock::now();
+				c_at[(size_t) k] = gp->run(k, nullptr, nullptr);
+				t_group += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_g).count();
+				n_c++;
+			}
+		}
+		c_all = gp->nearest(c_at);
+	}
+	double c_ref = 0.0;
+	if (!c_all.empty() && !centres.empty()) c_ref = c_all[(size_t) centres[0]];
+	if (c_out)
+	{
+		c_out->assign((size_t) K, std::numeric_limits<double>::quiet_NaN());
+		for (intptr_t k = 0; k < K && !c_all.empty(); k++) (*c_out)[(size_t) k] = c_all[(size_t) k];
+	}
+
+	// 3. Every point.
+	for (intptr_t k : visit)
+	{
+		if (!cavity_at(k)) return false;
+		double lwk = std::log(w[(size_t) k]);
+		if (!c_all.empty() && std::isfinite(c_all[(size_t) k])) lwk += c_all[(size_t) k] - c_ref;
+		const double wk = std::exp(lwk);
+		sum_w += wk;
+		sum_w2 += wk * wk;
+		// The differences of the nearest centre; with one hyperparameter,
+		// interpolated linearly in z between the two centres on either side
+		// (cd and cd2, weights 1 − lambda and lambda).
+		const Centre *cd = (gp && bulk[(size_t) k] && centre_of[(size_t) k] >= 0)
+		                   ? &cdata[(size_t) centre_index[(size_t) centre_of[(size_t) k]]] : nullptr;
+		const Centre *cd2 = nullptr;
+		double lambda = 0.0;
+		if (cd && centres_z.size() == centres.size() && centres.size() >= 2)
+		{
+			const double zk = gp->zcoord(k)[0];
+			intptr_t lo = -1, hi = -1;
+			for (size_t j = 0; j < centres.size(); j++)
+			{
+				if (centres_z[j] <= zk && (lo < 0 || centres_z[j] > centres_z[(size_t) lo])) lo = (intptr_t) j;
+				if (centres_z[j] >= zk && (hi < 0 || centres_z[j] < centres_z[(size_t) hi])) hi = (intptr_t) j;
+			}
+			if (lo >= 0 && hi >= 0 && lo != hi)
+			{
+				cd = &cdata[(size_t) lo];
+				cd2 = &cdata[(size_t) hi];
+				lambda = (zk - centres_z[(size_t) lo]) / (centres_z[(size_t) hi] - centres_z[(size_t) lo]);
+			}
+		}
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const size_t ii = (size_t) i;
+			double lp = c_lp[ii], lep = c_lep[ii], e1 = c_e1[ii], e2 = c_e2[ii];
+			const Centre *a1 = cd, *a2 = cd2;
+			double l2 = lambda;
+			if (a1 && a2 && (!a1->ok[ii] || !a2->ok[ii]))
+			{
+				// One side only: the nearest that has the row.
+				if (!a1->ok[ii]) a1 = a2;
+				a2 = nullptr;
+			}
+			if (a1 && a1->ok[ii])
+			{
+				const double l1 = a2 ? 1.0 - l2 : 1.0;
+				lp += l1 * a1->d_lp[ii] + (a2 ? l2 * a2->d_lp[ii] : 0.0);
+				lep += l1 * a1->d_lep[ii] + (a2 ? l2 * a2->d_lep[ii] : 0.0);
+				e1 += l1 * a1->d_e1[ii] + (a2 ? l2 * a2->d_e1[ii] : 0.0);
+				e2 += l1 * a1->d_e2[ii] + (a2 ? l2 * a2->d_e2[ii] : 0.0);
+				acc_spread[ii] += wk * (l1 * a1->spread[ii] + (a2 ? l2 * a2->spread[ii] : 0.0));
+			}
+			else if (a1)
+				corrected[ii] = 0;
+			acc_lp[ii] = log_add_exp(acc_lp[ii], lwk + lep);
+			acc_e1[ii] += wk * e1;
+			acc_e2[ii] += wk * e2;
+			acc_inv[ii] = log_add_exp(acc_inv[ii], lwk - lp);
+			acc_inv2[ii] = log_add_exp(acc_inv2[ii], 2.0 * (lwk - lp));
+			acc_share[ii] += wk * c_share[ii];
+			acc_dist[ii] += wk * dist_k[ii];
+		}
+	}
+	if (!(sum_w > 0.0)) return false;
+
+	// The spread of the group values, for the flags.
+	std::vector<double> spread_i((size_t) n, 0.0);
+	if (gp)
+		for (intptr_t i = 0; i < n; i++) spread_i[(size_t) i] = acc_spread[(size_t) i] / sum_w;
+
+	const double lsw = std::log(sum_w);
+	const double ess_w = sum_w * sum_w / sum_w2;
+	std::vector<double> lppd_i((size_t) n), pw_i((size_t) n), loo_i((size_t) n), share_i((size_t) n), ess_i((size_t) n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const size_t ii = (size_t) i;
+		lppd_i[ii] = acc_lp[ii] - lsw;
+		const double m1 = acc_e1[ii] / sum_w, m2 = acc_e2[ii] / sum_w;
+		pw_i[ii] = std::max(m2 - m1 * m1, 0.0);
+		loo_i[ii] = -(acc_inv[ii] - lsw);
+		share_i[ii] = acc_share[ii] / sum_w;
+		// Effective number of the reweighted points, relative to that of the points.
+		ess_i[ii] = std::exp(2.0 * acc_inv[ii] - acc_inv2[ii]) / ess_w;
+	}
+	// Flags (see Model::loo_flagged).
+	model.loo_flagged = Array<double>(n, 0.0);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const size_t ii = (size_t) i;
+		const bool far = !gaussian && std::abs(acc_dist[ii] / sum_w) > LOO_DIST_MAX;
+		if (ess_i[ii] < LOO_ESS_MIN || (far && !corrected[ii]) || (corrected[ii] && spread_i[ii] > LOO_SPREAD_MAX))
+			model.loo_flagged[i] = 1.0;
+	}
+
+	if (diag)
+	{
+		std::fprintf(stderr, "PHON_DIAG_LOO points %ld, ESS of the weights %.2f, sites floored %ld, group integrals at %ld "
+		             "points (%.3f s)\n", (long) K, ess_w, (long) n_floor, (long) centres.size(), t_group);
+		for (intptr_t i = 0; i < n; i++)
+			std::fprintf(stderr, "PHON_DIAG_LOO %ld y %g elpd_loo %.6f lppd %.6f p_waic %.6f share %.4f ess %.4f dist %.4f corr %d spread %.3f\n",
+			             (long) i + 1, ym[i], loo_i[(size_t) i], lppd_i[(size_t) i], pw_i[(size_t) i],
+			             share_i[(size_t) i], ess_i[(size_t) i], acc_dist[(size_t) i] / sum_w, (int) corrected[(size_t) i], spread_i[(size_t) i]);
+	}
+
+	// Totals and standard errors, as compute_waic_from_loglik and
+	// compute_loo_from_loglik.
+	double lppd = 0, pw = 0, elpd_loo = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		lppd += lppd_i[(size_t) i];
+		pw += pw_i[(size_t) i];
+		elpd_loo += loo_i[(size_t) i];
+	}
+	auto sd_n = [&](auto f) {
+		double mean = 0;
+		for (intptr_t i = 0; i < n; i++) mean += f(i);
+		mean /= (double) n;
+		double var = 0;
+		for (intptr_t i = 0; i < n; i++) { const double d = f(i) - mean; var += d * d; }
+		return std::sqrt((double) n * var / (double) (n - 1));
+	};
+	model.waic = -2.0 * (lppd - pw);
+	model.p_waic = pw;
+	model.lppd = lppd;
+	model.se_waic = sd_n([&](intptr_t i) { return 2.0 * (lppd_i[(size_t) i] - pw_i[(size_t) i]); });
+	model.loo_ic = -2.0 * elpd_loo;
+	model.p_loo = lppd - elpd_loo;
+	model.se_loo = 2.0 * sd_n([&](intptr_t i) { return loo_i[(size_t) i]; });
+	model.elpd_i.resize(n);
+	model.p_waic_i.resize(n);
+	model.elpd_loo_i.resize(n);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		model.elpd_i[i] = lppd_i[(size_t) i] - pw_i[(size_t) i];
+		model.p_waic_i[i] = pw_i[(size_t) i];
+		model.elpd_loo_i[i] = loo_i[(size_t) i];
+	}
+	// No draws: no Pareto k.
+	model.pareto_k = Array<double>();
+	model.pareto_k_threshold = std::numeric_limits<double>::quiet_NaN();
+	return true;
 }
 
 
@@ -8358,6 +9724,13 @@ static bool write_rule_log_marginal(Model &model, const HyperRuleOutput &rule, d
 // log σ) with the rule of inla_hyper_rule. Populates the posterior fields of
 // the model: the mixture posterior of β, the hyperparameter summaries, the
 // log marginal likelihood, WAIC and LOO.
+// Bytes of the vectors that the grid points of a rule keep for WAIC and LOO
+// (the moments of η, or, for the draws of u, up to four of length n per
+// point); the points evaluated once this is reached drop theirs, and
+// compute_grid_loo_without_draws evaluates them again, compute_grid_waic
+// those its draws fall on.
+static constexpr double GRID_VECTOR_BUDGET = 256.0 * 1024.0 * 1024.0;
+
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -8393,6 +9766,20 @@ static void inla_grid_integrate_gaussian(
 	HyperRuleEval ev;
 	ev.point = [&](const Eigen::VectorXd &th, const GridPointResult *) { return eval_gaussian_grid_point(th, obj, p); };
 	ev.target = [&](const Eigen::VectorXd &th) { return obj.eval(th); };
+	// The moments of η of WAIC and LOO are kept for the points evaluated
+	// first while they fit in GRID_VECTOR_BUDGET; the others are evaluated
+	// again (compute_grid_loo_without_draws).
+	double vector_bytes = 0;
+	ev.strip = [&](GridPointResult &r) {
+		const double b = 8.0 * (double) (r.eta_mean.size() + r.eta_var.size());
+		if (vector_bytes + b <= GRID_VECTOR_BUDGET)
+		{
+			vector_bytes += b;
+			return;
+		}
+		r.eta_mean = Eigen::VectorXd();
+		r.eta_var = Eigen::VectorXd();
+	};
 	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nullptr, p);
 
 	// ── 3. Summaries ─────────────────────────────────────────────
@@ -8423,6 +9810,12 @@ static void inla_grid_integrate_gaussian(
 	}
 
 	// ── 5. WAIC and LOO ─────────────────────────────────────────
+	// Without draws (exact given each point); the draws if a point has no
+	// moments of η.
+	if (lay.J_total > 0
+	    && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, String("gaussian"),
+	                                      [&](intptr_t k) { return eval_gaussian_grid_point(rule.theta[(size_t) k], obj, p); }))
+		return;
 	compute_grid_waic(model, rule.res, rule.w, rule.theta,
 	                   Xm, ym, n, p, n_chol,
 	                   // Gaussian: identity link
@@ -8438,11 +9831,6 @@ static void inla_grid_integrate_gaussian(
 }
 
 
-// Bytes of the vectors that the non-Gaussian grid points of a rule keep for
-// the draws of u in WAIC (up to four of length n per point); the points
-// evaluated once this is reached drop theirs, and compute_grid_waic evaluates
-// again those its draws fall on.
-static constexpr double GRID_VECTOR_BUDGET = 256.0 * 1024.0 * 1024.0;
 
 // Inverse link and dispersion of the pointwise likelihood of WAIC, from θ.
 static std::function<double(double)> grid_linkinv(const String &family)
@@ -8563,7 +9951,8 @@ static bool inla_grid_integrate_pirls(
 	double vector_bytes = 0;
 	ev.strip = [&](GridPointResult &r) {
 		const double b = 8.0 * (double) (r.working_weights.size() + r.working_response.size() + r.hessian_weights.size()
-		                                 + r.hessian_response.size());
+		                                 + r.hessian_response.size() + r.eta_mean.size() + r.eta_var.size()
+		                                 + r.site_w.size());
 		if (lay.J_total > 0 && vector_bytes + b <= GRID_VECTOR_BUDGET)
 		{
 			vector_bytes += b;
@@ -8573,6 +9962,9 @@ static bool inla_grid_integrate_pirls(
 		r.working_response = Eigen::VectorXd();
 		r.hessian_weights = Eigen::VectorXd();
 		r.hessian_response = Eigen::VectorXd();
+		r.eta_mean = Eigen::VectorXd();
+		r.eta_var = Eigen::VectorXd();
+		r.site_w = Eigen::VectorXd();
 	};
 	const auto t_rule = std::chrono::steady_clock::now();
 	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nu_box ? &*nu_box : nullptr, p);
@@ -8605,21 +9997,43 @@ static bool inla_grid_integrate_pirls(
 	}
 
 	// ── 5. WAIC and LOO ─────────────────────────────────────────
-	// u is drawn from its conditional posterior at the grid point of each
-	// draw (the Laplace linearisation there); without random effects, the
-	// draws are those of β and the dispersion.
+	// Without draws for the families of loo_without_draws (Laplace-LOO, and
+	// the group integrals of GroupPass with one grouping factor); otherwise u
+	// is drawn from its conditional posterior at the grid point of each draw
+	// (the Laplace linearisation there), and without random effects the draws
+	// are those of β and the dispersion.
+	std::optional<GroupPass> gp;
+	if (GroupPass::eligible(lay, fam.name, priors, coef_names))
+		gp.emplace(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names, off_ptr);
+	std::vector<double> c_points;
 	std::function<GridPointResult(intptr_t)> refill;
 	if (lay.J_total > 0)
 		refill = [&](intptr_t k) { return point_at(rule.theta[k], &rule.res[k]); };
-	compute_grid_waic(model, rule.res, rule.w, rule.theta,
-	                   Xm, ym, n, p, n_chol,
-	                   grid_linkinv(fam.name), grid_dispersion(fam.name, n_chol), off_ptr,
-	                   lay.J_total > 0 ? &lay : nullptr, refill);
+	const auto t_loo = std::chrono::steady_clock::now();
+	if (!(lay.J_total > 0 && loo_without_draws(fam.name)
+	      && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, fam.name, refill,
+	                                        gp ? &*gp : nullptr, &c_points)))
+	{
+		compute_grid_waic(model, rule.res, rule.w, rule.theta,
+		                  Xm, ym, n, p, n_chol,
+		                  grid_linkinv(fam.name), grid_dispersion(fam.name, n_chol), off_ptr,
+		                  lay.J_total > 0 ? &lay : nullptr, refill);
+	}
+
+	// The Laplace error in (β, u) of the log marginal likelihood (GroupPass;
+	// c_k of the points as computed for LOO).
+	if (written && gp && std::isfinite(model.log_marginal))
+	{
+		const double c = gp->log_marginal_correction(c_points);
+		if (std::isfinite(c)) model.log_marginal += c;
+		if (diag_grid_on()) std::fprintf(stderr, "PHON_DIAG_GRID Laplace correction of the log marginal: %.6f\n", c);
+	}
 	if (diag_grid_on())
 	{
 		const auto t_end = std::chrono::steady_clock::now();
-		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s, summaries and WAIC %.3f s\n",
-		             std::chrono::duration<double>(t_waic - t_rule).count(), std::chrono::duration<double>(t_end - t_waic).count());
+		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s, summaries and WAIC %.3f s (WAIC and LOO %.3f s)\n",
+		             std::chrono::duration<double>(t_waic - t_rule).count(), std::chrono::duration<double>(t_end - t_waic).count(),
+		             std::chrono::duration<double>(t_end - t_loo).count());
 	}
 	return written;
 }

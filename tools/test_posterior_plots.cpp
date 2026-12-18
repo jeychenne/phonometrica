@@ -245,6 +245,14 @@ int main(int argc, char **argv)
 		check(std::isfinite(m1.log_marginal) && m1.log_marginal == m2.log_marginal && m1.log_marginal_se >= 0
 		      && m1.log_marginal_se == m2.log_marginal_se,
 		      std::string(cases[i].formula) + ": the same log marginal likelihood and Monte Carlo error");
+		// Fix batch 25: mixed models of the Gaussian, binomial, Poisson and negative binomial families have WAIC and
+		// LOO without draws, flagged observations and no Pareto k; the others Pareto k and no flags.
+		const bool no_draws = std::string(cases[i].formula).find('|') != std::string::npos
+		                      && std::string(cases[i].family) != "beta" && std::string(cases[i].family) != "student";
+		check(m1.loo_ic == m2.loo_ic && same(m1.elpd_loo_i, m2.elpd_loo_i) && same(m1.loo_flagged, m2.loo_flagged)
+		      && same(m1.pareto_k, m2.pareto_k) && (no_draws ? m1.pareto_k.empty() && m1.loo_flagged.size() == m1.nobs
+		                                                    : m1.loo_flagged.empty() && m1.pareto_k.size() == m1.nobs),
+		      std::string(cases[i].formula) + ": LOO-IC, its flags or its Pareto k after a reload");
 	}
 	{
 		AnalysisView before(analysis), after(reloaded);

@@ -367,14 +367,32 @@ std::vector<std::pair<QString, bool>> formulaPieces(const QString &formula, cons
 	return pieces;
 }
 
-// The reliability of LOO-IC and WAIC (Pareto k, pointwise p_WAIC), one chip per model; nothing without Pareto k.
+// The reliability of LOO-IC and WAIC (Pareto k or, without draws, the flagged observations; pointwise p_WAIC), one
+// chip per model; nothing for a model without either.
 ReportBlockPtr reliabilityCard(const std::vector<const stats::Model *> &models, const QStringList &labels)
 {
 	std::vector<ChipsBlock::Chip> chips;
+	bool with_k = false, with_flags = false;
 	for (size_t i = 0; i < models.size(); i++)
 	{
 		const auto d = stats::loo_diagnostics(*models[i]);
+		if (d.n == 0 && d.n_flagged_of > 0)
+		{
+			with_flags = true;
+			// Without draws (mixed models): flagged observations in place of k.
+			QStringList value;
+			value << (d.flagged > 0 ? tr("%1 of %2 observations flagged").arg(d.flagged).arg(d.n_flagged_of)
+			                        : tr("reliable (no observation flagged)"));
+			if (d.p_waic_above > 0)
+				value << tr("%1 with p_WAIC > 0.4").arg(d.p_waic_above);
+			chips.push_back({labels[int(i)], value.join(QStringLiteral(", ")),
+			                 tr("LOO-IC computed without draws: an observation is flagged when its leave-one-out value may "
+			                    "be unreliable. Look at these observations. WAIC may be unreliable when the p_WAIC of an "
+			                    "observation is above 0.4.")});
+			continue;
+		}
 		if (d.n == 0) continue;
+		with_k = true;
 		const QString threshold = num(d.k_threshold, 2);
 		QStringList value;
 		value << (d.k_above > 0 ? tr("%1 of %2 observations with k > %3").arg(d.k_above).arg(d.n).arg(threshold)
@@ -389,7 +407,9 @@ ReportBlockPtr reliabilityCard(const std::vector<const stats::Model *> &models, 
 	if (chips.empty()) return nullptr;
 	std::vector<ReportBlockPtr> children;
 	children.push_back(std::make_unique<ChipsBlock>(std::move(chips)));
-	return std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), tr("Pareto k diagnostic"), std::move(children));
+	const QString sub = !with_flags ? tr("Pareto k diagnostic") : with_k ? tr("Pareto k and flagged observations")
+	                                                                     : tr("Flagged observations");
+	return std::make_unique<CardBlock>(tr("Reliability of LOO-IC"), sub, std::move(children));
 }
 
 } // namespace

@@ -151,7 +151,14 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
         check_within(tag & " p_LOO", model.p_loo, fit_ref["p_loo"], fit_ref["p_loo"], tol["ploo_rel"], tol["ploo_abs"])
     end
     if contains(fit_ref, "max_pareto_k") and fit_ref["max_pareto_k"] != null then
-        check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"])
+        if len(model.pareto_k) > 0 then
+            check_within(tag & " largest Pareto k", max(model.pareto_k), fit_ref["max_pareto_k"], 1.0, 0.0, tol["pareto_abs"])
+        else
+            # Fix batch 25: mixed models of the Gaussian, binomial, Poisson and negative binomial families compute WAIC
+            # and LOO without draws and have no Pareto k; their flagged observations (one value per observation) take
+            # its place.
+            check_within(tag & " LOO flags (no draws)", len(model.loo_flagged), model.nobs, 1.0, 0.0, 0.0)
+        end
     end
 
     # Fixed-effect posterior summaries (matched by name).
