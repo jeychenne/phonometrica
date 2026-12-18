@@ -104,6 +104,7 @@ Topics
    scripting/plugins
    License <about/license>
    about/acknowledgements
+   about/notices
    about/release-notes
 
 

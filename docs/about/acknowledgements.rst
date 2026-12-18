@@ -24,7 +24,7 @@ programs that Phonometrica follows as references without including any of their 
      - Boost contributors
      - BSL-1.0
      - `boost.org <https://www.boost.org>`_
-   * - CLDR (rules that spell out numbers, from ICU's data; see :ref:`ack-unicode`)
+   * - CLDR (rules that spell out numbers, from ICU's data; see :ref:`below <ack-unicode>`)
      - Unicode, Inc. and the CLDR and ICU contributors
      - Unicode-3.0
      - `cldr.unicode.org <https://cldr.unicode.org>`_
@@ -156,49 +156,7 @@ programs that Phonometrica follows as references without including any of their 
 .. _ack-unicode:
 
 The rules that spell out numbers in transcriptions come from the Unicode Common Locale Data Repository (CLDR), as
-included in ICU, under the following license:
-
-.. code-block:: none
-
-    UNICODE LICENSE V3
-
-    COPYRIGHT AND PERMISSION NOTICE
-
-    Copyright © 1991-2026 Unicode, Inc.
-
-    NOTICE TO USER: Carefully read the following legal agreement. BY
-    DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
-    SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
-    TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
-    DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
-
-    Permission is hereby granted, free of charge, to any person obtaining a
-    copy of data files and any associated documentation (the "Data Files") or
-    software and any associated documentation (the "Software") to deal in the
-    Data Files or Software without restriction, including without limitation
-    the rights to use, copy, modify, merge, publish, distribute, and/or sell
-    copies of the Data Files or Software, and to permit persons to whom the
-    Data Files or Software are furnished to do so, provided that either (a)
-    this copyright and permission notice appear with all copies of the Data
-    Files or Software, or (b) this copyright and permission notice appear in
-    associated Documentation.
-
-    THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-    KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
-    THIRD PARTY RIGHTS.
-
-    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
-    BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
-    OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-    WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-    ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
-    FILES OR SOFTWARE.
-
-    Except as contained in this notice, the name of a copyright holder shall
-    not be used in advertising or otherwise to promote the sale, use or other
-    dealings in these Data Files or Software without prior written
-    authorization of the copyright holder.
+included in ICU, under the Unicode License v3. Its notice is reproduced in :doc:`notices`.
 
 .. _ack-references:
 
@@ -271,6 +229,34 @@ its validation suite. No code of theirs is used. The versions are those of the v
      - Network reimplemented (speaker separation in transcriptions); the trained model is downloaded by Phonometrica
        on request, converted to GGUF, with its license; validated against its ONNX export
 
+Corpora
+-------
+
+Phonometrica's models and methods were trained, tuned or evaluated on the following corpora. We are grateful to the
+people who recorded, transcribed and annotated them.
+
+- `Rhapsodie <https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories
+  <https://universaldependencies.org/treebanks/fr_parisstories/>`_, two treebanks of spoken French from Universal
+  Dependencies (CC BY-SA 4.0): the training data of the French part-of-speech tagger, and its test sets (see
+  :ref:`tag-parts-of-speech`).
+- `GSD <https://universaldependencies.org/treebanks/fr_gsd/>`_, a treebank of written French from Universal
+  Dependencies (CC BY-SA 4.0): the lemmas that the tagger gives to words which do not occur in the spoken treebanks.
+- *Phonologie du français contemporain* (PFC; Durand, Laks & Lyche 2009, `projet-pfc.net
+  <https://www.projet-pfc.net>`_): its conversations were used to choose the speaker model and the clustering method
+  of speaker separation, and to measure how well it works (see :ref:`transcribe-speakers`), and to measure the effect
+  of **Keep hesitations** on transcriptions in French (see :ref:`Keep hesitations <transcribe-hesitations>`).
+- The `Buckeye Corpus <https://buckeyecorpus.osu.edu>`_ of conversational English (Pitt et al. 2007): the effect of
+  **Keep hesitations** on transcriptions in English.
+
+The models that Phonometrica downloads on request were trained by others on their own data: the Whisper models by
+OpenAI, the acoustic model of forced alignment by Meta on Common Voice, the speaker model by the WeSpeaker project on
+VoxCeleb, and CamemBERTv2, on which the tagger is built, by the ALMAnaCH team (Inria) on French text.
+
+- Durand, J., Laks, B. & Lyche, C. (2009). Le projet PFC : une source de données primaires structurées. In J. Durand,
+  B. Laks & C. Lyche (eds), *Phonologie, variation et accents du français*, 19–61. Paris: Hermès.
+- Pitt, M.A., Dilley, L., Johnson, K., Kiesling, S., Raymond, W., Hume, E. & Fosler-Lussier, E. (2007). *Buckeye
+  Corpus of Conversational Speech* (2nd release). Columbus, OH: Department of Psychology, Ohio State University.
+
 Notes
 -----
 
@@ -298,24 +284,8 @@ computer*, https://www.praat.org):
 
 The LPC analysis on which the formants are based is a C++ translation of librosa's ``__lpc``
 (``librosa/core/audio.py``), which implements Burg's method as described by Marple (1980, *IEEE Transactions on
-Acoustics, Speech, and Signal Processing* 28(4), 441–454). librosa is distributed under the ISC License. Its notice,
-which the licence requires to be kept, is reproduced in ``phon/analysis/ISC-librosa.txt`` and here:
-
-.. code-block:: text
-
-    Copyright (c) 2013--2026, librosa development team.
-
-    Permission to use, copy, modify, and/or distribute this software for any
-    purpose with or without fee is hereby granted, provided that the above
-    copyright notice and this permission notice appear in all copies.
-
-    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+Acoustics, Speech, and Signal Processing* 28(4), 441–454). librosa is distributed under the ISC License; its notice
+is in ``phon/analysis/ISC-librosa.txt`` and in :doc:`notices`.
 
 Phonometrica's Fast Track method for automatic formant measurement is a C++ reimplementation of the selection
 procedure of Fast Track (Barreda 2021, *Linguistics Vanguard* 7(1), https://doi.org/10.1515/lingvan-2020-0051).
@@ -455,39 +425,8 @@ Loader (2000); please cite it if you report how the negative binomial log-likeli
 
 The Poisson sampler of the scaled residuals (the PTRS algorithm of Hörmann 1993, for means of 10 or more) and the
 log-gamma function of the samplers are adapted from NumPy's ``random_poisson_ptrs`` and ``random_loggam``, which are
-distributed under the 3-Clause BSD License. NumPy's notices, which its licence requires to be kept, are reproduced in
-``phon/analysis/BSD-NumPy.txt`` and here:
-
-.. code-block:: text
-
-    NumPy: Copyright (c) 2005-2025, NumPy Developers. All rights reserved.
-    numpy.random: Copyright (c) 2019 Kevin Sheppard. All rights reserved.
-
-    Redistribution and use in source and binary forms, with or without
-    modification, are permitted provided that the following conditions are met:
-
-    1. Redistributions of source code must retain the above copyright notice,
-       this list of conditions and the following disclaimer.
-
-    2. Redistributions in binary form must reproduce the above copyright notice,
-       this list of conditions and the following disclaimer in the documentation
-       and/or other materials provided with the distribution.
-
-    3. Neither the name of the copyright holder nor the names of its contributors
-       may be used to endorse or promote products derived from this software
-       without specific prior written permission.
-
-    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-    ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
-    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
-    THE POSSIBILITY OF SUCH DAMAGE.
+distributed under the 3-Clause BSD License. NumPy's notices are in ``phon/analysis/BSD-NumPy.txt`` and in
+:doc:`notices`.
 
 The code translated or adapted from mgcv, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa and loo
 (GPL-3 or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
