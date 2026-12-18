@@ -280,7 +280,7 @@ int main(int argc, char **argv)
 		for (auto tag : {"PWaicI", "ParetoKThreshold", "SourceRowCount", "FreeDim"})
 		{
 			const qsizetype before = xml.size();
-			xml.remove(QRegularExpression(QStringLiteral("<%1>[^<]*</%1>").arg(QLatin1String(tag))));
+			xml.remove(QRegularExpression(QStringLiteral("<%1( [^>]*)?>[^<]*</%1>").arg(QLatin1String(tag))));
 			check(xml.size() < before, std::string("<") + tag + "> was in the file");
 		}
 		const QString old_path = QDir(tmp.path()).filePath(QStringLiteral("old.phon-analysis"));

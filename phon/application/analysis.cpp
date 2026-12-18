@@ -452,52 +452,70 @@ std::vector<double> parse_doubles_vector(const char *text)
 	return result;
 }
 
-// Doubles as base64 (RFC 4648, with padding) of their 8 bytes, least
-// significant byte first: exact, and less than half the size of the decimal
-// text. For the covariances of the components of a Bayesian posterior.
-std::string doubles_to_base64(const std::vector<double> &vec)
+// Base64 (RFC 4648, with padding), written one byte at a time so that no
+// copy of the bytes is made.
+class Base64Writer
 {
-	static const char *digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	std::string out;
-	out.reserve((vec.size() * 8 + 2) / 3 * 4);
-	uint32_t group = 0;
-	int bytes = 0;
-	auto put = [&](uint32_t byte) {
-		group = (group << 8) | byte;
-		if (++bytes < 3) return;
-		for (int shift = 18; shift >= 0; shift -= 6) out += digits[(group >> shift) & 63];
-		group = 0;
-		bytes = 0;
-	};
-	for (double v : vec)
+public:
+
+	explicit Base64Writer(size_t bytes) { m_out.reserve((bytes + 2) / 3 * 4); }
+
+	void put_byte(uint8_t byte)
+	{
+		m_group = (m_group << 8) | byte;
+		if (++m_bytes < 3) return;
+		for (int shift = 18; shift >= 0; shift -= 6) m_out += digits[(m_group >> shift) & 63];
+		m_group = 0;
+		m_bytes = 0;
+	}
+
+	// A double as its 8 bytes, least significant byte first.
+	void put_double(double v)
 	{
 		uint64_t u;
 		std::memcpy(&u, &v, sizeof u);
-		for (int b = 0; b < 8; b++) put((uint32_t) ((u >> (8 * b)) & 0xff));
+		for (int b = 0; b < 8; b++) put_byte((uint8_t) ((u >> (8 * b)) & 0xff));
 	}
-	if (bytes > 0)
-	{
-		const int padding = 3 - bytes;
-		for (int b = 0; b < padding; b++) put(0);
-		for (int b = 0; b < padding; b++) out[out.size() - 1 - (size_t) b] = '=';
-	}
-	return out;
-}
 
-// The counterpart reader. False, and nothing read, when the text is not the
-// base64 of a whole number of doubles.
-bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
+	std::string finish()
+	{
+		if (m_bytes > 0)
+		{
+			const int padding = 3 - m_bytes;
+			for (int b = 0; b < padding; b++) put_byte(0);
+			for (int b = 0; b < padding; b++) m_out[m_out.size() - 1 - (size_t) b] = '=';
+		}
+		return std::move(m_out);
+	}
+
+private:
+
+	static constexpr const char *digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string m_out;
+	uint32_t m_group = 0;
+	int m_bytes = 0;
+};
+
+// The number of bytes of base64 text, or -1 if its length is not that of
+// base64 (empty text included).
+intptr_t base64_size(std::string_view text)
 {
-	vec.clear();
-	if (text.empty() || text.size() % 4 != 0) return false;
+	if (text.empty() || text.size() % 4 != 0) return -1;
 	size_t padding = 0;
 	while (padding < 2 && text[text.size() - 1 - padding] == '=') padding++;
-	const size_t bytes = text.size() / 4 * 3 - padding;
-	if (bytes % 8 != 0) return false;
-	std::vector<double> out;
-	out.reserve(bytes / 8);
-	uint64_t u = 0;
-	int filled = 0;
+	return (intptr_t) (text.size() / 4 * 3 - padding);
+}
+
+// Decode base64 text, giving its bytes one by one to sink(byte), without a
+// copy of them. False at the first character that is not base64 (the bytes
+// given until then are to be thrown away).
+template<class Sink>
+bool decode_base64(std::string_view text, Sink &&sink)
+{
+	const intptr_t count = base64_size(text);
+	if (count < 0) return false;
+	const size_t padding = text.size() / 4 * 3 - (size_t) count;
+	intptr_t done = 0;
 	uint32_t group = 0;
 	for (size_t i = 0; i < text.size(); i++)
 	{
@@ -511,20 +529,54 @@ bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
 		else if (c != '=' || i < text.size() - padding) return false;
 		group = (group << 6) | digit;
 		if (i % 4 != 3) continue;
-		for (int shift = 16; shift >= 0 && out.size() < bytes / 8; shift -= 8)
-		{
-			u |= (uint64_t) ((group >> shift) & 0xff) << (8 * filled);
-			if (++filled < 8) continue;
-			double v;
-			std::memcpy(&v, &u, sizeof v);
-			out.push_back(v);
-			u = 0;
-			filled = 0;
-		}
+		for (int shift = 16; shift >= 0 && done < count; shift -= 8, done++)
+			sink((uint8_t) ((group >> shift) & 0xff));
 		group = 0;
 	}
-	vec = std::move(out);
 	return true;
+}
+
+// Bytes given one by one, as doubles of 8 bytes, least significant first.
+struct DoubleBytes
+{
+	uint64_t u = 0;
+	int filled = 0;
+
+	// True when a double is complete, then in v.
+	bool add(uint8_t byte, double &v)
+	{
+		u |= (uint64_t) byte << (8 * filled);
+		if (++filled < 8) return false;
+		std::memcpy(&v, &u, sizeof v);
+		u = 0;
+		filled = 0;
+		return true;
+	}
+};
+
+// Doubles as base64 of their 8 bytes, least significant byte first: exact,
+// and less than half the size of the decimal text. For the covariances of the
+// components of a Bayesian posterior.
+std::string doubles_to_base64(const std::vector<double> &vec)
+{
+	Base64Writer out(vec.size() * 8);
+	for (double v : vec) out.put_double(v);
+	return out.finish();
+}
+
+// The counterpart reader. False, and nothing read, when the text is not the
+// base64 of a whole number of doubles.
+bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
+{
+	vec.clear();
+	const intptr_t count = base64_size(text);
+	if (count < 0 || count % 8 != 0) return false;
+	vec.reserve((size_t) count / 8);
+	DoubleBytes bytes;
+	double v;
+	if (decode_base64(text, [&](uint8_t byte) { if (bytes.add(byte, v)) vec.push_back(v); })) return true;
+	vec = std::vector<double>();
+	return false;
 }
 
 // The layout of <Covariances> (stats::ComponentCovariances), and its encoding.
@@ -532,6 +584,190 @@ bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
 // decimal text.
 constexpr const char *COVARIANCE_LAYOUT = "levels-1";
 constexpr const char *COVARIANCE_ENCODING = "base64-float64-le";
+
+// The large arrays of a model (fix batch 27): the design matrix, vcov, the
+// arrays with one value per observation, the design of the random effects,
+// the means of the components of a posterior, the constraint matrices of
+// smooths. They are written by add_array_node() and read by read_array_node(),
+// nothing else; small arrays (coefficients, standard errors, knots...) stay
+// decimal text, which can be read.
+//
+// The node has encoding="base64-float64-le" and its dimensions: nrow and ncol
+// for a matrix (the values in the order of Array, column after column), size
+// otherwise. The text is the base64 of the values, as for <Covariances>, or of
+// a mask followed by the values the mask does not give:
+//   - layout="zero-mask": a bit per value, 0 for +0, 1 for a value that
+//     follows;
+//   - layout="zero-one-mask": two bits per value, 0 for +0, 1 for a value
+//     that follows, 2 for 1.
+// The bits of a value come after those of the values before it, from the
+// least significant bit of each byte; the last byte is padded with 0. The
+// writer takes the shortest of the three: a mask for the design matrices,
+// mostly zeros (random effects and random smooths) and ones (intercept,
+// factors), which decimal text writes in two bytes each.
+//
+// Files saved before have decimal text and no encoding attribute, which is
+// still read. A node with another encoding or layout, text that is not
+// base64, or a number of values other than its dimensions is not read: the
+// array is left empty, as a design matrix or vcov of the wrong size always
+// was, and what needs it says so.
+constexpr const char *ARRAY_ENCODING = COVARIANCE_ENCODING;
+constexpr const char *ARRAY_LAYOUTS[3] = { nullptr, "zero-mask", "zero-one-mask" };
+
+// The code of a value in a mask of `bits` bits per value (see above).
+unsigned array_code(double v, int bits)
+{
+	uint64_t u;
+	std::memcpy(&u, &v, sizeof u);
+	if (u == 0) return 0;
+	return bits == 2 && v == 1.0 ? 2 : 1;
+}
+
+void add_array_node(xml_node parent, const char *name, const double *v, intptr_t n, intptr_t nrow, intptr_t ncol)
+{
+	size_t zeros = 0, ones = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		const unsigned code = array_code(v[i], 2);
+		zeros += code == 0;
+		ones += code == 2;
+	}
+	// Bytes of each form, and the bits per value of the mask of the shortest (0: none).
+	const size_t size[3] = { 8 * (size_t) n, ((size_t) n + 7) / 8 + 8 * ((size_t) n - zeros),
+	                         ((size_t) n + 3) / 4 + 8 * ((size_t) n - zeros - ones) };
+	int bits = 0;
+	for (int b = 1; b <= 2; b++) if (size[b] < size[bits]) bits = b;
+
+	auto node = parent.append_child(name);
+	if (ncol >= 0)
+	{
+		node.append_attribute("nrow").set_value(std::to_string((long long) nrow).c_str());
+		node.append_attribute("ncol").set_value(std::to_string((long long) ncol).c_str());
+	}
+	else node.append_attribute("size").set_value(std::to_string((long long) n).c_str());
+	node.append_attribute("encoding").set_value(ARRAY_ENCODING);
+	if (bits > 0) node.append_attribute("layout").set_value(ARRAY_LAYOUTS[bits]);
+
+	Base64Writer out(size[bits]);
+	if (bits > 0)
+	{
+		const intptr_t per_byte = 8 / bits;
+		for (intptr_t first = 0; first < n; first += per_byte)
+		{
+			unsigned byte = 0;
+			for (intptr_t i = first; i < std::min(n, first + per_byte); i++)
+				byte |= array_code(v[i], bits) << (bits * (i - first));
+			out.put_byte((uint8_t) byte);
+		}
+	}
+	for (intptr_t i = 0; i < n; i++)
+		if (bits == 0 || array_code(v[i], bits) == 1) out.put_double(v[i]);
+	node.append_child(node_pcdata).set_value(out.finish().c_str());
+}
+
+void add_array_node(xml_node parent, const char *name, const Array<double> &a)
+{
+	if (a.ndim() == 2) add_array_node(parent, name, a.data(), a.size(), a.nrow(), a.ncol());
+	else add_array_node(parent, name, a.data(), a.size(), -1, -1);
+}
+
+void add_array_node(xml_node parent, const char *name, const std::vector<double> &v)
+{
+	add_array_node(parent, name, v.data(), (intptr_t) v.size(), -1, -1);
+}
+
+// Read a node written by add_array_node(), or the decimal text of a file
+// saved before (nrow and ncol are then those of the node, if any, as for the
+// design matrix). False when the node cannot be read (see above): values is
+// then empty.
+bool read_array_node(xml_node node, std::vector<double> &values, intptr_t &nrow, intptr_t &ncol)
+{
+	values.clear();
+	nrow = ncol = -1;
+	auto r = node.attribute("nrow"), c = node.attribute("ncol");
+	if (r && c)
+	{
+		nrow = std::atoll(r.as_string());
+		ncol = std::atoll(c.as_string());
+	}
+	auto encoding = node.attribute("encoding");
+	if (!encoding)
+	{
+		values = parse_doubles_vector(node.text().get());
+		return true;
+	}
+	if (std::string_view(encoding.as_string()) != ARRAY_ENCODING) return false;
+	int bits = 0;
+	if (auto layout = node.attribute("layout"))
+	{
+		const std::string_view name(layout.as_string());
+		while (++bits <= 2 && name != ARRAY_LAYOUTS[bits]) { }
+		if (bits > 2) return false;
+	}
+	// The number of values: at most 6 a character of base64 (one bit each).
+	const std::string_view text(node.text().get());
+	const intptr_t most = 6 * (intptr_t) text.size();
+	intptr_t n = -1;
+	if (r && c) { if (nrow >= 0 && ncol >= 0 && nrow <= most && (ncol == 0 || nrow <= most / ncol)) n = nrow * ncol; }
+	else if (auto size = node.attribute("size")) n = std::atoll(size.as_string());
+	if (n < 0 || n > most) return false;
+	if (n == 0) return text.empty();
+	// The mask comes first: once it is read, the values that follow it are
+	// counted, and the size of the text checked, before they are read.
+	const intptr_t count = base64_size(text);
+	const size_t mask_size = bits == 0 ? 0 : ((size_t) n * (size_t) bits + 7) / 8;
+	if (count < (intptr_t) mask_size) return false;
+	std::vector<uint8_t> mask;
+	mask.reserve(mask_size);
+	auto code = [&](size_t i) { return bits == 0 ? 1u : (unsigned) (mask[i * bits / 8] >> (i * bits % 8)) & ((1u << bits) - 1); };
+	bool ok = true;
+	size_t next = 0;   // the value the next double goes to
+	DoubleBytes bytes;
+	double v;
+	auto start = [&]() {
+		size_t follow = bits == 0 ? (size_t) n : 0;
+		for (size_t i = 0; bits > 0 && i < (size_t) n; i++)
+		{
+			const unsigned k = code(i);
+			if (k == 3) return false;
+			follow += k == 1;
+		}
+		if (bits > 0 && (size_t) n * bits % 8 != 0 && (mask.back() >> ((size_t) n * bits % 8)) != 0) return false;
+		if ((size_t) count != mask_size + 8 * follow) return false;
+		values.assign((size_t) n, 0.0);
+		for (size_t i = 0; i < (size_t) n; i++) if (code(i) == 2) values[i] = 1.0;
+		return true;
+	};
+	if (bits == 0) ok = start();
+	auto sink = [&](uint8_t byte) {
+		if (!ok) return;
+		if (mask.size() < mask_size)
+		{
+			mask.push_back(byte);
+			if (mask.size() == mask_size) ok = start();
+			return;
+		}
+		if (!bytes.add(byte, v)) return;
+		while (code(next) != 1) next++;
+		values[next++] = v;
+	};
+	if (ok && decode_base64(text, sink) && ok) return true;
+	values = std::vector<double>();
+	return false;
+}
+
+// read_array_node() for a field held in an Array: a vector (or the flat
+// values of a matrix written as text before, which their reader reshapes).
+// Empty when the node cannot be read.
+Array<double> read_array_values(xml_node node)
+{
+	std::vector<double> values;
+	intptr_t nrow, ncol;
+	if (!read_array_node(node, values, nrow, ncol)) return Array<double>();
+	Array<double> out((intptr_t) values.size(), 0.0);
+	if (!values.empty()) std::memcpy(out.data(), values.data(), values.size() * sizeof(double));
+	return out;
+}
 
 // Write a vector of intptr_t as space-separated decimal text. Used for the
 // per-observation level indices of RandomEffectGroup.
@@ -719,9 +955,9 @@ void Analysis::write()
 		add_data_node(mn, "Se", doubles_to_string(m.se));
 		add_data_node(mn, "Stat", doubles_to_string(m.stat));
 		add_data_node(mn, "P", doubles_to_string(m.p));
-		add_data_node(mn, "Fitted", doubles_to_string(m.fitted));
-		add_data_node(mn, "Residuals", doubles_to_string(m.residuals));
-		add_data_node(mn, "Y", doubles_to_string(m.y));
+		add_array_node(mn, "Fitted", m.fitted);
+		add_array_node(mn, "Residuals", m.residuals);
+		add_array_node(mn, "Y", m.y);
 		if (!m.source_rows.empty())
 			add_data_node(mn, "SourceRows", intptrs_to_string(m.source_rows));
 		if (m.source_row_count > 0)
@@ -730,7 +966,7 @@ void Analysis::write()
 		// offset in marginal means and effect plots), so that predict(model)
 		// and the post hoc tables of a reloaded model add it (audit A7-F3).
 		if (!m.offset.empty())
-			add_data_node(mn, "Offset", doubles_to_string(m.offset));
+			add_array_node(mn, "Offset", m.offset);
 		if (std::isfinite(m.offset_mean))
 			add_data_node(mn, "OffsetMean", format_scalar(m.offset_mean));
 		// GAMs: log10(λ) of every penalty (scaled residuals redraw the random-effect smooths from them; Export to R
@@ -745,15 +981,7 @@ void Analysis::write()
 		// reconstructing η_fixed via link(fitted) − Z·u_BLUP would silently
 		// use the MAP β and produce slightly different residuals.
 		if (!m.X.empty() && m.X.ndim() == 2)
-		{
-			auto x_node = mn.append_child("X");
-			x_node.append_attribute("nrow").set_value(
-				std::to_string((long long) m.X.nrow()).c_str());
-			x_node.append_attribute("ncol").set_value(
-				std::to_string((long long) m.X.ncol()).c_str());
-			auto pcdata = x_node.append_child(node_pcdata);
-			pcdata.set_value(doubles_to_string(m.X).data());
-		}
+			add_array_node(mn, "X", m.X);
 
 		add_data_node(mn, "LogLik", format_scalar(m.loglik));
 		add_data_node(mn, "AIC", format_scalar(m.aic));
@@ -775,21 +1003,21 @@ void Analysis::write()
 		add_data_node(mn, "LPPD", format_scalar(m.lppd));
 		add_data_node(mn, "SEWAIC", format_scalar(m.se_waic));
 		if (!m.elpd_i.empty())
-			add_data_node(mn, "ElpdI", doubles_to_string(m.elpd_i));
+			add_array_node(mn, "ElpdI", m.elpd_i);
 		if (!m.p_waic_i.empty())
-			add_data_node(mn, "PWaicI", doubles_to_string(m.p_waic_i));
+			add_array_node(mn, "PWaicI", m.p_waic_i);
 		add_data_node(mn, "LOOIC", format_scalar(m.loo_ic));
 		add_data_node(mn, "PLOO", format_scalar(m.p_loo));
 		add_data_node(mn, "SELOO", format_scalar(m.se_loo));
 		if (!m.elpd_loo_i.empty())
-			add_data_node(mn, "ElpdLooI", doubles_to_string(m.elpd_loo_i));
+			add_array_node(mn, "ElpdLooI", m.elpd_loo_i);
 		if (!m.pareto_k.empty())
 		{
-			add_data_node(mn, "ParetoK", doubles_to_string(m.pareto_k));
+			add_array_node(mn, "ParetoK", m.pareto_k);
 			add_data_node(mn, "ParetoKThreshold", format_scalar(m.pareto_k_threshold));
 		}
 		if (!m.loo_flagged.empty())
-			add_data_node(mn, "LooFlagged", doubles_to_string(m.loo_flagged));
+			add_array_node(mn, "LooFlagged", m.loo_flagged);
 		add_data_node(mn, "RSE", format_scalar(m.rse));
 		add_data_node(mn, "DfResidual", String::convert(m.df_residual));
 		add_data_node(mn, "R2", format_scalar(m.r2));
@@ -866,7 +1094,7 @@ void Analysis::write()
 				// without these fields the residuals are refused and the user
 				// is asked to refit (scaled_residuals.cpp).
 				if (!re.Z_design.empty())
-					add_data_node(gn, "ZDesign", doubles_to_string(re.Z_design));
+					add_array_node(gn, "ZDesign", re.Z_design);
 				if (!re.indices.empty())
 					add_data_node(gn, "Indices", intptr_vector_to_string(re.indices));
 			}
@@ -924,7 +1152,7 @@ void Analysis::write()
 					if (bd.F_deriv2.size() > 0)
 						add_data_node(sn, "BasisFDeriv2", doubles_to_string(bd.F_deriv2));
 					if (bd.Z_absorb.size() > 0)
-						add_data_node(sn, "BasisZAbsorb", doubles_to_string(bd.Z_absorb));
+						add_array_node(sn, "BasisZAbsorb", bd.Z_absorb);
 					if (bd.levels.size() > 0)
 						add_string_list(sn, "BasisLevels", bd.levels);
 					if (std::isfinite(bd.mean))
@@ -966,10 +1194,10 @@ void Analysis::write()
 			}
 		}
 
-		// Variance-covariance matrix (stored as flat array; dimensions = nfixed × nfixed)
+		// Variance-covariance matrix, P × P (nfixed × nfixed without smooth terms)
 		if (m.has_vcov())
 		{
-			add_data_node(mn, "Vcov", doubles_to_string(m.vcov));
+			add_array_node(mn, "Vcov", m.vcov);
 		}
 
 		// Degrees of freedom of the coefficient tests, and Satterthwaite's
@@ -1054,7 +1282,7 @@ void Analysis::write()
 					add_data_node(pf_node, "Dim", String::convert(pf.dim));
 					add_data_node(pf_node, "Rescaled", pf.rescaled ? "true" : "false");
 					add_data_node(pf_node, "Weights", doubles_to_string(pf.weight));
-					add_data_node(pf_node, "Means", doubles_to_string(pf.mean));
+					add_array_node(pf_node, "Means", pf.mean);
 					// The grouping factor and the level of every coefficient (none in models without random
 					// smooths), which say which covariances are there; then the covariances.
 					const auto &levels = pf.cov.levels();
@@ -1266,29 +1494,23 @@ void Analysis::load()
 					else if (name == "Se")       m.se = parse_doubles(text);
 					else if (name == "Stat")     m.stat = parse_doubles(text);
 					else if (name == "P")        m.p = parse_doubles(text);
-					else if (name == "Fitted")   m.fitted = parse_doubles(text);
-					else if (name == "Residuals") m.residuals = parse_doubles(text);
-					else if (name == "Y")        m.y = parse_doubles(text);
+					else if (name == "Fitted")   m.fitted = read_array_values(field);
+					else if (name == "Residuals") m.residuals = read_array_values(field);
+					else if (name == "Y")        m.y = read_array_values(field);
 					else if (name == "SourceRows") m.source_rows = parse_intptrs(text);
 					else if (name == "SourceRowCount") m.source_row_count = std::max<intptr_t>(0, String(text).to_int());
-					else if (name == "Offset")   m.offset = parse_doubles(text);
+					else if (name == "Offset")   m.offset = read_array_values(field);
 					else if (name == "OffsetMean") m.offset_mean = parse_double_safe(text);
 					else if (name == "SmoothLogLambda") m.smooth_log_lambda = parse_doubles(text);
 					else if (name == "X")
 					{
-						auto nrow_attr = field.attribute("nrow");
-						auto ncol_attr = field.attribute("ncol");
-						if (nrow_attr && ncol_attr)
+						std::vector<double> values;
+						intptr_t nr, nc;
+						if (read_array_node(field, values, nr, nc) && nr > 0 && nc > 0
+						    && (intptr_t) values.size() == nr * nc)
 						{
-							intptr_t nr = std::atoll(nrow_attr.as_string());
-							intptr_t nc = std::atoll(ncol_attr.as_string());
-							auto values = parse_doubles_vector(text);
-							if (nr > 0 && nc > 0
-							    && (intptr_t) values.size() == nr * nc)
-							{
-								m.X = Array<double>(nr, nc);
-								std::copy(values.begin(), values.end(), m.X.data());
-							}
+							m.X = Array<double>(nr, nc);
+							std::copy(values.begin(), values.end(), m.X.data());
 						}
 					}
 					else if (name == "LogLik")   m.loglik = parse_double_safe(text);
@@ -1306,15 +1528,15 @@ void Analysis::load()
 					else if (name == "PWAIC")    m.p_waic = parse_double_safe(text);
 					else if (name == "LPPD")     m.lppd = parse_double_safe(text);
 					else if (name == "SEWAIC")   m.se_waic = parse_double_safe(text);
-					else if (name == "ElpdI")    m.elpd_i = parse_doubles(text);
-					else if (name == "PWaicI")   m.p_waic_i = parse_doubles(text);
+					else if (name == "ElpdI")    m.elpd_i = read_array_values(field);
+					else if (name == "PWaicI")   m.p_waic_i = read_array_values(field);
 					else if (name == "LOOIC")    m.loo_ic = parse_double_safe(text);
 					else if (name == "PLOO")     m.p_loo = parse_double_safe(text);
 					else if (name == "SELOO")    m.se_loo = parse_double_safe(text);
-					else if (name == "ElpdLooI") m.elpd_loo_i = parse_doubles(text);
-					else if (name == "ParetoK")  m.pareto_k = parse_doubles(text);
+					else if (name == "ElpdLooI") m.elpd_loo_i = read_array_values(field);
+					else if (name == "ParetoK")  m.pareto_k = read_array_values(field);
 					else if (name == "ParetoKThreshold") m.pareto_k_threshold = parse_double_safe(text);
-					else if (name == "LooFlagged") m.loo_flagged = parse_doubles(text);
+					else if (name == "LooFlagged") m.loo_flagged = read_array_values(field);
 					else if (name == "RSE")      m.rse = parse_double_safe(text);
 					else if (name == "DfResidual") m.df_residual = String(text).to_int();
 					else if (name == "R2")       m.r2 = parse_double_safe(text);
@@ -1375,7 +1597,11 @@ void Analysis::load()
 								else if (gfn == "Variance")        re.variance = parse_doubles(gft);
 								else if (gfn == "CovChol")         re.cov_chol = parse_doubles(gft);
 								else if (gfn == "ConditionalModes") re.conditional_modes = parse_doubles(gft);
-								else if (gfn == "ZDesign")         re.Z_design = parse_doubles_vector(gft);
+								else if (gfn == "ZDesign")
+								{
+									intptr_t nr, nc;
+									read_array_node(gf, re.Z_design, nr, nc);
+								}
 								else if (gfn == "Indices")         re.indices  = parse_intptr_vector(gft);
 							}
 
@@ -1458,7 +1684,7 @@ void Analysis::load()
 								else if (sfn == "BasisNullDim")     bd_null_dim = String(sft).to_int();
 								else if (sfn == "BasisKnots")       flat_knots = parse_doubles(sft);
 								else if (sfn == "BasisFDeriv2")     flat_fderiv2 = parse_doubles(sft);
-								else if (sfn == "BasisZAbsorb")     flat_zabsorb = parse_doubles(sft);
+								else if (sfn == "BasisZAbsorb")     flat_zabsorb = read_array_values(sf);
 								else if (sfn == "BasisLevels")      bd_levels = read_string_list(sf);
 								else if (sfn == "BasisMean")        bd_mean = parse_double_safe(sft);
 								else if (sfn == "BasisByMean")      bd_by_mean = parse_double_safe(sft);
@@ -1592,26 +1818,27 @@ void Analysis::load()
 					}
 					else if (name == "Vcov")
 					{
-						auto flat = parse_doubles(text);
+						std::vector<double> flat;
+						intptr_t nr, nc;
+						read_array_node(field, flat, nr, nc);
 						// Reconstruct as a square 2D array: nfixed × nfixed, or
 						// for a model with smooth terms, whose nfixed counts the
 						// parametric coefficients only, P × P over all of them
 						// (it was dropped on reload before, so that marginal
 						// means and predict() of a reloaded GAM had no
 						// covariance).
+						const intptr_t size = (intptr_t) flat.size();
 						intptr_t dim = 0;
-						if (m.nfixed > 0 && flat.size() == m.nfixed * m.nfixed) dim = m.nfixed;
+						if (m.nfixed > 0 && size == m.nfixed * m.nfixed) dim = m.nfixed;
 						else
 						{
-							intptr_t r = (intptr_t) std::llround(std::sqrt((double) flat.size()));
-							if (r > m.nfixed && r * r == flat.size()) dim = r;
+							intptr_t r = (intptr_t) std::llround(std::sqrt((double) size));
+							if (r > m.nfixed && r * r == size) dim = r;
 						}
 						if (dim > 0)
 						{
 							m.vcov = Array<double>(dim, dim, 0.0);
-							for (intptr_t k = 0; k < flat.size(); k++) {
-								m.vcov.data()[k] = flat[k];
-							}
+							std::copy(flat.begin(), flat.end(), m.vcov.data());
 						}
 					}
 					else if (name == "CoefDf")
@@ -1722,7 +1949,11 @@ void Analysis::load()
 							else if (pfn == "Dim")         pf.dim = String(pft).to_int();
 							else if (pfn == "Rescaled")    pf.rescaled = (str(pft) == str("true"));
 							else if (pfn == "Weights")     pf.weight = parse_doubles_vector(pft);
-							else if (pfn == "Means")       pf.mean = parse_doubles_vector(pft);
+							else if (pfn == "Means")
+							{
+								intptr_t nr, nc;
+								read_array_node(pn, pf.mean, nr, nc);
+							}
 							else if (pfn == "CoefficientFactors") levels.factor = parse_intptr_vector(pft);
 							else if (pfn == "CoefficientLevels")  levels.level = parse_intptr_vector(pft);
 							else if (pfn == "Covariances")

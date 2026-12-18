@@ -27,13 +27,17 @@
  *   - the log marginal likelihood and its Monte Carlo error (fix batch 24) are the same after a reload;               *
  *   - a file without the parameters of the components (saved by an earlier version) opens; the check works for the    *
  *     models that do not need them and is refused with a message for the others. Without the posterior of the         *
- *     coefficients, the densities are normal curves, with a note.                                                     *
+ *     coefficients, the densities are normal curves, with a note;                                                     *
+ *   - the large arrays of a model (fix batch 27: design matrix, vcov, arrays of one value per row...) are saved in    *
+ *     base64, come back to the last bit, are read from a file of the version before (test/data/ppc/old-form.phon-     *
+ *     analysis, decimal text), and are left empty, with the analysis still opening, when their node cannot be read.   *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -103,6 +107,33 @@ static bool same(const Array<double> &a, const Array<double> &b)
 	for (intptr_t i = 0; i < a.size(); i++)
 		if (a[i] != b[i]) return false;
 	return true;
+}
+
+// The same bits (a NaN included), and the same dimensions.
+static bool bits(const double *a, const double *b, intptr_t n)
+{
+	return n == 0 || std::memcmp(a, b, (size_t) n * sizeof(double)) == 0;
+}
+static bool bits(const Array<double> &a, const Array<double> &b)
+{
+	return a.size() == b.size() && a.ndim() == b.ndim() && (a.ndim() != 2 || (a.nrow() == b.nrow() && a.ncol() == b.ncol()))
+	       && bits(a.data(), b.data(), a.size());
+}
+static bool bits(const std::vector<double> &a, const std::vector<double> &b)
+{
+	return a.size() == b.size() && bits(a.data(), b.data(), (intptr_t) a.size());
+}
+
+// The large arrays of a model, saved in the compact form since fix batch 27, are the same to the last bit.
+static bool same_arrays(const stats::Model &a, const stats::Model &b)
+{
+	bool ok = bits(a.X, b.X) && bits(a.vcov, b.vcov) && bits(a.fitted, b.fitted) && bits(a.residuals, b.residuals) && bits(a.y, b.y)
+	          && bits(a.offset, b.offset) && bits(a.elpd_i, b.elpd_i) && bits(a.p_waic_i, b.p_waic_i) && bits(a.elpd_loo_i, b.elpd_loo_i)
+	          && bits(a.pareto_k, b.pareto_k) && bits(a.loo_flagged, b.loo_flagged) && bits(a.posterior.mean, b.posterior.mean)
+	          && a.random_effects.size() == b.random_effects.size() && a.smooth_terms.size() == b.smooth_terms.size();
+	for (intptr_t g = 0; ok && g < a.random_effects.size(); g++) ok = bits(a.random_effects[g].Z_design, b.random_effects[g].Z_design);
+	for (intptr_t s = 0; ok && s < a.smooth_terms.size(); s++) ok = bits(a.smooth_terms[s].basis_data.Z_absorb, b.smooth_terms[s].basis_data.Z_absorb);
+	return ok;
 }
 
 // The widgets of the Diagnostics tab, and the posterior densities it draws for model i.
@@ -331,6 +362,87 @@ int main(int argc, char **argv)
 		check(stats::posthoc_linear_posterior(gam, l.data(), gam.beta.size()).approximate
 		      && std::string(stats::posterior_approximation_note(gam).data()).find("two levels of the grouping factor") != std::string::npos,
 		      "two speakers: a normal approximation, with its note");
+	}
+
+	// ── The large arrays of a model (fix batch 27) ───────────────────────────────────────────────────────────────────
+	// The design matrix, vcov, the arrays of one value per row...: base64, with a mask of the zeros (and ones) when it
+	// is shorter. They come back to the last bit; a file saved before (decimal text) is read; a node that cannot be
+	// read leaves its array empty, as a design matrix or vcov of the wrong size always did.
+	{
+		QFile f(path);
+		check(f.open(QIODevice::ReadOnly), "the file is read");
+		const QString whole = QString::fromUtf8(f.readAll());
+		check(whole.contains(QRegularExpression(QStringLiteral("<X nrow=\"\\d+\" ncol=\"\\d+\" encoding=\"base64-float64-le\" layout=\"zero-mask\">")))
+		      && whole.contains(QRegularExpression(QStringLiteral("<X nrow=\"\\d+\" ncol=\"\\d+\" encoding=\"base64-float64-le\" layout=\"zero-one-mask\">")))
+		      && whole.contains(QRegularExpression(QStringLiteral("<Vcov nrow=\"\\d+\" ncol=\"\\d+\" encoding=\"base64-float64-le\">")))
+		      && whole.contains(QRegularExpression(QStringLiteral("<Fitted size=\"216\" encoding=\"base64-float64-le\">"))),
+		      "the large arrays are saved in base64, with a mask where it is shorter");
+		bool ok = true;
+		for (int i = 0; i < analysis->model_count(); i++) ok = ok && same_arrays(analysis->model(i), reloaded->model(i));
+		check(ok, "the large arrays of every model are the same to the last bit after a reload");
+
+		// A file saved by the version before (4 models: linear, crossed random effects, GAM, Bayesian), saved again.
+		auto old_form = reload(QString::fromUtf8(filesystem::join(data_dir, "ppc/old-form.phon-analysis").data()));
+		ok = old_form->model_count() == 4;
+		for (int i = 0; ok && i < 4; i++)
+		{
+			const auto &m = old_form->model(i);
+			ok = m.X.ndim() == 2 && m.X.nrow() == 216 && m.vcov.ndim() == 2 && m.fitted.size() == 216 && m.y.size() == 216;
+		}
+		ok = ok && old_form->model(0).X.data()[216] == 88.8 && old_form->model(1).random_effects.size() == 2
+		     && !old_form->model(1).random_effects[0].Z_design.empty() && !old_form->model(2).smooth_terms[0].basis_data.Z_absorb.empty()
+		     && old_form->model(3).posterior.is_mixture();
+		const QString again = QDir(tmp.path()).filePath(QStringLiteral("again.phon-analysis"));
+		old_form->write_recovery_copy(String(again.toUtf8().constData()));
+		auto again_form = reload(again);
+		for (int i = 0; ok && i < 4; i++)
+		{
+			const auto &m1 = old_form->model(i), &m2 = again_form->model(i);
+			stats::PredictOptions opts;
+			const auto q1 = stats::predict_at_training(m1, opts), q2 = stats::predict_at_training(m2, opts);
+			ok = same_arrays(m1, m2) && q1.ok && q2.ok && same(q1.fit, q2.fit) && same(q1.ci_lower, q2.ci_lower);
+		}
+		check(ok, "a file of the version before (decimal text) is read, and saved again to the last bit");
+
+		// Nodes that cannot be read: another encoding or layout, a character that is not base64, a value too few.
+		const QRegularExpression node(QStringLiteral("<(X|Vcov|Fitted) ([^>]*)>([^<]*)</\\1>"));
+		const std::pair<const char *, std::function<QString(const QRegularExpressionMatch &)>> damages[] = {
+			{"another encoding", [](auto &m) { return m.captured(0).replace(QStringLiteral("base64-float64-le"), QStringLiteral("base64-float32-le")); }},
+			{"another layout", [](auto &m) {
+				return QStringLiteral("<%1 %2 layout=\"lower\">%3</%1>").arg(m.captured(1), QString(m.captured(2)).remove(QRegularExpression(QStringLiteral(" layout=\"[^\"]*\""))), m.captured(3));
+			}},
+			{"a character that is not base64", [](auto &m) { return m.captured(0).replace(m.captured(3), QStringLiteral("*") + m.captured(3).mid(1)); }},
+			{"a value too few", [](auto &m) { return m.captured(0).replace(m.captured(3), m.captured(3).mid(12)); }},
+		};
+		for (auto &[name, change] : damages)
+		{
+			QString text;
+			qsizetype last = 0;
+			for (auto it = node.globalMatch(whole); it.hasNext();)
+			{
+				const auto m = it.next();
+				text += whole.mid(last, m.capturedStart() - last) + change(m);
+				last = m.capturedEnd();
+			}
+			text += whole.mid(last);
+			const QString bad_path = QDir(tmp.path()).filePath(QStringLiteral("bad-array.phon-analysis"));
+			QFile o(bad_path);
+			check(o.open(QIODevice::WriteOnly) && o.write(text.toUtf8()) > 0, std::string(name) + ": the file is written");
+			o.close();
+			auto bad = reload(bad_path);
+			ok = bad->model_count() == analysis->model_count();
+			for (int i = 0; ok && i < bad->model_count(); i++)
+			{
+				const auto &m = bad->model(i);
+				ok = m.X.empty() && m.vcov.empty() && m.fitted.empty() && bits(m.residuals, analysis->model(i).residuals);
+				if (ok && m.is_bayesian()) ok = !run(m, e1).replicates.size() && !e1.empty();
+			}
+			AnalysisView view(bad);
+			Diagnostics tab(view);
+			ok = ok && tab.found();
+			for (int i = 0; ok && i < bad->model_count(); i++) tab.models->setCurrentRow(i);
+			check(ok, std::string(name) + ": the file opens, the array is not read, what needs it says so");
+		}
 	}
 
 	// ── A file of an earlier version ─────────────────────────────────────────────────────────────────────────────────
