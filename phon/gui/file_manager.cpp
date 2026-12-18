@@ -756,6 +756,7 @@ void FileManager::onContextMenu(const QPoint &pos)
 					annot->set_sound(Handle<Sound>(sound));
 					// Refresh the info panel by re-emitting the selection.
 					onSelectionChanged();
+					emit soundBound(annot);
 				});
 			}
 		}
@@ -1373,10 +1374,18 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 				for (auto &opt : options)
 				{
 					auto *act = sepMenu->addAction(opt.label, [this, ds, sep = opt.sep]() {
+						if (ds->separator() == sep)
+							return;
+						// The file is read again with the new separator: changes not saved yet would be lost.
+						if (ds->data_modified() &&
+						    QMessageBox::question(this, tr("Separator"),
+						        tr("This dataset has unsaved changes, which will be lost when the file is read again "
+						           "with the new separator. Change the separator?")) != QMessageBox::Yes)
+							return;
 						ds->set_separator(sep);
 						m_project->modify();
-						// Re-open so the DatasetView reloads with the new separator.
-						emit documentRequested(ds);
+						// Open views read the file again, with the new separator.
+						emit documentReloadRequested(ds);
 					});
 					act->setCheckable(true);
 					act->setChecked(ds->separator() == opt.sep);

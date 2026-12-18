@@ -126,6 +126,12 @@ signals:
 	// Emitted when the user requests to open a document (double-click or context menu).
 	void documentRequested(Document *doc);
 
+	// The open views of `doc` must read it again (its separator changed).
+	void documentReloadRequested(Document *doc);
+
+	// An annotation was bound to a sound file from the context menu.
+	void soundBound(Annotation *annot);
+
 	// Emitted when the user requests to create a new analysis from a data table.
 	void analysisRequested(DataTable *dt);
 

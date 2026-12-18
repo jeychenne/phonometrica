@@ -194,8 +194,34 @@ QPushButton *embedSettingsDialog(QDialog *dialog, QObject *receiver)
 		QObject::connect(w, &QComboBox::currentIndexChanged, timer, later);
 	for (auto *w : dialog->findChildren<QCheckBox *>())
 		QObject::connect(w, &QCheckBox::toggled, timer, later);
+	// A radio button may enable an empty field that must be filled first (Custom window size): applying would complain
+	// about the empty field, so the change waits for Enter or Apply, with the field focused.
+	auto empty_field = [dialog]() -> QLineEdit * {
+		for (auto *w : dialog->findChildren<QLineEdit *>())
+		{
+			if (qobject_cast<QAbstractSpinBox *>(w->parentWidget()) || qobject_cast<QComboBox *>(w->parentWidget()))
+				continue;
+			if (w->isEnabled() && w->text().trimmed().isEmpty())
+				return w;
+		}
+		return nullptr;
+	};
 	for (auto *w : dialog->findChildren<QRadioButton *>())
-		QObject::connect(w, &QRadioButton::toggled, timer, later);
+	{
+		// The dialog's own handler, which enables the field, is connected first and runs before this one.
+		QObject::connect(w, &QRadioButton::toggled, timer, [timer, apply, empty_field]() {
+			if (auto *field = empty_field())
+			{
+				timer->stop();
+				apply->setEnabled(true);
+				field->setFocus();
+			}
+			else
+			{
+				timer->start();
+			}
+		});
+	}
 	for (auto *w : dialog->findChildren<QSlider *>())
 		QObject::connect(w, &QSlider::valueChanged, timer, later);
 	for (auto *w : dialog->findChildren<QLineEdit *>())

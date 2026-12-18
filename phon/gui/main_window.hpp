@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_MAIN_WINDOW_HPP
 #define PHONOMETRICA_MAIN_WINDOW_HPP
 
+#include <functional>
 #include <unordered_map>
 #include <phon/gui/console.hpp>
 #include <phon/gui/output_panel.hpp>
@@ -229,8 +230,12 @@ private slots:
 	// Bind an annotation to a sound file chosen by the user (added to the project if needed). True if it was bound.
 	bool bindSound(Annotation *annot);
 
-	// A view of `annot` that was opened without a sound: reopen it, in the same tab position, now that it has one.
+	// The sound bound to `annot` changed: reopen its views that show another sound (or none), in the same place.
 	void reopenWithSound(Annotation *annot);
+
+	// Reopen the views of `doc`, in the same place, after a change that they only read when they open (the separator
+	// of a CSV file, the sound of an annotation). Only the views for which `needs_reopening` is true, if it is given.
+	void reopenViews(Document *doc, const std::function<bool(View *)> &needs_reopening = {});
 	void onExportElan();
 	void onExportMetadata();
 	void onExportAnnotations();

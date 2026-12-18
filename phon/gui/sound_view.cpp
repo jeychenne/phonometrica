@@ -410,12 +410,15 @@ void SoundView::setupUi()
 	if (!m_sound)
 	{
 		layout->addWidget(createNoSoundBar());
+		// A scroll bar takes the place of the overview to move through the annotation, lined up with the time axis.
+		overview_row->addSpacing(m_y_axis->minimumWidth());
+		overview_row->addWidget(createTimeScrollBar(), 1);
+		layout->addLayout(overview_row);
 		layout->addWidget(m_scroll_area, 1);
 		connect(m_model, &TimeModel::selectionChanged, this, &SoundView::onSelectionChanged);
 		connect(m_model, &TimeModel::selectionCleared, this, &SoundView::onSelectionCleared);
 		connect(m_model, &TimeModel::viewportChanged, this, &SoundView::onViewportChanged);
 		setFocusPolicy(Qt::StrongFocus);
-		delete overview_row;
 		return;
 	}
 
@@ -903,6 +906,38 @@ QWidget *SoundView::createNoSoundBar()
 	auto *bind = new QPushButton(tr("Bind a sound file..."), bar);
 	connect(bind, &QPushButton::clicked, this, &SoundView::bindSoundRequested);
 	row->addWidget(bind);
+	return bar;
+}
+
+QScrollBar *SoundView::createTimeScrollBar()
+{
+	// The bar works in fixed units over the whole duration: the handle is the visible window.
+	static constexpr int UNITS = 1000000;
+	auto *bar = new QScrollBar(Qt::Horizontal, this);
+	bar->setObjectName(QStringLiteral("timeScrollBar"));
+	bar->setToolTip(tr("Move through the annotation"));
+
+	auto update = [this, bar]() {
+		const double duration = m_model->duration();
+		if (duration <= 0)
+		{
+			bar->setRange(0, 0);
+			return;
+		}
+		const int page = std::clamp(int(std::lround(m_model->windowDuration() / duration * UNITS)), 1, UNITS);
+		const QSignalBlocker block(bar);
+		bar->setRange(0, UNITS - page);
+		bar->setPageStep(page);
+		bar->setSingleStep(std::max(1, page / 10));
+		bar->setValue(int(std::lround(m_model->windowStart() / duration * UNITS)));
+	};
+	update();
+	connect(m_model, &TimeModel::viewportChanged, bar, update);
+
+	connect(bar, &QScrollBar::valueChanged, this, [this](int value) {
+		const double start = double(value) / UNITS * m_model->duration();
+		m_model->setViewport(start, start + m_model->windowDuration());
+	});
 	return bar;
 }
 

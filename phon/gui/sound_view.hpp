@@ -311,6 +311,9 @@ private:
 	// Without a sound: the strip that says so, in place of the overview, with a button to bind a sound file.
 	QWidget *createNoSoundBar();
 
+	// Without a sound: a horizontal scroll bar over the whole duration, in place of the overview.
+	class QScrollBar *createTimeScrollBar();
+
 	// Playback speed (PlaybackSpeed, shared by all views): the button in the transport group and its menu's speeds.
 	QToolButton *m_speed_button = nullptr;
 	QList<QAction *> m_speed_actions;

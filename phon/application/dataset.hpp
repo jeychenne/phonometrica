@@ -243,6 +243,9 @@ public:
 	String separator() const { return m_separator; }
 	void set_separator(String sep);
 
+	// The data were changed and not saved yet (changing the separator reads the file again and loses them).
+	bool data_modified() const { return m_content_modified; }
+
 	void metadata_to_xml(xml_node meta_node) override;
 	void metadata_from_xml(xml_node meta_node) override;
 	bool needs_metadata_node() const override;

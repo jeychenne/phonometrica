@@ -18,7 +18,8 @@
  * Purpose: test of the Signal tab of the inspector (InspectorPanel, phon/gui/inspector_panel.cpp), offscreen. Each    *
  * section has a visible Apply button, disabled while nothing is pending: typing a value enables it without applying   *
  * the value, and Apply or Enter applies it and disables the button again. Reset to defaults applies at once. Settings *
- * are seeded with an empty table, so the user's profile is neither read nor written.                                  *
+ * are seeded with an empty table, so the user's profile is neither read nor written. Choosing a custom spectrogram    *
+ * window size waits for a value instead of complaining about the empty field.                                         *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_inspector_settings                                                            *
  *                                                                                                                     *
@@ -28,15 +29,20 @@
 #include <cstdio>
 #include <string>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QRadioButton>
+#include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/formant_settings_dialog.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/pitch_settings_dialog.hpp>
+#include <phon/gui/spectrogram_settings_dialog.hpp>
 
 using namespace phonometrica;
 
@@ -66,6 +72,15 @@ static void press_enter(QLineEdit *edit)
 	QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
 	QApplication::sendEvent(edit, &press);
 	QApplication::processEvents();
+}
+
+// Let the delayed apply of choices made with the mouse (350 ms) run.
+static void wait_ms(int ms)
+{
+	QElapsedTimer t;
+	t.start();
+	while (t.elapsed() < ms)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
 }
 
 static QPushButton *button(QWidget *parent, const char *text)
@@ -184,6 +199,63 @@ int main(int argc, char **argv)
 			check(false, "formants: the LPC order field and Apply are found");
 		}
 	}
+
+	// Spectrogram: choosing "Custom window size" enables an empty field, and waits for a value and Apply instead of
+	// complaining that the field is empty. Error boxes are closed (and counted) so that the test cannot hang on one.
+	int error_boxes = 0;
+	QTimer closer;
+	QObject::connect(&closer, &QTimer::timeout, [&error_boxes]() {
+		for (auto *w : QApplication::topLevelWidgets())
+		{
+			if (auto *box = qobject_cast<QMessageBox *>(w); box && box->isVisible())
+			{
+				error_boxes++;
+				box->reject();
+			}
+		}
+	});
+	closer.start(20);
+
+	auto *spectrogram = panel.findChild<SpectrogramSettingsDialog *>();
+	check(spectrogram != nullptr, "the Signal tab has a spectrogram section");
+	if (spectrogram)
+	{
+		QRadioButton *custom = nullptr, *wide = nullptr;
+		for (auto *r : spectrogram->findChildren<QRadioButton *>())
+		{
+			if (r->text().startsWith(QLatin1String("Custom"))) custom = r;
+			else if (r->text().startsWith(QLatin1String("Wide"))) wide = r;
+		}
+		auto *spec_apply = button(spectrogram, "Apply");
+		QLineEdit *winlen = nullptr;
+		for (auto *e : spectrogram->findChildren<QLineEdit *>())
+			if (!e->isEnabled()) winlen = e; // the custom window size, disabled until Custom is chosen
+		if (custom && wide && spec_apply && winlen)
+		{
+			const double default_window = Settings::get_number("spectrogram", "window_size");
+			custom->click();
+			wait_ms(600);
+			check(error_boxes == 0, "spectrogram: choosing Custom does not complain about the empty field");
+			check(winlen->isEnabled() && winlen->text().isEmpty() && spec_apply->isEnabled(),
+			      "spectrogram: the custom field is enabled and Apply is pending");
+			check(Settings::get_number("spectrogram", "window_size") == default_window,
+			      "spectrogram: nothing is applied before a value is given");
+			type(winlen, "10");
+			spec_apply->click();
+			QApplication::processEvents();
+			check(Settings::get_number("spectrogram", "window_size") == 0.010 && !spec_apply->isEnabled(),
+			      "spectrogram: Apply applies the custom window size");
+			wide->click();
+			wait_ms(600);
+			check(error_boxes == 0 && Settings::get_number("spectrogram", "window_size") == 0.005,
+			      "spectrogram: going back to wide-band applies at once");
+		}
+		else
+		{
+			check(false, "spectrogram: the radio buttons, the custom field and Apply are found");
+		}
+	}
+	closer.stop();
 
 	std::printf("\n%s\n", g_failures == 0 ? "ALL OK" : "FAILURES");
 	return g_failures == 0 ? 0 : 1;

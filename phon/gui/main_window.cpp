@@ -713,6 +713,8 @@ void MainWindow::createDockWidgets()
 
 	m_file_manager = new FileManager(Project::get(), m_project_dock);
 	connect(m_file_manager, &FileManager::documentRequested, this, &MainWindow::onDocumentRequested);
+	connect(m_file_manager, &FileManager::documentReloadRequested, this, [this](Document *doc) { reopenViews(doc); });
+	connect(m_file_manager, &FileManager::soundBound, this, &MainWindow::reopenWithSound);
 
 	connect(m_file_manager, &FileManager::noteRequested, this, [this](Directory *dir) {
 		auto note = Handle<Note>::make(dir);
@@ -1457,37 +1459,83 @@ bool MainWindow::bindSound(Annotation *annot)
 
 void MainWindow::reopenWithSound(Annotation *annot)
 {
-	if (!annot || !annot->has_sound())
+	if (!annot)
+		return;
+	// The views that show another sound than the one bound now, or none.
+	reopenViews(annot, [annot](View *v) {
+		auto *av = qobject_cast<AnnotationView *>(v);
+		return av && av->sound().get() != annot->sound().get();
+	});
+}
+
+void MainWindow::reopenViews(Document *doc, const std::function<bool(View *)> &needs_reopening)
+{
+	if (!doc)
 		return;
 
-	// The tab of a view of this annotation that has no sound.
-	int index = -1;
-	for (int i = 0; i < m_viewer->count() && index < 0; i++)
+	const int current = m_viewer->currentIndex();
+	for (int i = m_viewer->count() - 1; i >= 0; i--)
 	{
-		if (auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i)))
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel)
+			continue;
+		View *old_view = nullptr;
+		for (auto *v : panel->views())
 		{
-			for (auto *v : panel->views())
+			auto *av = qobject_cast<AnnotationView *>(v);
+			const bool shows = av ? av->annotation().get() == doc : v->document() == doc;
+			if (shows && (!needs_reopening || needs_reopening(v)))
+				old_view = v;
+		}
+		if (!old_view)
+			continue;
+
+		// In a split (an annotation next to a concordance), the new view takes the old one's place in the split.
+		if (panel->isSplit())
+		{
+			if (auto *annot = dynamic_cast<Annotation *>(doc))
 			{
-				auto *av = qobject_cast<AnnotationView *>(v);
-				if (av && av->annotation().get() == annot && !av->hasSound())
-					index = i;
+				if (auto *view = createAnnotationView(Handle<Annotation>(annot)))
+				{
+					panel->removeView(old_view);
+					panel->addView(view);
+				}
+			}
+			continue;
+		}
+
+		// On its own in a tab: close the tab and open the document again at the same position. An annotation keeps
+		// its changes (they are in the annotation, not in the view).
+		const int count = m_viewer->count();
+		destroyTab(i);
+		// Opened directly: onDocumentRequested would only bring forward another view of the document, if there is one.
+		try
+		{
+			if (auto *annot = dynamic_cast<Annotation *>(doc))
+			{
+				if (auto *view = createAnnotationView(Handle<Annotation>(annot)))
+					addViewTab(view);
+			}
+			else if (auto *ds = dynamic_cast<Dataset *>(doc))
+			{
+				openDataset(Handle<Dataset>(ds));
 			}
 		}
-	}
-	if (index < 0)
-		return;
-
-	// The annotation keeps its changes (they are in the annotation, not in the view): the new view shows them, with
-	// the sound.
-	destroyTab(index);
-	if (auto *view = createAnnotationView(Handle<Annotation>(annot)))
-	{
-		addViewTab(view);
+		catch (std::exception &e)
+		{
+			auto label = doc->label();
+			QMessageBox::critical(this, tr("Cannot open file"), tr("Could not open \"%1\" again:\n%2")
+				.arg(QString::fromUtf8(label.data(), (int) label.size()), QString::fromUtf8(e.what())));
+		}
+		if (m_viewer->count() != count)
+			continue; // could not be opened again: the error was reported
 		int last = m_viewer->count() - 1;
-		if (last != index && index < m_viewer->count())
-			m_viewer->tabBar()->moveTab(last, index);
-		m_viewer->setCurrentIndex(index);
+		if (last != i)
+			m_viewer->tabBar()->moveTab(last, i);
 	}
+	if (current >= 0 && current < m_viewer->count())
+		m_viewer->setCurrentIndex(current);
+	updateWindowTitle();
 }
 
 void MainWindow::replaceAnnotationView(AnnotationView *old_view, const Handle<Annotation> &annot)
