@@ -1089,9 +1089,9 @@ WAIC (Watanabe–Akaike information criterion). NaN for frequentist models.
 
 .. attribute:: loo_ic
 
-LOO-IC (leave-one-out information criterion): computed without draws for mixed models of the Gaussian, binomial,
-Poisson and negative binomial families (see ``loo_flagged``), by PSIS-LOO on the posterior draws otherwise. NaN for
-frequentist models.
+LOO-IC (leave-one-out information criterion): computed without draws for mixed models, GAMs and models without random
+effects in the negative binomial, beta and Student-*t* families (see ``loo_flagged``), by PSIS-LOO on the posterior
+draws otherwise (Gaussian, binomial and Poisson models without random effects). NaN for frequentist models.
 
 .. attribute:: p_waic
 
@@ -1127,9 +1127,9 @@ for *S* posterior draws, as in loo (0.67 for 1000 draws). NaN for frequentist mo
 
 .. attribute:: loo_flagged
 
-For mixed models whose WAIC and LOO-IC are computed without draws (Gaussian, binomial, Poisson and negative binomial
-families), an array with one value per observation: 1 when its leave-one-out value may be unreliable, 0 otherwise (see
-*Flagged observations* in the chapter on statistical analysis). Empty for the other models, which have ``pareto_k``.
+For models whose WAIC and LOO-IC are computed without draws (see ``loo_ic``), an array with one value per
+observation: 1 when its leave-one-out value may be unreliable, 0 otherwise (see *Flagged observations* in the chapter on
+statistical analysis). Empty for the other models, which have ``pareto_k``.
 
 .. attribute:: p_waic_i
 

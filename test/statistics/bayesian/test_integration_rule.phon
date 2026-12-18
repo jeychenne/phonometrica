@@ -186,10 +186,15 @@ end
 # 0.9556 and 0.9646, mean 0.9622 (before 0.857, 0.944, mean 0.712); B3
 # 0.9220 and 0.9279, mean 0.9280 (before 0.847, 0.879, 0.799); P1 0.9841
 # and 0.9912, mean 0.9919.
+# Fix batch 25b: the posterior of the speaker SD is corrected for the
+# Laplace error (w_k e^{c_k}): its mean is now the exact one (measured 1.0009,
+# 0.9994, 1.0005), and the SD ratios of the coefficients the measured ones:
+# B0 0.9803 and 0.9573, B3 0.9698 and 0.9424, P1 0.9902 and 0.9916 (the
+# normal approximation of β given θ is kept where it is not far off).
 var GLMM = [
-    ["b0", "binomial", [0.36058, 0.30755], [0.956, 0.964], 0.62668, 0.960],
-    ["b3", "binomial", [0.466, 0.29343], [0.922, 0.928], 1.4632, 0.927],
-    ["p1", "poisson", [0.37595, 0.18183], [0.984, 0.991], 0.83817, 0.991]
+    ["b0", "binomial", [0.36058, 0.30755], [0.957, 0.980], 0.62668, 1.0],
+    ["b3", "binomial", [0.466, 0.29343], [0.942, 0.970], 1.4632, 1.0],
+    ["p1", "poisson", [0.37595, 0.18183], [0.990, 0.992], 0.83817, 1.0]
 ]
 for cs in GLMM do
     var tag = cs[1]

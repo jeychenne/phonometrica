@@ -328,6 +328,43 @@ struct ConditionalVariance
 // Z_design of every group, which are saved with an analysis).
 ConditionalVariance conditional_prediction_variance(const Model &model, const ConditionalRows &rows);
 
+// WAIC and LOO without draws from the moments of the linear predictor at the
+// points of an integration over the hyperparameters (Bayesian GAMs; fix batch
+// 25b): for point k, its weight w[k], the mode (or Gaussian mean) of η with
+// the offset, Var(η_i), the weights of the Hessian (the observed information;
+// 1/σ² for a Gaussian response) and the logs of the dispersion (σ; θ; φ; σ
+// and ν). Fills waic, loo_ic, their pointwise values and loo_flagged (no
+// Pareto k); false, with the model untouched, if a point of positive weight
+// has no moments or the family is not one of gaussian, binomial, poisson,
+// negbin, beta, student.
+// The same, for a Bayesian GAM whose only smooth is one s(g, bs=re) term (one
+// coefficient per level, an indicator or a `by` variable), binomial, Poisson
+// or negative binomial: the level effects integrated over as in the mixed
+// models (GroupPass), from what each point gives: the parametric part of the
+// design, the level and the value of z of each row, the mode of the
+// parametric coefficients and of the level effects, the covariance of the
+// parametric coefficients, the prior precision of a level effect, and the log
+// prior of the parametric coefficients (up to a constant).
+struct OneReTerm
+{
+	Eigen::MatrixXd Xp;
+	Eigen::VectorXd offset;
+	std::vector<intptr_t> level;
+	Eigen::VectorXd z;
+	intptr_t J = 0;
+	std::vector<Eigen::VectorXd> beta, u;
+	std::vector<Eigen::MatrixXd> vcov;
+	std::vector<double> precision;
+	std::function<double(const Eigen::VectorXd &)> log_prior;
+};
+bool waic_loo_one_re_term(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
+                          std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
+                          const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y, const OneReTerm &re);
+
+bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vector<Eigen::VectorXd> eta_mean,
+                           std::vector<Eigen::VectorXd> eta_var, std::vector<Eigen::VectorXd> site_w,
+                           const std::vector<Eigen::VectorXd> &log_disp, const Eigen::VectorXd &y);
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_MIXED_MODEL_HPP

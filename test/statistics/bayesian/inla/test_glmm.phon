@@ -88,6 +88,19 @@ bayes_fit_and_check("R4", "live ~ conc_scaled * brood + (1|id)", d_nitrofen, "po
 var d_ohio = load(DATA_OHIO)
 var ref_r5 = refs["R5"]
 ref_r5["fit"]["waic"] = 1420.317
+# The posterior too (fix batch 25b, which corrects the posterior of the child
+# SD for the same Laplace error): Stan, 4 chains of 4500 draws, the engine's
+# default priors: INLA has the child SD at 1.960 and the intercept at -2.976,
+# Stan 2.207 (SD 0.189) and -3.134 (SD 0.223); the engine 1.960 and -3.024
+# before, 2.198 and -3.137 after. pd stays INLA's.
+ref_r5["fixef"]["post_mean"] = [-3.13436, -0.17693, 0.40085]
+ref_r5["fixef"]["post_sd"] = [0.223347, 0.068112, 0.279964]
+ref_r5["fixef"]["ci_lower"] = [-3.59876, -0.30975, -0.14865]
+ref_r5["fixef"]["ci_upper"] = [-2.72408, -0.04301, 0.95354]
+ref_r5["hyper"]["post_mean"] = [2.20652]
+ref_r5["hyper"]["post_sd"] = [0.189438]
+ref_r5["hyper"]["ci_lower"] = [1.85796]
+ref_r5["hyper"]["ci_upper"] = [2.60050]
 var tol_r5 = default_tolerance()
 tol_r5["mean_rel"]       = 0.10
 tol_r5["sd_rel"]         = 0.15

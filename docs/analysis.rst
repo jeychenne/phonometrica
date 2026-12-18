@@ -3214,12 +3214,19 @@ their priors on the logarithm of each, Jacobian included) are located at the mod
 posterior, :math:`p(\boldsymbol{\theta} \mid y)`, in which the coefficients
 :math:`\boldsymbol{\beta}` and the random effects are integrated out: exactly for a Gaussian
 model, and otherwise by the Laplace approximation in the coefficients and the random effects
-jointly, the approximation of INLA. Given the hyperparameters, the posterior of the coefficients is
+jointly, the approximation of INLA. For binomial, Poisson and negative binomial models with one random term, that
+approximation is then corrected at each value of the hyperparameters by the exact integrals over the random effects of
+each speaker (see the log-marginal likelihood in `Summary tab (Bayesian mode)`_), and the posterior of the
+hyperparameters, with everything averaged over it, is the corrected one: with binary data, few observations per
+speaker and a large speaker SD, the uncorrected approximation puts the speaker SD and the spread of the coefficients
+too low. Given the hyperparameters, the posterior of the coefficients is
 approximated by a normal distribution: its covariance is the inverse of the curvature of the log
 posterior in the coefficients and the random effects at their conditional mode (the observed
 information, the same matrix as in the Laplace approximation of :math:`p(\boldsymbol{\theta} \mid y)`),
 and its mean is the conditional mode moved by the simplified Laplace correction, as for models
-without random effects. For a Gaussian response this distribution is exact. Its covariance is
+without random effects. For a Gaussian response this distribution is exact. Where the exact integrand is far from it
+(the same models, when the correction varies strongly with the coefficients), the mean and covariance are taken from
+the quadrature over the coefficients that the correction uses. Its covariance is
 computed from the matrix of the random effects, sparse as in the frequentist fit, so that a model
 with thousands of groups costs about as much at each value of the hyperparameters as one evaluation
 of its posterior. The coefficients are then averaged over the hyperparameters
@@ -3561,8 +3568,9 @@ frequentist test statistics:
   Hwang & Vehtari, 2014). Lower WAIC indicates better expected predictive performance.
   WAIC is reported with its standard error (SE) and the effective number of parameters
   (:math:`p_{\text{WAIC}}`), which measures model complexity on the posterior-predictive scale.
-  For mixed models of the Gaussian, binomial, Poisson and negative binomial families, WAIC is computed without draws, as
-  LOO-IC below; for the other Bayesian models, from 1000 posterior draws at fit time. It is unreliable when the
+  For mixed models, GAMs, and models without random effects in the negative binomial, beta and Student-*t* families,
+  WAIC is computed without draws, as LOO-IC below; for Gaussian, binomial and Poisson models without random effects,
+  from 1000 posterior draws at fit time. It is unreliable when the
   contribution of some observations to :math:`p_{\text{WAIC}}` is above 0.4; Phonometrica then says how many there
   are.
 - **LPPD** (log pointwise predictive density): the sum of the log-predictive densities
@@ -3576,16 +3584,19 @@ frequentist test statistics:
   preferred over WAIC because it provides per-observation diagnostics (see
   below) that warn when the approximation is unreliable.
 
-  Mixed models of the Gaussian, binomial, Poisson and negative binomial families compute LOO-IC and WAIC without draws,
-  at each value of the hyperparameters of the integration (see `Estimation method`_): each observation is removed from
-  the normal approximation of the posterior (Laplace leave-one-out: Vehtari, Mononen, Tolvanen, Sivula & Winther, 2016),
-  which is exact for a Gaussian response. With one random term and the other three families, the random effects of
-  the observation's speaker (or word) are integrated over numerically, with and without the observation, by adaptive
-  Gauss–Hermite quadrature, and the posterior of the hyperparameters is corrected as the log marginal likelihood is (see
-  below; the summaries of the hyperparameters are not). The result has no Monte Carlo error and needs no seed, and it
-  stays accurate with two or three observations per speaker, where draws from the normal approximation are not. A random
-  intercept written ``s(speaker, bs=re)`` makes the model a GAM, whose criteria still come from draws, and are less
-  accurate with few observations per speaker.
+  Mixed models, GAMs, and models without random effects in the negative binomial, beta and Student-*t* families compute
+  LOO-IC and WAIC without draws (except GAMs whose coefficients are far from normal, small binary samples with little
+  smoothing above all, which keep draws from the corrected posterior and their Pareto :math:`k`), at each value of the
+  hyperparameters of the integration (see `Estimation method`_):
+  each observation is removed from the normal approximation of the posterior (Laplace leave-one-out: Vehtari, Mononen,
+  Tolvanen, Sivula & Winther, 2016), which is exact for a Gaussian response. In the Student-*t* family an observation in
+  the tails of the distribution contributes negative information; removing it then narrows the approximation instead of
+  widening it, which is well defined, and the observations far from their leave-one-out prediction are flagged (below).
+  With one random term in the binomial, Poisson and negative binomial families, written ``(1|speaker)``, ``(1 + x|speaker)``
+  or, in a GAM whose only smooth it is, ``s(speaker, bs=re)``, the random effects of the observation's speaker (or word)
+  are integrated over numerically, with and without the observation, by adaptive Gauss–Hermite quadrature, so that the
+  two writings give the same values. The result has no Monte Carlo error and needs no seed, and it stays accurate with
+  two or three observations per speaker, where draws from the normal approximation are not.
 - **Pareto k diagnostics**: for each observation, a Pareto :math:`k` value measures the
   influence of that observation on the posterior: how much the posterior would change if it were left out.
   LOO-IC is reliable when every :math:`k` is below :math:`\min(1 - 1/\log_{10} S,\, 0.7)`, where *S* is the number of
@@ -3596,9 +3607,8 @@ frequentist test statistics:
 - **Flagged observations**: a model whose LOO-IC is computed without draws has no Pareto :math:`k`. Phonometrica flags
   instead the observations whose leave-one-out value may be unreliable: those whose removal moves the posterior of the
   hyperparameters beyond the values the integration covers, those whose leave-one-out value changes too much with the
-  coefficients for the rule that averages over them, and, with more than one random term (crossed speakers and words,
-  or an intercept and a slope written as two terms) in the binomial, Poisson and negative binomial families, those far
-  from their leave-one-out prediction. It reports how many
+  coefficients for the rule that averages over them, and, where the random effects are not integrated over (more than
+  one random term, other smooths, the beta and Student-*t* families), those far from their leave-one-out prediction. It reports how many
   there are; the same advice applies. With an outlier, the error of LOO-IC is usually in the flagged observations.
 - **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
   computation between models. For a Gaussian model without random effects it is computed by quadrature. For the other

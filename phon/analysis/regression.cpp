@@ -97,6 +97,7 @@
 #include <boost/math/special_functions/trigamma.hpp>
 #include <boost/math/distributions/normal.hpp>
 #include <phon/analysis/regression.hpp>
+#include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/hyper_rule.hpp>
 #include <phon/analysis/statistics.hpp>
 #include <phon/analysis/waic.hpp>
@@ -2343,6 +2344,10 @@ struct HyperPoint
 	Eigen::MatrixXd vcov;       // conditional posterior covariance
 	double disp[2] = {0, 0};    // dispersion of the pointwise likelihood: σ; θ; φ; (σ, ν)
 	std::vector<double> log_lambda;   // log10 of the smoothing parameters
+	// WAIC and LOO without draws (non-Gaussian families; fix batch 25b): η̂
+	// with the offset, Var(η_i) = x_i'Σx_i, and the observed weights W of
+	// Σ = (X'WX + S_λ + prior)⁻¹. Empty if not kept (see hyper_integrate).
+	Eigen::VectorXd eta_mean, eta_var, site_w;
 
 	// hyper_integrate keeps several hundred points: pack() puts the lower
 	// triangle of vcov in the place of the matrix, covariance() gives the
@@ -3152,6 +3157,129 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// whose tails matter here: on the kyphosis data, components with little
 	// smoothing put draws where the fit separates the data, and p_WAIC came
 	// out at 22 against Stan's 13.
+	// Without draws first (fix batch 25b, audit A6-F5): the cavity of each row
+	// at each component (waic_loo_from_moments, in mixed_model.cpp), with the
+	// component weights of the hyperparameters (corrected by the candidates).
+	// Non-Gaussian families: the moments of η kept by the points; Gaussian:
+	// computed here, η ~ N(Xβ_k, x_i'Σ_k x_i), unless that costs more than
+	// about 4e9 operations (then, and if anything is missing, the draws).
+	bool without_draws = false;
+	{
+		const bool gauss = model.family == "gaussian";
+		const bool has_off = !offset.empty();
+		Map<const VectorXd> off(has_off ? offset.data() : nullptr, has_off ? n : 0);
+		intptr_t n_pos = 0;
+		for (intptr_t k = 0; k < N; k++) if (w_hyper[(size_t) k] > 0) n_pos++;
+		bool ok = !gauss || (double) n_pos * (double) n * (double) p * (double) p <= 4e9;
+		std::vector<VectorXd> em((size_t) N), ev((size_t) N), sw((size_t) N), ld((size_t) N);
+		for (intptr_t k = 0; k < N && ok; k++)
+		{
+			if (!(w_hyper[(size_t) k] > 0)) continue;
+			HyperPoint &pt = pts[(size_t) k];
+			VectorXd lt = VectorXd::Zero(2);
+			if (model.family == "gaussian" || model.family == "negbin" || model.family == "beta" || model.family == "student")
+				lt[0] = std::log(pt.disp[0]);
+			if (model.family == "student") lt[1] = std::log(pt.disp[1]);
+			ld[(size_t) k] = lt;
+			if (gauss)
+			{
+				const MatrixXd V = pt.covariance();
+				if (V.rows() != p) { ok = false; break; }
+				em[(size_t) k] = X * pt.beta;
+				if (has_off) em[(size_t) k] += off;
+				ev[(size_t) k] = (X * V).cwiseProduct(X).rowwise().sum();
+				sw[(size_t) k] = VectorXd::Constant(n, 1.0 / (pt.disp[0] * pt.disp[0]));
+			}
+			else if (pt.eta_var.size() == n && pt.eta_mean.size() == n && pt.site_w.size() == n)
+			{
+				em[(size_t) k] = std::move(pt.eta_mean);
+				ev[(size_t) k] = std::move(pt.eta_var);
+				sw[(size_t) k] = std::move(pt.site_w);
+			}
+			else
+				ok = false;
+		}
+		// One s(g, bs=re) term and nothing else smooth (binomial, Poisson,
+		// negative binomial): the level effects integrated over as in the mixed
+		// models, so that the model gives what (1|g) gives (the cavity
+		// linearises the other rows of a level, which is off with few rows per
+		// level). Each row must have one non-zero column of the term (its
+		// level); the prior precision of the level effects must be the same
+		// for every level.
+		if (ok && beta_prior && ranges.size() == 1 && ranges[0].basis == "re" && ranges[0].col_start == n_parametric
+		    && ranges[0].col_start + ranges[0].col_count == p
+		    && (model.family == "binomial" || model.family == "poisson" || model.family == "negbin"))
+		{
+			OneReTerm re;
+			const intptr_t c0 = ranges[0].col_start, J = ranges[0].col_count, pf = n_parametric;
+			re.J = J;
+			re.Xp = X.leftCols(pf);
+			if (has_off) re.offset = off;
+			re.level.assign((size_t) n, -1);
+			re.z = VectorXd::Zero(n);
+			bool fits = true;
+			for (intptr_t i = 0; i < n && fits; i++)
+				for (intptr_t j = 0; j < J; j++)
+				{
+					const double v = X(i, c0 + j);
+					if (v == 0.0) continue;
+					if (re.level[(size_t) i] >= 0) { fits = false; break; }
+					re.level[(size_t) i] = j;
+					re.z[i] = v;
+				}
+			for (intptr_t i = 0; i < n && fits; i++) fits = re.level[(size_t) i] >= 0;
+			if (fits)
+			{
+				re.beta.resize((size_t) N);
+				re.u.resize((size_t) N);
+				re.vcov.resize((size_t) N);
+				re.precision.assign((size_t) N, 0.0);
+				VectorXd zero = VectorXd::Zero(p);
+				for (intptr_t k = 0; k < N && fits; k++)
+				{
+					if (!(w_hyper[(size_t) k] > 0)) continue;
+					const HyperPoint &pt = pts[(size_t) k];
+					const MatrixXd V = pt.covariance();
+					if (V.rows() != p) { fits = false; break; }
+					re.beta[(size_t) k] = pt.beta.head(pf);
+					re.u[(size_t) k] = pt.beta.segment(c0, J);
+					re.vcov[(size_t) k] = V.topLeftCorner(pf, pf);
+					// −2 [log p(e_j | φ) − log p(0 | φ)]: the precision of level j.
+					const double base = beta_prior(phis[(size_t) k], zero);
+					for (intptr_t j : {(intptr_t) 0, J - 1})
+					{
+						VectorXd e = zero;
+						e[c0 + j] = 1.0;
+						const double prec = -2.0 * (beta_prior(phis[(size_t) k], e) - base);
+						if (j == 0) re.precision[(size_t) k] = prec;
+						else if (!(std::abs(prec - re.precision[(size_t) k]) <= 1e-9 * std::abs(prec))) fits = false;
+					}
+					if (!(re.precision[(size_t) k] > 0)) fits = false;
+				}
+			}
+			if (fits)
+			{
+				const VectorXd phi0 = phis[0];
+				re.log_prior = [&, phi0, p, pf](const VectorXd &b) {
+					VectorXd full = VectorXd::Zero(p);
+					full.head(pf) = b;
+					return beta_prior(phi0, full);
+				};
+				without_draws = waic_loo_one_re_term(model, w_hyper, em, ev, sw, ld, VectorXd(y), re);
+			}
+		}
+		// The cavity rests on the normal approximation of β given φ. Where the
+		// importance sampler above found it far off (effective sample size of
+		// its candidates below half their number: a small binary sample with
+		// little smoothing), the draws from its candidates, which are draws of
+		// the posterior itself, give the better WAIC and LOO (kyphosis, 83
+		// rows: WAIC 1.6 below Stan's with the cavity, 0.7 above with the
+		// draws).
+		const bool far_from_normal = cand_w.size() > 0 && cand_ess < 0.5 * (double) cand_w.size();
+		if (ok && !without_draws && !far_from_normal)
+			without_draws = waic_loo_from_moments(model, w_hyper, std::move(em), std::move(ev), std::move(sw), ld, VectorXd(y));
+	}
+	if (!without_draws)
 	{
 		constexpr int S = 1000;
 		Family fam = Family::from_name(model.family);
@@ -6002,6 +6130,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	{
 		VectorXd beta, eta, mu;
 		MatrixXd cov;   // (X'W_obs X + S_λ + prior precision)⁻¹, on request (want_cov)
+		VectorXd w_obs; // W_obs of cov, with it
 		double ll = -std::numeric_limits<double>::infinity();
 		double score = std::numeric_limits<double>::infinity();
 		bool converged = false;
@@ -6119,6 +6248,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 							f.cov = Rt_inv * Rt_inv.transpose();
 						else
 							f.cov = Rt_inv * G.llt().solve(MatrixXd(Rt_inv.transpose()));
+						f.w_obs = dv.w_obs;
 					}
 				}
 			}
@@ -6777,6 +6907,10 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	std::vector<double> ref_sd;
 	HyperEval hyper_eval;
 	HyperMode hyper_mode;
+	// The moments of η are kept for every point of the integration of a
+	// Bayesian fit while they fit in 256 MB (up to 512 points, three vectors
+	// of n each); otherwise WAIC and LOO are drawn (hyper_integrate).
+	const bool keep_moments = 512.0 * 3.0 * 8.0 * (double) n <= 256.0 * 1024.0 * 1024.0;
 	PirlsFit anchor;   // the fit every evaluation is warm-started from
 	if (bayes)
 	{
@@ -6833,13 +6967,25 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 				// to a GLM: the conditional posterior is skewed, and to
 				// first order its mean is the mode plus
 				//   δ = ½ Σ_i ℓ'''(η̂_i) (Σ x_i) (x_i'Σ x_i).
+				MatrixXd A;
+				VectorXd var_eta;
+				if (pt.vcov.rows() == p && (F.loglik_d3 || keep_moments))
+				{
+					A = Xm * pt.vcov;
+					var_eta = A.cwiseProduct(Xm).rowwise().sum();
+				}
 				if (F.loglik_d3 && pt.vcov.rows() == p)
 				{
 					VectorXd ell3 = F.loglik_d3(ym, f.mu, full_eta(f.eta));
-					MatrixXd A = Xm * pt.vcov;
-					VectorXd var_eta = A.cwiseProduct(Xm).rowwise().sum();
 					VectorXd delta = A.transpose() * (0.5 * ell3.cwiseProduct(var_eta));
 					if (delta.allFinite()) pt.shift = delta;
+				}
+				// The moments of η for WAIC and LOO without draws.
+				if (keep_moments && var_eta.size() == n && f.w_obs.size() == n)
+				{
+					pt.eta_mean = full_eta(f.eta);
+					pt.eta_var = std::move(var_eta);
+					pt.site_w = f.w_obs;
 				}
 			}
 			return pt;

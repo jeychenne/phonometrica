@@ -178,7 +178,11 @@ for i = 1 to few.nobs do
 end
 check("three observations per group: sum of the pointwise p_WAIC", few_p, few.p_waic, 0.0000000001, 0.0)
 expect_true("three observations per group: the summary says it", contains(comparison_text(few, few), "LOO-IC without draws:"))
-check_loo("a GAM", fit("y ~ s(x) + s(g, bs=re)", d, Prior()), 0.5642, 0, 505.3106, 15)
+# A GAM has WAIC and LOO without draws since fix batch 25b (it had a largest
+# k of 0.56, LOO-IC 505.31 from the draws): no Pareto k, one flag per
+# observation.
+var gam = fit("y ~ s(x) + s(g, bs=re)", d, Prior())
+expect_true("a GAM: no Pareto k without draws", len(gam.pareto_k) == 0 and len(gam.loo_flagged) == gam.nobs)
 text = comparison_text(outlier, outlier)
 expect_true("unreliable: said", contains(text, "LOO-IC may be unreliable, and so may WAIC"))
 expect_true("unreliable: WAIC not advised", not contains(text, "consider WAIC"))
