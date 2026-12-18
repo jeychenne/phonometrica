@@ -46,10 +46,14 @@ enum class LrtStatus
 	NotNested,           // neither contains the other
 	DifferentOffsets,
 	DifferentFamilies,
-	SmoothTerms,         // a model with smooth terms: no test (audit A6-F3)
+	SmoothTerms,         // a model with smooth terms and a mixed model: no test (audit A6-F3)
 	WorseFit,            // the larger model has the lower log-likelihood
 	NoLogLik,            // a log-likelihood that is not a finite number
-	NotComparable        // different responses or different observations
+	NotComparable,       // different responses or different observations
+	// Tests of ML scores (models with smooth terms; fix batch 28):
+	EqualDf,             // as many degrees of freedom: the lower score is preferred, no test (as itsadug's compareML)
+	WorseScore,          // the larger model has the worse (higher) ML score: the simpler one is preferred, no test
+	DifferentRho         // AR(1) residuals with different coefficients ρ
 };
 
 // A few words for a table or a label, e.g. "not nested"; empty for Tested.
@@ -65,6 +69,13 @@ struct AnovaRow
 	double aic;
 	double bic;
 	double deviance;       // -2 * loglik
+	// Models with smooth terms compared by their ML scores (fix batch 28), and
+	// the fixed-effects models compared with them: the ML score (mgcv's
+	// m$gcv.ubre under method = "ML", the negative log marginal likelihood;
+	// −loglik for a model without smooth terms) and its degrees of freedom as
+	// itsadug's compareML counts them. NaN otherwise.
+	double ml_score = std::numeric_limits<double>::quiet_NaN();
+	double ml_df = std::numeric_limits<double>::quiet_NaN();
 };
 
 
@@ -73,9 +84,11 @@ struct AnovaPair
 {
 	int index_a;           // index into AnovaResult::rows (the simpler model)
 	int index_b;           // index into AnovaResult::rows (the more complex model)
-	double df_diff;        // npar_b - npar_a (a whole number when there is a test)
-	double chisq;          // LRT chi-squared statistic (NaN without a test)
+	double df_diff;        // npar_b - npar_a (a whole number when there is a test); ml_df_b - ml_df_a for a test of ML scores
+	double chisq;          // LRT chi-squared statistic, or 2 (score_a - score_b) (NaN without a test)
 	double p_value;        // p-value from chi-squared distribution (NaN without a test)
+	// The test is on ML scores (itsadug's compareML) rather than on log-likelihoods.
+	bool ml_scores = false;
 	LrtStatus status;      // why there is no test
 	// False when the terms of the simpler model do not all appear in the
 	// larger one and the design matrices could not settle the question (random
@@ -124,11 +137,24 @@ struct AnovaResult
 // `warnings` or `notes`):
 //   - the models predict different responses or were not fitted to the same
 //     observations (see same_data);
-//   - one of them has smooth terms: their number of parameters is not the
-//     difference in effective degrees of freedom, and a test on parametric
-//     coefficients rejects a true null hypothesis in a third of the cases or
-//     more (audit A6-F3); AIC counts the total EDF, which is the number of
-//     parameters shown here;
+//   - one of them has smooth terms and the other random effects (1 | g): AIC
+//     counts the total EDF, which is the number of parameters shown here. A
+//     test on log-likelihoods with parametric coefficients as degrees of
+//     freedom rejected a true null hypothesis in a third of the cases or more
+//     (audit A6-F3), and none is given between models with smooth terms.
+//     Models with smooth terms (and a model with smooth terms and one with
+//     fixed effects only) are compared by their ML scores instead, as
+//     itsadug's compareML does (fix batch 28): chi-square on twice the
+//     difference of the scores, with as many degrees of freedom as the
+//     difference in compareML's count (smoothing parameters, parametric
+//     coefficients and unpenalized dimensions of the smooths). Models whose
+//     smoothing parameters were selected by REML or GCV are refitted by ML
+//     first (from what is stored with a fit of this session; a model loaded
+//     from a saved analysis makes the comparison an error), and a note says
+//     so. No test, as compareML, when the counts are equal (EqualDf) or the
+//     larger model has the worse score (WorseScore); unlike compareML, none
+//     either for models that are not nested (when their design matrices show
+//     it) or whose AR(1) coefficients differ (DifferentRho);
 //   - they have different families or offsets;
 //   - they are not nested: the fixed part of the simpler model is compared
 //     with that of the larger one through the column spaces of their design

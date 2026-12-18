@@ -1171,7 +1171,7 @@ void DataTable::initialize(Runtime &rt)
 					opts.method = stats::Method::GCV;
 				else
 					iso.raise(String::format("[Value error] fit() options: \"fit_method\" must be "
-					                         "\"ML\" or \"REML\", or for a GAM \"REML\" or \"GCV\" (got \"%s\")", val.data()), 0);
+					                         "\"ML\" or \"REML\", or for a GAM \"REML\", \"ML\" or \"GCV\" (got \"%s\")", val.data()), 0);
 			}
 			else if (key == "rho")
 			{
@@ -2488,7 +2488,7 @@ void DataTable::initialize(Runtime &rt)
 	// fits this returns "ML" (the engine uses ML internally), and the user
 	// should rely on `estimation` to distinguish Bayesian from frequentist.
 	rt.add_field<Model>("fit_method", [](const Model &m) {
-		// GAMs: the smoothing criterion, "REML", "GCV" or "UBRE" (audit A4-F8).
+		// GAMs: the smoothing criterion, "REML", "ML", "GCV" or "UBRE" (audit A4-F8).
 		return String(m.fit_method_name());
 	});
 	// AR(1) residuals (Gaussian GAMs): rho (0 without AR), the number of

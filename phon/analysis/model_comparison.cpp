@@ -21,6 +21,13 @@
  * Bates, Martin Mächler, Ben Bolker, Steven Walker; GNU GPL version 2 or later), with a different rule for refitting  *
  * REML fits (see anova_compare); validated against lme4 1.1-38.                                                       *
  *                                                                                                                     *
+ * itsadug. The comparison of models with smooth terms by their ML scores adapts the rule of compareML from the R      *
+ * package itsadug, version 2.4.1, by Jacolien van Rij, Martijn Wieling, R. Harald Baayen and Hedderik van Rijn (GNU   *
+ * General Public License version 2 or later, "GPL (>= 2)"; https://CRAN.R-project.org/package=itsadug), read in its   *
+ * source: the statistic, its degrees of freedom and the cases without a test (see "ML scores of models with smooth    *
+ * terms"); included here under the GNU GPL version 3 or later, which itsadug's licence allows. Validated against      *
+ * itsadug 2.4.1.                                                                                                      *
+ *                                                                                                                     *
  * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
  * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
  * on published statistical literature and reference R implementations.                                                *
@@ -41,6 +48,7 @@
 #include <boost/math/distributions/chi_squared.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
+#include <phon/analysis/regression.hpp>
 
 namespace phonometrica::stats {
 
@@ -385,6 +393,13 @@ static Eigen::MatrixXd fixed_design(const Model &m)
 	return X.leftCols(m.nfixed);
 }
 
+// The whole design of a GAM: the parametric columns and those of the smooths.
+static Eigen::MatrixXd full_design(const Model &m)
+{
+	Eigen::Map<const Matrix<double>> X(m.X.data(), m.X.nrow(), m.X.ncol());
+	return X;
+}
+
 static bool same_offset(const Model &a, const Model &b, const Formula &fa, const Formula &fb)
 {
 	if (a.offset.empty() && b.offset.empty()) return fa.offset == fb.offset;
@@ -498,6 +513,65 @@ static Model refit_ml(const Model &m)
 	return r;
 }
 
+// ── ML scores of models with smooth terms (fix batch 28) ────────────
+//
+// Models with smooth terms are compared as itsadug's compareML compares two
+// models fitted by mgcv with method = "ML" (itsadug 2.4.1, by Jacolien van
+// Rij, Martijn Wieling, R. Harald Baayen and Hedderik van Rijn; GNU GPL
+// version 2 or later; https://CRAN.R-project.org/package=itsadug; its rule
+// read in the source of compareML, adapted here under the GNU GPL version 3 or
+// later, which its licence allows): the scores are mgcv's m$gcv.ubre, the
+// negative log marginal likelihood (lower is better); the degrees of freedom
+// of a model are its number of smoothing parameters, of parametric
+// coefficients and the sum of the null-space dimensions of its smooths
+// (mgcv's null.space.dim, after the centring constraint: Phonometrica's
+// SmoothResult::free_dim); when the counts differ by at least 0.5 and the
+// model with more of them has the lower score, the test is
+//   χ² = 2 (score_simpler − score_larger) on |df_larger − df_simpler| df;
+// when the counts are equal, or the larger model has the higher score, no
+// test: the model with the lower score, or the simpler one, is preferred.
+// compareML neither checks that the models are nested, nor that they were
+// fitted to the same rows, nor that their AR(1) coefficients are the same;
+// compare() does (see anova_compare).
+
+// A model that can take part in a comparison of ML scores: frequentist, and
+// without random effects (1 | g) (a GAM's random effects are smooths).
+static bool score_model(const Model &m)
+{
+	return m.is_frequentist() && !m.has_random_effects();
+}
+
+// The ML score of a model: that of the smoothing criterion for a GAM fitted
+// by ML, −loglik for a model without smooth terms (its ML score: no penalty,
+// no integral). NaN otherwise.
+static double ml_score(const Model &m)
+{
+	if (!m.has_smooth_terms()) return -m.loglik;
+	return m.smoothing_by_ml() ? m.smoothing_score : std::numeric_limits<double>::quiet_NaN();
+}
+
+// compareML's degrees of freedom: smoothing parameters + parametric
+// coefficients (Model::nfixed of a GAM) + null-space dimensions of the
+// smooths. NaN if a smooth has no recorded null-space dimension (a model
+// saved by an earlier version).
+static double ml_score_df(const Model &m)
+{
+	intptr_t k = m.smooth_log_lambda.size() + m.nfixed;
+	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+	{
+		const auto &st = m.smooth_terms[i];
+		if (st.free_dim < 0) return std::numeric_limits<double>::quiet_NaN();
+		k += st.free_dim;
+	}
+	return (double) k;
+}
+
+// The AR(1) coefficient of a model (0 without AR(1) residuals).
+static double ar_rho(const Model &m)
+{
+	return m.has_ar() ? m.ar.rho : 0.0;
+}
+
 const char *lrt_status_text(LrtStatus status)
 {
 	switch (status)
@@ -510,6 +584,9 @@ const char *lrt_status_text(LrtStatus status)
 	case LrtStatus::WorseFit:          return "the larger model fits worse";
 	case LrtStatus::NoLogLik:          return "no log-likelihood";
 	case LrtStatus::NotComparable:     return "not comparable";
+	case LrtStatus::EqualDf:           return "the same degrees of freedom";
+	case LrtStatus::WorseScore:        return "the larger model has the worse ML score";
+	case LrtStatus::DifferentRho:      return "different AR(1) coefficients";
 	case LrtStatus::Tested:            break;
 	}
 	return "";
@@ -624,13 +701,70 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		}
 	}
 
+	// Models compared by their ML scores (fix batch 28): pairs of models
+	// without random effects (1 | g), of the same family, at least one of them
+	// with smooth terms. Their GAMs whose smoothing parameters were selected by
+	// REML or GCV are refitted by ML (never compared by REML scores: the REML
+	// criteria of models whose unpenalized parts differ are not comparable,
+	// and their difference rejected a true null hypothesis in most simulations
+	// of Sóskuthy 2021).
+	auto score_pair = [&](size_t i, size_t j) {
+		const Model &a = *models[i], &b = *models[j];
+		return score_model(a) && score_model(b) && (a.has_smooth_terms() || b.has_smooth_terms())
+		       && a.family == b.family && a.link == b.link;
+	};
+	std::vector<char> scored(models.size(), 0);
+	for (size_t i = 0; i < models.size(); i++)
+		for (size_t j = i + 1; j < models.size(); j++)
+			if (score_pair(i, j)) scored[i] = scored[j] = 1;
+	if (result.comparable())
+	{
+		std::vector<int> which;
+		std::string criteria;
+		bool reml = false, gcv = false;
+		for (size_t i = 0; i < models.size(); i++)
+		{
+			const Model &m = *models[i];
+			if (!scored[i] || !m.has_smooth_terms() || m.smoothing_by_ml()) continue;
+			if (!m.gam_refit || m.y.size() != m.nobs || m.X.ndim() != 2 || m.X.nrow() != m.nobs)
+			{
+				throw error("Model % selected its smoothing parameters by %, and models with smooth terms are compared by "
+				            "their ML scores. It cannot be refitted by ML here because the penalties of its smooths are not "
+				            "stored with it (a model loaded from a saved analysis): refit it with fit_method = \"ML\" (in "
+				            "the analysis view: ML) and compare again.", lbl[i], m.fit_method_name());
+			}
+			(m.smoothing_by_gcv() ? gcv : reml) = true;
+			refits.push_back(refit_gam_ml(m));
+			use[i] = &refits.back();
+			which.push_back(lbl[i]);
+		}
+		if (!which.empty())
+		{
+			const bool several = which.size() > 1;
+			criteria = reml && gcv ? "REML or GCV" : (reml ? "REML" : "GCV");
+			result.notes.push_back(String((name_models(which) + (several ? " were" : " was")
+				+ " fitted with smoothing parameters selected by " + criteria + " and " + (several ? "were" : "was")
+				+ " refitted by ML for this comparison: models with smooth terms are compared by their ML scores, which "
+				  "are comparable between models whose fixed effects differ, as itsadug's compareML does with models "
+				  "fitted by ML. The table shows the ML fits; the models themselves are unchanged.").c_str()));
+		}
+	}
+
 	// ── Order: number of parameters, then log-likelihood ─────────────
 
 	std::vector<int> order(models.size());
 	std::iota(order.begin(), order.end(), 0);
 	auto sortable = [](double v) { return std::isfinite(v) ? v : -std::numeric_limits<double>::infinity(); };
+	// Models compared by their ML scores, all of them: by compareML's degrees
+	// of freedom first, so that the simpler model of each test comes first.
+	const bool all_scored = std::all_of(scored.begin(), scored.end(), [](char c) { return c != 0; });
 	std::stable_sort(order.begin(), order.end(), [&](int a, int b)
 	{
+		if (all_scored)
+		{
+			const double da = ml_score_df(*use[a]), db = ml_score_df(*use[b]);
+			if (std::isfinite(da) && std::isfinite(db) && da != db) return da < db;
+		}
 		const double ka = use[a]->criterion_parameters(), kb = use[b]->criterion_parameters();
 		if (ka != kb) return ka < kb;
 		return sortable(use[a]->loglik) < sortable(use[b]->loglik);
@@ -667,12 +801,19 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		row.aic = m->aic;
 		row.bic = m->bic;
 		row.deviance = -2.0 * m->loglik;
+		if (scored[(size_t) order[i]])
+		{
+			row.ml_score = ml_score(*m);
+			row.ml_df = ml_score_df(*m);
+		}
 	}
 
 	// ── Pairwise comparisons ─────────────────────────────────────────
 
 	// The pairs each message is about.
 	PairList families, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
+	PairList score_equal_df, score_worse, score_rho, score_unknown;
+	bool score_tested = false;
 	bool smooths_with_aic = false;   // a pair with smooths whose AIC can be compared
 	bool variance_tested = false;
 	// Two fits of one model can differ by the tolerance of their optimisers.
@@ -705,6 +846,82 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				{
 					families.add(la, lb);
 					return LrtStatus::DifferentFamilies;
+				}
+				if (score_pair((size_t) order[i], (size_t) order[j]))
+				{
+					// ML scores (see "ML scores of models with smooth terms").
+					pair.ml_scores = true;
+					const AnovaRow &ra = result.rows[i], &rb = result.rows[j];
+					// The simpler model by compareML's count comes first.
+					if (ra.ml_df > rb.ml_df) std::swap(pair.index_a, pair.index_b);
+					const AnovaRow &rs = result.rows[(size_t) pair.index_a], &rl = result.rows[(size_t) pair.index_b];
+					const Model &ms = *use[(size_t) rs.original_index], &ml = *use[(size_t) rl.original_index];
+					const Model &os = *models[(size_t) rs.original_index], &ol = *models[(size_t) rl.original_index];
+					const int ls = lbl[(size_t) rs.original_index], ll = lbl[(size_t) rl.original_index];
+					pair.df_diff = rl.ml_df - rs.ml_df;
+					if (!std::isfinite(rs.ml_score) || !std::isfinite(rl.ml_score) || !std::isfinite(pair.df_diff))
+					{
+						score_unknown.add(ls, ll);
+						return LrtStatus::NoLogLik;
+					}
+					if (ar_rho(ms) != ar_rho(ml))
+					{
+						score_rho.add(ls, ll);
+						return LrtStatus::DifferentRho;
+					}
+					Formula fs, fl;
+					bool parsed = true;
+					try
+					{
+						fs = Formula::parse(ms.formula);
+						fl = Formula::parse(ml.formula);
+					}
+					catch (...)
+					{
+						parsed = false;
+					}
+					if (parsed && !same_offset(os, ol, fs, fl))
+					{
+						offsets.add(ls, ll);
+						return LrtStatus::DifferentOffsets;
+					}
+					// Nesting: the column spaces of the whole designs (smooths
+					// included) when both are stored, the terms otherwise.
+					const bool exact = has_design(os) && has_design(ol) && aligned(os, ol);
+					auto nested_in = [&](const Model &a, const Model &b, const Formula &fa, const Formula &fb) {
+						if (exact) return spanned_by(full_design(a), full_design(b));
+						return parsed && !(fa.intercept && !fb.intercept) && fixed_terms_subset(fa.fixed, fb.fixed)
+						       && smooth_terms_subset(fa.smooth, fb.smooth);
+					};
+					const bool nested = nested_in(os, ol, fs, fl);
+					if (std::abs(pair.df_diff) < 0.5)
+					{
+						const bool same = nested && nested_in(ol, os, fl, fs);
+						if (same && std::abs(rs.ml_score - rl.ml_score) <= 1e-6 * (1.0 + std::abs(rs.ml_score)))
+						{
+							same_model.add(ls, ll);
+							return LrtStatus::SameModel;
+						}
+						score_equal_df.add(ls, ll);
+						return LrtStatus::EqualDf;
+					}
+					if (!nested && exact)
+					{
+						not_nested.add(ls, ll);
+						return LrtStatus::NotNested;
+					}
+					pair.nested = nested;
+					if (!(rl.ml_score < rs.ml_score))
+					{
+						score_worse.add(ls, ll);
+						return LrtStatus::WorseScore;
+					}
+					if (!nested) maybe_not_nested.add(ls, ll);
+					pair.chisq = 2.0 * (rs.ml_score - rl.ml_score);
+					boost::math::chi_squared_distribution<double> dist(pair.df_diff);
+					pair.p_value = boost::math::cdf(boost::math::complement(dist, pair.chisq));
+					score_tested = true;
+					return LrtStatus::Tested;
 				}
 				if (ma->has_smooth_terms() || mb->has_smooth_terms())
 				{
@@ -768,7 +985,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				return LrtStatus::Tested;
 			}();
 
-			if (pair.status == LrtStatus::Tested)
+			if (pair.status == LrtStatus::Tested && !pair.ml_scores)
 			{
 				// Below 0 only by rounding here (a variance estimated at 0).
 				pair.chisq = std::max(2.0 * (mb->loglik - ma->loglik), 0.0);
@@ -797,9 +1014,27 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	                 "not, so that their AIC and BIC are not on the same scale. Write both models in the same way.");
 
 	if (!smooths.empty())
-		result.notes.push_back(String(std::string("No likelihood ratio test is given for models with smooth terms: the "
-			"chi-squared distribution does not hold for them. ") + (smooths_with_aic ? "Compare them with AIC, which counts the "
-			"effective degrees of freedom, and see" : "See") + " the tests of the smooth terms in the summaries."));
+		result.notes.push_back(String(smooths.text + std::string(": no likelihood ratio test is given between a model with "
+			"smooth terms and a mixed model: the chi-squared distribution does not hold for them. ") + (smooths_with_aic ?
+			"Compare them with AIC, which counts the effective degrees of freedom, and see" : "See") + " the tests of the "
+			"smooth terms in the summaries."));
+	warn(score_rho, " have AR(1) residuals with different coefficients rho: their ML scores are given, but they are not "
+	                "nested and are not tested. Fit both with the same rho to compare them.");
+	warn(score_unknown, ": the ML score or its degrees of freedom of a model are not known (a model saved by an earlier "
+	                    "version): fit it again to compare it.");
+	if (!score_equal_df.empty())
+		result.notes.push_back(String(score_equal_df.text + " have the same degrees of freedom (smoothing parameters and "
+			"unpenalized coefficients): no test is given, as in itsadug's compareML. The model with the lower ML score "
+			"fits better."));
+	if (!score_worse.empty())
+		result.notes.push_back(String(score_worse.text + ": the larger model has the worse (higher) ML score, so the "
+			"simpler model is preferred and no test is given, as in itsadug's compareML."));
+	if (score_tested)
+		result.notes.push_back(String("Models with smooth terms are tested on their ML scores, as itsadug's compareML does: "
+			"chi-square on twice the difference of the scores (the negative log marginal likelihoods of the ML fits), with "
+			"as many degrees of freedom as the larger model has more smoothing parameters and unpenalized coefficients. The "
+			"test is approximate, and conservative when a smooth term of the larger model is penalized to its null space "
+			"or a random effect has a variance of zero (the null hypothesis is then on the boundary of the parameter space)."));
 	if (!same_model.empty())
 		result.notes.push_back(String(same_model.text + " are the same model."));
 	if (variance_tested)
@@ -1232,10 +1467,19 @@ static std::string format_frequentist_comparison(const std::vector<const Model *
 	for (auto &note : result.notes) out += "Note: " + str(note) + "\n";
 	for (auto &w : result.warnings) out += "Warning: " + str(w) + "\n";
 
-	out += fmt("\n%-8s %6s %12s %12s %12s %12s\n", "Model", "npar", "logLik", "AIC", "BIC", "deviance");
+	// Models compared by their ML scores: the scores and compareML's degrees of freedom.
+	const bool scores = std::any_of(result.rows.begin(), result.rows.end(), [](const AnovaRow &r) { return std::isfinite(r.ml_score); });
+	out += fmt("\n%-8s %6s %12s %12s %12s %12s", "Model", "npar", "logLik", "AIC", "BIC", "deviance");
+	if (scores) out += fmt(" %12s %6s", "ML score", "df");
+	out += "\n";
 	for (auto &r : result.rows)
-		out += fmt("%-8d %6s %12.4f %12.4f %12.4f %12.4f\n", r.original_index + 1, format_npar(r.npar).c_str(), r.loglik,
+	{
+		out += fmt("%-8d %6s %12.4f %12.4f %12.4f %12.4f", r.original_index + 1, format_npar(r.npar).c_str(), r.loglik,
 		           r.aic, r.bic, r.deviance);
+		if (scores)
+			out += std::isfinite(r.ml_score) ? fmt(" %12.4f %6s", r.ml_score, format_npar(r.ml_df).c_str()) : fmt(" %12s %6s", "--", "--");
+		out += "\n";
+	}
 
 	if (result.has_tests())
 	{

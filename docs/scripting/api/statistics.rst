@@ -138,7 +138,7 @@ levels, and the AR(1) residuals of Gaussian GAMs.
 Currently supported options:
 
 * ``fit_method`` (string): ``"ML"`` or ``"REML"``; for a GAM (a formula with ``s()``,
-  ``te()`` or ``ti()``), ``"REML"`` or ``"GCV"``. Without it, a Gaussian model with at
+  ``te()`` or ``ti()``), ``"REML"``, ``"ML"`` or ``"GCV"``. Without it, a Gaussian model with at
   least one random-effects term is fitted by **REML** (the default since version 1.0, as in
   lme4 and lmerTest: its variance components are not biased downwards with few speakers or
   items, and the Satterthwaite *t* tests of the fixed effects are computed on it), and every
@@ -148,11 +148,15 @@ Currently supported options:
   For a GAM the method is the criterion that selects the smoothing parameters: **REML** by
   default (since version 1.0; Laplace REML for the families other than the Gaussian), or
   ``"GCV"``: GCV for Gaussian models and UBRE for Poisson and binomial ones, as ``mgcv``'s
-  ``method = "GCV.Cp"``. ``"UBRE"`` is accepted as another name for ``"GCV"``. Negative binomial,
-  beta and Student *t* GAMs are always fitted by REML (GCV asked for them gives a note).
-  ``"ML"`` for a GAM raises an error: ML selection of smoothing parameters is not available.
-  ``"GCV"`` for a model without smooth terms is ignored, with a note (the model is fitted by its
-  default method). The key is named ``fit_method``
+  ``method = "GCV.Cp"``, or ``"ML"``: maximum likelihood, as ``mgcv``'s ``method = "ML"`` (the
+  marginal likelihood with the penalized part of the smooths integrated out and the unpenalized
+  coefficients estimated; its Laplace approximation for the families other than the Gaussian),
+  whose score ``compare()`` tests between GAMs; prefer REML for estimates and tests.
+  ``"UBRE"`` is accepted as another name for ``"GCV"``. Negative binomial, beta and Student *t*
+  GAMs have no GCV: GCV asked for them gives REML, with a note. ML is available for every
+  family, with AR(1) residuals; the model's ``smoothing_score`` is then the ML score (``mgcv``'s
+  ``gcv.ubre``) and its ``fit_method`` is ``"ML"``. ``"GCV"`` for a model without smooth terms is
+  ignored, with a note (the model is fitted by its default method). The key is named ``fit_method``
   rather than the more natural ``method`` because the latter is a reserved keyword in the
   scripting engine.
 * ``reference_levels`` (table): the reference level of categorical variables, as a table
@@ -315,8 +319,21 @@ Compares two fitted models. The comparison method depends on the estimation type
 **Frequentist models**: a table of information criteria (AIC, BIC, log-likelihood, deviance) and the
 likelihood-ratio test (LRT), with its chi-squared statistic and *p*-value. The test is given when one
 model is nested in the other (a special case of it). There is none, and a message says why, for models
-that are not nested, that have different offsets or families, or that contain smooth terms: compare
-these with AIC.
+that are not nested, that have different offsets or families, or a model with smooth terms and a mixed
+model: compare these with AIC.
+
+**Models with smooth terms** (and a model without smooth terms or random effects compared with one)
+are tested on their **ML scores**, as ``itsadug``'s ``compareML`` does: the table adds the ML score
+(``mgcv``'s ``gcv.ubre`` under ``method = "ML"``, lower is better) and ``compareML``'s degrees of
+freedom (smoothing parameters, parametric coefficients and the dimensions the penalties of the smooths
+leave free), and the test is chi-squared on twice the difference of the scores, with the difference
+of the degrees of freedom. A GAM fitted by REML or GCV is refitted by ML first (a note says so); a GAM
+loaded from a saved analysis and not fitted by ML cannot be, and raises an error that asks for
+``{ "fit_method": "ML" }``. As ``compareML``, no test when the degrees of freedom are the same or the
+larger model has the worse score; unlike it, none for models that are not nested, whose AR(1)
+coefficients differ, or that were fitted to different observations. The test is approximate, and
+conservative when a smooth or random effect of the larger model is not needed (the null hypothesis
+is then on the edge of the possible values).
 
 **Bayesian models**: a table of WAIC and LOO-IC, the log Bayes factor, ΔWAIC and ΔLOO-IC with their
 standard errors, and a summary of the Pareto *k* diagnostics. The differences are those of
@@ -342,6 +359,14 @@ raises an error that asks for a refit with ``{ "fit_method": "ML" }``.
 The number of parameters (``npar``) is the one used in the AIC and BIC: AIC − deviance = 2 npar. It
 counts the fixed effects under REML as under ML (lme4's convention), and the total effective degrees
 of freedom of a GAM.
+
+Example (GAMs, as in the tutorials of Wieling 2018 and Sóskuthy 2021)::
+
+   var opts = { "fit_method": "ML", "rho": 0.6, "ar_start": "start" }
+   var m0 = fit("f2 ~ s(time) + s(time, speaker, bs=fs, m=1)", ds, "gaussian", opts)
+   var m1 = fit("f2 ~ vowel + s(time) + s(time, by=vowel) + s(time, speaker, bs=fs, m=1)", ds, "gaussian", opts)
+   compare(m0, m1)   # chi-square on the ML scores, 3 df (vowel, and the smoothing parameter and the
+                     # straight line of the difference smooth)
 
 Example::
 

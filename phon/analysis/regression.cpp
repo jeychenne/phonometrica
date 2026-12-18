@@ -35,9 +35,10 @@
  *                                                                                                                     *
  * The rest of the GAM code reimplements the methods of gam, gam.fit3 and magic and of the extended families nb, betar *
  * and scat from Wood's publications (Wood 2004, 2011; Wood, Pya & Säfken 2016), with mgcv's source consulted for      *
- * conventions (sigma^2 under REML, the score reported, the expected-weight covariance and EDF of the extended         *
- * families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and thresholds; the   *
- * smoothing-parameter searches are Phonometrica's own: a Newton iteration on the derivatives of the criteria with     *
+ * conventions (sigma^2 under REML and ML, the REML and ML scores reported, the expected-weight covariance and EDF of  *
+ * the extended families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and      *
+ * thresholds; the smoothing-parameter searches are Phonometrica's own: a Newton iteration on the derivatives of the   *
+ * criteria with                                                                                                       *
  * respect to the log smoothing parameters, which follow Wood (2004, 2011) (newton_box_search, gaussian_derivs,        *
  * log_pdet_derivs and the Newton searches of penalized_lm and penalized_glm_core; no code of mgcv's gam.outer, newton *
  * or gam.fit3 was translated), with the earlier derivative-free search as its fallback; psum_chisq evaluates the      *
@@ -1564,6 +1565,113 @@ static double log_det_spd(const Eigen::MatrixXd &M)
 	Eigen::LLT<Eigen::MatrixXd> llt(M);
 	if (llt.info() != Eigen::Success) return std::numeric_limits<double>::infinity();
 	return 2.0 * llt.matrixL().toDenseMatrix().diagonal().array().log().sum();
+}
+
+// ── ML selection of smoothing parameters (mgcv's method = "ML") ─────
+//
+// The REML criterion integrates every coefficient out, the unpenalized ones
+// under a flat prior; the ML criterion (Wood 2011, §2.1 and §4) integrates
+// out only the penalized ones and treats the M_p unpenalized coefficients
+// (the parametric terms and the null spaces of the penalties) as fixed
+// parameters, maximised over. Its Laplace approximation has the Hessian of
+// the penalized part, U_r'HU_r (U_r: an orthonormal basis of the range
+// space of S_λ, H = X'WX + S_λ), in place of H, and no M_p/2 log(2πφ)
+// term, so that for the Gaussian family
+//   V_ML = D/(2φ) + n/2 log(2πφ) + ½ log|U_r'HU_r| − ½ log|S_λ|₊,
+// minimised at φ̂ = D/n (mgcv's reml.scale under ML), and for families of
+// known scale V_ML = −ℓ + ½ β̂'S_λβ̂ + ½ log|U_r'HU_r| − ½ log|S_λ|₊.
+// This is mgcv's ML score (m$gcv.ubre of gam(..., method = "ML"); the
+// formula of gam.fit3 with remlInd = 0), checked against mgcv 1.9-3; the
+// code is Phonometrica's own. With T₀ an orthonormal basis of the null
+// space ([U_r T₀] orthogonal),
+//   log|U_r'HU_r| = log|H| + log|T₀'H⁻¹T₀|
+// (the block of H⁻¹ on the null space is the inverse of the Schur
+// complement of U_r'HU_r), which costs a triangular solve with the factor
+// of H that the REML criterion already has, and its derivatives are those
+// of log|H| with H⁻¹ replaced by
+//   P = H⁻¹ − H⁻¹T₀(T₀'H⁻¹T₀)⁻¹T₀'H⁻¹ = U_r(U_r'HU_r)⁻¹U_r'.
+//
+// The null space of S_λ (the same for any positive λ): the columns outside
+// the smooths, and in each smooth the directions its penalties leave free,
+// with the rank tolerances of make_penalty_set, so that its dimension is
+// p − pen.rank.
+static Eigen::MatrixXd null_space_basis(const PenaltySet &pen, intptr_t p)
+{
+	using namespace Eigen;
+	std::vector<VectorXd> cols;
+	std::vector<char> covered((size_t) p, 0);
+	for (auto &b : pen.blocks)
+	{
+		if (b.count == 0) continue;
+		const auto &p0 = pen.penalties[(size_t) b.first];
+		const intptr_t cs = p0.col_start, cc = p0.col_count;
+		for (intptr_t c = 0; c < cc; c++) covered[(size_t) (cs + c)] = 1;
+		MatrixXd S_sum = MatrixXd::Zero(cc, cc);
+		for (intptr_t m = b.first; m < b.first + b.count; m++) S_sum += pen.penalties[(size_t) m].S;
+		if (b.diagonal)
+		{
+			for (intptr_t c = 0; c < cc; c++)
+				if (!(S_sum(c, c) > 0))
+				{
+					VectorXd v = VectorXd::Zero(p);
+					v[cs + c] = 1.0;
+					cols.push_back(std::move(v));
+				}
+			continue;
+		}
+		SelfAdjointEigenSolver<MatrixXd> es(0.5 * (S_sum + S_sum.transpose()));
+		auto ev = es.eigenvalues();
+		const double tol = (ev.size() > 0) ? std::max(ev.maxCoeff(), 0.0) * 1e-10 : 0.0;
+		for (intptr_t i = 0; i < ev.size(); i++)
+		{
+			if (ev[i] > tol) continue;
+			VectorXd v = VectorXd::Zero(p);
+			v.segment(cs, cc) = es.eigenvectors().col(i);
+			cols.push_back(std::move(v));
+		}
+	}
+	for (intptr_t j = 0; j < p; j++)
+	{
+		if (covered[(size_t) j]) continue;
+		VectorXd v = VectorXd::Zero(p);
+		v[j] = 1.0;
+		cols.push_back(std::move(v));
+	}
+	MatrixXd T0(p, (intptr_t) cols.size());
+	for (size_t j = 0; j < cols.size(); j++) T0.col((intptr_t) j) = cols[j];
+	if (T0.cols() != p - pen.rank)
+		throw error("Internal error: the null space of the penalties has dimension % rather than %", T0.cols(), p - pen.rank);
+	return T0;
+}
+
+// log|T₀'H⁻¹T₀| for H = R̃'R̃ (R̃ upper triangular, p × p), or +∞ if it is
+// not positive. With Y = R̃⁻ᵀT₀ = Q_Y R_Y (thin QR), T₀'H⁻¹T₀ = R_Y'R_Y; if Z
+// is given, it receives H⁻¹T₀R_Y⁻¹ = R̃⁻¹Q_Y (p × M_p), so that ZZ' is the
+// term of P above: H⁻¹T₀(T₀'H⁻¹T₀)⁻¹T₀'H⁻¹.
+static double ml_null_log_det(const Eigen::Ref<const Eigen::MatrixXd> &Rt, const Eigen::MatrixXd &T0,
+                              Eigen::MatrixXd *Z = nullptr)
+{
+	using namespace Eigen;
+	if (T0.cols() == 0)
+	{
+		if (Z) Z->resize(Rt.cols(), 0);
+		return 0.0;
+	}
+	MatrixXd Y = Rt.triangularView<Upper>().transpose().solve(T0);
+	HouseholderQR<MatrixXd> qy(Y);
+	double v = 0;
+	for (intptr_t i = 0; i < T0.cols(); i++)
+	{
+		const double d = std::abs(qy.matrixQR()(i, i));
+		if (!(d > 0) || !std::isfinite(d)) return std::numeric_limits<double>::infinity();
+		v += 2.0 * std::log(d);
+	}
+	if (Z)
+	{
+		MatrixXd Q = qy.householderQ() * MatrixXd::Identity(Y.rows(), T0.cols());
+		*Z = Rt.triangularView<Upper>().solve(Q);
+	}
+	return v;
 }
 
 
@@ -3950,8 +4058,14 @@ static void grouped_tall_qr(const Eigen::Ref<const Eigen::MatrixXd> &X, const Ei
 // [R; √λ₁E₁; ...] at log10(λ) values ll, by the block plan (Rp, fp from
 // grouped_tall_qr), without the dense p × p factorisation. False if the
 // factor is singular.
+// With T0r (the rows of the null-space basis on the rest columns, in the plan's
+// order, when the null space has no direction on the grouped columns), also
+// ld_null = log|T₀'H⁻¹T₀| for the ML criterion: the block of H⁻¹ on the rest
+// columns is the inverse of the Schur complement of the grouped columns,
+// which is the rest's factor R'R (see ml_null_log_det).
 static bool grouped_stacked_value(const Eigen::MatrixXd &Rp, const Eigen::VectorXd &fp, double r0, const PenaltySet &pen,
-                                  const std::vector<double> &ll, const BlockPlan &bp, double &ldH, double &D)
+                                  const std::vector<double> &ll, const BlockPlan &bp, double &ldH, double &D,
+                                  const Eigen::MatrixXd *T0r = nullptr, double *ld_null = nullptr)
 {
 	using namespace Eigen;
 	const intptr_t pF = bp.pF, pR = bp.pR;
@@ -4011,6 +4125,11 @@ static bool grouped_stacked_value(const Eigen::MatrixXd &Rp, const Eigen::Vector
 		ldH += 2.0 * std::log(d);
 	}
 	D = r0 + acc.r0;
+	if (T0r && ld_null)
+	{
+		*ld_null = ml_null_log_det(acc.R.topRows(pR), *T0r);
+		if (!std::isfinite(*ld_null)) return false;
+	}
 	return true;
 }
 
@@ -4788,9 +4907,13 @@ struct GaussianDerivs
 	Eigen::VectorXd beta;
 };
 
+// With T0 (the null-space basis of null_space_basis; not with gcv), ldH, H1
+// and H2 are those of the ML criterion: log|U_r'HU_r| = log|H| + log|T₀'H⁻¹T₀|
+// and its derivatives, the same formulas with G = E P E' (P = H⁻¹ − ZZ', see
+// ml_null_log_det) in place of E H⁻¹ E'. D and its derivatives do not change.
 static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::VectorXd &f0, double r0,
                                       const PenaltySet &pen, const std::vector<Eigen::MatrixXd> &F,
-                                      const std::vector<double> &ll, bool gcv)
+                                      const std::vector<double> &ll, bool gcv, const Eigen::MatrixXd *T0 = nullptr)
 {
 	using namespace Eigen;
 	GaussianDerivs o;
@@ -4808,6 +4931,14 @@ static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::Ve
 	MatrixXd Rinv = MatrixXd(qr.matrixQR().topRows(p).triangularView<Upper>())
 	                    .triangularView<Upper>().solve(MatrixXd::Identity(p, p));
 	o.beta = Rinv * z.head(p);
+	const bool ml = T0 != nullptr && !gcv;
+	MatrixXd Zml;
+	if (ml)
+	{
+		const double ld0 = ml_null_log_det(qr.matrixQR().topRows(p), *T0, &Zml);
+		if (!std::isfinite(ld0)) return o;
+		o.ldH += ld0;
+	}
 	std::vector<double> lam((size_t) K);
 	for (intptr_t m = 0; m < K; m++) lam[(size_t) m] = std::pow(10.0, ll[(size_t) m]);
 
@@ -4833,6 +4964,18 @@ static GaussianDerivs gaussian_derivs(const Eigen::MatrixXd &R0, const Eigen::Ve
 	}
 	MatrixXd G = MatrixXd::Zero(rtot, rtot);
 	G.selfadjointView<Lower>().rankUpdate(A);
+	if (ml && Zml.cols() > 0)
+	{
+		// G = E H⁻¹E' − (EZ)(EZ)' = E P E', and ∂_m log|U_r'HU_r| = λ_m tr(G_mm).
+		MatrixXd EZ(rtot, Zml.cols());
+		for (intptr_t m = 0; m < K; m++)
+		{
+			auto &pm = pen.penalties[(size_t) m];
+			EZ.middleRows(off[(size_t) m], pm.E.rows()) = pm.E * Zml.middleRows(pm.col_start, pm.col_count);
+			o.H1[m] -= lam[(size_t) m] * EZ.middleRows(off[(size_t) m], pm.E.rows()).squaredNorm();
+		}
+		G.selfadjointView<Lower>().rankUpdate(EZ, -1.0);
+	}
 	G = G.selfadjointView<Lower>();
 	MatrixXd G2(K, K);
 	for (intptr_t m = 0; m < K; m++)
@@ -5120,7 +5263,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const std::vector<SmoothColumnRange> &smooth_ranges,
                    FittingCallback progress,
                    const Array<double> &offset,
-                   bool reml,
+                   Method method,
                    double ar_rho,
                    const std::vector<intptr_t> &ar_starts,
                    const PriorSpec *priors,
@@ -5133,14 +5276,20 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	if (!(std::abs(ar_rho) < 1.0))
 		throw error("The AR(1) coefficient rho must lie strictly between -1 and 1 (got %)", ar_rho);
 
+	// The criterion: GCV, or a Laplace marginal likelihood (`marginal`), REML
+	// or, with `ml`, ML (see "ML selection of smoothing parameters").
 	// A Bayesian fit starts from the REML estimate of the smoothing
 	// parameters: REML is their marginal likelihood (see "Bayesian GAMs").
+	bool ml = method == Method::ML;
+	bool marginal = method != Method::GCV;
 	const bool bayes = priors != nullptr;
 	if (bayes)
 	{
 		if (ar_rho != 0.0) throw error("AR(1) residuals are not available for Bayesian models");
-		reml = true;
+		marginal = true;
+		ml = false;
 	}
+	const char *crit_name = ml ? "ML" : (marginal ? "REML" : "GCV");
 
 	intptr_t n = y.size();
 	intptr_t p = X.ncol();
@@ -5213,6 +5362,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	//   where M_p = p − rank(S_λ) is the dimension of the unpenalized space.
 	//   This is mgcv's REML score (m$gcv.ubre) at its optimum: the same
 	//   expression with φ free reduces to it at φ = φ̂.
+	//   ML (method = "ML"; see "ML selection of smoothing parameters"):
+	//     V(λ) = n/2 · (1 + log(2π φ̂)) + ½ log|U_r'(X'X + S_λ)U_r| − ½ log|S_λ|₊
+	//     φ̂ = (RSS + β̂'S_λβ̂) / n
+	//   with log|U_r'(X'X + S_λ)U_r| = log|X'X + S_λ| + log|T₀'(X'X + S_λ)⁻¹T₀|.
 	//
 	// For K=1 or K=0 this reduces to the single-λ case.
 	// For K>1, we cycle: optimize λ_j holding others fixed, repeat.
@@ -5222,6 +5375,10 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	auto build_S = [&](const std::vector<double> &ll) -> MatrixXd { return pen.build(ll, p); };
 
 	const double n_minus_Mp = (double) n - (double) (p - pen.rank);
+	// The divisor of D in φ̂ and the factor of the log-likelihood part of the
+	// criterion: n − M_p under REML, n under ML.
+	const double n_crit = ml ? (double) n : n_minus_Mp;
+	const MatrixXd T0 = ml ? null_space_basis(pen, p) : MatrixXd();
 
 	// The criterion is evaluated through QR factorisations rather than the
 	// normal equations, as mgcv does: with λ near 1e12 (a smooth close to
@@ -5278,26 +5435,44 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		return qr;
 	};
 
+	// ML by the block structure: the null space must have no direction on
+	// the grouped columns (random effects and random smooths are fully
+	// penalized); its rows on the rest columns, in the plan's order.
+	MatrixXd T0_rest;
+	bool grouped_value = bplan.active && marginal;
+	if (grouped_value && ml)
+	{
+		for (intptr_t j = 0; j < bplan.pF && grouped_value; j++)
+			grouped_value = T0.row(bplan.perm[(size_t) j]).cwiseAbs().maxCoeff() == 0.0;
+		if (grouped_value)
+		{
+			T0_rest.resize(bplan.pR, T0.cols());
+			for (intptr_t c = 0; c < bplan.pR; c++) T0_rest.row(c) = T0.row(bplan.perm[(size_t) (bplan.pF + c)]);
+		}
+	}
+
 	int n_score = 0;   // evaluations of the criterion (PHON_DIAG_SMOOTH_SEARCH=compare)
 	auto score = [&](const std::vector<double> &ll) -> double {
 		n_score++;
 		const intptr_t rows = qr_rows;
 		if (rows < p) return 1e30;
-		if (bplan.active && reml)
+		if (grouped_value)
 		{
 			// The same criterion by the block structure (grouped_stacked_value).
-			double ldM = 0, D = 0;
-			if (!grouped_stacked_value(Rp, fp, r0, pen, ll, bplan, ldM, D)) return 1e30;
-			const double phi = D / n_minus_Mp;
-			if (!(phi > 0) || n_minus_Mp <= 0) return 1e30;
+			double ldM = 0, D = 0, ld0 = 0;
+			if (!grouped_stacked_value(Rp, fp, r0, pen, ll, bplan, ldM, D, ml ? &T0_rest : nullptr, ml ? &ld0 : nullptr))
+				return 1e30;
+			const double phi = D / n_crit;
+			if (!(phi > 0) || n_crit <= 0) return 1e30;
 			const double ldS = pen.log_pdet(ll);
 			if (!std::isfinite(ldS)) return 1e30;
-			return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS - ar_logdet;
+			if (ml) ldM += ld0;
+			return 0.5 * n_crit * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS - ar_logdet;
 		}
 		VectorXd z;
 		HouseholderQR<MatrixXd> qr = factor(ll, z);
 		auto Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
-		if (!reml)
+		if (!marginal)
 		{
 			VectorXd b = Rt.solve(z.head(p));
 			double rss = r0 + (f0 - R0 * b).squaredNorm();
@@ -5308,8 +5483,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			return (denom > 0.5) ? (double) n * rss / (denom * denom) : 1e30;
 		}
 		double rss_pen = r0 + z.tail(rows - p).squaredNorm();
-		double phi = rss_pen / n_minus_Mp;
-		if (!(phi > 0) || n_minus_Mp <= 0) return 1e30;
+		double phi = rss_pen / n_crit;
+		if (!(phi > 0) || n_crit <= 0) return 1e30;
 		double ldM = 0;
 		for (intptr_t i = 0; i < p; i++)
 		{
@@ -5317,9 +5492,15 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			if (!(d > 0)) return 1e30;
 			ldM += 2.0 * std::log(d);
 		}
+		if (ml)
+		{
+			const double ld0 = ml_null_log_det(qr.matrixQR().topRows(p), T0);
+			if (!std::isfinite(ld0)) return 1e30;
+			ldM += ld0;
+		}
 		double ldS = pen.log_pdet(ll);
 		if (!std::isfinite(ldS)) return 1e30;
-		return 0.5 * n_minus_Mp * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS
+		return 0.5 * n_crit * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * ldM - 0.5 * ldS
 		       - ar_logdet;
 	};
 
@@ -5479,16 +5660,16 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		n_score++;
 		n_derivs++;
 		std::vector<double> ll(x.data(), x.data() + K);
-		GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, penalty_roots, ll, !reml);
+		GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, penalty_roots, ll, !marginal, ml ? &T0 : nullptr);
 		if (!gd.ok) return c;
 		const double L1 = M_LN10, L2 = M_LN10 * M_LN10;
-		if (reml)
+		if (marginal)
 		{
-			const double phi = gd.D / n_minus_Mp;
-			if (!(phi > 0) || n_minus_Mp <= 0) return c;
+			const double phi = gd.D / n_crit;
+			if (!(phi > 0) || n_crit <= 0) return c;
 			const double ldS = pen.log_pdet(ll);
 			if (!std::isfinite(ldS)) return c;
-			const double N = n_minus_Mp, D = gd.D;
+			const double N = n_crit, D = gd.D;
 			c.v = 0.5 * N * (1.0 + std::log(2.0 * M_PI * phi)) + 0.5 * gd.ldH - 0.5 * ldS - ar_logdet;
 			c.g = L1 * (0.5 * N / D * gd.D1 + 0.5 * gd.H1 - 0.5 * gd.S1);
 			c.H = L2 * (0.5 * N * (gd.D2 / D - gd.D1 * gd.D1.transpose() / (D * D)) + 0.5 * gd.H2 - 0.5 * gd.S2);
@@ -5508,7 +5689,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		// With a block plan, the value of the search is the grouped one (the same
 		// to rounding): every comparison of the search is then between values
 		// computed the same way.
-		if (bplan.active && reml) c.v = score(ll);
+		if (grouped_value) c.v = score(ll);
 		c.ok = std::isfinite(c.v) && c.g.allFinite() && c.H.allFinite();
 		return c;
 	};
@@ -5528,7 +5709,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		}
 		if (!std::isfinite(v) || v >= 1e30) return false;
 		VectorXd x = VectorXd::Constant(K, common);
-		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		if (diag_derivs) check_criterion_derivatives(crit_name, gauss_point, gauss_value, x);
 		const bool trace_search = std::getenv("PHON_DIAG_SMOOTH_STATS") && std::string(std::getenv("PHON_DIAG_SMOOTH_STATS")) == "2";
 		auto trace_at = [&](const char *what) {
 			if (!trace_search) return;
@@ -5545,7 +5726,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		// standard errors and Satterthwaite's df by 1e-5), or 1e-12 of the GCV
 		// score, which is relative to the score itself and so does not depend
 		// on the unit of the response.
-		auto ftol_of = [&](double val) { return reml ? 1e-14 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
+		auto ftol_of = [&](double val) { return marginal ? 1e-14 * (1.0 + std::abs(val)) : 1e-12 * std::abs(val); };
 		int it_total = 0;
 		auto tick = [&]() { newton_iterations++; if (progress) progress(std::min(++it_total, 99), 100); };
 		// Newton, then the coarse sweep, until the sweep finds nothing better;
@@ -5574,7 +5755,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			}
 		}
 		for (intptr_t j = 0; j < K; j++) log_lambda[j] = x[j];
-		if (diag_derivs) check_criterion_derivatives(reml ? "REML" : "GCV", gauss_point, gauss_value, x);
+		if (diag_derivs) check_criterion_derivatives(crit_name, gauss_point, gauss_value, x);
 		return true;
 	};
 
@@ -5591,7 +5772,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			if (progress) progress(100, 100);
 			if (std::getenv("PHON_DIAG_SMOOTH_STATS"))
 				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] gaussian %s p=%ld K=%ld: %s, %d criterion evaluations, "
-				             "%d Newton iterations, %d with derivatives, %.2f s\n", reml ? "REML" : "GCV", (long) p,
+				             "%d Newton iterations, %d with derivatives, %.2f s\n", crit_name, (long) p,
 				             (long) K, ok ? "converged" : "failed", n_score - e0, newton_iterations, n_derivs,
 				             seconds_since(t0));
 			if (mode == SmoothSearch::compare)
@@ -5609,7 +5790,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 				const double v_old = score(log_lambda);
 				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH] gaussian %s n=%ld p=%ld K=%ld: new %s V=%.12g (%d evaluations, "
 				             "%.2f s); old V=%.12g (%d evaluations, %.2f s); new - old = %.3g\n",
-				             reml ? "REML" : "GCV", (long) n, (long) p, (long) K, ok ? "converged" : "FAILED", v_new,
+				             crit_name, (long) n, (long) p, (long) K, ok ? "converged" : "FAILED", v_new,
 				             e_new, t_new, v_old, e_old, t_old, v_new - v_old);
 				std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH]   log10(lambda) new:");
 				for (double v : ll_new) std::fprintf(stderr, " %.4f", v);
@@ -5747,12 +5928,13 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// for parametric terms when penalized smooth/random-effect terms are present,
 	// because the off-diagonal blocks of (X'X + S)⁻¹ propagate the smooth
 	// uncertainty into the parametric SEs.
-	// Scale: RSS/(n − τ) under GCV; under REML the REML estimate
-	// (RSS + β̂'S_λβ̂)/(n − M_p), as mgcv's sig2 for method = "REML", with
+	// Scale: RSS/(n − τ) under GCV and ML (mgcv's sig2 for method = "ML"
+	// too: the ML estimate D/n is only the criterion's); under REML the REML
+	// estimate (RSS + β̂'S_λβ̂)/(n − M_p), as mgcv's sig2 for method = "REML", with
 	// β̂'S_λβ̂ as a sum of squares (see PenaltySet::quad: as a quadratic
 	// form it is rounding error times λ when λ is near 1e12).
-	double sigma2 = reml ? (rss + pen.quad(log_lambda, beta_vec)) / n_minus_Mp
-	                     : rss / ((double)n - edf_total);
+	double sigma2 = (marginal && !ml) ? (rss + pen.quad(log_lambda, beta_vec)) / n_minus_Mp
+	                                  : rss / ((double)n - edf_total);
 	if (bayes) sigma2 = sigma_mode * sigma_mode;
 	if (sigma2 <= 0) sigma2 = 1e-10;
 	MatrixXd Vb = sigma2 * Minv;
@@ -5798,7 +5980,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	bool has_random_term = false;
 	for (auto &sr : smooth_ranges)
 		if (sr.basis == "re" || sr.basis == "fs") has_random_term = true;
-	const bool use_satt = satterthwaite && reml && !bayes && has_random_term;
+	const bool use_satt = satterthwaite && marginal && !ml && !bayes && has_random_term;
 	String satt_warning;
 	if (use_satt)
 	{
@@ -5932,7 +6114,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 	model.converged = true;
 	model.niter = 0;
-	model.method = reml ? Method::REML : Method::GCV;   // GCV: GCV or UBRE (Model::fit_method_name)
+	model.method = ml ? Method::ML : (marginal ? Method::REML : Method::GCV);   // GCV: GCV or UBRE (Model::fit_method_name)
 
 	check_penalized_fit(edf_total, p, model.smooth_terms, final_score, !bayes);
 	if (!bayes && !gcv_overridden && K > 0)
@@ -5945,7 +6127,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 			VectorXd b = qr.matrixQR().topRows(p).triangularView<Upper>().solve(z.head(p));
 			if (b.allFinite()) t.eta = Xm * b;
 			return t;
-		}, !reml);
+		}, !marginal);
 	}
 
 	// ── Bayesian fit: integration over the hyperparameters ───────
@@ -6057,7 +6239,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
                                 FittingCallback progress,
                                 int max_iter,
                                 const Array<double> &offset,
-                                bool reml_requested,
+                                Method method,
                                 const PriorSpec *priors,
                                 const Array<String> *coef_names,
                                 double fixed_ll_shift,
@@ -6166,11 +6348,15 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	//   t, as for mgcv's extended families), the Laplace approximate
 	//   marginal likelihood with the scale fixed at 1:
 	//     V = −ℓ(β̂) + ½β̂'S_λβ̂ + ½ log|X'W_obs X + S_λ| − ½ log|S_λ|₊ − (M_p/2) log 2π
+	//   ML (method = "ML", every family; see "ML selection of smoothing
+	//   parameters"), the same with the Hessian of the penalized part and
+	//   without the last term:
+	//     V = −ℓ(β̂) + ½β̂'S_λβ̂ + ½ log|U_r'(X'W_obs X + S_λ)U_r| − ½ log|S_λ|₊
 	//
 	// D is taken as −2ℓ, which differs from the deviance by a constant that
 	// does not move the minimum. The extra parameters of the extended
-	// families (log θ; log φ; log σ and log ν) are REML coordinates too and
-	// are estimated jointly with λ, as mgcv does.
+	// families (log θ; log φ; log σ and log ν) are REML coordinates too (ML
+	// ones under ML) and are estimated jointly with λ, as mgcv does.
 	const bool extended = fam.name == "negbin" || fam.name == "beta" || fam.name == "student";
 	// A Bayesian fit starts from the REML estimate of the smoothing
 	// parameters, with the priors of the parametric coefficients in the
@@ -6181,7 +6367,10 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	const PriorRows *pr = bayes ? &prior_rows : nullptr;
 	// Dimension of the space with a flat prior.
 	const double M_flat = M_p - (double) prior_rows.size();
-	const bool reml = reml_requested || extended || bayes;
+	// reml: a Laplace marginal likelihood, REML or (ml) ML, rather than UBRE.
+	const bool ml = method == Method::ML && !bayes;
+	const bool reml = method != Method::GCV || extended || bayes;
+	const MatrixXd T0 = ml ? null_space_basis(pen, p) : MatrixXd();
 	if (!reml && fam.name != "poisson" && fam.name != "binomial")
 		throw error("Smoothing-parameter selection is not defined for the '%' family", fam.name);
 
@@ -6335,7 +6524,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 					std::vector<intptr_t> neg;
 					for (intptr_t i = 0; i < n; i++) if (dv.w_obs[i] < 0) neg.push_back(i);
 					MatrixXd Rt, G;
-					if (std::isfinite(ldH) && (want_cov || !neg.empty()))
+					if (std::isfinite(ldH) && (want_cov || ml || !neg.empty()))
 						Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
 					if (std::isfinite(ldH) && !neg.empty())
 					{
@@ -6346,6 +6535,25 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 						G = MatrixXd::Identity(p, p) - C * C.transpose();
 						G = 0.5 * (G + G.transpose()).eval();
 						ldH += log_det_spd(G);
+					}
+					// ML: log|U_r'HU_r| = log|H| + log|T₀'H⁻¹T₀|, with
+					// T₀'H⁻¹T₀ = Y'(I − CC')⁻¹Y, Y = R̃⁻ᵀT₀, when there are
+					// negative weights (ml_null_log_det otherwise).
+					if (ml && std::isfinite(ldH))
+					{
+						if (neg.empty())
+							ldH += ml_null_log_det(Rt, T0);
+						else if (T0.cols() > 0)
+						{
+							MatrixXd Y = Rt.triangularView<Upper>().transpose().solve(T0);
+							LLT<MatrixXd> gl(G);
+							if (gl.info() != Success) ldH = std::numeric_limits<double>::infinity();
+							else
+							{
+								MatrixXd M0 = Y.transpose() * gl.solve(Y);
+								ldH += log_det_spd(0.5 * (M0 + M0.transpose()));
+							}
+						}
 					}
 					if (want_cov && std::isfinite(ldH))
 					{
@@ -6367,8 +6575,11 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			// likelihood has their precision in H (through stacked_qr) and
 			//   + ½ Σ_j ((β̂_j − μ_j)/s_j)² + Σ_j log s_j,
 			// and the flat-prior dimension M_p loses one per prior.
+			// ML has no such term (the unpenalized coefficients are not
+			// integrated out).
 			f.score = -f.ll + 0.5 * pen.quad(ll_lambda, f.beta) + 0.5 * ldH
-			          - 0.5 * ldS - 0.5 * M_flat * std::log(2.0 * M_PI);
+			          - 0.5 * ldS;
+			if (!ml) f.score -= 0.5 * M_flat * std::log(2.0 * M_PI);
 			if (pr) f.score += 0.5 * pr->quad(f.beta) + pr->log_sd_sum();
 		}
 		else
@@ -6701,12 +6912,24 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		}
 		MatrixXd B = -(Hinv * U);
 		MatrixXd XB = Xm * B;
-		// G = E H⁻¹ E' (E = [E_1; E_2; ...]): tr(H⁻¹S_mH⁻¹S_k) = ‖G_mk‖²_F.
+		// The log-determinant terms: H⁻¹, or under ML P = H⁻¹ − H⁻¹T₀(T₀'H⁻¹T₀)⁻¹T₀'H⁻¹
+		// (see "ML selection of smoothing parameters"); the terms of β̂ keep H⁻¹.
+		MatrixXd Pml;
+		if (ml && T0.cols() > 0)
+		{
+			MatrixXd HT = Hinv * T0;
+			MatrixXd M0 = T0.transpose() * HT;
+			LLT<MatrixXd> ml_llt(0.5 * (M0 + M0.transpose()));
+			if (ml_llt.info() != Success) return false;
+			Pml = Hinv - HT * ml_llt.solve(MatrixXd(HT.transpose()));
+		}
+		const MatrixXd &Hld = (ml && T0.cols() > 0) ? Pml : Hinv;
+		// G = E H⁻¹ E' (E = [E_1; E_2; ...]): tr(H⁻¹S_mH⁻¹S_k) = ‖G_mk‖²_F (P for H⁻¹ under ML).
 		MatrixXd G(rtot, rtot);
 		for (intptr_t m = 0; m < K; m++)
 		{
 			auto &pm = pen.penalties[(size_t) m];
-			MatrixXd EH = pm.E * Hinv.middleRows(pm.col_start, pm.col_count);
+			MatrixXd EH = pm.E * Hld.middleRows(pm.col_start, pm.col_count);
 			for (intptr_t k = 0; k < K; k++)
 			{
 				auto &pk = pen.penalties[(size_t) k];
@@ -6733,7 +6956,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		MatrixXd Hr(K, K);
 		if (reml)
 		{
-			VectorXd h = (Xm * Hinv).cwiseProduct(Xm).rowwise().sum();
+			VectorXd h = (Xm * Hld).cwiseProduct(Xm).rowwise().sum();
 			VectorXd hw = h.cwiseProduct(dw);
 			for (intptr_t k = 0; k < K; k++)
 				gr[k] = 0.5 * D1[k] + 0.5 * (lam[(size_t) k] * trG[k] + XB.col(k).dot(hw)) - 0.5 * S1[k];
@@ -6867,7 +7090,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		if (!have_best) return false;
 		auto ftol_of = [&](double val) { return 1e-12 * (1.0 + std::abs(val)); };
 		auto ntick = [&]() { glm_newton_it++; };
-		const char *crit = reml ? "Laplace REML" : "UBRE";
+		const char *crit = ml ? "Laplace ML" : (reml ? "Laplace REML" : "UBRE");
 		if (glm_diag_derivs)
 		{
 			check_criterion_derivatives(crit, glm_point, glm_value, current_x(), 1e-3);
@@ -6942,7 +7165,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		if (std::getenv("PHON_DIAG_SMOOTH_STATS"))
 			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_STATS] %s %s p=%ld K=%ld: %s, %d P-IRLS fits, %d Newton iterations, "
 			             "%d gradients, %.2f s\n", std::string(fam.name.data(), (size_t) fam.name.size()).c_str(),
-			             reml ? "REML" : "UBRE", (long) p, (long) K, ok ? "converged" : "failed", glm_evals,
+			             ml ? "ML" : (reml ? "REML" : "UBRE"), (long) p, (long) K, ok ? "converged" : "failed", glm_evals,
 			             glm_newton_it, glm_derivs, seconds_since(t0));
 		if (glm_mode == SmoothSearch::compare)
 		{
@@ -6959,7 +7182,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			const double t_old = seconds_since(t1);
 			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH] %s %s n=%ld p=%ld K=%ld: new %s V=%.12g (%d fits, %.2f s); "
 			             "old V=%.12g (%d fits, %.2f s); new - old = %.3g\n",
-			             std::string(fam.name.data(), (size_t) fam.name.size()).c_str(), reml ? "REML" : "UBRE",
+			             std::string(fam.name.data(), (size_t) fam.name.size()).c_str(), ml ? "ML" : (reml ? "REML" : "UBRE"),
 			             (long) n, (long) p, (long) K, ok ? "converged" : "FAILED", best_new.score, e_new, t_new,
 			             best.score, step - s0, t_old, best_new.score - best.score);
 			std::fprintf(stderr, "[PHON_DIAG_SMOOTH_SEARCH]   new:");
@@ -7314,7 +7537,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}
-	model.method = reml ? Method::REML : Method::GCV;   // GCV: GCV or UBRE (Model::fit_method_name)
+	model.method = ml ? Method::ML : (reml ? Method::REML : Method::GCV);   // GCV: GCV or UBRE (Model::fit_method_name)
 	if (nu_on_bound != 0)
 	{
 		// Same wording as the mixed-model engine.
@@ -7439,7 +7662,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 // × s₀, the covariance × s₀², σ × s₀, ℓ − n log s₀ (and AIC, BIC and −2ℓ
 // accordingly), the REML criterion + (n − M_p) log s₀ (the Hessian in β is
 // H̃/s₀² and S_λ = S̃_λ/s₀², so ½ log|H + S_λ| − ½ log|S_λ|₊ changes by
-// −M_p log s₀), and log10 λ − 2 log10 s₀, so that λ stays on mgcv's scale
+// −M_p log s₀; the ML criterion + n log s₀, its two determinants being on the
+// same range space), and log10 λ − 2 log10 s₀, so that λ stays on mgcv's scale
 // (scat; constants checked against mgcv). EDF, ν and the tests are unchanged.
 //
 // A Bayesian fit is rescaled too (fix batch 19, audit A5a-F4): τ_m = c_m/√λ_m
@@ -7513,12 +7737,12 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     FittingCallback progress,
                     int max_iter,
                     const Array<double> &offset,
-                    bool reml_requested,
+                    Method method,
                     const PriorSpec *priors,
                     const Array<String> *coef_names)
 {
 	if (fam.name != "student")
-		return penalized_glm_core(y, X, fam, n_parametric, smooth_ranges, progress, max_iter, offset, reml_requested,
+		return penalized_glm_core(y, X, fam, n_parametric, smooth_ranges, progress, max_iter, offset, method,
 		                          priors, coef_names, 0.0, nullptr);
 
 	validate_penalized_inputs(y, X);
@@ -7535,7 +7759,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	double M_p = 0;
 	PriorSpec scaled_priors;
 	if (priors) scaled_priors = scale_response_priors(*priors, s0);
-	Model model = penalized_glm_core(ys, X, fam, n_parametric, smooth_ranges, progress, max_iter, offs, reml_requested,
+	Model model = penalized_glm_core(ys, X, fam, n_parametric, smooth_ranges, progress, max_iter, offs, method,
 	                                 priors ? &scaled_priors : nullptr, coef_names, shift, &M_p);
 
 	const double ls = std::log(s0);
@@ -7551,7 +7775,9 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 	model.aic += 2.0 * (double) n * ls;
 	model.bic += 2.0 * (double) n * ls;
 	model.deviance += 2.0 * (double) n * ls;
-	if (std::isfinite(model.smoothing_score)) model.smoothing_score += ((double) n - M_p) * ls;
+	// The ML criterion has no M_p term: + n log s₀ (see "ML selection of smoothing parameters").
+	const double M_shift = (method == Method::ML && !priors) ? 0.0 : M_p;
+	if (std::isfinite(model.smoothing_score)) model.smoothing_score += ((double) n - M_shift) * ls;
 	for (intptr_t j = 0; j < model.smooth_log_lambda.size(); j++) model.smooth_log_lambda[j] -= shift;
 	if (priors)
 	{
@@ -7591,6 +7817,48 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		model.priors = *priors;
 	}
 	return model;
+}
+
+Model refit_gam_ml(const Model &m)
+{
+	if (!m.gam_refit)
+		throw error("This GAM cannot be refitted by ML here: the penalties of its smooth terms are not stored with it (a "
+		            "model loaded from a saved analysis). Refit it with fit_method = \"ML\"");
+	if (m.y.size() != m.nobs || m.X.ndim() != 2 || m.X.nrow() != m.nobs)
+		throw error("This GAM cannot be refitted by ML here: its data are not stored with it. Refit it with "
+		            "fit_method = \"ML\"");
+	const GamRefit &g = *m.gam_refit;
+	Model r;
+	if (m.family == "gaussian")
+	{
+		r = penalized_lm(m.y, m.X, g.n_parametric, g.ranges, nullptr, m.offset, Method::ML, m.has_ar() ? m.ar.rho : 0.0,
+		                 m.ar_starts);
+		if (m.has_ar())
+		{
+			r.ar = m.ar;
+			r.ar_starts = m.ar_starts;
+			// As fit(): an estimated ρ counts in AIC and BIC.
+			if (m.ar.estimate)
+			{
+				r.aic += 2.0;
+				r.bic += std::log((double) r.nobs);
+			}
+		}
+	}
+	else
+	{
+		r = penalized_glm(m.y, m.X, Family::from_name(m.family), g.n_parametric, g.ranges, nullptr, 50, m.offset,
+		                  Method::ML);
+	}
+	r.formula = m.formula;
+	r.label = m.label;
+	r.coef_names = m.coef_names;
+	r.nfixed = g.n_parametric;   // as fit() reports a GAM: the parametric columns
+	r.source_rows = m.source_rows;
+	r.source_row_count = m.source_row_count;
+	r.response_levels = m.response_levels;
+	r.gam_refit = m.gam_refit;
+	return r;
 }
 
 } // namespace phonometrica::stats

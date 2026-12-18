@@ -665,12 +665,23 @@ for the families other than the Gaussian, its Laplace approximation), as with ``
 pass ``{"fit_method": "GCV"}`` to ``fit()``, to select it by generalized cross-validation
 (Gaussian models) or by UBRE, Mallows' :math:`C_p` (Poisson and binomial models), as with
 ``mgcv``'s ``method = "GCV.Cp"``; ``"UBRE"`` is accepted as another name for ``"GCV"``. Negative
-binomial, beta and Student *t* GAMs always use REML, which also estimates their extra parameter
-(θ, φ, or σ and ν) together with the smoothing parameters, as ``mgcv`` does: GCV asked for them is
-ignored, with a note. ML selection of smoothing parameters (``mgcv``'s ``method = "ML"``) is not
-available: ``{"fit_method": "ML"}`` for a GAM is an error. Bayesian GAMs do not select λ: they
-give each smooth a prior on how wiggly it is and average over the result (see `Smooth terms in
-Bayesian models`_).
+binomial, beta and Student *t* GAMs have no GCV or UBRE: they use REML (or ML), which also estimates
+their extra parameter (θ, φ, or σ and ν) together with the smoothing parameters, as ``mgcv`` does,
+and GCV asked for them is ignored, with a note. Bayesian GAMs do not select λ: they give each smooth
+a prior on how wiggly it is and average over the result (see `Smooth terms in Bayesian models`_).
+
+**ML** (``{"fit_method": "ML"}``, or **ML** in the **Method** option) selects λ by maximum
+likelihood, as ``mgcv``'s ``method = "ML"``: the marginal likelihood of the data with the penalized
+part of the smooths integrated out (its Laplace approximation for the families other than the
+Gaussian), and the unpenalized coefficients (the parametric terms and the straight line of each
+``s(x)``) estimated as ordinary parameters (Wood 2011). Unlike REML, its value can be compared
+between models whose parametric terms differ, which is what `Model comparison`_ does with it (as
+``itsadug``'s ``compareML``); it is available for every family, with AR(1) residuals and with every
+kind of smooth. For estimates, tests and intervals, prefer REML: ML tends to oversmooth a little,
+its scale is not corrected for the coefficients it estimates, and Satterthwaite's degrees of
+freedom (`Tests of the parametric terms of a GAM`_) are computed for REML fits only. The summary's
+**Estimation** line names the criterion, and ``smoothing_score`` is then the ML score (``mgcv``'s
+``gcv.ubre``: the negative log marginal likelihood, lower is better).
 
 **Why REML is the default.** GCV and UBRE aim at prediction error, and their criterion is often
 very flat on the side of small smoothing parameters: in a fraction of data sets they undersmooth,
@@ -887,7 +898,7 @@ In a script, pass the same choices to ``fit()``:
 
 ``"series"`` and ``"ar_start"`` are alternatives; ``"time"`` requires ``"series"``. The model's
 ``rho`` field gives ρ (0 without AR(1)), ``ar_series`` the number of series and
-``smoothing_score`` the criterion at the optimum (``mgcv``'s ``gcv.ubre``: the REML or GCV score; it is
+``smoothing_score`` the criterion at the optimum (``mgcv``'s ``gcv.ubre``: the REML, ML or GCV score; it is
 NaN for UBRE fits, the Poisson and binomial GAMs fitted with ``fit_method = "GCV"``).
 
 **Choosing ρ.** ``mgcv`` takes ρ from the user. A common choice is the lag-1 autocorrelation of
@@ -895,8 +906,9 @@ the residuals of the same model fitted without AR(1): select the **Residual ACF*
 Diagnostics tab and read the value at lag 1. Refit with that ρ and check the plot again — it
 now shows the normalized residuals, whose autocorrelation should be close to zero. Phonometrica
 can also choose ρ itself (*Estimate rho*, or ``{"rho": "auto"}``): it takes the ρ that
-maximizes the restricted likelihood (REML) of the GAM, re-selecting the smoothing parameters
-at each ρ, and then fits the model at that ρ with the criterion you chose. This profile
+maximizes the restricted likelihood (REML) of the GAM, or its likelihood for a model fitted by
+ML, re-selecting the smoothing parameters at each ρ, and then fits the model at that ρ with the
+criterion you chose. This profile
 estimate is not part of ``mgcv``; the fitted ρ appears in the summary, as the line
 ``AR(1) residuals: rho = …``.
 
@@ -948,6 +960,13 @@ differences remain:
   throughout. Phonometrica stops at :math:`10^{12}`, where the smooth is already a straight line to
   the precision of the criterion.
 - The AIC of REML fits omits ``mgcv``'s correction for smoothing-parameter uncertainty.
+- ML fits reproduce ``gam(..., method = "ML")``. ``bam(..., method = "ML")`` maximizes a
+  different approximation of the same likelihood (on the data reduced by its QR
+  decomposition), whose score differs from ``gam()``'s by an amount that depends on the model
+  and on the smoothing parameters (unlike its REML score, which differs by a constant): Phonometrica follows
+  ``gam()``, and adds to its criterion ``bam()``'s correction for AR(1) residuals (which
+  ``gam()`` does not have), so that ``compareML`` on ``bam()`` fits can give a slightly different
+  statistic.
 - The default criterion is REML in Phonometrica and GCV in ``mgcv``: compare with
   ``gam(..., method = "REML")``, or ask Phonometrica for GCV.
 - A Gaussian GAM fitted by REML with a random term tests its parametric terms on Satterthwaite's
@@ -1563,7 +1582,9 @@ freedom plus the parameters of the family (the residual variance, for a Gaussian
 
 **Pairwise likelihood ratio tests**
 
-For every pair of models that allows it, a likelihood ratio test (LRT) is computed:
+For models with smooth terms, the table also gives the **ML score** and its degrees of freedom, and the tests below
+are those of the ML scores (see the first note). For every other pair of models that allows it, a likelihood ratio
+test (LRT) is computed:
 
 - **Df**: difference in number of parameters between the two models.
 - **Chisq**: the chi-squared test statistic, :math:`-2 \cdot (\log L_{\text{simple}} - \log L_{\text{complex}})`.
@@ -1575,7 +1596,7 @@ written (``y ~ a`` is nested in ``y ~ 0 + a + x``). No test is given, and a mess
 
 - the models are not nested, or are the same model;
 - they have different offsets or different families;
-- one of them contains smooth terms (see below);
+- one of them contains smooth terms and the other random effects ``(1 | g)`` (see below);
 - the larger model has the lower log-likelihood, which means that one of the fits did not reach its maximum, or a model
   has no log-likelihood.
 
@@ -1585,11 +1606,38 @@ a warning.
 
 .. note::
 
-   **Models with smooth terms.** No likelihood ratio test is given for a GAM. The smooths are penalized, so that the
-   number of parameters that a model has more than another is not a whole number, and the chi-squared distribution does
-   not hold, least of all for random smooths. Compare GAMs with AIC, and look at the tests of the smooth terms in their
-   summaries. To ask whether an effect is linear, compare ``y ~ x`` and ``y ~ s(x)`` by AIC; to ask whether the shape of
-   a curve differs between groups, look at the test of the difference smooth in ``y ~ group + s(x) + s(x, by=group)``.
+   **Models with smooth terms** are compared by their **ML scores**, as ``itsadug``'s ``compareML`` does (Wieling 2018;
+   Sóskuthy 2021), and not by a likelihood ratio test: the log-likelihood of a penalized fit does not follow the
+   chi-squared distribution (a test on it, with the parametric coefficients as degrees of freedom, rejected a true null
+   hypothesis in a third of the cases or more). The ML score is the criterion of the smoothing parameters under ML (see
+   `Smoothing parameters`_): the negative log marginal likelihood, lower is better. The test is
+
+   .. math::
+
+      \chi^2 = 2\,(\text{score}_{\text{simpler}} - \text{score}_{\text{larger}})
+
+   on as many degrees of freedom as the larger model has more smoothing parameters and unpenalized coefficients (the
+   parametric coefficients and the dimensions that the penalties of the smooths leave free, such as the straight line
+   of ``s(x)``): ``compareML``'s count, shown next to the scores in the table. A model without smooth terms (and without
+   random effects) takes part with its ordinary log-likelihood, its ML score. It applies to every family.
+
+   - Models whose smoothing parameters were selected by REML (the default) or GCV are **refitted by ML** for the
+     comparison, and a note says so; the models themselves are not changed. Never compare REML scores: they are not
+     comparable between models whose parametric terms differ, and a test on them rejected a true null hypothesis far too
+     often in the simulations of Sóskuthy (2021). A model loaded from a saved analysis does not keep the penalties
+     of its smooths, so it cannot be refitted: the comparison then stops with a message asking to fit it with ML (a
+     model fitted by ML keeps its score when it is saved).
+   - As ``compareML``, no test when the two models have the same degrees of freedom (the lower score is the better
+     model), or when the larger model has the higher (worse) score (the simpler model is preferred).
+   - Unlike ``compareML``, no test when the models are not nested (Phonometrica checks the column spaces of their
+     whole designs, smooths included), when their AR(1) residuals have different coefficients ρ (fit both with the same
+     ρ), or when they were fitted to different observations.
+   - The test is approximate. When a smooth term or a random effect of the larger model is not needed, the null
+     hypothesis lies on the edge of the possible values (a smooth penalized to its straight line, a variance of zero),
+     and the test is conservative; in simulations with no effect it rejected at the 5 % level about as often as it
+     should for a parametric term or a covariate, and less often for an absent difference smooth or random intercept.
+     A significant test favours the larger model; to describe the effect, look at the tests of the smooth terms in its
+     summary and at its plots, on a fit by REML.
 
 .. note::
 
@@ -1616,8 +1664,8 @@ a warning.
      cannot be refitted there: the comparison then stops with a message asking to refit it
      with maximum likelihood.
 
-   GAMs are not concerned: their REML (or GCV) selects the smoothing parameters, and their
-   log-likelihood is the ordinary one at the penalized fit, whatever the criterion.
+   GAMs are compared by their ML scores instead, after a refit by ML of those fitted by REML or
+   GCV (see above).
 
 
 Effects plots

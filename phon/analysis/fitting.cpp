@@ -1344,8 +1344,9 @@ GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
 // mgcv takes ρ from the user. As an option, Phonometrica picks the ρ that
 // minimises the REML score of the Gaussian GAM, which includes the
 // log-determinant of the AR(1) transform: the restricted likelihood is then
-// profiled over ρ, with λ re-selected at each ρ. The score is always REML
-// (a GCV score is not comparable across ρ); the final model is refitted at
+// profiled over ρ, with λ re-selected at each ρ. The score is REML (a GCV
+// score is not comparable across ρ), or ML for a model fitted by ML, whose
+// likelihood is then maximised over ρ as well; the final model is refitted at
 // ρ̂ with the requested criterion. Search: a grid over [−0.9, 0.95], then
 // golden-section refinement around the best grid point. This estimate is
 // Phonometrica's own (it is not taken from mgcv or itsadug); the REML score
@@ -1353,13 +1354,14 @@ GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
 static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
                              intptr_t n_parametric, const std::vector<SmoothColumnRange> &ranges,
                              const Array<double> &off, const std::vector<intptr_t> &ar_starts,
-                             FittingCallback progress)
+                             FittingCallback progress, Method method)
 {
+	const Method crit = method == Method::ML ? Method::ML : Method::REML;
 	constexpr double rho_min = -0.99, rho_max = 0.99;
 	int step = 0;
 	const int total = 45;
 	auto score = [&](double r) {
-		double v = penalized_lm(y, X, n_parametric, ranges, nullptr, off, true, r, ar_starts).smoothing_score;
+		double v = penalized_lm(y, X, n_parametric, ranges, nullptr, off, crit, r, ar_starts).smoothing_score;
 		if (progress) progress(std::min(++step, total), total);
 		return std::isfinite(v) ? v : 1e300;
 	};
@@ -1583,16 +1585,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	}
 
 	// The method of a GAM is the criterion that selects its smoothing
-	// parameters (audit A4-F4, A4-F8): REML (the default) or GCV (GCV for
-	// the Gaussian family, UBRE for Poisson and binomial). ML selection of
-	// smoothing parameters (mgcv's method = "ML") is not available. GCV asked
+	// parameters (audit A4-F4, A4-F8): REML (the default), ML (mgcv's
+	// method = "ML", for comparing models by their ML scores) or GCV (GCV for
+	// the Gaussian family, UBRE for Poisson and binomial). GCV asked
 	// for a model without smooth terms is ignored with a note (the model's
 	// default method is used), as REML asked for a model it does not apply
 	// to is coerced to ML with one.
-	if (formula.has_smooth_terms() && !priors && opts && opts->method == Method::ML)
-		throw error("Maximum-likelihood (ML) selection of smoothing parameters is not available for GAMs: use "
-		            "fit_method = \"REML\" (the default) or \"GCV\" (GCV for Gaussian models, UBRE for Poisson and "
-		            "binomial ones)");
 	FitOptions opts_without_gcv;
 	bool gcv_ignored = false;
 	if (opts && opts->method == Method::GCV && !formula.has_smooth_terms())
@@ -2809,18 +2807,22 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 
 		// Smoothing-parameter selection (audit A4-F4): REML by default
 		// (Laplace REML for the families other than the Gaussian), as mgcv's
-		// method = "REML"; GCV (Gaussian) / UBRE (Poisson, binomial) on request
+		// method = "REML"; ML on request (fit_method = "ML"), as mgcv's
+		// method = "ML" (Laplace ML for the other families); GCV (Gaussian) /
+		// UBRE (Poisson, binomial) on request
 		// (fit_method = "GCV"), as mgcv's method = "GCV.Cp", which is mgcv's
-		// own default. Negative binomial, beta and Student t always use REML,
-		// with θ / φ / σ, ν estimated jointly: GCV asked for them is noted.
+		// own default. Negative binomial, beta and Student t use REML when
+		// GCV is asked, with θ / φ / σ, ν estimated jointly: this is noted.
+		// A Bayesian fit ignores the criterion.
 		const bool gcv_asked = opts && opts->method == Method::GCV;
-		bool reml = !gcv_asked;
+		const Method gam_method = gcv_asked ? Method::GCV
+		                          : ((opts && opts->method == Method::ML && !priors) ? Method::ML : Method::REML);
 		if (family == "gaussian")
 		{
 			double rho = ar ? ar->rho : 0.0;
 			if (ar && ar->estimate)
-				rho = profile_ar_rho(dm.y, dm.X, n_parametric, ranges, off, ar_starts, progress);
-			model = penalized_lm(dm.y, dm.X, n_parametric, ranges, progress, off, reml, rho, ar_starts,
+				rho = profile_ar_rho(dm.y, dm.X, n_parametric, ranges, off, ar_starts, progress, gam_method);
+			model = penalized_lm(dm.y, dm.X, n_parametric, ranges, progress, off, gam_method, rho, ar_starts,
 			                     priors, &dm.coef_names);
 			if (ar)
 			{
@@ -2853,7 +2855,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		else
 		{
 			auto fam = Family::from_name(family);
-			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, reml,
+			model = penalized_glm(dm.y, dm.X, fam, n_parametric, ranges, progress, max_iter, off, gam_method,
 			                      priors, &dm.coef_names);
 			if (gcv_asked && !priors && (family == "negbin" || family == "beta" || family == "student"))
 			{
@@ -2864,6 +2866,15 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 				model.fit_warning.append(msg);
 			}
+		}
+
+		// What compare() needs to refit the model by ML (Model::gam_refit).
+		if (!priors)
+		{
+			auto refit = std::make_shared<GamRefit>();
+			refit->ranges = ranges;
+			refit->n_parametric = n_parametric;
+			model.gam_refit = std::move(refit);
 		}
 
 		// Random terms without Satterthwaite's degrees of freedom (audit
@@ -2897,7 +2908,8 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				String reference = family == "gaussian" ? String("Student's t on n - EDF degrees of freedom")
 				                                        : String("the standard normal (Wald z)");
 				String why = family == "gaussian"
-				    ? String("the smoothing parameters were selected by GCV")
+				    ? String::format("the smoothing parameters were selected by %s",
+				                     model.method == Method::ML ? "ML" : "GCV")
 				    : String::format("the %s family has no such correction", family.data());
 				String todo = family == "gaussian"
 				    ? String("Fit the model by REML (the default), which gives these terms Satterthwaite's degrees of "

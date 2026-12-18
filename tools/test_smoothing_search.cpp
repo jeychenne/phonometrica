@@ -136,9 +136,9 @@ struct Case
 Model run(const Case &c, const Design &d, const std::vector<intptr_t> &ar_starts)
 {
 	if (c.family == "gaussian")
-		return penalized_lm(*c.y, d.X, d.n_parametric, d.ranges, nullptr, Array<double>(), c.reml, c.ar_rho, ar_starts);
+		return penalized_lm(*c.y, d.X, d.n_parametric, d.ranges, nullptr, Array<double>(), c.reml ? Method::REML : Method::GCV, c.ar_rho, ar_starts);
 	Family f = Family::from_name(String(c.family.c_str()));
-	return penalized_glm(*c.y, d.X, f, d.n_parametric, d.ranges, nullptr, 50, Array<double>(), c.reml);
+	return penalized_glm(*c.y, d.X, f, d.n_parametric, d.ranges, nullptr, 50, Array<double>(), c.reml ? Method::REML : Method::GCV);
 }
 
 // A tab-separated file with a header: numeric columns and string columns.

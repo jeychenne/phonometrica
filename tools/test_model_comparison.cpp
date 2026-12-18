@@ -204,8 +204,12 @@ int main(int argc, char **argv)
 		gams->fit("y ~ s(x)");
 		AnalysisView view(gams);
 		QString text = comparison_tab(view);
-		check(text.contains(QStringLiteral("No likelihood ratio test is given for models with smooth terms")) && !text.contains(QStringLiteral("Chisq"))
-		      && text.contains(QStringLiteral("6.80")), "GAMs: no table of tests, a note, the EDF as number of parameters");
+		// Fix batch 28: tested on their ML scores (compareML), after a refit by ML of the REML fit, whose EDF (6.79) is
+		// then the number of parameters shown.
+		check(text.contains(QStringLiteral("Pairwise chi-square tests")) && text.contains(QStringLiteral("Chisq"))
+		      && text.contains(QStringLiteral("ML score")) && text.contains(QStringLiteral("tested on their ML scores"))
+		      && text.contains(QStringLiteral("refitted by ML for this comparison")) && text.contains(QStringLiteral("6.79")),
+		      "GAMs: the test of ML scores, the scores, a note on the refit, the EDF of the ML fit as number of parameters");
 
 		auto rows = Handle<Analysis>::make(nullptr, data);
 		rows->fit("y ~ z1");
@@ -264,9 +268,14 @@ int main(int argc, char **argv)
 			catch (std::exception &e) { return std::string("error: ") + e.what(); }
 		};
 		bool ok = true;
-		const int pairs[4][2] = {{0, 1}, {1, 3}, {0, 2}, {4, 5}};
+		const int pairs[3][2] = {{0, 1}, {1, 3}, {0, 2}};
 		for (auto &p : pairs) ok = ok && text(*analysis, p[0], p[1]) == text(*reloaded, p[0], p[1]);
 		check(ok, "the comparisons of the reloaded models are those of the models as fitted");
+		// A GAM fitted by REML is refitted by ML for a comparison (fix batch 28); reloaded, it cannot be (its penalties are
+		// not saved): an error that asks for an ML fit.
+		check(text(*analysis, 4, 5).find("Chi-sq") != std::string::npos, "a REML GAM fitted in this session is refitted and tested");
+		check(text(*reloaded, 4, 5).find("error: Model 2 selected its smoothing parameters by REML") == 0
+		      && text(*reloaded, 4, 5).find("fit_method = \"ML\"") != std::string::npos, "a reloaded REML GAM: an error that asks for ML");
 		check(text(*reloaded, 0, 1).find("have no Bayes factor") != std::string::npos, "reloaded: no Bayes factor between a line and a GAM");
 		check(text(*reloaded, 1, 3).find("Log Bayes factor") != std::string::npos, "reloaded: a Bayes factor between GAMs with the same smooth");
 		check(text(*reloaded, 0, 2).find("error: The models were not fitted to the same observations") == 0, "reloaded: different rows are an error");
@@ -297,7 +306,68 @@ int main(int argc, char **argv)
 			check(text(*old, 0, 1).find("have no Bayes factor") != std::string::npos && text(*old, 1, 3).find("Log Bayes factor") != std::string::npos,
 			      "its models are compared: Bayes factors as above");
 			check(text(*old, 0, 2).find("error: The models were not fitted to the same observations") == 0, "its models with different rows are refused");
-			check(text(*old, 4, 5).find("No likelihood ratio test") != std::string::npos, "its frequentist GAM has no test");
+			check(text(*old, 4, 5).find("error: Model 2 selected its smoothing parameters by REML") == 0,
+			      "its frequentist GAM fitted by REML cannot be refitted by ML for a comparison");
+		}
+	}
+
+	// ── Fix batch 28: GAMs fitted by ML, saved and reloaded ──────────────────────────────────────────────────────────
+	{
+		QTemporaryDir tmp;
+		auto analysis = Handle<Analysis>::make(nullptr, data);
+		stats::FitOptions ml;
+		ml.method = stats::Method::ML;
+		analysis->fit("y ~ x", "gaussian", nullptr, nullptr, 200, &ml);
+		analysis->fit("y ~ s(x)", "gaussian", nullptr, nullptr, 200, &ml);
+		analysis->fit("y ~ s(x) + s(g, bs=re)", "gaussian", nullptr, nullptr, 200, &ml);
+		analysis->fit("y ~ s(x)", "gaussian", nullptr, nullptr, 200, nullptr);   // REML, the default
+		check(analysis->model(1).smoothing_by_ml() && std::string(analysis->model(1).fit_method_name()) == "ML"
+		      && std::string(analysis->model(1).estimation_label()).find("smoothing parameters by ML") != std::string::npos,
+		      "an ML fit: fit_method ML and the estimation line");
+		const QString path = QDir(tmp.path()).filePath(QStringLiteral("ml.phon-analysis"));
+		analysis->write_recovery_copy(String(path.toUtf8().constData()));
+		auto reloaded = Handle<Analysis>::make(nullptr, String(path.toUtf8().constData()));
+		try { reloaded->open(); } catch (std::exception &e) { check(false, std::string("reload fails: ") + e.what()); }
+		check(reloaded->model_count() == 4, "the analysis of ML fits is reloaded with its four models");
+		if (reloaded->model_count() == 4)
+		{
+			for (int i = 1; i < 4; i++)
+			{
+				auto &a = analysis->model(i), &b = reloaded->model(i);
+				check(a.method == b.method && a.smoothing_score == b.smoothing_score && same(a.beta, b.beta)
+				      && same(a.smooth_log_lambda, b.smooth_log_lambda),
+				      std::string(a.formula.data()) + " (" + a.fit_method_name() + "): method, score, coefficients and smoothing parameters after reload");
+			}
+			check(reloaded->model(1).smoothing_by_ml() && !reloaded->model(3).smoothing_by_ml() && !reloaded->model(3).smoothing_by_gcv(),
+			      "reloaded: ML and REML fits keep their criterion");
+			auto text = [](Analysis &an, int i, int j) -> std::string {
+				try { return stats::format_comparison_text(an.model(i), an.model(j)).data(); }
+				catch (std::exception &e) { return std::string("error: ") + e.what(); }
+			};
+			const std::string before = text(*analysis, 1, 2), after = text(*reloaded, 1, 2);
+			check(before == after && after.find("Chi-sq") != std::string::npos && after.find("ML score") != std::string::npos,
+			      "reloaded ML fits are tested on their ML scores as before the save");
+			check(text(*analysis, 0, 1) == text(*reloaded, 0, 1) && text(*reloaded, 0, 1).find("Chi-sq") != std::string::npos,
+			      "a linear model and a reloaded ML GAM: the same test");
+			// The REML fit of y ~ s(x) refitted by ML in this session gives the test of the ML fit.
+			const std::string refit = text(*analysis, 0, 3), direct = text(*analysis, 0, 1);
+			auto stat = [](const std::string &t) { auto k = t.find("2 vs 1"); return k == std::string::npos ? std::string() : t.substr(k, 60); };
+			check(!stat(direct).empty() && stat(refit) == stat(direct), "the REML fit refitted by ML: the same statistic as the ML fit");
+			// A GAM saved by an earlier version without FitMethod was fitted by GCV.
+			QFile in(path);
+			check(in.open(QIODevice::ReadOnly), "the file is read");
+			QString xml = QString::fromUtf8(in.readAll());
+			check(xml.contains(QStringLiteral("<FitMethod>ML</FitMethod>")) && xml.contains(QStringLiteral("<SmoothingScore>")),
+			      "the file has FitMethod ML and the smoothing score");
+			xml.remove(QRegularExpression(QStringLiteral("<FitMethod>[^<]*</FitMethod>")));
+			const QString old_path = QDir(tmp.path()).filePath(QStringLiteral("old.phon-analysis"));
+			QFile out(old_path);
+			check(out.open(QIODevice::WriteOnly) && out.write(xml.toUtf8()) > 0, "a file without FitMethod is written");
+			out.close();
+			auto old = Handle<Analysis>::make(nullptr, String(old_path.toUtf8().constData()));
+			try { old->open(); } catch (std::exception &e) { check(false, std::string("reload fails: ") + e.what()); }
+			check(old->model_count() == 4 && old->model(1).smoothing_by_gcv() && old->model(3).smoothing_by_gcv()
+			      && !old->model(0).smoothing_by_gcv(), "a GAM without FitMethod reads as GCV (as before)");
 		}
 	}
 

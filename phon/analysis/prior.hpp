@@ -94,10 +94,11 @@ enum class Estimation { Frequentist, Bayesian };
 // selects the smoothing parameters. REML (Laplace REML for the families
 // other than the Gaussian) is their default (audit A4-F4); GCV is the
 // prediction-error criterion, GCV for Gaussian models and UBRE (Mallows'
-// C_p) for Poisson and binomial ones, as mgcv's method = "GCV.Cp". ML
-// selection of smoothing parameters is not available. A GAM saved by an
-// earlier version without a method was fitted by GCV/UBRE (its Method::ML
-// is read as GCV: Model::smoothing_by_gcv).
+// C_p) for Poisson and binomial ones, as mgcv's method = "GCV.Cp"; ML is
+// mgcv's method = "ML", the Laplace approximate marginal likelihood with the
+// unpenalized coefficients as fixed parameters, whose scores compare() tests
+// between GAMs. A GAM saved by an earlier version without a method was
+// fitted by GCV/UBRE, and is read as Method::GCV.
 
 enum class Method { ML, REML, GCV };
 

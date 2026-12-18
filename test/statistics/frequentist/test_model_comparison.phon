@@ -6,7 +6,8 @@
 # Regression test for audit findings
 #   A6-F3: a likelihood ratio test between GAMs counted the parametric
 #     coefficients only (33 to 43 % of rejections at 5 % under the null
-#     hypothesis): no test, and the table shows the total EDF;
+#     hypothesis): no such test, and the table shows the total EDF (since
+#     fix batch 28, GAMs are tested on their ML scores instead);
 #   A6-F8: models fitted to different rows were tested after a warning, or
 #     without one when they had the same number of rows: an error;
 #   A6-F9: nested models written differently were said not to be nested, a
@@ -111,9 +112,16 @@ check_test("the same offset", fit("cnt ~ z + offset(ldur)", d, "poisson"), fit("
 check_status("13 Poisson, negative binomial", p0, fit("cnt ~ z", d, "negbin"), "different families", "have different families")
 check_status("14 Gaussian, Student", fit("y ~ z", d), fit("y ~ z + w", d, "student"), "different families", "have different families")
 
-# ── Smooth terms: no test, AIC and its number of parameters (A6-F3) ───
+# ── Smooth terms (A6-F3, fix batch 28) ─────────────────────────────────
+# No likelihood ratio test on log-likelihoods with the parametric
+# coefficients as degrees of freedom (A6-F3): models with smooth terms, and a
+# model without smooth terms with one that has some, are tested on their ML
+# scores as itsadug's compareML does, after a refit by ML of the REML fits
+# (test_gam_ml.phon checks the numbers against compareML). The table shows the
+# ML fits, with the total EDF as their number of parameters.
 var line = fit("y ~ x", d)
 var s = fit("y ~ s(x)", d)
+var s_ml = fit("y ~ s(x)", d, "gaussian", {"fit_method": "ML"})
 var gams = {}
 gams["8"] = line
 gams["9"] = fit("y ~ s(x) + s(g, bs=re)", d)
@@ -121,22 +129,23 @@ gams["10"] = fit("y ~ grp + s(x) + s(x, by=grp)", d)
 gams["11"] = fit("y ~ grp + s(x) + s(g, bs=re)", d)
 for k in ["8", "9", "10", "11"] do
     var m = gams[k]
-    var t = check_status(k & " y ~ s(x) and " & m.formula, s, m, "smooth terms", "Compare them with AIC")
+    var t = check_status(k & " y ~ s(x) and " & m.formula, s, m, "tested", "tested on their ML scores")
     var npar = get_column(t, "npar")
     var aic = get_column(t, "AIC")
     var ll = get_column(t, "logLik")
     expect_true(k & ": sorted by number of parameters", npar[1] < npar[2])
+    expect_true(k & ": the REML fits were refitted by ML", contains(get_column(t, "Note")[1], "refitted by ML for this comparison"))
     for j = 1 to 2 do
         check(k & " npar " & j & " is that of the AIC", 2 * npar[j], aic[j] + 2 * ll[j], 0.0, 0.0000001)
     end
 end
-# y ~ x has 3 parameters and comes first; y ~ s(x) has its EDF, the intercept and the scale.
+# y ~ x has 3 parameters and comes first; y ~ s(x) (refitted by ML) has its EDF, the intercept and the scale.
 var t8 = compare_table(s, line)
 check_int("8: y ~ x first", get_column(t8, "Model")[1], 2)
 check_int("8: npar of y ~ x", get_column(t8, "npar")[1], 3)
-check("8: npar of y ~ s(x)", get_column(t8, "npar")[2], s.smooth_edf[1] + 2, 0.0, 0.0000001)
-expect_true("8: EDF in the printed table", contains(comparison_text(s, line), "6.80"))
-expect_true("8: no table of tests", not contains(comparison_text(s, line), "Chi-sq"))
+check("8: npar of y ~ s(x), refitted by ML", get_column(t8, "npar")[2], s_ml.smooth_edf[1] + 2, 0.0, 0.0000001)
+expect_true("8: EDF in the printed table", contains(comparison_text(s, line), "6.79"))
+expect_true("8: the test of ML scores in the printed table", contains(comparison_text(s, line), "Chi-sq"))
 var t12 = check_status("12 (1 | g), s(g, bs=re)", fit("y ~ z + (1 | g)", d), fit("y ~ z + s(g, bs=re)", d), "smooth terms", "not on the same scale")
 expect_true("12: AIC not recommended", not contains(get_column(t12, "Note")[1], "Compare them with AIC"))
 
@@ -152,7 +161,8 @@ check_refused("the same, as many rows", fit("b ~ z1", d, "binomial"), fit("b ~ x
 check_test("a file loaded twice", fit("y ~ a", d), fit("y ~ 0 + a + z", load(resolve_data_path("model_comparison/nesting.tsv"))), "no_intercept")
 check_test("a copy without the incomplete rows", mz1, fit("y ~ z1 + x", complete), "complete")
 # A GAM with AR(1) residuals sorts the rows by series and time.
-check_status("AR(1) residuals", fit("y ~ s(x)", d), fit("y ~ s(x)", d, {"rho": 0.3, "series": "g", "time": "t"}), "smooth terms", "Compare them with AIC")
+# Different AR(1) coefficients (0 and 0.3): the ML scores are given, no test.
+check_status("AR(1) residuals", fit("y ~ s(x)", d), fit("y ~ s(x)", d, {"rho": 0.3, "series": "g", "time": "t"}), "different AR(1) coefficients", "different coefficients rho")
 
 # ── Different responses ───────────────────────────────────────────────
 check_status("15 different responses", fit("y ~ z", d), fit("w ~ z + x", d), "not comparable", "predict different responses")

@@ -60,6 +60,7 @@
 #include <cstdio>
 #include <string>
 #include <limits>
+#include <memory>
 #include <vector>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <phon/string.hpp>
@@ -70,6 +71,10 @@
 #include <phon/analysis/smooth.hpp>
 
 namespace phonometrica::stats {
+
+// What a refit of a GAM with another smoothing criterion needs that a Model
+// does not otherwise keep (its penalties; see regression.hpp).
+struct GamRefit;
 
 // Two-sided p-value of a test statistic against Student's t with df degrees of
 // freedom, or against the standard normal when df is +∞. Computed from the upper
@@ -217,7 +222,7 @@ struct Model
 	UnitInfo response_unit;        // unit (and origin) of the response
 	Estimation estimation = Estimation::Frequentist;
 	Method method = Method::ML;   // frequentist estimation method (ML default; REML for Gaussian LMMs; GAMs:
-	                              // the smoothing criterion, REML or GCV, see Method)
+	                              // the smoothing criterion, REML, ML or GCV, see Method)
 	PriorSpec priors;   // prior specification (only meaningful when estimation == Bayesian)
 
 	// ---- Fixed effects ----
@@ -780,11 +785,18 @@ struct Model
 	intptr_t smooth_lambda_count() const { return smooth_lambda_offset(smooth_terms.size()); }
 
 	// Smoothing-parameter selection criterion at the optimum: mgcv's
-	// m$gcv.ubre (the GCV score, or the negative REML log-likelihood, which
-	// includes the AR(1) log-determinant). NaN for non-GAM models and for
-	// UBRE fits (Poisson and binomial without REML; see penalized_glm); not
-	// serialised.
+	// m$gcv.ubre (the GCV score, or the negative REML or ML log-likelihood,
+	// which includes the AR(1) log-determinant). NaN for non-GAM models and for
+	// UBRE fits (Poisson and binomial without REML; see penalized_glm). Saved
+	// (SmoothingScore) since ML fits are compared by it; NaN in a model
+	// saved by an earlier version.
 	double smoothing_score = std::numeric_limits<double>::quiet_NaN();
+
+	// A frequentist GAM fitted in this session: its penalties and the number
+	// of its parametric columns, so that compare() can refit it by ML
+	// (refit_gam_ml in regression.hpp). Not saved: a GAM loaded from a saved
+	// analysis has none.
+	std::shared_ptr<const GamRefit> gam_refit;
 
 	// ---- AR(1) residuals (Gaussian GAMs) ----
 	// `ar.rho` is the value used for the fit (estimated if ar.estimate).
@@ -937,13 +949,18 @@ struct Model
 	}
 
 	// GAMs: whether the smoothing parameters were selected by GCV (Gaussian)
-	// or UBRE (Poisson, binomial) rather than REML: Method::GCV, or Method::ML
-	// in a GAM saved by an earlier version, whose default this was.
-	bool smoothing_by_gcv() const { return !smooth_terms.empty() && !is_bayesian() && method != Method::REML; }
+	// or UBRE (Poisson, binomial) rather than REML or ML: Method::GCV (a GAM
+	// saved by an earlier version without a method, whose default GCV was,
+	// is read as Method::GCV).
+	bool smoothing_by_gcv() const { return !smooth_terms.empty() && !is_bayesian() && method == Method::GCV; }
+
+	// GAMs: whether the smoothing parameters were selected by ML (mgcv's
+	// method = "ML"), whose score compare() tests.
+	bool smoothing_by_ml() const { return !smooth_terms.empty() && !is_bayesian() && method == Method::ML; }
 
 	// The method as the fit_method field gives it: "ML" or "REML"; for a
-	// frequentist GAM the smoothing criterion, "REML", "GCV" (Gaussian) or
-	// "UBRE" (Poisson, binomial).
+	// frequentist GAM the smoothing criterion, "REML", "ML", "GCV" (Gaussian)
+	// or "UBRE" (Poisson, binomial).
 	const char *fit_method_name() const
 	{
 		if (smoothing_by_gcv()) return is_gaussian() ? "GCV" : "UBRE";
@@ -952,10 +969,10 @@ struct Model
 
 	// The "Estimation:" line of model summaries. GAMs name the criterion
 	// that selected their smoothing parameters: REML by default (Laplace REML
-	// for the families other than the Gaussian; always for negative
-	// binomial, beta and Student t), GCV (Gaussian) or UBRE (Poisson,
-	// binomial) on request; with rho = "auto", also how ρ was chosen (by
-	// the profile of the REML criterion, whatever the criterion of λ).
+	// for the families other than the Gaussian; for negative binomial, beta
+	// and Student t also when GCV is asked), ML, GCV (Gaussian) or UBRE
+	// (Poisson, binomial) on request; with rho = "auto", also how ρ was chosen
+	// (by the profile of the REML criterion, or of the ML criterion under ML).
 	// A Gaussian model without random effects or smooths fitted with σ
 	// integrated out (bayesian_adjust, fix batch 17): its posterior is the
 	// exact mixture over σ, not a Gaussian approximation.
@@ -970,6 +987,9 @@ struct Model
 		if (!smooth_terms.empty())
 		{
 			const bool rho = has_ar() && ar.estimate;
+			if (smoothing_by_ml())
+				return rho ? "Frequentist (penalized likelihood, smoothing parameters by ML, AR(1) rho by profile ML)"
+				           : "Frequentist (penalized likelihood, smoothing parameters by ML)";
 			if (!smoothing_by_gcv())
 				return rho ? "Frequentist (penalized likelihood, smoothing parameters by REML, AR(1) rho by profile REML)"
 				           : "Frequentist (penalized likelihood, smoothing parameters by REML)";

@@ -1102,13 +1102,20 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 				}
 				else if (pair.status == stats::LrtStatus::SameModel)
 					st.verdict = tr("No difference");
+				else if (pair.status == stats::LrtStatus::WorseScore)
+					st.verdict = tr("The simpler model is preferred");
+				else if (pair.status == stats::LrtStatus::EqualDf)
+					st.verdict = tr("The lower ML score is preferred");
+				else if (pair.status == stats::LrtStatus::DifferentRho)
+					st.verdict = tr("Fit both with the same rho");
 				else
 					st.verdict = pair.same_scale ? tr("Compare with AIC") : tr("Not comparable");
 			}
 			else
 			{
 				st.stat = QStringLiteral("χ²(%1) = %2,  %3").arg(parameterCount(pair.df_diff), num(pair.chisq, 1), pPhrase(pair.p_value));
-				st.tip = tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3")
+				st.tip = (pair.ml_scores ? tr("Chi-square test of the ML scores (as itsadug's compareML): χ² = %1, df = %2, p = %3")
+				                         : tr("Likelihood-ratio test: χ² = %1, df = %2, p = %3"))
 				                 .arg(QString::number(pair.chisq, 'f', 4), parameterCount(pair.df_diff), QString::number(pair.p_value, 'g', 4));
 				if (!pair.nested)
 				{
@@ -1130,8 +1137,12 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		}
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<StepsBlock>(std::move(steps)));
+		const bool score_tests = std::any_of(result.pairs.begin(), result.pairs.end(), [](const stats::AnovaPair &p) { return p.ml_scores; });
 		blocks.push_back(std::make_unique<CardBlock>(tr("What each addition brings"),
-		        tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"), std::move(children)));
+		        score_tests ? tr("Chi-square tests between pairs of models, from the simpler to the more complex: on the ML scores "
+		                         "for models with smooth terms")
+		                    : tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"),
+		        std::move(children)));
 	};
 
 	// Models that cannot be compared (different responses or observations, criteria on different scales, a fit without

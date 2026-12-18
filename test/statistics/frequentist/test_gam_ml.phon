@@ -1,0 +1,263 @@
+# =====================================================================
+# test_gam_ml.phon — ML selection of the smoothing parameters of GAMs
+# (fit_method = "ML", mgcv's method = "ML") and compare() between GAMs on
+# their ML scores (itsadug's compareML), fix batch 28, against
+# reference_gam_ml.json (gen_reference_gam_ml.R: mgcv 1.9-3, itsadug 2.4.1).
+#
+#   1. ML fits against mgcv::gam(..., method = "ML"): the tutorials'
+#      Gaussian GAMs (difference smooths in their ordered-factor and binary
+#      forms, s(g, bs=re), random smooths in both versions, te(), ti(), AR(1)
+#      residuals) and the binomial, Poisson, negative binomial, beta and
+#      Student-t families. The ML score to 1e-6 relative; coefficients, EDF,
+#      tests and log10(λ) to the tolerances of the REML tests.
+#   2. compare() against compareML: statistic, df and p-value of the tested
+#      pairs, the scores and compareML's degrees of freedom of every model,
+#      and the pairs without a test (the same df; the model with more df has
+#      the worse score; not nested).
+#   3. Fits by REML or GCV are refitted by ML before the test (a note says
+#      so): the same test as between the ML fits.
+#   4. Refused: different rows, different AR(1) coefficients; a GAM and a
+#      mixed model (no test, as before); rho = "auto" by profile ML.
+#
+# Run from test/statistics/frequentist/:
+#   phon_stats -I ../lib test_gam_ml.phon
+# =====================================================================
+
+import stat_assert
+
+var ML_REF = ""
+var TP_DIR = ""
+var GAM_TEST = ""
+var GAM_EXT = ""
+var GAM_AR = ""
+try
+    ML_REF = resolve_sibling("reference_gam_ml.json")
+    TP_DIR = resolve_data_path("gam_fs_tp")
+    GAM_TEST = resolve_data_path("gam_test.csv")
+    GAM_EXT = resolve_data_path("gam_ext.csv")
+    GAM_AR = resolve_data_path("gam_ar.csv")
+catch err
+    ML_REF = "reference_gam_ml.json"
+    TP_DIR = "../../data/gam_fs_tp"
+    GAM_TEST = "../../data/gam_test.csv"
+    GAM_EXT = "../../data/gam_ext.csv"
+    GAM_AR = "../../data/gam_ar.csv"
+end
+var ml_root = load_reference(ML_REF)
+var ml_models = ml_root["models"]
+var ml_pairs = ml_root["compare"]
+var ml_traj = load(join_path(TP_DIR, "traj.tsv"))
+var ml_test = load(GAM_TEST)
+var ml_ext = load(GAM_EXT)
+var ml_ar = load(GAM_AR)
+# isB: 1 in condition B, 0 in A (the binary difference smooth of the tutorials).
+var ml_c = get_column(ml_traj, "c")
+var ml_isb = zeros(len(ml_c))
+for i = 1 to len(ml_c) do
+    if ml_c[i] == "B" then
+        ml_isb[i] = 1
+    end
+end
+add_column(ml_traj, ml_isb, "isB")
+
+function ml_true(label as String, cond as Boolean)
+    if cond then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+function ml_data(formula as String)
+    if contains(formula, "duration") then
+        if contains(formula, "y_beta") or contains(formula, "y_t ") then
+            return ml_ext
+        end
+        return ml_test
+    end
+    if contains(formula, "time") then
+        return ml_ar
+    end
+    return ml_traj
+end
+
+function ml_fit(spec as Object, crit as String)
+    var opts = {"fit_method": crit}
+    if contains(spec, "options") and spec["options"] != null then
+        opts["rho"] = spec["options"]["rho"]
+        opts["ar_start"] = spec["options"]["ar_start"]
+    end
+    return fit(spec["formula"], ml_data(spec["formula"]), spec["family"], opts)
+end
+
+start_section("ML fits against mgcv")
+
+var ml_tags = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "N1", "N2", "N3", "N4", "N5"]
+for t = 1 to len(ml_tags) do
+    var tag = ml_tags[t]
+    var rm = ml_models[tag]
+    var m = null
+    try
+        m = ml_fit(rm, "ML")
+    catch err
+        record_fail(tag & ": fit() threw exception: " & err.message)
+    end
+    if m != null then
+        # N3: s(duration) is a straight line (EDF 1.03). mgcv's Newton search stops at log10(λ) = 5.8, where the
+        # ML criterion still decreases; Phonometrica's ends on the bound of its search (12) with a score lower by
+        # 0.0013, which moves the log-likelihood by 0.028, the statistic of the smooth's test by 1.3 % and its
+        # p-value (0.0016, mgcv's 0.0019) by 15 %.
+        var tol_fit = 0.00001
+        var tol_edf = 0.01
+        if tag == "N3" then
+            tol_fit = 0.0001
+            tol_edf = 0.2
+        end
+        check_gam(tag, m, rm, tol_fit, 0.002, tol_edf)
+        check(tag & " ML score", m.smoothing_score, rm["fit"]["score"], 0.000001, 0.0)
+        ml_true(tag & " ML score " & m.smoothing_score & " not above mgcv's", m.smoothing_score <= rm["fit"]["score"] + 0.0000001 * abs(rm["fit"]["score"]))
+        ml_true(tag & " fit_method is ML (got " & m.fit_method & ")", m.fit_method == "ML")
+        ml_true(tag & " well identified", m.well_identified)
+    end
+end
+end_section()
+
+start_section("compare() against itsadug's compareML")
+
+# The row of the simpler model (by compareML's df) is the first one; the test is on the second.
+function ml_check_pair(tag as String, rf as Object, m1 as Object, m2 as Object, rtol as Number)
+    var ct = compare_table(m1, m2)
+    var sc = get_column(ct, "MLscore")
+    var dfs = get_column(ct, "MLdf")
+    var idx = get_column(ct, "Model")
+    var st = get_column(ct, "Status")
+    # The rows in the order of compareML's df: model 1 first unless it has more df.
+    var first = 1
+    if rf["df1"] > rf["df2"] then
+        first = 2
+    end
+    ml_true(tag & " row order", idx[1] == first)
+    var s1 = sc[1]
+    var s2 = sc[2]
+    var d1 = dfs[1]
+    var d2 = dfs[2]
+    if first == 2 then
+        s1 = sc[2]
+        s2 = sc[1]
+        d1 = dfs[2]
+        d2 = dfs[1]
+    end
+    check(tag & " score of model 1", s1, rf["score1"], rtol, 0.0)
+    check(tag & " score of model 2", s2, rf["score2"], rtol, 0.0)
+    check(tag & " compareML df of model 1", d1, rf["df1"], 0.0, 0.0)
+    check(tag & " compareML df of model 2", d2, rf["df2"], 0.0, 0.0)
+    var expect = rf["expect"]
+    if expect == "tested" then
+        ml_true(tag & " tested (status " & st[2] & ")", st[2] == "tested")
+        # C2 and C7: a difference smooth penalized to its null space (EDF 2 and 1), where mgcv's search stops while
+        # the ML criterion still decreases (log10(λ) 6.9 and 7.4; Phonometrica's: the bound, 12); the score of
+        # the larger model is then 0.0008 and 0.0002 lower than mgcv's, and the statistic larger by as much x 2.
+        check(tag & " chi-square", get_column(ct, "Chisq")[2], rf["chisq"], rtol * 100, 0.002)
+        check(tag & " df", get_column(ct, "df")[2], rf["df"], 0.0, 0.0)
+        check_pvalue(tag & " p", get_column(ct, "p")[2], rf["p"], 0.001)
+    elsif expect == "equal df" then
+        ml_true(tag & " not tested: the same df (status " & st[2] & ")", st[2] == "the same degrees of freedom")
+        ml_true(tag & " a note on the same df", contains(get_column(ct, "Note")[1], "have the same degrees of freedom"))
+    else
+        # "worse score" and "not nested": compareML gives no test for the first, a test for the second; the models
+        # are not nested in either (their design matrices show it), and compare() gives no test.
+        ml_true(tag & " not tested: not nested (status " & st[2] & ")", st[2] == "not nested")
+    end
+    return ct
+end
+
+var ml_pair_tags = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]
+var ml_pair_fits = {}
+for t = 1 to len(ml_pair_tags) do
+    var tag = ml_pair_tags[t]
+    var rf = ml_pairs[tag]
+    try
+        var m1 = ml_fit(rf["m1"], "ML")
+        var m2 = ml_fit(rf["m2"], "ML")
+        ml_pair_fits[tag] = [m1, m2]
+        ml_check_pair(tag, rf, m1, m2, 0.000001)
+    catch err
+        record_fail(tag & ": threw exception: " & err.message)
+    end
+end
+# The text compare() prints: the scores, compareML's df and the test.
+var c1 = ml_pair_fits["C1"]
+var c1_text = comparison_text(c1[1], c1[2])
+ml_true("text: ML score column", contains(c1_text, "ML score"))
+ml_true("text: the note on the test of ML scores", contains(c1_text, "tested on their ML scores, as itsadug's compareML"))
+ml_true("text: the comparison line", contains(c1_text, "2 vs 1"))
+end_section()
+
+start_section("REML and GCV fits are refitted by ML")
+
+for tag in ["C1", "C3", "C7", "C8"] do
+    var rf = ml_pairs[tag]
+    try
+        var r1 = ml_fit(rf["m1"], "REML")
+        var r2 = ml_fit(rf["m2"], "REML")
+        var ct = ml_check_pair(tag & " (REML fits)", rf, r1, r2, 0.000001)
+        ml_true(tag & " (REML fits): a note on the refit", contains(get_column(ct, "Note")[1], "refitted by ML for this comparison"))
+        ml_true(tag & " (REML fits): the models are unchanged", r1.fit_method == "REML" and r2.fit_method == "REML")
+    catch err
+        record_fail(tag & " (REML fits): threw exception: " & err.message)
+    end
+end
+# GCV (and UBRE) fits, and an ML fit with a REML fit.
+var g1 = ml_fit(ml_pairs["C2"]["m1"], "GCV")
+var g2 = ml_fit(ml_pairs["C2"]["m2"], "ML")
+var gct = ml_check_pair("C2 (GCV and ML fits)", ml_pairs["C2"], g1, g2, 0.000001)
+ml_true("C2 (GCV and ML fits): the note names GCV", contains(get_column(gct, "Note")[1], "selected by GCV and was refitted by ML"))
+var u1 = ml_fit(ml_pairs["C7"]["m1"], "GCV")
+var u2 = ml_fit(ml_pairs["C7"]["m2"], "REML")
+ml_check_pair("C7 (UBRE and REML fits)", ml_pairs["C7"], u1, u2, 0.000001)
+# Never on REML scores: the test of the REML fits is that of the ML fits, not of their REML criteria.
+var cr = ml_fit(ml_pairs["C1"]["m1"], "REML")
+var cr2 = ml_fit(ml_pairs["C1"]["m2"], "REML")
+var reml_chisq = 2 * (cr.smoothing_score - cr2.smoothing_score)
+ml_true("C1: the REML scores differ from the ML scores (" & reml_chisq & ")", abs(reml_chisq - ml_pairs["C1"]["chisq"]) > 0.1)
+end_section()
+
+start_section("Refused and noted")
+
+# Different rows: refused, as for every model.
+var mr1 = fit("y ~ s(t)", ml_traj, "gaussian", {"fit_method": "ML"})
+var mr2 = fit("y ~ s(t) + s(spk, bs=re)", load(join_path(TP_DIR, "dense.tsv")), "gaussian", {"fit_method": "ML"})
+try
+    var txt = comparison_text(mr1, mr2)
+    record_fail("different rows: compare() did not refuse")
+catch err
+    ml_true("different rows: refused (" & err.message & ")", contains(err.message, "not fitted to the same observations"))
+end
+# Different AR(1) coefficients: the scores, no test.
+var ref8 = ml_pairs["C8"]
+var a1 = ml_fit(ref8["m1"], "ML")
+var a2 = fit(ref8["m2"]["formula"], ml_ar, "gaussian", {"fit_method": "ML", "rho": 0.5, "ar_start": "start"})
+var act = compare_table(a1, a2)
+ml_true("different rho: no test (" & get_column(act, "Status")[2] & ")", get_column(act, "Status")[2] == "different AR(1) coefficients")
+ml_true("different rho: a warning", contains(get_column(act, "Warning")[1], "different coefficients rho"))
+ml_true("different rho: the scores are given", get_column(act, "MLscore")[1] > 0 and get_column(act, "MLscore")[2] > 0)
+# A GAM and a mixed model: no test, as before.
+var mm = fit("y ~ c + (1 | spk)", ml_traj, "gaussian", {"fit_method": "ML"})
+var mg = fit("y ~ c + s(t) + s(spk, bs=re)", ml_traj, "gaussian", {"fit_method": "ML"})
+var mct = compare_table(mm, mg)
+ml_true("GAM and mixed model: no test (" & get_column(mct, "Status")[2] & ")", get_column(mct, "Status")[2] == "smooth terms")
+var mct_s = get_column(mct, "MLscore")[1]
+ml_true("GAM and mixed model: no ML score", mct_s != mct_s)
+# rho = "auto" with ML: ρ by profile ML, then an ML fit, whose score is the
+# lowest over ρ (the profile's refinement is to 1e-5 in ρ).
+var msa = fit("y ~ vowel + s(time) + s(time, by=vowel)", ml_ar, "gaussian", {"fit_method": "ML", "rho": "auto", "series": "series"})
+ml_true("rho = auto: an ML fit", msa.fit_method == "ML")
+var foreach_rho = [msa.rho - 0.01, msa.rho + 0.01]
+for r in foreach_rho do
+    var mo = fit("y ~ vowel + s(time) + s(time, by=vowel)", ml_ar, "gaussian", {"fit_method": "ML", "rho": r, "series": "series"})
+    ml_true("rho = auto: the ML score at rho " & r & " is not lower", mo.smoothing_score >= msa.smoothing_score - 0.000001)
+end
+# fit_method = "ML" for a model without smooth terms: unchanged (a linear model).
+var lm1 = fit("y ~ c", ml_traj, "gaussian", {"fit_method": "ML"})
+ml_true("linear model: fit_method ML", lm1.fit_method == "ML")
+end_section()

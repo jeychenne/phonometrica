@@ -89,7 +89,9 @@ sat_true("Poisson GAM, GCV asked: UBRE (got " & crit_pois_gcv.fit_method & ")", 
 var crit_nb = fit("cnt ~ c + s(t)", fs_cnt, "negbin", {"fit_method": "GCV"})
 sat_true("negative binomial GAM, GCV asked: REML (got " & crit_nb.fit_method & ")", crit_nb.fit_method == "REML")
 sat_true("negative binomial GAM, GCV asked: note [" & crit_nb.warning & "]", contains(crit_nb.warning, "GCV/UBRE is not available for the negative binomial family"))
-sat_refused("ML for a GAM", "y ~ grp + s(t)", sat_traj, {"fit_method": "ML"}, "ML) selection of smoothing parameters is not available")
+# ML for a GAM (refused before fix batch 28): mgcv's method = "ML", without Satterthwaite's df (test_gam_ml.phon checks it against mgcv).
+var crit_ml = fit("y ~ grp + s(t)", sat_traj, "gaussian", {"fit_method": "ML"})
+sat_true("ML for a GAM: fit_method ML (got " & crit_ml.fit_method & ")", crit_ml.fit_method == "ML")
 var crit_lm = fit("y ~ grp + x", sat_re6, "gaussian", {"fit_method": "GCV"})
 sat_true("GCV for a linear model: ML (got " & crit_lm.fit_method & ")", crit_lm.fit_method == "ML")
 sat_true("GCV for a linear model: note [" & crit_lm.warning & "]", contains(crit_lm.warning, "this model has no smooth term"))

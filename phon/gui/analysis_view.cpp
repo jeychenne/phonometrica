@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <map>
 #include <tuple>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -3488,11 +3489,17 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 	}
 	std::string flbl_fmt = "%-" + std::to_string(flbl_width) + "s";
 
-	text += QString::asprintf((flbl_fmt + " %6s %10s %10s %12s\n").c_str(),
+	// Models with smooth terms compared by their ML scores (itsadug's
+	// compareML): the score and compareML's degrees of freedom.
+	const bool ml_scores = std::any_of(result.rows.begin(), result.rows.end(),
+	                                   [](const stats::AnovaRow &r) { return std::isfinite(r.ml_score); });
+	text += QString::asprintf((flbl_fmt + " %6s %10s %10s %12s").c_str(),
 	                           "", "npar", "AIC", "BIC", "logLik");
-	text += QString(flbl_width + 6 + 10 + 10 + 12 + 4, QChar('-')) + QStringLiteral("\n");
+	if (ml_scores) text += QString::asprintf(" %12s %6s", "ML score", "df");
+	text += QStringLiteral("\n");
+	text += QString(flbl_width + 6 + 10 + 10 + 12 + 4 + (ml_scores ? 20 : 0), QChar('-')) + QStringLiteral("\n");
 
-	std::string frow_fmt = flbl_fmt + " %6s %10.1f %10.1f %12.1f\n";
+	std::string frow_fmt = flbl_fmt + " %6s %10.1f %10.1f %12.1f";
 
 	for (auto &row : result.rows)
 	{
@@ -3503,14 +3510,35 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 		                           mlabel.toUtf8().constData(),
 		                           parameter_count(row.npar).toUtf8().constData(),
 		                           row.aic, row.bic, row.loglik);
+		if (ml_scores)
+		{
+			if (std::isfinite(row.ml_score))
+				text += QString::asprintf(" %12.2f %6s", row.ml_score, parameter_count(row.ml_df).toUtf8().constData());
+			else
+				text += QString::asprintf(" %12s %6s", "--", "--");
+		}
+		text += QStringLiteral("\n");
 	}
 
 	// ── Pairwise likelihood ratio tests ──────────────────────────────
 
 	if (result.has_tests())
 	{
-		text += QStringLiteral("\n\nPairwise likelihood ratio tests\n");
-		text += QStringLiteral("===============================\n\n");
+		const bool score_tests = std::any_of(result.pairs.begin(), result.pairs.end(), [](const stats::AnovaPair &p) {
+			return p.ml_scores && p.status == stats::LrtStatus::Tested;
+		});
+		if (score_tests)
+		{
+			// Chi-square tests of ML scores (models with smooth terms), and
+			// likelihood ratio tests if the comparison has other models.
+			text += QStringLiteral("\n\nPairwise chi-square tests\n");
+			text += QStringLiteral("=========================\n\n");
+		}
+		else
+		{
+			text += QStringLiteral("\n\nPairwise likelihood ratio tests\n");
+			text += QStringLiteral("===============================\n\n");
+		}
 
 		// Compute pair label width.
 		int fpw = 18;
@@ -6808,6 +6836,7 @@ QString AnalysisView::plotScript(Page page) const
 			// REML is the default of GAMs (their smoothing criterion) and of
 			// Gaussian mixed models: GCV and an ML mixed model must say so.
 			if (m.smoothing_by_gcv()) fit_args << QStringLiteral("fit_method = \"GCV\"");
+			else if (m.smoothing_by_ml()) fit_args << QStringLiteral("fit_method = \"ML\"");
 			else if (m.has_smooth_terms()) { /* REML, the default */ }
 			else if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
 			else if (m.is_gaussian() && m.has_random_effects()) fit_args << QStringLiteral("fit_method = \"ML\"");
@@ -9981,9 +10010,10 @@ void AnalysisView::updatePriorResidualVisibility()
 //     term): ML vs REML for the variance components;
 //   - GAMs (formula with an s(), te() or ti() term), any family: how the smoothing
 //     parameters are selected, GCV/UBRE (the first item, mgcv's default
-//     method = "GCV.Cp") or REML. The items are relabelled accordingly.
-//     Negative binomial, beta and Student t GAMs always use REML, so the
-//     row then shows REML, disabled.
+//     method = "GCV.Cp"), REML or ML (a third item, mgcv's method = "ML",
+//     added for GAMs only). The items are relabelled accordingly.
+//     Negative binomial, beta and Student t GAMs have no GCV/UBRE (REML is
+//     used when it is asked), so that item is then disabled.
 // For all other cases REML doesn't apply and the engine would coerce to ML
 // anyway. The row is always *visible* so the user can see the option exists;
 // it's *disabled* when not applicable, with a tooltip explaining why, so the
@@ -10002,9 +10032,23 @@ void AnalysisView::updateMethodVisibility()
 	bool is_gaussian = (family_data == QStringLiteral("gaussian"));
 	bool has_re = formula.contains(QStringLiteral("(")) && formula.contains(QStringLiteral("|"));
 	bool has_smooth = smooth_re.match(formula).hasMatch();
-	bool always_reml = has_smooth && (family_data == QStringLiteral("negbin")
-	                                  || family_data == QStringLiteral("beta")
-	                                  || family_data == QStringLiteral("student"));
+	bool no_gcv = has_smooth && (family_data == QStringLiteral("negbin")
+	                             || family_data == QStringLiteral("beta")
+	                             || family_data == QStringLiteral("student"));
+
+	// The third item, ML selection of smoothing parameters, exists for GAMs only.
+	if (has_smooth && m_method_combo->count() < 3)
+		m_method_combo->addItem(tr("ML"), QStringLiteral("ML"));
+	else if (!has_smooth && m_method_combo->count() > 2)
+	{
+		if (m_method_combo->currentIndex() == 2) m_method_combo->setCurrentIndex(1);
+		m_method_combo->removeItem(2);
+	}
+	// The GCV/UBRE item is disabled for the families that have no such criterion.
+	if (auto *items = qobject_cast<QStandardItemModel *>(m_method_combo->model()))
+	{
+		if (auto *item = items->item(0)) item->setEnabled(!no_gcv);
+	}
 
 	if (has_smooth)
 	{
@@ -10021,6 +10065,16 @@ void AnalysisView::updateMethodVisibility()
 		                                   "s(x, g, bs=fs), Gaussian models test their parametric terms\n"
 		                                   "with Satterthwaite's degrees of freedom."),
 		                            Qt::ToolTipRole);
+		m_method_combo->setItemData(2, tr("Smoothing parameters selected by maximum likelihood, as\n"
+		                                   "mgcv's method = \"ML\": the score that model comparison\n"
+		                                   "tests (itsadug's compareML). Models compared with each\n"
+		                                   "other are refitted by ML anyway; report the REML fit."),
+		                            Qt::ToolTipRole);
+		if (no_gcv)
+			m_method_combo->setItemData(0, tr("Negative binomial, beta and Student t GAMs have no GCV/UBRE\n"
+			                                   "criterion: their smoothing parameters are selected by REML\n"
+			                                   "or ML, which also estimate the family's extra parameter."),
+			                            Qt::ToolTipRole);
 	}
 	else
 	{
@@ -10039,19 +10093,8 @@ void AnalysisView::updateMethodVisibility()
 		                            Qt::ToolTipRole);
 	}
 
-	if (always_reml)
-	{
-		// The engine uses REML whatever is selected; show that, disabled.
-		QString reason = tr("Negative binomial, beta and Student t GAMs always select their smoothing\n"
-		                    "parameters by REML, which also estimates the family's extra parameter.");
+	if (no_gcv && m_method_combo->currentIndex() == 0)
 		m_method_combo->setCurrentIndex(1);
-		m_method_combo->setEnabled(false);
-		m_method_label->setEnabled(false);
-		m_method_combo->setToolTip(reason);
-		m_method_label->setToolTip(reason);
-		m_method_mode = 3;
-		return;
-	}
 
 	bool applicable = has_smooth || (is_gaussian && has_re);
 	// The default of the kind of model the row now applies to: REML for a

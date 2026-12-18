@@ -34,7 +34,7 @@
  *   Student t       glmmTMB's t_family diverges on a Hz-scale response, so the script fits a standardized response    *
  *                   and transforms back (exact for a location-scale family).                                          *
  *   smooths         GAMs go to mgcv::gam() with the basis spelled out (s(x) is "cr" here, "tp" in mgcv) and the       *
- *                   same criterion (GCV.Cp, or REML). mgcv cannot read non-syntactic names in such a formula, so the  *
+ *                   same criterion (GCV.Cp, REML or ML). mgcv cannot read non-syntactic names in such a formula, so   *
  *                   script aliases them. Compared per smooth: EDF and log10(sp), keyed by mgcv's label.               *
  *   AR(1)           Gaussian GAMs with AR(1) residuals go to mgcv::bam(rho, AR.start, discrete = FALSE). The series   *
  *                   columns are exported with the model; the script sorts by series and time if Phonometrica did,    *
@@ -817,18 +817,20 @@ std::string phon_version()
 }
 
 // Does Phonometrica (and hence the script) select a GAM's smoothing parameters
-// by REML? Negative binomial, beta and Student t GAMs always are, with their
-// extra parameter estimated jointly; otherwise only on request.
+// by REML or ML (a marginal likelihood) rather than GCV/UBRE? Negative
+// binomial, beta and Student t GAMs always do, with their extra parameter
+// estimated jointly; otherwise only on request.
 bool gam_reml(const Model &m)
 {
-	return m.method == Method::REML || m.family == "negbin" || m.family == "beta" || m.family == "student";
+	return m.method == Method::REML || m.method == Method::ML || m.family == "negbin" || m.family == "beta" ||
+	       m.family == "student";
 }
 
 std::string method_label(const Model &m)
 {
 	if (m.has_smooth_terms())
 	{
-		std::string crit = gam_reml(m) ? "REML" : m.family == "gaussian" ? "GCV" : "UBRE";
+		std::string crit = m.method == Method::ML ? "ML" : gam_reml(m) ? "REML" : m.family == "gaussian" ? "GCV" : "UBRE";
 		if (m.has_ar()) crit += ", AR(1) rho = " + fmt_num(m.ar.rho);
 		return crit;
 	}
@@ -1436,7 +1438,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 	{
 		const bool reml = gam_reml(m);
 		const std::string sum = "s" + idx;
-		if (reml && m.method != Method::REML)
+		if (reml && m.method != Method::REML && m.method != Method::ML)
 			out += "# Phonometrica always selects the smoothing parameters of a " + str(m.family) +
 			       " GAM by REML,\n# estimating the family's extra parameter jointly, as mgcv does.\n";
 		else if (!reml)
@@ -1457,8 +1459,13 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 			out += "# AR(1) residuals: mgcv::bam() with rho and AR.start (discrete = FALSE: the same\n";
 			out += "# fit as gam() on the AR-transformed data). Within each series, the residuals\n";
 			out += "# follow an AR(1) process with coefficient rho.\n";
+			if (m.method == Method::ML)
+				out += "# bam()'s method = \"ML\" maximizes an approximation of the likelihood on its QR-reduced\n"
+				       "# data that differs slightly from gam()'s, which Phonometrica follows (with bam()'s\n"
+				       "# AR(1) correction): expect small differences in the smoothing parameters and the score.\n";
 			if (m.ar.estimate)
-				out += "# rho was estimated by Phonometrica (profile REML); mgcv takes it as given, so the\n"
+				out += std::string("# rho was estimated by Phonometrica (profile ") + (m.method == Method::ML ? "ML" : "REML") +
+				       "); mgcv takes it as given, so the\n"
 				       "# comparison adds one parameter to mgcv's AIC and BIC, as Phonometrica counts it.\n";
 			if (!m.ar.time.empty())
 			{
@@ -1521,7 +1528,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		out += mod + " <- " + (m.has_ar() ? "bam(" : "gam(") + r_formula + ",\n";
 		if (!knots_arg.empty()) ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "knots = list(" + knots_arg + ")";
 		out += std::string(mod.size() + 8, ' ') + "data = " + df + ", family = " + plan.fam->mgcv +
-		       ", method = " + (reml ? "\"REML\"" : "\"GCV.Cp\"") + ar_args + ")\n";
+		       ", method = " + (m.method == Method::ML ? "\"ML\"" : reml ? "\"REML\"" : "\"GCV.Cp\"") + ar_args + ")\n";
 		out += sum + " <- summary(" + mod + ")\n";
 		out += "print(" + sum + ")\n";
 		out += "print(logLik(" + mod + "))\n";

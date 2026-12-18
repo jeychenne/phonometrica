@@ -157,7 +157,7 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 				opts.method = stats::Method::GCV;
 			else
 				iso.raise(String::format("[Value error] fit() options: \"fit_method\" must be "
-				                         "\"ML\" or \"REML\", or for a GAM \"REML\" or \"GCV\" (got \"%s\")",
+				                         "\"ML\" or \"REML\", or for a GAM \"REML\", \"ML\" or \"GCV\" (got \"%s\")",
 				                         val.data()),
 				          0);
 		}
@@ -1315,7 +1315,7 @@ void register_compare_table(Runtime &rt)
 			const intptr_t k = (intptr_t) result.rows.size();
 			const double nan = std::numeric_limits<double>::quiet_NaN();
 			Array<double> idx(k, 0.0), npar(k, 0.0), ll(k, 0.0), aic(k, 0.0), bic(k, 0.0), dev(k, 0.0);
-			Array<double> chisq(k, nan), df(k, nan), p(k, nan);
+			Array<double> chisq(k, nan), df(k, nan), p(k, nan), score(k, nan), score_df(k, nan);
 			Array<String> note(k, result.notes.empty() ? String("none") : joined(result.notes)), status(k, String("tested"));
 			Array<String> warning(k, result.warnings.empty() ? String("none") : joined(result.warnings));
 			for (intptr_t i = 0; i < k; i++)
@@ -1327,6 +1327,8 @@ void register_compare_table(Runtime &rt)
 				aic[i] = r.aic;
 				bic[i] = r.bic;
 				dev[i] = r.deviance;
+				score[i] = r.ml_score;
+				score_df[i] = r.ml_df;
 			}
 			for (auto &pr : result.pairs)
 			{
@@ -1346,6 +1348,8 @@ void register_compare_table(Runtime &rt)
 			ds->add_numeric_column(String("Chisq"), chisq.data(), k);
 			ds->add_numeric_column(String("df"), df.data(), k);
 			ds->add_numeric_column(String("p"), p.data(), k);
+			ds->add_numeric_column(String("MLscore"), score.data(), k);
+			ds->add_numeric_column(String("MLdf"), score_df.data(), k);
 			ds->add_text_column(String("Status"), status);
 			ds->add_text_column(String("Note"), note);
 			ds->add_text_column(String("Warning"), warning);

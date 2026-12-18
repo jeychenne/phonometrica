@@ -6,10 +6,11 @@ Libraries
 ---------
 
 Phonometrica uses (parts of) the following open source libraries, sometimes with modifications. Fast Track is not
-included as code: Phonometrica reimplements its method. librosa, mgcv, lmerTest, DHARMa, loo, R and NumPy are not
-included as libraries either: some of their routines are translated or adapted in Phonometrica's own source files, which
-carry their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the parts
-adapted from Praat, librosa, Fast Track, mgcv, lmerTest, DHARMa, loo, R and NumPy, and :ref:`ack-references` for the
+included as code: Phonometrica reimplements its method. librosa, mgcv, itsadug, lmerTest, DHARMa, loo, R and NumPy are
+not included as libraries either: some of their routines are translated or adapted in Phonometrica's own source files,
+which carry their copyright notices, and some of their methods are reimplemented. See :ref:`ack-methods` below for the
+parts adapted from Praat, librosa, Fast Track, mgcv, itsadug, lmerTest, DHARMa, loo, R and NumPy, and
+:ref:`ack-references` for the
 programs that Phonometrica follows as references without including any of their code.
 
 .. list-table::
@@ -56,6 +57,10 @@ programs that Phonometrica follows as references without including any of their 
      - Mike Perkins
      - BSD-3-Clause
      - `cardinalpeak.com <https://www.cardinalpeak.com/blog/a-c-class-to-implement-low-pass-high-pass-and-band-pass-filters>`_
+   * - itsadug
+     - Jacolien van Rij, Martijn Wieling and R. Harald Baayen (contributor: Hedderik van Rijn)
+     - GPL-2+
+     - `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_
    * - LBFGS++
      - Yixuan Qiu, based on work by Naoaki Okazaki
      - MIT
@@ -200,7 +205,8 @@ its validation suite. No code of theirs is used. The versions are those of the v
    * - `itsadug <https://CRAN.R-project.org/package=itsadug>`_ 2.4.1
      - Jacolien van Rij, Martijn Wieling and R. Harald Baayen (contributor: Hedderik van Rijn)
      - GPL-2+
-     - Terminology ("normalized residuals")
+     - Terminology ("normalized residuals"); the rule of ``compareML`` is adapted (see :ref:`ack-methods`), and
+       ``compare()`` between GAMs is validated against it
    * - `Kaldi <https://kaldi-asr.org>`_, through torchaudio 2.11 (``torchaudio.compliance.kaldi``)
      - Daniel Povey and the Kaldi contributors; the PyTorch contributors
      - Apache-2.0 / BSD-2-Clause
@@ -316,8 +322,11 @@ below). The parts reimplemented are:
   read: the construction follows the publication and was checked on mgcv's model matrices;
 - a penalized iteratively re-weighted least squares fit with step halving as in ``gam.fit3`` (with Phonometrica's own
   weights, convergence rule and thresholds), and smoothing-parameter selection by GCV or UBRE (``method =
-  "GCV.Cp"``) and by REML, Laplace-approximate for non-Gaussian families
-  (``method = "REML"``; Wood 2011), scored on the converged fit as mgcv's outer iteration;
+  "GCV.Cp"``), by REML (``method = "REML"``) and by ML (``method = "ML"``: the criterion of REML with the unpenalized
+  coefficients left out of the integral, the score of ``gam.fit3`` with ``remlInd = 0``), Laplace-approximate for
+  non-Gaussian families (Wood 2011), scored on the converged fit as mgcv's outer iteration. The ML criterion is
+  computed from the factor of the REML criterion through the block of the inverse Hessian on the null space of the
+  penalties, a form of Phonometrica's own, checked against mgcv's scores;
 - for the negative binomial, beta and Student *t* GAMs, the joint estimation of the family's extra parameter with the
   smoothing parameters by Laplace REML, and the covariance matrix and effective degrees of freedom computed from the
   expected weights at convergence, as mgcv's extended families ``nb()``, ``betar()`` and ``scat()`` do (Wood, Pya &
@@ -335,7 +344,7 @@ below). The parts reimplemented are:
   and the test of a random-effect smooth of ``reTest`` with ``recov`` (Wood 2013b), and the reference distribution of
   ``psum.chisq``, which Phonometrica evaluates by Imhof's method where mgcv uses Davies' algorithm;
 - the AR(1) residual model of ``bam()``: the transform of ``bam.fit`` with ``AR.start``, the log-determinant correction
-  of the REML score and of the AIC, and the normalized residuals of ``AR.resid``;
+  of the REML and ML scores and of the AIC, and the normalized residuals of ``AR.resid``;
 - the evaluation of the smooths at new data of ``predict.gam`` (``Predict.matrix``), and mgcv's labels of the terms.
 
 How the code relates to mgcv's source: the test of a spline smooth (``wood_test_stat``) is a line-by-line C++
@@ -361,8 +370,19 @@ Wood 2013a, 2013b, Wood, Pya & Säfken 2016).
 The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
 package, by Jacolien van Rij, Martijn Wieling and R. Harald Baayen, with Hedderik van Rijn as contributor (GPL-2+),
 see `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_. itsadug's ``resid_gam()``
-differs from them by a factor :math:`\sqrt{1 - \rho^2}` and drops the first observation of each series; no itsadug
-code is used. Wieling (2018) presents AR(1) GAMs for phonetic data.
+differs from them by a factor :math:`\sqrt{1 - \rho^2}` and drops the first observation of each series. Wieling (2018)
+presents AR(1) GAMs for phonetic data.
+
+The comparison of GAMs by their ML scores in ``compare()`` adapts the rule of itsadug's ``compareML`` (version 2.4.1,
+read in its source; GPL-2 or later): the chi-squared test on twice the difference of the ML scores of two models, with
+as many degrees of freedom as the difference in their numbers of smoothing parameters, parametric coefficients and
+null-space dimensions of the smooths, given when the model with more degrees of freedom has the lower score, and no
+test when the counts are equal or that model has the higher score. The refit by ML of models fitted by REML or GCV and
+the refusals (models not nested, different AR(1) coefficients, different observations) are Phonometrica's own. The
+results are validated against itsadug 2.4.1. If you report such a test, please cite:
+
+- van Rij, J., Wieling, M., Baayen, R.H. & van Rijn, H. (2022). itsadug: Interpreting time series and autocorrelated
+  data using GAMMs. R package version 2.4.1. https://CRAN.R-project.org/package=itsadug
 
 Satterthwaite's degrees of freedom for the tests of Gaussian mixed models are adapted from the R package lmerTest,
 version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen (GPL-2 or later): the
@@ -428,7 +448,7 @@ log-gamma function of the samplers are adapted from NumPy's ``random_poisson_ptr
 distributed under the 3-Clause BSD License. NumPy's notices are in ``phon/analysis/BSD-NumPy.txt`` and in
 :doc:`notices`.
 
-The code translated or adapted from mgcv, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa and loo
+The code translated or adapted from mgcv, itsadug, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa and loo
 (GPL-3 or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
 BSD License allows its inclusion provided that its notice is kept.
 

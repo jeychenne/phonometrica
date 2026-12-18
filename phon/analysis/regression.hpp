@@ -156,9 +156,25 @@ struct SmoothColumnRange
 };
 
 
+//! The penalties of a GAM fitted in this session and the number of its
+//! parametric columns (Model::gam_refit).
+struct GamRefit
+{
+	std::vector<SmoothColumnRange> ranges;
+	intptr_t n_parametric = 0;
+};
+
+//! The same frequentist GAM with its smoothing parameters selected by ML
+//! (Method::ML), from the response, design and penalties stored with it, for
+//! compare(); an AR(1) model keeps its ρ. Throws if the model has no
+//! gam_refit (a model loaded from a saved analysis) or no stored data.
+Model refit_gam_ml(const Model &m);
+
 //! Fits a penalized linear regression model (Gaussian GAM) via penalized OLS
-//! with one smoothing parameter per penalty selected by GCV (mgcv's default
-//! method = "GCV.Cp") or, if reml is set, by REML (method = "REML").
+//! with one smoothing parameter per penalty selected by GCV (Method::GCV,
+//! mgcv's default method = "GCV.Cp"), by REML (Method::REML, method = "REML")
+//! or by ML (Method::ML, method = "ML": the Laplace approximate marginal
+//! likelihood with the unpenalized coefficients as fixed parameters).
 //!
 //! \param y response vector (n observations).
 //! \param X augmented design matrix (n × p, parametric + smooth basis columns).
@@ -189,7 +205,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
                    const std::vector<SmoothColumnRange> &smooth_ranges = {},
                    FittingCallback progress = nullptr,
                    const Array<double> &offset = Array<double>(),
-                   bool reml = false,
+                   Method method = Method::GCV,
                    double ar_rho = 0,
                    const std::vector<intptr_t> &ar_starts = {},
                    const PriorSpec *priors = nullptr,
@@ -199,11 +215,12 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 
 //! Fits a penalized GLM (non-Gaussian GAM) via penalized IWLS, with one
 //! smoothing parameter per penalty selected by outer iteration as in mgcv's
-//! method = "GCV.Cp" (UBRE, for Poisson and binomial) or, if reml is set,
-//! by REML (Laplace approximate marginal likelihood). Negative binomial,
-//! beta and Student t always use REML, as mgcv does for its extended
-//! families, with their extra parameters (θ; φ; σ and ν) estimated jointly
-//! with λ. Each candidate is scored on the converged P-IRLS fit. A
+//! method = "GCV.Cp" (UBRE, for Poisson and binomial; Method::GCV), by REML
+//! (Laplace approximate restricted marginal likelihood; Method::REML) or by
+//! ML (Laplace approximate marginal likelihood, mgcv's method = "ML";
+//! Method::ML). Negative binomial, beta and Student t use REML when GCV is
+//! asked, as mgcv does for its extended families, with their extra
+//! parameters (θ; φ; σ and ν) estimated jointly with λ (by ML under ML). Each candidate is scored on the converged P-IRLS fit. A
 //! frequentist Student-t GAM is fitted on the response divided by a robust
 //! scale and carried back, so that it is the same model in every unit of the
 //! response (see regression.cpp, penalized_glm). A smoothing parameter on the
@@ -229,7 +246,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
                     FittingCallback progress = nullptr,
                     int max_iter = 50,
                     const Array<double> &offset = Array<double>(),
-                    bool reml = false,
+                    Method method = Method::GCV,
                     const PriorSpec *priors = nullptr,
                     const Array<String> *coef_names = nullptr);
 
@@ -241,7 +258,7 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 //! "Derivative-based smoothing-parameter search", and tools/test_smoothing_search.cpp.
 struct SmoothingDerivativeCheck
 {
-	std::string criterion;     // "REML", "GCV", "Laplace REML", "UBRE"
+	std::string criterion;     // "REML", "ML", "GCV", "Laplace REML", "Laplace ML", "UBRE"
 	int dimension = 0;         // number of coordinates
 	double value = 0;          // criterion at the point checked
 	double gradient_error = 0; // max |analytic − finite difference|

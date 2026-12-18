@@ -53,6 +53,14 @@ public:
 	/// meant for formulas of x only.
 	void parse(const std::string &formula, const std::vector<std::string> &variables);
 
+	/// Parse a formula over `n` columns (1 ≤ n ≤ 9): the variables are x1 ... xn, and x, y, z are aliases of x1, x2,
+	/// x3. A formula uses one style or the other, and a variable beyond xn is an error ("not bound to a column").
+	/// Evaluate it with evaluate(values), the values of x1 ... xn in that order.
+	void parse_columns(const std::string &formula, int n);
+
+	/// Indices (0-based) of the columns read by a formula parsed with parse_columns().
+	std::vector<int> used_columns() const;
+
 	/// Evaluate the parsed formula for a given value of x.
 	/// Returns NaN for domain errors (e.g. log of a negative number).
 	double evaluate(double x) const;
@@ -76,6 +84,20 @@ public:
 	/// Returns an empty string on success, or an error message on failure.
 	static std::string validate(const std::string &formula);
 	static std::string validate(const std::string &formula, const std::vector<std::string> &variables);
+	static std::string validate_columns(const std::string &formula, int n);
+
+	/// `formula` (over `names.size()` columns, see parse_columns()) with each variable replaced by the name in `names`,
+	/// e.g. "y - x" with {"F1", "F2"} gives "F2 - F1". With `wrap`, a name that holds a space or an operator is put in
+	/// parentheses. Numbers, function names and constants are kept as they are.
+	static std::string substitute_columns(const std::string &formula, const std::vector<std::string> &names, bool wrap);
+
+	/// Unit of the values computed by `formula` over columns whose units are `units` (see parse_columns()). One column:
+	/// transformed_unit(). Several: "Hz" for y - x on two columns in Hz, no unit for y / x on two columns in Hz, "Hz²"
+	/// for x^2 on Hz; otherwise the formula with the units in place of the variables if every column has one.
+	static std::string column_unit(const std::string &formula, const std::vector<std::string> &units);
+
+	/// Maximum number of columns of a formula.
+	static constexpr int max_columns = 9;
 
 private:
 
@@ -84,8 +106,12 @@ private:
 
 	enum class Func {
 		Log, Log10, Log2, Sqrt, Abs, Exp, Round, Floor, Ceil,
-		Bark, Erb, Mel, St, Pow, Sin, Cos, Tan
+		Bark, Erb, Mel, St, Pow, Sin, Cos, Tan,
+		// Functions of any number of arguments (in Node::args).
+		Min, Max, Mean, Sum, Hypot
 	};
+
+	static bool is_variadic(Func f) { return f >= Func::Min; }
 
 	struct Node {
 		enum class Kind { Num, Var, BinOp, Neg, Call };
@@ -95,6 +121,7 @@ private:
 		Func func = Func::Log;
 		int var = 0;          // index of the variable (Kind::Var)
 		NodePtr left, right;
+		std::vector<NodePtr> args;   // arguments of a variadic function
 	};
 
 	enum class Tok { Num, Id, Plus, Minus, Star, Slash, Caret, LPar, RPar, Comma, End };
@@ -106,11 +133,19 @@ private:
 		double num = 0;
 		std::string id;
 		const std::vector<std::string> *vars = nullptr;   // variable names; null: x only
+		int columns = 0;          // parse_columns(): number of columns (x1 ... xn, aliases x, y, z)
+		unsigned used = 0;        // parse_columns(): bit mask of the columns read
+		bool letters = false;     // parse_columns(): the formula uses x, y, z
+		bool numbered = false;    // parse_columns(): the formula uses x1, x2...
 
 		void next();
 	};
 
-	void parse_with(const std::string &formula, const std::vector<std::string> *variables);
+	void parse_with(const std::string &formula, const std::vector<std::string> *variables, int columns = 0);
+
+	// Column of the variable `name` in a formula over columns (x, y, z: 0, 1, 2; x1 ... x9: 0 ... 8), or -1. `letter`
+	// says which style the name has.
+	static int column_of(const std::string &name, bool *letter = nullptr);
 
 	static NodePtr pExpr(Lex &L);
 	static NodePtr pTerm(Lex &L);
@@ -125,6 +160,7 @@ private:
 	static Func lookupFunc(const std::string &name);
 
 	NodePtr m_root;
+	unsigned m_used = 0;
 };
 
 } // namespace phonometrica

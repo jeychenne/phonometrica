@@ -1,0 +1,641 @@
+{
+  "models": {
+    "G1": {
+      "formula": "y ~ s(t)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1870.50336,
+        "score": 1879.378390089,
+        "scale": 1.426925643,
+        "r2_adj": 0.132195
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [0.4057191477],
+        "se": [0.04391060122]
+      },
+      "smooths": {
+        "names": ["s(t)"],
+        "edf": [5.6334879],
+        "ref_df": [6.725363],
+        "F": [24.041102],
+        "p": [0],
+        "log10_sp": [2.314668]
+      }
+    },
+    "G2": {
+      "formula": "y ~ c + s(t) + s(t, by=c)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1869.393201,
+        "score": 1878.274344521,
+        "scale": 1.426789109,
+        "r2_adj": 0.132361
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3616104754, 0.0882173447],
+        "se": [0.06209302591, 0.08781279938]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t):c.ordB"],
+        "edf": [5.6354781, 1.001641],
+        "ref_df": [6.727423, 1.003255],
+        "F": [22.019082, 1.190333],
+        "p": [0, 0.275416],
+        "log10_sp": [2.313866, 6.864014]
+      }
+    },
+    "G3": {
+      "formula": "y ~ c + s(t, by=c)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1869.280445,
+        "score": 1883.827395941,
+        "scale": 1.428924975,
+        "r2_adj": 0.129761
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3616104754, 0.0882173447],
+        "se": [0.06218597753, 0.08794425282]
+      },
+      "smooths": {
+        "names": ["s(t):cA", "s(t):cB"],
+        "edf": [5.0556992, 4.9331182],
+        "ref_df": [6.107939, 5.972901],
+        "F": [14.847292, 11.476169],
+        "p": [0, 0],
+        "log10_sp": [2.247122, 2.298012]
+      }
+    },
+    "G4": {
+      "formula": "y ~ s(t) + s(t, by=isB)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1869.393202,
+        "score": 1878.274315926,
+        "scale": 1.42678907,
+        "r2_adj": 0.132361
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [0.3616104754],
+        "se": [0.06209302423]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t):isB"],
+        "edf": [5.635479, 2.0015823],
+        "ref_df": [6.727424, 2.003139],
+        "F": [22.019194, 1.099971],
+        "p": [0, 0.333202],
+        "log10_sp": [2.313866, 6.879854]
+      }
+    },
+    "G5": {
+      "formula": "y ~ c + s(t) + s(spk, bs=re)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1259.582903,
+        "score": 1319.258745698,
+        "scale": 0.8066725093,
+        "r2_adj": 0.722659
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3616104754, 0.0882173447],
+        "se": [0.2955228288, 0.04964726095]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(spk)"],
+        "edf": [6.733823, 14.8934104],
+        "ref_df": [7.786361, 15],
+        "F": [66.18849, 148.75259],
+        "p": [0, 0],
+        "log10_sp": [1.874974, -0.325735]
+      }
+    },
+    "G6": {
+      "formula": "y ~ s(t) + s(t, spk, bs=fs, m=1, k=5)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -755.242665,
+        "score": 940.0347310268,
+        "scale": 0.5141341078,
+        "r2_adj": 0.887339
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [0.4057191477],
+        "se": [0.2941888268]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t,spk)"],
+        "edf": [7.2614569, 69.9509046],
+        "ref_df": [8.143774, 79],
+        "F": [13.964626, 89.005988],
+        "p": [0, 0],
+        "log10_sp": [1.544261, -1.09635, -2.235729]
+      }
+    },
+    "G7": {
+      "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -743.979377,
+        "score": 936.1182789935,
+        "scale": 0.5088747127,
+        "r2_adj": 0.889632
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3616104754, 0.0882173447],
+        "se": [0.2473678966, 0.03131907355]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t):c.ordB", "s(t,spk)"],
+        "edf": [7.3260955, 1.001057, 68.6352622],
+        "ref_df": [8.216851, 1.002109, 78],
+        "F": [11.319214, 9.368751, 92.105516],
+        "p": [0, 0.00225539, 0],
+        "log10_sp": [1.537468, 7.048516, -1.200545, -1.707663, -2.258486]
+      }
+    },
+    "G8": {
+      "formula": "y ~ grp + s(t) + s(t, spk, bs=fs, m=1, k=5)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -755.243241,
+        "score": 939.8523977257,
+        "scale": 0.5141349033,
+        "r2_adj": 0.887339
+      },
+      "fixef": {
+        "names": ["(Intercept)", "grpG2"],
+        "estimate": [0.5823676174, -0.3532969394],
+        "se": [0.4113311215, 0.5817100507]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t,spk)"],
+        "edf": [7.2614569, 68.9528632],
+        "ref_df": [8.143774, 78],
+        "F": [13.964583, 88.548597],
+        "p": [0, 0],
+        "log10_sp": [1.544261, -1.09635, -2.2258]
+      }
+    },
+    "G9": {
+      "formula": "y_gauss ~ vowel + te(duration, age, k=c(6, 4))",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 840,
+        "loglik": -4154.180084,
+        "score": 4170.886417726,
+        "scale": 34.30984548,
+        "r2_adj": 0.604977
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli", "vowelu"],
+        "estimate": [576.9050128, -56.54230165, -87.9549329],
+        "se": [2.066831262, 2.963663446, 2.92764746]
+      },
+      "smooths": {
+        "names": ["te(duration,age)"],
+        "edf": [11.8500879],
+        "ref_df": [14.094616],
+        "F": [30.594488],
+        "p": [0],
+        "log10_sp": [2.080356, -0.342336]
+      }
+    },
+    "G10": {
+      "formula": "y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duration, age)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 840,
+        "loglik": -4467.542061,
+        "score": 4477.017669374,
+        "scale": 49.67098356,
+        "r2_adj": 0.172077
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [528.8847773],
+        "se": [1.71601253]
+      },
+      "smooths": {
+        "names": ["s(duration)", "s(age)", "ti(duration,age)"],
+        "edf": [1.6668503, 4.7075278, 2.4079926],
+        "ref_df": [2.063861, 5.59936, 3.35817],
+        "F": [15.064055, 26.150303, 0.484361],
+        "p": [7.26341e-07, 0, 0.688897],
+        "log10_sp": [4.118444, 2.07878, 2.44384, 1.642226]
+      }
+    },
+    "N1": {
+      "formula": "bin ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)",
+      "family": "binomial",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -534.334905,
+        "score": 602.8847111517
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3468082577, 0.02064543452],
+        "se": [0.3097098933, 0.1436869914]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t,spk)"],
+        "edf": [4.8059008, 39.1139482],
+        "ref_df": [5.810271, 79],
+        "F": [27.536942, 218.90471],
+        "p": [0.000107443, 0],
+        "log10_sp": [1.874043, -0.520549, -1.651084]
+      }
+    },
+    "N2": {
+      "formula": "cnt ~ c + s(t) + s(spk, bs=re)",
+      "family": "poisson",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 1056,
+        "loglik": -1823.548622,
+        "score": 1865.447359279
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.6875965664, 0.006722714395],
+        "se": [0.11402675, 0.04099623469]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(spk)"],
+        "edf": [5.2442957, 14.4007793],
+        "ref_df": [6.310272, 15],
+        "F": [94.269161, 563.192427],
+        "p": [0, 0],
+        "log10_sp": [2.814323, 0.714485]
+      }
+    },
+    "N3": {
+      "formula": "y_nb ~ s(duration, k=8)",
+      "family": "negbin",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 840,
+        "loglik": -2734.117004,
+        "score": 2734.146326383,
+        "theta": 1.3888735
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [2.223258422],
+        "se": [0.03141119884]
+      },
+      "smooths": {
+        "names": ["s(duration)"],
+        "edf": [1.0302068],
+        "ref_df": [1.059745],
+        "F": [10.068685],
+        "p": [0.00190837],
+        "log10_sp": [5.794102]
+      }
+    },
+    "N4": {
+      "formula": "y_beta ~ s(duration, k=8) + s(age, k=8)",
+      "family": "beta",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 840,
+        "loglik": 698.815078,
+        "score": -686.926203026,
+        "phi": 15.355932
+      },
+      "fixef": {
+        "names": ["(Intercept)"],
+        "estimate": [-0.7769040064],
+        "se": [0.01902757783]
+      },
+      "smooths": {
+        "names": ["s(duration)", "s(age)"],
+        "edf": [6.1550528, 1.0006264],
+        "ref_df": [6.756442, 1.001252],
+        "F": [1158.649519, 44.508478],
+        "p": [0, 0],
+        "log10_sp": [1.88393, 7.863836]
+      }
+    },
+    "N5": {
+      "formula": "y_t ~ vowel + s(duration, k=8)",
+      "family": "student",
+      "method": "ML",
+      "options": null,
+      "fit": {
+        "nobs": 840,
+        "loglik": -3932.281531,
+        "score": 3944.915111446,
+        "nu": 3.7042131,
+        "sigma": 19.704854
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli", "vowelu"],
+        "estimate": [509.9791712, -5.154853835, -4.494753328],
+        "se": [1.400372901, 1.99790075, 1.986090831]
+      },
+      "smooths": {
+        "names": ["s(duration)"],
+        "edf": [6.3006912],
+        "ref_df": [6.831105],
+        "F": [2868.505234],
+        "p": [0],
+        "log10_sp": [-1.492061]
+      }
+    },
+    "G11": {
+      "formula": "y_ar ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, m=1, k=5)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": {
+        "rho": 0.6,
+        "ar_start": "start"
+      },
+      "fit": {
+        "nobs": 1056,
+        "loglik": -512.135382,
+        "score": 678.4634343154,
+        "scale": 0.5007528451,
+        "r2_adj": 0.896063
+      },
+      "fixef": {
+        "names": ["(Intercept)", "cB"],
+        "estimate": [0.3110590362, 0.1415607162],
+        "se": [0.2868273712, 0.05463661522]
+      },
+      "smooths": {
+        "names": ["s(t)", "s(t):c.ordB", "s(t,spk)"],
+        "edf": [8.1716139, 1.0000005, 68.9669864],
+        "ref_df": [8.697624, 1.000001, 79],
+        "F": [24.551025, 6.120889, 30.003292],
+        "p": [0, 0.0135283, 0],
+        "log10_sp": [1.498065, 10.295164, -1.027501, -2.229704]
+      },
+      "bam_score": 678.47967311
+    },
+    "G12": {
+      "formula": "y ~ vowel + s(time) + s(time, by=vowel)",
+      "family": "gaussian",
+      "method": "ML",
+      "options": {
+        "rho": 0.6,
+        "ar_start": "start"
+      },
+      "fit": {
+        "nobs": 1260,
+        "loglik": -5342.246487,
+        "score": 5367.684400798,
+        "scale": 20.90522546,
+        "r2_adj": 0.987112
+      },
+      "fixef": {
+        "names": ["(Intercept)", "voweli"],
+        "estimate": [783.6512515, -410.8943286],
+        "se": [1.588012189, 2.246025225]
+      },
+      "smooths": {
+        "names": ["s(time)", "s(time):vowel.ordi"],
+        "edf": [6.91669, 7.4613964],
+        "ref_df": [7.996099, 8.366247],
+        "F": [115.935539, 196.926155],
+        "p": [0, 0],
+        "log10_sp": [1.717595, 1.234452]
+      },
+      "bam_score": 5368.18227233
+    }
+  },
+  "compare": {
+    "C1": {
+      "m1": {
+        "formula": "y ~ s(t) + s(t, spk, bs=fs, m=1, k=5)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, m=1, k=5)",
+        "family": "gaussian"
+      },
+      "score1": 940.0347310268,
+      "score2": 931.4746082504,
+      "df1": 5,
+      "df2": 8,
+      "chisq": 17.12024555,
+      "df": 3,
+      "p": 0.0006676160645,
+      "compareML_tests": true,
+      "expect": "tested"
+    },
+    "C2": {
+      "m1": {
+        "formula": "y ~ s(t)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ s(t) + s(t, by=isB)",
+        "family": "gaussian"
+      },
+      "score1": 1879.378390089,
+      "score2": 1878.274315926,
+      "df1": 3,
+      "df2": 6,
+      "chisq": 2.208148326,
+      "df": 3,
+      "p": 0.5303451889,
+      "compareML_tests": true,
+      "expect": "tested"
+    },
+    "C3": {
+      "m1": {
+        "formula": "y ~ c + s(t)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ c + s(t) + s(spk, bs=re)",
+        "family": "gaussian"
+      },
+      "score1": 1878.872664691,
+      "score2": 1319.258745698,
+      "df1": 4,
+      "df2": 5,
+      "chisq": 1119.227838,
+      "df": 1,
+      "p": 2.187039501e-245,
+      "compareML_tests": true,
+      "expect": "tested"
+    },
+    "C4": {
+      "m1": {
+        "formula": "y ~ c",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ c + s(t)",
+        "family": "gaussian"
+      },
+      "score1": 1947.756018455,
+      "score2": 1878.872664691,
+      "df1": 2,
+      "df2": 4,
+      "chisq": 137.7667075,
+      "df": 2,
+      "p": 1.214337944e-30,
+      "compareML_tests": true,
+      "expect": "tested"
+    },
+    "C5": {
+      "m1": {
+        "formula": "y ~ s(t, k=5)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ s(t, k=10)",
+        "family": "gaussian"
+      },
+      "score1": 1877.969756754,
+      "score2": 1879.378390089,
+      "df1": 3,
+      "df2": 3,
+      "chisq": 2.81726667,
+      "df": 0,
+      "p": null,
+      "compareML_tests": false,
+      "expect": "equal df"
+    },
+    "C6": {
+      "m1": {
+        "formula": "y ~ s(t) + s(spk, bs=re)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ c + grp + s(t)",
+        "family": "gaussian"
+      },
+      "score1": 1320.838057144,
+      "score2": 1870.694280834,
+      "df1": 4,
+      "df2": 5,
+      "chisq": 1099.712447,
+      "df": 1,
+      "p": null,
+      "compareML_tests": false,
+      "expect": "worse score"
+    },
+    "C7": {
+      "m1": {
+        "formula": "bin ~ s(t)",
+        "family": "binomial"
+      },
+      "m2": {
+        "formula": "bin ~ c + s(t) + s(t, by=c)",
+        "family": "binomial"
+      },
+      "score1": 704.4209325191,
+      "score2": 704.3006439232,
+      "df1": 3,
+      "df2": 6,
+      "chisq": 0.2405771916,
+      "df": 3,
+      "p": 0.9707872609,
+      "compareML_tests": true,
+      "expect": "tested"
+    },
+    "C9": {
+      "m1": {
+        "formula": "y ~ c + s(t)",
+        "family": "gaussian"
+      },
+      "m2": {
+        "formula": "y ~ grp + s(t) + s(spk, bs=re)",
+        "family": "gaussian"
+      },
+      "score1": 1878.872664691,
+      "score2": 1320.655723841,
+      "df1": 4,
+      "df2": 5,
+      "chisq": 1116.433882,
+      "df": 1,
+      "p": 8.85315988e-245,
+      "compareML_tests": true,
+      "expect": "not nested"
+    },
+    "C8": {
+      "m1": {
+        "formula": "y ~ s(time)",
+        "family": "gaussian",
+        "options": {
+          "rho": 0.6,
+          "ar_start": "start"
+        }
+      },
+      "m2": {
+        "formula": "y ~ vowel + s(time) + s(time, by=vowel)",
+        "family": "gaussian",
+        "options": {
+          "rho": 0.6,
+          "ar_start": "start"
+        }
+      },
+      "score1": 7454.407434954,
+      "score2": 5367.684400798,
+      "df1": 3,
+      "df2": 6,
+      "chisq": 4173.446068,
+      "df": 3,
+      "p": 0,
+      "compareML_tests": true,
+      "expect": "tested",
+      "bam": {
+        "score1": 7454.5216928728,
+        "score2": 5368.18227232985,
+        "chisq": 4172.6788410859
+      }
+    }
+  },
+  "meta": {
+    "engine": "mgcv::gam, bam; itsadug::compareML",
+    "version": "mgcv 1.9.3 itsadug 2.4.1",
+    "R_version": "R version 4.5.0 (2025-04-11)",
+    "data": "gam_fs_tp/traj.tsv, gam_test.csv, gam_ext.csv, gam_ar.csv",
+    "generated": "2026-12-18 17:28:52 EST"
+  }
+}

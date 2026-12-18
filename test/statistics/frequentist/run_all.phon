@@ -222,6 +222,12 @@ import test_gam_b15
 # models fitted to different rows, against lm, glm and lmer.
 import test_model_comparison
 
+# Fix batch 28: ML selection of the smoothing parameters of GAMs
+# (fit_method = "ML") against mgcv 1.9-3, and compare() between GAMs on their
+# ML scores against itsadug 2.4.1's compareML (with the refit of REML and GCV
+# fits, and the pairs without a test).
+import test_gam_ml
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.
