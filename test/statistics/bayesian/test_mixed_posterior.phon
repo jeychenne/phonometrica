@@ -10,10 +10,10 @@
 # gaps measured with the engine of fix batch 18, given in each section.
 #
 #  1. Gaussian random intercepts: the mode of the posterior of
-#     (sd(g), sd(residual)) and the Laplace log marginal likelihood against
-#     the same computation in R (with beta and the speakers integrated out,
-#     M(theta) is exact); the posterior SDs of the coefficients and the
-#     mean of sd(g) against the exact posterior (a fine grid in theta).
+#     (sd(g), sd(residual)) against the same computation in R (with beta and
+#     the speakers integrated out, M(theta) is exact); the posterior SDs of
+#     the coefficients, the mean of sd(g) and the log marginal likelihood
+#     against the exact posterior (a fine grid in theta).
 #     (The tolerances were set when the engine integrated over theta with
 #     a central composite design, whose error dominated these gaps; since
 #     fix batch 21 it uses a lattice, and test_integration_rule.phon tests
@@ -70,13 +70,11 @@ end
 # ── 1. Gaussian random intercepts ───────────────────────────────────
 start_section("BAYESIAN MIXED MODELS: HYPERPARAMETERS WITH THE FIXED EFFECTS INTEGRATED OUT (A5a-F3)")
 
-# The mode of theta and the Laplace log marginal likelihood come from the
-# same function as R's, an exact one: measured within 1.1e-6 (relative) and
-# 2e-6. Tolerances 1e-5 and 1e-4 (the optimiser's stopping rule). The engine
-# before fix batch 18 was 3 to 38 % off on the mode of sd(g), and 4 to 20
-# off on the log marginal likelihood.
+# The mode of theta comes from the same function as R's, an exact one:
+# measured within 1.1e-6 (relative). Tolerance 1e-5 (the optimiser's
+# stopping rule). The engine before fix batch 18 was 3 to 38 % off on the
+# mode of sd(g), and 4 to 20 off on the log marginal likelihood.
 var MODE_TOL = 1e-5
-var LAPLACE_TOL = 1e-4
 # The posterior SDs of the coefficients against the exact posterior: the
 # central composite design over theta (two hyperparameters: 9 points) was
 # the error. Measured with fix batch 18: 1.002 to 1.076 of exact (6 to 40
@@ -89,9 +87,14 @@ var MEAN_TOL = 0.05
 # Posterior mean of sd(g): measured 1.015 to 1.063 of exact (before: 0.63
 # to 0.99). Tolerance 0.10.
 var SDG_TOL = 0.10
-# The Laplace log marginal likelihood against the exact one: measured
-# within 0.036. Tolerance 0.1.
-var LM_EXACT_TOL = 0.1
+# The log marginal likelihood against the exact one. Until fix batch 24 it
+# was the Laplace approximation at the mode of theta, pinned here to R's
+# within 1e-4, and measured within 0.036 of the exact value (0.154 for
+# g10_zero). It is now the integral the lattice of the rule computes:
+# measured within 6e-4. Tolerance 2e-3. The crossed model, whose reference
+# has no exact value (three hyperparameters: test_log_marginal.phon), is
+# only checked to be near its Laplace approximation (measured 0.32 above).
+var LM_EXACT_TOL = 2e-3
 
 function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Number)
     var rf = MP_REF[tag]
@@ -102,7 +105,11 @@ function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Nu
         mp_within(tag & ": mode of the SD of random term " & to_string(k), m.ranef_sd[k], sds[k], sds[k], MODE_TOL)
     end
     mp_within(tag & ": mode of sd(residual)", m.ranef_sd[ng + 1], rf["mode_sigma"], rf["mode_sigma"], MODE_TOL)
-    mp_within(tag & ": Laplace log marginal likelihood", m.log_marginal, rf["laplace_log_marginal"], 1, LAPLACE_TOL)
+    if contains(rf, "log_marginal") then
+        mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, lm_tol)
+    else
+        mp_within(tag & ": log marginal likelihood near its Laplace approximation", m.log_marginal, rf["laplace_log_marginal"], 1, 0.5)
+    end
     for j = 1 to len(m.posterior_mode) do
         mp_within(tag & ": conditional mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode_beta"][j], m.posterior_sd[j], 1e-4)
     end
@@ -113,7 +120,6 @@ function mp_gauss(tag as String, data as Object, sdg_tol as Number, lm_tol as Nu
         end
         var k = mp_hyper(m, "sd(Intercept|g)")
         mp_within(tag & ": posterior mean of sd(g) / exact", m.hyper_posterior_mean[k] / rf["sd_g_mean"], 1, 1, sdg_tol)
-        mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, lm_tol)
     end
     return m
 end
@@ -131,15 +137,16 @@ mp_gauss("crossed", mp_data("crossed"), SDG_TOL, LM_EXACT_TOL)
 # (1|g) is below the one without, by about the prior mass the PC prior puts
 # where the data rule the speaker SD out (exact: 1.82). The posterior of
 # log sd(g) runs into the boundary, where the Laplace approximation and the
-# lognormal summary of the grid are at their weakest: measured, the log
-# marginal likelihood 0.154 below the exact one and the mean of sd(g) 0.84
-# of exact (tolerances 0.3 and 0.25); the coefficients are as close as in
-# the other models (0.96 and 1.00 of the exact SDs).
+# lognormal summary of the grid are at their weakest: measured, the mean of
+# sd(g) 0.84 of exact (tolerance 0.25); the coefficients are as close as in
+# the other models (0.96 and 1.00 of the exact SDs). The log marginal
+# likelihood was 0.154 below the exact one (the Laplace approximation, until
+# fix batch 24; tolerance 0.3); it is now 6e-4 above (tolerance 2e-3).
 var z_data = mp_data("g10_zero")
-var z_ri = mp_gauss("g10_zero", z_data, 0.25, 0.3)
+var z_ri = mp_gauss("g10_zero", z_data, 0.25, LM_EXACT_TOL)
 var z_no = fit("y ~ x", z_data, "gaussian", Prior())
 mp_within("g10_zero: log marginal likelihood without (1|g)", z_no.log_marginal, MP_REF["g10_zero"]["log_marginal_without"], 1, 1e-6)
-mp_within("g10_zero: with minus without (1|g)", z_ri.log_marginal - z_no.log_marginal, MP_REF["g10_zero"]["log_marginal"] - MP_REF["g10_zero"]["log_marginal_without"], 1, 0.3)
+mp_within("g10_zero: with minus without (1|g)", z_ri.log_marginal - z_no.log_marginal, MP_REF["g10_zero"]["log_marginal"] - MP_REF["g10_zero"]["log_marginal_without"], 1, LM_EXACT_TOL)
 end_section()
 
 
@@ -147,9 +154,18 @@ end_section()
 start_section("BAYESIAN MIXED MODELS AND GAMS: ONE POSTERIOR FOR (1|g) AND s(g, bs=re)")
 
 # Measured: log marginal likelihoods within 1.3e-3 (the GAM locates its
-# mode to about 1e-3 in log tau), conditional modes within 1e-4 SD.
+# mode to about 1e-3 in log tau), conditional modes within 1e-4 SD. For
+# the binomial and the Poisson the two log marginal likelihoods had the
+# same Laplace approximation in (beta, u) until fix batch 24; the GAM's now
+# corrects it with the candidates of its importance sampler, the mixed
+# model's does not (test_log_marginal.phon has both against quadrature):
+# the GAM's is above, by 0.18 and 0.039 here.
 function mp_same(tag as String, mixed as Object, gam as Object)
-    mp_within(tag & ": log marginal likelihood, (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 1, 5e-3)
+    if mixed.family == "gaussian" then
+        mp_within(tag & ": log marginal likelihood, (1|g) against s(g, bs=re)", mixed.log_marginal, gam.log_marginal, 1, 5e-3)
+    else
+        mp_true(tag & ": log marginal likelihood, s(g, bs=re) above (1|g) by less than 0.3", gam.log_marginal >= mixed.log_marginal - 0.01 and gam.log_marginal - mixed.log_marginal < 0.3)
+    end
     for j = 1 to len(mixed.posterior_mode) do
         mp_within(tag & ": conditional mode of " & mixed.coef_names[j] & ", (1|g) against s(g, bs=re)", mixed.posterior_mode[j], gam.posterior_mode[j], mixed.posterior_sd[j], 0.01)
     end
@@ -193,14 +209,17 @@ end_section()
 # ── 4. Binomial, Poisson, negative binomial ─────────────────────────
 start_section("BAYESIAN GLMMS: LAPLACE APPROXIMATION IN (BETA, U) JOINTLY (A5a-F3)")
 
-# Against R's computation of the same approximation: the mode, the
-# conditional mode of beta and the log marginal likelihood (measured
-# within 1.5e-5 relative, 4e-6 SD and 5.4e-5). Against the exact posterior
-# (beta and u integrated by quadrature): what the Laplace approximation
-# and the design over theta cost. Measured: means within 0.083 SD, SDs
-# 0.936 to 1.006 of exact, the mean of sd(g) 0.886 to 0.975 (before:
-# 0.71 to 0.88), theta 0.993, the log marginal likelihood up to 0.30 below
-# the exact one.
+# Against R's computation of the same approximation: the mode and the
+# conditional mode of beta (measured within 1.5e-5 relative and 4e-6 SD).
+# Against the exact posterior (beta and u integrated by quadrature): what
+# the Laplace approximation and the design over theta cost. Measured: means
+# within 0.083 SD, SDs 0.936 to 1.006 of exact, the mean of sd(g) 0.886 to
+# 0.975 (before: 0.71 to 0.88), theta 0.993. The log marginal likelihood
+# was the Laplace approximation at the mode of theta until fix batch 24
+# (pinned here to R's within 1e-3; up to 0.30 below the exact one); it is
+# now the integral over theta, and what remains is the Laplace
+# approximation in (beta, u): measured -0.22 (binomial), -0.038, -0.026.
+# Tolerance 0.3.
 var GLMM_MODE_TOL = 1e-4
 var GLMM_SD_TOL = 0.10
 var GLMM_MEAN_TOL = 0.15
@@ -215,8 +234,7 @@ function mp_glmm(tag as String, data as Object)
         var kt = mp_hyper(m, "theta(NB)")
         mp_within(tag & ": posterior mean of theta / exact", m.hyper_posterior_mean[kt] / rf["theta_mean"], 1, 1, 0.05)
     end
-    mp_within(tag & ": Laplace log marginal likelihood", m.log_marginal, rf["laplace_log_marginal"], 1, 1e-3)
-    mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, 0.5)
+    mp_within(tag & ": log marginal likelihood against the exact one", m.log_marginal, rf["log_marginal"], 1, 0.3)
     for j = 1 to 2 do
         mp_within(tag & ": conditional mode of " & m.coef_names[j], m.posterior_mode[j], rf["mode_beta"][j], m.posterior_sd[j], 1e-3)
         mp_within(tag & ": posterior mean of " & m.coef_names[j], m.posterior_mean[j], rf["mean"][j], rf["sd"][j], GLMM_MEAN_TOL)

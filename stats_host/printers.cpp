@@ -475,7 +475,7 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 	else
 	{
 		if (!std::isnan(m.log_marginal))
-			emit(iso, "Log-marginal likelihood: %.2f  logLik: %.1f\n", m.log_marginal, m.loglik);
+			emit(iso, "Log-marginal likelihood: %s  logLik: %.1f\n", stats::format_log_marginal(m).data(), m.loglik);
 		else
 			emit(iso, "logLik: %.1f\n", m.loglik);
 

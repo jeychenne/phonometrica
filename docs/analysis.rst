@@ -3225,8 +3225,8 @@ with thousands of groups costs about as much at each value of the hyperparameter
 of its posterior. The coefficients are then averaged over the hyperparameters
 (the integration described below), and ``posterior_mode`` gives their conditional mode at
 the mode of :math:`\boldsymbol{\theta}`. A random intercept written ``(1|g)`` and the same
-written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and the same log
-marginal likelihood. Earlier versions located the hyperparameters at the joint mode of
+written ``s(g, bs=re)`` therefore have the same posterior of the hyperparameters and, for a Gaussian response, the
+same log marginal likelihood (for the other families, the GAM's is the more accurate: see `Summary tab (Bayesian mode)`_). Earlier versions located the hyperparameters at the joint mode of
 :math:`\boldsymbol{\beta}` and :math:`\boldsymbol{\theta}`, the posterior that goes with
 maximum likelihood rather than REML, which made the variances of the random effects too small
 and the intervals too narrow when there were few groups; and they took the covariance of the
@@ -3580,9 +3580,19 @@ frequentist test statistics:
   fails in the same cases without saying so. Look at them: they may be errors of measurement or outliers (the robust
   family may then be a better choice), or come from speakers or words with very few observations.
 - **Log-marginal likelihood**: :math:`\log p(y \mid M)`, which can be used for Bayes factor
-  computation between models: computed by quadrature for a Gaussian model without random
-  effects, and with the Laplace approximation otherwise (over the hyperparameters, the
-  coefficients being integrated out). It includes the normalising constants of the priors, so
+  computation between models. For a Gaussian model without random effects it is computed by quadrature. For the other
+  models it is the integral over the hyperparameters (the standard deviations and correlations of the random effects
+  and of the smooths, the dispersion parameters) that the fit computes anyway to average over them (see `Estimation
+  method`_). With one or two hyperparameters this integral is a quadrature, whose error is negligible. With three or
+  more, and in GAMs, it is computed by sampling: its Monte Carlo error is printed with it (``Monte Carlo SE``), and it is
+  said to be unknown when the sampling was too uneven for it to be estimated. For a Gaussian response this is the whole
+  error. For the other families the coefficients and the random effects are integrated out by the Laplace
+  approximation. It is accurate with enough observations per speaker, but with binary data, or counts, and few
+  observations per speaker, the log marginal likelihood of a mixed model comes out a few tenths too low; models without
+  random effects are hardly affected. A Bayesian GAM corrects this approximation with its importance sampler, so that a
+  random intercept written ``s(speaker, bs=re)`` gives the more accurate value. The log marginal likelihood includes the
+  normalising constants of all the priors (the LKJ prior of the correlations, and the prior of :math:`\nu`, which is
+  restricted to [2, 1000], among them), so
   that under the default priors it does not depend on the origin or the unit of a predictor,
   and a response multiplied by :math:`c` lowers it by exactly :math:`n \log c` when every
   coefficient has a proper prior. In a GAM the unpenalized part of a smooth (its straight line,
@@ -3816,6 +3826,8 @@ When comparing Bayesian models, the **Compare** button produces:
 - **Log Bayes factors**: for each pair of models, the difference of the log-marginal likelihoods. A log BF > 3
   (BF > 20) is conventionally considered strong evidence in favor of the better model. No Bayes factor is given between
   models whose smooths have different unpenalized parts, a GAM and a linear model for instance: compare them with LOO-IC.
+  When the log marginal likelihoods were computed by sampling, a note says so if their Monte Carlo error could change
+  the reading of a Bayes factor (its sign, or the class of evidence).
 
 As for frequentist models, nothing is compared when the models were not fitted to the same observations.
 
@@ -3842,6 +3854,16 @@ mix, Phonometrica will ask you to select only one type.
    a predictor, look at its estimate and its credible interval. ``compare()`` and the Comparison tab say so in a
    note when two models with random effects differ in their fixed effects. The same holds for the AIC of a GAM with random
    smooths, but not for the AIC of a mixed model.
+
+.. note::
+
+   **How accurate a Bayes factor is.** Between Gaussian models, a Bayes factor is accurate up to the Monte Carlo error of
+   the two log marginal likelihoods (a few hundredths when they are computed by sampling; nothing otherwise). So is a Bayes
+   factor between models of other families without random effects, and one between two mixed models with the same random
+   effects, whose errors largely cancel. Between models of other families that differ in their random effects, the error
+   of the Laplace approximation (see the log-marginal likelihood above) does not cancel: with binary data, or counts, and
+   few observations per speaker, the factor for a random effect can be a few tenths too low. Writing a random intercept
+   ``s(speaker, bs=re)`` makes it accurate.
 
 .. note::
 

@@ -6372,6 +6372,28 @@ static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
 // and the normal approximation of p(β | θ, y) remain for non-Gaussian
 // responses: no rule over θ removes them).
 
+// The log marginal likelihood (fix batch 24, audit A6-F7). The weights are
+// p̃(θ_k | y) = p̃(y, θ_k) up to the one constant they are divided by, and
+// that constant is the integral the model's log marginal likelihood needs:
+// log p(y) = −f(θ*) + log ∫ p̃(y, θ) / p̃(y, θ*) dθ, f the objective. With
+// θ = θ* + T z, dθ = |det T| dz, and
+//   d = 1: the trapezoid sum of the axis, step × Σ (½ at both ends) e^{lp_k};
+//   d = 2: step² × Σ e^{lp_k} over every point of the lattice that was
+//          evaluated; with a box (Student's ν), each point's cell counts for
+//          the part of it inside the box, and the part inside the box of the
+//          cell of a point outside it gets the value of its neighbours inside;
+//          a mode on a bound: along that axis, the log density interpolated
+//          between the points (see below);
+//   d ≥ 3: the mean over the N points of e^{lp_k} / q(z_k), with the weights
+//          before truncation, and every point that failed or fell outside the
+//          box counted as 0 in N (importance_log_mean, psis.hpp, which also
+//          gives the Monte Carlo error, from the spread of the ratios).
+// Against quadrature on Gaussian mixed models (audit A6, check_lml_rule.R)
+// this takes the error of the Laplace value at the mode, −0.01 to −0.34 with
+// two or three hyperparameters and up to +0.57 with four, to about 5e-4
+// (d = 2) and to the Monte Carlo error (d ≥ 3, 0.01 to 0.06). The Laplace
+// approximation in (β, u) of each p̃(y, θ_k) remains for other responses.
+
 // The rule's output: the points, their weights and what was seen.
 struct HyperRuleOutput
 {
@@ -6390,6 +6412,14 @@ struct HyperRuleOutput
 	double ess = std::numeric_limits<double>::quiet_NaN();   // sampling rule: effective sample size
 	double nlp_star = 0;                     // −log p̃(θ* | y) + const, the reference of the weights
 	bool open = false;                       // more than 1 % of the mass beyond the range (hyper_tail_mass)
+	// log ∫ p̃(θ | y) / p̃(θ* | y) dθ over the box, the sum that the weights
+	// are divided by (see "The log marginal likelihood" below); NaN when the
+	// rule fell back on the mode alone. Its Monte Carlo standard error: 0 for
+	// the deterministic rules, from the importance ratios for d ≥ 3 (+∞ when
+	// their Pareto k is too large for it to be estimated).
+	double log_integral = std::numeric_limits<double>::quiet_NaN();
+	double log_integral_se = std::numeric_limits<double>::quiet_NaN();
+	double log_integral_k = std::numeric_limits<double>::quiet_NaN();   // Pareto k of the ratios (d ≥ 3)
 };
 
 // What the rule evaluates: a grid point (with its moments) and the target
@@ -6554,6 +6584,9 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			log_w.resize(m);
 			for (size_t k = 0; k < m; k++)
 				log_w[k] = std::log(out.axis.pdf[k] * ((k == 0 || k + 1 == m) ? 0.5 : 1.0));
+			// (No family has a box with d = 1: the trapezoid ends at the last node.)
+			out.log_integral = out.axis.log_total + std::log(std::abs(T(0, 0)));
+			out.log_integral_se = 0.0;
 		}
 		else
 		{
@@ -6582,6 +6615,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			std::map<std::pair<int, int>, double> lp_at;     // log target of every point evaluated
 			std::vector<std::pair<std::pair<int, int>, std::pair<int, int>>> edge;   // (point, the one inside it)
 			std::vector<std::pair<int, int>> queue{{0, 0}};
+			std::vector<std::pair<int, int>> outside;        // points of the lattice outside the box
 			std::vector<intptr_t> from{-1};   // the kept point each was reached from
 			seen[{0, 0}] = true;
 			for (size_t qi = 0; qi < queue.size(); qi++)
@@ -6590,7 +6624,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				Eigen::VectorXd z(2);
 				z << step * i, step * j;
 				Eigen::VectorXd th = theta_star + T * z;
-				if (!inside(th)) continue;
+				if (!inside(th)) { outside.push_back({i, j}); continue; }
 				GridPointResult r;
 				if (i == 0 && j == 0) r = r0;
 				else { r = ev.point(th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr); out.n_eval++; }
@@ -6633,6 +6667,131 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 					tail += hyper_tail_mass(last, in != lp_at.end() ? in->second : 0.0, total);
 				}
 				out.open = tail > HYPER_TAIL_MASS_MAX;
+
+				// The integral (see "The log marginal likelihood" above).
+				auto cell_inside = [&](int i, int j) -> double {
+					if (!box) return 1.0;
+					constexpr int M = 16;
+					int in = 0;
+					Eigen::VectorXd z(2);
+					for (int a = 0; a < M; a++)
+						for (int b = 0; b < M; b++)
+						{
+							z << step * (i + (a + 0.5) / M - 0.5), step * (j + (b + 0.5) / M - 0.5);
+							if (inside(theta_star + T * z)) in++;
+						}
+					return (double) in / (double) (M * M);
+				};
+				double mx = -inf;
+				for (const auto &e : lp_at) mx = std::max(mx, e.second);
+				// A coordinate on a bound of the box is an axis of the lattice of
+				// its own (hyper_rule_transform). The step along it comes from a
+				// curvature, often floored, while the density can fall away from
+				// the bound much faster (a prior rising towards the bound: a
+				// uniform prior on Student's ν, whose density in log ν is ∝ ν):
+				// constant cells of half a step at the bound then overstate the
+				// integral (by 0.39 on 400 Gaussian observations). Along that
+				// axis each line of points is integrated with its log density
+				// interpolated linearly between them, exact for an exponential
+				// decay, and corrected by a finer tabulation of the line
+				// through the mode (below); the other axis keeps its sum.
+				int bound_axis = -1, inward = 0;
+				if (box)
+				{
+					for (int c = 0; c < 2 && bound_axis < 0; c++)
+					{
+						int nz = 0;
+						intptr_t k = -1;
+						for (intptr_t r = 0; r < 2; r++)
+							if (T(r, c) != 0.0) { nz++; k = r; }
+						if (nz != 1 || !box->bounded(k)) continue;
+						if (theta_star[k] <= box->lo[k] + 1e-9) inward = T(k, c) > 0 ? 1 : -1;
+						else if (theta_star[k] >= box->hi[k] - 1e-9) inward = T(k, c) > 0 ? -1 : 1;
+						else continue;
+						bound_axis = c;
+					}
+				}
+				double sum = 0;
+				if (bound_axis >= 0)
+				{
+					// Lines along the bound axis, by the index of the other axis;
+					// t ≥ 0 counts the steps from the bound inwards.
+					std::map<int, std::map<int, double>> lines;
+					for (const auto &e : lp_at)
+					{
+						const int along = bound_axis == 0 ? e.first.first : e.first.second;
+						const int across = bound_axis == 0 ? e.first.second : e.first.first;
+						if (inward * along >= 0) lines[across][inward * along] = std::exp(e.second - mx);
+					}
+					// Log-linear interpolation between neighbouring points: the
+					// integral of exp over a step from a to b.
+					auto seg = [](double a, double b) {
+						return (a > 0 && b > 0 && std::abs(std::log(a / b)) > 1e-12) ? (a - b) / std::log(a / b) : 0.5 * (a + b);
+					};
+					auto line_sum = [&](const std::map<int, double> &pts) {
+						double v = 0;
+						for (auto it = pts.begin(); it != pts.end(); ++it)
+						{
+							auto nx = std::next(it);
+							if (nx != pts.end() && nx->first == it->first + 1) v += seg(it->second, nx->second);
+						}
+						return v;
+					};
+					for (const auto &line : lines) sum += line_sum(line.second);
+					// The same rule is still too coarse where the log density bends
+					// within a step (it falls by about 2.5 per step in the example
+					// above, and faster further in). The line through the mode is
+					// therefore tabulated 16 times more finely (the target alone, at
+					// most 16 evaluations per step: this happens only for a mode on
+					// a bound, with two hyperparameters), and every line is scaled
+					// by the ratio of its fine integral to its coarse one.
+					auto centre = lines.find(0);
+					if (centre != lines.end() && centre->second.size() >= 2)
+					{
+						constexpr int SUB = 16;
+						const double coarse = line_sum(centre->second);
+						const int t_end = centre->second.rbegin()->first;
+						double fine = 0, prev = centre->second.begin()->second;
+						bool ok = centre->second.begin()->first == 0;
+						for (int k = 1; ok && k <= SUB * t_end; k++)
+						{
+							double v;
+							auto it = centre->second.find(k / SUB);
+							if (k % SUB == 0 && it != centre->second.end()) v = it->second;
+							else
+							{
+								Eigen::VectorXd z = Eigen::VectorXd::Zero(2);
+								z[bound_axis] = inward * step * (double) k / SUB;
+								const double f = ev.target(theta_star + T * z);
+								out.n_eval++;
+								if (!objective_valid(f)) { ok = false; break; }
+								v = std::exp(nlp0 - f - mx);
+							}
+							fine += seg(prev, v) / SUB;
+							prev = v;
+						}
+						if (ok && coarse > 0 && fine > 0) sum *= fine / coarse;
+					}
+				}
+				else
+				{
+					for (const auto &e : lp_at) sum += cell_inside(e.first.first, e.first.second) * std::exp(e.second - mx);
+					for (const auto &[i, j] : outside)
+					{
+						const double f = cell_inside(i, j);
+						if (!(f > 0)) continue;
+						double v = 0;
+						int c = 0;
+						for (const auto &k : {std::pair<int, int>{i - 1, j}, {i + 1, j}, {i, j - 1}, {i, j + 1}})
+						{
+							auto it = lp_at.find(k);
+							if (it != lp_at.end()) { v += std::exp(it->second - mx); c++; }
+						}
+						if (c > 0) sum += f * v / c;
+					}
+				}
+				out.log_integral = mx + std::log(sum) + 2.0 * std::log(step) + std::log(std::abs(T.determinant()));
+				out.log_integral_se = 0.0;
 				break;
 			}
 		}
@@ -6709,6 +6868,11 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			log_w.push_back(lp - std::log(q));
 		}
 		out.n_points = N;
+		// The integral: log_w before truncation, the N points counted.
+		const ImportanceMean im = importance_log_mean(log_w, N);
+		out.log_integral = im.log_mean + std::log(std::abs(T.determinant()));
+		out.log_integral_se = im.se;
+		out.log_integral_k = im.k;
 	}
 
 	// ── Weights ─────────────────────────────────────────────────
@@ -8142,6 +8306,8 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 		             rule.kind == 1 ? "axis" : rule.kind == 2 ? "lattice" : "sampling", rule.step, (long) rule.n_points,
 		             (long) rule.theta.size(), (long) rule.n_eval, (long) rule.n_failed, (long) rule.n_failed_bulk,
 		             rule.ess, (int) rule.open);
+		std::fprintf(stderr, "log integral %.6f, Monte Carlo SE %.4g, Pareto k %.3f\n", rule.log_integral, rule.log_integral_se,
+		             rule.log_integral_k);
 		std::fprintf(stderr, "theta* =");
 		for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.6g", rule.theta_star[j]);
 		std::fprintf(stderr, "\nLaplace SDs of theta =");
@@ -8155,10 +8321,43 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 	}
 }
 
+// The constants of the priors of θ that the objectives leave out, to be added
+// to the log marginal likelihood (fix batch 24): −log c(q, η) for each
+// random term with a correlation matrix (lkj_log_normaliser, audit A6-F6),
+// and −log of the mass that the prior of Student's ν puts on its box
+// (student_nu_box_log_mass). Constants of θ: no estimate depends on them.
+static double hyper_prior_log_constant(const GroupLayout &lay, const PriorSpec *priors, const String &family)
+{
+	if (!priors) return 0.0;
+	double c = 0.0;
+	for (intptr_t g = 0; g < lay.G; g++) c -= lkj_log_normaliser(lay.q[g], priors->lkj_eta);
+	if (family == "student") c -= student_nu_box_log_mass(priors->student_nu);
+	return c;
+}
+
+// The log marginal likelihood of a mixed model, or of a model without random
+// effects whose hyperparameters were integrated over by inla_hyper_rule: the
+// rule's integral (see "The log marginal likelihood" above), or, if the rule
+// fell back on the mode alone, the Laplace value `laplace` (−f(θ*) + ½ d log 2π
+// − ½ log|H|); plus the constants of the priors. False if neither is finite.
+static bool write_rule_log_marginal(Model &model, const HyperRuleOutput &rule, double laplace, double prior_constant)
+{
+	if (std::isfinite(rule.log_integral))
+	{
+		model.log_marginal = -rule.nlp_star + rule.log_integral + prior_constant;
+		model.log_marginal_se = rule.log_integral_se;
+		return true;
+	}
+	if (!std::isfinite(laplace)) return false;
+	model.log_marginal = laplace + prior_constant;
+	model.log_marginal_se = 0.0;
+	return true;
+}
+
 // Bayesian Gaussian mixed model: integration over θ = (Cholesky parameters,
 // log σ) with the rule of inla_hyper_rule. Populates the posterior fields of
 // the model: the mixture posterior of β, the hyperparameter summaries, the
-// Laplace log marginal likelihood, WAIC and LOO.
+// log marginal likelihood, WAIC and LOO.
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -8167,7 +8366,7 @@ static void inla_grid_integrate_gaussian(
 	const Eigen::Map<ColVector<double>> &ym,
 	const GroupLayout &lay,
 	intptr_t n, intptr_t p, intptr_t n_chol,
-	[[maybe_unused]] const PriorSpec *priors,
+	const PriorSpec *priors,
 	[[maybe_unused]] const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr)
 {
@@ -8201,26 +8400,26 @@ static void inla_grid_integrate_gaussian(
 	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
 	report_hyper_rule(model, rule);
 
-	// ── 4. Laplace-approximated log marginal likelihood ─────────
+	// ── 4. Log marginal likelihood ───────────────────────────────
 	//
-	// log p(y) ≈ -f(θ*) + (d/2) log(2π) - 0.5 Σ_j log(λ_j)
-	//
-	// where f(θ*) is the neg-log-posterior at the mode and λ_j are
-	// the eigenvalues of the Hessian of f at θ* (floored at 1e-6, not at the
-	// curvature floor of the rule: the value is that of the Laplace
-	// approximation at the mode, whatever rule integrates over θ). f is
+	// log p(y) = −f(θ*) + log ∫ p̃(y, θ) / p̃(y, θ*) dθ, the integral the rule
+	// computes (exact for a Gaussian response but for the rule's error). f is
 	// −log p(y, θ) with β and u integrated out, with the normalising
 	// constants of every prior (½ log|Λ| of the prior of β among them), so
 	// that this is the log marginal likelihood of the model: under the
 	// default priors it does not depend on the origin or the unit of a
-	// predictor (audit A5a-F3).
+	// predictor (audit A5a-F3). If the rule fell back on the mode alone, the
+	// Laplace approximation at the mode, −f(θ*) + (d/2) log(2π) − ½ Σ_j log(λ_j),
+	// λ_j the eigenvalues of the Hessian of f (floored at 1e-6), as before
+	// fix batch 24.
 	{
 		static const double log_2pi = std::log(2.0 * M_PI);
 		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
 		double sum_log_eig = 0;
 		for (intptr_t j = 0; j < d; j++)
 			sum_log_eig += std::log(std::max(eig.eigenvalues()[j], 1e-6));
-		model.log_marginal = -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig;
+		write_rule_log_marginal(model, rule, -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig,
+		                        hyper_prior_log_constant(lay, priors, String("gaussian")));
 	}
 
 	// ── 5. WAIC and LOO ─────────────────────────────────────────
@@ -8285,9 +8484,10 @@ static std::function<void(const Eigen::VectorXd &, double *)> grid_dispersion(co
 // that the result does not depend on the order in which the points are
 // evaluated.
 //
-// The log marginal likelihood is written by the caller when
-// `write_log_marginal` is false.
-static void inla_grid_integrate_pirls(
+// Writes the log marginal likelihood and returns true, unless H_given is set
+// (a model without random effects) and the rule fell back on the mode
+// alone: the caller then writes its own Laplace value.
+static bool inla_grid_integrate_pirls(
 	Model &model,
 	const PirlsObjective &obj,
 	const Eigen::VectorXd &theta_star,
@@ -8383,18 +8583,25 @@ static void inla_grid_integrate_pirls(
 	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, fam.name));
 	report_hyper_rule(model, rule);
 
-	// ── 4. Laplace-approximated log marginal likelihood ─────────
+	// ── 4. Log marginal likelihood ───────────────────────────────
 	// (f: −log p̃(y, θ), β and u integrated out by the Laplace
-	// approximation; the eigenvalues floored at 1e-6 as before, see the
-	// Gaussian path.) Models without random effects: the caller's.
-	if (!H_given)
+	// approximation.) The rule's integral as in the Gaussian path; if the
+	// rule fell back on the mode alone, the Laplace value at the mode, the
+	// eigenvalues floored at 1e-6, or, for a model without random effects,
+	// the caller's.
+	bool written = false;
 	{
-		static const double log_2pi = std::log(2.0 * M_PI);
-		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
-		double sum_log_eig = 0;
-		for (intptr_t j = 0; j < d; j++)
-			sum_log_eig += std::log(std::max(eig.eigenvalues()[j], 1e-6));
-		model.log_marginal = -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig;
+		double laplace = std::numeric_limits<double>::quiet_NaN();
+		if (!H_given)
+		{
+			static const double log_2pi = std::log(2.0 * M_PI);
+			Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(H);
+			double sum_log_eig = 0;
+			for (intptr_t j = 0; j < d; j++)
+				sum_log_eig += std::log(std::max(eig.eigenvalues()[j], 1e-6));
+			laplace = -rule.nlp_star + 0.5 * d * log_2pi - 0.5 * sum_log_eig;
+		}
+		written = write_rule_log_marginal(model, rule, laplace, hyper_prior_log_constant(lay, priors, fam.name));
 	}
 
 	// ── 5. WAIC and LOO ─────────────────────────────────────────
@@ -8414,6 +8621,7 @@ static void inla_grid_integrate_pirls(
 		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s, summaries and WAIC %.3f s\n",
 		             std::chrono::duration<double>(t_waic - t_rule).count(), std::chrono::duration<double>(t_end - t_waic).count());
 	}
+	return written;
 }
 
 
@@ -8439,9 +8647,10 @@ static void inla_grid_integrate_pirls(
 // β̂(θ*): on 30 negative binomial observations the 95 % interval of θ held
 // 82 % of its posterior.
 //
-//   • log_marginal: the Laplace approximation in θ of p(y, θ) with β
-//     integrated out (the nested form of the Laplace approximation), as
-//     before.
+//   • log_marginal: the integral over θ of p(y, θ) with β integrated out by
+//     the Laplace approximation, from the rule's points (fix batch 24; the
+//     Laplace approximation in θ, the nested form, before it and if the rule
+//     falls back on the mode alone).
 //   • WAIC and LOO: draws of the mixture, each with the dispersion of its
 //     point.
 //
@@ -8487,13 +8696,15 @@ static void no_re_bayesian_laplace(
 		return;
 	}
 
-	inla_grid_integrate_pirls(model, obj_theta, saved_theta, fam, Xm, ym, lay, n, p, saved_n_chol, beta_hat,
-	                          priors, coef_names, off_ptr, Eigen::VectorXd(), &H_theta);
+	if (inla_grid_integrate_pirls(model, obj_theta, saved_theta, fam, Xm, ym, lay, n, p, saved_n_chol, beta_hat,
+	                              priors, coef_names, off_ptr, Eigen::VectorXd(), &H_theta))
+		return;
 
 	// ── Laplace log marginal likelihood ─────────────────────────
-	// The Laplace approximation in θ of p(y, θ) with β integrated out
-	// (the objective of θ*, which has the normalising constants of the
-	// priors): the nested form of the Laplace approximation in (β, θ).
+	// Only if the rule fell back on the mode alone. The Laplace
+	// approximation in θ of p(y, θ) with β integrated out (the objective of
+	// θ*, which has the normalising constants of the priors but that of ν's
+	// box): the nested form of the Laplace approximation in (β, θ).
 	{
 		static const double log_2pi = std::log(2.0 * M_PI);
 		double nlp = obj_theta.eval(saved_theta);                         // −log p(y, θ*), β integrated out
@@ -8501,7 +8712,8 @@ static void no_re_bayesian_laplace(
 		Eigen::VectorXd diag_D = ldlt_theta.vectorD();
 		for (intptr_t j = 0; j < d; j++)
 			log_det_H += std::log(std::max(diag_D[j], 1e-30));
-		model.log_marginal = -nlp + 0.5 * d * log_2pi - 0.5 * log_det_H;
+		model.log_marginal = -nlp + 0.5 * d * log_2pi - 0.5 * log_det_H + hyper_prior_log_constant(lay, priors, fam.name);
+		model.log_marginal_se = 0.0;
 	}
 }
 
@@ -11317,8 +11529,8 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		{
 			// Fixed-effects-only Bayesian non-Gaussian (Student-t, NB, Beta):
 			// the same rule over the dispersion parameters alone (1-D for
-			// NB/Beta, 2-D for Student-t), with its own Laplace log marginal
-			// (see no_re_bayesian_laplace). WAIC and LOO draw the
+			// NB/Beta, 2-D for Student-t), and the log marginal from its
+			// points (see no_re_bayesian_laplace). WAIC and LOO draw the
 			// dispersion with β, so that p_waic counts it.
 			no_re_bayesian_laplace(model, fam, Xm, ym, lay, n, p,
 			                        saved_n_chol, saved_theta, beta_hat,

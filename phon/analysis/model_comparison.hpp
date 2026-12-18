@@ -196,6 +196,7 @@ struct WaicPair
 	double delta_loo;      // LOO-IC_a - LOO-IC_b (NaN if LOO unavailable)
 	double se_loo_diff;    // SE of ΔLOO-IC from pointwise elpd_loo differences
 	double log_bf;         // log p(y|a) - log p(y|b); positive favours model a (NaN if undefined)
+	double se_log_bf;      // its Monte Carlo standard error (+∞: unknown; NaN when log_bf is)
 	bool se_is_approximate; // true if elpd_i was unavailable and SE is conservative
 	bool se_loo_is_approximate;
 };
@@ -246,6 +247,12 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 // application and in the headless host. Throws when the models have different
 // estimation methods or were not fitted to the same observations.
 String format_comparison_text(const Model &m1, const Model &m2);
+
+// The log marginal likelihood of a Bayesian fit as the summaries print it:
+// "-315.07", with " (Monte Carlo SE 0.03)" when it was computed by sampling
+// and its error reaches the last digit printed, or " (Monte Carlo error
+// unknown)" when the error could not be estimated (fix batch 24).
+String format_log_marginal(const Model &model);
 
 // The reliability of the LOO-IC and WAIC of a Bayesian fit, from its Pareto k
 // values and pointwise p_WAIC: one or two lines, each ending with a newline

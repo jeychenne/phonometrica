@@ -522,9 +522,18 @@ struct Model
 	intptr_t df_null = 0;
 
 	// ---- Bayesian model comparison ----
-	// Laplace-approximated log marginal likelihood: log p(y | M).
-	// NaN for frequentist models. Used for Bayes factor computation.
+	// Log marginal likelihood log p(y | M), for Bayes factors; NaN for
+	// frequentist models. Bayesian models with hyperparameters: the integral
+	// over them that their integration rule computes (fix batch 24), with the
+	// Laplace approximation in the coefficients (and the random effects) for
+	// responses other than Gaussian.
 	double log_marginal = std::numeric_limits<double>::quiet_NaN();
+	// Its Monte Carlo standard error: 0 when no sampling was involved (one or
+	// two hyperparameters of a mixed model, a quadrature, a Laplace value),
+	// from the importance ratios otherwise (three hyperparameters or more,
+	// GAMs), +∞ when they are too heavy-tailed for an error to be estimated;
+	// NaN for frequentist models and analyses saved before batch 24.
+	double log_marginal_se = std::numeric_limits<double>::quiet_NaN();
 
 	// WAIC (Watanabe-Akaike / Widely Applicable Information Criterion).
 	// Computed at fit time for Bayesian models. NaN for frequentist models.

@@ -54,6 +54,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <string>
 #include <type_traits>
@@ -61,6 +62,7 @@
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
+#include <boost/math/special_functions/gamma.hpp>
 #include <phon/third_party/Eigen/Dense>
 #include <phon/analysis/student_bounds.hpp>
 
@@ -282,6 +284,26 @@ inline bool is_default_student_nu_prior(const StudentNuPrior &prior)
 	if (!std::holds_alternative<GammaPrior>(prior)) return false;
 	const auto &g = std::get<GammaPrior>(prior);
 	return g.shape == 2.0 && g.rate == 0.1;
+}
+
+// The log of the mass that the prior of ν puts on [lower, upper], the box to
+// which the model restricts ν ([NU_MIN, NU_MAX]). The engines evaluate the
+// density of the prior as stated (Gamma(2, 0.1) by default) inside the box:
+// as a prior of a ν restricted to the box it is this mass short of 1, a
+// constant that the log marginal likelihood subtracts (fix batch 24): about
+// −0.0177 for the default prior, which puts 0.9825 of its mass on [2, 1000].
+// It changes no estimate.
+inline double student_nu_box_log_mass(const StudentNuPrior &prior, double lower = NU_MIN, double upper = NU_MAX)
+{
+	if (const auto *g = std::get_if<GammaPrior>(&prior))
+	{
+		// P(lower ≤ ν ≤ upper) = Q(a, b·lower) − Q(a, b·upper), Q the regularised upper incomplete gamma function.
+		const double m = boost::math::gamma_q(g->shape, g->rate * lower) - boost::math::gamma_q(g->shape, g->rate * upper);
+		return m > 0 ? std::log(m) : -std::numeric_limits<double>::infinity();
+	}
+	const auto &u = std::get<UniformPrior>(prior);
+	const double lo = std::max(u.lower, lower), hi = std::min(u.upper, upper);
+	return hi > lo ? std::log((hi - lo) / (u.upper - u.lower)) : -std::numeric_limits<double>::infinity();
 }
 
 
@@ -771,6 +793,32 @@ inline double raw_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &prio
 		}
 	}
 	return lp;
+}
+
+// log c(q, η), the normalising constant of the LKJ(η) density of a q × q
+// correlation matrix: p(R) = |R|^(η − 1) / c(q, η) (Lewandowski, Kurowicka &
+// Joe 2009, sec. 3.2), with
+//
+//   log c(q, η) = Σ_{k=1}^{q−1} [(2η − 2 + q − k)(q − k) log 2
+//                                + (q − k) log B(η + (q − k − 1)/2, η + (q − k − 1)/2)],
+//
+// so that c(2, η) = 2^(2η − 1) B(η, η) and c(3, 1) = π²/2, the volume of the
+// 3 × 3 correlation matrices. raw_term_log_prior leaves it out: it is a
+// constant of θ, and the engines subtract it from the log marginal likelihood
+// only (once per random term with q ≥ 2; fix batch 24, audit A6-F6), so that
+// no objective, mode or weight changes. Checked by integrating the prior over
+// the stick-breaking coordinates (tools/test_prior_density.cpp).
+inline double lkj_log_normaliser(intptr_t q, double eta)
+{
+	if (q < 2) return 0.0;
+	auto log_beta = [](double a, double b) { return std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b); };
+	double c = 0.0;
+	for (intptr_t k = 1; k < q; k++)
+	{
+		const double m = double(q - k), a = eta + 0.5 * (m - 1.0);
+		c += (2.0 * eta - 2.0 + m) * m * std::log(2.0) + m * log_beta(a, a);
+	}
+	return c;
 }
 
 // K(D) = log |∂D/∂θ|, without the constant q log 2 (see above).

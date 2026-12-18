@@ -888,6 +888,21 @@ static bool population_parts_differ(const Model &a, const Model &b)
 	}
 }
 
+// Whether the Monte Carlo error of a log Bayes factor (fix batch 24) could
+// change how it reads: its sign, or the class of Kass & Raftery (1995) that
+// the Comparison tab gives (|log BF| = 1, 3, 5), lies within two standard
+// errors; or the error is unknown. Nothing below 0.01, the precision at which
+// it is printed.
+static bool bayes_factor_error_matters(double log_bf, double se)
+{
+	if (std::isnan(log_bf) || std::isnan(se)) return false;
+	if (!std::isfinite(se)) return true;
+	if (se < 0.01) return false;
+	for (double b : {-5.0, -3.0, -1.0, 0.0, 1.0, 3.0, 5.0})
+		if (std::abs(log_bf - b) < 2.0 * se) return true;
+	return false;
+}
+
 BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
                                        const std::vector<int> &labels)
 {
@@ -967,6 +982,7 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 
 	const double nan = std::numeric_limits<double>::quiet_NaN();
 	PairList flat_priors;
+	std::vector<std::string> uncertain_bf;   // pairs whose Bayes factor could read otherwise
 	std::vector<std::string> groups;   // of the models whose population parts differ
 	bool approximate_waic = false, approximate_loo = false;
 
@@ -980,7 +996,7 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 			WaicPair pair;
 			pair.index_a = row_of[i];
 			pair.index_b = row_of[j];
-			pair.delta_waic = pair.se_diff = pair.delta_loo = pair.se_loo_diff = pair.log_bf = nan;
+			pair.delta_waic = pair.se_diff = pair.delta_loo = pair.se_loo_diff = pair.log_bf = pair.se_log_bf = nan;
 			pair.se_is_approximate = pair.se_loo_is_approximate = false;
 			if (!result.comparable())
 			{
@@ -1020,7 +1036,11 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 				if (same_flat_priors(ma, mb))
 				{
 					pair.log_bf = ma.log_marginal - mb.log_marginal;
+					pair.se_log_bf = separate_se(ma.log_marginal_se, mb.log_marginal_se);
 					result.has_bayes_factors = true;
+					if (bayes_factor_error_matters(pair.log_bf, pair.se_log_bf))
+						uncertain_bf.push_back(std::to_string(lbl[i]) + " vs " + std::to_string(lbl[j])
+						                       + (std::isfinite(pair.se_log_bf) ? fmt(" (SE %.2f)", pair.se_log_bf) : " (SE unknown)"));
 				}
 				else
 				{
@@ -1046,6 +1066,14 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	if (!flat_priors.empty())
 		result.notes.push_back(String(flat_priors.text + " have no Bayes factor: the straight-line part of a smooth has a flat "
 			"prior, and a factor between models that differ in it has no meaning. Compare them with LOO-IC."));
+	if (!uncertain_bf.empty())
+	{
+		std::string list;
+		for (size_t k = 0; k < uncertain_bf.size(); k++)
+			list += (k == 0 ? "" : k + 1 == uncertain_bf.size() ? " and " : ", ") + uncertain_bf[k];
+		result.notes.push_back(String("The Monte Carlo error of the log BF of " + list + " could change "
+			+ (uncertain_bf.size() == 1 ? "its" : "their") + " reading: the log marginal likelihoods were computed by sampling."));
+	}
 	if (result.comparable() && !no_marginal.empty())
 		result.notes.push_back(String(name_models(no_marginal) + (no_marginal.size() == 1 ? " has" : " have") + " no log marginal "
 			"likelihood (it could not be computed), hence no Bayes factor."));
@@ -1087,6 +1115,14 @@ LooDiagnostics loo_diagnostics(const Model &m)
 	for (intptr_t i = 0; i < m.p_waic_i.size(); i++)
 		if (m.p_waic_i[i] > 0.4) d.p_waic_above++;
 	return d;
+}
+
+String format_log_marginal(const Model &m)
+{
+	std::string out = fmt("%.2f", m.log_marginal);
+	if (std::isinf(m.log_marginal_se)) out += " (Monte Carlo error unknown)";
+	else if (m.log_marginal_se >= 0.005) out += fmt(" (Monte Carlo SE %.2f)", m.log_marginal_se);
+	return String(out);
 }
 
 String format_loo_diagnostics(const Model &m, const String &prefix)

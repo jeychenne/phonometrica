@@ -1133,10 +1133,17 @@ Log-marginal likelihood, :math:`\log p(y)`, with the coefficients, the random ef
 integrated out under their priors (normalising constants included, so that it does not depend on the origin or
 the unit of a predictor under the default priors, and moves by :math:`-n \log c` when the response of a Gaussian
 or Student-*t* model is multiplied by :math:`c`; in a GAM, by :math:`-(n - M) \log c`, *M* the number of
-directions of the smooths that their penalties leave unpenalized, whose prior is flat): by quadrature over σ for a Gaussian model without random effects; otherwise by
-the Laplace approximation over the hyperparameters of their posterior, in which the coefficients (and random
-effects) are integrated out, exactly for a Gaussian mixed model and by the Laplace approximation otherwise. NaN for
-frequentist models.
+directions of the smooths that their penalties leave unpenalized, whose prior is flat): by quadrature over σ for a Gaussian model without random effects; otherwise as
+the integral over the hyperparameters that the fit computes, in which the coefficients (and random effects) are
+integrated out, exactly for a Gaussian response and by the Laplace approximation otherwise (corrected by importance
+sampling in Bayesian GAMs). NaN for frequentist models.
+
+.. attribute:: log_marginal_se
+
+The Monte Carlo standard error of ``log_marginal``: 0 when no sampling was involved (a Gaussian model without random
+effects, one or two hyperparameters), positive when the integral over the hyperparameters was computed by sampling
+(three hyperparameters or more, GAMs), and infinite when the sampling was too uneven for an error to be estimated.
+It does not include the error of the Laplace approximation. NaN for frequentist models.
 
 Models that contain smooth terms (GAMs, e.g. ``f0 ~ s(time)``) additionally expose:
 

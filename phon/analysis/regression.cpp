@@ -2732,6 +2732,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	}
 	if (!std::isfinite(max_log_w))
 		throw error("Bayesian GAM: the model could not be evaluated around the posterior mode of its hyperparameters");
+	// The integral over φ for the log marginal likelihood (see below), from
+	// the ratios before they are normalised.
+	const ImportanceMean phi_integral = importance_log_mean(log_w, N);
 
 	std::vector<double> w((size_t) N, 0.0);
 	double sum_w = 0;
@@ -2817,6 +2820,11 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	VectorXd cand_w;                     // normalised importance weights W
 	VectorXd cand_base;                  // normalised weights U under the mixture
 	double cand_ess = 0;
+	// log Σ_t W_t of the raw weights (w_k the normalised weights of the
+	// components): log Σ_k w_k r̄_k, r̄_k the mean ratio of component k, the
+	// correction of the log marginal likelihood (see below); its standard
+	// error (+∞ when a handful of candidates make the sum).
+	ImportanceMean cand_integral;
 	if (beta_prior)
 	{
 		Family fam = Family::from_name(model.family);
@@ -2872,6 +2880,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				}
 			}
 			if (T == 0 || !std::isfinite(log_W.maxCoeff())) return false;
+			cand_integral = importance_log_mean(std::vector<double>(log_W.data(), log_W.data() + T), T);
+			cand_integral.log_mean += std::log((double) T);
 			cand_w = (log_W.array() - log_W.maxCoeff()).exp();
 			cand_w /= cand_w.sum();
 			cand_w = cand_w.cwiseMin(std::sqrt((double) T) / (double) T);
@@ -2926,6 +2936,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			// No correction, and the WAIC draws come from the mixture.
 			cand_beta.resize(0, 0);
 			cand_w.resize(0);
+			cand_integral = ImportanceMean();
 		}
 	}
 
@@ -3062,6 +3073,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		{
 			std::fprintf(stderr, "\n=== PHON_DIAG_HYPER: d=%ld N=%ld effective sample size=%.1f ===\n",
 			             (long) d, (long) N, ess);
+			std::fprintf(stderr, "log marginal: over phi %.6f (SE %.4g, Pareto k %.3f), candidates %.6f (SE %.4g, Pareto k %.3f)\n",
+			             phi_integral.log_mean, phi_integral.se, phi_integral.k, cand_integral.log_mean, cand_integral.se,
+			             cand_integral.k);
 			std::fprintf(stderr, "curvatures (eigenvalues of H, clamped):");
 			for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.4g", mode.eigenvalues[j]);
 			std::fprintf(stderr, "\naxis ranges in z:");
@@ -3089,10 +3103,43 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		}
 	}
 
-	// ── Laplace log marginal likelihood ──────────────────────────
-	//   log p(y) ≈ −f(φ*) + (d/2) log 2π − ½ log|H|
-	model.log_marginal = -mode.nlp + 0.5 * (double) d * std::log(2.0 * M_PI)
-	                     - 0.5 * mode.eigenvalues.array().log().sum();
+	// ── Log marginal likelihood ──────────────────────────────────
+	//
+	// log p(y) = −f(φ*) + log ∫ p̃(y, φ) / p̃(y, φ*) dφ (fix batch 24, audit
+	// A6-F7): the integral is |det T| times the mean of the N importance
+	// ratios above before they were normalised, every point that failed or
+	// fell outside the box counted as 0 (importance_log_mean, which gives its
+	// Monte Carlo error). Until batch 24 it was the Laplace approximation at
+	// the mode, −f(φ*) + (d/2) log 2π − ½ log|H|, which is kept if the
+	// importance sum is not finite.
+	//
+	// Other families: p̃(y, φ_k) itself is the Laplace approximation of
+	// ∫ p(y, β | φ_k) dβ, and the candidates of the correction above
+	// estimate the ratio of the two: the mean of r over the candidates of
+	// component k is ∫ p(y, β | φ_k) dβ / [p(y, β̂_k | φ_k) (2π)^{p/2} |Σ_k|^{1/2}],
+	// whatever the shift of the proposal, and the sum of the raw weights W is
+	// Σ_k w_k r̄_k. Its logarithm is added (with its Monte Carlo error) when
+	// there are candidates.
+	{
+		const double log_det_T = std::log(std::abs(mode.T.determinant()));
+		double se2 = phi_integral.se * phi_integral.se;
+		if (std::isfinite(phi_integral.log_mean))
+		{
+			model.log_marginal = -mode.nlp + phi_integral.log_mean + log_det_T;
+			if (std::isfinite(cand_integral.log_mean))
+			{
+				model.log_marginal += cand_integral.log_mean;
+				se2 += cand_integral.se * cand_integral.se;
+			}
+			model.log_marginal_se = std::sqrt(se2);
+		}
+		else
+		{
+			model.log_marginal = -mode.nlp + 0.5 * (double) d * std::log(2.0 * M_PI)
+			                     - 0.5 * mode.eigenvalues.array().log().sum();
+			model.log_marginal_se = 0.0;
+		}
+	}
 
 	// ── WAIC and LOO ─────────────────────────────────────────────
 	//
@@ -7118,6 +7165,8 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 		};
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
 		                beta_prior);
+		// The prior of ν, restricted to its box, as a density (fix batch 24).
+		if (fam.name == "student") model.log_marginal -= student_nu_box_log_mass(priors->student_nu);
 	}
 
 	return model;

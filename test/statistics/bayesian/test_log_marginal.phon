@@ -1,0 +1,206 @@
+# =====================================================================
+# test_log_marginal.phon — the log marginal likelihood of Bayesian models
+# and the Bayes factors that rest on it (fix batch 24).
+#
+# Regression test for audit findings
+#   A6-F6: the LKJ prior of a correlated random term entered the log
+#     marginal likelihood without its normalising constant (a factor of 2
+#     in a Bayes factor for a correlated slope with eta = 1);
+#   A6-F7: the log marginal likelihood was the Laplace approximation at
+#     the mode of the hyperparameters, 0.01 to 0.6 off; it is now the
+#     integral that the rule of the fit computes over them.
+# The integral of the LKJ density itself: ctest prior_density.
+#
+# References: reference_log_marginal.json, written with the data
+# (test/data/log_marginal/) by gen_reference_log_marginal.R: integrals of
+# the exact target by quadrature, priors given explicitly (see there).
+#
+#  1. Gaussian mixed models against quadrature: random intercepts (two
+#     hyperparameters, lattice rule: 2e-3), crossed intercepts and random
+#     slopes (three or four, importance sampling: 0.05), and the Bayes
+#     factors for (1|g) and for a correlated slope under LKJ(1), LKJ(2)
+#     and LKJ(4). Measured: within 2e-4 (two hyperparameters), 0.003 to
+#     0.016 (three or four).
+#  2. The same random intercept written s(g, bs=re).
+#  3. Units: the Bayes factor between two models does not move when the
+#     response or a predictor changes unit.
+#  4. Negative binomial, beta and Student-t models without random effects
+#     against quadrature over all their parameters (the prior of nu
+#     renormalised on [2, 1000]).
+#  5. Binary and Poisson random intercepts against quadrature: (1|g) keeps
+#     the Laplace approximation in (beta, u), s(g, bs=re) corrects it.
+#  6. The Monte Carlo error: 0 without sampling, finite with it, and the
+#     note of the comparison when it could change the reading of a factor.
+# =====================================================================
+
+import stat_assert
+
+var LM_REF = load_reference(resolve_sibling("reference_log_marginal.json"))["models"]
+
+function lm_data(name as String)
+    return load(resolve_data_path("log_marginal/" & name & ".tsv"))
+end
+
+function lm_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# The priors of the references: N(0, 10) on every coefficient, PC(2, 0.05)
+# on every SD, LKJ(eta).
+function lm_prior(eta as Number)
+    var p = Prior()
+    set_fixed(p, 0, 10)
+    set_fixed(p, "Intercept", 0, 10)
+    set_variance(p, "pc", 2, 0.05)
+    set_residual(p, "pc", 2, 0.05)
+    set_lkj(p, eta)
+    return p
+end
+
+var EXACT_TOL_2 = 2e-3
+var EXACT_TOL_3 = 0.05
+
+
+# ── 1. Gaussian mixed models against quadrature ─────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: GAUSSIAN MIXED MODELS AGAINST QUADRATURE (A6-F6, F7)")
+
+var pr1 = lm_prior(1)
+var ri_models = {}
+for tag in ["ri_j5", "ri_j8_small", "ri_j20"] do
+    var dd = lm_data(tag)
+    var rf = LM_REF[tag]
+    var m = fit("y ~ x + (1|g)", dd, "gaussian", pr1)
+    var m0 = fit("y ~ x", dd, "gaussian", pr1)
+    ri_models[tag] = m
+    check(tag & ": log marginal likelihood", m.log_marginal, rf["log_marginal"], 0, EXACT_TOL_2)
+    check(tag & ": without (1|g)", m0.log_marginal, rf["log_marginal_without"], 0, 1e-4)
+    check(tag & ": log BF for (1|g)", m.log_marginal - m0.log_marginal, rf["log_marginal"] - rf["log_marginal_without"], 0, EXACT_TOL_2)
+    check(tag & ": no Monte Carlo error with two hyperparameters", m.log_marginal_se, 0, 0, 0)
+end
+
+var cr_data = lm_data("crossed")
+var cr = fit("y ~ x + (1|g) + (1|item)", cr_data, "gaussian", pr1)
+check("crossed: log marginal likelihood", cr.log_marginal, LM_REF["crossed"]["log_marginal"], 0, EXACT_TOL_3)
+
+var sl_data = lm_data("slope")
+var unc = fit("y ~ x + (1|g) + (0 + x|g)", sl_data, "gaussian", pr1)
+check("uncorrelated slope: log marginal likelihood", unc.log_marginal, LM_REF["slope_uncorrelated"]["log_marginal"], 0, EXACT_TOL_3)
+for eta in [1, 2, 4] do
+    var rf = LM_REF["slope_lkj" & to_string(eta)]
+    var cor = fit("y ~ x + (1 + x|g)", sl_data, "gaussian", lm_prior(eta))
+    check("correlated slope, LKJ(" & to_string(eta) & "): log marginal likelihood", cor.log_marginal, rf["log_marginal"], 0, EXACT_TOL_3)
+    check("log BF, correlated against uncorrelated slope, LKJ(" & to_string(eta) & ")", cor.log_marginal - unc.log_marginal,
+          rf["log_marginal"] - LM_REF["slope_uncorrelated"]["log_marginal"], 0, EXACT_TOL_3)
+end
+end_section()
+
+
+# ── 2. (1|g) and s(g, bs=re) ────────────────────────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: (1|g) AND s(g, bs=re)")
+
+# The GAM integrates over its two hyperparameters by importance sampling
+# (256 points). Measured: within 0.002 of the exact value.
+for tag in ["ri_j5", "ri_j20"] do
+    var gam = fit("y ~ x + s(g, bs=re)", lm_data(tag), "gaussian", pr1)
+    check(tag & ": s(g, bs=re) against the exact value", gam.log_marginal, LM_REF[tag]["log_marginal"], 0, 0.02)
+    check(tag & ": (1|g) against s(g, bs=re)", ri_models[tag].log_marginal, gam.log_marginal, 0, 0.02)
+    # Sampled: an error, small, or unknown when the Pareto k of the ratios
+    # is above loo's threshold (here, with 256 points, 0.59).
+    lm_true(tag & ": the GAM's Monte Carlo error is positive", gam.log_marginal_se > 0)
+end
+end_section()
+
+
+# ── 3. Units of the response and of a predictor ─────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: UNITS")
+
+# Under the default priors, which adapt to the scale of the data, a Bayes
+# factor does not depend on units: y in another unit moves both log
+# marginal likelihoods by n log 1000, x in another unit moves neither.
+# Measured: 1e-9 (two hyperparameters) and 1e-9 (three).
+var dj = lm_data("ri_j5")
+var bf_ref = fit("y ~ x + (1|g)", dj, Prior()).log_marginal - fit("y ~ 1 + (1|g)", dj, Prior()).log_marginal
+var bf_y = fit("y_k ~ x + (1|g)", dj, Prior()).log_marginal - fit("y_k ~ 1 + (1|g)", dj, Prior()).log_marginal
+var bf_x = fit("y ~ x_k + (1|g)", dj, Prior()).log_marginal - fit("y ~ 1 + (1|g)", dj, Prior()).log_marginal
+check("1000 y: log BF for x", bf_y, bf_ref, 0, 1e-6)
+check("1000 x: log BF for x", bf_x, bf_ref, 0, 1e-6)
+var cbf_ref = fit("y ~ x + (1|g) + (1|item)", cr_data, Prior()).log_marginal - fit("y ~ 1 + (1|g) + (1|item)", cr_data, Prior()).log_marginal
+var cbf_y = fit("y_k ~ x + (1|g) + (1|item)", cr_data, Prior()).log_marginal - fit("y_k ~ 1 + (1|g) + (1|item)", cr_data, Prior()).log_marginal
+var cbf_x = fit("y ~ x_k + (1|g) + (1|item)", cr_data, Prior()).log_marginal - fit("y ~ 1 + (1|g) + (1|item)", cr_data, Prior()).log_marginal
+check("crossed, 1000 y: log BF for x", cbf_y, cbf_ref, 0, 1e-4)
+check("crossed, 1000 x: log BF for x", cbf_x, cbf_ref, 0, 1e-4)
+end_section()
+
+
+# ── 4. Families without random effects ──────────────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: NEGATIVE BINOMIAL, BETA, STUDENT T")
+
+# Integrated over theta, phi or (sigma, nu) by the rule of mixed models;
+# the coefficients by the Laplace approximation, whose error remains (it
+# is that of a model with two coefficients and 50 observations). Before
+# fix batch 24: the Laplace value at the mode, -0.11 for the negative
+# binomial, and the prior of nu not renormalised on its box (-0.018).
+# Measured: within 0.015.
+var pr_nr = Prior()
+set_fixed(pr_nr, 0, 2.5)
+set_fixed(pr_nr, "Intercept", 0, 2.5)
+set_residual(pr_nr, "pc", 2, 0.05)
+set_negbin_theta(pr_nr, 2, 0.1)
+set_beta_phi(pr_nr, 2, 0.1)
+set_student_nu(pr_nr, "gamma", 2, 0.1)
+for f in ["negbin", "beta", "student"] do
+    var m = fit("y ~ x", lm_data("nore_" & f), f, pr_nr)
+    check(f & " without random effects: log marginal likelihood", m.log_marginal, LM_REF["nore_" & f]["log_marginal"], 0, 0.05)
+end
+end_section()
+
+
+# ── 5. Binary and Poisson random intercepts ─────────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: BINARY AND POISSON RANDOM INTERCEPTS")
+
+# The integral over sd(g) leaves the Laplace approximation in (beta, u) of
+# each point, which the mixed-model engine keeps (measured -0.51 binary,
+# -0.33 Poisson: few observations per speaker); written s(g, bs=re), the
+# GAM corrects it with the candidates of its importance sampler (measured
+# within 0.01). Before fix batch 24 both were the Laplace value at the mode.
+var pr_gl = Prior()
+set_fixed(pr_gl, 0, 2.5)
+set_fixed(pr_gl, "Intercept", 0, 2.5)
+set_variance(pr_gl, "pc", 1, 0.05)
+for f in ["binary", "poisson"] do
+    var dd = lm_data(f & "_ri")
+    var fam = "poisson"
+    if f == "binary" then
+        fam = "binomial"
+    end
+    var rf = LM_REF[f & "_ri"]
+    var gam = fit("y ~ x + s(g, bs=re)", dd, fam, pr_gl)
+    var mixed = fit("y ~ x + (1|g)", dd, fam, pr_gl)
+    check(f & ", s(g, bs=re): log marginal likelihood", gam.log_marginal, rf["log_marginal"], 0, 0.05)
+    check(f & ", (1|g): log marginal likelihood, Laplace in (beta, u)", mixed.log_marginal, rf["log_marginal"], 0, 0.7)
+    lm_true(f & ", (1|g): below the exact value", mixed.log_marginal < rf["log_marginal"])
+end
+end_section()
+
+
+# ── 6. The Monte Carlo error and the comparison ─────────────────────
+start_section("BAYESIAN LOG MARGINAL LIKELIHOOD: MONTE CARLO ERROR")
+
+lm_true("crossed: a Monte Carlo error", cr.log_marginal_se > 0 and cr.log_marginal_se < 0.1)
+lm_true("crossed: the error covers the gap to the exact value", abs(cr.log_marginal - LM_REF["crossed"]["log_marginal"]) < 3 * cr.log_marginal_se)
+# The same model written twice, its terms in another order: the two
+# integrals are sampled at different points, the log BF is 0 up to their
+# error, which the comparison states.
+var cr2 = fit("y ~ x + (1|item) + (1|g)", cr_data, "gaussian", pr1)
+var bc = bayes_comparison(cr, cr2)
+check("the same model twice: log BF", bc["log_bf"], 0, 0, 4 * bc["se_log_bf"])
+check("SE of the log BF", bc["se_log_bf"], sqrt(cr.log_marginal_se * cr.log_marginal_se + cr2.log_marginal_se * cr2.log_marginal_se), 1e-12, 0)
+lm_true("the same model twice: the note on the Monte Carlo error", contains(bc["notes"], "Monte Carlo error"))
+# No note without sampling.
+var bc2 = bayes_comparison(ri_models["ri_j5"], fit("y ~ (1|g)", lm_data("ri_j5"), "gaussian", pr1))
+lm_true("two hyperparameters: no note on the Monte Carlo error", not contains(bc2["notes"], "Monte Carlo error"))
+end_section()

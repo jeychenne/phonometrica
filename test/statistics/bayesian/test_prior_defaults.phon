@@ -234,7 +234,18 @@ function pd_random_shift(tag as String, fa as String, fb as String, slopes as Li
         pd_close(tag & ", shift: mean of " & a.hyper_names[k], a.hyper_posterior_mean[k], b.hyper_posterior_mean[k], hyper_rtol)
     end
     pd_predict(tag & ", shift", a, b, rtol, 1e-9)
-    pd_marginal(tag & ", shift", a, b, 0, marg_atol)
+    # Since fix batch 24 the log marginal likelihood is the integral that the
+    # sampling rule computes, not the Laplace value at the mode, and the two
+    # fits sample different points: their gap is then within the Monte Carlo
+    # error of the two (for (1 + x|g), measured 0.020 for SEs of 0.040 and
+    # 0.040; over 8 other seeds, gaps up to 0.097 with SEs up to 0.12, all
+    # within 2.3 combined SEs). Tolerance: 3 combined SEs, at least marg_atol.
+    var tol = marg_atol
+    var se2 = a.log_marginal_se * a.log_marginal_se + b.log_marginal_se * b.log_marginal_se
+    if se2 > 0 then
+        tol = max(marg_atol, 3 * sqrt(se2))
+    end
+    pd_marginal(tag & ", shift", a, b, 0, tol)
 end
 # (1 + x|g), x0 against xc: sd(x|g) 0.84%, slope 0.11%, predictions and their
 # SE 0.09%, log marginal 0.007 (raw covariance: 1.4%, 0.13%, 0.41%, 0.025).

@@ -623,6 +623,7 @@ void register_model_fields(Runtime &rt)
 	});
 	rt.add_field<Model>("smoothing_score", [](const Model &m) { return m.smoothing_score; });
 	rt.add_field<Model>("log_marginal", [](const Model &m) { return m.log_marginal; });
+	rt.add_field<Model>("log_marginal_se", [](const Model &m) { return m.log_marginal_se; });
 	rt.add_field<Model>("waic", [](const Model &m) { return m.waic; });
 	rt.add_field<Model>("p_waic", [](const Model &m) { return m.p_waic; });
 	rt.add_field<Model>("lppd", [](const Model &m) { return m.lppd; });
@@ -1292,8 +1293,8 @@ void register_evaluate(Runtime &rt)
 // compare(), give a table without a test, as the interface shows them.
 //
 // bayes_comparison(m1, m2) -> Table: the same for Bayesian models, model 1
-// against model 2 in the order of the arguments: log_bf, delta_waic, se_waic,
-// delta_loo, se_loo (NaN where there is none), flat_1, flat_2 (number of
+// against model 2 in the order of the arguments: log_bf, se_log_bf (its Monte
+// Carlo error), delta_waic, se_waic, delta_loo, se_loo (NaN where there is none), flat_1, flat_2 (number of
 // coefficients with a flat prior), notes, warnings.
 //
 // comparison_text(m1, m2) -> String: the text compare() prints.
@@ -1366,6 +1367,7 @@ void register_compare_table(Runtime &rt)
 			Table out;
 			auto put = [&](const char *key, double v) { out.set(Variant::make(String(key)), Variant::make(v)); };
 			put("log_bf", p.log_bf);
+			put("se_log_bf", p.se_log_bf);
 			put("delta_waic", p.delta_waic);
 			put("se_waic", p.se_diff);
 			put("delta_loo", p.delta_loo);

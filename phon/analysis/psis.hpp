@@ -142,6 +142,99 @@ inline double pareto_k_threshold(intptr_t S)
 
 
 // =====================================================================
+// The mean of importance ratios
+// =====================================================================
+//
+// log((1/N) Σ_k v_k), v_k = exp(log_v[k]), the importance-sampling estimate
+// of an integral ∫ f = E_q[f/q] from N points drawn from q; a point that
+// failed, or fell where f is 0, is a v_k of 0 (log_v −∞, or left out of
+// log_v: log_v.size() ≤ N, the missing ones count as 0). Also:
+//   • se: its Monte Carlo standard error on the log scale (delta method,
+//     the points taken as independent: an upper bound for a Latin
+//     hypercube);
+//   • ess: the effective sample size of the ratios, (Σ v)² / Σ v²;
+//   • k: the Pareto k of the ratios, the shape of the generalized Pareto
+//     distribution fitted to the largest of them (as in compute_loo_from_loglik,
+//     with gpdfit), for diagnostics.
+// se is +∞ (unknown) when the effective sample size is below 5 % of N, a
+// handful of ratios making the sum, or when fewer than two ratios are
+// positive. Measured over 50 seeds
+// of the sampling rule of Gaussian mixed models (fix batch 24), against
+// quadrature: in ordinary cases (three and four hyperparameters) se is
+// never unknown and 0 to 2 errors of 50 exceed 2 se; on a near-singular
+// random slope, whose errors reach 0.4, it is unknown for 2 seeds, and on
+// the others it is large where the error is (up to 0.15), with 8 errors of
+// 48 beyond 2 se: where the sampling misses the heavy part of the
+// posterior, no statistic of the sample can see it. The rule of loo (k above
+// pareto_k_threshold(N): the estimate is not reliable) was tried first: it
+// called the error unknown for 35 of the 50 seeds of the hard case (errors
+// of the others up to 0.1), but also for most Gaussian GAMs with 256 points
+// and for three of four ordinary random slopes, whose errors are below 0.02:
+// in these samplers the ratios are bounded (the heavy-tailed component of
+// the proposal, or the axis densities, decay more slowly than the target),
+// and a few that are two or three times the others are enough to raise k,
+// up to 1.04 for an uncorrelated random slope whose error was 0.006.
+// Used for the log marginal likelihood of Bayesian models (fix batch 24).
+struct ImportanceMean
+{
+	double log_mean = std::numeric_limits<double>::quiet_NaN();
+	double se = std::numeric_limits<double>::quiet_NaN();
+	double k = std::numeric_limits<double>::quiet_NaN();
+	double ess = std::numeric_limits<double>::quiet_NaN();
+};
+
+inline ImportanceMean importance_log_mean(const std::vector<double> &log_v, intptr_t N)
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	ImportanceMean out;
+	if (N < 1 || (intptr_t) log_v.size() > N) return out;
+	double mx = -inf;
+	intptr_t positive = 0;
+	for (double v : log_v)
+	{
+		if (std::isnan(v)) continue;
+		mx = std::max(mx, v);
+		if (v > -inf) positive++;
+	}
+	if (!std::isfinite(mx)) return out;
+	// Sums of v / max and of its square.
+	double s1 = 0, s2 = 0;
+	std::vector<double> r((size_t) N, 0.0);
+	for (size_t i = 0; i < log_v.size(); i++)
+	{
+		const double v = std::isnan(log_v[i]) ? 0.0 : std::exp(log_v[i] - mx);
+		r[i] = v;
+		s1 += v;
+		s2 += v * v;
+	}
+	const double Nd = (double) N, mean = s1 / Nd;
+	out.log_mean = mx + std::log(mean);
+	out.se = inf;
+	if (positive < 2 || N < 2) return out;
+	const double var = std::max(s2 / Nd - mean * mean, 0.0) * Nd / (Nd - 1.0);
+	const double se = std::sqrt(var / Nd) / mean;
+	out.ess = s1 * s1 / s2;
+
+	// The Pareto k of the largest ratios.
+	const intptr_t M = psis_tail_length(N);
+	if (M >= 5 && N > M)
+	{
+		std::sort(r.begin(), r.end());
+		const double cutoff = r[(size_t) (N - M - 1)];
+		std::vector<double> exc((size_t) M);
+		for (intptr_t j = 0; j < M; j++) exc[(size_t) j] = r[(size_t) (N - M + j)] - cutoff;
+		if (exc.back() > 0)
+		{
+			out.k = gpdfit(exc.data(), M).first;
+		}
+	}
+	if (out.ess < 0.05 * Nd) return out;
+	out.se = se;
+	return out;
+}
+
+
+// =====================================================================
 // PSIS-LOO computation from a pointwise log-likelihood matrix
 // =====================================================================
 //

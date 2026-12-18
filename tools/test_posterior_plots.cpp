@@ -24,6 +24,7 @@
  *     posterior;                                                                                                      *
  *   - the covariances of the components (fix batch 23b) are the same to the last bit after a reload; in an old or     *
  *     unknown layout, or damaged, they are not read, and what needs them says so;                                     *
+ *   - the log marginal likelihood and its Monte Carlo error (fix batch 24) are the same after a reload;               *
  *   - a file without the parameters of the components (saved by an earlier version) opens; the check works for the    *
  *     models that do not need them and is refused with a message for the others. Without the posterior of the         *
  *     coefficients, the densities are normal curves, with a note.                                                     *
@@ -240,6 +241,10 @@ int main(int argc, char **argv)
 		const auto q1 = stats::predict_at(analysis->model((int) i), *data, opts), q2 = stats::predict_at(reloaded->model((int) i), *data, opts);
 		check(q1.ok && q2.ok && same(q1.fit, q2.fit) && same(q1.ci_lower, q2.ci_lower) && same(q1.ci_upper, q2.ci_upper),
 		      std::string(cases[i].formula) + ": the same predictions and intervals");
+		const auto &m1 = analysis->model((int) i), &m2 = reloaded->model((int) i);
+		check(std::isfinite(m1.log_marginal) && m1.log_marginal == m2.log_marginal && m1.log_marginal_se >= 0
+		      && m1.log_marginal_se == m2.log_marginal_se,
+		      std::string(cases[i].formula) + ": the same log marginal likelihood and Monte Carlo error");
 	}
 	{
 		AnalysisView before(analysis), after(reloaded);
@@ -321,7 +326,7 @@ int main(int argc, char **argv)
 	QFile in(path);
 	check(in.open(QIODevice::ReadOnly), "the file is read");
 	QString xml = QString::fromUtf8(in.readAll());
-	for (auto tag : {"HyperWeights", "Dispersion", "RandomChol", "LogLambda", "PosteriorMode", "PosteriorMedian"})
+	for (auto tag : {"HyperWeights", "Dispersion", "RandomChol", "LogLambda", "PosteriorMode", "PosteriorMedian", "LogMarginalSE"})
 	{
 		const qsizetype before = xml.size();
 		xml.remove(QRegularExpression(QStringLiteral("<%1>[^<]*</%1>").arg(QLatin1String(tag))));
@@ -341,6 +346,8 @@ int main(int argc, char **argv)
 		      std::string(cases[i].formula) + (cases[i].needs_components ? ": refused, with a request to refit" : ": still available"));
 		// The medians are computed again from the posterior.
 		const auto &m1 = analysis->model((int) i), &m2 = old->model((int) i);
+		check(m2.log_marginal == m1.log_marginal && std::isnan(m2.log_marginal_se),
+		      std::string(cases[i].formula) + ": the log marginal likelihood, without its Monte Carlo error");
 		bool ok = m1.posterior_median.size() == m2.posterior_median.size() && m2.posterior_mode.empty();
 		for (intptr_t j = 0; ok && j < m1.nfixed; j++)
 			ok = std::abs(m1.posterior_median[j] - m2.posterior_median[j]) < 1e-6 * m1.posterior_sd[j];

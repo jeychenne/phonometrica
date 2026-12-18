@@ -1,0 +1,50 @@
+{
+  "generator": "gen_reference_log_marginal.R",
+  "models": {
+    "ri_j5": {
+      "log_marginal": -46.1823896004,
+      "log_marginal_without": -47.9501649067
+    },
+    "ri_j8_small": {
+      "log_marginal": -60.9908485706,
+      "log_marginal_without": -60.1284370595
+    },
+    "ri_j20": {
+      "log_marginal": -112.8069443102,
+      "log_marginal_without": -143.7404959963
+    },
+    "crossed": {
+      "log_marginal": -65.3737961849
+    },
+    "slope_uncorrelated": {
+      "log_marginal": -98.1642298375
+    },
+    "slope_lkj1": {
+      "log_marginal": -98.4037410813,
+      "log_c": 0.69314718056
+    },
+    "slope_lkj2": {
+      "log_marginal": -98.3061570623,
+      "log_c": 0.28768207245
+    },
+    "slope_lkj4": {
+      "log_marginal": -98.2424163102,
+      "log_c": -0.08961215869
+    },
+    "nore_negbin": {
+      "log_marginal": -99.411079865
+    },
+    "nore_beta": {
+      "log_marginal": 19.6122500173
+    },
+    "nore_student": {
+      "log_marginal": -62.7177051754
+    },
+    "binary_ri": {
+      "log_marginal": -116.5995750071
+    },
+    "poisson_ri": {
+      "log_marginal": -224.6990776127
+    }
+  }
+}

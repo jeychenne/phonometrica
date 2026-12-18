@@ -516,7 +516,13 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			tiles.push_back({tr("WAIC"), num(m.waic, 1), QString(), tr("p_WAIC %1").arg(num(m.p_waic, 1)),
 			                 tr("Widely applicable information criterion: lower predicts better.")});
 		if (std::isfinite(m.log_marginal))
-			tiles.push_back({tr("Log marginal likelihood"), num(m.log_marginal, 1), QString(), tr("for Bayes factors"), {}});
+		{
+			// With its Monte Carlo error when it was computed by sampling (fix batch 24).
+			QString sub = tr("for Bayes factors");
+			if (std::isinf(m.log_marginal_se)) sub = tr("Monte Carlo error unknown");
+			else if (m.log_marginal_se >= 0.05) sub = tr("Monte Carlo SE %1").arg(num(m.log_marginal_se, 2));
+			tiles.push_back({tr("Log marginal likelihood"), num(m.log_marginal, 1), QString(), sub, {}});
+		}
 	}
 	else
 	{

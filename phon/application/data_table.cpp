@@ -822,7 +822,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 	else
 	{
 		if (!std::isnan(m.log_marginal))
-			rt.printf("Log-marginal likelihood: %.2f  logLik: %.1f\n", m.log_marginal, m.loglik);
+			rt.printf("Log-marginal likelihood: %s  logLik: %.1f\n", stats::format_log_marginal(m).data(), m.loglik);
 		else
 			rt.printf("logLik: %.1f\n", m.loglik);
 
@@ -2501,6 +2501,7 @@ void DataTable::initialize(Runtime &rt)
 	});
 	rt.add_field<Model>("smoothing_score", [](const Model &m) { return m.smoothing_score; });
 	rt.add_field<Model>("log_marginal", [](const Model &m) { return m.log_marginal; });
+	rt.add_field<Model>("log_marginal_se", [](const Model &m) { return m.log_marginal_se; });
 	rt.add_field<Model>("waic", [](const Model &m) { return m.waic; });
 	rt.add_field<Model>("p_waic", [](const Model &m) { return m.p_waic; });
 	rt.add_field<Model>("lppd", [](const Model &m) { return m.lppd; });

@@ -378,6 +378,7 @@ static void legacy_adjust(Model &model, const PriorSpec &priors)
 		model.log_marginal = loglik_post + log_prior
 		                   + 0.5 * p * log_2pi
 		                   - 0.5 * log_det_H;
+		model.log_marginal_se = 0.0;
 	}
 
 	// ── 7. WAIC ─────────────────────────────────────────────────────────
@@ -760,6 +761,7 @@ bool gaussian_posterior(Model &model, const PriorSpec &priors, const FixedEffect
 
 	// ── Marginal likelihood: ∫ exp g(t) dt ──
 	model.log_marginal = gfmax + std::log(m0);
+	model.log_marginal_se = 0.0;
 
 	// ── WAIC and LOO: draws of (σ, β) from the mixture ──
 	{
@@ -1051,6 +1053,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		const Eigen::VectorXd d = ldlt.vectorD();
 		for (intptr_t j = 0; j < p; j++) log_det_H += std::log(std::max(d[j], 1e-300));
 		model.log_marginal = logpost + 0.5 * double(p) * LOG_2PI - 0.5 * log_det_H;
+		model.log_marginal_se = 0.0;
 	}
 
 	// WAIC and LOO: draws of β from N(beta, vcov).

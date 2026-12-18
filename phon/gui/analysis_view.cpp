@@ -9193,7 +9193,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 
 	if (m.is_bayesian()) {
 		if (!std::isnan(m.log_marginal))
-			text += QString::asprintf("Log-marginal likelihood: %.2f  logLik: %.1f\n", m.log_marginal, m.loglik);
+			text += QString::asprintf("Log-marginal likelihood: %s  logLik: %.1f\n", stats::format_log_marginal(m).data(), m.loglik);
 		else
 			text += QString::asprintf("logLik: %.1f\n", m.loglik);
 		if (!std::isnan(m.waic))

@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <utility>
@@ -50,6 +51,10 @@ struct AxisDensity
 {
 	double z0 = 0, step = 1;
 	std::vector<double> pdf, cdf;   // normalised: cdf.back() == 1
+	// log of the trapezoid sum of exp(logdens) that pdf was divided by: the
+	// integral of the density relative to its value at 0 (a log marginal
+	// likelihood, with d = 1; fix batch 24).
+	double log_total = std::numeric_limits<double>::quiet_NaN();
 
 	// Tabulates exp(logdens(z)), where logdens(0) = 0 is the maximum, in steps
 	// of `step` on each side of 0 until the log density has dropped by `drop`
@@ -83,6 +88,7 @@ struct AxisDensity
 		for (size_t i = 1; i < pdf.size(); i++) cdf[i] = cdf[i - 1] + 0.5 * step * (pdf[i - 1] + pdf[i]);
 		const double total = cdf.back();
 		if (!(total > 0) || !std::isfinite(total)) return false;
+		log_total = std::log(total);
 		for (auto &v : pdf) v /= total;
 		for (auto &v : cdf) v /= total;
 		return true;

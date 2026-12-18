@@ -22,6 +22,8 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <vector>
+#include <boost/math/quadrature/gauss.hpp>
 #include <phon/analysis/prior.hpp>
 
 using namespace phonometrica;
@@ -257,6 +259,78 @@ int main()
 				}
 		const double mass = sum * ht * ht * hw, want = (eta == 1.0) ? 2.0 : 4.0 / 3.0;
 		expect(std::abs(mass - want) < 2e-3 * want, "mass of the random-term prior (q = 2)", mass, want);
+	}
+
+	// (c) The LKJ constant (fix batch 24, audit A6-F6): with every σ_t = 1,
+	// exp(raw_term_log_prior) less the SD priors is the density of the
+	// correlations on the stick-breaking coordinates ω (the LKJ density on
+	// L_R and the Jacobian of ω ↦ L_R), and must integrate to c(q, η) =
+	// exp(lkj_log_normaliser(q, η)) over R^{q(q−1)/2}. Each coordinate is
+	// mapped to ω = atanh(sin φ), φ ∈ (−π/2, π/2), dω = dφ / cos φ, where the
+	// integrand is smooth (a power of cos φ for each partial correlation), and
+	// integrated by Gauss–Legendre. Also the values of the report: log 2,
+	// log(4/3), log c(2, 4) = 7 log 2 + log B(4, 4), and log(π²/2) for q = 3.
+	{
+		expect(std::abs(lkj_log_normaliser(2, 1.0) - std::log(2.0)) < 1e-14, "log c(2, 1)", lkj_log_normaliser(2, 1.0), std::log(2.0));
+		expect(std::abs(lkj_log_normaliser(2, 2.0) - std::log(4.0 / 3.0)) < 1e-14, "log c(2, 2)", lkj_log_normaliser(2, 2.0),
+		       std::log(4.0 / 3.0));
+		const double c24 = 7.0 * std::log(2.0) + std::lgamma(4.0) * 2.0 - std::lgamma(8.0);
+		expect(std::abs(lkj_log_normaliser(2, 4.0) - c24) < 1e-13, "log c(2, 4)", lkj_log_normaliser(2, 4.0), c24);
+		expect(std::abs(lkj_log_normaliser(3, 1.0) - std::log(M_PI * M_PI / 2.0)) < 1e-13, "log c(3, 1)",
+		       lkj_log_normaliser(3, 1.0), std::log(M_PI * M_PI / 2.0));
+		expect(lkj_log_normaliser(1, 2.0) == 0.0, "log c(1, η)", lkj_log_normaliser(1, 2.0), 0.0);
+
+		auto nodes = [](auto rule, std::vector<double> &x, std::vector<double> &w) {
+			const auto &a = rule.abscissa();
+			const auto &b = rule.weights();
+			x.clear();
+			w.clear();
+			for (size_t i = 0; i < a.size(); i++)
+			{
+				if (a[i] == 0.0) { x.push_back(0.0); w.push_back(b[i]); continue; }
+				x.push_back(a[i]); w.push_back(b[i]);
+				x.push_back(-a[i]); w.push_back(b[i]);
+			}
+		};
+		for (intptr_t q : {2, 3, 4})
+		{
+			std::vector<double> x, w;
+			if (q == 2) nodes(boost::math::quadrature::gauss<double, 40>(), x, w);
+			else if (q == 3) nodes(boost::math::quadrature::gauss<double, 20>(), x, w);
+			else nodes(boost::math::quadrature::gauss<double, 12>(), x, w);
+			const intptr_t m = q * (q - 1) / 2, nx = (intptr_t) x.size();
+			intptr_t total = 1;
+			for (intptr_t c = 0; c < m; c++) total *= nx;
+			for (double eta : {0.5, 1.0, 2.0, 4.0})
+			{
+				if (q > 2 && eta == 0.5) continue;   // a singular density at the boundary for some coordinates
+				PriorSpec r;
+				r.variance_components = VariancePrior{VariancePriorType::PC, 1.0, 0.05};
+				r.lkj_eta = eta;
+				const double sd_part = (double) q * r.variance_prior_at(0, (size_t) q).log_density(1.0);
+				const double half_pi = 0.5 * M_PI;
+				double sum = 0.0;
+				Eigen::VectorXd th = Eigen::VectorXd::Zero(q + m);
+				for (intptr_t idx = 0; idx < total; idx++)
+				{
+					double wt = 1.0;
+					intptr_t rest = idx;
+					for (intptr_t c = 0; c < m; c++)
+					{
+						const intptr_t k = rest % nx;
+						rest /= nx;
+						const double phi = half_pi * x[(size_t) k];
+						th[q + c] = std::atanh(std::sin(phi));
+						wt *= half_pi * w[(size_t) k] / std::cos(phi);
+					}
+					sum += wt * std::exp(raw_term_log_prior(theta_to_D(th, q), r, 0, (size_t) q) - sd_part);
+				}
+				const double want = lkj_log_normaliser(q, eta);
+				char what[80];
+				std::snprintf(what, sizeof what, "integral of the LKJ density, q = %ld, eta = %g", (long) q, eta);
+				expect(std::abs(std::log(sum) - want) < 1e-4, what, std::log(sum), want);
+			}
+		}
 	}
 
 	if (g_failures == 0) std::printf("test_prior_density: all tests passed\n");
