@@ -16,7 +16,8 @@
  * Created: 04/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: time display in the toolbar of sound and annotation views: the current time in large digits (playback      *
- * position, cursor or start of the selection) and, below it, the selection's span and duration or the visible window. *
+ * position, cursor or start of the selection) and, below it, the span and duration of the selection or, without one,  *
+ * of the visible window.                                                                                              *
  *                                                                                                                     *
  **********************************************************************************************************************/
 

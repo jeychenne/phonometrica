@@ -32,6 +32,16 @@ namespace phonometrica {
 
 static constexpr int PAD_X = 12;
 
+// Duration of the visible window: in milliseconds like the selection's, or in seconds from 10 s, so that it keeps
+// fitting in the readout when the window shows a long file.
+static QString windowDurationText(double seconds)
+{
+	const qint64 ms = qRound64(seconds * 1000);
+	if (ms < 10000)
+		return TimeReadout::tr("%1 ms").arg(ms);
+	return TimeReadout::tr("%1 s").arg(seconds, 0, 'f', seconds < 100 ? 2 : 1);
+}
+
 TimeReadout::TimeReadout(TimeModel *model, QWidget *parent) :
 		QWidget(parent), m_model(model)
 {
@@ -52,7 +62,7 @@ QSize TimeReadout::sizeHint() const
 	QFontMetrics small(SignalPainter::monoFont(10.5));
 	// Wide enough for files of up to 1000 s; longer times still draw, slightly past the padding.
 	int w = std::max(big.horizontalAdvance(QStringLiteral("000.000 s")),
-	                 small.horizontalAdvance(QStringLiteral("sel 000.000–000.000 · 0000 ms")));
+	                 small.horizontalAdvance(QStringLiteral("view 000.000–000.000 · 0000 ms")));
 	return {w + 2 * PAD_X, big.height() + small.height() + 6};
 }
 
@@ -101,7 +111,8 @@ void TimeReadout::paintEvent(QPaintEvent *)
 	p.setPen(Theme::color(ThemeRole::Text3));
 	p.drawText(PAD_X + bfm.horizontalAdvance(value), top + bfm.ascent(), QStringLiteral(" s"));
 
-	// Second line: the selection and its duration, or the visible window.
+	// Second line: the selection and its duration (in the accent colour), or the visible window and its duration (in
+	// grey).
 	int y2 = top + bfm.height() + sfm.ascent();
 	p.setPen(Theme::color(ThemeRole::Text2));
 	if (selection_visible && m_model->hasSpanSelection())
@@ -115,7 +126,10 @@ void TimeReadout::paintEvent(QPaintEvent *)
 	}
 	else
 	{
-		p.drawText(PAD_X, y2, tr("view %1–%2").arg(w0, 0, 'f', 3).arg(w1, 0, 'f', 3));
+		QString span = tr("view %1–%2 · ").arg(w0, 0, 'f', 3).arg(w1, 0, 'f', 3);
+		p.drawText(PAD_X, y2, span);
+		p.setPen(Theme::color(ThemeRole::Text3));
+		p.drawText(PAD_X + sfm.horizontalAdvance(span), y2, windowDurationText(w1 - w0));
 	}
 }
 
