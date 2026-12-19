@@ -60,6 +60,7 @@
 #include <QPushButton>
 #include <QUrl>
 #include <phon/analysis/export_r.hpp>
+#include <phon/analysis/fitting.hpp>
 #include <QDoubleValidator>
 #include <QHeaderView>
 #include <QEvent>
@@ -529,12 +530,14 @@ void AnalysisView::setupUi()
 	};
 
 	m_formula_edit = new QLineEdit;
+	m_formula_edit->setObjectName(QStringLiteral("fitFormula"));   // object names: for tools/test_long_fit_notice.cpp
 	m_formula_edit->setPlaceholderText(tr("e.g. F1 ~ vowel + context"));
 	m_formula_edit->setClearButtonEnabled(true);
 	m_formula_edit->setFont(SignalPainter::monoFont(13));
 	top_bar->addWidget(captioned(tr("Formula"), m_formula_edit), 1);
 
 	m_family_combo = new QComboBox;
+	m_family_combo->setObjectName(QStringLiteral("fitFamily"));
 	m_family_combo->addItem(tr("Continuous"), QStringLiteral("gaussian"));
 	m_family_combo->addItem(tr("Continuous (robust)"), QStringLiteral("student"));
 	m_family_combo->addItem(tr("Binary"), QStringLiteral("binomial"));
@@ -551,6 +554,7 @@ void AnalysisView::setupUi()
 	top_bar->addWidget(captioned(tr("Outcome"), m_family_combo));
 
 	m_estimation_combo = new QComboBox;
+	m_estimation_combo->setObjectName(QStringLiteral("fitEstimation"));
 	m_estimation_combo->addItem(tr("Frequentist"), QStringLiteral("frequentist"));
 	m_estimation_combo->addItem(tr("Bayesian"), QStringLiteral("bayesian"));
 	m_estimation_combo->setItemData(0, tr("Maximum likelihood estimation with Wald-based p-values"), Qt::ToolTipRole);
@@ -581,6 +585,7 @@ void AnalysisView::setupUi()
 	top_bar->addWidget(estimation_box);
 
 	m_fit_button = new QPushButton(Theme::icon(QStringLiteral(":/icons/play-filled.svg"), ThemeRole::OnAccent), tr("Fit"));
+	m_fit_button->setObjectName(QStringLiteral("fitButton"));
 	m_fit_button->setDefault(true);
 	m_fit_button->setToolTip(tr("Fit the model of the formula"));
 	top_bar->addWidget(m_fit_button, 0, Qt::AlignBottom);
@@ -2545,6 +2550,31 @@ void AnalysisView::updateFitEnabled()
 // Fit
 // =====================================================================
 
+// The question asked before a Bayesian fit that is likely to take long (fix
+// batch 30; stats::FitNoticeScope): the fit runs in the interface's thread
+// and cannot be stopped once started, so the notice comes first, with the
+// choice to go on. If the user goes on, the status bar says that the fit may
+// take a while (the progress bar follows the search of the mode only).
+static stats::FitNoticeScope::Hook long_fit_question(QWidget *parent, QStatusBar *status)
+{
+	return [parent, status](const String &notice) -> bool {
+		QApplication::restoreOverrideCursor();
+		QMessageBox box(QMessageBox::Information, AnalysisView::tr("Fit model"),
+		                QString::fromUtf8(notice.data(), (int) notice.size()), QMessageBox::NoButton, parent);
+		box.setObjectName(QStringLiteral("longFitNotice"));   // for tools/test_long_fit_notice.cpp
+		box.setInformativeText(AnalysisView::tr("The fit cannot be interrupted once it has started."));
+		QPushButton *go = box.addButton(AnalysisView::tr("Fit"), QMessageBox::AcceptRole);
+		box.addButton(QMessageBox::Cancel);
+		box.setDefaultButton(go);
+		box.exec();
+		QApplication::setOverrideCursor(Qt::WaitCursor);
+		if (box.clickedButton() != go) return false;
+		if (status) status->showMessage(AnalysisView::tr("Fitting model: this may take a while..."));
+		QApplication::processEvents();
+		return true;
+	};
+}
+
 void AnalysisView::onFit()
 {
 	QString formula_text = m_formula_edit->text().trimmed();
@@ -2636,6 +2666,7 @@ void AnalysisView::onFit()
 			opts_ptr = &fit_opts;
 		}
 
+		stats::FitNoticeScope notice(long_fit_question(this, status));
 		int index = m_analysis->fit(formula, family, cb, priors_ptr, max_iter, opts_ptr);
 		auto &m = m_analysis->model(index);
 
@@ -2655,6 +2686,12 @@ void AnalysisView::onFit()
 
 		m_right_tabs->setCurrentWidget(m_summary_tab);
 		emit titleChanged(label());
+	}
+	catch (stats::FitCancelled &)
+	{
+		QApplication::restoreOverrideCursor();
+		if (progress) progress->setVisible(false);
+		if (status) status->showMessage(tr("Fit cancelled"), 2000);
 	}
 	catch (std::exception &e)
 	{
@@ -2705,6 +2742,7 @@ void AnalysisView::onRefitModel(int row)
 	try
 	{
 		int max_iter = m_max_iter_spin->value();
+		stats::FitNoticeScope notice(long_fit_question(this, status));
 		m_analysis->refit(row, cb, max_iter);
 
 		QApplication::restoreOverrideCursor();
@@ -2730,6 +2768,12 @@ void AnalysisView::onRefitModel(int row)
 		}
 
 		emit titleChanged(label());
+	}
+	catch (stats::FitCancelled &)
+	{
+		QApplication::restoreOverrideCursor();
+		if (progress) progress->setVisible(false);
+		if (status) status->showMessage(tr("Refit cancelled"), 2000);
 	}
 	catch (std::exception &e)
 	{

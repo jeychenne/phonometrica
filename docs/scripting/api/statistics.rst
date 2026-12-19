@@ -259,6 +259,12 @@ with ``estimation`` set to ``"Bayesian"`` and the posterior summary fields popul
 At fit time, any prior fields left at their auto-scaled defaults are replaced by
 data-dependent weakly informative priors (see `Prior specification`_).
 
+A mixed model whose fit is likely to take two minutes or more (a non-Gaussian family with many
+correlated random effects per group) prints a note before the fit starts, with the number of its
+variance and correlation parameters and the expected order of the time; the fit goes on. A model
+whose random terms have 10 or more variance and correlation parameters in all carries a ``warning``
+that says so (see ``warning`` below).
+
 Example::
 
    var ds = load("my_data.csv")
@@ -1042,7 +1048,7 @@ of 0 or 1 ..."); for a GAM, a random-effect smooth whose variance is estimated a
 ...", a note that leaves ``well_identified`` true), a smoothing parameter whose search was cut short
 on its lower bound, and difference smooths without the main effect of their factor (a note: the
 levels are then given the same mean height); standard errors that could not be computed;
-an essentially perfect fit of a linear model (a residual variance below :math:`10^{-30}` times the mean square of the fitted values, R's rule: the standard errors, tests and log-likelihood are then not meaningful); and, for a Gaussian mixed model, fixed effects that cannot be computed accurately because the residual standard deviation is tiny (see ``converged``). As in lme4, a boundary fit is a warning, not a
+an essentially perfect fit of a linear model (a residual variance below :math:`10^{-30}` times the mean square of the fitted values, R's rule: the standard errors, tests and log-likelihood are then not meaningful); for a Gaussian mixed model, fixed effects that cannot be computed accurately because the residual standard deviation is tiny (see ``converged``); and, for a Bayesian mixed model whose random terms have 10 or more variance and correlation parameters in all (a term with :math:`q` correlated effects counts :math:`q(q+1)/2`: one term of four correlated effects, or two crossed terms of three), a note that gives the total, names each term with its variances, correlations and effects, says that such results have not been compared with a sampler and should be confirmed with one if a conclusion rests on them, and how to write uncorrelated effects (it leaves ``well_identified`` true; see :ref:`bayesian-range`). As in lme4, a boundary fit is a warning, not a
 failure: the estimates are a maximum of the likelihood, but a simpler random-effects structure
 fits the data as well. :func:`summarize` prints every warning.
 

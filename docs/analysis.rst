@@ -3016,12 +3016,12 @@ possible, and with Stan (through brms). It is a complement to samplers such as b
 replacement for them: reliable and fast for the designs most common in phonetics, and a first pass
 for the rest. The results fall into three tiers.
 
-**Results that can be reported as they are.** Models with one or two random terms (crossed
-speakers and words, for instance), with up to three correlated effects per grouping factor,
-such as ``(1 + task | speaker)`` with a three-level ``task`` (compared with Stan for Gaussian,
-binomial and Poisson models; with two correlated effects for the negative binomial, beta and
-Student-*t* families), and GAMs with smooths and random intercepts ``s(g, bs=re)``, in all six
-families. There, posterior means of the coefficients agree with Stan's or with the exact ones to
+**Results that can be reported as they are.** The models that were compared with Stan or with
+exact posteriors: one random term with up to three correlated effects, such as
+``(1 + task | speaker)`` with a three-level ``task``, and crossed random terms up to
+``(1 + x | speaker) + (1 | word)`` (Gaussian, binomial and Poisson models; for the negative
+binomial, beta and Student-*t* families, up to two correlated effects per term), and GAMs with
+smooths and random intercepts ``s(g, bs=re)``, in all six families. There, posterior means of the coefficients agree with Stan's or with the exact ones to
 within a small fraction of a posterior standard deviation, and posterior SDs to within a few
 percent; for a Gaussian model with one or two hyperparameters, they agree with the exact posterior
 to within a tenth of a percent. One small bias remains: with a binary response, ``(1 | g)`` and very
@@ -3047,9 +3047,18 @@ the same story.
 - *Posteriors far from normal.* Student-*t* models with ν close to 2, whose intervals of σ and ν
   (and somewhat those of the coefficients) are too narrow; and binary data that a predictor
   separates, whose interval is rough (the fit warns).
-- *What has not been compared with a sampler:* four or more correlated effects per group, Bayesian
-  GAMs with random smooths or difference smooths (see `Random smooths`_ and `Difference smooths`_),
-  and Bayesian post hoc tables, which were checked against the fit, not against draws of Stan.
+- *What has not been compared with a sampler:* random terms beyond those of the first tier,
+  Bayesian GAMs with random smooths or difference smooths (see `Random smooths`_ and
+  `Difference smooths`_), and Bayesian post hoc tables, which were checked against the fit, not
+  against draws of Stan. A random term with :math:`q` correlated effects has :math:`q` variances and
+  :math:`q(q-1)/2` correlations; with 10 or more of these parameters in all the random terms (one
+  term of four correlated effects, or two crossed terms of three), the fit warns (see below). Between
+  the first tier and that threshold, for instance three correlated effects per speaker and an
+  intercept per word (7 parameters), or slopes in both crossed terms,
+  ``(1 + x | speaker) + (1 + x | word)`` (6), the fit was not compared with a sampler either and
+  gives no warning of its own: there, the effective sample size of the integration (printed under
+  the hyperparameters) is the guide, and the lower its share of the points, the less accurate the
+  intervals.
   For a random slope on a numeric predictor, centre the predictor: the posterior of the slope's SD
   can depend slightly on where its zero lies.
 
@@ -3061,15 +3070,22 @@ analyses are therefore beyond this method, as they are for INLA-style methods in
 the random structure (drop the slopes the design does not call for, or their correlations), or fit
 the model with a sampler.
 
-**What the fit tells you.** Read the warnings under the summary: points of the integration that
-could not be evaluated, an effective sample size below 15% of the points (the number of points and
-the effective sample size are printed under the hyperparameters, see `Estimation method`_), a
-posterior of the hyperparameters that does not decay,
-separation, and the advisory warning about priors (see `Priors`_). In the Comparison tab, look at
-the reliability of LOO-IC (Pareto *k*, or flagged observations), the observations with a large
-contribution to :math:`p_{\text{WAIC}}`, and the notes on the Monte Carlo error of Bayes factors.
-These warnings concern a given fit; they do not say which tier a model is in: a model of the second
-tier can carry none of them, and one of the third may simply run for a very long time. **Export to R…** does not write Bayesian models (see
+**What the fit tells you.** Read the warnings under the summary: 10 or more variance and
+correlation parameters in the random terms (the warning gives the total, names each term with its
+variances, correlations and effects, says that such results have not been compared with a sampler,
+and how to write uncorrelated effects), points of the integration that could not be evaluated, an effective sample
+size below 15% of the points (the number of points and the effective sample size are printed under
+the hyperparameters, see `Estimation method`_), a posterior of the hyperparameters that does not
+decay, separation, and the advisory warning about priors (see `Priors`_). A fit that is likely to
+take two minutes or more (a non-Gaussian family with many correlated effects per group; Gaussian
+models stay fast, but their integration degrades in the same way) says so before it starts, with
+the number of variance and correlation parameters and the expected order of the time: in the
+analysis view you can then cancel it, since a fit cannot be interrupted once started; a script
+prints the note and goes on. In the Comparison tab, look at the reliability of LOO-IC (Pareto *k*,
+or flagged observations), the observations with a large contribution to :math:`p_{\text{WAIC}}`,
+and the notes on the Monte Carlo error of Bayes factors. Apart from the number of variance and
+correlation parameters, these warnings concern a given fit and do not say which tier a model is in: a model of the
+second tier can carry none of them. **Export to R…** does not write Bayesian models (see
 `Exporting an analysis to R`_): to confirm a result with brms, export the frequentist fit of the
 same model, which writes the data and the formula, and give ``brm()`` the priors listed in the
 summary.

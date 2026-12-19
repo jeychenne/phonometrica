@@ -35,6 +35,7 @@
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/utils/file_system.hpp>
+#include <cstdio>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/export_r.hpp>
 #include <phon/analysis/emmeans.hpp>
@@ -454,6 +455,17 @@ static int summary_column_width(const Array<String> &names, int min_w, int pad =
 		if (len > w) w = len;
 	}
 	return w;
+}
+
+// The notice of a Bayesian fit that is likely to take long (fix batch 30;
+// stats::FitNoticeScope), printed at once; the fit goes on.
+static stats::FitNoticeScope::Hook script_fit_notice(Isolate &iso)
+{
+	return [&iso](const String &notice) -> bool {
+		iso.write_output(String::format("Note: %s\n", notice.data()));
+		std::fflush(stdout);   // at once, also when the output of the headless host goes to a file
+		return true;
+	};
 }
 
 static void print_model_summary(Runtime &rt, const stats::Model &m)
@@ -1291,6 +1303,7 @@ void DataTable::initialize(Runtime &rt)
 	                           const stats::PriorSpec &priors) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
+			stats::FitNoticeScope notice(script_fit_notice(iso));
 			auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian", priors);
 			model.compute_pseudo_r2();
 			return Handle<Model>::make(std::move(model));
@@ -1302,6 +1315,7 @@ void DataTable::initialize(Runtime &rt)
 	                           const stats::PriorSpec &priors) -> Handle<Model> {
 		return guarded(iso, [&] {
 			data.open();
+			stats::FitNoticeScope notice(script_fit_notice(iso));
 			auto model = stats::fit(data, stats::Formula::parse(formula), family, priors);
 			model.compute_pseudo_r2();
 			return Handle<Model>::make(std::move(model));

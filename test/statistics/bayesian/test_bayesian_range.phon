@@ -1,0 +1,105 @@
+# =====================================================================
+# test_bayesian_range.phon — the warning of Bayesian mixed models whose
+# random terms have 10 or more variance and correlation parameters in
+# total (fix batch 30).
+#
+# A random term with q correlated effects has q variances and q(q-1)/2
+# correlations. What was compared with a sampler is one term with up to
+# three correlated effects and crossed terms up to (1 + x | s) + (1 | item);
+# the integration over these parameters degrades as they grow in number,
+# whatever terms they come from (see "What to expect of the approximation"
+# in the manual). A model with 10 or more of them in all carries a warning,
+# on one line, that gives the total, names every term (the largest first)
+# with its variances, correlations and effects, says that the results have
+# not been compared with a sampler, and how to write uncorrelated effects
+# (or, if no term has correlations, to drop random terms). It leaves the
+# model well identified. The residual variance does not count.
+#
+#  1. One term of four correlated effects (10): the warning; without an
+#     intercept, the example splits two slopes; a factor of four levels
+#     names its effects after the levels.
+#  2. Two crossed terms of three (12); a term of four and an intercept
+#     (11), the largest first; ten uncorrelated variances (10).
+#  3. No such warning: one term of three (6), three per speaker and an
+#     intercept per word (7), three and two (9), four effects per speaker
+#     split into uncorrelated terms (6), random intercepts (2), and a
+#     frequentist fit of a term of four.
+#
+# Data: test/data/bayesian_range/range.tsv (gen_data_bayesian_range.R),
+# 600 rows, 20 speakers crossed with 10 words. Gaussian fits, about a
+# second each.
+# =====================================================================
+
+import stat_assert
+
+function br_true(label as String, ok as Boolean, detail as String)
+    if ok then
+        record_pass()
+    else
+        record_fail(label & ": " & detail)
+    end
+end
+
+# The number of lines of a warning that contain `what`.
+function br_lines(w as String, what as String)
+    var k = 0
+    for line in split(w, "\n") do
+        if contains(line, what) then
+            k = k + 1
+        end
+    end
+    return k
+end
+
+var MARK = "Results with 10 or more variance and correlation parameters in the random terms have not been compared with a sampler: if a conclusion rests on them, confirm them with one (brms, for instance)."
+var SPLIT = "Drop the slopes that the design does not call for, or their correlations: effects written in separate terms are uncorrelated, as in "
+
+start_section("BAYESIAN MIXED MODELS: TEN OR MORE VARIANCE AND CORRELATION PARAMETERS (FIX BATCH 30)")
+
+var d = load(resolve_data_path("bayesian_range/range.tsv"))
+
+# ── 1. One term of four correlated effects ───────────────────────────
+var m1 = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d, Prior())
+var w1 = m1.warning
+br_true("one term of four: one warning line", br_lines(w1, MARK) == 1, "warning: '" & w1 & "'")
+br_true("one term of four: the term and its parameters", contains(w1, "The random term (1 + x1 + x2 + x3 | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of Intercept, x1, x2, x3. Results with 10"), "warning: '" & w1 & "'")
+br_true("one term of four: how to write uncorrelated effects", contains(w1, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & w1 & "'")
+br_true("one term of four: still well identified", m1.well_identified, "well_identified is false")
+
+var m1b = fit("y ~ x1 + x2 + x3 + x4 + (0 + x1 + x2 + x3 + x4 | sp)", d, Prior())
+var w1b = m1b.warning
+br_true("no intercept: the term", contains(w1b, "The random term (0 + x1 + x2 + x3 + x4 | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of x1, x2, x3, x4."), "warning: '" & w1b & "'")
+br_true("no intercept: the example splits two slopes", contains(w1b, SPLIT & "(0 + x1 | sp) + (0 + x2 | sp)."), "warning: '" & w1b & "'")
+
+var m1c = fit("y ~ task + (1 + task | sp)", d, Prior())
+var w1c = m1c.warning
+br_true("factor of four levels: the warning", br_lines(w1c, MARK) == 1, "warning: '" & w1c & "'")
+br_true("factor of four levels: effects named after the levels", contains(w1c, "The random term (1 + task | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of Intercept, task[b], task[c], task[d]."), "warning: '" & w1c & "'")
+br_true("factor of four levels: the example", contains(w1c, SPLIT & "(1 | sp) + (0 + task | sp)."), "warning: '" & w1c & "'")
+
+# ── 2. Several terms ─────────────────────────────────────────────────
+var m2 = fit("y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 + x1 + x2 | it)", d, Prior())
+var w2 = m2.warning
+br_true("two crossed terms of three: one warning line", br_lines(w2, MARK) == 1, "warning: '" & w2 & "'")
+br_true("two crossed terms of three: the total and both terms", contains(w2, "The random terms have 12 variance and correlation parameters in all: 6 in (1 + x1 + x2 | sp), 3 variances and 3 correlations of Intercept, x1, x2; 6 in (1 + x1 + x2 | it), 3 variances and 3 correlations of Intercept, x1, x2. Results with 10"), "warning: '" & w2 & "'")
+br_true("two crossed terms of three: the example uses the first", contains(w2, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & w2 & "'")
+br_true("two crossed terms of three: still well identified", m2.well_identified, "well_identified is false")
+
+var m2b = fit("y ~ x1 + x2 + x3 + (1 | it) + (1 + x1 + x2 + x3 | sp)", d, Prior())
+var w2b = m2b.warning
+br_true("a term of four and an intercept: the largest first", contains(w2b, "The random terms have 11 variance and correlation parameters in all: 10 in (1 + x1 + x2 + x3 | sp), 4 variances and 6 correlations of Intercept, x1, x2, x3; 1 in (1 | it), one variance. Results with 10"), "warning: '" & w2b & "'")
+
+var m2c = fit("y ~ x1 + x2 + x3 + x4 + (1 | sp) + (0 + x1 | sp) + (0 + x2 | sp) + (0 + x3 | sp) + (0 + x4 | sp) + (1 | it) + (0 + x1 | it) + (0 + x2 | it) + (0 + x3 | it) + (0 + x4 | it)", d, Prior())
+var w2c = m2c.warning
+br_true("ten uncorrelated variances: the warning", br_lines(w2c, MARK) == 1, "warning: '" & w2c & "'")
+br_true("ten uncorrelated variances: the total", contains(w2c, "The random terms have 10 variance and correlation parameters in all: 1 in (1 | sp), one variance; "), "warning: '" & w2c & "'")
+br_true("ten uncorrelated variances: drop random terms, no correlations to drop", contains(w2c, "for instance). Drop the random terms that the design does not call for.") and not contains(w2c, SPLIT), "warning: '" & w2c & "'")
+
+# ── 3. No such warning ───────────────────────────────────────────────
+var none = ["y ~ x1 + x2 + (1 + x1 + x2 | sp)", "y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 | it)", "y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 + x1 | it)", "y ~ x1 + x2 + x3 + (1 + x1 | sp) + (0 + x2 + x3 | sp)", "y ~ x1 + (1 | sp) + (1 | it)"]
+for f in none do
+    var m = fit(f, d, Prior())
+    br_true(f & ": no warning on the number of parameters", not contains(m.warning, "variance and correlation parameters"), "warning: '" & m.warning & "'")
+end
+var mf = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d)
+br_true("frequentist, one term of four: no warning on the number of parameters", not contains(mf.warning, "variance and correlation parameters"), "warning: '" & mf.warning & "'")

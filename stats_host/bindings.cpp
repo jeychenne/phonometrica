@@ -328,6 +328,18 @@ void register_data_natives(Runtime &rt)
 	});
 }
 
+// The notice of a Bayesian fit that is likely to take long (fix batch 30;
+// stats::FitNoticeScope), printed at once; the fit goes on. As in
+// DataTable::initialize.
+static stats::FitNoticeScope::Hook fit_notice(Isolate &iso)
+{
+	return [&iso](const String &notice) -> bool {
+		iso.write_output(String::format("Note: %s\n", notice.data()));
+		std::fflush(stdout);   // at once, also when the output goes to a file
+		return true;
+	};
+}
+
 void register_fit(Runtime &rt)
 {
 	// fit(formula, data) — Gaussian.
@@ -405,6 +417,7 @@ void register_fit(Runtime &rt)
 	                   const stats::PriorSpec &priors) -> Handle<stats::Model> {
 		                try
 		                {
+			                stats::FitNoticeScope notice(fit_notice(iso));
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), "gaussian", priors);
 			                model.compute_pseudo_r2();
@@ -422,6 +435,7 @@ void register_fit(Runtime &rt)
 	                   const stats::PriorSpec &priors) -> Handle<stats::Model> {
 		                try
 		                {
+			                stats::FitNoticeScope notice(fit_notice(iso));
 			                auto model =
 			                    stats::fit(data, stats::Formula::parse(formula), family, priors);
 			                model.compute_pseudo_r2();

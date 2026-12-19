@@ -32,6 +32,7 @@
 
 #include <map>
 #include <functional>
+#include <stdexcept>
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/prior.hpp>
@@ -74,6 +75,31 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
           const std::map<String, String> &reference_levels = {},
           FittingCallback progress = nullptr,
           int max_iter = 200);
+
+//! Thrown by fit() when the notice hook of the calling thread (FitNoticeScope) declined to go on.
+struct FitCancelled : public std::runtime_error
+{
+	FitCancelled() : std::runtime_error("The fit was cancelled.") { }
+};
+
+//! While an object of this class lives, a Bayesian fit on the calling thread whose integration over the
+//! hyperparameters is likely to take long (many correlated random effects, fix batch 30) passes a notice
+//! to `hook` before that integration starts; the hook returns false to cancel the fit, and fit() then
+//! throws FitCancelled. Scripts print the notice; the analysis view asks whether to go on. Without a hook,
+//! nothing is said before the fit (the model's warning still tells).
+class FitNoticeScope
+{
+public:
+	using Hook = std::function<bool(const String &)>;
+
+	explicit FitNoticeScope(Hook hook);
+	~FitNoticeScope();
+	FitNoticeScope(const FitNoticeScope &) = delete;
+	FitNoticeScope &operator=(const FitNoticeScope &) = delete;
+
+private:
+	Hook m_previous;
+};
 
 //! Reconstruct the design info (Z_design, indices, nterms) for a single random
 //! term from source data. Mirrors what fit() does internally — provided so

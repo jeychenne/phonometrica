@@ -1292,22 +1292,11 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 		}
 	}
 
-	// Soft warning for high-dimensional random-effects blocks. The covariance
-	// matrix Σ has q(q+1)/2 free hyperparameters, and the CCD integration grid
-	// grows rapidly with q. q > 4 is rarely well-identified in practice.
-	if (gi.nterms > 4)
-	{
-		intptr_t nhyper = gi.nterms * (gi.nterms + 1) / 2;
-		std::fprintf(stderr,
-			"Warning: random-effects block for '%.*s' has q=%ld terms (uncharted territory).\n"
-			"         The %ld-dimensional covariance matrix has %ld free hyperparameters,\n"
-			"         which may not be well identified, and the integration grid grows\n"
-			"         rapidly with q. Consider simplifying the random-effects structure\n"
-			"         (e.g., dropping correlations, removing interaction slopes, or\n"
-			"         splitting into separate random-effects blocks).\n",
-			(int) rt.group.size(), rt.group.data(), (long) gi.nterms,
-			(long) gi.nterms, (long) nhyper);
-	}
+	// (Random terms with many variance and correlation parameters are reported
+	// by Bayesian fits only, bayesian_range_warning and bayesian_cost_notice
+	// below: fix batch 30. A frequentist fit says nothing about their number,
+	// as lme4 does not; a term the data do not support gives the singular-fit
+	// warning.)
 
 	// Pack into row-major Z_design: n × nterms
 	gi.Z_design.resize(n * gi.nterms);
@@ -1560,6 +1549,170 @@ static Formula order_factor_smooths(const Formula &formula, const DataTable &dat
 static void resolve_default_priors(PriorSpec &priors, const DesignMatrix &dm, const Formula &formula,
                                    const String &family);
 static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<GroupingInfo> &groups);
+
+
+// =====================================================================
+// The range of the Bayesian method (fix batch 30)
+// =====================================================================
+//
+// A random term with q correlated effects per group has q variances and
+// q(q − 1)/2 correlations, all of them hyperparameters integrated over
+// (inla_hyper_rule in mixed_model.cpp). What was compared with Stan is one
+// random term with up to three correlated effects (two for the negative
+// binomial, beta and Student t families), and crossed terms up to
+// (1 + x | s) + (1 | item) (the manual's "What to expect of the
+// approximation"). The integration degrades as the hyperparameters grow in
+// number, whatever terms they come from: its effective sample size falls
+// (on simulated data of 2,000 rows, a Gaussian model kept 55 % of its points
+// with three correlated effects, 31 % with four or with two crossed terms of
+// three, 14 % with five, 6 % with ten), and a non-Gaussian fit grows from
+// seconds to minutes (binomial: 12 s with three, 56 s with six, 433 s with
+// ten, with an effective sample size of 1). Hence a rule on the total (fix
+// batch 30b, the author's decision): 10 or more variance and correlation
+// parameters in the random terms, as many as one term of four correlated
+// effects. The residual variance and the parameters of the family do not
+// count.
+static constexpr intptr_t RANGE_WARN_PARAMS = 10;
+
+// The warning of a Bayesian mixed model whose random terms have
+// RANGE_WARN_PARAMS or more variance and correlation parameters in total, or
+// an empty string. One line (the summary prints a warning per line). Every
+// term is named, the largest first, with its variances, correlations and
+// effects.
+static String bayesian_range_warning(const Formula &formula, const std::vector<GroupingInfo> &groups)
+{
+	const size_t G = std::min(groups.size(), (size_t) formula.random.size());
+	intptr_t total = 0;
+	std::vector<size_t> order;
+	for (size_t g = 0; g < G; g++)
+	{
+		total += groups[g].nterms * (groups[g].nterms + 1) / 2;
+		order.push_back(g);
+	}
+	if (total < RANGE_WARN_PARAMS) return String();
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return groups[a].nterms > groups[b].nterms; });
+
+	auto count = [](intptr_t k, const char *one, const char *many) {
+		return k == 1 ? std::string("one ") + one : std::to_string(k) + " " + many;
+	};
+	std::string parts, example;
+	for (size_t g : order)
+	{
+		const GroupingInfo &gi = groups[g];
+		const intptr_t q = gi.nterms;
+		const RandomTerm &rt = formula.random[(intptr_t) g];
+		const std::string term = str_of(rt.to_string());
+		std::string part;
+		if (q == 1)
+		{
+			part = count(1, "variance", "variances");
+		}
+		else
+		{
+			std::string effects;
+			for (intptr_t t = 0; t < gi.term_names.size(); t++)
+			{
+				if (t > 0) effects += ", ";
+				effects += str_of(gi.term_names[t]);
+			}
+			part = count(q, "variance", "variances") + " and " + count(q * (q - 1) / 2, "correlation", "correlations") +
+			       " of " + effects;
+		}
+		if (G == 1)
+			parts = "The random term " + term + " has " + std::to_string(total) +
+			        " variance and correlation parameters: " + part;
+		else
+			parts += (parts.empty() ? "" : "; ") + std::to_string(q * (q + 1) / 2) + " in " + term + ", " + part;
+		if (example.empty() && q >= 2)
+		{
+			// "(1 | g) + (0 + x | g)", with the term's own group and first slope
+			// ("(0 + x | g) + (0 + z | g)" for a term without an intercept).
+			const size_t bar = term.rfind(" | ");
+			const std::string group = bar == std::string::npos ? str_of(rt.group) : term.substr(bar + 3, term.size() - bar - 4);
+			const std::string slope = rt.slopes.empty() ? std::string("x") : str_of(rt.slopes[0].to_string());
+			if (!rt.intercept && rt.slopes.size() >= 2)
+				example = "(0 + " + slope + " | " + group + ") + (0 + " + str_of(rt.slopes[1].to_string()) + " | " + group + ")";
+			else
+				example = "(1 | " + group + ") + (0 + " + slope + " | " + group + ")";
+		}
+	}
+	std::string msg = G == 1 ? parts : "The random terms have " + std::to_string(total) +
+	                                   " variance and correlation parameters in all: " + parts;
+	msg += ". Results with " + std::to_string(RANGE_WARN_PARAMS) + " or more variance and correlation parameters in the "
+	       "random terms have not been compared with a sampler: if a conclusion rests on them, confirm them with one (brms, "
+	       "for instance). ";
+	if (!example.empty())
+		msg += "Drop the slopes that the design does not call for, or their correlations: effects written in separate "
+		       "terms are uncorrelated, as in " + example + ".";
+	else
+		msg += "Drop the random terms that the design does not call for.";
+	return String(msg.data(), (intptr_t) msg.size());
+}
+
+// The order of the time of a Bayesian mixed fit, in seconds, from its family,
+// the number d of its hyperparameters and the number n of its rows. The
+// Gaussian fit has closed forms given the hyperparameters and stays within
+// seconds (1.5 s with ten correlated effects on 2,000 rows); in the other
+// families every point of the search of the mode, of its Hessian and of the
+// integration solves an inner Laplace problem (the Student t fits from four
+// starting points), and the time grew as about k d^1.5 (n / 2000)^0.65 (one
+// core; the table of fix batch 30, 2,000 rows unless stated: binomial 33 s
+// for d = 15, 56 s for d = 21, 145 s for d = 36, 433 s for d = 55, and 80 s
+// for d = 15 on 8,000 rows; beta 43 s for d = 11, 103 s for d = 22; Student
+// t 38 s for d = 5, 134 s for d = 12). Poisson is taken as binomial and the
+// negative binomial as beta (not measured). A rough guide, for the notice
+// below.
+static constexpr double BAYES_COST_K_GLM = 0.6;       // binomial, Poisson
+static constexpr double BAYES_COST_K_DISP = 1.1;      // beta, negative binomial
+static constexpr double BAYES_COST_K_STUDENT = 3.3;   // Student t
+static constexpr double BAYES_NOTICE_SECONDS = 120.0;
+
+static double bayesian_cost_seconds(const String &family, intptr_t d, intptr_t n)
+{
+	if (family == "gaussian") return 0.0;
+	const double k = (family == "binomial" || family == "poisson") ? BAYES_COST_K_GLM
+	                 : family == "student"                         ? BAYES_COST_K_STUDENT
+	                                                               : BAYES_COST_K_DISP;
+	return k * std::pow((double) d, 1.5) * std::pow((double) n / 2000.0, 0.65);
+}
+
+// The notice of a Bayesian mixed fit that is likely to take two minutes or more
+// (bayesian_cost_seconds), or an empty string.
+static String bayesian_cost_notice(const String &family, const std::vector<GroupingInfo> &groups, intptr_t n)
+{
+	intptr_t d_re = 0, qmax = 0;
+	for (auto &gi : groups)
+	{
+		d_re += gi.nterms * (gi.nterms + 1) / 2;
+		qmax = std::max(qmax, gi.nterms);
+	}
+	const intptr_t d_disp = family == "student" ? 2 : (family == "binomial" || family == "poisson") ? 0 : 1;
+	const intptr_t d = d_re + d_disp;
+	const double secs = bayesian_cost_seconds(family, d, n);
+	if (secs < BAYES_NOTICE_SECONDS) return String();
+	// (The estimate is an order: it was within 10 % of the time measured for
+	// d ≤ 36 and 45 % short for d = 55.)
+	const char *order = secs < 180.0 ? "a few minutes" : secs < 900.0 ? "several minutes"
+	                                                                  : "a quarter of an hour or more";
+	std::string msg = "This Bayesian model has " + std::to_string(d_re) + " variance and correlation parameters in its "
+	                  "random terms (up to " + std::to_string(qmax) + " correlated effects per group), all integrated "
+	                  "over: the fit may take " + order + ". Simplifying the random terms (dropping the slopes that "
+	                  "the design does not call for, or their correlations) makes it much faster.";
+	return String(msg.data(), (intptr_t) msg.size());
+}
+
+// The notice hook of the calling thread (FitNoticeScope).
+static thread_local FitNoticeScope::Hook fit_notice_hook;
+
+FitNoticeScope::FitNoticeScope(Hook hook) : m_previous(std::move(fit_notice_hook))
+{
+	fit_notice_hook = std::move(hook);
+}
+
+FitNoticeScope::~FitNoticeScope()
+{
+	fit_notice_hook = std::move(m_previous);
+}
 
 // `resolve`, for a Bayesian fit: the prior specification whose automatic
 // priors are set from the design once it is built (resolve_default_priors),
@@ -2969,10 +3122,26 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		if (!effective_opts.method)
 			effective_opts.method = (family == "gaussian" && !priors) ? Method::REML : Method::ML;
 		if (resolve) resolve_random_effect_priors(*resolve, groups);
+		// A Bayesian fit that is likely to take long says so before it starts
+		// (fix batch 30), to the hook of the caller, which may cancel it.
+		if (priors && fit_notice_hook)
+		{
+			String notice = bayesian_cost_notice(family, groups, dm.nobs);
+			if (!notice.empty() && !fit_notice_hook(notice)) throw FitCancelled();
+		}
 		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
 		                                priors, &dm.coef_names, max_iter, off,
 		                                effective_opts);
 		went_through_mixed_model = true;
+		if (priors)
+		{
+			String w = bayesian_range_warning(formula, groups);
+			if (!w.empty())
+			{
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(w);
+			}
+		}
 	}
 	else if (family == "gaussian")
 	{

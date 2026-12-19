@@ -1133,6 +1133,14 @@ if(WITH_APPLICATION)
         set_tests_properties(model_comparison PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # The notice before a Bayesian fit that is likely to take long (fix batch 30; see tools/test_long_fit_notice.cpp).
+    if(WITH_GUI)
+        add_executable(test_long_fit_notice tools/test_long_fit_notice.cpp)
+        target_link_libraries(test_long_fit_notice PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME long_fit_notice COMMAND test_long_fit_notice)
+        set_tests_properties(long_fit_notice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see
     # tools/test_sound_view.cpp).
     if(WITH_GUI)
