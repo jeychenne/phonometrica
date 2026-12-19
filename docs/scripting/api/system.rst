@@ -186,6 +186,56 @@ On Windows, this function converts the generic path separator to the native sepa
 Renames a file. If the file could not be renamed, an error is raised.
 
 
+.. _script-project:
+
+Project
+-------
+
+``phon.project`` is a table of functions that act on the current project, as the file manager does:
+
+``phon.project.load(path)``, ``phon.project.close()``
+    Open a project file; close the current project.
+
+``phon.project.save([path])``, ``phon.project.has_path()``, ``phon.project.is_empty()``
+    Save the project (to ``path`` if it has no path yet, or to save it elsewhere); whether it has a path; whether it is
+    empty.
+
+``phon.project.add_file(path)``, ``phon.project.add_folder(path)``
+    Add a file, or a folder with its files and subfolders, from the disk.
+
+``phon.project.remove(document)``, ``phon.project.remove(folder as String)``
+    Remove a document, or a folder of the project with everything in it, from the project. Files on disk are not
+    affected.
+
+``phon.project.create_folder(folder)``, ``phon.project.move(document, folder)``
+    Create a folder in the project (with the folders above it that are missing), or move a document into one. A folder
+    is given by its path in the project, from one of the root folders: ``"Corpus/speaker 1/reading"``. A document
+    stays under its root folder: an annotation cannot go under ``Scripts``.
+
+``phon.project.import_metadata(path [, separator])``, ``phon.project.export_metadata(path)``
+    Read properties from a delimited file (the separator is guessed if it is not given), or write the properties of
+    every file, as the **Import metadata** and **Export metadata** commands do. In the file, the first column holds a
+    file name or a pattern from ``^`` to ``$``; in the values, ``$0`` is the file name and ``$1``... the groups of the
+    pattern.
+
+``phon.project.relink(old_folder, new_folder)``, ``phon.project.relink(folder)``
+    Find the files that were missing when the project was opened: those that were under ``old_folder`` are looked for
+    under ``new_folder``, or each is looked for by name in ``folder`` and its subfolders. Returns the number of files
+    found.
+
+``phon.project.refresh()``
+    Update the file manager after changes.
+
+Example::
+
+   phon.project.create_folder("Corpus/done")
+   for annot in get_annotations() do
+       if get_property(annot, "checked") == true then
+           phon.project.move(annot, "Corpus/done")
+       end
+   end
+
+
 .. _script-settings:
 
 Settings

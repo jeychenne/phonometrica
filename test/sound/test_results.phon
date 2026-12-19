@@ -95,4 +95,57 @@ var d2 = dharma(mp, nsim = 200, seed = 7, print = true)
 assert(d2["dispersion_p"] == d["dispersion_p"], "T6: printing does not change the result")
 assert(contains(error_of(function() emmeans(m, "g", adjust = "holm", colour = 1) end), "unknown key"), "T6: unknown option")
 
+# T7: descriptive statistics and simple tests, against R 4 (t.test, chisq.test with correct = FALSE, cor.test, median,
+# quantile type 7). Missing values (NaN) are left out.
+var xs = @[5.1, 4.9, 6.2, 5.8, 6.0, 5.5, 5.3, 6.4]
+var ys = @[4.2, 4.8, 5.1, 4.5, 5.0, 4.4, 4.9]
+local function near(a, b, tol)
+	return abs(a - b) <= tol * max(1, abs(b))
+end
+assert(near(median(xs), 5.65, 1e-12), "T7: median")
+var qs = quantile(xs, @[0.1, 0.25, 0.9])
+assert(near(qs[1], 5.04, 1e-12) and near(qs[2], 5.25, 1e-12) and near(qs[3], 6.26, 1e-12), "T7: quantile type 7")
+var withnan = @[3.0, 1.0, 2.0]
+withnan[1] = 0 / 0
+assert(min(withnan) == 1 and max(withnan) == 2 and median(withnan) == 1.5, "T7: min, max and median leave NaN out")
+var t1 = t_test(xs, mu = 5)
+assert(near(t1["t"], 3.42240723572, 1e-9) and t1["df"] == 7 and near(t1["p"], 0.0110990530345, 1e-9), "T7: one-sample t test")
+assert(near(t_test(xs, mu = 5, alternative = "greater")["p"], 0.00554952651724, 1e-9), "T7: one-sided")
+var tw = t_test(xs, ys)
+assert(near(tw["t"], 4.15557369213, 1e-9) and near(tw["df"], 11.897652008, 1e-9) and near(tw["p"], 0.00135736654429, 1e-8) and near(tw["estimate"], 0.95, 1e-12), "T7: Welch t test")
+var ts = t_test(xs, ys, equal_variance = true)
+assert(near(ts["t"], 4.02774329487, 1e-9) and ts["df"] == 13 and near(ts["p"], 0.00143516748774, 1e-8), "T7: Student t test")
+var x7 = @[5.1, 4.9, 6.2, 5.8, 6.0, 5.5, 5.3]
+var tp = t_test(x7, ys, paired = true)
+assert(near(tp["t"], 5.16802088789, 1e-9) and tp["df"] == 6 and near(tp["p"], 0.00207842191198, 1e-8), "T7: paired t test")
+var cs = chi_square([[12, 7, 3], [5, 9, 11]])
+assert(near(cs["chi2"], 7.54302425516, 1e-9) and cs["df"] == 2 and near(cs["p"], 0.0230172319679, 1e-8), "T7: chi-square 2 x 3")
+var cs2 = chi_square([[10, 6], [4, 12]])
+assert(near(cs2["chi2"], 4.57142857143, 1e-9) and near(cs2["p"], 0.0325094446457, 1e-8), "T7: chi-square 2 x 2 without correction")
+var ct = correlation(x7, ys)
+assert(near(ct["r"], 0.485684120772, 1e-9) and near(ct["t"], 1.24239787371, 1e-9) and ct["df"] == 5 and near(ct["p"], 0.269180039558, 1e-8), "T7: correlation")
+var cv = count_values(["a", "b", "a", "c", "a"])
+assert(cv["a"] == 3 and cv["b"] == 1 and len(cv) == 3, "T7: count_values")
+assert(contains(error_of(function() t_test(xs, ys, mu = 1) end), "unknown key \"mu\""), "T7: mu is for one sample")
+
+# T8: models saved as an analysis of the project, and read back.
+var adir = join_path(get_temp_directory(), "phon_test_analyses")
+if exists(adir) then
+	remove_directory(adir, recursive = true)
+end
+create_directory(adir)
+var csv = join_path(adir, "data.csv")
+to_csv(ds, csv, separator = "\t")
+var saved = load(csv)
+var ma = fit("y ~ g", saved)
+var mb = fit("y ~ g * h", saved)
+assert(contains(error_of(function() create_analysis(ds, [ma], join_path(adir, "x")) end), "save it first"), "T8: the data must have a file")
+assert(contains(error_of(function() create_analysis(saved, [mp], join_path(adir, "x")) end), "no column \"n\""), "T8: a model fitted on other data")
+var an = create_analysis(saved, [ma, mb], join_path(adir, "two models"))
+assert(an.path == join_path(adir, "two models.phon-analysis") and exists(an.path), "T8: written with the extension added")
+assert(len(get_analyses()) == 1, "T8: added to the project")
+var back = get_models(load(an.path))
+assert(len(back) == 2 and back[2].formula == mb.formula and abs(back[2].aic - mb.aic) < 1e-9, "T8: the models read back")
+remove_directory(adir, recursive = true)
+
 print("results: all tests passed")

@@ -16,7 +16,8 @@
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/string.hpp>
-#include <phon/engine/vm/interpreter.hpp> // stringify (for join)
+#include <phon/engine/vm/interpreter.hpp> // stringify (for join), call_from_host (sort)
+#include <phon/engine/vm/function.hpp>    // is_closure / is_native
 #include <phon/engine/vm/isolate.hpp>     // Isolate::raise
 
 #include <algorithm>
@@ -165,6 +166,25 @@ void register_list_lib()
 			v.push_back(xs.get(i));
 		std::stable_sort(v.begin(), v.end(), [&](const Variant &a, const Variant &b) {
 			return ordered(iso, a, b, "sort") < 0;
+		});
+		List out;
+		for (auto &e : v)
+			out.append(e);
+		xs = out;
+	});
+	// sort(ref list, fn): sorted with a comparator, fn(a, b) true when a comes before b (a stable sort, so that equal
+	// elements keep their order). The list is sorted on a copy: an error in fn leaves it as it was.
+	register_function("sort", [](Isolate &iso, List &xs, Value fn) {
+		if (!is_closure(fn) && !is_native(fn)) iso.raise(String("[Type error] sort: the second argument must be a function"), 0);
+		std::vector<Variant> v;
+		v.reserve(static_cast<size_t>(xs.size()));
+		for (intptr_t i = 1; i <= xs.size(); ++i)
+			v.push_back(xs.get(i));
+		std::stable_sort(v.begin(), v.end(), [&](const Variant &a, const Variant &b) {
+			Value args[2] = { a.value(), b.value() };
+			Variant r = Variant::adopt(call_from_host(iso, fn, args, 2));
+			if (!r.is_bool()) iso.raise(String("[Type error] sort: the comparator must return true or false"), 0);
+			return r.to<bool>();
 		});
 		List out;
 		for (auto &e : v)

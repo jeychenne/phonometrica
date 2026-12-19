@@ -46,6 +46,19 @@ does nothing.
 
 Gets the value of the property whose category is ``category`` from the document, or ``null`` if there is no such category.
 
+------------
+
+.. function:: get_properties(file as Document)
+
+Returns every property of the document, as a ``Table`` from category to value (a ``String``, a number or a
+``Boolean``).
+
+Example::
+
+   for category, value in get_properties(annot) do
+       print(category & ": " & value)
+   end
+
 
 Fields
 ------

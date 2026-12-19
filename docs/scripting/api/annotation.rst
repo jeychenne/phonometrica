@@ -83,6 +83,59 @@ Gets the layer's label.
 
 ------------
 
+.. function:: anonymize(annot as Annotation, layer, sound_path as String [, options as Table])
+
+Replaces the stretches of the annotation's sound that a layer (by number or name) marks, as **Speech > Anonymize**
+does, and writes the new sound to ``sound_path`` (its format follows the extension). With the option
+``annotation_path``, a copy of the annotation is written there too, with the labels inside the stretches masked
+(except on the marking layer) and bound to the new sound. Neither file is added to the project. Options:
+
+* ``match``: which labels mark a stretch: ``"non_empty"`` (the default), ``"equals"``, ``"contains"`` or ``"regex"``,
+  with ``pattern`` for the last three (``match`` is ``"regex"`` if only ``pattern`` is given);
+* ``signal``: what replaces the stretches: ``"tone"`` (the default), ``"silence"``, ``"formula"`` (an expression of
+  ``t``, the time, and ``x``, the original sample) or ``"low_pass"`` (the words are no longer understood, but pitch,
+  rhythm and loudness remain); ``frequency`` (1000 Hz) and ``level`` (−20 dB) of the tone, ``formula``, ``cutoff``
+  (400 Hz) of the filter, and ``ramp`` (0.005 s), the fade between the original signal and the replacement;
+* ``labels``: which labels of the copy are masked: ``"inside"`` (events entirely inside a stretch, the default),
+  ``"overlapping"`` or ``"keep"``; ``replacement``: the masking text (``"xxx"``).
+
+Returns a ``Table``: ``sound``, ``annotation`` (``null`` without ``annotation_path``), ``spans`` (the number of
+stretches) and ``labels`` (the number of labels masked).
+
+Example::
+
+   var r = anonymize(annot, "names", "/data/anon/S01.wav", annotation_path = "/data/anon/S01.phon-annot")
+   phon.project.add_file("/data/anon/S01.phon-annot")
+
+------------
+
+.. function:: fill_layer(annot as Annotation, layer, lines as List [, options as Table])
+
+Puts lines of text into the intervals of a layer (by number or name), in time order, as **Fill intervals from text**
+does, and returns the number of intervals filled. Options:
+
+* ``target``: which intervals receive the lines: ``"empty"`` (those with no text, the default), ``"labelled"`` (those
+  whose text is ``label``, ``"speech"`` by default, as left by :func:`find_silences`) or ``"all_except"`` (all but
+  those whose text is ``label``, for instance the silence label);
+* ``label``: see ``target``;
+* ``partial``: by default, there must be as many lines as intervals; with ``partial = true``, as many intervals as
+  possible are filled.
+
+Example::
+
+   var lines = split(read_file("/data/transcript.txt"), "\n")
+   fill_layer(annot, "utterances", lines, target = "labelled", label = "speech")
+   save(annot)
+
+------------
+
+.. function:: add_bookmark(annot as Annotation, layer, t1 as Number, t2 as Number, title as String [, notes as String])
+
+Adds a bookmark to the project on the stretch from ``t1`` to ``t2`` of a layer (by number or name), as **Bookmark this
+selection** does in the annotation view, and returns it. A bookmark opens the annotation at that place.
+
+------------
+
 .. function:: get_layer_index(annot as Annotation, label as String)
 
 Returns the number of the first layer whose label is ``label``, or 0 if there is none.
@@ -320,6 +373,35 @@ to that path; otherwise, it is saved in place.
 
 Exports the annotation as a Praat TextGrid file. If ``path`` is provided, the annotation is written
 to that path; otherwise, it is saved in place.
+
+
+------------
+
+.. function:: write_as_elan(annot as Annotation [, path as String])
+
+Exports the annotation as an ELAN file (``.eaf``), as **Export to ELAN** does. Without ``path``, the file is written
+next to the annotation, with the extension ``.eaf``. Every layer becomes a tier; empty intervals are left out, since
+ELAN tiers need not cover the whole file, and instants become short annotations, which :func:`import_elan` reads back
+as instants. Times are rounded to the millisecond.
+
+------------
+
+.. function:: import_elan(path as String, output_path as String [, options as Table])
+
+Reads an ELAN file into a new annotation, writes it in Phonometrica's format to ``output_path`` and returns it, as
+**File > Import ELAN** does. The annotation is not added to the project (call ``phon.project.add_file(output_path)``
+for that). Every tier becomes an interval layer named after it, the gaps between its annotations becoming empty
+intervals. The annotation is bound to the media file of the ELAN document if it is found, or to the sound given by the
+option ``sound`` (a path or a ``Sound``); the interval layers then reach the end of the sound.
+
+Example::
+
+   for eaf in list_directory("/data/elan") do
+       if ends_with(eaf, ".eaf") then
+           var out = replace(eaf, ".eaf", ".phon-annot")
+           import_elan(join_path("/data/elan", eaf), join_path("/data/elan", out))
+       end
+   end
 
 
 ------------

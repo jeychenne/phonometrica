@@ -58,6 +58,7 @@
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/application/bindings.hpp>
+#include <phon/application/script_layers.hpp>
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/start_view.hpp>
 #include <phon/gui/file_manager.hpp>
@@ -5376,6 +5377,126 @@ void MainWindow::setShellFunctions()
 		}
 		return 0.0;
 	});
+
+	// get_selection(): the selection of the current sound or annotation view, as [start, end] (the same time twice
+	// for a click), or null if there is none. get_window(): the visible stretch, as [start, end], or null.
+	auto time_pair = [](double a, double b) {
+		List l;
+		l.append(Variant::make(a));
+		l.append(Variant::make(b));
+		return Variant::make(l);
+	};
+	rt.add_function("get_selection", [this, time_pair]() -> Variant {
+		if (auto *sv = qobject_cast<SoundView *>(currentView())) {
+			auto *model = sv->timeModel();
+			if (model->hasSelection()) return time_pair(model->selectionStart(), model->selectionEnd());
+		}
+		return Variant();
+	});
+	rt.add_function("get_window", [this, time_pair]() -> Variant {
+		if (auto *sv = qobject_cast<SoundView *>(currentView())) {
+			auto *model = sv->timeModel();
+			return time_pair(model->windowStart(), model->windowEnd());
+		}
+		return Variant();
+	});
+	// set_selection(t1, t2): select a stretch in the current view, and show it if it is outside the window.
+	rt.add_function("set_selection", [this](Isolate &iso, double t1, double t2) {
+		bindings::guarded(iso, [&] {
+			auto *sv = qobject_cast<SoundView *>(currentView());
+			if (!sv) throw error("set_selection: the current view does not show a sound or an annotation");
+			auto *model = sv->timeModel();
+			if (!(t1 >= 0 && t2 >= t1 && t2 <= model->duration()))
+				throw error("set_selection: the times must satisfy 0 <= t1 <= t2 <= % (the duration)", model->duration());
+			if (t1 < model->windowStart() || t2 > model->windowEnd())
+			{
+				double win = std::min(model->duration(), std::max(model->windowDuration(), (t2 - t1) * 1.5));
+				double start = std::clamp((t1 + t2) / 2 - win / 2, 0.0, model->duration() - win);
+				model->setViewport(start, start + win);
+			}
+			model->setSelection(t1, t2);
+			return 0;
+		});
+	});
+	// get_current_layer(): the number of the layer that has the focus in the current annotation view, or null.
+	rt.add_function("get_current_layer", [this]() -> Variant {
+		if (auto *av = qobject_cast<AnnotationView *>(currentView())) {
+			int k = av->focusedLayerIndex();
+			if (k >= 0) return Variant::make(intptr_t(k + 1));
+		}
+		return Variant();
+	});
+	// get_selected_event(): the event selected in the focused layer of the current annotation view, as a Table with
+	// "layer" and "event" (numbers from 1), "start", "end" and "text", or null.
+	rt.add_function("get_selected_event", [this]() -> Variant {
+		auto *av = qobject_cast<AnnotationView *>(currentView());
+		AnnotationView::SelectedEvent e;
+		if (!av || !av->selectedEvent(e)) return Variant();
+		auto key = [](const char *k) { return Variant::make(String(k)); };
+		auto bytes = e.text.toUtf8();
+		Table t;
+		t.set(key("layer"), Variant::make(intptr_t(e.layer + 1)));
+		t.set(key("event"), Variant::make(intptr_t(e.index + 1)));
+		t.set(key("start"), Variant::make(e.start));
+		t.set(key("end"), Variant::make(e.end));
+		t.set(key("text"), Variant::make(String(bytes.constData(), bytes.size())));
+		return Variant::make(t);
+	});
+	// view(doc [, options]): open a document in a view (`open` is a keyword), as a double click in the file manager.
+	// Options for a sound or an annotation: "t1" and "t2" (the stretch to show and select) and, for an annotation,
+	// "layer" (by number or name: the layer to focus).
+	auto view_document = [this](Isolate &iso, Document &doc, const Table *options) {
+		Variant layer;
+		double t1 = -1, t2 = -1;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				if (name == "layer") layer = v;
+				else if (name == "t1" || name == "t2")
+				{
+					if (!v.is_number()) iso.raise(String::format("[Type error] view: \"%s\" must be a number", name.data()), 0);
+					(name == "t1" ? t1 : t2) = v.to<double>();
+				}
+				else iso.raise(String::format("[Value error] view options: unknown key \"%s\". Supported keys: \"layer\", \"t1\", \"t2\".", name.data()), 0);
+			}
+		}
+		if ((t1 < 0) != (t2 < 0)) iso.raise(String("[Value error] view: give both \"t1\" and \"t2\""), 0);
+		if (!doc.parent()) iso.raise(String("[Value error] view: the document is not in the project (see phon.project.add_file)"), 0);
+		intptr_t k = -1;
+		if (!layer.is_null())
+		{
+			auto *annot = dynamic_cast<Annotation *>(&doc);
+			if (!annot) iso.raise(String("[Value error] view: \"layer\" applies to an annotation"), 0);
+			annot->open();
+			k = script_layer_index(iso, *annot, layer);
+		}
+		onDocumentRequested(&doc);
+		if (t1 < 0 && k < 0) return;
+		auto *sv = qobject_cast<SoundView *>(currentView());
+		if (!sv) return;
+		auto *model = sv->timeModel();
+		if (t1 < 0) { t1 = model->windowStart(); t2 = model->windowEnd(); }
+		if (!(t2 >= t1 && t2 <= model->duration()))
+			iso.raise(String::format("[Value error] view: the times must satisfy 0 <= t1 <= t2 <= %g (the duration)", model->duration()), 0);
+		if (auto *av = qobject_cast<AnnotationView *>(sv); av && k >= 0)
+		{
+			av->openSelection(k, t1, t2);
+		}
+		else
+		{
+			double win = std::min(model->duration(), std::max(t2 - t1, 1.0) * 1.5);
+			double start = std::clamp((t1 + t2) / 2 - win / 2, 0.0, model->duration() - win);
+			model->setViewport(start, start + win);
+			model->setSelection(t1, t2);
+		}
+	};
+	rt.add_function("view", [view_document](Isolate &iso, Document &doc) { view_document(iso, doc, nullptr); });
+	rt.add_function("view", [view_document](Isolate &iso, Document &doc, const Table &options) { view_document(iso, doc, &options); });
 
 	// ── User dialog ──
 	//

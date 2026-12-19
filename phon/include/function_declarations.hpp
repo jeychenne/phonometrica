@@ -15,7 +15,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"len(set as Set)\nReturns the number of elements in the set.\001"
 	}},
 	{ "to_string",  {
-		"to_string(object as Object)\nReturns a string representation of `object`."
+		"to_string(object as Object)\nReturns a string representation of `object`.\002",
+		"to_string(x as Number, ndigits as Integer)\nReturns `x` with `ndigits` digits after the decimal point, rounded.\001"
 	}},
 	{ "to_int",  {
 		"to_int(string as String)\nParses `string` as an integer; raises an error if it is not a valid integer."
@@ -164,6 +165,26 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"std(x as Array)\nReturns the standard deviation of the array `x`.\002",
 		"std(x as Array, dim as Integer)\nReturns the standard deviations along dimension `dim`.\001"
 	}},
+	{ "median",  {
+		"median(x as Array)\nReturns the median of `x` (missing values left out)."
+	}},
+	{ "quantile",  {
+		"quantile(x as Array, p as Number)\nReturns the quantile p of `x` (R's type 7; missing values left out).\002",
+		"quantile(x as Array, p as Array)\nReturns the quantiles of `x` at each p.\001"
+	}},
+	{ "count_values",  {
+		"count_values(values as List)\nReturns a Table from each distinct value to the number of times it occurs."
+	}},
+	{ "t_test",  {
+		"t_test(x as Array [, options as Table])\nOne-sample t test (option mu); returns t, df, p, estimate.\002",
+		"t_test(x as Array, y as Array [, options as Table])\nWelch (default), Student (equal_variance) or paired t test; option alternative.\001"
+	}},
+	{ "chi_square",  {
+		"chi_square(table as List)\nPearson's chi-squared test on a contingency table (no continuity correction); returns chi2, df, p."
+	}},
+	{ "correlation",  {
+		"correlation(x as Array, y as Array)\nPearson's r and its t test; returns r, t, df, p."
+	}},
 	{ "variance",  {
 		"variance(x as Array)\nReturns the sample variance of the array `x`."
 	}},
@@ -287,7 +308,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"shift(ref list as List)\nRemoves the first element from the list and returns it."
 	}},
 	{ "sort",  {
-		"sort(ref list as List)\nSorts the elements in the list in increasing order."
+		"sort(ref list as List)\nSorts the elements in the list in increasing order.\002",
+		"sort(ref list as List, comparator as Function)\nSorts with a comparator: fn(a, b) is true when a comes before b (stable).\001"
 	}},
 	{ "sorted_find",  {
 		"sorted_find(list as List, item as Object)\nFinds the index of `item` in a sorted list, or 0 if it is not found."
@@ -555,6 +577,15 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"subset(table as DataTable, rows as List)\nReturns a new table with the rows given, added to the project.\002",
 		"subset(table as DataTable, rows as List, options as Table)\nThe same; option \"label\".\001"
 	}},
+	{ "get_match",  {
+		"get_match(conc as Concordance, row as Integer)\nReturns a Table with the row's \"annotation\" and \"targets\" (layer, event, start, end, match, text, reference)."
+	}},
+	{ "set_layout",  {
+		"set_layout(conc as Concordance, layout as String)\nShows several measurement points in the \"wide\" or the \"long\" layout."
+	}},
+	{ "import_columns",  {
+		"import_columns(conc as Concordance, path as String [, options as Table])\nAdds columns of a delimited file. Options: mode (line, id, lookup), key, file_key, columns, ignore_case, missing, separator, header."
+	}},
 	{ "add_metric_column",  {
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String)\nAdds a metric column: zscore, modified_zscore, abs_zscore, abs_modified_zscore, percentile (one column), euclidean, mahalanobis (several).\002",
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String, options as Table)\nAs above; option \"groups\" (columns).\001"
@@ -578,6 +609,60 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "remove_property",  {
 		"remove_property(doc as Document, category as String)\nRemoves the metadata property with the given category from `doc`."
+	}},
+	{ "write_as_elan",  {
+		"write_as_elan(annot as Annotation [, path as String])\nExports the annotation as an ELAN file (.eaf)."
+	}},
+	{ "import_elan",  {
+		"import_elan(path as String, output_path as String [, options as Table])\nReads an ELAN file into an annotation written to output_path. Option: sound."
+	}},
+	{ "fill_layer",  {
+		"fill_layer(annot as Annotation, layer, lines as List [, options as Table])\nPuts lines into the intervals of a layer. Options: target (empty, labelled, all_except), label, partial."
+	}},
+	{ "anonymize",  {
+		"anonymize(annot as Annotation, layer, sound_path as String [, options as Table])\nReplaces the stretches a layer marks in the annotation's sound. Options: match, pattern, signal, annotation_path, labels, replacement..."
+	}},
+	{ "get_protocols",  {
+		"get_protocols()\nReturns the coding protocols of the project."
+	}},
+	{ "get_protocol",  {
+		"get_protocol(path as String)\nReturns the coding protocol of the project with this path, or null."
+	}},
+	{ "validate_layer",  {
+		"validate_layer(annot as Annotation, layer, protocol)\nChecks the labels of a layer against a coding protocol; returns checked and mismatches."
+	}},
+	{ "apply_protocol",  {
+		"apply_protocol(conc as Concordance, column, protocol [, options as Table])\nSplits a column of codes into one column per field. Option: translate."
+	}},
+	{ "create_analysis",  {
+		"create_analysis(data as DataTable, models as List, path as String)\nWrites an analysis with models fitted on data and adds it to the project."
+	}},
+	{ "get_models",  {
+		"get_models(analysis as Analysis)\nReturns the models of an analysis."
+	}},
+	{ "get_analyses",  {
+		"get_analyses()\nReturns the analyses of the project."
+	}},
+	{ "get_selection",  {
+		"get_selection()\nReturns the selection of the current view as [start, end], or null (GUI only)."
+	}},
+	{ "get_window",  {
+		"get_window()\nReturns the visible stretch of the current view as [start, end], or null (GUI only)."
+	}},
+	{ "set_selection",  {
+		"set_selection(t1 as Number, t2 as Number)\nSelects a stretch in the current view (GUI only)."
+	}},
+	{ "get_current_layer",  {
+		"get_current_layer()\nReturns the number of the focused layer of the current annotation view, or null (GUI only)."
+	}},
+	{ "get_selected_event",  {
+		"get_selected_event()\nReturns the selected event (layer, event, start, end, text), or null (GUI only)."
+	}},
+	{ "get_properties",  {
+		"get_properties(doc as Document)\nReturns every property of the document, as a Table from category to value."
+	}},
+	{ "add_bookmark",  {
+		"add_bookmark(annot as Annotation, layer, t1 as Number, t2 as Number, title as String [, notes as String])\nAdds a bookmark on a stretch of a layer and returns it."
 	}},
 	{ "get_property",  {
 		"get_property(doc as Document, category as String)\nReturns the value of the metadata property with the given category, or `null`."

@@ -115,27 +115,29 @@ void register_array_lib()
 			iso.raise(String("[Value error] 'mean' of an empty Array"), 0);
 		return reduce_sum(a) / static_cast<double>(n);
 	});
+	// Missing values (NaN) are left out; NaN if every value is missing.
 	register_function("min", [](Isolate &iso, const NumArray &a) {
 		NumArray c = a.contiguous();
 		intptr_t n = c.size();
 		if (n == 0)
 			iso.raise(String("[Value error] 'min' of an empty Array"), 0);
 		const double *d = origin(c);
-		double m = d[0];
-		for (intptr_t i = 1; i < n; ++i)
-			if (d[i] < m)
+		double m = std::nan("");
+		for (intptr_t i = 0; i < n; ++i)
+			if (!std::isnan(d[i]) && (std::isnan(m) || d[i] < m))
 				m = d[i];
 		return m;
 	});
+	// Missing values (NaN) are left out; NaN if every value is missing.
 	register_function("max", [](Isolate &iso, const NumArray &a) {
 		NumArray c = a.contiguous();
 		intptr_t n = c.size();
 		if (n == 0)
 			iso.raise(String("[Value error] 'max' of an empty Array"), 0);
 		const double *d = origin(c);
-		double m = d[0];
-		for (intptr_t i = 1; i < n; ++i)
-			if (d[i] > m)
+		double m = std::nan("");
+		for (intptr_t i = 0; i < n; ++i)
+			if (!std::isnan(d[i]) && (std::isnan(m) || d[i] > m))
 				m = d[i];
 		return m;
 	});

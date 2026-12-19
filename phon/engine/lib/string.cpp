@@ -97,6 +97,13 @@ void register_string_lib()
 	});
 	register_function("to_int", [](int64_t n) -> int64_t { return n; });
 	register_function("to_float", [](double x) -> double { return x; });
+	// to_string(x, ndigits): a number with `ndigits` digits after the decimal point (0 to 17), rounded; interpolation
+	// and to_string(x) write numbers in full.
+	register_function("to_string", [](Isolate &iso, double x, int64_t ndigits) -> String {
+		if (ndigits < 0 || ndigits > 17) iso.raise(String("[Value error] to_string: ndigits must be between 0 and 17"), 0);
+		if (std::isnan(x)) return String("nan");
+		return String::format("%.*f", int(ndigits), x);
+	});
 	register_function("to_float", [](int64_t n) -> double { return static_cast<double>(n); });
 
 	// --- in-place mutators: the `String &` parameter writes back to the caller ---

@@ -45,6 +45,70 @@ See also: :func:`std`
 
 ------------
 
+.. function:: median(x)
+
+Returns the median of the array ``x``. Missing values (NaN), which columns hold for missing cells, are left out, as in
+:func:`quantile`, :func:`min` and :func:`max` on an array.
+
+------------
+
+.. function:: quantile(x, p)
+
+Returns the quantile ``p`` (between 0 and 1) of the array ``x``, or an ``Array`` of quantiles if ``p`` is an ``Array``.
+The quantiles are R's default (type 7: linear interpolation between order statistics).
+
+Example::
+
+   var f1 = get_column(ds, "F1")
+   print(quantile(f1, @[0.25, 0.5, 0.75]))
+
+------------
+
+.. function:: count_values(values)
+
+Returns a ``Table`` from each distinct value of ``values`` (a ``List``, for instance a text column from
+:func:`get_column`, or an ``Array``) to the number of times it occurs. Missing numbers are left out.
+
+Example::
+
+   var counts = count_values(get_column(ds, "vowel"))
+   print(counts["a"])
+
+------------
+
+.. function:: t_test(x [, options as Table])
+              t_test(x, y [, options as Table])
+
+Student's *t* test on the values of an ``Array`` (missing values left out): with one array, whether its mean differs
+from ``mu``; with two, whether their means differ: Welch's test by default (unequal variances), Student's test with
+``equal_variance = true``, or the test on paired values with ``paired = true`` (the pairs where a value is missing are
+left out). Returns a ``Table`` with ``t``, ``df``, ``p`` and ``estimate`` (the mean, the difference of the means, or
+the mean of the differences). Options: ``mu`` (one array, 0 by default), ``alternative`` (``"two_sided"``, the
+default, ``"greater"`` or ``"less"``), ``equal_variance`` and ``paired`` (two arrays). The results are those of R's
+``t.test``.
+
+Example::
+
+   var r = t_test(get_column(women, "F0"), get_column(men, "F0"))
+   print("t(" & to_string(r["df"], 1) & ") = " & to_string(r["t"], 2) & ", p = " & to_string(r["p"], 3))
+
+------------
+
+.. function:: chi_square(table)
+
+Pearson's chi-squared test of independence on a contingency table: a ``List`` of rows (``[[12, 7, 3], [5, 9, 11]]``)
+or a two-dimensional ``Array`` of counts. Returns a ``Table`` with ``chi2``, ``df`` and ``p``. There is no continuity
+correction, even for a 2 × 2 table: the results are those of R's ``chisq.test(x, correct = FALSE)``.
+
+------------
+
+.. function:: correlation(x, y)
+
+Pearson's correlation between two ``Array`` of the same length, on the pairs where both values are known, with its
+*t* test. Returns a ``Table`` with ``r``, ``t``, ``df`` and ``p`` (two-sided), as R's ``cor.test``.
+
+------------
+
 
 Model fitting
 -------------
@@ -495,6 +559,38 @@ Example::
 
    var m = fit("f2 ~ frequency * group + (1|speaker)", ds)
    emtrends(m, "group", "frequency", adjust = "holm", print = true)
+
+
+Analyses
+--------
+
+An analysis (a ``.phon-analysis`` file, under **Analyses** in the project) keeps models with the data they were fitted
+on, to look at them again in the analysis view.
+
+.. function:: create_analysis(data, models, path as String)
+
+Writes an analysis of ``data`` (a ``Dataset`` or ``Concordance`` saved to a file) with ``models`` (a ``Model`` or a
+``List`` of models fitted on ``data``) to ``path`` (the extension ``.phon-analysis`` is added if it is missing), adds
+it to the project and returns it.
+
+Example::
+
+   var m1 = fit("F1 ~ vowel + (1|speaker)", ds)
+   var m2 = fit("F1 ~ vowel * sex + (1|speaker)", ds)
+   create_analysis(ds, [m1, m2], "/data/F1 models")
+
+------------
+
+.. function:: get_models(analysis)
+
+Returns the models of an analysis, in order, as a ``List`` of ``Model`` values, which every function of this page
+takes (:func:`summarize`, :func:`predict`, :func:`plot`...).
+
+------------
+
+.. function:: get_analyses()
+
+Returns a list of the analyses of the project.
 
 
 Prediction

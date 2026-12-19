@@ -222,4 +222,26 @@ var ac = @[1.0, 2.0]
 clear(ac)
 assert(sum(ac) == 0.0, "array clear in place")
 
+# sort with a comparator (true when a comes before b); stable; an error leaves the list unchanged.
+var rows = [{"w": "b", "n": 2}, {"w": "a", "n": 1}, {"w": "c", "n": 2}, {"w": "d", "n": 0}]
+sort(rows, function(a, b) return a["n"] < b["n"] end)
+assert(rows[1]["w"] == "d" and rows[2]["w"] == "a" and rows[3]["w"] == "b" and rows[4]["w"] == "c", "sort with a comparator, stable")
+var desc = [3, 1, 2]
+sort(desc, function(a, b) return a > b end)
+assert(desc == [3, 2, 1], "sort descending")
+var keep = [2, 1]
+var bad = ""
+try
+	sort(keep, function(a, b) return 1 end)
+catch e
+	bad = e.message
+end
+assert(contains(bad, "true or false") and keep == [2, 1], "a comparator that does not return a boolean")
+
+# to_string(x, ndigits): rounded to ndigits after the decimal point.
+assert(to_string(3.14159, 2) == "3.14", "to_string with 2 digits")
+assert(to_string(2.5, 0) == "2" or to_string(2.5, 0) == "3", "to_string with 0 digits")
+assert(to_string(7, 1) == "7.0", "to_string of an integer with 1 digit")
+assert(to_string(1.0) == "1" or to_string(1.0) == "1.0", "to_string without digits is unchanged")
+
 print("stdlib tests passed")

@@ -297,6 +297,57 @@ it is then added to the project's data, as with the view's "Save as". Without :f
 (:func:`set_cell`, :func:`add_column`...) are lost when the project is closed.
 
 
+Concordance rows and columns
+----------------------------
+
+.. function:: get_match(concordance as Concordance, row as Integer)
+
+Returns where a row of a concordance comes from, as a ``Table``: ``"annotation"``, the annotation of the match, and
+``"targets"``, a ``List`` with one ``Table`` per target of the query (one per constraint): ``"layer"`` and
+``"event"`` (numbers from 1, usable with :func:`get_event_text`, :func:`set_event_text`...), ``"start"`` and ``"end"``
+(times of the target), ``"match"`` (the text that matched), ``"text"`` (the event's whole label) and ``"reference"``
+(``true`` for the target the concordance is built on). In the long layout, a row is a measurement point: its match is
+returned.
+
+Example::
+
+   var m = get_match(conc, 1)
+   var t = m["targets"][1]
+   set_event_text(m["annotation"], t["layer"], t["event"], "checked")
+   save(m["annotation"])
+
+------------
+
+.. function:: set_layout(concordance as Concordance, layout as String)
+
+Shows the measurements of several points in the wide layout (``"wide"``, one row per match) or the long layout
+(``"long"``, one row per point), as the view's layout button does.
+
+------------
+
+.. function:: import_columns(concordance as Concordance, path as String [, options as Table])
+
+Adds columns of a delimited text file to a concordance, as the view's **Import columns** does, and returns a ``Table``
+that says how it went: ``matched``, ``unmatched``, ``missing_cells`` and ``unused_rows``. A column whose values are all
+numbers becomes numeric. Options:
+
+* ``mode``: ``"line"`` (the *n*-th data row of the file goes to the *n*-th match; the default without ``key``),
+  ``"id"`` (a column of unique IDs in both; the default with ``key``) or ``"lookup"`` (a key that may repeat in the
+  concordance, such as a word, looked up in the file);
+* ``key``: the concordance's key column, by number or name; ``file_key``: the file's (by default, the column of the
+  same name);
+* ``columns``: the names of the file's columns to import (all but the key by default);
+* ``ignore_case``: compare keys without case (``false``);
+* ``missing``: what to write when a value is missing: ``"empty"`` (the default), ``"nan"``, ``"error"`` (import nothing),
+  or any other string;
+* ``separator`` (guessed from the first lines by default) and ``header`` (``true``: the first line holds the names).
+
+Example::
+
+   var report = import_columns(conc, "/data/lexicon.csv", mode = "lookup", key = "Target", columns = ["frequency"])
+   print(report["unmatched"] & " matches not found in the lexicon")
+
+
 Metric columns and vowel normalisation
 --------------------------------------
 

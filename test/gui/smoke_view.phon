@@ -1,0 +1,85 @@
+# =====================================================================
+# smoke_view.phon — offscreen GUI smoke test for the view functions of
+# plugin actions: view(doc [, options]), get_selection(), get_window(),
+# set_selection(), get_current_layer(), get_selected_event().
+# =====================================================================
+# They are GUI natives, so this must run through the GUI. Use the
+# driver, which installs this script in a throwaway profile's Scripts
+# directory and runs the app offscreen:
+#
+#     test/gui/run_smoke_view.sh <path-to-phonometrica-binary>
+#
+# The driver substitutes __BASE__ below and greps the result file for
+# "ALL OK".
+# =====================================================================
+
+var base = "__BASE__"
+var f = open_file(base & "/probe_result.txt", "w")
+var failures = 0
+
+local function check(f, ok, what)
+    if ok then
+        write_line(f, "PASS " & what)
+        return 0
+    end
+    write_line(f, "FAIL " & what)
+    return 1
+end
+
+local function error_of(fn)
+    try
+        fn()
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+local function near(a, b)
+    return abs(a - b) < 1e-6
+end
+
+var wav = base & "/vowel_f500_1500_2500.wav"
+var a = Annotation()
+create_layer(a, 1, "words", false)
+create_layer(a, 2, "phones", false)
+add_interval(a, 1, 0, 0.4, "le")
+add_interval(a, 1, 0.4, 1, "chat")
+add_interval(a, 2, 0, 0.5, "x")
+add_interval(a, 2, 0.5, 1, "y")
+bind_to_sound(a, wav)
+var path = base & "/a.phon-annot"
+write_as_native(a, path)
+phon.project.add_file(path)
+a = get_annotation(path)
+
+failures = failures + check(f, get_selection() == null and get_current_layer() == null, "no view: nothing selected")
+failures = failures + check(f, contains(error_of(function() view(Annotation()) end), "not in the project"), "view: a document outside the project")
+
+view(a, layer = "words", t1 = 0.4, t2 = 1)
+var sel = get_selection()
+failures = failures + check(f, sel != null and near(sel[1], 0.4) and near(sel[2], 1), "view: the stretch is selected")
+failures = failures + check(f, get_current_layer() == 1, "view: the layer has the focus")
+var win = get_window()
+failures = failures + check(f, win != null and win[1] <= 0.4 and win[2] >= 1, "get_window: the stretch is visible")
+var ev = get_selected_event()
+failures = failures + check(f, ev != null and ev["layer"] == 1 and ev["text"] == "chat" and ev["event"] == 2, "get_selected_event")
+
+set_selection(0.1, 0.2)
+sel = get_selection()
+failures = failures + check(f, near(sel[1], 0.1) and near(sel[2], 0.2), "set_selection")
+failures = failures + check(f, contains(error_of(function() set_selection(0.5, 3) end), "the duration"), "set_selection: past the end")
+failures = failures + check(f, contains(error_of(function() view(a, t1 = 0.2) end), "both"), "view: t1 without t2")
+failures = failures + check(f, contains(error_of(function() view(a, layer = "nope") end), "no layer is named"), "view: an unknown layer")
+
+view(get_sound(wav), t1 = 0.25, t2 = 0.5)
+sel = get_selection()
+failures = failures + check(f, sel != null and near(sel[1], 0.25) and near(sel[2], 0.5) and get_current_layer() == null, "view: a sound")
+
+# Saved, so that quitting does not ask whether to save the project (nobody can answer offscreen).
+phon.project.save(base & "/smoke.phon-project")
+
+if failures == 0 then
+    write_line(f, "ALL OK")
+end
+close(f)

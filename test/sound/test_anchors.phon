@@ -134,4 +134,34 @@ assert(contains(error_of(function() phonetize(a, "words") end), "dictionary"), "
 assert(contains(error_of(function() align(a, "nope") end), "no layer is named"), "T8: align, wrong label")
 assert(contains(error_of(function() align(a, "words") end), "sound"), "T8: align by label")
 
+# T9: fill_layer puts lines into the intervals a target selects, in time order.
+var fa = Annotation()
+create_layer(fa, 1, "speech", false)
+add_interval(fa, 1, 0, 1, "speech")
+add_interval(fa, 1, 1, 2, "")
+add_interval(fa, 1, 2, 3, "speech")
+add_interval(fa, 1, 3, 4, "")
+assert(fill_layer(fa, "speech", ["one", "two"], target = "labelled") == 2, "T9: two labelled intervals filled")
+assert(get_event_text(fa, 1, 1) == "one" and get_event_text(fa, 1, 3) == "two" and get_event_text(fa, 1, 2) == "", "T9: the labelled intervals, in order")
+assert(contains(error_of(function() fill_layer(fa, 1, ["a", "b", "c"]) end), "3 lines for 2 intervals"), "T9: the counts must match")
+assert(fill_layer(fa, 1, ["a", "b", "c"], partial = true) == 2 and get_event_text(fa, 1, 4) == "b", "T9: partial fills the empty intervals")
+assert(contains(error_of(function() fill_layer(fa, 1, ["x"], target = "all_except") end), "needs a \"label\""), "T9: all_except needs a label")
+
+# T10: an ELAN round trip keeps the layers (empty intervals are left out of the file and come back as gaps).
+var edir = join_path(get_temp_directory(), "phon_test_elan")
+if exists(edir) then
+	remove_directory(edir, recursive = true)
+end
+create_directory(edir)
+var eaf = join_path(edir, "fa.eaf")
+write_as_elan(fa, eaf)
+assert(exists(eaf) and contains(read_file(eaf), "ANNOTATION_DOCUMENT"), "T10: write_as_elan writes an EAF file")
+var back = import_elan(eaf, join_path(edir, "fa.phon-annot"))
+assert(back.nlayer == 1 and get_layer_label(back, 1) == "speech", "T10: the tier comes back as a layer")
+assert(get_event_text(back, 1, 1) == "one" and get_event_text(back, 1, 2) == "a", "T10: the labels come back")
+assert(exists(join_path(edir, "fa.phon-annot")), "T10: import_elan writes the native file")
+assert(contains(error_of(function() write_as_elan(Annotation()) end), "no path"), "T10: write_as_elan needs a path for a new annotation")
+assert(contains(error_of(function() import_elan(eaf, join_path(edir, "x.phon-annot"), sound = 1) end), "\"sound\" must be"), "T10: the sound option")
+remove_directory(edir, recursive = true)
+
 print("anchors: all tests passed")

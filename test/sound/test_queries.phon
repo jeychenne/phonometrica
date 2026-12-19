@@ -242,5 +242,113 @@ assert(mv.nrow == 4 and get_column(mv, "code")[2] == "y" and get_column_type(mv,
 var m16 = table_error(function() merge(vowels, extra, overwrite = "Target") end)
 assert(contains(m16, "needs a dataset first"), "T16: no overwrite in a concordance, got: " & m16)
 
+# T17: get_match goes from a row to its annotation and events.
+var gm = get_match(c3, 1)
+var tg = gm["targets"]
+assert(gm["annotation"].path == p1 and len(tg) == 2, "T17: the annotation and both targets of a two-constraint match")
+assert(tg[1]["layer"] == 1 and tg[1]["text"] == "chat" and tg[1]["event"] == 2, "T17: the first target is the word chat, event 2 of layer 1")
+assert(tg[2]["layer"] == 2 and tg[2]["match"] == "a" and get_event_text(gm["annotation"], 2, tg[2]["event"]) == "a", "T17: the second target's event")
+assert(tg[1]["reference"] and not tg[2]["reference"], "T17: the reference target")
+assert(abs(tg[2]["start"] - 0.6) < 1e-9 and abs(tg[2]["end"] - 1) < 1e-9, "T17: times")
+
+# T18: set_layout on a concordance with several measurement points.
+assert(c7.nrow == 1, "T18: wide layout, one row")
+set_layout(c7, "long")
+assert(c7.nrow == 2, "T18: long layout, one row per point; got " & c7.nrow)
+var gml = get_match(c7, 2)
+assert(gml["targets"][1]["match"] == "a", "T18: a row of the long layout gives its match")
+set_layout(c7, "wide")
+assert(contains(table_error(function() set_layout(vowels, "long") end), "one layout"), "T18: a text concordance has one layout")
+
+# T19: import_columns, by line and by lookup.
+var csv1 = join_path(dir, "lines.csv")
+var f1 = File(csv1, "w")
+write(f1, "n\tnote\n1\tw\n2\tx\n3\ty\n4\tz\n")
+close(f1)
+var rep = import_columns(vowels, csv1)
+assert(rep["matched"] == 4 and get_column(vowels, "note")[4] == "z" and get_column_type(vowels, "n") == "numeric", "T19: by line")
+var csv2 = join_path(dir, "ipa.csv")
+var f2 = File(csv2, "w")
+write(f2, "Target;IPA\na;a\nə;@\n")
+close(f2)
+var rep2 = import_columns(vowels, csv2, mode = "lookup", key = "Target")
+var ipa = get_column(vowels, "IPA")
+var targets_col = get_column(vowels, "Target")
+var ok_ipa = true
+for i = 1 to vowels.nrow do
+	if (targets_col[i] == "ə" and ipa[i] != "@") or (targets_col[i] == "a" and ipa[i] != "a") then
+		ok_ipa = false
+	end
+end
+assert(rep2["matched"] == 4 and ok_ipa, "T19: lookup by target, the separator guessed")
+assert(contains(table_error(function() import_columns(vowels, csv2, mode = "id") end), "needs a \"key\""), "T19: id mode needs a key")
+
+# T21: coding protocols: validate_layer on a layer, apply_protocol on a concordance column.
+var proto_path = join_path(dir, "schwa.phon-protocol")
+var fp = File(proto_path, "w")
+write(fp, '{"name": "Schwa coding", "version": "0.2", "type": "coding_protocol", "separator": "", "fields": [{"name": "Spelling", "match_all": ".", "values": [{"match": "e", "text": "graphical e"}, {"match": "[^e]", "text": "no e"}]}, {"name": "Schwa", "match_all": "[0-2]", "values": [{"match": "0", "text": "absent"}, {"match": "1", "text": "present"}, {"match": "2", "text": "uncertain"}]}]}')
+close(fp)
+var coded = Annotation()
+create_layer(coded, 1, "codes", false)
+add_interval(coded, 1, 0, 0.5, "e1")
+add_interval(coded, 1, 0.5, 1, "a0")
+add_interval(coded, 1, 1, 1.5, "e7")
+add_interval(coded, 1, 1.5, 2, "")
+var coded_path = join_path(dir, "coded.phon-annot")
+write_as_native(coded, coded_path)
+phon.project.add_file(coded_path)
+coded = get_annotation(coded_path)
+var check = validate_layer(coded, "codes", proto_path)
+assert(check["checked"] == 3 and len(check["mismatches"]) == 1, "T21: three labels checked, one wrong")
+assert(check["mismatches"][1]["event"] == 3 and check["mismatches"][1]["text"] == "e7", "T21: the wrong label")
+phon.project.add_file(proto_path)
+var proto = get_protocol(proto_path)
+assert(proto != null and len(get_protocols()) == 1, "T21: the protocol in the project")
+var cc = run(Query({"layer": "codes", "op": "matches", "text": '^.+$'}))
+assert(cc.nrow == 3, "T21: three coded events")
+var applied = apply_protocol(cc, "Target", proto)
+assert(applied["columns"][1] == "Spelling" and applied["columns"][2] == "Schwa", "T21: one column per field")
+assert(len(applied["failed_rows"]) == 1 and get_column(cc, "Schwa")[1] == "present", "T21: the codes translated, the wrong one left empty")
+assert(contains(table_error(function() apply_protocol(cc, "Target", 42) end), "must be a CodingProtocol"), "T21: the protocol argument")
+
+# T22: anonymize replaces the stretches a layer marks, here the word chat (0.4-1 s) with silence.
+var anon_wav = join_path(dir, "f_anon.wav")
+var anon_annot = join_path(dir, "f_anon.phon-annot")
+var an = anonymize(a1, "words", anon_wav, pattern = '^chat$', signal = "silence", ramp = 0, annotation_path = anon_annot)
+assert(an["spans"] == 1 and an["labels"] == 2, "T22: one stretch; the phones inside it masked (ʃ, a); got " & an["labels"])
+var inside = get_samples(an["sound"], 1, 0.45, 0.95)
+var outside = get_samples(an["sound"], 1, 0.05, 0.35)
+assert(max(abs(inside)) == 0 and max(abs(outside)) > 0.01, "T22: silence inside, the signal outside")
+var aa = an["annotation"]
+assert(get_event_text(aa, "phones", 3) == "xxx" and get_event_text(aa, "phones", 2) == "ə" and get_event_text(aa, "words", 2) == "chat", "T22: masked labels; the marking layer is kept")
+assert(contains(table_error(function() anonymize(a1, "words", anon_wav, pattern = "zzz") end), "no label"), "T22: nothing to anonymize")
+assert(contains(table_error(function() anonymize(a1, "words", anon_wav, signal = "noise") end), "Unknown anonymization method"), "T22: an unknown signal")
+
+# T20: project functions, properties and bookmarks.
+var props = get_properties(a1)
+assert(props["Sex"] == "F" and len(props) == 1, "T20: get_properties")
+var meta = join_path(dir, "meta.csv")
+var fm = File(meta, "w")
+write(fm, "File;Region\nf.phon-annot;north\n")
+close(fm)
+phon.project.import_metadata(meta)
+assert(get_property(a1, "Region") == "north", "T20: import_metadata, the separator guessed")
+var out_meta = join_path(dir, "out.csv")
+phon.project.export_metadata(out_meta)
+assert(contains(read_file(out_meta), "north"), "T20: export_metadata")
+phon.project.create_folder("Corpus/group/sub")
+phon.project.move(a2, "Corpus/group/sub")
+assert(contains(table_error(function() phon.project.move(a2, "Scripts") end), "stays under its root folder"), "T20: a document stays under its root")
+assert(contains(table_error(function() phon.project.move(a2, "Corpus/none") end), "no folder"), "T20: an unknown folder")
+var bm = add_bookmark(a1, "words", 0.4, 1, "the word chat", "to check")
+assert(bm != null, "T20: add_bookmark returns the bookmark")
+assert(contains(table_error(function() add_bookmark(a1, "words", 1, 0.5, "x") end), "t1 <= t2"), "T20: add_bookmark checks the times")
+assert(phon.project.relink(dir, join_path(dir, "elsewhere")) == 0, "T20: relink without missing files")
+var n_annot = len(get_annotations())
+phon.project.remove("Corpus/group")
+assert(len(get_annotations()) == n_annot - 1, "T20: removing a folder removes its documents")
+phon.project.remove(a1)
+assert(len(get_annotations()) == n_annot - 2, "T20: remove a document")
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

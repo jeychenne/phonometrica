@@ -31,7 +31,10 @@
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/application/column_formula.hpp>
+#include <fstream>
+#include <boost/math/distributions/students_t.hpp>
 #include <phon/analysis/column_metrics.hpp>
+#include <phon/application/conc/column_import.hpp>
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
@@ -3085,6 +3088,170 @@ void DataTable::initialize(Runtime &rt)
 		return guarded(iso, [&] { return merge_tables(a, b, &options); });
 	});
 
+	// ── Concordance rows (M5) ───────────────────────────────────
+
+	// get_match(conc, row): where a row comes from. A Table with "annotation" and "targets", one Table per target of
+	// the match: "layer" and "event" (numbers from 1), "start", "end", "match" (the text that matched), "text" (the
+	// event's label) and "reference" (true for the target the concordance is built on). In the long layout, a row is a
+	// point of a match: its match is returned.
+	rt.add_function("get_match", [key](Isolate &iso, Concordance &conc, intptr_t row) -> Table {
+		return guarded(iso, [&] {
+			conc.open();
+			auto n = conc.row_count();
+			if (row == 0 || row > n || row < -n) throw error("get_match: row % is out of range (the table has % rows)", row, n);
+			intptr_t r = row > 0 ? row - 1 : n + row;
+			if (conc.is_long_layout()) r = conc.match_for_row(r);
+			auto &m = conc.get_match(r);
+			auto &annot = m.annotation();
+			annot->open();
+			auto ref = m.reference_index();
+			List targets;
+			for (intptr_t i = 1; i <= conc.target_count(); i++)
+			{
+				Table t;
+				auto layer = m.get_layer(i); // 0-based, as stored
+				double start = m.get_start_time(i);
+				t.set(key("layer"), Variant::make(intptr_t(layer + 1)));
+				auto k = annot->get_event_index(layer, start); // the event that starts there (0-based, -1 if none)
+				if (k < 0) k = annot->get_event_at_time(layer, start);
+				t.set(key("event"), Variant::make(intptr_t(k + 1)));
+				t.set(key("start"), Variant::make(start));
+				t.set(key("end"), Variant::make(m.get_end_time(i)));
+				t.set(key("match"), Variant::make(m.get_value(i)));
+				t.set(key("text"), Variant::make(k >= 0 ? annot->get_event(layer, k).text : String()));
+				t.set(key("reference"), Variant::make(i == ref));
+				targets.append(Variant::make(t));
+			}
+			Table out;
+			out.set(key("annotation"), Variant::make(annot));
+			out.set(key("targets"), Variant::make(targets));
+			return out;
+		});
+	});
+
+	// set_layout(conc, "wide" | "long"): one row per match, or one row per measurement point (acoustic queries with
+	// several points), as the view's layout button.
+	rt.add_function("set_layout", [](Isolate &iso, Concordance &conc, const String &layout) {
+		guarded(iso, [&] {
+			conc.open();
+			if (layout != "wide" && layout != "long") throw error("set_layout: the layout is \"wide\" or \"long\"");
+			if (!conc.can_toggle_layout()) throw error("set_layout: this concordance has one layout (only the measurements of several points have two)");
+			conc.set_layout(layout == "long" ? Concordance::Layout::Long : Concordance::Layout::Wide);
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	// import_columns(conc, path [, options]): columns of a delimited file added to the concordance, as the view's
+	// Import columns. Options: "mode" ("id", "line", "lookup"; "id" if "key" is given, "line" otherwise), "key" (the
+	// concordance's key column) and "file_key" (the file's; by default the column of the same name), "columns" (the
+	// file's columns to import, by name; all but the key by default), "ignore_case", "missing" ("empty", "nan", "error",
+	// or another string to write), "separator" (guessed by default), "header" (true). Returns a Table: matched,
+	// unmatched, missing_cells, unused_rows.
+	auto import_columns = [key, column_arg](Concordance &conc, const String &path, const Table *options) -> Table {
+		conc.open();
+		String mode_name, key_name, file_key, missing("empty"), separator;
+		Variant conc_key;
+		bool has_header = true, ignore_case = false, has_key = false;
+		std::vector<String> wanted;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				auto text = [&]() {
+					if (!v.is<String>()) throw error("import_columns: \"%\" must be a string", name);
+					return v.to<String>();
+				};
+				if (name == "mode") mode_name = text();
+				else if (name == "key") { conc_key = v; has_key = true; }
+				else if (name == "file_key") file_key = text();
+				else if (name == "missing") missing = text();
+				else if (name == "separator") separator = text();
+				else if (name == "header" || name == "ignore_case")
+				{
+					if (!v.is_bool()) throw error("import_columns: \"%\" must be true or false", name);
+					(name == "header" ? has_header : ignore_case) = v.to<bool>();
+				}
+				else if (name == "columns")
+				{
+					List items = v.is<List>() ? v.to<List>() : List();
+					if (v.is<String>()) items.append(v);
+					for (intptr_t i = 1; i <= items.size(); i++)
+					{
+						if (!items.get(i).is<String>()) throw error("import_columns: \"columns\" must be names of the file's columns");
+						wanted.push_back(items.get(i).to<String>());
+					}
+				}
+				else throw error("import_columns options: unknown key \"%\". Supported keys: \"mode\", \"key\", \"file_key\", "
+				                 "\"columns\", \"ignore_case\", \"missing\", \"separator\", \"header\".", name);
+			}
+		}
+		if (separator.empty())
+		{
+			std::ifstream in(path.data(), std::ios::binary);
+			if (!in) throw error("import_columns: cannot read \"%\"", path);
+			std::string line, text;
+			for (int i = 0; i < 5 && std::getline(in, line); i++) text += line + "\n";
+			separator = guess_csv_separator(text);
+		}
+		auto csv = read_csv_table(path, std::string_view(separator.data(), size_t(separator.size())), has_header);
+
+		ColumnImportOptions opts;
+		if (mode_name.empty()) mode_name = has_key ? String("id") : String("line");
+		if (mode_name == "id") opts.mode = ColumnImportMode::ById;
+		else if (mode_name == "line") opts.mode = ColumnImportMode::ByLine;
+		else if (mode_name == "lookup") opts.mode = ColumnImportMode::Lookup;
+		else throw error("import_columns: \"mode\" must be \"id\", \"line\" or \"lookup\"");
+
+		auto csv_column = [&](const String &name) -> intptr_t {
+			for (intptr_t j = 0; j < csv.column_count(); j++) if (csv.headers[j] == name) return j;
+			throw error("import_columns: the file has no column named \"%\"", name);
+		};
+		if (opts.mode != ColumnImportMode::ByLine)
+		{
+			if (!has_key) throw error("import_columns: mode \"%\" needs a \"key\" column", mode_name);
+			opts.conc_key_column = column_arg(conc, conc_key, "import_columns");
+			opts.csv_key_column = csv_column(file_key.empty() ? conc.get_header(opts.conc_key_column) : file_key);
+		}
+		else if (has_key || !file_key.empty())
+		{
+			throw error("import_columns: \"key\" and \"file_key\" do not apply to mode \"line\"");
+		}
+		if (wanted.empty())
+		{
+			for (intptr_t j = 0; j < csv.column_count(); j++)
+				if (j != opts.csv_key_column) opts.columns.append(std::make_pair(csv.headers[j], j));
+		}
+		else
+		{
+			for (auto &name : wanted) opts.columns.append(std::make_pair(name, csv_column(name)));
+		}
+		opts.ignore_case = ignore_case;
+		if (missing == "empty") opts.missing = MissingValuePolicy::Empty;
+		else if (missing == "nan") opts.missing = MissingValuePolicy::NaN;
+		else if (missing == "error") opts.missing = MissingValuePolicy::Error;
+		else { opts.missing = MissingValuePolicy::Custom; opts.custom_value = missing; }
+
+		auto plan = phonometrica::import_columns(conc, csv, opts);
+		Document::file_modified();
+		Table out;
+		out.set(key("matched"), Variant::make(plan.matched));
+		out.set(key("unmatched"), Variant::make(plan.unmatched));
+		out.set(key("missing_cells"), Variant::make(plan.missing_cells));
+		out.set(key("unused_rows"), Variant::make(plan.unused_rows));
+		return out;
+	};
+	rt.add_function("import_columns", [import_columns](Isolate &iso, Concordance &conc, const String &path) -> Table {
+		return guarded(iso, [&] { return import_columns(conc, path, nullptr); });
+	});
+	rt.add_function("import_columns", [import_columns](Isolate &iso, Concordance &conc, const String &path,
+	                                                   const Table &options) -> Table {
+		return guarded(iso, [&] { return import_columns(conc, path, &options); });
+	});
 	// ── CSV export ──────────────────────────────────────────────
 
 	rt.add_function("to_csv", [](Isolate &iso, DataTable &table, const String &path) {
@@ -3423,6 +3590,224 @@ void DataTable::initialize(Runtime &rt)
 	});
 	rt.add_function("variance", [](const NumArray &a) -> double {
 		return stats::sample_variance(to_array_double(a));
+	});
+
+	// ── Descriptive statistics and simple tests (M9) ────────────
+	//
+	// Missing values (NaN) are left out, as columns hold them for missing cells. The tests are checked against R in
+	// test/sound/test_results.phon (t.test, chisq.test with correct = FALSE, cor.test).
+
+	auto finite_values = [](const NumArray &a) {
+		std::vector<double> v;
+		for (double x : to_array_double(a)) if (std::isfinite(x)) v.push_back(x);
+		return v;
+	};
+	// R's default quantile (type 7): linear interpolation between order statistics.
+	auto quantile7 = [](const std::vector<double> &sorted, double p) {
+		double h = (double(sorted.size()) - 1) * p;
+		auto lo = size_t(std::floor(h));
+		if (lo + 1 >= sorted.size()) return sorted.back();
+		return sorted[lo] + (h - double(lo)) * (sorted[lo + 1] - sorted[lo]);
+	};
+	auto sorted_values = [finite_values](Isolate &iso, const NumArray &a, const char *fn) {
+		auto v = finite_values(a);
+		if (v.empty()) iso.raise(String::format("[Value error] %s: no value (every value is missing)", fn), 0);
+		std::sort(v.begin(), v.end());
+		return v;
+	};
+	rt.add_function("median", [sorted_values, quantile7](Isolate &iso, const NumArray &a) -> double {
+		return quantile7(sorted_values(iso, a, "median"), 0.5);
+	});
+	rt.add_function("quantile", [sorted_values, quantile7](Isolate &iso, const NumArray &a, double p) -> double {
+		if (!(p >= 0 && p <= 1)) iso.raise(String("[Value error] quantile: p must be between 0 and 1"), 0);
+		return quantile7(sorted_values(iso, a, "quantile"), p);
+	});
+	rt.add_function("quantile", [sorted_values, quantile7](Isolate &iso, const NumArray &a, const NumArray &ps) -> NumArray {
+		auto v = sorted_values(iso, a, "quantile");
+		auto pv = to_array_double(ps);
+		Array<double> out(pv.size(), 0.0);
+		for (intptr_t i = 0; i < pv.size(); i++)
+		{
+			if (!(pv[i] >= 0 && pv[i] <= 1)) iso.raise(String("[Value error] quantile: p must be between 0 and 1"), 0);
+			out[i] = quantile7(v, pv[i]);
+		}
+		return to_numarray(out);
+	});
+
+	// count_values(values): a Table from each distinct value to the number of times it occurs (missing numbers left out).
+	rt.add_function("count_values", [](const List &items) -> Table {
+		Table out;
+		for (intptr_t i = 1; i <= items.size(); i++)
+		{
+			auto v = items.get(i);
+			auto n = out.get(v);
+			out.set(v, Variant::make(intptr_t(n.is_null() ? 1 : n.to<int64_t>() + 1)));
+		}
+		return out;
+	});
+	rt.add_function("count_values", [](const NumArray &a) -> Table {
+		Table out;
+		for (double x : to_array_double(a))
+		{
+			if (!std::isfinite(x)) continue;
+			auto k = Variant::make(x);
+			auto n = out.get(k);
+			out.set(k, Variant::make(intptr_t(n.is_null() ? 1 : n.to<int64_t>() + 1)));
+		}
+		return out;
+	});
+
+	// t_test(x [, options]) and t_test(x, y [, options]): Student's one-sample, Welch's (by default) or Student's
+	// two-sample, or paired t test. Options: "mu" (one sample, 0), "alternative" ("two_sided", "greater", "less"),
+	// "equal_variance" (false), "paired" (false). Returns a Table: t, df, p, estimate (the mean, or the difference of
+	// the means, or the mean of the differences).
+	struct TOptions { double mu = 0; stats::Alternative alt = stats::Alternative::TwoTailed; bool equal = false; bool paired = false; };
+	auto parse_t = [](Isolate &iso, const Table *options, bool two) {
+		TOptions o;
+		if (!options) return o;
+		List keys = options->keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options->get(k);
+			if (key == "mu" && !two) {
+				if (!v.is_number()) iso.raise(String("[Type error] t_test: \"mu\" must be a number"), 0);
+				o.mu = v.to<double>();
+			}
+			else if (key == "alternative") {
+				String a = v.is<String>() ? v.to<String>() : String();
+				if (a == "two_sided") o.alt = stats::Alternative::TwoTailed;
+				else if (a == "greater") o.alt = stats::Alternative::Greater;
+				else if (a == "less") o.alt = stats::Alternative::Less;
+				else iso.raise(String("[Value error] t_test: \"alternative\" must be \"two_sided\", \"greater\" or \"less\""), 0);
+			}
+			else if ((key == "equal_variance" || key == "paired") && two) {
+				if (!v.is_bool()) iso.raise(String::format("[Type error] t_test: \"%s\" must be true or false", key.data()), 0);
+				(key == "paired" ? o.paired : o.equal) = v.to<bool>();
+			}
+			else iso.raise(String::format("[Value error] t_test options: unknown key \"%s\". Supported keys: %s.", key.data(),
+			                              two ? "\"alternative\", \"equal_variance\", \"paired\"" : "\"mu\", \"alternative\""), 0);
+		}
+		if (o.paired && o.equal) iso.raise(String("[Value error] t_test: \"equal_variance\" does not apply to a paired test"), 0);
+		return o;
+	};
+	auto t_table = [key](std::tuple<double, double, double> r, double estimate) {
+		Table out;
+		out.set(key("t"), Variant::make(std::get<0>(r)));
+		out.set(key("df"), Variant::make(std::get<1>(r)));
+		out.set(key("p"), Variant::make(std::get<2>(r)));
+		out.set(key("estimate"), Variant::make(estimate));
+		return out;
+	};
+	auto to_array = [](const std::vector<double> &v) { Array<double> a(intptr_t(v.size()), 0.0); for (size_t i = 0; i < v.size(); i++) a[intptr_t(i)] = v[i]; return a; };
+	auto one_sample = [finite_values, t_table, to_array](Isolate &iso, const NumArray &x, const TOptions &o) {
+		auto v = finite_values(x);
+		if (v.size() < 2) iso.raise(String("[Value error] t_test: at least two values are needed"), 0);
+		auto a = to_array(v);
+		return t_table(stats::student_ttest1(a, o.mu, o.alt), stats::mean(a));
+	};
+	auto two_sample = [finite_values, t_table, to_array](Isolate &iso, const NumArray &x, const NumArray &y, const TOptions &o) {
+		if (o.paired)
+		{
+			auto xs = to_array_double(x), ys = to_array_double(y);
+			if (xs.size() != ys.size()) iso.raise(String("[Value error] t_test: a paired test needs as many values in x as in y"), 0);
+			std::vector<double> d;
+			for (intptr_t i = 0; i < xs.size(); i++)
+				if (std::isfinite(xs[i]) && std::isfinite(ys[i])) d.push_back(xs[i] - ys[i]);
+			if (d.size() < 2) iso.raise(String("[Value error] t_test: at least two complete pairs are needed"), 0);
+			auto a = to_array(d);
+			return t_table(stats::student_ttest1(a, 0, o.alt), stats::mean(a));
+		}
+		auto xv = finite_values(x), yv = finite_values(y);
+		if (xv.size() < 2 || yv.size() < 2) iso.raise(String("[Value error] t_test: at least two values are needed in each sample"), 0);
+		auto a = to_array(xv), b = to_array(yv);
+		auto r = o.equal ? stats::student_ttest2(a, b, o.alt) : stats::welch_ttest2(a, b, o.alt);
+		return t_table(r, stats::mean(a) - stats::mean(b));
+	};
+	rt.add_function("t_test", [one_sample, parse_t](Isolate &iso, const NumArray &x) -> Table {
+		return guarded(iso, [&] { return one_sample(iso, x, parse_t(iso, nullptr, false)); });
+	});
+	rt.add_function("t_test", [one_sample, parse_t](Isolate &iso, const NumArray &x, const Table &options) -> Table {
+		auto o = parse_t(iso, &options, false);
+		return guarded(iso, [&] { return one_sample(iso, x, o); });
+	});
+	rt.add_function("t_test", [two_sample, parse_t](Isolate &iso, const NumArray &x, const NumArray &y) -> Table {
+		return guarded(iso, [&] { return two_sample(iso, x, y, parse_t(iso, nullptr, true)); });
+	});
+	rt.add_function("t_test", [two_sample, parse_t](Isolate &iso, const NumArray &x, const NumArray &y, const Table &options) -> Table {
+		auto o = parse_t(iso, &options, true);
+		return guarded(iso, [&] { return two_sample(iso, x, y, o); });
+	});
+
+	// chi_square(table): Pearson's chi-squared test of independence on a contingency table (a List of rows, or a 2-D
+	// Array), without continuity correction (R's chisq.test(x, correct = FALSE)). Returns chi2, df, p.
+	auto chi_square = [key](Array<double> counts) {
+		auto r = stats::chi2_test(counts);
+		Table out;
+		out.set(key("chi2"), Variant::make(std::get<0>(r)));
+		out.set(key("df"), Variant::make(std::get<1>(r)));
+		out.set(key("p"), Variant::make(std::get<2>(r)));
+		return out;
+	};
+	rt.add_function("chi_square", [chi_square](Isolate &iso, const List &rows) -> Table {
+		return guarded(iso, [&] {
+			intptr_t nrow = rows.size(), ncol = -1;
+			if (nrow < 2) throw error("chi_square: the table needs at least two rows");
+			for (intptr_t i = 1; i <= nrow; i++)
+			{
+				if (!rows.get(i).is<List>()) throw error("chi_square: give the table as a List of rows (Lists of counts)");
+				auto len = rows.get(i).to<List>().size();
+				if (ncol < 0) ncol = len;
+				else if (len != ncol) throw error("chi_square: the rows have different lengths");
+			}
+			if (ncol < 2) throw error("chi_square: the table needs at least two columns");
+			Array<double> counts(nrow, ncol, 0.0);
+			for (intptr_t i = 1; i <= nrow; i++)
+			{
+				auto row = rows.get(i).to<List>();
+				for (intptr_t j = 1; j <= ncol; j++)
+				{
+					auto v = row.get(j);
+					if (!v.is_number() || v.to<double>() < 0) throw error("chi_square: counts must be numbers >= 0");
+					counts(i - 1, j - 1) = v.to<double>();
+				}
+			}
+			return chi_square(counts);
+		});
+	});
+	rt.add_function("chi_square", [chi_square](Isolate &iso, const NumArray &table) -> Table {
+		return guarded(iso, [&] {
+			auto counts = to_array_double(table);
+			if (counts.ndim() != 2 || counts.nrow() < 2 || counts.ncol() < 2)
+				throw error("chi_square: the table must be a 2-D Array with at least two rows and two columns");
+			return chi_square(counts);
+		});
+	});
+
+	// correlation(x, y): Pearson's r and its t test (R's cor.test), on the pairs where both values are known.
+	rt.add_function("correlation", [key](Isolate &iso, const NumArray &x, const NumArray &y) -> Table {
+		return guarded(iso, [&] {
+			auto xs = to_array_double(x), ys = to_array_double(y);
+			if (xs.size() != ys.size()) throw error("correlation: x and y must have the same length");
+			std::vector<double> a, b;
+			for (intptr_t i = 0; i < xs.size(); i++)
+				if (std::isfinite(xs[i]) && std::isfinite(ys[i])) { a.push_back(xs[i]); b.push_back(ys[i]); }
+			if (a.size() < 3) throw error("correlation: at least three complete pairs are needed");
+			Array<double> aa(intptr_t(a.size()), 0.0), bb(intptr_t(b.size()), 0.0);
+			for (size_t i = 0; i < a.size(); i++) { aa[intptr_t(i)] = a[i]; bb[intptr_t(i)] = b[i]; }
+			double r = stats::pearson_correlation(aa, bb);
+			double df = double(a.size()) - 2;
+			double t = r * std::sqrt(df / (1 - r * r));
+			boost::math::students_t dist(df);
+			double p = std::min(1.0, 2 * boost::math::cdf(boost::math::complement(dist, std::abs(t))));
+			Table out;
+			out.set(key("r"), Variant::make(r));
+			out.set(key("t"), Variant::make(t));
+			out.set(key("df"), Variant::make(df));
+			out.set(key("p"), Variant::make(p));
+			return out;
+		});
 	});
 
 	// ── Prior construction and configuration ────────────────────

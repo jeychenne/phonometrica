@@ -303,6 +303,17 @@ See also: :func:`ends_with`
 
 ------------
 
+.. function:: to_string(x as Number, ndigits as Integer)
+
+Returns the number ``x`` written with ``ndigits`` digits after the decimal point (0 to 17), rounded. (Interpolation and
+``to_string(x)`` write numbers in full.)
+
+.. code:: phon
+
+    print(to_string(3.14159, 2)) # prints "3.14"
+
+------------
+
 .. function:: to_float(string as String)
               to_float(x as Number)
 

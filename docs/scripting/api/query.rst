@@ -281,3 +281,47 @@ Running the queries saved in the project again, after adding files to the corpus
    for q in get_queries() do
        to_csv(run(q), q.label & ".csv")
    end
+
+
+Coding protocols
+----------------
+
+A coding protocol (a ``.phon-protocol`` file, under **Queries** in the project) describes codes made of fields, such as
+``e1`` for a graphical *e* with a schwa. The functions below take a protocol as a ``CodingProtocol`` of the project
+(:func:`get_protocol`) or as the path of a protocol file, for instance one that a plugin provides.
+
+.. function:: get_protocols()
+
+Returns a list of the coding protocols of the project.
+
+------------
+
+.. function:: get_protocol(path as String)
+
+Returns the coding protocol of the project whose path is ``path``, or ``null`` if there is none.
+
+------------
+
+.. function:: validate_layer(annot as Annotation, layer, protocol)
+
+Checks the labels of a layer (by number or name) against a protocol used as a controlled vocabulary, as
+**Validate layer** does: every label that is not empty must be made of one listed value per field. Returns a
+``Table``: ``checked``, the number of labels checked (empty ones are skipped), and ``mismatches``, a ``List`` with one
+``Table`` per wrong label: ``event`` (its number), ``start``, ``end`` and ``text``.
+
+Example::
+
+   var check = validate_layer(annot, "schwa", get_protocol("/data/PFC/schwa.phon-protocol"))
+   for m in check["mismatches"] do
+       print("event " & m["event"] & " at " & m["start"] & " s: " & m["text"])
+   end
+
+------------
+
+.. function:: apply_protocol(concordance as Concordance, column, protocol [, options as Table])
+
+Splits the codes of a column (by number or name) into one new column per field of the protocol, as **Apply coding
+protocol** does in the concordance view. With the option ``translate`` (``true`` by default), each value is written as
+the text the protocol gives it rather than as its code. Returns a ``Table``: ``columns`` (the names of the new
+columns), ``failed_rows`` (the rows whose code does not follow the protocol, left empty) and ``untranslated_rows``
+(the rows with a value the protocol does not list, kept as it is).

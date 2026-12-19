@@ -22,6 +22,8 @@
 #include <phon/runtime.hpp>
 #include <phon/application/bookmark.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/script_layers.hpp>
+#include <phon/application/bindings.hpp>
 #include <phon/utils/file_system.hpp>
 
 namespace phonometrica {
@@ -126,7 +128,36 @@ String TimeStamp::tooltip() const
 
 void TimeStamp::initialize(Runtime &rt)
 {
-
+	using namespace bindings;
+	// add_bookmark(annot, layer, t1, t2, title [, notes]): a bookmark on a stretch of an annotation's layer (by number
+	// or name), as "Bookmark this selection" in the annotation view. Returns the bookmark.
+	auto add = [](Isolate &iso, Annotation &annot, const Variant &layer, double t1, double t2, const String &title,
+	              const String &notes) -> Handle<TimeStamp> {
+		annot.open();
+		auto k = script_layer_index(iso, annot, layer);
+		return guarded(iso, [&] {
+			if (!(t1 >= 0 && t2 >= t1)) throw error("add_bookmark: the times must satisfy 0 <= t1 <= t2");
+			if (title.empty()) throw error("add_bookmark: the title is empty");
+			// The text shown with the bookmark: the event at the middle of the stretch, if there is one.
+			auto e = annot.get_event_at_time(k, (t1 + t2) / 2);
+			String text = e >= 0 ? annot.get_event(k, e).text : String();
+			auto bm = Handle<TimeStamp>::make(nullptr, title, Handle<Annotation>(&annot), (size_t) k, t1, t2, text,
+			                                  std::make_pair(String(), String()));
+			bm->set_notes(notes);
+			Project::get()->add_bookmark(bm);
+			Project::get()->modify();
+			Project::updated();
+			return bm;
+		});
+	};
+	rt.add_function("add_bookmark", [add](Isolate &iso, Annotation &annot, const Variant &layer, double t1, double t2,
+	                                      const String &title) -> Handle<TimeStamp> {
+		return add(iso, annot, layer, t1, t2, title, String());
+	});
+	rt.add_function("add_bookmark", [add](Isolate &iso, Annotation &annot, const Variant &layer, double t1, double t2,
+	                                      const String &title, const String &notes) -> Handle<TimeStamp> {
+		return add(iso, annot, layer, t1, t2, title, notes);
+	});
 }
 
 } // namespace phonometrica

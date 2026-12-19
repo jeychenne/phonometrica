@@ -797,6 +797,19 @@ void Document::initialize(Runtime &rt)
 			return Variant();
 		});
 	});
+	// get_properties(doc): every property of a document, as a Table from category to value (text, number or Boolean).
+	rt.add_function("get_properties", [](Document &doc) -> Table {
+		Table out;
+		for (auto &prop : doc.properties())
+		{
+			Variant value;
+			if (prop.is_numeric()) value = Variant::make(prop.numeric_value());
+			else if (prop.is_boolean()) value = Variant::make(prop.boolean_value());
+			else value = Variant::make(prop.value());
+			out.set(Variant::make(prop.category()), value);
+		}
+		return out;
+	});
 }
 
 

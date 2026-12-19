@@ -310,6 +310,20 @@ See also: :func:`is_sorted`, :func:`reverse`
 
 ------------
 
+.. function:: sort(ref list as List, comparator as Function)
+
+Sorts the elements of the list with ``comparator``, a function of two elements that returns ``true`` if the first
+comes before the second. The sort is stable: elements that the comparator does not order keep their order. If the
+comparator raises an error, the list is left as it was.
+
+.. code:: phon
+
+    var rows = [{"word": "chat", "F1": 650}, {"word": "lit", "F1": 300}]
+    sort(rows, function(a, b) return a["F1"] < b["F1"] end)
+    print(rows[1]["word"]) # prints "lit"
+
+------------
+
 .. function:: sorted_find(list as List, item as Object)
 
 Finds the index of ``item`` in a sorted list. **If** ``item`` **is not in the

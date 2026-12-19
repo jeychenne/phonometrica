@@ -50,6 +50,64 @@ Return a list of the visible channel indices in the current annotation or sound 
 all channels instead of the channels, the list is ``[0]``: the measurement functions below accept 0 as a channel and
 analyse the average.
 
+------------
+
+.. function:: get_selection()
+
+Return the selection of the current annotation or sound view as a list ``[start, end]`` (the same time twice after a
+click), or ``null`` if nothing is selected or the current view shows no sound. Like the functions below, it is meant
+for plugin actions, which run on what the user is looking at, and is only available in the application.
+
+------------
+
+.. function:: get_window()
+
+Return the visible stretch of the current annotation or sound view as a list ``[start, end]``, or ``null``.
+
+------------
+
+.. function:: set_selection(t1 as Number, t2 as Number)
+
+Select the stretch from ``t1`` to ``t2`` in the current annotation or sound view, moving the window to show it if
+needed.
+
+------------
+
+.. function:: get_current_layer()
+
+Return the number of the layer that has the focus in the current annotation view, or ``null``.
+
+------------
+
+.. function:: get_selected_event()
+
+Return the event selected in the focused layer of the current annotation view, as a ``Table`` with ``layer`` and
+``event`` (numbers from 1), ``start``, ``end`` and ``text``, or ``null``.
+
+------------
+
+.. function:: view(doc as Document [, options as Table])
+
+Open a document of the project in a view, as a double click in the file manager does (``open`` is a keyword; with a
+plot, :func:`view` shows the plot). For a sound or an annotation, the options ``t1`` and ``t2`` select a stretch and
+show it, and ``layer`` (by number or name) gives the focus to a layer of an annotation.
+
+Example (a plugin action that goes to the next event whose label is marked with a question mark)::
+
+   var annot = get_current_annotation()
+   var k = get_current_layer()
+   var ev = get_selected_event()
+   var start = 0
+   if ev != null then
+       start = ev["end"]
+   end
+   for i = 1 to get_event_count(annot, k) do
+       if get_event_start(annot, k, i) >= start and ends_with(get_event_text(annot, k, i), "?") then
+           view(annot, layer = k, t1 = get_event_start(annot, k, i), t2 = get_event_end(annot, k, i))
+           break
+       end
+   end
+
 
 Structural transformations
 --------------------------

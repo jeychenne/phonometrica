@@ -25,6 +25,9 @@
 #include <set>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/project.hpp>
+#include <fstream>
+#include <phon/application/conc/column_import.hpp>
+#include <phon/application/relink.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/bookmark.hpp>
@@ -40,10 +43,14 @@
 #include <phon/application/conc/voice_quality_query.hpp>
 #include <phon/application/spectrum.hpp>
 #include <phon/application/protocol_file.hpp>
+#include <phon/application/conc/concordance.hpp>
+#include <phon/application/script_layers.hpp>
+#include <phon/application/protocol_apply.hpp>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/phonetizer.hpp>
 #include <phon/application/tagger.hpp>
 #include <phon/analysis/model.hpp>
+#include <phon/analysis/formula.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/func_document.hpp>
@@ -1757,6 +1764,177 @@ void Project::initialize(Runtime &rt)
 		iso.raise(String::format("File \"%s\" is not a dataset", path.data()), 0);
 	});
 
+	// ── Analyses (M6) ───────────────────────────────────────────
+
+	rt.add_function("get_analyses", []() -> List {
+		List result;
+		auto project = Project::get();
+		for (auto &a : project->get_files<Analysis>(*project->analyses())) result.append(Variant::make(a));
+		return result;
+	});
+	// get_models(analysis): the models of an analysis, in order, as Model values (copies: changing the analysis later
+	// does not change them).
+	rt.add_function("get_models", [](Isolate &iso, Analysis &analysis) -> List {
+		return guarded(iso, [&] {
+			analysis.open();
+			List result;
+			for (int i = 0; i < analysis.model_count(); i++) result.append(Variant::make(Handle<stats::Model>::make(analysis.model(i))));
+			return result;
+		});
+	});
+	// create_analysis(data, models, path): an analysis of data with models fitted on it, written to path (extension
+	// .phon-analysis) and added to the project, as saving a new analysis in its view. Returns it.
+	auto create_analysis = [](DataTable &data, const List &models, String path) -> Handle<Analysis> {
+		data.open();
+		if (data.path().empty()) throw error("create_analysis: the data has no file: save it first (an analysis refers to its data by path)");
+		if (models.size() == 0) throw error("create_analysis: no model");
+		if (path.empty()) throw error("create_analysis: the path is empty");
+		if (!path.ends_with(".phon-analysis")) path.append(".phon-analysis");
+		path = filesystem::nativize(path);
+		auto project = Project::get();
+		if (project->get(path)) throw error("create_analysis: the project already has a document \"%\"", path);
+		auto analysis = Handle<Analysis>::make(nullptr, Handle<DataTable>(&data));
+		for (intptr_t i = 1; i <= models.size(); i++)
+		{
+			auto v = models.get(i);
+			if (!v.is<Handle<stats::Model>>()) throw error("create_analysis: item % of the models is not a Model", i);
+			auto &model = *v.to<Handle<stats::Model>>();
+			// Every variable of the formula (the response included, which variable_info leaves out).
+			for (auto &name : stats::Formula::parse(model.formula).all_variables())
+				if (data.find_column(name) < 0)
+					throw error("create_analysis: model % was not fitted on this data: it has no column \"%\"", i, name);
+			if (model.has_source_rows() && !model.source_rows.empty()
+			    && *std::max_element(model.source_rows.begin(), model.source_rows.end()) >= data.row_count())
+				throw error("create_analysis: model % was not fitted on this data: it has fewer rows than the model", i);
+			analysis->add_model(model);
+		}
+		analysis->set_path(path, false);
+		analysis->save();
+		project->analyses()->append(handle_cast<Element>(analysis), false);
+		project->register_file(analysis->path(), handle_cast<Document>(analysis));
+		project->modify();
+		Project::updated();
+		return analysis;
+	};
+	rt.add_function("create_analysis", [create_analysis](Isolate &iso, DataTable &data, const List &models, const String &path) -> Handle<Analysis> {
+		return guarded(iso, [&] { return create_analysis(data, models, path); });
+	});
+	rt.add_function("create_analysis", [create_analysis](Isolate &iso, DataTable &data, const Handle<stats::Model> &model, const String &path) -> Handle<Analysis> {
+		return guarded(iso, [&] { List l; l.append(Variant::make(model)); return create_analysis(data, l, path); });
+	});
+
+	// ── Coding protocols (M1) ───────────────────────────────────
+	//
+	// A protocol is given as a CodingProtocol document of the project (get_protocol, get_protocols) or as the path of
+	// a .phon-protocol file (for instance one that a plugin provides).
+
+	rt.add_function("get_protocols", []() -> List {
+		List result;
+		for (auto &p : Project::get()->protocols()) result.append(Variant::make(p));
+		return result;
+	});
+	rt.add_function("get_protocol", [](Isolate &iso, const String &path) -> Variant {
+		auto doc = Project::get()->get(path);
+		if (!doc) return Variant();
+		if (doc->is<ProtocolFile>()) return Variant::make(handle_cast<ProtocolFile>(doc));
+		iso.raise(String::format("get_protocol: \"%s\" is not a coding protocol", path.data()), 0);
+	});
+	auto read_protocol = [](const Variant &protocol, const char *fn) {
+		String path;
+		if (protocol.is<String>()) path = protocol.to<String>();
+		else if (protocol.is<Handle<ProtocolFile>>()) path = protocol.to<Handle<ProtocolFile>>()->path();
+		else throw error("%: the protocol must be a CodingProtocol or the path of a protocol file", fn);
+		if (!filesystem::is_file(path)) throw error("%: the protocol file \"%\" does not exist", fn, path);
+		return std::make_shared<Protocol>(Project::get()->runtime(), path);
+	};
+
+	// validate_layer(annot, layer, protocol): the labels of a layer that do not follow a protocol, used as a controlled
+	// vocabulary, as Validate layer. Returns a Table: "checked" (labels checked; empty ones are skipped) and
+	// "mismatches", a List of Tables with "event" (number from 1), "start", "end" and "text".
+	rt.add_function("validate_layer", [read_protocol](Isolate &iso, Annotation &annot, const Variant &layer, const Variant &protocol) -> Table {
+		annot.open();
+		auto k = script_layer_index(iso, annot, layer);
+		return guarded(iso, [&] {
+			auto proto = read_protocol(protocol, "validate_layer");
+			auto v = validate_layer(annot.get_layer_events(k), *proto);
+			auto key = [](const char *name) { return Variant::make(String(name)); };
+			List mismatches;
+			for (auto &m : v.mismatches)
+			{
+				Table t;
+				t.set(key("event"), Variant::make(intptr_t(m.event + 1)));
+				t.set(key("start"), Variant::make(m.start));
+				t.set(key("end"), Variant::make(m.end));
+				t.set(key("text"), Variant::make(m.text));
+				mismatches.append(Variant::make(t));
+			}
+			Table out;
+			out.set(key("checked"), Variant::make(v.checked));
+			out.set(key("mismatches"), Variant::make(mismatches));
+			return out;
+		});
+	});
+
+	// apply_protocol(conc, column, protocol [, options]): split the codes of a column into one column per field of the
+	// protocol, as Apply coding protocol in the concordance view. Option "translate" (true): write each value's text
+	// rather than the code. Returns a Table: "columns" (the names of the new columns), "failed_rows" (rows that do
+	// not follow the protocol, left empty) and "untranslated_rows" (rows with a value the protocol does not list,
+	// kept as it is), numbered from 1.
+	auto apply = [read_protocol](Concordance &conc, const Variant &column, const Variant &protocol, const Table *options) -> Table {
+		conc.open();
+		bool translate = true;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				if (name == "translate")
+				{
+					if (!v.is_bool()) throw error("apply_protocol: \"translate\" must be true or false");
+					translate = v.to<bool>();
+				}
+				else throw error("apply_protocol options: unknown key \"%\". Supported key: \"translate\".", name);
+			}
+		}
+		intptr_t col = -1;
+		if (column.is<String>())
+		{
+			auto name = column.to<String>();
+			for (intptr_t j = 0; j < conc.column_count(); j++) if (conc.get_header(j) == name) { col = j; break; }
+			if (col < 0) throw error("apply_protocol: no column named \"%\"", name);
+		}
+		else if (column.is_number())
+		{
+			auto n = intptr_t(column.to<double>());
+			if (n < 1 || n > conc.column_count())
+				throw error("apply_protocol: column % does not exist (the table has % columns)", n, conc.column_count());
+			col = n - 1;
+		}
+		else throw error("apply_protocol: the column must be a number or a name");
+		auto proto = read_protocol(protocol, "apply_protocol");
+		auto r = conc.apply_protocol(col, *proto, translate);
+		Document::file_modified();
+		auto key = [](const char *name) { return Variant::make(String(name)); };
+		auto rows = [](const Array<intptr_t> &v) { List l; for (auto i : v) l.append(Variant::make(intptr_t(i + 1))); return l; };
+		List headers;
+		for (auto &h : r.headers) headers.append(Variant::make(h));
+		Table out;
+		out.set(key("columns"), Variant::make(headers));
+		out.set(key("failed_rows"), Variant::make(rows(r.failed_rows)));
+		out.set(key("untranslated_rows"), Variant::make(rows(r.untranslated_rows)));
+		return out;
+	};
+	rt.add_function("apply_protocol", [apply](Isolate &iso, Concordance &conc, const Variant &column, const Variant &protocol) -> Table {
+		return guarded(iso, [&] { return apply(conc, column, protocol, nullptr); });
+	});
+	rt.add_function("apply_protocol", [apply](Isolate &iso, Concordance &conc, const Variant &column, const Variant &protocol,
+	                                          const Table &options) -> Table {
+		return guarded(iso, [&] { return apply(conc, column, protocol, &options); });
+	});
+
 	// ── phon.project ────────────────────────────────────────────
 	//
 	// The old engine hung these on a Module; the new `phon` namespace is a Table
@@ -1801,6 +1979,116 @@ void Project::initialize(Runtime &rt)
 		return Project::get()->empty();
 	});
 
+	// A project folder from its path, the labels from a root down: "Corpus/speaker 1". With `create`, the missing
+	// folders are created (as "New folder" does in the file manager).
+	auto find_folder = [](const String &path, bool create, const char *fn) -> Directory * {
+		auto parts = path.split("/");
+		Array<String> labels;
+		for (auto &p : parts) if (!p.empty()) labels.append(p);
+		if (labels.empty()) throw error("%: the folder path is empty", fn);
+		auto project = Project::get();
+		const Handle<Directory> *roots[] = { &project->corpus(), &project->bookmarks(), &project->scripts(), &project->data(),
+		                                     &project->analyses(), &project->queries(), &project->notes() };
+		Directory *dir = nullptr;
+		for (auto r : roots) if ((*r)->label() == labels[0]) dir = r->get();
+		if (!dir) throw error("%: a folder path starts with \"Corpus\", \"Scripts\", \"Data tables\", \"Queries\", \"Analyses\", "
+		                      "\"Notes\" or \"Bookmarks\", not \"%\"", fn, labels[0]);
+		for (intptr_t i = 1; i < labels.size(); i++)
+		{
+			Directory *next = nullptr;
+			for (intptr_t j = 0; j < dir->size(); j++)
+			{
+				auto &node = dir->get(j);
+				if (node->is<Directory>() && node->label() == labels[i]) { next = static_cast<Directory *>(node.get()); break; }
+			}
+			if (!next)
+			{
+				if (!create) throw error("%: the project has no folder \"%\"", fn, path);
+				auto folder = Handle<Directory>::make(dir, labels[i]);
+				next = folder.get();
+				dir->append(std::move(folder));
+				project->modify();
+			}
+			dir = next;
+		}
+		return dir;
+	};
+	auto changed = []() { Project::get()->modify(); Project::updated(); };
+
+	rt.add_function("__project_remove", [changed](Isolate &iso, Document &doc) {
+		guarded(iso, [&] {
+			if (!doc.parent()) throw error("remove: the document is not in the project");
+			Project::get()->remove(Handle<Document>(&doc));
+			changed();
+			return 0;
+		});
+	});
+	rt.add_function("__project_remove", [find_folder, changed](Isolate &iso, const String &folder) {
+		guarded(iso, [&] {
+			auto dir = find_folder(folder, false, "remove");
+			if (!dir->parent()) throw error("remove: \"%\" is a root folder of the project, which cannot be removed", folder);
+			Project::get()->remove(Handle<Directory>(dir));
+			changed();
+			return 0;
+		});
+	});
+	rt.add_function("__project_create_folder", [find_folder](Isolate &iso, const String &path) {
+		guarded(iso, [&] { find_folder(path, true, "create_folder"); Project::updated(); return 0; });
+	});
+	rt.add_function("__project_move", [find_folder, changed](Isolate &iso, Document &doc, const String &folder) {
+		guarded(iso, [&] {
+			if (!doc.parent()) throw error("move: the document is not in the project");
+			auto dir = find_folder(folder, false, "move");
+			if (dir->toplevel() != doc.toplevel())
+				throw error("move: a document stays under its root folder (\"%\"), not \"%\"", doc.toplevel()->label(), dir->toplevel()->label());
+			doc.move_to(dir, -1);
+			changed();
+			return 0;
+		});
+	});
+	auto import_metadata = [changed](const String &path, String separator) {
+		if (separator.empty())
+		{
+			std::ifstream in(path.data(), std::ios::binary);
+			if (!in) throw error("import_metadata: cannot read \"%\"", path);
+			std::string line;
+			std::getline(in, line);
+			separator = guess_csv_separator(line);
+		}
+		Project::get()->import_metadata(path, separator);
+		changed();
+		return 0;
+	};
+	rt.add_function("__project_import_metadata", [import_metadata](Isolate &iso, const String &path) {
+		guarded(iso, [&] { return import_metadata(path, String()); });
+	});
+	rt.add_function("__project_import_metadata", [import_metadata](Isolate &iso, const String &path, const String &separator) {
+		guarded(iso, [&] { return import_metadata(path, separator); });
+	});
+	rt.add_function("__project_export_metadata", [](Isolate &iso, const String &path) {
+		guarded(iso, [&] { Project::get()->export_metadata(path); return 0; });
+	});
+	// relink(old_folder, new_folder): the missing files that were under old_folder are looked for under new_folder.
+	// relink(folder): each missing file is looked for by name in folder and its subfolders (as "Search in a folder").
+	// Both return the number of files found.
+	rt.add_function("__project_relink", [changed](Isolate &iso, const String &from, const String &to) -> intptr_t {
+		return guarded(iso, [&] {
+			FolderMove move{filesystem::nativize(from), filesystem::nativize(to)};
+			auto found = Project::get()->relink([&](const String &path) { return apply_folder_move(move, path); });
+			if (found > 0) changed();
+			return found;
+		});
+	});
+	rt.add_function("__project_relink", [changed](Isolate &iso, const String &folder) -> intptr_t {
+		return guarded(iso, [&] {
+			if (!filesystem::is_directory(folder)) throw error("relink: \"%\" is not a folder", folder);
+			FileIndex index(folder);
+			auto found = Project::get()->relink([&](const String &path) { return index.find(path); });
+			if (found > 0) changed();
+			return found;
+		});
+	});
+
 	auto key = [](const char *k) { return Variant::make(String(k)); };
 	Table proj;
 	proj.set(key("load"), rt.get_function("__project_load"));
@@ -1811,6 +2099,12 @@ void Project::initialize(Runtime &rt)
 	proj.set(key("has_path"), rt.get_function("__project_has_path"));
 	proj.set(key("save"), rt.get_function("__project_save"));
 	proj.set(key("is_empty"), rt.get_function("__project_is_empty"));
+	proj.set(key("remove"), rt.get_function("__project_remove"));
+	proj.set(key("create_folder"), rt.get_function("__project_create_folder"));
+	proj.set(key("move"), rt.get_function("__project_move"));
+	proj.set(key("import_metadata"), rt.get_function("__project_import_metadata"));
+	proj.set(key("export_metadata"), rt.get_function("__project_export_metadata"));
+	proj.set(key("relink"), rt.get_function("__project_relink"));
 
 	auto phon = rt.get_global("phon").to<Table>();
 	phon.set(key("project"), Variant::make(proj));

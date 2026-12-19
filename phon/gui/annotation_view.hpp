@@ -86,6 +86,9 @@ public:
 	// Fill `event` and return true when an event of the focused layer is selected (its span is the selection).
 	bool selectedEvent(SelectedEvent &event) const;
 
+	// 0-based index of the layer that has the focus, or -1.
+	int focusedLayerIndex() const;
+
 	// Change the text of the selected event, as an undoable edit.
 	void setSelectedEventText(const QString &text);
 
@@ -278,7 +281,6 @@ private slots:
 
 private:
 
-	int focusedLayerIndex() const;
 	int layerLayoutOffset() const;
 
 	// Give each layer widget the index of its position (after a layer was inserted or removed), which also clears

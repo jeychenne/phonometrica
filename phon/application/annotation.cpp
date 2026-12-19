@@ -32,6 +32,8 @@
 #include <phon/application/bindings.hpp>
 #include <phon/index_conversion.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/elan.hpp>
+#include <phon/application/layer_fill.hpp>
 #include <phon/utils/file_system.hpp>
 
 namespace phonometrica {
@@ -520,6 +522,263 @@ void Annotation::initialize(Runtime &rt)
 	});
 	rt.add_function("write_as_textgrid", [](Isolate &iso, Annotation &annot, const String &path) {
 		guarded(iso, [&] { annot.open(); annot.write_as_textgrid(path); return 0; });
+	});
+
+	// write_as_elan(annot [, path]): an ELAN file (.eaf), as Export to ELAN. Without a path, next to the annotation
+	// with the extension .eaf. Empty intervals are left out; instants become short annotations (see elan.hpp).
+	auto write_elan = [](Annotation &annot, String path) {
+		annot.open();
+		if (path.empty())
+		{
+			if (annot.path().empty()) throw error("write_as_elan: the annotation has no path: give the path of the file to write");
+			path = filesystem::strip_ext(annot.path());
+			path.append(".eaf");
+		}
+		String media = annot.has_sound() ? annot.sound()->path() : String();
+		write_eaf(path, annot.layers(), media);
+		return 0;
+	};
+	rt.add_function("write_as_elan", [write_elan](Isolate &iso, Annotation &annot) {
+		guarded(iso, [&] { return write_elan(annot, String()); });
+	});
+	rt.add_function("write_as_elan", [write_elan](Isolate &iso, Annotation &annot, const String &path) {
+		guarded(iso, [&] { return write_elan(annot, path); });
+	});
+
+	// import_elan(path, output_path [, options]): an ELAN file read into an annotation, written in the native format
+	// to output_path and returned (not added to the project), as File > Import ELAN. Every tier becomes a layer. The
+	// sound is the media file of the ELAN document if it is found, or the option "sound" (a path); the interval layers
+	// then reach the end of the sound.
+	auto import_elan = [](const String &path, const String &output, const Table *options) -> Handle<Annotation> {
+		String sound_path;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				if (name == "sound")
+				{
+					if (v.is<String>()) sound_path = v.to<String>();
+					else if (v.is<Handle<Sound>>()) sound_path = v.to<Handle<Sound>>()->path();
+					else throw error("import_elan: \"sound\" must be the path of a sound file or a Sound");
+				}
+				else throw error("import_elan options: unknown key \"%\". Supported key: \"sound\".", name);
+			}
+		}
+		if (output.empty()) throw error("import_elan: the output path is empty");
+		auto elan = read_eaf(path);
+		if (sound_path.empty()) sound_path = elan.media;
+		Handle<Sound> sound;
+		if (!sound_path.empty())
+		{
+			if (!filesystem::is_file(sound_path)) throw error("import_elan: the sound file \"%\" does not exist", sound_path);
+			auto project = Project::get();
+			project->import_file(sound_path);
+			auto doc = project->get(filesystem::nativize(sound_path));
+			if (!doc || !doc->is<Sound>()) throw error("import_elan: \"%\" is not a sound file", sound_path);
+			sound = handle_cast<Sound>(doc);
+			double duration = sound->duration();
+			for (auto &layer : elan.layers)
+			{
+				if (layer.has_instants) continue;
+				if (layer.events.empty()) layer.events.append(Event { 0.0, duration, String() });
+				else if (layer.events.last().end < duration) layer.events.append(Event { layer.events.last().end, duration, String() });
+			}
+		}
+		auto annot = Handle<Annotation>::make();
+		for (auto &layer : elan.layers) annot->append_layer(std::move(layer));
+		if (sound) annot->set_sound(sound, false);
+		annot->write_as_native(output);
+		return annot;
+	};
+	rt.add_function("import_elan", [import_elan](Isolate &iso, const String &path, const String &output) -> Handle<Annotation> {
+		return guarded(iso, [&] { return import_elan(path, output, nullptr); });
+	});
+	rt.add_function("import_elan", [import_elan](Isolate &iso, const String &path, const String &output,
+	                                             const Table &options) -> Handle<Annotation> {
+		return guarded(iso, [&] { return import_elan(path, output, &options); });
+	});
+
+	// anonymize(annot, layer, sound_path [, options]): the stretches of the annotation's sound marked on a layer
+	// replaced, as Speech > Anonymize. The new sound is written to sound_path (format from the extension), and with
+	// "annotation_path", a copy of the annotation whose labels inside the stretches are masked, bound to the new sound.
+	// Neither is added to the project. Options:
+	//   match: which labels mark a stretch: "non_empty" (default), "equals", "contains", "regex"; pattern: the text
+	//          for the last three ("regex" if only pattern is given);
+	//   signal: "tone" (default), "silence", "formula", "low_pass"; frequency (1000 Hz) and level (-20 dB) of the
+	//           tone; formula (of t and x); cutoff (400 Hz) of the low-pass filter; ramp (0.005 s);
+	//   annotation_path; labels: "inside" (default), "overlapping", "keep"; replacement ("xxx").
+	// Returns a Table: "sound", "annotation" (null without annotation_path), "spans", "labels" (labels masked).
+	auto anonymize = [](Isolate &iso, Annotation &annot, const Variant &layer, const String &sound_path, const Table *options) -> Table {
+		annot.open();
+		auto k = script_layer_index(iso, annot, layer);
+		return guarded(iso, [&] {
+			AnonymizationSpec spec;
+			spec.method = AnonymizationSpec::Method::Tone;
+			spec.formula = "0.05 * sin(2*pi*500*t)";
+			LabelMatch match = LabelMatch::NonEmpty;
+			bool has_match = false, has_pattern = false;
+			String pattern, annotation_path, replacement("xxx");
+			LabelMasking masking = LabelMasking::Inside;
+			if (options)
+			{
+				List keys = options->keys();
+				for (intptr_t n = 1; n <= keys.size(); n++)
+				{
+					auto key = keys.get(n);
+					String name = key.is<String>() ? key.to<String>() : String("?");
+					auto v = options->get(key);
+					auto text = [&]() {
+						if (!v.is<String>()) throw error("anonymize: \"%\" must be a string", name);
+						return v.to<String>();
+					};
+					auto number = [&]() {
+						if (!v.is_number()) throw error("anonymize: \"%\" must be a number", name);
+						return v.to<double>();
+					};
+					if (name == "match")
+					{
+						auto m = text();
+						if (m == "non_empty") match = LabelMatch::NonEmpty;
+						else if (m == "equals") match = LabelMatch::Equals;
+						else if (m == "contains") match = LabelMatch::Contains;
+						else if (m == "regex") match = LabelMatch::Regex;
+						else throw error("anonymize: \"match\" must be \"non_empty\", \"equals\", \"contains\" or \"regex\"");
+						has_match = true;
+					}
+					else if (name == "pattern") { pattern = text(); has_pattern = true; }
+					else if (name == "signal") spec.method = parse_anonymization_method(text());
+					else if (name == "frequency") spec.tone_frequency = number();
+					else if (name == "level") spec.tone_level = number();
+					else if (name == "formula") spec.formula = text();
+					else if (name == "cutoff") spec.cutoff = number();
+					else if (name == "ramp") spec.ramp = number();
+					else if (name == "annotation_path") annotation_path = text();
+					else if (name == "replacement") replacement = text();
+					else if (name == "labels")
+					{
+						auto m = text();
+						if (m == "inside") masking = LabelMasking::Inside;
+						else if (m == "overlapping") masking = LabelMasking::Overlapping;
+						else if (m == "keep") masking = LabelMasking::Keep;
+						else throw error("anonymize: \"labels\" must be \"inside\", \"overlapping\" or \"keep\"");
+					}
+					else throw error("anonymize options: unknown key \"%\". Supported keys: \"match\", \"pattern\", \"signal\", "
+					                 "\"frequency\", \"level\", \"formula\", \"cutoff\", \"ramp\", \"annotation_path\", \"labels\", "
+					                 "\"replacement\".", name);
+				}
+			}
+			if (has_pattern && !has_match) match = LabelMatch::Regex;
+			if (match != LabelMatch::NonEmpty && !has_pattern) throw error("anonymize: match \"%\" needs a \"pattern\"", options->get(Variant::make(String("match"))).to<String>());
+			if (match == LabelMatch::NonEmpty && has_pattern) throw error("anonymize: \"pattern\" does not apply to match \"non_empty\"");
+			if (!annot.has_sound()) throw error("anonymize: the annotation is not bound to a sound");
+			auto sound = annot.sound();
+			sound->open();
+			validate_anonymization(spec, sound->sample_rate());
+			auto spans = normalize_spans(find_labelled_spans(annot, k, match, pattern), sound->duration());
+			if (spans.empty()) throw error("anonymize: no label of layer % marks a stretch to anonymize", k + 1);
+			if (filesystem::nativize(sound_path) == filesystem::nativize(sound->path()))
+				throw error("anonymize: the output sound would replace the original");
+			auto result = anonymize_sound(*sound, spans, spec, sound_path, sound_format_from_path(sound_path));
+			auto key = [](const char *name) { return Variant::make(String(name)); };
+			Table out;
+			out.set(key("sound"), Variant::make(result));
+			out.set(key("spans"), Variant::make(intptr_t(spans.size())));
+			intptr_t masked = 0;
+			if (!annotation_path.empty())
+			{
+				auto copy = anonymize_annotation(annot, spans, masking, replacement, k, annotation_path, Annotation::Type::Undefined, &masked);
+				copy->set_sound(result);
+				copy->write();
+				out.set(key("annotation"), Variant::make(copy));
+			}
+			else if (options && options->contains(Variant::make(String("labels"))))
+			{
+				throw error("anonymize: \"labels\" needs an \"annotation_path\"");
+			}
+			out.set(key("labels"), Variant::make(masked));
+			return out;
+		});
+	};
+	rt.add_function("anonymize", [anonymize](Isolate &iso, Annotation &annot, const Variant &layer, const String &sound_path) -> Table {
+		return anonymize(iso, annot, layer, sound_path, nullptr);
+	});
+	rt.add_function("anonymize", [anonymize](Isolate &iso, Annotation &annot, const Variant &layer, const String &sound_path,
+	                                         const Table &options) -> Table {
+		return anonymize(iso, annot, layer, sound_path, &options);
+	});
+
+	// fill_layer(annot, layer, lines [, options]): the lines of a text in the intervals of a layer, in time order, as
+	// "Fill intervals from text". Options: "target" ("empty": intervals with no text, the default; "labelled": those
+	// whose text is "label", "speech" by default; "all_except": all but those whose text is "label") and "partial"
+	// (false: the number of lines must match the number of intervals; true: as many as possible are filled). Returns
+	// the number of intervals filled.
+	auto fill_layer = [](Isolate &iso, Annotation &annot, const Variant &layer, const List &lines, const Table *options) -> intptr_t {
+		annot.open();
+		auto k = script_layer_index(iso, annot, layer);
+		return guarded(iso, [&]() -> intptr_t {
+			auto target = layer_fill::Target::Empty;
+			String label;
+			bool has_label = false, partial = false;
+			if (options)
+			{
+				List keys = options->keys();
+				for (intptr_t n = 1; n <= keys.size(); n++)
+				{
+					auto key = keys.get(n);
+					String name = key.is<String>() ? key.to<String>() : String("?");
+					auto v = options->get(key);
+					if (name == "target")
+					{
+						String t = v.is<String>() ? v.to<String>() : String();
+						if (t == "empty") target = layer_fill::Target::Empty;
+						else if (t == "labelled") target = layer_fill::Target::Labelled;
+						else if (t == "all_except") target = layer_fill::Target::AllExcept;
+						else throw error("fill_layer: \"target\" must be \"empty\", \"labelled\" or \"all_except\"");
+					}
+					else if (name == "label")
+					{
+						if (!v.is<String>()) throw error("fill_layer: \"label\" must be a string");
+						label = v.to<String>();
+						has_label = true;
+					}
+					else if (name == "partial")
+					{
+						if (!v.is_bool()) throw error("fill_layer: \"partial\" must be true or false");
+						partial = v.to<bool>();
+					}
+					else throw error("fill_layer options: unknown key \"%\". Supported keys: \"target\", \"label\", \"partial\".", name);
+				}
+			}
+			if (target == layer_fill::Target::Labelled && !has_label) label = "speech";
+			if (target == layer_fill::Target::AllExcept && !has_label) throw error("fill_layer: target \"all_except\" needs a \"label\"");
+			if (target == layer_fill::Target::Empty && has_label) throw error("fill_layer: \"label\" does not apply to target \"empty\"");
+			auto &data = annot.layers()[k];
+			if (data.has_instants) throw error("fill_layer: layer % contains instants, not intervals", k + 1);
+			Array<String> texts;
+			for (intptr_t i = 1; i <= lines.size(); i++)
+			{
+				auto v = lines.get(i);
+				if (!v.is<String>()) throw error("fill_layer: line % is not a string", i);
+				texts.append(v.to<String>());
+			}
+			auto targets = layer_fill::find_targets(data, target, label);
+			if (!partial && targets.size() != texts.size())
+				throw error("fill_layer: % lines for % intervals (use partial = true to fill as many as possible)", texts.size(), targets.size());
+			intptr_t n = std::min(targets.size(), texts.size());
+			for (intptr_t i = 0; i < n; i++) annot.set_event_text(k, targets[i], texts[i]);
+			return n;
+		});
+	};
+	rt.add_function("fill_layer", [fill_layer](Isolate &iso, Annotation &annot, const Variant &layer, const List &lines) -> intptr_t {
+		return fill_layer(iso, annot, layer, lines, nullptr);
+	});
+	rt.add_function("fill_layer", [fill_layer](Isolate &iso, Annotation &annot, const Variant &layer, const List &lines,
+	                                           const Table &options) -> intptr_t {
+		return fill_layer(iso, annot, layer, lines, &options);
 	});
 
 	// Construct a fresh empty annotation (native format, no path, no layers).
