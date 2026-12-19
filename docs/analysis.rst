@@ -27,16 +27,16 @@ exploratory plots.
      newer than the regression models, so you are encouraged to cross-check them in R before publishing.
    * **Bayesian models** are fitted with deterministic approximations in the spirit of INLA
      — Laplace approximations and numerical integration over the variance parameters (see
-     `Estimation method`_) — rather than by MCMC sampling. Results come in seconds, and in
-     practice the approximations are very accurate for the models used in phonetics and
-     sociophonetics. They are validated against R-INLA, which uses the same kind of approximation, and against
-     ``brms``, whose MCMC sampling is exact up to Monte Carlo error and therefore serves as the
-     reference: posterior means and credible intervals typically agree with ``brms`` to within
-     a small fraction of a posterior standard deviation. A few situations are harder for any
-     approximation — strongly skewed posteriors (such as the Student *t* degrees of freedom
-     ν), very small samples, binary responses with few observations per group and nearly
-     separated binary outcomes — and when a conclusion rests on one of them, or on a close
-     call, it is worth confirming with ``brms``.
+     `Estimation method`_) — rather than by MCMC sampling, and results come in seconds. They
+     are validated against exact posteriors where these can be computed, against R-INLA, and
+     against ``brms`` (Stan): for models with one or two random terms and two or three correlated
+     effects per grouping factor, in every family and in GAMs, posterior means agree with
+     ``brms`` to within a small fraction of a posterior standard deviation and posterior SDs to
+     within a few percent, and the results can be reported as they are. Model comparison between
+     non-Gaussian models with crossed random terms, Student *t* models with ν close to 2,
+     separated data and a few other cases call for confirmation with ``brms`` when a conclusion
+     hinges on them, and models with many correlated random effects per group are out of reach
+     (see `What to expect of the approximation`_).
 
    For frequentist models, GAMs included, checking a result in R takes one click: **Export to
    R…** in the toolbar (see `Exporting an analysis to R`_) writes the data and a
@@ -2605,9 +2605,10 @@ intercepts) and ``s(group, by=x, bs=re)`` terms (random slopes).
    regression coefficients of a mixed model are approximated by a normal distribution whose covariance comes from the
    observed information (see `Estimation method`_). When ν is close to 2 their exact posterior has heavier tails than
    that approximation, and their credible intervals are then somewhat too narrow; a random intercept written
-   ``s(g, bs=re)`` is corrected for it by importance sampling. Users who need precise uncertainty quantification for
-   ν, or for the coefficients of a model with a very heavy-tailed response, are advised to verify the result with an
-   external MCMC tool.
+   ``s(g, bs=re)`` is corrected for it by importance sampling; in a mixed model the intervals of σ and ν themselves
+   are then too narrow as well. Users who need precise uncertainty quantification for ν, or for the coefficients of a model with a
+   very heavy-tailed response, are advised to verify the result with a sampler such as brms (see `What to expect of
+   the approximation`_).
 
 
 .. note::
@@ -2952,11 +2953,96 @@ Bayesian estimation
 Phonometrica supports approximate Bayesian inference as an alternative to frequentist
 maximum-likelihood estimation. In Bayesian mode, the model reports posterior summaries
 (posterior mean, credible intervals, probability of direction) rather than frequentist
-*p*-values, and uses WAIC for model comparison instead of AIC/BIC.
+*p*-values, and uses WAIC, LOO-IC and Bayes factors for model comparison instead of AIC/BIC.
 
 To switch to Bayesian estimation, select **Bayesian** in the **Estimation** dropdown in the
 model builder before clicking **Fit**. The model label in the Models panel will be marked with
 **(B)** to distinguish Bayesian from frequentist fits.
+
+.. _bayesian-range:
+
+What to expect of the approximation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Bayesian fits are approximate Bayesian inference in the manner of INLA (Rue, Martino & Chopin,
+2009): the coefficients and random effects are integrated out by a Laplace approximation, and the
+variance and dispersion parameters are integrated over numerically (see `Estimation method`_). There
+is no Markov chain Monte Carlo (MCMC). What this offers:
+
+- **Speed.** Most models are fitted in seconds, and mixed models with several correlated random
+  effects or tens of thousands of rows typically in under a minute (large GAMs with random smooths
+  take longer), where a sampler needs minutes or hours. Building a model step by step, comparing
+  models and checking how much the results depend on the priors (see `Priors`_) become practical.
+- **No chains.** There is nothing to tune and no chains to diagnose, and a model fitted twice gives
+  the same results to the last digit. No MCMC does not mean no random numbers: with three or more
+  variance and dispersion parameters, and in GAMs, the integration and some intervals use draws
+  with a fixed seed, which makes them reproducible but leaves a small sampling error.
+- **One interface.** The same formula, tables, post hoc tests, effect plots and diagnostics as a
+  frequentist fit; the **Estimation** setting switches between the two, and the default priors adapt
+  to the scale of the data.
+
+The approximation has been compared with exact posteriors, computed by quadrature where that is
+possible, and with Stan (through brms). It is a complement to samplers such as brms, not a
+replacement for them: reliable and fast for the designs most common in phonetics, and a first pass
+for the rest. The results fall into three tiers.
+
+**Results that can be reported as they are.** Models with one or two random terms (crossed
+speakers and words, for instance), with up to three correlated effects per grouping factor,
+such as ``(1 + task | speaker)`` with a three-level ``task`` (compared with Stan for Gaussian,
+binomial and Poisson models; with two correlated effects for the negative binomial, beta and
+Student-*t* families), and GAMs with smooths and random intercepts ``s(g, bs=re)``, in all six
+families. There, posterior means of the coefficients agree with Stan's or with the exact ones to
+within a small fraction of a posterior standard deviation, and posterior SDs to within a few
+percent; for a Gaussian model with one or two hyperparameters, they agree with the exact posterior
+to within a tenth of a percent. One small bias remains: with a binary response, ``(1 | g)`` and very
+few rows per level, the SDs of the coefficients are up to a few percent too small and the bounds of
+a skewed coefficient's interval slightly off; the same intercept written ``s(g, bs=re)`` is closer.
+A frequentist fit of the same model is a quick check: with weak priors and enough data, the two tell
+the same story.
+
+**Results to use with care**, and to confirm with a sampler when a conclusion hinges on them:
+
+- *Model comparison* (see `Model comparison (Bayesian mode)`_). WAIC and LOO-IC of non-Gaussian
+  models with crossed or several random terms carry an approximation error and can differ from
+  brms's by several units or more, so a difference of that size between two such models is not evidence;
+  in any mixed model they are conditional on the speakers and words in the data. Bayes factors
+  between non-Gaussian models that differ in crossed or several random terms keep the error of the
+  Laplace approximation; with three or more correlated effects per group, a log marginal likelihood
+  can come out too high when the SD of a slope is close to zero, and its Monte Carlo error is then
+  printed as unknown: do not use it in a Bayes factor.
+- *Variance and dispersion parameters.* In non-Gaussian models with crossed random terms, the SDs
+  of the random effects (and ν of a Student *t* with a random slope) can be off by up to about one
+  posterior SD, much more than the coefficients. With three or more hyperparameters, the bounds
+  of their intervals carry a sampling error of a few tenths of their posterior SD.
+- *Posteriors far from normal.* Student-*t* models with ν close to 2, whose intervals of σ and ν
+  (and somewhat those of the coefficients) are too narrow; and binary data that a predictor
+  separates, whose interval is rough (the fit warns).
+- *What has not been compared with a sampler:* four or more correlated effects per group, Bayesian
+  GAMs with random smooths or difference smooths (see `Random smooths`_ and `Difference smooths`_),
+  and Bayesian post hoc tables, which were checked against the fit, not against draws of Stan.
+  For a random slope on a numeric predictor, centre the predictor: the posterior of the slope's SD
+  can depend slightly on where its zero lies.
+
+**Out of reach: many correlated random effects per group.** Their variances and correlations grow
+with the square of their number (55 hyperparameters for ten effects), and the integration over
+them with it: on simulated data, four correlated effects per speaker were fitted in under a minute,
+and ten did not finish in nine minutes. The maximal random structures of some published brms
+analyses are therefore beyond this method, as they are for INLA-style methods in general. Simplify
+the random structure (drop the slopes the design does not call for, or their correlations), or fit
+the model with a sampler.
+
+**What the fit tells you.** Read the warnings under the summary: points of the integration that
+could not be evaluated, an effective sample size below 15% of the points (the number of points and
+the effective sample size are printed under the hyperparameters, see `Estimation method`_), a
+posterior of the hyperparameters that does not decay,
+separation, and the advisory warning about priors (see `Priors`_). In the Comparison tab, look at
+the reliability of LOO-IC (Pareto *k*, or flagged observations), the observations with a large
+contribution to :math:`p_{\text{WAIC}}`, and the notes on the Monte Carlo error of Bayes factors.
+These warnings concern a given fit; they do not say which tier a model is in: a model of the second
+tier can carry none of them, and one of the third may simply run for a very long time. **Export to R…** does not write Bayesian models (see
+`Exporting an analysis to R`_): to confirm a result with brms, export the frequentist fit of the
+same model, which writes the data and the formula, and give ``brm()`` the priors listed in the
+summary.
 
 
 When to use Bayesian estimation
@@ -3222,12 +3308,15 @@ Estimation method
 ~~~~~~~~~~~~~~~~~
 
 Phonometrica uses INLA-style approximate Bayesian inference (Rue, Martino & Chopin, 2009),
-not Markov chain Monte Carlo (MCMC). This means that results are available in seconds rather
-than minutes or hours. The approximation has limits of its own, which differ from those of MCMC:
-it is most accurate when the posterior of the coefficients is close to normal, and least for
-binary responses with few observations per group or with outcomes that a predictor separates
-completely; a fit can report convergence and still be a poor approximation there. Comparing with
-the frequentist fit, or with a sampler such as brms on the same priors, is the check.
+not Markov chain Monte Carlo (MCMC). This section describes how each kind of model is approximated;
+what this means for the results you can report is summarized in `What to expect of the
+approximation`_. The approximation has limits of its own, which differ from those of MCMC: it is
+most accurate when the posterior of the coefficients is close to normal, and least for binary
+responses with few observations per group or with outcomes that a predictor separates completely,
+for Student *t* responses with ν close to 2, for the variance parameters of non-Gaussian models
+with crossed random terms, and for many correlated random effects per group; a fit can report
+convergence and still be a poor approximation there. Comparing with the frequentist fit, or with
+a sampler such as brms on the same priors, is the check.
 
 The estimation proceeds differently depending on the model structure:
 
@@ -3944,6 +4033,11 @@ When comparing Bayesian models, the **Compare** button produces:
   the reading of a Bayes factor (its sign, or the class of evidence).
 
 As for frequentist models, nothing is compared when the models were not fitted to the same observations.
+
+These criteria are as accurate as the fits they come from. For non-Gaussian models with crossed or several random
+terms, WAIC, LOO-IC and Bayes factors carry an error of the approximation, and a small difference between two such
+models should be confirmed with a sampler before it is reported (see `What to expect of the approximation`_ and the
+notes below).
 
 Frequentist and Bayesian models cannot be compared in the same operation — if you select a
 mix, Phonometrica will ask you to select only one type.

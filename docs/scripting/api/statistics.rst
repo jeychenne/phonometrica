@@ -244,7 +244,10 @@ its rows).
 .. function:: fit(formula, data, prior)
               fit(formula, data, family, prior)
 
-Fits a **Bayesian** model using approximate Bayesian inference (INLA-style). The ``prior``
+Fits a **Bayesian** model using approximate Bayesian inference (INLA-style: Laplace approximations
+and numerical integration over the variance parameters, not MCMC). Where its results can be reported
+as they are, where they should be confirmed with a sampler such as brms, and which models are out of
+its reach is stated in :ref:`bayesian-range`. The ``prior``
 argument is a prior specification created with :func:`Prior` (see `Prior specification`_
 below) that controls the prior distributions on all model parameters.
 
