@@ -539,8 +539,19 @@ void TranscribeDialog::onDownloadSpeakerModel()
 void TranscribeDialog::setSound(const Handle<Sound> &sound)
 {
 	for (intptr_t i = 0; i < m_sounds.size(); i++)
+	{
 		if (m_sounds[i].get() == sound.get())
+		{
 			m_sound_combo->setCurrentIndex(int(i));
+			return;
+		}
+	}
+
+	// The sound of an open view may no longer be in the project: offer it anyway, rather than another sound.
+	auto lbl = sound->browser_label();
+	m_sounds.append(sound);
+	m_sound_combo->addItem(QString::fromUtf8(lbl.data(), (int) lbl.size()));
+	m_sound_combo->setCurrentIndex(m_sound_combo->count() - 1);
 }
 
 Handle<Sound> TranscribeDialog::sound() const

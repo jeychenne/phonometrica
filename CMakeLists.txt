@@ -522,6 +522,7 @@ if(WITH_GUI)
         icons/ellipsis-vertical.svg
         icons/repeat.svg
         icons/mic.svg
+        icons/brackets.svg
         icons/panel-left.svg
         icons/panel-bottom.svg
         icons/panel-right.svg

@@ -76,6 +76,15 @@ int main(int argc, char **argv)
 	// Earlier versions remembered the number of speakers: the dialog now ignores it and opens with one.
 	QSettings().setValue("transcribe/speakers", 3);
 
+	{
+		// Opened from a sound view whose sound is no longer in the project: that sound is offered, not another one.
+		auto sound = Handle<Sound>::make(nullptr, String("/nowhere/not_in_project.wav"));
+		TranscribeDialog preset(nullptr);
+		check(!preset.sound(), "the project has no sound to choose");
+		preset.setSound(sound);
+		check(preset.sound().get() == sound.get(), "the dialog opens with the sound it is given, even outside the project");
+	}
+
 	TranscribeDialog dlg(nullptr);
 	dlg.show();
 	QApplication::processEvents();

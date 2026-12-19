@@ -4441,6 +4441,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 				                                       QString::fromUtf8(e.what())));
 			return;
 		}
+		connectSoundView(view);
 		addViewTab(view);
 
 		QApplication::restoreOverrideCursor();
@@ -4662,19 +4663,21 @@ void MainWindow::onDocumentRequested(Document *doc)
 //  Tab / View helpers
 // ---------------------------------------------------------
 
+void MainWindow::connectSoundView(SoundView *view)
+{
+	// Display › Signal settings: the inspector's Signal tab, shown if the inspector is hidden.
+	connect(view, &SoundView::signalSettingsRequested, this, [this](int section) {
+		m_info_dock->show();
+		m_info_dock->raise();
+		m_inspector->showSignalSettings(section);
+	});
+	connect(view, &SoundView::findSilencesRequested, this, &MainWindow::findSilences);
+	connect(view, &SoundView::transcribeRequested, this, &MainWindow::transcribe);
+}
+
 ViewPanel *MainWindow::addViewTab(View *view)
 {
 	auto *panel = new ViewPanel(view, m_viewer);
-
-	// Display › Signal settings: the inspector's Signal tab, shown if the inspector is hidden.
-	if (auto *sound_view = qobject_cast<SoundView *>(view))
-	{
-		connect(sound_view, &SoundView::signalSettingsRequested, this, [this](int section) {
-			m_info_dock->show();
-			m_info_dock->raise();
-			m_inspector->showSignalSettings(section);
-		});
-	}
 
 	connect(panel, &ViewPanel::titleChanged, [this, panel](const QString &title) {
 		int index = m_viewer->indexOf(panel);
@@ -5046,6 +5049,8 @@ AnnotationView *MainWindow::createAnnotationView(const Handle<Annotation> &annot
 	QApplication::restoreOverrideCursor();
 	m_progress_bar->setVisible(false);
 	statusBar()->showMessage(tr("Opened: %1").arg(qlabel), 2000);
+
+	connectSoundView(view);
 
 	// "Save as": show the new annotation in place of this view. Deferred, because the view is still running saveAs()
 	// when it emits the signal.

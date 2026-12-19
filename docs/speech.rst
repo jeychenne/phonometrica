@@ -21,8 +21,9 @@ enrich annotations. It contains these commands:
 
 The commands that work on a sound (**Find silences** and **Transcribe audio**) are also in the
 **Speech** submenu of a sound's context menu in the file manager, where they open with that sound
-selected. Likewise, the **Speech** submenu of an annotation's context menu tags, phonetizes or
-aligns the annotations selected in the file manager.
+selected, and in the "…" (more commands) menu in the toolbar of sound and annotation views, where
+they open with the sound of the view. Likewise, the **Speech** submenu of an annotation's context
+menu tags, phonetizes or aligns the annotations selected in the file manager.
 
 The first two tools produce a new annotation that is opened in a new tab in the viewer. The
 annotation is bound to the source sound but is not saved yet. The first time you save it
@@ -136,7 +137,9 @@ step for a number of workflows, including:
 - giving yourself a rough segmentation of a long interview that you will refine manually.
 
 Open the dialog from ``Speech > Find silences...``. The sound must be in the current
-project.
+project. To analyze the sound of an open sound or annotation view, choose **Find silences...** in
+the "…" menu of its toolbar: the dialog opens with that sound selected. From an annotation view too,
+the result is a new annotation.
 
 
 Dialog
@@ -246,7 +249,9 @@ The model file is not bundled with Phonometrica: the dialog downloads it the fir
 (see below).
 
 Open the dialog from ``Speech > Transcribe audio...``. The sound must be in the current
-project.
+project. To transcribe the sound of an open sound or annotation view, choose **Transcribe audio...**
+in the "…" menu of its toolbar: the dialog opens with that sound selected. From an annotation view
+too, the result is a new annotation.
 
 
 Dialog

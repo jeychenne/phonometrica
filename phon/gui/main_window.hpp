@@ -70,6 +70,7 @@ class ViewPanel;
 class InfoPanel;
 class ConcordanceView;
 class AnnotationView;
+class SoundView;
 class AnalysisView;
 struct ScriptPlot;
 
@@ -365,6 +366,10 @@ private:
 	// Show a dialog to pick a concordance or dataset from the project.
 	// Returns a null handle if the user cancels or there are no data tables.
 	Handle<DataTable> selectDataTable();
+
+	// Connect the requests of a sound or annotation view to the main window. Called once, when the view is created:
+	// a view can move between tabs and splits afterwards.
+	void connectSoundView(SoundView *view);
 
 	// Create an AnnotationView with progress feedback. Returns nullptr on failure.
 	AnnotationView *createAnnotationView(const Handle<Annotation> &annot);

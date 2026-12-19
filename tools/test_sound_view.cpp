@@ -26,6 +26,8 @@
  * time model the time under the pointer, the plot, the height of the pointer and the value there (which the Y axis    *
  * shows next to the plot); nothing is tracked once it is switched off. The choice is remembered.                      *
  *                                                                                                                     *
+ * Find silences and Transcribe audio (the "…" menu) ask for the command to be run on the view's sound.                *
+ *                                                                                                                     *
  * Settings are seeded with an empty table, so the user's profile is neither read nor written.                         *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_sound_view <path-to-test/data>                                                *
@@ -265,6 +267,34 @@ int main(int argc, char **argv)
 		check(!view.action("Track mouse position")->isChecked(), "a new view opens with tracking off, as it was left");
 		view.set("Track mouse position", true);
 		check(Settings::get_boolean("enable_mouse_tracking"), "switching it on again is saved too");
+	}
+
+	// ── Find silences and Transcribe audio ───────────────────────────────────────────────────────────────────────────
+
+	{
+		TestView view(sound);
+		int silences = 0, transcriptions = 0;
+		Handle<Sound> requested;
+		QObject::connect(&view, &SoundView::findSilencesRequested, [&](const Handle<Sound> &s) {
+			silences++;
+			requested = s;
+		});
+		QObject::connect(&view, &SoundView::transcribeRequested, [&](const Handle<Sound> &s) {
+			transcriptions++;
+			requested = s;
+		});
+		auto *find = view.action("Find silences...");
+		check(find->isEnabled(), "a sound view can find the silences of its sound");
+		find->trigger();
+		check(silences == 1 && transcriptions == 0 && requested.get() == sound.get(),
+		      "Find silences asks once, for the sound of the view");
+
+		requested = Handle<Sound>();
+		auto *transcribe = view.action("Transcribe audio...");
+		check(transcribe->isEnabled(), "a sound view can transcribe its sound");
+		transcribe->trigger();
+		check(silences == 1 && transcriptions == 1 && requested.get() == sound.get(),
+		      "Transcribe audio asks once, for the sound of the view");
 	}
 
 	// The voice report and the glottal pulses take the options of their pitch tracker from the pitch settings, as the

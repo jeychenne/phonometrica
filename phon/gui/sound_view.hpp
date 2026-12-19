@@ -111,6 +111,10 @@ signals:
 	// InspectorPanel::SignalSection).
 	void signalSettingsRequested(int section);
 
+	// The user asked to find the silences in the sound of the view, or to transcribe it.
+	void findSilencesRequested(const Handle<Sound> &sound);
+	void transcribeRequested(const Handle<Sound> &sound);
+
 	// The user asked to bind a sound file to the annotation shown without one.
 	void bindSoundRequested();
 

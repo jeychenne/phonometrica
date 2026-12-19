@@ -833,6 +833,17 @@ void SoundView::createToolBar()
 	}, (m_sound && m_sound->is_mono()) ? tr("Not available: the sound is already mono") : QString());
 	m_sound_actions << process_menu->menuAction() << process_menu->actions();
 
+	// The same commands as in the Speech menu, for the sound of the view. The result is a new annotation.
+	auto *silences_action = more_menu->addAction(Theme::icon(QStringLiteral(":/icons/brackets.svg")), tr("Find silences..."));
+	silences_action->setToolTip(tr("Find the silences and the stretches of speech in this sound, as intervals in a new annotation"));
+	connect(silences_action, &QAction::triggered, this, [this]() { emit findSilencesRequested(m_sound); });
+	m_sound_actions << silences_action;
+
+	auto *transcribe_action = more_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("Transcribe audio..."));
+	transcribe_action->setToolTip(tr("Transcribe the speech in this sound to a new annotation"));
+	connect(transcribe_action, &QAction::triggered, this, [this]() { emit transcribeRequested(m_sound); });
+	m_sound_actions << transcribe_action;
+
 	auto *anonymize_action = more_menu->addAction(Theme::icon(QStringLiteral(":/icons/eye-off.svg")), tr("Anonymize..."));
 	anonymize_action->setToolTip(tr("Write a copy of the sound (and annotation) in which the selection, or the "
 	                                "intervals with a given label, are silenced, bleeped or muffled"));
