@@ -28,7 +28,7 @@ namespace phonometrica {
 ViewHeader::ViewHeader(View *view, QWidget *parent) :
 	QWidget(parent), m_view(view)
 {
-	setFixedHeight(24);
+	setFixedHeight(28);
 
 	auto *layout = new QHBoxLayout(this);
 	layout->setContentsMargins(6, 0, 2, 0);
@@ -40,17 +40,17 @@ ViewHeader::ViewHeader(View *view, QWidget *parent) :
 
 	m_detach_btn = new QToolButton;
 	m_detach_btn->setIcon(Theme::icon(QStringLiteral(":/icons/maximize.svg")));
-	m_detach_btn->setIconSize(QSize(14, 14));
+	m_detach_btn->setIconSize(QSize(16, 16));
 	m_detach_btn->setAutoRaise(true);
-	m_detach_btn->setFixedSize(20, 20);
+	m_detach_btn->setFixedSize(24, 24);
 	m_detach_btn->setToolTip(tr("Detach to own tab"));
 	layout->addWidget(m_detach_btn);
 
 	m_close_btn = new QToolButton;
 	m_close_btn->setIcon(Theme::icon(QStringLiteral(":/icons/circle-x.svg")));
-	m_close_btn->setIconSize(QSize(14, 14));
+	m_close_btn->setIconSize(QSize(16, 16));
 	m_close_btn->setAutoRaise(true);
-	m_close_btn->setFixedSize(20, 20);
+	m_close_btn->setFixedSize(24, 24);
 	m_close_btn->setToolTip(tr("Close view"));
 	layout->addWidget(m_close_btn);
 

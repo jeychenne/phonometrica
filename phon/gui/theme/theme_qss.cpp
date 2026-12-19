@@ -995,6 +995,10 @@ QWidget#viewHeader {
 	background: ${Chrome};
 	border-bottom: 1px solid ${Border};
 }
+/* Fixed-size buttons: the usual padding would shrink their icons. */
+QWidget#viewHeader QToolButton {
+	padding: 0;
+}
 QLabel#viewHeaderLabel {
 	color: ${Text2};
 	font-size: 11px;
