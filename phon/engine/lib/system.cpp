@@ -12,6 +12,7 @@
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/string.hpp>
+#include <phon/engine/types/table.hpp>
 #include <phon/engine/vm/isolate.hpp>
 
 namespace phonometrica {
@@ -32,6 +33,25 @@ auto guarded(Isolate &iso, F &&f) -> decltype(f())
 	{
 		iso.raise(String("[System error] ") + e.what(), 0);
 	}
+}
+
+// The value of the only option of a function whose options table holds one boolean key (written as a named argument:
+// `list_directory(dir, include_hidden = true)`).
+bool bool_option(Isolate &iso, const Table &options, const char *fn, const char *name)
+{
+	bool value = false;
+	List keys = options.keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		Variant v = options.get(k);
+		if (!k.is<String>() || k.to<String>() != name)
+			iso.raise(String("[Value error] ") + fn + " options: the only key is \"" + name + "\"", 0);
+		if (!v.is_bool())
+			iso.raise(String("[Type error] ") + fn + ": \"" + name + "\" must be true or false", 0);
+		value = v.to<bool>();
+	}
+	return value;
 }
 
 } // namespace
@@ -55,8 +75,9 @@ void register_system_lib()
 	                  [](const String &a, const String &b) { return fs::join(a.view(), b.view()); });
 	register_function("strip_extension", [](const String &p) { return fs::strip_ext(p); });
 	register_function("get_extension", [](const String &p) { return fs::ext(p); });
-	register_function("get_extension",
-	                  [](const String &p, bool lower) { return fs::ext(p, lower); });
+	register_function("get_extension", [](Isolate &iso, const String &p, const Table &options) {
+		return fs::ext(p, bool_option(iso, options, "get_extension", "lower"));
+	});
 	register_function("nativize", [](const String &p) { return fs::nativize(p); });
 	register_function("genericize", [](const String &p) { return fs::genericize(p); });
 	register_function("split_extension", [](const String &p) {
@@ -97,7 +118,8 @@ void register_system_lib()
 	register_function("list_directory", [entry_list](Isolate &iso, const String &p) {
 		return guarded(iso, [&] { return entry_list(fs::list_directory(p, false)); });
 	});
-	register_function("list_directory", [entry_list](Isolate &iso, const String &p, bool hidden) {
+	register_function("list_directory", [entry_list](Isolate &iso, const String &p, const Table &options) {
+		bool hidden = bool_option(iso, options, "list_directory", "include_hidden");
 		return guarded(iso, [&] { return entry_list(fs::list_directory(p, hidden)); });
 	});
 
@@ -114,7 +136,8 @@ void register_system_lib()
 	register_function("remove_directory", [](Isolate &iso, const String &p) {
 		guarded(iso, [&] { return fs::remove_directory(p, false); });
 	});
-	register_function("remove_directory", [](Isolate &iso, const String &p, bool recursive) {
+	register_function("remove_directory", [](Isolate &iso, const String &p, const Table &options) {
+		bool recursive = bool_option(iso, options, "remove_directory", "recursive");
 		guarded(iso, [&] { return fs::remove_directory(p, recursive); });
 	});
 	register_function("remove_file", [](Isolate &iso, const String &p) {

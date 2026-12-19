@@ -6,7 +6,7 @@
 assert(get_base_name("/a/b/c.txt") == "c.txt", "base_name")
 assert(get_directory("/a/b/c.txt") == "/a/b", "directory")
 assert(get_extension("file.TXT") == ".TXT", "extension")
-assert(get_extension("file.TXT", true) == ".txt", "extension lowercased")
+assert(get_extension("file.TXT", lower = true) == ".txt", "extension lowercased")
 assert(get_extension("noext") == "", "extension absent")
 assert(strip_extension("file.txt") == "file", "strip_extension")
 # join_path uses the *native* separator, so spell the expectation with it. The

@@ -187,13 +187,13 @@ Example::
 
 ------------
 
-.. function:: create_dataset(names as List, columns as List [, label as String])
+.. function:: create_dataset(names as List, columns as List [, options as Table])
 
 Returns a new dataset made of columns computed in a script, for instance to plot them with :func:`plot`. ``names`` is
 a ``List`` of column names and ``columns`` a ``List`` of the same length whose elements are the columns: an ``Array``
 gives a numeric column, and a ``List`` a numeric column if all its elements are numbers and a text column otherwise.
-All the columns must have the same length. ``label`` is the name the dataset is shown with (``create_dataset`` by
-default). The dataset is added to the Data folder of the project, as the results of :func:`predict` and :func:`filter`
+All the columns must have the same length. The option ``label`` is the name the dataset is shown with
+(``create_dataset`` by default). The dataset is added to the Data folder of the project, as the results of :func:`predict` and :func:`filter`
 are. It has no file: saving the project does not save it, so write it with :func:`to_csv` to keep it.
 
 Example::
@@ -243,20 +243,20 @@ Inserts a copy of a column of a dataset, named ``name``, after it.
 
 ------------
 
-.. function:: subset(table as DataTable, rows as List [, label as String])
+.. function:: subset(table as DataTable, rows as List [, options as Table])
 
 Returns a new table with the rows whose numbers are in ``rows``, in the order of the table. The new table is added to
-the project, as the results of :func:`filter` are.
+the project, as the results of :func:`filter` are. The option ``label`` names it.
 
 ------------
 
-.. function:: unite(table1 as DataTable, table2 as DataTable [, label as String])
-              intersect(table1 as DataTable, table2 as DataTable [, label as String])
-              subtract(table1 as DataTable, table2 as DataTable [, label as String])
+.. function:: unite(table1 as DataTable, table2 as DataTable [, options as Table])
+              intersect(table1 as DataTable, table2 as DataTable [, options as Table])
+              subtract(table1 as DataTable, table2 as DataTable [, options as Table])
 
 Return a new table with the rows that are in either table, in both, or in the first one only (the views' Union,
 Intersection and Complement). Both tables must be datasets with the same columns, or both concordances. The new table
-is added to the project. The same functions work on two lists: see :doc:`list`.
+is added to the project; the option ``label`` names it. The same functions work on two lists: see :doc:`list`.
 
 ------------
 
@@ -310,16 +310,17 @@ Example::
 Export
 ------
 
-.. function:: to_csv(table as DataTable, path as String [, separator as String])
+.. function:: to_csv(table as DataTable, path as String [, options as Table])
 
-Exports the table to a delimited text file at ``path``. If ``separator`` is not provided, a comma is used.
+Exports the table to a delimited text file at ``path``. Options: ``separator`` (a comma by default) and ``units``
+(``true`` by default: a column's unit is written after its name in the header, as ``F1 [Hz]``).
 
 Example::
 
    var ds = load("data.csv")
    var filtered = filter(ds, "gender == 'F'")
    to_csv(filtered, "/tmp/females.csv")
-   to_csv(filtered, "/tmp/females.tsv", "\t")
+   to_csv(filtered, "/tmp/females.tsv", separator = "\t", units = false)
 
 
 Dataset fields

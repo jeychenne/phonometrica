@@ -23,7 +23,7 @@ local function error_of(f)
 end
 
 local function make()
-	var a = new_annotation()
+	var a = Annotation()
 	create_layer(a, 1, "words", false)
 	create_layer(a, 2, "tones", true)
 	add_interval(a, 1, 0, 1, "le")

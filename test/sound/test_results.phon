@@ -50,8 +50,7 @@ assert(p[1] >= 0 and p[1] <= 1, "T2: p-values")
 var lo90 = get_column(r2["means"], "Lower")[1]
 var lo95 = get_column(means, "Lower")[1]
 assert(lo90 > lo95, "T2: a 90 % interval is narrower")
-var r2b = emmeans(m, "g", "holm")
-assert(get_column(r2b["contrasts"], "p")[2] == get_column(emmeans(m, "g", adjust = "holm")["contrasts"], "p")[2], "T2: positional adjustment = adjust option")
+assert(contains(error_of(function() emmeans(m, "g", "holm") end), "applicable"), "T2: the adjustment is an option, not a positional argument")
 
 # T3: by: the rows start with By, one block per level of the conditioning factor.
 var m3 = fit("y ~ g * h", ds)

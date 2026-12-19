@@ -58,7 +58,7 @@ assert(get_header(ds, 3) == "F1 copy" and get_column(ds, "F1 copy")[3] == 700, "
 
 # T5: subset keeps the table's order.
 ds = make()
-var sub = subset(ds, [4, 2], "two rows")
+var sub = subset(ds, [4, 2], label = "two rows")
 assert(sub.nrow == 2 and get_cell(sub, 1, 3) == "b" and get_cell(sub, 2, 3) == "d", "T5: rows 2 and 4, in order")
 assert(sub.label == "two rows", "T5: label, got " & sub.label)
 
@@ -67,14 +67,14 @@ var a = subset(ds, [1, 2, 3])
 var b = subset(ds, [2, 3, 4])
 assert(unite(a, b).nrow == 4, "T6: union")
 assert(intersect(a, b).nrow == 2, "T6: intersection")
-var c = subtract(a, b, "only in a")
+var c = subtract(a, b, label = "only in a")
 assert(c.nrow == 1 and get_cell(c, 1, 3) == "a", "T6: subtract")
 assert(unite([1, 2], [2, 3]) == [1, 2, 3], "T6: unite on lists still works")
 
 # T7: save writes a CSV and adds the dataset to the project.
 var dir = join_path(get_temp_directory(), "phon_test_tables")
 if exists(dir) then
-	remove_directory(dir, true)
+	remove_directory(dir, recursive = true)
 end
 create_directory(dir)
 var path = join_path(dir, "formants.csv")
@@ -91,7 +91,7 @@ set_cell(ds, 1, 3, "z")
 save(ds)
 assert(contains(read_file(path), "z"), "T7: saving again writes the change")
 assert(contains(error_of(function() save(make()) end), "give a path"), "T7: a new table needs a path")
-remove_directory(dir, true)
+remove_directory(dir, recursive = true)
 
 # T8: metric columns.
 var v = create_dataset(["F1", "F2", "speaker", "vowel"], [[300, 700, 320, 350, 750, 380], [2300, 1200, 800, 2100, 1100, 750], ["s1", "s1", "s1", "s2", "s2", "s2"], ["i", "a", "u", "i", "a", "u"]])

@@ -18,7 +18,7 @@ Return a list of all the annotations in the current project.
 ------------
 
 
-.. function:: new_annotation()
+.. function:: Annotation()
 
 Create and return a fresh empty ``Annotation`` (native format, no path, no layers). Layers and events are then
 added with the regular API (``create_layer``, ``add_interval``, ``add_instant``), and the result can be written to
@@ -27,7 +27,7 @@ script.
 
 Example::
 
-   var annot = new_annotation()
+   var annot = Annotation()
    create_layer(annot, 1, "words", false)
    add_interval(annot, 1, 0.0, 0.5, "hello")
    write_as_textgrid(annot, "/tmp/hello.TextGrid")
@@ -239,7 +239,7 @@ Example::
 
 ------------
 
-.. function:: merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String [, separator as String [, fuse_overlaps as Boolean]])
+.. function:: merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String [, options as Table])
 
 Merges two layers of ``annot`` into a new layer called ``name``, which is added after the last layer. The source
 layers are left as they are. Both layers must have intervals, or both instants.
@@ -251,7 +251,8 @@ has that interval. Where labelled intervals of both layers overlap, there are tw
   ends, and each piece gets the labels of the intervals that cover it;
 * if ``fuse_overlaps`` is ``true``, the overlapping intervals are fused into a single interval that spans them all.
 
-The labels of overlapping intervals are joined with ``separator`` (a space by default); two identical labels on the same
+The options are ``separator`` and ``fuse_overlaps`` (``false`` by default). The labels of overlapping intervals are
+joined with ``separator`` (a space by default); two identical labels on the same
 stretch are kept once. The rest of the time, from the earliest to the latest boundary of either layer, is filled with
 empty intervals.
 
@@ -261,7 +262,7 @@ labels are joined with ``separator``.
 Example::
 
    # Two speakers transcribed on layers 1 and 2: one layer with the turns of both
-   merge_layers(annot, 1, 2, "turns", " | ")
+   merge_layers(annot, 1, 2, "turns", separator = " | ")
 
 ------------
 
@@ -300,14 +301,14 @@ These functions produce a **new** annotation file on disk and return a fresh ``A
 They do not modify the source, and they do not add the result to the current project — call
 ``phon.project.add_file(path)`` if you want the new file in the project. Properties, description, and (where
 the operation preserves it) sound binding are inherited from the source; for multi-source
-operations, property collisions are resolved in favour of the first input (the base, for ``merge_annotations``).
+operations, property collisions are resolved in favour of the first input (the base, for :func:`merge`).
 
 The on-disk format of the result is inferred from the output path's extension (``.phon-annot`` →
 native, ``.TextGrid`` → Praat TextGrid). A path with neither extension gets the extension of the source's format (the
-base's, for ``merge_annotations``): the ``path`` field of the returned annotation gives the file's actual name.
+base's, for :func:`merge`): the ``path`` field of the returned annotation gives the file's actual name.
 
 
-.. function:: duplicate_annotation(annot as Annotation, path as String)
+.. function:: duplicate(annot as Annotation, path as String)
 
 Writes a copy of ``annot`` to ``path`` and returns the new ``Annotation``. The output format
 follows the source.
@@ -326,8 +327,7 @@ For example, to extract only the first and third layers::
 
 ------------
 
-.. function:: merge_annotations(base as Annotation, others as List, path as String)
-.. function:: merge_annotations(base as Annotation, others as List, layers as List, path as String)
+.. function:: merge(base as Annotation, others as List, path as String [, options as Table])
 
 Builds a new annotation at ``path`` whose layers are the layers of ``base`` followed by the layers
 of each annotation in ``others`` (in list order). All annotations must have the same effective
@@ -336,21 +336,20 @@ time). The sound binding and description are inherited from ``base``. Layer-labe
 the output are disambiguated by appending ``" (2)"``, ``" (3)"``, and so on. Returns the new
 ``Annotation``.
 
-To keep only some layers, pass ``layers``: a list with one list of layer indices per annotation, ``base`` first and then
+To keep only some layers, give the option ``layers``: a list with one list of layer indices per annotation, ``base`` first and then
 the annotations of ``others`` in order. The layers are put in the new annotation in the order given. A list may be
 empty, but at least one layer must be kept. For example, to take the first layer of ``a`` and the second and third
 layers of ``b``::
 
-    var merged = merge_annotations(a, [b], [[1], [2, 3]], "/tmp/merged.phon-annot")
+    var merged = merge(a, [b], "/tmp/merged.phon-annot", layers = [[1], [2, 3]])
 
 ------------
 
-.. function:: extract_annotation_slice(annot as Annotation, t_start as Number, t_end as Number, path as String)
-.. function:: extract_annotation_slice(annot as Annotation, t_start as Number, t_end as Number, clip_partial as Boolean, path as String)
+.. function:: extract(annot as Annotation, t_start as Number, t_end as Number, path as String [, options as Table])
 
 Extracts the time slice ``[t_start, t_end]`` from ``annot`` into a new annotation at ``path`` and
-returns it. Event times in the result are shifted so the slice starts at zero. The three-argument
-form is equivalent to passing ``clip_partial = true``.
+returns it. Event times in the result are shifted so the slice starts at zero. The option ``clip_partial`` is ``true``
+by default.
 
 How intervals are handled:
 
@@ -363,25 +362,25 @@ Instants are not affected by ``clip_partial`` — an instant at time *t* is kept
 ``t_start <= t <= t_end``.
 
 The sound binding is **not** inherited: the bound sound no longer matches the new duration. To
-extract a matching sound slice, see ``extract_sound_slice`` (in :ref:`sound-type`).
+extract a matching sound slice, call :func:`extract` on the sound (see :ref:`sound-type`).
 
 ------------
 
-.. function:: concatenate_annotations(sources as List, path as String)
-.. function:: concatenate_annotations(sources as List, durations as List, path as String)
+.. function:: concatenate(sources as List, path as String [, options as Table])
 
 Concatenates the annotations in ``sources`` end-to-end into a new annotation at ``path`` and
 returns it. Events from source *i* are shifted by the cumulative duration offset. All sources
 must have the same number of layers and matching layer kinds (interval vs. instant) at each index;
 layer labels and the on-disk format are taken from the first source.
 
-In the two-argument form, every source must be bound to a sound (the bound sound's duration is
-used). In the three-argument form, ``durations`` must give one duration in seconds per source,
-in the same order. Use the latter when any source is unbound — inferring durations from "maximum
+Without the option ``durations``, every source must be bound to a sound (the bound sound's duration is
+used). Otherwise, ``durations`` must give one duration in seconds per source, in the same order. Use it when any
+source is unbound — inferring durations from "maximum
 event end" would silently truncate an annotation with meaningful trailing silence.
 
 The result is **not** bound to any sound. To build a bound concatenation, concatenate the matching
-sounds separately with ``concatenate_sounds`` and call ``bind_to_sound`` on the result.
+sounds separately with :func:`concatenate` and call ``bind_to_sound`` on the result. (With a list of sounds,
+:func:`concatenate` concatenates sounds: see :ref:`sound-type`.)
 
 ------------
 

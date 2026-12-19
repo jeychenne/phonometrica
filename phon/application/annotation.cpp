@@ -318,14 +318,27 @@ void Annotation::initialize(Runtime &rt)
 	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name) {
 		merge(iso, annot, layer1, layer2, name, String(" "), false);
 	});
+	// Options: "separator" (" ") and "fuse_overlaps" (false).
 	rt.add_function("merge_layers",
 	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
-	                        const String &separator) {
-		merge(iso, annot, layer1, layer2, name, separator, false);
-	});
-	rt.add_function("merge_layers",
-	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
-	                        const String &separator, bool fuse_overlaps) {
+	                        const Table &options) {
+		String separator(" ");
+		bool fuse_overlaps = false;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if (key == "separator" && v.is<String>()) separator = v.to<String>();
+			else if (key == "fuse_overlaps" && v.is_bool()) fuse_overlaps = v.to<bool>();
+			else if (key == "separator" || key == "fuse_overlaps")
+				iso.raise(String::format("merge_layers: \"%s\" must be %s", key.data(),
+				                         key == "separator" ? "a string" : "true or false"), 0);
+			else
+				iso.raise(String::format("merge_layers options: unknown key \"%s\". Supported keys: \"separator\", "
+				                         "\"fuse_overlaps\".", key.data()), 0);
+		}
 		merge(iso, annot, layer1, layer2, name, separator, fuse_overlaps);
 	});
 	// ── Anchors and events ──────────────────────────────────────
@@ -437,7 +450,7 @@ void Annotation::initialize(Runtime &rt)
 	// `add_instant` API. Useful for synthetic data generation and for tests
 	// that need to round-trip through disk without setting up a fixture file
 	// up front.
-	rt.add_function("new_annotation", []() -> Handle<Annotation> {
+	rt.add_function("Annotation", []() -> Handle<Annotation> {
 		return Handle<Annotation>::make();
 	});
 
@@ -457,7 +470,7 @@ void Annotation::initialize(Runtime &rt)
 		return out;
 	};
 
-	rt.add_function("duplicate_annotation",
+	rt.add_function("duplicate",
 	                [](Isolate &iso, Annotation &annot, const String &path) -> Handle<Annotation> {
 		return guarded(iso, [&] { return duplicate_annotation(annot, path); });
 	});
@@ -476,19 +489,37 @@ void Annotation::initialize(Runtime &rt)
 			return extract_layers(annot, std::span<const intptr_t>(indices.data(), indices.size()), path);
 		});
 	});
-	rt.add_function("merge_annotations",
+	rt.add_function("merge",
 	                [to_annotations](Isolate &iso, Annotation &base, const List &items, const String &path) -> Handle<Annotation> {
 		auto others = to_annotations(iso, items);
 		return guarded(iso, [&] {
 			return merge_annotations(base, std::span<const Handle<Annotation>>(others.data(), others.size()), path);
 		});
 	});
-	// merge_annotations(base, others, layers, path): `layers` has one list of (1-based) layer indices per annotation,
-	// base first.
-	rt.add_function("merge_annotations",
-	                [to_annotations](Isolate &iso, Annotation &base, const List &items, const List &selection,
-	                                 const String &path) -> Handle<Annotation> {
+	// merge(base, others, path, options): the option "layers" has one list of (1-based) layer indices per
+	// annotation, base first.
+	rt.add_function("merge",
+	                [to_annotations](Isolate &iso, Annotation &base, const List &items, const String &path,
+	                                 const Table &options) -> Handle<Annotation> {
+		List selection;
+		bool has_layers = false;
+		List okeys = options.keys();
+		for (intptr_t n = 1; n <= okeys.size(); n++)
+		{
+			auto k = okeys.get(n);
+			if (!k.is<String>() || k.to<String>() != "layers")
+				iso.raise(String("merge options: the only key is \"layers\" (one list of layers per annotation, base first)"), 0);
+			auto v = options.get(k);
+			if (!v.is<List>()) iso.raise(String("merge: \"layers\" must be a List of Lists"), 0);
+			selection = v.to<List>();
+			has_layers = true;
+		}
 		auto others = to_annotations(iso, items);
+		if (!has_layers) {
+			return guarded(iso, [&] {
+				return merge_annotations(base, std::span<const Handle<Annotation>>(others.data(), others.size()), path);
+			});
+		}
 		base.open();
 		for (auto &h : others) guarded(iso, [&] { h->open(); return 0; });
 		std::vector<Annotation *> inputs{ &base };
@@ -513,55 +544,85 @@ void Annotation::initialize(Runtime &rt)
 			                         std::span<const std::vector<intptr_t>>(layers.data(), layers.size()), path);
 		});
 	});
-	// extract_annotation_slice(annot, t1, t2, [clip_partial,] out_path) — clip_partial defaults true
-	rt.add_function("extract_annotation_slice",
+	// extract(annot, t1, t2, path [, options]): option "clip_partial" (true: events that cross t1 or t2 are cut there).
+	rt.add_function("extract",
 	                [](Isolate &iso, Annotation &annot, double t1, double t2, const String &path) -> Handle<Annotation> {
 		return guarded(iso, [&] { return extract_annotation_slice(annot, t1, t2, /*clip_partial=*/true, path); });
 	});
-	rt.add_function("extract_annotation_slice",
-	                [](Isolate &iso, Annotation &annot, double t1, double t2, bool clip, const String &path) -> Handle<Annotation> {
+	rt.add_function("extract",
+	                [](Isolate &iso, Annotation &annot, double t1, double t2, const String &path,
+	                   const Table &options) -> Handle<Annotation> {
+		bool clip = true;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			auto v = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "clip_partial")
+				iso.raise(String("extract options: the only key is \"clip_partial\""), 0);
+			if (!v.is_bool()) iso.raise(String("extract: \"clip_partial\" must be true or false"), 0);
+			clip = v.to<bool>();
+		}
 		return guarded(iso, [&] { return extract_annotation_slice(annot, t1, t2, clip, path); });
 	});
-	// concatenate_annotations(sources, [durations,] out_path) — durations inferred from bound sounds
-	rt.add_function("concatenate_annotations",
-	                [to_annotations](Isolate &iso, const List &items, const String &path) -> Handle<Annotation> {
-		auto srcs = to_annotations(iso, items);
-		return guarded(iso, [&] {
-			return concatenate_annotations(std::span<const Handle<Annotation>>(srcs.data(), srcs.size()),
-			                               std::span<const double>(), path);
-		});
-	});
-	rt.add_function("concatenate_annotations",
-	                [to_annotations](Isolate &iso, const List &items, const List &durations, const String &path) -> Handle<Annotation> {
-		auto srcs = to_annotations(iso, items);
-		std::vector<double> durs;
-		durs.reserve(durations.size());
-		for (intptr_t n = 1; n <= durations.size(); n++) {
-			durs.push_back(guarded(iso, [&] { return durations.get(n).to<double>(); }));
+	// concatenate(items, path [, options]): annotations or sounds, one after the other, written to `path`. For
+	// annotations, the option "durations" gives the duration of each one (by default, that of its bound sound).
+	auto concatenate = [to_annotations](Isolate &iso, const List &items, const String &path, const Table *options) -> Variant {
+		if (items.size() == 0) iso.raise(String("concatenate: the list is empty"), 0);
+		bool sounds = items.get(1).is<Handle<Sound>>();
+		for (intptr_t n = 1; n <= items.size(); n++)
+		{
+			auto v = items.get(n);
+			bool ok = sounds ? v.is<Handle<Sound>>() : v.is<Handle<Annotation>>();
+			if (!ok) iso.raise(String("concatenate: the items must be all annotations or all sounds"), 0);
 		}
+		std::vector<double> durs;
+		bool has_durations = false;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				if (!k.is<String>() || k.to<String>() != "durations")
+					iso.raise(String("concatenate options: the only key is \"durations\" (annotations only)"), 0);
+				if (sounds) iso.raise(String("concatenate: \"durations\" applies to annotations only"), 0);
+				auto v = options->get(k);
+				if (!v.is<List>()) iso.raise(String("concatenate: \"durations\" must be a List of numbers"), 0);
+				List d = v.to<List>();
+				for (intptr_t i = 1; i <= d.size(); i++) durs.push_back(guarded(iso, [&] { return d.get(i).to<double>(); }));
+				has_durations = true;
+			}
+		}
+		if (sounds)
+		{
+			std::vector<Handle<Sound>> srcs;
+			for (intptr_t n = 1; n <= items.size(); n++) srcs.push_back(items.get(n).to<Handle<Sound>>());
+			return guarded(iso, [&] {
+				auto fmt = sound_format_from_path(path);
+				return Variant::make(concatenate_sounds(std::span<const Handle<Sound>>(srcs.data(), srcs.size()), path, fmt));
+			});
+		}
+		auto srcs = to_annotations(iso, items);
 		return guarded(iso, [&] {
-			return concatenate_annotations(std::span<const Handle<Annotation>>(srcs.data(), srcs.size()),
-			                               std::span<const double>(durs.data(), durs.size()), path);
+			return Variant::make(concatenate_annotations(std::span<const Handle<Annotation>>(srcs.data(), srcs.size()),
+			                                             has_durations ? std::span<const double>(durs.data(), durs.size())
+			                                                           : std::span<const double>(), path));
 		});
+	};
+	rt.add_function("concatenate", [concatenate](Isolate &iso, const List &items, const String &path) -> Variant {
+		return concatenate(iso, items, path, nullptr);
 	});
-	// extract_sound_slice(sound, t1, t2, out_path) — format inferred from extension
-	rt.add_function("extract_sound_slice",
+	rt.add_function("concatenate", [concatenate](Isolate &iso, const List &items, const String &path,
+	                                             const Table &options) -> Variant {
+		return concatenate(iso, items, path, &options);
+	});
+	// extract(sound, t1, t2, path) — format inferred from the extension
+	rt.add_function("extract",
 	                [](Isolate &iso, Sound &snd, double t1, double t2, const String &path) -> Handle<Sound> {
 		return guarded(iso, [&] {
 			auto fmt = sound_format_from_path(path);
 			return extract_sound_slice(snd, t1, t2, path, fmt);
-		});
-	});
-	rt.add_function("concatenate_sounds",
-	                [](Isolate &iso, const List &items, const String &path) -> Handle<Sound> {
-		std::vector<Handle<Sound>> srcs;
-		srcs.reserve(items.size());
-		for (intptr_t n = 1; n <= items.size(); n++) {
-			srcs.push_back(guarded(iso, [&] { return items.get(n).to<Handle<Sound>>(); }));
-		}
-		return guarded(iso, [&] {
-			auto fmt = sound_format_from_path(path);
-			return concatenate_sounds(std::span<const Handle<Sound>>(srcs.data(), srcs.size()), path, fmt);
 		});
 	});
 }

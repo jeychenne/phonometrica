@@ -56,7 +56,7 @@ Structural transformations
 These functions produce a **new** sound file on disk and return a fresh ``Sound`` handle (except
 ``convert``, which returns nothing). They do not modify the source and do not add the result to
 the current project — call ``phon.project.add_file(path)`` if you want the new file in the project. For
-``extract_sound_slice`` and ``concatenate_sounds``, the on-disk format is inferred from the output
+:func:`extract` and :func:`concatenate`, the on-disk format is inferred from the output
 path's extension (``.wav``, ``.aiff``, ``.flac``, ``.ogg``, or ``.mp3``). For ``convert``, the
 format is passed explicitly as a string so you can write to a path whose extension doesn't match
 the desired container, or write to an extensionless path. Data is streamed through libsndfile,
@@ -68,7 +68,7 @@ attempt to write an MP3 raises a clear ``[I/O error]`` rather than silently prod
 file.
 
 
-.. function:: extract_sound_slice(sound as Sound, t_start as Number, t_end as Number, path as String)
+.. function:: extract(sound as Sound, t_start as Number, t_end as Number, path as String)
 
 Extracts the samples in ``[t_start, t_end]`` (in seconds) from ``sound`` into a new sound file at
 ``path`` and returns the resulting ``Sound``. Times must satisfy ``0 <= t_start < t_end <=
@@ -76,12 +76,13 @@ duration``. Sample rate and channel count are preserved.
 
 ------------
 
-.. function:: concatenate_sounds(sources as List, path as String)
+.. function:: concatenate(sources as List, path as String)
 
 Concatenates the sounds in ``sources`` end-to-end into a new sound file at ``path`` and returns
 it. All sources must share the same sample rate and channel count; any mismatch raises an error
 identifying the first offending file. The output keeps the common rate and channel count, with
-the format determined by ``path``'s extension.
+the format determined by ``path``'s extension. (With a list of annotations, :func:`concatenate` concatenates
+annotations: see :doc:`annotation`.)
 
 ------------
 

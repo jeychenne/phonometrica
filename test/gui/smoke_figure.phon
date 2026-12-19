@@ -59,7 +59,7 @@ try
     failures = failures + check(f, exists(base & "/all.png"), "PNG written")
 
     # An annotation with an interval layer and an instant layer, bound to the sound.
-    var annot = new_annotation()
+    var annot = Annotation()
     create_layer(annot, 1, "words", false)
     create_layer(annot, 2, "tones", true)
     add_interval(annot, 1, 0.1, 0.4, "a")

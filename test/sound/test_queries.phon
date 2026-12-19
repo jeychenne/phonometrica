@@ -16,12 +16,12 @@
 
 var dir = join_path(get_temp_directory(), "phon_test_queries")
 if exists(dir) then
-	remove_directory(dir, true)
+	remove_directory(dir, recursive = true)
 end
 create_directory(dir)
 
 local function make_annotation(path, sound, words, phones, sex)
-	var a = new_annotation()
+	var a = Annotation()
 	create_layer(a, 1, "words", false)
 	create_layer(a, 2, "phones", false)
 	for w in words do
@@ -230,5 +230,5 @@ save(two, cpath)
 assert(exists(cpath & ".phon-conc"), "T14: concordance written with its extension")
 assert(get_concordance(cpath & ".phon-conc") != null, "T14: get_concordance finds the saved concordance")
 
-remove_directory(dir, true)
+remove_directory(dir, recursive = true)
 print("queries: all tests passed")

@@ -97,15 +97,10 @@ Create a new directory. If the directory could not be created, an error is throw
 
 ------------
 
-.. function:: remove_directory(path as String)
+.. function:: remove_directory(path as String [, options as Table])
 
-Remove a directory, which must be empty. If the directory could not be removed, an error is thrown.
-
-------------
-
-.. function:: remove_directory(path as String, recursive as Boolean)
-
-Remove a directory. If ``recursive`` is ``true``, the content is removed recursively; otherwise, the directory is assumed to be empty. If the directory could not be removed, an error is thrown.
+Remove a directory. With the option ``recursive = true``, its content is removed too; otherwise, the directory must be
+empty. If the directory could not be removed, an error is thrown.
 
 ------------
 
@@ -121,16 +116,10 @@ Remove ``path``, which can be either a file or a directory. If ``path`` could no
 
 ------------
 
-.. function:: list_directory(path as String)
+.. function:: list_directory(path as String [, options as Table])
 
-Return a list containing the names of the files in ``path``. Hidden files are not included.
-
-------------
-
-.. function:: list_directory(path as String, include_hidden as Boolean)
-
-Return a list containing the names of the files in ``path``. If ``include_hidden`` is ``true``, hidden files are included. If it is ``false`` or is missing,
-hidden files are not included.
+Return a list containing the names of the files in ``path``. Hidden files are included only with the option
+``include_hidden = true``.
 
 ------------
 
@@ -154,15 +143,10 @@ Return ``true`` if ``path`` exists and is a directory, ``false`` otherwise.
 
 ------------
 
-.. function:: get_extension(path as String)
+.. function:: get_extension(path as String [, options as Table])
 
-Get the file's extension, starting with a dot.
-
-------------
-
-.. function:: get_extension(path as String, lower as Boolean)
-
-Get the file's extension, starting with a dot. If ``lower`` is ``true``, the extension is converted to lower case.
+Get the file's extension, starting with a dot. With the option ``lower = true``, the extension is converted to lower
+case.
 
 ------------
 

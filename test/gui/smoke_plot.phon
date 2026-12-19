@@ -90,7 +90,7 @@ try
     failures = failures + check(f, sc.kind == "scatter" and sc.nobs == gam.nrow, "scatter with LOESS")
 
     # Formant charts and trajectories, on data made by create_dataset().
-    var fd = create_dataset(["F1", "F2", "F3", "vowel"], [[300, 320, 650, 700, 310, 680], [2200, 2300, 1200, 1300, 800, 1250], [2900, 3000, 2500, 2600, 2400, 2550], ["i", "i", "a", "a", "u", "a"]], "formants")
+    var fd = create_dataset(["F1", "F2", "F3", "vowel"], [[300, 320, 650, 700, 310, 680], [2200, 2300, 1200, 1300, 800, 1250], [2900, 3000, 2500, 2600, 2400, 2550], ["i", "i", "a", "a", "u", "a"]], label = "formants")
     failures = failures + check(f, fd.nrow == 6 and fd.ncol == 4, "create_dataset: 6 rows and 4 columns")
     failures = failures + check(f, get_column_type(fd, 1) == "numeric" or get_column_type(fd, 1) == "number", "create_dataset: a List of numbers is numeric (got {get_column_type(fd, 1)})")
     var fc = plot("F1 ~ F2", fd, "formant", group = "vowel", means = true, ellipses = true, level = 0.9, scale = "bark")
