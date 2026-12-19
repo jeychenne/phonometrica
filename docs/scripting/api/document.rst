@@ -19,6 +19,10 @@ Imports the file at ``path`` into the current project (if not already present) a
 The return is polymorphic: the object can be used as an ``Annotation``, ``Sound``, ``Dataset``, etc. depending on
 the file type. A relative ``path`` is resolved against the project's directory.
 
+The separator of a ``.csv`` file is guessed from its first line (a tab, a semicolon or a comma, whichever occurs
+most often), unless one was chosen for it in the project; a ``.tsv`` file is read with tabs. A file written by
+:func:`to_csv` thus loads back whatever its separator.
+
 Example::
 
    var ds = load("my_data.csv")

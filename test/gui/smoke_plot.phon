@@ -175,6 +175,10 @@ try
     failures = failures + check(f, find(e, "Bayesian") > 0, "posterior predictive check of a frequentist model raises ({e})")
     e = model_plot_error(m, gam, "effects", {})
     failures = failures + check(f, find(e, "not fitted on this data") > 0, "model plot on other data raises ({e})")
+    # The same predictors without the response: still not the data of the model.
+    var no_response = create_dataset(["vowel", "gender", "speaker"], [get_column(vowels, "vowel"), get_column(vowels, "gender"), get_column(vowels, "speaker")])
+    e = model_plot_error(m, no_response, "effects", {})
+    failures = failures + check(f, find(e, "no column \"f1\"") > 0, "model plot on data without the response raises ({e})")
     var g = fit("y_gauss ~ vowel + s(duration, by=vowel)", gam)
     var acf = plot(g, gam, "acf")
     failures = failures + check(f, acf.kind == "acf", "residual ACF of a GAM")

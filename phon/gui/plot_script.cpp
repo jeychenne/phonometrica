@@ -760,10 +760,13 @@ Handle<ScriptPlot> modelPlot(Isolate &iso, const stats::Model &model, DataTable 
 	if (!found)
 		fail(iso, QStringLiteral("unknown kind \"%1\". Kinds of model plots: %2").arg(qstr(kind), kindList(model_kinds)));
 
-	// The model must have been fitted on this data.
-	for (intptr_t i = 0; i < model.variable_info.size(); i++)
+	// The model must have been fitted on this data: every variable of its formula, the response included (which
+	// variable_info leaves out), is a column.
+	Array<String> variables;
+	try { variables = stats::Formula::parse(model.formula).all_variables(); }
+	catch (std::exception &) { for (auto &v : model.variable_info) variables.append(v.name); }
+	for (auto &name : variables)
 	{
-		const String &name = model.variable_info[i].name;
 		if (data.find_column(name) < 0)
 			fail(iso, QStringLiteral("the model was not fitted on this data: it has no column \"%1\"").arg(qstr(name)));
 	}

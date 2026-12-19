@@ -288,6 +288,10 @@ private:
 
 	String m_separator = "\t";
 
+	// Whether the separator was chosen (in the project file or with set_separator()). If not, load() guesses it from
+	// the first line of a .csv file: the project file only records separators other than a tab.
+	bool m_separator_known = false;
+
 	intptr_t nrow = 0;
 
 	intptr_t ncol = 0;
