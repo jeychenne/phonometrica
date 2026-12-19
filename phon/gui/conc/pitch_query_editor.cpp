@@ -40,17 +40,30 @@
 
 namespace phonometrica {
 
-// Algorithm-dependent voicing threshold defaults (same as PitchSettingsDialog).
+// The trackers in the order of the algorithm menu.
+static const speech::PitchTracker menu_trackers[] = {
+	speech::PitchTracker::Harvest, speech::PitchTracker::Rapt, speech::PitchTracker::Reaper,
+	speech::PitchTracker::Swipe, speech::PitchTracker::Praat
+};
+
+static int trackerIndex(speech::PitchTracker tracker)
+{
+	for (int i = 0; i < 5; i++)
+		if (menu_trackers[i] == tracker) return i;
+	return 4;
+}
+
+// Algorithm-dependent voicing threshold range (same as PitchSettingsDialog); the default comes from the query class.
 struct ThresholdInfo { double min; double max; double default_value; };
 static ThresholdInfo getThresholdInfo(int algo_index)
 {
+	double def = PitchQuery::default_voicing_threshold(menu_trackers[algo_index >= 0 && algo_index < 5 ? algo_index : 4]);
 	switch (algo_index) {
-		case 0: return {  0.0,  0.2, 0.01 }; // Harvest
-		case 1: return { -0.6,  0.7, 0.0  }; // RAPT
-		case 2: return { -0.5,  1.6, 0.9  }; // REAPER
-		case 3: return {  0.2,  0.5, 0.3  }; // SWIPE
-		case 4: return {  0.0,  1.0, 0.45 }; // Praat
-		default: return {  0.0,  1.0, 0.45 }; // Praat (default)
+		case 0: return {  0.0,  0.2, def }; // Harvest
+		case 1: return { -0.6,  0.7, def }; // RAPT
+		case 2: return { -0.5,  1.6, def }; // REAPER
+		case 3: return {  0.2,  0.5, def }; // SWIPE
+		default: return {  0.0,  1.0, def }; // Praat
 	}
 }
 
@@ -124,6 +137,8 @@ QWidget *PitchQueryEditor::createSearchPanel()
 
 QWidget *PitchQueryEditor::createPitchSettingsPanel()
 {
+	// The values a new query has (pitch_query.hpp), shown until a query is loaded.
+	auto defaults = Handle<PitchQuery>::make(nullptr, String());
 	auto *group = new QuerySection(tr("Pitch analysis"));
 	auto *outer = new QVBoxLayout(group->body());
 
@@ -136,16 +151,16 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	m_algorithm_combo->addItem("REAPER (robust)");
 	m_algorithm_combo->addItem("SWIPE (octave-robust)");
 	m_algorithm_combo->addItem("Praat (default, autocorrelation)");
-	m_algorithm_combo->setCurrentIndex(4);
+	m_algorithm_combo->setCurrentIndex(trackerIndex(defaults->algorithm()));
 	row1->addWidget(m_algorithm_combo);
 	row1->addSpacing(10);
 	row1->addWidget(new QLabel(tr("Min pitch (Hz):")));
-	m_min_pitch_edit = new QLineEdit("75");
+	m_min_pitch_edit = new QLineEdit(QString::number(defaults->min_pitch()));
 	m_min_pitch_edit->setFixedWidth(60);
 	row1->addWidget(m_min_pitch_edit);
 	row1->addSpacing(10);
 	row1->addWidget(new QLabel(tr("Max pitch (Hz):")));
-	m_max_pitch_edit = new QLineEdit("600");
+	m_max_pitch_edit = new QLineEdit(QString::number(defaults->max_pitch()));
 	m_max_pitch_edit->setFixedWidth(60);
 	row1->addWidget(m_max_pitch_edit);
 	row1->addStretch();
@@ -162,33 +177,32 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	row2->addWidget(m_threshold_edit);
 	row2->addSpacing(10);
 	row2->addWidget(new QLabel(tr("Time step (s):")));
-	m_time_step_edit = new QLineEdit("0.01");
+	m_time_step_edit = new QLineEdit(QString::number(defaults->time_step()));
 	m_time_step_edit->setFixedWidth(60);
 	row2->addWidget(m_time_step_edit);
 	row2->addStretch();
 	outer->addLayout(row2);
 
-	// Set initial threshold from Praat default (combo index 4)
-	m_threshold_edit->setText(QString::number(getThresholdInfo(4).default_value, 'g'));
+	m_threshold_edit->setText(QString::number(defaults->voicing_threshold(), 'g'));
 
 	// Praat-specific parameters (hidden unless Praat is selected)
 	// Split across two rows to keep the layout readable.
 	auto *praat_row_a = new QHBoxLayout;
 	m_silence_label = new QLabel(tr("Silence threshold:"));
 	praat_row_a->addWidget(m_silence_label);
-	m_silence_edit = new QLineEdit("0.03");
+	m_silence_edit = new QLineEdit(QString::number(defaults->silence_threshold()));
 	m_silence_edit->setFixedWidth(50);
 	praat_row_a->addWidget(m_silence_edit);
 	praat_row_a->addSpacing(8);
 	m_octave_cost_label = new QLabel(tr("Octave cost:"));
 	praat_row_a->addWidget(m_octave_cost_label);
-	m_octave_cost_edit = new QLineEdit("0.01");
+	m_octave_cost_edit = new QLineEdit(QString::number(defaults->octave_cost()));
 	m_octave_cost_edit->setFixedWidth(50);
 	praat_row_a->addWidget(m_octave_cost_edit);
 	praat_row_a->addSpacing(8);
 	m_octave_jump_label = new QLabel(tr("Octave-jump cost:"));
 	praat_row_a->addWidget(m_octave_jump_label);
-	m_octave_jump_edit = new QLineEdit("0.35");
+	m_octave_jump_edit = new QLineEdit(QString::number(defaults->octave_jump_cost()));
 	m_octave_jump_edit->setFixedWidth(50);
 	praat_row_a->addWidget(m_octave_jump_edit);
 	praat_row_a->addStretch();
@@ -197,11 +211,12 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	auto *praat_row_b = new QHBoxLayout;
 	m_voicing_cost_label = new QLabel(tr("Voiced/unvoiced cost:"));
 	praat_row_b->addWidget(m_voicing_cost_label);
-	m_voicing_cost_edit = new QLineEdit("0.14");
+	m_voicing_cost_edit = new QLineEdit(QString::number(defaults->voicing_cost()));
 	m_voicing_cost_edit->setFixedWidth(50);
 	praat_row_b->addWidget(m_voicing_cost_edit);
 	praat_row_b->addSpacing(8);
 	m_gaussian_check = new QCheckBox(tr("Very accurate"));
+	m_gaussian_check->setChecked(defaults->use_gaussian());
 	m_gaussian_check->setToolTip(tr(
 		"If unchecked, a 3-period Hanning window is used (Praat's default).\n"
 		"If checked, a 6-period Gaussian window is used — more accurate but twice as slow."));
@@ -235,7 +250,7 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	loc_row->addWidget(m_midpoint_radio);
 	loc_row->addWidget(m_npoint_radio);
 	m_npoint_edit = new QLineEdit;
-	m_npoint_edit->setPlaceholderText("25 50 75");
+	m_npoint_edit->setPlaceholderText(query_kit::defaultPointsText());
 	m_npoint_edit->setEnabled(false);
 	m_npoint_edit->setFixedWidth(120);
 	loc_row->addWidget(m_npoint_edit);
@@ -281,14 +296,14 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 			m_wide_radio->setEnabled(false); m_long_radio->setEnabled(false); m_average_check->setEnabled(false); }
 	});
 	connect(m_npoint_radio, &QRadioButton::toggled, this, [this](bool on) {
-		if (on) { m_npoint_edit->setText("25 50 75"); m_npoint_edit->setEnabled(true);
+		if (on) { m_npoint_edit->setText(query_kit::defaultPointsText()); m_npoint_edit->setEnabled(true);
 			m_wide_radio->setEnabled(true); m_long_radio->setEnabled(true);
 			m_average_check->setEnabled(m_wide_radio->isChecked()); }
 		else { m_npoint_edit->clear(); m_npoint_edit->setEnabled(false); }
 	});
 	connect(m_step_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
-			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText("5");
+			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText(query_kit::defaultStepText());
 			m_step_edit->setEnabled(true);
 			// The number of points varies across matches: only the long format is possible.
 			m_long_radio->setChecked(true);
@@ -303,7 +318,7 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	// Output options
 	auto *opt_row = new QHBoxLayout;
 	m_semitones_check = new QCheckBox(tr("Add semitones (ref:"));
-	m_semitone_ref_edit = new QLineEdit("100");
+	m_semitone_ref_edit = new QLineEdit(QString::number(defaults->semitone_reference()));
 	m_semitone_ref_edit->setFixedWidth(50);
 	m_semitone_ref_edit->setEnabled(false);
 	m_erb_check = new QCheckBox(tr("Add ERB"));

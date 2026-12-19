@@ -110,18 +110,20 @@ QWidget *VoiceQualityQueryEditor::createSearchPanel()
 
 QWidget *VoiceQualityQueryEditor::createVoiceQualitySettingsPanel()
 {
+	// The values a new query has (voice_quality_query.hpp), shown until a query is loaded.
+	auto defaults = Handle<VoiceQualityQuery>::make(nullptr, String());
 	auto *group = new QuerySection(tr("Voice quality"));
 	auto *outer = new QVBoxLayout(group->body());
 
 	// ── F0 range ─────────────────────────────────────────────────────────
 	auto *f0_row = new QHBoxLayout;
 	f0_row->addWidget(new QLabel(tr("F0 range (Hz):")));
-	m_f0_min_edit = new QLineEdit("75");
+	m_f0_min_edit = new QLineEdit(QString::number(defaults->f0_min()));
 	m_f0_min_edit->setFixedWidth(60);
 	m_f0_min_edit->setToolTip(tr("Minimum F0 in Hz (REAPER periodicity search lower bound)"));
 	f0_row->addWidget(m_f0_min_edit);
 	f0_row->addWidget(new QLabel(tr("to")));
-	m_f0_max_edit = new QLineEdit("600");
+	m_f0_max_edit = new QLineEdit(QString::number(defaults->f0_max()));
 	m_f0_max_edit->setFixedWidth(60);
 	m_f0_max_edit->setToolTip(tr("Maximum F0 in Hz (REAPER periodicity search upper bound)"));
 	f0_row->addWidget(m_f0_max_edit);

@@ -88,6 +88,10 @@ void loadFilters(const Query &query, QComboBox *desc_op, QLineEdit *desc_edit, c
 // A label for a field of a section, in the secondary text colour.
 QLabel *fieldLabel(const QString &text, QWidget *parent = nullptr);
 
+// The default measurement points ("25 50 75") and step in milliseconds ("5"), as the query classes define them.
+QString defaultPointsText();
+QString defaultStepText();
+
 // Spacing inside a section's card.
 constexpr int CARD_SPACING = 8;
 

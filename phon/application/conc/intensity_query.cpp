@@ -90,14 +90,16 @@ Array<String> IntensityQuery::build_base_headers() const
 void IntensityQuery::clear()
 {
 	Query::clear();
+	// Back to the values of a new query: the defaults are written once, in the class definition.
+	auto d = Handle<IntensityQuery>::make(nullptr, String());
 	m_points.clear();
-	m_step = 0.005;
-	m_min_pitch = 75;
-	m_method = Method::Midpoint;
-	m_series = true;
-	m_average = false;
-	m_initial_layout = Concordance::Layout::Wide;
-	m_output_time = false;
+	m_step = d->m_step;
+	m_min_pitch = d->m_min_pitch;
+	m_method = d->m_method;
+	m_series = d->m_series;
+	m_average = d->m_average;
+	m_initial_layout = d->m_initial_layout;
+	m_output_time = d->m_output_time;
 }
 
 Handle<Concordance> IntensityQuery::execute()
@@ -347,12 +349,12 @@ void IntensityQuery::load()
 				}
 				else if (child.name() == str("Step"))
 				{
-					m_step = child.text().as_double(0.005);
+					m_step = child.text().as_double(m_step);
 					if (m_step <= 0) m_step = 0.005;
 				}
 				else if (child.name() == str("MinPitch"))
 				{
-					m_min_pitch = child.text().as_double(75);
+					m_min_pitch = child.text().as_double(m_min_pitch);
 					if (!(m_min_pitch > 0)) m_min_pitch = 75;
 				}
 				else if (child.name() == str("Points"))
@@ -369,11 +371,11 @@ void IntensityQuery::load()
 				}
 				else if (child.name() == str("Series"))
 				{
-					m_series = child.text().as_bool(true);
+					m_series = child.text().as_bool(m_series);
 				}
 				else if (child.name() == str("NPointAverage"))
 				{
-					m_average = child.text().as_bool(false);
+					m_average = child.text().as_bool(m_average);
 				}
 				else if (child.name() == str("Layout"))
 				{
@@ -382,7 +384,7 @@ void IntensityQuery::load()
 				}
 				else if (child.name() == str("OutputTime"))
 				{
-					m_output_time = child.text().as_bool(false);
+					m_output_time = child.text().as_bool(m_output_time);
 				}
 			}
 		}

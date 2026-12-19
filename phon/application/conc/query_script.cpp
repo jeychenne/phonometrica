@@ -17,9 +17,9 @@
  *                                                                                                                     *
  * Purpose: script bindings of queries: Query(spec), create_query(spec), run(query), save(query [, path]),            *
  * get_queries(), get_query(path). A spec is a Table that mirrors the query editors; each key is refused when it is    *
- * unknown or does not apply, as the options of export_figure are. The defaults are those a new editor shows, not the *
- * class defaults of conc/*.hpp (which only matter for a query that is cleared), so that a script and a dialog left    *
- * untouched give the same concordance.                                                                                *
+ * unknown or does not apply, as the options of export_figure are. The defaults are those of a new query, written     *
+ * once in conc/*.hpp: the editors read them too, so that a script and a dialog left untouched give the same          *
+ * concordance.                                                                                                        *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -661,7 +661,7 @@ void parse_location(SpecReader &r, Q &q)
 	{
 		if (has_average) r.fail("\"output_average\" applies only to method \"npoint\"");
 		q.set_method(Q::Method::Step);
-		q.set_measurement_step(r.positive("measurement_step", 0.005));
+		q.set_measurement_step(r.positive("measurement_step", q.measurement_step()));
 		q.set_output_series(true);
 		q.set_output_average(false);
 		q.set_initial_layout(Concordance::Layout::Long);
@@ -695,7 +695,7 @@ void parse_location(SpecReader &r, Q &q)
 		}
 		else
 		{
-			points = { 25, 50, 75 };
+			points = Query::default_measurement_points();
 		}
 		q.set_measurement_points(std::move(points));
 
@@ -721,9 +721,10 @@ void parse_formants(SpecReader &r, FormantQuery &q)
 {
 	parse_location(r, q);
 
-	q.set_nformant(r.integer("nformant", 3, 1, 10));
-	q.set_window_size(r.positive("window_size", 0.025));
-	q.set_max_bandwidth(r.positive("max_bandwidth", 400));
+	// Defaults: those of a new query (formant_query.hpp), which the editor shows too.
+	q.set_nformant(r.integer("nformant", q.nformant(), 1, 10));
+	q.set_window_size(r.positive("window_size", q.window_size()));
+	q.set_max_bandwidth(r.positive("max_bandwidth", q.max_bandwidth()));
 
 	// Automatic ceiling: FastTrack, the only method the editor offers (Weenink and intrinsic are retired; a loaded
 	// query that uses them still runs).
@@ -745,20 +746,20 @@ void parse_formants(SpecReader &r, FormantQuery &q)
 
 	if (automatic)
 	{
-		double low = r.positive("max_freq_low", 5000);
-		double high = r.positive("max_freq_high", 7000);
+		double low = r.positive("max_freq_low", q.max_freq_low());
+		double high = r.positive("max_freq_high", q.max_freq_high());
 		if (!(high > low)) r.fail("\"max_freq_high\" must be greater than \"max_freq_low\"");
 		q.set_auto_method(FormantQuery::AutoMethod::FastTrack);
 		q.set_max_freq_low(low);
 		q.set_max_freq_high(high);
-		q.set_fast_track_steps(r.integer("fast_track_steps", 20, 2, 200));
-		q.set_fast_track_coefficients(r.integer("fast_track_coefficients", 5, 0, 20));
-		q.set_fast_track_smooth(r.boolean("fast_track_smooth", true));
+		q.set_fast_track_steps(r.integer("fast_track_steps", q.fast_track_steps(), 2, 200));
+		q.set_fast_track_coefficients(r.integer("fast_track_coefficients", q.fast_track_coefficients(), 0, 20));
+		q.set_fast_track_smooth(r.boolean("fast_track_smooth", q.fast_track_smooth()));
 	}
 	else
 	{
-		q.set_max_frequency(r.positive("max_frequency", 5500));
-		q.set_lpc_order(r.integer("lpc_order", 10, 2, 50));
+		q.set_max_frequency(r.positive("max_frequency", q.max_frequency()));
+		q.set_lpc_order(r.integer("lpc_order", q.lpc_order(), 2, 50));
 	}
 
 	q.set_output_bandwidth(r.boolean("output_bandwidth", false));
@@ -777,24 +778,16 @@ void parse_pitch(SpecReader &r, PitchQuery &q)
 	auto tracker = Sound::get_pitch_tracker(algorithm);
 	q.set_algorithm(tracker);
 
-	// The editor's default threshold depends on the tracker (PitchQueryEditor's getThresholdInfo).
-	double threshold;
-	switch (tracker)
-	{
-		case speech::PitchTracker::Harvest: threshold = 0.01; break;
-		case speech::PitchTracker::Rapt: threshold = 0.0; break;
-		case speech::PitchTracker::Reaper: threshold = 0.9; break;
-		case speech::PitchTracker::Swipe: threshold = 0.3; break;
-		default: threshold = 0.45; break;
-	}
+	// The default threshold depends on the tracker, as in the editor.
+	double threshold = PitchQuery::default_voicing_threshold(tracker);
 
-	double min_pitch = r.positive("min_pitch", 75);
-	double max_pitch = r.positive("max_pitch", 600);
+	double min_pitch = r.positive("min_pitch", q.min_pitch());
+	double max_pitch = r.positive("max_pitch", q.max_pitch());
 	if (!(max_pitch > min_pitch)) r.fail("\"max_pitch\" must be greater than \"min_pitch\"");
 	q.set_min_pitch(min_pitch);
 	q.set_max_pitch(max_pitch);
 	q.set_voicing_threshold(r.number("voicing_threshold", threshold));
-	q.set_time_step(r.positive("time_step", 0.01));
+	q.set_time_step(r.positive("time_step", q.time_step()));
 
 	const char *praat_keys[] = { "silence_threshold", "octave_cost", "octave_jump_cost", "voicing_cost", "use_gaussian" };
 	bool praat = tracker == speech::PitchTracker::Praat;
@@ -808,11 +801,11 @@ void parse_pitch(SpecReader &r, PitchQuery &q)
 			if (x < 0) r.bad(k, "a number >= 0");
 			return x;
 		};
-		q.set_silence_threshold(non_negative("silence_threshold", 0.03));
-		q.set_octave_cost(non_negative("octave_cost", 0.01));
-		q.set_octave_jump_cost(non_negative("octave_jump_cost", 0.35));
-		q.set_voicing_cost(non_negative("voicing_cost", 0.14));
-		q.set_use_gaussian(r.boolean("use_gaussian", false));
+		q.set_silence_threshold(non_negative("silence_threshold", q.silence_threshold()));
+		q.set_octave_cost(non_negative("octave_cost", q.octave_cost()));
+		q.set_octave_jump_cost(non_negative("octave_jump_cost", q.octave_jump_cost()));
+		q.set_voicing_cost(non_negative("voicing_cost", q.voicing_cost()));
+		q.set_use_gaussian(r.boolean("use_gaussian", q.use_gaussian()));
 	}
 
 	bool semitones = r.boolean("output_semitones", false);
@@ -820,7 +813,7 @@ void parse_pitch(SpecReader &r, PitchQuery &q)
 	if (r.has("semitone_reference") && !semitones) {
 		r.fail("\"semitone_reference\" applies only when \"output_semitones\" is true");
 	}
-	q.set_semitone_reference(r.positive("semitone_reference", 100));
+	q.set_semitone_reference(r.positive("semitone_reference", q.semitone_reference()));
 	q.set_output_erb(r.boolean("output_erb", false));
 	q.set_output_time(r.boolean("output_time", false));
 	q.set_override_category(String());
@@ -838,24 +831,24 @@ void parse_spectral_moments(SpecReader &r, SpectralMomentsQuery &q)
 {
 	parse_location(r, q);
 
-	q.set_window_duration(r.positive("window_duration", 0.025));
+	q.set_window_duration(r.positive("window_duration", q.window_duration()));
 	auto window = r.choice("window_type", "gaussian",
 	                       { "gaussian", "hamming", "hann", "blackman", "bartlett", "rectangular" });
 	q.set_window_type(Sound::get_window_type(window));
-	q.set_frame_count(r.integer("frame_count", 1, 1, 1000));
-	q.set_keep_frames_inside(r.boolean("keep_frames_inside", true));
+	q.set_frame_count(r.integer("frame_count", q.frame_count(), 1, 1000));
+	q.set_keep_frames_inside(r.boolean("keep_frames_inside", q.keep_frames_inside()));
 
-	double fmin = r.number("min_frequency", 0);
-	double fmax = r.number("max_frequency", 0);
+	double fmin = r.number("min_frequency", q.min_frequency());
+	double fmax = r.number("max_frequency", q.max_frequency());
 	if (fmin < 0 || fmax < 0) r.fail("\"min_frequency\" and \"max_frequency\" must be >= 0 (0 for no limit)");
 	if (fmax > 0 && fmax <= fmin) r.fail("\"max_frequency\" must be greater than \"min_frequency\"");
 	q.set_min_frequency(fmin);
 	q.set_max_frequency(fmax);
 
-	bool preemph = r.boolean("use_preemphasis", true);
+	bool preemph = r.boolean("use_preemphasis", q.use_preemphasis());
 	q.set_use_preemphasis(preemph);
 	if (r.has("preemphasis") && !preemph) r.fail("\"preemphasis\" applies only when \"use_preemphasis\" is true");
-	q.set_preemphasis(r.positive("preemphasis", 50));
+	q.set_preemphasis(r.positive("preemphasis", q.preemphasis()));
 
 	q.set_output_cog(r.boolean("output_cog", true));
 	q.set_output_spread(r.boolean("output_spread", true));
@@ -876,8 +869,8 @@ void parse_spectral_moments(SpecReader &r, SpectralMomentsQuery &q)
 
 void parse_voice_quality(SpecReader &r, VoiceQualityQuery &q)
 {
-	double f0_min = r.positive("f0_min", 75);
-	double f0_max = r.positive("f0_max", 600);
+	double f0_min = r.positive("f0_min", q.f0_min());
+	double f0_max = r.positive("f0_max", q.f0_max());
 	if (!(f0_max > f0_min)) r.fail("\"f0_max\" must be greater than \"f0_min\"");
 	q.set_f0_min(f0_min);
 	q.set_f0_max(f0_max);

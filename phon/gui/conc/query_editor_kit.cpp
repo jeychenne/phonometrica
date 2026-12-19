@@ -278,6 +278,18 @@ QLabel *fieldLabel(const QString &text, QWidget *parent)
 	return label;
 }
 
+QString defaultPointsText()
+{
+	QStringList parts;
+	for (double p : Query::default_measurement_points()) parts << QString::number(p);
+	return parts.join(QLatin1Char(' '));
+}
+
+QString defaultStepText()
+{
+	return QString::number(Query::default_measurement_step * 1000.0);
+}
+
 } // namespace query_kit
 
 } // namespace phonometrica

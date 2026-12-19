@@ -40,6 +40,11 @@ public:
 
 	String class_name() const override { return "Query"; }
 
+	// What a new acoustic query proposes for the measurement points (percentages of the interval) and the step
+	// (seconds), in the editors and in scripts.
+	static Array<double> default_measurement_points() { return { 25, 50, 75 }; }
+	static constexpr double default_measurement_step = 0.005;
+
 	enum class Type
 	{
 		Text      = 1,

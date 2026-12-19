@@ -81,6 +81,20 @@ public:
 	void set_max_pitch(double f) { m_max_pitch = f; }
 
 	double voicing_threshold() const { return m_voicing_threshold; }
+
+	// The voicing threshold suited to each tracker, which the editor proposes when the tracker changes and scripts use
+	// when "voicing_threshold" is not given (each tracker has its own scale).
+	static constexpr double default_voicing_threshold(speech::PitchTracker tracker)
+	{
+		switch (tracker)
+		{
+			case speech::PitchTracker::Harvest: return 0.01;
+			case speech::PitchTracker::Rapt: return 0.0;
+			case speech::PitchTracker::Reaper: return 0.9;
+			case speech::PitchTracker::Swipe: return 0.3;
+			default: return 0.45;
+		}
+	}
 	void set_voicing_threshold(double t) { m_voicing_threshold = t; }
 
 	double time_step() const { return m_time_step; }
@@ -205,7 +219,7 @@ private:
 	Array<double> m_points;
 
 	// Distance between measurement points in seconds, used when method == Step
-	double m_step = 0.005;
+	double m_step = default_measurement_step;
 
 	// Pitch algorithm
 	speech::PitchTracker m_algorithm = speech::PitchTracker::Praat;
@@ -213,7 +227,7 @@ private:
 	// Pitch detection settings
 	double m_min_pitch = 75;          // Hz
 	double m_max_pitch = 600;         // Hz
-	double m_voicing_threshold = 0.5;
+	double m_voicing_threshold = default_voicing_threshold(speech::PitchTracker::Praat);
 	double m_time_step = 0.01;        // seconds
 
 	// Praat-specific parameters

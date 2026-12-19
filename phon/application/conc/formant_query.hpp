@@ -283,12 +283,15 @@ protected:
 
 private:
 
+	// The defaults below are those a new query editor shows and that Query(spec) uses in scripts: the editors and
+	// query_script.cpp read them from a default-constructed query, so that they are written only here.
+
 	// Measurement method
 	Method m_method = Method::Midpoint;
 
 	// Measurement points as percentages (0–100), used when method == NPoint
 	Array<double> m_points;
-	double m_step = 0.005;         // seconds, used when method == Step
+	double m_step = default_measurement_step;         // seconds, used when method == Step
 
 	// Shared LPC settings
 	int m_nformant = 3;
@@ -297,7 +300,7 @@ private:
 
 	// Manual mode
 	double m_max_freq = 5500;      // Hz (Nyquist)
-	int m_lpc_order = 11;
+	int m_lpc_order = 10;
 
 	// Automatic mode (Weenink)
 	bool m_automatic = false;
@@ -311,11 +314,11 @@ private:
 	String m_label_property;             // annotation property naming the vowel/label; empty => use a match target
 	int m_label_target = 0;              // when m_label_property is empty: 0 = reference target, >=1 = that target
 	double m_lambda_s = 0.5;             // consensus pull strength (validated ~0.5)
-	double m_max_freq1 = 4000;     // search range lower bound
-	double m_max_freq2 = 6000;     // search range upper bound
-	double m_freq_step = 500;      // step
-	int m_lpc_order1 = 10;         // LPC order search range
-	int m_lpc_order2 = 12;
+	double m_max_freq1 = 5000;     // search range lower bound
+	double m_max_freq2 = 7000;     // search range upper bound
+	double m_freq_step = 250;      // step
+	int m_lpc_order1 = 8;          // LPC order search range
+	int m_lpc_order2 = 14;
 
 	// N-point output mode (both can be true simultaneously)
 	bool m_series = true;          // output per-point columns

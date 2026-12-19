@@ -120,7 +120,7 @@ QWidget *IntensityQueryEditor::createIntensitySettingsPanel()
 	loc_row->addWidget(m_midpoint_radio);
 	loc_row->addWidget(m_npoint_radio);
 	m_npoint_edit = new QLineEdit;
-	m_npoint_edit->setPlaceholderText("25 50 75");
+	m_npoint_edit->setPlaceholderText(query_kit::defaultPointsText());
 	m_npoint_edit->setEnabled(false);
 	m_npoint_edit->setFixedWidth(120);
 	loc_row->addWidget(m_npoint_edit);
@@ -166,13 +166,13 @@ QWidget *IntensityQueryEditor::createIntensitySettingsPanel()
 			m_wide_radio->setEnabled(false); m_long_radio->setEnabled(false); m_average_check->setEnabled(false); }
 	});
 	connect(m_npoint_radio, &QRadioButton::toggled, this, [this](bool on) {
-		if (on) { m_npoint_edit->setText("25 50 75"); m_npoint_edit->setEnabled(true);
+		if (on) { m_npoint_edit->setText(query_kit::defaultPointsText()); m_npoint_edit->setEnabled(true);
 			m_wide_radio->setEnabled(true); m_long_radio->setEnabled(true);
 			m_average_check->setEnabled(m_wide_radio->isChecked()); }
 	});
 	connect(m_step_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
-			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText("5");
+			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText(query_kit::defaultStepText());
 			m_step_edit->setEnabled(true);
 			m_npoint_edit->clear(); m_npoint_edit->setEnabled(false);
 			// The number of points varies across matches: only the long format is possible.

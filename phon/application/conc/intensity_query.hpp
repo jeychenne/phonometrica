@@ -116,7 +116,7 @@ private:
 
 	Method m_method = Method::Midpoint;
 	Array<double> m_points;
-	double m_step = 0.005;         // seconds, used when method == Step
+	double m_step = default_measurement_step;         // seconds, used when method == Step
 	// Hz. Queries saved before 0.9.12 have none and get 75 Hz, the default of the intensity settings; new queries
 	// start from the user's intensity settings (see IntensityQueryEditor).
 	double m_min_pitch = 75;

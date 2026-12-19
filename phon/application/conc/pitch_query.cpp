@@ -116,25 +116,27 @@ Array<String> PitchQuery::build_base_headers() const
 void PitchQuery::clear()
 {
 	Query::clear();
+	// Back to the values of a new query: the defaults are written once, in the class definition.
+	auto d = Handle<PitchQuery>::make(nullptr, String());
 	m_points.clear();
-	m_step = 0.005;
-	m_method = Method::Midpoint;
-	m_algorithm = speech::PitchTracker::Praat;
-	m_min_pitch = 75;
-	m_max_pitch = 600;
-	m_voicing_threshold = 0.5;
-	m_time_step = 0.01;
-	m_octave_jump_cost = 0.35;
-	m_voicing_cost = 0.14;
-	m_silence_threshold = 0.03;
-	m_octave_cost = 0.01;
-	m_series = true;
-	m_average = false;
-	m_initial_layout = Concordance::Layout::Wide;
-	m_semitones = false;
-	m_semitone_ref = 100;
-	m_erb = false;
-	m_output_time = false;
+	m_step = d->m_step;
+	m_method = d->m_method;
+	m_algorithm = d->m_algorithm;
+	m_min_pitch = d->m_min_pitch;
+	m_max_pitch = d->m_max_pitch;
+	m_voicing_threshold = d->m_voicing_threshold;
+	m_time_step = d->m_time_step;
+	m_octave_jump_cost = d->m_octave_jump_cost;
+	m_voicing_cost = d->m_voicing_cost;
+	m_silence_threshold = d->m_silence_threshold;
+	m_octave_cost = d->m_octave_cost;
+	m_series = d->m_series;
+	m_average = d->m_average;
+	m_initial_layout = d->m_initial_layout;
+	m_semitones = d->m_semitones;
+	m_semitone_ref = d->m_semitone_ref;
+	m_erb = d->m_erb;
+	m_output_time = d->m_output_time;
 	m_override_category.clear();
 	m_override_levels.clear();
 }
@@ -511,7 +513,7 @@ void PitchQuery::load()
 				}
 				else if (child.name() == str("Step"))
 				{
-					m_step = child.text().as_double(0.005);
+					m_step = child.text().as_double(m_step);
 					if (m_step <= 0) m_step = 0.005;
 				}
 				else if (child.name() == str("Algorithm"))
@@ -520,47 +522,47 @@ void PitchQuery::load()
 				}
 				else if (child.name() == str("MinPitch"))
 				{
-					m_min_pitch = child.text().as_double(75);
+					m_min_pitch = child.text().as_double(m_min_pitch);
 				}
 				else if (child.name() == str("MaxPitch"))
 				{
-					m_max_pitch = child.text().as_double(600);
+					m_max_pitch = child.text().as_double(m_max_pitch);
 				}
 				else if (child.name() == str("VoicingThreshold"))
 				{
-					m_voicing_threshold = child.text().as_double(0.5);
+					m_voicing_threshold = child.text().as_double(m_voicing_threshold);
 				}
 				else if (child.name() == str("TimeStep"))
 				{
-					m_time_step = child.text().as_double(0.01);
+					m_time_step = child.text().as_double(m_time_step);
 				}
 				else if (child.name() == str("OctaveJumpCost"))
 				{
-					m_octave_jump_cost = child.text().as_double(0.35);
+					m_octave_jump_cost = child.text().as_double(m_octave_jump_cost);
 				}
 				else if (child.name() == str("VoicingCost"))
 				{
-					m_voicing_cost = child.text().as_double(0.14);
+					m_voicing_cost = child.text().as_double(m_voicing_cost);
 				}
 				else if (child.name() == str("SilenceThreshold"))
 				{
-					m_silence_threshold = child.text().as_double(0.03);
+					m_silence_threshold = child.text().as_double(m_silence_threshold);
 				}
 				else if (child.name() == str("OctaveCost"))
 				{
-					m_octave_cost = child.text().as_double(0.01);
+					m_octave_cost = child.text().as_double(m_octave_cost);
 				}
 				else if (child.name() == str("UseGaussian"))
 				{
-					m_use_gaussian = child.text().as_bool(false);
+					m_use_gaussian = child.text().as_bool(m_use_gaussian);
 				}
 				else if (child.name() == str("Series"))
 				{
-					m_series = child.text().as_bool(true);
+					m_series = child.text().as_bool(m_series);
 				}
 				else if (child.name() == str("NPointAverage"))
 				{
-					m_average = child.text().as_bool(false);
+					m_average = child.text().as_bool(m_average);
 				}
 				else if (child.name() == str("Layout"))
 				{
@@ -569,19 +571,19 @@ void PitchQuery::load()
 				}
 				else if (child.name() == str("Semitones"))
 				{
-					m_semitones = child.text().as_bool(false);
+					m_semitones = child.text().as_bool(m_semitones);
 				}
 				else if (child.name() == str("SemitoneReference"))
 				{
-					m_semitone_ref = child.text().as_double(100);
+					m_semitone_ref = child.text().as_double(m_semitone_ref);
 				}
 				else if (child.name() == str("ERB"))
 				{
-					m_erb = child.text().as_bool(false);
+					m_erb = child.text().as_bool(m_erb);
 				}
 				else if (child.name() == str("OutputTime"))
 				{
-					m_output_time = child.text().as_bool(false);
+					m_output_time = child.text().as_bool(m_output_time);
 				}
 			}
 		}
@@ -593,7 +595,7 @@ void PitchQuery::load()
 			}
 			auto show_attr = node.attribute("show");
 			if (show_attr) {
-				m_show_params = show_attr.as_bool(true);
+				m_show_params = show_attr.as_bool(m_show_params);
 			}
 			m_override_levels.clear();
 			for (auto level = node.first_child(); level; level = level.next_sibling())

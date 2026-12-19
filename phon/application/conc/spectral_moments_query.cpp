@@ -117,27 +117,29 @@ Array<String> SpectralMomentsQuery::build_base_headers() const
 void SpectralMomentsQuery::clear()
 {
 	Query::clear();
+	// Back to the values of a new query: the defaults are written once, in the class definition.
+	auto d = Handle<SpectralMomentsQuery>::make(nullptr, String());
 	m_points.clear();
-	m_step = 0.005;
-	m_method = Method::Midpoint;
-	m_window_duration = 0.025;
-	m_window_type = speech::WindowType::Gaussian;
-	m_min_freq = 0;
-	m_max_freq = 0;
-	m_preemph = 50.0;
-	m_use_preemph = true;
-	m_frames = 1;
-	m_keep_inside = true;
-	m_out_cog = true;
-	m_out_spread = true;
-	m_out_skewness = true;
-	m_out_kurtosis = true;
-	m_out_flatness = true;
-	m_flatness_linear = false;
-	m_series = true;
-	m_average = false;
-	m_initial_layout = Concordance::Layout::Wide;
-	m_output_time = false;
+	m_step = d->m_step;
+	m_method = d->m_method;
+	m_window_duration = d->m_window_duration;
+	m_window_type = d->m_window_type;
+	m_min_freq = d->m_min_freq;
+	m_max_freq = d->m_max_freq;
+	m_preemph = d->m_preemph;
+	m_use_preemph = d->m_use_preemph;
+	m_frames = d->m_frames;
+	m_keep_inside = d->m_keep_inside;
+	m_out_cog = d->m_out_cog;
+	m_out_spread = d->m_out_spread;
+	m_out_skewness = d->m_out_skewness;
+	m_out_kurtosis = d->m_out_kurtosis;
+	m_out_flatness = d->m_out_flatness;
+	m_flatness_linear = d->m_flatness_linear;
+	m_series = d->m_series;
+	m_average = d->m_average;
+	m_initial_layout = d->m_initial_layout;
+	m_output_time = d->m_output_time;
 }
 
 Handle<Concordance> SpectralMomentsQuery::execute()
@@ -475,7 +477,7 @@ void SpectralMomentsQuery::load()
 				}
 				else if (child.name() == str("Step"))
 				{
-					m_step = child.text().as_double(0.005);
+					m_step = child.text().as_double(m_step);
 					if (m_step <= 0) m_step = 0.005;
 				}
 				else if (child.name() == str("Points"))
@@ -491,11 +493,11 @@ void SpectralMomentsQuery::load()
 				}
 				else if (child.name() == str("Series"))
 				{
-					m_series = child.text().as_bool(true);
+					m_series = child.text().as_bool(m_series);
 				}
 				else if (child.name() == str("NPointAverage"))
 				{
-					m_average = child.text().as_bool(false);
+					m_average = child.text().as_bool(m_average);
 				}
 				else if (child.name() == str("Layout"))
 				{
@@ -504,7 +506,7 @@ void SpectralMomentsQuery::load()
 				}
 				else if (child.name() == str("WindowDuration"))
 				{
-					m_window_duration = child.text().as_double(0.025);
+					m_window_duration = child.text().as_double(m_window_duration);
 				}
 				else if (child.name() == str("WindowType"))
 				{
@@ -512,47 +514,47 @@ void SpectralMomentsQuery::load()
 				}
 				else if (child.name() == str("MinFrequency"))
 				{
-					m_min_freq = child.text().as_double(0);
+					m_min_freq = child.text().as_double(m_min_freq);
 				}
 				else if (child.name() == str("MaxFrequency"))
 				{
-					m_max_freq = child.text().as_double(0);
+					m_max_freq = child.text().as_double(m_max_freq);
 				}
 				else if (child.name() == str("Preemphasis"))
 				{
-					m_preemph = child.text().as_double(50.0);
+					m_preemph = child.text().as_double(m_preemph);
 				}
 				else if (child.name() == str("UsePreemphasis"))
 				{
-					m_use_preemph = child.text().as_bool(true);
+					m_use_preemph = child.text().as_bool(m_use_preemph);
 				}
 				else if (child.name() == str("Frames"))
 				{
-					m_frames = std::max(child.text().as_int(1), 1);
+					m_frames = std::max(child.text().as_int(m_frames), 1);
 				}
 				else if (child.name() == str("KeepFramesInside"))
 				{
-					m_keep_inside = child.text().as_bool(true);
+					m_keep_inside = child.text().as_bool(m_keep_inside);
 				}
 				else if (child.name() == str("OutputCOG"))
 				{
-					m_out_cog = child.text().as_bool(true);
+					m_out_cog = child.text().as_bool(m_out_cog);
 				}
 				else if (child.name() == str("OutputSpread"))
 				{
-					m_out_spread = child.text().as_bool(true);
+					m_out_spread = child.text().as_bool(m_out_spread);
 				}
 				else if (child.name() == str("OutputSkewness"))
 				{
-					m_out_skewness = child.text().as_bool(true);
+					m_out_skewness = child.text().as_bool(m_out_skewness);
 				}
 				else if (child.name() == str("OutputKurtosis"))
 				{
-					m_out_kurtosis = child.text().as_bool(true);
+					m_out_kurtosis = child.text().as_bool(m_out_kurtosis);
 				}
 				else if (child.name() == str("OutputFlatness"))
 				{
-					m_out_flatness = child.text().as_bool(true);
+					m_out_flatness = child.text().as_bool(m_out_flatness);
 				}
 				else if (child.name() == str("FlatnessScale"))
 				{
@@ -560,7 +562,7 @@ void SpectralMomentsQuery::load()
 				}
 				else if (child.name() == str("OutputTime"))
 				{
-					m_output_time = child.text().as_bool(false);
+					m_output_time = child.text().as_bool(m_output_time);
 				}
 			}
 		}

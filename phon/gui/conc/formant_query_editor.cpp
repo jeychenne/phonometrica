@@ -123,6 +123,8 @@ QWidget *FormantQueryEditor::createSearchPanel()
 
 QWidget *FormantQueryEditor::createFormantSettingsPanel()
 {
+	// The values a new query has (formant_query.hpp), shown until a query is loaded.
+	auto defaults = Handle<FormantQuery>::make(nullptr, String());
 	auto *group = new QuerySection(tr("Formant analysis"));
 	auto *outer = new QVBoxLayout(group->body());
 
@@ -132,18 +134,18 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	shared_row->addWidget(new QLabel(tr("Number of formants:")));
 	m_nformant_spin = new QSpinBox;
 	m_nformant_spin->setRange(2, 7);
-	m_nformant_spin->setValue(3);
+	m_nformant_spin->setValue(defaults->nformant());
 	shared_row->addWidget(m_nformant_spin);
 
 	shared_row->addSpacing(10);
 	shared_row->addWidget(new QLabel(tr("Max bandwidth (Hz):")));
-	m_max_bw_edit = new QLineEdit("400");
+	m_max_bw_edit = new QLineEdit(QString::number(defaults->max_bandwidth()));
 	m_max_bw_edit->setFixedWidth(60);
 	shared_row->addWidget(m_max_bw_edit);
 
 	shared_row->addSpacing(10);
 	shared_row->addWidget(new QLabel(tr("Window size (s):")));
-	m_win_size_edit = new QLineEdit("0.025");
+	m_win_size_edit = new QLineEdit(QString::number(defaults->window_size()));
 	m_win_size_edit->setFixedWidth(60);
 	shared_row->addWidget(m_win_size_edit);
 
@@ -174,14 +176,14 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	auto *manual_layout = new QHBoxLayout(manual_page);
 	manual_layout->setContentsMargins(0, 0, 0, 0);
 	manual_layout->addWidget(new QLabel(tr("Max frequency (Hz):")));
-	m_max_freq_edit = new QLineEdit("5500");
+	m_max_freq_edit = new QLineEdit(QString::number(defaults->max_frequency()));
 	m_max_freq_edit->setFixedWidth(60);
 	manual_layout->addWidget(m_max_freq_edit);
 	manual_layout->addSpacing(10);
 	manual_layout->addWidget(new QLabel(tr("LPC order:")));
 	m_lpc_order_spin = new QSpinBox;
 	m_lpc_order_spin->setRange(4, 30);
-	m_lpc_order_spin->setValue(10);
+	m_lpc_order_spin->setValue(defaults->lpc_order());
 	manual_layout->addWidget(m_lpc_order_spin);
 	manual_layout->addStretch();
 	m_method_stack->addWidget(manual_page);
@@ -211,16 +213,16 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	freq_row->addWidget(new QLabel(tr("Max frequency (Hz) from:")));
 	// Default: Barreda's range for medium-height speakers (roughly adult women), the middle of his recommendations.
 	// A range wider than these is not safer: very wrong maximum frequencies yield smooth but wrong analyses.
-	m_auto_freq_low_edit = new QLineEdit("5000");
+	m_auto_freq_low_edit = new QLineEdit(QString::number(defaults->max_freq_low()));
 	m_auto_freq_low_edit->setFixedWidth(60);
 	freq_row->addWidget(m_auto_freq_low_edit);
 	freq_row->addWidget(new QLabel(tr("to:")));
-	m_auto_freq_high_edit = new QLineEdit("7000");
+	m_auto_freq_high_edit = new QLineEdit(QString::number(defaults->max_freq_high()));
 	m_auto_freq_high_edit->setFixedWidth(60);
 	freq_row->addWidget(m_auto_freq_high_edit);
 	m_auto_freq_step_label = new QLabel(tr("step:"));
 	freq_row->addWidget(m_auto_freq_step_label);
-	m_auto_freq_step_edit = new QLineEdit("250");
+	m_auto_freq_step_edit = new QLineEdit(QString::number(defaults->freq_step()));
 	m_auto_freq_step_edit->setFixedWidth(60);
 	freq_row->addWidget(m_auto_freq_step_edit);
 	freq_row->addStretch();
@@ -250,13 +252,13 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	ft_layout->addWidget(new QLabel(tr("Steps:")), 1, 0);
 	m_ft_steps_spin = new QSpinBox;
 	m_ft_steps_spin->setRange(2, 100);
-	m_ft_steps_spin->setValue(20);
+	m_ft_steps_spin->setValue(defaults->fast_track_steps());
 	m_ft_steps_spin->setToolTip(tr("Number of maximum frequencies analysed, evenly spaced over the range"));
 	ft_layout->addWidget(m_ft_steps_spin, 1, 1, Qt::AlignLeft);
 	ft_layout->addWidget(new QLabel(tr("Coefficients:")), 1, 2);
 	m_ft_coeffs_spin = new QSpinBox;
 	m_ft_coeffs_spin->setRange(1, 15);
-	m_ft_coeffs_spin->setValue(5);
+	m_ft_coeffs_spin->setValue(defaults->fast_track_coefficients());
 	m_ft_coeffs_spin->setToolTip(tr("Number of cosine terms in the smooth model of each formant track "
 	                                "(more terms follow faster movements)"));
 	ft_layout->addWidget(m_ft_coeffs_spin, 1, 3, Qt::AlignLeft);
@@ -264,6 +266,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	m_ft_values_combo = new QComboBox;
 	m_ft_values_combo->addItem(tr("Smooth tracks"));
 	m_ft_values_combo->addItem(tr("Raw LPC values"));
+	m_ft_values_combo->setCurrentIndex(defaults->fast_track_smooth() ? 0 : 1);
 	m_ft_values_combo->setToolTip(tr("Smooth tracks: formants read from the fitted curves, as in Fast Track. "
 	                                 "Raw LPC values: formants measured with the selected maximum frequency."));
 	ft_layout->addWidget(m_ft_values_combo, 0, 3);
@@ -297,12 +300,12 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	lpc_row->addWidget(new QLabel(tr("LPC order from:")));
 	m_auto_lpc_low_spin = new QSpinBox;
 	m_auto_lpc_low_spin->setRange(4, 30);
-	m_auto_lpc_low_spin->setValue(8);
+	m_auto_lpc_low_spin->setValue(defaults->lpc_order_low());
 	lpc_row->addWidget(m_auto_lpc_low_spin);
 	lpc_row->addWidget(new QLabel(tr("to:")));
 	m_auto_lpc_high_spin = new QSpinBox;
 	m_auto_lpc_high_spin->setRange(4, 30);
-	m_auto_lpc_high_spin->setValue(14);
+	m_auto_lpc_high_spin->setValue(defaults->lpc_order_high());
 	lpc_row->addWidget(m_auto_lpc_high_spin);
 	lpc_row->addStretch();
 	auto_layout->addWidget(m_auto_lpc_row);
@@ -403,7 +406,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	loc_row->addWidget(m_midpoint_radio);
 	loc_row->addWidget(m_npoint_radio);
 	m_npoint_edit = new QLineEdit;
-	m_npoint_edit->setPlaceholderText("25 50 75");
+	m_npoint_edit->setPlaceholderText(query_kit::defaultPointsText());
 	m_npoint_edit->setEnabled(false);
 	m_npoint_edit->setFixedWidth(120);
 	loc_row->addWidget(m_npoint_edit);
@@ -459,7 +462,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	});
 	connect(m_npoint_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
-			m_npoint_edit->setText("25 50 75");
+			m_npoint_edit->setText(query_kit::defaultPointsText());
 			m_npoint_edit->setEnabled(true);
 			m_wide_radio->setEnabled(true);
 			m_long_radio->setEnabled(true);
@@ -468,7 +471,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	});
 	connect(m_step_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
-			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText("5");
+			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText(query_kit::defaultStepText());
 			m_step_edit->setEnabled(true);
 			m_npoint_edit->clear(); m_npoint_edit->setEnabled(false);
 			// The number of points varies across matches: only the long format is possible.

@@ -171,7 +171,7 @@ private:
 
 	Method m_method = Method::Midpoint;
 	Array<double> m_points;
-	double m_step = 0.005;         // seconds, used when method == Step
+	double m_step = default_measurement_step;         // seconds, used when method == Step
 
 	// Analysis settings
 	double m_window_duration = 0.025;   // seconds (25 ms, typical for fricatives)

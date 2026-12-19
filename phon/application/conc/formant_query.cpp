@@ -152,36 +152,38 @@ Array<String> FormantQuery::build_base_headers() const
 void FormantQuery::clear()
 {
 	Query::clear();
+	// Back to the values of a new query: the defaults are written once, in the class definition.
+	auto d = Handle<FormantQuery>::make(nullptr, String());
 	m_points.clear();
-	m_step = 0.005;
-	m_method = Method::Midpoint;
-	m_nformant = 3;
-	m_win_size = 0.025;
-	m_max_bandwidth = 400;
-	m_max_freq = 5500;
-	m_lpc_order = 11;
-	m_automatic = false;
-	m_auto_method = AutoMethod::FastTrack;
-	m_ft_steps = 20;
-	m_ft_coeffs = 5;
-	m_ft_smooth = true;
-	m_consensus = false;
-	m_speaker_property = String();
-	m_label_property = String();
-	m_label_target = 0;
-	m_lambda_s = 0.5;
-	m_max_freq1 = 4000;
-	m_max_freq2 = 6000;
-	m_freq_step = 500;
-	m_lpc_order1 = 10;
-	m_lpc_order2 = 12;
-	m_series = true;
-	m_average = false;
-	m_initial_layout = Concordance::Layout::Wide;
-	m_bandwidth = false;
-	m_erb = false;
-	m_bark = false;
-	m_output_time = false;
+	m_step = d->m_step;
+	m_method = d->m_method;
+	m_nformant = d->m_nformant;
+	m_win_size = d->m_win_size;
+	m_max_bandwidth = d->m_max_bandwidth;
+	m_max_freq = d->m_max_freq;
+	m_lpc_order = d->m_lpc_order;
+	m_automatic = d->m_automatic;
+	m_auto_method = d->m_auto_method;
+	m_ft_steps = d->m_ft_steps;
+	m_ft_coeffs = d->m_ft_coeffs;
+	m_ft_smooth = d->m_ft_smooth;
+	m_consensus = d->m_consensus;
+	m_speaker_property = d->m_speaker_property;
+	m_label_property = d->m_label_property;
+	m_label_target = d->m_label_target;
+	m_lambda_s = d->m_lambda_s;
+	m_max_freq1 = d->m_max_freq1;
+	m_max_freq2 = d->m_max_freq2;
+	m_freq_step = d->m_freq_step;
+	m_lpc_order1 = d->m_lpc_order1;
+	m_lpc_order2 = d->m_lpc_order2;
+	m_series = d->m_series;
+	m_average = d->m_average;
+	m_initial_layout = d->m_initial_layout;
+	m_bandwidth = d->m_bandwidth;
+	m_erb = d->m_erb;
+	m_bark = d->m_bark;
+	m_output_time = d->m_output_time;
 	m_override_category.clear();
 	m_override_levels.clear();
 }
@@ -930,7 +932,7 @@ void FormantQuery::load()
 				}
 				else if (child.name() == str("Step"))
 				{
-					m_step = child.text().as_double(0.005);
+					m_step = child.text().as_double(m_step);
 					if (m_step <= 0) m_step = 0.005;
 				}
 				else if (child.name() == str("Points"))
@@ -947,19 +949,19 @@ void FormantQuery::load()
 				}
 				else if (child.name() == str("Nformant"))
 				{
-					m_nformant = child.text().as_int(3);
+					m_nformant = child.text().as_int(m_nformant);
 				}
 				else if (child.name() == str("WindowSize"))
 				{
-					m_win_size = child.text().as_double(0.025);
+					m_win_size = child.text().as_double(m_win_size);
 				}
 				else if (child.name() == str("MaxBandwidth"))
 				{
-					m_max_bandwidth = child.text().as_double(400);
+					m_max_bandwidth = child.text().as_double(m_max_bandwidth);
 				}
 				else if (child.name() == str("Automatic"))
 				{
-					m_automatic = child.text().as_bool(false);
+					m_automatic = child.text().as_bool(m_automatic);
 				}
 				else if (child.name() == str("AutoMethod"))
 				{
@@ -970,19 +972,19 @@ void FormantQuery::load()
 				}
 				else if (child.name() == str("FastTrackSteps"))
 				{
-					m_ft_steps = std::max(2, child.text().as_int(20));
+					m_ft_steps = std::max(2, child.text().as_int(m_ft_steps));
 				}
 				else if (child.name() == str("FastTrackCoefficients"))
 				{
-					m_ft_coeffs = std::max(0, child.text().as_int(5));
+					m_ft_coeffs = std::max(0, child.text().as_int(m_ft_coeffs));
 				}
 				else if (child.name() == str("FastTrackSmooth"))
 				{
-					m_ft_smooth = child.text().as_bool(true);
+					m_ft_smooth = child.text().as_bool(m_ft_smooth);
 				}
 				else if (child.name() == str("Consensus"))
 				{
-					m_consensus = child.text().as_bool(false);
+					m_consensus = child.text().as_bool(m_consensus);
 				}
 				else if (child.name() == str("SpeakerProperty"))
 				{
@@ -994,47 +996,47 @@ void FormantQuery::load()
 				}
 				else if (child.name() == str("LabelTarget"))
 				{
-					m_label_target = child.text().as_int(0);
+					m_label_target = child.text().as_int(m_label_target);
 				}
 				else if (child.name() == str("LambdaS"))
 				{
-					m_lambda_s = child.text().as_double(0.5);
+					m_lambda_s = child.text().as_double(m_lambda_s);
 				}
 				else if (child.name() == str("MaxFrequency"))
 				{
-					m_max_freq = child.text().as_double(5500);
+					m_max_freq = child.text().as_double(m_max_freq);
 				}
 				else if (child.name() == str("LpcOrder"))
 				{
-					m_lpc_order = child.text().as_int(11);
+					m_lpc_order = child.text().as_int(m_lpc_order);
 				}
 				else if (child.name() == str("MaxFreqLow"))
 				{
-					m_max_freq1 = child.text().as_double(4000);
+					m_max_freq1 = child.text().as_double(m_max_freq1);
 				}
 				else if (child.name() == str("MaxFreqHigh"))
 				{
-					m_max_freq2 = child.text().as_double(6000);
+					m_max_freq2 = child.text().as_double(m_max_freq2);
 				}
 				else if (child.name() == str("FreqStep"))
 				{
-					m_freq_step = child.text().as_double(500);
+					m_freq_step = child.text().as_double(m_freq_step);
 				}
 				else if (child.name() == str("LpcOrderLow"))
 				{
-					m_lpc_order1 = child.text().as_int(10);
+					m_lpc_order1 = child.text().as_int(m_lpc_order1);
 				}
 				else if (child.name() == str("LpcOrderHigh"))
 				{
-					m_lpc_order2 = child.text().as_int(12);
+					m_lpc_order2 = child.text().as_int(m_lpc_order2);
 				}
 				else if (child.name() == str("Series"))
 				{
-					m_series = child.text().as_bool(true);
+					m_series = child.text().as_bool(m_series);
 				}
 				else if (child.name() == str("NPointAverage"))
 				{
-					m_average = child.text().as_bool(false);
+					m_average = child.text().as_bool(m_average);
 				}
 				else if (child.name() == str("Layout"))
 				{
@@ -1043,19 +1045,19 @@ void FormantQuery::load()
 				}
 				else if (child.name() == str("Bandwidth"))
 				{
-					m_bandwidth = child.text().as_bool(false);
+					m_bandwidth = child.text().as_bool(m_bandwidth);
 				}
 				else if (child.name() == str("ERB"))
 				{
-					m_erb = child.text().as_bool(false);
+					m_erb = child.text().as_bool(m_erb);
 				}
 				else if (child.name() == str("Bark"))
 				{
-					m_bark = child.text().as_bool(false);
+					m_bark = child.text().as_bool(m_bark);
 				}
 				else if (child.name() == str("OutputTime"))
 				{
-					m_output_time = child.text().as_bool(false);
+					m_output_time = child.text().as_bool(m_output_time);
 				}
 			}
 		}
@@ -1067,7 +1069,7 @@ void FormantQuery::load()
 			}
 			auto show_attr = node.attribute("show");
 			if (show_attr) {
-				m_show_params = show_attr.as_bool(true);
+				m_show_params = show_attr.as_bool(m_show_params);
 			}
 			m_override_levels.clear();
 			for (auto level = node.first_child(); level; level = level.next_sibling())

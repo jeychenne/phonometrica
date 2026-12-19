@@ -103,15 +103,30 @@ QWidget *SpectralMomentsQueryEditor::createSearchPanel()
 	return group;
 }
 
+// Show a window type in the window menu.
+static void selectWindowType(QComboBox *combo, speech::WindowType wt)
+{
+	switch (wt) {
+		case speech::WindowType::Hann:        combo->setCurrentText("Hann"); break;
+		case speech::WindowType::Gaussian:    combo->setCurrentText("Gaussian"); break;
+		case speech::WindowType::Blackman:    combo->setCurrentText("Blackman"); break;
+		case speech::WindowType::Bartlett:    combo->setCurrentText("Bartlett"); break;
+		case speech::WindowType::Rectangular: combo->setCurrentText("Rectangular"); break;
+		default:                              combo->setCurrentText("Hamming"); break;
+	}
+}
+
 QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 {
+	// The values a new query has (spectral_moments_query.hpp), shown until a query is loaded.
+	auto defaults = Handle<SpectralMomentsQuery>::make(nullptr, String());
 	auto *group = new QuerySection(tr("Spectral shape"));
 	auto *outer = new QVBoxLayout(group->body());
 
 	// ── Analysis parameters ──────────────────────────────────────────────
 	auto *param_row1 = new QHBoxLayout;
 	param_row1->addWidget(new QLabel(tr("Window (s):")));
-	m_window_duration_edit = new QLineEdit("0.025");
+	m_window_duration_edit = new QLineEdit(QString::number(defaults->window_duration()));
 	m_window_duration_edit->setFixedWidth(70);
 	m_window_duration_edit->setToolTip(tr("Analysis window duration in seconds (default 25 ms for fricatives)"));
 	param_row1->addWidget(m_window_duration_edit);
@@ -120,13 +135,13 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	param_row1->addWidget(new QLabel(tr("Window type:")));
 	m_window_type_combo = new QComboBox;
 	m_window_type_combo->addItems({"Gaussian", "Hamming", "Hann", "Blackman", "Bartlett", "Rectangular"});
-	m_window_type_combo->setCurrentIndex(0);
+	selectWindowType(m_window_type_combo, defaults->window_type());
 	m_window_type_combo->setFixedWidth(110);
 	param_row1->addWidget(m_window_type_combo);
 
 	param_row1->addSpacing(10);
 	param_row1->addWidget(new QLabel(tr("Frames:")));
-	m_frames_edit = new QLineEdit("1");
+	m_frames_edit = new QLineEdit(QString::number(defaults->frame_count()));
 	m_frames_edit->setFixedWidth(50);
 	m_frames_edit->setToolTip(tr("Number of overlapping windows whose spectra are averaged (Welch's method). The "
 	                             "windows overlap by half and are centred on the measurement point, so that n "
@@ -134,7 +149,7 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	                             "flatness in particular. 1 = a single window."));
 	param_row1->addWidget(m_frames_edit);
 	m_keep_inside_check = new QCheckBox(tr("Keep frames inside the interval"));
-	m_keep_inside_check->setChecked(true);
+	m_keep_inside_check->setChecked(defaults->keep_frames_inside());
 	m_keep_inside_check->setToolTip(tr("Do not measure outside the matched interval: near its boundaries, the frames are "
 	                                   "moved inside the interval, and an interval shorter than the frames is not "
 	                                   "measured. Otherwise, the frames include the neighbouring sounds."));
@@ -144,23 +159,23 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 
 	auto *param_row2 = new QHBoxLayout;
 	param_row2->addWidget(new QLabel(tr("Min freq (Hz):")));
-	m_min_freq_edit = new QLineEdit("0");
+	m_min_freq_edit = new QLineEdit(QString::number(defaults->min_frequency()));
 	m_min_freq_edit->setFixedWidth(70);
 	param_row2->addWidget(m_min_freq_edit);
 
 	param_row2->addSpacing(10);
 	param_row2->addWidget(new QLabel(tr("Max freq (Hz):")));
-	m_max_freq_edit = new QLineEdit("0");
+	m_max_freq_edit = new QLineEdit(QString::number(defaults->max_frequency()));
 	m_max_freq_edit->setFixedWidth(70);
 	m_max_freq_edit->setToolTip(tr("0 = Nyquist frequency"));
 	param_row2->addWidget(m_max_freq_edit);
 
 	param_row2->addSpacing(10);
 	m_preemph_check = new QCheckBox(tr("Pre-emphasis (Hz):"));
-	m_preemph_check->setChecked(true);
+	m_preemph_check->setChecked(defaults->use_preemphasis());
 	m_preemph_check->setToolTip(tr("Apply 6 dB/octave pre-emphasis to compensate for spectral tilt"));
 	param_row2->addWidget(m_preemph_check);
-	m_preemph_edit = new QLineEdit("50");
+	m_preemph_edit = new QLineEdit(QString::number(defaults->preemphasis()));
 	m_preemph_edit->setFixedWidth(50);
 	m_preemph_edit->setToolTip(tr("Pre-emphasis threshold frequency in Hz"));
 	param_row2->addWidget(m_preemph_edit);
@@ -209,7 +224,7 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	loc_row->addWidget(m_midpoint_radio);
 	loc_row->addWidget(m_npoint_radio);
 	m_npoint_edit = new QLineEdit;
-	m_npoint_edit->setPlaceholderText("25 50 75");
+	m_npoint_edit->setPlaceholderText(query_kit::defaultPointsText());
 	m_npoint_edit->setEnabled(false);
 	m_npoint_edit->setFixedWidth(120);
 	loc_row->addWidget(m_npoint_edit);
@@ -255,13 +270,13 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 			m_wide_radio->setEnabled(false); m_long_radio->setEnabled(false); m_average_check->setEnabled(false); }
 	});
 	connect(m_npoint_radio, &QRadioButton::toggled, this, [this](bool on) {
-		if (on) { m_npoint_edit->setText("25 50 75"); m_npoint_edit->setEnabled(true);
+		if (on) { m_npoint_edit->setText(query_kit::defaultPointsText()); m_npoint_edit->setEnabled(true);
 			m_wide_radio->setEnabled(true); m_long_radio->setEnabled(true);
 			m_average_check->setEnabled(m_wide_radio->isChecked()); }
 	});
 	connect(m_step_radio, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) {
-			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText("5");
+			if (m_step_edit->text().trimmed().isEmpty()) m_step_edit->setText(query_kit::defaultStepText());
 			m_step_edit->setEnabled(true);
 			m_npoint_edit->clear(); m_npoint_edit->setEnabled(false);
 			// The number of points varies across matches: only the long format is possible.
@@ -604,18 +619,7 @@ void SpectralMomentsQueryEditor::loadQuery()
 
 	// Analysis parameters
 	m_window_duration_edit->setText(QString::number(m_query->window_duration(), 'f', 4));
-	// Set window type combo
-	auto set_window_combo = [&](speech::WindowType wt) {
-		switch (wt) {
-			case speech::WindowType::Hann:        m_window_type_combo->setCurrentText("Hann"); break;
-			case speech::WindowType::Gaussian:    m_window_type_combo->setCurrentText("Gaussian"); break;
-			case speech::WindowType::Blackman:    m_window_type_combo->setCurrentText("Blackman"); break;
-			case speech::WindowType::Bartlett:    m_window_type_combo->setCurrentText("Bartlett"); break;
-			case speech::WindowType::Rectangular: m_window_type_combo->setCurrentText("Rectangular"); break;
-			default:                              m_window_type_combo->setCurrentText("Hamming"); break;
-		}
-	};
-	set_window_combo(m_query->window_type());
+	selectWindowType(m_window_type_combo, m_query->window_type());
 
 	m_min_freq_edit->setText(QString::number(m_query->min_frequency(), 'f', 0));
 	m_max_freq_edit->setText(QString::number(m_query->max_frequency(), 'f', 0));

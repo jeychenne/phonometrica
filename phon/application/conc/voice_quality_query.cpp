@@ -105,30 +105,32 @@ Array<String> VoiceQualityQuery::build_headers() const
 void VoiceQualityQuery::clear()
 {
 	Query::clear();
-	m_f0_min = 75.0;
-	m_f0_max = 600.0;
-	m_out_num_pulses       = true;
-	m_out_voicing          = true;
-	m_out_mean_period      = false;
-	m_out_mean_f0          = true;
-	m_out_jitter_local     = true;
-	m_out_jitter_local_abs = false;
-	m_out_jitter_rap       = false;
-	m_out_jitter_ppq5      = false;
-	m_out_jitter_ddp       = false;
-	m_out_shimmer_local    = true;
-	m_out_shimmer_local_db = false;
-	m_out_shimmer_apq3     = false;
-	m_out_shimmer_apq5     = false;
-	m_out_shimmer_apq11    = false;
-	m_out_hnr              = true;
-	m_out_h1h2             = false;
-	m_out_h1h2_corrected   = false;
+	// Back to the values of a new query: the defaults are written once, in the class definition.
+	auto d = Handle<VoiceQualityQuery>::make(nullptr, String());
+	m_f0_min = d->m_f0_min;
+	m_f0_max = d->m_f0_max;
+	m_out_num_pulses       = d->m_out_num_pulses;
+	m_out_voicing          = d->m_out_voicing;
+	m_out_mean_period      = d->m_out_mean_period;
+	m_out_mean_f0          = d->m_out_mean_f0;
+	m_out_jitter_local     = d->m_out_jitter_local;
+	m_out_jitter_local_abs = d->m_out_jitter_local_abs;
+	m_out_jitter_rap       = d->m_out_jitter_rap;
+	m_out_jitter_ppq5      = d->m_out_jitter_ppq5;
+	m_out_jitter_ddp       = d->m_out_jitter_ddp;
+	m_out_shimmer_local    = d->m_out_shimmer_local;
+	m_out_shimmer_local_db = d->m_out_shimmer_local_db;
+	m_out_shimmer_apq3     = d->m_out_shimmer_apq3;
+	m_out_shimmer_apq5     = d->m_out_shimmer_apq5;
+	m_out_shimmer_apq11    = d->m_out_shimmer_apq11;
+	m_out_hnr              = d->m_out_hnr;
+	m_out_h1h2             = d->m_out_h1h2;
+	m_out_h1h2_corrected   = d->m_out_h1h2_corrected;
 	reset_formant_parameters();
 	m_instant_target_count.store(0, std::memory_order_relaxed);
 	m_override_category.clear();
 	m_override_levels.clear();
-	m_show_params = true;
+	m_show_params = d->m_show_params;
 }
 
 Handle<Concordance> VoiceQualityQuery::execute()
@@ -446,25 +448,25 @@ void VoiceQualityQuery::load()
 		{
 			for (auto child = node.first_child(); child; child = child.next_sibling())
 			{
-				if      (child.name() == str("F0Min"))                m_f0_min = child.text().as_double(75.0);
-				else if (child.name() == str("F0Max"))                m_f0_max = child.text().as_double(600.0);
-				else if (child.name() == str("OutputNumPulses"))      m_out_num_pulses       = child.text().as_bool(true);
-				else if (child.name() == str("OutputVoicing"))        m_out_voicing          = child.text().as_bool(true);
-				else if (child.name() == str("OutputMeanPeriod"))     m_out_mean_period      = child.text().as_bool(false);
-				else if (child.name() == str("OutputMeanF0"))         m_out_mean_f0          = child.text().as_bool(true);
-				else if (child.name() == str("OutputJitterLocal"))    m_out_jitter_local     = child.text().as_bool(true);
-				else if (child.name() == str("OutputJitterLocalAbs")) m_out_jitter_local_abs = child.text().as_bool(false);
-				else if (child.name() == str("OutputJitterRap"))      m_out_jitter_rap       = child.text().as_bool(false);
-				else if (child.name() == str("OutputJitterPpq5"))     m_out_jitter_ppq5      = child.text().as_bool(false);
-				else if (child.name() == str("OutputJitterDdp"))      m_out_jitter_ddp       = child.text().as_bool(false);
-				else if (child.name() == str("OutputShimmerLocal"))   m_out_shimmer_local    = child.text().as_bool(true);
-				else if (child.name() == str("OutputShimmerLocalDb")) m_out_shimmer_local_db = child.text().as_bool(false);
-				else if (child.name() == str("OutputShimmerApq3"))    m_out_shimmer_apq3     = child.text().as_bool(false);
-				else if (child.name() == str("OutputShimmerApq5"))    m_out_shimmer_apq5     = child.text().as_bool(false);
-				else if (child.name() == str("OutputShimmerApq11"))   m_out_shimmer_apq11    = child.text().as_bool(false);
-				else if (child.name() == str("OutputHnr"))            m_out_hnr              = child.text().as_bool(true);
-				else if (child.name() == str("OutputH1H2"))           m_out_h1h2             = child.text().as_bool(false);
-				else if (child.name() == str("OutputH1H2Corrected"))  m_out_h1h2_corrected   = child.text().as_bool(false);
+				if      (child.name() == str("F0Min"))                m_f0_min = child.text().as_double(m_f0_min);
+				else if (child.name() == str("F0Max"))                m_f0_max = child.text().as_double(m_f0_max);
+				else if (child.name() == str("OutputNumPulses"))      m_out_num_pulses       = child.text().as_bool(m_out_num_pulses);
+				else if (child.name() == str("OutputVoicing"))        m_out_voicing          = child.text().as_bool(m_out_voicing);
+				else if (child.name() == str("OutputMeanPeriod"))     m_out_mean_period      = child.text().as_bool(m_out_mean_period);
+				else if (child.name() == str("OutputMeanF0"))         m_out_mean_f0          = child.text().as_bool(m_out_mean_f0);
+				else if (child.name() == str("OutputJitterLocal"))    m_out_jitter_local     = child.text().as_bool(m_out_jitter_local);
+				else if (child.name() == str("OutputJitterLocalAbs")) m_out_jitter_local_abs = child.text().as_bool(m_out_jitter_local_abs);
+				else if (child.name() == str("OutputJitterRap"))      m_out_jitter_rap       = child.text().as_bool(m_out_jitter_rap);
+				else if (child.name() == str("OutputJitterPpq5"))     m_out_jitter_ppq5      = child.text().as_bool(m_out_jitter_ppq5);
+				else if (child.name() == str("OutputJitterDdp"))      m_out_jitter_ddp       = child.text().as_bool(m_out_jitter_ddp);
+				else if (child.name() == str("OutputShimmerLocal"))   m_out_shimmer_local    = child.text().as_bool(m_out_shimmer_local);
+				else if (child.name() == str("OutputShimmerLocalDb")) m_out_shimmer_local_db = child.text().as_bool(m_out_shimmer_local_db);
+				else if (child.name() == str("OutputShimmerApq3"))    m_out_shimmer_apq3     = child.text().as_bool(m_out_shimmer_apq3);
+				else if (child.name() == str("OutputShimmerApq5"))    m_out_shimmer_apq5     = child.text().as_bool(m_out_shimmer_apq5);
+				else if (child.name() == str("OutputShimmerApq11"))   m_out_shimmer_apq11    = child.text().as_bool(m_out_shimmer_apq11);
+				else if (child.name() == str("OutputHnr"))            m_out_hnr              = child.text().as_bool(m_out_hnr);
+				else if (child.name() == str("OutputH1H2"))           m_out_h1h2             = child.text().as_bool(m_out_h1h2);
+				else if (child.name() == str("OutputH1H2Corrected"))  m_out_h1h2_corrected   = child.text().as_bool(m_out_h1h2_corrected);
 				else if (child.name() == str("MaxFormant"))           m_max_formant          = child.text().as_double(m_max_formant);
 				else if (child.name() == str("FormantWindow"))        m_formant_window       = child.text().as_double(m_formant_window);
 				else if (child.name() == str("LpcOrder"))             m_lpc_order            = child.text().as_int(m_lpc_order);
@@ -478,7 +480,7 @@ void VoiceQualityQuery::load()
 			}
 			auto show_attr = node.attribute("show");
 			if (show_attr) {
-				m_show_params = show_attr.as_bool(true);
+				m_show_params = show_attr.as_bool(m_show_params);
 			}
 			m_override_levels.clear();
 			for (auto level = node.first_child(); level; level = level.next_sibling())
