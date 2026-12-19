@@ -173,19 +173,39 @@ endif()
 
 target_link_libraries(ggml-cpu PRIVATE ggml-base)
 
-# Architecture flags. We let the compiler target the host CPU by default; builds
-# targeting older machines can override by passing -DGGML_NATIVE=OFF (not implemented
-# here for simplicity — flip these flags manually if you need portable binaries).
-if(NOT MSVC)
-    include(CheckCXXCompilerFlag)
+# Architecture flags. By default, the kernels target a baseline that most computers support, not the CPU of the machine
+# that builds them: a release must run everywhere, and -march=native made one that crashed on any older CPU.
+#   * x86 (Linux, Windows, Intel Macs): AVX2, FMA, F16C and BMI2, i.e. most CPUs since 2013. The application checks for
+#     AVX2 before it runs a model (PHON_GGML_NEEDS_AVX2, see phon/application/speech_cpu.hpp).
+#   * Apple silicon: the M1. Other ARM systems: the compiler's baseline (ARMv8 with NEON).
+# PHON_GGML_NATIVE=ON targets the host CPU instead: faster on recent ones, but never for a binary that is distributed.
+option(PHON_GGML_NATIVE "Compile ggml's CPU kernels for the CPU of this computer (not for distribution)" OFF)
+set(PHON_GGML_ARCH_FLAGS "")
+include(CheckCXXCompilerFlag)
+if(PHON_GGML_NATIVE AND NOT MSVC)
     check_cxx_compiler_flag(-mcpu=native HAS_MCPU_NATIVE)
     check_cxx_compiler_flag(-march=native HAS_MARCH_NATIVE)
     if(HAS_MCPU_NATIVE AND PHON_GGML_ARCH STREQUAL "ARM")
-        target_compile_options(ggml-cpu PRIVATE -mcpu=native)
+        set(PHON_GGML_ARCH_FLAGS -mcpu=native)
     elseif(HAS_MARCH_NATIVE)
-        target_compile_options(ggml-cpu PRIVATE -march=native)
+        set(PHON_GGML_ARCH_FLAGS -march=native)
+    endif()
+elseif(PHON_GGML_ARCH STREQUAL "x86")
+    if(MSVC)
+        # Implies FMA and F16C, which ggml-cpu-impl.h defines for MSVC. Without it, MSVC compiles plain SSE2 code.
+        set(PHON_GGML_ARCH_FLAGS /arch:AVX2)
+    else()
+        set(PHON_GGML_ARCH_FLAGS -msse4.2 -mavx2 -mfma -mf16c -mbmi2)
+    endif()
+    target_compile_definitions(ggml-cpu PUBLIC PHON_GGML_NEEDS_AVX2=1)
+elseif(PHON_GGML_ARCH STREQUAL "ARM" AND APPLE)
+    check_cxx_compiler_flag(-mcpu=apple-m1 HAS_MCPU_APPLE_M1)
+    if(HAS_MCPU_APPLE_M1)
+        set(PHON_GGML_ARCH_FLAGS -mcpu=apple-m1)
     endif()
 endif()
+target_compile_options(ggml-cpu PRIVATE ${PHON_GGML_ARCH_FLAGS})
+message(STATUS "ggml CPU kernels: ${PHON_GGML_ARCH}, flags: ${PHON_GGML_ARCH_FLAGS}")
 
 # On Apple platforms, link Accelerate for the BLAS-adjacent routines ggml-cpu uses
 # when GGML_USE_ACCELERATE is defined. Off by default; opt-in via WHISPER_ACCELERATE.

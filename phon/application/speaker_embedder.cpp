@@ -28,6 +28,7 @@
  ***********************************************************************************************************************/
 
 #include <phon/application/speaker_embedder.hpp>
+#include <phon/application/speech_cpu.hpp>
 #include <phon/application/fbank.hpp>
 
 #include <algorithm>
@@ -245,6 +246,7 @@ struct SpeakerEmbedder::Impl
 			if (t >= 2) break;
 		}
 
+		require_speech_cpu();
 		backend = ggml_backend_cpu_init();
 		if (!backend)
 			throw std::runtime_error("cannot initialise the ggml CPU backend");

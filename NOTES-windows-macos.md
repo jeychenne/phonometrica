@@ -16,6 +16,7 @@ Everything below is either code that has never been compiled on your platform, o
   - At build time it compiles a program, `espeak-ng-compiler`, and runs it to compile the language data (target `espeak-ng-data`). The first build is therefore noticeably longer.
   - If it blocks you, configure with `-DWITH_ESPEAK=OFF`. Forced alignment then falls back to its own pronunciations.
 - **whisper.cpp is unchanged** from `main` (v1.9.6, CPU only). The new wav2vec2 aligner (`phon/application/wav2vec2.cpp`) also uses only the CPU ggml backend, so there is no Metal or BLAS.
+- **ggml's processor flags changed** (2026-12-19, only tested on Linux x86): `/arch:AVX2` with MSVC (there was no flag before), AVX2/FMA/F16C/BMI2 with MinGW and on Intel Macs, `-mcpu=apple-m1` on Apple silicon (was `-mcpu=native`). CMake prints them on the line "ggml CPU kernels". Check that it is right, that transcription works, and that the binary also runs on an older computer than the one that built it. `phon/application/speech_cpu.hpp` has an MSVC branch that has never been compiled.
 - **Bundled fonts** (Inter, JetBrains Mono NL, Noto Sans) are compiled in as Qt resources from `fonts/`. There is nothing to deploy.
 - **The app icons were regenerated** with `tools/make_app_icon.py`: `icons/phonometrica.ico`, `icons/phonometrica.icns`, and `windows.rc`, which also carries version 1.0.0.0. Check that the icon looks right in the Windows taskbar and Explorer, and in the macOS Dock and Finder.
 

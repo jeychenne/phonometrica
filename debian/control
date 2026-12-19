@@ -11,6 +11,7 @@ Build-Depends:
  libqscintilla2-qt6-dev,
  libsndfile1-dev,
  libasound2-dev,
+ libboost-dev,
  python3-sphinx
 Standards-Version: 4.7.0
 Homepage: https://github.com/jeychenne/phonometrica
@@ -19,6 +20,7 @@ Rules-Requires-Root: no
 Package: phonometrica
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: qt6-wayland, qt6-gtk-platformtheme
 Description: Phonetic corpus annotation and analysis
  Phonometrica is an open-source tool for the annotation and analysis
  of speech corpora. It supports multi-layer time-aligned annotations,

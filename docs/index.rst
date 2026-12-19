@@ -68,7 +68,7 @@ Phonometrica |release|
    `Phonometrica-1.0.0.dmg <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/Phonometrica-1.0.0.dmg>`__
 -  macOS (Intel):
    `Phonometrica-1.0.0-intel.dmg <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/Phonometrica-1.0.0-intel.dmg>`__
--  Linux (Debian/Ubuntu):
+-  Linux (Ubuntu 26.04/Mint 27):
    `phonometrica-1.0.0.deb <https://github.com/jeychenne/phonometrica/releases/download/v1.0.0/phonometrica_1.0.0_amd64.deb>`__
 -  source code: `phonometrica-1.0.0.zip <https://github.com/jeychenne/phonometrica/archive/v1.0.0.zip>`__ | `phonometrica-1.0.0.tar.gz <https://github.com/jeychenne/phonometrica/archive/v1.0.0.tar.gz>`__
 

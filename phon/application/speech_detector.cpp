@@ -26,6 +26,7 @@
 
 #if PHON_WITH_WHISPER
 #include <whisper.h>
+#include <phon/application/speech_cpu.hpp>
 #endif
 
 namespace phonometrica {
@@ -45,6 +46,7 @@ static std::vector<SpeechDetector::Region> find_silero_regions(Sound &sound, con
 	if (opts.vad_model_path.empty())
 		throw error("No voice activity detection model was provided");
 
+	require_speech_cpu();
 	auto samples = Transcriber::prepare_samples(sound);
 
 	whisper_vad_context_params cparams = whisper_vad_default_context_params();

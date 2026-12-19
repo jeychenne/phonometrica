@@ -43,6 +43,7 @@
 #include <ggml.h>
 #include <phon/error.hpp>
 #include <phon/application/resampler.hpp>
+#include <phon/application/speech_cpu.hpp>
 #include <phon/engine/types/regex.hpp>
 
 namespace phonometrica {
@@ -899,6 +900,7 @@ void Transcriber::load_model(const String &path)
 	if (m_ctx && m_loaded_model == path)
 		return;
 
+	require_speech_cpu();
 	free_model();
 
 	whisper_context_params cparams = whisper_context_default_params();

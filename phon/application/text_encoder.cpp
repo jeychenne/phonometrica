@@ -31,6 +31,7 @@
  ***********************************************************************************************************************/
 
 #include <phon/application/text_encoder.hpp>
+#include <phon/application/speech_cpu.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -301,6 +302,7 @@ struct TextEncoder::Impl
 		}
 
 		// Allocate the weights on the CPU backend and read them from the file.
+		require_speech_cpu();
 		backend = ggml_backend_cpu_init();
 		if (!backend)
 			throw std::runtime_error("cannot initialise the ggml CPU backend");

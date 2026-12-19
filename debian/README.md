@@ -20,19 +20,18 @@ phonometrica/
 ```
 
 
-## Install build dependencies (on Debian 13 / trixie)
+## Install build dependencies (on Ubuntu 26.04 / Linux Mint 27)
 
 ```bash
 sudo apt install \
   build-essential debhelper cmake \
   qt6-base-dev qt6-svg-dev libqt6printsupport6 \
-  libqscintilla2-qt6-dev libsndfile1-dev libasound2-dev \
+  libqscintilla2-qt6-dev libsndfile1-dev libasound2-dev libboost-dev \
   python3-sphinx devscripts fakeroot lintian
 ```
 
-On Ubuntu 24.04+, the same package names should work. If
-`libqscintilla2-qt6-dev` is missing, try `libqscintilla2-qt6-l10n`
-or build QScintilla from source.
+On Ubuntu, `qt6-base-dev`, `libqscintilla2-qt6-dev` and other packages are
+in the `universe` component, which is enabled by default.
 
 
 ## Build the .deb
@@ -50,20 +49,20 @@ dpkg-buildpackage -us -uc -b --no-sign
 Both commands produce a `.deb` file one directory up:
 
 ```
-../phonometrica_1.0.0-1_amd64.deb
+../phonometrica_1.0.0_amd64.deb
 ```
 
 ## Verify the package
 
 ```bash
 # Lint for policy violations
-lintian ../phonometrica_1.0.0-1_amd64.deb
+lintian ../phonometrica_1.0.0_amd64.deb
 
 # Inspect contents
-dpkg-deb -c ../phonometrica_1.0.0-1_amd64.deb
+dpkg-deb -c ../phonometrica_1.0.0_amd64.deb
 
 # Test install
-sudo dpkg -i ../phonometrica_1.0.0-1_amd64.deb
+sudo dpkg -i ../phonometrica_1.0.0_amd64.deb
 # If dependencies are missing:
 sudo apt -f install
 ```
@@ -78,17 +77,28 @@ sudo apt -f install
 
 ## Cross-distro notes
 
-The resulting .deb works on any distro that has the same or newer
-versions of the linked shared libraries (Qt6, libsndfile, ALSA,
-QScintilla). In practice:
+The .deb requires at least the library versions of the system it was built
+on (glibc, Qt 6, libsndfile, ALSA, QScintilla). In practice, for a package
+built on Ubuntu 26.04 or Linux Mint 27 (glibc 2.43, Qt 6.10):
 
-- **Debian 13 (trixie)** — native target, will work directly
-- **Ubuntu 24.04+** — should work if Qt6 versions are compatible
-- **Ubuntu 24.10 / 25.04** — best match for Debian 13 library versions
+- **Ubuntu 26.04 (resolute)** and **Linux Mint 27** — native targets. Mint 27
+  is based on Ubuntu 26.04, so one package serves both
+- **Ubuntu 24.04, Linux Mint 22, Debian 13 (trixie)** — will not install:
+  their glibc and Qt 6 are too old. Build from source there, or build a
+  separate package in a container or chroot (pbuilder/sbuild) of that system
 
-If you want maximum portability, you can also consider building
-inside a minimal Debian 13 Docker container or chroot (pbuilder/sbuild)
-so the binary links against the oldest supported library versions.
+## Window frames
+
+`qt6-wayland` and `qt6-gtk-platformtheme` are only recommended, but `apt`
+installs them by default. They matter for the look of the application:
+
+- **Ubuntu (GNOME, Wayland)** — GNOME does not draw the title bars of Wayland
+  windows. Qt draws them, with the Adwaita frame of `qt6-wayland`
+- **Linux Mint (Cinnamon)** — in the Wayland session, Phonometrica runs through
+  XWayland so that Cinnamon draws the frames (see `prefers_xwayland()` in
+  `phonometrica.cpp`)
+
+`QT_QPA_PLATFORM=wayland` or `QT_QPA_PLATFORM=xcb` overrides this choice.
 
 
 ## Version bumps

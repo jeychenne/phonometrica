@@ -40,6 +40,18 @@ cmake --build build -j$(sysctl -n hw.logicalcpu)
 
 Replace `6.x.x` with your actual Qt version (e.g. `6.11.0`).
 
+## Processor requirements of the speech models
+
+Transcription, alignment, speaker separation, part of speech tagging and Silero pause detection run on ggml, whose
+kernels are compiled for a baseline that most computers support, on every platform, so that a build can be distributed:
+
+- Intel/AMD (Linux, Windows, Intel Macs): AVX2, i.e. most processors since 2013. On older ones, these features report an
+  error and the rest of the application works.
+- Apple silicon: M1 and later.
+
+For a build that only runs on your own computer, `-DPHON_GGML_NATIVE=ON` targets its processor instead, which can be
+faster (not available with MSVC). **Never use it for a release**: the application could crash on other computers.
+
 ## Tests
 
 Two suites, neither built by a plain `cmake --build`:

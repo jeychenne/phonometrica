@@ -24,10 +24,11 @@ as well.
 macOS 11 (Big Sur) or later is required.
 
 
-Linux (Debian/Ubuntu)
-~~~~~~~~~~~~~~~~~~~~~
+Linux (Ubuntu/Mint)
+~~~~~~~~~~~~~~~~~~~
 
-The official executable is provided for 64-bit architectures. Assuming the ``.deb`` package is in your
+The official package is provided for Ubuntu 26.04 and Linux Mint 27, on 64-bit Intel and AMD processors. On other
+distributions, Phonometrica can be built from source (see below). Assuming the ``.deb`` package is in your
 ``Downloads`` directory, you should be able to install it with the following command:
 
 .. code:: bash
