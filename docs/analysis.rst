@@ -1047,6 +1047,34 @@ on the unit of a slope predictor. Removing the effect named in the warning (or t
 writing the slope in a separate term: ``(1 | speaker) + (0 + x | speaker)``) gives a model with the
 same likelihood. The check is made for frequentist fits.
 
+.. _Separation in mixed models:
+
+**Separation.** Separation (see `Separation`_) is a property of the response and of the fixed effects, and random
+effects do not remove it: when every response is the same in a level of a factor, in a cell of an interaction, or
+beyond some value of a predictor (or every count is 0 in a level), the likelihood keeps increasing as the coefficients
+concerned go to infinity, whatever the random effects. lme4 and glmmTMB return such a fit with huge estimates and
+standard errors, and at most a warning about convergence or the Hessian. Phonometrica detects separation on a fit of
+the fixed effects alone, by the rule of the models without random effects (completed by an exact check of the
+observations closest to the separating boundary, which that fit does not carry all the way to their response), and
+returns the mixed model with a warning
+that comes first, "The data are separated by the fixed effects" (for counts, "The response is 0 in every observation
+of a part of the data that some fixed effects describe on their own"), which names every coefficient that cannot be
+estimated: their estimates, standard errors, tests and intervals are meaningless, in the coefficient table and in the
+post hoc tables, which carry the warning. The model is marked as not well identified. The other coefficients and the
+standard deviations of the random effects are valid: at the limit, the fitted value of a separated observation is its
+response whatever the random effects, so that it tells nothing about the other coefficients or about the random
+effects, and the estimates are those of the fit without the separated observations (the warning says so when the
+optimizer stopped before reaching that limit). Under complete separation no coefficient and no variance can be
+estimated. A warning about convergence or about the Hessian that the separation causes says that it is the cause.
+A speaker whose responses are all the same is not separation: the grouping factor is not a fixed effect, and its
+random effect is shrunk towards 0 and finite; nor is a large standard deviation of a random effect. A level of a
+between-speaker factor whose speakers all gave the same response is separation, since that factor is a fixed effect.
+To estimate the model, merge the level (or cell) with another one, drop the term, or fit the model by Bayesian
+estimation, whose prior keeps the coefficient finite (its warning then says that the posterior of that coefficient
+rests on the prior on one side). The check is made for frequentist binomial, Poisson and negative binomial models;
+separation cannot occur with a Gaussian, beta or Student *t* response, whose fitted mean never reaches a bound that
+the responses themselves take.
+
 **Convergence.** A mixed model is reported as converged when restarting the optimizer from the
 point where it stopped no longer improves the log-likelihood (by more than :math:`10^{-8}` times its
 magnitude); near the boundary of the parameter space the fit is also polished in the
@@ -1424,7 +1452,8 @@ speaker. At a boundary fit (a variance of zero or a correlation of ±1), the par
 where they are, and the covariance is that of the other parameters: it agrees with glmmTMB's and with the inverse
 Hessian of ``glmer``'s deviance with the boundary entry held at zero (``glmer``'s own ``vcov()`` is then its
 conditional covariance, which is smaller), and it is the same whatever the units of the predictors. If that Hessian is not positive definite, the covariance given the variance parameters is used
-instead, which is too small; the model is then marked as not well identified and its ``warning`` says so. For
+instead, which is too small; the model is then marked as not well identified and its ``warning`` says so (and
+says that separation is the cause when the data are separated, see `Separation in mixed models`_). For
 Gaussian mixed models the covariance of the GLS estimate given the variance parameters is the one lme4 and lmerTest
 report.
 
@@ -1491,7 +1520,8 @@ of such data has a proper posterior and finite estimates: the warning then says 
 posterior rests on the prior on one side and is skewed, so that its normal approximation is rough (see `Estimation
 method`_). A response that is constant (a binomial response with a single outcome, counts that are all 0) has no estimate at all and stops the fit
 with an error. R fits these models too, with a warning ("fitted probabilities numerically 0 or 1 occurred") for a
-binomial response only, and sometimes without one.
+binomial response only, and sometimes without one. Mixed models are checked too (see `Separation in mixed
+models`_).
 
 **Degrees of freedom and deviance.** The residual degrees of freedom (``df`` in scripts) are :math:`n - p` for every
 family. The field ``deviance`` is :math:`-2` times the log-likelihood, for every model: it is what model comparison

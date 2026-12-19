@@ -106,6 +106,12 @@ import test_glm_separation
 import test_glm_deviance
 import test_lm_timing
 
+# Separation by the fixed effects in frequentist mixed models (audit A9-a,
+# fix batch 29): the warning, the coefficients named, well_identified, the
+# other coefficients against glmmTMB on the remaining rows, and data sets
+# that must not be flagged.
+import test_mixed_separation
+
 # Regression tests of the audit findings A1-F3, F4, F5 and F7 (families:
 # negative binomial at the Poisson limit with theta bounded, fixed, mixed
 # and GAM; responses outside the support of the family; beta responses

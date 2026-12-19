@@ -10827,6 +10827,280 @@ bool waic_loo_from_moments(Model &model, const std::vector<double> &w, std::vect
 }
 
 
+// =====================================================================
+// Separation by the fixed effects in a frequentist mixed model (audit A9-a)
+// =====================================================================
+//
+// Separation is a property of the response and of the design of the fixed
+// effects: a direction b of the coefficients with x_i'b ≥ 0 where y = 1 and
+// x_i'b ≤ 0 where y = 0, not 0 everywhere (binomial), or with x_i'b ≤ 0 where
+// y = 0 and x_i'b = 0 elsewhere, not 0 everywhere (counts, log link). Along
+// such a direction the conditional likelihood of every observation increases
+// or stays the same for every value of the random effects, so the marginal
+// likelihood increases too, whatever the variances: the coefficients that move
+// along it have no finite maximum-likelihood estimate, with or without random
+// effects. The direction is found as in the Bayesian mixed models (audit
+// A5b-F6): an ML fit of the fixed effects alone runs off to infinity along it.
+// The rows on the boundary are those of separated_coefficients's rule (fitted
+// value within 1e-8 of the response), enlarged where a certificate shows that
+// more rows go to the boundary (certified_boundary), and the coefficients
+// that cannot be estimated are those the other rows do not determine (the
+// rule of separated_coefficients). A group whose responses are all the same is not
+// separation: the grouping factor is not in X, and its random effect is
+// shrunk and finite. A fixed effect that is constant within groups and
+// separates the data (a level of a between-speaker factor with responses all
+// 1) is: its coefficient has no finite estimate either.
+//
+// At the limit the boundary rows have a conditional likelihood of 1 whatever
+// the random effects, so they inform neither the other coefficients nor the
+// variances: the other estimates are those of the fit without these rows.
+// `settled` says whether the mixed fit is at that limit, to the printed
+// precision: the boundary rows' fitted values (conditional on the predicted
+// random effects) within 1e-6 of their response.
+struct MixedSeparation
+{
+	std::vector<intptr_t> coefs;   // coefficients that cannot be estimated
+	intptr_t n_boundary = 0;       // rows whose fitted value goes to their response
+	bool all_rows = false;         // every row is on the boundary (complete separation)
+	bool settled = true;           // the mixed fit is at the limit for these rows
+	String names;                  // "a, b and c"
+	bool empty() const { return coefs.empty(); }
+};
+
+// The rows on the boundary, made exact. separated_coefficients takes as
+// boundary the rows whose fitted value is within 1e-8 of their response in
+// the fit of the fixed effects alone. Under complete separation by a
+// continuous predictor (and wherever the separating direction gives the rows
+// a continuum of margins) the rows closest to the separating hyperplane are
+// still short of it when IRLS stops (their margin grows only as the norm of
+// the coefficients does): the coefficients that these rows seem to determine
+// were then reported as valid. Larger candidate sets, the rows well
+// classified by the fit beyond a margin t, are tried from the largest down,
+// and one is kept only with a certificate: a direction d of the coefficients
+// (the projection of the fit's coefficients on the null space of the other
+// rows) with x_i'd of the sign of the response's side, not 0, on every row of
+// the set, and 0 on the other rows. Along d the likelihood increases whatever
+// the random effects, and every row of the set goes to the boundary: the set
+// is part of the boundary in the limit, so that no data set is flagged that
+// is not separated. Without a certificate the rows of the 1e-8 rule are kept.
+static std::vector<char> certified_boundary(const Array<double> &y, const Array<double> &X, const Array<double> &beta,
+                                            const Array<double> &eta, bool binomial, const std::vector<char> &b0)
+{
+	using namespace Eigen;
+	const intptr_t n = X.nrow(), p = X.ncol();
+	if (beta.size() != p || eta.size() != n) return b0;
+	// side s_i: +1 where the boundary is η → +∞ (y = 1), −1 where it is
+	// η → −∞ (y = 0); 0 where the row cannot be on the boundary.
+	std::vector<double> side(n, 0.0), margin(n, -std::numeric_limits<double>::infinity());
+	for (intptr_t i = 0; i < n; i++)
+	{
+		if (binomial && (y[i] == 1 || y[i] == 0)) side[i] = y[i] == 1 ? 1.0 : -1.0;
+		else if (!binomial && y[i] == 0) side[i] = -1.0;
+		if (side[i] != 0 && std::isfinite(eta[i])) margin[i] = side[i] * eta[i];
+	}
+	VectorXd norm(p);
+	for (intptr_t j = 0; j < p; j++)
+	{
+		double s2 = 0;
+		for (intptr_t i = 0; i < n; i++) s2 += X(i, j) * X(i, j);
+		norm[j] = (s2 > 0 && std::isfinite(s2)) ? std::sqrt(s2) : 1.0;
+	}
+	VectorXd b_scaled(p);
+	for (intptr_t j = 0; j < p; j++) b_scaled[j] = beta[j] * norm[j];
+	if (!b_scaled.allFinite()) return b0;
+
+	auto certify = [&](const std::vector<char> &B) -> bool {
+		std::vector<intptr_t> rest;
+		for (intptr_t i = 0; i < n; i++)
+			if (!B[i]) rest.push_back(i);
+		VectorXd d_scaled;
+		if (rest.empty())
+		{
+			d_scaled = b_scaled;
+		}
+		else
+		{
+			const intptr_t nr = (intptr_t) rest.size();
+			MatrixXd R(nr, p);
+			for (intptr_t a = 0; a < nr; a++)
+				for (intptr_t j = 0; j < p; j++) R(a, j) = X(rest[(size_t) a], j) / norm[j];
+			MatrixXd small = R;
+			if (nr > p)
+			{
+				HouseholderQR<MatrixXd> qr(R);
+				small = qr.matrixQR().topRows(p).triangularView<Upper>();
+			}
+			JacobiSVD<MatrixXd> svd(small, ComputeFullV);
+			const VectorXd &sv = svd.singularValues();
+			const double smax = sv.size() > 0 ? sv[0] : 0.0;
+			std::vector<intptr_t> null_cols;
+			for (intptr_t k = 0; k < p; k++)
+				if (k >= sv.size() || !(sv[k] > 1e-7 * smax)) null_cols.push_back(k);
+			if (null_cols.empty()) return false;
+			d_scaled = VectorXd::Zero(p);
+			for (auto k : null_cols)
+				d_scaled += svd.matrixV().col(k) * svd.matrixV().col(k).dot(b_scaled);
+		}
+		VectorXd d(p);
+		for (intptr_t j = 0; j < p; j++) d[j] = d_scaled[j] / norm[j];
+		if (!d.allFinite() || d.norm() == 0) return false;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			double xd = 0, mag = 0;
+			for (intptr_t j = 0; j < p; j++)
+			{
+				xd += X(i, j) * d[j];
+				mag += std::abs(X(i, j) * d[j]);
+			}
+			if (B[i])
+			{
+				if (!(side[i] * xd > 1e-8 * mag) || !(mag > 0)) return false;
+			}
+			else if (!(std::abs(xd) <= 1e-6 * mag)) return false;
+		}
+		return true;
+	};
+
+	intptr_t n0 = 0;
+	for (char c : b0) n0 += c ? 1 : 0;
+	const double thresholds[] = { 0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0 };
+	intptr_t last = -1;
+	for (double t : thresholds)
+	{
+		std::vector<char> B = b0;
+		intptr_t nb = 0;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			if (margin[i] > t) B[i] = 1;
+			nb += B[i] ? 1 : 0;
+		}
+		if (nb <= n0) break;          // no row beyond the 1e-8 rule (and none at larger t)
+		if (nb == last) continue;     // the same set as the previous candidate
+		last = nb;
+		if (certify(B)) return B;
+	}
+	return b0;
+}
+
+static MixedSeparation frequentist_separation(const Array<double> &y, const Array<double> &X, const Family &fam,
+                                              const Array<double> &offset, const Array<String> *coef_names,
+                                              const Eigen::VectorXd &mu_mixed)
+{
+	MixedSeparation out;
+	const bool binomial = fam.name == "binomial";
+	const bool counts = fam.name == "poisson" || fam.name == "negbin";
+	if (!binomial && !counts) return out;
+	const intptr_t n = y.size();
+	try
+	{
+		// The negative binomial has the zeros of the Poisson: the same rows
+		// and coefficients go to the boundary, and the Poisson fit needs no θ.
+		const Family fam_sep = binomial ? fam : Family::poisson();
+		Model fe = glm(y, X, fam_sep, false, 200, offset);
+		if (fe.fitted.size() != n) return out;
+
+		// The boundary rows by the rule of separated_coefficients (fitted
+		// value within 1e-8 of the response), then made exact.
+		double ybar = 0;
+		for (intptr_t i = 0; i < n; i++) ybar += y[i];
+		ybar /= double(std::max<intptr_t>(n, 1));
+		const double tol = 1e-8, count_tol = tol * std::max(1.0, ybar);
+		std::vector<char> b0(n, 0);
+		intptr_t n0 = 0;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double mu = fe.fitted[i];
+			b0[i] = binomial ? ((y[i] == 1 && 1.0 - mu < tol) || (y[i] == 0 && mu < tol)) : (y[i] == 0 && mu < count_tol);
+			n0 += b0[i] ? 1 : 0;
+		}
+		if (n0 == 0) return out;
+		Array<double> eta(n, 0.0);
+		for (intptr_t i = 0; i < n; i++)
+		{
+			double e = offset.size() == n ? offset[i] : 0.0;
+			for (intptr_t j = 0; j < X.ncol(); j++) e += X(i, j) * fe.beta[j];
+			eta[i] = e;
+		}
+		const std::vector<char> B = certified_boundary(y, X, fe.beta, eta, binomial, b0);
+
+		// The coefficients that the other rows do not determine, by the rule
+		// of separated_coefficients, given these rows as the boundary.
+		Array<double> mu_b(n, 0.0);
+		for (intptr_t i = 0; i < n; i++)
+			mu_b[i] = B[i] ? y[i] : (binomial ? 0.5 : std::max(1.0, ybar));
+		intptr_t nb = 0;
+		out.coefs = separated_coefficients(y, X, mu_b, fam_sep.name, &nb);
+		if (out.coefs.empty()) return out;
+		out.n_boundary = nb;
+		out.all_rows = nb == n;
+
+		// How close the mixed fit is to the response on these rows.
+		const double settled_tol = 1e-6 * (binomial ? 1.0 : std::max(1.0, ybar));
+		for (intptr_t i = 0; i < n && i < mu_mixed.size(); i++)
+			if (B[i] && !(std::abs(y[i] - mu_mixed[i]) < settled_tol)) out.settled = false;
+
+		std::string names;
+		for (size_t k = 0; k < out.coefs.size(); k++)
+		{
+			if (k) names += (k + 1 == out.coefs.size()) ? " and " : ", ";
+			const intptr_t j = out.coefs[k];
+			names += (coef_names && j < coef_names->size())
+			         ? std::string((*coef_names)[j].data(), (size_t) (*coef_names)[j].size())
+			         : "#" + std::to_string(j + 1);
+		}
+		out.names = String(names.data(), (intptr_t) names.size());
+	}
+	catch (std::exception &)
+	{
+		// A diagnostic: a fit of the fixed effects alone that cannot be made
+		// leaves the model as it is.
+		out = MixedSeparation();
+	}
+	return out;
+}
+
+// The warning of a separated frequentist mixed model, in the words of the
+// models without random effects (fitting.cpp), adapted to what is true with
+// random effects (see frequentist_separation).
+static String separation_warning(const MixedSeparation &s, const String &family, intptr_t p)
+{
+	const std::string names(s.names.data(), (size_t) s.names.size());
+	const bool all = (intptr_t) s.coefs.size() == p;
+	const bool plural = s.coefs.size() > 1;
+	std::string msg;
+	if (family == "binomial")
+		msg = "The data are separated by the fixed effects: as the likelihood increases, the fitted probability of "
+		      + std::to_string(s.n_boundary) + " observations goes to their response (0 or 1), whatever the random effects";
+	else
+		msg = "The response is 0 in every observation of a part of the data that some fixed effects describe on their "
+		      "own (the analogue of separation for counts): as the likelihood increases, the fitted count of "
+		      + std::to_string(s.n_boundary) + " observations goes to 0, whatever the random effects";
+	if (all)
+	{
+		msg += "; none of the coefficients (" + names + ") can be estimated: the likelihood keeps increasing as they go "
+		       "to infinity, so the estimates, standard errors and tests are meaningless";
+		if (s.all_rows) msg += ", and so are the variances of the random effects, which no observation then informs";
+	}
+	else
+	{
+		msg += plural ? "; the coefficients " + names + " cannot be estimated: the likelihood keeps increasing as they "
+		                "go to infinity, so their estimates, standard errors and tests are meaningless. "
+		              : "; the coefficient " + names + " cannot be estimated: the likelihood keeps increasing as it goes "
+		                "to infinity, so its estimate, standard error and test are meaningless. ";
+		if (s.settled)
+			msg += "The other coefficients and the variances of the random effects are valid: they are those of the fit "
+			       "without these observations (their fitted values are then equal to their response whatever the "
+			       "random effects, so they tell nothing about the random effects either)";
+		else
+			msg += "The other coefficients and the variances of the random effects are close to those of the fit "
+			       "without these observations, to which they tend as the likelihood increases (the optimizer stopped "
+			       "before these observations had lost all their influence on them)";
+	}
+	msg += ".";
+	return String(msg.data(), (intptr_t) msg.size());
+}
+
+
 
 // =====================================================================
 // Public entry point
@@ -12622,6 +12896,14 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// conditional mode there).
 	const bool joint_vcov = !is_gaussian && G > 0 && saved_theta.size() > 0 && !priors;
 	String vcov_warning;
+
+	// Separation by the fixed effects (audit A9-a; see frequentist_separation).
+	// Frequentist fits only (a Bayesian fit makes its own check, after the
+	// integration), with random effects (without them, fitting.cpp makes the
+	// check of the fixed-effects models).
+	MixedSeparation separation;
+	if (!priors && G > 0 && !invalid_end && (fam.name == "binomial" || fam.name == "poisson" || fam.name == "negbin"))
+		separation = frequentist_separation(y, X, fam, offset, coef_names, final_inner.mu);
 	if (joint_vcov)
 	{
 		intptr_t D_p2 = p + saved_theta.size();
@@ -12757,7 +13039,22 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 				"not smooth there, and the standard errors of the fixed effects, computed from its curvature, "
 				"may be inaccurate.");
 		}
-		if (!joint_ok && !priors)
+		if (!joint_ok && !priors && !separation.empty())
+		{
+			// Separated data (audit A9-a): the likelihood is flat in the
+			// limit along the coefficients that cannot be estimated, which
+			// is why the Hessian is not positive definite. With every
+			// coefficient in that case, the separation warning already says
+			// that no standard error means anything.
+			if ((intptr_t) separation.coefs.size() < p)
+				vcov_warning = String(
+					"Because of the separation, the Hessian of the log-likelihood in all the parameters is not "
+					"positive definite at the estimates (the likelihood flattens out along the coefficients that "
+					"cannot be estimated), so the standard errors of the other fixed effects are computed given the "
+					"variance parameters (the conditional covariance, lme4's vcov(use.hessian = FALSE)): they do not "
+					"take the uncertainty of the variance parameters into account and are too small.");
+		}
+		else if (!joint_ok && !priors)
 		{
 			vcov_warning = String(
 				"The Hessian of the log-likelihood in all the parameters is not positive definite at the "
@@ -13052,6 +13349,19 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	model.fit_warning = identifiability_msg;
 	if (gauss_digits_lost) model.well_identified = false;
 
+	// Separation (audit A9-a): first, since it explains the warnings below.
+	if (!separation.empty())
+	{
+		String msg = separation_warning(separation, fam.name, p);
+		if (!model.fit_warning.empty())
+		{
+			msg.append(String("\n"));
+			msg.append(model.fit_warning);
+		}
+		model.fit_warning = std::move(msg);
+		model.well_identified = false;
+	}
+
 	// Student t with ν on a bound (see the check before the standard
 	// errors): ν is not estimated there.
 	if (nu_on_bound != 0)
@@ -13236,7 +13546,25 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	// A fit that did not converge always says why (audit A3b-F5).
 	// (A Student-t fit stopped on a bound of ν with the likelihood still
 	// increasing inside already says so above.)
-	if (!converged && !nu_bound_not_optimal)
+	const bool still_increasing = nonconv_reason.empty()
+	    || std::string(nonconv_reason.data(), (size_t) nonconv_reason.size()).find("still increasing") != std::string::npos;
+	if (!converged && !nu_bound_not_optimal && !separation.empty() && !invalid_end && still_increasing)
+	{
+		// Separated data (audit A9-a): the likelihood has no maximum to
+		// reach, and the optimizer stops where its increase has become too
+		// small to follow. The fit stays reported as not converged. (Another
+		// reason, a point where the likelihood cannot be evaluated, keeps its
+		// own message below.)
+		String msg("The optimizer did not converge: ");
+		msg.append(nonconv_reason.empty()
+		           ? String("it stopped before reaching a maximum of the likelihood")
+		           : nonconv_reason);
+		msg.append(String(", as it must when the data are separated: the likelihood has no maximum, since it keeps "
+		                  "increasing as the coefficients named above go to infinity."));
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
+	else if (!converged && !nu_bound_not_optimal)
 	{
 		String msg("The optimizer did not converge: ");
 		msg.append(nonconv_reason.empty()

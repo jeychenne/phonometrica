@@ -1,0 +1,123 @@
+# =====================================================================
+# test_mixed_separation.phon — separated data in frequentist mixed
+# models (binomial, Poisson, negative binomial)
+# (reference_mixed_separation.json, from gen_reference_mixed_separation.R).
+#
+# Regression test for audit finding A9-a (fix batch 29). Before the fix,
+# a logistic mixed model in which a level of a factor had only responses
+# of 1 came back converged and well identified, with no warning and a
+# coefficient of 32 (SE 1459); other separated fits carried a message on
+# convergence or on the Hessian that did not name separation. Now:
+#   * the warning says that the data are separated by the fixed effects
+#     and names every coefficient that cannot be estimated (all of them,
+#     and the variances, under complete separation), and well_identified
+#     is false;
+#   * the Hessian message about standard errors that "are too small" is
+#     not given alone: under complete separation it is dropped, otherwise
+#     it says that separation is the cause; a fit that did not converge
+#     says that separation is why;
+#   * the other coefficients and the SDs of the random effects are those
+#     of the fit without the separated rows (glmmTMB on those rows);
+#   * post hoc tables of a separated fit carry its warning;
+#   * data sets without separation (speakers whose responses are all the
+#     same, a large group SD, rare outcomes, sparse counts) carry no
+#     separation warning.
+# bin_complete_close has two observations close to the threshold, which the
+# fit of the fixed effects alone does not carry to a fitted probability within
+# 1e-8 of their response: every coefficient must still be named.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_mixed_separation.json"))
+
+var tags = ["bin_level", "bin_level_ref", "bin_complete", "bin_complete_close", "bin_cell_crossed", "bin_slope", "bin_between", "pois_zero_level", "negbin_zero_level", "bin_speakers_one_outcome", "bin_rare", "bin_large_sd", "pois_sparse"]
+
+function ms_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+start_section("SEPARATION IN MIXED MODELS (A9-a)")
+
+for i = 1 to len(tags) do
+    var tag = tags[i]
+    var r = REF[tag]
+    var d = load(resolve_data_path(r["data"]))
+    try
+        var m = fit(r["formula"], d, r["family"])
+        var w = m.warning
+        if r["nosep"] then
+            ms_true(tag & ": separation warning on data that are not separated: '" & w & "'", not contains(w, "separat"))
+        else
+            ms_true(tag & ": the warning does not say that the data are separated: '" & w & "'", contains(w, "separated by the fixed effects") or contains(w, "analogue of separation"))
+            ms_true(tag & ": well_identified is true", not m.well_identified)
+            var sep = coerce_to_list(r["separated"])
+            for k = 1 to len(sep) do
+                ms_true(tag & ": the warning does not name " & sep[k] & ": '" & w & "'", contains(w, sep[k]))
+            end
+            if r["all"] then
+                ms_true(tag & ": the warning should say that no coefficient can be estimated: '" & w & "'", contains(w, "none of the coefficients"))
+                ms_true(tag & ": the warning should say that the variances mean nothing: '" & w & "'", contains(w, "and so are the variances of the random effects"))
+                ms_true(tag & ": the Hessian warning is given although no standard error means anything: '" & w & "'", not contains(w, "are too small"))
+            else
+                ms_true(tag & ": the warning should say what the other coefficients are: '" & w & "'", contains(w, "The other coefficients and the variances of the random effects"))
+                if contains(w, "are too small") then
+                    ms_true(tag & ": the Hessian warning does not give separation as its cause: '" & w & "'", contains(w, "Because of the separation, the Hessian"))
+                end
+            end
+            if not m.converged then
+                ms_true(tag & ": the convergence message does not give separation as its cause: '" & w & "'", contains(w, "as it must when the data are separated"))
+            end
+            ms_true(tag & ": the separation warning is not first: '" & w & "'", starts_with(w, "The data are separated") or starts_with(w, "The response is 0"))
+        end
+        # The other coefficients and the SDs: those of the fit without the
+        # separated rows. The separated rows' fitted values are within 1e-10 of
+        # their response, so the difference is that of two optimisers on the
+        # same likelihood (Phonometrica and glmmTMB agree to about 1e-4 on
+        # these coefficients and SDs).
+        if contains(r, "keep") then
+            var keep = coerce_to_list(r["keep"])
+            var rc = coerce_to_list(r["coef"])
+            var rs = coerce_to_list(r["se"])
+            var b = get_coef(m)
+            for k = 1 to len(keep) do
+                var j = 0
+                for c = 1 to len(m.coef_names) do
+                    if m.coef_names[c] == keep[k] then
+                        j = c
+                    end
+                end
+                if j == 0 then
+                    record_fail(tag & ": coefficient " & keep[k] & " not found in " & to_json(m.coef_names))
+                else
+                    check(tag & " " & keep[k], b[j], rc[k], 1e-3, 1e-3)
+                    check(tag & " se " & keep[k], m.se[j], rs[k], 1e-2, 1e-3)
+                end
+            end
+            var sd = coerce_to_list(r["sd"])
+            ms_true(tag & ": number of SDs", len(m.ranef_sd) == len(sd))
+            if len(m.ranef_sd) == len(sd) then
+                for k = 1 to len(sd) do
+                    check(tag & " sd " & k, m.ranef_sd[k], sd[k], 1e-2, 1e-3)
+                end
+            end
+            check(tag & " loglik", m.loglik, r["loglik"], 0.0, 1e-3)
+            if contains(r, "theta") then
+                check(tag & " theta", m.theta, r["theta"], 1e-2, 0.0)
+            end
+        end
+        # Post hoc tables of a separated fit carry its warning.
+        if tag == "bin_level" then
+            var t = emmeans_text(m, "a")
+            ms_true(tag & ": the marginal means do not carry the fit's warning: '" & t & "'", contains(t, "Warning (from the fit") and contains(t, "separated by the fixed effects"))
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

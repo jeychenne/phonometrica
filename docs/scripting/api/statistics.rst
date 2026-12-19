@@ -87,7 +87,8 @@ error that names the column, the number of offending rows and the first of them 
 in the data): a binomial response other than 0 and 1, a negative or non-integer count, a beta
 response of 0 or 1 or outside (0, 1).
 Separated data are fitted, with a ``warning`` that names the coefficients that cannot be
-estimated (see *Models without random effects* in that chapter).
+estimated (see *Models without random effects* in that chapter, and *Separation* under
+*Mixed-effects models* for models with random effects).
 
 Supported families:
 
@@ -1008,7 +1009,7 @@ was detected (each one sets it to false and comes with a ``warning``):
   counts show no evidence of overdispersion (see ``theta``);
 - separated data in a binomial model, or, in a Poisson or negative binomial model, coefficients
   that describe only observations whose response is 0 (see ``warning``), with or without smooth
-  terms;
+  terms or random effects;
 - for a GAM, a smoothing parameter that stopped on the lower bound of its search although the
   criterion still decreases beyond it and the fit would still change there (the search was cut
   short; a smooth already at its unpenalized fit is not flagged);
@@ -1032,7 +1033,9 @@ fitted by ML; the summary of a multistart fit; separated data ("the data are sep
 the coefficient g[t] cannot be estimated ...", which names every coefficient that cannot be
 estimated and says that the others are valid; in a Bayesian fit, "The data are separated: for
 g[t], the posterior rests on the prior on one side and is skewed, so its normal approximation is
-rough"); a negative binomial :math:`\theta` on its upper
+rough"; in a frequentist mixed model, "The data are separated by the fixed effects: ... the
+coefficient g[t] cannot be estimated ...", first, which says that the other coefficients and the
+variances of the random effects are those of the fit without the separated observations); a negative binomial :math:`\theta` on its upper
 bound ("the counts show no evidence of overdispersion, so theta is not estimated ... at most 1 + ..."); beta responses within :math:`10^{-8}` of 0 or 1 ("5 of the 300 responses are within 1e-8
 of 0 or 1 ..."); for a GAM, a random-effect smooth whose variance is estimated as zero ("Boundary
 (singular) fit: the standard deviation of the random-effect smooth s(g, bs=re) is estimated as zero

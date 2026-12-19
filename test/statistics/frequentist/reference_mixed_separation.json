@@ -1,0 +1,138 @@
+{
+  "bin_level": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/bin_level.tsv",
+    "separated": ["a[r]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "a[q]"],
+    "coef": [-0.0241467779284028, 1.25558155599574, -0.0726356708366074],
+    "se": [0.322192028938886, 0.285978221371589, 0.403586818871295],
+    "sd": [0.832252104047912],
+    "loglik": -88.5613759460459
+  },
+  "bin_level_ref": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/bin_level_ref.tsv",
+    "separated": ["Intercept", "a[q]", "a[r]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["x"],
+    "coef": [1.28509272294011],
+    "se": [0.259940782372525],
+    "sd": [0.649116470724008],
+    "loglik": -88.3686768427843
+  },
+  "bin_complete": {
+    "family": "binomial",
+    "formula": "y ~ x + (1|g)",
+    "data": "mixed_separation/bin_complete.tsv",
+    "separated": ["Intercept", "x"],
+    "all": true,
+    "nosep": false
+  },
+  "bin_complete_close": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/bin_complete_close.tsv",
+    "separated": ["Intercept", "x", "a[q]", "a[r]"],
+    "all": true,
+    "nosep": false
+  },
+  "bin_cell_crossed": {
+    "family": "binomial",
+    "formula": "y ~ x + a * h + (1|g) + (1|item)",
+    "data": "mixed_separation/bin_cell_crossed.tsv",
+    "separated": ["a[r]:h[m]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "a[q]", "a[r]", "h[m]", "a[q]:h[m]"],
+    "coef": [-0.109513580130333, 1.36695532458174, 0.0889412268036548, 0.402757663953353, 0.0860946783493629, -0.231758347395872],
+    "se": [0.467552764946314, 0.262469975449405, 0.581074765084594, 0.552231499192379, 0.556148055063442, 0.8377935887741],
+    "sd": [0.997488910609113, 0.344088342476004],
+    "loglik": -112.834495356458
+  },
+  "bin_slope": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1 + x|g)",
+    "data": "mixed_separation/bin_slope.tsv",
+    "separated": ["a[q]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "a[r]"],
+    "coef": [-0.251970255786588, 1.34792226268875, 0.23436533051014],
+    "se": [0.391128532411822, 0.340833758073726, 0.415459616660734],
+    "sd": [1.09072773187053, 0.769459009130784],
+    "loglik": -98.1439036129794
+  },
+  "bin_between": {
+    "family": "binomial",
+    "formula": "y ~ x + grp + (1|g)",
+    "data": "mixed_separation/bin_between.tsv",
+    "separated": ["grp[c]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "grp[b]"],
+    "coef": [0.120092934417085, 1.20694196536616, -0.347489013608318],
+    "se": [0.395134578947, 0.233309683687879, 0.560263743209288],
+    "sd": [0.884991599819297],
+    "loglik": -111.177316160506
+  },
+  "pois_zero_level": {
+    "family": "poisson",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/pois_zero_level.tsv",
+    "separated": ["a[r]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "a[q]"],
+    "coef": [0.425551629475605, 0.350679337830706, 0.130565446845169],
+    "se": [0.132407367712473, 0.0714464539204456, 0.128304392119699],
+    "sd": [0.422417919945019],
+    "loglik": -252.500115300023
+  },
+  "negbin_zero_level": {
+    "family": "negbin",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/negbin_zero_level.tsv",
+    "separated": ["a[q]"],
+    "all": false,
+    "nosep": false,
+    "keep": ["Intercept", "x", "a[r]"],
+    "coef": [0.892607637050012, 0.355169164176657, -0.0838125215500347],
+    "se": [0.151448959280654, 0.0845166556174513, 0.162940625045634],
+    "sd": [0.430603492851047],
+    "loglik": -370.451411988573,
+    "theta": 1.65035196062804
+  },
+  "bin_speakers_one_outcome": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/bin_speakers_one_outcome.tsv",
+    "all": false,
+    "nosep": true
+  },
+  "bin_rare": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1|g) + (1|item)",
+    "data": "mixed_separation/bin_rare.tsv",
+    "all": false,
+    "nosep": true
+  },
+  "bin_large_sd": {
+    "family": "binomial",
+    "formula": "y ~ x + a + (1 + x|g)",
+    "data": "mixed_separation/bin_large_sd.tsv",
+    "all": false,
+    "nosep": true
+  },
+  "pois_sparse": {
+    "family": "poisson",
+    "formula": "y ~ x + a + (1|g)",
+    "data": "mixed_separation/pois_sparse.tsv",
+    "all": false,
+    "nosep": true
+  }
+}
