@@ -107,6 +107,8 @@ private slots:
 
 private:
 
+	bool replacementForSelection(QString &result);
+
 	void setupUi();
 
 	void setRunning(bool running);

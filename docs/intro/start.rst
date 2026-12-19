@@ -214,7 +214,7 @@ if you want to tag the file ``C:\Test\loc1f26.wav``, i.e. a file named ``loc1f26
 is case sensitive, so ``LOC1F26.WAV`` would not work in this case.) In addition, Phonometrica allows you to use regular expressions
 to define a *file name pattern* instead of an exact file name. To use a regular expression, the file name pattern must start with ``^`` 
 (the metacharacter that indicates the beginning of a string) and end with ``$`` (the metacharacter that indicates the end of a string). You
-can use any valid regular expression supported by Phonometrica, including capturing parentheses. You can refer to the whole matched pattern or to any subgroup in subsequent fields, using either ``%%`` or the placeholders ``%1`` to ``%9``, respectively. 
+can use any valid regular expression supported by Phonometrica, including capturing parentheses. You can refer to the whole matched pattern or to any subgroup in subsequent fields, using ``$0`` or the placeholders ``$1`` to ``$9`` (or ``${n}``), respectively; ``$$`` is a dollar sign. This is the same syntax as in search and replace and in scripts. 
 
 By default, properties are assigned the type ``text``. If a column only contains numeric or Boolean values, Phonometrica will automatically set the property's type accordingly.
 the header line to indicate that the property is a Boolean, a number or a text string, respectively. In addition, there are two special fields for columns: ``%SOUND%`` and ``%DESCRIPTION%``. ``%SOUND%`` allows you

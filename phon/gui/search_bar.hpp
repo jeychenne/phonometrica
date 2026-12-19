@@ -58,6 +58,13 @@ public:
 	// Returns 0 for "(All layers)", or a 1-based layer index.
 	int selectedLayer() const;
 
+	// The replacement for `matched`, a whole match of the regular expression `pattern`: $0...$9 and ${n} in
+	// `replacement` are its groups and $$ is a dollar sign, as everywhere in the application (Match::expand). The
+	// match is found again with the application's Regex. Returns false, with a message in `error`, for an invalid
+	// pattern or a group the pattern does not have.
+	static bool expandReplacement(const QString &pattern, bool case_sensitive, const QString &matched,
+	                              const QString &replacement, QString &result, QString &error);
+
 signals:
 
 	void findRequested();

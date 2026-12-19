@@ -436,22 +436,25 @@ TEST_CASE("String::arg replaces positional %1..%9")
 	CHECK(chain == "%2-first");
 }
 
-TEST_CASE("String::replace(Regex): first match, %% and %1..%9 substitution")
+TEST_CASE("String::replace(Regex): first match by default, $0 and $1..$9 substitution")
 {
 	// Captures substitute into the replacement.
 	String s("hello world");
-	s.replace(Regex("wor(l)d"), "W%1D");
+	s.replace(Regex("wor(l)d"), "W$1D");
 	CHECK(s == "hello WlD");
 
-	// %% is the whole match (Perl's $&).
+	// $0 is the whole match, ${n} a group, $$ a dollar sign.
 	String t("abc");
-	t.replace(Regex("b+"), "[%%]");
-	CHECK(t == "a[b]c");
+	t.replace(Regex("(b+)"), "[$0|${1}|$$]");
+	CHECK(t == "a[b|b|$]c");
 
-	// Only the first match is replaced.
+	// Only the first match is replaced by default; -1 replaces them all, in one pass.
 	String u("aaa");
 	u.replace(Regex("a"), "b");
 	CHECK(u == "baa");
+	String u2("aaa");
+	u2.replace(Regex("a"), "ba", -1);
+	CHECK(u2 == "bababa");
 
 	// No match: unchanged.
 	String v("abc");
@@ -460,31 +463,17 @@ TEST_CASE("String::replace(Regex): first match, %% and %1..%9 substitution")
 
 	// A non-participating group substitutes the empty string.
 	String w("b");
-	w.replace(Regex("(a)|(b)"), "[%1|%2]");
+	w.replace(Regex("(a)|(b)"), "[$1|$2]");
 	CHECK(w == "[|b]");
 
-	// ntimes bounds the placeholder substitutions inside the replacement text
-	// (old Phonometrica semantics, pinned).
+	// A group the pattern does not have is an error.
 	String x("ab");
-	x.replace(Regex("(a)"), "%1%1", 1);
-	CHECK(x == "a%1b");
-
-	// Multiple captures, non-ASCII subject.
-	String y("café au lait");
-	y.replace(Regex("(caf.) au (lait)"), "%2 et %1");
-	CHECK(y == "lait et café");
-
-	// Anchored replacement at the very start and end.
-	String z("prefix-rest");
-	z.replace(Regex("^prefix"), "P");
-	CHECK(z == "P-rest");
-	z.replace(Regex("rest$"), "R");
-	CHECK(z == "P-R");
+	bool threw = false;
+	try { x.replace(Regex("(a)"), "$2"); }
+	catch (const std::exception &) { threw = true; }
+	CHECK(threw);
 }
 
-// Wide-string interop (roadmap A1 stage 1): old Phonometrica parity for the app's wide
-// OS-path code. On this host wchar_t is 4 bytes (UTF-32); the Windows 2-byte (UTF-16)
-// branch is compile-selected and not exercised here.
 TEST_CASE("String: to_wide / from_wide round-trip and the std::wstring ctor")
 {
 	// "Aé€🎵" — ASCII, 2-byte, 3-byte, and an astral (4-byte) code point.

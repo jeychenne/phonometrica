@@ -89,45 +89,12 @@ intptr_t Match::group_byte_end(int n) const
 
 // --- String::replace(Regex) ----------------------------------------------------
 //
-// Defined here (not string.cpp) so the String layer stays PCRE2-free. Old
-// Phonometrica semantics: replace the FIRST match only; `after` first has `%%`
-// rewritten to the whole match and `%1`..`%9` to the capture groups (a group that
-// did not participate substitutes the empty string); `ntimes` bounds those
-// placeholder substitutions inside `after` (-1 = all).
+// Defined here (not string.cpp) so the String layer stays PCRE2-free. The first `ntimes` matches (-1 = all), with
+// the group syntax of Match::expand ($1, ${n}, $0, $$). The old %% / %1 placeholders are gone (2026-12-19).
 
-String &String::replace(const Regex &pattern, String after, intptr_t ntimes)
+String &String::replace(const Regex &pattern, const String &after, intptr_t ntimes)
 {
-	Match m = pattern.match(*this);
-
-	if (m.has_match())
-	{
-		// Byte range of the whole match in this string (the match's subject shares
-		// this string's buffer; offsets stay valid as long as we don't mutate first).
-		intptr_t start = m.group_byte_start(0);
-		intptr_t end = m.group_byte_end(0);
-
-		// Replace the whole match (same as Perl's $&).
-		after.replace("%%", m.group(0), ntimes);
-
-		// At most 9 captures can be replaced.
-		int count = m.group_count() - 1; // excluding group 0
-		if (count > 9)
-			count = 9;
-
-		for (int i = 1; i <= count; ++i)
-		{
-			const char num[3] = {'%', static_cast<char>('0' + i), '\0'};
-			after.replace(num, m.group_is_set(i) ? m.group(i) : String(), ntimes);
-		}
-
-		// Splice `after` over the matched byte range.
-		String out(size() - (end - start) + after.size(), false);
-		out.append(Substring(data(), static_cast<size_t>(start)));
-		out.append(after);
-		out.append(Substring(data() + end, static_cast<size_t>(size() - end)));
-		*this = std::move(out);
-	}
-
+	*this = pattern.substitute(*this, after, ntimes);
 	return *this;
 }
 
@@ -317,6 +284,11 @@ String expand_replacement(const Match &m, const String &replacement)
 }
 
 } // namespace
+
+String Match::expand(const String &replacement) const
+{
+	return expand_replacement(*this, replacement);
+}
 
 String Regex::substitute(const String &subject, const String &replacement, intptr_t limit, intptr_t *count) const
 {

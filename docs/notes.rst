@@ -78,7 +78,8 @@ Finding text
 Press ``Ctrl+F`` to search the note, or ``Ctrl+H`` to search and replace. The search bar is the same as in script and
 annotation views: type the text and press ``Enter`` (or click **Find**) to select the next match, from the cursor; the
 search goes on from the top when it reaches the end. Check **Case** for a case-sensitive search and **Regex** to search
-with a regular expression (in the replacement, ``\1``, ``\2``... insert the groups of the match). **Replace** replaces
+with a regular expression (in the replacement, ``$1``, ``$2``... or ``${n}`` insert the groups of the match, ``$0`` the
+whole match and ``$$`` a dollar sign, as in the scripts' :func:`replace`). **Replace** replaces
 the selected match and selects the next one; **Replace all** replaces every match in the note (one ``Ctrl+Z`` undoes
 them all). ``Escape`` closes the search bar.
 

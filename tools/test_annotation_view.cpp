@@ -809,6 +809,37 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// ── One syntax of group references: $1, ${n}, $0, $$ (notes, script views, metadata import) ─────────────────────
+
+	{
+		QString result, error;
+		check(SearchBar::expandReplacement(QStringLiteral("(\\d+)-(\\d+)"), true, QStringLiteral("12-34"),
+		                                   QStringLiteral("$2/$1 [$0] ${1} $$"), result, error)
+		      && result == QStringLiteral("34/12 [12-34] 12 $"),
+		      "the views' replacement expands $1, ${n}, $0 and $$");
+		check(!SearchBar::expandReplacement(QStringLiteral("(a)"), true, QStringLiteral("a"), QStringLiteral("$2"),
+		                                    result, error) && error.contains(QStringLiteral("group 2")),
+		      "the views' replacement refuses a group the pattern does not have");
+		check(SearchBar::expandReplacement(QStringLiteral("é(t)"), false, QStringLiteral("ÉT"), QStringLiteral("[$1]"),
+		                                   result, error) && result == QStringLiteral("[T]"),
+		      "the views' replacement: case-insensitive, non-ASCII");
+
+		// Metadata import: a file name pattern fills the values with its groups.
+		String meta_annot = filesystem::join(dir, "s01_reading.TextGrid");
+		write_textgrid(meta_annot);
+		Project::get()->import_file(meta_annot);
+		String csv = filesystem::join(dir, "metadata.csv");
+		FILE *f = std::fopen(csv.data(), "w");
+		std::fprintf(f, "file;Speaker;Task;Price\n^(s\\d+)_(\\w+)\\.TextGrid$;$1;${2}!;$$5\n");
+		std::fclose(f);
+		bool ok = true;
+		try { Project::get()->import_metadata(csv, ";"); } catch (std::exception &e) { ok = false; std::printf("   %s\n", e.what()); }
+		auto doc = Project::get()->get(meta_annot);
+		check(ok && doc && doc->get_property_value("Speaker") == "s01" && doc->get_property_value("Task") == "reading!"
+		      && doc->get_property_value("Price") == "$5",
+		      "metadata import: $1 and ${n} are the groups of the file name pattern, $$ a dollar sign");
+	}
+
 	if (argc > 1)
 	{
 		auto real = Handle<Annotation>::make(nullptr, String(argv[1]));

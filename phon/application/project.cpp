@@ -1963,7 +1963,6 @@ void Project::import_metadata(const String &path, const String &separator)
 {
 	auto csv = utils::parse_csv(path, separator);
 	auto header = csv.take_first();
-	const char *placeholders[] = { "%1", "%2", "%3", "%4", "%5", "%6", "%7", "%8", "%9" };
 
 	// Scan each row
 	for (auto &row : csv)
@@ -1994,15 +1993,13 @@ void Project::import_metadata(const String &path, const String &separator)
 
 					if (re)
 					{
-						auto count = m.count();
-						value.replace("%%", m.capture(0));
-
-						for (int i = 1; i <=9; i++)
-						{
-							if (count >= i)
-								value.replace(placeholders[i-1], m.capture(i));
-							else
-								break;
+						// $0 is the file name, $1...$9 and ${n} the groups of the pattern, $$ a dollar sign, as in
+						// every regex replacement of the application.
+						try {
+							value = m.expand(value);
+						}
+						catch (std::exception &e) {
+							throw error("Metadata file \"%\", pattern \"%\": %", path, filename, e.what());
 						}
 					}
 

@@ -502,30 +502,22 @@ QTextCursor NoteView::search(const QTextCursor &from) const
 	return doc->find(needle, from, flags);
 }
 
-QString NoteView::replacementFor(const QString &match) const
+bool NoteView::replacementFor(const QString &match, QString &result)
 {
 	QString replacement = m_searchbar->replacementText();
 	if (!m_searchbar->usesRegex())
-		return replacement;
-
-	QRegularExpression re(QRegularExpression::anchoredPattern(m_searchbar->searchText()),
-	                      m_searchbar->isCaseSensitive() ? QRegularExpression::NoPatternOption
-	                                                     : QRegularExpression::CaseInsensitiveOption);
-	auto m = re.match(match);
-	if (!m.hasMatch())
-		return replacement;
-	static const QRegularExpression group(QStringLiteral("\\\\(\\d)"));
-	QString result;
-	int last = 0;
-	auto it = group.globalMatch(replacement);
-	while (it.hasNext())
 	{
-		auto g = it.next();
-		result += replacement.mid(last, g.capturedStart() - last);
-		result += m.captured(g.captured(1).toInt());
-		last = g.capturedEnd();
+		result = replacement;
+		return true;
 	}
-	return result + replacement.mid(last);
+	QString error;
+	if (!SearchBar::expandReplacement(m_searchbar->searchText(), m_searchbar->isCaseSensitive(), match, replacement,
+	                                  result, error))
+	{
+		QMessageBox::warning(this, tr("Replace"), error);
+		return false;
+	}
+	return true;
 }
 
 bool NoteView::findNext(bool quiet)
@@ -567,7 +559,9 @@ void NoteView::onReplace()
 		if (!match.isNull() && match.selectionStart() == cursor.selectionStart()
 		    && match.selectionEnd() == cursor.selectionEnd())
 		{
-			cursor.insertText(replacementFor(match.selectedText()));
+			QString text;
+			if (!replacementFor(match.selectedText(), text)) return;
+			cursor.insertText(text);
 			m_editor->setTextCursor(cursor);
 		}
 	}
@@ -579,13 +573,21 @@ void NoteView::onReplaceAll()
 	if (m_searchbar->searchText().isEmpty())
 		return;
 
+	// A replacement that cannot be made fails on the first match as on any other (the groups depend on the
+	// pattern only): check it before changing anything.
+	QTextCursor first = search(QTextCursor(m_editor->document()));
+	QString text;
+	if (!first.isNull() && !replacementFor(first.selectedText(), text))
+		return;
+
 	int count = 0;
 	QTextCursor edit(m_editor->document());
 	edit.beginEditBlock();
 	QTextCursor from(m_editor->document());
 	for (QTextCursor found = search(from); !found.isNull(); found = search(from))
 	{
-		found.insertText(replacementFor(found.selectedText()));
+		replacementFor(found.selectedText(), text);
+		found.insertText(text);
 		from = found;
 		count++;
 	}

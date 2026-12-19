@@ -926,16 +926,41 @@ void ScriptView::onFind()
 		QMessageBox::information(this, tr("Find"), tr("Text not found!"));
 }
 
+// The text that replaces the current match. With a regular expression, $1...$9, ${n}, $0 and $$ are expanded by the
+// application (SearchBar::expandReplacement), and the backslashes of the result are escaped, since QScintilla reads
+// \1, \n... in the replacement of a regex search. False, after a message, if it cannot be made.
+bool ScriptView::replacementForSelection(QString &result)
+{
+	auto replacement = m_searchbar->replacementText();
+	if (!m_searchbar->usesRegex())
+	{
+		result = replacement;
+		return true;
+	}
+	QString error;
+	if (!SearchBar::expandReplacement(m_searchbar->searchText(), m_searchbar->isCaseSensitive(),
+	                                  m_editor->selectedText(), replacement, result, error))
+	{
+		QMessageBox::warning(this, tr("Replace"), error);
+		return false;
+	}
+	result.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+	return true;
+}
+
 void ScriptView::onReplace()
 {
 	auto needle = m_searchbar->searchText();
-	auto replacement = m_searchbar->replacementText();
 	if (needle.isEmpty())
 		return;
 
 	// If there is a current match (selection), replace it first.
 	if (m_editor->hasSelectedText())
-		m_editor->replace(replacement);
+	{
+		QString text;
+		if (!replacementForSelection(text)) return;
+		m_editor->replace(text);
+	}
 
 	// Then find the next occurrence.
 	onFind();
@@ -944,7 +969,6 @@ void ScriptView::onReplace()
 void ScriptView::onReplaceAll()
 {
 	auto needle = m_searchbar->searchText();
-	auto replacement = m_searchbar->replacementText();
 	if (needle.isEmpty())
 		return;
 
@@ -960,7 +984,10 @@ void ScriptView::onReplaceAll()
 
 	while (found)
 	{
-		m_editor->replace(replacement);
+		// The groups depend on the pattern only: a replacement that cannot be made fails on the first match.
+		QString text;
+		if (!replacementForSelection(text)) break;
+		m_editor->replace(text);
 		count++;
 		found = m_editor->findNext();
 	}

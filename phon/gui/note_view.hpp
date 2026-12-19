@@ -101,7 +101,9 @@ private:
 	QTextCursor search(const QTextCursor &from) const;
 
 	// The replacement of a match (with \1... for the groups of a regular expression).
-	QString replacementFor(const QString &match) const;
+	// The replacement of a match ($1, ${n}, $0, $$ with a regular expression); false, after a message, if it cannot
+	// be made (a group the pattern does not have).
+	bool replacementFor(const QString &match, QString &result);
 
 	Handle<Note> m_note;
 

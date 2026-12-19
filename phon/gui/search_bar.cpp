@@ -27,6 +27,7 @@
 #include <QLabel>
 #include <QKeyEvent>
 #include <phon/gui/search_bar.hpp>
+#include <phon/regex.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -155,6 +156,29 @@ int SearchBar::selectedLayer() const
 	// Index 0 = "(All layers)" → return 0.
 	// Index 1..N → return 1-based layer index.
 	return m_layer_combo ? m_layer_combo->currentIndex() : 0;
+}
+
+bool SearchBar::expandReplacement(const QString &pattern, bool case_sensitive, const QString &matched,
+                                  const QString &replacement, QString &result, QString &error)
+{
+	try
+	{
+		Regex re(String("^(?:" + pattern + ")$"), case_sensitive ? Regex::None : Regex::Caseless);
+		auto m = re.match(String(matched));
+		if (!m.has_match())
+		{
+			// The editor's regex engine accepted a match that the application's does not: keep the text as typed.
+			result = replacement;
+			return true;
+		}
+		result = QString(m.expand(String(replacement)));
+		return true;
+	}
+	catch (std::exception &e)
+	{
+		error = QString::fromUtf8(e.what());
+		return false;
+	}
 }
 
 } // namespace phonometrica

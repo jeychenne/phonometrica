@@ -226,11 +226,9 @@ public:
 	void chop(intptr_t new_byte_size);
 
 	String &replace(Substring before, Substring after, intptr_t ntimes = -1);
-	// Replace the first match of `pattern`, substituting `%%` (the whole match) and
-	// `%1`..`%9` (capture groups) inside `after` first — old Phonometrica semantics.
-	// `ntimes` bounds those placeholder substitutions within `after` (-1 = all).
-	// Defined in types/regex.cpp.
-	String &replace(const Regex &pattern, String after, intptr_t ntimes = -1);
+	// Replace the first `ntimes` matches of `pattern` (-1 = all) in one pass, with $0...$9, ${n} and $$ in `after`
+	// (see Match::expand and Regex::substitute). Defined in types/regex.cpp.
+	String &replace(const Regex &pattern, const String &after, intptr_t ntimes = 1);
 	// Replace the byte range [from, to) with `after` (old Phonometrica parity; used
 	// with the iterator-based searches above).
 	String &replace(const_iterator from, const_iterator to, Substring after);

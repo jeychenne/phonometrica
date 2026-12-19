@@ -85,6 +85,12 @@ public:
 	// The subject this match indexes into (shares the buffer of the matched string).
 	const String &subject() const noexcept { return m_subject; }
 
+	// The replacement text of this match: in `replacement`, $0...$9 and ${n} are groups (an unset group is empty)
+	// and $$ is a dollar sign; any other $ is kept. The one syntax of group references in the application (scripts,
+	// search and replace in the views, metadata import). Throws std::runtime_error for a group the pattern does not
+	// have.
+	String expand(const String &replacement) const;
+
 private:
 	String m_subject;
 	std::vector<PCRE2_SIZE> m_starts; // byte offsets; PCRE2_UNSET == not participating
