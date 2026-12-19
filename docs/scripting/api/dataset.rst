@@ -166,6 +166,27 @@ Example::
    add_column(ds, hertz_to_bark(f1), "f1_bark")
 
 
+------------
+
+.. function:: transform(table as DataTable, formula as String, columns as List, name as String)
+.. function:: transform(table as DataTable, formula as String, column as String, name as String)
+
+Appends a new numeric column named ``name`` to the table, computed row by row from a :ref:`formula <transform>` over
+one to nine numeric columns. ``columns`` lists these columns, by name or by number (1-based), in the order of the
+variables ``x``, ``y``, ``z`` (or ``x1`` to ``x9``); a single column can be given by its name alone. A row in which one
+of the columns has no value gets no value. The new column gets a unit derived from those of the columns, and
+remembers how it was computed, as with the **Transform...** dialog. Raises an error if the formula is invalid, uses a
+variable that has no column, or if a column is not numeric.
+
+Example::
+
+   var ds = get_dataset("/path/to/vowels.csv")
+   transform(ds, "y - x", ["F1", "F2"], "F2-F1")
+   transform(ds, "mean(x, y, z)", ["F1_20", "F1_50", "F1_80"], "F1_mean")
+   transform(ds, "log(x)", "duration", "log_duration")
+
+------------
+
 .. function:: create_dataset(names as List, columns as List [, label as String])
 
 Returns a new dataset made of columns computed in a script, for instance to plot them with :func:`plot`. ``names`` is

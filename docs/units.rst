@@ -126,7 +126,8 @@ change it with **Set unit...**.
 Most transformations can be undone, which is what makes it possible to show results on the original scale:
 logarithms, ``exp``, ``sqrt``, powers, ``bark``, ``erb``, ``mel``, ``st``, and additions, subtractions,
 multiplications and divisions by constants, alone or combined (``2 * log(x) + 1``). ``abs``, ``round``, ``floor`` and
-``ceil`` cannot be undone, nor can a formula that uses ``x`` more than once.
+``ceil`` cannot be undone, nor can a formula that uses ``x`` more than once, nor a formula over several columns (see
+:ref:`transform-several-columns` for the units these get).
 
 
 Units in statistical analyses

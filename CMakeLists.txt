@@ -1071,6 +1071,14 @@ if(WITH_APPLICATION)
         set_tests_properties(annotation_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # The transform dialog over one and several columns (see tools/test_transform_dialog.cpp).
+    if(WITH_GUI)
+        add_executable(test_transform_dialog tools/test_transform_dialog.cpp)
+        target_link_libraries(test_transform_dialog PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME transform_dialog COMMAND test_transform_dialog)
+        set_tests_properties(transform_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Research notes in Markdown through the note editor (see tools/test_note_markdown.cpp).
     if(WITH_GUI)
         add_executable(test_note_markdown tools/test_note_markdown.cpp)

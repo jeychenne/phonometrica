@@ -3,7 +3,12 @@
 Column transformations
 ======================
 
-Phonometrica lets you create new numeric columns by applying a mathematical formula to an existing column. To transform a column, right-click on its header in a dataset or concordance view and choose **Transform...** from the context menu. This opens the transform dialog.
+Phonometrica lets you create new numeric columns by applying a mathematical formula to one or more existing numeric
+columns, without exporting the table to compute them elsewhere. To transform a column, right-click on its header in a
+dataset or concordance view and choose **Transform...** from the context menu. To compute a column from several
+columns, choose **Formula column...** in the **Transform** menu of the toolbar, or select several numeric columns of a
+dataset and choose **Transform...** on one of their headers: they are then bound to ``x``, ``y``, ``z``... in order.
+Both open the transform dialog.
 
 
 Transform dialog
@@ -11,12 +16,52 @@ Transform dialog
 
 The dialog contains the following elements:
 
-- **Formula**: enter a mathematical expression using ``x`` as the variable representing each cell value.
-- **New column name**: automatically generated from the formula (e.g. ``bark(F1)``), but you can edit it. It must
-  differ from the names of the existing columns.
-- **Preview**: shows the first few values of the column along with the computed result, updated in real time as you type.
+- **Columns**: the columns the formula reads. Each one is bound to a variable: ``x``, ``y`` and ``z`` for up to three
+  columns, ``x1`` to ``x9`` beyond (see :ref:`transform-several-columns`). Click **Add column** to use one more column
+  (up to nine), and the cross next to a column to remove it.
+- **Formula**: enter a mathematical expression using these variables. With a single column, ``x`` represents the value
+  in each cell.
+- **New column name**: automatically generated from the formula, with the column names in place of the variables
+  (e.g. ``bark(F1)`` or ``F2 - F1``), but you can edit it. It must differ from the names of the existing columns.
+- **Preview**: shows the first few values of the columns along with the computed result, updated in real time as you
+  type.
 
-The formula is validated as you type. If there is an error, it is displayed in red below the formula field and the **OK** button is disabled.
+The formula is validated as you type. If there is an error, it is displayed in red below the formula field and the
+**OK** button is disabled. A column that the formula does not use is pointed out, but it does not prevent you from
+computing the new column.
+
+
+.. _transform-several-columns:
+
+Several columns
+---------------
+
+A formula can combine up to nine columns. With two or three columns, they are called ``x``, ``y`` and ``z``; with more,
+``x1``, ``x2``, ... ``x9``, and ``x``, ``y``, ``z`` remain other names for ``x1``, ``x2``, ``x3``. A formula uses one
+style or the other: ``x + x2`` is refused. A variable that has no column bound to it (``z`` with two columns) is an
+error. The formula is computed row by row: if any of the columns has no value in a row, the result is missing (NaN) in
+that row.
+
+For example:
+
+.. list-table::
+   :widths: 40 60
+   :header-rows: 1
+
+   * - Formula
+     - Purpose
+   * - ``y - x``
+     - Difference between two columns, e.g. F2 − F1
+   * - ``bark(y) - bark(x)``
+     - The same difference on the Bark scale
+   * - ``x / y``
+     - Ratio of two columns, e.g. the duration of a vowel relative to that of its syllable
+   * - ``mean(x, y, z)``
+     - Mean of three columns, e.g. a formant measured at three points of a vowel
+   * - ``hypot(y - x, z)``
+     - Square root of the sum of the squares of its arguments
+   * - ``sqrt((x1 - x3)^2 + (x2 - x4)^2)``
+     - Euclidean distance between two points in the F1 × F2 plane (e.g. F1 and F2 at 20 % and 80 % of the vowel)
 
 
 Syntax
@@ -24,7 +69,8 @@ Syntax
 
 Formulas follow standard mathematical notation:
 
-- **Variable**: ``x`` represents the value in each cell of the source column.
+- **Variables**: ``x`` represents the value in each cell of the source column; ``y`` and ``z``, or ``x1`` to ``x9``,
+  the values of the other columns (see :ref:`transform-several-columns`).
 - **Constants**: ``pi`` (3.14159...) and ``e`` (2.71828...).
 - **Operators**: ``+``, ``-``, ``*``, ``/``, ``^`` (exponentiation).
 - **Parentheses**: use ``(`` and ``)`` to group sub-expressions.
@@ -75,6 +121,32 @@ The following general-purpose mathematical functions are available:
      - Trigonometric functions (*x* in radians). Formulas that use them cannot be back-transformed.
 
 
+Functions of several values
+---------------------------
+
+These functions take any number of arguments, separated by commas. If any argument is missing (NaN), the result is
+NaN.
+
+.. list-table::
+   :widths: 25 75
+   :header-rows: 1
+
+   * - Function
+     - Description
+   * - ``min(a, b, ...)``
+     - Smallest of the values.
+   * - ``max(a, b, ...)``
+     - Largest of the values.
+   * - ``mean(a, b, ...)``
+     - Arithmetic mean of the values.
+   * - ``sum(a, b, ...)``
+     - Sum of the values.
+   * - ``hypot(a, b, ...)``
+     - Square root of the sum of the squares of the values: ``hypot(a, b)`` = √(*a*\ :sup:`2` + *b*\ :sup:`2`).
+
+Formulas that use them cannot be back-transformed.
+
+
 Phonetic scale functions
 ------------------------
 
@@ -101,7 +173,7 @@ The following functions convert acoustic values (typically in Hertz) to perceptu
 Handling of special values
 --------------------------
 
-- If the input value is **NaN** (not a number), the result is NaN.
+- If an input value is **NaN** (not a number), the result is NaN.
 - If a function receives an input outside its domain (e.g. ``log(-1)`` or ``sqrt(-2)``), the result is NaN.
 - Division by zero produces NaN.
 - After the transform is applied, a message indicates how many values produced NaN (if any).
@@ -148,6 +220,22 @@ in ms gives ``log(ms)``, ``bark(x)`` gives ``Bark``, ``x / 1000`` on ms gives ``
 remembers how the column was computed, so that the predictions of a statistical model can be shown back on the original
 scale (for example in ms rather than in ``log(ms)``) in the Effects tab of the analysis view. See :ref:`units` for the
 details and for the transformations that can be undone.
+
+With several columns, the unit follows from theirs: the difference, sum, mean, minimum or maximum of columns in the
+same unit keeps that unit (``y - x`` on two columns in Hz gives Hz), the ratio of two columns in the same unit has no
+unit, and a difference of Bark values is in Bark. Otherwise, the unit is the formula with the units of the columns in
+place of the variables (``x/y`` on syllables and seconds gives ``syll/s``), or no unit if one of the columns has none.
+A column computed from several columns cannot be shown back on the original scale.
+
+The tooltip of the header of a computed column shows how it was computed, e.g. ``F2 - F1``.
+
+
+Scripts
+-------
+
+The function :func:`transform` computes a column in a script, with the same formulas::
+
+   transform(ds, "y - x", ["F1", "F2"], "F2-F1")
 
 
 References

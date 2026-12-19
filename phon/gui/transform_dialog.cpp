@@ -295,7 +295,7 @@ void TransformDialog::updatePreview()
 	FormulaEngine engine;
 	engine.parse_columns(formula_text.toStdString(), n);
 
-	std::vector<double> values(size_t(n));
+	std::vector<double> values(static_cast<size_t>(n));
 	for (int i = 0; i < m_sample_count; i++)
 	{
 		bool missing = false;
