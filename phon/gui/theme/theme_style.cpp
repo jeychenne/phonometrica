@@ -79,6 +79,9 @@ int PhonStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidg
 		case SH_EtchDisabledText:
 		case SH_DitherDisabledText:
 			return 0;
+		// Desktops with Qt's GTK integration (GNOME, Cinnamon...) ask for icons on the standard buttons (OK, Cancel, Save),
+		// and icon themes often only have very old ones for them: text only, on every platform.
+		case SH_DialogButtonBox_ButtonsHaveIcons:
 		case SH_ItemView_ShowDecorationSelected:
 			return 0;
 		default:
