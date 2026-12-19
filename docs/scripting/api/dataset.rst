@@ -170,7 +170,7 @@ Example::
 
 Returns a new dataset made of columns computed in a script, for instance to plot them with :func:`plot`. ``names`` is
 a ``List`` of column names and ``columns`` a ``List`` of the same length whose elements are the columns: an ``Array``
-gives a numeric column, and a ``List`` a numeric column if all its elements are numbers and a text column otherwise.
+gives a numeric column, and a ``List`` a numeric column if all its elements are numbers (or ``null``, a missing value) and a text column otherwise.
 All the columns must have the same length. The option ``label`` is the name the dataset is shown with
 (``create_dataset`` by default). The dataset is added to the Data folder of the project, as the results of :func:`predict` and :func:`filter`
 are. It has no file: saving the project does not save it, so write it with :func:`to_csv` to keep it.
@@ -188,6 +188,32 @@ Table operations
 These functions do what the menus of the dataset and concordance views do. A column is given by its number (1-based,
 negative from the end) or by its name. In a concordance, rows are matches: in the long layout, where a match spans
 several rows, a row operation acts on the match of each row given.
+
+.. function:: filter(table as DataTable, expression as String [, options as Table])
+
+Returns a new table (a dataset, or a concordance for a concordance) with only the rows that match the filter
+expression. It is added to the project, without a file. The option ``label`` gives it its name (by default,
+``filter:`` and the expression).
+
+Example::
+
+   var ds = load("data.csv")
+   var females = filter(ds, "gender == 'F'")
+
+The comparisons ``<``, ``<=``, ``>`` and ``>=`` never match a missing value (an empty cell, ``nan``, ``NaN``, ``NA`` or
+``undefined``). To select on missing values, write ``"f0 is missing"`` or ``"f0 is not missing"`` (``"f0 == nan"`` and
+``"f0 != nan"`` do the same), however the missing value is written in the cell.
+
+``in`` and ``not in`` test a list of values in brackets, separated by commas, each compared as ``==`` compares it:
+``"vowel in [i, y, u]"``, ``"F1 not in [0, 5000]"``, ``"word in ['pomme de terre', chou]"``.
+
+The option ``flag`` adds a column of that name to the table instead of making a new one, with 1 in the rows that
+match and 0 in the others, and ``filter`` then returns the number of rows that match::
+
+   var n = filter(ds, "F1 > 1000 and vowel in [i, y, u]", flag = "suspect")
+   print(n & " suspect rows")
+
+------------
 
 .. function:: remove_rows(table as DataTable, rows as List)
 
@@ -236,6 +262,29 @@ the project, as the results of :func:`filter` are. The option ``label`` names it
 Return a new table with the rows that are in either table, in both, or in the first one only (the views' Union,
 Intersection and Complement). Both tables must be datasets with the same columns, or both concordances. The new table
 is added to the project; the option ``label`` names it. The same functions work on two lists: see :doc:`list`.
+
+------------
+
+.. function:: merge(table1 as DataTable, table2 as DataTable [, options as Table])
+
+Returns a new table with the rows and columns of ``table1``, followed by the columns of ``table2``, row by row, as the
+views' **Merge** does: both tables must have the same number of rows. The result has the kind of ``table1``: put a
+concordance first to keep a concordance. A column of ``table2`` that has the name and the values of a column of
+``table1`` is left out; one that has the name but other values is an error, unless the options say what to do with it:
+
+* ``columns``: the columns of ``table2`` to take, by number or name (all of them by default);
+* ``overwrite``: the name, or a list of names, of the columns of ``table1`` whose values those of ``table2`` replace
+  (``table1`` must be a dataset);
+* ``suffix``: the other conflicting columns are added with this suffix, e.g. ``" (B)"``;
+* ``label``: the name of the new table.
+
+The new table is added to the project.
+
+Example::
+
+   var formants = load("formants.csv")
+   var durations = load("durations.csv")   # same rows, in the same order
+   var both = merge(formants, durations, columns = ["duration"], label = "formants and durations")
 
 ------------
 

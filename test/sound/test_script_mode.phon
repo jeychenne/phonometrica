@@ -203,4 +203,29 @@ catch e
 	spec_msg = e.message
 end
 assert(contains(spec_msg, "unknown key \"colour\""), "get_spectrum: unknown option, got: " & spec_msg)
+# get_spectrogram: frames every time_step, FFT bins from 0 Hz to the ceiling, power in dB (NaN where the window does
+# not fit); with a long window, the strongest bin of a frame is on one of the vowel's three components.
+var sg = get_spectrogram(snd, 1, 0.4, 0.6, time_step = 0.01, window_size = 0.03, max_frequency = 3000)
+var sgt = sg["times"]
+var sgf = sg["frequencies"]
+var sgp = sg["power"]
+assert(len(sgt) == 21 and nrow(sgp) == 21 and ncol(sgp) == len(sgf), "get_spectrogram: one row per time, one column per frequency")
+assert(sgf[1] == 0 and sgf[len(sgf)] <= 3000, "get_spectrogram: frequencies from 0 Hz to the ceiling")
+var best = 1
+for j = 1 to len(sgf) do
+	if sgp[11, j] > sgp[11, best] then
+		best = j
+	end
+end
+var peak = sgf[best]
+assert(abs(peak - 500) < 40 or abs(peak - 1500) < 40 or abs(peak - 2500) < 40, "get_spectrogram: peak on a component, got " & peak)
+var edge_sg = get_spectrogram(snd, 1, 0, 0.1, time_step = 0.01)
+assert(edge_sg["power"][1, 1] != edge_sg["power"][1, 1], "get_spectrogram: NaN where the window does not fit")
+var sg_msg = ""
+try
+	get_spectrogram(snd, 1, 0.4, 0.6, colour = 1)
+catch e
+	sg_msg = e.message
+end
+assert(contains(sg_msg, "unknown key \"colour\""), "get_spectrogram: unknown option")
 print("script mode: all tests passed")

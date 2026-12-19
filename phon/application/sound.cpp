@@ -1552,6 +1552,72 @@ void Sound::initialize(Runtime &rt)
 		return guarded(iso, [&] { return intensity_contour(sound, (int) channel, t1, t2, min_pitch, time_step); });
 	});
 
+	// get_spectrogram(sound, channel, t1, t2 [, options]): the spectrogram as data, analysed as the sound view's: a
+	// Table with "times" (frames every time_step from t1 to t2), "frequencies" (the FFT bins from 0 Hz to the
+	// ceiling) and "power" (dB, one row per time and one column per frequency; NaN where the window does not fit).
+	// Options: "time_step" (0.002 s), "window_size", "max_frequency", "preemphasis", "window_type" (spectrogram
+	// settings by default).
+	auto spectrogram = [check_window](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2,
+	                                  const Table *options) -> Table {
+		check_window(sound, t1, t2);
+		if (!(t2 > t1)) throw error("get_spectrogram: the end time (%) must be greater than the start time (%)", t2, t1);
+		auto params = SpectrogramParams::from_settings(sound.sample_rate() / 2.0);
+		double time_step = 0.002;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String key = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				auto number = [&](double lo) {
+					if (!v.is_number() || v.is_bool() || !(v.to<double>() > lo))
+						iso.raise(String::format("[Value error] get_spectrogram: \"%s\" must be a number greater than %g", key.data(), lo), 0);
+					return v.to<double>();
+				};
+				if (key == "time_step") time_step = number(0);
+				else if (key == "window_size") params.window_length = number(0);
+				else if (key == "max_frequency") params.max_freq = std::min(number(0), sound.sample_rate() / 2.0);
+				else if (key == "preemphasis") params.preemph_threshold = number(-1);
+				else if (key == "window_type")
+				{
+					if (!v.is<String>()) iso.raise(String("[Type error] get_spectrogram: \"window_type\" must be a string"), 0);
+					params.window_type = Sound::get_window_type(v.to<String>());
+				}
+				else iso.raise(String::format("[Value error] get_spectrogram options: unknown key \"%s\". Supported keys: "
+				                              "\"time_step\", \"window_size\", \"max_frequency\", \"preemphasis\", "
+				                              "\"window_type\".", key.data()), 0);
+			}
+		}
+		std::vector<double> times;
+		const double eps = time_step * 1e-6;
+		for (double t = t1; t <= t2 + eps; t += time_step) times.push_back(t);
+		if (times.size() > 200000) throw error("get_spectrogram: too many frames (%): use a larger time_step", times.size());
+
+		SpectrogramKernel kernel;
+		std::vector<double> freqs;
+		auto power = kernel.compute_frames(sound, int(channel), params, times, freqs);
+		auto vec = [](const std::vector<double> &v) {
+			NumArray a = NumArray::make_1d(intptr_t(v.size()));
+			double *p = a.detach();
+			for (size_t i = 0; i < v.size(); i++) p[i] = v[i];
+			return a;
+		};
+		Table table;
+		table.set(Variant::make(String("times")), Variant::make(vec(times)));
+		table.set(Variant::make(String("frequencies")), Variant::make(vec(freqs)));
+		table.set(Variant::make(String("power")), Variant::make(to_numarray(power)));
+		return table;
+	};
+	rt.add_function("get_spectrogram", [spectrogram](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> Table {
+		return guarded(iso, [&] { return spectrogram(iso, sound, channel, t1, t2, nullptr); });
+	});
+	rt.add_function("get_spectrogram", [spectrogram](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2,
+	                                                 const Table &options) -> Table {
+		return guarded(iso, [&] { return spectrogram(iso, sound, channel, t1, t2, &options); });
+	});
+
 	// ── Glottal pulses and samples ──────────────────────────────────────
 
 	// The pulses that the voice report uses (Praat's "To PointProcess (periodic, cc)"), with its pitch range.

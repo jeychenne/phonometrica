@@ -801,7 +801,10 @@ void ForcedAligner::initialize(Runtime &rt)
 				{
 					intptr_t i;
 					try { i = index_from_script(labels.index, annot.layer_count()); }
-					catch (...) { throw error("Couldn't find layer % (word_labels)", labels.index); }
+					catch (...) {
+						throw error("align: layer % (\"word_labels\") does not exist (the annotation has % layers)",
+						            labels.index, annot.layer_count());
+					}
 					word_labels = &annot.layers()[i];
 				}
 				else if (!opts.word_labels.empty())

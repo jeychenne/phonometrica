@@ -184,3 +184,24 @@ On Windows, this function converts the generic path separator to the native sepa
 .. function:: rename(old_name as String, new_name as String)
 
 Renames a file. If the file could not be renamed, an error is raised.
+
+
+.. _script-settings:
+
+Settings
+--------
+
+``phon.settings`` is a table with your preferences, by category: ``formants``, ``pitch_tracking``, ``intensity`` and
+``spectrogram`` (the analysis settings), ``concordance``, ``query``, ``statistics``, ``sound_plots``... Each category is
+itself a table, for instance ``phon.settings["formants"]["max_frequency"]``.
+
+Scripts can read and change it. A change takes effect at once: the measurement functions read the settings at each
+call when an option is not given, as the views do. In the application, the settings are saved when it quits, so a change
+made by a script lasts; a script run from the command line (``phonometrica -r``) never saves them.
+
+Example::
+
+   print(phon.settings["formants"]["number_of_formants"])
+   phon.settings["formants"]["number_of_formants"] = 4   # used by get_formants() from now on
+
+To set an option for one call only, give it to the function instead (``get_formants(snd, 1, 0.5, nformant = 4)``).

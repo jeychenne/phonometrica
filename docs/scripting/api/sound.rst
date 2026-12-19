@@ -19,7 +19,8 @@ Return a list of all the sounds in the current project.
 .. function:: get_sound(path)
 
 Return the ``Sound`` object from the current project whose path is ``path``, or ``null`` if there is no such
-sound. If the object exists but is not a sound, an error is thrown.
+sound. If the object exists but is not a sound, an error is thrown. The file must already be in the project:
+:func:`load` opens a file whether or not it is (and adds it to the project).
 
 ------------
 
@@ -244,6 +245,31 @@ Returns the intensity frames between ``t1`` and ``t2``, as a ``Table`` with the 
 dB), one ``Array`` each, like :func:`get_pitch_contour`. The frames are those that :func:`get_mean_intensity` averages
 over the same interval: they lie on a grid anchored at time 0, as in the sound view. The options are those of
 :func:`get_mean_intensity`.
+
+------------
+
+.. function:: get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Returns the spectrogram between ``t1`` and ``t2`` as data, analysed as in the sound view (same window, pre-emphasis and
+power spectral density): a ``Table`` with ``"times"`` (an ``Array`` of the times of the frames, every ``time_step``
+seconds from ``t1``), ``"frequencies"`` (an ``Array`` of the frequencies of the FFT bins, from 0 Hz to the ceiling) and
+``"power"`` (a two-dimensional ``Array`` of levels in dB, one row per time and one column per frequency; NaN in the
+rows whose analysis window does not fit in the file).
+
+Supported keys of ``options`` (by default, your spectrogram settings):
+
+* ``time_step`` (number): the time between frames, in seconds (0.002).
+* ``window_size`` (number): the analysis window, in seconds (as in the settings; 5 ms gives a wideband spectrogram,
+  30 ms a narrowband one).
+* ``max_frequency`` (number): the ceiling, in Hz.
+* ``preemphasis`` (number): the pre-emphasis threshold, in Hz (0 for none).
+* ``window_type`` (string): ``"Gaussian"``, ``"Hann"``, ``"Hamming"``...
+
+Example::
+
+   var sg = get_spectrogram(snd, 1, 0.4, 0.6, window_size = 0.03)
+   var power = sg["power"]
+   print(nrow(power) & " frames, " & ncol(power) & " frequencies")
 
 ------------
 

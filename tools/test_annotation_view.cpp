@@ -765,6 +765,37 @@ int main(int argc, char **argv)
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────
 
+	// ── Moving anchors goes through Annotation::move_anchor, which keeps the events in order ─────────────────────────
+
+	{
+		String move_path = filesystem::join(dir, "move.TextGrid");
+		write_textgrid(move_path);
+		auto doc = Handle<Annotation>::make(nullptr, move_path);
+		AnnotationView view(doc);
+		view.resize(1000, 600);
+		auto &events = doc->layers()[0].events;
+
+		view.submit(std::make_unique<MoveAnchorCommand>(&view, 0, 1.5, 2.0));
+		check(events[0].end == 2.0 && events[1].start == 2.0, "moving a shared boundary moves both intervals");
+		view.undo();
+		check(events[0].end == 1.5 && events[1].start == 1.5, "undoing an anchor move restores the boundary");
+		view.redo();
+		check(events[0].end == 2.0 && events[1].start == 2.0, "redoing an anchor move moves it again");
+
+		view.submit(std::make_unique<MoveAnchorCommand>(&view, 0, 0.0, 0.5));
+		check(events[0].start == 0.5, "the boundary at the start of the layer can be moved");
+		view.undo();
+		check(events[0].start == 0.0, "undoing a move of the boundary at the start of the layer restores it");
+
+		LayerWidget *words = nullptr;
+		for (auto *w : view.findChildren<LayerWidget *>())
+			if (w->layerIndex() == 0) words = w;
+		check(words && !words->moveAnchor(4.0, 5.0) && events[2].start == 4.0 && events[2].end == 4.3,
+		      "a move that passes a neighbouring anchor is refused and changes nothing");
+		check(words && words->moveAnchor(4.0, 4.2) && events[1].end == 4.2 && events[2].start == 4.2,
+		      "a move between the neighbouring anchors is made");
+	}
+
 	// ── Edit > Replace all with a regular expression ─────────────────────────────────────────────────────────────────
 
 	{

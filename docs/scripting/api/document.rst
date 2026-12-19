@@ -54,6 +54,18 @@ Fields
 
 Returns the path of the file.
 
+.. attribute:: description
+
+The description of the document, as in the Properties panel (an empty string if it has none). Every document has one.
+
+------------
+
+.. function:: set_description(doc as Document, text as String)
+
+Sets the description of a document.
+
+------------
+
 .. attribute:: label
 
 Returns the label of the file.

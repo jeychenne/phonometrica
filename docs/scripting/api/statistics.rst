@@ -15,7 +15,7 @@ Returns the mean of the array ``x``. If ``dim`` is specified, returns an ``Array
 represents the mean over the given dimension in a two-dimensional array. If ``dim`` is equal to 1, the calculation is performed
 over rows. If it is equal to 2, it is performed over columns.
 
-See also: :func:`std`, :func:`sum`, :func:`vrc`
+See also: :func:`std`, :func:`sum`, :func:`variance`
 
 ------------
 
@@ -25,7 +25,7 @@ Returns the standard deviation of the array ``x``. If ``dim`` is specified, retu
 represents the standard deviation over the given dimension in a two-dimensional array. If ``dim`` is equal to 1, the calculation is performed
 over rows. If it is equal to 2, it is performed over columns.
 
-See also: :func:`vrc`, :func:`mean`
+See also: :func:`variance`, :func:`mean`
 
 ------------
 
@@ -37,7 +37,7 @@ over rows. If it is equal to 2, summation is performed over columns.
 
 ------------
 
-.. function:: vrc(x)
+.. function:: variance(x)
 
 Returns the sample variance of the array ``x``.
 
@@ -407,22 +407,6 @@ Example::
    var m3 = fit("f1 ~ vowel + (1|speaker)", ds)
    var m4 = fit("f1 ~ vowel + (1|speaker) + (1|word)", ds)
    compare([m3, m4], print = true)
-
-------------
-
-.. function:: filter(table as DataTable, expression as String [, options as Table])
-
-Returns a new dataset containing only the rows that match the filter expression.
-The option ``label`` gives the resulting dataset its name (by default, ``filter:`` and the expression).
-
-Example::
-
-   var ds = load("data.csv")
-   var females = filter(ds, "gender == 'F'")
-
-The comparisons ``<``, ``<=``, ``>`` and ``>=`` never match a missing value (an empty cell, ``nan``, ``NaN``, ``NA`` or
-``undefined``). To select on missing values, compare with ``nan``: ``"f0 != nan"`` keeps the rows that have a value in
-the column ``f0``, and ``"f0 == nan"`` those that do not, however the missing value is written in the cell.
 
 
 Post-hoc analysis

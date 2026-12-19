@@ -46,6 +46,13 @@ inline void initialize_document_natives(Runtime &rt)
 	rt.add_field<Document>("label", [](const Document &doc) -> String {
 		return doc.label();
 	});
+	// Every document has a description (the Properties panel's), not only datasets and concordances.
+	rt.add_field<Document>("description", [](const Document &doc) -> String {
+		return doc.description();
+	});
+	rt.add_function("set_description", [](Isolate &iso, Document &doc, const String &text) {
+		guarded(iso, [&] { doc.set_description(text); return 0; });
+	});
 	rt.add_field<Document>("length", [](Isolate &iso, const Document &doc) -> intptr_t {
 		// For DataTable subclasses (Dataset, Concordance), return row count.
 		auto *dt = dynamic_cast<const DataTable*>(&doc);

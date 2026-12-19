@@ -57,6 +57,13 @@ public:
 	Matrix<double> compute(const Sound &sound, int channel, const SpectrogramParams &params, int w, int h,
 	                       double start, double duration, double &min_dB, double &max_dB);
 
+	// The same analysis (window, pre-emphasis, power spectral density in dB) as data rather than pixels: one row per
+	// time in `times`, the analysis window centred on it, and one column per FFT bin from 0 Hz to params.max_freq,
+	// whose frequencies are put in `frequencies`. Rows whose window falls outside the sound are NaN. For
+	// get_spectrogram() in scripts.
+	Array<double> compute_frames(const Sound &sound, int channel, const SpectrogramParams &params,
+	                             const std::vector<double> &times, std::vector<double> &frequencies);
+
 private:
 
 	Array<double> m_window;

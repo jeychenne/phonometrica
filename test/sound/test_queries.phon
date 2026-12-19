@@ -235,5 +235,12 @@ assert(get_column_type(vowels, "Start time") == "numeric" and get_column_type(vo
 assert(get_cell(vowels, 1, "Start time") + 0 == get_column(vowels, "Start time")[1], "T15: a time is a number")
 assert(get_cell(vowels, 1, "Target") == "ə" or get_cell(vowels, 1, "Target") == "a", "T15: a target is a string")
 
+# T16: merge a dataset's columns into a concordance (row by row): the result is a concordance.
+var extra = create_dataset(["code"], [["x", "y", "z", "w"]])
+var mv = merge(vowels, extra)
+assert(mv.nrow == 4 and get_column(mv, "code")[2] == "y" and get_column_type(mv, "Start time") == "numeric", "T16: merge into a concordance")
+var m16 = table_error(function() merge(vowels, extra, overwrite = "Target") end)
+assert(contains(m16, "needs a dataset first"), "T16: no overwrite in a concordance, got: " & m16)
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

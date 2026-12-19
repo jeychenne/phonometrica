@@ -2081,40 +2081,15 @@ void AnnotationView::doRemoveAnchor(intptr_t layer_index, double time)
 
 void AnnotationView::doMoveAnchor(intptr_t layer_index, double from, double to)
 {
-	auto &layer = m_annot->mutable_layer(layer_index);
-	bool has_instants = m_annot->layer_has_instants(layer_index);
-
-	for (intptr_t i = 0; i < layer.count(); i++)
+	// Redo and undo of an anchor move, through the annotation (which keeps the events in order).
+	try
 	{
-		auto &ev = layer.events[i];
-		if (has_instants)
-		{
-			// Moving an instant: update both endpoints so it stays an instant,
-			// and leave neighbours untouched.
-			if (ev.start == from)
-			{
-				ev.start = to;
-				ev.end = to;
-				break;
-			}
-		}
-		else if (ev.start == from && from != 0)
-		{
-			ev.start = to;
-			if (i > 0)
-				layer.events[i - 1].end = to;
-			break;
-		}
-		else if (ev.end == from)
-		{
-			ev.end = to;
-			if (i < layer.count() - 1)
-				layer.events[i + 1].start = to;
-			break;
-		}
+		m_annot->move_anchor(layer_index, from, to);
 	}
-
-	m_annot->set_graph_modified(true);
+	catch (std::exception &)
+	{
+		return; // the layer changed in a way that the command did not record: leave it as it is
+	}
 	refreshLayer(layer_index);
 	onLayerModified();
 }

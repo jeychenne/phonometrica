@@ -917,7 +917,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 
 enum class ScriptFilterOp
 {
-	Eq, Ne, Lt, Le, Gt, Ge, Contains, NotContains, Regex
+	Eq, Ne, Lt, Le, Gt, Ge, Contains, NotContains, Regex, IsMissing, IsNotMissing, In, NotIn
 };
 
 static ScriptFilterOp parse_filter_op(const String &op)
@@ -931,9 +931,14 @@ static ScriptFilterOp parse_filter_op(const String &op)
 	if (op == "contains")  return ScriptFilterOp::Contains;
 	if (op == "!contains") return ScriptFilterOp::NotContains;
 	if (op == "matches")   return ScriptFilterOp::Regex;
+	if (op == "is missing")     return ScriptFilterOp::IsMissing;
+	if (op == "is not missing") return ScriptFilterOp::IsNotMissing;
+	if (op == "in")        return ScriptFilterOp::In;
+	if (op == "not in")    return ScriptFilterOp::NotIn;
 
 	throw error("[Type error] Unknown filter operator \"%\". "
-	            "Expected one of: ==, !=, <, <=, >, >=, contains, !contains, matches", op);
+	            "Expected one of: ==, !=, <, <=, >, >=, contains, !contains, matches, in, not in, is missing, "
+	            "is not missing", op);
 }
 
 // Empty, or a missing-value token, once surrounding white space is removed.
@@ -969,6 +974,10 @@ static bool test_cell(const String &cell, double cv, ScriptFilterOp op, const St
 	case ScriptFilterOp::Contains:    return cell.icontains(value);
 	case ScriptFilterOp::NotContains: return !cell.icontains(value);
 	case ScriptFilterOp::Regex:       return re && re->match(cell);
+	case ScriptFilterOp::IsMissing:    return !ok && is_missing_text(cell);
+	case ScriptFilterOp::IsNotMissing: return ok || !is_missing_text(cell);
+	case ScriptFilterOp::In:
+	case ScriptFilterOp::NotIn:        break; // tested value by value in filter_rows
 	}
 	return true;
 }
@@ -1013,14 +1022,42 @@ static FilterExpr parse_filter_expr(const String &expr)
 
 	while (i < n)
 	{
-		if (i + 2 >= n) throw error("Incomplete filter clause at end of expression");
+		if (i + 1 >= n) throw error("Incomplete filter clause at end of expression");
 		FilterClause clause;
 		clause.column = tokens[i++];
 		clause.op = tokens[i++];
 		if (clause.op == "!" && i < n && tokens[i] == "contains") { clause.op = "!contains"; i++; }
-		if (i >= n) throw error("Missing value after operator \"%\" in filter expression", clause.op);
-		clause.value = tokens[i++];
-		current_group.push_back(std::move(clause));
+		// "is missing" and "is not missing" take no value.
+		if (clause.op == "is")
+		{
+			if (i < n && tokens[i] == "missing") { clause.op = "is missing"; i++; }
+			else if (i + 1 < n && tokens[i] == "not" && tokens[i + 1] == "missing") { clause.op = "is not missing"; i += 2; }
+			else throw error("Expected \"is missing\" or \"is not missing\" after column \"%\"", clause.column);
+			current_group.push_back(std::move(clause));
+		}
+		else
+		{
+			if (clause.op == "not" && i < n && tokens[i] == "in") { clause.op = "not in"; i++; }
+			if (i >= n) throw error("Missing value after operator \"%\" in filter expression", clause.op);
+			if (clause.op == "in" || clause.op == "not in")
+			{
+				// A list of values in brackets, separated by commas: the tokens up to the one that ends with ']'.
+				if (!tokens[i].starts_with('[')) throw error("Expected a list in brackets after \"%\", e.g. [a, b]", clause.op);
+				String list;
+				bool closed = false;
+				while (i < n && !closed)
+				{
+					if (!list.empty()) list.append(' ');
+					list.append(tokens[i].view());
+					closed = tokens[i].ends_with(']');
+					i++;
+				}
+				if (!closed) throw error("Unterminated list in filter expression (missing \"]\")");
+				clause.value = list;
+			}
+			else clause.value = tokens[i++];
+			current_group.push_back(std::move(clause));
+		}
 
 		if (i < n) {
 			if (tokens[i] == "and") { i++; if (i >= n) throw error("Trailing 'and'"); }
@@ -1042,9 +1079,11 @@ struct PreparedClause
 	bool num_valid;
 	bool value_missing = false;
 	std::unique_ptr<phonometrica::Regex> re;
+	std::vector<String> values; // in, not in: compared as ==
 };
 
-static Variant filter_rows(DataTable &table, const String &expr, const String &label)
+// The rows (0-based) that match a filter expression.
+static std::vector<int> filter_matching_rows(DataTable &table, const String &expr)
 {
 	table.open();
 	auto groups = parse_filter_expr(expr);
@@ -1061,11 +1100,23 @@ static Variant filter_rows(DataTable &table, const String &expr, const String &l
 		{
 			PreparedClause pc;
 			pc.col = table.find_column(c.column);
-			if (pc.col < 0) throw error("[Index error] Table has no column named \"%\"", c.column);
+			if (pc.col < 0) throw error("filter: no column named \"%\"", c.column);
 			pc.op = parse_filter_op(c.op);
 			pc.value = std::move(c.value);
 			pc.num_value = 0.0;
 			pc.num_valid = false;
+			if (pc.op == ScriptFilterOp::In || pc.op == ScriptFilterOp::NotIn)
+			{
+				String inner = pc.value;
+				inner.trim();
+				inner = String(inner.data() + 1, inner.size() - 2); // without the brackets
+				for (auto item : inner.split(","))
+				{
+					item.trim();
+					if (!item.empty()) pc.values.push_back(item);
+				}
+				if (pc.values.empty()) throw error("Empty list after \"%\" in filter expression", c.op);
+			}
 
 			if (pc.op == ScriptFilterOp::Eq || pc.op == ScriptFilterOp::Ne ||
 			    pc.op == ScriptFilterOp::Lt || pc.op == ScriptFilterOp::Le ||
@@ -1095,15 +1146,34 @@ static Variant filter_rows(DataTable &table, const String &expr, const String &l
 		for (auto &pg : prepared_groups) {
 			bool group_pass = true;
 			for (auto &pc : pg) {
-				if (!test_cell(table.get_cell(i, pc.col), table.get_number(i, pc.col), pc.op, pc.value, pc.num_value,
-				               pc.num_valid, pc.value_missing, pc.re.get()))
-				{ group_pass = false; break; }
+				bool pass;
+				auto cell = table.get_cell(i, pc.col);
+				double cv = table.get_number(i, pc.col);
+				if (pc.op == ScriptFilterOp::In || pc.op == ScriptFilterOp::NotIn)
+				{
+					bool found = false;
+					for (auto &v : pc.values)
+					{
+						bool ok; double x = v.to_float(&ok);
+						bool num_valid = ok && !std::isnan(x);
+						bool missing = is_missing_text(v);
+						if (test_cell(cell, cv, ScriptFilterOp::Eq, v, x, num_valid, missing, nullptr)) { found = true; break; }
+					}
+					pass = (pc.op == ScriptFilterOp::In) ? found : !found;
+				}
+				else pass = test_cell(cell, cv, pc.op, pc.value, pc.num_value, pc.num_valid, pc.value_missing, pc.re.get());
+				if (!pass) { group_pass = false; break; }
 			}
 			if (group_pass) { row_pass = true; break; }
 		}
 		if (row_pass) matching.push_back(static_cast<int>(i));
 	}
+	return matching;
+}
 
+static Variant filter_rows(DataTable &table, const String &expr, const String &label)
+{
+	auto matching = filter_matching_rows(table, expr);
 	if (table.is<Dataset>()) {
 		auto &ds = dynamic_cast<Dataset &>(table);
 		auto result = ds.subset(matching, label);
@@ -1467,12 +1537,40 @@ void DataTable::initialize(Runtime &rt)
 			return filter_rows(table, expr, label);
 		});
 	});
+	// Options: "label" (of the new table), or "flag": the name of a 0/1 column added to the table itself (1 where
+	// the row matches) instead of a new table; filter then returns the number of rows that match.
 	rt.add_function("filter",
-	                [label_option](Isolate &iso, DataTable &table, const String &expr, const Table &options) -> Variant {
+	                [](Isolate &iso, DataTable &table, const String &expr, const Table &options) -> Variant {
 		String label("filter: ");
 		label.append(expr);
-		label = label_option(iso, options, "filter", label);
-		return guarded(iso, [&] { return filter_rows(table, expr, label); });
+		String flag;
+		bool has_label = false;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if ((key == "label" || key == "flag") && !v.is<String>())
+				iso.raise(String::format("[Type error] filter: \"%s\" must be a string", key.data()), 0);
+			if (key == "label") { label = v.to<String>(); has_label = true; }
+			else if (key == "flag") flag = v.to<String>();
+			else iso.raise(String::format("[Value error] filter options: unknown key \"%s\". Supported keys: "
+			                              "\"label\", \"flag\".", key.data()), 0);
+		}
+		if (has_label && !flag.empty())
+			iso.raise(String("[Value error] filter: \"label\" names a new table, \"flag\" adds a column instead: give one of them"), 0);
+		return guarded(iso, [&]() -> Variant {
+			if (flag.empty()) return filter_rows(table, expr, label);
+			auto matching = filter_matching_rows(table, expr);
+			std::vector<double> values(static_cast<size_t>(table.row_count()), 0.0);
+			for (int i : matching) values[size_t(i)] = 1.0;
+			table.check_new_column_names(Array<String>{ flag }, "filter");
+			if (table.is<Dataset>()) static_cast<Dataset &>(table).add_numeric_column(flag, values);
+			else static_cast<Concordance &>(table).add_numeric_column(flag, values);
+			Project::updated();
+			return Variant::make(intptr_t(matching.size()));
+		});
 	});
 
 	// ── Model inspection ────────────────────────────────────────────────
@@ -2312,17 +2410,8 @@ void DataTable::initialize(Runtime &rt)
 			Project::updated();
 		});
 	};
-	auto script_column = [](DataTable &table, const Variant &v) -> intptr_t {
-		if (v.is<String>())
-		{
-			auto name = v.to<String>();
-			intptr_t j = table.find_column(name);
-			if (j < 0) throw error("transform: no column named \"%\"", name);
-			return j;
-		}
-		if (v.is_int())
-			return dim_index_from_script(intptr_t(v.as_int()), table.column_count());
-		throw error("transform: columns must be given by name or index");
+	auto script_column = [column_arg](DataTable &table, const Variant &v) -> intptr_t {
+		return column_arg(table, v, "transform"); // by number or name, with the messages of every column argument
 	};
 	rt.add_function("transform", [transform, script_column](Isolate &iso, DataTable &table, const String &formula,
 	                                                        const List &list, const String &name) {
@@ -2384,6 +2473,11 @@ void DataTable::initialize(Runtime &rt)
 					{
 						Variant x = list.get(i);
 						col.texts.push_back(stringify(x.value()));
+						if (col.numeric && x.is_null())
+						{
+							col.numbers.push_back(std::nan("")); // null is a missing value, as in add_column
+							continue;
+						}
 						if (col.numeric)
 						{
 							try { col.numbers.push_back(x.to<double>()); }
@@ -2902,6 +2996,95 @@ void DataTable::initialize(Runtime &rt)
 		return guarded(iso, [&] { table.open(); return normalize_vowels(table, method, formants, &options); });
 	});
 
+	// merge(t1, t2 [, options]): a new table with the rows of t1 and its columns, then the columns of t2, row by row (the
+	// tables must have the same number of rows), as the views' Merge. The result has the kind of t1 (put a concordance
+	// first to keep a concordance). A column of t2 with the same name and the same values as a column of t1 is left
+	// out; with the same name and other values, it is an error unless the options settle it:
+	//   "columns":   the columns of t2 to take (numbers or names; all by default);
+	//   "overwrite": names of columns of t1 whose values t2's replace (t1 a dataset);
+	//   "suffix":    the other conflicting columns are added with this suffix, as "F1 (B)" for " (B)";
+	//   "label":     the name of the new table.
+	auto merge_tables = [columns_arg](DataTable &a, DataTable &b, const Table *options) -> Variant {
+		a.open();
+		b.open();
+		String label = String("merge: ") + a.label() + ", " + b.label();
+		String suffix;
+		std::vector<intptr_t> b_columns;
+		std::vector<String> overwrite;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String key = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				if (key == "columns") b_columns = columns_arg(b, v, "merge");
+				else if (key == "overwrite")
+				{
+					List names = v.is<List>() ? v.to<List>() : List();
+					if (v.is<String>()) names.append(v);
+					for (intptr_t i = 1; i <= names.size(); i++)
+					{
+						if (!names.get(i).is<String>()) throw error("merge: \"overwrite\" must be a column name or a list of names");
+						overwrite.push_back(names.get(i).to<String>());
+					}
+					if (overwrite.empty()) throw error("merge: \"overwrite\" must be a column name or a list of names");
+				}
+				else if (key == "suffix" || key == "label")
+				{
+					if (!v.is<String>() || v.to<String>().empty()) throw error("merge: \"%\" must be a non-empty string", key);
+					(key == "suffix" ? suffix : label) = v.to<String>();
+				}
+				else throw error("merge options: unknown key \"%\". Supported keys: \"columns\", \"overwrite\", \"suffix\", "
+				                 "\"label\".", key);
+			}
+		}
+		if (a.row_count() != b.row_count())
+			throw error("merge: the tables have different numbers of rows (% and %)", a.row_count(), b.row_count());
+		if (!overwrite.empty() && !a.is<Dataset>())
+			throw error("merge: \"overwrite\" needs a dataset first; the columns of a concordance's query cannot be replaced");
+		if (b_columns.empty())
+			for (intptr_t j = 0; j < b.column_count(); j++) b_columns.push_back(j);
+
+		auto nrow = a.row_count();
+		Array<std::pair<String, intptr_t>> to_add;
+		Array<std::pair<intptr_t, intptr_t>> to_overwrite;
+		std::vector<String> used;
+		for (auto j : b_columns)
+		{
+			auto header = b.get_header(j);
+			auto ja = a.find_column(header);
+			if (ja < 0) { to_add.append(std::make_pair(header, j)); continue; }
+			bool same = true;
+			for (intptr_t i = 0; i < nrow && same; i++) same = a.get_cell(i, ja) == b.get_cell(i, j);
+			if (same) continue;
+			if (std::find(overwrite.begin(), overwrite.end(), header) != overwrite.end())
+			{
+				to_overwrite.append(std::make_pair(ja, j));
+				used.push_back(header);
+			}
+			else if (!suffix.empty()) to_add.append(std::make_pair(header + suffix, j));
+			else throw error("merge: column \"%\" has other values in the second table: leave it out (\"columns\"), "
+			                 "replace it (\"overwrite\"), or add it under another name (\"suffix\")", header);
+		}
+		for (auto &name : overwrite)
+			if (std::find(used.begin(), used.end(), name) == used.end())
+				throw error("merge: \"overwrite\" names \"%\", which is not a column of both tables with other values", name);
+
+		Variant result;
+		if (a.is<Dataset>()) result = Variant::make(static_cast<Dataset &>(a).merge(b, label, to_add, to_overwrite));
+		else result = Variant::make(static_cast<Concordance &>(a).merge(b, label, to_add));
+		Project::updated();
+		return result;
+	};
+	rt.add_function("merge", [merge_tables](Isolate &iso, DataTable &a, DataTable &b) -> Variant {
+		return guarded(iso, [&] { return merge_tables(a, b, nullptr); });
+	});
+	rt.add_function("merge", [merge_tables](Isolate &iso, DataTable &a, DataTable &b, const Table &options) -> Variant {
+		return guarded(iso, [&] { return merge_tables(a, b, &options); });
+	});
+
 	// ── CSV export ──────────────────────────────────────────────
 
 	rt.add_function("to_csv", [](Isolate &iso, DataTable &table, const String &path) {
@@ -3238,7 +3421,7 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_function("sum", [](const NumArray &a, intptr_t dim) -> NumArray {
 		return to_numarray(stats::sum(to_array_double(a), (int) dim));
 	});
-	rt.add_function("vrc", [](const NumArray &a) -> double {
+	rt.add_function("variance", [](const NumArray &a) -> double {
 		return stats::sample_variance(to_array_double(a));
 	});
 
@@ -3536,7 +3719,6 @@ void DataTable::initialize(Runtime &rt)
 
 	rt.add_field<Dataset>("path", [](const Dataset &ds) { return ds.path(); });
 	rt.add_field<Dataset>("label", [](const Dataset &ds) { return ds.label(); });
-	rt.add_field<Dataset>("description", [](const Dataset &ds) { return ds.description(); });
 	rt.add_field<Dataset>("nrow", [](Dataset &ds) { ds.open(); return ds.row_count(); });
 	rt.add_field<Dataset>("length", [](Dataset &ds) { ds.open(); return ds.row_count(); });
 	rt.add_field<Dataset>("ncol", [](Dataset &ds) { ds.open(); return ds.column_count(); });
@@ -3551,7 +3733,6 @@ void DataTable::initialize(Runtime &rt)
 
 	rt.add_field<Concordance>("path", [](const Concordance &conc) { return conc.path(); });
 	rt.add_field<Concordance>("label", [](const Concordance &conc) { return conc.label(); });
-	rt.add_field<Concordance>("description", [](const Concordance &conc) { return conc.description(); });
 	rt.add_field<Concordance>("nrow", [](Concordance &conc) { conc.open(); return conc.row_count(); });
 	rt.add_field<Concordance>("length", [](Concordance &conc) { conc.open(); return conc.row_count(); });
 	rt.add_field<Concordance>("ncol", [](Concordance &conc) { conc.open(); return conc.column_count(); });

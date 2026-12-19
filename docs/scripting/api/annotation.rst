@@ -44,7 +44,9 @@ Example::
 .. function:: get_annotation(path as String)
 
 Return the ``Annotation`` object from the current project whose path is ``path``, or ``null`` if there is no such
-annotation. If the object exists but is not an annotation, an error is thrown.
+annotation. If the object exists but is not an annotation, an error is thrown. The file must already be in the project:
+:func:`load` opens a file whether or not it is (and adds it to the project), and ``phon.project.add_file(path)`` adds
+it. In a script run from the command line, the project is empty at first, so use :func:`load`.
 
 
 ------------
@@ -152,7 +154,9 @@ Sets the text of an event on a given layer.
 .. function:: get_event_index(annot as Annotation, layer_index as Integer, time as Number)
 
 
-Returns the index of the event at the given time on the specified layer.
+Returns the number of the event at ``time``: on an interval layer, the interval that contains it; on an instant
+layer, the instant exactly at that time. Returns 0 if there is none (a gap between intervals, or no instant there). At
+a boundary shared by two intervals, the first of the two (the one that ends there) is returned.
 
 ------------
 
@@ -170,7 +174,9 @@ Add a new instant on a given layer.
 
 .. function:: remove_interval(annot as Annotation, layer_index as Integer, start as Number, end as Number)
 
-Remove the interval with the given start and end times from the specified layer.
+Remove the interval with exactly these start and end times from the specified layer; this leaves a gap. On an
+instant layer, give the same time twice to remove the instant at that time. To remove an event by its number, use
+:func:`remove_event`; to merge two intervals, :func:`remove_anchor`.
 
 ------------
 

@@ -288,40 +288,22 @@ bool LayerWidget::removeAnchor(double time, bool silent)
 
 bool LayerWidget::moveAnchor(double from, double to)
 {
-	auto &layer = m_annot->mutable_layer(m_layer_index);
-
-	for (intptr_t i = 0; i < layer.count(); i++)
+	// Moved with an anchor of another layer (shared anchors). The boundaries at the start and the end of the file stay
+	// where they are; Annotation::move_anchor keeps the events in order (a move that would reach or pass a neighbouring
+	// anchor is refused).
+	if (!hasInstants() && (from == 0 || from == m_duration))
+		return false;
+	try
 	{
-		auto &ev = layer.events[i];
-		if (ev.start == from || ev.end == from)
-		{
-			if (hasInstants())
-			{
-				// An instant moves on its own: its neighbours are separate events.
-				ev.start = to;
-				ev.end = to;
-			}
-			else if (ev.start == from && from != 0)
-			{
-				ev.start = to;
-				if (i > 0)
-					layer.events[i - 1].end = to;
-			}
-			else if (ev.end == from && from != m_duration)
-			{
-				ev.end = to;
-				if (i < layer.count() - 1)
-					layer.events[i + 1].start = to;
-			}
-
-			m_annot->set_graph_modified(true);
-			m_event_cache.clear();
-			emit modified();
-			return true;
-		}
+		m_annot->move_anchor(m_layer_index, from, to);
 	}
-
-	return false;
+	catch (std::exception &)
+	{
+		return false;
+	}
+	m_event_cache.clear();
+	emit modified();
+	return true;
 }
 
 void LayerWidget::setGhostAnchorTime(double time)
@@ -1330,52 +1312,18 @@ void LayerWidget::mouseReleaseEvent(QMouseEvent *e)
 	{
 		double from = m_event_start_selected ? m_resizing_event->start : m_resizing_event->end;
 
-		// Apply the move through the annotation layer.
-		auto &layer = m_annot->mutable_layer(m_layer_index);
+		// Apply the move through the annotation, which keeps the events in order: a drop that reaches or passes a
+		// neighbouring anchor is refused (the drag itself is not bounded).
 		bool ok = false;
-
-		if (hasInstants())
+		QString why;
+		try
 		{
-			// Moving an instant: both start and end must be updated so the
-			// event stays an instant, and neighbours must be left untouched.
-			for (intptr_t i = 0; i < layer.count(); i++)
-			{
-				if (layer.events[i].start == from)
-				{
-					layer.events[i].start = m_dropped_anchor_time;
-					layer.events[i].end = m_dropped_anchor_time;
-					ok = true;
-					break;
-				}
-			}
+			m_annot->move_anchor(m_layer_index, from, m_dropped_anchor_time);
+			ok = true;
 		}
-		else if (m_event_start_selected)
+		catch (std::exception &e)
 		{
-			for (intptr_t i = 0; i < layer.count(); i++)
-			{
-				if (layer.events[i].start == from)
-				{
-					layer.events[i].start = m_dropped_anchor_time;
-					if (i > 0)
-						layer.events[i - 1].end = m_dropped_anchor_time;
-					ok = true;
-					break;
-				}
-			}
-		}
-		else
-		{
-			for (intptr_t i = 0; i < layer.count(); i++)
-			{
-				if (layer.events[i].end == from)
-				{
-					layer.events[i].end = m_dropped_anchor_time;
-					if (i < layer.count() - 1)
-						layer.events[i + 1].start = m_dropped_anchor_time;
-					ok = true;
-					break;
-				}
-			}
+			why = QString::fromUtf8(e.what());
 		}
 
 		if (ok)
@@ -1391,7 +1339,7 @@ void LayerWidget::mouseReleaseEvent(QMouseEvent *e)
 		}
 		else
 		{
-			QMessageBox::critical(this, tr("Error"), tr("Cannot move anchor"));
+			QMessageBox::critical(this, tr("Error"), tr("Cannot move anchor") + QStringLiteral("\n") + why);
 		}
 
 		m_selected_anchor_time = -1;

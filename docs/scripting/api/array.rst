@@ -99,7 +99,7 @@ applied element-wise. The scale conversion functions (``hertz_to_bark``, ``bark_
 ``hertz_to_erb``, ``erb_to_hertz``, ``hertz_to_mel``, ``mel_to_hertz``, ``hertz_to_semitones``,
 ``semitones_to_hertz``) also accept arrays.
 
-See also the statistical functions ``mean``, ``std``, ``sum``, and ``vrc`` documented in
+See also the statistical functions ``mean``, ``std``, ``sum``, and ``variance`` documented in
 :ref:`statistics <statistics-type>`.
 
 

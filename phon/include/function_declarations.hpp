@@ -164,8 +164,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"std(x as Array)\nReturns the standard deviation of the array `x`.\002",
 		"std(x as Array, dim as Integer)\nReturns the standard deviations along dimension `dim`.\001"
 	}},
-	{ "vrc",  {
-		"vrc(x as Array)\nReturns the sample variance of the array `x`."
+	{ "variance",  {
+		"variance(x as Array)\nReturns the sample variance of the array `x`."
 	}},
 
 	// ── String functions ────────────────────────────────────────
@@ -570,6 +570,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 
 	// ── Properties ──────────────────────────────────────────────
+	{ "set_description",  {
+		"set_description(doc as Document, text as String)\nSets the description of a document (every document has a description field)."
+	}},
 	{ "add_property",  {
 		"add_property(doc as Document, category as String, value as Object)\nAdds a metadata property with the given category and value (String, Number or Boolean) to `doc`."
 	}},
@@ -699,7 +702,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "merge",  {
 		"merge(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.\002",
-		"merge(base as Annotation, others as List, path as String, options as Table)\nAs above; option \"layers\": one list of layer indices per annotation, base first.\001"
+		"merge(base as Annotation, others as List, path as String, options as Table)\nAs above; option \"layers\": one list of layer indices per annotation, base first.\001\002",
+		"merge(table1 as DataTable, table2 as DataTable [, options as Table])\nA new table with the columns of both, row by row. Options: \"columns\", \"overwrite\", \"suffix\", \"label\".\001"
 	}},
 	{ "extract",  {
 		"extract(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",
@@ -849,6 +853,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (dB): the intensity frames between t1 and t2.\002",
 		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"min_pitch\", \"time_step\".\001"
 	}},
+	{ "get_spectrogram",  {
+		"get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\", \"frequencies\" and \"power\" (dB, times x frequencies).\002",
+		"get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"time_step\", \"window_size\", \"max_frequency\", \"preemphasis\", \"window_type\".\001"
+	}},
 	{ "get_glottal_pulses",  {
 		"get_glottal_pulses(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the times of the glottal pulses between t1 and t2 (those of the voice report).\002",
 		"get_glottal_pulses(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"f0_min\", \"f0_max\".\001"
@@ -905,8 +913,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"to_csv(table as DataTable, path as String, options as Table)\nThe same. Options: \"separator\" (\",\"), \"units\" (true).\001"
 	}},
 	{ "filter",  {
-		"filter(table as DataTable, expression as String)\nReturns a new dataset containing only the rows that match the filter expression.\002",
-		"filter(table as DataTable, expression as String, options as Table)\nThe same; option \"label\".\001"
+		"filter(table as DataTable, expression as String)\nReturns a new table with the rows that match: ==, !=, <, <=, >, >=, contains, matches, in [..], not in [..], is missing, is not missing; and, or.\002",
+		"filter(table as DataTable, expression as String, options as Table)\nThe same; options \"label\", or \"flag\" (adds a 0/1 column to the table and returns the number of matches).\001"
 	}},
 	{ "create_dataset",  {
 		"create_dataset(names as List, columns as List)\nReturns a new dataset whose columns are named `names` and hold `columns` (Arrays, or Lists\nof numbers or text, all of the same length). It is added to the project in memory only.\002",

@@ -252,6 +252,104 @@ Matrix<double> SpectrogramKernel::compute(const Sound &sound, int channel, const
 }
 
 
+Array<double> SpectrogramKernel::compute_frames(const Sound &sound, int channel, const SpectrogramParams &params,
+                                               const std::vector<double> &times, std::vector<double> &frequencies)
+{
+	using namespace speech;
+
+	auto sample_rate = sound.sample_rate();
+	auto nyquist_frequency = double(sample_rate) / 2;
+	auto analysis_window_duration = params.window_length;
+	// Praat uses a Gaussian-like window which is twice as long as a regular window (as in compute()).
+	if (params.window_type == WindowType::Gaussian) analysis_window_duration *= 2;
+
+	auto nframe = int(ceil(sample_rate * analysis_window_duration));
+	if (nframe % 2 == 1) nframe++;
+	int nfft = 256;
+	while (nfft < nframe) nfft *= 2;
+	auto half_nfft = nfft / 2;
+
+	if (nframe != m_nframe || nfft != m_nfft || params.window_type != m_window_type)
+	{
+		m_window = create_window(nframe, nfft, params.window_type);
+		m_nframe = nframe;
+		m_nfft = nfft;
+		m_window_type = params.window_type;
+		m_weight = 0;
+		for (double x : m_window) m_weight += x * x;
+	}
+	double k1 = 1.0 / (sample_rate * m_weight); // at DC and Nyquist frequencies
+	double k2 = 2.0 / (sample_rate * m_weight); // at other frequencies
+
+	// Bins from 0 Hz to the ceiling.
+	double bin_width = nyquist_frequency / half_nfft;
+	auto nbin = intptr_t(std::floor(std::min(params.max_freq, nyquist_frequency) / bin_width)) + 1;
+	nbin = std::min<intptr_t>(nbin, half_nfft);
+	frequencies.resize(size_t(nbin));
+	for (intptr_t b = 0; b < nbin; b++) frequencies[size_t(b)] = double(b) * bin_width;
+
+	auto nt = intptr_t(times.size());
+	Array<double> result(nt, nbin, std::nan(""));
+	if (nt == 0) return result;
+
+	// One span of audio covering every frame, pre-emphasised once, as compute() does.
+	auto half = analysis_window_duration / 2;
+	auto total = sound.channel_size();
+	auto first_sample = std::max<intptr_t>(1, sound.time_to_frame(times.front() - half));
+	auto last_sample = std::min<intptr_t>(total, sound.time_to_frame(times.back() - half) + nframe + 1);
+	if (last_sample < first_sample) return result;
+	auto sample_count = last_sample - first_sample + 1;
+	m_audio.assign(size_t(sample_count), 0.0);
+	if (channel == 0)
+	{
+		int nchan = sound.nchannel();
+		for (int c = 1; c <= nchan; c++)
+		{
+			auto view = sound.channel_view(c, first_sample, last_sample);
+			for (intptr_t i = 0; i < sample_count; i++) m_audio[size_t(i)] += view[i];
+		}
+		for (auto &x : m_audio) x /= nchan;
+	}
+	else
+	{
+		auto view = sound.channel_view(channel, first_sample, last_sample);
+		for (intptr_t i = 0; i < sample_count; i++) m_audio[size_t(i)] = view[i];
+	}
+	apply_pre_emphasis(m_audio.data(), sample_count, sample_rate, params.preemph_threshold);
+
+	std::vector<double> input(nfft, 0.0);
+	std::vector<std::complex<double>> output(half_nfft + 1);
+	pocketfft::shape_t shape{static_cast<size_t>(nfft)};
+	pocketfft::stride_t stride_in{sizeof(double)};
+	pocketfft::stride_t stride_out{sizeof(std::complex<double>)};
+
+	for (intptr_t k = 0; k < nt; k++)
+	{
+		auto t = times[size_t(k)] - half;
+		if (t < 0) continue;
+		auto from_sample = sound.time_to_frame(t) - first_sample;
+		auto to_sample = from_sample + nframe;
+		if (from_sample < 0 || to_sample >= sample_count || sound.time_to_frame(t) + nframe > total) continue;
+
+		auto *src = m_audio.data() + from_sample;
+		for (intptr_t j = 0; j < nframe; j++) input[j] = src[j] * m_window[j];
+		for (intptr_t j = nframe; j < nfft; j++) input[j] = 0;
+		pocketfft::r2c(shape, stride_in, stride_out, {0}, true, input.data(), output.data(), 1.0);
+
+		for (intptr_t b = 0; b < nbin; b++)
+		{
+			double re = output[b].real(), im = output[b].imag();
+			double a = re * re + im * im;
+			double kk = (b == 0 || b == half_nfft - 1) ? k1 : k2;
+			a = kk * a / nfft;
+			constexpr double Iref = 4.0e-10;
+			result(k, b) = 10.0 * log10(a / Iref);
+		}
+	}
+	return result;
+}
+
+
 // ─────────────────────────────────────────────────
 //  Pitch
 // ─────────────────────────────────────────────────
