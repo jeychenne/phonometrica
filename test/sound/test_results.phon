@@ -1,0 +1,99 @@
+# =====================================================================
+# test_results.phon — analysis functions return their results:
+# emmeans, emtrends, compare and dharma give Tables of values, and
+# print only with print = true.
+# =====================================================================
+# Run by the ctest target "results" as
+#
+#   phonometrica -r test/sound/test_results.phon
+#
+# from the source directory.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+var y = [1.0, 1.4, 0.8, 3.1, 2.7, 3.2, 5.2, 4.9, 5.6, 1.2, 3.0, 5.0]
+var g = ["a", "a", "a", "b", "b", "b", "c", "c", "c", "a", "b", "c"]
+var h = ["u", "v", "u", "v", "u", "v", "u", "v", "u", "v", "u", "v"]
+var x = [1, 2, 3, 1, 2, 3, 1, 2, 3, 4, 4, 4]
+var ds = create_dataset(["y", "g", "h", "x"], [y, g, h, x])
+var m = fit("y ~ g", ds)
+
+# T1: emmeans gives the means as a Dataset; for y ~ g they are the group means.
+var r = emmeans(m, "g")
+var means = r["means"]
+assert(means.nrow == 3 and get_header(means, 1) == "Level", "T1: one row per level")
+var est = get_column(means, "Estimate")
+assert(abs(est[1] - (1.0 + 1.4 + 0.8 + 1.2) / 4) < 1e-9, "T1: mean of a")
+assert(abs(est[3] - (5.2 + 4.9 + 5.6 + 5.0) / 4) < 1e-9, "T1: mean of c")
+assert(not contains(keys(r), "contrasts"), "T1: no contrasts without an adjustment")
+assert(r["warning"] == "", "T1: no warning on a plain linear model")
+
+# T2: contrasts with an adjustment; the estimate is the difference of the means.
+var r2 = emmeans(m, "g", adjust = "holm", level = 0.9)
+var con = r2["contrasts"]
+assert(con.nrow == 3, "T2: three pairs")
+var ce = get_column(con, "Estimate")
+assert(abs(abs(ce[1]) - abs(est[1] - est[2])) < 1e-9, "T2: contrast = difference of the means")
+var p = get_column(con, "p")
+assert(p[1] >= 0 and p[1] <= 1, "T2: p-values")
+var lo90 = get_column(r2["means"], "Lower")[1]
+var lo95 = get_column(means, "Lower")[1]
+assert(lo90 > lo95, "T2: a 90 % interval is narrower")
+var r2b = emmeans(m, "g", "holm")
+assert(get_column(r2b["contrasts"], "p")[2] == get_column(emmeans(m, "g", adjust = "holm")["contrasts"], "p")[2], "T2: positional adjustment = adjust option")
+
+# T3: by: the rows start with By, one block per level of the conditioning factor.
+var m3 = fit("y ~ g * h", ds)
+var r3 = emmeans(m3, "g", by = "h", adjust = "bonferroni")
+assert(get_header(r3["means"], 1) == "By" and r3["means"].nrow == 6, "T3: means by level of h")
+assert(r3["contrasts"].nrow == 6, "T3: three pairs within each level")
+
+# T4: emtrends: the slope of x in each group.
+var m4 = fit("y ~ x * g", ds)
+var r4 = emtrends(m4, "g", "x", adjust = "none")
+assert(r4["means"].nrow == 3 and r4["contrasts"].nrow == 3, "T4: trends and their contrasts")
+var slopes = get_column(r4["means"], "Estimate")
+assert(m4.coef_names[2] == "x", "T4: the second coefficient is x, got " & m4.coef_names[2])
+assert(abs(slopes[1] - get_coef(m4)[2]) < 1e-9, "T4: the slope of the reference group is the coefficient of x")
+
+# T5: compare returns the table; two models or a list.
+var m0 = fit("y ~ 1", ds)
+var c = compare(m0, m)
+assert(c["models"].nrow == 2 and c["tests"].nrow == 1, "T5: two models, one test")
+assert(get_column(c["tests"], "Larger")[1] == 2 and get_column(c["tests"], "Smaller")[1] == 1, "T5: the larger model named first")
+var ll = get_column(c["models"], "logLik")
+var chisq = get_column(c["tests"], "Chisq")[1]
+assert(abs(chisq - 2 * abs(ll[2] - ll[1])) < 1e-6, "T5: chi-square = twice the difference of log-likelihoods")
+var c3 = compare([m0, m, m3], print = true)
+assert(c3["models"].nrow == 3, "T5: a list of three models")
+assert(contains(error_of(function() compare([m0]) end), "at least two"), "T5: one model is not a comparison")
+var b0 = fit("y ~ 1", ds, Prior())
+var b1 = fit("y ~ g", ds, Prior())
+var cb = compare(b0, b1)
+assert(cb["models"].nrow == 2 and cb["pairs"].nrow == 1, "T5: Bayesian comparison: models and pairs")
+assert(get_column(cb["pairs"], "Model A")[1] == 1 and get_column(cb["pairs"], "dWAIC")[1] > 0, "T5: dWAIC = WAIC of model 1 - WAIC of model 2, which fits better")
+assert(contains(error_of(function() compare(m0, b1) end), "same estimation method"), "T5: a frequentist and a Bayesian model")
+
+# T6: dharma returns its tests and the scaled residuals.
+var counts = create_dataset(["n", "g"], [[2, 3, 1, 4, 6, 5, 9, 7, 8, 2, 5, 8], g])
+var mp = fit("n ~ g", counts, "poisson")
+var d = dharma(mp, nsim = 200, seed = 7)
+assert(len(d["scaled_residuals"]) == 12, "T6: one scaled residual per observation")
+assert(d["ks_p"] >= 0 and d["ks_p"] <= 1 and d["dispersion_ratio"] > 0, "T6: tests")
+assert(d["nsim"] == 200 and d["seed"] == 7, "T6: settings")
+var d2 = dharma(mp, nsim = 200, seed = 7, print = true)
+assert(d2["dispersion_p"] == d["dispersion_p"], "T6: printing does not change the result")
+assert(contains(error_of(function() emmeans(m, "g", adjust = "holm", colour = 1) end), "unknown key"), "T6: unknown option")
+
+print("results: all tests passed")
