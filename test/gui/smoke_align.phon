@@ -120,6 +120,28 @@ try
         end
         failures = failures + check(f, badlang == 1, "espeak: unknown language raises an error")
 
+        # Missing words: a made-up word is listed with espeak-ng's suggestion, which add_pronunciation then puts in a
+        # user dictionary, after which the word is no longer missing.
+        var user_dict = base & "/user.dict"
+        var mw_annot = Annotation()
+        create_layer(mw_annot, 1, "words", false)
+        add_interval(mw_annot, 1, 0, 1, "le chat zorglubien")
+        var mw_opts = { "model": "__MODEL__", "dictionary": "__DICT__", "user_dictionary": user_dict, "language": lang }
+        var mw = get_missing_words(mw_annot, 1, mw_opts)
+        var mw_ok = contains(mw["words"], "zorglubien") and mw["suggestions"]["zorglubien"] != ""
+        failures = failures + check(f, mw_ok, "get_missing_words: the made-up word, with a suggestion")
+        if mw_ok then
+            add_pronunciation("zorglubien", mw["suggestions"]["zorglubien"], mw_opts)
+            failures = failures + check(f, not contains(get_missing_words(mw_annot, 1, mw_opts)["words"], "zorglubien"), "add_pronunciation: the word is no longer missing")
+        end
+        var bad_pron = ""
+        try
+            add_pronunciation("bidule", "b i Q! l", mw_opts)
+        catch e
+            bad_pron = e.message
+        end
+        failures = failures + check(f, find(bad_pron, "Q!") > 0, "add_pronunciation: unknown symbols refused")
+
         # Phonetize, then align the IPA layer as a phonemic transcription.
         var n2 = annot.nlayer
         var r3 = phonetize(annot, 1, { "language": lang, "user_dictionary": "", "layer": "ipa" })
@@ -139,7 +161,17 @@ try
             end
         end
         write_line(f, "first word: {first}")
-        failures = failures + check(f, first == "C'est", "align ipa: first word is orthographic (C'est)")
+        # The first word of the transcription (layer 1), whatever the recording.
+        var first_source = ""
+        for i = 1 to get_event_count(annot, 1) do
+            var words = split(get_event_text(annot, 1, i), " ")
+            for w in words do
+                if first_source == "" and w != "" then
+                    first_source = w
+                end
+            end
+        end
+        failures = failures + check(f, first == first_source, "align ipa: first word is orthographic ({first_source})")
         var bad_labels = 0
         try
             align(annot, n2 + 1, { "model": "__MODEL__", "input": "phones", "word_labels": "nope", "check": "" })

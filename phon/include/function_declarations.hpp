@@ -683,6 +683,12 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "run_process",  {
 		"run_process(program as String, args as List [, options as Table])\nRuns a program (no shell) and returns status, output and error. Options: input, directory, timeout."
 	}},
+	{ "get_missing_words",  {
+		"get_missing_words(annot as Annotation, layer [, options as Table])\nWords (with suggestions) and symbols align() cannot align with these options."
+	}},
+	{ "add_pronunciation",  {
+		"add_pronunciation(word as String, pronunciation as String [, options as Table])\nAdds a pronunciation to the user dictionary (checked against the model)."
+	}},
 	{ "get_properties",  {
 		"get_properties(doc as Document)\nReturns every property of the document, as a Table from category to value."
 	}},

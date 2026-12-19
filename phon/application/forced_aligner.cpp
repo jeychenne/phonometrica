@@ -31,6 +31,7 @@
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/forced_aligner.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/application/g2p.hpp>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/wav2vec2.hpp>
@@ -82,9 +83,17 @@ static bool espeak_data_directory()
 	if (!g2p::data_directory().empty())
 		return true;
 #if PHON_WITH_QT
-	if (!QCoreApplication::instance())
+	// Without a QCoreApplication (scripts run with -r), the directory of the executable as given at startup.
+	QString app_dir;
+	if (QCoreApplication::instance())
+		app_dir = QCoreApplication::applicationDirPath();
+	else
+	{
+		auto dir = Settings::program_directory();
+		app_dir = QString::fromUtf8(dir.data(), int(dir.size()));
+	}
+	if (app_dir.isEmpty())
 		return false;
-	const QString app_dir = QCoreApplication::applicationDirPath();
 	QStringList candidates;
 #if defined(Q_OS_MAC)
 	// Phonometrica.app/Contents/MacOS -> Contents/Resources/espeak-ng-data
@@ -859,6 +868,80 @@ void ForcedAligner::initialize(Runtime &rt)
 			return out;
 		});
 	};
+
+	// get_missing_words(annot, layer [, options]): what align() could not align in a layer with these options, as the
+	// review step of the Align dialog finds it. With a dictionary, the words missing from the dictionaries (and, with
+	// a language, espeak-ng's suggestion for each, rather than espeak-ng pronouncing them unchecked); with espeak-ng
+	// alone, the words it cannot pronounce; with phones, only the symbols. Returns a Table: "words" (in order of
+	// appearance, lowercased), "suggestions" (word -> suggested pronunciation, "" if there is none) and "symbols"
+	// (phone symbols the model does not know). Loads the model.
+	auto missing_words = [](Isolate &iso, Annotation &annot, const Variant &layer, Options opts) -> Table {
+		annot.open();
+		intptr_t index = script_layer_index(iso, annot, layer);
+		return guarded(iso, [&]() -> Table {
+			if (annot.layer_has_instants(index)) throw error("get_missing_words: layer % contains instants, not intervals", index + 1);
+			// The dialog's "suggest" mode: words missing from the dictionaries are listed, with espeak-ng's suggestions.
+			if (opts.input == Input::Dictionary) opts.espeak_fallback = false;
+			ForcedAligner aligner;
+			aligner.prepare(opts);
+			std::vector<String> texts;
+			for (auto &ev : annot.layers()[index].events)
+				if (!ev.text.empty()) texts.push_back(ev.text);
+			auto missing = aligner.find_missing(texts);
+			auto key = [](const char *k) { return Variant::make(String(k)); };
+			List words, symbols;
+			Table suggestions;
+			for (size_t i = 0; i < missing.words.size(); i++)
+			{
+				words.append(Variant::make(missing.words[i]));
+				suggestions.set(Variant::make(missing.words[i]), Variant::make(i < missing.suggestions.size() ? missing.suggestions[i] : String()));
+			}
+			for (auto &sym : missing.symbols) symbols.append(Variant::make(sym));
+			Table out;
+			out.set(key("words"), Variant::make(words));
+			out.set(key("suggestions"), Variant::make(suggestions));
+			out.set(key("symbols"), Variant::make(symbols));
+			return out;
+		});
+	};
+	rt.add_function("get_missing_words", [missing_words](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
+		return missing_words(iso, annot, layer, saved_options());
+	});
+	rt.add_function("get_missing_words", [missing_words, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
+		Labels labels;
+		return missing_words(iso, annot, layer, parse(iso, options, labels));
+	});
+
+	// add_pronunciation(word, pronunciation [, options]): a pronunciation (phones of the model, separated by spaces or
+	// not; an optional phone in parentheses, "p(ə)ti", as in the dialog) appended to the user dictionary, which align() and
+	// get_missing_words() read. The phones are checked against the model ("model" option, or the dialog's). The user
+	// dictionary is the option "user_dictionary", or the dialog's.
+	auto add = [](Isolate &iso, const String &word, const String &pronunciation, const Options &opts) {
+		guarded(iso, [&] {
+			String w = word, p = pronunciation;
+			w.trim(); p.trim();
+			if (w.empty() || w.contains(" ")) throw error("add_pronunciation: the word must be one word, not \"%\"", word);
+			if (p.empty()) throw error("add_pronunciation: the pronunciation is empty");
+			if (opts.user_dictionary_path.empty()) throw error("add_pronunciation: no user dictionary (option \"user_dictionary\")");
+			ForcedAligner aligner;
+			aligner.prepare(opts);
+			std::vector<String> unknown;
+			if (!aligner.add_pronunciation(w, p, true, &unknown))
+			{
+				String list;
+				for (auto &u : unknown) { if (!list.empty()) list.append(" "); list.append(u); }
+				throw error("add_pronunciation: the model does not know these phone symbols: %", list.empty() ? String("?") : list);
+			}
+			return 0;
+		});
+	};
+	rt.add_function("add_pronunciation", [add](Isolate &iso, const String &word, const String &pronunciation) {
+		add(iso, word, pronunciation, saved_options());
+	});
+	rt.add_function("add_pronunciation", [add, parse](Isolate &iso, const String &word, const String &pronunciation, const Table &options) {
+		Labels labels;
+		add(iso, word, pronunciation, parse(iso, options, labels));
+	});
 
 	rt.add_function("align", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
 		return run(iso, annot, layer, saved_options(), Labels{});

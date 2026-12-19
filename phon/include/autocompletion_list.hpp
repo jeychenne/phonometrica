@@ -1,5 +1,5 @@
 static const char *autocompletion_list =
-	"abs acos add_bookmark add_column add_instant add_interval add_property alert Analysis and anonymize "
+	"abs acos add_bookmark add_column add_instant add_interval add_pronunciation add_property alert Analysis and anonymize "
 	"Annotation append apply_protocol Array as asin ask assert atan atan2 bark_to_hertz bind_to_sound "
 	"Bookmark Boolean break cast catch ceil change_level Channel char chi_square class clear clear_console "
 	"clear_layer close collect_garbage compare concatenate "
@@ -12,7 +12,7 @@ static const char *autocompletion_list =
 	"false field File filter fill_layer find_silences finally find find_back first fit Float floor format_column for "
 	"FormantQuery freeze from_json Function function genericize get_annotation get_analyses "
 	"get_annotations get_base_name get_cell get_coef get_column get_column_type "
-	"get_concordance get_concordances get_config_path get_current_annotation get_current_layer get_layer_index get_match get_models get_queries get_query "
+	"get_concordance get_concordances get_config_path get_current_annotation get_current_layer get_layer_index get_match get_missing_words get_models get_queries get_query "
 	"get_current_directory get_current_sound get_dataset get_datasets get_directory "
 	"get_event_count get_event_end get_event_index get_event_start get_event_text "
 	"get_extension get_formant_track get_formants get_full_path get_glottal_pulses get_intensity_contour get_mean_formants get_h1h2 get_h1h2_corrected get_harmonic_amplitudes get_header "

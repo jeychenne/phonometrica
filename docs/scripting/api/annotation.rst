@@ -619,6 +619,40 @@ Examples::
 ------------
 
 
+.. function:: get_missing_words(annot as Annotation, layer [, options as Table])
+
+Finds what :func:`align` could not align in a layer (by number or name) with these options, as the review step of
+**Align transcription** does, so that the missing pronunciations can be added first. It takes the options of
+:func:`align` (``model``, ``dictionary``, ``user_dictionary``, ``language``...) and loads the model. With a dictionary,
+it lists the words missing from the dictionaries; with a ``language`` as well, each comes with espeak-ng's suggested
+pronunciation, to check. With espeak-ng alone, it lists the words espeak-ng cannot pronounce. Returns a ``Table``:
+``words`` (the missing words, lowercased, in order of appearance), ``suggestions`` (a ``Table`` from each word to its
+suggested pronunciation, ``""`` if there is none) and ``symbols`` (phone symbols the model does not know).
+
+------------
+
+.. function:: add_pronunciation(word as String, pronunciation as String [, options as Table])
+
+Adds a pronunciation to the user dictionary, which :func:`align`, :func:`phonetize` and :func:`get_missing_words` read
+before the main dictionary. The pronunciation is written with the phones of the model, separated by spaces or not
+(``"p ə t i"`` or ``"pəti"``); a phone in parentheses is optional (``"p(ə)ti"``). The phones are checked against the
+model: a symbol it does not know is an error that lists it. Options: ``user_dictionary`` (the file to add to) and
+``model``, as in :func:`align`; by default, those of the **Align transcription** dialog.
+
+Example (adding espeak-ng's suggestions as they are, which is better checked by ear first)::
+
+   var options = {"model": model, "dictionary": dict, "user_dictionary": "/data/my_words.dict", "language": "fr-fr"}
+   var missing = get_missing_words(annot, "words", options)
+   for w in missing["words"] do
+       var p = missing["suggestions"][w]
+       if p != "" then
+           add_pronunciation(w, p, options)
+       end
+   end
+   align(annot, "words", options)
+
+------------
+
 .. function:: phonetize(annot as Annotation, layer_index as Integer [, options as Table])
 
 

@@ -47,4 +47,15 @@ assert(contains(error_of(function() transcribe(snd, model = "/nonexistent.bin") 
 assert(contains(error_of(function() transcribe(snd, speakers = 0) end), "\"speakers\""), "T3: speakers out of range")
 assert(contains(error_of(function() transcribe(snd, colour = 1) end), "unknown key \"colour\""), "T3: transcribe, unknown option")
 
+# T4: get_missing_words and add_pronunciation check their arguments before loading a model (the real use is in
+# test/gui/smoke_align.phon, which has one).
+var mwa = Annotation()
+create_layer(mwa, 1, "words", false)
+add_interval(mwa, 1, 0, 1, "le chat")
+assert(contains(error_of(function() get_missing_words(mwa, "nope") end), "no layer is named \"nope\""), "T4: get_missing_words, wrong layer")
+assert(contains(error_of(function() get_missing_words(mwa, 1, colour = 1) end), "unknown key \"colour\""), "T4: get_missing_words, unknown option")
+assert(contains(error_of(function() add_pronunciation("deux mots", "d ø", user_dictionary = "/tmp/x.dict") end), "one word"), "T4: add_pronunciation, one word")
+assert(contains(error_of(function() add_pronunciation("mot", "", user_dictionary = "/tmp/x.dict") end), "empty"), "T4: add_pronunciation, empty pronunciation")
+assert(contains(error_of(function() add_pronunciation("mot", "m o", user_dictionary = "") end), "no user dictionary"), "T4: add_pronunciation, no user dictionary")
+
 print("speech: all tests passed")
