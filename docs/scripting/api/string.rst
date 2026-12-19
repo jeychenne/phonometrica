@@ -183,6 +183,26 @@ The string is modified in place.
 
 See also: :func:`remove`
 
+------------
+
+.. function:: replace(ref string as String, re as Regex, replacement as String)
+
+Replaces every match of the regular expression ``re`` by ``replacement``. The string is modified in place. The
+replacement can refer to the groups of the match: ``$1`` to ``$9``, ``${n}`` for any group, ``$0`` for the whole match,
+and ``$$`` for a dollar sign; a group that did not take part in the match gives an empty string. Write the replacement
+in single quotes, or ``${n}`` would be read as an interpolation.
+
+.. code:: phon
+
+    var date = "2026-12-19"
+    replace(date, Regex('(\d+)-(\d+)-(\d+)'), '$3/$2/$1')
+    print(date) # prints "19/12/2026"
+
+    var label = "  le   chat "
+    replace(label, Regex('\s+'), " ")
+    trim(label)
+    print(label) # prints "le chat"
+
 
 ------------
 
@@ -258,6 +278,18 @@ empty field, so that ``split`` and :func:`join` round-trip.
 
     print(split("a,b,c", ","))  # prints "[a, b, c]"
     print(split("a,,b,", ","))  # prints "[a, , b, ]"
+
+------------
+
+.. function:: split(string as String, re as Regex)
+
+Returns a ``List`` of the pieces of ``string`` between the matches of the regular expression ``re``. As with a string
+separator, a leading, trailing or doubled separator yields an empty field. A match of length zero does not split.
+
+.. code:: phon
+
+    print(split("a, b ,c", Regex('\s*,\s*')))  # prints "[a, b, c]"
+    print(split("le  chat", Regex('\s+')))       # prints "[le, chat]"
 
 
 ------------

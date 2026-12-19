@@ -86,10 +86,10 @@ annotations: see :doc:`annotation`.)
 
 ------------
 
-.. function:: convert(sound as Sound, path as String, format as String [, sample_rate as Number])
+.. function:: convert(sound as Sound, format as String, path as String [, options as Table])
 
-Writes ``sound`` to ``path`` in the given ``format``, optionally resampling to ``sample_rate``
-(in Hz). When the rate argument is omitted, the source's sample rate is preserved and the data
+Writes ``sound`` to ``path`` in the given ``format``, optionally resampling to the option ``sample_rate``
+(in Hz). When the option is omitted, the source's sample rate is preserved and the data
 is streamed straight through libsndfile (a fast path that performs no resampling).
 
 ``format`` is a case-insensitive string. The recognised names are ``"wav"``, ``"aiff"`` (also
@@ -111,17 +111,17 @@ Examples::
    var s = get_current_sound()
 
    # Re-encode without changing the sample rate.
-   convert(s, "/tmp/copy.flac", "flac")
+   convert(s, "flac", "/tmp/copy.flac")
 
    # Downsample to 16 kHz, write as a WAV.
-   convert(s, "/tmp/16k.wav", "wav", 16000)
+   convert(s, "wav", "/tmp/16k.wav", sample_rate = 16000)
 
    # The format string takes precedence over the extension.
-   convert(s, "/tmp/take_001.audio", "flac")
+   convert(s, "flac", "/tmp/take_001.audio")
 
 ------------
 
-.. function:: resample(sound as Sound, path as String, sample_rate as Number)
+.. function:: resample(sound as Sound, sample_rate as Number, path as String)
 
 Writes ``sound`` to ``path`` at another sample rate (in Hz) and returns the new ``Sound``. The format follows the
 extension of ``path``. Unlike ``convert``, it returns the new sound, and the channels are kept. The resampler (r8brain)
@@ -135,17 +135,17 @@ Writes the average of the channels of ``sound`` to ``path`` and returns the new,
 
 ------------
 
-.. function:: extract_channel(sound as Sound, path as String, channel as Integer)
+.. function:: extract_channel(sound as Sound, channel as Integer, path as String)
 
 Writes channel ``channel`` (from 1) of ``sound`` to ``path`` and returns the new, mono, ``Sound``. It is an error if
 the channel does not exist.
 
 ------------
 
-.. function:: low_pass_filter(sound as Sound, path as String, cutoff as Number [, options as Table])
-.. function:: high_pass_filter(sound as Sound, path as String, cutoff as Number [, options as Table])
-.. function:: band_pass_filter(sound as Sound, path as String, f1 as Number, f2 as Number [, options as Table])
-.. function:: band_stop_filter(sound as Sound, path as String, f1 as Number, f2 as Number [, options as Table])
+.. function:: low_pass_filter(sound as Sound, cutoff as Number, path as String [, options as Table])
+.. function:: high_pass_filter(sound as Sound, cutoff as Number, path as String [, options as Table])
+.. function:: band_pass_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])
+.. function:: band_stop_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])
 
 Filters ``sound`` and writes the result to ``path`` (in the format given by its extension), and returns the new
 ``Sound``. A low-pass filter keeps the frequencies below ``cutoff`` and a high-pass filter those above it; a band-pass
@@ -167,23 +167,23 @@ Examples::
    var s = get_current_sound()
 
    # Remove rumble below 60 Hz.
-   var clean = high_pass_filter(s, "/tmp/clean.wav", 60)
+   var clean = high_pass_filter(s, 60, "/tmp/clean.wav")
 
    # Keep the telephone band, with sharper edges.
-   var phone = band_pass_filter(s, "/tmp/phone.wav", 300, 3400, transition = 50)
+   var phone = band_pass_filter(s, 300, 3400, "/tmp/phone.wav", transition = 50)
 
    # Remove 50 Hz mains hum.
-   var no_hum = band_stop_filter(s, "/tmp/no_hum.wav", 48, 52, {"transition": 2})
+   var no_hum = band_stop_filter(s, 48, 52, "/tmp/no_hum.wav", {"transition": 2})
 
    # Prepare a recording for forced alignment: 16 kHz, mono.
    var mono = convert_to_mono(s, "/tmp/mono.wav")
-   var ready = resample(mono, "/tmp/mono_16k.wav", 16000)
+   var ready = resample(mono, 16000, "/tmp/mono_16k.wav")
 
 ------------
 
-.. function:: change_level(sound as Sound, path as String, db as Number)
-.. function:: scale_peak(sound as Sound, path as String, peak as Number)
-.. function:: scale_intensity(sound as Sound, path as String, db as Number)
+.. function:: change_level(sound as Sound, db as Number, path as String)
+.. function:: scale_peak(sound as Sound, peak as Number, path as String)
+.. function:: scale_intensity(sound as Sound, db as Number, path as String)
 
 Write a louder or softer copy of ``sound`` to ``path`` (in the format given by its extension) and return the new
 ``Sound``. ``change_level`` multiplies the signal by 10\ :sup:`db/20` (+6 dB doubles the amplitude). ``scale_peak``
@@ -195,9 +195,9 @@ clipped (unless the output is a floating-point WAV file). See :ref:`process-soun
 Examples::
 
    var s = get_current_sound()
-   var louder = change_level(s, "/tmp/louder.wav", 6)
-   var normalized = scale_peak(s, "/tmp/normalized.wav", 0.99)
-   var stimulus = scale_intensity(s, "/tmp/stimulus.wav", 70)
+   var louder = change_level(s, 6, "/tmp/louder.wav")
+   var normalized = scale_peak(s, 0.99, "/tmp/normalized.wav")
+   var stimulus = scale_intensity(s, 70, "/tmp/stimulus.wav")
 
 ------------
 

@@ -42,14 +42,14 @@ non-finite number) raises an error.
 
 ------------
 
-.. function:: to_json(value as Object, indent as Integer)
+.. function:: to_json(value as Object, options as Table)
 
-Converts ``value`` to a JSON string, pretty-printed with ``indent`` spaces per
-nesting level.
+Converts ``value`` to a JSON string, pretty-printed with the option ``indent``: the
+number of spaces per nesting level.
 
 .. code:: phon
 
-    print(to_json([1, 2], 4))
+    print(to_json([1, 2], indent = 4))
 
 This prints::
 

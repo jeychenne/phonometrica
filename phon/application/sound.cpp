@@ -2037,7 +2037,9 @@ void Sound::initialize(Runtime &rt)
 	// or "mp3" (the last requires a libsndfile build with MPEG support).
 	// Channel count is preserved; sample-rate conversion uses r8brain.
 
-	rt.add_function("convert", [](Isolate &iso, Sound &sound, const String &out_path, const String &format_str) {
+	// convert(sound, format, out_path [, options]): the output path last, as in every function that writes a file;
+	// option "sample_rate".
+	rt.add_function("convert", [](Isolate &iso, Sound &sound, const String &format_str, const String &out_path) {
 		guarded(iso, [&] {
 			auto fmt = Sound::parse_format(format_str);
 			convert_sound(sound, out_path, fmt, /*target_sample_rate=*/0);
@@ -2045,7 +2047,18 @@ void Sound::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("convert",
-	                [](Isolate &iso, Sound &sound, const String &out_path, const String &format_str, double sr_d) {
+	                [](Isolate &iso, Sound &sound, const String &format_str, const String &out_path, const Table &options) {
+		double sr_d = 0;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			auto v = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "sample_rate")
+				iso.raise(String("[Value error] convert options: the only key is \"sample_rate\""), 0);
+			if (!v.is_number()) iso.raise(String("[Type error] convert: \"sample_rate\" must be a number"), 0);
+			sr_d = v.to<double>();
+		}
 		guarded(iso, [&] {
 			if (!(sr_d > 0) || sr_d != std::floor(sr_d)) {
 				throw error("[Argument error] Sample rate must be a positive integer, got %", sr_d);
@@ -2062,13 +2075,16 @@ void Sound::initialize(Runtime &rt)
 	// extension) and returns it as a Sound, which is not added to the
 	// project. See process_sound() in annotation_ops.hpp.
 	//
-	//   resample(sound, out_path, rate)
+	//   resample(sound, rate, out_path)
 	//   convert_to_mono(sound, out_path)            mean of the channels
-	//   extract_channel(sound, out_path, channel)   one channel, from 1
-	//   low_pass_filter(sound, out_path, cutoff [, options])
-	//   high_pass_filter(sound, out_path, cutoff [, options])
-	//   band_pass_filter(sound, out_path, f1, f2 [, options])
-	//   band_stop_filter(sound, out_path, f1, f2 [, options])
+	//   extract_channel(sound, channel, out_path)   one channel, from 1
+	//   low_pass_filter(sound, cutoff, out_path [, options])
+	//   high_pass_filter(sound, cutoff, out_path [, options])
+	//   band_pass_filter(sound, f1, f2, out_path [, options])
+	//   band_stop_filter(sound, f1, f2, out_path [, options])
+	//
+	// The output path comes after the arguments of the operation and before the options, as in every function that
+	// writes a file.
 	//
 	// Filter options: "transition" (width of the transition band in Hz;
 	// default 100 Hz, narrowed to fit) and "attenuation" (in the stopband,
@@ -2079,7 +2095,7 @@ void Sound::initialize(Runtime &rt)
 		return process_sound(sound, out_path, fmt, processing);
 	};
 
-	rt.add_function("resample", [run_processing](Isolate &iso, Sound &sound, const String &out_path, double rate) -> Handle<Sound> {
+	rt.add_function("resample", [run_processing](Isolate &iso, Sound &sound, double rate, const String &out_path) -> Handle<Sound> {
 		return guarded(iso, [&] {
 			if (!(rate > 0) || rate != std::floor(rate) || rate > 1e6) {
 				throw error("[Argument error] Sample rate must be a positive integer, got %", rate);
@@ -2098,7 +2114,7 @@ void Sound::initialize(Runtime &rt)
 		});
 	});
 
-	rt.add_function("extract_channel", [run_processing](Isolate &iso, Sound &sound, const String &out_path, intptr_t channel) -> Handle<Sound> {
+	rt.add_function("extract_channel", [run_processing](Isolate &iso, Sound &sound, intptr_t channel, const String &out_path) -> Handle<Sound> {
 		return guarded(iso, [&] {
 			SoundProcessing processing;
 			processing.channels = SoundProcessing::Channels::Select;
@@ -2138,11 +2154,11 @@ void Sound::initialize(Runtime &rt)
 
 		if (band)
 		{
-			rt.add_function(name, [filter](Isolate &iso, Sound &sound, const String &out_path, double f1, double f2) -> Handle<Sound> {
+			rt.add_function(name, [filter](Isolate &iso, Sound &sound, double f1, double f2, const String &out_path) -> Handle<Sound> {
 				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, speech::FilterSpec()); });
 			});
-			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, const String &out_path,
-			                                                           double f1, double f2, const Table &opts) -> Handle<Sound> {
+			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, double f1, double f2,
+			                                                           const String &out_path, const Table &opts) -> Handle<Sound> {
 				speech::FilterSpec options;
 				parse_filter_options(iso, opts, options, name);
 				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, options); });
@@ -2150,11 +2166,11 @@ void Sound::initialize(Runtime &rt)
 		}
 		else
 		{
-			rt.add_function(name, [filter](Isolate &iso, Sound &sound, const String &out_path, double cutoff) -> Handle<Sound> {
+			rt.add_function(name, [filter](Isolate &iso, Sound &sound, double cutoff, const String &out_path) -> Handle<Sound> {
 				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, speech::FilterSpec()); });
 			});
-			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, const String &out_path,
-			                                                           double cutoff, const Table &opts) -> Handle<Sound> {
+			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, double cutoff,
+			                                                           const String &out_path, const Table &opts) -> Handle<Sound> {
 				speech::FilterSpec options;
 				parse_filter_options(iso, opts, options, name);
 				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, options); });
@@ -2169,12 +2185,12 @@ void Sound::initialize(Runtime &rt)
 
 	// ── Amplitude ───────────────────────────────────────────────────────
 	//
-	//   change_level(sound, out_path, db)          multiply by 10^(db/20)
-	//   scale_peak(sound, out_path, peak)          peak absolute value (1 = full scale)
-	//   scale_intensity(sound, out_path, db)       intensity in dB, as in Praat
+	//   change_level(sound, db, out_path)          multiply by 10^(db/20)
+	//   scale_peak(sound, peak, out_path)          peak absolute value (1 = full scale)
+	//   scale_intensity(sound, db, out_path)       intensity in dB, as in Praat
 
 	auto add_gain_function = [&rt, run_processing](const char *name, GainSpec::Mode mode) {
-		rt.add_function(name, [run_processing, mode](Isolate &iso, Sound &sound, const String &out_path, double value) -> Handle<Sound> {
+		rt.add_function(name, [run_processing, mode](Isolate &iso, Sound &sound, double value, const String &out_path) -> Handle<Sound> {
 			return guarded(iso, [&] {
 				SoundProcessing processing;
 				processing.gain.mode = mode;

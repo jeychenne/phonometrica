@@ -106,4 +106,44 @@ for i = 1 to 2 do
 end
 assert(seen == 2, "both workers reported")
 
+# --- replace(ref s, re, replacement) and split(s, re) ---
+var r1 = "le chat et le chien"
+replace(r1, Regex('\ble\b'), "un")
+assert(r1 == "un chat et un chien", "replace: every match")
+var r2 = "2026-12-19"
+replace(r2, Regex('(\d+)-(\d+)-(\d+)'), "$3/$2/$1")
+assert(r2 == "19/12/2026", "replace: groups $1..$9")
+var r3 = "ab"
+replace(r3, Regex('(a)'), '${1}1 costs $$5 [$0]')
+assert(r3 == "a1 costs $5 [a]b", 'replace: ${n}, $$ and $0')
+var r4 = "abc"
+replace(r4, Regex('x*'), "-")
+assert(r4 == "-a-b-c-", "replace: empty matches, got " & r4)
+var r5 = "été"
+replace(r5, Regex('é'), "e")
+assert(r5 == "ete", "replace: UTF-8")
+var r6 = "école"
+replace(r6, Regex('x*'), "|")
+assert(r6 == "|é|c|o|l|e|", "replace: empty matches step over whole characters, got " & r6)
+var r7 = "unchanged"
+replace(r7, Regex('z'), "y")
+assert(r7 == "unchanged", "replace: no match")
+var r8 = "a(b)"
+replace(r8, Regex('(b)?\('), "[$1]")
+assert(r8 == "a[]b)", "replace: a group that did not take part is empty")
+var bad = ""
+try
+    var r9 = "abc"
+    replace(r9, Regex('(b)'), "$2")
+catch e
+    bad = e.message
+end
+assert(contains(bad, "group 2"), "replace: a group beyond the pattern's is an error")
+var s1 = "a, b,c ,,d"
+assert(split(s1, Regex('\s*,\s*')) == ["a", "b", "c", "", "d"], "split: empty fields kept")
+assert(split("abc", Regex(',')) == ["abc"], "split: no match")
+assert(split("abc", Regex('x*')) == ["abc"], "split: empty matches do not split")
+assert(split("é1è22à", Regex('\d+')) == ["é", "è", "à"], "split: UTF-8")
+assert(split(",a,", Regex(',')) == ["", "a", ""], "split: leading and trailing separators")
+
 print("regex tests passed")

@@ -58,7 +58,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	// ── JSON ────────────────────────────────────────────────────
 	{ "to_json",  {
 		"to_json(value as Object)\nSerializes `value` (lists, tables, strings, numbers, booleans, null) as a JSON string.\002",
-		"to_json(value as Object, indent as Integer)\nSerializes `value` as a pretty-printed JSON string with the given indentation.\001"
+		"to_json(value as Object, options as Table)\nAs above, pretty-printed with option \"indent\" (spaces per level).\001"
 	}},
 	{ "from_json",  {
 		"from_json(text as String)\nParses the JSON string `text` and returns the corresponding value. Never evaluates code."
@@ -214,7 +214,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"char(string as String, pos as Integer)\nGet character at position `pos`."
 	}},
 	{ "split",  {
-		"split(string as String, delim as String)\nReturns a List of strings which have been split at each occurrence of the substring `delim`."
+		"split(string as String, delim as String)\nReturns a List of strings which have been split at each occurrence of the substring `delim`.\002",
+		"split(string as String, re as Regex)\nReturns the pieces of the string between the matches of `re` (empty pieces kept).\001"
 	}},
 	{ "append",  {
 		"append(ref list as List, item as Object)\nInserts `item` at the end of `list`.\002",
@@ -251,7 +252,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"remove_at(ref list as List, pos as Integer)\nRemoves the element at index `pos`."
 	}},
 	{ "replace",  {
-		"replace(ref string as String, old as String, new as String)\nReplaces all (non-overlapping) instances of the substring `old` by `new` (in place)."
+		"replace(ref string as String, old as String, new as String)\nReplaces all (non-overlapping) instances of the substring `old` by `new` (in place).\002",
+		"replace(ref string as String, re as Regex, replacement as String)\nReplaces every match of `re` (in place); the replacement may use $1...$9, ${n}, $0 and $$.\001"
 	}},
 	{ "reverse",  {
 		"reverse(ref list as List)\nReverses the order of the elements in the list.\002",
@@ -761,8 +763,35 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns a Table with the same keys as get_harmonic_amplitudes, each averaged over the voiced frames between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4), \"time_step\". Unspecified keys fall back to the pitch and formant settings.\001"
 	}},
 	{ "convert",  {
-		"convert(sound as Sound, path as String, format as String)\nConverts the sound to the given format (e.g. \"wav\", \"flac\") and saves it at `path`.\002",
-		"convert(sound as Sound, path as String, format as String, sample_rate as Number)\nConverts the sound to the given format and sample rate, and saves it at `path`.\001"
+		"convert(sound as Sound, format as String, path as String)\nConverts the sound to the given format (e.g. \"wav\", \"flac\") and saves it at `path`.\002",
+		"convert(sound as Sound, format as String, path as String, options as Table)\nAs above; option \"sample_rate\".\001"
+	}},
+	{ "resample",  {
+		"resample(sound as Sound, sample_rate as Number, path as String)\nWrites the sound at another sample rate to `path` and returns the new Sound."
+	}},
+	{ "extract_channel",  {
+		"extract_channel(sound as Sound, channel as Integer, path as String)\nWrites one channel (from 1) to `path` and returns the new Sound."
+	}},
+	{ "low_pass_filter",  {
+		"low_pass_filter(sound as Sound, cutoff as Number, path as String [, options as Table])\nKeeps the frequencies below `cutoff`; options \"transition\", \"attenuation\"."
+	}},
+	{ "high_pass_filter",  {
+		"high_pass_filter(sound as Sound, cutoff as Number, path as String [, options as Table])\nKeeps the frequencies above `cutoff`; options \"transition\", \"attenuation\"."
+	}},
+	{ "band_pass_filter",  {
+		"band_pass_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])\nKeeps the frequencies between `f1` and `f2`; options \"transition\", \"attenuation\"."
+	}},
+	{ "band_stop_filter",  {
+		"band_stop_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])\nRemoves the frequencies between `f1` and `f2`; options \"transition\", \"attenuation\"."
+	}},
+	{ "change_level",  {
+		"change_level(sound as Sound, db as Number, path as String)\nWrites a copy louder or softer by `db` decibels to `path`."
+	}},
+	{ "scale_peak",  {
+		"scale_peak(sound as Sound, peak as Number, path as String)\nWrites a copy whose highest absolute sample is `peak` (1 = full scale) to `path`."
+	}},
+	{ "scale_intensity",  {
+		"scale_intensity(sound as Sound, db as Number, path as String)\nWrites a copy whose average intensity is `db` dB (as in Praat) to `path`."
 	}},
 
 	// ── Frequency conversion ────────────────────────────────────

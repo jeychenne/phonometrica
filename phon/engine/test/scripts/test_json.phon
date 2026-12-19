@@ -77,10 +77,10 @@ assert(back["b"][3] == null, "round-trip nested null")
 assert(back["c"] == "text", "round-trip string field")
 
 # --- pretty printing --------------------------------------------------------------
-assert(to_json([1, 2], 2) == "[\n  1,\n  2\n]", "pretty list")
-assert(to_json({"a": 1}, 2) == "\{\n  \"a\": 1\n}", "pretty object")
+assert(to_json([1, 2], indent = 2) == "[\n  1,\n  2\n]", "pretty list")
+assert(to_json({"a": 1}, indent = 2) == "\{\n  \"a\": 1\n}", "pretty object")
 # A pretty document still round-trips.
-assert(from_json(to_json(data, 4)) == from_json(to_json(data)), "pretty round-trip")
+assert(from_json(to_json(data, indent = 4)) == from_json(to_json(data)), "pretty round-trip")
 
 # --- error handling ---------------------------------------------------------------
 var caught = false

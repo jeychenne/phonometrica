@@ -71,6 +71,72 @@ void check_group(Isolate &iso, const Match &m, int64_t n)
 		          0);
 }
 
+// Byte length of the UTF-8 sequence that starts with `c` (1 for an invalid lead byte, so that a scan always advances).
+intptr_t utf8_length(unsigned char c)
+{
+	if (c < 0x80) return 1;
+	if ((c >> 5) == 0x6) return 2;
+	if ((c >> 4) == 0xE) return 3;
+	if ((c >> 3) == 0x1E) return 4;
+	return 1;
+}
+
+// The replacement text of one match: `$0`...`$9` and `${n}` are groups (a group that did not take part gives an empty
+// string), `$$` is a dollar sign; any other `$` is kept as it is. A group number beyond the pattern's groups is an
+// error.
+String expand_replacement(Isolate &iso, const Match &m, const String &replacement)
+{
+	String out;
+	const char *p = replacement.data();
+	const char *end = p + replacement.size();
+	const char *literal = p;
+	auto flush = [&](const char *upto) {
+		if (upto > literal) out.append(String(literal, intptr_t(upto - literal)).view());
+	};
+	auto group = [&](int n) {
+		if (n >= m.group_count())
+			iso.raise(String::format("[Value error] replace: the replacement refers to group %d, but the pattern has "
+			                         "%d", n, m.group_count() - 1), 0);
+		if (m.group_is_set(n)) out.append(m.group(n).view());
+	};
+	while (p < end)
+	{
+		if (*p != '$' || p + 1 == end) { ++p; continue; }
+		char c = p[1];
+		if (c == '$')
+		{
+			flush(p + 1); // keep one '$'
+			p += 2;
+			literal = p;
+		}
+		else if (c >= '0' && c <= '9')
+		{
+			flush(p);
+			group(c - '0');
+			p += 2;
+			literal = p;
+		}
+		else if (c == '{')
+		{
+			const char *q = p + 2;
+			int n = 0;
+			bool digits = false;
+			while (q < end && *q >= '0' && *q <= '9') { n = n * 10 + (*q - '0'); ++q; digits = true; }
+			if (digits && q < end && *q == '}')
+			{
+				flush(p);
+				group(n);
+				p = q + 1;
+				literal = p;
+			}
+			else ++p;
+		}
+		else ++p;
+	}
+	flush(end);
+	return out;
+}
+
 } // namespace
 
 void register_regex_lib()
@@ -141,6 +207,69 @@ void register_regex_lib()
 
 	// --- Regex accessors ---
 	register_function("pattern", [](const Regex &re) { return re.pattern(); });
+
+	// --- substitution and splitting ---
+	// replace(ref s, re, replacement): replaces every match of `re` in `s`, in place as the string replace() does.
+	// The replacement may refer to groups: $1...$9, ${n}, $0 for the whole match, $$ for a dollar sign. An empty match
+	// inserts the replacement and the scan moves on by one character.
+	register_function("replace", [](Isolate &iso, String &s, const Regex &re, const String &replacement) {
+		const String subject = s;
+		const char *data = subject.data();
+		intptr_t size = subject.size(), from = 0, copied = 0;
+		String out;
+		bool changed = false;
+		while (from <= size)
+		{
+			String err;
+			Match m = re.match(subject, from, &err);
+			if (!err.empty()) iso.raise(String("[Regex error] ") + err, 0);
+			if (!m.has_match()) break;
+			intptr_t start = m.group_byte_start(0), end = m.group_byte_end(0);
+			out.append(String(data + copied, start - copied).view());
+			out.append(expand_replacement(iso, m, replacement).view());
+			copied = end;
+			changed = true;
+			if (end == start)
+			{
+				if (end >= size) break;
+				intptr_t len = utf8_length((unsigned char) data[end]);
+				out.append(String(data + end, len).view());
+				copied = end + len;
+				from = end + len;
+			}
+			else from = end;
+		}
+		if (!changed) return;
+		out.append(String(data + copied, size - copied).view());
+		s = out;
+	});
+
+	// split(s, re) -> List: the pieces of `s` between the matches of `re`, empty pieces included, as split(s, sep)
+	// does with a string. Empty matches do not split.
+	register_function("split", [](Isolate &iso, const String &s, const Regex &re) {
+		const char *data = s.data();
+		intptr_t size = s.size(), from = 0, piece = 0;
+		List out;
+		while (from <= size)
+		{
+			String err;
+			Match m = re.match(s, from, &err);
+			if (!err.empty()) iso.raise(String("[Regex error] ") + err, 0);
+			if (!m.has_match()) break;
+			intptr_t start = m.group_byte_start(0), end = m.group_byte_end(0);
+			if (end == start)
+			{
+				if (start >= size) break;
+				from = start + utf8_length((unsigned char) data[start]);
+				continue;
+			}
+			out.append(Variant::make(String(data + piece, start - piece)));
+			piece = end;
+			from = end;
+		}
+		out.append(Variant::make(String(data + piece, size - piece)));
+		return out;
+	});
 }
 
 } // namespace phonometrica

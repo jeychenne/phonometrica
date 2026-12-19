@@ -109,7 +109,7 @@ assert(offset > 0.015 and offset < 0.03, "get_pitch_contour: the first frame is 
 assert(abs(part["times"][2] - part["times"][1] - 0.005) < 0.0001, "get_pitch_contour: time_step option")
 # At 22050 Hz, 10 ms is 220.5 samples: the frames must still be exactly 10 ms apart, as in Praat, not 221 samples.
 var tmp22 = join_path(get_temp_directory(), "phon_script_mode_22050.wav")
-var snd22 = resample(snd, tmp22, 22050)
+var snd22 = resample(snd, 22050, tmp22)
 var c22 = get_pitch_contour(snd22, 1, 0, snd22.duration)
 var t22 = c22["times"]
 var n22 = len(t22)

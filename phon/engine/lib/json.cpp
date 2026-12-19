@@ -460,7 +460,19 @@ void register_json_lib()
 		serialize(iso, out, v.value(), 0, 0);
 		return out;
 	});
-	register_function("to_json", [](Isolate &iso, const Variant &v, int64_t indent) {
+	// to_json(value, indent = n): pretty-printed with n spaces per level (an option, not a positional argument).
+	register_function("to_json", [](Isolate &iso, const Variant &v, const Table &options) {
+		int64_t indent = 0;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			Variant x = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "indent")
+				iso.raise(String("[Value error] to_json options: the only key is \"indent\""), 0);
+			if (!x.is_int()) iso.raise(String("[Type error] to_json: \"indent\" must be an integer"), 0);
+			indent = x.to<int64_t>();
+		}
 		String out;
 		serialize(iso, out, v.value(), indent > 0 ? static_cast<int>(indent) : 0, 0);
 		return out;
