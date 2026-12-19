@@ -81,6 +81,25 @@ Returns the number of the first layer whose label is ``label``, or 0 if there is
 
 ------------
 
+.. function:: replace_in_layer(annot as Annotation, layer_index as Integer, pattern as Regex, replacement as String)
+              replace_in_layer(annot as Annotation, layer_index as Integer, text as String, replacement as String)
+
+Replaces text in the labels of a layer, or of every layer if ``layer_index`` is 0, as **Edit > Replace all** does in
+the annotation view, and returns the number of events whose label changed. With a regular expression, every match is
+replaced as by :func:`replace`: the replacement can use ``$1`` to ``$9``, ``${n}``, ``$0`` and ``$$`` (write it in
+single quotes), and the text it inserts is not searched again. With a string, every occurrence is replaced; the
+search is case-sensitive (use a ``Regex`` with the ``"caseless"`` flag to ignore case). The annotation is not saved:
+call :func:`save` to keep the result.
+
+Example::
+
+   # Remove the stress marks of a phonetic transcription on every layer, then save.
+   var n = replace_in_layer(annot, 0, Regex('[ˈˌ]'), "")
+   print(n & " labels changed")
+   save(annot)
+
+------------
+
 .. function:: set_layer_label(annot as Annotation, layer_index as Integer, new_label as String)
 
 

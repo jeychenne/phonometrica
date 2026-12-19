@@ -141,6 +141,16 @@ public:
 		return match(subject, static_cast<intptr_t>(from - subject.begin()));
 	}
 
+	// Replace every match in `subject` in one pass, left to right: the text a replacement inserts is never searched
+	// again. In `replacement`, $0...$9 and ${n} are groups (an unset group is empty) and $$ is a dollar sign. An empty
+	// match inserts the replacement and the scan moves on by one character. `count`, if given, receives the number of
+	// matches replaced. Throws std::runtime_error on a PCRE2 error or a group beyond the pattern's.
+	String replace_all(const String &subject, const String &replacement, intptr_t *count = nullptr) const;
+
+	// The pieces of `subject` between the matches, empty pieces included; empty matches do not split.
+	// Throws std::runtime_error on a PCRE2 error.
+	std::vector<String> split(const String &subject) const;
+
 	// Translate a "caseless|multiline|dotall|extended|anchored|dollar_endonly|ungreedy"
 	// flags string into the combined Option bits (unknown tokens are ignored).
 	static int parse_flags(const String &options);

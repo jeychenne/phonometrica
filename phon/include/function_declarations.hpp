@@ -644,6 +644,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_layer_index",  {
 		"get_layer_index(annot as Annotation, label as String)\nReturns the number of the first layer whose label is `label`, or 0."
 	}},
+	{ "replace_in_layer",  {
+		"replace_in_layer(annot as Annotation, layer as Integer, pattern as Regex, replacement as String)\nReplaces every match in the labels of a layer (0: every layer); returns the number of events changed.\002",
+		"replace_in_layer(annot as Annotation, layer as Integer, text as String, replacement as String)\nReplaces every occurrence of `text` (case-sensitive).\001"
+	}},
 	{ "add_anchor",  {
 		"add_anchor(annot as Annotation, layer as Integer, time as Number)\nSplits the interval at `time`, or adds an empty instant."
 	}},

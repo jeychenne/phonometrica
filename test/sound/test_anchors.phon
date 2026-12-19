@@ -1,7 +1,7 @@
 # =====================================================================
 # test_anchors.phon — editing primitives of the annotation view in
 # scripts: add_anchor, remove_anchor, move_anchor, remove_event,
-# get_layer_index and the duration field.
+# get_layer_index, the duration field and replace_in_layer.
 # =====================================================================
 # Run by the ctest target "anchors" as
 #
@@ -81,5 +81,18 @@ assert(get_event_count(a, 1) == 1 and get_event_text(a, 1, 1) == "chat", "T5: fi
 remove_event(a, 2, -1)
 assert(get_event_count(a, 2) == 1 and get_event_text(a, 2, 1) == "H", "T5: last instant removed")
 assert(contains(error_of(function() remove_event(a, 2, 3) end), "event 3"), "T5: out of range")
+
+# T6: replace_in_layer, the view's Edit > Replace all: one layer or all of them (0); returns the events changed.
+a = make()
+assert(replace_in_layer(a, 1, Regex('^(\w)(\w+)$'), '$2-$1') == 2, "T6: two words changed")
+assert(get_event_text(a, 1, 1) == "e-l" and get_event_text(a, 1, 2) == "hat-c", "T6: groups in the replacement")
+assert(replace_in_layer(a, 0, "-", "") == 2, "T6: plain text on every layer")
+assert(get_event_text(a, 1, 1) == "el", "T6: plain text replaced")
+assert(replace_in_layer(a, 2, Regex('h', "caseless"), "X") == 1 and get_event_text(a, 2, 1) == "X", "T6: caseless regex on the instant layer")
+assert(replace_in_layer(a, 0, Regex('zzz'), "y") == 0, "T6: nothing to replace")
+a = make()
+assert(replace_in_layer(a, 1, Regex('a'), "ba") == 1 and get_event_text(a, 1, 2) == "chbat", "T6: a replacement that matches again is not searched again")
+assert(contains(error_of(function() replace_in_layer(a, 3, "a", "b") end), "layer 3"), "T6: missing layer")
+assert(contains(error_of(function() replace_in_layer(a, 1, "", "b") end), "empty"), "T6: empty text refused")
 
 print("anchors: all tests passed")

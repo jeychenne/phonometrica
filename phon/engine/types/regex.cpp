@@ -248,4 +248,132 @@ Match Regex::match(const String &subject, intptr_t from, String *error) const
 	return result;
 }
 
+// ── Substitution and splitting ───────────────────────────────────────────────
+
+namespace {
+
+// Byte length of the UTF-8 sequence that starts with `c` (1 for an invalid lead byte, so that a scan always advances).
+intptr_t utf8_length(unsigned char c)
+{
+	if (c < 0x80) return 1;
+	if ((c >> 5) == 0x6) return 2;
+	if ((c >> 4) == 0xE) return 3;
+	if ((c >> 3) == 0x1E) return 4;
+	return 1;
+}
+
+String expand_replacement(const Match &m, const String &replacement)
+{
+	String out;
+	const char *p = replacement.data();
+	const char *end = p + replacement.size();
+	const char *literal = p;
+	auto flush = [&](const char *upto) {
+		if (upto > literal) out.append(String(literal, intptr_t(upto - literal)).view());
+	};
+	auto group = [&](int n) {
+		if (n >= m.group_count()) {
+			throw std::runtime_error("the replacement refers to group " + std::to_string(n) + ", but the pattern has " +
+			                         std::to_string(m.group_count() - 1));
+		}
+		if (m.group_is_set(n)) out.append(m.group(n).view());
+	};
+	while (p < end)
+	{
+		if (*p != '$' || p + 1 == end) { ++p; continue; }
+		char c = p[1];
+		if (c == '$')
+		{
+			flush(p + 1); // keep one '$'
+			p += 2;
+			literal = p;
+		}
+		else if (c >= '0' && c <= '9')
+		{
+			flush(p);
+			group(c - '0');
+			p += 2;
+			literal = p;
+		}
+		else if (c == '{')
+		{
+			const char *q = p + 2;
+			int n = 0;
+			bool digits = false;
+			while (q < end && *q >= '0' && *q <= '9') { n = n * 10 + (*q - '0'); ++q; digits = true; }
+			if (digits && q < end && *q == '}')
+			{
+				flush(p);
+				group(n);
+				p = q + 1;
+				literal = p;
+			}
+			else ++p;
+		}
+		else ++p;
+	}
+	flush(end);
+	return out;
+}
+
+} // namespace
+
+String Regex::replace_all(const String &subject, const String &replacement, intptr_t *count) const
+{
+	const char *data = subject.data();
+	intptr_t size = subject.size(), from = 0, copied = 0, n = 0;
+	String out;
+	while (from <= size)
+	{
+		String err;
+		Match m = match(subject, from, &err);
+		if (!err.empty()) throw std::runtime_error(std::string(err.data(), size_t(err.size())));
+		if (!m.has_match()) break;
+		intptr_t start = m.group_byte_start(0), end = m.group_byte_end(0);
+		out.append(String(data + copied, start - copied).view());
+		out.append(expand_replacement(m, replacement).view());
+		copied = end;
+		n++;
+		if (end == start)
+		{
+			if (end >= size) break;
+			intptr_t len = utf8_length((unsigned char) data[end]);
+			out.append(String(data + end, len).view());
+			copied = end + len;
+			from = end + len;
+		}
+		else from = end;
+	}
+	if (count) *count = n;
+	if (n == 0) return subject;
+	out.append(String(data + copied, size - copied).view());
+	return out;
+}
+
+std::vector<String> Regex::split(const String &subject) const
+{
+	const char *data = subject.data();
+	intptr_t size = subject.size(), from = 0, piece = 0;
+	std::vector<String> out;
+	while (from <= size)
+	{
+		String err;
+		Match m = match(subject, from, &err);
+		if (!err.empty()) throw std::runtime_error(std::string(err.data(), size_t(err.size())));
+		if (!m.has_match()) break;
+		intptr_t start = m.group_byte_start(0), end = m.group_byte_end(0);
+		if (end == start)
+		{
+			if (start >= size) break;
+			from = start + utf8_length((unsigned char) data[start]);
+			continue;
+		}
+		out.emplace_back(data + piece, start - piece);
+		piece = end;
+		from = end;
+	}
+	out.emplace_back(data + piece, size - piece);
+	return out;
+}
+
 } // namespace phonometrica

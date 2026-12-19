@@ -20,8 +20,10 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <phon/application/annotation.hpp>
+#include <phon/regex.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/runtime.hpp>
@@ -410,6 +412,50 @@ void Annotation::initialize(Runtime &rt)
 		auto [i, k] = event_index(iso, annot, layer, event);
 		annot.mutable_layer(i).remove_event(k);
 		annot.set_graph_modified(true);
+	});
+
+	// replace_in_layer(annot, layer, pattern, replacement): the view's Edit > Replace all, on one layer or on every
+	// layer (0). The pattern is a Regex (replacement with $1...$9, ${n}, $0, $$, in one pass as replace() does) or a
+	// string (every occurrence, case-sensitive; a Regex with the "caseless" flag ignores case). Returns the number of
+	// events whose text changed, as the view reports it.
+	auto replace_in_layers = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer,
+	                                       const std::function<String(const String &)> &transform) -> intptr_t {
+		annot.open();
+		intptr_t first = 0, last = annot.layer_count() - 1;
+		if (layer != 0) first = last = layer_index(iso, annot, layer);
+		intptr_t count = 0;
+		for (intptr_t l = first; l <= last; l++)
+		{
+			auto &events = annot.layers()[l].events;
+			for (intptr_t e = 0; e < events.size(); e++)
+			{
+				String text = events[e].text;
+				String changed = transform(text);
+				if (changed != text)
+				{
+					annot.set_event_text(l, e, changed);
+					count++;
+				}
+			}
+		}
+		return count;
+	};
+	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
+	                                                        const Regex &re, const String &replacement) -> intptr_t {
+		return guarded(iso, [&] {
+			return replace_in_layers(iso, annot, layer, [&](const String &text) { return re.replace_all(text, replacement); });
+		});
+	});
+	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
+	                                                        const String &text, const String &replacement) -> intptr_t {
+		if (text.empty()) iso.raise(String("replace_in_layer: the text to replace is empty"), 0);
+		return guarded(iso, [&] {
+			return replace_in_layers(iso, annot, layer, [&](const String &t) {
+				String out = t;
+				out.replace(text, replacement);
+				return out;
+			});
+		});
 	});
 
 	// The number of the first layer whose label is `label`, or 0 if there is none.
