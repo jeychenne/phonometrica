@@ -150,7 +150,7 @@ void register_regex_lib()
 		try
 		{
 			intptr_t count = 0;
-			String out = re.replace_all(s, replacement, &count);
+			String out = re.substitute(s, replacement, -1, &count);
 			if (count > 0) s = out;
 		}
 		catch (const std::exception &e)

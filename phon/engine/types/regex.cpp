@@ -318,12 +318,12 @@ String expand_replacement(const Match &m, const String &replacement)
 
 } // namespace
 
-String Regex::replace_all(const String &subject, const String &replacement, intptr_t *count) const
+String Regex::substitute(const String &subject, const String &replacement, intptr_t limit, intptr_t *count) const
 {
 	const char *data = subject.data();
 	intptr_t size = subject.size(), from = 0, copied = 0, n = 0;
 	String out;
-	while (from <= size)
+	while (from <= size && (limit < 0 || n < limit))
 	{
 		String err;
 		Match m = match(subject, from, &err);

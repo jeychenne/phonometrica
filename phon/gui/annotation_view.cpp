@@ -1896,13 +1896,15 @@ void AnnotationView::onAnnotReplace()
 
 			if (use_regex)
 			{
+				// The first match, with $1...$9, ${n}, $0 and $$ in the replacement, as the script replace() reads it.
 				try {
 					int flags = case_sensitive ? Regex::None : Regex::Caseless;
 					Regex re(needle, flags);
-					new_text.replace(re, replacement, 1);
+					new_text = re.substitute(new_text, replacement, 1);
 				}
-				catch (std::exception &) {
-					// Invalid regex — skip replacement silently, onAnnotFind will report.
+				catch (std::exception &e) {
+					QMessageBox::warning(this, tr("Replace"), QString::fromUtf8(e.what()));
+					return;
 				}
 			}
 			else
@@ -1969,7 +1971,10 @@ void AnnotationView::onAnnotReplaceAll()
 	intptr_t first_layer = (target_layer > 0) ? target_layer - 1 : 0;
 	intptr_t last_layer = (target_layer > 0) ? target_layer - 1 : nlayers - 1;
 
-	int count = 0;
+	// Compute every new label first and apply them afterwards, so that a replacement that fails (a group the pattern
+	// does not have) changes nothing.
+	struct Change { intptr_t layer, event; String text; };
+	std::vector<Change> changes;
 
 	for (intptr_t l = first_layer; l <= last_layer; l++)
 	{
@@ -1983,10 +1988,15 @@ void AnnotationView::onAnnotReplaceAll()
 
 			if (use_regex)
 			{
-				// String::replace(Regex&, ...) only replaces the first match.
-				// Loop until no more matches.
-				while (re->match(new_text))
-					new_text.replace(*re, replacement);
+				// Every match, in one pass: the text a replacement inserts is not searched again (looping "while it
+				// matches, replace the first match" never ended when the replacement matched too, as a -> ba).
+				try {
+					new_text = re->substitute(new_text, replacement);
+				}
+				catch (std::exception &e) {
+					QMessageBox::warning(this, tr("Replace"), QString::fromUtf8(e.what()));
+					return;
+				}
 			}
 			else if (case_sensitive)
 				new_text.replace(needle, replacement); // ntimes = -1 → all
@@ -2007,12 +2017,12 @@ void AnnotationView::onAnnotReplaceAll()
 			}
 
 			if (new_text != ev.text)
-			{
-				m_annot->set_event_text(l, e, new_text);
-				count++;
-			}
+				changes.push_back({ l, e, std::move(new_text) });
 		}
 	}
+
+	for (auto &c : changes) m_annot->set_event_text(c.layer, c.event, c.text);
+	int count = int(changes.size());
 
 	if (count == 0)
 	{

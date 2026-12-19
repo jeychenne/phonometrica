@@ -64,7 +64,9 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/merge_layers_dialog.hpp>
+#include <phon/gui/search_bar.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
 #include <phon/gui/time_axis_widget.hpp>
@@ -762,6 +764,50 @@ int main(int argc, char **argv)
 	}
 
 	// ── A real file, if one is given ─────────────────────────────────────────────────────────────────────────────────
+
+	// ── Edit > Replace all with a regular expression ─────────────────────────────────────────────────────────────────
+
+	{
+		String replace_path = filesystem::join(dir, "replace.TextGrid");
+		write_textgrid(replace_path);
+		auto doc = Handle<Annotation>::make(nullptr, replace_path);
+		AnnotationView view(doc);
+		view.resize(1000, 600);
+
+		auto *bar = view.findChild<SearchBar *>();
+		auto edits = bar ? bar->findChildren<QLineEdit *>() : QList<QLineEdit *>();
+		auto boxes = bar ? bar->findChildren<QCheckBox *>() : QList<QCheckBox *>();
+		check(bar && edits.size() >= 2 && boxes.size() >= 2, "the annotation view has a search bar with replace fields");
+		if (bar && edits.size() >= 2 && boxes.size() >= 2)
+		{
+			// The view reports the result in a modal box: close every modal box as soon as it appears.
+			QTimer closer;
+			QObject::connect(&closer, &QTimer::timeout, [] {
+				while (auto *w = QApplication::activeModalWidget()) w->close();
+			});
+			closer.start(10);
+			boxes[1]->setChecked(true); // Regex
+			auto replace_all = [&](const char *pattern, const char *replacement) {
+				edits[0]->setText(QString::fromUtf8(pattern));
+				edits[1]->setText(QString::fromUtf8(replacement));
+				QMetaObject::invokeMethod(&view, "onAnnotReplaceAll", Qt::DirectConnection);
+			};
+			auto &events = doc->layers()[0].events;
+
+			// Before the fix, this never returned: the label was searched again after each replacement.
+			replace_all("a", "ba");
+			check(events[0].text == "ba", "Replace all: a replacement that matches again is not searched again");
+			replace_all("^(\\w)$", "$1$1");
+			check(events[1].text == "bb" && events[2].text == "cc" && events[0].text == "ba",
+			      "Replace all: $1 in the replacement, as in scripts");
+			replace_all("(b)", "$2");
+			check(events[0].text == "ba" && events[1].text == "bb",
+			      "Replace all: a replacement naming a missing group changes nothing");
+			replace_all("x*", "-");
+			check(events[0].text == "-b-a-", "Replace all: empty matches insert the replacement between characters");
+			closer.stop();
+		}
+	}
 
 	if (argc > 1)
 	{

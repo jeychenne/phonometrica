@@ -443,7 +443,7 @@ void Annotation::initialize(Runtime &rt)
 	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
 	                                                        const Regex &re, const String &replacement) -> intptr_t {
 		return guarded(iso, [&] {
-			return replace_in_layers(iso, annot, layer, [&](const String &text) { return re.replace_all(text, replacement); });
+			return replace_in_layers(iso, annot, layer, [&](const String &text) { return re.substitute(text, replacement); });
 		});
 	});
 	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
