@@ -186,6 +186,30 @@ On Windows, this function converts the generic path separator to the native sepa
 Renames a file. If the file could not be renamed, an error is raised.
 
 
+.. function:: run_process(program as String, args as List [, options as Table])
+
+Runs another program, such as R or Praat, with a list of arguments, waits for it to end and returns a ``Table``:
+``status`` (its exit code; -1 if it crashed), ``output`` and ``error`` (what it wrote to its standard output and
+standard error). The program is started directly, not through a shell: each argument reaches it as it is, spaces and
+quotes included, and nothing is expanded. ``program`` is a path, or a name looked up in the ``PATH``. Options:
+
+* ``input``: text written to the program's standard input;
+* ``directory``: its working directory;
+* ``timeout``: a number of seconds after which the program is stopped and an error is raised (none by default).
+
+A script waits while the program runs: in the application, the window does not respond until it ends.
+
+Example::
+
+   to_csv(ds, "/tmp/f1.csv")
+   var r = run_process("Rscript", ["-e", 'd <- read.csv("/tmp/f1.csv"); cat(mean(d$F1))'])
+   if r["status"] != 0 then
+       print(r["error"])
+   else
+       print("mean F1 in R: " & r["output"])
+   end
+
+
 .. _script-project:
 
 Project

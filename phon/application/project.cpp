@@ -43,6 +43,7 @@
 #include <phon/application/conc/voice_quality_query.hpp>
 #include <phon/application/spectrum.hpp>
 #include <phon/application/protocol_file.hpp>
+#include <phon/application/process.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/script_layers.hpp>
 #include <phon/application/protocol_apply.hpp>
@@ -1680,6 +1681,7 @@ void Project::initialize(Runtime &rt)
 	Phonetizer::initialize(rt);
 	Tagger::initialize(rt);
 	Transcriber::initialize(rt); // transcribe(), find_silences()
+	initialize_process_natives(rt); // run_process()
 	Sound::initialize(rt);
 	Spectrum::initialize(rt);
 	DataTable::initialize(rt);

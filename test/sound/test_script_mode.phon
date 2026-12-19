@@ -283,4 +283,26 @@ catch e
 end
 assert(contains(rs_msg, "unknown category \"colours\""), "reset_settings: unknown category")
 
+# run_process: a program with arguments passed as they are (no shell between), its input, status and outputs.
+if exists("/bin/sh") then
+	var rp = run_process("/bin/sh", ["-c", 'printf "%s|" "$1" "$2"; cat; echo oops >&2; exit 3', "sh", "a b", 2.5], input = "from stdin")
+	assert(rp["status"] == 3 and rp["output"] == "a b|2.5|from stdin" and rp["error"] == "oops\n", "run_process: status, output and error; got " & to_json(rp))
+	var rd = run_process("/bin/sh", ["-c", "pwd"], directory = "/tmp")
+	assert(contains(rd["output"], "tmp"), "run_process: working directory")
+	var rt_msg = ""
+	try
+		run_process("/bin/sh", ["-c", "sleep 5"], timeout = 0.3)
+	catch e
+		rt_msg = e.message
+	end
+	assert(contains(rt_msg, "did not end within 0.3 seconds"), "run_process: timeout, got " & rt_msg)
+end
+var rn_msg = ""
+try
+	run_process("phon-no-such-program-xyz", [])
+catch e
+	rn_msg = e.message
+end
+assert(contains(rn_msg, "cannot start \"phon-no-such-program-xyz\""), "run_process: a missing program, got " & rn_msg)
+
 print("script mode: all tests passed")

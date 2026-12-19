@@ -680,6 +680,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"phonetize(annot as Annotation, layer [, options as Table])\nAppends a phonemic transcription of a layer. Options: input, dictionary, user_dictionary, language, layer.\002",
 		"phonetize(text as String [, options as Table])\nReturns the phonemic transcription of a text.\001"
 	}},
+	{ "run_process",  {
+		"run_process(program as String, args as List [, options as Table])\nRuns a program (no shell) and returns status, output and error. Options: input, directory, timeout."
+	}},
 	{ "get_properties",  {
 		"get_properties(doc as Document)\nReturns every property of the document, as a Table from category to value."
 	}},

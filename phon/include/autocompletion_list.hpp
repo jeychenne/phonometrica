@@ -35,7 +35,7 @@ static const char *autocompletion_list =
 	"prepend print Prior PriorSpec Query quantile random read read_file read_line read_lines recode "
 	"receive ref Regex remove reset_settings reset_unit remove_at remove_directory remove_events "
 	"remove_file remove_first remove_interval remove_last remove_layer remove_path "
-	"remove_anchor remove_column remove_event remove_property remove_rows replace_in_layer rename rename_column repeat replace resample return reverse rewind right round rtrim run "
+	"remove_anchor remove_column remove_event remove_property remove_rows replace_in_layer rename rename_column repeat replace resample return reverse rewind right round rtrim run run_process "
 	"sample save save_file_dialog scale_intensity scale_peak Script seek semitones_to_hertz send Set set_beta_phi set_description set_layout set_selection "
 	"SIGNAL_ANNOTATION_IMPORTED SIGNAL_ANNOTATION_LOADED SIGNAL_DATASET_LOADED "
 	"SIGNAL_PROJECT_LOADED SIGNAL_SCRIPT_LOADED SIGNAL_SOUND_IMPORTED SIGNAL_SOUND_LOADED "

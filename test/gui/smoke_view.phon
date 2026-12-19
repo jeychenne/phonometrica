@@ -80,6 +80,12 @@ failures = failures + check(f, sel != null and near(sel[1], 0.25) and near(sel[2
 failures = failures + check(f, contains(error_of(function() play(get_sound(wav), 0.5, 3) end), "the duration"), "play: past the end")
 failures = failures + check(f, contains(error_of(function() play(get_sound(wav), loop = true) end), "unknown key \"loop\""), "play: unknown option")
 
+# run_process inside the application.
+if exists("/bin/sh") then
+    var rp = run_process("/bin/sh", ["-c", "echo ok"])
+    failures = failures + check(f, rp["status"] == 0 and rp["output"] == "ok\n", "run_process in the application")
+end
+
 # Saved, so that quitting does not ask whether to save the project (nobody can answer offscreen).
 phon.project.save(base & "/smoke.phon-project")
 
