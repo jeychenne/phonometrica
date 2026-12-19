@@ -190,6 +190,21 @@ static void finalize(Runtime &)
 #endif
 }
 
+#if defined(PHON_GUI) && PHON_LINUX
+// Cinnamon's Wayland session does not draw the title bars of Wayland windows, and Qt's own fallback frame looks dated and
+// leaves a see-through line along the window's edges when the display scale is fractional. Through XWayland, Cinnamon draws
+// the same frame as around its other windows. Other desktops keep Qt's choice: KDE draws the frames itself, and Qt has a
+// proper frame for GNOME (Ubuntu). An explicit choice (QT_QPA_PLATFORM) is respected.
+static bool prefers_xwayland()
+{
+	if (qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+		return false;
+	if (qEnvironmentVariable("XDG_SESSION_TYPE") != QLatin1String("wayland") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+		return false;
+	return qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(QLatin1Char(':')).contains(QLatin1String("X-Cinnamon"), Qt::CaseInsensitive);
+}
+#endif
+
 #if defined(PHON_GUI) && !PHON_MACOS
 // Window icon: pixel-aligned PNGs where pixels are scarce (16-32 px), the SVG
 // master rendered above that. QIcon picks the closest size for the requested
@@ -315,7 +330,18 @@ int main(int argc, char **argv)
 
 	// GUI mode (with or without argv file paths).
 #ifdef PHON_GUI
+#if PHON_LINUX
+	// The platform is chosen when the application object is created: the variable is only needed until then, and must not
+	// reach the programs started from the application (R, Praat...). Wayland remains the fallback if X11 is not available.
+	const bool use_xwayland = prefers_xwayland();
+	if (use_xwayland)
+		qputenv("QT_QPA_PLATFORM", "xcb;wayland");
+#endif
 	QApplication app(argc, argv);
+#if PHON_LINUX
+	if (use_xwayland)
+		qunsetenv("QT_QPA_PLATFORM");
+#endif
 
 	// QApplication sets LC_ALL to the system locale, which breaks strtod/sscanf
 	// parsing of numbers with '.' as decimal separator (e.g. French locale uses ',').
