@@ -1,0 +1,234 @@
+# =====================================================================
+# test_queries.phon — queries in scripts: Query(spec), create_query(spec),
+# run(query), save(query [, path]), get_queries(), get_query(path).
+# =====================================================================
+# Run by the ctest target "queries" as
+#
+#   phonometrica -r test/sound/test_queries.phon
+#
+# from the source directory. The annotations are built here and bound
+# to two synthetic sounds of test/data: vowel_f500_1500_2500.wav
+# (formants at 500, 1500 and 2500 Hz, 1 s) and voiced_stretch.wav (one
+# voiced stretch from 0.3 to 1.7 s, 2 s).
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var dir = join_path(get_temp_directory(), "phon_test_queries")
+if exists(dir) then
+	remove_directory(dir, true)
+end
+create_directory(dir)
+
+local function make_annotation(path, sound, words, phones, sex)
+	var a = new_annotation()
+	create_layer(a, 1, "words", false)
+	create_layer(a, 2, "phones", false)
+	for w in words do
+		add_interval(a, 1, w[1], w[2], w[3])
+	end
+	for p in phones do
+		add_interval(a, 2, p[1], p[2], p[3])
+	end
+	bind_to_sound(a, sound)
+	write_as_native(a, path)
+	phon.project.add_file(path)
+	var result = get_annotation(path)
+	add_property(result, "Sex", sex)
+	return result
+end
+
+var vowel = join_path(get_current_directory(), "test/data/vowel_f500_1500_2500.wav")
+var voiced = join_path(get_current_directory(), "test/data/voiced_stretch.wav")
+var p1 = join_path(dir, "f.phon-annot")
+var p2 = join_path(dir, "m.phon-annot")
+var a1 = make_annotation(p1, vowel, [[0, 0.4, "le"], [0.4, 1, "chat"]], [[0, 0.2, "l"], [0.2, 0.4, "ə"], [0.4, 0.6, "ʃ"], [0.6, 1, "a"]], "F")
+var a2 = make_annotation(p2, voiced, [[0, 0.3, "la"], [0.3, 2, "table"]], [[0, 0.3, "l"], [0.3, 0.45, "a"], [0.45, 0.55, "a"], [0.55, 2, "b"]], "M")
+
+# T1: a text query with the keys of a single constraint; the layer by name.
+var c1 = run(Query({"layer": "phones", "op": "matches", "text": '^[aə]$'}))
+assert(c1.nrow == 4, "T1: 4 matches of a or ə on the layer phones, got " & c1.nrow)
+assert(get_header(c1, 6) == "Target", "T1: KWIC context by default, got column " & get_header(c1, 6))
+
+# T2: a layer by index; "contains" is the default operator; 0 searches every layer.
+assert(run(Query({"layer": 2, "text": "a"})).nrow == 3, "T2: a on layer 2")
+assert(run(Query({"text": "a"})).nrow == 6, "T2: a on every layer (la, table, chat and three phones)")
+assert(run(Query({"text": "A", "case_sensitive": true})).nrow == 0, "T2: case-sensitive search")
+
+# T3: two constraints and a relation, read from the previous constraint to this one as in the editor.
+var c3 = run(Query({"constraints": [{"layer": "words", "op": "equals", "text": "chat"}, {"layer": "phones", "op": "equals", "text": "a", "relation": "dominates"}]}))
+assert(c3.nrow == 1, "T3: chat dominates a, got " & c3.nrow)
+var c3b = run(Query({"constraints": [{"layer": 2, "op": "equals", "text": "l"}, {"layer": 2, "op": "equals", "text": "ə", "relation": "precedes"}]}))
+assert(c3b.nrow == 1, "T3: l precedes ə, got " & c3b.nrow)
+var c3c = run(Query({"constraints": [{"layer": 2, "op": "equals", "text": "l"}, {"layer": 2, "op": "equals", "text": "ə", "relation": "follows"}]}))
+assert(c3c.nrow == 0, "T3: l does not follow ə, got " & c3c.nrow)
+
+# T4: metadata and files restrict the annotations searched.
+assert(run(Query({"layer": 2, "text": "a", "properties": {"Sex": "F"}})).nrow == 1, "T4: Sex = F")
+assert(run(Query({"layer": 2, "text": "a", "properties": {"Sex": ["F", "M"]}})).nrow == 3, "T4: Sex in [F, M]")
+assert(run(Query({"layer": 2, "text": "a", "metadata": [{"property": "Sex", "values": ["M"]}]})).nrow == 2, "T4: metadata list")
+assert(run(Query({"layer": 2, "text": "a", "files": [a2]})).nrow == 2, "T4: files as annotations")
+assert(run(Query({"layer": 2, "text": "a", "files": [p1]})).nrow == 1, "T4: files as paths")
+
+# T5: context and duration.
+var c5 = run(Query({"layer": 2, "text": "a", "context": "none", "include_duration": true, "duration_in_ms": true, "files": [p1]}))
+assert(get_header(c5, 5) == "Target", "T5: no context columns, got " & get_header(c5, 5))
+var found = false
+for i = 1 to c5.ncol do
+	if contains(get_header(c5, i), "Duration") then
+		found = true
+		assert(abs(to_float(get_cell(c5, 1, i)) - 400) < 0.5, "T5: duration in ms, got " & get_cell(c5, 1, i))
+	end
+end
+assert(found, "T5: a duration column")
+
+# T6: formants at the midpoint of a synthetic vowel.
+var c6 = run(Query({"measure": "formants", "layer": 2, "op": "equals", "text": "a", "files": [p1]}))
+assert(c6.nrow == 1, "T6: one vowel")
+assert(abs(get_column(c6, "F1")[1] - 500) < 150, "T6: F1 near 500 Hz")
+assert(abs(get_column(c6, "F2")[1] - 1500) < 150, "T6: F2 near 1500 Hz")
+assert(abs(get_column(c6, "F3")[1] - 2500) < 150, "T6: F3 near 2500 Hz")
+
+# T7: N points (the method follows from measurement_points), bandwidths, the average.
+var c7 = run(Query({"measure": "formants", "layer": 2, "op": "equals", "text": "a", "files": [p1], "measurement_points": [25, 75], "output_bandwidth": true, "output_average": true}))
+assert(abs(get_column(c7, "F2(25%)")[1] - 1500) < 150, "T7: F2 at 25 %")
+assert(abs(get_column(c7, "F2(75%)")[1] - 1500) < 150, "T7: F2 at 75 %")
+assert(get_column(c7, "B1(75%)")[1] > 0, "T7: bandwidths")
+
+# T8: the automatic ceiling (FastTrack).
+var c8 = run(Query({"measure": "formants", "layer": 2, "op": "equals", "text": "a", "files": [p1], "automatic": true, "max_freq_low": 4500, "max_freq_high": 6500, "fast_track_steps": 8}))
+assert(abs(get_column(c8, "F1")[1] - 500) < 150, "T8: FastTrack F1 near 500 Hz")
+
+# T9: pitch, intensity, spectral moments and voice quality on the voiced stretch; voice quality agrees with
+# get_voice_report on the same interval.
+var c9 = run(Query({"measure": "pitch", "layer": 2, "op": "equals", "text": "a", "files": [p2]}))
+assert(c9.nrow == 2, "T9: two vowels")
+var f0 = get_column(c9, "F0")
+assert(f0[2] > 100 and f0[2] < 150, "T9: F0 of the voiced stretch, got " & f0[2])
+var c9b = run(Query({"measure": "intensity", "layer": 2, "op": "equals", "text": "a", "files": [p2]}))
+assert(c9b.nrow == 2, "T9: intensity")
+var c9c = run(Query({"measure": "spectral_moments", "layer": 2, "op": "equals", "text": "a", "files": [p2], "output_flatness": false}))
+assert(c9c.nrow == 2, "T9: spectral moments")
+var c9d = run(Query({"measure": "voice_quality", "layer": 2, "op": "equals", "text": "a", "files": [p2], "output_shimmer_apq3": true}))
+var report = get_voice_report(load(voiced), 1, 0.45, 0.55)
+var row = 0
+var starts = get_column(c9d, "Start time")
+for i = 1 to c9d.nrow do
+	if abs(starts[i] - 0.45) < 1e-6 then
+		row = i
+	end
+end
+assert(row > 0, "T9: the match at 0.45 s")
+assert(get_column(c9d, "Pulses")[row] == report["num_pulses"], "T9: pulses as get_voice_report")
+assert(abs(get_column(c9d, "Jitter(%)")[row] - 100 * report["jitter_local"]) < 0.001, "T9: jitter as get_voice_report")
+assert(abs(get_column(c9d, "Shimmer(%)")[row] - 100 * report["shimmer_local"]) < 0.001, "T9: shimmer as get_voice_report")
+assert(abs(get_column(c9d, "APQ3(%)")[row] - 100 * report["shimmer_apq3"]) < 0.001, "T9: APQ3 as get_voice_report")
+
+# T10: save() writes the query and adds it to the project; get_query() and get_queries() find it; it runs again.
+var q10 = Query({"layer": 2, "text": "a", "label": "vowels"})
+var qpath = join_path(dir, "vowels.phon-query")
+save(q10, qpath)
+assert(exists(qpath), "T10: file written")
+var q10b = get_query(qpath)
+assert(q10b != null, "T10: get_query finds the saved query")
+assert(q10b.label == "vowels", "T10: label kept, got " & q10b.label)
+assert(run(q10b).nrow == 3, "T10: the saved query runs")
+var nq = len(get_queries())
+save(q10)
+assert(len(get_queries()) == nq, "T10: saving again does not add the query twice")
+
+# T11: create_query() adds an unsaved query to the project.
+var q11 = create_query({"layer": 2, "text": "ə"})
+assert(len(get_queries()) == nq + 1, "T11: create_query adds to the project")
+assert(run(q11).nrow == 1, "T11: it runs")
+
+# T12: a loaded query runs (load() of a .phon-query, as before this API).
+var q12 = load(qpath)
+assert(run(q12).nrow == 3, "T12: loaded query runs")
+
+# T13: errors name the key at fault.
+local function error_of(spec)
+	var msg = ""
+	try
+		Query(spec)
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+var m = error_of({"text": "a", "colour": "red"})
+assert(contains(m, "unknown key \"colour\"") and contains(m, "Keys:"), "T13: unknown key, got: " & m)
+m = error_of({"layer": 2})
+assert(contains(m, "\"text\""), "T13: no search text, got: " & m)
+m = error_of({"text": "a", "constraints": [{"text": "b"}]})
+assert(contains(m, "not both"), "T13: constraints and flat keys, got: " & m)
+m = error_of({"constraints": [{"text": "a", "relation": "dominates"}]})
+assert(contains(m, "first constraint has no relation"), "T13: relation on the first constraint, got: " & m)
+m = error_of({"constraints": [{"text": "a"}, {"text": "b"}]})
+assert(contains(m, "\"relation\" is required"), "T13: missing relation, got: " & m)
+m = error_of({"constraints": [{"text": "a"}, {"text": "b", "relation": "near"}]})
+assert(contains(m, "invalid relation \"near\""), "T13: bad relation, got: " & m)
+m = error_of({"text": "a", "context": "none", "context_length": 20})
+assert(contains(m, "context_length"), "T13: context_length without kwic, got: " & m)
+m = error_of({"text": "a", "properties": {"Age": "3"}})
+assert(contains(m, "no file in the project has the property \"Age\""), "T13: unknown property, got: " & m)
+m = error_of({"measure": "formants", "text": "a", "automatic": true, "max_frequency": 5000})
+assert(contains(m, "\"max_frequency\" applies only when \"automatic\" is false"), "T13: manual key with automatic, got: " & m)
+m = error_of({"measure": "formants", "text": "a", "auto_method": "weenink"})
+assert(contains(m, "unknown key \"auto_method\""), "T13: retired methods are not offered, got: " & m)
+m = error_of({"measure": "formants", "text": "a", "measurement_points": [50, 120]})
+assert(contains(m, "120"), "T13: point out of range, got: " & m)
+m = error_of({"measure": "pitch", "text": "a", "method": "midpoint", "layout": "long"})
+assert(contains(m, "\"layout\" applies only to method \"npoint\""), "T13: layout with midpoint, got: " & m)
+m = error_of({"measure": "pitch", "text": "a", "algorithm": "rapt", "octave_cost": 0.02})
+assert(contains(m, "applies only to algorithm \"praat\""), "T13: Praat-only key, got: " & m)
+m = error_of({"measure": "spectrum", "text": "a"})
+assert(contains(m, "\"spectrum\" is not one of"), "T13: unknown measure, got: " & m)
+m = error_of({"text": "a", "max_pitch": 300})
+assert(contains(m, "unknown key \"max_pitch\" for a text query"), "T13: a pitch key on a text query, got: " & m)
+var m14 = ""
+try
+	save(Query({"text": "a"}))
+catch e
+	m14 = e.message
+end
+assert(contains(m14, "give a path"), "T13: save without a path, got: " & m14)
+
+# T14: table operations on concordances: rows are matches; only added columns can be removed; renaming gives an alias.
+local function table_error(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+var vowels = run(Query({"layer": 2, "op": "matches", "text": '^[aə]$', "context": "none"}))
+assert(vowels.nrow == 4, "T14: four vowels")
+var schwa = run(Query({"layer": 2, "op": "equals", "text": "ə", "context": "none"}))
+assert(subtract(vowels, schwa).nrow == 3, "T14: subtract on concordances")
+assert(intersect(vowels, schwa).nrow == 1, "T14: intersection of concordances")
+assert(unite(schwa, vowels).nrow == 4, "T14: union of concordances")
+var two = subset(vowels, [1, 2])
+assert(two.nrow == 2, "T14: subset of a concordance")
+remove_rows(two, [1])
+assert(two.nrow == 1, "T14: remove_rows on a concordance")
+add_column(two, ["x"], "code")
+assert(get_column(two, "code")[1] == "x", "T14: added column")
+rename_column(two, "code", "coding")
+assert(get_column(two, "coding")[1] == "x", "T14: renamed column")
+remove_column(two, "coding")
+assert(contains(table_error(function() get_column(two, "coding") end), "coding"), "T14: column removed")
+assert(contains(table_error(function() remove_column(two, "Target") end), "only the columns added"), "T14: a query column cannot be removed")
+assert(contains(table_error(function() move_column(two, 1, 2) end), "cannot be moved"), "T14: no move_column on a concordance")
+assert(contains(table_error(function() unite(two, create_dataset(["x"], [[1]])) end), "both tables"), "T14: mixed kinds refused")
+rename_column(two, "Target", "Vowel")
+assert(get_header(two, 5) == "Vowel", "T14: a query column renamed by alias, got " & get_header(two, 5))
+var cpath = join_path(dir, "vowels")
+save(two, cpath)
+assert(exists(cpath & ".phon-conc"), "T14: concordance written with its extension")
+assert(get_concordance(cpath & ".phon-conc") != null, "T14: get_concordance finds the saved concordance")
+
+remove_directory(dir, true)
+print("queries: all tests passed")

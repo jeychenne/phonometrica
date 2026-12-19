@@ -1,0 +1,85 @@
+# =====================================================================
+# test_anchors.phon — editing primitives of the annotation view in
+# scripts: add_anchor, remove_anchor, move_anchor, remove_event,
+# get_layer_index and the duration field.
+# =====================================================================
+# Run by the ctest target "anchors" as
+#
+#   phonometrica -r test/sound/test_anchors.phon
+#
+# from the source directory.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+local function make()
+	var a = new_annotation()
+	create_layer(a, 1, "words", false)
+	create_layer(a, 2, "tones", true)
+	add_interval(a, 1, 0, 1, "le")
+	add_interval(a, 1, 1, 2, "chat")
+	add_instant(a, 2, 0.5, "H")
+	add_instant(a, 2, 1.5, "L")
+	return a
+end
+
+# T1: get_layer_index and duration.
+var a = make()
+assert(get_layer_index(a, "tones") == 2, "T1: layer by label")
+assert(get_layer_index(a, "phones") == 0, "T1: 0 for a missing label")
+assert(a.duration == 2, "T1: duration of an annotation without sound, got " & a.duration)
+
+# T2: add_anchor splits an interval, or adds an empty instant.
+add_anchor(a, 1, 0.4)
+assert(get_event_count(a, 1) == 3, "T2: interval split")
+assert(get_event_end(a, 1, 1) == 0.4 and get_event_start(a, 1, 2) == 0.4 and get_event_end(a, 1, 2) == 1, "T2: boundaries")
+assert(get_event_text(a, 1, 1) == "le" and get_event_text(a, 1, 2) == "", "T2: text stays on the left")
+add_anchor(a, 2, 1.0)
+assert(get_event_count(a, 2) == 3 and get_event_text(a, 2, 2) == "", "T2: empty instant added")
+assert(contains(error_of(function() add_anchor(a, 1, 0.4) end), "already"), "T2: no anchor twice")
+
+# T3: move_anchor keeps the order of the events.
+move_anchor(a, 1, 0.4, 0.6)
+assert(get_event_end(a, 1, 1) == 0.6 and get_event_start(a, 1, 2) == 0.6, "T3: shared boundary moved")
+assert(contains(error_of(function() move_anchor(a, 1, 0.6, 1.0) end), "must stay between"), "T3: cannot reach the next anchor")
+assert(contains(error_of(function() move_anchor(a, 1, 0.7, 0.8) end), "No anchor"), "T3: no anchor there")
+move_anchor(a, 2, 1.0, 1.2)
+assert(get_event_start(a, 2, 2) == 1.2 and get_event_end(a, 2, 2) == 1.2, "T3: instant moved")
+assert(contains(error_of(function() move_anchor(a, 2, 1.2, 1.6) end), "neighbouring instant"), "T3: an instant cannot pass another")
+move_anchor(a, 1, 2, 2.5)
+assert(get_event_end(a, 1, 3) == 2.5, "T3: the last boundary can move right")
+
+# T4: remove_anchor merges, joining the texts or keeping one side.
+a = make()
+remove_anchor(a, 1, 1)
+assert(get_event_count(a, 1) == 1 and get_event_text(a, 1, 1) == "le chat", "T4: texts joined, got " & get_event_text(a, 1, 1))
+a = make()
+remove_anchor(a, 1, 1, text = "right")
+assert(get_event_text(a, 1, 1) == "chat", "T4: right text kept")
+a = make()
+remove_anchor(a, 1, 1, text = "left")
+assert(get_event_text(a, 1, 1) == "le", "T4: left text kept")
+remove_anchor(a, 2, 0.5)
+assert(get_event_count(a, 2) == 1 and get_event_text(a, 2, 1) == "L", "T4: instant removed")
+assert(contains(error_of(function() remove_anchor(a, 1, 0) end), "no anchor"), "T4: the first boundary cannot be removed")
+assert(contains(error_of(function() remove_anchor(a, 1, 1, text = "middle") end), "\"join\", \"left\" or \"right\""), "T4: bad option")
+
+# T5: remove_event removes one event by number.
+a = make()
+remove_event(a, 1, 1)
+assert(get_event_count(a, 1) == 1 and get_event_text(a, 1, 1) == "chat", "T5: first interval removed")
+remove_event(a, 2, -1)
+assert(get_event_count(a, 2) == 1 and get_event_text(a, 2, 1) == "H", "T5: last instant removed")
+assert(contains(error_of(function() remove_event(a, 2, 3) end), "event 3"), "T5: out of range")
+
+print("anchors: all tests passed")

@@ -75,6 +75,12 @@ Gets the layer's label.
 
 ------------
 
+.. function:: get_layer_index(annot as Annotation, label as String)
+
+Returns the number of the first layer whose label is ``label``, or 0 if there is none.
+
+------------
+
 .. function:: set_layer_label(annot as Annotation, layer_index as Integer, new_label as String)
 
 
@@ -146,6 +152,38 @@ Remove the interval with the given start and end times from the specified layer.
 .. function:: remove_events(annot as Annotation, layer_index as Integer)
 
 Remove all events from the specified layer.
+
+------------
+
+.. function:: remove_event(annot as Annotation, layer_index as Integer, event_index as Integer)
+
+Remove one event, given by its number (1-based, negative from the end). On an interval layer, this leaves a gap, as
+:func:`remove_interval` does; to merge two intervals instead, use :func:`remove_anchor`.
+
+------------
+
+.. function:: add_anchor(annot as Annotation, layer_index as Integer, time as Number)
+
+Add an anchor at ``time``, as in the annotation view: on an interval layer, the interval that contains ``time`` is
+split in two (its text stays in the left part); on an instant layer, an empty instant is added. An error is raised if
+there is already an anchor at that time, or no interval to split.
+
+------------
+
+.. function:: remove_anchor(annot as Annotation, layer_index as Integer, time as Number [, options as Table])
+
+Remove the anchor at ``time``: on an interval layer, the two intervals on each side are merged; on an instant layer,
+the instant is removed. The option ``text`` says what the merged interval keeps: ``"join"`` (the default, both texts
+separated by a space, as in the view), ``"left"`` or ``"right"``. An error is raised if there is no anchor at that time;
+the first and last boundaries of an interval layer cannot be removed.
+
+------------
+
+.. function:: move_anchor(annot as Annotation, layer_index as Integer, from as Number, to as Number)
+
+Move the anchor at ``from`` to ``to``. On an interval layer, both intervals that share the anchor change; on an
+instant layer, the instant moves. The order of the events never changes: an error is raised if ``to`` would reach or
+pass a neighbouring anchor, or is negative.
 
 ------------
 
@@ -496,3 +534,10 @@ Returns the ``Sound`` object to which the annotation is bound, or ``null`` if it
 .. attribute:: nlayer
 
 Returns the number of layers in the annotation.
+
+------------
+
+.. attribute:: duration
+
+Returns the duration of the annotation, in seconds: that of its sound if it is bound to one, otherwise the end of
+its last event.

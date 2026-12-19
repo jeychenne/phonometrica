@@ -2132,6 +2132,11 @@ Array<Handle<Dataset>> Project::get_datasets() const
 	return get_files<Dataset>(*m_data);
 }
 
+Array<Handle<Query>> Project::get_queries() const
+{
+	return get_files<Query>(*m_queries);
+}
+
 void Project::set_default_bindings()
 {
 	for (auto &item : m_files)

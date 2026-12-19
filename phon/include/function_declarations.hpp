@@ -303,13 +303,16 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"shuffle(ref list as List)\nRandomizes the order of the elements in the list."
 	}},
 	{ "intersect",  {
-		"intersect(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in both lists."
+		"intersect(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in both lists.\002",
+		"intersect(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows that are in both tables.\001"
 	}},
 	{ "unite",  {
-		"unite(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in either list."
+		"unite(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in either list.\002",
+		"unite(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows that are in either table (both datasets or both concordances).\001"
 	}},
 	{ "subtract",  {
-		"subtract(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in `list1` but not in `list2`."
+		"subtract(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in `list1` but not in `list2`.\002",
+		"subtract(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows of table1 that are not in table2.\001"
 	}},
 
 	// ── Table functions ─────────────────────────────────────────
@@ -516,6 +519,47 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_concordance",  {
 		"get_concordance(path as String)\nReturn the Concordance object from the current project whose path is `path`, or `null`."
 	}},
+	{ "get_queries",  {
+		"get_queries()\nReturn a list of all the queries in the current project."
+	}},
+	{ "get_query",  {
+		"get_query(path as String)\nReturn the Query object from the current project whose path is `path`, or `null`."
+	}},
+	{ "Query",  {
+		"Query(spec as Table)\nBuilds a query from a table that mirrors the query editor: \"measure\" (text, formants, pitch, intensity, spectral_moments, voice_quality), \"text\", \"layer\", \"op\" or \"constraints\", \"properties\", \"files\", and the settings of the measure."
+	}},
+	{ "create_query",  {
+		"create_query(spec as Table)\nSame as Query(spec), and adds the query to the project as an unsaved query."
+	}},
+	{ "run",  {
+		"run(query as Query)\nRuns the query on the annotations of the project and returns the resulting Concordance."
+	}},
+	{ "remove_rows",  {
+		"remove_rows(table as DataTable, rows as List)\nRemoves the rows whose numbers are in `rows` (in a concordance, the matches of those rows)."
+	}},
+	{ "remove_column",  {
+		"remove_column(table as DataTable, col as Object)\nRemoves a column, given by number or name (in a concordance, added columns only)."
+	}},
+	{ "rename_column",  {
+		"rename_column(table as DataTable, col as Object, name as String)\nRenames a column, given by number or name."
+	}},
+	{ "move_column",  {
+		"move_column(table as Dataset, col as Object, position as Integer)\nMoves a column of a dataset to `position`."
+	}},
+	{ "duplicate_column",  {
+		"duplicate_column(table as Dataset, col as Object, name as String)\nInserts a copy of a column of a dataset after it."
+	}},
+	{ "subset",  {
+		"subset(table as DataTable, rows as List)\nReturns a new table with the rows given, added to the project.\002",
+		"subset(table as DataTable, rows as List, label as String)\nAs above, with a label.\001"
+	}},
+	{ "add_metric_column",  {
+		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String)\nAdds a metric column: zscore, modified_zscore, abs_zscore, abs_modified_zscore, percentile (one column), euclidean, mahalanobis (several).\002",
+		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String, options as Table)\nAs above; option \"groups\" (columns).\001"
+	}},
+	{ "normalize_vowels",  {
+		"normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)\nAdds normalised formant columns (lobanov, nearey1, nearey2, watt_fabricius) and returns their names. Options: \"speaker\" (required), \"vowel\", \"point_vowels\", \"suffix\"."
+	}},
 	{ "get_datasets",  {
 		"get_datasets()\nReturn a list of all the datasets in the current project."
 	}},
@@ -595,8 +639,28 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "layer_has_instants",  {
 		"layer_has_instants(annot as Annotation, index as Integer)\nReturns `true` if the layer contains point events, `false` if it contains intervals."
 	}},
+	{ "get_layer_index",  {
+		"get_layer_index(annot as Annotation, label as String)\nReturns the number of the first layer whose label is `label`, or 0."
+	}},
+	{ "add_anchor",  {
+		"add_anchor(annot as Annotation, layer as Integer, time as Number)\nSplits the interval at `time`, or adds an empty instant."
+	}},
+	{ "remove_anchor",  {
+		"remove_anchor(annot as Annotation, layer as Integer, time as Number)\nMerges the two intervals around `time` (texts joined), or removes the instant.\002",
+		"remove_anchor(annot as Annotation, layer as Integer, time as Number, options as Table)\nAs above; option \"text\": \"join\", \"left\" or \"right\".\001"
+	}},
+	{ "move_anchor",  {
+		"move_anchor(annot as Annotation, layer as Integer, from as Number, to as Number)\nMoves the anchor at `from` to `to`, keeping the order of the events."
+	}},
+	{ "remove_event",  {
+		"remove_event(annot as Annotation, layer as Integer, event as Integer)\nRemoves one event, given by its number."
+	}},
 	{ "save",  {
-		"save(annot as Annotation)\nSaves the annotation to disk in its current format."
+		"save(annot as Annotation)\nSaves the annotation to disk in its current format.\002",
+		"save(query as Query)\nWrites the query to its file.\001\002",
+		"save(query as Query, path as String)\nWrites the query to `path` (.phon-query) and adds it to the project if it is not there yet.\001\002",
+		"save(table as DataTable)\nWrites a dataset (CSV) or a concordance (.phon-conc) to its file.\001\002",
+		"save(table as DataTable, path as String)\nWrites the table to `path`; a table without a file is added to the project's data.\001"
 	}},
 	{ "write_as_native",  {
 		"write_as_native(annot as Annotation)\nSaves the annotation in Phonometrica's native XML format.\002",
@@ -644,7 +708,15 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "get_formants",  {
 		"get_formants(sound as Sound, channel as Integer, time as Number)\nReturns an array of formant values (Hz) at the given time, using the global formant settings.\002",
-		"get_formants(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns formant values at the given time. Options keys (any subset, named-argument syntax supported): \"nformant\", \"nyquist\", \"window_size\", \"lpc_order\". Unspecified keys fall back to the global formant settings.\001"
+		"get_formants(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns formant values at the given time. Options keys (any subset, named-argument syntax supported): \"nformant\", \"max_frequency\" (or \"nyquist\"), \"window_size\", \"lpc_order\". Unspecified keys fall back to the global formant settings.\001"
+	}},
+	{ "get_mean_formants",  {
+		"get_mean_formants(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean formants between t1 and t2 (nformant rows: frequency, bandwidth), from frames every time_step.\002",
+		"get_mean_formants(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_formants, \"time_step\", \"automatic\" (Fast Track), \"max_freq_low\", \"max_freq_high\", \"fast_track_steps\", \"fast_track_coefficients\", \"fast_track_smooth\".\001"
+	}},
+	{ "get_formant_track",  {
+		"get_formant_track(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\", \"F1\"... \"B1\"... (Arrays) and \"ceiling\": the formants every time_step from t1 to t2.\002",
+		"get_formant_track(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_mean_formants.\001"
 	}},
 	{ "get_voice_report",  {
 		"get_voice_report(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with jitter, shimmer, HNR and pulse-summary measurements over [t1, t2), using Praat's voice-report F0 defaults (75–600 Hz).\002",
@@ -735,7 +807,20 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 
 	// ── Spectrum & spectral moments ─────────────────────────────
 	{ "get_spectrum",  {
-		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nComputes an FFT spectrum from the sound between `t1` and `t2` and returns a Spectrum object."
+		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nComputes an FFT spectrum from the sound between `t1` and `t2` and returns a Spectrum object (fields frequencies, levels, lpc_levels...).\002",
+		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"window_type\", \"zero_padding\", \"preemphasis\", \"max_frequency\", \"dynamic_range\", \"lpc_order\".\001"
+	}},
+	{ "get_intensity_contour",  {
+		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (dB): the intensity frames between t1 and t2.\002",
+		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"min_pitch\", \"time_step\".\001"
+	}},
+	{ "get_glottal_pulses",  {
+		"get_glottal_pulses(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the times of the glottal pulses between t1 and t2 (those of the voice report).\002",
+		"get_glottal_pulses(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"f0_min\", \"f0_max\".\001"
+	}},
+	{ "get_samples",  {
+		"get_samples(sound as Sound, channel as Integer)\nReturns the samples of a channel (0 = average) as an Array of numbers between -1 and 1.\002",
+		"get_samples(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the samples from t1 to t2.\001"
 	}},
 	{ "export_figure",  {
 		"export_figure(sound as Sound, path as String)\nWrites a figure of the sound (waveform and spectrogram) to a PDF, SVG, PNG or TIFF file.\002",

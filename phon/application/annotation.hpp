@@ -170,6 +170,15 @@ public:
 	void add_anchor(intptr_t layer_index, double time);
 	bool remove_anchor(intptr_t layer_index, double time);
 
+	// Move the anchor at `from` to `to` on a layer. On an interval layer, the boundary moves for both intervals that
+	// share it (or for the one interval it belongs to, next to a gap); on an instant layer, the instant moves. Throws
+	// if there is no anchor at `from`, or if `to` would reach or pass a neighbouring anchor or go below 0: the order of
+	// the events never changes.
+	void move_anchor(intptr_t layer_index, double from, double to);
+
+	// Duration of the annotation: its sound's if it has one, otherwise the end of its last event (0 if it is empty).
+	double duration();
+
 	// Non-const layer access for direct mutation (anchor move).
 	Layer &mutable_layer(intptr_t index) { return m_layers[index]; }
 

@@ -31,6 +31,8 @@
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/application/column_formula.hpp>
+#include <phon/analysis/column_metrics.hpp>
+#include <phon/application/vowel_normalizer.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
@@ -1174,8 +1176,20 @@ void DataTable::initialize(Runtime &rt)
 
 	// "reference_levels" is the scripting counterpart of the analysis view's
 	// reference-level setting; it is parsed only when the caller asks for it.
+	// What an options table of fit() asks for. With "prior", the fit is Bayesian: only "reference_levels" and
+	// "max_iter" apply to it (the Bayesian fit takes no FitOptions), and the frequentist keys are refused by name.
+	struct ScriptFitOptions
+	{
+		stats::FitOptions opts;
+		std::map<String, String> refs;
+		int max_iter = 200;
+		Handle<stats::PriorSpec> prior;
+		String frequentist_key; // the first key that only applies to frequentist fits, if any
+	};
+
 	auto parse_fit_options = [parse_reference_levels](Isolate &iso, const Table &tab,
-	                                                  std::map<String, String> *reference_levels = nullptr)
+	                                                  std::map<String, String> *reference_levels = nullptr,
+	                                                  ScriptFitOptions *extra = nullptr)
 	        -> stats::FitOptions {
 		stats::FitOptions opts;
 		List keys = tab.keys();
@@ -1241,15 +1255,61 @@ void DataTable::initialize(Runtime &rt)
 				*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
 				opts.strict_reference_levels = true;
 			}
+			else if (key == "max_iter" && extra)
+			{
+				// The analysis view's "Maximum iterations".
+				Variant v = tab.get(k);
+				double x = v.is_number() ? v.to<double>() : 0;
+				if (x != std::floor(x) || x < 1 || x > 100000)
+					iso.raise(String("[Value error] fit() options: \"max_iter\" must be a positive integer"), 0);
+				extra->max_iter = (int) x;
+			}
+			else if (key == "prior" && extra)
+			{
+				try { extra->prior = tab.get(k).to<Handle<stats::PriorSpec>>(); }
+				catch (std::exception &) {
+					iso.raise(String("[Type error] fit() options: \"prior\" must be a Prior, e.g. prior = Prior()"), 0);
+				}
+			}
 			else
 			{
 				iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
 				                         "Supported keys: \"fit_method\", \"reference_levels\", \"rho\", "
-				                         "\"ar_start\", \"series\", \"time\".",
+				                         "\"ar_start\", \"series\", \"time\", \"max_iter\", \"prior\".",
 				                         key.data()), 0);
 			}
+			if (extra && extra->frequentist_key.empty() &&
+			    (key == "fit_method" || key == "rho" || key == "ar_start" || key == "series" || key == "time"))
+				extra->frequentist_key = key;
 		}
 		return opts;
+	};
+
+	// Fit with an options table: frequentist, or Bayesian when the table has a prior.
+	auto fit_with_options = [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
+	                                            const String &family, const Table &options) -> Handle<Model> {
+		ScriptFitOptions o;
+		o.opts = parse_fit_options(iso, options, &o.refs, &o);
+		if (o.prior && !o.frequentist_key.empty()) {
+			iso.raise(String::format("[Value error] fit() options: \"%s\" does not apply to a Bayesian fit (with "
+			                         "\"prior\"): only \"reference_levels\" and \"max_iter\" do",
+			                         o.frequentist_key.data()), 0);
+		}
+		return guarded(iso, [&] {
+			data.open();
+			stats::Model model;
+			if (o.prior)
+			{
+				stats::FitNoticeScope notice(script_fit_notice(iso));
+				model = stats::fit(data, stats::Formula::parse(formula), family, *o.prior, o.refs, nullptr, o.max_iter);
+			}
+			else
+			{
+				model = stats::fit(data, stats::Formula::parse(formula), family, o.opts, o.refs, nullptr, o.max_iter);
+			}
+			model.compute_pseudo_r2();
+			return Handle<Model>::make(std::move(model));
+		});
 	};
 
 	// fit(formula, data) — Gaussian.
@@ -1273,29 +1333,15 @@ void DataTable::initialize(Runtime &rt)
 	});
 	// fit(formula, data, options) — Gaussian + options.
 	rt.add_function("fit",
-	                [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
-	                                              const Table &options) -> Handle<Model> {
-		std::map<String, String> refs;
-		auto opts = parse_fit_options(iso, options, &refs);
-		return guarded(iso, [&] {
-			data.open();
-			auto model = stats::fit(data, stats::Formula::parse(formula), "gaussian", opts, refs);
-			model.compute_pseudo_r2();
-			return Handle<Model>::make(std::move(model));
-		});
+	                [fit_with_options](Isolate &iso, const String &formula, DataTable &data,
+	                                   const Table &options) -> Handle<Model> {
+		return fit_with_options(iso, formula, data, String("gaussian"), options);
 	});
 	// fit(formula, data, family, options).
 	rt.add_function("fit",
-	                [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
-	                                              const String &family, const Table &options) -> Handle<Model> {
-		std::map<String, String> refs;
-		auto opts = parse_fit_options(iso, options, &refs);
-		return guarded(iso, [&] {
-			data.open();
-			auto model = stats::fit(data, stats::Formula::parse(formula), family, opts, refs);
-			model.compute_pseudo_r2();
-			return Handle<Model>::make(std::move(model));
-		});
+	                [fit_with_options](Isolate &iso, const String &formula, DataTable &data,
+	                                   const String &family, const Table &options) -> Handle<Model> {
+		return fit_with_options(iso, formula, data, family, options);
 	});
 	// fit(formula, data, prior) — Bayesian, Gaussian.
 	rt.add_function("fit",
@@ -2243,6 +2289,495 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_function("create_dataset", [create_dataset](Isolate &iso, const List &names, const List &columns,
 	                                                   const String &label) -> Handle<Dataset> {
 		return create_dataset(iso, names, columns, label);
+	});
+
+	// ── Table operations of the dataset and concordance views ───
+	//
+	// The operations of the views' menus, on the model functions they call. A column is given by its number (1-based,
+	// negative from the end) or its name. In a concordance, rows are matches: in the long layout, where a match spans
+	// several rows, a row operation acts on the match of each row given, as the view's "Remove match" does.
+
+	auto column_arg = [](DataTable &table, const Variant &col, const char *fn) -> intptr_t {
+		table.open();
+		auto n = table.column_count();
+		if (col.is<String>())
+		{
+			auto name = col.to<String>();
+			intptr_t j = table.find_column(name);
+			if (j < 0) throw error("%: no column named \"%\"", fn, name);
+			return j;
+		}
+		if (col.is_number())
+		{
+			double x = col.to<double>();
+			auto i = (intptr_t) x;
+			if (x != double(i) || i == 0 || i > n || i < -n) {
+				throw error("%: column % is out of range (the table has % columns)", fn, col.to<double>(), n);
+			}
+			return i > 0 ? i - 1 : n + i;
+		}
+		throw error("%: a column is given by its number or its name", fn);
+	};
+
+	// Rows as 0-based indices, sorted, without duplicates; in a concordance, the matches of those rows.
+	auto rows_arg = [](DataTable &table, const List &rows, const char *fn) -> std::vector<int> {
+		table.open();
+		auto n = table.row_count();
+		std::vector<int> result;
+		result.reserve(size_t(rows.size()));
+		auto *conc = table.is<Concordance>() ? dynamic_cast<Concordance *>(&table) : nullptr;
+		for (intptr_t k = 1; k <= rows.size(); k++)
+		{
+			auto v = rows.get(k);
+			double x = v.is_number() ? v.to<double>() : 0.5;
+			auto i = (intptr_t) x;
+			if (x != double(i) || i == 0 || i > n || i < -n) {
+				throw error("%: row % is not a row of the table (the table has % rows)", fn,
+				            v.is_number() ? String::convert(v.to<double>()) : String("?"), n);
+			}
+			intptr_t r = i > 0 ? i - 1 : n + i;
+			if (conc && conc->is_long_layout()) r = conc->match_for_row(r);
+			result.push_back(int(r));
+		}
+		std::sort(result.begin(), result.end());
+		result.erase(std::unique(result.begin(), result.end()), result.end());
+		return result;
+	};
+
+	rt.add_function("remove_rows", [rows_arg](Isolate &iso, DataTable &table, const List &rows) {
+		guarded(iso, [&] {
+			auto indices = rows_arg(table, rows, "remove_rows");
+			if (table.is<Dataset>())
+			{
+				auto &ds = dynamic_cast<Dataset &>(table);
+				for (auto it = indices.rbegin(); it != indices.rend(); ++it) ds.remove_row(*it);
+				ds.set_content_modified(true);
+			}
+			else
+			{
+				auto &conc = dynamic_cast<Concordance &>(table);
+				for (auto it = indices.rbegin(); it != indices.rend(); ++it) conc.remove_match(*it);
+				conc.modify();
+			}
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	rt.add_function("remove_column", [column_arg](Isolate &iso, DataTable &table, const Variant &col) {
+		guarded(iso, [&] {
+			auto j = column_arg(table, col, "remove_column");
+			if (table.is<Dataset>())
+			{
+				auto &ds = dynamic_cast<Dataset &>(table);
+				ds.remove_column(j);
+				ds.set_content_modified(true);
+			}
+			else
+			{
+				auto &conc = dynamic_cast<Concordance &>(table);
+				auto aux = conc.resolve_aux_column(j);
+				if (aux < 0) {
+					throw error("remove_column: only the columns added to a concordance can be removed, not \"%\"",
+					            conc.get_header(j));
+				}
+				conc.remove_aux_column(aux);
+			}
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	rt.add_function("rename_column", [column_arg](Isolate &iso, DataTable &table, const Variant &col, const String &name) {
+		guarded(iso, [&] {
+			auto j = column_arg(table, col, "rename_column");
+			if (name.empty()) throw error("rename_column: the new name is empty");
+			if (table.is<Dataset>())
+			{
+				auto &ds = dynamic_cast<Dataset &>(table);
+				ds.set_header(j, name);
+				ds.set_content_modified(true);
+			}
+			else
+			{
+				// As the view does: a concordance column keeps its default name and gets an alias.
+				auto &conc = dynamic_cast<Concordance &>(table);
+				auto default_header = conc.get_default_header(j);
+				if (name == default_header) {
+					conc.clear_header_alias(default_header);
+				}
+				else {
+					if (conc.has_column_named(name, j)) {
+						throw error("rename_column: there is already a column named \"%\"", name);
+					}
+					conc.set_header_alias(default_header, name);
+				}
+			}
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	auto dataset_only = [](DataTable &table, const char *fn) -> Dataset & {
+		if (!table.is<Dataset>()) {
+			throw error("%: a concordance's columns cannot be moved or duplicated (columns can be added with "
+			            "add_column)", fn);
+		}
+		return dynamic_cast<Dataset &>(table);
+	};
+
+	rt.add_function("move_column", [column_arg, dataset_only](Isolate &iso, DataTable &table, const Variant &col,
+	                                                          intptr_t position) {
+		guarded(iso, [&] {
+			auto &ds = dataset_only(table, "move_column");
+			auto j = column_arg(table, col, "move_column");
+			auto n = ds.column_count();
+			if (position == 0 || position > n || position < -n) {
+				throw error("move_column: position % is out of range (the table has % columns)", position, n);
+			}
+			intptr_t dest = position > 0 ? position - 1 : n + position;
+			if (dest != j) ds.move_column(j, dest);
+			ds.set_content_modified(true);
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	rt.add_function("duplicate_column", [column_arg, dataset_only](Isolate &iso, DataTable &table, const Variant &col,
+	                                                               const String &name) {
+		guarded(iso, [&] {
+			auto &ds = dataset_only(table, "duplicate_column");
+			auto j = column_arg(table, col, "duplicate_column");
+			ds.duplicate_column(j, j + 1, name);
+			ds.set_content_modified(true);
+			Document::file_modified();
+			return 0;
+		});
+	});
+
+	// A new table with the rows given, in the order of the table; added to the project as filter() results are.
+	auto subset_rows = [rows_arg](DataTable &table, const List &rows, const String &label) -> Variant {
+		auto indices = rows_arg(table, rows, "subset");
+		Variant result;
+		if (table.is<Dataset>()) result = Variant::make(dynamic_cast<Dataset &>(table).subset(indices, label));
+		else result = Variant::make(dynamic_cast<Concordance &>(table).subset(indices, label));
+		Project::updated();
+		return result;
+	};
+	rt.add_function("subset", [subset_rows](Isolate &iso, DataTable &table, const List &rows) -> Variant {
+		return guarded(iso, [&] { return subset_rows(table, rows, String("subset: ") + table.label()); });
+	});
+	rt.add_function("subset", [subset_rows](Isolate &iso, DataTable &table, const List &rows, const String &label) -> Variant {
+		return guarded(iso, [&] { return subset_rows(table, rows, label); });
+	});
+
+	// Union, intersection and complement of two tables of the same kind (the view's Union... menu). The names are
+	// those of the list functions: unite, intersect, subtract.
+	enum class SetOp { Unite, Intersect, Complement };
+	auto set_operation = [](DataTable &a, DataTable &b, const String &label, SetOp op, const char *fn) -> Variant {
+		a.open();
+		b.open();
+		Variant result;
+		if (a.is<Dataset>() && b.is<Dataset>())
+		{
+			auto &x = dynamic_cast<Dataset &>(a);
+			auto &y = dynamic_cast<Dataset &>(b);
+			if (op == SetOp::Unite) result = Variant::make(x.unite(y, label));
+			else if (op == SetOp::Intersect) result = Variant::make(x.intersect(y, label));
+			else result = Variant::make(x.complement(y, label));
+		}
+		else if (a.is<Concordance>() && b.is<Concordance>())
+		{
+			auto &x = dynamic_cast<Concordance &>(a);
+			auto &y = dynamic_cast<Concordance &>(b);
+			if (op == SetOp::Unite) result = Variant::make(x.unite(y, label));
+			else if (op == SetOp::Intersect) result = Variant::make(x.intersect(y, label));
+			else result = Variant::make(x.complement(y, label));
+		}
+		else
+		{
+			throw error("%: both tables must be datasets, or both concordances", fn);
+		}
+		Project::updated();
+		return result;
+	};
+	struct SetOpName { const char *name; SetOp op; };
+	for (auto entry : { SetOpName{ "unite", SetOp::Unite }, SetOpName{ "intersect", SetOp::Intersect },
+	                    SetOpName{ "subtract", SetOp::Complement } })
+	{
+		auto op = entry.op;
+		auto name = entry.name;
+		rt.add_function(name, [set_operation, op, name](Isolate &iso, DataTable &a, DataTable &b) -> Variant {
+			return guarded(iso, [&] {
+				return set_operation(a, b, String(name) + ": " + a.label() + ", " + b.label(), op, name);
+			});
+		});
+		rt.add_function(name, [set_operation, op, name](Isolate &iso, DataTable &a, DataTable &b, const String &label) -> Variant {
+			return guarded(iso, [&] { return set_operation(a, b, label, op, name); });
+		});
+	}
+
+	// Save a dataset (CSV) or a concordance (.phon-conc) to its file, or to a new path: a table that has no file
+	// yet (made by a script or a query) then joins the project's data, as with the view's Save as.
+	auto save_table = [](DataTable &table, const String *path_arg) {
+		table.open();
+		auto *project = Project::get();
+		bool is_new = !table.has_path();
+		if (path_arg)
+		{
+			String path = *path_arg;
+			Project::interpolate(path, project->directory());
+			bool conc = table.is<Concordance>();
+			if (conc && !path.ends_with(".phon-conc")) path.append(".phon-conc");
+			if (!table.has_path() || path != table.path())
+			{
+				if (project->files().contains(path)) throw error("save: \"%\" is already a file of the project", path);
+				table.set_path(path, true);
+			}
+		}
+		else if (is_new)
+		{
+			throw error("save: the table has no file yet: give a path, e.g. save(table, \"%\")",
+			            table.is<Concordance>() ? "results.phon-conc" : "results.csv");
+		}
+		table.set_content_modified(true);
+		try
+		{
+			table.save();
+		}
+		catch (...)
+		{
+			if (is_new) table.set_path(String(), false);
+			throw;
+		}
+
+		if (is_new)
+		{
+			Handle<DataTable> handle(&table);
+			bool listed = false;
+			for (auto &node : *project->data()) {
+				if (node.get() == &table) listed = true;
+			}
+			if (table.is<Concordance>()) project->remove_temp_concordance(handle_cast<Concordance>(handle));
+			if (!listed) project->data()->append(handle, true);
+			project->register_file(table.path(), handle);
+		}
+		Project::updated();
+	};
+	rt.add_function("save", [save_table](Isolate &iso, DataTable &table) {
+		guarded(iso, [&] { save_table(table, nullptr); return 0; });
+	});
+	rt.add_function("save", [save_table](Isolate &iso, DataTable &table, const String &path) {
+		guarded(iso, [&] { save_table(table, &path); return 0; });
+	});
+
+	// ── Metric columns and vowel normalisation ──────────────────
+	//
+	// The Metric column and Normalise vowels dialogs of the dataset and concordance views, on the same functions.
+	// Numbers are read with get_number (as stored, not rounded) and the result is appended as a numeric column.
+
+	// One column, or a list of columns, each given by number or name.
+	auto columns_arg = [column_arg](DataTable &table, const Variant &cols, const char *fn) -> std::vector<intptr_t> {
+		std::vector<intptr_t> result;
+		if (cols.is<List>())
+		{
+			List items = cols.to<List>();
+			for (intptr_t k = 1; k <= items.size(); k++) result.push_back(column_arg(table, items.get(k), fn));
+		}
+		else
+		{
+			result.push_back(column_arg(table, cols, fn));
+		}
+		return result;
+	};
+	auto numeric_values = [](DataTable &table, intptr_t j, const char *fn) -> std::vector<double> {
+		auto n = table.row_count();
+		std::vector<double> values(static_cast<size_t>(n));
+		bool any = false;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			values[size_t(i)] = table.get_number(i, j);
+			if (std::isfinite(values[size_t(i)])) any = true;
+		}
+		if (!any && n > 0) throw error("%: column \"%\" is not numeric", fn, table.get_header(j));
+		return values;
+	};
+	auto text_values = [](DataTable &table, const std::vector<intptr_t> &cols) -> std::vector<std::string> {
+		std::vector<std::string> labels;
+		if (cols.empty()) return labels;
+		auto n = table.row_count();
+		labels.resize(size_t(n));
+		for (intptr_t i = 0; i < n; i++)
+		{
+			std::string key;
+			for (auto j : cols)
+			{
+				auto cell = table.get_cell(i, j);
+				if (!key.empty()) key += '|';
+				key.append(cell.data(), cell.size());
+			}
+			labels[size_t(i)] = std::move(key);
+		}
+		return labels;
+	};
+	auto append_numeric = [](DataTable &table, const String &name, const std::vector<double> &values) {
+		if (table.is<Dataset>()) dynamic_cast<Dataset &>(table).add_numeric_column(name, values);
+		else dynamic_cast<Concordance &>(table).add_numeric_column(name, values);
+	};
+
+	auto add_metric_column = [column_arg, columns_arg, numeric_values, text_values, append_numeric](
+			DataTable &table, const Variant &cols, const String &metric_name, const String &name, const Table *options) {
+		using M = stats::ColumnMetric;
+		static const std::pair<const char *, M> metrics[] = {
+			{ "zscore", M::ZScore }, { "modified_zscore", M::ModifiedZScore }, { "abs_zscore", M::AbsZScore },
+			{ "abs_modified_zscore", M::AbsModifiedZScore }, { "percentile", M::Percentile },
+			{ "euclidean", M::EuclideanDistance }, { "mahalanobis", M::MahalanobisDistance } };
+		const M *metric = nullptr;
+		for (auto &m : metrics) if (metric_name == m.first) metric = &m.second;
+		if (!metric) {
+			throw error("add_metric_column: unknown metric \"%\": expected \"zscore\", \"modified_zscore\", "
+			            "\"abs_zscore\", \"abs_modified_zscore\", \"percentile\" (one column), \"euclidean\" or "
+			            "\"mahalanobis\" (several columns)", metric_name);
+		}
+
+		std::vector<intptr_t> group_cols;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t k = 1; k <= keys.size(); k++)
+			{
+				auto key = keys.get(k);
+				if (!key.is<String>() || key.to<String>() != "groups") {
+					throw error("add_metric_column options: the only key is \"groups\" (a column or a list of columns)");
+				}
+				group_cols = columns_arg(table, options->get(key), "add_metric_column");
+			}
+		}
+
+		auto columns = columns_arg(table, cols, "add_metric_column");
+		bool multi = stats::is_multivariate(*metric);
+		if (multi && columns.size() < 2) throw error("add_metric_column: \"%\" needs at least two columns", metric_name);
+		if (!multi && columns.size() != 1) throw error("add_metric_column: \"%\" takes one column", metric_name);
+		table.check_new_column_names(Array<String>{ name }, "add_metric_column");
+
+		auto groups = text_values(table, group_cols);
+		std::vector<double> result;
+		if (multi)
+		{
+			std::vector<std::vector<double>> data;
+			for (auto j : columns) data.push_back(numeric_values(table, j, "add_metric_column"));
+			result = stats::compute_multivariate_metric(data, groups, *metric);
+		}
+		else
+		{
+			result = stats::compute_column_metric(numeric_values(table, columns[0], "add_metric_column"), groups, *metric);
+		}
+		append_numeric(table, name, result);
+		Project::updated();
+	};
+	rt.add_function("add_metric_column",
+	                [add_metric_column](Isolate &iso, DataTable &table, const Variant &cols, const String &metric,
+	                                    const String &name) {
+		guarded(iso, [&] { table.open(); add_metric_column(table, cols, metric, name, nullptr); return 0; });
+	});
+	rt.add_function("add_metric_column",
+	                [add_metric_column](Isolate &iso, DataTable &table, const Variant &cols, const String &metric,
+	                                    const String &name, const Table &options) {
+		guarded(iso, [&] { table.open(); add_metric_column(table, cols, metric, name, &options); return 0; });
+	});
+
+	// normalize_vowels(table, method, formants [, options]): options "speaker" (required), "vowel" and "point_vowels"
+	// (Watt & Fabricius), "suffix" (the method's short name by default). Returns the names of the new columns.
+	auto normalize_vowels = [column_arg, columns_arg, numeric_values, text_values, append_numeric](
+			DataTable &table, const String &method_name, const Variant &formant_cols, const Table *options) -> List {
+		VowelNormMethod method;
+		if (method_name == "lobanov") method = VowelNormMethod::Lobanov;
+		else if (method_name == "nearey1") method = VowelNormMethod::Nearey1;
+		else if (method_name == "nearey2") method = VowelNormMethod::Nearey2;
+		else if (method_name == "watt_fabricius") method = VowelNormMethod::WattFabricius;
+		else throw error("normalize_vowels: unknown method \"%\": expected \"lobanov\", \"nearey1\", \"nearey2\" or "
+		                 "\"watt_fabricius\"", method_name);
+
+		std::vector<intptr_t> speaker, vowel;
+		std::vector<String> point_vowels;
+		String suffix(VowelNormalizer::method_suffix(method));
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t k = 1; k <= keys.size(); k++)
+			{
+				auto key = keys.get(k);
+				String name = key.is<String>() ? key.to<String>() : String("?");
+				auto v = options->get(key);
+				if (name == "speaker") speaker = { column_arg(table, v, "normalize_vowels") };
+				else if (name == "vowel") vowel = { column_arg(table, v, "normalize_vowels") };
+				else if (name == "suffix") {
+					if (!v.is<String>()) throw error("normalize_vowels: \"suffix\" must be a string");
+					suffix = v.to<String>();
+				}
+				else if (name == "point_vowels") {
+					List pv = v.is<List>() ? v.to<List>() : List();
+					for (intptr_t i = 1; i <= pv.size(); i++) {
+						if (pv.get(i).is<String>()) point_vowels.push_back(pv.get(i).to<String>());
+					}
+					if (point_vowels.size() != 3 || pv.size() != 3) {
+						throw error("normalize_vowels: \"point_vowels\" must be the labels of /i/, /a/ and /u/, e.g. "
+						            "[\"i\", \"a\", \"u\"]");
+					}
+				}
+				else throw error("normalize_vowels options: unknown key \"%\". Keys: \"speaker\", \"vowel\", "
+				                 "\"point_vowels\", \"suffix\"", name);
+			}
+		}
+		if (speaker.empty()) throw error("normalize_vowels: the option \"speaker\" (the speaker column) is required");
+		bool wf = method == VowelNormMethod::WattFabricius;
+		if (wf && vowel.empty()) throw error("normalize_vowels: Watt & Fabricius needs the option \"vowel\" (the vowel column)");
+		if (!wf && (!vowel.empty() || !point_vowels.empty())) {
+			throw error("normalize_vowels: \"vowel\" and \"point_vowels\" apply only to \"watt_fabricius\"");
+		}
+		if (wf && point_vowels.empty()) point_vowels = { String("i"), String("a"), String("u") };
+
+		auto cols = columns_arg(table, formant_cols, "normalize_vowels");
+		if (wf && cols.size() != 2) throw error("normalize_vowels: Watt & Fabricius takes two formant columns (F1, F2)");
+
+		Array<String> names;
+		for (auto j : cols) names.append(table.get_header(j) + "_" + suffix);
+		table.check_new_column_names(names, "normalize_vowels");
+
+		std::vector<std::vector<double>> data;
+		for (auto j : cols) data.push_back(numeric_values(table, j, "normalize_vowels"));
+		std::vector<std::span<const double>> spans;
+		for (auto &d : data) spans.emplace_back(d.data(), d.size());
+		auto speakers = text_values(table, speaker);
+
+		std::vector<std::vector<double>> result;
+		switch (method)
+		{
+			case VowelNormMethod::Lobanov: result = VowelNormalizer::lobanov(spans, speakers); break;
+			case VowelNormMethod::Nearey1: result = VowelNormalizer::nearey1(spans, speakers); break;
+			case VowelNormMethod::Nearey2: result = VowelNormalizer::nearey2(spans, speakers); break;
+			case VowelNormMethod::WattFabricius:
+			{
+				auto vowels = text_values(table, vowel);
+				auto label = [](const String &s) { return std::string(s.data(), s.size()); };
+				result = VowelNormalizer::watt_fabricius(spans, speakers, vowels, label(point_vowels[0]),
+				                                         label(point_vowels[1]), label(point_vowels[2]));
+				break;
+			}
+		}
+		List out;
+		for (size_t f = 0; f < result.size(); f++)
+		{
+			append_numeric(table, names[intptr_t(f)], result[f]);
+			out.append(Variant::make(names[intptr_t(f)]));
+		}
+		Project::updated();
+		return out;
+	};
+	rt.add_function("normalize_vowels",
+	                [normalize_vowels](Isolate &iso, DataTable &table, const String &method, const Variant &formants,
+	                                   const Table &options) -> List {
+		return guarded(iso, [&] { table.open(); return normalize_vowels(table, method, formants, &options); });
 	});
 
 	// ── CSV export ──────────────────────────────────────────────

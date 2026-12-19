@@ -149,7 +149,7 @@ function report_formants(time as Number)
                 var fmt = result[i, 1]
                 var bw = result[i, 2]
 
-                if fmt then
+                if fmt == fmt then # false only for NaN (undefined)
                     print("{label} = {fmt} Hz\t bandwidth = {bw} Hz")
                 else
                     print("{label} = undefined")
@@ -162,5 +162,34 @@ function report_formants(time as Number)
 end
 
 function report_mean_formants(t1 as Number, t2 as Number)
-	alert("Not implemented yet!")
+    var sound = get_current_sound()
+
+    if sound then
+        print("Mean formants from {t1} to {t2} s:")
+        var channels = get_visible_channels()
+
+        for channel in channels do
+            if channel == 0 then
+                print("Average over all channels:")
+            else
+                print("Channel {channel}:")
+            end
+            var result = get_mean_formants(sound, channel, t1, t2)
+            var nformant = nrow(result)
+
+            for i = 1 to nformant do
+                var label = "F" & i
+                var fmt = result[i, 1]
+                var bw = result[i, 2]
+
+                if fmt == fmt then # false only for NaN (undefined)
+                    print("{label} = {fmt} Hz\t bandwidth = {bw} Hz")
+                else
+                    print("{label} = undefined")
+                end
+            end
+        end
+    else
+        alert("No sound or annotation view is currently selected!")
+    end
 end

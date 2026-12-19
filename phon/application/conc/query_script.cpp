@@ -1,0 +1,1102 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 19/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: script bindings of queries: Query(spec), create_query(spec), run(query), save(query [, path]),            *
+ * get_queries(), get_query(path). A spec is a Table that mirrors the query editors; each key is refused when it is    *
+ * unknown or does not apply, as the options of export_figure are. The defaults are those a new editor shows, not the *
+ * class defaults of conc/*.hpp (which only matter for a query that is cleared), so that a script and a dialog left    *
+ * untouched give the same concordance.                                                                                *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <initializer_list>
+#include <phon/application/bindings.hpp>
+#include <phon/application/conc/query.hpp>
+#include <phon/application/conc/formant_query.hpp>
+#include <phon/application/conc/pitch_query.hpp>
+#include <phon/application/conc/intensity_query.hpp>
+#include <phon/application/conc/spectral_moments_query.hpp>
+#include <phon/application/conc/voice_quality_query.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/property.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/application/sound.hpp>
+
+namespace phonometrica {
+
+namespace {
+
+using namespace bindings;
+
+enum class Measure
+{
+	Text,
+	Formants,
+	Pitch,
+	Intensity,
+	SpectralMoments,
+	VoiceQuality
+};
+
+const char *measure_name(Measure m)
+{
+	switch (m)
+	{
+		case Measure::Formants: return "formants";
+		case Measure::Pitch: return "pitch";
+		case Measure::Intensity: return "intensity";
+		case Measure::SpectralMoments: return "spectral_moments";
+		case Measure::VoiceQuality: return "voice_quality";
+		default: return "text";
+	}
+}
+
+// Reads the keys of a spec. Every key a measure accepts is declared (by being read, whether or not it is present),
+// so that check_unknown() can refuse the others and list the valid ones.
+struct SpecReader
+{
+	Isolate &iso;
+	const Table &spec;
+	const char *fn;
+	std::vector<String> declared;
+
+	[[noreturn]] void fail(const String &msg) const
+	{
+		iso.raise(String::format("%s: %s", fn, msg.data()), 0);
+	}
+
+	[[noreturn]] void bad(const char *key, const char *expected) const
+	{
+		fail(String::format("key \"%s\": expected %s", key, expected));
+	}
+
+	static Variant key_of(const char *k) { return Variant::make(String(k)); }
+
+	bool has(const char *k)
+	{
+		if (std::find(declared.begin(), declared.end(), String(k)) == declared.end()) {
+			declared.emplace_back(k);
+		}
+		return spec.contains(key_of(k));
+	}
+
+	// Present without being declared: for the keys whose presence is checked before they are read.
+	bool given(const char *k) const { return spec.contains(key_of(k)); }
+
+	Variant get(const char *k) const { return spec.get(key_of(k)); }
+
+	double number(const char *k, double def)
+	{
+		if (!has(k)) return def;
+		auto v = get(k);
+		if (!v.is_number()) bad(k, "a number");
+		double x = v.to<double>();
+		if (!std::isfinite(x)) bad(k, "a finite number");
+		return x;
+	}
+
+	double positive(const char *k, double def)
+	{
+		double x = number(k, def);
+		if (!(x > 0)) bad(k, "a positive number");
+		return x;
+	}
+
+	int integer(const char *k, int def, int lo, int hi)
+	{
+		if (!has(k)) return def;
+		auto v = get(k);
+		if (!v.is_number()) bad(k, "an integer");
+		double x = v.to<double>();
+		if (x != std::floor(x) || x < lo || x > hi) {
+			fail(String::format("key \"%s\": expected an integer between %d and %d", k, lo, hi));
+		}
+		return (int) x;
+	}
+
+	bool boolean(const char *k, bool def)
+	{
+		if (!has(k)) return def;
+		auto v = get(k);
+		if (!v.is_bool()) bad(k, "true or false");
+		return v.to<bool>();
+	}
+
+	String string(const char *k, const String &def)
+	{
+		if (!has(k)) return def;
+		auto v = get(k);
+		if (!v.is<String>()) bad(k, "a string");
+		return v.to<String>();
+	}
+
+	String choice(const char *k, const char *def, std::initializer_list<const char *> choices)
+	{
+		String s = string(k, String(def));
+		String names;
+		for (auto *c : choices)
+		{
+			if (s == c) return s;
+			if (!names.empty()) names.append(", ");
+			names.append(String::format("\"%s\"", c));
+		}
+		fail(String::format("key \"%s\": \"%s\" is not one of %s", k, s.data(), names.data()));
+	}
+
+	void check_unknown(Measure measure) const
+	{
+		List keys = spec.keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			auto k = keys.get(i);
+			if (!k.is<String>()) fail("keys must be strings");
+			auto name = k.to<String>();
+			if (std::find(declared.begin(), declared.end(), name) != declared.end()) continue;
+
+			String names;
+			for (auto &d : declared)
+			{
+				if (!names.empty()) names.append(", ");
+				names.append(d);
+			}
+			fail(String::format("unknown key \"%s\" for a %s query. Keys: %s", name.data(), measure_name(measure),
+			                    names.data()));
+		}
+	}
+};
+
+// ── Constraints ─────────────────────────────────────────────────────────
+
+// The relation reads from the previous constraint to this one, as in the editor ("#1 dominates #2"). The editor's
+// "precedes" is the Subsequence relation and "follows" is Precedence: the enum names the opposite point of view.
+Constraint::Relation parse_relation(SpecReader &r, const String &name)
+{
+	using R = Constraint::Relation;
+	if (name == "dominates") return R::Dominance;
+	if (name == "strictly_dominates") return R::StrictDominance;
+	if (name == "overlaps") return R::Overlap;
+	if (name == "aligned") return R::Alignment;
+	if (name == "left_aligned") return R::LeftAlignment;
+	if (name == "right_aligned") return R::RightAlignment;
+	if (name == "precedes") return R::Subsequence;
+	if (name == "follows") return R::Precedence;
+	r.fail(String::format("invalid relation \"%s\": expected \"dominates\", \"strictly_dominates\", \"overlaps\", "
+	                      "\"aligned\", \"left_aligned\", \"right_aligned\", \"precedes\" or \"follows\"", name.data()));
+}
+
+Constraint::Operator parse_operator(SpecReader &r, const String &name)
+{
+	if (name == "equals") return Constraint::Operator::Equals;
+	if (name == "contains") return Constraint::Operator::Contains;
+	if (name == "matches") return Constraint::Operator::Matches;
+	r.fail(String::format("invalid operator \"%s\": expected \"equals\", \"contains\" or \"matches\"", name.data()));
+}
+
+// A layer is an index (0 or absent: every layer), or a name, which the editor treats as a pattern that the layer's
+// whole name must match.
+void parse_layer(SpecReader &r, const Variant &v, Constraint &c)
+{
+	if (v.is_null())
+	{
+		c.layer_index = 0;
+	}
+	else if (v.is_number())
+	{
+		double x = v.to<double>();
+		if (x != std::floor(x) || x < 0) {
+			r.fail("a layer must be a positive index, 0 for every layer, or a layer name");
+		}
+		c.layer_index = (int) x;
+	}
+	else if (v.is<String>())
+	{
+		c.layer_index = -1;
+		c.layer_pattern = v.to<String>();
+		if (c.layer_pattern.empty()) r.fail("a layer name cannot be empty");
+	}
+	else
+	{
+		r.fail("a layer must be an index or a name");
+	}
+}
+
+Constraint parse_constraint(SpecReader &r, const Table &t, intptr_t n)
+{
+	static const char *keys[] = { "layer", "op", "text", "case_sensitive", "relation" };
+	List given = t.keys();
+	for (intptr_t i = 1; i <= given.size(); i++)
+	{
+		auto k = given.get(i);
+		bool known = false;
+		if (k.is<String>()) {
+			auto s = k.to<String>();
+			for (auto *name : keys) if (s == name) known = true;
+		}
+		if (!known) {
+			r.fail(String::format("constraint %ld: unknown key \"%s\". Keys of a constraint: layer, op, text, "
+			                      "case_sensitive, relation", (long) n, k.is<String>() ? k.to<String>().data() : "?"));
+		}
+	}
+
+	auto get = [&](const char *k) { return t.get(Variant::make(String(k))); };
+	Constraint c;
+	parse_layer(r, get("layer"), c);
+
+	auto op = get("op");
+	if (op.is_null()) c.op = Constraint::Operator::Contains; // the editor's default
+	else if (op.is<String>()) c.op = parse_operator(r, op.to<String>());
+	else r.fail(String::format("constraint %ld: \"op\" must be a string", (long) n));
+
+	auto text = get("text");
+	if (!text.is<String>() || text.to<String>().empty()) {
+		r.fail(String::format("constraint %ld: \"text\" must be a non-empty string (the search text or pattern)",
+		                      (long) n));
+	}
+	c.target = text.to<String>();
+
+	auto cs = get("case_sensitive");
+	if (!cs.is_null())
+	{
+		if (!cs.is_bool()) r.fail(String::format("constraint %ld: \"case_sensitive\" must be true or false", (long) n));
+		c.case_sensitive = cs.to<bool>();
+	}
+
+	auto rel = get("relation");
+	if (n == 1)
+	{
+		if (!rel.is_null()) r.fail("the first constraint has no relation (a relation links a constraint to the previous one)");
+		c.relation = Constraint::Relation::None;
+	}
+	else
+	{
+		if (!rel.is<String>()) {
+			r.fail(String::format("constraint %ld: \"relation\" is required after the first constraint, e.g. "
+			                      "\"dominates\"", (long) n));
+		}
+		c.relation = parse_relation(r, rel.to<String>());
+	}
+
+	return c;
+}
+
+void parse_constraints(SpecReader &r, Query &q)
+{
+	bool list = r.has("constraints");
+	bool flat = false;
+	for (auto *k : { "layer", "op", "text", "case_sensitive" }) {
+		if (r.has(k)) flat = true;
+	}
+
+	if (list && flat) {
+		r.fail("give either \"constraints\" or the keys of a single constraint (\"layer\", \"op\", \"text\", "
+		       "\"case_sensitive\"), not both");
+	}
+
+	if (list)
+	{
+		auto v = r.get("constraints");
+		if (!v.is<List>()) r.bad("constraints", "a List of Tables");
+		List items = v.to<List>();
+		if (items.size() == 0) r.fail("\"constraints\" is empty");
+		for (intptr_t i = 1; i <= items.size(); i++)
+		{
+			auto item = items.get(i);
+			if (!item.is<Table>()) r.fail(String::format("constraint %ld is not a Table", (long) i));
+			q.add_constraint(parse_constraint(r, item.to<Table>(), i), false);
+		}
+	}
+	else if (flat)
+	{
+		Table t;
+		for (auto *k : { "layer", "op", "text", "case_sensitive" })
+		{
+			auto key = Variant::make(String(k));
+			if (r.spec.contains(key)) t.set(key, r.spec.get(key));
+		}
+		q.add_constraint(parse_constraint(r, t, 1), false);
+	}
+	else
+	{
+		r.fail("a query needs a search: \"text\" (and optionally \"layer\", \"op\", \"case_sensitive\"), or "
+		       "\"constraints\"");
+	}
+
+	int ref = r.integer("reference", 1, 1, (int) q.constraint_count());
+	q.set_reference_constraint(ref);
+}
+
+// ── Metadata ────────────────────────────────────────────────────────────
+
+void check_category(SpecReader &r, const String &category)
+{
+	if (Property::get_categories().count(category) == 0) {
+		r.fail(String::format("no file in the project has the property \"%s\"", category.data()));
+	}
+}
+
+Array<String> text_values(SpecReader &r, const String &category, const Variant &v)
+{
+	Array<String> values;
+	if (v.is<String>())
+	{
+		values.append(v.to<String>());
+	}
+	else if (v.is<List>())
+	{
+		List items = v.to<List>();
+		for (intptr_t i = 1; i <= items.size(); i++)
+		{
+			auto item = items.get(i);
+			if (!item.is<String>()) {
+				r.fail(String::format("property \"%s\": the values of a text property must be strings",
+				                      category.data()));
+			}
+			values.append(item.to<String>());
+		}
+	}
+	if (values.empty()) {
+		r.fail(String::format("property \"%s\": expected a string or a List of strings", category.data()));
+	}
+	return values;
+}
+
+void parse_properties(SpecReader &r, Query &q)
+{
+	if (!r.has("properties")) return;
+	auto v = r.get("properties");
+	if (!v.is<Table>()) r.bad("properties", "a Table from property names to values");
+	Table props = v.to<Table>();
+	List keys = props.keys();
+
+	for (intptr_t i = 1; i <= keys.size(); i++)
+	{
+		auto k = keys.get(i);
+		if (!k.is<String>()) r.fail("property names must be strings");
+		auto category = k.to<String>();
+		check_category(r, category);
+		auto value = props.get(k);
+
+		if (Property::is_text(category))
+		{
+			q.add_metaconstraint(std::make_shared<TextMetaConstraint>(category, text_values(r, category, value)), false);
+		}
+		else if (Property::is_numeric(category))
+		{
+			if (!value.is_number()) {
+				r.fail(String::format("property \"%s\" is numeric: expected a number (use \"metadata\" for a "
+				                      "comparison or a range)", category.data()));
+			}
+			double x = value.to<double>();
+			q.add_metaconstraint(std::make_shared<NumericMetaConstraint>(category, NumericMetaConstraint::Operator::Equal,
+			                                                             std::make_pair(x, 0.0)), false);
+		}
+		else
+		{
+			if (!value.is_bool()) {
+				r.fail(String::format("property \"%s\" is a boolean: expected true or false", category.data()));
+			}
+			q.add_metaconstraint(std::make_shared<BooleanMetaConstraint>(category, value.to<bool>()), false);
+		}
+	}
+}
+
+void parse_metadata(SpecReader &r, Query &q)
+{
+	if (!r.has("metadata")) return;
+	auto v = r.get("metadata");
+	if (!v.is<List>()) r.bad("metadata", "a List of Tables");
+	List items = v.to<List>();
+
+	for (intptr_t n = 1; n <= items.size(); n++)
+	{
+		auto item = items.get(n);
+		if (!item.is<Table>()) r.fail(String::format("metadata %ld is not a Table", (long) n));
+		Table t = item.to<Table>();
+		auto get = [&](const char *k) { return t.get(Variant::make(String(k))); };
+
+		List keys = t.keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			auto k = keys.get(i);
+			String s = k.is<String>() ? k.to<String>() : String("?");
+			if (s != "property" && s != "op" && s != "value" && s != "values" && s != "range" && s != "bounds") {
+				r.fail(String::format("metadata %ld: unknown key \"%s\". Keys: property, values (text), op and value "
+				                      "or range and bounds (numeric), value (boolean)", (long) n, s.data()));
+			}
+		}
+
+		auto prop = get("property");
+		if (!prop.is<String>()) r.fail(String::format("metadata %ld: \"property\" must be a string", (long) n));
+		auto category = prop.to<String>();
+		check_category(r, category);
+
+		if (Property::is_text(category))
+		{
+			auto values = get("values");
+			if (values.is_null()) values = get("value");
+			q.add_metaconstraint(std::make_shared<TextMetaConstraint>(category, text_values(r, category, values)), false);
+		}
+		else if (Property::is_numeric(category))
+		{
+			using Op = NumericMetaConstraint::Operator;
+			auto range = get("range");
+			if (!range.is_null())
+			{
+				if (!get("op").is_null() || !get("value").is_null()) {
+					r.fail(String::format("metadata %ld: give either \"range\" or \"op\" and \"value\"", (long) n));
+				}
+				List bounds_list;
+				if (!range.is<List>() || (bounds_list = range.to<List>()).size() != 2 ||
+				    !bounds_list.get(1).is_number() || !bounds_list.get(2).is_number()) {
+					r.fail(String::format("metadata %ld: \"range\" must be two numbers, e.g. [20, 40]", (long) n));
+				}
+				double a = bounds_list.get(1).to<double>(), b = bounds_list.get(2).to<double>();
+				if (a > b) r.fail(String::format("metadata %ld: the range is empty (%g > %g)", (long) n, a, b));
+				String bounds("[]");
+				auto bv = get("bounds");
+				if (!bv.is_null()) {
+					if (!bv.is<String>()) r.fail(String::format("metadata %ld: \"bounds\" must be a string", (long) n));
+					bounds = bv.to<String>();
+				}
+				Op op;
+				if (bounds == "[]") op = Op::InclusiveRange;
+				else if (bounds == "()") op = Op::ExclusiveRange;
+				else if (bounds == "[)") op = Op::LeftClosedRange;
+				else if (bounds == "(]") op = Op::RightClosedRange;
+				else r.fail(String::format("metadata %ld: \"bounds\" must be \"[]\", \"()\", \"[)\" or \"(]\"", (long) n));
+				q.add_metaconstraint(std::make_shared<NumericMetaConstraint>(category, op, std::make_pair(a, b)), false);
+			}
+			else
+			{
+				if (!get("bounds").is_null()) r.fail(String::format("metadata %ld: \"bounds\" needs \"range\"", (long) n));
+				auto value = get("value");
+				if (!value.is_number()) {
+					r.fail(String::format("metadata %ld: property \"%s\" is numeric: expected \"value\" (a number) or "
+					                      "\"range\"", (long) n, category.data()));
+				}
+				String opname("==");
+				auto ov = get("op");
+				if (!ov.is_null()) {
+					if (!ov.is<String>()) r.fail(String::format("metadata %ld: \"op\" must be a string", (long) n));
+					opname = ov.to<String>();
+				}
+				Op op;
+				if (opname == "==") op = Op::Equal;
+				else if (opname == "!=") op = Op::NotEqual;
+				else if (opname == "<") op = Op::Less;
+				else if (opname == "<=") op = Op::LessEqual;
+				else if (opname == ">") op = Op::Greater;
+				else if (opname == ">=") op = Op::GreaterEqual;
+				else r.fail(String::format("metadata %ld: \"op\" must be \"==\", \"!=\", \"<\", \"<=\", \">\" or "
+				                           "\">=\"", (long) n));
+				q.add_metaconstraint(std::make_shared<NumericMetaConstraint>(category, op,
+				                     std::make_pair(value.to<double>(), 0.0)), false);
+			}
+		}
+		else
+		{
+			auto value = get("value");
+			if (!value.is_bool()) {
+				r.fail(String::format("metadata %ld: property \"%s\" is a boolean: expected \"value\" (true or false)",
+				                      (long) n, category.data()));
+			}
+			q.add_metaconstraint(std::make_shared<BooleanMetaConstraint>(category, value.to<bool>()), false);
+		}
+	}
+}
+
+void parse_description(SpecReader &r, Query &q)
+{
+	if (!r.has("description")) return;
+	auto v = r.get("description");
+	if (!v.is<Table>()) r.bad("description", "a Table with \"op\" and \"text\"");
+	Table t = v.to<Table>();
+	List keys = t.keys();
+	for (intptr_t i = 1; i <= keys.size(); i++)
+	{
+		auto k = keys.get(i);
+		String s = k.is<String>() ? k.to<String>() : String("?");
+		if (s != "op" && s != "text") r.fail(String::format("description: unknown key \"%s\". Keys: op, text", s.data()));
+	}
+
+	auto text = t.get(Variant::make(String("text")));
+	if (!text.is<String>()) r.fail("description: \"text\" must be a string");
+
+	using Op = DescMetaConstraint::Operator;
+	Op op = Op::Contains; // the editor's default
+	auto ov = t.get(Variant::make(String("op")));
+	if (!ov.is_null())
+	{
+		if (!ov.is<String>()) r.fail("description: \"op\" must be a string");
+		auto name = ov.to<String>();
+		if (name == "equals") op = Op::Equal;
+		else if (name == "not_equals") op = Op::NotEqual;
+		else if (name == "contains") op = Op::Contains;
+		else if (name == "not_contains") op = Op::NotContains;
+		else if (name == "matches") op = Op::Match;
+		else if (name == "not_matches") op = Op::NotMatch;
+		else r.fail(String::format("description: invalid operator \"%s\": expected \"equals\", \"not_equals\", "
+		                           "\"contains\", \"not_contains\", \"matches\" or \"not_matches\"", name.data()));
+	}
+	q.add_metaconstraint(std::make_shared<DescMetaConstraint>(op, text.to<String>()), false);
+}
+
+// ── Settings shared by every query ──────────────────────────────────────
+
+void parse_files(SpecReader &r, Query &q)
+{
+	if (!r.has("files")) return;
+	auto v = r.get("files");
+	if (!v.is<List>()) r.bad("files", "a List of annotations or paths");
+	List items = v.to<List>();
+	Array<Handle<Annotation>> annotations;
+
+	for (intptr_t i = 1; i <= items.size(); i++)
+	{
+		auto item = items.get(i);
+		if (item.is<String>())
+		{
+			auto path = item.to<String>();
+			auto &files = Project::get()->files();
+			auto it = files.find(path);
+			if (it == files.end() || !it->second->is<Annotation>()) {
+				r.fail(String::format("files: \"%s\" is not an annotation of the project", path.data()));
+			}
+			annotations.append(handle_cast<Annotation>(it->second));
+		}
+		else
+		{
+			try { annotations.append(item.to<Handle<Annotation>>()); }
+			catch (std::exception &) { r.fail(String::format("files: item %ld is not an annotation or a path", (long) i)); }
+		}
+	}
+	if (annotations.empty()) {
+		r.fail("files: the list is empty (leave \"files\" out to search every annotation of the project)");
+	}
+	q.set_selection(std::move(annotations));
+}
+
+void parse_common(SpecReader &r, Query &q, int query_id)
+{
+	q.set_label(r.string("label", String::format("Query %d", query_id)), false);
+
+	parse_description(r, q);
+	parse_properties(r, q);
+	parse_metadata(r, q);
+	parse_files(r, q);
+
+	q.set_include_duration(r.boolean("include_duration", false));
+	q.set_duration_in_ms(r.boolean("duration_in_ms", false));
+
+	String def("kwic");
+	try
+	{
+		auto ctx = Settings::get_string("concordance", "default_context");
+		if (ctx == "none" || ctx == "labels" || ctx == "event") def = ctx;
+	}
+	catch (...) { }
+	auto ctx = r.choice("context", def.data(), { "none", "labels", "kwic", "event" });
+	if (ctx == "none") q.set_context(Query::Context::None);
+	else if (ctx == "labels") q.set_context(Query::Context::Labels);
+	else if (ctx == "event") q.set_context(Query::Context::WithinEvent);
+	else q.set_context(Query::Context::KWIC);
+
+	int len = 40;
+	try { len = Settings::get_int("concordance", "context_length"); } catch (...) { }
+	len = r.integer("context_length", len, 1, 1000);
+	if (r.given("context_length") && ctx != "kwic") r.fail("\"context_length\" applies only to context \"kwic\"");
+	q.set_context_length(len);
+
+	parse_constraints(r, q);
+}
+
+// Where an acoustic query measures each match: method, measurement_points (percentages), measurement_step (seconds),
+// layout and output_average, with the editor's rules: the method follows from the key given when "method" is left out;
+// Step is always long; the average exists only in the wide layout of N-point.
+template<class Q>
+void parse_location(SpecReader &r, Q &q)
+{
+	const char *def = "midpoint";
+	if (r.given("measurement_points")) def = "npoint";
+	else if (r.given("measurement_step")) def = "step";
+	auto method = r.choice("method", def, { "midpoint", "npoint", "step" });
+
+	bool has_points = r.has("measurement_points");
+	bool has_step = r.has("measurement_step");
+	bool has_layout = r.has("layout");
+	bool has_average = r.has("output_average");
+
+	if (has_points && method != "npoint") r.fail("\"measurement_points\" applies only to method \"npoint\"");
+	if (has_step && method != "step") r.fail("\"measurement_step\" applies only to method \"step\"");
+	if (has_layout && method != "npoint") {
+		r.fail("\"layout\" applies only to method \"npoint\" (midpoint is wide and step is long)");
+	}
+
+	if (method == "midpoint")
+	{
+		if (has_average) r.fail("\"output_average\" applies only to method \"npoint\"");
+		q.set_method(Q::Method::Midpoint);
+		q.set_output_series(true);
+		q.set_output_average(false);
+		q.set_initial_layout(Concordance::Layout::Wide);
+	}
+	else if (method == "step")
+	{
+		if (has_average) r.fail("\"output_average\" applies only to method \"npoint\"");
+		q.set_method(Q::Method::Step);
+		q.set_measurement_step(r.positive("measurement_step", 0.005));
+		q.set_output_series(true);
+		q.set_output_average(false);
+		q.set_initial_layout(Concordance::Layout::Long);
+	}
+	else
+	{
+		q.set_method(Q::Method::NPoint);
+		Array<double> points;
+		if (has_points)
+		{
+			auto v = r.get("measurement_points");
+			auto add = [&](const Variant &x) {
+				if (!x.is_number()) r.bad("measurement_points", "a List of percentages between 0 and 100");
+				double p = x.to<double>();
+				if (!(p >= 0 && p <= 100)) {
+					r.fail(String::format("key \"measurement_points\": %g is not a percentage between 0 and 100", p));
+				}
+				points.append(p);
+			};
+			if (v.is<List>()) {
+				List items = v.to<List>();
+				for (intptr_t i = 1; i <= items.size(); i++) add(items.get(i));
+			}
+			else if (v.is<NumArray>()) {
+				for (double x : to_array_double(v.to<NumArray>())) add(Variant::make(x));
+			}
+			else {
+				r.bad("measurement_points", "a List of percentages between 0 and 100");
+			}
+			if (points.empty()) r.fail("\"measurement_points\" is empty");
+		}
+		else
+		{
+			points = { 25, 50, 75 };
+		}
+		q.set_measurement_points(std::move(points));
+
+		auto layout = r.choice("layout", "wide", { "wide", "long" });
+		q.set_output_series(true);
+		if (layout == "long")
+		{
+			if (has_average) r.fail("\"output_average\" applies only to the wide layout");
+			q.set_output_average(false);
+			q.set_initial_layout(Concordance::Layout::Long);
+		}
+		else
+		{
+			q.set_output_average(r.boolean("output_average", false));
+			q.set_initial_layout(Concordance::Layout::Wide);
+		}
+	}
+}
+
+// ── Measures ────────────────────────────────────────────────────────────
+
+void parse_formants(SpecReader &r, FormantQuery &q)
+{
+	parse_location(r, q);
+
+	q.set_nformant(r.integer("nformant", 3, 1, 10));
+	q.set_window_size(r.positive("window_size", 0.025));
+	q.set_max_bandwidth(r.positive("max_bandwidth", 400));
+
+	// Automatic ceiling: FastTrack, the only method the editor offers (Weenink and intrinsic are retired; a loaded
+	// query that uses them still runs).
+	bool automatic = r.boolean("automatic", false);
+	q.set_automatic(automatic);
+
+	const char *manual_keys[] = { "max_frequency", "lpc_order" };
+	const char *auto_keys[] = { "max_freq_low", "max_freq_high", "fast_track_steps", "fast_track_coefficients",
+	                            "fast_track_smooth" };
+	for (auto *k : manual_keys) {
+		if (r.has(k) && automatic) {
+			r.fail(String::format("\"%s\" applies only when \"automatic\" is false: the automatic method chooses the "
+			                      "ceiling between \"max_freq_low\" and \"max_freq_high\"", k));
+		}
+	}
+	for (auto *k : auto_keys) {
+		if (r.has(k) && !automatic) r.fail(String::format("\"%s\" applies only when \"automatic\" is true", k));
+	}
+
+	if (automatic)
+	{
+		double low = r.positive("max_freq_low", 5000);
+		double high = r.positive("max_freq_high", 7000);
+		if (!(high > low)) r.fail("\"max_freq_high\" must be greater than \"max_freq_low\"");
+		q.set_auto_method(FormantQuery::AutoMethod::FastTrack);
+		q.set_max_freq_low(low);
+		q.set_max_freq_high(high);
+		q.set_fast_track_steps(r.integer("fast_track_steps", 20, 2, 200));
+		q.set_fast_track_coefficients(r.integer("fast_track_coefficients", 5, 0, 20));
+		q.set_fast_track_smooth(r.boolean("fast_track_smooth", true));
+	}
+	else
+	{
+		q.set_max_frequency(r.positive("max_frequency", 5500));
+		q.set_lpc_order(r.integer("lpc_order", 10, 2, 50));
+	}
+
+	q.set_output_bandwidth(r.boolean("output_bandwidth", false));
+	q.set_output_erb(r.boolean("output_erb", false));
+	q.set_output_bark(r.boolean("output_bark", false));
+	q.set_output_time(r.boolean("output_time", false));
+	q.set_override_category(String());
+	q.set_show_params(false);
+}
+
+void parse_pitch(SpecReader &r, PitchQuery &q)
+{
+	parse_location(r, q);
+
+	auto algorithm = r.choice("algorithm", "praat", { "praat", "harvest", "rapt", "reaper", "swipe" });
+	auto tracker = Sound::get_pitch_tracker(algorithm);
+	q.set_algorithm(tracker);
+
+	// The editor's default threshold depends on the tracker (PitchQueryEditor's getThresholdInfo).
+	double threshold;
+	switch (tracker)
+	{
+		case speech::PitchTracker::Harvest: threshold = 0.01; break;
+		case speech::PitchTracker::Rapt: threshold = 0.0; break;
+		case speech::PitchTracker::Reaper: threshold = 0.9; break;
+		case speech::PitchTracker::Swipe: threshold = 0.3; break;
+		default: threshold = 0.45; break;
+	}
+
+	double min_pitch = r.positive("min_pitch", 75);
+	double max_pitch = r.positive("max_pitch", 600);
+	if (!(max_pitch > min_pitch)) r.fail("\"max_pitch\" must be greater than \"min_pitch\"");
+	q.set_min_pitch(min_pitch);
+	q.set_max_pitch(max_pitch);
+	q.set_voicing_threshold(r.number("voicing_threshold", threshold));
+	q.set_time_step(r.positive("time_step", 0.01));
+
+	const char *praat_keys[] = { "silence_threshold", "octave_cost", "octave_jump_cost", "voicing_cost", "use_gaussian" };
+	bool praat = tracker == speech::PitchTracker::Praat;
+	for (auto *k : praat_keys) {
+		if (r.has(k) && !praat) r.fail(String::format("\"%s\" applies only to algorithm \"praat\"", k));
+	}
+	if (praat)
+	{
+		auto non_negative = [&](const char *k, double def) {
+			double x = r.number(k, def);
+			if (x < 0) r.bad(k, "a number >= 0");
+			return x;
+		};
+		q.set_silence_threshold(non_negative("silence_threshold", 0.03));
+		q.set_octave_cost(non_negative("octave_cost", 0.01));
+		q.set_octave_jump_cost(non_negative("octave_jump_cost", 0.35));
+		q.set_voicing_cost(non_negative("voicing_cost", 0.14));
+		q.set_use_gaussian(r.boolean("use_gaussian", false));
+	}
+
+	bool semitones = r.boolean("output_semitones", false);
+	q.set_output_semitones(semitones);
+	if (r.has("semitone_reference") && !semitones) {
+		r.fail("\"semitone_reference\" applies only when \"output_semitones\" is true");
+	}
+	q.set_semitone_reference(r.positive("semitone_reference", 100));
+	q.set_output_erb(r.boolean("output_erb", false));
+	q.set_output_time(r.boolean("output_time", false));
+	q.set_override_category(String());
+	q.set_show_params(false);
+}
+
+void parse_intensity(SpecReader &r, IntensityQuery &q)
+{
+	parse_location(r, q);
+	q.set_min_pitch(r.positive("min_pitch", q.min_pitch()));
+	q.set_output_time(r.boolean("output_time", false));
+}
+
+void parse_spectral_moments(SpecReader &r, SpectralMomentsQuery &q)
+{
+	parse_location(r, q);
+
+	q.set_window_duration(r.positive("window_duration", 0.025));
+	auto window = r.choice("window_type", "gaussian",
+	                       { "gaussian", "hamming", "hann", "blackman", "bartlett", "rectangular" });
+	q.set_window_type(Sound::get_window_type(window));
+	q.set_frame_count(r.integer("frame_count", 1, 1, 1000));
+	q.set_keep_frames_inside(r.boolean("keep_frames_inside", true));
+
+	double fmin = r.number("min_frequency", 0);
+	double fmax = r.number("max_frequency", 0);
+	if (fmin < 0 || fmax < 0) r.fail("\"min_frequency\" and \"max_frequency\" must be >= 0 (0 for no limit)");
+	if (fmax > 0 && fmax <= fmin) r.fail("\"max_frequency\" must be greater than \"min_frequency\"");
+	q.set_min_frequency(fmin);
+	q.set_max_frequency(fmax);
+
+	bool preemph = r.boolean("use_preemphasis", true);
+	q.set_use_preemphasis(preemph);
+	if (r.has("preemphasis") && !preemph) r.fail("\"preemphasis\" applies only when \"use_preemphasis\" is true");
+	q.set_preemphasis(r.positive("preemphasis", 50));
+
+	q.set_output_cog(r.boolean("output_cog", true));
+	q.set_output_spread(r.boolean("output_spread", true));
+	q.set_output_skewness(r.boolean("output_skewness", true));
+	q.set_output_kurtosis(r.boolean("output_kurtosis", true));
+	bool flatness = r.boolean("output_flatness", true);
+	q.set_output_flatness(flatness);
+	if (r.has("flatness_linear") && !flatness) r.fail("\"flatness_linear\" applies only when \"output_flatness\" is true");
+	q.set_flatness_linear(r.boolean("flatness_linear", false));
+	q.set_output_time(r.boolean("output_time", false));
+
+	if (!flatness && !r.spec.get(SpecReader::key_of("output_cog")).is_null() && !q.output_cog() && !q.output_spread() &&
+	    !q.output_skewness() && !q.output_kurtosis()) {
+		r.fail("at least one measurement must be on (output_cog, output_spread, output_skewness, output_kurtosis, "
+		       "output_flatness)");
+	}
+}
+
+void parse_voice_quality(SpecReader &r, VoiceQualityQuery &q)
+{
+	double f0_min = r.positive("f0_min", 75);
+	double f0_max = r.positive("f0_max", 600);
+	if (!(f0_max > f0_min)) r.fail("\"f0_max\" must be greater than \"f0_min\"");
+	q.set_f0_min(f0_min);
+	q.set_f0_max(f0_max);
+
+	// The editor's "Default" selection.
+	q.set_output_num_pulses(r.boolean("output_num_pulses", true));
+	q.set_output_voicing(r.boolean("output_voicing", true));
+	q.set_output_mean_period(r.boolean("output_mean_period", false));
+	q.set_output_mean_f0(r.boolean("output_mean_f0", true));
+	q.set_output_jitter_local(r.boolean("output_jitter_local", true));
+	q.set_output_jitter_local_abs(r.boolean("output_jitter_local_abs", false));
+	q.set_output_jitter_rap(r.boolean("output_jitter_rap", false));
+	q.set_output_jitter_ppq5(r.boolean("output_jitter_ppq5", false));
+	q.set_output_jitter_ddp(r.boolean("output_jitter_ddp", false));
+	q.set_output_shimmer_local(r.boolean("output_shimmer_local", true));
+	q.set_output_shimmer_local_db(r.boolean("output_shimmer_local_db", false));
+	q.set_output_shimmer_apq3(r.boolean("output_shimmer_apq3", false));
+	q.set_output_shimmer_apq5(r.boolean("output_shimmer_apq5", false));
+	q.set_output_shimmer_apq11(r.boolean("output_shimmer_apq11", false));
+	q.set_output_hnr(r.boolean("output_hnr", true));
+	q.set_output_h1h2(r.boolean("output_h1h2", false));
+	q.set_output_h1h2_corrected(r.boolean("output_h1h2_corrected", false));
+	if (q.feature_count() == 0) r.fail("at least one voice quality measurement must be on");
+
+	auto formant = Sound::default_harmonic_settings();
+	q.set_max_formant(r.positive("max_formant", formant.max_formant));
+	q.set_formant_window(r.positive("formant_window", formant.formant_window));
+	q.set_lpc_order(r.integer("lpc_order", formant.lpc_order, 2, 50));
+	q.set_override_category(String());
+	q.set_show_params(false);
+}
+
+// ── Construction ────────────────────────────────────────────────────────
+
+int next_query_id()
+{
+	static int id = 0;
+	return ++id;
+}
+
+Handle<Query> build_query(Isolate &iso, const Table &spec, const char *fn)
+{
+	SpecReader r{ iso, spec, fn, {} };
+
+	Measure measure = Measure::Text;
+	auto name = r.choice("measure", "text", { "text", "formants", "pitch", "intensity", "spectral_moments",
+	                                          "voice_quality" });
+	if (name == "formants") measure = Measure::Formants;
+	else if (name == "pitch") measure = Measure::Pitch;
+	else if (name == "intensity") measure = Measure::Intensity;
+	else if (name == "spectral_moments") measure = Measure::SpectralMoments;
+	else if (name == "voice_quality") measure = Measure::VoiceQuality;
+
+	return guarded(iso, [&]() -> Handle<Query> {
+		int id = next_query_id();
+		Handle<Query> query;
+		switch (measure)
+		{
+			case Measure::Formants:
+			{
+				auto q = Handle<FormantQuery>::make(nullptr, String());
+				parse_common(r, *q, id);
+				parse_formants(r, *q);
+				query = q;
+				break;
+			}
+			case Measure::Pitch:
+			{
+				auto q = Handle<PitchQuery>::make(nullptr, String());
+				parse_common(r, *q, id);
+				parse_pitch(r, *q);
+				query = q;
+				break;
+			}
+			case Measure::Intensity:
+			{
+				auto q = Handle<IntensityQuery>::make(nullptr, String());
+				parse_common(r, *q, id);
+				parse_intensity(r, *q);
+				query = q;
+				break;
+			}
+			case Measure::SpectralMoments:
+			{
+				auto q = Handle<SpectralMomentsQuery>::make(nullptr, String());
+				parse_common(r, *q, id);
+				parse_spectral_moments(r, *q);
+				query = q;
+				break;
+			}
+			case Measure::VoiceQuality:
+			{
+				auto q = Handle<VoiceQualityQuery>::make(nullptr, String());
+				parse_common(r, *q, id);
+				parse_voice_quality(r, *q);
+				query = q;
+				break;
+			}
+			default:
+			{
+				query = Handle<Query>::make(nullptr, String());
+				parse_common(r, *query, id);
+				break;
+			}
+		}
+		r.check_unknown(measure);
+		return query;
+	});
+}
+
+const char *stage_label(Query::Stage s)
+{
+	switch (s)
+	{
+		case Query::Stage::LoadingAnnotations: return "Loading annotations";
+		case Query::Stage::Searching: return "Searching";
+		case Query::Stage::LoadingSounds: return "Loading sounds";
+		default: return "Measuring";
+	}
+}
+
+} // namespace
+
+void Query::initialize(Runtime &rt)
+{
+	rt.add_function("Query", [](Isolate &iso, const Table &spec) -> Handle<Query> {
+		return build_query(iso, spec, "Query");
+	});
+
+	// Same as Query(spec), and added to the project's queries as an unsaved query, as create_dataset adds a dataset:
+	// the user can then open it in the editor, change it and save it.
+	rt.add_function("create_query", [](Isolate &iso, const Table &spec) -> Handle<Query> {
+		auto query = build_query(iso, spec, "create_query");
+		Project::get()->add_query(query);
+		Project::updated();
+		return query;
+	});
+
+	// Runs on the calling thread, as from the editor. A long run prints its progress, one line per stage and per
+	// 10 %, once it has lasted two seconds: a quick query prints nothing.
+	rt.add_function("run", [](Isolate &iso, Query &query) -> Handle<Concordance> {
+		using clock = std::chrono::steady_clock;
+		auto start = clock::now();
+		int last_stage = -1, last_decile = -1;
+
+		ScopedConnection connection = query.query_progress.connect([&](Query::Stage stage, int current, int total) {
+			if (total <= 0) return;
+			if (clock::now() - start < std::chrono::seconds(2)) return;
+			int decile = (int) ((10LL * current) / total);
+			if ((int) stage == last_stage && decile == last_decile) return;
+			last_stage = (int) stage;
+			last_decile = decile;
+			auto line = String::format("%s: %d %% (%d/%d)\n", stage_label(stage), decile * 10, current, total);
+			iso.write_output(std::string_view(line.data(), line.size()));
+		});
+
+		return guarded(iso, [&] {
+			if (query.constraint_count() == 0) throw error("run: the query has no search constraint");
+			return query.execute();
+		});
+	});
+
+	rt.add_function("save", [](Isolate &iso, Query &query) {
+		guarded(iso, [&] {
+			if (!query.has_path()) {
+				throw error("save: the query has no file yet: give a path, e.g. save(query, \"vowels.phon-query\")");
+			}
+			query.set_content_modified(true);
+			query.save();
+			return 0;
+		});
+	});
+
+	// Writes the query to `path` and, if it was not in the project yet, adds it to the project's queries.
+	rt.add_function("save", [](Isolate &iso, Handle<Query> query, const String &path_arg) {
+		guarded(iso, [&] {
+			String path = path_arg;
+			auto *project = Project::get();
+			Project::interpolate(path, project->directory());
+			if (!path.ends_with(".phon-query")) path.append(".phon-query");
+
+			bool in_project = false;
+			for (auto &q : project->get_queries()) {
+				if (q.get() == query.get()) in_project = true;
+			}
+			if (!in_project && project->files().contains(path)) {
+				throw error("save: \"%\" is already a file of the project", path);
+			}
+
+			query->set_path(path, true);
+			query->set_content_modified(true);
+			query->save();
+
+			if (!in_project) project->add_query(query);
+			project->register_file(path, query); // so that get_query(path) finds it
+			Project::updated();
+			return 0;
+		});
+	});
+
+	rt.add_function("get_queries", []() -> List {
+		List result;
+		for (auto &q : Project::get()->get_queries()) {
+			result.append(Variant::make(q));
+		}
+		return result;
+	});
+
+	rt.add_function("get_query", [](Isolate &iso, const String &path) -> Variant {
+		auto &files = Project::get()->files();
+		auto file = files.find(path);
+		if (file == files.end()) {
+			return Variant();
+		}
+		if (file->second->is<Query>()) {
+			return Variant::make(handle_cast<Query>(file->second));
+		}
+		iso.raise(String::format("get_query: \"%s\" is not a query", path.data()), 0);
+	});
+}
+
+} // namespace phonometrica

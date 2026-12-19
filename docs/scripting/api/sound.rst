@@ -235,6 +235,31 @@ Supported keys (keys you do not supply fall back to your intensity settings):
 * ``min_pitch`` (number): minimum pitch in Hz, which sets the window.
 * ``time_step`` (number): time between frames, in seconds; 0 (the default) means 0.8 / *min_pitch*.
 
+------------
+
+.. function:: get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Returns the intensity frames between ``t1`` and ``t2``, as a ``Table`` with the keys ``"times"`` and ``"values"`` (in
+dB), one ``Array`` each, like :func:`get_pitch_contour`. The frames are those that :func:`get_mean_intensity` averages
+over the same interval: they lie on a grid anchored at time 0, as in the sound view. The options are those of
+:func:`get_mean_intensity`.
+
+------------
+
+.. function:: get_glottal_pulses(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Returns the times of the glottal pulses between ``t1`` and ``t2``, in an ``Array``: the pulses that
+:func:`get_voice_report` uses (Praat's "To PointProcess (periodic, cc)"). The options ``f0_min`` and ``f0_max`` set the
+pitch range (75 and 600 Hz by default), as for :func:`get_voice_report`.
+
+------------
+
+.. function:: get_samples(sound as Sound, channel as Integer)
+              get_samples(sound as Sound, channel as Integer, t1 as Number, t2 as Number)
+
+Returns the samples of a channel (0 for the average of the channels), as numbers between -1 and 1, in an ``Array``:
+the whole channel, or the samples from ``t1`` to ``t2``.
+
 
 ------------
 
@@ -352,7 +377,7 @@ values (in Hertz), such that F1 is at index (1, 1), F2 is at index (2, 1), etc. 
 contains the formants' bandwidths: F1's bandwidth is at index (1, 2), F2's bandwidth is at (2, 2),
 etc.
 
-The analysis frame is centred on ``time``; the sound around it is resampled at twice ``nyquist`` as Praat's
+The analysis frame is centred on ``time``; the sound around it is resampled at twice ``max_frequency`` as Praat's
 ``To Formant (burg)`` does (same anti-aliasing filter and interpolation), so that the values agree with Praat's frame
 values at the same time. Praat reads a value between two of its frames, 6.25 ms apart by default, by linear
 interpolation: bandwidths, which can change a lot from one frame to the next, then differ from those measured at the
@@ -367,8 +392,9 @@ settings. As for :func:`get_pitch`, ``options`` can be written as a literal
 Supported keys:
 
 * ``nformant`` (integer): number of formants to return.
-* ``nyquist`` (number): maximum frequency considered for the topmost formant, in Hz. A common
-  choice is 5000 Hz for adult male voices and 5500 Hz for adult female voices.
+* ``max_frequency`` (number): maximum frequency considered for the topmost formant (the ceiling), in Hz. A common
+  choice is 5000 Hz for adult male voices and 5500 Hz for adult female voices. ``nyquist`` is an older name for the
+  same option.
 * ``window_size`` (number): analysis window duration, in seconds.
 * ``lpc_order`` (integer): order of the LPC analysis.
 
@@ -380,7 +406,45 @@ Example::
    var f = get_formants(snd, 1, 0.5)
 
    # Female-voice band, 5 formants:
-   var f2 = get_formants(snd, 1, 0.5, nformant = 5, nyquist = 5500, lpc_order = 12)
+   var f2 = get_formants(snd, 1, 0.5, nformant = 5, max_frequency = 5500, lpc_order = 12)
+
+The automatic ceiling needs an interval: see :func:`get_mean_formants` and :func:`get_formant_track`.
+
+------------
+
+.. function:: get_mean_formants(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Returns the mean formants between ``t1`` and ``t2``, in an ``Array`` of the same shape as :func:`get_formants`
+(frequencies in the first column, bandwidths in the second). The formants are measured every ``time_step`` seconds from
+``t1`` to ``t2``, as by :func:`get_formant_track`, and each formant is averaged over the frames where it is defined.
+
+------------
+
+.. function:: get_formant_track(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
+
+Returns the formants measured every ``time_step`` seconds from ``t1`` to ``t2``, as a ``Table`` with the keys
+``"times"``, ``"F1"``, ``"F2"``... and ``"B1"``, ``"B2"``... (one ``Array`` each), and ``"ceiling"``, the ceiling
+used. Each frame is measured as :func:`get_formants` measures it at that time; a frame whose analysis window does not
+fit in the file is undefined (NaN).
+
+Both functions take the options of :func:`get_formants`, and:
+
+* ``time_step`` (number): the spacing of the frames, in seconds (by default, as in your formant settings).
+* ``automatic`` (boolean): choose the ceiling with Fast Track over the interval, as the formant query does (``false``
+  by default). ``max_frequency`` and ``lpc_order`` then do not apply.
+* ``max_freq_low`` and ``max_freq_high`` (numbers): the lowest and highest ceilings tried, in Hz (5000 and 7000).
+* ``fast_track_steps`` (integer): the number of ceilings tried (20).
+* ``fast_track_coefficients`` (integer): the number of cosine terms in each formant's track (5).
+* ``fast_track_smooth`` (boolean): take the frequencies of the formants that Fast Track models (F1 to F3, or F4)
+  from its smooth tracks rather than from the raw analysis (``true``).
+
+Example::
+
+   var track = get_formant_track(snd, 1, 0.2, 0.4, automatic = true)
+   print("ceiling: " & track["ceiling"] & " Hz")
+   for i = 1 to len(track["times"]) do
+       print(track["times"][i] & "\t" & track["F1"][i] & "\t" & track["F2"][i])
+   end
 
 
 ------------
@@ -615,10 +679,20 @@ Example::
 Spectrum, spectral level and spectral shape
 -------------------------------------------
 
-.. function:: get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)
+.. function:: get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
 
 Computes an FFT spectrum from the sound between ``t1`` and ``t2`` on the specified channel and returns a ``Spectrum`` object.
-The resulting spectrum can be queried for its properties (see Fields below).
+The resulting spectrum can be queried for its properties and values (see Fields below).
+
+Supported keys of ``options`` (unknown keys raise an error):
+
+* ``window_type`` (string): ``"Gaussian"`` (default), ``"Hann"``, ``"Hamming"``, ``"Blackman"``, ``"Bartlett"``,
+  ``"Kaiser"`` or ``"Rectangular"``.
+* ``zero_padding`` (integer): zero-padding factor (2 by default; 1 for none).
+* ``preemphasis`` (number): pre-emphasis threshold, in Hz (50 by default; 0 for none).
+* ``max_frequency`` (number): the highest frequency, in Hz (0, the default, for the Nyquist frequency).
+* ``dynamic_range`` (number): the range below the peak, in dB (70 by default).
+* ``lpc_order`` (integer): also compute the LPC envelope of that order (0, the default, for none).
 
 Example::
 
@@ -774,8 +848,7 @@ Displays the values of the visible formants at the given time in the current vie
 
 .. function:: report_mean_formants(t1 as Number, t2 as Number)
 
-Displays the mean formant values between ``t1`` and ``t2`` in the current view. (Not implemented yet: the current
-version displays a "Not implemented yet!" message.)
+Displays the mean formant values between ``t1`` and ``t2`` in the current view (see :func:`get_mean_formants`).
 
 
 Frequency conversion
@@ -939,6 +1012,24 @@ Returns the LPC order used for spectral envelope estimation, or 0 if no LPC was 
 .. attribute:: has_lpc
 
 Returns ``true`` if an LPC spectral envelope has been computed.
+
+------------
+
+.. attribute:: frequencies
+
+Returns the frequency of each bin, in Hz, as an ``Array``.
+
+------------
+
+.. attribute:: levels
+
+Returns the power in each bin, in dB, as an ``Array`` (on the bins of ``frequencies``).
+
+------------
+
+.. attribute:: lpc_levels
+
+Returns the LPC envelope, in dB, on the same bins, as an ``Array`` (empty if no LPC envelope was computed).
 
 
 ------------

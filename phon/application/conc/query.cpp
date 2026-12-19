@@ -1410,9 +1410,6 @@ bool Query::empty()
 	return m_constraints.empty() && m_metaconstraints.empty();
 }
 
-void Query::initialize(Runtime &rt)
-{
-
-}
+// Query::initialize (the script bindings) is in query_script.cpp.
 
 } // namespace phonometrica

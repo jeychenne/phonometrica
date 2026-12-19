@@ -587,11 +587,76 @@ void Spectrum::initialize(Runtime &rt)
 
 	// ── Spectrum creation from Sound ────────────────────────────
 
+	// The values of the spectrum: the frequency of each bin (Hz), the power in each bin (dB) and, with an LPC order,
+	// the LPC envelope (dB) on the same bins.
+	auto to_numarray_vec = [](const std::vector<double> &v) -> NumArray {
+		NumArray a = NumArray::make_1d(intptr_t(v.size()));
+		double *p = a.detach();
+		for (size_t k = 0; k < v.size(); k++) p[k] = v[k];
+		return a;
+	};
+	rt.add_field<Spectrum>("frequencies", [](Spectrum &spec) -> NumArray {
+		auto n = spec.bin_count();
+		NumArray a = NumArray::make_1d(n);
+		double *p = a.detach();
+		for (intptr_t k = 0; k < n; k++) p[k] = spec.bin_frequency(k);
+		return a;
+	});
+	rt.add_field<Spectrum>("levels", [to_numarray_vec](Spectrum &spec) -> NumArray { return to_numarray_vec(spec.power_dB()); });
+	rt.add_field<Spectrum>("lpc_levels", [to_numarray_vec](Spectrum &spec) -> NumArray { return to_numarray_vec(spec.lpc_dB()); });
+
 	rt.add_function("get_spectrum",
 	                [](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> Handle<Spectrum> {
 		return guarded(iso, [&] {
 			sound.open();
 			return Handle<Spectrum>::make(nullptr, Handle<Sound>(&sound), (int) channel, t1, t2);
+		});
+	});
+
+	// Options: those of the spectrum's constructor, with its defaults (window_type "gaussian", zero_padding 2,
+	// preemphasis 50 Hz, max_frequency 0 = the Nyquist frequency, dynamic_range 70 dB, lpc_order 0 = no envelope).
+	rt.add_function("get_spectrum",
+	                [](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2,
+	                   const Table &options) -> Handle<Spectrum> {
+		speech::WindowType window_type = speech::WindowType::Gaussian;
+		int zero_padding = 2, lpc_order = 0;
+		double preemphasis = 50, max_frequency = 0, dynamic_range = 70;
+		auto fail = [&](const String &msg) { iso.raise(String::format("[Value error] get_spectrum options: %s", msg.data()), 0); };
+		auto number = [&](const String &key, const Variant &v, double lo) -> double {
+			if (!v.is_number()) fail(String::format("\"%s\" must be a number", key.data()));
+			double x = v.to<double>();
+			if (!(x >= lo) || !std::isfinite(x)) fail(String::format("\"%s\" must be a number >= %g", key.data(), lo));
+			return x;
+		};
+		auto integer = [&](const String &key, const Variant &v, int lo, int hi) -> int {
+			double x = v.is_number() ? v.to<double>() : -1;
+			if (x != std::floor(x) || x < lo || x > hi) fail(String::format("\"%s\" must be an integer between %d and %d", key.data(), lo, hi));
+			return (int) x;
+		};
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			if (!k.is<String>()) iso.raise(String("[Type error] get_spectrum options Table: keys must be strings"), 0);
+			String key = k.to<String>();
+			Variant v = options.get(k);
+			if (key == "window_type") {
+				if (!v.is<String>()) fail("\"window_type\" must be a string");
+				try { window_type = Sound::get_window_type(v.to<String>()); }
+				catch (std::exception &e) { fail(String(e.what())); }
+			}
+			else if (key == "zero_padding") zero_padding = integer(key, v, 1, 16);
+			else if (key == "preemphasis") preemphasis = number(key, v, 0);
+			else if (key == "max_frequency") max_frequency = number(key, v, 0);
+			else if (key == "dynamic_range") dynamic_range = number(key, v, 1);
+			else if (key == "lpc_order") lpc_order = integer(key, v, 0, 100);
+			else fail(String::format("unknown key \"%s\". Supported keys: \"window_type\", \"zero_padding\", "
+			                         "\"preemphasis\", \"max_frequency\", \"dynamic_range\", \"lpc_order\".", key.data()));
+		}
+		return guarded(iso, [&] {
+			sound.open();
+			return Handle<Spectrum>::make(nullptr, Handle<Sound>(&sound), (int) channel, t1, t2, window_type,
+			                              zero_padding, preemphasis, max_frequency, dynamic_range, lpc_order);
 		});
 	});
 

@@ -993,6 +993,42 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "merge layers: all tests passed")
     endif()
 
+    # Queries in scripts: Query(), create_query(), run(), save() (see test/sound/test_queries.phon).
+    if(WITH_GUI)
+        add_test(NAME queries COMMAND phonometrica -r test/sound/test_queries.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(queries PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "queries: all tests passed")
+    endif()
+
+    # Table operations of the dataset view (see test/sound/test_tables.phon).
+    if(WITH_GUI)
+        add_test(NAME tables COMMAND phonometrica -r test/sound/test_tables.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(tables PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "tables: all tests passed")
+    endif()
+
+    # Anchor and event editing in scripts (see test/sound/test_anchors.phon).
+    if(WITH_GUI)
+        add_test(NAME anchors COMMAND phonometrica -r test/sound/test_anchors.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(anchors PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "anchors: all tests passed")
+    endif()
+
+    # fit() options: prior, max_iter, reference levels of Bayesian fits (see test/sound/test_fit_options.phon).
+    if(WITH_GUI)
+        add_test(NAME fit_options COMMAND phonometrica -r test/sound/test_fit_options.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(fit_options PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "fit options: all tests passed")
+    endif()
+
     # transform(): columns computed from a formula over several columns (see test/sound/test_transform.phon).
     if(WITH_GUI)
         add_test(NAME transform COMMAND phonometrica -r test/sound/test_transform.phon

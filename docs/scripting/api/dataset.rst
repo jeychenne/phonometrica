@@ -203,6 +203,110 @@ Example::
    view(plot("f0 ~ time", d, "scatter"))
 
 
+Table operations
+----------------
+
+These functions do what the menus of the dataset and concordance views do. A column is given by its number (1-based,
+negative from the end) or by its name. In a concordance, rows are matches: in the long layout, where a match spans
+several rows, a row operation acts on the match of each row given.
+
+.. function:: remove_rows(table as DataTable, rows as List)
+
+Removes the rows whose numbers are in ``rows`` (1-based, negative from the end).
+
+------------
+
+.. function:: remove_column(table as DataTable, col as Object)
+
+Removes a column. In a concordance, only the columns that were added (with :func:`add_column`, a coding protocol or a
+merge) can be removed.
+
+------------
+
+.. function:: rename_column(table as DataTable, col as Object, name as String)
+
+Renames a column. A name already used by another column is refused. In a concordance, the column keeps its original
+name, which the new one stands for, as when a column is renamed in the view; renaming it back to that name removes
+the new name.
+
+------------
+
+.. function:: move_column(table as Dataset, col as Object, position as Integer)
+
+Moves a column of a dataset to ``position`` (1-based, negative from the end).
+
+------------
+
+.. function:: duplicate_column(table as Dataset, col as Object, name as String)
+
+Inserts a copy of a column of a dataset, named ``name``, after it.
+
+------------
+
+.. function:: subset(table as DataTable, rows as List [, label as String])
+
+Returns a new table with the rows whose numbers are in ``rows``, in the order of the table. The new table is added to
+the project, as the results of :func:`filter` are.
+
+------------
+
+.. function:: unite(table1 as DataTable, table2 as DataTable [, label as String])
+              intersect(table1 as DataTable, table2 as DataTable [, label as String])
+              subtract(table1 as DataTable, table2 as DataTable [, label as String])
+
+Return a new table with the rows that are in either table, in both, or in the first one only (the views' Union,
+Intersection and Complement). Both tables must be datasets with the same columns, or both concordances. The new table
+is added to the project. The same functions work on two lists: see :doc:`list`.
+
+------------
+
+.. function:: save(table as DataTable)
+              save(table as DataTable, path as String)
+
+Writes a dataset (as CSV) or a concordance (as a ``.phon-conc`` file, the extension being added if it is missing) to its
+file, or to ``path``. A table that has no file yet, such as the result of a query or of :func:`filter`, needs a path:
+it is then added to the project's data, as with the view's "Save as". Without :func:`save`, changes made by a script
+(:func:`set_cell`, :func:`add_column`...) are lost when the project is closed.
+
+
+Metric columns and vowel normalisation
+--------------------------------------
+
+.. function:: add_metric_column(table as DataTable, columns as Object, metric as String, name as String [, options as Table])
+
+Adds a numeric column ``name`` computed from one numeric column, or from several (a list of columns given by number
+or name), as the views' "Metric column" dialog does. The metrics of one column are ``"zscore"``, ``"modified_zscore"``
+(0.6745 × (*x* − median) / MAD), ``"abs_zscore"``, ``"abs_modified_zscore"`` and ``"percentile"`` (the percentile rank,
+between 0 and 1); those of several columns are ``"euclidean"`` (the square root of the sum of the squared z-scores)
+and ``"mahalanobis"``. The option ``groups`` (a column or a list of columns) computes the metric within each group,
+for instance each speaker.
+
+Example::
+
+   add_metric_column(ds, "F1", "zscore", "F1_z", groups = "speaker")
+   add_metric_column(ds, ["F1", "F2"], "mahalanobis", "distance", groups = ["speaker", "vowel"])
+
+------------
+
+.. function:: normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)
+
+Adds normalised formant columns, as the views' "Normalise vowels" dialog does, and returns the list of their names
+(each formant column's name followed by ``_`` and a suffix). ``method`` is ``"lobanov"`` (z-scores within each
+speaker), ``"nearey1"`` (log of each formant minus the speaker's mean log of that formant), ``"nearey2"`` (log
+minus the speaker's mean log over all formants) or ``"watt_fabricius"`` (the S-centroid method, on F1 and F2).
+``formants`` is a column or a list of columns. Options:
+
+* ``speaker`` (required): the speaker column.
+* ``vowel``: the vowel column (Watt & Fabricius only).
+* ``point_vowels``: the labels of /i/, /a/ and /u/ in the vowel column (``["i", "a", "u"]`` by default).
+* ``suffix``: the suffix of the new columns (by default ``lob``, ``nr1``, ``nr2`` or ``wf``).
+
+Example::
+
+   var names = normalize_vowels(ds, "lobanov", ["F1", "F2"], speaker = "speaker")
+   print(names)   # [F1_lob, F2_lob]
+
+
 Export
 ------
 

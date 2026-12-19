@@ -1,0 +1,45 @@
+# =====================================================================
+# test_fit_options.phon — fit() options that the analysis view has:
+# "prior" (a Bayesian fit with options), "max_iter", and reference
+# levels for Bayesian fits.
+# =====================================================================
+# Run by the ctest target "fit_options" as
+#
+#   phonometrica -r test/sound/test_fit_options.phon
+#
+# from the source directory.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+var ds = create_dataset(["y", "g"], [[1.1, 2.3, 2.9, 4.2, 5.1, 5.8, 7.2, 8.1], ["a", "b", "a", "b", "a", "b", "a", "b"]])
+
+# T1: a Bayesian fit through the options table is the fit with a prior argument.
+var m1 = fit("y ~ g", ds, Prior())
+var m2 = fit("y ~ g", ds, prior = Prior())
+assert(m2.estimation == m1.estimation, "T1: Bayesian estimation, got " & m2.estimation)
+assert(abs(m2.posterior_mean[2] - m1.posterior_mean[2]) < 1e-12, "T1: same posterior as fit(formula, data, prior)")
+
+# T2: reference levels apply to a Bayesian fit.
+var m3 = fit("y ~ g", ds, prior = Prior(), reference_levels = {"g": "b"})
+assert(m3.coef_names[2] == "g[a]", "T2: reference level b, got " & m3.coef_names[2])
+assert(abs(m3.posterior_mean[2] + m1.posterior_mean[2]) < 1e-6, "T2: the contrast changes sign")
+
+# T3: max_iter for frequentist fits; a frequentist key with a prior is refused.
+var m4 = fit("y ~ g", ds, "gaussian", max_iter = 50)
+assert(m4.converged, "T3: frequentist fit with max_iter")
+assert(contains(error_of(function() fit("y ~ g", ds, prior = Prior(), fit_method = "ML") end), "does not apply to a Bayesian fit"), "T3: fit_method with a prior")
+assert(contains(error_of(function() fit("y ~ g", ds, max_iter = 0) end), "max_iter"), "T3: max_iter must be positive")
+assert(contains(error_of(function() fit("y ~ g", ds, prior = 3) end), "must be a Prior"), "T3: prior must be a Prior")
+
+print("fit options: all tests passed")

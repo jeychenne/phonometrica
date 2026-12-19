@@ -170,6 +170,12 @@ Currently supported options:
   model uses, raises an error. Giving a reference level for a column that is numeric except
   for a few cells makes it a factor (without one, such a column is refused, because the
   cells that are not numbers are usually missing-value codes or mistakes).
+* ``max_iter`` (integer): the maximum number of iterations of the optimiser (200 by default), as the analysis view's
+  "Maximum iterations".
+* ``prior`` (a ``Prior``): fit the model by Bayesian inference with these priors, as ``fit(formula, data, prior)``
+  does, so that a Bayesian fit can also take ``reference_levels`` and ``max_iter``, e.g.
+  ``fit("f1 ~ vowel", ds, prior = Prior(), reference_levels = {"vowel": "u"})``. The other keys apply to
+  frequentist fits only and are refused with a prior.
 
 Validation is strict: any unknown key, or any unrecognized value, raises an error rather
 than being silently ignored (a typo like ``"RELM"`` should not silently demote a fit to ML).

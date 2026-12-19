@@ -1,0 +1,132 @@
+# =====================================================================
+# test_tables.phon — table operations of the dataset view in scripts:
+# remove_rows, remove_column, rename_column, move_column,
+# duplicate_column, subset, unite, intersect, subtract, save.
+# =====================================================================
+# Run by the ctest target "tables" as
+#
+#   phonometrica -r test/sound/test_tables.phon
+#
+# from the source directory. The operations on concordances are tested
+# in test_queries.phon, which makes concordances.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+local function make()
+	return create_dataset(["F1", "F2", "speaker"], [[300, 500, 700, 400], [2200, 1500, 1100, 1900], ["a", "b", "c", "d"]])
+end
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+# T1: remove_rows, with negative indices and duplicates.
+var ds = make()
+remove_rows(ds, [1, -1, 1])
+assert(ds.nrow == 2, "T1: two rows removed, got " & ds.nrow)
+assert(get_cell(ds, 1, 3) == "b" and get_cell(ds, 2, 3) == "c", "T1: the right rows are left")
+assert(contains(error_of(function() remove_rows(ds, [3]) end), "row 3 is not a row"), "T1: out of range")
+
+# T2: remove_column, by name and by number.
+ds = make()
+remove_column(ds, "F2")
+assert(ds.ncol == 2 and get_header(ds, 2) == "speaker", "T2: F2 removed")
+remove_column(ds, -1)
+assert(ds.ncol == 1 and get_header(ds, 1) == "F1", "T2: last column removed")
+assert(contains(error_of(function() remove_column(ds, "F9") end), "no column named \"F9\""), "T2: unknown column")
+
+# T3: rename_column; a name already used is refused.
+ds = make()
+rename_column(ds, 1, "first")
+assert(get_header(ds, 1) == "first", "T3: renamed")
+assert(get_column(ds, "first")[2] == 500, "T3: values kept")
+assert(contains(error_of(function() rename_column(ds, "first", "F2") end), "F2"), "T3: duplicate name refused")
+
+# T4: move_column and duplicate_column.
+ds = make()
+move_column(ds, "speaker", 1)
+assert(get_header(ds, 1) == "speaker" and get_header(ds, 2) == "F1", "T4: moved to the front")
+duplicate_column(ds, "F1", "F1 copy")
+assert(get_header(ds, 3) == "F1 copy" and get_column(ds, "F1 copy")[3] == 700, "T4: duplicated after the column")
+
+# T5: subset keeps the table's order.
+ds = make()
+var sub = subset(ds, [4, 2], "two rows")
+assert(sub.nrow == 2 and get_cell(sub, 1, 3) == "b" and get_cell(sub, 2, 3) == "d", "T5: rows 2 and 4, in order")
+assert(sub.label == "two rows", "T5: label, got " & sub.label)
+
+# T6: unite, intersect and subtract (the names of the list functions).
+var a = subset(ds, [1, 2, 3])
+var b = subset(ds, [2, 3, 4])
+assert(unite(a, b).nrow == 4, "T6: union")
+assert(intersect(a, b).nrow == 2, "T6: intersection")
+var c = subtract(a, b, "only in a")
+assert(c.nrow == 1 and get_cell(c, 1, 3) == "a", "T6: subtract")
+assert(unite([1, 2], [2, 3]) == [1, 2, 3], "T6: unite on lists still works")
+
+# T7: save writes a CSV and adds the dataset to the project.
+var dir = join_path(get_temp_directory(), "phon_test_tables")
+if exists(dir) then
+	remove_directory(dir, true)
+end
+create_directory(dir)
+var path = join_path(dir, "formants.csv")
+var n = len(get_datasets())
+save(ds, path)
+assert(exists(path), "T7: file written")
+assert(get_dataset(path) != null, "T7: get_dataset finds it")
+assert(len(get_datasets()) == n, "T7: not listed twice (create_dataset already added it)")
+var text = read_file(path)
+trim(text)
+var lines = split(text, "\n")
+assert(len(lines) == 5, "T7: header and four rows, got " & len(lines))
+set_cell(ds, 1, 3, "z")
+save(ds)
+assert(contains(read_file(path), "z"), "T7: saving again writes the change")
+assert(contains(error_of(function() save(make()) end), "give a path"), "T7: a new table needs a path")
+remove_directory(dir, true)
+
+# T8: metric columns.
+var v = create_dataset(["F1", "F2", "speaker", "vowel"], [[300, 700, 320, 350, 750, 380], [2300, 1200, 800, 2100, 1100, 750], ["s1", "s1", "s1", "s2", "s2", "s2"], ["i", "a", "u", "i", "a", "u"]])
+add_metric_column(v, "F1", "zscore", "F1_z")
+var z = get_column(v, "F1_z")
+var zsum = 0
+for i = 1 to 6 do
+	zsum = zsum + z[i]
+end
+assert(abs(zsum) < 1e-9, "T8: z-scores sum to 0")
+add_metric_column(v, 1, "zscore", "F1_zs", groups = "speaker")
+var zs = get_column(v, "F1_zs")
+assert(abs(zs[1] + zs[2] + zs[3]) < 1e-9 and abs(zs[4] + zs[5] + zs[6]) < 1e-9, "T8: z-scores within speakers")
+add_metric_column(v, ["F1", "F2"], "euclidean", "dist")
+assert(get_column(v, "dist")[1] > 0, "T8: euclidean distance")
+assert(contains(error_of(function() add_metric_column(v, "F1", "mahalanobis", "m") end), "at least two columns"), "T8: multivariate needs two columns")
+assert(contains(error_of(function() add_metric_column(v, "speaker", "zscore", "s") end), "not numeric"), "T8: text column refused")
+assert(contains(error_of(function() add_metric_column(v, "F1", "zscore", "F1_z") end), "F1_z"), "T8: name already used")
+assert(contains(error_of(function() add_metric_column(v, "F1", "tscore", "t") end), "unknown metric"), "T8: unknown metric")
+
+# T9: vowel normalisation. Lobanov is the z-score within each speaker.
+var names = normalize_vowels(v, "lobanov", ["F1", "F2"], speaker = "speaker")
+assert(names == ["F1_lob", "F2_lob"], "T9: names of the new columns, got " & names)
+var lob = get_column(v, "F1_lob")
+for i = 1 to 6 do
+	assert(abs(lob[i] - zs[i]) < 1e-9, "T9: Lobanov = z-score within speaker, row " & i)
+end
+normalize_vowels(v, "nearey1", "F1", speaker = "speaker", suffix = "n1")
+var n1 = get_column(v, "F1_n1")
+var lm = (log(300) + log(700) + log(320)) / 3
+assert(abs(n1[2] - (log(700) - lm)) < 1e-9, "T9: Nearey 1 = log F minus the speaker's mean log F")
+var wf = normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel = "vowel")
+var wf1 = get_column(v, wf[1])
+assert(len(wf) == 2 and wf1[2] > wf1[1] and wf1[5] > wf1[4], "T9: Watt & Fabricius: /a/ has a higher F1 than /i/")
+assert(contains(error_of(function() normalize_vowels(v, "lobanov", "F1", {}) end), "\"speaker\""), "T9: speaker required")
+assert(contains(error_of(function() normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker") end), "\"vowel\""), "T9: vowel required")
+
+print("tables: all tests passed")

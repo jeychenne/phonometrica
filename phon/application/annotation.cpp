@@ -19,6 +19,8 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
+#include <limits>
 #include <phon/application/annotation.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/constants.hpp>
@@ -172,6 +174,7 @@ void Annotation::initialize(Runtime &rt)
 		}
 		return Variant();
 	});
+	rt.add_field<Annotation>("duration", [](Annotation &annot) -> double { return annot.duration(); });
 	rt.add_field<Annotation>("nlayer", [](Annotation &annot) -> intptr_t {
 		annot.open();
 		return annot.layer_count();
@@ -325,6 +328,88 @@ void Annotation::initialize(Runtime &rt)
 	                        const String &separator, bool fuse_overlaps) {
 		merge(iso, annot, layer1, layer2, name, separator, fuse_overlaps);
 	});
+	// ── Anchors and events ──────────────────────────────────────
+	//
+	// The editing operations of the annotation view: an anchor (a boundary between intervals, or an instant) is
+	// added, removed or moved; the layer's events stay in order.
+
+	rt.add_function("add_anchor", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time) {
+		auto i = layer_index(iso, annot, layer);
+		guarded(iso, [&] { annot.add_anchor(i, time); return 0; });
+	});
+
+	// On an interval layer, the two intervals around the anchor are merged; their texts are joined with a space (as
+	// in the view), or the left or the right one is kept (option "text": "join", "left" or "right").
+	auto remove_anchor = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time, const String &mode) {
+		auto i = layer_index(iso, annot, layer);
+		if (mode != "join" && mode != "left" && mode != "right") {
+			iso.raise(String::format("remove_anchor: option \"text\" must be \"join\", \"left\" or \"right\", not \"%s\"",
+			                         mode.data()), 0);
+		}
+		guarded(iso, [&] {
+			String kept;
+			bool interval = !annot.layer_has_instants(i);
+			if (interval && mode != "join")
+			{
+				auto *left = annot.find_event_ending_at(i, time);
+				auto *right = annot.find_event_starting_at(i, time);
+				if (left && right) kept = (mode == "left") ? left->text : right->text;
+			}
+			if (!annot.remove_anchor(i, time)) {
+				throw error("remove_anchor: no anchor at time % on layer % (an interval layer's first and last "
+				            "boundaries cannot be removed)", time, layer);
+			}
+			if (interval && mode != "join")
+			{
+				auto k = annot.get_event_at_time(i, time);
+				if (k >= 0) annot.mutable_layer(i).set_event_text(k, kept);
+			}
+			return 0;
+		});
+	};
+	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, intptr_t layer, double time) {
+		remove_anchor(iso, annot, layer, time, String("join"));
+	});
+	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, intptr_t layer, double time,
+	                                                 const Table &options) {
+		String mode("join");
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			auto v = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "text") {
+				iso.raise(String("remove_anchor options: the only key is \"text\" (\"join\", \"left\" or \"right\")"), 0);
+			}
+			if (!v.is<String>()) iso.raise(String("remove_anchor: option \"text\" must be a string"), 0);
+			mode = v.to<String>();
+		}
+		remove_anchor(iso, annot, layer, time, mode);
+	});
+
+	rt.add_function("move_anchor", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double from, double to) {
+		auto i = layer_index(iso, annot, layer);
+		guarded(iso, [&] { annot.move_anchor(i, from, to); return 0; });
+	});
+
+	// Removes one event; on an interval layer this leaves a gap, as remove_interval does.
+	rt.add_function("remove_event", [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event) {
+		auto [i, k] = event_index(iso, annot, layer, event);
+		annot.mutable_layer(i).remove_event(k);
+		annot.set_graph_modified(true);
+	});
+
+	// The number of the first layer whose label is `label`, or 0 if there is none.
+	rt.add_function("get_layer_index", [](Isolate &iso, Annotation &annot, const String &label) -> intptr_t {
+		return guarded(iso, [&]() -> intptr_t {
+			annot.open();
+			for (intptr_t i = 0; i < annot.layer_count(); i++) {
+				if (annot.get_layer_label(i) == label) return i + 1;
+			}
+			return 0;
+		});
+	});
+
 	rt.add_function("layer_has_instants", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) -> bool {
 		return annot.layer_has_instants(layer_index(iso, annot, index));
 	});
@@ -914,6 +999,69 @@ bool Annotation::remove_anchor(intptr_t layer_index, double time)
 	bool ok = m_layers[layer_index].remove_anchor(time);
 	if (ok) m_modified = true;
 	return ok;
+}
+
+void Annotation::move_anchor(intptr_t layer_index, double from, double to)
+{
+	auto &layer = m_layers[layer_index];
+	auto &ev = layer.events;
+	auto n = ev.size();
+	if (to < 0) throw error("Cannot move an anchor to a negative time (%)", to);
+
+	if (layer.has_instants)
+	{
+		for (intptr_t i = 0; i < n; i++)
+		{
+			if (ev[i].start != from) continue;
+			if ((i > 0 && to <= ev[i - 1].start) || (i + 1 < n && to >= ev[i + 1].start)) {
+				throw error("Cannot move the instant at % to %: it would reach or pass a neighbouring instant", from, to);
+			}
+			ev[i].start = to;
+			ev[i].end = to;
+			m_modified = true;
+			return;
+		}
+		throw error("No instant at time % on layer %", from, layer_index + 1);
+	}
+
+	// The interval that starts at `from`, and the one that ends there (the previous one, unless there is a gap).
+	intptr_t right = -1, left = -1;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		if (ev[i].start == from) right = i;
+		if (ev[i].end == from) left = i;
+	}
+	if (right < 0 && left < 0) throw error("No anchor at time % on layer %", from, layer_index + 1);
+
+	// The anchor can move between the other boundaries of the intervals it belongs to.
+	double low = 0, high = std::numeric_limits<double>::infinity();
+	if (left >= 0) low = std::max(low, ev[left].start);
+	else if (right > 0) low = std::max(low, ev[right - 1].end);
+	if (right >= 0) high = std::min(high, ev[right].end);
+	else if (left + 1 < n) high = std::min(high, ev[left + 1].start);
+	bool ok = (left >= 0 ? to > low : to >= low) && (right >= 0 ? to < high : to <= high);
+	if (!ok) {
+		throw error("Cannot move the anchor at % to %: it must stay between % and %", from, to, low, high);
+	}
+
+	if (left >= 0) ev[left].end = to;
+	if (right >= 0) ev[right].start = to;
+	m_modified = true;
+}
+
+double Annotation::duration()
+{
+	if (has_sound())
+	{
+		sound()->open();
+		return sound()->duration();
+	}
+	open();
+	double end = 0;
+	for (auto &layer : m_layers) {
+		if (!layer.events.empty()) end = std::max(end, layer.events.last().end);
+	}
+	return end;
 }
 
 } // namespace phonometrica

@@ -45,6 +45,7 @@
 #include <phon/application/resampler.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/analysis/speech_utils.hpp>
+#include <phon/analysis/fast_track.hpp>
 #include <phon/analysis/statistics.hpp>
 #include <phon/third_party/swipe/swipe.h>
 #include <phon/utils/matrix.hpp>
@@ -1258,38 +1259,163 @@ void Sound::initialize(Runtime &rt)
 		return o;
 	};
 
+	// Options of the formant functions. The keys are those of the formant query (see conc/query_script.cpp), with
+	// "nyquist" kept as the old name of "max_frequency". The interval functions (get_mean_formants,
+	// get_formant_track) also take a time step and the automatic ceiling (Fast Track), which needs an interval.
 	struct FormantOpts {
 		intptr_t nformant;
-		double   nyquist;
+		double   max_frequency;
 		double   window_size;
 		intptr_t lpc_order;
+		double   time_step = 0.01;
+		bool     automatic = false;
+		double   max_freq_low = 5000;   // the query editor's defaults
+		double   max_freq_high = 7000;
+		int      fast_track_steps = 20;
+		int      fast_track_coefficients = 5;
+		bool     fast_track_smooth = true;
 	};
 
-	auto parse_formant_options = [option_key](Isolate &iso, const Table &tab) -> FormantOpts {
+	auto parse_formant_options = [option_key](Isolate &iso, const Table &tab, const char *fn, bool interval) -> FormantOpts {
 		String cat("formants");
 		FormantOpts o;
-		o.nformant    = (intptr_t) Settings::get_number(cat, "number_of_formants");
-		o.nyquist     = Settings::get_number(cat, "max_frequency");
-		o.window_size = Settings::get_number(cat, "window_size");
-		o.lpc_order   = (intptr_t) Settings::get_number(cat, "lpc_order");
+		o.nformant      = (intptr_t) Settings::get_number(cat, "number_of_formants");
+		o.max_frequency = Settings::get_number(cat, "max_frequency");
+		o.window_size   = Settings::get_number(cat, "window_size");
+		o.lpc_order     = (intptr_t) Settings::get_number(cat, "lpc_order");
+		try { o.time_step = Settings::get_number(cat, "time_step"); } catch (...) { }
+
+		auto fail = [&](const String &msg) {
+			iso.raise(String::format("[Value error] %s options: %s", fn, msg.data()), 0);
+		};
+		auto number = [&](const String &key, const Variant &v) -> double {
+			if (!v.is_number()) fail(String::format("\"%s\" must be a number", key.data()));
+			double x = v.to<double>();
+			if (!(x > 0) || !std::isfinite(x)) fail(String::format("\"%s\" must be a positive number", key.data()));
+			return x;
+		};
+		auto integer = [&](const String &key, const Variant &v, int lo, int hi) -> int {
+			double x = v.is_number() ? v.to<double>() : -1;
+			if (x != std::floor(x) || x < lo || x > hi) {
+				fail(String::format("\"%s\" must be an integer between %d and %d", key.data(), lo, hi));
+			}
+			return (int) x;
+		};
+		auto boolean = [&](const String &key, const Variant &v) -> bool {
+			if (!v.is_bool()) fail(String::format("\"%s\" must be true or false", key.data()));
+			return v.to<bool>();
+		};
+
+		bool manual_key = false, auto_key = false;
+		String manual_name, auto_name;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
 			Variant k = keys.get(n);
-			const String key = option_key(iso, k, "get_formants");
+			const String key = option_key(iso, k, fn);
 			Variant v = tab.get(k);
-			if      (key == "nformant")    { o.nformant    = (intptr_t) v.to<double>(); }
-			else if (key == "nyquist")     { o.nyquist     = v.to<double>(); }
-			else if (key == "window_size") { o.window_size = v.to<double>(); }
-			else if (key == "lpc_order")   { o.lpc_order   = (intptr_t) v.to<double>(); }
+			if      (key == "nformant")    { o.nformant = integer(key, v, 1, 10); }
+			else if (key == "max_frequency" || key == "nyquist") { o.max_frequency = number(key, v); manual_key = true; manual_name = key; }
+			else if (key == "window_size") { o.window_size = number(key, v); }
+			else if (key == "lpc_order")   { o.lpc_order = integer(key, v, 2, 50); manual_key = true; manual_name = key; }
+			else if (interval && key == "time_step") { o.time_step = number(key, v); }
+			else if (interval && key == "automatic") { o.automatic = boolean(key, v); }
+			else if (interval && key == "max_freq_low") { o.max_freq_low = number(key, v); auto_key = true; auto_name = key; }
+			else if (interval && key == "max_freq_high") { o.max_freq_high = number(key, v); auto_key = true; auto_name = key; }
+			else if (interval && key == "fast_track_steps") { o.fast_track_steps = integer(key, v, 2, 200); auto_key = true; auto_name = key; }
+			else if (interval && key == "fast_track_coefficients") { o.fast_track_coefficients = integer(key, v, 0, 20); auto_key = true; auto_name = key; }
+			else if (interval && key == "fast_track_smooth") { o.fast_track_smooth = boolean(key, v); auto_key = true; auto_name = key; }
+			else if (!interval && key == "automatic") {
+				fail("the automatic ceiling needs an interval: use get_mean_formants or get_formant_track");
+			}
+			else if (interval) {
+				fail(String::format("unknown key \"%s\". Supported keys: \"nformant\", \"max_frequency\", \"window_size\", "
+				                    "\"lpc_order\", \"time_step\", \"automatic\", \"max_freq_low\", \"max_freq_high\", "
+				                    "\"fast_track_steps\", \"fast_track_coefficients\", \"fast_track_smooth\".", key.data()));
+			}
 			else {
-				iso.raise(String::format(
-				    "[Value error] get_formants options: unknown key \"%s\". "
-				    "Supported keys: \"nformant\", \"nyquist\", \"window_size\", \"lpc_order\".",
-				    key.data()), 0);
+				fail(String::format("unknown key \"%s\". Supported keys: \"nformant\", \"max_frequency\", "
+				                    "\"window_size\", \"lpc_order\".", key.data()));
 			}
 		}
+		if (o.automatic && manual_key) {
+			fail(String::format("\"%s\" applies only when \"automatic\" is false: the automatic method chooses the "
+			                    "ceiling between \"max_freq_low\" and \"max_freq_high\"", manual_name.data()));
+		}
+		if (!o.automatic && auto_key) {
+			fail(String::format("\"%s\" applies only when \"automatic\" is true", auto_name.data()));
+		}
+		if (o.automatic && !(o.max_freq_high > o.max_freq_low)) {
+			fail("\"max_freq_high\" must be greater than \"max_freq_low\"");
+		}
 		return o;
+	};
+
+	// Formants every `time_step` from t1 to t2, as the sound view's Mean formants places its frames. Each frame is
+	// measured as get_formants does at that time; a frame whose analysis window does not fit in the file is NaN. With
+	// the automatic ceiling, Fast Track chooses the ceiling over [t1, t2] as the formant query does, and, with
+	// fast_track_smooth, the frequencies of the formants it models come from its smooth tracks.
+	struct FormantTrack {
+		std::vector<double> times;
+		Array<double> values;   // frames x (2 * nformant): F1..Fn, then B1..Bn
+		double ceiling = 0;
+	};
+
+	auto measure_formant_track = [](Sound &sound, int channel, double t1, double t2, const FormantOpts &o) -> FormantTrack {
+		if (!(t2 > t1)) throw error("the end time (%) must be greater than the start time (%)", t2, t1);
+		sound.open();
+		FormantTrack track;
+		const double eps = o.time_step * 1e-6;
+		for (double t = t1; t <= t2 + eps; t += o.time_step) track.times.push_back(t);
+		if (track.times.empty()) track.times.push_back((t1 + t2) / 2);
+
+		auto nf = (int) o.nformant;
+		auto nt = (intptr_t) track.times.size();
+		track.values = Array<double>(nt, 2 * nf, std::nan(""));
+
+		double ceiling = o.max_frequency;
+		int lpc_order = (int) o.lpc_order;
+		speech::FastTrackResult ft;
+		if (o.automatic)
+		{
+			speech::FastTrackSettings fs;
+			fs.lowest_ceiling = o.max_freq_low;
+			fs.highest_ceiling = o.max_freq_high;
+			fs.nsteps = o.fast_track_steps;
+			fs.ncoeff = o.fast_track_coefficients;
+			fs.nformant = std::clamp(nf, 3, 4);
+			fs.window_size = o.window_size;
+			ft = speech::fast_track(sound, channel, t1, t2, fs);
+			lpc_order = fs.lpc_order;
+			ceiling = ft.ok ? ft.ceiling() : std::nan("");
+			track.ceiling = ceiling;
+			if (!ft.ok) return track;
+		}
+		else
+		{
+			track.ceiling = ceiling;
+		}
+
+		const bool smooth = o.automatic && o.fast_track_smooth;
+		for (intptr_t k = 0; k < nt; k++)
+		{
+			double t = track.times[size_t(k)];
+			Array<double> data;
+			try { data = sound.get_formants(channel, t, nf, ceiling, o.window_size, lpc_order); }
+			catch (std::exception &) { continue; } // the window does not fit in the file
+			if (smooth)
+			{
+				auto &model = ft.best();
+				int modelled = std::min<int>(nf, int(model.coefficients.size()));
+				for (int i = 0; i < modelled; i++) data(i, 0) = model.predict(i, t);
+			}
+			for (int i = 0; i < nf; i++)
+			{
+				track.values(k, i) = data(i, 0);
+				track.values(k, nf + i) = data(i, 1);
+			}
+		}
+		return track;
 	};
 
 	struct VoiceReportOpts {
@@ -1386,6 +1512,96 @@ void Sound::initialize(Runtime &rt)
 		return guarded(iso, [&] {
 			check_window(sound, t1, t2);
 			return sound.get_mean_intensity((int) channel, t1, t2, min_pitch, time_step);
+		});
+	});
+
+	// Intensity frames over [t1, t2], on the grid anchored at time 0 that the sound view uses: a Table with "times"
+	// and "values" (dB), like get_pitch_contour.
+	auto intensity_contour = [check_window](Sound &sound, int channel, double t1, double t2, double min_pitch,
+	                                        double time_step) -> Table {
+		check_window(sound, t1, t2);
+		auto c = sound.get_intensity_contour(channel, t1, t2, min_pitch, time_step);
+		std::vector<double> times, values;
+		for (size_t k = 0; k < c.values.size(); k++)
+		{
+			double t = c.first_time + double(k) * c.time_step;
+			if (t < t1 - 1e-9 || t > t2 + 1e-9) continue;
+			times.push_back(t);
+			values.push_back(c.values[k]);
+		}
+		auto n = intptr_t(times.size());
+		NumArray tt = NumArray::make_1d(n), vv = NumArray::make_1d(n);
+		double *pt = tt.detach(), *pv = vv.detach();
+		for (intptr_t k = 0; k < n; k++) { pt[k] = times[size_t(k)]; pv[k] = values[size_t(k)]; }
+		Table table;
+		table.set(Variant::make(String("times")), Variant::make(std::move(tt)));
+		table.set(Variant::make(String("values")), Variant::make(std::move(vv)));
+		return table;
+	};
+	rt.add_function("get_intensity_contour",
+	                [intensity_contour](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> Table {
+		return guarded(iso, [&] {
+			return intensity_contour(sound, (int) channel, t1, t2, Sound::default_intensity_min_pitch(), 0);
+		});
+	});
+	rt.add_function("get_intensity_contour",
+	                [intensity_contour, parse_intensity_options](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                             double t2, const Table &options) -> Table {
+		double min_pitch, time_step;
+		parse_intensity_options(iso, options, true, min_pitch, time_step);
+		return guarded(iso, [&] { return intensity_contour(sound, (int) channel, t1, t2, min_pitch, time_step); });
+	});
+
+	// ── Glottal pulses and samples ──────────────────────────────────────
+
+	// The pulses that the voice report uses (Praat's "To PointProcess (periodic, cc)"), with its pitch range.
+	auto glottal_pulses = [check_window](Sound &sound, int channel, double t1, double t2, double f0_min,
+	                                     double f0_max) -> NumArray {
+		check_window(sound, t1, t2);
+		if (!(f0_min > 0) || !(f0_max > f0_min)) throw error("get_glottal_pulses: invalid pitch range [%, %]", f0_min, f0_max);
+		auto pulses = sound.get_glottal_pulses(channel, t1, t2, f0_min, f0_max);
+		NumArray result = NumArray::make_1d(intptr_t(pulses.size()));
+		double *p = result.detach();
+		for (size_t k = 0; k < pulses.size(); k++) p[k] = pulses[k];
+		return result;
+	};
+	rt.add_function("get_glottal_pulses",
+	                [glottal_pulses](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> NumArray {
+		return guarded(iso, [&] { return glottal_pulses(sound, (int) channel, t1, t2, 75, 600); });
+	});
+	rt.add_function("get_glottal_pulses",
+	                [glottal_pulses, parse_voice_report_options](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                             double t2, const Table &options) -> NumArray {
+		auto o = parse_voice_report_options(iso, options);
+		return guarded(iso, [&] { return glottal_pulses(sound, (int) channel, t1, t2, o.f0_min, o.f0_max); });
+	});
+
+	// Samples of a channel (0 = the average of the channels), as numbers between -1 and 1.
+	auto samples = [](Sound &sound, intptr_t channel, intptr_t first, intptr_t last) -> NumArray {
+		sound.open();
+		if (channel < 0 || channel > sound.nchannel()) {
+			throw error("get_samples: channel % does not exist (the sound has % channels)", channel, sound.nchannel());
+		}
+		if (last < first) return NumArray::make_1d(0);
+		auto data = sound.get_channel((int) channel, first, last);
+		NumArray result = NumArray::make_1d(data.size());
+		double *p = result.detach();
+		for (intptr_t k = 0; k < data.size(); k++) p[k] = data[k];
+		return result;
+	};
+	rt.add_function("get_samples", [samples](Isolate &iso, Sound &sound, intptr_t channel) -> NumArray {
+		return guarded(iso, [&] {
+			sound.open();
+			return samples(sound, channel, 1, sound.channel_size());
+		});
+	});
+	rt.add_function("get_samples",
+	                [samples, check_window](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> NumArray {
+		return guarded(iso, [&] {
+			check_window(sound, t1, t2);
+			auto first = std::clamp<intptr_t>(sound.time_to_frame(t1), 1, sound.channel_size());
+			auto last = std::clamp<intptr_t>(sound.time_to_frame(t2), 1, sound.channel_size());
+			return samples(sound, channel, first, last);
 		});
 	});
 
@@ -1513,11 +1729,81 @@ void Sound::initialize(Runtime &rt)
 	rt.add_function("get_formants",
 	                [parse_formant_options](Isolate &iso, Sound &sound, intptr_t channel, double time,
 	                                        const Table &options) -> NumArray {
-		auto o = parse_formant_options(iso, options);
+		auto o = parse_formant_options(iso, options, "get_formants", false);
 		return guarded(iso, [&] {
 			sound.open();
-			return to_numarray(sound.get_formants((int) channel, time, o.nformant, o.nyquist, o.window_size, o.lpc_order));
+			return to_numarray(sound.get_formants((int) channel, time, o.nformant, o.max_frequency, o.window_size,
+			                                      o.lpc_order));
 		});
+	});
+
+	// Mean of the frames of get_formant_track, formant by formant, leaving out the frames where a formant is
+	// undefined. Same shape as get_formants: nformant rows (F1, F2...), frequency and bandwidth.
+	auto mean_formants = [measure_formant_track](Sound &sound, int channel, double t1, double t2,
+	                                             const FormantOpts &o) -> NumArray {
+		auto track = measure_formant_track(sound, channel, t1, t2, o);
+		auto nf = (intptr_t) o.nformant;
+		Array<double> result(nf, 2, std::nan(""));
+		for (intptr_t j = 0; j < 2 * nf; j++)
+		{
+			double sum = 0;
+			intptr_t n = 0;
+			for (intptr_t k = 0; k < track.values.nrow(); k++)
+			{
+				double x = track.values(k, j);
+				if (std::isfinite(x)) { sum += x; n++; }
+			}
+			if (n > 0) result(j % nf, j / nf) = sum / double(n);
+		}
+		return to_numarray(result);
+	};
+	rt.add_function("get_mean_formants",
+	                [parse_formant_options, mean_formants](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                       double t2) -> NumArray {
+		auto o = parse_formant_options(iso, Table(), "get_mean_formants", true);
+		return guarded(iso, [&] { return mean_formants(sound, (int) channel, t1, t2, o); });
+	});
+	rt.add_function("get_mean_formants",
+	                [parse_formant_options, mean_formants](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                       double t2, const Table &options) -> NumArray {
+		auto o = parse_formant_options(iso, options, "get_mean_formants", true);
+		return guarded(iso, [&] { return mean_formants(sound, (int) channel, t1, t2, o); });
+	});
+
+	// A Table with "times", "F1"... "Fn" and "B1"... "Bn" (Arrays, NaN where undefined) and "ceiling" (the ceiling
+	// used, which the automatic method chooses; NaN if it failed).
+	auto formant_track = [measure_formant_track](Sound &sound, int channel, double t1, double t2,
+	                                             const FormantOpts &o) -> Table {
+		auto track = measure_formant_track(sound, channel, t1, t2, o);
+		auto nt = (intptr_t) track.times.size();
+		auto nf = (intptr_t) o.nformant;
+		Table table;
+		NumArray times = NumArray::make_1d(nt);
+		double *pt = times.detach();
+		for (intptr_t k = 0; k < nt; k++) pt[k] = track.times[size_t(k)];
+		table.set(Variant::make(String("times")), Variant::make(std::move(times)));
+		for (intptr_t j = 0; j < 2 * nf; j++)
+		{
+			NumArray col = NumArray::make_1d(nt);
+			double *pc = col.detach();
+			for (intptr_t k = 0; k < nt; k++) pc[k] = track.values(k, j);
+			auto name = String::format("%c%d", j < nf ? 'F' : 'B', int(j % nf) + 1);
+			table.set(Variant::make(name), Variant::make(std::move(col)));
+		}
+		table.set(Variant::make(String("ceiling")), Variant::make(track.ceiling));
+		return table;
+	};
+	rt.add_function("get_formant_track",
+	                [parse_formant_options, formant_track](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                       double t2) -> Table {
+		auto o = parse_formant_options(iso, Table(), "get_formant_track", true);
+		return guarded(iso, [&] { return formant_track(sound, (int) channel, t1, t2, o); });
+	});
+	rt.add_function("get_formant_track",
+	                [parse_formant_options, formant_track](Isolate &iso, Sound &sound, intptr_t channel, double t1,
+	                                                       double t2, const Table &options) -> Table {
+		auto o = parse_formant_options(iso, options, "get_formant_track", true);
+		return guarded(iso, [&] { return formant_track(sound, (int) channel, t1, t2, o); });
 	});
 
 	// ── Spectral level ──────────────────────────────────────────────────

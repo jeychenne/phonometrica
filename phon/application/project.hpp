@@ -191,6 +191,8 @@ public:
 
     Array<Handle<Dataset>> get_datasets() const;
 
+    Array<Handle<Query>> get_queries() const;
+
     void add_bookmark(Handle<Bookmark> bookmark);
 
 	static void interpolate(String &path, std::string_view project_dir);
